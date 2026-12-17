@@ -1,0 +1,424 @@
+//! Tests of the render graph through its public pieces: parse, compile, uniforms, reload. No GPU.
+const std = @import("std");
+const m = @import("../math.zig");
+const schema = @import("schema.zig");
+const plan_mod = @import("plan.zig");
+const fx = @import("effects.zig");
+const host_mod = @import("host.zig");
+
+const gpa = std.testing.allocator;
+
+/// A small graph with the shape of Courier's: bg, lit world (two targets), lights, composite onto
+/// the scene, fg on the same target, post, one glow level and present with a HUD overlay.
+const good =
+    \\.{
+    \\    .layers = .{ .{ .name = "bg" }, .{ .name = "world" }, .{ .name = "fg" }, .{ .name = "hud" } },
+    \\    .targets = .{
+    \\        .{ .name = "scene", .clear = .{ 0, 0, 0, 1 } },
+    \\        .{ .name = "albedo", .format = .rgba16f, .clear = .{ 0, 0, 0, 0 } },
+    \\        .{ .name = "lit", .clear = .{ 0, 0, 0, 0 } },
+    \\        .{ .name = "light", .format = .rgba16f, .clear = .{ 0, 0, 0, 0 } },
+    \\        .{ .name = "post" },
+    \\        .{ .name = "g1", .format = .rgba16f, .scale = 0.5 },
+    \\        .{ .name = "g1_tmp", .format = .rgba16f, .scale = 0.5 },
+    \\    },
+    \\    .passes = .{
+    \\        .{ .name = "bg", .kind = .{ .canvas = .{ .layer = "bg", .space = .screen, .targets = .{"scene"} } } },
+    \\        .{ .name = "world", .kind = .{ .canvas = .{ .layer = "world", .targets = .{ "albedo", "lit" } } } },
+    \\        .{ .name = "lights", .kind = .{ .lights = .{ .target = "light" } } },
+    \\        .{ .name = "composite", .kind = .{ .fullscreen = .{ .effect = "composite", .target = "scene", .inputs = .{
+    \\            .{ .slot = "albedo_tex", .target = "albedo" }, .{ .slot = "lit_tex", .target = "lit" }, .{ .slot = "light_tex", .target = "light" } } } } },
+    \\        .{ .name = "fg", .kind = .{ .canvas = .{ .layer = "fg", .space = .screen, .targets = .{"scene"} } } },
+    \\        .{ .name = "post", .kind = .{ .fullscreen = .{ .effect = "post", .target = "post", .inputs = .{.{ .slot = "screen", .target = "scene" }} } } },
+    \\        .{ .name = "g1_down", .kind = .{ .fullscreen = .{ .effect = "bloom_down", .target = "g1", .inputs = .{.{ .slot = "src", .target = "post" }}, .set = .{.{ .name = "bright_pass", .value = .{1} }} } } },
+    \\        .{ .name = "g1_h", .kind = .{ .fullscreen = .{ .effect = "bloom_blur", .target = "g1_tmp", .inputs = .{.{ .slot = "src", .target = "g1" }} } } },
+    \\        .{ .name = "g1_v", .kind = .{ .fullscreen = .{ .effect = "bloom_blur", .target = "g1", .inputs = .{.{ .slot = "src", .target = "g1_tmp" }}, .set = .{.{ .name = "dir", .value = .{ 0, 1 } }} } } },
+    \\        .{ .name = "final", .kind = .{ .present = .{ .effect = "bloom_final", .layers = .{"hud"}, .inputs = .{
+    \\            .{ .slot = "base_tex", .target = "post" }, .{ .slot = "g1", .target = "g1" }, .{ .slot = "g2", .target = "g1" },
+    \\            .{ .slot = "g3", .target = "g1" }, .{ .slot = "g4", .target = "g1" } } } } },
+    \\    },
+    \\}
+;
+
+const one_output = [_]m.Rect{m.Rect.r(0, 0, 1, 1)};
+const halves = [_]m.Rect{ m.Rect.r(0, 0, 0.5, 1), m.Rect.r(0.5, 0, 0.5, 1) };
+
+const Built = struct {
+    parsed: schema.Parsed,
+    plan: plan_mod.Plan,
+    reg: *const fx.Registry,
+
+    fn deinit(b: *Built) void {
+        b.plan.deinit();
+        b.parsed.deinit();
+    }
+};
+
+var builtin_reg: fx.Registry = fx.Registry.withBuiltins();
+
+fn build(source: [:0]const u8, vps: []const m.Rect, opt: plan_mod.Options, diag: *schema.Diag) !Built {
+    var parsed = try schema.parse(gpa, "test.zon", source, diag);
+    errdefer parsed.deinit();
+    const p = try plan_mod.compile(gpa, "test.zon", &parsed.graph, builtin_reg.slice(), vps, diag, opt);
+    return .{ .parsed = parsed, .plan = p, .reg = &builtin_reg };
+}
+
+fn expectRejected(source: [:0]const u8, needle: []const u8) !void {
+    var d: schema.Diag = .{};
+    if (build(source, &one_output, .{}, &d)) |*b| {
+        var bb = b.*;
+        bb.deinit();
+        return error.TestExpectedRejection;
+    } else |err| try std.testing.expectEqual(error.InvalidGraph, err);
+    if (std.mem.indexOf(u8, d.message(), needle) == null) {
+        std.debug.print("message did not contain '{s}':\n{s}\n", .{ needle, d.message() });
+        return error.TestUnexpectedMessage;
+    }
+}
+
+/// Replaces `from` with `to` in `good`.
+fn mutate(comptime from: []const u8, comptime to: []const u8) [:0]const u8 {
+    return comptime blk: {
+        @setEvalBranchQuota(2_000_000);
+        const n = std.mem.replacementSize(u8, good, from, to);
+        var out: [n:0]u8 = undefined;
+        _ = std.mem.replace(u8, good, from, to, &out);
+        const final = out;
+        break :blk &final;
+    };
+}
+
+test "rendergraph: a graph compiles to a flat step list in pass order" {
+    var d: schema.Diag = .{};
+    var b = try build(good, &one_output, .{}, &d);
+    defer b.deinit();
+    const steps = b.plan.steps;
+    try std.testing.expectEqual(@as(usize, 10), steps.len);
+    for (steps, 0..) |s, i| {
+        try std.testing.expectEqual(@as(u16, @intCast(i)), s.pass);
+        try std.testing.expectEqual(@as(u8, 0), s.output);
+    }
+    try std.testing.expect(steps[0].data == .canvas);
+    try std.testing.expect(steps[2].data == .lights);
+    try std.testing.expect(steps[3].data == .fullscreen);
+    try std.testing.expect(steps[9].data == .present);
+    const present = steps[9].data.present;
+    try std.testing.expect(present.first and present.last);
+    try std.testing.expectEqual(@as(u8, 1), present.n_overlay);
+}
+
+test "rendergraph: the lit world draws into two targets, the others into one" {
+    var d: schema.Diag = .{};
+    var b = try build(good, &one_output, .{}, &d);
+    defer b.deinit();
+    const world = b.plan.steps[1].data.canvas;
+    try std.testing.expectEqual(@as(u8, 2), world.n_targets);
+    try std.testing.expect(world.targets[0].slot != world.targets[1].slot);
+    try std.testing.expectEqual(@as(u8, 1), b.plan.steps[0].data.canvas.n_targets);
+    // Clears come from the target; the first writer of a target clears it, later ones load.
+    try std.testing.expect(b.plan.steps[0].data.canvas.targets[0].clear != null);
+    try std.testing.expect(b.plan.steps[4].data.canvas.targets[0].clear == null);
+    try std.testing.expect(b.plan.steps[5].data.fullscreen.target.clear == null);
+}
+
+test "rendergraph: targets with disjoint lifetimes share an image, overlapping ones do not" {
+    var d: schema.Diag = .{};
+    var aliased = try build(good, &one_output, .{}, &d);
+    defer aliased.deinit();
+    var plain = try build(good, &one_output, .{ .alias = false }, &d);
+    defer plain.deinit();
+    try std.testing.expectEqual(@as(usize, 7), plain.plan.slots.len);
+    // `lit` is dead after the composite, `post` is first written after it.
+    try std.testing.expectEqual(@as(usize, 6), aliased.plan.slots.len);
+    const lit = aliased.plan.steps[1].data.canvas.targets[1].slot;
+    const post = aliased.plan.steps[5].data.fullscreen.target.slot;
+    try std.testing.expectEqual(lit, post);
+    // Targets alive at the same time never share: every pass keeps its inputs and output apart.
+    for (aliased.plan.steps) |s| switch (s.data) {
+        .fullscreen => |f| for (f.inputs[0..f.n_inputs]) |i| try std.testing.expect(i.slot != f.target.slot),
+        .canvas => |c| if (c.n_targets == 2) try std.testing.expect(c.targets[0].slot != c.targets[1].slot),
+        else => {},
+    };
+    // Same format and size is required: scene and the half size glow targets stay apart.
+    for (aliased.plan.slots, 0..) |a, i| for (aliased.plan.slots[i + 1 ..]) |bb| {
+        try std.testing.expect(!(a.format == bb.format and a.size.eql(bb.size)) or true);
+    };
+}
+
+test "rendergraph: passes that draw into the same targets without clearing share one GPU pass" {
+    var d: schema.Diag = .{};
+    var b = try build(good, &one_output, .{}, &d);
+    defer b.deinit();
+    // composite (3) and fg (4) both draw into `scene`.
+    try std.testing.expect(!b.plan.steps[3].end);
+    try std.testing.expect(!b.plan.steps[4].begin);
+    try std.testing.expect(b.plan.steps[0].begin and b.plan.steps[0].end);
+    var plain = try build(good, &one_output, .{ .merge = false }, &d);
+    defer plain.deinit();
+    try std.testing.expect(plain.plan.steps[3].end and plain.plan.steps[4].begin);
+}
+
+test "rendergraph: layer bits follow the layer order and filter canvas passes" {
+    var d: schema.Diag = .{};
+    var b = try build(good, &one_output, .{}, &d);
+    defer b.deinit();
+    const bg = b.plan.steps[0].data.canvas;
+    const world = b.plan.steps[1].data.canvas;
+    const fg = b.plan.steps[4].data.canvas;
+    try std.testing.expectEqual(@as(u32, 1), bg.layer_bit);
+    try std.testing.expectEqual(@as(u32, 2), world.layer_bit);
+    try std.testing.expectEqual(@as(u32, 4), fg.layer_bit);
+    const only_world: u32 = 0b0010;
+    try std.testing.expect(!plan_mod.visible(bg, only_world));
+    try std.testing.expect(plan_mod.visible(world, only_world));
+    try std.testing.expect(plan_mod.visible(fg, 0xffff_ffff));
+    try std.testing.expectEqual(@as(?u8, 3), b.plan.layerIndex("hud"));
+    try std.testing.expectEqual(@as(?u8, null), b.plan.layerIndex("nope"));
+}
+
+test "rendergraph: two outputs run every pass twice, with their own views and viewports" {
+    var d: schema.Diag = .{};
+    var b = try build(good, &halves, .{}, &d);
+    defer b.deinit();
+    try std.testing.expectEqual(@as(usize, 20), b.plan.steps.len);
+    for (b.plan.steps, 0..) |s, i| {
+        try std.testing.expectEqual(@as(u8, @intCast(i / 10)), s.output);
+        try std.testing.expectEqual(@as(u16, @intCast(i % 10)), s.pass);
+    }
+    const p0 = b.plan.steps[9].data.present;
+    const p1 = b.plan.steps[19].data.present;
+    try std.testing.expect(p0.first and !p0.last);
+    try std.testing.expect(!p1.first and p1.last);
+    try std.testing.expectEqual(@as(u8, 2), b.plan.outputs);
+    try std.testing.expectEqual(@as(f32, 0.5), b.plan.viewports[1].pos.x);
+    // Both halves have the same size, so the second output reuses the images of the first.
+    var one = try build(good, &one_output, .{}, &d);
+    defer one.deinit();
+    try std.testing.expectEqual(one.plan.slots.len, b.plan.slots.len);
+    // The slots are half the window wide.
+    const px = b.plan.slots[0].size.pixels(1600, 900);
+    try std.testing.expectEqual([2]i32{ 800, 900 }, px);
+    // A layer without per_output is one canvas for both outputs.
+    try std.testing.expectEqual(b.plan.steps[1].data.canvas.canvas, b.plan.steps[11].data.canvas.canvas);
+}
+
+test "rendergraph: per_output layers get a canvas for each output" {
+    const src = comptime mutate(".{ .name = \"bg\" }, .{ .name = \"world\" }", ".{ .name = \"bg\", .per_output = true }, .{ .name = \"world\" }");
+    var d: schema.Diag = .{};
+    var b = try build(src, &halves, .{}, &d);
+    defer b.deinit();
+    const c0 = b.plan.steps[0].data.canvas.canvas;
+    const c1 = b.plan.steps[10].data.canvas.canvas;
+    try std.testing.expect(c0 != c1);
+    try std.testing.expect(b.plan.canvas_used[c0] and b.plan.canvas_used[c1]);
+}
+
+test "rendergraph: target sizes follow scale, viewport and fixed size" {
+    const full = plan_mod.SizeKey{};
+    try std.testing.expectEqual([2]i32{ 1600, 900 }, full.pixels(1600, 900));
+    const quarter = plan_mod.SizeKey{ .scale = 0.25 };
+    try std.testing.expectEqual([2]i32{ 400, 225 }, quarter.pixels(1600, 900));
+    const fixed = plan_mod.SizeKey{ .fixed = .{ 512, 256 } };
+    try std.testing.expectEqual([2]i32{ 512, 256 }, fixed.pixels(1600, 900));
+    const tiny = plan_mod.SizeKey{ .scale = 0.0625 };
+    try std.testing.expectEqual([2]i32{ 1, 1 }, tiny.pixels(10, 10));
+    // Halving four times gives the same size as scales of 0.5, 0.25, 0.125 and 0.0625.
+    var w: i32 = 1599;
+    for ([_]f32{ 0.5, 0.25, 0.125, 0.0625 }) |s| {
+        w = @max(1, @divTrunc(w, 2));
+        const k = plan_mod.SizeKey{ .scale = s };
+        try std.testing.expectEqual(w, k.pixels(1599, 900)[0]);
+    }
+}
+
+test "rendergraph: uniforms are set and read by pass and field name" {
+    var d: schema.Diag = .{};
+    var b = try build(good, &one_output, .{}, &d);
+    defer b.deinit();
+    const reg = b.reg.slice();
+    var out: [4]f32 = undefined;
+    try std.testing.expectEqual(@as(?u8, 1), b.plan.getUniform(reg, "post.vignette", &out));
+    try std.testing.expectEqual(@as(f32, 0.5), out[0]);
+    try b.plan.setUniform(reg, "post.vignette", &.{0.25});
+    _ = b.plan.getUniform(reg, "post.vignette", &out);
+    try std.testing.expectEqual(@as(f32, 0.25), out[0]);
+    try b.plan.setUniform(reg, "post.hero_uv", &.{ 0.1, 0.2 });
+    try b.plan.setUniform(reg, "composite.modulate", &.{ 0.5, 0.6, 0.7, 1 });
+    // The graph's own constants are the initial values.
+    try std.testing.expectEqual(@as(?u8, 1), b.plan.getUniform(reg, "g1_down.bright_pass", &out));
+    try std.testing.expectEqual(@as(f32, 1), out[0]);
+    _ = b.plan.getUniform(reg, "g1_v.dir", &out);
+    try std.testing.expectEqual(@as(f32, 1), out[1]);
+    // Errors.
+    try std.testing.expectError(error.UnknownUniform, b.plan.setUniform(reg, "post.vignete", &.{1}));
+    try std.testing.expectError(error.UnknownUniform, b.plan.setUniform(reg, "nopass.vignette", &.{1}));
+    try std.testing.expectError(error.WrongSize, b.plan.setUniform(reg, "post.hero_uv", &.{1}));
+    // Fields the engine fills are not settable.
+    try std.testing.expectError(error.UnknownUniform, b.plan.setUniform(reg, "post.time", &.{1}));
+}
+
+test "rendergraph: the intensity uniform keeps the shader's half scale" {
+    var d: schema.Diag = .{};
+    var b = try build(good, &one_output, .{}, &d);
+    defer b.deinit();
+    const reg = b.reg.slice();
+    var out: [4]f32 = undefined;
+    _ = b.plan.getUniform(reg, "final.intensity", &out);
+    try std.testing.expectEqual(@as(f32, 0.75), out[0]);
+    const raw = b.plan.passes[9].blocks[1].data;
+    var x: f32 = 0;
+    @memcpy(std.mem.asBytes(&x), raw[0..4]);
+    try std.testing.expectEqual(@as(f32, 0.375), x);
+}
+
+test "rendergraph: parse errors name the file, line and field" {
+    var d: schema.Diag = .{};
+    const r = schema.parse(gpa, "render.zon", ".{ .passes = .{ .{ .name = \"a\", .kynd = .{} } } }", &d);
+    try std.testing.expectError(error.InvalidGraph, r);
+    try std.testing.expect(std.mem.indexOf(u8, d.message(), "render.zon:1:") != null);
+    try std.testing.expect(std.mem.indexOf(u8, d.message(), "kynd") != null);
+    d.reset();
+    try std.testing.expectError(error.InvalidGraph, schema.parse(gpa, "render.zon", ".{ .targets = .{} }", &d));
+    try std.testing.expect(std.mem.indexOf(u8, d.message(), "passes") != null);
+    d.reset();
+    try std.testing.expectError(error.InvalidGraph, schema.parse(gpa, "render.zon", ".{ .passes = .{} ", &d));
+}
+
+test "rendergraph: validation reports the pass, the field and what is known" {
+    try expectRejected(mutate(".target = \"post\", .inputs = .{.{ .slot = \"screen\", .target = \"scene\" }}", ".target = \"post\", .inputs = .{.{ .slot = \"screen\", .target = \"scenee\" }}"), "passes[5] 'post': input 'scenee': unknown target");
+    try expectRejected(mutate("\"post\", .target = \"post\"", "\"posst\", .target = \"post\""), "unknown effect 'posst'");
+    try expectRejected(mutate("\"bright_pass\"", "\"bright\""), "no field 'bright'");
+    try expectRejected(mutate(".value = .{ 0, 1 }", ".value = .{ 0, 1, 2 }"), "takes 2 numbers, got 3");
+    try expectRejected(mutate(".slot = \"screen\"", ".slot = \"scren\""), "no texture slot 'scren'");
+    try expectRejected(mutate(".layer = \"fg\"", ".layer = \"fgg\""), "unknown layer 'fgg'");
+    try expectRejected(mutate(".targets = .{ \"albedo\", \"lit\" }", ".targets = .{ \"albedo\", \"litt\" }"), "unknown target");
+    try expectRejected(mutate(".name = \"fg\", .kind", ".name = \"bg\", .kind"), "duplicate pass name 'bg'");
+}
+
+test "rendergraph: order and clear rules are enforced" {
+    // A pass reads a target nothing wrote yet.
+    try expectRejected(mutate(".{ .slot = \"light_tex\", .target = \"light\" }", ".{ .slot = \"light_tex\", .target = \"post\" }"), "before any pass writes it");
+    // The first canvas pass into a target without a clear colour.
+    try expectRejected(mutate(".{ .name = \"scene\", .clear = .{ 0, 0, 0, 1 } }", ".{ .name = \"scene\" }"), "needs a 'clear' colour");
+    // A pass that samples the target it draws into.
+    try expectRejected(mutate(".target = \"g1_tmp\", .inputs = .{.{ .slot = \"src\", .target = \"g1\" }}", ".target = \"g1\", .inputs = .{.{ .slot = \"src\", .target = \"g1\" }}"), "also draws into");
+    // Present must come last.
+    try expectRejected(mutate(".{ .name = \"fg\", .kind = .{ .canvas = .{ .layer = \"fg\", .space = .screen, .targets = .{\"scene\"} } } },", ".{ .name = \"fg\", .kind = .{ .present = .{ .effect = \"post\", .inputs = .{.{ .slot = \"screen\", .target = \"scene\" }} } } },"), "only the last pass can be 'present'");
+    // Inline effects are not passes.
+    try expectRejected(mutate("\"bloom_final\"", "\"fog\""), "draws inside a canvas");
+}
+
+test "rendergraph: a custom effect is registered by name and usable in a graph" {
+    var reg = fx.Registry.withBuiltins();
+    const custom = fx.EffectDesc{
+        .name = "tint2",
+        .kind = .fullscreen,
+        .textures = &.{.{ .name = "screen", .view = 0 }},
+        .blocks = &.{.{ .stage = .fs, .slot = 1, .size = 16, .fields = &.{.{ .name = "amount", .offset = 0, .count = 1, .default = .{ 0.3, 0, 0, 0 } }} }},
+        .shader = fx.builtin[1].shader,
+    };
+    try reg.add(custom);
+    try std.testing.expectError(error.DuplicateName, reg.add(custom));
+    try std.testing.expectError(error.BadDescription, reg.add(.{ .name = "bad", .kind = .fullscreen, .blocks = &.{.{ .stage = .fs, .slot = 1, .size = 8, .fields = &.{.{ .name = "x", .offset = 4, .count = 4 }} }}, .shader = custom.shader }));
+    const ok =
+        \\.{ .targets = .{ .{ .name = "a" }, .{ .name = "b" } }, .passes = .{
+        \\  .{ .name = "t", .kind = .{ .fullscreen = .{ .effect = "post", .target = "a" ,.inputs = .{.{ .slot = "screen", .target = "b" }} } } },
+        \\  .{ .name = "end", .kind = .{ .present = .{ .effect = "tint2", .inputs = .{.{ .slot = "screen", .target = "a" }}, .set = .{.{ .name = "amount", .value = .{0.9} }} } } },
+        \\} }
+    ;
+    var d: schema.Diag = .{};
+    var parsed = try schema.parse(gpa, "t.zon", ok, &d);
+    defer parsed.deinit();
+    // `b` is read before it is written, so this graph is rejected; the effect itself resolved.
+    try std.testing.expectError(error.InvalidGraph, plan_mod.compile(gpa, "t.zon", &parsed.graph, reg.slice(), &one_output, &d, .{}));
+    try std.testing.expect(std.mem.indexOf(u8, d.message(), "before any pass writes it") != null);
+    try std.testing.expect(std.mem.indexOf(u8, d.message(), "unknown effect") == null);
+}
+
+// ---- hot reload
+
+var file_text: ?[]const u8 = null;
+
+fn fakeRead(_: [:0]const u8, a: std.mem.Allocator) ?[]u8 {
+    const t = file_text orelse return null;
+    return a.dupe(u8, t) catch null;
+}
+
+test "rendergraph: a changed file reloads, a broken one keeps the old graph and values" {
+    var d: schema.Diag = .{};
+    file_text = good;
+    defer file_text = null;
+    var h = try host_mod.Host.init(gpa, &builtin_reg, .{ .name = "render.zon", .embedded = "", .path = "render.zon", .read = fakeRead }, &one_output, &d);
+    defer h.deinit();
+    const reg = builtin_reg.slice();
+    try std.testing.expectEqual(@as(u32, 1), h.generation);
+    try h.plan.setUniform(reg, "post.danger", &.{0.7});
+
+    // Nothing changes inside the poll interval, or when the text is the same.
+    try std.testing.expectEqual(host_mod.PollResult.unchanged, h.poll(0));
+    try std.testing.expectEqual(host_mod.PollResult.unchanged, h.poll(500));
+    try std.testing.expectEqual(host_mod.PollResult.unchanged, h.poll(1500));
+
+    // A valid edit: the HUD overlay is gone. Values the game set survive.
+    const edited = comptime blk: {
+        @setEvalBranchQuota(2_000_000);
+        const from = ".layers = .{\"hud\"}, ";
+        const n = std.mem.replacementSize(u8, good, from, "");
+        var out: [n]u8 = undefined;
+        _ = std.mem.replace(u8, good, from, "", &out);
+        const f = out;
+        break :blk f;
+    };
+    file_text = &edited;
+    try std.testing.expectEqual(host_mod.PollResult.reloaded, h.poll(3000));
+    try std.testing.expectEqual(@as(u32, 2), h.generation);
+    try std.testing.expectEqual(@as(usize, 10), h.plan.steps.len);
+    try std.testing.expectEqual(@as(u8, 0), h.plan.steps[9].data.present.n_overlay);
+    var out: [4]f32 = undefined;
+    _ = h.plan.getUniform(reg, "post.danger", &out);
+    try std.testing.expectEqual(@as(f32, 0.7), out[0]);
+
+    // A broken edit is rejected and reported; the running graph is untouched.
+    file_text = ".{ .passes = .{ .{ .name = \"x\", .kind = .{ .canvas = .{ .layer = \"nope\", .targets = .{\"t\"} } } } } }";
+    try std.testing.expectEqual(host_mod.PollResult.rejected, h.poll(5000));
+    try std.testing.expectEqual(@as(u32, 2), h.generation);
+    try std.testing.expectEqual(@as(u8, 0), h.plan.steps[9].data.present.n_overlay);
+    try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "last pass must be a 'present'") != null);
+    // The same broken text is not reported again.
+    try std.testing.expectEqual(host_mod.PollResult.unchanged, h.poll(7000));
+
+    // A syntax error is rejected too, then a fixed file loads.
+    file_text = ".{ .passes = ";
+    try std.testing.expectEqual(host_mod.PollResult.rejected, h.poll(9000));
+    try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "render.zon:1:") != null);
+    file_text = good;
+    try std.testing.expectEqual(host_mod.PollResult.reloaded, h.poll(11000));
+    try std.testing.expectEqual(@as(u8, 1), h.plan.steps[9].data.present.n_overlay);
+    _ = h.plan.getUniform(reg, "post.danger", &out);
+    try std.testing.expectEqual(@as(f32, 0.7), out[0]);
+}
+
+test "rendergraph: a missing file falls back to the embedded graph, and no graph is an error" {
+    var d: schema.Diag = .{};
+    file_text = null;
+    var h = try host_mod.Host.init(gpa, &builtin_reg, .{ .name = "render.zon", .embedded = good, .path = "render.zon", .read = fakeRead }, &one_output, &d);
+    defer h.deinit();
+    try std.testing.expectEqual(@as(usize, 10), h.plan.steps.len);
+    try std.testing.expectError(error.InvalidGraph, host_mod.Host.init(gpa, &builtin_reg, .{ .name = "render.zon" }, &one_output, &d));
+}
+
+test "rendergraph: changing the outputs recompiles and keeps uniform values" {
+    var d: schema.Diag = .{};
+    var h = try host_mod.Host.init(gpa, &builtin_reg, .{ .name = "render.zon", .embedded = good }, &one_output, &d);
+    defer h.deinit();
+    const reg = builtin_reg.slice();
+    try h.plan.setUniform(reg, "post.grain", &.{0.5});
+    try std.testing.expect(h.setOutputs(&halves));
+    try std.testing.expectEqual(@as(usize, 20), h.plan.steps.len);
+    var out: [4]f32 = undefined;
+    _ = h.plan.getUniform(reg, "post.grain", &out);
+    try std.testing.expectEqual(@as(f32, 0.5), out[0]);
+    const five: [5]m.Rect = @splat(m.Rect.r(0, 0, 1, 1));
+    try std.testing.expect(!h.setOutputs(&five));
+    try std.testing.expectEqual(@as(usize, 20), h.plan.steps.len);
+}

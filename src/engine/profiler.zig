@@ -45,10 +45,24 @@ pub const ReportInfo = struct {
 
 /// Monotonic nanoseconds from sokol_time (call `stm.setup()` first; app.zig does).
 pub const SokolClock = struct {
+    /// Lockstep runs (`app.Config.lockstep`) set this to a tick counter in nanoseconds, so the
+    /// profiler reads the same times on every run.
+    pub var fixed_ns: ?u64 = null;
+
     pub fn now() u64 {
+        if (fixed_ns) |t| return t;
         return @intFromFloat(stm.ns(stm.now()));
     }
 };
+
+/// Puts the profiler on a manual clock that starts at `start_ns`; advance it with `advanceClock`.
+pub fn useFixedClock(start_ns: u64) void {
+    SokolClock.fixed_ns = start_ns;
+}
+
+pub fn advanceClock(ns: u64) void {
+    if (SokolClock.fixed_ns) |t| SokolClock.fixed_ns = t + ns;
+}
 
 const BUCKETS = 312;
 const MAX_V: u64 = (1 << 41) - 1;
@@ -164,6 +178,12 @@ pub fn Impl(comptime on: bool, comptime Clock: type) type {
         pub inline fn zone(comptime name: []const u8) Self.Zone {
             checkName(name);
             return .{};
+        }
+        pub inline fn zoneNamed(_: u16) Self.Zone {
+            return .{};
+        }
+        pub fn zoneIdFor(_: []const u8) u16 {
+            return 0;
         }
         pub inline fn counter(comptime name: []const u8, value: anytype) void {
             checkName(name);
@@ -299,6 +319,25 @@ pub fn Impl(comptime on: bool, comptime Clock: type) type {
             depth = d + 1;
             if (d < max_depth) child_ns[d] = 0;
             return .{ .id = S.id, .t0 = Clock.now() };
+        }
+
+        /// Zone id for a name known only at run time (a render graph pass). Call it when the name
+        /// appears, not per frame, then start the zone with `zoneNamed`. The name is copied.
+        pub fn zoneIdFor(name: []const u8) u16 {
+            var i: u16 = 0;
+            while (i < zone_count) : (i += 1) {
+                if (std.mem.eql(u8, zone_names[i], name)) return i;
+            }
+            if (zone_count >= overflow_id) return register(true, name, false);
+            const copy = std.heap.page_allocator.dupe(u8, name) catch return overflow_id;
+            return register(true, copy, false);
+        }
+
+        pub inline fn zoneNamed(id: u16) Self.Zone {
+            const d = depth;
+            depth = d + 1;
+            if (d < max_depth) child_ns[d] = 0;
+            return .{ .id = id, .t0 = Clock.now() };
         }
 
         pub inline fn counter(comptime name: []const u8, value: anytype) void {
@@ -515,6 +554,8 @@ const Real = Impl(enabled, SokolClock);
 
 pub const Zone = Real.Zone;
 pub const zone = Real.zone;
+pub const zoneNamed = Real.zoneNamed;
+pub const zoneIdFor = Real.zoneIdFor;
 pub const counter = Real.counter;
 pub const add = Real.add;
 pub const frameBegin = Real.frameBegin;

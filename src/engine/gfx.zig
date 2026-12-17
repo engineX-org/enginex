@@ -3,12 +3,13 @@
 //! A frame is recorded first and drawn second. Each layer is a `Canvas` that collects
 //! triangles with a z index; at the end of the frame every canvas is sorted by z (stable,
 //! so equal z keeps submission order like Godot's tree order), packed into one transient
-//! vertex buffer and drawn through this pass chain:
+//! vertex buffer and drawn by the passes of the render graph (`rendergraph/`, a `.zon` file the
+//! game gives to `app.Config.render_graph`). The graph names the layers, the render targets and
+//! the passes; this file records, compiles it to GPU objects and runs it.
 //!
-//!   bg canvas ─┐
-//!   world canvas → albedo + lit-mask (MRT) ─┐
-//!   lights → light buffer (additive) ───────┴→ composite (canvas modulate + lights)
-//!   fg canvas ─┴→ scene target → post shader → bloom chain → swapchain ← hud canvas
+//!     const world = gfx.layer("world");          // a Canvas, from the graph's layer list
+//!     world.rect(.{ ... }, Color.white);
+//!     try gfx.setUniform("post.vignette", 0.5);  // "<pass name>.<field>"
 const std = @import("std");
 const sokol = @import("sokol");
 const sg = sokol.gfx;
@@ -25,11 +26,10 @@ const Rect = m.Rect;
 const v2 = m.v2;
 
 const shd_sprite = @import("shaders/sprite.glsl.zig");
-const shd_composite = @import("shaders/composite.glsl.zig");
 const shd_light = @import("shaders/light.glsl.zig");
-const shd_fog = @import("shaders/fog.glsl.zig");
-const shd_post = @import("shaders/post.glsl.zig");
-const shd_bloom = @import("shaders/bloom.glsl.zig");
+const rg = @import("rendergraph/rendergraph.zig");
+const fxm = rg.effects;
+const pl = rg.plan;
 
 const alloc = fileio.alloc;
 
@@ -60,6 +60,13 @@ pub const Texture = struct {
 };
 
 pub const Blend = enum(u1) { alpha, add };
+
+pub const Fog = struct {
+    color: Color,
+    depth: f32,
+    speed: f32,
+    alpha: f32,
+};
 
 /// 2x3 affine transform (column vectors a,b and origin), like Godot's Transform2D.
 pub const Xform = struct {
@@ -99,13 +106,17 @@ const Cmd = struct {
     view: sg.View,
     repeat: bool,
     blend: Blend,
+    /// First vertex; for an inline effect, the index of its parameters in `Canvas.fx_params`.
     first: u32,
     count: u32,
+    /// 0 for triangles, else 1 + index of the inline effect in the registry.
+    effect: u8 = 0,
 };
 
 pub const Canvas = struct {
     verts: std.ArrayList(Vertex) = .empty,
     cmds: std.ArrayList(Cmd) = .empty,
+    fx_params: std.ArrayList([8]f32) = .empty,
     xf: Xform = .{},
     z: i32 = 0,
     lit: bool = false,
@@ -117,6 +128,7 @@ pub const Canvas = struct {
     pub fn reset(cv: *Canvas) void {
         cv.verts.clearRetainingCapacity();
         cv.cmds.clearRetainingCapacity();
+        cv.fx_params.clearRetainingCapacity();
         cv.xf = .{};
         cv.z = 0;
         cv.seq = 0;
@@ -129,10 +141,26 @@ pub const Canvas = struct {
         const first: u32 = @intCast(cv.verts.items.len);
         if (cv.cmds.items.len > 0) {
             const last = &cv.cmds.items[cv.cmds.items.len - 1];
-            if (last.z == cv.z and last.view.id == view.id and last.repeat == repeat and last.blend == cv.blend and last.first + last.count == first) return;
+            if (last.effect == 0 and last.z == cv.z and last.view.id == view.id and last.repeat == repeat and last.blend == cv.blend and last.first + last.count == first) return;
         }
         cv.cmds.append(alloc, .{ .z = cv.z, .seq = cv.seq, .view = view, .repeat = repeat, .blend = cv.blend, .first = first, .count = 0 }) catch @panic("oom");
         cv.seq += 1;
+    }
+
+    /// Runs an inline effect (an `inline_quad` effect of the registry) over the whole canvas at this
+    /// point of the draw order. `params` are the floats the effect reads with `draw` fields.
+    pub fn effect(cv: *Canvas, id: u16, params: []const f32) void {
+        var p: [8]f32 = @splat(0);
+        @memcpy(p[0..@min(params.len, 8)], params[0..@min(params.len, 8)]);
+        cv.fx_params.append(alloc, p) catch @panic("oom");
+        cv.cmds.append(alloc, .{ .z = cv.z, .seq = cv.seq, .view = white_tex.view, .repeat = false, .blend = .alpha, .first = @intCast(cv.fx_params.items.len - 1), .count = 0, .effect = @intCast(id + 1) }) catch @panic("oom");
+        cv.seq += 1;
+    }
+
+    /// A drifting fog band between the plates drawn before and after this call.
+    pub fn fog(cv: *Canvas, f: Fog) void {
+        if (f.alpha <= 0.01) return;
+        cv.effect(@intFromEnum(fxm.Builtin.fog), &.{ f.color.r, f.color.g, f.color.b, f.color.a, f.depth, f.speed, f.alpha });
     }
 
     fn push(cv: *Canvas, p: Vec2, uv: Vec2, col: Color, mode: f32, edge: f32, soft: f32) void {
@@ -367,6 +395,7 @@ pub fn texture(rel: []const u8) *Texture {
 
 // ----------------------------------------------------------------------------- render targets
 
+/// One image of the target pool. Targets of the graph map to these (see `rendergraph/plan.zig`).
 const Target = struct {
     img: sg.Image = .{},
     att: sg.View = .{},
@@ -376,43 +405,39 @@ const Target = struct {
 
     fn make(t: *Target, w: i32, h: i32, fmt: sg.PixelFormat) void {
         if (t.w == w and t.h == h and t.img.id != 0) return;
-        if (t.img.id != 0) {
-            sg.destroyView(t.att);
-            sg.destroyView(t.tex);
-            sg.destroyImage(t.img);
-        }
+        t.destroy();
         t.img = sg.makeImage(.{ .usage = .{ .color_attachment = true }, .width = w, .height = h, .pixel_format = fmt, .sample_count = 1 });
         t.att = sg.makeView(.{ .color_attachment = .{ .image = t.img } });
         t.tex = sg.makeView(.{ .texture = .{ .image = t.img } });
         t.w = w;
         t.h = h;
     }
+
+    fn destroy(t: *Target) void {
+        if (t.img.id == 0) return;
+        sg.destroyView(t.att);
+        sg.destroyView(t.tex);
+        sg.destroyImage(t.img);
+        t.* = .{};
+    }
 };
 
-var rt_albedo: Target = .{};
-var rt_lit: Target = .{};
-var rt_light: Target = .{};
-var rt_scene: Target = .{};
-var rt_post: Target = .{};
-var rt_glow: [4]Target = .{ .{}, .{}, .{}, .{} };
-var rt_glow_tmp: [4]Target = .{ .{}, .{}, .{}, .{} };
 var rt_shot: Target = .{};
+var slot_imgs: []Target = &.{};
 
-const Pipes = struct {
-    sprite_off: [2]sg.Pipeline = .{ .{}, .{} },
-    sprite_mrt: [2]sg.Pipeline = .{ .{}, .{} },
-    sprite_swap: [2]sg.Pipeline = .{ .{}, .{} },
-    composite: sg.Pipeline = .{},
-    light: sg.Pipeline = .{},
-    fog: sg.Pipeline = .{},
-    post: sg.Pipeline = .{},
-    bloom_down: sg.Pipeline = .{},
-    bloom_blur: sg.Pipeline = .{},
-    bloom_final: sg.Pipeline = .{},
-    /// Same final image into an RGBA8 target (screenshots).
-    bloom_final_off: sg.Pipeline = .{},
-};
-var pipes: Pipes = .{};
+fn sgFormat(f: rg.schema.Format) sg.PixelFormat {
+    return switch (f) {
+        .rgba8 => .RGBA8,
+        .rgba16f => .RGBA16F,
+        .rgba32f => .RGBA32F,
+        .r8 => .R8,
+        .rg8 => .RG8,
+        .r16f => .R16F,
+        .rg16f => .RG16F,
+    };
+}
+
+// ----------------------------------------------------------------------------- pipelines
 
 const alpha_blend = sg.BlendState{
     .enabled = true,
@@ -443,6 +468,15 @@ const one_one = sg.BlendState{
     .dst_factor_alpha = .ONE,
 };
 
+fn blendState(b: fxm.BlendMode) sg.BlendState {
+    return switch (b) {
+        .none => .{},
+        .alpha => alpha_blend,
+        .add => add_blend,
+        .premul => premul_blend,
+    };
+}
+
 fn spriteLayout(with_all: bool) sg.VertexLayoutState {
     var l = sg.VertexLayoutState{};
     l.buffers[0].stride = @sizeOf(Vertex);
@@ -455,76 +489,136 @@ fn spriteLayout(with_all: bool) sg.VertexLayoutState {
     return l;
 }
 
-const RGBA8: sg.PixelFormat = .RGBA8;
-const LIGHT_FMT: sg.PixelFormat = .RGBA16F;
+/// What a pipeline draws into: colour formats, or the swapchain.
+const Dest = struct {
+    n: u8 = 0,
+    fmt: [2]sg.PixelFormat = .{ .DEFAULT, .DEFAULT },
+    swapchain: bool = false,
 
-fn makePipes() void {
+    fn swap() Dest {
+        return .{ .swapchain = true };
+    }
+
+    fn of(formats: []const sg.PixelFormat) Dest {
+        var d = Dest{ .n = @intCast(formats.len) };
+        for (formats, 0..) |f, i| d.fmt[i] = f;
+        return d;
+    }
+
+    fn eql(a: Dest, b: Dest) bool {
+        return a.n == b.n and a.swapchain == b.swapchain and a.fmt[0] == b.fmt[0] and a.fmt[1] == b.fmt[1];
+    }
+};
+
+const PipeKind = enum { sprite, sprite_mrt, light, effect };
+const PipeKey = struct { kind: PipeKind, effect: u16 = 0, blend: fxm.BlendMode = .none, dest: Dest };
+const PipeEntry = struct { key: PipeKey, pipe: sg.Pipeline };
+
+var pipe_cache: std.ArrayList(PipeEntry) = .empty;
+var shader_cache: [fxm.max_effects]sg.Shader = @splat(.{});
+var sh_sprite: sg.Shader = .{};
+var sh_sprite_mrt: sg.Shader = .{};
+var sh_light: sg.Shader = .{};
+
+fn effectShader(e: u16) sg.Shader {
+    if (shader_cache[e].id == 0) shader_cache[e] = sg.makeShader(registry.items[e].shader(sg.queryBackend()));
+    return shader_cache[e];
+}
+
+/// Pipelines are built when a graph is activated, never while drawing.
+fn pipeFor(key: PipeKey) sg.Pipeline {
+    for (pipe_cache.items) |e| {
+        if (e.key.kind == key.kind and e.key.effect == key.effect and e.key.blend == key.blend and e.key.dest.eql(key.dest)) return e.pipe;
+    }
     const be = sg.queryBackend();
-    const sh_sprite = sg.makeShader(shd_sprite.spriteShaderDesc(be));
-    const sh_sprite_mrt = sg.makeShader(shd_sprite.spriteMrtShaderDesc(be));
-    for ([_]sg.BlendState{ alpha_blend, add_blend }, 0..) |bl, i| {
-        var d = sg.PipelineDesc{ .shader = sh_sprite, .layout = spriteLayout(true), .color_count = 1, .sample_count = 1 };
+    if (sh_sprite.id == 0) {
+        sh_sprite = sg.makeShader(shd_sprite.spriteShaderDesc(be));
+        sh_sprite_mrt = sg.makeShader(shd_sprite.spriteMrtShaderDesc(be));
+        sh_light = sg.makeShader(shd_light.lightShaderDesc(be));
+    }
+    const dst = key.dest;
+    var d: sg.PipelineDesc = .{};
+    switch (key.kind) {
+        .sprite => {
+            d = .{ .shader = sh_sprite, .layout = spriteLayout(true), .color_count = 1 };
+            d.colors[0] = .{ .blend = blendState(key.blend) };
+        },
+        .sprite_mrt => {
+            d = .{ .shader = sh_sprite_mrt, .layout = spriteLayout(true), .color_count = 2 };
+            d.colors[0] = .{ .blend = blendState(key.blend) };
+            d.colors[1] = .{ .blend = blendState(key.blend) };
+        },
+        .light => {
+            var l = sg.VertexLayoutState{};
+            l.buffers[0].stride = @sizeOf(Vertex);
+            l.attrs[0] = .{ .format = .FLOAT2, .offset = 0 };
+            d = .{ .shader = sh_light, .layout = l, .color_count = 1 };
+            d.colors[0] = .{ .blend = one_one };
+        },
+        .effect => {
+            const ed = &registry.items[key.effect];
+            d = .{ .shader = effectShader(key.effect), .color_count = 1 };
+            if (ed.kind == .inline_quad) d.layout = spriteLayout(false);
+            d.colors[0] = .{ .blend = blendState(key.blend) };
+        },
+    }
+    if (!dst.swapchain) {
+        d.sample_count = 1;
         d.depth.pixel_format = .NONE;
-        d.colors[0] = .{ .pixel_format = RGBA8, .blend = bl };
-        pipes.sprite_off[i] = sg.makePipeline(d);
+        for (0..dst.n) |i| d.colors[i].pixel_format = dst.fmt[i];
+    }
+    const p = sg.makePipeline(d);
+    pipe_cache.append(alloc, .{ .key = key, .pipe = p }) catch @panic("oom");
+    return p;
+}
 
-        var dm = sg.PipelineDesc{ .shader = sh_sprite_mrt, .layout = spriteLayout(true), .color_count = 2, .sample_count = 1 };
-        dm.depth.pixel_format = .NONE;
-        dm.colors[0] = .{ .pixel_format = LIGHT_FMT, .blend = bl };
-        dm.colors[1] = .{ .pixel_format = RGBA8, .blend = if (i == 0) alpha_blend else add_blend };
-        pipes.sprite_mrt[i] = sg.makePipeline(dm);
+// ----------------------------------------------------------------------------- graph state
 
-        var ds = sg.PipelineDesc{ .shader = sh_sprite, .layout = spriteLayout(true), .color_count = 1 };
-        ds.colors[0] = .{ .blend = bl };
-        pipes.sprite_swap[i] = sg.makePipeline(ds);
-    }
-    {
-        var d = sg.PipelineDesc{ .shader = sg.makeShader(shd_composite.compositeShaderDesc(be)), .color_count = 1, .sample_count = 1 };
-        d.depth.pixel_format = .NONE;
-        d.colors[0] = .{ .pixel_format = RGBA8, .blend = premul_blend };
-        pipes.composite = sg.makePipeline(d);
-    }
-    {
-        var l = sg.VertexLayoutState{};
-        l.buffers[0].stride = @sizeOf(Vertex);
-        l.attrs[0] = .{ .format = .FLOAT2, .offset = 0 };
-        var d = sg.PipelineDesc{ .shader = sg.makeShader(shd_light.lightShaderDesc(be)), .layout = l, .color_count = 1, .sample_count = 1 };
-        d.depth.pixel_format = .NONE;
-        d.colors[0] = .{ .pixel_format = LIGHT_FMT, .blend = one_one };
-        pipes.light = sg.makePipeline(d);
-    }
-    {
-        var d = sg.PipelineDesc{ .shader = sg.makeShader(shd_fog.fogShaderDesc(be)), .layout = spriteLayout(false), .color_count = 1, .sample_count = 1 };
-        d.depth.pixel_format = .NONE;
-        d.colors[0] = .{ .pixel_format = RGBA8, .blend = alpha_blend };
-        pipes.fog = sg.makePipeline(d);
-    }
-    {
-        var d = sg.PipelineDesc{ .shader = sg.makeShader(shd_post.postShaderDesc(be)), .color_count = 1, .sample_count = 1 };
-        d.depth.pixel_format = .NONE;
-        d.colors[0] = .{ .pixel_format = RGBA8 };
-        pipes.post = sg.makePipeline(d);
-    }
-    {
-        var d = sg.PipelineDesc{ .shader = sg.makeShader(shd_bloom.bloomDownShaderDesc(be)), .color_count = 1, .sample_count = 1 };
-        d.depth.pixel_format = .NONE;
-        d.colors[0] = .{ .pixel_format = LIGHT_FMT };
-        pipes.bloom_down = sg.makePipeline(d);
-        d.shader = sg.makeShader(shd_bloom.bloomBlurShaderDesc(be));
-        pipes.bloom_blur = sg.makePipeline(d);
-        var f = sg.PipelineDesc{ .shader = sg.makeShader(shd_bloom.bloomFinalShaderDesc(be)), .color_count = 1 };
-        f.colors[0] = .{};
-        pipes.bloom_final = sg.makePipeline(f);
-        var fo = sg.PipelineDesc{ .shader = sg.makeShader(shd_bloom.bloomFinalShaderDesc(be)), .color_count = 1, .sample_count = 1 };
-        fo.depth.pixel_format = .NONE;
-        fo.colors[0] = .{ .pixel_format = RGBA8 };
-        pipes.bloom_final_off = sg.makePipeline(fo);
-    }
+/// The effects a graph can name. Built-ins first.
+var registry: fxm.Registry = fxm.Registry.withBuiltins();
+
+pub const GraphSource = rg.host.Source;
+pub const EffectDesc = fxm.EffectDesc;
+
+/// Adds a shader effect to the registry so a graph can name it. Call it before `app.run`
+/// (before the graph loads). The slices of `desc` must be comptime constants. See README,
+/// "Render graph", for the steps that produce `shader` and the slots.
+pub fn registerEffect(desc: EffectDesc) fxm.Registry.AddError!void {
+    try registry.add(desc);
+}
+
+var host: ?rg.host.Host = null;
+/// Generation of the graph the GPU objects were built for.
+var active_gen: u32 = 0;
+
+pub var headless = false;
+
+/// Check the graph file once a second and reload it when it changes. On by default in Debug
+/// builds with a `path` in the graph source. The app turns it off in lockstep runs.
+pub var hot_reload = @import("builtin").mode == .debug;
+
+/// Pending result of the last failed reload, for the overlay and tests.
+pub fn reloadError() ?[]const u8 {
+    const h = &(host orelse return null);
+    if (h.diag.len == 0) return null;
+    return h.diag.message();
+}
+
+fn loadGraph(src: GraphSource) bool {
+    var d: rg.schema.Diag = .{};
+    host = rg.host.Host.init(alloc, &registry, src, &.{Rect.r(0, 0, 1, 1)}, &d) catch |err| {
+        std.debug.print("gfx: cannot load the render graph ({s}):\n{s}", .{ @errorName(err), d.message() });
+        return false;
+    };
+    return true;
+}
+
+/// Loads and checks the graph without a GPU (headless runs). Returns false after printing why not.
+pub fn initHeadless(src: GraphSource) bool {
+    return loadGraph(src);
 }
 
 // ----------------------------------------------------------------------------- frame state
-
-pub var headless = false;
 
 /// Logical canvas size (Godot "canvas_items" stretch with "expand" aspect on a 1280x720 base).
 pub var view_w: f32 = 1280;
@@ -532,10 +626,82 @@ pub var view_h: f32 = 720;
 var fb_w: i32 = 1280;
 var fb_h: i32 = 720;
 
-pub var bg: Canvas = .{};
-pub var world: Canvas = .{};
-pub var fg: Canvas = .{};
-pub var hud: Canvas = .{};
+const max_canvases = pl.max_layers * pl.max_outputs;
+var canvases: [max_canvases]Canvas = @splat(.{});
+var batches: [max_canvases]std.ArrayList(Batch) = @splat(.empty);
+/// Where draws to an unknown layer go. Never drawn.
+var sink: Canvas = .{};
+var warned_layers: std.ArrayList([]u8) = .empty;
+
+/// The canvas of a layer of the graph. For a layer with `per_output`, the one of output 0.
+/// An unknown name logs once and returns a canvas that is never drawn.
+pub fn layer(name: []const u8) *Canvas {
+    return layerFor(name, 0);
+}
+
+/// The canvas of `name` for `output`. Layers without `per_output` have one canvas for all outputs.
+pub fn layerFor(name: []const u8, output: u8) *Canvas {
+    return tryLayer(name, output) orelse {
+        for (warned_layers.items) |w| if (std.mem.eql(u8, w, name)) return &sink;
+        warned_layers.append(alloc, alloc.dupe(u8, name) catch @panic("oom")) catch @panic("oom");
+        std.debug.print("gfx: the render graph has no layer '{s}'; draws to it are dropped\n", .{name});
+        return &sink;
+    };
+}
+
+pub fn tryLayer(name: []const u8, output: u8) ?*Canvas {
+    const h = &(host orelse return null);
+    const li = h.plan.layerIndex(name) orelse return null;
+    const per = h.plan.layers[li].per_output;
+    return &canvases[@as(usize, li) * pl.max_outputs + (if (per) @min(output, pl.max_outputs - 1) else 0)];
+}
+
+/// Sets a uniform field of a fullscreen or present pass by "<pass name>.<field>". `value` is a
+/// float, a `Vec2`, a `Color` or an array of floats; it must have the field's float count. The
+/// value stays until it is set again. An unknown name is an error.
+pub fn setUniform(name: []const u8, value: anytype) rg.plan.Plan.SetError!void {
+    const h = &(host orelse return error.UnknownUniform);
+    var buf: [4]f32 = undefined;
+    const n = floats(value, &buf);
+    return h.plan.setUniform(registry.slice(), name, buf[0..n]);
+}
+
+fn floats(v: anytype, out: *[4]f32) usize {
+    const T = @TypeOf(v);
+    switch (@typeInfo(T)) {
+        .float, .comptime_float => {
+            out[0] = @floatCast(v);
+            return 1;
+        },
+        .int, .comptime_int => {
+            out[0] = @floatFromInt(v);
+            return 1;
+        },
+        .array => |a| {
+            inline for (0..a.len) |i| out[i] = @floatCast(v[i]);
+            return a.len;
+        },
+        .@"struct" => {
+            if (T == Vec2) {
+                out[0] = v.x;
+                out[1] = v.y;
+                return 2;
+            }
+            if (T == Color) {
+                out.* = .{ v.r, v.g, v.b, v.a };
+                return 4;
+            }
+            @compileError("setUniform: use a float, Vec2, Color or an array of floats");
+        },
+        else => @compileError("setUniform: use a float, Vec2, Color or an array of floats"),
+    }
+}
+
+/// Value of a uniform field, for tools and tests. Returns the float count, or null for an unknown name.
+pub fn getUniform(name: []const u8, out: *[4]f32) ?u8 {
+    const h = &(host orelse return null);
+    return h.plan.getUniform(registry.slice(), name, out);
+}
 
 pub const Light = struct {
     pos: Vec2,
@@ -544,35 +710,24 @@ pub const Light = struct {
     radius: f32,
     shadow: f32 = 0,
 };
+/// Scene lights and shadow casters of this frame, drawn by every `lights` pass.
 pub var lights: std.ArrayList(Light) = .empty;
 pub var occluders: std.ArrayList(Rect) = .empty;
 
-pub const Fog = struct {
-    color: Color,
-    depth: f32,
-    speed: f32,
-    alpha: f32,
-};
-/// Fog bands are interleaved with bg plates: `after_bg_seq` is the bg command count when queued.
-const FogDraw = struct { fog: Fog, at_cmd: u32 };
-var fogs: std.ArrayList(FogDraw) = .empty;
-
-pub var canvas_modulate: Color = .white;
-/// The world view, set with `setView` (normally by `camera.viewForRender`).
-pub var camera_center: Vec2 = .{};
-pub var camera_zoom: f32 = 1;
-pub var post_params: struct {
-    vignette: f32 = 0.5,
-    grain: f32 = 0.03,
-    danger: f32 = 0,
-    darkness: f32 = 0.2,
-    hero_uv: Vec2 = v2(0.5, 0.6),
-    fringe: f32 = 0.0018,
-} = .{};
-pub var glow_intensity: f32 = 0.75;
+/// Value of the `time` fields of effects (the grain of `post`, fog drift). The game sets it per frame.
 pub var time: f32 = 0;
 
-pub fn init() void {
+/// The camera of one output: where it looks and which layers it shows.
+pub const OutputView = struct {
+    /// World point at the middle of the output.
+    center: Vec2 = .{},
+    zoom: f32 = 1,
+    /// Bit `i` shows layer `i` of the graph.
+    layer_mask: u32 = 0xffff_ffff,
+};
+var out_views: [pl.max_outputs]OutputView = @splat(.{});
+
+pub fn init(src: GraphSource) void {
     if (headless) return;
     sg.setup(.{ .environment = sglue.environment(), .logger = .{ .func = sokol.log.func }, .uniform_buffer_size = 4 * 1024 * 1024, .view_pool_size = 2048, .image_pool_size = 1024 });
     const white = [4]u8{ 255, 255, 255, 255 };
@@ -580,11 +735,13 @@ pub fn init() void {
     smp_clamp = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
     smp_repeat = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .REPEAT, .wrap_v = .REPEAT });
     vbuf = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .write_transient = true }, .size = max_verts * @sizeOf(Vertex) });
-    makePipes();
     is_metal = switch (sg.queryBackend()) {
         .METAL_MACOS, .METAL_IOS, .METAL_SIMULATOR => true,
         else => false,
     };
+    origin_top_left = sg.queryFeatures().origin_top_left;
+    if (!loadGraph(src)) std.process.exit(1);
+    activate();
     if (prof.enabled) {
         sg.enableStats();
         prof.overlayInit();
@@ -592,6 +749,7 @@ pub fn init() void {
 }
 
 var is_metal = false;
+var origin_top_left = true;
 var last_gpu_seq: u64 = 0;
 
 extern fn gpu_timer_begin(queue: ?*const anyopaque) void;
@@ -616,6 +774,114 @@ pub fn fbSize() [2]i32 {
 pub fn backendName() []const u8 {
     if (headless) return "headless";
     return @tagName(sg.queryBackend());
+}
+
+// ----------------------------------------------------------------------------- activation
+
+const max_inline = 4;
+
+/// GPU objects of one step of the plan.
+const RtStep = struct {
+    /// Sprite pipelines (alpha, add) for canvas steps; the effect, light or present pipeline in `pipe`.
+    sprite: [2]sg.Pipeline = .{ .{}, .{} },
+    pipe: sg.Pipeline = .{},
+    /// Present: the same image into an RGBA8 target (screenshots), and the overlay layers on both.
+    pipe_off: sg.Pipeline = .{},
+    sprite_swap: [2]sg.Pipeline = .{ .{}, .{} },
+    n_fx: u8 = 0,
+    fx_id: [max_inline]u16 = undefined,
+    fx_pipe: [max_inline]sg.Pipeline = undefined,
+};
+var rt_steps: []RtStep = &.{};
+
+fn dest(plan: *const pl.Plan, a: pl.AttachUse) sg.PixelFormat {
+    return sgFormat(plan.slots[a.slot].format);
+}
+
+/// Builds the pipelines and forgets the images when the plan changed (a new graph, new outputs).
+fn activate() void {
+    const h = &(host.?);
+    for (slot_imgs) |*t| t.destroy();
+    if (slot_imgs.len > 0) alloc.free(slot_imgs);
+    if (rt_steps.len > 0) alloc.free(rt_steps);
+    const plan = &h.plan;
+    slot_imgs = alloc.alloc(Target, plan.slots.len) catch @panic("oom");
+    @memset(slot_imgs, .{});
+    rt_steps = alloc.alloc(RtStep, plan.steps.len) catch @panic("oom");
+    for (plan.steps, rt_steps) |st, *rt| {
+        rt.* = .{};
+        switch (st.data) {
+            .canvas => |cs| {
+                var fmts: [2]sg.PixelFormat = undefined;
+                for (cs.targets[0..cs.n_targets], 0..) |t, i| fmts[i] = dest(plan, t);
+                const d = Dest.of(fmts[0..cs.n_targets]);
+                const kind: PipeKind = if (cs.n_targets == 2) .sprite_mrt else .sprite;
+                rt.sprite[0] = pipeFor(.{ .kind = kind, .blend = .alpha, .dest = d });
+                rt.sprite[1] = pipeFor(.{ .kind = kind, .blend = .add, .dest = d });
+                for (registry.slice(), 0..) |e, ei| {
+                    if (e.kind != .inline_quad or rt.n_fx == max_inline) continue;
+                    rt.fx_id[rt.n_fx] = @intCast(ei);
+                    rt.fx_pipe[rt.n_fx] = pipeFor(.{ .kind = .effect, .effect = @intCast(ei), .blend = e.blend, .dest = d });
+                    rt.n_fx += 1;
+                }
+            },
+            .lights => |ls| rt.pipe = pipeFor(.{ .kind = .light, .dest = Dest.of(&.{dest(plan, ls.target)}) }),
+            .fullscreen => |fs| rt.pipe = pipeFor(.{ .kind = .effect, .effect = fs.effect, .blend = fs.blend, .dest = Dest.of(&.{dest(plan, fs.target)}) }),
+            .present => |ps| {
+                rt.pipe = pipeFor(.{ .kind = .effect, .effect = ps.effect, .blend = ps.blend, .dest = Dest.swap() });
+                rt.pipe_off = pipeFor(.{ .kind = .effect, .effect = ps.effect, .blend = ps.blend, .dest = Dest.of(&.{.RGBA8}) });
+                rt.sprite_swap[0] = pipeFor(.{ .kind = .sprite, .blend = .alpha, .dest = Dest.swap() });
+                rt.sprite_swap[1] = pipeFor(.{ .kind = .sprite, .blend = .add, .dest = Dest.swap() });
+                rt.sprite[0] = pipeFor(.{ .kind = .sprite, .blend = .alpha, .dest = Dest.of(&.{.RGBA8}) });
+                rt.sprite[1] = pipeFor(.{ .kind = .sprite, .blend = .add, .dest = Dest.of(&.{.RGBA8}) });
+            },
+        }
+    }
+    active_gen = h.generation;
+}
+
+fn realizeSlots() void {
+    const plan = &host.?.plan;
+    for (plan.slots, slot_imgs) |s, *img| {
+        const px = s.size.pixels(fb_w, fb_h);
+        img.make(px[0], px[1], sgFormat(s.format));
+    }
+}
+
+// ----------------------------------------------------------------------------- outputs
+
+/// Sets the part of the window each output fills (fractions, 1 to 4 outputs). `camera.viewForRender`
+/// calls this every frame; a change recompiles the graph for the new output count.
+pub fn setOutputs(viewports: []const Rect) void {
+    const h = &(host orelse return);
+    if (viewports.len == 0 or viewports.len > pl.max_outputs) return;
+    var same = h.plan.outputs == viewports.len;
+    if (same) for (viewports, 0..) |v, i| {
+        const o = h.plan.viewports[i];
+        if (v.pos.x != o.pos.x or v.pos.y != o.pos.y or v.size.x != o.size.x or v.size.y != o.size.y) same = false;
+    };
+    if (same) return;
+    if (!h.setOutputs(viewports)) std.debug.print("gfx: cannot compile the render graph for {d} outputs:\n{s}", .{ viewports.len, h.diag.message() });
+}
+
+pub fn outputCount() u8 {
+    const h = &(host orelse return 1);
+    return h.plan.outputs;
+}
+
+pub fn setOutputView(output: u8, v: OutputView) void {
+    if (output < pl.max_outputs) out_views[output] = v;
+}
+
+pub fn outputView(output: u8) OutputView {
+    return out_views[@min(output, pl.max_outputs - 1)];
+}
+
+/// Sets the view of output 0: `center` is the world point at the middle of the screen, `zoom`
+/// scales the world (2 shows half as much, twice as large). Screen-space passes ignore it.
+pub fn setView(center: Vec2, zoom: f32) void {
+    out_views[0].center = center;
+    out_views[0].zoom = zoom;
 }
 
 // ----------------------------------------------------------------------------- screenshots
@@ -695,7 +961,9 @@ fn readbackMetal(path: []const u8) void {
     writePng(path, px, rt_shot.w, rt_shot.h, false);
 }
 
-/// Call at the start of a rendered frame: resizes targets and clears all canvases.
+// ----------------------------------------------------------------------------- frame
+
+/// Call at the start of a rendered frame: reloads a changed graph file, resizes and clears all canvases.
 pub fn beginFrame() void {
     if (!headless) {
         fb_w = sapp.width();
@@ -704,58 +972,196 @@ pub fn beginFrame() void {
     const scale = @min(@as(f32, @floatFromInt(fb_w)) / 1280.0, @as(f32, @floatFromInt(fb_h)) / 720.0);
     view_w = @as(f32, @floatFromInt(fb_w)) / scale;
     view_h = @as(f32, @floatFromInt(fb_h)) / scale;
-    bg.reset();
-    world.reset();
-    fg.reset();
-    hud.reset();
+    if (host) |*h| {
+        if (hot_reload and !headless) {
+            const now_ms: u64 = @intFromFloat(sokol.time.ms(sokol.time.now()));
+            switch (h.poll(now_ms)) {
+                .unchanged => {},
+                .reloaded => std.debug.print("gfx: reloaded {s}\n", .{h.source.path orelse h.source.name}),
+                .rejected => std.debug.print("gfx: render graph reload failed, keeping the old graph:\n{s}\n", .{h.diag.message()}),
+            }
+        }
+        for (canvases[0 .. h.plan.layers.len * pl.max_outputs]) |*cv| cv.reset();
+    }
+    sink.reset();
     lights.clearRetainingCapacity();
     occluders.clearRetainingCapacity();
-    fogs.clearRetainingCapacity();
-}
-
-/// Sets the world view: `center` is the world point at the middle of the screen, `zoom` scales the
-/// world canvas (2 shows half as much, twice as large). The background, foreground and HUD canvases
-/// are in screen space and ignore it; a game that wants them to follow the camera reads `camera_center`.
-pub fn setView(center: Vec2, zoom: f32) void {
-    camera_center = center;
-    camera_zoom = zoom;
-}
-
-pub fn addFog(f: Fog) void {
-    fogs.append(alloc, .{ .fog = f, .at_cmd = @intCast(bg.cmds.items.len) }) catch @panic("oom");
 }
 
 // ----------------------------------------------------------------------------- frame execution
 
-const Batch = struct { pipe_idx: u1, view: sg.View, repeat: bool, first: u32, count: u32, src_cmd: u32 };
+const Batch = struct {
+    pipe_idx: u1 = 0,
+    view: sg.View = .{},
+    repeat: bool = false,
+    first: u32 = 0,
+    count: u32 = 0,
+    /// 0 for triangles, else 1 + registry index of an inline effect.
+    fx: u8 = 0,
+    fx_params: u32 = 0,
+};
 
 var frame_verts: std.ArrayList(Vertex) = .empty;
 
 fn flatten(cv: *Canvas, out: *std.ArrayList(Batch)) void {
+    out.clearRetainingCapacity();
     std.sort.insertion(Cmd, cv.cmds.items, {}, Canvas.lessThan);
-    for (cv.cmds.items, 0..) |cmd, ci| {
+    for (cv.cmds.items) |cmd| {
+        if (cmd.effect != 0) {
+            out.append(alloc, .{ .fx = cmd.effect, .fx_params = cmd.first }) catch @panic("oom");
+            continue;
+        }
         if (cmd.count == 0) continue;
         const first: u32 = @intCast(frame_verts.items.len);
         frame_verts.appendSlice(alloc, cv.verts.items[cmd.first .. cmd.first + cmd.count]) catch @panic("oom");
         const bidx = @intFromEnum(cmd.blend);
         if (out.items.len > 0) {
             const last = &out.items[out.items.len - 1];
-            if (last.pipe_idx == bidx and last.view.id == cmd.view.id and last.repeat == cmd.repeat and last.first + last.count == first and cmd.seq != std.math.maxInt(u32)) {
+            if (last.fx == 0 and last.pipe_idx == bidx and last.view.id == cmd.view.id and last.repeat == cmd.repeat and last.first + last.count == first) {
                 last.count += cmd.count;
                 continue;
             }
         }
-        out.append(alloc, .{ .pipe_idx = bidx, .view = cmd.view, .repeat = cmd.repeat, .first = first, .count = cmd.count, .src_cmd = @intCast(ci) }) catch @panic("oom");
+        out.append(alloc, .{ .pipe_idx = bidx, .view = cmd.view, .repeat = cmd.repeat, .first = first, .count = cmd.count }) catch @panic("oom");
     }
 }
 
-fn canvasXform() [4]f32 {
-    return .{ 2.0 / view_w, -2.0 / view_h, -1.0, 1.0 };
+/// Per-output numbers of this frame.
+const OutGeo = struct {
+    /// Logical size of the output.
+    vw: f32,
+    vh: f32,
+    xf_screen: [4]f32,
+    xf_world: [4]f32,
+    eye: Vec2,
+    zoom: f32,
+    mask: u32,
+    /// Pixel rectangle in the window: x, y, w, h.
+    px: [4]i32,
+    full: bool,
+    /// First vertex of the quads inline effects draw: screen space, then world space.
+    quad_screen: u32 = 0,
+    quad_world: u32 = 0,
+};
+var geo: [pl.max_outputs]OutGeo = undefined;
+
+fn computeGeo(plan: *const pl.Plan) void {
+    for (0..plan.outputs) |o| {
+        const vp = plan.viewports[o];
+        const v = out_views[o];
+        const vw = view_w * vp.size.x;
+        const vh = view_h * vp.size.y;
+        const z = v.zoom;
+        const x0: i32 = @intFromFloat(@round(vp.pos.x * @as(f32, @floatFromInt(fb_w))));
+        const y0: i32 = @intFromFloat(@round(vp.pos.y * @as(f32, @floatFromInt(fb_h))));
+        const w = pl.viewportPx(vp.size.x, fb_w);
+        const h = pl.viewportPx(vp.size.y, fb_h);
+        geo[o] = .{
+            .vw = vw,
+            .vh = vh,
+            .xf_screen = .{ 2.0 / vw, -2.0 / vh, -1.0, 1.0 },
+            // World coordinates -> NDC with the camera centred.
+            .xf_world = .{ 2.0 * z / vw, -2.0 * z / vh, (-v.center.x * z + vw * 0.5) * 2.0 / vw - 1.0, 1.0 - (-v.center.y * z + vh * 0.5) * 2.0 / vh },
+            .eye = v.center,
+            .zoom = z,
+            .mask = v.layer_mask,
+            .px = .{ x0, y0, w, h },
+            .full = x0 == 0 and y0 == 0 and w == fb_w and h == fb_h,
+        };
+    }
 }
 
-fn drawBatches(batches: []const Batch, pipes_for: [2]sg.Pipeline, xf: [4]f32) void {
+fn pushQuad(p0: Vec2, e: Vec2) u32 {
+    const first: u32 = @intCast(frame_verts.items.len);
+    const p = [6]Vec2{ p0, v2(e.x, p0.y), e, p0, e, v2(p0.x, e.y) };
+    const uv = [6]Vec2{ .{}, v2(1, 0), v2(1, 1), .{}, v2(1, 1), v2(0, 1) };
+    for (p, uv) |q, t| frame_verts.append(alloc, .{ .x = q.x, .y = q.y, .u = t.x, .v = t.y, .r = 1, .g = 1, .b = 1, .a = 1 }) catch @panic("oom");
+    return first;
+}
+
+/// Values the engine fills into uniform fields.
+const Fill = struct {
+    eye: Vec2,
+    xform: [4]f32,
+    draw: ?*const [8]f32 = null,
+    inputs: []const pl.InputUse = &.{},
+};
+
+fn putFloats(out: []u8, offset: usize, vals: []const f32) void {
+    for (vals, 0..) |v, i| @memcpy(out[offset + i * 4 ..][0..4], std.mem.asBytes(&v));
+}
+
+fn getFloat(buf: []const u8, offset: usize) f32 {
+    var x: f32 = 0;
+    @memcpy(std.mem.asBytes(&x), buf[offset..][0..4]);
+    return x;
+}
+
+/// Builds the bytes of one uniform block: the values of the pass (or the defaults), then the
+/// fields the engine fills.
+fn fillBlock(buf: *align(16) [256]u8, ed: *const EffectDesc, b: fxm.Block, shadow: ?[]const u8, f: Fill) []const u8 {
+    const out = buf[0..b.size];
+    if (shadow) |s| {
+        @memcpy(out, s[0..b.size]);
+    } else {
+        @memset(out, 0);
+        for (b.fields) |fl| {
+            if (fl.kind != .user and fl.kind != .per_texel) continue;
+            for (0..fl.count) |k| putFloats(out, fl.offset + k * 4, &.{fl.default[k] * fl.scale});
+        }
+    }
+    for (b.fields) |fl| switch (fl.kind) {
+        .user => {},
+        .flip => putFloats(out, fl.offset, &.{if (origin_top_left) 0 else 1}),
+        .time => putFloats(out, fl.offset, &.{time}),
+        .eye => putFloats(out, fl.offset, &.{ f.eye.x, f.eye.y }),
+        .xform => putFloats(out, fl.offset, &f.xform),
+        .draw => |d| if (f.draw) |dp| putFloats(out, fl.offset, dp[d .. d + fl.count]),
+        .per_texel => |n| {
+            const view = ed.textures[n].view;
+            for (f.inputs) |inp| {
+                if (inp.view != view) continue;
+                const img = slot_imgs[inp.slot];
+                const w: f32 = @floatFromInt(img.w);
+                const h: f32 = @floatFromInt(img.h);
+                for (0..fl.count) |k| {
+                    const v = getFloat(out, fl.offset + k * 4);
+                    putFloats(out, fl.offset + k * 4, &.{if (k == 0) v / w else if (k == 1) v / h else v});
+                }
+            }
+        },
+    };
+    return out;
+}
+
+fn applyBlocks(ed: *const EffectDesc, pass: ?*const pl.PassInfo, f: Fill) void {
+    var buf: [256]u8 align(16) = undefined;
+    for (ed.blocks, 0..) |b, bi| {
+        const shadow: ?[]const u8 = if (pass) |p| p.blocks[bi].data else null;
+        const bytes = fillBlock(&buf, ed, b, shadow, f);
+        sg.applyUniforms(b.slot, sg.asRange(bytes));
+    }
+}
+
+fn drawBatches(list: []const Batch, pipes_for: [2]sg.Pipeline, xf: [4]f32, rt: ?*const RtStep, g: *const OutGeo, canvas: *const Canvas, world: bool) void {
     var cur: i32 = -1;
-    for (batches) |b| {
+    for (list) |b| {
+        if (b.fx != 0) {
+            cur = -1;
+            const r = rt orelse continue;
+            const eid: u16 = b.fx - 1;
+            for (r.fx_id[0..r.n_fx], r.fx_pipe[0..r.n_fx]) |id, pipe| {
+                if (id != eid) continue;
+                const ed = &registry.items[eid];
+                sg.applyPipeline(pipe);
+                applyBlocks(ed, null, .{ .eye = g.eye, .xform = xf, .draw = &canvas.fx_params.items[b.fx_params] });
+                var bind = sg.Bindings{};
+                bind.vertex_buffers[0] = vbuf;
+                sg.applyBindings(bind);
+                sg.draw(if (world) g.quad_world else g.quad_screen, 6, 1);
+            }
+            continue;
+        }
         if (cur != b.pipe_idx) {
             sg.applyPipeline(pipes_for[b.pipe_idx]);
             sg.applyUniforms(shd_sprite.UB_vs_params, sg.asRange(&shd_sprite.VsParams{ .xform = xf }));
@@ -770,73 +1176,113 @@ fn drawBatches(batches: []const Batch, pipes_for: [2]sg.Pipeline, xf: [4]f32) vo
     }
 }
 
-fn offscreenPass(t: *Target, clear: ?Color) void {
+fn beginOffscreen(att: []const pl.AttachUse) void {
     var pa = sg.PassAction{};
-    if (clear) |cc| {
-        pa.colors[0] = .{ .load_action = .CLEAR, .clear_value = .{ .r = cc.r, .g = cc.g, .b = cc.b, .a = cc.a } };
-    } else {
-        pa.colors[0] = .{ .load_action = .LOAD };
+    var at = sg.Attachments{};
+    for (att, 0..) |u, i| {
+        if (u.clear) |cc| {
+            pa.colors[i] = .{ .load_action = .CLEAR, .clear_value = .{ .r = cc[0], .g = cc[1], .b = cc[2], .a = cc[3] } };
+        } else {
+            pa.colors[i] = .{ .load_action = .LOAD };
+        }
+        at.colors[i] = slot_imgs[u.slot].att;
     }
-    var att = sg.Attachments{};
-    att.colors[0] = t.att;
-    sg.beginPass(.{ .action = pa, .attachments = att });
+    sg.beginPass(.{ .action = pa, .attachments = at });
 }
 
-fn flipUniform() [4]f32 {
-    return .{ if (sg.queryFeatures().origin_top_left) 0 else 1, 0, 0, 0 };
+fn setViewport(g: *const OutGeo) void {
+    if (!g.full) sg.applyViewport(g.px[0], g.px[1], g.px[2], g.px[3], true);
+}
+
+fn drawEffectFullscreen(effect: u16, pass: *const pl.PassInfo, inputs: []const pl.InputUse, pipe: sg.Pipeline, g: *const OutGeo) void {
+    const ed = &registry.items[effect];
+    sg.applyPipeline(pipe);
+    applyBlocks(ed, pass, .{ .eye = g.eye, .xform = g.xf_screen, .inputs = inputs });
+    var bind = sg.Bindings{};
+    for (inputs) |inp| bind.views[inp.view] = slot_imgs[inp.slot].tex;
+    bind.samplers[ed.sampler_slot] = smp_clamp;
+    sg.applyBindings(bind);
+    sg.draw(0, 3, 1);
+}
+
+fn runLights(rt: *const RtStep, g: *const OutGeo, light_first: u32) void {
+    if (lights.items.len == 0) return;
+    sg.applyPipeline(rt.pipe);
+    sg.applyUniforms(shd_light.UB_vs_params, sg.asRange(&shd_light.VsParams{ .xform = g.xf_world }));
+    var bind = sg.Bindings{};
+    bind.vertex_buffers[0] = vbuf;
+    sg.applyBindings(bind);
+    var fsp: shd_light.FsParams = std.mem.zeroes(shd_light.FsParams);
+    const n = @min(occluders.items.len, 48);
+    for (occluders.items[0..n], 0..) |o, i| fsp.occ[i] = .{ o.pos.x, o.pos.y, o.end().x, o.end().y };
+    fsp.count = .{ @floatFromInt(n), 0, 0, 0 };
+    const z = g.zoom;
+    for (lights.items, 0..) |l, i| {
+        const sx = l.pos.x - g.eye.x;
+        const sy = l.pos.y - g.eye.y;
+        if (@abs(sx) - l.radius > g.vw * 0.5 / z or @abs(sy) - l.radius > g.vh * 0.5 / z) continue;
+        fsp.light = .{ l.pos.x, l.pos.y, l.radius, l.shadow };
+        fsp.color = .{ l.color.r * l.energy, l.color.g * l.energy, l.color.b * l.energy, 1 };
+        sg.applyUniforms(shd_light.UB_fs_params, sg.asRange(&fsp));
+        sg.draw(light_first + @as(u32, @intCast(i)) * 6, 6, 1);
+    }
+}
+
+fn runPresent(plan: *const pl.Plan, ps: pl.PresentStep, rt: *const RtStep, g: *const OutGeo, pass: *const pl.PassInfo, shot: ?[]const u8, metal_shot: bool) void {
+    const inputs = ps.inputs[0..ps.n_inputs];
+    if (metal_shot) {
+        var pa = sg.PassAction{};
+        pa.colors[0] = .{ .load_action = if (ps.first) .CLEAR else .LOAD, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 1 } };
+        var att = sg.Attachments{};
+        att.colors[0] = rt_shot.att;
+        sg.beginPass(.{ .action = pa, .attachments = att });
+        setViewport(g);
+        drawEffectFullscreen(ps.effect, pass, inputs, rt.pipe_off, g);
+        for (ps.overlay[0..ps.n_overlay]) |cid| drawBatches(batches[cid].items, rt.sprite, g.xf_screen, null, g, &canvases[cid], false);
+        sg.endPass();
+    }
+    var pa = sg.PassAction{};
+    pa.colors[0] = .{ .load_action = if (ps.first) .CLEAR else .LOAD, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 1 } };
+    sg.beginPass(.{ .action = pa, .swapchain = sglue.swapchain() });
+    setViewport(g);
+    drawEffectFullscreen(ps.effect, pass, inputs, rt.pipe, g);
+    for (ps.overlay[0..ps.n_overlay]) |cid| drawBatches(batches[cid].items, rt.sprite_swap, g.xf_screen, null, g, &canvases[cid], false);
+    _ = plan;
+    if (ps.last) {
+        if (!g.full) sg.applyViewport(0, 0, fb_w, fb_h, true);
+        if (shot != null and !is_metal) {
+            if (gl_capture and sg.queryBackend() == .GLCORE) captureGl(shot.?) else std.debug.print("gfx: screenshots are not supported on {s}\n", .{@tagName(sg.queryBackend())});
+        }
+        prof.drawOverlay(fb_w, fb_h);
+    }
+    sg.endPass();
 }
 
 pub fn endFrame() void {
     if (headless) return;
-    const pw = fb_w;
-    const ph = fb_h;
-    // Half float: the hero's brightness lift exceeds 1.0 before the canvas tint brings it back.
-    rt_albedo.make(pw, ph, LIGHT_FMT);
-    rt_lit.make(pw, ph, RGBA8);
-    rt_light.make(pw, ph, LIGHT_FMT);
-    rt_scene.make(pw, ph, RGBA8);
-    rt_post.make(pw, ph, RGBA8);
-    {
-        var w = pw;
-        var h = ph;
-        for (0..4) |i| {
-            w = @max(1, @divTrunc(w, 2));
-            h = @max(1, @divTrunc(h, 2));
-            rt_glow[i].make(w, h, LIGHT_FMT);
-            rt_glow_tmp[i].make(w, h, LIGHT_FMT);
-        }
-    }
+    const h = &(host orelse return);
+    if (h.generation != active_gen) activate();
+    const plan = &h.plan;
+    realizeSlots();
 
-    // Pack every canvas into one vertex stream.
+    // Pack every canvas that a pass draws into one vertex stream.
     const zpack = prof.zone("gfx.pack");
     frame_verts.clearRetainingCapacity();
-    var b_bg: std.ArrayList(Batch) = .empty;
-    var b_world: std.ArrayList(Batch) = .empty;
-    var b_fg: std.ArrayList(Batch) = .empty;
-    var b_hud: std.ArrayList(Batch) = .empty;
-    defer {
-        b_bg.deinit(alloc);
-        b_world.deinit(alloc);
-        b_fg.deinit(alloc);
-        b_hud.deinit(alloc);
+    for (0..max_canvases) |i| {
+        if (plan.canvas_used[i]) flatten(&canvases[i], &batches[i]);
     }
-    // bg commands are never re-sorted (all z 0) so fog insertion points stay valid.
-    flatten(&bg, &b_bg);
-    flatten(&world, &b_world);
-    flatten(&fg, &b_fg);
-    flatten(&hud, &b_hud);
+    computeGeo(plan);
     const light_first: u32 = @intCast(frame_verts.items.len);
     for (lights.items) |l| {
         const r = l.radius;
         const p = [6]Vec2{ l.pos.add(v2(-r, -r)), l.pos.add(v2(r, -r)), l.pos.add(v2(r, r)), l.pos.add(v2(-r, -r)), l.pos.add(v2(r, r)), l.pos.add(v2(-r, r)) };
         for (p) |q| frame_verts.append(alloc, .{ .x = q.x, .y = q.y, .u = 0, .v = 0, .r = 0, .g = 0, .b = 0, .a = 0 }) catch @panic("oom");
     }
-    const fog_first: u32 = @intCast(frame_verts.items.len);
-    {
-        const e = v2(view_w, view_h);
-        const p = [6]Vec2{ .{}, v2(e.x, 0), e, .{}, e, v2(0, e.y) };
-        const uv = [6]Vec2{ .{}, v2(1, 0), v2(1, 1), .{}, v2(1, 1), v2(0, 1) };
-        for (p, uv) |q, t| frame_verts.append(alloc, .{ .x = q.x, .y = q.y, .u = t.x, .v = t.y, .r = 1, .g = 1, .b = 1, .a = 1 }) catch @panic("oom");
+    for (0..plan.outputs) |o| {
+        const g = &geo[o];
+        g.quad_screen = pushQuad(.{}, v2(g.vw, g.vh));
+        const half = v2(g.vw, g.vh).scale(0.5 / g.zoom);
+        g.quad_world = pushQuad(g.eye.sub(half), g.eye.add(half));
     }
     if (frame_verts.items.len > max_verts) {
         std.debug.print("gfx: vertex overflow ({d})\n", .{frame_verts.items.len});
@@ -845,158 +1291,37 @@ pub fn endFrame() void {
     sg.writeBufferTransient(.{ .src = .{ .data = .{ .ptr = frame_verts.items.ptr, .size = frame_verts.items.len * @sizeOf(Vertex) } }, .dst = .{ .buffer = vbuf }, .size = frame_verts.items.len * @sizeOf(Vertex) });
     zpack.end();
 
-    const xf_screen = canvasXform();
-    // World coordinates -> NDC with the camera centred.
-    const z = camera_zoom;
-    const xf_world = [4]f32{ 2.0 * z / view_w, -2.0 * z / view_h, (-camera_center.x * z + view_w * 0.5) * 2.0 / view_w - 1.0, 1.0 - (-camera_center.y * z + view_h * 0.5) * 2.0 / view_h };
-
-    // 1. background layer (sky, plates, fog) into the scene target.
-    const zbg = prof.zone("gfx.bg");
-    offscreenPass(&rt_scene, Color.black);
-    {
-        var fi: usize = 0;
-        var start: usize = 0;
-        for (b_bg.items, 0..) |b, i| {
-            while (fi < fogs.items.len and fogs.items[fi].at_cmd <= b.src_cmd) : (fi += 1) {
-                drawBatches(b_bg.items[start..i], pipes.sprite_off, xf_screen);
-                start = i;
-                drawFog(fogs.items[fi].fog, fog_first, xf_screen);
-            }
-        }
-        drawBatches(b_bg.items[start..], pipes.sprite_off, xf_screen);
-        while (fi < fogs.items.len) : (fi += 1) drawFog(fogs.items[fi].fog, fog_first, xf_screen);
-    }
-    sg.endPass();
-    zbg.end();
-
-    // 2. world albedo + lit mask.
-    const zworld = prof.zone("gfx.world");
-    {
-        var pa = sg.PassAction{};
-        pa.colors[0] = .{ .load_action = .CLEAR, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 0 } };
-        pa.colors[1] = .{ .load_action = .CLEAR, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 0 } };
-        var att = sg.Attachments{};
-        att.colors[0] = rt_albedo.att;
-        att.colors[1] = rt_lit.att;
-        sg.beginPass(.{ .action = pa, .attachments = att });
-        drawBatches(b_world.items, pipes.sprite_mrt, xf_world);
-        sg.endPass();
-    }
-    zworld.end();
-
-    // 3. lights.
-    const zlights = prof.zone("gfx.lights");
-    offscreenPass(&rt_light, Color.transparent);
-    if (lights.items.len > 0) {
-        sg.applyPipeline(pipes.light);
-        sg.applyUniforms(shd_light.UB_vs_params, sg.asRange(&shd_light.VsParams{ .xform = xf_world }));
-        var bind = sg.Bindings{};
-        bind.vertex_buffers[0] = vbuf;
-        sg.applyBindings(bind);
-        var fsp: shd_light.FsParams = std.mem.zeroes(shd_light.FsParams);
-        const n = @min(occluders.items.len, 48);
-        for (occluders.items[0..n], 0..) |o, i| fsp.occ[i] = .{ o.pos.x, o.pos.y, o.end().x, o.end().y };
-        fsp.count = .{ @floatFromInt(n), 0, 0, 0 };
-        for (lights.items, 0..) |l, i| {
-            const sx = l.pos.x - camera_center.x;
-            const sy = l.pos.y - camera_center.y;
-            if (@abs(sx) - l.radius > view_w * 0.5 / z or @abs(sy) - l.radius > view_h * 0.5 / z) continue;
-            fsp.light = .{ l.pos.x, l.pos.y, l.radius, l.shadow };
-            fsp.color = .{ l.color.r * l.energy, l.color.g * l.energy, l.color.b * l.energy, 1 };
-            sg.applyUniforms(shd_light.UB_fs_params, sg.asRange(&fsp));
-            sg.draw(light_first + @as(u32, @intCast(i)) * 6, 6, 1);
-        }
-    }
-    sg.endPass();
-
-    zlights.end();
-
-    // 4. composite world onto the scene, then the foreground layer.
-    const zcomp = prof.zone("gfx.composite");
-    offscreenPass(&rt_scene, null);
-    sg.applyPipeline(pipes.composite);
-    sg.applyUniforms(shd_composite.UB_vs_params, sg.asRange(&shd_composite.VsParams{ .flip = flipUniform() }));
-    sg.applyUniforms(shd_composite.UB_fs_params, sg.asRange(&shd_composite.FsParams{ .modulate = .{ canvas_modulate.r, canvas_modulate.g, canvas_modulate.b, 1 } }));
-    {
-        var bind = sg.Bindings{};
-        bind.views[shd_composite.VIEW_albedo_tex] = rt_albedo.tex;
-        bind.views[shd_composite.VIEW_lit_tex] = rt_lit.tex;
-        bind.views[shd_composite.VIEW_light_tex] = rt_light.tex;
-        bind.samplers[shd_composite.SMP_smp] = smp_clamp;
-        sg.applyBindings(bind);
-        sg.draw(0, 3, 1);
-    }
-    drawBatches(b_fg.items, pipes.sprite_off, xf_screen);
-    sg.endPass();
-    zcomp.end();
-
-    // 5. post grade.
-    const zpost = prof.zone("gfx.post");
-    offscreenPass(&rt_post, null);
-    sg.applyPipeline(pipes.post);
-    sg.applyUniforms(shd_post.UB_vs_params, sg.asRange(&shd_post.VsParams{ .flip = flipUniform() }));
-    {
-        const pp = post_params;
-        sg.applyUniforms(shd_post.UB_fs_params, sg.asRange(&shd_post.FsParams{
-            .a = .{ pp.vignette, pp.grain, pp.danger, pp.darkness },
-            .b = .{ pp.hero_uv.x, pp.hero_uv.y, pp.fringe, time },
-            .flipv = flipUniform(),
-        }));
-        var bind = sg.Bindings{};
-        bind.views[shd_post.VIEW_screen] = rt_scene.tex;
-        bind.samplers[shd_post.SMP_smp] = smp_clamp;
-        sg.applyBindings(bind);
-        sg.draw(0, 3, 1);
-    }
-    sg.endPass();
-
-    zpost.end();
-
-    // 6. glow chain.
-    const zglow = prof.zone("gfx.glow");
-    var src = rt_post.tex;
-    var sw: f32 = @floatFromInt(pw);
-    var sh: f32 = @floatFromInt(ph);
-    for (0..4) |i| {
-        offscreenPass(&rt_glow[i], null);
-        sg.applyPipeline(pipes.bloom_down);
-        sg.applyUniforms(shd_bloom.UB_vs_params, sg.asRange(&shd_bloom.VsParams{ .flip = flipUniform() }));
-        sg.applyUniforms(shd_bloom.UB_down_params, sg.asRange(&shd_bloom.DownParams{ .texel_mode = .{ 0.5 / sw, 0.5 / sh, if (i == 0) 1 else 0, 0 } }));
-        bindOne(shd_bloom.VIEW_src, src);
-        sg.draw(0, 3, 1);
-        sg.endPass();
-        const gw: f32 = @floatFromInt(rt_glow[i].w);
-        const gh: f32 = @floatFromInt(rt_glow[i].h);
-        blurPass(&rt_glow_tmp[i], rt_glow[i].tex, .{ 1.0 / gw, 0, 0, 0 });
-        blurPass(&rt_glow[i], rt_glow_tmp[i].tex, .{ 0, 1.0 / gh, 0, 0 });
-        src = rt_glow[i].tex;
-        sw = gw;
-        sh = gh;
-    }
-
-    zglow.end();
-
-    // 7. final image + HUD on the swapchain; with a screenshot pending, once more into an RGBA8 target.
-    const zfinal = prof.zone("gfx.final");
     const shot = shotPeek();
     const metal_shot = shot != null and is_metal;
-    if (metal_shot) {
-        rt_shot.make(pw, ph, RGBA8);
-        offscreenPass(&rt_shot, Color.black);
-        drawFinalImage(pipes.bloom_final_off);
-        drawBatches(b_hud.items, pipes.sprite_off, xf_screen);
-        sg.endPass();
+    if (metal_shot) rt_shot.make(fb_w, fb_h, .RGBA8);
+
+    for (plan.steps, rt_steps) |*st, *rt| {
+        const zone = prof.zoneNamed(st.zone);
+        defer zone.end();
+        const g = &geo[st.output];
+        switch (st.data) {
+            .canvas => |cs| {
+                if (st.begin) beginOffscreen(cs.targets[0..cs.n_targets]);
+                if (pl.visible(cs, g.mask)) {
+                    const world = cs.space == .world;
+                    drawBatches(batches[cs.canvas].items, rt.sprite, if (world) g.xf_world else g.xf_screen, rt, g, &canvases[cs.canvas], world);
+                }
+                if (st.end) sg.endPass();
+            },
+            .lights => |ls| {
+                if (st.begin) beginOffscreen(&.{ls.target});
+                runLights(rt, g, light_first);
+                if (st.end) sg.endPass();
+            },
+            .fullscreen => |fs| {
+                if (st.begin) beginOffscreen(&.{fs.target});
+                drawEffectFullscreen(fs.effect, &plan.passes[st.pass], fs.inputs[0..fs.n_inputs], rt.pipe, g);
+                if (st.end) sg.endPass();
+            },
+            .present => |ps| runPresent(plan, ps, rt, g, &plan.passes[st.pass], shot, metal_shot),
+        }
     }
-    var pa = sg.PassAction{};
-    pa.colors[0] = .{ .load_action = .CLEAR, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 1 } };
-    sg.beginPass(.{ .action = pa, .swapchain = sglue.swapchain() });
-    drawFinalImage(pipes.bloom_final);
-    drawBatches(b_hud.items, pipes.sprite_swap, xf_screen);
-    if (shot != null and !is_metal) {
-        if (gl_capture and sg.queryBackend() == .GLCORE) captureGl(shot.?) else std.debug.print("gfx: screenshots are not supported on {s}\n", .{@tagName(sg.queryBackend())});
-    }
-    prof.drawOverlay(fb_w, fb_h);
-    sg.endPass();
+
     if (prof.enabled) {
         const st = sg.queryStats().cur_frame;
         prof.counter("gpu.passes", st.num_passes);
@@ -1007,6 +1332,7 @@ pub fn endFrame() void {
         prof.counter("gpu.buffer_writes", st.num_write_buffer_transient);
         prof.counter("gfx.vertices", frame_verts.items.len);
     }
+    const zfinal = prof.zone("gfx.commit");
     const queue = if (gpuTiming()) sg.mtlCommandQueue() else null;
     if (gpuTiming()) gpu_timer_end();
     sg.commit();
@@ -1020,59 +1346,12 @@ pub fn endFrame() void {
     }
     zfinal.end();
     if (shot) |path| {
-        // Its own zone: the blocking readback and PNG encode would otherwise skew gfx.final.
+        // Its own zone: the blocking readback and PNG encode would otherwise skew gfx.commit.
         const zshot = prof.zone("gfx.screenshot");
         if (metal_shot) readbackMetal(path);
         shotPop();
         zshot.end();
     }
-}
-
-fn drawFinalImage(pipe: sg.Pipeline) void {
-    sg.applyPipeline(pipe);
-    sg.applyUniforms(shd_bloom.UB_vs_params, sg.asRange(&shd_bloom.VsParams{ .flip = flipUniform() }));
-    sg.applyUniforms(shd_bloom.UB_final_params, sg.asRange(&shd_bloom.FinalParams{ .glow = .{ glow_intensity * 0.5, 0, 0, 0 } }));
-    var bind = sg.Bindings{};
-    bind.views[shd_bloom.VIEW_base_tex] = rt_post.tex;
-    bind.views[shd_bloom.VIEW_g1] = rt_glow[0].tex;
-    bind.views[shd_bloom.VIEW_g2] = rt_glow[1].tex;
-    bind.views[shd_bloom.VIEW_g3] = rt_glow[2].tex;
-    bind.views[shd_bloom.VIEW_g4] = rt_glow[3].tex;
-    bind.samplers[shd_bloom.SMP_smp] = smp_clamp;
-    sg.applyBindings(bind);
-    sg.draw(0, 3, 1);
-}
-
-fn bindOne(slot: usize, view: sg.View) void {
-    var bind = sg.Bindings{};
-    bind.views[slot] = view;
-    bind.samplers[0] = smp_clamp;
-    sg.applyBindings(bind);
-}
-
-fn blurPass(dst: *Target, src: sg.View, dir: [4]f32) void {
-    offscreenPass(dst, null);
-    sg.applyPipeline(pipes.bloom_blur);
-    sg.applyUniforms(shd_bloom.UB_vs_params, sg.asRange(&shd_bloom.VsParams{ .flip = flipUniform() }));
-    sg.applyUniforms(shd_bloom.UB_blur_params, sg.asRange(&shd_bloom.BlurParams{ .dir = dir }));
-    bindOne(shd_bloom.VIEW_src, src);
-    sg.draw(0, 3, 1);
-    sg.endPass();
-}
-
-fn drawFog(f: Fog, first: u32, xf: [4]f32) void {
-    if (f.alpha <= 0.01) return;
-    sg.applyPipeline(pipes.fog);
-    sg.applyUniforms(shd_fog.UB_vs_params, sg.asRange(&shd_fog.VsParams{ .xform = xf }));
-    sg.applyUniforms(shd_fog.UB_fs_params, sg.asRange(&shd_fog.FsParams{
-        .color = .{ f.color.r, f.color.g, f.color.b, f.color.a },
-        .cam_depth = .{ camera_center.x, camera_center.y, f.depth, f.speed },
-        .misc = .{ time, 1.0, f.alpha, 0 },
-    }));
-    var bind = sg.Bindings{};
-    bind.vertex_buffers[0] = vbuf;
-    sg.applyBindings(bind);
-    sg.draw(first, 6, 1);
 }
 
 /// Logical -> framebuffer pixel scale, for code that needs device pixels (screenshots).

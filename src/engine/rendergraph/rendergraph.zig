@@ -1,0 +1,11 @@
+//! Render graph: the data-driven frame pipeline. See `schema.zig` for the file format,
+//! `effects.zig` for the shaders a graph can name, `plan.zig` for the compiler and `host.zig` for
+//! loading and hot reload. `gfx.zig` runs the plan on the GPU.
+pub const schema = @import("schema.zig");
+pub const effects = @import("effects.zig");
+pub const plan = @import("plan.zig");
+pub const host = @import("host.zig");
+
+test {
+    _ = @import("tests.zig");
+}

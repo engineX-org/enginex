@@ -1,0 +1,29 @@
+// Two outputs of one world. "bg" and "hud" are recorded once per output, "world" and "secret"
+// once for both. Output 1 hides the "secret" layer through its layer mask.
+.{
+    .layers = .{
+        .{ .name = "bg", .per_output = true },
+        .{ .name = "world" },
+        .{ .name = "secret" },
+        .{ .name = "hud", .per_output = true },
+    },
+    .targets = .{
+        .{ .name = "scene", .clear = .{ 0, 0, 0, 1 } },
+        .{ .name = "out" },
+    },
+    .passes = .{
+        .{ .name = "bg", .kind = .{ .canvas = .{ .layer = "bg", .space = .screen, .targets = .{"scene"} } } },
+        .{ .name = "world", .kind = .{ .canvas = .{ .layer = "world", .space = .world, .targets = .{"scene"} } } },
+        .{ .name = "secret", .kind = .{ .canvas = .{ .layer = "secret", .space = .world, .targets = .{"scene"} } } },
+        .{ .name = "grade", .kind = .{ .fullscreen = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "scene" }}, .target = "out", .set = .{
+            .{ .name = "vignette", .value = .{0.35} },
+            .{ .name = "grain", .value = .{0} },
+        } } } },
+        .{ .name = "final", .kind = .{ .present = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "out" }}, .layers = .{"hud"}, .set = .{
+            .{ .name = "vignette", .value = .{0} },
+            .{ .name = "grain", .value = .{0} },
+            .{ .name = "darkness", .value = .{0} },
+            .{ .name = "fringe", .value = .{0} },
+        } } } },
+    },
+}
