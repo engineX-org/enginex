@@ -1,0 +1,24 @@
+//! Minimal 2D engine: sokol for windowing, graphics and audio; Box2D for 2D physics; a
+//! Jolt-shaped seam for 3D physics. The game sits on top in src/game.
+pub const sokol = @import("sokol");
+pub const b2 = @import("box2d");
+pub const c = @import("cdeps");
+pub const build_options = @import("build_options");
+
+pub const math = @import("math.zig");
+pub const fileio = @import("fileio.zig");
+pub const gfx = @import("gfx.zig");
+pub const text = @import("text.zig");
+pub const audio = @import("audio.zig");
+pub const input = @import("input.zig");
+pub const gamepad = @import("gamepad.zig");
+pub const physics2d = @import("physics2d.zig");
+pub const physics3d = @import("physics3d.zig");
+pub const fx = @import("fx.zig");
+pub const app = @import("app.zig");
+
+test {
+    _ = physics3d;
+    _ = input;
+    _ = text;
+}

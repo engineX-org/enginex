@@ -1,0 +1,161 @@
+//! Courier on the Zig engine.
+//!
+//!   zig build run                                   play
+//!   zig build run -- --headless --autopilot=full    regression run, exits non-zero when stuck
+//!   zig build run -- --headless --probe=mech_probe  mechanics probe (also jump_probe)
+//!   zig build -Dgl=true run -- --autopilot=full --shots=/abs/dir   windowed run with screenshots
+const std = @import("std");
+const e = @import("engine");
+const build_options = e.build_options;
+const Game = @import("game/game.zig").Game;
+const ap_mod = @import("game/autopilot.zig");
+const gfx = e.gfx;
+
+const Driver = union(enum) {
+    none,
+    autopilot: ap_mod.Autopilot,
+    mech: ap_mod.MechProbe,
+    jump: ap_mod.JumpProbe,
+};
+
+const Ctx = struct {
+    game: *Game,
+    driver: Driver = .none,
+    proto: Driver = .none,
+};
+
+var ctx: Ctx = undefined;
+
+fn startDriver(c: *Ctx) void {
+    c.driver = c.proto;
+    switch (c.driver) {
+        .none => {},
+        .autopilot => c.game.autopilot_on = true,
+        .mech => |*p| p.start(c.game),
+        .jump => |*p| p.start(c.game),
+    }
+}
+
+fn init(p: *anyopaque) void {
+    const c: *Ctx = @ptrCast(@alignCast(p));
+    c.game.create();
+    startDriver(c);
+    if (build_options.gl) gfx.capture_hook = captureShot;
+}
+
+fn tick(p: *anyopaque, dt: f32, real_dt: f32) void {
+    const c: *Ctx = @ptrCast(@alignCast(p));
+    const g = c.game;
+    if (g.quit_requested) {
+        e.app.requestQuit(0);
+        return;
+    }
+    if (g.reload_requested) {
+        // get_tree().reload_current_scene(): rebuild everything, settings survive on disk.
+        g.destroy();
+        e.app.time_scale = 1.0;
+        g.create();
+        startDriver(c);
+        return;
+    }
+    g.physicsTick(dt, real_dt);
+    switch (c.driver) {
+        .none => {},
+        .autopilot => |*a| a.tick(g, dt),
+        .mech => |*m| m.tick(g),
+        .jump => |*j| j.tick(g),
+    }
+}
+
+fn render(p: *anyopaque, alpha: f32, _: f32) void {
+    const c: *Ctx = @ptrCast(@alignCast(p));
+    if (gfx.headless) return;
+    c.game.render(alpha);
+}
+
+fn shutdown(_: *anyopaque) void {}
+
+// --------------------------------------------------------------------------- screenshots
+
+extern "c" fn glReadPixels(x: c_int, y: c_int, w: c_int, h: c_int, format: c_uint, typ: c_uint, data: ?*anyopaque) void;
+
+fn captureShot() void {
+    if (!build_options.gl) return;
+    const name = ap_mod.pending_shot orelse return;
+    ap_mod.pending_shot = null;
+    const dir = ap_mod.shots_dir orelse return;
+    const w = e.sokol.app.width();
+    const h = e.sokol.app.height();
+    const n: usize = @intCast(w * h * 4);
+    const px = e.fileio.alloc.alloc(u8, n) catch return;
+    defer e.fileio.alloc.free(px);
+    glReadPixels(0, 0, w, h, 0x1908, 0x1401, px.ptr); // GL_RGBA, GL_UNSIGNED_BYTE
+    var path_buf: [600]u8 = undefined;
+    const path = std.fmt.bufPrintSentinel(&path_buf, "{s}/{s}.png", .{ dir, name }, 0) catch return;
+    e.c.stbi_flip_vertically_on_write(1);
+    _ = e.c.stbi_write_png(path.ptr, w, h, 4, px.ptr, w * 4);
+}
+
+// --------------------------------------------------------------------------- main
+
+fn argValue(args: []const [:0]const u8, name: []const u8) ?[]const u8 {
+    for (args) |a| {
+        if (std.mem.startsWith(u8, a, "--") and std.mem.startsWith(u8, a[2..], name) and a.len > name.len + 2 and a[name.len + 2] == '=') {
+            return a[name.len + 3 ..];
+        }
+    }
+    return null;
+}
+
+fn hasFlag(args: []const [:0]const u8, name: []const u8) bool {
+    for (args) |a| {
+        if (std.mem.startsWith(u8, a, "--") and std.mem.eql(u8, a[2..], name)) return true;
+    }
+    return argValue(args, name) != null;
+}
+
+/// The art and audio live in the Godot project; find it from the working directory.
+fn findAssets(args: []const [:0]const u8) void {
+    if (argValue(args, "assets")) |a| return e.fileio.setAssetRoot(a);
+    for ([_][:0]const u8{ "../game", "game", "../../game" }) |cand| {
+        var buf: [256]u8 = undefined;
+        const probe = std.fmt.bufPrintSentinel(&buf, "{s}/project.godot", .{cand}, 0) catch continue;
+        if (e.fileio.exists(probe)) return e.fileio.setAssetRoot(cand);
+    }
+    std.debug.print("courier: cannot find the game assets (run from engine/ or pass --assets=<path to game/>)\n", .{});
+    std.process.exit(2);
+}
+
+pub fn main(init_: std.process.Init) !void {
+    const args = try init_.minimal.args.toSlice(init_.arena.allocator());
+    findAssets(args);
+    const headless = hasFlag(args, "headless");
+    if (argValue(args, "seed")) |sd| @import("game/game.zig").seed_override = std.fmt.parseInt(u64, sd, 10) catch null;
+    var game: Game = undefined;
+    ctx = .{ .game = &game };
+    if (hasFlag(args, "autopilot")) {
+        ctx.proto = .{ .autopilot = .{ .opts = .{
+            .sloppy = hasFlag(args, "sloppy"),
+            .shots_dir = argValue(args, "shots"),
+            .log_path = argValue(args, "log"),
+        } } };
+        ap_mod.shots_dir = argValue(args, "shots");
+        if (ap_mod.shots_dir) |d| {
+            var buf: [512]u8 = undefined;
+            e.fileio.makeDir(std.fmt.bufPrintSentinel(&buf, "{s}", .{d}, 0) catch "");
+            if (!build_options.gl) std.debug.print("courier: --shots needs a GL build (zig build -Dgl=true); skipping screenshots\n", .{});
+        }
+    }
+    if (argValue(args, "probe")) |pr| {
+        if (std.mem.eql(u8, pr, "mech_probe")) ctx.proto = .{ .mech = .{} } else if (std.mem.eql(u8, pr, "jump_probe")) ctx.proto = .{ .jump = .{} } else {
+            std.debug.print("courier: unknown probe {s}\n", .{pr});
+            std.process.exit(2);
+        }
+    }
+    const code = e.app.run(.{ .ctx = &ctx, .init = init, .tick = tick, .render = render, .shutdown = shutdown }, .{
+        .title = "Courier — Chapter I: The Seal of Veyra",
+        .headless = headless,
+        .audio = !headless,
+    });
+    std.process.exit(code);
+}
