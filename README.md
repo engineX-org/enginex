@@ -1084,15 +1084,27 @@ Set `PKG_CONFIG_LIBDIR` as shown. Zig runs the host pkg-config, and without the
 restriction it
 can pick host libraries of the wrong format. `check-cross` does not need Nix.
 
-## Plugging in Jolt
+## 3D physics (Jolt)
 
-`physics3d.zig` defines `World3D` with the calls a Jolt backend needs: add and
-remove bodies,
-set and read positions and velocities, step, ray cast. The steps for adding the
-Jolt backend
-are at the top of that file. `zig build -Djolt=true` fails with a pointer to
-those steps until
-the backend exists.
+`engine.physics3d` runs Jolt Physics v5.7.0 (jrouwe/JoltPhysics, commit
+cf16769) through the joltc C API (amerkoleci/joltc, commit add2fad). Both are
+MIT, pinned in `build.zig.zon` and built unmodified by `build_jolt.zig` with
+Zig's libc++.
+
+The API mirrors 2D physics: `Body3D` (static, kinematic, dynamic,
+character), `Collider3D` (box, sphere, capsule, cylinder, convex hull, mesh
+from `physics3d.addMesh`), layers through `physics3d.Layers(Layer)`, sensors
+and collision events with the same script hooks, and the queries `raycast`,
+`shapeCast`, `overlap`, `cameraProbe` and `teleport`. The character kind uses
+Jolt's CharacterVirtual: slopes up to `max_slope_deg`, stairs up to
+`step_height`, and ground state in `CharacterState3D`.
+
+Jolt's jobs run on the ECS worker pool; no extra threads start. The same
+inputs give the same results on any worker count and on macOS and Linux.
+
+    zig build test-physics3d
+    zig build physics3d-demo
+    zig build -Doptimize=ReleaseFast physics3d-bench
 
 ## Differences from the Godot build
 
