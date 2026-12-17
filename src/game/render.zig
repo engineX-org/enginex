@@ -45,8 +45,8 @@ const LAYERS = [_]Layer{
 };
 
 pub fn draw(g: *Game, alpha: f32) void {
-    const cam = g.camCenter(alpha);
-    gfx.camera_center = cam;
+    // The brain's view for this frame; this also sets the world view of gfx.
+    const cam = e.camera.viewForRender(&g.world, alpha).eye();
     gfx.time = g.real_t;
     const vs = v2(gfx.view_w, gfx.view_h);
     const mine_k = m.clamp01((cam.y - level.MINE_TOP_Y * T) / (4.0 * T) + 0.5);
