@@ -6,8 +6,14 @@ const entity = @import("entity.zig");
 /// `-Dentity64=true` switches to 32-bit index + 32-bit generation in a u64.
 pub const Entity = entity.EntityType(build_options.entity64);
 
-/// Bytes per chunk. Chunks are the unit of parallel work.
-pub const chunk_size: usize = 16 * 1024;
+/// Bytes per chunk. Large enough that one column of a chunk is a long sequential run: with 16 KiB
+/// chunks (about 7 KiB per column) iteration over 1M entities ran 2.7x slower than a plain array on a
+/// Zen 5 laptop, with identical machine code. Parallel work is split finer, see `work_unit`.
+/// Set with `-Dchunk-kib` (default 256). Platforms that commit whole allocations up front, like
+/// some consoles, may want a smaller size for worlds with many small archetypes.
+pub const chunk_size: usize = @as(usize, build_options.chunk_kib) * 1024;
+/// Bytes of rows per unit of parallel work in `parEach`. Several units share one chunk.
+pub const work_unit: usize = 16 * 1024;
 /// Alignment of every chunk and of every column start inside it: one cache line (128 bytes on
 /// Apple silicon), so two workers writing different chunks never share a line.
 pub const column_align: usize = std.atomic.cache_line;

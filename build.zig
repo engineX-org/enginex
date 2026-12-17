@@ -18,12 +18,16 @@ const Options = struct {
 
 const Courier = struct { exe: *std.Build.Step.Compile, engine_mod: *std.Build.Module };
 
+/// ECS chunk size in KiB (-Dchunk-kib). Set once in `build`, read by every engine module.
+var chunk_kib: u32 = 256;
+
 fn createEngineModule(b: *std.Build, o: Options, profile: bool, entity64: bool) *std.Build.Module {
     const build_options = b.addOptions();
     build_options.addOption(bool, "gl", o.gl);
     build_options.addOption(bool, "jolt", o.jolt);
     build_options.addOption(bool, "profile", profile);
     build_options.addOption(bool, "entity64", entity64);
+    build_options.addOption(u32, "chunk_kib", chunk_kib);
 
     const engine_mod = b.createModule(.{
         .root_source_file = b.path("src/engine/engine.zig"),
@@ -126,6 +130,8 @@ pub fn build(b: *std.Build) !void {
     }
 
     const opt_entity64 = b.option(bool, "entity64", "ECS entity handles are 64-bit (32+32) instead of 32-bit (20+12)") orelse false;
+    chunk_kib = b.option(u32, "chunk-kib", "ECS chunk size in KiB, a power of two from 16 (default 256; smaller saves memory on platforms that commit whole allocations)") orelse 256;
+    if (chunk_kib < 16 or !std.math.isPowerOfTwo(chunk_kib)) std.debug.panic("-Dchunk-kib must be a power of two >= 16, got {d}", .{chunk_kib});
 
     // Shaders: one annotated GLSL file per effect, cross-compiled by sokol-shdc. They do not
     // depend on the target, so every target below shares these steps.

@@ -53,6 +53,9 @@ pub const Archetype = struct {
     edge_add: [cfg.max_components]u32,
     edge_rem: [cfg.max_components]u32,
     rows_per_chunk: u32,
+    /// Rows per unit of parallel work (`cfg.work_unit`), a multiple of the row count that keeps every
+    /// column boundary on a cache line, so two workers never write the same line.
+    piece_rows: u32,
     chunks: std.ArrayList(ChunkRef) = .empty,
     total_rows: u32 = 0,
     has_deinit: bool,
@@ -76,6 +79,7 @@ pub const Archetype = struct {
             .edge_add = @splat(none_arch),
             .edge_rem = @splat(none_arch),
             .rows_per_chunk = 0,
+            .piece_rows = 1,
             .has_deinit = false,
         };
         var k: usize = 0;
@@ -119,6 +123,25 @@ pub const Archetype = struct {
         }
         if (n == 0) @panic("ecs: a component set does not fit in one chunk (raise chunk_size in ecs/config.zig)");
         a.rows_per_chunk = @intCast(n);
+
+        var line_rows: usize = 1;
+        for (a.sizes) |sz| line_rows = @max(line_rows, std.atomic.cache_line / std.math.gcd(std.atomic.cache_line, sz));
+        line_rows = @max(line_rows, std.atomic.cache_line / std.math.gcd(std.atomic.cache_line, @sizeOf(Entity)));
+        const want = @max(line_rows, cfg.work_unit / row_bytes / line_rows * line_rows);
+        a.piece_rows = @intCast(@min(want, n));
+    }
+
+    /// Number of work pieces of one full chunk.
+    pub inline fn piecesPerChunk(a: *const Archetype) u32 {
+        return (a.rows_per_chunk + a.piece_rows - 1) / a.piece_rows;
+    }
+
+    /// Number of work pieces over all chunks. Every chunk but the last is full.
+    pub fn pieces(a: *const Archetype) u32 {
+        const n: u32 = @intCast(a.chunks.items.len);
+        if (n == 0) return 0;
+        const last = a.chunks.items[n - 1].count;
+        return (n - 1) * a.piecesPerChunk() + (last + a.piece_rows - 1) / a.piece_rows;
     }
 
     pub inline fn entities(a: *const Archetype, ch: ChunkRef) [*]Entity {
