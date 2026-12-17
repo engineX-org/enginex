@@ -46,6 +46,15 @@ pub const Config = struct {
     /// wall clock is ignored, the render alpha is 1 and the profiler clock advances by one tick
     /// per frame. Two runs with the same seed and inputs draw the same images.
     lockstep: bool = false,
+    /// false asks the platform not to wait for vblank. Only honoured on Metal (displaySyncEnabled);
+    /// sokol_app cannot pass swap interval 0 to GL, use vblank_mode=0 there.
+    vsync: bool = true,
+    /// Print how long the app took from `run` to its first rendered frame (startup measurements).
+    report_startup: bool = false,
+    /// Most physics ticks run before a frame is drawn. When the game falls further behind, the
+    /// rest of the backlog is dropped, so a sim that costs more than a frame slows down instead of
+    /// spiralling. null keeps up with the wall clock (only frames over 0.25 s are clipped).
+    max_ticks_per_frame: ?u32 = null,
     /// The render graph: the embedded text and, in Debug builds, a file to load and watch.
     render_graph: gfx.GraphSource,
 };
@@ -53,6 +62,7 @@ pub const Config = struct {
 var game: Game = undefined;
 var cfg: Config = undefined;
 var acc: f64 = 0;
+var run_start: u64 = 0;
 var last: u64 = 0;
 pub var time_scale: f32 = 1.0;
 pub var quit_requested = false;
@@ -131,6 +141,9 @@ fn initCb() callconv(.c) void {
 }
 
 fn frameCb() callconv(.c) void {
+    if (frame_count == 0 and cfg.report_startup) {
+        std.debug.print("startup: first_frame ms_since_run={d:.1}\n", .{stm.ms(stm.since(run_start))});
+    }
     gfx.gpuTimerBegin();
     prof.frameBegin();
     const zf = prof.zone("frame");
@@ -143,7 +156,15 @@ fn frameCb() callconv(.c) void {
         acc = TICK;
         prof.advanceClock(16_666_667);
     } else acc += dt;
+    var ticks: u32 = 0;
     while (acc >= TICK) {
+        if (cfg.max_ticks_per_frame) |limit| {
+            if (ticks >= limit) {
+                acc = @mod(acc, TICK);
+                break;
+            }
+        }
+        ticks += 1;
         acc -= TICK;
         const zt = prof.zone("tick");
         input.beginTick();
@@ -185,6 +206,8 @@ fn cleanupCb() callconv(.c) void {
 pub fn run(g: Game, c: Config) u8 {
     game = g;
     cfg = c;
+    stm.setup();
+    run_start = stm.now();
     fileio.setAppName(c.app_name);
     if (c.headless) {
         stm.setup();
@@ -224,6 +247,7 @@ pub fn run(g: Game, c: Config) u8 {
         .width = c.width,
         .height = c.height,
         .high_dpi = true,
+        .metal = .{ .disable_display_sync = !c.vsync },
         .window_title = c.title,
         .logger = .{ .func = sokol.log.func },
     });

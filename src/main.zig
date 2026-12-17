@@ -157,6 +157,8 @@ pub fn main(init_: std.process.Init) !void {
         .audio = !headless,
         .bench = bench,
         .lockstep = hasFlag(args, "lockstep"),
+        .vsync = !hasFlag(args, "no-vsync"),
+        .report_startup = hasFlag(args, "report-startup"),
         .render_graph = .{
             .name = "render.zon",
             .embedded = @embedFile("game/render.zon"),
