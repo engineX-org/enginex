@@ -91,20 +91,20 @@ fn hazards(gr: GameRes, phys: ecs.Res(physics.Physics2D)) void {
 }
 
 /// The relic and the ember vessel are taken by walking up to them.
-fn pickups(q: ecs.Query(.{ comps.Pickup, Transform2D, ?comps.Bob }), gr: GameRes) void {
+fn pickups(q: ecs.Query(.{ comps.Pickup, Transform2D, comps.Sprite, ?comps.Bob }), gr: GameRes) void {
     const g = gr.get().g;
     if (!g.in_play) return;
     const at = g.heroPos();
     var it = q.chunks();
     while (it.next()) |ch| {
-        for (ch.entities(), ch.slice(comps.Pickup), ch.slice(Transform2D), 0..) |pe, pk, t, i| {
+        for (ch.entities(), ch.slice(comps.Pickup), ch.slice(Transform2D), ch.slice(comps.Sprite), 0..) |pe, pk, t, sp, i| {
             switch (pk.kind) {
                 .relic => {
                     const lift: f32 = if (ch.slice(comps.Bob).len > 0) ch.slice(comps.Bob)[i].offset() else 0;
-                    const rp = t.pos.add(v2(0, lift));
+                    const rp = sp.topLeft(t.pos).add(v2(0, lift));
                     if (at.dist(rp.add(v2(60, 60))) < 90.0) g.takeRelic(pe);
                 },
-                .vessel => if (at.dist(level.px(level.VESSEL_POS)) < 60.0) g.takeVessel(pe),
+                .vessel => if (at.dist(t.pos) < 60.0) g.takeVessel(pe),
             }
         }
     }

@@ -12,6 +12,9 @@ const cfg = @import("config.zig");
 pub const Entity = cfg.Entity;
 pub const EntityType = @import("entity.zig").EntityType;
 pub const config = cfg;
+pub const Mask = cfg.Mask;
+/// Id of component type `T`, for the dynamic world calls (`componentBytes`, `spawnIn`, ...).
+pub const componentId = @import("registry.zig").componentId;
 
 const world_mod = @import("world.zig");
 pub const World = world_mod.World;

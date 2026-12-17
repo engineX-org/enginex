@@ -116,6 +116,12 @@ pub const Enemy = struct {
     self_mod: Color = .white,
     scale: Vec2 = v2(0.8, 0.8),
 
+    /// Scene files give the kind, the patrol range, whether it is hostile and its barks; the rest is
+    /// state that `scene_load.finalize` builds with `Enemy.create`.
+    pub const scene_skip = .{ "id", "hp", "facing", "state", "state_t", "home_x", "dealt", "anim_t", "flash", "bark_text", "bark_t", "barked_aggro", "hit_streak", "last_hit_t", "armored_t", "squash", "in_group", "freed", "alpha", "shadow_h", "frame_tex", "frame_off", "flip", "self_mod", "scale" };
+    pub const scene_derives = .{ comps.PrevTransform2D, comps.Body2D, comps.CharacterState2D, comps.Collider };
+    pub const scene_hints = .{ .patrol_range = .{ .min = 0, .max = 1000, .step = 8 } };
+
     pub fn create(id: u32, k: Kind, at: Vec2) Enemy {
         const d = data(k);
         _ = loadArt(k);

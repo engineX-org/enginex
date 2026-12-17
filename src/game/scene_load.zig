@@ -1,0 +1,224 @@
+//! Builds Courier's world from `scenes/chapter1.zon`.
+//!
+//! `scene.load` spawns the entities of the file in file order, with the components the file names and
+//! the ones those derive (see `scene_derives` in components.zig). `finalize` then fills in what depends
+//! on the game: pixel rectangles from tiles, colliders, textures, terrain shapes, enemy state, and the
+//! few facts the game keeps for itself (zones, camera regions, spawn points).
+//!
+//! Spawn order is the order of the file, which is the order the old `level.zig` tables were walked in,
+//! so draw order at equal z, enemy ids and the sequence of random numbers are unchanged.
+const std = @import("std");
+const e = @import("engine");
+const m = e.math;
+const gfx = e.gfx;
+const ecs = e.ecs;
+const scene = e.scene;
+const Vec2 = m.Vec2;
+const Rect = m.Rect;
+const Color = m.Color;
+const v2 = m.v2;
+const level = @import("level.zig");
+const comps = @import("components.zig");
+const types = @import("scene_types.zig");
+const Terrain = @import("terrain.zig").Terrain;
+const Foreground = @import("foreground.zig").Foreground;
+const Game = @import("game.zig").Game;
+const Enemy = @import("enemy.zig").Enemy;
+const Transform2D = comps.Transform2D;
+const alloc = e.fileio.alloc;
+const T = level.T;
+
+/// Where the game keeps the facts it reads out of the scene.
+pub const Facts = struct {
+    zones: [8]Rect = @splat(.{}),
+    cam_regions: [8]e.camera.Region = undefined,
+    cam_region_n: usize = 0,
+    backdrops: [8]Rect = undefined,
+    backdrop_n: usize = 0,
+    hollow: Rect = .{},
+    bridge: Rect = .{},
+    start: Vec2 = .{},
+    relic: Vec2 = .{},
+    bridge_ring: Vec2 = .{},
+    escape: [8]Escape = undefined,
+    escape_n: usize = 0,
+
+    pub const Escape = struct { at: Vec2, patrol: f32 };
+
+    pub fn backdropRects(f: *const Facts) []const Rect {
+        return f.backdrops[0..f.backdrop_n];
+    }
+};
+
+/// Loads the scene and builds the world. Stops with the message (file, line, column) when the file is
+/// wrong: there is no game without it.
+pub fn load(g: *Game) void {
+    g.prefabs = scene.Prefabs.init(alloc, types.registry(), types.source());
+    var diag: scene.Diag = .{};
+    g.scene_loaded = scene.load(&g.world, &g.prefabs, types.scene_path, .{ .diag = &diag }) catch |err|
+        std.debug.panic("cannot load {s}: {s}\n{s}", .{ types.scene_path, @errorName(err), diag.message() });
+    finalize(g, &g.scene_loaded.?);
+    spawnPlanks(g);
+}
+
+pub fn unload(g: *Game) void {
+    if (g.scene_loaded) |*l| l.deinit();
+    g.scene_loaded = null;
+    g.prefabs.deinit();
+}
+
+/// Terrain specs, in file order, and the entity each belongs to.
+fn finalize(g: *Game, res: *const scene.LoadResult) void {
+    const w = &g.world;
+    const f = &g.facts;
+    var specs: std.ArrayList(@import("terrain.zig").Spec) = .empty;
+    defer specs.deinit(alloc);
+    var terrain_ents: std.ArrayList(ecs.Entity) = .empty;
+    defer terrain_ents.deinit(alloc);
+
+    for (res.entities) |ent| {
+        if (w.get(comps.Solid, ent)) |s| {
+            const r = level.rpx(s.tiles);
+            s.rect = r;
+            w.get(Transform2D, ent).?.pos = r.center();
+            w.get(comps.Body2D, ent).?.kind = .static;
+            const c = w.get(comps.Collider, ent).?;
+            c.shape = .{ .box = r.size.scale(0.5) };
+            c.layer = if (s.one_way) .one_way else .world;
+            c.one_way = s.one_way;
+            if (w.get(comps.Terrain, ent)) |t| {
+                specs.append(alloc, .{ .r = s.tiles, .region = t.region }) catch @panic("oom");
+                terrain_ents.append(alloc, ent) catch @panic("oom");
+            }
+            if (w.get(comps.Breakable, ent)) |b| b.rect = r;
+            if (w.has(comps.Bridge, ent)) f.bridge = r;
+        }
+        if (w.get(comps.Hazard, ent)) |h| {
+            const r = level.rpx(h.tiles);
+            h.rect = r;
+            w.get(Transform2D, ent).?.pos = r.center();
+            w.get(comps.Body2D, ent).?.kind = .static;
+            const c = w.get(comps.Collider, ent).?;
+            c.shape = .{ .box = r.size.scale(0.5) };
+            c.layer = .hazard;
+            c.is_trigger = true;
+        }
+        if (w.get(comps.Sprite, ent)) |sp| finalizeSprite(sp);
+        if (w.get(Enemy, ent)) |en| finalizeEnemy(g, ent, en);
+        if (w.get(comps.Zone, ent)) |z| f.zones[@backingInt(z.id)] = level.rpx(z.rect);
+        if (w.get(comps.CameraRegion, ent)) |c| {
+            f.cam_regions[f.cam_region_n] = .{ .rect = level.rpx(c.rect), .free_x = c.free_x, .free_y = c.free_y, .offset_scale = c.offset_scale };
+            f.cam_region_n += 1;
+        }
+        if (w.get(comps.Backdrop, ent)) |b| {
+            f.backdrops[f.backdrop_n] = level.rpx(b.rect);
+            f.backdrop_n += 1;
+        }
+        if (w.get(comps.Hollow, ent)) |h| f.hollow = level.rpx(h.rect);
+        if (w.get(comps.SpawnPoint, ent)) |sp| {
+            const at = w.get(Transform2D, ent).?.pos;
+            switch (sp.kind) {
+                .player_start => f.start = at,
+                .relic => f.relic = at,
+                .bridge_ring => f.bridge_ring = at,
+                .escape_trooper => {
+                    f.escape[f.escape_n] = .{ .at = at, .patrol = sp.range * T };
+                    f.escape_n += 1;
+                },
+            }
+        }
+    }
+
+    const terrain = Terrain.setup(specs.items);
+    for (terrain_ents.items, terrain.shapes.items) |ent, shape| w.get(comps.TerrainArt, ent).?.* = shape;
+    g.fg = Foreground.setup(specs.items);
+}
+
+/// Loads the texture and works out where the image's corner is for the sprite's anchor.
+pub fn finalizeSprite(sp: *comps.Sprite) void {
+    const tex = gfx.texture(sp.art);
+    const k = sp.unit * sp.scale;
+    const sz = tex.size().scale(k);
+    sp.tex = tex;
+    sp.k = k;
+    sp.origin = v2(sz.x * sp.pivot.x + sp.pivot_px.x, sz.y * sp.pivot.y + sp.pivot_px.y);
+}
+
+pub fn finalizeEnemy(g: *Game, ent: ecs.Entity, en: *Enemy) void {
+    const w = &g.world;
+    const authored = en.*;
+    const at = w.get(Transform2D, ent).?.pos;
+    var made = Enemy.create(g.next_enemy_id, authored.kind, at);
+    g.next_enemy_id += 1;
+    made.patrol_range = authored.patrol_range;
+    made.hostile = authored.hostile;
+    made.barks_aggro = authored.barks_aggro;
+    made.barks_down = authored.barks_down;
+    en.* = made;
+    w.get(comps.Body2D, ent).?.kind = .character;
+    const c = w.get(comps.Collider, ent).?;
+    c.shape = Enemy.shape(authored.kind);
+    c.layer = .enemy;
+    if (!authored.hostile and g.ally_n < g.ally_ids.len) {
+        g.ally_ids[g.ally_n] = made.id;
+        g.ally_n += 1;
+    }
+}
+
+/// The rope bridge's planks: one per 22 px, alternating colours. They follow the bridge's rectangle.
+fn spawnPlanks(g: *Game) void {
+    const r = g.facts.bridge;
+    const n: usize = @intFromFloat(r.size.x / 22.0);
+    const nf: f32 = @floatFromInt(n);
+    for (0..n) |k| {
+        const kf: f32 = @floatFromInt(k);
+        _ = g.world.spawn(.{
+            Transform2D{ .pos = v2(r.pos.x + kf * (r.size.x / nf), r.pos.y) },
+            comps.Plank{
+                .w = r.size.x / nf - 3.0,
+                .color = if (k % 2 == 0) Color.hex("6b5a49") else Color.hex("5d4e40"),
+            },
+        });
+    }
+}
+
+/// Makes the entity of a prefab during play (the relic, its light, the escape troopers) and finalizes
+/// it. It gets a scene id and a prefab link like the entities of the file, so it joins their archetype
+/// and keeps the order rows have in it (removing a component from a lantern's light moves the last row
+/// of the archetype into its place, so the order the lights are drawn in depends on it). The id is a
+/// fresh one, which means a `save` during play would write the entity; the editor does not play.
+pub fn spawnPrefab(g: *Game, path: []const u8, at: Vec2) ecs.Entity {
+    var diag: scene.Diag = .{};
+    const res = &g.scene_loaded.?;
+    const id = res.next_id;
+    res.next_id += 1;
+    const ent = scene.instantiate(&g.world, &g.prefabs, path, .{ .id = id, .diag = &diag }) catch |err|
+        std.debug.panic("cannot instantiate {s}: {s}\n{s}", .{ path, @errorName(err), diag.message() });
+    if (g.world.get(Transform2D, ent)) |t| t.pos = at;
+    if (g.world.get(comps.Sprite, ent)) |sp| finalizeSprite(sp);
+    return ent;
+}
+
+/// Rewrites a scene file in canonical form (`courier --scene-fmt=<file>`): loads it into a throwaway
+/// world and saves it again. Prefab files are read from `src/game/`.
+pub fn format(path: []const u8) !void {
+    e.sokol.time.setup();
+    var world = try ecs.World.init(alloc, .{ .threads = 0 });
+    defer world.deinit();
+    var disk: scene.DiskSource = .{ .root = "src/game" };
+    var prefabs = scene.Prefabs.init(alloc, types.registry(), disk.source());
+    defer prefabs.deinit();
+    const text = e.fileio.readFile(try std.fmt.allocPrintSentinel(alloc, "{s}", .{path}, 0)) orelse return error.FileNotFound;
+    const bytes = try scene.loader_dupeZ(alloc, text);
+    var diag: scene.Diag = .{};
+    var loaded = scene.loadBytes(&world, &prefabs, path, bytes, .{ .diag = &diag }) catch |err| {
+        std.debug.print("{s}\n", .{diag.message()});
+        return err;
+    };
+    defer loaded.deinit();
+    var out: std.Io.Writer.Allocating = .init(alloc);
+    defer out.deinit();
+    try scene.save(&world, &prefabs, &out.writer, .{ .diag = &diag });
+    const z = try std.fmt.allocPrintSentinel(alloc, "{s}", .{path}, 0);
+    if (!e.fileio.writeFile(z, out.written())) return error.WriteFailed;
+}

@@ -10,6 +10,7 @@ const Rect = m.Rect;
 const Color = m.Color;
 const v2 = m.v2;
 const level = @import("level.zig");
+const terrain = @import("terrain.zig");
 const alloc = e.fileio.alloc;
 
 const DEPTH: f32 = 1.6;
@@ -33,10 +34,10 @@ pub const Foreground = struct {
         f.pieces.append(alloc, .{ .tex = tex(name), .anchor = anchor, .k = k, .flip = flip, .hang = hang, .alpha = if (hang) 0.82 else 0.92 }) catch @panic("oom");
     }
 
-    pub fn setup() Foreground {
+    pub fn setup(specs: []const terrain.Spec) Foreground {
         var f = Foreground{};
         var rng = m.Rng.init(91);
-        for (level.SOLIDS) |s| {
+        for (specs) |s| {
             const r = s.r;
             if (s.region == .plank or s.region == .beam or s.region == .timber or r.size.x < 4.0) continue;
             const mine = s.region == .mine;

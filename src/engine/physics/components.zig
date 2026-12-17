@@ -112,6 +112,8 @@ pub const Body2D = struct {
     /// Engine state; leave it alone and never copy a live `Body2D` to another entity.
     rt: Runtime = .{},
 
+    pub const scene_skip = .{ "rebuild", "rt" };
+
     pub const Runtime = struct {
         alive: bool = false,
         /// The resource that owns the body, to drop its shape bookkeeping when the body goes.
@@ -163,6 +165,8 @@ pub const CharacterState2D = struct {
     /// Entities touched at the end of the last move; used to raise collision enter and exit.
     touching: [max_character_contacts]Entity = @splat(Entity.null_entity),
     touching_count: u8 = 0,
+
+    pub const scene_skip = .{ "on_floor", "on_wall", "on_ceiling", "wall_normal", "touching", "touching_count" };
 };
 
 pub const Capsule = struct { a: Vec2, b: Vec2, radius: f32 };
@@ -186,6 +190,7 @@ pub const Shape = union(enum) {
 pub fn Collider2D(comptime Layer: type) type {
     return struct {
         pub const LayerType = Layer;
+        pub const scene_name = "Collider2D";
         shape: Shape,
         offset: Vec2 = .{},
         layer: Layer,

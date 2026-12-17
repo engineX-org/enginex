@@ -1,0 +1,788 @@
+//! Compile-time reflection over component types: one description drives reading a `.zon` value into
+//! a struct, writing it back, comparing two values and the inspector table the editor shows.
+//!
+//! Supported field types: bool, ints, floats, enums, `Vec2`, `Color`, `Rect`, `Entity` (stored as the
+//! stable scene id), strings (`[]const u8`, owned by the scene's arena), fixed arrays, slices
+//! (`[]const T`, arena), optionals, nested structs, tagged unions and `void` payloads.
+//!
+//! A struct lists the fields that are runtime state with `pub const scene_skip = .{ "rt", "cache" };`.
+//! Skipped fields are never written or read and keep their default (or zero). Any other field of an
+//! unsupported type (a pointer, a function, ...) is a compile error that names the field.
+//!
+//! Optional declarations on a component:
+//!
+//!     pub const scene_name = "Enemy";                  // name in files (default: short type name)
+//!     pub const scene_skip = .{ "rt" };                // runtime-only fields
+//!     pub const scene_derives = .{ Body2D, Collider }; // components built from this one at load
+//!     pub const scene_hints = .{                       // inspector hints per field
+//!         .patrol_range = .{ .min = 0, .max = 2000, .step = 8 },
+//!         .art = .{ .asset = .texture },
+//!     };
+const std = @import("std");
+const m = @import("../math.zig");
+const ecs = @import("../ecs/ecs.zig");
+
+const Allocator = std.mem.Allocator;
+const Zoir = std.zig.Zoir;
+const Ast = std.zig.Ast;
+const Writer = std.Io.Writer;
+
+pub const Entity = ecs.Entity;
+
+pub const AssetKind = enum { texture, sound, font, other };
+
+/// How a field is shown and edited.
+pub const Kind = enum { bool, int, float, @"enum", vec2, color, rect, entity, string, array, slice, optional, @"struct", @"union", void };
+
+pub const Hint = struct {
+    min: ?f32 = null,
+    max: ?f32 = null,
+    step: ?f32 = null,
+    /// A string field that names a file of this kind.
+    asset: ?AssetKind = null,
+};
+
+/// The inspector description of a type or field. `offset` is the byte offset in the parent struct.
+pub const Field = struct {
+    name: []const u8,
+    kind: Kind,
+    type_name: []const u8,
+    offset: u32 = 0,
+    size: u32 = 0,
+    /// The field has no default, so a file must give it.
+    required: bool = false,
+    hint: Hint = .{},
+    /// Variant names of an enum or union.
+    names: []const []const u8 = &.{},
+    /// The fields of a struct, or the payload description of each union variant (same order as `names`).
+    fields: []const Field = &.{},
+    /// Element of an array, slice or optional.
+    elem: ?*const Field = null,
+    /// Array length.
+    len: u32 = 0,
+    /// Integers: width and sign.
+    bits: u16 = 0,
+    signed: bool = false,
+};
+
+// ---------------------------------------------------------------------------- diagnostics
+
+/// Readable error text. Fixed size, so reporting a failure never needs memory.
+pub const Diag = struct {
+    buf: [4096]u8 = undefined,
+    len: usize = 0,
+
+    pub fn message(d: *const Diag) []const u8 {
+        return d.buf[0..d.len];
+    }
+
+    pub fn reset(d: *Diag) void {
+        d.len = 0;
+    }
+
+    /// Appends. Only the first error of a run is kept.
+    pub fn print(d: *Diag, comptime fmt: []const u8, args: anytype) void {
+        if (d.len != 0) return;
+        const s = std.fmt.bufPrint(&d.buf, fmt, args) catch {
+            d.len = d.buf.len;
+            return;
+        };
+        d.len = s.len;
+    }
+};
+
+/// A parsed `.zon` file.
+pub const Doc = struct {
+    name: []const u8,
+    ast: *const Ast,
+    zoir: *const Zoir,
+
+    pub fn loc(doc: Doc, node: Zoir.Node.Index) Ast.Location {
+        const an = node.getAstNode(doc.zoir);
+        return doc.ast.tokenLocation(0, doc.ast.firstToken(an));
+    }
+
+    /// Location of the `.name` in front of a field value.
+    pub fn nameLoc(doc: Doc, value: Zoir.Node.Index) Ast.Location {
+        const first = doc.ast.firstToken(value.getAstNode(doc.zoir));
+        return doc.ast.tokenLocation(0, if (first >= 2) first - 2 else first);
+    }
+};
+
+pub const ReadError = error{ InvalidScene, OutOfMemory };
+
+/// A reference to another entity, resolved after every entity of the file exists.
+pub const Fixup = struct { dest: *Entity, id: u32, node: Zoir.Node.Index };
+
+pub const ReadCtx = struct {
+    arena: Allocator,
+    doc: Doc,
+    diag: *Diag,
+    /// Where entity references go. Null where they make no sense (prefabs).
+    fixups: ?*std.ArrayList(Fixup) = null,
+    gpa: Allocator,
+
+    pub fn fail(ctx: *ReadCtx, loc: Ast.Location, comptime fmt: []const u8, args: anytype) error{InvalidScene} {
+        ctx.diag.print("{s}:{d}:{d}: error: " ++ fmt, .{ ctx.doc.name, loc.line + 1, loc.column + 1 } ++ args);
+        return error.InvalidScene;
+    }
+
+    fn failAt(ctx: *ReadCtx, node: Zoir.Node.Index, comptime fmt: []const u8, args: anytype) error{InvalidScene} {
+        return ctx.fail(ctx.doc.loc(node), fmt, args);
+    }
+};
+
+// ---------------------------------------------------------------------------- type rules
+
+pub fn kindOf(comptime T: type) Kind {
+    if (T == m.Vec2) return .vec2;
+    if (T == m.Color) return .color;
+    if (T == m.Rect) return .rect;
+    if (T == Entity) return .entity;
+    return switch (@typeInfo(T)) {
+        .bool => .bool,
+        .int => .int,
+        .float => .float,
+        .@"enum" => .@"enum",
+        .void => .void,
+        .optional => .optional,
+        .array => .array,
+        .@"struct" => .@"struct",
+        .@"union" => .@"union",
+        .pointer => |p| blk: {
+            if (p.size != .slice) @compileError("scene: type " ++ @typeName(T) ++ " cannot be saved");
+            break :blk if (p.child == u8) .string else .slice;
+        },
+        else => @compileError("scene: type " ++ @typeName(T) ++ " cannot be saved"),
+    };
+}
+
+pub fn isSkipped(comptime T: type, comptime name: []const u8) bool {
+    @setEvalBranchQuota(1_000_000);
+    if (!@hasDecl(T, "scene_skip")) return false;
+    inline for (T.scene_skip) |s| if (comptime std.mem.eql(u8, s, name)) return true;
+    return false;
+}
+
+fn hasDefault(comptime T: type, comptime i: usize) bool {
+    const info = @typeInfo(T).@"struct";
+    return info.field_attrs[i].defaultValue(info.field_types[i]) != null;
+}
+
+/// Compile error unless `T` can be read and written. `path` names the field for the message.
+pub fn validate(comptime T: type, comptime path: []const u8) void {
+    comptime {
+        @setEvalBranchQuota(100_000);
+        if (T == m.Vec2 or T == m.Color or T == m.Rect or T == Entity) return;
+        switch (@typeInfo(T)) {
+            .bool, .int, .float, .void => {},
+            .@"enum" => {},
+            .optional => |o| validate(o.child, path),
+            .array => |a| validate(a.child, path ++ "[]"),
+            .pointer => |p| {
+                if (p.size != .slice or !p.attrs.@"const")
+                    @compileError("scene: " ++ path ++ " has type " ++ @typeName(T) ++ ", which cannot be saved. Add it to `scene_skip` or use a `[]const` slice");
+                if (p.child != u8) validate(p.child, path ++ "[]");
+            },
+            .@"struct" => |s| {
+                if (s.is_tuple) @compileError("scene: " ++ path ++ " is a tuple type, which cannot be saved");
+                for (s.field_names, s.field_types, s.field_attrs) |name, ft, attrs| {
+                    if (attrs.@"comptime" or isSkipped(T, name)) continue;
+                    validate(ft, path ++ "." ++ name);
+                }
+                if (@hasDecl(T, "scene_skip")) {
+                    for (T.scene_skip) |sk| {
+                        var found = false;
+                        for (s.field_names) |name| {
+                            if (std.mem.eql(u8, name, sk)) found = true;
+                        }
+                        if (!found) @compileError("scene: " ++ @typeName(T) ++ ".scene_skip names a field that does not exist: " ++ sk);
+                    }
+                }
+            },
+            .@"union" => |u| {
+                if (u.tag_type == null) @compileError("scene: " ++ path ++ " is an untagged union, which cannot be saved");
+                for (u.field_names, u.field_types) |name, ft| validate(ft, path ++ "." ++ name);
+            },
+            else => @compileError("scene: " ++ path ++ " has type " ++ @typeName(T) ++ ", which cannot be saved. Add it to `scene_skip` or change its type"),
+        }
+    }
+}
+
+/// A value with every byte zero, for memory that is about to be filled. (`std.mem.zeroes` refuses
+/// unions.)
+pub fn zeroed(comptime T: type) T {
+    var v: T = undefined;
+    @memset(std.mem.asBytes(&v), 0);
+    return v;
+}
+
+/// Assigns the declared defaults of every field that has one. Fields without a default are left as
+/// they are (zero in freshly spawned memory).
+pub fn applyDefaults(comptime T: type, out: *T) void {
+    @setEvalBranchQuota(1_000_000);
+    const info = @typeInfo(T).@"struct";
+    inline for (info.field_names, info.field_types, info.field_attrs) |name, ft, attrs| {
+        if (comptime attrs.@"comptime") continue;
+        if (comptime attrs.defaultValue(ft)) |d| @field(out, name) = d;
+    }
+}
+
+/// True when every field has a default, so `T{}` is a complete value.
+pub fn allDefaults(comptime T: type) bool {
+    @setEvalBranchQuota(1_000_000);
+    const info = @typeInfo(T).@"struct";
+    inline for (info.field_types, info.field_attrs) |ft, attrs| {
+        if (attrs.@"comptime") continue;
+        if (attrs.defaultValue(ft) == null) return false;
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------------------- reading
+
+fn numberNode(ctx: *ReadCtx, comptime T: type, node: Zoir.Node.Index) ReadError!T {
+    switch (@typeInfo(T)) {
+        .int => switch (node.get(ctx.doc.zoir)) {
+            .int_literal => |lit| switch (lit) {
+                .small => |v| return std.math.cast(T, v) orelse ctx.failAt(node, "integer {d} does not fit {s}", .{ v, @typeName(T) }),
+                .big => |b| return b.toInt(T) catch ctx.failAt(node, "integer does not fit {s}", .{@typeName(T)}),
+            },
+            .char_literal => |c| return std.math.cast(T, c) orelse ctx.failAt(node, "value does not fit {s}", .{@typeName(T)}),
+            else => return ctx.failAt(node, "expected an integer", .{}),
+        },
+        .float => switch (node.get(ctx.doc.zoir)) {
+            .int_literal => |lit| switch (lit) {
+                .small => |v| return @floatFromInt(v),
+                .big => return ctx.failAt(node, "number is too large", .{}),
+            },
+            .float_literal => |f| return @floatCast(f),
+            .pos_inf => return std.math.inf(T),
+            .neg_inf => return -std.math.inf(T),
+            .nan => return std.math.nan(T),
+            else => return ctx.failAt(node, "expected a number", .{}),
+        },
+        else => comptime unreachable,
+    }
+}
+
+fn arrayItems(ctx: *ReadCtx, node: Zoir.Node.Index, what: []const u8) ReadError!Zoir.Node.Index.Range {
+    return switch (node.get(ctx.doc.zoir)) {
+        .array_literal => |r| r,
+        .empty_literal => .{ .start = node, .len = 0 },
+        else => ctx.failAt(node, "expected a list for {s}", .{what}),
+    };
+}
+
+fn hexNibble(c: u8) ?u32 {
+    return switch (c) {
+        '0'...'9' => c - '0',
+        'a'...'f' => c - 'a' + 10,
+        'A'...'F' => c - 'A' + 10,
+        else => null,
+    };
+}
+
+/// Reads `node` into `out`. With `fresh` the memory behind `out` holds no value yet: defaults are
+/// assigned and every field without one must be given. Without it `out` already holds a complete value
+/// (a default or a prefab's) and only the fields named in the file change.
+pub fn readValue(comptime T: type, ctx: *ReadCtx, node: Zoir.Node.Index, out: *T, fresh: bool) ReadError!void {
+    switch (comptime kindOf(T)) {
+        .bool => out.* = switch (node.get(ctx.doc.zoir)) {
+            .true => true,
+            .false => false,
+            else => return ctx.failAt(node, "expected true or false", .{}),
+        },
+        .int, .float => out.* = try numberNode(ctx, T, node),
+        .@"enum" => {
+            const name = switch (node.get(ctx.doc.zoir)) {
+                .enum_literal => |s| s.get(ctx.doc.zoir),
+                else => return ctx.failAt(node, "expected an enum value like .{s}", .{@typeInfo(T).@"enum".field_names[0]}),
+            };
+            out.* = std.meta.stringToEnum(T, name) orelse
+                return ctx.failAt(node, "unknown value .{s} for {s} (expected one of: " ++ enumList(T) ++ ")", .{ name, shortTypeName(T) });
+        },
+        .void => {},
+        .vec2 => switch (node.get(ctx.doc.zoir)) {
+            .array_literal => |r| {
+                if (r.len != 2) return ctx.failAt(node, "a Vec2 needs 2 numbers, found {d}", .{r.len});
+                out.x = try numberNode(ctx, f32, r.at(0));
+                out.y = try numberNode(ctx, f32, r.at(1));
+            },
+            else => try readStruct(T, ctx, node, out, fresh),
+        },
+        .rect => switch (node.get(ctx.doc.zoir)) {
+            .array_literal => |r| {
+                if (r.len != 4) return ctx.failAt(node, "a Rect needs 4 numbers (x, y, w, h), found {d}", .{r.len});
+                out.pos.x = try numberNode(ctx, f32, r.at(0));
+                out.pos.y = try numberNode(ctx, f32, r.at(1));
+                out.size.x = try numberNode(ctx, f32, r.at(2));
+                out.size.y = try numberNode(ctx, f32, r.at(3));
+            },
+            else => try readStruct(T, ctx, node, out, fresh),
+        },
+        .color => switch (node.get(ctx.doc.zoir)) {
+            .string_literal => |s| {
+                if (s.len != 6 and s.len != 8) return ctx.failAt(node, "a colour string is 6 or 8 hex digits, found \"{s}\"", .{s});
+                var v: u32 = 0;
+                for (s) |c| v = (v << 4) | (hexNibble(c) orelse return ctx.failAt(node, "\"{s}\" is not a hex colour", .{s}));
+                const a: f32 = if (s.len == 8) @as(f32, @floatFromInt(v & 0xff)) / 255.0 else 1.0;
+                const rgb = if (s.len == 8) v >> 8 else v;
+                out.* = .{
+                    .r = @as(f32, @floatFromInt((rgb >> 16) & 0xff)) / 255.0,
+                    .g = @as(f32, @floatFromInt((rgb >> 8) & 0xff)) / 255.0,
+                    .b = @as(f32, @floatFromInt(rgb & 0xff)) / 255.0,
+                    .a = a,
+                };
+            },
+            .array_literal => |r| {
+                if (r.len != 3 and r.len != 4) return ctx.failAt(node, "a Color needs 3 or 4 numbers, found {d}", .{r.len});
+                out.r = try numberNode(ctx, f32, r.at(0));
+                out.g = try numberNode(ctx, f32, r.at(1));
+                out.b = try numberNode(ctx, f32, r.at(2));
+                out.a = if (r.len == 4) try numberNode(ctx, f32, r.at(3)) else 1.0;
+            },
+            else => try readStruct(T, ctx, node, out, fresh),
+        },
+        .entity => switch (node.get(ctx.doc.zoir)) {
+            .null => out.* = Entity.null_entity,
+            .int_literal => {
+                const fx = ctx.fixups orelse return ctx.failAt(node, "an entity reference is not allowed here (prefabs have no ids to point at)", .{});
+                const id = try numberNode(ctx, u32, node);
+                out.* = Entity.null_entity;
+                try fx.append(ctx.gpa, .{ .dest = out, .id = id, .node = node });
+            },
+            else => return ctx.failAt(node, "expected an entity id or null", .{}),
+        },
+        .string => switch (node.get(ctx.doc.zoir)) {
+            .string_literal => |s| out.* = try ctx.arena.dupe(u8, s),
+            else => return ctx.failAt(node, "expected a string", .{}),
+        },
+        .array => {
+            const info = @typeInfo(T).array;
+            const r = try arrayItems(ctx, node, "an array");
+            if (r.len != info.len) return ctx.failAt(node, "expected {d} items, found {d}", .{ info.len, r.len });
+            for (out, 0..) |*item, i| try readValue(info.child, ctx, r.at(@intCast(i)), item, fresh);
+        },
+        .slice => {
+            const Child = @typeInfo(T).pointer.child;
+            const r = try arrayItems(ctx, node, "a list");
+            const items = try ctx.arena.alloc(Child, r.len);
+            for (items, 0..) |*item, i| {
+                if (comptime kindOf(Child) == .@"struct") item.* = zeroed(Child);
+                try readValue(Child, ctx, r.at(@intCast(i)), item, true);
+            }
+            out.* = items;
+        },
+        .optional => {
+            const Child = @typeInfo(T).optional.child;
+            switch (node.get(ctx.doc.zoir)) {
+                .null => out.* = null,
+                else => {
+                    const was_null = out.* == null;
+                    if (was_null) {
+                        out.* = @as(Child, undefined);
+                        if (comptime kindOf(Child) == .@"struct") out.* = zeroed(Child);
+                    }
+                    try readValue(Child, ctx, node, &out.*.?, fresh or was_null);
+                },
+            }
+        },
+        .@"struct" => try readStruct(T, ctx, node, out, fresh),
+        .@"union" => try readUnion(T, ctx, node, out),
+    }
+}
+
+fn readStruct(comptime T: type, ctx: *ReadCtx, node: Zoir.Node.Index, out: *T, fresh: bool) ReadError!void {
+    @setEvalBranchQuota(1_000_000);
+    const info = @typeInfo(T).@"struct";
+    const names: []const Zoir.NullTerminatedString, const vals: Zoir.Node.Index.Range = switch (node.get(ctx.doc.zoir)) {
+        .struct_literal => |s| .{ s.names, s.vals },
+        .empty_literal => .{ &.{}, .{ .start = node, .len = 0 } },
+        else => return ctx.failAt(node, "expected .{{ ... }} with the fields of {s}", .{shortTypeName(T)}),
+    };
+    if (fresh) applyDefaults(T, out);
+    var seen: [info.field_names.len]bool = @splat(false);
+    for (names, 0..) |nm, i| {
+        const name = nm.get(ctx.doc.zoir);
+        const val = vals.at(@intCast(i));
+        var matched = false;
+        inline for (info.field_names, info.field_types, info.field_attrs, 0..) |fname, ft, attrs, fi| {
+            if (comptime (!attrs.@"comptime" and !isSkipped(T, fname))) {
+                if (std.mem.eql(u8, fname, name)) {
+                    matched = true;
+                    seen[fi] = true;
+                    try readValue(ft, ctx, val, &@field(out, fname), fresh and attrs.defaultValue(ft) == null);
+                }
+            }
+        }
+        if (!matched) return ctx.fail(ctx.doc.nameLoc(val), "unknown field .{s} of {s} (fields: " ++ fieldList(T) ++ ")", .{ name, shortTypeName(T) });
+    }
+    if (fresh) {
+        inline for (info.field_names, info.field_types, info.field_attrs, 0..) |fname, ft, attrs, fi| {
+            if (comptime (!attrs.@"comptime" and !isSkipped(T, fname) and attrs.defaultValue(ft) == null)) {
+                if (!seen[fi]) return ctx.failAt(node, "missing field .{s} of {s}", .{ fname, shortTypeName(T) });
+            }
+        }
+    }
+}
+
+fn readUnion(comptime T: type, ctx: *ReadCtx, node: Zoir.Node.Index, out: *T) ReadError!void {
+    const info = @typeInfo(T).@"union";
+    switch (node.get(ctx.doc.zoir)) {
+        .enum_literal => |s| {
+            const name = s.get(ctx.doc.zoir);
+            inline for (info.field_names, info.field_types) |fname, ft| {
+                if (std.mem.eql(u8, fname, name)) {
+                    if (ft != void) return ctx.failAt(node, ".{s} of {s} carries a value: write .{{ .{s} = ... }}", .{ name, shortTypeName(T), name });
+                    out.* = @unionInit(T, fname, {});
+                    return;
+                }
+            }
+            return ctx.failAt(node, "unknown variant .{s} of {s} (expected one of: " ++ unionList(T) ++ ")", .{ name, shortTypeName(T) });
+        },
+        .struct_literal => |s| {
+            if (s.names.len != 1) return ctx.failAt(node, "a {s} value has exactly one variant", .{shortTypeName(T)});
+            const name = s.names[0].get(ctx.doc.zoir);
+            inline for (info.field_names, info.field_types) |fname, ft| {
+                if (std.mem.eql(u8, fname, name)) {
+                    out.* = @unionInit(T, fname, zeroed(ft));
+                    try readValue(ft, ctx, s.vals.at(0), &@field(out.*, fname), true);
+                    return;
+                }
+            }
+            return ctx.fail(ctx.doc.nameLoc(s.vals.at(0)), "unknown variant .{s} of {s} (expected one of: " ++ unionList(T) ++ ")", .{ name, shortTypeName(T) });
+        },
+        else => return ctx.failAt(node, "expected a variant of {s}", .{shortTypeName(T)}),
+    }
+}
+
+fn enumList(comptime T: type) []const u8 {
+    comptime {
+        var s: []const u8 = "";
+        for (@typeInfo(T).@"enum".field_names, 0..) |n, i| s = s ++ (if (i > 0) ", " else "") ++ "." ++ n;
+        return s;
+    }
+}
+
+fn unionList(comptime T: type) []const u8 {
+    comptime {
+        var s: []const u8 = "";
+        for (@typeInfo(T).@"union".field_names, 0..) |n, i| s = s ++ (if (i > 0) ", " else "") ++ "." ++ n;
+        return s;
+    }
+}
+
+fn fieldList(comptime T: type) []const u8 {
+    comptime {
+        var s: []const u8 = "";
+        var first = true;
+        for (@typeInfo(T).@"struct".field_names, @typeInfo(T).@"struct".field_attrs) |n, attrs| {
+            if (attrs.@"comptime" or isSkipped(T, n)) continue;
+            s = s ++ (if (first) "" else ", ") ++ "." ++ n;
+            first = false;
+        }
+        return s;
+    }
+}
+
+/// `components.Enemy` -> `Enemy`, `Collider2D(game.Layer)` -> `Collider2D`.
+pub fn shortTypeName(comptime T: type) []const u8 {
+    return comptime shortName(@typeName(T));
+}
+
+fn shortName(comptime full: []const u8) []const u8 {
+    const end = std.mem.indexOfScalar(u8, full, '(') orelse full.len;
+    const head = full[0..end];
+    const dot = std.mem.lastIndexOfScalar(u8, head, '.') orelse return head;
+    return head[dot + 1 ..];
+}
+
+// ---------------------------------------------------------------------------- comparing
+
+/// Deep equality over the fields that are saved.
+pub fn eql(comptime T: type, a: *const T, b: *const T) bool {
+    @setEvalBranchQuota(1_000_000);
+    switch (comptime kindOf(T)) {
+        .bool, .int, .@"enum" => return a.* == b.*,
+        .void => return true,
+        .float => return a.* == b.* or (std.math.isNan(a.*) and std.math.isNan(b.*)),
+        .vec2, .rect, .color => {
+            inline for (@typeInfo(T).@"struct".field_names) |n| {
+                if (!eql(@FieldType(T, n), &@field(a, n), &@field(b, n))) return false;
+            }
+            return true;
+        },
+        .entity => return a.toBits() == b.toBits(),
+        .string => return std.mem.eql(u8, a.*, b.*),
+        .array => {
+            for (a, b) |*x, *y| if (!eql(@typeInfo(T).array.child, x, y)) return false;
+            return true;
+        },
+        .slice => {
+            if (a.len != b.len) return false;
+            for (a.*, b.*) |*x, *y| if (!eql(@typeInfo(T).pointer.child, x, y)) return false;
+            return true;
+        },
+        .optional => {
+            const Child = @typeInfo(T).optional.child;
+            if (a.* == null or b.* == null) return a.* == null and b.* == null;
+            return eql(Child, &a.*.?, &b.*.?);
+        },
+        .@"struct" => {
+            const info = @typeInfo(T).@"struct";
+            inline for (info.field_names, info.field_types, info.field_attrs) |n, ft, attrs| {
+                if (comptime attrs.@"comptime" or isSkipped(T, n)) continue;
+                if (!eql(ft, &@field(a, n), &@field(b, n))) return false;
+            }
+            return true;
+        },
+        .@"union" => {
+            const info = @typeInfo(T).@"union";
+            const Tag = info.tag_type.?;
+            if (@as(Tag, a.*) != @as(Tag, b.*)) return false;
+            inline for (info.field_names, info.field_types) |n, ft| {
+                if (std.mem.eql(u8, n, @tagName(a.*))) return eql(ft, &@field(a, n), &@field(b, n));
+            }
+            return true;
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------- writing
+
+pub const WriteError = error{ WriteFailed, UnsavedReference, OutOfMemory };
+
+/// What the writer needs to turn an entity handle into a scene id.
+pub const EntityNames = struct {
+    ctx: *anyopaque,
+    /// Null for the null entity; `error.UnsavedReference` when the entity has no scene id.
+    idOf: *const fn (ctx: *anyopaque, e: Entity) error{UnsavedReference}!?u32,
+};
+
+fn writeFloat(w: *Writer, v: anytype) Writer.Error!void {
+    if (std.math.isNan(v)) return w.writeAll("nan");
+    if (std.math.isInf(v)) return w.writeAll(if (v < 0) "-inf" else "inf");
+    if (v == 0 and std.math.signbit(v)) return w.writeAll("-0.0");
+    try w.print("{d}", .{v});
+}
+
+/// The hex form of `c` when every channel is a multiple of 1/255 (what `Color.hex` makes).
+fn colorHex(c: m.Color, buf: *[8]u8) ?[]const u8 {
+    const chans = [4]f32{ c.r, c.g, c.b, c.a };
+    for (chans, 0..) |ch, i| {
+        const r = @round(ch * 255.0);
+        if (!(r >= 0 and r <= 255) or r / 255.0 != ch) return null;
+        const n: usize = @intFromFloat(r);
+        buf[i * 2] = "0123456789abcdef"[n >> 4];
+        buf[i * 2 + 1] = "0123456789abcdef"[n & 15];
+    }
+    return buf[0 .. if (c.a == 1.0) 6 else 8];
+}
+
+/// Writes `v` as a ZON expression (the whole value, no comparison with a base).
+pub fn writeValue(comptime T: type, w: *Writer, names: EntityNames, v: *const T) WriteError!void {
+    switch (comptime kindOf(T)) {
+        .bool => try w.writeAll(if (v.*) "true" else "false"),
+        .int => try w.print("{d}", .{v.*}),
+        .float => try writeFloat(w, v.*),
+        .@"enum" => try w.print(".{f}", .{std.zig.fmtId(@tagName(v.*))}),
+        .void => try w.writeAll("{}"),
+        .vec2 => {
+            try w.writeAll(".{ ");
+            try writeFloat(w, v.x);
+            try w.writeAll(", ");
+            try writeFloat(w, v.y);
+            try w.writeAll(" }");
+        },
+        .rect => {
+            try w.writeAll(".{ ");
+            try writeFloat(w, v.pos.x);
+            try w.writeAll(", ");
+            try writeFloat(w, v.pos.y);
+            try w.writeAll(", ");
+            try writeFloat(w, v.size.x);
+            try w.writeAll(", ");
+            try writeFloat(w, v.size.y);
+            try w.writeAll(" }");
+        },
+        .color => {
+            var buf: [8]u8 = undefined;
+            if (colorHex(v.*, &buf)) |hex| return w.print("\"{s}\"", .{hex});
+            const chans = [4]f32{ v.r, v.g, v.b, v.a };
+            try w.writeAll(".{ ");
+            for (chans[0 .. if (v.a == 1.0) 3 else 4], 0..) |ch, i| {
+                if (i > 0) try w.writeAll(", ");
+                try writeFloat(w, ch);
+            }
+            try w.writeAll(" }");
+        },
+        .entity => {
+            if (try names.idOf(names.ctx, v.*)) |id| try w.print("{d}", .{id}) else try w.writeAll("null");
+        },
+        .string => try w.print("\"{f}\"", .{std.zig.fmtString(v.*)}),
+        .array => {
+            const Child = @typeInfo(T).array.child;
+            if (v.len == 0) return w.writeAll(".{}");
+            try w.writeAll(".{ ");
+            for (v, 0..) |*item, i| {
+                if (i > 0) try w.writeAll(", ");
+                try writeValue(Child, w, names, item);
+            }
+            try w.writeAll(" }");
+        },
+        .slice => {
+            const Child = @typeInfo(T).pointer.child;
+            if (v.len == 0) return w.writeAll(".{}");
+            try w.writeAll(".{ ");
+            for (v.*, 0..) |*item, i| {
+                if (i > 0) try w.writeAll(", ");
+                try writeValue(Child, w, names, item);
+            }
+            try w.writeAll(" }");
+        },
+        .optional => if (v.*) |*p| try writeValue(@typeInfo(T).optional.child, w, names, p) else try w.writeAll("null"),
+        .@"struct" => try writeStruct(T, w, names, v, null, true),
+        .@"union" => {
+            const info = @typeInfo(T).@"union";
+            inline for (info.field_names, info.field_types) |n, ft| {
+                if (std.mem.eql(u8, n, @tagName(v.*))) {
+                    if (ft == void) {
+                        try w.print(".{f}", .{std.zig.fmtId(n)});
+                    } else {
+                        try w.print(".{{ .{f} = ", .{std.zig.fmtId(n)});
+                        try writeValue(ft, w, names, &@field(v.*, n));
+                        try w.writeAll(" }");
+                    }
+                }
+            }
+        },
+    }
+}
+
+/// A struct as `.{ .a = 1, .b = 2 }` with only the fields that differ from `base`. With a null
+/// `base` every field is written. A field with no default is written unless `meaningful` says `base`
+/// is a complete value (a prefab's, or a default the parent field carries).
+pub fn writeStruct(comptime T: type, w: *Writer, names: EntityNames, v: *const T, base: ?*const T, meaningful: bool) WriteError!void {
+    @setEvalBranchQuota(1_000_000);
+    const info = @typeInfo(T).@"struct";
+    try w.writeAll(".{");
+    var first = true;
+    inline for (info.field_names, info.field_types, info.field_attrs) |n, ft, attrs| {
+        if (comptime attrs.@"comptime" or isSkipped(T, n)) continue;
+        const has_def = comptime attrs.defaultValue(ft) != null;
+        const field_meaningful = meaningful or has_def;
+        const fv = &@field(v.*, n);
+        if (base) |b| {
+            const same = field_meaningful and eql(ft, fv, &@field(b.*, n));
+            if (!same) {
+                try w.writeAll(if (first) " " else ", ");
+                first = false;
+                try w.print(".{f} = ", .{std.zig.fmtId(n)});
+                if (comptime kindOf(ft) == .@"struct") {
+                    if (field_meaningful) {
+                        try writeStruct(ft, w, names, fv, &@field(b.*, n), true);
+                    } else {
+                        var d: ft = zeroed(ft);
+                        applyDefaults(ft, &d);
+                        try writeStruct(ft, w, names, fv, &d, false);
+                    }
+                } else {
+                    try writeValue(ft, w, names, fv);
+                }
+            }
+        } else {
+            try w.writeAll(if (first) " " else ", ");
+            first = false;
+            try w.print(".{f} = ", .{std.zig.fmtId(n)});
+            try writeValue(ft, w, names, fv);
+        }
+    }
+    try w.writeAll(if (first) "}" else " }");
+}
+
+// ---------------------------------------------------------------------------- describing
+
+fn hintOf(comptime Parent: type, comptime name: []const u8) Hint {
+    comptime {
+        if (!@hasDecl(Parent, "scene_hints")) return .{};
+        const hs = Parent.scene_hints;
+        if (!@hasField(@TypeOf(hs), name)) return .{};
+        const h = @field(hs, name);
+        var out: Hint = .{};
+        if (@hasField(@TypeOf(h), "min")) out.min = h.min;
+        if (@hasField(@TypeOf(h), "max")) out.max = h.max;
+        if (@hasField(@TypeOf(h), "step")) out.step = h.step;
+        if (@hasField(@TypeOf(h), "asset")) out.asset = h.asset;
+        return out;
+    }
+}
+
+fn staticField(comptime f: Field) *const Field {
+    const S = struct {
+        const v = f;
+    };
+    return &S.v;
+}
+
+/// The inspector description of `T`, named `name`.
+pub fn describe(comptime T: type, comptime name: []const u8, comptime hint: Hint) Field {
+    comptime {
+        @setEvalBranchQuota(100_000);
+        const kind = kindOf(T);
+        var f: Field = .{ .name = name, .kind = kind, .type_name = shortTypeName(T), .size = @sizeOf(T), .hint = hint };
+        switch (kind) {
+            .int => {
+                f.bits = @typeInfo(T).int.bits;
+                f.signed = @typeInfo(T).int.signedness == .signed;
+            },
+            .@"enum" => {
+                const info = @typeInfo(T).@"enum";
+                var ns: [info.field_names.len][]const u8 = undefined;
+                for (info.field_names, 0..) |n, i| ns[i] = n;
+                const fin = ns;
+                f.names = &fin;
+            },
+            .array => {
+                f.len = @typeInfo(T).array.len;
+                f.elem = staticField(describe(@typeInfo(T).array.child, "", .{}));
+            },
+            .slice => f.elem = staticField(describe(@typeInfo(T).pointer.child, "", .{})),
+            .optional => f.elem = staticField(describe(@typeInfo(T).optional.child, "", .{})),
+            .@"struct" => {
+                const info = @typeInfo(T).@"struct";
+                var n_fields: usize = 0;
+                for (info.field_names, info.field_attrs) |n, attrs| {
+                    if (!attrs.@"comptime" and !isSkipped(T, n)) n_fields += 1;
+                }
+                var fs: [n_fields]Field = undefined;
+                var k: usize = 0;
+                for (info.field_names, info.field_types, info.field_attrs, 0..) |n, ft, attrs, i| {
+                    if (attrs.@"comptime" or isSkipped(T, n)) continue;
+                    var sub = describe(ft, n, hintOf(T, n));
+                    sub.offset = @offsetOf(T, n);
+                    sub.required = !hasDefault(T, i);
+                    fs[k] = sub;
+                    k += 1;
+                }
+                const fin = fs;
+                f.fields = &fin;
+            },
+            .@"union" => {
+                const info = @typeInfo(T).@"union";
+                var ns: [info.field_names.len][]const u8 = undefined;
+                var fs: [info.field_names.len]Field = undefined;
+                for (info.field_names, info.field_types, 0..) |n, ft, i| {
+                    ns[i] = n;
+                    fs[i] = describe(ft, n, .{});
+                }
+                const fin_n = ns;
+                const fin_f = fs;
+                f.names = &fin_n;
+                f.fields = &fin_f;
+            },
+            else => {},
+        }
+        return f;
+    }
+}

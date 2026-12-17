@@ -1,5 +1,9 @@
 //! Components of Courier's world objects, the collision layers and the physics matrix.
 //!
+//! The ones marked "scene" are written in `scenes/*.zon` and `prefabs/*.zon` (see scene_types.zig for
+//! the registry). Their runtime-only fields are listed in `scene_skip`; `scene_derives` names the
+//! components the loader adds next to them and `finalize` in scene_load.zig fills in.
+//!
 //! Every object of the level is an entity: the hero, the enemies, solids, planks, the bridge, the
 //! cracked wall, hazards, rings, sprites, lights, particle emitters, falling rocks, NPCs, the
 //! relic and the vessel. Story, dialogue, HUD, menus, audio, camera and settings stay plain code in
@@ -14,6 +18,7 @@ const Vec2 = m.Vec2;
 const Rect = m.Rect;
 const Color = m.Color;
 const level = @import("level.zig");
+const scene = e.scene;
 
 pub const Transform2D = physics.Transform2D;
 pub const PrevTransform2D = physics.PrevTransform2D;
@@ -65,18 +70,43 @@ pub const Kin = struct {
 
 // ---------------------------------------------------------------------------- level geometry
 
-/// A rectangle of level geometry in pixels (for AI probes and light occluders). Solids are static
-/// bodies; `Collider` is the physical shape.
-pub const Solid = struct { rect: Rect, occluder: bool = false };
-/// Terrain art of a solid (see terrain.zig).
+/// A rectangle of level geometry (scene). `tiles` is the authored rectangle in tiles (48 px); `rect`
+/// is the same in pixels, for AI probes and light occluders. Solids are static bodies: the loader adds
+/// `Transform2D`, `Body2D` and `Collider` and `finalize` sets them from `tiles`.
+pub const Solid = struct {
+    tiles: Rect = .{ .size = .{ .x = 1, .y = 1 } },
+    /// Blocks only from above (planks and beams).
+    one_way: bool = false,
+    /// Casts light shadows.
+    occluder: bool = true,
+    rect: Rect = .{},
+
+    pub const scene_skip = .{"rect"};
+    pub const scene_derives = .{ Transform2D, Body2D, Collider };
+    pub const scene_hints = .{ .tiles = .{ .step = 0.1 } };
+};
+/// Terrain art of a solid (see terrain.zig); built by `finalize`.
 pub const TerrainArt = @import("terrain.zig").Shape;
-/// Crystal spikes: touching hurts and returns the hero to the last safe ground. A trigger body.
-pub const Hazard = struct { rect: Rect };
-/// A hook ring. The position is the `Transform2D`.
+/// Which rock, timber or girder look a `Solid` gets (scene).
+pub const Terrain = struct {
+    region: level.Region = .outpost,
+
+    pub const scene_derives = .{TerrainArt};
+};
+/// Crystal spikes: touching hurts and returns the hero to the last safe ground. A trigger body (scene).
+pub const Hazard = struct {
+    tiles: Rect = .{ .size = .{ .x = 1, .y = 1 } },
+    rect: Rect = .{},
+
+    pub const scene_skip = .{"rect"};
+    pub const scene_derives = .{ Transform2D, Body2D, Collider };
+    pub const scene_hints = .{ .tiles = .{ .step = 0.1 } };
+};
+/// A hook ring. The position is the `Transform2D` (scene).
 pub const Ring = struct {};
 /// The ring that appears when the bridge collapses; a rope hangs from it.
 pub const BridgeRing = struct {};
-/// The rope bridge body. Destroyed when it collapses.
+/// The rope bridge body (scene). Destroyed when it collapses.
 pub const Bridge = struct {};
 /// A plank of the rope bridge (visual only); falls with the collapse. `Transform2D.pos` is its
 /// top-left corner.
@@ -89,22 +119,50 @@ pub const Plank = struct {
     rot: f32 = 0,
     falling: bool = false,
 };
-/// The cracked wall. A static body that is destroyed after four strikes.
-pub const Breakable = struct { rect: Rect, hp: i32 = 4, dmg: i32 = 0 };
+/// The cracked wall (scene). A static body that is destroyed after four strikes.
+pub const Breakable = struct {
+    hp: i32 = 4,
+    dmg: i32 = 0,
+    rect: Rect = .{},
+
+    pub const scene_skip = .{ "dmg", "rect" };
+};
 
 // ---------------------------------------------------------------------------- visuals
 
-/// A textured sprite. `Transform2D.pos` is the top-left corner (Godot Sprite2D, centered = false).
+/// A textured sprite (scene). `Transform2D.pos` is the anchor, `pivot` (a fraction of the drawn size)
+/// plus `pivot_px` is where the anchor sits on the image, so (0.5, 1) is "standing on this point".
+/// The drawn size is the image size times `unit * scale`; `unit` is the 0.8 art scale of the Godot
+/// project. `finalize` loads the texture and fills `tex`, `k` and `origin`.
 pub const Sprite = struct {
-    tex: *gfx.Texture,
-    scale: f32,
-    z: i32,
+    art: []const u8 = "",
+    scale: f32 = 1,
+    unit: f32 = 0.8,
+    z: i32 = 0,
     flip: bool = false,
     modulate: Color = .white,
+    pivot: Vec2 = .{},
+    pivot_px: Vec2 = .{},
+    tex: *gfx.Texture,
+    k: f32 = 1,
+    origin: Vec2 = .{},
+
+    pub const scene_skip = .{ "tex", "k", "origin" };
+    pub const scene_hints = .{
+        .art = .{ .asset = .texture },
+        .scale = .{ .min = 0.1, .max = 4, .step = 0.05 },
+    };
+
+    /// Where the image's top-left corner is drawn for an anchor at `at`.
+    pub inline fn topLeft(sp: *const Sprite, at: Vec2) Vec2 {
+        return at.sub(sp.origin);
+    }
 };
-/// Bobbing of the relic: its sprite is drawn lifted by `bob(t)`.
+/// Bobbing of the relic: its sprite is drawn lifted by `bob(t)` (scene).
 pub const Bob = struct {
     t: f32 = 0,
+
+    pub const scene_skip = .{"t"};
 
     pub fn offset(b: Bob) f32 {
         const ph = @mod(b.t, 1.8);
@@ -112,14 +170,21 @@ pub const Bob = struct {
         return -10.0 * (-(@cos(m.PI * k) - 1.0) * 0.5);
     }
 };
+/// A light (scene).
 pub const Light = struct {
-    color: Color,
-    energy: f32,
-    size: f32,
+    color: Color = .white,
+    energy: f32 = 1,
+    size: f32 = 1,
     shadow: f32 = 0,
+
+    pub const scene_hints = .{
+        .energy = .{ .min = 0, .max = 3, .step = 0.05 },
+        .size = .{ .min = 0.1, .max = 5, .step = 0.05 },
+        .shadow = .{ .min = 0, .max = 1, .step = 0.05 },
+    };
 };
-/// Flickering lamp: the energy is driven by the alarm clock; `index` offsets the phase.
-pub const Flicker = struct { index: f32 };
+/// Flickering lamp: the energy is driven by the alarm clock; `index` offsets the phase (scene).
+pub const Flicker = struct { index: f32 = 0 };
 /// Linear fade of a light's energy (a Godot tween on `energy`), used by the checkpoint lanterns.
 pub const LightFade = struct {
     to: f32,
@@ -145,6 +210,7 @@ pub const Emitter = struct {
 
 // ---------------------------------------------------------------------------- gameplay
 
+/// A lantern checkpoint (scene). `light` is the lantern's light entity.
 pub const Checkpoint = struct {
     id: level.CheckpointId,
     active: bool = false,
@@ -152,8 +218,48 @@ pub const Checkpoint = struct {
     lantern: bool = true,
     light: ecs.Entity = ecs.Entity.null_entity,
 };
-pub const Npc = struct { id: level.NpcId };
+/// A character you can talk to (scene).
+pub const Npc = struct {
+    id: level.NpcId,
+    name: []const u8 = "",
+};
 pub const PickupKind = enum { relic, vessel };
+/// Taken by walking up to it (scene).
 pub const Pickup = struct { kind: PickupKind };
 /// A falling rock: a warning trickle of dust, then it drops and hits the hero or the ground.
 pub const Rock = struct { vy: f32 = 0, warn: f32 = 0.7, r: f32 };
+
+// ---------------------------------------------------------------------------- level markers (scene)
+
+/// A story trigger: the story fires while the hero stands in `rect` (in tiles).
+pub const Zone = struct {
+    id: level.ZoneId,
+    rect: Rect = .{ .size = .{ .x = 1, .y = 1 } },
+
+    pub const scene_hints = .{ .rect = .{ .step = 0.1 } };
+};
+/// A part of the world the view stays inside while the hero is in it (`rect` in tiles). The first
+/// region of the file that contains the hero wins, so the order of the entities matters.
+pub const CameraRegion = struct {
+    rect: Rect = .{ .size = .{ .x = 1, .y = 1 } },
+    free_x: bool = false,
+    free_y: bool = false,
+    offset_scale: Vec2 = .one,
+
+    pub const scene_hints = .{ .rect = .{ .step = 0.1 } };
+};
+/// A non-colliding dark backdrop (`rect` in tiles).
+pub const Backdrop = struct {
+    rect: Rect = .{ .size = .{ .x = 1, .y = 1 } },
+};
+/// The hidden hollow, covered by rock until the cracked wall breaks (`rect` in tiles).
+pub const Hollow = struct {
+    rect: Rect = .{ .size = .{ .x = 1, .y = 1 } },
+};
+pub const SpawnKind = enum { player_start, relic, bridge_ring, escape_trooper };
+/// A place the game spawns something at: the hero, the relic after the reveal, the ring of the
+/// collapsing bridge, a hostile trooper when the alarm sounds (`range` is its patrol range in tiles).
+pub const SpawnPoint = struct {
+    kind: SpawnKind,
+    range: f32 = 0,
+};

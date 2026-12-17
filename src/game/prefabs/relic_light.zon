@@ -1,0 +1,4 @@
+.{ .version = 1, .components = .{
+    .Transform2D = .{},
+    .Light = .{ .color = "ff9a3c", .energy = 1.2 },
+} }
