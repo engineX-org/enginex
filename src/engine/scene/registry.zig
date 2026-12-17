@@ -38,6 +38,8 @@ pub const Entry = struct {
     /// Writes `.Name = .{ ... },` when the value differs from `base`; returns whether it wrote.
     write: *const fn (w: *std.Io.Writer, names: reflect.EntityNames, cur: []const u8, base: []const u8, base_is_prefab: bool, indent: []const u8) reflect.WriteError!bool,
     eql: *const fn (a: []const u8, b: []const u8) bool,
+    /// Compares one field (see `reflect.eqlPath`); null when `path` names no field.
+    eqlField: *const fn (a: []const u8, b: []const u8, path: []const u8) ?bool,
     noteSpawned: *const fn (world: *ecs.World, e: ecs.Entity) void,
     add: *const fn (world: *ecs.World, e: ecs.Entity) void,
     remove: *const fn (world: *ecs.World, e: ecs.Entity) void,
@@ -87,6 +89,10 @@ fn thunks(comptime T: type) type {
             if (@sizeOf(T) == 0) return true;
             return reflect.eql(T, @ptrCast(@alignCast(a.ptr)), @ptrCast(@alignCast(b.ptr)));
         }
+        fn eqlField(a: []const u8, b: []const u8, path: []const u8) ?bool {
+            if (@sizeOf(T) == 0) return path.len == 0;
+            return reflect.eqlPath(T, @ptrCast(@alignCast(a.ptr)), @ptrCast(@alignCast(b.ptr)), path);
+        }
         fn noteSpawned(world: *ecs.World, e: ecs.Entity) void {
             world.noteSpawned(T, e);
         }
@@ -135,6 +141,7 @@ fn makeEntry(comptime T: type) Entry {
             .read = th.read,
             .write = th.write,
             .eql = th.eql,
+            .eqlField = th.eqlField,
             .noteSpawned = th.noteSpawned,
             .add = th.add,
             .remove = th.remove,
@@ -212,6 +219,13 @@ pub const Registry = struct {
             }
         }
         return r;
+    }
+
+    /// The id of `PrefabChild`. Taken on first use, so a game that has no prefab trees keeps the
+    /// component ids it had.
+    pub fn idChild(r: *const Registry) u16 {
+        _ = r;
+        return ecs.componentId(comps.PrefabChild);
     }
 
     pub fn count(r: *const Registry) usize {

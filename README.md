@@ -432,9 +432,6 @@ try scene.save(&world, &prefabs, &writer, .{});           // entities that carry
   new field in a struct does not touch old files and a diff shows only what changed.
 - Entities are spawned in file order, and the file order is the order of the world. Entities of a
   file share archetypes with entities made later by `instantiate` with an `.id`.
-- A prefab file is `.{ .version = 1, .components = .{ ... } }`. An entity with `.prefab` starts from
-  it and its own fields override per field. One entity per prefab; entity references are not allowed
-  in prefabs.
 - Field kinds: bool, ints, floats, enums, `Vec2`, `Color` (hex string or 3/4 numbers), `Rect`
   (x, y, w, h), arrays, slices, optionals, strings (arena), structs, tagged unions, `Entity` (stored
   as the scene id, resolved after load; a dangling id is an error with file:line:col).
@@ -445,6 +442,103 @@ try scene.save(&world, &prefabs, &writer, .{});           // entities that carry
 - Hierarchy is the physics `ChildOf` component; its `parent` is an entity reference.
 - Errors read `file:line:col: error: message`. `Source` is `DiskSource`, `EmbeddedSource` or
   `LayeredSource`: Debug builds of a game read the files from disk and fall back to embedded copies.
+
+### Prefabs, trees and variants
+
+A prefab file is a tree of entities. The layers apply base first and the last layer that sets a field
+wins. Every file shows only what it changes.
+
+```zig
+// prefabs/lantern.zon: a tree. The first entity is the root. `.local` ids belong to this file.
+// An entity field of a component (`parent`, `light`) names another node by its local id.
+.{
+    .version = 1,
+    .entities = .{
+        .{ .local = 1, .components = .{ .Sprite = .{ .art = "art/props/lantern.png" }, .Checkpoint = .{ .id = .yard, .light = 2 } } },
+        .{ .local = 2, .name = "flame", .prefab = "prefabs/lamp_flame.zon", // a nested prefab
+            .components = .{ .ChildOf = .{ .parent = 1, .offset = .{ 0, -24 } } },
+            .remove = .{ "Flicker" } },                                      // take away what lamp_flame adds
+    },
+}
+
+// prefabs/lantern_big.zon: a variant (prefab of prefab). One entity: the file is a change list
+// over its base. `.children` addresses nodes of the base by local id, `.{ 2, 5 }` goes through a
+// nested prefab. Naming a node the base does not have is an error.
+.{
+    .version = 1,
+    .prefab = "prefabs/lantern.zon",
+    .components = .{ .Sprite = .{ .scale = 1.6 } },
+    .children = .{ .{ .local = 2, .components = .{ .Light = .{ .energy = 2 } } } },
+}
+```
+
+A scene entity (or a prefab entity) with `.prefab` takes these keys:
+
+- `.components`: set fields of components the chain has, add components it lacks.
+- `.remove = .{ "Collider2D" }`: take components of the chain away. Removing one the chain does not
+  have is an error with line:col, and so is removing and setting the same one. A component a layer
+  removed can be added again by a layer above it (it starts from the defaults).
+- `.children`: changes to the nodes of a tree prefab, by local id. In a scene each entry also holds
+  the scene id of the spawned entity.
+
+```zig
+.{
+    .id = 31,
+    .prefab = "prefabs/lantern.zon",
+    .components = .{ .Transform2D = .{ .pos = .{ 96, 480 } } },
+    .children = .{
+        .{ .local = 2, .id = 32 },                    // no changes: the id mapping only
+        .{
+            .local = 3,
+            .id = 33,
+            .name = "yard flame",
+            .remove = .{ "Flicker" },
+            .components = .{ .Light = .{ .energy = 1.1 } },
+        },
+    },
+}
+```
+
+- `save` writes only the differences from the whole chain: fields that differ, `.remove` for
+  components the entity lost, added components, and one `.children` entry per spawned child,
+  ordered by local id. Load then save of an unchanged file gives the same bytes.
+- Children keep their scene ids through the `.local` to `.id` mapping, so moving or reordering nodes
+  in the prefab does not renumber the scene. A node the prefab gained after the scene was saved has
+  no entry: it takes a fresh id on load (above every id in the file, in prefab order) and `save`
+  writes it. An entry for a node the prefab lost is dropped on load with a line in
+  `LoadResult.warnings` (`file:line:col: warning: ...`) and its id becomes free. In a prefab file such
+  an entry is an error.
+- Tree children are ordinary entities, in `LoadResult.entities` after their root, with `PrefabChild`
+  (`root`, `node`). Adding a child to an instance in a scene means a new scene entity with
+  `ChildOf.parent` set to the instance's id; adding one in a prefab means a new node.
+- Limits: a node's entity fields can point at nodes of the same file (not into lists or through a
+  nested prefab's inner nodes). Destroying a tree child at run time is not saved; it comes back on
+  the next load.
+- `instantiate` spawns the whole tree and returns the root. With `.id` a tree also needs
+  `.next_id`, the counter the children's scene ids come from.
+
+### Where a value comes from
+
+The editor asks, per component and field of an entity made from a prefab, whether it is inherited,
+overridden, added or removed. Nothing is stored per entity: the answer is computed from the
+entity's current bytes and the prefab's layers, with the same rule `save` uses.
+
+```zig
+const o = try scene.originOf(&world, &prefabs, e, entry_index, "pos"); // "" is the whole component
+switch (o.kind) {
+    .inherited => {},  // equals the chain's value; o.prefab and o.depth say which file set it (depth 1 = the entity's prefab)
+    .overridden => {}, // differs; o.prefab and o.depth say whose value it replaces
+    .added => {},      // the chain has no such component (also for entities without a prefab)
+    .removed => {},    // the chain has it, the entity does not; o.prefab is where it came from
+}
+const chain = try scene.chainOf(&world, &prefabs, e);       // the prefab files, base first
+const gone = try scene.removedOf(&world, &prefabs, e);      // EntrySet of removed components
+```
+
+`entry_index` is the index in the `Registry`. A field path is dotted struct field names
+(`"inner.x"`); arrays, slices, optionals, unions and `Vec2`, `Color`, `Rect` count as one value.
+It costs a scan of the component's layers, so ask for what is on screen. `scene.nodeOf` returns the
+prefab node (`Template`, node index, instance root) an entity was made from.
 
 ## Input and gamepads
 

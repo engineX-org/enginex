@@ -17,24 +17,46 @@
 //!                 .id = 12,
 //!                 .name = "rebel_1",
 //!                 .prefab = "prefabs/rebel.zon",
+//!                 .remove = .{ "Collider2D" },
 //!                 .components = .{
 //!                     .Transform2D = .{ .pos = .{ 2256, 480 } },
 //!                     .Enemy = .{ .patrol_range = 144 },
 //!                 },
 //!             },
+//!             .{
+//!                 .id = 20,
+//!                 .prefab = "prefabs/lantern.zon", // a prefab with children
+//!                 .components = .{ .Transform2D = .{ .pos = .{ 100, 200 } } },
+//!                 .children = .{
+//!                     .{ .local = 2, .id = 21 },
+//!                     .{ .local = 3, .id = 22, .components = .{ .Light = .{ .radius = 90 } }, .remove = .{ "Flicker" } },
+//!                 },
+//!             },
 //!         },
 //!     }
 //!
-//! A prefab file holds one entity: `.{ .version = 1, .components = .{ ... } }`.
-//! Entities are spawned in file order, so the order of the file is the order of the world.
+//! `.remove` names components the prefab chain has and this entity does not. `.children` gives the
+//! scene id of each node of the prefab tree (by its local id, see `prefab.zig`) and the changes to
+//! it. A prefab file is described in `prefab.zig`.
+//!
+//! Entities are spawned in file order, so the order of the file is the order of the world. A prefab
+//! tree spawns its root first, then its other nodes in the prefab's order.
+//!
+//! Ids of tree children: every node of an instance keeps the id its `.children` entry gives it, so
+//! reordering the prefab does not renumber the scene. A node the prefab gained since the file was
+//! saved has no entry and takes a fresh id (above every id of the file, in prefab order) on load;
+//! the next `save` writes it. An entry for a node the prefab no longer has is dropped on load with a
+//! warning in `LoadResult.warnings`, and its id is free again.
 const std = @import("std");
 const ecs = @import("../ecs/ecs.zig");
 const reflect = @import("reflect.zig");
 const comps = @import("components.zig");
 const reg_mod = @import("registry.zig");
+const parse = @import("parse.zig");
+const prefab = @import("prefab.zig");
+const src = @import("source.zig");
 
 const Allocator = std.mem.Allocator;
-const Ast = std.zig.Ast;
 const Zoir = std.zig.Zoir;
 const Writer = std.Io.Writer;
 const Registry = reg_mod.Registry;
@@ -44,267 +66,27 @@ const Diag = reflect.Diag;
 const SceneId = comps.SceneId;
 const Name = comps.Name;
 const PrefabLink = comps.PrefabLink;
+const PrefabChild = comps.PrefabChild;
+const Pairs = parse.Pairs;
 
-pub const format_version: u32 = 1;
+pub const format_version: u32 = parse.format_version;
 
-pub const LoadError = error{ InvalidScene, FileNotFound, OutOfMemory };
+pub const LoadError = parse.LoadError;
 pub const SaveError = error{ WriteFailed, UnsavedReference, DuplicateId, PrefabNotFound, OutOfMemory };
 
-// ---------------------------------------------------------------------------- sources
+pub const Source = src.Source;
+pub const dupeZ = src.dupeZ;
+pub const EmbeddedFile = src.EmbeddedFile;
+pub const EmbeddedSource = src.EmbeddedSource;
+pub const DiskSource = src.DiskSource;
+pub const LayeredSource = src.LayeredSource;
 
-/// Where files come from. A scene and its prefabs are found by path through one `Source`, so a
-/// shipping build can serve them from `@embedFile` and a debug build from disk.
-pub const Source = struct {
-    ctx: ?*const anyopaque = null,
-    /// Returns the file's bytes, allocated with `gpa` and zero-terminated, or null.
-    readFn: *const fn (ctx: ?*const anyopaque, gpa: Allocator, path: []const u8) ?[:0]u8,
-
-    pub const none: Source = .{ .readFn = struct {
-        fn f(_: ?*const anyopaque, _: Allocator, _: []const u8) ?[:0]u8 {
-            return null;
-        }
-    }.f };
-
-    pub fn read(s: Source, gpa: Allocator, path: []const u8) ?[:0]u8 {
-        return s.readFn(s.ctx, gpa, path);
-    }
-};
-
-/// A zero-terminated copy of `bytes`.
-pub fn dupeZ(gpa: Allocator, bytes: []const u8) Allocator.Error![:0]u8 {
-    const buf = try gpa.allocSentinel(u8, bytes.len, 0);
-    @memcpy(buf, bytes);
-    return buf;
-}
-
-pub const EmbeddedFile = struct { path: []const u8, bytes: [:0]const u8 };
-
-/// Files compiled into the binary: `.{ .path = "prefabs/x.zon", .bytes = @embedFile("prefabs/x.zon") }`.
-pub const EmbeddedSource = struct {
-    files: []const EmbeddedFile,
-
-    pub fn source(s: *const EmbeddedSource) Source {
-        return .{ .ctx = s, .readFn = read };
-    }
-
-    fn read(ctx: ?*const anyopaque, gpa: Allocator, path: []const u8) ?[:0]u8 {
-        const s: *const EmbeddedSource = @ptrCast(@alignCast(ctx.?));
-        for (s.files) |f| {
-            if (std.mem.eql(u8, f.path, path)) return dupeZ(gpa, f.bytes) catch null;
-        }
-        return null;
-    }
-};
-
-/// Files below a directory on disk. Debug builds use it so an edit shows up without a rebuild.
-pub const DiskSource = struct {
-    root: []const u8,
-
-    pub fn source(s: *const DiskSource) Source {
-        return .{ .ctx = s, .readFn = read };
-    }
-
-    fn read(ctx: ?*const anyopaque, gpa: Allocator, path: []const u8) ?[:0]u8 {
-        const s: *const DiskSource = @ptrCast(@alignCast(ctx.?));
-        const fileio = @import("../fileio.zig");
-        var buf: [1024]u8 = undefined;
-        const full = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ s.root, path }, 0) catch return null;
-        const data = fileio.readFile(full) orelse return null;
-        defer fileio.alloc.free(data);
-        return dupeZ(gpa, data) catch null;
-    }
-};
-
-/// Tries `first`, then `second`.
-pub const LayeredSource = struct {
-    first: Source,
-    second: Source,
-
-    pub fn source(s: *const LayeredSource) Source {
-        return .{ .ctx = s, .readFn = read };
-    }
-
-    fn read(ctx: ?*const anyopaque, gpa: Allocator, path: []const u8) ?[:0]u8 {
-        const s: *const LayeredSource = @ptrCast(@alignCast(ctx.?));
-        return s.first.read(gpa, path) orelse s.second.read(gpa, path);
-    }
-};
-
-// ---------------------------------------------------------------------------- parsing
-
-const Parsed = struct {
-    ast: Ast,
-    zoir: Zoir,
-
-    fn deinit(p: *Parsed, gpa: Allocator) void {
-        p.zoir.deinit(gpa);
-        p.ast.deinit(gpa);
-    }
-
-    fn doc(p: *const Parsed, name: []const u8) reflect.Doc {
-        return .{ .name = name, .ast = &p.ast, .zoir = &p.zoir };
-    }
-};
-
-fn parse(gpa: Allocator, name: []const u8, bytes: [:0]const u8, diag: *Diag) LoadError!Parsed {
-    var ast = try Ast.parse(gpa, bytes, .{ .mode = .zon });
-    errdefer ast.deinit(gpa);
-    var zoir = try std.zig.ZonGen.generate(gpa, ast, .{});
-    errdefer zoir.deinit(gpa);
-    if (zoir.hasCompileErrors()) {
-        const e = zoir.compile_errors[0];
-        const loc = if (e.token.unwrap()) |tok| blk: {
-            var l = ast.tokenLocation(0, tok);
-            l.column += e.node_or_offset;
-            break :blk l;
-        } else ast.tokenLocation(0, ast.nodeMainToken(@fromBackingInt(@intCast(e.node_or_offset))));
-        diag.print("{s}:{d}:{d}: error: {s}", .{ name, loc.line + 1, loc.column + 1, e.msg.get(&zoir) });
-        return error.InvalidScene;
-    }
-    return .{ .ast = ast, .zoir = zoir };
-}
-
-/// The `.name = value` pairs of a struct literal, or an empty list for `.{}`.
-const Pairs = struct {
-    names: []const Zoir.NullTerminatedString,
-    vals: Zoir.Node.Index.Range,
-
-    fn of(ctx: *reflect.ReadCtx, node: Zoir.Node.Index, what: []const u8) LoadError!Pairs {
-        return switch (node.get(ctx.doc.zoir)) {
-            .struct_literal => |s| .{ .names = s.names, .vals = s.vals },
-            .empty_literal => .{ .names = &.{}, .vals = .{ .start = node, .len = 0 } },
-            else => ctx.fail(ctx.doc.loc(node), "expected .{{ ... }} for {s}", .{what}),
-        };
-    }
-
-    fn name(p: Pairs, ctx: *reflect.ReadCtx, i: usize) []const u8 {
-        return p.names[i].get(ctx.doc.zoir);
-    }
-
-    fn val(p: Pairs, i: usize) Zoir.Node.Index {
-        return p.vals.at(@intCast(i));
-    }
-};
-
-fn checkVersion(ctx: *reflect.ReadCtx, root: Pairs) LoadError!void {
-    for (root.names, 0..) |_, i| {
-        if (std.mem.eql(u8, root.name(ctx, i), "version")) {
-            const v = try readNumber(ctx, root.val(i));
-            if (v != format_version) return ctx.fail(ctx.doc.loc(root.val(i)), "unsupported version {d} (this build reads {d})", .{ v, format_version });
-            return;
-        }
-    }
-    return ctx.fail(ctx.doc.loc(.root), "missing .version", .{});
-}
-
-fn readNumber(ctx: *reflect.ReadCtx, node: Zoir.Node.Index) LoadError!u32 {
-    var v: u32 = 0;
-    try reflect.readValue(u32, ctx, node, &v, true);
-    return v;
-}
-
-fn readString(ctx: *reflect.ReadCtx, node: Zoir.Node.Index) LoadError![]const u8 {
-    var s: []const u8 = "";
-    try reflect.readValue([]const u8, ctx, node, &s, true);
-    return s;
-}
-
-// ---------------------------------------------------------------------------- prefabs
-
-pub const TemplateComp = struct {
-    /// Index into the registry.
-    entry: u16,
-    data: []align(64) u8,
-};
-
-/// A prefab read once: component values as bytes, ready to copy into an entity.
-pub const Template = struct {
-    path: []const u8,
-    comps: []const TemplateComp,
-    /// Ids of the components and of what they derive.
-    mask: Mask,
-    has: [reg_mod.max_types / 64]u64,
-
-    pub fn hasEntry(t: *const Template, entry: usize) bool {
-        return (t.has[entry >> 6] >> @as(u6, @truncate(entry))) & 1 != 0;
-    }
-
-    pub fn find(t: *const Template, entry: usize) ?[]const u8 {
-        for (t.comps) |c| if (c.entry == entry) return c.data;
-        return null;
-    }
-};
-
-/// Prefab files, parsed on first use and kept. Entities made from them copy the values, so a prefab
-/// costs one parse however many instances there are.
-pub const Prefabs = struct {
-    gpa: Allocator,
-    reg: *const Registry,
-    source: Source,
-    arena: std.heap.ArenaAllocator,
-    map: std.StringHashMapUnmanaged(*Template) = .empty,
-
-    pub fn init(gpa: Allocator, reg: *const Registry, source: Source) Prefabs {
-        return .{ .gpa = gpa, .reg = reg, .source = source, .arena = .init(gpa) };
-    }
-
-    pub fn deinit(p: *Prefabs) void {
-        p.map.deinit(p.gpa);
-        p.arena.deinit();
-    }
-
-    /// Forgets every parsed prefab, so the next use reads the files again (the editor, after a prefab
-    /// was edited). Entities already made keep their values.
-    pub fn clear(p: *Prefabs) void {
-        p.map.clearRetainingCapacity();
-        _ = p.arena.reset(.retain_capacity);
-    }
-
-    /// The prefab at `path`. `error.FileNotFound` leaves `diag` empty (the caller knows where the
-    /// reference came from); a file that does not parse fills it.
-    pub fn get(p: *Prefabs, path: []const u8, diag: *Diag) LoadError!*const Template {
-        if (p.map.get(path)) |t| return t;
-        const bytes = p.source.read(p.gpa, path) orelse return error.FileNotFound;
-        defer p.gpa.free(bytes);
-        const t = try p.build(path, bytes, diag);
-        try p.map.put(p.gpa, t.path, t);
-        return t;
-    }
-
-    fn build(p: *Prefabs, path: []const u8, bytes: [:0]const u8, diag: *Diag) LoadError!*Template {
-        const a = p.arena.allocator();
-        var parsed = try parse(p.gpa, path, bytes, diag);
-        defer parsed.deinit(p.gpa);
-        var ctx: reflect.ReadCtx = .{ .arena = a, .doc = parsed.doc(path), .diag = diag, .gpa = p.gpa };
-        const root = try Pairs.of(&ctx, .root, "a prefab");
-        try checkVersion(&ctx, root);
-        var list: std.ArrayList(TemplateComp) = .empty;
-        defer list.deinit(p.gpa);
-        const t = try a.create(Template);
-        t.* = .{ .path = try a.dupe(u8, path), .comps = &.{}, .mask = .{}, .has = @splat(0) };
-        for (root.names, 0..) |_, i| {
-            const key = root.name(&ctx, i);
-            if (std.mem.eql(u8, key, "version")) continue;
-            if (!std.mem.eql(u8, key, "components"))
-                return ctx.fail(ctx.doc.nameLoc(root.val(i)), "unknown key .{s} in a prefab (expected .version and .components)", .{key});
-            const cs = try Pairs.of(&ctx, root.val(i), "the components");
-            for (cs.names, 0..) |_, j| {
-                const cname = cs.name(&ctx, j);
-                const idx = p.reg.find(cname) orelse
-                    return ctx.fail(ctx.doc.nameLoc(cs.val(j)), "unknown component .{s}", .{cname});
-                const e = &p.reg.entries[idx];
-                const data = try a.alignedAlloc(u8, .@"64", @max(e.size, 1));
-                e.initDefault(data[0..e.size]);
-                try e.read(&ctx, cs.val(j), data[0..e.size], true);
-                try list.append(p.gpa, .{ .entry = @intCast(idx), .data = data[0..e.size] });
-                t.mask.unite(p.reg.masks[idx]);
-                t.has[idx >> 6] |= @as(u64, 1) << @as(u6, @truncate(idx));
-            }
-        }
-        t.comps = try a.dupe(TemplateComp, list.items);
-        return t;
-    }
-};
+pub const Prefabs = prefab.Prefabs;
+pub const Template = prefab.Template;
+pub const TemplateNode = prefab.TemplateNode;
+pub const TemplateComp = prefab.TemplateComp;
+pub const EntrySet = prefab.EntrySet;
+const OwnComp = struct { entry: usize, node: Zoir.Node.Index };
 
 // ---------------------------------------------------------------------------- loading
 
@@ -316,13 +98,16 @@ pub const LoadOptions = struct {
 /// as the entities live; `deinit` frees them.
 pub const LoadResult = struct {
     arena: std.heap.ArenaAllocator,
-    /// The loaded entities, in file order.
+    /// The loaded entities, in file order. The nodes of a prefab tree follow their root.
     entities: []const Entity,
     /// The scene id of each entity in `entities`.
     ids: []const u32,
     by_id: std.AutoHashMapUnmanaged(u32, Entity),
     /// One more than the largest id: the id the next new entity takes.
     next_id: u32,
+    /// `file:line:col: warning: ...` lines for what load fixed up: `.children` entries of nodes the
+    /// prefab no longer has.
+    warnings: []const []const u8 = &.{},
 
     pub fn deinit(r: *LoadResult) void {
         const gpa = r.arena.child_allocator;
@@ -357,6 +142,73 @@ pub fn load(world: *ecs.World, prefabs: *Prefabs, path: []const u8, opts: LoadOp
     return loadBytes(world, prefabs, path, bytes, opts);
 }
 
+/// What a scene file changes on one node of a prefab instance.
+const NodeOv = struct {
+    id: ?u32 = null,
+    name: ?[]const u8 = null,
+    comps: ?Zoir.Node.Index = null,
+    remove: ?Zoir.Node.Index = null,
+};
+
+const Pending = struct { e: Entity, idx: u32 };
+
+/// Per-instance working lists, kept between entities so a load allocates once.
+const Work = struct {
+    own: std.ArrayList(OwnComp) = .empty,
+    ranges: std.ArrayList([2]u32) = .empty,
+    removed: std.ArrayList(EntrySet) = .empty,
+    ov: std.ArrayList(NodeOv) = .empty,
+    ents: std.ArrayList(Entity) = .empty,
+
+    fn deinit(wk: *Work, gpa: Allocator) void {
+        wk.own.deinit(gpa);
+        wk.ranges.deinit(gpa);
+        wk.removed.deinit(gpa);
+        wk.ov.deinit(gpa);
+        wk.ents.deinit(gpa);
+    }
+
+    fn reset(wk: *Work) void {
+        wk.own.clearRetainingCapacity();
+        wk.ranges.clearRetainingCapacity();
+        wk.removed.clearRetainingCapacity();
+        wk.ov.clearRetainingCapacity();
+        wk.ents.clearRetainingCapacity();
+    }
+};
+
+/// Parses the `.remove` and `.components` of one node and gives the component set the entity needs.
+fn prepareNode(gpa: Allocator, reg: *const Registry, ctx: *reflect.ReadCtx, tn: ?*const TemplateNode, comps_node: ?Zoir.Node.Index, remove_node: ?Zoir.Node.Index, wk: *Work) LoadError!Mask {
+    var removed: EntrySet = .{};
+    if (remove_node) |rn| {
+        const t = tn orelse return ctx.fail(ctx.doc.loc(rn), ".remove takes components from a prefab, and this entity has none", .{});
+        try prefab.readRemove(ctx, reg, rn, t, &removed, "the prefab chain of this entity");
+    }
+    var mask: Mask = .{};
+    if (tn) |t| {
+        if (removed.any()) {
+            for (t.comps) |c| {
+                if (!removed.has(c.entry)) mask.unite(reg.masks[c.entry]);
+            }
+        } else mask = t.mask;
+    }
+    const start: u32 = @intCast(wk.own.items.len);
+    if (comps_node) |cn| {
+        const cs = try Pairs.of(ctx, cn, "the components");
+        for (cs.names, 0..) |_, k| {
+            const cname = cs.name(ctx, k);
+            const idx = reg.find(cname) orelse
+                return ctx.fail(ctx.doc.nameLoc(cs.val(k)), "unknown component .{s}", .{cname});
+            if (removed.has(idx)) return ctx.fail(ctx.doc.nameLoc(cs.val(k)), "component {s} is both removed and given", .{cname});
+            mask.unite(reg.masks[idx]);
+            try wk.own.append(gpa, .{ .entry = idx, .node = cs.val(k) });
+        }
+    }
+    try wk.ranges.append(gpa, .{ start, @intCast(wk.own.items.len) });
+    try wk.removed.append(gpa, removed);
+    return mask;
+}
+
 /// Loads a scene from text. `name` is what error messages call the file.
 pub fn loadBytes(world: *ecs.World, prefabs: *Prefabs, name: []const u8, bytes: [:0]const u8, opts: LoadOptions) LoadError!LoadResult {
     var scratch: Diag = .{};
@@ -365,7 +217,7 @@ pub fn loadBytes(world: *ecs.World, prefabs: *Prefabs, name: []const u8, bytes: 
     const gpa = prefabs.gpa;
     const reg = prefabs.reg;
 
-    var parsed = try parse(gpa, name, bytes, diag);
+    var parsed = try parse.parse(gpa, name, bytes, diag);
     defer parsed.deinit(gpa);
 
     var result: LoadResult = .{ .arena = .init(gpa), .entities = &.{}, .ids = &.{}, .by_id = .empty, .next_id = 1 };
@@ -377,7 +229,7 @@ pub fn loadBytes(world: *ecs.World, prefabs: *Prefabs, name: []const u8, bytes: 
     var ctx: reflect.ReadCtx = .{ .arena = arena, .doc = parsed.doc(name), .diag = diag, .fixups = &fixups, .gpa = gpa };
 
     const root = try Pairs.of(&ctx, .root, "the scene");
-    try checkVersion(&ctx, root);
+    try parse.checkVersion(&ctx, root);
     var list_node: ?Zoir.Node.Index = null;
     for (root.names, 0..) |_, i| {
         const key = root.name(&ctx, i);
@@ -402,6 +254,13 @@ pub fn loadBytes(world: *ecs.World, prefabs: *Prefabs, name: []const u8, bytes: 
     // On failure every entity made so far goes again.
     errdefer for (entities.items) |e| world.destroy(e);
 
+    var wk: Work = .{};
+    defer wk.deinit(gpa);
+    var pending: std.ArrayList(Pending) = .empty;
+    defer pending.deinit(gpa);
+    var warnings: std.ArrayList([]const u8) = .empty;
+    defer warnings.deinit(gpa);
+
     var last_mask: Mask = .{};
     var last_arch: u32 = std.math.maxInt(u32);
 
@@ -409,86 +268,136 @@ pub fn loadBytes(world: *ecs.World, prefabs: *Prefabs, name: []const u8, bytes: 
     while (i < items.len) : (i += 1) {
         const node = items.at(i);
         const ent = try Pairs.of(&ctx, node, "an entity");
-        var id: ?u32 = null;
-        var name_str: ?[]const u8 = null;
-        var prefab_path: ?[]const u8 = null;
-        var comps_node: ?Zoir.Node.Index = null;
-        var prefab_node: Zoir.Node.Index = node;
-        for (ent.names, 0..) |_, k| {
-            const key = ent.name(&ctx, k);
-            const v = ent.val(k);
-            if (std.mem.eql(u8, key, "id")) {
-                id = try readNumber(&ctx, v);
-            } else if (std.mem.eql(u8, key, "name")) {
-                name_str = try readString(&ctx, v);
-            } else if (std.mem.eql(u8, key, "prefab")) {
-                prefab_path = try readString(&ctx, v);
-                prefab_node = v;
-            } else if (std.mem.eql(u8, key, "components")) {
-                comps_node = v;
-            } else {
-                return ctx.fail(ctx.doc.nameLoc(v), "unknown entity key .{s} (expected .id, .name, .prefab, .components)", .{key});
-            }
-        }
-        const eid = id orelse return ctx.fail(ctx.doc.loc(node), "entity without an .id", .{});
-        const slot = result.by_id.getOrPutAssumeCapacity(eid);
+        const blk = try prefab.readBlock(&ctx, ent, node, .{ .id = true, .prefab = true, .children = true, .expected = ".id, .name, .prefab, .components, .remove, .children" }, false);
+        const eid = blk.id orelse return ctx.fail(ctx.doc.loc(node), "entity without an .id", .{});
+        const slot = try result.by_id.getOrPut(gpa, eid);
         if (slot.found_existing) return ctx.fail(ctx.doc.loc(node), "duplicate entity id {d}", .{eid});
 
-        const tmpl: ?*const Template = if (prefab_path) |pp| prefabs.get(pp, diag) catch |err| switch (err) {
-            error.FileNotFound => return ctx.fail(ctx.doc.loc(prefab_node), "prefab \"{s}\" not found", .{pp}),
+        const tmpl: ?*const Template = if (blk.prefab) |pp| prefabs.get(pp, diag) catch |err| switch (err) {
+            error.FileNotFound => return ctx.fail(ctx.doc.loc(blk.prefab_node), "prefab \"{s}\" not found", .{pp}),
             else => return err,
         } else null;
+        const n_nodes: usize = if (tmpl) |t| t.nodes.len else 1;
 
-        // The component set: the prefab's, the entity's own, what they derive, and the scene's own.
-        var mask: Mask = if (tmpl) |t| t.mask else .{};
-        mask.set(reg.id_scene_id);
-        if (name_str != null) mask.set(reg.id_name);
-        if (tmpl != null) mask.set(reg.id_link);
-        var own: std.ArrayList(OwnComp) = .empty;
-        defer own.deinit(gpa);
-        if (comps_node) |cn| {
-            const cs = try Pairs.of(&ctx, cn, "the components");
-            for (cs.names, 0..) |_, k| {
-                const cname = cs.name(&ctx, k);
-                const idx = reg.find(cname) orelse
-                    return ctx.fail(ctx.doc.nameLoc(cs.val(k)), "unknown component .{s}", .{cname});
-                mask.unite(reg.masks[idx]);
-                try own.append(gpa, .{ .entry = idx, .node = cs.val(k) });
+        wk.reset();
+        // What the file changes on each node: the entity itself, then the `.children` entries.
+        try wk.ov.append(gpa, .{ .id = eid, .name = blk.name, .comps = blk.comps, .remove = blk.remove });
+        if (n_nodes > 1) {
+            try wk.ov.appendNTimes(gpa, .{}, n_nodes - 1);
+            if (blk.children) |cn| try readChildren(&ctx, gpa, tmpl.?, cn, wk.ov.items, &warnings, arena, blk.prefab.?);
+        } else if (blk.children) |cn| {
+            // A prefab that has no children: every entry is stale.
+            try readChildren(&ctx, gpa, tmpl.?, cn, wk.ov.items, &warnings, arena, blk.prefab.?);
+        }
+
+        // Spawn the root, then the other nodes.
+        for (0..n_nodes) |j| {
+            const tn: ?*const TemplateNode = if (tmpl) |t| &t.nodes[j] else null;
+            const ov = wk.ov.items[j];
+            var mask = try prepareNode(gpa, reg, &ctx, tn, ov.comps, ov.remove, &wk);
+            mask.set(reg.id_scene_id);
+            if (ov.name != null or (tn != null and tn.?.name != null)) mask.set(reg.id_name);
+            if (tmpl != null) mask.set(if (j == 0) reg.id_link else reg.idChild());
+            if (last_arch == std.math.maxInt(u32) or !mask.eql(last_mask)) {
+                last_arch = world.archetypeOf(mask);
+                last_mask = mask;
+            }
+            const e = world.spawnIn(last_arch);
+            try entities.append(gpa, e);
+            try wk.ents.append(gpa, e);
+            if (j == 0) {
+                slot.value_ptr.* = e;
+                try ids.append(gpa, eid);
+            } else if (ov.id) |cid| {
+                const cs = try result.by_id.getOrPut(gpa, cid);
+                if (cs.found_existing) return ctx.fail(ctx.doc.loc(blk.children.?), "duplicate entity id {d}", .{cid});
+                cs.value_ptr.* = e;
+                try ids.append(gpa, cid);
+            } else {
+                try ids.append(gpa, 0);
+                try pending.append(gpa, .{ .e = e, .idx = @intCast(ids.items.len - 1) });
             }
         }
 
-        if (last_arch == std.math.maxInt(u32) or !mask.eql(last_mask)) {
-            last_arch = world.archetypeOf(mask);
-            last_mask = mask;
+        // The prefab's values first, then the entity references between the nodes, then the file's
+        // own changes (which may point somewhere else).
+        for (0..n_nodes) |j| {
+            const tn: ?*const TemplateNode = if (tmpl) |t| &t.nodes[j] else null;
+            const r = wk.ranges.items[j];
+            fillTemplate(world, reg, wk.ents.items[j], tn, &wk.removed.items[j], wk.own.items[r[0]..r[1]]);
         }
-        const e = world.spawnIn(last_arch);
-        entities.appendAssumeCapacity(e);
-        ids.appendAssumeCapacity(eid);
-        slot.value_ptr.* = e;
+        if (n_nodes > 1) patchFixups(world, reg, tmpl.?, wk.ents.items, wk.removed.items);
+        for (0..n_nodes) |j| {
+            const tn: ?*const TemplateNode = if (tmpl) |t| &t.nodes[j] else null;
+            const r = wk.ranges.items[j];
+            const e = wk.ents.items[j];
+            try fillOwn(world, reg, &ctx, e, tn, wk.own.items[r[0]..r[1]]);
+            const ov = wk.ov.items[j];
+            if (j == 0) world.get(SceneId, e).?.* = .{ .id = eid } else if (ov.id) |cid| world.get(SceneId, e).?.* = .{ .id = cid };
+            if (ov.name orelse (if (tn) |t| t.name else null)) |s| world.get(Name, e).?.* = .{ .str = s };
+            if (j == 0) {
+                if (tmpl) |t| world.get(PrefabLink, e).?.* = .{ .path = try arena.dupe(u8, t.path) };
+            } else {
+                world.get(PrefabChild, e).?.* = .{ .root = wk.ents.items[0], .node = @intCast(j) };
+            }
+            if (j == 0) result.next_id = @max(result.next_id, eid +| 1) else if (ov.id) |cid| result.next_id = @max(result.next_id, cid +| 1);
+        }
+    }
 
-        try fillEntity(world, reg, &ctx, e, tmpl, own.items);
-        world.get(SceneId, e).?.* = .{ .id = eid };
-        if (name_str) |s| world.get(Name, e).?.* = .{ .str = s };
-        if (tmpl) |t| world.get(PrefabLink, e).?.* = .{ .path = try arena.dupe(u8, t.path) };
-        result.next_id = @max(result.next_id, eid +| 1);
+    // Nodes the file gave no id: fresh ones, above every id of the file.
+    for (pending.items) |pd| {
+        const id = result.next_id;
+        result.next_id += 1;
+        world.get(SceneId, pd.e).?.* = .{ .id = id };
+        ids.items[pd.idx] = id;
+        try result.by_id.put(gpa, id, pd.e);
     }
 
     for (fixups.items) |fx| {
+        if (fx.id == reflect.Fixup.null_id) continue;
         fx.dest.* = result.by_id.get(fx.id) orelse
             return ctx.fail(ctx.doc.loc(fx.node), "entity reference {d} does not name any entity of this scene", .{fx.id});
     }
 
     result.entities = try arena.dupe(Entity, entities.items);
     result.ids = try arena.dupe(u32, ids.items);
+    if (warnings.items.len > 0) result.warnings = try arena.dupe([]const u8, warnings.items);
     return result;
 }
 
-const OwnComp = struct { entry: usize, node: Zoir.Node.Index };
+/// Reads the `.children` entries of an instance into `ov` (indexed by node). Entries for nodes the
+/// prefab does not have become warnings.
+fn readChildren(ctx: *reflect.ReadCtx, gpa: Allocator, t: *const Template, cn: Zoir.Node.Index, ov: []NodeOv, warnings: *std.ArrayList([]const u8), arena: Allocator, prefab_path: []const u8) LoadError!void {
+    const items: Zoir.Node.Index.Range = switch (cn.get(ctx.doc.zoir)) {
+        .array_literal => |r| r,
+        .empty_literal => return,
+        else => return ctx.fail(ctx.doc.loc(cn), "expected a list of children", .{}),
+    };
+    var seen: EntrySet = .{};
+    for (0..items.len) |k| {
+        const node = items.at(@intCast(k));
+        const pairs = try Pairs.of(ctx, node, "a child");
+        const cb = try prefab.readBlock(ctx, pairs, node, .{ .id = true, .local = true, .expected = ".local, .id, .name, .components, .remove" }, false);
+        const ln = cb.local orelse return ctx.fail(ctx.doc.loc(node), "child without a .local id", .{});
+        const key = try prefab.readKey(ctx, ln, arena);
+        var kb: [64]u8 = undefined;
+        const ti = t.findNode(key) orelse {
+            const loc = ctx.doc.loc(ln);
+            try warnings.append(gpa, try std.fmt.allocPrint(arena, "{s}:{d}:{d}: warning: prefab \"{s}\" has no child {s} any more; its entry is dropped", .{ ctx.doc.name, loc.line + 1, loc.column + 1, prefab_path, prefab.keyText(key, &kb) }));
+            continue;
+        };
+        if (seen.has(ti)) return ctx.fail(ctx.doc.loc(ln), "child {s} is listed twice", .{prefab.keyText(key, &kb)});
+        seen.set(ti);
+        ov[ti] = .{ .id = cb.id, .name = cb.name, .comps = cb.comps, .remove = cb.remove };
+    }
+}
 
-/// Fills the zeroed components of `e`: defaults, then the prefab's values, then the file's.
-fn fillEntity(world: *ecs.World, reg: *const Registry, ctx: ?*reflect.ReadCtx, e: Entity, tmpl: ?*const Template, own: []const OwnComp) LoadError!void {
-    if (tmpl) |t| {
+/// Derived components get their defaults, then the prefab's values go in.
+fn fillTemplate(world: *ecs.World, reg: *const Registry, e: Entity, tn: ?*const TemplateNode, removed: *const EntrySet, own: []const OwnComp) void {
+    const any_removed = removed.any();
+    if (tn) |t| {
         for (t.comps) |c| {
+            if (any_removed and removed.has(c.entry)) continue;
             const entry = &reg.entries[c.entry];
             for (entry.derives, 0..) |d, j| d.initDefault(world.componentBytes(e, reg.derive_ids[c.entry][j]).?);
         }
@@ -497,22 +406,38 @@ fn fillEntity(world: *ecs.World, reg: *const Registry, ctx: ?*reflect.ReadCtx, e
         const entry = &reg.entries[o.entry];
         for (entry.derives, 0..) |d, j| d.initDefault(world.componentBytes(e, reg.derive_ids[o.entry][j]).?);
     }
-    if (tmpl) |t| {
+    if (tn) |t| {
         for (t.comps) |c| {
+            if (any_removed and removed.has(c.entry)) continue;
             const bytes = world.componentBytes(e, reg.ids[c.entry]).?;
             @memcpy(bytes, c.data);
             reg.entries[c.entry].noteSpawned(world, e);
         }
     }
+}
+
+/// Reads the components the file gives the entity itself over the prefab's values.
+fn fillOwn(world: *ecs.World, reg: *const Registry, ctx: ?*reflect.ReadCtx, e: Entity, tn: ?*const TemplateNode, own: []const OwnComp) LoadError!void {
     for (own) |o| {
         const entry = &reg.entries[o.entry];
         const bytes = world.componentBytes(e, reg.ids[o.entry]).?;
-        const in_prefab = if (tmpl) |t| t.hasEntry(o.entry) else false;
+        const in_prefab = if (tn) |t| t.hasEntry(o.entry) else false;
         if (!in_prefab) {
             entry.initDefault(bytes);
             entry.noteSpawned(world, e);
         }
         try entry.read(ctx.?, o.node, bytes, !in_prefab);
+    }
+}
+
+/// Points the entity fields of the template's components at the entities of this instance.
+fn patchFixups(world: *ecs.World, reg: *const Registry, t: *const Template, ents: []const Entity, removed: ?[]const EntrySet) void {
+    for (t.nodes, 0..) |n, j| {
+        for (n.fixups) |f| {
+            if (removed) |rs| if (rs[j].has(f.entry)) continue;
+            const bytes = world.componentBytes(ents[j], reg.ids[f.entry]) orelse continue;
+            @memcpy(bytes[f.offset..][0..@sizeOf(Entity)], std.mem.asBytes(&ents[f.target]));
+        }
     }
 }
 
@@ -522,11 +447,15 @@ pub const InstanceOptions = struct {
     /// Gives the entity a scene id (and a link to the prefab), so `save` writes it.
     id: ?u32 = null,
     name: ?[]const u8 = null,
+    /// For a prefab with children and an `.id`: where the children's scene ids come from. Each child
+    /// takes `next_id.*` and advances it.
+    next_id: ?*u32 = null,
     diag: ?*Diag = null,
 };
 
-/// Makes one entity from a prefab file. Without `opts.id` it is a runtime entity that `save` ignores.
-/// Strings of the prefab's components belong to `prefabs` (they live as long as it does).
+/// Makes the entity of a prefab, and the rest of its tree, from a prefab file. Returns the root.
+/// Without `opts.id` it is a runtime entity that `save` ignores. Strings of the prefab's components
+/// belong to `prefabs` (they live as long as it does).
 pub fn instantiate(world: *ecs.World, prefabs: *Prefabs, path: []const u8, opts: InstanceOptions) LoadError!Entity {
     var scratch: Diag = .{};
     const diag = opts.diag orelse &scratch;
@@ -538,20 +467,44 @@ pub fn instantiate(world: *ecs.World, prefabs: *Prefabs, path: []const u8, opts:
         },
         else => return err,
     };
-    var mask = t.mask;
-    if (opts.id != null) {
-        mask.set(reg.id_scene_id);
-        mask.set(reg.id_link);
+    if (opts.id != null and t.nodes.len > 1 and opts.next_id == null) {
+        diag.print("{s}: error: a prefab with children needs InstanceOptions.next_id when it gets an id", .{path});
+        return error.InvalidScene;
     }
-    if (opts.name != null) mask.set(reg.id_name);
-    const e = world.spawnIn(world.archetypeOf(mask));
-    try fillEntity(world, reg, null, e, t, &.{});
-    if (opts.id) |id| {
-        world.get(SceneId, e).?.* = .{ .id = id };
-        world.get(PrefabLink, e).?.* = .{ .path = t.path };
+    const gpa = prefabs.gpa;
+    var small: [16]Entity = undefined;
+    const ents: []Entity = if (t.nodes.len <= small.len) small[0..t.nodes.len] else try gpa.alloc(Entity, t.nodes.len);
+    defer if (t.nodes.len > small.len) gpa.free(ents);
+    const none: EntrySet = .{};
+    for (t.nodes, 0..) |*n, j| {
+        var mask = n.mask;
+        const named = if (j == 0) (opts.name != null or n.name != null) else n.name != null;
+        if (opts.id != null) {
+            mask.set(reg.id_scene_id);
+            mask.set(if (j == 0) reg.id_link else reg.idChild());
+        }
+        if (named) mask.set(reg.id_name);
+        ents[j] = world.spawnIn(world.archetypeOf(mask));
+        fillTemplate(world, reg, ents[j], n, &none, &.{});
     }
-    if (opts.name) |n| world.get(Name, e).?.* = .{ .str = n };
-    return e;
+    if (t.nodes.len > 1) patchFixups(world, reg, t, ents, null);
+    for (t.nodes, 0..) |*n, j| {
+        const e = ents[j];
+        if (opts.id != null) {
+            if (j == 0) {
+                world.get(SceneId, e).?.* = .{ .id = opts.id.? };
+                world.get(PrefabLink, e).?.* = .{ .path = t.path };
+            } else {
+                const nid = opts.next_id.?;
+                world.get(SceneId, e).?.* = .{ .id = nid.* };
+                nid.* += 1;
+                world.get(PrefabChild, e).?.* = .{ .root = ents[0], .node = @intCast(j) };
+            }
+        }
+        const nm: ?[]const u8 = if (j == 0) (opts.name orelse n.name) else n.name;
+        if (nm) |s| world.get(Name, e).?.* = .{ .str = s };
+    }
+    return ents[0];
 }
 
 // ---------------------------------------------------------------------------- saving
@@ -575,10 +528,84 @@ const NameCtx = struct {
 };
 
 const Saved = struct { id: u32, e: Entity };
+const Kid = struct { root: u64, node: u32, id: u32, e: Entity };
+
+const SaveState = struct {
+    world: *ecs.World,
+    prefabs: *Prefabs,
+    gpa: Allocator,
+    diag: *Diag,
+    names: reflect.EntityNames,
+    /// Scratch for a default component value, and for a prefab value with its entity fields patched.
+    def_buf: []align(64) u8,
+    base_buf: []align(64) u8,
+
+    /// Writes `.Name = ...` lines of the components of `e` that differ from the prefab node `tn` (or
+    /// from the defaults). `ents` are the entities of the instance, to patch the node's entity fields.
+    fn writeComps(s: *SaveState, w: *Writer, e: Entity, tn: ?*const TemplateNode, ents: []const Entity, indent: []const u8) SaveError!bool {
+        const reg = s.prefabs.reg;
+        var derived: Mask = .{};
+        for (reg.entries, 0..) |_, i| {
+            if (s.world.hasId(e, reg.ids[i])) derived.unite(reg.derived_masks[i]);
+        }
+        var wrote_any = false;
+        for (reg.entries, 0..) |*entry, i| {
+            const bytes = s.world.componentBytes(e, reg.ids[i]) orelse continue;
+            if (derived.has(reg.ids[i])) continue;
+            var base: []const u8 = s.def_buf[0..entry.size];
+            var from_prefab = false;
+            if (tn) |t| {
+                if (t.find(i)) |tb| {
+                    base = tb;
+                    from_prefab = true;
+                    if (t.fixups.len > 0 and t.hasFixup(i)) {
+                        const b = s.base_buf[0..entry.size];
+                        @memcpy(b, tb);
+                        for (t.fixups) |f| {
+                            if (f.entry != i) continue;
+                            const target: Entity = if (f.target < ents.len) ents[f.target] else Entity.null_entity;
+                            @memcpy(b[f.offset..][0..@sizeOf(Entity)], std.mem.asBytes(&target));
+                        }
+                        base = b;
+                    }
+                }
+            }
+            if (!from_prefab) entry.initDefault(s.def_buf[0..entry.size]);
+            // The line is built in a small buffer so an omitted component leaves no blank line.
+            var line: std.Io.Writer.Allocating = .init(s.gpa);
+            defer line.deinit();
+            if (try entry.write(&line.writer, s.names, bytes, base, from_prefab, indent)) {
+                if (!wrote_any) try w.writeAll("\n");
+                wrote_any = true;
+                try w.writeAll(line.written());
+            }
+        }
+        return wrote_any;
+    }
+
+    /// The `.remove = .{ ... },` line for what the node has and the entity lacks, or nothing.
+    fn writeRemove(s: *SaveState, w: *Writer, e: Entity, tn: ?*const TemplateNode, indent: []const u8) SaveError!void {
+        const t = tn orelse return;
+        const reg = s.prefabs.reg;
+        var first = true;
+        for (reg.entries, 0..) |*entry, i| {
+            if (!t.hasEntry(i) or s.world.hasId(e, reg.ids[i])) continue;
+            try w.writeAll(if (first) "" else ", ");
+            if (first) try w.print("{s}.remove = .{{ ", .{indent});
+            first = false;
+            try w.print("\"{f}\"", .{std.zig.fmtString(entry.name)});
+        }
+        if (!first) try w.writeAll(" },\n");
+    }
+};
+
+fn keyLess(_: void, a: []const u32, b: []const u32) bool {
+    return std.mem.order(u32, a, b) == .lt;
+}
 
 /// Writes every entity that has a `SceneId`, ids ascending. The entities must have been loaded with
 /// the same `prefabs` (or a set that reads the same files), since prefab values are the baseline of
-/// what is written.
+/// what is written. Nodes of prefab trees are written inside their root's `.children`.
 pub fn save(world: *ecs.World, prefabs: *Prefabs, w: *Writer, opts: SaveOptions) SaveError!void {
     var scratch: Diag = .{};
     const diag = opts.diag orelse &scratch;
@@ -587,40 +614,77 @@ pub fn save(world: *ecs.World, prefabs: *Prefabs, w: *Writer, opts: SaveOptions)
 
     var list: std.ArrayList(Saved) = .empty;
     defer list.deinit(gpa);
-    var it = world.query(.{SceneId}).chunks();
+    var it = world.query(.{ SceneId, ecs.Without(PrefabChild) }).chunks();
     while (it.next()) |ch| {
         for (ch.entities(), ch.slice(SceneId)) |e, sid| try list.append(gpa, .{ .id = sid.id, .e = e });
+    }
+    var kids: std.ArrayList(Kid) = .empty;
+    defer kids.deinit(gpa);
+    var kit = world.query(.{ SceneId, PrefabChild }).chunks();
+    while (kit.next()) |ch| {
+        for (ch.entities(), ch.slice(SceneId), ch.slice(PrefabChild)) |e, sid, pc| try kids.append(gpa, .{ .root = pc.root.toBits(), .node = pc.node, .id = sid.id, .e = e });
     }
     std.mem.sort(Saved, list.items, {}, struct {
         fn lt(_: void, a: Saved, b: Saved) bool {
             return a.id < b.id;
         }
     }.lt);
-    if (list.items.len > 1) {
-        for (list.items[1..], 0..) |s, i| {
-            if (s.id == list.items[i].id) {
+    std.mem.sort(Kid, kids.items, {}, struct {
+        fn lt(_: void, a: Kid, b: Kid) bool {
+            return if (a.root != b.root) a.root < b.root else a.node < b.node;
+        }
+    }.lt);
+    // Ids are unique across entities and tree nodes.
+    if (kids.items.len == 0) {
+        if (list.items.len > 1) {
+            for (list.items[1..], 0..) |s, i| {
+                if (s.id == list.items[i].id) {
+                    diag.print("error: two entities have the scene id {d}", .{s.id});
+                    return error.DuplicateId;
+                }
+            }
+        }
+    } else {
+        var seen: std.AutoHashMapUnmanaged(u32, void) = .empty;
+        defer seen.deinit(gpa);
+        for (list.items) |s| {
+            if ((try seen.getOrPut(gpa, s.id)).found_existing) {
                 diag.print("error: two entities have the scene id {d}", .{s.id});
+                return error.DuplicateId;
+            }
+        }
+        for (kids.items) |k| {
+            if ((try seen.getOrPut(gpa, k.id)).found_existing) {
+                diag.print("error: two entities have the scene id {d}", .{k.id});
                 return error.DuplicateId;
             }
         }
     }
 
     var nctx: NameCtx = .{ .world = world, .diag = diag };
-    const names: reflect.EntityNames = .{ .ctx = &nctx, .idOf = NameCtx.idOf };
-
-    // Scratch for a default component value.
-    const scratch_buf = try gpa.alignedAlloc(u8, .@"64", @max(reg.max_size, 1));
-    defer gpa.free(scratch_buf);
+    var st: SaveState = .{
+        .world = world,
+        .prefabs = prefabs,
+        .gpa = gpa,
+        .diag = diag,
+        .names = .{ .ctx = &nctx, .idOf = NameCtx.idOf },
+        .def_buf = try gpa.alignedAlloc(u8, .@"64", @max(reg.max_size, 1)),
+        .base_buf = try gpa.alignedAlloc(u8, .@"64", @max(reg.max_size, 1)),
+    };
+    defer gpa.free(st.def_buf);
+    defer gpa.free(st.base_buf);
+    var ents: std.ArrayList(Entity) = .empty;
+    defer ents.deinit(gpa);
+    var order: std.ArrayList(u32) = .empty;
+    defer order.deinit(gpa);
 
     try w.writeAll(".{\n    .version = 1,\n    .entities = .{\n");
     for (list.items) |s| {
         nctx.current = s.id;
         try w.writeAll("        .{\n");
         try w.print("            .id = {d},\n", .{s.id});
-        if (world.get(Name, s.e)) |n| {
-            if (n.str.len > 0) try w.print("            .name = \"{f}\",\n", .{std.zig.fmtString(n.str)});
-        }
         var tmpl: ?*const Template = null;
+        var rn: ?*const TemplateNode = null;
         if (world.get(PrefabLink, s.e)) |link| {
             tmpl = prefabs.get(link.path, diag) catch |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory,
@@ -629,37 +693,98 @@ pub fn save(world: *ecs.World, prefabs: *Prefabs, w: *Writer, opts: SaveOptions)
                     return error.PrefabNotFound;
                 },
             };
-            try w.print("            .prefab = \"{f}\",\n", .{std.zig.fmtString(link.path)});
+            rn = &tmpl.?.nodes[0];
         }
-        try w.writeAll("            .components = .{");
-        var derived: Mask = .{};
-        for (reg.entries, 0..) |_, i| {
-            if (world.hasId(s.e, reg.ids[i])) derived.unite(reg.derived_masks[i]);
+        if (world.get(Name, s.e)) |n| {
+            const inherited = if (rn) |r| (if (r.name) |rname| std.mem.eql(u8, rname, n.str) else false) else false;
+            if (n.str.len > 0 and !inherited) try w.print("            .name = \"{f}\",\n", .{std.zig.fmtString(n.str)});
         }
-        var wrote_any = false;
-        for (reg.entries, 0..) |*entry, i| {
-            const bytes = world.componentBytes(s.e, reg.ids[i]) orelse continue;
-            if (derived.has(reg.ids[i])) continue;
-            var base: []const u8 = scratch_buf[0..entry.size];
-            var from_prefab = false;
-            if (tmpl) |t| {
-                if (t.find(i)) |tb| {
-                    base = tb;
-                    from_prefab = true;
+        if (tmpl) |_| {
+            try w.print("            .prefab = \"{f}\",\n", .{std.zig.fmtString(world.get(PrefabLink, s.e).?.path)});
+        }
+
+        // The instance: the root and the entities of its other nodes.
+        ents.clearRetainingCapacity();
+        try ents.append(gpa, s.e);
+        var kid_lo: usize = 0;
+        var kid_hi: usize = 0;
+        if (tmpl) |t| {
+            if (t.nodes.len > 1) {
+                const bits: u64 = s.e.toBits();
+                kid_lo = std.sort.partitionPoint(Kid, kids.items, bits, struct {
+                    fn f(b: u64, k: Kid) bool {
+                        return k.root < b;
+                    }
+                }.f);
+                kid_hi = kid_lo;
+                while (kid_hi < kids.items.len and kids.items[kid_hi].root == bits) kid_hi += 1;
+                try ents.appendNTimes(gpa, Entity.null_entity, t.nodes.len - 1);
+                for (kids.items[kid_lo..kid_hi]) |k| {
+                    if (k.node < t.nodes.len) ents.items[k.node] = k.e;
                 }
             }
-            if (!from_prefab) entry.initDefault(scratch_buf[0..entry.size]);
-            // The line is built in a small buffer so an omitted component leaves no blank line.
-            var line: std.Io.Writer.Allocating = .init(gpa);
-            defer line.deinit();
-            if (try entry.write(&line.writer, names, bytes, base, from_prefab, "                ")) {
-                if (!wrote_any) try w.writeAll("\n");
-                wrote_any = true;
-                try w.writeAll(line.written());
+        }
+
+        try st.writeRemove(w, s.e, rn, "            ");
+        try w.writeAll("            .components = .{");
+        const wrote_any = try st.writeComps(w, s.e, rn, ents.items, "                ");
+        try w.writeAll(if (wrote_any) "            },\n" else "},\n");
+
+        if (tmpl) |t| {
+            if (kid_hi > kid_lo) {
+                order.clearRetainingCapacity();
+                for (kids.items[kid_lo..kid_hi]) |k| {
+                    if (k.node < t.nodes.len) try order.append(gpa, k.node);
+                }
+                std.mem.sort(u32, order.items, t, struct {
+                    fn lt(tt: *const Template, a: u32, b: u32) bool {
+                        return keyLess({}, tt.nodes[a].key, tt.nodes[b].key);
+                    }
+                }.lt);
+                try w.writeAll("            .children = .{\n");
+                for (order.items) |ni| {
+                    const tn = &t.nodes[ni];
+                    const ce = ents.items[ni];
+                    const cid = world.get(SceneId, ce).?.id;
+                    nctx.current = cid;
+                    var body: std.Io.Writer.Allocating = .init(gpa);
+                    defer body.deinit();
+                    if (world.get(Name, ce)) |n| {
+                        const inherited = if (tn.name) |tname| std.mem.eql(u8, tname, n.str) else false;
+                        if (n.str.len > 0 and !inherited) try body.writer.print("                    .name = \"{f}\",\n", .{std.zig.fmtString(n.str)});
+                    }
+                    try st.writeRemove(&body.writer, ce, tn, "                    ");
+                    var comps_text: std.Io.Writer.Allocating = .init(gpa);
+                    defer comps_text.deinit();
+                    const any = try st.writeComps(&comps_text.writer, ce, tn, ents.items, "                        ");
+                    if (any) {
+                        try body.writer.writeAll("                    .components = .{");
+                        try body.writer.writeAll(comps_text.written());
+                        try body.writer.writeAll("                    },\n");
+                    }
+                    var kb: [64]u8 = undefined;
+                    const key = tn.key;
+                    if (body.written().len == 0) {
+                        if (key.len == 1) try w.print("                .{{ .local = {d}, .id = {d} }},\n", .{ key[0], cid }) else try w.print("                .{{ .local = .{{ {s} }}, .id = {d} }},\n", .{ keyListText(key, &kb), cid });
+                    } else {
+                        try w.writeAll("                .{\n");
+                        if (key.len == 1) try w.print("                    .local = {d},\n", .{key[0]}) else try w.print("                    .local = .{{ {s} }},\n", .{keyListText(key, &kb)});
+                        try w.print("                    .id = {d},\n", .{cid});
+                        try w.writeAll(body.written());
+                        try w.writeAll("                },\n");
+                    }
+                }
+                try w.writeAll("            },\n");
             }
         }
-        try w.writeAll(if (wrote_any) "            },\n" else "},\n");
         try w.writeAll("        },\n");
     }
     try w.writeAll("    },\n}\n");
+}
+
+/// `2, 5` for a path of two local ids.
+fn keyListText(key: []const u32, buf: []u8) []const u8 {
+    var w = std.Io.Writer.fixed(buf);
+    for (key, 0..) |k, i| w.print("{s}{d}", .{ if (i > 0) ", " else "", k }) catch break;
+    return w.buffered();
 }

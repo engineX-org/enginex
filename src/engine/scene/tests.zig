@@ -517,6 +517,689 @@ test "scene: unload destroys the loaded entities" {
 //     const Bad = struct { handle: *u32 };
 //     const bad_reg = scene.Registry.init(.{Bad});
 
+// ---------------------------------------------------------------------------- prefab trees, variants, removal
+
+fn loadOk(w: *ecs.World, prefabs: *scene.Prefabs, text: [:0]const u8) !scene.LoadResult {
+    var diag: scene.Diag = .{};
+    return scene.loadBytes(w, prefabs, "s.zon", text, .{ .diag = &diag }) catch |e| {
+        std.debug.print("{s}\n", .{diag.message()});
+        return e;
+    };
+}
+
+/// A scene load that must fail; returns the message for the caller to check.
+fn loadFails(prefabs: *scene.Prefabs, text: [:0]const u8, expected_msg: []const u8) !void {
+    var w = try newWorld();
+    defer w.deinit();
+    var diag: scene.Diag = .{};
+    const r = scene.loadBytes(&w, prefabs, "s.zon", text, .{ .diag = &diag });
+    if (r) |*ok| {
+        var o = ok.*;
+        o.deinit();
+        return error.TestExpectedError;
+    } else |err| try std.testing.expectEqual(error.InvalidScene, err);
+    if (std.mem.indexOf(u8, diag.message(), expected_msg) == null) {
+        std.debug.print("message was:\n{s}\nwanted: {s}\n", .{ diag.message(), expected_msg });
+        return error.TestUnexpectedMessage;
+    }
+    try std.testing.expectEqual(@as(usize, 0), w.entityCount());
+}
+
+const tree_prefab =
+    \\.{ .version = 1, .entities = .{
+    \\    .{ .local = 1, .name = "root", .components = .{ .Transform2D = .{}, .Kitchen = .{ .count = 10 } } },
+    \\    .{ .local = 2, .name = "left", .components = .{
+    \\        .ChildOf = .{ .parent = 1, .offset = .{ -5, 0 } },
+    \\        .Kitchen = .{ .count = 20, .target = 1 },
+    \\        .Tag = .{},
+    \\    } },
+    \\    .{ .local = 3, .name = "right", .components = .{
+    \\        .ChildOf = .{ .parent = 1, .offset = .{ 5, 0 } },
+    \\        .Kitchen = .{ .count = 30 },
+    \\        .Car = .{},
+    \\    } },
+    \\} }
+;
+
+test "scene: a prefab tree spawns its root and children with the hierarchy" {
+    const files = embedded(&.{.{ .path = "prefabs/tree.zon", .bytes = tree_prefab }});
+    var w = try newWorld();
+    defer w.deinit();
+    var prefabs = scene.Prefabs.init(alloc, registry(), files.source());
+    defer prefabs.deinit();
+    var l = try loadOk(&w, &prefabs, ".{ .version = 1, .entities = .{ .{ .id = 5, .prefab = \"prefabs/tree.zon\", .components = .{ .Transform2D = .{ .pos = .{ 100, 200 } } } } } }");
+    defer l.deinit();
+    try std.testing.expectEqual(@as(usize, 3), l.entities.len);
+    try std.testing.expectEqual(@as(usize, 3), w.entityCount());
+    // The nodes the file gave no id take fresh ones, in prefab order.
+    try std.testing.expectEqualSlices(u32, &.{ 5, 6, 7 }, l.ids);
+    try std.testing.expectEqual(@as(u32, 8), l.next_id);
+    const root = l.find(5).?;
+    const left = l.find(6).?;
+    const right = l.find(7).?;
+    try std.testing.expectEqual(@as(f32, 100), w.get(physics.Transform2D, root).?.pos.x);
+    try std.testing.expectEqual(@as(u8, 10), w.get(Kitchen, root).?.count);
+    try std.testing.expectEqual(@as(u8, 20), w.get(Kitchen, left).?.count);
+    try std.testing.expect(w.get(physics.ChildOf, left).?.parent.eql(root));
+    try std.testing.expect(w.get(physics.ChildOf, right).?.parent.eql(root));
+    try std.testing.expectEqual(@as(f32, -5), w.get(physics.ChildOf, left).?.offset.x);
+    try std.testing.expect(w.get(Kitchen, left).?.target.eql(root)); // an entity field naming a local id
+    try std.testing.expect(w.has(Tag, left) and w.has(Wheel, right)); // components and what they derive
+    try std.testing.expectEqualStrings("left", w.get(scene.Name, left).?.str);
+    try std.testing.expectEqualStrings("root", w.get(scene.Name, root).?.str);
+    try std.testing.expectEqual(@as(u32, 2), w.get(scene.PrefabChild, right).?.node);
+    try std.testing.expect(w.get(scene.PrefabChild, right).?.root.eql(root));
+    try std.testing.expect(!w.has(scene.PrefabChild, root));
+
+    // The nodes the prefab gained are written with the ids they took, and the file then loads to the
+    // same ids and saves to the same bytes.
+    const saved = try saveToString(&w, &prefabs);
+    defer alloc.free(saved);
+    try std.testing.expectEqualStrings(
+        \\.{
+        \\    .version = 1,
+        \\    .entities = .{
+        \\        .{
+        \\            .id = 5,
+        \\            .prefab = "prefabs/tree.zon",
+        \\            .components = .{
+        \\                .Transform2D = .{ .pos = .{ 100, 200 } },
+        \\            },
+        \\            .children = .{
+        \\                .{ .local = 2, .id = 6 },
+        \\                .{ .local = 3, .id = 7 },
+        \\            },
+        \\        },
+        \\    },
+        \\}
+        \\
+    , saved);
+    try expectRoundTrip(files.source(), saved);
+}
+
+/// Loads `text`, saves it, and expects the same bytes back.
+fn expectRoundTrip(source: scene.Source, text: []const u8) !void {
+    var w = try newWorld();
+    defer w.deinit();
+    var prefabs = scene.Prefabs.init(alloc, registry(), source);
+    defer prefabs.deinit();
+    const z = try scene.loader_dupeZ(alloc, text);
+    defer alloc.free(z);
+    var l = try loadOk(&w, &prefabs, z);
+    defer l.deinit();
+    try std.testing.expectEqual(@as(usize, 0), l.warnings.len);
+    const again = try saveToString(&w, &prefabs);
+    defer alloc.free(again);
+    try std.testing.expectEqualStrings(text, again);
+}
+
+const variant_files = [_]scene.EmbeddedFile{
+    .{ .path = "prefabs/base.zon", .bytes = ".{ .version = 1, .components = .{ .Kitchen = .{ .count = 1, .label = \"base\", .ratio = 0.1 }, .Tag = .{}, .Transform2D = .{ .scale = .{ 2, 2 } } } }" },
+    .{ .path = "prefabs/mid.zon", .bytes = ".{ .version = 1, .prefab = \"prefabs/base.zon\", .components = .{ .Kitchen = .{ .count = 2, .label = \"mid\" } } }" },
+    .{ .path = "prefabs/top.zon", .bytes = ".{ .version = 1, .prefab = \"prefabs/mid.zon\", .components = .{ .Kitchen = .{ .label = \"top\" }, .Needs = .{ .id = 8 } } }" },
+};
+
+test "scene: a variant chain applies base first and the last layer wins" {
+    const files = embedded(&variant_files);
+    var w = try newWorld();
+    defer w.deinit();
+    var prefabs = scene.Prefabs.init(alloc, registry(), files.source());
+    defer prefabs.deinit();
+    var l = try loadOk(&w, &prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/top.zon\", .components = .{ .Kitchen = .{ .ratio = 0.9 } } } } }");
+    defer l.deinit();
+    const e = l.find(1).?;
+    const k = w.get(Kitchen, e).?;
+    try std.testing.expectEqualStrings("top", k.label); // top over mid over base
+    try std.testing.expectEqual(@as(u8, 2), k.count); // mid over base
+    try std.testing.expectEqual(@as(f32, 0.9), k.ratio); // the scene over base
+    try std.testing.expect(w.has(Tag, e)); // from base
+    try std.testing.expectEqual(@as(u32, 8), w.get(Needs, e).?.id); // added by top
+    try std.testing.expectEqual(@as(f32, 2), w.get(physics.Transform2D, e).?.scale.x);
+    // The scene saves only what the whole chain does not already say.
+    const saved = try saveToString(&w, &prefabs);
+    defer alloc.free(saved);
+    try std.testing.expect(std.mem.indexOf(u8, saved, ".Kitchen = .{ .ratio = 0.9 }") != null);
+    try std.testing.expect(std.mem.indexOf(u8, saved, "Needs") == null and std.mem.indexOf(u8, saved, "Tag") == null);
+    try expectRoundTrip(files.source(), saved);
+}
+
+test "scene: a prefab that contains itself is a cycle with a readable path" {
+    const files = embedded(&.{
+        .{ .path = "prefabs/a.zon", .bytes = ".{ .version = 1, .prefab = \"prefabs/b.zon\" }" },
+        .{ .path = "prefabs/b.zon", .bytes = ".{ .version = 1,\n .components = .{},\n .prefab = \"prefabs/c.zon\" }" },
+        .{ .path = "prefabs/c.zon", .bytes = ".{ .version = 1,\n\n    .prefab = \"prefabs/a.zon\" }" },
+        .{ .path = "prefabs/self.zon", .bytes = ".{ .version = 1, .prefab = \"prefabs/self.zon\" }" },
+    });
+    var prefabs = scene.Prefabs.init(alloc, registry(), files.source());
+    defer prefabs.deinit();
+    try loadFails(&prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/a.zon\" } } }", "prefabs/c.zon:3:15: error: prefab cycle: prefabs/a.zon -> prefabs/b.zon -> prefabs/c.zon -> prefabs/a.zon");
+    try loadFails(&prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/self.zon\" } } }", "prefabs/self.zon:1:28: error: prefab cycle: prefabs/self.zon -> prefabs/self.zon");
+}
+
+test "scene: removing a component at the scene and at a variant" {
+    const files = embedded(&.{
+        .{ .path = "prefabs/base.zon", .bytes = ".{ .version = 1, .components = .{ .Kitchen = .{ .count = 4 }, .Tag = .{}, .Car = .{} } }" },
+        .{ .path = "prefabs/lean.zon", .bytes = ".{ .version = 1, .prefab = \"prefabs/base.zon\", .remove = .{ \"Tag\" } }" },
+    });
+    const text =
+        \\.{
+        \\    .version = 1,
+        \\    .entities = .{
+        \\        .{
+        \\            .id = 1,
+        \\            .prefab = "prefabs/base.zon",
+        \\            .remove = .{ "Tag", "Car" },
+        \\            .components = .{},
+        \\        },
+        \\        .{
+        \\            .id = 2,
+        \\            .prefab = "prefabs/lean.zon",
+        \\            .remove = .{ "Car" },
+        \\            .components = .{
+        \\                .Kitchen = .{ .count = 9 },
+        \\            },
+        \\        },
+        \\        .{
+        \\            .id = 3,
+        \\            .prefab = "prefabs/lean.zon",
+        \\            .components = .{},
+        \\        },
+        \\    },
+        \\}
+        \\
+    ;
+    var w = try newWorld();
+    defer w.deinit();
+    var prefabs = scene.Prefabs.init(alloc, registry(), files.source());
+    defer prefabs.deinit();
+    var l = try loadOk(&w, &prefabs, text);
+    defer l.deinit();
+    const a = l.find(1).?;
+    const b = l.find(2).?;
+    const c = l.find(3).?;
+    try std.testing.expect(!w.has(Tag, a) and !w.has(Car, a) and !w.has(Wheel, a) and !w.has(Axle, a)); // and what Car derives
+    try std.testing.expectEqual(@as(u8, 4), w.get(Kitchen, a).?.count);
+    try std.testing.expect(!w.has(Tag, b) and !w.has(Car, b) and w.has(Kitchen, b)); // the variant's removal and the scene's
+    try std.testing.expect(!w.has(Tag, c) and w.has(Car, c)); // only the variant's removal
+    const saved = try saveToString(&w, &prefabs);
+    defer alloc.free(saved);
+    try std.testing.expectEqualStrings(text, saved);
+
+    // Removing at run time is saved as a removal; adding it back drops the line again.
+    registry().entries[registry().find("Car").?].remove(&w, c);
+    const edited = try saveToString(&w, &prefabs);
+    defer alloc.free(edited);
+    try std.testing.expect(std.mem.indexOf(u8, edited, ".remove = .{ \"Car\" },") != null);
+}
+
+test "scene: a component a variant removed can be added again by the scene, from defaults" {
+    const files = embedded(&.{
+        .{ .path = "prefabs/base.zon", .bytes = ".{ .version = 1, .components = .{ .Kitchen = .{ .count = 4, .label = \"base\" } } }" },
+        .{ .path = "prefabs/lean.zon", .bytes = ".{ .version = 1, .prefab = \"prefabs/base.zon\", .remove = .{ \"Kitchen\" } }" },
+    });
+    const text =
+        \\.{
+        \\    .version = 1,
+        \\    .entities = .{
+        \\        .{
+        \\            .id = 1,
+        \\            .prefab = "prefabs/lean.zon",
+        \\            .components = .{
+        \\                .Kitchen = .{ .count = 8 },
+        \\            },
+        \\        },
+        \\    },
+        \\}
+        \\
+    ;
+    var w = try newWorld();
+    defer w.deinit();
+    var prefabs = scene.Prefabs.init(alloc, registry(), files.source());
+    defer prefabs.deinit();
+    var l = try loadOk(&w, &prefabs, text);
+    defer l.deinit();
+    const k = w.get(Kitchen, l.find(1).?).?;
+    try std.testing.expectEqual(@as(u8, 8), k.count);
+    try std.testing.expectEqualStrings("", k.label); // not base's: the variant removed that component
+    const saved = try saveToString(&w, &prefabs);
+    defer alloc.free(saved);
+    try std.testing.expectEqualStrings(text, saved);
+    const o = try scene.originOf(&w, &prefabs, l.find(1).?, registry().find("Kitchen").?, "count");
+    try std.testing.expectEqual(scene.OriginKind.added, o.kind);
+}
+
+test "scene: removing a component the prefab chain does not have is an error" {
+    const files = embedded(&.{
+        .{ .path = "prefabs/base.zon", .bytes = ".{ .version = 1, .components = .{ .Kitchen = .{} } }" },
+        .{ .path = "prefabs/bad.zon", .bytes = ".{ .version = 1,\n .prefab = \"prefabs/base.zon\",\n .remove = .{ \"Tag\" } }" },
+    });
+    var prefabs = scene.Prefabs.init(alloc, registry(), files.source());
+    defer prefabs.deinit();
+    try loadFails(&prefabs, ".{ .version = 1, .entities = .{\n .{ .id = 1, .prefab = \"prefabs/base.zon\", .remove = .{ \"Tag\" } } } }", "s.zon:2:57: error: cannot remove Tag: the prefab chain of this entity does not have it");
+    try loadFails(&prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/bad.zon\" } } }", "prefabs/bad.zon:3:15: error: cannot remove Tag");
+    try loadFails(&prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .remove = .{ \"Tag\" } } } }", ".remove takes components from a prefab");
+    try loadFails(&prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/base.zon\", .remove = .{ \"Nope\" } } } }", "unknown component \"Nope\"");
+    try loadFails(&prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/base.zon\", .remove = .{ \"Kitchen\" }, .components = .{ .Kitchen = .{} } } } }", "component Kitchen is both removed and given");
+}
+
+const lamp_prefab =
+    \\.{ .version = 1, .entities = .{
+    \\    .{ .local = 1, .components = .{ .Transform2D = .{}, .Kitchen = .{ .count = 1 } } },
+    \\    .{ .local = 2, .name = "bulb", .components = .{ .ChildOf = .{ .parent = 1 }, .Kitchen = .{ .count = 2, .label = "bulb" }, .Tag = .{} } },
+    \\    .{ .local = 3, .name = "shade", .components = .{ .ChildOf = .{ .parent = 1 }, .Kitchen = .{ .count = 3 } } },
+    \\} }
+;
+
+test "scene: a scene overrides, removes and adds components of children by local id" {
+    const files = embedded(&.{.{ .path = "prefabs/lamp.zon", .bytes = lamp_prefab }});
+    const text =
+        \\.{
+        \\    .version = 1,
+        \\    .entities = .{
+        \\        .{
+        \\            .id = 10,
+        \\            .prefab = "prefabs/lamp.zon",
+        \\            .components = .{},
+        \\            .children = .{
+        \\                .{
+        \\                    .local = 2,
+        \\                    .id = 40,
+        \\                    .name = "red bulb",
+        \\                    .remove = .{ "Tag" },
+        \\                    .components = .{
+        \\                        .Kitchen = .{ .count = 7 },
+        \\                    },
+        \\                },
+        \\                .{
+        \\                    .local = 3,
+        \\                    .id = 41,
+        \\                    .components = .{
+        \\                        .Needs = .{ .id = 1 },
+        \\                        .Tag = .{},
+        \\                    },
+        \\                },
+        \\            },
+        \\        },
+        \\    },
+        \\}
+        \\
+    ;
+    var w = try newWorld();
+    defer w.deinit();
+    var prefabs = scene.Prefabs.init(alloc, registry(), files.source());
+    defer prefabs.deinit();
+    var l = try loadOk(&w, &prefabs, text);
+    defer l.deinit();
+    try std.testing.expectEqualSlices(u32, &.{ 10, 40, 41 }, l.ids);
+    const root = l.find(10).?;
+    const bulb = l.find(40).?;
+    const shade = l.find(41).?;
+    try std.testing.expectEqual(@as(u8, 7), w.get(Kitchen, bulb).?.count); // overridden
+    try std.testing.expectEqualStrings("bulb", w.get(Kitchen, bulb).?.label); // kept from the prefab
+    try std.testing.expect(!w.has(Tag, bulb)); // removed
+    try std.testing.expectEqualStrings("red bulb", w.get(scene.Name, bulb).?.str);
+    try std.testing.expect(w.has(Tag, shade) and w.has(Needs, shade)); // added
+    try std.testing.expectEqual(@as(u8, 3), w.get(Kitchen, shade).?.count);
+    try std.testing.expect(w.get(physics.ChildOf, shade).?.parent.eql(root));
+    try std.testing.expectEqualStrings("shade", w.get(scene.Name, shade).?.str);
+    const saved = try saveToString(&w, &prefabs);
+    defer alloc.free(saved);
+    try std.testing.expectEqualStrings(text, saved);
+}
+
+test "scene: child scene ids survive a reordered prefab, new nodes get fresh ids, removed nodes warn" {
+    const text =
+        \\.{
+        \\    .version = 1,
+        \\    .entities = .{
+        \\        .{
+        \\            .id = 1,
+        \\            .prefab = "prefabs/lamp.zon",
+        \\            .components = .{},
+        \\            .children = .{
+        \\                .{ .local = 2, .id = 40 },
+        \\                .{ .local = 3, .id = 30 },
+        \\            },
+        \\        },
+        \\    },
+        \\}
+        \\
+    ;
+    // The same two nodes in the other order: the ids stay with the local ids.
+    const reordered =
+        \\.{ .version = 1, .entities = .{
+        \\    .{ .local = 1, .components = .{ .Transform2D = .{}, .Kitchen = .{ .count = 1 } } },
+        \\    .{ .local = 3, .name = "shade", .components = .{ .ChildOf = .{ .parent = 1 }, .Kitchen = .{ .count = 3 } } },
+        \\    .{ .local = 2, .name = "bulb", .components = .{ .ChildOf = .{ .parent = 1 }, .Kitchen = .{ .count = 2, .label = "bulb" }, .Tag = .{} } },
+        \\} }
+    ;
+    {
+        const files = embedded(&.{.{ .path = "prefabs/lamp.zon", .bytes = lamp_prefab }});
+        try expectRoundTrip(files.source(), text);
+    }
+    {
+        const files = embedded(&.{.{ .path = "prefabs/lamp.zon", .bytes = reordered }});
+        var w = try newWorld();
+        defer w.deinit();
+        var prefabs = scene.Prefabs.init(alloc, registry(), files.source());
+        defer prefabs.deinit();
+        var l = try loadOk(&w, &prefabs, text);
+        defer l.deinit();
+        try std.testing.expectEqualSlices(u32, &.{ 1, 30, 40 }, l.ids); // spawn order follows the prefab
+        try std.testing.expectEqual(@as(u8, 3), w.get(Kitchen, l.find(30).?).?.count);
+        try std.testing.expectEqual(@as(u8, 2), w.get(Kitchen, l.find(40).?).?.count);
+        const saved = try saveToString(&w, &prefabs);
+        defer alloc.free(saved);
+        try std.testing.expectEqualStrings(text, saved); // the file does not change when the prefab is reordered
+        try std.testing.expectEqual(@as(usize, 0), l.warnings.len);
+    }
+    {
+        // A node the prefab gained: it takes a fresh id above every id of the file.
+        const bigger =
+            \\.{ .version = 1, .entities = .{
+            \\    .{ .local = 1, .components = .{ .Transform2D = .{} } },
+            \\    .{ .local = 2, .components = .{ .ChildOf = .{ .parent = 1 } } },
+            \\    .{ .local = 3, .components = .{ .ChildOf = .{ .parent = 1 } } },
+            \\    .{ .local = 4, .name = "new", .components = .{ .ChildOf = .{ .parent = 1 }, .Tag = .{} } },
+            \\} }
+        ;
+        const files = embedded(&.{.{ .path = "prefabs/lamp.zon", .bytes = bigger }});
+        var w = try newWorld();
+        defer w.deinit();
+        var prefabs = scene.Prefabs.init(alloc, registry(), files.source());
+        defer prefabs.deinit();
+        var l = try loadOk(&w, &prefabs, text);
+        defer l.deinit();
+        try std.testing.expectEqualSlices(u32, &.{ 1, 40, 30, 41 }, l.ids);
+        try std.testing.expectEqualStrings("new", w.get(scene.Name, l.find(41).?).?.str);
+        const saved = try saveToString(&w, &prefabs);
+        defer alloc.free(saved);
+        try std.testing.expect(std.mem.indexOf(u8, saved, ".{ .local = 4, .id = 41 },") != null);
+        try expectRoundTrip(files.source(), saved);
+    }
+    {
+        // A node the prefab lost: its entry is dropped with a warning that has the line and column.
+        const smaller =
+            \\.{ .version = 1, .entities = .{
+            \\    .{ .local = 1, .components = .{ .Transform2D = .{} } },
+            \\    .{ .local = 2, .components = .{ .ChildOf = .{ .parent = 1 } } },
+            \\} }
+        ;
+        const files = embedded(&.{.{ .path = "prefabs/lamp.zon", .bytes = smaller }});
+        var w = try newWorld();
+        defer w.deinit();
+        var prefabs = scene.Prefabs.init(alloc, registry(), files.source());
+        defer prefabs.deinit();
+        var l = try loadOk(&w, &prefabs, text);
+        defer l.deinit();
+        try std.testing.expectEqual(@as(usize, 2), l.entities.len);
+        try std.testing.expectEqual(@as(usize, 1), l.warnings.len);
+        try std.testing.expectEqualStrings("s.zon:10:29: warning: prefab \"prefabs/lamp.zon\" has no child 3 any more; its entry is dropped", l.warnings[0]);
+        try std.testing.expect(l.find(30) == null);
+        const saved = try saveToString(&w, &prefabs);
+        defer alloc.free(saved);
+        try std.testing.expect(std.mem.indexOf(u8, saved, "30") == null);
+    }
+}
+
+test "scene: errors in children entries name the line and column" {
+    const files = embedded(&.{.{ .path = "prefabs/lamp.zon", .bytes = lamp_prefab }});
+    var prefabs = scene.Prefabs.init(alloc, registry(), files.source());
+    defer prefabs.deinit();
+    try loadFails(&prefabs, ".{ .version = 1, .entities = .{\n .{ .id = 1, .prefab = \"prefabs/lamp.zon\", .children = .{ .{ .local = 2, .id = 1 } } } } }", "s.zon:2:");
+    try loadFails(&prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .children = .{} } } }", ".children changes the nodes of a prefab, so it needs a .prefab");
+    try loadFails(&prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/lamp.zon\", .children = .{ .{ .id = 4 } } } } }", "child without a .local id");
+    try loadFails(&prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/lamp.zon\", .children = .{ .{ .local = 2 }, .{ .local = 2 } } } } }", "child 2 is listed twice");
+    try loadFails(&prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/lamp.zon\", .children = .{ .{ .local = 2, .remove = .{ \"Needs\" } } } } } }", "cannot remove Needs");
+}
+
+test "scene: a variant of a tree overrides its nodes and a nested prefab is reached by a path" {
+    const files = embedded(&.{
+        .{ .path = "prefabs/lamp.zon", .bytes = lamp_prefab },
+        .{ .path = "prefabs/street.zon", .bytes = 
+        \\.{ .version = 1, .entities = .{
+        \\    .{ .local = 1, .components = .{ .Transform2D = .{} } },
+        \\    .{ .local = 7, .name = "lamp a", .prefab = "prefabs/lamp.zon", .components = .{
+        \\        .ChildOf = .{ .parent = 1, .offset = .{ 10, 0 } },
+        \\        .Kitchen = .{ .count = 50 },
+        \\    }, .children = .{
+        \\        .{ .local = 2, .components = .{ .Kitchen = .{ .count = 51 } }, .remove = .{ "Tag" } },
+        \\    } },
+        \\} }
+        },
+        .{ .path = "prefabs/street2.zon", .bytes = 
+        \\.{ .version = 1, .prefab = "prefabs/street.zon", .children = .{
+        \\    .{ .local = .{ 7, 3 }, .components = .{ .Kitchen = .{ .label = "deep" } } },
+        \\} }
+        },
+    });
+    var w = try newWorld();
+    defer w.deinit();
+    var prefabs = scene.Prefabs.init(alloc, registry(), files.source());
+    defer prefabs.deinit();
+    const text =
+        \\.{
+        \\    .version = 1,
+        \\    .entities = .{
+        \\        .{
+        \\            .id = 1,
+        \\            .prefab = "prefabs/street2.zon",
+        \\            .components = .{},
+        \\            .children = .{
+        \\                .{ .local = 7, .id = 2 },
+        \\                .{ .local = .{ 7, 2 }, .id = 3 },
+        \\                .{
+        \\                    .local = .{ 7, 3 },
+        \\                    .id = 4,
+        \\                    .components = .{
+        \\                        .Kitchen = .{ .label = "scene" },
+        \\                    },
+        \\                },
+        \\            },
+        \\        },
+        \\    },
+        \\}
+        \\
+    ;
+    var l = try loadOk(&w, &prefabs, text);
+    defer l.deinit();
+    try std.testing.expectEqual(@as(usize, 4), l.entities.len);
+    const lamp = l.find(2).?;
+    const bulb = l.find(3).?;
+    const shade = l.find(4).?;
+    try std.testing.expectEqual(@as(u8, 50), w.get(Kitchen, lamp).?.count);
+    try std.testing.expectEqual(@as(f32, 10), w.get(physics.ChildOf, lamp).?.offset.x);
+    try std.testing.expect(w.get(physics.ChildOf, lamp).?.parent.eql(l.find(1).?));
+    try std.testing.expectEqual(@as(u8, 51), w.get(Kitchen, bulb).?.count);
+    try std.testing.expect(!w.has(Tag, bulb));
+    try std.testing.expect(w.get(physics.ChildOf, bulb).?.parent.eql(lamp)); // a node of the nested prefab points at the nested root
+    try std.testing.expectEqualStrings("scene", w.get(Kitchen, shade).?.label); // scene over street2 ("deep") over lamp
+    const saved = try saveToString(&w, &prefabs);
+    defer alloc.free(saved);
+    try std.testing.expectEqualStrings(text, saved);
+
+    // A missing child in a prefab file is an error (a scene only warns).
+    const bad = embedded(&.{
+        .{ .path = "prefabs/lamp.zon", .bytes = lamp_prefab },
+        .{ .path = "prefabs/bad.zon", .bytes = ".{ .version = 1, .prefab = \"prefabs/lamp.zon\", .children = .{\n    .{ .local = 9 },\n} }" },
+    });
+    var p2 = scene.Prefabs.init(alloc, registry(), bad.source());
+    defer p2.deinit();
+    try loadFails(&p2, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/bad.zon\" } } }", "prefabs/bad.zon:2:17: error: prefab \"prefabs/lamp.zon\" has no child 9");
+}
+
+test "scene: instantiate spawns a tree and gives its nodes ids from next_id" {
+    const files = embedded(&.{.{ .path = "prefabs/lamp.zon", .bytes = lamp_prefab }});
+    var w = try newWorld();
+    defer w.deinit();
+    var prefabs = scene.Prefabs.init(alloc, registry(), files.source());
+    defer prefabs.deinit();
+    const r = try scene.instantiate(&w, &prefabs, "prefabs/lamp.zon", .{});
+    try std.testing.expectEqual(@as(usize, 3), w.entityCount());
+    try std.testing.expect(!w.has(scene.SceneId, r));
+    var next: u32 = 100;
+    const r2 = try scene.instantiate(&w, &prefabs, "prefabs/lamp.zon", .{ .id = 99, .next_id = &next });
+    try std.testing.expectEqual(@as(u32, 102), next);
+    try std.testing.expectEqual(@as(u32, 99), w.get(scene.SceneId, r2).?.id);
+    var diag: scene.Diag = .{};
+    try std.testing.expectError(error.InvalidScene, scene.instantiate(&w, &prefabs, "prefabs/lamp.zon", .{ .id = 5, .diag = &diag }));
+    try std.testing.expect(std.mem.indexOf(u8, diag.message(), "needs InstanceOptions.next_id") != null);
+    const saved = try saveToString(&w, &prefabs);
+    defer alloc.free(saved);
+    try std.testing.expect(std.mem.indexOf(u8, saved, ".{ .local = 2, .id = 100 },") != null);
+    try std.testing.expect(std.mem.indexOf(u8, saved, ".{ .local = 3, .id = 101 },") != null);
+}
+
+test "scene: save writes the differences from the whole chain, also for children" {
+    const files = embedded(&.{.{ .path = "prefabs/lamp.zon", .bytes = lamp_prefab }});
+    var w = try newWorld();
+    defer w.deinit();
+    var prefabs = scene.Prefabs.init(alloc, registry(), files.source());
+    defer prefabs.deinit();
+    var l = try loadOk(&w, &prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/lamp.zon\" } } }");
+    defer l.deinit();
+    const root = l.find(1).?;
+    const bulb = l.find(2).?;
+    const shade = l.find(3).?;
+    const kitchen = registry().find("Kitchen").?;
+    // Reparenting a child is an override of ChildOf.parent; the prefab's own parent link is not.
+    const other = w.spawn(.{ scene.SceneId{ .id = 50 }, Tag{} });
+    w.get(physics.ChildOf, shade).?.parent = other;
+    w.get(Kitchen, bulb).?.count = 9;
+    w.get(scene.Name, bulb).?.* = .{ .str = "renamed" };
+    registry().entries[registry().find("Tag").?].remove(&w, bulb);
+    registry().entries[kitchen].remove(&w, root);
+    const saved = try saveToString(&w, &prefabs);
+    defer alloc.free(saved);
+    try std.testing.expectEqualStrings(
+        \\.{
+        \\    .version = 1,
+        \\    .entities = .{
+        \\        .{
+        \\            .id = 1,
+        \\            .prefab = "prefabs/lamp.zon",
+        \\            .remove = .{ "Kitchen" },
+        \\            .components = .{},
+        \\            .children = .{
+        \\                .{
+        \\                    .local = 2,
+        \\                    .id = 2,
+        \\                    .name = "renamed",
+        \\                    .remove = .{ "Tag" },
+        \\                    .components = .{
+        \\                        .Kitchen = .{ .count = 9 },
+        \\                    },
+        \\                },
+        \\                .{
+        \\                    .local = 3,
+        \\                    .id = 3,
+        \\                    .components = .{
+        \\                        .ChildOf = .{ .parent = 50 },
+        \\                    },
+        \\                },
+        \\            },
+        \\        },
+        \\        .{
+        \\            .id = 50,
+        \\            .components = .{
+        \\                .Tag = .{},
+        \\            },
+        \\        },
+        \\    },
+        \\}
+        \\
+    , saved);
+    try expectRoundTrip(files.source(), saved);
+}
+
+test "scene: origin metadata tells inherited, overridden, added and removed" {
+    const files = embedded(&variant_files);
+    var w = try newWorld();
+    defer w.deinit();
+    var prefabs = scene.Prefabs.init(alloc, registry(), files.source());
+    defer prefabs.deinit();
+    var l = try loadOk(&w, &prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/top.zon\", .remove = .{ \"Tag\" }, .components = .{ .Kitchen = .{ .ratio = 0.9 }, .Car = .{} } } } }");
+    defer l.deinit();
+    const e = l.find(1).?;
+    const kitchen = registry().find("Kitchen").?;
+    const car = registry().find("Car").?;
+    const tag = registry().find("Tag").?;
+    const needs = registry().find("Needs").?;
+    const xform = registry().find("Transform2D").?;
+
+    const chain = try scene.chainOf(&w, &prefabs, e);
+    try std.testing.expectEqual(@as(usize, 3), chain.len);
+    try std.testing.expectEqualStrings("prefabs/base.zon", chain[0]);
+    try std.testing.expectEqualStrings("prefabs/top.zon", chain[2]);
+
+    // label: set by base, mid, then top. The entity did not touch it.
+    var o = try scene.originOf(&w, &prefabs, e, kitchen, "label");
+    try std.testing.expectEqual(scene.OriginKind.inherited, o.kind);
+    try std.testing.expectEqualStrings("prefabs/top.zon", o.prefab.?);
+    try std.testing.expectEqual(@as(u16, 1), o.depth);
+    // count: base 1, mid 2, top left it alone.
+    o = try scene.originOf(&w, &prefabs, e, kitchen, "count");
+    try std.testing.expectEqual(scene.OriginKind.inherited, o.kind);
+    try std.testing.expectEqualStrings("prefabs/mid.zon", o.prefab.?);
+    try std.testing.expectEqual(@as(u16, 2), o.depth);
+    // big: nobody changed it, so the component's first layer has it.
+    o = try scene.originOf(&w, &prefabs, e, kitchen, "big");
+    try std.testing.expectEqualStrings("prefabs/base.zon", o.prefab.?);
+    try std.testing.expectEqual(@as(u16, 3), o.depth);
+    // ratio: the scene changed it; the value it replaced came from base.
+    o = try scene.originOf(&w, &prefabs, e, kitchen, "ratio");
+    try std.testing.expectEqual(scene.OriginKind.overridden, o.kind);
+    try std.testing.expectEqualStrings("prefabs/base.zon", o.prefab.?);
+    // The whole component counts as overridden when any field is.
+    o = try scene.originOf(&w, &prefabs, e, kitchen, "");
+    try std.testing.expectEqual(scene.OriginKind.overridden, o.kind);
+    // Added by top, and by the scene.
+    o = try scene.originOf(&w, &prefabs, e, needs, "id");
+    try std.testing.expectEqual(scene.OriginKind.inherited, o.kind);
+    try std.testing.expectEqualStrings("prefabs/top.zon", o.prefab.?);
+    o = try scene.originOf(&w, &prefabs, e, car, "");
+    try std.testing.expectEqual(scene.OriginKind.added, o.kind);
+    try std.testing.expect(o.prefab == null and o.depth == 0);
+    // Removed here: the chain has Tag, the entity does not.
+    o = try scene.originOf(&w, &prefabs, e, tag, "");
+    try std.testing.expectEqual(scene.OriginKind.removed, o.kind);
+    try std.testing.expectEqualStrings("prefabs/base.zon", o.prefab.?);
+    const gone = try scene.removedOf(&w, &prefabs, e);
+    try std.testing.expect(gone.has(tag) and !gone.has(kitchen));
+    // Changing a field at run time shows up at once.
+    w.get(physics.Transform2D, e).?.scale = .{ .x = 3, .y = 2 };
+    o = try scene.originOf(&w, &prefabs, e, xform, "scale");
+    try std.testing.expectEqual(scene.OriginKind.overridden, o.kind);
+    o = try scene.originOf(&w, &prefabs, e, xform, "pos");
+    try std.testing.expectEqual(scene.OriginKind.inherited, o.kind);
+    // Bad questions.
+    try std.testing.expectError(error.UnknownField, scene.originOf(&w, &prefabs, e, kitchen, "nope"));
+    try std.testing.expectError(error.NoSuchComponent, scene.originOf(&w, &prefabs, e, registry().find("Collider2D").?, ""));
+}
+
+test "scene: origin metadata of a tree child, and of an entity without a prefab" {
+    const files = embedded(&.{.{ .path = "prefabs/lamp.zon", .bytes = lamp_prefab }});
+    var w = try newWorld();
+    defer w.deinit();
+    var prefabs = scene.Prefabs.init(alloc, registry(), files.source());
+    defer prefabs.deinit();
+    var l = try loadOk(&w, &prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/lamp.zon\", .children = .{ .{ .local = 2, .id = 9, .components = .{ .Kitchen = .{ .count = 5 } } } } }, .{ .id = 20, .components = .{ .Kitchen = .{} } } } }");
+    defer l.deinit();
+    const bulb = l.find(9).?;
+    const kitchen = registry().find("Kitchen").?;
+    var o = try scene.originOf(&w, &prefabs, bulb, kitchen, "count");
+    try std.testing.expectEqual(scene.OriginKind.overridden, o.kind);
+    try std.testing.expectEqualStrings("prefabs/lamp.zon", o.prefab.?);
+    o = try scene.originOf(&w, &prefabs, bulb, kitchen, "label");
+    try std.testing.expectEqual(scene.OriginKind.inherited, o.kind);
+    // ChildOf.parent names the root, which only exists per instance: still inherited.
+    o = try scene.originOf(&w, &prefabs, bulb, registry().find("ChildOf").?, "parent");
+    try std.testing.expectEqual(scene.OriginKind.inherited, o.kind);
+    o = try scene.originOf(&w, &prefabs, l.find(20).?, kitchen, "count");
+    try std.testing.expectEqual(scene.OriginKind.added, o.kind);
+    try std.testing.expectEqual(@as(usize, 0), (try scene.chainOf(&w, &prefabs, l.find(20).?)).len);
+}
+
 // ---------------------------------------------------------------------------- performance
 
 fn ms() f64 {
@@ -562,4 +1245,58 @@ test "scene: loading 10000 entities takes milliseconds" {
     std.debug.print("scene: loaded {d} entities ({d} KiB of text) in {d:.2} ms (ZON parse alone {d:.2} ms), saved in {d:.2} ms ({s})\n", .{ n, bytes.len / 1024, t1 - t0, tp1 - tp0, t3 - t2, @tagName(@import("builtin").mode) });
     // Generous: a debug build is 10 to 20 times slower than ReleaseFast.
     try std.testing.expect(t1 - t0 < 2000);
+}
+
+test "scene: loading 2000 instances of a five-entity prefab tree with a two-level variant chain" {
+    const files = embedded(&.{
+        .{ .path = "prefabs/lamp_base.zon", .bytes = 
+        \\.{ .version = 1, .entities = .{
+        \\    .{ .local = 1, .components = .{ .Transform2D = .{}, .Kitchen = .{ .words = .{ "x" } }, .Car = .{} } },
+        \\    .{ .local = 2, .name = "a", .components = .{ .ChildOf = .{ .parent = 1, .offset = .{ 1, 0 } }, .Kitchen = .{ .count = 2, .target = 1 }, .Tag = .{} } },
+        \\    .{ .local = 3, .name = "b", .components = .{ .ChildOf = .{ .parent = 1, .offset = .{ 2, 0 } }, .Kitchen = .{ .count = 3 } } },
+        \\    .{ .local = 4, .name = "c", .components = .{ .ChildOf = .{ .parent = 1, .offset = .{ 3, 0 } }, .Kitchen = .{ .count = 4 } } },
+        \\    .{ .local = 5, .name = "d", .components = .{ .ChildOf = .{ .parent = 1, .offset = .{ 4, 0 } }, .Kitchen = .{ .count = 5 } } },
+        \\} }
+        },
+        .{ .path = "prefabs/lamp_mid.zon", .bytes = ".{ .version = 1, .prefab = \"prefabs/lamp_base.zon\", .components = .{ .Kitchen = .{ .count = 11 } }, .children = .{ .{ .local = 3, .components = .{ .Kitchen = .{ .label = \"mid\" } } } } }" },
+        .{ .path = "prefabs/lamp_top.zon", .bytes = ".{ .version = 1, .prefab = \"prefabs/lamp_mid.zon\", .children = .{ .{ .local = 4, .remove = .{ \"Kitchen\" } }, .{ .local = 5, .components = .{ .Kitchen = .{ .count = 55 } } } } }" },
+    });
+    var text: std.Io.Writer.Allocating = .init(alloc);
+    defer text.deinit();
+    const n = 2_000;
+    try text.writer.writeAll(".{ .version = 1, .entities = .{\n");
+    for (0..n) |k| {
+        const id = k * 5 + 1;
+        try text.writer.print("    .{{ .id = {d}, .prefab = \"prefabs/lamp_top.zon\", .components = .{{ .Transform2D = .{{ .pos = .{{ {d}, 7 }} }} }}, .children = .{{ .{{ .local = 2, .id = {d} }}, .{{ .local = 3, .id = {d} }}, .{{ .local = 4, .id = {d} }}, .{{ .local = 5, .id = {d}, .components = .{{ .Kitchen = .{{ .count = 9 }} }} }} }} }},\n", .{ id, k, id + 1, id + 2, id + 3, id + 4 });
+    }
+    try text.writer.writeAll("} }\n");
+    const bytes = try scene.loader_dupeZ(alloc, text.written());
+    defer alloc.free(bytes);
+
+    var w = try newWorld();
+    defer w.deinit();
+    var prefabs = scene.Prefabs.init(alloc, registry(), files.source());
+    defer prefabs.deinit();
+    const t0 = ms();
+    var l = try loadOk(&w, &prefabs, bytes);
+    const t1 = ms();
+    defer l.deinit();
+    try std.testing.expectEqual(@as(usize, n * 5), w.entityCount());
+    try std.testing.expectEqual(@as(usize, 0), l.warnings.len);
+    // Spot checks: the chain's layers, then the file's own override.
+    const first = l.find(1).?;
+    try std.testing.expectEqual(@as(u8, 11), w.get(Kitchen, first).?.count);
+    try std.testing.expectEqualStrings("mid", w.get(Kitchen, l.find(3).?).?.label);
+    try std.testing.expect(!w.has(Kitchen, l.find(4).?));
+    try std.testing.expectEqual(@as(u8, 9), w.get(Kitchen, l.find(5).?).?.count);
+    try std.testing.expect(w.get(Kitchen, l.find(2).?).?.target.eql(first));
+    var out: std.Io.Writer.Allocating = .init(alloc);
+    defer out.deinit();
+    const t2 = ms();
+    try scene.save(&w, &prefabs, &out.writer, .{});
+    const t3 = ms();
+    // The saved file loads to the same entities and saves to the same bytes.
+    try expectRoundTrip(files.source(), out.written());
+    std.debug.print("scene: loaded {d} instances of a 5-entity tree ({d} entities, {d} KiB, 3-file variant chain) in {d:.2} ms, saved in {d:.2} ms ({s})\n", .{ n, n * 5, bytes.len / 1024, t1 - t0, t3 - t2, @tagName(@import("builtin").mode) });
+    try std.testing.expect(t1 - t0 < 4000);
 }
