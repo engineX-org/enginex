@@ -9,8 +9,10 @@
 //!   4. `Follow`: desired = target position + offset (scaled by the region's `offset_scale`).
 //!   5. `LookAhead`: advance the lead and add it to desired.x.
 //!   6. `DeadZone`: hold desired where the camera already is, until the target leaves the zone.
-//!   7. Region: clamp desired into the region (or centre it), per axis, unless the axis is free.
-//!   8. Damping: move the position toward desired.
+//!   7. Region, `clamp = .target`: clamp desired into the region (or centre it), per axis,
+//!      unless the axis is free.
+//!   8. Damping: move the position toward desired. Region, `clamp = .view` (default): clamp the
+//!      position instead.
 //!   9. `Confiner.limits`: clamp the position into the world limits.
 //!
 //! Then the brain picks the live camera of each output, blends, and stores prev and cur views.
@@ -180,21 +182,31 @@ fn stepCamera(w: *ecs.World, view_size: Vec2, cam: *const Camera2D, tr: *Transfo
         }
     }
 
-    // 7. Region.
+    // 7. Region, on the target (`clamp = .target`) before damping, or on the view after it.
+    const clamp_view = if (p.conf) |c| c.clamp == .view else false;
     if (region) |r| {
-        const end = r.rect.end();
-        if (!r.free_x) want.x = Confiner.clampAxis(want.x, r.rect.pos.x, end.x, half.x);
-        if (!r.free_y) want.y = Confiner.clampAxis(want.y, r.rect.pos.y, end.y, half.y);
+        if (!clamp_view) want = clampRegion(r, want, half);
     }
 
     // 8. Damping.
     const k: f32 = if (snapping) 1.0 else if (p.follow) |f| f.damping.factor(dt) else 1.0;
     tr.pos = if (k >= 1.0) want else tr.pos.add(want.sub(tr.pos).scale(k));
+    if (region) |r| {
+        if (clamp_view) tr.pos = clampRegion(r, tr.pos, half);
+    }
 
     // 9. World limits.
     if (p.conf) |c| {
         if (c.limits) |lim| tr.pos = Confiner.clampInto(lim, tr.pos, half);
     }
+}
+
+fn clampRegion(r: *const comps.Region, p: Vec2, half: Vec2) Vec2 {
+    const end = r.rect.end();
+    return .{
+        .x = if (r.free_x) p.x else Confiner.clampAxis(p.x, r.rect.pos.x, end.x, half.x),
+        .y = if (r.free_y) p.y else Confiner.clampAxis(p.y, r.rect.pos.y, end.y, half.y),
+    };
 }
 
 /// How far `delta` is beyond `half`, with its sign; 0 inside.

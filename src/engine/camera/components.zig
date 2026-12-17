@@ -134,6 +134,13 @@ pub const Region = struct {
 ///
 /// The slice behind `regions` must outlive the camera.
 pub const Confiner = struct {
+    /// When the region clamp applies.
+    /// - `.view` (default, like Cinemachine's confiner): after damping, to the camera's own
+    ///   position. The view never leaves the region, even while easing toward a target outside it.
+    /// - `.target`: before damping, to where the camera wants to go. The camera eases toward the
+    ///   clamped target, so it can drift past a region edge while catching up (Courier's feel).
+    /// World `limits` always apply last, to the camera's position.
+    clamp: enum { view, target } = .view,
     regions: []const Region = &.{},
     limits: ?Rect = null,
     probe: Entity = Entity.null_entity,

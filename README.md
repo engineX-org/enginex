@@ -39,10 +39,13 @@ zig build check-cross                           # compile engine, game and tests
 `--assets=<dir>`
 points at the Godot project when the binary does not run from `engine/`.
 
-Screenshots work on Metal (offscreen copy plus blit readback) and on the GL build.
+Screenshots work on Metal (offscreen copy plus blit readback) and on the GL
+build.
 
-F3 toggles the profiler overlay. `-Dprofile=false` compiles the profiler out. `--bench=<out.json>`
-with `--frames=N` and `--warmup=N` writes a report; see `src/engine/profiler.zig`.
+F3 toggles the profiler overlay. `-Dprofile=false` compiles the profiler out.
+`--bench=<out.json>`
+with `--frames=N` and `--warmup=N` writes a report; see
+`src/engine/profiler.zig`.
 
 ## Layout
 
@@ -68,7 +71,8 @@ the post shader and the glow chain follow. The HUD draws last on the swapchain.
 
 ## ECS
 
-`src/engine/ecs/` is an archetype ECS with a worker pool, exported as `engine.ecs`.
+`src/engine/ecs/` is an archetype ECS with a worker pool, exported as
+`engine.ecs`.
 
 ```zig
 var world = try ecs.World.init(alloc, .{ .threads = null }); // null = cpu count - 1 workers
@@ -79,23 +83,34 @@ world.update(dt);
 ```
 
 - Components are plain structs. Zero-sized structs are tags and take no storage.
-- Rows live in 16 KiB chunks with one column per component. Chunks are the unit of parallel work.
-- `world.query(.{ *Position, Velocity })` makes a query. In a system the query is a parameter. `q.each(f)`,
-  `q.chunks()` and `q.parEach(f)` iterate it. `parEach` splits chunks across workers.
-- `ecs.Lookup(.{ *Health, Transform })` is a system parameter for access by entity. A system that
+- Rows live in 16 KiB chunks with one column per component. Chunks are the unit
+  of parallel work.
+- `world.query(.{ *Position, Velocity })` makes a query. In a system the query
+  is a parameter. `q.each(f)`,
+  `q.chunks()` and `q.parEach(f)` iterate it. `parEach` splits chunks across
+  workers.
+- `ecs.Lookup(.{ *Health, Transform })` is a system parameter for access by
+  entity. A system that
   takes `*World` is exclusive and runs alone.
-- Systems and `parEach` callbacks change structure through `*ecs.Commands`. The world applies the
-  records after each phase in system and chunk order, so a run does not depend on thread timing.
-- Systems that touch the same component or resource in conflicting ways run in registration order.
+- Systems and `parEach` callbacks change structure through `*ecs.Commands`. The
+  world applies the
+  records after each phase in system and chunk order, so a run does not depend
+  on thread timing.
+- Systems that touch the same component or resource in conflicting ways run in
+  registration order.
   The others run in parallel.
-- Script components with `start`, `update` or `onDestroy` hooks run on the calling thread after
+- Script components with `start`, `update` or `onDestroy` hooks run on the
+  calling thread after
   the `.update` systems.
-- `-Dentity64=true` widens entity handles from 20+12 bits (u32) to 32+32 bits (u64).
-- Zones `ecs.*` appear in profiler reports. Call `sokol.time.setup()` first when no app loop does.
+- `-Dentity64=true` widens entity handles from 20+12 bits (u32) to 32+32 bits
+  (u64).
+- Zones `ecs.*` appear in profiler reports. Call `sokol.time.setup()` first when
+  no app loop does.
 
 ## 2D physics on the ECS
 
-`src/engine/physics/` puts Box2D bodies behind components. Courier's world runs on it (see "The game on the ECS"). It reuses the move_and_slide of
+`src/engine/physics/` puts Box2D bodies behind components. Courier's world runs
+on it (see "The game on the ECS"). It reuses the move_and_slide of
 `physics2d.zig` (`Mover.slide`). Exported as `engine.physics`.
 
 ```zig
@@ -115,31 +130,49 @@ const hero = world.spawn(.{ Transform2D{}, PrevTransform2D{}, Body2D{ .kind = .c
 //   pub fn onTriggerEnter(self: *Hero, go: ecs.GameObject, other: ecs.GameObject) void
 ```
 
-- Body kinds: `static`, `kinematic` (moves by `velocity`, never pushed), `dynamic` (Box2D) and
-  `character` (Godot's CharacterBody2D: set `velocity`, read `CharacterState2D.on_floor`, `on_wall`,
-  `on_ceiling`, `wall_normal`). Gravity is not applied to characters or kinematic bodies.
-- Per tick, in `.post_update`: sync new bodies, move characters (parallel), drive kinematic bodies,
-  `b2World_Step` on the ECS workers, write dynamic bodies back to `Transform2D` and `Body2D.velocity`,
-  collect events, call hooks, move children. Hooks run on the calling thread in a fixed order.
-- `Transform2D` is in pixels. `PrevTransform2D` is refreshed in `.pre_update`; draw
+- Body kinds: `static`, `kinematic` (moves by `velocity`, never pushed),
+  `dynamic` (Box2D) and
+  `character` (Godot's CharacterBody2D: set `velocity`, read
+  `CharacterState2D.on_floor`, `on_wall`,
+  `on_ceiling`, `wall_normal`). Gravity is not applied to characters or
+  kinematic bodies.
+- Per tick, in `.post_update`: sync new bodies, move characters (parallel),
+  drive kinematic bodies,
+  `b2World_Step` on the ECS workers, write dynamic bodies back to `Transform2D`
+  and `Body2D.velocity`,
+  collect events, call hooks, move children. Hooks run on the calling thread in
+  a fixed order.
+- `Transform2D` is in pixels. `PrevTransform2D` is refreshed in `.pre_update`;
+  draw
   `Transform2D.interpolate(prev, cur, alpha)`.
-- `ChildOf{ .parent, .offset, .rot }` makes an entity follow its parent. Chains work. Destroying a
+- `ChildOf{ .parent, .offset, .rot }` makes an entity follow its parent. Chains
+  work. Destroying a
   parent destroys its children at the end of the next tick.
-- Queries on the `Physics2D` resource: `raycast(from, to, mask)`, `overlapBox`, `overlapCircle`.
-  Masks come from `L.mask(&.{ .world, .enemy })`; triggers are skipped unless `.withTriggers()`.
-- Events are in the `CollisionEvents` resource (sorted) and in the hooks. Box2D reports dynamic
-  contacts and trigger overlaps. The layer raises character contacts with static and kinematic
+- Queries on the `Physics2D` resource: `raycast(from, to, mask)`, `overlapBox`,
+  `overlapCircle`.
+  Masks come from `L.mask(&.{ .world, .enemy })`; triggers are skipped unless
+  `.withTriggers()`.
+- Events are in the `CollisionEvents` resource (sorted) and in the hooks. Box2D
+  reports dynamic
+  contacts and trigger overlaps. The layer raises character contacts with static
+  and kinematic
   bodies itself, because Box2D makes none between kinematic bodies.
-- Limits: one collider per entity, 61 layers (three Box2D category bits select query classes), the
-  matrix is fixed at install, `units_per_meter` is process-wide, one-way colliders only block
-  characters, characters treat dynamic bodies as walls, no joints. Collider edits need
+- Limits: one collider per entity, 61 layers (three Box2D category bits select
+  query classes), the
+  matrix is fixed at install, `units_per_meter` is process-wide, one-way
+  colliders only block
+  characters, characters treat dynamic bodies as walls, no joints. Collider
+  edits need
   `Body2D.rebuild = true`.
 
 ## Cameras on the ECS
 
-`src/engine/camera/` is a Cinemachine-style camera system, exported as `engine.camera`. A virtual
-camera is an entity with `Camera2D` and `Transform2D` (its centre) plus optional behaviours. The
-`CameraBrain` resource picks the enabled camera with the highest `priority`, blends from the previous
+`src/engine/camera/` is a Cinemachine-style camera system, exported as
+`engine.camera`. A virtual
+camera is an entity with `Camera2D` and `Transform2D` (its centre) plus optional
+behaviours. The
+`CameraBrain` resource picks the enabled camera with the highest `priority`,
+blends from the previous
 one, and hands the renderer the view.
 
 ```zig
@@ -157,39 +190,67 @@ camera.snap(&world);                               // after a teleport: place ca
 const view = camera.viewForRender(&world, alpha);  // per frame; calls gfx.setView(center, zoom)
 ```
 
-- Per tick, per camera, in this order: `Shake`, `Path`, `Follow` (target + offset), `LookAhead`,
-  `DeadZone`, the `Confiner` regions (on the desired position), damping, the `Confiner` limits (on
-  the final position). `Path` skips everything between itself and `Shake`. A camera with no
-  behaviour stays where its `Transform2D` is, so game code can pan it by writing the transform.
-- `Damping`: `.none`, `.lerp_per_second = k` (`pos += (want - pos) * k * dt`, Godot's
-  `position_smoothing_speed`, tick-rate dependent), `.exp_per_second = k` (`1 - exp(-k dt)`, tick-rate
+- Per tick, per camera, in this order: `Shake`, `Path`, `Follow` (target +
+  offset), `LookAhead`,
+  `DeadZone`, damping, the `Confiner` regions, the `Confiner` limits.
+- `Confiner.clamp` picks when regions apply. `.view` (default, like Cinemachine)
+  clamps the camera's
+  position after damping, so the view never leaves a region. `.target` clamps
+  the desired position
+  before damping, so the camera eases toward the edge and can drift past it
+  while catching up.
+  Courier uses `.target`. `Path` skips everything between itself and `Shake`. A
+  camera with no
+  behaviour stays where its `Transform2D` is, so game code can pan it by writing
+  the transform.
+- `Damping`: `.none`, `.lerp_per_second = k` (`pos += (want - pos) * k * dt`,
+  Godot's
+  `position_smoothing_speed`, tick-rate dependent), `.exp_per_second = k` (`1 -
+  exp(-k dt)`, tick-rate
   independent).
-- `Region` has `free_x`, `free_y` and `offset_scale`, for rules like "in the shaft the view is free
+- `Region` has `free_x`, `free_y` and `offset_scale`, for rules like "in the
+  shaft the view is free
   vertically and looks half as far up".
-- `Shake` is deterministic: `offset = (sin(phase.x) * amplitude.x, cos(phase.y) * amplitude.y) * trauma^2`.
+- `Shake` is deterministic: `offset = (sin(phase.x) * amplitude.x, cos(phase.y)
+  * amplitude.y) * trauma^2`.
   `camera.setShakeScale(world, 0)` turns shake off.
-- Blends: `Blend.cut` or `Blend.over(seconds)` (an `Ease` curve is optional). A blend starts from the
-  view shown at the switch. Equal priorities: the camera enabled last wins, then the lower entity index.
-- The camera system is one exclusive system in `.post_update`. Install it after `physics.install` and
-  after game systems that move camera targets; register systems that read the view after it. Game code
-  that runs before `world.update` can set `Follow.offset`, `Facing.dir` or `Camera2D.enabled` and is
+- Blends: `Blend.cut` or `Blend.over(seconds)` (an `Ease` curve is optional). A
+  blend starts from the
+  view shown at the switch. Equal priorities: the camera enabled last wins, then
+  the lower entity index.
+- The camera system is one exclusive system in `.post_update`. Install it after
+  `physics.install` and
+  after game systems that move camera targets; register systems that read the
+  view after it. Game code
+  that runs before `world.update` can set `Follow.offset`, `Facing.dir` or
+  `Camera2D.enabled` and is
   seen the same tick.
-- The brain keeps the previous and the current view; `viewForRender(world, alpha)` interpolates the
-  centre and zoom like `PrevTransform2D`, so the camera is smooth at any refresh rate. The shake
+- The brain keeps the previous and the current view; `viewForRender(world,
+  alpha)` interpolates the
+  centre and zoom like `PrevTransform2D`, so the camera is smooth at any refresh
+  rate. The shake
   offset is the current tick's.
-- `gfx.setView(center, zoom)` scales only the world canvas. The background, foreground and HUD
-  canvases are in screen space; the game does its own parallax from `view.eye()`.
-- Split screen: `brain.addOutput(viewport)` adds an output, cameras pick one with `.output`,
-  `camera.viewFor(world, output, alpha)` returns its view. `gfx` draws one world view, so the game
+- `gfx.setView(center, zoom)` scales only the world canvas. The background,
+  foreground and HUD
+  canvases are in screen space; the game does its own parallax from
+  `view.eye()`.
+- Split screen: `brain.addOutput(viewport)` adds an output, cameras pick one
+  with `.output`,
+  `camera.viewFor(world, output, alpha)` returns its view. `gfx` draws one world
+  view, so the game
   would render the world once per output.
-- 3D later: add `Camera3D` next to `Camera2D`; `View` gains an orientation and field of view, and
+- 3D later: add `Camera3D` next to `Camera2D`; `View` gains an orientation and
+  field of view, and
   priority, blends and the brain carry over.
 
 ## The game on the ECS
 
-Every object of the level is an entity (`src/game/components.zig`); `Game` keeps the plain state
-(story flags, dialogue, HUD, audio, tweens, random stream) and reaches the systems through
-the `GameRef` resource. A tick runs the plain code first (menus, dialogue, story, camera target),
+Every object of the level is an entity (`src/game/components.zig`); `Game` keeps
+the plain state
+(story flags, dialogue, HUD, audio, tweens, random stream) and reaches the
+systems through
+the `GameRef` resource. A tick runs the plain code first (menus, dialogue,
+story, camera target),
 then `world.update`:
 
 | Phase | Systems |
@@ -198,17 +259,24 @@ then `world.update`:
 | `.update` | checkpoints, hazards, pickups, rocks, flicker, light fades, `heroPre`, `enemyThink`, `holdDead` |
 | `.post_update` | the physics systems, then `heroPost`, `scarfStep`, `enemyPost`, planks, relic bob, the camera system, camera-following motes, emitters |
 
-Game systems all take `ResMut(GameRef)`, so they run one after another in registration order. The
-physics systems are exclusive and registered first by `physics.install`, so a system registered
-after it in `.post_update` sees the moved bodies. The hero and the enemies set `Body2D.velocity`
-before the move and read `CharacterState2D` after it. Collision layers: `world`, `one_way`, `player`,
-`enemy`, `hazard`; the hero and the enemies collide with `world` and `one_way` and not with each other.
-Tweens and menu callbacks run after the world update and change the world directly; systems and the
+Game systems all take `ResMut(GameRef)`, so they run one after another in
+registration order. The
+physics systems are exclusive and registered first by `physics.install`, so a
+system registered
+after it in `.post_update` sees the moved bodies. The hero and the enemies set
+`Body2D.velocity`
+before the move and read `CharacterState2D` after it. Collision layers: `world`,
+`one_way`, `player`,
+`enemy`, `hazard`; the hero and the enemies collide with `world` and `one_way`
+and not with each other.
+Tweens and menu callbacks run after the world update and change the world
+directly; systems and the
 story record changes through `ecs.Commands`.
 
 ## Input and gamepads
 
-`src/engine/input.zig` has a generic action map. A game declares its own action enum and binds
+`src/engine/input.zig` has a generic action map. A game declares its own action
+enum and binds
 keys, gamepad buttons and stick or trigger directions to each action:
 
 ```zig
@@ -219,13 +287,19 @@ map.bind(.left, &.{ .{ .key = .A }, .{ .button = .dpad_left }, .{ .axis = .{ .ax
 map.setDeadzone(.left, 0.3);
 ```
 
-Call `map.update()` at the start of each physics tick. Then `pressed`, `justPressed`,
-`justReleased`, `strength` and `axis(neg, pos)` behave like Godot's Input functions. Actions
-listen to every connected pad. Courier's bindings are in `src/game/controls.zig`.
+Call `map.update()` at the start of each physics tick. Then `pressed`,
+`justPressed`,
+`justReleased`, `strength` and `axis(neg, pos)` behave like Godot's Input
+functions. Actions
+listen to every connected pad. Courier's bindings are in
+`src/game/controls.zig`.
 
-`src/engine/gamepad.zig` gives direct access to up to four pads with an Xbox layout. The engine
-polls them once per tick and logs connects and disconnects. On macOS the backend is the
-GameController framework, which supports Xbox, PlayStation and Switch Pro controllers over USB
+`src/engine/gamepad.zig` gives direct access to up to four pads with an Xbox
+layout. The engine
+polls them once per tick and logs connects and disconnects. On macOS the backend
+is the
+GameController framework, which supports Xbox, PlayStation and Switch Pro
+controllers over USB
 or Bluetooth. Another platform needs one C function, `gp_native_poll` in
 `src/engine/gamepad/gamepad_native.h`, and a line in `build.zig` to compile it.
 
@@ -238,22 +312,31 @@ or Bluetooth. Another platform needs one C function, `gp_native_poll` in
 | Linux | Compiles. Linking needs the X11, Xi, Xcursor, GL and PulseAudio dev packages. No gamepads until an evdev backend exists |
 | Consoles | Need sokol backends (under NDA) plus platform files |
 
-OS-specific code lives in small backend files: `src/engine/platform/` (threads, user data
-paths), `src/engine/gamepad/` and `src/engine/profiler/gpu_timer_*`. An OS without a backend
+OS-specific code lives in small backend files: `src/engine/platform/` (threads,
+user data
+paths), `src/engine/gamepad/` and `src/engine/profiler/gpu_timer_*`. An OS
+without a backend
 fails to compile with an error that names the file to extend. User data goes to
-`~/Library/Application Support/<app>`, `%APPDATA%\<app>` or `$XDG_CONFIG_HOME/<app>`
+`~/Library/Application Support/<app>`, `%APPDATA%\<app>` or
+`$XDG_CONFIG_HOME/<app>`
 (`~/.config/<app>`), with `<app>` taken from `app.Config.app_name`.
 
-`zig build check-cross` compiles the engine, the game and the engine unit tests for
-`x86_64-windows-gnu` (linked), `x86_64-linux-gnu` and `aarch64-linux-gnu` (Zig code only,
-against the sokol bindings, no link). `zig build check-cross-c` compiles sokol's C sources for
-Linux. It needs the headers `GL/gl.h` (libgl-dev), `pulse/simple.h` (libpulse-dev) and the X11
+`zig build check-cross` compiles the engine, the game and the engine unit tests
+for
+`x86_64-windows-gnu` (linked), `x86_64-linux-gnu` and `aarch64-linux-gnu` (Zig
+code only,
+against the sokol bindings, no link). `zig build check-cross-c` compiles sokol's
+C sources for
+Linux. It needs the headers `GL/gl.h` (libgl-dev), `pulse/simple.h`
+(libpulse-dev) and the X11
 ones, so it fails on a host without a Linux sysroot.
 
 ### Cross-linking for Linux with Nix
 
-Linking for Linux needs X11, Xi, Xcursor, GL and PulseAudio libraries. On a Mac or any host
-without them, `flake.nix` builds a sysroot per CPU from the prebuilt Linux packages on
+Linking for Linux needs X11, Xi, Xcursor, GL and PulseAudio libraries. On a Mac
+or any host
+without them, `flake.nix` builds a sysroot per CPU from the prebuilt Linux
+packages on
 cache.nixos.org (no Linux builder needed):
 
 ```sh
@@ -269,7 +352,8 @@ PKG_CONFIG_PATH="" PKG_CONFIG_LIBDIR="$ROOT/lib/pkgconfig:$ROOT/share/pkgconfig"
   zig build -Dtarget=x86_64-linux-gnu -Dlinux-sysroot="$ROOT" linux-link
 ```
 
-Set `PKG_CONFIG_LIBDIR` as shown. Zig runs the host pkg-config, and without the restriction it
+Set `PKG_CONFIG_LIBDIR` as shown. Zig runs the host pkg-config, and without the
+restriction it
 can pick host libraries of the wrong format. `check-cross` does not need Nix.
 
 ## Plugging in Jolt
@@ -284,7 +368,8 @@ the backend exists.
 
 ## Differences from the Godot build
 
-- Gamepads work on macOS and Windows (XInput). Linux reports no pads until an evdev backend is written.
+- Gamepads work on macOS and Windows (XInput). Linux reports no pads until an
+  evdev backend is written.
 - Light shadows have hard edges. Godot filters them with PCF.
 - Font weights are approximated. The Godot build selects weights 500 and 600
   from variable
