@@ -1,0 +1,651 @@
+//! ECS tests, all through the public API. Names start with "ecs:" so the build can re-run just
+//! these with the other entity width.
+const std = @import("std");
+const stm = @import("sokol").time;
+const ecs = @import("ecs.zig");
+
+const World = ecs.World;
+const Entity = ecs.Entity;
+const Query = ecs.Query;
+const Commands = ecs.Commands;
+const GameObject = ecs.GameObject;
+const Res = ecs.Res;
+const alloc = std.testing.allocator;
+
+const Position = struct { v: [3]f32 };
+const Velocity = struct { v: [3]f32 };
+const Health = struct { hp: i32 };
+const Counter = struct { n: u32 };
+const Marker = struct { v: u32 };
+const Enemy = struct {};
+const Dead = struct {};
+
+var clock_ready = false;
+
+fn newWorld(threads: u32) !World {
+    if (!clock_ready) {
+        stm.setup();
+        clock_ready = true;
+    }
+    return World.init(alloc, .{ .threads = threads });
+}
+
+// ---------------------------------------------------------------------------------- entities
+
+test "ecs: spawn, destroy and recycle with generations" {
+    var w = try newWorld(0);
+    defer w.deinit();
+    const a = w.spawn(.{Position{ .v = .{ 1, 2, 3 } }});
+    const b = w.spawn(.{Position{ .v = .{ 4, 5, 6 } }});
+    try std.testing.expect(w.isAlive(a) and w.isAlive(b));
+    try std.testing.expectEqual(@as(usize, 2), w.entityCount());
+    w.destroy(a);
+    try std.testing.expect(!w.isAlive(a));
+    try std.testing.expect(w.get(Position, a) == null);
+    try std.testing.expect(!w.has(Position, a));
+    // b moved into a's row; it must still resolve to its own data.
+    try std.testing.expectEqual(@as(f32, 4), w.get(Position, b).?.v[0]);
+    const c = w.spawn(.{Position{ .v = .{ 7, 8, 9 } }});
+    try std.testing.expectEqual(a.index, c.index);
+    try std.testing.expect(a.generation != c.generation);
+    try std.testing.expect(!w.isAlive(a));
+    try std.testing.expect(w.isAlive(c));
+    try std.testing.expect(!w.isAlive(Entity.null_entity));
+    w.destroy(a); // a stale handle is ignored and must not kill the new occupant
+    try std.testing.expect(w.isAlive(c));
+    try std.testing.expectEqual(@as(f32, 7), w.get(Position, c).?.v[0]);
+}
+
+test "ecs: archetype moves keep other components intact" {
+    var w = try newWorld(0);
+    defer w.deinit();
+    const e = w.spawn(.{ Position{ .v = .{ 1, 2, 3 } }, Velocity{ .v = .{ 4, 5, 6 } } });
+    w.add(e, Health{ .hp = 3 });
+    try std.testing.expectEqual(@as(i32, 3), w.get(Health, e).?.hp);
+    try std.testing.expectEqual(@as(f32, 5), w.get(Velocity, e).?.v[1]);
+    w.remove(e, Velocity);
+    try std.testing.expect(!w.has(Velocity, e));
+    try std.testing.expect(w.get(Velocity, e) == null);
+    try std.testing.expectEqual(@as(f32, 3), w.get(Position, e).?.v[2]);
+    try std.testing.expectEqual(@as(i32, 3), w.get(Health, e).?.hp);
+    // Adding what is there overwrites in place.
+    w.add(e, Health{ .hp = 9 });
+    try std.testing.expectEqual(@as(i32, 9), w.get(Health, e).?.hp);
+    // Removing what is not there does nothing.
+    w.remove(e, Velocity);
+    try std.testing.expect(w.isAlive(e));
+}
+
+test "ecs: removing a row patches the location of the entity that moves in" {
+    var w = try newWorld(0);
+    defer w.deinit();
+    var es: [2000]Entity = undefined; // several chunks
+    for (&es, 0..) |*e, i| e.* = w.spawn(.{Counter{ .n = @intCast(i) }});
+    // Destroy every third entity, then check everyone else kept its value.
+    var i: usize = 0;
+    while (i < es.len) : (i += 3) w.destroy(es[i]);
+    for (es, 0..) |e, k| {
+        if (k % 3 == 0) {
+            try std.testing.expect(!w.isAlive(e));
+        } else {
+            try std.testing.expectEqual(@as(u32, @intCast(k)), w.get(Counter, e).?.n);
+        }
+    }
+    // Move half of the survivors to another archetype and check again.
+    for (es, 0..) |e, k| {
+        if (k % 3 != 0 and k % 2 == 0) w.add(e, Marker{ .v = @intCast(k + 1) });
+    }
+    for (es, 0..) |e, k| {
+        if (k % 3 == 0) continue;
+        try std.testing.expectEqual(@as(u32, @intCast(k)), w.get(Counter, e).?.n);
+        if (k % 2 == 0) try std.testing.expectEqual(@as(u32, @intCast(k + 1)), w.get(Marker, e).?.v) else try std.testing.expect(!w.has(Marker, e));
+    }
+}
+
+test "ecs: tag components take no column and still filter" {
+    var w = try newWorld(0);
+    defer w.deinit();
+    const e = w.spawn(.{ Position{ .v = .{ 1, 1, 1 } }, Enemy{} });
+    const f = w.spawn(.{Position{ .v = .{ 2, 2, 2 } }});
+    try std.testing.expect(w.has(Enemy, e) and !w.has(Enemy, f));
+    try std.testing.expect(w.get(Enemy, e) != null);
+    w.add(f, Dead{});
+    try std.testing.expect(w.has(Dead, f));
+    w.remove(f, Dead);
+    try std.testing.expect(!w.has(Dead, f));
+    try std.testing.expectEqual(@as(f32, 2), w.get(Position, f).?.v[0]);
+    var n: usize = 0;
+    const q = w.query(.{ Position, ecs.With(Enemy) });
+    var it = q.chunks();
+    while (it.next()) |ch| n += ch.len();
+    try std.testing.expectEqual(@as(usize, 1), n);
+}
+
+const Droppy = struct {
+    pub var drops: u32 = 0;
+    id: u32,
+    pub fn deinit(self: *Droppy) void {
+        _ = self;
+        drops += 1;
+    }
+};
+
+test "ecs: component deinit runs on destroy, remove and world teardown" {
+    Droppy.drops = 0;
+    {
+        var w = try newWorld(0);
+        defer w.deinit();
+        const a = w.spawn(.{Droppy{ .id = 1 }});
+        const b = w.spawn(.{ Droppy{ .id = 2 }, Health{ .hp = 1 } });
+        _ = w.spawn(.{Droppy{ .id = 3 }});
+        w.destroy(a);
+        try std.testing.expectEqual(@as(u32, 1), Droppy.drops);
+        w.remove(b, Droppy);
+        try std.testing.expectEqual(@as(u32, 2), Droppy.drops);
+    }
+    try std.testing.expectEqual(@as(u32, 3), Droppy.drops);
+}
+
+// ---------------------------------------------------------------------------------- queries
+
+test "ecs: query access modes and filters" {
+    var w = try newWorld(0);
+    defer w.deinit();
+    const a = w.spawn(.{ Position{ .v = .{ 0, 0, 0 } }, Velocity{ .v = .{ 1, 0, 0 } } });
+    const b = w.spawn(.{ Position{ .v = .{ 0, 0, 0 } }, Velocity{ .v = .{ 2, 0, 0 } }, Health{ .hp = 5 }, Enemy{} });
+    const c = w.spawn(.{ Position{ .v = .{ 0, 0, 0 } }, Velocity{ .v = .{ 3, 0, 0 } }, Enemy{}, Dead{} });
+    const d = w.spawn(.{Position{ .v = .{ 9, 9, 9 } }});
+
+    const q = w.query(.{ *Position, Velocity, ?*Health, ecs.With(Enemy), ecs.Without(Dead) });
+    const visit = struct {
+        var seen: u32 = 0;
+        var with_health: u32 = 0;
+        fn f(e: Entity, p: *Position, v: Velocity, h: ?*Health) void {
+            _ = e;
+            seen += 1;
+            p.v[0] += v.v[0];
+            if (h) |hh| {
+                with_health += 1;
+                hh.hp -= 1;
+            }
+        }
+    };
+    visit.seen = 0;
+    visit.with_health = 0;
+    q.each(visit.f);
+    try std.testing.expectEqual(@as(u32, 1), visit.seen); // only b
+    try std.testing.expectEqual(@as(u32, 1), visit.with_health);
+    try std.testing.expectEqual(@as(f32, 2), w.get(Position, b).?.v[0]);
+    try std.testing.expectEqual(@as(i32, 4), w.get(Health, b).?.hp);
+    try std.testing.expectEqual(@as(f32, 0), w.get(Position, a).?.v[0]);
+    try std.testing.expectEqual(@as(f32, 0), w.get(Position, c).?.v[0]);
+    try std.testing.expectEqual(@as(f32, 9), w.get(Position, d).?.v[0]);
+
+    // Without the Enemy filter, optional Health is absent for most.
+    const q2 = w.query(.{ Position, Velocity, ?*Health });
+    visit.seen = 0;
+    var total: usize = 0;
+    var it = q2.chunks();
+    while (it.next()) |ch| {
+        total += ch.len();
+        try std.testing.expectEqual(ch.len(), ch.slice(Velocity).len);
+        const hs = ch.slice(Health);
+        try std.testing.expect(hs.len == 0 or hs.len == ch.len());
+    }
+    try std.testing.expectEqual(@as(usize, 3), total);
+    try std.testing.expectEqual(@as(usize, 3), q2.count());
+}
+
+test "ecs: a query picks up archetypes created after it was built" {
+    var w = try newWorld(0);
+    defer w.deinit();
+    const q = w.query(.{Counter});
+    try std.testing.expectEqual(@as(usize, 0), q.count());
+    _ = w.spawn(.{Counter{ .n = 1 }});
+    try std.testing.expectEqual(@as(usize, 1), q.count());
+    const e = w.spawn(.{ Counter{ .n = 2 }, Health{ .hp = 1 } });
+    try std.testing.expectEqual(@as(usize, 2), q.count());
+    w.add(e, Marker{ .v = 1 }); // brand-new archetype
+    try std.testing.expectEqual(@as(usize, 2), q.count());
+    w.destroy(e);
+    try std.testing.expectEqual(@as(usize, 1), q.count());
+}
+
+test "ecs: chunks give columns for manual loops" {
+    var w = try newWorld(0);
+    defer w.deinit();
+    for (0..1500) |i| _ = w.spawn(.{ Position{ .v = .{ 0, 0, 0 } }, Velocity{ .v = .{ @floatFromInt(i), 1, 0 } } });
+    const q = w.query(.{ *Position, Velocity });
+    var it = q.chunks();
+    var chunks: usize = 0;
+    var rows: usize = 0;
+    while (it.next()) |ch| {
+        chunks += 1;
+        const ps = ch.slice(Position);
+        const vs = ch.slice(Velocity);
+        for (ps, vs, ch.entities()) |*p, v, e| {
+            p.v[0] += v.v[0] * 2;
+            try std.testing.expect(w.isAlive(e));
+        }
+        rows += ps.len;
+    }
+    try std.testing.expect(chunks > 1);
+    try std.testing.expectEqual(@as(usize, 1500), rows);
+    const Check = struct {
+        var bad: u32 = 0;
+        fn f(p: *Position, v: Velocity) void {
+            if (p.v[0] != v.v[0] * 2) bad += 1;
+        }
+    };
+    Check.bad = 0;
+    q.each(Check.f);
+    try std.testing.expectEqual(@as(u32, 0), Check.bad);
+}
+
+test "ecs: parEach visits every matching entity exactly once" {
+    inline for (.{ 0, 1, 4 }) |threads| {
+        var w = try newWorld(threads);
+        defer w.deinit();
+        const n = 20000;
+        for (0..n) |i| {
+            const e = w.spawn(.{Counter{ .n = 0 }});
+            if (i % 3 == 0) w.add(e, Marker{ .v = 0 });
+        }
+        const q = w.query(.{*Counter});
+        q.parEach(struct {
+            fn f(c: *Counter) void {
+                c.n += 1;
+            }
+        }.f);
+        const Count = struct {
+            var bad: usize = 0;
+            var total: usize = 0;
+            fn f(c: *Counter) void {
+                bad += @intFromBool(c.n != 1);
+                total += 1;
+            }
+        };
+        Count.bad = 0;
+        Count.total = 0;
+        q.each(Count.f);
+        try std.testing.expectEqual(@as(usize, 0), Count.bad);
+        try std.testing.expectEqual(@as(usize, n), Count.total);
+    }
+}
+
+// ---------------------------------------------------------------------------------- commands
+
+fn hashWorld(w: *World) u64 {
+    var h = std.hash.Wyhash.init(0);
+    for (w.slots.items, 0..) |_, i| {
+        const e: Entity = .{ .index = @intCast(i), .generation = w.slots.items[i].gen };
+        if (!w.isAlive(e)) {
+            h.update("x");
+            continue;
+        }
+        h.update(std.mem.asBytes(&e.toBits()));
+        if (w.get(Counter, e)) |c| h.update(std.mem.asBytes(&c.n));
+        if (w.get(Marker, e)) |m| h.update(std.mem.asBytes(&m.v));
+    }
+    return h.final();
+}
+
+fn churn(q: Query(.{*Counter})) void {
+    q.parEach(struct {
+        fn f(e: Entity, c: *Counter, cmd: *Commands) void {
+            c.n = c.n *% 2654435761 +% e.index +% 1;
+            if (c.n % 7 == 0) cmd.destroy(e);
+            if (c.n % 5 == 0) cmd.spawn(.{Counter{ .n = c.n ^ 0xABCD }});
+            if (c.n % 11 == 0) cmd.add(e, Marker{ .v = c.n });
+            if (c.n % 13 == 0) cmd.remove(e, Marker);
+        }
+    }.f);
+}
+
+fn markerPass(q: Query(.{ Marker, *Counter }), cmd: *Commands) void {
+    q.each(struct {
+        fn f(e: Entity, m: Marker, c: *Counter, cmd2: *Commands) void {
+            c.n +%= m.v;
+            if (m.v % 3 == 0) cmd2.destroy(e);
+        }
+    }.f);
+    _ = cmd;
+}
+
+fn runChurn(threads: u32) !u64 {
+    var w = try newWorld(threads);
+    defer w.deinit();
+    for (0..6000) |i| _ = w.spawn(.{Counter{ .n = @intCast(i * 17) }});
+    w.addSystem(.update, churn);
+    w.addSystem(.post_update, markerPass);
+    var acc = std.hash.Wyhash.init(1);
+    for (0..8) |_| {
+        w.update(1.0 / 60.0);
+        const hv = hashWorld(&w);
+        acc.update(std.mem.asBytes(&hv));
+    }
+    return acc.final();
+}
+
+test "ecs: command buffers give the same world for 0, 1 and many workers" {
+    const a = try runChurn(0);
+    const b = try runChurn(1);
+    const c = try runChurn(5);
+    try std.testing.expectEqual(a, b);
+    try std.testing.expectEqual(a, c);
+    try std.testing.expectEqual(a, try runChurn(0)); // and it is repeatable
+}
+
+// ---------------------------------------------------------------------------------- scheduler
+
+const Probe = struct {
+    running: std.atomic.Value(u32) = .init(0),
+    max_running: std.atomic.Value(u32) = .init(0),
+    overlapped: std.atomic.Value(bool) = .init(false),
+
+    fn enter(p: *const Probe) u32 {
+        const now = @constCast(&p.running).fetchAdd(1, .seq_cst) + 1;
+        var m = p.max_running.load(.monotonic);
+        while (now > m) m = @constCast(&p.max_running).cmpxchgWeak(m, now, .seq_cst, .monotonic) orelse break;
+        return now;
+    }
+    fn leave(p: *const Probe) void {
+        _ = @constCast(&p.running).fetchSub(1, .seq_cst);
+    }
+    fn busy(p: *const Probe) void {
+        _ = p.enter();
+        for (0..3000) |_| std.atomic.spinLoopHint();
+        p.leave();
+    }
+    /// Waits (bounded) for another system to be inside at the same time.
+    fn rendezvous(p: *const Probe) void {
+        _ = p.enter();
+        var spins: u32 = 0;
+        while (spins < 100_000_000) : (spins += 1) {
+            if (p.running.load(.seq_cst) >= 2) {
+                @constCast(&p.overlapped).store(true, .seq_cst);
+                break;
+            }
+            std.atomic.spinLoopHint();
+        }
+        // Stay until the partner has seen us, or give up.
+        spins = 0;
+        while (!p.overlapped.load(.seq_cst) and spins < 100_000_000) : (spins += 1) std.atomic.spinLoopHint();
+        p.leave();
+    }
+};
+
+fn writerA(q: Query(.{*Counter}), p: Res(Probe)) void {
+    _ = q;
+    p.get().busy();
+}
+fn writerB(q: Query(.{*Counter}), p: Res(Probe)) void {
+    _ = q;
+    p.get().busy();
+}
+fn readerOfCounter(q: Query(.{Counter}), p: Res(Probe)) void {
+    _ = q;
+    p.get().busy();
+}
+fn wPos(q: Query(.{*Position}), p: Res(Probe)) void {
+    _ = q;
+    p.get().rendezvous();
+}
+fn wVel(q: Query(.{*Velocity}), p: Res(Probe)) void {
+    _ = q;
+    p.get().rendezvous();
+}
+
+test "ecs: systems that write the same component never overlap" {
+    var w = try newWorld(4);
+    defer w.deinit();
+    w.insertResource(Probe{});
+    w.addSystem(.update, writerA);
+    w.addSystem(.update, writerB);
+    w.addSystem(.update, readerOfCounter); // read vs write also conflicts
+    for (0..200) |_| w.runPhase(.update, 0.01);
+    try std.testing.expectEqual(@as(u32, 1), w.resource(Probe).?.max_running.load(.seq_cst));
+}
+
+test "ecs: systems without conflicts run in parallel when there are workers" {
+    var w = try newWorld(3);
+    defer w.deinit();
+    w.insertResource(Probe{});
+    w.addSystem(.update, wPos);
+    w.addSystem(.update, wVel);
+    w.runPhase(.update, 0.01);
+    // Both wait (up to ~0.1 s of spinning each) for the other; they only meet when the scheduler
+    // really ran them at the same time.
+    try std.testing.expect(w.resource(Probe).?.overlapped.load(.seq_cst));
+}
+
+test "ecs: with no workers everything runs on the calling thread in registration order" {
+    var w = try newWorld(0);
+    defer w.deinit();
+    w.insertResource(Probe{});
+    w.addSystem(.update, writerA);
+    w.addSystem(.update, readerOfCounter);
+    for (0..20) |_| w.runPhase(.update, 0.01);
+    try std.testing.expectEqual(@as(u32, 1), w.resource(Probe).?.max_running.load(.seq_cst));
+}
+
+fn exclusiveSys(w: *World, p: Res(Probe)) void {
+    _ = w;
+    p.get().busy();
+}
+fn otherPos(q: Query(.{*Position}), p: Res(Probe)) void {
+    _ = q;
+    p.get().busy();
+}
+fn lookupWritesCounter(l: ecs.Lookup(.{*Counter}), p: Res(Probe)) void {
+    _ = l;
+    p.get().busy();
+}
+
+test "ecs: an exclusive system never overlaps another system" {
+    var w = try newWorld(4);
+    defer w.deinit();
+    w.insertResource(Probe{});
+    w.addSystem(.update, otherPos);
+    w.addSystem(.update, wVel);
+    w.addSystem(.update, exclusiveSys);
+    w.addSystem(.update, otherPos);
+    try std.testing.expect(w.systemLevel(.update, 2) > w.systemLevel(.update, 0));
+    try std.testing.expect(w.systemLevel(.update, 3) > w.systemLevel(.update, 2));
+    var w2 = try newWorld(4);
+    defer w2.deinit();
+    w2.insertResource(Probe{});
+    w2.addSystem(.update, otherPos);
+    w2.addSystem(.update, exclusiveSys);
+    for (0..300) |_| w2.runPhase(.update, 0.01);
+    try std.testing.expectEqual(@as(u32, 1), w2.resource(Probe).?.max_running.load(.seq_cst));
+}
+
+test "ecs: a Lookup write conflicts with a query read of the same component" {
+    var w = try newWorld(2);
+    defer w.deinit();
+    w.insertResource(Probe{});
+    w.addSystem(.update, readerOfCounter);
+    w.addSystem(.update, lookupWritesCounter);
+    w.addSystem(.update, wPos);
+    try std.testing.expect(w.systemLevel(.update, 1) > w.systemLevel(.update, 0));
+    try std.testing.expectEqual(w.systemLevel(.update, 2), w.systemLevel(.update, 0));
+    var w2 = try newWorld(4);
+    defer w2.deinit();
+    w2.insertResource(Probe{});
+    w2.addSystem(.update, readerOfCounter);
+    w2.addSystem(.update, lookupWritesCounter);
+    for (0..300) |_| w2.runPhase(.update, 0.01);
+    try std.testing.expectEqual(@as(u32, 1), w2.resource(Probe).?.max_running.load(.seq_cst));
+}
+
+fn useLookup(l: ecs.Lookup(.{ *Health, *Position }), q: Query(.{*Counter}), cmd: *Commands) void {
+    _ = cmd;
+    q.each(struct {
+        fn f(e: Entity, c: *Counter) void {
+            lookup_ptr.* = c.n + @as(u32, @intFromBool(e.isNull()));
+        }
+    }.f);
+    const target = target_ptr.*;
+    if (l.get(Health, target)) |h| h.hp += 10;
+    if (l.get(Position, target)) |p| p.v[0] = 42;
+    lookup_alive.* = l.isAlive(target) and l.has(Health, target);
+}
+var lookup_storage: u32 = 0;
+var lookup_alive_storage = false;
+var target_storage: Entity = Entity.null_entity;
+const lookup_ptr = &lookup_storage;
+const lookup_alive = &lookup_alive_storage;
+const target_ptr = &target_storage;
+
+test "ecs: Lookup gives declared random access inside a system" {
+    var w = try newWorld(2);
+    defer w.deinit();
+    _ = w.spawn(.{Counter{ .n = 5 }});
+    const e = w.spawn(.{ Health{ .hp = 1 }, Position{ .v = .{ 0, 0, 0 } } });
+    target_ptr.* = e;
+    w.addSystem(.update, useLookup);
+    w.runPhase(.update, 0.1);
+    try std.testing.expect(lookup_alive.*);
+    try std.testing.expectEqual(@as(i32, 11), w.get(Health, e).?.hp);
+    try std.testing.expectEqual(@as(f32, 42), w.get(Position, e).?.v[0]);
+}
+
+const Time = struct { dt: f32, total: f32 = 0 };
+const Seen = struct { n: u32 };
+
+fn moveSys(q: Query(.{ *Position, Velocity }), t: Res(Time), seen: ecs.ResMut(Seen)) void {
+    q.each(struct {
+        fn f(p: *Position, v: Velocity) void {
+            p.v[0] += v.v[0] * 0.5;
+        }
+    }.f);
+    seen.get().n += 1;
+    _ = t.get().dt;
+}
+
+fn tickTime(t: ecs.ResMut(Time)) void {
+    t.get().total += 1;
+}
+
+test "ecs: systems receive queries, resources and run per phase" {
+    var w = try newWorld(2);
+    defer w.deinit();
+    w.insertResource(Time{ .dt = 0.5 });
+    w.insertResource(Seen{ .n = 0 });
+    const e = w.spawn(.{ Position{ .v = .{ 0, 0, 0 } }, Velocity{ .v = .{ 2, 0, 0 } } });
+    w.addSystem(.pre_update, tickTime);
+    w.addSystem(.update, moveSys);
+    w.update(0.1);
+    w.update(0.1);
+    try std.testing.expectEqual(@as(f32, 2), w.get(Position, e).?.v[0]);
+    try std.testing.expectEqual(@as(u32, 2), w.resource(Seen).?.n);
+    try std.testing.expectEqual(@as(f32, 2), w.resource(Time).?.total);
+}
+
+test "ecs: direct structural changes are refused while systems run" {
+    var w = try newWorld(0);
+    defer w.deinit();
+    try std.testing.expect(w.structuralChangeAllowed());
+    w.sys_running = true;
+    try std.testing.expect(!w.structuralChangeAllowed());
+    w.sys_running = false;
+    const q = w.query(.{Counter});
+    _ = w.spawn(.{Counter{ .n = 1 }});
+    const Flag = struct {
+        var hit = false;
+        fn f(c: Counter) void {
+            _ = c;
+            hit = true;
+        }
+    };
+    q.each(Flag.f);
+    try std.testing.expect(Flag.hit);
+    w.lockIteration();
+    try std.testing.expect(!w.structuralChangeAllowed());
+    w.unlockIteration();
+}
+// ---------------------------------------------------------------------------------- scripts
+
+const Spinner = struct {
+    pub var starts: u32 = 0;
+    pub var updates: u32 = 0;
+    pub var destroyed: u32 = 0;
+    speed: f32,
+    angle: f32 = 0,
+
+    pub fn start(self: *Spinner, go: GameObject) void {
+        _ = self;
+        _ = go;
+        starts += 1;
+    }
+    pub fn update(self: *Spinner, go: GameObject) void {
+        self.angle += self.speed * go.dt();
+        updates += 1;
+        if (go.get(Health)) |h| h.hp += 1;
+    }
+    pub fn onDestroy(self: *Spinner) void {
+        _ = self;
+        destroyed += 1;
+    }
+};
+
+const Burner = struct {
+    pub fn update(self: *Burner, go: GameObject) void {
+        _ = self;
+        go.add(Marker{ .v = 77 });
+        go.destroy();
+    }
+};
+
+test "ecs: scripts start once, update every frame and run onDestroy" {
+    Spinner.starts = 0;
+    Spinner.updates = 0;
+    Spinner.destroyed = 0;
+    var w = try newWorld(2);
+    defer w.deinit();
+    const a = w.spawn(.{ Spinner{ .speed = 2 }, Health{ .hp = 0 } });
+    const b = w.spawn(.{Spinner{ .speed = 4 }});
+    try std.testing.expectEqual(@as(u32, 0), Spinner.starts);
+    w.runPhase(.update, 0.5);
+    try std.testing.expectEqual(@as(u32, 2), Spinner.starts);
+    try std.testing.expectEqual(@as(u32, 2), Spinner.updates);
+    w.runPhase(.update, 0.5);
+    try std.testing.expectEqual(@as(u32, 2), Spinner.starts);
+    try std.testing.expectEqual(@as(u32, 4), Spinner.updates);
+    try std.testing.expectEqual(@as(f32, 2), w.get(Spinner, a).?.angle);
+    try std.testing.expectEqual(@as(f32, 4), w.get(Spinner, b).?.angle);
+    try std.testing.expectEqual(@as(i32, 2), w.get(Health, a).?.hp);
+    // A spawn in the middle starts at the next update only.
+    const c = w.spawn(.{Spinner{ .speed = 1 }});
+    w.runPhase(.update, 1);
+    try std.testing.expectEqual(@as(u32, 3), Spinner.starts);
+    try std.testing.expectEqual(@as(f32, 1), w.get(Spinner, c).?.angle);
+    w.destroy(b);
+    try std.testing.expectEqual(@as(u32, 1), Spinner.destroyed);
+    try std.testing.expect(!w.isAlive(b));
+    w.destroy(a);
+    try std.testing.expectEqual(@as(u32, 2), Spinner.destroyed);
+}
+
+test "ecs: GameObject add and destroy are deferred to the sync" {
+    var w = try newWorld(0);
+    defer w.deinit();
+    w.registerScript(Burner);
+    const e = w.spawn(.{ Burner{}, Counter{ .n = 1 } });
+    const f = w.spawn(.{Counter{ .n = 2 }});
+    w.runPhase(.update, 0.1);
+    try std.testing.expect(!w.isAlive(e));
+    try std.testing.expect(w.isAlive(f));
+    try std.testing.expectEqual(@as(usize, 1), w.entityCount());
+}
+
+// ---------------------------------------------------------------------------------- entity width
+
+test "ecs: configured entity width is what the world hands out" {
+    var w = try newWorld(0);
+    defer w.deinit();
+    const e = w.spawn(.{Counter{ .n = 5 }});
+    try std.testing.expectEqual(@sizeOf(Entity), @sizeOf(@TypeOf(e.toBits())));
+    try std.testing.expect(Entity.fromBits(e.toBits()).eql(e));
+}

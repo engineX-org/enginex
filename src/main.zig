@@ -3,10 +3,10 @@
 //!   zig build run                                   play
 //!   zig build run -- --headless --autopilot=full    regression run, exits non-zero when stuck
 //!   zig build run -- --headless --probe=mech_probe  mechanics probe (also jump_probe)
-//!   zig build -Dgl=true run -- --autopilot=full --shots=/abs/dir   windowed run with screenshots
+//!   zig build run -- --autopilot=full --shots=/abs/dir   windowed run with screenshots
+//!   zig build run -- --headless --autopilot=full --bench=out.json [--frames=600] [--warmup=60]
 const std = @import("std");
 const e = @import("engine");
-const build_options = e.build_options;
 const Game = @import("game/game.zig").Game;
 const ap_mod = @import("game/autopilot.zig");
 const gfx = e.gfx;
@@ -40,7 +40,6 @@ fn init(p: *anyopaque) void {
     const c: *Ctx = @ptrCast(@alignCast(p));
     c.game.create();
     startDriver(c);
-    if (build_options.gl) gfx.capture_hook = captureShot;
 }
 
 fn tick(p: *anyopaque, dt: f32, real_dt: f32) void {
@@ -75,27 +74,6 @@ fn render(p: *anyopaque, alpha: f32, _: f32) void {
 
 fn shutdown(_: *anyopaque) void {}
 
-// --------------------------------------------------------------------------- screenshots
-
-extern "c" fn glReadPixels(x: c_int, y: c_int, w: c_int, h: c_int, format: c_uint, typ: c_uint, data: ?*anyopaque) void;
-
-fn captureShot() void {
-    if (!build_options.gl) return;
-    const name = ap_mod.pending_shot orelse return;
-    ap_mod.pending_shot = null;
-    const dir = ap_mod.shots_dir orelse return;
-    const w = e.sokol.app.width();
-    const h = e.sokol.app.height();
-    const n: usize = @intCast(w * h * 4);
-    const px = e.fileio.alloc.alloc(u8, n) catch return;
-    defer e.fileio.alloc.free(px);
-    glReadPixels(0, 0, w, h, 0x1908, 0x1401, px.ptr); // GL_RGBA, GL_UNSIGNED_BYTE
-    var path_buf: [600]u8 = undefined;
-    const path = std.fmt.bufPrintSentinel(&path_buf, "{s}/{s}.png", .{ dir, name }, 0) catch return;
-    e.c.stbi_flip_vertically_on_write(1);
-    _ = e.c.stbi_write_png(path.ptr, w, h, 4, px.ptr, w * 4);
-}
-
 // --------------------------------------------------------------------------- main
 
 fn argValue(args: []const [:0]const u8, name: []const u8) ?[]const u8 {
@@ -112,6 +90,14 @@ fn hasFlag(args: []const [:0]const u8, name: []const u8) bool {
         if (std.mem.startsWith(u8, a, "--") and std.mem.eql(u8, a[2..], name)) return true;
     }
     return argValue(args, name) != null;
+}
+
+fn intArg(args: []const [:0]const u8, name: []const u8, default: u32) u32 {
+    const v = argValue(args, name) orelse return default;
+    return std.fmt.parseInt(u32, v, 10) catch {
+        std.debug.print("courier: --{s} needs a number\n", .{name});
+        std.process.exit(2);
+    };
 }
 
 /// The art and audio live in the Godot project; find it from the working directory.
@@ -143,7 +129,6 @@ pub fn main(init_: std.process.Init) !void {
         if (ap_mod.shots_dir) |d| {
             var buf: [512]u8 = undefined;
             e.fileio.makeDir(std.fmt.bufPrintSentinel(&buf, "{s}", .{d}, 0) catch "");
-            if (!build_options.gl) std.debug.print("courier: --shots needs a GL build (zig build -Dgl=true); skipping screenshots\n", .{});
         }
     }
     if (argValue(args, "probe")) |pr| {
@@ -152,10 +137,23 @@ pub fn main(init_: std.process.Init) !void {
             std.process.exit(2);
         }
     }
+    var bench: ?e.app.Bench = null;
+    if (argValue(args, "bench")) |out_path| {
+        if (!e.profiler.enabled) {
+            std.debug.print("courier: --bench needs the profiler (build without -Dprofile=false)\n", .{});
+            std.process.exit(2);
+        }
+        bench = .{
+            .frames = intArg(args, "frames", 600),
+            .warmup = intArg(args, "warmup", 60),
+            .out_path = out_path,
+        };
+    }
     const code = e.app.run(.{ .ctx = &ctx, .init = init, .tick = tick, .render = render, .shutdown = shutdown }, .{
         .title = "Courier — Chapter I: The Seal of Veyra",
         .headless = headless,
         .audio = !headless,
+        .bench = bench,
     });
     std.process.exit(code);
 }

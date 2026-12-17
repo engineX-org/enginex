@@ -16,6 +16,8 @@ const sapp = sokol.app;
 const sglue = sokol.glue;
 const m = @import("math.zig");
 const fileio = @import("fileio.zig");
+const prof = @import("profiler.zig");
+const build_options = @import("build_options");
 const c = @import("cdeps");
 const Vec2 = m.Vec2;
 const Color = m.Color;
@@ -394,6 +396,7 @@ var rt_scene: Target = .{};
 var rt_post: Target = .{};
 var rt_glow: [4]Target = .{ .{}, .{}, .{}, .{} };
 var rt_glow_tmp: [4]Target = .{ .{}, .{}, .{}, .{} };
+var rt_shot: Target = .{};
 
 const Pipes = struct {
     sprite_off: [2]sg.Pipeline = .{ .{}, .{} },
@@ -406,6 +409,8 @@ const Pipes = struct {
     bloom_down: sg.Pipeline = .{},
     bloom_blur: sg.Pipeline = .{},
     bloom_final: sg.Pipeline = .{},
+    /// Same final image into an RGBA8 target (screenshots).
+    bloom_final_off: sg.Pipeline = .{},
 };
 var pipes: Pipes = .{};
 
@@ -510,6 +515,10 @@ fn makePipes() void {
         var f = sg.PipelineDesc{ .shader = sg.makeShader(shd_bloom.bloomFinalShaderDesc(be)), .color_count = 1 };
         f.colors[0] = .{};
         pipes.bloom_final = sg.makePipeline(f);
+        var fo = sg.PipelineDesc{ .shader = sg.makeShader(shd_bloom.bloomFinalShaderDesc(be)), .color_count = 1, .sample_count = 1 };
+        fo.depth.pixel_format = .NONE;
+        fo.colors[0] = .{ .pixel_format = RGBA8 };
+        pipes.bloom_final_off = sg.makePipeline(fo);
     }
 }
 
@@ -570,6 +579,114 @@ pub fn init() void {
     smp_repeat = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .REPEAT, .wrap_v = .REPEAT });
     vbuf = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .write_transient = true }, .size = max_verts * @sizeOf(Vertex) });
     makePipes();
+    is_metal = switch (sg.queryBackend()) {
+        .METAL_MACOS, .METAL_IOS, .METAL_SIMULATOR => true,
+        else => false,
+    };
+    if (prof.enabled) {
+        sg.enableStats();
+        prof.overlayInit();
+    }
+}
+
+var is_metal = false;
+var last_gpu_seq: u64 = 0;
+
+extern fn gpu_timer_begin(queue: ?*const anyopaque) void;
+extern fn gpu_timer_end() void;
+extern fn gpu_timer_after(queue: ?*const anyopaque) void;
+extern fn gpu_timer_poll() u64;
+extern fn gpu_read_texture_rgba8(queue: ?*const anyopaque, tex: ?*const anyopaque, w: c_int, h: c_int, out: [*]u8) c_int;
+
+fn gpuTiming() bool {
+    return prof.enabled and is_metal;
+}
+
+/// Start of a rendered frame, before any sokol call. Pairs with the commit in `endFrame`.
+pub fn gpuTimerBegin() void {
+    if (!headless and gpuTiming()) gpu_timer_begin(sg.mtlCommandQueue());
+}
+
+pub fn fbSize() [2]i32 {
+    return .{ fb_w, fb_h };
+}
+
+pub fn backendName() []const u8 {
+    if (headless) return "headless";
+    return @tagName(sg.queryBackend());
+}
+
+// ----------------------------------------------------------------------------- screenshots
+
+const shot_slots = 4;
+var shot_paths: [shot_slots][512]u8 = undefined;
+var shot_lens: [shot_slots]u16 = @splat(0);
+var shot_head: usize = 0;
+var shot_count: usize = 0;
+
+/// Saves the final image of the next rendered frame, HUD included and profiler overlay excluded,
+/// at framebuffer resolution, as a PNG at `path`. Up to four requests queue; one is served per frame.
+/// Works on Metal (offscreen copy and blit readback) and on the GL build (glReadPixels).
+pub fn requestScreenshot(path: []const u8) void {
+    if (headless) return;
+    if (path.len == 0 or path.len >= shot_paths[0].len) {
+        std.debug.print("gfx: screenshot path is empty or too long\n", .{});
+        return;
+    }
+    if (shot_count == shot_slots) {
+        std.debug.print("gfx: screenshot queue full, dropping {s}\n", .{path});
+        return;
+    }
+    const slot = (shot_head + shot_count) % shot_slots;
+    @memcpy(shot_paths[slot][0..path.len], path);
+    shot_lens[slot] = @intCast(path.len);
+    shot_count += 1;
+}
+
+fn shotPeek() ?[]const u8 {
+    if (shot_count == 0) return null;
+    return shot_paths[shot_head][0..shot_lens[shot_head]];
+}
+
+fn shotPop() void {
+    shot_head = (shot_head + 1) % shot_slots;
+    shot_count -= 1;
+}
+
+fn writePng(path: []const u8, px: []u8, w: i32, h: i32, flip: bool) void {
+    var i: usize = 3;
+    while (i < px.len) : (i += 4) px[i] = 255;
+    var pb: [600]u8 = undefined;
+    const z = std.fmt.bufPrintSentinel(&pb, "{s}", .{path}, 0) catch return;
+    fileio.makeParentDirs(path);
+    c.stbi_flip_vertically_on_write(@intFromBool(flip));
+    if (c.stbi_write_png(z.ptr, w, h, 4, px.ptr, w * 4) == 0) std.debug.print("gfx: cannot write {s}\n", .{path});
+}
+
+extern "c" fn glReadPixels(x: c_int, y: c_int, w: c_int, h: c_int, format: c_uint, typ: c_uint, data: ?*anyopaque) void;
+
+/// GL: read the default framebuffer inside the final pass.
+fn captureGl(path: []const u8) void {
+    if (!build_options.gl) return;
+    const n: usize = @intCast(fb_w * fb_h * 4);
+    const px = alloc.alloc(u8, n) catch return;
+    defer alloc.free(px);
+    glReadPixels(0, 0, fb_w, fb_h, 0x1908, 0x1401, px.ptr); // GL_RGBA, GL_UNSIGNED_BYTE
+    writePng(path, px, fb_w, fb_h, true);
+}
+
+/// Metal: read the offscreen copy back after the frame was submitted.
+fn readbackMetal(path: []const u8) void {
+    const info = sg.mtlQueryImageInfo(rt_shot.img);
+    const tex = info.tex[@intCast(info.active_slot)];
+    const n: usize = @intCast(rt_shot.w * rt_shot.h * 4);
+    const px = alloc.alloc(u8, n) catch return;
+    defer alloc.free(px);
+    if (gpu_read_texture_rgba8(sg.mtlCommandQueue(), tex, rt_shot.w, rt_shot.h, px.ptr) != 1) {
+        std.debug.print("gfx: screenshot readback failed\n", .{});
+        return;
+    }
+    writePng(path, px, rt_shot.w, rt_shot.h, false);
 }
 
 /// Call at the start of a rendered frame: resizes targets and clears all canvases.
@@ -677,6 +794,7 @@ pub fn endFrame() void {
     }
 
     // Pack every canvas into one vertex stream.
+    const zpack = prof.zone("gfx.pack");
     frame_verts.clearRetainingCapacity();
     var b_bg: std.ArrayList(Batch) = .empty;
     var b_world: std.ArrayList(Batch) = .empty;
@@ -711,12 +829,14 @@ pub fn endFrame() void {
         frame_verts.shrinkRetainingCapacity(max_verts);
     }
     sg.writeBufferTransient(.{ .src = .{ .data = .{ .ptr = frame_verts.items.ptr, .size = frame_verts.items.len * @sizeOf(Vertex) } }, .dst = .{ .buffer = vbuf }, .size = frame_verts.items.len * @sizeOf(Vertex) });
+    zpack.end();
 
     const xf_screen = canvasXform();
     // World coordinates -> NDC with the camera centred.
     const xf_world = [4]f32{ 2.0 / view_w, -2.0 / view_h, (-camera_center.x + view_w * 0.5) * 2.0 / view_w - 1.0, 1.0 - (-camera_center.y + view_h * 0.5) * 2.0 / view_h };
 
     // 1. background layer (sky, plates, fog) into the scene target.
+    const zbg = prof.zone("gfx.bg");
     offscreenPass(&rt_scene, Color.black);
     {
         var fi: usize = 0;
@@ -732,8 +852,10 @@ pub fn endFrame() void {
         while (fi < fogs.items.len) : (fi += 1) drawFog(fogs.items[fi].fog, fog_first, xf_screen);
     }
     sg.endPass();
+    zbg.end();
 
     // 2. world albedo + lit mask.
+    const zworld = prof.zone("gfx.world");
     {
         var pa = sg.PassAction{};
         pa.colors[0] = .{ .load_action = .CLEAR, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 0 } };
@@ -745,8 +867,10 @@ pub fn endFrame() void {
         drawBatches(b_world.items, pipes.sprite_mrt, xf_world);
         sg.endPass();
     }
+    zworld.end();
 
     // 3. lights.
+    const zlights = prof.zone("gfx.lights");
     offscreenPass(&rt_light, Color.transparent);
     if (lights.items.len > 0) {
         sg.applyPipeline(pipes.light);
@@ -770,7 +894,10 @@ pub fn endFrame() void {
     }
     sg.endPass();
 
+    zlights.end();
+
     // 4. composite world onto the scene, then the foreground layer.
+    const zcomp = prof.zone("gfx.composite");
     offscreenPass(&rt_scene, null);
     sg.applyPipeline(pipes.composite);
     sg.applyUniforms(shd_composite.UB_vs_params, sg.asRange(&shd_composite.VsParams{ .flip = flipUniform() }));
@@ -786,8 +913,10 @@ pub fn endFrame() void {
     }
     drawBatches(b_fg.items, pipes.sprite_off, xf_screen);
     sg.endPass();
+    zcomp.end();
 
     // 5. post grade.
+    const zpost = prof.zone("gfx.post");
     offscreenPass(&rt_post, null);
     sg.applyPipeline(pipes.post);
     sg.applyUniforms(shd_post.UB_vs_params, sg.asRange(&shd_post.VsParams{ .flip = flipUniform() }));
@@ -806,7 +935,10 @@ pub fn endFrame() void {
     }
     sg.endPass();
 
+    zpost.end();
+
     // 6. glow chain.
+    const zglow = prof.zone("gfx.glow");
     var src = rt_post.tex;
     var sw: f32 = @floatFromInt(pw);
     var sh: f32 = @floatFromInt(ph);
@@ -827,32 +959,74 @@ pub fn endFrame() void {
         sh = gh;
     }
 
-    // 7. final image + HUD on the swapchain.
+    zglow.end();
+
+    // 7. final image + HUD on the swapchain; with a screenshot pending, once more into an RGBA8 target.
+    const zfinal = prof.zone("gfx.final");
+    const shot = shotPeek();
+    const metal_shot = shot != null and is_metal;
+    if (metal_shot) {
+        rt_shot.make(pw, ph, RGBA8);
+        offscreenPass(&rt_shot, Color.black);
+        drawFinalImage(pipes.bloom_final_off);
+        drawBatches(b_hud.items, pipes.sprite_off, xf_screen);
+        sg.endPass();
+    }
     var pa = sg.PassAction{};
     pa.colors[0] = .{ .load_action = .CLEAR, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 1 } };
     sg.beginPass(.{ .action = pa, .swapchain = sglue.swapchain() });
-    sg.applyPipeline(pipes.bloom_final);
-    sg.applyUniforms(shd_bloom.UB_vs_params, sg.asRange(&shd_bloom.VsParams{ .flip = flipUniform() }));
-    sg.applyUniforms(shd_bloom.UB_final_params, sg.asRange(&shd_bloom.FinalParams{ .glow = .{ glow_intensity * 0.5, 0, 0, 0 } }));
-    {
-        var bind = sg.Bindings{};
-        bind.views[shd_bloom.VIEW_base_tex] = rt_post.tex;
-        bind.views[shd_bloom.VIEW_g1] = rt_glow[0].tex;
-        bind.views[shd_bloom.VIEW_g2] = rt_glow[1].tex;
-        bind.views[shd_bloom.VIEW_g3] = rt_glow[2].tex;
-        bind.views[shd_bloom.VIEW_g4] = rt_glow[3].tex;
-        bind.samplers[shd_bloom.SMP_smp] = smp_clamp;
-        sg.applyBindings(bind);
-        sg.draw(0, 3, 1);
-    }
+    drawFinalImage(pipes.bloom_final);
     drawBatches(b_hud.items, pipes.sprite_swap, xf_screen);
-    if (capture_hook) |hook| hook();
+    if (shot != null and !is_metal) {
+        if (build_options.gl) captureGl(shot.?) else std.debug.print("gfx: screenshots are not supported on {s}\n", .{@tagName(sg.queryBackend())});
+    }
+    prof.drawOverlay(fb_w, fb_h);
     sg.endPass();
+    if (prof.enabled) {
+        const st = sg.queryStats().cur_frame;
+        prof.counter("gpu.passes", st.num_passes);
+        prof.counter("gpu.draws", st.num_draw);
+        prof.counter("gpu.apply_pipeline", st.num_apply_pipeline);
+        prof.counter("gpu.apply_bindings", st.num_apply_bindings);
+        prof.counter("gpu.uniform_kb", st.size_apply_uniforms / 1024);
+        prof.counter("gpu.buffer_writes", st.num_write_buffer_transient);
+        prof.counter("gfx.vertices", frame_verts.items.len);
+    }
+    const queue = if (gpuTiming()) sg.mtlCommandQueue() else null;
+    if (gpuTiming()) gpu_timer_end();
     sg.commit();
+    if (gpuTiming()) {
+        gpu_timer_after(queue);
+        const v = gpu_timer_poll();
+        if (v != 0 and (v >> 40) != last_gpu_seq) {
+            last_gpu_seq = v >> 40;
+            prof.gpuSample(v & ((1 << 40) - 1));
+        }
+    }
+    zfinal.end();
+    if (shot) |path| {
+        // Its own zone: the blocking readback and PNG encode would otherwise skew gfx.final.
+        const zshot = prof.zone("gfx.screenshot");
+        if (metal_shot) readbackMetal(path);
+        shotPop();
+        zshot.end();
+    }
 }
 
-/// Called inside the final pass before it ends (used by the GL screenshot path).
-pub var capture_hook: ?*const fn () void = null;
+fn drawFinalImage(pipe: sg.Pipeline) void {
+    sg.applyPipeline(pipe);
+    sg.applyUniforms(shd_bloom.UB_vs_params, sg.asRange(&shd_bloom.VsParams{ .flip = flipUniform() }));
+    sg.applyUniforms(shd_bloom.UB_final_params, sg.asRange(&shd_bloom.FinalParams{ .glow = .{ glow_intensity * 0.5, 0, 0, 0 } }));
+    var bind = sg.Bindings{};
+    bind.views[shd_bloom.VIEW_base_tex] = rt_post.tex;
+    bind.views[shd_bloom.VIEW_g1] = rt_glow[0].tex;
+    bind.views[shd_bloom.VIEW_g2] = rt_glow[1].tex;
+    bind.views[shd_bloom.VIEW_g3] = rt_glow[2].tex;
+    bind.views[shd_bloom.VIEW_g4] = rt_glow[3].tex;
+    bind.samplers[shd_bloom.SMP_smp] = smp_clamp;
+    sg.applyBindings(bind);
+    sg.draw(0, 3, 1);
+}
 
 fn bindOne(slot: usize, view: sg.View) void {
     var bind = sg.Bindings{};

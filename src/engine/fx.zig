@@ -149,6 +149,8 @@ pub const Emitter = struct {
     parts: []P = &.{},
     cycle_t: f32 = 0,
     finished: bool = false,
+    /// Particles alive after the last update (read by the profiler counter).
+    live: u32 = 0,
     rng: m.Rng,
 
     pub fn create(params: ParticleParams, at: Vec2, seed: u64) Emitter {
@@ -205,6 +207,8 @@ pub const Emitter = struct {
             e.cycle_t -= pp.lifetime;
             if (pp.one_shot) e.finished = true;
         }
+        var live: u32 = 0;
+        defer e.live = live;
         for (e.parts) |*q| {
             if (!q.alive) continue;
             q.age += dt;
@@ -212,6 +216,7 @@ pub const Emitter = struct {
                 q.alive = false;
                 continue;
             }
+            live += 1;
             var acc = pp.gravity;
             if (q.radial != 0) acc = acc.add(q.pos.sub(q.origin).normalized().scale(q.radial));
             q.vel = q.vel.add(acc.scale(dt));

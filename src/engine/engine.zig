@@ -15,10 +15,14 @@ pub const gamepad = @import("gamepad.zig");
 pub const physics2d = @import("physics2d.zig");
 pub const physics3d = @import("physics3d.zig");
 pub const fx = @import("fx.zig");
+pub const profiler = @import("profiler.zig");
+pub const ecs = @import("ecs/ecs.zig");
 pub const app = @import("app.zig");
 
 test {
     _ = physics3d;
     _ = input;
     _ = text;
+    _ = profiler;
+    _ = ecs;
 }

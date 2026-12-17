@@ -10,6 +10,9 @@ const stm = sokol.time;
 const gfx = @import("gfx.zig");
 const audio = @import("audio.zig");
 const input = @import("input.zig");
+const fileio = @import("fileio.zig");
+const prof = @import("profiler.zig");
+const builtin = @import("builtin");
 
 pub const TICK: f64 = 1.0 / 60.0;
 
@@ -23,12 +26,20 @@ pub const Game = struct {
     shutdown: *const fn (ctx: *anyopaque) void,
 };
 
+/// Run `warmup + frames` frames, write the profiler report to `out_path` and quit with code 0.
+pub const Bench = struct {
+    frames: u32,
+    warmup: u32 = 60,
+    out_path: []const u8,
+};
+
 pub const Config = struct {
     title: [:0]const u8 = "Courier",
     width: i32 = 1600,
     height: i32 = 900,
     headless: bool = false,
     audio: bool = true,
+    bench: ?Bench = null,
 };
 
 var game: Game = undefined;
@@ -40,6 +51,54 @@ pub var quit_requested = false;
 pub var exit_code: u8 = 0;
 pub var frame_count: u64 = 0;
 pub var fullscreen = false;
+
+var bench_n: u32 = 0;
+var bench_written = false;
+var mem_prev: fileio.MemStats = .{};
+
+fn sampleMem() void {
+    if (!prof.enabled) return;
+    const m = fileio.mem_stats;
+    prof.counter("mem.allocs", m.allocs - mem_prev.allocs);
+    prof.counter("mem.bytes", m.bytes - mem_prev.bytes);
+    prof.counter("mem.live_kb", m.live / 1024);
+    mem_prev = m;
+}
+
+fn finishBench(truncated: bool) void {
+    const b = cfg.bench orelse return;
+    if (bench_written) return;
+    bench_written = true;
+    const buf = fileio.alloc.alloc(u8, 512 * 1024) catch return;
+    defer fileio.alloc.free(buf);
+    var w = std.Io.Writer.fixed(buf);
+    const fb = gfx.fbSize();
+    prof.writeReport(&w, .{ .build = switch (builtin.mode) {
+        .Debug => "Debug",
+        .ReleaseSafe => "ReleaseSafe",
+        .ReleaseFast => "ReleaseFast",
+        .ReleaseSmall => "ReleaseSmall",
+    }, .backend = gfx.backendName(), .resolution = fb, .truncated = truncated }) catch {
+        std.debug.print("bench: report does not fit the buffer\n", .{});
+        return;
+    };
+    var path_buf: [1024]u8 = undefined;
+    const path = std.fmt.bufPrintSentinel(&path_buf, "{s}", .{b.out_path}, 0) catch return;
+    fileio.makeParentDirs(path);
+    if (fileio.writeFile(path, w.buffered())) {
+        std.debug.print("bench: wrote {s} ({d} frames{s})\n", .{ b.out_path, prof.measuredFrames(), if (truncated) ", truncated" else "" });
+    } else std.debug.print("bench: cannot write {s}\n", .{b.out_path});
+}
+
+/// Called after every frame. Returns true once the requested number of frames is measured.
+fn benchFrameDone() bool {
+    const b = cfg.bench orelse return false;
+    bench_n += 1;
+    if (bench_n == b.warmup) prof.resetStats();
+    if (bench_n < b.warmup + b.frames) return false;
+    finishBench(false);
+    return true;
+}
 
 pub fn requestQuit(code: u8) void {
     exit_code = code;
@@ -62,6 +121,9 @@ fn initCb() callconv(.c) void {
 }
 
 fn frameCb() callconv(.c) void {
+    gfx.gpuTimerBegin();
+    prof.frameBegin();
+    const zf = prof.zone("frame");
     const now = stm.now();
     var dt = stm.sec(stm.diff(now, last));
     last = now;
@@ -69,22 +131,37 @@ fn frameCb() callconv(.c) void {
     acc += dt;
     while (acc >= TICK) {
         acc -= TICK;
+        const zt = prof.zone("tick");
         input.beginTick();
         game.tick(game.ctx, @floatCast(TICK * time_scale), @floatCast(TICK));
         input.endTick();
+        zt.end();
         if (quit_requested) break;
     }
+    const zr = prof.zone("render.record");
     gfx.beginFrame();
     game.render(game.ctx, @floatCast(acc / TICK), @floatCast(dt));
+    zr.end();
+    const zs = prof.zone("render.submit");
     gfx.endFrame();
+    zs.end();
     frame_count += 1;
+    zf.end();
+    sampleMem();
+    prof.frameEnd();
+    if (benchFrameDone()) sapp.requestQuit();
 }
 
 fn eventCb(ev: [*c]const sapp.Event) callconv(.c) void {
+    if (prof.enabled and ev.*.type == .KEY_DOWN and ev.*.key_code == .F3) {
+        if (!ev.*.key_repeat) prof.toggleOverlay();
+        return;
+    }
     input.onEvent(ev);
 }
 
 fn cleanupCb() callconv(.c) void {
+    finishBench(true);
     game.shutdown(game.ctx);
     audio.shutdown();
     sokol.gfx.shutdown();
@@ -94,19 +171,31 @@ pub fn run(g: Game, c: Config) u8 {
     game = g;
     cfg = c;
     if (c.headless) {
+        stm.setup();
         gfx.headless = true;
         gfx.setHeadlessSize(1280, 720);
         audio.init(false);
         game.init(game.ctx);
         while (!quit_requested) {
+            prof.frameBegin();
+            const zf = prof.zone("frame");
+            const zt = prof.zone("tick");
             input.beginTick();
             game.tick(game.ctx, @floatCast(TICK * time_scale), @floatCast(TICK));
             input.endTick();
+            zt.end();
             // Headless still records frames so render-side state machines advance.
+            const zr = prof.zone("render.record");
             gfx.beginFrame();
             game.render(game.ctx, 0, @floatCast(TICK));
+            zr.end();
             frame_count += 1;
+            zf.end();
+            sampleMem();
+            prof.frameEnd();
+            if (benchFrameDone()) break;
         }
+        finishBench(true);
         game.shutdown(game.ctx);
         return exit_code;
     }

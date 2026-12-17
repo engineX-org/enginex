@@ -409,16 +409,13 @@ pub const Autopilot = struct {
 
 // ----------------------------------------------------------------------------- screenshots
 
-pub var pending_shot: ?[]const u8 = null;
 pub var shots_dir: ?[]const u8 = null;
 
-var shot_name_buf: [64]u8 = undefined;
-
 fn requestShot(name: []const u8) void {
-    if (shots_dir == null) return;
-    const n = @min(name.len, shot_name_buf.len);
-    @memcpy(shot_name_buf[0..n], name[0..n]);
-    pending_shot = shot_name_buf[0..n];
+    const dir = shots_dir orelse return;
+    var buf: [600]u8 = undefined;
+    const path = std.fmt.bufPrint(&buf, "{s}/{s}.png", .{ dir, name }) catch return;
+    e.gfx.requestScreenshot(path);
 }
 
 // ----------------------------------------------------------------------------- probes

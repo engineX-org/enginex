@@ -26,17 +26,22 @@ zig build run                                   # play
 zig build test                                  # engine unit tests, autopilot (normal and sloppy), mech and jump probes
 zig build run -- --headless --autopilot=full    # one regression run, exits 1 when a step gets stuck
 zig build run -- --headless --probe=jump_probe  # jump heights, compared with the Godot build
-zig build -Dgl=true run -- --autopilot=full --shots=/abs/dir   # windowed run that saves screenshots
+zig build run -- --autopilot=full --shots=/abs/dir   # windowed run that saves screenshots
+zig build -Doptimize=ReleaseFast bench          # headless profile report in zig-out/bench/headless.json
+zig-out/bin/bench-compare a.json b.json         # compare two reports, exit 1 on regression
 zig build -Doptimize=ReleaseFast                # release binary in zig-out/bin/courier
+zig build -Doptimize=ReleaseFast ecs-bench      # ECS benchmark report in zig-out/bench/ecs.json
+zig build test-ecs                              # only the ECS tests, both entity widths
 ```
 
 `--seed=N` fixes the random seed. `--log=<file>` writes the autopilot trace.
 `--assets=<dir>`
 points at the Godot project when the binary does not run from `engine/`.
 
-Screenshots need the GL backend because sokol_gfx has no image readback. The
-default Metal
-build prints a note and skips them.
+Screenshots work on Metal (offscreen copy plus blit readback) and on the GL build.
+
+F3 toggles the profiler overlay. `-Dprofile=false` compiles the profiler out. `--bench=<out.json>`
+with `--frames=N` and `--warmup=N` writes a report; see `src/engine/profiler.zig`.
 
 ## Layout
 
@@ -59,6 +64,33 @@ shadows from the
 level rectangles. A composite pass applies the canvas tint and the lights. The
 foreground layer,
 the post shader and the glow chain follow. The HUD draws last on the swapchain.
+
+## ECS
+
+`src/engine/ecs/` is an archetype ECS with a worker pool, exported as `engine.ecs`.
+
+```zig
+var world = try ecs.World.init(alloc, .{ .threads = null }); // null = cpu count - 1 workers
+defer world.deinit();
+const e = world.spawn(.{ Position{ ... }, Velocity{ ... } });
+world.addSystem(.update, move); // fn move(q: ecs.Query(.{ *Position, Velocity }), time: ecs.Res(Time)) void
+world.update(dt);
+```
+
+- Components are plain structs. Zero-sized structs are tags and take no storage.
+- Rows live in 16 KiB chunks with one column per component. Chunks are the unit of parallel work.
+- `world.query(.{ *Position, Velocity })` makes a query. In a system the query is a parameter. `q.each(f)`,
+  `q.chunks()` and `q.parEach(f)` iterate it. `parEach` splits chunks across workers.
+- `ecs.Lookup(.{ *Health, Transform })` is a system parameter for access by entity. A system that
+  takes `*World` is exclusive and runs alone.
+- Systems and `parEach` callbacks change structure through `*ecs.Commands`. The world applies the
+  records after each phase in system and chunk order, so a run does not depend on thread timing.
+- Systems that touch the same component or resource in conflicting ways run in registration order.
+  The others run in parallel.
+- Script components with `start`, `update` or `onDestroy` hooks run on the calling thread after
+  the `.update` systems.
+- `-Dentity64=true` widens entity handles from 20+12 bits (u32) to 32+32 bits (u64).
+- Zones `ecs.*` appear in profiler reports. Call `sokol.time.setup()` first when no app loop does.
 
 ## Input and gamepads
 
