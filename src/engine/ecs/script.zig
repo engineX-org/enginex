@@ -30,16 +30,52 @@ pub const event_hook_count = event_hook_names.len;
 
 pub const EventKind = enum(u8) { collision_enter, collision_exit, trigger_enter, trigger_exit };
 
+/// True when `T.name` is a script hook: a function taking `*T` followed by `GameObject`
+/// parameters only, between `min_go` and `max_go` of them. A method with the same name but other
+/// parameters (an emitter's `update(self, dt: f32)`) is not a hook, so plain components can have
+/// such methods. A function that starts like a hook but has the wrong count is a compile error.
+pub fn isHook(comptime T: type, comptime name: []const u8, comptime min_go: usize, comptime max_go: usize) bool {
+    switch (@typeInfo(T)) {
+        .@"struct", .@"union" => {},
+        else => return false,
+    }
+    if (!@hasDecl(T, name)) return false;
+    const info = switch (@typeInfo(@TypeOf(@field(T, name)))) {
+        .@"fn" => |f| f,
+        else => return false,
+    };
+    const ps = info.param_types;
+    if (ps.len == 0 or ps[0] != *T) return false;
+    inline for (ps[1..]) |p| if (p != GameObject) return false;
+    const n_go = ps.len - 1;
+    if (n_go < min_go or n_go > max_go) @compileError(std.fmt.comptimePrint(
+        "script hook {s}.{s} takes {d} GameObject parameters, expected {d} to {d}",
+        .{ @typeName(T), name, n_go, min_go, max_go },
+    ));
+    return true;
+}
+
+pub fn hasStart(comptime T: type) bool {
+    return isHook(T, "start", 0, 1);
+}
+pub fn hasUpdate(comptime T: type) bool {
+    return isHook(T, "update", 0, 1);
+}
+pub fn hasOnDestroy(comptime T: type) bool {
+    return isHook(T, "onDestroy", 0, 1);
+}
+/// Event hooks take the other entity, and optionally their own entity first.
+pub fn hasEventHookNamed(comptime T: type, comptime name: []const u8) bool {
+    return isHook(T, name, 1, 2);
+}
+
 fn hasEventHook(comptime T: type) bool {
-    inline for (event_hook_names) |n| if (@hasDecl(T, n)) return true;
+    inline for (event_hook_names) |n| if (hasEventHookNamed(T, n)) return true;
     return false;
 }
 
 pub fn hasHooks(comptime T: type) bool {
-    return switch (@typeInfo(T)) {
-        .@"struct", .@"union" => @hasDecl(T, "start") or @hasDecl(T, "update") or @hasDecl(T, "onDestroy") or hasEventHook(T),
-        else => false,
-    };
+    return hasStart(T) or hasUpdate(T) or hasOnDestroy(T) or hasEventHook(T);
 }
 
 /// The script's view of its entity. A small value (world pointer plus handle).
@@ -103,7 +139,7 @@ pub const Entry = struct {
             .comp = comp,
             .start_fn = startAll(T),
             .update_fn = updateAll(T),
-            .destroy_fn = if (@hasDecl(T, "onDestroy")) destroyOne(T) else null,
+            .destroy_fn = if (comptime hasOnDestroy(T)) destroyOne(T) else null,
             .event_fns = eventFns(T),
         };
         return e;
@@ -124,7 +160,7 @@ inline fn callHook(comptime f: anytype, self: anytype, go: GameObject) void {
 fn startAll(comptime T: type) *const fn (*World, *Entry) void {
     return struct {
         fn run(w: *World, entry: *Entry) void {
-            if (comptime !@hasDecl(T, "start")) return;
+            if (comptime !hasStart(T)) return;
             var i: usize = 0;
             while (i < entry.pending.items.len) : (i += 1) {
                 const e = entry.pending.items[i];
@@ -139,7 +175,7 @@ fn startAll(comptime T: type) *const fn (*World, *Entry) void {
 fn updateAll(comptime T: type) *const fn (*World, *Entry) void {
     return struct {
         fn run(w: *World, entry: *Entry) void {
-            if (comptime !@hasDecl(T, "update")) return;
+            if (comptime !hasUpdate(T)) return;
             const n_arch: u32 = @intCast(w.archetypes.items.len);
             while (entry.seen < n_arch) : (entry.seen += 1) {
                 const a = w.archetypes.items[entry.seen];
@@ -172,7 +208,7 @@ fn destroyOne(comptime T: type) *const fn (*World, Entity, *anyopaque) void {
 fn eventFns(comptime T: type) [event_hook_count]?*const fn (*World, Entity, Entity) void {
     var out: [event_hook_count]?*const fn (*World, Entity, Entity) void = @splat(null);
     inline for (event_hook_names, 0..) |name, i| {
-        if (@hasDecl(T, name)) {
+        if (comptime hasEventHookNamed(T, name)) {
             out[i] = struct {
                 fn run(w: *World, e: Entity, other: Entity) void {
                     const p = w.get(T, e) orelse return;

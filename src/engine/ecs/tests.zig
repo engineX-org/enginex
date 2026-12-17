@@ -3,6 +3,7 @@
 const std = @import("std");
 const stm = @import("sokol").time;
 const ecs = @import("ecs.zig");
+const ecs_script = @import("script.zig");
 
 const World = ecs.World;
 const Entity = ecs.Entity;
@@ -649,4 +650,29 @@ test "ecs: configured entity width is what the world hands out" {
     const e = w.spawn(.{Counter{ .n = 5 }});
     try std.testing.expectEqual(@sizeOf(Entity), @sizeOf(@TypeOf(e.toBits())));
     try std.testing.expect(Entity.fromBits(e.toBits()).eql(e));
+}
+
+test "ecs: a component with an update method of another signature is not a script" {
+    const Ticker = struct {
+        n: u32 = 0,
+        pub fn update(self: *@This(), dt: f32) void {
+            _ = dt;
+            self.n += 1;
+        }
+    };
+    const Spin = struct {
+        n: u32 = 0,
+        pub fn update(self: *@This()) void {
+            self.n += 1;
+        }
+    };
+    try std.testing.expect(!ecs_script.hasHooks(Ticker));
+    try std.testing.expect(ecs_script.hasHooks(Spin));
+    var w = try ecs.World.init(std.testing.allocator, .{ .threads = 0 });
+    defer w.deinit();
+    const a = w.spawn(.{Ticker{}});
+    const b = w.spawn(.{Spin{}});
+    w.update(1.0 / 60.0);
+    try std.testing.expectEqual(@as(u32, 0), w.get(Ticker, a).?.n);
+    try std.testing.expectEqual(@as(u32, 1), w.get(Spin, b).?.n);
 }

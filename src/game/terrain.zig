@@ -26,7 +26,7 @@ fn palette(r: Region) Palette {
 }
 
 const Drip = struct { base: Vec2, length: f32, w: f32 };
-const Shape = struct {
+pub const Shape = struct {
     r: Rect,
     region: Region,
     pal: Palette,
@@ -185,17 +185,21 @@ pub const Terrain = struct {
         }
     }
 
-    pub fn draw(t: *const Terrain, cv: *gfx.Canvas, hazards: []const Rect) void {
+    pub fn drawBackdrops(cv: *gfx.Canvas) void {
         for (level.BACKDROPS) |b| cv.rect(level.rpx(b), Color.hex("16181f"));
+    }
+
+    /// One rock mass, plank, beam or timber.
+    pub fn drawShape(cv: *gfx.Canvas, s: *const Shape) void {
         const fade_top = Color.rgba(0.035, 0.04, 0.055, 0.0);
         const fade_bot = Color.rgba(0.035, 0.04, 0.055, 0.62);
-        for (t.shapes.items) |s| {
+        {
             const r = s.r;
             const pal = s.pal;
             const built = s.region == .plank or s.region == .beam or s.region == .timber;
             if (built) {
                 drawBuilt(cv, s.region, r);
-                continue;
+                return;
             }
             const tex = gfx.texture(if (s.region == .outpost) "art/rock_outpost.png" else "art/rock_mine.png");
             const tint = if (s.region == .outpost) Color.rgb(0.82, 0.85, 0.92) else Color.rgb(0.78, 0.82, 0.9);
@@ -244,7 +248,10 @@ pub const Terrain = struct {
                 cv.polyline(&.{ tri[0], tri[2], tri[1] }, INK, 2.5);
             }
         }
-        for (hazards) |hr| {
+    }
+
+    pub fn drawHazard(cv: *gfx.Canvas, hr: Rect) void {
+        {
             var x = hr.pos.x + 6;
             while (x < hr.end().x - 6) : (x += 20) {
                 const tip = v2(x + 8, hr.pos.y - 10);
