@@ -36,7 +36,10 @@ const reflect = @import("reflect.zig");
 
 pub const Diag = schema.Diag;
 
-pub const Layout = enum { fullscreen, quad };
+/// The vertex layout a material draws with. `static_mesh` and `skinned_mesh` are the layouts of the
+/// 3D renderer: the vertex streams are `r3d.model.Vertex` (pos, normal, tangent, uv0), per-instance
+/// matrix rows, and for `skinned_mesh` the joints and weights.
+pub const Layout = enum { fullscreen, quad, static_mesh, skinned_mesh };
 
 pub const Param = struct {
     name: []const u8,
@@ -54,6 +57,8 @@ pub const File = struct {
     note: []const u8 = "",
     layout: Layout = .fullscreen,
     blend: fx.BlendMode = .none,
+    /// Mesh layouts: which faces are not drawn. A glTF material marked double sided turns it off.
+    cull: fx.Cull = .back,
     sampler: fx.Sampler = .{},
     textures: []const TextureParam = &.{},
     params: []const Param = &.{},
@@ -211,6 +216,13 @@ pub fn load(gpa: std.mem.Allocator, name: []const u8, source: [:0]const u8, reg:
     switch (parsed.layout) {
         .fullscreen => if (prog.n_attrs != 0) ctx.at(parsed.shader, "shader '{s}' has vertex inputs; use .layout = .quad", .{parsed.shader}),
         .quad => if (!prog.hasAttr("pos") or !prog.hasAttr("uv0")) ctx.at(parsed.shader, "layout .quad needs the vertex inputs 'pos' and 'uv0' in shader '{s}'", .{parsed.shader}),
+        .static_mesh, .skinned_mesh => {
+            for ([_][]const u8{ "pos", "normal", "tangent", "uv0", "inst0", "inst1", "inst2" }) |attr| {
+                if (!prog.hasAttr(attr)) ctx.at(parsed.shader, "a mesh layout needs the vertex input '{s}' in shader '{s}'", .{ attr, parsed.shader });
+            }
+            const has_skin = prog.hasAttr("joints") and prog.hasAttr("weights");
+            if ((parsed.layout == .skinned_mesh) != has_skin) ctx.at(parsed.shader, "layout .{s} does not match the inputs of shader '{s}' ('joints' and 'weights' belong to .skinned_mesh)", .{ @tagName(parsed.layout), parsed.shader });
+        },
     }
 
     // Names in the file against the shader.
@@ -317,8 +329,11 @@ pub fn load(gpa: std.mem.Allocator, name: []const u8, source: [:0]const u8, reg:
             .kind = switch (parsed.layout) {
                 .fullscreen => .fullscreen,
                 .quad => .inline_quad,
+                .static_mesh => .mesh_static,
+                .skinned_mesh => .mesh_skinned,
             },
             .blend = parsed.blend,
+            .cull = parsed.cull,
             .textures = tex,
             .sampler_slot = if (prog.n_samplers > 0) prog.samplers[0].slot else 0,
             .blocks = blocks,

@@ -38,6 +38,8 @@ zig build test-scene                            # scene tests and Courier's scen
 zig build run -- --scene-fmt=src/game/scenes/chapter1.scene   # rewrite a scene, prefab or style file in canonical form
 zig build check-cross                           # compile engine, game and tests for Windows and Linux
 zig build run -- --editor                       # the scene editor (see "Editor")
+zig build hero3d -- --assets=<art dir>        # the 3D example (see "3D")
+zig build test-3d                               # only the 3D tests
 ```
 
 `--lockstep` runs exactly one tick per rendered frame and ignores the wall clock, so
@@ -1030,6 +1032,38 @@ GameController framework, which supports Xbox, PlayStation and Switch Pro
 controllers over USB
 or Bluetooth. Another platform needs one C function, `gp_native_poll` in
 `src/engine/gamepad/gamepad_native.h`, and a line in `build.zig` to compile it.
+
+## 3D
+
+`src/engine/r3d/` adds a 3D renderer on the same ECS and render graph. The
+`hero3d` example (`src/examples/hero3d/`) shows it: a skinned hero and wolf, PBR
+props, 84 point and spot lights, a sun with cascaded shadows and spot shadows.
+
+- Components: `Transform3D` (same hierarchy rules as 2D, `setParent3`),
+  `MeshRenderer`, `Animator`, `Light`, `Camera3D`.
+- Models: glTF 2.0 and `.glb` through vendored cgltf. Meshes, skins, clips,
+  metal-rough PBR with ORM packing and embedded or external textures.
+  `builtin:ground` and `builtin:cube` need no file.
+- Animation: clips with crossfade, loop or once, and root motion
+  (off, extract or apply).
+- Lighting: clustered forward, 16x9x24 clusters, up to 64 lights per cluster and
+  1024 lights. Compute shader binning where the backend has compute (Metal,
+  D3D11, GL 4.3). Otherwise the CPU bins into the same data, with identical
+  output. `--cluster=cpu|gpu` forces one.
+- Shadows: sun cascades and spot lights. Point light shadows are not done.
+- Cameras: `ThirdPersonOrbit` (with a collision callback) and `FirstPerson`,
+  under the same brain with priorities and blends as 2D.
+- Render graph: a `scene3d` pass kind, a `depth` image format, `.static_mesh`
+  and `.skinned_mesh` material layouts and a `cull` field.
+
+```sh
+zig build hero3d -- --assets=<dir with hero.glb> [--view=fp] [--shot=/abs/f.png --lockstep]
+zig build -Doptimize=ReleaseFast hero3d -- --assets=<dir> --bench=out.json --frames=600
+```
+
+Limits: animation steps at the 60 Hz tick, only graph output 0 renders in 3D,
+masked and blended primitives cast no shadows, no MSAA or FXAA, normals assume
+uniform scale, and the editor has no 3D view.
 
 ## Platforms
 

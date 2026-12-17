@@ -1,0 +1,189 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "ground",
+            .components = .{
+                .Transform3D = .{ .pos = .{ .x = 0, .y = 0, .z = 0 }, .scale = .{ .x = 24, .y = 1, .z = 24 } },
+                .MeshRenderer = .{ .mesh = "builtin:ground", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 2,
+            .name = "hero",
+            .components = .{
+                .Transform3D = .{ .pos = .{ .x = 0, .y = 0, .z = 3 }, .rot = .{ .x = 0, .y = 1, .z = 0, .w = 0 } },
+                .MeshRenderer = .{ .mesh = "hero.glb" },
+                .Animator = .{ .clip = "Idle-loop" },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "wolf",
+            .components = .{
+                .Transform3D = .{ .pos = .{ .x = -3.6, .y = 0, .z = -0.6 }, .rot = .{ .x = 0, .y = 0.38268, .z = 0, .w = 0.92388 } },
+                .MeshRenderer = .{ .mesh = "wolf.glb" },
+                .Animator = .{ .clip = "Idle-loop" },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "arch",
+            .components = .{
+                .Transform3D = .{ .pos = .{ .x = 0, .y = 0, .z = -7 }, .rot = .{ .x = 0, .y = 0.70711, .z = 0, .w = 0.70711 } },
+                .MeshRenderer = .{ .mesh = "props/arch.glb" },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "shrine",
+            .components = .{
+                .Transform3D = .{ .pos = .{ .x = 3.4, .y = 0, .z = -0.8 }, .rot = .{ .x = 0, .y = -0.29552, .z = 0, .w = 0.95534 }, .scale = .{ .x = 1.5, .y = 1.5, .z = 1.5 } },
+                .MeshRenderer = .{ .mesh = "props/lantern_shrine.glb" },
+            },
+        },
+        .{
+            .id = 6,
+            .name = "pillar a",
+            .components = .{
+                .Transform3D = .{ .pos = .{ .x = -6, .y = 0, .z = -4 }, .rot = .{ .x = 0, .y = 0.19867, .z = 0, .w = 0.98007 } },
+                .MeshRenderer = .{ .mesh = "props/pillar_broken.glb" },
+            },
+        },
+        .{
+            .id = 7,
+            .name = "pillar b",
+            .components = .{
+                .Transform3D = .{ .pos = .{ .x = 6.5, .y = 0, .z = -5.5 }, .rot = .{ .x = 0, .y = 0.89121, .z = 0, .w = 0.4536 }, .scale = .{ .x = 1.2, .y = 1.2, .z = 1.2 } },
+                .MeshRenderer = .{ .mesh = "props/pillar_broken.glb" },
+            },
+        },
+        .{
+            .id = 8,
+            .name = "pillar c",
+            .components = .{
+                .Transform3D = .{ .pos = .{ .x = -8.5, .y = 0, .z = 3.5 }, .rot = .{ .x = 0, .y = 0.52269, .z = 0, .w = 0.85252 }, .scale = .{ .x = 0.8, .y = 0.8, .z = 0.8 } },
+                .MeshRenderer = .{ .mesh = "props/pillar_broken.glb" },
+            },
+        },
+        .{
+            .id = 9,
+            .name = "tree",
+            .components = .{
+                .Transform3D = .{ .pos = .{ .x = 9, .y = 0, .z = 1.5 }, .rot = .{ .x = 0, .y = 0.3429, .z = 0, .w = 0.93937 }, .scale = .{ .x = 1.2, .y = 1.2, .z = 1.2 } },
+                .MeshRenderer = .{ .mesh = "props/root_tree.glb" },
+            },
+        },
+        .{
+            .id = 10,
+            .name = "dummy",
+            .components = .{
+                .Transform3D = .{ .pos = .{ .x = 2.2, .y = 0, .z = 5.4 }, .rot = .{ .x = 0, .y = 0.98399, .z = 0, .w = -0.17825 } },
+                .MeshRenderer = .{ .mesh = "props/training_dummy.glb" },
+            },
+        },
+        .{
+            .id = 11,
+            .name = "boulder 1",
+            .components = .{
+                .Transform3D = .{ .pos = .{ .x = -3, .y = 0, .z = 4.6 }, .rot = .{ .x = 0, .y = 0.14944, .z = 0, .w = 0.98877 }, .scale = .{ .x = 1, .y = 1, .z = 1 } },
+                .MeshRenderer = .{ .mesh = "props/boulder_moss.glb" },
+            },
+        },
+        .{
+            .id = 12,
+            .name = "boulder 2",
+            .components = .{
+                .Transform3D = .{ .pos = .{ .x = 4.8, .y = 0, .z = 3.6 }, .rot = .{ .x = 0, .y = 0.81342, .z = 0, .w = 0.58168 }, .scale = .{ .x = 1.4, .y = 1.4, .z = 1.4 } },
+                .MeshRenderer = .{ .mesh = "props/boulder_moss.glb" },
+            },
+        },
+        .{
+            .id = 13,
+            .name = "boulder 3",
+            .components = .{
+                .Transform3D = .{ .pos = .{ .x = -5.2, .y = 0, .z = -1.5 }, .rot = .{ .x = 0, .y = 0.9093, .z = 0, .w = -0.41615 }, .scale = .{ .x = 0.8, .y = 0.8, .z = 0.8 } },
+                .MeshRenderer = .{ .mesh = "props/boulder_moss.glb" },
+            },
+        },
+        .{
+            .id = 14,
+            .name = "boulder 4",
+            .components = .{
+                .Transform3D = .{ .pos = .{ .x = 7.8, .y = 0, .z = -2.2 }, .rot = .{ .x = 0, .y = 0.97572, .z = 0, .w = 0.21901 }, .scale = .{ .x = 1.1, .y = 1.1, .z = 1.1 } },
+                .MeshRenderer = .{ .mesh = "props/boulder_moss.glb" },
+            },
+        },
+        .{
+            .id = 15,
+            .name = "boulder 5",
+            .components = .{
+                .Transform3D = .{ .pos = .{ .x = -1.8, .y = 0, .z = -6 }, .rot = .{ .x = 0, .y = 0.55768, .z = 0, .w = -0.83005 }, .scale = .{ .x = 1.3, .y = 1.3, .z = 1.3 } },
+                .MeshRenderer = .{ .mesh = "props/boulder_moss.glb" },
+            },
+        },
+        .{
+            .id = 16,
+            .name = "crystal cluster 1",
+            .components = .{
+                .Transform3D = .{ .pos = .{ .x = 1.4, .y = 0, .z = 1 }, .rot = .{ .x = 0, .y = 0.2474, .z = 0, .w = 0.96891 }, .scale = .{ .x = 1.1, .y = 1.1, .z = 1.1 } },
+                .MeshRenderer = .{ .mesh = "props/crystal_cluster.glb" },
+                .PointLight = .{ .color = "7fb8ff", .intensity = 6, .range = 4 },
+            },
+        },
+        .{
+            .id = 17,
+            .name = "crystal cluster 2",
+            .components = .{
+                .Transform3D = .{ .pos = .{ .x = -1.6, .y = 0, .z = -2.4 }, .rot = .{ .x = 0, .y = 0.84147, .z = 0, .w = 0.5403 }, .scale = .{ .x = 0.9, .y = 0.9, .z = 0.9 } },
+                .MeshRenderer = .{ .mesh = "props/crystal_cluster.glb" },
+                .PointLight = .{ .color = "7fb8ff", .intensity = 6, .range = 4 },
+            },
+        },
+        .{
+            .id = 18,
+            .name = "sun",
+            .components = .{
+                .Transform3D = .{ .pos = .{ .x = 0, .y = 8, .z = 0 }, .rot = .{ .x = -0.3046, .y = -0.38145, .z = -0.13475, .w = 0.8623 } },
+                .DirectionalLight = .{ .color = "ffd9a8", .intensity = 3.6, .cascades = 4, .shadow_distance = 45 },
+            },
+        },
+        .{
+            .id = 19,
+            .name = "shrine spot a",
+            .components = .{
+                .Transform3D = .{ .pos = .{ .x = 0, .y = 1.33333, .z = 0 }, .rot = .{ .x = -0.00737, .y = 0.9837, .z = 0.17483, .w = 0.04148 } },
+                .SpotLight = .{ .color = "ffc27a", .intensity = 60, .range = 16, .inner_deg = 18, .outer_deg = 32, .cast_shadows = true },
+                .ChildOf = .{ .parent = 5 },
+            },
+        },
+        .{
+            .id = 20,
+            .name = "shrine spot b",
+            .components = .{
+                .Transform3D = .{ .pos = .{ .x = 0, .y = 1.33333, .z = 0 }, .rot = .{ .x = -0.05539, .y = 0.88458, .z = 0.10885, .w = 0.45011 } },
+                .SpotLight = .{ .color = "ffc27a", .intensity = 60, .range = 16, .inner_deg = 16, .outer_deg = 28, .cast_shadows = true },
+                .ChildOf = .{ .parent = 5 },
+            },
+        },
+        .{
+            .id = 21,
+            .name = "orbit camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ .x = 0, .y = 3, .z = 9 } },
+                .Camera3D = .{ .fov_deg = 55, .priority = 1, .far = 160 },
+                .ThirdPersonOrbit = .{ .target = 2, .distance = 4.2, .pivot_offset = .{ .x = 0, .y = 0.7, .z = 0 }, .pitch = 0.32, .yaw = 0 },
+            },
+        },
+        .{
+            .id = 22,
+            .name = "first person camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ .x = 0, .y = 1.6, .z = 3 } },
+                .Camera3D = .{ .fov_deg = 75, .priority = 2, .enabled = false, .far = 160, .blend_in = .{ .ease = .{ .seconds = 0.5 } } },
+                .FirstPerson = .{ .target = 2, .eye_offset = .{ .x = 0, .y = 0.85, .z = 0 } },
+            },
+        },
+    },
+}

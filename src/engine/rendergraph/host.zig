@@ -152,15 +152,28 @@ pub const Host = struct {
     fn loadMaterials(h: *Host, graph: *const schema.Graph, diag: *schema.Diag) InitError!void {
         var ok = true;
         for (graph.passes) |p| {
-            const name = switch (p.kind) {
-                .fullscreen => |fp| fp.material,
-                .present => |pp| pp.material,
+            var names: [2][]const u8 = .{ "", "" };
+            switch (p.kind) {
+                .fullscreen => |fp| names[0] = fp.material,
+                .present => |pp| names[0] = pp.material,
+                .scene3d => |sp| {
+                    names[0] = sp.material;
+                    names[1] = sp.skinned_material;
+                },
                 else => continue,
-            };
-            if (name.len == 0 or h.findMaterial(name) != null) continue;
-            if (!try h.loadMaterial(name, diag)) ok = false;
+            }
+            for (names) |name| {
+                if (name.len == 0 or h.findMaterial(name) != null) continue;
+                if (!try h.loadMaterial(name, diag)) ok = false;
+            }
         }
         if (!ok) return error.InvalidGraph;
+    }
+
+    /// Loads a material the graph does not name (a mesh's own), once; the registry then has it.
+    pub fn ensureMaterial(h: *Host, name: []const u8, diag: *schema.Diag) InitError!void {
+        if (h.findMaterial(name) != null) return;
+        if (!try h.loadMaterial(name, diag)) return error.InvalidGraph;
     }
 
     fn loadMaterial(h: *Host, name: []const u8, diag: *schema.Diag) InitError!bool {

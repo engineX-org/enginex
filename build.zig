@@ -179,14 +179,22 @@ pub fn build(b: *std.Build) !void {
     const shdc_dep = dep_sokol.builder.dependency("shdc", .{});
     shdc_binary = shdc_dep.path(shdcSubPath(b));
     shader_folder = b.path("src/engine/shaders");
-    const shader_names = [_][]const u8{ "sprite", "composite", "light", "fog", "post", "bloom", "debugview" };
+    const shader_names = [_][]const u8{ "sprite", "composite", "light", "fog", "post", "bloom", "debugview", "depth", "pbr", "tonemap", "cluster" };
     const shader_steps = try b.allocator.alloc(*std.Build.Step, shader_names.len);
     for (shader_names, 0..) |name, i| {
+        // The 3D shaders target the desktop backends. The light binning compute shader needs GL 4.3
+        // (glsl430); on a GL context without compute the renderer bins on the CPU instead.
+        const slang: sokol.shdc.Slang = if (std.mem.eql(u8, name, "cluster"))
+            .{ .glsl430 = true, .metal_macos = true, .hlsl5 = true }
+        else if (std.mem.eql(u8, name, "depth") or std.mem.eql(u8, name, "pbr") or std.mem.eql(u8, name, "tonemap"))
+            .{ .glsl410 = true, .metal_macos = true, .hlsl5 = true }
+        else
+            .{ .glsl410 = true, .glsl300es = true, .metal_macos = true, .hlsl5 = true, .wgsl = true };
         shader_steps[i] = try sokol.shdc.createSourceFile(b, .{
             .shdc_dep = shdc_dep,
             .input = b.fmt("src/engine/shaders/{s}.glsl", .{name}),
             .output = b.fmt("src/engine/shaders/{s}.glsl.zig", .{name}),
-            .slang = .{ .glsl410 = true, .glsl300es = true, .metal_macos = true, .hlsl5 = true, .wgsl = true },
+            .slang = slang,
             .reflection = true,
         });
     }
@@ -318,6 +326,10 @@ pub fn build(b: *std.Build) !void {
     const test_render_run = b.addTest(.{ .root_module = courier.engine_mod, .filters = &.{ "reflect:", "material:", "writer:", "rendergraph", "hot:", "shdc:" } });
     for (shader_steps) |s| test_render_run.step.dependOn(s);
     test_gfx.dependOn(&b.addRunArtifact(test_render_run).step);
+    const test_3d = b.step("test-3d", "Only the 3D tests (math, transforms, glTF, animation, lighting, cameras, scene)");
+    const test_3d_run = b.addTest(.{ .root_module = courier.engine_mod, .filters = &.{ "math3d", "transform3d", "gltf:", "anim:", "cluster:", "shadow:", "camera3d:", "r3d:" } });
+    for (shader_steps) |s| test_3d_run.step.dependOn(s);
+    test_3d.dependOn(&b.addRunArtifact(test_3d_run).step);
     const test_editor = b.step("test-editor", "Only the editor tests (the document and its commands, no window)");
     if (opt_editor) test_editor.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = courier.engine_mod, .filters = &.{"editor:"} })).step);
     const test_scene = b.step("test-scene","Only the scene tests (add -Doptimize=ReleaseFast for the load benchmark)");
@@ -446,6 +458,33 @@ pub fn build(b: *std.Build) !void {
     test_step.dependOn(&boids_grid_run.step);
     b.step("test-boids", "Boids grid tests").dependOn(&boids_grid_run.step);
 
+    // hero3d (src/examples/hero3d): the 3D renderer on a small scene.
+    //   zig build hero3d -- --assets=<art folder> [--shot=/abs/file.png] [--lockstep] [--bench=out.json]
+    //   zig build -Doptimize=ReleaseFast hero3d -- --assets=<art folder> --bench=zig-out/bench/hero3d.json
+    const hero3d_mod = b.createModule(.{
+        .root_source_file = b.path("src/examples/hero3d/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "engine", .module = courier.engine_mod }},
+    });
+    const hero3d = b.addExecutable(.{ .name = "hero3d", .root_module = hero3d_mod });
+    for (shader_steps) |s| hero3d.step.dependOn(s);
+    b.installArtifact(hero3d);
+    const hero3d_run = b.addRunArtifact(hero3d);
+    hero3d_run.setCwd(b.path("."));
+    hero3d_run.addPassthruArgs();
+    b.step("hero3d", "Run the 3D example (window)").dependOn(&hero3d_run.step);
+    // Headless self check: the scene, the animation and the frame extraction, through the example.
+    // It needs the art folder; the step passes without it.
+    const hero3d_self = b.addRunArtifact(hero3d);
+    hero3d_self.setCwd(b.path("."));
+    hero3d_self.addArgs(&.{ "--headless", "--selftest" });
+    hero3d_self.has_side_effects = true;
+    hero3d_self.expectExitCode(0);
+    test_step.dependOn(&hero3d_self.step);
+    b.step("test-hero3d", "Headless self check of the 3D example").dependOn(&hero3d_self.step);
+
     // The example compiles for the other targets too.
     for ([_][]const u8{ "x86_64-windows-gnu", "x86_64-linux-gnu", "aarch64-linux-gnu" }) |triple| {
         const t = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = triple }) catch unreachable);
@@ -463,5 +502,16 @@ pub fn build(b: *std.Build) !void {
         const obj = if (linux) b.addObject(.{ .name = name, .root_module = root }) else b.addExecutable(.{ .name = name, .root_module = root });
         for (shader_steps) |s| obj.step.dependOn(s);
         check_cross.dependOn(&obj.step);
+        const root3 = b.createModule(.{
+            .root_source_file = b.path("src/examples/hero3d/main.zig"),
+            .target = t,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{.{ .name = "engine", .module = eng }},
+        });
+        const name3 = b.fmt("hero3d_{s}", .{triple});
+        const obj3 = if (linux) b.addObject(.{ .name = name3, .root_module = root3 }) else b.addExecutable(.{ .name = name3, .root_module = root3 });
+        for (shader_steps) |s| obj3.step.dependOn(s);
+        check_cross.dependOn(&obj3.step);
     }
 }

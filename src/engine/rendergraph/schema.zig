@@ -12,7 +12,8 @@
 //!     }
 const std = @import("std");
 
-pub const Format = enum { rgba8, rgba16f, rgba32f, r8, rg8, r16f, rg16f };
+/// `depth` is a 32 bit float depth buffer (3D passes); the others are colour formats.
+pub const Format = enum { rgba8, rgba16f, rgba32f, r8, rg8, r16f, rg16f, depth };
 
 pub const Space = enum {
     /// Logical canvas pixels of the output, origin top left.
@@ -89,7 +90,38 @@ pub const PresentPass = struct {
     layers: []const []const u8 = &.{},
 };
 
+/// What a `scene3d` pass does with the meshes of the frame (`r3d`).
+pub const Stage3D = enum {
+    /// Meshes into a `depth` target only.
+    depth_prepass,
+    /// The cascades of the sun's shadow map into a `depth` target (a 2 x 2 atlas).
+    sun_shadow,
+    /// The shadow maps of the spot lights into a `depth` target (a 2 x 2 atlas).
+    spot_shadows,
+    /// Assigns the lights to the clusters of the view (compute shader, or on the CPU). Draws nothing.
+    light_binning,
+    /// Opaque meshes, lit, into `color` with `depth` tested.
+    opaque_pass,
+    /// Blended meshes, back to front, into `color`; depth is tested, not written.
+    transparent_pass,
+};
+
+pub const Scene3DPass = struct {
+    stage: Stage3D,
+    /// The colour target of `opaque_pass` and `transparent_pass`.
+    color: []const u8 = "",
+    /// The depth target every stage but `light_binning` draws into or tests against.
+    depth: []const u8 = "",
+    /// Targets the pass samples (the shadow maps). The pass runs after the passes that write them.
+    reads: []const []const u8 = &.{},
+    /// Material (`layout = .static_mesh`) for meshes without a material of their own.
+    material: []const u8 = "",
+    /// Material (`layout = .skinned_mesh`) for skinned meshes without one.
+    skinned_material: []const u8 = "",
+};
+
 pub const Kind = union(enum) {
+    scene3d: Scene3DPass,
     canvas: CanvasPass,
     lights: LightsPass,
     fullscreen: FullscreenPass,

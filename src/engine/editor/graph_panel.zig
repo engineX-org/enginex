@@ -173,6 +173,7 @@ fn effectOf(p: rg.schema.Pass) []const u8 {
 
 fn kindName(p: rg.schema.Pass) []const u8 {
     return switch (p.kind) {
+        .scene3d => "scene3d",
         .canvas => "canvas",
         .lights => "lights",
         .fullscreen => "fullscreen",

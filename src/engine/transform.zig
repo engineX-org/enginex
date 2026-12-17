@@ -36,6 +36,7 @@ const std = @import("std");
 const m = @import("math.zig");
 const ecs = @import("ecs/ecs.zig");
 const prof = @import("ecs/prof.zig");
+const m3 = @import("math3d.zig");
 
 pub const Vec2 = m.Vec2;
 pub const Entity = ecs.Entity;
@@ -315,6 +316,240 @@ pub fn settle(w: *ecs.World) void {
     w.query(.{ *PrevTransform2D, GlobalTransform2D, ChildOf }).parEach(copyPrevChild);
 }
 
+// ---------------------------------------------------------------------------------- 3D
+
+pub const Vec3 = m3.Vec3;
+pub const Quat = m3.Quat;
+pub const Mat4 = m3.Mat4;
+
+/// Where a 3D entity is, relative to its parent (`ChildOf`), or to the world when it has none. Metres,
+/// y up, -z forward, `rot` a unit quaternion. Composition follows Unity's (no shear): a child's
+/// world position is `parent.pos + parent.rot * (local.pos * parent.scale)`, its rotation
+/// `parent.rot * local.rot` and its scale `parent.scale * local.scale`.
+pub const Transform3D = struct {
+    pos: Vec3 = .{},
+    rot: Quat = .{},
+    scale: Vec3 = .one,
+
+    pub fn matrix(self: Transform3D) Mat4 {
+        return Mat4.compose(self.pos, self.rot, self.scale);
+    }
+
+    /// The world transform of a child with local transform `self` under `parent`.
+    pub fn under(self: Transform3D, parent: GlobalTransform3D) GlobalTransform3D {
+        return .{
+            .pos = parent.pos.add(parent.rot.rotate(self.pos.mul(parent.scale))),
+            .rot = parent.rot.mul(self.rot).normalized(),
+            .scale = parent.scale.mul(self.scale),
+        };
+    }
+
+    pub fn interpolate(prev: PrevTransform3D, cur: Transform3D, alpha: f32) Transform3D {
+        if (!prev.valid) return cur;
+        return .{
+            .pos = prev.pos.lerp(cur.pos, alpha),
+            .rot = Quat.slerp(prev.rot, cur.rot, alpha),
+            .scale = prev.scale.lerp(cur.scale, alpha),
+        };
+    }
+
+    pub const scene_derives = .{GlobalTransform3D};
+};
+
+/// The world transform of a 3D entity, computed by `propagate3D`. Read-only for game code.
+pub const GlobalTransform3D = struct {
+    pos: Vec3 = .{},
+    rot: Quat = .{},
+    scale: Vec3 = .one,
+
+    pub fn of(t: Transform3D) GlobalTransform3D {
+        return .{ .pos = t.pos, .rot = t.rot, .scale = t.scale };
+    }
+
+    pub fn local(self: GlobalTransform3D) Transform3D {
+        return .{ .pos = self.pos, .rot = self.rot, .scale = self.scale };
+    }
+
+    pub fn matrix(self: GlobalTransform3D) Mat4 {
+        return Mat4.compose(self.pos, self.rot, self.scale);
+    }
+
+    /// The local transform that places a child at world transform `self` under `parent`.
+    pub fn relativeTo(self: GlobalTransform3D, parent: GlobalTransform3D) Transform3D {
+        const inv = parent.rot.conjugate();
+        const d = inv.rotate(self.pos.sub(parent.pos));
+        return .{
+            .pos = .{ .x = div0(d.x, parent.scale.x), .y = div0(d.y, parent.scale.y), .z = div0(d.z, parent.scale.z) },
+            .rot = inv.mul(self.rot).normalized(),
+            .scale = .{ .x = div0(self.scale.x, parent.scale.x), .y = div0(self.scale.y, parent.scale.y), .z = div0(self.scale.z, parent.scale.z) },
+        };
+    }
+
+    pub fn interpolate(prev: PrevTransform3D, cur: GlobalTransform3D, alpha: f32) Transform3D {
+        return Transform3D.interpolate(prev, cur.local(), alpha);
+    }
+};
+
+fn div0(a: f32, b: f32) f32 {
+    return if (b != 0) a / b else 0;
+}
+
+/// The world transform at the start of the tick, for render interpolation (see `PrevTransform2D`).
+pub const PrevTransform3D = struct {
+    pos: Vec3 = .{},
+    rot: Quat = .{},
+    scale: Vec3 = .one,
+    valid: bool = false,
+
+    pub fn ofGlobal(t: GlobalTransform3D) PrevTransform3D {
+        return .{ .pos = t.pos, .rot = t.rot, .scale = t.scale, .valid = true };
+    }
+};
+
+/// Registers the 3D propagation: `ensureGlobals3D` and `savePrev3D` in `.pre_update`, `propagate3D`
+/// in `.post_update`. Works next to `install` (2D) in one world. A 3D entity may be a child
+/// (`ChildOf`) only of a 3D entity.
+pub fn install3D(w: *ecs.World) void {
+    if (w.resource(Stats) == null) w.insertResource(Stats{});
+    w.addSystem(.pre_update, ensureGlobals3D);
+    w.addSystem(.pre_update, savePrev3D);
+    w.addSystem(.post_update, propagate3DSystem);
+}
+
+pub fn propagate3DSystem(w: *ecs.World) void {
+    propagate3D(w);
+}
+
+fn copyLocal3(g: *GlobalTransform3D, t: Transform3D) void {
+    g.* = GlobalTransform3D.of(t);
+}
+
+fn resolveLevel3(level: u32, e: Entity, c: ChildOf, t: Transform3D, g: *GlobalTransform3D, cmd: *ecs.Commands) void {
+    if (c.rt.depth != level) return;
+    const w = cmd.world;
+    var cur = c.parent;
+    var k: u32 = 0;
+    while (k < level) : (k += 1) {
+        if (!w.isAlive(cur)) {
+            cmd.destroy(e);
+            return;
+        }
+        cur = (w.get(ChildOf, cur) orelse break).parent;
+    }
+    const pg = w.get(GlobalTransform3D, c.parent) orelse return;
+    g.* = t.under(pg.*);
+}
+
+/// Adds `GlobalTransform3D` to every entity with `Transform3D` that has none (allocation free).
+pub fn ensureGlobals3D(w: *ecs.World) void {
+    var batch: [256]Entity = undefined;
+    while (true) {
+        var n: usize = 0;
+        var it = w.query(.{ Transform3D, ecs.Without(GlobalTransform3D) }).chunks();
+        outer: while (it.next()) |ch| {
+            for (ch.entities()) |e| {
+                if (n == batch.len) break :outer;
+                batch[n] = e;
+                n += 1;
+            }
+        }
+        if (n == 0) return;
+        const direct = w.structuralChangeAllowed();
+        var cmd = w.commands();
+        for (batch[0..n]) |e| {
+            const t = w.get(Transform3D, e).?.*;
+            if (direct) w.add(e, GlobalTransform3D.of(t)) else cmd.add(e, GlobalTransform3D.of(t));
+        }
+        if (n < batch.len or !direct) return;
+    }
+}
+
+/// Computes `GlobalTransform3D` for every entity with a `Transform3D`, in the same levels as
+/// `propagate`: roots copy their local transform, depth 1, 2, ... run one after the other, each in
+/// parallel. Refreshes the cached depths of `ChildOf` when a parent link changed.
+pub fn propagate3D(w: *ecs.World) void {
+    const z = prof.zone("transform.propagate3d");
+    defer z.end();
+    const stats = w.resource(Stats) orelse blk: {
+        w.insertResource(Stats{});
+        break :blk w.resource(Stats).?;
+    };
+    w.query(.{ *GlobalTransform3D, Transform3D }).parEach(copyLocal3);
+    if (w.query(.{*ChildOf}).count() == 0) return;
+    var pass: Pass = .{};
+    w.query(.{ChildOf}).parEachCtx(&pass, checkParent);
+    if (pass.dirty.load(.monotonic)) {
+        w.query(.{*ChildOf}).parEachCtx(&pass, resolveDepth);
+        stats.max_depth = pass.max.load(.monotonic);
+    }
+    var level: u32 = 1;
+    const q = w.query(.{ ChildOf, Transform3D, *GlobalTransform3D });
+    while (level <= stats.max_depth) : (level += 1) q.parEachCtx(level, resolveLevel3);
+}
+
+fn copyPrevRoot3(p: *PrevTransform3D, t: Transform3D) void {
+    p.* = PrevTransform3D.ofGlobal(GlobalTransform3D.of(t));
+}
+
+fn copyPrevChild3(p: *PrevTransform3D, g: GlobalTransform3D, _: ChildOf) void {
+    p.* = PrevTransform3D.ofGlobal(g);
+}
+
+/// `.pre_update`: remembers where every interpolated 3D entity was at the end of the last tick.
+pub fn savePrev3D(w: *ecs.World) void {
+    w.query(.{ *PrevTransform3D, Transform3D, ecs.Without(ChildOf) }).parEach(copyPrevRoot3);
+    w.query(.{ *PrevTransform3D, GlobalTransform3D, ChildOf }).parEach(copyPrevChild3);
+}
+
+/// The world transform of `e` from the local transforms up the chain (right before a propagation).
+pub fn computeWorld3(w: *ecs.World, e: Entity) ?GlobalTransform3D {
+    const t = w.get(Transform3D, e) orelse return null;
+    const c = w.get(ChildOf, e) orelse return GlobalTransform3D.of(t.*);
+    return computeUnder3(w, t.*, c.parent, 0);
+}
+
+fn computeUnder3(w: *ecs.World, t: Transform3D, parent: Entity, depth: u32) GlobalTransform3D {
+    if (parent.isNull() or depth >= max_depth or !w.isAlive(parent)) return GlobalTransform3D.of(t);
+    const pt = w.get(Transform3D, parent) orelse return GlobalTransform3D.of(t);
+    const pg: GlobalTransform3D = if (w.get(ChildOf, parent)) |pc| computeUnder3(w, pt.*, pc.parent, depth + 1) else GlobalTransform3D.of(pt.*);
+    return t.under(pg);
+}
+
+/// The world transform as `propagate3D` left it, or the local one for an entity without a global.
+pub fn world3(w: *ecs.World, e: Entity) ?GlobalTransform3D {
+    if (w.get(GlobalTransform3D, e)) |g| return g.*;
+    const t = w.get(Transform3D, e) orelse return null;
+    return GlobalTransform3D.of(t.*);
+}
+
+/// 3D counterpart of `setParent`.
+pub fn setParent3(w: *ecs.World, e: Entity, parent: ?Entity, keep: Keep) ParentError!void {
+    if (!w.isAlive(e)) return error.Dead;
+    if (w.get(Transform3D, e) == null) return error.NoTransform;
+    const par: Entity = parent orelse Entity.null_entity;
+    if (!par.isNull()) {
+        if (!w.isAlive(par)) return error.Dead;
+        if (w.get(Transform3D, par) == null) return error.NoTransform;
+        if (isDescendantOf(w, par, e)) return error.Cycle;
+    }
+    const old_world = computeWorld3(w, e).?;
+    defer {
+        ensureGlobals3D(w);
+        propagate3D(w);
+    }
+    if (par.isNull()) {
+        if (w.has(ChildOf, e)) w.remove(e, ChildOf);
+        if (keep == .world) w.get(Transform3D, e).?.* = old_world.local();
+    } else {
+        if (w.get(ChildOf, e)) |c| {
+            c.parent = par;
+        } else {
+            w.add(e, ChildOf{ .parent = par });
+        }
+        if (keep == .world) w.get(Transform3D, e).?.* = old_world.relativeTo(computeWorld3(w, par).?);
+    }
+}
+
 // ---------------------------------------------------------------------------------- helpers
 
 /// The world transform of `e` computed from the local transforms up the chain, so it is right even
@@ -498,4 +733,33 @@ test "transform: a cycle and a chain that is too deep stay roots" {
     }
     w.update(1.0 / 60.0);
     try approx(world(&w, last).?.pos.x, 1);
+}
+
+test "transform3d: a child's global is the parent's applied to its local, reparent keeps the world" {
+    var w = try testWorld();
+    defer w.deinit();
+    install3D(&w);
+    const q = Quat.axisAngle(Vec3.up, std.math.pi / 2.0);
+    const p = w.spawn(.{Transform3D{ .pos = Vec3.v(10, 0, 0), .rot = q, .scale = Vec3.v(2, 2, 2) }});
+    const c = w.spawn(.{ Transform3D{ .pos = Vec3.v(1, 0, 0) }, ChildOf{ .parent = p } });
+    const g = w.spawn(.{ Transform3D{ .pos = Vec3.v(0, 1, 0) }, ChildOf{ .parent = c } });
+    w.update(1.0 / 60.0);
+    const gc = world3(&w, c).?;
+    // (1,0,0) scaled by 2 and turned a quarter about y is (0,0,-2).
+    try testing.expect(gc.pos.approx(Vec3.v(10, 0, -2), 1e-4));
+    try testing.expect(world3(&w, g).?.pos.approx(Vec3.v(10, 2, -2), 1e-4));
+    w.get(Transform3D, p).?.pos = Vec3.v(0, 5, 0);
+    w.update(1.0 / 60.0);
+    try testing.expect(world3(&w, c).?.pos.approx(Vec3.v(0, 5, -2), 1e-4));
+    const before = world3(&w, c).?;
+    const other = w.spawn(.{Transform3D{ .pos = Vec3.v(-3, 1, 2), .rot = Quat.axisAngle(Vec3.right, 0.4) }});
+    w.update(1.0 / 60.0);
+    try setParent3(&w, c, other, .world);
+    const after = world3(&w, c).?;
+    try testing.expect(before.pos.approx(after.pos, 1e-3));
+    try testing.expect(before.rot.approx(after.rot, 1e-4));
+    try testing.expectError(error.Cycle, setParent3(&w, other, g, .world));
+    w.destroy(other);
+    w.update(1.0 / 60.0);
+    try testing.expect(!w.isAlive(c));
 }

@@ -29,6 +29,7 @@ const shd_sprite = @import("shaders/sprite.glsl.zig");
 const shd_light = @import("shaders/light.glsl.zig");
 const shd_debugview = @import("shaders/debugview.glsl.zig");
 const rg = @import("rendergraph/rendergraph.zig");
+const r3d_render = @import("r3d/render.zig");
 const fxm = rg.effects;
 const pl = rg.plan;
 /// Shader hot reload exists only in editor builds; elsewhere these are empty.
@@ -450,8 +451,13 @@ const Target = struct {
     fn make(t: *Target, w: i32, h: i32, fmt: sg.PixelFormat) void {
         if (t.w == w and t.h == h and t.img.id != 0) return;
         t.destroy();
-        t.img = sg.makeImage(.{ .usage = .{ .color_attachment = true }, .width = w, .height = h, .pixel_format = fmt, .sample_count = 1 });
-        t.att = sg.makeView(.{ .color_attachment = .{ .image = t.img } });
+        if (fmt == .DEPTH) {
+            t.img = sg.makeImage(.{ .usage = .{ .depth_stencil_attachment = true }, .width = w, .height = h, .pixel_format = fmt, .sample_count = 1 });
+            t.att = sg.makeView(.{ .depth_stencil_attachment = .{ .image = t.img } });
+        } else {
+            t.img = sg.makeImage(.{ .usage = .{ .color_attachment = true }, .width = w, .height = h, .pixel_format = fmt, .sample_count = 1 });
+            t.att = sg.makeView(.{ .color_attachment = .{ .image = t.img } });
+        }
         t.tex = sg.makeView(.{ .texture = .{ .image = t.img } });
         t.w = w;
         t.h = h;
@@ -481,7 +487,65 @@ fn sgFormat(f: rg.schema.Format) sg.PixelFormat {
         .rg8 => .RG8,
         .r16f => .R16F,
         .rg16f => .RG16F,
+        .depth => .DEPTH,
     };
+}
+
+// ----------------------------------------------------------------------------- 3D renderer hooks
+
+/// For `r3d`: the colour or depth view the plan's image `slot` is drawn into this frame.
+pub fn slotAttachment(slot: u16) sg.View {
+    return slot_imgs[slot].att;
+}
+
+/// For `r3d`: the image of `slot` as a texture.
+pub fn slotTexture(slot: u16) sg.View {
+    return slot_imgs[slot].tex;
+}
+
+pub fn slotSize(slot: u16) [2]i32 {
+    return .{ slot_imgs[slot].w, slot_imgs[slot].h };
+}
+
+pub fn slotFormat(plan: *const pl.Plan, slot: u16) sg.PixelFormat {
+    return sgFormat(plan.slots[slot].format);
+}
+
+/// True when render targets have their origin at the top left (Metal, D3D11); false on OpenGL.
+pub fn originTopLeft() bool {
+    return origin_top_left;
+}
+
+pub fn effectDesc(idx: u16) *const fxm.EffectDesc {
+    return &registry.items[idx];
+}
+
+pub fn effectCount() usize {
+    return registry.len;
+}
+
+/// The shader of effect `idx` (the precompiled program, or the recompiled one after a hot reload).
+pub fn effectShaderOf(idx: u16) sg.Shader {
+    return effectShader(idx);
+}
+
+/// A shader of a program that is not an effect (depth, light binning), by its name in the
+/// generated module `f`.
+pub fn programShader(name: []const u8, comptime f: fn (sg.Backend) sg.ShaderDesc) sg.Shader {
+    return staticShader(name, f);
+}
+
+/// Loads (once) a `.material` file the render graph does not name, for a mesh that overrides its
+/// material. Returns its registry index, or null (the reason is printed).
+pub fn ensureMaterial(name: []const u8) ?u16 {
+    const h = &(host orelse return null);
+    if (registry.find(name)) |i| return i;
+    var d: rg.schema.Diag = .{};
+    h.ensureMaterial(name, &d) catch {
+        std.debug.print("gfx: material '{s}': {s}", .{ name, d.message() });
+        return null;
+    };
+    return registry.find(name);
 }
 
 // ----------------------------------------------------------------------------- pipelines
@@ -594,6 +658,7 @@ fn staticShader(name: []const u8, comptime f: fn (sg.Backend) sg.ShaderDesc) sg.
 /// Destroys every pipeline and every shader the renderer made from a precompiled program, so the
 /// next `activate` builds them again (from the recompiled programs of `dyns`).
 fn invalidatePipelines() void {
+    r3d_render.invalidatePipelines();
     for (pipe_cache.items) |e| sg.destroyPipeline(e.pipe);
     pipe_cache.clearRetainingCapacity();
     for (&shader_cache) |*sh| {
@@ -1009,7 +1074,8 @@ fn activate() void {
     if (rt_steps.len > 0) alloc.free(rt_steps);
     const plan = &h.plan;
     rt_steps = alloc.alloc(RtStep, plan.steps.len) catch @panic("oom");
-    for (plan.steps, rt_steps) |st, *rt| {
+    r3d_render.beginPrepare();
+    for (plan.steps, rt_steps, 0..) |st, *rt, si_index| {
         rt.* = .{};
         switch (st.data) {
             .canvas => |cs| {
@@ -1026,6 +1092,7 @@ fn activate() void {
                     rt.n_fx += 1;
                 }
             },
+            .scene3d => |ss| r3d_render.prepareStep(plan, ss, si_index),
             .lights => |ls| rt.pipe = pipeFor(.{ .kind = .light, .dest = Dest.of(&.{dest(plan, ls.target)}) }),
             .fullscreen => |fs| rt.pipe = pipeFor(.{ .kind = .effect, .effect = fs.effect, .blend = fs.blend, .dest = Dest.of(&.{dest(plan, fs.target)}) }),
             .present => |ps| {
@@ -1839,12 +1906,14 @@ pub fn endFrame() void {
         view_h = r.view_h;
         slot_imgs = slot_sets[r.set];
         realizeSlots();
+        if (ri == 0) r3d_render.uploadFrame(r.fb_w, r.fb_h);
         for (plan.steps, rt_steps, 0..) |*st, *rt, step_i| {
             if (editor_mode and st.output != 0) continue;
             const zone = prof.zoneNamed(st.zone);
             defer zone.end();
             const g = &geos[ri][st.output];
             switch (st.data) {
+                .scene3d => |ss| if (st.output == 0 and graph_passes[st.pass].enabled) r3d_render.runStep(plan, ss, step_i, .{ .w = r.fb_w, .h = r.fb_h }),
                 .canvas => |cs| {
                     if (st.begin) beginOffscreen(cs.targets[0..cs.n_targets]);
                     if (graph_passes[st.pass].enabled and pl.visible(cs, g.mask)) {

@@ -6,6 +6,7 @@ pub const c = @import("cdeps");
 pub const build_options = @import("build_options");
 
 pub const math = @import("math.zig");
+pub const math3d = @import("math3d.zig");
 pub const fileio = @import("fileio.zig");
 pub const rendergraph = @import("rendergraph/rendergraph.zig");
 pub const gfx = @import("gfx.zig");
@@ -20,6 +21,7 @@ pub const fx = @import("fx.zig");
 pub const profiler = @import("profiler.zig");
 pub const ecs = @import("ecs/ecs.zig");
 pub const transform = @import("transform.zig");
+pub const r3d = @import("r3d/r3d.zig");
 pub const camera = @import("camera/camera.zig");
 pub const scene = @import("scene/scene.zig");
 pub const app = @import("app.zig");
@@ -28,12 +30,14 @@ pub const editor = if (build_options.editor) @import("editor/editor.zig") else s
 
 test {
     _ = physics3d;
+    _ = math3d;
     _ = gfx;
     _ = input;
     _ = text;
     _ = profiler;
     _ = ecs;
     _ = transform;
+    _ = r3d;
     _ = physics;
     _ = camera;
     _ = scene;
