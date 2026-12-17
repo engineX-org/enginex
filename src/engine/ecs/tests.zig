@@ -214,7 +214,8 @@ test "ecs: a query picks up archetypes created after it was built" {
 test "ecs: chunks give columns for manual loops" {
     var w = try newWorld(0);
     defer w.deinit();
-    for (0..1500) |i| _ = w.spawn(.{ Position{ .v = .{ 0, 0, 0 } }, Velocity{ .v = .{ @floatFromInt(i), 1, 0 } } });
+    const n = ecs.config.chunk_size / 16; // more rows than one chunk holds
+    for (0..n) |i| _ = w.spawn(.{ Position{ .v = .{ 0, 0, 0 } }, Velocity{ .v = .{ @floatFromInt(i), 1, 0 } } });
     const q = w.query(.{ *Position, Velocity });
     var it = q.chunks();
     var chunks: usize = 0;
@@ -230,7 +231,7 @@ test "ecs: chunks give columns for manual loops" {
         rows += ps.len;
     }
     try std.testing.expect(chunks > 1);
-    try std.testing.expectEqual(@as(usize, 1500), rows);
+    try std.testing.expectEqual(n, rows);
     const Check = struct {
         var bad: u32 = 0;
         fn f(p: *Position, v: Velocity) void {

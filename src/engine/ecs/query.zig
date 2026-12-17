@@ -117,7 +117,7 @@ pub fn Query(comptime terms: anytype) type {
             matches: std.ArrayList(Match) = .empty,
             /// Archetypes [0, seen) were already tested.
             seen: u32 = 0,
-            /// Cumulative chunk counts per match, rebuilt by every parEach.
+            /// Cumulative piece counts per match, rebuilt by every parEach.
             prefix: std.ArrayList(u32) = .empty,
 
             pub fn deinit(s: *State, alloc: std.mem.Allocator) void {
@@ -343,8 +343,8 @@ pub fn Query(comptime terms: anytype) type {
             return p;
         }
 
-        /// Runs `f` for every entity of one chunk. Always inlined into the loop.
-        inline fn runChunk(comptime f: anytype, comptime pl: []const Param, ch: ChunkRef, m: *const Match, flat: u32, cmd: ?*Commands) void {
+        /// Runs `f` for rows `lo..hi` of one chunk. Always inlined into the loop.
+        inline fn runChunk(comptime f: anytype, comptime pl: []const Param, ch: ChunkRef, lo: u32, hi: u32, m: *const Match, flat: u32, cmd: ?*Commands) void {
             const ColsT = comptime blk: {
                 var tys: [n_data]type = undefined;
                 for (0..n_data) |k| tys[k] = ColPtr(k);
@@ -355,9 +355,8 @@ pub fn Query(comptime terms: anytype) type {
             const ents: [*]const Entity = @ptrCast(@alignCast(ch.data));
             if (comptime usesCmd(pl)) cmd.?.job = flat;
             const Args = std.meta.ArgsTuple(@TypeOf(f));
-            var i: u32 = 0;
-            const n = ch.count;
-            while (i < n) : (i += 1) {
+            var i: u32 = lo;
+            while (i < hi) : (i += 1) {
                 var args: Args = undefined;
                 inline for (pl, 0..) |p, pi| {
                     switch (comptime p.kind) {
@@ -400,7 +399,7 @@ pub fn Query(comptime terms: anytype) type {
             for (self.state.matches.items) |*m| {
                 const a = w.archetypes.items[m.arch];
                 for (a.chunks.items) |ch| {
-                    runChunk(f, pl, ch, m, flat, cmd);
+                    runChunk(f, pl, ch, 0, ch.count, m, flat, cmd);
                     flat += 1;
                 }
             }
@@ -414,7 +413,8 @@ pub fn Query(comptime terms: anytype) type {
             sys: u32,
         };
 
-        /// Like `each`, but the chunks are split across the worker threads. `f` must not touch
+        /// Like `each`, but the rows are split across the worker threads, in pieces of
+        /// `config.work_unit` bytes. A piece never spans two chunks. `f` must not touch
         /// shared state without synchronisation; use the `*Commands` parameter for structural
         /// changes.
         pub fn parEach(self: Self, comptime f: anytype) void {
@@ -432,7 +432,7 @@ pub fn Query(comptime terms: anytype) type {
             for (ms, 0..) |m, i| {
                 st.prefix.items[i] = total;
                 const a = w.archetypes.items[m.arch];
-                total += @intCast(a.chunks.items.len);
+                total += a.pieces();
                 rows += a.total_rows;
             }
             st.prefix.items[ms.len] = total;
@@ -466,8 +466,11 @@ pub fn Query(comptime terms: anytype) type {
                     while (flat < end) {
                         while (flat >= prefix[mi + 1]) mi += 1;
                         const a = world.archetypes.items[matches[mi].arch];
-                        const ci = flat - prefix[mi];
-                        runChunk(f, pl, a.chunks.items[ci], &matches[mi], flat, cmd);
+                        const per = a.piecesPerChunk();
+                        const piece = flat - prefix[mi];
+                        const ch = a.chunks.items[piece / per];
+                        const row0 = (piece % per) * a.piece_rows;
+                        runChunk(f, pl, ch, row0, @min(ch.count, row0 + a.piece_rows), &matches[mi], flat, cmd);
                         flat += 1;
                     }
                 }

@@ -59,7 +59,7 @@ fn frame(comptime name: []const u8, comptime body: anytype, args: anytype) void 
 fn runEach(q: Q) void {
     q.each(step);
 }
-fn runChunks(q: Q) void {
+noinline fn runChunks(q: Q) void {
     const dtv = dt;
     var it = q.chunks();
     while (it.next()) |ch| {
@@ -75,7 +75,7 @@ fn runChunks(q: Q) void {
 fn runParEach(q: Q) void {
     q.parEach(step);
 }
-fn runSoa(pos: []Vec3, vel: []const Vec3) void {
+noinline fn runSoa(pos: []Vec3, vel: []const Vec3) void {
     const dtv = dt;
     for (pos, vel) |*p, v| {
         p.x += v.x * dtv;
@@ -84,7 +84,7 @@ fn runSoa(pos: []Vec3, vel: []const Vec3) void {
     }
 }
 const Lanes = struct { px: []f32, py: []f32, pz: []f32, vx: []f32, vy: []f32, vz: []f32 };
-fn runLanes(l: Lanes) void {
+noinline fn runLanes(l: Lanes) void {
     const dtv = dt;
     for (l.px, l.py, l.pz, l.vx, l.vy, l.vz) |*x, *y, *z, vx, vy, vz| {
         x.* += vx * dtv;
