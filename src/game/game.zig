@@ -37,6 +37,7 @@ const HeroRef = player_mod.HeroRef;
 const enemy_mod = @import("enemy.zig");
 const Enemy = enemy_mod.Enemy;
 const scene_load = @import("scene_load.zig");
+const editor_support = @import("editor_support.zig");
 const Scarf = @import("scarf.zig").Scarf;
 const Foreground = @import("foreground.zig").Foreground;
 const scene = e.scene;
@@ -174,6 +175,14 @@ pub const Game = struct {
     autopilot_on: bool = false,
     reload_requested: bool = false,
     quit_requested: bool = false,
+
+    // What the scene editor needs from the game (see editor_support.zig). `Host.from` looks for these.
+    pub const editorWorld = editor_support.world;
+    pub const editorScene = editor_support.sceneRefs;
+    pub const editorReload = editor_support.reload;
+    pub const editorFinalize = editor_support.finalize;
+    pub const editorPlay = editor_support.play;
+    pub const editorShapes = editor_support.shapes;
 
     pub fn create(g: *Game) void {
         controls.setup();

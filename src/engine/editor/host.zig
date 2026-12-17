@@ -1,0 +1,148 @@
+//! What the editor needs from a game, and what a game hands over. A game implements a few methods
+//! on its own game type and calls `Host.from(Game, &game)`:
+//!
+//!     pub fn editorWorld(g: *Game) *ecs.World
+//!     pub fn editorScene(g: *Game) editor.SceneRefs        // prefabs and the loaded scene
+//!     pub fn editorReload(g: *Game, bytes: []const u8) void // tear down and rebuild from these scene bytes
+//!
+//! and optionally
+//!
+//!     pub fn editorFinalize(g: *Game, e: ecs.Entity) editor.Rebuild   // after an edit: rebuild derived state
+//!     pub fn editorPlay(g: *Game) void                                // after Play reloaded the scene
+//!     pub fn editorShapes(g: *Game, e: ecs.Entity, out: *editor.ShapeList) void // bounds for picking and outlines
+const std = @import("std");
+const ecs = @import("../ecs/ecs.zig");
+const scene = @import("../scene/scene.zig");
+const m = @import("../math.zig");
+
+pub const SceneRefs = struct {
+    prefabs: *scene.Prefabs,
+    loaded: *scene.LoadResult,
+};
+
+/// What `editorFinalize` asks for after an edit.
+pub const Rebuild = enum {
+    /// The entity's derived components are up to date.
+    none,
+    /// The scene has to be built again from its bytes (the edit changes what other entities derive
+    /// from). The editor does it when the edit ends, not on every frame of a drag.
+    scene,
+};
+
+pub const ShapeKind = enum { sprite, collider, trigger, marker };
+
+pub const Geom = union(enum) {
+    rect: m.Rect,
+    circle: struct { c: m.Vec2, r: f32 },
+    capsule: struct { a: m.Vec2, b: m.Vec2, r: f32 },
+    point: m.Vec2,
+};
+
+/// An outline of an entity in world space: its sprite, a collider, a trigger area or a marker. The
+/// scene view draws them and picks by them; `z` orders overlapping picks (higher first).
+pub const Shape = struct {
+    kind: ShapeKind,
+    geom: Geom,
+    z: i32 = 0,
+
+    pub fn area(s: Shape) f32 {
+        return switch (s.geom) {
+            .rect => |r| @abs(r.size.x * r.size.y),
+            .circle => |c| std.math.pi * c.r * c.r,
+            .capsule => |c| std.math.pi * c.r * c.r + 2 * c.r * c.a.dist(c.b),
+            .point => 0,
+        };
+    }
+
+    /// Whether world point `p` is inside, with `slack` extra world units around small shapes.
+    pub fn hit(s: Shape, p: m.Vec2, slack: f32) bool {
+        switch (s.geom) {
+            .rect => |r| return r.grow(slack).hasPoint(p),
+            .circle => |c| return p.dist(c.c) <= c.r + slack,
+            .capsule => |c| return distToSegment(p, c.a, c.b) <= c.r + slack,
+            .point => |q| return p.dist(q) <= @max(slack, 6),
+        }
+    }
+
+    pub fn bounds(s: Shape) m.Rect {
+        return switch (s.geom) {
+            .rect => |r| r,
+            .circle => |c| .{ .pos = c.c.sub(m.v2(c.r, c.r)), .size = m.v2(c.r * 2, c.r * 2) },
+            .capsule => |c| blk: {
+                const lo = m.v2(@min(c.a.x, c.b.x) - c.r, @min(c.a.y, c.b.y) - c.r);
+                const hi = m.v2(@max(c.a.x, c.b.x) + c.r, @max(c.a.y, c.b.y) + c.r);
+                break :blk .{ .pos = lo, .size = hi.sub(lo) };
+            },
+            .point => |q| .{ .pos = q.sub(m.v2(6, 6)), .size = m.v2(12, 12) },
+        };
+    }
+};
+
+fn distToSegment(p: m.Vec2, a: m.Vec2, b: m.Vec2) f32 {
+    const ab = b.sub(a);
+    const l2 = ab.lengthSq();
+    if (l2 == 0) return p.dist(a);
+    const t = std.math.clamp(p.sub(a).dot(ab) / l2, 0, 1);
+    return p.dist(a.add(ab.scale(t)));
+}
+
+pub const ShapeList = struct {
+    items: [8]Shape = undefined,
+    len: usize = 0,
+
+    pub fn add(l: *ShapeList, s: Shape) void {
+        if (l.len == l.items.len) return;
+        l.items[l.len] = s;
+        l.len += 1;
+    }
+
+    pub fn slice(l: *const ShapeList) []const Shape {
+        return l.items[0..l.len];
+    }
+};
+
+pub const Host = struct {
+    ctx: *anyopaque,
+    world: *const fn (ctx: *anyopaque) *ecs.World,
+    scene: *const fn (ctx: *anyopaque) SceneRefs,
+    reload: *const fn (ctx: *anyopaque, bytes: []const u8) void,
+    finalize: ?*const fn (ctx: *anyopaque, e: ecs.Entity) Rebuild = null,
+    play: ?*const fn (ctx: *anyopaque) void = null,
+    shapes: ?*const fn (ctx: *anyopaque, e: ecs.Entity, out: *ShapeList) void = null,
+
+    /// Wires the methods of `G` (see the top of this file) to a host.
+    pub fn from(comptime G: type, game: *G) Host {
+        const T = struct {
+            fn cast(ctx: *anyopaque) *G {
+                return @ptrCast(@alignCast(ctx));
+            }
+            fn world(ctx: *anyopaque) *ecs.World {
+                return G.editorWorld(cast(ctx));
+            }
+            fn sceneRefs(ctx: *anyopaque) SceneRefs {
+                return G.editorScene(cast(ctx));
+            }
+            fn reload(ctx: *anyopaque, bytes: []const u8) void {
+                G.editorReload(cast(ctx), bytes);
+            }
+            fn finalize(ctx: *anyopaque, e: ecs.Entity) Rebuild {
+                return G.editorFinalize(cast(ctx), e);
+            }
+            fn play(ctx: *anyopaque) void {
+                G.editorPlay(cast(ctx));
+            }
+            fn shapes(ctx: *anyopaque, e: ecs.Entity, out: *ShapeList) void {
+                G.editorShapes(cast(ctx), e, out);
+            }
+        };
+        return .{
+            .ctx = game,
+            .world = T.world,
+            .scene = T.sceneRefs,
+            .reload = T.reload,
+            .finalize = if (@hasDecl(G, "editorFinalize")) T.finalize else null,
+            .play = if (@hasDecl(G, "editorPlay")) T.play else null,
+            .shapes = if (@hasDecl(G, "editorShapes")) T.shapes else null,
+        };
+    }
+};

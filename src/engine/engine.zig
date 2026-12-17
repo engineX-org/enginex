@@ -22,6 +22,8 @@ pub const ecs = @import("ecs/ecs.zig");
 pub const camera = @import("camera/camera.zig");
 pub const scene = @import("scene/scene.zig");
 pub const app = @import("app.zig");
+/// The scene editor, built with `-Deditor` (default for Debug builds). `struct {}` without it.
+pub const editor = if (build_options.editor) @import("editor/editor.zig") else struct {};
 
 test {
     _ = physics3d;
@@ -35,4 +37,5 @@ test {
     _ = scene;
     _ = rendergraph;
     _ = @import("platform/paths.zig");
+    if (build_options.editor) _ = editor;
 }

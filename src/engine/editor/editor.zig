@@ -1,0 +1,396 @@
+//! The scene editor. A game opts in from its `main`:
+//!
+//!     if (comptime engine.build_options.editor) {
+//!         if (hasFlag(args, "editor")) return engine.editor.run(app_game, app_config, .{
+//!             .host = engine.editor.Host.from(Game, &game),
+//!             .scene_path = "scenes/chapter1.zon",
+//!         });
+//!     }
+//!
+//! `run` hosts the app loop: the window shows the editor's panels (Hierarchy, Scene, Game, Inspector,
+//! Assets, Console, Profiler) in a docking layout, the game's frame is drawn through its render graph
+//! into the Scene and Game views, and the game ticks only while Play is on. The document
+//! (`doc.zig`) holds every edit, and `host.zig` is what the game provides.
+const std = @import("std");
+const sokol = @import("sokol");
+const sg = sokol.gfx;
+const sapp = sokol.app;
+const sglue = sokol.glue;
+const app = @import("../app.zig");
+const gfx = @import("../gfx.zig");
+const fileio = @import("../fileio.zig");
+const scene = @import("../scene/scene.zig");
+const m = @import("../math.zig");
+const ig = @import("ig.zig");
+const c = ig.c;
+
+pub const host = @import("host.zig");
+pub const doc = @import("doc.zig");
+pub const fields = @import("fields.zig");
+pub const console = @import("console.zig");
+const state = @import("state.zig");
+const inspector = @import("inspector.zig");
+const panels = @import("panels.zig");
+const viewport = @import("viewport.zig");
+
+pub const Host = host.Host;
+pub const SceneRefs = host.SceneRefs;
+pub const Rebuild = host.Rebuild;
+pub const Shape = host.Shape;
+pub const ShapeKind = host.ShapeKind;
+pub const ShapeList = host.ShapeList;
+pub const Doc = doc.Doc;
+pub const Options = state.Options;
+
+const Editor = state.Editor;
+
+var ed: Editor = undefined;
+var ed_ready = false;
+
+/// Runs the game inside the editor window. Returns the exit code like `app.run`.
+pub fn run(g: app.Game, config: app.Config, opts: Options) u8 {
+    ed = .{ .gpa = fileio.alloc, .doc = undefined, .opts = opts, .grid = opts.grid };
+    ed_ready = true;
+    app.editor_hooks = .{
+        .ctx = &ed,
+        .init = hookInit,
+        .shutdown = hookShutdown,
+        .event = hookEvent,
+        .ticking = hookTicking,
+        .frame = hookFrame,
+        .logger = .{ .func = console.sokolLog },
+    };
+    var cfg = config;
+    cfg.headless = false;
+    cfg.lockstep = false;
+    return app.run(g, cfg);
+}
+
+fn self(ctx: *anyopaque) *Editor {
+    return @ptrCast(@alignCast(ctx));
+}
+
+// ---------------------------------------------------------------------------- setup
+
+fn hookInit(ctx: *anyopaque) void {
+    const e = self(ctx);
+    gfx.editor_mode = true;
+    gfx.post_frame = postFrame;
+    gfx.shot_format = sglue.environment().defaults.color_format;
+    sokol.imgui.setup(.{ .logger = .{ .func = sokol.log.func } });
+
+    const io = ig.io();
+    io.*.ConfigFlags |= c.ImGuiConfigFlags_DockingEnable | c.ImGuiConfigFlags_NavEnableKeyboard;
+    // The layout of the panels is the user's, kept in the user data folder (platform/paths.zig).
+    var pb: [512]u8 = undefined;
+    const path = fileio.userPath(&pb, "imgui.ini");
+    const n = @min(path.len, e.ini_path.len - 1);
+    @memcpy(e.ini_path[0..n], path[0..n]);
+    e.ini_path[n] = 0;
+    io.*.IniFilename = &e.ini_path;
+    styleUp();
+
+    e.doc = doc.Doc.init(e.gpa, e.opts.host, .{
+        .scene_path = e.opts.scene_path,
+        .source_dir = e.opts.source_dir,
+        .new_entity_components = e.opts.new_entity_components,
+    });
+    panels.scanAssets(e);
+    console.info("editor: {s}/{s}, layout in {s}", .{ e.opts.source_dir, e.opts.scene_path, path });
+}
+
+fn hookShutdown(ctx: *anyopaque) void {
+    const e = self(ctx);
+    sokol.imgui.shutdown();
+    e.doc.deinit();
+    for (e.assets.items) |s| e.gpa.free(s);
+    e.assets.deinit(e.gpa);
+    e.items.deinit(e.gpa);
+}
+
+fn styleUp() void {
+    c.igStyleColorsDark(null);
+    const st = c.igGetStyle();
+    st.*.WindowRounding = 0;
+    st.*.FrameRounding = 3;
+    st.*.TabRounding = 3;
+    st.*.ScrollbarRounding = 3;
+    st.*.WindowBorderSize = 1;
+    st.*.FramePadding = ig.v2(5, 3);
+    st.*.ItemSpacing = ig.v2(6, 4);
+}
+
+fn hookTicking(ctx: *anyopaque) bool {
+    return self(ctx).doc.mode == .playing;
+}
+
+fn hookEvent(ctx: *anyopaque, ev: *const sapp.Event) bool {
+    const e = self(ctx);
+    _ = sokol.imgui.handleEvent(ev.*);
+    const t = ev.type;
+    const is_key = t == .KEY_DOWN or t == .KEY_UP;
+    const is_pointer = t == .MOUSE_DOWN or t == .MOUSE_UP or t == .MOUSE_MOVE or t == .MOUSE_SCROLL or t == .MOUSE_ENTER or t == .MOUSE_LEAVE;
+    if (t == .CHAR) return true;
+    if (is_pointer) return true;
+    if (is_key) {
+        // The game hears the keys while it runs, unless a text box has them.
+        if (e.doc.mode == .playing and !ig.io().*.WantTextInput) return false;
+        return true;
+    }
+    return false;
+}
+
+// ---------------------------------------------------------------------------- a frame
+
+fn hookFrame(ctx: *anyopaque, dt: f64) void {
+    const e = self(ctx);
+    sokol.imgui.newFrame(.{
+        .width = sapp.width(),
+        .height = sapp.height(),
+        .delta_time = dt,
+        .dpi_scale = sapp.dpiScale(),
+    });
+    e.frame_no += 1;
+    runScript(e);
+    // An edit ends when no widget holds it any more.
+    if (!c.igIsAnyItemActive() and e.drag == null) e.report("edit", e.doc.closeEdit());
+    e.doc.list(&e.items) catch {};
+    reportLoad(e);
+    shortcuts(e);
+    mainMenu(e);
+    dockHost(e);
+
+    panels.hierarchy(e);
+    viewport.sceneView(e);
+    viewport.gameView(e);
+    inspector.draw(e);
+    panels.assets(e);
+    panels.consolePanel(e);
+    panels.profilerPanel(e);
+}
+
+fn runScript(e: *Editor) void {
+    const sc = e.opts.script orelse return;
+    var pb: [600]u8 = undefined;
+    switch (e.frame_no) {
+        45 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor_default.png", .{sc.dir}) catch return),
+        60 => if (sc.select) |s| {
+            e.doc.select(s);
+            e.scroll_hierarchy_to = s;
+            viewport.frameSelected(e);
+        },
+        110 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor_selected.png", .{sc.dir}) catch return),
+        115 => if (sc.select) |s| {
+            if (e.doc.getField(m.Vec2, s, "Transform2D", "pos")) |p| {
+                e.report("move", e.doc.setPos(s, .{ .x = p.x + 96, .y = p.y - 48 }, false));
+                e.report("move", e.doc.closeEdit());
+            } else |_| {}
+        },
+        150 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor_moved.png", .{sc.dir}) catch return),
+        // Rebuild timings (they are logged: "scene rebuilt in N ms").
+        155 => if (e.doc.createEntity("timing")) |sid| {
+            e.script_pos = .{ .x = @floatFromInt(sid), .y = 0 };
+        } else |_| {},
+        160 => if (e.script_pos) |p| e.report("delete", e.doc.deleteEntity(@intFromFloat(p.x))),
+        165 => if (e.doc.getField(m.Rect, 1, "Solid", "tiles")) |r| {
+            var r2 = r;
+            r2.size.y += 1;
+            e.report("tiles", e.doc.setField(1, "Solid", "tiles", r2));
+        } else |_| {},
+        190 => app.requestQuit(0),
+        else => {},
+    }
+}
+
+/// Warnings of the scene load go to the console, once per load.
+fn reportLoad(e: *Editor) void {
+    const loaded = e.doc.refs().loaded;
+    const id = @intFromPtr(loaded.entities.ptr) ^ loaded.entities.len;
+    if (id == e.last_load_id) return;
+    e.last_load_id = id;
+    for (loaded.warnings) |w| console.add(.warn, w);
+}
+
+fn shortcuts(e: *Editor) void {
+    const io = ig.io();
+    if (io.*.WantTextInput) return;
+    const d = &e.doc;
+    if (c.igIsKeyChordPressed(ig.ctrlShiftChord(c.ImGuiKey_Z)) or c.igIsKeyChordPressed(ig.ctrlChord(c.ImGuiKey_Y))) {
+        e.report("redo", d.redo());
+    } else if (c.igIsKeyChordPressed(ig.ctrlChord(c.ImGuiKey_Z))) {
+        e.report("undo", d.undo());
+    }
+    if (c.igIsKeyChordPressed(ig.ctrlChord(c.ImGuiKey_S))) saveScene(e);
+    if (d.editable()) {
+        if (c.igIsKeyChordPressed(ig.ctrlChord(c.ImGuiKey_D))) {
+            if (d.selected) |s| {
+                if (d.duplicateEntity(s)) |n| e.scroll_hierarchy_to = n else |err| e.report("duplicate", err);
+            }
+        }
+        if (c.igIsKeyPressed(c.ImGuiKey_Delete) or c.igIsKeyPressed(c.ImGuiKey_Backspace)) {
+            if (d.selected) |s| e.report("delete", d.deleteEntity(s));
+        }
+        if (c.igIsKeyPressed(c.ImGuiKey_F2)) e.renaming = d.selected;
+    }
+}
+
+fn saveScene(e: *Editor) void {
+    e.report("save", e.doc.save());
+}
+
+fn mainMenu(e: *Editor) void {
+    if (!c.igBeginMainMenuBar()) return;
+    defer c.igEndMainMenuBar();
+    const d = &e.doc;
+    if (c.igBeginMenu("File")) {
+        if (c.igMenuItemEx("Save scene", "Ctrl+S", false, d.editable())) saveScene(e);
+        if (c.igMenuItemEx("Rescan assets", null, false, true)) panels.scanAssets(e);
+        c.igEndMenu();
+    }
+    if (c.igBeginMenu("Edit")) {
+        var ub: [96]u8 = undefined;
+        var rb: [96]u8 = undefined;
+        const ul = ig.labelf(&ub, "Undo {s}", .{d.undoLabel() orelse ""});
+        const rl = ig.labelf(&rb, "Redo {s}", .{d.redoLabel() orelse ""});
+        if (c.igMenuItemEx(ul.ptr, "Ctrl+Z", false, d.canUndo())) e.report("undo", d.undo());
+        if (c.igMenuItemEx(rl.ptr, "Ctrl+Shift+Z", false, d.canRedo())) e.report("redo", d.redo());
+        c.igSeparator();
+        if (c.igMenuItemEx("Duplicate", "Ctrl+D", false, d.editable() and d.selected != null)) {
+            if (d.duplicateEntity(d.selected.?)) |n| e.scroll_hierarchy_to = n else |err| e.report("duplicate", err);
+        }
+        if (c.igMenuItemEx("Delete", "Del", false, d.editable() and d.selected != null)) e.report("delete", d.deleteEntity(d.selected.?));
+        c.igEndMenu();
+    }
+    if (c.igBeginMenu("View")) {
+        _ = c.igMenuItemBoolPtr("Grid", null, &e.show_grid, true);
+        _ = c.igMenuItemBoolPtr("Outlines", null, &e.show_outlines, true);
+        if (c.igMenuItemEx("Frame selection", "F", false, d.selected != null)) viewport.frameSelected(e);
+        c.igSeparator();
+        if (c.igMenuItemEx("Reset layout", null, false, true)) e.reset_layout = true;
+        c.igEndMenu();
+    }
+}
+
+// ---------------------------------------------------------------------------- toolbar and docking
+
+fn toolbar(e: *Editor) void {
+    const d = &e.doc;
+    c.igSetCursorPos(ig.v2(8, 6));
+    switch (d.mode) {
+        .edit => {
+            if (c.igButton("  Play  ")) e.report("play", d.play());
+        },
+        .playing, .paused => {
+            if (c.igButton("  Stop  ")) d.stop();
+            c.igSameLine();
+            if (c.igButton(if (d.mode == .paused) " Resume " else " Pause ")) d.setPaused(d.mode == .playing);
+        },
+    }
+    c.igSameLine();
+    c.igTextUnformatted("|");
+    c.igSameLine();
+    _ = c.igCheckbox("Grid", &e.show_grid);
+    c.igSameLine();
+    c.igSetNextItemWidth(70);
+    _ = c.igDragFloatEx("##grid", &e.grid, 1, 1, 512, "%.0f", 0);
+    if (c.igIsItemHovered(0)) c.igSetTooltip("Grid step in world units. Hold Ctrl (Cmd) while dragging to snap to it.");
+    c.igSameLine();
+    _ = c.igCheckbox("Snap", &e.snap_always);
+    c.igSameLine();
+    _ = c.igCheckbox("Outlines", &e.show_outlines);
+    c.igSameLine();
+    c.igTextUnformatted("|");
+    c.igSameLine();
+    const state_text: []const u8 = switch (d.mode) {
+        .edit => "editing",
+        .playing => "playing",
+        .paused => "paused",
+    };
+    ig.textColoredf(ig.v4(0.7, 0.7, 0.75, 1), "{s}{s}  {s}", .{ e.opts.scene_path, if (d.dirty) "*" else "", state_text });
+    const st = std.mem.sliceTo(&e.status, 0);
+    if (st.len > 0) {
+        c.igSameLine();
+        ig.textColoredf(ig.v4(1, 0.82, 0.35, 1), "{s}", .{st});
+    }
+}
+
+fn dockHost(e: *Editor) void {
+    const vp = c.igGetMainViewport();
+    c.igSetNextWindowPos(vp.*.WorkPos, 0);
+    c.igSetNextWindowSize(vp.*.WorkSize, 0);
+    c.igPushStyleVar(c.ImGuiStyleVar_WindowRounding, 0);
+    c.igPushStyleVar(c.ImGuiStyleVar_WindowBorderSize, 0);
+    c.igPushStyleVarImVec2(c.ImGuiStyleVar_WindowPadding, ig.v2(0, 0));
+    const flags = c.ImGuiWindowFlags_NoTitleBar | c.ImGuiWindowFlags_NoCollapse | c.ImGuiWindowFlags_NoResize | c.ImGuiWindowFlags_NoMove |
+        c.ImGuiWindowFlags_NoDocking | c.ImGuiWindowFlags_NoBringToFrontOnFocus | c.ImGuiWindowFlags_NoNavFocus | c.ImGuiWindowFlags_NoScrollbar;
+    _ = c.igBegin("##dock_host", null, flags);
+    c.igPopStyleVar();
+    c.igPopStyleVar();
+    c.igPopStyleVar();
+    toolbar(e);
+    c.igSetCursorPos(ig.v2(0, 36));
+    const id = c.igGetID("EditorDock");
+    const avail = c.igGetContentRegionAvail();
+    if (e.reset_layout) {
+        ig.igDockBuilderRemoveNode(id);
+        e.reset_layout = false;
+    }
+    if (ig.igDockBuilderGetNode(id) == null) buildLayout(id, avail);
+    _ = c.igDockSpaceEx(id, ig.v2(0, 0), 0, null);
+    c.igEnd();
+}
+
+/// The first-run layout: Hierarchy left, Scene and Game in the middle, Inspector right, Assets,
+/// Console and Profiler below. Docked state the user changes is saved in imgui.ini and wins after.
+fn buildLayout(id: c.ImGuiID, size: ig.ImVec2) void {
+    _ = ig.igDockBuilderAddNodeEx(id, ig.dock_node_flag_dockspace);
+    ig.igDockBuilderSetNodeSize(id, size);
+    var left: c.ImGuiID = 0;
+    var rest: c.ImGuiID = 0;
+    _ = ig.igDockBuilderSplitNode(id, c.ImGuiDir_Left, 0.18, &left, &rest);
+    var right: c.ImGuiID = 0;
+    var mid: c.ImGuiID = 0;
+    _ = ig.igDockBuilderSplitNode(rest, c.ImGuiDir_Right, 0.26, &right, &mid);
+    var bottom: c.ImGuiID = 0;
+    var center: c.ImGuiID = 0;
+    _ = ig.igDockBuilderSplitNode(mid, c.ImGuiDir_Down, 0.27, &bottom, &center);
+    ig.igDockBuilderDockWindow("Hierarchy", left);
+    ig.igDockBuilderDockWindow("Scene", center);
+    ig.igDockBuilderDockWindow("Game", center);
+    ig.igDockBuilderDockWindow("Inspector", right);
+    ig.igDockBuilderDockWindow("Assets", bottom);
+    ig.igDockBuilderDockWindow("Console", bottom);
+    ig.igDockBuilderDockWindow("Profiler", bottom);
+    ig.igDockBuilderFinish(id);
+}
+
+// ---------------------------------------------------------------------------- drawing the interface
+
+/// Called by `gfx.endFrame` after the views are drawn: the interface goes into the window, and into
+/// the screenshot image when one was asked for.
+fn postFrame(_: ?*anyopaque, shot: gfx.ShotTarget) void {
+    sokol.imgui.flush();
+    var pa = sg.PassAction{};
+    pa.colors[0] = .{ .load_action = .CLEAR, .clear_value = .{ .r = 0.07, .g = 0.07, .b = 0.08, .a = 1 } };
+    // sokol_imgui draws once per frame, so on the frame of a screenshot (Metal) the interface goes
+    // into the screenshot image and the window shows an empty frame for that one frame.
+    if (shot.att) |att| {
+        var at = sg.Attachments{};
+        at.colors[0] = att;
+        if (shot.depth) |dv| at.depth_stencil = dv;
+        sg.beginPass(.{ .action = pa, .attachments = at });
+        sokol.imgui.draw();
+        sg.endPass();
+        sg.beginPass(.{ .action = pa, .swapchain = sglue.swapchain() });
+        sg.endPass();
+        return;
+    }
+    sg.beginPass(.{ .action = pa, .swapchain = sglue.swapchain() });
+    sokol.imgui.draw();
+    if (shot.gl_path) |p| gfx.captureNow(p);
+    sg.endPass();
+}
+
+test {
+    _ = @import("tests.zig");
+}

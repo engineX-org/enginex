@@ -169,6 +169,9 @@ fn toF64(v: anytype) f64 {
 }
 
 /// The profiler is a generic so tests can inject a fake clock and instantiate the disabled variant.
+/// One line of the profiler's table: a zone and its time per frame in ms.
+pub const ZoneRow = struct { name: []const u8, avg: f64, p95: f64, max: f64 };
+
 pub fn Impl(comptime on: bool, comptime Clock: type) type {
     if (!on) return struct {
         const Self = @This();
@@ -206,6 +209,12 @@ pub fn Impl(comptime on: bool, comptime Clock: type) type {
         }
         pub inline fn recentFrame() Stats {
             return .{};
+        }
+        pub fn recentZones(_: []ZoneRow) usize {
+            return 0;
+        }
+        pub fn frameTimes(_: []f32) usize {
+            return 0;
         }
         pub inline fn recentZone(comptime _: []const u8) Stats {
             return .{};
@@ -448,6 +457,35 @@ pub fn Impl(comptime on: bool, comptime Clock: type) type {
             return S.id;
         }
 
+        /// The busiest zones over the last 240 frames, by average time, most expensive first. Returns how many of `out` were filled.
+        pub fn recentZones(out: []ZoneRow) usize {
+            var scratch: [ring_len]u32 = undefined;
+            var n: usize = 0;
+            for (0..zone_count) |i| {
+                const s = ringStats(&ring_z[i], &scratch);
+                if (s.avg <= 0) continue;
+                const row: ZoneRow = .{ .name = zone_names[i], .avg = s.avg, .p95 = s.p95, .max = s.max };
+                var j = @min(n, out.len);
+                if (j == out.len and row.avg <= out[j - 1].avg) continue;
+                if (n < out.len) n += 1 else j -= 1;
+                while (j > 0 and out[j - 1].avg < row.avg) : (j -= 1) {
+                    if (j < out.len) out[j] = out[j - 1];
+                }
+                out[j] = row;
+            }
+            return n;
+        }
+
+        /// Frame times of the recent frames in ms, oldest first (for a plot). Returns how many were written.
+        pub fn frameTimes(out: []f32) usize {
+            const n = @min(out.len, ring_len);
+            for (0..n) |i| {
+                const idx = (ring_head + ring_len - n + i) % ring_len;
+                out[i] = @floatCast(nsToMs(@floatFromInt(ring_frame[idx])));
+            }
+            return n;
+        }
+
         /// Frame-time stats over the last 240 frames, in ms.
         pub fn recentFrame() Stats {
             var scratch: [ring_len]u32 = undefined;
@@ -584,6 +622,8 @@ pub const resetStats = Real.resetStats;
 pub const measuredFrames = Real.measuredFrames;
 pub const gpuSample = Real.gpuSample;
 pub const recentFrame = Real.recentFrame;
+pub const recentZones = Real.recentZones;
+pub const frameTimes = Real.frameTimes;
 pub const recentZone = Real.recentZone;
 pub const lastFrame = Real.lastFrame;
 pub const counterLast = Real.counterLast;

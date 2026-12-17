@@ -1,0 +1,133 @@
+//! The editor's state: the document, the scene view's camera and the small bits of UI state the
+//! panels share. One instance lives for the run (`editor.run`).
+const std = @import("std");
+const m = @import("../math.zig");
+const ecs = @import("../ecs/ecs.zig");
+const doc_mod = @import("doc.zig");
+const host_mod = @import("host.zig");
+const console = @import("console.zig");
+const ig = @import("ig.zig");
+
+const Allocator = std.mem.Allocator;
+const Vec2 = m.Vec2;
+
+pub const Options = struct {
+    host: host_mod.Host,
+    /// The scene file, relative to the game's source ("scenes/chapter1.zon").
+    scene_path: []const u8,
+    /// Where the scene and prefab files are on disk, relative to the working directory.
+    source_dir: []const u8 = "src/game",
+    /// Components (by name) a new empty entity starts with.
+    new_entity_components: []const []const u8 = &.{"Transform2D"},
+    /// World units between grid lines of the scene view, and the step of snapping.
+    grid: f32 = 16,
+    /// Where an asset path of a field is looked for, to mark a missing file: `assetExists(path)`.
+    asset_exists: ?*const fn (path: []const u8) bool = null,
+    /// A scripted session for screenshots (`--editor-shots=<dir>`): the window opens, the editor
+    /// saves `editor_default.png`, selects `select` and saves `editor_selected.png`, moves it and
+    /// saves `editor_moved.png`, then quits.
+    script: ?Script = null,
+};
+
+pub const Script = struct {
+    dir: []const u8,
+    select: ?u32 = null,
+};
+
+pub const Hit = struct { sid: u32, z: i32, area: f32 };
+
+pub const Camera = struct {
+    center: Vec2 = .{},
+    /// Logical points of the panel per world unit.
+    zoom: f32 = 0.5,
+};
+
+/// Where the scene view is in the window, in ImGui's logical points.
+pub const Panel = struct {
+    pos: ig.ImVec2 = .{ .x = 0, .y = 0 },
+    size: ig.ImVec2 = .{ .x = 1, .y = 1 },
+    hovered: bool = false,
+    visible: bool = false,
+
+    pub fn toWorld(p: Panel, cam: Camera, sx: f32, sy: f32) Vec2 {
+        return .{
+            .x = cam.center.x + (sx - p.pos.x - p.size.x * 0.5) / cam.zoom,
+            .y = cam.center.y + (sy - p.pos.y - p.size.y * 0.5) / cam.zoom,
+        };
+    }
+
+    pub fn toScreen(p: Panel, cam: Camera, w: Vec2) ig.ImVec2 {
+        return .{
+            .x = p.pos.x + p.size.x * 0.5 + (w.x - cam.center.x) * cam.zoom,
+            .y = p.pos.y + p.size.y * 0.5 + (w.y - cam.center.y) * cam.zoom,
+        };
+    }
+};
+
+pub const Drag = struct {
+    sid: u32,
+    grab: Vec2,
+    start_mouse: ig.ImVec2,
+    started: bool = false,
+};
+
+pub const Editor = struct {
+    gpa: Allocator,
+    doc: doc_mod.Doc,
+    opts: Options,
+
+    cam: Camera = .{},
+    cam_placed: bool = false,
+    scene: Panel = .{},
+    game: Panel = .{},
+
+    grid: f32,
+    show_grid: bool = true,
+    show_outlines: bool = true,
+    snap_always: bool = false,
+
+    drag: ?Drag = null,
+    /// The scene view's last click, for cycling through what lies under one spot.
+    last_click: ig.ImVec2 = .{ .x = -100, .y = -100 },
+    cycle: usize = 0,
+    hovered_sid: ?u32 = null,
+
+    items: std.ArrayList(doc_mod.Doc.Item) = .empty,
+    scroll_hierarchy_to: ?u32 = null,
+    renaming: ?u32 = null,
+    rename_buf: [128:0]u8 = @splat(0),
+    filter_buf: [64:0]u8 = @splat(0),
+    entity_filter: [64:0]u8 = @splat(0),
+
+    assets: std.ArrayList([]u8) = .empty,
+    selected_asset: ?usize = null,
+
+    last_load_id: usize = 0,
+    ini_path: [512:0]u8 = @splat(0),
+    reset_layout: bool = false,
+    quit_asked: bool = false,
+    log_level_mask: u8 = 7,
+    log_serial: u64 = 0,
+    status: [160:0]u8 = @splat(0),
+    frame_no: u32 = 0,
+    script_pos: ?Vec2 = null,
+
+    pub fn setStatus(ed: *Editor, comptime fmt: []const u8, args: anytype) void {
+        _ = std.fmt.bufPrintSentinel(&ed.status, fmt, args, 0) catch {};
+    }
+
+    /// Runs a command of the document and reports its failure in the console.
+    pub fn report(ed: *Editor, what: []const u8, r: doc_mod.Error!void) void {
+        r catch |err| {
+            switch (err) {
+                error.NotInEditMode => console.warn("{s}: stop the game first", .{what}),
+                else => console.err("{s}: {s}", .{ what, @errorName(err) }),
+            }
+        };
+        _ = ed;
+    }
+
+    pub fn world(ed: *Editor) *ecs.World {
+        return ed.doc.world();
+    }
+};

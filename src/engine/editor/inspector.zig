@@ -1,0 +1,539 @@
+//! The Inspector panel: every registered component of the selected entity, drawn from the registry's
+//! `Field` tree. A widget edits the component's bytes in place; the panel then hands the change to
+//! the document (`Doc.commit`), which records it for undo and calls the game's `finalize`.
+const std = @import("std");
+const ecs = @import("../ecs/ecs.zig");
+const scene = @import("../scene/scene.zig");
+const m = @import("../math.zig");
+const fileio = @import("../fileio.zig");
+const ig = @import("ig.zig");
+const c = ig.c;
+const fields = @import("fields.zig");
+const state = @import("state.zig");
+const console = @import("console.zig");
+
+const Entity = ecs.Entity;
+const Field = scene.Field;
+const Editor = state.Editor;
+
+const accent = ig.v4(1.0, 0.72, 0.25, 1.0);
+const dim = ig.v4(0.6, 0.6, 0.65, 1.0);
+
+/// What the field widgets of one component need to know.
+const Ctx = struct {
+    ed: *Editor,
+    sid: u32,
+    e: Entity,
+    entry: usize,
+    /// Prefab instance: values can be overridden.
+    prefab: bool,
+    /// Components the game derives are shown but cannot change.
+    readonly: bool,
+    changed: bool = false,
+    reverts: ?[]const u8 = null,
+    path: [160]u8 = undefined,
+    path_len: usize = 0,
+    rows: u32 = 0,
+};
+
+pub fn draw(ed: *Editor) void {
+    if (!c.igBegin("Inspector", null, 0)) {
+        c.igEnd();
+        return;
+    }
+    defer c.igEnd();
+    const doc = &ed.doc;
+    const sid = doc.selected orelse {
+        ig.textColoredf(dim, "Nothing selected", .{});
+        return;
+    };
+    const e = doc.entity(sid) orelse {
+        ig.textColoredf(dim, "Entity #{d} is gone", .{sid});
+        return;
+    };
+    const w = doc.world();
+    const editable = doc.editable();
+
+    // ---- header: name, id, prefab
+    var name_buf: [128:0]u8 = @splat(0);
+    if (w.get(scene.Name, e)) |n| {
+        const l = @min(n.str.len, name_buf.len - 1);
+        @memcpy(name_buf[0..l], n.str[0..l]);
+    }
+    if (!editable) c.igBeginDisabled(true);
+    c.igSetNextItemWidth(-60);
+    if (c.igInputTextWithHint("##name", "name", &name_buf, name_buf.len, c.ImGuiInputTextFlags_EnterReturnsTrue)) {
+        ed.report("rename", doc.rename(sid, std.mem.sliceTo(&name_buf, 0)));
+    }
+    c.igSameLine();
+    ig.textColoredf(dim, "#{d}", .{sid});
+    if (!editable) c.igEndDisabled();
+
+    var removed: scene.EntrySet = .{};
+    if (w.get(scene.PrefabLink, e)) |link| {
+        ig.textColoredf(ig.v4(0.5, 0.75, 1.0, 1.0), "Prefab: {s}", .{link.path});
+        if (scene.chainOf(w, doc.refs().prefabs, e)) |chain| {
+            if (chain.len > 1) {
+                c.igSameLine();
+                ig.textColoredf(dim, "(based on {d} more)", .{chain.len - 1});
+                if (c.igIsItemHovered(0)) {
+                    if (c.igBeginTooltip()) {
+                        for (chain) |p| ig.textf("{s}", .{p});
+                        c.igEndTooltip();
+                    }
+                }
+            }
+        } else |_| {}
+        removed = scene.removedOf(w, doc.refs().prefabs, e) catch .{};
+    } else if (w.get(scene.PrefabChild, e)) |pc| {
+        ig.textColoredf(ig.v4(0.5, 0.75, 1.0, 1.0), "Node {d} of a prefab tree", .{pc.node});
+        removed = scene.removedOf(w, doc.refs().prefabs, e) catch .{};
+    }
+
+    if (!editable) c.igBeginDisabled(true);
+    if (c.igButton("Duplicate")) ed.report("duplicate", doDuplicate(ed, sid));
+    c.igSameLine();
+    if (c.igButton("Delete")) ed.report("delete", doc.deleteEntity(sid));
+    if (!editable) c.igEndDisabled();
+    c.igSameLine();
+    if (!editable) c.igBeginDisabled(true);
+    if (c.igButton("Add component...")) _ = c.igOpenPopup("add_component", 0);
+    if (c.igBeginPopup("add_component", 0)) {
+        var any = false;
+        for (doc.reg.entries, 0..) |*en, i| {
+            if (w.hasId(e, doc.reg.ids[i]) or doc.isDerived(e, i)) continue;
+            any = true;
+            var lb: [96]u8 = undefined;
+            if (c.igSelectable(ig.labelf(&lb, "{s}", .{en.name}).ptr)) {
+                ed.report("add component", doc.addComponent(sid, en.name));
+            }
+        }
+        if (!any) ig.textColoredf(dim, "every component is there", .{});
+        c.igEndPopup();
+    }
+    if (!editable) c.igEndDisabled();
+    c.igSeparator();
+
+    if (!editable) ig.textColoredf(dim, "The game is running: values are live, edits are off.", .{});
+
+    // ---- components
+    const prefab_node = w.has(scene.PrefabLink, e) or w.has(scene.PrefabChild, e);
+    for (doc.reg.entries, 0..) |*en, i| {
+        if (!w.hasId(e, doc.reg.ids[i])) continue;
+        drawComponent(ed, sid, e, i, en, prefab_node, editable);
+    }
+    // Components the prefab has and this entity removed.
+    var any_removed = false;
+    for (doc.reg.entries, 0..) |*en, i| {
+        if (!removed.has(i)) continue;
+        if (!any_removed) {
+            c.igSeparatorText("Removed from the prefab");
+            any_removed = true;
+        }
+        var lb: [96]u8 = undefined;
+        ig.textColoredf(dim, "{s}", .{en.name});
+        c.igSameLine();
+        if (!editable) c.igBeginDisabled(true);
+        if (c.igSmallButton(ig.labelf(&lb, "Restore##{s}", .{en.name}).ptr)) ed.report("restore", doc.restoreComponent(sid, en.name));
+        if (!editable) c.igEndDisabled();
+    }
+}
+
+fn doDuplicate(ed: *Editor, sid: u32) @import("doc.zig").Error!void {
+    const n = try ed.doc.duplicateEntity(sid);
+    ed.scroll_hierarchy_to = n;
+}
+
+fn drawComponent(ed: *Editor, sid: u32, e: Entity, entry: usize, en: *const scene.Entry, prefab_node: bool, editable: bool) void {
+    const doc = &ed.doc;
+    const w = doc.world();
+    const derived = doc.isDerived(e, entry);
+    var origin_kind: ?scene.OriginKind = null;
+    if (prefab_node) {
+        if (scene.originOf(w, doc.refs().prefabs, e, entry, "")) |o| origin_kind = o.kind else |_| {}
+    }
+    const added = origin_kind != null and origin_kind.? == .added;
+    const overridden = origin_kind != null and (origin_kind.? == .overridden or added);
+
+    c.igPushIDInt(@intCast(entry));
+    defer c.igPopID();
+    var hb: [128]u8 = undefined;
+    const suffix: []const u8 = if (derived) "  (derived)" else if (added) "  (added)" else if (overridden) "  (overridden)" else "";
+    if (overridden) c.igPushStyleColorImVec4(c.ImGuiCol_Text, accent);
+    const open = c.igCollapsingHeader(ig.labelf(&hb, "{s}{s}###hdr", .{ en.name, suffix }).ptr, c.ImGuiTreeNodeFlags_DefaultOpen);
+    if (overridden) c.igPopStyleColor();
+
+    if (c.igBeginPopupContextItemEx("comp_menu", c.ImGuiPopupFlags_MouseButtonRight)) {
+        const can_edit = editable and !derived;
+        if (!can_edit) c.igBeginDisabled(true);
+        if (c.igMenuItemEx("Remove component", null, false, true)) ed.report("remove component", doc.removeComponent(sid, en.name));
+        if (c.igMenuItemEx("Revert to prefab", null, false, overridden and !added)) ed.report("revert", doc.revert(sid, en.name, ""));
+        if (!can_edit) c.igEndDisabled();
+        c.igEndPopup();
+    }
+    if (!open) return;
+    const live = w.componentBytes(e, doc.reg.ids[entry]) orelse return;
+    if (en.fields.fields.len == 0) {
+        ig.textColoredf(dim, "(no fields)", .{});
+        return;
+    }
+    var ctx: Ctx = .{ .ed = ed, .sid = sid, .e = e, .entry = entry, .prefab = prefab_node and !added, .readonly = derived or !editable };
+    const before = doc.takeBefore(e, entry) catch return;
+    defer doc.freeBytes(before);
+
+    if (ctx.readonly) c.igBeginDisabled(true);
+    if (c.igBeginTable("fields", 3, c.ImGuiTableFlags_Resizable | c.ImGuiTableFlags_SizingStretchProp | c.ImGuiTableFlags_NoSavedSettings)) {
+        c.igTableSetupColumnEx("name", c.ImGuiTableColumnFlags_WidthStretch, 0.42, 0);
+        c.igTableSetupColumnEx("value", c.ImGuiTableColumnFlags_WidthStretch, 0.58, 0);
+        c.igTableSetupColumnEx("revert", c.ImGuiTableColumnFlags_WidthFixed, 22, 0);
+        for (en.fields.fields) |*f| {
+            ctx.path_len = 0;
+            drawField(&ctx, f, live[f.offset..][0..f.size], true);
+        }
+        c.igEndTable();
+    }
+    if (ctx.readonly) c.igEndDisabled();
+
+    if (ctx.changed) {
+        const active = c.igIsAnyItemActive();
+        var lb: [64]u8 = undefined;
+        doc.commit(sid, entry, before, active, ig.labelf(&lb, "Edit {s}", .{en.name})) catch |err| console.err("edit: {s}", .{@errorName(err)});
+    }
+}
+
+fn pushPath(ctx: *Ctx, name: []const u8) usize {
+    const old = ctx.path_len;
+    if (ctx.path_len > 0 and ctx.path_len < ctx.path.len) {
+        ctx.path[ctx.path_len] = '.';
+        ctx.path_len += 1;
+    }
+    const n = @min(name.len, ctx.path.len - ctx.path_len);
+    @memcpy(ctx.path[ctx.path_len..][0..n], name[0..n]);
+    ctx.path_len += n;
+    return old;
+}
+
+fn originOf(ctx: *Ctx) ?scene.Origin {
+    if (!ctx.prefab) return null;
+    const ed = ctx.ed;
+    return scene.originOf(ed.doc.world(), ed.doc.refs().prefabs, ctx.e, ctx.entry, ctx.path[0..ctx.path_len]) catch null;
+}
+
+/// Draws the label in bold when it is an override: the default font has no bold, so the text is
+/// drawn twice, a pixel apart.
+fn boldLabel(label: [:0]const u8, bold: bool) void {
+    if (!bold) {
+        c.igAlignTextToFramePadding();
+        c.igTextUnformatted(label.ptr);
+        return;
+    }
+    c.igAlignTextToFramePadding();
+    const p = c.igGetCursorScreenPos();
+    const dl = c.igGetWindowDrawList();
+    const col = c.igColorConvertFloat4ToU32(accent);
+    c.ImDrawList_AddText(dl, p, col, label.ptr);
+    c.ImDrawList_AddText(dl, ig.v2(p.x + 0.9, p.y), col, label.ptr);
+    const sz = c.igCalcTextSize(label.ptr);
+    c.igDummy(ig.v2(sz.x + 1, sz.y));
+}
+
+fn drawField(ctx: *Ctx, f: *const Field, bytes: []u8, top: bool) void {
+    _ = top;
+    const old_len = pushPath(ctx, f.name);
+    defer ctx.path_len = old_len;
+    c.igPushIDInt(@intCast(f.offset));
+    c.igPushID(f.name.ptr);
+    defer {
+        c.igPopID();
+        c.igPopID();
+    }
+    var lbuf: [96]u8 = undefined;
+    const label = ig.labelf(&lbuf, "{s}", .{f.name});
+
+    const origin = originOf(ctx);
+    const overridden = origin != null and (origin.?.kind == .overridden);
+
+    c.igTableNextRow();
+    _ = c.igTableSetColumnIndex(0);
+
+    switch (f.kind) {
+        .@"struct" => {
+            if (overridden) c.igPushStyleColorImVec4(c.ImGuiCol_Text, accent);
+            const open = c.igTreeNodeEx(label.ptr, c.ImGuiTreeNodeFlags_DefaultOpen | c.ImGuiTreeNodeFlags_SpanFullWidth);
+            if (overridden) c.igPopStyleColor();
+            if (open) {
+                for (f.fields) |*sf| drawField(ctx, sf, bytes[sf.offset..][0..sf.size], false);
+                c.igTreePop();
+            }
+            return;
+        },
+        .array, .slice => {
+            const n: usize = if (f.kind == .array) f.len else fields.sliceOf(bytes).len;
+            var hb: [128]u8 = undefined;
+            if (overridden) c.igPushStyleColorImVec4(c.ImGuiCol_Text, accent);
+            const open = c.igTreeNodeEx(ig.labelf(&hb, "{s}  [{d}]###arr", .{ f.name, n }).ptr, c.ImGuiTreeNodeFlags_SpanFullWidth);
+            if (overridden) c.igPopStyleColor();
+            if (open) {
+                const e = f.elem.?;
+                const base: []u8 = if (f.kind == .array) bytes else blk: {
+                    const sl = fields.sliceOf(bytes);
+                    break :blk sl.ptr[0 .. sl.len * e.size];
+                };
+                const shown = @min(n, 64);
+                for (0..shown) |i| {
+                    var eb: [24]u8 = undefined;
+                    const el = Field{ .name = ig.labelf(&eb, "[{d}]", .{i}), .kind = e.kind, .type_name = e.type_name, .offset = 0, .size = e.size, .hint = f.hint, .names = e.names, .fields = e.fields, .elem = e.elem, .len = e.len, .bits = e.bits, .signed = e.signed };
+                    c.igPushIDInt(@intCast(i));
+                    drawElem(ctx, &el, base[i * e.size ..][0..e.size], overridden);
+                    c.igPopID();
+                }
+                if (n > shown) ig.textColoredf(dim, "... {d} more", .{n - shown});
+                c.igTreePop();
+            }
+            return;
+        },
+        else => {},
+    }
+    drawLeafRow(ctx, f, bytes, label, origin);
+}
+
+/// An element of an array or slice: a row without its own path or revert button.
+fn drawElem(ctx: *Ctx, f: *const Field, bytes: []u8, overridden: bool) void {
+    c.igTableNextRow();
+    _ = c.igTableSetColumnIndex(0);
+    boldLabel(@ptrCast(f.name.ptr[0..f.name.len :0]), overridden);
+    _ = c.igTableSetColumnIndex(1);
+    c.igSetNextItemWidth(-std.math.floatMin(f32));
+    if (widget(ctx, f, bytes)) ctx.changed = true;
+}
+
+fn drawLeafRow(ctx: *Ctx, f: *const Field, bytes: []u8, label: [:0]const u8, origin: ?scene.Origin) void {
+    const overridden = origin != null and origin.?.kind == .overridden;
+    boldLabel(label, overridden);
+    if (c.igIsItemHovered(0) and origin != null) {
+        if (origin.?.prefab) |p| {
+            var tb: [200]u8 = undefined;
+            const what: []const u8 = switch (origin.?.kind) {
+                .inherited => "inherited from",
+                .overridden => "overrides",
+                .added => "added here",
+                .removed => "removed from",
+            };
+            c.igSetTooltip(ig.labelf(&tb, "{s} {s}", .{ what, p }).ptr);
+        }
+    }
+    _ = c.igTableSetColumnIndex(1);
+    c.igSetNextItemWidth(-std.math.floatMin(f32));
+    if (widget(ctx, f, bytes)) ctx.changed = true;
+    if (f.kind == .string) assetMark(ctx, f, bytes);
+    _ = c.igTableSetColumnIndex(2);
+    if (overridden) {
+        if (c.igSmallButton("R")) {
+            const path = ctx.path[0..ctx.path_len];
+            ctx.ed.report("revert", ctx.ed.doc.revert(ctx.sid, ctx.ed.doc.reg.entries[ctx.entry].name, path));
+        }
+        if (c.igIsItemHovered(0)) c.igSetTooltip("Revert to the prefab's value");
+    }
+}
+
+fn assetMark(ctx: *Ctx, f: *const Field, bytes: []u8) void {
+    const kind = f.hint.asset orelse return;
+    const sl = fields.sliceOf(bytes);
+    if (sl.len == 0) return;
+    const check = ctx.ed.opts.asset_exists orelse defaultAssetExists;
+    const ok = check(sl.ptr[0..sl.len]);
+    c.igSameLine();
+    if (ok) {
+        ig.textColoredf(ig.v4(0.4, 0.85, 0.5, 1), "{s}", .{@tagName(kind)});
+    } else ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "missing", .{});
+}
+
+fn defaultAssetExists(path: []const u8) bool {
+    return fileio.assetExists(path);
+}
+
+/// One value widget. Returns true when the bytes changed.
+fn widget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
+    switch (f.kind) {
+        .bool => return c.igCheckbox("##v", @ptrCast(bytes.ptr)),
+        .int => return intWidget(f, bytes),
+        .float => {
+            if (f.size == 8) {
+                var v: f64 = fields.readFloat(f, bytes);
+                const ch = c.igDragScalarEx("##v", c.ImGuiDataType_Double, &v, hintSpeed(f), null, null, "%.3f", 0);
+                if (ch) fields.writeFloat(f, bytes, v);
+                return ch;
+            }
+            const p: *f32 = @ptrCast(@alignCast(bytes.ptr));
+            return c.igDragFloatEx("##v", p, hintSpeed(f), f.hint.min orelse 0, f.hint.max orelse 0, "%.3f", 0);
+        },
+        .@"enum" => return enumWidget(f, bytes),
+        .vec2 => {
+            const p: *[2]f32 = @ptrCast(@alignCast(bytes.ptr));
+            return c.igDragFloat2Ex("##v", p, hintSpeed(f), f.hint.min orelse 0, f.hint.max orelse 0, "%.2f", 0);
+        },
+        .color => {
+            const p: *[4]f32 = @ptrCast(@alignCast(bytes.ptr));
+            return c.igColorEdit4("##v", p, c.ImGuiColorEditFlags_AlphaBar | c.ImGuiColorEditFlags_Float);
+        },
+        .rect => {
+            const p: *[4]f32 = @ptrCast(@alignCast(bytes.ptr));
+            return c.igDragFloat4Ex("##v", p, hintSpeed(f), f.hint.min orelse 0, f.hint.max orelse 0, "%.2f", 0);
+        },
+        .entity => return entityWidget(ctx, f, bytes),
+        .string => return stringWidget(ctx, f, bytes),
+        .optional => return optionalWidget(ctx, f, bytes),
+        .@"union" => return unionWidget(ctx, f, bytes),
+        .void => {
+            ig.textColoredf(dim, "(tag)", .{});
+            return false;
+        },
+        .@"struct" => {
+            var changed = false;
+            for (f.fields) |*sf| {
+                if (widget(ctx, sf, bytes[sf.offset..][0..sf.size])) changed = true;
+            }
+            return changed;
+        },
+        .array, .slice => {
+            ig.textColoredf(dim, "{s}", .{f.type_name});
+            return false;
+        },
+    }
+}
+
+fn hintSpeed(f: *const Field) f32 {
+    return f.hint.step orelse 0.1;
+}
+
+fn intWidget(f: *const Field, bytes: []u8) bool {
+    const dt: c.ImGuiDataType = switch (f.size) {
+        1 => if (f.signed) c.ImGuiDataType_S8 else c.ImGuiDataType_U8,
+        2 => if (f.signed) c.ImGuiDataType_S16 else c.ImGuiDataType_U16,
+        4 => if (f.signed) c.ImGuiDataType_S32 else c.ImGuiDataType_U32,
+        else => if (f.signed) c.ImGuiDataType_S64 else c.ImGuiDataType_U64,
+    };
+    const speed: f32 = f.hint.step orelse 0.2;
+    var scratch: [8]u8 align(8) = @splat(0);
+    @memcpy(scratch[0..f.size], bytes[0..f.size]);
+    const ch = c.igDragScalarEx("##v", dt, &scratch, speed, null, null, null, 0);
+    if (ch) {
+        const bits_size: usize = f.size;
+        @memcpy(bytes[0..bits_size], scratch[0..bits_size]);
+    }
+    return ch;
+}
+
+fn enumWidget(f: *const Field, bytes: []u8) bool {
+    const v = fields.readInt(f, bytes);
+    const idx: usize = fields.enumIndex(f, v) orelse f.names.len;
+    var pb: [64]u8 = undefined;
+    const preview = if (idx < f.names.len) ig.labelf(&pb, "{s}", .{f.names[idx]}) else ig.labelf(&pb, "{d}", .{v});
+    var changed = false;
+    if (c.igBeginCombo("##v", preview.ptr, 0)) {
+        for (f.names, 0..) |n, i| {
+            var nb: [64]u8 = undefined;
+            if (c.igSelectableEx(ig.labelf(&nb, "{s}", .{n}).ptr, i == idx, 0, ig.v2(0, 0))) {
+                fields.writeInt(f, bytes, f.values[i]);
+                changed = true;
+            }
+        }
+        c.igEndCombo();
+    }
+    return changed;
+}
+
+fn stringWidget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
+    _ = f;
+    var buf: [256:0]u8 = @splat(0);
+    const sl = fields.sliceOf(bytes);
+    const n = @min(sl.len, buf.len - 1);
+    if (n > 0) @memcpy(buf[0..n], sl.ptr[0..n]);
+    if (c.igInputText("##v", &buf, buf.len, 0)) {
+        const text = std.mem.sliceTo(&buf, 0);
+        const dup = ctx.ed.doc.pool.allocator().dupe(u8, text) catch return false;
+        fields.setSlice(bytes, dup.ptr, dup.len);
+        return true;
+    }
+    return false;
+}
+
+/// A union: a combo for the variant, then the payload's widgets.
+fn unionWidget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
+    const idx = fields.unionIndex(f, bytes);
+    var pb: [64]u8 = undefined;
+    var changed = false;
+    if (c.igBeginCombo("##variant", ig.labelf(&pb, "{s}", .{f.names[idx]}).ptr, 0)) {
+        for (f.names, 0..) |n, i| {
+            var nb: [64]u8 = undefined;
+            if (c.igSelectableEx(ig.labelf(&nb, "{s}", .{n}).ptr, i == idx, 0, ig.v2(0, 0))) {
+                if (i != idx) {
+                    fields.setUnionIndex(f, bytes, i);
+                    changed = true;
+                }
+            }
+        }
+        c.igEndCombo();
+    }
+    const now = fields.unionIndex(f, bytes);
+    const pf = &f.fields[now];
+    if (pf.kind != .void) {
+        c.igSetNextItemWidth(-std.math.floatMin(f32));
+        if (widget(ctx, pf, fields.unionPayload(f, bytes))) changed = true;
+    }
+    return changed;
+}
+
+fn optionalWidget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
+    var present = fields.optionalPresent(f, bytes);
+    var changed = false;
+    if (c.igCheckbox("##has", &present)) {
+        fields.setOptionalPresent(f, bytes, present);
+        changed = true;
+    }
+    if (present) {
+        c.igSameLine();
+        c.igSetNextItemWidth(-std.math.floatMin(f32));
+        if (widget(ctx, f.elem.?, fields.optionalPayload(f, bytes))) changed = true;
+    }
+    return changed;
+}
+
+fn entityWidget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
+    _ = f;
+    const ed = ctx.ed;
+    const doc = &ed.doc;
+    const ent: *Entity = @ptrCast(@alignCast(bytes.ptr));
+    var pb: [128]u8 = undefined;
+    const preview: [:0]const u8 = if (ent.isNull() or !doc.world().isAlive(ent.*)) ig.labelf(&pb, "None", .{}) else blk: {
+        var lb: [96]u8 = undefined;
+        break :blk ig.labelf(&pb, "{s}", .{doc.labelOf(&lb, ent.*)});
+    };
+    var changed = false;
+    if (c.igBeginCombo("##v", preview.ptr, 0)) {
+        c.igSetNextItemWidth(-std.math.floatMin(f32));
+        _ = c.igInputTextWithHint("##filter", "filter", &ed.entity_filter, ed.entity_filter.len, 0);
+        if (c.igSelectableEx("None", ent.isNull(), 0, ig.v2(0, 0))) {
+            ent.* = Entity.null_entity;
+            changed = true;
+        }
+        const filter = std.mem.sliceTo(&ed.entity_filter, 0);
+        var shown: usize = 0;
+        for (ed.items.items) |it| {
+            var lb: [96]u8 = undefined;
+            const text = doc.labelOf(&lb, it.e);
+            if (filter.len > 0 and ig.indexOfIgnoreCase(text, filter) == null) continue;
+            shown += 1;
+            if (shown > 300) break;
+            var sb: [128]u8 = undefined;
+            c.igPushIDInt(@intCast(it.sid));
+            if (c.igSelectableEx(ig.labelf(&sb, "{s}", .{text}).ptr, ent.eql(it.e), 0, ig.v2(0, 0))) {
+                ent.* = it.e;
+                changed = true;
+            }
+            c.igPopID();
+        }
+        c.igEndCombo();
+    }
+    return changed;
+}

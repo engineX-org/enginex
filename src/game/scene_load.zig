@@ -51,12 +51,26 @@ pub const Facts = struct {
     }
 };
 
+/// Scene text to load instead of the file (the editor's current scene). Null: read the file.
+var override: ?[:0]u8 = null;
+
+/// Makes `load` read `bytes` instead of `scenes/chapter1.zon`, until the process ends. The editor sets it.
+pub fn setOverride(bytes: []const u8) void {
+    const copy = scene.loader_dupeZ(alloc, bytes) catch @panic("oom");
+    if (override) |old| alloc.free(old);
+    override = copy;
+}
+
 /// Loads the scene and builds the world. Stops with the message (file, line, column) when the file is
 /// wrong: there is no game without it.
 pub fn load(g: *Game) void {
     g.prefabs = scene.Prefabs.init(alloc, types.registry(), types.source());
     var diag: scene.Diag = .{};
-    g.scene_loaded = scene.load(&g.world, &g.prefabs, types.scene_path, .{ .diag = &diag }) catch |err|
+    const loaded = if (override) |bytes|
+        scene.loadBytes(&g.world, &g.prefabs, types.scene_path, bytes, .{ .diag = &diag })
+    else
+        scene.load(&g.world, &g.prefabs, types.scene_path, .{ .diag = &diag });
+    g.scene_loaded = loaded catch |err|
         std.debug.panic("cannot load {s}: {s}\n{s}", .{ types.scene_path, @errorName(err), diag.message() });
     finalize(g, &g.scene_loaded.?);
     spawnPlanks(g);

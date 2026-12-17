@@ -59,6 +59,23 @@ pub const Config = struct {
     render_graph: gfx.GraphSource,
 };
 
+/// An editor that hosts the frame (see `editor/`). The app loop asks it before each tick and frame,
+/// and hands it the window events.
+pub const EditorHooks = struct {
+    ctx: *anyopaque,
+    /// After the game's `init`.
+    init: *const fn (ctx: *anyopaque) void,
+    shutdown: *const fn (ctx: *anyopaque) void,
+    /// True when the editor used the event (the game does not see it).
+    event: *const fn (ctx: *anyopaque, ev: *const sapp.Event) bool,
+    /// Whether the game runs its ticks this frame. When it does not, the frame draws the state of the last tick.
+    ticking: *const fn (ctx: *anyopaque) bool,
+    /// Once per frame after `gfx.beginFrame` and before the game records its frame: builds the interface.
+    frame: *const fn (ctx: *anyopaque, dt: f64) void,
+    logger: sokol.app.Logger = .{},
+};
+pub var editor_hooks: ?EditorHooks = null;
+
 var game: Game = undefined;
 var cfg: Config = undefined;
 var acc: f64 = 0;
@@ -136,6 +153,7 @@ fn initCb() callconv(.c) void {
     audio.init(cfg.audio);
     input.gamepad.init(true);
     game.init(game.ctx);
+    if (editor_hooks) |h| h.init(h.ctx);
     last = stm.now();
     if (cfg.lockstep) prof.useFixedClock(1_000_000_000);
 }
@@ -151,13 +169,14 @@ fn frameCb() callconv(.c) void {
     var dt = stm.sec(stm.diff(now, last));
     last = now;
     if (dt > 0.25) dt = 0.25;
+    const ticking = if (editor_hooks) |h| h.ticking(h.ctx) else true;
     if (cfg.lockstep) {
         dt = TICK;
         acc = TICK;
         prof.advanceClock(16_666_667);
-    } else acc += dt;
+    } else if (ticking) acc += dt else acc = 0;
     var ticks: u32 = 0;
-    while (acc >= TICK) {
+    while (ticking and acc >= TICK) {
         if (cfg.max_ticks_per_frame) |limit| {
             if (ticks >= limit) {
                 acc = @mod(acc, TICK);
@@ -175,8 +194,9 @@ fn frameCb() callconv(.c) void {
     }
     const zr = prof.zone("render.record");
     gfx.beginFrame();
+    if (editor_hooks) |h| h.frame(h.ctx, dt);
     // Lockstep draws the state of the tick that just ran, not a blend with the one before.
-    game.render(game.ctx, if (cfg.lockstep) 1.0 else @floatCast(acc / TICK), @floatCast(dt));
+    game.render(game.ctx, if (cfg.lockstep or !ticking) 1.0 else @floatCast(acc / TICK), @floatCast(dt));
     zr.end();
     const zs = prof.zone("render.submit");
     gfx.endFrame();
@@ -189,6 +209,11 @@ fn frameCb() callconv(.c) void {
 }
 
 fn eventCb(ev: [*c]const sapp.Event) callconv(.c) void {
+    if (editor_hooks) |h| {
+        if (h.event(h.ctx, ev)) return;
+        input.onEvent(ev);
+        return;
+    }
     if (prof.enabled and ev.*.type == .KEY_DOWN and ev.*.key_code == .F3) {
         if (!ev.*.key_repeat) prof.toggleOverlay();
         return;
@@ -199,6 +224,7 @@ fn eventCb(ev: [*c]const sapp.Event) callconv(.c) void {
 fn cleanupCb() callconv(.c) void {
     finishBench(true);
     game.shutdown(game.ctx);
+    if (editor_hooks) |h| h.shutdown(h.ctx);
     audio.shutdown();
     sokol.gfx.shutdown();
 }
@@ -249,7 +275,7 @@ pub fn run(g: Game, c: Config) u8 {
         .high_dpi = true,
         .metal = .{ .disable_display_sync = !c.vsync },
         .window_title = c.title,
-        .logger = .{ .func = sokol.log.func },
+        .logger = if (editor_hooks) |h| h.logger else .{ .func = sokol.log.func },
     });
     return exit_code;
 }
