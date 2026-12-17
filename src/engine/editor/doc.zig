@@ -23,6 +23,7 @@ const fields = @import("fields.zig");
 const console = @import("console.zig");
 const host_mod = @import("host.zig");
 const sokol_time = @import("sokol").time;
+const transform = @import("../transform.zig");
 
 const Allocator = std.mem.Allocator;
 const Entity = ecs.Entity;
@@ -51,6 +52,17 @@ pub const Error = error{
     NoSuchTab,
     /// The entity is not the root of a prefab instance.
     NotAnInstance,
+    /// The new parent is the entity or below it.
+    Cycle,
+    /// The entity has no `Transform2D`, so it cannot have a parent.
+    NoTransform,
+    /// Saving a selection: an entity inside points at one outside (or the other way round), so the
+    /// file would not stand on its own.
+    ReferencesOutside,
+    /// A scene file name must end in `.scene` and stay below the source directory.
+    BadPath,
+    /// The tab is a prefab instance: it has no scene of its own to save under a new name.
+    NotAScene,
 };
 
 pub const Options = struct {
@@ -128,6 +140,12 @@ pub const Doc = struct {
     active_tab: usize = 0,
     /// A prefab or style file was written: the next rebuild reads the files again.
     files_changed: bool = false,
+    /// Scene files this document wrote (a selection saved as a scene), served before the game's
+    /// source so the next rebuild sees them whether or not the source is the disk.
+    written: std.ArrayList(scene.EmbeddedFile) = .empty,
+    written_source: scene.EmbeddedSource = .{ .files = &.{} },
+    layered_source: scene.LayeredSource = undefined,
+    original_source: ?scene.Source = null,
 
     pub fn init(gpa: Allocator, host: Host, opts: Options) Doc {
         return .{
@@ -140,6 +158,7 @@ pub const Doc = struct {
     }
 
     pub fn deinit(d: *Doc) void {
+        d.written.deinit(d.gpa);
         d.clearStack(&d.undo_stack);
         d.clearStack(&d.redo_stack);
         d.undo_stack.deinit(d.gpa);
@@ -396,6 +415,33 @@ pub const Doc = struct {
         const bytes = try d.sceneBytes();
         defer d.gpa.free(bytes);
         d.reloadTimed(bytes);
+    }
+
+    // ------------------------------------------------------------------ hierarchy edits
+
+    /// Makes `parent` (a scene id, or null for the scene's top level) the parent of `sid`. With
+    /// `.world` the entity stays where it is in the world (its local transform is recomputed), with
+    /// `.local` its local transform stays and it moves with the new parent. One undo step. A parent
+    /// that is the entity or below it is `error.Cycle`.
+    pub fn reparent(d: *Doc, sid: u32, parent: ?u32, keep: transform.Keep) Error!void {
+        const e = d.entity(sid) orelse return error.NoSuchEntity;
+        if (parent) |ps| _ = d.entity(ps) orelse return error.NoSuchEntity;
+        if (d.parentOf(e)) |cur| {
+            if (parent != null and d.entity(parent.?).?.eql(cur)) return;
+        } else if (parent == null) return;
+        const Ctx = struct { sid: u32, parent: ?u32, keep: transform.Keep };
+        _ = try d.structural(if (keep == .world) "Reparent" else "Reparent (keep local)", Ctx{ .sid = sid, .parent = parent, .keep = keep }, struct {
+            fn run(c: Ctx, dd: *Doc) Error!?u32 {
+                const ent = dd.entity(c.sid).?;
+                const par: ?Entity = if (c.parent) |ps| dd.entity(ps) else null;
+                transform.setParent(dd.world(), ent, par, c.keep) catch |err| return switch (err) {
+                    error.Cycle => error.Cycle,
+                    error.NoTransform => error.NoTransform,
+                    error.Dead => error.NoSuchEntity,
+                };
+                return c.sid;
+            }
+        }.run);
     }
 
     // ------------------------------------------------------------------ structural edits
@@ -1130,7 +1176,7 @@ pub const Doc = struct {
             console.err("{s} changed on disk after the scene loaded it; reload the scene before reverting", .{link.path});
             return error.StalePrefab;
         }
-        _ = try d.structural("Revert all to prefab", sid, struct {
+        _ = try d.structural("Revert to scene file", sid, struct {
             fn run(id: u32, dd: *Doc) Error!?u32 {
                 try dd.revertTree(dd.entity(id).?);
                 return id;
@@ -1279,6 +1325,269 @@ pub const Doc = struct {
         }
         d.dirty = false;
         console.info("saved {s} ({d} bytes)", .{ path, bytes.len });
+    }
+
+    // ------------------------------------------------------------------ new scene, save as
+
+    pub const empty_scene = ".{\n    .version = 1,\n    .entities = .{\n    },\n}\n";
+
+    /// A new empty scene in a tab of its own, named `scenes/new_scene.scene` (or `..._2`, ...) until
+    /// it is saved under another name. It is not a file yet: `save` or `saveAs` write it. Returns the
+    /// tab's index.
+    pub fn newScene(d: *Doc) Error!usize {
+        if (d.mode != .edit) return error.NotInEditMode;
+        try d.ensureTabs();
+        var n: u32 = 1;
+        var buf: [96]u8 = undefined;
+        const path = while (true) : (n += 1) {
+            const cand = if (n == 1) std.fmt.bufPrint(&buf, "scenes/new_scene.scene", .{}) catch unreachable else std.fmt.bufPrint(&buf, "scenes/new_scene_{d}.scene", .{n}) catch unreachable;
+            var taken = false;
+            for (d.tabs.items) |t| taken = taken or std.mem.eql(u8, t.path, cand);
+            if (!taken and !d.fileExists(cand)) break cand;
+        };
+        const owned = try d.pool.allocator().dupe(u8, path);
+        const text = try d.gpa.dupe(u8, empty_scene);
+        errdefer d.gpa.free(text);
+        try d.tabs.append(d.gpa, .{ .path = owned, .kind = .scene, .text = text, .dirty = true });
+        const idx = d.tabs.items.len - 1;
+        try d.switchTab(idx);
+        return idx;
+    }
+
+    fn fileExists(d: *Doc, path: []const u8) bool {
+        if (d.refs().prefabs.source.read(d.gpa, path)) |b| {
+            d.gpa.free(b);
+            return true;
+        }
+        return false;
+    }
+
+    fn checkScenePath(path: []const u8) Error!void {
+        if (!std.mem.endsWith(u8, path, ".scene") or path.len <= ".scene".len) return error.BadPath;
+        if (path[0] == '/' or std.mem.indexOf(u8, path, "..") != null or std.mem.indexOfScalar(u8, path, '\\') != null) return error.BadPath;
+    }
+
+    fn writeSceneFile(d: *Doc, path: []const u8, bytes: []const u8) Error!void {
+        var buf: [1024]u8 = undefined;
+        const full = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ d.opts.source_dir, path }, 0) catch return error.SaveFailed;
+        fileio.makeParentDirs(full);
+        if (!fileio.writeFile(full, bytes)) {
+            console.err("cannot write {s}", .{full});
+            return error.SaveFailed;
+        }
+        console.info("saved {s} ({d} bytes)", .{ full, bytes.len });
+    }
+
+    /// Serves `bytes` as the file `path` to the game's prefab cache from now on (the file was just
+    /// written; the game's own source may not be the folder it went to).
+    fn overlay(d: *Doc, path: []const u8, bytes: []const u8) Error!void {
+        const owned_path = try d.pool.allocator().dupe(u8, path);
+        const owned = try scene.loader_dupeZ(d.pool.allocator(), bytes);
+        var replaced = false;
+        for (d.written.items) |*f| {
+            if (std.mem.eql(u8, f.path, path)) {
+                f.bytes = owned;
+                replaced = true;
+            }
+        }
+        if (!replaced) try d.written.append(d.gpa, .{ .path = owned_path, .bytes = owned });
+        d.written_source = .{ .files = d.written.items };
+        const prefabs = d.refs().prefabs;
+        if (d.original_source == null) d.original_source = prefabs.source;
+        d.layered_source = .{ .first = d.written_source.source(), .second = d.original_source.? };
+        prefabs.source = d.layered_source.source();
+        d.files_changed = true;
+    }
+
+    /// Writes the active scene tab under `path` (relative to the source directory, ending in `.scene`)
+    /// and keeps editing it under that name. The scene is written as it is now; the old file stays.
+    pub fn saveAs(d: *Doc, path: []const u8) Error!void {
+        if (d.mode != .edit) return error.NotInEditMode;
+        try checkScenePath(path);
+        if (d.isPrefabTab()) return error.NotAScene;
+        try d.closeEdit();
+        const bytes = try d.sceneBytes();
+        defer d.gpa.free(bytes);
+        try d.writeSceneFile(path, bytes);
+        try d.overlay(path, bytes);
+        const owned = try d.pool.allocator().dupe(u8, path);
+        if (d.tabs.items.len == 0) {
+            d.opts.scene_path = owned;
+        } else {
+            d.tabs.items[d.active_tab].path = owned;
+            if (d.active_tab == 0) d.opts.scene_path = owned;
+        }
+        d.dirty = false;
+    }
+
+    const SelectionCtx = struct { sid: u32, path: []const u8 };
+
+    /// The entities that go into a selection saved as a scene: the entity, its `ChildOf` descendants
+    /// and the prefab trees of all of them.
+    fn selectionSet(d: *Doc, root: Entity, out: *std.ArrayList(Entity)) Error!void {
+        var desc: std.ArrayList(Entity) = .empty;
+        defer desc.deinit(d.gpa);
+        try d.descendantsOf(root, &desc);
+        for (desc.items) |x| try d.treeOf(x, out);
+    }
+
+    fn inSet(set: []const Entity, e: Entity) bool {
+        for (set) |x| if (x.eql(e)) return true;
+        return false;
+    }
+
+    const RefCheck = struct {
+        set: []const Entity,
+        inside: bool,
+        bad: bool = false,
+        root: Entity,
+        parent_of_root: Entity,
+
+        pub fn visit(c: *RefCheck, f: *const scene.Field, bytes: []u8) void {
+            if (f.kind != .entity) return;
+            const ent: *const Entity = @ptrCast(@alignCast(bytes.ptr));
+            if (ent.isNull()) return;
+            if (c.inside) {
+                // From inside: only the root's own parent may point out.
+                if (!inSet(c.set, ent.*) and !ent.eql(c.parent_of_root)) c.bad = true;
+            } else {
+                // From outside: only the root may be pointed at.
+                if (inSet(c.set, ent.*) and !ent.eql(c.root)) c.bad = true;
+            }
+        }
+    };
+
+    /// Writes the entity `sid` with its children and prefab trees as a scene file at `path` (relative to
+    /// the source directory, ending in `.scene`) and replaces it with an instance of that file, which
+    /// keeps its scene id, name, parent and place. The file's first entity is the instance root; its
+    /// own transform starts at the origin and the instance carries the entity's. References from the
+    /// selection to the rest of the scene, and from the rest to anything but the root, are refused
+    /// (`error.ReferencesOutside`). One undo step. Returns the scene id of the instance.
+    pub fn saveSelectionAsScene(d: *Doc, sid: u32, path: []const u8) Error!u32 {
+        if (d.mode != .edit) return error.NotInEditMode;
+        try checkScenePath(path);
+        const e = d.entity(sid) orelse return error.NoSuchEntity;
+        if (d.world().has(scene.PrefabChild, e)) return error.IsTreeChild;
+        const r = (try d.structural("Save selection as scene", SelectionCtx{ .sid = sid, .path = path }, struct {
+            fn run(c: SelectionCtx, dd: *Doc) Error!?u32 {
+                try dd.selectionToScene(c.sid, c.path);
+                return c.sid;
+            }
+        }.run)).?;
+        return r;
+    }
+
+    fn selectionToScene(d: *Doc, sid: u32, path: []const u8) Error!void {
+        const w = d.world();
+        const rf = d.refs();
+        const root = d.entity(sid).?;
+        var set: std.ArrayList(Entity) = .empty;
+        defer set.deinit(d.gpa);
+        try d.selectionSet(root, &set);
+        // What stays outside and what the root hangs from.
+        const old_parent: Entity = d.parentOf(root) orelse Entity.null_entity;
+        const old_local: ?transform.Transform2D = if (w.get(transform.Transform2D, root)) |t| t.* else null;
+
+        // The file must stand on its own.
+        var chk: RefCheck = .{ .set = set.items, .inside = true, .root = root, .parent_of_root = old_parent };
+        for (set.items) |x| {
+            for (d.reg.entries, 0..) |*en, i| {
+                const b = w.componentBytes(x, d.reg.ids[i]) orelse continue;
+                if (d.isDerived(x, i)) continue;
+                fields.walk(&en.fields, b, &chk);
+            }
+            if (w.has(scene.PrefabChild, x)) {
+                const pc = w.get(scene.PrefabChild, x).?;
+                if (!inSet(set.items, pc.root)) return error.IsTreeChild;
+            }
+        }
+        chk.inside = false;
+        var q = w.query(.{scene.SceneId}).chunks();
+        while (q.next()) |ch| {
+            for (ch.entities()) |x| {
+                if (inSet(set.items, x)) continue;
+                for (d.reg.entries, 0..) |*en, i| {
+                    const b = w.componentBytes(x, d.reg.ids[i]) orelse continue;
+                    fields.walk(&en.fields, b, &chk);
+                }
+            }
+        }
+        if (chk.bad) {
+            console.err("saving #{d} as a scene: an entity points across the selection's edge", .{sid});
+            return error.ReferencesOutside;
+        }
+
+        // The file: the scene as text, loaded into a scratch world, cut down to the selection.
+        const full = try d.sceneBytes();
+        defer d.gpa.free(full);
+        const full_z = try scene.loader_dupeZ(d.gpa, full);
+        defer d.gpa.free(full_z);
+        var scratch = ecs.World.init(d.gpa, .{ .threads = 0 }) catch return error.SceneError;
+        defer scratch.deinit();
+        var diag: scene.Diag = .{};
+        var loaded = scene.loadBytes(&scratch, rf.prefabs, "selection", full_z, .{ .diag = &diag }) catch {
+            console.lines(.err, diag.message());
+            return error.SceneError;
+        };
+        defer loaded.deinit();
+        var keep_ids: std.ArrayList(u32) = .empty;
+        defer keep_ids.deinit(d.gpa);
+        for (set.items) |x| try keep_ids.append(d.gpa, d.sidOf(x).?);
+        std.mem.sort(u32, keep_ids.items, {}, std.sort.asc(u32));
+        for (loaded.entities) |x| {
+            const xs = scratch.get(scene.SceneId, x).?.id;
+            var kept = false;
+            for (keep_ids.items) |k| kept = kept or k == xs;
+            if (!kept) scratch.destroy(x);
+        }
+        // Renumber: the root is 1, the rest follow in their old order.
+        var next: u32 = 2;
+        for (keep_ids.items) |k| {
+            const x = loaded.find(k).?;
+            scratch.get(scene.SceneId, x).?.id = if (k == sid) 1 else blk: {
+                defer next += 1;
+                break :blk next;
+            };
+        }
+        const sroot = loaded.find(sid).?;
+        if (d.entryIndex("ChildOf")) |ci| if (scratch.hasId(sroot, d.reg.ids[ci])) d.reg.entries[ci].remove(&scratch, sroot);
+        if (d.entryIndex("Transform2D")) |ti| {
+            if (scratch.componentBytes(sroot, d.reg.ids[ti])) |tb| d.reg.entries[ti].initDefault(tb);
+        }
+        var out: std.Io.Writer.Allocating = .init(d.gpa);
+        defer out.deinit();
+        scene.save(&scratch, rf.prefabs, &out.writer, .{ .diag = &diag }) catch {
+            console.lines(.err, diag.message());
+            return error.SceneError;
+        };
+        try d.writeSceneFile(path, out.written());
+        try d.overlay(path, out.written());
+        rf.prefabs.refresh() catch return error.OutOfMemory;
+
+        // The selection becomes an instance of the file, with the same id, parent and place.
+        for (set.items) |x| if (w.isAlive(x)) w.destroy(x);
+        var inst_diag: scene.Diag = .{};
+        const inst = scene.instantiate(w, rf.prefabs, path, .{ .id = sid, .next_id = &rf.loaded.next_id, .diag = &inst_diag }) catch {
+            console.lines(.err, inst_diag.message());
+            return error.SceneError;
+        };
+        // What pointed at the old root (the button that names the lamp) points at the instance.
+        const pair_arr = [_]Pair{.{ .old = root, .new = inst }};
+        const pairs: []const Pair = &pair_arr;
+        var oq = w.query(.{scene.SceneId}).chunks();
+        while (oq.next()) |ch| {
+            for (ch.entities()) |x| {
+                if (x.eql(inst)) continue;
+                for (d.reg.entries, 0..) |*en, i| {
+                    const b = w.componentBytes(x, d.reg.ids[i]) orelse continue;
+                    fields.mapEntities(&en.fields, b, pairs, pairNew);
+                }
+            }
+        }
+        if (!old_parent.isNull()) w.add(inst, transform.ChildOf{ .parent = old_parent });
+        if (old_local) |t| {
+            if (w.get(transform.Transform2D, inst)) |nt| nt.* = t;
+        }
     }
 
     // ------------------------------------------------------------------ listing

@@ -4,75 +4,18 @@ const b2 = @import("box2d");
 const m = @import("../math.zig");
 const cfg = @import("../ecs/config.zig");
 const world = @import("world.zig");
+const tr = @import("../transform.zig");
 
 pub const Vec2 = m.Vec2;
 pub const Entity = cfg.Entity;
 
-/// Where an entity is. The physics systems write it for dynamic, kinematic and character bodies and
-/// read it for static bodies, so game code moves a kinematic body by writing `Body2D.velocity` and a
-/// teleport goes through `physics.teleport`. `scale` is visual only: collider sizes are in
-/// `Collider2D` and do not follow it.
-pub const Transform2D = struct {
-    pos: Vec2 = .{},
-    rot: f32 = 0,
-    scale: Vec2 = .one,
-
-    /// The transform to draw between two ticks: `Transform2D.interpolate(prev, cur, alpha)` where
-    /// `alpha` is the fraction of the tick that has elapsed (the app loop's render alpha). The
-    /// angle takes the short way around.
-    pub fn interpolate(prev: PrevTransform2D, cur: Transform2D, alpha: f32) Transform2D {
-        if (!prev.valid) return cur;
-        var d = cur.rot - prev.rot;
-        d = d - m.TAU * @round(d / m.TAU);
-        return .{
-            .pos = prev.pos.lerp(cur.pos, alpha),
-            .rot = prev.rot + d * alpha,
-            .scale = prev.scale.lerp(cur.scale, alpha),
-        };
-    }
-};
-
-/// Copy of `Transform2D` as it was at the start of the tick, for render interpolation. Add it next to
-/// `Transform2D` on entities that are drawn between ticks; the physics layer refreshes it in
-/// `.pre_update`, before any game code moves the entity, so it holds the place at the end of the
-/// previous tick whoever moved the entity. A render system draws `Transform2D.interpolate(prev, cur,
-/// alpha)`, which is `lerp(prev, cur, alpha)` (the angle takes the short way round). A new
-/// `PrevTransform2D{}` is not valid yet and is drawn at `cur` until the next tick fills it.
-/// After a teleport use `physics.teleport`, which sets it too, otherwise the entity is drawn sliding
-/// from the old place for one frame.
-pub const PrevTransform2D = struct {
-    pos: Vec2 = .{},
-    rot: f32 = 0,
-    scale: Vec2 = .one,
-    valid: bool = false,
-
-    pub fn of(t: Transform2D) PrevTransform2D {
-        return .{ .pos = t.pos, .rot = t.rot, .scale = t.scale, .valid = true };
-    }
-};
-
-/// Makes the entity a child. Every tick, in `.post_update` after the physics systems, the child's
-/// `Transform2D` is set from its parent's:
-///
-///     pos   = parent.pos + rotate(parent.rot, offset * parent.scale)
-///     rot   = parent.rot + rot
-///     scale = parent.scale * scale
-///
-/// Chains work (a child of a child); a chain is resolved from its root down, whatever the order of
-/// the entities in memory. Chains deeper than `hierarchy.max_depth` are left untouched.
-///
-/// Rule for a destroyed parent: children, and their children, are destroyed too, at the end of the
-/// tick in which the parent is found dead (Unity and Godot do the same). A child whose `parent` is
-/// the null entity is not a child yet and keeps its transform.
-///
-/// A child's transform is written after the physics step, so a child that has a collider follows its
-/// parent with one tick of delay.
-pub const ChildOf = struct {
-    parent: Entity = Entity.null_entity,
-    offset: Vec2 = .{},
-    rot: f32 = 0,
-    scale: Vec2 = .one,
-};
+/// The transform types live in `transform.zig`; physics re-exports them. `Transform2D` is local to the
+/// parent, `GlobalTransform2D` is the world transform, and static and kinematic bodies follow the
+/// world transform of their entity. See `transform.zig` for the hierarchy rules.
+pub const Transform2D = tr.Transform2D;
+pub const GlobalTransform2D = tr.GlobalTransform2D;
+pub const PrevTransform2D = tr.PrevTransform2D;
+pub const ChildOf = tr.ChildOf;
 
 pub const BodyKind = enum(u8) {
     /// Never moves by itself. Writing `Transform2D` teleports it.

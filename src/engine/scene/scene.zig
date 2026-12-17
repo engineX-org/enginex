@@ -58,6 +58,8 @@ pub const FileKind = loader.FileKind;
 /// Whether file text is a scene or a prefab (`FileKind`); allocates only while parsing.
 pub const fileKind = @import("parse.zig").fileKind;
 pub const load = loader.load;
+pub const Scenes = @import("scenes.zig").Scenes;
+pub const ScenesError = @import("scenes.zig").Error;
 pub const loadBytes = loader.loadBytes;
 pub const save = loader.save;
 pub const instantiate = loader.instantiate;

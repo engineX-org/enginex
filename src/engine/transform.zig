@@ -1,0 +1,501 @@
+//! Transform hierarchy for the 2D world, Unity and Godot style.
+//!
+//! `Transform2D` is local: relative to the entity's parent, or to the world when it has none.
+//! `ChildOf` names the parent. The engine computes `GlobalTransform2D`, the world transform, once per
+//! tick in `propagate`, and everything that cares about where an entity is in the world (drawing,
+//! camera follow, picking, physics bodies) reads that.
+//!
+//!     const child = world.spawn(.{ Transform2D{ .pos = .{ .x = 10 } }, ChildOf{ .parent = parent } });
+//!     // after a tick: GlobalTransform2D of child = parent's world transform applied to (10, 0)
+//!
+//! Composition, like Unity's: `pos = parent.pos + rotate(parent.rot, local.pos * parent.scale)`,
+//! `rot = parent.rot + local.rot`, `scale = parent.scale * local.scale`.
+//!
+//! Propagation (`propagate`, an exclusive system; `install` or `physics.install` register it):
+//!
+//!   1. Every entity with `Transform2D` gets a `GlobalTransform2D` (added here when missing; the scene
+//!      loader adds it at load) and every global starts as a copy of its local transform. That is the
+//!      whole story for roots.
+//!   2. Each `ChildOf` caches the parent it last saw and its depth in the tree (`ChildOf.rt`). When any
+//!      parent link changed, depths are recomputed in one parallel pass; otherwise this costs one scan
+//!      of the `ChildOf` column.
+//!   3. Depth 1, 2, ... are resolved one after the other. Inside a level every child reads its
+//!      parent's global (written by the level above) and writes only its own row, so a level runs in
+//!      parallel on the ECS workers with no allocation and any order of rows. A child with a dead
+//!      ancestor is destroyed in that tick. A cycle or a chain deeper than
+//!      `max_depth` is left as roots.
+//!
+//! `PrevTransform2D` holds the world transform at the start of the tick, for render interpolation.
+//! Draw `GlobalTransform2D.interpolate(prev, global, alpha)`.
+//!
+//! Physics rules (see `physics.zig`): static and kinematic bodies follow their parent's world
+//! transform. Dynamic and character bodies are simulated in world space, so they must be roots: the
+//! physics layer detaches one that has a parent when its body is created, keeping its world
+//! transform, and logs it.
+const std = @import("std");
+const m = @import("math.zig");
+const ecs = @import("ecs/ecs.zig");
+const prof = @import("ecs/prof.zig");
+
+pub const Vec2 = m.Vec2;
+pub const Entity = ecs.Entity;
+
+/// Chains deeper than this, and cycles, are not resolved: such entities stay roots.
+pub const max_depth = 32;
+
+/// Where an entity is, relative to its parent (`ChildOf`), or to the world when it has no parent. In
+/// pixels, y grows down, angles in radians. `scale` is visual only: collider sizes do not follow it.
+/// The physics systems write it for dynamic and character bodies (which are roots), and read it for
+/// static bodies, so game code moves a kinematic body by writing `Body2D.velocity` and a teleport goes
+/// through `physics.teleport`.
+pub const Transform2D = struct {
+    pos: Vec2 = .{},
+    rot: f32 = 0,
+    scale: Vec2 = .one,
+
+    /// The world transform of a child with local transform `self` under `parent`.
+    pub fn under(self: Transform2D, parent: GlobalTransform2D) GlobalTransform2D {
+        const cs = @cos(parent.rot);
+        const sn = @sin(parent.rot);
+        const o = self.pos.mul(parent.scale);
+        return .{
+            .pos = .{ .x = parent.pos.x + o.x * cs - o.y * sn, .y = parent.pos.y + o.x * sn + o.y * cs },
+            .rot = parent.rot + self.rot,
+            .scale = parent.scale.mul(self.scale),
+        };
+    }
+
+    /// The transform to draw between two ticks, for a root: `Transform2D.interpolate(prev, cur, alpha)`
+    /// where `alpha` is the fraction of the tick that has elapsed (the app loop's render alpha). The
+    /// angle takes the short way around. For anything that may have a parent use
+    /// `GlobalTransform2D.interpolate`.
+    pub fn interpolate(prev: PrevTransform2D, cur: Transform2D, alpha: f32) Transform2D {
+        if (!prev.valid) return cur;
+        var d = cur.rot - prev.rot;
+        d = d - m.TAU * @round(d / m.TAU);
+        return .{
+            .pos = prev.pos.lerp(cur.pos, alpha),
+            .rot = prev.rot + d * alpha,
+            .scale = prev.scale.lerp(cur.scale, alpha),
+        };
+    }
+
+    /// Runtime-only derives of the scene loader: every entity with a transform has a world transform.
+    pub const scene_derives = .{GlobalTransform2D};
+};
+
+/// The world transform, computed by `propagate`: the same as `Transform2D` for a root, the composition
+/// with the ancestors for a child. Read-only for game code; it is not saved in scene files and it is
+/// as old as the last `propagate` (the end of the previous tick, or the start of this one for physics).
+pub const GlobalTransform2D = struct {
+    pos: Vec2 = .{},
+    rot: f32 = 0,
+    scale: Vec2 = .one,
+
+    pub fn of(t: Transform2D) GlobalTransform2D {
+        return .{ .pos = t.pos, .rot = t.rot, .scale = t.scale };
+    }
+
+    pub fn local(self: GlobalTransform2D) Transform2D {
+        return .{ .pos = self.pos, .rot = self.rot, .scale = self.scale };
+    }
+
+    /// The local transform that places a child at world transform `self` under `parent`. The inverse
+    /// of `Transform2D.under`. A parent with a zero scale axis gives zero on that axis.
+    pub fn relativeTo(self: GlobalTransform2D, parent: GlobalTransform2D) Transform2D {
+        const cs = @cos(-parent.rot);
+        const sn = @sin(-parent.rot);
+        const d = self.pos.sub(parent.pos);
+        const r: Vec2 = .{ .x = d.x * cs - d.y * sn, .y = d.x * sn + d.y * cs };
+        return .{
+            .pos = .{ .x = if (parent.scale.x != 0) r.x / parent.scale.x else 0, .y = if (parent.scale.y != 0) r.y / parent.scale.y else 0 },
+            .rot = self.rot - parent.rot,
+            .scale = .{
+                .x = if (parent.scale.x != 0) self.scale.x / parent.scale.x else 0,
+                .y = if (parent.scale.y != 0) self.scale.y / parent.scale.y else 0,
+            },
+        };
+    }
+
+    /// Like `Transform2D.interpolate`, with the world transform of this tick as the end.
+    pub fn interpolate(prev: PrevTransform2D, cur: GlobalTransform2D, alpha: f32) Transform2D {
+        return Transform2D.interpolate(prev, cur.local(), alpha);
+    }
+};
+
+/// The world transform at the start of the tick (`savePrev`, `.pre_update`), for render interpolation.
+/// Add it next to `Transform2D` on entities that are drawn between ticks. A new `PrevTransform2D{}` is
+/// not valid yet and is drawn at the current transform until the next tick fills it. After a teleport
+/// use `physics.teleport` (and `transform.settle` when the entity has children).
+pub const PrevTransform2D = struct {
+    pos: Vec2 = .{},
+    rot: f32 = 0,
+    scale: Vec2 = .one,
+    valid: bool = false,
+
+    pub fn of(t: Transform2D) PrevTransform2D {
+        return .{ .pos = t.pos, .rot = t.rot, .scale = t.scale, .valid = true };
+    }
+
+    pub fn ofGlobal(t: GlobalTransform2D) PrevTransform2D {
+        return .{ .pos = t.pos, .rot = t.rot, .scale = t.scale, .valid = true };
+    }
+};
+
+/// Makes the entity a child: its `Transform2D` is relative to `parent`.
+///
+/// A destroyed parent takes its children, and theirs, with it: they are destroyed at the end of the
+/// next tick (the tick that finds the parent dead). A child whose `parent` is the null entity is a
+/// root. Reparent with `setParent`, which also keeps the entity where it is when asked to.
+pub const ChildOf = struct {
+    parent: Entity = Entity.null_entity,
+    /// Engine state: the parent seen by the last depth pass and the depth below the root.
+    rt: Runtime = .{},
+
+    pub const scene_skip = .{"rt"};
+
+    pub const Runtime = struct {
+        seen: Entity = Entity.null_entity,
+        /// 0 for a root, a cycle or a chain that is too deep; 1 for a child of a root, and so on.
+        depth: u8 = 0,
+    };
+};
+
+/// State of the propagation. A resource, inserted by `install`.
+pub const Stats = struct {
+    /// Deepest chain found by the last depth pass.
+    max_depth: u32 = 0,
+    /// Children resolved by the last propagation.
+    children: u32 = 0,
+};
+
+// ---------------------------------------------------------------------------------- systems
+
+/// Registers the propagation (in `.post_update`, after game scripts) and the resource. Apps with
+/// physics call `physics.install`, which does it, and reads the globals before and after the step.
+pub fn install(w: *ecs.World) void {
+    if (w.resource(Stats) == null) w.insertResource(Stats{});
+    w.addSystem(.pre_update, ensureGlobals);
+    w.addSystem(.post_update, propagateSystem);
+}
+
+/// The system `install` registers. `physics.install` registers `propagate` itself, twice.
+pub fn propagateSystem(w: *ecs.World) void {
+    propagate(w);
+}
+
+fn copyLocal(g: *GlobalTransform2D, t: Transform2D) void {
+    g.* = GlobalTransform2D.of(t);
+}
+
+const Pass = struct {
+    dirty: std.atomic.Value(bool) = .init(false),
+    max: std.atomic.Value(u32) = .init(0),
+};
+
+fn checkParent(p: *Pass, c: ChildOf) void {
+    if (!c.parent.eql(c.rt.seen)) p.dirty.store(true, .monotonic);
+}
+
+fn resolveDepth(p: *Pass, e: Entity, c: *ChildOf, cmd: *ecs.Commands) void {
+    const w = cmd.world;
+    c.rt.seen = c.parent;
+    c.rt.depth = 0;
+    if (c.parent.isNull()) return;
+    var d: u32 = 1;
+    var cur = c.parent;
+    while (true) {
+        if (!w.isAlive(cur)) {
+            cmd.destroy(e);
+            return;
+        }
+        const pc = w.get(ChildOf, cur) orelse break;
+        if (pc.parent.isNull()) break;
+        d += 1;
+        if (d > max_depth or pc.parent.eql(e)) return;
+        cur = pc.parent;
+    }
+    c.rt.depth = @intCast(d);
+    _ = p.max.fetchMax(d, .monotonic);
+}
+
+fn resolveLevel(level: u32, e: Entity, c: ChildOf, t: Transform2D, g: *GlobalTransform2D, cmd: *ecs.Commands) void {
+    if (c.rt.depth != level) return;
+    const w = cmd.world;
+    // A dead ancestor anywhere up the chain takes the whole subtree: the check costs `level` lookups.
+    var cur = c.parent;
+    var k: u32 = 0;
+    while (k < level) : (k += 1) {
+        if (!w.isAlive(cur)) {
+            cmd.destroy(e);
+            return;
+        }
+        cur = (w.get(ChildOf, cur) orelse break).parent;
+    }
+    const pg = w.get(GlobalTransform2D, c.parent) orelse return;
+    g.* = t.under(pg.*);
+}
+
+/// Adds `GlobalTransform2D` to every entity with `Transform2D` that has none. Allocation-free: it
+/// works through a fixed batch until none are left. A system in `.pre_update`, so what was spawned
+/// before the tick has its global in time for the first propagation; `settle` and `setParent` call it
+/// directly.
+pub fn ensureGlobals(w: *ecs.World) void {
+    var batch: [256]Entity = undefined;
+    while (true) {
+        var n: usize = 0;
+        var it = w.query(.{ Transform2D, ecs.Without(GlobalTransform2D) }).chunks();
+        outer: while (it.next()) |ch| {
+            for (ch.entities()) |e| {
+                if (n == batch.len) break :outer;
+                batch[n] = e;
+                n += 1;
+            }
+        }
+        if (n == 0) return;
+        // Inside a system the add is recorded and lands at the end of the phase; outside it is direct.
+        const direct = w.structuralChangeAllowed();
+        var cmd = w.commands();
+        for (batch[0..n]) |e| {
+            const t = w.get(Transform2D, e).?.*;
+            if (direct) w.add(e, GlobalTransform2D.of(t)) else cmd.add(e, GlobalTransform2D.of(t));
+        }
+        if (n < batch.len or !direct) return;
+    }
+}
+
+/// Computes `GlobalTransform2D` for every entity. See the head of this file.
+pub fn propagate(w: *ecs.World) void {
+    const z = prof.zone("transform.propagate");
+    defer z.end();
+    const stats = w.resource(Stats) orelse blk: {
+        w.insertResource(Stats{});
+        break :blk w.resource(Stats).?;
+    };
+    w.query(.{ *GlobalTransform2D, Transform2D }).parEach(copyLocal);
+
+    var pass: Pass = .{};
+    const qc = w.query(.{ *ChildOf });
+    const n_children = qc.count();
+    stats.children = @intCast(n_children);
+    if (n_children == 0) {
+        stats.max_depth = 0;
+        return;
+    }
+    w.query(.{ChildOf}).parEachCtx(&pass, checkParent);
+    if (pass.dirty.load(.monotonic)) {
+        w.query(.{ *ChildOf }).parEachCtx(&pass, resolveDepth);
+        stats.max_depth = pass.max.load(.monotonic);
+    }
+    var level: u32 = 1;
+    const q = w.query(.{ ChildOf, Transform2D, *GlobalTransform2D });
+    while (level <= stats.max_depth) : (level += 1) q.parEachCtx(level, resolveLevel);
+}
+
+fn copyPrevRoot(p: *PrevTransform2D, t: Transform2D) void {
+    p.* = PrevTransform2D.of(t);
+}
+
+fn copyPrevChild(p: *PrevTransform2D, g: GlobalTransform2D, _: ChildOf) void {
+    p.* = PrevTransform2D.ofGlobal(g);
+}
+
+/// `.pre_update`: remembers where every interpolated entity was at the end of the last tick. Roots
+/// take their `Transform2D` (so a move made before the tick counts), children their world transform.
+pub fn savePrev(w: *ecs.World) void {
+    w.query(.{ *PrevTransform2D, Transform2D, ecs.Without(ChildOf) }).parEach(copyPrevRoot);
+    w.query(.{ *PrevTransform2D, GlobalTransform2D, ChildOf }).parEach(copyPrevChild);
+}
+
+/// After a teleport of an entity that has children (or any change that must not be interpolated):
+/// recomputes the globals and makes every child's previous transform equal to its current one.
+pub fn settle(w: *ecs.World) void {
+    ensureGlobals(w);
+    propagate(w);
+    w.query(.{ *PrevTransform2D, GlobalTransform2D, ChildOf }).parEach(copyPrevChild);
+}
+
+// ---------------------------------------------------------------------------------- helpers
+
+/// The world transform of `e` computed from the local transforms up the chain, so it is right even
+/// before `propagate` ran for a new or edited entity. Null when `e` has no `Transform2D`. A parent
+/// that is dead or missing a transform counts as the identity.
+pub fn computeWorld(w: *ecs.World, e: Entity) ?GlobalTransform2D {
+    const t = w.get(Transform2D, e) orelse return null;
+    const c = w.get(ChildOf, e) orelse return GlobalTransform2D.of(t.*);
+    return computeUnder(w, t.*, c.parent, 0);
+}
+
+fn computeUnder(w: *ecs.World, t: Transform2D, parent: Entity, depth: u32) GlobalTransform2D {
+    if (parent.isNull() or depth >= max_depth or !w.isAlive(parent)) return GlobalTransform2D.of(t);
+    const pt = w.get(Transform2D, parent) orelse return GlobalTransform2D.of(t);
+    const pg: GlobalTransform2D = if (w.get(ChildOf, parent)) |pc| computeUnder(w, pt.*, pc.parent, depth + 1) else GlobalTransform2D.of(pt.*);
+    return t.under(pg);
+}
+
+/// The world transform as `propagate` left it, or the transform itself for an entity that has no
+/// global yet. Null for an entity without `Transform2D`.
+pub fn world(w: *ecs.World, e: Entity) ?GlobalTransform2D {
+    if (w.get(GlobalTransform2D, e)) |g| return g.*;
+    const t = w.get(Transform2D, e) orelse return null;
+    return GlobalTransform2D.of(t.*);
+}
+
+/// The world position of `e`, or zero for an entity without a transform.
+pub fn worldPos(w: *ecs.World, e: Entity) Vec2 {
+    return (world(w, e) orelse return .{}).pos;
+}
+
+/// True when `e` is `ancestor` or below it.
+pub fn isDescendantOf(w: *ecs.World, e: Entity, ancestor: Entity) bool {
+    var cur = e;
+    var n: u32 = 0;
+    while (n <= max_depth) : (n += 1) {
+        if (cur.eql(ancestor)) return true;
+        const c = w.get(ChildOf, cur) orelse return false;
+        if (c.parent.isNull()) return false;
+        cur = c.parent;
+    }
+    return false;
+}
+
+pub const Keep = enum {
+    /// The entity stays where it is in the world: its local transform is recomputed.
+    world,
+    /// The local transform stays, so the entity moves with its new parent.
+    local,
+};
+
+pub const ParentError = error{ NoTransform, Cycle, Dead };
+
+/// Makes `parent` the parent of `e` (null: a root). `keep` says whether the world transform or the
+/// local transform survives. Adds or removes `ChildOf`. A parent that is `e` or below it is
+/// `error.Cycle`. The globals are brought up to date before returning.
+pub fn setParent(w: *ecs.World, e: Entity, parent: ?Entity, keep: Keep) ParentError!void {
+    if (!w.isAlive(e)) return error.Dead;
+    if (w.get(Transform2D, e) == null) return error.NoTransform;
+    const par: Entity = parent orelse Entity.null_entity;
+    if (!par.isNull()) {
+        if (!w.isAlive(par)) return error.Dead;
+        if (w.get(Transform2D, par) == null) return error.NoTransform;
+        if (isDescendantOf(w, par, e)) return error.Cycle;
+    }
+    const old_world = computeWorld(w, e).?;
+    defer {
+        ensureGlobals(w);
+        propagate(w);
+    }
+    if (par.isNull()) {
+        if (w.has(ChildOf, e)) w.remove(e, ChildOf);
+        // Structural changes move the entity's row: take the pointer afterwards.
+        if (keep == .world) w.get(Transform2D, e).?.* = old_world.local();
+    } else {
+        if (w.get(ChildOf, e)) |c| {
+            c.parent = par;
+        } else {
+            w.add(e, ChildOf{ .parent = par });
+        }
+        if (keep == .world) w.get(Transform2D, e).?.* = old_world.relativeTo(computeWorld(w, par).?);
+    }
+}
+
+// ---------------------------------------------------------------------------------- tests
+
+const testing = std.testing;
+
+fn testWorld() !ecs.World {
+    @import("sokol").time.setup();
+    return ecs.World.init(testing.allocator, .{ .threads = 2 });
+}
+
+fn approx(a: f32, b: f32) !void {
+    try testing.expectApproxEqAbs(a, b, 1e-3);
+}
+
+test "transform: a child's global is the parent's global applied to its local" {
+    var w = try testWorld();
+    defer w.deinit();
+    install(&w);
+    const p = w.spawn(.{Transform2D{ .pos = .{ .x = 100, .y = 50 }, .rot = std.math.pi / 2.0, .scale = .{ .x = 2, .y = 2 } }});
+    const c = w.spawn(.{ Transform2D{ .pos = .{ .x = 10, .y = 0 }, .rot = 0.5 }, ChildOf{ .parent = p } });
+    const g = w.spawn(.{ Transform2D{ .pos = .{ .x = 1, .y = 0 } }, ChildOf{ .parent = c } });
+    w.update(1.0 / 60.0);
+    const gc = world(&w, c).?;
+    // (10, 0) * 2 rotated a quarter turn is (0, 20).
+    try approx(gc.pos.x, 100);
+    try approx(gc.pos.y, 70);
+    try approx(gc.rot, std.math.pi / 2.0 + 0.5);
+    try approx(gc.scale.x, 2);
+    const gg = world(&w, g).?;
+    const expect = (Transform2D{ .pos = .{ .x = 1, .y = 0 } }).under(gc);
+    try approx(gg.pos.x, expect.pos.x);
+    try approx(gg.pos.y, expect.pos.y);
+    try testing.expectEqual(@as(u32, 2), w.resource(Stats).?.max_depth);
+}
+
+test "transform: moving a parent moves its children, a destroyed parent takes them" {
+    var w = try testWorld();
+    defer w.deinit();
+    install(&w);
+    const p = w.spawn(.{Transform2D{}});
+    const c = w.spawn(.{ Transform2D{ .pos = .{ .x = 5, .y = 5 } }, ChildOf{ .parent = p } });
+    w.update(1.0 / 60.0);
+    w.get(Transform2D, p).?.pos = .{ .x = 40, .y = -10 };
+    w.update(1.0 / 60.0);
+    try approx(world(&w, c).?.pos.x, 45);
+    try approx(world(&w, c).?.pos.y, -5);
+    w.destroy(p);
+    w.update(1.0 / 60.0);
+    try testing.expect(!w.isAlive(c));
+}
+
+test "transform: reparent keeps the world position or the local one" {
+    var w = try testWorld();
+    defer w.deinit();
+    install(&w);
+    const a = w.spawn(.{Transform2D{ .pos = .{ .x = 100, .y = 0 } }});
+    const b = w.spawn(.{Transform2D{ .pos = .{ .x = 0, .y = 200 }, .rot = 0.3, .scale = .{ .x = 2, .y = 2 } }});
+    const c = w.spawn(.{ Transform2D{ .pos = .{ .x = 7, .y = 3 } }, ChildOf{ .parent = a } });
+    w.update(1.0 / 60.0);
+    const before = world(&w, c).?;
+    try setParent(&w, c, b, .world);
+    const after = world(&w, c).?;
+    try approx(before.pos.x, after.pos.x);
+    try approx(before.pos.y, after.pos.y);
+    try approx(before.rot, after.rot);
+    try approx(before.scale.x, after.scale.x);
+    try testing.expect(w.get(ChildOf, c).?.parent.eql(b));
+    // keep local: the local numbers stay, the world position changes
+    const local = w.get(Transform2D, c).?.*;
+    try setParent(&w, c, a, .local);
+    try approx(w.get(Transform2D, c).?.pos.x, local.pos.x);
+    try approx(world(&w, c).?.pos.x, 100 + local.pos.x);
+    // to a root: the world position stays
+    const w0 = world(&w, c).?;
+    try setParent(&w, c, null, .world);
+    try testing.expect(!w.has(ChildOf, c));
+    try approx(w.get(Transform2D, c).?.pos.x, w0.pos.x);
+    // a cycle is refused
+    try setParent(&w, c, a, .world);
+    try testing.expectError(error.Cycle, setParent(&w, a, c, .world));
+    try testing.expectError(error.Cycle, setParent(&w, a, a, .world));
+}
+
+test "transform: a cycle and a chain that is too deep stay roots" {
+    var w = try testWorld();
+    defer w.deinit();
+    install(&w);
+    const a = w.spawn(.{Transform2D{ .pos = .{ .x = 1 } }});
+    const b = w.spawn(.{ Transform2D{ .pos = .{ .x = 2 } }, ChildOf{ .parent = a } });
+    w.add(a, ChildOf{ .parent = b });
+    w.update(1.0 / 60.0);
+    try approx(world(&w, a).?.pos.x, 1);
+    var prev = w.spawn(.{Transform2D{ .pos = .{ .x = 1 } }});
+    var last = prev;
+    for (0..max_depth + 4) |_| {
+        last = w.spawn(.{ Transform2D{ .pos = .{ .x = 1 } }, ChildOf{ .parent = prev } });
+        prev = last;
+    }
+    w.update(1.0 / 60.0);
+    try approx(world(&w, last).?.pos.x, 1);
+}

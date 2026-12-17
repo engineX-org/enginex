@@ -53,17 +53,24 @@ pub const Style = struct {
     post: []const u8 = "",
     crates: []const u8 = "",
 
+    /// The inspector shows a field only for the kinds that use it (`.when`, see `scene.Hint`).
     pub const scene_hints = .{
-        .rock = .{ .asset = .texture },
-        .lip = .{ .asset = .texture },
-        .edge = .{ .asset = .texture },
-        .walkway = .{ .asset = .texture },
-        .rope = .{ .asset = .texture },
-        .girder = .{ .asset = .texture },
-        .post = .{ .asset = .texture },
-        .crates = .{ .asset = .texture },
-        .roughness = .{ .min = 0, .max = 20, .step = 0.1 },
-        .shade_height = .{ .min = 0, .max = 600, .step = 1 },
+        .rock = .{ .asset = .texture, .when = .{ .kind = .{.rock} } },
+        .rock_tint = .{ .when = .{ .kind = .{.rock} } },
+        .lip = .{ .asset = .texture, .when = .{ .kind = .{.rock} } },
+        .lip_tint = .{ .when = .{ .kind = .{.rock} } },
+        .edge = .{ .asset = .texture, .when = .{ .kind = .{.rock} } },
+        .roughness = .{ .min = 0, .max = 20, .step = 0.1, .when = .{ .kind = .{.rock} } },
+        .shade = .{ .when = .{ .kind = .{.rock} } },
+        .shade_height = .{ .min = 0, .max = 600, .step = 1, .when = .{ .kind = .{.rock} } },
+        .drips = .{ .when = .{ .kind = .{.rock} } },
+        .lens = .{ .when = .{ .kind = .{.rock} } },
+        .wood = .{ .when = .{ .kind = .{ .plank, .beam, .timber } } },
+        .walkway = .{ .asset = .texture, .when = .{ .kind = .{ .plank, .timber } } },
+        .rope = .{ .asset = .texture, .when = .{ .kind = .{.plank} } },
+        .girder = .{ .asset = .texture, .when = .{ .kind = .{.beam} } },
+        .post = .{ .asset = .texture, .when = .{ .kind = .{.timber} } },
+        .crates = .{ .asset = .texture, .when = .{ .kind = .{.timber} } },
     };
 
     pub fn built(st: *const Style) bool {

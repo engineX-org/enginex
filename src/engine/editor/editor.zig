@@ -23,6 +23,7 @@ const scene = @import("../scene/scene.zig");
 const m = @import("../math.zig");
 const ig = @import("ig.zig");
 const c = ig.c;
+const transform = @import("../transform.zig");
 
 pub const host = @import("host.zig");
 pub const doc = @import("doc.zig");
@@ -160,6 +161,8 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     });
     e.frame_no += 1;
     focus.step(&e.cam, &e.cam_move, @floatCast(dt));
+    // World transforms follow the edits (a parent was moved, a drag), so the views draw them right.
+    if (e.doc.mode == .edit) transform.propagate(e.doc.world());
     tabs.applyRequests(e);
     runScript(e);
     // An edit ends when no widget holds it any more.
@@ -168,6 +171,7 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     reportLoad(e);
     shortcuts(e);
     mainMenu(e);
+    pathDialog(e);
     dockHost(e);
 
     panels.hierarchy(e);
@@ -181,10 +185,15 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     graph_panel.draw(e);
 }
 
+const script_start: u32 = 130;
+
 fn runScript(e: *Editor) void {
     const sc = e.opts.script orelse return;
     var pb: [600]u8 = undefined;
-    switch (e.frame_no) {
+    // The Render Graph session (graph_panel.zig) floats its panel over the first frames; the editor
+    // shots follow it so that nothing covers the panels they show.
+    if (e.frame_no < script_start) return;
+    switch (e.frame_no - script_start) {
         45 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor_default.png", .{sc.dir}) catch return),
         60 => if (sc.select) |s| {
             e.doc.select(s);
@@ -275,7 +284,14 @@ fn mainMenu(e: *Editor) void {
     defer c.igEndMainMenuBar();
     const d = &e.doc;
     if (c.igBeginMenu("File")) {
+        if (c.igMenuItemEx("New scene", null, false, d.editable())) {
+            if (d.newScene()) |_| {} else |err| e.report("new scene", err);
+        }
+        c.igSeparator();
         if (c.igMenuItemEx("Save", "Ctrl+S", false, d.editable())) saveScene(e);
+        if (c.igMenuItemEx("Save as...", null, false, d.editable() and !d.isPrefabTab())) e.askPath(.save_as, 0);
+        if (c.igMenuItemEx("Save selection as scene...", null, false, d.editable() and d.selected != null)) e.askPath(.save_selection, d.selected.?);
+        c.igSeparator();
         if (c.igMenuItemEx("Rescan assets", null, false, true)) panels.scanAssets(e);
         if (c.igMenuItemEx("Reload files from disk", null, false, d.editable())) e.report("reload files", d.reloadFiles());
         c.igEndMenu();
@@ -301,6 +317,43 @@ fn mainMenu(e: *Editor) void {
         c.igSeparator();
         if (c.igMenuItemEx("Reset layout", null, false, true)) e.reset_layout = true;
         c.igEndMenu();
+    }
+}
+
+/// The file name dialog of Save as and Save selection as scene.
+fn pathDialog(e: *Editor) void {
+    if (e.path_dialog == .none) return;
+    const title: [:0]const u8 = if (e.path_dialog == .save_as) "Save scene as" else "Save selection as scene";
+    if (e.path_open_request) {
+        _ = c.igOpenPopup(title.ptr, 0);
+        e.path_open_request = false;
+    }
+    if (!c.igBeginPopupModal(title.ptr, null, c.ImGuiWindowFlags_AlwaysAutoResize)) {
+        if (!e.path_open_request) e.path_dialog = .none;
+        return;
+    }
+    defer c.igEndPopup();
+    c.igTextUnformatted("File below the source folder, ending in .scene");
+    c.igSetNextItemWidth(360);
+    if (c.igIsWindowAppearing()) c.igSetKeyboardFocusHere();
+    const enter = c.igInputText("##path", &e.path_buf, e.path_buf.len, c.ImGuiInputTextFlags_EnterReturnsTrue);
+    const ok = c.igButton("Save") or enter;
+    c.igSameLine();
+    const cancel = c.igButton("Cancel");
+    if (ok) {
+        const path = std.mem.sliceTo(&e.path_buf, 0);
+        switch (e.path_dialog) {
+            .save_as => e.report("save as", e.doc.saveAs(path)),
+            .save_selection => {
+                if (e.doc.saveSelectionAsScene(e.path_sid, path)) |sid| e.scroll_hierarchy_to = sid else |err| e.report("save selection as scene", err);
+            },
+            .none => {},
+        }
+        e.path_dialog = .none;
+        c.igCloseCurrentPopup();
+    } else if (cancel) {
+        e.path_dialog = .none;
+        c.igCloseCurrentPopup();
     }
 }
 

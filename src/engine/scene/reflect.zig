@@ -41,6 +41,16 @@ pub const Hint = struct {
     step: ?f32 = null,
     /// A string field that names a file of this kind.
     asset: ?AssetKind = null,
+    /// The inspector shows the field only while a sibling enum or bool field has one of these values.
+    when: ?When = null,
+};
+
+/// `.when = .{ .kind = .{ .rock, .plank } }` in `scene_hints`: show the field only while the sibling
+/// field `kind` is `.rock` or `.plank`. For a bool sibling write `.{ true }`. The values are the
+/// names the enum variants have (`true` and `false` for a bool).
+pub const When = struct {
+    field: []const u8,
+    values: []const []const u8,
 };
 
 /// The inspector description of a type or field. `offset` is the byte offset in the parent struct.
@@ -773,6 +783,23 @@ fn hintOf(comptime Parent: type, comptime name: []const u8) Hint {
         if (@hasField(@TypeOf(h), "max")) out.max = h.max;
         if (@hasField(@TypeOf(h), "step")) out.step = h.step;
         if (@hasField(@TypeOf(h), "asset")) out.asset = h.asset;
+        if (@hasField(@TypeOf(h), "when")) {
+            const wt = @typeInfo(@TypeOf(h.when)).@"struct";
+            if (wt.field_names.len != 1) @compileError("scene: " ++ @typeName(Parent) ++ ".scene_hints." ++ name ++ ".when names exactly one sibling field");
+            const sib = wt.field_names[0];
+            if (!@hasField(Parent, sib)) @compileError("scene: " ++ @typeName(Parent) ++ ".scene_hints." ++ name ++ ".when names a field that does not exist: " ++ sib);
+            const vals = @field(h.when, sib);
+            var names: [vals.len][]const u8 = undefined;
+            for (0..vals.len) |i| {
+                names[i] = switch (@typeInfo(@TypeOf(vals[i]))) {
+                    .enum_literal => @tagName(vals[i]),
+                    .bool => if (vals[i]) "true" else "false",
+                    else => @compileError("scene: .when values are enum literals or bools"),
+                };
+            }
+            const final = names;
+            out.when = .{ .field = sib, .values = &final };
+        }
         return out;
     }
 }

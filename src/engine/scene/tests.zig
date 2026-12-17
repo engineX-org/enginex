@@ -303,7 +303,7 @@ test "scene: references work across entities and ChildOf builds a hierarchy" {
     defer prefabs.deinit();
     var l = try scene.loadBytes(&w, &prefabs, "h.zon",
         \\.{ .version = 1, .entities = .{
-        \\    .{ .id = 10, .components = .{ .ChildOf = .{ .parent = 11, .offset = .{ 6, -52 } }, .Transform2D = .{} } },
+        \\    .{ .id = 10, .components = .{ .ChildOf = .{ .parent = 11 }, .Transform2D = .{ .pos = .{ 6, -52 } } } },
         \\    .{ .id = 11, .components = .{ .Transform2D = .{ .pos = .{ 100, 200 } } } },
         \\} }
     , .{});
@@ -313,7 +313,8 @@ test "scene: references work across entities and ChildOf builds a hierarchy" {
     try std.testing.expect(w.get(physics.ChildOf, child).?.parent.eql(parent));
     const saved = try saveToString(&w, &prefabs);
     defer alloc.free(saved);
-    try std.testing.expect(std.mem.indexOf(u8, saved, ".ChildOf = .{ .parent = 11, .offset = .{ 6, -52 } }") != null);
+    try std.testing.expect(std.mem.indexOf(u8, saved, ".Transform2D = .{ .pos = .{ 6, -52 } }") != null);
+    try std.testing.expect(std.mem.indexOf(u8, saved, ".ChildOf = .{ .parent = 11 }") != null);
 }
 
 test "scene: saving a reference to an entity without an id fails" {
@@ -549,12 +550,12 @@ const tree_prefab =
     \\.{ .version = 1, .entities = .{
     \\    .{ .local = 1, .name = "root", .components = .{ .Transform2D = .{}, .Kitchen = .{ .count = 10 } } },
     \\    .{ .local = 2, .name = "left", .components = .{
-    \\        .ChildOf = .{ .parent = 1, .offset = .{ -5, 0 } },
+    \\        .ChildOf = .{ .parent = 1 }, .Transform2D = .{ .pos = .{ -5, 0 } },
     \\        .Kitchen = .{ .count = 20, .target = 1 },
     \\        .Tag = .{},
     \\    } },
     \\    .{ .local = 3, .name = "right", .components = .{
-    \\        .ChildOf = .{ .parent = 1, .offset = .{ 5, 0 } },
+    \\        .ChildOf = .{ .parent = 1 }, .Transform2D = .{ .pos = .{ 5, 0 } },
     \\        .Kitchen = .{ .count = 30 },
     \\        .Car = .{},
     \\    } },
@@ -582,7 +583,7 @@ test "scene: a prefab tree spawns its root and children with the hierarchy" {
     try std.testing.expectEqual(@as(u8, 20), w.get(Kitchen, left).?.count);
     try std.testing.expect(w.get(physics.ChildOf, left).?.parent.eql(root));
     try std.testing.expect(w.get(physics.ChildOf, right).?.parent.eql(root));
-    try std.testing.expectEqual(@as(f32, -5), w.get(physics.ChildOf, left).?.offset.x);
+    try std.testing.expectEqual(@as(f32, -5), w.get(physics.Transform2D, left).?.pos.x);
     try std.testing.expect(w.get(Kitchen, left).?.target.eql(root)); // an entity field naming a local id
     try std.testing.expect(w.has(Tag, left) and w.has(Wheel, right)); // components and what they derive
     try std.testing.expectEqualStrings("left", w.get(scene.Name, left).?.str);
@@ -785,8 +786,8 @@ test "scene: removing a component the prefab chain does not have is an error" {
 const lamp_prefab =
     \\.{ .version = 1, .entities = .{
     \\    .{ .local = 1, .components = .{ .Transform2D = .{}, .Kitchen = .{ .count = 1 } } },
-    \\    .{ .local = 2, .name = "bulb", .components = .{ .ChildOf = .{ .parent = 1 }, .Kitchen = .{ .count = 2, .label = "bulb" }, .Tag = .{} } },
-    \\    .{ .local = 3, .name = "shade", .components = .{ .ChildOf = .{ .parent = 1 }, .Kitchen = .{ .count = 3 } } },
+    \\    .{ .local = 2, .name = "bulb", .components = .{ .ChildOf = .{ .parent = 1 }, .Transform2D = .{}, .Kitchen = .{ .count = 2, .label = "bulb" }, .Tag = .{} } },
+    \\    .{ .local = 3, .name = "shade", .components = .{ .ChildOf = .{ .parent = 1 }, .Transform2D = .{}, .Kitchen = .{ .count = 3 } } },
     \\} }
 ;
 
@@ -869,8 +870,8 @@ test "scene: child scene ids survive a reordered prefab, new nodes get fresh ids
     const reordered =
         \\.{ .version = 1, .entities = .{
         \\    .{ .local = 1, .components = .{ .Transform2D = .{}, .Kitchen = .{ .count = 1 } } },
-        \\    .{ .local = 3, .name = "shade", .components = .{ .ChildOf = .{ .parent = 1 }, .Kitchen = .{ .count = 3 } } },
-        \\    .{ .local = 2, .name = "bulb", .components = .{ .ChildOf = .{ .parent = 1 }, .Kitchen = .{ .count = 2, .label = "bulb" }, .Tag = .{} } },
+        \\    .{ .local = 3, .name = "shade", .components = .{ .ChildOf = .{ .parent = 1 }, .Transform2D = .{}, .Kitchen = .{ .count = 3 } } },
+        \\    .{ .local = 2, .name = "bulb", .components = .{ .ChildOf = .{ .parent = 1 }, .Transform2D = .{}, .Kitchen = .{ .count = 2, .label = "bulb" }, .Tag = .{} } },
         \\} }
     ;
     {
@@ -960,7 +961,7 @@ test "scene: a variant of a tree overrides its nodes and a nested prefab is reac
         \\.{ .version = 1, .entities = .{
         \\    .{ .local = 1, .components = .{ .Transform2D = .{} } },
         \\    .{ .local = 7, .name = "lamp a", .prefab = "prefabs/lamp.scene", .components = .{
-        \\        .ChildOf = .{ .parent = 1, .offset = .{ 10, 0 } },
+        \\        .ChildOf = .{ .parent = 1 }, .Transform2D = .{ .pos = .{ 10, 0 } },
         \\        .Kitchen = .{ .count = 50 },
         \\    }, .children = .{
         \\        .{ .local = 2, .components = .{ .Kitchen = .{ .count = 51 } }, .remove = .{ .Tag } },
@@ -1008,7 +1009,7 @@ test "scene: a variant of a tree overrides its nodes and a nested prefab is reac
     const bulb = l.find(3).?;
     const shade = l.find(4).?;
     try std.testing.expectEqual(@as(u8, 50), w.get(Kitchen, lamp).?.count);
-    try std.testing.expectEqual(@as(f32, 10), w.get(physics.ChildOf, lamp).?.offset.x);
+    try std.testing.expectEqual(@as(f32, 10), w.get(physics.Transform2D, lamp).?.pos.x);
     try std.testing.expect(w.get(physics.ChildOf, lamp).?.parent.eql(l.find(1).?));
     try std.testing.expectEqual(@as(u8, 51), w.get(Kitchen, bulb).?.count);
     try std.testing.expect(!w.has(Tag, bulb));
@@ -1252,10 +1253,10 @@ test "scene: loading 2000 instances of a five-entity prefab tree with a two-leve
         .{ .path = "prefabs/lamp_base.scene", .bytes = 
         \\.{ .version = 1, .entities = .{
         \\    .{ .local = 1, .components = .{ .Transform2D = .{}, .Kitchen = .{ .words = .{ "x" } }, .Car = .{} } },
-        \\    .{ .local = 2, .name = "a", .components = .{ .ChildOf = .{ .parent = 1, .offset = .{ 1, 0 } }, .Kitchen = .{ .count = 2, .target = 1 }, .Tag = .{} } },
-        \\    .{ .local = 3, .name = "b", .components = .{ .ChildOf = .{ .parent = 1, .offset = .{ 2, 0 } }, .Kitchen = .{ .count = 3 } } },
-        \\    .{ .local = 4, .name = "c", .components = .{ .ChildOf = .{ .parent = 1, .offset = .{ 3, 0 } }, .Kitchen = .{ .count = 4 } } },
-        \\    .{ .local = 5, .name = "d", .components = .{ .ChildOf = .{ .parent = 1, .offset = .{ 4, 0 } }, .Kitchen = .{ .count = 5 } } },
+        \\    .{ .local = 2, .name = "a", .components = .{ .ChildOf = .{ .parent = 1 }, .Transform2D = .{ .pos = .{ 1, 0 } }, .Kitchen = .{ .count = 2, .target = 1 }, .Tag = .{} } },
+        \\    .{ .local = 3, .name = "b", .components = .{ .ChildOf = .{ .parent = 1 }, .Transform2D = .{ .pos = .{ 2, 0 } }, .Kitchen = .{ .count = 3 } } },
+        \\    .{ .local = 4, .name = "c", .components = .{ .ChildOf = .{ .parent = 1 }, .Transform2D = .{ .pos = .{ 3, 0 } }, .Kitchen = .{ .count = 4 } } },
+        \\    .{ .local = 5, .name = "d", .components = .{ .ChildOf = .{ .parent = 1 }, .Transform2D = .{ .pos = .{ 4, 0 } }, .Kitchen = .{ .count = 5 } } },
         \\} }
         },
         .{ .path = "prefabs/lamp_mid.scene", .bytes = ".{ .version = 1, .prefab = \"prefabs/lamp_base.scene\", .components = .{ .Kitchen = .{ .count = 11 } }, .children = .{ .{ .local = 3, .components = .{ .Kitchen = .{ .label = \"mid\" } } } } }" },
@@ -1437,6 +1438,7 @@ const lamp_canonical =
     \\            .local = 2,
     \\            .name = "bulb",
     \\            .components = .{
+    \\                .Transform2D = .{},
     \\                .ChildOf = .{ .parent = 1 },
     \\                .Kitchen = .{ .count = 2, .label = "bulb" },
     \\                .Tag = .{},
@@ -1446,6 +1448,7 @@ const lamp_canonical =
     \\            .local = 3,
     \\            .name = "shade",
     \\            .components = .{
+    \\                .Transform2D = .{},
     \\                .ChildOf = .{ .parent = 1 },
     \\                .Kitchen = .{ .count = 6 },
     \\            },
@@ -1647,12 +1650,12 @@ test "scene: applyToPrefab on a tree prefab writes local ids for references and 
     const bulb = l.find(2).?;
     const shade = l.find(3).?;
     w.get(Kitchen, bulb).?.target = shade; // an entity field that names another node
-    w.get(physics.ChildOf, shade).?.offset = .{ .x = 4, .y = 5 };
+    w.get(physics.Transform2D, shade).?.pos = .{ .x = 4, .y = 5 };
     var out: std.Io.Writer.Allocating = .init(alloc);
     defer out.deinit();
     try scene.applyToPrefab(&w, &prefabs, l.find(1).?, &out.writer, .{});
     try std.testing.expect(std.mem.indexOf(u8, out.written(), ".Kitchen = .{ .count = 2, .label = \"bulb\", .target = 3 },") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out.written(), ".ChildOf = .{ .parent = 1, .offset = .{ 4, 5 } },") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), ".Transform2D = .{ .pos = .{ 4, 5 } },") != null);
 
     // A reference outside the instance has no local id.
     const outside = w.spawn(.{Tag{}});
@@ -1881,4 +1884,53 @@ test "scene: a data file is read through the source, saved canonically and reloa
 
     var bad: scene.Diag = .{};
     try std.testing.expectError(error.InvalidData, store.get("styles/missing.style", &bad) catch |e| if (e == error.FileNotFound) error.InvalidData else e);
+}
+
+test "scene: Scenes loads scenes beside each other, unloads one, and changes to another" {
+    const files = embedded(&.{
+        .{ .path = "prefabs/lamp.scene", .bytes = lamp_prefab },
+        .{ .path = "scenes/a.scene", .bytes = ".{ .version = 1, .entities = .{ .{ .id = 1, .name = \"a1\", .prefab = \"prefabs/lamp.scene\" }, .{ .id = 2, .name = \"a2\", .components = .{ .Transform2D = .{} } } } }" },
+        .{ .path = "scenes/b.scene", .bytes = ".{ .version = 1, .entities = .{ .{ .id = 1, .name = \"b1\", .components = .{ .Transform2D = .{ .pos = .{ 5, 5 } } } } } }" },
+        .{ .path = "scenes/broken.scene", .bytes = ".{ .version = 1, .entities = .{ .{ .id = 1, .components = .{ .Nope = .{} } } } }" },
+    });
+    var w = try newWorld();
+    defer w.deinit();
+    var prefabs = scene.Prefabs.init(alloc, registry(), files.source());
+    defer prefabs.deinit();
+    var scenes = scene.Scenes.init(alloc, &w, &prefabs);
+    defer scenes.deinit();
+
+    const a = try scenes.load("scenes/a.scene", .{});
+    try std.testing.expectEqual(@as(usize, 4), w.entityCount()); // a lamp tree of three nodes, and a2
+    try std.testing.expect(a.find(2) != null);
+    const b = try scenes.load("scenes/b.scene", .{});
+    try std.testing.expectEqual(@as(usize, 5), w.entityCount());
+    try std.testing.expectEqual(@as(usize, 2), scenes.count());
+    try std.testing.expectError(error.AlreadyLoaded, scenes.load("scenes/b.scene", .{}));
+
+    // Unloading one scene takes exactly its entities, trees included.
+    try std.testing.expect(scenes.unload("scenes/a.scene"));
+    try std.testing.expect(!scenes.unload("scenes/a.scene"));
+    try std.testing.expectEqual(@as(usize, 1), w.entityCount());
+    try std.testing.expect(w.isAlive(b.find(1).?));
+
+    // A scene that does not load changes nothing.
+    try std.testing.expectError(error.InvalidScene, scenes.change("scenes/broken.scene", .{}));
+    try std.testing.expectEqual(@as(usize, 1), scenes.count());
+    try std.testing.expect(w.isAlive(b.find(1).?));
+    try std.testing.expectError(error.FileNotFound, scenes.change("scenes/missing.scene", .{}));
+    try std.testing.expectEqual(@as(usize, 1), w.entityCount());
+
+    // Change: the new scene is in, every other one is out.
+    _ = try scenes.load("scenes/a.scene", .{});
+    try std.testing.expectEqual(@as(usize, 5), w.entityCount());
+    const only = try scenes.change("scenes/a.scene", .{}); // the same scene again is a reload
+    try std.testing.expectEqual(@as(usize, 1), scenes.count());
+    try std.testing.expectEqual(@as(usize, 4), w.entityCount());
+    try std.testing.expect(only.find(1) != null);
+    _ = try scenes.change("scenes/b.scene", .{});
+    try std.testing.expectEqual(@as(usize, 1), w.entityCount());
+    try std.testing.expect(scenes.find("scenes/a.scene") == null);
+    scenes.unloadAll();
+    try std.testing.expectEqual(@as(usize, 0), w.entityCount());
 }

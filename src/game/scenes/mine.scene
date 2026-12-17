@@ -1,0 +1,798 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "mine",
+            .components = .{
+                .Transform2D = .{},
+            },
+        },
+        .{
+            .id = 2,
+            .name = "Terrain",
+            .components = .{
+                .Transform2D = .{},
+                .ChildOf = .{ .parent = 1 },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "Props",
+            .components = .{
+                .Transform2D = .{},
+                .ChildOf = .{ .parent = 1 },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "Lights",
+            .components = .{
+                .Transform2D = .{},
+                .ChildOf = .{ .parent = 1 },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "Enemies",
+            .components = .{
+                .Transform2D = .{},
+                .ChildOf = .{ .parent = 1 },
+            },
+        },
+        .{
+            .id = 6,
+            .name = "NPCs",
+            .components = .{
+                .Transform2D = .{},
+                .ChildOf = .{ .parent = 1 },
+            },
+        },
+        .{
+            .id = 7,
+            .name = "Story",
+            .components = .{
+                .Transform2D = .{},
+                .ChildOf = .{ .parent = 1 },
+            },
+        },
+        .{
+            .id = 8,
+            .name = "west mine wall",
+            .prefab = "prefabs/ground_mine.scene",
+            .components = .{
+                .ChildOf = .{ .parent = 2 },
+                .Solid = .{ .tiles = .{ 60, 24, 18, 6 } },
+            },
+        },
+        .{
+            .id = 9,
+            .name = "hollow floor",
+            .prefab = "prefabs/ground_mine.scene",
+            .components = .{
+                .ChildOf = .{ .parent = 2 },
+                .Solid = .{ .tiles = .{ 60, 34, 18, 10 } },
+            },
+        },
+        .{
+            .id = 10,
+            .name = "hollow back wall",
+            .prefab = "prefabs/ground_mine.scene",
+            .components = .{
+                .ChildOf = .{ .parent = 2 },
+                .Solid = .{ .tiles = .{ 60, 30, 7, 4 } },
+            },
+        },
+        .{
+            .id = 11,
+            .name = "mine floor A",
+            .prefab = "prefabs/ground_mine.scene",
+            .components = .{
+                .ChildOf = .{ .parent = 2 },
+                .Solid = .{ .tiles = .{ 78, 34, 22, 10 } },
+            },
+        },
+        .{
+            .id = 12,
+            .name = "crystal pit bottom",
+            .prefab = "prefabs/ground_mine.scene",
+            .components = .{
+                .ChildOf = .{ .parent = 2 },
+                .Solid = .{ .tiles = .{ 100, 38, 6, 6 } },
+            },
+        },
+        .{
+            .id = 13,
+            .name = "mine floor B",
+            .prefab = "prefabs/ground_mine.scene",
+            .components = .{
+                .ChildOf = .{ .parent = 2 },
+                .Solid = .{ .tiles = .{ 106, 34, 49, 10 } },
+            },
+        },
+        .{
+            .id = 14,
+            .name = "rock shelf",
+            .prefab = "prefabs/ground_mine.scene",
+            .components = .{
+                .ChildOf = .{ .parent = 2 },
+                .Solid = .{ .tiles = .{ 88, 31, 3, 3 } },
+            },
+        },
+        .{
+            .id = 15,
+            .name = "scaffold over shelf",
+            .prefab = "prefabs/plank.scene",
+            .components = .{
+                .ChildOf = .{ .parent = 2 },
+                .Solid = .{ .tiles = .{ 93, 29.5, 3, 0.6 } },
+            },
+        },
+        .{
+            .id = 16,
+            .name = "mine ceiling east",
+            .prefab = "prefabs/ground_mine.scene",
+            .components = .{
+                .ChildOf = .{ .parent = 2 },
+                .Solid = .{ .tiles = .{ 109, 24, 46, 3 } },
+            },
+        },
+        .{
+            .id = 17,
+            .name = "drill platform",
+            .prefab = "prefabs/timber.scene",
+            .components = .{
+                .ChildOf = .{ .parent = 2 },
+                .Solid = .{ .tiles = .{ 111, 31.5, 5, 2.5 } },
+            },
+        },
+        .{
+            .id = 18,
+            .name = "ore pile",
+            .prefab = "prefabs/ground_mine.scene",
+            .components = .{
+                .ChildOf = .{ .parent = 2 },
+                .Solid = .{ .tiles = .{ 119, 32, 2, 2 } },
+            },
+        },
+        .{
+            .id = 19,
+            .name = "lookout plank",
+            .prefab = "prefabs/plank.scene",
+            .components = .{
+                .ChildOf = .{ .parent = 2 },
+                .Solid = .{ .tiles = .{ 123, 30, 3, 0.6 } },
+            },
+        },
+        .{
+            .id = 20,
+            .name = "east wall",
+            .prefab = "prefabs/ground_mine.scene",
+            .components = .{
+                .ChildOf = .{ .parent = 2 },
+                .Solid = .{ .tiles = .{ 155, 18, 6, 26 } },
+            },
+        },
+        .{
+            .id = 21,
+            .name = "shelter door post",
+            .prefab = "prefabs/timber.scene",
+            .components = .{
+                .ChildOf = .{ .parent = 2 },
+                .Solid = .{ .tiles = .{ 130, 27, 1.2, 4.2 } },
+            },
+        },
+        .{
+            .id = 22,
+            .name = "crystal pit spikes",
+            .prefab = "prefabs/hazard.scene",
+            .components = .{
+                .ChildOf = .{ .parent = 2 },
+                .Hazard = .{ .tiles = .{ 100, 36.6, 6, 1.4 } },
+            },
+        },
+        .{
+            .id = 23,
+            .name = "rope bridge",
+            .prefab = "prefabs/bridge.scene",
+            .components = .{
+                .ChildOf = .{ .parent = 2 },
+                .Solid = .{ .tiles = .{ 99.8, 34, 6.4, 0.5 } },
+            },
+        },
+        .{
+            .id = 24,
+            .name = "cracked wall",
+            .prefab = "prefabs/cracked_wall.scene",
+            .components = .{
+                .ChildOf = .{ .parent = 2 },
+                .Solid = .{ .tiles = .{ 77, 30, 1, 4 } },
+            },
+        },
+        .{
+            .id = 25,
+            .name = "shaft backdrop",
+            .components = .{
+                .Transform2D = .{},
+                .ChildOf = .{ .parent = 2 },
+                .Backdrop = .{ .rect = .{ 78, 10, 5, 24 } },
+            },
+        },
+        .{
+            .id = 26,
+            .name = "hollow backdrop",
+            .components = .{
+                .Transform2D = .{},
+                .ChildOf = .{ .parent = 2 },
+                .Backdrop = .{ .rect = .{ 67, 30, 10, 4 } },
+            },
+        },
+        .{
+            .id = 27,
+            .name = "hollow veil",
+            .components = .{
+                .Transform2D = .{},
+                .ChildOf = .{ .parent = 2 },
+                .Hollow = .{ .rect = .{ 67, 30, 10, 4 } },
+            },
+        },
+        .{
+            .id = 28,
+            .name = "mine lantern",
+            .prefab = "prefabs/lantern.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 4128, 1632 } },
+                .ChildOf = .{ .parent = 3 },
+                .Checkpoint = .{ .id = .mine },
+            },
+            .children = .{
+                .{ .local = 2, .id = 82 },
+            },
+        },
+        .{
+            .id = 29,
+            .name = "shelter lantern",
+            .prefab = "prefabs/lantern.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 6384, 1632 } },
+                .ChildOf = .{ .parent = 3 },
+                .Checkpoint = .{ .id = .shelter },
+            },
+            .children = .{
+                .{ .local = 2, .id = 83 },
+            },
+        },
+        .{
+            .id = 30,
+            .name = "ring 1",
+            .prefab = "prefabs/ring.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 3864, 1416 } },
+                .ChildOf = .{ .parent = 3 },
+            },
+        },
+        .{
+            .id = 31,
+            .name = "ring 2",
+            .prefab = "prefabs/ring.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 3864, 1152 } },
+                .ChildOf = .{ .parent = 3 },
+            },
+        },
+        .{
+            .id = 32,
+            .name = "ring 3",
+            .prefab = "prefabs/ring.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 3864, 888 } },
+                .ChildOf = .{ .parent = 3 },
+            },
+        },
+        .{
+            .id = 33,
+            .name = "ring 4",
+            .prefab = "prefabs/ring.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 3864, 624 } },
+                .ChildOf = .{ .parent = 3 },
+            },
+        },
+        .{
+            .id = 34,
+            .name = "ring 5",
+            .prefab = "prefabs/ring.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 3864, 360 } },
+                .ChildOf = .{ .parent = 3 },
+            },
+        },
+        .{
+            .id = 35,
+            .name = "crystal 1",
+            .prefab = "prefabs/crystal.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 3984, 1632 } },
+                .ChildOf = .{ .parent = 3 },
+            },
+            .children = .{
+                .{ .local = 2, .id = 84 },
+            },
+        },
+        .{
+            .id = 36,
+            .name = "crystal 2",
+            .prefab = "prefabs/crystal.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 4838.4004, 1824 } },
+                .ChildOf = .{ .parent = 3 },
+                .Sprite = .{ .scale = 0.9 },
+            },
+            .children = .{
+                .{ .local = 2, .id = 85 },
+            },
+        },
+        .{
+            .id = 37,
+            .name = "crystal 3",
+            .prefab = "prefabs/crystal.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 4924.8, 1824 } },
+                .ChildOf = .{ .parent = 3 },
+                .Sprite = .{ .scale = 0.9 },
+            },
+            .children = .{
+                .{ .local = 2, .id = 86 },
+            },
+        },
+        .{
+            .id = 38,
+            .name = "crystal 4",
+            .prefab = "prefabs/crystal.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 5020.8, 1824 } },
+                .ChildOf = .{ .parent = 3 },
+                .Sprite = .{ .scale = 0.9 },
+            },
+            .children = .{
+                .{ .local = 2, .id = 87 },
+            },
+        },
+        .{
+            .id = 39,
+            .name = "crystal 5",
+            .prefab = "prefabs/crystal.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 5616, 1632 } },
+                .ChildOf = .{ .parent = 3 },
+            },
+            .children = .{
+                .{ .local = 2, .id = 88 },
+            },
+        },
+        .{
+            .id = 40,
+            .name = "crystal 6",
+            .prefab = "prefabs/crystal.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 7296, 1632 } },
+                .ChildOf = .{ .parent = 3 },
+            },
+            .children = .{
+                .{ .local = 2, .id = 89 },
+            },
+        },
+        .{
+            .id = 41,
+            .name = "support 1",
+            .prefab = "prefabs/prop_support.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 4152, 1632 } },
+                .ChildOf = .{ .parent = 3 },
+            },
+            .children = .{
+                .{
+                    .local = 2,
+                    .id = 42,
+                    .components = .{
+                        .Flicker = .{ .index = 4 },
+                    },
+                },
+            },
+        },
+        .{
+            .id = 43,
+            .name = "ore 1",
+            .prefab = "prefabs/prop.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 4492.8, 1632 } },
+                .ChildOf = .{ .parent = 3 },
+                .Sprite = .{ .art = "art/props/mine/ore.png" },
+            },
+        },
+        .{
+            .id = 44,
+            .name = "crystal_big 1",
+            .prefab = "prefabs/prop_glow.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 4684.8, 1632 } },
+                .ChildOf = .{ .parent = 3 },
+                .Sprite = .{ .art = "art/props/mine/crystal_big.png" },
+            },
+            .children = .{
+                .{ .local = 2, .id = 90 },
+            },
+        },
+        .{
+            .id = 45,
+            .name = "cage 1",
+            .prefab = "prefabs/prop.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 5164.8, 1632 } },
+                .ChildOf = .{ .parent = 3 },
+                .Sprite = .{ .art = "art/props/mine/cage.png" },
+            },
+        },
+        .{
+            .id = 46,
+            .name = "crates_imp 1",
+            .prefab = "prefabs/prop.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 5390.4004, 1512 } },
+                .ChildOf = .{ .parent = 3 },
+                .Sprite = .{ .art = "art/props/mine/crates_imp.png" },
+            },
+        },
+        .{
+            .id = 47,
+            .name = "drill_bit 1",
+            .prefab = "prefabs/prop.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 5616, 1632 } },
+                .ChildOf = .{ .parent = 3 },
+                .Sprite = .{ .art = "art/props/mine/drill_bit.png", .flip = true },
+            },
+        },
+        .{
+            .id = 48,
+            .name = "support 2",
+            .prefab = "prefabs/prop_support.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 6168, 1632 } },
+                .ChildOf = .{ .parent = 3 },
+            },
+            .children = .{
+                .{
+                    .local = 2,
+                    .id = 49,
+                    .components = .{
+                        .Flicker = .{ .index = 5 },
+                    },
+                },
+            },
+        },
+        .{
+            .id = 50,
+            .name = "rope_bucket 1",
+            .prefab = "prefabs/prop.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 6412.8003, 1632 } },
+                .ChildOf = .{ .parent = 3 },
+                .Sprite = .{ .art = "art/props/mine/rope_bucket.png" },
+            },
+        },
+        .{
+            .id = 51,
+            .name = "curtain 1",
+            .prefab = "prefabs/prop_hanging.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 6576, 1296 } },
+                .ChildOf = .{ .parent = 3 },
+                .Sprite = .{ .art = "art/props/mine/curtain.png" },
+            },
+        },
+        .{
+            .id = 52,
+            .name = "bedroll 1",
+            .prefab = "prefabs/prop.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 6864, 1632 } },
+                .ChildOf = .{ .parent = 3 },
+                .Sprite = .{ .art = "art/props/mine/bedroll.png" },
+            },
+        },
+        .{
+            .id = 53,
+            .name = "pots 1",
+            .prefab = "prefabs/prop.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 7017.5996, 1632 } },
+                .ChildOf = .{ .parent = 3 },
+                .Sprite = .{ .art = "art/props/outpost/pots.png" },
+            },
+        },
+        .{
+            .id = 54,
+            .name = "crystal_small 1",
+            .prefab = "prefabs/prop_glow.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 7224, 1632 } },
+                .ChildOf = .{ .parent = 3 },
+                .Sprite = .{ .art = "art/props/mine/crystal_small.png" },
+            },
+            .children = .{
+                .{ .local = 2, .id = 91 },
+            },
+        },
+        .{
+            .id = 55,
+            .name = "crystal_big 2",
+            .prefab = "prefabs/prop_glow.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 7353.5996, 1632 } },
+                .ChildOf = .{ .parent = 3 },
+                .Sprite = .{ .art = "art/props/mine/crystal_big.png" },
+            },
+            .children = .{
+                .{ .local = 2, .id = 92 },
+            },
+        },
+        .{
+            .id = 56,
+            .name = "crystal_small 2",
+            .prefab = "prefabs/prop_glow.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 3273.5999, 1632 } },
+                .ChildOf = .{ .parent = 3 },
+                .Sprite = .{ .art = "art/props/mine/crystal_small.png" },
+            },
+            .children = .{
+                .{ .local = 2, .id = 93 },
+            },
+        },
+        .{
+            .id = 57,
+            .name = "support 3",
+            .prefab = "prefabs/prop_support.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 3480, 1632 } },
+                .ChildOf = .{ .parent = 3 },
+            },
+            .children = .{
+                .{
+                    .local = 2,
+                    .id = 58,
+                    .components = .{
+                        .Flicker = .{ .index = 6 },
+                    },
+                },
+            },
+        },
+        .{
+            .id = 59,
+            .name = "ember vessel",
+            .prefab = "prefabs/vessel.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 3336, 1632 } },
+                .ChildOf = .{ .parent = 3 },
+            },
+            .children = .{
+                .{ .local = 2, .id = 94 },
+            },
+        },
+        .{
+            .id = 60,
+            .name = "mine light 1",
+            .prefab = "prefabs/light_warm.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 6432, 1488 } },
+                .ChildOf = .{ .parent = 4 },
+                .Light = .{ .energy = 0.75, .size = 1.5 },
+            },
+        },
+        .{
+            .id = 61,
+            .name = "mine light 2",
+            .prefab = "prefabs/light_warm.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 6672, 1488 } },
+                .ChildOf = .{ .parent = 4 },
+                .Light = .{ .energy = 0.75, .size = 1.5 },
+            },
+        },
+        .{
+            .id = 62,
+            .name = "mine light 3",
+            .prefab = "prefabs/light_warm.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 7008, 1488 } },
+                .ChildOf = .{ .parent = 4 },
+                .Light = .{ .energy = 0.75, .size = 1.5 },
+            },
+        },
+        .{
+            .id = 63,
+            .name = "mine light 4",
+            .prefab = "prefabs/light_warm.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 7200, 1488 } },
+                .ChildOf = .{ .parent = 4 },
+                .Light = .{ .energy = 0.75, .size = 1.5 },
+            },
+        },
+        .{
+            .id = 64,
+            .name = "mite 1",
+            .prefab = "prefabs/mite.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 4080, 1632 } },
+                .ChildOf = .{ .parent = 5 },
+                .Enemy = .{ .patrol_range = 96 },
+            },
+        },
+        .{
+            .id = 65,
+            .name = "mite 2",
+            .prefab = "prefabs/mite.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 4296, 1488 } },
+                .ChildOf = .{ .parent = 5 },
+                .Enemy = .{ .patrol_range = 48 },
+            },
+        },
+        .{
+            .id = 66,
+            .name = "mite 3",
+            .prefab = "prefabs/mite.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 4656, 1632 } },
+                .ChildOf = .{ .parent = 5 },
+                .Enemy = .{ .patrol_range = 96 },
+            },
+        },
+        .{
+            .id = 67,
+            .name = "rebel 1",
+            .prefab = "prefabs/rebel.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 5976, 1632 } },
+                .ChildOf = .{ .parent = 5 },
+                .Enemy = .{ .patrol_range = 96 },
+            },
+        },
+        .{
+            .id = 68,
+            .name = "rebel 2",
+            .prefab = "prefabs/rebel.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 5856, 1632 } },
+                .ChildOf = .{ .parent = 5 },
+                .Enemy = .{ .patrol_range = 96 },
+            },
+        },
+        .{
+            .id = 69,
+            .name = "rebel 3",
+            .prefab = "prefabs/rebel.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 6096, 1632 } },
+                .ChildOf = .{ .parent = 5 },
+                .Enemy = .{ .patrol_range = 96 },
+            },
+        },
+        .{
+            .id = 70,
+            .name = "trooper 1",
+            .prefab = "prefabs/trooper.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 5232, 1632 } },
+                .ChildOf = .{ .parent = 5 },
+                .Enemy = .{ .hostile = false, .patrol_range = 144 },
+            },
+        },
+        .{
+            .id = 71,
+            .name = "trooper 2",
+            .prefab = "prefabs/trooper.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 5472, 1512 } },
+                .ChildOf = .{ .parent = 5 },
+                .Enemy = .{ .hostile = false, .patrol_range = 48 },
+            },
+        },
+        .{
+            .id = 72,
+            .name = "Old Ama",
+            .prefab = "prefabs/npc.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 6768, 1632 } },
+                .ChildOf = .{ .parent = 6 },
+                .Sprite = .{ .art = "art/npc/elder.png", .scale = 0.92 },
+                .Npc = .{ .id = .elder, .name = "Old Ama" },
+            },
+        },
+        .{
+            .id = 73,
+            .name = "Pip",
+            .prefab = "prefabs/npc.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 6912, 1632 } },
+                .ChildOf = .{ .parent = 6 },
+                .Sprite = .{ .art = "art/npc/child.png", .scale = 0.66 },
+                .Npc = .{ .id = .child, .name = "Pip" },
+            },
+        },
+        .{
+            .id = 74,
+            .name = "relic spawn",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 7080, 1632 } },
+                .ChildOf = .{ .parent = 7 },
+                .SpawnPoint = .{ .kind = .relic },
+            },
+        },
+        .{
+            .id = 75,
+            .name = "bridge ring spawn",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 4944, 1353.6001 } },
+                .ChildOf = .{ .parent = 7 },
+                .SpawnPoint = .{ .kind = .bridge_ring },
+            },
+        },
+        .{
+            .id = 76,
+            .name = "escape trooper 1",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 4416, 1632 } },
+                .ChildOf = .{ .parent = 7 },
+                .SpawnPoint = .{ .kind = .escape_trooper, .range = 3 },
+            },
+        },
+        .{
+            .id = 77,
+            .name = "escape trooper 2",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 2160, 480 } },
+                .ChildOf = .{ .parent = 7 },
+                .SpawnPoint = .{ .kind = .escape_trooper, .range = 5 },
+            },
+        },
+        .{
+            .id = 78,
+            .name = "escape trooper 3",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 2688, 480 } },
+                .ChildOf = .{ .parent = 7 },
+                .SpawnPoint = .{ .kind = .escape_trooper, .range = 4 },
+            },
+        },
+        .{
+            .id = 79,
+            .name = "mine_enter",
+            .components = .{
+                .Transform2D = .{},
+                .ChildOf = .{ .parent = 7 },
+                .Zone = .{ .id = .mine_enter, .rect = .{ 82, 26, 4, 8 } },
+            },
+        },
+        .{
+            .id = 80,
+            .name = "drill_crew",
+            .components = .{
+                .Transform2D = .{},
+                .ChildOf = .{ .parent = 7 },
+                .Zone = .{ .id = .drill_crew, .rect = .{ 105, 26, 5, 8 } },
+            },
+        },
+        .{
+            .id = 81,
+            .name = "shelter",
+            .components = .{
+                .Transform2D = .{},
+                .ChildOf = .{ .parent = 7 },
+                .Zone = .{ .id = .shelter, .rect = .{ 136, 26, 3, 8 } },
+            },
+        },
+    },
+}

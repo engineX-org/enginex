@@ -235,7 +235,7 @@ pub const Enemy = struct {
                     v.x = en.facing * d.speed;
                     if (k.cs.on_wall or !g.isSolidPoint(k.pos().add(v2(en.facing * 30, 6))) or @abs(k.pos().x - en.home_x) > en.patrol_range) {
                         en.facing = -en.facing;
-                        k.t.pos.x += en.facing * 4;
+                        k.nudgeX(en.facing * 4);
                     }
                     fr = if (@mod(@as(i64, @intFromFloat(en.anim_t * 6.0)), 2) == 0) "mite1" else "mite2";
                     if (en.hostile and p.hurtRect().intersects(en.hurtRect(k.pos()))) p.hurt(g, 1, k.pos().x);
@@ -387,28 +387,28 @@ pub const Enemy = struct {
 const GameRes = ecs.ResMut(game_mod.GameRef);
 
 /// `.update`: every enemy's state machine, in spawn order.
-pub fn enemyThink(q: ecs.Query(.{ *Enemy, *Transform2D, *Body2D, *CharacterState2D }), gr: GameRes) void {
+pub fn enemyThink(q: ecs.Query(.{ *Enemy, *Transform2D, *comps.GlobalTransform2D, *Body2D, *CharacterState2D }), gr: GameRes) void {
     const g = gr.get().g;
     const dt = q.world.dt;
     var it = q.chunks();
     while (it.next()) |ch| {
-        for (ch.slice(Enemy), ch.slice(Transform2D), ch.slice(Body2D), ch.slice(CharacterState2D)) |*en, *t, *b, *cs| {
-            en.think(.{ .t = t, .b = b, .cs = cs }, g, dt);
+        for (ch.slice(Enemy), ch.slice(Transform2D), ch.slice(comps.GlobalTransform2D), ch.slice(Body2D), ch.slice(CharacterState2D)) |*en, *t, *gt, *b, *cs| {
+            en.think(.{ .t = t, .g = gt, .b = b, .cs = cs }, g, dt);
         }
     }
 }
 
 /// `.post_update`, after the physics systems: shadows, and removal of the enemies that faded out.
-pub fn enemyPost(q: ecs.Query(.{ *Enemy, *Transform2D, *Body2D, *CharacterState2D }), gr: GameRes, cmd: *ecs.Commands) void {
+pub fn enemyPost(q: ecs.Query(.{ *Enemy, *Transform2D, *comps.GlobalTransform2D, *Body2D, *CharacterState2D }), gr: GameRes, cmd: *ecs.Commands) void {
     const g = gr.get().g;
     var it = q.chunks();
     while (it.next()) |ch| {
-        for (ch.entities(), ch.slice(Enemy), ch.slice(Transform2D), ch.slice(Body2D), ch.slice(CharacterState2D)) |ent, *en, *t, *b, *cs| {
+        for (ch.entities(), ch.slice(Enemy), ch.slice(Transform2D), ch.slice(comps.GlobalTransform2D), ch.slice(Body2D), ch.slice(CharacterState2D)) |ent, *en, *t, *gt, *b, *cs| {
             if (en.freed) {
                 cmd.destroy(ent);
                 continue;
             }
-            en.post(.{ .t = t, .b = b, .cs = cs }, g);
+            en.post(.{ .t = t, .g = gt, .b = b, .cs = cs }, g);
         }
     }
 }

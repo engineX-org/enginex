@@ -32,7 +32,7 @@ zig build split-demo                            # two render graph outputs in on
 zig build -Doptimize=ReleaseFast bench          # headless profile report in zig-out/bench/headless.json
 zig-out/bin/bench-compare a.json b.json         # compare two reports, exit 1 on regression
 zig build -Doptimize=ReleaseFast                # release binary in zig-out/bin/courier
-zig build -Doptimize=ReleaseFast ecs-bench      # ECS benchmark report in zig-out/bench/ecs.json
+zig build -Doptimize=ReleaseFast ecs-bench      # ECS benchmark (also the 100k transform hierarchy) in zig-out/bench/ecs.json
 zig build test-ecs                              # only the ECS tests, both entity widths
 zig build test-scene                            # scene tests and Courier's scene file (-Doptimize=ReleaseFast adds the 10k load timing)
 zig build run -- --scene-fmt=src/game/scenes/chapter1.scene   # rewrite a scene, prefab or style file in canonical form
@@ -307,6 +307,54 @@ world.update(dt);
 - Zones `ecs.*` appear in profiler reports. Call `sokol.time.setup()` first when
   no app loop does.
 
+## Transform hierarchy
+
+`src/engine/transform.zig` (exported as `engine.transform`) gives every entity a position in a tree,
+like Unity and Godot.
+
+- `Transform2D` is **local**: relative to the parent, or to the world when the entity has none.
+- `ChildOf{ .parent }` names the parent. It replaces the old physics `ChildOf` (which carried its own
+  `offset`, `rot`, `scale`): the local numbers are now the entity's own `Transform2D`. Scene files
+  store local transforms. The name stayed because scene files, the editor and prefabs already use it.
+- `GlobalTransform2D` is the **world** transform, computed by `transform.propagate` and read by
+  everything that cares where an entity is in the world: drawing, camera follow, picking, physics
+  bodies. The scene loader adds it next to `Transform2D`; `ensureGlobals` (a `.pre_update` system) adds it
+  to anything else. Read it with `transform.world(w, e)`, which falls back to the local transform for an
+  entity without one. `transform.computeWorld(w, e)` walks the local transforms and is right even
+  before a propagation (loaders and the editor use it).
+- `PrevTransform2D` is the world transform at the start of the tick, for render interpolation:
+  `GlobalTransform2D.interpolate(prev, global, alpha)`. After a teleport call `physics.teleport` (world
+  position) and, for an entity with children, `transform.settle(w)`.
+- `transform.setParent(w, e, parent, .world | .local)` reparents outside a system: `.world` keeps the
+  entity where it is (the local transform is recomputed, like Unity's default), `.local` keeps the
+  numbers so it moves with its new parent. A cycle is `error.Cycle`.
+- A destroyed parent destroys its children, and theirs, in the tick that finds it dead.
+
+`propagate` runs at the start of the tick (`.pre_update`, after `savePrev`), before the bodies are
+synced and again after the step in `.post_update`, so cameras and drawing see where the bodies ended up.
+It is one exclusive system, with no allocation per tick:
+
+1. every global is a copy of its local transform (that is the whole story for roots);
+2. each `ChildOf` caches its parent and depth. When a parent link changed, depths are worked out again in
+   one parallel pass; otherwise this is one scan of the `ChildOf` column;
+3. depth 1, 2, ... are resolved one after the other, each level in parallel on the ECS workers. A child
+   reads its parent's global (written by the level above) and writes only its own row.
+
+A cycle, or a chain deeper than `transform.max_depth` (32), stays a root. Measured with `zig build
+-Doptimize=ReleaseFast ecs-bench` (Apple M-series, 100,002 entities in 4,762 trees of root, 4 children
+and 16 grandchildren, per call of `propagate`): no workers 0.81 ms steady (1.25 ms for the first pass,
+which works out the depths), 0.82 ms when every root moved; with workers 0.18 ms steady, 0.21 ms when
+every root moved.
+
+Physics rules: a **static** body follows its entity's world transform (the physics layer reads
+`GlobalTransform2D`); a **kinematic** body integrates its velocity in the parent's space and Box2D gets
+the world place; **dynamic** and **character** bodies are simulated in world space: Box2D and
+`move_and_slide` work on the world position, and the local transform is derived from the result and
+the parent's world transform at the start of the step. A parent that moves in the same step carries
+such a body along. A simulated body under another simulated body is detached when its body is made (it
+becomes a root where it stands, and the log says so), because the two would fight over the same
+motion. Cameras may be children too: a camera is steered in world space and keeps its local transform.
+
 ## 2D physics on the ECS
 
 `src/engine/physics/` puts Box2D bodies behind components. Courier's world runs
@@ -342,12 +390,13 @@ const hero = world.spawn(.{ Transform2D{}, PrevTransform2D{}, Body2D{ .kind = .c
   and `Body2D.velocity`,
   collect events, call hooks, move children. Hooks run on the calling thread in
   a fixed order.
-- `Transform2D` is in pixels. `PrevTransform2D` is refreshed in `.pre_update`;
-  draw
-  `Transform2D.interpolate(prev, cur, alpha)`.
-- `ChildOf{ .parent, .offset, .rot }` makes an entity follow its parent. Chains
-  work. Destroying a
-  parent destroys its children at the end of the next tick.
+- `Transform2D` is in pixels and local to the parent. `PrevTransform2D` (the world transform of the
+  last tick) is refreshed in `.pre_update`; draw
+  `GlobalTransform2D.interpolate(prev, global, alpha)`.
+- `ChildOf{ .parent }` makes an entity a child; `Transform2D` is then local to the parent and the
+  engine computes the world transform (see "Transform hierarchy"). Static and kinematic bodies follow
+  their parent's world transform; dynamic and character bodies are simulated in world space and their
+  local transform is derived from the result.
 - Queries on the `Physics2D` resource: `raycast(from, to, mask)`, `overlapBox`,
   `overlapCircle`.
   Masks come from `L.mask(&.{ .world, .enemy })`; triggers are skipped unless
@@ -373,7 +422,10 @@ camera is an entity with `Camera2D` and `Transform2D` (its centre) plus optional
 behaviours. The
 `CameraBrain` resource picks the enabled camera with the highest `priority`,
 blends from the previous
-one, and hands the renderer the view.
+one, and hands the renderer the view. Follow targets, the confiner probe and the view centre are world
+positions (`transform.world`); a camera under a parent keeps its local `Transform2D` and is steered in
+world space. All of the camera components are registered for scene files, so a rig is data: see
+`scenes/stage.scene`.
 
 ```zig
 camera.install(&world, .{});                       // after physics.install
@@ -447,7 +499,35 @@ const view = camera.viewForRender(&world, alpha);  // per frame; calls gfx.setVi
 
 Every object of the level is an entity (`src/game/components.zig`), loaded from
 `src/game/scenes/chapter1.scene` and `src/game/prefabs/` (see "Scenes"; `scene_load.zig` fills in what
-depends on the game); `Game` keeps
+depends on the game). The game does not build entities, it finds them by component or name:
+
+| File | Holds |
+|---|---|
+| `scenes/chapter1.scene` | four instances: `backdrop`, `outpost`, `mine` and `stage` (the hero's start is an override on `stage`) |
+| `scenes/stage.scene` | the hero (`prefabs/hero.scene`) and the camera rig (`Camera` group: `title anchor`, `title camera`, `main camera`) |
+| `scenes/outpost.scene`, `scenes/mine.scene` | a root and the groups `Terrain`, `Props`, `Lights`, `Enemies`, `NPCs`, `Story` (zones, spawn markers) below it; every entity has a name |
+| `scenes/backdrop.scene` | the background: `ParallaxLayer` plates and `FogLayer` bands under `Layers` |
+
+- The hero is `prefabs/hero.scene`: a `character` body, a collider, the `Player` marker (the loader adds
+  the hero's state, scarf and facing next to it, `finalize` fills them in) and three child lights
+  (`eye glint`, `halo`, `heal glow`). The animated body is drawn by the `Hero` component, so the prefab
+  has no `Sprite`. A respawn moves the entity (`physics.teleport` and `transform.settle`); nothing is
+  made again.
+- The camera rig is entities: `Camera2D`, `Follow` (the target is an entity reference to the hero),
+  `LookAhead`, `Confiner` with its `regions` and `limits` as data in pixels (they replace the old
+  `CameraRegion` entities, whose order mattered) and `Shake`. `Game` looks the cameras up by name.
+  Entity references cannot cross scene files, so the rig lives in `stage.scene` with the hero.
+- A scene that has no hero (an editor tab on `outpost.scene`, a prefab tab) gets `stage.scene`
+  instantiated without scene ids, so the game keeps running and the editor never saves it.
+- Lanterns, lamps, crystals and the vessel are prefab trees that own their lights (`prefabs/lantern.scene`,
+  `prop_lamp`, `prop_support`, `prop_glow`, `crystal`, `vessel`); the lantern's `Checkpoint.light` is its
+  child node.
+- `ParallaxLayer { art, scroll, height, frac, tiles, tint, realm, z }` draws a plate at `scroll` times
+  the camera with its baseline at the entity's world y; `FogLayer { color, depth, realm, z }` a fog band.
+  `realm` (`outpost`, `mine`, `always`) says which half of the level they fade in with. Layers and bands
+  draw back to front by `z`, then by file order.
+
+`Game` keeps
 the plain state
 (story flags, dialogue, HUD, audio, tweens, random stream) and reaches the
 systems through
@@ -457,9 +537,9 @@ then `world.update`:
 
 | Phase | Systems |
 |---|---|
-| `.pre_update` | `physics.savePrev` (`PrevTransform2D`, for render interpolation) |
+| `.pre_update` | `transform.ensureGlobals`, `transform.savePrev` (`PrevTransform2D`, for render interpolation), `transform.propagate` |
 | `.update` | checkpoints, hazards, pickups, rocks, flicker, light fades, `heroPre`, `enemyThink`, `holdDead` |
-| `.post_update` | the physics systems, then `heroPost`, `scarfStep`, `enemyPost`, planks, relic bob, the camera system, camera-following motes, emitters |
+| `.post_update` | `transform.propagate`, the physics systems (and `propagate` again), then `heroPost`, `scarfStep`, `enemyPost`, planks, relic bob, the camera system, camera-following motes, emitters |
 
 Game systems all take `ResMut(GameRef)`, so they run one after another in
 registration order. The
@@ -526,10 +606,11 @@ try scene.save(&world, &prefabs, &writer, .{});           // entities that carry
   (x, y, w, h), arrays, slices, optionals, strings (arena), structs, tagged unions, `Entity` (stored
   as the scene id, resolved after load; a dangling id is an error with file:line:col).
 - On a component type: `scene_name`, `scene_skip = .{ "rt" }` for runtime fields, `scene_hints`
-  (min, max, step, asset kind) for the inspector, `scene_derives = .{ A, B }` for components the
+  (min, max, step, asset kind, `when`) for the inspector, `scene_derives = .{ A, B }` for components the
   loader adds next to it and does not save (the game fills them in after load). A field of any other
   type is a compile error that names it. `Entry.fields` is the inspector description.
-- Hierarchy is the physics `ChildOf` component; its `parent` is an entity reference.
+- Hierarchy is the `ChildOf` component (`engine.transform`); its `parent` is an entity reference and the
+  entity's `Transform2D` is local to it. `GlobalTransform2D` is derived (`Transform2D.scene_derives`) and never saved.
 - Errors read `file:line:col: error: message`. `Source` is `DiskSource`, `EmbeddedSource` or
   `LayeredSource`: Debug builds of a game read the files from disk and fall back to embedded copies.
 
@@ -546,7 +627,7 @@ wins. Every file shows only what it changes.
     .entities = .{
         .{ .local = 1, .components = .{ .Sprite = .{ .art = "art/props/lantern.png" }, .Checkpoint = .{ .id = .yard, .light = 2 } } },
         .{ .local = 2, .name = "flame", .prefab = "prefabs/lamp_flame.scene", // a nested prefab
-            .components = .{ .ChildOf = .{ .parent = 1, .offset = .{ 0, -24 } } },
+            .components = .{ .ChildOf = .{ .parent = 1 }, .Transform2D = .{ .pos = .{ 0, -24 } } },
             .remove = .{ .Flicker } },                                      // take away what lamp_flame adds
     },
 }
@@ -691,6 +772,24 @@ and writes them as scenes.
 the bytes the cache parsed (a hash taken at read time). `applyToPrefab` returns `error.StalePrefab`
 then, since instance nodes are matched with the file's nodes by index.
 
+### Loading and changing scenes at run time
+
+```zig
+var scenes = scene.Scenes.init(gpa, &world, &prefabs);
+defer scenes.deinit();
+_ = try scenes.change("scenes/title.scene", .{});     // the one scene there is
+_ = try scenes.change("scenes/chapter1.scene", .{});  // title goes, chapter1 comes
+const hud = try scenes.load("scenes/hud.scene", .{}); // additive: stays beside chapter1
+hud.find(3);                                          // a LoadResult, ids as in the file
+_ = scenes.unload("scenes/hud.scene");
+```
+
+`load` adds the entities of a file (`error.AlreadyLoaded` when it is). `unload` destroys what that load
+made, prefab trees and nested scenes included. `change` loads the new scene first and unloads every other
+one only when it loaded, so a file that does not parse leaves the running scenes alone; changing to a
+loaded scene reloads it. Call them between ticks, not from a system. Handles of an unloaded scene are
+dead. Courier does not use it: its title is a menu over the world that is already built.
+
 ### Data files (styles)
 
 `scene.Store(T)` reads a struct `T` from a text file through the scene `Source`, with the same
@@ -713,6 +812,21 @@ reflection as components (`scene.data`). Courier uses it for terrain looks: `sty
     .lens = .mine,
 }
 ```
+
+Fields that do not apply to a style's `kind` are hidden in the Inspector. Any component or data type can
+do the same with a `when` hint in `scene_hints`, naming a sibling enum or bool field and the values it
+must have:
+
+```zig
+pub const scene_hints = .{
+    .rock = .{ .asset = .texture, .when = .{ .kind = .{.rock} } },
+    .walkway = .{ .asset = .texture, .when = .{ .kind = .{ .plank, .timber } } },
+    .key = .{ .when = .{ .locked = .{true} } },          // a bool sibling
+};
+```
+
+A field with no `when`, or whose sibling is not an enum or bool, is always shown. Hidden fields keep their
+values and stay in the file; only the panel changes (`editor.fields.shown`).
 
 A `Terrain` component names its style: `.Terrain = .{ .style = "styles/rock_mine.style" }`. The style
 holds the palette (`fill`, `inner`, `rim`, `tuft`, `ink`), the textures (`rock`, `lip`, `edge`,
@@ -755,7 +869,7 @@ goes back.
 |---|---|
 | Scene | A tab bar (below) over the world, seen through the game's render graph, with an editor camera (middle mouse or Space and left drag pans, the wheel zooms at the cursor, F frames the selection), a grid, outlines of colliders and triggers, click to select (click again on the same spot to cycle through what lies there), drag to move. Hold Ctrl (Cmd) to snap to the grid; the step is in the toolbar |
 | Game | What the game's camera shows, with its HUD, drawn for the size of the panel |
-| Hierarchy | Entities that have a scene id, as a tree by `ChildOf`; prefab instances are marked. A click selects and pans the Scene view to the entity (about 0.15 s, zoom kept); a double click or F also zooms to fit its sprite, collider or area (an entity with no extent is centred on its `Transform2D`). Rename (F2 or the context menu), duplicate (Ctrl+D), delete (Del), create, drop a scene |
+| Hierarchy | Entities that have a scene id, as a tree by `ChildOf`; instances of scene files are marked `instance`, their nodes `node`. Drag a row onto another to make it a child (it keeps its place in the world); hold Alt (Option) to keep its local transform, so it moves with the new parent; drop on the empty space to take it out of its parent. One undo step each. A click selects and pans the Scene view to the entity (about 0.15 s, zoom kept); a double click or F also zooms to fit its sprite, collider or area (an entity with no extent is centred on its `Transform2D`). Rename (F2 or the context menu), duplicate (Ctrl+D), delete (Del), create, drop a scene |
 | Inspector | Every registered component of the selection, from the registry's `Field` tree: ints, floats, bools, enums, `Vec2`, colours, rectangles, arrays, optionals, nested structs, strings, entity pickers. Hints (`min`, `max`, `step`) apply. A field that overrides its prefab is drawn bold with an R button that reverts it. Components the game derives are read-only. Add and remove components |
 | Assets | The `.scene` and style files below the source directory (listed through `fileio.listFiles`); drag a scene into the Scene view or the Hierarchy to instance it (at the drop position in the Scene view), double click to open it in a tab, double click a style to edit it in the Style panel |
 | Style | The style file chosen in the Assets panel: its fields, Save and Revert |
@@ -773,12 +887,32 @@ unedited scene gives the same bytes as the file. Ctrl+Z, Ctrl+Shift+Z undo and
 redo, also across
 Play and Stop.
 
+### Hierarchy, new scenes and saving
+
+Moving a parent in the Scene view (or the Inspector) moves its children: the views draw world
+transforms, which are brought up to date every frame in edit mode. The same operations are commands of
+the document, so tests and scripts drive them without a window:
+
+```zig
+try doc.reparent(sid, parent_sid, .world);           // .local keeps the local transform; null parent: top level
+const tab = try doc.newScene();                       // File > New scene: scenes/new_scene.scene, in its own tab
+try doc.saveAs("scenes/hall.scene");                  // File > Save as...: writes the tab, keeps editing it under that name
+const inst = try doc.saveSelectionAsScene(sid, "prefabs/lamp_set.scene");  // File > Save selection as scene...
+```
+
+`saveSelectionAsScene` writes the entity, its `ChildOf` descendants and their prefab trees as a scene file
+(the first entity is the root, at the origin) and replaces them with an instance of that file that keeps
+the scene id, name, parent and place. Anything that pointed at the root points at the instance. A selection
+that points across its edge, or is pointed at from outside anywhere but its root, is refused with
+`error.ReferencesOutside`; so is a node of an instance. A new file is served to the prefab cache from
+memory, so it works whatever the game's source is. All of it is undoable.
+
 ### Tabs, prefab files and styles
 
 Every open file has a tab over the Scene view (double click a `.scene` in Assets, or Open in the
 Inspector). The game has one world, so only the active tab's entities exist; the other tabs keep
 their scene as text, with their own undo history, selection and camera. Switching rebuilds the game
-from the other tab's text.
+from the other tab's text. A tab whose scene has no hero gets `stage.scene` (see "The game on the ECS").
 
 - A scene file (entities with `.id`) opens as the scene: Ctrl+S writes it like the main scene.
 - A prefab file opens as one instance of itself in an empty scene (`prefab_root_id`, scene id 1).
@@ -787,7 +921,7 @@ from the other tab's text.
   other tabs shows the new prefab when you switch to it. Nodes of a prefab cannot be added or
   deleted this way (that needs the prefab text), and Courier's own hero and background are drawn in
   every tab because they belong to the game, not the scene.
-- The Inspector shows Apply to prefab and Revert all to prefab on an instance (Revert keeps the
+- The Inspector shows Apply to scene file and Revert to scene file on an instance (Revert keeps the
   position and is one undo step). Both, and Ctrl+S in a prefab tab, refuse with a console error when
   the prefab file (or one it is layered on) changed on disk after the scene loaded it, because
   instances and files are matched by node index. File > Reload files from disk reads them again.

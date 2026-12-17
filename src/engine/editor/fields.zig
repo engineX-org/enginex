@@ -38,6 +38,34 @@ pub fn locate(root: *const Field, path: []const u8) ?Located {
     return .{ .field = f, .offset = offset };
 }
 
+/// The name of the value of an enum or bool field, as `Hint.When` lists them; null for other kinds.
+fn valueName(f: *const Field, bytes: []const u8) ?[]const u8 {
+    switch (f.kind) {
+        .bool => return if (bytes[0] != 0) "true" else "false",
+        .@"enum" => {
+            var v: i64 = 0;
+            const n = @min(f.size, 8);
+            var i: usize = 0;
+            while (i < n) : (i += 1) v |= @as(i64, bytes[i]) << @intCast(8 * i);
+            return f.names[enumIndex(f, v) orelse return null];
+        },
+        else => return null,
+    }
+}
+
+/// False when the field's `.when` hint hides it: its sibling in `parent` (a struct, with its bytes)
+/// has a value the hint does not list. A field with no hint, or a hint whose sibling is not there, is shown.
+pub fn shown(parent: *const Field, parent_bytes: []const u8, f: *const Field) bool {
+    const w = f.hint.when orelse return true;
+    for (parent.fields) |*sib| {
+        if (!std.mem.eql(u8, sib.name, w.field)) continue;
+        const name = valueName(sib, parent_bytes[sib.offset..][0..sib.size]) orelse return true;
+        for (w.values) |v| if (std.mem.eql(u8, v, name)) return true;
+        return false;
+    }
+    return true;
+}
+
 fn readUsize(bytes: []const u8) usize {
     return std.mem.readInt(usize, bytes[0..@sizeOf(usize)], .little);
 }

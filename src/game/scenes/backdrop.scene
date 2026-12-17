@@ -1,0 +1,92 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "backdrop",
+            .components = .{
+                .Transform2D = .{},
+            },
+        },
+        .{
+            .id = 2,
+            .name = "Layers",
+            .components = .{
+                .Transform2D = .{},
+                .ChildOf = .{ .parent = 1 },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "outpost far",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 0, 432 } },
+                .ChildOf = .{ .parent = 2 },
+                .ParallaxLayer = .{ .art = "art/bg/outpost_far.png", .frac = 0.72 },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "outpost far fog",
+            .components = .{
+                .Transform2D = .{},
+                .ChildOf = .{ .parent = 2 },
+                .FogLayer = .{ .color = .{ 0.78, 0.82, 0.9, 0.55 }, .depth = 0.15, .z = 1 },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "outpost mid",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 0, 480 } },
+                .ChildOf = .{ .parent = 2 },
+                .ParallaxLayer = .{ .art = "art/bg/outpost_mid.png", .scroll = .{ 0.48, 0.48 }, .height = 600, .frac = 0.86, .tint = .{ 0.78, 0.82, 0.9 }, .z = 2 },
+            },
+        },
+        .{
+            .id = 6,
+            .name = "outpost mid fog",
+            .components = .{
+                .Transform2D = .{},
+                .ChildOf = .{ .parent = 2 },
+                .FogLayer = .{ .color = .{ 0.66, 0.71, 0.8, 0.42 }, .depth = 0.6, .z = 3 },
+            },
+        },
+        .{
+            .id = 7,
+            .name = "mine far",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 0, 1632 } },
+                .ChildOf = .{ .parent = 2 },
+                .ParallaxLayer = .{ .art = "art/bg/mine_far.png", .tint = .{ 0.72, 0.78, 0.9 }, .realm = .mine, .z = 4 },
+            },
+        },
+        .{
+            .id = 8,
+            .name = "mine far fog",
+            .components = .{
+                .Transform2D = .{},
+                .ChildOf = .{ .parent = 2 },
+                .FogLayer = .{ .color = .{ 0.25, 0.32, 0.42, 0.5 }, .depth = 0.15, .realm = .mine, .z = 5 },
+            },
+        },
+        .{
+            .id = 9,
+            .name = "mine mid",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 0, 1632 } },
+                .ChildOf = .{ .parent = 2 },
+                .ParallaxLayer = .{ .art = "art/bg/mine_mid.png", .scroll = .{ 0.48, 0.48 }, .height = 640, .frac = 0.93, .tint = .{ 0.6, 0.66, 0.78 }, .realm = .mine, .z = 6 },
+            },
+        },
+        .{
+            .id = 10,
+            .name = "mine mid fog",
+            .components = .{
+                .Transform2D = .{},
+                .ChildOf = .{ .parent = 2 },
+                .FogLayer = .{ .color = .{ 0.16, 0.2, 0.27, 0.42 }, .depth = 0.6, .realm = .mine, .z = 7 },
+            },
+        },
+    },
+}

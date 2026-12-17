@@ -403,9 +403,9 @@ pub const Hero = struct {
         var best_d: f32 = GRAPPLE_RANGE;
         const origin = k.pos().add(CHEST);
         var best_score: f32 = std.math.inf(f32);
-        var it = g.world.query(.{ Transform2D, comps.Ring }).chunks();
+        var it = g.world.query(.{ comps.GlobalTransform2D, comps.Ring }).chunks();
         while (it.next()) |ch| {
-            for (ch.entities(), ch.slice(Transform2D)) |re, rt| {
+            for (ch.entities(), ch.slice(comps.GlobalTransform2D)) |re, rt| {
                 const ring = rt.pos;
                 if (p.released_t > 0 and p.released_ring.eql(re)) continue;
                 const off = ring.sub(origin);
@@ -658,7 +658,7 @@ pub const HeroRef = struct {
     k: Kin,
 
     pub inline fn pos(r: HeroRef) Vec2 {
-        return r.k.t.pos;
+        return r.k.g.pos;
     }
     pub inline fn vel(r: HeroRef) Vec2 {
         return r.k.b.velocity;
@@ -667,7 +667,7 @@ pub const HeroRef = struct {
         return r.k.cs.on_floor;
     }
     pub inline fn hurtRect(r: HeroRef) Rect {
-        return Hero.hurtRect(r.k.t.pos);
+        return Hero.hurtRect(r.k.g.pos);
     }
     pub fn hurt(r: HeroRef, g: *Game, amount: i32, from_x: f32) void {
         r.h.hurt(r.k, g, amount, from_x);
@@ -677,13 +677,13 @@ pub const HeroRef = struct {
 const GameRes = ecs.ResMut(game_mod.GameRef);
 
 /// `.update`: input and gravity to velocity.
-pub fn heroPre(q: ecs.Query(.{ *Hero, *Transform2D, *Body2D, *CharacterState2D }), gr: GameRes) void {
+pub fn heroPre(q: ecs.Query(.{ *Hero, *Transform2D, *comps.GlobalTransform2D, *Body2D, *CharacterState2D }), gr: GameRes) void {
     const g = gr.get().g;
     const dt = q.world.dt;
     var it = q.chunks();
     while (it.next()) |ch| {
-        for (ch.slice(Hero), ch.slice(Transform2D), ch.slice(Body2D), ch.slice(CharacterState2D)) |*h, *t, *b, *cs| {
-            h.pre(.{ .t = t, .b = b, .cs = cs }, g, dt);
+        for (ch.slice(Hero), ch.slice(Transform2D), ch.slice(comps.GlobalTransform2D), ch.slice(Body2D), ch.slice(CharacterState2D)) |*h, *t, *gt, *b, *cs| {
+            h.pre(.{ .t = t, .g = gt, .b = b, .cs = cs }, g, dt);
         }
     }
 }
@@ -704,23 +704,23 @@ pub fn holdDead(q: ecs.Query(.{ *Hero, *Body2D })) void {
 
 /// `.post_update`, after the physics systems: what the move found (landing, last safe ground,
 /// strikes, animation frame, shadow).
-pub fn heroPost(q: ecs.Query(.{ *Hero, *Transform2D, *Body2D, *CharacterState2D }), gr: GameRes) void {
+pub fn heroPost(q: ecs.Query(.{ *Hero, *Transform2D, *comps.GlobalTransform2D, *Body2D, *CharacterState2D }), gr: GameRes) void {
     const g = gr.get().g;
     const dt = q.world.dt;
     var it = q.chunks();
     while (it.next()) |ch| {
-        for (ch.slice(Hero), ch.slice(Transform2D), ch.slice(Body2D), ch.slice(CharacterState2D)) |*h, *t, *b, *cs| {
-            h.post(.{ .t = t, .b = b, .cs = cs }, g, dt);
+        for (ch.slice(Hero), ch.slice(Transform2D), ch.slice(comps.GlobalTransform2D), ch.slice(Body2D), ch.slice(CharacterState2D)) |*h, *t, *gt, *b, *cs| {
+            h.post(.{ .t = t, .g = gt, .b = b, .cs = cs }, g, dt);
         }
     }
 }
 
 /// `.post_update`, after `heroPost`: the cloth follows where the hero ended up.
-pub fn scarfStep(q: ecs.Query(.{ *Scarf, Hero, Transform2D, Body2D })) void {
+pub fn scarfStep(q: ecs.Query(.{ *Scarf, Hero, comps.GlobalTransform2D, Body2D })) void {
     const dt = q.world.dt;
     var it = q.chunks();
     while (it.next()) |ch| {
-        for (ch.slice(Scarf), ch.slice(Hero), ch.slice(Transform2D), ch.slice(Body2D)) |*sc, h, t, b| {
+        for (ch.slice(Scarf), ch.slice(Hero), ch.slice(comps.GlobalTransform2D), ch.slice(Body2D)) |*sc, h, t, b| {
             if (h.dead) continue;
             sc.step(dt, t.pos.add(v2(-h.facing * 7, -47)), b.velocity, h.facing, t.pos);
         }

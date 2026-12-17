@@ -24,33 +24,19 @@ const PrevTransform2D = comps.PrevTransform2D;
 const T = level.T;
 
 /// Where an entity is drawn this frame: between its places at the last two ticks.
-fn placed(t: Transform2D, prev: PrevTransform2D, alpha: f32) Vec2 {
-    return Transform2D.interpolate(prev, t, alpha).pos;
+fn placed(t: Global, prev: PrevTransform2D, alpha: f32) Vec2 {
+    return Global.interpolate(prev, t, alpha).pos;
 }
 const INK = game_mod.INK;
 const alloc = e.fileio.alloc;
 
-const Plate = struct { art: []const u8, fx: f32, fy: f32, anchor_y: f32, frac: f32, h: f32, mine: bool, tint: Color };
-const FogBand = struct { mine: bool, color: Color, depth: f32 };
-const Layer = union(enum) { plate: Plate, fog: FogBand };
-
-/// Back to front. Each plate moves at its depth factor on both axes.
-const LAYERS = [_]Layer{
-    .{ .plate = .{ .art = "art/bg/outpost_far.png", .fx = 0.12, .fy = 0.12, .anchor_y = 9.0 * T, .frac = 0.72, .h = 860, .mine = false, .tint = Color.white } },
-    .{ .fog = .{ .mine = false, .color = Color.rgba(0.78, 0.82, 0.9, 0.55), .depth = 0.15 } },
-    .{ .plate = .{ .art = "art/bg/outpost_mid.png", .fx = 0.48, .fy = 0.48, .anchor_y = 10.0 * T, .frac = 0.86, .h = 600, .mine = false, .tint = Color.rgb(0.78, 0.82, 0.9) } },
-    .{ .fog = .{ .mine = false, .color = Color.rgba(0.66, 0.71, 0.8, 0.42), .depth = 0.6 } },
-    .{ .plate = .{ .art = "art/bg/mine_far.png", .fx = 0.12, .fy = 0.12, .anchor_y = 34.0 * T, .frac = 0.8, .h = 860, .mine = true, .tint = Color.rgb(0.72, 0.78, 0.9) } },
-    .{ .fog = .{ .mine = true, .color = Color.rgba(0.25, 0.32, 0.42, 0.5), .depth = 0.15 } },
-    .{ .plate = .{ .art = "art/bg/mine_mid.png", .fx = 0.48, .fy = 0.48, .anchor_y = 34.0 * T, .frac = 0.93, .h = 640, .mine = true, .tint = Color.rgb(0.6, 0.66, 0.78) } },
-    .{ .fog = .{ .mine = true, .color = Color.rgba(0.16, 0.2, 0.27, 0.42), .depth = 0.6 } },
-};
+const Global = comps.GlobalTransform2D;
 
 // Draw lists, kept between frames. Each is filled from a query and drawn in key order (see
 // draw_order.zig), so the picture does not depend on the archetype a component landed in.
-const SpriteItem = struct { t: Transform2D, sp: *const comps.Sprite, bob: f32 };
+const SpriteItem = struct { t: Global, sp: *const comps.Sprite, bob: f32 };
 const PlankItem = struct { pos: Vec2, pl: comps.Plank };
-const EnemyItem = struct { en: *const Enemy, t: Transform2D, prev: PrevTransform2D };
+const EnemyItem = struct { en: *const Enemy, t: Global, prev: PrevTransform2D };
 const RockItem = struct { pos: Vec2, r: comps.Rock };
 var terrain_list: order.Ordered(*const comps.TerrainArt) = .{};
 var hazard_list: order.Ordered(Rect) = .{};
@@ -79,28 +65,7 @@ pub fn draw(g: *Game, alpha: f32) void {
     // ---------------------------------------------------------------- background
     const bg = gfx.layer("bg");
     bg.rect(.{ .size = vs }, Color.hex("aeb8c8").lerp(Color.hex("1c2230"), mine_k));
-    for (LAYERS) |layer| {
-        switch (layer) {
-            .plate => |L| {
-                const a = if (L.mine) mine_k else 1.0 - mine_k;
-                if (a <= 0.01) continue;
-                const tex = gfx.texture(L.art);
-                const k = L.h / tex.h;
-                const w = tex.w * k;
-                const x = -m.fposmod(cam.x * L.fx, w);
-                var y = vs.y * 0.5 - L.h * L.frac + (L.anchor_y - cam.y) * L.fy + 140.0 * (1.0 - L.fy);
-                if (L.h >= vs.y) y = @min(y, 0);
-                for (0..3) |i| {
-                    const fi: f32 = @floatFromInt(i);
-                    bg.texRect(tex, .{ .pos = v2(x + fi * w, y), .size = v2(w, L.h) }, false, L.tint.withAlpha(a), false);
-                }
-            },
-            .fog => |F| {
-                const a = if (F.mine) mine_k else 1.0 - mine_k;
-                bg.fog(.{ .color = F.color, .depth = F.depth, .speed = 0.01 + F.depth * 0.02, .alpha = a });
-            },
-        }
-    }
+    background(g, bg, cam, vs, mine_k);
 
     // ---------------------------------------------------------------- world
     var tint = Color.rgb(0.86, 0.88, 0.96).lerp(Color.rgb(0.44, 0.48, 0.6), mine_k);
@@ -118,7 +83,7 @@ pub fn draw(g: *Game, alpha: f32) void {
     cv.lit = true;
     const w = &g.world;
     const hero = g.hero();
-    const ppos = placed(hero.k.t.*, w.get(PrevTransform2D, g.hero_e).?.*, alpha);
+    const ppos = placed(hero.k.g.*, w.get(PrevTransform2D, g.hero_e).?.*, alpha);
 
     // Light shafts over the outpost (additive, z -4).
     cv.z = -4;
@@ -160,11 +125,11 @@ pub fn draw(g: *Game, alpha: f32) void {
     // Rope bridge (z -2): planks fall with the collapse, the side ropes drop and fade with them.
     cv.z = -2;
     plank_list.clear();
-    var plit = w.query(.{ Transform2D, comps.Plank, ?SceneId, ?comps.Spawned }).chunks();
+    var plit = w.query(.{ Global, comps.Plank, ?SceneId, ?comps.Spawned }).chunks();
     while (plit.next()) |ch| {
         const sids = ch.slice(SceneId);
         const sps = ch.slice(comps.Spawned);
-        for (ch.slice(Transform2D), ch.slice(comps.Plank), 0..) |pt, pl, i| plank_list.add(order.keyAt(sids, sps, i), .{ .pos = pt.pos, .pl = pl });
+        for (ch.slice(Global), ch.slice(comps.Plank), 0..) |pt, pl, i| plank_list.add(order.keyAt(sids, sps, i), .{ .pos = pt.pos, .pl = pl });
     }
     {
         for (plank_list.sorted()) |item| {
@@ -240,12 +205,12 @@ pub fn draw(g: *Game, alpha: f32) void {
 
     // Static sprites (props, lanterns, crystals, NPCs, vessel, relic).
     sprite_list.clear();
-    var spit = w.query(.{ Transform2D, comps.Sprite, ?comps.Bob, ?SceneId, ?comps.Spawned }).chunks();
+    var spit = w.query(.{ Global, comps.Sprite, ?comps.Bob, ?SceneId, ?comps.Spawned }).chunks();
     while (spit.next()) |ch| {
         const bobs = ch.slice(comps.Bob);
         const sids = ch.slice(SceneId);
         const sps = ch.slice(comps.Spawned);
-        for (ch.slice(Transform2D), ch.slice(comps.Sprite), 0..) |st, *sp, i| {
+        for (ch.slice(Global), ch.slice(comps.Sprite), 0..) |st, *sp, i| {
             sprite_list.add(order.keyAt(sids, sps, i), .{ .t = st, .sp = sp, .bob = if (bobs.len > 0) bobs[i].offset() else 0 });
         }
     }
@@ -274,31 +239,31 @@ pub fn draw(g: *Game, alpha: f32) void {
     }
     const ring_tex = gfx.texture("art/props/ring.png");
     ring_list.clear();
-    var rit = w.query(.{ Transform2D, comps.Ring, ?SceneId, ?comps.Spawned }).chunks();
+    var rit = w.query(.{ Global, comps.Ring, ?SceneId, ?comps.Spawned }).chunks();
     while (rit.next()) |ch| {
         const sids = ch.slice(SceneId);
         const sps = ch.slice(comps.Spawned);
-        for (ch.slice(Transform2D), 0..) |rt, i| ring_list.add(order.keyAt(sids, sps, i), rt.pos);
+        for (ch.slice(Global), 0..) |rt, i| ring_list.add(order.keyAt(sids, sps, i), rt.pos);
     }
     for (ring_list.sorted()) |it| {
         const sz = ring_tex.size().scale(0.55);
         cv.texRect(ring_tex, .{ .pos = it.p.add(v2(0, -14)).sub(sz.scale(0.5)), .size = sz }, false, Color.white, false);
     }
     bridge_ring_list.clear();
-    var brq = w.query(.{ Transform2D, comps.BridgeRing, ?SceneId, ?comps.Spawned }).chunks();
+    var brq = w.query(.{ Global, comps.BridgeRing, ?SceneId, ?comps.Spawned }).chunks();
     while (brq.next()) |ch| {
         const sids = ch.slice(SceneId);
         const sps = ch.slice(comps.Spawned);
-        for (ch.slice(Transform2D), 0..) |rt, i| bridge_ring_list.add(order.keyAt(sids, sps, i), rt.pos);
+        for (ch.slice(Global), 0..) |rt, i| bridge_ring_list.add(order.keyAt(sids, sps, i), rt.pos);
     }
     for (bridge_ring_list.sorted()) |it| cv.line(it.p.add(v2(0, -200)), it.p.add(v2(0, -26)), INK, 4);
     hero.h.draw(w.get(Scarf, g.hero_e).?, cv, ppos, lift);
     enemy_list.clear();
-    var eit = w.query(.{ Transform2D, PrevTransform2D, Enemy, ?SceneId, ?comps.Spawned }).chunks();
+    var eit = w.query(.{ Global, PrevTransform2D, Enemy, ?SceneId, ?comps.Spawned }).chunks();
     while (eit.next()) |ch| {
         const sids = ch.slice(SceneId);
         const sps = ch.slice(comps.Spawned);
-        for (ch.slice(Transform2D), ch.slice(PrevTransform2D), ch.slice(Enemy), 0..) |et, ep, *en, i| {
+        for (ch.slice(Global), ch.slice(PrevTransform2D), ch.slice(Enemy), 0..) |et, ep, *en, i| {
             enemy_list.add(order.keyAt(sids, sps, i), .{ .en = en, .t = et, .prev = ep });
         }
     }
@@ -324,11 +289,11 @@ pub fn draw(g: *Game, alpha: f32) void {
     for (emitter_list.sorted()) |it| it.p.em.draw(cv);
     cv.z = 3;
     rock_list.clear();
-    var rkit = w.query(.{ Transform2D, comps.Rock, ?SceneId, ?comps.Spawned }).chunks();
+    var rkit = w.query(.{ Global, comps.Rock, ?SceneId, ?comps.Spawned }).chunks();
     while (rkit.next()) |ch| {
         const sids = ch.slice(SceneId);
         const sps = ch.slice(comps.Spawned);
-        for (ch.slice(Transform2D), ch.slice(comps.Rock), 0..) |rt, r, i| rock_list.add(order.keyAt(sids, sps, i), .{ .pos = rt.pos, .r = r });
+        for (ch.slice(Global), ch.slice(comps.Rock), 0..) |rt, r, i| rock_list.add(order.keyAt(sids, sps, i), .{ .pos = rt.pos, .r = r });
     }
     {
         for (rock_list.sorted()) |item| {
@@ -377,4 +342,63 @@ pub fn draw(g: *Game, alpha: f32) void {
     set("post.hero_uv", v2(hero_screen.x / vs.x, hero_screen.y / vs.y));
     set("post.darkness", m.lerp(0.16, 0.5, mine_k));
     set("final.intensity", 0.75);
+}
+
+const BgItem = union(enum) { plate: struct { l: *const comps.ParallaxLayer, y: f32, x: f32 }, fog: *const comps.FogLayer };
+var bg_list: order.Ordered(struct { z: i32, item: BgItem }) = .{};
+
+fn realmAlpha(r: comps.Realm, mine_k: f32) f32 {
+    return switch (r) {
+        .always => 1.0,
+        .outpost => 1.0 - mine_k,
+        .mine => mine_k,
+    };
+}
+
+/// The background plates and fog bands of the scene, back to front: by `z`, then by place in the file.
+fn background(g: *Game, bg: anytype, cam: Vec2, vs: Vec2, mine_k: f32) void {
+    const w = &g.world;
+    bg_list.clear();
+    var pit = w.query(.{ Global, comps.ParallaxLayer, ?SceneId, ?comps.Spawned }).chunks();
+    while (pit.next()) |ch| {
+        const sids = ch.slice(SceneId);
+        const sps = ch.slice(comps.Spawned);
+        for (ch.slice(Global), ch.slice(comps.ParallaxLayer), 0..) |gt, *l, i| {
+            bg_list.add(order.keyAt(sids, sps, i), .{ .z = l.z, .item = .{ .plate = .{ .l = l, .y = gt.pos.y, .x = gt.pos.x } } });
+        }
+    }
+    var fit = w.query(.{ comps.FogLayer, ?SceneId, ?comps.Spawned }).chunks();
+    while (fit.next()) |ch| {
+        const sids = ch.slice(SceneId);
+        const sps = ch.slice(comps.Spawned);
+        for (ch.slice(comps.FogLayer), 0..) |*f, i| bg_list.add(order.keyAt(sids, sps, i), .{ .z = f.z, .item = .{ .fog = f } });
+    }
+    _ = bg_list.sorted();
+    const items = bg_list.list.items;
+    std.mem.sort(@TypeOf(items[0]), items, {}, struct {
+        fn less(_: void, a: @TypeOf(items[0]), b: @TypeOf(items[0])) bool {
+            return a.p.z < b.p.z;
+        }
+    }.less);
+    for (items) |it| switch (it.p.item) {
+        .plate => |p| {
+            const L = p.l;
+            const a = realmAlpha(L.realm, mine_k);
+            if (a <= 0.01) continue;
+            const tex = gfx.texture(L.art);
+            const k = L.height / tex.h;
+            const wd = tex.w * k;
+            const x = -m.fposmod((cam.x - p.x) * L.scroll.x, wd);
+            var y = vs.y * 0.5 - L.height * L.frac + (p.y - cam.y) * L.scroll.y + 140.0 * (1.0 - L.scroll.y);
+            if (L.height >= vs.y) y = @min(y, 0);
+            for (0..L.tiles) |i| {
+                const fi: f32 = @floatFromInt(i);
+                bg.texRect(tex, .{ .pos = v2(x + fi * wd, y), .size = v2(wd, L.height) }, false, L.tint.withAlpha(a), false);
+            }
+        },
+        .fog => |F| {
+            const a = realmAlpha(F.realm, mine_k);
+            bg.fog(.{ .color = F.color, .depth = F.depth, .speed = 0.01 + F.depth * 0.02, .alpha = a });
+        },
+    };
 }

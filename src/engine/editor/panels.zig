@@ -12,6 +12,7 @@ const viewport = @import("viewport.zig");
 const fileio = @import("../fileio.zig");
 const inspector = @import("inspector.zig");
 const tabs = @import("tabs.zig");
+const transform = @import("../transform.zig");
 
 const Entity = ecs.Entity;
 const Editor = state.Editor;
@@ -61,6 +62,18 @@ pub fn hierarchy(ed: *Editor) void {
 
     if (c.igBeginChild("##tree", ig.v2(0, 0), 0, 0)) {
         drawTree(ed);
+        // Dropping an entity on the empty space below the rows takes it out of its parent.
+        const rest = c.igGetContentRegionAvail();
+        if (rest.y > 4) {
+            _ = c.igInvisibleButton("##root_drop", ig.v2(@max(rest.x, 1), rest.y), 0);
+            if (c.igBeginDragDropTarget()) {
+                if (c.igAcceptDragDropPayload("ENTITY", 0)) |pl| {
+                    const keep: transform.Keep = if (ig.io().*.KeyAlt) .local else .world;
+                    if (editable) ed.report("unparent", doc.reparent(payloadSid(pl), null, keep));
+                }
+                c.igEndDragDropTarget();
+            }
+        }
     }
     c.igEndChild();
 
@@ -74,6 +87,11 @@ pub fn hierarchy(ed: *Editor) void {
     }
 }
 
+pub fn payloadSid(pl: *const c.ImGuiPayload) u32 {
+    const p: [*]const u8 = @ptrCast(pl.Data.?);
+    return std.mem.readInt(u32, p[0..4], .little);
+}
+
 pub fn payloadPath(pl: *const c.ImGuiPayload) []const u8 {
     const p: [*]const u8 = @ptrCast(pl.Data.?);
     return std.mem.sliceTo(p[0..@intCast(pl.DataSize)], 0);
@@ -84,7 +102,7 @@ pub fn addPrefab(ed: *Editor, path: []const u8, at: ?@import("../math.zig").Vec2
     if (ed.doc.instantiatePrefab(path, pos)) |sid| {
         ed.scroll_hierarchy_to = sid;
         console.info("added {s} as #{d}", .{ path, sid });
-    } else |err| ed.report("add prefab", err);
+    } else |err| ed.report("add scene", err);
 }
 
 fn drawTree(ed: *Editor) void {
@@ -198,6 +216,21 @@ fn row(ed: *Editor, k: usize, leaf: bool, tree: bool) bool {
     const open = c.igTreeNodeEx(label.ptr, flags);
     if (is_prefab or is_node) c.igPopStyleColor();
     _ = tree;
+    // Drag an entity onto another to make it a child of it (it keeps its place in the world); hold
+    // Alt (Option) to keep its local transform instead, so it moves with the new parent.
+    if (doc.editable() and c.igBeginDragDropSource(0)) {
+        var dragged: u32 = it.sid;
+        _ = c.igSetDragDropPayload("ENTITY", &dragged, @sizeOf(u32), 0);
+        c.igTextUnformatted(label.ptr);
+        c.igEndDragDropSource();
+    }
+    if (c.igBeginDragDropTarget()) {
+        if (c.igAcceptDragDropPayload("ENTITY", 0)) |pl| {
+            const keep: transform.Keep = if (ig.io().*.KeyAlt) .local else .world;
+            if (doc.editable()) ed.report("reparent", doc.reparent(payloadSid(pl), it.sid, keep));
+        }
+        c.igEndDragDropTarget();
+    }
     // A click selects and brings the entity to the middle of the Scene view; a double click (or F)
     // also zooms to fit it. Rename is F2 or the context menu.
     if (c.igIsItemClicked() and !c.igIsItemToggledOpen()) {
@@ -206,7 +239,7 @@ fn row(ed: *Editor, k: usize, leaf: bool, tree: bool) bool {
     }
     if (is_prefab or is_node) {
         c.igSameLine();
-        ig.textColoredf(dim, "{s}", .{if (is_node) "node" else "prefab"});
+        ig.textColoredf(dim, "{s}", .{if (is_node) "node" else "instance"});
     }
     if (c.igBeginPopupContextItemEx("row_menu", c.ImGuiPopupFlags_MouseButtonRight)) {
         doc.select(it.sid);
@@ -214,6 +247,8 @@ fn row(ed: *Editor, k: usize, leaf: bool, tree: bool) bool {
         if (!can) c.igBeginDisabled(true);
         if (c.igMenuItemEx("Rename", "F2", false, true)) beginRename(ed, it.e, it.sid);
         if (c.igMenuItemEx("Frame", "F", false, true)) viewport.focusEntity(ed, it.sid, true);
+        if (c.igMenuItemEx("Save selection as scene...", null, false, !is_node)) ed.askPath(.save_selection, it.sid);
+        if (c.igMenuItemEx("Move to the top level", null, false, doc.parentOf(it.e) != null)) ed.report("unparent", doc.reparent(it.sid, null, .world));
         if (c.igMenuItemEx("Duplicate", "Ctrl+D", false, !is_node)) {
             if (doc.duplicateEntity(it.sid)) |nn| ed.scroll_hierarchy_to = nn else |err| ed.report("duplicate", err);
         }

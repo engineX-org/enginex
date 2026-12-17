@@ -81,6 +81,9 @@ pub fn draw(ed: *Editor) void {
     drainReload();
     drawToast();
     scriptStep(ed);
+    // The scripted session is over after the graph shots: the panel goes, so the later editor shots
+    // show the other panels.
+    if (ed.opts.script != null and ed.frame_no >= 130) return;
 
     if (ui.scripted) {
         const vp = c.igGetMainViewport();
@@ -363,7 +366,7 @@ fn lastWriter(h: *rg.host.Host, t: rg.plan.TargetInfo) []const u8 {
 /// the Render Graph panel: the light mask target, and a material being edited.
 fn scriptStep(ed: *Editor) void {
     const sc = ed.opts.script orelse return;
-    ui.scripted = true;
+    ui.scripted = ed.frame_no < 130;
     var pb: [600]u8 = undefined;
     const h = gfx.graphHost() orelse return;
     switch (ed.frame_no) {
