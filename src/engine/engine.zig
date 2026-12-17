@@ -14,6 +14,7 @@ pub const input = @import("input.zig");
 pub const gamepad = @import("gamepad.zig");
 pub const physics2d = @import("physics2d.zig");
 pub const physics3d = @import("physics3d.zig");
+pub const physics = @import("physics/physics.zig");
 pub const fx = @import("fx.zig");
 pub const profiler = @import("profiler.zig");
 pub const ecs = @import("ecs/ecs.zig");
@@ -25,5 +26,6 @@ test {
     _ = text;
     _ = profiler;
     _ = ecs;
+    _ = physics;
     _ = @import("platform/paths.zig");
 }

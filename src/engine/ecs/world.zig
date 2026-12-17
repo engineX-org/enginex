@@ -473,7 +473,7 @@ pub const World = struct {
     /// Explicit script registration. Optional: a script type is also registered the first time an
     /// entity gets it. Registering in a fixed order fixes the order scripts run in.
     pub fn registerScript(w: *World, comptime T: type) void {
-        comptime if (!script.hasHooks(T)) @compileError(@typeName(T) ++ " has none of the script hooks start, update, onDestroy");
+        comptime if (!script.hasHooks(T)) @compileError(@typeName(T) ++ " has none of the script hooks start, update, onDestroy, onCollision*, onTrigger*");
         const id = reg.components.of(T);
         if (w.script_of[id] != none_col) return;
         const entry = script.Entry.create(w.alloc, T, id);

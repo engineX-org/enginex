@@ -111,43 +111,72 @@ pub const Mover = struct {
 
     const PlaneSet = struct {
         planes: [16]b2.b2CollisionPlane = undefined,
+        shapes: [16]b2.b2ShapeId = undefined,
         n: usize = 0,
+        /// A shape that never produces planes (the mover's own collider).
+        skip: ?b2.b2ShapeId = null,
     };
 
     fn planeCb(shape: b2.b2ShapeId, res: [*c]const b2.b2PlaneResult, ctx: ?*anyopaque) callconv(.c) bool {
-        _ = shape;
         const set: *PlaneSet = @ptrCast(@alignCast(ctx.?));
         if (!res.*.hit) return true;
+        if (set.skip) |s| {
+            if (b2.B2_ID_EQUALS(s, shape)) return true;
+        }
         if (set.n < set.planes.len) {
             set.planes[set.n] = .{ .plane = res.*.plane, .pushLimit = std.math.floatMax(f32), .push = 0, .clipVelocity = true };
+            set.shapes[set.n] = shape;
             set.n += 1;
         }
         return true;
     }
 
-    fn collide(mv: *const Mover, w: *World, at: Vec2, grow: f32, filter: b2.b2QueryFilter, set: *PlaneSet) void {
+    fn collide(mv: *const Mover, wid: b2.b2WorldId, at: Vec2, grow: f32, filter: b2.b2QueryFilter, set: *PlaneSet) void {
         set.n = 0;
         const cap = b2.b2Capsule{ .center1 = .{ .x = mv.c1.x, .y = mv.c1.y }, .center2 = .{ .x = mv.c2.x, .y = mv.c2.y }, .radius = mv.radius + grow };
-        b2.b2World_CollideMover(w.id, .{ .x = at.x, .y = at.y }, &cap, filter, planeCb, set);
+        b2.b2World_CollideMover(wid, .{ .x = at.x, .y = at.y }, &cap, filter, planeCb, set);
     }
 
-    fn cast(mv: *const Mover, w: *World, from: Vec2, delta: Vec2, filter: b2.b2QueryFilter) f32 {
+    fn cast(mv: *const Mover, wid: b2.b2WorldId, from: Vec2, delta: Vec2, filter: b2.b2QueryFilter) f32 {
         const cap = b2.b2Capsule{ .center1 = .{ .x = mv.c1.x, .y = mv.c1.y }, .center2 = .{ .x = mv.c2.x, .y = mv.c2.y }, .radius = mv.radius };
-        return b2.b2World_CastMover(w.id, .{ .x = from.x, .y = from.y }, &cap, .{ .x = delta.x, .y = delta.y }, filter);
+        return b2.b2World_CastMover(wid, .{ .x = from.x, .y = from.y }, &cap, .{ .x = delta.x, .y = delta.y }, filter);
     }
 
     /// move_and_slide(): moves by velocity * dt, slides along contacts, clips the velocity
     /// and refreshes on_floor / on_wall / on_ceiling.
     pub fn moveAndSlide(mv: *Mover, w: *World, dt: f32) void {
+        const filter = mv.filterFor(w, mv.feetY());
+        mv.slide(w.id, .{ .filter = filter }, dt);
+    }
+
+    /// Shapes the mover rests against after a move (within a 1.5 unit skin).
+    pub const Touched = struct {
+        shapes: [16]b2.b2ShapeId = undefined,
+        n: usize = 0,
+    };
+
+    pub const SlideOptions = struct {
+        /// Which shapes block the mover. `moveAndSlide` builds it from the one-way platform rule;
+        /// the ECS layer builds it from the collision layer matrix.
+        filter: b2.b2QueryFilter,
+        /// A shape that must not block the mover, normally its own collider.
+        skip: ?b2.b2ShapeId = null,
+        /// Receives the shapes touched at the end of the move.
+        touched: ?*Touched = null,
+    };
+
+    /// The algorithm behind `moveAndSlide`, shared with `src/engine/physics`. It only reads the
+    /// Box2D world, so movers may run on several threads at once.
+    pub fn slide(mv: *Mover, wid: b2.b2WorldId, opt: SlideOptions, dt: f32) void {
         const was_on_floor = mv.on_floor;
         const vel_in = mv.velocity;
-        const filter = mv.filterFor(w, mv.feetY());
-        var set = PlaneSet{};
+        const filter = opt.filter;
+        var set = PlaneSet{ .skip = opt.skip };
         var all = PlaneSet{};
         const target = mv.pos.add(mv.velocity.scale(dt));
         var it: usize = 0;
         while (it < 5) : (it += 1) {
-            mv.collide(w, mv.pos, 0, filter, &set);
+            mv.collide(wid, mv.pos, 0, filter, &set);
             for (set.planes[0..set.n]) |p| {
                 if (all.n < all.planes.len) {
                     all.planes[all.n] = p;
@@ -157,14 +186,18 @@ pub const Mover = struct {
             const want = target.sub(mv.pos);
             const res = b2.b2SolvePlanes(.{ .x = want.x, .y = want.y }, &set.planes, @intCast(set.n));
             const delta = v2(res.delta.x, res.delta.y);
-            const frac = mv.cast(w, mv.pos, delta, filter);
+            const frac = mv.cast(wid, mv.pos, delta, filter);
             const step = delta.scale(frac);
             mv.pos = mv.pos.add(step);
             if (step.lengthSq() < 0.01 * 0.01) break;
         }
 
         // Contacts after the move, with a small skin so resting contact still registers.
-        mv.collide(w, mv.pos, 1.5, filter, &set);
+        mv.collide(wid, mv.pos, 1.5, filter, &set);
+        if (opt.touched) |t| {
+            t.n = set.n;
+            @memcpy(t.shapes[0..set.n], set.shapes[0..set.n]);
+        }
         mv.on_floor = false;
         mv.on_wall = false;
         mv.on_ceiling = false;
@@ -189,7 +222,7 @@ pub const Mover = struct {
         // Floor snap: stay glued to the ground over small steps when not moving up.
         if (!mv.on_floor and was_on_floor and mv.velocity.y >= 0 and mv.floor_snap > 0) {
             const down = v2(0, mv.floor_snap);
-            const frac = mv.cast(w, mv.pos, down, filter);
+            const frac = mv.cast(wid, mv.pos, down, filter);
             if (frac < 1.0) {
                 mv.pos = mv.pos.add(down.scale(frac));
                 mv.on_floor = true;

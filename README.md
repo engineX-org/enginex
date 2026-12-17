@@ -47,7 +47,7 @@ with `--frames=N` and `--warmup=N` writes a report; see `src/engine/profiler.zig
 ## Layout
 
 ```
-src/engine/    reusable engine: app loop, gfx, text, audio, input, physics2d, physics3d, fx
+src/engine/    reusable engine: app loop, gfx, text, audio, input, physics2d, physics (ECS), physics3d, fx
 src/game/      Courier: level data, player, enemies, story, HUD, menus, autopilot
 third_party/   single-header C libraries
 ```
@@ -92,6 +92,48 @@ world.update(dt);
   the `.update` systems.
 - `-Dentity64=true` widens entity handles from 20+12 bits (u32) to 32+32 bits (u64).
 - Zones `ecs.*` appear in profiler reports. Call `sokol.time.setup()` first when no app loop does.
+
+## 2D physics on the ECS
+
+`src/engine/physics/` puts Box2D bodies behind components. It sits beside `physics2d.zig`, which
+Courier still uses directly, and shares `Mover.slide` with it. Exported as `engine.physics`.
+
+```zig
+const Layer = enum { world, player, enemy, hazard, trigger };
+const L = physics.Layers(Layer);
+var m = L.Matrix.none();
+m.collide(.player, .world);
+m.collide(.player, .trigger);
+physics.install(&world, .{ .layers = m }); // also .gravity, .units_per_meter = 48, .substeps, .workers
+
+_ = world.spawn(.{ Transform2D{ .pos = .{ .x = 0, .y = 100 } }, Body2D{ .kind = .static },
+    L.Collider2D{ .shape = .{ .box = .{ .x = 400, .y = 10 } }, .layer = .world } });
+const hero = world.spawn(.{ Transform2D{}, PrevTransform2D{}, Body2D{ .kind = .character }, CharacterState2D{},
+    L.Collider2D{ .shape = .{ .capsule = .{ .a = .{ .y = -10 }, .b = .{ .y = 10 }, .radius = 8 } },
+                  .offset = .{ .y = -18 }, .layer = .player }, Hero{} });
+// Hero is a script with onCollisionEnter / onCollisionExit / onTriggerEnter / onTriggerExit hooks:
+//   pub fn onTriggerEnter(self: *Hero, go: ecs.GameObject, other: ecs.GameObject) void
+```
+
+- Body kinds: `static`, `kinematic` (moves by `velocity`, never pushed), `dynamic` (Box2D) and
+  `character` (Godot's CharacterBody2D: set `velocity`, read `CharacterState2D.on_floor`, `on_wall`,
+  `on_ceiling`, `wall_normal`). Gravity is not applied to characters or kinematic bodies.
+- Per tick, in `.post_update`: sync new bodies, move characters (parallel), drive kinematic bodies,
+  `b2World_Step` on the ECS workers, write dynamic bodies back to `Transform2D` and `Body2D.velocity`,
+  collect events, call hooks, move children. Hooks run on the calling thread in a fixed order.
+- `Transform2D` is in pixels. `PrevTransform2D` is refreshed in `.pre_update`; draw
+  `Transform2D.interpolate(prev, cur, alpha)`.
+- `ChildOf{ .parent, .offset, .rot }` makes an entity follow its parent. Chains work. Destroying a
+  parent destroys its children at the end of the next tick.
+- Queries on the `Physics2D` resource: `raycast(from, to, mask)`, `overlapBox`, `overlapCircle`.
+  Masks come from `L.mask(&.{ .world, .enemy })`; triggers are skipped unless `.withTriggers()`.
+- Events are in the `CollisionEvents` resource (sorted) and in the hooks. Box2D reports dynamic
+  contacts and trigger overlaps. The layer raises character contacts with static and kinematic
+  bodies itself, because Box2D makes none between kinematic bodies.
+- Limits: one collider per entity, 61 layers (three Box2D category bits select query classes), the
+  matrix is fixed at install, `units_per_meter` is process-wide, one-way colliders only block
+  characters, characters treat dynamic bodies as walls, no joints. Collider edits need
+  `Body2D.rebuild = true`.
 
 ## Input and gamepads
 

@@ -4,6 +4,12 @@
 //!     pub fn update(self: *T, go: ecs.GameObject) void      // every `.update` phase
 //!     pub fn onDestroy(self: *T, go: ecs.GameObject) void   // when the entity is destroyed
 //!
+//! Physics hooks, called by the 2D physics layer (`src/engine/physics`) once per tick after the
+//! step, on both entities of a pair:
+//!
+//!     pub fn onCollisionEnter(self: *T, go: ecs.GameObject, other: ecs.GameObject) void
+//!     pub fn onCollisionExit(...) / onTriggerEnter(...) / onTriggerExit(...)
+//!
 //! (`go` may be left out of any hook.) Scripts are registered automatically the first time an
 //! entity gets one (`world.registerScript(T)` is an optional explicit call). Hooks run on the
 //! calling thread after the `.update` systems, one loop per script type over the archetypes that
@@ -18,9 +24,20 @@ const World = @import("world.zig").World;
 
 const Entity = cfg.Entity;
 
+/// Hooks the physics layer calls, in the order of `EventKind`.
+pub const event_hook_names = [_][:0]const u8{ "onCollisionEnter", "onCollisionExit", "onTriggerEnter", "onTriggerExit" };
+pub const event_hook_count = event_hook_names.len;
+
+pub const EventKind = enum(u8) { collision_enter, collision_exit, trigger_enter, trigger_exit };
+
+fn hasEventHook(comptime T: type) bool {
+    inline for (event_hook_names) |n| if (@hasDecl(T, n)) return true;
+    return false;
+}
+
 pub fn hasHooks(comptime T: type) bool {
     return switch (@typeInfo(T)) {
-        .@"struct", .@"union" => @hasDecl(T, "start") or @hasDecl(T, "update") or @hasDecl(T, "onDestroy"),
+        .@"struct", .@"union" => @hasDecl(T, "start") or @hasDecl(T, "update") or @hasDecl(T, "onDestroy") or hasEventHook(T),
         else => false,
     };
 }
@@ -77,6 +94,8 @@ pub const Entry = struct {
     start_fn: *const fn (*World, *Entry) void,
     update_fn: *const fn (*World, *Entry) void,
     destroy_fn: ?*const fn (*World, Entity, *anyopaque) void,
+    /// Physics hooks, indexed by `EventKind`: (world, this entity, the other entity).
+    event_fns: [event_hook_count]?*const fn (*World, Entity, Entity) void,
 
     pub fn create(alloc: std.mem.Allocator, comptime T: type, comp: u16) *Entry {
         const e = alloc.create(Entry) catch @panic("ecs: out of memory (script)");
@@ -85,6 +104,7 @@ pub const Entry = struct {
             .start_fn = startAll(T),
             .update_fn = updateAll(T),
             .destroy_fn = if (@hasDecl(T, "onDestroy")) destroyOne(T) else null,
+            .event_fns = eventFns(T),
         };
         return e;
     }
@@ -147,6 +167,34 @@ fn destroyOne(comptime T: type) *const fn (*World, Entity, *anyopaque) void {
             callHook(T.onDestroy, @as(*T, @ptrCast(@alignCast(p))), .{ .w = w, .e = e });
         }
     }.run;
+}
+
+fn eventFns(comptime T: type) [event_hook_count]?*const fn (*World, Entity, Entity) void {
+    var out: [event_hook_count]?*const fn (*World, Entity, Entity) void = @splat(null);
+    inline for (event_hook_names, 0..) |name, i| {
+        if (@hasDecl(T, name)) {
+            out[i] = struct {
+                fn run(w: *World, e: Entity, other: Entity) void {
+                    const p = w.get(T, e) orelse return;
+                    const f = @field(T, name);
+                    const n = @typeInfo(@TypeOf(f)).@"fn".param_types.len;
+                    const go: GameObject = .{ .w = w, .e = e };
+                    const og: GameObject = .{ .w = w, .e = other };
+                    if (n == 2) f(p, og) else f(p, go, og);
+                }
+            }.run;
+        }
+    }
+    return out;
+}
+
+/// Calls the `kind` hook of every script component on `e`, in script registration order.
+pub fn runEventHooks(w: *World, kind: EventKind, e: Entity, other: Entity) void {
+    const k = @intFromEnum(kind);
+    for (w.scripts.items) |entry| {
+        const f = entry.event_fns[k] orelse continue;
+        f(w, e, other);
+    }
 }
 
 /// Start hooks of new instances, then the update loop, for every script type in registration order.
