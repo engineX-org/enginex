@@ -165,9 +165,9 @@ pub const Autopilot = struct {
     fn nearestEnemyDx(g: *Game) f32 {
         var best: f32 = 99999.0;
         const hp = g.heroPos();
-        var it = g.world.query(.{ Enemy, comps.Transform2D }).chunks();
+        var it = g.world.query(.{ Enemy, comps.GlobalTransform2D }).chunks();
         while (it.next()) |ch| {
-            for (ch.slice(Enemy), ch.slice(comps.Transform2D)) |en, t| {
+            for (ch.slice(Enemy), ch.slice(comps.GlobalTransform2D)) |en, t| {
                 if (!en.in_group or en.freed or !en.hostile) continue;
                 const dx = t.pos.x - hp.x;
                 if (@abs(dx) < @abs(best) and @abs(t.pos.y - hp.y) < 100.0) best = dx;

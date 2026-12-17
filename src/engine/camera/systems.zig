@@ -34,6 +34,7 @@ const Shake = comps.Shake;
 const Path = comps.Path;
 const Facing = comps.Facing;
 const Transform2D = phys.Transform2D;
+const tf = @import("../transform.zig");
 const View = brain_mod.View;
 const CameraBrain = brain_mod.CameraBrain;
 
@@ -64,7 +65,7 @@ pub fn snap(w: *ecs.World, only: ?Entity) void {
 
 fn targetPos(w: *ecs.World, e: Entity) ?Vec2 {
     if (e.isNull() or !w.isAlive(e)) return null;
-    return (w.get(Transform2D, e) orelse return null).pos;
+    return (tf.world(w, e) orelse return null).pos;
 }
 
 fn run(w: *ecs.World, brain: *CameraBrain, dt: f32, snapping: bool, only: ?Entity) void {
@@ -90,10 +91,13 @@ fn run(w: *ecs.World, brain: *CameraBrain, dt: f32, snapping: bool, only: ?Entit
             }
             const oi = @min(cam.output, brain.output_count - 1);
             const out = &brain.outputs[oi];
+            // A camera under a parent keeps its Transform2D local to it; it is steered in world space.
+            const pg: ?tf.GlobalTransform2D = if (w.get(tf.ChildOf, ents[i])) |co| (if (co.parent.isNull()) null else tf.computeWorld(w, co.parent)) else null;
+            var wt: Transform2D = if (pg) |g| tr.under(g).local() else tr.*;
             const follow: ?*Follow = if (fs.len > 0) &fs[i] else null;
             const shake: ?*Shake = if (ss.len > 0) &ss[i] else null;
             if (only == null or ents[i].eql(only.?)) {
-                stepCamera(w, out.view_size, cam, tr, .{
+                stepCamera(w, out.view_size, cam, &wt, .{
                     .follow = follow,
                     .look = if (ls.len > 0) &ls[i] else null,
                     .dead = if (ds.len > 0) &ds[i] else null,
@@ -102,12 +106,13 @@ fn run(w: *ecs.World, brain: *CameraBrain, dt: f32, snapping: bool, only: ?Entit
                     .path = if (ps.len > 0) &ps[i] else null,
                 }, dt, snapping);
             }
+            if (pg) |g| tr.* = tf.GlobalTransform2D.of(wt).relativeTo(g) else tr.* = wt;
             const cand: Cand = .{
                 .e = ents[i],
                 .priority = cam.priority,
                 .tick = cam.rt.enabled_tick,
                 .blend = cam.blend_in,
-                .view = .{ .center = tr.pos, .shake = if (shake) |s| s.offset else .{}, .zoom = cam.zoom, .layer_mask = cam.layer_mask },
+                .view = .{ .center = wt.pos, .shake = if (shake) |s| s.offset else .{}, .zoom = cam.zoom, .layer_mask = cam.layer_mask },
             };
             if (best[oi] == null or better(cand, best[oi].?)) best[oi] = cand;
         }

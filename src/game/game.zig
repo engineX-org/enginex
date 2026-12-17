@@ -253,30 +253,12 @@ pub const Game = struct {
         return hit.point.y - at.y;
     }
 
+    /// Finds what the scene built: the hero and its lights, the camera rig. The game does not make
+    /// them, it only looks them up (by component or by name).
     fn buildEntities(g: *Game) void {
-        const w = &g.world;
-        const start = g.facts.start;
-        var scarf = Scarf{};
-        scarf.reset(start.add(v2(-6, -50)));
-        g.hero_e = w.spawn(.{
-            Transform2D{ .pos = start },
-            PrevTransform2D{},
-            Hero.body,
-            Hero.state,
-            Collider{ .shape = Hero.shape, .layer = .player },
-            Hero.create(start),
-            scarf,
-            camera.Facing{},
-        });
-        // The hero's lights follow it as children. The eye glints; the halo
-        // lets the hero be found in
-        // the dark and lights the world, not the hero; the heal glow is off
-        // until a heal charges.
-        _ = g.heroLight(v2(6, -52), Color.hex("ff9a3c"), 0.35, 0.4, 0);
-        g.halo_e = g.heroLight(v2(0, -44), Color.rgb(1.0, 0.9, 0.78), 0.2, 3.4, 0.85);
-        g.heal_e = g.heroLight(v2(0, -40), Color.hex("ffa04a"), 0, 1.1, 0);
-
-        const cam0 = g.buildCameras(start.add(v2(0, -120)));
+        g.halo_e = g.find("halo");
+        g.heal_e = g.find("heal glow");
+        const cam0 = g.findCameras();
 
         _ = g.spawn(.{
             comps.Emitter.create(.{
@@ -302,16 +284,15 @@ pub const Game = struct {
         return g.spawn(.{ Transform2D{ .pos = at }, comps.Light{ .color = color, .energy = energy, .size = size } });
     }
 
-    /// A light that is a child of the hero: it follows the hero, interpolated
-    //like it.
-    fn heroLight(g: *Game, off: Vec2, color: Color, energy: f32, size: f32, shadow: f32) ecs.Entity {
-        const at = g.heroPos().add(off);
-        return g.spawn(.{
-            Transform2D{ .pos = at },
-            PrevTransform2D{},
-            comps.ChildOf{ .parent = g.hero_e, .offset = off },
-            comps.Light{ .color = color, .energy = energy, .size = size, .shadow = shadow },
-        });
+    /// The entity the scene called `name`; the game stops when the scene does not have it.
+    pub fn find(g: *Game, name: []const u8) ecs.Entity {
+        var it = g.world.query(.{scene.Name}).chunks();
+        while (it.next()) |ch| {
+            for (ch.entities(), ch.slice(scene.Name)) |ent, n| {
+                if (std.mem.eql(u8, n.str, name)) return ent;
+            }
+        }
+        std.debug.panic("the scene has no entity named \"{s}\"", .{name});
     }
 
     /// An enemy made during play (the escape troopers); the ones of the level come from the scene.
@@ -354,13 +335,22 @@ pub const Game = struct {
 
     pub fn spawnLater(g: *Game, bundle: anytype) void {
         var c = g.world.commands();
-        c.spawn(bundle ++ .{g.spawnTag()});
+        const tag = g.spawnTag();
+        inline for (@typeInfo(@TypeOf(bundle)).@"struct".field_types, 0..) |FT, i| {
+            if (FT == Transform2D) return c.spawn(bundle ++ .{ comps.GlobalTransform2D.of(bundle[i]), tag });
+        }
+        c.spawn(bundle ++ .{tag});
     }
 
     /// Spawns an entity with the next `Spawned` sequence number, which gives it a stable place in
     /// the draw lists (draw_order.zig).
     pub fn spawn(g: *Game, bundle: anytype) ecs.Entity {
-        return g.world.spawn(bundle ++ .{g.spawnTag()});
+        const tag = g.spawnTag();
+        // An entity with a `Transform2D` has its `GlobalTransform2D` from the moment it exists.
+        inline for (@typeInfo(@TypeOf(bundle)).@"struct".field_types, 0..) |FT, i| {
+            if (FT == Transform2D) return g.world.spawn(bundle ++ .{ comps.GlobalTransform2D.of(bundle[i]), tag });
+        }
+        return g.world.spawn(bundle ++ .{tag});
     }
 
     fn spawnTag(g: *Game) comps.Spawned {
@@ -373,26 +363,19 @@ pub const Game = struct {
         const w = &g.world;
         return .{
             .h = w.get(Hero, g.hero_e).?,
-            .k = .{ .t = w.get(Transform2D, g.hero_e).?, .b = w.get(Body2D, g.hero_e).?, .cs = w.get(CharacterState2D, g.hero_e).? },
+            .k = .{ .t = w.get(Transform2D, g.hero_e).?, .g = w.get(comps.GlobalTransform2D, g.hero_e).?, .b = w.get(Body2D, g.hero_e).?, .cs = w.get(CharacterState2D, g.hero_e).? },
         };
     }
 
     pub fn heroPos(g: *Game) Vec2 {
-        return g.world.get(Transform2D, g.hero_e).?.pos;
+        return g.world.get(comps.GlobalTransform2D, g.hero_e).?.pos;
     }
 
     /// Moves the hero and the lights that follow it without sweeping or
     //interpolating.
     pub fn teleportHero(g: *Game, at: Vec2) void {
         physics.teleport(&g.world, g.hero_e, at);
-        var it = g.world.query(.{ *Transform2D, *PrevTransform2D, comps.ChildOf }).chunks();
-        while (it.next()) |ch| {
-            for (ch.slice(Transform2D), ch.slice(PrevTransform2D), ch.slice(comps.ChildOf)) |*t, *p, c| {
-                if (!c.parent.eql(g.hero_e)) continue;
-                t.pos = at.add(c.offset);
-                p.pos = t.pos;
-            }
-        }
+        e.transform.settle(&g.world);
         g.hero().k.b.velocity = .{};
     }
 
@@ -767,9 +750,9 @@ pub const Game = struct {
         const hr = g.hero();
         if (g.state == .play and hr.h.has_grapple and hr.h.anchor == null) {
             const o = hr.pos().add(player_mod.CHEST);
-            var it = g.world.query(.{ Transform2D, comps.Ring }).chunks();
+            var it = g.world.query(.{ comps.GlobalTransform2D, comps.Ring }).chunks();
             outer: while (it.next()) |ch| {
-                for (ch.slice(Transform2D)) |rt| {
+                for (ch.slice(comps.GlobalTransform2D)) |rt| {
                     if (rt.pos.dist(o) < player_mod.GRAPPLE_RANGE and rt.pos.y <
                         o.y - 10.0)
                     {
@@ -783,9 +766,9 @@ pub const Game = struct {
     }
 
     pub fn checkpointPos(g: *Game, id: level.CheckpointId) Vec2 {
-        var it = g.world.query(.{ Transform2D, comps.Checkpoint }).chunks();
+        var it = g.world.query(.{ comps.GlobalTransform2D, comps.Checkpoint }).chunks();
         while (it.next()) |ch| {
-            for (ch.slice(Transform2D), ch.slice(comps.Checkpoint)) |t, c| if (c.id == id) return t.pos;
+            for (ch.slice(comps.GlobalTransform2D), ch.slice(comps.Checkpoint)) |t, c| if (c.id == id) return t.pos;
         }
         unreachable;
     }
@@ -823,14 +806,14 @@ pub const Game = struct {
     pub fn playerAttack(g: *Game, p: *Hero, k: comps.Kin) bool {
         const r = p.attackRect(k.pos());
         var landed = false;
-        var eit = g.world.query(.{ *Enemy, *Transform2D, *Body2D, *CharacterState2D }).chunks();
+        var eit = g.world.query(.{ *Enemy, *Transform2D, *comps.GlobalTransform2D, *Body2D, *CharacterState2D }).chunks();
         while (eit.next()) |ch| {
-            for (ch.slice(Enemy), ch.slice(Transform2D), ch.slice(Body2D), ch.slice(CharacterState2D)) |*en, *t, *b, *cs| {
+            for (ch.slice(Enemy), ch.slice(Transform2D), ch.slice(comps.GlobalTransform2D), ch.slice(Body2D), ch.slice(CharacterState2D)) |*en, *t, *gt, *b, *cs| {
                 if (!en.in_group or en.freed) continue;
                 if (p.swing_hits.has(en.id) or !en.hostile) continue;
-                if (r.intersects(en.hurtRect(t.pos))) {
+                if (r.intersects(en.hurtRect(gt.pos))) {
                     p.swing_hits.add(en.id);
-                    en.takeHit(.{ .t = t, .b = b, .cs = cs }, g, k.pos().x);
+                    en.takeHit(.{ .t = t, .g = gt, .b = b, .cs = cs }, g, k.pos().x);
                     p.gainEmber(g, 1.0);
                     landed = true;
                 }
@@ -963,37 +946,18 @@ pub const Game = struct {
 
     // ------------------------------------------------------------------ camera & fx
 
-    /// Courier's world: x from -8 to 161 tiles, y from -14 to 44 tiles. The view never leaves it.
-    const CAM_LIMITS = Rect.r(-8 * T, -14 * T, 169 * T, 58 * T);
-
     /// The hero looks 150 px up, or 40 px down while falling faster than 600 px/s.
     const LOOK_UP: f32 = -150.0;
     const LOOK_DOWN_WHEN_FALLING: f32 = 40.0;
 
-    /// Spawns the title camera, the gameplay camera and the anchor the title camera glides to.
-    /// Returns where the title camera starts (the view centre, inside the world limits).
-    fn buildCameras(g: *Game, at: Vec2) Vec2 {
-        const w = &g.world;
-        const half = v2(gfx.view_w * 0.5, gfx.view_h * 0.5);
-        const cam0 = camera.Confiner.clampInto(CAM_LIMITS, at, half);
-        const title_pos = v2(24.0 * T, 6.6 * T);
-        g.cam_anchor = w.spawn(.{Transform2D{ .pos = title_pos }});
-        g.cam_title = w.spawn(.{
-            Transform2D{ .pos = cam0 },
-            camera.Camera2D{ .priority = 10 },
-            camera.Follow{ .target = g.cam_anchor, .damping = .{ .lerp_per_second = 6 } },
-            camera.Confiner{ .limits = CAM_LIMITS },
-        });
-        g.cam_main = w.spawn(.{
-            Transform2D{ .pos = cam0 },
-            camera.Camera2D{},
-            camera.Follow{ .target = g.hero_e, .offset = v2(0, LOOK_UP), .damping = .{ .lerp_per_second = 6 } },
-            camera.LookAhead{ .distance = 90, .min_speed = 40, .rate = 2.5 },
-            camera.Confiner{ .clamp = .target, .regions = g.facts.cam_regions[0..g.facts.cam_region_n], .limits = CAM_LIMITS, .probe_offset = v2(0, -20) },
-            camera.Shake{},
-        });
-        camera.snapCamera(w, g.cam_main);
-        return cam0;
+    /// Looks up the camera rig the scene holds: the anchor the title camera glides to, the title
+    /// camera and the gameplay camera. Returns where they start (the view centre the file gives
+    /// them, inside the world limits). Nothing is moved here, so the editor's world is the file.
+    fn findCameras(g: *Game) Vec2 {
+        g.cam_anchor = g.find("title anchor");
+        g.cam_title = g.find("title camera");
+        g.cam_main = g.find("main camera");
+        return g.world.get(Transform2D, g.cam_main).?.pos;
     }
 
     /// Hard reset of the gameplay camera (start, respawn): it jumps to `look_up` px above the hero and

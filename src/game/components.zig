@@ -19,9 +19,12 @@ const Rect = m.Rect;
 const Color = m.Color;
 const level = @import("level.zig");
 const scene = e.scene;
+const player_mod = @import("player.zig");
+const Scarf = @import("scarf.zig").Scarf;
 
 pub const Transform2D = physics.Transform2D;
 pub const PrevTransform2D = physics.PrevTransform2D;
+pub const GlobalTransform2D = physics.GlobalTransform2D;
 pub const ChildOf = physics.ChildOf;
 pub const Body2D = physics.Body2D;
 pub const CharacterState2D = physics.CharacterState2D;
@@ -53,12 +56,19 @@ pub const hazard_mask = L.mask(&.{.hazard}).withTriggers();
 /// The three physics components of a character, handed to the code that moves it. The physics layer
 /// owns them: game code sets `b.velocity` and reads the results in `cs`.
 pub const Kin = struct {
+    /// Local transform (relative to the parent), and the world transform the physics layer keeps in step.
     t: *Transform2D,
+    g: *GlobalTransform2D,
     b: *Body2D,
     cs: *CharacterState2D,
 
     pub inline fn pos(k: Kin) Vec2 {
-        return k.t.pos;
+        return k.g.pos;
+    }
+    /// A small world-space shove along x, for an enemy that is stuck.
+    pub inline fn nudgeX(k: Kin, dx: f32) void {
+        k.t.pos.x += dx;
+        k.g.pos.x += dx;
     }
     pub inline fn vel(k: Kin) Vec2 {
         return k.b.velocity;
@@ -171,13 +181,14 @@ pub const Bob = struct {
         return -10.0 * (-(@cos(m.PI * k) - 1.0) * 0.5);
     }
 };
-/// A light (scene).
+/// A light (scene). A light hung under another entity follows it, interpolated like it.
 pub const Light = struct {
     color: Color = .white,
     energy: f32 = 1,
     size: f32 = 1,
     shadow: f32 = 0,
 
+    pub const scene_derives = .{PrevTransform2D};
     pub const scene_hints = .{
         .energy = .{ .min = 0, .max = 3, .step = 0.05 },
         .size = .{ .min = 0.1, .max = 5, .step = 0.05 },
@@ -242,15 +253,42 @@ pub const Zone = struct {
 
     pub const scene_hints = .{ .rect = .{ .step = 0.1 } };
 };
-/// A part of the world the view stays inside while the hero is in it (`rect` in tiles). The first
-/// region of the file that contains the hero wins, so the order of the entities matters.
-pub const CameraRegion = struct {
-    rect: Rect = .{ .size = .{ .x = 1, .y = 1 } },
-    free_x: bool = false,
-    free_y: bool = false,
-    offset_scale: Vec2 = .one,
+/// Marks the hero entity (scene): the loader adds the hero's state, scarf, facing and previous
+/// transform next to it, and `finalize` fills them in. The body and the collider are ordinary
+/// components in `prefabs/hero.scene`, and the three lights are its child entities.
+pub const Player = struct {
+    pub const scene_derives = .{ player_mod.Hero, Scarf, e.camera.Facing, PrevTransform2D, CharacterState2D };
+};
+/// Which half of the level a background layer belongs to: it fades in with the camera's depth.
+pub const Realm = enum { always, outpost, mine };
+/// One background plate (scene): a texture that scrolls at `scroll` times the camera, tiled
+/// `tiles` times across, with its baseline at the entity's world y. `height` is the drawn height in
+/// pixels and `frac` how much of it sits above the view's middle. Layers and fog bands are drawn
+/// back to front by `z`, then by their place in the file.
+pub const ParallaxLayer = struct {
+    art: []const u8 = "",
+    scroll: Vec2 = .{ .x = 0.12, .y = 0.12 },
+    height: f32 = 860,
+    frac: f32 = 0.8,
+    tiles: u32 = 3,
+    tint: Color = .white,
+    realm: Realm = .outpost,
+    z: i32 = 0,
 
-    pub const scene_hints = .{ .rect = .{ .step = 0.1 } };
+    pub const scene_hints = .{
+        .art = .{ .asset = .texture },
+        .scroll = .{ .min = 0, .max = 1, .step = 0.01 },
+        .z = .{ .min = -100, .max = 100, .step = 1 },
+    };
+};
+/// A band of drifting fog between background layers (scene), drawn at its `z` among them.
+pub const FogLayer = struct {
+    color: Color = .{ .r = 0.8, .g = 0.8, .b = 0.9, .a = 0.5 },
+    depth: f32 = 0.3,
+    realm: Realm = .outpost,
+    z: i32 = 0,
+
+    pub const scene_hints = .{ .depth = .{ .min = 0, .max = 1, .step = 0.01 } };
 };
 /// A non-colliding dark backdrop (`rect` in tiles).
 pub const Backdrop = struct {
@@ -260,8 +298,8 @@ pub const Backdrop = struct {
 pub const Hollow = struct {
     rect: Rect = .{ .size = .{ .x = 1, .y = 1 } },
 };
-pub const SpawnKind = enum { player_start, relic, bridge_ring, escape_trooper };
-/// A place the game spawns something at: the hero, the relic after the reveal, the ring of the
+pub const SpawnKind = enum { relic, bridge_ring, escape_trooper };
+/// A place the game spawns something at: the relic after the reveal, the ring of the
 /// collapsing bridge, a hostile trooper when the alarm sounds (`range` is its patrol range in tiles).
 pub const SpawnPoint = struct {
     kind: SpawnKind,

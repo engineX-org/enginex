@@ -10,6 +10,17 @@ const Enemy = @import("enemy.zig").Enemy;
 
 const alloc = std.testing.allocator;
 const text = @embedFile("scenes/chapter1.scene");
+const physics = e.physics;
+const transform = e.transform;
+
+/// The entity the scene called `name` (the first one, in load order).
+fn byName(w: *ecs.World, name: []const u8) ?ecs.Entity {
+    var it = w.query(.{scene.Name}).chunks();
+    while (it.next()) |ch| {
+        for (ch.entities(), ch.slice(scene.Name)) |ent, n| if (std.mem.eql(u8, n.str, name)) return ent;
+    }
+    return null;
+}
 
 fn newWorld() !ecs.World {
     e.sokol.time.setup();
@@ -31,7 +42,10 @@ test "scene: Courier's chapter loads with the objects the old level tables had" 
         return err;
     };
     defer l.deinit();
-    try std.testing.expectEqual(@as(usize, 145), l.entities.len);
+    // Every entity of the hierarchy has a name, and the three files hold the level in groups.
+    try std.testing.expectEqual(@as(usize, 170), w.entityCount());
+    try std.testing.expectEqual(@as(usize, 0), w.query(.{ comps.Transform2D, ecs.Without(scene.Name) }).count());
+    for ([_][]const u8{ "Terrain", "Props", "Lights", "Enemies", "NPCs", "Story" }) |g| try std.testing.expect(byName(&w, g) != null);
     try std.testing.expectEqual(@as(usize, 26), count(&w, comps.Terrain));
     try std.testing.expectEqual(@as(usize, 28), count(&w, comps.Solid)); // + the bridge and the cracked wall
     try std.testing.expectEqual(@as(usize, 2), count(&w, comps.Hazard));
@@ -40,15 +54,16 @@ test "scene: Courier's chapter loads with the objects the old level tables had" 
     try std.testing.expectEqual(@as(usize, 10), count(&w, Enemy));
     try std.testing.expectEqual(@as(usize, 4), count(&w, comps.Npc));
     try std.testing.expectEqual(@as(usize, 8), count(&w, comps.Zone));
-    try std.testing.expectEqual(@as(usize, 3), count(&w, comps.CameraRegion));
-    try std.testing.expectEqual(@as(usize, 6), count(&w, comps.SpawnPoint));
+    try std.testing.expectEqual(@as(usize, 3), w.get(e.camera.Confiner, byName(&w, "main camera").?).?.regions.len);
+    try std.testing.expectEqual(@as(usize, 5), count(&w, comps.SpawnPoint));
     // A solid starts from its prefab: the style and one-way flag come from the prefab file.
-    const plank = l.find(6).?;
+    const plank = byName(&w, "scaffold plank").?;
     try std.testing.expect(w.get(comps.Solid, plank).?.one_way);
     try std.testing.expectEqualStrings("styles/plank.style", w.get(comps.Terrain, plank).?.style);
     // The checkpoint finds its lantern light through the stored id.
-    const cp = w.get(comps.Checkpoint, l.find(33).?).?;
+    const cp = w.get(comps.Checkpoint, byName(&w, "yard lantern").?).?;
     try std.testing.expect(w.has(comps.Light, cp.light));
+    try std.testing.expect(w.get(comps.ChildOf, cp.light).?.parent.eql(byName(&w, "yard lantern").?));
 }
 
 test "scene: Courier's chapter saves back to the same bytes" {
@@ -116,7 +131,7 @@ test "scene: every prefab file of the game saves back to the same bytes" {
         }
         n += 1;
     }
-    try std.testing.expectEqual(@as(usize, 24), n);
+    try std.testing.expectEqual(@as(usize, 28), n);
     try std.testing.expectEqual(@as(usize, 0), bad);
 }
 
@@ -131,13 +146,14 @@ fn orderWorld(shaken: bool, l: *?scene.LoadResult, prefabs: *scene.Prefabs) !ecs
     var w = try newWorld();
     errdefer w.deinit();
     if (shaken) {
-        _ = w.spawn(.{ comps.Transform2D{}, comps.Light{ .energy = 0 }, Dummy{} });
+        _ = w.spawn(.{ comps.Transform2D{}, comps.GlobalTransform2D{}, comps.Light{ .energy = 0 }, Dummy{} });
         _ = w.spawn(.{ comps.Transform2D{}, Dummy{} });
     }
     l.* = try scene.loadBytes(&w, prefabs, types.scene_path, text, .{});
+    transform.settle(&w);
     for (1..4) |k| {
         const x: f32 = @floatFromInt(k * 100);
-        const ent = w.spawn(.{ comps.Transform2D{ .pos = .{ .x = x, .y = 5 } }, comps.PrevTransform2D{}, comps.Light{ .energy = 1 }, comps.Spawned{ .seq = @intCast(k) } });
+        const ent = w.spawn(.{ comps.Transform2D{ .pos = .{ .x = x, .y = 5 } }, comps.GlobalTransform2D{ .pos = .{ .x = x, .y = 5 } }, comps.PrevTransform2D{}, comps.Light{ .energy = 1 }, comps.Spawned{ .seq = @intCast(k) } });
         if (shaken and k == 2) w.add(ent, Dummy{});
     }
     if (shaken) {
@@ -279,4 +295,113 @@ test "scene: every style file of the game reads and saves back to the same bytes
         try std.testing.expectEqualStrings(file, out.written());
     }
     try std.testing.expect(n >= 5);
+}
+
+test "scene: the hero is a prefab with three child lights, and a teleport moves them all" {
+    var w = try newWorld();
+    defer w.deinit();
+    transform.install(&w);
+    var prefabs = scene.Prefabs.init(alloc, types.registry(), types.source());
+    defer prefabs.deinit();
+    var l = try scene.loadBytes(&w, &prefabs, types.scene_path, text, .{});
+    defer l.deinit();
+    try std.testing.expectEqual(@as(usize, 1), count(&w, comps.Player));
+    const hero = byName(&w, "hero").?;
+    try std.testing.expect(w.has(comps.Player, hero));
+    try std.testing.expect(w.has(comps.Body2D, hero));
+    try std.testing.expectEqual(physics.BodyKind.character, w.get(comps.Body2D, hero).?.kind);
+    try std.testing.expectEqual(@as(f32, 192), w.get(comps.Transform2D, hero).?.pos.x);
+    var lights: usize = 0;
+    var it = w.query(.{ comps.ChildOf, comps.Light }).chunks();
+    while (it.next()) |ch| for (ch.slice(comps.ChildOf)) |c| {
+        if (c.parent.eql(hero)) lights += 1;
+    };
+    try std.testing.expectEqual(@as(usize, 3), lights);
+    // The camera follows the hero by entity reference.
+    try std.testing.expect(w.get(e.camera.Follow, byName(&w, "main camera").?).?.target.eql(hero));
+
+    const halo = byName(&w, "halo").?;
+    w.update(1.0 / 60.0);
+    try std.testing.expectEqual(@as(f32, 192), w.get(comps.GlobalTransform2D, halo).?.pos.x);
+    try std.testing.expectEqual(@as(f32, 480 - 44), w.get(comps.GlobalTransform2D, halo).?.pos.y);
+    // Respawn: the same entity moves, its lights come with it and are not interpolated across the gap.
+    physics.teleport(&w, hero, e.math.v2(3000, 900));
+    transform.settle(&w);
+    try std.testing.expect(w.isAlive(hero) and w.isAlive(halo));
+    try std.testing.expectEqual(@as(f32, 3000), w.get(comps.GlobalTransform2D, halo).?.pos.x);
+    try std.testing.expectEqual(@as(f32, 900 - 44), w.get(comps.GlobalTransform2D, halo).?.pos.y);
+    try std.testing.expectEqual(@as(f32, 3000), w.get(comps.PrevTransform2D, halo).?.pos.x);
+    try std.testing.expectEqual(@as(usize, 1), count(&w, comps.Player));
+}
+
+test "scene: the background plates and fog bands are entities of backdrop.scene" {
+    var w = try newWorld();
+    defer w.deinit();
+    var prefabs = scene.Prefabs.init(alloc, types.registry(), types.source());
+    defer prefabs.deinit();
+    var l = try scene.loadBytes(&w, &prefabs, types.scene_path, text, .{});
+    defer l.deinit();
+    try std.testing.expectEqual(@as(usize, 4), count(&w, comps.ParallaxLayer));
+    try std.testing.expectEqual(@as(usize, 4), count(&w, comps.FogLayer));
+    const far = w.get(comps.ParallaxLayer, byName(&w, "mine far").?).?;
+    try std.testing.expectEqual(comps.Realm.mine, far.realm);
+    try std.testing.expectEqual(@as(f32, 0.12), far.scroll.x);
+    try std.testing.expectEqualStrings("art/bg/mine_far.png", far.art);
+    // The baseline of a plate is the entity's world position.
+    try std.testing.expectEqual(@as(f32, 1632), transform.computeWorld(&w, byName(&w, "mine far").?).?.pos.y);
+}
+
+test "scene: the inspector shows only the style fields that belong to the style's kind" {
+    if (comptime !e.build_options.editor) return error.SkipZigTest;
+    const terrain = @import("terrain.zig");
+    var store = scene.Store(terrain.Style).init(alloc, types.source());
+    defer store.deinit();
+    const set = store.dataSet("style", ".style");
+    const fields = e.editor.fields;
+    const visible = struct {
+        fn of(ds: scene.DataSet, bytes: []const u8, name: []const u8) bool {
+            for (ds.fields.fields) |*f| {
+                if (std.mem.eql(u8, f.name, name)) return fields.shown(&ds.fields, bytes, f);
+            }
+            unreachable;
+        }
+    }.of;
+    var diag: scene.Diag = .{};
+    const rock = try set.get("styles/rock_mine.style", &diag);
+    for ([_][]const u8{ "rock", "lip", "edge", "rock_tint", "lip_tint", "roughness", "shade", "fill", "rim", "ink", "kind" }) |n| try std.testing.expect(visible(set, rock, n));
+    for ([_][]const u8{ "walkway", "rope", "girder", "post", "crates", "wood" }) |n| try std.testing.expect(!visible(set, rock, n));
+    const plank = try set.get("styles/plank.style", &diag);
+    for ([_][]const u8{ "walkway", "rope", "wood", "fill", "rim" }) |n| try std.testing.expect(visible(set, plank, n));
+    for ([_][]const u8{ "rock", "lip", "edge", "roughness", "girder", "post", "crates" }) |n| try std.testing.expect(!visible(set, plank, n));
+    const beam = try set.get("styles/beam.style", &diag);
+    try std.testing.expect(visible(set, beam, "girder") and !visible(set, beam, "walkway") and !visible(set, beam, "rock"));
+    const timber = try set.get("styles/timber.style", &diag);
+    try std.testing.expect(visible(set, timber, "post") and visible(set, timber, "crates") and visible(set, timber, "walkway") and !visible(set, timber, "rope"));
+}
+
+test "scene: Courier's levels load and unload as scenes of their own" {
+    var w = try newWorld();
+    defer w.deinit();
+    var prefabs = scene.Prefabs.init(alloc, types.registry(), types.source());
+    defer prefabs.deinit();
+    var scenes = scene.Scenes.init(alloc, &w, &prefabs);
+    defer scenes.deinit();
+    _ = try scenes.load("scenes/outpost.scene", .{});
+    const outpost = w.entityCount();
+    try std.testing.expect(byName(&w, "yard lantern") != null and byName(&w, "lantern light") != null);
+    try std.testing.expect(byName(&w, "mine lantern") == null);
+    _ = try scenes.load("scenes/mine.scene", .{});
+    try std.testing.expect(w.entityCount() > outpost);
+    try std.testing.expect(byName(&w, "mine lantern") != null);
+    try std.testing.expect(scenes.unload("scenes/outpost.scene"));
+    try std.testing.expect(byName(&w, "yard lantern") == null);
+    try std.testing.expect(byName(&w, "mine lantern") != null);
+    // The title, then the chapter: change leaves only the new scene.
+    _ = try scenes.change("scenes/backdrop.scene", .{});
+    try std.testing.expectEqual(@as(usize, 1), scenes.count());
+    try std.testing.expect(byName(&w, "mine lantern") == null and byName(&w, "mine far") != null);
+    _ = try scenes.change(types.scene_path, .{});
+    try std.testing.expectEqual(@as(usize, 170), w.entityCount());
+    scenes.unloadAll();
+    try std.testing.expectEqual(@as(usize, 0), w.entityCount());
 }

@@ -17,6 +17,7 @@ const PrevTransform2D = physics.PrevTransform2D;
 const Body2D = physics.Body2D;
 const CharacterState2D = physics.CharacterState2D;
 const ChildOf = physics.ChildOf;
+const GlobalTransform2D = physics.GlobalTransform2D;
 
 const Layer = enum { world, player, enemy, hazard, trigger };
 const L = physics.Layers(Layer);
@@ -475,28 +476,30 @@ test "ecs: physics children follow the position and rotation of their parent thr
     var w = try newWorld(0, matrix(false));
     defer w.deinit();
     // The grandchild is created first, so memory order is the reverse of the chain.
-    const grand = w.spawn(.{ Transform2D{}, ChildOf{} });
+    const grand = w.spawn(.{ Transform2D{ .pos = .{ .x = 4, .y = 0 } }, ChildOf{} });
     const parent = w.spawn(.{Transform2D{ .pos = .{ .x = 100, .y = 50 }, .rot = std.math.pi / 2.0 }});
-    const child = w.spawn(.{ Transform2D{}, ChildOf{ .parent = parent, .offset = .{ .x = 10, .y = 0 }, .rot = 0.25 } });
-    w.get(ChildOf, grand).?.* = .{ .parent = child, .offset = .{ .x = 4, .y = 0 } };
+    const child = w.spawn(.{ Transform2D{ .pos = .{ .x = 10, .y = 0 }, .rot = 0.25 }, ChildOf{ .parent = parent } });
+    w.get(ChildOf, grand).?.parent = child;
     tick(&w, 1);
-    const c = w.get(Transform2D, child).?.*;
+    const c = w.get(GlobalTransform2D, child).?.*;
     // The parent turned a quarter, so its +x offset points down (y grows down).
     try std.testing.expectApproxEqAbs(@as(f32, 100), c.pos.x, 1e-3);
     try std.testing.expectApproxEqAbs(@as(f32, 60), c.pos.y, 1e-3);
     try std.testing.expectApproxEqAbs(std.math.pi / 2.0 + 0.25, c.rot, 1e-5);
-    const g = w.get(Transform2D, grand).?.*;
+    const g = w.get(GlobalTransform2D, grand).?.*;
     const a = std.math.pi / 2.0 + 0.25;
     try std.testing.expectApproxEqAbs(100 + 4 * @cos(a), g.pos.x, 1e-3);
     try std.testing.expectApproxEqAbs(60 + 4 * @sin(a), g.pos.y, 1e-3);
     try std.testing.expectApproxEqAbs(a, g.rot, 1e-5);
+    // The locals are what they were written as.
+    try std.testing.expectEqual(@as(f32, 10), w.get(Transform2D, child).?.pos.x);
 
     // They keep following.
     w.get(Transform2D, parent).?.pos = .{ .x = 0, .y = 0 };
     w.get(Transform2D, parent).?.rot = 0;
     tick(&w, 1);
-    try std.testing.expectApproxEqAbs(@as(f32, 10), w.get(Transform2D, child).?.pos.x, 1e-4);
-    try std.testing.expectApproxEqAbs(@as(f32, 0), w.get(Transform2D, child).?.pos.y, 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f32, 10), w.get(GlobalTransform2D, child).?.pos.x, 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f32, 0), w.get(GlobalTransform2D, child).?.pos.y, 1e-4);
 }
 
 test "ecs: physics destroying a parent destroys its children at the end of the next tick" {
@@ -514,6 +517,86 @@ test "ecs: physics destroying a parent destroys its children at the end of the n
     try std.testing.expect(!w.isAlive(grand));
     try std.testing.expect(w.isAlive(orphan));
     try std.testing.expectEqual(@as(f32, 7), w.get(Transform2D, orphan).?.pos.x);
+    try std.testing.expectEqual(@as(f32, 7), w.get(GlobalTransform2D, orphan).?.pos.x);
+}
+
+test "ecs: physics a static body under a parent follows its world transform" {
+    var w = try newWorld(0, matrix(true));
+    defer w.deinit();
+    const platform = w.spawn(.{Transform2D{ .pos = .{ .x = 0, .y = 0 } }});
+    const floor = w.spawn(.{
+        Transform2D{ .pos = .{ .x = 0, .y = 100 } },
+        ChildOf{ .parent = platform },
+        Body2D{ .kind = .static },
+        Collider{ .shape = .{ .box = .{ .x = 200, .y = 10 } }, .layer = .world },
+    });
+    tick(&w, 2);
+    const p = phys(&w);
+    try std.testing.expect(p.raycast(.{ .x = 0, .y = 0 }, .{ .x = 0, .y = 200 }, L.mask(&.{.world})) != null);
+    // Move the parent far to the right: the floor under it goes with it.
+    w.get(Transform2D, platform).?.pos = .{ .x = 1000, .y = 0 };
+    tick(&w, 2);
+    try std.testing.expect(p.raycast(.{ .x = 0, .y = 0 }, .{ .x = 0, .y = 200 }, L.mask(&.{.world})) == null);
+    const hit = p.raycast(.{ .x = 1000, .y = 0 }, .{ .x = 1000, .y = 200 }, L.mask(&.{.world})).?;
+    try std.testing.expectApproxEqAbs(@as(f32, 90), hit.point.y, 1e-2);
+    try std.testing.expectEqual(@as(f32, 0), w.get(Transform2D, floor).?.pos.x);
+}
+
+test "ecs: physics a dynamic body under a parent is simulated in world space" {
+    var w = try newWorld(0, matrix(true));
+    defer w.deinit();
+    const parent = w.spawn(.{Transform2D{ .pos = .{ .x = 300, .y = 40 } }});
+    const ball = w.spawn(.{
+        Transform2D{ .pos = .{ .x = 5, .y = 0 } },
+        ChildOf{ .parent = parent },
+        Body2D{ .kind = .dynamic, .gravity_scale = 0, .velocity = .{ .x = 0, .y = 60 } },
+        Collider{ .shape = .{ .circle = 6 }, .layer = .world },
+    });
+    tick(&w, 60);
+    try std.testing.expect(w.has(ChildOf, ball));
+    const g = w.get(GlobalTransform2D, ball).?.*;
+    try std.testing.expectApproxEqAbs(@as(f32, 305), g.pos.x, 1e-2);
+    try std.testing.expect(g.pos.y > 90 and g.pos.y < 110);
+    // The local transform is the world result seen from the parent.
+    try std.testing.expectApproxEqAbs(g.pos.y - 40, w.get(Transform2D, ball).?.pos.y, 1e-2);
+    try std.testing.expectApproxEqAbs(@as(f32, 5), w.get(Transform2D, ball).?.pos.x, 1e-2);
+}
+
+test "ecs: physics a simulated body under another simulated body becomes a root where it stands" {
+    var w = try newWorld(0, matrix(true));
+    defer w.deinit();
+    const parent = w.spawn(.{
+        Transform2D{ .pos = .{ .x = 300, .y = 40 } },
+        Body2D{ .kind = .dynamic, .gravity_scale = 0 },
+        Collider{ .shape = .{ .circle = 6 }, .layer = .world },
+    });
+    const ball = w.spawn(.{
+        Transform2D{ .pos = .{ .x = 50, .y = 0 } },
+        ChildOf{ .parent = parent },
+        Body2D{ .kind = .dynamic, .gravity_scale = 0 },
+        Collider{ .shape = .{ .circle = 6 }, .layer = .world },
+    });
+    tick(&w, 2);
+    try std.testing.expect(!w.has(ChildOf, ball));
+    try std.testing.expectApproxEqAbs(@as(f32, 350), w.get(Transform2D, ball).?.pos.x, 1e-3);
+}
+
+test "ecs: physics a kinematic body under a parent moves in the parent's space" {
+    var w = try newWorld(0, matrix(true));
+    defer w.deinit();
+    const parent = w.spawn(.{Transform2D{ .pos = .{ .x = 500, .y = 0 } }});
+    const lift = w.spawn(.{
+        Transform2D{},
+        ChildOf{ .parent = parent },
+        Body2D{ .kind = .kinematic, .velocity = .{ .x = 60, .y = 0 } },
+        Collider{ .shape = .{ .box = .{ .x = 10, .y = 10 } }, .layer = .world },
+    });
+    tick(&w, 60);
+    try std.testing.expectApproxEqAbs(@as(f32, 560), w.get(GlobalTransform2D, lift).?.pos.x, 0.5);
+    try std.testing.expectApproxEqAbs(@as(f32, 60), w.get(Transform2D, lift).?.pos.x, 0.5);
+    const p = phys(&w);
+    const hit = p.raycast(.{ .x = 560, .y = -100 }, .{ .x = 560, .y = 100 }, L.mask(&.{.world}));
+    try std.testing.expect(hit != null);
 }
 
 test "ecs: physics PrevTransform2D holds the last tick for interpolation" {

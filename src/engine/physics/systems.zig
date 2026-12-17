@@ -1,5 +1,6 @@
 //! The physics systems. One tick, in `.post_update` (after game code and scripts ran in `.update`):
 //!
+//!   propagate        world transforms of this tick's starting state (`transform.propagate`)
 //!   syncBodies       create Box2D bodies for new entities, destroy those that lost a component, apply
 //!                    teleports and velocity writes of game code
 //!   moveCharacters   move_and_slide for every `.character` body, on all workers
@@ -8,9 +9,9 @@
 //!   stepWorld        b2World_Step (parallel on the ECS workers)
 //!   writeBack        copy the new place and velocity of the bodies that moved into the ECS
 //!   collectEvents    gather, order and dispatch collision and trigger events
-//!   hierarchy        children follow their parents
+//!   propagate        world transforms again, now that the bodies moved
 //!
-//! plus `savePrev` in `.pre_update`. Everything runs on the thread that owns the ECS world except
+//! plus `transform.savePrev` in `.pre_update`. Everything runs on the thread that owns the ECS world except
 //! the character moves, which only read the Box2D world.
 const std = @import("std");
 const b2 = @import("box2d");
@@ -20,6 +21,7 @@ const prof = @import("../ecs/prof.zig");
 const script = @import("../ecs/script.zig");
 const phys2d = @import("../physics2d.zig");
 const comps = @import("components.zig");
+const tr = @import("../transform.zig");
 const layers = @import("layers.zig");
 const world_mod = @import("world.zig");
 const events = @import("events.zig");
@@ -27,6 +29,7 @@ const events = @import("events.zig");
 const Vec2 = m.Vec2;
 const Entity = ecs.Entity;
 const Transform2D = comps.Transform2D;
+const Global = comps.GlobalTransform2D;
 const PrevTransform2D = comps.PrevTransform2D;
 const Body2D = comps.Body2D;
 const CharacterState2D = comps.CharacterState2D;
@@ -59,13 +62,44 @@ fn resourceOf(w: *ecs.World) *Physics2D {
 
 // ---------------------------------------------------------------------------------- pre_update
 
-fn copyPrev(p: *PrevTransform2D, t: Transform2D) void {
-    p.* = PrevTransform2D.of(t);
+pub fn propagateBefore(w: *ecs.World) void {
+    tr.propagate(w);
 }
 
-/// `.pre_update`: remembers where every interpolated entity was at the end of the last tick.
-pub fn savePrev(q: ecs.Query(.{ *PrevTransform2D, Transform2D })) void {
-    q.parEach(copyPrev);
+pub fn propagateAfter(w: *ecs.World) void {
+    tr.propagate(w);
+}
+
+
+/// True when an ancestor of `e` is a dynamic or character body.
+fn hasSimulatedAncestor(w: *ecs.World, e: Entity) bool {
+    var cur = e;
+    var n: u32 = 0;
+    while (n < tr.max_depth) : (n += 1) {
+        const c = w.get(tr.ChildOf, cur) orelse return false;
+        if (c.parent.isNull()) return false;
+        cur = c.parent;
+        if (w.get(Body2D, cur)) |b| if (b.kind == .dynamic or b.kind == .character) return true;
+    }
+    return false;
+}
+
+/// The world transform of the parent of `e` as the last propagation left it; null for a root.
+fn parentGlobal(w: *ecs.World, e: Entity) ?Global {
+    const c = w.get(tr.ChildOf, e) orelse return null;
+    if (c.parent.isNull()) return null;
+    return (w.get(Global, c.parent) orelse return null).*;
+}
+
+/// Sets the place of a simulated body from a world position: the global directly, the local transform
+/// relative to the parent.
+fn setWorldPos(w: *ecs.World, e: Entity, t: *Transform2D, pos: Vec2) void {
+    const g = w.get(Global, e) orelse {
+        t.pos = pos;
+        return;
+    };
+    g.pos = pos;
+    t.pos = if (parentGlobal(w, e)) |pg| g.relativeTo(pg).pos else pos;
 }
 
 // ---------------------------------------------------------------------------------- bodies
@@ -191,20 +225,39 @@ pub fn Pipeline(comptime Layer: type) type {
                 for (ch.slice(Body2D)) |*b| destroyBody(p, b);
             }
 
-            const q_new = w.query(.{ *Body2D, Collider, Transform2D });
+            // A dynamic or character body is simulated in world space and may hang under a parent
+            // (its local transform is derived from the world result), unless an ancestor is a
+            // simulated body too: then it is made a root where it stands, and the log says so.
+            var detach: std.ArrayList(Entity) = .empty;
+            defer detach.deinit(gpa);
+            const q_new = w.query(.{ *Body2D, Collider, Transform2D, ?Global });
             var it_new = q_new.chunks();
             while (it_new.next()) |ch| {
                 const es = ch.entities();
-                for (es, ch.slice(Body2D), ch.slice(Collider), ch.slice(Transform2D)) |e, *b, c, t| {
+                const gs = ch.slice(Global);
+                for (es, ch.slice(Body2D), ch.slice(Collider), ch.slice(Transform2D), 0..) |e, *b, c, t, i| {
                     if (b.rebuild) destroyBody(p, b);
-                    if (!b.rt.alive) createBody(p, e, t, b, c);
+                    if (b.rt.alive) continue;
+                    const at: Transform2D = if (w.has(tr.ChildOf, e)) (tr.computeWorld(w, e) orelse Global.of(t)).local() else if (gs.len > 0) gs[i].local() else t;
+                    if (b.kind == .dynamic or b.kind == .character) {
+                        if (hasSimulatedAncestor(w, e)) detach.append(gpa, e) catch @panic("physics: out of memory");
+                    }
+                    createBody(p, e, at, b, c);
                 }
             }
+            for (detach.items) |e| {
+                std.log.warn("physics: a {s} body cannot sit under another simulated body; entity {d} is now a root at its world transform", .{ @tagName(w.get(Body2D, e).?.kind), e.index });
+                if (tr.computeWorld(w, e)) |g| w.get(Transform2D, e).?.* = g.local();
+                w.get(tr.ChildOf, e).?.parent = Entity.null_entity;
+                var cmd = w.commands();
+                cmd.remove(e, tr.ChildOf);
+            }
 
-            const q_sync = w.query(.{ Transform2D, *Body2D });
+            const q_sync = w.query(.{ Transform2D, ?Global, *Body2D });
             var it_sync = q_sync.chunks();
             while (it_sync.next()) |ch| {
-                for (ch.slice(Transform2D), ch.slice(Body2D)) |t, *b| syncOne(t, b);
+                const gs = ch.slice(Global);
+                for (ch.slice(Transform2D), ch.slice(Body2D), 0..) |t, *b, i| syncOne(if (gs.len > 0) gs[i].local() else t, b);
             }
         }
     };
@@ -288,8 +341,9 @@ fn moveOne(e: Entity, t: *Transform2D, b: *Body2D, cs: *CharacterState2D, cmd: *
     const p = resourceOf(w);
     const dt = w.dt;
     const rt = &b.rt;
+    const start = if (w.get(Global, e)) |g| g.pos else t.pos;
     var mv: phys2d.Mover = .{
-        .pos = t.pos,
+        .pos = start,
         .velocity = b.velocity,
         .c1 = rt.c1,
         .c2 = rt.c2,
@@ -304,7 +358,7 @@ fn moveOne(e: Entity, t: *Transform2D, b: *Body2D, cs: *CharacterState2D, cmd: *
     if (p.one_way_count > 0 and passesOneWay(p, &mv, rt.layer, dt)) filter.categoryBits = Class.no_one_way;
     var touched: phys2d.Mover.Touched = .{};
     mv.slide(p.id, .{ .filter = filter, .skip = rt.shape, .touched = &touched }, dt);
-    t.pos = mv.pos;
+    setWorldPos(w, e, t, mv.pos);
     b.velocity = mv.velocity;
     cs.on_floor = mv.on_floor;
     cs.on_wall = mv.on_wall;
@@ -379,23 +433,31 @@ pub fn driveKinematics(w: *ecs.World) void {
     const q = w.query(.{ *Transform2D, *Body2D });
     var it = q.chunks();
     while (it.next()) |ch| {
-        for (ch.slice(Transform2D), ch.slice(Body2D)) |*t, *b| {
+        const es = ch.entities();
+        for (es, ch.slice(Transform2D), ch.slice(Body2D)) |e, *lt, *b| {
             const rt = &b.rt;
             if (!rt.alive) continue;
             switch (b.kind) {
                 .kinematic => {
-                    t.pos = t.pos.add(b.velocity.scale(dt));
-                    t.rot += b.angular_velocity * dt;
+                    lt.pos = lt.pos.add(b.velocity.scale(dt));
+                    lt.rot += b.angular_velocity * dt;
                 },
                 .character => {},
                 else => continue,
             }
-            const moved = t.pos.x != rt.last_pos.x or t.pos.y != rt.last_pos.y or t.rot != rt.last_rot;
+            // A kinematic body under a parent moves in the parent's space; Box2D gets the world place.
+            var wt = lt.*;
+            if (b.kind == .kinematic) {
+                if (w.get(tr.ChildOf, e)) |co| {
+                    if (!co.parent.isNull()) wt = tr.computeWorld(w, e).?.local();
+                }
+            } else if (w.get(Global, e)) |g| wt.pos = g.pos;
+            const moved = wt.pos.x != rt.last_pos.x or wt.pos.y != rt.last_pos.y or wt.rot != rt.last_rot;
             if (moved or rt.moving) {
-                b2.b2Body_SetTargetTransform(rt.body, .{ .p = .{ .x = t.pos.x, .y = t.pos.y }, .q = rotOf(t.rot) }, dt, moved);
+                b2.b2Body_SetTargetTransform(rt.body, .{ .p = .{ .x = wt.pos.x, .y = wt.pos.y }, .q = rotOf(wt.rot) }, dt, moved);
                 rt.moving = moved;
-                rt.last_pos = t.pos;
-                rt.last_rot = t.rot;
+                rt.last_pos = wt.pos;
+                rt.last_rot = wt.rot;
             }
         }
     }
@@ -428,11 +490,23 @@ pub fn writeBack(w: *ecs.World) void {
         const b = w.get(Body2D, e) orelse continue;
         const t = w.get(Transform2D, e) orelse continue;
         if (!b.rt.alive) continue;
-        t.pos = .{ .x = me.transform.p.x, .y = me.transform.p.y };
+        const wp: Vec2 = .{ .x = me.transform.p.x, .y = me.transform.p.y };
+        const g = w.get(Global, e);
         // Keep the angle continuous instead of jumping by a turn when it passes pi.
-        var d = angleOf(me.transform.q) - t.rot;
+        const old_rot = if (g) |gg| gg.rot else t.rot;
+        var d = angleOf(me.transform.q) - old_rot;
         d -= m.TAU * @round(d / m.TAU);
-        t.rot += d;
+        const wrot = old_rot + d;
+        if (g) |gg| {
+            gg.pos = wp;
+            gg.rot = wrot;
+            const loc = if (parentGlobal(w, e)) |pg| gg.relativeTo(pg) else gg.local();
+            t.pos = loc.pos;
+            t.rot = loc.rot;
+        } else {
+            t.pos = wp;
+            t.rot = wrot;
+        }
         if (me.fellAsleep) {
             b.velocity = .{};
             b.angular_velocity = 0;
@@ -441,8 +515,8 @@ pub fn writeBack(w: *ecs.World) void {
             b.velocity = .{ .x = v.x, .y = v.y };
             b.angular_velocity = b2.b2Body_GetAngularVelocity(me.bodyId);
         }
-        b.rt.last_pos = t.pos;
-        b.rt.last_rot = t.rot;
+        b.rt.last_pos = wp;
+        b.rt.last_rot = wrot;
         b.rt.last_vel = b.velocity;
         b.rt.last_av = b.angular_velocity;
     }

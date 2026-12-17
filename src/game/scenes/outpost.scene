@@ -1,0 +1,522 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "outpost",
+            .components = .{
+                .Transform2D = .{},
+            },
+        },
+        .{
+            .id = 2,
+            .name = "Terrain",
+            .components = .{
+                .Transform2D = .{},
+                .ChildOf = .{ .parent = 1 },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "Props",
+            .components = .{
+                .Transform2D = .{},
+                .ChildOf = .{ .parent = 1 },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "Lights",
+            .components = .{
+                .Transform2D = .{},
+                .ChildOf = .{ .parent = 1 },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "Enemies",
+            .components = .{
+                .Transform2D = .{},
+                .ChildOf = .{ .parent = 1 },
+            },
+        },
+        .{
+            .id = 6,
+            .name = "NPCs",
+            .components = .{
+                .Transform2D = .{},
+                .ChildOf = .{ .parent = 1 },
+            },
+        },
+        .{
+            .id = 7,
+            .name = "Story",
+            .components = .{
+                .Transform2D = .{},
+                .ChildOf = .{ .parent = 1 },
+            },
+        },
+        .{
+            .id = 8,
+            .name = "parade yard",
+            .prefab = "prefabs/ground_outpost.scene",
+            .components = .{
+                .ChildOf = .{ .parent = 2 },
+                .Solid = .{ .tiles = .{ -14, 10, 44, 16 } },
+            },
+        },
+        .{
+            .id = 9,
+            .name = "left cliff",
+            .prefab = "prefabs/ground_outpost.scene",
+            .components = .{
+                .ChildOf = .{ .parent = 2 },
+                .Solid = .{ .tiles = .{ -14, -24, 6, 34 } },
+            },
+        },
+        .{
+            .id = 10,
+            .name = "tutorial step",
+            .prefab = "prefabs/ground_outpost.scene",
+            .components = .{
+                .ChildOf = .{ .parent = 2 },
+                .Solid = .{ .tiles = .{ 14, 8, 4, 2 } },
+            },
+        },
+        .{
+            .id = 11,
+            .name = "rubble pit floor",
+            .prefab = "prefabs/ground_outpost.scene",
+            .components = .{
+                .ChildOf = .{ .parent = 2 },
+                .Solid = .{ .tiles = .{ 30, 12, 3, 14 } },
+            },
+        },
+        .{
+            .id = 12,
+            .name = "outpost street",
+            .prefab = "prefabs/ground_outpost.scene",
+            .components = .{
+                .ChildOf = .{ .parent = 2 },
+                .Solid = .{ .tiles = .{ 33, 10, 45, 14 } },
+            },
+        },
+        .{
+            .id = 13,
+            .name = "scaffold plank",
+            .prefab = "prefabs/plank.scene",
+            .components = .{
+                .ChildOf = .{ .parent = 2 },
+                .Solid = .{ .tiles = .{ 40, 7, 5, 0.6 } },
+            },
+        },
+        .{
+            .id = 14,
+            .name = "crate stack",
+            .prefab = "prefabs/timber.scene",
+            .components = .{
+                .ChildOf = .{ .parent = 2 },
+                .Solid = .{ .tiles = .{ 51, 8.2, 3, 1.8 } },
+            },
+        },
+        .{
+            .id = 15,
+            .name = "high imperial beam",
+            .prefab = "prefabs/beam.scene",
+            .components = .{
+                .ChildOf = .{ .parent = 2 },
+                .Solid = .{ .tiles = .{ 63, 2, 20, 0.8 } },
+            },
+        },
+        .{
+            .id = 16,
+            .name = "eastern bluff west",
+            .prefab = "prefabs/ground_outpost.scene",
+            .components = .{
+                .ChildOf = .{ .parent = 2 },
+                .Solid = .{ .tiles = .{ 83, 2, 7, 22 } },
+            },
+        },
+        .{
+            .id = 17,
+            .name = "chasm floor",
+            .prefab = "prefabs/ground_outpost.scene",
+            .components = .{
+                .ChildOf = .{ .parent = 2 },
+                .Solid = .{ .tiles = .{ 90, 13, 10, 11 } },
+            },
+        },
+        .{
+            .id = 18,
+            .name = "eastern bluff east",
+            .prefab = "prefabs/ground_outpost.scene",
+            .components = .{
+                .ChildOf = .{ .parent = 2 },
+                .Solid = .{ .tiles = .{ 100, 2, 9, 22 } },
+            },
+        },
+        .{
+            .id = 19,
+            .name = "far east cliff",
+            .prefab = "prefabs/ground_outpost.scene",
+            .components = .{
+                .ChildOf = .{ .parent = 2 },
+                .Solid = .{ .tiles = .{ 109, -24, 52, 26 } },
+            },
+        },
+        .{
+            .id = 20,
+            .name = "chasm spikes",
+            .prefab = "prefabs/hazard.scene",
+            .components = .{
+                .ChildOf = .{ .parent = 2 },
+                .Hazard = .{ .tiles = .{ 90, 11.6, 10, 1.4 } },
+            },
+        },
+        .{
+            .id = 21,
+            .name = "yard lantern",
+            .prefab = "prefabs/lantern.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 96, 480 } },
+                .ChildOf = .{ .parent = 3 },
+                .Checkpoint = .{ .active = true },
+            },
+            .children = .{
+                .{
+                    .local = 2,
+                    .id = 22,
+                    .components = .{
+                        .Light = .{ .energy = 1.1 },
+                    },
+                },
+            },
+        },
+        .{
+            .id = 23,
+            .name = "street lantern",
+            .prefab = "prefabs/lantern.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 1728, 480 } },
+                .ChildOf = .{ .parent = 3 },
+                .Checkpoint = .{ .id = .street },
+            },
+            .children = .{
+                .{ .local = 2, .id = 56 },
+            },
+        },
+        .{
+            .id = 24,
+            .name = "escape checkpoint",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 3168, 480 } },
+                .ChildOf = .{ .parent = 7 },
+                .Checkpoint = .{ .id = .escape, .lantern = false },
+            },
+        },
+        .{
+            .id = 25,
+            .name = "ring 1",
+            .prefab = "prefabs/ring.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 2928, 9.6 } },
+                .ChildOf = .{ .parent = 3 },
+            },
+        },
+        .{
+            .id = 26,
+            .name = "ring 2",
+            .prefab = "prefabs/ring.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 4473.5996, -124.799995 } },
+                .ChildOf = .{ .parent = 3 },
+            },
+        },
+        .{
+            .id = 27,
+            .name = "ring 3",
+            .prefab = "prefabs/ring.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 4675.2, -124.799995 } },
+                .ChildOf = .{ .parent = 3 },
+            },
+        },
+        .{
+            .id = 28,
+            .name = "lamp 1",
+            .prefab = "prefabs/prop_lamp.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 264, 480 } },
+                .ChildOf = .{ .parent = 3 },
+            },
+            .children = .{
+                .{ .local = 2, .id = 57 },
+            },
+        },
+        .{
+            .id = 29,
+            .name = "banner 1",
+            .prefab = "prefabs/prop_hanging.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 566.4, 220.79999 } },
+                .ChildOf = .{ .parent = 3 },
+                .Sprite = .{ .art = "art/props/outpost/banner.png" },
+            },
+        },
+        .{
+            .id = 30,
+            .name = "crates 1",
+            .prefab = "prefabs/prop.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 984, 480 } },
+                .ChildOf = .{ .parent = 3 },
+                .Sprite = .{ .art = "art/props/outpost/crates.png" },
+            },
+        },
+        .{
+            .id = 31,
+            .name = "rack 1",
+            .prefab = "prefabs/prop.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 1176, 480 } },
+                .ChildOf = .{ .parent = 3 },
+                .Sprite = .{ .art = "art/props/outpost/rack.png" },
+            },
+        },
+        .{
+            .id = 32,
+            .name = "signpost 1",
+            .prefab = "prefabs/prop.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 1372.8, 480 } },
+                .ChildOf = .{ .parent = 3 },
+                .Sprite = .{ .art = "art/props/outpost/signpost.png" },
+            },
+        },
+        .{
+            .id = 33,
+            .name = "sacks 1",
+            .prefab = "prefabs/prop.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 1737.6001, 480 } },
+                .ChildOf = .{ .parent = 3 },
+                .Sprite = .{ .art = "art/props/outpost/sacks.png", .flip = true },
+            },
+        },
+        .{
+            .id = 34,
+            .name = "lamp 2",
+            .prefab = "prefabs/prop_lamp.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 2088, 480 } },
+                .ChildOf = .{ .parent = 3 },
+            },
+            .children = .{
+                .{
+                    .local = 2,
+                    .id = 35,
+                    .components = .{
+                        .Flicker = .{ .index = 1 },
+                    },
+                },
+            },
+        },
+        .{
+            .id = 36,
+            .name = "pots 1",
+            .prefab = "prefabs/prop.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 2328, 480 } },
+                .ChildOf = .{ .parent = 3 },
+                .Sprite = .{ .art = "art/props/outpost/pots.png" },
+            },
+        },
+        .{
+            .id = 37,
+            .name = "barrels 1",
+            .prefab = "prefabs/prop.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 2668.7998, 480 } },
+                .ChildOf = .{ .parent = 3 },
+                .Sprite = .{ .art = "art/props/outpost/barrels.png" },
+            },
+        },
+        .{
+            .id = 38,
+            .name = "cart 1",
+            .prefab = "prefabs/prop.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 3096, 480 } },
+                .ChildOf = .{ .parent = 3 },
+                .Sprite = .{ .art = "art/props/outpost/cart.png" },
+            },
+        },
+        .{
+            .id = 39,
+            .name = "banner 2",
+            .prefab = "prefabs/prop_hanging.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 3312, 211.20001 } },
+                .ChildOf = .{ .parent = 3 },
+                .Sprite = .{ .art = "art/props/outpost/banner.png" },
+            },
+        },
+        .{
+            .id = 40,
+            .name = "wheel 1",
+            .prefab = "prefabs/prop.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 3513.5999, 480 } },
+                .ChildOf = .{ .parent = 3 },
+                .Sprite = .{ .art = "art/props/outpost/wheel.png" },
+            },
+        },
+        .{
+            .id = 41,
+            .name = "lamp 3",
+            .prefab = "prefabs/prop_lamp.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 3676.7998, 480 } },
+                .ChildOf = .{ .parent = 3 },
+                .Sprite = .{ .flip = true },
+            },
+            .children = .{
+                .{
+                    .local = 2,
+                    .id = 42,
+                    .components = .{
+                        .Transform2D = .{ .pos = .{ -16, -118 } },
+                        .Flicker = .{ .index = 2 },
+                    },
+                },
+            },
+        },
+        .{
+            .id = 43,
+            .name = "signpost 2",
+            .prefab = "prefabs/prop.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 4128, 96 } },
+                .ChildOf = .{ .parent = 3 },
+                .Sprite = .{ .art = "art/props/outpost/signpost.png", .flip = true },
+            },
+        },
+        .{
+            .id = 44,
+            .name = "pots 2",
+            .prefab = "prefabs/prop.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 4905.5996, 96 } },
+                .ChildOf = .{ .parent = 3 },
+                .Sprite = .{ .art = "art/props/outpost/pots.png" },
+            },
+        },
+        .{
+            .id = 45,
+            .name = "lamp 4",
+            .prefab = "prefabs/prop_lamp.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 5164.8, 96 } },
+                .ChildOf = .{ .parent = 3 },
+                .Sprite = .{ .flip = true },
+            },
+            .children = .{
+                .{
+                    .local = 2,
+                    .id = 46,
+                    .components = .{
+                        .Transform2D = .{ .pos = .{ -16, -118 } },
+                        .Flicker = .{ .index = 3 },
+                    },
+                },
+            },
+        },
+        .{
+            .id = 47,
+            .name = "rebel 1",
+            .prefab = "prefabs/rebel.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 2256, 480 } },
+                .ChildOf = .{ .parent = 5 },
+                .Enemy = .{ .patrol_range = 144 },
+            },
+        },
+        .{
+            .id = 48,
+            .name = "rebel 2",
+            .prefab = "prefabs/rebel.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 2880, 480 } },
+                .ChildOf = .{ .parent = 5 },
+                .Enemy = .{ .patrol_range = 192 },
+            },
+        },
+        .{
+            .id = 49,
+            .name = "Prefect Vael",
+            .prefab = "prefabs/npc.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 432, 480 } },
+                .ChildOf = .{ .parent = 6 },
+                .Sprite = .{ .art = "art/npc/officer.png" },
+                .Npc = .{ .id = .officer, .name = "Prefect Vael" },
+            },
+        },
+        .{
+            .id = 50,
+            .name = "Kesh",
+            .prefab = "prefabs/npc.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 5088, 96 } },
+                .ChildOf = .{ .parent = 6 },
+                .Sprite = .{ .art = "art/npc/scout.png", .scale = 0.9 },
+                .Npc = .{ .id = .scout, .name = "Kesh" },
+            },
+        },
+        .{
+            .id = 51,
+            .name = "briefing",
+            .components = .{
+                .Transform2D = .{},
+                .ChildOf = .{ .parent = 7 },
+                .Zone = .{ .id = .briefing, .rect = .{ 6, 4, 6, 6 } },
+            },
+        },
+        .{
+            .id = 52,
+            .name = "street_bark",
+            .components = .{
+                .Transform2D = .{},
+                .ChildOf = .{ .parent = 7 },
+                .Zone = .{ .id = .street_bark, .rect = .{ 38, 2, 4, 8 } },
+            },
+        },
+        .{
+            .id = 53,
+            .name = "shaft_hint",
+            .components = .{
+                .Transform2D = .{},
+                .ChildOf = .{ .parent = 7 },
+                .Zone = .{ .id = .shaft_hint, .rect = .{ 72, 2, 6, 8 } },
+            },
+        },
+        .{
+            .id = 54,
+            .name = "escape_ring",
+            .components = .{
+                .Transform2D = .{},
+                .ChildOf = .{ .parent = 7 },
+                .Zone = .{ .id = .escape_ring, .rect = .{ 55, 2, 6, 8 } },
+            },
+        },
+        .{
+            .id = 55,
+            .name = "finale",
+            .components = .{
+                .Transform2D = .{},
+                .ChildOf = .{ .parent = 7 },
+                .Zone = .{ .id = .finale, .rect = .{ 102.5, -6, 3, 8 } },
+            },
+        },
+    },
+}

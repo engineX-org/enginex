@@ -1,0 +1,23 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .local = 1,
+            .name = "lamp",
+            .prefab = "prefabs/prop.scene",
+            .components = .{
+                .Transform2D = .{},
+                .Sprite = .{ .art = "art/props/outpost/lamp.png" },
+            },
+        },
+        .{
+            .local = 2,
+            .name = "flame",
+            .prefab = "prefabs/lamp_flame.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 16, -118 } },
+                .ChildOf = .{ .parent = 1 },
+            },
+        },
+    },
+}

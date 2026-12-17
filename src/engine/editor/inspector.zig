@@ -74,7 +74,7 @@ pub fn draw(ed: *Editor) void {
 
     var removed: scene.EntrySet = .{};
     if (w.get(scene.PrefabLink, e)) |link| {
-        ig.textColoredf(ig.v4(0.5, 0.75, 1.0, 1.0), "Prefab: {s}", .{link.path});
+        ig.textColoredf(ig.v4(0.5, 0.75, 1.0, 1.0), "Instance of: {s}", .{link.path});
         if (scene.chainOf(w, doc.refs().prefabs, e)) |chain| {
             if (chain.len > 1) {
                 c.igSameLine();
@@ -90,7 +90,7 @@ pub fn draw(ed: *Editor) void {
         removed = scene.removedOf(w, doc.refs().prefabs, e) catch .{};
         instanceButtons(ed, sid, link.path, editable);
     } else if (w.get(scene.PrefabChild, e)) |pc| {
-        ig.textColoredf(ig.v4(0.5, 0.75, 1.0, 1.0), "Node {d} of a prefab tree", .{pc.node});
+        ig.textColoredf(ig.v4(0.5, 0.75, 1.0, 1.0), "Node {d} of a scene file", .{pc.node});
         removed = scene.removedOf(w, doc.refs().prefabs, e) catch .{};
     }
 
@@ -131,7 +131,7 @@ pub fn draw(ed: *Editor) void {
     for (doc.reg.entries, 0..) |*en, i| {
         if (!removed.has(i)) continue;
         if (!any_removed) {
-            c.igSeparatorText("Removed from the prefab");
+            c.igSeparatorText("Removed from the scene file");
             any_removed = true;
         }
         var lb: [96]u8 = undefined;
@@ -147,14 +147,14 @@ pub fn draw(ed: *Editor) void {
 fn instanceButtons(ed: *Editor, sid: u32, path: []const u8, editable: bool) void {
     const doc = &ed.doc;
     if (!editable) c.igBeginDisabled(true);
-    if (c.igSmallButton("Apply to prefab")) ed.report("apply to prefab", doc.applyInstance(sid));
-    if (c.igIsItemHovered(0)) c.igSetTooltip("Write this instance's values into the prefab file. Every instance of it changes.");
+    if (c.igSmallButton("Apply to scene file")) ed.report("apply to scene file", doc.applyInstance(sid));
+    if (c.igIsItemHovered(0)) c.igSetTooltip("Write this instance's values into the scene file. Every instance of it changes.");
     c.igSameLine();
-    if (c.igSmallButton("Revert all to prefab")) ed.report("revert to prefab", doc.revertInstance(sid));
+    if (c.igSmallButton("Revert to scene file")) ed.report("revert to scene file", doc.revertInstance(sid));
     if (c.igIsItemHovered(0)) c.igSetTooltip("Drop every override of this instance (its position stays).");
     if (!editable) c.igEndDisabled();
-    if (c.igSmallButton("Open prefab in a tab")) tabs.open(ed, path);
-    if (c.igIsItemHovered(0)) c.igSetTooltip("Open the prefab file in its own tab.");
+    if (c.igSmallButton("Open scene in a tab")) tabs.open(ed, path);
+    if (c.igIsItemHovered(0)) c.igSetTooltip("Open the scene file in its own tab.");
 }
 
 fn doDuplicate(ed: *Editor, sid: u32) @import("doc.zig").Error!void {
@@ -189,7 +189,7 @@ fn drawComponent(ed: *Editor, sid: u32, e: Entity, entry: usize, en: *const scen
         const can_edit = editable and !derived;
         if (!can_edit) c.igBeginDisabled(true);
         if (c.igMenuItemEx("Remove component", null, false, true)) ed.report("remove component", doc.removeComponent(sid, en.name));
-        if (c.igMenuItemEx("Revert to prefab", null, false, overridden and !added)) ed.report("revert", doc.revert(sid, en.name, ""));
+        if (c.igMenuItemEx("Revert to scene file", null, false, overridden and !added)) ed.report("revert", doc.revert(sid, en.name, ""));
         if (!can_edit) c.igEndDisabled();
         c.igEndPopup();
     }
@@ -209,6 +209,7 @@ fn drawComponent(ed: *Editor, sid: u32, e: Entity, entry: usize, en: *const scen
         c.igTableSetupColumnEx("value", c.ImGuiTableColumnFlags_WidthStretch, 0.58, 0);
         c.igTableSetupColumnEx("revert", c.ImGuiTableColumnFlags_WidthFixed, 22, 0);
         for (en.fields.fields) |*f| {
+            if (!fields.shown(&en.fields, live, f)) continue;
             ctx.path_len = 0;
             drawField(&ctx, f, live[f.offset..][0..f.size], true);
         }
@@ -284,7 +285,9 @@ fn drawField(ctx: *Ctx, f: *const Field, bytes: []u8, top: bool) void {
             const open = c.igTreeNodeEx(label.ptr, c.ImGuiTreeNodeFlags_DefaultOpen | c.ImGuiTreeNodeFlags_SpanFullWidth);
             if (overridden) c.igPopStyleColor();
             if (open) {
-                for (f.fields) |*sf| drawField(ctx, sf, bytes[sf.offset..][0..sf.size], false);
+                for (f.fields) |*sf| {
+                    if (fields.shown(f, bytes, sf)) drawField(ctx, sf, bytes[sf.offset..][0..sf.size], false);
+                }
                 c.igTreePop();
             }
             return;
@@ -357,7 +360,7 @@ fn drawLeafRow(ctx: *Ctx, f: *const Field, bytes: []u8, label: [:0]const u8, ori
             const path = ctx.path[0..ctx.path_len];
             ctx.ed.report("revert", ctx.ed.doc.revert(ctx.sid, ctx.ed.doc.reg.entries[ctx.entry].name, path));
         }
-        if (c.igIsItemHovered(0)) c.igSetTooltip("Revert to the prefab's value");
+        if (c.igIsItemHovered(0)) c.igSetTooltip("Revert to the scene file's value");
     }
     if (asset) |kind| {
         if (kind == .data) styleSection(ctx, bytes);
@@ -516,6 +519,7 @@ pub fn drawStyleRows(ed: *Editor, set: usize, path: []const u8, readonly: bool) 
     const before = doc.takeDataBefore(set, path) catch return;
     defer doc.freeBytes(before);
     for (doc.dataSets()[set].fields.fields) |*f| {
+        if (!fields.shown(&doc.dataSets()[set].fields, live, f)) continue;
         sctx.path_len = 0;
         drawField(&sctx, f, live[f.offset..][0..f.size], true);
     }
@@ -567,6 +571,7 @@ fn widget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
         .@"struct" => {
             var changed = false;
             for (f.fields) |*sf| {
+                if (!fields.shown(f, bytes, sf)) continue;
                 if (widget(ctx, sf, bytes[sf.offset..][0..sf.size])) changed = true;
             }
             return changed;

@@ -1,0 +1,42 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .local = 1,
+            .name = "hero",
+            .components = .{
+                .Transform2D = .{},
+                .Body2D = .{ .kind = .character },
+                .Collider2D = .{ .shape = .{ .capsule = .{ .a = .{ 0, -55 }, .b = .{ 0, -15 }, .radius = 15 } }, .layer = .player },
+                .Player = .{},
+            },
+        },
+        .{
+            .local = 2,
+            .name = "eye glint",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 6, -52 } },
+                .ChildOf = .{ .parent = 1 },
+                .Light = .{ .color = "ff9a3c", .energy = 0.35, .size = 0.4 },
+            },
+        },
+        .{
+            .local = 3,
+            .name = "halo",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 0, -44 } },
+                .ChildOf = .{ .parent = 1 },
+                .Light = .{ .color = .{ 1, 0.9, 0.78 }, .energy = 0.2, .size = 3.4, .shadow = 0.85 },
+            },
+        },
+        .{
+            .local = 4,
+            .name = "heal glow",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 0, -40 } },
+                .ChildOf = .{ .parent = 1 },
+                .Light = .{ .color = "ffa04a", .energy = 0, .size = 1.1 },
+            },
+        },
+    },
+}

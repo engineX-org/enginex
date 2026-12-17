@@ -27,6 +27,21 @@ fn same(d: *editor.Doc, want: []const u8, comptime what: []const u8) void {
     };
     defer e.fileio.alloc.free(got);
     check(std.mem.eql(u8, got, want), what);
+    if (!std.mem.eql(u8, got, want)) {
+        var i: usize = 0;
+        while (i < got.len and i < want.len and got[i] == want[i]) i += 1;
+        const lo = if (i > 120) i - 120 else 0;
+        std.debug.print("  first difference at byte {d}:\n  got:  {s}\n  want: {s}\n", .{ i, got[lo..@min(got.len, i + 120)], want[lo..@min(want.len, i + 120)] });
+    }
+}
+
+/// The scene id of the entity the scene called `name`.
+fn idOf(g: *Game, name: []const u8) u32 {
+    var it = g.world.query(.{ e.scene.Name, e.scene.SceneId }).chunks();
+    while (it.next()) |ch| {
+        for (ch.slice(e.scene.Name), ch.slice(e.scene.SceneId)) |n, sid| if (std.mem.eql(u8, n.str, name)) return sid.id;
+    }
+    return 0;
 }
 
 /// Returns the exit code: 0 when every check passed.
@@ -41,62 +56,67 @@ pub fn run(g: *Game) u8 {
     defer d.deinit();
 
     same(&d, file, "the scene saved without edits is the file");
+    const rebel = idOf(g, "rebel 1");
+    const yard = idOf(g, "parade yard");
+    check(rebel != 0 and yard != 0, "the nested scenes' entities have ids");
 
     // A field of a prefab instance: edit, undo, redo.
-    d.select(112);
-    d.setField(112, "Enemy", "patrol_range", @as(f32, 200)) catch check(false, "set patrol_range");
-    check((d.getField(f32, 112, "Enemy", "patrol_range") catch 0) == 200, "patrol_range reads back");
+    d.select(rebel);
+    d.setField(rebel, "Enemy", "patrol_range", @as(f32, 200)) catch check(false, "set patrol_range");
+    check((d.getField(f32, rebel, "Enemy", "patrol_range") catch 0) == 200, "patrol_range reads back");
     check(d.canUndo(), "an edit can be undone");
     d.undo() catch check(false, "undo");
     same(&d, file, "undo restores the file");
     d.redo() catch check(false, "redo");
-    check((d.getField(f32, 112, "Enemy", "patrol_range") catch 0) == 200, "redo applies the edit");
+    check((d.getField(f32, rebel, "Enemy", "patrol_range") catch 0) == 200, "redo applies the edit");
     d.undo() catch {};
 
     // A move, as a drag of several steps.
-    const before = d.getField(m.Vec2, 112, "Transform2D", "pos") catch m.Vec2{};
-    for (1..5) |i| d.setPos(112, .{ .x = before.x + @as(f32, @floatFromInt(i)) * 10, .y = before.y }, true) catch check(false, "move");
+    const before = d.getField(m.Vec2, rebel, "Transform2D", "pos") catch m.Vec2{};
+    for (1..5) |i| d.setPos(rebel, .{ .x = before.x + @as(f32, @floatFromInt(i)) * 10, .y = before.y }, true) catch check(false, "move");
     d.closeEdit() catch {};
     d.undo() catch {};
     same(&d, file, "a drag is one undo step");
 
     // A solid gets its position from its tiles: its transform refuses to move.
-    check(if (d.setPos(1, .{}, false)) |_| false else |err| err == error.IsDerived, "a derived transform refuses a move");
+    check(if (d.setPos(yard, .{}, false)) |_| false else |err| err == error.IsDerived, "a derived transform refuses a move");
     // Editing the tiles of a solid rebuilds the scene and the derived rectangle follows.
-    d.setField(1, "Solid", "tiles", m.Rect.r(-14, 10, 44, 17)) catch check(false, "set tiles");
-    const solid = g.world.get(comps.Solid, d.entity(1).?).?;
+    d.setField(yard, "Solid", "tiles", m.Rect.r(-14, 10, 44, 17)) catch check(false, "set tiles");
+    const solid = g.world.get(comps.Solid, d.entity(yard).?).?;
     check(solid.rect.size.y == 17 * 48, "the derived rectangle follows the tiles");
     d.undo() catch {};
     same(&d, file, "undo of the tiles restores the file");
 
-    // Structural changes.
-    const dup = d.duplicateEntity(112) catch blk: {
+    // Structural changes: an instance made in the scene can be duplicated and deleted; a node that
+    // belongs to an instanced scene file cannot be deleted on its own.
+    const made = d.instantiatePrefab("prefabs/rebel.scene", .{ .x = 100, .y = 100 }) catch 0;
+    check(made != 0 and g.world.has(Enemy, d.entity(made).?), "a prefab instance appears");
+    const dup = d.duplicateEntity(made) catch blk: {
         check(false, "duplicate");
         break :blk 0;
     };
-    check(dup > 133 and d.entity(dup) != null, "a duplicate has a fresh id");
-    d.deleteEntity(1) catch check(false, "delete");
-    check(d.entity(1) == null, "delete removes the entity");
+    check(dup > made and d.entity(dup) != null, "a duplicate has a fresh id");
+    d.deleteEntity(made) catch check(false, "delete");
+    check(d.entity(made) == null, "delete removes the entity");
+    check(if (d.deleteEntity(yard)) |_| false else |_| true, "a node of an instanced scene cannot be deleted alone");
     d.undo() catch {};
     d.undo() catch {};
-    same(&d, file, "undo of delete and duplicate restores the file");
-    const made = d.instantiatePrefab("prefabs/rebel.scene", .{ .x = 100, .y = 100 }) catch 0;
-    check(made != 0 and g.world.has(Enemy, d.entity(made).?), "a prefab instance appears");
     d.undo() catch {};
-    d.addComponent(126, "Light") catch check(false, "add component");
-    d.removeComponent(126, "Light") catch check(false, "remove component");
+    same(&d, file, "undo of delete, duplicate and instance restores the file");
+    d.addComponent(idOf(g, "hero"), "Light") catch check(false, "add component");
+    d.removeComponent(idOf(g, "hero"), "Light") catch check(false, "remove component");
     d.undo() catch {};
     d.undo() catch {};
     same(&d, file, "undo of component changes restores the file");
 
     // Play and Stop.
-    d.setField(112, "Enemy", "patrol_range", @as(f32, 120)) catch {};
+    d.setField(rebel, "Enemy", "patrol_range", @as(f32, 120)) catch {};
     const edited = d.sceneBytes() catch return 1;
     defer alloc.free(edited);
     d.play() catch check(false, "play");
     for (0..120) |_| g.physicsTick(1.0 / 60.0, 1.0 / 60.0);
     check(g.state == .play, "Play starts the game");
-    check(if (d.setField(112, "Enemy", "patrol_range", @as(f32, 1))) |_| false else |err| err == error.NotInEditMode, "no edits while playing");
+    check(if (d.setField(rebel, "Enemy", "patrol_range", @as(f32, 1))) |_| false else |err| err == error.NotInEditMode, "no edits while playing");
     d.stop();
     same(&d, edited, "Stop brings back the edited scene");
     d.undo() catch {};

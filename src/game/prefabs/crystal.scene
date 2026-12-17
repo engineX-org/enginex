@@ -1,3 +1,22 @@
-.{ .version = 1, .components = .{
-    .Sprite = .{ .art = "art/props/crystal.png", .scale = 1.1, .z = -1, .pivot = .{ 0.5, 1 }, .pivot_px = .{ 0, -4 } },
-} }
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .local = 1,
+            .name = "crystal",
+            .components = .{
+                .Transform2D = .{},
+                .Sprite = .{ .art = "art/props/crystal.png", .scale = 1.1, .z = -1, .pivot = .{ 0.5, 1 }, .pivot_px = .{ 0, -4 } },
+            },
+        },
+        .{
+            .local = 2,
+            .name = "crystal light",
+            .prefab = "prefabs/light_cyan.scene",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 0, -28.8 } },
+                .ChildOf = .{ .parent = 1 },
+            },
+        },
+    },
+}

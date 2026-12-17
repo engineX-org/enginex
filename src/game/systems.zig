@@ -54,13 +54,13 @@ pub fn install(w: *ecs.World) void {
 }
 
 /// Lanterns light up when the hero comes near; a lit lantern becomes the respawn point.
-fn checkpoints(q: ecs.Query(.{ *comps.Checkpoint, Transform2D }), gr: GameRes) void {
+fn checkpoints(q: ecs.Query(.{ *comps.Checkpoint, comps.GlobalTransform2D }), gr: GameRes) void {
     const g = gr.get().g;
     if (!g.in_play) return;
     const at = g.heroPos();
     var it = q.chunks();
     while (it.next()) |ch| {
-        for (ch.slice(comps.Checkpoint), ch.slice(Transform2D)) |*c, t| {
+        for (ch.slice(comps.Checkpoint), ch.slice(comps.GlobalTransform2D)) |*c, t| {
             if (!c.lantern) continue;
             if (at.dist(t.pos) < 70.0) {
                 if (!c.active) {
@@ -91,13 +91,13 @@ fn hazards(gr: GameRes, phys: ecs.Res(physics.Physics2D)) void {
 }
 
 /// The relic and the ember vessel are taken by walking up to them.
-fn pickups(q: ecs.Query(.{ comps.Pickup, Transform2D, comps.Sprite, ?comps.Bob }), gr: GameRes) void {
+fn pickups(q: ecs.Query(.{ comps.Pickup, comps.GlobalTransform2D, comps.Sprite, ?comps.Bob }), gr: GameRes) void {
     const g = gr.get().g;
     if (!g.in_play) return;
     const at = g.heroPos();
     var it = q.chunks();
     while (it.next()) |ch| {
-        for (ch.entities(), ch.slice(comps.Pickup), ch.slice(Transform2D), ch.slice(comps.Sprite), 0..) |pe, pk, t, sp, i| {
+        for (ch.entities(), ch.slice(comps.Pickup), ch.slice(comps.GlobalTransform2D), ch.slice(comps.Sprite), 0..) |pe, pk, t, sp, i| {
             switch (pk.kind) {
                 .relic => {
                     const lift: f32 = if (ch.slice(comps.Bob).len > 0) ch.slice(comps.Bob)[i].offset() else 0;

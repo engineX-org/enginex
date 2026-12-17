@@ -23,6 +23,61 @@ const Rotor = struct {
 };
 
 const physics = engine.physics;
+const transform = engine.transform;
+
+/// 100k entities in trees of three levels (1 root, 4 children, 16 grandchildren): the cost of
+/// `transform.propagate` for the first pass (depths are worked out), a steady tick, and a tick where
+/// every root moved. Printed in ms, and written to the report as zones.
+fn benchTransforms(alloc: std.mem.Allocator, comptime name: []const u8, threads: ?u32) !void {
+    var world = try ecs.World.init(alloc, .{ .threads = threads });
+    defer world.deinit();
+    const w = &world;
+    transform.install(w);
+    const T = transform.Transform2D;
+    const trees = 4762;
+    var roots: [trees]ecs.Entity = undefined;
+    for (0..trees) |t| {
+        const tf: f32 = @floatFromInt(t);
+        const r = w.spawn(.{ T{ .pos = .{ .x = tf, .y = 0 }, .rot = 0.1 } });
+        roots[t] = r;
+        for (0..4) |c| {
+            const cf: f32 = @floatFromInt(c);
+            const ch = w.spawn(.{ T{ .pos = .{ .x = cf * 10, .y = 5 }, .rot = 0.05 }, transform.ChildOf{ .parent = r } });
+            for (0..4) |g| {
+                const gf: f32 = @floatFromInt(g);
+                _ = w.spawn(.{ T{ .pos = .{ .x = gf, .y = 2 }, .scale = .{ .x = 1.1, .y = 1.1 } }, transform.ChildOf{ .parent = ch } });
+            }
+        }
+    }
+    transform.ensureGlobals(w);
+    w.sync();
+    const n = w.entityCount();
+    const t0 = nowMs();
+    transform.propagate(w);
+    const first = nowMs() - t0;
+    for (0..5) |_| transform.propagate(w);
+    const reps = 100;
+    prof.frameBegin();
+    const z = prof.zone(name);
+    const t1 = nowMs();
+    for (0..reps) |_| transform.propagate(w);
+    const steady = (nowMs() - t1) / reps;
+    z.end();
+    prof.frameEnd();
+    const t2 = nowMs();
+    for (0..reps) |k| {
+        const kf: f32 = @floatFromInt(k);
+        for (roots) |r| w.get(T, r).?.pos.y = kf;
+        transform.propagate(w);
+    }
+    const moving = (nowMs() - t2) / reps;
+    const gtop = w.get(transform.GlobalTransform2D, roots[trees - 1]).?;
+    if (!(gtop.pos.y == 99)) {
+        std.debug.print("ecs-bench: transform check failed ({d})\n", .{gtop.pos.y});
+        std.process.exit(1);
+    }
+    std.debug.print("ecs-bench: {s}: {d} entities, 3 levels: first pass {d:.2} ms, steady {d:.2} ms, every root moved {d:.2} ms\n", .{ name, n, first, steady, moving });
+}
 
 const build_name = switch (builtin.mode) {
     .Debug => "Debug",
@@ -326,6 +381,9 @@ pub fn main(init: std.process.Init) !void {
     try benchPile(alloc, "physics_pile_10k_nw", null);
     try benchCharacters(alloc, "physics_characters_1000_0w", 0);
     try benchCharacters(alloc, "physics_characters_1000_nw", null);
+
+    try benchTransforms(alloc, "transform_100k_0w", 0);
+    try benchTransforms(alloc, "transform_100k_nw", null);
 
     const buf = try alloc.alloc(u8, 256 * 1024);
     defer alloc.free(buf);

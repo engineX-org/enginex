@@ -31,10 +31,18 @@ pub const types = .{
     comps.Pickup,
     enemy.Enemy,
     comps.Zone,
-    comps.CameraRegion,
     comps.Backdrop,
     comps.Hollow,
     comps.SpawnPoint,
+    comps.Player,
+    comps.ParallaxLayer,
+    comps.FogLayer,
+    e.camera.Camera2D,
+    e.camera.Follow,
+    e.camera.LookAhead,
+    e.camera.DeadZone,
+    e.camera.Confiner,
+    e.camera.Shake,
 };
 
 var storage: scene.Registry = undefined;
@@ -53,6 +61,14 @@ pub const scene_path = "scenes/chapter1.scene";
 
 pub const file_names = [_][]const u8{
     "scenes/chapter1.scene",
+    "scenes/backdrop.scene",
+    "scenes/outpost.scene",
+    "scenes/mine.scene",
+    "scenes/stage.scene",
+    "prefabs/hero.scene",
+    "prefabs/prop_lamp.scene",
+    "prefabs/prop_support.scene",
+    "prefabs/prop_glow.scene",
     "prefabs/ground_outpost.scene",
     "prefabs/ground_mine.scene",
     "prefabs/plank.scene",

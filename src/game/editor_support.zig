@@ -34,12 +34,11 @@ pub fn reload(g: *Game, bytes: []const u8) void {
 }
 
 /// After an edit: what the game derives from the entity's components. Sprites refresh in place; a
-/// change to anything the other objects depend on (rectangles, colliders, terrain art, camera
-/// regions, zones, spawn points, enemies) asks for the scene to be built again once the edit ends.
+/// change to anything the other objects depend on (rectangles, colliders, terrain art, zones, spawn points, enemies) asks for the scene to be built again once the edit ends.
 pub fn finalize(g: *Game, ent: ecs.Entity) editor.Rebuild {
     const w = &g.world;
     if (w.get(comps.Sprite, ent)) |sp| scene_load.finalizeSprite(sp);
-    inline for (.{ comps.Solid, comps.Hazard, comps.Terrain, comps.Breakable, comps.Zone, comps.CameraRegion, comps.Backdrop, comps.Hollow, comps.SpawnPoint, Enemy }) |T| {
+    inline for (.{ comps.Solid, comps.Hazard, comps.Terrain, comps.Breakable, comps.Zone, comps.Backdrop, comps.Hollow, comps.SpawnPoint, Enemy }) |T| {
         if (w.has(T, ent)) return .scene;
     }
     return .none;
@@ -80,7 +79,7 @@ fn rectAround(at: Vec2, half: Vec2) Rect {
 /// regions and backdrops. Anything else shows as a point at its transform.
 pub fn shapes(g: *Game, ent: ecs.Entity, out: *editor.ShapeList) void {
     const w = &g.world;
-    const at: Vec2 = if (w.get(comps.Transform2D, ent)) |t| t.pos else .{};
+    const at: Vec2 = if (e.transform.computeWorld(w, ent)) |t| t.pos else .{};
     var drawn = false;
     if (w.get(comps.Sprite, ent)) |sp| {
         if (sp.k > 0) {
@@ -109,7 +108,7 @@ pub fn shapes(g: *Game, ent: ecs.Entity, out: *editor.ShapeList) void {
             drawn = true;
         }
     }
-    inline for (.{ comps.Zone, comps.CameraRegion, comps.Backdrop, comps.Hollow }) |T| {
+    inline for (.{ comps.Zone, comps.Backdrop, comps.Hollow }) |T| {
         if (w.get(T, ent)) |a| {
             out.add(.{ .kind = .trigger, .geom = .{ .rect = level.rpx(a.rect) }, .z = -20 });
             drawn = true;

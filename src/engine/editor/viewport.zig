@@ -235,7 +235,7 @@ fn tabBar(ed: *Editor) void {
         }
         if (c.igIsItemHovered(0)) {
             var tb: [200]u8 = undefined;
-            c.igSetTooltip(ig.labelf(&tb, "{s}{s}", .{ path, if (doc.tabKind(i) == .prefab) "  (prefab: one instance, Ctrl+S writes the file)" else "" }).ptr);
+            c.igSetTooltip(ig.labelf(&tb, "{s}{s}", .{ path, if (doc.tabKind(i) == .prefab) "  (scene file: one instance, Ctrl+S writes the file)" else "" }).ptr);
         }
         if (!keep_open) ed.tab_close = i;
     }

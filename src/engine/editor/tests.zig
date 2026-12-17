@@ -872,3 +872,168 @@ test "editor: apply and revert refuse a prefab file that changed on disk, until 
     try std.testing.expectEqual(@as(f32, 3), try f.doc.getField(f32, 3, "Lamp", "energy"));
     try f.doc.applyInstance(3);
 }
+
+// ---------------------------------------------------------------------------- hidden fields
+
+const Mode = enum { solid, ghost, off };
+/// Any game can hide a field behind a sibling's value: `.when = .{ .mode = .{ .solid, .ghost } }`.
+const Door = struct {
+    mode: Mode = .solid,
+    locked: bool = false,
+    hinge: f32 = 0,
+    opacity: f32 = 1,
+    key: []const u8 = "",
+    pub const scene_hints = .{
+        .hinge = .{ .when = .{ .mode = .{.solid} } },
+        .opacity = .{ .min = 0, .max = 1, .when = .{ .mode = .{ .ghost, .off } } },
+        .key = .{ .when = .{ .locked = .{true} } },
+    };
+};
+
+test "editor: a field with a when hint is shown only while its sibling has one of the listed values" {
+    const reg = scene.Registry.init(.{Door});
+    const f = reg.entries[reg.find("Door").?].fields;
+    var door: Door = .{};
+    const bytes = std.mem.asBytes(&door);
+    const vis = struct {
+        fn of(fd: scene.Field, b: []const u8, name: []const u8) bool {
+            for (fd.fields) |*x| if (std.mem.eql(u8, x.name, name)) return fields.shown(&fd, b, x);
+            unreachable;
+        }
+    }.of;
+    try std.testing.expect(vis(f, bytes, "mode")); // no hint: always shown
+    try std.testing.expect(vis(f, bytes, "hinge"));
+    try std.testing.expect(!vis(f, bytes, "opacity"));
+    try std.testing.expect(!vis(f, bytes, "key"));
+    door.mode = .ghost;
+    door.locked = true;
+    try std.testing.expect(!vis(f, bytes, "hinge"));
+    try std.testing.expect(vis(f, bytes, "opacity"));
+    try std.testing.expect(vis(f, bytes, "key"));
+    door.mode = .off;
+    try std.testing.expect(!vis(f, bytes, "hinge") and vis(f, bytes, "opacity"));
+}
+
+// ---------------------------------------------------------------------------- hierarchy, new scene, save as
+
+const transform = @import("../transform.zig");
+
+fn worldPosOf(f: *Fixture, sid: u32) Vec2 {
+    return transform.computeWorld(&f.game.world, f.doc.entity(sid).?).?.pos;
+}
+
+test "editor: reparenting keeps the world position, or the local one, and one undo undoes it" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    // The button (10, 10) goes under the lamp (100, 50).
+    try f.doc.reparent(4, 2, .world);
+    try std.testing.expect(f.doc.parentOf(f.doc.entity(4).?).?.eql(f.doc.entity(2).?));
+    try std.testing.expectEqual(@as(f32, 10), worldPosOf(&f, 4).x);
+    try std.testing.expectEqual(@as(f32, -90), (try f.doc.getField(Vec2, 4, "Transform2D", "pos")).x);
+    try std.testing.expect(f.doc.dirty);
+    try f.doc.undo();
+    try f.expectText(scene_text);
+    try std.testing.expect(f.doc.parentOf(f.doc.entity(4).?) == null);
+
+    // Keep local: the numbers stay, the entity moves with its new parent.
+    try f.doc.reparent(4, 2, .local);
+    try std.testing.expectEqual(@as(f32, 10), (try f.doc.getField(Vec2, 4, "Transform2D", "pos")).x);
+    try std.testing.expectEqual(@as(f32, 110), worldPosOf(&f, 4).x);
+    try std.testing.expectEqual(@as(f32, 60), worldPosOf(&f, 4).y);
+    // Back to the top level, still where it is in the world.
+    try f.doc.reparent(4, null, .world);
+    try std.testing.expect(f.doc.parentOf(f.doc.entity(4).?) == null);
+    try std.testing.expectEqual(@as(f32, 110), (try f.doc.getField(Vec2, 4, "Transform2D", "pos")).x);
+    try f.doc.undo();
+    try f.doc.undo();
+    try f.expectText(scene_text);
+    // A parent that is the entity's own child is a cycle.
+    try std.testing.expectError(error.Cycle, f.doc.reparent(2, 5, .world));
+    try std.testing.expectError(error.NoSuchEntity, f.doc.reparent(2, 99, .world));
+    try f.expectText(scene_text);
+}
+
+test "editor: moving a parent moves its children in the world" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try f.doc.setPos(2, .{ .x = 200, .y = 80 }, false);
+    transform.propagate(f.doc.world());
+    // The child is at (1, 1) under the lamp.
+    const g = f.game.world.get(transform.GlobalTransform2D, f.doc.entity(5).?).?;
+    try std.testing.expectEqual(@as(f32, 201), g.pos.x);
+    try std.testing.expectEqual(@as(f32, 81), g.pos.y);
+}
+
+test "editor: a new scene opens in its own tab and Save as writes it under a name" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    const tab = try f.doc.newScene();
+    try std.testing.expectEqual(@as(usize, 1), tab);
+    try std.testing.expectEqualStrings("scenes/new_scene.scene", f.doc.activePath());
+    try std.testing.expect(f.doc.dirty);
+    try f.expectText(Doc.empty_scene);
+    const id = try f.doc.createEntity("hall");
+    try std.testing.expectEqual(@as(u32, 1), id);
+    try std.testing.expectError(error.BadPath, f.doc.saveAs("scenes/hall.txt"));
+    try std.testing.expectError(error.BadPath, f.doc.saveAs("../hall.scene"));
+    try f.doc.saveAs("scenes/hall.scene");
+    try std.testing.expectEqualStrings("scenes/hall.scene", f.doc.activePath());
+    try std.testing.expect(!f.doc.dirty);
+    const on_disk = fileio.readFile(".zig-cache/editor_test/scenes/hall.scene") orelse return error.TestUnexpectedResult;
+    defer fileio.alloc.free(on_disk);
+    try std.testing.expect(std.mem.indexOf(u8, on_disk, ".name = \"hall\"") != null);
+    // A second new scene does not reuse a name that is open.
+    const second = try f.doc.newScene();
+    try std.testing.expectEqual(@as(usize, 2), second);
+    try std.testing.expectEqualStrings("scenes/new_scene.scene", f.doc.activePath());
+    // The first scene is still there, with its own history.
+    try f.doc.switchTab(0);
+    try f.expectText(scene_text);
+}
+
+test "editor: saving a selection as a scene replaces it with an instance, and undo brings it back" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    // The lamp (2) has a child (5); the button (4) points at the lamp.
+    f.doc.select(2);
+    const sid = try f.doc.saveSelectionAsScene(2, "prefabs/lamp_set.scene");
+    try std.testing.expectEqual(@as(u32, 2), sid);
+    const text = try f.text();
+    defer alloc.free(text);
+    try std.testing.expect(std.mem.indexOf(u8, text, ".prefab = \"prefabs/lamp_set.scene\"") != null);
+    // The instance has the lamp's id, name, place and values, and its child is a node of the instance.
+    const lamp = f.doc.entity(2).?;
+    try std.testing.expect(f.game.world.has(scene.PrefabLink, lamp));
+    try std.testing.expectEqual(@as(f32, 100), (try f.doc.getField(Vec2, 2, "Transform2D", "pos")).x);
+    try std.testing.expectEqual(@as(f32, 1.5), try f.doc.getField(f32, 2, "Lamp", "energy"));
+    try std.testing.expectEqualStrings("lamp", f.game.world.get(scene.Name, lamp).?.str);
+    try std.testing.expect(f.game.world.get(Switch, f.doc.entity(4).?).?.lamp.eql(lamp));
+    var nodes: usize = 0;
+    var it = f.game.world.query(.{scene.PrefabChild}).chunks();
+    while (it.next()) |ch| for (ch.slice(scene.PrefabChild)) |pc| {
+        if (pc.root.eql(lamp)) nodes += 1;
+    };
+    try std.testing.expectEqual(@as(usize, 1), nodes);
+    transform.propagate(f.doc.world());
+    // The file: the lamp first, at the origin, and its child.
+    const file = fileio.readFile(".zig-cache/editor_test/prefabs/lamp_set.scene") orelse return error.TestUnexpectedResult;
+    defer fileio.alloc.free(file);
+    try std.testing.expect(std.mem.indexOf(u8, file, ".id = 1,") != null and std.mem.indexOf(u8, file, ".id = 2,") != null);
+    try std.testing.expect(std.mem.indexOf(u8, file, "100, 50") == null);
+    try std.testing.expect(f.doc.dirty);
+
+    try f.doc.undo();
+    try f.expectText(scene_text);
+    try f.doc.redo();
+    try std.testing.expect(f.game.world.has(scene.PrefabLink, f.doc.entity(2).?));
+}
+
+test "editor: a selection that points across its edge is not saved as a scene" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    // The button points at the lamp, which would stay behind.
+    try std.testing.expectError(error.ReferencesOutside, f.doc.saveSelectionAsScene(4, "prefabs/button.scene"));
+    try f.expectText(scene_text);
+    try std.testing.expectError(error.BadPath, f.doc.saveSelectionAsScene(2, "prefabs/lamp"));
+    try std.testing.expectError(error.NoSuchEntity, f.doc.saveSelectionAsScene(77, "prefabs/x.scene"));
+}

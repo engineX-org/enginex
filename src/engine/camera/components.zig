@@ -173,6 +173,8 @@ pub const Confiner = struct {
 ///
 /// The defaults are Courier's: decay 1.6, amplitude (18, 14), frequency (52, 68).
 pub const Shake = struct {
+    /// Runtime state is not saved in scene files.
+    pub const scene_skip = .{ "trauma", "offset", "phase" };
     trauma: f32 = 0,
     decay: f32 = 1.6,
     amplitude: Vec2 = .{ .x = 18, .y = 14 },

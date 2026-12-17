@@ -110,6 +110,12 @@ pub const Editor = struct {
     renaming: ?u32 = null,
     rename_buf: [128:0]u8 = @splat(0),
     filter_buf: [64:0]u8 = @splat(0),
+    /// The file name dialog (Save as, Save selection as scene): which one is open, the name typed,
+    /// and the entity a selection is saved from.
+    path_dialog: PathDialog = .none,
+    path_open_request: bool = false,
+    path_buf: [160:0]u8 = @splat(0),
+    path_sid: u32 = 0,
     entity_filter: [64:0]u8 = @splat(0),
 
     assets: std.ArrayList([]u8) = .empty,
@@ -133,6 +139,34 @@ pub const Editor = struct {
     status: [160:0]u8 = @splat(0),
     frame_no: u32 = 0,
     script_pos: ?Vec2 = null,
+
+    pub const PathDialog = enum { none, save_as, save_selection };
+
+    /// Opens the file name dialog with a suggestion: the active scene's path, or `prefabs/<name>.scene`.
+    pub fn askPath(ed: *Editor, which: PathDialog, sid: u32) void {
+        ed.path_dialog = which;
+        ed.path_open_request = true;
+        ed.path_sid = sid;
+        var tmp: [160]u8 = undefined;
+        const suggestion: []const u8 = switch (which) {
+            .save_as => ed.doc.activePath(),
+            .save_selection => blk: {
+                var nb: [96]u8 = undefined;
+                const label: []const u8 = if (ed.doc.entity(sid)) |en| (if (ed.doc.world().get(@import("../scene/scene.zig").Name, en)) |nn| nn.str else "selection") else "selection";
+                var n: usize = 0;
+                for (label) |ch| {
+                    if (n == nb.len) break;
+                    nb[n] = if (std.ascii.isAlphanumeric(ch)) std.ascii.toLower(ch) else '_';
+                    n += 1;
+                }
+                break :blk std.fmt.bufPrint(&tmp, "prefabs/{s}.scene", .{nb[0..n]}) catch "prefabs/selection.scene";
+            },
+            .none => "",
+        };
+        const l = @min(suggestion.len, ed.path_buf.len - 1);
+        @memcpy(ed.path_buf[0..l], suggestion[0..l]);
+        ed.path_buf[l] = 0;
+    }
 
     pub fn setStatus(ed: *Editor, comptime fmt: []const u8, args: anytype) void {
         _ = std.fmt.bufPrintSentinel(&ed.status, fmt, args, 0) catch {};

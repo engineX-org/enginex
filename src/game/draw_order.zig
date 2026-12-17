@@ -59,24 +59,24 @@ pub fn Ordered(comptime P: type) type {
 
 /// The lights of the world as the renderer takes them, in key order. Appends to `out`.
 pub fn lights(w: *ecs.World, alpha: f32, out: *std.ArrayList(gfx.Light)) void {
-    const Src = struct { t: Transform2D, prev: ?PrevTransform2D, l: comps.Light };
+    const Src = struct { t: comps.GlobalTransform2D, prev: ?PrevTransform2D, l: comps.Light };
     const S = struct {
         var buf: Ordered(Src) = .{};
     };
     S.buf.clear();
-    var it = w.query(.{ Transform2D, ?PrevTransform2D, comps.Light, ?SceneId, ?comps.Spawned }).chunks();
+    var it = w.query(.{ comps.GlobalTransform2D, ?PrevTransform2D, comps.Light, ?SceneId, ?comps.Spawned }).chunks();
     while (it.next()) |ch| {
         const prevs = ch.slice(PrevTransform2D);
         const sids = ch.slice(SceneId);
         const sps = ch.slice(comps.Spawned);
-        for (ch.slice(Transform2D), ch.slice(comps.Light), 0..) |lt, l, i| {
+        for (ch.slice(comps.GlobalTransform2D), ch.slice(comps.Light), 0..) |lt, l, i| {
             if (l.energy <= 0.001) continue;
             S.buf.add(keyAt(sids, sps, i), .{ .t = lt, .prev = if (prevs.len > 0) prevs[i] else null, .l = l });
         }
     }
     for (S.buf.sorted()) |it2| {
         const s = it2.p;
-        const p = if (s.prev) |pv| Transform2D.interpolate(pv, s.t, alpha).pos else s.t.pos;
+        const p = if (s.prev) |pv| comps.GlobalTransform2D.interpolate(pv, s.t, alpha).pos else s.t.pos;
         out.append(alloc, .{ .pos = p, .color = s.l.color, .energy = s.l.energy, .radius = 128.0 * s.l.size, .shadow = s.l.shadow }) catch {};
     }
 }

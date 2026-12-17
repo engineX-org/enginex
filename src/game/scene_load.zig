@@ -26,6 +26,9 @@ const Terrain = terrain_mod.Terrain;
 const Foreground = @import("foreground.zig").Foreground;
 const Game = @import("game.zig").Game;
 const Enemy = @import("enemy.zig").Enemy;
+const Hero = @import("player.zig").Hero;
+const Scarf = @import("scarf.zig").Scarf;
+const CharacterState2D = comps.CharacterState2D;
 const Transform2D = comps.Transform2D;
 const alloc = e.fileio.alloc;
 const T = level.T;
@@ -33,8 +36,6 @@ const T = level.T;
 /// Where the game keeps the facts it reads out of the scene.
 pub const Facts = struct {
     zones: [8]Rect = @splat(.{}),
-    cam_regions: [8]e.camera.Region = undefined,
-    cam_region_n: usize = 0,
     backdrops: [8]Rect = undefined,
     backdrop_n: usize = 0,
     hollow: Rect = .{},
@@ -75,7 +76,21 @@ pub fn load(g: *Game) void {
     g.scene_loaded = loaded catch |err|
         std.debug.panic("cannot load {s}: {s}\n{s}", .{ types.scene_path, @errorName(err), diag.message() });
     finalize(g, &g.scene_loaded.?);
+    ensureStage(g);
     spawnPlanks(g);
+}
+
+/// A scene that has no hero (an editor tab on `outpost.scene`, a prefab tab) still needs one, and a
+/// camera, for the game to run. They come from `scenes/stage.scene` as entities without scene ids, so
+/// they are not part of the tab and are never saved.
+fn ensureStage(g: *Game) void {
+    const w = &g.world;
+    if (w.query(.{comps.Player}).count() > 0) return;
+    var diag: scene.Diag = .{};
+    _ = scene.instantiate(w, &g.prefabs, "scenes/stage.scene", .{ .diag = &diag }) catch |err|
+        std.debug.panic("cannot instantiate scenes/stage.scene: {s}\n{s}", .{ @errorName(err), diag.message() });
+    var it = w.query(.{comps.Player}).chunks();
+    while (it.next()) |ch| for (ch.entities()) |ent| finalizePlayer(g, ent);
 }
 
 pub fn unload(g: *Game) void {
@@ -97,7 +112,7 @@ fn finalize(g: *Game, res: *const scene.LoadResult) void {
         if (w.get(comps.Solid, ent)) |s| {
             const r = level.rpx(s.tiles);
             s.rect = r;
-            w.get(Transform2D, ent).?.pos = r.center();
+            placeWorld(w, ent, r.center());
             w.get(comps.Body2D, ent).?.kind = .static;
             const c = w.get(comps.Collider, ent).?;
             c.shape = .{ .box = r.size.scale(0.5) };
@@ -113,7 +128,7 @@ fn finalize(g: *Game, res: *const scene.LoadResult) void {
         if (w.get(comps.Hazard, ent)) |h| {
             const r = level.rpx(h.tiles);
             h.rect = r;
-            w.get(Transform2D, ent).?.pos = r.center();
+            placeWorld(w, ent, r.center());
             w.get(comps.Body2D, ent).?.kind = .static;
             const c = w.get(comps.Collider, ent).?;
             c.shape = .{ .box = r.size.scale(0.5) };
@@ -122,20 +137,16 @@ fn finalize(g: *Game, res: *const scene.LoadResult) void {
         }
         if (w.get(comps.Sprite, ent)) |sp| finalizeSprite(sp);
         if (w.get(Enemy, ent)) |en| finalizeEnemy(g, ent, en);
+        if (w.has(comps.Player, ent)) finalizePlayer(g, ent);
         if (w.get(comps.Zone, ent)) |z| f.zones[@backingInt(z.id)] = level.rpx(z.rect);
-        if (w.get(comps.CameraRegion, ent)) |c| {
-            f.cam_regions[f.cam_region_n] = .{ .rect = level.rpx(c.rect), .free_x = c.free_x, .free_y = c.free_y, .offset_scale = c.offset_scale };
-            f.cam_region_n += 1;
-        }
         if (w.get(comps.Backdrop, ent)) |b| {
             f.backdrops[f.backdrop_n] = level.rpx(b.rect);
             f.backdrop_n += 1;
         }
         if (w.get(comps.Hollow, ent)) |h| f.hollow = level.rpx(h.rect);
         if (w.get(comps.SpawnPoint, ent)) |sp| {
-            const at = w.get(Transform2D, ent).?.pos;
+            const at = worldPos(w, ent);
             switch (sp.kind) {
-                .player_start => f.start = at,
                 .relic => f.relic = at,
                 .bridge_ring => f.bridge_ring = at,
                 .escape_trooper => {
@@ -151,6 +162,34 @@ fn finalize(g: *Game, res: *const scene.LoadResult) void {
     g.fg = Foreground.setup(specs.items);
 }
 
+/// The world position of an entity from the local transforms up its chain (the globals are not
+/// computed until the first tick).
+fn worldPos(w: *ecs.World, ent: ecs.Entity) Vec2 {
+    return (e.transform.computeWorld(w, ent) orelse return .{}).pos;
+}
+
+/// Puts the entity at world position `at`: its local transform becomes whatever that is under its
+/// parent (the same numbers for a parent at the origin).
+fn placeWorld(w: *ecs.World, ent: ecs.Entity, at: Vec2) void {
+    const t = w.get(Transform2D, ent).?;
+    t.pos = at;
+    const co = w.get(comps.ChildOf, ent) orelse return;
+    const pw = e.transform.computeWorld(w, co.parent) orelse return;
+    t.pos = e.transform.GlobalTransform2D.of(.{ .pos = at, .rot = t.rot, .scale = t.scale }).relativeTo(pw).pos;
+}
+
+/// The hero: the scene gave it a body, a collider and three lights; the state, the scarf and the
+/// character flags are the game's.
+fn finalizePlayer(g: *Game, ent: ecs.Entity) void {
+    const w = &g.world;
+    const at = worldPos(w, ent);
+    g.hero_e = ent;
+    g.facts.start = at;
+    w.get(Hero, ent).?.* = Hero.create(at);
+    w.get(CharacterState2D, ent).?.* = Hero.state;
+    w.get(Scarf, ent).?.reset(at.add(v2(-6, -50)));
+}
+
 /// Loads the texture and works out where the image's corner is for the sprite's anchor.
 pub fn finalizeSprite(sp: *comps.Sprite) void {
     const tex = gfx.texture(sp.art);
@@ -164,7 +203,7 @@ pub fn finalizeSprite(sp: *comps.Sprite) void {
 pub fn finalizeEnemy(g: *Game, ent: ecs.Entity, en: *Enemy) void {
     const w = &g.world;
     const authored = en.*;
-    const at = w.get(Transform2D, ent).?.pos;
+    const at = worldPos(w, ent);
     var made = Enemy.create(g.next_enemy_id, authored.kind, at);
     g.next_enemy_id += 1;
     made.patrol_range = authored.patrol_range;

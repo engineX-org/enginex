@@ -27,7 +27,7 @@
 //!
 //! Per tick: game code and scripts set `Body2D.velocity` in `.update`; in `.post_update` the physics
 //! systems move characters (move_and_slide), step Box2D, write the bodies' new places to
-//! `Transform2D`, raise events and call the script hooks, and move children. the head of `systems.zig` lists the exact order.
+//! `Transform2D`, raise events and call the script hooks, and update the world transforms. The head of `systems.zig` lists the exact order.
 //!
 //! Units are pixels, y grows down. Box2D works in meters; `units_per_meter` (default 48) is passed to
 //! `b2SetLengthUnitsPerMeter`, which is global to the process, so every physics world in a process
@@ -44,12 +44,13 @@ const ecs = @import("../ecs/ecs.zig");
 pub const components = @import("components.zig");
 pub const layers = @import("layers.zig");
 pub const events = @import("events.zig");
-pub const hierarchy = @import("hierarchy.zig");
+pub const transform = @import("../transform.zig");
 pub const systems = @import("systems.zig");
 const world_mod = @import("world.zig");
 
 pub const Transform2D = components.Transform2D;
 pub const PrevTransform2D = components.PrevTransform2D;
+pub const GlobalTransform2D = components.GlobalTransform2D;
 pub const ChildOf = components.ChildOf;
 pub const Body2D = components.Body2D;
 pub const BodyKind = components.BodyKind;
@@ -75,7 +76,6 @@ pub const EventKind = events.EventKind;
 ///         .gravity = .{ .x = 0, .y = 470 }, // pixels per second squared; default 9.81 m/s^2
 ///         .units_per_meter = 48,            // pixels per meter, default 48
 ///         .substeps = 4,                    // Box2D sub-steps per tick
-///         .hierarchy = true,                // run `ChildOf` propagation
 ///     });
 ///
 /// Install once, before the first `update`. Box2D uses the world's worker threads when it has any.
@@ -99,20 +99,39 @@ pub fn install(w: *ecs.World, cfg: anytype) void {
     w.insertResource(CollisionEvents{});
 
     const P = systems.Pipeline(Layer);
-    w.addSystem(.pre_update, systems.savePrev);
+    if (w.resource(transform.Stats) == null) w.insertResource(transform.Stats{});
+    w.addSystem(.pre_update, transform.ensureGlobals);
+    w.addSystem(.pre_update, transform.savePrev);
+    // Game code in `.update` sees world transforms of this tick's start, not of the loaded files' defaults.
+    w.addSystem(.pre_update, systems.propagateBefore);
+    // The world transforms are brought up to date before the bodies read them, and again after the
+    // step, so what draws and what follows (children, cameras) sees where the bodies ended up.
+    w.addSystem(.post_update, systems.propagateBefore);
     w.addSystem(.post_update, P.syncBodies);
     w.addSystem(.post_update, systems.moveCharacters);
     w.addSystem(.post_update, systems.driveKinematics);
     w.addSystem(.post_update, systems.stepWorld);
     w.addSystem(.post_update, systems.writeBack);
     w.addSystem(.post_update, systems.collectEvents);
-    if (!@hasField(Cfg, "hierarchy") or cfg.hierarchy) w.addSystem(.post_update, hierarchy.propagate);
+    w.addSystem(.post_update, systems.propagateAfter);
 }
 
 /// Moves an entity to `pos` without sweeping: Box2D bodies jump, an interpolated entity is not drawn
 /// sliding from its old place, and a character starts its next move from there.
 pub fn teleport(w: *ecs.World, e: ecs.Entity, pos: m.Vec2) void {
-    if (w.get(Transform2D, e)) |t| t.pos = pos;
+    if (w.get(Transform2D, e)) |t| {
+        // `pos` is a world position; an entity under a parent gets the local transform that puts it there.
+        var parent_global: ?GlobalTransform2D = null;
+        if (w.get(ChildOf, e)) |c| {
+            if (!c.parent.isNull()) parent_global = transform.computeWorld(w, c.parent);
+        }
+        if (w.get(GlobalTransform2D, e)) |g| {
+            g.pos = pos;
+            t.pos = if (parent_global) |pg| g.relativeTo(pg).pos else pos;
+        } else {
+            t.pos = if (parent_global) |pg| (GlobalTransform2D{ .pos = pos, .rot = t.rot, .scale = t.scale }).relativeTo(pg).pos else pos;
+        }
+    }
     if (w.get(PrevTransform2D, e)) |p| p.pos = pos;
     if (w.get(Body2D, e)) |b| b.rt.teleport = true;
 }
