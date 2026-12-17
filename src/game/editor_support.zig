@@ -1,0 +1,96 @@
+//! What Courier hands the scene editor (`zig build run -- --editor`): its world and scene, how to
+//! rebuild itself from scene text, what an edit has to refresh, and the outlines of its objects.
+//! `Game` exposes these as the `editor*` methods the engine's `Host.from` looks for.
+const std = @import("std");
+const e = @import("engine");
+const editor = e.editor;
+const m = e.math;
+const ecs = e.ecs;
+const Vec2 = m.Vec2;
+const Rect = m.Rect;
+const v2 = m.v2;
+const Game = @import("game.zig").Game;
+const scene_load = @import("scene_load.zig");
+const comps = @import("components.zig");
+const level = @import("level.zig");
+const Enemy = @import("enemy.zig").Enemy;
+
+pub fn world(g: *Game) *ecs.World {
+    return &g.world;
+}
+
+pub fn sceneRefs(g: *Game) editor.SceneRefs {
+    return .{ .prefabs = &g.prefabs, .loaded = &g.scene_loaded.? };
+}
+
+/// Tears the game down and builds it again from `bytes`, as if the scene file said so. The game
+/// restarts at its title screen; `play` skips that.
+pub fn reload(g: *Game, bytes: []const u8) void {
+    scene_load.setOverride(bytes);
+    g.destroy();
+    e.app.time_scale = 1.0;
+    g.create();
+}
+
+/// After an edit: what the game derives from the entity's components. Sprites refresh in place; a
+/// change to anything the other objects depend on (rectangles, colliders, terrain art, camera
+/// regions, zones, spawn points, enemies) asks for the scene to be built again once the edit ends.
+pub fn finalize(g: *Game, ent: ecs.Entity) editor.Rebuild {
+    const w = &g.world;
+    if (w.get(comps.Sprite, ent)) |sp| scene_load.finalizeSprite(sp);
+    inline for (.{ comps.Solid, comps.Hazard, comps.Terrain, comps.Breakable, comps.Zone, comps.CameraRegion, comps.Backdrop, comps.Hollow, comps.SpawnPoint, Enemy }) |T| {
+        if (w.has(T, ent)) return .scene;
+    }
+    return .none;
+}
+
+/// Play starts in the game, not on its title screen.
+pub fn play(g: *Game) void {
+    if (g.state == .title) g.startGame();
+}
+
+fn rectAround(at: Vec2, half: Vec2) Rect {
+    return .{ .pos = at.sub(half), .size = half.scale(2) };
+}
+
+/// Outlines for the scene view: sprites, solids, hazards, colliders and the areas of zones, camera
+/// regions and backdrops. Anything else shows as a point at its transform.
+pub fn shapes(g: *Game, ent: ecs.Entity, out: *editor.ShapeList) void {
+    const w = &g.world;
+    const at: Vec2 = if (w.get(comps.Transform2D, ent)) |t| t.pos else .{};
+    var drawn = false;
+    if (w.get(comps.Sprite, ent)) |sp| {
+        if (sp.k > 0) {
+            const sz = sp.tex.size().scale(sp.k);
+            out.add(.{ .kind = .sprite, .geom = .{ .rect = .{ .pos = sp.topLeft(at), .size = sz } }, .z = sp.z });
+            drawn = true;
+        }
+    }
+    if (w.get(comps.Solid, ent)) |s| {
+        out.add(.{ .kind = .collider, .geom = .{ .rect = s.rect }, .z = -10 });
+        drawn = true;
+    }
+    if (w.get(comps.Hazard, ent)) |h| {
+        out.add(.{ .kind = .trigger, .geom = .{ .rect = h.rect }, .z = -5 });
+        drawn = true;
+    }
+    if (w.get(comps.Collider, ent)) |col| {
+        if (!w.has(comps.Solid, ent) and !w.has(comps.Hazard, ent)) {
+            const c = at.add(col.offset);
+            const kind: editor.ShapeKind = if (col.is_trigger) .trigger else .collider;
+            switch (col.shape) {
+                .box => |half| out.add(.{ .kind = kind, .geom = .{ .rect = rectAround(c, half) } }),
+                .circle => |r| out.add(.{ .kind = kind, .geom = .{ .circle = .{ .c = c, .r = r } } }),
+                .capsule => |cp| out.add(.{ .kind = kind, .geom = .{ .capsule = .{ .a = c.add(cp.a), .b = c.add(cp.b), .r = cp.radius } } }),
+            }
+            drawn = true;
+        }
+    }
+    inline for (.{ comps.Zone, comps.CameraRegion, comps.Backdrop, comps.Hollow }) |T| {
+        if (w.get(T, ent)) |a| {
+            out.add(.{ .kind = .trigger, .geom = .{ .rect = level.rpx(a.rect) }, .z = -20 });
+            drawn = true;
+        }
+    }
+    if (!drawn and w.has(comps.Transform2D, ent)) out.add(.{ .kind = .marker, .geom = .{ .point = at } });
+}

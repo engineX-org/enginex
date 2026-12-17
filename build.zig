@@ -7,11 +7,15 @@ const Options = struct {
     gl: bool,
     jolt: bool,
     entity64: bool,
+    /// Compile the scene editor, Dear ImGui and the cimgui bindings into the engine (`-Deditor`).
+    editor: bool,
     dep_sokol: *std.Build.Dependency,
     /// The sokol Zig bindings. Normally `dep_sokol.module("sokol")`, which also pulls in the C
     /// library; cross checks without a sysroot use the bindings alone.
     sokol_mod: *std.Build.Module,
     dep_box2d: *std.Build.Dependency,
+    /// dcimgui (Dear ImGui docking branch with C bindings); null when the editor is compiled out.
+    dep_cimgui: ?*std.Build.Dependency,
     tp_c: *std.Build.Step.TranslateC,
     shader_steps: []const *std.Build.Step,
 };
@@ -28,6 +32,7 @@ fn createEngineModule(b: *std.Build, o: Options, profile: bool, entity64: bool) 
     build_options.addOption(bool, "profile", profile);
     build_options.addOption(bool, "entity64", entity64);
     build_options.addOption(u32, "chunk_kib", chunk_kib);
+    build_options.addOption(bool, "editor", o.editor);
 
     const engine_mod = b.createModule(.{
         .root_source_file = b.path("src/engine/engine.zig"),
@@ -41,6 +46,7 @@ fn createEngineModule(b: *std.Build, o: Options, profile: bool, entity64: bool) 
             .{ .name = "cdeps", .module = o.tp_c.createModule() },
         },
     });
+    if (o.dep_cimgui) |ci| engine_mod.addImport("cimgui", ci.module("cimgui_docking"));
     engine_mod.addIncludePath(b.path("third_party"));
     engine_mod.addCSourceFile(.{ .file = b.path("third_party/third_party.c"), .flags = &.{ "-O2", "-fno-sanitize=undefined" } });
     engine_mod.addIncludePath(b.path("src/engine/gamepad"));
@@ -86,6 +92,7 @@ fn optionsFor(
     gl: bool,
     jolt: bool,
     entity64: bool,
+    editor: bool,
     shader_steps: []const *std.Build.Step,
     sokol_c: bool,
 ) Options {
@@ -95,13 +102,17 @@ fn optionsFor(
         .optimize = optimize,
     });
     tp_c.addIncludePath(b.path("third_party"));
-    const dep_sokol = b.dependency("sokol", .{ .target = target, .optimize = optimize, .gl = gl, .dont_link_system_libs = !sokol_c });
+    const dep_sokol = b.dependency("sokol", .{ .target = target, .optimize = optimize, .gl = gl, .dont_link_system_libs = !sokol_c, .with_sokol_imgui = editor });
+    const dep_cimgui: ?*std.Build.Dependency = if (editor) b.dependency("cimgui", .{ .target = target, .optimize = optimize }) else null;
+    // sokol_imgui.c includes cimgui.h, so the C library of sokol needs the docking headers.
+    if (dep_cimgui) |ci| dep_sokol.artifact("sokol_clib").root_module.addIncludePath(ci.path("src-docking"));
     return .{
         .target = target,
         .optimize = optimize,
         .gl = gl,
         .jolt = jolt,
         .entity64 = entity64,
+        .editor = editor,
         .dep_sokol = dep_sokol,
         .sokol_mod = if (sokol_c) dep_sokol.module("sokol") else b.createModule(.{
             .root_source_file = dep_sokol.path("src/sokol/sokol.zig"),
@@ -109,6 +120,7 @@ fn optionsFor(
             .optimize = optimize,
         }),
         .dep_box2d = b.dependency("box2d", .{ .target = target, .optimize = optimize }),
+        .dep_cimgui = dep_cimgui,
         .tp_c = tp_c,
         .shader_steps = shader_steps,
     };
@@ -128,6 +140,10 @@ pub fn build(b: *std.Build) !void {
     if (b.option([]const u8, "linux-sysroot", "Prefix with the Linux X11, GL and PulseAudio libraries, for cross-linking")) |root| {
         if (target.result.os.tag == .linux) b.addSearchPrefix(root);
     }
+
+    // The scene editor (`--editor`): Debug builds have it unless told otherwise. Shipping builds
+    // compile every editor file, Dear ImGui and the cimgui bindings out.
+    const opt_editor = b.option(bool, "editor", "Compile the scene editor and Dear ImGui (default: true for Debug builds)") orelse (optimize == .debug);
 
     const opt_entity64 = b.option(bool, "entity64", "ECS entity handles are 64-bit (32+32) instead of 32-bit (20+12)") orelse false;
     chunk_kib = b.option(u32, "chunk-kib", "ECS chunk size in KiB, a power of two from 16 (default 256; smaller saves memory on platforms that commit whole allocations)") orelse 256;
@@ -149,7 +165,7 @@ pub fn build(b: *std.Build) !void {
         });
     }
 
-    const opts = optionsFor(b, target, optimize, opt_gl, opt_jolt, opt_entity64, shader_steps, true);
+    const opts = optionsFor(b, target, optimize, opt_gl, opt_jolt, opt_entity64, opt_editor, shader_steps, true);
     const courier = addCourier(b, opts, opt_profile, "courier");
     const exe = courier.exe;
     b.installArtifact(exe);
@@ -222,7 +238,7 @@ pub fn build(b: *std.Build) !void {
         // Windows links the sokol C library. Linux checks the Zig code against the sokol bindings
         // alone; its C sources are compiled by `check-cross-c`.
         const linux = t.result.os.tag == .linux;
-        const co = optionsFor(b, t, optimize, false, opt_jolt, opt_entity64, shader_steps, !linux);
+        const co = optionsFor(b, t, optimize, false, opt_jolt, opt_entity64, opt_editor, shader_steps, !linux);
         const cc = addCourier(b, co, opt_profile, b.fmt("courier_{s}", .{triple}));
         if (t.result.os.tag == .windows) {
             check_cross.dependOn(&cc.exe.step);
@@ -249,7 +265,8 @@ pub fn build(b: *std.Build) !void {
     const check_cross_c = b.step("check-cross-c", "Compile sokol's C sources for Linux (needs X11, GL, PulseAudio headers)");
     for ([_][]const u8{ "x86_64-linux-gnu", "aarch64-linux-gnu" }) |triple| {
         const t = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = triple }) catch unreachable);
-        const dep = b.dependency("sokol", .{ .target = t, .optimize = optimize, .gl = false, .dont_link_system_libs = true });
+        const dep = b.dependency("sokol", .{ .target = t, .optimize = optimize, .gl = false, .dont_link_system_libs = true, .with_sokol_imgui = opt_editor });
+        if (opt_editor) dep.artifact("sokol_clib").root_module.addIncludePath(b.dependency("cimgui", .{ .target = t, .optimize = optimize }).path("src-docking"));
         check_cross_c.dependOn(&dep.artifact("sokol_clib").step);
     }
 
@@ -271,7 +288,9 @@ pub fn build(b: *std.Build) !void {
     const test_ecs = b.step("test-ecs", "Only the ECS tests, with both entity widths");
     test_ecs.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = courier.engine_mod, .filters = &.{"ecs:"} })).step);
     test_ecs.dependOn(&b.addRunArtifact(unit_other).step);
-    const test_scene = b.step("test-scene", "Only the scene tests (add -Doptimize=ReleaseFast for the load benchmark)");
+    const test_editor = b.step("test-editor", "Only the editor tests (the document and its commands, no window)");
+    if (opt_editor) test_editor.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = courier.engine_mod, .filters = &.{"editor:"} })).step);
+    const test_scene = b.step("test-scene","Only the scene tests (add -Doptimize=ReleaseFast for the load benchmark)");
     test_scene.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = courier.engine_mod, .filters = &.{"scene:"} })).step);
     // Courier's scene file and prefabs through the scene API. Run from the project root, which is
     // where Debug builds look for them.
@@ -298,6 +317,17 @@ pub fn build(b: *std.Build) !void {
         r.addArgs(args);
         r.expectExitCode(0);
         test_step.dependOn(&r.step);
+    }
+
+    // The editor's document on Courier's real scene: saving reproduces the file, edits undo, Play and Stop.
+    if (opt_editor) {
+        const probe = b.addRunArtifact(exe);
+        probe.setCwd(b.path("."));
+        probe.addArgs(&.{ "--headless", "--editor-probe" });
+        probe.has_side_effects = true;
+        probe.expectExitCode(0);
+        test_step.dependOn(&probe.step);
+        test_editor.dependOn(&probe.step);
     }
 
     // Bench output must be valid, and a report compared with itself must show no regression.
@@ -383,7 +413,7 @@ pub fn build(b: *std.Build) !void {
     for ([_][]const u8{ "x86_64-windows-gnu", "x86_64-linux-gnu", "aarch64-linux-gnu" }) |triple| {
         const t = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = triple }) catch unreachable);
         const linux = t.result.os.tag == .linux;
-        const co = optionsFor(b, t, optimize, false, opt_jolt, opt_entity64, shader_steps, !linux);
+        const co = optionsFor(b, t, optimize, false, opt_jolt, opt_entity64, opt_editor, shader_steps, !linux);
         const eng = createEngineModule(b, co, opt_profile, opt_entity64);
         const root = b.createModule(.{
             .root_source_file = b.path("src/examples/boids/main.zig"),

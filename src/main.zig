@@ -5,6 +5,7 @@
 //!   zig build run -- --headless --probe=mech_probe  mechanics probe (also jump_probe)
 //!   zig build run -- --autopilot=full --shots=/abs/dir   windowed run with screenshots
 //!   add --lockstep for frame-exact, repeatable screenshots
+//!   zig build run -- --editor                        the scene editor (Debug builds or -Deditor=true)
 //!   zig build run -- --scene-fmt=src/game/scenes/chapter1.zon   rewrite a scene file in canonical form
 //!   zig build run -- --headless --autopilot=full --bench=out.json [--frames=600] [--warmup=60]
 const std = @import("std");
@@ -12,6 +13,7 @@ const e = @import("engine");
 const Game = @import("game/game.zig").Game;
 const ap_mod = @import("game/autopilot.zig");
 const scene_load = @import("game/scene_load.zig");
+const level = @import("game/level.zig");
 const gfx = e.gfx;
 
 const Driver = union(enum) {
@@ -19,6 +21,8 @@ const Driver = union(enum) {
     autopilot: ap_mod.Autopilot,
     mech: ap_mod.MechProbe,
     jump: ap_mod.JumpProbe,
+    /// `--editor-probe`: checks the scene editor's document on Courier's scene, then quits.
+    editor_probe,
 };
 
 const Ctx = struct {
@@ -36,6 +40,14 @@ fn startDriver(c: *Ctx) void {
         .autopilot => c.game.autopilot_on = true,
         .mech => |*p| p.start(c.game),
         .jump => |*p| p.start(c.game),
+        .editor_probe => {
+            if (comptime e.build_options.editor) {
+                e.app.requestQuit(@import("game/editor_probe.zig").run(c.game));
+            } else {
+                std.debug.print("courier: this build has no editor\n", .{});
+                e.app.requestQuit(2);
+            }
+        },
     }
 }
 
@@ -66,6 +78,7 @@ fn tick(p: *anyopaque, dt: f32, real_dt: f32) void {
         .autopilot => |*a| a.tick(g, dt),
         .mech => |*m| m.tick(g),
         .jump => |*j| j.tick(g),
+        .editor_probe => {},
     }
 }
 
@@ -142,6 +155,7 @@ pub fn main(init_: std.process.Init) !void {
             e.fileio.makeDir(std.fmt.bufPrintSentinel(&buf, "{s}", .{d}, 0) catch "");
         }
     }
+    if (hasFlag(args, "editor-probe")) ctx.proto = .editor_probe;
     if (argValue(args, "probe")) |pr| {
         if (std.mem.eql(u8, pr, "mech_probe")) ctx.proto = .{ .mech = .{} } else if (std.mem.eql(u8, pr, "jump_probe")) ctx.proto = .{ .jump = .{} } else {
             std.debug.print("courier: unknown probe {s}\n", .{pr});
@@ -160,7 +174,8 @@ pub fn main(init_: std.process.Init) !void {
             .out_path = out_path,
         };
     }
-    const code = e.app.run(.{ .ctx = &ctx, .init = init, .tick = tick, .render = render, .shutdown = shutdown }, .{
+    const app_game: e.app.Game = .{ .ctx = &ctx, .init = init, .tick = tick, .render = render, .shutdown = shutdown };
+    const app_config: e.app.Config = .{
         .title = "Courier — Chapter I: The Seal of Veyra",
         .app_name = "CourierZig",
         .headless = headless,
@@ -174,6 +189,25 @@ pub fn main(init_: std.process.Init) !void {
             .embedded = @embedFile("game/render.zon"),
             .path = argValue(args, "graph") orelse "src/game/render.zon",
         },
-    });
-    std.process.exit(code);
+    };
+    // `--editor` opens the scene editor around the game (Debug builds, or -Deditor=true).
+    if (comptime e.build_options.editor) {
+        if (hasFlag(args, "editor")) {
+            std.process.exit(e.editor.run(app_game, app_config, .{
+                .host = e.editor.Host.from(Game, &game),
+                .scene_path = @import("game/scene_types.zig").scene_path,
+                .source_dir = "src/game",
+                .grid = level.T,
+                .asset_exists = e.fileio.assetExists,
+                .script = if (argValue(args, "editor-shots")) |dir| .{
+                    .dir = dir,
+                    .select = if (argValue(args, "editor-select")) |s| std.fmt.parseInt(u32, s, 10) catch null else null,
+                } else null,
+            }));
+        }
+    } else if (hasFlag(args, "editor")) {
+        std.debug.print("courier: this build has no editor (build with -Deditor=true)\n", .{});
+        std.process.exit(2);
+    }
+    std.process.exit(e.app.run(app_game, app_config));
 }

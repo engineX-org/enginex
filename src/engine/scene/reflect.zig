@@ -63,6 +63,30 @@ pub const Field = struct {
     /// Integers: width and sign.
     bits: u16 = 0,
     signed: bool = false,
+    /// Enums: the value of each name in `names`, so a sparse enum is shown right.
+    values: []const i64 = &.{},
+    /// Optionals: how to read and change one without knowing how the compiler lays it out.
+    opt: ?*const OptionalOps = null,
+    /// Tagged unions: the same for the active variant.
+    un: ?*const UnionOps = null,
+};
+
+/// Accessors for an optional value. `bytes` is the memory of the whole optional (`Field.size`).
+pub const OptionalOps = struct {
+    isSet: *const fn (bytes: []const u8) bool,
+    setNull: *const fn (bytes: []u8) void,
+    /// The memory of the payload. A null optional becomes set, with the payload's defaults, first.
+    payload: *const fn (bytes: []u8) []u8,
+};
+
+/// Accessors for a tagged union. `bytes` is the memory of the whole union. Variants are numbered in
+/// declaration order, as `Field.names` and `Field.fields` list them.
+pub const UnionOps = struct {
+    tag: *const fn (bytes: []const u8) usize,
+    /// Makes variant `index` active, with its payload's defaults.
+    setTag: *const fn (bytes: []u8, index: usize) void,
+    /// The memory of the active variant's payload (empty for a `void` payload).
+    payload: *const fn (bytes: []u8) []u8,
 };
 
 // ---------------------------------------------------------------------------- diagnostics
@@ -752,6 +776,61 @@ fn hintOf(comptime Parent: type, comptime name: []const u8) Hint {
     }
 }
 
+/// A value of `T` with every field at its declared default, and zero for the rest.
+fn defaultValue(comptime T: type) T {
+    var v = zeroed(T);
+    if (@typeInfo(T) == .@"struct") applyDefaults(T, &v);
+    return v;
+}
+
+fn optionalOps(comptime T: type) *const OptionalOps {
+    const Child = @typeInfo(T).optional.child;
+    const S = struct {
+        fn isSet(bytes: []const u8) bool {
+            const p: *const T = @ptrCast(@alignCast(bytes.ptr));
+            return p.* != null;
+        }
+        fn setNull(bytes: []u8) void {
+            const p: *T = @ptrCast(@alignCast(bytes.ptr));
+            p.* = null;
+        }
+        fn payload(bytes: []u8) []u8 {
+            const p: *T = @ptrCast(@alignCast(bytes.ptr));
+            if (p.* == null) p.* = defaultValue(Child);
+            return std.mem.asBytes(&p.*.?);
+        }
+        const ops: OptionalOps = .{ .isSet = isSet, .setNull = setNull, .payload = payload };
+    };
+    return &S.ops;
+}
+
+fn unionOps(comptime U: type) *const UnionOps {
+    const info = @typeInfo(U).@"union";
+    const S = struct {
+        fn tag(bytes: []const u8) usize {
+            const p: *const U = @ptrCast(@alignCast(bytes.ptr));
+            inline for (info.field_names, 0..) |n, i| {
+                if (std.mem.eql(u8, n, @tagName(p.*))) return i;
+            }
+            return 0;
+        }
+        fn setTag(bytes: []u8, index: usize) void {
+            const p: *U = @ptrCast(@alignCast(bytes.ptr));
+            inline for (info.field_names, info.field_types, 0..) |n, ft, i| {
+                if (i == index) p.* = @unionInit(U, n, defaultValue(ft));
+            }
+        }
+        fn payload(bytes: []u8) []u8 {
+            const p: *U = @ptrCast(@alignCast(bytes.ptr));
+            switch (p.*) {
+                inline else => |*v| return std.mem.asBytes(v),
+            }
+        }
+        const ops: UnionOps = .{ .tag = tag, .setTag = setTag, .payload = payload };
+    };
+    return &S.ops;
+}
+
 fn staticField(comptime f: Field) *const Field {
     const S = struct {
         const v = f;
@@ -776,13 +855,20 @@ pub fn describe(comptime T: type, comptime name: []const u8, comptime hint: Hint
                 for (info.field_names, 0..) |n, i| ns[i] = n;
                 const fin = ns;
                 f.names = &fin;
+                var vs: [info.field_names.len]i64 = undefined;
+                for (info.field_values, 0..) |v, i| vs[i] = v;
+                const fin_v = vs;
+                f.values = &fin_v;
             },
             .array => {
                 f.len = @typeInfo(T).array.len;
                 f.elem = staticField(describe(@typeInfo(T).array.child, "", .{}));
             },
             .slice => f.elem = staticField(describe(@typeInfo(T).pointer.child, "", .{})),
-            .optional => f.elem = staticField(describe(@typeInfo(T).optional.child, "", .{})),
+            .optional => {
+                f.elem = staticField(describe(@typeInfo(T).optional.child, "", .{}));
+                f.opt = optionalOps(T);
+            },
             .@"struct" => {
                 const info = @typeInfo(T).@"struct";
                 var n_fields: usize = 0;
@@ -814,6 +900,7 @@ pub fn describe(comptime T: type, comptime name: []const u8, comptime hint: Hint
                 const fin_f = fs;
                 f.names = &fin_n;
                 f.fields = &fin_f;
+                f.un = unionOps(T);
             },
             else => {},
         }

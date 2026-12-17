@@ -455,7 +455,10 @@ const Target = struct {
 };
 
 var rt_shot: Target = .{};
+/// The images of the target pool the frame is running on. The editor runs the graph once per view
+/// (game view, scene view), each with its own set, so a resize of one does not rebuild the other.
 var slot_imgs: []Target = &.{};
+var slot_sets: [max_views][]Target = @splat(&.{});
 
 fn sgFormat(f: rg.schema.Format) sg.PixelFormat {
     return switch (f) {
@@ -835,12 +838,15 @@ fn dest(plan: *const pl.Plan, a: pl.AttachUse) sg.PixelFormat {
 /// Builds the pipelines and forgets the images when the plan changed (a new graph, new outputs).
 fn activate() void {
     const h = &(host.?);
-    for (slot_imgs) |*t| t.destroy();
-    if (slot_imgs.len > 0) alloc.free(slot_imgs);
+    for (&slot_sets) |*set| {
+        for (set.*) |*t| t.destroy();
+        if (set.len > 0) alloc.free(set.*);
+        set.* = alloc.alloc(Target, h.plan.slots.len) catch @panic("oom");
+        @memset(set.*, .{});
+    }
+    slot_imgs = slot_sets[0];
     if (rt_steps.len > 0) alloc.free(rt_steps);
     const plan = &h.plan;
-    slot_imgs = alloc.alloc(Target, plan.slots.len) catch @panic("oom");
-    @memset(slot_imgs, .{});
     rt_steps = alloc.alloc(RtStep, plan.steps.len) catch @panic("oom");
     for (plan.steps, rt_steps) |st, *rt| {
         rt.* = .{};
@@ -918,6 +924,130 @@ pub fn setView(center: Vec2, zoom: f32) void {
     out_views[0].zoom = zoom;
 }
 
+// ----------------------------------------------------------------------------- editor views
+
+pub const max_views = 2;
+
+/// What an editor panel asks for: the frame drawn into an image of its own, shown in an ImGui panel.
+pub const ViewRequest = struct {
+    /// Size of the image in pixels. Applied at the start of the next frame.
+    w: i32 = 0,
+    h: i32 = 0,
+    /// Pixels of the image per world unit, and the world point in its middle. 0 shows what the
+    /// game's camera shows (the game view). A view with a camera of its own draws the world layers
+    /// only: the screen-space layers (background, foreground, HUD) are laid out for the game's view.
+    zoom_px: f32 = 0,
+    center: Vec2 = .{},
+};
+
+const ViewSlot = struct {
+    req: ViewRequest = .{},
+    want: bool = false,
+    active: bool = false,
+    run_w: i32 = 0,
+    run_h: i32 = 0,
+    target: Target = .{},
+};
+var view_slots: [max_views]ViewSlot = @splat(.{});
+
+/// A frame hosted by an editor: nothing is drawn to the window by the graph. Each view the editor
+/// asks for gets its own image, and `post_frame` draws the editor's interface into the window.
+pub var editor_mode = false;
+
+/// Where an editor's interface goes besides the window: an image for a screenshot (Metal) or the
+/// path to read back from the window (GL).
+pub const ShotTarget = struct {
+    w: i32,
+    h: i32,
+    /// Color and depth attachments of the screenshot image (Metal): draw the interface into them too.
+    att: ?sg.View = null,
+    depth: ?sg.View = null,
+    /// GL: call `captureNow` inside the window's pass, after drawing, with this path.
+    gl_path: ?[]const u8 = null,
+};
+
+var shot_depth: struct { img: sg.Image = .{}, view: sg.View = .{}, w: i32 = 0, h: i32 = 0 } = .{};
+
+fn ensureShotDepth(w: i32, h: i32) sg.View {
+    if (shot_depth.img.id != 0 and shot_depth.w == w and shot_depth.h == h) return shot_depth.view;
+    if (shot_depth.img.id != 0) {
+        sg.destroyView(shot_depth.view);
+        sg.destroyImage(shot_depth.img);
+    }
+    shot_depth.img = sg.makeImage(.{ .usage = .{ .depth_stencil_attachment = true }, .width = w, .height = h, .pixel_format = sglue.environment().defaults.depth_format, .sample_count = 1 });
+    shot_depth.view = sg.makeView(.{ .depth_stencil_attachment = .{ .image = shot_depth.img } });
+    shot_depth.w = w;
+    shot_depth.h = h;
+    return shot_depth.view;
+}
+
+/// Reads the window's pixels into a PNG at `path` (GL). Call inside the pass that drew the window.
+pub fn captureNow(path: []const u8) void {
+    if (gl_capture and sg.queryBackend() == .GLCORE) captureGl(path) else std.debug.print("gfx: screenshots are not supported on {s}\n", .{@tagName(sg.queryBackend())});
+}
+pub var post_frame: ?*const fn (ctx: ?*anyopaque, shot: ShotTarget) void = null;
+pub var post_ctx: ?*anyopaque = null;
+/// Pixel format of the window, for the screenshot image of an editor frame.
+pub var shot_format: sg.PixelFormat = .BGRA8;
+
+/// Scale from the 1280x720 base canvas to an image of this size (the rule `beginFrame` uses).
+pub fn viewScale(w: i32, h: i32) f32 {
+    return @min(@as(f32, @floatFromInt(w)) / 1280.0, @as(f32, @floatFromInt(h)) / 720.0);
+}
+
+/// Asks for view `slot` in the next frame. Call it while building the interface; a panel that is
+/// not visible simply does not ask, and the view is not drawn. Slot 0 is the game view: the game
+/// records its screen-space layers for this size.
+pub fn requestView(slot: u1, r: ViewRequest) void {
+    const vs = &view_slots[slot];
+    vs.req = r;
+    vs.want = true;
+}
+
+/// The image of a view as drawn by the last frame, for `sokol.imgui.imtextureid`. Null before the first.
+pub fn viewImage(slot: u1) ?sg.View {
+    const t = view_slots[slot].target;
+    return if (t.img.id == 0) null else t.tex;
+}
+
+/// True when the images of this graph come out upside down in an ImGui image (OpenGL).
+pub fn viewFlipped() bool {
+    return !origin_top_left;
+}
+
+fn applyViewSizes() void {
+    for (&view_slots) |*vs| {
+        vs.active = vs.want and vs.req.w > 0 and vs.req.h > 0;
+        vs.want = false;
+        if (vs.active) {
+            vs.run_w = vs.req.w;
+            vs.run_h = vs.req.h;
+            vs.target.make(vs.run_w, vs.run_h, .RGBA8);
+        }
+    }
+    // The game records for the size of its view, also on a frame where the panel is hidden.
+    const g = &view_slots[0];
+    if (g.run_w > 0 and g.run_h > 0) {
+        fb_w = g.run_w;
+        fb_h = g.run_h;
+    }
+}
+
+/// Layers the graph draws in world space only: a camera of the editor's can show them.
+fn worldOnlyMask(plan: *const pl.Plan) u32 {
+    var world: u32 = 0;
+    var screen: u32 = 0;
+    for (plan.steps) |st| switch (st.data) {
+        .canvas => |cs| if (cs.space == .world) {
+            world |= cs.layer_bit;
+        } else {
+            screen |= cs.layer_bit;
+        },
+        else => {},
+    };
+    return world & ~screen;
+}
+
 // ----------------------------------------------------------------------------- screenshots
 
 const shot_slots = 4;
@@ -982,7 +1112,7 @@ fn captureGl(path: []const u8) void {
 }
 
 /// Metal: read the offscreen copy back after the frame was submitted.
-fn readbackMetal(path: []const u8) void {
+fn readbackMetal(path: []const u8, bgra: bool) void {
     const info = sg.mtlQueryImageInfo(rt_shot.img);
     const tex = info.tex[@intCast(info.active_slot)];
     const n: usize = @intCast(rt_shot.w * rt_shot.h * 4);
@@ -991,6 +1121,10 @@ fn readbackMetal(path: []const u8) void {
     if (gpu_read_texture_rgba8(sg.mtlCommandQueue(), tex, rt_shot.w, rt_shot.h, px.ptr) != 1) {
         std.debug.print("gfx: screenshot readback failed\n", .{});
         return;
+    }
+    if (bgra) {
+        var i: usize = 0;
+        while (i + 3 < px.len) : (i += 4) std.mem.swap(u8, &px[i], &px[i + 2]);
     }
     writePng(path, px, rt_shot.w, rt_shot.h, false);
 }
@@ -1002,6 +1136,7 @@ pub fn beginFrame() void {
     if (!headless) {
         fb_w = sapp.width();
         fb_h = sapp.height();
+        if (editor_mode) applyViewSizes();
     }
     const scale = @min(@as(f32, @floatFromInt(fb_w)) / 1280.0, @as(f32, @floatFromInt(fb_h)) / 720.0);
     view_w = @as(f32, @floatFromInt(fb_w)) / scale;
@@ -1096,20 +1231,43 @@ const OutGeo = struct {
     quad_screen: u32 = 0,
     quad_world: u32 = 0,
 };
-var geo: [pl.max_outputs]OutGeo = undefined;
+var geos: [max_views][pl.max_outputs]OutGeo = undefined;
 
-fn computeGeo(plan: *const pl.Plan) void {
+/// One execution of the plan. A normal frame has one, on the window. The editor runs the plan once
+/// for each visible view panel, on its own images and into its own target.
+const Run = struct {
+    fb_w: i32,
+    fb_h: i32,
+    view_w: f32,
+    view_h: f32,
+    /// Output 0 looks here instead of where the game's camera does.
+    look: ?struct { center: Vec2, zoom: f32 } = null,
+    mask: ?u32 = null,
+    overlays: bool = true,
+    /// null: the swapchain.
+    target: ?*Target = null,
+    set: usize = 0,
+};
+
+fn computeGeo(plan: *const pl.Plan, dst: *[pl.max_outputs]OutGeo, r: Run) void {
     for (0..plan.outputs) |o| {
         const vp = plan.viewports[o];
-        const v = out_views[o];
-        const vw = view_w * vp.size.x;
-        const vh = view_h * vp.size.y;
+        var v = out_views[o];
+        if (o == 0) {
+            if (r.look) |l| {
+                v.center = l.center;
+                v.zoom = l.zoom;
+            }
+            if (r.mask) |mk| v.layer_mask = mk;
+        }
+        const vw = r.view_w * vp.size.x;
+        const vh = r.view_h * vp.size.y;
         const z = v.zoom;
-        const x0: i32 = @intFromFloat(@round(vp.pos.x * @as(f32, @floatFromInt(fb_w))));
-        const y0: i32 = @intFromFloat(@round(vp.pos.y * @as(f32, @floatFromInt(fb_h))));
-        const w = pl.viewportPx(vp.size.x, fb_w);
-        const h = pl.viewportPx(vp.size.y, fb_h);
-        geo[o] = .{
+        const x0: i32 = @intFromFloat(@round(vp.pos.x * @as(f32, @floatFromInt(r.fb_w))));
+        const y0: i32 = @intFromFloat(@round(vp.pos.y * @as(f32, @floatFromInt(r.fb_h))));
+        const w = pl.viewportPx(vp.size.x, r.fb_w);
+        const h = pl.viewportPx(vp.size.y, r.fb_h);
+        dst[o] = .{
             .vw = vw,
             .vh = vh,
             .xf_screen = .{ 2.0 / vw, -2.0 / vh, -1.0, 1.0 },
@@ -1119,7 +1277,7 @@ fn computeGeo(plan: *const pl.Plan) void {
             .zoom = z,
             .mask = v.layer_mask,
             .px = .{ x0, y0, w, h },
-            .full = x0 == 0 and y0 == 0 and w == fb_w and h == fb_h,
+            .full = x0 == 0 and y0 == 0 and w == r.fb_w and h == r.fb_h,
         };
     }
 }
@@ -1286,8 +1444,21 @@ fn runLights(rt: *const RtStep, g: *const OutGeo, light_first: u32) void {
     }
 }
 
-fn runPresent(plan: *const pl.Plan, ps: pl.PresentStep, rt: *const RtStep, g: *const OutGeo, pass: *const pl.PassInfo, shot: ?[]const u8, metal_shot: bool) void {
+fn runPresent(plan: *const pl.Plan, ps: pl.PresentStep, rt: *const RtStep, g: *const OutGeo, pass: *const pl.PassInfo, shot: ?[]const u8, metal_shot: bool, r: Run) void {
     const inputs = ps.inputs[0..ps.n_inputs];
+    if (r.target) |t| {
+        // An editor view: the final image goes into the view's own RGBA8 target.
+        var pa = sg.PassAction{};
+        pa.colors[0] = .{ .load_action = if (ps.first) .CLEAR else .LOAD, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 1 } };
+        var att = sg.Attachments{};
+        att.colors[0] = t.att;
+        sg.beginPass(.{ .action = pa, .attachments = att });
+        setViewport(g);
+        drawEffectFullscreen(ps.effect, pass, inputs, rt.pipe_off, g);
+        if (r.overlays) for (ps.overlay[0..ps.n_overlay]) |cid| drawBatches(batches[cid].items, rt.sprite, g.xf_screen, null, g, &canvases[cid], false);
+        sg.endPass();
+        return;
+    }
     if (metal_shot) {
         var pa = sg.PassAction{};
         pa.colors[0] = .{ .load_action = if (ps.first) .CLEAR else .LOAD, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 1 } };
@@ -1321,7 +1492,35 @@ pub fn endFrame() void {
     const h = &(host orelse return);
     if (h.generation != active_gen) activate();
     const plan = &h.plan;
-    realizeSlots();
+
+    // What to run: the window, or in the editor each visible view panel.
+    var runs: [max_views]Run = undefined;
+    var n_runs: usize = 0;
+    if (editor_mode) {
+        for (&view_slots, 0..) |*vs, i| {
+            if (!vs.active) continue;
+            const w: f32 = @floatFromInt(vs.run_w);
+            const hh: f32 = @floatFromInt(vs.run_h);
+            const k = viewScale(vs.run_w, vs.run_h);
+            runs[n_runs] = .{
+                .fb_w = vs.run_w,
+                .fb_h = vs.run_h,
+                .view_w = w / k,
+                .view_h = hh / k,
+                .target = &vs.target,
+                .set = i,
+            };
+            if (vs.req.zoom_px > 0) {
+                runs[n_runs].look = .{ .center = vs.req.center, .zoom = vs.req.zoom_px / k };
+                runs[n_runs].mask = worldOnlyMask(plan);
+                runs[n_runs].overlays = false;
+            }
+            n_runs += 1;
+        }
+    } else {
+        runs[0] = .{ .fb_w = fb_w, .fb_h = fb_h, .view_w = view_w, .view_h = view_h };
+        n_runs = 1;
+    }
 
     // Pack every canvas that a pass draws into one vertex stream.
     const zpack = prof.zone("gfx.pack");
@@ -1329,18 +1528,20 @@ pub fn endFrame() void {
     for (0..max_canvases) |i| {
         if (plan.canvas_used[i]) flatten(&canvases[i], &batches[i]);
     }
-    computeGeo(plan);
+    for (runs[0..n_runs], 0..) |r, ri| computeGeo(plan, &geos[ri], r);
     const light_first: u32 = @intCast(frame_verts.items.len);
     for (lights.items) |l| {
         const r = l.radius;
         const p = [6]Vec2{ l.pos.add(v2(-r, -r)), l.pos.add(v2(r, -r)), l.pos.add(v2(r, r)), l.pos.add(v2(-r, -r)), l.pos.add(v2(r, r)), l.pos.add(v2(-r, r)) };
         for (p) |q| frame_verts.append(alloc, .{ .x = q.x, .y = q.y, .u = 0, .v = 0, .r = 0, .g = 0, .b = 0, .a = 0 }) catch @panic("oom");
     }
-    for (0..plan.outputs) |o| {
-        const g = &geo[o];
-        g.quad_screen = pushQuad(.{}, v2(g.vw, g.vh));
-        const half = v2(g.vw, g.vh).scale(0.5 / g.zoom);
-        g.quad_world = pushQuad(g.eye.sub(half), g.eye.add(half));
+    for (0..n_runs) |ri| {
+        for (0..plan.outputs) |o| {
+            const g = &geos[ri][o];
+            g.quad_screen = pushQuad(.{}, v2(g.vw, g.vh));
+            const half = v2(g.vw, g.vh).scale(0.5 / g.zoom);
+            g.quad_world = pushQuad(g.eye.sub(half), g.eye.add(half));
+        }
     }
     if (frame_verts.items.len > vbuf_cap) growVbuf(frame_verts.items.len);
     if (frame_verts.items.len > vbuf_cap) {
@@ -1351,33 +1552,66 @@ pub fn endFrame() void {
     zpack.end();
 
     const shot = shotPeek();
-    const metal_shot = shot != null and is_metal;
+    const metal_shot = shot != null and is_metal and !editor_mode;
     if (metal_shot) rt_shot.make(fb_w, fb_h, .RGBA8);
 
-    for (plan.steps, rt_steps) |*st, *rt| {
-        const zone = prof.zoneNamed(st.zone);
-        defer zone.end();
-        const g = &geo[st.output];
-        switch (st.data) {
-            .canvas => |cs| {
-                if (st.begin) beginOffscreen(cs.targets[0..cs.n_targets]);
-                if (pl.visible(cs, g.mask)) {
-                    const world = cs.space == .world;
-                    drawBatches(batches[cs.canvas].items, rt.sprite, if (world) g.xf_world else g.xf_screen, rt, g, &canvases[cs.canvas], world);
-                }
-                if (st.end) sg.endPass();
-            },
-            .lights => |ls| {
-                if (st.begin) beginOffscreen(&.{ls.target});
-                runLights(rt, g, light_first);
-                if (st.end) sg.endPass();
-            },
-            .fullscreen => |fs| {
-                if (st.begin) beginOffscreen(&.{fs.target});
-                drawEffectFullscreen(fs.effect, &plan.passes[st.pass], fs.inputs[0..fs.n_inputs], rt.pipe, g);
-                if (st.end) sg.endPass();
-            },
-            .present => |ps| runPresent(plan, ps, rt, g, &plan.passes[st.pass], shot, metal_shot),
+    const saved = .{ fb_w, fb_h, view_w, view_h };
+    for (runs[0..n_runs], 0..) |r, ri| {
+        // The helpers below read the size of the image they draw into from these.
+        fb_w = r.fb_w;
+        fb_h = r.fb_h;
+        view_w = r.view_w;
+        view_h = r.view_h;
+        slot_imgs = slot_sets[r.set];
+        realizeSlots();
+        for (plan.steps, rt_steps) |*st, *rt| {
+            if (editor_mode and st.output != 0) continue;
+            const zone = prof.zoneNamed(st.zone);
+            defer zone.end();
+            const g = &geos[ri][st.output];
+            switch (st.data) {
+                .canvas => |cs| {
+                    if (st.begin) beginOffscreen(cs.targets[0..cs.n_targets]);
+                    if (pl.visible(cs, g.mask)) {
+                        const world = cs.space == .world;
+                        drawBatches(batches[cs.canvas].items, rt.sprite, if (world) g.xf_world else g.xf_screen, rt, g, &canvases[cs.canvas], world);
+                    }
+                    if (st.end) sg.endPass();
+                },
+                .lights => |ls| {
+                    if (st.begin) beginOffscreen(&.{ls.target});
+                    runLights(rt, g, light_first);
+                    if (st.end) sg.endPass();
+                },
+                .fullscreen => |fs| {
+                    if (st.begin) beginOffscreen(&.{fs.target});
+                    drawEffectFullscreen(fs.effect, &plan.passes[st.pass], fs.inputs[0..fs.n_inputs], rt.pipe, g);
+                    if (st.end) sg.endPass();
+                },
+                .present => |ps| runPresent(plan, ps, rt, g, &plan.passes[st.pass], shot, metal_shot, r),
+            }
+        }
+    }
+    fb_w = saved[0];
+    fb_h = saved[1];
+    view_w = saved[2];
+    view_h = saved[3];
+    slot_imgs = slot_sets[0];
+
+    // The editor draws its interface over the views, into the window.
+    var editor_shot = false;
+    if (editor_mode) {
+        if (post_frame) |f| {
+            const ww = sapp.width();
+            const wh = sapp.height();
+            var tgt: ShotTarget = .{ .w = ww, .h = wh };
+            if (shot != null and is_metal) {
+                rt_shot.make(ww, wh, shot_format);
+                tgt.att = rt_shot.att;
+                tgt.depth = ensureShotDepth(ww, wh);
+                editor_shot = true;
+            } else if (shot) |path| tgt.gl_path = path;
+            f(post_ctx, tgt);
         }
     }
 
@@ -1407,7 +1641,7 @@ pub fn endFrame() void {
     if (shot) |path| {
         // Its own zone: the blocking readback and PNG encode would otherwise skew gfx.commit.
         const zshot = prof.zone("gfx.screenshot");
-        if (metal_shot) readbackMetal(path);
+        if (metal_shot or editor_shot) readbackMetal(path, editor_shot and shot_format == .BGRA8);
         shotPop();
         zshot.end();
     }

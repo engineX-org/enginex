@@ -37,6 +37,7 @@ zig build test-ecs                              # only the ECS tests, both entit
 zig build test-scene                            # scene tests and Courier's scene file (-Doptimize=ReleaseFast adds the 10k load timing)
 zig build run -- --scene-fmt=src/game/scenes/chapter1.zon   # rewrite a scene file in canonical form
 zig build check-cross                           # compile engine, game and tests for Windows and Linux
+zig build run -- --editor                       # the scene editor (see "Editor")
 ```
 
 `--lockstep` runs exactly one tick per rendered frame and ignores the wall clock, so
@@ -587,6 +588,122 @@ const gone = try scene.removedOf(&world, &prefabs, e);      // EntrySet of remov
 (`"inner.x"`); arrays, slices, optionals, unions and `Vec2`, `Color`, `Rect` count as one value.
 It costs a scan of the component's layers, so ask for what is on screen. `scene.nodeOf` returns the
 prefab node (`Template`, node index, instance root) an entity was made from.
+
+## Editor
+
+`engine.editor` is a scene editor that wraps a game: `zig build run -- --editor`
+for Courier.
+It edits the scene file the game loads, with the game's own component types.
+
+```sh
+zig build run -- --editor                 # Debug builds have the editor
+zig build -Doptimize=ReleaseFast -Deditor=true    # a Release build with it
+zig build -Deditor=false                  # no editor files, no Dear ImGui in the binary
+zig build test-editor                     # the editor tests, without a window
+```
+
+`-Deditor` defaults to true for Debug and false otherwise. Without it every
+editor file, Dear
+ImGui and the cimgui bindings stay out of the build, and `engine.editor` is an
+empty struct.
+`zig build check-cross` passes with both settings. Dear ImGui (docking branch,
+MIT) comes from
+floooh/dcimgui, pinned by commit in `build.zig.zon`, and drives sokol through
+`sokol_imgui`.
+
+Panels, docked like Unity's: Hierarchy left, Scene (with a Game tab) in the
+middle, Inspector right,
+Assets, Console and Profiler below. The first run builds this layout in code;
+after that
+`imgui.ini` in the app's user data folder (`platform/paths.zig`) keeps the
+user's. View, Reset layout
+goes back.
+
+| Panel | What it does |
+|---|---|
+| Scene | The world through the game's render graph, with an editor camera (middle mouse or Space and left drag pans, the wheel zooms at the cursor, F frames the selection), a grid, outlines of colliders and triggers, click to select (click again on the same spot to cycle through what lies there), drag to move. Hold Ctrl (Cmd) to snap to the grid; the step is in the toolbar |
+| Game | What the game's camera shows, with its HUD, drawn for the size of the panel |
+| Hierarchy | Entities that have a scene id, as a tree by `ChildOf`; prefab instances are marked. Select, rename (double click or F2), duplicate (Ctrl+D), delete (Del), create, drop a prefab |
+| Inspector | Every registered component of the selection, from the registry's `Field` tree: ints, floats, bools, enums, `Vec2`, colours, rectangles, arrays, optionals, nested structs, strings, entity pickers. Hints (`min`, `max`, `step`) apply. A field that overrides its prefab is drawn bold with an R button that reverts it. Components the game derives are read-only. Add and remove components |
+| Assets | The `.zon` files below the source directory; drag a prefab into the Scene view |
+| Console | The editor's messages, scene load warnings and errors, and sokol's log |
+| Profiler | `engine.profiler` data: frame times, GPU time, the busiest zones |
+
+Toolbar: Play, Pause, Stop. Play saves the scene to memory, builds the game from
+it and runs
+its normal tick. Stop builds the scene again from that copy, so nothing the game
+did stays. Edits and
+saving are off while it runs. Ctrl+S writes the scene file in the source
+directory; saving an
+unedited scene gives the same bytes as the file. Ctrl+Z, Ctrl+Shift+Z undo and
+redo, also across
+Play and Stop.
+
+### Opting in
+
+A game implements a few methods and passes them in `main`:
+
+```zig
+pub fn editorWorld(g: *Game) *ecs.World
+pub fn editorScene(g: *Game) engine.editor.SceneRefs          // .{ .prefabs = &g.prefabs, .loaded = &g.scene_loaded.? }
+pub fn editorReload(g: *Game, bytes: []const u8) void         // tear down, rebuild from these scene bytes
+// optional
+pub fn editorFinalize(g: *Game, e: ecs.Entity) engine.editor.Rebuild   // after an edit; .scene asks for a rebuild
+pub fn editorPlay(g: *Game) void                              // after Play rebuilt the scene (skip a title screen)
+pub fn editorShapes(g: *Game, e: ecs.Entity, out: *engine.editor.ShapeList) void  // outlines to draw and pick by
+```
+
+```zig
+if (comptime engine.build_options.editor) {
+    if (hasFlag(args, "editor")) return engine.editor.run(app_game, app_config, .{
+        .host = engine.editor.Host.from(Game, &game),
+        .scene_path = "scenes/chapter1.zon",
+        .source_dir = "src/game",
+        .grid = 48,
+    });
+}
+```
+
+`editorReload` must read `bytes` instead of the file for every later load;
+Courier does it in
+`scene_load.zig` (`setOverride`) and `editor_support.zig`. `editorFinalize`
+returns `.scene` when the
+edit changes what other entities derive from (Courier's solids, zones, spawn
+points); the editor then
+rebuilds once the edit ends, not on every frame of a drag.
+Without `editorShapes` an entity shows as a point at its `Transform2D`.
+
+### How it works
+
+- Undo. A field edit is a command with the scene id, the component and its bytes
+  before and after;
+  a drag or typing merges into one. Bytes own their strings and name entities by
+  scene id, so they
+  survive a rebuild. Create, duplicate, delete, add or remove a component and
+  add a prefab store
+  the scene text before and after and hand it to `editorReload`. `doc.zig` holds
+  all commands and
+  has no ImGui, so `editor/tests.zig` and `courier --headless --editor-probe`
+  drive them directly.
+- Rendering. `gfx.requestView` asks for a view; with an editor the graph runs
+  once per visible view into
+  its own RGBA8 image (`gfx.viewImage`), and the interface is drawn into the
+  window afterwards
+  (`gfx.post_frame`). The Scene view has its own camera and draws the world
+  layers only (layers the
+  graph draws in screen space, like the background, foreground and HUD, are laid
+  out for the game's
+  camera). The Game view's size is the size the game records its frame for.
+- Screenshots (`gfx.requestScreenshot`) of an editor frame capture the whole
+  window (Metal and GL).
+  `--editor-shots=<dir> --editor-select=<id>` plays a short scripted session and
+  saves three.
+- Optionals, unions and sparse enums are edited through accessors the registry generates in `Field` (`opt`, `un`, `values`), not by layout.
+- Limits: slices cannot be resized, a node of a
+  prefab tree cannot be
+  deleted on its own, prefab files are not edited, and `zig build run --
+  --editor` needs the working
+  directory to be `engine/`.
 
 ## Input and gamepads
 

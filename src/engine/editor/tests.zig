@@ -1,0 +1,589 @@
+//! Editor tests without a window or ImGui: they drive the document's command API the way the panels
+//! do and assert on the saved scene text and the world. Names start with "editor:".
+const std = @import("std");
+const stm = @import("sokol").time;
+const m = @import("../math.zig");
+const ecs = @import("../ecs/ecs.zig");
+const physics = @import("../physics/physics.zig");
+const scene = @import("../scene/scene.zig");
+const fileio = @import("../fileio.zig");
+const host_mod = @import("host.zig");
+const doc_mod = @import("doc.zig");
+const fields = @import("fields.zig");
+
+const alloc = std.testing.allocator;
+const Entity = ecs.Entity;
+const Vec2 = m.Vec2;
+const Doc = doc_mod.Doc;
+
+// ---------------------------------------------------------------------------- a small game
+
+const Transform2D = physics.Transform2D;
+const ChildOf = physics.ChildOf;
+const LampMode = enum { soft, hard, flicker };
+
+const Lamp = struct {
+    color: m.Color = .white,
+    energy: f32 = 1,
+    label: []const u8 = "",
+    boost: ?f32 = null,
+    mode: LampMode = .soft,
+    offset: Vec2 = .{},
+    runtime: f32 = 0,
+
+    pub const scene_skip = .{"runtime"};
+    pub const scene_hints = .{ .energy = .{ .min = 0, .max = 4, .step = 0.1 } };
+};
+
+/// Its position comes from `tiles`, like Courier's solids: the transform is derived.
+const Wall = struct {
+    tiles: m.Rect = .{ .size = .{ .x = 1, .y = 1 } },
+    rect: m.Rect = .{},
+
+    pub const scene_skip = .{"rect"};
+    pub const scene_derives = .{Transform2D};
+};
+
+const Switch = struct { lamp: Entity = Entity.null_entity };
+
+const Sparse = enum(u8) { low = 3, mid = 10, high = 200 };
+const Shape = union(enum) { none, circle: f32, box: Vec2 };
+/// A sparse enum, optionals of a bool and an enum, and a union.
+const Gizmo = struct {
+    level: Sparse = .mid,
+    flag: ?bool = null,
+    kind: ?Sparse = null,
+    shape: Shape = .none,
+};
+
+var reg_storage: scene.Registry = undefined;
+var reg_ready = false;
+
+fn registry() *const scene.Registry {
+    if (!reg_ready) {
+        reg_storage = scene.Registry.init(.{ Transform2D, ChildOf, Lamp, Wall, Switch, Gizmo });
+        reg_ready = true;
+    }
+    return &reg_storage;
+}
+
+const torch_prefab: [:0]const u8 =
+    \\.{ .version = 1, .components = .{
+    \\    .Transform2D = .{},
+    \\    .Lamp = .{ .energy = 2, .label = "torch" },
+    \\} }
+;
+
+const prefab_files = [_]scene.EmbeddedFile{.{ .path = "prefabs/torch.zon", .bytes = torch_prefab }};
+const prefab_source: scene.EmbeddedSource = .{ .files = &prefab_files };
+
+const scene_text =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{
+    \\            .id = 1,
+    \\            .name = "wall",
+    \\            .components = .{
+    \\                .Wall = .{ .tiles = .{ 2, 3, 4, 1 } },
+    \\            },
+    \\        },
+    \\        .{
+    \\            .id = 2,
+    \\            .name = "lamp",
+    \\            .components = .{
+    \\                .Transform2D = .{ .pos = .{ 100, 50 } },
+    \\                .Lamp = .{ .color = "ffb36b", .energy = 1.5, .label = "hall", .boost = 0.5, .mode = .hard },
+    \\            },
+    \\        },
+    \\        .{
+    \\            .id = 3,
+    \\            .prefab = "prefabs/torch.zon",
+    \\            .components = .{
+    \\                .Transform2D = .{ .pos = .{ 300, 40 } },
+    \\                .Lamp = .{ .energy = 3 },
+    \\            },
+    \\        },
+    \\        .{
+    \\            .id = 4,
+    \\            .name = "button",
+    \\            .components = .{
+    \\                .Transform2D = .{ .pos = .{ 10, 10 } },
+    \\                .Switch = .{ .lamp = 2 },
+    \\            },
+    \\        },
+    \\        .{
+    \\            .id = 5,
+    \\            .name = "child",
+    \\            .components = .{
+    \\                .Transform2D = .{ .pos = .{ 1, 1 } },
+    \\                .ChildOf = .{ .parent = 2 },
+    \\            },
+    \\        },
+    \\    },
+    \\}
+    \\
+;
+
+/// A game in miniature: a world, a scene and the methods the editor's host needs.
+const Game = struct {
+    world: ecs.World,
+    prefabs: scene.Prefabs,
+    loaded: scene.LoadResult,
+    finalized: u32 = 0,
+    reloads: u32 = 0,
+    played: u32 = 0,
+
+    fn create(g: *Game, text: []const u8) !void {
+        g.world = try ecs.World.init(alloc, .{ .threads = 0 });
+        const z = try scene.loader_dupeZ(alloc, text);
+        defer alloc.free(z);
+        var diag: scene.Diag = .{};
+        g.loaded = scene.loadBytes(&g.world, &g.prefabs, "scenes/t.zon", z, .{ .diag = &diag }) catch |err| {
+            std.debug.print("{s}\n", .{diag.message()});
+            return err;
+        };
+        g.derive();
+    }
+
+    fn init(g: *Game) !void {
+        g.prefabs = scene.Prefabs.init(alloc, registry(), prefab_source.source());
+        g.finalized = 0;
+        g.reloads = 0;
+        g.played = 0;
+        try g.create(scene_text);
+    }
+
+    fn deinit(g: *Game) void {
+        g.loaded.deinit();
+        g.world.deinit();
+        g.prefabs.deinit();
+    }
+
+    /// What the game derives from `Wall.tiles`: the transform and the pixel rectangle.
+    fn derive(g: *Game) void {
+        var q = g.world.query(.{ *Wall, *Transform2D }).chunks();
+        while (q.next()) |ch| {
+            for (ch.slice(Wall), ch.slice(Transform2D)) |*w, *t| {
+                w.rect = .{ .pos = w.tiles.pos.scale(48), .size = w.tiles.size.scale(48) };
+                t.pos = w.rect.center();
+            }
+        }
+    }
+
+    pub fn editorWorld(g: *Game) *ecs.World {
+        return &g.world;
+    }
+    pub fn editorScene(g: *Game) host_mod.SceneRefs {
+        return .{ .prefabs = &g.prefabs, .loaded = &g.loaded };
+    }
+    pub fn editorReload(g: *Game, bytes: []const u8) void {
+        g.loaded.deinit();
+        g.world.deinit();
+        g.create(bytes) catch @panic("the editor handed over a scene that does not load");
+        g.reloads += 1;
+    }
+    pub fn editorFinalize(g: *Game, e: Entity) host_mod.Rebuild {
+        g.finalized += 1;
+        if (g.world.has(Wall, e)) return .scene;
+        return .none;
+    }
+    pub fn editorPlay(g: *Game) void {
+        g.played += 1;
+    }
+};
+
+var clock_ready = false;
+
+const Fixture = struct {
+    game: *Game,
+    doc: Doc,
+    dir: []const u8,
+
+    fn init() !Fixture {
+        if (!clock_ready) {
+            stm.setup();
+            clock_ready = true;
+        }
+        const game = try alloc.create(Game);
+        errdefer alloc.destroy(game);
+        try game.init();
+        return .{
+            .game = game,
+            .doc = Doc.init(alloc, host_mod.Host.from(Game, game), .{ .scene_path = "scenes/t.zon", .source_dir = ".zig-cache/editor_test" }),
+            .dir = ".zig-cache/editor_test",
+        };
+    }
+
+    fn deinit(f: *Fixture) void {
+        f.doc.deinit();
+        f.game.deinit();
+        alloc.destroy(f.game);
+    }
+
+    fn text(f: *Fixture) ![]u8 {
+        return f.doc.sceneBytes();
+    }
+
+    fn expectText(f: *Fixture, want: []const u8) !void {
+        const got = try f.text();
+        defer alloc.free(got);
+        try std.testing.expectEqualStrings(want, got);
+    }
+};
+
+// ---------------------------------------------------------------------------- tests
+
+test "editor: saving without edits writes the bytes the scene was loaded from" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try f.expectText(scene_text);
+    try f.doc.save();
+    const path = ".zig-cache/editor_test/scenes/t.zon";
+    const on_disk = fileio.readFile(path) orelse return error.TestUnexpectedResult;
+    defer fileio.alloc.free(on_disk);
+    try std.testing.expectEqualStrings(scene_text, on_disk);
+    try std.testing.expect(!f.doc.dirty);
+}
+
+test "editor: set a field, undo and redo give back the scene text" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    f.doc.select(2);
+    try f.doc.setField(2, "Lamp", "energy", @as(f32, 4));
+    try std.testing.expectEqual(@as(f32, 4), try f.doc.getField(f32, 2, "Lamp", "energy"));
+    try std.testing.expect(f.doc.dirty);
+    const edited = try f.text();
+    defer alloc.free(edited);
+    try std.testing.expect(std.mem.indexOf(u8, edited, ".energy = 4,") != null);
+    try std.testing.expect(f.game.finalized > 0);
+
+    try f.doc.undo();
+    try f.expectText(scene_text);
+    try f.doc.redo();
+    try f.expectText(edited);
+    try f.doc.undo();
+    try f.expectText(scene_text);
+    // Nothing left to undo: a second undo changes nothing.
+    try f.doc.undo();
+    try f.expectText(scene_text);
+}
+
+test "editor: every field kind can be set and read back" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try f.doc.setField(2, "Lamp", "mode", LampMode.flicker);
+    try f.doc.setField(2, "Lamp", "offset", Vec2{ .x = 3, .y = -4 });
+    try f.doc.setField(2, "Lamp", "color", m.Color.rgb(1, 0, 0));
+    try f.doc.setField(2, "Lamp", "label", "a new label");
+    try f.doc.setField(2, "Lamp", "boost", @as(?f32, 2.5));
+    try std.testing.expectEqual(LampMode.flicker, try f.doc.getField(LampMode, 2, "Lamp", "mode"));
+    try std.testing.expectEqual(@as(f32, -4), (try f.doc.getField(Vec2, 2, "Lamp", "offset")).y);
+    try std.testing.expectEqualStrings("a new label", try f.doc.getString(2, "Lamp", "label"));
+    try std.testing.expectEqual(@as(?f32, 2.5), try f.doc.getField(?f32, 2, "Lamp", "boost"));
+    const t = try f.text();
+    defer alloc.free(t);
+    try std.testing.expect(std.mem.indexOf(u8, t, ".label = \"a new label\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, t, ".boost = 2.5") != null);
+    try std.testing.expect(std.mem.indexOf(u8, t, ".mode = .flicker") != null);
+    // The optional field is addressed the way the inspector does it.
+    const entry = f.doc.entryIndex("Lamp").?;
+    const loc = fields.locate(&f.doc.reg.entries[entry].fields, "boost").?;
+    const bytes = f.doc.world().componentBytes(f.doc.entity(2).?, f.doc.reg.ids[entry]).?;
+    try std.testing.expect(fields.optionalPresent(loc.field, bytes[loc.offset..]));
+    // Wrong value types are refused.
+    try std.testing.expectError(error.WrongValueSize, f.doc.setField(2, "Lamp", "energy", @as(u8, 1)));
+    try std.testing.expectError(error.NoSuchField, f.doc.setField(2, "Lamp", "nope", @as(f32, 1)));
+    try std.testing.expectError(error.NoSuchComponent, f.doc.setField(2, "Nope", "x", @as(f32, 1)));
+    // Five edits, five undo steps.
+    for (0..5) |_| try f.doc.undo();
+    try f.expectText(scene_text);
+}
+
+test "editor: a drag is one undo step" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    const entry = f.doc.entryIndex("Lamp").?;
+    const e = f.doc.entity(2).?;
+    const loc = fields.locate(&f.doc.reg.entries[entry].fields, "energy").?;
+    const before = try f.doc.takeBefore(e, entry);
+    defer f.doc.freeBytes(before);
+    const live = f.doc.world().componentBytes(e, f.doc.reg.ids[entry]).?;
+    for ([_]f32{ 1.6, 1.7, 1.9, 2.4 }) |v| {
+        @memcpy(live[loc.offset..][0..4], std.mem.asBytes(&v));
+        try f.doc.commit(2, entry, before, true, "Edit");
+    }
+    try f.doc.closeEdit();
+    try std.testing.expectEqual(@as(usize, 1), f.doc.undo_stack.items.len);
+    try f.doc.undo();
+    try f.expectText(scene_text);
+    try f.doc.redo();
+    try std.testing.expectEqual(@as(f32, 2.4), try f.doc.getField(f32, 2, "Lamp", "energy"));
+}
+
+test "editor: moving an entity edits its transform, and a derived transform refuses" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try f.doc.setPos(2, .{ .x = 7, .y = 8 }, false);
+    try f.doc.setPos(2, .{ .x = 9, .y = 8 }, true);
+    try f.doc.closeEdit();
+    try std.testing.expectEqual(@as(f32, 9), (try f.doc.getField(Vec2, 2, "Transform2D", "pos")).x);
+    try std.testing.expectEqual(@as(usize, 1), f.doc.undo_stack.items.len);
+    try std.testing.expectError(error.IsDerived, f.doc.setPos(1, .{ .x = 1, .y = 1 }, false));
+    try f.doc.undo();
+    try f.expectText(scene_text);
+}
+
+test "editor: a field of a prefab instance shows as an override and reverts" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    const e = f.doc.entity(3).?;
+    const lamp = f.doc.entryIndex("Lamp").?;
+    const prefabs = f.doc.refs().prefabs;
+    const w = f.doc.world();
+    try std.testing.expectEqual(scene.OriginKind.overridden, (try scene.originOf(w, prefabs, e, lamp, "energy")).kind);
+    try std.testing.expectEqual(scene.OriginKind.inherited, (try scene.originOf(w, prefabs, e, lamp, "label")).kind);
+    try f.doc.setField(3, "Lamp", "label", "changed");
+    try std.testing.expectEqual(scene.OriginKind.overridden, (try scene.originOf(w, prefabs, e, lamp, "label")).kind);
+    try f.doc.revert(3, "Lamp", "label");
+    try std.testing.expectEqual(scene.OriginKind.inherited, (try scene.originOf(w, prefabs, e, lamp, "label")).kind);
+    try std.testing.expectEqualStrings("torch", try f.doc.getString(3, "Lamp", "label"));
+    try f.doc.revert(3, "Lamp", "energy");
+    try std.testing.expectEqual(@as(f32, 2), try f.doc.getField(f32, 3, "Lamp", "energy"));
+    // The scene file shows no override of the lamp any more.
+    const t = try f.text();
+    defer alloc.free(t);
+    try std.testing.expect(std.mem.indexOf(u8, t, ".Lamp = .{ .energy") == null);
+    try std.testing.expectError(error.NothingToRevert, f.doc.revert(2, "Lamp", "energy"));
+}
+
+test "editor: add and remove a component, derived components are read-only" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try f.doc.addComponent(4, "Lamp");
+    try std.testing.expect(f.doc.world().has(Lamp, f.doc.entity(4).?));
+    try std.testing.expectError(error.HasComponent, f.doc.addComponent(4, "Lamp"));
+    try f.doc.setField(4, "Lamp", "energy", @as(f32, 9));
+    try f.doc.removeComponent(4, "Lamp");
+    try std.testing.expect(!f.doc.world().has(Lamp, f.doc.entity(4).?));
+    try std.testing.expectError(error.LacksComponent, f.doc.removeComponent(4, "Lamp"));
+    // Wall derives the transform: it is not the file's, so it cannot be removed on its own.
+    const wall = f.doc.entity(1).?;
+    try std.testing.expect(f.doc.isDerived(wall, f.doc.entryIndex("Transform2D").?));
+    try std.testing.expect(!f.doc.isDerived(wall, f.doc.entryIndex("Wall").?));
+    try std.testing.expectError(error.IsDerived, f.doc.removeComponent(1, "Transform2D"));
+    // Undo the lot.
+    try f.doc.undo();
+    try f.doc.undo();
+    try f.doc.undo();
+    try f.expectText(scene_text);
+    try std.testing.expect(!f.doc.world().has(Lamp, f.doc.entity(4).?));
+}
+
+test "editor: removing a prefab component is saved as .remove and restores" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try f.doc.removeComponent(3, "Lamp");
+    const t = try f.text();
+    defer alloc.free(t);
+    try std.testing.expect(std.mem.indexOf(u8, t, ".remove = .{ .Lamp }") != null);
+    // Restoring brings back the prefab's values, so the entity's override (energy 3) is gone.
+    try f.doc.restoreComponent(3, "Lamp");
+    try std.testing.expectEqual(@as(f32, 2), try f.doc.getField(f32, 3, "Lamp", "energy"));
+    const t2 = try f.text();
+    defer alloc.free(t2);
+    try std.testing.expect(std.mem.indexOf(u8, t2, ".remove") == null);
+    try std.testing.expect(std.mem.indexOf(u8, t2, ".energy = 3") == null);
+    try f.doc.undo();
+    try f.doc.undo();
+    try f.expectText(scene_text);
+}
+
+test "editor: create, rename, duplicate and delete take fresh ids and undo" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    const made = try f.doc.createEntity("marker");
+    try std.testing.expectEqual(@as(u32, 6), made);
+    try std.testing.expectEqual(@as(?u32, 6), f.doc.selected);
+    try std.testing.expect(f.doc.world().has(Transform2D, f.doc.entity(6).?));
+    try f.doc.rename(6, "renamed");
+    try std.testing.expectEqualStrings("renamed", f.doc.world().get(scene.Name, f.doc.entity(6).?).?.str);
+
+    // Duplicating a prefab instance appends a new id and keeps the overrides.
+    const dup = try f.doc.duplicateEntity(3);
+    try std.testing.expectEqual(@as(u32, 7), dup);
+    try std.testing.expectEqual(@as(f32, 3), try f.doc.getField(f32, 7, "Lamp", "energy"));
+    // Duplicating an entity that refers to another keeps the reference.
+    const dup_button = try f.doc.duplicateEntity(4);
+    const target = f.doc.world().get(Switch, f.doc.entity(dup_button).?).?.lamp;
+    try std.testing.expectEqual(@as(?u32, 2), f.doc.sidOf(target));
+    try std.testing.expectEqualStrings("button copy", f.doc.world().get(scene.Name, f.doc.entity(dup_button).?).?.str);
+
+    // Deleting the lamp takes its ChildOf child with it and nulls the reference of the switch.
+    try f.doc.deleteEntity(2);
+    try std.testing.expect(f.doc.entity(2) == null);
+    try std.testing.expect(f.doc.entity(5) == null);
+    try std.testing.expect(f.doc.world().get(Switch, f.doc.entity(4).?).?.lamp.isNull());
+
+    // Undo each step, back to the loaded text.
+    try f.doc.undo(); // delete
+    try std.testing.expect(f.doc.entity(2) != null and f.doc.entity(5) != null);
+    try std.testing.expectEqual(@as(?u32, 2), f.doc.sidOf(f.doc.world().get(Switch, f.doc.entity(4).?).?.lamp));
+    try f.doc.undo(); // duplicate button
+    try f.doc.undo(); // duplicate torch
+    try f.doc.undo(); // rename
+    try f.doc.undo(); // create
+    try f.expectText(scene_text);
+    // And forward again.
+    for (0..5) |_| try f.doc.redo();
+    try std.testing.expect(f.doc.entity(2) == null);
+    try std.testing.expect(f.doc.entity(6) != null and f.doc.entity(7) != null);
+}
+
+test "editor: an earlier field edit still undoes after the world was rebuilt" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try f.doc.setField(2, "Lamp", "label", "kept");
+    try f.doc.setField(4, "Switch", "lamp", f.doc.entity(3).?);
+    try f.doc.deleteEntity(1);
+    try f.doc.undo(); // delete: rebuilds the world, the strings of the old one are gone
+    try f.doc.undo(); // the switch points at the lamp again
+    try std.testing.expectEqual(@as(?u32, 2), f.doc.sidOf(f.doc.world().get(Switch, f.doc.entity(4).?).?.lamp));
+    try f.doc.undo(); // the label
+    try f.expectText(scene_text);
+}
+
+test "editor: a prefab instance is made with a fresh id at a position" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    const sid = try f.doc.instantiatePrefab("prefabs/torch.zon", .{ .x = 500, .y = 60 });
+    try std.testing.expectEqual(@as(u32, 6), sid);
+    try std.testing.expectEqual(@as(f32, 500), (try f.doc.getField(Vec2, 6, "Transform2D", "pos")).x);
+    try std.testing.expectEqual(@as(f32, 2), try f.doc.getField(f32, 6, "Lamp", "energy"));
+    const t = try f.text();
+    defer alloc.free(t);
+    try std.testing.expect(std.mem.indexOf(u8, t, ".prefab = \"prefabs/torch.zon\"") != null);
+    try f.doc.undo();
+    try f.expectText(scene_text);
+}
+
+test "editor: play runs the scene and stop brings back what was edited" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try f.doc.setField(2, "Lamp", "energy", @as(f32, 4));
+    const edited = try f.text();
+    defer alloc.free(edited);
+    try f.doc.play();
+    try std.testing.expectEqual(doc_mod.Mode.playing, f.doc.mode);
+    try std.testing.expectEqual(@as(u32, 1), f.game.played);
+    // The game changes the world while it runs.
+    f.doc.world().get(Lamp, f.doc.entity(2).?).?.energy = 0.25;
+    f.doc.world().get(Transform2D, f.doc.entity(2).?).?.pos = .{ .x = -1, .y = -1 };
+    _ = f.doc.world().spawn(.{scene.SceneId{ .id = 99 }});
+    // Edits are refused while it runs, and so is saving.
+    try std.testing.expectError(error.NotInEditMode, f.doc.setField(2, "Lamp", "energy", @as(f32, 1)));
+    try std.testing.expectError(error.NotInEditMode, f.doc.createEntity("x"));
+    try std.testing.expectError(error.NotInEditMode, f.doc.save());
+    try std.testing.expectError(error.NotInEditMode, f.doc.undo());
+    f.doc.setPaused(true);
+    try std.testing.expectEqual(doc_mod.Mode.paused, f.doc.mode);
+    f.doc.setPaused(false);
+    f.doc.stop();
+    try std.testing.expectEqual(doc_mod.Mode.edit, f.doc.mode);
+    try f.expectText(edited);
+    // The undo history survived: the edit made before Play undoes.
+    try f.doc.undo();
+    try f.expectText(scene_text);
+}
+
+test "editor: editing a wall rebuilds the scene after the edit ends" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    const before_reloads = f.game.reloads;
+    try f.doc.setField(1, "Wall", "tiles", m.Rect.r(0, 0, 2, 2));
+    try std.testing.expect(f.game.reloads > before_reloads);
+    // The derived transform follows the new tiles: the centre of 2x2 tiles of 48 px.
+    try std.testing.expectEqual(@as(f32, 48), (try f.doc.getField(Vec2, 1, "Transform2D", "pos")).x);
+    try f.doc.undo();
+    try f.expectText(scene_text);
+    try std.testing.expectEqual(@as(f32, 192), (try f.doc.getField(Vec2, 1, "Transform2D", "pos")).x);
+}
+
+test "editor: listing and labels" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    var items: std.ArrayList(Doc.Item) = .empty;
+    defer items.deinit(alloc);
+    try f.doc.list(&items);
+    try std.testing.expectEqual(@as(usize, 5), items.items.len);
+    try std.testing.expectEqual(@as(u32, 1), items.items[0].sid);
+    var buf: [128]u8 = undefined;
+    try std.testing.expectEqualStrings("lamp  #2", f.doc.labelOf(&buf, items.items[1].e));
+    try std.testing.expectEqualStrings("torch  #3", f.doc.labelOf(&buf, items.items[2].e));
+    try std.testing.expect(f.doc.parentOf(items.items[4].e).?.eql(items.items[1].e));
+}
+
+test "editor: sparse enums, optional bools and enums, and unions go through the field accessors" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try f.doc.addComponent(4, "Gizmo");
+    const entry = f.doc.entryIndex("Gizmo").?;
+    const fld = &f.doc.reg.entries[entry].fields;
+
+    // A sparse enum: the names carry their values.
+    const level = fields.locate(fld, "level").?.field;
+    try std.testing.expectEqual(@as(usize, 3), level.names.len);
+    try std.testing.expectEqual(@as(i64, 200), level.values[2]);
+    try std.testing.expectEqual(@as(?usize, 2), fields.enumIndex(level, 200));
+    try std.testing.expectEqual(@as(?usize, null), fields.enumIndex(level, 4));
+    try f.doc.setField(4, "Gizmo", "level", Sparse.high);
+    const t = try f.text();
+    defer alloc.free(t);
+    try std.testing.expect(std.mem.indexOf(u8, t, ".level = .high") != null);
+
+    // Optionals of a bool and an enum: set, change, clear, with the editor's own calls.
+    const e = f.doc.entity(4).?;
+    const live = f.doc.world().componentBytes(e, f.doc.reg.ids[entry]).?;
+    const flag = fields.locate(fld, "flag").?;
+    const kind = fields.locate(fld, "kind").?;
+    try std.testing.expect(!fields.optionalPresent(flag.field, live[flag.offset..][0..flag.field.size]));
+    var before = try f.doc.takeBefore(e, entry);
+    fields.setOptionalPresent(flag.field, live[flag.offset..][0..flag.field.size], true);
+    fields.optionalPayload(flag.field, live[flag.offset..][0..flag.field.size])[0] = 1;
+    const kp = fields.optionalPayload(kind.field, live[kind.offset..][0..kind.field.size]);
+    fields.writeInt(kind.field.elem.?, kp, 3);
+    try f.doc.commit(4, entry, before, false, "Edit Gizmo");
+    f.doc.freeBytes(before);
+    try f.doc.closeEdit();
+    try std.testing.expectEqual(@as(?bool, true), try f.doc.getField(?bool, 4, "Gizmo", "flag"));
+    try std.testing.expectEqual(@as(?Sparse, .low), try f.doc.getField(?Sparse, 4, "Gizmo", "kind"));
+    const t2 = try f.text();
+    defer alloc.free(t2);
+    try std.testing.expect(std.mem.indexOf(u8, t2, ".flag = true") != null);
+    try std.testing.expect(std.mem.indexOf(u8, t2, ".kind = .low") != null);
+    try f.doc.setField(4, "Gizmo", "flag", @as(?bool, null));
+    try std.testing.expectEqual(@as(?bool, null), try f.doc.getField(?bool, 4, "Gizmo", "flag"));
+
+    // A union: pick a variant and edit its payload.
+    const shape = fields.locate(fld, "shape").?;
+    const sb = live[shape.offset..][0..shape.field.size];
+    try std.testing.expectEqual(@as(usize, 0), fields.unionIndex(shape.field, sb));
+    before = try f.doc.takeBefore(e, entry);
+    fields.setUnionIndex(shape.field, sb, 1);
+    const circle = fields.unionPayload(shape.field, sb);
+    const r: f32 = 2.5;
+    @memcpy(circle[0..4], std.mem.asBytes(&r));
+    try f.doc.commit(4, entry, before, false, "Edit Gizmo");
+    f.doc.freeBytes(before);
+    try f.doc.closeEdit();
+    try std.testing.expectEqual(Shape{ .circle = 2.5 }, try f.doc.getField(Shape, 4, "Gizmo", "shape"));
+    const t3 = try f.text();
+    defer alloc.free(t3);
+    try std.testing.expect(std.mem.indexOf(u8, t3, ".shape = .{ .circle = 2.5 }") != null);
+    try f.doc.setField(4, "Gizmo", "shape", Shape{ .box = .{ .x = 3, .y = 4 } });
+    try std.testing.expectEqual(@as(usize, 2), fields.unionIndex(shape.field, live[shape.offset..][0..shape.field.size]));
+
+    // Every edit undoes.
+    for (0..6) |_| try f.doc.undo();
+    try f.expectText(scene_text);
+}

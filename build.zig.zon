@@ -40,6 +40,10 @@
             .url = "https://github.com/erincatto/box2d/archive/refs/tags/v3.2.0.tar.gz",
             .hash = "box2d-3.2.0-C17qGOHCFwB_HQTlWO3xsKYk6nWkKlqtVMMPng4XYv8w",
         },
+        .cimgui = .{
+            .url = "git+https://github.com/floooh/dcimgui.git#461f457600a70a19001c735a513a2bec4c7caae7",
+            .hash = "cimgui-0.1.0-44ClkVBEnAA-LAAR9o0cUrN7CsKHR5hsMj-Byh7sFJLK",
+        },
     },
     .paths = .{
         "build.zig",
