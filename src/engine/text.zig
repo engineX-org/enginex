@@ -1,0 +1,392 @@
+//! TTF text through one shared signed-distance-field atlas (stb_truetype).
+//! SDF glyphs scale to any size and give Godot-style outlines, shadows and synthetic weight
+//! (the Godot version used variable-font weights, which stb_truetype cannot select).
+const std = @import("std");
+const c = @import("cdeps");
+const gfx = @import("gfx.zig");
+const m = @import("math.zig");
+const fileio = @import("fileio.zig");
+const Vec2 = m.Vec2;
+const Color = m.Color;
+const v2 = m.v2;
+const alloc = fileio.alloc;
+
+const BASE: f32 = 48.0; // atlas glyph em size in pixels
+const PAD: c_int = 10;
+const ONEDGE: u8 = 128;
+const DIST_SCALE: f32 = 128.0 / 10.0;
+const ATLAS: c_int = 2048;
+/// Normalised SDF units per screen pixel at font size S is UNIT / S.
+const UNIT: f32 = BASE * DIST_SCALE / 255.0;
+
+const Glyph = struct {
+    uv0: Vec2,
+    uv1: Vec2,
+    off: Vec2, // top-left offset from the pen at BASE size
+    size: Vec2, // quad size at BASE size
+    advance: f32, // at BASE size
+};
+
+pub const Font = struct {
+    info: c.stbtt_fontinfo = undefined,
+    data: []u8 = &.{},
+    scale: f32 = 1, // font units -> BASE pixels
+    ascent: f32 = 0, // BASE pixels
+    descent: f32 = 0,
+    glyphs: std.AutoHashMapUnmanaged(u21, Glyph) = .empty,
+};
+
+/// Godot FontVariation: a base font with weight (as SDF embolden) and extra glyph spacing.
+pub const FontVar = struct {
+    font: *Font,
+    embolden: f32 = 0,
+    spacing: f32 = 0,
+};
+
+pub const Style = struct {
+    font: *const FontVar,
+    size: f32,
+    color: Color = Color.hex("e8e3d6"),
+    outline_size: f32 = 0,
+    outline_color: Color = Color.black,
+    shadow_color: Color = Color.transparent,
+    shadow_offset: Vec2 = v2(1, 1),
+    shadow_outline: f32 = 1,
+};
+
+var atlas_px: []u8 = &.{};
+pub var atlas: gfx.Texture = .{};
+var pen_x: c_int = 1;
+var pen_y: c_int = 1;
+var row_h: c_int = 0;
+var ready = false;
+/// Fonts live for the whole process. The atlas uploads once, so a font loaded a second time
+/// (for example after a scene reload) must reuse its glyphs, not bake new ones.
+var fonts: std.StringHashMapUnmanaged(*Font) = .empty;
+
+const extra_cps = [_]u21{ 0x2014, 0x2013, 0x2039, 0x203A, 0x2026, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022 };
+
+pub fn loadFont(rel: []const u8) *Font {
+    if (fonts.get(rel)) |cached| return cached;
+    const f = alloc.create(Font) catch @panic("oom");
+    f.* = .{};
+    fonts.put(alloc, alloc.dupe(u8, rel) catch @panic("oom"), f) catch @panic("oom");
+    if (gfx.headless) return f;
+    f.data = fileio.readAsset(rel) orelse {
+        std.debug.print("text: missing font {s}\n", .{rel});
+        return f;
+    };
+    if (atlas_px.len == 0) {
+        atlas_px = alloc.alloc(u8, @intCast(ATLAS * ATLAS)) catch @panic("oom");
+        @memset(atlas_px, 0);
+    }
+    _ = c.stbtt_InitFont(&f.info, f.data.ptr, c.stbtt_GetFontOffsetForIndex(f.data.ptr, 0));
+    f.scale = c.stbtt_ScaleForMappingEmToPixels(&f.info, BASE);
+    var asc: c_int = 0;
+    var desc: c_int = 0;
+    var gap: c_int = 0;
+    c.stbtt_GetFontVMetrics(&f.info, &asc, &desc, &gap);
+    f.ascent = @as(f32, @floatFromInt(asc)) * f.scale;
+    f.descent = @as(f32, @floatFromInt(desc)) * f.scale;
+    var cp: u21 = 32;
+    while (cp < 256) : (cp += 1) {
+        if (cp >= 127 and cp < 160) continue;
+        bake(f, cp);
+    }
+    for (extra_cps) |e| bake(f, e);
+    return f;
+}
+
+fn bake(f: *Font, cp: u21) void {
+    var w: c_int = 0;
+    var h: c_int = 0;
+    var xo: c_int = 0;
+    var yo: c_int = 0;
+    var adv: c_int = 0;
+    var lsb: c_int = 0;
+    c.stbtt_GetCodepointHMetrics(&f.info, cp, &adv, &lsb);
+    const sdf = c.stbtt_GetCodepointSDF(&f.info, f.scale, cp, PAD, ONEDGE, DIST_SCALE, &w, &h, &xo, &yo);
+    var g = Glyph{ .uv0 = .{}, .uv1 = .{}, .off = .{}, .size = .{}, .advance = @as(f32, @floatFromInt(adv)) * f.scale };
+    if (sdf != null) {
+        defer c.stbtt_FreeSDF(sdf, null);
+        if (pen_x + w + 1 >= ATLAS) {
+            pen_x = 1;
+            pen_y += row_h + 1;
+            row_h = 0;
+        }
+        if (pen_y + h + 1 >= ATLAS) {
+            std.debug.print("text: atlas full\n", .{});
+            return;
+        }
+        for (0..@intCast(h)) |row| {
+            const dst = @as(usize, @intCast(pen_y)) * @as(usize, @intCast(ATLAS)) + row * @as(usize, @intCast(ATLAS)) + @as(usize, @intCast(pen_x));
+            @memcpy(atlas_px[dst .. dst + @as(usize, @intCast(w))], sdf[row * @as(usize, @intCast(w)) ..][0..@intCast(w)]);
+        }
+        const af: f32 = @floatFromInt(ATLAS);
+        g.uv0 = v2(@as(f32, @floatFromInt(pen_x)) / af, @as(f32, @floatFromInt(pen_y)) / af);
+        g.uv1 = v2(@as(f32, @floatFromInt(pen_x + w)) / af, @as(f32, @floatFromInt(pen_y + h)) / af);
+        g.off = v2(@floatFromInt(xo), @floatFromInt(yo));
+        g.size = v2(@floatFromInt(w), @floatFromInt(h));
+        pen_x += w + 1;
+        row_h = @max(row_h, h);
+    }
+    f.glyphs.put(alloc, cp, g) catch @panic("oom");
+}
+
+/// Upload the atlas once all fonts are loaded.
+pub fn finish() void {
+    if (gfx.headless or ready) return;
+    atlas = gfx.textureFromPixels(ATLAS, ATLAS, atlas_px, .R8);
+    ready = true;
+}
+
+fn glyphOf(f: *const Font, cp: u21) ?Glyph {
+    return f.glyphs.get(cp) orelse f.glyphs.get('?');
+}
+
+pub fn lineHeight(fv: *const FontVar, size: f32) f32 {
+    return (fv.font.ascent - fv.font.descent) * size / BASE;
+}
+
+pub fn ascent(fv: *const FontVar, size: f32) f32 {
+    return fv.font.ascent * size / BASE;
+}
+
+pub fn measure(fv: *const FontVar, size: f32, s: []const u8) f32 {
+    if (gfx.headless) return @as(f32, @floatFromInt(s.len)) * size * 0.5;
+    var w: f32 = 0;
+    const k = size / BASE;
+    var it = (std.unicode.Utf8View.init(s) catch return 0).iterator();
+    var prev: u21 = 0;
+    while (it.nextCodepoint()) |cp| {
+        if (glyphOf(fv.font, cp)) |g| w += g.advance * k + fv.spacing;
+        if (prev != 0) w += @as(f32, @floatFromInt(c.stbtt_GetCodepointKernAdvance(&fv.font.info, prev, cp))) * fv.font.scale * k;
+        prev = cp;
+    }
+    return w;
+}
+
+/// Draws one line with its box top-left at `pos` (Godot Label line box: ascent + descent).
+/// `max_chars` limits the drawn codepoints (typewriter); returns the pen advance.
+pub fn drawLine(cv: *gfx.Canvas, st: Style, pos: Vec2, s: []const u8, max_chars: ?usize) f32 {
+    if (gfx.headless or !ready) return 0;
+    const pass_count: usize = 3;
+    var w: f32 = 0;
+    for (0..pass_count) |pass| {
+        var col: Color = undefined;
+        var grow: f32 = 0;
+        var off = Vec2{};
+        switch (pass) {
+            0 => {
+                if (st.shadow_color.a <= 0) continue;
+                col = st.shadow_color;
+                grow = st.shadow_outline * 0.25 + st.outline_size * 0.25;
+                off = st.shadow_offset;
+            },
+            1 => {
+                if (st.outline_size <= 0 or st.outline_color.a <= 0) continue;
+                col = st.outline_color;
+                grow = st.outline_size * 0.25;
+            },
+            else => col = st.color,
+        }
+        if (col.a <= 0) continue;
+        w = drawPass(cv, st, pos.add(off), s, max_chars, col, grow);
+    }
+    return w;
+}
+
+fn drawPass(cv: *gfx.Canvas, st: Style, pos: Vec2, s: []const u8, max_chars: ?usize, col: Color, grow: f32) f32 {
+    const fv = st.font;
+    const k = st.size / BASE;
+    const unit = UNIT / st.size;
+    const edge = @max(0.502 - fv.embolden - grow * unit, 0.03);
+    const soft = @max(unit * 0.55 / @max(gfx.pixelScale(), 1.0), 0.004);
+    var x = pos.x;
+    const base_y = pos.y + fv.font.ascent * k;
+    var it = (std.unicode.Utf8View.init(s) catch return 0).iterator();
+    var prev: u21 = 0;
+    var n: usize = 0;
+    while (it.nextCodepoint()) |cp| {
+        if (max_chars) |mc| if (n >= mc) break;
+        n += 1;
+        if (prev != 0) x += @as(f32, @floatFromInt(c.stbtt_GetCodepointKernAdvance(&fv.font.info, prev, cp))) * fv.font.scale * k;
+        prev = cp;
+        const g = glyphOf(fv.font, cp) orelse continue;
+        if (g.size.x > 0) {
+            const p0 = v2(x + g.off.x * k, base_y + g.off.y * k);
+            cv.glyph(&atlas, p0, p0.add(g.size.scale(k)), g.uv0, g.uv1, col, edge, soft);
+        }
+        x += g.advance * k + fv.spacing;
+    }
+    return x - pos.x;
+}
+
+pub const Align = enum { left, center, right };
+
+/// Single- or multi-line label ("\n" separated), aligned inside `width`. Returns the total height.
+pub fn label(cv: *gfx.Canvas, st: Style, pos: Vec2, width: f32, al: Align, s: []const u8) f32 {
+    const lh = lineHeight(st.font, st.size);
+    var y = pos.y;
+    var lines = std.mem.splitScalar(u8, s, '\n');
+    while (lines.next()) |ln| {
+        const w = measure(st.font, st.size, ln);
+        const x = switch (al) {
+            .left => pos.x,
+            .center => pos.x + (width - w) * 0.5,
+            .right => pos.x + width - w,
+        };
+        _ = drawLine(cv, st, v2(x, y), ln, null);
+        y += lh;
+    }
+    return y - pos.y;
+}
+
+pub fn labelHeight(st: Style, s: []const u8) f32 {
+    var n: f32 = 1;
+    for (s) |ch| {
+        if (ch == '\n') n += 1;
+    }
+    return lineHeight(st.font, st.size) * n;
+}
+
+pub fn labelWidth(st: Style, s: []const u8) f32 {
+    var w: f32 = 0;
+    var lines = std.mem.splitScalar(u8, s, '\n');
+    while (lines.next()) |ln| w = @max(w, measure(st.font, st.size, ln));
+    return w;
+}
+
+// ----------------------------------------------------------------------------- rich text
+
+pub const RichStyles = struct {
+    normal: Style,
+    italic: Style,
+    bold: Style,
+    line_separation: f32 = 0,
+};
+
+const Run = struct { text: []const u8, kind: u2 };
+
+/// Number of visible codepoints once [i]/[b] tags are stripped (RichTextLabel total characters).
+pub fn richCharCount(s: []const u8) usize {
+    var n: usize = 0;
+    var i: usize = 0;
+    while (i < s.len) {
+        if (s[i] == '[') {
+            if (std.mem.indexOfScalarPos(u8, s, i, ']')) |e| {
+                i = e + 1;
+                continue;
+            }
+        }
+        const l = std.unicode.utf8ByteSequenceLength(s[i]) catch 1;
+        i += l;
+        n += 1;
+    }
+    return n;
+}
+
+fn parseRuns(s: []const u8, out: *std.ArrayList(Run)) void {
+    var kind: u2 = 0;
+    var i: usize = 0;
+    var start: usize = 0;
+    while (i < s.len) {
+        if (s[i] == '[') {
+            if (std.mem.indexOfScalarPos(u8, s, i, ']')) |e| {
+                const tag = s[i + 1 .. e];
+                if (i > start) out.append(alloc, .{ .text = s[start..i], .kind = kind }) catch {};
+                if (std.mem.eql(u8, tag, "i")) kind = 1 else if (std.mem.eql(u8, tag, "b")) kind = 2 else kind = 0;
+                i = e + 1;
+                start = i;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    if (start < s.len) out.append(alloc, .{ .text = s[start..], .kind = kind }) catch {};
+}
+
+const Word = struct { text: []const u8, kind: u2, w: f32, space_before: bool };
+
+fn styleFor(rs: *const RichStyles, kind: u2) Style {
+    return switch (kind) {
+        1 => rs.italic,
+        2 => rs.bold,
+        else => rs.normal,
+    };
+}
+
+/// Centred, word-wrapped rich text (Godot RichTextLabel with fit_content). Draws when `cv`
+/// is set; returns the content height either way.
+pub fn rich(cv: ?*gfx.Canvas, rs: *const RichStyles, pos: Vec2, width: f32, s: []const u8, visible: ?usize) f32 {
+    var runs: std.ArrayList(Run) = .empty;
+    defer runs.deinit(alloc);
+    parseRuns(s, &runs);
+    var words: std.ArrayList(Word) = .empty;
+    defer words.deinit(alloc);
+    for (runs.items) |r| {
+        var i: usize = 0;
+        var space = r.text.len > 0 and r.text[0] == ' ';
+        while (i < r.text.len) {
+            while (i < r.text.len and r.text[i] == ' ') : (i += 1) space = true;
+            if (i >= r.text.len) break;
+            const st = i;
+            while (i < r.text.len and r.text[i] != ' ') : (i += 1) {}
+            const st2 = styleFor(rs, r.kind);
+            words.append(alloc, .{ .text = r.text[st..i], .kind = r.kind, .w = measure(st2.font, st2.size, r.text[st..i]), .space_before = space and words.items.len > 0 }) catch {};
+            space = false;
+        }
+    }
+    const lh = lineHeight(rs.normal.font, rs.normal.size) + rs.line_separation;
+    var y = pos.y;
+    var i: usize = 0;
+    var shown: usize = 0;
+    while (i < words.items.len) {
+        // Gather one line.
+        var j = i;
+        var w: f32 = 0;
+        while (j < words.items.len) : (j += 1) {
+            const st = styleFor(rs, words.items[j].kind);
+            const sp: f32 = if (words.items[j].space_before and j > i) measure(st.font, st.size, " ") else 0;
+            if (j > i and w + sp + words.items[j].w > width) break;
+            w += sp + words.items[j].w;
+        }
+        if (cv) |canvas| {
+            var x = pos.x + (width - w) * 0.5;
+            for (words.items[i..j], i..) |wd, wi| {
+                const st = styleFor(rs, wd.kind);
+                if (wd.space_before and wi > i) {
+                    x += measure(st.font, st.size, " ");
+                    shown += 1;
+                }
+                const n = std.unicode.utf8CountCodepoints(wd.text) catch wd.text.len;
+                var lim: ?usize = null;
+                if (visible) |vis| {
+                    if (shown >= vis) return y + lh - pos.y;
+                    if (shown + n > vis) lim = vis - shown;
+                }
+                // Align smaller (bold) runs to the shared baseline.
+                const dy = ascent(rs.normal.font, rs.normal.size) - ascent(st.font, st.size);
+                _ = drawLine(canvas, st, v2(x, y + dy), wd.text, lim);
+                x += wd.w;
+                shown += n;
+            }
+        }
+        y += lh;
+        i = j;
+    }
+    return y - pos.y;
+}
+
+test "loading a font twice reuses its glyphs instead of baking new ones" {
+    // Text drawing cannot be observed headless, so this checks the atlas directly.
+    fileio.setAssetRoot("../game");
+    gfx.headless = false;
+    defer gfx.headless = true;
+    const a = loadFont("fonts/Cormorant.ttf");
+    const pen = .{ pen_x, pen_y };
+    const b = loadFont("fonts/Cormorant.ttf");
+    try std.testing.expect(a == b);
+    try std.testing.expect(a.glyphs.count() > 0);
+    try std.testing.expectEqual(pen, .{ pen_x, pen_y });
+}

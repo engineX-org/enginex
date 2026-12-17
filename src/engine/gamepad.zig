@@ -1,0 +1,159 @@
+//! Gamepads with an Xbox-style layout, up to four at once, hot-plugged.
+//!
+//! The engine polls once per physics tick, so `justPressed` means "since the previous tick",
+//! matching the keyboard edges in input.zig. Pads keep their slot while connected; a new pad
+//! takes the first free slot. Backends: macOS GameController (src/engine/gamepad/*.m);
+//! other platforms report no pads until a backend is added behind gamepad_native.h.
+const std = @import("std");
+
+pub const MAX_PADS = 4;
+
+/// Bit order matches GP_BTN_* in gamepad_native.h. Names follow the Xbox layout:
+/// `a` is the bottom face button, `back` is View, `start` is Menu.
+pub const Button = enum(u5) {
+    a,
+    b,
+    x,
+    y,
+    lb,
+    rb,
+    back,
+    start,
+    guide,
+    lstick,
+    rstick,
+    dpad_up,
+    dpad_down,
+    dpad_left,
+    dpad_right,
+};
+
+/// Sticks are -1..1 with y pointing down; triggers are 0..1.
+pub const Axis = enum(u3) { left_x, left_y, right_x, right_y, lt, rt };
+
+const NativePad = extern struct {
+    id: u64,
+    buttons: u32,
+    axes: [6]f32,
+    name: [64]u8,
+};
+extern fn gp_native_poll(out: [*]NativePad, max: c_int) c_int;
+
+pub const Pad = struct {
+    connected: bool = false,
+    id: u64 = 0,
+    name: [64]u8 = @splat(0),
+    buttons: u32 = 0,
+    prev_buttons: u32 = 0,
+    axes: [6]f32 = @splat(0),
+
+    pub fn down(p: *const Pad, b: Button) bool {
+        return p.buttons & bit(b) != 0;
+    }
+    pub fn justPressed(p: *const Pad, b: Button) bool {
+        return p.buttons & bit(b) != 0 and p.prev_buttons & bit(b) == 0;
+    }
+    pub fn justReleased(p: *const Pad, b: Button) bool {
+        return p.buttons & bit(b) == 0 and p.prev_buttons & bit(b) != 0;
+    }
+    pub fn axis(p: *const Pad, a: Axis) f32 {
+        return p.axes[@intFromEnum(a)];
+    }
+    pub fn nameSlice(p: *const Pad) []const u8 {
+        return std.mem.sliceTo(&p.name, 0);
+    }
+};
+
+fn bit(b: Button) u32 {
+    return @as(u32, 1) << @intFromEnum(b);
+}
+
+var pads: [MAX_PADS]Pad = @splat(.{});
+var enabled = false;
+/// Print connect and disconnect events to stderr.
+pub var log_events = true;
+
+/// Headless runs never poll, so tests cannot be disturbed by a controller on the desk.
+pub fn init(on: bool) void {
+    enabled = on;
+}
+
+pub fn poll() void {
+    for (&pads) |*p| p.prev_buttons = p.buttons;
+    if (!enabled) return;
+    var native: [MAX_PADS]NativePad = undefined;
+    const n: usize = @intCast(@max(gp_native_poll(&native, MAX_PADS), 0));
+    // Drop pads that went away.
+    for (&pads, 0..) |*p, slot| {
+        if (!p.connected) continue;
+        var still = false;
+        for (native[0..n]) |np| {
+            if (np.id == p.id) still = true;
+        }
+        if (!still) {
+            if (log_events) std.debug.print("gamepad {d}: disconnected ({s})\n", .{ slot, p.nameSlice() });
+            p.* = .{};
+        }
+    }
+    for (native[0..n]) |np| {
+        const slot = findSlot(np.id) orelse continue;
+        const p = &pads[slot];
+        if (!p.connected) {
+            p.* = .{ .connected = true, .id = np.id, .name = np.name };
+            if (log_events) std.debug.print("gamepad {d}: connected ({s})\n", .{ slot, p.nameSlice() });
+        }
+        p.buttons = np.buttons;
+        p.axes = np.axes;
+    }
+}
+
+fn findSlot(id: u64) ?usize {
+    for (pads, 0..) |p, i| if (p.connected and p.id == id) return i;
+    for (pads, 0..) |p, i| if (!p.connected) return i;
+    return null;
+}
+
+pub fn pad(i: usize) *const Pad {
+    return &pads[i];
+}
+
+pub fn count() usize {
+    var n: usize = 0;
+    for (pads) |p| {
+        if (p.connected) n += 1;
+    }
+    return n;
+}
+
+/// True when the button is down on any connected pad.
+pub fn anyDown(b: Button) bool {
+    for (pads) |p| if (p.connected and p.down(b)) return true;
+    return false;
+}
+
+pub fn anyJustPressed(b: Button) bool {
+    for (pads) |p| if (p.connected and p.justPressed(b)) return true;
+    return false;
+}
+
+/// The axis value with the largest magnitude across connected pads.
+pub fn anyAxis(a: Axis) f32 {
+    var best: f32 = 0;
+    for (pads) |p| {
+        if (!p.connected) continue;
+        const v = p.axis(a);
+        if (@abs(v) > @abs(best)) best = v;
+    }
+    return best;
+}
+
+/// Sets a pad's state directly; only for tests of code above the native backend.
+pub fn injectForTest(slot: usize, buttons: u32, axes: [6]f32) void {
+    if (!@import("builtin").is_test) @compileError("injectForTest is for tests only");
+    const p = &pads[slot];
+    p.connected = true;
+    p.id = 0xfeed + slot;
+    p.prev_buttons = p.buttons;
+    p.buttons = buttons;
+    p.axes = axes;
+}

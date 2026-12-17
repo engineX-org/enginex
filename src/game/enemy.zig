@@ -1,0 +1,369 @@
+//! Rebel fighter, imperial trooper or cave mite. One state machine, data per kind (enemy.gd).
+const std = @import("std");
+const e = @import("engine");
+const m = e.math;
+const gfx = e.gfx;
+const Vec2 = m.Vec2;
+const Rect = m.Rect;
+const Color = m.Color;
+const v2 = m.v2;
+const level = @import("level.zig");
+const Game = @import("game.zig").Game;
+const assets = @import("assets.zig");
+const player_mod = @import("player.zig");
+
+pub const Kind = level.EnemyKind;
+
+const KindData = struct {
+    hp: i32,
+    speed: f32,
+    reach: f32,
+    windup: f32,
+    active: f32,
+    recover: f32,
+    size: Vec2,
+    sight: f32,
+    frames: []const []const u8,
+    dir: []const u8,
+    art_faces: f32 = -1,
+};
+
+pub fn data(k: Kind) KindData {
+    return switch (k) {
+        .rebel => .{ .hp = 4, .speed = 125, .reach = 78, .windup = 0.5, .active = 0.14, .recover = 0.6, .size = v2(40, 96), .sight = 360, .frames = &.{ "idle", "walk1", "walk2", "windup", "attack", "down" }, .dir = "rebel" },
+        .trooper => .{ .hp = 4, .speed = 110, .reach = 118, .windup = 0.55, .active = 0.16, .recover = 0.55, .size = v2(46, 126), .sight = 420, .frames = &.{ "idle", "walk1", "walk2", "windup", "attack", "stagger" }, .dir = "trooper" },
+        .mite => .{ .hp = 1, .speed = 70, .reach = 0, .windup = 0, .active = 0, .recover = 0, .size = v2(50, 36), .sight = 0, .frames = &.{ "mite1", "mite2" }, .dir = "props" },
+    };
+}
+
+pub const State = enum { patrol, chase, windup, attack, recover, stagger, down };
+
+const CycleFrame = struct { tex: *gfx.Texture, anchor: Vec2 };
+const Art = struct {
+    walk: std.ArrayList(CycleFrame) = .empty,
+    attack: std.ArrayList(CycleFrame) = .empty,
+    loaded: bool = false,
+};
+var art: std.EnumArray(Kind, Art) = .initFill(.{});
+
+fn loadArt(k: Kind) *Art {
+    const a = art.getPtr(k);
+    if (a.loaded) return a;
+    a.loaded = true;
+    var dbuf: [64]u8 = undefined;
+    const dir = std.fmt.bufPrint(&dbuf, "art/enemy/{s}/", .{@tagName(k)}) catch unreachable;
+    var abuf: [96]u8 = undefined;
+    const anchors = assets.loadJsonMap(std.fmt.bufPrint(&abuf, "{s}anchors.json", .{dir}) catch unreachable);
+    inline for (.{ "walk", "attack" }) |name| {
+        var i: usize = 0;
+        while (true) : (i += 1) {
+            var buf: [128]u8 = undefined;
+            const rel = std.fmt.bufPrint(&buf, "{s}{s}_{d}.png", .{ dir, name, i }) catch unreachable;
+            if (!e.fileio.assetExists(rel)) break;
+            const tex = gfx.texture(rel);
+            var kb: [64]u8 = undefined;
+            const key = std.fmt.bufPrint(&kb, "{s}_{d}", .{ name, i }) catch unreachable;
+            const an = assets.anchor(anchors, key) orelse v2(tex.w * 0.5, tex.h);
+            @field(a, name).append(e.fileio.alloc, .{ .tex = tex, .anchor = an }) catch @panic("oom");
+        }
+    }
+    return a;
+}
+
+fn staticTex(k: Kind, name: []const u8) *gfx.Texture {
+    var buf: [128]u8 = undefined;
+    return gfx.texture(std.fmt.bufPrint(&buf, "art/{s}/{s}.png", .{ data(k).dir, name }) catch unreachable);
+}
+
+pub const Enemy = struct {
+    id: u32,
+    kind: Kind,
+    mv: e.physics2d.Mover,
+    prev_pos: Vec2 = .{},
+    hp: i32,
+    hostile: bool = true,
+    facing: f32 = -1,
+    state: State = .patrol,
+    state_t: f32 = 0,
+    home_x: f32,
+    patrol_range: f32 = 120,
+    dealt: bool = false,
+    anim_t: f32 = 0,
+    flash: f32 = 0,
+    bark_text: []const u8 = "",
+    bark_t: f32 = 0,
+    barks_aggro: []const []const u8 = &.{},
+    barks_down: []const []const u8 = &.{},
+    barked_aggro: bool = false,
+    hit_streak: i32 = 0,
+    last_hit_t: f32 = -10,
+    armored_t: f32 = 0,
+    squash: f32 = 0,
+    in_group: bool = true, // Godot "enemies" group membership
+    freed: bool = false,
+    alpha: f32 = 1,
+    shadow_h: ?f32 = null,
+    // Frame chosen this tick.
+    frame_tex: ?*gfx.Texture = null,
+    frame_off: Vec2 = .{},
+    flip: bool = false,
+    self_mod: Color = .white,
+    scale: Vec2 = v2(0.8, 0.8),
+
+    pub fn create(id: u32, k: Kind, at: Vec2) Enemy {
+        const d = data(k);
+        _ = loadArt(k);
+        var mv = if (d.size.x > d.size.y)
+            e.physics2d.Mover.wideCapsule(d.size.x * 0.5, -d.size.y, 0)
+        else
+            e.physics2d.Mover.capsule(d.size.x * 0.5, -d.size.y, 0);
+        mv.pos = at;
+        var en = Enemy{ .id = id, .kind = k, .mv = mv, .prev_pos = at, .hp = d.hp, .home_x = at.x };
+        en.frame(d.frames[0]);
+        return en;
+    }
+
+    pub fn pos(en: *const Enemy) Vec2 {
+        return en.mv.pos;
+    }
+
+    pub fn bark(en: *Enemy, s: []const u8, time: f32) void {
+        en.bark_text = s;
+        en.bark_t = time;
+    }
+
+    fn pickCycle(en: *const Enemy, n: []const u8) ?CycleFrame {
+        const a = art.getPtr(en.kind);
+        if (a.walk.items.len == 0) return null;
+        const fps: f32 = switch (en.kind) {
+            .rebel => 9,
+            .trooper => 7,
+            .mite => 10,
+        };
+        const d = data(en.kind);
+        const eq = std.mem.eql;
+        if (eq(u8, n, "walk1") or eq(u8, n, "walk2") or eq(u8, n, "mite1") or eq(u8, n, "mite2")) {
+            const i: usize = @intCast(@mod(@as(i64, @intFromFloat(en.anim_t * fps)), @as(i64, @intCast(a.walk.items.len))));
+            return a.walk.items[i];
+        }
+        if (eq(u8, n, "idle")) return if (a.attack.items.len > 0) a.attack.items[0] else a.walk.items[0];
+        if (a.attack.items.len < 5) return null;
+        if (eq(u8, n, "windup")) return if (en.state_t < d.windup * 0.3) a.attack.items[0] else a.attack.items[1];
+        if (eq(u8, n, "attack")) {
+            if (en.state == .recover) return a.attack.items[4];
+            return if (en.state_t < 0.05) a.attack.items[2] else a.attack.items[3];
+        }
+        return null;
+    }
+
+    fn frame(en: *Enemy, n: []const u8) void {
+        const d = data(en.kind);
+        en.flip = en.facing != d.art_faces;
+        if (en.pickCycle(n)) |cf| {
+            en.frame_tex = cf.tex;
+            var an = cf.anchor;
+            if (en.flip) an.x = cf.tex.w - an.x;
+            en.frame_off = an.mul(en.scale).neg().add(v2(0, 4));
+            return;
+        }
+        const t = staticTex(en.kind, n);
+        en.frame_tex = t;
+        const sz = t.size().scale(0.8);
+        en.frame_off = v2(-sz.x * 0.5, -sz.y + 4);
+    }
+
+    fn setState(en: *Enemy, s: State) void {
+        en.state = s;
+        en.state_t = 0;
+    }
+
+    pub fn physicsTick(en: *Enemy, g: *Game, delta: f32) void {
+        en.prev_pos = en.mv.pos;
+        const d = data(en.kind);
+        en.state_t += delta;
+        en.anim_t += delta;
+        en.armored_t = @max(en.armored_t - delta, 0);
+        en.flash = @max(en.flash - delta * 6.0, 0);
+        en.squash = @max(en.squash - delta * 7.0, 0);
+        if (en.bark_t > 0) en.bark_t -= delta;
+        const v = &en.mv.velocity;
+        if (!en.mv.on_floor) v.y = @min(v.y + 2600.0 * delta, 900.0);
+        const p = &g.player;
+        const to_p = p.pos().x - en.pos().x;
+        const dy = @abs(p.pos().y - en.pos().y);
+        var fr: []const u8 = d.frames[0];
+
+        switch (en.state) {
+            .down => {
+                v.x = m.moveToward(v.x, 0, 900.0 * delta);
+                fr = switch (en.kind) {
+                    .rebel => "down",
+                    .trooper => "stagger",
+                    .mite => "mite1",
+                };
+                if (en.state_t > 1.6) {
+                    en.alpha = @max(0, 1.0 - (en.state_t - 1.6));
+                    if (en.state_t > 2.6) en.freed = true;
+                }
+            },
+            .stagger => {
+                v.x = m.moveToward(v.x, 0, 1200.0 * delta);
+                fr = switch (en.kind) {
+                    .trooper => "stagger",
+                    .rebel => "idle",
+                    .mite => "mite1",
+                };
+                if (en.state_t > 0.3) en.setState(.chase);
+            },
+            .patrol, .chase => {
+                if (en.kind == .mite) {
+                    v.x = en.facing * d.speed;
+                    if (en.mv.on_wall or !g.isSolidPoint(en.pos().add(v2(en.facing * 30, 6))) or @abs(en.pos().x - en.home_x) > en.patrol_range) {
+                        en.facing = -en.facing;
+                        en.mv.pos.x += en.facing * 4;
+                    }
+                    fr = if (@mod(@as(i64, @intFromFloat(en.anim_t * 6.0)), 2) == 0) "mite1" else "mite2";
+                    if (en.hostile and p.hurtRect().intersects(en.hurtRect())) p.hurt(g, 1, en.pos().x);
+                } else if (en.hostile and !p.dead and @abs(to_p) < d.sight and dy < 140.0) {
+                    if (en.state == .patrol and !en.barked_aggro and en.barks_aggro.len > 0) {
+                        en.bark(en.barks_aggro[g.rng.below(en.barks_aggro.len)], 2.4);
+                        en.barked_aggro = true;
+                    }
+                    en.state = .chase;
+                    en.facing = if (to_p > 0) 1 else -1;
+                    if (@abs(to_p) < d.reach + 6.0) {
+                        v.x = 0;
+                        en.setState(.windup);
+                    } else {
+                        const ahead = en.pos().add(v2(en.facing * 34, 6));
+                        v.x = if (g.isSolidPoint(ahead)) en.facing * d.speed else 0;
+                    }
+                    fr = if (@mod(@as(i64, @intFromFloat(en.anim_t * 6.0)), 2) == 0) "walk1" else "walk2";
+                    if (v.x == 0) fr = "idle";
+                } else {
+                    en.state = .patrol;
+                    if (en.hostile) {
+                        v.x = en.facing * d.speed * 0.45;
+                        if (@abs(en.pos().x - en.home_x) > en.patrol_range or en.mv.on_wall or !g.isSolidPoint(en.pos().add(v2(en.facing * 34, 6)))) {
+                            en.facing = -en.facing;
+                            v.x = en.facing * d.speed * 0.45;
+                        }
+                        fr = if (@mod(@as(i64, @intFromFloat(en.anim_t * 4.0)), 2) == 0) "walk1" else "walk2";
+                    } else {
+                        v.x = 0;
+                        en.facing = if (to_p > 0) 1 else -1;
+                    }
+                }
+            },
+            .windup => {
+                v.x = 0;
+                fr = "windup";
+                if (en.state_t >= d.windup) {
+                    en.setState(.attack);
+                    en.dealt = false;
+                    v.x = en.facing * 260.0;
+                    g.sfx("enemy_swing", 0);
+                }
+            },
+            .attack => {
+                v.x = m.moveToward(v.x, 0, 1400.0 * delta);
+                fr = "attack";
+                if (!en.dealt and p.hurtRect().intersects(en.attackRect())) {
+                    p.hurt(g, 1, en.pos().x);
+                    en.dealt = true;
+                }
+                if (en.state_t >= d.active + 0.12) en.setState(.recover);
+            },
+            .recover => {
+                v.x = 0;
+                fr = if (en.state_t < 0.2) "attack" else "idle";
+                if (en.state_t >= d.recover) en.setState(.chase);
+            },
+        }
+
+        en.mv.moveAndSlide(&g.phys, delta);
+        en.frame(fr);
+        var base = Color.white;
+        if (en.state == .windup) {
+            // Telegraph: a warm pulse that builds toward the strike.
+            const k = m.clamp01(en.state_t / @max(d.windup, 0.01));
+            base = Color.white.lerp(Color.rgb(1.7, 1.05, 0.8), k * (0.6 + 0.4 * @sin(en.state_t * 40.0)));
+        }
+        en.self_mod = base.lerp(Color.rgb(3, 3, 3), en.flash);
+        en.scale = v2(0.8 * (1.0 + 0.14 * en.squash), 0.8 * (1.0 - 0.12 * en.squash));
+        en.shadow_h = if (g.phys.raycast(en.pos().add(v2(0, -4)), en.pos().add(v2(0, 400)))) |hit| hit.y - en.pos().y else null;
+    }
+
+    pub fn attackRect(en: *const Enemy) Rect {
+        const d = data(en.kind);
+        const c = en.pos().add(v2(en.facing * (d.reach * 0.6), -d.size.y * 0.5));
+        return .{ .pos = c.sub(v2(d.reach * 0.6, 34)), .size = v2(d.reach * 1.2, 68) };
+    }
+
+    pub fn hurtRect(en: *const Enemy) Rect {
+        const s = data(en.kind).size;
+        return .{ .pos = en.pos().add(v2(-s.x * 0.5, -s.y)), .size = s };
+    }
+
+    pub fn takeHit(en: *Enemy, g: *Game, from_x: f32) void {
+        if (en.state == .down) return;
+        en.hp -= 1;
+        en.flash = 1;
+        en.squash = 1;
+        if (en.anim_t - en.last_hit_t < 1.2) en.hit_streak += 1 else en.hit_streak = 1;
+        en.last_hit_t = en.anim_t;
+        const dir: f32 = if (en.pos().x > from_x) 1 else -1;
+        en.mv.velocity.x = dir * 340.0;
+        g.sfx("hit", 0);
+        if (en.kind == .trooper) g.sfx("clang", -3.0);
+        g.hitstop(0.06);
+        g.shake(0.2);
+        g.sparks(en.pos().add(v2(0, -data(en.kind).size.y * 0.55)), dir);
+        if (en.hp <= 0) {
+            en.setState(.down);
+            en.in_group = false;
+            if (en.barks_down.len > 0) en.bark(en.barks_down[g.rng.below(en.barks_down.len)], 2.6);
+            g.onEnemyDown(en);
+        } else if (en.armored_t > 0) {
+            en.mv.velocity.x = 0;
+        } else if (en.kind == .rebel and en.hit_streak >= 2) {
+            // Poise break: hop back out of range and counter with an armored swing.
+            en.hit_streak = 0;
+            en.mv.velocity = v2(dir * 380.0, -520.0);
+            en.armored_t = 0.9;
+            en.setState(.windup);
+            en.state_t = -0.25;
+        } else if (en.kind == .trooper and (en.state == .windup or en.state == .attack or en.state == .recover)) {
+            // Armored: troopers shrug off hits once they commit to a thrust.
+            en.mv.velocity.x = 0;
+        } else if (en.state == .stagger and en.state_t < 0.1) {
+            // keep staggering
+        } else {
+            en.setState(.stagger);
+        }
+    }
+
+    pub fn isAlive(en: *const Enemy) bool {
+        return en.state != .down;
+    }
+
+    pub fn renderPos(en: *const Enemy, alpha: f32) Vec2 {
+        return en.prev_pos.lerp(en.pos(), alpha);
+    }
+
+    pub fn draw(en: *const Enemy, g: *Game, cv: *gfx.Canvas, at: Vec2) void {
+        const z = cv.z;
+        cv.z = z - 1;
+        player_mod.drawShadow(cv, at, data(en.kind).size.x * 1.4, en.shadow_h);
+        cv.z = z;
+        if (en.frame_tex) |tex| {
+            const r = Rect{ .pos = at.add(en.frame_off), .size = tex.size().mul(en.scale) };
+            cv.texRect(tex, r, false, en.self_mod.withAlpha(en.alpha), en.flip);
+        }
+        if (en.bark_t > 0) {
+            const d = data(en.kind);
+            const st = e.text.Style{ .font = &g.ui.font_text, .size = 15, .color = Color.hex("e8e3d6"), .outline_size = 6, .outline_color = Color.hex("101218") };
+            _ = e.text.label(cv, st, at.add(v2(-160, -d.size.y - 40)), 320, .center, en.bark_text);
+        }
+    }
+};
