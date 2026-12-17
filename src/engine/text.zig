@@ -67,6 +67,12 @@ var fonts: std.StringHashMapUnmanaged(*Font) = .empty;
 const extra_cps = [_]u21{ 0x2014, 0x2013, 0x2039, 0x203A, 0x2026, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022 };
 
 pub fn loadFont(rel: []const u8) *Font {
+    return loadFontUpTo(rel, 255);
+}
+
+/// Like `loadFont`, baking only the code points up to `last` (126 for ASCII text): every glyph is a signed
+/// distance field made on the CPU at load, about 1 ms each. A font loaded before is returned as it is.
+pub fn loadFontUpTo(rel: []const u8, last: u21) *Font {
     if (fonts.get(rel)) |cached| return cached;
     const f = alloc.create(Font) catch @panic("oom");
     f.* = .{};
@@ -89,11 +95,11 @@ pub fn loadFont(rel: []const u8) *Font {
     f.ascent = @as(f32, @floatFromInt(asc)) * f.scale;
     f.descent = @as(f32, @floatFromInt(desc)) * f.scale;
     var cp: u21 = 32;
-    while (cp < 256) : (cp += 1) {
+    while (cp <= last) : (cp += 1) {
         if (cp >= 127 and cp < 160) continue;
         bake(f, cp);
     }
-    for (extra_cps) |e| bake(f, e);
+    if (last >= 255) for (extra_cps) |e| bake(f, e);
     return f;
 }
 

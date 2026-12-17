@@ -13,6 +13,7 @@ const input = @import("input.zig");
 const fileio = @import("fileio.zig");
 const prof = @import("profiler.zig");
 const builtin = @import("builtin");
+const startup = @import("startup.zig");
 
 pub const TICK: f64 = 1.0 / 60.0;
 
@@ -54,6 +55,9 @@ pub const Config = struct {
     vsync: bool = true,
     /// Print how long the app took from `run` to its first rendered frame (startup measurements).
     report_startup: bool = false,
+    /// Present one empty frame (the render graph's clear colours) before the first tick, so a game
+    /// that loads its assets in the first ticks shows a window with content instead of a grey one.
+    loading_frame: bool = false,
     /// Most physics ticks run before a frame is drawn. When the game falls further behind, the
     /// rest of the backlog is dropped, so a sim that costs more than a frame slows down instead of
     /// spiralling. null keeps up with the wall clock (only frames over 0.25 s are clipped).
@@ -149,22 +153,53 @@ pub fn setFullscreen(on: bool) void {
     sapp.toggleFullscreen();
 }
 
+extern "c" fn XResizeWindow(display: ?*const anyopaque, window: c_ulong, w: c_uint, h: c_uint) c_int;
+extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
+extern "c" fn XFlush(display: ?*const anyopaque) c_int;
+
+/// sokol_app on X11 multiplies the window size by Xft.dpi / 96 whatever `high_dpi` says, so a 1600 x 900
+/// request on a 2x desktop is a 3200 x 1800 framebuffer (four times the pixels, and a benchmark at a
+/// resolution nobody asked for). An app that asked for one pixel per point gets its size back here.
+fn undoX11Scale() void {
+    if (builtin.os.tag != .linux or cfg.high_dpi or sapp.dpiScale() < 1.01) return;
+    const display = sapp.x11GetDisplay() orelse return;
+    const window: usize = @intFromPtr(sapp.x11GetWindow() orelse return);
+    _ = XResizeWindow(display, window, @intCast(cfg.width), @intCast(cfg.height));
+    _ = XFlush(display);
+}
+
+/// Lockstep runs the profiler on a manual clock so that frames are reproducible. That clock makes every
+/// duration 0, so a benchmark (which times real work) never uses it.
+fn fixedClock(c: Config) bool {
+    return c.lockstep and c.bench == null;
+}
+
+test "a lockstep benchmark times real work" {
+    const g: gfx.GraphSource = undefined;
+    try std.testing.expect(fixedClock(.{ .lockstep = true, .render_graph = g }));
+    try std.testing.expect(!fixedClock(.{ .lockstep = true, .bench = .{ .frames = 1, .out_path = "x" }, .render_graph = g }));
+    try std.testing.expect(!fixedClock(.{ .render_graph = g }));
+}
+
 fn initCb() callconv(.c) void {
-    stm.setup();
+    undoX11Scale();
     gfx.hot_reload = gfx.hot_reload and !cfg.lockstep;
+    startup.begin("window to init_cb").endAt(run_start);
+    const m_gfx = startup.begin("gfx.init");
     gfx.init(cfg.render_graph);
+    m_gfx.end();
     audio.init(cfg.audio);
     input.gamepad.init(true);
+    const m_game = startup.begin("game.init");
     game.init(game.ctx);
+    m_game.end();
     if (editor_hooks) |h| h.init(h.ctx);
     last = stm.now();
-    if (cfg.lockstep) prof.useFixedClock(1_000_000_000);
+    if (fixedClock(cfg)) prof.useFixedClock(1_000_000_000);
 }
 
 fn frameCb() callconv(.c) void {
-    if (frame_count == 0 and cfg.report_startup) {
-        std.debug.print("startup: first_frame ms_since_run={d:.1}\n", .{stm.ms(stm.since(run_start))});
-    }
+    const frame0_start = stm.now();
     gfx.gpuTimerBegin();
     prof.frameBegin();
     const zf = prof.zone("frame");
@@ -172,11 +207,21 @@ fn frameCb() callconv(.c) void {
     var dt = stm.sec(stm.diff(now, last));
     last = now;
     if (dt > 0.25) dt = 0.25;
+    if (frame_count == 0 and cfg.loading_frame and !cfg.lockstep and cfg.bench == null) {
+        gfx.beginFrame();
+        gfx.endFrame();
+        frame_count += 1;
+        last = stm.now();
+        if (cfg.report_startup) std.debug.print("startup: loading frame presented {d:.1} ms after run()\n", .{stm.ms(stm.since(run_start))});
+        zf.end();
+        prof.frameEnd();
+        return;
+    }
     const ticking = if (editor_hooks) |h| h.ticking(h.ctx) else true;
     if (cfg.lockstep) {
         dt = TICK;
         acc = TICK;
-        prof.advanceClock(16_666_667);
+        if (fixedClock(cfg)) prof.advanceClock(16_666_667);
     } else if (ticking) acc += dt else acc = 0;
     var ticks: u32 = 0;
     while (ticking and acc >= TICK) {
@@ -204,6 +249,11 @@ fn frameCb() callconv(.c) void {
     const zs = prof.zone("render.submit");
     gfx.endFrame();
     zs.end();
+    if (frame_count == (if (cfg.loading_frame and !cfg.lockstep and cfg.bench == null) @as(u64, 1) else 0) and cfg.report_startup) {
+        startup.begin("first frame").endAt(frame0_start);
+        std.debug.print("startup: first presented frame {d:.1} ms after run()\n", .{stm.ms(stm.since(run_start))});
+        startup.report();
+    }
     frame_count += 1;
     zf.end();
     sampleMem();
@@ -268,6 +318,8 @@ pub fn run(g: Game, c: Config) u8 {
         game.shutdown(game.ctx);
         return exit_code;
     }
+    // sokol_app cannot ask GLX for swap interval 0; Mesa honours this variable when the context is made.
+    if (builtin.os.tag == .linux and !c.vsync) _ = setenv("vblank_mode", "0", 1);
     sapp.run(.{
         .init_cb = initCb,
         .frame_cb = frameCb,

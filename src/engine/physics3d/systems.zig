@@ -8,7 +8,8 @@
 //!   writeBack        copy the new place and velocity of the bodies that moved into the ECS
 //!   collectEvents    gather, order and dispatch collision and trigger events
 //!
-//! plus `pose.savePrev` in `.pre_update`. Everything runs on the thread that owns the ECS world.
+//! plus the 3D propagation of `transform.zig` before the sync and after the events, and `savePrev3D` in
+//! `.pre_update` (`physics3d.install` registers them). Everything runs on the thread that owns the ECS world.
 //! Characters are moved one after the other in ECS order: CharacterVirtual moves its inner body and
 //! pushes bodies through the shared world, so a parallel move would make the result depend on thread
 //! timing (see "Characters" in physics3d.zig).
@@ -26,6 +27,8 @@ const Vec3 = pose.Vec3;
 const Quat = pose.Quat;
 const Entity = ecs.Entity;
 const Transform3D = pose.Transform3D;
+const Global = pose.GlobalTransform3D;
+const tr = @import("../transform.zig");
 const Body3D = comps.Body3D;
 const CharacterState3D = comps.CharacterState3D;
 const Physics3D = world_mod.Physics3D;
@@ -103,25 +106,44 @@ pub fn Pipeline(comptime Layer: type) type {
                 for (ch.slice(Body3D)) |*b| destroyBody(p, b);
             }
 
-            const q_new = w.query(.{ *Body3D, Collider, Transform3D });
+            // A dynamic or character body is simulated in world space and may hang under a parent (its
+            // local transform is derived from the world result), unless an ancestor is a simulated body
+            // too: then it is made a root where it stands, and the log says so.
+            var detach: std.ArrayList(Entity) = .empty;
+            defer detach.deinit(gpa);
+            const q_new = w.query(.{ *Body3D, Collider, Transform3D, ?Global });
             var it_new = q_new.chunks();
             while (it_new.next()) |ch| {
                 const es = ch.entities();
-                for (es, ch.slice(Body3D), ch.slice(Collider), ch.slice(Transform3D)) |e, *b, c, t| {
+                const gs = ch.slice(Global);
+                for (es, ch.slice(Body3D), ch.slice(Collider), ch.slice(Transform3D), 0..) |e, *b, c, t, i| {
                     if (b.rebuild) {
                         destroyBody(p, b);
                         b.rt.failed = false;
                         b.rebuild = false;
                     }
                     if (b.rt.alive or b.rt.failed) continue;
-                    createOne(w, p, e, t, b, c);
+                    const at: Transform3D = if (w.has(tr.ChildOf, e)) (tr.computeWorld3(w, e) orelse Global.of(t)).local() else if (gs.len > 0) gs[i].local() else t;
+                    if (b.kind == .dynamic or b.kind == .character) {
+                        if (pose.hasSimulatedAncestor(w, Body3D, e)) detach.append(gpa, e) catch @panic("physics3d: out of memory");
+                    }
+                    createOne(w, p, e, at, b, c);
                 }
             }
+            for (detach.items) |e| {
+                std.log.warn("physics3d: a {s} body cannot sit under another simulated body; entity {d} is now a root at its world transform", .{ @tagName(w.get(Body3D, e).?.kind), e.index });
+                if (tr.computeWorld3(w, e)) |g| w.get(Transform3D, e).?.* = g.local();
+                w.get(tr.ChildOf, e).?.parent = Entity.null_entity;
+                var cmd = w.commands();
+                cmd.remove(e, tr.ChildOf);
+            }
 
-            const q_sync = w.query(.{ Transform3D, *Body3D });
+            const q_sync = w.query(.{ Transform3D, ?Global, *Body3D, ?tr.ChildOf });
             var it_sync = q_sync.chunks();
             while (it_sync.next()) |ch| {
-                for (ch.slice(Transform3D), ch.slice(Body3D)) |t, *b| syncOne(p, t, b);
+                const gs = ch.slice(Global);
+                const cs = ch.slice(tr.ChildOf);
+                for (ch.slice(Transform3D), ch.slice(Body3D), 0..) |t, *b, i| syncOne(p, if (gs.len > 0) gs[i].local() else t, b, cs.len > 0 and !cs[i].parent.isNull());
             }
         }
 
@@ -147,12 +169,22 @@ pub fn Pipeline(comptime Layer: type) type {
     };
 }
 
-fn syncOne(p: *Physics3D, t: Transform3D, b: *Body3D) void {
+/// A parented body's world place is recomputed from local numbers every tick and may differ from what
+/// Jolt gave in the last bits; only a real change counts.
+inline fn movedFrom(t: Transform3D, rt: anytype, parented: bool) bool {
+    if (!parented) return !sameV(t.pos, rt.last_pos) or !sameQ(t.rot, rt.last_rot);
+    const eps: f32 = 1e-5;
+    return @abs(t.pos.x - rt.last_pos.x) > eps or @abs(t.pos.y - rt.last_pos.y) > eps or @abs(t.pos.z - rt.last_pos.z) > eps or
+        @abs(t.rot.x - rt.last_rot.x) > eps or @abs(t.rot.y - rt.last_rot.y) > eps or @abs(t.rot.z - rt.last_rot.z) > eps or @abs(t.rot.w - rt.last_rot.w) > eps;
+}
+
+/// `t` is the world transform of the body.
+fn syncOne(p: *Physics3D, t: Transform3D, b: *Body3D, parented: bool) void {
     const rt = &b.rt;
     if (!rt.alive) return;
     switch (b.kind) {
         .static, .dynamic => {
-            if (rt.teleport or !sameV(t.pos, rt.last_pos) or !sameQ(t.rot, rt.last_rot)) {
+            if (rt.teleport or movedFrom(t, rt, parented)) {
                 const pos = v3(t.pos);
                 const rot = q4(t.rot);
                 jc.JPH_BodyInterface_SetPositionAndRotation(p.body_if_nolock, rt.body, &pos, &rot, jc.JPH_Activation_Activate);
@@ -194,13 +226,17 @@ fn cosDeg(deg: f32) f32 {
     return @cos(std.math.degreesToRadians(deg));
 }
 
-fn moveOne(w: *ecs.World, p: *Physics3D, t: *Transform3D, b: *Body3D, cs: *CharacterState3D, dt: f32) void {
+fn moveOne(w: *ecs.World, p: *Physics3D, e: Entity, t: *Transform3D, b: *Body3D, cs: *CharacterState3D, dt: f32) void {
     if (b.kind != .character or !b.rt.alive) return;
     const rt = &b.rt;
     const ch: *jc.JPH_CharacterVirtual = @ptrCast(@alignCast(rt.character.?));
+    // The character lives in world space: its place comes from the global transform.
+    const wt: Transform3D = if (w.get(Global, e)) |g| g.local() else t.*;
 
-    if (rt.teleport or !sameV(t.pos, rt.last_pos)) {
-        const pos = v3(t.pos);
+    const parented = w.has(tr.ChildOf, e);
+    const pos_moved = if (parented) @abs(wt.pos.x - rt.last_pos.x) > 1e-5 or @abs(wt.pos.y - rt.last_pos.y) > 1e-5 or @abs(wt.pos.z - rt.last_pos.z) > 1e-5 else !sameV(wt.pos, rt.last_pos);
+    if (rt.teleport or pos_moved) {
+        const pos = v3(wt.pos);
         jc.JPH_CharacterVirtual_SetPosition(ch, &pos);
         if (rt.teleport) {
             const zero = v3(.zero);
@@ -209,8 +245,8 @@ fn moveOne(w: *ecs.World, p: *Physics3D, t: *Transform3D, b: *Body3D, cs: *Chara
         }
         rt.teleport = false;
     }
-    if (!sameQ(t.rot, rt.last_rot)) {
-        const rot = q4(t.rot);
+    if (!sameQ(wt.rot, rt.last_rot)) {
+        const rot = q4(wt.rot);
         jc.JPH_CharacterVirtual_SetRotation(ch, &rot);
     }
     const settings_changed = false;
@@ -238,9 +274,10 @@ fn moveOne(w: *ecs.World, p: *Physics3D, t: *Transform3D, b: *Body3D, cs: *Chara
 
     var pos: jc.JPH_Vec3 = undefined;
     jc.JPH_CharacterVirtual_GetPosition(ch, &pos);
-    t.pos = fromJ(pos);
-    rt.last_pos = t.pos;
-    rt.last_rot = t.rot;
+    const new_pos = fromJ(pos);
+    pose.writePos(w, e, new_pos);
+    rt.last_pos = new_pos;
+    rt.last_rot = wt.rot;
 
     // Ground.
     const gs = jc.JPH_CharacterBase_GetGroundState(@ptrCast(ch));
@@ -297,7 +334,6 @@ fn moveOne(w: *ecs.World, p: *Physics3D, t: *Transform3D, b: *Body3D, cs: *Chara
     if (cs.on_floor and v.y < 0) v.y = 0;
     b.velocity = v;
     rt.last_vel = v;
-    _ = w;
 }
 
 pub fn moveCharacters(w: *ecs.World) void {
@@ -309,7 +345,7 @@ pub fn moveCharacters(w: *ecs.World) void {
         const q = w.query(.{ *Transform3D, *Body3D, *CharacterState3D });
         var it = q.chunks();
         while (it.next()) |ch| {
-            for (ch.slice(Transform3D), ch.slice(Body3D), ch.slice(CharacterState3D)) |*t, *b, *cs| moveOne(w, p, t, b, cs, dt);
+            for (ch.entities(), ch.slice(Transform3D), ch.slice(Body3D), ch.slice(CharacterState3D)) |e, *t, *b, *cs| moveOne(w, p, e, t, b, cs, dt);
         }
     }
 
@@ -345,19 +381,23 @@ pub fn driveKinematics(w: *ecs.World) void {
     const q = w.query(.{ *Transform3D, *Body3D });
     var it = q.chunks();
     while (it.next()) |ch| {
-        for (ch.slice(Transform3D), ch.slice(Body3D)) |*t, *b| {
+        for (ch.entities(), ch.slice(Transform3D), ch.slice(Body3D)) |e, *t, *b| {
             const rt = &b.rt;
             if (!rt.alive or b.kind != .kinematic) continue;
+            // The velocity is in the parent's space; Jolt gets the world place.
             t.pos = t.pos.add(b.velocity.scale(dt));
             if (b.angular_velocity.x != 0 or b.angular_velocity.y != 0 or b.angular_velocity.z != 0) t.rot = integrate(t.rot, b.angular_velocity, dt);
-            const moved = !sameV(t.pos, rt.last_pos) or !sameQ(t.rot, rt.last_rot);
+            var wt = t.*;
+            const parented = if (w.get(tr.ChildOf, e)) |co| !co.parent.isNull() else false;
+            if (parented) wt = (tr.computeWorld3(w, e) orelse Global.of(t.*)).local();
+            const moved = movedFrom(wt, rt, parented);
             if (moved or rt.moving) {
-                var pos = v3(t.pos);
-                var rot = q4(t.rot);
+                var pos = v3(wt.pos);
+                var rot = q4(wt.rot);
                 jc.JPH_BodyInterface_MoveKinematic(p.body_if_nolock, rt.body, &pos, &rot, dt);
                 rt.moving = moved;
-                rt.last_pos = t.pos;
-                rt.last_rot = t.rot;
+                rt.last_pos = wt.pos;
+                rt.last_rot = wt.rot;
             }
         }
     }
@@ -410,7 +450,7 @@ pub fn writeBack(w: *ecs.World) void {
         if (info.flags & world_mod.BodyInfo.dynamic == 0) continue;
         const e = info.entity;
         const b = w.get(Body3D, e) orelse continue;
-        const t = w.get(Transform3D, e) orelse continue;
+        if (w.get(Transform3D, e) == null) continue;
         if (!b.rt.alive) continue;
         var pos: jc.JPH_Vec3 = undefined;
         var rot: jc.JPH_Quat = undefined;
@@ -418,12 +458,13 @@ pub fn writeBack(w: *ecs.World) void {
         var lv: jc.JPH_Vec3 = undefined;
         var av: jc.JPH_Vec3 = undefined;
         jc.JPH_BodyInterface_GetLinearAndAngularVelocity(p.body_if_nolock, id, &lv, &av);
-        t.pos = fromJ(pos);
-        t.rot = fromQ(rot);
+        const wp = fromJ(pos);
+        const wr = fromQ(rot);
+        pose.write(w, e, .{ .pos = wp, .rot = wr });
         b.velocity = fromJ(lv);
         b.angular_velocity = fromJ(av);
-        b.rt.last_pos = t.pos;
-        b.rt.last_rot = t.rot;
+        b.rt.last_pos = wp;
+        b.rt.last_rot = wr;
         b.rt.last_vel = b.velocity;
         b.rt.last_av = b.angular_velocity;
     }

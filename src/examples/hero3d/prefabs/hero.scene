@@ -1,0 +1,9 @@
+.{ .version = 1, .components = .{
+    .Transform3D = .{},
+    .MeshRenderer = .{ .mesh = "hero.glb" },
+    .Animator = .{ .clip = "Idle-loop" },
+    .Body3D = .{ .kind = .character },
+    .CharacterState3D = .{ .step_height = 0.3, .push_strength = 0 },
+    .Collider3D = .{ .shape = .{ .capsule = .{ .half_height = 0.28, .radius = 0.22 } }, .offset = .{ 0, 0.5, 0 }, .layer = .player },
+    .Hero = .{},
+} }

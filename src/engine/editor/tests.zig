@@ -3,6 +3,7 @@
 const std = @import("std");
 const stm = @import("sokol").time;
 const m = @import("../math.zig");
+const m3 = @import("../math3d.zig");
 const ecs = @import("../ecs/ecs.zig");
 const physics = @import("../physics/physics.zig");
 const scene = @import("../scene/scene.zig");
@@ -30,6 +31,8 @@ const Lamp = struct {
     boost: ?f32 = null,
     mode: LampMode = .soft,
     offset: Vec2 = .{},
+    aim: m3.Vec3 = .{},
+    turn: m3.Quat = .{},
     runtime: f32 = 0,
 
     pub const scene_skip = .{"runtime"};
@@ -358,11 +361,17 @@ test "editor: every field kind can be set and read back" {
     defer f.deinit();
     try f.doc.setField(2, "Lamp", "mode", LampMode.flicker);
     try f.doc.setField(2, "Lamp", "offset", Vec2{ .x = 3, .y = -4 });
+    try f.doc.setField(2, "Lamp", "aim", m3.Vec3{ .x = 1, .y = 2, .z = 3 });
+    try f.doc.setField(2, "Lamp", "turn", m3.Quat.fromEuler(0.3, 1.2, 0));
     try f.doc.setField(2, "Lamp", "color", m.Color.rgb(1, 0, 0));
     try f.doc.setField(2, "Lamp", "label", "a new label");
     try f.doc.setField(2, "Lamp", "boost", @as(?f32, 2.5));
     try std.testing.expectEqual(LampMode.flicker, try f.doc.getField(LampMode, 2, "Lamp", "mode"));
     try std.testing.expectEqual(@as(f32, -4), (try f.doc.getField(Vec2, 2, "Lamp", "offset")).y);
+    try std.testing.expectEqual(@as(f32, 3), (try f.doc.getField(m3.Vec3, 2, "Lamp", "aim")).z);
+    // A quaternion is edited as Euler angles and stored as a quaternion.
+    const turn = try f.doc.getField(m3.Quat, 2, "Lamp", "turn");
+    try std.testing.expectApproxEqAbs(@as(f32, 1.2), turn.toEuler().y, 1e-4);
     try std.testing.expectEqualStrings("a new label", try f.doc.getString(2, "Lamp", "label"));
     try std.testing.expectEqual(@as(?f32, 2.5), try f.doc.getField(?f32, 2, "Lamp", "boost"));
     const t = try f.text();
@@ -379,8 +388,8 @@ test "editor: every field kind can be set and read back" {
     try std.testing.expectError(error.WrongValueSize, f.doc.setField(2, "Lamp", "energy", @as(u8, 1)));
     try std.testing.expectError(error.NoSuchField, f.doc.setField(2, "Lamp", "nope", @as(f32, 1)));
     try std.testing.expectError(error.NoSuchComponent, f.doc.setField(2, "Nope", "x", @as(f32, 1)));
-    // Five edits, five undo steps.
-    for (0..5) |_| try f.doc.undo();
+    // Seven edits, seven undo steps.
+    for (0..7) |_| try f.doc.undo();
     try f.expectText(scene_text);
 }
 

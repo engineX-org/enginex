@@ -1,7 +1,7 @@
 //! Compile-time reflection over component types: one description drives reading a `.zon` value into
 //! a struct, writing it back, comparing two values and the inspector table the editor shows.
 //!
-//! Supported field types: bool, ints, floats, enums, `Vec2`, `Color`, `Rect`, `Entity` (stored as the
+//! Supported field types: bool, ints, floats, enums, `Vec2`, `Vec3`, `Quat`, `Color`, `Rect`, `Entity` (stored as the
 //! stable scene id), strings (`[]const u8`, owned by the scene's arena), fixed arrays, slices
 //! (`[]const T`, arena), optionals, nested structs, tagged unions and `void` payloads.
 //!
@@ -20,6 +20,7 @@
 //!     };
 const std = @import("std");
 const m = @import("../math.zig");
+const m3 = @import("../math3d.zig");
 const ecs = @import("../ecs/ecs.zig");
 
 const Allocator = std.mem.Allocator;
@@ -33,7 +34,7 @@ pub const Entity = ecs.Entity;
 pub const AssetKind = enum { texture, sound, font, data, other };
 
 /// How a field is shown and edited.
-pub const Kind = enum { bool, int, float, @"enum", vec2, color, rect, entity, string, array, slice, optional, @"struct", @"union", void };
+pub const Kind = enum { bool, int, float, @"enum", vec2, vec3, quat, color, rect, entity, string, array, slice, optional, @"struct", @"union", void };
 
 pub const Hint = struct {
     min: ?f32 = null,
@@ -183,6 +184,8 @@ pub const ReadCtx = struct {
 
 pub fn kindOf(comptime T: type) Kind {
     if (T == m.Vec2) return .vec2;
+    if (T == m3.Vec3) return .vec3;
+    if (T == m3.Quat) return .quat;
     if (T == m.Color) return .color;
     if (T == m.Rect) return .rect;
     if (T == Entity) return .entity;
@@ -220,7 +223,7 @@ fn hasDefault(comptime T: type, comptime i: usize) bool {
 pub fn validate(comptime T: type, comptime path: []const u8) void {
     comptime {
         @setEvalBranchQuota(100_000);
-        if (T == m.Vec2 or T == m.Color or T == m.Rect or T == Entity) return;
+        if (T == m.Vec2 or T == m3.Vec3 or T == m3.Quat or T == m.Color or T == m.Rect or T == Entity) return;
         switch (@typeInfo(T)) {
             .bool, .int, .float, .void => {},
             .@"enum" => {},
@@ -355,6 +358,25 @@ pub fn readValue(comptime T: type, ctx: *ReadCtx, node: Zoir.Node.Index, out: *T
                 if (r.len != 2) return ctx.failAt(node, "a Vec2 needs 2 numbers, found {d}", .{r.len});
                 out.x = try numberNode(ctx, f32, r.at(0));
                 out.y = try numberNode(ctx, f32, r.at(1));
+            },
+            else => try readStruct(T, ctx, node, out, fresh),
+        },
+        .vec3 => switch (node.get(ctx.doc.zoir)) {
+            .array_literal => |r| {
+                if (r.len != 3) return ctx.failAt(node, "a Vec3 needs 3 numbers, found {d}", .{r.len});
+                out.x = try numberNode(ctx, f32, r.at(0));
+                out.y = try numberNode(ctx, f32, r.at(1));
+                out.z = try numberNode(ctx, f32, r.at(2));
+            },
+            else => try readStruct(T, ctx, node, out, fresh),
+        },
+        .quat => switch (node.get(ctx.doc.zoir)) {
+            .array_literal => |r| {
+                if (r.len != 4) return ctx.failAt(node, "a Quat needs 4 numbers (x, y, z, w), found {d}", .{r.len});
+                out.x = try numberNode(ctx, f32, r.at(0));
+                out.y = try numberNode(ctx, f32, r.at(1));
+                out.z = try numberNode(ctx, f32, r.at(2));
+                out.w = try numberNode(ctx, f32, r.at(3));
             },
             else => try readStruct(T, ctx, node, out, fresh),
         },
@@ -557,7 +579,7 @@ pub fn eql(comptime T: type, a: *const T, b: *const T) bool {
         .bool, .int, .@"enum" => return a.* == b.*,
         .void => return true,
         .float => return a.* == b.* or (std.math.isNan(a.*) and std.math.isNan(b.*)),
-        .vec2, .rect, .color => {
+        .vec2, .vec3, .quat, .rect, .color => {
             inline for (@typeInfo(T).@"struct".field_names) |n| {
                 if (!eql(@FieldType(T, n), &@field(a, n), &@field(b, n))) return false;
             }
@@ -600,7 +622,7 @@ pub fn eql(comptime T: type, a: *const T, b: *const T) bool {
 }
 
 /// Compares the field at `path` (dotted struct field names, "" for the whole value) of two values.
-/// Only struct fields are addressed: arrays, slices, optionals, unions, `Vec2`, `Color` and `Rect`
+/// Only struct fields are addressed: arrays, slices, optionals, unions, `Vec2`, `Vec3`, `Quat`, `Color` and `Rect`
 /// are compared whole, so a path that goes into one compares that whole value. Null for a name that
 /// is not a field.
 pub fn eqlPath(comptime T: type, a: *const T, b: *const T, path: []const u8) ?bool {
@@ -662,6 +684,26 @@ pub fn writeValue(comptime T: type, w: *Writer, names: EntityNames, v: *const T)
             try writeFloat(w, v.x);
             try w.writeAll(", ");
             try writeFloat(w, v.y);
+            try w.writeAll(" }");
+        },
+        .vec3 => {
+            try w.writeAll(".{ ");
+            try writeFloat(w, v.x);
+            try w.writeAll(", ");
+            try writeFloat(w, v.y);
+            try w.writeAll(", ");
+            try writeFloat(w, v.z);
+            try w.writeAll(" }");
+        },
+        .quat => {
+            try w.writeAll(".{ ");
+            try writeFloat(w, v.x);
+            try w.writeAll(", ");
+            try writeFloat(w, v.y);
+            try w.writeAll(", ");
+            try writeFloat(w, v.z);
+            try w.writeAll(", ");
+            try writeFloat(w, v.w);
             try w.writeAll(" }");
         },
         .rect => {

@@ -39,9 +39,18 @@
 //! Units are meters, kilograms, seconds; y is up, right handed, rotations are quaternions. The step
 //! is meant to be called at a fixed rate (the app loop's 60 Hz tick).
 //!
-//! Limits of this step: one collider per entity; bodies are roots (no parent transforms yet); body
-//! shapes are fixed at creation (set `Body3D.rebuild` after edits); at most 61 layers; no joints,
-//! vehicles, soft bodies or one-way platforms.
+//! Limits of this step: one collider per entity; body shapes are fixed at creation (set `Body3D.rebuild`
+//! after edits) and ignore `Transform3D.scale`; at most 61 layers; no joints, vehicles, soft bodies or
+//! one-way platforms.
+//!
+//! Transforms. Bodies use the engine's own `Transform3D` (local to the parent), `GlobalTransform3D`
+//! and `PrevTransform3D` (`transform.zig`); `install` registers the 3D propagation (`transform.install3D`)
+//! when the game has not, and runs it before the bodies read their places and again after the step.
+//! Static and kinematic bodies follow their parent: Jolt gets the world transform (a kinematic body's
+//! velocity is in the parent's frame). Dynamic and character bodies are simulated in world space and may
+//! hang under a parent that is not simulated; their local transform is derived from the world result.
+//! A dynamic or character body under another one is made a root where it stands, and the log says so.
+//! Install physics before `camera3d.install`, so cameras see where the bodies ended up.
 //!
 //! Characters. `.character` bodies use Jolt's CharacterVirtual: the shape is swept through the world,
 //! slides along walls, walks up slopes up to `max_slope_deg`, steps up stairs up to `step_height`
@@ -50,17 +59,10 @@
 //! `!on_floor`. The physics layer writes the slid velocity back to `Body3D.velocity`, so a game that
 //! only adds gravity and input to it keeps correct values. Characters are moved one after the other
 //! in ECS order for determinism.
-//!
-//! Merge with transform.zig (the renderer work). `pose.zig` holds placeholders `Transform3D`,
-//! `PrevTransform3D`, `GlobalTransform3D`, `Vec3` and `Quat`. At merge:
-//!   1. Replace the placeholder structs in `pose.zig` by aliases of the real ones (fields must be
-//!      `pos: Vec3`, `rot: Quat (x, y, z, w)`, `scale: Vec3`; `PrevTransform3D` also `valid`).
-//!   2. Re-point `Vec3` and `Quat` at the engine's math types (extern structs of f32; same layout).
-//!   3. Rewrite `pose.read` and `pose.write` to use `GlobalTransform3D` and the parent, and drop
-//!      `pose.savePrev` and the `Transform3D.interpolate` helper if the renderer has its own.
-//!   4. In `install`, remove the `savePrev` system if `transform.zig` registers one for 3D.
 const std = @import("std");
 const ecs = @import("../ecs/ecs.zig");
+const tr = @import("../transform.zig");
+const camera3d = @import("../r3d/camera3d.zig");
 
 pub const pose = @import("pose.zig");
 pub const components = @import("components.zig");
@@ -72,6 +74,7 @@ const physics_layers = @import("../physics/layers.zig");
 pub const Vec3 = pose.Vec3;
 pub const Quat = pose.Quat;
 pub const Transform3D = pose.Transform3D;
+pub const ChildOf = pose.ChildOf;
 pub const PrevTransform3D = pose.PrevTransform3D;
 pub const GlobalTransform3D = pose.GlobalTransform3D;
 pub const Body3D = components.Body3D;
@@ -136,13 +139,38 @@ pub fn install(w: *ecs.World, cfg: anytype) void {
     w.insertResource(CollisionEvents3D{});
 
     const P = systems.Pipeline(Layer);
-    w.addSystem(.pre_update, pose.savePrev);
+    tr.install3D(w);
+    // The world transforms are brought up to date before the bodies read them, and again after the
+    // step, so what draws and what follows (children, cameras) sees where the bodies ended up.
+    w.addSystem(.post_update, tr.propagate3DSystem);
     w.addSystem(.post_update, P.syncBodies);
     w.addSystem(.post_update, systems.moveCharacters);
     w.addSystem(.post_update, systems.driveKinematics);
     w.addSystem(.post_update, systems.stepWorld);
     w.addSystem(.post_update, systems.writeBack);
     w.addSystem(.post_update, systems.collectEvents);
+    w.addSystem(.post_update, tr.propagate3DSystem);
+}
+
+fn cameraCast(ctx: ?*anyopaque, from: Vec3, to: Vec3, radius: f32) ?f32 {
+    const w: *ecs.World = @ptrCast(@alignCast(ctx.?));
+    const p = w.resource(Physics3D) orelse return null;
+    const motion = to.sub(from);
+    if (motion.lengthSq() < 1e-12) return null;
+    const hit = p.shapeCast(.{ .sphere = radius }, from, .identity, motion, p.camera_mask, .{}) orelse return null;
+    return hit.fraction;
+}
+
+/// Makes the third person cameras of the world keep out of walls and props: the orbit rig casts a
+/// sphere of `collision_radius` from its pivot towards where it wants to be (against the
+/// `.camera_layers` of `install`), pulls in at once when something is in the way and eases back out
+/// at `recover_speed` when the way clears. Call it after `camera3d.install`; `w` must not move in memory.
+///
+///     physics3d.install(&world, .{ .layers = m, .camera_layers = L.mask(&.{ .world, .prop }) });
+///     camera3d.install(&world);
+///     physics3d.installCameraCollision(&world);
+pub fn installCameraCollision(w: *ecs.World) void {
+    camera3d.brain(w).collision = .{ .ctx = w, .cast = cameraCast };
 }
 
 fn physics(w: *ecs.World) *Physics3D {

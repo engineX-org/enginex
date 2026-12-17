@@ -31,7 +31,7 @@ const text =
     \\            .id = 1,
     \\            .name = "hero",
     \\            .components = .{
-    \\                .Transform3D = .{ .pos = .{ .x = 1, .y = 0, .z = -3 }, .rot = .{ .x = 0, .y = 0.7071068, .z = 0, .w = 0.7071068 } },
+    \\                .Transform3D = .{ .pos = .{ 1, 0, -3 }, .rot = .{ 0, 0.7071068, 0, 0.7071068 } },
     \\                .MeshRenderer = .{ .mesh = "art/hero.glb" },
     \\                .Animator = .{ .clip = "Idle-loop", .speed = 1.5 },
     \\            },
@@ -40,7 +40,7 @@ const text =
     \\            .id = 2,
     \\            .name = "lantern",
     \\            .components = .{
-    \\                .Transform3D = .{ .pos = .{ .x = 0, .y = 1.2, .z = 0 } },
+    \\                .Transform3D = .{ .pos = .{ 0, 1.2, 0 } },
     \\                .ChildOf = .{ .parent = 1 },
     \\                .SpotLight = .{ .intensity = 80, .range = 9, .cast_shadows = true },
     \\            },
@@ -49,7 +49,7 @@ const text =
     \\            .id = 3,
     \\            .name = "sun",
     \\            .components = .{
-    \\                .Transform3D = .{ .rot = .{ .x = -0.5, .y = 0.2, .z = 0, .w = 0.84 } },
+    \\                .Transform3D = .{ .rot = .{ -0.5, 0.2, 0, 0.84 } },
     \\                .DirectionalLight = .{ .cascades = 3 },
     \\            },
     \\        },
@@ -57,7 +57,7 @@ const text =
     \\            .id = 4,
     \\            .name = "crystal",
     \\            .components = .{
-    \\                .Transform3D = .{ .pos = .{ .x = 4, .y = 1, .z = 2 } },
+    \\                .Transform3D = .{ .pos = .{ 4, 1, 2 } },
     \\                .PointLight = .{ .color = "8fd0ff", .range = 5 },
     \\                .MeshRenderer = .{ .mesh = "art/crystal.glb", .cast_shadows = false },
     \\            },
@@ -68,7 +68,7 @@ const text =
     \\            .components = .{
     \\                .Transform3D = .{},
     \\                .Camera3D = .{ .fov_deg = 50, .priority = 1, .blend_in = .{ .ease = .{ .seconds = 0.6 } } },
-    \\                .ThirdPersonOrbit = .{ .target = 1, .distance = 5, .pivot_offset = .{ .x = 0, .y = 1.5, .z = 0 } },
+    \\                .ThirdPersonOrbit = .{ .target = 1, .distance = 5, .pivot_offset = .{ 0, 1.5, 0 } },
     \\            },
     \\        },
     \\        .{
@@ -77,7 +77,7 @@ const text =
     \\            .components = .{
     \\                .Transform3D = .{},
     \\                .Camera3D = .{ .enabled = false },
-    \\                .FirstPerson = .{ .target = 1, .eye_offset = .{ .x = 0, .y = 1.7, .z = 0 } },
+    \\                .FirstPerson = .{ .target = 1, .eye_offset = .{ 0, 1.7, 0 } },
     \\            },
     \\        },
     \\    },
@@ -154,4 +154,6 @@ test "r3d: a 3D scene file loads every 3D component and round trips" {
     // And the values survive.
     try std.testing.expect(std.mem.indexOf(u8, first, "\"art/hero.glb\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, first, ".FirstPerson") != null);
+    // Vec3 and Quat are written like Vec2: lists, not named fields.
+    try std.testing.expect(std.mem.indexOf(u8, first, ".pos = .{ 1, 0, -3 }, .rot = .{ 0, 0.7071068, 0, 0.7071068 }") != null);
 }

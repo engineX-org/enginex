@@ -13,6 +13,8 @@ const c = @import("cdeps");
 const fileio = @import("../fileio.zig");
 const gfx = @import("../gfx.zig");
 const model_mod = @import("model.zig");
+const startup = @import("../startup.zig");
+const jobs = @import("../ecs/jobs.zig");
 
 pub const Model = model_mod.Model;
 pub const Vertex = model_mod.Vertex;
@@ -62,6 +64,8 @@ pub const Asset = struct {
     tex_srgb: []Tex,
     tex_linear: []Tex,
     has_gpu: bool,
+    /// Images decoded ahead of `buildPrims`; freed right after.
+    pre: []?Mipped = &.{},
 
     pub fn skinned(a: *const Asset) bool {
         return a.model.skin != null;
@@ -91,7 +95,44 @@ pub const LoadError = model_mod.LoadError;
 /// Loads `path` (relative to the asset root) or returns the handle it already has.
 pub fn load(path: []const u8) LoadError!Handle {
     if (find(path)) |h| return h;
+    loadMany(&.{path});
+    return find(path) orelse error.NotFound;
+}
+
+/// Loads every model in `paths` that is not loaded yet. The files are parsed one after the other, then
+/// the images of all of them decode (and get their mips) together on the worker pool, then the GPU
+/// objects are made. A model that fails is reported and skipped (`find` returns null for it).
+pub fn loadMany(paths: []const []const u8) void {
+    var fresh: std.ArrayList(*Asset) = .empty;
+    defer fresh.deinit(alloc);
+    for (paths) |path| {
+        if (find(path) != null) continue;
+        var dup: bool = false;
+        for (fresh.items) |f| {
+            if (std.mem.eql(u8, f.path, path)) dup = true;
+        }
+        if (dup) continue;
+        const a = parse(path) catch |err| {
+            std.debug.print("r3d: cannot load model '{s}': {s}\n", .{ path, @errorName(err) });
+            continue;
+        };
+        fresh.append(alloc, a) catch @panic("oom");
+    }
+    if (!gfx.headless) predecode(fresh.items);
+    for (fresh.items) |a| {
+        defer freePre(a);
+        buildPrims(a) catch {
+            std.debug.print("r3d: cannot build '{s}'\n", .{a.path});
+            continue;
+        };
+        assets.append(alloc, a) catch @panic("oom");
+    }
+}
+
+fn parse(path: []const u8) LoadError!*Asset {
+    const m_parse = startup.begin("glb read+parse");
     var md = try Model.load(alloc, path);
+    m_parse.end();
     errdefer md.deinit();
     const a = try alloc.create(Asset);
     errdefer alloc.destroy(a);
@@ -106,10 +147,10 @@ pub fn load(path: []const u8) LoadError!Handle {
     @memset(a.tex_srgb, .{});
     @memset(a.tex_linear, .{});
     for (a.meshes) |*m| m.* = .{};
+    const m_up = startup.begin("mesh upload");
     if (a.has_gpu) try uploadModel(a);
-    try buildPrims(a);
-    try assets.append(alloc, a);
-    return @intCast(assets.items.len - 1);
+    m_up.end();
+    return a;
 }
 
 /// Frees every model and texture (shutdown, tests).
@@ -212,7 +253,7 @@ fn imageView(a: *Asset, image: u32, srgb: bool, slot: usize) sg.View {
     const list = if (srgb) a.tex_srgb else a.tex_linear;
     if (list[image].img.id == 0) {
         const im = a.model.images[image];
-        list[image] = makeTexture(a, im, srgb);
+        list[image] = if (image < a.pre.len and a.pre[image] != null) uploadMips(a.pre[image].?, srgb) else makeTexture(a, im, srgb);
     }
     const t = list[image];
     return if (t.img.id != 0) t.view else defaultView(slot);
@@ -252,34 +293,35 @@ fn makeTexture(a: *Asset, im: model_mod.Image, srgb: bool) Tex {
 }
 
 fn makeTextureBytes(label: []const u8, bytes: []const u8, srgb: bool) Tex {
-    var w: c_int = 0;
-    var h: c_int = 0;
-    var comp: c_int = 0;
-    const px = c.stbi_load_from_memory(bytes.ptr, @intCast(bytes.len), &w, &h, &comp, 4);
-    if (px == null) {
-        std.debug.print("r3d: cannot decode image '{s}'\n", .{label});
-        return .{};
-    }
-    defer c.stbi_image_free(px);
-    const n: usize = @intCast(w * h * 4);
-    return makeTexturePixels(px[0..n], @intCast(w), @intCast(h), srgb);
+    const m = decodeMips(bytes, label) orelse return .{};
+    defer alloc.free(m.data);
+    return uploadMips(m, srgb);
 }
 
 /// A texture from decoded RGBA8 pixels: scaled down to `max_texture_size`, with a full mip chain.
 pub fn makeTexturePixels(rgba: []const u8, width: usize, height: usize, srgb: bool) Tex {
+    const m = buildMips(rgba, width, height) orelse return .{};
+    defer alloc.free(m.data);
+    return uploadMips(m, srgb);
+}
+
+/// All mip levels of one image, packed one after the other (what sokol wants as one range).
+const Mipped = struct { data: []u8, w: usize, h: usize, mips: u32 };
+
+/// Scales to `max_texture_size` and builds the mip chain. CPU only, so it runs on worker threads.
+fn buildMips(rgba: []const u8, width: usize, height: usize) ?Mipped {
     var cur_w: usize = width;
     var cur_h: usize = height;
-    var level = alloc.alloc(u8, cur_w * cur_h * 4) catch return .{};
+    var level = alloc.alloc(u8, cur_w * cur_h * 4) catch return null;
     @memcpy(level, rgba[0 .. cur_w * cur_h * 4]);
     defer alloc.free(level);
     while (cur_w > max_texture_size or cur_h > max_texture_size) {
-        const next = downsample(level, cur_w, cur_h) orelse return .{};
+        const next = downsample(level, cur_w, cur_h) orelse return null;
         alloc.free(level);
         level = next.data;
         cur_w = next.w;
         cur_h = next.h;
     }
-    // The chain of mips, packed one after the other.
     var total: usize = 0;
     var mips: u32 = 1;
     {
@@ -293,8 +335,7 @@ pub fn makeTexturePixels(rgba: []const u8, width: usize, height: usize, srgb: bo
             mips += 1;
         }
     }
-    const packed_data = alloc.alloc(u8, total) catch return .{};
-    defer alloc.free(packed_data);
+    const packed_data = alloc.alloc(u8, total) catch return null;
     @memcpy(packed_data[0 .. cur_w * cur_h * 4], level[0 .. cur_w * cur_h * 4]);
     var off: usize = cur_w * cur_h * 4;
     var mw = cur_w;
@@ -308,14 +349,92 @@ pub fn makeTexturePixels(rgba: []const u8, width: usize, height: usize, srgb: bo
         mw = next.w;
         mh = next.h;
     }
+    return .{ .data = packed_data, .w = cur_w, .h = cur_h, .mips = mips };
+}
+
+fn uploadMips(m: Mipped, srgb: bool) Tex {
+    const m_up = startup.begin("texture upload");
+    defer m_up.end();
     const img = sg.makeImage(.{
-        .width = @intCast(cur_w),
-        .height = @intCast(cur_h),
-        .num_mipmaps = @intCast(mips),
+        .width = @intCast(m.w),
+        .height = @intCast(m.h),
+        .num_mipmaps = @intCast(m.mips),
         .pixel_format = if (srgb) .SRGB8A8 else .RGBA8,
-        .data = .{ .ptr = packed_data.ptr, .size = packed_data.len },
+        .data = .{ .ptr = m.data.ptr, .size = m.data.len },
     });
     return .{ .img = img, .view = sg.makeView(.{ .texture = .{ .image = img } }) };
+}
+
+/// Decodes PNG or JPEG bytes and builds the mips. Thread safe.
+fn decodeMips(bytes: []const u8, label: []const u8) ?Mipped {
+    var w: c_int = 0;
+    var h: c_int = 0;
+    var comp: c_int = 0;
+    const px = c.stbi_load_from_memory(bytes.ptr, @intCast(bytes.len), &w, &h, &comp, 4);
+    if (px == null) {
+        std.debug.print("r3d: cannot decode image '{s}'\n", .{label});
+        return null;
+    }
+    defer c.stbi_image_free(px);
+    const n: usize = @intCast(w * h * 4);
+    return buildMips(px[0..n], @intCast(w), @intCast(h));
+}
+
+/// Worker pool for decoding the images of a model in parallel; set by `r3d.install`.
+pub var pool: ?*jobs.Pool = null;
+
+const PreJob = struct { a: *Asset, image: u32 };
+const PreCtx = struct { jobs: []const PreJob };
+
+fn preJob(ctx: *anyopaque, index: u32, _: u32) void {
+    const pc: *PreCtx = @ptrCast(@alignCast(ctx));
+    const job = pc.jobs[index];
+    const im = job.a.model.images[job.image];
+    const out = &job.a.pre[job.image];
+    if (im.raw.len > 0) {
+        out.* = buildMips(im.raw, im.raw_w, im.raw_h);
+        return;
+    }
+    var file: ?[]u8 = null;
+    defer if (file) |f| alloc.free(f);
+    var bytes: []const u8 = im.bytes;
+    if (bytes.len == 0 and im.path.len > 0) {
+        file = fileio.readAsset(im.path);
+        if (file) |f| bytes = f;
+    }
+    if (bytes.len == 0) return;
+    out.* = decodeMips(bytes, im.name);
+}
+
+/// Decodes every image the materials of `list` use, all on the worker pool at once, so the textures
+/// made next only upload.
+fn predecode(list: []const *Asset) void {
+    const m_pre = startup.begin("image decode+mips (parallel)");
+    defer m_pre.end();
+    var work: std.ArrayList(PreJob) = .empty;
+    defer work.deinit(alloc);
+    for (list) |a| {
+        const md = &a.model;
+        a.pre = alloc.alloc(?Mipped, md.images.len) catch return;
+        @memset(a.pre, null);
+        var seen: std.ArrayList(u32) = .empty;
+        defer seen.deinit(alloc);
+        for (md.materials) |mt| {
+            for ([_]u32{ mt.base_color_image, mt.normal_image, mt.orm_image, mt.emissive_image }) |im| {
+                if (im == model_mod.none or std.mem.indexOfScalar(u32, seen.items, im) != null) continue;
+                seen.append(alloc, im) catch return;
+                work.append(alloc, .{ .a = a, .image = im }) catch return;
+            }
+        }
+    }
+    var pc: PreCtx = .{ .jobs = work.items };
+    if (pool) |p| p.run(@intCast(work.items.len), &pc, preJob) else for (0..work.items.len) |i| preJob(&pc, @intCast(i), 0);
+}
+
+fn freePre(a: *Asset) void {
+    for (a.pre) |m| if (m) |mm| alloc.free(mm.data);
+    if (a.pre.len > 0) alloc.free(a.pre);
+    a.pre = &.{};
 }
 
 const Level = struct { data: []u8, w: usize, h: usize };

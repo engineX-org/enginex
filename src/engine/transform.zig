@@ -406,10 +406,15 @@ pub const PrevTransform3D = struct {
     }
 };
 
+/// Marks a world that has the 3D propagation, so `install3D` (also called by `physics3d.install`) runs once.
+pub const Installed3D = struct {};
+
 /// Registers the 3D propagation: `ensureGlobals3D` and `savePrev3D` in `.pre_update`, `propagate3D`
-/// in `.post_update`. Works next to `install` (2D) in one world. A 3D entity may be a child
+/// in `.post_update`. Calling it again does nothing. Works next to `install` (2D) in one world. A 3D entity may be a child
 /// (`ChildOf`) only of a 3D entity.
 pub fn install3D(w: *ecs.World) void {
+    if (w.resource(Installed3D) != null) return;
+    w.insertResource(Installed3D{});
     if (w.resource(Stats) == null) w.insertResource(Stats{});
     w.addSystem(.pre_update, ensureGlobals3D);
     w.addSystem(.pre_update, savePrev3D);

@@ -444,10 +444,10 @@ fn builtin(gpa: std.mem.Allocator, name: []const u8) LoadError!Model {
     prims[0] = .{ .first_index = 0, .index_count = @intCast(idx.items.len), .material = 0 };
     meshes[0] = .{ .name = name, .vertices = verts.items, .skin_vertices = &.{}, .indices = idx.items, .primitives = prims, .bounds = bounds };
     const mats = try a.alloc(Material, 1);
-    mats[0] = .{ .name = "builtin", .base_color = if (is_ground) .{ 1, 1, 1, 1 } else .{ 0.6, 0.6, 0.62, 1 }, .metallic = 0, .roughness = 0.8 };
+    mats[0] = .{ .name = "builtin", .base_color = if (is_ground) .{ 1, 1, 1, 1 } else .{ 0.3, 0.29, 0.28, 1 }, .metallic = 0, .roughness = 0.8 };
     var images: []Image = &.{};
     if (is_ground) {
-        const size = 256;
+        const size = 1024;
         const px = try a.alloc(u8, size * size * 4);
         flagstones(px, size);
         images = try a.alloc(Image, 1);
@@ -477,13 +477,30 @@ fn builtin(gpa: std.mem.Allocator, name: []const u8) LoadError!Model {
     };
 }
 
-/// A tileable pattern of mossy flagstones with dark joints, as RGBA8.
+/// Smooth value noise on a lattice of `period` texels (tileable over `size`).
+fn vnoise(x: usize, y: usize, period: usize, size: usize) f32 {
+    const n = size / period;
+    const fx = @as(f32, @floatFromInt(x % period)) / @as(f32, @floatFromInt(period));
+    const fy = @as(f32, @floatFromInt(y % period)) / @as(f32, @floatFromInt(period));
+    const x0: u32 = @intCast((x / period) % n);
+    const y0: u32 = @intCast((y / period) % n);
+    const x1: u32 = @intCast((x / period + 1) % n);
+    const y1: u32 = @intCast((y / period + 1) % n);
+    const sx = fx * fx * (3 - 2 * fx);
+    const sy = fy * fy * (3 - 2 * fy);
+    const a = hash2(x0, y0) * (1 - sx) + hash2(x1, y0) * sx;
+    const b = hash2(x0, y1) * (1 - sx) + hash2(x1, y1) * sx;
+    return a * (1 - sy) + b * sy;
+}
+
+/// A tileable pattern of mossy flagstones with dark joints, as RGBA8. Joints and noise are smooth, so the
+/// stones stay clean when a screen pixel is smaller than a texel (the texture is magnified near the camera).
 fn flagstones(px: []u8, size: usize) void {
     const cells = 4;
     const cell = size / cells;
+    const joint: f32 = @as(f32, @floatFromInt(size)) / 100.0;
     for (0..size) |y| {
         for (0..size) |x| {
-            const cx = x / cell;
             const cy = y / cell;
             // Every other row is shifted by half a stone.
             const sx = (x + (cy % 2) * (cell / 2)) % size;
@@ -491,20 +508,19 @@ fn flagstones(px: []u8, size: usize) void {
             const h = hash2(@intCast(sc), @intCast(cy));
             const lx = sx % cell;
             const ly = y % cell;
-            const edge = @min(@min(lx, cell - 1 - lx), @min(ly, cell - 1 - ly));
+            const edge: f32 = @floatFromInt(@min(@min(lx, cell - 1 - lx), @min(ly, cell - 1 - ly)));
             var v: f32 = 0.34 + 0.16 * h;
-            v += 0.05 * (hash2(@intCast(x / 3), @intCast(y / 3)) - 0.5);
+            v += 0.10 * (vnoise(x, y, size / 32, size) - 0.5) + 0.06 * (vnoise(x, y, size / 128, size) - 0.5);
             var r = v * (0.95 + 0.1 * h);
             var g = v * (0.95 + 0.06 * (1 - h));
             var b = v * 0.9;
-            if (edge < 3) {
-                const k: f32 = 0.45 + 0.18 * @as(f32, @floatFromInt(edge));
-                r *= k;
-                g *= k;
-                b *= k;
-            }
+            // Dark joints with a soft shoulder.
+            const k = 0.42 + 0.58 * smooth01(edge / joint);
+            r *= k;
+            g *= k;
+            b *= k;
             // Moss in the joints and low spots.
-            const moss = std.math.clamp(0.3 - 0.1 * @as(f32, @floatFromInt(edge)) + 0.35 * (hash2(@intCast(x / 8 + cx), @intCast(y / 8)) - 0.5), 0, 0.6);
+            const moss = std.math.clamp(0.35 * (1 - smooth01(edge / (joint * 3))) + 0.7 * (vnoise(x, y, size / 16, size) - 0.5), 0, 0.6);
             g += moss * 0.15;
             r -= moss * 0.05;
             const o = (y * size + x) * 4;
@@ -514,6 +530,11 @@ fn flagstones(px: []u8, size: usize) void {
             px[o + 3] = 255;
         }
     }
+}
+
+fn smooth01(t: f32) f32 {
+    const cl = std.math.clamp(t, 0, 1);
+    return cl * cl * (3 - 2 * cl);
 }
 
 fn hash2(x: u32, y: u32) f32 {

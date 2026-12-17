@@ -1,0 +1,8 @@
+.{ .version = 1, .components = .{
+    .Transform3D = .{ .scale = .{ 0.18, 0.18, 0.18 } },
+    .MeshRenderer = .{ .mesh = "props/crystal_cluster.glb", .cast_shadows = false },
+    .PointLight = .{ .color = "7fb8ff", .intensity = 1.6, .range = 2.6 },
+    .Body3D = .{ .kind = .static },
+    .Collider3D = .{ .shape = .{ .sphere = 0.4 }, .layer = .pickup, .is_trigger = true },
+    .Crystal = .{},
+} }

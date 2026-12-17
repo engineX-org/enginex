@@ -1,0 +1,5 @@
+.{ .version = 1, .components = .{
+    .Transform3D = .{},
+    .MeshRenderer = .{ .mesh = "props/pillar_broken.glb" },
+    .ModelCollider = .{ .layer = .world },
+} }
