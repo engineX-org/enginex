@@ -56,7 +56,9 @@ pub const BRIDGE_RING = v2(103, 28.2);
 pub const RINGS = [_]Vec2{
     v2(61, 0.2), // to the high beam (escape)
     v2(93.2, -2.6), v2(97.4, -2.6), // chasm on the bluff
-    v2(80.5, 29.5), v2(80.5, 24.0), v2(80.5, 18.5), v2(80.5, 13.0), v2(80.5, 7.5),
+    v2(80.5, 29.5), v2(80.5, 24.0),
+    v2(80.5, 18.5), v2(80.5, 13.0),
+    v2(80.5, 7.5),
 };
 
 pub const CheckpointId = enum { yard, street, mine, shelter, escape };
@@ -127,17 +129,17 @@ pub const CAM_AREAS = [_]CamArea{
 /// Set dressing: art path under art/props, x, y (floor line, or top for hanging), flip.
 pub const Prop = struct { art: []const u8, x: f32, y: f32, flip: bool = false };
 pub const PROPS = [_]Prop{
-    .{ .art = "outpost/lamp", .x = 5.5, .y = 10 },          .{ .art = "outpost/banner", .x = 11.8, .y = 4.6 },     .{ .art = "outpost/crates", .x = 20.5, .y = 10 },
-    .{ .art = "outpost/rack", .x = 24.5, .y = 10 },         .{ .art = "outpost/signpost", .x = 28.6, .y = 10 },    .{ .art = "outpost/sacks", .x = 36.2, .y = 10, .flip = true },
-    .{ .art = "outpost/lamp", .x = 43.5, .y = 10 },         .{ .art = "outpost/pots", .x = 48.5, .y = 10 },        .{ .art = "outpost/barrels", .x = 55.6, .y = 10 },
-    .{ .art = "outpost/cart", .x = 64.5, .y = 10 },         .{ .art = "outpost/banner", .x = 69.0, .y = 4.4 },     .{ .art = "outpost/wheel", .x = 73.2, .y = 10 },
-    .{ .art = "outpost/lamp", .x = 76.6, .y = 10, .flip = true }, .{ .art = "outpost/signpost", .x = 86.0, .y = 2, .flip = true }, .{ .art = "outpost/pots", .x = 102.2, .y = 2 },
-    .{ .art = "outpost/lamp", .x = 107.6, .y = 2, .flip = true },
-    .{ .art = "mine/support", .x = 86.5, .y = 34 },         .{ .art = "mine/ore", .x = 93.6, .y = 34 },            .{ .art = "mine/crystal_big", .x = 97.6, .y = 34 },
-    .{ .art = "mine/cage", .x = 107.6, .y = 34 },           .{ .art = "mine/crates_imp", .x = 112.3, .y = 31.5 },  .{ .art = "mine/drill_bit", .x = 117.0, .y = 34, .flip = true },
-    .{ .art = "mine/support", .x = 128.5, .y = 34 },        .{ .art = "mine/rope_bucket", .x = 133.6, .y = 34 },   .{ .art = "mine/curtain", .x = 137.0, .y = 27.0 },
-    .{ .art = "mine/bedroll", .x = 143.0, .y = 34 },        .{ .art = "outpost/pots", .x = 146.2, .y = 34 },       .{ .art = "mine/crystal_small", .x = 150.5, .y = 34 },
-    .{ .art = "mine/crystal_big", .x = 153.2, .y = 34 },    .{ .art = "mine/crystal_small", .x = 68.2, .y = 34 },  .{ .art = "mine/support", .x = 72.5, .y = 34 },
+    .{ .art = "outpost/lamp", .x = 5.5, .y = 10 },                   .{ .art = "outpost/banner", .x = 11.8, .y = 4.6 },               .{ .art = "outpost/crates", .x = 20.5, .y = 10 },
+    .{ .art = "outpost/rack", .x = 24.5, .y = 10 },                  .{ .art = "outpost/signpost", .x = 28.6, .y = 10 },              .{ .art = "outpost/sacks", .x = 36.2, .y = 10, .flip = true },
+    .{ .art = "outpost/lamp", .x = 43.5, .y = 10 },                  .{ .art = "outpost/pots", .x = 48.5, .y = 10 },                  .{ .art = "outpost/barrels", .x = 55.6, .y = 10 },
+    .{ .art = "outpost/cart", .x = 64.5, .y = 10 },                  .{ .art = "outpost/banner", .x = 69.0, .y = 4.4 },               .{ .art = "outpost/wheel", .x = 73.2, .y = 10 },
+    .{ .art = "outpost/lamp", .x = 76.6, .y = 10, .flip = true },    .{ .art = "outpost/signpost", .x = 86.0, .y = 2, .flip = true }, .{ .art = "outpost/pots", .x = 102.2, .y = 2 },
+    .{ .art = "outpost/lamp", .x = 107.6, .y = 2, .flip = true },    .{ .art = "mine/support", .x = 86.5, .y = 34 },                  .{ .art = "mine/ore", .x = 93.6, .y = 34 },
+    .{ .art = "mine/crystal_big", .x = 97.6, .y = 34 },              .{ .art = "mine/cage", .x = 107.6, .y = 34 },                    .{ .art = "mine/crates_imp", .x = 112.3, .y = 31.5 },
+    .{ .art = "mine/drill_bit", .x = 117.0, .y = 34, .flip = true }, .{ .art = "mine/support", .x = 128.5, .y = 34 },                 .{ .art = "mine/rope_bucket", .x = 133.6, .y = 34 },
+    .{ .art = "mine/curtain", .x = 137.0, .y = 27.0 },               .{ .art = "mine/bedroll", .x = 143.0, .y = 34 },                 .{ .art = "outpost/pots", .x = 146.2, .y = 34 },
+    .{ .art = "mine/crystal_small", .x = 150.5, .y = 34 },           .{ .art = "mine/crystal_big", .x = 153.2, .y = 34 },             .{ .art = "mine/crystal_small", .x = 68.2, .y = 34 },
+    .{ .art = "mine/support", .x = 72.5, .y = 34 },
 };
 
 pub const RELIC_POS = v2(147.5, 34);

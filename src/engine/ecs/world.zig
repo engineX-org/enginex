@@ -484,7 +484,7 @@ pub const World = struct {
 
     fn noteScript(w: *World, comptime T: type, e: Entity) void {
         w.registerScript(T);
-        if (comptime @hasDecl(T, "start")) {
+        if (comptime script.hasStart(T)) {
             const entry = w.scripts.items[w.script_of[reg.components.of(T)]];
             entry.pending.append(w.alloc, e) catch @panic("ecs: out of memory (scripts)");
         }

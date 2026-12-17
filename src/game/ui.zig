@@ -75,7 +75,7 @@ pub fn draw(g: *Game) void {
     const cv = &gfx.hud;
     const W = gfx.view_w;
     const H = gfx.view_h;
-    const p = &g.player;
+    const p = g.hero().h;
 
     // HP: ember vessel that fills from the bottom, then the masks.
     if (g.hud_a > 0.001) {

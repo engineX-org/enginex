@@ -1,5 +1,18 @@
-//! Chapter I: builds the world from Level, runs the story, camera, HUD state and effects.
-//! Port of game/scripts/game.gd. Rendering lives in render.zig, HUD and menus in ui.zig.
+//! Chapter I: builds the world from Level, runs the story, camera, HUD state
+//and effects.
+//! Port of game/scripts/game.gd. Rendering lives in render.zig, HUD and menus
+//in ui.zig.
+//!
+//! The world objects are ECS entities (components.zig) moved by systems
+//(systems.zig, player.zig,
+//! enemy.zig) and the engine's 2D physics. `Game` keeps what is not a world
+//object: the story
+//! flags, dialogue, HUD state, camera, audio, settings, the tween list and the
+//random stream. It is
+//! shared with the systems through the `GameRef` resource rather than copied
+//into the world,
+//! because the story, the HUD and the autopilot read and write it from plain
+//code between ticks.
 const std = @import("std");
 const e = @import("engine");
 const m = e.math;
@@ -7,22 +20,33 @@ const gfx = e.gfx;
 const audio = e.audio;
 const fx = e.fx;
 const app = e.app;
+const ecs = e.ecs;
+const physics = e.physics;
 const controls = @import("controls.zig");
 const Vec2 = m.Vec2;
 const Rect = m.Rect;
 const Color = m.Color;
 const v2 = m.v2;
 const level = @import("level.zig");
+const comps = @import("components.zig");
+const systems = @import("systems.zig");
 const player_mod = @import("player.zig");
-const Player = player_mod.Player;
+const Hero = player_mod.Hero;
+const HeroRef = player_mod.HeroRef;
 const enemy_mod = @import("enemy.zig");
 const Enemy = enemy_mod.Enemy;
 const Terrain = @import("terrain.zig").Terrain;
+const Scarf = @import("scarf.zig").Scarf;
 const Foreground = @import("foreground.zig").Foreground;
 const ui = @import("ui.zig");
 const render_mod = @import("render.zig");
 const alloc = e.fileio.alloc;
 const prof = e.profiler;
+const Transform2D = comps.Transform2D;
+const PrevTransform2D = comps.PrevTransform2D;
+const Body2D = comps.Body2D;
+const CharacterState2D = comps.CharacterState2D;
+const Collider = comps.Collider;
 
 pub const T = level.T;
 pub const INK = Color.hex("14131a");
@@ -41,48 +65,6 @@ pub const Flags = struct {
     heal_hint: bool = false,
 };
 
-pub const SceneLight = struct {
-    pos: Vec2,
-    color: Color,
-    energy: f32,
-    size: f32,
-    shadow: f32 = 0,
-    on_player: bool = false,
-    alive: bool = true,
-};
-
-pub const SpriteInst = struct {
-    tex: *gfx.Texture,
-    pos: Vec2, // top-left, Godot Sprite2D with centered = false
-    scale: f32,
-    z: i32,
-    flip: bool = false,
-    modulate: Color = .white,
-    alive: bool = true,
-};
-
-pub const Checkpoint = struct {
-    pos: Vec2,
-    sprite: ?usize = null,
-    light: ?usize = null,
-    active: bool = false,
-};
-
-pub const Plank = struct {
-    pos: Vec2,
-    w: f32,
-    color: Color,
-    delay: f32 = 0,
-    t: f32 = 0,
-    drop: Vec2 = .{},
-    rot: f32 = 0,
-    falling: bool = false,
-};
-
-pub const Rock = struct { p: Vec2, vy: f32 = 0, warn: f32 = 0.7, r: f32 };
-
-pub const Breakable = struct { rect: Rect, hp: i32 = 4, body: e.physics2d.BodyId, alive: bool = true, dmg: i32 = 0 };
-
 pub const Line = struct { name: []const u8, text: []const u8 };
 pub const Done = enum { none, briefed, reveal, relic, finale };
 
@@ -99,40 +81,33 @@ pub const Action = enum(u32) {
 
 pub const Mode = enum { normal, autopilot, probe };
 
-/// Fixed random seed for reproducible runs (--seed=N); time-based otherwise, like randomize().
+/// Fixed random seed for reproducible runs (--seed=N); time-based otherwise,
+//like randomize().
 pub var seed_override: ?u64 = null;
+
+/// The resource that gives systems the game.
+pub const GameRef = struct { g: *Game };
 
 pub const Game = struct {
     rng: m.Rng,
-    phys: e.physics2d.World,
-    player: Player = undefined,
-    enemies: std.ArrayList(*Enemy) = .empty,
+    world: ecs.World,
+    hero_e: ecs.Entity = ecs.Entity.null_entity,
+    halo_e: ecs.Entity = ecs.Entity.null_entity,
+    heal_e: ecs.Entity = ecs.Entity.null_entity,
     next_enemy_id: u32 = 1,
     ally_ids: [2]u32 = .{ 0, 0 },
-    terrain: Terrain = .{},
     fg: Foreground = .{},
     tweens: fx.Tweens = .{},
 
-    solids: std.ArrayList(Rect) = .empty,
-    hazards: std.ArrayList(Rect) = .empty,
-    occluders: std.ArrayList(Rect) = .empty,
-    checkpoints: std.EnumArray(level.CheckpointId, Checkpoint) = .initFill(.{ .pos = .{} }),
     current_cp: level.CheckpointId = .yard,
-    rings: std.ArrayList(Vec2) = .empty,
-    bridge_ring: ?usize = null,
-    lights: std.ArrayList(SceneLight) = .empty,
-    sprites: std.ArrayList(SpriteInst) = .empty,
-    npc_sprite: std.EnumArray(level.NpcId, usize) = .initFill(0),
-    flicker: std.ArrayList(usize) = .empty,
-    hero_light: usize = 0,
-    heal_glow: ?usize = null,
+    flicker_n: u32 = 0,
     flags: Flags = .{},
     state: State = .title,
+    /// The story block of this tick runs only while the game was playing when
+    //the tick began.
+    in_play: bool = false,
     deaths: i32 = 0,
     play_time: f32 = 0,
-    relic: ?usize = null,
-    relic_t: f32 = 0,
-    vessel: ?usize = null,
     alarm: bool = false,
     alarm_t: f32 = 0,
     real_t: f32 = 0,
@@ -149,18 +124,9 @@ pub const Game = struct {
     mine_k: f32 = 0,
 
     // bridge, secrets, hazards
-    bridge_body: ?e.physics2d.BodyId = null,
-    bridge_rect: Rect = .{},
-    planks: std.ArrayList(Plank) = .empty,
     bridge_gone: bool = false,
-    breakables: std.ArrayList(Breakable) = .empty,
     veil_a: f32 = 1,
-    rocks: std.ArrayList(Rock) = .empty,
     rock_t: f32 = 0,
-
-    // particles
-    motes: fx.Emitter = undefined,
-    emitters: std.ArrayList(*fx.Emitter) = .empty,
 
     // HUD state (drawn by ui.zig)
     ui: ui.Ui = undefined,
@@ -204,9 +170,13 @@ pub const Game = struct {
 
     pub fn create(g: *Game) void {
         controls.setup();
-        g.* = .{ .rng = m.Rng.init(seed_override orelse e.fileio.timeSeed()), .phys = e.physics2d.World.create() };
-        g.lights.ensureTotalCapacity(alloc, 256) catch @panic("oom");
-        g.sprites.ensureTotalCapacity(alloc, 256) catch @panic("oom");
+        g.* = .{ .rng = m.Rng.init(seed_override orelse e.fileio.timeSeed()), .world = ecs.World.init(alloc, .{ .threads = 0 }) catch @panic("ecs: cannot start the world") };
+        // Characters are moved by the physics layer in `.post_update`. Box2D
+        // has a few dozen bodies
+        // here, so it steps on the calling thread.
+        physics.install(&g.world, .{ .layers = comps.matrix(), .gravity = v2(0, 0), .workers = 1 });
+        g.world.insertResource(GameRef{ .g = g });
+        systems.install(&g.world);
         g.ui = ui.Ui.create(g);
         g.loadAudio();
         g.buildTerrain();
@@ -218,116 +188,146 @@ pub const Game = struct {
     }
 
     pub fn destroy(g: *Game) void {
-        for (g.enemies.items) |en| alloc.destroy(en);
-        g.enemies.deinit(alloc);
-        for (g.emitters.items) |em| {
-            em.deinit();
-            alloc.destroy(em);
-        }
-        g.emitters.deinit(alloc);
-        g.motes.deinit();
         for (0..audio.MAX_STREAMS) |i| audio.streamStop(i);
-        g.phys.destroy();
+        g.world.deinit();
     }
 
     // ------------------------------------------------------------------ world
 
     fn buildTerrain(g: *Game) void {
-        for (level.SOLIDS) |s| {
+        const w = &g.world;
+        const terrain = Terrain.setup();
+        for (level.SOLIDS, terrain.shapes.items) |s, art| {
             const r = level.rpx(s.r);
-            g.solids.append(alloc, r) catch @panic("oom");
             const one_way = s.region == .plank or s.region == .beam;
-            _ = g.phys.addBox(r, one_way);
-            if (!one_way) g.occluders.append(alloc, r.grow(-6.0)) catch @panic("oom");
+            _ = w.spawn(.{
+                Transform2D{ .pos = r.center() },
+                Body2D{ .kind = .static },
+                Collider{ .shape = .{ .box = r.size.scale(0.5) }, .layer = if (one_way) .one_way else .world, .one_way = one_way },
+                comps.Solid{ .rect = r, .occluder = !one_way },
+                art,
+            });
         }
-        for (level.HAZARDS) |h| g.hazards.append(alloc, level.rpx(h)) catch @panic("oom");
+        for (level.HAZARDS) |h| {
+            const r = level.rpx(h);
+            _ = w.spawn(.{
+                Transform2D{ .pos = r.center() },
+                Body2D{ .kind = .static },
+                Collider{ .shape = .{ .box = r.size.scale(0.5) }, .layer = .hazard, .is_trigger = true },
+                comps.Hazard{ .rect = r },
+            });
+        }
         g.buildBridge();
         g.buildBreakables();
-        g.terrain = Terrain.setup();
     }
 
     fn buildBridge(g: *Game) void {
+        const w = &g.world;
         const r = level.rpx(level.BRIDGE);
-        g.bridge_rect = r;
-        g.solids.append(alloc, r) catch @panic("oom");
-        g.bridge_body = g.phys.addBox(r, false);
+        _ = w.spawn(.{
+            Transform2D{ .pos = r.center() },
+            Body2D{ .kind = .static },
+            Collider{ .shape = .{ .box = r.size.scale(0.5) }, .layer = .world },
+            comps.Solid{ .rect = r },
+            comps.Bridge{},
+        });
         const n: usize = @intFromFloat(r.size.x / 22.0);
         const nf: f32 = @floatFromInt(n);
         for (0..n) |k| {
             const kf: f32 = @floatFromInt(k);
-            g.planks.append(alloc, .{
-                .pos = v2(r.pos.x + kf * (r.size.x / nf), r.pos.y),
-                .w = r.size.x / nf - 3.0,
-                .color = if (k % 2 == 0) Color.hex("6b5a49") else Color.hex("5d4e40"),
-            }) catch @panic("oom");
+            _ = w.spawn(.{
+                Transform2D{ .pos = v2(r.pos.x + kf * (r.size.x / nf), r.pos.y) },
+                comps.Plank{
+                    .w = r.size.x / nf - 3.0,
+                    .color = if (k % 2 == 0) Color.hex("6b5a49") else Color.hex("5d4e40"),
+                },
+            });
         }
     }
 
     fn collapseBridge(g: *Game) void {
-        g.removeSolid(g.bridge_rect);
-        if (g.bridge_body) |b| g.phys.removeBody(b);
-        g.bridge_body = null;
+        const w = &g.world;
+        var bridge: ecs.Entity = ecs.Entity.null_entity;
+        var it = w.query(.{comps.Bridge}).chunks();
+        while (it.next()) |ch| {
+            for (ch.entities()) |be| bridge = be;
+        }
+        w.destroy(bridge);
         g.bridge_gone = true;
         g.shake(0.8);
         g.sfx("collapse", 0);
-        for (g.planks.items) |*pl| {
-            pl.falling = true;
-            pl.delay = g.rng.range(0, 0.35);
-            pl.drop = v2(g.rng.range(-30, 30), 420);
-            pl.rot = g.rng.range(-2, 2);
-        }
-        g.bridge_ring = g.rings.items.len;
-        g.rings.append(alloc, level.px(level.BRIDGE_RING)) catch @panic("oom");
-    }
-
-    fn removeSolid(g: *Game, r: Rect) void {
-        for (g.solids.items, 0..) |s, i| {
-            if (s.eql(r)) {
-                _ = g.solids.orderedRemove(i);
-                return;
+        var pit = w.query(.{*comps.Plank}).chunks();
+        while (pit.next()) |ch| {
+            for (ch.slice(comps.Plank)) |*pl| {
+                pl.falling = true;
+                pl.delay = g.rng.range(0, 0.35);
+                pl.drop = v2(g.rng.range(-30, 30), 420);
+                pl.rot = g.rng.range(-2, 2);
             }
         }
+        _ = w.spawn(.{ Transform2D{ .pos = level.px(level.BRIDGE_RING) }, comps.Ring{}, comps.BridgeRing{} });
     }
 
-    pub fn isSolidPoint(g: *const Game, p: Vec2) bool {
-        for (g.solids.items) |r| if (r.hasPoint(p)) return true;
+    pub fn isSolidPoint(g: *Game, p: Vec2) bool {
+        var it = g.world.query(.{comps.Solid}).chunks();
+        while (it.next()) |ch| {
+            for (ch.slice(comps.Solid)) |s| if (s.rect.hasPoint(p)) return true;
+        }
         return false;
     }
 
+    /// Distance from `at` down to the first floor within 400 px (for contact
+    //shadows).
+    pub fn heightAbove(g: *Game, at: Vec2) ?f32 {
+        const p = g.world.resource(physics.Physics2D).?;
+        const hit = p.raycast(at.add(v2(0, -4)), at.add(v2(0, 400)), comps.level_mask) orelse return null;
+        return hit.point.y - at.y;
+    }
+
     /// Godot _sprite(): bottom-centred placement with the 0.8 art scale.
-    fn sprite(g: *Game, rel: []const u8, at: Vec2, scale_k: f32, z: i32) usize {
+    fn makeSprite(rel: []const u8, at: Vec2, scale_k: f32, z: i32) struct { t: Transform2D, s: comps.Sprite } {
         const tex = gfx.texture(rel);
         const k = 0.8 * scale_k;
         const sz = tex.size().scale(k);
-        g.sprites.append(alloc, .{ .tex = tex, .pos = at.sub(v2(sz.x * 0.5, sz.y - 4)), .scale = k, .z = z }) catch @panic("oom");
-        return g.sprites.items.len - 1;
+        return .{ .t = .{ .pos = at.sub(v2(sz.x * 0.5, sz.y - 4)) }, .s = .{ .tex = tex, .scale = k, .z = z } };
     }
 
-    pub fn light(g: *Game, at: Vec2, color: Color, energy: f32, size: f32) usize {
-        g.lights.append(alloc, .{ .pos = at, .color = color, .energy = energy, .size = size }) catch @panic("oom");
-        return g.lights.items.len - 1;
+    fn spawnSprite(g: *Game, rel: []const u8, at: Vec2, scale_k: f32, z: i32) ecs.Entity {
+        const sp = makeSprite(rel, at, scale_k, z);
+        return g.world.spawn(.{ sp.t, sp.s });
+    }
+
+    pub fn spawnLight(g: *Game, at: Vec2, color: Color, energy: f32, size: f32) ecs.Entity {
+        return g.world.spawn(.{ Transform2D{ .pos = at }, comps.Light{ .color = color, .energy = energy, .size = size } });
+    }
+
+    fn spawnFlicker(g: *Game, at: Vec2, color: Color, energy: f32, size: f32, shadow: f32) void {
+        const idx: f32 = @floatFromInt(g.flicker_n);
+        g.flicker_n += 1;
+        _ = g.world.spawn(.{ Transform2D{ .pos = at }, comps.Light{ .color = color, .energy = energy, .size = size, .shadow = shadow }, comps.Flicker{ .index = idx } });
     }
 
     fn buildProps(g: *Game) void {
+        const w = &g.world;
         for (level.CHECKPOINTS) |c| {
             const p = level.px(c.p);
-            var cp = Checkpoint{ .pos = p, .active = c.id == .yard };
+            var cp = comps.Checkpoint{ .id = c.id, .active = c.id == .yard, .lantern = !c.hidden };
             if (!c.hidden) {
-                cp.sprite = g.sprite("art/props/lantern.png", p, 1.3, -2);
-                cp.light = g.light(p.add(v2(18, -78)), Color.hex("ffb36b"), 0.5, 1.2);
+                _ = g.spawnSprite("art/props/lantern.png", p, 1.3, -2);
+                cp.light = g.spawnLight(p.add(v2(18, -78)), Color.hex("ffb36b"), if (c.id == .yard) 1.1 else 0.5, 1.2);
             }
-            g.checkpoints.set(c.id, cp);
+            _ = w.spawn(.{ Transform2D{ .pos = p }, cp });
         }
-        if (g.checkpoints.get(.yard).light) |li| g.lights.items[li].energy = 1.1;
-        for (level.RINGS) |r| g.rings.append(alloc, level.px(r)) catch @panic("oom");
+        for (level.RINGS) |r| _ = w.spawn(.{ Transform2D{ .pos = level.px(r) }, comps.Ring{} });
         // Mine crystals: light pools and decoration.
         for ([_]f32{ 83.0, 100.8, 102.6, 104.6, 117.0, 152.0 }) |x| {
             const y: f32 = if (x < 100 or x > 106) 34.0 else 38.0;
-            _ = g.sprite("art/props/crystal.png", level.px(v2(x, y)), if (y == 38.0) 0.9 else 1.1, -1);
-            _ = g.light(level.px(v2(x, y - 0.6)), Color.hex("7fe7ff"), 0.6, 1.4);
+            _ = g.spawnSprite("art/props/crystal.png", level.px(v2(x, y)), if (y == 38.0) 0.9 else 1.1, -1);
+            _ = g.spawnLight(level.px(v2(x, y - 0.6)), Color.hex("7fe7ff"), 0.6, 1.4);
         }
         // Shelter lanterns.
-        for ([_]f32{ 134.0, 139.0, 146.0, 150.0 }) |x| _ = g.light(level.px(v2(x, 31.0)), Color.hex("ffb36b"), 0.75, 1.5);
+        for ([_]f32{ 134.0, 139.0, 146.0, 150.0 }) |x| _ =
+            g.spawnLight(level.px(v2(x, 31.0)), Color.hex("ffb36b"), 0.75, 1.5);
         g.buildDressing();
         g.buildSecret();
     }
@@ -337,78 +337,175 @@ pub const Game = struct {
             var buf: [96]u8 = undefined;
             const tex = gfx.texture(std.fmt.bufPrint(&buf, "art/props/{s}.png", .{d.art}) catch unreachable);
             const base = level.px(v2(d.x, d.y));
-            const hang = std.mem.endsWith(u8, d.art, "banner") or std.mem.endsWith(u8, d.art, "curtain");
-            g.sprites.append(alloc, .{ .tex = tex, .pos = base.sub(v2(tex.w * 0.5, if (hang) 0 else tex.h - 6.0)), .scale = 1.0, .z = -2, .flip = d.flip }) catch @panic("oom");
+            const hang = std.mem.endsWith(u8, d.art, "banner") or
+                std.mem.endsWith(u8, d.art, "curtain");
+            _ = g.world.spawn(.{
+                Transform2D{ .pos = base.sub(v2(tex.w * 0.5, if (hang) 0 else tex.h - 6.0)) },
+                comps.Sprite{ .tex = tex, .scale = 1.0, .z = -2, .flip = d.flip },
+            });
             if (std.mem.endsWith(u8, d.art, "lamp")) {
                 const lx: f32 = if (!d.flip) 16.0 else -16.0;
-                const l = g.light(base.add(v2(lx, -118)), Color.hex("ffbf73"), 0.9, 1.7);
-                g.lights.items[l].shadow = 0.7;
-                g.flicker.append(alloc, l) catch @panic("oom");
+                g.spawnFlicker(base.add(v2(lx, -118)), Color.hex("ffbf73"), 0.9, 1.7, 0.7);
             } else if (std.mem.endsWith(u8, d.art, "support")) {
-                g.flicker.append(alloc, g.light(base.add(v2(0, -78)), Color.hex("ffb36b"), 0.7, 1.2)) catch @panic("oom");
+                g.spawnFlicker(base.add(v2(0, -78)), Color.hex("ffb36b"), 0.7, 1.2, 0);
             } else if (std.mem.indexOf(u8, d.art, "crystal") != null) {
-                _ = g.light(base.add(v2(0, -30)), Color.hex("7fe7ff"), 0.55, 1.3);
+                _ = g.spawnLight(base.add(v2(0, -30)), Color.hex("7fe7ff"), 0.55, 1.3);
             }
         }
     }
 
     fn buildEntities(g: *Game) void {
-        g.player = Player.create(level.px(level.START));
-        const eye = g.light(v2(6, -52), Color.hex("ff9a3c"), 0.35, 0.4);
-        g.lights.items[eye].on_player = true;
-        // A barely-there halo so the hero can be found in the dark; it lights the world, not the hero.
-        g.hero_light = g.light(v2(0, -44), Color.rgb(1.0, 0.9, 0.78), 0.2, 3.4);
-        g.lights.items[g.hero_light].on_player = true;
-        g.lights.items[g.hero_light].shadow = 0.85;
+        const w = &g.world;
+        const start = level.px(level.START);
+        var scarf = Scarf{};
+        scarf.reset(start.add(v2(-6, -50)));
+        g.hero_e = w.spawn(.{
+            Transform2D{ .pos = start },
+            PrevTransform2D{},
+            Hero.body,
+            Hero.state,
+            Collider{ .shape = Hero.shape, .layer = .player },
+            Hero.create(start),
+            scarf,
+        });
+        // The hero's lights follow it as children. The eye glints; the halo
+        // lets the hero be found in
+        // the dark and lights the world, not the hero; the heal glow is off
+        // until a heal charges.
+        _ = g.heroLight(v2(6, -52), Color.hex("ff9a3c"), 0.35, 0.4, 0);
+        g.halo_e = g.heroLight(v2(0, -44), Color.rgb(1.0, 0.9, 0.78), 0.2, 3.4, 0.85);
+        g.heal_e = g.heroLight(v2(0, -40), Color.hex("ffa04a"), 0, 1.1, 0);
 
-        g.cam_target = g.player.pos().add(v2(0, -120));
+        g.cam_target = start.add(v2(0, -120));
         g.resetCamera();
 
         for (level.ENEMIES) |sp| {
-            const en = g.spawnEnemy(sp.kind, sp.p, sp.range, true);
+            const ee = g.spawnEnemy(sp.kind, sp.p, sp.range, true);
             if (sp.kind == .rebel) {
+                const en = w.get(Enemy, ee).?;
                 en.barks_aggro = &.{ "Imperial dog!", "Not one step further!", "You won't take the mine!" };
                 en.barks_down = &.{ "...our families...", "Please... the shelter...", "They're only children..." };
             }
         }
         for (level.TROOPERS, 0..) |sp, i| {
             const tr = g.spawnEnemy(.trooper, sp.p, sp.range, false);
-            g.ally_ids[i] = tr.id;
+            g.ally_ids[i] = w.get(Enemy, tr).?.id;
         }
         for (level.NPCS) |n| {
-            const si = g.sprite(n.art, level.px(n.p), n.scale, -1);
-            g.npc_sprite.set(n.id, si);
+            const sp = makeSprite(n.art, level.px(n.p), n.scale, -1);
+            _ = w.spawn(.{ sp.t, sp.s, comps.Npc{ .id = n.id } });
         }
-        g.motes = fx.Emitter.create(.{
-            .amount = 70,
-            .lifetime = 9.0,
-            .preprocess = 9.0,
-            .shape = .{ .rect = v2(900, 520) },
-            .direction = v2(1, -0.3),
-            .spread = 60,
-            .gravity = v2(0, -4),
-            .vel_min = 4,
-            .vel_max = 16,
-            .scale_min = 1,
-            .scale_max = 3,
-            .color = Color.rgba(0.95, 0.92, 0.85, 0.35),
-            .z = 5,
-        }, g.cam_smooth, g.rng.randi());
+        _ = w.spawn(.{
+            comps.Emitter.create(.{
+                .amount = 70,
+                .lifetime = 9.0,
+                .preprocess = 9.0,
+                .shape = .{ .rect = v2(900, 520) },
+                .direction = v2(1, -0.3),
+                .spread = 60,
+                .gravity = v2(0, -4),
+                .vel_min = 4,
+                .vel_max = 16,
+                .scale_min = 1,
+                .scale_max = 3,
+                .color = Color.rgba(0.95, 0.92, 0.85, 0.35),
+                .z = 5,
+            }, g.cam_smooth, g.rng.randi()),
+            comps.FollowCamera{},
+        });
     }
 
-    pub fn spawnEnemy(g: *Game, kind: level.EnemyKind, tile_pos: Vec2, range: f32, hostile: bool) *Enemy {
-        const en = alloc.create(Enemy) catch @panic("oom");
-        en.* = Enemy.create(g.next_enemy_id, kind, level.px(tile_pos));
+    /// A light that is a child of the hero: it follows the hero, interpolated
+    //like it.
+    fn heroLight(g: *Game, off: Vec2, color: Color, energy: f32, size: f32, shadow: f32) ecs.Entity {
+        const at = g.heroPos().add(off);
+        return g.world.spawn(.{
+            Transform2D{ .pos = at },
+            PrevTransform2D{},
+            comps.ChildOf{ .parent = g.hero_e, .offset = off },
+            comps.Light{ .color = color, .energy = energy, .size = size, .shadow = shadow },
+        });
+    }
+
+    pub fn spawnEnemy(g: *Game, kind: level.EnemyKind, tile_pos: Vec2, range: f32, hostile: bool) ecs.Entity {
+        const at = level.px(tile_pos);
+        var en = Enemy.create(g.next_enemy_id, kind, at);
         g.next_enemy_id += 1;
         en.patrol_range = range * T;
         en.hostile = hostile;
-        g.enemies.append(alloc, en) catch @panic("oom");
-        return en;
+        return g.world.spawn(.{
+            Transform2D{ .pos = at },
+            PrevTransform2D{},
+            Body2D{ .kind = .character },
+            CharacterState2D{},
+            Collider{ .shape = Enemy.shape(kind), .layer = .enemy },
+            en,
+        });
     }
 
-    fn enemyById(g: *Game, id: u32) ?*Enemy {
-        for (g.enemies.items) |en| if (en.id == id and !en.freed) return en;
+    pub fn enemyById(g: *Game, id: u32) ?*Enemy {
+        var it = g.world.query(.{*Enemy}).chunks();
+        while (it.next()) |ch| {
+            for (ch.slice(Enemy)) |*en| if (en.id == id and !en.freed) return en;
+        }
         return null;
+    }
+
+    // ------------------------------------------------------------------ the
+    // hero
+
+    // Structural changes that systems and the story may ask for at any time are recorded and applied
+    // at the next sync point of the world (the end of a phase).
+    pub fn destroyLater(g: *Game, ent: ecs.Entity) void {
+        var c = g.world.commands();
+        c.destroy(ent);
+    }
+
+    pub fn addLater(g: *Game, ent: ecs.Entity, comp: anytype) void {
+        var c = g.world.commands();
+        c.add(ent, comp);
+    }
+
+    pub fn spawnLater(g: *Game, bundle: anytype) void {
+        var c = g.world.commands();
+        c.spawn(bundle);
+    }
+
+    /// The hero's components, for plain code (story, camera, probes, enemies).
+    pub fn hero(g: *Game) HeroRef {
+        const w = &g.world;
+        return .{
+            .h = w.get(Hero, g.hero_e).?,
+            .k = .{ .t = w.get(Transform2D, g.hero_e).?, .b = w.get(Body2D, g.hero_e).?, .cs = w.get(CharacterState2D, g.hero_e).? },
+        };
+    }
+
+    pub fn heroPos(g: *Game) Vec2 {
+        return g.world.get(Transform2D, g.hero_e).?.pos;
+    }
+
+    /// Moves the hero and the lights that follow it without sweeping or
+    //interpolating.
+    pub fn teleportHero(g: *Game, at: Vec2) void {
+        physics.teleport(&g.world, g.hero_e, at);
+        var it = g.world.query(.{ *Transform2D, *PrevTransform2D, comps.ChildOf }).chunks();
+        while (it.next()) |ch| {
+            for (ch.slice(Transform2D), ch.slice(PrevTransform2D), ch.slice(comps.ChildOf)) |*t, *p, c| {
+                if (!c.parent.eql(g.hero_e)) continue;
+                t.pos = at.add(c.offset);
+                p.pos = t.pos;
+            }
+        }
+        g.hero().k.b.velocity = .{};
+    }
+
+    pub fn respawnHero(g: *Game, at: Vec2) void {
+        const hr = g.hero();
+        g.teleportHero(at);
+        hr.h.respawned();
+        hr.h.held_vel = null;
+        hr.h.last_safe = at;
+        g.world.get(Scarf, g.hero_e).?.reset(at.add(v2(-6, -50)));
     }
 
     // ------------------------------------------------------------------ HUD helpers
@@ -434,19 +531,19 @@ pub const Game = struct {
     }
 
     fn cb(g: *Game, a: Action) fx.Callback {
-        return .{ .f = onAction, .ctx = g, .arg = @intFromEnum(a) };
+        return .{ .f = onAction, .ctx = g, .arg = @backingInt(a) };
     }
 
     fn onAction(ctx: *anyopaque, arg: u32) void {
         const g: *Game = @ptrCast(@alignCast(ctx));
-        switch (@as(Action, @enumFromInt(arg))) {
+        switch (@as(Action, @fromBackingInt(@intCast(arg)))) {
             .area_outpost => g.areaTitle("Veyra Outpost", "a mining colony of the Throne"),
             .mine_toast => g.toast("In the air, hold S and Strike to bounce off enemies and crystals.", 5.0),
             .collapse_bridge => g.collapseBridge(),
             .end_ready => g.end_ready = true,
             .respawn => {
-                g.player.respawn(g.checkpoints.get(g.current_cp).pos.add(v2(40, -4)));
-                g.cam_target = g.player.pos().add(v2(0, -120));
+                g.respawnHero(g.checkpointPos(g.current_cp).add(v2(40, -4)));
+                g.cam_target = g.heroPos().add(v2(0, -120));
                 g.resetCamera();
             },
             .hitstop_end => app.time_scale = 1.0,
@@ -461,17 +558,17 @@ pub const Game = struct {
         g.fade_a = 0;
         g.ui.menu.showTitle(g);
         g.hudVisible(false);
-        g.player.frozen = true;
+        g.hero().h.frozen = true;
     }
 
     pub fn startGame(g: *Game) void {
         if (g.ui.menu.mode != .hidden) g.ui.menu.hide(g);
-        g.cam_target = g.player.pos().add(v2(0, -150));
+        g.cam_target = g.heroPos().add(v2(0, -150));
         g.resetCamera();
         g.hudVisible(true);
         g.state = .play;
         g.tweens.to(&g.fade_a, 0, 1.2, 0);
-        g.player.frozen = false;
+        g.hero().h.frozen = false;
         g.setObjective("Report to Prefect Vael.");
         g.tweens.call(1.0, g.cb(.area_outpost));
         g.musicPlay("outpost");
@@ -484,7 +581,7 @@ pub const Game = struct {
         g.dlg_i = 0;
         g.dlg_done = done;
         g.state = .dialog;
-        g.player.frozen = true;
+        g.hero().h.frozen = true;
         g.nextLine();
     }
 
@@ -492,7 +589,7 @@ pub const Game = struct {
         if (g.dlg_i >= g.dlg_queue.len) {
             g.dlg_open = false;
             g.state = .play;
-            g.player.frozen = false;
+            g.hero().h.frozen = false;
             const d = g.dlg_done;
             g.dlg_done = .none;
             g.dialogDone(d);
@@ -538,8 +635,8 @@ pub const Game = struct {
 
     // ------------------------------------------------------------------ story
 
-    fn zone(g: *const Game, id: level.ZoneId) bool {
-        return level.rpx(level.ZONES[@intFromEnum(id)]).hasPoint(g.player.pos().add(v2(0, -10)));
+    fn zone(g: *Game, id: level.ZoneId) bool {
+        return level.rpx(level.ZONES[@backingInt(id)]).hasPoint(g.heroPos().add(v2(0, -10)));
     }
 
     const BRIEFING = [_]Line{
@@ -602,7 +699,7 @@ pub const Game = struct {
             f.reveal = true;
             g.say(&REVEAL, .reveal);
         }
-        if (f.escape and !f.escape_cp and g.player.pos().y < 10.5 * T and g.player.pos().x < 78.0 * T) {
+        if (f.escape and !f.escape_cp and g.heroPos().y < 10.5 * T and g.heroPos().x < 78.0 * T) {
             f.escape_cp = true;
             g.activateCheckpoint(.escape);
             g.setObjective("Hook the ring above the street and reach the high beam.");
@@ -614,15 +711,14 @@ pub const Game = struct {
     }
 
     fn spawnRelic(g: *Game) void {
-        g.relic = g.sprite("art/props/relic.png", level.px(level.RELIC_POS), 0.85, 1);
-        g.relic_t = 0;
-        _ = g.light(level.px(level.RELIC_POS).add(v2(0, -30)), Color.hex("ff9a3c"), 1.2, 1.0);
+        const sp = makeSprite("art/props/relic.png", level.px(level.RELIC_POS), 0.85, 1);
+        _ = g.world.spawn(.{ sp.t, sp.s, comps.Pickup{ .kind = .relic }, comps.Bob{} });
+        _ = g.spawnLight(level.px(level.RELIC_POS).add(v2(0, -30)), Color.hex("ff9a3c"), 1.2, 1.0);
     }
 
-    fn takeRelic(g: *Game) void {
-        g.sprites.items[g.relic.?].alive = false;
-        g.relic = null;
-        g.player.has_grapple = true;
+    pub fn takeRelic(g: *Game, ent: ecs.Entity) void {
+        g.destroyLater(ent);
+        g.hero().h.has_grapple = true;
         g.sfx("relic", 0);
         g.shake(0.3);
         g.say(&RELIC, .relic);
@@ -640,7 +736,7 @@ pub const Game = struct {
         }
         for (level.ESCAPE_TROOPERS) |sp| {
             const tr = g.spawnEnemy(.trooper, sp.p, sp.range, true);
-            tr.barks_aggro = &.{ "The courier's alive! Finish it!", "Orders, Courier. Hold still." };
+            g.world.get(Enemy, tr).?.barks_aggro = &.{ "The courier's alive! Finish it!", "Orders, Courier. Hold still." };
         }
         g.setObjective("Escape. Swing over the pit, then climb the shaft.");
         g.areaTitle("Escape", "");
@@ -656,7 +752,7 @@ pub const Game = struct {
     fn endCard(g: *Game) void {
         g.state = .end;
         g.hudVisible(false);
-        g.player.frozen = true;
+        g.hero().h.frozen = true;
         g.tweens.to(&g.fade_a, 0.85, 1.5, 0);
         g.end_visible = true;
         const secs: i32 = @intFromFloat(g.play_time);
@@ -669,6 +765,14 @@ pub const Game = struct {
 
     // ------------------------------------------------------------------ loop
 
+    /// One fixed tick. The plain code (menus, dialogue, story, camera target)
+    //runs first, then the
+    /// ECS world: `.update` systems (hazards, pickups, rocks, hero and enemy
+    //input to velocity),
+    /// the physics layer in `.post_update`, and the systems registered after it
+    //(what the hero and
+    /// the enemies do with the result of the move, scarf, planks, particles).
+    //Tweens run last.
     pub fn physicsTick(g: *Game, delta: f32, real_dt: f32) void {
         controls.map.update();
         g.real_t += real_dt;
@@ -684,28 +788,27 @@ pub const Game = struct {
             g.dlg_chars += delta * 55.0;
             if (g.dlg_visible >= 0) {
                 g.dlg_visible = @intFromFloat(g.dlg_chars);
-                if (g.dlg_visible >= e.text.richCharCount(g.currentLine().?.text)) g.dlg_visible = -1;
+                if (g.dlg_visible >=
+                    e.text.richCharCount(g.currentLine().?.text)) g.dlg_visible =
+                    -1;
             }
-            if (controls.map.justPressed(.confirm) or controls.map.justPressed(.interact)) g.dialogAdvance();
-        } else if (g.state == .end and controls.map.justPressed(.confirm) and g.end_ready) {
+            if (controls.map.justPressed(.confirm) or
+                controls.map.justPressed(.interact)) g.dialogAdvance();
+        } else if (g.state == .end and controls.map.justPressed(.confirm) and
+            g.end_ready)
+        {
             g.reload_requested = true;
             return;
         }
-        if (g.state == .play) {
+        g.in_play = g.state == .play;
+        if (g.in_play) {
             const zs = prof.zone("game.story");
             defer zs.end();
-            if (!g.flags.heal_hint and g.player.ember >= player_mod.HEAL_COST) {
+            if (!g.flags.heal_hint and g.hero().h.ember >= player_mod.HEAL_COST) {
                 g.flags.heal_hint = true;
                 g.toast("Your ember glows. Hold  F  (Q · B) while standing to heal.", 5.0);
             }
             g.story();
-            g.checkCheckpoints();
-            g.checkHazards();
-            if (g.relic) |ri| {
-                const rp = g.sprites.items[ri].pos.add(v2(0, g.relicBob()));
-                if (g.player.pos().dist(rp.add(v2(60, 60))) < 90.0) g.takeRelic();
-            }
-            if (g.vessel != null and g.player.pos().dist(level.px(level.VESSEL_POS)) < 60.0) g.takeVessel();
         }
         g.updatePrompt();
         const zc = prof.zone("game.camera");
@@ -714,189 +817,107 @@ pub const Game = struct {
         g.updateWorldState();
         if (g.toast_t > 0) g.toast_t -= delta;
         if (g.alarm and @mod(@as(i64, @intFromFloat(g.alarm_t * 10)), 37) == 0 and g.rng.randf() < 0.3) g.shake(0.15);
-        g.updateRocks(delta);
-        for (g.flicker.items, 0..) |li, i| {
-            const fi: f32 = @floatFromInt(i);
-            g.lights.items[li].energy = 0.8 + 0.12 * @sin(g.alarm_t * 7.0 + fi * 1.7) + 0.06 * @sin(g.alarm_t * 17.0 + fi);
-        }
-
-        // Children: the hero, then every enemy (scene-tree order).
-        const zp = prof.zone("game.player");
-        g.player.physicsTick(g, delta);
-        zp.end();
-        const ze = prof.zone("game.enemies");
-        var i: usize = 0;
-        while (i < g.enemies.items.len) : (i += 1) g.enemies.items[i].physicsTick(g, delta);
-        i = 0;
-        while (i < g.enemies.items.len) {
-            if (g.enemies.items[i].freed) {
-                alloc.destroy(g.enemies.items[i]);
-                _ = g.enemies.orderedRemove(i);
-            } else i += 1;
-        }
-        ze.end();
-
-        // Camera2D (physics process) smooths after the bodies moved.
+        g.spawnRocks(delta);
+        // The camera smooths on this tick's target; nothing in the world reads
+        // it before the
+        // emitters that follow it, which run in `.post_update`.
         const zc2 = prof.zone("game.camera");
         g.smoothCamera(delta);
         zc2.end();
-        const zpa = prof.zone("game.particles");
-        g.updateParticles(delta);
-        g.updatePlanks(delta);
-        zpa.end();
-        if (g.relic != null) g.relic_t += delta;
+
+        const zw = prof.zone("game.world");
+        g.world.update(delta);
+        zw.end();
+
         const zt = prof.zone("game.tweens");
         g.tweens.update(delta, real_dt);
         zt.end();
-        prof.counter("enemies", g.enemies.items.len);
-        prof.counter("lights", g.lights.items.len);
+        prof.counter("enemies", g.world.query(.{Enemy}).count());
+        prof.counter("lights", g.world.query(.{comps.Light}).count());
         prof.counter("particles", g.liveParticles());
     }
 
-    fn relicBob(g: *const Game) f32 {
-        const ph = @mod(g.relic_t, 1.8);
-        const k = if (ph < 0.9) ph / 0.9 else 1.0 - (ph - 0.9) / 0.9;
-        return -10.0 * (-(@cos(m.PI * k) - 1.0) * 0.5);
-    }
-
-    pub fn relicDrawPos(g: *const Game) ?Vec2 {
-        const ri = g.relic orelse return null;
-        return g.sprites.items[ri].pos.add(v2(0, g.relicBob()));
-    }
-
-    fn updatePlanks(g: *Game, delta: f32) void {
-        if (!g.bridge_gone) return;
-        for (g.planks.items) |*pl| {
-            if (pl.delay > 0) {
-                pl.delay -= delta;
-                continue;
-            }
-            pl.t = @min(pl.t + delta, 0.9);
+    fn liveParticles(g: *Game) u32 {
+        var n: u32 = 0;
+        var it = g.world.query(.{comps.Emitter}).chunks();
+        while (it.next()) |ch| {
+            for (ch.slice(comps.Emitter)) |em| n += em.em.live;
         }
-    }
-
-    fn liveParticles(g: *const Game) u32 {
-        var n: u32 = g.motes.live;
-        for (g.emitters.items) |em| n += em.live;
         return n;
     }
 
-    fn updateParticles(g: *Game, delta: f32) void {
-        g.motes.pos = g.cam_smooth.add(g.cam_offset);
-        g.motes.update(delta);
-        var i: usize = 0;
-        while (i < g.emitters.items.len) {
-            const em = g.emitters.items[i];
-            em.update(delta);
-            if (!em.alive()) {
-                em.deinit();
-                alloc.destroy(em);
-                _ = g.emitters.orderedRemove(i);
-            } else i += 1;
-        }
-    }
-
-    /// Per-tick parts of _update_parallax that affect gameplay state (lights, audio, post).
+    /// Per-tick parts of _update_parallax that affect gameplay state (lights,
+    //audio, post).
     fn updateWorldState(g: *Game) void {
         const cam = g.cam_smooth.add(g.cam_offset);
         g.mine_k = m.clamp01((cam.y - level.MINE_TOP_Y * T) / (4.0 * T) + 0.5);
-        g.lights.items[g.hero_light].energy = m.lerp(0.14, 0.42, g.mine_k);
+        g.world.get(comps.Light, g.halo_e).?.energy = m.lerp(0.14, 0.42, g.mine_k);
         g.updateAudio(g.mine_k);
     }
 
-    fn updateRocks(g: *Game, delta: f32) void {
-        const pp = g.player.pos();
+    /// While the alarm sounds, rocks start falling ahead of the hero in the
+    //mine.
+    fn spawnRocks(g: *Game, delta: f32) void {
+        const hr = g.hero();
+        const pp = hr.pos();
         const in_mine = pp.y > 25.0 * T and pp.x > 83.0 * T;
         if (g.alarm and in_mine and g.state == .play) {
             g.rock_t -= delta;
             if (g.rock_t <= 0) {
                 g.rock_t = g.rng.range(0.9, 1.6);
-                const x = pp.x + g.player.facing * g.rng.range(60, 260) + g.rng.range(-60, 60);
+                const x = pp.x + hr.h.facing * g.rng.range(60, 260) +
+                    g.rng.range(-60, 60);
                 const ceil_y: f32 = if (x > 109.0 * T) 27.0 * T else 24.0 * T;
-                g.rocks.append(alloc, .{ .p = v2(x, ceil_y), .r = g.rng.range(10, 17) }) catch @panic("oom");
+                _ = g.world.spawn(.{ Transform2D{ .pos = v2(x, ceil_y) }, comps.Rock{ .r = g.rng.range(10, 17) } });
             }
-        }
-        var i: usize = 0;
-        while (i < g.rocks.items.len) {
-            const r = &g.rocks.items[i];
-            if (r.warn > 0) {
-                r.warn -= delta;
-                i += 1;
-                continue;
-            }
-            r.vy = @min(r.vy + 2200.0 * delta, 1100.0);
-            r.p.y += r.vy * delta;
-            const rr = Rect{ .pos = r.p.sub(v2(r.r, r.r)), .size = v2(r.r * 2, r.r * 2) };
-            if (g.player.hurtRect().intersects(rr)) {
-                const p = r.p;
-                _ = g.rocks.orderedRemove(i);
-                g.player.hurt(g, 1, p.x);
-                g.dust(p, 6);
-            } else if (g.isSolidPoint(r.p.add(v2(0, r.r))) or r.p.y > 45.0 * T) {
-                const p = r.p.add(v2(0, r.r));
-                _ = g.rocks.orderedRemove(i);
-                g.dust(p, 8);
-                g.sfx("rock", 0);
-            } else i += 1;
         }
     }
 
     fn updatePrompt(g: *Game) void {
         var t: []const u8 = "";
-        if (g.state == .play and g.player.has_grapple and g.player.anchor == null) {
-            const o = g.player.pos().add(player_mod.CHEST);
-            for (g.rings.items) |r| {
-                if (r.dist(o) < player_mod.GRAPPLE_RANGE and r.y < o.y - 10.0) {
-                    t = "[K]  Scarf hook";
-                    break;
+        const hr = g.hero();
+        if (g.state == .play and hr.h.has_grapple and hr.h.anchor == null) {
+            const o = hr.pos().add(player_mod.CHEST);
+            var it = g.world.query(.{ Transform2D, comps.Ring }).chunks();
+            outer: while (it.next()) |ch| {
+                for (ch.slice(Transform2D)) |rt| {
+                    if (rt.pos.dist(o) < player_mod.GRAPPLE_RANGE and rt.pos.y <
+                        o.y - 10.0)
+                    {
+                        t = "[K]  Scarf hook";
+                        break :outer;
+                    }
                 }
             }
         }
         g.prompt = t;
     }
 
-    fn checkCheckpoints(g: *Game) void {
-        for (std.enums.values(level.CheckpointId)) |id| {
-            const c = g.checkpoints.getPtr(id);
-            if (c.sprite == null) continue;
-            if (g.player.pos().dist(c.pos) < 70.0) {
-                if (!c.active) {
-                    g.activateCheckpoint(id);
-                } else if (g.current_cp != id) {
-                    g.current_cp = id;
-                    g.player.healFull();
-                }
-            }
+    pub fn checkpointPos(g: *Game, id: level.CheckpointId) Vec2 {
+        var it = g.world.query(.{ Transform2D, comps.Checkpoint }).chunks();
+        while (it.next()) |ch| {
+            for (ch.slice(Transform2D), ch.slice(comps.Checkpoint)) |t, c| if (c.id == id) return t.pos;
+        }
+        unreachable;
+    }
+
+    /// Lights the lantern of a checkpoint (or the hidden one) and makes it the
+    //respawn point.
+    pub fn activateCheckpoint(g: *Game, id: level.CheckpointId) void {
+        var it = g.world.query(.{*comps.Checkpoint}).chunks();
+        while (it.next()) |ch| {
+            for (ch.slice(comps.Checkpoint)) |*c| if (c.id == id) return g.lightCheckpoint(c);
         }
     }
 
-    fn activateCheckpoint(g: *Game, id: level.CheckpointId) void {
-        const c = g.checkpoints.getPtr(id);
+    pub fn lightCheckpoint(g: *Game, c: *comps.Checkpoint) void {
         c.active = true;
-        g.current_cp = id;
-        g.player.healFull();
-        if (c.light) |li| {
-            g.tweens.to(&g.lights.items[li].energy, 1.2, 0.5, 0);
+        g.current_cp = c.id;
+        g.hero().h.healFull();
+        if (c.lantern) {
+            g.addLater(c.light, comps.LightFade{ .to = 1.2, .dur = 0.5 });
             g.sfx("checkpoint", 0);
             g.toast("Lantern lit", 1.6);
-        }
-    }
-
-    fn checkHazards(g: *Game) void {
-        const hr = g.player.hurtRect();
-        for (g.hazards.items) |h| {
-            if (hr.intersects(h)) {
-                g.player.hurt(g, 1, g.player.pos().x);
-                if (!g.player.dead) {
-                    g.player.mv.pos = g.player.last_safe.add(v2(0, -4));
-                    g.player.mv.velocity = .{};
-                }
-                return;
-            }
-        }
-        if (g.player.pos().y > 46 * T) {
-            g.player.mv.pos = g.player.last_safe;
-            g.player.mv.velocity = .{};
         }
     }
 
@@ -908,46 +929,63 @@ pub const Game = struct {
         g.tweens.to(&g.fade_a, 0.0, 0.6, 1.1);
     }
 
-    pub fn playerAttack(g: *Game, p: *Player) bool {
-        const r = p.attackRect();
+    /// The hero's strike: enemies, the cracked wall and, pointing down, the
+    //crystal spikes.
+    pub fn playerAttack(g: *Game, p: *Hero, k: comps.Kin) bool {
+        const r = p.attackRect(k.pos());
         var landed = false;
-        for (g.enemies.items) |en| {
-            if (!en.in_group or en.freed) continue;
-            if (p.swing_hits.has(en.id) or !en.hostile) continue;
-            if (r.intersects(en.hurtRect())) {
-                p.swing_hits.add(en.id);
-                en.takeHit(g, p.pos().x);
-                p.gainEmber(g, 1.0);
-                landed = true;
+        var eit = g.world.query(.{ *Enemy, *Transform2D, *Body2D, *CharacterState2D }).chunks();
+        while (eit.next()) |ch| {
+            for (ch.slice(Enemy), ch.slice(Transform2D), ch.slice(Body2D), ch.slice(CharacterState2D)) |*en, *t, *b, *cs| {
+                if (!en.in_group or en.freed) continue;
+                if (p.swing_hits.has(en.id) or !en.hostile) continue;
+                if (r.intersects(en.hurtRect(t.pos))) {
+                    p.swing_hits.add(en.id);
+                    en.takeHit(.{ .t = t, .b = b, .cs = cs }, g, k.pos().x);
+                    p.gainEmber(g, 1.0);
+                    landed = true;
+                }
             }
         }
-        for (g.breakables.items, 0..) |*w, wi| {
-            if (!w.alive) continue;
-            const bit = @as(u32, 1) << @intCast(wi);
-            if (p.swing_hits.breakables & bit == 0 and r.intersects(w.rect)) {
-                p.swing_hits.breakables |= bit;
-                g.hitBreakable(w);
-                landed = true;
+        var bit_index: u5 = 0;
+        var bit = g.world.query(.{*comps.Breakable}).chunks();
+        while (bit.next()) |ch| {
+            for (ch.entities(), ch.slice(comps.Breakable)) |be, *w| {
+                const wi = bit_index;
+                bit_index += 1;
+                if (w.hp <= 0) continue;
+                const mask = @as(u32, 1) << wi;
+                if (p.swing_hits.breakables & mask == 0 and
+                    r.intersects(w.rect))
+                {
+                    p.swing_hits.breakables |= mask;
+                    g.hitBreakable(be, w);
+                    landed = true;
+                }
             }
         }
         // Down strikes also bounce off crystal spikes.
         if (p.attack_dir.eql(Vec2.down) and !p.swing_hits.hazard) {
-            for (g.hazards.items) |h| {
-                if (r.intersects(h)) {
-                    p.swing_hits.hazard = true;
-                    g.sparks(v2(p.pos().x, h.pos.y), 0);
-                    g.sfx("hit", 0);
-                    landed = true;
-                    break;
+            var hit = g.world.query(.{comps.Hazard}).chunks();
+            while (hit.next()) |ch| {
+                for (ch.slice(comps.Hazard)) |h| {
+                    if (r.intersects(h.rect)) {
+                        p.swing_hits.hazard = true;
+                        g.sparks(v2(k.pos().x, h.rect.pos.y), 0);
+                        g.sfx("hit", 0);
+                        landed = true;
+                        break;
+                    }
                 }
+                if (p.swing_hits.hazard) break;
             }
         }
         return landed;
     }
 
-    pub fn onEnemyDown(g: *Game, en: *Enemy) void {
+    pub fn onEnemyDown(g: *Game, en: *Enemy, at_feet: Vec2) void {
         g.shake(0.3);
-        const at = en.pos().add(v2(0, -enemy_mod.data(en.kind).size.y * 0.5));
+        const at = at_feet.add(v2(0, -enemy_mod.data(en.kind).size.y * 0.5));
         g.emit(.{
             .one_shot = true,
             .amount = 26,
@@ -964,19 +1002,15 @@ pub const Game = struct {
             .ramp = .{ .{ .at = 0, .c = Color.rgba(1.0, 0.7, 0.35, 1.0) }, .{ .at = 1, .c = Color.rgba(0.4, 0.4, 0.5, 0.0) }, .{ .at = 1, .c = Color.transparent } },
             .z = 4,
         }, at);
-        g.player.gainEmber(g, 1.5);
+        g.hero().h.gainEmber(g, 1.5);
         g.sfx("kill", -4.0);
     }
 
-    // ------------------------------------------------------------------ heal & secrets
+    // ------------------------------------------------------------------ heal &
+    // secrets
 
-    pub fn healCharge(g: *Game, p: *Player, k: f32) void {
-        if (g.heal_glow == null) {
-            const l = g.light(v2(0, -40), Color.hex("ffa04a"), 0, 1.1);
-            g.lights.items[l].on_player = true;
-            g.heal_glow = l;
-        }
-        g.lights.items[g.heal_glow.?].energy = k * 1.6;
+    pub fn healCharge(g: *Game, at_feet: Vec2, k: f32) void {
+        g.world.get(comps.Light, g.heal_e).?.energy = k * 1.6;
         if (k > 0 and g.rng.randf() < 0.5) {
             g.emit(.{
                 .one_shot = true,
@@ -989,65 +1023,72 @@ pub const Game = struct {
                 .scale_min = 2,
                 .scale_max = 3.5,
                 .color = Color.rgba(1.0, 0.65, 0.3, 0.9),
-            }, p.pos().add(v2(0, -40)));
+            }, at_feet.add(v2(0, -40)));
         }
     }
 
-    pub fn healDone(g: *Game, p: *Player) void {
+    pub fn healDone(g: *Game, at_feet: Vec2) void {
         g.sfx("heal", 0);
         g.shake(0.15);
-        g.sparks(p.pos().add(v2(0, -40)), 0);
-        if (g.heal_glow) |hg| g.lights.items[hg].energy = 0;
+        g.sparks(at_feet.add(v2(0, -40)), 0);
+        g.world.get(comps.Light, g.heal_e).?.energy = 0;
     }
 
     fn buildBreakables(g: *Game) void {
         for (level.BREAKABLES) |b| {
             const r = level.rpx(b);
-            const body = g.phys.addBox(r, false);
-            g.solids.append(alloc, r) catch @panic("oom");
-            g.breakables.append(alloc, .{ .rect = r, .body = body }) catch @panic("oom");
+            _ = g.world.spawn(.{
+                Transform2D{ .pos = r.center() },
+                Body2D{ .kind = .static },
+                Collider{ .shape = .{ .box = r.size.scale(0.5) }, .layer = .world },
+                comps.Solid{ .rect = r },
+                comps.Breakable{ .rect = r },
+            });
         }
     }
 
-    fn hitBreakable(g: *Game, w: *Breakable) void {
+    fn hitBreakable(g: *Game, be: ecs.Entity, w: *comps.Breakable) void {
         w.hp -= 1;
         w.dmg = 4 - w.hp;
         g.sfx("rock", 0);
         g.shake(0.25);
         g.dust(w.rect.center(), 10);
         if (w.hp <= 0) {
-            w.alive = false;
-            g.removeSolid(w.rect);
-            g.phys.removeBody(w.body);
+            g.destroyLater(be);
             g.sfx("collapse", 0);
             g.shake(0.5);
-            for (0..4) |_| g.dust(w.rect.pos.add(v2(g.rng.randf() * w.rect.size.x, g.rng.randf() * w.rect.size.y)), 8);
+            for (0..4) |_| g.dust(w.rect.pos.add(v2(g.rng.randf() *
+                w.rect.size.x, g.rng.randf() * w.rect.size.y)), 8);
             g.toast("A hidden hollow", 2.5);
             g.tweens.to(&g.veil_a, 0, 0.8, 0);
         }
     }
 
-    pub fn breakablesLeft(g: *const Game) usize {
+    pub fn breakablesLeft(g: *Game) usize {
         var n: usize = 0;
-        for (g.breakables.items) |b| {
-            if (b.alive) n += 1;
+        var it = g.world.query(.{comps.Breakable}).chunks();
+        while (it.next()) |ch| {
+            for (ch.slice(comps.Breakable)) |b| {
+                if (b.hp > 0) n += 1;
+            }
         }
         return n;
     }
 
     fn buildSecret(g: *Game) void {
         const p = level.px(level.VESSEL_POS);
-        const vi = g.sprite("art/props/relic.png", p, 0.6, 1);
-        g.sprites.items[vi].modulate = Color.rgb(1.3, 1.1, 1.0);
-        g.vessel = vi;
-        _ = g.light(p.add(v2(0, -26)), Color.hex("ffb36b"), 0.9, 0.9);
+        const sp = makeSprite("art/props/relic.png", p, 0.6, 1);
+        var s = sp.s;
+        s.modulate = Color.rgb(1.3, 1.1, 1.0);
+        _ = g.world.spawn(.{ sp.t, s, comps.Pickup{ .kind = .vessel } });
+        _ = g.spawnLight(p.add(v2(0, -26)), Color.hex("ffb36b"), 0.9, 0.9);
     }
 
-    fn takeVessel(g: *Game) void {
-        g.sprites.items[g.vessel.?].alive = false;
-        g.vessel = null;
-        g.player.max_hp += 1;
-        g.player.healFull();
+    pub fn takeVessel(g: *Game, ent: ecs.Entity) void {
+        g.destroyLater(ent);
+        const h = g.hero().h;
+        h.max_hp += 1;
+        h.healFull();
         g.sfx("relic", 0);
         g.shake(0.3);
         g.say(&VESSEL, .none);
@@ -1073,8 +1114,8 @@ pub const Game = struct {
             g.cam_target = v2((24.0 + 20.0 * @sin(g.real_t * 0.035)) * T, 6.6 * T);
             return;
         }
-        const p = &g.player;
-        const target_ahead = if (@abs(p.vel().x) > 40.0) p.facing * 90.0 else g.look_ahead;
+        const p = g.hero();
+        const target_ahead = if (@abs(p.vel().x) > 40.0) p.h.facing * 90.0 else g.look_ahead;
         g.look_ahead = m.lerp(g.look_ahead, target_ahead, 1.0 - @exp(-2.5 * delta));
         var lookup: f32 = -150.0;
         if (p.vel().y > 600.0) lookup = 40.0;
@@ -1126,9 +1167,7 @@ pub const Game = struct {
     }
 
     pub fn emit(g: *Game, params: fx.ParticleParams, at: Vec2) void {
-        const em = alloc.create(fx.Emitter) catch return;
-        em.* = fx.Emitter.create(params, at, g.rng.randi());
-        g.emitters.append(alloc, em) catch return;
+        g.spawnLater(.{comps.Emitter.create(params, at, g.rng.randi())});
     }
 
     pub fn dust(g: *Game, at: Vec2, n: u32) void {

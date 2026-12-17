@@ -47,7 +47,7 @@ with `--frames=N` and `--warmup=N` writes a report; see `src/engine/profiler.zig
 ## Layout
 
 ```
-src/engine/    reusable engine: app loop, gfx, text, audio, input, physics2d, physics (ECS), physics3d, fx
+src/engine/    reusable engine: app loop, gfx, text, audio, input, physics2d (Mover), physics (ECS), physics3d, fx
 src/game/      Courier: level data, player, enemies, story, HUD, menus, autopilot
 third_party/   single-header C libraries
 ```
@@ -95,8 +95,8 @@ world.update(dt);
 
 ## 2D physics on the ECS
 
-`src/engine/physics/` puts Box2D bodies behind components. It sits beside `physics2d.zig`, which
-Courier still uses directly, and shares `Mover.slide` with it. Exported as `engine.physics`.
+`src/engine/physics/` puts Box2D bodies behind components. Courier's world runs on it (see "The game on the ECS"). It reuses the move_and_slide of
+`physics2d.zig` (`Mover.slide`). Exported as `engine.physics`.
 
 ```zig
 const Layer = enum { world, player, enemy, hazard, trigger };
@@ -134,6 +134,27 @@ const hero = world.spawn(.{ Transform2D{}, PrevTransform2D{}, Body2D{ .kind = .c
   matrix is fixed at install, `units_per_meter` is process-wide, one-way colliders only block
   characters, characters treat dynamic bodies as walls, no joints. Collider edits need
   `Body2D.rebuild = true`.
+
+## The game on the ECS
+
+Every object of the level is an entity (`src/game/components.zig`); `Game` keeps the plain state
+(story flags, dialogue, HUD, camera, audio, tweens, random stream) and reaches the systems through
+the `GameRef` resource. A tick runs the plain code first (menus, dialogue, story, camera target),
+then `world.update`:
+
+| Phase | Systems |
+|---|---|
+| `.pre_update` | `physics.savePrev` (`PrevTransform2D`, for render interpolation) |
+| `.update` | checkpoints, hazards, pickups, rocks, flicker, light fades, `heroPre`, `enemyThink`, `holdDead` |
+| `.post_update` | the physics systems, then `heroPost`, `scarfStep`, `enemyPost`, planks, relic bob, camera-following motes, emitters |
+
+Game systems all take `ResMut(GameRef)`, so they run one after another in registration order. The
+physics systems are exclusive and registered first by `physics.install`, so a system registered
+after it in `.post_update` sees the moved bodies. The hero and the enemies set `Body2D.velocity`
+before the move and read `CharacterState2D` after it. Collision layers: `world`, `one_way`, `player`,
+`enemy`, `hazard`; the hero and the enemies collide with `world` and `one_way` and not with each other.
+Tweens and menu callbacks run after the world update and change the world directly; systems and the
+story record changes through `ecs.Commands`.
 
 ## Input and gamepads
 

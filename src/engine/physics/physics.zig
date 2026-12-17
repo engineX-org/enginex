@@ -1,6 +1,6 @@
 //! 2D physics on the ECS: Box2D bodies driven by components, collision layers, collision and trigger
-//! events, queries, and parent/child transforms. It sits beside `physics2d` (the Box2D world and
-//! `Mover` that Courier uses directly) and reuses `Mover`'s slide algorithm for character bodies.
+//! events, queries, and parent/child transforms. It reuses the slide algorithm of `physics2d.Mover` for
+//! character bodies.
 //!
 //!     const Layer = enum { world, player, enemy, hazard, trigger };
 //!     const L = physics.Layers(Layer);

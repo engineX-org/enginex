@@ -9,6 +9,8 @@ const game_mod = @import("game.zig");
 const Game = game_mod.Game;
 const level = @import("level.zig");
 const player_mod = @import("player.zig");
+const Enemy = @import("enemy.zig").Enemy;
+const comps = @import("components.zig");
 const alloc = e.fileio.alloc;
 const T = level.T;
 
@@ -28,19 +30,17 @@ pub const Step = union(enum) {
 };
 
 const STEPS = [_]Step{
-    .{ .wait = 0.8 },     .{ .shot = "00_title" },     .confirm,                     .{ .wait = 1.4 },        .{ .shot = "01_start" },
-    .mark,                .{ .go = 8.0 },              .{ .shot = "02_briefing" },   .talk,
-    .{ .go = 29.0 },      .{ .shot = "03_yard" },      .{ .go = 34.5 },              .{ .go = 44.0 },         .{ .shot = "04_rebel" },
-    .{ .go = 76.5 },      .{ .shot = "05_street_end" }, .{ .go = 80.5 },             .land,                   .mark,
-    .{ .shot = "06_mine_landing" },
-    .{ .go = 98.5 },      .{ .shot = "07_pit" },       .{ .go = 107.0 },             .{ .shot = "08_drill" }, .{ .go = 132.0 },
-    .{ .shot = "09_barricade" }, .{ .go = 137.5 },     .{ .shot = "10_reveal" },     .talk,
-    .{ .go = 147.0 },     .talk,                       .{ .shot = "11_escape" },     .mark,
-    .{ .go = 107.0 },     .swing_left,                 .{ .shot = "11b_swing" },     .{ .go = 80.5 },         .{ .shot = "12_shaft" },
-    .climb,               .mark,                       .{ .shot = "13_top" },        .{ .go = 59.5 },
-    .beam,                .{ .shot = "14_beam" },      .{ .go = 88.8 },              .swing_right,            .{ .shot = "14b_chasm" },
-    .{ .go = 104.0 },     .{ .shot = "15_finale" },    .talk,
-    .{ .wait = 3.0 },     .{ .shot = "16_end" },       .quit,
+    .{ .wait = 0.8 },             .{ .shot = "00_title" },  .confirm,                   .{ .wait = 1.4 },         .{ .shot = "01_start" },
+    .mark,                        .{ .go = 8.0 },           .{ .shot = "02_briefing" }, .talk,                    .{ .go = 29.0 },
+    .{ .shot = "03_yard" },       .{ .go = 34.5 },          .{ .go = 44.0 },            .{ .shot = "04_rebel" },  .{ .go = 76.5 },
+    .{ .shot = "05_street_end" }, .{ .go = 80.5 },          .land,                      .mark,                    .{ .shot = "06_mine_landing" },
+    .{ .go = 98.5 },              .{ .shot = "07_pit" },    .{ .go = 107.0 },           .{ .shot = "08_drill" },  .{ .go = 132.0 },
+    .{ .shot = "09_barricade" },  .{ .go = 137.5 },         .{ .shot = "10_reveal" },   .talk,                    .{ .go = 147.0 },
+    .talk,                        .{ .shot = "11_escape" }, .mark,                      .{ .go = 107.0 },         .swing_left,
+    .{ .shot = "11b_swing" },     .{ .go = 80.5 },          .{ .shot = "12_shaft" },    .climb,                   .mark,
+    .{ .shot = "13_top" },        .{ .go = 59.5 },          .beam,                      .{ .shot = "14_beam" },   .{ .go = 88.8 },
+    .swing_right,                 .{ .shot = "14b_chasm" }, .{ .go = 104.0 },           .{ .shot = "15_finale" }, .talk,
+    .{ .wait = 3.0 },             .{ .shot = "16_end" },    .quit,
 };
 
 pub const Options = struct {
@@ -81,7 +81,8 @@ pub const Autopilot = struct {
 
     pub fn tick(ap: *Autopilot, g: *Game, delta: f32) void {
         if (ap.done) return;
-        const p = &g.player;
+        const hr = g.hero();
+        const p = hr.h;
         ap.ticks += 1;
         ap.total += delta;
         ap.step_t += delta;
@@ -93,10 +94,10 @@ pub const Autopilot = struct {
         }
         var sb: [64]u8 = undefined;
         if (ap.ticks % 600 == 0) {
-            std.debug.print("game_t={d:.1} step={d} {s} x={d:.1} y={d:.1} state={s} timescale={d:.2} hp={d}\n", .{ ap.total, ap.i, ap.stepName(&sb), p.pos().x / T, p.pos().y / T, @tagName(g.state), e.app.time_scale, p.hp });
+            std.debug.print("game_t={d:.1} step={d} {s} x={d:.1} y={d:.1} state={s} timescale={d:.2} hp={d}\n", .{ ap.total, ap.i, ap.stepName(&sb), hr.pos().x / T, hr.pos().y / T, @tagName(g.state), e.app.time_scale, p.hp });
         }
         if (@as(i64, @intFromFloat(ap.total * 2)) != @as(i64, @intFromFloat((ap.total - delta) * 2))) {
-            ap.logLine("t={d:.1} step={s} x={d:.1} y={d:.1} hp={d} state={s} floor={}", .{ ap.total, ap.stepName(&sb), p.pos().x / T, p.pos().y / T, p.hp, @tagName(g.state), p.onFloor() });
+            ap.logLine("t={d:.1} step={s} x={d:.1} y={d:.1} hp={d} state={s} floor={}", .{ ap.total, ap.stepName(&sb), hr.pos().x / T, hr.pos().y / T, p.hp, @tagName(g.state), hr.onFloor() });
         }
         if (ap.total > 600.0) return ap.fail(g, "timeout");
         if (ap.step_t > 90.0) {
@@ -107,7 +108,7 @@ pub const Autopilot = struct {
         if (g.deaths != ap.seen_deaths and !p.dead and g.fade_a < 0.05) {
             // Respawned: resume from the last movement step.
             ap.seen_deaths = g.deaths;
-            ap.logLine("respawn at x={d:.1}, rewinding from step {d}", .{ p.pos().x / T, ap.i });
+            ap.logLine("respawn at x={d:.1}, rewinding from step {d}", .{ hr.pos().x / T, ap.i });
             while (ap.i > 0 and STEPS[ap.i] != .mark) ap.i -= 1;
             ap.step_t = 0;
             ap.phase = 0;
@@ -129,7 +130,7 @@ pub const Autopilot = struct {
                 } else if (ap.step_t > 0.5) ap.next(p);
             },
             .mark => ap.next(p),
-            .land => if (p.onFloor() and ap.step_t > 0.3) ap.next(p),
+            .land => if (hr.onFloor() and ap.step_t > 0.3) ap.next(p),
             .go => |x| {
                 if (g.state == .dialog) {
                     if (@mod(@as(i64, @intFromFloat(ap.step_t * 60)), 40) == 0) g.dialogAdvance();
@@ -145,7 +146,7 @@ pub const Autopilot = struct {
         }
     }
 
-    fn clear(p: *player_mod.Player) void {
+    fn clear(p: *player_mod.Hero) void {
         p.in_axis = 0;
         p.in_jump_pressed = false;
         p.in_jump_released = false;
@@ -153,7 +154,7 @@ pub const Autopilot = struct {
         p.in_grapple = false;
     }
 
-    fn next(ap: *Autopilot, p: *player_mod.Player) void {
+    fn next(ap: *Autopilot, p: *player_mod.Hero) void {
         ap.i += 1;
         ap.step_t = 0;
         ap.phase = 0;
@@ -163,18 +164,23 @@ pub const Autopilot = struct {
 
     fn nearestEnemyDx(g: *Game) f32 {
         var best: f32 = 99999.0;
-        for (g.enemies.items) |en| {
-            if (!en.in_group or en.freed or !en.hostile) continue;
-            const dx = en.pos().x - g.player.pos().x;
-            if (@abs(dx) < @abs(best) and @abs(en.pos().y - g.player.pos().y) < 100.0) best = dx;
+        const hp = g.heroPos();
+        var it = g.world.query(.{ Enemy, comps.Transform2D }).chunks();
+        while (it.next()) |ch| {
+            for (ch.slice(Enemy), ch.slice(comps.Transform2D)) |en, t| {
+                if (!en.in_group or en.freed or !en.hostile) continue;
+                const dx = t.pos.x - hp.x;
+                if (@abs(dx) < @abs(best) and @abs(t.pos.y - hp.y) < 100.0) best = dx;
+            }
         }
         return best;
     }
 
     fn go(ap: *Autopilot, g: *Game, x: f32) bool {
-        const p = &g.player;
-        const dx = x - p.pos().x;
-        if ((@abs(dx) < 18.0 and p.onFloor()) or g.state == .end) return true;
+        const hr = g.hero();
+        const p = hr.h;
+        const dx = x - hr.pos().x;
+        if ((@abs(dx) < 18.0 and hr.onFloor()) or g.state == .end) return true;
         const dir = m.sign(dx);
         const edx = nearestEnemyDx(g);
         if (@abs(edx) < 150.0) {
@@ -182,24 +188,24 @@ pub const Autopilot = struct {
             p.in_axis = if (@abs(edx) > 70.0) m.sign(edx) else 0;
             p.facing = if (edx > 0) 1 else -1;
             if (@mod(@as(i64, @intFromFloat(ap.step_t * 60)), @as(i64, if (!ap.opts.sloppy) 12 else 22)) == 0) p.in_attack = true;
-            if (p.mv.on_wall and p.onFloor()) {
+            if (hr.k.cs.on_wall and hr.onFloor()) {
                 p.in_jump_pressed = true;
                 p.in_jump_held = true;
-            } else if (!p.onFloor()) {
-                p.in_jump_held = p.vel().y < 0;
+            } else if (!hr.onFloor()) {
+                p.in_jump_held = hr.vel().y < 0;
             }
             return false;
         }
         p.in_axis = dir;
-        const ahead = p.pos().add(v2(dir * 40.0, 6.0));
-        const wall = p.mv.on_wall and m.sign(p.mv.wall_normal.x) == -dir;
-        const gap = p.onFloor() and !g.isSolidPoint(ahead) and !g.isSolidPoint(ahead.add(v2(0, 60)));
+        const ahead = hr.pos().add(v2(dir * 40.0, 6.0));
+        const wall = hr.k.cs.on_wall and m.sign(hr.k.cs.wall_normal.x) == -dir;
+        const gap = hr.onFloor() and !g.isSolidPoint(ahead) and !g.isSolidPoint(ahead.add(v2(0, 60)));
         // Do not jump gaps on purpose when the target itself is a drop (the shaft).
-        const target_is_drop = !g.isSolidPoint(v2(x, p.pos().y + 6.0));
-        if ((wall or (gap and !target_is_drop)) and p.onFloor()) {
+        const target_is_drop = !g.isSolidPoint(v2(x, hr.pos().y + 6.0));
+        if ((wall or (gap and !target_is_drop)) and hr.onFloor()) {
             p.in_jump_pressed = true;
             p.in_jump_held = true;
-        } else if (!p.onFloor() and p.vel().y < 0) {
+        } else if (!hr.onFloor() and hr.vel().y < 0) {
             p.in_jump_held = true;
         } else {
             p.in_jump_held = false;
@@ -209,13 +215,14 @@ pub const Autopilot = struct {
 
     fn climb(ap: *Autopilot, g: *Game, delta: f32) bool {
         // Shaft: hook the ring above, wait for the reel, jump, hook the next.
-        const p = &g.player;
+        const hr = g.hero();
+        const p = hr.h;
         ap.phase_t += delta;
         const top = 10.0 * T;
-        if (p.pos().y < top + 4.0 and p.onFloor()) return true;
-        if (p.pos().y < top + 60.0 and p.anchor == null) {
+        if (hr.pos().y < top + 4.0 and hr.onFloor()) return true;
+        if (hr.pos().y < top + 60.0 and p.anchor == null) {
             p.in_axis = -1;
-            p.in_jump_held = p.vel().y < 0;
+            p.in_jump_held = hr.vel().y < 0;
             return false;
         }
         if (p.anchor == null) {
@@ -229,16 +236,17 @@ pub const Autopilot = struct {
             p.in_jump_held = true;
             ap.phase_t = 0;
         }
-        if (p.anchor == null and p.vel().y < 0) p.in_jump_held = true;
+        if (p.anchor == null and hr.vel().y < 0) p.in_jump_held = true;
         return false;
     }
 
     fn beam(ap: *Autopilot, g: *Game, delta: f32) bool {
-        const p = &g.player;
+        const hr = g.hero();
+        const p = hr.h;
         ap.phase_t += delta;
-        if (p.pos().y < 2.1 * T and p.onFloor()) return true;
+        if (hr.pos().y < 2.1 * T and hr.onFloor()) return true;
         switch (ap.phase) {
-            0 => if (p.onFloor()) {
+            0 => if (hr.onFloor()) {
                 p.in_jump_pressed = true;
                 p.in_jump_held = true;
                 ap.phase = 1;
@@ -246,7 +254,7 @@ pub const Autopilot = struct {
             },
             1 => {
                 p.in_jump_held = true;
-                if (p.vel().y >= -80.0) {
+                if (hr.vel().y >= -80.0) {
                     p.in_grapple = true;
                     ap.phase = 2;
                     ap.phase_t = 0;
@@ -257,7 +265,7 @@ pub const Autopilot = struct {
                     ap.phase = 0;
                 } else if (p.rope_len <= player_mod.ROPE_MIN + 1.0) {
                     p.in_axis = 1;
-                    if (p.vel().x > 150.0 and p.vel().y < 50.0) {
+                    if (hr.vel().x > 150.0 and hr.vel().y < 50.0) {
                         p.in_jump_pressed = true;
                         p.in_jump_held = true;
                         ap.phase = 3;
@@ -268,7 +276,7 @@ pub const Autopilot = struct {
             else => {
                 p.in_axis = 1;
                 p.in_jump_held = true;
-                if (p.onFloor() and p.pos().y > 5.0 * T) ap.phase = 0;
+                if (hr.onFloor() and hr.pos().y > 5.0 * T) ap.phase = 0;
             },
         }
         return false;
@@ -276,14 +284,15 @@ pub const Autopilot = struct {
 
     fn swingLeft(ap: *Autopilot, g: *Game, delta: f32) bool {
         // Wait for the bridge to fall, hook the ring above the pit, swing, let go over the far side.
-        const p = &g.player;
+        const hr = g.hero();
+        const p = hr.h;
         ap.phase_t += delta;
-        if (p.pos().x < 99.5 * T and p.onFloor()) return true;
+        if (hr.pos().x < 99.5 * T and hr.onFloor()) return true;
         switch (ap.phase) {
             0 => {
-                if (ap.phase_t > 1.6 and p.onFloor()) {
+                if (ap.phase_t > 1.6 and hr.onFloor()) {
                     p.in_axis = -1;
-                    if (p.pos().x < 106.6 * T) {
+                    if (hr.pos().x < 106.6 * T) {
                         p.in_jump_pressed = true;
                         p.in_jump_held = true;
                         ap.phase = 1;
@@ -306,8 +315,8 @@ pub const Autopilot = struct {
             2 => {
                 p.in_axis = -1;
                 if (p.anchor == null) {
-                    ap.phase = if (p.pos().y < 33.0 * T) 3 else 0;
-                } else if (p.pos().x < 102.0 * T and p.vel().x < -120.0) {
+                    ap.phase = if (hr.pos().y < 33.0 * T) 3 else 0;
+                } else if (hr.pos().x < 102.0 * T and hr.vel().x < -120.0) {
                     p.in_jump_pressed = true;
                     p.in_jump_held = true;
                     ap.phase = 3;
@@ -315,8 +324,8 @@ pub const Autopilot = struct {
             },
             else => {
                 p.in_axis = -1;
-                p.in_jump_held = p.vel().y < 0;
-                if (p.onFloor()) {
+                p.in_jump_held = hr.vel().y < 0;
+                if (hr.onFloor()) {
                     ap.phase = 0;
                     ap.phase_t = 0;
                 }
@@ -327,13 +336,14 @@ pub const Autopilot = struct {
 
     fn swingRight(ap: *Autopilot, g: *Game, delta: f32) bool {
         // Chain two rings across the bluff chasm.
-        const p = &g.player;
+        const hr = g.hero();
+        const p = hr.h;
         ap.phase_t += delta;
-        if (p.pos().x > 100.3 * T and p.onFloor()) return true;
+        if (hr.pos().x > 100.3 * T and hr.onFloor()) return true;
         switch (ap.phase) {
-            0 => if (p.onFloor()) {
+            0 => if (hr.onFloor()) {
                 p.in_axis = 1;
-                if (p.pos().x > 89.3 * T) {
+                if (hr.pos().x > 89.3 * T) {
                     p.in_jump_pressed = true;
                     p.in_jump_held = true;
                     ap.phase = 1;
@@ -352,12 +362,12 @@ pub const Autopilot = struct {
             2 => {
                 p.in_axis = 1;
                 if (p.anchor) |a| {
-                    if (a.x < 95.0 * T and p.pos().x > a.x + 30.0 and p.vel().x > 100.0) {
+                    if (a.x < 95.0 * T and hr.pos().x > a.x + 30.0 and hr.vel().x > 100.0) {
                         p.in_jump_pressed = true;
                         p.in_jump_held = true;
                         ap.phase = 3;
                         ap.phase_t = 0;
-                    } else if (a.x > 95.0 * T and p.pos().x > a.x + 40.0 and p.vel().x > 100.0) {
+                    } else if (a.x > 95.0 * T and hr.pos().x > a.x + 40.0 and hr.vel().x > 100.0) {
                         p.in_jump_pressed = true;
                         p.in_jump_held = true;
                         ap.phase = 4;
@@ -374,8 +384,8 @@ pub const Autopilot = struct {
             },
             else => {
                 p.in_axis = 1;
-                p.in_jump_held = p.vel().y < 0;
-                if (p.onFloor()) ap.phase = 0;
+                p.in_jump_held = hr.vel().y < 0;
+                if (hr.onFloor()) ap.phase = 0;
             },
         }
         return false;
@@ -389,7 +399,7 @@ pub const Autopilot = struct {
     }
 
     fn finish(ap: *Autopilot, g: *Game, code: u8) void {
-        ap.logLine("done code={d} time={d:.1} deaths={d} hp={d}", .{ code, ap.total, g.deaths, g.player.hp });
+        ap.logLine("done code={d} time={d:.1} deaths={d} hp={d}", .{ code, ap.total, g.deaths, g.hero().h.hp });
         if (ap.opts.log_path) |lp| {
             var pb: [512]u8 = undefined;
             const path = std.fmt.bufPrintSentinel(&pb, "{s}", .{lp}, 0) catch "";
@@ -435,8 +445,7 @@ pub const MechProbe = struct {
         g.flags.mine = true;
         g.flags.drill = true;
         g.flags.shaft_hint = true;
-        g.player.mv.pos = v2(79.0 * 48, 34 * 48);
-        g.player.prev_pos = g.player.mv.pos;
+        g.teleportHero(v2(79.0 * 48, 34 * 48));
     }
 
     fn check(pr: *MechProbe, ok: bool, msg: []const u8) void {
@@ -445,7 +454,8 @@ pub const MechProbe = struct {
     }
 
     pub fn tick(pr: *MechProbe, g: *Game) void {
-        const p = &g.player;
+        const hr = g.hero();
+        const p = hr.h;
         pr.tick_n += 1;
         const t = pr.tick_n;
         p.in_axis = 0;
@@ -536,29 +546,29 @@ pub const JumpProbe = struct {
         _ = pr;
         g.startGame();
         g.autopilot_on = true;
-        g.player.mv.pos = v2(20 * 48, 10 * 48);
-        g.player.prev_pos = g.player.mv.pos;
+        g.teleportHero(v2(20 * 48, 10 * 48));
         g.flags.briefed = true;
     }
 
     pub fn tick(pr: *JumpProbe, g: *Game) void {
-        const p = &g.player;
+        const hr = g.hero();
+        const p = hr.h;
         pr.tick_n += 1;
         p.in_axis = 0;
         p.in_jump_pressed = false;
         switch (pr.state) {
-            .settle => if (pr.tick_n > 30 and p.onFloor()) {
+            .settle => if (pr.tick_n > 30 and hr.onFloor()) {
                 pr.state = .jump;
                 pr.t0 = pr.tick_n;
-                pr.start_y = p.pos().y;
+                pr.start_y = hr.pos().y;
                 pr.min_y = pr.start_y;
                 p.in_jump_pressed = true;
                 p.in_jump_held = true;
             },
             .jump => {
                 p.in_jump_held = pr.tick_n - pr.t0 < hold_ticks[pr.trial];
-                pr.min_y = @min(pr.min_y, p.pos().y);
-                if (pr.tick_n - pr.t0 > 3 and p.onFloor()) {
+                pr.min_y = @min(pr.min_y, hr.pos().y);
+                if (pr.tick_n - pr.t0 > 3 and hr.onFloor()) {
                     const h = (pr.start_y - pr.min_y) / 48.0;
                     const air = @as(f32, @floatFromInt(pr.tick_n - pr.t0)) / 60.0;
                     pr.heights[pr.trial] = h;
