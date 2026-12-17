@@ -129,7 +129,7 @@ pub fn draw(g: *Game, alpha: f32) void {
         for (ch.slice(comps.Hazard)) |hz| Terrain.drawHazard(cv, hz.rect);
     }
 
-    // Rope bridge (z -2): planks fall with the collapse, the side ropes stay.
+    // Rope bridge (z -2): planks fall with the collapse, the side ropes drop and fade with them.
     cv.z = -2;
     var plit = w.query(.{ Transform2D, comps.Plank }).chunks();
     while (plit.next()) |ch| {
@@ -151,8 +151,25 @@ pub fn draw(g: *Game, alpha: f32) void {
     }
     {
         const r = level.rpx(level.BRIDGE);
-        for ([2]f32{ 0, 1 }) |side| {
-            cv.polyline(&.{ v2(r.pos.x, r.pos.y - 28), v2((r.pos.x + r.end().x) * 0.5, r.pos.y - 6 + side * 3), v2(r.end().x, r.pos.y - 28) }, Color.hex("3b3128"), 3);
+        // After the collapse each end falls like a plank (ease-in over 0.9 s after its own delay);
+        // the middle follows the average, and the rope fades out as it drops.
+        var drop = [2]f32{ 0, 0 };
+        var fade: f32 = 1;
+        if (g.bridge_gone) {
+            var kk: f32 = 0;
+            for (0..2) |i| {
+                const k = std.math.clamp((g.rope_t - g.rope_delay[i]) / 0.9, 0, 1);
+                drop[i] = 420 * k * k;
+                kk += k * 0.5;
+            }
+            fade = 1 - kk;
+        }
+        if (fade > 0.001) {
+            const col = Color.hex("3b3128").withAlpha(fade);
+            const mid_drop = (drop[0] + drop[1]) * 0.5;
+            for ([2]f32{ 0, 1 }) |side| {
+                cv.polyline(&.{ v2(r.pos.x, r.pos.y - 28 + drop[0]), v2((r.pos.x + r.end().x) * 0.5, r.pos.y - 6 + side * 3 + mid_drop), v2(r.end().x, r.pos.y - 28 + drop[1]) }, col, 3);
+            }
         }
     }
     // Cracked wall.

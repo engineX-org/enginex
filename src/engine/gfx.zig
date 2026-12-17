@@ -100,11 +100,15 @@ pub const Xform = struct {
     }
 };
 
+/// Texture wrap mode of a draw: which axes repeat. A strip that tiles along one axis must clamp
+/// the other, or bilinear sampling at its edge wraps to the opposite row/column of the texture.
+pub const Wrap = enum(u2) { clamp, repeat_xy, repeat_x, repeat_y };
+
 const Cmd = struct {
     z: i32,
     seq: u32,
     view: sg.View,
-    repeat: bool,
+    repeat: Wrap,
     blend: Blend,
     /// First vertex; for an inline effect, the index of its parameters in `Canvas.fx_params`.
     first: u32,
@@ -136,7 +140,7 @@ pub const Canvas = struct {
         cv.modulate = .white;
     }
 
-    fn begin(cv: *Canvas, tex: ?*const Texture, repeat: bool) void {
+    fn begin(cv: *Canvas, tex: ?*const Texture, repeat: Wrap) void {
         const view = if (tex) |t| t.view else white_tex.view;
         const first: u32 = @intCast(cv.verts.items.len);
         if (cv.cmds.items.len > 0) {
@@ -153,7 +157,7 @@ pub const Canvas = struct {
         var p: [8]f32 = @splat(0);
         @memcpy(p[0..@min(params.len, 8)], params[0..@min(params.len, 8)]);
         cv.fx_params.append(alloc, p) catch @panic("oom");
-        cv.cmds.append(alloc, .{ .z = cv.z, .seq = cv.seq, .view = white_tex.view, .repeat = false, .blend = .alpha, .first = @intCast(cv.fx_params.items.len - 1), .count = 0, .effect = @intCast(id + 1) }) catch @panic("oom");
+        cv.cmds.append(alloc, .{ .z = cv.z, .seq = cv.seq, .view = white_tex.view, .repeat = .clamp, .blend = .alpha, .first = @intCast(cv.fx_params.items.len - 1), .count = 0, .effect = @intCast(id + 1) }) catch @panic("oom");
         cv.seq += 1;
     }
 
@@ -184,11 +188,15 @@ pub const Canvas = struct {
     }
 
     pub fn tri(cv: *Canvas, tex: ?*const Texture, repeat: bool, p: [3]Vec2, uv: [3]Vec2, col: [3]Color) void {
-        cv.begin(tex, repeat);
+        cv.begin(tex, if (repeat) .repeat_xy else .clamp);
         for (0..3) |i| cv.push(p[i], uv[i], col[i], 0, 0, 0);
     }
 
     pub fn quad(cv: *Canvas, tex: ?*const Texture, repeat: bool, p: [4]Vec2, uv: [4]Vec2, col: [4]Color) void {
+        cv.quadWrap(tex, if (repeat) .repeat_xy else .clamp, p, uv, col);
+    }
+
+    pub fn quadWrap(cv: *Canvas, tex: ?*const Texture, repeat: Wrap, p: [4]Vec2, uv: [4]Vec2, col: [4]Color) void {
         cv.begin(tex, repeat);
         const idx = [6]usize{ 0, 1, 2, 0, 2, 3 };
         for (idx) |i| cv.push(p[i], uv[i], col[i], 0, 0, 0);
@@ -196,7 +204,7 @@ pub const Canvas = struct {
 
     /// SDF glyph quad; the text module computes edge/softness per pass.
     pub fn glyph(cv: *Canvas, tex: *const Texture, p0: Vec2, p1: Vec2, uv0: Vec2, uv1: Vec2, col: Color, edge: f32, soft: f32) void {
-        cv.begin(tex, false);
+        cv.begin(tex, .clamp);
         const p = [4]Vec2{ p0, v2(p1.x, p0.y), p1, v2(p0.x, p1.y) };
         const uv = [4]Vec2{ uv0, v2(uv1.x, uv0.y), uv1, v2(uv0.x, uv1.y) };
         const idx = [6]usize{ 0, 1, 2, 0, 2, 3 };
@@ -227,7 +235,11 @@ pub const Canvas = struct {
         var ub: f32 = if (tile) r.size.x / tex.w else 1;
         const v1: f32 = if (tile) r.size.y / tex.h else 1;
         if (flip_h) std.mem.swap(f32, &ua, &ub);
-        cv.quad(tex, tile, .{ r.pos, v2(e.x, r.pos.y), e, v2(r.pos.x, e.y) }, .{ v2(ua, 0), v2(ub, 0), v2(ub, v1), v2(ua, v1) }, .{ col, col, col, col });
+        // Repeat only along an axis whose UV range exceeds 1; clamp the other so edge texels do not wrap.
+        const rx = tile and r.size.x > tex.w;
+        const ry = tile and r.size.y > tex.h;
+        const wrap: Wrap = if (rx and ry) .repeat_xy else if (rx) .repeat_x else if (ry) .repeat_y else .clamp;
+        cv.quadWrap(tex, wrap, .{ r.pos, v2(e.x, r.pos.y), e, v2(r.pos.x, e.y) }, .{ v2(ua, 0), v2(ub, 0), v2(ub, v1), v2(ua, v1) }, .{ col, col, col, col });
     }
 
     pub fn texRegion(cv: *Canvas, tex: *const Texture, dst: Rect, src: Rect, col: Color) void {
@@ -244,7 +256,7 @@ pub const Canvas = struct {
         var cen = Vec2{};
         for (pts) |p| cen = cen.add(p);
         cen = cen.scale(1.0 / @as(f32, @floatFromInt(pts.len)));
-        cv.begin(tex, tex != null);
+        cv.begin(tex, if (tex != null) .repeat_xy else .clamp);
         for (0..pts.len) |i| {
             const a = pts[i];
             const b = pts[(i + 1) % pts.len];
@@ -294,7 +306,7 @@ pub const Canvas = struct {
 
     pub fn circle(cv: *Canvas, center: Vec2, radius: f32, col: Color) void {
         const segs: usize = if (radius < 6) 12 else 28;
-        cv.begin(null, false);
+        cv.begin(null, .clamp);
         for (0..segs) |i| {
             const a0 = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(segs)) * m.TAU;
             const a1 = @as(f32, @floatFromInt(i + 1)) / @as(f32, @floatFromInt(segs)) * m.TAU;
@@ -346,6 +358,8 @@ pub const Canvas = struct {
 pub var white_tex: Texture = .{};
 var smp_clamp: sg.Sampler = .{};
 var smp_repeat: sg.Sampler = .{};
+var smp_repeat_x: sg.Sampler = .{};
+var smp_repeat_y: sg.Sampler = .{};
 var vbuf: sg.Buffer = .{};
 const max_verts = 1 << 20;
 
@@ -734,6 +748,8 @@ pub fn init(src: GraphSource) void {
     white_tex = textureFromPixels(1, 1, &white, .RGBA8);
     smp_clamp = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
     smp_repeat = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .REPEAT, .wrap_v = .REPEAT });
+    smp_repeat_x = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .REPEAT, .wrap_v = .CLAMP_TO_EDGE });
+    smp_repeat_y = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .REPEAT });
     vbuf = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .write_transient = true }, .size = max_verts * @sizeOf(Vertex) });
     is_metal = switch (sg.queryBackend()) {
         .METAL_MACOS, .METAL_IOS, .METAL_SIMULATOR => true,
@@ -993,7 +1009,7 @@ pub fn beginFrame() void {
 const Batch = struct {
     pipe_idx: u1 = 0,
     view: sg.View = .{},
-    repeat: bool = false,
+    repeat: Wrap = .clamp,
     first: u32 = 0,
     count: u32 = 0,
     /// 0 for triangles, else 1 + registry index of an inline effect.
@@ -1170,7 +1186,12 @@ fn drawBatches(list: []const Batch, pipes_for: [2]sg.Pipeline, xf: [4]f32, rt: ?
         var bind = sg.Bindings{};
         bind.vertex_buffers[0] = vbuf;
         bind.views[shd_sprite.VIEW_tex] = b.view;
-        bind.samplers[shd_sprite.SMP_smp] = if (b.repeat) smp_repeat else smp_clamp;
+        bind.samplers[shd_sprite.SMP_smp] = switch (b.repeat) {
+            .clamp => smp_clamp,
+            .repeat_xy => smp_repeat,
+            .repeat_x => smp_repeat_x,
+            .repeat_y => smp_repeat_y,
+        };
         sg.applyBindings(bind);
         sg.draw(b.first, b.count, 1);
     }
