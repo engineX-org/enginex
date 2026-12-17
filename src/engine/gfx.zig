@@ -663,11 +663,15 @@ fn writePng(path: []const u8, px: []u8, w: i32, h: i32, flip: bool) void {
     if (c.stbi_write_png(z.ptr, w, h, 4, px.ptr, w * 4) == 0) std.debug.print("gfx: cannot write {s}\n", .{path});
 }
 
+/// GL is the default backend on Linux and opt-in elsewhere (-Dgl=true); glReadPixels is only
+/// linked in those builds.
+const gl_capture = build_options.gl or @import("builtin").os.tag == .linux;
+
 extern "c" fn glReadPixels(x: c_int, y: c_int, w: c_int, h: c_int, format: c_uint, typ: c_uint, data: ?*anyopaque) void;
 
 /// GL: read the default framebuffer inside the final pass.
 fn captureGl(path: []const u8) void {
-    if (!build_options.gl) return;
+    if (!gl_capture) return;
     const n: usize = @intCast(fb_w * fb_h * 4);
     const px = alloc.alloc(u8, n) catch return;
     defer alloc.free(px);
@@ -978,7 +982,7 @@ pub fn endFrame() void {
     drawFinalImage(pipes.bloom_final);
     drawBatches(b_hud.items, pipes.sprite_swap, xf_screen);
     if (shot != null and !is_metal) {
-        if (build_options.gl) captureGl(shot.?) else std.debug.print("gfx: screenshots are not supported on {s}\n", .{@tagName(sg.queryBackend())});
+        if (gl_capture and sg.queryBackend() == .GLCORE) captureGl(shot.?) else std.debug.print("gfx: screenshots are not supported on {s}\n", .{@tagName(sg.queryBackend())});
     }
     prof.drawOverlay(fb_w, fb_h);
     sg.endPass();
