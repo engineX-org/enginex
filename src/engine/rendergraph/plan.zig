@@ -142,6 +142,16 @@ pub const PassInfo = struct {
     blocks: []BlockValues,
 };
 
+/// Where a target of the graph lives for the viewer (output 0): the image of the pool it is in,
+/// and the step after which its content is final until the image is reused.
+pub const TargetInfo = struct {
+    name: []const u8,
+    format: Format,
+    /// Index in `Plan.slots`; null when no pass uses the target.
+    slot: ?u16,
+    last_write: u32,
+};
+
 pub const UniformDecl = struct {
     /// "<pass>.<field>".
     name: []const u8,
@@ -156,6 +166,7 @@ pub const Plan = struct {
     slots: []Slot,
     passes: []PassInfo,
     uniforms: []UniformDecl,
+    targets: []TargetInfo,
     layers: []const schema.Layer,
     /// Canvas ids that some step draws. Index = layer * max_outputs + output.
     canvas_used: [max_layers * max_outputs]bool,
@@ -210,8 +221,15 @@ pub const Plan = struct {
 
     /// Copies user values of `old` into this plan for every uniform with the same name and size.
     pub fn inheritUniforms(p: *Plan, reg: []const fx.EffectDesc, old: *const Plan) void {
+        p.inheritUniformsExcept(reg, old, &.{});
+    }
+
+    /// Like `inheritUniforms`, but the passes that use one of the effects `fresh` keep the values
+    /// they were compiled with (their defaults and the graph's constants).
+    pub fn inheritUniformsExcept(p: *Plan, reg: []const fx.EffectDesc, old: *const Plan, fresh: []const u16) void {
         var tmp: [4]f32 = undefined;
         for (p.uniforms) |u| {
+            if (std.mem.indexOfScalar(u16, fresh, p.passes[u.pass].effect.?) != null) continue;
             const n = old.getUniform(reg, u.name, &tmp) orelse continue;
             p.setUniform(reg, u.name, tmp[0..n]) catch {};
         }
@@ -244,7 +262,7 @@ fn namesOfStrings(items: []const []const u8, d: *Diag) void {
     d.print(")", .{});
 }
 
-const Use = struct { first: u32 = std.math.maxInt(u32), last: u32 = 0, written: bool = false };
+const Use = struct { first: u32 = std.math.maxInt(u32), last: u32 = 0, last_write: u32 = 0, written: bool = false };
 
 /// Validates `graph` against `reg` and builds the plan for the given output viewports.
 pub fn compile(
@@ -344,6 +362,18 @@ pub fn compile(
             }
         }
 
+        fn effectOf(c: @This(), reg_: []const fx.EffectDesc, effect_name: []const u8, material: []const u8) ?u16 {
+            if (effect_name.len > 0 and material.len > 0) {
+                c.bad("give either 'effect' or 'material', not both", .{});
+                return null;
+            }
+            if (effect_name.len == 0 and material.len == 0) {
+                c.bad("needs an 'effect' or a 'material'", .{});
+                return null;
+            }
+            return c.effect(reg_, schema.effectRef(effect_name, material));
+        }
+
         fn effect(c: @This(), reg_: []const fx.EffectDesc, name: []const u8) ?u16 {
             for (reg_, 0..) |e, i| if (std.mem.eql(u8, e.name, name)) {
                 if (e.kind != .fullscreen) {
@@ -366,6 +396,7 @@ pub fn compile(
                 var slot_ok = false;
                 for (ed.textures) |ts| if (std.mem.eql(u8, ts.name, inp.slot)) {
                     slot_ok = true;
+                    if (ts.fixed.len > 0) c.bad("texture slot '{s}' of '{s}' is an image file ({s}), not an input", .{ inp.slot, ed.name, ts.fixed });
                 };
                 if (!slot_ok) {
                     c.diag.print("{s}: passes[{d}] '{s}': effect '{s}' has no texture slot '{s}' (slots:", .{ c.file, c.i, c.name, ed.name, inp.slot });
@@ -379,6 +410,7 @@ pub fn compile(
                 }
             }
             for (ed.textures) |ts| {
+                if (ts.fixed.len > 0) continue;
                 var given = false;
                 for (ins) |inp| if (std.mem.eql(u8, ts.name, inp.slot)) {
                     given = true;
@@ -436,7 +468,7 @@ pub fn compile(
             },
             .fullscreen => |fp| {
                 const out_t = c.target("target", fp.target);
-                if (c.effect(reg, fp.effect)) |e| {
+                if (c.effectOf(reg, fp.effect, fp.material)) |e| {
                     c.inputs(reg, e, fp.inputs, out_t);
                     c.constants(reg, e, fp.set);
                     if (out_t) |t| {
@@ -446,7 +478,7 @@ pub fn compile(
                 }
             },
             .present => |pp| {
-                if (c.effect(reg, pp.effect)) |e| {
+                if (c.effectOf(reg, pp.effect, pp.material)) |e| {
                     c.inputs(reg, e, pp.inputs, null);
                     c.constants(reg, e, pp.set);
                 }
@@ -497,7 +529,7 @@ pub fn compile(
                     st.data = .{ .lights = .{ .target = .{ .slot = @intCast(o * nt + t) } } };
                 },
                 .fullscreen => |fp| {
-                    const e: u16 = @intCast(find(fx.EffectDesc, reg, fp.effect).?);
+                    const e: u16 = @intCast(find(fx.EffectDesc, reg, schema.effectRef(fp.effect, fp.material)).?);
                     const t = find(schema.Target, graph.targets, fp.target).?;
                     var fs = FullscreenStep{ .effect = e, .blend = fp.blend orelse reg[e].blend, .target = .{ .slot = @intCast(o * nt + t) }, .n_inputs = @intCast(fp.inputs.len), .inputs = undefined };
                     for (fp.inputs, 0..) |inp, k| {
@@ -509,7 +541,7 @@ pub fn compile(
                     st.data = .{ .fullscreen = fs };
                 },
                 .present => |pp| {
-                    const e: u16 = @intCast(find(fx.EffectDesc, reg, pp.effect).?);
+                    const e: u16 = @intCast(find(fx.EffectDesc, reg, schema.effectRef(pp.effect, pp.material)).?);
                     var ps = PresentStep{ .effect = e, .blend = pp.blend orelse reg[e].blend, .n_inputs = @intCast(pp.inputs.len), .inputs = undefined, .n_overlay = @intCast(pp.layers.len), .overlay = undefined, .first = o == 0, .last = o + 1 == n_out };
                     for (pp.inputs, 0..) |inp, k| {
                         const tt = find(schema.Target, graph.targets, inp.target).?;
@@ -607,11 +639,11 @@ pub fn compile(
         var sets: []const schema.Constant = &.{};
         switch (p.kind) {
             .fullscreen => |fp| {
-                eff = @intCast(find(fx.EffectDesc, reg, fp.effect).?);
+                eff = @intCast(find(fx.EffectDesc, reg, schema.effectRef(fp.effect, fp.material)).?);
                 sets = fp.set;
             },
             .present => |pp| {
-                eff = @intCast(find(fx.EffectDesc, reg, pp.effect).?);
+                eff = @intCast(find(fx.EffectDesc, reg, schema.effectRef(pp.effect, pp.material)).?);
                 sets = pp.set;
             },
             else => {},
@@ -640,6 +672,11 @@ pub fn compile(
     const slots_out = try a.dupe(Slot, slots.items);
     const uniforms_out = try a.dupe(UniformDecl, decls.items);
     const layers_out = try dupeLayers(a, graph.layers);
+    const targets_out = try a.alloc(TargetInfo, nt);
+    for (graph.targets, 0..) |t, ti| {
+        const used = use[ti].first != std.math.maxInt(u32);
+        targets_out[ti] = .{ .name = try a.dupe(u8, t.name), .format = t.format, .slot = if (used) inst_slot[ti] else null, .last_write = use[ti].last_write };
+    }
     // The arena moves into the plan, so nothing may allocate from `a` after this.
     var plan = Plan{
         .arena = arena,
@@ -647,6 +684,7 @@ pub fn compile(
         .slots = slots_out,
         .passes = passes,
         .uniforms = uniforms_out,
+        .targets = targets_out,
         .layers = layers_out,
         .canvas_used = canvas_used,
         .outputs = @intCast(n_out),
@@ -696,7 +734,10 @@ fn touch(use: []Use, inst: usize, step: u32, write: bool) void {
     const u = &use[inst];
     u.first = @min(u.first, step);
     u.last = @max(u.last, step);
-    if (write) u.written = true;
+    if (write) {
+        u.written = true;
+        u.last_write = @max(u.last_write, step);
+    }
 }
 
 /// Instances (before slot assignment) a step touches, in the order they are first needed.

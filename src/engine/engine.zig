@@ -38,4 +38,6 @@ test {
     _ = rendergraph;
     _ = @import("platform/paths.zig");
     if (build_options.editor) _ = editor;
+    if (build_options.editor) _ = @import("material/hot.zig");
+    if (build_options.editor) _ = @import("material/shdc.zig");
 }

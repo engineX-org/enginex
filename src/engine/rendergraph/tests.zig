@@ -5,6 +5,8 @@ const schema = @import("schema.zig");
 const plan_mod = @import("plan.zig");
 const fx = @import("effects.zig");
 const host_mod = @import("host.zig");
+const reload = @import("reload.zig");
+const writer_mod = @import("writer.zig");
 
 const gpa = std.testing.allocator;
 
@@ -421,4 +423,115 @@ test "rendergraph: changing the outputs recompiles and keeps uniform values" {
     const five: [5]m.Rect = @splat(m.Rect.r(0, 0, 1, 1));
     try std.testing.expect(!h.setOutputs(&five));
     try std.testing.expectEqual(@as(usize, 20), h.plan.steps.len);
+}
+
+// ------------------------------------------------------------------------------ materials
+
+const post_mat_text: [:0]const u8 =
+    \\.{
+    \\    .shader = "post",
+    \\    .params = .{
+    \\        .{ .name = "vignette", .value = .{0.5} },
+    \\        .{ .name = "grain", .value = .{0.03} },
+    \\        .{ .name = "danger", .value = .{0} },
+    \\        .{ .name = "darkness", .value = .{0.2} },
+    \\        .{ .name = "hero_uv", .value = .{ 0.5, 0.6 } },
+    \\        .{ .name = "fringe", .value = .{0.0018} },
+    \\    },
+    \\}
+    \\
+;
+
+fn materialGraph() ![:0]u8 {
+    const a = try std.mem.replaceOwned(u8, gpa, good, ".effect = \"post\"", ".material = \"m.material\"");
+    defer gpa.free(a);
+    return gpa.dupeSentinel(u8, a, 0);
+}
+
+test "rendergraph: a pass draws with a material, its parameters change live and the graph writes back" {
+    const text = try materialGraph();
+    defer gpa.free(text);
+    var reg = fx.Registry.withBuiltins();
+    var d = schema.Diag{};
+    var h = try host_mod.Host.init(gpa, &reg, .{ .name = "render.zon", .embedded = text, .materials = &.{.{ .name = "m.material", .text = post_mat_text }} }, &one_output, &d);
+    defer h.deinit();
+    var v: [4]f32 = undefined;
+    try std.testing.expectEqual(@as(?u8, 1), h.plan.getUniform(reg.slice(), "post.grain", &v));
+    try std.testing.expectEqual(@as(f32, 0.03), v[0]);
+    try std.testing.expect(host_mod.setMaterialParam(&h, "m.material", "grain", &.{0.25}));
+    try std.testing.expect(!host_mod.setMaterialParam(&h, "m.material", "grain", &.{ 1, 2 }));
+    _ = h.plan.getUniform(reg.slice(), "post.grain", &v);
+    try std.testing.expectEqual(@as(f32, 0.25), v[0]);
+    // The material keeps the value for a Save.
+    try std.testing.expectEqual(@as(f32, 0.25), h.findMaterial("m.material").?.get("grain").?[0]);
+
+    // Pass switches and constants go into the graph text, and the text reads back to itself.
+    try std.testing.expect(h.setEnabled(1, false));
+    try std.testing.expect(!h.setEnabled(h.parsed.graph.passes.len - 1, false));
+    try std.testing.expect(h.setConstant(6, "bright_pass", &.{0}));
+    const t1 = try h.graphText(gpa);
+    defer gpa.free(t1);
+    try std.testing.expect(std.mem.indexOf(u8, t1, ".enabled = false") != null);
+    try std.testing.expect(std.mem.indexOf(u8, t1, ".material = \"m.material\"") != null);
+    const t1z = try gpa.dupeSentinel(u8, t1, 0);
+    defer gpa.free(t1z);
+    var d2 = schema.Diag{};
+    var again = try schema.parse(gpa, "again.zon", t1z, &d2);
+    defer again.deinit();
+    const t2 = try writer_mod.toOwned(gpa, again.graph);
+    defer gpa.free(t2);
+    try std.testing.expectEqualStrings(t1, t2);
+}
+
+test "rendergraph: a missing or wrong material is refused with its file and line" {
+    const text = try materialGraph();
+    defer gpa.free(text);
+    var reg = fx.Registry.withBuiltins();
+    var d = schema.Diag{};
+    try std.testing.expectError(error.InvalidGraph, host_mod.Host.init(gpa, &reg, .{ .name = "render.zon", .embedded = text }, &one_output, &d));
+    try std.testing.expect(std.mem.indexOf(u8, d.message(), "material 'm.material': no such file") != null);
+    d.reset();
+    const bad: [:0]const u8 = ".{ .shader = \"post\", .params = .{ .{ .name = \"vignette\", .value = .{ 1, 2 } } } }";
+    try std.testing.expectError(error.InvalidGraph, host_mod.Host.init(gpa, &reg, .{ .name = "render.zon", .embedded = text, .materials = &.{.{ .name = "m.material", .text = bad }} }, &one_output, &d));
+    try std.testing.expect(std.mem.indexOf(u8, d.message(), "m.material:1:") != null);
+}
+
+test "rendergraph: a recompiled shader replaces the program; a shader that does not fit changes nothing" {
+    const reflect = @import("../material/reflect.zig");
+    const text = try materialGraph();
+    defer gpa.free(text);
+    var reg = fx.Registry.withBuiltins();
+    var d = schema.Diag{};
+    var h = try host_mod.Host.init(gpa, &reg, .{ .name = "render.zon", .embedded = text, .materials = &.{.{ .name = "m.material", .text = post_mat_text }} }, &one_output, &d);
+    defer h.deinit();
+    const src = @embedFile("../shaders/post.glsl");
+
+    // A new parameter: the material lacks it, so the whole update is refused.
+    const extra = try std.mem.replaceOwned(u8, gpa, src, "    float grain;      // @range 0 0.2", "    float grain;      // @range 0 0.2\n    float extra;");
+    defer gpa.free(extra);
+    var f_extra: reflect.File = undefined;
+    try reflect.parse(&f_extra, "post.glsl", extra, &d);
+    const gen = h.generation;
+    try std.testing.expectError(error.InvalidMaterial, reload.updatePrograms(&h, &.{.{ .name = "post", .info = f_extra.find("post").?, .shader = null, .file = "post.glsl" }}));
+    try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "parameter 'extra' of shader 'post' is missing") != null);
+    try std.testing.expectEqual(gen, h.generation);
+    try std.testing.expect(h.reg.findProgram("post").?.info.findBlock("fs_params").?.members[0].has_range);
+    try std.testing.expectEqual(@as(f32, 1), h.findMaterial("m.material").?.params[1].hint.max * 5);
+
+    // A layout the code of a built-in effect cannot follow.
+    const big = try std.mem.replaceOwned(u8, gpa, src, "    float grain;      // @range 0 0.2", "    vec4 grain;");
+    defer gpa.free(big);
+    var f_big: reflect.File = undefined;
+    try reflect.parse(&f_big, "post.glsl", big, &d);
+    try std.testing.expectError(error.Incompatible, reload.updatePrograms(&h, &.{.{ .name = "post", .info = f_big.find("post").?, .shader = null, .file = "post.glsl" }}));
+    try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "needs a rebuild") != null);
+
+    // A change that keeps the interface (a new slider range) goes through; the material follows.
+    const ok = try std.mem.replaceOwned(u8, gpa, src, "@range 0 0.2", "@range 0 0.5");
+    defer gpa.free(ok);
+    var f_ok: reflect.File = undefined;
+    try reflect.parse(&f_ok, "post.glsl", ok, &d);
+    try reload.updatePrograms(&h, &.{.{ .name = "post", .info = f_ok.find("post").?, .shader = null, .file = "post.glsl" }});
+    try std.testing.expect(h.generation > gen);
+    try std.testing.expectEqual(@as(f32, 0.5), h.findMaterial("m.material").?.params[1].hint.max);
 }

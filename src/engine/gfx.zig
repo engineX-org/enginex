@@ -27,9 +27,19 @@ const v2 = m.v2;
 
 const shd_sprite = @import("shaders/sprite.glsl.zig");
 const shd_light = @import("shaders/light.glsl.zig");
+const shd_debugview = @import("shaders/debugview.glsl.zig");
 const rg = @import("rendergraph/rendergraph.zig");
 const fxm = rg.effects;
 const pl = rg.plan;
+/// Shader hot reload exists only in editor builds; elsewhere these are empty.
+const editor_build = build_options.editor;
+const shdc = if (editor_build) @import("material/shdc.zig") else struct {
+    pub const Dyn = struct { name: []const u8 = "", shader: sg.Shader = .{} };
+};
+const hot = if (editor_build) @import("material/hot.zig") else struct {
+    pub fn addDir(_: []const u8) void {}
+    pub fn poll(_: u64) void {}
+};
 
 const alloc = fileio.alloc;
 
@@ -371,6 +381,8 @@ pub const Canvas = struct {
 
 pub var white_tex: Texture = .{};
 var smp_clamp: sg.Sampler = .{};
+var smp_nearest: sg.Sampler = .{};
+var smp_nearest_repeat: sg.Sampler = .{};
 var smp_repeat: sg.Sampler = .{};
 var smp_repeat_x: sg.Sampler = .{};
 var smp_repeat_y: sg.Sampler = .{};
@@ -555,9 +567,155 @@ var sh_sprite: sg.Shader = .{};
 var sh_sprite_mrt: sg.Shader = .{};
 var sh_light: sg.Shader = .{};
 
+/// Programs the editor recompiled; they replace the precompiled shaders of the same name.
+var dyns: if (editor_build) std.ArrayList(*shdc.Dyn) else void = if (editor_build) .empty else {};
+
+fn dynFor(name: []const u8) ?*shdc.Dyn {
+    if (comptime !editor_build) return null;
+    for (dyns.items) |d| if (std.mem.eql(u8, d.name, name)) return d;
+    return null;
+}
+
 fn effectShader(e: u16) sg.Shader {
-    if (shader_cache[e].id == 0) shader_cache[e] = sg.makeShader(registry.items[e].shader(sg.queryBackend()));
+    const ed = &registry.items[e];
+    if (dynFor(ed.programName())) |d| return d.shader;
+    if (shader_cache[e].id == 0) {
+        const f = ed.shader orelse (registry.findProgram(ed.programName()) orelse std.debug.panic("gfx: effect '{s}' has no shader program '{s}'", .{ ed.name, ed.programName() })).shader orelse std.debug.panic("gfx: program '{s}' has no precompiled shader", .{ed.programName()});
+        shader_cache[e] = sg.makeShader(f(sg.queryBackend()));
+    }
     return shader_cache[e];
+}
+
+fn staticShader(name: []const u8, comptime f: fn (sg.Backend) sg.ShaderDesc) sg.Shader {
+    if (dynFor(name)) |d| return d.shader;
+    return sg.makeShader(f(sg.queryBackend()));
+}
+
+/// Destroys every pipeline and every shader the renderer made from a precompiled program, so the
+/// next `activate` builds them again (from the recompiled programs of `dyns`).
+fn invalidatePipelines() void {
+    for (pipe_cache.items) |e| sg.destroyPipeline(e.pipe);
+    pipe_cache.clearRetainingCapacity();
+    for (&shader_cache) |*sh| {
+        if (sh.id != 0) sg.destroyShader(sh.*);
+        sh.* = .{};
+    }
+    for ([_]*sg.Shader{ &sh_sprite, &sh_sprite_mrt, &sh_light }) |sh| {
+        // These are made from `dyns` or from the precompiled program, never shared with a Dyn's own.
+        if (sh.id != 0 and !isDynShader(sh.*)) sg.destroyShader(sh.*);
+        sh.* = .{};
+    }
+}
+
+fn isDynShader(sh: sg.Shader) bool {
+    if (comptime !editor_build) return false;
+    for (dyns.items) |d| if (d.shader.id == sh.id) return true;
+    return false;
+}
+
+/// What the renderer draws with for the programs that are not effects: the uniform blocks it fills.
+fn fixedProgramFits(d: *const shdc.Dyn, diag: *rg.schema.Diag) ?bool {
+    if (comptime !editor_build) return null;
+    const Need = struct { slot: u8, size: usize };
+    var need: [2]Need = undefined;
+    var n: usize = 0;
+    if (std.mem.eql(u8, d.name, "sprite") or std.mem.eql(u8, d.name, "sprite_mrt")) {
+        need[0] = .{ .slot = shd_sprite.UB_vs_params, .size = @sizeOf(shd_sprite.VsParams) };
+        n = 1;
+    } else if (std.mem.eql(u8, d.name, "light")) {
+        need[0] = .{ .slot = shd_light.UB_vs_params, .size = @sizeOf(shd_light.VsParams) };
+        need[1] = .{ .slot = shd_light.UB_fs_params, .size = @sizeOf(shd_light.FsParams) };
+        n = 2;
+    } else return null;
+    for (need[0..n]) |nd| {
+        var ok = false;
+        for (d.info.blockList()) |b| if (b.slot == nd.slot and b.size == nd.size) {
+            ok = true;
+        };
+        if (!ok) {
+            diag.print("{s}: program '{s}' must keep uniform block {d} at {d} bytes (the renderer fills it): its code needs a rebuild\n", .{ d.file, d.name, nd.slot, nd.size });
+            return false;
+        }
+    }
+    return true;
+}
+
+/// Editor builds. Replaces shader programs by freshly compiled ones (`material/hot.zig`) and
+/// rebuilds the pipelines that use them. All or nothing: when the GPU, a precompiled effect or a
+/// material refuses one program, the reason is in `diag` and everything keeps running as before.
+/// On true the renderer owns the programs (they are moved out of `new`).
+pub fn replacePrograms(new: []const *shdc.Dyn, diag: *rg.schema.Diag) bool {
+    if (comptime !editor_build) return false;
+    const h = &(host orelse return false);
+    if (headless) return false;
+
+    var made: usize = 0;
+    var entries: [fxm.max_programs]fxm.ProgramEntry = undefined;
+    var n_entries: usize = 0;
+    var ok = true;
+    for (new) |d| {
+        d.shader = sg.makeShader(d.desc);
+        made += 1;
+        if (sg.queryShaderState(d.shader) != .VALID) {
+            diag.print("{s}: the GPU did not accept program '{s}' (the driver's message is in the log)\n", .{ d.file, d.name });
+            ok = false;
+            break;
+        }
+        if (fixedProgramFits(d, diag)) |fits| {
+            if (!fits) ok = false;
+        } else {
+            var used = registry.findProgram(d.name) != null;
+            for (registry.slice()) |e| if (std.mem.eql(u8, e.programName(), d.name)) {
+                used = true;
+            };
+            if (used and n_entries < entries.len) {
+                const old = registry.findProgram(d.name);
+                entries[n_entries] = .{ .name = d.name, .info = &d.info, .shader = if (old) |o| o.shader else null, .file = d.file };
+                n_entries += 1;
+            }
+        }
+    }
+    if (ok) rg.reload.updatePrograms(h, entries[0..n_entries]) catch |err| {
+        if (h.diag.len > 0) diag.print("{s}", .{h.diag.message()}) else diag.print("{s}: {s}\n", .{ new[0].file, @errorName(err) });
+        ok = false;
+    };
+    if (!ok) {
+        for (new[0..made]) |d| {
+            if (d.shader.id != 0) sg.destroyShader(d.shader);
+            d.shader = .{};
+        }
+        return false;
+    }
+
+    // Commit: the pipelines go first, then the shaders they used.
+    invalidatePipelines();
+    for (new) |nd| {
+        const own = alloc.create(shdc.Dyn) catch @panic("oom");
+        own.* = nd.*;
+        var replaced = false;
+        for (dyns.items) |*slot| {
+            if (!std.mem.eql(u8, slot.*.name, own.name)) continue;
+            sg.destroyShader(slot.*.shader);
+            slot.*.arena.deinit();
+            alloc.destroy(slot.*);
+            slot.* = own;
+            replaced = true;
+        }
+        if (!replaced) dyns.append(alloc, own) catch @panic("oom");
+        // The registry's entries point into the program that was just moved.
+        if (registry.findProgram(own.name) != null) {
+            const old = registry.findProgram(own.name).?;
+            registry.addProgram(.{ .name = own.name, .info = &own.info, .shader = old.shader, .file = own.file }) catch {};
+        }
+        h.reg.addProgram(.{ .name = own.name, .info = &own.info, .shader = if (h.reg.findProgram(own.name)) |o| o.shader else null, .file = own.file }) catch {};
+    }
+    return true;
+}
+
+/// The loaded render graph, for tools. Null before `init` and in headless runs that have no graph.
+pub fn graphHost() ?*rg.host.Host {
+    if (host) |*h| return h;
+    return null;
 }
 
 /// Pipelines are built when a graph is activated, never while drawing.
@@ -565,11 +723,10 @@ fn pipeFor(key: PipeKey) sg.Pipeline {
     for (pipe_cache.items) |e| {
         if (e.key.kind == key.kind and e.key.effect == key.effect and e.key.blend == key.blend and e.key.dest.eql(key.dest)) return e.pipe;
     }
-    const be = sg.queryBackend();
     if (sh_sprite.id == 0) {
-        sh_sprite = sg.makeShader(shd_sprite.spriteShaderDesc(be));
-        sh_sprite_mrt = sg.makeShader(shd_sprite.spriteMrtShaderDesc(be));
-        sh_light = sg.makeShader(shd_light.lightShaderDesc(be));
+        sh_sprite = staticShader("sprite", shd_sprite.spriteShaderDesc);
+        sh_sprite_mrt = staticShader("sprite_mrt", shd_sprite.spriteMrtShaderDesc);
+        sh_light = staticShader("light", shd_light.lightShaderDesc);
     }
     const dst = key.dest;
     var d: sg.PipelineDesc = .{};
@@ -613,6 +770,7 @@ fn pipeFor(key: PipeKey) sg.Pipeline {
 var registry: fxm.Registry = fxm.Registry.withBuiltins();
 
 pub const GraphSource = rg.host.Source;
+pub const reload_events = if (editor_build) hot else struct {};
 pub const EffectDesc = fxm.EffectDesc;
 
 /// Adds a shader effect to the registry so a graph can name it. Call it before `app.run`
@@ -768,6 +926,8 @@ pub fn init(src: GraphSource) void {
     const white = [4]u8{ 255, 255, 255, 255 };
     white_tex = textureFromPixels(1, 1, &white, .RGBA8);
     smp_clamp = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
+    smp_nearest = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
+    smp_nearest_repeat = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .wrap_u = .REPEAT, .wrap_v = .REPEAT });
     smp_repeat = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .REPEAT, .wrap_v = .REPEAT });
     smp_repeat_x = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .REPEAT, .wrap_v = .CLAMP_TO_EDGE });
     smp_repeat_y = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .REPEAT });
@@ -778,6 +938,7 @@ pub fn init(src: GraphSource) void {
     };
     origin_top_left = sg.queryFeatures().origin_top_left;
     if (!loadGraph(src)) std.process.exit(1);
+    for (src.shader_dirs) |dir| hot.addDir(dir);
     activate();
     if (prof.enabled) {
         sg.enableStats();
@@ -1144,6 +1305,7 @@ pub fn beginFrame() void {
     if (host) |*h| {
         if (hot_reload and !headless) {
             const now_ms: u64 = @intFromFloat(sokol.time.ms(sokol.time.now()));
+            if (comptime editor_build) hot.poll(now_ms);
             switch (h.poll(now_ms)) {
                 .unchanged => {},
                 .reloaded => std.debug.print("gfx: reloaded {s}\n", .{h.source.path orelse h.source.name}),
@@ -1328,6 +1490,14 @@ fn fillBlock(buf: *align(16) [256]u8, ed: *const EffectDesc, b: fxm.Block, shado
         .eye => putFloats(out, fl.offset, &.{ f.eye.x, f.eye.y }),
         .xform => putFloats(out, fl.offset, &f.xform),
         .draw => |d| if (f.draw) |dp| putFloats(out, fl.offset, dp[d .. d + fl.count]),
+        .texel => |n| {
+            const view = ed.textures[n].view;
+            for (f.inputs) |inp| {
+                if (inp.view != view) continue;
+                const img = slot_imgs[inp.slot];
+                putFloats(out, fl.offset, &.{ 1.0 / @as(f32, @floatFromInt(img.w)), 1.0 / @as(f32, @floatFromInt(img.h)) });
+            }
+        },
         .per_texel => |n| {
             const view = ed.textures[n].view;
             for (f.inputs) |inp| {
@@ -1416,7 +1586,13 @@ fn drawEffectFullscreen(effect: u16, pass: *const pl.PassInfo, inputs: []const p
     applyBlocks(ed, pass, .{ .eye = g.eye, .xform = g.xf_screen, .inputs = inputs });
     var bind = sg.Bindings{};
     for (inputs) |inp| bind.views[inp.view] = slot_imgs[inp.slot].tex;
-    bind.samplers[ed.sampler_slot] = smp_clamp;
+    for (ed.textures) |ts| if (ts.fixed.len > 0) {
+        bind.views[ts.view] = texture(ts.fixed).view;
+    };
+    bind.samplers[ed.sampler_slot] = switch (ed.sampler.filter) {
+        .linear => if (ed.sampler.wrap == .repeat) smp_repeat else smp_clamp,
+        .nearest => if (ed.sampler.wrap == .repeat) smp_nearest_repeat else smp_nearest,
+    };
     sg.applyBindings(bind);
     sg.draw(0, 3, 1);
 }
@@ -1487,11 +1663,89 @@ fn runPresent(plan: *const pl.Plan, ps: pl.PresentStep, rt: *const RtStep, g: *c
     sg.endPass();
 }
 
+// ----------------------------------------------------------------------------- target viewer
+
+/// Which channels the target viewer shows.
+pub const PeekChannel = enum(u8) { rgb, r, g, b, a };
+
+pub const Peek = struct {
+    /// An RGBA8 image for `sokol.imgui.imtextureid`. Stored bottom-up when `viewFlipped()`.
+    view: sg.View,
+    w: i32,
+    h: i32,
+};
+
+var peek_name: [64]u8 = undefined;
+var peek_len: usize = 0;
+var peek_ch: PeekChannel = .rgb;
+var peek_ev: f32 = 0;
+var peek_want = false;
+var peek_img: Target = .{};
+var peek_old: Target = .{};
+var peek_ready = false;
+var peek_shader: sg.Shader = .{};
+var peek_pipe: sg.Pipeline = .{};
+
+/// Asks the next frame to also draw the render target `name` of the graph (as the first view's
+/// run left it, after the last pass that writes it) into an image for the viewer: the channels
+/// of `ch`, times 2^`exposure_ev`. Call it every frame the viewer is visible; without a call the
+/// viewer stops. Editor only.
+pub fn peekTarget(name: []const u8, ch: PeekChannel, exposure_ev: f32) void {
+    const n = @min(name.len, peek_name.len);
+    @memcpy(peek_name[0..n], name[0..n]);
+    peek_len = n;
+    peek_ch = ch;
+    peek_ev = exposure_ev;
+    peek_want = true;
+}
+
+/// The viewer image of the last frame that had a request, or null.
+pub fn peekImage() ?Peek {
+    if (!peek_ready or peek_img.img.id == 0) return null;
+    return .{ .view = peek_img.tex, .w = peek_img.w, .h = peek_img.h };
+}
+
+fn peekCapture(slot: u16) void {
+    const src = slot_imgs[slot];
+    if (src.img.id == 0) return;
+    if (peek_img.img.id != 0 and (peek_img.w != src.w or peek_img.h != src.h)) {
+        // The interface may already point at the old image this frame: it dies one resize later.
+        peek_old.destroy();
+        peek_old = peek_img;
+        peek_img = .{};
+    }
+    peek_img.make(src.w, src.h, .RGBA8);
+    if (peek_pipe.id == 0) {
+        peek_shader = sg.makeShader(shd_debugview.debugviewShaderDesc(sg.queryBackend()));
+        var d: sg.PipelineDesc = .{ .shader = peek_shader, .color_count = 1 };
+        d.colors[0].pixel_format = .RGBA8;
+        d.sample_count = 1;
+        d.depth.pixel_format = .NONE;
+        peek_pipe = sg.makePipeline(d);
+    }
+    var pa = sg.PassAction{};
+    pa.colors[0] = .{ .load_action = .CLEAR, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 1 } };
+    var at = sg.Attachments{};
+    at.colors[0] = peek_img.att;
+    sg.beginPass(.{ .action = pa, .attachments = at });
+    sg.applyPipeline(peek_pipe);
+    sg.applyUniforms(shd_debugview.UB_vs_params, sg.asRange(&shd_debugview.VsParams{ .flip = .{ if (origin_top_left) 0 else 1, 0, 0, 0 } }));
+    sg.applyUniforms(shd_debugview.UB_fs_params, sg.asRange(&shd_debugview.FsParams{ .mode = .{ @floatFromInt(@intFromEnum(peek_ch)), @exp2(peek_ev), 0, 0 } }));
+    var bind = sg.Bindings{};
+    bind.views[shd_debugview.VIEW_src] = src.tex;
+    bind.samplers[shd_debugview.SMP_smp] = smp_nearest;
+    sg.applyBindings(bind);
+    sg.draw(0, 3, 1);
+    sg.endPass();
+    peek_ready = true;
+}
+
 pub fn endFrame() void {
     if (headless) return;
     const h = &(host orelse return);
     if (h.generation != active_gen) activate();
     const plan = &h.plan;
+    const graph_passes = h.parsed.graph.passes;
 
     // What to run: the window, or in the editor each visible view panel.
     var runs: [max_views]Run = undefined;
@@ -1555,6 +1809,27 @@ pub fn endFrame() void {
     const metal_shot = shot != null and is_metal and !editor_mode;
     if (metal_shot) rt_shot.make(fb_w, fb_h, .RGBA8);
 
+    // The target viewer draws after the step that writes the target last.
+    var peek_step: ?usize = null;
+    var peek_slot: u16 = 0;
+    if (peek_want and editor_mode) {
+        for (plan.targets) |t| {
+            if (!std.mem.eql(u8, t.name, peek_name[0..peek_len])) continue;
+            if (t.slot) |sl| {
+                peek_step = t.last_write;
+                peek_slot = sl;
+            }
+        }
+    }
+    if (peek_step == null) peek_ready = false;
+    peek_want = false;
+
+    // The game view's run when it is visible, else the first run (the scene view).
+    var peek_run: usize = 0;
+    for (runs[0..n_runs], 0..) |r, ri| if (r.set == 0) {
+        peek_run = ri;
+    };
+
     const saved = .{ fb_w, fb_h, view_w, view_h };
     for (runs[0..n_runs], 0..) |r, ri| {
         // The helpers below read the size of the image they draw into from these.
@@ -1564,7 +1839,7 @@ pub fn endFrame() void {
         view_h = r.view_h;
         slot_imgs = slot_sets[r.set];
         realizeSlots();
-        for (plan.steps, rt_steps) |*st, *rt| {
+        for (plan.steps, rt_steps, 0..) |*st, *rt, step_i| {
             if (editor_mode and st.output != 0) continue;
             const zone = prof.zoneNamed(st.zone);
             defer zone.end();
@@ -1572,7 +1847,7 @@ pub fn endFrame() void {
             switch (st.data) {
                 .canvas => |cs| {
                     if (st.begin) beginOffscreen(cs.targets[0..cs.n_targets]);
-                    if (pl.visible(cs, g.mask)) {
+                    if (graph_passes[st.pass].enabled and pl.visible(cs, g.mask)) {
                         const world = cs.space == .world;
                         drawBatches(batches[cs.canvas].items, rt.sprite, if (world) g.xf_world else g.xf_screen, rt, g, &canvases[cs.canvas], world);
                     }
@@ -1580,16 +1855,17 @@ pub fn endFrame() void {
                 },
                 .lights => |ls| {
                     if (st.begin) beginOffscreen(&.{ls.target});
-                    runLights(rt, g, light_first);
+                    if (graph_passes[st.pass].enabled) runLights(rt, g, light_first);
                     if (st.end) sg.endPass();
                 },
                 .fullscreen => |fs| {
                     if (st.begin) beginOffscreen(&.{fs.target});
-                    drawEffectFullscreen(fs.effect, &plan.passes[st.pass], fs.inputs[0..fs.n_inputs], rt.pipe, g);
+                    if (graph_passes[st.pass].enabled) drawEffectFullscreen(fs.effect, &plan.passes[st.pass], fs.inputs[0..fs.n_inputs], rt.pipe, g);
                     if (st.end) sg.endPass();
                 },
                 .present => |ps| runPresent(plan, ps, rt, g, &plan.passes[st.pass], shot, metal_shot, r),
             }
+            if (peek_step) |ps| if (ps == step_i and ri == peek_run and st.end) peekCapture(peek_slot);
         }
     }
     fb_w = saved[0];

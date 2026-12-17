@@ -32,6 +32,7 @@ const state = @import("state.zig");
 const inspector = @import("inspector.zig");
 const panels = @import("panels.zig");
 const viewport = @import("viewport.zig");
+const graph_panel = @import("graph_panel.zig");
 
 pub const Host = host.Host;
 pub const SceneRefs = host.SceneRefs;
@@ -167,6 +168,7 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     panels.assets(e);
     panels.consolePanel(e);
     panels.profilerPanel(e);
+    graph_panel.draw(e);
 }
 
 fn runScript(e: *Editor) void {
@@ -361,6 +363,7 @@ fn buildLayout(id: c.ImGuiID, size: ig.ImVec2) void {
     ig.igDockBuilderDockWindow("Assets", bottom);
     ig.igDockBuilderDockWindow("Console", bottom);
     ig.igDockBuilderDockWindow("Profiler", bottom);
+    ig.igDockBuilderDockWindow("Render Graph", bottom);
     ig.igDockBuilderFinish(id);
 }
 

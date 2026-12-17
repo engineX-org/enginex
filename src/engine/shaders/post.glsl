@@ -1,20 +1,26 @@
 // Final look (port of post.gdshader): hero-centred darkness, split tint, fringe, vignette, grain.
+// Members called sys_* are filled by the engine; the others are material parameters.
 @vs vs
-layout(binding=0) uniform vs_params { vec4 flip; };
+layout(binding=0) uniform vs_params { float sys_flip; };
 out vec2 uv;
 out vec2 suv;
 void main() {
     vec2 p = vec2(float((gl_VertexIndex << 1) & 2), float(gl_VertexIndex & 2));
     gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
-    uv = vec2(p.x, flip.x > 0.5 ? p.y : 1.0 - p.y);
+    uv = vec2(p.x, sys_flip > 0.5 ? p.y : 1.0 - p.y);
     suv = vec2(p.x, 1.0 - p.y);
 }
 @end
 @fs fs
 layout(binding=1) uniform fs_params {
-    vec4 a;     // vignette, grain, danger, darkness
-    vec4 b;     // hero_uv xy, fringe, time
-    vec4 flipv; // x = 1 when the sampled texture is stored bottom-up
+    float vignette;   // @range 0 1
+    float grain;      // @range 0 0.2
+    float danger;     // @range 0 1
+    float darkness;   // @range 0 1
+    vec2 hero_uv;
+    float fringe;     // @range 0 0.01
+    float sys_time;
+    float sys_flip;   // 1 when the sampled texture is stored bottom-up
 };
 layout(binding=0) uniform texture2D screen;
 layout(binding=0) uniform sampler smp;
@@ -23,12 +29,11 @@ in vec2 suv;
 out vec4 frag_color;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 vec3 sample_screen(vec2 s) {
-    vec2 t = vec2(s.x, flipv.x > 0.5 ? 1.0 - s.y : s.y);
+    vec2 t = vec2(s.x, sys_flip > 0.5 ? 1.0 - s.y : s.y);
     return texture(sampler2D(screen, smp), t).rgb;
 }
 void main() {
-    float vignette = a.x; float grain = a.y; float danger = a.z; float darkness = a.w;
-    vec2 hero_uv = b.xy; float fringe = b.z; float time = b.w;
+    float time = sys_time;
     vec3 shadow_tint = vec3(0.86, 0.92, 1.08);
     vec3 high_tint = vec3(1.05, 1.0, 0.94);
     vec2 d = suv - 0.5;

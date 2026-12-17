@@ -1,0 +1,427 @@
+//! Materials as data. A `.material` file (ZON) names a shader program and gives the values of its
+//! parameters. The engine checks the file against the reflection of the shader (`reflect.zig`)
+//! and turns it into an effect of the render graph registry, so a pass can say
+//! `.material = "materials/post.material"` instead of an effect.
+//!
+//!     .{
+//!         .shader = "post",                       // an @program of a .glsl file
+//!         .layout = .fullscreen,                  // the vertex layout the shader draws with
+//!         .blend = .none,                         // none, alpha, add, premul
+//!         .sampler = .{ .filter = .linear, .wrap = .clamp },
+//!         .textures = .{ .{ .slot = "noise", .path = "art/noise.png" } },
+//!         .params = .{
+//!             .{ .name = "vignette", .value = .{0.5} },
+//!             .{ .name = "hero_uv", .value = .{ 0.5, 0.6 } },
+//!         },
+//!     }
+//!
+//! A parameter is a float, vec2, vec3 or vec4 member of a uniform block of the shader. Every
+//! parameter of the shader has to be given. Members called `sys_*` belong to the engine:
+//! `sys_time` (seconds), `sys_flip` (1 when a sampled target is stored bottom-up), `sys_eye`
+//! (world point at the middle of the output), `sys_xform` (canvas to clip space, quad layout) and
+//! `sys_texel_<texture>` (one over the size of that texture, in pixels).
+//! A texture slot with no entry in `textures` is filled by a pass input (a render target).
+//!
+//! The vertex layout is a parameter of the material, not of the shader file: `fullscreen` is one
+//! triangle over the target and the shader has no vertex inputs, `quad` is a quad over a canvas
+//! with `pos` and `uv0`. A renderer with meshes adds layouts to `Layout`.
+//!
+//! Errors carry `file:line:col`: syntax errors from the ZON parser, checks of names and sizes at
+//! the place of the offending name.
+const std = @import("std");
+const schema = @import("../rendergraph/schema.zig");
+const fx = @import("../rendergraph/effects.zig");
+const writer = @import("../rendergraph/writer.zig");
+const reflect = @import("reflect.zig");
+
+pub const Diag = schema.Diag;
+
+pub const Layout = enum { fullscreen, quad };
+
+pub const Param = struct {
+    name: []const u8,
+    value: []const f32,
+};
+
+pub const TextureParam = struct {
+    slot: []const u8,
+    path: []const u8,
+};
+
+/// The file.
+pub const File = struct {
+    shader: []const u8,
+    note: []const u8 = "",
+    layout: Layout = .fullscreen,
+    blend: fx.BlendMode = .none,
+    sampler: fx.Sampler = .{},
+    textures: []const TextureParam = &.{},
+    params: []const Param = &.{},
+};
+
+/// A parameter the editor can draw a widget for.
+pub const ParamInfo = struct {
+    name: []const u8,
+    floats: u8,
+    hint: Hint,
+    /// Where the value lives in the pass's uniform blocks: `Field` index in block `block`.
+    block: u8,
+    field: u8,
+};
+
+pub const Hint = struct {
+    color: bool = false,
+    has_range: bool = false,
+    min: f32 = 0,
+    max: f32 = 1,
+};
+
+pub const LoadError = error{ InvalidMaterial, OutOfMemory };
+
+/// A loaded material. Owns its strings and slices.
+pub const Material = struct {
+    arena: std.heap.ArenaAllocator,
+    /// The name in the registry: the path the graph refers to it by.
+    name: []const u8,
+    file: File,
+    /// The reflection of the shader it was checked against (a copy).
+    program: reflect.Program,
+    desc: fx.EffectDesc,
+    /// Settable parameters, in shader order.
+    params: []ParamInfo,
+    /// Parallel to `file.params`.
+    values: []Param,
+
+    pub fn deinit(m: *Material) void {
+        m.arena.deinit();
+    }
+
+    /// The current value of a parameter (the file's, or what the editor changed it to).
+    pub fn get(m: *const Material, name: []const u8) ?[]const f32 {
+        for (m.values) |p| if (std.mem.eql(u8, p.name, name)) return p.value;
+        return null;
+    }
+
+    /// Changes a parameter, in the material and in the defaults of the effect. A wrong name or
+    /// size is refused.
+    pub fn set(m: *Material, name: []const u8, vals: []const f32) bool {
+        for (m.values, 0..) |*p, i| {
+            if (!std.mem.eql(u8, p.name, name)) continue;
+            if (vals.len != p.value.len) return false;
+            const dst: []f32 = @constCast(p.value);
+            @memcpy(dst, vals);
+            const info = m.params[i];
+            const fields: []fx.Field = @constCast(m.desc.blocks[info.block].fields);
+            var d = [4]f32{ 0, 0, 0, 0 };
+            @memcpy(d[0..vals.len], vals);
+            fields[info.field].default = d;
+            return true;
+        }
+        return false;
+    }
+
+    /// The canonical text of the file with the current values.
+    pub fn text(m: *const Material, gpa: std.mem.Allocator) std.mem.Allocator.Error![]u8 {
+        var f = m.file;
+        f.params = m.values;
+        return writer.toOwned(gpa, f);
+    }
+};
+
+const Loc = struct { line: usize, col: usize };
+
+/// Line and column (1-based) of the first place `needle` is in `source`, or the start of the file.
+fn locate(source: []const u8, needle: []const u8) Loc {
+    const at = std.mem.indexOf(u8, source, needle) orelse return .{ .line = 1, .col = 1 };
+    var line: usize = 1;
+    var col: usize = 1;
+    for (source[0..at]) |ch| {
+        if (ch == '\n') {
+            line += 1;
+            col = 1;
+        } else col += 1;
+    }
+    return .{ .line = line, .col = col };
+}
+
+const Ctx = struct {
+    name: []const u8,
+    source: []const u8,
+    diag: *Diag,
+    ok: bool = true,
+
+    /// An error at the first occurrence of the quoted `word`.
+    fn at(c: *Ctx, word: []const u8, comptime fmt: []const u8, args: anytype) void {
+        var buf: [128]u8 = undefined;
+        const q = std.fmt.bufPrint(&buf, "\"{s}\"", .{word}) catch word;
+        const l = locate(c.source, q);
+        c.diag.print("{s}:{d}:{d}: error: " ++ fmt ++ "\n", .{ c.name, l.line, l.col } ++ args);
+        c.ok = false;
+    }
+};
+
+fn engineKind(ctx: *Ctx, prog: *const reflect.Program, m: reflect.Member) ?fx.FieldKind {
+    const n = m.name;
+    if (std.mem.eql(u8, n, "sys_time") and m.ty == .float) return .time;
+    if (std.mem.eql(u8, n, "sys_flip") and m.ty == .float) return .flip;
+    if (std.mem.eql(u8, n, "sys_eye") and m.ty == .vec2) return .eye;
+    if (std.mem.eql(u8, n, "sys_xform") and m.ty == .vec4) return .xform;
+    if (std.mem.startsWith(u8, n, "sys_texel_") and m.ty == .vec2) {
+        const img = n["sys_texel_".len..];
+        for (prog.imageList(), 0..) |im, i| if (std.mem.eql(u8, im.name, img)) return .{ .texel = @intCast(i) };
+        ctx.diag.print("{s}: shader member '{s}': there is no texture '{s}'\n", .{ ctx.name, n, img });
+        ctx.ok = false;
+        return null;
+    }
+    ctx.diag.print("{s}: shader member '{s}' is not an engine field (sys_time float, sys_flip float, sys_eye vec2, sys_xform vec4, sys_texel_<texture> vec2)\n", .{ ctx.name, n });
+    ctx.ok = false;
+    return null;
+}
+
+/// Parses and checks `source` against the programs of `reg`. `name` is the registry name of the
+/// effect and the file name in messages. On `InvalidMaterial` the reasons are in `diag`.
+pub fn load(gpa: std.mem.Allocator, name: []const u8, source: [:0]const u8, reg: *const fx.Registry, diag: *Diag) LoadError!Material {
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    errdefer arena.deinit();
+    const a = arena.allocator();
+
+    var zd: std.zon.parse.Diagnostics = undefined;
+    const parsed = std.zon.parse.fromSlice(File, .{ .gpa = gpa, .arena = a, .source = source, .diagnostics = &zd }) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.ParseZon => {
+            var w = std.Io.Writer.fixed(diag.buf[diag.len..]);
+            w.print("{f}\n", .{zd.fmt(name)}) catch {};
+            diag.len += w.end;
+            return error.InvalidMaterial;
+        },
+    };
+
+    var ctx = Ctx{ .name = name, .source = source, .diag = diag };
+    const entry = reg.findProgram(parsed.shader) orelse {
+        ctx.at(parsed.shader, "unknown shader '{s}'", .{parsed.shader});
+        diag.len -= 1; // the newline; the list follows
+        diag.print(" (known:", .{});
+        for (reg.programSlice()) |p| diag.print(" {s}", .{p.name});
+        diag.print(")\n", .{});
+        return error.InvalidMaterial;
+    };
+    const prog = entry.info;
+
+    // The vertex layout against the shader's inputs.
+    switch (parsed.layout) {
+        .fullscreen => if (prog.n_attrs != 0) ctx.at(parsed.shader, "shader '{s}' has vertex inputs; use .layout = .quad", .{parsed.shader}),
+        .quad => if (!prog.hasAttr("pos") or !prog.hasAttr("uv0")) ctx.at(parsed.shader, "layout .quad needs the vertex inputs 'pos' and 'uv0' in shader '{s}'", .{parsed.shader}),
+    }
+
+    // Names in the file against the shader.
+    for (parsed.params, 0..) |p, i| {
+        for (parsed.params[0..i]) |q| if (std.mem.eql(u8, p.name, q.name)) ctx.at(p.name, "parameter '{s}' is given twice", .{p.name});
+        var found = false;
+        for (prog.blockList()) |b| for (b.list()) |m| {
+            if (std.mem.eql(u8, m.name, p.name)) {
+                found = true;
+                if (m.isSys()) {
+                    ctx.at(p.name, "'{s}' is filled by the engine and cannot be set", .{p.name});
+                } else if (m.ty.floats() == 0 or m.array_len != 1) {
+                    ctx.at(p.name, "parameter '{s}' has a type a material cannot set (float, vec2, vec3 or vec4)", .{p.name});
+                } else if (m.ty.floats() != p.value.len) {
+                    ctx.at(p.name, "parameter '{s}' takes {d} numbers, got {d}", .{ p.name, m.ty.floats(), p.value.len });
+                }
+            }
+        };
+        if (!found) {
+            ctx.at(p.name, "shader '{s}' has no parameter '{s}'", .{ parsed.shader, p.name });
+            diag.len -= 1;
+            diag.print(" (parameters:", .{});
+            for (prog.blockList()) |b| for (b.list()) |m| if (!m.isSys() and m.ty.floats() != 0) diag.print(" {s}", .{m.name});
+            diag.print(")\n", .{});
+        }
+    }
+    for (parsed.textures, 0..) |t, i| {
+        for (parsed.textures[0..i]) |q| if (std.mem.eql(u8, t.slot, q.slot)) ctx.at(t.slot, "texture '{s}' is given twice", .{t.slot});
+        if (prog.findImage(t.slot) == null) {
+            ctx.at(t.slot, "shader '{s}' has no texture '{s}'", .{ parsed.shader, t.slot });
+            diag.len -= 1;
+            diag.print(" (textures:", .{});
+            for (prog.imageList()) |im| diag.print(" {s}", .{im.name});
+            diag.print(")\n", .{});
+        }
+    }
+
+    // Blocks, fields and the settable parameters.
+    var blocks = try a.alloc(fx.Block, prog.n_blocks);
+    var infos: std.ArrayList(ParamInfo) = .empty;
+    var values: std.ArrayList(Param) = .empty;
+    for (prog.blockList(), 0..) |b, bi| {
+        var fields: std.ArrayList(fx.Field) = .empty;
+        for (b.list()) |m| {
+            if (m.isSys()) {
+                const kind = engineKind(&ctx, prog, m) orelse continue;
+                try fields.append(a, .{ .name = try a.dupe(u8, m.name), .offset = m.offset, .count = m.ty.floats(), .kind = kind });
+                continue;
+            }
+            if (m.ty.floats() == 0 or m.array_len != 1) {
+                ctx.diag.print("{s}: shader member '{s}' has a type a material cannot set (float, vec2, vec3 or vec4); name it sys_* if the engine fills it\n", .{ name, m.name });
+                ctx.ok = false;
+                continue;
+            }
+            var given: ?[]const f32 = null;
+            for (parsed.params) |p| if (std.mem.eql(u8, p.name, m.name)) {
+                given = p.value;
+            };
+            var d = [4]f32{ 0, 0, 0, 0 };
+            if (given) |g| {
+                if (g.len == m.ty.floats()) @memcpy(d[0..g.len], g);
+            } else {
+                ctx.at(parsed.shader, "parameter '{s}' of shader '{s}' is missing", .{ m.name, parsed.shader });
+            }
+            try fields.append(a, .{ .name = try a.dupe(u8, m.name), .offset = m.offset, .count = m.ty.floats(), .default = d });
+            try infos.append(a, .{
+                .name = try a.dupe(u8, m.name),
+                .floats = m.ty.floats(),
+                .hint = .{ .color = m.color, .has_range = m.has_range, .min = m.min, .max = m.max },
+                .block = @intCast(bi),
+                .field = @intCast(fields.items.len - 1),
+            });
+            try values.append(a, .{ .name = try a.dupe(u8, m.name), .value = try a.dupe(f32, d[0..m.ty.floats()]) });
+        }
+        blocks[bi] = .{ .stage = if (b.stage == .vs) .vs else .fs, .slot = b.slot, .size = b.size, .fields = fields.items };
+    }
+
+    var tex = try a.alloc(fx.TexSlot, prog.n_images);
+    for (prog.imageList(), 0..) |im, i| {
+        var fixed: []const u8 = "";
+        for (parsed.textures) |t| if (std.mem.eql(u8, t.slot, im.name)) {
+            fixed = try a.dupe(u8, t.path);
+        };
+        tex[i] = .{ .name = try a.dupe(u8, im.name), .view = im.slot, .fixed = fixed };
+    }
+
+    if (!ctx.ok) return error.InvalidMaterial;
+
+    // The file as the material keeps it: the same strings, the values in shader order, so a save
+    // writes them in the order of the shader.
+    var file = parsed;
+    file.params = values.items;
+    var tex_params = try a.alloc(TextureParam, parsed.textures.len);
+    for (parsed.textures, 0..) |t, i| tex_params[i] = t;
+    file.textures = tex_params;
+
+    return .{
+        .arena = arena,
+        .name = try a.dupe(u8, name),
+        .file = file,
+        .program = prog.*,
+        .desc = .{
+            .name = try a.dupe(u8, name),
+            .kind = switch (parsed.layout) {
+                .fullscreen => .fullscreen,
+                .quad => .inline_quad,
+            },
+            .blend = parsed.blend,
+            .textures = tex,
+            .sampler_slot = if (prog.n_samplers > 0) prog.samplers[0].slot else 0,
+            .blocks = blocks,
+            .shader = entry.shader,
+            .program = try a.dupe(u8, parsed.shader),
+            .sampler = parsed.sampler,
+            .from_material = true,
+        },
+        .params = infos.items,
+        .values = values.items,
+    };
+}
+
+// ------------------------------------------------------------------------------ tests
+
+const testing = std.testing;
+const tgpa = testing.allocator;
+
+fn expectError(src: [:0]const u8, needle: []const u8) !void {
+    var reg = fx.Registry.withBuiltins();
+    var d = Diag{};
+    if (load(tgpa, "t.material", src, &reg, &d)) |*m| {
+        var mm = m.*;
+        mm.deinit();
+        return error.TestExpectedError;
+    } else |_| {}
+    testing.expect(std.mem.indexOf(u8, d.message(), needle) != null) catch |e| {
+        std.debug.print("message was:\n{s}", .{d.message()});
+        return e;
+    };
+}
+
+const post_material: [:0]const u8 =
+    \\.{
+    \\    .shader = "post",
+    \\    .params = .{
+    \\        .{ .name = "vignette", .value = .{0.5} },
+    \\        .{ .name = "grain", .value = .{0.03} },
+    \\        .{ .name = "danger", .value = .{0} },
+    \\        .{ .name = "darkness", .value = .{0.2} },
+    \\        .{ .name = "hero_uv", .value = .{ 0.5, 0.6 } },
+    \\        .{ .name = "fringe", .value = .{0.0018} },
+    \\    },
+    \\}
+    \\
+;
+
+test "material: loads, becomes an effect, writes back the same bytes" {
+    var reg = fx.Registry.withBuiltins();
+    var d = Diag{};
+    var m = try load(tgpa, "materials/post.material", post_material, &reg, &d);
+    defer m.deinit();
+    try testing.expectEqual(@as(usize, 6), m.params.len);
+    try testing.expectEqual(fx.Kind.fullscreen, m.desc.kind);
+    try testing.expectEqual(@as(usize, 1), m.desc.textures.len);
+    try testing.expectEqual(@as(u16, 48), m.desc.blocks[1].size);
+    // sys_time and sys_flip are filled by the engine, not settable.
+    var user: usize = 0;
+    for (m.desc.blocks[1].fields) |f| if (f.kind == .user) {
+        user += 1;
+    };
+    try testing.expectEqual(@as(usize, 6), user);
+    const out = try m.text(tgpa);
+    defer tgpa.free(out);
+    try testing.expectEqualStrings(post_material, out);
+}
+
+test "material: set changes the value and the effect default" {
+    var reg = fx.Registry.withBuiltins();
+    var d = Diag{};
+    var m = try load(tgpa, "m.material", post_material, &reg, &d);
+    defer m.deinit();
+    try testing.expect(m.set("grain", &.{0.25}));
+    try testing.expect(!m.set("grain", &.{ 1, 2 }));
+    try testing.expect(!m.set("nope", &.{1}));
+    try testing.expectEqual(@as(f32, 0.25), m.get("grain").?[0]);
+    const out = try m.text(tgpa);
+    defer tgpa.free(out);
+    try testing.expect(std.mem.indexOf(u8, out, ".{ .name = \"grain\", .value = .{0.25} }") != null);
+}
+
+test "material: errors say file, line and column" {
+    try expectError(".{ .shader = \"nope\" }", "t.material:1:");
+    try expectError(".{ .shader = \"nope\" }", "unknown shader 'nope'");
+    try expectError(
+        \\.{
+        \\    .shader = "post",
+        \\    .params = .{
+        \\        .{ .name = "vignette", .value = .{ 0.5, 1 } },
+        \\    },
+        \\}
+    , "t.material:4:20: error: parameter 'vignette' takes 1 numbers, got 2");
+    try expectError(
+        \\.{
+        \\    .shader = "post",
+        \\    .params = .{ .{ .name = "sys_time", .value = .{1} } },
+        \\}
+    , "filled by the engine");
+    try expectError(
+        \\.{ .shader = "post", .params = .{ .{ .name = "bogus", .value = .{1} } } }
+    , "has no parameter 'bogus' (parameters: vignette grain");
+    try expectError(".{ .shader = \"post\" }", "parameter 'vignette' of shader 'post' is missing");
+    try expectError(".{ .shader = \"post\", .layout = .quad }", "layout .quad needs the vertex inputs");
+    // A syntax error comes from the ZON parser, also with a position.
+    try expectError(".{ .shader = \"post\", .nope = 1 }", "t.material:1:");
+}

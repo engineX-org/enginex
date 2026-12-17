@@ -1,0 +1,11 @@
+.{
+    .shader = "post",
+    .params = .{
+        .{ .name = "vignette", .value = .{0.5} },
+        .{ .name = "grain", .value = .{0.03} },
+        .{ .name = "danger", .value = .{0} },
+        .{ .name = "darkness", .value = .{0.2} },
+        .{ .name = "hero_uv", .value = .{ 0.5, 0.6 } },
+        .{ .name = "fringe", .value = .{0.0018} },
+    },
+}
