@@ -32,6 +32,7 @@ zig-out/bin/bench-compare a.json b.json         # compare two reports, exit 1 on
 zig build -Doptimize=ReleaseFast                # release binary in zig-out/bin/courier
 zig build -Doptimize=ReleaseFast ecs-bench      # ECS benchmark report in zig-out/bench/ecs.json
 zig build test-ecs                              # only the ECS tests, both entity widths
+zig build check-cross                           # compile engine, game and tests for Windows and Linux
 ```
 
 `--seed=N` fixes the random seed. `--log=<file>` writes the autopilot trace.
@@ -115,6 +116,49 @@ GameController framework, which supports Xbox, PlayStation and Switch Pro contro
 or Bluetooth. Another platform needs one C function, `gp_native_poll` in
 `src/engine/gamepad/gamepad_native.h`, and a line in `build.zig` to compile it.
 
+## Platforms
+
+| Platform | State |
+|---|---|
+| macOS | Full: Metal, GameController pads, GPU timer, screenshots |
+| Windows | Builds and runs on D3D11 with XInput pads. No GPU timer or screenshots yet |
+| Linux | Compiles. Linking needs the X11, Xi, Xcursor, GL and PulseAudio dev packages. No gamepads until an evdev backend exists |
+| Consoles | Need sokol backends (under NDA) plus platform files |
+
+OS-specific code lives in small backend files: `src/engine/platform/` (threads, user data
+paths), `src/engine/gamepad/` and `src/engine/profiler/gpu_timer_*`. An OS without a backend
+fails to compile with an error that names the file to extend. User data goes to
+`~/Library/Application Support/<app>`, `%APPDATA%\<app>` or `$XDG_CONFIG_HOME/<app>`
+(`~/.config/<app>`), with `<app>` taken from `app.Config.app_name`.
+
+`zig build check-cross` compiles the engine, the game and the engine unit tests for
+`x86_64-windows-gnu` (linked), `x86_64-linux-gnu` and `aarch64-linux-gnu` (Zig code only,
+against the sokol bindings, no link). `zig build check-cross-c` compiles sokol's C sources for
+Linux. It needs the headers `GL/gl.h` (libgl-dev), `pulse/simple.h` (libpulse-dev) and the X11
+ones, so it fails on a host without a Linux sysroot.
+
+### Cross-linking for Linux with Nix
+
+Linking for Linux needs X11, Xi, Xcursor, GL and PulseAudio libraries. On a Mac or any host
+without them, `flake.nix` builds a sysroot per CPU from the prebuilt Linux packages on
+cache.nixos.org (no Linux builder needed):
+
+```sh
+nix run .#check-linux          # links courier, ecs-bench, bench-compare and engine-test
+                               # into zig-out/linux-x86_64/bin and zig-out/linux-aarch64/bin
+nix build .#linux-sysroot-x86_64   # or linux-sysroot-aarch64, to get the prefix yourself
+```
+
+By hand, with a sysroot at `$ROOT`:
+
+```sh
+PKG_CONFIG_PATH="" PKG_CONFIG_LIBDIR="$ROOT/lib/pkgconfig:$ROOT/share/pkgconfig" \
+  zig build -Dtarget=x86_64-linux-gnu -Dlinux-sysroot="$ROOT" linux-link
+```
+
+Set `PKG_CONFIG_LIBDIR` as shown. Zig runs the host pkg-config, and without the restriction it
+can pick host libraries of the wrong format. `check-cross` does not need Nix.
+
 ## Plugging in Jolt
 
 `physics3d.zig` defines `World3D` with the calls a Jolt backend needs: add and
@@ -127,7 +171,7 @@ the backend exists.
 
 ## Differences from the Godot build
 
-- Gamepads work on macOS only. Windows and Linux report no pads until a backend is written.
+- Gamepads work on macOS and Windows (XInput). Linux reports no pads until an evdev backend is written.
 - Light shadows have hard edges. Godot filters them with PCF.
 - Font weights are approximated. The Godot build selects weights 500 and 600
   from variable

@@ -2,8 +2,9 @@
 //!
 //! The engine polls once per physics tick, so `justPressed` means "since the previous tick",
 //! matching the keyboard edges in input.zig. Pads keep their slot while connected; a new pad
-//! takes the first free slot. Backends: macOS GameController (src/engine/gamepad/*.m);
-//! other platforms report no pads until a backend is added behind gamepad_native.h.
+//! takes the first free slot. Backends: macOS GameController (gamepad_macos.m), Windows XInput
+//! (gamepad_windows.c). Linux needs an evdev backend (gamepad_linux.c); until then it uses
+//! gamepad_none.c and reports no pads. Any backend implements gamepad_native.h.
 const std = @import("std");
 
 pub const MAX_PADS = 4;

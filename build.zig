@@ -8,6 +8,9 @@ const Options = struct {
     jolt: bool,
     entity64: bool,
     dep_sokol: *std.Build.Dependency,
+    /// The sokol Zig bindings. Normally `dep_sokol.module("sokol")`, which also pulls in the C
+    /// library; cross checks without a sysroot use the bindings alone.
+    sokol_mod: *std.Build.Module,
     dep_box2d: *std.Build.Dependency,
     tp_c: *std.Build.Step.TranslateC,
     shader_steps: []const *std.Build.Step,
@@ -28,7 +31,7 @@ fn createEngineModule(b: *std.Build, o: Options, profile: bool, entity64: bool) 
         .optimize = o.optimize,
         .link_libc = true,
         .imports = &.{
-            .{ .name = "sokol", .module = o.dep_sokol.module("sokol") },
+            .{ .name = "sokol", .module = o.sokol_mod },
             .{ .name = "box2d", .module = o.dep_box2d.module("box2d") },
             .{ .name = "build_options", .module = build_options.createModule() },
             .{ .name = "cdeps", .module = o.tp_c.createModule() },
@@ -45,7 +48,8 @@ fn createEngineModule(b: *std.Build, o: Options, profile: bool, entity64: bool) 
         engine_mod.linkFramework("Foundation", .{});
         engine_mod.linkFramework("Metal", .{});
     } else {
-        engine_mod.addCSourceFile(.{ .file = b.path("src/engine/gamepad/gamepad_none.c"), .flags = &.{} });
+        const gamepad_file = if (o.target.result.os.tag == .windows) "gamepad_windows.c" else "gamepad_none.c";
+        engine_mod.addCSourceFile(.{ .file = b.path(b.fmt("src/engine/gamepad/{s}", .{gamepad_file})), .flags = &.{} });
         engine_mod.addCSourceFile(.{ .file = b.path("src/engine/profiler/gpu_timer_none.c"), .flags = &.{} });
     }
     if (o.gl and o.target.result.os.tag == .macos) engine_mod.linkFramework("OpenGL", .{});
@@ -71,6 +75,41 @@ fn addCourier(b: *std.Build, o: Options, profile: bool, name: []const u8) Courie
     return .{ .exe = exe, .engine_mod = engine_mod };
 }
 
+fn optionsFor(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+    gl: bool,
+    jolt: bool,
+    entity64: bool,
+    shader_steps: []const *std.Build.Step,
+    sokol_c: bool,
+) Options {
+    const tp_c = b.addTranslateC(.{
+        .root_source_file = b.path("third_party/third_party.h"),
+        .target = target,
+        .optimize = optimize,
+    });
+    tp_c.addIncludePath(b.path("third_party"));
+    const dep_sokol = b.dependency("sokol", .{ .target = target, .optimize = optimize, .gl = gl, .dont_link_system_libs = !sokol_c });
+    return .{
+        .target = target,
+        .optimize = optimize,
+        .gl = gl,
+        .jolt = jolt,
+        .entity64 = entity64,
+        .dep_sokol = dep_sokol,
+        .sokol_mod = if (sokol_c) dep_sokol.module("sokol") else b.createModule(.{
+            .root_source_file = dep_sokol.path("src/sokol/sokol.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+        .dep_box2d = b.dependency("box2d", .{ .target = target, .optimize = optimize }),
+        .tp_c = tp_c,
+        .shader_steps = shader_steps,
+    };
+}
+
 pub fn build(b: *std.Build) !void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
@@ -78,12 +117,19 @@ pub fn build(b: *std.Build) !void {
     const opt_jolt = b.option(bool, "jolt", "Compile the Jolt 3D physics backend (not wired yet)") orelse false;
     const opt_profile = b.option(bool, "profile", "Compile the profiler, F3 overlay and --bench (default true)") orelse true;
 
+    // Cross-linking for Linux from another host: the prefix holds lib/ and include/ of the X11,
+    // GL and PulseAudio packages (see flake.nix). The caller must also restrict pkg-config to it
+    // (`PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR=<prefix>/lib/pkgconfig:<prefix>/share/pkgconfig`), because
+    // Zig runs the host pkg-config and the build script cannot change its environment.
+    if (b.option([]const u8, "linux-sysroot", "Prefix with the Linux X11, GL and PulseAudio libraries, for cross-linking")) |root| {
+        if (target.result.os.tag == .linux) b.addSearchPrefix(root);
+    }
+
     const opt_entity64 = b.option(bool, "entity64", "ECS entity handles are 64-bit (32+32) instead of 32-bit (20+12)") orelse false;
 
+    // Shaders: one annotated GLSL file per effect, cross-compiled by sokol-shdc. They do not
+    // depend on the target, so every target below shares these steps.
     const dep_sokol = b.dependency("sokol", .{ .target = target, .optimize = optimize, .gl = opt_gl });
-    const dep_box2d = b.dependency("box2d", .{ .target = target, .optimize = optimize });
-
-    // Shaders: one annotated GLSL file per effect, cross-compiled by sokol-shdc.
     const shdc_dep = dep_sokol.builder.dependency("shdc", .{});
     const shader_names = [_][]const u8{ "sprite", "composite", "light", "fog", "post", "bloom" };
     const shader_steps = try b.allocator.alloc(*std.Build.Step, shader_names.len);
@@ -97,24 +143,7 @@ pub fn build(b: *std.Build) !void {
         });
     }
 
-    const tp_c = b.addTranslateC(.{
-        .root_source_file = b.path("third_party/third_party.h"),
-        .target = target,
-        .optimize = optimize,
-    });
-    tp_c.addIncludePath(b.path("third_party"));
-
-    const opts = Options{
-        .target = target,
-        .optimize = optimize,
-        .gl = opt_gl,
-        .jolt = opt_jolt,
-        .entity64 = opt_entity64,
-        .dep_sokol = dep_sokol,
-        .dep_box2d = dep_box2d,
-        .tp_c = tp_c,
-        .shader_steps = shader_steps,
-    };
+    const opts = optionsFor(b, target, optimize, opt_gl, opt_jolt, opt_entity64, shader_steps, true);
     const courier = addCourier(b, opts, opt_profile, "courier");
     const exe = courier.exe;
     b.installArtifact(exe);
@@ -161,32 +190,45 @@ pub fn build(b: *std.Build) !void {
     ecs_bench_run.expectExitCode(0);
     b.step("ecs-bench", "ECS benchmark report in zig-out/bench/ecs.json").dependOn(&ecs_bench_run.step);
 
-    // Compile the ECS tests (without running them) for other operating systems and CPUs.
-    const check_cross = b.step("check-cross", "Compile the ECS tests for Windows and Linux targets");
+    // Compile the whole engine, the game and the engine unit tests for other operating systems
+    // and CPUs, without running them. Windows links fully. Linux stops at objects because
+    // linking needs the X11, GL, Xcursor and ALSA libraries of a Linux sysroot.
+    const check_cross = b.step("check-cross", "Compile engine, game and tests for Windows and Linux targets");
     for ([_][]const u8{ "x86_64-windows-gnu", "x86_64-linux-gnu", "aarch64-linux-gnu" }) |triple| {
         const query = std.Target.Query.parse(.{ .arch_os_abi = triple }) catch unreachable;
         const t = b.resolveTargetQuery(query);
-        const bo = b.addOptions();
-        bo.addOption(bool, "gl", false);
-        bo.addOption(bool, "jolt", false);
-        bo.addOption(bool, "profile", true);
-        bo.addOption(bool, "entity64", opt_entity64);
-        const cross_mod = b.createModule(.{
-            .root_source_file = b.path("src/engine/ecs_check.zig"),
-            .target = t,
-            .optimize = optimize,
-            .link_libc = true,
-            .imports = &.{
-                .{ .name = "sokol", .module = b.createModule(.{
-                    .root_source_file = b.path("src/engine/ecs_check_sokol.zig"),
-                    .target = t,
-                    .optimize = optimize,
-                }) },
-                .{ .name = "build_options", .module = bo.createModule() },
-            },
-        });
-        const cross_test = b.addTest(.{ .root_module = cross_mod });
-        check_cross.dependOn(&cross_test.step);
+        // Windows links the sokol C library. Linux checks the Zig code against the sokol bindings
+        // alone; its C sources are compiled by `check-cross-c`.
+        const linux = t.result.os.tag == .linux;
+        const co = optionsFor(b, t, optimize, false, opt_jolt, opt_entity64, shader_steps, !linux);
+        const cc = addCourier(b, co, opt_profile, b.fmt("courier_{s}", .{triple}));
+        if (t.result.os.tag == .windows) {
+            check_cross.dependOn(&cc.exe.step);
+            const tst = b.addTest(.{ .root_module = cc.engine_mod, .name = b.fmt("engine_test_{s}", .{triple}) });
+            check_cross.dependOn(&tst.step);
+        } else {
+            const game_obj = b.addObject(.{ .name = b.fmt("courier_{s}", .{triple}), .root_module = cc.exe.root_module });
+            for (shader_steps) |s| game_obj.step.dependOn(s);
+            check_cross.dependOn(&game_obj.step);
+            const tst = b.addTest(.{ .root_module = cc.engine_mod, .name = b.fmt("engine_test_{s}", .{triple}), .emit_object = true });
+            check_cross.dependOn(&tst.step);
+        }
+    }
+
+    // Linking for Linux: courier, ecs-bench and the engine unit tests as ELF files. Needs
+    // -Dtarget=<arch>-linux-gnu and -Dlinux-sysroot; `nix run .#check-linux` does both.
+    const linux_link = b.step("linux-link", "Link courier, ecs-bench and the unit tests (use with -Dtarget=*-linux-gnu and -Dlinux-sysroot)");
+    linux_link.dependOn(b.getInstallStep());
+    const unit_install = b.addInstallArtifact(b.addTest(.{ .root_module = courier.engine_mod, .name = "engine-test" }), .{});
+    linux_link.dependOn(&unit_install.step);
+
+    // The C half of the Linux check: sokol's C sources need the X11, Xi, Xcursor, GL and
+    // PulseAudio headers of a Linux sysroot, so this step only passes on a host that has them.
+    const check_cross_c = b.step("check-cross-c", "Compile sokol's C sources for Linux (needs X11, GL, PulseAudio headers)");
+    for ([_][]const u8{ "x86_64-linux-gnu", "aarch64-linux-gnu" }) |triple| {
+        const t = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = triple }) catch unreachable);
+        const dep = b.dependency("sokol", .{ .target = t, .optimize = optimize, .gl = false, .dont_link_system_libs = true });
+        check_cross_c.dependOn(&dep.artifact("sokol_clib").step);
     }
 
     // The profile=false build must keep compiling.
