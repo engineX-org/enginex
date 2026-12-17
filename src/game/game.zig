@@ -36,9 +36,10 @@ const Hero = player_mod.Hero;
 const HeroRef = player_mod.HeroRef;
 const enemy_mod = @import("enemy.zig");
 const Enemy = enemy_mod.Enemy;
-const Terrain = @import("terrain.zig").Terrain;
+const scene_load = @import("scene_load.zig");
 const Scarf = @import("scarf.zig").Scarf;
 const Foreground = @import("foreground.zig").Foreground;
+const scene = e.scene;
 const ui = @import("ui.zig");
 const render_mod = @import("render.zig");
 const alloc = e.fileio.alloc;
@@ -97,6 +98,11 @@ pub const Game = struct {
     heal_e: ecs.Entity = ecs.Entity.null_entity,
     next_enemy_id: u32 = 1,
     ally_ids: [2]u32 = .{ 0, 0 },
+    ally_n: usize = 0,
+    /// The scene file: its prefabs, the loaded entities, and what the game keeps from it.
+    prefabs: scene.Prefabs = undefined,
+    scene_loaded: ?scene.LoadResult = null,
+    facts: scene_load.Facts = .{},
     fg: Foreground = .{},
     tweens: fx.Tweens = .{},
 
@@ -178,10 +184,8 @@ pub const Game = struct {
         systems.install(&g.world);
         g.ui = ui.Ui.create(g);
         g.loadAudio();
-        g.buildTerrain();
-        g.buildProps();
+        scene_load.load(g);
         g.buildEntities();
-        g.fg = Foreground.setup();
         g.objective = "";
         g.showTitle();
     }
@@ -189,60 +193,10 @@ pub const Game = struct {
     pub fn destroy(g: *Game) void {
         for (0..audio.MAX_STREAMS) |i| audio.streamStop(i);
         g.world.deinit();
+        scene_load.unload(g);
     }
 
     // ------------------------------------------------------------------ world
-
-    fn buildTerrain(g: *Game) void {
-        const w = &g.world;
-        const terrain = Terrain.setup();
-        for (level.SOLIDS, terrain.shapes.items) |s, art| {
-            const r = level.rpx(s.r);
-            const one_way = s.region == .plank or s.region == .beam;
-            _ = w.spawn(.{
-                Transform2D{ .pos = r.center() },
-                Body2D{ .kind = .static },
-                Collider{ .shape = .{ .box = r.size.scale(0.5) }, .layer = if (one_way) .one_way else .world, .one_way = one_way },
-                comps.Solid{ .rect = r, .occluder = !one_way },
-                art,
-            });
-        }
-        for (level.HAZARDS) |h| {
-            const r = level.rpx(h);
-            _ = w.spawn(.{
-                Transform2D{ .pos = r.center() },
-                Body2D{ .kind = .static },
-                Collider{ .shape = .{ .box = r.size.scale(0.5) }, .layer = .hazard, .is_trigger = true },
-                comps.Hazard{ .rect = r },
-            });
-        }
-        g.buildBridge();
-        g.buildBreakables();
-    }
-
-    fn buildBridge(g: *Game) void {
-        const w = &g.world;
-        const r = level.rpx(level.BRIDGE);
-        _ = w.spawn(.{
-            Transform2D{ .pos = r.center() },
-            Body2D{ .kind = .static },
-            Collider{ .shape = .{ .box = r.size.scale(0.5) }, .layer = .world },
-            comps.Solid{ .rect = r },
-            comps.Bridge{},
-        });
-        const n: usize = @intFromFloat(r.size.x / 22.0);
-        const nf: f32 = @floatFromInt(n);
-        for (0..n) |k| {
-            const kf: f32 = @floatFromInt(k);
-            _ = w.spawn(.{
-                Transform2D{ .pos = v2(r.pos.x + kf * (r.size.x / nf), r.pos.y) },
-                comps.Plank{
-                    .w = r.size.x / nf - 3.0,
-                    .color = if (k % 2 == 0) Color.hex("6b5a49") else Color.hex("5d4e40"),
-                },
-            });
-        }
-    }
 
     fn collapseBridge(g: *Game) void {
         const w = &g.world;
@@ -267,7 +221,7 @@ pub const Game = struct {
                 pl.rot = g.rng.range(-2, 2);
             }
         }
-        _ = w.spawn(.{ Transform2D{ .pos = level.px(level.BRIDGE_RING) }, comps.Ring{}, comps.BridgeRing{} });
+        _ = w.spawn(.{ Transform2D{ .pos = g.facts.bridge_ring }, comps.Ring{}, comps.BridgeRing{} });
     }
 
     pub fn isSolidPoint(g: *Game, p: Vec2) bool {
@@ -286,79 +240,9 @@ pub const Game = struct {
         return hit.point.y - at.y;
     }
 
-    /// Godot _sprite(): bottom-centred placement with the 0.8 art scale.
-    fn makeSprite(rel: []const u8, at: Vec2, scale_k: f32, z: i32) struct { t: Transform2D, s: comps.Sprite } {
-        const tex = gfx.texture(rel);
-        const k = 0.8 * scale_k;
-        const sz = tex.size().scale(k);
-        return .{ .t = .{ .pos = at.sub(v2(sz.x * 0.5, sz.y - 4)) }, .s = .{ .tex = tex, .scale = k, .z = z } };
-    }
-
-    fn spawnSprite(g: *Game, rel: []const u8, at: Vec2, scale_k: f32, z: i32) ecs.Entity {
-        const sp = makeSprite(rel, at, scale_k, z);
-        return g.world.spawn(.{ sp.t, sp.s });
-    }
-
-    pub fn spawnLight(g: *Game, at: Vec2, color: Color, energy: f32, size: f32) ecs.Entity {
-        return g.world.spawn(.{ Transform2D{ .pos = at }, comps.Light{ .color = color, .energy = energy, .size = size } });
-    }
-
-    fn spawnFlicker(g: *Game, at: Vec2, color: Color, energy: f32, size: f32, shadow: f32) void {
-        const idx: f32 = @floatFromInt(g.flicker_n);
-        g.flicker_n += 1;
-        _ = g.world.spawn(.{ Transform2D{ .pos = at }, comps.Light{ .color = color, .energy = energy, .size = size, .shadow = shadow }, comps.Flicker{ .index = idx } });
-    }
-
-    fn buildProps(g: *Game) void {
-        const w = &g.world;
-        for (level.CHECKPOINTS) |c| {
-            const p = level.px(c.p);
-            var cp = comps.Checkpoint{ .id = c.id, .active = c.id == .yard, .lantern = !c.hidden };
-            if (!c.hidden) {
-                _ = g.spawnSprite("art/props/lantern.png", p, 1.3, -2);
-                cp.light = g.spawnLight(p.add(v2(18, -78)), Color.hex("ffb36b"), if (c.id == .yard) 1.1 else 0.5, 1.2);
-            }
-            _ = w.spawn(.{ Transform2D{ .pos = p }, cp });
-        }
-        for (level.RINGS) |r| _ = w.spawn(.{ Transform2D{ .pos = level.px(r) }, comps.Ring{} });
-        // Mine crystals: light pools and decoration.
-        for ([_]f32{ 83.0, 100.8, 102.6, 104.6, 117.0, 152.0 }) |x| {
-            const y: f32 = if (x < 100 or x > 106) 34.0 else 38.0;
-            _ = g.spawnSprite("art/props/crystal.png", level.px(v2(x, y)), if (y == 38.0) 0.9 else 1.1, -1);
-            _ = g.spawnLight(level.px(v2(x, y - 0.6)), Color.hex("7fe7ff"), 0.6, 1.4);
-        }
-        // Shelter lanterns.
-        for ([_]f32{ 134.0, 139.0, 146.0, 150.0 }) |x| _ =
-            g.spawnLight(level.px(v2(x, 31.0)), Color.hex("ffb36b"), 0.75, 1.5);
-        g.buildDressing();
-        g.buildSecret();
-    }
-
-    fn buildDressing(g: *Game) void {
-        for (level.PROPS) |d| {
-            var buf: [96]u8 = undefined;
-            const tex = gfx.texture(std.fmt.bufPrint(&buf, "art/props/{s}.png", .{d.art}) catch unreachable);
-            const base = level.px(v2(d.x, d.y));
-            const hang = std.mem.endsWith(u8, d.art, "banner") or
-                std.mem.endsWith(u8, d.art, "curtain");
-            _ = g.world.spawn(.{
-                Transform2D{ .pos = base.sub(v2(tex.w * 0.5, if (hang) 0 else tex.h - 6.0)) },
-                comps.Sprite{ .tex = tex, .scale = 1.0, .z = -2, .flip = d.flip },
-            });
-            if (std.mem.endsWith(u8, d.art, "lamp")) {
-                const lx: f32 = if (!d.flip) 16.0 else -16.0;
-                g.spawnFlicker(base.add(v2(lx, -118)), Color.hex("ffbf73"), 0.9, 1.7, 0.7);
-            } else if (std.mem.endsWith(u8, d.art, "support")) {
-                g.spawnFlicker(base.add(v2(0, -78)), Color.hex("ffb36b"), 0.7, 1.2, 0);
-            } else if (std.mem.indexOf(u8, d.art, "crystal") != null) {
-                _ = g.spawnLight(base.add(v2(0, -30)), Color.hex("7fe7ff"), 0.55, 1.3);
-            }
-        }
-    }
-
     fn buildEntities(g: *Game) void {
         const w = &g.world;
-        const start = level.px(level.START);
+        const start = g.facts.start;
         var scarf = Scarf{};
         scarf.reset(start.add(v2(-6, -50)));
         g.hero_e = w.spawn(.{
@@ -381,22 +265,6 @@ pub const Game = struct {
 
         const cam0 = g.buildCameras(start.add(v2(0, -120)));
 
-        for (level.ENEMIES) |sp| {
-            const ee = g.spawnEnemy(sp.kind, sp.p, sp.range, true);
-            if (sp.kind == .rebel) {
-                const en = w.get(Enemy, ee).?;
-                en.barks_aggro = &.{ "Imperial dog!", "Not one step further!", "You won't take the mine!" };
-                en.barks_down = &.{ "...our families...", "Please... the shelter...", "They're only children..." };
-            }
-        }
-        for (level.TROOPERS, 0..) |sp, i| {
-            const tr = g.spawnEnemy(.trooper, sp.p, sp.range, false);
-            g.ally_ids[i] = w.get(Enemy, tr).?.id;
-        }
-        for (level.NPCS) |n| {
-            const sp = makeSprite(n.art, level.px(n.p), n.scale, -1);
-            _ = w.spawn(.{ sp.t, sp.s, comps.Npc{ .id = n.id } });
-        }
         _ = w.spawn(.{
             comps.Emitter.create(.{
                 .amount = 70,
@@ -417,6 +285,10 @@ pub const Game = struct {
         });
     }
 
+    pub fn spawnLight(g: *Game, at: Vec2, color: Color, energy: f32, size: f32) ecs.Entity {
+        return g.world.spawn(.{ Transform2D{ .pos = at }, comps.Light{ .color = color, .energy = energy, .size = size } });
+    }
+
     /// A light that is a child of the hero: it follows the hero, interpolated
     //like it.
     fn heroLight(g: *Game, off: Vec2, color: Color, energy: f32, size: f32, shadow: f32) ecs.Entity {
@@ -429,20 +301,19 @@ pub const Game = struct {
         });
     }
 
-    pub fn spawnEnemy(g: *Game, kind: level.EnemyKind, tile_pos: Vec2, range: f32, hostile: bool) ecs.Entity {
-        const at = level.px(tile_pos);
-        var en = Enemy.create(g.next_enemy_id, kind, at);
-        g.next_enemy_id += 1;
-        en.patrol_range = range * T;
+    /// An enemy made during play (the escape troopers); the ones of the level come from the scene.
+    pub fn spawnEnemy(g: *Game, kind: level.EnemyKind, at: Vec2, patrol_range: f32, hostile: bool) ecs.Entity {
+        const path = switch (kind) {
+            .rebel => "prefabs/rebel.zon",
+            .trooper => "prefabs/trooper.zon",
+            .mite => "prefabs/mite.zon",
+        };
+        const ent = scene_load.spawnPrefab(g, path, at);
+        const en = g.world.get(Enemy, ent).?;
+        en.patrol_range = patrol_range;
         en.hostile = hostile;
-        return g.world.spawn(.{
-            Transform2D{ .pos = at },
-            PrevTransform2D{},
-            Body2D{ .kind = .character },
-            CharacterState2D{},
-            Collider{ .shape = Enemy.shape(kind), .layer = .enemy },
-            en,
-        });
+        scene_load.finalizeEnemy(g, ent, en);
+        return ent;
     }
 
     pub fn enemyById(g: *Game, id: u32) ?*Enemy {
@@ -637,7 +508,7 @@ pub const Game = struct {
     // ------------------------------------------------------------------ story
 
     fn zone(g: *Game, id: level.ZoneId) bool {
-        return level.rpx(level.ZONES[@backingInt(id)]).hasPoint(g.heroPos().add(v2(0, -10)));
+        return g.facts.zones[@backingInt(id)].hasPoint(g.heroPos().add(v2(0, -10)));
     }
 
     const BRIEFING = [_]Line{
@@ -712,9 +583,9 @@ pub const Game = struct {
     }
 
     fn spawnRelic(g: *Game) void {
-        const sp = makeSprite("art/props/relic.png", level.px(level.RELIC_POS), 0.85, 1);
-        _ = g.world.spawn(.{ sp.t, sp.s, comps.Pickup{ .kind = .relic }, comps.Bob{} });
-        _ = g.spawnLight(level.px(level.RELIC_POS).add(v2(0, -30)), Color.hex("ff9a3c"), 1.2, 1.0);
+        const at = g.facts.relic;
+        _ = scene_load.spawnPrefab(g, "prefabs/relic.zon", at);
+        _ = scene_load.spawnPrefab(g, "prefabs/relic_light.zon", at.add(v2(0, -30)));
     }
 
     pub fn takeRelic(g: *Game, ent: ecs.Entity) void {
@@ -735,8 +606,8 @@ pub const Game = struct {
                 a.barks_aggro = &.{ "No survivors.", "For the Throne!" };
             }
         }
-        for (level.ESCAPE_TROOPERS) |sp| {
-            const tr = g.spawnEnemy(.trooper, sp.p, sp.range, true);
+        for (g.facts.escape[0..g.facts.escape_n]) |sp| {
+            const tr = g.spawnEnemy(.trooper, sp.at, sp.patrol, true);
             g.world.get(Enemy, tr).?.barks_aggro = &.{ "The courier's alive! Finish it!", "Orders, Courier. Hold still." };
         }
         g.setObjective("Escape. Swing over the pit, then climb the shaft.");
@@ -1028,19 +899,6 @@ pub const Game = struct {
         g.world.get(comps.Light, g.heal_e).?.energy = 0;
     }
 
-    fn buildBreakables(g: *Game) void {
-        for (level.BREAKABLES) |b| {
-            const r = level.rpx(b);
-            _ = g.world.spawn(.{
-                Transform2D{ .pos = r.center() },
-                Body2D{ .kind = .static },
-                Collider{ .shape = .{ .box = r.size.scale(0.5) }, .layer = .world },
-                comps.Solid{ .rect = r },
-                comps.Breakable{ .rect = r },
-            });
-        }
-    }
-
     fn hitBreakable(g: *Game, be: ecs.Entity, w: *comps.Breakable) void {
         w.hp -= 1;
         w.dmg = 4 - w.hp;
@@ -1069,15 +927,6 @@ pub const Game = struct {
         return n;
     }
 
-    fn buildSecret(g: *Game) void {
-        const p = level.px(level.VESSEL_POS);
-        const sp = makeSprite("art/props/relic.png", p, 0.6, 1);
-        var s = sp.s;
-        s.modulate = Color.rgb(1.3, 1.1, 1.0);
-        _ = g.world.spawn(.{ sp.t, s, comps.Pickup{ .kind = .vessel } });
-        _ = g.spawnLight(p.add(v2(0, -26)), Color.hex("ffb36b"), 0.9, 0.9);
-    }
-
     pub fn takeVessel(g: *Game, ent: ecs.Entity) void {
         g.destroyLater(ent);
         const h = g.hero().h;
@@ -1092,20 +941,6 @@ pub const Game = struct {
 
     /// Courier's world: x from -8 to 161 tiles, y from -14 to 44 tiles. The view never leaves it.
     const CAM_LIMITS = Rect.r(-8 * T, -14 * T, 169 * T, 58 * T);
-
-    /// `level.CAM_AREAS` as camera regions. In the shaft the view is free vertically and looks half
-    /// as far up or down as elsewhere.
-    const CAM_REGIONS = blk: {
-        var r: [level.CAM_AREAS.len]camera.Region = undefined;
-        for (level.CAM_AREAS, 0..) |a, i| {
-            r[i] = .{
-                .rect = level.rpx(a.r),
-                .free_y = a.name == .shaft,
-                .offset_scale = if (a.name == .shaft) v2(1, 0.5) else Vec2.one,
-            };
-        }
-        break :blk r;
-    };
 
     /// The hero looks 150 px up, or 40 px down while falling faster than 600 px/s.
     const LOOK_UP: f32 = -150.0;
@@ -1130,7 +965,7 @@ pub const Game = struct {
             camera.Camera2D{},
             camera.Follow{ .target = g.hero_e, .offset = v2(0, LOOK_UP), .damping = .{ .lerp_per_second = 6 } },
             camera.LookAhead{ .distance = 90, .min_speed = 40, .rate = 2.5 },
-            camera.Confiner{ .clamp = .target, .regions = &CAM_REGIONS, .limits = CAM_LIMITS, .probe_offset = v2(0, -20) },
+            camera.Confiner{ .clamp = .target, .regions = g.facts.cam_regions[0..g.facts.cam_region_n], .limits = CAM_LIMITS, .probe_offset = v2(0, -20) },
             camera.Shake{},
         });
         camera.snapCamera(w, g.cam_main);

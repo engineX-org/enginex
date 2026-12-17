@@ -48,6 +48,8 @@ pub const Camera2D = struct {
     /// Engine state.
     rt: Runtime = .{},
 
+    pub const scene_skip = .{"rt"};
+
     pub const Runtime = struct {
         was_enabled: bool = false,
         enabled_tick: u32 = 0,
@@ -95,6 +97,8 @@ pub const LookAhead = struct {
     /// The current lead in pixels (read-only; write it to reset the lead).
     value: f32 = 0,
     rt: Runtime = .{},
+
+    pub const scene_skip = .{ "value", "rt" };
 
     pub const Runtime = struct { last_pos: Vec2 = .{}, have_last: bool = false };
 };

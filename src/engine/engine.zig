@@ -20,6 +20,7 @@ pub const fx = @import("fx.zig");
 pub const profiler = @import("profiler.zig");
 pub const ecs = @import("ecs/ecs.zig");
 pub const camera = @import("camera/camera.zig");
+pub const scene = @import("scene/scene.zig");
 pub const app = @import("app.zig");
 
 test {
@@ -31,6 +32,7 @@ test {
     _ = ecs;
     _ = physics;
     _ = camera;
+    _ = scene;
     _ = rendergraph;
     _ = @import("platform/paths.zig");
 }

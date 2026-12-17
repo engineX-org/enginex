@@ -34,6 +34,8 @@ zig-out/bin/bench-compare a.json b.json         # compare two reports, exit 1 on
 zig build -Doptimize=ReleaseFast                # release binary in zig-out/bin/courier
 zig build -Doptimize=ReleaseFast ecs-bench      # ECS benchmark report in zig-out/bench/ecs.json
 zig build test-ecs                              # only the ECS tests, both entity widths
+zig build test-scene                            # scene tests and Courier's scene file (-Doptimize=ReleaseFast adds the 10k load timing)
+zig build run -- --scene-fmt=src/game/scenes/chapter1.zon   # rewrite a scene file in canonical form
 zig build check-cross                           # compile engine, game and tests for Windows and Linux
 ```
 
@@ -361,7 +363,9 @@ const view = camera.viewForRender(&world, alpha);  // per frame; calls gfx.setVi
 
 ## The game on the ECS
 
-Every object of the level is an entity (`src/game/components.zig`); `Game` keeps
+Every object of the level is an entity (`src/game/components.zig`), loaded from
+`src/game/scenes/chapter1.zon` and `src/game/prefabs/` (see "Scenes"; `scene_load.zig` fills in what
+depends on the game); `Game` keeps
 the plain state
 (story flags, dialogue, HUD, audio, tweens, random stream) and reaches the
 systems through
@@ -388,6 +392,59 @@ and not with each other.
 Tweens and menu callbacks run after the world update and change the world
 directly; systems and the
 story record changes through `ecs.Commands`.
+
+## Scenes
+
+`src/engine/scene/` (exported as `engine.scene`) loads and saves entities from `.zon` files. A game
+registers its component types once; reflection over the types is generated at compile time, so the
+editor mode of a game (`--editor`, step 5b) lists, inspects, edits and saves the game's own types
+without runtime plugins.
+
+```zig
+const reg = scene.Registry.init(.{ Transform2D, Body2D, Collider, Enemy, Sprite }); // at startup
+var prefabs = scene.Prefabs.init(gpa, &reg, source);      // source: disk, embedded, or both
+var loaded = try scene.load(&world, &prefabs, "scenes/level.zon", .{ .diag = &diag });
+defer loaded.deinit();                                    // owns strings and slices; keep it as long as the entities
+const e = loaded.find(12).?;                              // stable id -> entity
+const rock = try scene.instantiate(&world, &prefabs, "prefabs/rock.zon", .{}); // runtime entity
+try scene.save(&world, &prefabs, &writer, .{});           // entities that carry a SceneId
+```
+
+```zig
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 12,
+            .name = "rebel_1",
+            .prefab = "prefabs/rebel.zon",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 2256, 480 } },
+                .Enemy = .{ .patrol_range = 144 },
+            },
+        },
+    },
+}
+```
+
+- One file per scene, one entity per block, ids ascending, components in registration order, fields
+  in declaration order. Fields equal to their default (or the prefab's value) are left out, so a
+  new field in a struct does not touch old files and a diff shows only what changed.
+- Entities are spawned in file order, and the file order is the order of the world. Entities of a
+  file share archetypes with entities made later by `instantiate` with an `.id`.
+- A prefab file is `.{ .version = 1, .components = .{ ... } }`. An entity with `.prefab` starts from
+  it and its own fields override per field. One entity per prefab; entity references are not allowed
+  in prefabs.
+- Field kinds: bool, ints, floats, enums, `Vec2`, `Color` (hex string or 3/4 numbers), `Rect`
+  (x, y, w, h), arrays, slices, optionals, strings (arena), structs, tagged unions, `Entity` (stored
+  as the scene id, resolved after load; a dangling id is an error with file:line:col).
+- On a component type: `scene_name`, `scene_skip = .{ "rt" }` for runtime fields, `scene_hints`
+  (min, max, step, asset kind) for the inspector, `scene_derives = .{ A, B }` for components the
+  loader adds next to it and does not save (the game fills them in after load). A field of any other
+  type is a compile error that names it. `Entry.fields` is the inspector description.
+- Hierarchy is the physics `ChildOf` component; its `parent` is an entity reference.
+- Errors read `file:line:col: error: message`. `Source` is `DiskSource`, `EmbeddedSource` or
+  `LayeredSource`: Debug builds of a game read the files from disk and fall back to embedded copies.
 
 ## Input and gamepads
 

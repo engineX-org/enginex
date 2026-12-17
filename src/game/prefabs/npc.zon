@@ -1,0 +1,3 @@
+.{ .version = 1, .components = .{
+    .Sprite = .{ .z = -1, .pivot = .{ 0.5, 1 }, .pivot_px = .{ 0, -4 } },
+} }

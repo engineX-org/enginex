@@ -1,0 +1,231 @@
+//! The list of component types a game can load and save, and the code generated for each.
+//!
+//!     const reg = scene.Registry.init(.{ Transform2D, Body2D, Enemy, Sprite });
+//!
+//! The order is the order components are written in. A component type must be a struct whose fields
+//! `reflect.zig` can handle; a field of another type must be named in the struct's `scene_skip`.
+const std = @import("std");
+const ecs = @import("../ecs/ecs.zig");
+const reflect = @import("reflect.zig");
+const comps = @import("components.zig");
+
+pub const Field = reflect.Field;
+pub const max_types = 128;
+pub const max_derives = 8;
+
+pub const DeriveInfo = struct {
+    componentId: *const fn () u16,
+    /// Puts the default value (or zeros, when a field has no default) into the component's bytes.
+    initDefault: *const fn ([]u8) void,
+};
+
+/// What the engine knows about one registered type. All function pointers are generated.
+pub const Entry = struct {
+    name: []const u8,
+    type_name: []const u8,
+    size: u32,
+    alignment: u32,
+    /// True when no field lacks a default, so `T{}` is a whole value.
+    complete_default: bool,
+    /// The inspector description: a struct whose `fields` are the component's fields.
+    fields: Field,
+    /// Components the loader adds next to this one (`scene_derives`); they are not saved.
+    derives: []const DeriveInfo,
+
+    componentId: *const fn () u16,
+    initDefault: *const fn ([]u8) void,
+    read: *const fn (ctx: *reflect.ReadCtx, node: std.zig.Zoir.Node.Index, bytes: []u8, fresh: bool) reflect.ReadError!void,
+    /// Writes `.Name = .{ ... },` when the value differs from `base`; returns whether it wrote.
+    write: *const fn (w: *std.Io.Writer, names: reflect.EntityNames, cur: []const u8, base: []const u8, base_is_prefab: bool, indent: []const u8) reflect.WriteError!bool,
+    eql: *const fn (a: []const u8, b: []const u8) bool,
+    noteSpawned: *const fn (world: *ecs.World, e: ecs.Entity) void,
+    add: *const fn (world: *ecs.World, e: ecs.Entity) void,
+    remove: *const fn (world: *ecs.World, e: ecs.Entity) void,
+};
+
+fn nameOf(comptime T: type) []const u8 {
+    return if (@hasDecl(T, "scene_name")) T.scene_name else reflect.shortTypeName(T);
+}
+
+fn thunks(comptime T: type) type {
+    return struct {
+        fn id() u16 {
+            return ecs.componentId(T);
+        }
+        fn initDefault(bytes: []u8) void {
+            if (@sizeOf(T) == 0) return;
+            const p: *T = @ptrCast(@alignCast(bytes.ptr));
+            p.* = reflect.zeroed(T);
+            reflect.applyDefaults(T, p);
+        }
+        fn read(ctx: *reflect.ReadCtx, node: std.zig.Zoir.Node.Index, bytes: []u8, fresh: bool) reflect.ReadError!void {
+            if (@sizeOf(T) == 0) {
+                // A tag: `.{}` is the only value.
+                switch (node.get(ctx.doc.zoir)) {
+                    .empty_literal => return,
+                    else => return ctx.fail(ctx.doc.loc(node), "{s} has no fields; write .{{}}", .{comptime nameOf(T)}),
+                }
+            }
+            const p: *T = @ptrCast(@alignCast(bytes.ptr));
+            try reflect.readValue(T, ctx, node, p, fresh);
+        }
+        fn write(w: *std.Io.Writer, names: reflect.EntityNames, cur: []const u8, base: []const u8, base_is_prefab: bool, indent: []const u8) reflect.WriteError!bool {
+            if (@sizeOf(T) == 0) {
+                if (base_is_prefab) return false;
+                try w.print("{s}.{f} = .{{}},\n", .{ indent, std.zig.fmtId(comptime nameOf(T)) });
+                return true;
+            }
+            const v: *const T = @ptrCast(@alignCast(cur.ptr));
+            const b: *const T = @ptrCast(@alignCast(base.ptr));
+            if (base_is_prefab and reflect.eql(T, v, b)) return false;
+            try w.print("{s}.{f} = ", .{ indent, std.zig.fmtId(comptime nameOf(T)) });
+            try reflect.writeStruct(T, w, names, v, b, base_is_prefab);
+            try w.writeAll(",\n");
+            return true;
+        }
+        fn eql(a: []const u8, b: []const u8) bool {
+            if (@sizeOf(T) == 0) return true;
+            return reflect.eql(T, @ptrCast(@alignCast(a.ptr)), @ptrCast(@alignCast(b.ptr)));
+        }
+        fn noteSpawned(world: *ecs.World, e: ecs.Entity) void {
+            world.noteSpawned(T, e);
+        }
+        fn add(world: *ecs.World, e: ecs.Entity) void {
+            var v = reflect.zeroed(T);
+            if (@sizeOf(T) > 0) reflect.applyDefaults(T, &v);
+            _ = world.addBytes(e, ecs.componentId(T), std.mem.asBytes(&v));
+            noteSpawned(world, e);
+        }
+        fn remove(world: *ecs.World, e: ecs.Entity) void {
+            world.removeId(e, ecs.componentId(T));
+        }
+    };
+}
+
+fn deriveList(comptime T: type) []const DeriveInfo {
+    comptime {
+        if (!@hasDecl(T, "scene_derives")) return &.{};
+        const n = T.scene_derives.len;
+        if (n > max_derives) @compileError("scene: " ++ @typeName(T) ++ ".scene_derives lists more than " ++ std.fmt.comptimePrint("{d}", .{max_derives}) ++ " types");
+        var out: [n]DeriveInfo = undefined;
+        for (T.scene_derives, 0..) |D, i| out[i] = .{ .componentId = thunks(D).id, .initDefault = thunks(D).initDefault };
+        const fin = out;
+        return &fin;
+    }
+}
+
+fn makeEntry(comptime T: type) Entry {
+    comptime {
+        @setEvalBranchQuota(100_000);
+        if (@typeInfo(T) != .@"struct") @compileError("scene: component " ++ @typeName(T) ++ " must be a struct");
+        reflect.validate(T, reflect.shortTypeName(T));
+        const th = thunks(T);
+        var fields = reflect.describe(T, nameOf(T), .{});
+        fields.name = nameOf(T);
+        return .{
+            .name = nameOf(T),
+            .type_name = @typeName(T),
+            .size = @sizeOf(T),
+            .alignment = @alignOf(T),
+            .complete_default = reflect.allDefaults(T),
+            .fields = fields,
+            .derives = deriveList(T),
+            .componentId = th.id,
+            .initDefault = th.initDefault,
+            .read = th.read,
+            .write = th.write,
+            .eql = th.eql,
+            .noteSpawned = th.noteSpawned,
+            .add = th.add,
+            .remove = th.remove,
+        };
+    }
+}
+
+pub const Registry = struct {
+    entries: []const Entry,
+    /// ECS component id of each entry.
+    ids: [max_types]u16 = undefined,
+    /// Entry plus its derived components, as a mask: what an entity with this component carries.
+    masks: [max_types]ecs.Mask = undefined,
+    /// Derived component ids of each entry.
+    derive_ids: [max_types][max_derives]u16 = undefined,
+    /// Entries a component derives, as a mask, for `save` to skip them.
+    derived_masks: [max_types]ecs.Mask = undefined,
+    find_fn: *const fn ([]const u8) ?u16,
+    /// The largest component, for scratch buffers.
+    max_size: usize,
+    id_scene_id: u16,
+    id_name: u16,
+    id_link: u16,
+
+    /// Registers `types`, a tuple of component types. Call once at startup, after the world's types
+    /// exist (ids are assigned on first use).
+    pub fn init(comptime types: anytype) Registry {
+        const n = types.len;
+        if (n > max_types) @compileError("scene: too many component types");
+        const table = comptime blk: {
+            @setEvalBranchQuota(100_000);
+            var es: [n]Entry = undefined;
+            for (types, 0..) |T, i| {
+                es[i] = makeEntry(T);
+                for (es[0..i]) |prev| {
+                    if (std.mem.eql(u8, prev.name, es[i].name))
+                        @compileError("scene: two component types are called " ++ prev.name ++ "; give one a `scene_name`");
+                }
+            }
+            const fin = es;
+            break :blk fin;
+        };
+        const lookup = comptime blk: {
+            var kvs: [n]struct { []const u8, u16 } = undefined;
+            for (table, 0..) |e, i| kvs[i] = .{ e.name, @intCast(i) };
+            break :blk std.StaticStringMap(u16).initComptime(kvs);
+        };
+        const Finder = struct {
+            fn find(name: []const u8) ?u16 {
+                return lookup.get(name);
+            }
+        };
+        var r: Registry = .{
+            .entries = &table,
+            .find_fn = Finder.find,
+            .max_size = comptime blk: {
+                var mx: usize = 0;
+                for (types) |T| mx = @max(mx, @sizeOf(T));
+                break :blk mx;
+            },
+            .id_scene_id = ecs.componentId(comps.SceneId),
+            .id_name = ecs.componentId(comps.Name),
+            .id_link = ecs.componentId(comps.PrefabLink),
+        };
+        for (table, 0..) |e, i| {
+            r.ids[i] = e.componentId();
+            r.masks[i] = .{};
+            r.masks[i].set(r.ids[i]);
+            r.derived_masks[i] = .{};
+            for (e.derives, 0..) |d, j| {
+                const did = d.componentId();
+                r.derive_ids[i][j] = did;
+                r.masks[i].set(did);
+                r.derived_masks[i].set(did);
+            }
+        }
+        return r;
+    }
+
+    pub fn count(r: *const Registry) usize {
+        return r.entries.len;
+    }
+
+    pub fn find(r: *const Registry, name: []const u8) ?usize {
+        return if (r.find_fn(name)) |i| i else null;
+    }
+
+    /// Index of component type `T` in the registry, or null.
+    pub fn indexOf(r: *const Registry, comptime T: type) ?usize {
+        const id = ecs.componentId(T);
+        for (r.ids[0..r.entries.len], 0..) |x, i| if (x == id) return i;
+        return null;
+    }
+};

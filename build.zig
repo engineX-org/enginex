@@ -271,6 +271,21 @@ pub fn build(b: *std.Build) !void {
     const test_ecs = b.step("test-ecs", "Only the ECS tests, with both entity widths");
     test_ecs.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = courier.engine_mod, .filters = &.{"ecs:"} })).step);
     test_ecs.dependOn(&b.addRunArtifact(unit_other).step);
+    const test_scene = b.step("test-scene", "Only the scene tests (add -Doptimize=ReleaseFast for the load benchmark)");
+    test_scene.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = courier.engine_mod, .filters = &.{"scene:"} })).step);
+    // Courier's scene file and prefabs through the scene API. Run from the project root, which is
+    // where Debug builds look for them.
+    const game_scene_test = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/game/scene_test.zig"),
+        .target = opts.target,
+        .optimize = opts.optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "engine", .module = courier.engine_mod }},
+    }) });
+    const game_scene_run = b.addRunArtifact(game_scene_test);
+    game_scene_run.setCwd(b.path("."));
+    test_scene.dependOn(&game_scene_run.step);
+    test_step.dependOn(&game_scene_run.step);
     test_step.dependOn(check_noprofile);
     for ([_][]const []const u8{
         &.{ "--headless", "--autopilot=full" },

@@ -35,13 +35,17 @@ pub const Shape = struct {
     drips: []Drip,
 };
 
+/// A rock, plank, beam or timber of the scene: its rectangle in tiles and its look. They come in the
+/// order of the scene file, and the random shapes are drawn in that order.
+pub const Spec = struct { r: Rect, region: Region };
+
 pub const Terrain = struct {
     shapes: std.ArrayList(Shape) = .empty,
 
-    pub fn setup() Terrain {
+    pub fn setup(specs: []const Spec) Terrain {
         var t = Terrain{};
         var rng = m.Rng.init(7);
-        for (level.SOLIDS) |s| {
+        for (specs) |s| {
             const r = level.rpx(s.r);
             const built = s.region == .plank or s.region == .beam or s.region == .timber;
             const poly = if (built) roughPoly(r, 0, &rng) else organicPoly(r, 5.0, &rng);
@@ -185,8 +189,9 @@ pub const Terrain = struct {
         }
     }
 
-    pub fn drawBackdrops(cv: *gfx.Canvas) void {
-        for (level.BACKDROPS) |b| cv.rect(level.rpx(b), Color.hex("16181f"));
+    /// `rects` are in pixels.
+    pub fn drawBackdrops(cv: *gfx.Canvas, rects: []const Rect) void {
+        for (rects) |b| cv.rect(b, Color.hex("16181f"));
     }
 
     /// One rock mass, plank, beam or timber.

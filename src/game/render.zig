@@ -119,7 +119,7 @@ pub fn draw(g: *Game, alpha: f32) void {
     cv.blend = .alpha;
 
     cv.z = -3;
-    Terrain.drawBackdrops(cv);
+    Terrain.drawBackdrops(cv, g.facts.backdropRects());
     var tit = w.query(.{comps.TerrainArt}).chunks();
     while (tit.next()) |ch| {
         for (ch.slice(comps.TerrainArt)) |*art| Terrain.drawShape(cv, art);
@@ -150,7 +150,7 @@ pub fn draw(g: *Game, alpha: f32) void {
         }
     }
     {
-        const r = level.rpx(level.BRIDGE);
+        const r = g.facts.bridge;
         // After the collapse each end falls like a plank (ease-in over 0.9 s after its own delay);
         // the middle follows the average, and the rope fades out as it drops.
         var drop = [2]f32{ 0, 0 };
@@ -202,16 +202,16 @@ pub fn draw(g: *Game, alpha: f32) void {
         const bobs = ch.slice(comps.Bob);
         for (ch.slice(Transform2D), ch.slice(comps.Sprite), 0..) |st, sp, i| {
             cv.z = sp.z;
-            var p = st.pos;
+            var p = sp.topLeft(st.pos);
             if (bobs.len > 0) p = p.add(v2(0, bobs[i].offset()));
-            cv.texRect(sp.tex, .{ .pos = p, .size = sp.tex.size().scale(sp.scale) }, false, sp.modulate, sp.flip);
+            cv.texRect(sp.tex, .{ .pos = p, .size = sp.tex.size().scale(sp.k) }, false, sp.modulate, sp.flip);
         }
     }
 
     // Hidden hollow veil (z 3).
     if (g.veil_a > 0.001) {
         cv.z = 3;
-        const r = level.rpx(level.HOLLOW);
+        const r = g.facts.hollow;
         const pts = [_]Vec2{ r.pos, v2(r.end().x, r.pos.y), r.end(), v2(r.pos.x, r.end().y) };
         cv.polygon(&pts, Color.rgb(0.78, 0.82, 0.9).withAlpha(g.veil_a), gfx.texture("art/rock_mine.png"), 1.0 / 512.0);
         cv.rect(r, Color.rgba(0.035, 0.04, 0.055, 0.55 * g.veil_a));

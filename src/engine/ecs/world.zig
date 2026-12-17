@@ -261,6 +261,73 @@ pub const World = struct {
         return e;
     }
 
+    // ------------------------------------------------------------------ dynamic access
+    //
+    // For loaders and editors that learn the component set at run time (see `scene/`). Components are
+    // named by their id (`ecs.componentId(T)`). Data columns are zero-filled; the caller writes the bytes.
+
+    /// The archetype with exactly the components of `mask` (created on first use).
+    pub fn archetypeOf(w: *World, mask: Mask) u32 {
+        return w.findOrCreateArchetype(mask);
+    }
+
+    /// Spawns an entity in archetype `arch` (from `archetypeOf`) with zeroed components. Script hooks are
+    /// not noted; call `noteSpawned` for each component type that has them.
+    pub fn spawnIn(w: *World, arch: u32) Entity {
+        w.assertStructural();
+        const a = w.archetypes.items[arch];
+        const e = w.newEntity();
+        const loc = a.pushRow(w.alloc, &w.chunk_pool, e);
+        const s = &w.slots.items[e.index];
+        s.arch = a.id;
+        s.chunk = loc.chunk;
+        s.row = loc.row;
+        for (a.sizes, 0..) |size, col| @memset(a.cellPtr(loc.chunk, loc.row, col)[0..size], 0);
+        return e;
+    }
+
+    /// The bytes of component `id` of `e`: null when `e` lacks it, empty for tags. The slice stays valid
+    /// until the next structural change of the world.
+    pub fn componentBytes(w: *World, e: Entity, id: u16) ?[]u8 {
+        const s = w.slotOf(e) orelse return null;
+        const a = w.archetypes.items[s.arch];
+        if (!a.mask.has(id)) return null;
+        const col = a.col_slot[id];
+        if (col == none_col) return &.{};
+        return a.cellPtr(s.chunk, s.row, col)[0..a.sizes[col]];
+    }
+
+    pub fn hasId(w: *World, e: Entity, id: u16) bool {
+        const s = w.slotOf(e) orelse return false;
+        return w.archetypes.items[s.arch].mask.has(id);
+    }
+
+    /// Adds component `id` with the given value bytes, or overwrites it. Returns true when it was new.
+    pub fn addBytes(w: *World, e: Entity, id: u16, bytes: []const u8) bool {
+        w.assertStructural();
+        return w.addRaw(e, id, bytes);
+    }
+
+    /// Removes component `id`; the type's deinit runs.
+    pub fn removeId(w: *World, e: Entity, id: u16) void {
+        w.assertStructural();
+        const s = w.slotOf(e) orelse return;
+        const a = w.archetypes.items[s.arch];
+        if (!a.mask.has(id)) return;
+        var dst_id = a.edge_rem[id];
+        if (dst_id == none_arch) {
+            dst_id = w.findOrCreateArchetype(a.mask.without(id));
+            a.edge_rem[id] = dst_id;
+            w.archetypes.items[dst_id].edge_add[id] = a.id;
+        }
+        w.moveEntity(e, s, w.archetypes.items[dst_id]);
+    }
+
+    /// Registers the script hooks of `T` for a new entity, as `spawn` does for a bundle.
+    pub fn noteSpawned(w: *World, comptime T: type, e: Entity) void {
+        if (comptime script.hasHooks(T)) w.noteScript(T, e);
+    }
+
     pub fn destroy(w: *World, e: Entity) void {
         w.assertStructural();
         w.destroyUnchecked(e);

@@ -5,11 +5,13 @@
 //!   zig build run -- --headless --probe=mech_probe  mechanics probe (also jump_probe)
 //!   zig build run -- --autopilot=full --shots=/abs/dir   windowed run with screenshots
 //!   add --lockstep for frame-exact, repeatable screenshots
+//!   zig build run -- --scene-fmt=src/game/scenes/chapter1.zon   rewrite a scene file in canonical form
 //!   zig build run -- --headless --autopilot=full --bench=out.json [--frames=600] [--warmup=60]
 const std = @import("std");
 const e = @import("engine");
 const Game = @import("game/game.zig").Game;
 const ap_mod = @import("game/autopilot.zig");
+const scene_load = @import("game/scene_load.zig");
 const gfx = e.gfx;
 
 const Driver = union(enum) {
@@ -115,6 +117,14 @@ fn findAssets(args: []const [:0]const u8) void {
 
 pub fn main(init_: std.process.Init) !void {
     const args = try init_.minimal.args.toSlice(init_.arena.allocator());
+    // `--scene-fmt=<file>` rewrites a scene file in canonical form and exits.
+    if (argValue(args, "scene-fmt")) |path| {
+        scene_load.format(path) catch |err| {
+            std.debug.print("courier: cannot format {s}: {s}\n", .{ path, @errorName(err) });
+            std.process.exit(1);
+        };
+        std.process.exit(0);
+    }
     findAssets(args);
     const headless = hasFlag(args, "headless");
     if (argValue(args, "seed")) |sd| @import("game/game.zig").seed_override = std.fmt.parseInt(u64, sd, 10) catch null;

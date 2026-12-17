@@ -1,0 +1,4 @@
+.{ .version = 1, .components = .{
+    .Sprite = .{ .art = "art/props/relic.png", .scale = 0.6, .z = 1, .modulate = .{ 1.3, 1.1, 1 }, .pivot = .{ 0.5, 1 }, .pivot_px = .{ 0, -4 } },
+    .Pickup = .{ .kind = .vessel },
+} }
