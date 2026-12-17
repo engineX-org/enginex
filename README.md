@@ -50,6 +50,10 @@ points at the Godot project when the binary does not run from `engine/`.
 Screenshots work on Metal (offscreen copy plus blit readback) and on the GL
 build.
 
+Timing helpers: `--lowdpi` (one pixel per point, 1600x900 on Retina), `--pass-off=a,b` (switch graph passes
+off), `--no-vsync` and, on macOS, `--unthrottled` (render as fast as the GPU allows; sokol_app's display link
+alone never exceeds the refresh rate).
+
 F3 toggles the profiler overlay. `-Dprofile=false` compiles the profiler out.
 `--bench=<out.json>`
 with `--frames=N` and `--warmup=N` writes a report; see
@@ -1067,7 +1071,7 @@ props, 84 point and spot lights, a sun with cascaded shadows and spot shadows.
   frame that comes before the first tick is complete.
 - `r3d.collider` makes physics shapes from models: `ModelCollider` (hull, mesh or box, in scene files) and
   `shapeFor`.
-- GPU time: Metal command buffers on macOS, `GL_TIME_ELAPSED` queries on Linux (`gpu_ms` in bench reports).
+- GPU time: on macOS the sum of `GPUEndTime - GPUStartTime` of the command buffers sokol commits (a hook on the queue class, no sokol patch), so display waiting is not counted; `GL_TIME_ELAPSED` queries on Linux (`gpu_ms` in bench reports). Apple GPUs change their clock with load, so repeat runs and compare medians.
 
 hero3d is a small game: the hero is a Jolt character (WASD or left stick relative to the camera, Space/A jump
 with coyote time and a jump buffer, Shift/B dash, mouse/X attack with two swings), the wolf patrols, chases,

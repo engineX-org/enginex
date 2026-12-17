@@ -53,6 +53,9 @@ pub const Config = struct {
     /// false asks the platform not to wait for vblank. Only honoured on Metal (displaySyncEnabled);
     /// sokol_app cannot pass swap interval 0 to GL, use vblank_mode=0 there.
     vsync: bool = true,
+    /// macOS Metal only, with `vsync = false`: render frames continuously instead of once per display
+    /// refresh (sokol_app's display link cannot run faster than the display). For benchmarks.
+    unthrottled: bool = false,
     /// Print how long the app took from `run` to its first rendered frame (startup measurements).
     report_startup: bool = false,
     /// Present one empty frame (the render graph's clear colours) before the first tick, so a game
@@ -181,8 +184,11 @@ test "a lockstep benchmark times real work" {
     try std.testing.expect(!fixedClock(.{ .render_graph = g }));
 }
 
+extern fn gpu_frame_driver_start(window: ?*const anyopaque) void;
+
 fn initCb() callconv(.c) void {
     undoX11Scale();
+    if (builtin.os.tag == .macos and cfg.unthrottled and !cfg.vsync) gpu_frame_driver_start(sapp.macosGetWindow());
     gfx.hot_reload = gfx.hot_reload and !cfg.lockstep;
     startup.begin("window to init_cb").endAt(run_start);
     const m_gfx = startup.begin("gfx.init");
