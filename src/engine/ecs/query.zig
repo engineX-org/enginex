@@ -275,16 +275,18 @@ pub fn Query(comptime terms: anytype) type {
 
         // ------------------------------------------------------------------ each / parEach
 
-        const ParamKind = enum { entity, cmd, term };
+        const ParamKind = enum { ctx, entity, cmd, term };
         const Param = struct { kind: ParamKind, term: usize = 0, by_ptr: bool = false };
 
-        fn plan(comptime F: type) []const Param {
+        fn plan(comptime F: type, comptime with_ctx: bool) []const Param {
             const info = @typeInfo(F).@"fn";
             comptime var out: [info.param_types.len]Param = undefined;
             comptime var next_term: usize = 0;
             inline for (info.param_types, 0..) |maybe, i| {
                 const P = maybe orelse @compileError("query callback parameters must have concrete types");
-                if (P == Entity) {
+                if (with_ctx and i == 0) {
+                    out[i] = .{ .kind = .ctx };
+                } else if (P == Entity) {
                     out[i] = .{ .kind = .entity };
                 } else if (P == *Commands) {
                     out[i] = .{ .kind = .cmd };
@@ -344,7 +346,7 @@ pub fn Query(comptime terms: anytype) type {
         }
 
         /// Runs `f` for rows `lo..hi` of one chunk. Always inlined into the loop.
-        inline fn runChunk(comptime f: anytype, comptime pl: []const Param, ch: ChunkRef, lo: u32, hi: u32, m: *const Match, flat: u32, cmd: ?*Commands) void {
+        inline fn runChunk(comptime f: anytype, comptime pl: []const Param, ctx: anytype, ch: ChunkRef, lo: u32, hi: u32, m: *const Match, flat: u32, cmd: ?*Commands) void {
             const ColsT = comptime blk: {
                 var tys: [n_data]type = undefined;
                 for (0..n_data) |k| tys[k] = ColPtr(k);
@@ -360,6 +362,7 @@ pub fn Query(comptime terms: anytype) type {
                 var args: Args = undefined;
                 inline for (pl, 0..) |p, pi| {
                     switch (comptime p.kind) {
+                        .ctx => args[pi] = ctx,
                         .entity => args[pi] = ents[i],
                         .cmd => args[pi] = cmd.?,
                         .term => {
@@ -383,8 +386,20 @@ pub fn Query(comptime terms: anytype) type {
         /// the query: an optional `Entity`, one parameter per data term in order, and optionally a
         /// `*Commands`. `f` is inlined into the loop.
         pub fn each(self: Self, comptime f: anytype) void {
+            self.eachImpl({}, f, false);
+        }
+
+        /// `each` with caller data: `f` takes `ctx` (any value, normally a pointer to the caller's
+        /// data) as its first parameter, then the usual ones. `f` is inlined like in `each`. By
+        /// convention `ctx` is read-only shared state; keep per-entity results in the entity's own
+        /// components.
+        pub fn eachCtx(self: Self, ctx: anytype, comptime f: anytype) void {
+            self.eachImpl(ctx, f, true);
+        }
+
+        fn eachImpl(self: Self, ctx: anytype, comptime f: anytype, comptime with_ctx: bool) void {
             const w = self.world;
-            const pl = comptime plan(@TypeOf(f));
+            const pl = comptime plan(@TypeOf(f), with_ctx);
             const z = prof.zone("ecs.each");
             defer z.end();
             self.refresh();
@@ -399,34 +414,48 @@ pub fn Query(comptime terms: anytype) type {
             for (self.state.matches.items) |*m| {
                 const a = w.archetypes.items[m.arch];
                 for (a.chunks.items) |ch| {
-                    runChunk(f, pl, ch, 0, ch.count, m, flat, cmd);
+                    runChunk(f, pl, ctx, ch, 0, ch.count, m, flat, cmd);
                     flat += 1;
                 }
             }
         }
 
-        const JobCtx = struct {
-            q: Self,
-            w: *World,
-            batch: u32,
-            total: u32,
-            sys: u32,
-        };
+        fn JobCtx(comptime C: type) type {
+            return struct {
+                q: Self,
+                w: *World,
+                batch: u32,
+                total: u32,
+                sys: u32,
+                user: C,
+            };
+        }
 
         /// Like `each`, but the rows are split across the worker threads, in pieces of
         /// `config.work_unit` bytes. A piece never spans two chunks. `f` must not touch
         /// shared state without synchronisation; use the `*Commands` parameter for structural
         /// changes.
         pub fn parEach(self: Self, comptime f: anytype) void {
-            self.parEachMin(f, 1024);
+            self.parEachImpl({}, f, 1024, false);
+        }
+
+        /// `parEach` with caller data, see `eachCtx`. `ctx` is copied once and every worker gets the
+        /// same value, so it must be safe to read from all threads at once.
+        pub fn parEachCtx(self: Self, ctx: anytype, comptime f: anytype) void {
+            self.parEachImpl(ctx, f, 1024, true);
         }
 
         /// `parEach` for rows that cost a lot: a job gets at least `min_rows` rows (when the
         /// pieces are that small) instead of 1024, so a few hundred heavy rows still spread over
         /// the workers.
         pub fn parEachMin(self: Self, comptime f: anytype, min_rows: u32) void {
+            self.parEachImpl({}, f, min_rows, false);
+        }
+
+        fn parEachImpl(self: Self, ctx_val: anytype, comptime f: anytype, min_rows: u32, comptime with_ctx: bool) void {
             const w = self.world;
-            const pl = comptime plan(@TypeOf(f));
+            const pl = comptime plan(@TypeOf(f), with_ctx);
+            const JC = JobCtx(@TypeOf(ctx_val));
             const z = prof.zone("ecs.parEach");
             defer z.end();
             self.refresh();
@@ -453,7 +482,7 @@ pub fn Query(comptime terms: anytype) type {
 
             const Thunk = struct {
                 fn run(ctx_ptr: *anyopaque, job: u32, thread: u32) void {
-                    const ctx: *JobCtx = @ptrCast(@alignCast(ctx_ptr));
+                    const ctx: *JC = @ptrCast(@alignCast(ctx_ptr));
                     const q = ctx.q;
                     const world = ctx.w;
                     const prefix = q.state.prefix.items;
@@ -477,12 +506,12 @@ pub fn Query(comptime terms: anytype) type {
                         const piece = flat - prefix[mi];
                         const ch = a.chunks.items[piece / per];
                         const row0 = (piece % per) * a.piece_rows;
-                        runChunk(f, pl, ch, row0, @min(ch.count, row0 + a.piece_rows), &matches[mi], flat, cmd);
+                        runChunk(f, pl, ctx.user, ch, row0, @min(ch.count, row0 + a.piece_rows), &matches[mi], flat, cmd);
                         flat += 1;
                     }
                 }
             };
-            var ctx: JobCtx = .{ .q = self, .w = w, .batch = batch, .total = total, .sys = prof.current_sys };
+            var ctx: JC = .{ .q = self, .w = w, .batch = batch, .total = total, .sys = prof.current_sys, .user = ctx_val };
             w.lockIteration();
             defer w.unlockIteration();
             w.pool.run(n_jobs, &ctx, Thunk.run);

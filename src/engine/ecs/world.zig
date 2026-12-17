@@ -470,6 +470,18 @@ pub const World = struct {
         w.schedules[pi].dirty = true;
     }
 
+    /// `addSystem` with a name: the time the system takes on whatever thread ran it is published to
+    /// the profiler after the phase as the zone `sys.<name>` (one call per tick). Parallel systems
+    /// overlap, so the zones can add up to more than the phase. Unnamed systems are not timed.
+    pub fn addSystemNamed(w: *World, comptime phase: Phase, comptime name: []const u8, comptime f: anytype) void {
+        std.debug.assert(!w.sys_running);
+        var s = system.create(w, f);
+        if (prof.enabled) s.zone_id = prof.zoneIdFor("sys." ++ name);
+        const pi = @intFromEnum(phase);
+        w.systems[pi].append(w.alloc, s) catch @panic("ecs: out of memory (systems)");
+        w.schedules[pi].dirty = true;
+    }
+
     /// Explicit script registration. Optional: a script type is also registered the first time an
     /// entity gets it. Registering in a fixed order fixes the order scripts run in.
     pub fn registerScript(w: *World, comptime T: type) void {
@@ -511,6 +523,11 @@ pub const World = struct {
         }
         if (phase == .update) script.runAll(w);
         w.sys_running = false;
+        for (w.systems[pi].items) |*s| {
+            if (s.zone_id == system.System.no_zone) continue;
+            prof.zoneAdd(s.zone_id, s.ns);
+            s.ns = 0;
+        }
         w.sync();
     }
 

@@ -84,6 +84,13 @@ pub const System = struct {
     comp_write: Mask,
     res_read: Mask,
     res_write: Mask,
+    /// Profiler zone ("sys.<name>") of a system added with `addSystemNamed`; `no_zone` otherwise.
+    zone_id: u16 = no_zone,
+    /// Nanoseconds the last run took on its thread. Written by that thread only, read by the world
+    /// after the level has finished, then cleared.
+    ns: u64 = 0,
+
+    pub const no_zone: u16 = std.math.maxInt(u16);
 
     fn conflicts(a: *const System, b: *const System) bool {
         if (a.exclusive or b.exclusive) return true;
@@ -261,5 +268,11 @@ pub fn runLevelItem(ctx_ptr: *anyopaque, idx: u32, thread: u32) void {
     prof.current_sys = s.id;
     defer prof.current_sys = prev;
     var cmd: cmds.Commands = .{ .world = ctx.w, .buf = &ctx.w.cmd_bufs[thread], .sys = s.id };
-    s.run(ctx.w, s.state, &cmd);
+    if (s.zone_id == System.no_zone) {
+        s.run(ctx.w, s.state, &cmd);
+    } else {
+        const t0 = prof.nowNs();
+        s.run(ctx.w, s.state, &cmd);
+        s.ns = prof.nowNs() -% t0;
+    }
 }

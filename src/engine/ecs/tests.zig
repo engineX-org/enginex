@@ -244,6 +244,34 @@ test "ecs: chunks give columns for manual loops" {
     try std.testing.expectEqual(@as(u32, 0), Check.bad);
 }
 
+test "ecs: eachCtx and parEachCtx hand the caller's data to every row" {
+    inline for (.{ 0, 4 }) |threads| {
+        var w = try newWorld(threads);
+        defer w.deinit();
+        const n = 20000;
+        for (0..n) |_| _ = w.spawn(.{Counter{ .n = 0 }});
+        const Params = struct { add: u32 };
+        const params = Params{ .add = 3 };
+        const q = w.query(.{*Counter});
+        q.parEachCtx(&params, struct {
+            fn f(p: *const Params, c: *Counter) void {
+                c.n += p.add;
+            }
+        }.f);
+        q.eachCtx(&params, struct {
+            fn f(p: *const Params, c: *Counter) void {
+                c.n += p.add * 10;
+            }
+        }.f);
+        var bad: usize = 0;
+        var it = q.chunks();
+        while (it.next()) |ch| for (ch.slice(Counter)) |c| {
+            bad += @intFromBool(c.n != 33);
+        };
+        try std.testing.expectEqual(@as(usize, 0), bad);
+    }
+}
+
 test "ecs: parEach visits every matching entity exactly once" {
     inline for (.{ 0, 1, 4 }) |threads| {
         var w = try newWorld(threads);

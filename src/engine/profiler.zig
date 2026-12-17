@@ -182,6 +182,10 @@ pub fn Impl(comptime on: bool, comptime Clock: type) type {
         pub inline fn zoneNamed(_: u16) Self.Zone {
             return .{};
         }
+        pub inline fn nowNs() u64 {
+            return 0;
+        }
+        pub inline fn zoneAdd(_: u16, _: u64) void {}
         pub fn zoneIdFor(_: []const u8) u16 {
             return 0;
         }
@@ -338,6 +342,20 @@ pub fn Impl(comptime on: bool, comptime Clock: type) type {
             depth = d + 1;
             if (d < max_depth) child_ns[d] = 0;
             return .{ .id = id, .t0 = Clock.now() };
+        }
+
+        /// The profiler's clock, for time taken on other threads (see `zoneAdd`).
+        pub inline fn nowNs() u64 {
+            return Clock.now();
+        }
+
+        /// Adds `ns` measured elsewhere (a worker thread) to the zone `id` of this frame as one call.
+        /// Main thread only, like the zones. The time counts as self time of the zone, and the
+        /// enclosing zone's self time is not reduced, since the work may have run in parallel.
+        pub fn zoneAdd(id: u16, ns: u64) void {
+            z_ns[id] += ns;
+            z_self[id] += ns;
+            z_calls[id] += 1;
         }
 
         pub inline fn counter(comptime name: []const u8, value: anytype) void {
@@ -556,6 +574,8 @@ pub const Zone = Real.Zone;
 pub const zone = Real.zone;
 pub const zoneNamed = Real.zoneNamed;
 pub const zoneIdFor = Real.zoneIdFor;
+pub const nowNs = Real.nowNs;
+pub const zoneAdd = Real.zoneAdd;
 pub const counter = Real.counter;
 pub const add = Real.add;
 pub const frameBegin = Real.frameBegin;
