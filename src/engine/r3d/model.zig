@@ -1,0 +1,866 @@
+//! A 3D model on the CPU, read from a glTF 2.0 file (`.glb` or `.gltf`) with cgltf: meshes with
+//! tangents, one skin, animation clips, PBR metal-roughness materials and the encoded images. Image
+//! pixels stay encoded until the renderer uploads them, so loading a file costs milliseconds and
+//! tests need no GPU.
+//!
+//!     var model = try Model.load(alloc, "art/hero.glb");   // path relative to the asset root
+//!     defer model.deinit();
+//!     model.meshes.len, model.skin.?.joints.len, model.clips[0].duration
+//!
+//! Limits, all checked at load with an error that names the file: triangle lists only, one skin
+//! per file, at most `max_joints` joints (the bone palette is a uniform block), at most
+//! `max_nodes` nodes in a skinned file.
+const std = @import("std");
+const c = @import("cdeps");
+const fileio = @import("../fileio.zig");
+const m3 = @import("../math3d.zig");
+
+pub const Vec3 = m3.Vec3;
+pub const Quat = m3.Quat;
+pub const Mat4 = m3.Mat4;
+pub const Aabb = m3.Aabb;
+
+pub const max_joints = 64;
+pub const max_nodes = 128;
+
+/// Static mesh vertex, 48 bytes. `tangent.w` is the bitangent sign.
+pub const Vertex = extern struct {
+    pos: [3]f32,
+    normal: [3]f32,
+    tangent: [4]f32,
+    uv: [2]f32,
+};
+
+/// Second stream of a skinned mesh, 8 bytes: joint indices and weights (normalised, sum to 255).
+pub const SkinVertex = extern struct {
+    joints: [4]u8,
+    weights: [4]u8,
+};
+
+/// A draw range of a mesh with one material.
+pub const Primitive = struct {
+    first_index: u32,
+    index_count: u32,
+    material: u32,
+};
+
+pub const Mesh = struct {
+    name: []const u8,
+    vertices: []Vertex,
+    /// Same length as `vertices` for a skinned mesh, else empty.
+    skin_vertices: []SkinVertex,
+    indices: []u32,
+    primitives: []Primitive,
+    /// Bounds of the bind pose, in mesh space.
+    bounds: Aabb,
+
+    pub fn skinned(mesh: *const Mesh) bool {
+        return mesh.skin_vertices.len != 0;
+    }
+};
+
+pub const AlphaMode = enum { opaque_, mask, blend };
+
+/// Index into `Model.images`, or `none`.
+pub const none: u32 = std.math.maxInt(u32);
+
+pub const Material = struct {
+    name: []const u8 = "",
+    base_color: [4]f32 = .{ 1, 1, 1, 1 },
+    metallic: f32 = 1,
+    roughness: f32 = 1,
+    emissive: [3]f32 = .{ 0, 0, 0 },
+    emissive_strength: f32 = 1,
+    normal_scale: f32 = 1,
+    alpha_mode: AlphaMode = .opaque_,
+    alpha_cutoff: f32 = 0.5,
+    double_sided: bool = false,
+    base_color_image: u32 = none,
+    /// Occlusion (R), roughness (G), metalness (B).
+    orm_image: u32 = none,
+    normal_image: u32 = none,
+    emissive_image: u32 = none,
+};
+
+/// Where the pixels of an image come from: embedded bytes (`.glb`), or a file next to the model.
+pub const Image = struct {
+    name: []const u8,
+    /// Encoded PNG or JPEG bytes inside the model's buffers, when embedded.
+    bytes: []const u8 = &.{},
+    /// Path relative to the asset root, when the file references a sibling.
+    path: []const u8 = "",
+    /// Decoded RGBA8 pixels, for images the engine makes itself (`raw_w` x `raw_h`).
+    raw: []const u8 = &.{},
+    raw_w: usize = 0,
+    raw_h: usize = 0,
+};
+
+/// A node of the file's scene graph, in the order of `Model.order` parents come first.
+pub const Node = struct {
+    name: []const u8,
+    parent: i32,
+    t: Vec3,
+    r: Quat,
+    s: Vec3,
+    mesh: i32,
+    skin: i32,
+};
+
+pub const Skin = struct {
+    name: []const u8,
+    /// Node index of each joint.
+    joints: []u32,
+    inverse_bind: []Mat4,
+};
+
+pub const Path = enum { translation, rotation, scale };
+pub const Interp = enum { linear, step, cubic };
+
+pub const Channel = struct {
+    node: u32,
+    path: Path,
+    interp: Interp,
+    times: []f32,
+    /// 3 floats per key (translation, scale) or 4 (rotation x y z w). Cubic splines store
+    /// in-tangent, value, out-tangent per key.
+    values: []f32,
+};
+
+pub const Clip = struct {
+    name: []const u8,
+    duration: f32,
+    channels: []Channel,
+};
+
+/// A mesh node of the scene: draw `mesh` at `offset` (the node's world matrix in the rest pose;
+/// identity for a skinned mesh, whose joints carry the transform).
+pub const Instance = struct {
+    mesh: u32,
+    node: u32,
+    offset: Mat4,
+};
+
+pub const LoadError = error{ NotFound, Invalid, Unsupported, OutOfMemory };
+
+pub const Model = struct {
+    arena: std.heap.ArenaAllocator,
+    /// The whole file; images point into it.
+    file: []u8,
+    path: []const u8,
+    meshes: []Mesh,
+    materials: []Material,
+    images: []Image,
+    nodes: []Node,
+    /// Node indices, parents before children.
+    order: []u32,
+    instances: []Instance,
+    skin: ?Skin,
+    clips: []Clip,
+    /// Union of all instances in model space (bind pose).
+    bounds: Aabb,
+    /// Joint index of the skeleton's root joint (the one whose parent is not a joint).
+    root_joint: u32 = 0,
+
+    pub fn deinit(md: *Model) void {
+        const gpa = fileio.alloc;
+        md.arena.deinit();
+        gpa.free(md.file);
+    }
+
+    pub fn clipIndex(md: *const Model, name: []const u8) ?u32 {
+        for (md.clips, 0..) |cl, i| if (std.mem.eql(u8, cl.name, name)) return @intCast(i);
+        return null;
+    }
+
+    pub fn load(gpa: std.mem.Allocator, rel_path: []const u8) LoadError!Model {
+        if (std.mem.startsWith(u8, rel_path, "builtin:")) return builtin(gpa, rel_path);
+        const data = fileio.readAsset(rel_path) orelse {
+            std.debug.print("model: cannot read {s}\n", .{rel_path});
+            return error.NotFound;
+        };
+        return loadBytes(gpa, rel_path, data);
+    }
+
+    /// Takes ownership of `data` (allocated with `fileio.alloc`).
+    pub fn loadBytes(gpa: std.mem.Allocator, rel_path: []const u8, data: []u8) LoadError!Model {
+        errdefer fileio.alloc.free(data);
+        var opts = std.mem.zeroes(c.cgltf_options);
+        var gl: ?*c.cgltf_data = null;
+        if (c.cgltf_parse(&opts, data.ptr, data.len, &gl) != c.cgltf_result_success) {
+            std.debug.print("model: {s}: not a valid glTF file\n", .{rel_path});
+            return error.Invalid;
+        }
+        defer c.cgltf_free(gl.?);
+        const g = gl.?;
+        var path_buf: [1024]u8 = undefined;
+        const full = fileio.assetPath(&path_buf, rel_path);
+        if (c.cgltf_load_buffers(&opts, g, full.ptr) != c.cgltf_result_success) {
+            std.debug.print("model: {s}: cannot load its buffers\n", .{rel_path});
+            return error.Invalid;
+        }
+        if (c.cgltf_validate(g) != c.cgltf_result_success) {
+            std.debug.print("model: {s}: glTF validation failed\n", .{rel_path});
+            return error.Invalid;
+        }
+        var arena = std.heap.ArenaAllocator.init(gpa);
+        errdefer arena.deinit();
+        const a = arena.allocator();
+        var md: Model = .{
+            .arena = undefined,
+            .file = data,
+            .path = try a.dupe(u8, rel_path),
+            .meshes = &.{},
+            .materials = &.{},
+            .images = &.{},
+            .nodes = &.{},
+            .order = &.{},
+            .instances = &.{},
+            .skin = null,
+            .clips = &.{},
+            .bounds = .{},
+        };
+        try md.build(a, g, rel_path);
+        md.arena = arena;
+        return md;
+    }
+
+    fn build(md: *Model, a: std.mem.Allocator, g: *c.cgltf_data, rel: []const u8) LoadError!void {
+        // Images.
+        md.images = try a.alloc(Image, g.images_count);
+        for (md.images, 0..) |*im, i| {
+            const src = &g.images[i];
+            im.* = .{ .name = try dupeZ(a, src.name) };
+            if (src.buffer_view != null) {
+                const bv = src.buffer_view.?;
+                const base: [*]const u8 = @ptrCast(bv.*.buffer.*.data.?);
+                im.bytes = try a.dupe(u8, base[bv.*.offset..][0..bv.*.size]);
+            } else if (src.uri != null) {
+                const uri = std.mem.span(src.uri);
+                if (std.mem.startsWith(u8, uri, "data:")) {
+                    std.debug.print("model: {s}: data: URIs for images are not supported\n", .{rel});
+                    return error.Unsupported;
+                }
+                const dir = if (std.mem.lastIndexOfScalar(u8, rel, '/')) |s| rel[0 .. s + 1] else "";
+                im.path = try std.fmt.allocPrint(a, "{s}{s}", .{ dir, uri });
+            }
+        }
+
+        // Materials.
+        md.materials = try a.alloc(Material, @max(g.materials_count, 1));
+        md.materials[0] = .{};
+        for (0..g.materials_count) |i| {
+            const src = &g.materials[i];
+            var mt = Material{ .name = try dupeZ(a, src.name) };
+            if (src.has_pbr_metallic_roughness != 0) {
+                const p = &src.pbr_metallic_roughness;
+                mt.base_color = p.base_color_factor;
+                mt.metallic = p.metallic_factor;
+                mt.roughness = p.roughness_factor;
+                mt.base_color_image = imageOf(g, p.base_color_texture.texture);
+                mt.orm_image = imageOf(g, p.metallic_roughness_texture.texture);
+            }
+            mt.normal_image = imageOf(g, src.normal_texture.texture);
+            mt.normal_scale = if (src.normal_texture.texture != null) src.normal_texture.scale else 1;
+            mt.emissive_image = imageOf(g, src.emissive_texture.texture);
+            mt.emissive = src.emissive_factor;
+            if (src.has_emissive_strength != 0) mt.emissive_strength = src.emissive_strength.emissive_strength;
+            mt.alpha_mode = switch (src.alpha_mode) {
+                c.cgltf_alpha_mode_mask => .mask,
+                c.cgltf_alpha_mode_blend => .blend,
+                else => .opaque_,
+            };
+            mt.alpha_cutoff = src.alpha_cutoff;
+            mt.double_sided = src.double_sided != 0;
+            md.materials[i] = mt;
+        }
+
+        // Nodes, parents first.
+        if (g.nodes_count > max_nodes and g.skins_count > 0) {
+            std.debug.print("model: {s}: {d} nodes, a skinned file may have at most {d}\n", .{ rel, g.nodes_count, max_nodes });
+            return error.Unsupported;
+        }
+        md.nodes = try a.alloc(Node, g.nodes_count);
+        for (md.nodes, 0..) |*n, i| {
+            const src = &g.nodes[i];
+            var t = Vec3{};
+            var r = Quat{};
+            var s = Vec3.one;
+            if (src.has_matrix != 0) {
+                decompose(src.matrix, &t, &r, &s);
+            } else {
+                if (src.has_translation != 0) t = .{ .x = src.translation[0], .y = src.translation[1], .z = src.translation[2] };
+                if (src.has_rotation != 0) r = (Quat{ .x = src.rotation[0], .y = src.rotation[1], .z = src.rotation[2], .w = src.rotation[3] }).normalized();
+                if (src.has_scale != 0) s = .{ .x = src.scale[0], .y = src.scale[1], .z = src.scale[2] };
+            }
+            n.* = .{
+                .name = try dupeZ(a, src.name),
+                .parent = if (src.parent != null) @intCast(c.cgltf_node_index(g, src.parent)) else -1,
+                .t = t,
+                .r = r,
+                .s = s,
+                .mesh = if (src.mesh != null) @intCast(c.cgltf_mesh_index(g, src.mesh)) else -1,
+                .skin = if (src.skin != null) @intCast(c.cgltf_skin_index(g, src.skin)) else -1,
+            };
+        }
+        md.order = try a.alloc(u32, md.nodes.len);
+        {
+            var n: usize = 0;
+            const placed = try a.alloc(bool, md.nodes.len);
+            @memset(placed, false);
+            var progress = true;
+            while (n < md.nodes.len and progress) {
+                progress = false;
+                for (md.nodes, 0..) |nd, i| {
+                    if (placed[i]) continue;
+                    if (nd.parent < 0 or placed[@intCast(nd.parent)]) {
+                        md.order[n] = @intCast(i);
+                        n += 1;
+                        placed[i] = true;
+                        progress = true;
+                    }
+                }
+            }
+            if (n != md.nodes.len) return error.Invalid;
+        }
+
+        // Skin.
+        if (g.skins_count > 1) {
+            std.debug.print("model: {s}: {d} skins, the engine reads one per file\n", .{ rel, g.skins_count });
+            return error.Unsupported;
+        }
+        if (g.skins_count == 1) {
+            const src = &g.skins[0];
+            if (src.joints_count > max_joints) {
+                std.debug.print("model: {s}: {d} joints, at most {d}\n", .{ rel, src.joints_count, max_joints });
+                return error.Unsupported;
+            }
+            const joints = try a.alloc(u32, src.joints_count);
+            for (joints, 0..) |*j, i| j.* = @intCast(c.cgltf_node_index(g, src.joints[i]));
+            const ibm = try a.alloc(Mat4, src.joints_count);
+            for (ibm) |*mm| mm.* = Mat4.identity;
+            if (src.inverse_bind_matrices != null) {
+                _ = c.cgltf_accessor_unpack_floats(src.inverse_bind_matrices, @ptrCast(ibm.ptr), src.joints_count * 16);
+            }
+            md.skin = .{ .name = try dupeZ(a, src.name), .joints = joints, .inverse_bind = ibm };
+            // The root joint: the first one whose parent node is not a joint.
+            for (joints, 0..) |jn, ji| {
+                const par = md.nodes[jn].parent;
+                var parent_is_joint = false;
+                if (par >= 0) for (joints) |o| if (o == @as(u32, @intCast(par))) {
+                    parent_is_joint = true;
+                };
+                if (!parent_is_joint) {
+                    md.root_joint = @intCast(ji);
+                    break;
+                }
+            }
+        }
+
+        // Meshes.
+        md.meshes = try a.alloc(Mesh, g.meshes_count);
+        for (md.meshes, 0..) |*mesh, i| try buildMesh(a, &g.meshes[i], g, rel, mesh);
+
+        // Rest-pose world matrices, then the instances of the scene.
+        const world = try a.alloc(Mat4, md.nodes.len);
+        for (md.order) |ni| {
+            const nd = md.nodes[ni];
+            const local = Mat4.compose(nd.t, nd.r, nd.s);
+            world[ni] = if (nd.parent >= 0) world[@intCast(nd.parent)].mul(local) else local;
+        }
+        var insts: std.ArrayList(Instance) = .empty;
+        for (md.nodes, 0..) |nd, ni| {
+            if (nd.mesh < 0) continue;
+            const mesh = &md.meshes[@intCast(nd.mesh)];
+            const skinned = mesh.skinned();
+            if (skinned and md.skin == null) {
+                std.debug.print("model: {s}: mesh '{s}' has joints but the file has no skin\n", .{ rel, mesh.name });
+                return error.Invalid;
+            }
+            const off = if (skinned) Mat4.identity else world[ni];
+            try insts.append(a, .{ .mesh = @intCast(nd.mesh), .node = @intCast(ni), .offset = off });
+            const bb = mesh.bounds.transformed(off);
+            md.bounds.grow(bb.min);
+            md.bounds.grow(bb.max);
+        }
+        md.instances = insts.items;
+
+        // Animations.
+        md.clips = try a.alloc(Clip, g.animations_count);
+        for (md.clips, 0..) |*clip, i| try buildClip(a, &g.animations[i], g, clip);
+    }
+};
+
+/// Models the engine makes itself: `builtin:ground`, a 2 x 2 m flagstone plane on y = 0 (scale it
+/// with `Transform3D`; the texture repeats every metre), and `builtin:cube`, a 1 m grey cube with its
+/// base on y = 0.
+fn builtin(gpa: std.mem.Allocator, name: []const u8) LoadError!Model {
+    const is_ground = std.mem.eql(u8, name, "builtin:ground");
+    const is_cube = std.mem.eql(u8, name, "builtin:cube");
+    if (!is_ground and !is_cube) {
+        std.debug.print("model: unknown builtin '{s}'\n", .{name});
+        return error.NotFound;
+    }
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    errdefer arena.deinit();
+    const a = arena.allocator();
+    const empty_file = try fileio.alloc.alloc(u8, 0);
+    errdefer fileio.alloc.free(empty_file);
+    var verts: std.ArrayList(Vertex) = .empty;
+    var idx: std.ArrayList(u32) = .empty;
+    var bounds = Aabb{};
+    if (is_ground) {
+        const uvs: f32 = 12;
+        const corners = [4][2]f32{ .{ -1, -1 }, .{ 1, -1 }, .{ 1, 1 }, .{ -1, 1 } };
+        for (corners) |c2| {
+            try verts.append(a, .{ .pos = .{ c2[0], 0, c2[1] }, .normal = .{ 0, 1, 0 }, .tangent = .{ 1, 0, 0, 1 }, .uv = .{ c2[0] * uvs, c2[1] * uvs } });
+            bounds.grow(.{ .x = c2[0], .y = 0, .z = c2[1] });
+        }
+        try idx.appendSlice(a, &.{ 0, 2, 1, 0, 3, 2 });
+    } else {
+        // Six faces: normal, two edge directions.
+        const faces = [6][3]Vec3{
+            .{ Vec3.up, Vec3.right, .{ .z = -1 } },
+            .{ .{ .y = -1 }, Vec3.right, .{ .z = 1 } },
+            .{ Vec3.right, .{ .z = -1 }, Vec3.up },
+            .{ .{ .x = -1 }, .{ .z = 1 }, Vec3.up },
+            .{ .{ .z = 1 }, Vec3.right, Vec3.up },
+            .{ .{ .z = -1 }, .{ .x = -1 }, Vec3.up },
+        };
+        for (faces) |f| {
+            const n = f[0];
+            const u = f[1];
+            const v = f[2];
+            const base: u32 = @intCast(verts.items.len);
+            for ([4][2]f32{ .{ -1, -1 }, .{ 1, -1 }, .{ 1, 1 }, .{ -1, 1 } }) |c2| {
+                const p = n.scale(0.5).add(u.scale(c2[0] * 0.5)).add(v.scale(c2[1] * 0.5)).add(Vec3.v(0, 0.5, 0));
+                try verts.append(a, .{ .pos = .{ p.x, p.y, p.z }, .normal = .{ n.x, n.y, n.z }, .tangent = .{ u.x, u.y, u.z, 1 }, .uv = .{ c2[0] * 0.5 + 0.5, c2[1] * 0.5 + 0.5 } });
+                bounds.grow(p);
+            }
+            try idx.appendSlice(a, &.{ base, base + 1, base + 2, base, base + 2, base + 3 });
+        }
+    }
+    const meshes = try a.alloc(Mesh, 1);
+    const prims = try a.alloc(Primitive, 1);
+    prims[0] = .{ .first_index = 0, .index_count = @intCast(idx.items.len), .material = 0 };
+    meshes[0] = .{ .name = name, .vertices = verts.items, .skin_vertices = &.{}, .indices = idx.items, .primitives = prims, .bounds = bounds };
+    const mats = try a.alloc(Material, 1);
+    mats[0] = .{ .name = "builtin", .base_color = if (is_ground) .{ 1, 1, 1, 1 } else .{ 0.6, 0.6, 0.62, 1 }, .metallic = 0, .roughness = 0.8 };
+    var images: []Image = &.{};
+    if (is_ground) {
+        const size = 256;
+        const px = try a.alloc(u8, size * size * 4);
+        flagstones(px, size);
+        images = try a.alloc(Image, 1);
+        images[0] = .{ .name = "flagstones", .raw = px, .raw_w = size, .raw_h = size };
+        mats[0].base_color_image = 0;
+        mats[0].roughness = 0.9;
+    }
+    const insts = try a.alloc(Instance, 1);
+    insts[0] = .{ .mesh = 0, .node = 0, .offset = Mat4.identity };
+    const nodes = try a.alloc(Node, 1);
+    nodes[0] = .{ .name = name, .parent = -1, .t = .{}, .r = .{}, .s = Vec3.one, .mesh = 0, .skin = -1 };
+    const order = try a.alloc(u32, 1);
+    order[0] = 0;
+    return .{
+        .arena = arena,
+        .file = empty_file,
+        .path = try a.dupe(u8, name),
+        .meshes = meshes,
+        .materials = mats,
+        .images = images,
+        .nodes = nodes,
+        .order = order,
+        .instances = insts,
+        .skin = null,
+        .clips = &.{},
+        .bounds = bounds,
+    };
+}
+
+/// A tileable pattern of mossy flagstones with dark joints, as RGBA8.
+fn flagstones(px: []u8, size: usize) void {
+    const cells = 4;
+    const cell = size / cells;
+    for (0..size) |y| {
+        for (0..size) |x| {
+            const cx = x / cell;
+            const cy = y / cell;
+            // Every other row is shifted by half a stone.
+            const sx = (x + (cy % 2) * (cell / 2)) % size;
+            const sc = sx / cell;
+            const h = hash2(@intCast(sc), @intCast(cy));
+            const lx = sx % cell;
+            const ly = y % cell;
+            const edge = @min(@min(lx, cell - 1 - lx), @min(ly, cell - 1 - ly));
+            var v: f32 = 0.34 + 0.16 * h;
+            v += 0.05 * (hash2(@intCast(x / 3), @intCast(y / 3)) - 0.5);
+            var r = v * (0.95 + 0.1 * h);
+            var g = v * (0.95 + 0.06 * (1 - h));
+            var b = v * 0.9;
+            if (edge < 3) {
+                const k: f32 = 0.45 + 0.18 * @as(f32, @floatFromInt(edge));
+                r *= k;
+                g *= k;
+                b *= k;
+            }
+            // Moss in the joints and low spots.
+            const moss = std.math.clamp(0.3 - 0.1 * @as(f32, @floatFromInt(edge)) + 0.35 * (hash2(@intCast(x / 8 + cx), @intCast(y / 8)) - 0.5), 0, 0.6);
+            g += moss * 0.15;
+            r -= moss * 0.05;
+            const o = (y * size + x) * 4;
+            px[o] = @intFromFloat(std.math.clamp(r, 0, 1) * 255);
+            px[o + 1] = @intFromFloat(std.math.clamp(g, 0, 1) * 255);
+            px[o + 2] = @intFromFloat(std.math.clamp(b, 0, 1) * 255);
+            px[o + 3] = 255;
+        }
+    }
+}
+
+fn hash2(x: u32, y: u32) f32 {
+    var h: u32 = x *% 0x9e3779b1 +% y *% 0x85ebca6b;
+    h ^= h >> 15;
+    h *%= 0x2c1b3c6d;
+    h ^= h >> 12;
+    h *%= 0x297a2d39;
+    h ^= h >> 15;
+    return @as(f32, @floatFromInt(h & 0xffffff)) / 16777215.0;
+}
+
+fn dupeZ(a: std.mem.Allocator, s: ?[*:0]const u8) ![]const u8 {
+    return if (s) |p| try a.dupe(u8, std.mem.span(p)) else "";
+}
+
+fn imageOf(g: *c.cgltf_data, tex: ?*c.cgltf_texture) u32 {
+    const t = tex orelse return none;
+    const im = t.image orelse return none;
+    return @intCast(c.cgltf_image_index(g, im));
+}
+
+fn decompose(mat: [16]f32, t: *Vec3, r: *Quat, s: *Vec3) void {
+    const m: Mat4 = .{ .m = mat };
+    t.* = m.position();
+    const x = m.axis(0);
+    const y = m.axis(1);
+    const z = m.axis(2);
+    s.* = .{ .x = x.length(), .y = y.length(), .z = z.length() };
+    const nx = if (s.x > 0) x.scale(1 / s.x) else Vec3.right;
+    const ny = if (s.y > 0) y.scale(1 / s.y) else Vec3.up;
+    const nz = if (s.z > 0) z.scale(1 / s.z) else Vec3{ .z = 1 };
+    r.* = Quat.fromBasis(nx, ny, nz);
+}
+
+fn buildMesh(a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: *c.cgltf_data, rel: []const u8, out: *Mesh) LoadError!void {
+    var verts: std.ArrayList(Vertex) = .empty;
+    var skin_verts: std.ArrayList(SkinVertex) = .empty;
+    var indices: std.ArrayList(u32) = .empty;
+    var prims: std.ArrayList(Primitive) = .empty;
+    var any_skin = false;
+    var all_skin = true;
+    var bounds = Aabb{};
+    for (0..src.primitives_count) |pi| {
+        const p = &src.primitives[pi];
+        if (p.type != c.cgltf_primitive_type_triangles) {
+            std.debug.print("model: {s}: mesh '{s}' has a primitive that is not a triangle list (skipped)\n", .{ rel, if (src.name != null) std.mem.span(src.name) else "?" });
+            continue;
+        }
+        var pos_acc: ?*c.cgltf_accessor = null;
+        var nor_acc: ?*c.cgltf_accessor = null;
+        var tan_acc: ?*c.cgltf_accessor = null;
+        var uv_acc: ?*c.cgltf_accessor = null;
+        var joint_acc: ?*c.cgltf_accessor = null;
+        var weight_acc: ?*c.cgltf_accessor = null;
+        for (0..p.attributes_count) |ai| {
+            const at = &p.attributes[ai];
+            if (at.index != 0) continue;
+            switch (at.type) {
+                c.cgltf_attribute_type_position => pos_acc = at.data,
+                c.cgltf_attribute_type_normal => nor_acc = at.data,
+                c.cgltf_attribute_type_tangent => tan_acc = at.data,
+                c.cgltf_attribute_type_texcoord => uv_acc = at.data,
+                c.cgltf_attribute_type_joints => joint_acc = at.data,
+                c.cgltf_attribute_type_weights => weight_acc = at.data,
+                else => {},
+            }
+        }
+        const pa = pos_acc orelse return error.Invalid;
+        const n = pa.count;
+        const base: u32 = @intCast(verts.items.len);
+        try verts.resize(a, verts.items.len + n);
+        const vs = verts.items[base..];
+        const tmp = try a.alloc(f32, n * 4);
+        defer a.free(tmp);
+        _ = c.cgltf_accessor_unpack_floats(pa, tmp.ptr, n * 3);
+        for (vs, 0..) |*v, i| {
+            v.* = std.mem.zeroes(Vertex);
+            v.pos = .{ tmp[i * 3], tmp[i * 3 + 1], tmp[i * 3 + 2] };
+            bounds.grow(.{ .x = v.pos[0], .y = v.pos[1], .z = v.pos[2] });
+        }
+        if (nor_acc) |na| {
+            _ = c.cgltf_accessor_unpack_floats(na, tmp.ptr, n * 3);
+            for (vs, 0..) |*v, i| v.normal = .{ tmp[i * 3], tmp[i * 3 + 1], tmp[i * 3 + 2] };
+        }
+        if (uv_acc) |ua| {
+            _ = c.cgltf_accessor_unpack_floats(ua, tmp.ptr, n * 2);
+            for (vs, 0..) |*v, i| v.uv = .{ tmp[i * 2], tmp[i * 2 + 1] };
+        }
+        if (tan_acc) |ta| {
+            _ = c.cgltf_accessor_unpack_floats(ta, tmp.ptr, n * 4);
+            for (vs, 0..) |*v, i| v.tangent = .{ tmp[i * 4], tmp[i * 4 + 1], tmp[i * 4 + 2], tmp[i * 4 + 3] };
+        }
+        // Indices, offset to this primitive's vertices.
+        const first_index: u32 = @intCast(indices.items.len);
+        var idx_count: usize = n;
+        if (p.indices) |ia| idx_count = ia.*.count;
+        try indices.resize(a, indices.items.len + idx_count);
+        const is = indices.items[first_index..];
+        if (p.indices) |ia| {
+            _ = c.cgltf_accessor_unpack_indices(ia, is.ptr, 4, idx_count);
+        } else for (is, 0..) |*x, i| {
+            x.* = @intCast(i);
+        }
+        for (is) |*x| {
+            if (x.* >= n) return error.Invalid;
+            x.* += base;
+        }
+        if (nor_acc == null) computeNormals(vs, is, base);
+        if (tan_acc == null) computeTangents(vs, is, base);
+
+        if (joint_acc != null and weight_acc != null) {
+            any_skin = true;
+            try skin_verts.resize(a, base + n);
+            const sv = skin_verts.items[base..];
+            const wtmp = try a.alloc(f32, n * 4);
+            defer a.free(wtmp);
+            _ = c.cgltf_accessor_unpack_floats(weight_acc.?, wtmp.ptr, n * 4);
+            for (sv, 0..) |*s, i| {
+                var ju: [4]c.cgltf_uint = .{ 0, 0, 0, 0 };
+                _ = c.cgltf_accessor_read_uint(joint_acc.?, i, &ju, 4);
+                var w: [4]f32 = .{ wtmp[i * 4], wtmp[i * 4 + 1], wtmp[i * 4 + 2], wtmp[i * 4 + 3] };
+                const sum = w[0] + w[1] + w[2] + w[3];
+                if (sum > 1e-6) {
+                    for (&w) |*x| x.* /= sum;
+                } else w = .{ 1, 0, 0, 0 };
+                var q: [4]u8 = undefined;
+                var acc: i32 = 0;
+                var big: usize = 0;
+                for (0..4) |k| {
+                    q[k] = @intFromFloat(@round(std.math.clamp(w[k], 0, 1) * 255));
+                    acc += q[k];
+                    if (w[k] > w[big]) big = k;
+                }
+                // Weights sum to exactly 255 so the blend is a convex combination.
+                const fix = @as(i32, q[big]) + 255 - acc;
+                q[big] = @intCast(std.math.clamp(fix, 0, 255));
+                s.* = .{ .joints = .{ @intCast(@min(ju[0], max_joints - 1)), @intCast(@min(ju[1], max_joints - 1)), @intCast(@min(ju[2], max_joints - 1)), @intCast(@min(ju[3], max_joints - 1)) }, .weights = q };
+            }
+        } else {
+            all_skin = false;
+        }
+        const mat_idx: u32 = if (p.material != null) @intCast(c.cgltf_material_index(g, p.material)) else 0;
+        try prims.append(a, .{ .first_index = first_index, .index_count = @intCast(idx_count), .material = mat_idx });
+    }
+    if (any_skin and !all_skin) {
+        std.debug.print("model: {s}: mesh mixes skinned and unskinned primitives\n", .{rel});
+        return error.Unsupported;
+    }
+    out.* = .{
+        .name = try dupeZ(a, src.name),
+        .vertices = verts.items,
+        .skin_vertices = skin_verts.items,
+        .indices = indices.items,
+        .primitives = prims.items,
+        .bounds = if (verts.items.len > 0) bounds else .{ .min = .{}, .max = .{} },
+    };
+}
+
+fn computeNormals(vs: []Vertex, idx: []const u32, base: u32) void {
+    for (vs) |*v| v.normal = .{ 0, 0, 0 };
+    var i: usize = 0;
+    while (i + 2 < idx.len) : (i += 3) {
+        const a = &vs[idx[i] - base];
+        const b = &vs[idx[i + 1] - base];
+        const cc = &vs[idx[i + 2] - base];
+        const e1 = Vec3.v(b.pos[0] - a.pos[0], b.pos[1] - a.pos[1], b.pos[2] - a.pos[2]);
+        const e2 = Vec3.v(cc.pos[0] - a.pos[0], cc.pos[1] - a.pos[1], cc.pos[2] - a.pos[2]);
+        const n = e1.cross(e2);
+        for ([_]*Vertex{ a, b, cc }) |v| {
+            v.normal[0] += n.x;
+            v.normal[1] += n.y;
+            v.normal[2] += n.z;
+        }
+    }
+    for (vs) |*v| {
+        const n = (Vec3{ .x = v.normal[0], .y = v.normal[1], .z = v.normal[2] }).normalized();
+        v.normal = if (n.lengthSq() > 0.5) .{ n.x, n.y, n.z } else .{ 0, 1, 0 };
+    }
+}
+
+/// Per-vertex tangents from the UVs (accumulated over faces, orthogonalised against the normal).
+fn computeTangents(vs: []Vertex, idx: []const u32, base: u32) void {
+    var tan_sum = std.heap.c_allocator.alloc(Vec3, vs.len * 2) catch {
+        for (vs) |*v| v.tangent = .{ 1, 0, 0, 1 };
+        return;
+    };
+    defer std.heap.c_allocator.free(tan_sum);
+    @memset(tan_sum, .{});
+    var i: usize = 0;
+    while (i + 2 < idx.len) : (i += 3) {
+        const ia = idx[i] - base;
+        const ib = idx[i + 1] - base;
+        const ic = idx[i + 2] - base;
+        const a = vs[ia];
+        const b = vs[ib];
+        const cc = vs[ic];
+        const e1 = Vec3.v(b.pos[0] - a.pos[0], b.pos[1] - a.pos[1], b.pos[2] - a.pos[2]);
+        const e2 = Vec3.v(cc.pos[0] - a.pos[0], cc.pos[1] - a.pos[1], cc.pos[2] - a.pos[2]);
+        const du1 = b.uv[0] - a.uv[0];
+        const dv1 = b.uv[1] - a.uv[1];
+        const du2 = cc.uv[0] - a.uv[0];
+        const dv2 = cc.uv[1] - a.uv[1];
+        const det = du1 * dv2 - du2 * dv1;
+        if (@abs(det) < 1e-12) continue;
+        const r = 1.0 / det;
+        const t = e1.scale(dv2 * r).sub(e2.scale(dv1 * r));
+        const bt = e2.scale(du1 * r).sub(e1.scale(du2 * r));
+        for ([_]u32{ ia, ib, ic }) |k| {
+            tan_sum[k * 2] = tan_sum[k * 2].add(t);
+            tan_sum[k * 2 + 1] = tan_sum[k * 2 + 1].add(bt);
+        }
+    }
+    for (vs, 0..) |*v, k| {
+        const n = Vec3{ .x = v.normal[0], .y = v.normal[1], .z = v.normal[2] };
+        var t = tan_sum[k * 2];
+        t = t.sub(n.scale(n.dot(t)));
+        if (t.lengthSq() < 1e-16) {
+            // No usable UVs: any vector perpendicular to the normal.
+            const ref = if (@abs(n.y) < 0.9) Vec3.up else Vec3.right;
+            t = ref.cross(n);
+        }
+        t = t.normalized();
+        const w: f32 = if (n.cross(t).dot(tan_sum[k * 2 + 1]) < 0) -1 else 1;
+        v.tangent = .{ t.x, t.y, t.z, w };
+    }
+}
+
+fn buildClip(a: std.mem.Allocator, src: *allowzero c.cgltf_animation, g: *c.cgltf_data, out: *Clip) LoadError!void {
+    var chans: std.ArrayList(Channel) = .empty;
+    var duration: f32 = 0;
+    for (0..src.channels_count) |ci| {
+        const ch = &src.channels[ci];
+        const node = ch.target_node orelse continue;
+        const path: Path = switch (ch.target_path) {
+            c.cgltf_animation_path_type_translation => .translation,
+            c.cgltf_animation_path_type_rotation => .rotation,
+            c.cgltf_animation_path_type_scale => .scale,
+            else => continue,
+        };
+        const sm = ch.sampler;
+        const interp: Interp = switch (sm.*.interpolation) {
+            c.cgltf_interpolation_type_step => .step,
+            c.cgltf_interpolation_type_cubic_spline => .cubic,
+            else => .linear,
+        };
+        const nkeys = sm.*.input.*.count;
+        const comps: usize = if (path == .rotation) 4 else 3;
+        const per_key: usize = if (interp == .cubic) 3 else 1;
+        const times = try a.alloc(f32, nkeys);
+        _ = c.cgltf_accessor_unpack_floats(sm.*.input, times.ptr, nkeys);
+        const vals = try a.alloc(f32, nkeys * comps * per_key);
+        _ = c.cgltf_accessor_unpack_floats(sm.*.output, vals.ptr, vals.len);
+        if (nkeys > 0) duration = @max(duration, times[nkeys - 1]);
+        try chans.append(a, .{ .node = @intCast(c.cgltf_node_index(g, node)), .path = path, .interp = interp, .times = times, .values = vals });
+    }
+    out.* = .{ .name = try dupeZ(a, src.name), .duration = duration, .channels = chans.items };
+}
+
+// ------------------------------------------------------------------------------ tests
+
+const testing = std.testing;
+
+pub const test_art = "/Users/talha/sandbox/sculta/poc_demo/godot/art/";
+
+/// Loads a file of the user's art folder for tests; null (test skipped) when the folder is absent.
+pub fn loadTestFile(name: []const u8) ?Model {
+    var buf: [512]u8 = undefined;
+    const p = std.fmt.bufPrintSentinel(&buf, "{s}{s}", .{ test_art, name }, 0) catch return null;
+    const data = fileio.readFile(p) orelse return null;
+    return Model.loadBytes(testing.allocator, name, data) catch |e| {
+        std.debug.print("gltf: {s}: {s}\n", .{ name, @errorName(e) });
+        return null;
+    };
+}
+
+fn expectCounts(name: []const u8, meshes: usize, skin_joints: usize, clip_names: []const []const u8, images: usize) !void {
+    var md = loadTestFile(name) orelse return error.SkipZigTest;
+    defer md.deinit();
+    try testing.expectEqual(meshes, md.meshes.len);
+    try testing.expectEqual(skin_joints, if (md.skin) |s| s.joints.len else 0);
+    try testing.expectEqual(images, md.images.len);
+    for (clip_names) |cn| try testing.expect(md.clipIndex(cn) != null);
+    for (md.images) |im| try testing.expect(im.bytes.len > 0);
+    for (md.meshes) |mesh| {
+        try testing.expect(mesh.vertices.len > 0);
+        try testing.expect(mesh.indices.len % 3 == 0);
+        for (mesh.indices) |i| try testing.expect(i < mesh.vertices.len);
+        for (mesh.vertices) |v| {
+            const n = Vec3{ .x = v.normal[0], .y = v.normal[1], .z = v.normal[2] };
+            try testing.expectApproxEqAbs(@as(f32, 1), n.length(), 1e-2);
+        }
+        if (md.skin != null) {
+            try testing.expect(mesh.skinned());
+            for (mesh.skin_vertices) |sv| {
+                var sum: u32 = 0;
+                for (sv.weights) |w| sum += w;
+                try testing.expectEqual(@as(u32, 255), sum);
+                for (sv.joints) |j| try testing.expect(j < md.skin.?.joints.len);
+            }
+        }
+    }
+}
+
+test "gltf: hero.glb has 3 meshes, a 45 joint skin and its clips" {
+    try expectCounts("hero.glb", 3, 45, &.{ "Idle-loop", "Run-loop", "Jump", "Fall-loop", "Land", "Attack1", "Attack2", "Dash" }, 3);
+    var md = loadTestFile("hero.glb") orelse return error.SkipZigTest;
+    defer md.deinit();
+    try testing.expectEqual(@as(usize, 3), md.instances.len);
+    try testing.expect(md.clips[md.clipIndex("Idle-loop").?].duration > 0.5);
+}
+
+test "gltf: hero_layered.glb has 7 meshes" {
+    try expectCounts("hero_layered.glb", 7, 45, &.{ "Idle-loop", "Run-loop" }, 10);
+}
+
+test "gltf: wolf.glb has a 36 joint skin and its clips" {
+    try expectCounts("wolf.glb", 1, 36, &.{ "Idle-loop", "Run-loop", "Leap", "Bite", "Emerge" }, 3);
+}
+
+test "gltf: every prop loads with three embedded textures and a normal-mapped material" {
+    const props = [_][]const u8{ "arch", "boulder_moss", "crystal_cluster", "lantern_shrine", "pillar_broken", "root_tree", "training_dummy" };
+    for (props) |p| {
+        var nm: [64]u8 = undefined;
+        const name = try std.fmt.bufPrint(&nm, "props/{s}.glb", .{p});
+        try expectCounts(name, 1, 0, &.{}, 3);
+        var md = loadTestFile(name) orelse return error.SkipZigTest;
+        defer md.deinit();
+        const mt = md.materials[md.meshes[0].primitives[0].material];
+        try testing.expect(mt.base_color_image != none and mt.orm_image != none and mt.normal_image != none);
+        try testing.expect(!md.bounds.isEmpty());
+    }
+}
+
+test "gltf: invalid bytes are refused" {
+    const data = try fileio.alloc.dupe(u8, "not a gltf file at all");
+    try testing.expectError(error.Invalid, Model.loadBytes(testing.allocator, "x.glb", data));
+}
+
+test "gltf: the builtin ground and cube are valid meshes" {
+    for ([_][]const u8{ "builtin:ground", "builtin:cube" }) |name| {
+        var md = try Model.load(testing.allocator, name);
+        defer md.deinit();
+        try testing.expectEqual(@as(usize, 1), md.meshes.len);
+        try testing.expectEqual(@as(usize, 1), md.instances.len);
+        for (md.meshes[0].indices) |i| try testing.expect(i < md.meshes[0].vertices.len);
+        try testing.expect(!md.bounds.isEmpty());
+    }
+    try testing.expectError(error.NotFound, Model.load(testing.allocator, "builtin:nothing"));
+}

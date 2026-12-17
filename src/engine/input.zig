@@ -63,6 +63,19 @@ pub fn onEvent(ev: *const sapp.Event) void {
             keys_down[i] = false;
             key_released[i] = true;
         },
+        .MOUSE_MOVE => {
+            mouse_x = ev.mouse_x;
+            mouse_y = ev.mouse_y;
+            mouse_dx_acc += ev.mouse_dx;
+            mouse_dy_acc += ev.mouse_dy;
+        },
+        .MOUSE_SCROLL => mouse_scroll_acc += ev.scroll_y,
+        .MOUSE_DOWN => if (ev.mouse_button != .INVALID) {
+            mouse_buttons |= @as(u8, 1) << @intCast(@intFromEnum(ev.mouse_button));
+        },
+        .MOUSE_UP => if (ev.mouse_button != .INVALID) {
+            mouse_buttons &= ~(@as(u8, 1) << @intCast(@intFromEnum(ev.mouse_button)));
+        },
         .UNFOCUSED => {
             for (0..KEYS) |i| {
                 if (keys_down[i]) key_released[i] = true;
@@ -71,6 +84,43 @@ pub fn onEvent(ev: *const sapp.Event) void {
         },
         else => {},
     }
+}
+
+// ----------------------------------------------------------------------------- mouse
+
+var mouse_x: f32 = 0;
+var mouse_y: f32 = 0;
+var mouse_dx_acc: f32 = 0;
+var mouse_dy_acc: f32 = 0;
+var mouse_scroll_acc: f32 = 0;
+var mouse_buttons: u8 = 0;
+var mouse_dx_tick: f32 = 0;
+var mouse_dy_tick: f32 = 0;
+var mouse_scroll_tick: f32 = 0;
+
+/// Mouse movement in pixels during the last tick. Only reported while the pointer is locked
+/// (`lockMouse(true)`): sokol_app gives raw deltas then.
+pub fn mouseDelta() m.Vec2 {
+    return .{ .x = mouse_dx_tick, .y = mouse_dy_tick };
+}
+
+/// Scroll wheel steps during the last tick.
+pub fn mouseScroll() f32 {
+    return mouse_scroll_tick;
+}
+
+pub fn mousePos() m.Vec2 {
+    return .{ .x = mouse_x, .y = mouse_y };
+}
+
+/// Mouse button `i` (0 left, 1 right, 2 middle) is down.
+pub fn mouseDown(i: u3) bool {
+    return mouse_buttons & (@as(u8, 1) << i) != 0;
+}
+
+/// Hides the pointer and reports raw movement (mouse look). Does nothing in headless runs.
+pub fn lockMouse(on: bool) void {
+    if (!@import("gfx.zig").headless) sapp.lockMouse(on);
 }
 
 pub fn keyDown(k: Key) bool {
@@ -86,6 +136,12 @@ pub fn keyJustPressed(k: Key) bool {
 /// Engine hook, once per tick before the game runs.
 pub fn beginTick() void {
     gamepad.poll();
+    mouse_dx_tick = mouse_dx_acc;
+    mouse_dy_tick = mouse_dy_acc;
+    mouse_scroll_tick = mouse_scroll_acc;
+    mouse_dx_acc = 0;
+    mouse_dy_acc = 0;
+    mouse_scroll_acc = 0;
 }
 
 /// Engine hook, once per tick after the game ran: keyboard latches are consumed.

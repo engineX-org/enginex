@@ -10,9 +10,14 @@ const shd_composite = @import("../shaders/composite.glsl.zig");
 const shd_fog = @import("../shaders/fog.glsl.zig");
 const shd_post = @import("../shaders/post.glsl.zig");
 const shd_bloom = @import("../shaders/bloom.glsl.zig");
+const shd_pbr = @import("../shaders/pbr.glsl.zig");
+const shd_tonemap = @import("../shaders/tonemap.glsl.zig");
 const reflect = @import("../material/reflect.zig");
 
 pub const BlendMode = enum { none, alpha, add, premul };
+
+/// Which triangles of a mesh are skipped: `back` those that face away from the camera.
+pub const Cull = enum { back, front, none };
 
 /// Where a uniform field gets its value.
 pub const FieldKind = union(enum) {
@@ -77,12 +82,17 @@ pub const Kind = enum {
     /// A quad over the whole canvas, recorded in a canvas with `Canvas.effect`. The shader takes
     /// position and uv attributes.
     inline_quad,
+    /// Meshes of the 3D renderer: a static mesh with per-instance matrices.
+    mesh_static,
+    /// Meshes with a skin: the bone palette of the entity's `Animator`.
+    mesh_skinned,
 };
 
 pub const EffectDesc = struct {
     name: []const u8,
     kind: Kind,
     blend: BlendMode = .none,
+    cull: Cull = .back,
     textures: []const TexSlot = &.{},
     sampler_slot: u8 = 0,
     blocks: []const Block,
@@ -110,6 +120,8 @@ const refl_composite = reflect.comptimeFile("composite.glsl", @embedFile("../sha
 const refl_post = reflect.comptimeFile("post.glsl", @embedFile("../shaders/post.glsl"));
 const refl_bloom = reflect.comptimeFile("bloom.glsl", @embedFile("../shaders/bloom.glsl"));
 const refl_fog = reflect.comptimeFile("fog.glsl", @embedFile("../shaders/fog.glsl"));
+const refl_pbr = reflect.comptimeFile("pbr.glsl", @embedFile("../shaders/pbr.glsl"));
+const refl_tonemap = reflect.comptimeFile("tonemap.glsl", @embedFile("../shaders/tonemap.glsl"));
 
 /// A shader program a material can name: its reflection and, when the binary has it, the
 /// precompiled shader.
@@ -128,6 +140,9 @@ pub const builtin_programs = [_]ProgramEntry{
     .{ .name = "bloom_blur", .info = refl_bloom.find("bloom_blur").?, .shader = shd_bloom.bloomBlurShaderDesc, .file = "bloom.glsl" },
     .{ .name = "bloom_final", .info = refl_bloom.find("bloom_final").?, .shader = shd_bloom.bloomFinalShaderDesc, .file = "bloom.glsl" },
     .{ .name = "fog", .info = refl_fog.find("fog").?, .shader = shd_fog.fogShaderDesc, .file = "fog.glsl" },
+    .{ .name = "tonemap", .info = refl_tonemap.find("tonemap").?, .shader = shd_tonemap.tonemapShaderDesc, .file = "tonemap.glsl" },
+    .{ .name = "pbr", .info = refl_pbr.find("pbr").?, .shader = shd_pbr.pbrShaderDesc, .file = "pbr.glsl" },
+    .{ .name = "pbr_skinned", .info = refl_pbr.find("pbr_skinned").?, .shader = shd_pbr.pbrSkinnedShaderDesc, .file = "pbr.glsl" },
 };
 
 comptime {
@@ -136,6 +151,8 @@ comptime {
     checkProgram(refl_post.find("post").?, shd_post);
     checkProgram(refl_fog.find("fog").?, shd_fog);
     checkProgram(refl_bloom.find("bloom_down").?, shd_bloom);
+    checkProgram(refl_tonemap.find("tonemap").?, shd_tonemap);
+    checkProgram(refl_pbr.find("pbr").?, shd_pbr);
 }
 
 fn checkProgram(comptime p: *const reflect.Program, comptime mod: type) void {

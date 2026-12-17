@@ -37,7 +37,7 @@ pub const max_blocks = 3;
 pub const max_members = 16;
 pub const max_images = 8;
 pub const max_samplers = 2;
-pub const max_attrs = 8;
+pub const max_attrs = 12;
 
 pub const Stage = enum { vs, fs };
 
@@ -225,6 +225,8 @@ pub fn parse(out: *File, file: []const u8, src: []const u8, d: *Diag) ParseError
     // A block spans lines; `open` is set while inside its braces.
     var open: ?*Block = null;
     var cursor: u16 = 0;
+    // Inside the braces of an engine block (`sys_*`): nothing to read until the closing brace.
+    var skip_block = false;
     while (lines.next()) |raw| {
         line_no += 1;
         var line = raw;
@@ -236,6 +238,10 @@ pub fn parse(out: *File, file: []const u8, src: []const u8, d: *Diag) ParseError
         }
         const t = std.mem.trim(u8, line, " \t");
         if (t.len == 0) continue;
+        if (skip_block) {
+            if (std.mem.indexOfScalar(u8, t, '}') != null) skip_block = false;
+            continue;
+        }
 
         if (t[0] == '@') {
             var it = std.mem.tokenizeAny(u8, t, " \t");
@@ -304,7 +310,14 @@ pub fn parse(out: *File, file: []const u8, src: []const u8, d: *Diag) ParseError
             var it = std.mem.tokenizeAny(u8, t[ui + "uniform".len ..], " \t;{");
             const first = it.next() orelse "";
             const second = it.next() orelse "";
-            if (std.mem.startsWith(u8, first, "texture")) {
+            if (std.mem.startsWith(u8, first, "sys_") and std.mem.indexOfScalar(u8, t, '{') != null) {
+                // A uniform block the engine fills (a mesh pass's camera, lights, bones): not part
+                // of what a material sees.
+                if (std.mem.indexOfScalar(u8, t, '}') == null) skip_block = true;
+                continue;
+            }
+            if (std.mem.startsWith(u8, second, "sys_") and (std.mem.startsWith(u8, first, "texture") or std.mem.startsWith(u8, first, "utexture") or std.mem.eql(u8, first, "sampler"))) continue;
+            if (std.mem.startsWith(u8, first, "texture") or std.mem.startsWith(u8, first, "utexture")) {
                 if (sec.n_images == max_images) {
                     d.print("{s}:{d}: more than {d} textures\n", .{ file, line_no, max_images });
                     return error.InvalidShader;

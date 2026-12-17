@@ -100,6 +100,21 @@ pub const FullscreenStep = struct {
     inputs: [max_inputs]InputUse,
 };
 
+pub const none_effect: u16 = 0xffff;
+
+/// A pass of the 3D renderer (`r3d`). The meshes, lights and views of the frame come from there.
+pub const Scene3DStep = struct {
+    stage: schema.Stage3D,
+    color: ?AttachUse = null,
+    depth: ?AttachUse = null,
+    n_reads: u8 = 0,
+    /// Image slots of the targets the pass samples (shadow maps).
+    reads: [4]u16 = @splat(0),
+    /// Registry index of the material for static and for skinned meshes, or `none_effect`.
+    material: u16 = none_effect,
+    skinned_material: u16 = none_effect,
+};
+
 pub const PresentStep = struct {
     effect: u16,
     blend: fx.BlendMode,
@@ -123,6 +138,7 @@ pub const Step = struct {
     data: Data,
 
     pub const Data = union(enum) {
+        scene3d: Scene3DStep,
         canvas: CanvasStep,
         lights: LightsStep,
         fullscreen: FullscreenStep,
@@ -362,6 +378,55 @@ pub fn compile(
             }
         }
 
+        /// A mesh material by name; `what` says which field of the pass it is.
+        fn meshMaterial(c: @This(), reg_: []const fx.EffectDesc, what: []const u8, name: []const u8) ?u16 {
+            if (name.len == 0) {
+                c.bad("needs a '{s}'", .{what});
+                return null;
+            }
+            for (reg_, 0..) |e, i| if (std.mem.eql(u8, e.name, name)) {
+                if (e.kind != .mesh_static and e.kind != .mesh_skinned) {
+                    c.bad("{s} '{s}' is not a mesh material (its layout must be .static_mesh or .skinned_mesh)", .{ what, name });
+                    return null;
+                }
+                const want_skinned = std.mem.eql(u8, what, "skinned_material");
+                if ((e.kind == .mesh_skinned) != want_skinned) {
+                    c.bad("{s} '{s}' has the wrong layout (use {s})", .{ what, name, if (want_skinned) ".skinned_mesh" else ".static_mesh" });
+                    return null;
+                }
+                return @intCast(i);
+            };
+            c.diag.print("{s}: passes[{d}] '{s}': unknown material '{s}'\n", .{ c.file, c.i, c.name, name });
+            c.ok.* = false;
+            return null;
+        }
+
+        fn depthTarget(c: @This(), what: []const u8, name: []const u8) ?usize {
+            if (name.len == 0) {
+                c.bad("needs a '{s}' target", .{what});
+                return null;
+            }
+            const t = c.target(what, name) orelse return null;
+            if (c.graph.targets[t].format != .depth) {
+                c.bad("{s} '{s}' must have format .depth", .{ what, name });
+                return null;
+            }
+            return t;
+        }
+
+        fn colorTarget(c: @This(), name: []const u8) ?usize {
+            if (name.len == 0) {
+                c.bad("needs a 'color' target", .{});
+                return null;
+            }
+            const t = c.target("color", name) orelse return null;
+            if (c.graph.targets[t].format == .depth) {
+                c.bad("color '{s}' must not have format .depth", .{name});
+                return null;
+            }
+            return t;
+        }
+
         fn effectOf(c: @This(), reg_: []const fx.EffectDesc, effect_name: []const u8, material: []const u8) ?u16 {
             if (effect_name.len > 0 and material.len > 0) {
                 c.bad("give either 'effect' or 'material', not both", .{});
@@ -444,6 +509,30 @@ pub fn compile(
     for (graph.passes, 0..) |p, i| {
         const c = P{ .file = file, .graph = graph, .diag = diag, .ok = &ok, .written = tgt_written, .i = i, .name = p.name };
         switch (p.kind) {
+            .scene3d => |sp| {
+                const needs_color = sp.stage == .opaque_pass or sp.stage == .transparent_pass;
+                const needs_depth = sp.stage != .light_binning;
+                if (!needs_color and sp.color.len > 0) c.bad("stage {s} draws no colour: remove 'color'", .{@tagName(sp.stage)});
+                if (!needs_depth and sp.depth.len > 0) c.bad("stage {s} draws no depth: remove 'depth'", .{@tagName(sp.stage)});
+                if (sp.reads.len > 4) c.bad("at most 4 'reads'", .{});
+                for (sp.reads) |rn| {
+                    const t = c.target("read", rn) orelse continue;
+                    if (!tgt_written[t]) c.bad("reads target '{s}' before any pass writes it", .{rn});
+                }
+                if (needs_color) {
+                    _ = c.meshMaterial(reg, "material", sp.material);
+                    if (sp.skinned_material.len > 0) _ = c.meshMaterial(reg, "skinned_material", sp.skinned_material);
+                }
+                const color_t: ?usize = if (needs_color) c.colorTarget(sp.color) else null;
+                const depth_t: ?usize = if (needs_depth) c.depthTarget("depth", sp.depth) else null;
+                for (sp.reads) |rn| {
+                    const t = find(schema.Target, graph.targets, rn) orelse continue;
+                    if (color_t != null and color_t.? == t) c.bad("reads target '{s}', which the pass also draws into", .{rn});
+                    if (depth_t != null and depth_t.? == t) c.bad("reads target '{s}', which the pass also draws into", .{rn});
+                }
+                if (color_t) |t| c.write(t, true);
+                if (depth_t) |t| c.write(t, true);
+            },
             .canvas => |cp| {
                 if (find(schema.Layer, graph.layers, cp.layer) == null) {
                     diag.print("{s}: passes[{d}] '{s}': unknown layer '{s}'", .{ file, i, p.name, cp.layer });
@@ -511,6 +600,28 @@ pub fn compile(
             const zone = zoneFor(p.name);
             var st = Step{ .output = @intCast(o), .pass = @intCast(pi), .zone = zone, .data = undefined };
             switch (p.kind) {
+                .scene3d => |sp| {
+                    var ss = Scene3DStep{ .stage = sp.stage };
+                    if (sp.color.len > 0) {
+                        const t = find(schema.Target, graph.targets, sp.color).?;
+                        ss.color = .{ .slot = @intCast(o * nt + t) };
+                        touch(use, o * nt + t, idx, true);
+                    }
+                    if (sp.depth.len > 0) {
+                        const t = find(schema.Target, graph.targets, sp.depth).?;
+                        ss.depth = .{ .slot = @intCast(o * nt + t) };
+                        touch(use, o * nt + t, idx, true);
+                    }
+                    for (sp.reads, 0..) |rn, k| {
+                        const t = find(schema.Target, graph.targets, rn).?;
+                        ss.reads[k] = @intCast(o * nt + t);
+                        touch(use, o * nt + t, idx, false);
+                    }
+                    ss.n_reads = @intCast(sp.reads.len);
+                    if (sp.material.len > 0) ss.material = @intCast(find(fx.EffectDesc, reg, sp.material).?);
+                    if (sp.skinned_material.len > 0) ss.skinned_material = @intCast(find(fx.EffectDesc, reg, sp.skinned_material).?);
+                    st.data = .{ .scene3d = ss };
+                },
                 .canvas => |cp| {
                     const li = find(schema.Layer, graph.layers, cp.layer).?;
                     const cid: u16 = @intCast(li * max_outputs + if (graph.layers[li].per_output) o else 0);
@@ -606,6 +717,11 @@ pub fn compile(
     @memset(done, false);
     for (steps) |*st| {
         switch (st.data) {
+            .scene3d => |*ss| {
+                for (ss.reads[0..ss.n_reads]) |*r| r.* = inst_slot[r.*];
+                if (ss.color) |*cu| resolve(cu, inst_slot, done, graph, nt);
+                if (ss.depth) |*du| resolve(du, inst_slot, done, graph, nt);
+            },
             .canvas => |*cs| for (cs.targets[0..cs.n_targets]) |*tu| resolve(tu, inst_slot, done, graph, nt),
             .lights => |*ls| resolve(&ls.target, inst_slot, done, graph, nt),
             .fullscreen => |*fs| {
@@ -744,6 +860,11 @@ fn touch(use: []Use, inst: usize, step: u32, write: bool) void {
 fn collectInstances(st: *const Step, buf: []usize, n: *usize) void {
     n.* = 0;
     switch (st.data) {
+        .scene3d => |ss| {
+            for (ss.reads[0..ss.n_reads]) |r| push(buf, n, r);
+            if (ss.color) |cu| push(buf, n, cu.slot);
+            if (ss.depth) |du| push(buf, n, du.slot);
+        },
         .canvas => |cs| for (cs.targets[0..cs.n_targets]) |t| push(buf, n, t.slot),
         .lights => |ls| push(buf, n, ls.target.slot),
         .fullscreen => |fs| {
@@ -811,7 +932,7 @@ fn attachments(st: *const Step) ?AttachList {
             l.items[0] = fs.target;
             l.n = 1;
         },
-        .present => return null,
+        .present, .scene3d => return null,
     }
     return l;
 }

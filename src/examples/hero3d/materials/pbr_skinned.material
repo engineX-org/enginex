@@ -1,0 +1,14 @@
+.{
+    .shader = "pbr_skinned",
+    .note = "Skinned meshes: the same shading, with the bone palette of the entity's Animator.",
+    .layout = .skinned_mesh,
+    .params = .{
+        .{ .name = "base_color", .value = .{ 1, 1, 1, 1 } },
+        .{ .name = "emissive", .value = .{ 0, 0, 0 } },
+        .{ .name = "emissive_strength", .value = .{1} },
+        .{ .name = "metallic", .value = .{1} },
+        .{ .name = "roughness", .value = .{1} },
+        .{ .name = "normal_scale", .value = .{1} },
+        .{ .name = "occlusion", .value = .{1} },
+    },
+}

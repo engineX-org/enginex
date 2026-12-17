@@ -1,0 +1,9 @@
+.{
+    .shader = "tonemap",
+    .note = "HDR to the window: exposure, ACES-style curve, sRGB encode.",
+    .params = .{
+        .{ .name = "exposure", .value = .{1.1} },
+        .{ .name = "saturation", .value = .{1.05} },
+        .{ .name = "vignette", .value = .{0.18} },
+    },
+}

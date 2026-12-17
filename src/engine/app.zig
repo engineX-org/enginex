@@ -39,6 +39,9 @@ pub const Config = struct {
     app_name: []const u8 = "Game",
     width: i32 = 1600,
     height: i32 = 900,
+    /// A window of `width` x `height` points on a high-DPI display is `dpi_scale` times larger in
+    /// pixels. false asks for one pixel per point (a 3D app that sizes its own framebuffer).
+    high_dpi: bool = true,
     headless: bool = false,
     audio: bool = true,
     bench: ?Bench = null,
@@ -272,7 +275,7 @@ pub fn run(g: Game, c: Config) u8 {
         .cleanup_cb = cleanupCb,
         .width = c.width,
         .height = c.height,
-        .high_dpi = true,
+        .high_dpi = c.high_dpi,
         .metal = .{ .disable_display_sync = !c.vsync },
         .window_title = c.title,
         .logger = if (editor_hooks) |h| h.logger else .{ .func = sokol.log.func },

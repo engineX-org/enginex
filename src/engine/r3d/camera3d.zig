@@ -1,0 +1,516 @@
+//! 3D cameras in the style of the 2D rig (`engine.camera`): a camera is an entity with `Camera3D`
+//! and a `Transform3D`, optionally steered by a rig (`ThirdPersonOrbit` or `FirstPerson`). A brain
+//! resource picks the enabled camera with the highest `priority`, blends from the previous one
+//! with the same `Blend` and `Ease` types, and hands the renderer the view.
+//!
+//!     transform.install3D(&world);
+//!     camera3d.install(&world);                       // after transform.install3D
+//!     const cam = world.spawn(.{
+//!         Transform3D{},
+//!         camera3d.Camera3D{ .fov_deg = 60 },
+//!         camera3d.ThirdPersonOrbit{ .target = hero, .pivot_offset = .{ .y = 1.4 }, .distance = 4 },
+//!     });
+//!     // each tick, before world.update: feed the rig
+//!     world.get(camera3d.ThirdPersonOrbit, cam).?.look(camera3d.pollLook(dt));
+//!     // each frame, in the renderer:
+//!     const view = camera3d.viewForRender(&world, alpha);
+//!
+//! Cameras are roots: a rig writes the world transform into `Transform3D`.
+//!
+//! Collision: a third-person camera pulls in when something stands between the pivot and where it
+//! wants to be. The engine does not know the physics world, so it calls a plain function you give
+//! the brain (`CameraBrain3D.collision`), which the physics step implements with a ray or sphere
+//! cast. It returns how far along the segment the way is free (0..1), or null when it is clear.
+const std = @import("std");
+const m = @import("../math.zig");
+const m3 = @import("../math3d.zig");
+const ecs = @import("../ecs/ecs.zig");
+const tr = @import("../transform.zig");
+const input = @import("../input.zig");
+const comps2d = @import("../camera/components.zig");
+
+const Vec3 = m3.Vec3;
+const Quat = m3.Quat;
+const Mat4 = m3.Mat4;
+const Entity = ecs.Entity;
+pub const Blend = comps2d.Blend;
+pub const Damping = comps2d.Damping;
+pub const Ease = @import("../camera/ease.zig").Ease;
+
+pub const Projection = enum { perspective, orthographic };
+
+pub const Camera3D = struct {
+    projection: Projection = .perspective,
+    /// Vertical field of view in degrees (perspective).
+    fov_deg: f32 = 60,
+    /// Half the height of the view in metres (orthographic).
+    ortho_size: f32 = 10,
+    near: f32 = 0.1,
+    far: f32 = 200,
+    /// Higher wins. Equal priorities: the camera enabled last wins.
+    priority: i32 = 0,
+    enabled: bool = true,
+    /// How the view arrives here when this camera becomes the live one.
+    blend_in: Blend = .cut,
+    rt: Runtime = .{},
+
+    pub const scene_skip = .{"rt"};
+    pub const Runtime = struct {
+        was_enabled: bool = false,
+        enabled_tick: u32 = 0,
+    };
+};
+
+/// A camera that circles a target entity. `yaw` turns about +y (0 looks along -z), `pitch` is the
+/// elevation of the camera above the pivot (positive looks down on the target). Feed it with
+/// `look` and `zoom`; the system damps the pivot's follow and the distance.
+pub const ThirdPersonOrbit = struct {
+    target: Entity = Entity.null_entity,
+    /// Added to the target's world position: the point the camera orbits (head height).
+    pivot_offset: Vec3 = .{ .y = 1.4 },
+    /// Shifts the camera sideways in its own frame (over the shoulder).
+    shoulder: f32 = 0,
+    yaw: f32 = 0,
+    pitch: f32 = 0.35,
+    distance: f32 = 4,
+    min_distance: f32 = 1,
+    max_distance: f32 = 12,
+    min_pitch_deg: f32 = -20,
+    max_pitch_deg: f32 = 80,
+    /// How the pivot follows a moving target.
+    damping: Damping = .{ .exp_per_second = 12 },
+    /// Radius of the sphere cast against the world; the camera stays this far from walls.
+    collision_radius: f32 = 0.25,
+    /// How fast the camera moves back out after a collision pulled it in, metres per second.
+    recover_speed: f32 = 6,
+    rt: Runtime = .{},
+
+    pub const scene_skip = .{"rt"};
+    pub const Runtime = struct {
+        pivot: Vec3 = .{},
+        have_pivot: bool = false,
+        /// Distance after collision.
+        eff_distance: f32 = 0,
+    };
+
+    /// Turns the camera. `d.x` is yaw (positive turns right), `d.y` pitch (positive looks down on
+    /// the target), both in radians.
+    pub fn look(o: *ThirdPersonOrbit, d: m.Vec2) void {
+        o.yaw -= d.x;
+        o.pitch = std.math.clamp(o.pitch + d.y, std.math.degreesToRadians(o.min_pitch_deg), std.math.degreesToRadians(o.max_pitch_deg));
+    }
+
+    /// Moves toward (negative) or away from (positive) the target.
+    pub fn zoom(o: *ThirdPersonOrbit, delta: f32) void {
+        o.distance = std.math.clamp(o.distance + delta, o.min_distance, o.max_distance);
+    }
+
+    /// The camera's yaw as a rotation about +y: the frame the player's movement follows.
+    pub fn yawRotation(o: *const ThirdPersonOrbit) Quat {
+        return Quat.axisAngle(Vec3.up, o.yaw);
+    }
+
+    pub fn rotation(o: *const ThirdPersonOrbit) Quat {
+        return Quat.fromEuler(-o.pitch, o.yaw, 0);
+    }
+};
+
+/// Mouse-look at the eye of the target.
+pub const FirstPerson = struct {
+    target: Entity = Entity.null_entity,
+    /// Added to the target's world position: the eye.
+    eye_offset: Vec3 = .{ .y = 1.6 },
+    yaw: f32 = 0,
+    /// Positive looks up.
+    pitch: f32 = 0,
+    min_pitch_deg: f32 = -88,
+    max_pitch_deg: f32 = 88,
+
+    /// Turns the view. `d.x` is yaw (positive turns right), `d.y` pitch (positive looks up), in radians.
+    pub fn look(f: *FirstPerson, d: m.Vec2) void {
+        f.yaw -= d.x;
+        f.pitch = std.math.clamp(f.pitch + d.y, std.math.degreesToRadians(f.min_pitch_deg), std.math.degreesToRadians(f.max_pitch_deg));
+    }
+
+    pub fn rotation(f: *const FirstPerson) Quat {
+        return Quat.fromEuler(f.pitch, f.yaw, 0);
+    }
+
+    pub fn yawRotation(f: *const FirstPerson) Quat {
+        return Quat.axisAngle(Vec3.up, f.yaw);
+    }
+};
+
+/// What the brain calls to keep a camera out of walls: a sphere of `radius` swept from `from` to
+/// `to`. Return the fraction (0..1) of the way the sphere gets before it hits something, or null
+/// when the way is clear.
+pub const CollisionFn = *const fn (ctx: ?*anyopaque, from: Vec3, to: Vec3, radius: f32) ?f32;
+
+pub const CollisionHook = struct {
+    ctx: ?*anyopaque = null,
+    cast: CollisionFn,
+};
+
+/// What the renderer needs to know about the camera.
+pub const View3D = struct {
+    pos: Vec3 = .{},
+    rot: Quat = .{},
+    fov: f32 = 1.0,
+    near: f32 = 0.1,
+    far: f32 = 200,
+    ortho: bool = false,
+    ortho_half_h: f32 = 10,
+
+    pub fn viewMatrix(v: View3D) Mat4 {
+        return Mat4.compose(v.pos, v.rot, Vec3.one).inverseAffine();
+    }
+
+    pub fn worldMatrix(v: View3D) Mat4 {
+        return Mat4.compose(v.pos, v.rot, Vec3.one);
+    }
+
+    pub fn projection(v: View3D, aspect: f32) Mat4 {
+        if (v.ortho) return Mat4.orthographic(-v.ortho_half_h * aspect, v.ortho_half_h * aspect, -v.ortho_half_h, v.ortho_half_h, v.near, v.far);
+        return Mat4.perspective(v.fov, aspect, v.near, v.far);
+    }
+
+    pub fn forward(v: View3D) Vec3 {
+        return v.rot.rotate(Vec3.forward);
+    }
+
+    pub fn mix(a: View3D, b: View3D, k: f32) View3D {
+        if (k >= 1) return b;
+        if (k <= 0) return a;
+        return .{
+            .pos = a.pos.lerp(b.pos, k),
+            .rot = Quat.slerp(a.rot, b.rot, k),
+            .fov = m.lerp(a.fov, b.fov, k),
+            .near = m.lerp(a.near, b.near, k),
+            .far = m.lerp(a.far, b.far, k),
+            .ortho = if (k < 0.5) a.ortho else b.ortho,
+            .ortho_half_h = m.lerp(a.ortho_half_h, b.ortho_half_h, k),
+        };
+    }
+};
+
+pub const CameraBrain3D = struct {
+    live: Entity = Entity.null_entity,
+    prev: View3D = .{},
+    cur: View3D = .{},
+    valid: bool = false,
+    blend: Blending = .{},
+    collision: ?CollisionHook = null,
+    /// Ticks run so far; stamps `Camera3D.rt.enabled_tick`.
+    tick: u32 = 0,
+
+    pub const Blending = struct {
+        active: bool = false,
+        from: View3D = .{},
+        t: f32 = 0,
+        seconds: f32 = 0,
+        curve: Ease = .smooth,
+    };
+
+    pub fn interpolated(b: *const CameraBrain3D, alpha: f32) View3D {
+        return View3D.mix(b.prev, b.cur, alpha);
+    }
+};
+
+/// Registers the brain and the camera system (`.post_update`). Call it after `transform.install3D`
+/// and after the systems that move the camera targets.
+pub fn install(w: *ecs.World) void {
+    if (w.resource(CameraBrain3D) != null) @panic("camera3d: install was called twice on one world");
+    w.insertResource(CameraBrain3D{});
+    w.addSystem(.post_update, update);
+}
+
+pub fn brain(w: *ecs.World) *CameraBrain3D {
+    return w.resource(CameraBrain3D).?;
+}
+
+/// The view as of the last tick, no interpolation.
+pub fn current(w: *ecs.World) View3D {
+    return brain(w).cur;
+}
+
+/// The renderer's call, once per frame: the live view `alpha` of the way through the tick.
+pub fn viewForRender(w: *ecs.World, alpha: f32) View3D {
+    return brain(w).interpolated(alpha);
+}
+
+/// Places every camera now and cuts the view.
+pub fn snap(w: *ecs.World) void {
+    run(w, 0, true);
+}
+
+pub fn update(w: *ecs.World) void {
+    run(w, w.dt, false);
+}
+
+/// Look input of one tick: the mouse (only while the pointer is locked) and the right stick of any
+/// pad, as radians for `ThirdPersonOrbit.look` and `FirstPerson.look`. x turns right, y looks down
+/// on the target (orbit); a first-person rig wants y negated.
+pub fn pollLook(dt: f32) m.Vec2 {
+    const mouse_sens: f32 = 0.0025;
+    const stick_sens: f32 = 2.8;
+    var d = input.mouseDelta().scale(mouse_sens);
+    const dz: f32 = 0.15;
+    const sx = input.gamepad.anyAxis(.right_x);
+    const sy = input.gamepad.anyAxis(.right_y);
+    if (@abs(sx) > dz) d.x += sx * stick_sens * dt;
+    if (@abs(sy) > dz) d.y += sy * stick_sens * dt;
+    return d;
+}
+
+const Cand = struct { e: Entity, cam: Camera3D, view: View3D };
+
+fn better(a: Cand, b: Cand) bool {
+    if (a.cam.priority != b.cam.priority) return a.cam.priority > b.cam.priority;
+    if (a.cam.rt.enabled_tick != b.cam.rt.enabled_tick) return a.cam.rt.enabled_tick > b.cam.rt.enabled_tick;
+    return a.e.index < b.e.index;
+}
+
+fn dampFactor(d: Damping, dt: f32, snapping: bool) f32 {
+    return if (snapping) 1 else d.factor(dt);
+}
+
+fn run(w: *ecs.World, dt: f32, snapping: bool) void {
+    const b = brain(w);
+    b.tick +%= 1;
+    var best: ?Cand = null;
+    var q = w.query(.{ *Camera3D, *tr.Transform3D }).chunks();
+    while (q.next()) |ch| {
+        const cams = ch.slice(Camera3D);
+        const xfs = ch.slice(tr.Transform3D);
+        for (ch.entities(), cams, xfs) |e, *cam, *xf| {
+            if (!cam.enabled) {
+                cam.rt.was_enabled = false;
+                continue;
+            }
+            if (!cam.rt.was_enabled) {
+                cam.rt.was_enabled = true;
+                cam.rt.enabled_tick = b.tick;
+            }
+            if (w.get(ThirdPersonOrbit, e)) |o| stepOrbit(w, b, o, xf, dt, snapping);
+            if (w.get(FirstPerson, e)) |f| stepFirstPerson(w, f, xf);
+            // A camera under a parent still reports its world transform.
+            const g = tr.computeWorld3(w, e) orelse tr.GlobalTransform3D.of(xf.*);
+            const view = View3D{
+                .pos = g.pos,
+                .rot = g.rot,
+                .fov = std.math.degreesToRadians(cam.fov_deg),
+                .near = cam.near,
+                .far = cam.far,
+                .ortho = cam.projection == .orthographic,
+                .ortho_half_h = cam.ortho_size,
+            };
+            const cand = Cand{ .e = e, .cam = cam.*, .view = view };
+            if (best == null or better(cand, best.?)) best = cand;
+        }
+    }
+    resolve(b, best, dt, snapping);
+}
+
+fn targetPoint(w: *ecs.World, target: Entity, offset: Vec3) ?Vec3 {
+    if (target.isNull() or !w.isAlive(target)) return null;
+    const g = tr.world3(w, target) orelse return null;
+    return g.pos.add(offset);
+}
+
+fn stepOrbit(w: *ecs.World, b: *CameraBrain3D, o: *ThirdPersonOrbit, xf: *tr.Transform3D, dt: f32, snapping: bool) void {
+    if (targetPoint(w, o.target, o.pivot_offset)) |want| {
+        if (!o.rt.have_pivot or snapping) {
+            o.rt.pivot = want;
+            o.rt.have_pivot = true;
+            o.rt.eff_distance = o.distance;
+        } else {
+            o.rt.pivot = o.rt.pivot.lerp(want, dampFactor(o.damping, dt, snapping));
+        }
+    }
+    if (!o.rt.have_pivot) return;
+    const rot = o.rotation();
+    const back = rot.rotate(Vec3.v(o.shoulder, 0, 1));
+    var dist = o.distance;
+    if (b.collision) |hook| {
+        const want_pos = o.rt.pivot.add(rot.rotate(Vec3.v(o.shoulder, 0, dist)));
+        if (hook.cast(hook.ctx, o.rt.pivot, want_pos, o.collision_radius)) |f| {
+            dist = std.math.clamp(dist * f, 0.05, dist);
+        }
+    }
+    // Pull in at once, ease back out.
+    if (snapping or dist < o.rt.eff_distance) {
+        o.rt.eff_distance = dist;
+    } else {
+        o.rt.eff_distance = @min(dist, o.rt.eff_distance + o.recover_speed * dt);
+    }
+    _ = back;
+    xf.pos = o.rt.pivot.add(rot.rotate(Vec3.v(o.shoulder, 0, o.rt.eff_distance)));
+    xf.rot = rot;
+}
+
+fn stepFirstPerson(w: *ecs.World, f: *FirstPerson, xf: *tr.Transform3D) void {
+    if (targetPoint(w, f.target, f.eye_offset)) |p| xf.pos = p;
+    xf.rot = f.rotation();
+}
+
+fn resolve(b: *CameraBrain3D, cand: ?Cand, dt: f32, snapping: bool) void {
+    const c = cand orelse {
+        b.live = Entity.null_entity;
+        b.prev = b.cur;
+        return;
+    };
+    var cut = snapping or !b.valid;
+    var started = false;
+    if (!b.live.eql(c.e)) {
+        if (!cut) switch (c.cam.blend_in) {
+            .cut => cut = true,
+            .ease => |e| if (e.seconds > 0) {
+                b.blend = .{ .active = true, .from = b.cur, .t = 0, .seconds = e.seconds, .curve = e.curve };
+                started = true;
+            } else {
+                cut = true;
+            },
+        };
+        b.live = c.e;
+    }
+    if (cut) b.blend.active = false;
+    var final = c.view;
+    if (b.blend.active) {
+        if (!started) b.blend.t += dt;
+        if (b.blend.t >= b.blend.seconds) {
+            b.blend.active = false;
+        } else {
+            final = View3D.mix(b.blend.from, c.view, b.blend.curve.apply(b.blend.t / b.blend.seconds));
+        }
+    }
+    b.prev = if (cut) final else b.cur;
+    b.cur = final;
+    b.valid = true;
+}
+
+// ------------------------------------------------------------------------------ tests
+
+const testing = std.testing;
+
+fn testWorld() !ecs.World {
+    @import("sokol").time.setup();
+    var w = try ecs.World.init(testing.allocator, .{ .threads = 1 });
+    tr.install3D(&w);
+    install(&w);
+    return w;
+}
+
+test "camera3d: the orbit rig keeps its distance, follows the target and clamps pitch" {
+    var w = try testWorld();
+    defer w.deinit();
+    const hero = w.spawn(.{tr.Transform3D{ .pos = Vec3.v(5, 0, 5) }});
+    const cam = w.spawn(.{
+        tr.Transform3D{},
+        Camera3D{},
+        ThirdPersonOrbit{ .target = hero, .distance = 4, .pitch = 0.3, .damping = .none, .pivot_offset = Vec3.v(0, 1, 0) },
+    });
+    w.update(1.0 / 60.0);
+    snap(&w);
+    const v = current(&w);
+    const pivot = Vec3.v(5, 1, 5);
+    try testing.expectApproxEqAbs(@as(f32, 4), v.pos.sub(pivot).length(), 1e-4);
+    // Behind the target (+z for yaw 0) and above it.
+    try testing.expect(v.pos.z > pivot.z and v.pos.y > pivot.y);
+    // The camera looks at the pivot.
+    try testing.expect(v.forward().dot(pivot.sub(v.pos).normalized()) > 0.9999);
+    // Pitch is clamped by `look`.
+    const o = w.get(ThirdPersonOrbit, cam).?;
+    o.look(m.Vec2.v(0, 100));
+    try testing.expectApproxEqAbs(std.math.degreesToRadians(@as(f32, 80)), o.pitch, 1e-5);
+    o.look(m.Vec2.v(0, -100));
+    try testing.expectApproxEqAbs(std.math.degreesToRadians(@as(f32, -20)), o.pitch, 1e-5);
+    // Following: move the target, one tick later the camera has moved by the same offset.
+    o.pitch = 0.3;
+    w.get(tr.Transform3D, hero).?.pos = Vec3.v(9, 0, 5);
+    w.update(1.0 / 60.0);
+    try testing.expectApproxEqAbs(@as(f32, 9), current(&w).pos.x, 1e-4);
+}
+
+fn wallAt3(_: ?*anyopaque, from: Vec3, to: Vec3, _: f32) ?f32 {
+    // A wall at z = 7 (the camera sits behind the pivot at z = 5, wanting z = 9).
+    if (to.z <= 7 or from.z >= 7) return null;
+    return (7 - from.z) / (to.z - from.z);
+}
+
+test "camera3d: the collision hook pulls the orbit camera in, and it eases back out" {
+    var w = try testWorld();
+    defer w.deinit();
+    const hero = w.spawn(.{tr.Transform3D{ .pos = Vec3.v(0, 0, 5) }});
+    _ = w.spawn(.{
+        tr.Transform3D{},
+        Camera3D{},
+        ThirdPersonOrbit{ .target = hero, .distance = 4, .pitch = 0, .damping = .none, .pivot_offset = .{} },
+    });
+    brain(&w).collision = .{ .cast = wallAt3 };
+    w.update(1.0 / 60.0);
+    snap(&w);
+    try testing.expectApproxEqAbs(@as(f32, 7), current(&w).pos.z, 1e-3);
+    // Remove the wall: the camera leaves at `recover_speed`, not at once.
+    brain(&w).collision = null;
+    w.update(1.0 / 60.0);
+    const z1 = current(&w).pos.z;
+    try testing.expect(z1 > 7 and z1 < 8);
+    for (0..120) |_| w.update(1.0 / 60.0);
+    try testing.expectApproxEqAbs(@as(f32, 9), current(&w).pos.z, 1e-3);
+}
+
+test "camera3d: first person clamps pitch and sits at the eye" {
+    var w = try testWorld();
+    defer w.deinit();
+    const hero = w.spawn(.{tr.Transform3D{ .pos = Vec3.v(1, 0, 2) }});
+    const cam = w.spawn(.{ tr.Transform3D{}, Camera3D{}, FirstPerson{ .target = hero, .eye_offset = Vec3.v(0, 1.7, 0) } });
+    w.update(1.0 / 60.0);
+    const f = w.get(FirstPerson, cam).?;
+    f.look(m.Vec2.v(0, 5));
+    try testing.expectApproxEqAbs(std.math.degreesToRadians(@as(f32, 88)), f.pitch, 1e-5);
+    try testing.expectApproxEqAbs(std.math.degreesToRadians(@as(f32, 88)), f.pitch, 1e-5);
+    f.pitch = 0;
+    f.look(m.Vec2.v(std.math.pi / 2.0, 0));
+    w.update(1.0 / 60.0);
+    const v = current(&w);
+    try testing.expect(v.pos.approx(Vec3.v(1, 1.7, 2), 1e-4));
+    // Turning right by a quarter from -z looks along +x.
+    try testing.expect(v.forward().approx(Vec3.v(1, 0, 0), 1e-4));
+}
+
+test "camera3d: the brain picks by priority, blends with the entered camera's blend, ties go to the newest" {
+    var w = try testWorld();
+    defer w.deinit();
+    const a = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(0, 0, 0) }, Camera3D{} });
+    w.update(1.0 / 60.0);
+    try testing.expect(brain(&w).live.eql(a));
+    const b = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(10, 0, 0) }, Camera3D{ .priority = 5, .blend_in = Blend.over(1.0) } });
+    w.update(0.5);
+    try testing.expect(brain(&w).live.eql(b));
+    // Half way through the blend the view is between the two.
+    w.update(0.25);
+    const x = current(&w).pos.x;
+    try testing.expect(x > 0.5 and x < 9.5);
+    w.update(1.0);
+    try testing.expectApproxEqAbs(@as(f32, 10), current(&w).pos.x, 1e-4);
+    // Disable b: back to a, with a's blend (a cut).
+    w.get(Camera3D, b).?.enabled = false;
+    w.update(1.0 / 60.0);
+    try testing.expect(brain(&w).live.eql(a));
+    try testing.expectApproxEqAbs(@as(f32, 0), current(&w).pos.x, 1e-4);
+    // Equal priority: the camera enabled last wins.
+    const c = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(3, 0, 0) }, Camera3D{} });
+    w.update(1.0 / 60.0);
+    try testing.expect(brain(&w).live.eql(c));
+}
+
+test "camera3d: orthographic and perspective projections map the view centre to the clip centre" {
+    const v = View3D{ .pos = Vec3.v(0, 0, 10), .fov = 1.0, .near = 1, .far = 50 };
+    const vp = v.projection(2.0).mul(v.viewMatrix());
+    const c = vp.transform4(Vec3.v(0, 0, 0));
+    try testing.expectApproxEqAbs(@as(f32, 0), c.x / c.w, 1e-5);
+    const o = View3D{ .pos = Vec3.v(0, 0, 10), .ortho = true, .ortho_half_h = 5, .near = 1, .far = 50 };
+    const oc = o.projection(2.0).mul(o.viewMatrix()).transform4(Vec3.v(10, 5, 0));
+    try testing.expectApproxEqAbs(@as(f32, 1), oc.x, 1e-5);
+    try testing.expectApproxEqAbs(@as(f32, 1), oc.y, 1e-5);
+}
