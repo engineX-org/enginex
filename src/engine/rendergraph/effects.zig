@@ -10,6 +10,7 @@ const shd_composite = @import("../shaders/composite.glsl.zig");
 const shd_fog = @import("../shaders/fog.glsl.zig");
 const shd_post = @import("../shaders/post.glsl.zig");
 const shd_bloom = @import("../shaders/bloom.glsl.zig");
+const reflect = @import("../material/reflect.zig");
 
 pub const BlendMode = enum { none, alpha, add, premul };
 
@@ -29,6 +30,8 @@ pub const FieldKind = union(enum) {
     draw: u8,
     /// The user value divided by the size in pixels of input texture `n`, per axis.
     per_texel: u8,
+    /// 1 / size in pixels of input texture `n`, per axis (a material's `sys_texel_<image>`).
+    texel: u8,
 };
 
 pub const Field = struct {
@@ -58,6 +61,14 @@ pub const TexSlot = struct {
     name: []const u8,
     /// View slot from the shader reflection (`VIEW_*`).
     view: u8,
+    /// An image file (asset path) bound instead of a render target. A graph pass gives no input
+    /// for it. Set by materials.
+    fixed: []const u8 = "",
+};
+
+pub const Sampler = struct {
+    filter: enum { linear, nearest } = .linear,
+    wrap: enum { clamp, repeat } = .clamp,
 };
 
 pub const Kind = enum {
@@ -77,10 +88,64 @@ pub const EffectDesc = struct {
     blocks: []const Block,
     /// Floats an inline draw passes (at most 8).
     draw_floats: u8 = 0,
-    shader: *const fn (sg.Backend) sg.ShaderDesc,
+    /// The precompiled shader. Null for an effect whose shader comes from the program of the same
+    /// name in `Registry.programs` (materials).
+    shader: ?*const fn (sg.Backend) sg.ShaderDesc = null,
+    /// The shader program this effect draws with; the effect's name when empty. A program is what
+    /// shader hot reload replaces.
+    program: []const u8 = "",
+    sampler: Sampler = .{},
+    /// Built from a material file; `name` is the material's path.
+    from_material: bool = false,
+
+    pub fn programName(e: *const EffectDesc) []const u8 {
+        return if (e.program.len > 0) e.program else e.name;
+    }
 };
 
-pub const max_effects = 32;
+pub const max_effects = 48;
+pub const max_programs = 24;
+
+const refl_composite = reflect.comptimeFile("composite.glsl", @embedFile("../shaders/composite.glsl"));
+const refl_post = reflect.comptimeFile("post.glsl", @embedFile("../shaders/post.glsl"));
+const refl_bloom = reflect.comptimeFile("bloom.glsl", @embedFile("../shaders/bloom.glsl"));
+const refl_fog = reflect.comptimeFile("fog.glsl", @embedFile("../shaders/fog.glsl"));
+
+/// A shader program a material can name: its reflection and, when the binary has it, the
+/// precompiled shader.
+pub const ProgramEntry = struct {
+    name: []const u8,
+    info: *const reflect.Program,
+    shader: ?*const fn (sg.Backend) sg.ShaderDesc,
+    /// The `.glsl` file, for hot reload and messages.
+    file: []const u8,
+};
+
+pub const builtin_programs = [_]ProgramEntry{
+    .{ .name = "composite", .info = refl_composite.find("composite").?, .shader = shd_composite.compositeShaderDesc, .file = "composite.glsl" },
+    .{ .name = "post", .info = refl_post.find("post").?, .shader = shd_post.postShaderDesc, .file = "post.glsl" },
+    .{ .name = "bloom_down", .info = refl_bloom.find("bloom_down").?, .shader = shd_bloom.bloomDownShaderDesc, .file = "bloom.glsl" },
+    .{ .name = "bloom_blur", .info = refl_bloom.find("bloom_blur").?, .shader = shd_bloom.bloomBlurShaderDesc, .file = "bloom.glsl" },
+    .{ .name = "bloom_final", .info = refl_bloom.find("bloom_final").?, .shader = shd_bloom.bloomFinalShaderDesc, .file = "bloom.glsl" },
+    .{ .name = "fog", .info = refl_fog.find("fog").?, .shader = shd_fog.fogShaderDesc, .file = "fog.glsl" },
+};
+
+comptime {
+    // The generated module and the reflection of the source must agree on slots and sizes.
+    checkProgram(refl_composite.find("composite").?, shd_composite);
+    checkProgram(refl_post.find("post").?, shd_post);
+    checkProgram(refl_fog.find("fog").?, shd_fog);
+    checkProgram(refl_bloom.find("bloom_down").?, shd_bloom);
+}
+
+fn checkProgram(comptime p: *const reflect.Program, comptime mod: type) void {
+    for (p.blockList()) |b| {
+        if (@field(mod, "UB_" ++ b.name) != b.slot) @compileError("reflection of " ++ p.name ++ ": block " ++ b.name ++ " has another slot in the generated module");
+    }
+    for (p.imageList()) |im| {
+        if (@field(mod, "VIEW_" ++ im.name) != im.slot) @compileError("reflection of " ++ p.name ++ ": texture " ++ im.name ++ " has another slot in the generated module");
+    }
+}
 
 /// Indices of the built-in effects in `builtin`.
 pub const Builtin = enum(u8) { composite, post, bloom_down, bloom_blur, bloom_final, fog };
@@ -118,14 +183,14 @@ pub const builtin = [_]EffectDesc{
         .blocks = &.{
             flip_vs,
             .{ .stage = .fs, .slot = shd_post.UB_fs_params, .size = @sizeOf(shd_post.FsParams), .fields = &.{
-                .{ .name = "vignette", .offset = off(shd_post.FsParams, "a") + 0, .count = 1, .default = .{ 0.5, 0, 0, 0 } },
-                .{ .name = "grain", .offset = off(shd_post.FsParams, "a") + 4, .count = 1, .default = .{ 0.03, 0, 0, 0 } },
-                .{ .name = "danger", .offset = off(shd_post.FsParams, "a") + 8, .count = 1 },
-                .{ .name = "darkness", .offset = off(shd_post.FsParams, "a") + 12, .count = 1, .default = .{ 0.2, 0, 0, 0 } },
-                .{ .name = "hero_uv", .offset = off(shd_post.FsParams, "b"), .count = 2, .default = .{ 0.5, 0.6, 0, 0 } },
-                .{ .name = "fringe", .offset = off(shd_post.FsParams, "b") + 8, .count = 1, .default = .{ 0.0018, 0, 0, 0 } },
-                .{ .name = "time", .offset = off(shd_post.FsParams, "b") + 12, .count = 1, .kind = .time },
-                .{ .name = "flipv", .offset = off(shd_post.FsParams, "flipv"), .count = 1, .kind = .flip },
+                .{ .name = "vignette", .offset = off(shd_post.FsParams, "vignette"), .count = 1, .default = .{ 0.5, 0, 0, 0 } },
+                .{ .name = "grain", .offset = off(shd_post.FsParams, "grain"), .count = 1, .default = .{ 0.03, 0, 0, 0 } },
+                .{ .name = "danger", .offset = off(shd_post.FsParams, "danger"), .count = 1 },
+                .{ .name = "darkness", .offset = off(shd_post.FsParams, "darkness"), .count = 1, .default = .{ 0.2, 0, 0, 0 } },
+                .{ .name = "hero_uv", .offset = off(shd_post.FsParams, "hero_uv"), .count = 2, .default = .{ 0.5, 0.6, 0, 0 } },
+                .{ .name = "fringe", .offset = off(shd_post.FsParams, "fringe"), .count = 1, .default = .{ 0.0018, 0, 0, 0 } },
+                .{ .name = "time", .offset = off(shd_post.FsParams, "sys_time"), .count = 1, .kind = .time },
+                .{ .name = "flipv", .offset = off(shd_post.FsParams, "sys_flip"), .count = 1, .kind = .flip },
             } },
         },
         .shader = shd_post.postShaderDesc,
@@ -202,6 +267,8 @@ pub const builtin = [_]EffectDesc{
 pub const Registry = struct {
     items: [max_effects]EffectDesc = undefined,
     len: usize = 0,
+    programs: [max_programs]ProgramEntry = undefined,
+    n_programs: usize = 0,
 
     pub fn withBuiltins() Registry {
         var r: Registry = .{};
@@ -209,7 +276,46 @@ pub const Registry = struct {
             r.items[r.len] = e;
             r.len += 1;
         }
+        for (builtin_programs) |p| r.addProgram(p) catch unreachable;
         return r;
+    }
+
+    pub fn programSlice(r: *const Registry) []const ProgramEntry {
+        return r.programs[0..r.n_programs];
+    }
+
+    pub fn findProgram(r: *const Registry, name: []const u8) ?*const ProgramEntry {
+        for (r.programSlice()) |*p| if (std.mem.eql(u8, p.name, name)) return p;
+        return null;
+    }
+
+    /// Adds a program, or replaces the one of that name (a shader that was recompiled).
+    pub fn addProgram(r: *Registry, p: ProgramEntry) error{RegistryFull}!void {
+        for (r.programs[0..r.n_programs]) |*q| if (std.mem.eql(u8, q.name, p.name)) {
+            q.* = p;
+            return;
+        };
+        if (r.n_programs == max_programs) return error.RegistryFull;
+        r.programs[r.n_programs] = p;
+        r.n_programs += 1;
+    }
+
+    /// Adds the effect, or replaces the one of that name. Slices in `desc` must outlive the registry.
+    pub fn put(r: *Registry, desc: EffectDesc) AddError!void {
+        if (r.find(desc.name)) |i| {
+            try check(desc);
+            r.items[i] = desc;
+            return;
+        }
+        return r.add(desc);
+    }
+
+    fn check(desc: EffectDesc) AddError!void {
+        if (desc.draw_floats > 8) return error.BadDescription;
+        for (desc.blocks) |b| if (b.size > 256) return error.BadDescription;
+        for (desc.blocks) |b| for (b.fields) |f| {
+            if (f.count < 1 or f.count > 4 or f.offset + f.count * 4 > b.size) return error.BadDescription;
+        };
     }
 
     pub fn slice(r: *const Registry) []const EffectDesc {
@@ -222,11 +328,7 @@ pub const Registry = struct {
     pub fn add(r: *Registry, desc: EffectDesc) AddError!void {
         if (r.find(desc.name) != null) return error.DuplicateName;
         if (r.len == max_effects) return error.RegistryFull;
-        if (desc.draw_floats > 8) return error.BadDescription;
-        for (desc.blocks) |b| if (b.size > 256) return error.BadDescription;
-        for (desc.blocks) |b| for (b.fields) |f| {
-            if (f.count < 1 or f.count > 4 or f.offset + f.count * 4 > b.size) return error.BadDescription;
-        };
+        try check(desc);
         r.items[r.len] = desc;
         r.len += 1;
     }

@@ -5,7 +5,14 @@ pub const schema = @import("schema.zig");
 pub const effects = @import("effects.zig");
 pub const plan = @import("plan.zig");
 pub const host = @import("host.zig");
+pub const reload = @import("reload.zig");
+pub const writer = @import("writer.zig");
+pub const reflect = @import("../material/reflect.zig");
+pub const material = @import("../material/material.zig");
 
 test {
+    _ = writer;
+    _ = reflect;
+    _ = material;
     _ = @import("tests.zig");
 }

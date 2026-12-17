@@ -1,25 +1,46 @@
 //! Owns the loaded graph and its plan: loads it from disk or from the copy embedded in the
 //! binary, recompiles it when the outputs change, and reloads it when the file changes. A file
 //! that does not parse or validate is rejected and the previous graph keeps running.
+//!
+//! The graph's materials (`.material` files its passes name) are loaded with it, checked against
+//! the shaders in the registry, and added to the registry as effects. They are watched like the
+//! graph. The host also holds the edits of the render graph panel (pass switches, values) in the
+//! parsed graph, and writes the graph back canonically (`graphText`, `save`).
 const std = @import("std");
 const m = @import("../math.zig");
 const schema = @import("schema.zig");
 const plan_mod = @import("plan.zig");
 const fx = @import("effects.zig");
+const writer = @import("writer.zig");
+const material = @import("../material/material.zig");
 
 pub const Plan = plan_mod.Plan;
+pub const Material = material.Material;
+
+pub const EmbeddedFile = struct {
+    /// The path a pass names it by, relative to the graph's folder.
+    name: []const u8,
+    text: [:0]const u8,
+};
 
 pub const Source = struct {
     /// Shown in error messages, normally the file name.
     name: []const u8,
     /// The graph compiled into the binary. Used when `path` is null or unreadable.
     embedded: [:0]const u8 = "",
-    /// The file to load and watch. Leave it null in shipping builds.
+    /// The material files compiled into the binary.
+    materials: []const EmbeddedFile = &.{},
+    /// The file to load and watch. Leave it null in shipping builds. Materials are looked for in
+    /// the same folder.
     path: ?[:0]const u8 = null,
     /// Reads `path`; the result is freed with `gpa`. Replaced in tests.
     read: *const fn (path: [:0]const u8, gpa: std.mem.Allocator) ?[]u8 = readDisk,
+    /// Writes a file for `save`. Replaced in tests.
+    write: *const fn (path: [:0]const u8, data: []const u8) bool = writeDisk,
     /// Check the file at most this often.
     poll_ms: u64 = 1000,
+    /// Folders with the game's `.glsl` files that shader hot reload watches (editor builds).
+    shader_dirs: []const []const u8 = &.{},
 };
 
 fn readDisk(path: [:0]const u8, gpa: std.mem.Allocator) ?[]u8 {
@@ -29,25 +50,42 @@ fn readDisk(path: [:0]const u8, gpa: std.mem.Allocator) ?[]u8 {
     return gpa.dupe(u8, data) catch null;
 }
 
+fn writeDisk(path: [:0]const u8, data: []const u8) bool {
+    return @import("../fileio.zig").writeFile(path, data);
+}
+
 pub const PollResult = enum { unchanged, reloaded, rejected };
+
+/// One material of the graph and where it comes from.
+pub const Mat = struct {
+    mat: *Material,
+    /// The file on disk, when there is one; watched.
+    path: ?[:0]u8,
+    hash: u64,
+};
 
 pub const Host = struct {
     gpa: std.mem.Allocator,
-    reg: *const fx.Registry,
+    reg: *fx.Registry,
     source: Source,
     parsed: schema.Parsed,
     plan: Plan,
+    mats: std.ArrayList(Mat) = .empty,
     /// Counts successful loads; the renderer rebuilds its GPU objects when it changes.
     generation: u32 = 1,
     last_hash: u64 = 0,
     last_poll_ms: u64 = 0,
     /// Text of the last rejected reload.
     diag: schema.Diag = .{},
+    /// The graph in memory differs from the file (the panel edited it).
+    dirty: bool = false,
+    /// A material was changed in memory and not saved.
+    mat_dirty: bool = false,
 
     pub const InitError = error{ InvalidGraph, OutOfMemory };
 
     /// `diag` receives the reason when loading fails.
-    pub fn init(gpa: std.mem.Allocator, reg: *const fx.Registry, source: Source, viewports: []const m.Rect, diag: *schema.Diag) InitError!Host {
+    pub fn init(gpa: std.mem.Allocator, reg: *fx.Registry, source: Source, viewports: []const m.Rect, diag: *schema.Diag) InitError!Host {
         var text: ?[:0]u8 = null;
         defer if (text) |t| gpa.free(t);
         var name = source.name;
@@ -65,21 +103,108 @@ pub const Host = struct {
         }
         var parsed = try schema.parse(gpa, name, src, diag);
         errdefer parsed.deinit();
-        var plan = try plan_mod.compile(gpa, name, &parsed.graph, reg.slice(), viewports, diag, .{});
-        errdefer plan.deinit();
-        return .{
+        var h = Host{
             .gpa = gpa,
             .reg = reg,
             .source = source,
             .parsed = parsed,
-            .plan = plan,
+            .plan = undefined,
             .last_hash = std.hash.Wyhash.hash(0, src),
         };
+        errdefer h.freeMaterials();
+        try h.loadMaterials(&parsed.graph, diag);
+        h.plan = try plan_mod.compile(gpa, name, &parsed.graph, reg.slice(), viewports, diag, .{});
+        return h;
     }
 
     pub fn deinit(h: *Host) void {
         h.plan.deinit();
         h.parsed.deinit();
+        h.freeMaterials();
+    }
+
+    fn freeMaterials(h: *Host) void {
+        for (h.mats.items) |mt| freeMat(h.gpa, mt);
+        h.mats.deinit(h.gpa);
+        h.mats = .empty;
+    }
+
+    fn freeMat(gpa: std.mem.Allocator, mt: Mat) void {
+        mt.mat.deinit();
+        gpa.destroy(mt.mat);
+        if (mt.path) |p| gpa.free(p);
+    }
+
+    /// The material called `name` (the path a pass names it by).
+    pub fn findMaterial(h: *const Host, name: []const u8) ?*Material {
+        for (h.mats.items) |mt| if (std.mem.eql(u8, mt.mat.name, name)) return mt.mat;
+        return null;
+    }
+
+    fn materialDiskPath(h: *const Host, name: []const u8) ?[:0]u8 {
+        const gp = h.source.path orelse return null;
+        const slash = std.mem.lastIndexOfAny(u8, gp, "/\\");
+        const dir = if (slash) |s| gp[0 .. s + 1] else "";
+        return std.fmt.allocPrintSentinel(h.gpa, "{s}{s}", .{ dir, name }, 0) catch null;
+    }
+
+    /// Loads the materials the graph names that are not loaded yet.
+    fn loadMaterials(h: *Host, graph: *const schema.Graph, diag: *schema.Diag) InitError!void {
+        var ok = true;
+        for (graph.passes) |p| {
+            const name = switch (p.kind) {
+                .fullscreen => |fp| fp.material,
+                .present => |pp| pp.material,
+                else => continue,
+            };
+            if (name.len == 0 or h.findMaterial(name) != null) continue;
+            if (!try h.loadMaterial(name, diag)) ok = false;
+        }
+        if (!ok) return error.InvalidGraph;
+    }
+
+    fn loadMaterial(h: *Host, name: []const u8, diag: *schema.Diag) InitError!bool {
+        const disk = h.materialDiskPath(name);
+        var keep_disk = false;
+        defer if (!keep_disk) if (disk) |d| h.gpa.free(d);
+        var text: ?[:0]u8 = null;
+        defer if (text) |t| h.gpa.free(t);
+        var hash: u64 = 0;
+        if (disk) |d| {
+            if (h.source.read(d, h.gpa)) |raw| {
+                defer h.gpa.free(raw);
+                hash = std.hash.Wyhash.hash(0, raw);
+                text = try h.gpa.dupeSentinel(u8, raw, 0);
+            }
+        }
+        if (text == null) for (h.source.materials) |e| if (std.mem.eql(u8, e.name, name)) {
+            text = try h.gpa.dupeSentinel(u8, e.text, 0);
+        };
+        const src = text orelse {
+            diag.print("{s}: material '{s}': no such file{s}{s}\n", .{ h.source.name, name, if (disk != null) " at " else "", if (disk) |d| d else "" });
+            return false;
+        };
+        const mat = try h.gpa.create(Material);
+        errdefer h.gpa.destroy(mat);
+        mat.* = material.load(h.gpa, disk orelse name, src, h.reg, diag) catch |err| switch (err) {
+            error.InvalidMaterial => {
+                h.gpa.destroy(mat);
+                return false;
+            },
+            error.OutOfMemory => return error.OutOfMemory,
+        };
+        // The registry and the editor know it by the name the graph uses, not by the file path.
+        const nm = try mat.arena.allocator().dupe(u8, name);
+        mat.name = nm;
+        mat.desc.name = nm;
+        h.reg.put(mat.desc) catch {
+            diag.print("{s}: material '{s}': the effect registry is full\n", .{ h.source.name, name });
+            mat.deinit();
+            return false;
+        };
+        try h.mats.append(h.gpa, .{ .mat = mat, .path = disk, .hash = hash });
+        keep_disk = true;
+        return true;
     }
 
     /// Builds the plan again for new output viewports. Values set by the game stay.
@@ -96,31 +221,245 @@ pub const Host = struct {
         return true;
     }
 
+    /// Compiles the graph again for the outputs it runs on. The effects of `fresh` take their
+    /// defaults again (a material or a shader changed) instead of the values of the old plan.
+    pub fn recompile(h: *Host, fresh: []const u16) bool {
+        var d: schema.Diag = .{};
+        var np = plan_mod.compile(h.gpa, h.source.name, &h.parsed.graph, h.reg.slice(), h.plan.viewports[0..h.plan.outputs], &d, .{}) catch {
+            h.diag = d;
+            return false;
+        };
+        np.inheritUniformsExcept(h.reg.slice(), &h.plan, fresh);
+        h.plan.deinit();
+        h.plan = np;
+        h.generation += 1;
+        return true;
+    }
+
     /// Call once per frame with a millisecond clock. Looks at the file at most every
-    /// `source.poll_ms` and swaps in the new graph when it parses and validates.
+    /// `source.poll_ms` and swaps in the new graph when it parses and validates. Material files
+    /// are looked at the same way.
     pub fn poll(h: *Host, now_ms: u64) PollResult {
         const path = h.source.path orelse return .unchanged;
         if (now_ms -% h.last_poll_ms < h.source.poll_ms) return .unchanged;
         h.last_poll_ms = now_ms;
-        const raw = h.source.read(path, h.gpa) orelse return .unchanged;
-        defer h.gpa.free(raw);
-        const hash = std.hash.Wyhash.hash(0, raw);
-        if (hash == h.last_hash) return .unchanged;
-        h.last_hash = hash;
-        const text = h.gpa.dupeSentinel(u8, raw, 0) catch return .unchanged;
-        defer h.gpa.free(text);
-        h.diag.reset();
-        var parsed = schema.parse(h.gpa, path, text, &h.diag) catch return .rejected;
-        var np = plan_mod.compile(h.gpa, path, &parsed.graph, h.reg.slice(), h.plan.viewports[0..h.plan.outputs], &h.diag, .{}) catch {
-            parsed.deinit();
-            return .rejected;
+
+        var mat_changed = false;
+        var fresh: [fx.max_effects]u16 = undefined;
+        var n_fresh: usize = 0;
+        for (h.mats.items) |*mt| {
+            const mp = mt.path orelse continue;
+            const raw = h.source.read(mp, h.gpa) orelse continue;
+            defer h.gpa.free(raw);
+            const hash = std.hash.Wyhash.hash(0, raw);
+            if (hash == mt.hash) continue;
+            mt.hash = hash;
+            const text = h.gpa.dupeSentinel(u8, raw, 0) catch continue;
+            defer h.gpa.free(text);
+            h.diag.reset();
+            var nm = material.load(h.gpa, mp, text, h.reg, &h.diag) catch return .rejected;
+            const keep_name = nm.arena.allocator().dupe(u8, mt.mat.name) catch {
+                nm.deinit();
+                return .rejected;
+            };
+            nm.name = keep_name;
+            nm.desc.name = keep_name;
+            h.reg.put(nm.desc) catch {
+                nm.deinit();
+                return .rejected;
+            };
+            if (h.reg.find(mt.mat.name)) |ei| if (n_fresh < fresh.len) {
+                fresh[n_fresh] = ei;
+                n_fresh += 1;
+            };
+            mt.mat.deinit();
+            mt.mat.* = nm;
+            mat_changed = true;
+        }
+
+        var graph_changed = false;
+        var parsed_new: ?schema.Parsed = null;
+        if (h.source.read(path, h.gpa)) |raw| {
+            defer h.gpa.free(raw);
+            const hash = std.hash.Wyhash.hash(0, raw);
+            if (hash != h.last_hash) {
+                h.last_hash = hash;
+                const text = h.gpa.dupeSentinel(u8, raw, 0) catch return .unchanged;
+                defer h.gpa.free(text);
+                h.diag.reset();
+                parsed_new = schema.parse(h.gpa, path, text, &h.diag) catch return .rejected;
+                graph_changed = true;
+            }
+        }
+        if (!graph_changed and !mat_changed) return .unchanged;
+
+        var parsed = parsed_new orelse blk: {
+            // Only a material changed: the graph stays, its plan is built again.
+            break :blk null;
         };
-        np.inheritUniforms(h.reg.slice(), &h.plan);
-        h.plan.deinit();
-        h.parsed.deinit();
-        h.plan = np;
-        h.parsed = parsed;
+        if (parsed) |*pn| {
+            h.loadMaterials(&pn.graph, &h.diag) catch {
+                pn.deinit();
+                return .rejected;
+            };
+            var np = plan_mod.compile(h.gpa, path, &pn.graph, h.reg.slice(), h.plan.viewports[0..h.plan.outputs], &h.diag, .{}) catch {
+                pn.deinit();
+                return .rejected;
+            };
+            np.inheritUniformsExcept(h.reg.slice(), &h.plan, fresh[0..n_fresh]);
+            h.plan.deinit();
+            h.parsed.deinit();
+            h.plan = np;
+            h.parsed = pn.*;
+            h.dirty = false;
+        } else {
+            if (!h.recompile(fresh[0..n_fresh])) return .rejected;
+        }
         h.generation += 1;
         return .reloaded;
     }
+
+    // ------------------------------------------------------------------ edits of the panel
+
+    fn passMut(h: *Host, pass: usize) *schema.Pass {
+        return @constCast(&h.parsed.graph.passes[pass]);
+    }
+
+    /// Turns the drawing of a pass on or off. A present pass stays on. Returns false when refused.
+    pub fn setEnabled(h: *Host, pass: usize, on: bool) bool {
+        if (pass >= h.parsed.graph.passes.len) return false;
+        const p = h.passMut(pass);
+        if (p.kind == .present) return false;
+        if (p.enabled != on) h.dirty = true;
+        p.enabled = on;
+        return true;
+    }
+
+    pub fn isEnabled(h: *const Host, pass: usize) bool {
+        return h.parsed.graph.passes[pass].enabled;
+    }
+
+    /// Sets a field of a pass the way the graph's `set` does: the running plan and the graph in
+    /// memory (so Save writes it). Returns false for a name or size the effect does not have.
+    pub fn setConstant(h: *Host, pass: usize, field: []const u8, vals: []const f32) bool {
+        if (pass >= h.parsed.graph.passes.len) return false;
+        var nm: [128]u8 = undefined;
+        const full = std.fmt.bufPrint(&nm, "{s}.{s}", .{ h.parsed.graph.passes[pass].name, field }) catch return false;
+        h.plan.setUniform(h.reg.slice(), full, vals) catch return false;
+        const arena = h.parsed.arena.allocator();
+        const p = h.passMut(pass);
+        const set_ptr: *[]const schema.Constant = switch (p.kind) {
+            .fullscreen => |*fp| @constCast(&fp.set),
+            .present => |*pp| @constCast(&pp.set),
+            else => return false,
+        };
+        for (set_ptr.*) |k| if (std.mem.eql(u8, k.name, field)) {
+            const dst: []f32 = @constCast(k.value);
+            if (dst.len == vals.len) {
+                @memcpy(dst, vals);
+                h.dirty = true;
+                return true;
+            }
+        };
+        // A new entry (or one of another size, which the plan check has refused above).
+        const list = arena.alloc(schema.Constant, set_ptr.len + 1) catch return false;
+        var n: usize = 0;
+        for (set_ptr.*) |k| {
+            if (std.mem.eql(u8, k.name, field)) continue;
+            list[n] = k;
+            n += 1;
+        }
+        list[n] = .{ .name = arena.dupe(u8, field) catch return false, .value = arena.dupe(f32, vals) catch return false };
+        n += 1;
+        set_ptr.* = list[0..n];
+        h.dirty = true;
+        return true;
+    }
+
+    /// The graph as the editor saves it.
+    pub fn graphText(h: *const Host, gpa: std.mem.Allocator) std.mem.Allocator.Error![]u8 {
+        return writer.toOwned(gpa, h.parsed.graph);
+    }
+
+    pub const SaveError = error{ NoFile, WriteFailed, OutOfMemory };
+
+    /// Writes the graph to the file it was loaded from.
+    pub fn save(h: *Host) SaveError!void {
+        const path = h.source.path orelse return error.NoFile;
+        const text = try h.graphText(h.gpa);
+        defer h.gpa.free(text);
+        if (!h.source.write(path, text)) return error.WriteFailed;
+        h.last_hash = std.hash.Wyhash.hash(0, text);
+        h.dirty = false;
+    }
+
+    /// Writes a material to its file and remembers the new content, so it does not reload.
+    pub fn saveMaterial(h: *Host, name: []const u8) SaveError!void {
+        for (h.mats.items) |*mt| {
+            if (!std.mem.eql(u8, mt.mat.name, name)) continue;
+            const path = mt.path orelse return error.NoFile;
+            const text = try mt.mat.text(h.gpa);
+            defer h.gpa.free(text);
+            if (!h.source.write(path, text)) return error.WriteFailed;
+            mt.hash = std.hash.Wyhash.hash(0, text);
+            h.mat_dirty = false;
+            return;
+        }
+        return error.NoFile;
+    }
 };
+
+/// `--graph-fmt` and `--graph-check`: parses the graph file at `path` and writes it back in the
+/// canonical layout (`check` only compares). Returns the exit code: 0, or 1 for a file that does
+/// not parse, cannot be written, or (with `check`) is not canonical.
+pub fn formatFile(path: []const u8, check: bool) u8 {
+    const fileio = @import("../fileio.zig");
+    const gpa = fileio.alloc;
+    const pz = gpa.dupeSentinel(u8, path, 0) catch return 1;
+    defer gpa.free(pz);
+    const raw = fileio.readFile(pz) orelse {
+        std.debug.print("{s}: cannot read the file\n", .{path});
+        return 1;
+    };
+    defer gpa.free(raw);
+    const src = gpa.dupeSentinel(u8, raw, 0) catch return 1;
+    defer gpa.free(src);
+    var d: schema.Diag = .{};
+    var parsed = schema.parse(gpa, path, src, &d) catch {
+        std.debug.print("{s}\n", .{d.message()});
+        return 1;
+    };
+    defer parsed.deinit();
+    const out = writer.toOwned(gpa, parsed.graph) catch return 1;
+    defer gpa.free(out);
+    if (std.mem.eql(u8, out, raw)) return 0;
+    if (check) {
+        std.debug.print("{s}: not in canonical form (run --graph-fmt={s})\n", .{ path, path });
+        return 1;
+    }
+    if (!fileio.writeFile(pz, out)) {
+        std.debug.print("{s}: cannot write the file\n", .{path});
+        return 1;
+    }
+    return 0;
+}
+
+/// Changes a parameter of a material for good: in the material (a Save writes it) and in every
+/// pass that draws with it, live. Returns false for a name or size the material does not have.
+pub fn setMaterialParam(h: *Host, material_name: []const u8, field: []const u8, vals: []const f32) bool {
+    const mat = h.findMaterial(material_name) orelse return false;
+    if (!mat.set(field, vals)) return false;
+    var nm: [160]u8 = undefined;
+    for (h.parsed.graph.passes) |p| {
+        const ref = switch (p.kind) {
+            .fullscreen => |fp| fp.material,
+            .present => |pp| pp.material,
+            else => continue,
+        };
+        if (!std.mem.eql(u8, ref, material_name)) continue;
+        const full = std.fmt.bufPrint(&nm, "{s}.{s}", .{ p.name, field }) catch continue;
+        h.plan.setUniform(h.reg.slice(), full, vals) catch {};
+    }
+    h.mat_dirty = true;
+    return true;
+}

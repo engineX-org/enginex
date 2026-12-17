@@ -7,6 +7,7 @@
 //!   add --lockstep for frame-exact, repeatable screenshots
 //!   zig build run -- --editor                        the scene editor (Debug builds or -Deditor=true)
 //!   zig build run -- --scene-fmt=src/game/scenes/chapter1.scene   rewrite a scene, prefab or style file in canonical form
+//!   zig build run -- --graph-fmt=src/game/render.zon   rewrite the render graph in canonical form
 //!   zig build run -- --headless --autopilot=full --bench=out.json [--frames=600] [--warmup=60]
 const std = @import("std");
 const e = @import("engine");
@@ -138,6 +139,15 @@ pub fn main(init_: std.process.Init) !void {
         };
         std.process.exit(0);
     }
+    // `--graph-fmt=<file>` rewrites a render graph in canonical form; `--graph-check=<file>` exits 1
+    // when the file is not canonical (a saved graph reads back to the same bytes).
+    for ([_][]const u8{ "graph-fmt", "graph-check" }) |flag| {
+        if (argValue(args, flag)) |path| {
+            const check = std.mem.eql(u8, flag, "graph-check");
+            const code = e.rendergraph.host.formatFile(path, check);
+            std.process.exit(code);
+        }
+    }
     findAssets(args);
     const headless = hasFlag(args, "headless");
     if (argValue(args, "seed")) |sd| @import("game/game.zig").seed_override = std.fmt.parseInt(u64, sd, 10) catch null;
@@ -187,6 +197,7 @@ pub fn main(init_: std.process.Init) !void {
         .render_graph = .{
             .name = "render.zon",
             .embedded = @embedFile("game/render.zon"),
+            .materials = &.{.{ .name = "materials/post.material", .text = @embedFile("game/materials/post.material") }},
             .path = argValue(args, "graph") orelse "src/game/render.zon",
         },
     };

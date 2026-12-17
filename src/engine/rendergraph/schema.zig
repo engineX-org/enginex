@@ -32,6 +32,8 @@ pub const Layer = struct {
 
 pub const Target = struct {
     name: []const u8,
+    /// A line of documentation, written above the target by the editor's Save.
+    note: []const u8 = "",
     format: Format = .rgba8,
     /// Size relative to the pixel size of the output. Ignored when `size` is set.
     scale: f32 = 1.0,
@@ -67,7 +69,10 @@ pub const LightsPass = struct {
 };
 
 pub const FullscreenPass = struct {
-    effect: []const u8,
+    /// A built-in or registered effect. Give this or `material`.
+    effect: []const u8 = "",
+    /// A material file (`.material`, path relative to the graph's folder).
+    material: []const u8 = "",
     inputs: []const TextureInput = &.{},
     target: []const u8,
     blend: ?@import("effects.zig").BlendMode = null,
@@ -75,7 +80,8 @@ pub const FullscreenPass = struct {
 };
 
 pub const PresentPass = struct {
-    effect: []const u8,
+    effect: []const u8 = "",
+    material: []const u8 = "",
     inputs: []const TextureInput = &.{},
     blend: ?@import("effects.zig").BlendMode = null,
     set: []const Constant = &.{},
@@ -93,10 +99,22 @@ pub const Kind = union(enum) {
 pub const Pass = struct {
     /// Profiler zone `gfx.<name>` and the prefix of its uniforms.
     name: []const u8,
+    /// A line of documentation.
+    note: []const u8 = "",
+    /// false skips the pass's drawing (its target is still cleared). The render graph panel
+    /// toggles it; a present pass cannot be disabled.
+    enabled: bool = true,
     kind: Kind,
 };
 
+/// The effect or material a fullscreen or present pass draws with: the name in the registry.
+pub fn effectRef(effect: []const u8, material: []const u8) []const u8 {
+    return if (material.len > 0) material else effect;
+}
+
 pub const Graph = struct {
+    /// Documentation of the file, written at its top by the editor's Save.
+    note: []const u8 = "",
     layers: []const Layer = &.{},
     targets: []const Target = &.{},
     passes: []const Pass,
