@@ -171,11 +171,22 @@ var dropped_instances: bool = false;
 /// Registers the systems of the 3D renderer: asset resolution (`.pre_update`) and the animators
 /// (`.update`). Call after `transform.install3D`.
 pub fn install(w: *ecs.World) void {
+    assets.pool = w.pool;
     w.addSystem(.pre_update, resolveSystem);
     w.addSystem(.update, animateSystem);
 }
 
 fn resolveSystem(w: *ecs.World) void {
+    // Models that are new load together, so their images decode in parallel.
+    var want: std.ArrayList([]const u8) = .empty;
+    defer want.deinit(alloc);
+    var scan = w.query(.{MeshRenderer}).chunks();
+    while (scan.next()) |ch| {
+        for (ch.slice(MeshRenderer)) |mr| {
+            if (!mr.rt.failed and mr.rt.asset == assets.invalid and mr.mesh.len > 0 and assets.find(mr.mesh) == null) want.append(alloc, mr.mesh) catch return;
+        }
+    }
+    if (want.items.len > 1) assets.loadMany(want.items);
     var it = w.query(.{*MeshRenderer}).chunks();
     while (it.next()) |ch| {
         for (ch.slice(MeshRenderer)) |*mr| resolveOne(mr);
@@ -428,6 +439,11 @@ fn fitCascades(sun: *Sun, l: comps.DirectionalLight, view: cam3d.View3D) void {
 pub fn beginFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32) void {
     const z = prof.zone("r3d.extract");
     defer z.end();
+    // A frame is drawn from whatever exists now, not from what the last tick had time to prepare: the
+    // render callback can run several times before the first tick (frames faster than ticks, a slow
+    // first frame), and entities spawned since the last tick have no world transform or model yet.
+    tr.ensureGlobals3D(w);
+    resolveSystem(w);
     const fb = gfx.fbSize();
     frame.aspect = @as(f32, @floatFromInt(@max(fb[0], 1))) / @as(f32, @floatFromInt(@max(fb[1], 1)));
     frame.view = view;
@@ -1150,4 +1166,23 @@ test "r3d: extraction culls, sorts front to back and groups equal meshes into on
     beginFrame(&w, cam3d.current(&w), 1);
     try std.testing.expectEqual(in_front, camera_opaque.batches.items[0].count);
     try std.testing.expectEqual(cap, camera_opaque.items.capacity);
+}
+
+test "r3d: a frame built before the first tick draws everything that exists, from the camera's place" {
+    const was_headless = gfx.headless;
+    gfx.headless = true;
+    defer gfx.headless = was_headless;
+    var w = try testWorld();
+    defer w.deinit();
+    defer assets.unloadAll();
+    const hero = w.spawn(.{tr.Transform3D{ .pos = Vec3.v(0, 0, -20) }});
+    _ = w.spawn(.{ tr.Transform3D{}, comps.Camera3D{}, cam3d.ThirdPersonOrbit{ .target = hero, .distance = 6, .pitch = 0, .yaw = 0, .pivot_offset = Vec3.v(0, 1, 0) } });
+    // Spawned after install and never ticked: no GlobalTransform3D, no model resolved yet.
+    for (0..20) |i| _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(@as(f32, @floatFromInt(i)) - 10, 0, -20) }, MeshRenderer{ .mesh = "builtin:cube" } });
+    // The render callback runs before any tick, as the first frames of a window do.
+    const view = cam3d.viewForRender(&w, 0.5);
+    try std.testing.expect(view.pos.z > -20 and view.pos.z < -10);
+    beginFrame(&w, view, 0.5);
+    try std.testing.expectEqual(@as(u32, 20), stats.entities);
+    try std.testing.expect(stats.visible >= 10);
 }

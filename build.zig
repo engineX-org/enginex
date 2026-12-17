@@ -87,7 +87,9 @@ fn createEngineModule(b: *std.Build, o: Options, profile: bool, entity64: bool) 
     } else {
         const gamepad_file = if (o.target.result.os.tag == .windows) "gamepad_windows.c" else "gamepad_none.c";
         engine_mod.addCSourceFile(.{ .file = b.path(b.fmt("src/engine/gamepad/{s}", .{gamepad_file})), .flags = &.{} });
-        engine_mod.addCSourceFile(.{ .file = b.path("src/engine/profiler/gpu_timer_none.c"), .flags = &.{} });
+        // OpenGL on Linux has GL_TIME_ELAPSED queries; Direct3D 11 has none yet.
+        const timer_file = if (o.target.result.os.tag == .linux) "gpu_timer_gl.c" else "gpu_timer_none.c";
+        engine_mod.addCSourceFile(.{ .file = b.path(b.fmt("src/engine/profiler/{s}", .{timer_file})), .flags = &.{} });
     }
     if (o.gl and o.target.result.os.tag == .macos) engine_mod.linkFramework("OpenGL", .{});
     return engine_mod;
@@ -511,13 +513,24 @@ pub fn build(b: *std.Build) !void {
     b.step("hero3d", "Run the 3D example (window)").dependOn(&hero3d_run.step);
     // Headless self check: the scene, the animation and the frame extraction, through the example.
     // It needs the art folder; the step passes without it.
-    const hero3d_self = b.addRunArtifact(hero3d);
-    hero3d_self.setCwd(b.path("."));
-    hero3d_self.addArgs(&.{ "--headless", "--selftest" });
-    hero3d_self.has_side_effects = true;
-    hero3d_self.expectExitCode(0);
-    test_step.dependOn(&hero3d_self.step);
-    b.step("test-hero3d", "Headless self check of the 3D example").dependOn(&hero3d_self.step);
+    // The art folder comes from -Dart, then HERO3D_ART, then the author's default.
+    const opt_art = b.option([]const u8, "art", "Art folder for the 3D example's tests (hero.glb, wolf.glb, props/)");
+    const test_hero3d = b.step("test-hero3d", "Self check, scene check and autopilot determinism of the 3D example");
+    for ([_][]const []const u8{
+        &.{ "--headless", "--selftest" },
+        &.{"--scene-check"},
+        &.{ "--headless", "--autopilot-check", "--seed=1", "--ticks=1500" },
+        &.{ "--headless", "--autopilot-check", "--seed=7", "--ticks=900" },
+    }) |args| {
+        const r = b.addRunArtifact(hero3d);
+        r.setCwd(b.path("."));
+        r.addArgs(args);
+        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_step.dependOn(&r.step);
+        test_hero3d.dependOn(&r.step);
+    }
 
     // The example compiles for the other targets too.
     for ([_][]const u8{ "x86_64-windows-gnu", "x86_64-linux-gnu", "aarch64-linux-gnu" }) |triple| {

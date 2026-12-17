@@ -78,7 +78,7 @@ fn ramp(w: *ecs.World, x0: f32, y0: f32, z: f32, deg: f32, len: f32) Entity {
     const th = std.math.degreesToRadians(deg);
     const half_t: f32 = 0.1;
     const c: Vec3 = .{ .x = x0 + @cos(th) * len / 2 + @sin(th) * half_t, .y = y0 + @sin(th) * len / 2 - @cos(th) * half_t, .z = z };
-    return staticBox(w, c, .{ .x = len / 2, .y = half_t, .z = 1.5 }, p3.Quat.fromAxisAngle(.{ .z = 1 }, th), .world);
+    return staticBox(w, c, .{ .x = len / 2, .y = half_t, .z = 1.5 }, p3.Quat.axisAngle(.{ .z = 1 }, th), .world);
 }
 
 fn hero(w: *ecs.World, x: f32, y: f32, z: f32) Entity {

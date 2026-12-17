@@ -12,7 +12,7 @@ from there.
 | Window, input, audio device | sokol_app, sokol_audio |
 | Rendering | sokol_gfx (Metal on macOS, D3D11 on Windows, GL on Linux), shaders cross-compiled by sokol-shdc |
 | 2D physics | Box2D 3.2, character mover API |
-| 3D physics | Jolt-shaped interface in `src/engine/physics3d.zig`, reference backend for now |
+| 3D physics | Jolt Physics through `src/engine/physics3d/` |
 | Images, fonts, MP3 | stb_image, stb_truetype, dr_mp3 (vendored in `third_party/`) |
 
 Zig 0.17.1 is required.
@@ -1056,8 +1056,29 @@ props, 84 point and spot lights, a sun with cascaded shadows and spot shadows.
 - Render graph: a `scene3d` pass kind, a `depth` image format, `.static_mesh`
   and `.skinned_mesh` material layouts and a `cull` field.
 
+- Vec3 and Quat are scene field kinds: files write `.pos = .{ x, y, z }` and `.rot = .{ x, y, z, w }` (the named
+  form `.{ .x = 1 }` also loads, as for `Vec2`). The inspector edits a Vec3 with three drag fields and a Quat as
+  pitch, yaw and roll in degrees; the stored value stays a quaternion.
+- Textures get a full mip chain at load (sampled trilinear, 8x anisotropy), images decode on the worker pool
+  and a model's images upload together, so a launch shows a loading frame within ~100 ms and the first real
+  frame within ~300 ms (ReleaseFast, M4). `--report-startup` prints where launch time goes.
+- A frame is built from what exists when it is drawn: `r3d.beginFrame` gives new entities their world
+  transform and loads their models, and `camera3d.viewForRender` places the cameras on the first call, so a
+  frame that comes before the first tick is complete.
+- `r3d.collider` makes physics shapes from models: `ModelCollider` (hull, mesh or box, in scene files) and
+  `shapeFor`.
+- GPU time: Metal command buffers on macOS, `GL_TIME_ELAPSED` queries on Linux (`gpu_ms` in bench reports).
+
+hero3d is a small game: the hero is a Jolt character (WASD or left stick relative to the camera, Space/A jump
+with coyote time and a jump buffer, Shift/B dash, mouse/X attack with two swings), the wolf patrols, chases,
+leaps and bites, crystals are physics sensors counted on the HUD, props have colliders from their models, the
+orbit camera uses `physics3d.installCameraCollision` and F toggles first person. The level is `hero3d.scene`
+with prefabs in `prefabs/`. `--autopilot --seed=N` plays a deterministic route and prints a trace.
+
 ```sh
 zig build hero3d -- --assets=<dir with hero.glb> [--view=fp] [--shot=/abs/f.png --lockstep]
+zig build hero3d -- --headless --autopilot --seed=1          # trace of a scripted run
+zig build test-hero3d [-Dart=<dir>]                          # self check, scene check, autopilot determinism
 zig build -Doptimize=ReleaseFast hero3d -- --assets=<dir> --bench=out.json --frames=600
 ```
 
@@ -1071,7 +1092,7 @@ uniform scale, and the editor has no 3D view.
 |---|---|
 | macOS | Full: Metal, GameController pads, GPU timer, screenshots |
 | Windows | Builds and runs on D3D11 with XInput pads. No GPU timer or screenshots yet |
-| Linux | Compiles. Linking needs the X11, Xi, Xcursor, GL and PulseAudio dev packages. No gamepads until an evdev backend exists |
+| Linux | Runs on X11 or Xwayland with GL 4.3: GPU time from GL timer queries, screenshots. Linking needs the X11, Xi, Xcursor, GL and PulseAudio dev packages. No gamepads until an evdev backend exists. sokol_app multiplies the window by Xft.dpi / 96; an app with `high_dpi = false` is resized back at start. `vsync = false` sets Mesa's `vblank_mode=0`. A 30 Hz display (a capture dongle) caps vsynced runs at 33.3 ms |
 | Consoles | Need sokol backends (under NDA) plus platform files |
 
 OS-specific code lives in small backend files: `src/engine/platform/` (threads,
@@ -1132,6 +1153,14 @@ and collision events with the same script hooks, and the queries `raycast`,
 `shapeCast`, `overlap`, `cameraProbe` and `teleport`. The character kind uses
 Jolt's CharacterVirtual: slopes up to `max_slope_deg`, stairs up to
 `step_height`, and ground state in `CharacterState3D`.
+
+Bodies use the engine's own `Transform3D`, `GlobalTransform3D` and `PrevTransform3D`, and `install` registers
+the 3D propagation. Static and kinematic bodies follow their parent (Jolt gets the world transform; a kinematic
+body's velocity is in the parent's frame). Dynamic and character bodies are simulated in world space and may hang
+under a parent that is not simulated, with the local transform derived from the world result; one under another
+simulated body becomes a root where it stands, with a log line. Install physics before `camera3d.install`.
+`physics3d.installCameraCollision(&world)` makes orbit cameras keep out of walls (a sphere cast against the
+`.camera_layers`, pulled in at once, eased back out at `recover_speed`).
 
 Jolt's jobs run on the ECS worker pool; no extra threads start. The same
 inputs give the same results on any worker count and on macOS and Linux.

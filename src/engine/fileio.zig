@@ -102,9 +102,22 @@ pub fn readFile(path: [:0]const u8) ?[]u8 {
     return mem;
 }
 
+var fallback_buf: [512]u8 = undefined;
+var fallback_len: usize = 0;
+
+/// A second folder `readAsset` tries when the file is not under the asset root (a 3D example that
+/// takes its models from an art folder and its fonts from the game's).
+pub fn setFallbackAssetRoot(path: []const u8) void {
+    @memcpy(fallback_buf[0..path.len], path);
+    fallback_len = path.len;
+}
+
 pub fn readAsset(rel: []const u8) ?[]u8 {
     var buf: [1024]u8 = undefined;
-    return readFile(assetPath(&buf, rel));
+    if (readFile(assetPath(&buf, rel))) |d| return d;
+    if (fallback_len == 0) return null;
+    const p = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ fallback_buf[0..fallback_len], rel }, 0) catch return null;
+    return readFile(p);
 }
 
 pub fn writeFile(path: [:0]const u8, data: []const u8) bool {

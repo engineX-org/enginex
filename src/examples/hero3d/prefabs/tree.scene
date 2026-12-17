@@ -1,0 +1,5 @@
+.{ .version = 1, .components = .{
+    .Transform3D = .{},
+    .MeshRenderer = .{ .mesh = "props/root_tree.glb" },
+    .ModelCollider = .{ .mode = .mesh, .layer = .world },
+} }

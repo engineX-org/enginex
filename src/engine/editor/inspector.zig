@@ -5,6 +5,7 @@ const std = @import("std");
 const ecs = @import("../ecs/ecs.zig");
 const scene = @import("../scene/scene.zig");
 const m = @import("../math.zig");
+const m3 = @import("../math3d.zig");
 const fileio = @import("../fileio.zig");
 const ig = @import("ig.zig");
 const c = ig.c;
@@ -552,6 +553,11 @@ fn widget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
             const p: *[2]f32 = @ptrCast(@alignCast(bytes.ptr));
             return c.igDragFloat2Ex("##v", p, hintSpeed(f), f.hint.min orelse 0, f.hint.max orelse 0, "%.2f", 0);
         },
+        .vec3 => {
+            const p: *[3]f32 = @ptrCast(@alignCast(bytes.ptr));
+            return c.igDragFloat3Ex("##v", p, hintSpeed(f), f.hint.min orelse 0, f.hint.max orelse 0, "%.2f", 0);
+        },
+        .quat => return quatWidget(f, bytes),
         .color => {
             const p: *[4]f32 = @ptrCast(@alignCast(bytes.ptr));
             return c.igColorEdit4("##v", p, c.ImGuiColorEditFlags_AlphaBar | c.ImGuiColorEditFlags_Float);
@@ -581,6 +587,17 @@ fn widget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
             return false;
         },
     }
+}
+
+/// A quaternion edited as pitch, yaw and roll in degrees (x, y, z of `Quat.fromEuler`). The stored value
+/// stays a quaternion and is only rewritten when a field changes.
+fn quatWidget(f: *const Field, bytes: []u8) bool {
+    const q: *m3.Quat = @ptrCast(@alignCast(bytes.ptr));
+    const e = q.toEuler();
+    var deg: [3]f32 = .{ std.math.radiansToDegrees(e.x), std.math.radiansToDegrees(e.y), std.math.radiansToDegrees(e.z) };
+    const ch = c.igDragFloat3Ex("##v", &deg, f.hint.step orelse 0.5, 0, 0, "%.1f", 0);
+    if (ch) q.* = m3.Quat.fromEuler(std.math.degreesToRadians(deg[0]), std.math.degreesToRadians(deg[1]), std.math.degreesToRadians(deg[2])).normalized();
+    return ch;
 }
 
 fn hintSpeed(f: *const Field) f32 {

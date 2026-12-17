@@ -1,0 +1,725 @@
+//! The hero3d game: a Jolt character hero, a patrolling wolf, collectible crystals, props with colliders.
+//! Everything here is plain ECS: components saved in `.scene` files, systems in `.update`, one `Controls`
+//! resource that the window's input (or the autopilot) fills in before each tick. `Sim` owns a whole world, so
+//! a test can run several side by side.
+//!
+//! One tick, in order: `.pre_update` transforms and models, `heroSystem`, `wolfSystem`, `crystalSystem` in
+//! `.update`, then physics and cameras in `.post_update` (physics3d is installed before the cameras).
+const std = @import("std");
+const e = @import("engine");
+
+const ecs = e.ecs;
+const m = e.math;
+const r3d = e.r3d;
+const tr = e.transform;
+const scene = e.scene;
+const p3 = e.physics3d;
+const c3 = r3d.camera3d;
+const Vec3 = e.math3d.Vec3;
+const Quat = e.math3d.Quat;
+
+pub const Layer = enum { world, player, enemy, pickup };
+pub const L = p3.Layers(Layer);
+pub const Collider = L.Collider3D;
+pub const ModelCollider = r3d.collider.ModelCollider(Layer);
+
+// ------------------------------------------------------------------------------ components
+
+pub const HeroState = enum { idle, run, jump, fall, land, dash, attack1, attack2, hurt };
+
+/// The hero. The first block is tuning (saved in scene files), the rest is state.
+pub const Hero = struct {
+    run_speed: f32 = 3.2,
+    accel: f32 = 36,
+    air_accel: f32 = 14,
+    jump_speed: f32 = 6.4,
+    gravity: f32 = 20,
+    /// Seconds after leaving a ledge in which a jump still works.
+    coyote: f32 = 0.12,
+    /// Seconds a jump press waits for the ground.
+    jump_buffer: f32 = 0.12,
+    dash_speed: f32 = 9.5,
+    dash_time: f32 = 0.2,
+    dash_cooldown: f32 = 0.55,
+    /// How far in front of the hero a sword swing reaches, in meters.
+    reach: f32 = 1.5,
+    max_hp: u8 = 5,
+
+    crystals: u32 = 0,
+    deaths: u32 = 0,
+    hp: u8 = 5,
+    state: HeroState = .idle,
+    state_t: f32 = 0,
+    heading: f32 = std.math.pi,
+    jump_buf: f32 = 0,
+    attack_buf: f32 = 0,
+    dash_cd: f32 = 0,
+    invuln: f32 = 0,
+    air_dash_used: bool = false,
+    jump_cut: bool = false,
+    hit_pending: bool = false,
+    dash_dir: Vec3 = .{},
+    knock: Vec3 = .{},
+    anim: HeroState = .land,
+    spawn: Vec3 = .{},
+    spawned: bool = false,
+
+    pub const scene_skip = .{ "crystals", "deaths", "hp", "state", "state_t", "heading", "jump_buf", "attack_buf", "dash_cd", "invuln", "air_dash_used", "jump_cut", "hit_pending", "dash_dir", "knock", "anim", "spawn", "spawned" };
+    pub const scene_derives = .{tr.PrevTransform3D};
+};
+
+pub const WolfState = enum { emerge, patrol, chase, leap, bite, recover, stunned, down };
+
+pub const Wolf = struct {
+    /// Patrol points (world meters); the wolf walks them in a loop.
+    route: [3]Vec3 = .{ .{}, .{}, .{} },
+    walk_speed: f32 = 1.3,
+    chase_speed: f32 = 3.5,
+    /// The hero is noticed inside this distance, and lost outside `lose`.
+    sight: f32 = 6.5,
+    lose: f32 = 10,
+    max_hp: u8 = 3,
+
+    hp: u8 = 3,
+    state: WolfState = .emerge,
+    state_t: f32 = 0,
+    leg: u8 = 0,
+    heading: f32 = 0,
+    cooldown: f32 = 1,
+    dealt: bool = false,
+    anim: WolfState = .down,
+    home: Vec3 = .{},
+    homed: bool = false,
+    vel: Vec3 = .{},
+
+    pub const scene_skip = .{ "hp", "state", "state_t", "leg", "heading", "cooldown", "dealt", "anim", "home", "homed", "vel" };
+    pub const scene_derives = .{tr.PrevTransform3D};
+};
+
+/// A floating pickup: bobs around `base_y` and turns. The hero collects it by touching its sensor.
+pub const Crystal = struct {
+    base_y: f32 = 0.8,
+    phase: f32 = 0,
+    spin: f32 = 0.5,
+    pub const scene_skip = .{};
+};
+
+/// What the player (or the autopilot) asks for this tick.
+pub const Controls = struct {
+    /// Movement in world space, length 0..1.
+    move: Vec3 = .{},
+    jump_pressed: bool = false,
+    jump_held: bool = false,
+    dash_pressed: bool = false,
+    attack_pressed: bool = false,
+};
+
+/// Numbers for the HUD and the tests.
+pub const Stats = struct {
+    crystals_total: u32 = 0,
+    collected: u32 = 0,
+    ticks: u32 = 0,
+};
+
+pub const scene_types = r3d.components.scene_components ++ .{ tr.ChildOf, p3.Body3D, p3.CharacterState3D, Collider, ModelCollider, Hero, Wolf, Crystal };
+
+// ------------------------------------------------------------------------------ helpers
+
+fn flat(v: Vec3) Vec3 {
+    return .{ .x = v.x, .z = v.z };
+}
+
+fn headingOf(d: Vec3) f32 {
+    return std.math.atan2(d.x, d.z);
+}
+
+fn forwardOf(heading: f32) Vec3 {
+    return .{ .x = @sin(heading), .z = @cos(heading) };
+}
+
+fn approach(cur: f32, target: f32, step: f32) f32 {
+    if (cur < target) return @min(cur + step, target);
+    return @max(cur - step, target);
+}
+
+fn accelerate(v: Vec3, want: Vec3, a: f32, dt: f32) Vec3 {
+    const d = want.sub(flat(v));
+    const l = d.length();
+    if (l < 1e-5) return .{ .x = want.x, .y = v.y, .z = want.z };
+    const step = @min(l, a * dt);
+    const nv = flat(v).add(d.scale(step / l));
+    return .{ .x = nv.x, .y = v.y, .z = nv.z };
+}
+
+fn heroOf(w: *ecs.World) ?struct { e: ecs.Entity, h: *Hero, t: *tr.Transform3D } {
+    var it = w.query(.{ *Hero, *tr.Transform3D }).chunks();
+    while (it.next()) |ch| {
+        for (ch.entities(), ch.slice(Hero), ch.slice(tr.Transform3D)) |ent, *h, *t| return .{ .e = ent, .h = h, .t = t };
+    }
+    return null;
+}
+
+// ------------------------------------------------------------------------------ hero
+
+fn enter(h: *Hero, st: HeroState) void {
+    h.state = st;
+    h.state_t = 0;
+}
+
+fn clipOf(st: HeroState) []const u8 {
+    return switch (st) {
+        .idle => "Idle-loop",
+        .run => "Run-loop",
+        .jump => "Jump",
+        .fall => "Fall-loop",
+        .land => "Land",
+        .dash => "Dash",
+        .attack1 => "Attack1",
+        .attack2 => "Attack2",
+        .hurt => "Hit",
+    };
+}
+
+fn fadeOf(st: HeroState) f32 {
+    return switch (st) {
+        .idle, .run => 0.18,
+        .attack1, .attack2, .dash => 0.06,
+        else => 0.1,
+    };
+}
+
+pub fn hurtHero(h: *Hero, from: Vec3, at: Vec3) void {
+    if (h.invuln > 0 or h.hp == 0) return;
+    h.hp -= 1;
+    h.invuln = 1.2;
+    const away = flat(at.sub(from)).normalized();
+    h.knock = away.scale(4.5);
+    enter(h, .hurt);
+}
+
+fn heroSystem(w: *ecs.World) void {
+    const dt = w.dt;
+    const ctl = w.resource(Controls).?.*;
+    var it = w.query(.{ *Hero, *tr.Transform3D, *p3.Body3D, *p3.CharacterState3D, *r3d.Animator }).chunks();
+    while (it.next()) |ch| {
+        for (ch.entities(), ch.slice(Hero), ch.slice(tr.Transform3D), ch.slice(p3.Body3D), ch.slice(p3.CharacterState3D), ch.slice(r3d.Animator)) |ent, *h, *t, *b, *cs, *an| {
+            stepHero(w, ent, h, t, b, cs, an, ctl, dt);
+        }
+    }
+}
+
+fn stepHero(w: *ecs.World, ent: ecs.Entity, h: *Hero, t: *tr.Transform3D, b: *p3.Body3D, cs: *p3.CharacterState3D, an: *r3d.Animator, ctl: Controls, dt: f32) void {
+    if (!h.spawned) {
+        h.spawned = true;
+        h.spawn = t.pos;
+        h.hp = h.max_hp;
+        h.heading = 2 * std.math.atan2(t.rot.y, t.rot.w);
+    }
+    h.hit_pending = false;
+    h.state_t += dt;
+    h.dash_cd = @max(0, h.dash_cd - dt);
+    h.invuln = @max(0, h.invuln - dt);
+    h.jump_buf = if (ctl.jump_pressed) h.jump_buffer else @max(0, h.jump_buf - dt);
+    h.attack_buf = if (ctl.attack_pressed) 0.25 else @max(0, h.attack_buf - dt);
+    const on_floor = cs.on_floor;
+    const move = ctl.move;
+    const moving = move.lengthSq() > 0.04;
+    var v = b.velocity;
+    const busy = h.state == .dash or h.state == .attack1 or h.state == .attack2 or h.state == .hurt;
+
+    // Dash: a short burst along the stick (or the way the hero faces); one per jump in the air.
+    if (ctl.dash_pressed and h.dash_cd == 0 and h.state != .hurt and (on_floor or !h.air_dash_used)) {
+        h.dash_dir = if (moving) move.normalized() else forwardOf(h.heading);
+        h.heading = headingOf(h.dash_dir);
+        h.dash_cd = h.dash_cooldown;
+        if (!on_floor) h.air_dash_used = true;
+        enter(h, .dash);
+        v.y = 0;
+    } else if (h.attack_buf > 0 and h.state != .hurt and h.state != .dash) {
+        // Attack: a swing, then a second one when pressed again during the first.
+        if (h.state != .attack1 and h.state != .attack2) {
+            enter(h, .attack1);
+            h.attack_buf = 0;
+        } else if (h.state == .attack1 and h.state_t > 0.2) {
+            enter(h, .attack2);
+            h.attack_buf = 0;
+        }
+    }
+
+    // Jump: pressed a moment before landing, or a moment after leaving a ledge.
+    if (h.jump_buf > 0 and !busy and v.y < 1.0 and (on_floor or cs.air_time < h.coyote)) {
+        v.y = h.jump_speed;
+        h.jump_buf = 0;
+        h.jump_cut = false;
+        enter(h, .jump);
+    }
+    if (h.state == .jump and !ctl.jump_held and !h.jump_cut and v.y > h.jump_speed * 0.4) {
+        v.y *= 0.5;
+        h.jump_cut = true;
+    }
+
+    // Horizontal motion by state.
+    switch (h.state) {
+        .dash => {
+            v = .{ .x = h.dash_dir.x * h.dash_speed, .y = if (on_floor) v.y else 0, .z = h.dash_dir.z * h.dash_speed };
+            if (h.state_t >= h.dash_time) enter(h, if (on_floor) .idle else .fall);
+        },
+        .attack1, .attack2 => {
+            const lunge: f32 = if (h.state_t < 0.2) 1.6 else 0;
+            v = accelerate(v, forwardOf(h.heading).scale(lunge), 40, dt);
+            // The sword lands once per swing.
+            const hit_at: f32 = if (h.state == .attack1) 0.16 else 0.2;
+            if (h.state_t - dt < hit_at and h.state_t >= hit_at) h.hit_pending = true;
+            const len: f32 = if (h.state == .attack1) 0.5 else 0.6;
+            if (h.state_t >= len) enter(h, if (on_floor) .idle else .fall);
+        },
+        .hurt => {
+            v = accelerate(v, h.knock, 30, dt);
+            h.knock = h.knock.scale(@max(0, 1 - 5 * dt));
+            if (h.state_t >= 0.4) enter(h, if (on_floor) .idle else .fall);
+        },
+        else => {
+            const want = if (moving) move.scale(h.run_speed) else Vec3.zero;
+            v = accelerate(v, want, if (on_floor) h.accel else h.air_accel, dt);
+            if (moving) h.heading = m.lerpAngle(h.heading, headingOf(move), @min(1, dt * 14));
+        },
+    }
+    v.y -= h.gravity * dt;
+    b.velocity = v;
+    t.rot = Quat.axisAngle(Vec3.up, h.heading);
+
+    // Ground and air states.
+    const speed = flat(v).length();
+    switch (h.state) {
+        .idle, .run => {
+            if (!on_floor and cs.air_time > 0.1) enter(h, .fall) else if (speed > 0.4 and moving) {
+                if (h.state != .run) enter(h, .run);
+            } else if (h.state != .idle) enter(h, .idle);
+        },
+        .jump => {
+            if (v.y < 0) enter(h, .fall);
+        },
+        .fall => {
+            if (on_floor) enter(h, .land);
+        },
+        .land => {
+            if (!on_floor) enter(h, .fall) else if (h.state_t > 0.2) enter(h, .idle);
+        },
+        else => {},
+    }
+    if (on_floor) h.air_dash_used = false;
+    // Fell out of the world: back to the start.
+    if (t.pos.y < -15) respawnHero(w, ent, h);
+    if (h.hp == 0) respawnHero(w, ent, h);
+
+    if (h.anim != h.state) {
+        h.anim = h.state;
+        an.play(clipOf(h.state), fadeOf(h.state));
+    }
+}
+
+fn respawnHero(w: *ecs.World, ent: ecs.Entity, h: *Hero) void {
+    h.deaths += 1;
+    h.hp = h.max_hp;
+    h.invuln = 2;
+    h.knock = .{};
+    enter(h, .idle);
+    if (w.get(p3.Body3D, ent)) |b| b.velocity = .{};
+    p3.teleport(w, ent, h.spawn, null);
+}
+
+// ------------------------------------------------------------------------------ wolf
+
+fn wolfClip(st: WolfState) []const u8 {
+    return switch (st) {
+        .emerge => "Emerge",
+        .patrol => "Run-loop",
+        .chase => "Run-loop",
+        .leap => "Leap",
+        .bite => "Bite",
+        .recover, .stunned, .down => "Idle-loop",
+    };
+}
+
+fn enterWolf(wf: *Wolf, st: WolfState) void {
+    wf.state = st;
+    wf.state_t = 0;
+    wf.dealt = false;
+}
+
+fn wolfSystem(w: *ecs.World) void {
+    const dt = w.dt;
+    const hero = heroOf(w) orelse return;
+    const hp = hero.t.pos;
+    const hh = hero.h;
+    // The hero's sword swing of this tick, in front of the hero.
+    const swing = hh.hit_pending;
+    const hfwd = forwardOf(hh.heading);
+    var it = w.query(.{ *Wolf, *tr.Transform3D, *p3.Body3D, *p3.CharacterState3D, *r3d.Animator, *r3d.MeshRenderer }).chunks();
+    while (it.next()) |ch| {
+        for (ch.entities(), ch.slice(Wolf), ch.slice(tr.Transform3D), ch.slice(p3.Body3D), ch.slice(p3.CharacterState3D), ch.slice(r3d.Animator), ch.slice(r3d.MeshRenderer)) |ent, *wf, *t, *b, *cs, *an, *mr| {
+            if (!wf.homed) {
+                wf.homed = true;
+                wf.home = t.pos;
+                wf.hp = wf.max_hp;
+                wf.heading = 2 * std.math.atan2(t.rot.y, t.rot.w);
+            }
+            wf.state_t += dt;
+            wf.cooldown = @max(0, wf.cooldown - dt);
+            const to_hero = flat(hp.sub(t.pos));
+            const dist = to_hero.length();
+            const dir = to_hero.normalized();
+
+            // Hit by the hero's sword: in reach and in front of the hero.
+            if (swing and wf.state != .down and wf.state != .emerge and wf.state != .stunned) {
+                const rel = flat(t.pos.sub(hp));
+                if (rel.length() < hh.reach + 0.3 and rel.normalized().dot(hfwd) > 0.2) {
+                    wf.hp -|= 1;
+                    wf.vel = rel.normalized().scale(5);
+                    enterWolf(wf, .stunned);
+                    if (wf.hp == 0) {
+                        enterWolf(wf, .down);
+                        mr.visible = false;
+                        p3.teleport(w, ent, wf.home.add(.{ .y = -50 }), null);
+                        continue;
+                    }
+                }
+            }
+
+            var want = Vec3.zero;
+            var speed_cap: f32 = 0;
+            switch (wf.state) {
+                .down => {
+                    b.velocity = .{};
+                    if (wf.state_t > 6) {
+                        wf.hp = wf.max_hp;
+                        mr.visible = true;
+                        p3.teleport(w, ent, wf.home, null);
+                        enterWolf(wf, .emerge);
+                    }
+                    if (wf.anim != wf.state) wf.anim = wf.state;
+                    continue;
+                },
+                .emerge => {
+                    if (wf.state_t > 1.0) enterWolf(wf, .patrol);
+                },
+                .patrol => {
+                    const target = wf.route[wf.leg];
+                    const d = flat(target.sub(t.pos));
+                    if (d.length() < 0.6) wf.leg = (wf.leg + 1) % 3;
+                    want = d.normalized();
+                    speed_cap = wf.walk_speed;
+                    if (dist < wf.sight and hh.hp > 0) enterWolf(wf, .chase);
+                },
+                .chase => {
+                    want = if (dist > 0.9) dir else Vec3.zero;
+                    speed_cap = wf.chase_speed;
+                    if (dist > wf.lose or hh.hp == 0) enterWolf(wf, .patrol);
+                    if (wf.cooldown == 0) {
+                        if (dist < 1.3) enterWolf(wf, .bite) else if (dist < 3.6 and dist > 1.8) {
+                            enterWolf(wf, .leap);
+                            wf.vel = dir.scale(6);
+                            b.velocity.y = 4.2;
+                        }
+                    }
+                },
+                .leap => {
+                    want = wf.vel.normalized();
+                    speed_cap = 6;
+                    if (!wf.dealt and dist < 0.9) {
+                        wf.dealt = true;
+                        hurtHero(hh, t.pos, hp);
+                    }
+                    if (wf.state_t > 0.35 and cs.on_floor or wf.state_t > 1.1) {
+                        wf.cooldown = 2.0;
+                        enterWolf(wf, .recover);
+                    }
+                },
+                .bite => {
+                    want = Vec3.zero;
+                    if (wf.state_t > 0.2 and !wf.dealt) {
+                        wf.dealt = true;
+                        if (dist < 1.5) hurtHero(hh, t.pos, hp);
+                    }
+                    if (dir.lengthSq() > 0) wf.heading = m.lerpAngle(wf.heading, headingOf(dir), @min(1, dt * 8));
+                    if (wf.state_t > 0.6) {
+                        wf.cooldown = 1.5;
+                        enterWolf(wf, .recover);
+                    }
+                },
+                .recover => {
+                    if (wf.state_t > 0.6) enterWolf(wf, if (dist < wf.lose) .chase else .patrol);
+                },
+                .stunned => {
+                    want = Vec3.zero;
+                    if (wf.state_t > 0.6) enterWolf(wf, .chase);
+                },
+            }
+
+            // Steer: slide along walls, turn towards the way to go, accelerate.
+            if (cs.on_wall and want.lengthSq() > 0) {
+                const n = flat(cs.wall_normal).normalized();
+                want = want.sub(n.scale(want.dot(n)));
+                if (want.lengthSq() < 0.05) want = Vec3.up.cross(n);
+                want = want.normalized();
+            }
+            var v = b.velocity;
+            if (wf.state == .stunned) {
+                v = accelerate(v, wf.vel, 30, dt);
+                wf.vel = wf.vel.scale(@max(0, 1 - 6 * dt));
+            } else if (wf.state == .leap) {
+                v = accelerate(v, want.scale(speed_cap), 20, dt);
+            } else {
+                v = accelerate(v, want.scale(speed_cap), 18, dt);
+                if (want.lengthSq() > 0.01 and wf.state != .bite) wf.heading = m.lerpAngle(wf.heading, headingOf(want), @min(1, dt * 9));
+            }
+            if (wf.state == .leap and wf.state_t < 0.05) v.y = @max(v.y, 4.2);
+            v.y -= 20 * dt;
+            b.velocity = v;
+            t.rot = Quat.axisAngle(Vec3.up, wf.heading);
+            if (t.pos.y < -15) p3.teleport(w, ent, wf.home, null);
+
+            if (wf.anim != wf.state) {
+                wf.anim = wf.state;
+                an.play(wolfClip(wf.state), 0.15);
+                an.speed = if (wf.state == .patrol) 0.5 else 1;
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------ crystals
+
+fn crystalSystem(w: *ecs.World) void {
+    const st = w.resource(Stats).?;
+    st.ticks += 1;
+    const time: f32 = @as(f32, @floatFromInt(st.ticks)) / 60.0;
+    var it = w.query(.{ *Crystal, *tr.Transform3D }).chunks();
+    while (it.next()) |ch| {
+        for (ch.slice(Crystal), ch.slice(tr.Transform3D)) |*c, *x| {
+            x.pos.y = c.base_y + @sin(time * 0.9 + c.phase) * 0.12;
+            x.rot = Quat.axisAngle(Vec3.up, time * c.spin + c.phase);
+        }
+    }
+    // Collect: a hero that entered a crystal's sensor (events of the last tick).
+    const evs = w.resource(p3.CollisionEvents3D) orelse return;
+    var cmd = w.commands();
+    for (evs.all()) |ev| {
+        if (ev.kind != .trigger_enter) continue;
+        if (!w.has(Crystal, ev.a)) continue;
+        const h = w.get(Hero, ev.b) orelse continue;
+        h.crystals += 1;
+        st.collected += 1;
+        cmd.destroy(ev.a);
+    }
+}
+
+// ------------------------------------------------------------------------------ the simulation
+
+pub const Options = struct {
+    workers: ?u32 = null,
+    /// The scene to load instead of the embedded one (text read by the caller).
+    scene_text: ?[:0]const u8 = null,
+};
+
+const embedded_files = [_]scene.EmbeddedFile{
+    .{ .path = "prefabs/hero.scene", .bytes = @embedFile("prefabs/hero.scene") },
+    .{ .path = "prefabs/wolf.scene", .bytes = @embedFile("prefabs/wolf.scene") },
+    .{ .path = "prefabs/crystal.scene", .bytes = @embedFile("prefabs/crystal.scene") },
+    .{ .path = "prefabs/arch.scene", .bytes = @embedFile("prefabs/arch.scene") },
+    .{ .path = "prefabs/shrine.scene", .bytes = @embedFile("prefabs/shrine.scene") },
+    .{ .path = "prefabs/pillar.scene", .bytes = @embedFile("prefabs/pillar.scene") },
+    .{ .path = "prefabs/tree.scene", .bytes = @embedFile("prefabs/tree.scene") },
+    .{ .path = "prefabs/dummy.scene", .bytes = @embedFile("prefabs/dummy.scene") },
+    .{ .path = "prefabs/boulder.scene", .bytes = @embedFile("prefabs/boulder.scene") },
+    .{ .path = "prefabs/crystal_cluster.scene", .bytes = @embedFile("prefabs/crystal_cluster.scene") },
+    .{ .path = "prefabs/ruin_wall.scene", .bytes = @embedFile("prefabs/ruin_wall.scene") },
+};
+const embedded: scene.EmbeddedSource = .{ .files = &embedded_files };
+pub const scene_text: [:0]const u8 = @embedFile("hero3d.scene");
+
+pub const Sim = struct {
+    world: ecs.World,
+    reg: scene.Registry,
+    prefabs: scene.Prefabs,
+    disk: scene.DiskSource,
+    layered: scene.LayeredSource,
+    loaded: scene.LoadResult,
+    hero: ecs.Entity,
+    orbit_cam: ecs.Entity,
+    fp_cam: ecs.Entity,
+
+    /// Heap allocated: the world and the physics system point into themselves.
+    pub fn create(gpa: std.mem.Allocator, opt: Options) !*Sim {
+        const s = try gpa.create(Sim);
+        errdefer gpa.destroy(s);
+        s.world = try ecs.World.init(gpa, .{ .threads = opt.workers });
+        s.reg = scene.Registry.init(scene_types);
+        s.disk = .{ .root = "src/examples/hero3d" };
+        s.layered = .{ .first = s.disk.source(), .second = embedded.source() };
+        s.prefabs = scene.Prefabs.init(gpa, &s.reg, s.layered.source());
+
+        var mx = L.Matrix.none();
+        mx.collide(.player, .world);
+        mx.collide(.enemy, .world);
+        mx.collide(.player, .pickup);
+        const w = &s.world;
+        p3.install(w, .{ .layers = mx, .camera_layers = L.mask(&.{.world}), .workers = if (opt.workers) |n| n else null });
+        c3.install(w);
+        p3.installCameraCollision(w);
+        r3d.install(w);
+        r3d.collider.install(w, Layer);
+        w.insertResource(Controls{});
+        w.insertResource(Stats{});
+        w.addSystem(.update, heroSystem);
+        w.addSystem(.update, wolfSystem);
+        w.addSystem(.update, crystalSystem);
+
+        var diag: scene.Diag = .{};
+        s.loaded = scene.loadBytes(w, &s.prefabs, "hero3d.scene", opt.scene_text orelse scene_text, .{ .diag = &diag }) catch {
+            std.debug.print("hero3d: cannot load the scene:\n{s}\n", .{diag.message()});
+            return error.BadScene;
+        };
+        s.hero = byName(w, "hero") orelse return error.NoHero;
+        s.orbit_cam = byName(w, "orbit camera") orelse return error.NoCamera;
+        s.fp_cam = byName(w, "first person camera") orelse return error.NoCamera;
+        var n: u32 = 0;
+        var cit = w.query(.{Crystal}).chunks();
+        while (cit.next()) |ch| n += @intCast(ch.entities().len);
+        w.resource(Stats).?.crystals_total = n;
+        return s;
+    }
+
+    pub fn destroy(s: *Sim, gpa: std.mem.Allocator) void {
+        s.loaded.deinit();
+        s.prefabs.deinit();
+        s.world.deinit();
+        gpa.destroy(s);
+    }
+
+    pub fn heroState(s: *Sim) *Hero {
+        return s.world.get(Hero, s.hero).?;
+    }
+
+    pub fn heroPos(s: *Sim) Vec3 {
+        return s.world.get(tr.Transform3D, s.hero).?.pos;
+    }
+
+    pub fn stats(s: *Sim) *Stats {
+        return s.world.resource(Stats).?;
+    }
+
+    pub fn controls(s: *Sim) *Controls {
+        return s.world.resource(Controls).?;
+    }
+
+    pub fn setFirstPerson(s: *Sim, on: bool) void {
+        s.world.get(c3.Camera3D, s.fp_cam).?.enabled = on;
+        if (s.world.get(r3d.MeshRenderer, s.hero)) |mr| mr.visible = !on;
+    }
+
+    pub fn firstPerson(s: *Sim) bool {
+        return s.world.get(c3.Camera3D, s.fp_cam).?.enabled;
+    }
+
+    /// The camera's yaw: the frame the player's movement follows.
+    pub fn camYaw(s: *Sim) f32 {
+        if (s.firstPerson()) return s.world.get(c3.FirstPerson, s.fp_cam).?.yaw;
+        return s.world.get(c3.ThirdPersonOrbit, s.orbit_cam).?.yaw;
+    }
+
+    pub fn tick(s: *Sim, dt: f32) void {
+        s.world.update(dt);
+    }
+};
+
+pub fn byName(w: *ecs.World, name: []const u8) ?ecs.Entity {
+    var it = w.query(.{scene.Name}).chunks();
+    while (it.next()) |ch| {
+        for (ch.entities(), ch.slice(scene.Name)) |ent, n| if (std.mem.eql(u8, n.str, name)) return ent;
+    }
+    return null;
+}
+
+/// World direction for stick input `(x, y)` (x right, y forward) seen from a camera with `yaw`.
+pub fn moveFrom(yaw: f32, x: f32, fwd: f32) Vec3 {
+    const f = Vec3.v(-@sin(yaw), 0, -@cos(yaw));
+    const r = Vec3.v(@cos(yaw), 0, -@sin(yaw));
+    var d = f.scale(fwd).add(r.scale(x));
+    const l = d.length();
+    if (l > 1) d = d.scale(1 / l);
+    return d;
+}
+
+/// The canonical text of a scene or prefab file of this example: what the editor would save for it.
+pub fn canonical(gpa: std.mem.Allocator, rel: []const u8, bytes: [:0]const u8) ![]u8 {
+    var reg = scene.Registry.init(scene_types);
+    var disk: scene.DiskSource = .{ .root = "src/examples/hero3d" };
+    var prefabs = scene.Prefabs.init(gpa, &reg, disk.source());
+    defer prefabs.deinit();
+    var diag: scene.Diag = .{};
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    errdefer out.deinit();
+    if (scene.fileKind(gpa, bytes) == .prefab) {
+        scene.savePrefab(&prefabs, rel, &out.writer, .{ .diag = &diag }) catch |err| {
+            std.debug.print("{s}\n", .{diag.message()});
+            return err;
+        };
+    } else {
+        e.sokol.time.setup();
+        var world = try ecs.World.init(gpa, .{ .threads = 0 });
+        defer world.deinit();
+        var loaded = scene.loadBytes(&world, &prefabs, rel, bytes, .{ .diag = &diag }) catch |err| {
+            std.debug.print("{s}\n", .{diag.message()});
+            return err;
+        };
+        defer loaded.deinit();
+        try scene.save(&world, &prefabs, &out.writer, .{ .diag = &diag });
+    }
+    return out.toOwnedSlice();
+}
+
+/// `--scene-fmt=<file>`: rewrites a scene or prefab of this example (paths under `src/examples/hero3d/`) in
+/// canonical form.
+pub fn format(gpa: std.mem.Allocator, path: []const u8) !void {
+    const rel = if (std.mem.indexOf(u8, path, "src/examples/hero3d/")) |at| path[at + "src/examples/hero3d/".len ..] else path;
+    var z_path_buf: [512]u8 = undefined;
+    const zp = try std.fmt.bufPrintSentinel(&z_path_buf, "{s}", .{path}, 0);
+    const text0 = e.fileio.readFile(zp) orelse return error.FileNotFound;
+    defer e.fileio.alloc.free(text0);
+    const bytes = try scene.loader_dupeZ(gpa, text0);
+    defer gpa.free(bytes);
+    const out = try canonical(gpa, rel, bytes);
+    defer gpa.free(out);
+    if (!e.fileio.writeFile(zp, out)) return error.WriteFailed;
+}
+
+/// `--scene-check`: the scene and every prefab are in canonical form (saving them gives the same bytes),
+/// so the editor opens them and a Save changes nothing. Returns the number of files that differ.
+pub fn check(gpa: std.mem.Allocator) u32 {
+    var bad: u32 = 0;
+    {
+        const out = canonical(gpa, "hero3d.scene", scene_text) catch |err| {
+            std.debug.print("hero3d: hero3d.scene does not load: {s}\n", .{@errorName(err)});
+            return 1;
+        };
+        defer gpa.free(out);
+        if (!std.mem.eql(u8, out, scene_text)) {
+            std.debug.print("hero3d: hero3d.scene is not canonical (run --scene-fmt)\n", .{});
+            bad += 1;
+        }
+    }
+    for (embedded_files) |f| {
+        const out = canonical(gpa, f.path, f.bytes) catch |err| {
+            std.debug.print("hero3d: {s} does not load: {s}\n", .{ f.path, @errorName(err) });
+            bad += 1;
+            continue;
+        };
+        defer gpa.free(out);
+        if (!std.mem.eql(u8, out, f.bytes)) {
+            std.debug.print("hero3d: {s} is not canonical (run --scene-fmt)\n", .{f.path});
+            bad += 1;
+        }
+    }
+    return bad;
+}

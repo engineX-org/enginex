@@ -1,119 +1,60 @@
-//! hero3d: the 3D renderer on a small scene. A skinned hero (WASD on the ground plane, a placeholder
-//! until real physics), a wolf, props of the user's art folder, a sun with four cascades, two
-//! shadowing spot lights on the shrine and about a hundred floating crystals with a point light each.
+//! hero3d: a small playable 3D game on the engine. A skinned hero (a Jolt character) runs, jumps, dashes and
+//! swings a sword; a wolf patrols, chases and bites; floating crystals are collected through physics sensors;
+//! props have colliders made from their models; the orbit camera keeps out of walls. The level is
+//! `hero3d.scene` with prefabs in `prefabs/`, so it is data.
 //!
-//!   zig build hero3d -- --assets=<art folder> [--res=1920x1080] [--shot=/abs/file.png] [--lockstep]
-//!   zig build hero3d -- --headless --selftest            (extraction and animation checks, exit code)
+//!   zig build hero3d -- --assets=<art folder> [--res=1600x900] [--shot=/abs/file.png] [--lockstep]
+//!   zig build hero3d -- --headless --selftest            (extraction, animation and first-frame checks)
+//!   zig build hero3d -- --headless --autopilot --seed=1 [--ticks=1800] [--workers=N]   (prints a trace)
+//!   zig build hero3d -- --headless --autopilot-check --seed=1   (two runs and 0 vs N workers give one trace)
 //!   zig build -Doptimize=ReleaseFast hero3d -- --assets=<art> --bench=out.json --frames=600
 //!
-//! Keys: WASD / arrows move, R switches Idle and Run, F toggles first person, Tab captures the
-//! mouse, G cycles debug views (cascades, light clusters, normals), F3 profiler, Esc quits.
-//! Options: --view=orbit|fp  --yaw=<rad>  --pitch=<rad>  --distance=<m>  --run  --spin  --debug=<name>
-//! --cluster=cpu|gpu  --no-shadows  --crystals=<n>  --scene=<file>  --graph=<file>
+//! Keys: WASD / left stick move, Space / A jump (coyote time, jump buffer), Shift / B dash, left mouse / X
+//! attack, mouse / right stick look, wheel zoom, F / Y first person, Tab mouse capture, G debug views,
+//! F3 profiler, Esc quit.
+//! Options: --view=orbit|fp --yaw=<rad> --pitch=<rad> --distance=<m> --hero-at=<x>,<z> --debug=<name>
+//! --cluster=cpu|gpu --no-shadows --no-vsync --scene=<file> --graph=<file> --report-startup --workers=<n>
+//! The art folder can also come from the HERO3D_ART environment variable.
 const std = @import("std");
 const e = @import("engine");
+const game = @import("game.zig");
+const autopilot = @import("autopilot.zig");
 
 const ecs = e.ecs;
 const gfx = e.gfx;
 const prof = e.profiler;
 const m = e.math;
-const m3 = e.math3d;
 const r3d = e.r3d;
 const tr = e.transform;
-const scene = e.scene;
+const text = e.text;
 const c3 = r3d.camera3d;
-const Vec3 = m3.Vec3;
-const Quat = m3.Quat;
+const Vec3 = e.math3d.Vec3;
 
-const Act = enum { fwd, back, left, right, run, cam, debug, mouse, quit };
+const Act = enum { fwd, back, left, right, jump, dash, attack, cam, debug, mouse, quit };
 
-/// A floating crystal: bobs and spins around its base height.
-const Crystal = struct {
-    base_y: f32 = 1,
-    phase: f32 = 0,
-    spin: f32 = 0.5,
-};
-
-const registry_types = r3d.components.scene_components ++ .{ tr.ChildOf, Crystal };
-
-var reg: scene.Registry = undefined;
-var world: ecs.World = undefined;
-var prefabs: scene.Prefabs = undefined;
 var map: e.input.ActionMap(Act) = .{};
-
-var hero: ecs.Entity = undefined;
-var wolf: ecs.Entity = undefined;
-var orbit_cam: ecs.Entity = undefined;
-var fp_cam: ecs.Entity = undefined;
-var running = false;
-var first_person = false;
+var sim: *game.Sim = undefined;
+var ap: ?autopilot.Autopilot = null;
+var font: text.FontVar = undefined;
 var mouse_captured = false;
-var heading: f32 = std.math.pi;
+var prev_mouse_attack = false;
 var tick_count: u32 = 0;
 var frames: u32 = 0;
 
 var opt_spin = false;
-var opt_crystals: u32 = 100;
 var shot_path: ?[:0]const u8 = null;
-var shot_frame: u32 = 60;
+var shot_tick: u32 = 70;
 var selftest = false;
 var self_failed = false;
 var scene_override: ?[:0]const u8 = null;
 var start_fp = false;
-
-const scene_text: [:0]const u8 = @embedFile("hero3d.scene");
-
-fn byName(name: []const u8) ?ecs.Entity {
-    var it = world.query(.{scene.Name}).chunks();
-    while (it.next()) |ch| {
-        for (ch.entities(), ch.slice(scene.Name)) |ent, n| if (std.mem.eql(u8, n.str, name)) return ent;
-    }
-    return null;
-}
+var opt_ticks: u32 = 0;
+var show_trace = false;
+var first_frame_stats: ?r3d.render.Stats = null;
 
 fn fail(comptime fmt: []const u8, args: anytype) void {
     std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
     self_failed = true;
-}
-
-fn loadScene() void {
-    var diag: scene.Diag = .{};
-    var text: [:0]const u8 = scene_text;
-    var owned: ?[]u8 = null;
-    defer if (owned) |o| e.fileio.alloc.free(o);
-    if (scene_override) |p| {
-        if (e.fileio.readFile(p)) |bytes| {
-            owned = bytes;
-            text = e.fileio.alloc.dupeSentinel(u8, bytes, 0) catch @panic("oom");
-        } else std.debug.print("hero3d: cannot read {s}, using the built-in scene\n", .{p});
-    }
-    _ = scene.loadBytes(&world, &prefabs, "hero3d.scene", text, .{ .diag = &diag }) catch {
-        std.debug.print("hero3d: cannot load the scene:\n{s}\n", .{diag.message()});
-        std.process.exit(1);
-    };
-    hero = byName("hero") orelse @panic("scene has no hero");
-    wolf = byName("wolf") orelse @panic("scene has no wolf");
-    orbit_cam = byName("orbit camera") orelse @panic("scene has no orbit camera");
-    fp_cam = byName("first person camera") orelse @panic("scene has no first person camera");
-}
-
-fn spawnCrystals() void {
-    var rng = m.Rng.init(1234);
-    const palette = [_]m.Color{ m.Color.hex("6fb7ff"), m.Color.hex("b58cff"), m.Color.hex("ffb066"), m.Color.hex("7fffd2"), m.Color.hex("ff7fa8") };
-    for (0..opt_crystals) |i| {
-        // A scatter over the ground, kept away from the middle so the hero's area stays readable.
-        const ang = rng.randf() * m.TAU;
-        const rad = 3.0 + rng.randf() * 11.0;
-        const base_y = 0.4 + rng.randf() * 2.2;
-        const s = 0.07 + rng.randf() * 0.09;
-        const col = palette[i % palette.len];
-        _ = world.spawn(.{
-            tr.Transform3D{ .pos = Vec3.v(@cos(ang) * rad, base_y, @sin(ang) * rad - 1), .scale = Vec3.v(s, s, s) },
-            r3d.MeshRenderer{ .mesh = "props/crystal_cluster.glb", .cast_shadows = false },
-            r3d.PointLight{ .color = col, .intensity = 1.2 + rng.randf() * 2.0, .range = 2.6 },
-            Crystal{ .base_y = base_y, .phase = rng.randf() * m.TAU, .spin = 0.3 + rng.randf() * 0.8 },
-        });
-    }
 }
 
 fn init(_: *anyopaque) void {
@@ -121,16 +62,15 @@ fn init(_: *anyopaque) void {
     map.bind(.back, &.{ .{ .key = .S }, .{ .key = .DOWN }, .{ .axis = .{ .axis = .left_y, .dir = 1 } } });
     map.bind(.left, &.{ .{ .key = .A }, .{ .key = .LEFT }, .{ .axis = .{ .axis = .left_x, .dir = -1 } } });
     map.bind(.right, &.{ .{ .key = .D }, .{ .key = .RIGHT }, .{ .axis = .{ .axis = .left_x, .dir = 1 } } });
-    map.bind(.run, &.{ .{ .key = .R }, .{ .button = .a } });
+    map.bind(.jump, &.{ .{ .key = .SPACE }, .{ .button = .a } });
+    map.bind(.dash, &.{ .{ .key = .LEFT_SHIFT }, .{ .key = .RIGHT_SHIFT }, .{ .button = .b } });
+    map.bind(.attack, &.{ .{ .key = .J }, .{ .button = .x } });
     map.bind(.cam, &.{ .{ .key = .F }, .{ .button = .y } });
     map.bind(.debug, &.{.{ .key = .G }});
     map.bind(.mouse, &.{.{ .key = .TAB }});
     map.bind(.quit, &.{.{ .key = .ESCAPE }});
-    if (start_fp) setFirstPerson(true);
-    if (!gfx.headless and !selftest) {
-        // Mouse look needs the pointer; a screenshot run does not.
-        if (shot_path == null) setMouse(true);
-    }
+    if (start_fp) sim.setFirstPerson(true);
+    if (!gfx.headless and !selftest and shot_path == null and ap == null) setMouse(true);
 }
 
 fn setMouse(on: bool) void {
@@ -138,85 +78,91 @@ fn setMouse(on: bool) void {
     e.input.lockMouse(on);
 }
 
-fn setFirstPerson(on: bool) void {
-    first_person = on;
-    world.get(c3.Camera3D, fp_cam).?.enabled = on;
-    if (world.get(r3d.MeshRenderer, hero)) |mr| mr.visible = !on;
-}
-
 fn shutdown(_: *anyopaque) void {
     r3d.render.shutdown();
 }
 
-fn camYaw() f32 {
-    if (first_person) return world.get(c3.FirstPerson, fp_cam).?.yaw;
-    return world.get(c3.ThirdPersonOrbit, orbit_cam).?.yaw;
+/// The controls of this tick from the keyboard, the mouse and the pads.
+fn readControls() void {
+    const ctl = sim.controls();
+    ctl.* = .{};
+    const look = c3.pollLook(0.0 + 1.0 / 60.0);
+    if (sim.firstPerson()) {
+        sim.world.get(c3.FirstPerson, sim.fp_cam).?.look(.{ .x = look.x, .y = -look.y });
+    } else {
+        const orbit = sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?;
+        orbit.look(look);
+        orbit.zoom(-e.input.mouseScroll() * 0.4);
+    }
+    const mouse_attack = e.input.mouseDown(0) and mouse_captured;
+    ctl.move = game.moveFrom(sim.camYaw(), map.axis(.left, .right), map.axis(.back, .fwd));
+    ctl.jump_pressed = map.justPressed(.jump);
+    ctl.jump_held = map.pressed(.jump);
+    ctl.dash_pressed = map.justPressed(.dash);
+    ctl.attack_pressed = map.justPressed(.attack) or (mouse_attack and !prev_mouse_attack);
+    prev_mouse_attack = mouse_attack;
 }
+
+/// The HUD font is baked a few ticks in, once the first real frame is on screen (about 100 ms of work). ASCII is all the HUD says.
+fn loadFont() void {
+    font = .{ .font = text.loadFontUpTo("fonts/Cormorant.ttf", 126) };
+    text.finish();
+    font_ready = true;
+}
+
+var font_ready = false;
 
 fn tick(_: *anyopaque, dt: f32, _: f32) void {
     tick_count += 1;
+    if (!font_ready and tick_count == 4) loadFont();
     map.update();
     if (map.justPressed(.quit)) e.app.requestQuit(0);
-    if (map.justPressed(.cam)) setFirstPerson(!first_person);
-    if (map.justPressed(.run)) running = !running;
+    if (map.justPressed(.cam)) sim.setFirstPerson(!sim.firstPerson());
     if (map.justPressed(.mouse) and !gfx.headless) setMouse(!mouse_captured);
     if (map.justPressed(.debug)) {
         const n = @typeInfo(r3d.render.Debug).@"enum".field_names.len;
         r3d.env.debug = @enumFromInt((@intFromEnum(r3d.env.debug) + 1) % n);
     }
-
-    // The camera rigs take the mouse and the right stick.
-    const look = c3.pollLook(dt);
-    if (first_person) {
-        world.get(c3.FirstPerson, fp_cam).?.look(.{ .x = look.x, .y = -look.y });
-    } else {
-        const orbit = world.get(c3.ThirdPersonOrbit, orbit_cam).?;
-        orbit.look(look);
-        orbit.zoom(-e.input.mouseScroll() * 0.4);
-        if (opt_spin) orbit.yaw += dt * 0.35;
-    }
-
-    // Kinematic movement on the ground plane, relative to where the camera looks.
-    const ix = map.axis(.left, .right);
-    const iz = map.axis(.fwd, .back);
-    const yaw = camYaw();
-    const fwd = Vec3.v(-@sin(yaw), 0, -@cos(yaw));
-    const right = Vec3.v(@cos(yaw), 0, -@sin(yaw));
-    var dir = fwd.scale(-iz).add(right.scale(ix));
-    const xf = world.get(tr.Transform3D, hero).?;
-    const moving = dir.lengthSq() > 0.01;
-    if (moving) {
-        dir = dir.normalized();
-        const speed: f32 = 2.6;
-        xf.pos = xf.pos.add(dir.scale(speed * dt));
-        xf.pos.x = std.math.clamp(xf.pos.x, -22, 22);
-        xf.pos.z = std.math.clamp(xf.pos.z, -22, 22);
-        const want = std.math.atan2(dir.x, dir.z);
-        heading = m.lerpAngle(heading, want, @min(1.0, dt * 12.0));
-        xf.rot = Quat.axisAngle(Vec3.up, heading);
-    }
-    const anim = world.get(r3d.Animator, hero).?;
-    anim.play(if (moving or running) "Run-loop" else "Idle-loop", 0.2);
-
-    // Crystals float.
-    const t: f32 = @as(f32, @floatFromInt(tick_count)) / 60.0;
-    var it = world.query(.{ *tr.Transform3D, Crystal }).chunks();
-    while (it.next()) |ch| {
-        for (ch.slice(tr.Transform3D), ch.slice(Crystal)) |*x, cr| {
-            x.pos.y = cr.base_y + @sin(t * 0.9 + cr.phase) * 0.18;
-            x.rot = Quat.axisAngle(Vec3.up, t * cr.spin + cr.phase);
+    if (ap) |*a| {
+        a.step(sim);
+        if (opt_spin) sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.yaw += dt * 0.35;
+    } else if (!selftest) readControls();
+    sim.tick(dt);
+    if (ap) |*a| {
+        a.after(sim);
+        if (opt_ticks != 0 and a.ticks >= opt_ticks) {
+            std.debug.print("hero3d: autopilot done ticks={d} crystals={d}/{d} deaths={d} hash=0x{x:0>16}\n", .{ a.ticks, sim.heroState().crystals, sim.stats().crystals_total, sim.heroState().deaths, a.digest() });
+            e.app.requestQuit(0);
         }
     }
-    world.update(dt);
     if (selftest) selfCheck();
+}
+
+fn drawHud(cv: *gfx.Canvas) void {
+    const st = sim.stats();
+    const h = sim.heroState();
+    var buf: [96]u8 = undefined;
+    const big: text.Style = .{ .font = &font, .size = 34, .color = m.Color.hex("f2efe6"), .outline_size = 5, .outline_color = m.Color.rgba(0, 0, 0, 0.8) };
+    const small: text.Style = .{ .font = &font, .size = 22, .color = m.Color.hex("d8d3c4"), .outline_size = 4, .outline_color = m.Color.rgba(0, 0, 0, 0.8) };
+    const l1 = std.fmt.bufPrint(&buf, "Crystals {d} / {d}", .{ h.crystals, st.crystals_total }) catch "";
+    _ = text.drawLine(cv, big, m.v2(24, 16), l1, null);
+    // Health as pips.
+    var i: u8 = 0;
+    while (i < h.max_hp) : (i += 1) {
+        const col = if (i < h.hp) m.Color.hex("e4604a") else m.Color.rgba(0.2, 0.1, 0.1, 0.7);
+        cv.rect(m.Rect.r(26 + @as(f32, @floatFromInt(i)) * 26, 62, 20, 20), col);
+    }
+    if (h.crystals == st.crystals_total and st.crystals_total > 0) _ = text.drawLine(cv, big, m.v2(24, 92), "All crystals found", null);
+    _ = text.drawLine(cv, small, m.v2(24, gfx.view_h - 34), "WASD move  Space jump  Shift dash  click attack  F first person", null);
 }
 
 fn render(_: *anyopaque, alpha: f32, _: f32) void {
     frames += 1;
-    const view = c3.viewForRender(&world, alpha);
-    r3d.beginFrame(&world, view, alpha);
+    const view = c3.viewForRender(&sim.world, alpha);
+    r3d.beginFrame(&sim.world, view, alpha);
+    if (frames == 1) first_frame_stats = r3d.render.stats;
     if (prof.enabled) {
-        const s = r3d.render.last_stats;
+        const s = r3d.render.stats;
         prof.counter("r3d.draws", s.draws);
         prof.counter("r3d.instances", s.instances);
         prof.counter("r3d.visible", s.visible);
@@ -224,41 +170,59 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
         prof.counter("r3d.shadow_draws", s.shadow_draws);
         prof.counter("r3d.cluster_overflow", s.cluster_overflow);
     }
+    if (!gfx.headless and font_ready) drawHud(gfx.layer("hud"));
     if (shot_path) |p| {
-        if (frames == shot_frame) {
+        // A shot waits for the simulation, not for a frame count: frames can outrun ticks at launch.
+        if (shot_frame_at == 0 and tick_count >= shot_tick and frames > 2) {
+            shot_frame_at = frames;
             gfx.requestScreenshot(p);
-            const st = r3d.render.last_stats;
+            const st = r3d.render.stats;
+            std.debug.print("hero3d: view ({d:.2}, {d:.2}, {d:.2}) hero ({d:.2}, {d:.2}, {d:.2})\n", .{ view.pos.x, view.pos.y, view.pos.z, sim.heroPos().x, sim.heroPos().y, sim.heroPos().z });
             std.debug.print("hero3d: shot: {d} entities, {d} visible, {d} draws ({d} instances), {d} shadow draws, {d} lights, {s} binning, overflow {d}\n", .{ st.entities, st.visible, st.draws, st.instances, st.shadow_draws, st.lights, if (st.cluster_gpu) "gpu" else "cpu", st.cluster_overflow });
         }
-        if (frames == shot_frame + 8) e.app.requestQuit(0);
+        if (shot_frame_at != 0 and frames == shot_frame_at + 8) e.app.requestQuit(0);
     }
 }
 
-/// Headless checks of the whole path: scene, animation, extraction. Exits non-zero on a failure.
+var shot_frame_at: u32 = 0;
+
+/// Headless checks of the whole path: scene, colliders, animation, extraction, the first frame. Exits non-zero on a failure.
 fn selfCheck() void {
-    const hero_anim = world.get(r3d.Animator, hero).?;
+    const hero_anim = sim.world.get(r3d.Animator, sim.hero).?;
+    const mr = sim.world.get(r3d.MeshRenderer, sim.hero).?;
     if (tick_count == 90) {
-        const mr = world.get(r3d.MeshRenderer, hero).?;
         if (mr.rt.asset == r3d.assets.invalid) fail("the hero's model was not loaded", .{});
         const a = r3d.assets.get(mr.rt.asset);
         if (a.model.meshes.len != 3 or a.model.skin == null or a.model.skin.?.joints.len != 45) fail("hero.glb is not what the art folder promises", .{});
         if (!std.mem.eql(u8, hero_anim.currentName(&a.model), "Idle-loop")) fail("the hero is not idling: '{s}'", .{hero_anim.currentName(&a.model)});
         const palette_moved = !std.mem.eql(u8, std.mem.asBytes(&hero_anim.palette[3]), std.mem.asBytes(&r3d.anim.Animator.identity_rows));
         if (!palette_moved) fail("the hero's pose never left the bind pose", .{});
-        running = true;
+        // The hero stands on the ground it was given, and props have bodies.
+        if (!sim.world.get(e.physics3d.CharacterState3D, sim.hero).?.on_floor) fail("the hero is not on the floor", .{});
+        var bodies: u32 = 0;
+        var bit = sim.world.query(.{e.physics3d.Body3D}).chunks();
+        while (bit.next()) |ch| bodies += @intCast(ch.entities().len);
+        if (bodies < 20) fail("only {d} physics bodies", .{bodies});
+        // Moving: run forward.
+        sim.controls().move = Vec3.v(0, 0, -1);
     }
     if (tick_count == 120) {
-        const mr = world.get(r3d.MeshRenderer, hero).?;
         const a = r3d.assets.get(mr.rt.asset);
-        if (!std.mem.eql(u8, hero_anim.currentName(&a.model), "Run-loop")) fail("play(Run-loop) did not switch the clip", .{});
-        const view = c3.current(&world);
-        r3d.beginFrame(&world, view, 1);
+        if (!std.mem.eql(u8, hero_anim.currentName(&a.model), "Run-loop")) fail("running did not switch the clip: '{s}'", .{hero_anim.currentName(&a.model)});
+        const view = c3.current(&sim.world);
+        r3d.beginFrame(&sim.world, view, 1);
         const s = r3d.render.stats;
         if (s.visible < 10) fail("only {d} entities visible", .{s.visible});
-        if (s.lights < 20) fail("only {d} lights in view", .{s.lights});
+        if (s.lights < 15) fail("only {d} lights in view", .{s.lights});
         const sun = r3d.render.frame.sun orelse return fail("no sun", .{});
         if (sun.cascades != 4) fail("the sun has {d} cascades", .{sun.cascades});
-        if (!self_failed) std.debug.print("hero3d: selftest ok ({d} entities, {d} visible, {d} lights)\n", .{ s.entities, s.visible, s.lights });
+        // The first frame, built before any tick (`first_frame_stats`), drew the same entities as a frame
+        // in steady state: everything the scene holds, with the camera where the rig puts it.
+        const f = first_frame_stats orelse return fail("no first frame", .{});
+        if (f.entities != s.entities) fail("the first frame had {d} entities, a steady one {d}", .{ f.entities, s.entities });
+        const lo = s.visible -| s.visible / 5;
+        if (f.visible < lo or f.visible > s.visible + s.visible / 5) fail("the first frame showed {d} entities, a steady one {d}", .{ f.visible, s.visible });
+        if (!self_failed) std.debug.print("hero3d: selftest ok ({d} entities, {d} visible, {d} lights, first frame {d} visible)\n", .{ s.entities, s.visible, s.lights, f.visible });
         e.app.requestQuit(if (self_failed) 1 else 0);
     }
 }
@@ -285,7 +249,49 @@ fn hasFlag(args: []const [:0]const u8, name: []const u8) bool {
     return false;
 }
 
+/// HERO3D_ART, where the platform has an environment to read.
+fn artFromEnv() ?[]const u8 {
+    if (@import("builtin").os.tag == .windows) return null;
+    const p = std.c.getenv("HERO3D_ART") orelse return null;
+    return std.mem.span(p);
+}
+
 const default_art = "/Users/talha/sandbox/sculta/poc_demo/godot/art";
+
+/// `--autopilot-check`: the same seed twice, then with every worker count, must give one trace.
+fn autopilotCheck(args: []const [:0]const u8) u8 {
+    const seed: u64 = argInt(args, "seed", 1);
+    const ticks = argInt(args, "ticks", 1500);
+    gfx.headless = true;
+    const gpa = e.fileio.alloc;
+    const runs = [_]?u32{ 0, 0, null };
+    var first: ?autopilot.Result = null;
+    defer if (first) |f| gpa.free(f.trace);
+    var ok = true;
+    for (runs, 0..) |workers, i| {
+        const r = autopilot.run(gpa, seed, ticks, workers, null) catch |err| {
+            std.debug.print("hero3d: autopilot failed: {s}\n", .{@errorName(err)});
+            return 1;
+        };
+        defer if (i != 0) gpa.free(r.trace);
+        if (i == 0) {
+            std.debug.print("{s}", .{r.trace});
+            std.debug.print("hero3d: autopilot ticks={d} seed={d} crystals={d} deaths={d} hash=0x{x:0>16}\n", .{ ticks, seed, r.crystals, r.deaths, r.hash });
+            first = r;
+            continue;
+        }
+        const label = if (workers) |w| if (w == 0) "again with 0 workers" else "with workers" else "with all workers";
+        if (r.hash != first.?.hash or !std.mem.eql(u8, r.trace, first.?.trace)) {
+            std.debug.print("hero3d: FAIL {s} gave hash 0x{x:0>16}, the first run 0x{x:0>16}\n", .{ label, r.hash, first.?.hash });
+            ok = false;
+        } else std.debug.print("hero3d: {s}: same trace\n", .{label});
+    }
+    if (first.?.crystals < 3) {
+        std.debug.print("hero3d: FAIL the autopilot collected only {d} crystals\n", .{first.?.crystals});
+        ok = false;
+    }
+    return if (ok) 0 else 1;
+}
 
 pub fn main(init_: std.process.Init) !void {
     const args = try init_.minimal.args.toSlice(init_.arena.allocator());
@@ -293,18 +299,36 @@ pub fn main(init_: std.process.Init) !void {
     const headless = hasFlag(args, "headless");
     gfx.headless = headless;
     selftest = hasFlag(args, "selftest");
-    e.fileio.setAssetRoot(argValue(args, "assets") orelse default_art);
-    if (selftest and !e.fileio.assetExists("hero.glb")) {
-        std.debug.print("hero3d: selftest skipped, no art folder (give --assets=<dir with hero.glb>)\n", .{});
+    if (argValue(args, "scene-fmt")) |path| {
+        game.format(e.fileio.alloc, path) catch |err| {
+            std.debug.print("hero3d: cannot format {s}: {s}\n", .{ path, @errorName(err) });
+            std.process.exit(1);
+        };
+        std.process.exit(0);
+    }
+    if (hasFlag(args, "scene-check")) {
+        const bad = game.check(e.fileio.alloc);
+        if (bad == 0) std.debug.print("hero3d: scene and prefabs are canonical\n", .{});
+        std.process.exit(if (bad == 0) 0 else 1);
+    }
+    const art = argValue(args, "assets") orelse (artFromEnv() orelse default_art);
+    e.fileio.setAssetRoot(art);
+    e.fileio.setFallbackAssetRoot(argValue(args, "fonts") orelse "../game");
+    if ((selftest or hasFlag(args, "autopilot-check")) and !e.fileio.assetExists("hero.glb")) {
+        std.debug.print("hero3d: skipped, no art folder (give --assets=<dir with hero.glb> or set HERO3D_ART)\n", .{});
         return;
     }
+    if (hasFlag(args, "autopilot-check")) std.process.exit(autopilotCheck(args));
     opt_spin = hasFlag(args, "spin");
-    opt_crystals = argInt(args, "crystals", 100);
     shot_path = argValue(args, "shot");
-    shot_frame = argInt(args, "shot-frame", 60);
-    scene_override = argValue(args, "scene");
+    shot_tick = argInt(args, "shot-tick", 70);
+    if (argValue(args, "scene")) |p| {
+        if (e.fileio.readFile(p)) |bytes| {
+            defer e.fileio.alloc.free(bytes);
+            scene_override = e.fileio.alloc.dupeSentinel(u8, bytes, 0) catch @panic("oom");
+        } else std.debug.print("hero3d: cannot read {s}, using the built-in scene\n", .{p});
+    }
     start_fp = if (argValue(args, "view")) |v| std.mem.eql(u8, v, "fp") else false;
-    running = hasFlag(args, "run");
     if (argValue(args, "debug")) |d| r3d.env.debug = std.meta.stringToEnum(r3d.render.Debug, d) orelse .none;
     if (argValue(args, "cluster")) |cm| r3d.env.cluster_mode = std.meta.stringToEnum(r3d.render.ClusterMode, cm) orelse .auto;
     if (hasFlag(args, "no-shadows")) r3d.env.shadows = false;
@@ -316,25 +340,39 @@ pub fn main(init_: std.process.Init) !void {
         width = std.fmt.parseInt(i32, it.next() orelse "1600", 10) catch 1600;
         height = std.fmt.parseInt(i32, it.next() orelse "900", 10) catch 900;
     }
+    if (hasFlag(args, "autopilot")) {
+        ap = autopilot.Autopilot.init(argInt(args, "seed", 1));
+        opt_ticks = argInt(args, "ticks", 0);
+        if (headless and opt_ticks == 0) opt_ticks = 1800;
+        if (hasFlag(args, "trace") or headless) {
+            var wbuf: [256]u8 = undefined;
+            _ = &wbuf;
+            show_trace = true;
+        }
+    }
 
-    world = try ecs.World.init(e.fileio.alloc, .{ .threads = null });
-    defer world.deinit();
-    reg = scene.Registry.init(registry_types);
-    prefabs = scene.Prefabs.init(e.fileio.alloc, &reg, scene.Source.none);
-    defer prefabs.deinit();
-    tr.install3D(&world);
-    c3.install(&world);
-    r3d.install(&world);
-    loadScene();
-    spawnCrystals();
-    if (argFloat(args, "yaw")) |y| world.get(c3.ThirdPersonOrbit, orbit_cam).?.yaw = y;
-    if (argFloat(args, "pitch")) |p| world.get(c3.ThirdPersonOrbit, orbit_cam).?.pitch = p;
-    if (argFloat(args, "distance")) |d| world.get(c3.ThirdPersonOrbit, orbit_cam).?.distance = d;
-    // Models load and the first view exists before anything is drawn. A windowed run has no GPU
-    // yet at this point, so its models load on the first tick instead.
+    const workers: ?u32 = if (argValue(args, "workers")) |_| argInt(args, "workers", 0) else null;
+    sim = try game.Sim.create(e.fileio.alloc, .{ .workers = workers, .scene_text = scene_override });
+    defer sim.destroy(e.fileio.alloc);
+    if (ap != null and show_trace) {
+        trace_buf = std.Io.Writer.Allocating.init(e.fileio.alloc);
+        ap.?.trace = &trace_buf.writer;
+    }
+    if (argFloat(args, "yaw")) |y| sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.yaw = y;
+    if (argFloat(args, "pitch")) |p| sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.pitch = p;
+    if (argFloat(args, "distance")) |d| sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.distance = d;
+    if (argValue(args, "hero-at")) |at| {
+        var it = std.mem.splitScalar(u8, at, ',');
+        const x = std.fmt.parseFloat(f32, it.next() orelse "0") catch 0;
+        const z = std.fmt.parseFloat(f32, it.next() orelse "0") catch 0;
+        const t = sim.world.get(tr.Transform3D, sim.hero).?;
+        t.pos = Vec3.v(x, 0, z);
+    }
+    // In a headless run models load and the first view exists before anything is drawn; a windowed run
+    // has no GPU yet here, so its models load in the first tick (after a loading frame).
     if (headless) {
-        world.update(0);
-        c3.snap(&world);
+        sim.world.update(0);
+        c3.snap(&sim.world);
     }
 
     var bench: ?e.app.Bench = null;
@@ -352,6 +390,8 @@ pub fn main(init_: std.process.Init) !void {
         .headless = headless,
         .bench = bench,
         .lockstep = hasFlag(args, "lockstep"),
+        .report_startup = hasFlag(args, "report-startup"),
+        .loading_frame = true,
         .width = width,
         .height = height,
         .high_dpi = false,
@@ -367,5 +407,8 @@ pub fn main(init_: std.process.Init) !void {
             .path = if (argValue(args, "graph")) |g| g else "src/examples/hero3d/hero3d.zon",
         },
     });
+    if (show_trace) std.debug.print("{s}", .{trace_buf.written()});
     std.process.exit(code);
 }
+
+var trace_buf: std.Io.Writer.Allocating = undefined;

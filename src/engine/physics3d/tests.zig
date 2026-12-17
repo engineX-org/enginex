@@ -98,7 +98,7 @@ fn spawnRamp(w: *World, x0: f32, deg: f32, len: f32) Entity {
     const cx = x0 + @cos(th) * len / 2 + @sin(th) * half_t;
     const cy = @sin(th) * len / 2 - @cos(th) * half_t;
     return w.spawn(.{
-        Transform3D{ .pos = .{ .x = cx, .y = cy }, .rot = Quat.fromAxisAngle(.{ .z = 1 }, th) },
+        Transform3D{ .pos = .{ .x = cx, .y = cy }, .rot = Quat.axisAngle(.{ .z = 1 }, th) },
         Body3D{ .kind = .static },
         Collider{ .shape = .{ .box = .{ .x = len / 2, .y = half_t, .z = 3 } }, .layer = .world },
     });
@@ -699,6 +699,128 @@ test "physics3d: cameraProbe stops a camera in front of a wall" {
     // Nothing in the way: the whole distance.
     const free = p3.cameraProbe(&w, .{ .y = 2 }, .{ .y = 2, .z = 6 }, 0.25);
     try std.testing.expectApproxEqAbs(@as(f32, 6), free, 0.001);
+}
+
+// ---------------------------------------------------------------------------------- hierarchy
+
+const tr = @import("../transform.zig");
+const camera3d = @import("../r3d/camera3d.zig");
+
+fn global(w: *World, e: Entity) tr.GlobalTransform3D {
+    return w.get(tr.GlobalTransform3D, e).?.*;
+}
+
+test "physics3d: a static body under a moving kinematic parent moves with it" {
+    var w = try newWorld(0);
+    defer w.deinit();
+    const platform = w.spawn(.{
+        Transform3D{ .pos = .{ .x = 0, .y = 5, .z = 0 } },
+        Body3D{ .kind = .kinematic, .velocity = .{ .x = 2 } },
+        Collider{ .shape = .{ .box = .{ .x = 1, .y = 0.2, .z = 1 } }, .layer = .world },
+    });
+    const wall = w.spawn(.{
+        Transform3D{ .pos = .{ .x = 0, .y = 1, .z = 0 } },
+        tr.ChildOf{ .parent = platform },
+        Body3D{ .kind = .static },
+        Collider{ .shape = .{ .box = .{ .x = 0.2, .y = 0.5, .z = 0.2 } }, .layer = .world },
+    });
+    tick(&w, 60);
+    // The kinematic parent moved 2 m; so did the child's world place, and Jolt's body with it.
+    try std.testing.expectApproxEqAbs(@as(f32, 2), global(&w, wall).pos.x, 0.05);
+    var out: [4]Entity = undefined;
+    const at_new = p3.overlap(&w, .{ .sphere = 0.1 }, global(&w, wall).pos, .identity, L.mask(&.{.world}), .{}, &out);
+    try ex(@src(), at_new == 1 and out[0].eql(wall));
+    const at_old = p3.overlap(&w, .{ .sphere = 0.1 }, .{ .x = 0, .y = 6, .z = 0 }, .identity, L.mask(&.{.world}), .{}, &out);
+    try std.testing.expectEqual(@as(usize, 0), at_old);
+    // The local transform is the game's: it never changed.
+    try std.testing.expectApproxEqAbs(@as(f32, 0), pos(&w, wall).x, 1e-6);
+}
+
+test "physics3d: a dynamic body under a static parent simulates in world space and keeps a local transform" {
+    var w = try newWorld(0);
+    defer w.deinit();
+    _ = spawnFloor(&w);
+    const anchor = w.spawn(.{ Transform3D{ .pos = .{ .x = 10, .y = 0, .z = 4 }, .rot = Quat.axisAngle(Vec3.up, 0.5) } });
+    const box = w.spawn(.{
+        Transform3D{ .pos = .{ .x = 0, .y = 3, .z = 0 } },
+        PrevTransform3D{},
+        tr.ChildOf{ .parent = anchor },
+        Body3D{},
+        Collider{ .shape = .{ .box = .{ .x = 0.5, .y = 0.5, .z = 0.5 } }, .layer = .crate },
+    });
+    tick(&w, 120);
+    const g = global(&w, box);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.5), g.pos.y, 0.05);
+    try std.testing.expectApproxEqAbs(@as(f32, 10), g.pos.x, 0.02);
+    try std.testing.expectApproxEqAbs(@as(f32, 4), g.pos.z, 0.02);
+    // Local = world seen from the parent: the box rests 0.5 above the floor, straight under where it started.
+    const local = pos(&w, box);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.5), local.y, 0.05);
+    try std.testing.expectApproxEqAbs(@as(f32, 0), local.x, 0.02);
+    try ex(@src(), w.has(tr.ChildOf, box));
+}
+
+test "physics3d: a character under a parent moves in world space" {
+    var w = try newWorld(0);
+    defer w.deinit();
+    _ = spawnFloor(&w);
+    const anchor = w.spawn(.{Transform3D{ .pos = .{ .x = 5, .y = 0, .z = 0 } }});
+    const hero = spawnHero(&w, 0, 0, 0);
+    w.add(hero, tr.ChildOf{ .parent = anchor });
+    walk(&w, hero, 0, 0, 10);
+    walk(&w, hero, 2, 0, 60);
+    try std.testing.expectApproxEqAbs(@as(f32, 7), global(&w, hero).pos.x, 0.1);
+    try std.testing.expectApproxEqAbs(@as(f32, 2), pos(&w, hero).x, 0.1);
+    try ex(@src(), state(&w, hero).on_floor);
+}
+
+test "physics3d: a simulated body under another simulated body becomes a root" {
+    var w = try newWorld(0);
+    defer w.deinit();
+    _ = spawnFloor(&w);
+    const parent = spawnBox(&w, 0, 0.5, 0, 0.5, .crate);
+    const kid = w.spawn(.{
+        Transform3D{ .pos = .{ .x = 3, .y = 0, .z = 0 } },
+        tr.ChildOf{ .parent = parent },
+        Body3D{},
+        Collider{ .shape = .{ .box = .{ .x = 0.5, .y = 0.5, .z = 0.5 } }, .layer = .crate },
+    });
+    tick(&w, 3);
+    try ex(@src(), !w.has(tr.ChildOf, kid));
+    try std.testing.expectApproxEqAbs(@as(f32, 3), pos(&w, kid).x, 0.01);
+}
+
+// ---------------------------------------------------------------------------------- camera
+
+test "physics3d: an orbit camera pulls in behind a wall and eases back out when it clears" {
+    var w = try newWorld(0);
+    defer w.deinit();
+    camera3d.install(&w);
+    p3.installCameraCollision(&w);
+    _ = spawnFloor(&w);
+    const hero = w.spawn(.{Transform3D{}});
+    const cam = w.spawn(.{
+        Transform3D{},
+        camera3d.Camera3D{},
+        camera3d.ThirdPersonOrbit{ .target = hero, .distance = 6, .pitch = 0, .yaw = 0, .pivot_offset = .{ .y = 1.5 }, .damping = .none, .recover_speed = 6 },
+    });
+    // The camera sits behind the hero (+z for yaw 0). A wall 3 m behind it.
+    const wall = spawnStatic(&w, 0, 2, 3.5, 5, 2, 0.5, .world);
+    w.update(dt);
+    camera3d.snap(&w);
+    const open = camera3d.current(&w).pos.sub(.{ .y = 1.5 }).length();
+    // Wall face at z = 3, camera radius 0.25: the camera stops at 2.75 from the pivot.
+    try std.testing.expectApproxEqAbs(@as(f32, 2.75), open, 0.05);
+    try ex(@src(), camera3d.current(&w).pos.z < 3);
+
+    // Remove the wall: the distance grows back at recover_speed, not at once.
+    w.destroy(wall);
+    w.update(dt);
+    const d1 = camera3d.current(&w).pos.sub(.{ .y = 1.5 }).length();
+    try ex(@src(), d1 > open and d1 < open + 0.2);
+    tick(&w, 120);
+    try std.testing.expectApproxEqAbs(@as(f32, 6), camera3d.current(&w).pos.sub(.{ .y = 1.5 }).length(), 0.01);
+    _ = cam;
 }
 
 // ---------------------------------------------------------------------------------- determinism

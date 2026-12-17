@@ -25,6 +25,7 @@ pub const r3d = @import("r3d/r3d.zig");
 pub const camera = @import("camera/camera.zig");
 pub const scene = @import("scene/scene.zig");
 pub const app = @import("app.zig");
+pub const startup = @import("startup.zig");
 /// The scene editor, built with `-Deditor` (default for Debug builds). `struct {}` without it.
 pub const editor = if (build_options.editor) @import("editor/editor.zig") else struct {};
 
@@ -42,6 +43,7 @@ test {
     _ = camera;
     _ = scene;
     _ = rendergraph;
+    _ = app;
     _ = @import("platform/paths.zig");
     if (build_options.editor) _ = editor;
     if (build_options.editor) _ = @import("material/hot.zig");

@@ -233,8 +233,11 @@ pub fn current(w: *ecs.World) View3D {
     return brain(w).cur;
 }
 
-/// The renderer's call, once per frame: the live view `alpha` of the way through the tick.
+/// The renderer's call, once per frame: the live view `alpha` of the way through the tick. A frame that
+/// comes before the first tick snaps the cameras first.
 pub fn viewForRender(w: *ecs.World, alpha: f32) View3D {
+    // Before the first tick the brain has no view: place the cameras now instead of drawing from the origin.
+    if (!brain(w).valid) snap(w);
     return brain(w).interpolated(alpha);
 }
 

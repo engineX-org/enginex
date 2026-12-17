@@ -1001,6 +1001,8 @@ pub fn init(src: GraphSource) void {
         .METAL_MACOS, .METAL_IOS, .METAL_SIMULATOR => true,
         else => false,
     };
+    // GL_TIME_ELAPSED queries (gpu_timer_gl.c) are built for Linux only.
+    is_gl_timer = sg.queryBackend() == .GLCORE and @import("builtin").os.tag == .linux;
     origin_top_left = sg.queryFeatures().origin_top_left;
     if (!loadGraph(src)) std.process.exit(1);
     for (src.shader_dirs) |dir| hot.addDir(dir);
@@ -1012,6 +1014,7 @@ pub fn init(src: GraphSource) void {
 }
 
 var is_metal = false;
+var is_gl_timer = false;
 var origin_top_left = true;
 var last_gpu_seq: u64 = 0;
 
@@ -1022,12 +1025,17 @@ extern fn gpu_timer_poll() u64;
 extern fn gpu_read_texture_rgba8(queue: ?*const anyopaque, tex: ?*const anyopaque, w: c_int, h: c_int, out: [*]u8) c_int;
 
 fn gpuTiming() bool {
-    return prof.enabled and is_metal;
+    return prof.enabled and (is_metal or is_gl_timer);
+}
+
+/// The command queue Metal's timer brackets; GL's timer needs none.
+fn timerQueue() ?*const anyopaque {
+    return if (is_metal) sg.mtlCommandQueue() else null;
 }
 
 /// Start of a rendered frame, before any sokol call. Pairs with the commit in `endFrame`.
 pub fn gpuTimerBegin() void {
-    if (!headless and gpuTiming()) gpu_timer_begin(sg.mtlCommandQueue());
+    if (!headless and gpuTiming()) gpu_timer_begin(timerQueue());
 }
 
 pub fn fbSize() [2]i32 {
@@ -1971,7 +1979,7 @@ pub fn endFrame() void {
         prof.counter("gfx.vertices", frame_verts.items.len);
     }
     const zfinal = prof.zone("gfx.commit");
-    const queue = if (gpuTiming()) sg.mtlCommandQueue() else null;
+    const queue = if (gpuTiming()) timerQueue() else null;
     if (gpuTiming()) gpu_timer_end();
     sg.commit();
     if (gpuTiming()) {

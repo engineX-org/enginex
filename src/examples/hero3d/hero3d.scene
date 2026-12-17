@@ -5,184 +5,505 @@
             .id = 1,
             .name = "ground",
             .components = .{
-                .Transform3D = .{ .pos = .{ .x = 0, .y = 0, .z = 0 }, .scale = .{ .x = 24, .y = 1, .z = 24 } },
+                .Transform3D = .{ .scale = .{ 24, 1, 24 } },
                 .MeshRenderer = .{ .mesh = "builtin:ground", .cast_shadows = false },
+                .Body3D = .{ .kind = .static },
+                .Collider3D = .{ .shape = .{ .box = .{ 24, 0.5, 24 } }, .offset = .{ 0, -0.5, 0 }, .layer = .world },
             },
         },
         .{
             .id = 2,
-            .name = "hero",
+            .name = "wall north",
             .components = .{
-                .Transform3D = .{ .pos = .{ .x = 0, .y = 0, .z = 3 }, .rot = .{ .x = 0, .y = 1, .z = 0, .w = 0 } },
-                .MeshRenderer = .{ .mesh = "hero.glb" },
-                .Animator = .{ .clip = "Idle-loop" },
+                .Transform3D = .{ .pos = .{ 0, 2, -24.5 } },
+                .Body3D = .{ .kind = .static },
+                .Collider3D = .{ .shape = .{ .box = .{ 25, 2, 0.5 } }, .layer = .world },
             },
         },
         .{
             .id = 3,
-            .name = "wolf",
+            .name = "wall south",
             .components = .{
-                .Transform3D = .{ .pos = .{ .x = -3.6, .y = 0, .z = -0.6 }, .rot = .{ .x = 0, .y = 0.38268, .z = 0, .w = 0.92388 } },
-                .MeshRenderer = .{ .mesh = "wolf.glb" },
-                .Animator = .{ .clip = "Idle-loop" },
+                .Transform3D = .{ .pos = .{ 0, 2, 24.5 } },
+                .Body3D = .{ .kind = .static },
+                .Collider3D = .{ .shape = .{ .box = .{ 25, 2, 0.5 } }, .layer = .world },
             },
         },
         .{
             .id = 4,
-            .name = "arch",
+            .name = "wall west",
             .components = .{
-                .Transform3D = .{ .pos = .{ .x = 0, .y = 0, .z = -7 }, .rot = .{ .x = 0, .y = 0.70711, .z = 0, .w = 0.70711 } },
-                .MeshRenderer = .{ .mesh = "props/arch.glb" },
+                .Transform3D = .{ .pos = .{ -24.5, 2, 0 } },
+                .Body3D = .{ .kind = .static },
+                .Collider3D = .{ .shape = .{ .box = .{ 0.5, 2, 25 } }, .layer = .world },
             },
         },
         .{
             .id = 5,
-            .name = "shrine",
+            .name = "wall east",
             .components = .{
-                .Transform3D = .{ .pos = .{ .x = 3.4, .y = 0, .z = -0.8 }, .rot = .{ .x = 0, .y = -0.29552, .z = 0, .w = 0.95534 }, .scale = .{ .x = 1.5, .y = 1.5, .z = 1.5 } },
-                .MeshRenderer = .{ .mesh = "props/lantern_shrine.glb" },
+                .Transform3D = .{ .pos = .{ 24.5, 2, 0 } },
+                .Body3D = .{ .kind = .static },
+                .Collider3D = .{ .shape = .{ .box = .{ 0.5, 2, 25 } }, .layer = .world },
             },
         },
         .{
             .id = 6,
-            .name = "pillar a",
+            .name = "hero",
+            .prefab = "prefabs/hero.scene",
             .components = .{
-                .Transform3D = .{ .pos = .{ .x = -6, .y = 0, .z = -4 }, .rot = .{ .x = 0, .y = 0.19867, .z = 0, .w = 0.98007 } },
-                .MeshRenderer = .{ .mesh = "props/pillar_broken.glb" },
+                .Transform3D = .{ .pos = .{ 0, 0, 3 }, .rot = .{ 0, 1, 0, 0 } },
             },
         },
         .{
             .id = 7,
-            .name = "pillar b",
+            .name = "wolf",
+            .prefab = "prefabs/wolf.scene",
             .components = .{
-                .Transform3D = .{ .pos = .{ .x = 6.5, .y = 0, .z = -5.5 }, .rot = .{ .x = 0, .y = 0.89121, .z = 0, .w = 0.4536 }, .scale = .{ .x = 1.2, .y = 1.2, .z = 1.2 } },
-                .MeshRenderer = .{ .mesh = "props/pillar_broken.glb" },
+                .Transform3D = .{ .pos = .{ -3.6, 0, -0.6 }, .rot = .{ 0, 0.38268, 0, 0.92388 } },
+                .Wolf = .{ .route = .{ .{ -3.6, 0, -0.6 }, .{ -7, 0, 3 }, .{ -2, 0, 8 } } },
             },
         },
         .{
             .id = 8,
-            .name = "pillar c",
+            .name = "arch",
+            .prefab = "prefabs/arch.scene",
             .components = .{
-                .Transform3D = .{ .pos = .{ .x = -8.5, .y = 0, .z = 3.5 }, .rot = .{ .x = 0, .y = 0.52269, .z = 0, .w = 0.85252 }, .scale = .{ .x = 0.8, .y = 0.8, .z = 0.8 } },
-                .MeshRenderer = .{ .mesh = "props/pillar_broken.glb" },
+                .Transform3D = .{ .pos = .{ 0, 0, -7 }, .rot = .{ 0, 0.70711, 0, 0.70711 } },
             },
         },
         .{
             .id = 9,
-            .name = "tree",
+            .name = "shrine",
+            .prefab = "prefabs/shrine.scene",
             .components = .{
-                .Transform3D = .{ .pos = .{ .x = 9, .y = 0, .z = 1.5 }, .rot = .{ .x = 0, .y = 0.3429, .z = 0, .w = 0.93937 }, .scale = .{ .x = 1.2, .y = 1.2, .z = 1.2 } },
-                .MeshRenderer = .{ .mesh = "props/root_tree.glb" },
+                .Transform3D = .{ .pos = .{ 3.4, 0, -0.8 }, .rot = .{ 0, -0.29552, 0, 0.95534 }, .scale = .{ 1.5, 1.5, 1.5 } },
             },
         },
         .{
             .id = 10,
-            .name = "dummy",
+            .name = "pillar a",
+            .prefab = "prefabs/pillar.scene",
             .components = .{
-                .Transform3D = .{ .pos = .{ .x = 2.2, .y = 0, .z = 5.4 }, .rot = .{ .x = 0, .y = 0.98399, .z = 0, .w = -0.17825 } },
-                .MeshRenderer = .{ .mesh = "props/training_dummy.glb" },
+                .Transform3D = .{ .pos = .{ -6, 0, -4 }, .rot = .{ 0, 0.19867, 0, 0.98007 } },
             },
         },
         .{
             .id = 11,
-            .name = "boulder 1",
+            .name = "pillar b",
+            .prefab = "prefabs/pillar.scene",
             .components = .{
-                .Transform3D = .{ .pos = .{ .x = -3, .y = 0, .z = 4.6 }, .rot = .{ .x = 0, .y = 0.14944, .z = 0, .w = 0.98877 }, .scale = .{ .x = 1, .y = 1, .z = 1 } },
-                .MeshRenderer = .{ .mesh = "props/boulder_moss.glb" },
+                .Transform3D = .{ .pos = .{ 6.5, 0, -5.5 }, .rot = .{ 0, 0.89121, 0, 0.4536 }, .scale = .{ 1.2, 1.2, 1.2 } },
             },
         },
         .{
             .id = 12,
-            .name = "boulder 2",
+            .name = "pillar c",
+            .prefab = "prefabs/pillar.scene",
             .components = .{
-                .Transform3D = .{ .pos = .{ .x = 4.8, .y = 0, .z = 3.6 }, .rot = .{ .x = 0, .y = 0.81342, .z = 0, .w = 0.58168 }, .scale = .{ .x = 1.4, .y = 1.4, .z = 1.4 } },
-                .MeshRenderer = .{ .mesh = "props/boulder_moss.glb" },
+                .Transform3D = .{ .pos = .{ -8.5, 0, 3.5 }, .rot = .{ 0, 0.52269, 0, 0.85252 }, .scale = .{ 0.8, 0.8, 0.8 } },
             },
         },
         .{
             .id = 13,
-            .name = "boulder 3",
+            .name = "tree",
+            .prefab = "prefabs/tree.scene",
             .components = .{
-                .Transform3D = .{ .pos = .{ .x = -5.2, .y = 0, .z = -1.5 }, .rot = .{ .x = 0, .y = 0.9093, .z = 0, .w = -0.41615 }, .scale = .{ .x = 0.8, .y = 0.8, .z = 0.8 } },
-                .MeshRenderer = .{ .mesh = "props/boulder_moss.glb" },
+                .Transform3D = .{ .pos = .{ 9, 0, 1.5 }, .rot = .{ 0, 0.3429, 0, 0.93937 }, .scale = .{ 1.2, 1.2, 1.2 } },
             },
         },
         .{
             .id = 14,
-            .name = "boulder 4",
+            .name = "dummy",
+            .prefab = "prefabs/dummy.scene",
             .components = .{
-                .Transform3D = .{ .pos = .{ .x = 7.8, .y = 0, .z = -2.2 }, .rot = .{ .x = 0, .y = 0.97572, .z = 0, .w = 0.21901 }, .scale = .{ .x = 1.1, .y = 1.1, .z = 1.1 } },
-                .MeshRenderer = .{ .mesh = "props/boulder_moss.glb" },
+                .Transform3D = .{ .pos = .{ 2.2, 0, 5.4 }, .rot = .{ 0, 0.5155, 0, -0.85689 } },
             },
         },
         .{
             .id = 15,
-            .name = "boulder 5",
+            .name = "boulder 1",
+            .prefab = "prefabs/boulder.scene",
             .components = .{
-                .Transform3D = .{ .pos = .{ .x = -1.8, .y = 0, .z = -6 }, .rot = .{ .x = 0, .y = 0.55768, .z = 0, .w = -0.83005 }, .scale = .{ .x = 1.3, .y = 1.3, .z = 1.3 } },
-                .MeshRenderer = .{ .mesh = "props/boulder_moss.glb" },
+                .Transform3D = .{ .pos = .{ -3, 0, 4.6 }, .rot = .{ 0, 0.14944, 0, 0.98877 } },
             },
         },
         .{
             .id = 16,
-            .name = "crystal cluster 1",
+            .name = "boulder 2",
+            .prefab = "prefabs/boulder.scene",
             .components = .{
-                .Transform3D = .{ .pos = .{ .x = 1.4, .y = 0, .z = 1 }, .rot = .{ .x = 0, .y = 0.2474, .z = 0, .w = 0.96891 }, .scale = .{ .x = 1.1, .y = 1.1, .z = 1.1 } },
-                .MeshRenderer = .{ .mesh = "props/crystal_cluster.glb" },
-                .PointLight = .{ .color = "7fb8ff", .intensity = 6, .range = 4 },
+                .Transform3D = .{ .pos = .{ 4.8, 0, 3.6 }, .rot = .{ 0, 0.81342, 0, 0.58168 }, .scale = .{ 1.4, 1.4, 1.4 } },
             },
         },
         .{
             .id = 17,
-            .name = "crystal cluster 2",
+            .name = "boulder 3",
+            .prefab = "prefabs/boulder.scene",
             .components = .{
-                .Transform3D = .{ .pos = .{ .x = -1.6, .y = 0, .z = -2.4 }, .rot = .{ .x = 0, .y = 0.84147, .z = 0, .w = 0.5403 }, .scale = .{ .x = 0.9, .y = 0.9, .z = 0.9 } },
-                .MeshRenderer = .{ .mesh = "props/crystal_cluster.glb" },
-                .PointLight = .{ .color = "7fb8ff", .intensity = 6, .range = 4 },
+                .Transform3D = .{ .pos = .{ -5.2, 0, -1.5 }, .rot = .{ 0, -0.89121, 0, 0.4536 }, .scale = .{ 0.8, 0.8, 0.8 } },
             },
         },
         .{
             .id = 18,
-            .name = "sun",
+            .name = "boulder 4",
+            .prefab = "prefabs/boulder.scene",
             .components = .{
-                .Transform3D = .{ .pos = .{ .x = 0, .y = 8, .z = 0 }, .rot = .{ .x = -0.3046, .y = -0.38145, .z = -0.13475, .w = 0.8623 } },
-                .DirectionalLight = .{ .color = "ffd9a8", .intensity = 3.6, .cascades = 4, .shadow_distance = 45 },
+                .Transform3D = .{ .pos = .{ 7.8, 0, -2.2 }, .rot = .{ 0, 0.97572, 0, 0.21901 }, .scale = .{ 1.1, 1.1, 1.1 } },
             },
         },
         .{
             .id = 19,
-            .name = "shrine spot a",
+            .name = "boulder 5",
+            .prefab = "prefabs/boulder.scene",
             .components = .{
-                .Transform3D = .{ .pos = .{ .x = 0, .y = 1.33333, .z = 0 }, .rot = .{ .x = -0.00737, .y = 0.9837, .z = 0.17483, .w = 0.04148 } },
-                .SpotLight = .{ .color = "ffc27a", .intensity = 60, .range = 16, .inner_deg = 18, .outer_deg = 32, .cast_shadows = true },
-                .ChildOf = .{ .parent = 5 },
+                .Transform3D = .{ .pos = .{ -1.8, 0, -6 }, .rot = .{ 0, -0.81342, 0, 0.58168 }, .scale = .{ 1.3, 1.3, 1.3 } },
             },
         },
         .{
             .id = 20,
-            .name = "shrine spot b",
+            .name = "crystal cluster 1",
+            .prefab = "prefabs/crystal_cluster.scene",
             .components = .{
-                .Transform3D = .{ .pos = .{ .x = 0, .y = 1.33333, .z = 0 }, .rot = .{ .x = -0.05539, .y = 0.88458, .z = 0.10885, .w = 0.45011 } },
-                .SpotLight = .{ .color = "ffc27a", .intensity = 60, .range = 16, .inner_deg = 16, .outer_deg = 28, .cast_shadows = true },
-                .ChildOf = .{ .parent = 5 },
+                .Transform3D = .{ .pos = .{ 1.4, 0, 1 }, .rot = .{ 0, 0.2474, 0, 0.96891 }, .scale = .{ 1.1, 1.1, 1.1 } },
             },
         },
         .{
             .id = 21,
-            .name = "orbit camera",
+            .name = "crystal cluster 2",
+            .prefab = "prefabs/crystal_cluster.scene",
             .components = .{
-                .Transform3D = .{ .pos = .{ .x = 0, .y = 3, .z = 9 } },
-                .Camera3D = .{ .fov_deg = 55, .priority = 1, .far = 160 },
-                .ThirdPersonOrbit = .{ .target = 2, .distance = 4.2, .pivot_offset = .{ .x = 0, .y = 0.7, .z = 0 }, .pitch = 0.32, .yaw = 0 },
+                .Transform3D = .{ .pos = .{ -1.6, 0, -2.4 }, .rot = .{ 0, 0.75128, 0, 0.65998 }, .scale = .{ 0.9, 0.9, 0.9 } },
             },
         },
         .{
             .id = 22,
+            .name = "ruin wall",
+            .prefab = "prefabs/ruin_wall.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 12, 0, -9 }, .rot = .{ 0, 0.2474, 0, 0.96891 } },
+            },
+        },
+        .{
+            .id = 23,
+            .name = "ruin wall 2",
+            .prefab = "prefabs/ruin_wall.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -12, 0, -8 }, .rot = .{ 0, -0.19867, 0, 0.98007 } },
+            },
+        },
+        .{
+            .id = 24,
+            .name = "sun",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot = .{ -0.3046, -0.38145, -0.13475, 0.8623 } },
+                .DirectionalLight = .{ .color = "ffd9a8", .intensity = 3.6, .shadow_distance = 45 },
+            },
+        },
+        .{
+            .id = 25,
+            .name = "shrine spot a",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 1.33333, 0 }, .rot = .{ -0.00737, 0.9837, 0.17483, 0.04148 } },
+                .SpotLight = .{ .color = "ffc27a", .intensity = 60, .range = 16, .inner_deg = 18, .cast_shadows = true },
+                .ChildOf = .{ .parent = 9 },
+            },
+        },
+        .{
+            .id = 26,
+            .name = "shrine spot b",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 1.33333, 0 }, .rot = .{ -0.05539, 0.88458, 0.10885, 0.45011 } },
+                .SpotLight = .{ .color = "ffc27a", .intensity = 60, .range = 16, .inner_deg = 16, .outer_deg = 28, .cast_shadows = true },
+                .ChildOf = .{ .parent = 9 },
+            },
+        },
+        .{
+            .id = 27,
+            .name = "orbit camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 3, 9 } },
+                .Camera3D = .{ .fov_deg = 55, .far = 160, .priority = 1 },
+                .ThirdPersonOrbit = .{ .target = 6, .pivot_offset = .{ 0, 0.7, 0 }, .pitch = 0.32, .distance = 4.2, .collision_radius = 0.2 },
+            },
+        },
+        .{
+            .id = 28,
             .name = "first person camera",
             .components = .{
-                .Transform3D = .{ .pos = .{ .x = 0, .y = 1.6, .z = 3 } },
-                .Camera3D = .{ .fov_deg = 75, .priority = 2, .enabled = false, .far = 160, .blend_in = .{ .ease = .{ .seconds = 0.5 } } },
-                .FirstPerson = .{ .target = 2, .eye_offset = .{ .x = 0, .y = 0.85, .z = 0 } },
+                .Transform3D = .{ .pos = .{ 0, 1.6, 3 } },
+                .Camera3D = .{ .fov_deg = 75, .far = 160, .priority = 2, .enabled = false, .blend_in = .{ .ease = .{ .seconds = 0.5, .curve = .smooth } } },
+                .FirstPerson = .{ .target = 6, .eye_offset = .{ 0, 0.85, 0 } },
+            },
+        },
+        .{
+            .id = 29,
+            .name = "crystal 1",
+            .prefab = "prefabs/crystal.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 15.73621, 1.39534, -0.25874 } },
+                .Crystal = .{ .base_y = 1.39534, .phase = 3.65639, .spin = 0.83725 },
+            },
+        },
+        .{
+            .id = 30,
+            .name = "crystal 2",
+            .prefab = "prefabs/crystal.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 11.86498, 0.76313, 5.91051 } },
+                .Crystal = .{ .base_y = 0.76313, .phase = 0.19351, .spin = 0.93102 },
+            },
+        },
+        .{
+            .id = 31,
+            .name = "crystal 3",
+            .prefab = "prefabs/crystal.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -6.65716, 1.10423, 8.65297 } },
+                .Crystal = .{ .base_y = 1.10423, .phase = 0.93292, .spin = 0.44647 },
+            },
+        },
+        .{
+            .id = 32,
+            .name = "crystal 4",
+            .prefab = "prefabs/crystal.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -16.45146, 0.60811, 0.37263 } },
+                .Crystal = .{ .base_y = 0.60811, .phase = 3.39803, .spin = 0.67272 },
+            },
+        },
+        .{
+            .id = 33,
+            .name = "crystal 5",
+            .prefab = "prefabs/crystal.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -3.41119, 1.0711, -3.52662 } },
+                .Crystal = .{ .base_y = 1.0711, .phase = 1.693, .spin = 0.74515 },
+            },
+        },
+        .{
+            .id = 34,
+            .name = "crystal 6",
+            .prefab = "prefabs/crystal.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -5.98401, 0.86972, -8.67804 } },
+                .Crystal = .{ .base_y = 0.86972, .phase = 1.56468, .spin = 1.04681 },
+            },
+        },
+        .{
+            .id = 35,
+            .name = "crystal 7",
+            .prefab = "prefabs/crystal.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -9.97846, 0.56737, 2.00894 } },
+                .Crystal = .{ .base_y = 0.56737, .phase = 3.19088, .spin = 0.30462 },
+            },
+        },
+        .{
+            .id = 36,
+            .name = "crystal 8",
+            .prefab = "prefabs/crystal.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 5.95455, 0.88961, 6.55511 } },
+                .Crystal = .{ .base_y = 0.88961, .phase = 0.34022, .spin = 0.77002 },
+            },
+        },
+        .{
+            .id = 37,
+            .name = "crystal 9",
+            .prefab = "prefabs/crystal.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 9.94173, 1.24388, 11.69214 } },
+                .Crystal = .{ .base_y = 1.24388, .phase = 6.00954, .spin = 0.41298 },
+            },
+        },
+        .{
+            .id = 38,
+            .name = "crystal 10",
+            .prefab = "prefabs/crystal.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -1.21221, 0.79911, 2.34115 } },
+                .Crystal = .{ .base_y = 0.79911, .phase = 5.0649, .spin = 0.44187 },
+            },
+        },
+        .{
+            .id = 39,
+            .name = "crystal 11",
+            .prefab = "prefabs/crystal.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -4.55912, 1.28482, 5.30901 } },
+                .Crystal = .{ .base_y = 1.28482, .phase = 2.98887, .spin = 0.92631 },
+            },
+        },
+        .{
+            .id = 40,
+            .name = "crystal 12",
+            .prefab = "prefabs/crystal.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -14.20108, 1.34341, 1.63139 } },
+                .Crystal = .{ .base_y = 1.34341, .phase = 2.76067, .spin = 0.92485 },
+            },
+        },
+        .{
+            .id = 41,
+            .name = "crystal 13",
+            .prefab = "prefabs/crystal.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 2.82478, 0.66149, -7.55692 } },
+                .Crystal = .{ .base_y = 0.66149, .phase = 1.16571, .spin = 0.64885 },
+            },
+        },
+        .{
+            .id = 42,
+            .name = "crystal 14",
+            .prefab = "prefabs/crystal.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 4.68648, 1.28596, -9.59861 } },
+                .Crystal = .{ .base_y = 1.28596, .phase = 4.12214, .spin = 0.81283 },
+            },
+        },
+        .{
+            .id = 43,
+            .name = "crystal 15",
+            .prefab = "prefabs/crystal.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 1.91258, 1.36719, -5.8359 } },
+                .Crystal = .{ .base_y = 1.36719, .phase = 1.69139, .spin = 0.42388 },
+            },
+        },
+        .{
+            .id = 44,
+            .name = "crystal 16",
+            .prefab = "prefabs/crystal.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 7.0428, 1.26421, -12.02417 } },
+                .Crystal = .{ .base_y = 1.26421, .phase = 2.80509, .spin = 0.35662 },
+            },
+        },
+        .{
+            .id = 45,
+            .name = "crystal 17",
+            .prefab = "prefabs/crystal.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -2.90195, 0.80752, 1.24389 } },
+                .Crystal = .{ .base_y = 0.80752, .phase = 0.23861, .spin = 0.70537 },
+            },
+        },
+        .{
+            .id = 46,
+            .name = "crystal 18",
+            .prefab = "prefabs/crystal.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 13.68417, 1.17945, 7.40553 } },
+                .Crystal = .{ .base_y = 1.17945, .phase = 1.99067, .spin = 1.05604 },
+            },
+        },
+        .{
+            .id = 47,
+            .name = "crystal 19",
+            .prefab = "prefabs/crystal.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 6.04045, 0.6157, 1.66944 } },
+                .Crystal = .{ .base_y = 0.6157, .phase = 2.67719, .spin = 0.46152 },
+            },
+        },
+        .{
+            .id = 48,
+            .name = "crystal 20",
+            .prefab = "prefabs/crystal.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -10.2488, 1.34862, 6.78129 } },
+                .Crystal = .{ .base_y = 1.34862, .phase = 3.14325, .spin = 0.95483 },
+            },
+        },
+        .{
+            .id = 49,
+            .name = "crystal 21",
+            .prefab = "prefabs/crystal.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -9.66607, 1.01353, 10.49851 } },
+                .Crystal = .{ .base_y = 1.01353, .phase = 4.41117, .spin = 0.43975 },
+            },
+        },
+        .{
+            .id = 50,
+            .name = "crystal 22",
+            .prefab = "prefabs/crystal.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -13.82651, 1.04413, -0.96415 } },
+                .Crystal = .{ .base_y = 1.04413, .phase = 2.096, .spin = 0.40475 },
+            },
+        },
+        .{
+            .id = 51,
+            .name = "crystal 23",
+            .prefab = "prefabs/crystal.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -11.31674, 1.3081, -12.24671 } },
+                .Crystal = .{ .base_y = 1.3081, .phase = 0.43803, .spin = 0.56023 },
+            },
+        },
+        .{
+            .id = 52,
+            .name = "crystal 24",
+            .prefab = "prefabs/crystal.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 12.44505, 1.12445, -0.86657 } },
+                .Crystal = .{ .base_y = 1.12445, .phase = 4.75967, .spin = 0.41862 },
+            },
+        },
+        .{
+            .id = 53,
+            .name = "crystal 25",
+            .prefab = "prefabs/crystal.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 1.86299, 1.21305, 7.86518 } },
+                .Crystal = .{ .base_y = 1.21305, .phase = 1.30071, .spin = 0.95827 },
+            },
+        },
+        .{
+            .id = 54,
+            .name = "crystal 26",
+            .prefab = "prefabs/crystal.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -11.1879, 1.41402, 9.34836 } },
+                .Crystal = .{ .base_y = 1.41402, .phase = 3.37542, .spin = 1.03685 },
+            },
+        },
+        .{
+            .id = 55,
+            .name = "crystal 27",
+            .prefab = "prefabs/crystal.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -11.11276, 1.31222, 4.92537 } },
+                .Crystal = .{ .base_y = 1.31222, .phase = 5.26746, .spin = 0.3743 },
+            },
+        },
+        .{
+            .id = 56,
+            .name = "crystal 28",
+            .prefab = "prefabs/crystal.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -0.56633, 1.32204, 7.72525 } },
+                .Crystal = .{ .base_y = 1.32204, .phase = 1.73794, .spin = 0.39099 },
+            },
+        },
+        .{
+            .id = 57,
+            .name = "crystal 29",
+            .prefab = "prefabs/crystal.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -4.24795, 1.19461, 3.22939 } },
+                .Crystal = .{ .base_y = 1.19461, .phase = 3.68956, .spin = 0.342 },
+            },
+        },
+        .{
+            .id = 58,
+            .name = "crystal 30",
+            .prefab = "prefabs/crystal.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 6.58083, 1.2492, -7.38285 } },
+                .Crystal = .{ .base_y = 1.2492, .phase = 1.03821, .spin = 0.54633 },
             },
         },
     },

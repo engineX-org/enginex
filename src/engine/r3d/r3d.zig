@@ -7,6 +7,7 @@ pub const cluster = @import("cluster.zig");
 pub const shadow = @import("shadow.zig");
 pub const camera3d = @import("camera3d.zig");
 pub const assets = @import("assets.zig");
+pub const collider = @import("collider.zig");
 pub const components = @import("components.zig");
 pub const render = @import("render.zig");
 pub const MeshRenderer = components.MeshRenderer;
@@ -27,6 +28,7 @@ test {
     _ = cluster;
     _ = shadow;
     _ = camera3d;
+    _ = collider;
     _ = assets;
     _ = render;
     _ = @import("scene_test.zig");
