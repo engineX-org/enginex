@@ -1,6 +1,7 @@
 //! Scene files: entities and their components in `.zon` files, prefabs they start from, and the
-//! reflection that reads, writes and describes components. See `loader.zig` for the file format and
-//! `reflect.zig` for what a component field may be.
+//! reflection that reads, writes and describes components. See `loader.zig` for the scene file format,
+//! `prefab.zig` for prefab trees, variants and removal, `origin.zig` for where an entity's values come
+//! from, and `reflect.zig` for what a component field may be.
 //!
 //!     const reg = scene.Registry.init(.{ Transform2D, Enemy, Sprite });
 //!     var prefabs = scene.Prefabs.init(gpa, &reg, source);
@@ -9,6 +10,7 @@
 //!     const e = try scene.instantiate(&world, &prefabs, "prefabs/rock.zon", .{});
 const loader = @import("loader.zig");
 const reflect = @import("reflect.zig");
+const origin = @import("origin.zig");
 
 pub const Registry = @import("registry.zig").Registry;
 pub const Entry = @import("registry.zig").Entry;
@@ -16,6 +18,7 @@ pub const components = @import("components.zig");
 pub const SceneId = components.SceneId;
 pub const Name = components.Name;
 pub const PrefabLink = components.PrefabLink;
+pub const PrefabChild = components.PrefabChild;
 
 pub const Field = reflect.Field;
 pub const Kind = reflect.Kind;
@@ -30,6 +33,8 @@ pub const DiskSource = loader.DiskSource;
 pub const LayeredSource = loader.LayeredSource;
 pub const Prefabs = loader.Prefabs;
 pub const Template = loader.Template;
+pub const TemplateNode = loader.TemplateNode;
+pub const EntrySet = loader.EntrySet;
 pub const LoadResult = loader.LoadResult;
 pub const LoadOptions = loader.LoadOptions;
 pub const LoadError = loader.LoadError;
@@ -43,6 +48,15 @@ pub const load = loader.load;
 pub const loadBytes = loader.loadBytes;
 pub const save = loader.save;
 pub const instantiate = loader.instantiate;
+
+pub const Origin = origin.Origin;
+pub const OriginKind = origin.OriginKind;
+pub const OriginError = origin.OriginError;
+pub const NodeRef = origin.NodeRef;
+pub const originOf = origin.originOf;
+pub const nodeOf = origin.nodeOf;
+pub const chainOf = origin.chainOf;
+pub const removedOf = origin.removedOf;
 
 test {
     _ = @import("tests.zig");

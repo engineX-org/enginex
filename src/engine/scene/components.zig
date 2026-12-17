@@ -18,6 +18,13 @@ pub const PrefabLink = struct {
     path: []const u8,
 };
 
+/// Marks an entity that a prefab tree spawned next to its root. `node` is the index in the prefab's
+/// node list; `save` writes such an entity inside the root's `.children`, not as an entity of its own.
+pub const PrefabChild = struct {
+    root: @import("../ecs/ecs.zig").Entity,
+    node: u32,
+};
+
 comptime {
     reflect.validate(SceneId, "SceneId");
 }

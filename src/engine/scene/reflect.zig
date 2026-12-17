@@ -112,7 +112,16 @@ pub const Doc = struct {
 pub const ReadError = error{ InvalidScene, OutOfMemory };
 
 /// A reference to another entity, resolved after every entity of the file exists.
-pub const Fixup = struct { dest: *Entity, id: u32, node: Zoir.Node.Index };
+pub const Fixup = struct {
+    dest: *Entity,
+    /// The scene id (or prefab-local id) to point at, or `null_id` for an explicit `null`.
+    id: u32,
+    node: Zoir.Node.Index,
+
+    /// Marks a field the file set to `null`. A prefab merge needs to see it, to drop the value an
+    /// earlier layer pointed at.
+    pub const null_id = std.math.maxInt(u32);
+};
 
 pub const ReadCtx = struct {
     arena: Allocator,
@@ -345,9 +354,12 @@ pub fn readValue(comptime T: type, ctx: *ReadCtx, node: Zoir.Node.Index, out: *T
             else => try readStruct(T, ctx, node, out, fresh),
         },
         .entity => switch (node.get(ctx.doc.zoir)) {
-            .null => out.* = Entity.null_entity,
+            .null => {
+                out.* = Entity.null_entity;
+                if (ctx.fixups) |fx| try fx.append(ctx.gpa, .{ .dest = out, .id = Fixup.null_id, .node = node });
+            },
             .int_literal => {
-                const fx = ctx.fixups orelse return ctx.failAt(node, "an entity reference is not allowed here (prefabs have no ids to point at)", .{});
+                const fx = ctx.fixups orelse return ctx.failAt(node, "an entity reference is not allowed here", .{});
                 const id = try numberNode(ctx, u32, node);
                 out.* = Entity.null_entity;
                 try fx.append(ctx.gpa, .{ .dest = out, .id = id, .node = node });
@@ -547,6 +559,25 @@ pub fn eql(comptime T: type, a: *const T, b: *const T) bool {
             return true;
         },
     }
+}
+
+/// Compares the field at `path` (dotted struct field names, "" for the whole value) of two values.
+/// Only struct fields are addressed: arrays, slices, optionals, unions, `Vec2`, `Color` and `Rect`
+/// are compared whole, so a path that goes into one compares that whole value. Null for a name that
+/// is not a field.
+pub fn eqlPath(comptime T: type, a: *const T, b: *const T, path: []const u8) ?bool {
+    @setEvalBranchQuota(1_000_000);
+    if (path.len == 0 or comptime kindOf(T) != .@"struct") return eql(T, a, b);
+    const dot = std.mem.indexOfScalar(u8, path, '.') orelse path.len;
+    const head = path[0..dot];
+    const rest = if (dot < path.len) path[dot + 1 ..] else "";
+    const info = @typeInfo(T).@"struct";
+    inline for (info.field_names, info.field_types, info.field_attrs) |n, ft, attrs| {
+        if (comptime !attrs.@"comptime" and !isSkipped(T, n)) {
+            if (std.mem.eql(u8, n, head)) return eqlPath(ft, &@field(a, n), &@field(b, n), rest);
+        }
+    }
+    return null;
 }
 
 // ---------------------------------------------------------------------------- writing
