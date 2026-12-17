@@ -35,6 +35,8 @@ pub const Bench = struct {
 
 pub const Config = struct {
     title: [:0]const u8 = "Courier",
+    /// Names the per-user data folder (settings). Courier keeps "CourierZig" so old settings are found.
+    app_name: []const u8 = "Game",
     width: i32 = 1600,
     height: i32 = 900,
     headless: bool = false,
@@ -170,6 +172,7 @@ fn cleanupCb() callconv(.c) void {
 pub fn run(g: Game, c: Config) u8 {
     game = g;
     cfg = c;
+    fileio.setAppName(c.app_name);
     if (c.headless) {
         stm.setup();
         gfx.headless = true;

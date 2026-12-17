@@ -1,6 +1,7 @@
 //! Small file helpers on top of libc, so the engine does not depend on the churn in std.Io.
 const std = @import("std");
 const build_options = @import("build_options");
+const paths = @import("platform/paths.zig");
 
 const FILE = opaque {};
 extern "c" fn fopen(path: [*:0]const u8, mode: [*:0]const u8) ?*FILE;
@@ -9,8 +10,6 @@ extern "c" fn fread(ptr: [*]u8, size: usize, n: usize, f: *FILE) usize;
 extern "c" fn fwrite(ptr: [*]const u8, size: usize, n: usize, f: *FILE) usize;
 extern "c" fn fseek(f: *FILE, off: c_long, whence: c_int) c_int;
 extern "c" fn ftell(f: *FILE) c_long;
-extern "c" fn getenv(name: [*:0]const u8) ?[*:0]const u8;
-extern "c" fn mkdir(path: [*:0]const u8, mode: c_uint) c_int;
 
 /// Global allocator. With `-Dprofile=true` it wraps the C allocator and counts calls and bytes
 /// (single-threaded counters, read per frame by the profiler); otherwise it is the C allocator.
@@ -114,29 +113,43 @@ pub fn makeParentDirs(path: []const u8) void {
     var buf: [1024]u8 = undefined;
     var i: usize = 1;
     while (i < path.len and i < buf.len - 1) : (i += 1) {
-        if (path[i] != '/') continue;
+        if (std.mem.indexOfScalar(u8, paths.separators, path[i]) == null) continue;
         @memcpy(buf[0..i], path[0..i]);
         buf[i] = 0;
-        _ = mkdir(@ptrCast(&buf), 0o755);
+        paths.makeDir(buf[0..i :0]);
     }
 }
 
 pub fn env(name: [:0]const u8) ?[]const u8 {
-    const p = getenv(name.ptr) orelse return null;
-    return std.mem.span(p);
+    return paths.ProcessEnv.get(.{}, name);
 }
 
 pub fn makeDir(path: [:0]const u8) void {
-    _ = mkdir(path.ptr, 0o755);
+    paths.makeDir(path);
 }
 
-/// Per-user settings directory (macOS: ~/Library/Application Support/CourierZig).
+var app_name_buf: [64]u8 = undefined;
+var app_name_len: usize = 0;
+
+/// Names the per-user folder. Set by `app.run` from `Config.app_name`.
+pub fn setAppName(name: []const u8) void {
+    const n = @min(name.len, app_name_buf.len);
+    @memcpy(app_name_buf[0..n], name[0..n]);
+    app_name_len = n;
+}
+
+fn appName() []const u8 {
+    return if (app_name_len == 0) "Game" else app_name_buf[0..app_name_len];
+}
+
+/// Path of `name` inside the per-user data directory (see platform/paths.zig). Creates the directory.
 pub fn userPath(buf: []u8, name: []const u8) [:0]const u8 {
-    const home = env("HOME") orelse ".";
     var dir_buf: [512]u8 = undefined;
-    const dir = std.fmt.bufPrintSentinel(&dir_buf, "{s}/Library/Application Support/CourierZig", .{home}, 0) catch unreachable;
-    makeDir(dir);
-    return std.fmt.bufPrintSentinel(buf, "{s}/{s}", .{ dir, name }, 0) catch unreachable;
+    const dir = paths.userDir(&dir_buf, appName());
+    const sep = paths.separators[paths.separators.len - 1];
+    const full = std.fmt.bufPrintSentinel(buf, "{s}{c}{s}", .{ dir, sep, name }, 0) catch unreachable;
+    makeParentDirs(full);
+    return full;
 }
 
 extern "c" fn time(t: ?*c_long) c_long;

@@ -25,4 +25,5 @@ test {
     _ = text;
     _ = profiler;
     _ = ecs;
+    _ = @import("platform/paths.zig");
 }

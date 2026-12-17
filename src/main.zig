@@ -151,6 +151,7 @@ pub fn main(init_: std.process.Init) !void {
     }
     const code = e.app.run(.{ .ctx = &ctx, .init = init, .tick = tick, .render = render, .shutdown = shutdown }, .{
         .title = "Courier — Chapter I: The Seal of Veyra",
+        .app_name = "CourierZig",
         .headless = headless,
         .audio = !headless,
         .bench = bench,
