@@ -9,6 +9,9 @@
 //!   zig build run -- --scene-fmt=src/game/scenes/chapter1.scene   rewrite a scene, prefab or style file in canonical form
 //!   zig build run -- --graph-fmt=src/game/render.zon   rewrite the render graph in canonical form
 //!   zig build run -- --headless --autopilot=full --bench=out.json [--frames=600] [--warmup=60]
+//!   --unthrottled       with --no-vsync on macOS: render as fast as the GPU allows, not once per refresh
+//!   --lowdpi            one pixel per point (1600x900 on a Retina display)
+//!   --pass-off=a,b      switch render graph passes off, for timing ablations
 const std = @import("std");
 const e = @import("engine");
 const Game = @import("game/game.zig").Game;
@@ -52,8 +55,23 @@ fn startDriver(c: *Ctx) void {
     }
 }
 
+/// `--pass-off=a,b`: render graph passes to switch off (their targets are still cleared).
+var pass_off: ?[]const u8 = null;
+
+fn applyPassOff() void {
+    const list = pass_off orelse return;
+    const h = gfx.graphHost() orelse return;
+    var it = std.mem.tokenizeScalar(u8, list, ',');
+    while (it.next()) |name| {
+        for (h.parsed.graph.passes, 0..) |ps, i| {
+            if (std.mem.eql(u8, ps.name, name) and !h.setEnabled(i, false)) std.debug.print("courier: cannot switch off pass {s}\n", .{name});
+        }
+    }
+}
+
 fn init(p: *anyopaque) void {
     const c: *Ctx = @ptrCast(@alignCast(p));
+    applyPassOff();
     c.game.create();
     startDriver(c);
 }
@@ -149,6 +167,7 @@ pub fn main(init_: std.process.Init) !void {
         }
     }
     findAssets(args);
+    pass_off = argValue(args, "pass-off");
     const headless = hasFlag(args, "headless");
     if (argValue(args, "seed")) |sd| @import("game/game.zig").seed_override = std.fmt.parseInt(u64, sd, 10) catch null;
     var game: Game = undefined;
@@ -193,6 +212,8 @@ pub fn main(init_: std.process.Init) !void {
         .bench = bench,
         .lockstep = hasFlag(args, "lockstep"),
         .vsync = !hasFlag(args, "no-vsync"),
+        .high_dpi = !hasFlag(args, "lowdpi"),
+        .unthrottled = hasFlag(args, "unthrottled"),
         .report_startup = hasFlag(args, "report-startup"),
         .render_graph = .{
             .name = "render.zon",
