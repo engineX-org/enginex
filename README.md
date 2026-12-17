@@ -188,6 +188,87 @@ try gfx.registerEffect(.{
    `post.glsl`) should add `.{ .stage = .vs, .slot = 0, .size = 16, .fields = &.{.{ .name = "flip", .offset = 0, .count = 1, .kind = .flip }} }`.
    Field kinds `time`, `eye`, `per_texel` and `draw` ask the engine to fill the value.
 
+### Materials
+
+A material is a `.material` file (ZON) that names a shader program and gives its
+parameters. A pass says `.material = "materials/post.material"` instead of
+`.effect`. The path is relative to the folder of the graph file. Courier's `post`
+pass is one (`src/game/materials/post.material`).
+
+```zig
+.{
+    .shader = "post",                         // an @program of a .glsl file
+    .layout = .fullscreen,                    // vertex layout: fullscreen, or quad (pos + uv0)
+    .blend = .none,                           // none, alpha, add, premul
+    .sampler = .{ .filter = .linear, .wrap = .clamp },
+    .textures = .{ .{ .slot = "noise", .path = "art/noise.png" } },   // a slot with no entry takes a pass input
+    .params = .{
+        .{ .name = "vignette", .value = .{0.5} },
+        .{ .name = "hero_uv", .value = .{ 0.5, 0.6 } },
+    },
+}
+```
+
+The engine reads the shader's own source (`material/reflect.zig`, at comptime for
+the built-in shaders) for its uniform blocks, so every parameter is typed and
+checked: a float, vec2, vec3 or vec4 member of a block, all of them given, no
+unknown names, the right number of values. Mistakes come with `file:line:col`.
+sokol-shdc's reflection lists blocks as vec4 arrays without member names, which
+is why the parser reads the GLSL.
+
+Hints are a trailing comment on the member in the GLSL: `// @color` (vec3 or
+vec4, a colour picker in the panel) and `// @range 0 2` (a slider). Without a
+hint a float is a drag box. Members called `sys_*` are filled by the engine and
+are not parameters: `sys_time`, `sys_flip`, `sys_eye`, `sys_xform` (quad layout)
+and `sys_texel_<texture>` (1 / texture size).
+
+The material model keeps the vertex layout apart from the shader file. `Layout`
+today has `fullscreen` and `quad`; a mesh renderer adds its layouts there, and
+depth and cull state become more fields of the file with defaults (the file
+format and the pipeline key already come from the material). A material becomes
+an effect in the registry under its path, so `gfx.setUniform("post.danger", x)`,
+`set`, targets and inputs work as before. Pipelines are keyed by effect, blend and
+destination, built when the graph loads; a material's values are one uniform
+block per draw.
+
+Load and reload: materials load with the graph, are watched like it, and the
+embedded copies (`Source.materials`) serve shipping builds. A material that does
+not check is rejected and the old one keeps running.
+
+### Shader hot reload
+
+Editor builds only (`-Deditor=true`, the Debug default). The engine's shader
+folder and the folders in `GraphSource.shader_dirs` are watched (content compared
+twice a second; `--lockstep` turns it off). A changed `.glsl` goes through
+`sokol-shdc ... -f bare_yaml` for the language of the running backend only
+(glsl410 on GL, hlsl5 on D3D11, metal_macos on Metal) into `shader_cache` in the
+user data folder. The YAML and the source files it names become the same
+`sg.ShaderDesc` the generated module has (`material/shdc.zig`), the GPU shader
+is made, materials are checked again against the new reflection, and the
+pipelines are rebuilt. On any error (shdc, the GPU, a material, a built-in
+effect whose uniform layout changed) nothing changes, the message
+`file:line:col: error: ...` goes to the Console and a toast, and the old shader
+keeps running. Shipping builds compile none of this and keep the precompiled
+shaders.
+
+The tool is the host build that the sokol-shdc package brings (`bin/osx_arm64`,
+`bin/osx`, `bin/linux`, `bin/linux_arm64`, `bin/win32`); `build.zig` picks the
+one of the machine that builds and bakes its path in. `COURIER_SHDC=<path>`
+overrides it. Compiling blocks the frame for about 0.2 s. Limits: a `.glsl` file
+has at most 4 programs, 3 uniform blocks per program, and its uniforms sit
+directly in `@vs`/`@fs`; a program that is new (no effect, no material) is
+registered for materials to name.
+
+### Render graph file
+
+`render.zon` is written by the editor in one canonical layout
+(`rendergraph/writer.zig`): a file that was saved reads back to the same bytes.
+Comments do not survive, so documentation is data: `.note` on the file, a target
+or a pass. A pass has `.enabled = false` to skip its drawing. Fields equal to
+their default are left out. `courier --graph-fmt=<file>` rewrites a file in that
+layout, `--graph-check=<file>` fails when it is not (`zig build test` checks
+`src/game/render.zon`).
+
 ## ECS
 
 `src/engine/ecs/` is an archetype ECS with a worker pool, exported as
@@ -680,6 +761,7 @@ goes back.
 | Style | The style file chosen in the Assets panel: its fields, Save and Revert |
 | Console | The editor's messages, scene load warnings and errors, and sokol's log |
 | Profiler | `engine.profiler` data: frame times, GPU time, the busiest zones |
+| Render Graph | The passes in order with an on switch each (a disabled pass skips its drawing, its target is still cleared), the settings of the selected pass (the fields of its effect, or the parameters of its material with sliders and colour pickers, live), Save graph (`render.zon`) and Save material, and a target viewer: any render target as the frame left it, with channel select (RGB, R, G, B, A) and exposure in EV for float targets. Shader hot reload messages go to the Console and a toast. A tab next to Profiler; `editor/graph_panel.zig` |
 
 Toolbar: Play, Pause, Stop. Play saves the scene to memory, builds the game from
 it and runs

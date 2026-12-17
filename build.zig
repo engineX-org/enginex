@@ -25,6 +25,23 @@ const Courier = struct { exe: *std.Build.Step.Compile, engine_mod: *std.Build.Mo
 /// ECS chunk size in KiB (-Dchunk-kib). Set once in `build`, read by every engine module.
 var chunk_kib: u32 = 256;
 
+/// The sokol-shdc binary of the machine that runs the build, for shader hot reload in editor
+/// builds. Set once in `build`.
+var shdc_binary: ?std.Build.LazyPath = null;
+var shader_folder: ?std.Build.LazyPath = null;
+
+/// The folder of the sokol-shdc package that holds the host build of the tool, and its file name.
+fn shdcSubPath(b: *std.Build) []const u8 {
+    const h = b.graph.host.result;
+    const dir: []const u8 = switch (h.os.tag) {
+        .macos => if (h.cpu.arch == .aarch64) "osx_arm64" else "osx",
+        .linux => if (h.cpu.arch == .aarch64) "linux_arm64" else "linux",
+        .windows => "win32",
+        else => "linux",
+    };
+    return b.fmt("bin/{s}/sokol-shdc{s}", .{ dir, if (h.os.tag == .windows) ".exe" else "" });
+}
+
 fn createEngineModule(b: *std.Build, o: Options, profile: bool, entity64: bool) *std.Build.Module {
     const build_options = b.addOptions();
     build_options.addOption(bool, "gl", o.gl);
@@ -33,6 +50,13 @@ fn createEngineModule(b: *std.Build, o: Options, profile: bool, entity64: bool) 
     build_options.addOption(bool, "entity64", entity64);
     build_options.addOption(u32, "chunk_kib", chunk_kib);
     build_options.addOption(bool, "editor", o.editor);
+    if (o.editor) {
+        build_options.addOptionPathUntracked("shdc_path", shdc_binary.?);
+        build_options.addOptionPathUntracked("shader_dir", shader_folder.?);
+    } else {
+        build_options.addOption([]const u8, "shdc_path", "");
+        build_options.addOption([]const u8, "shader_dir", "");
+    }
 
     const engine_mod = b.createModule(.{
         .root_source_file = b.path("src/engine/engine.zig"),
@@ -153,7 +177,9 @@ pub fn build(b: *std.Build) !void {
     // depend on the target, so every target below shares these steps.
     const dep_sokol = b.dependency("sokol", .{ .target = target, .optimize = optimize, .gl = opt_gl });
     const shdc_dep = dep_sokol.builder.dependency("shdc", .{});
-    const shader_names = [_][]const u8{ "sprite", "composite", "light", "fog", "post", "bloom" };
+    shdc_binary = shdc_dep.path(shdcSubPath(b));
+    shader_folder = b.path("src/engine/shaders");
+    const shader_names = [_][]const u8{ "sprite", "composite", "light", "fog", "post", "bloom", "debugview" };
     const shader_steps = try b.allocator.alloc(*std.Build.Step, shader_names.len);
     for (shader_names, 0..) |name, i| {
         shader_steps[i] = try sokol.shdc.createSourceFile(b, .{
@@ -288,6 +314,10 @@ pub fn build(b: *std.Build) !void {
     const test_ecs = b.step("test-ecs", "Only the ECS tests, with both entity widths");
     test_ecs.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = courier.engine_mod, .filters = &.{"ecs:"} })).step);
     test_ecs.dependOn(&b.addRunArtifact(unit_other).step);
+    const test_gfx = b.step("test-render", "Only the render graph, material and shader reflection tests");
+    const test_render_run = b.addTest(.{ .root_module = courier.engine_mod, .filters = &.{ "reflect:", "material:", "writer:", "rendergraph", "hot:", "shdc:" } });
+    for (shader_steps) |s| test_render_run.step.dependOn(s);
+    test_gfx.dependOn(&b.addRunArtifact(test_render_run).step);
     const test_editor = b.step("test-editor", "Only the editor tests (the document and its commands, no window)");
     if (opt_editor) test_editor.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = courier.engine_mod, .filters = &.{"editor:"} })).step);
     const test_scene = b.step("test-scene","Only the scene tests (add -Doptimize=ReleaseFast for the load benchmark)");
@@ -318,6 +348,13 @@ pub fn build(b: *std.Build) !void {
         r.expectExitCode(0);
         test_step.dependOn(&r.step);
     }
+
+    // The render graph file is in canonical form: a Save of the render graph panel reads back to the same bytes.
+    const graph_check = b.addRunArtifact(exe);
+    graph_check.setCwd(b.path("."));
+    graph_check.addArgs(&.{"--graph-check=src/game/render.zon"});
+    graph_check.expectExitCode(0);
+    test_step.dependOn(&graph_check.step);
 
     // The editor's document on Courier's real scene: saving reproduces the file, edits undo, Play and Stop.
     if (opt_editor) {
