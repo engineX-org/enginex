@@ -1,8 +1,4 @@
 .{ .version = 1, .components = .{
     .Transform2D = .{},
-    .Enemy = .{
-        .kind = .rebel,
-        .barks_aggro = .{ "Imperial dog!", "Not one step further!", "You won't take the mine!" },
-        .barks_down = .{ "...our families...", "Please... the shelter...", "They're only children..." },
-    },
+    .Enemy = .{ .kind = .rebel, .barks_aggro = .{ "Imperial dog!", "Not one step further!", "You won't take the mine!" }, .barks_down = .{ "...our families...", "Please... the shelter...", "They're only children..." } },
 } }

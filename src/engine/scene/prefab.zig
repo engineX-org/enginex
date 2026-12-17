@@ -24,7 +24,7 @@
 //!     .prefab = "prefabs/base.zon"       // start from that prefab: its root, and its children
 //!     .name = "text"
 //!     .components = .{ ... }             // set fields of components the chain has, add components it lacks
-//!     .remove = .{ "Collider2D", "Bob" } // components of the chain to take away (must exist)
+//!     .remove = .{ .Collider2D, .Bob }   // components of the chain to take away (must exist)
 //!     .children = .{                     // change nodes of the base prefab, addressed by their local id
 //!         .{ .local = 2, .components = .{ ... }, .remove = .{ ... }, .name = "x" },
 //!         .{ .local = .{ 2, 5 }, ... },  // a node of a prefab that the base prefab itself contains
@@ -121,6 +121,9 @@ pub const TemplateNode = struct {
 pub const Template = struct {
     path: []const u8,
     nodes: []const TemplateNode,
+    /// The file lists its nodes under `.entities`. A one-entity file is a variant of its base as a
+    /// whole: its nodes keep the base's keys.
+    tree: bool = true,
 
     pub fn root(t: *const Template) *const TemplateNode {
         return &t.nodes[0];
@@ -143,12 +146,16 @@ pub const Prefabs = struct {
     map: std.StringHashMapUnmanaged(*Template) = .empty,
     /// The files being read right now, outermost first, to find a prefab that contains itself.
     stack: std.ArrayList([]const u8) = .empty,
+    /// Arenas of the caches `refresh` set aside; their strings stay valid until `releaseRetired`.
+    retired: std.ArrayList(std.heap.ArenaAllocator) = .empty,
 
     pub fn init(gpa: Allocator, reg: *const Registry, source: Source) Prefabs {
         return .{ .gpa = gpa, .reg = reg, .source = source, .arena = .init(gpa) };
     }
 
     pub fn deinit(p: *Prefabs) void {
+        p.releaseRetired();
+        p.retired.deinit(p.gpa);
         p.map.deinit(p.gpa);
         p.stack.deinit(p.gpa);
         p.arena.deinit();
@@ -160,6 +167,34 @@ pub const Prefabs = struct {
         p.map.clearRetainingCapacity();
         p.stack.clearRetainingCapacity();
         _ = p.arena.reset(.retain_capacity);
+    }
+
+    /// Like `clear`, but the strings of the old prefabs stay valid (entities made from them point at
+    /// them) until `releaseRetired`. `scene.reload` uses it: save the entities, load them again, then
+    /// release.
+    pub fn refresh(p: *Prefabs) error{OutOfMemory}!void {
+        try p.retired.append(p.gpa, p.arena);
+        p.arena = .init(p.gpa);
+        p.map.deinit(p.gpa);
+        p.map = .empty;
+        p.stack.clearRetainingCapacity();
+    }
+
+    /// Undoes the last `refresh`: the files are read again on next use, and the strings of the old
+    /// prefabs stay valid.
+    pub fn rollback(p: *Prefabs) void {
+        const old = p.retired.pop() orelse return;
+        p.map.clearRetainingCapacity();
+        p.stack.clearRetainingCapacity();
+        p.arena.deinit();
+        p.arena = old;
+    }
+
+    /// Frees what `refresh` set aside. Entities that still hold strings of the old prefabs (made by
+    /// `instantiate` without an id, not by `load`) must be gone by now.
+    pub fn releaseRetired(p: *Prefabs) void {
+        for (p.retired.items) |*a| a.deinit();
+        p.retired.clearRetainingCapacity();
     }
 
     /// The prefab at `path`. `error.FileNotFound` leaves `diag` empty (the caller knows where the
@@ -230,9 +265,11 @@ pub const Block = struct {
     comps: ?Zoir.Node.Index = null,
     remove: ?Zoir.Node.Index = null,
     children: ?Zoir.Node.Index = null,
+    removed_children: ?Zoir.Node.Index = null,
 };
 
 pub const Allowed = struct {
+    removed_children: bool = false,
     id: bool = false,
     local: bool = false,
     prefab: bool = false,
@@ -261,9 +298,14 @@ pub fn readBlock(ctx: *reflect.ReadCtx, pairs: Pairs, node: Zoir.Node.Index, all
             blk.remove = v;
         } else if (allowed.children and std.mem.eql(u8, key, "children")) {
             blk.children = v;
+        } else if (allowed.removed_children and std.mem.eql(u8, key, "removed_children")) {
+            blk.removed_children = v;
         } else {
             return ctx.fail(ctx.doc.nameLoc(v), "unknown key .{s} (expected {s})", .{ key, allowed.expected });
         }
+    }
+    if (blk.removed_children) |rn| {
+        if (blk.prefab == null) return ctx.fail(ctx.doc.nameLoc(rn), ".removed_children deletes nodes of a prefab, so it needs a .prefab", .{});
     }
     if (blk.children) |cn| {
         if (blk.prefab == null) return ctx.fail(ctx.doc.nameLoc(cn), ".children changes the nodes of a prefab, so it needs a .prefab", .{});
@@ -295,7 +337,7 @@ pub fn keyText(key: []const u32, buf: []u8) []const u8 {
     return w.buffered();
 }
 
-/// The strings of a `.remove` list, as registry entries.
+/// The enum literals of a `.remove` list (`.{ .Collider2D, .Bob }`), as registry entries.
 pub fn readRemove(ctx: *reflect.ReadCtx, reg: *const Registry, node: Zoir.Node.Index, has: anytype, out: *EntrySet, where: []const u8) LoadError!void {
     const items: Zoir.Node.Index.Range = switch (node.get(ctx.doc.zoir)) {
         .array_literal => |r| r,
@@ -304,10 +346,16 @@ pub fn readRemove(ctx: *reflect.ReadCtx, reg: *const Registry, node: Zoir.Node.I
     };
     for (0..items.len) |i| {
         const item = items.at(@intCast(i));
-        const nm = try parse.readString(ctx, item);
-        const idx = reg.find(nm) orelse return ctx.fail(ctx.doc.loc(item), "unknown component \"{s}\"", .{nm});
-        if (!has.hasEntry(idx))
+        const nm = switch (item.get(ctx.doc.zoir)) {
+            .enum_literal => |n| n.get(ctx.doc.zoir),
+            .string_literal => |n| return ctx.fail(ctx.doc.loc(item), ".remove names components as enum literals: write .{s} instead of \"{s}\"", .{ n, n }),
+            else => return ctx.fail(ctx.doc.loc(item), "expected a component name like .Collider2D in .remove", .{}),
+        };
+        const idx = reg.find(nm) orelse return ctx.fail(ctx.doc.loc(item), "unknown component .{s}", .{nm});
+        if (!has.hasEntry(idx)) {
+            if (ctx.stale_ok) continue;
             return ctx.fail(ctx.doc.loc(item), "cannot remove {s}: {s} does not have it", .{ nm, where });
+        }
         if (out.has(idx)) return ctx.fail(ctx.doc.loc(item), "{s} is removed twice", .{nm});
         out.set(idx);
     }
@@ -552,7 +600,7 @@ const Builder = struct {
             };
         }
         const t = try a.create(Template);
-        t.* = .{ .path = b.path, .nodes = nodes };
+        t.* = .{ .path = b.path, .nodes = nodes, .tree = !b.passthrough };
         return t;
     }
 };

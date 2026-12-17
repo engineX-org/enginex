@@ -1,4 +1,4 @@
 .{ .version = 1, .components = .{
     .Light = .{ .color = "ffbf73", .energy = 0.9, .size = 1.7, .shadow = 0.7 },
-    .Flicker = .{ .index = 0 },
+    .Flicker = .{},
 } }

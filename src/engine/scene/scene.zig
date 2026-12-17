@@ -44,10 +44,18 @@ pub const InstanceOptions = loader.InstanceOptions;
 pub const format_version = loader.format_version;
 
 pub const loader_dupeZ = loader.dupeZ;
+pub const prefab_save = @import("prefab_save.zig");
+pub const savePrefab = prefab_save.savePrefab;
+pub const saveTemplate = prefab_save.saveTemplate;
+pub const applyToPrefab = prefab_save.applyToPrefab;
+pub const PrefabSaveOptions = prefab_save.Options;
+pub const PrefabSaveError = prefab_save.SaveError;
 pub const load = loader.load;
 pub const loadBytes = loader.loadBytes;
 pub const save = loader.save;
 pub const instantiate = loader.instantiate;
+pub const reload = loader.reload;
+pub const ReloadError = loader.ReloadError;
 
 pub const Origin = origin.Origin;
 pub const OriginKind = origin.OriginKind;

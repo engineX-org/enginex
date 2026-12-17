@@ -393,6 +393,14 @@ Tweens and menu callbacks run after the world update and change the world
 directly; systems and the
 story record changes through `ecs.Commands`.
 
+Draw order does not depend on the ECS. A query visits archetypes in the order they were made, which
+shifts when a component gets its id or an entity changes shape, and draws at equal z keep
+submission order. So every Courier draw loop whose result depends on order (lights, terrain shapes,
+hazards, planks, the cracked wall, sprites, rings, enemies, emitters, falling rocks, occluders)
+collects its items and sorts them by a key that belongs to the entity (`src/game/draw_order.zig`):
+the scene id (file order), then the `Spawned` sequence that `Game.spawn` gives entities made during play. Tests
+build the chapter twice with different archetypes and compare the emitted lights.
+
 ## Scenes
 
 `src/engine/scene/` (exported as `engine.scene`) loads and saves entities from `.zon` files. A game
@@ -457,7 +465,7 @@ wins. Every file shows only what it changes.
         .{ .local = 1, .components = .{ .Sprite = .{ .art = "art/props/lantern.png" }, .Checkpoint = .{ .id = .yard, .light = 2 } } },
         .{ .local = 2, .name = "flame", .prefab = "prefabs/lamp_flame.zon", // a nested prefab
             .components = .{ .ChildOf = .{ .parent = 1, .offset = .{ 0, -24 } } },
-            .remove = .{ "Flicker" } },                                      // take away what lamp_flame adds
+            .remove = .{ .Flicker } },                                      // take away what lamp_flame adds
     },
 }
 
@@ -475,11 +483,17 @@ wins. Every file shows only what it changes.
 A scene entity (or a prefab entity) with `.prefab` takes these keys:
 
 - `.components`: set fields of components the chain has, add components it lacks.
-- `.remove = .{ "Collider2D" }`: take components of the chain away. Removing one the chain does not
+- `.remove = .{ .Collider2D }`: take components of the chain away, named as enum literals (a string
+  is an error that suggests the literal). Removing one the chain does not
   have is an error with line:col, and so is removing and setting the same one. A component a layer
   removed can be added again by a layer above it (it starts from the defaults).
 - `.children`: changes to the nodes of a tree prefab, by local id. In a scene each entry also holds
   the scene id of the spawned entity.
+- `.removed_children = .{ 3, .{ 7, 2 } }` (scene instances only): delete nodes of the tree, by local
+  id or by a path through nested prefabs. The node and its descendants are not spawned: the nodes of
+  a prefab nested in it, and the nodes whose `parent` field (`ChildOf.parent`) points at a removed
+  node. A local id the prefab does not have is an error with line:col, and so is a node that
+  `.children` also changes.
 
 ```zig
 .{
@@ -492,7 +506,7 @@ A scene entity (or a prefab entity) with `.prefab` takes these keys:
             .local = 3,
             .id = 33,
             .name = "yard flame",
-            .remove = .{ "Flicker" },
+            .remove = .{ .Flicker },
             .components = .{ .Light = .{ .energy = 1.1 } },
         },
     },
@@ -512,10 +526,44 @@ A scene entity (or a prefab entity) with `.prefab` takes these keys:
   (`root`, `node`). Adding a child to an instance in a scene means a new scene entity with
   `ChildOf.parent` set to the instance's id; adding one in a prefab means a new node.
 - Limits: a node's entity fields can point at nodes of the same file (not into lists or through a
-  nested prefab's inner nodes). Destroying a tree child at run time is not saved; it comes back on
-  the next load.
+  nested prefab's inner nodes). Destroying a tree child at run time is saved as `.removed_children`
+  (only the topmost node of what went is listed). If a child is destroyed but a node that hangs on
+  it by `parent` is not, the next load removes both.
 - `instantiate` spawns the whole tree and returns the root. With `.id` a tree also needs
   `.next_id`, the counter the children's scene ids come from.
+
+### Saving prefab files
+
+```zig
+try scene.savePrefab(&prefabs, "prefabs/lantern.zon", &writer, .{});   // canonical text of a prefab file
+try scene.applyToPrefab(&world, &prefabs, lantern, &writer, .{});      // the same file with an instance's values in it
+```
+
+`savePrefab` writes a prefab as `load` read it: a tree lists its nodes under `.entities` with their
+`.local` ids; a node over a base prefab (a variant, or a node with `.prefab`) writes only what differs
+from that base: fields, added components, `.remove`, and `.children` for nodes of the base. Load then
+save of every Courier prefab gives the same bytes (a test covers all of them). A file with one plain
+entity is written compactly (`.{ .version = 1, .components = .{ ... } }`), every other file one key per
+line. `courier --scene-fmt=src/game/prefabs/x.zon` rewrites a file in that form.
+
+`applyToPrefab` takes an instance (the root entity and its `PrefabChild` nodes) and writes the prefab
+file it came from with the instance's current values: what the instance changed becomes part of the
+prefab, and variants of it still list only their own differences. An entity field that points outside
+the instance is `error.UnsavedReference`; a node with no entity is `error.MissingNode`.
+
+After a prefab file changed on disk, entities made from it keep the values they had. To see the new
+file, reload the scene:
+
+```zig
+try scene.reload(&world, &prefabs, &loaded, "scenes/level.zon", .{ .diag = &diag });
+```
+
+`reload` saves the scene to memory (against the old prefab values, so only real overrides are kept),
+refreshes the prefab cache, loads the text again with the new files (an override of something the new
+prefab lost is dropped), and destroys the old entities. Entity handles from before are dead; find
+entities again by scene id with `loaded.find(id)`. If the new files do not load, nothing changes.
+By hand: `scene.save` to a buffer, `loaded.unload`, `prefabs.clear()`, `scene.loadBytes`; `clear` frees
+the strings of the old prefabs, so unload first.
 
 ### Where a value comes from
 

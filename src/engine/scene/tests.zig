@@ -679,7 +679,7 @@ test "scene: a prefab that contains itself is a cycle with a readable path" {
 test "scene: removing a component at the scene and at a variant" {
     const files = embedded(&.{
         .{ .path = "prefabs/base.zon", .bytes = ".{ .version = 1, .components = .{ .Kitchen = .{ .count = 4 }, .Tag = .{}, .Car = .{} } }" },
-        .{ .path = "prefabs/lean.zon", .bytes = ".{ .version = 1, .prefab = \"prefabs/base.zon\", .remove = .{ \"Tag\" } }" },
+        .{ .path = "prefabs/lean.zon", .bytes = ".{ .version = 1, .prefab = \"prefabs/base.zon\", .remove = .{ .Tag } }" },
     });
     const text =
         \\.{
@@ -688,13 +688,13 @@ test "scene: removing a component at the scene and at a variant" {
         \\        .{
         \\            .id = 1,
         \\            .prefab = "prefabs/base.zon",
-        \\            .remove = .{ "Tag", "Car" },
+        \\            .remove = .{ .Tag, .Car },
         \\            .components = .{},
         \\        },
         \\        .{
         \\            .id = 2,
         \\            .prefab = "prefabs/lean.zon",
-        \\            .remove = .{ "Car" },
+        \\            .remove = .{ .Car },
         \\            .components = .{
         \\                .Kitchen = .{ .count = 9 },
         \\            },
@@ -729,13 +729,13 @@ test "scene: removing a component at the scene and at a variant" {
     registry().entries[registry().find("Car").?].remove(&w, c);
     const edited = try saveToString(&w, &prefabs);
     defer alloc.free(edited);
-    try std.testing.expect(std.mem.indexOf(u8, edited, ".remove = .{ \"Car\" },") != null);
+    try std.testing.expect(std.mem.indexOf(u8, edited, ".remove = .{ .Car },") != null);
 }
 
 test "scene: a component a variant removed can be added again by the scene, from defaults" {
     const files = embedded(&.{
         .{ .path = "prefabs/base.zon", .bytes = ".{ .version = 1, .components = .{ .Kitchen = .{ .count = 4, .label = \"base\" } } }" },
-        .{ .path = "prefabs/lean.zon", .bytes = ".{ .version = 1, .prefab = \"prefabs/base.zon\", .remove = .{ \"Kitchen\" } }" },
+        .{ .path = "prefabs/lean.zon", .bytes = ".{ .version = 1, .prefab = \"prefabs/base.zon\", .remove = .{ .Kitchen } }" },
     });
     const text =
         \\.{
@@ -771,15 +771,15 @@ test "scene: a component a variant removed can be added again by the scene, from
 test "scene: removing a component the prefab chain does not have is an error" {
     const files = embedded(&.{
         .{ .path = "prefabs/base.zon", .bytes = ".{ .version = 1, .components = .{ .Kitchen = .{} } }" },
-        .{ .path = "prefabs/bad.zon", .bytes = ".{ .version = 1,\n .prefab = \"prefabs/base.zon\",\n .remove = .{ \"Tag\" } }" },
+        .{ .path = "prefabs/bad.zon", .bytes = ".{ .version = 1,\n .prefab = \"prefabs/base.zon\",\n .remove = .{ .Tag } }" },
     });
     var prefabs = scene.Prefabs.init(alloc, registry(), files.source());
     defer prefabs.deinit();
-    try loadFails(&prefabs, ".{ .version = 1, .entities = .{\n .{ .id = 1, .prefab = \"prefabs/base.zon\", .remove = .{ \"Tag\" } } } }", "s.zon:2:57: error: cannot remove Tag: the prefab chain of this entity does not have it");
+    try loadFails(&prefabs, ".{ .version = 1, .entities = .{\n .{ .id = 1, .prefab = \"prefabs/base.zon\", .remove = .{ .Tag } } } }", "s.zon:2:57: error: cannot remove Tag: the prefab chain of this entity does not have it");
     try loadFails(&prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/bad.zon\" } } }", "prefabs/bad.zon:3:15: error: cannot remove Tag");
-    try loadFails(&prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .remove = .{ \"Tag\" } } } }", ".remove takes components from a prefab");
-    try loadFails(&prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/base.zon\", .remove = .{ \"Nope\" } } } }", "unknown component \"Nope\"");
-    try loadFails(&prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/base.zon\", .remove = .{ \"Kitchen\" }, .components = .{ .Kitchen = .{} } } } }", "component Kitchen is both removed and given");
+    try loadFails(&prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .remove = .{ .Tag } } } }", ".remove takes components from a prefab");
+    try loadFails(&prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/base.zon\", .remove = .{ .Nope } } } }", "unknown component .Nope");
+    try loadFails(&prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/base.zon\", .remove = .{ .Kitchen }, .components = .{ .Kitchen = .{} } } } }", "component Kitchen is both removed and given");
 }
 
 const lamp_prefab =
@@ -805,7 +805,7 @@ test "scene: a scene overrides, removes and adds components of children by local
         \\                    .local = 2,
         \\                    .id = 40,
         \\                    .name = "red bulb",
-        \\                    .remove = .{ "Tag" },
+        \\                    .remove = .{ .Tag },
         \\                    .components = .{
         \\                        .Kitchen = .{ .count = 7 },
         \\                    },
@@ -950,7 +950,7 @@ test "scene: errors in children entries name the line and column" {
     try loadFails(&prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .children = .{} } } }", ".children changes the nodes of a prefab, so it needs a .prefab");
     try loadFails(&prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/lamp.zon\", .children = .{ .{ .id = 4 } } } } }", "child without a .local id");
     try loadFails(&prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/lamp.zon\", .children = .{ .{ .local = 2 }, .{ .local = 2 } } } } }", "child 2 is listed twice");
-    try loadFails(&prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/lamp.zon\", .children = .{ .{ .local = 2, .remove = .{ \"Needs\" } } } } } }", "cannot remove Needs");
+    try loadFails(&prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/lamp.zon\", .children = .{ .{ .local = 2, .remove = .{ .Needs } } } } } }", "cannot remove Needs");
 }
 
 test "scene: a variant of a tree overrides its nodes and a nested prefab is reached by a path" {
@@ -963,7 +963,7 @@ test "scene: a variant of a tree overrides its nodes and a nested prefab is reac
         \\        .ChildOf = .{ .parent = 1, .offset = .{ 10, 0 } },
         \\        .Kitchen = .{ .count = 50 },
         \\    }, .children = .{
-        \\        .{ .local = 2, .components = .{ .Kitchen = .{ .count = 51 } }, .remove = .{ "Tag" } },
+        \\        .{ .local = 2, .components = .{ .Kitchen = .{ .count = 51 } }, .remove = .{ .Tag } },
         \\    } },
         \\} }
         },
@@ -1078,14 +1078,14 @@ test "scene: save writes the differences from the whole chain, also for children
         \\        .{
         \\            .id = 1,
         \\            .prefab = "prefabs/lamp.zon",
-        \\            .remove = .{ "Kitchen" },
+        \\            .remove = .{ .Kitchen },
         \\            .components = .{},
         \\            .children = .{
         \\                .{
         \\                    .local = 2,
         \\                    .id = 2,
         \\                    .name = "renamed",
-        \\                    .remove = .{ "Tag" },
+        \\                    .remove = .{ .Tag },
         \\                    .components = .{
         \\                        .Kitchen = .{ .count = 9 },
         \\                    },
@@ -1118,7 +1118,7 @@ test "scene: origin metadata tells inherited, overridden, added and removed" {
     defer w.deinit();
     var prefabs = scene.Prefabs.init(alloc, registry(), files.source());
     defer prefabs.deinit();
-    var l = try loadOk(&w, &prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/top.zon\", .remove = .{ \"Tag\" }, .components = .{ .Kitchen = .{ .ratio = 0.9 }, .Car = .{} } } } }");
+    var l = try loadOk(&w, &prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/top.zon\", .remove = .{ .Tag }, .components = .{ .Kitchen = .{ .ratio = 0.9 }, .Car = .{} } } } }");
     defer l.deinit();
     const e = l.find(1).?;
     const kitchen = registry().find("Kitchen").?;
@@ -1259,7 +1259,7 @@ test "scene: loading 2000 instances of a five-entity prefab tree with a two-leve
         \\} }
         },
         .{ .path = "prefabs/lamp_mid.zon", .bytes = ".{ .version = 1, .prefab = \"prefabs/lamp_base.zon\", .components = .{ .Kitchen = .{ .count = 11 } }, .children = .{ .{ .local = 3, .components = .{ .Kitchen = .{ .label = \"mid\" } } } } }" },
-        .{ .path = "prefabs/lamp_top.zon", .bytes = ".{ .version = 1, .prefab = \"prefabs/lamp_mid.zon\", .children = .{ .{ .local = 4, .remove = .{ \"Kitchen\" } }, .{ .local = 5, .components = .{ .Kitchen = .{ .count = 55 } } } } }" },
+        .{ .path = "prefabs/lamp_top.zon", .bytes = ".{ .version = 1, .prefab = \"prefabs/lamp_mid.zon\", .children = .{ .{ .local = 4, .remove = .{ .Kitchen } }, .{ .local = 5, .components = .{ .Kitchen = .{ .count = 55 } } } } }" },
     });
     var text: std.Io.Writer.Allocating = .init(alloc);
     defer text.deinit();
@@ -1299,4 +1299,403 @@ test "scene: loading 2000 instances of a five-entity prefab tree with a two-leve
     try expectRoundTrip(files.source(), out.written());
     std.debug.print("scene: loaded {d} instances of a 5-entity tree ({d} entities, {d} KiB, 3-file variant chain) in {d:.2} ms, saved in {d:.2} ms ({s})\n", .{ n, n * 5, bytes.len / 1024, t1 - t0, t3 - t2, @tagName(@import("builtin").mode) });
     try std.testing.expect(t1 - t0 < 4000);
+}
+
+// ---------------------------------------------------------------------------- .remove, .removed_children
+
+test "scene: .remove takes enum literals and says so when it gets a string" {
+    const files = embedded(&.{.{ .path = "prefabs/base.zon", .bytes = ".{ .version = 1, .components = .{ .Kitchen = .{}, .Tag = .{} } }" }});
+    var prefabs = scene.Prefabs.init(alloc, registry(), files.source());
+    defer prefabs.deinit();
+    try loadFails(&prefabs, ".{ .version = 1, .entities = .{\n .{ .id = 1, .prefab = \"prefabs/base.zon\", .remove = .{ \"Tag\" } } } }", "s.zon:2:57: error: .remove names components as enum literals: write .Tag instead of \"Tag\"");
+    try loadFails(&prefabs, ".{ .version = 1, .entities = .{\n .{ .id = 1, .prefab = \"prefabs/base.zon\", .remove = .{ 3 } } } }", "s.zon:2:57: error: expected a component name like .Collider2D in .remove");
+}
+
+const post_files = [_]scene.EmbeddedFile{
+    .{ .path = "prefabs/lamp.zon", .bytes = lamp_prefab },
+    .{ .path = "prefabs/post.zon", .bytes = 
+    \\.{ .version = 1, .entities = .{
+    \\    .{ .local = 1, .components = .{ .Transform2D = .{}, .Kitchen = .{ .count = 1 } } },
+    \\    .{ .local = 2, .name = "lamp", .prefab = "prefabs/lamp.zon", .components = .{ .ChildOf = .{ .parent = 1 } } },
+    \\    .{ .local = 3, .name = "arm", .components = .{ .ChildOf = .{ .parent = 2 }, .Kitchen = .{ .count = 30 } } },
+    \\} }
+    },
+};
+
+test "scene: a scene instance deletes children of its prefab with their descendants" {
+    const files = embedded(&post_files);
+    var w = try newWorld();
+    defer w.deinit();
+    var prefabs = scene.Prefabs.init(alloc, registry(), files.source());
+    defer prefabs.deinit();
+    // The post has the nodes 1, 2 (a lamp with the nodes 2.2 and 2.3) and 3 (an arm on the lamp).
+    var all = try loadOk(&w, &prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/post.zon\" } } }");
+    try std.testing.expectEqual(@as(usize, 5), w.entityCount());
+    all.unload(&w);
+    all.deinit();
+
+    // A node of a nested prefab by path, and a plain node by its local id.
+    var l = try loadOk(&w, &prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/post.zon\", .removed_children = .{ .{ 2, 2 }, 3 } } } }");
+    defer l.deinit();
+    try std.testing.expectEqual(@as(usize, 3), l.entities.len);
+    try std.testing.expectEqual(@as(usize, 3), w.entityCount());
+    var names: [3][]const u8 = undefined;
+    for (l.entities, 0..) |e, i| names[i] = if (w.get(scene.Name, e)) |n| n.str else "";
+    try std.testing.expectEqualStrings("", names[0]);
+    try std.testing.expectEqualStrings("lamp", names[1]);
+    try std.testing.expectEqualStrings("shade", names[2]);
+    // The lamp's reference to its parent still works; the arm's reference to the lamp is gone with the arm.
+    try std.testing.expect(w.get(physics.ChildOf, l.entities[1]).?.parent.eql(l.entities[0]));
+
+    const saved = try saveToString(&w, &prefabs);
+    defer alloc.free(saved);
+    try std.testing.expect(std.mem.indexOf(u8, saved, "            .removed_children = .{ .{ 2, 2 }, 3 },\n") != null);
+    try expectRoundTrip(files.source(), saved);
+}
+
+test "scene: removing a node removes what is nested in it and what hangs on it" {
+    const files = embedded(&post_files);
+    var w = try newWorld();
+    defer w.deinit();
+    var prefabs = scene.Prefabs.init(alloc, registry(), files.source());
+    defer prefabs.deinit();
+    // Node 2 is the lamp: its nested bulb and shade go, and so does the arm whose parent is the lamp.
+    var l = try loadOk(&w, &prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/post.zon\", .removed_children = .{2} } } }");
+    defer l.deinit();
+    try std.testing.expectEqual(@as(usize, 1), w.entityCount());
+    const saved = try saveToString(&w, &prefabs);
+    defer alloc.free(saved);
+    try std.testing.expect(std.mem.indexOf(u8, saved, ".removed_children = .{ 2 },") != null);
+    try std.testing.expect(std.mem.indexOf(u8, saved, ".children") == null);
+}
+
+test "scene: destroying a prefab child in the world saves as removed_children" {
+    const files = embedded(&.{.{ .path = "prefabs/lamp.zon", .bytes = lamp_prefab }});
+    var w = try newWorld();
+    defer w.deinit();
+    var prefabs = scene.Prefabs.init(alloc, registry(), files.source());
+    defer prefabs.deinit();
+    var l = try loadOk(&w, &prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/lamp.zon\" } } }");
+    defer l.deinit();
+    w.destroy(l.find(2).?); // the bulb
+    const saved = try saveToString(&w, &prefabs);
+    defer alloc.free(saved);
+    try std.testing.expectEqualStrings(
+        \\.{
+        \\    .version = 1,
+        \\    .entities = .{
+        \\        .{
+        \\            .id = 1,
+        \\            .prefab = "prefabs/lamp.zon",
+        \\            .components = .{},
+        \\            .removed_children = .{ 2 },
+        \\            .children = .{
+        \\                .{ .local = 3, .id = 3 },
+        \\            },
+        \\        },
+        \\    },
+        \\}
+        \\
+    , saved);
+    try expectRoundTrip(files.source(), saved);
+    // Loading it again does not bring the bulb back.
+    const z = try scene.loader_dupeZ(alloc, saved);
+    defer alloc.free(z);
+    var w2 = try newWorld();
+    defer w2.deinit();
+    var l2 = try loadOk(&w2, &prefabs, z);
+    defer l2.deinit();
+    try std.testing.expectEqual(@as(usize, 2), w2.entityCount());
+    try std.testing.expect(l2.find(2) == null);
+}
+
+test "scene: removed_children names a child the prefab has, with line and column" {
+    const files = embedded(&post_files);
+    var prefabs = scene.Prefabs.init(alloc, registry(), files.source());
+    defer prefabs.deinit();
+    try loadFails(&prefabs, ".{ .version = 1, .entities = .{\n .{ .id = 1, .prefab = \"prefabs/lamp.zon\", .removed_children = .{ 9 } } } }", "s.zon:2:67: error: prefab \"prefabs/lamp.zon\" has no child 9");
+    try loadFails(&prefabs, ".{ .version = 1, .entities = .{\n .{ .id = 1, .prefab = \"prefabs/post.zon\", .removed_children = .{ .{ 2, 7 } } } } }", "s.zon:2:67: error: prefab \"prefabs/post.zon\" has no child 2.7");
+    try loadFails(&prefabs, ".{ .version = 1, .entities = .{\n .{ .id = 1, .removed_children = .{ 2 } } } }", ".removed_children deletes nodes of a prefab, so it needs a .prefab");
+    try loadFails(&prefabs, ".{ .version = 1, .entities = .{\n .{ .id = 1, .prefab = \"prefabs/lamp.zon\", .removed_children = .{ 2, 2 } } } }", "child 2 is removed twice");
+    try loadFails(&prefabs, ".{ .version = 1, .entities = .{\n .{ .id = 1, .prefab = \"prefabs/lamp.zon\", .removed_children = .{2}, .children = .{ .{ .local = 2, .components = .{ .Tag = .{} } } } } } }", "child 2 is both removed and changed by .children");
+}
+
+// ---------------------------------------------------------------------------- saving prefab files
+
+const lamp_canonical =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{
+    \\            .local = 1,
+    \\            .components = .{
+    \\                .Transform2D = .{},
+    \\                .Kitchen = .{ .count = 1 },
+    \\            },
+    \\        },
+    \\        .{
+    \\            .local = 2,
+    \\            .name = "bulb",
+    \\            .components = .{
+    \\                .ChildOf = .{ .parent = 1 },
+    \\                .Kitchen = .{ .count = 2, .label = "bulb" },
+    \\                .Tag = .{},
+    \\            },
+    \\        },
+    \\        .{
+    \\            .local = 3,
+    \\            .name = "shade",
+    \\            .components = .{
+    \\                .ChildOf = .{ .parent = 1 },
+    \\                .Kitchen = .{ .count = 6 },
+    \\            },
+    \\        },
+    \\    },
+    \\}
+    \\
+;
+
+const post_canonical =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{
+    \\            .local = 1,
+    \\            .components = .{
+    \\                .Transform2D = .{},
+    \\                .Kitchen = .{ .count = 1 },
+    \\            },
+    \\        },
+    \\        .{
+    \\            .local = 2,
+    \\            .name = "lamp",
+    \\            .prefab = "prefabs/lamp.zon",
+    \\            .components = .{
+    \\                .ChildOf = .{ .parent = 1 },
+    \\            },
+    \\            .children = .{
+    \\                .{
+    \\                    .local = 2,
+    \\                    .remove = .{ .Tag },
+    \\                    .components = .{
+    \\                        .Kitchen = .{ .count = 20 },
+    \\                    },
+    \\                },
+    \\            },
+    \\        },
+    \\        .{
+    \\            .local = 3,
+    \\            .name = "arm",
+    \\            .components = .{
+    \\                .ChildOf = .{ .parent = 2 },
+    \\                .Kitchen = .{ .count = 30 },
+    \\            },
+    \\        },
+    \\    },
+    \\}
+    \\
+;
+
+const lamp_big_canonical =
+    \\.{
+    \\    .version = 1,
+    \\    .prefab = "prefabs/lamp.zon",
+    \\    .components = .{
+    \\        .Kitchen = .{ .count = 10 },
+    \\    },
+    \\    .children = .{
+    \\        .{
+    \\            .local = 2,
+    \\            .name = "big bulb",
+    \\            .remove = .{ .Tag },
+    \\            .components = .{
+    \\                .Car = .{},
+    \\            },
+    \\        },
+    \\        .{
+    \\            .local = 3,
+    \\            .components = .{
+    \\                .Kitchen = .{ .label = "shade" },
+    \\            },
+    \\        },
+    \\    },
+    \\}
+    \\
+;
+
+fn expectSavedPrefab(prefabs: *scene.Prefabs, path: []const u8, expected: []const u8) !void {
+    var out: std.Io.Writer.Allocating = .init(alloc);
+    defer out.deinit();
+    var diag: scene.Diag = .{};
+    scene.savePrefab(prefabs, path, &out.writer, .{ .diag = &diag }) catch |err| {
+        std.debug.print("{s}: {s}\n", .{ path, diag.message() });
+        return err;
+    };
+    try std.testing.expectEqualStrings(expected, out.written());
+}
+
+test "scene: savePrefab writes canonical text for trees, nested nodes and variants, and load then save is the identity" {
+    const files = embedded(&.{
+        .{ .path = "prefabs/lamp.zon", .bytes = lamp_canonical },
+        .{ .path = "prefabs/post.zon", .bytes = post_canonical },
+        .{ .path = "prefabs/lamp_big.zon", .bytes = lamp_big_canonical },
+        .{ .path = "prefabs/plain.zon", .bytes = ".{ .version = 1, .components = .{\n    .Kitchen = .{ .count = 4, .label = \"x\" },\n    .Tag = .{},\n} }\n" },
+        .{ .path = "prefabs/empty.zon", .bytes = ".{ .version = 1, .components = .{} }\n" },
+        .{ .path = "prefabs/named.zon", .bytes = ".{\n    .version = 1,\n    .name = \"n\",\n    .prefab = \"prefabs/plain.zon\",\n    .remove = .{ .Tag },\n    .components = .{\n        .Kitchen = .{ .count = 5 },\n    },\n}\n" },
+    });
+    var prefabs = scene.Prefabs.init(alloc, registry(), files.source());
+    defer prefabs.deinit();
+    for (files.files) |f| try expectSavedPrefab(&prefabs, f.path, f.bytes);
+}
+
+test "scene: a messy prefab file saves to the canonical form" {
+    const files = embedded(&.{
+        .{ .path = "prefabs/plain.zon", .bytes = ".{ .version = 1, .components = .{ .Tag = .{}, .Kitchen = .{ .label = \"x\", .count = 4, .ratio = 0.5 } } }" },
+        .{ .path = "prefabs/v.zon", .bytes = ".{ .version = 1, .prefab = \"prefabs/plain.zon\", .components = .{ .Kitchen = .{ .count = 4, .label = \"y\" } } }" },
+    });
+    var prefabs = scene.Prefabs.init(alloc, registry(), files.source());
+    defer prefabs.deinit();
+    // Fields equal to the default and to the base are left out, components are in registration order.
+    try expectSavedPrefab(&prefabs, "prefabs/plain.zon", ".{ .version = 1, .components = .{\n    .Kitchen = .{ .count = 4, .label = \"x\" },\n    .Tag = .{},\n} }\n");
+    try expectSavedPrefab(&prefabs, "prefabs/v.zon", ".{\n    .version = 1,\n    .prefab = \"prefabs/plain.zon\",\n    .components = .{\n        .Kitchen = .{ .label = \"y\" },\n    },\n}\n");
+}
+
+test "scene: applyToPrefab folds what an instance changed into its prefab file" {
+    var file_list = [_]scene.EmbeddedFile{
+        .{ .path = "prefabs/lamp.zon", .bytes = lamp_canonical },
+        .{ .path = "prefabs/lamp_big.zon", .bytes = lamp_big_canonical },
+    };
+    const src: scene.EmbeddedSource = .{ .files = &file_list };
+    var w = try newWorld();
+    defer w.deinit();
+    var prefabs = scene.Prefabs.init(alloc, registry(), src.source());
+    defer prefabs.deinit();
+    var l = try loadOk(&w, &prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/lamp_big.zon\" } } }");
+    defer l.deinit();
+    const root = l.find(1).?;
+    const bulb = l.find(2).?;
+    const shade = l.find(3).?;
+    // The instance's root count is the variant's; the bulb and the shade are the variant's too.
+    try std.testing.expectEqual(@as(u8, 10), w.get(Kitchen, root).?.count);
+    try std.testing.expectEqualStrings("big bulb", w.get(scene.Name, bulb).?.str);
+
+    w.get(Kitchen, root).?.count = 12; // a field the variant already set
+    w.get(Kitchen, shade).?.count = 8; // a field the lamp set and the variant did not touch
+    w.get(Kitchen, shade).?.label = "shade"; // already the variant's
+    registry().entries[registry().find("Car").?].remove(&w, bulb); // takes back what the variant added
+    registry().entries[registry().find("Needs").?].add(&w, root); // a new component
+    w.get(Needs, root).?.id = 3;
+
+    var out: std.Io.Writer.Allocating = .init(alloc);
+    defer out.deinit();
+    var diag: scene.Diag = .{};
+    scene.applyToPrefab(&w, &prefabs, root, &out.writer, .{ .diag = &diag }) catch |err| {
+        std.debug.print("{s}\n", .{diag.message()});
+        return err;
+    };
+    try std.testing.expectEqualStrings(
+        \\.{
+        \\    .version = 1,
+        \\    .prefab = "prefabs/lamp.zon",
+        \\    .components = .{
+        \\        .Kitchen = .{ .count = 12 },
+        \\        .Needs = .{ .id = 3 },
+        \\    },
+        \\    .children = .{
+        \\        .{
+        \\            .local = 2,
+        \\            .name = "big bulb",
+        \\            .remove = .{ .Tag },
+        \\        },
+        \\        .{
+        \\            .local = 3,
+        \\            .components = .{
+        \\                .Kitchen = .{ .count = 8, .label = "shade" },
+        \\            },
+        \\        },
+        \\    },
+        \\}
+        \\
+    , out.written());
+
+    // The file is the new variant: reloading the scene gives the instance's values from the prefab alone.
+    file_list[1].bytes = try scene.loader_dupeZ(alloc, out.written());
+    defer alloc.free(file_list[1].bytes);
+    var diag2: scene.Diag = .{};
+    try scene.reload(&w, &prefabs, &l, "s.zon", .{ .diag = &diag2 });
+    const root2 = l.find(1).?;
+    try std.testing.expectEqual(@as(u8, 12), w.get(Kitchen, root2).?.count);
+    try std.testing.expectEqual(@as(u32, 3), w.get(Needs, root2).?.id);
+    try std.testing.expectEqual(@as(u8, 8), w.get(Kitchen, l.find(3).?).?.count);
+    try std.testing.expect(!w.has(Car, l.find(2).?));
+    try std.testing.expectEqual(@as(usize, 3), w.entityCount());
+    // Nothing of it is an override any more.
+    const saved = try saveToString(&w, &prefabs);
+    defer alloc.free(saved);
+    try std.testing.expect(std.mem.indexOf(u8, saved, ".Kitchen") == null);
+}
+
+test "scene: applyToPrefab on a tree prefab writes local ids for references and refuses outside ones" {
+    var file_list = [_]scene.EmbeddedFile{.{ .path = "prefabs/lamp.zon", .bytes = lamp_canonical }};
+    const src: scene.EmbeddedSource = .{ .files = &file_list };
+    var w = try newWorld();
+    defer w.deinit();
+    var prefabs = scene.Prefabs.init(alloc, registry(), src.source());
+    defer prefabs.deinit();
+    var l = try loadOk(&w, &prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/lamp.zon\" } } }");
+    defer l.deinit();
+    const bulb = l.find(2).?;
+    const shade = l.find(3).?;
+    w.get(Kitchen, bulb).?.target = shade; // an entity field that names another node
+    w.get(physics.ChildOf, shade).?.offset = .{ .x = 4, .y = 5 };
+    var out: std.Io.Writer.Allocating = .init(alloc);
+    defer out.deinit();
+    try scene.applyToPrefab(&w, &prefabs, l.find(1).?, &out.writer, .{});
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), ".Kitchen = .{ .count = 2, .label = \"bulb\", .target = 3 },") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), ".ChildOf = .{ .parent = 1, .offset = .{ 4, 5 } },") != null);
+
+    // A reference outside the instance has no local id.
+    const outside = w.spawn(.{Tag{}});
+    w.get(Kitchen, bulb).?.target = outside;
+    out.clearRetainingCapacity();
+    var diag: scene.Diag = .{};
+    try std.testing.expectError(error.UnsavedReference, scene.applyToPrefab(&w, &prefabs, l.find(1).?, &out.writer, .{ .diag = &diag }));
+    // A node that has no entity cannot be written.
+    w.get(Kitchen, bulb).?.target = Entity.null_entity;
+    w.destroy(shade);
+    var diag2: scene.Diag = .{};
+    try std.testing.expectError(error.MissingNode, scene.applyToPrefab(&w, &prefabs, l.find(1).?, &out.writer, .{ .diag = &diag2 }));
+}
+
+test "scene: reload keeps the edits of the entities and picks up a changed prefab" {
+    var file_list = [_]scene.EmbeddedFile{.{ .path = "prefabs/lamp.zon", .bytes = lamp_canonical }};
+    const src: scene.EmbeddedSource = .{ .files = &file_list };
+    var w = try newWorld();
+    defer w.deinit();
+    var prefabs = scene.Prefabs.init(alloc, registry(), src.source());
+    defer prefabs.deinit();
+    var l = try loadOk(&w, &prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/lamp.zon\", .components = .{ .Kitchen = .{ .label = \"mine\" } } } } }");
+    defer l.deinit();
+    const before = l.find(1).?;
+    w.get(Kitchen, l.find(3).?).?.count = 77; // an override the scene keeps
+
+    // The prefab changes: the shade's name.
+    const changed = try std.mem.replaceOwned(u8, alloc, lamp_canonical, "\"shade\"", "\"hood\"");
+    defer alloc.free(changed);
+    const changed_z = try scene.loader_dupeZ(alloc, changed);
+    defer alloc.free(changed_z);
+    file_list[0].bytes = changed_z;
+    try scene.reload(&w, &prefabs, &l, "s.zon", .{});
+    try std.testing.expect(!w.isAlive(before));
+    try std.testing.expectEqual(@as(usize, 3), w.entityCount());
+    try std.testing.expectEqualStrings("mine", w.get(Kitchen, l.find(1).?).?.label);
+    try std.testing.expectEqual(@as(u8, 77), w.get(Kitchen, l.find(3).?).?.count);
+    try std.testing.expectEqualStrings("hood", w.get(scene.Name, l.find(3).?).?.str);
+
+    // A prefab that no longer parses leaves the scene as it was.
+    file_list[0].bytes = ".{ .version = 1, .entities = .{ .{ .local = 1, .nope = 1 } } }";
+    var diag: scene.Diag = .{};
+    try std.testing.expectError(error.InvalidScene, scene.reload(&w, &prefabs, &l, "s.zon", .{ .diag = &diag }));
+    try std.testing.expectEqual(@as(usize, 3), w.entityCount());
+    try std.testing.expectEqual(@as(u8, 77), w.get(Kitchen, l.find(3).?).?.count);
 }

@@ -1,0 +1,404 @@
+//! Writing prefab files: the canonical text of a prefab, and an instance's values folded back into the
+//! prefab it came from.
+//!
+//!     try scene.savePrefab(&prefabs, "prefabs/lantern.zon", &writer, .{});   // load -> save, same bytes
+//!     try scene.applyToPrefab(&world, &prefabs, lantern, &writer, .{});      // the instance's values
+//!
+//! Both write only what the file itself says: a node written over a base prefab (a variant, or a node
+//! with `.prefab`) lists the fields that differ from that base, the components it adds, the ones it
+//! takes away with `.remove`, and changes to nodes of the base with `.children`. Components come in
+//! registration order, fields in declaration order, so the output is the same for the same values.
+//!
+//! One entity without a prefab, name, `.remove` or `.children` is written compactly:
+//!
+//!     .{ .version = 1, .components = .{
+//!         .Sprite = .{ .art = "art/props/lantern.png", .scale = 1.3 },
+//!     } }
+//!
+//! Every other file is written with one key per line. A tree lists its nodes under `.entities` with a
+//! `.local` id each.
+//!
+//! After a prefab file changed, entities made from it keep their old values until the scene is
+//! reloaded: see `loader.reload`.
+const std = @import("std");
+const ecs = @import("../ecs/ecs.zig");
+const reflect = @import("reflect.zig");
+const comps = @import("components.zig");
+const prefab = @import("prefab.zig");
+
+const Allocator = std.mem.Allocator;
+const Writer = std.Io.Writer;
+const Entity = ecs.Entity;
+const Mask = ecs.Mask;
+const Diag = reflect.Diag;
+const Prefabs = prefab.Prefabs;
+const Template = prefab.Template;
+const TemplateNode = prefab.TemplateNode;
+
+pub const SaveError = error{ WriteFailed, UnsavedReference, PrefabNotFound, MissingNode, OutOfMemory };
+
+pub const Options = struct {
+    diag: ?*Diag = null,
+};
+
+/// The canonical text of the prefab file at `path`.
+pub fn savePrefab(prefabs: *Prefabs, path: []const u8, w: *Writer, opts: Options) SaveError!void {
+    var scratch: Diag = .{};
+    const diag = opts.diag orelse &scratch;
+    const t = prefabs.get(path, diag) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => {
+            diag.print("{s}: error: prefab cannot be read", .{path});
+            return error.PrefabNotFound;
+        },
+    };
+    return saveTemplate(prefabs, t, w, opts);
+}
+
+/// The canonical text of a prefab that was read before (`Prefabs.get`).
+pub fn saveTemplate(prefabs: *Prefabs, t: *const Template, w: *Writer, opts: Options) SaveError!void {
+    var scratch: Diag = .{};
+    return write(prefabs, t, null, w, opts.diag orelse &scratch);
+}
+
+/// The text of the prefab file `root` was made from, with the current values of the instance in it:
+/// `root` and its `PrefabChild` entities. What the instance changed becomes part of the prefab file
+/// (and of every file layered on it, since those list only differences). Fields of the entities that
+/// equal the prefab's are left out as usual. An entity that points at an entity outside the instance
+/// cannot be written (`error.UnsavedReference`), and a node of the prefab whose entity is gone is
+/// `error.MissingNode`: a prefab file cannot delete its own nodes this way.
+pub fn applyToPrefab(world: *ecs.World, prefabs: *Prefabs, root: Entity, w: *Writer, opts: Options) SaveError!void {
+    var scratch: Diag = .{};
+    const diag = opts.diag orelse &scratch;
+    const link = world.get(comps.PrefabLink, root) orelse {
+        diag.print("error: the entity was not made from a prefab", .{});
+        return error.PrefabNotFound;
+    };
+    const t = prefabs.get(link.path, diag) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => {
+            diag.print("{s}: error: prefab cannot be read", .{link.path});
+            return error.PrefabNotFound;
+        },
+    };
+    const gpa = prefabs.gpa;
+    const ents = try gpa.alloc(Entity, t.nodes.len);
+    defer gpa.free(ents);
+    @memset(ents, Entity.null_entity);
+    ents[0] = root;
+    var q = world.query(.{comps.PrefabChild}).chunks();
+    while (q.next()) |ch| {
+        for (ch.entities(), ch.slice(comps.PrefabChild)) |ce, pc| {
+            if (pc.root.eql(root) and pc.node < ents.len) ents[pc.node] = ce;
+        }
+    }
+    return write(prefabs, t, .{ .world = world, .ents = ents }, w, diag);
+}
+
+const Instance = struct { world: *ecs.World, ents: []const Entity };
+
+/// The node of the base prefab a node was layered on.
+const BaseRef = struct { t: *const Template, idx: usize };
+
+const State = struct {
+    prefabs: *Prefabs,
+    gpa: Allocator,
+    t: *const Template,
+    inst: ?Instance,
+    diag: *Diag,
+    cur_buf: []align(64) u8,
+    base_buf: []align(64) u8,
+    def_buf: []align(64) u8,
+    /// Node being written, for messages.
+    node: u32 = 0,
+
+    fn names(s: *State) reflect.EntityNames {
+        return .{ .ctx = s, .idOf = idOf };
+    }
+
+    /// Without an instance a node is stood for by an entity whose index is the node's.
+    fn entOf(s: *State, j: usize) Entity {
+        if (s.inst) |in| return in.ents[j];
+        return .{ .index = @intCast(j), .generation = 0 };
+    }
+
+    fn nodeOfEntity(s: *State, e: Entity) ?usize {
+        if (s.inst) |in| {
+            for (in.ents, 0..) |x, j| if (!x.isNull() and x.eql(e)) return j;
+            return null;
+        }
+        return if (e.index < s.t.nodes.len) e.index else null;
+    }
+
+    fn idOf(p: *anyopaque, e: Entity) error{UnsavedReference}!?u32 {
+        const s: *State = @ptrCast(@alignCast(p));
+        if (e.isNull()) return null;
+        if (s.inst) |in| if (!in.world.isAlive(e)) return null;
+        const j = s.nodeOfEntity(e) orelse {
+            s.diag.print("error: a component of node {d} points at an entity outside the prefab, so the reference cannot be saved", .{s.node});
+            return error.UnsavedReference;
+        };
+        const key = s.t.nodes[j].key;
+        if (s.t.tree) {
+            if (key.len == 1) return key[0];
+        } else if (j == 0) return key[0];
+        s.diag.print("error: a component of node {d} points at a node that has no local id in this file", .{s.node});
+        return error.UnsavedReference;
+    }
+
+    fn isBlock(s: *State, j: usize) bool {
+        return if (s.t.tree) s.t.nodes[j].key.len == 1 else j == 0;
+    }
+
+    /// The key of node `j` as the base prefab of its block knows it.
+    fn relKey(s: *State, j: usize) []const u32 {
+        const k = s.t.nodes[j].key;
+        return if (s.t.tree) k[1..] else k;
+    }
+
+    fn blockOf(s: *State, j: usize) usize {
+        if (!s.t.tree) return 0;
+        const k = s.t.nodes[j].key[0];
+        for (s.t.nodes, 0..) |n, i| if (n.key.len == 1 and n.key[0] == k) return i;
+        return 0;
+    }
+
+    fn baseOf(s: *State, j: usize) SaveError!?BaseRef {
+        const n = &s.t.nodes[j];
+        if (n.sources.len < 2) return null;
+        const bpath = n.sources[n.sources.len - 2];
+        const bt = s.prefabs.get(bpath, s.diag) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => {
+                s.diag.print("error: prefab \"{s}\" cannot be read", .{bpath});
+                return error.PrefabNotFound;
+            },
+        };
+        const idx: usize = if (s.isBlock(j)) 0 else bt.findNode(s.relKey(j)) orelse return null;
+        return .{ .t = bt, .idx = idx };
+    }
+
+    /// The node of this file that node `bi` of base `bt` became, for the block of node `j`.
+    fn fromBase(s: *State, j: usize, bt: *const Template, bi: usize) ?usize {
+        const block = s.blockOf(j);
+        if (bi == 0) return block;
+        const bk = bt.nodes[bi].key;
+        for (s.t.nodes, 0..) |n, i| {
+            if (s.t.tree) {
+                if (n.key.len == bk.len + 1 and n.key[0] == s.t.nodes[block].key[0] and std.mem.eql(u32, n.key[1..], bk)) return i;
+            } else if (std.mem.eql(u32, n.key, bk)) return i;
+        }
+        return null;
+    }
+
+    /// Bytes of the component of the node in this file, for the writer. Entity fields name the
+    /// entities of the instance (or their stand-ins).
+    fn curBytes(s: *State, j: usize, i: usize, derived: *const Mask) ?[]const u8 {
+        const reg = s.prefabs.reg;
+        const n = &s.t.nodes[j];
+        if (s.inst) |in| {
+            if (derived.has(reg.ids[i])) return null;
+            return in.world.componentBytes(in.ents[j], reg.ids[i]);
+        }
+        const tb = n.find(i) orelse return null;
+        const b = s.cur_buf[0..tb.len];
+        @memcpy(b, tb);
+        for (n.fixups) |f| {
+            if (f.entry != i) continue;
+            @memcpy(b[f.offset..][0..@sizeOf(Entity)], std.mem.asBytes(&s.entOf(f.target)));
+        }
+        return b;
+    }
+
+    fn baseBytes(s: *State, j: usize, base: ?BaseRef, i: usize) ?[]const u8 {
+        const bref = base orelse return null;
+        const bn = &bref.t.nodes[bref.idx];
+        const tb = bn.find(i) orelse return null;
+        const b = s.base_buf[0..tb.len];
+        @memcpy(b, tb);
+        for (bn.fixups) |f| {
+            if (f.entry != i) continue;
+            const target: Entity = if (s.fromBase(j, bref.t, f.target)) |x| s.entOf(x) else Entity.null_entity;
+            @memcpy(b[f.offset..][0..@sizeOf(Entity)], std.mem.asBytes(&target));
+        }
+        return b;
+    }
+
+    fn curName(s: *State, j: usize) ?[]const u8 {
+        if (s.inst) |in| {
+            const nm = in.world.get(comps.Name, in.ents[j]) orelse return null;
+            return if (nm.str.len > 0) nm.str else null;
+        }
+        return s.t.nodes[j].name;
+    }
+
+    /// The body of node `j` (name, prefab, `.remove`, `.components`, whichever apply) at `indent`.
+    /// Returns false when there is nothing to write.
+    fn writeBody(s: *State, out: *Writer, j: usize, base: ?BaseRef, indent: []const u8, with_prefab: bool, comps_inline: ?*std.ArrayList(u8)) SaveError!bool {
+        s.node = @intCast(j);
+        const reg = s.prefabs.reg;
+        const n = &s.t.nodes[j];
+        var any = false;
+        if (s.inst != null and s.inst.?.ents[j].isNull()) {
+            s.diag.print("error: node {d} of the prefab has no entity in the instance", .{j});
+            return error.MissingNode;
+        }
+        if (s.curName(j)) |nm| {
+            const same = if (base) |b| (if (b.t.nodes[b.idx].name) |bn| std.mem.eql(u8, bn, nm) else false) else false;
+            if (!same) {
+                try out.print("{s}.name = \"{f}\",\n", .{ indent, std.zig.fmtString(nm) });
+                any = true;
+            }
+        }
+        if (with_prefab and n.sources.len >= 2) {
+            try out.print("{s}.prefab = \"{f}\",\n", .{ indent, std.zig.fmtString(n.sources[n.sources.len - 2]) });
+            any = true;
+        }
+        var derived: Mask = .{};
+        if (s.inst) |in| {
+            for (reg.entries, 0..) |_, i| {
+                if (in.world.hasId(in.ents[j], reg.ids[i])) derived.unite(reg.derived_masks[i]);
+            }
+        }
+        // `.remove`: the base has it, this node does not.
+        var first = true;
+        for (reg.entries, 0..) |*entry, i| {
+            const in_base = if (base) |b| b.t.nodes[b.idx].hasEntry(i) else false;
+            if (!in_base) continue;
+            const here = if (s.inst) |in| in.world.hasId(in.ents[j], reg.ids[i]) else n.hasEntry(i);
+            if (here) continue;
+            if (first) try out.print("{s}.remove = .{{ ", .{indent}) else try out.writeAll(", ");
+            first = false;
+            try out.print(".{f}", .{std.zig.fmtId(entry.name)});
+        }
+        if (!first) {
+            try out.writeAll(" },\n");
+            any = true;
+        }
+        // Components, each on one line.
+        var lines: std.Io.Writer.Allocating = .init(s.gpa);
+        defer lines.deinit();
+        var ind2: std.ArrayList(u8) = .empty;
+        defer ind2.deinit(s.gpa);
+        try ind2.appendSlice(s.gpa, indent);
+        try ind2.appendSlice(s.gpa, "    ");
+        var wrote = false;
+        for (reg.entries, 0..) |*entry, i| {
+            const cur = s.curBytes(j, i, &derived) orelse continue;
+            var from_prefab = false;
+            var bytes: []const u8 = s.def_buf[0..entry.size];
+            if (s.baseBytes(j, base, i)) |b| {
+                bytes = b;
+                from_prefab = true;
+            } else entry.initDefault(s.def_buf[0..entry.size]);
+            if (try entry.write(&lines.writer, s.names(), cur, bytes, from_prefab, ind2.items)) wrote = true;
+        }
+        if (comps_inline) |ci| {
+            try ci.appendSlice(s.gpa, lines.written());
+            return any;
+        }
+        if (wrote) {
+            try out.print("{s}.components = .{{\n{s}{s}}},\n", .{ indent, lines.written(), indent });
+            any = true;
+        }
+        return any;
+    }
+
+    fn writeChildren(s: *State, w: *Writer, block: usize, indent: []const u8) SaveError!void {
+        var body: std.Io.Writer.Allocating = .init(s.gpa);
+        defer body.deinit();
+        var inner: std.ArrayList(u8) = .empty;
+        defer inner.deinit(s.gpa);
+        try inner.appendSlice(s.gpa, indent);
+        try inner.appendSlice(s.gpa, "        ");
+        var entry: std.Io.Writer.Allocating = .init(s.gpa);
+        defer entry.deinit();
+        var wrote_any = false;
+        for (s.t.nodes, 0..) |n, j| {
+            if (s.isBlock(j)) continue;
+            if (s.t.tree and (n.key[0] != s.t.nodes[block].key[0])) continue;
+            const base = try s.baseOf(j);
+            entry.clearRetainingCapacity();
+            if (!try s.writeBody(&entry.writer, j, base, inner.items, false, null)) continue;
+            if (!wrote_any) try w.print("{s}.children = .{{\n", .{indent});
+            wrote_any = true;
+            const rk = s.relKey(j);
+            try w.print("{s}    .{{\n{s}.local = ", .{ indent, inner.items });
+            if (rk.len == 1) try w.print("{d}", .{rk[0]}) else {
+                try w.writeAll(".{ ");
+                for (rk, 0..) |k, x| try w.print("{s}{d}", .{ if (x > 0) ", " else "", k });
+                try w.writeAll(" }");
+            }
+            try w.writeAll(",\n");
+            try w.writeAll(entry.written());
+            try w.print("{s}    }},\n", .{indent});
+        }
+        if (wrote_any) try w.print("{s}}},\n", .{indent});
+    }
+};
+
+fn write(prefabs: *Prefabs, t: *const Template, inst: ?Instance, w: *Writer, diag: *Diag) SaveError!void {
+    const gpa = prefabs.gpa;
+    const size = @max(prefabs.reg.max_size, 1);
+    var st: State = .{
+        .prefabs = prefabs,
+        .gpa = gpa,
+        .t = t,
+        .inst = inst,
+        .diag = diag,
+        .cur_buf = try gpa.alignedAlloc(u8, .@"64", size),
+        .base_buf = try gpa.alignedAlloc(u8, .@"64", size),
+        .def_buf = try gpa.alignedAlloc(u8, .@"64", size),
+    };
+    defer gpa.free(st.cur_buf);
+    defer gpa.free(st.base_buf);
+    defer gpa.free(st.def_buf);
+
+    if (!t.tree) {
+        const base = try st.baseOf(0);
+        var body: std.Io.Writer.Allocating = .init(gpa);
+        defer body.deinit();
+        // The compact form: components only.
+        var lines: std.ArrayList(u8) = .empty;
+        defer lines.deinit(gpa);
+        var head: std.Io.Writer.Allocating = .init(gpa);
+        defer head.deinit();
+        const other = try st.writeBody(&head.writer, 0, base, "    ", true, &lines);
+        var has_children = false;
+        for (t.nodes, 0..) |_, j| {
+            if (j > 0 and (try st.baseOf(j)) != null) has_children = true;
+        }
+        var kids: std.Io.Writer.Allocating = .init(gpa);
+        defer kids.deinit();
+        if (has_children) try st.writeChildren(&kids.writer, 0, "    ");
+        if (!other and kids.written().len == 0) {
+            if (lines.items.len == 0) return w.writeAll(".{ .version = 1, .components = .{} }\n") catch error.WriteFailed;
+            // The lines are indented for the long form; the compact form has them one level in.
+            try w.writeAll(".{ .version = 1, .components = .{\n");
+            var rows = std.mem.splitScalar(u8, lines.items, '\n');
+            while (rows.next()) |row| {
+                if (row.len == 0) continue;
+                try w.print("{s}\n", .{row[4..]});
+            }
+            try w.writeAll("} }\n");
+            return;
+        }
+        try w.writeAll(".{\n    .version = 1,\n");
+        try w.writeAll(head.written());
+        if (lines.items.len > 0) try w.print("    .components = .{{\n{s}    }},\n", .{lines.items});
+        try w.writeAll(kids.written());
+        try w.writeAll("}\n");
+        return;
+    }
+
+    try w.writeAll(".{\n    .version = 1,\n    .entities = .{\n");
+    for (t.nodes, 0..) |n, j| {
+        if (!st.isBlock(j)) continue;
+        const base = try st.baseOf(j);
+        try w.print("        .{{\n            .local = {d},\n", .{n.key[0]});
+        _ = try st.writeBody(w, j, base, "            ", true, null);
+        try st.writeChildren(w, j, "            ");
+        try w.writeAll("        },\n");
+    }
+    try w.writeAll("    },\n}\n");
+}

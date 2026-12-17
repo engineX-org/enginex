@@ -6,7 +6,8 @@
 //! few facts the game keeps for itself (zones, camera regions, spawn points).
 //!
 //! Spawn order is the order of the file, which is the order the old `level.zig` tables were walked in,
-//! so draw order at equal z, enemy ids and the sequence of random numbers are unchanged.
+//! so enemy ids and the sequence of random numbers are unchanged. Draw order at equal z follows the
+//! scene ids, which ascend in file order (draw_order.zig).
 const std = @import("std");
 const e = @import("engine");
 const m = e.math;
@@ -172,7 +173,7 @@ fn spawnPlanks(g: *Game) void {
     const nf: f32 = @floatFromInt(n);
     for (0..n) |k| {
         const kf: f32 = @floatFromInt(k);
-        _ = g.world.spawn(.{
+        _ = g.spawn(.{
             Transform2D{ .pos = v2(r.pos.x + kf * (r.size.x / nf), r.pos.y) },
             comps.Plank{
                 .w = r.size.x / nf - 3.0,
@@ -183,10 +184,9 @@ fn spawnPlanks(g: *Game) void {
 }
 
 /// Makes the entity of a prefab during play (the relic, its light, the escape troopers) and finalizes
-/// it. It gets a scene id and a prefab link like the entities of the file, so it joins their archetype
-/// and keeps the order rows have in it (removing a component from a lantern's light moves the last row
-/// of the archetype into its place, so the order the lights are drawn in depends on it). The id is a
-/// fresh one, which means a `save` during play would write the entity; the editor does not play.
+/// it. It gets a scene id and a prefab link like the entities of the file. The id is a fresh one, which
+/// means a `save` during play would write the entity; the editor does not play. Draw order follows
+/// the id (draw_order.zig), not the archetype.
 pub fn spawnPrefab(g: *Game, path: []const u8, at: Vec2) ecs.Entity {
     var diag: scene.Diag = .{};
     const res = &g.scene_loaded.?;
@@ -199,9 +199,11 @@ pub fn spawnPrefab(g: *Game, path: []const u8, at: Vec2) ecs.Entity {
     return ent;
 }
 
-/// Rewrites a scene file in canonical form (`courier --scene-fmt=<file>`): loads it into a throwaway
-/// world and saves it again. Prefab files are read from `src/game/`.
+/// Rewrites a scene or prefab file in canonical form (`courier --scene-fmt=<file>`): a scene is loaded
+/// into a throwaway world and saved again, a file under `prefabs/` is read and written as a prefab.
+/// Prefab files are read from `src/game/`.
 pub fn format(path: []const u8) !void {
+    if (std.mem.indexOf(u8, path, "prefabs/")) |at| return formatPrefab(path, path[at..]);
     e.sokol.time.setup();
     var world = try ecs.World.init(alloc, .{ .threads = 0 });
     defer world.deinit();
@@ -219,6 +221,21 @@ pub fn format(path: []const u8) !void {
     var out: std.Io.Writer.Allocating = .init(alloc);
     defer out.deinit();
     try scene.save(&world, &prefabs, &out.writer, .{ .diag = &diag });
+    const z = try std.fmt.allocPrintSentinel(alloc, "{s}", .{path}, 0);
+    if (!e.fileio.writeFile(z, out.written())) return error.WriteFailed;
+}
+
+fn formatPrefab(path: []const u8, rel: []const u8) !void {
+    var disk: scene.DiskSource = .{ .root = "src/game" };
+    var prefabs = scene.Prefabs.init(alloc, types.registry(), disk.source());
+    defer prefabs.deinit();
+    var diag: scene.Diag = .{};
+    var out: std.Io.Writer.Allocating = .init(alloc);
+    defer out.deinit();
+    scene.savePrefab(&prefabs, rel, &out.writer, .{ .diag = &diag }) catch |err| {
+        std.debug.print("{s}\n", .{diag.message()});
+        return err;
+    };
     const z = try std.fmt.allocPrintSentinel(alloc, "{s}", .{path}, 0);
     if (!e.fileio.writeFile(z, out.written())) return error.WriteFailed;
 }

@@ -97,6 +97,8 @@ pub const Game = struct {
     halo_e: ecs.Entity = ecs.Entity.null_entity,
     heal_e: ecs.Entity = ecs.Entity.null_entity,
     next_enemy_id: u32 = 1,
+    /// Last `Spawned.seq` handed out.
+    spawn_seq: u32 = 0,
     ally_ids: [2]u32 = .{ 0, 0 },
     ally_n: usize = 0,
     /// The scene file: its prefabs, the loaded entities, and what the game keeps from it.
@@ -221,7 +223,7 @@ pub const Game = struct {
                 pl.rot = g.rng.range(-2, 2);
             }
         }
-        _ = w.spawn(.{ Transform2D{ .pos = g.facts.bridge_ring }, comps.Ring{}, comps.BridgeRing{} });
+        _ = g.spawn(.{ Transform2D{ .pos = g.facts.bridge_ring }, comps.Ring{}, comps.BridgeRing{} });
     }
 
     pub fn isSolidPoint(g: *Game, p: Vec2) bool {
@@ -265,7 +267,7 @@ pub const Game = struct {
 
         const cam0 = g.buildCameras(start.add(v2(0, -120)));
 
-        _ = w.spawn(.{
+        _ = g.spawn(.{
             comps.Emitter.create(.{
                 .amount = 70,
                 .lifetime = 9.0,
@@ -286,14 +288,14 @@ pub const Game = struct {
     }
 
     pub fn spawnLight(g: *Game, at: Vec2, color: Color, energy: f32, size: f32) ecs.Entity {
-        return g.world.spawn(.{ Transform2D{ .pos = at }, comps.Light{ .color = color, .energy = energy, .size = size } });
+        return g.spawn(.{ Transform2D{ .pos = at }, comps.Light{ .color = color, .energy = energy, .size = size } });
     }
 
     /// A light that is a child of the hero: it follows the hero, interpolated
     //like it.
     fn heroLight(g: *Game, off: Vec2, color: Color, energy: f32, size: f32, shadow: f32) ecs.Entity {
         const at = g.heroPos().add(off);
-        return g.world.spawn(.{
+        return g.spawn(.{
             Transform2D{ .pos = at },
             PrevTransform2D{},
             comps.ChildOf{ .parent = g.hero_e, .offset = off },
@@ -341,7 +343,18 @@ pub const Game = struct {
 
     pub fn spawnLater(g: *Game, bundle: anytype) void {
         var c = g.world.commands();
-        c.spawn(bundle);
+        c.spawn(bundle ++ .{g.spawnTag()});
+    }
+
+    /// Spawns an entity with the next `Spawned` sequence number, which gives it a stable place in
+    /// the draw lists (draw_order.zig).
+    pub fn spawn(g: *Game, bundle: anytype) ecs.Entity {
+        return g.world.spawn(bundle ++ .{g.spawnTag()});
+    }
+
+    fn spawnTag(g: *Game) comps.Spawned {
+        g.spawn_seq += 1;
+        return .{ .seq = g.spawn_seq };
     }
 
     /// The hero's components, for plain code (story, camera, probes, enemies).
@@ -733,7 +746,7 @@ pub const Game = struct {
                 const x = pp.x + hr.h.facing * g.rng.range(60, 260) +
                     g.rng.range(-60, 60);
                 const ceil_y: f32 = if (x > 109.0 * T) 27.0 * T else 24.0 * T;
-                _ = g.world.spawn(.{ Transform2D{ .pos = v2(x, ceil_y) }, comps.Rock{ .r = g.rng.range(10, 17) } });
+                _ = g.spawn(.{ Transform2D{ .pos = v2(x, ceil_y) }, comps.Rock{ .r = g.rng.range(10, 17) } });
             }
         }
     }
