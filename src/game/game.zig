@@ -22,6 +22,7 @@ const Foreground = @import("foreground.zig").Foreground;
 const ui = @import("ui.zig");
 const render_mod = @import("render.zig");
 const alloc = e.fileio.alloc;
+const prof = e.profiler;
 
 pub const T = level.T;
 pub const INK = Color.hex("14131a");
@@ -691,6 +692,8 @@ pub const Game = struct {
             return;
         }
         if (g.state == .play) {
+            const zs = prof.zone("game.story");
+            defer zs.end();
             if (!g.flags.heal_hint and g.player.ember >= player_mod.HEAL_COST) {
                 g.flags.heal_hint = true;
                 g.toast("Your ember glows. Hold  F  (Q · B) while standing to heal.", 5.0);
@@ -705,7 +708,9 @@ pub const Game = struct {
             if (g.vessel != null and g.player.pos().dist(level.px(level.VESSEL_POS)) < 60.0) g.takeVessel();
         }
         g.updatePrompt();
+        const zc = prof.zone("game.camera");
         g.updateCamera(delta);
+        zc.end();
         g.updateWorldState();
         if (g.toast_t > 0) g.toast_t -= delta;
         if (g.alarm and @mod(@as(i64, @intFromFloat(g.alarm_t * 10)), 37) == 0 and g.rng.randf() < 0.3) g.shake(0.15);
@@ -716,7 +721,10 @@ pub const Game = struct {
         }
 
         // Children: the hero, then every enemy (scene-tree order).
+        const zp = prof.zone("game.player");
         g.player.physicsTick(g, delta);
+        zp.end();
+        const ze = prof.zone("game.enemies");
         var i: usize = 0;
         while (i < g.enemies.items.len) : (i += 1) g.enemies.items[i].physicsTick(g, delta);
         i = 0;
@@ -726,13 +734,23 @@ pub const Game = struct {
                 _ = g.enemies.orderedRemove(i);
             } else i += 1;
         }
+        ze.end();
 
         // Camera2D (physics process) smooths after the bodies moved.
+        const zc2 = prof.zone("game.camera");
         g.smoothCamera(delta);
+        zc2.end();
+        const zpa = prof.zone("game.particles");
         g.updateParticles(delta);
         g.updatePlanks(delta);
+        zpa.end();
         if (g.relic != null) g.relic_t += delta;
+        const zt = prof.zone("game.tweens");
         g.tweens.update(delta, real_dt);
+        zt.end();
+        prof.counter("enemies", g.enemies.items.len);
+        prof.counter("lights", g.lights.items.len);
+        prof.counter("particles", g.liveParticles());
     }
 
     fn relicBob(g: *const Game) f32 {
@@ -755,6 +773,12 @@ pub const Game = struct {
             }
             pl.t = @min(pl.t + delta, 0.9);
         }
+    }
+
+    fn liveParticles(g: *const Game) u32 {
+        var n: u32 = g.motes.live;
+        for (g.emitters.items) |em| n += em.live;
+        return n;
     }
 
     fn updateParticles(g: *Game, delta: f32) void {

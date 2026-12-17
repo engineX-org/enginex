@@ -1,0 +1,521 @@
+//! The world: entities, archetypes, resources, systems and the worker pool.
+const std = @import("std");
+const cfg = @import("config.zig");
+const reg = @import("registry.zig");
+const prof = @import("prof.zig");
+const arch_mod = @import("archetype.zig");
+const jobs = @import("jobs.zig");
+const cmds = @import("commands.zig");
+const system = @import("system.zig");
+const script = @import("script.zig");
+const query_mod = @import("query.zig");
+
+pub const Entity = cfg.Entity;
+const Mask = cfg.Mask;
+const Archetype = arch_mod.Archetype;
+const none_arch = arch_mod.none_arch;
+const none_col = arch_mod.none_col;
+
+pub const Config = struct {
+    /// Worker threads. `null` = cpu count - 1. 0 runs everything on the calling thread.
+    threads: ?u32 = null,
+};
+
+pub const Phase = system.Phase;
+
+const QueryCache = struct { ptr: *anyopaque, free: *const fn (*anyopaque, std.mem.Allocator) void };
+
+/// One row of the entity table.
+const Slot = struct {
+    arch: u32,
+    /// Chunk index while alive; next free slot index while dead.
+    chunk: u32,
+    row: u32,
+    gen: Entity.Gen,
+};
+const no_slot: u32 = std.math.maxInt(u32);
+
+/// The tuple type with the same field types as `B` but without comptime fields, so equal bundles
+/// share one type no matter which literal built them.
+pub fn Bundle(comptime B: type) type {
+    const info = @typeInfo(B);
+    if (info != .@"struct" or !info.@"struct".is_tuple) @compileError("expected a tuple of components, e.g. .{ Position{...}, Velocity{...} }");
+    return @Tuple(info.@"struct".field_types);
+}
+
+pub const World = struct {
+    alloc: std.mem.Allocator,
+
+    slots: std.ArrayList(Slot) = .empty,
+    free_head: u32 = no_slot,
+    alive: u32 = 0,
+
+    archetypes: std.ArrayList(*Archetype) = .empty,
+    arch_map: std.HashMapUnmanaged(Mask, u32, cfg.MaskContext, 80) = .empty,
+    chunk_pool: arch_mod.ChunkPool,
+    /// Bundle type id -> archetype id, so a repeated spawn does no lookup.
+    bundle_arch: std.ArrayList(u32) = .empty,
+
+    /// Caches of queries made by `query`, indexed by the query type id.
+    query_caches: std.ArrayList(?QueryCache) = .empty,
+
+    resource_ptrs: [cfg.max_resources]?[*]u8 = @splat(null),
+
+    pool: *jobs.Pool,
+    cmd_bufs: []cmds.CmdBuf,
+    cmd_scratch: std.ArrayList(cmds.Pending) = .empty,
+
+    systems: [system.phase_count]std.ArrayList(system.System) = @splat(.empty),
+    schedules: [system.phase_count]system.Schedule = @splat(.{}),
+    next_system_id: u32 = 1,
+
+    scripts: std.ArrayList(*script.Entry) = .empty,
+    script_of: [cfg.max_components]u16 = @splat(none_col),
+    destroy_mask: Mask = .{},
+
+    /// Delta time of the running (or last) phase, seconds.
+    dt: f32 = 0,
+    sys_running: bool = false,
+    iter_locks: std.atomic.Value(u32) = .init(0),
+
+    pub fn init(alloc: std.mem.Allocator, config: Config) !World {
+        const n_workers: u32 = config.threads orelse blk: {
+            const cpus = std.Thread.getCpuCount() catch 1;
+            break :blk @intCast(if (cpus > 1) cpus - 1 else 0);
+        };
+        const pool = try jobs.Pool.create(alloc, n_workers);
+        errdefer pool.destroy();
+        const bufs = try alloc.alloc(cmds.CmdBuf, n_workers + 1);
+        errdefer alloc.free(bufs);
+        for (bufs) |*b| b.* = .{};
+        var w: World = .{
+            .alloc = alloc,
+            .chunk_pool = .{ .alloc = alloc },
+            .pool = pool,
+            .cmd_bufs = bufs,
+        };
+        _ = w.findOrCreateArchetype(.{});
+        return w;
+    }
+
+    pub fn deinit(w: *World) void {
+        w.pool.destroy();
+        for (w.archetypes.items) |a| {
+            if (a.has_deinit) {
+                for (a.chunks.items, 0..) |ch, ci| {
+                    var row: u32 = 0;
+                    while (row < ch.count) : (row += 1) a.callDeinits(@intCast(ci), row);
+                }
+            }
+            a.destroy(w.alloc, &w.chunk_pool);
+        }
+        w.archetypes.deinit(w.alloc);
+        w.arch_map.deinit(w.alloc);
+        w.chunk_pool.deinit();
+        w.bundle_arch.deinit(w.alloc);
+        for (w.query_caches.items) |maybe| if (maybe) |c| c.free(c.ptr, w.alloc);
+        w.query_caches.deinit(w.alloc);
+        w.slots.deinit(w.alloc);
+        for (w.resource_ptrs, 0..) |maybe, id| {
+            const p = maybe orelse continue;
+            const info = reg.resources.info(@intCast(id));
+            if (info.deinit) |f| f(p);
+            if (info.size > 0) w.alloc.rawFree(p[0..info.size], .fromByteUnits(info.alignment), @returnAddress());
+        }
+        for (&w.systems, 0..) |*list, pi| {
+            for (list.items) |s| s.free_state(s.state, w.alloc);
+            list.deinit(w.alloc);
+            w.schedules[pi].deinit(w.alloc);
+        }
+        for (w.scripts.items) |s| s.destroy(w.alloc);
+        w.scripts.deinit(w.alloc);
+        for (w.cmd_bufs) |*b| b.deinit();
+        w.alloc.free(w.cmd_bufs);
+        w.cmd_scratch.deinit(w.alloc);
+        w.* = undefined;
+    }
+
+    // ------------------------------------------------------------------ checks
+
+    /// True when structural changes (spawn, destroy, add, remove) may be made directly.
+    pub fn structuralChangeAllowed(w: *const World) bool {
+        return !w.sys_running and w.iter_locks.load(.monotonic) == 0;
+    }
+
+    fn assertStructural(w: *const World) void {
+        if (std.debug.runtime_safety and !w.structuralChangeAllowed())
+            @panic("ecs: direct spawn/destroy/add/remove while systems or an iteration are running; record it through ecs.Commands instead");
+    }
+
+    pub fn lockIteration(w: *World) void {
+        _ = w.iter_locks.fetchAdd(1, .monotonic);
+    }
+
+    pub fn unlockIteration(w: *World) void {
+        _ = w.iter_locks.fetchSub(1, .monotonic);
+    }
+
+    // ------------------------------------------------------------------ archetypes
+
+    pub fn archetypeCount(w: *const World) usize {
+        return w.archetypes.items.len;
+    }
+
+    pub fn workerCount(w: *const World) u32 {
+        return w.pool.n_workers;
+    }
+
+    fn findOrCreateArchetype(w: *World, mask: Mask) u32 {
+        if (w.arch_map.get(mask)) |id| return id;
+        const id: u32 = @intCast(w.archetypes.items.len);
+        const a = Archetype.create(w.alloc, id, mask);
+        w.archetypes.append(w.alloc, a) catch @panic("ecs: out of memory (archetype list)");
+        w.arch_map.put(w.alloc, mask, id) catch @panic("ecs: out of memory (archetype map)");
+        return id;
+    }
+
+    fn bundleArchetype(w: *World, comptime B: type) *Archetype {
+        const bid = reg.bundles.tryOf(B);
+        if (bid != reg.invalid and bid < w.bundle_arch.items.len) {
+            const id = w.bundle_arch.items[bid];
+            if (id != none_arch) return w.archetypes.items[id];
+        }
+        var mask: Mask = .{};
+        inline for (@typeInfo(B).@"struct".field_types) |T| mask.set(reg.components.of(T));
+        const id = w.findOrCreateArchetype(mask);
+        if (bid != reg.invalid) {
+            if (bid >= w.bundle_arch.items.len) {
+                const old = w.bundle_arch.items.len;
+                w.bundle_arch.resize(w.alloc, bid + 1) catch @panic("ecs: out of memory");
+                @memset(w.bundle_arch.items[old..], none_arch);
+            }
+            w.bundle_arch.items[bid] = id;
+        }
+        return w.archetypes.items[id];
+    }
+
+    // ------------------------------------------------------------------ entities
+
+    fn newEntity(w: *World) Entity {
+        if (w.free_head != no_slot) {
+            const idx = w.free_head;
+            const s = &w.slots.items[idx];
+            w.free_head = s.chunk;
+            w.alive += 1;
+            return .{ .index = @intCast(idx), .generation = s.gen };
+        }
+        const idx = w.slots.items.len;
+        if (idx > Entity.max_index) @panic("ecs: entity limit reached (see -Dentity64)");
+        w.slots.append(w.alloc, .{ .arch = none_arch, .chunk = 0, .row = 0, .gen = 0 }) catch @panic("ecs: out of memory (entity table)");
+        w.alive += 1;
+        return .{ .index = @intCast(idx), .generation = 0 };
+    }
+
+    pub fn isAlive(w: *const World, e: Entity) bool {
+        if (e.isNull() or e.index >= w.slots.items.len) return false;
+        const s = w.slots.items[e.index];
+        return s.gen == e.generation and s.arch != none_arch;
+    }
+
+    /// Number of live entities.
+    pub fn entityCount(w: *const World) usize {
+        return w.alive;
+    }
+
+    inline fn slotOf(w: *World, e: Entity) ?*Slot {
+        if (e.isNull() or e.index >= w.slots.items.len) return null;
+        const s = &w.slots.items[e.index];
+        if (s.gen != e.generation or s.arch == none_arch) return null;
+        return s;
+    }
+
+    pub fn spawn(w: *World, comps: anytype) Entity {
+        w.assertStructural();
+        return w.spawnUnchecked(comps);
+    }
+
+    /// Spawn without the structural-change check; used when applying command buffers.
+    pub fn spawnUnchecked(w: *World, comps: anytype) Entity {
+        const B = Bundle(@TypeOf(comps));
+        const types = @typeInfo(B).@"struct".field_types;
+        comptime for (types, 0..) |T, i| {
+            for (types[0..i]) |U| if (T == U) @compileError("spawn: duplicate component " ++ @typeName(T));
+        };
+        const a = w.bundleArchetype(B);
+        const e = w.newEntity();
+        const loc = a.pushRow(w.alloc, &w.chunk_pool, e);
+        const s = &w.slots.items[e.index];
+        s.arch = a.id;
+        s.chunk = loc.chunk;
+        s.row = loc.row;
+        inline for (types, 0..) |T, i| {
+            if (@sizeOf(T) > 0) {
+                const col = a.col_slot[reg.components.of(T)];
+                const p: *T = @ptrCast(@alignCast(a.cellPtr(loc.chunk, loc.row, col)));
+                p.* = comps[i];
+            }
+        }
+        inline for (types) |T| {
+            if (comptime script.hasHooks(T)) w.noteScript(T, e);
+        }
+        return e;
+    }
+
+    pub fn destroy(w: *World, e: Entity) void {
+        w.assertStructural();
+        w.destroyUnchecked(e);
+    }
+
+    pub fn destroyUnchecked(w: *World, e: Entity) void {
+        const s = w.slotOf(e) orelse return;
+        const a = w.archetypes.items[s.arch];
+        if (a.mask.intersects(w.destroy_mask)) script.runDestroyHooks(w, a, e, s.chunk, s.row);
+        if (a.has_deinit) a.callDeinits(s.chunk, s.row);
+        if (a.swapRemove(&w.chunk_pool, s.chunk, s.row)) |m| {
+            const ms = &w.slots.items[m.index];
+            ms.chunk = s.chunk;
+            ms.row = s.row;
+        }
+        s.arch = none_arch;
+        s.gen +%= 1;
+        s.chunk = w.free_head;
+        w.free_head = e.index;
+        w.alive -= 1;
+    }
+
+    pub fn add(w: *World, e: Entity, comp: anytype) void {
+        w.assertStructural();
+        w.addUnchecked(e, comp);
+    }
+
+    pub fn addUnchecked(w: *World, e: Entity, comp: anytype) void {
+        const T = @TypeOf(comp);
+        const id = reg.components.of(T);
+        const added = w.addRaw(e, id, std.mem.asBytes(&comp));
+        if (added) {
+            if (comptime script.hasHooks(T)) w.noteScript(T, e);
+        }
+    }
+
+    /// Adds component `id` (value bytes in `bytes`, empty for tags). When the entity already has it
+    /// the value is overwritten. Returns true when the component is new to the entity.
+    fn addRaw(w: *World, e: Entity, id: u16, bytes: []const u8) bool {
+        const s = w.slotOf(e) orelse return false;
+        const a = w.archetypes.items[s.arch];
+        if (a.mask.has(id)) {
+            const col = a.col_slot[id];
+            if (col != none_col) {
+                const dst = a.cellPtr(s.chunk, s.row, col);
+                if (reg.components.info(id).deinit) |f| f(dst);
+                @memcpy(dst[0..bytes.len], bytes);
+            }
+            return false;
+        }
+        var dst_id = a.edge_add[id];
+        if (dst_id == none_arch) {
+            dst_id = w.findOrCreateArchetype(a.mask.with(id));
+            a.edge_add[id] = dst_id;
+            w.archetypes.items[dst_id].edge_rem[id] = a.id;
+        }
+        const dst = w.archetypes.items[dst_id];
+        w.moveEntity(e, s, dst);
+        const col = dst.col_slot[id];
+        if (col != none_col) @memcpy(dst.cellPtr(s.chunk, s.row, col)[0..bytes.len], bytes);
+        return true;
+    }
+
+    pub fn remove(w: *World, e: Entity, comptime T: type) void {
+        w.assertStructural();
+        w.removeUnchecked(e, T);
+    }
+
+    pub fn removeUnchecked(w: *World, e: Entity, comptime T: type) void {
+        const id = reg.components.of(T);
+        const s = w.slotOf(e) orelse return;
+        const a = w.archetypes.items[s.arch];
+        if (!a.mask.has(id)) return;
+        var dst_id = a.edge_rem[id];
+        if (dst_id == none_arch) {
+            dst_id = w.findOrCreateArchetype(a.mask.without(id));
+            a.edge_rem[id] = dst_id;
+            w.archetypes.items[dst_id].edge_add[id] = a.id;
+        }
+        w.moveEntity(e, s, w.archetypes.items[dst_id]);
+    }
+
+    /// Moves the entity's row to `dst`, copying the columns both archetypes share and running the
+    /// deinit of columns that disappear. Updates the entity's slot (and the slot of the entity that
+    /// fills the hole).
+    fn moveEntity(w: *World, e: Entity, s: *Slot, dst: *Archetype) void {
+        const src = w.archetypes.items[s.arch];
+        const loc = dst.pushRow(w.alloc, &w.chunk_pool, e);
+        for (src.ids, 0..) |id, k| {
+            const from = src.cellPtr(s.chunk, s.row, k);
+            const dcol = dst.col_slot[id];
+            if (dcol != none_col) {
+                const size = src.sizes[k];
+                @memcpy(dst.cellPtr(loc.chunk, loc.row, dcol)[0..size], from[0..size]);
+            } else if (reg.components.info(id).deinit) |f| f(from);
+        }
+        if (src.swapRemove(&w.chunk_pool, s.chunk, s.row)) |m| {
+            const ms = &w.slots.items[m.index];
+            ms.chunk = s.chunk;
+            ms.row = s.row;
+        }
+        s.arch = dst.id;
+        s.chunk = loc.chunk;
+        s.row = loc.row;
+    }
+
+    pub fn get(w: *World, comptime T: type, e: Entity) ?*T {
+        const s = w.slotOf(e) orelse return null;
+        const a = w.archetypes.items[s.arch];
+        const id = reg.components.of(T);
+        if (!a.mask.has(id)) return null;
+        if (@sizeOf(T) == 0) return @ptrFromInt(@alignOf(T));
+        return @ptrCast(@alignCast(a.cellPtr(s.chunk, s.row, a.col_slot[id])));
+    }
+
+    pub fn has(w: *World, comptime T: type, e: Entity) bool {
+        const s = w.slotOf(e) orelse return false;
+        return w.archetypes.items[s.arch].mask.has(reg.components.of(T));
+    }
+
+    /// A query over this world: `world.query(.{ *Position, Velocity })`. The cache is created on
+    /// the first call for that query type and lives as long as the world. Call it from the thread
+    /// that owns the world; systems get their queries as parameters.
+    pub fn query(w: *World, comptime terms: anytype) query_mod.Query(terms) {
+        const Q = query_mod.Query(terms);
+        std.debug.assert(prof.thread_index == 0);
+        const id = reg.queries.of(Q);
+        if (id >= w.query_caches.items.len) {
+            const old = w.query_caches.items.len;
+            w.query_caches.resize(w.alloc, id + 1) catch @panic("ecs: out of memory (query)");
+            @memset(w.query_caches.items[old..], null);
+        }
+        if (w.query_caches.items[id]) |c| return .{ .world = w, .state = @ptrCast(@alignCast(c.ptr)) };
+        const st = w.alloc.create(Q.State) catch @panic("ecs: out of memory (query)");
+        st.* = .{};
+        const Free = struct {
+            fn run(p: *anyopaque, alloc: std.mem.Allocator) void {
+                const s: *Q.State = @ptrCast(@alignCast(p));
+                s.deinit(alloc);
+                alloc.destroy(s);
+            }
+        };
+        w.query_caches.items[id] = .{ .ptr = st, .free = Free.run };
+        return .{ .world = w, .state = st };
+    }
+
+    /// Level of the system registered `index`-th in `phase` (0 = runs first). Systems with equal
+    /// levels may run in parallel.
+    pub fn systemLevel(w: *World, phase: Phase, index: usize) u32 {
+        const pi = @intFromEnum(phase);
+        const sched = &w.schedules[pi];
+        if (sched.dirty) sched.build(w.alloc, w.systems[pi].items);
+        var start: u32 = 0;
+        for (sched.level_end.items, 0..) |end, lvl| {
+            for (sched.order.items[start..end]) |si| if (si == index) return @intCast(lvl);
+            start = end;
+        }
+        unreachable;
+    }
+
+    // ------------------------------------------------------------------ resources
+
+    /// Stores (or replaces) the singleton of type `@TypeOf(value)`.
+    pub fn insertResource(w: *World, value: anytype) void {
+        const T = @TypeOf(value);
+        const id = reg.resources.of(T);
+        const info = reg.resources.info(id);
+        if (w.resource_ptrs[id]) |old| {
+            if (info.deinit) |f| f(old);
+            if (@sizeOf(T) > 0) @as(*T, @ptrCast(@alignCast(old))).* = value;
+            return;
+        }
+        const p: [*]u8 = if (@sizeOf(T) == 0)
+            @ptrFromInt(@alignOf(T))
+        else
+            w.alloc.rawAlloc(@sizeOf(T), .fromByteUnits(@alignOf(T)), @returnAddress()) orelse @panic("ecs: out of memory (resource)");
+        if (@sizeOf(T) > 0) @as(*T, @ptrCast(@alignCast(p))).* = value;
+        w.resource_ptrs[id] = p;
+    }
+
+    pub fn resource(w: *World, comptime T: type) ?*T {
+        const p = w.resource_ptrs[reg.resources.of(T)] orelse return null;
+        return @ptrCast(@alignCast(p));
+    }
+
+    // ------------------------------------------------------------------ commands and systems
+
+    /// A command recorder for the calling thread. Outside systems its records are applied first
+    /// at the next sync.
+    pub fn commands(w: *World) cmds.Commands {
+        return .{ .world = w, .buf = &w.cmd_bufs[prof.thread_index], .sys = prof.current_sys };
+    }
+
+    /// Applies all recorded commands in deterministic order. Runs automatically after each phase.
+    pub fn sync(w: *World) void {
+        const z = prof.zone("ecs.sync");
+        defer z.end();
+        std.debug.assert(!w.sys_running);
+        cmds.applyAll(w, w.cmd_bufs, &w.cmd_scratch);
+    }
+
+    pub fn addSystem(w: *World, comptime phase: Phase, comptime f: anytype) void {
+        std.debug.assert(!w.sys_running);
+        const s = system.create(w, f);
+        const pi = @intFromEnum(phase);
+        w.systems[pi].append(w.alloc, s) catch @panic("ecs: out of memory (systems)");
+        w.schedules[pi].dirty = true;
+    }
+
+    /// Explicit script registration. Optional: a script type is also registered the first time an
+    /// entity gets it. Registering in a fixed order fixes the order scripts run in.
+    pub fn registerScript(w: *World, comptime T: type) void {
+        comptime if (!script.hasHooks(T)) @compileError(@typeName(T) ++ " has none of the script hooks start, update, onDestroy");
+        const id = reg.components.of(T);
+        if (w.script_of[id] != none_col) return;
+        const entry = script.Entry.create(w.alloc, T, id);
+        w.script_of[id] = @intCast(w.scripts.items.len);
+        w.scripts.append(w.alloc, entry) catch @panic("ecs: out of memory (scripts)");
+        if (entry.destroy_fn != null) w.destroy_mask.set(id);
+    }
+
+    fn noteScript(w: *World, comptime T: type, e: Entity) void {
+        w.registerScript(T);
+        if (comptime @hasDecl(T, "start")) {
+            const entry = w.scripts.items[w.script_of[reg.components.of(T)]];
+            entry.pending.append(w.alloc, e) catch @panic("ecs: out of memory (scripts)");
+        }
+    }
+
+    pub fn runPhase(w: *World, comptime phase: Phase, dt: f32) void {
+        const z = prof.zone("ecs.phase." ++ @tagName(phase));
+        defer z.end();
+        w.dt = dt;
+        const pi = @intFromEnum(phase);
+        const sched = &w.schedules[pi];
+        if (sched.dirty) {
+            const zb = prof.zone("ecs.schedule_build");
+            defer zb.end();
+            sched.build(w.alloc, w.systems[pi].items);
+        }
+        for (w.systems[pi].items) |*s| s.refresh(w, s.state);
+        w.sys_running = true;
+        var start: u32 = 0;
+        for (sched.level_end.items) |end| {
+            var ctx: system.LevelCtx = .{ .w = w, .systems = w.systems[pi].items, .order = sched.order.items[start..end] };
+            w.pool.run(end - start, &ctx, system.runLevelItem);
+            start = end;
+        }
+        if (phase == .update) script.runAll(w);
+        w.sys_running = false;
+        w.sync();
+    }
+
+    /// Runs every phase in order, with a sync point after each.
+    pub fn update(w: *World, dt: f32) void {
+        inline for (@typeInfo(Phase).@"enum".field_names) |name| w.runPhase(@field(Phase, name), dt);
+    }
+};

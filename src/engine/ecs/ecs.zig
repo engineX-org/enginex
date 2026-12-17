@@ -1,0 +1,43 @@
+//! Archetype ECS with a multi-threaded scheduler. See `README.md` in the engine directory for the
+//! overview; the pieces are documented in their files.
+//!
+//!     var world = try ecs.World.init(alloc, .{ .threads = null });
+//!     defer world.deinit();
+//!     const e = world.spawn(.{ Position{ ... }, Velocity{ ... } });
+//!     world.addSystem(.update, move);
+//!     world.update(dt);
+const std = @import("std");
+const cfg = @import("config.zig");
+
+pub const Entity = cfg.Entity;
+pub const EntityType = @import("entity.zig").EntityType;
+pub const config = cfg;
+
+const world_mod = @import("world.zig");
+pub const World = world_mod.World;
+pub const WorldConfig = world_mod.Config;
+
+const query_mod = @import("query.zig");
+pub const Query = query_mod.Query;
+pub const Lookup = query_mod.Lookup;
+pub const With = query_mod.With;
+pub const Without = query_mod.Without;
+
+pub const Commands = @import("commands.zig").Commands;
+
+const system = @import("system.zig");
+pub const Phase = system.Phase;
+pub const Res = system.Res;
+pub const ResMut = system.ResMut;
+
+const script = @import("script.zig");
+pub const GameObject = script.GameObject;
+
+pub const jobs = @import("jobs.zig");
+
+test {
+    _ = @import("entity.zig");
+    _ = @import("archetype.zig");
+    _ = @import("tests.zig");
+    _ = @import("../platform/sync.zig");
+}

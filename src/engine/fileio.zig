@@ -1,5 +1,6 @@
 //! Small file helpers on top of libc, so the engine does not depend on the churn in std.Io.
 const std = @import("std");
+const build_options = @import("build_options");
 
 const FILE = opaque {};
 extern "c" fn fopen(path: [*:0]const u8, mode: [*:0]const u8) ?*FILE;
@@ -11,7 +12,53 @@ extern "c" fn ftell(f: *FILE) c_long;
 extern "c" fn getenv(name: [*:0]const u8) ?[*:0]const u8;
 extern "c" fn mkdir(path: [*:0]const u8, mode: c_uint) c_int;
 
-pub const alloc = std.heap.c_allocator;
+/// Global allocator. With `-Dprofile=true` it wraps the C allocator and counts calls and bytes
+/// (single-threaded counters, read per frame by the profiler); otherwise it is the C allocator.
+pub const alloc: std.mem.Allocator = if (build_options.profile) .{ .ptr = undefined, .vtable = &counting_vtable } else std.heap.c_allocator;
+
+pub const MemStats = struct { allocs: u64 = 0, frees: u64 = 0, bytes: u64 = 0, live: u64 = 0 };
+pub var mem_stats: MemStats = .{};
+
+const base = std.heap.c_allocator;
+const counting_vtable: std.mem.Allocator.VTable = .{
+    .alloc = countAlloc,
+    .resize = countResize,
+    .remap = countRemap,
+    .free = countFree,
+};
+
+fn countAlloc(_: *anyopaque, len: usize, al: std.mem.Alignment, ra: usize) ?[*]u8 {
+    const p = base.vtable.alloc(base.ptr, len, al, ra);
+    if (p != null) {
+        mem_stats.allocs += 1;
+        mem_stats.bytes += len;
+        mem_stats.live += len;
+    }
+    return p;
+}
+
+fn countResize(_: *anyopaque, buf: []u8, al: std.mem.Alignment, new_len: usize, ra: usize) bool {
+    const ok = base.vtable.resize(base.ptr, buf, al, new_len, ra);
+    if (ok) grew(buf.len, new_len);
+    return ok;
+}
+
+fn countRemap(_: *anyopaque, buf: []u8, al: std.mem.Alignment, new_len: usize, ra: usize) ?[*]u8 {
+    const p = base.vtable.remap(base.ptr, buf, al, new_len, ra);
+    if (p != null) grew(buf.len, new_len);
+    return p;
+}
+
+fn countFree(_: *anyopaque, buf: []u8, al: std.mem.Alignment, ra: usize) void {
+    base.vtable.free(base.ptr, buf, al, ra);
+    mem_stats.frees += 1;
+    mem_stats.live -%= buf.len;
+}
+
+fn grew(old: usize, new: usize) void {
+    mem_stats.live = mem_stats.live -% old +% new;
+    if (new > old) mem_stats.bytes += new - old;
+}
 
 var root_buf: [512]u8 = undefined;
 var root_len: usize = 0;
@@ -60,6 +107,18 @@ pub fn writeFile(path: [:0]const u8, data: []const u8) bool {
     const f = fopen(path.ptr, "wb") orelse return false;
     defer _ = fclose(f);
     return fwrite(data.ptr, 1, data.len, f) == data.len;
+}
+
+/// mkdir -p for the directories in front of the last path component.
+pub fn makeParentDirs(path: []const u8) void {
+    var buf: [1024]u8 = undefined;
+    var i: usize = 1;
+    while (i < path.len and i < buf.len - 1) : (i += 1) {
+        if (path[i] != '/') continue;
+        @memcpy(buf[0..i], path[0..i]);
+        buf[i] = 0;
+        _ = mkdir(@ptrCast(&buf), 0o755);
+    }
 }
 
 pub fn env(name: [:0]const u8) ?[]const u8 {
