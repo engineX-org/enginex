@@ -1124,7 +1124,7 @@ pub const Game = struct {
             camera.Camera2D{},
             camera.Follow{ .target = g.hero_e, .offset = v2(0, LOOK_UP), .damping = .{ .lerp_per_second = 6 } },
             camera.LookAhead{ .distance = 90, .min_speed = 40, .rate = 2.5 },
-            camera.Confiner{ .regions = &CAM_REGIONS, .limits = CAM_LIMITS, .probe_offset = v2(0, -20) },
+            camera.Confiner{ .clamp = .target, .regions = &CAM_REGIONS, .limits = CAM_LIMITS, .probe_offset = v2(0, -20) },
             camera.Shake{},
         });
         camera.snapCamera(w, g.cam_main);

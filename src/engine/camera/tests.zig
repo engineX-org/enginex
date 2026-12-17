@@ -442,3 +442,28 @@ test "ecs: camera follow survives a destroyed target" {
     tick(&w, 3);
     try std.testing.expect(posOf(&w, cam).eql(v2(100, 0)));
 }
+
+test "ecs: camera confiner clamps the view by default and the target on request" {
+    // The camera starts far right of the region; the target is inside it. With `.view` the
+    // camera's own position is inside the region every tick. With `.target` only the goal is
+    // clamped, so the camera eases in from outside.
+    const region = [_]camera.Region{.{ .rect = Rect.r(0, 0, 4000, 2000) }};
+    inline for (.{ .view, .target }) |mode| {
+        var w = try newWorld();
+        defer w.deinit();
+        const t = target(&w, 2000, 1000);
+        const cam = w.spawn(.{
+            Transform2D{ .pos = v2(9000, 1000) },
+            camera.Camera2D{},
+            camera.Follow{ .target = t, .damping = .{ .lerp_per_second = 6 } },
+            camera.Confiner{ .clamp = mode, .regions = &region },
+        });
+        w.update(dt);
+        const x = posOf(&w, cam).x;
+        if (mode == .view) {
+            try std.testing.expect(x <= 4000 - 640);
+        } else {
+            try std.testing.expect(x > 4000 - 640);
+        }
+    }
+}
