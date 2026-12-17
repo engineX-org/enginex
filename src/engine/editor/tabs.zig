@@ -1,0 +1,69 @@
+//! Open files of the editor: the tab bar over the Scene view asks for changes, these functions make
+//! them. Each tab keeps its camera; a file opened for the first time is framed.
+const std = @import("std");
+const state = @import("state.zig");
+const viewport = @import("viewport.zig");
+const focus = @import("focus.zig");
+const doc_mod = @import("doc.zig");
+
+const Editor = state.Editor;
+
+fn rememberCamera(ed: *Editor, tab: usize) void {
+    while (ed.tab_cams.items.len <= tab) ed.tab_cams.append(ed.gpa, null) catch return;
+    ed.tab_cams.items[tab] = ed.cam;
+}
+
+fn afterChange(ed: *Editor, from: usize) void {
+    ed.tab_sync = true;
+    ed.cam_move.cancel();
+    rememberCamera(ed, from);
+    const to = ed.doc.active_tab;
+    if (to < ed.tab_cams.items.len) {
+        if (ed.tab_cams.items[to]) |cam| {
+            ed.cam = cam;
+            return;
+        }
+    }
+    // First time here: a prefab tab shows its one instance, framed.
+    if (ed.doc.selected) |s| {
+        viewport.focusEntity(ed, s, true);
+        focus.finish(&ed.cam, &ed.cam_move);
+    }
+}
+
+/// Opens `path` in a tab, or switches to its tab.
+pub fn open(ed: *Editor, path: []const u8) void {
+    const from = ed.doc.active_tab;
+    const idx = ed.doc.openTab(path) catch |err| return ed.report("open", err);
+    if (idx != from) afterChange(ed, from);
+}
+
+pub fn switchTo(ed: *Editor, i: usize) void {
+    const from = ed.doc.active_tab;
+    ed.report("switch tab", ed.doc.switchTab(i));
+    if (ed.doc.active_tab != from) afterChange(ed, from);
+}
+
+pub fn close(ed: *Editor, i: usize) void {
+    const from = ed.doc.active_tab;
+    ed.report("close tab", ed.doc.closeTab(i));
+    if (i < ed.tab_cams.items.len) _ = ed.tab_cams.orderedRemove(i);
+    if (ed.doc.active_tab != from or i == from) {
+        ed.tab_sync = true;
+        if (ed.doc.active_tab < ed.tab_cams.items.len) {
+            if (ed.tab_cams.items[ed.doc.active_tab]) |cam| ed.cam = cam;
+        }
+    }
+}
+
+/// The changes the tab bar asked for during the last frame.
+pub fn applyRequests(ed: *Editor) void {
+    if (ed.tab_close) |i| {
+        ed.tab_close = null;
+        close(ed, i);
+    }
+    if (ed.tab_switch) |i| {
+        ed.tab_switch = null;
+        if (i < ed.doc.tabCount()) switchTo(ed, i);
+    }
+}

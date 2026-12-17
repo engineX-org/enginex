@@ -1,0 +1,8 @@
+.{
+    .version = 1,
+    .kind = .beam,
+    .fill = "4a5468",
+    .inner = "39414f",
+    .rim = "aab4c6",
+    .girder = "art/v3/girder.png",
+}

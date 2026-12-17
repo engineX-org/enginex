@@ -68,6 +68,11 @@ pub fn setAssetRoot(path: []const u8) void {
     root_len = path.len;
 }
 
+/// The folder `assetPath` resolves against.
+pub fn assetRoot() []const u8 {
+    return root_buf[0..root_len];
+}
+
 pub fn assetPath(buf: []u8, rel: []const u8) [:0]const u8 {
     return std.fmt.bufPrintSentinel(buf, "{s}/{s}", .{ root_buf[0..root_len], rel }, 0) catch unreachable;
 }
@@ -106,6 +111,39 @@ pub fn writeFile(path: [:0]const u8, data: []const u8) bool {
     const f = fopen(path.ptr, "wb") orelse return false;
     defer _ = fclose(f);
     return fwrite(data.ptr, 1, data.len, f) == data.len;
+}
+
+/// Appends the files below `dir_path` (relative to the working directory) whose names end in `ext` to
+/// `out`, as paths relative to `dir_path` with `/` separators, sorted. Folders that start with a dot
+/// are skipped. The strings belong to `gpa`. This is how the editor lists scenes, styles and textures,
+/// on every platform the engine builds for.
+pub fn listFiles(gpa: std.mem.Allocator, dir_path: []const u8, ext: []const u8, out: *std.ArrayList([]u8)) !void {
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var dir = std.Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch return error.CannotList;
+    defer dir.close(io);
+    var walker = try dir.walk(gpa);
+    defer walker.deinit();
+    const first = out.items.len;
+    walk: while (walker.next(io) catch null) |entry| {
+        if (entry.kind != .file or !std.mem.endsWith(u8, entry.path, ext)) continue;
+        var parts = std.mem.tokenizeAny(u8, entry.path, "/\\");
+        while (parts.next()) |part| {
+            if (part.len > 0 and part[0] == '.') continue :walk;
+        }
+        const copy = try gpa.dupe(u8, entry.path);
+        for (copy) |*ch| {
+            if (ch.* == '\\') ch.* = '/';
+        }
+        out.append(gpa, copy) catch {
+            gpa.free(copy);
+            return error.OutOfMemory;
+        };
+    }
+    std.mem.sort([]u8, out.items[first..], {}, struct {
+        fn lt(_: void, a: []u8, b: []u8) bool {
+            return std.mem.lessThan(u8, a, b);
+        }
+    }.lt);
 }
 
 /// mkdir -p for the directories in front of the last path component.

@@ -13,7 +13,7 @@
 //!         .version = 1,
 //!         .entities = .{
 //!             .{ .local = 1, .components = .{ .Transform2D = .{}, .Checkpoint = .{ .light = 2 } } },
-//!             .{ .local = 2, .name = "light", .prefab = "prefabs/light_warm.zon", .components = .{
+//!             .{ .local = 2, .name = "light", .prefab = "prefabs/light_warm.scene", .components = .{
 //!                 .ChildOf = .{ .parent = 1, .offset = .{ 0, -20 } },
 //!             } },
 //!         },
@@ -21,7 +21,7 @@
 //!
 //! A node (or the single entity of a one-entity file) may have:
 //!
-//!     .prefab = "prefabs/base.zon"       // start from that prefab: its root, and its children
+//!     .prefab = "prefabs/base.scene"       // start from that prefab: its root, and its children
 //!     .name = "text"
 //!     .components = .{ ... }             // set fields of components the chain has, add components it lacks
 //!     .remove = .{ .Collider2D, .Bob }   // components of the chain to take away (must exist)
@@ -49,6 +49,9 @@ const Mask = ecs.Mask;
 const Diag = reflect.Diag;
 const Pairs = parse.Pairs;
 pub const LoadError = parse.LoadError;
+
+/// A `.removed_children` entry of the block with local id `block`: a key relative to the block's prefab.
+pub const Removed = struct { block: u32, key: []const u32 };
 
 /// A set of registry entries (component types).
 pub const EntrySet = struct {
@@ -124,6 +127,10 @@ pub const Template = struct {
     /// The file lists its nodes under `.entities`. A one-entity file is a variant of its base as a
     /// whole: its nodes keep the base's keys.
     tree: bool = true,
+    /// Hash of the file's bytes when it was read, to notice a change on disk (`Prefabs.isStale`).
+    hash: u64 = 0,
+    /// The nodes the file's own blocks delete with `.removed_children`, as written.
+    removed: []const Removed = &.{},
 
     pub fn root(t: *const Template) *const TemplateNode {
         return &t.nodes[0];
@@ -207,8 +214,30 @@ pub const Prefabs = struct {
         try p.stack.append(p.gpa, owned);
         defer _ = p.stack.pop();
         const t = try p.build(owned, bytes, diag);
+        t.hash = std.hash.Wyhash.hash(0, bytes);
         try p.map.put(p.gpa, t.path, t);
         return t;
+    }
+
+    /// True when a file that shaped the prefab at `path` (the file itself or a prefab it is layered on)
+    /// reads differently from the bytes this cache parsed. Nodes are matched by index between a loaded
+    /// prefab and its file, so what was loaded must not be written back over a file that changed.
+    pub fn isStale(p: *Prefabs, path: []const u8) bool {
+        const t = p.map.get(path) orelse return false;
+        if (p.fileChanged(t.path)) return true;
+        for (t.nodes) |n| {
+            for (n.sources) |sp| {
+                if (p.fileChanged(sp)) return true;
+            }
+        }
+        return false;
+    }
+
+    fn fileChanged(p: *Prefabs, path: []const u8) bool {
+        const t = p.map.get(path) orelse return false;
+        const bytes = p.source.read(p.gpa, path) orelse return true;
+        defer p.gpa.free(bytes);
+        return std.hash.Wyhash.hash(0, bytes) != t.hash;
     }
 
     fn build(p: *Prefabs, path: []const u8, bytes: [:0]const u8, diag: *Diag) LoadError!*Template {
@@ -239,12 +268,13 @@ pub const Prefabs = struct {
             for (0..items.len) |i| {
                 const node = items.at(@intCast(i));
                 const pairs = try Pairs.of(&ctx, node, "an entity");
-                const blk = try readBlock(&ctx, pairs, node, .{ .local = true, .prefab = true, .children = true, .expected = ".local, .name, .prefab, .components, .remove, .children" }, false);
-                const local_node = blk.local orelse return ctx.fail(ctx.doc.loc(node), "entity without a .local id", .{});
-                try b.addBlock(blk, try parse.readNumber(&ctx, local_node));
+                const blk = try readBlock(&ctx, pairs, node, .{ .local = true, .id = true, .prefab = true, .children = true, .removed_children = true, .expected = ".local (or .id), .name, .prefab, .components, .remove, .children, .removed_children" }, false);
+                if (blk.local != null and blk.id != null) return ctx.fail(ctx.doc.loc(node), "an entity has .local or .id, not both", .{});
+                const local: u32 = if (blk.local) |lnode| try parse.readNumber(&ctx, lnode) else blk.id orelse return ctx.fail(ctx.doc.loc(node), "entity without a .local id", .{});
+                try b.addBlock(blk, local);
             }
         } else {
-            const blk = try readBlock(&ctx, root, .root, .{ .prefab = true, .children = true, .expected = ".version, .name, .prefab, .components, .remove, .children, or .entities" }, true);
+            const blk = try readBlock(&ctx, root, .root, .{ .prefab = true, .children = true, .removed_children = true, .expected = ".version, .name, .prefab, .components, .remove, .children, .removed_children, or .entities" }, true);
             b.passthrough = true;
             try b.addBlock(blk, 1);
         }
@@ -361,6 +391,65 @@ pub fn readRemove(ctx: *reflect.ReadCtx, reg: *const Registry, node: Zoir.Node.I
     }
 }
 
+/// True when the fixup `f` is a `parent` field of a component: the hierarchy link (`ChildOf.parent`).
+pub fn isParentRef(reg: *const Registry, f: NodeFixup) bool {
+    for (reg.entries[f.entry].fields.fields) |fl| {
+        if (fl.offset == f.offset and std.mem.eql(u8, fl.name, "parent")) return true;
+    }
+    return false;
+}
+
+pub fn keyIsPrefix(prefix: []const u32, key: []const u32) bool {
+    return key.len > prefix.len and std.mem.eql(u32, prefix, key[0..prefix.len]);
+}
+
+/// Marks in `skip` (indexed by node) the nodes the `.removed_children` list `rn` deletes, with their
+/// descendants. A node that `.children` also gives changes is an error.
+pub fn readRemovedChildren(ctx: *reflect.ReadCtx, reg: *const Registry, t: *const Template, rn: Zoir.Node.Index, skip: []bool, changed: []const bool, arena: Allocator, prefab_path: []const u8) LoadError!void {
+    const items: Zoir.Node.Index.Range = switch (rn.get(ctx.doc.zoir)) {
+        .array_literal => |r| r,
+        .empty_literal => return,
+        else => return ctx.fail(ctx.doc.loc(rn), "expected a list of children for .removed_children", .{}),
+    };
+    for (0..items.len) |k| {
+        const node = items.at(@intCast(k));
+        const key = try readKey(ctx, node, arena);
+        var kb: [64]u8 = undefined;
+        const ti = t.findNode(key) orelse {
+            if (ctx.stale_ok) continue;
+            return ctx.fail(ctx.doc.loc(node), "prefab \"{s}\" has no child {s}", .{ prefab_path, keyText(key, &kb) });
+        };
+        if (skip[ti]) return ctx.fail(ctx.doc.loc(node), "child {s} is removed twice", .{keyText(key, &kb)});
+        skip[ti] = true;
+    }
+    // Descendants, until nothing new is added.
+    var grew = true;
+    while (grew) {
+        grew = false;
+        for (t.nodes[1..], 1..) |n, j| {
+            if (skip[j]) continue;
+            var gone = false;
+            for (t.nodes[1..], 1..) |m, i| {
+                if (skip[i] and keyIsPrefix(m.key, n.key)) gone = true;
+            }
+            for (n.fixups) |f| {
+                if ((f.target < skip.len and skip[f.target]) and isParentRef(reg, f)) gone = true;
+            }
+            if (gone) {
+                skip[j] = true;
+                grew = true;
+            }
+        }
+    }
+    for (changed, 0..) |was_changed, j| {
+        if (j == 0 or !skip[j]) continue;
+        if (was_changed) {
+            var kb: [64]u8 = undefined;
+            return ctx.fail(ctx.doc.loc(rn), "child {s} is both removed and changed by .children", .{keyText(t.nodes[j].key, &kb)});
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------- building
 
 const BNode = struct {
@@ -405,6 +494,8 @@ const Builder = struct {
     tmp: std.ArrayList(reflect.Fixup) = .empty,
     /// Local id of this file's own nodes -> node index.
     locals: std.AutoHashMapUnmanaged(u32, u32) = .empty,
+    /// What `.removed_children` lists, per block.
+    removed: std.ArrayList(Removed) = .empty,
 
     fn deinit(b: *Builder) void {
         for (b.nodes.items) |*n| {
@@ -415,6 +506,7 @@ const Builder = struct {
         b.fix.deinit(b.gpa);
         b.tmp.deinit(b.gpa);
         b.locals.deinit(b.gpa);
+        b.removed.deinit(b.gpa);
     }
 
     fn addBlock(b: *Builder, blk: Block, local: u32) LoadError!void {
@@ -444,27 +536,85 @@ const Builder = struct {
         if (blk.name) |nm| b.nodes.items[first].name = nm;
         try b.applyOverrides(first, blk.comps, blk.remove);
 
+        var touched: std.ArrayList(bool) = .empty;
+        defer touched.deinit(b.gpa);
         if (blk.children) |cn| {
             const t = base.?;
+            try touched.appendNTimes(b.gpa, false, t.nodes.len);
             const items: Zoir.Node.Index.Range = switch (cn.get(ctx.doc.zoir)) {
                 .array_literal => |r| r,
-                .empty_literal => return,
+                .empty_literal => .{ .start = cn, .len = 0 },
                 else => return ctx.fail(ctx.doc.loc(cn), "expected a list of children", .{}),
             };
             for (0..items.len) |i| {
                 const node = items.at(@intCast(i));
                 const pairs = try Pairs.of(ctx, node, "a child");
-                const cb = try readBlock(ctx, pairs, node, .{ .local = true, .expected = ".local, .name, .components, .remove" }, false);
+                const cb = try readBlock(ctx, pairs, node, .{ .local = true, .id = true, .expected = ".local, .id, .name, .components, .remove" }, false);
                 const ln = cb.local orelse return ctx.fail(ctx.doc.loc(node), "child without a .local id", .{});
                 const key = try readKey(ctx, ln, b.a);
                 const ti = t.findNode(key) orelse {
                     var kb: [64]u8 = undefined;
                     return ctx.fail(ctx.doc.loc(ln), "prefab \"{s}\" has no child {s}", .{ t.path, keyText(key, &kb) });
                 };
+                touched.items[ti] = cb.name != null or cb.comps != null or cb.remove != null;
                 const ni = first + @as(u32, @intCast(ti));
                 if (cb.name) |nm| b.nodes.items[ni].name = nm;
                 try b.applyOverrides(ni, cb.comps, cb.remove);
             }
+        }
+        if (blk.removed_children) |rn| {
+            const t = base.?;
+            if (touched.items.len == 0) try touched.appendNTimes(b.gpa, false, t.nodes.len);
+            const skip = try b.gpa.alloc(bool, t.nodes.len);
+            defer b.gpa.free(skip);
+            @memset(skip, false);
+            try readRemovedChildren(ctx, b.p.reg, t, rn, skip, touched.items, b.a, t.path);
+            try b.removeNodes(first, skip, rn, local);
+        }
+    }
+
+    /// Drops the nodes `skip` marks (indexed from `first`, the first node of the block) and renumbers
+    /// the fixups. An entity reference to a dropped node is dropped: the value stays null.
+    fn removeNodes(b: *Builder, first: u32, skip: []const bool, rn: Zoir.Node.Index, local: u32) LoadError!void {
+        var any = false;
+        for (skip) |x| any = any or x;
+        if (!any) return;
+        const old_len = b.nodes.items.len;
+        const map = try b.gpa.alloc(u32, old_len);
+        defer b.gpa.free(map);
+        const gone = std.math.maxInt(u32);
+        var out: usize = 0;
+        for (0..old_len) |i| {
+            if (i >= first and i - first < skip.len and skip[i - first]) {
+                map[i] = gone;
+                b.nodes.items[i].comps.deinit(b.gpa);
+                b.nodes.items[i].layers.deinit(b.gpa);
+                continue;
+            }
+            map[i] = @intCast(out);
+            b.nodes.items[out] = b.nodes.items[i];
+            out += 1;
+        }
+        b.nodes.items.len = out;
+        var k: usize = 0;
+        while (k < b.fix.items.len) {
+            const f = &b.fix.items[k];
+            if (map[f.node] == gone or (!f.unresolved and map[f.target] == gone)) {
+                _ = b.fix.orderedRemove(k);
+                continue;
+            }
+            f.node = map[f.node];
+            if (!f.unresolved) f.target = map[f.target];
+            k += 1;
+        }
+        // What the file listed, for `savePrefab`.
+        const items: Zoir.Node.Index.Range = switch (rn.get(b.ctx.doc.zoir)) {
+            .array_literal => |r| r,
+            else => return,
+        };
+        for (0..items.len) |i| {
+            const key = try readKey(b.ctx, items.at(@intCast(i)), b.a);
+            try b.removed.append(b.gpa, .{ .block = local, .key = key });
         }
     }
 
@@ -600,7 +750,7 @@ const Builder = struct {
             };
         }
         const t = try a.create(Template);
-        t.* = .{ .path = b.path, .nodes = nodes, .tree = !b.passthrough };
+        t.* = .{ .path = b.path, .nodes = nodes, .tree = !b.passthrough, .removed = try a.dupe(Removed, b.removed.items) };
         return t;
     }
 };

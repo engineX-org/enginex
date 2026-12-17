@@ -1,6 +1,6 @@
 //! The component types Courier's scene files can hold, and where the files come from.
 //!
-//! Scene and prefab files are read from `src/game/` on disk in Debug builds (edit, restart, no
+//! Scene, prefab and style files are read from `src/game/` on disk in Debug builds (edit, restart, no
 //! rebuild) and fall back to the copies compiled into the binary; other builds use only the
 //! embedded copies, like render.zon.
 const std = @import("std");
@@ -49,34 +49,39 @@ pub fn registry() *const scene.Registry {
     return &storage;
 }
 
-pub const scene_path = "scenes/chapter1.zon";
+pub const scene_path = "scenes/chapter1.scene";
 
 pub const file_names = [_][]const u8{
-    "scenes/chapter1.zon",
-    "prefabs/ground_outpost.zon",
-    "prefabs/ground_mine.zon",
-    "prefabs/plank.zon",
-    "prefabs/beam.zon",
-    "prefabs/timber.zon",
-    "prefabs/hazard.zon",
-    "prefabs/bridge.zon",
-    "prefabs/cracked_wall.zon",
-    "prefabs/ring.zon",
-    "prefabs/lantern.zon",
-    "prefabs/crystal.zon",
-    "prefabs/light_warm.zon",
-    "prefabs/light_cyan.zon",
-    "prefabs/lamp_flame.zon",
-    "prefabs/support_flame.zon",
-    "prefabs/prop.zon",
-    "prefabs/prop_hanging.zon",
-    "prefabs/npc.zon",
-    "prefabs/vessel.zon",
-    "prefabs/relic.zon",
-    "prefabs/relic_light.zon",
-    "prefabs/rebel.zon",
-    "prefabs/trooper.zon",
-    "prefabs/mite.zon",
+    "scenes/chapter1.scene",
+    "prefabs/ground_outpost.scene",
+    "prefabs/ground_mine.scene",
+    "prefabs/plank.scene",
+    "prefabs/beam.scene",
+    "prefabs/timber.scene",
+    "prefabs/hazard.scene",
+    "prefabs/bridge.scene",
+    "prefabs/cracked_wall.scene",
+    "prefabs/ring.scene",
+    "prefabs/lantern.scene",
+    "prefabs/crystal.scene",
+    "prefabs/light_warm.scene",
+    "prefabs/light_cyan.scene",
+    "prefabs/lamp_flame.scene",
+    "prefabs/support_flame.scene",
+    "prefabs/prop.scene",
+    "prefabs/prop_hanging.scene",
+    "prefabs/npc.scene",
+    "prefabs/vessel.scene",
+    "prefabs/relic.scene",
+    "prefabs/relic_light.scene",
+    "prefabs/rebel.scene",
+    "prefabs/trooper.scene",
+    "prefabs/mite.scene",
+    "styles/rock_outpost.style",
+    "styles/rock_mine.style",
+    "styles/plank.style",
+    "styles/beam.style",
+    "styles/timber.style",
 };
 
 const embedded_files = blk: {

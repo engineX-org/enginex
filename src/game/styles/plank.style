@@ -1,0 +1,10 @@
+.{
+    .version = 1,
+    .kind = .plank,
+    .fill = "5a4b3e",
+    .inner = "463a30",
+    .rim = "9b8670",
+    .wood = .{ 0.92, 0.92, 0.96 },
+    .walkway = "art/v3/walkway.png",
+    .rope = "art/v3/rope.png",
+}

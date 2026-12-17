@@ -86,3 +86,51 @@ pub fn readString(ctx: *reflect.ReadCtx, node: Zoir.Node.Index) LoadError![]cons
     try reflect.readValue([]const u8, ctx, node, &s, true);
     return s;
 }
+
+pub const FileKind = enum {
+    /// Entities with scene ids (`.id`), or an empty scene.
+    scene,
+    /// A prefab: one entity with no `.entities`, or entities with `.local` ids.
+    prefab,
+    invalid,
+};
+
+/// Tells a scene file from a prefab file by its text: the first entity of `.entities` has `.id` in a
+/// scene and `.local` in a prefab; a file with components at the top is a one-entity prefab. Both can
+/// be instanced inside a scene.
+pub fn fileKind(gpa: Allocator, bytes: [:0]const u8) FileKind {
+    var diag: Diag = .{};
+    var parsed = parse(gpa, "file", bytes, &diag) catch return .invalid;
+    defer parsed.deinit(gpa);
+    const z = &parsed.zoir;
+    const root = switch (Zoir.Node.Index.root.get(z)) {
+        .struct_literal => |s| s,
+        .empty_literal => return .scene,
+        else => return .invalid,
+    };
+    var entities: ?Zoir.Node.Index = null;
+    var other = false;
+    for (root.names, 0..) |nm, i| {
+        const key = nm.get(z);
+        if (std.mem.eql(u8, key, "entities")) {
+            entities = root.vals.at(@intCast(i));
+        } else if (!std.mem.eql(u8, key, "version")) other = true;
+    }
+    const list = entities orelse return if (other) .prefab else .scene;
+    const items = switch (list.get(z)) {
+        .array_literal => |r| r,
+        .empty_literal => return .scene,
+        else => return .invalid,
+    };
+    if (items.len == 0) return .scene;
+    const first = switch (items.at(0).get(z)) {
+        .struct_literal => |s| s,
+        else => return .invalid,
+    };
+    for (first.names) |nm| {
+        const key = nm.get(z);
+        if (std.mem.eql(u8, key, "id")) return .scene;
+        if (std.mem.eql(u8, key, "local")) return .prefab;
+    }
+    return .prefab;
+}

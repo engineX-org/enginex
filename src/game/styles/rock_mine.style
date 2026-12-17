@@ -1,0 +1,17 @@
+.{
+    .version = 1,
+    .fill = "2e333f",
+    .inner = "1f232c",
+    .rim = "7d8899",
+    .tuft = "3f5a63",
+    .rock = "art/rock_mine.png",
+    .rock_tint = .{ 0.78, 0.82, 0.9 },
+    .lip = "art/v3/lip_mine.png",
+    .lip_tint = .{ 0.72, 0.78, 0.9 },
+    .edge = "art/fg/edge_bottom.png",
+    .roughness = 5,
+    .shade = .{ 0.035, 0.04, 0.055, 0.62 },
+    .tufts = true,
+    .drips = true,
+    .lens = .mine,
+}

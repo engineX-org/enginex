@@ -1,0 +1,12 @@
+.{
+    .version = 1,
+    .kind = .timber,
+    .fill = "7a6450",
+    .inner = "6a5644",
+    .rim = "b39a7c",
+    .tufts = true,
+    .wood = .{ 0.92, 0.92, 0.96 },
+    .walkway = "art/v3/walkway.png",
+    .post = "art/v3/post.png",
+    .crates = "art/props/outpost/crates.png",
+}

@@ -1,0 +1,15 @@
+.{
+    .version = 1,
+    .fill = "3a404d",
+    .inner = "2a2f3a",
+    .rim = "9aa3b3",
+    .tuft = "5d6a5f",
+    .rock = "art/rock_outpost.png",
+    .rock_tint = .{ 0.82, 0.85, 0.92 },
+    .lip = "art/v3/lip_outpost.png",
+    .lip_tint = .{ 0.9, 0.92, 0.98 },
+    .roughness = 5,
+    .shade = .{ 0.035, 0.04, 0.055, 0.62 },
+    .tufts = true,
+    .lens = .outpost,
+}

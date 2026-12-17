@@ -183,6 +183,8 @@ pub const Game = struct {
     pub const editorFinalize = editor_support.finalize;
     pub const editorPlay = editor_support.play;
     pub const editorShapes = editor_support.shapes;
+    pub const editorData = editor_support.data;
+    pub const editorDataChanged = editor_support.dataChanged;
 
     pub fn create(g: *Game) void {
         controls.setup();
@@ -315,9 +317,9 @@ pub const Game = struct {
     /// An enemy made during play (the escape troopers); the ones of the level come from the scene.
     pub fn spawnEnemy(g: *Game, kind: level.EnemyKind, at: Vec2, patrol_range: f32, hostile: bool) ecs.Entity {
         const path = switch (kind) {
-            .rebel => "prefabs/rebel.zon",
-            .trooper => "prefabs/trooper.zon",
-            .mite => "prefabs/mite.zon",
+            .rebel => "prefabs/rebel.scene",
+            .trooper => "prefabs/trooper.scene",
+            .mite => "prefabs/mite.scene",
         };
         const ent = scene_load.spawnPrefab(g, path, at);
         const en = g.world.get(Enemy, ent).?;
@@ -606,8 +608,8 @@ pub const Game = struct {
 
     fn spawnRelic(g: *Game) void {
         const at = g.facts.relic;
-        _ = scene_load.spawnPrefab(g, "prefabs/relic.zon", at);
-        _ = scene_load.spawnPrefab(g, "prefabs/relic_light.zon", at.add(v2(0, -30)));
+        _ = scene_load.spawnPrefab(g, "prefabs/relic.scene", at);
+        _ = scene_load.spawnPrefab(g, "prefabs/relic_light.scene", at.add(v2(0, -30)));
     }
 
     pub fn takeRelic(g: *Game, ent: ecs.Entity) void {

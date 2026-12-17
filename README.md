@@ -35,7 +35,7 @@ zig build -Doptimize=ReleaseFast                # release binary in zig-out/bin/
 zig build -Doptimize=ReleaseFast ecs-bench      # ECS benchmark report in zig-out/bench/ecs.json
 zig build test-ecs                              # only the ECS tests, both entity widths
 zig build test-scene                            # scene tests and Courier's scene file (-Doptimize=ReleaseFast adds the 10k load timing)
-zig build run -- --scene-fmt=src/game/scenes/chapter1.zon   # rewrite a scene file in canonical form
+zig build run -- --scene-fmt=src/game/scenes/chapter1.scene   # rewrite a scene, prefab or style file in canonical form
 zig build check-cross                           # compile engine, game and tests for Windows and Linux
 zig build run -- --editor                       # the scene editor (see "Editor")
 ```
@@ -365,7 +365,7 @@ const view = camera.viewForRender(&world, alpha);  // per frame; calls gfx.setVi
 ## The game on the ECS
 
 Every object of the level is an entity (`src/game/components.zig`), loaded from
-`src/game/scenes/chapter1.zon` and `src/game/prefabs/` (see "Scenes"; `scene_load.zig` fills in what
+`src/game/scenes/chapter1.scene` and `src/game/prefabs/` (see "Scenes"; `scene_load.zig` fills in what
 depends on the game); `Game` keeps
 the plain state
 (story flags, dialogue, HUD, audio, tweens, random stream) and reaches the
@@ -404,7 +404,7 @@ build the chapter twice with different archetypes and compare the emitted lights
 
 ## Scenes
 
-`src/engine/scene/` (exported as `engine.scene`) loads and saves entities from `.zon` files. A game
+`src/engine/scene/` (exported as `engine.scene`) loads and saves entities from `.scene` files (ZON text). A game
 registers its component types once; reflection over the types is generated at compile time, so the
 editor mode of a game (`--editor`, step 5b) lists, inspects, edits and saves the game's own types
 without runtime plugins.
@@ -412,10 +412,10 @@ without runtime plugins.
 ```zig
 const reg = scene.Registry.init(.{ Transform2D, Body2D, Collider, Enemy, Sprite }); // at startup
 var prefabs = scene.Prefabs.init(gpa, &reg, source);      // source: disk, embedded, or both
-var loaded = try scene.load(&world, &prefabs, "scenes/level.zon", .{ .diag = &diag });
+var loaded = try scene.load(&world, &prefabs, "scenes/level.scene", .{ .diag = &diag });
 defer loaded.deinit();                                    // owns strings and slices; keep it as long as the entities
 const e = loaded.find(12).?;                              // stable id -> entity
-const rock = try scene.instantiate(&world, &prefabs, "prefabs/rock.zon", .{}); // runtime entity
+const rock = try scene.instantiate(&world, &prefabs, "prefabs/rock.scene", .{}); // runtime entity
 try scene.save(&world, &prefabs, &writer, .{});           // entities that carry a SceneId
 ```
 
@@ -426,7 +426,7 @@ try scene.save(&world, &prefabs, &writer, .{});           // entities that carry
         .{
             .id = 12,
             .name = "rebel_1",
-            .prefab = "prefabs/rebel.zon",
+            .prefab = "prefabs/rebel.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 2256, 480 } },
                 .Enemy = .{ .patrol_range = 144 },
@@ -458,24 +458,24 @@ A prefab file is a tree of entities. The layers apply base first and the last la
 wins. Every file shows only what it changes.
 
 ```zig
-// prefabs/lantern.zon: a tree. The first entity is the root. `.local` ids belong to this file.
+// prefabs/lantern.scene: a tree. The first entity is the root. `.local` ids belong to this file.
 // An entity field of a component (`parent`, `light`) names another node by its local id.
 .{
     .version = 1,
     .entities = .{
         .{ .local = 1, .components = .{ .Sprite = .{ .art = "art/props/lantern.png" }, .Checkpoint = .{ .id = .yard, .light = 2 } } },
-        .{ .local = 2, .name = "flame", .prefab = "prefabs/lamp_flame.zon", // a nested prefab
+        .{ .local = 2, .name = "flame", .prefab = "prefabs/lamp_flame.scene", // a nested prefab
             .components = .{ .ChildOf = .{ .parent = 1, .offset = .{ 0, -24 } } },
             .remove = .{ .Flicker } },                                      // take away what lamp_flame adds
     },
 }
 
-// prefabs/lantern_big.zon: a variant (prefab of prefab). One entity: the file is a change list
+// prefabs/lantern_big.scene: a variant (prefab of prefab). One entity: the file is a change list
 // over its base. `.children` addresses nodes of the base by local id, `.{ 2, 5 }` goes through a
 // nested prefab. Naming a node the base does not have is an error.
 .{
     .version = 1,
-    .prefab = "prefabs/lantern.zon",
+    .prefab = "prefabs/lantern.scene",
     .components = .{ .Sprite = .{ .scale = 1.6 } },
     .children = .{ .{ .local = 2, .components = .{ .Light = .{ .energy = 2 } } } },
 }
@@ -499,7 +499,7 @@ A scene entity (or a prefab entity) with `.prefab` takes these keys:
 ```zig
 .{
     .id = 31,
-    .prefab = "prefabs/lantern.zon",
+    .prefab = "prefabs/lantern.scene",
     .components = .{ .Transform2D = .{ .pos = .{ 96, 480 } } },
     .children = .{
         .{ .local = 2, .id = 32 },                    // no changes: the id mapping only
@@ -536,7 +536,7 @@ A scene entity (or a prefab entity) with `.prefab` takes these keys:
 ### Saving prefab files
 
 ```zig
-try scene.savePrefab(&prefabs, "prefabs/lantern.zon", &writer, .{});   // canonical text of a prefab file
+try scene.savePrefab(&prefabs, "prefabs/lantern.scene", &writer, .{});   // canonical text of a prefab file
 try scene.applyToPrefab(&world, &prefabs, lantern, &writer, .{});      // the same file with an instance's values in it
 ```
 
@@ -545,7 +545,7 @@ try scene.applyToPrefab(&world, &prefabs, lantern, &writer, .{});      // the sa
 from that base: fields, added components, `.remove`, and `.children` for nodes of the base. Load then
 save of every Courier prefab gives the same bytes (a test covers all of them). A file with one plain
 entity is written compactly (`.{ .version = 1, .components = .{ ... } }`), every other file one key per
-line. `courier --scene-fmt=src/game/prefabs/x.zon` rewrites a file in that form.
+line. `courier --scene-fmt=src/game/prefabs/x.scene` rewrites a file in that form.
 
 `applyToPrefab` takes an instance (the root entity and its `PrefabChild` nodes) and writes the prefab
 file it came from with the instance's current values: what the instance changed becomes part of the
@@ -556,7 +556,7 @@ After a prefab file changed on disk, entities made from it keep the values they 
 file, reload the scene:
 
 ```zig
-try scene.reload(&world, &prefabs, &loaded, "scenes/level.zon", .{ .diag = &diag });
+try scene.reload(&world, &prefabs, &loaded, "scenes/level.scene", .{ .diag = &diag });
 ```
 
 `reload` saves the scene to memory (against the old prefab values, so only real overrides are kept),
@@ -588,6 +588,57 @@ const gone = try scene.removedOf(&world, &prefabs, e);      // EntrySet of remov
 (`"inner.x"`); arrays, slices, optionals, unions and `Vec2`, `Color`, `Rect` count as one value.
 It costs a scan of the component's layers, so ask for what is on screen. `scene.nodeOf` returns the
 prefab node (`Template`, node index, instance root) an entity was made from.
+
+### One file kind: any scene is an instance
+
+Scenes and prefabs are both `.scene` files (`scenes/chapter1.scene`, `prefabs/rebel.scene`). A scene
+file has entities with `.id`; a prefab has `.local` ids (or is one entity). The prefab reader accepts
+either key, so any scene file can be named by `.prefab` in another one: its first entity is the root
+of the instance and its other entities are nodes, with their own `.prefab` instances, `.children`
+changes and `.removed_children` inside them. Nesting has no depth limit (a cycle is an error). The
+outer scene overrides nodes by path, `.removed_children = .{ .{ 2, 2 } }` deletes a node of a nested
+instance, and `save` writes the outer scene as before (a test saves and loads a two-level nesting and
+compares bytes). `scene.fileKind(gpa, text)` tells the two apart. Entities of an instanced scene keep
+the positions they have in their own file: only the root moves with the instance, children follow
+only through `ChildOf`.
+
+`savePrefab` on a file that uses `.removed_children` writes it back. A file that was read from a
+scene (with `.id`) is written in prefab form (`.local`); the editor opens such files in a scene tab
+and writes them as scenes.
+
+`Prefabs.isStale(path)` is true when the file, or a prefab it is layered on, reads differently from
+the bytes the cache parsed (a hash taken at read time). `applyToPrefab` returns `error.StalePrefab`
+then, since instance nodes are matched with the file's nodes by index.
+
+### Data files (styles)
+
+`scene.Store(T)` reads a struct `T` from a text file through the scene `Source`, with the same
+reflection as components (`scene.data`). Courier uses it for terrain looks: `styles/rock_outpost.style`,
+`rock_mine.style`, `plank.style`, `beam.style`, `timber.style`.
+
+```zig
+// styles/rock_mine.style: `.version`, then the fields that differ from the type's defaults, one per line
+.{
+    .version = 1,
+    .fill = "2e333f",
+    .rock = "art/rock_mine.png",
+    .rock_tint = .{ 0.78, 0.82, 0.9 },
+    .lip = "art/v3/lip_mine.png",
+    .edge = "art/fg/edge_bottom.png",
+    .roughness = 5,
+    .shade = .{ 0.035, 0.04, 0.055, 0.62 },
+    .tufts = true,
+    .drips = true,
+    .lens = .mine,
+}
+```
+
+A `Terrain` component names its style: `.Terrain = .{ .style = "styles/rock_mine.style" }`. The style
+holds the palette (`fill`, `inner`, `rim`, `tuft`, `ink`), the textures (`rock`, `lip`, `edge`,
+`walkway`, `rope`, `girder`, `post`, `crates`), the tints, the shape (`kind`: rock, plank, beam or
+timber, `roughness`, `shade`), growth (`tufts`, `drips`) and which near-lens silhouettes the
+foreground puts along it (`lens`). Files are embedded for release builds and read from disk in Debug.
+A `Store` keeps what it read for the whole run, so an unsaved edit survives a rebuild of the scene.
 
 ## Editor
 
@@ -621,11 +672,12 @@ goes back.
 
 | Panel | What it does |
 |---|---|
-| Scene | The world through the game's render graph, with an editor camera (middle mouse or Space and left drag pans, the wheel zooms at the cursor, F frames the selection), a grid, outlines of colliders and triggers, click to select (click again on the same spot to cycle through what lies there), drag to move. Hold Ctrl (Cmd) to snap to the grid; the step is in the toolbar |
+| Scene | A tab bar (below) over the world, seen through the game's render graph, with an editor camera (middle mouse or Space and left drag pans, the wheel zooms at the cursor, F frames the selection), a grid, outlines of colliders and triggers, click to select (click again on the same spot to cycle through what lies there), drag to move. Hold Ctrl (Cmd) to snap to the grid; the step is in the toolbar |
 | Game | What the game's camera shows, with its HUD, drawn for the size of the panel |
-| Hierarchy | Entities that have a scene id, as a tree by `ChildOf`; prefab instances are marked. Select, rename (double click or F2), duplicate (Ctrl+D), delete (Del), create, drop a prefab |
+| Hierarchy | Entities that have a scene id, as a tree by `ChildOf`; prefab instances are marked. A click selects and pans the Scene view to the entity (about 0.15 s, zoom kept); a double click or F also zooms to fit its sprite, collider or area (an entity with no extent is centred on its `Transform2D`). Rename (F2 or the context menu), duplicate (Ctrl+D), delete (Del), create, drop a scene |
 | Inspector | Every registered component of the selection, from the registry's `Field` tree: ints, floats, bools, enums, `Vec2`, colours, rectangles, arrays, optionals, nested structs, strings, entity pickers. Hints (`min`, `max`, `step`) apply. A field that overrides its prefab is drawn bold with an R button that reverts it. Components the game derives are read-only. Add and remove components |
-| Assets | The `.zon` files below the source directory; drag a prefab into the Scene view |
+| Assets | The `.scene` and style files below the source directory (listed through `fileio.listFiles`); drag a scene into the Scene view or the Hierarchy to instance it (at the drop position in the Scene view), double click to open it in a tab, double click a style to edit it in the Style panel |
+| Style | The style file chosen in the Assets panel: its fields, Save and Revert |
 | Console | The editor's messages, scene load warnings and errors, and sokol's log |
 | Profiler | `engine.profiler` data: frame times, GPU time, the busiest zones |
 
@@ -639,6 +691,30 @@ unedited scene gives the same bytes as the file. Ctrl+Z, Ctrl+Shift+Z undo and
 redo, also across
 Play and Stop.
 
+### Tabs, prefab files and styles
+
+Every open file has a tab over the Scene view (double click a `.scene` in Assets, or Open in the
+Inspector). The game has one world, so only the active tab's entities exist; the other tabs keep
+their scene as text, with their own undo history, selection and camera. Switching rebuilds the game
+from the other tab's text.
+
+- A scene file (entities with `.id`) opens as the scene: Ctrl+S writes it like the main scene.
+- A prefab file opens as one instance of itself in an empty scene (`prefab_root_id`, scene id 1).
+  Edits are overrides on that instance; Ctrl+S folds them into the file with
+  `scene.applyToPrefab`, then the game is built again from the files, so every instance in the
+  other tabs shows the new prefab when you switch to it. Nodes of a prefab cannot be added or
+  deleted this way (that needs the prefab text), and Courier's own hero and background are drawn in
+  every tab because they belong to the game, not the scene.
+- The Inspector shows Apply to prefab and Revert all to prefab on an instance (Revert keeps the
+  position and is one undo step). Both, and Ctrl+S in a prefab tab, refuse with a console error when
+  the prefab file (or one it is layered on) changed on disk after the scene loaded it, because
+  instances and files are matched by node index. File > Reload files from disk reads them again.
+- A string field with a texture hint shows a thumbnail and a `...` picker (png files below the asset
+  root, filtered by folder and text). A field with the `.data` hint, like `Terrain.style`, also gets
+  an expandable Style section with the style's fields (colours as pickers); editing it redraws the
+  terrain at once, undoes, and is written by Ctrl+S next to the scene, in canonical form. Courier
+  rebuilds the scene when the edit ends because outlines and tufts depend on the style.
+
 ### Opting in
 
 A game implements a few methods and passes them in `main`:
@@ -651,20 +727,23 @@ pub fn editorReload(g: *Game, bytes: []const u8) void         // tear down, rebu
 pub fn editorFinalize(g: *Game, e: ecs.Entity) engine.editor.Rebuild   // after an edit; .scene asks for a rebuild
 pub fn editorPlay(g: *Game) void                              // after Play rebuilt the scene (skip a title screen)
 pub fn editorShapes(g: *Game, e: ecs.Entity, out: *engine.editor.ShapeList) void  // outlines to draw and pick by
+pub fn editorData(g: *Game) []const engine.scene.DataSet                          // data files (styles) the Inspector edits
+pub fn editorDataChanged(g: *Game, set: usize, path: []const u8) engine.editor.Rebuild
 ```
 
 ```zig
 if (comptime engine.build_options.editor) {
     if (hasFlag(args, "editor")) return engine.editor.run(app_game, app_config, .{
         .host = engine.editor.Host.from(Game, &game),
-        .scene_path = "scenes/chapter1.zon",
+        .scene_path = "scenes/chapter1.scene",
         .source_dir = "src/game",
         .grid = 48,
     });
 }
 ```
 
-`editorReload` must read `bytes` instead of the file for every later load;
+`editorReload` must read the prefab files again (the editor writes them; a game that keeps its
+`Prefabs` across a reload gets them refreshed by the editor first) and must read `bytes` instead of the file for every later load;
 Courier does it in
 `scene_load.zig` (`setOverride`) and `editor_support.zig`. `editorFinalize`
 returns `.scene` when the
@@ -697,11 +776,12 @@ Without `editorShapes` an entity shows as a point at its `Transform2D`.
 - Screenshots (`gfx.requestScreenshot`) of an editor frame capture the whole
   window (Metal and GL).
   `--editor-shots=<dir> --editor-select=<id>` plays a short scripted session and
-  saves three.
+  saves five: default, selected, moved, a floor with its style (`--editor-floor=<id>`) and a prefab
+  tab (`--editor-prefab=<path>`).
 - Optionals, unions and sparse enums are edited through accessors the registry generates in `Field` (`opt`, `un`, `values`), not by layout.
 - Limits: slices cannot be resized, a node of a
   prefab tree cannot be
-  deleted on its own, prefab files are not edited, and `zig build run --
+  deleted on its own, a prefab tab edits values of the existing nodes, and `zig build run --
   --editor` needs the working
   directory to be `engine/`.
 

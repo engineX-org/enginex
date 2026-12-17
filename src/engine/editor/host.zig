@@ -10,6 +10,11 @@
 //!     pub fn editorFinalize(g: *Game, e: ecs.Entity) editor.Rebuild   // after an edit: rebuild derived state
 //!     pub fn editorPlay(g: *Game) void                                // after Play reloaded the scene
 //!     pub fn editorShapes(g: *Game, e: ecs.Entity, out: *editor.ShapeList) void // bounds for picking and outlines
+//!     pub fn editorData(g: *Game) []const scene.DataSet               // data files (styles) the Inspector can edit
+//!     pub fn editorDataChanged(g: *Game, set: usize, path: []const u8) editor.Rebuild
+//!
+//! `editorReload` must read the scene and prefab files again (the editor writes them): a game that
+//! keeps its `Prefabs` across a reload gets them refreshed by the editor first.
 const std = @import("std");
 const ecs = @import("../ecs/ecs.zig");
 const scene = @import("../scene/scene.zig");
@@ -109,6 +114,8 @@ pub const Host = struct {
     finalize: ?*const fn (ctx: *anyopaque, e: ecs.Entity) Rebuild = null,
     play: ?*const fn (ctx: *anyopaque) void = null,
     shapes: ?*const fn (ctx: *anyopaque, e: ecs.Entity, out: *ShapeList) void = null,
+    data: ?*const fn (ctx: *anyopaque) []const scene.DataSet = null,
+    data_changed: ?*const fn (ctx: *anyopaque, set: usize, path: []const u8) Rebuild = null,
 
     /// Wires the methods of `G` (see the top of this file) to a host.
     pub fn from(comptime G: type, game: *G) Host {
@@ -134,6 +141,12 @@ pub const Host = struct {
             fn shapes(ctx: *anyopaque, e: ecs.Entity, out: *ShapeList) void {
                 G.editorShapes(cast(ctx), e, out);
             }
+            fn data(ctx: *anyopaque) []const scene.DataSet {
+                return G.editorData(cast(ctx));
+            }
+            fn dataChanged(ctx: *anyopaque, set: usize, path: []const u8) Rebuild {
+                return G.editorDataChanged(cast(ctx), set, path);
+            }
         };
         return .{
             .ctx = game,
@@ -143,6 +156,8 @@ pub const Host = struct {
             .finalize = if (@hasDecl(G, "editorFinalize")) T.finalize else null,
             .play = if (@hasDecl(G, "editorPlay")) T.play else null,
             .shapes = if (@hasDecl(G, "editorShapes")) T.shapes else null,
+            .data = if (@hasDecl(G, "editorData")) T.data else null,
+            .data_changed = if (@hasDecl(G, "editorDataChanged")) T.dataChanged else null,
         };
     }
 };

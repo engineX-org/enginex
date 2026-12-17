@@ -1,6 +1,6 @@
 //! Components of Courier's world objects, the collision layers and the physics matrix.
 //!
-//! The ones marked "scene" are written in `scenes/*.zon` and `prefabs/*.zon` (see scene_types.zig for
+//! The ones marked "scene" are written in `scenes/*.scene` and `prefabs/*.scene` (see scene_types.zig for
 //! the registry). Their runtime-only fields are listed in `scene_skip`; `scene_derives` names the
 //! components the loader adds next to them and `finalize` in scene_load.zig fills in.
 //!
@@ -87,11 +87,12 @@ pub const Solid = struct {
 };
 /// Terrain art of a solid (see terrain.zig); built by `finalize`.
 pub const TerrainArt = @import("terrain.zig").Shape;
-/// Which rock, timber or girder look a `Solid` gets (scene).
+/// Which rock, timber or girder look a `Solid` gets (scene). `style` is a style file (terrain.zig).
 pub const Terrain = struct {
-    region: level.Region = .outpost,
+    style: []const u8 = "styles/rock_outpost.style",
 
     pub const scene_derives = .{TerrainArt};
+    pub const scene_hints = .{ .style = .{ .asset = .data } };
 };
 /// Crystal spikes: touching hurts and returns the hero to the last safe ground. A trigger body (scene).
 pub const Hazard = struct {

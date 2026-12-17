@@ -1,4 +1,4 @@
-//! Builds Courier's world from `scenes/chapter1.zon`.
+//! Builds Courier's world from `scenes/chapter1.scene`.
 //!
 //! `scene.load` spawns the entities of the file in file order, with the components the file names and
 //! the ones those derive (see `scene_derives` in components.zig). `finalize` then fills in what depends
@@ -21,7 +21,8 @@ const v2 = m.v2;
 const level = @import("level.zig");
 const comps = @import("components.zig");
 const types = @import("scene_types.zig");
-const Terrain = @import("terrain.zig").Terrain;
+const terrain_mod = @import("terrain.zig");
+const Terrain = terrain_mod.Terrain;
 const Foreground = @import("foreground.zig").Foreground;
 const Game = @import("game.zig").Game;
 const Enemy = @import("enemy.zig").Enemy;
@@ -54,7 +55,7 @@ pub const Facts = struct {
 /// Scene text to load instead of the file (the editor's current scene). Null: read the file.
 var override: ?[:0]u8 = null;
 
-/// Makes `load` read `bytes` instead of `scenes/chapter1.zon`, until the process ends. The editor sets it.
+/// Makes `load` read `bytes` instead of `scenes/chapter1.scene`, until the process ends. The editor sets it.
 pub fn setOverride(bytes: []const u8) void {
     const copy = scene.loader_dupeZ(alloc, bytes) catch @panic("oom");
     if (override) |old| alloc.free(old);
@@ -65,6 +66,7 @@ pub fn setOverride(bytes: []const u8) void {
 /// wrong: there is no game without it.
 pub fn load(g: *Game) void {
     g.prefabs = scene.Prefabs.init(alloc, types.registry(), types.source());
+    terrain_mod.useSource(types.source());
     var diag: scene.Diag = .{};
     const loaded = if (override) |bytes|
         scene.loadBytes(&g.world, &g.prefabs, types.scene_path, bytes, .{ .diag = &diag })
@@ -102,7 +104,7 @@ fn finalize(g: *Game, res: *const scene.LoadResult) void {
             c.layer = if (s.one_way) .one_way else .world;
             c.one_way = s.one_way;
             if (w.get(comps.Terrain, ent)) |t| {
-                specs.append(alloc, .{ .r = s.tiles, .region = t.region }) catch @panic("oom");
+                specs.append(alloc, .{ .r = s.tiles, .style = terrain_mod.style(t.style) }) catch @panic("oom");
                 terrain_ents.append(alloc, ent) catch @panic("oom");
             }
             if (w.get(comps.Breakable, ent)) |b| b.rect = r;
@@ -213,11 +215,18 @@ pub fn spawnPrefab(g: *Game, path: []const u8, at: Vec2) ecs.Entity {
     return ent;
 }
 
-/// Rewrites a scene or prefab file in canonical form (`courier --scene-fmt=<file>`): a scene is loaded
-/// into a throwaway world and saved again, a file under `prefabs/` is read and written as a prefab.
-/// Prefab files are read from `src/game/`.
+/// Rewrites a scene, prefab or style file in canonical form (`courier --scene-fmt=<file>`). A style is
+/// read and written as a style; a `.scene` file is a scene when its entities have `.id` and a prefab
+/// otherwise (a scene is loaded into a throwaway world and saved again, a prefab is read and written
+/// as a prefab). Files are read from `src/game/`.
 pub fn format(path: []const u8) !void {
-    if (std.mem.indexOf(u8, path, "prefabs/")) |at| return formatPrefab(path, path[at..]);
+    const rel = if (std.mem.indexOf(u8, path, "src/game/")) |at| path[at + "src/game/".len ..] else if (std.mem.lastIndexOf(u8, path, "prefabs/")) |at| path[at..] else path;
+    if (std.mem.endsWith(u8, path, ".style")) return formatStyle(path, rel);
+    const text0 = e.fileio.readFile(try std.fmt.allocPrintSentinel(alloc, "{s}", .{path}, 0)) orelse return error.FileNotFound;
+    defer alloc.free(text0);
+    const bytes0 = try scene.loader_dupeZ(alloc, text0);
+    defer alloc.free(bytes0);
+    if (scene.fileKind(alloc, bytes0) == .prefab) return formatPrefab(path, rel);
     e.sokol.time.setup();
     var world = try ecs.World.init(alloc, .{ .threads = 0 });
     defer world.deinit();
@@ -235,6 +244,22 @@ pub fn format(path: []const u8) !void {
     var out: std.Io.Writer.Allocating = .init(alloc);
     defer out.deinit();
     try scene.save(&world, &prefabs, &out.writer, .{ .diag = &diag });
+    const z = try std.fmt.allocPrintSentinel(alloc, "{s}", .{path}, 0);
+    if (!e.fileio.writeFile(z, out.written())) return error.WriteFailed;
+}
+
+fn formatStyle(path: []const u8, rel: []const u8) !void {
+    var disk: scene.DiskSource = .{ .root = "src/game" };
+    var store = scene.Store(terrain_mod.Style).init(alloc, disk.source());
+    defer store.deinit();
+    var diag: scene.Diag = .{};
+    const v = store.get(rel, &diag) catch |err| {
+        std.debug.print("{s}\n", .{diag.message()});
+        return err;
+    };
+    var out: std.Io.Writer.Allocating = .init(alloc);
+    defer out.deinit();
+    try scene.Store(terrain_mod.Style).writeText(&out.writer, v);
     const z = try std.fmt.allocPrintSentinel(alloc, "{s}", .{path}, 0);
     if (!e.fileio.writeFile(z, out.written())) return error.WriteFailed;
 }

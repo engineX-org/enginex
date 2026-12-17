@@ -1,7 +1,7 @@
 //! Writing prefab files: the canonical text of a prefab, and an instance's values folded back into the
 //! prefab it came from.
 //!
-//!     try scene.savePrefab(&prefabs, "prefabs/lantern.zon", &writer, .{});   // load -> save, same bytes
+//!     try scene.savePrefab(&prefabs, "prefabs/lantern.scene", &writer, .{});   // load -> save, same bytes
 //!     try scene.applyToPrefab(&world, &prefabs, lantern, &writer, .{});      // the instance's values
 //!
 //! Both write only what the file itself says: a node written over a base prefab (a variant, or a node
@@ -35,7 +35,7 @@ const Prefabs = prefab.Prefabs;
 const Template = prefab.Template;
 const TemplateNode = prefab.TemplateNode;
 
-pub const SaveError = error{ WriteFailed, UnsavedReference, PrefabNotFound, MissingNode, OutOfMemory };
+pub const SaveError = error{ WriteFailed, UnsavedReference, PrefabNotFound, MissingNode, StalePrefab, OutOfMemory };
 
 pub const Options = struct {
     diag: ?*Diag = null,
@@ -66,7 +66,9 @@ pub fn saveTemplate(prefabs: *Prefabs, t: *const Template, w: *Writer, opts: Opt
 /// (and of every file layered on it, since those list only differences). Fields of the entities that
 /// equal the prefab's are left out as usual. An entity that points at an entity outside the instance
 /// cannot be written (`error.UnsavedReference`), and a node of the prefab whose entity is gone is
-/// `error.MissingNode`: a prefab file cannot delete its own nodes this way.
+/// `error.MissingNode`: a prefab file cannot delete its own nodes this way. The instance matches the
+/// prefab's nodes by index, so when the file (or one it is layered on) changed on disk since `prefabs`
+/// read it the answer is `error.StalePrefab`: reload the scene first.
 pub fn applyToPrefab(world: *ecs.World, prefabs: *Prefabs, root: Entity, w: *Writer, opts: Options) SaveError!void {
     var scratch: Diag = .{};
     const diag = opts.diag orelse &scratch;
@@ -81,6 +83,10 @@ pub fn applyToPrefab(world: *ecs.World, prefabs: *Prefabs, root: Entity, w: *Wri
             return error.PrefabNotFound;
         },
     };
+    if (prefabs.isStale(link.path)) {
+        diag.print("{s}: error: the prefab file changed on disk after this scene loaded it; reload the scene before applying", .{link.path});
+        return error.StalePrefab;
+    }
     const gpa = prefabs.gpa;
     const ents = try gpa.alloc(Entity, t.nodes.len);
     defer gpa.free(ents);
@@ -304,6 +310,26 @@ const State = struct {
         return any;
     }
 
+    /// `.removed_children = .{ 3, .{ 7, 2 } },` for the nodes the block with local id `local` deletes.
+    fn writeRemoved(s: *State, w: *Writer, local: u32, indent: []const u8) SaveError!void {
+        var first = true;
+        for (s.t.removed) |r| {
+            if (r.block != local) continue;
+            if (first) try w.print("{s}.removed_children = .{{ ", .{indent}) else try w.writeAll(", ");
+            first = false;
+            if (r.key.len == 1) try w.print("{d}", .{r.key[0]}) else {
+                try w.writeAll(".{ ");
+                for (r.key, 0..) |k, x| try w.print("{s}{d}", .{ if (x > 0) ", " else "", k });
+                try w.writeAll(" }");
+            }
+        }
+        if (!first) try w.writeAll(" },\n");
+    }
+
+    fn hasRemoved(s: *State) bool {
+        return s.t.removed.len > 0;
+    }
+
     fn writeChildren(s: *State, w: *Writer, block: usize, indent: []const u8) SaveError!void {
         var body: std.Io.Writer.Allocating = .init(s.gpa);
         defer body.deinit();
@@ -371,7 +397,7 @@ fn write(prefabs: *Prefabs, t: *const Template, inst: ?Instance, w: *Writer, dia
         var kids: std.Io.Writer.Allocating = .init(gpa);
         defer kids.deinit();
         if (has_children) try st.writeChildren(&kids.writer, 0, "    ");
-        if (!other and kids.written().len == 0) {
+        if (!other and kids.written().len == 0 and !st.hasRemoved()) {
             if (lines.items.len == 0) return w.writeAll(".{ .version = 1, .components = .{} }\n") catch error.WriteFailed;
             // The lines are indented for the long form; the compact form has them one level in.
             try w.writeAll(".{ .version = 1, .components = .{\n");
@@ -386,6 +412,7 @@ fn write(prefabs: *Prefabs, t: *const Template, inst: ?Instance, w: *Writer, dia
         try w.writeAll(".{\n    .version = 1,\n");
         try w.writeAll(head.written());
         if (lines.items.len > 0) try w.print("    .components = .{{\n{s}    }},\n", .{lines.items});
+        try st.writeRemoved(w, t.nodes[0].key[0], "    ");
         try w.writeAll(kids.written());
         try w.writeAll("}\n");
         return;
@@ -397,6 +424,7 @@ fn write(prefabs: *Prefabs, t: *const Template, inst: ?Instance, w: *Writer, dia
         const base = try st.baseOf(j);
         try w.print("        .{{\n            .local = {d},\n", .{n.key[0]});
         _ = try st.writeBody(w, j, base, "            ", true, null);
+        try st.writeRemoved(w, n.key[0], "            ");
         try st.writeChildren(w, j, "            ");
         try w.writeAll("        },\n");
     }

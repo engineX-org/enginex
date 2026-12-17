@@ -13,6 +13,7 @@ const host_mod = @import("host.zig");
 const fields = @import("fields.zig");
 const panels = @import("panels.zig");
 const console = @import("console.zig");
+const focus = @import("focus.zig");
 
 const Vec2 = m.Vec2;
 const Editor = state.Editor;
@@ -39,6 +40,7 @@ pub fn sceneView(ed: *Editor) void {
         return;
     }
     defer c.igEnd();
+    tabBar(ed);
     const pos = c.igGetCursorScreenPos();
     const avail = c.igGetContentRegionAvail();
     if (avail.x < 8 or avail.y < 8) {
@@ -87,6 +89,7 @@ pub fn sceneView(ed: *Editor) void {
 
     // ---- camera: wheel zooms around the cursor, middle button or Space+left drags
     if (hovered and io.*.MouseWheel != 0) {
+        ed.cam_move.cancel();
         const before = world_mouse;
         ed.cam.zoom = std.math.clamp(ed.cam.zoom * std.math.pow(f32, 1.12, io.*.MouseWheel), 0.01, 40);
         const after = ed.scene.toWorld(ed.cam, mp.x, mp.y);
@@ -95,6 +98,7 @@ pub fn sceneView(ed: *Editor) void {
     const space = c.igIsKeyDown(c.ImGuiKey_Space);
     if (c.igIsItemActive() and (c.igIsMouseDragging(c.ImGuiMouseButton_Middle, 0) or (space and c.igIsMouseDragging(c.ImGuiMouseButton_Left, 0)) or c.igIsMouseDragging(c.ImGuiMouseButton_Right, 0))) {
         const d = io.*.MouseDelta;
+        ed.cam_move.cancel();
         ed.cam.center = ed.cam.center.sub(.{ .x = d.x / ed.cam.zoom, .y = d.y / ed.cam.zoom });
     }
 
@@ -125,7 +129,6 @@ pub fn sceneView(ed: *Editor) void {
         }
     }
     updateDrag(ed, world_mouse, mp);
-    if (hovered and c.igIsKeyPressed(c.ImGuiKey_F) and !io.*.WantTextInput) frameSelected(ed);
 
     // ---- overlays
     c.ImDrawList_PushClipRect(dl, pos, ig.v2(pos.x + avail.x, pos.y + avail.y), true);
@@ -198,36 +201,52 @@ fn placeCamera(ed: *Editor) void {
     }
 }
 
+/// Moves the camera to the selected entity and zooms to fit it (F, double click in the Hierarchy).
 pub fn frameSelected(ed: *Editor) void {
-    const e = ed.doc.selectedEntity() orelse return;
-    var list: host_mod.ShapeList = .{};
-    shapesOf(ed, e, &list);
-    if (list.len == 0) return;
-    var b = list.items[0].bounds();
-    for (list.slice()[1..]) |s| {
-        const sb = s.bounds();
-        const lo = Vec2{ .x = @min(b.pos.x, sb.pos.x), .y = @min(b.pos.y, sb.pos.y) };
-        const hi = Vec2{ .x = @max(b.end().x, sb.end().x), .y = @max(b.end().y, sb.end().y) };
-        b = .{ .pos = lo, .size = hi.sub(lo) };
+    const sid = ed.doc.selected orelse return;
+    focusEntity(ed, sid, true);
+}
+
+/// Pans the camera to entity `sid`. With `fit` it also zooms to fit the entity's bounds; without it
+/// the zoom stays. An entity with no bounds is centred on its transform either way.
+pub fn focusEntity(ed: *Editor, sid: u32, fit: bool) void {
+    const f = ed.doc.focusOf(sid) orelse return;
+    const view = Vec2{ .x = ed.scene.size.x, .y = ed.scene.size.y };
+    if (fit and f.bounds != null) focus.fit(ed.cam, &ed.cam_move, f.bounds.?, view) else focus.centerOn(ed.cam, &ed.cam_move, f.center);
+}
+
+/// The tabs over the Scene view: one per open file. Clicking one switches to it (next frame), the
+/// cross closes a prefab or scene tab.
+fn tabBar(ed: *Editor) void {
+    const doc = &ed.doc;
+    if (!c.igBeginTabBar("##scene_tabs", c.ImGuiTabBarFlags_AutoSelectNewTabs | c.ImGuiTabBarFlags_FittingPolicyScroll)) return;
+    defer c.igEndTabBar();
+    const n = doc.tabCount();
+    for (0..n) |i| {
+        var lb: [200]u8 = undefined;
+        const path = doc.tabPath(i);
+        const label = ig.labelf(&lb, "{s}{s}###tab{d}", .{ std.fs.path.basename(path), if (doc.tabDirty(i)) "*" else "", i });
+        var keep_open = true;
+        var flags: c.ImGuiTabItemFlags = 0;
+        if (ed.tab_sync and i == doc.active_tab) flags |= c.ImGuiTabItemFlags_SetSelected;
+        if (c.igBeginTabItem(label.ptr, if (i == 0) null else &keep_open, flags)) {
+            if (i != doc.active_tab and !ed.tab_sync) ed.tab_switch = i;
+            c.igEndTabItem();
+        }
+        if (c.igIsItemHovered(0)) {
+            var tb: [200]u8 = undefined;
+            c.igSetTooltip(ig.labelf(&tb, "{s}{s}", .{ path, if (doc.tabKind(i) == .prefab) "  (prefab: one instance, Ctrl+S writes the file)" else "" }).ptr);
+        }
+        if (!keep_open) ed.tab_close = i;
     }
-    ed.cam.center = b.center();
-    const ext = @max(@max(b.size.x, b.size.y), 40);
-    ed.cam.zoom = std.math.clamp(@min(ed.scene.size.x, ed.scene.size.y) / (ext * 3), 0.1, 6);
+    ed.tab_sync = false;
 }
 
 // ---------------------------------------------------------------------------- shapes and picking
 
 /// The outlines of an entity: what the game says, else a point at its transform.
 pub fn shapesOf(ed: *Editor, e: ecs.Entity, out: *host_mod.ShapeList) void {
-    if (ed.doc.host.shapes) |f| f(ed.doc.host.ctx, e, out);
-    if (out.len > 0) return;
-    const doc = &ed.doc;
-    const entry = doc.entryIndex("Transform2D") orelse return;
-    const b = doc.world().componentBytes(e, doc.reg.ids[entry]) orelse return;
-    const loc = fields.locate(&doc.reg.entries[entry].fields, "pos") orelse return;
-    var p: Vec2 = undefined;
-    @memcpy(std.mem.asBytes(&p), b[loc.offset..][0..8]);
-    out.add(.{ .kind = .marker, .geom = .{ .point = p } });
+    ed.doc.shapesOf(e, out);
 }
 
 fn pickAll(ed: *Editor, p: Vec2, out: *std.ArrayList(state.Hit)) void {

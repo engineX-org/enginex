@@ -1,4 +1,4 @@
 .{ .version = 1, .components = .{
     .Solid = .{ .one_way = true, .occluder = false },
-    .Terrain = .{ .region = .beam },
+    .Terrain = .{ .style = "styles/plank.style" },
 } }
