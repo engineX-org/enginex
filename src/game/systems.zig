@@ -172,6 +172,7 @@ fn planks(q: ecs.Query(.{*comps.Plank}), gr: GameRes) void {
     const g = gr.get().g;
     if (!g.bridge_gone) return;
     const dt = q.world.dt;
+    g.rope_t += dt;
     var it = q.chunks();
     while (it.next()) |ch| {
         for (ch.slice(comps.Plank)) |*pl| {

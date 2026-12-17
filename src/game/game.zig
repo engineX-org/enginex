@@ -121,6 +121,9 @@ pub const Game = struct {
 
     // bridge, secrets, hazards
     bridge_gone: bool = false,
+    /// Seconds since the collapse, and the start delay of each rope end (left, right).
+    rope_t: f32 = 0,
+    rope_delay: [2]f32 = .{ 0, 0 },
     veil_a: f32 = 1,
     rock_t: f32 = 0,
 
@@ -250,6 +253,9 @@ pub const Game = struct {
         }
         w.destroy(bridge);
         g.bridge_gone = true;
+        g.rope_t = 0;
+        // Fixed, not drawn from g.rng, so the collapse leaves the random sequence untouched.
+        g.rope_delay = .{ 0.08, 0.27 };
         g.shake(0.8);
         g.sfx("collapse", 0);
         var pit = w.query(.{*comps.Plank}).chunks();
