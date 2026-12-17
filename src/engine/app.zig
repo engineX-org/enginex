@@ -42,10 +42,16 @@ pub const Config = struct {
     headless: bool = false,
     audio: bool = true,
     bench: ?Bench = null,
+    /// Deterministic frames for screenshot runs: every rendered frame runs exactly one tick, the
+    /// wall clock is ignored, the render alpha is 1 and the profiler clock advances by one tick
+    /// per frame. Two runs with the same seed and inputs draw the same images.
+    lockstep: bool = false,
+    /// The render graph: the embedded text and, in Debug builds, a file to load and watch.
+    render_graph: gfx.GraphSource,
 };
 
 var game: Game = undefined;
-var cfg: Config = .{};
+var cfg: Config = undefined;
 var acc: f64 = 0;
 var last: u64 = 0;
 pub var time_scale: f32 = 1.0;
@@ -115,11 +121,13 @@ pub fn setFullscreen(on: bool) void {
 
 fn initCb() callconv(.c) void {
     stm.setup();
-    gfx.init();
+    gfx.hot_reload = gfx.hot_reload and !cfg.lockstep;
+    gfx.init(cfg.render_graph);
     audio.init(cfg.audio);
     input.gamepad.init(true);
     game.init(game.ctx);
     last = stm.now();
+    if (cfg.lockstep) prof.useFixedClock(1_000_000_000);
 }
 
 fn frameCb() callconv(.c) void {
@@ -130,7 +138,11 @@ fn frameCb() callconv(.c) void {
     var dt = stm.sec(stm.diff(now, last));
     last = now;
     if (dt > 0.25) dt = 0.25;
-    acc += dt;
+    if (cfg.lockstep) {
+        dt = TICK;
+        acc = TICK;
+        prof.advanceClock(16_666_667);
+    } else acc += dt;
     while (acc >= TICK) {
         acc -= TICK;
         const zt = prof.zone("tick");
@@ -142,7 +154,8 @@ fn frameCb() callconv(.c) void {
     }
     const zr = prof.zone("render.record");
     gfx.beginFrame();
-    game.render(game.ctx, @floatCast(acc / TICK), @floatCast(dt));
+    // Lockstep draws the state of the tick that just ran, not a blend with the one before.
+    game.render(game.ctx, if (cfg.lockstep) 1.0 else @floatCast(acc / TICK), @floatCast(dt));
     zr.end();
     const zs = prof.zone("render.submit");
     gfx.endFrame();
@@ -177,6 +190,7 @@ pub fn run(g: Game, c: Config) u8 {
         stm.setup();
         gfx.headless = true;
         gfx.setHeadlessSize(1280, 720);
+        if (!gfx.initHeadless(c.render_graph)) return 1;
         audio.init(false);
         game.init(game.ctx);
         while (!quit_requested) {

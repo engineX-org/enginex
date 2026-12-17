@@ -44,6 +44,11 @@ const LAYERS = [_]Layer{
     .{ .fog = .{ .mine = true, .color = Color.rgba(0.16, 0.2, 0.27, 0.42), .depth = 0.6 } },
 };
 
+/// A name that is not in render.zon is a bug in the game or the graph, so stop.
+fn set(name: []const u8, value: anytype) void {
+    gfx.setUniform(name, value) catch |err| std.debug.panic("render: cannot set uniform {s}: {s}", .{ name, @errorName(err) });
+}
+
 pub fn draw(g: *Game, alpha: f32) void {
     // The brain's view for this frame; this also sets the world view of gfx.
     const cam = e.camera.viewForRender(&g.world, alpha).eye();
@@ -52,7 +57,7 @@ pub fn draw(g: *Game, alpha: f32) void {
     const mine_k = m.clamp01((cam.y - level.MINE_TOP_Y * T) / (4.0 * T) + 0.5);
 
     // ---------------------------------------------------------------- background
-    const bg = &gfx.bg;
+    const bg = gfx.layer("bg");
     bg.rect(.{ .size = vs }, Color.hex("aeb8c8").lerp(Color.hex("1c2230"), mine_k));
     for (LAYERS) |layer| {
         switch (layer) {
@@ -72,7 +77,7 @@ pub fn draw(g: *Game, alpha: f32) void {
             },
             .fog => |F| {
                 const a = if (F.mine) mine_k else 1.0 - mine_k;
-                gfx.addFog(.{ .color = F.color, .depth = F.depth, .speed = 0.01 + F.depth * 0.02, .alpha = a });
+                bg.fog(.{ .color = F.color, .depth = F.depth, .speed = 0.01 + F.depth * 0.02, .alpha = a });
             },
         }
     }
@@ -83,13 +88,13 @@ pub fn draw(g: *Game, alpha: f32) void {
         const pulse = 0.5 + 0.5 * @sin(g.alarm_t * 5.0);
         tint = tint.lerp(Color.rgb(0.95, 0.45, 0.42), 0.25 + 0.2 * pulse);
     }
-    gfx.canvas_modulate = tint;
+    set("composite.modulate", tint);
     // Keep the hero readable in the dark: cancel most of the world tint on them (brightness only).
     const lum = tint.r * 0.3 + tint.g * 0.59 + tint.b * 0.11;
     const lk = m.lerp(1.0 / lum, 1.0, 0.12);
     const lift = Color.rgb(lk, lk, lk);
 
-    const cv = &gfx.world;
+    const cv = gfx.layer("world");
     cv.lit = true;
     const w = &g.world;
     const hero = g.hero();
@@ -279,10 +284,11 @@ pub fn draw(g: *Game, alpha: f32) void {
     }
 
     // ---------------------------------------------------------------- foreground + post
-    g.fg.draw(&gfx.fg, cam, vs, Color.white.lerp(Color.rgb(0.7, 0.75, 0.85), mine_k));
+    g.fg.draw(gfx.layer("fg"), cam, vs, Color.white.lerp(Color.rgb(0.7, 0.75, 0.85), mine_k));
     const low: f32 = if (hero.h.hp == 1) 1.0 else 0.0;
-    gfx.post_params.danger = low * (0.55 + 0.45 * @sin(g.alarm_t * 4.0));
+    set("post.danger", low * (0.55 + 0.45 * @sin(g.alarm_t * 4.0)));
     const hero_screen = ppos.add(v2(0, -44)).sub(cam).add(vs.scale(0.5));
-    gfx.post_params.hero_uv = v2(hero_screen.x / vs.x, hero_screen.y / vs.y);
-    gfx.post_params.darkness = m.lerp(0.16, 0.5, mine_k);
+    set("post.hero_uv", v2(hero_screen.x / vs.x, hero_screen.y / vs.y));
+    set("post.darkness", m.lerp(0.16, 0.5, mine_k));
+    set("final.intensity", 0.75);
 }

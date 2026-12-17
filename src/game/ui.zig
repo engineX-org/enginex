@@ -72,7 +72,7 @@ fn plate(cv: *gfx.Canvas, r: Rect, a: f32) void {
 
 pub fn draw(g: *Game) void {
     const u = &g.ui;
-    const cv = &gfx.hud;
+    const cv = gfx.layer("hud");
     const W = gfx.view_w;
     const H = gfx.view_h;
     const p = g.hero().h;

@@ -196,6 +196,22 @@ pub fn build(b: *std.Build) !void {
     ecs_bench_run.expectExitCode(0);
     b.step("ecs-bench", "ECS benchmark report in zig-out/bench/ecs.json").dependOn(&ecs_bench_run.step);
 
+    // Manual check of two render graph outputs (a window with a split view).
+    const split_mod = b.createModule(.{
+        .root_source_file = b.path("src/split_demo.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "engine", .module = courier.engine_mod }},
+    });
+    const split_demo = b.addExecutable(.{ .name = "split-demo", .root_module = split_mod });
+    for (shader_steps) |s| split_demo.step.dependOn(s);
+    b.installArtifact(split_demo);
+    const split_run = b.addRunArtifact(split_demo);
+    split_run.setCwd(b.path("."));
+    split_run.addPassthruArgs();
+    b.step("split-demo", "Open a window with two render graph outputs").dependOn(&split_run.step);
+
     // Compile the whole engine, the game and the engine unit tests for other operating systems
     // and CPUs, without running them. Windows links fully. Linux stops at objects because
     // linking needs the X11, GL, Xcursor and ALSA libraries of a Linux sysroot.
@@ -245,6 +261,7 @@ pub fn build(b: *std.Build) !void {
     // Regression tier: the autopilot plays Chapter I headless and exits non-zero on a stuck step.
     const test_step = b.step("test", "Headless autopilot and mechanics probes, plus engine unit tests");
     const unit = b.addTest(.{ .root_module = courier.engine_mod });
+    for (shader_steps) |s| unit.step.dependOn(s);
     test_step.dependOn(&b.addRunArtifact(unit).step);
 
     // The ECS tests also run with the other entity width, so both configurations stay green.

@@ -41,8 +41,9 @@ pub const Camera2D = struct {
     blend_in: Blend = .cut,
     /// Which brain output shows this camera (`CameraBrain.outputs`). Output 0 is the main view.
     output: u8 = 0,
-    /// Bit set of world layers this camera shows. The brain copies it into the `View` so a renderer
-    /// that sorts its draws into layers can filter; `gfx` draws every layer for now.
+    /// Bit set of layers this camera shows. Bit `i` is layer `i` of the render graph (the order of
+    /// its `layers` list). The brain copies it into the `View`; `gfx` skips the canvas passes of
+    /// layers that are off.
     layer_mask: u32 = all_layers,
     /// Engine state.
     rt: Runtime = .{},

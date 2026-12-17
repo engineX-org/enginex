@@ -27,6 +27,8 @@ zig build test                                  # engine unit tests, autopilot (
 zig build run -- --headless --autopilot=full    # one regression run, exits 1 when a step gets stuck
 zig build run -- --headless --probe=jump_probe  # jump heights, compared with the Godot build
 zig build run -- --autopilot=full --shots=/abs/dir   # windowed run that saves screenshots
+zig build run -- --autopilot=full --seed=1 --lockstep --shots=/abs/dir   # same, identical images every run
+zig build split-demo                            # two render graph outputs in one window
 zig build -Doptimize=ReleaseFast bench          # headless profile report in zig-out/bench/headless.json
 zig-out/bin/bench-compare a.json b.json         # compare two reports, exit 1 on regression
 zig build -Doptimize=ReleaseFast                # release binary in zig-out/bin/courier
@@ -35,7 +37,8 @@ zig build test-ecs                              # only the ECS tests, both entit
 zig build check-cross                           # compile engine, game and tests for Windows and Linux
 ```
 
-`--seed=N` fixes the random seed. `--log=<file>` writes the autopilot trace.
+`--lockstep` runs exactly one tick per rendered frame and ignores the wall clock, so
+screenshot runs repeat byte for byte. `--seed=N` fixes the random seed. `--log=<file>` writes the autopilot trace.
 `--assets=<dir>`
 points at the Godot project when the binary does not run from `engine/`.
 
@@ -61,13 +64,126 @@ with physics interpolation on. `Engine.time_scale` (hit-stop) scales the tick
 delta, not the
 tick rate, as in Godot.
 
-A frame renders in this order. The background layer draws first. The world layer
-draws into an
-albedo target and a lit mask. Scene lights add into a light buffer, with hard
-shadows from the
-level rectangles. A composite pass applies the canvas tint and the lights. The
-foreground layer,
-the post shader and the glow chain follow. The HUD draws last on the swapchain.
+A frame is recorded first and drawn second. The game draws into named layers
+(`gfx.layer("world")`). At the end of the frame the render graph draws them. The
+graph is a data file, `src/game/render.zon` for Courier, described below.
+
+## Render graph
+
+`src/engine/rendergraph/` turns a `.zon` file into the frame pipeline. `gfx.zig`
+runs it. The file lists layers, render targets and passes. Courier's file
+reproduces the old fixed chain: background, lit world (two targets), lights,
+composite, foreground, post, a four level glow chain, then the window and the HUD.
+
+```zig
+.{
+    .layers = .{ .{ .name = "bg" }, .{ .name = "world" }, .{ .name = "hud" } },
+    .targets = .{
+        .{ .name = "scene", .clear = .{ 0, 0, 0, 1 } },                // rgba8, scale 1.0
+        .{ .name = "glow", .format = .rgba16f, .scale = 0.5 },         // half size
+    },
+    .passes = .{
+        .{ .name = "bg", .kind = .{ .canvas = .{ .layer = "bg", .space = .screen, .targets = .{"scene"} } } },
+        .{ .name = "post", .kind = .{ .fullscreen = .{ .effect = "post", .target = "glow",
+            .inputs = .{.{ .slot = "screen", .target = "scene" }} } } },
+        .{ .name = "final", .kind = .{ .present = .{ .effect = "bloom_final", .layers = .{"hud"}, .inputs = ... } } },
+    },
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `layers` | Names the game draws into. List order gives the bit in `Camera2D.layer_mask`. `.per_output = true` gives each output its own canvas. |
+| `targets` | `format` (`rgba8`, `rgba16f`, `rgba32f`, `r8`, `rg8`, `r16f`, `rg16f`), `scale` of the output size (default 1.0) or fixed `size = .{ w, h }`, optional `clear`. |
+| `canvas` pass | Draws a layer into 1 target, or 2 for the lit world (colour and lit mask). `space` is `.screen` or `.world` (the view of the output). |
+| `lights` pass | Draws `gfx.lights` and `gfx.occluders` additively into a target. |
+| `fullscreen` pass | Runs an effect over a target. `inputs` bind targets to the effect's texture slots. `set` gives initial uniform values. `blend` overrides the effect's blend. |
+| `present` pass | The last pass. Runs an effect onto the window, then draws `layers` in screen space. |
+
+Rules the compiler checks, with the pass and field in the message: names exist,
+effect slots are all bound, a pass does not sample its own target, a target is
+written before it is read, and a pass that covers only part of a target
+(canvas, lights, blending) needs a `clear` colour on a target it writes first.
+Parse errors come from `std.zon` with file, line and column.
+
+Games set values by name: `try gfx.setUniform("post.danger", 0.4)`, with
+`"<pass name>.<field>"`. The value is a float, `Vec2`, `Color` or float array
+and keeps until set again. An unknown name or a wrong size is an error.
+Fields the engine fills (flip, time, texel size, camera) are not settable.
+
+Built-in effects:
+
+| Effect | Fields you can set |
+|---|---|
+| `composite` | `modulate` (canvas tint) |
+| `post` | `vignette`, `grain`, `danger`, `darkness`, `hero_uv`, `fringe` |
+| `bloom_down` | `texel`, `bright_pass` |
+| `bloom_blur` | `dir` (a direction, divided by the input size) |
+| `bloom_final` | `intensity` (glow strength) |
+| `fog` | inline only, see below |
+
+`Canvas.effect(id, params)` runs an inline effect over the canvas at that point
+of the draw order, so it can sit between sprites. `Canvas.fog(.{...})` does this for
+the fog bands between background plates.
+
+### Loading
+
+The engine takes the graph through `app.Config.render_graph`:
+
+```zig
+.render_graph = .{
+    .name = "render.zon",
+    .embedded = @embedFile("game/render.zon"),   // same parser, same schema
+    .path = "src/game/render.zon",               // Debug builds: load and watch this file
+},
+```
+
+Debug builds read `path` first and fall back to the embedded copy. They read the
+file once a second and compare its content. A file that fails to parse or
+validate is logged and the old graph keeps running. Other builds use only the
+embedded text. `--graph=<file>` replaces `path`. `--lockstep` turns the reload
+off. Headless runs load and check the graph too, so `zig build test` fails on
+a broken `render.zon`.
+
+### Outputs
+
+The passes run once for each `CameraBrain` output, with that output's view and
+viewport. `camera.viewForRender` hands them to `gfx`. Targets are sized from the
+output's pixels. A layer without `per_output` is recorded once and drawn by
+every output. `View.layer_mask` hides the canvas passes of layers whose bit is
+off. `zig build split-demo` opens a window with two outputs.
+
+### Backend
+
+The graph compiles once (and again when the outputs change) into a flat list of
+steps. No allocation happens per frame. Targets with the same size and format
+share an image when their lifetimes do not overlap. Consecutive steps that draw
+into the same targets without clearing share one GPU pass. Pipelines are built
+when the graph is loaded. Each pass has a profiler zone `gfx.<pass name>`.
+
+### Your own shader
+
+1. Write `src/engine/shaders/mine.glsl` with `@vs`, `@fs` and `@program`, and add
+   `"mine"` to `shader_names` in `build.zig`.
+2. Register it before `app.run`, with the names and slots from the generated
+   `mine.glsl.zig`:
+
+```zig
+const shd = @import("shaders/mine.glsl.zig");
+try gfx.registerEffect(.{
+    .name = "mine",
+    .kind = .fullscreen,
+    .textures = &.{.{ .name = "src", .view = shd.VIEW_src }},
+    .blocks = &.{.{ .stage = .fs, .slot = shd.UB_fs_params, .size = @sizeOf(shd.FsParams), .fields = &.{
+        .{ .name = "strength", .offset = @offsetOf(shd.FsParams, "strength"), .count = 1, .default = .{ 0.5, 0, 0, 0 } },
+    } }},
+    .shader = shd.mineShaderDesc,
+});
+```
+
+3. Use `.effect = "mine"` in a pass. A vertex shader with a `flip` block (as in
+   `post.glsl`) should add `.{ .stage = .vs, .slot = 0, .size = 16, .fields = &.{.{ .name = "flip", .offset = 0, .count = 1, .kind = .flip }} }`.
+   Field kinds `time`, `eye`, `per_texel` and `draw` ask the engine to fill the value.
 
 ## ECS
 

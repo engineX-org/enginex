@@ -7,6 +7,7 @@ pub const build_options = @import("build_options");
 
 pub const math = @import("math.zig");
 pub const fileio = @import("fileio.zig");
+pub const rendergraph = @import("rendergraph/rendergraph.zig");
 pub const gfx = @import("gfx.zig");
 pub const text = @import("text.zig");
 pub const audio = @import("audio.zig");
@@ -29,5 +30,6 @@ test {
     _ = ecs;
     _ = physics;
     _ = camera;
+    _ = rendergraph;
     _ = @import("platform/paths.zig");
 }

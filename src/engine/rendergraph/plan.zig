@@ -1,0 +1,776 @@
+//! Compiles a `Graph` into a flat execution list for a number of outputs, and assigns the
+//! render targets to a small set of images. Nothing here touches the GPU, so tests run headless.
+//!
+//! Every output (one camera view, one split-screen part) runs all passes in order. The steps of
+//! output 0 come first. A target is one image per output, but images of equal size and format are
+//! shared by targets whose lifetimes do not overlap. Consecutive steps that draw into the same
+//! attachments without clearing share one GPU pass.
+const std = @import("std");
+const m = @import("../math.zig");
+const prof = @import("../profiler.zig");
+const schema = @import("schema.zig");
+const fx = @import("effects.zig");
+
+pub const max_outputs = 4;
+pub const max_layers = 32;
+pub const max_inputs = 8;
+pub const max_blocks = 2;
+pub const max_mrt = 2;
+
+pub const Diag = schema.Diag;
+pub const Format = schema.Format;
+
+/// Size of an image: relative to the pixel size of an output viewport, or fixed.
+pub const SizeKey = struct {
+    fixed: ?[2]u32 = null,
+    scale: f32 = 1,
+    /// Viewport size as a fraction of the window (0 when `fixed`).
+    vp_w: f32 = 1,
+    vp_h: f32 = 1,
+
+    pub fn eql(a: SizeKey, b: SizeKey) bool {
+        if (a.fixed != null or b.fixed != null) {
+            const fa = a.fixed orelse return false;
+            const fb = b.fixed orelse return false;
+            return fa[0] == fb[0] and fa[1] == fb[1];
+        }
+        return a.scale == b.scale and a.vp_w == b.vp_w and a.vp_h == b.vp_h;
+    }
+
+    /// Pixel size for a window of `fb_w` x `fb_h`.
+    pub fn pixels(k: SizeKey, fb_w: i32, fb_h: i32) [2]i32 {
+        if (k.fixed) |f| return .{ @intCast(f[0]), @intCast(f[1]) };
+        const w = viewportPx(k.vp_w, fb_w);
+        const h = viewportPx(k.vp_h, fb_h);
+        return .{ scaled(w, k.scale), scaled(h, k.scale) };
+    }
+
+    fn scaled(px: i32, s: f32) i32 {
+        const v: i32 = @intFromFloat(@floor(@as(f32, @floatFromInt(px)) * s));
+        return @max(1, v);
+    }
+};
+
+pub fn viewportPx(frac: f32, total: i32) i32 {
+    const v: i32 = @intFromFloat(@round(frac * @as(f32, @floatFromInt(total))));
+    return @max(1, v);
+}
+
+/// One image of the pool.
+pub const Slot = struct {
+    size: SizeKey,
+    format: Format,
+};
+
+pub const AttachUse = struct {
+    slot: u16,
+    /// Clear colour when this step starts the pass and the target is first written this frame.
+    clear: ?[4]f32 = null,
+};
+
+pub const InputUse = struct {
+    /// View slot in the shader.
+    view: u8,
+    slot: u16,
+};
+
+pub const CanvasStep = struct {
+    /// Index into `Plan.canvas_ids`: layer * max_outputs + output (0 for shared layers).
+    canvas: u16,
+    layer_bit: u32,
+    space: schema.Space,
+    n_targets: u8,
+    targets: [max_mrt]AttachUse,
+};
+
+/// Whether a camera with `mask` shows the layer of this canvas step.
+pub fn visible(cs: CanvasStep, mask: u32) bool {
+    return cs.layer_bit & mask != 0;
+}
+
+pub const LightsStep = struct {
+    target: AttachUse,
+};
+
+pub const FullscreenStep = struct {
+    effect: u16,
+    blend: fx.BlendMode,
+    target: AttachUse,
+    n_inputs: u8,
+    inputs: [max_inputs]InputUse,
+};
+
+pub const PresentStep = struct {
+    effect: u16,
+    blend: fx.BlendMode,
+    n_inputs: u8,
+    inputs: [max_inputs]InputUse,
+    /// Canvas ids drawn on top.
+    n_overlay: u8,
+    overlay: [4]u16,
+    first: bool,
+    last: bool,
+};
+
+pub const Step = struct {
+    output: u8,
+    /// Index in `Graph.passes`.
+    pass: u16,
+    zone: u16,
+    /// This step starts a GPU pass / ends it. Offscreen steps only; a present step is its own pass.
+    begin: bool = true,
+    end: bool = true,
+    data: Data,
+
+    pub const Data = union(enum) {
+        canvas: CanvasStep,
+        lights: LightsStep,
+        fullscreen: FullscreenStep,
+        present: PresentStep,
+    };
+};
+
+/// The values of one uniform block of a pass (what the game sets), as raw floats.
+pub const BlockValues = struct {
+    effect_block: u8,
+    data: []align(16) u8,
+};
+
+pub const PassInfo = struct {
+    name: []const u8,
+    effect: ?u16,
+    blocks: []BlockValues,
+};
+
+pub const UniformDecl = struct {
+    /// "<pass>.<field>".
+    name: []const u8,
+    pass: u16,
+    block: u8,
+    field: u8,
+};
+
+pub const Plan = struct {
+    arena: std.heap.ArenaAllocator,
+    steps: []Step,
+    slots: []Slot,
+    passes: []PassInfo,
+    uniforms: []UniformDecl,
+    layers: []const schema.Layer,
+    /// Canvas ids that some step draws. Index = layer * max_outputs + output.
+    canvas_used: [max_layers * max_outputs]bool,
+    outputs: u8,
+    viewports: [max_outputs]m.Rect,
+
+    pub fn deinit(p: *Plan) void {
+        p.arena.deinit();
+    }
+
+    pub fn layerIndex(p: *const Plan, name: []const u8) ?u8 {
+        for (p.layers, 0..) |l, i| if (std.mem.eql(u8, l.name, name)) return @intCast(i);
+        return null;
+    }
+
+    pub const SetError = error{ UnknownUniform, WrongSize };
+
+    /// Sets a user field by "<pass>.<field>". `vals` has the field's float count.
+    pub fn setUniform(p: *Plan, reg: []const fx.EffectDesc, name: []const u8, vals: []const f32) SetError!void {
+        for (p.uniforms) |u| {
+            if (!std.mem.eql(u8, u.name, name)) continue;
+            const pi = p.passes[u.pass];
+            const f = reg[pi.effect.?].blocks[pi.blocks[u.block].effect_block].fields[u.field];
+            if (vals.len != f.count) return error.WrongSize;
+            const dst = pi.blocks[u.block].data;
+            for (vals, 0..) |v, i| {
+                const at = f.offset + i * 4;
+                const x = v * f.scale;
+                @memcpy(dst[at..][0..4], std.mem.asBytes(&x));
+            }
+            return;
+        }
+        return error.UnknownUniform;
+    }
+
+    /// Reads a user field back (what `setUniform` or the graph put there, before the scale).
+    pub fn getUniform(p: *const Plan, reg: []const fx.EffectDesc, name: []const u8, out: *[4]f32) ?u8 {
+        for (p.uniforms) |u| {
+            if (!std.mem.eql(u8, u.name, name)) continue;
+            const pi = p.passes[u.pass];
+            const f = reg[pi.effect.?].blocks[pi.blocks[u.block].effect_block].fields[u.field];
+            const src = pi.blocks[u.block].data;
+            for (0..f.count) |i| {
+                var x: f32 = 0;
+                @memcpy(std.mem.asBytes(&x), src[f.offset + i * 4 ..][0..4]);
+                out[i] = if (f.scale != 0) x / f.scale else x;
+            }
+            return f.count;
+        }
+        return null;
+    }
+
+    /// Copies user values of `old` into this plan for every uniform with the same name and size.
+    pub fn inheritUniforms(p: *Plan, reg: []const fx.EffectDesc, old: *const Plan) void {
+        var tmp: [4]f32 = undefined;
+        for (p.uniforms) |u| {
+            const n = old.getUniform(reg, u.name, &tmp) orelse continue;
+            p.setUniform(reg, u.name, tmp[0..n]) catch {};
+        }
+    }
+};
+
+pub const Options = struct {
+    /// Share images between targets with disjoint lifetimes.
+    alias: bool = true,
+    /// Merge consecutive steps with the same attachments into one GPU pass.
+    merge: bool = true,
+};
+
+const Err = error{ InvalidGraph, OutOfMemory };
+
+fn find(comptime T: type, items: []const T, name: []const u8) ?usize {
+    for (items, 0..) |it, i| if (std.mem.eql(u8, it.name, name)) return i;
+    return null;
+}
+
+fn names(comptime T: type, items: []const T, d: *Diag) void {
+    d.print(" (known:", .{});
+    for (items) |it| d.print(" {s}", .{it.name});
+    d.print(")", .{});
+}
+
+fn namesOfStrings(items: []const []const u8, d: *Diag) void {
+    d.print(" (known:", .{});
+    for (items) |it| d.print(" {s}", .{it});
+    d.print(")", .{});
+}
+
+const Use = struct { first: u32 = std.math.maxInt(u32), last: u32 = 0, written: bool = false };
+
+/// Validates `graph` against `reg` and builds the plan for the given output viewports.
+pub fn compile(
+    gpa: std.mem.Allocator,
+    file: []const u8,
+    graph: *const schema.Graph,
+    reg: []const fx.EffectDesc,
+    viewports: []const m.Rect,
+    diag: *Diag,
+    opt: Options,
+) Err!Plan {
+    const n_out: usize = viewports.len;
+    if (n_out == 0 or n_out > max_outputs) {
+        diag.print("{s}: {d} outputs, the engine runs 1 to {d}\n", .{ file, n_out, max_outputs });
+        return error.InvalidGraph;
+    }
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    errdefer arena.deinit();
+    const a = arena.allocator();
+    var ok = true;
+
+    // Layers, targets, pass names.
+    if (graph.layers.len > max_layers) {
+        diag.print("{s}: layers: {d} layers, at most {d} (one bit each in View.layer_mask)\n", .{ file, graph.layers.len, max_layers });
+        ok = false;
+    }
+    for (graph.layers, 0..) |l, i| {
+        if (find(schema.Layer, graph.layers[0..i], l.name) != null) {
+            diag.print("{s}: layers[{d}]: duplicate layer '{s}'\n", .{ file, i, l.name });
+            ok = false;
+        }
+    }
+    for (graph.targets, 0..) |t, i| {
+        if (find(schema.Target, graph.targets[0..i], t.name) != null) {
+            diag.print("{s}: targets[{d}]: duplicate target '{s}'\n", .{ file, i, t.name });
+            ok = false;
+        }
+        if (t.size == null and !(t.scale > 0)) {
+            diag.print("{s}: targets[{d}] '{s}': scale must be above 0\n", .{ file, i, t.name });
+            ok = false;
+        }
+        if (t.size) |s| if (s[0] == 0 or s[1] == 0) {
+            diag.print("{s}: targets[{d}] '{s}': size must not be 0\n", .{ file, i, t.name });
+            ok = false;
+        };
+    }
+    for (graph.passes, 0..) |p, i| {
+        if (find(schema.Pass, graph.passes[0..i], p.name) != null) {
+            diag.print("{s}: passes[{d}]: duplicate pass name '{s}'\n", .{ file, i, p.name });
+            ok = false;
+        }
+    }
+    if (graph.passes.len == 0 or graph.passes[graph.passes.len - 1].kind != .present) {
+        diag.print("{s}: passes: the last pass must be a 'present' pass\n", .{file});
+        ok = false;
+    }
+    for (graph.passes, 0..) |p, i| {
+        if (p.kind == .present and i + 1 != graph.passes.len) {
+            diag.print("{s}: passes[{d}] '{s}': only the last pass can be 'present'\n", .{ file, i, p.name });
+            ok = false;
+        }
+    }
+
+    // Per-pass checks and the per-target access order (one output; every output runs the same).
+    const nt = graph.targets.len;
+    const tgt_written = try gpa.alloc(bool, nt);
+    defer gpa.free(tgt_written);
+    @memset(tgt_written, false);
+
+    const P = struct {
+        file: []const u8,
+        graph: *const schema.Graph,
+        diag: *Diag,
+        ok: *bool,
+        written: []bool,
+        i: usize,
+        name: []const u8,
+
+        fn bad(c: @This(), comptime fmt: []const u8, args: anytype) void {
+            c.diag.print("{s}: passes[{d}] '{s}': " ++ fmt ++ "\n", .{ c.file, c.i, c.name } ++ args);
+            c.ok.* = false;
+        }
+
+        fn target(c: @This(), what: []const u8, name: []const u8) ?usize {
+            if (find(schema.Target, c.graph.targets, name)) |t| return t;
+            c.diag.print("{s}: passes[{d}] '{s}': {s} '{s}': unknown target", .{ c.file, c.i, c.name, what, name });
+            names(schema.Target, c.graph.targets, c.diag);
+            c.diag.print("\n", .{});
+            c.ok.* = false;
+            return null;
+        }
+
+        fn write(c: @This(), t: usize, partial: bool) void {
+            if (!c.written[t]) {
+                if (partial and c.graph.targets[t].clear == null) c.bad("target '{s}' is first drawn into by a pass that does not cover every pixel, so it needs a 'clear' colour", .{c.graph.targets[t].name});
+                c.written[t] = true;
+            }
+        }
+
+        fn effect(c: @This(), reg_: []const fx.EffectDesc, name: []const u8) ?u16 {
+            for (reg_, 0..) |e, i| if (std.mem.eql(u8, e.name, name)) {
+                if (e.kind != .fullscreen) {
+                    c.bad("effect '{s}' draws inside a canvas (Canvas.effect), not as a pass", .{name});
+                    return null;
+                }
+                return @intCast(i);
+            };
+            c.diag.print("{s}: passes[{d}] '{s}': unknown effect '{s}' (known:", .{ c.file, c.i, c.name, name });
+            for (reg_) |e| if (e.kind == .fullscreen) c.diag.print(" {s}", .{e.name});
+            c.diag.print(")\n", .{});
+            c.ok.* = false;
+            return null;
+        }
+
+        fn inputs(c: @This(), reg_: []const fx.EffectDesc, e: u16, ins: []const schema.TextureInput, out_target: ?usize) void {
+            const ed = reg_[e];
+            if (ins.len > max_inputs) c.bad("{d} inputs, at most {d}", .{ ins.len, max_inputs });
+            for (ins) |inp| {
+                var slot_ok = false;
+                for (ed.textures) |ts| if (std.mem.eql(u8, ts.name, inp.slot)) {
+                    slot_ok = true;
+                };
+                if (!slot_ok) {
+                    c.diag.print("{s}: passes[{d}] '{s}': effect '{s}' has no texture slot '{s}' (slots:", .{ c.file, c.i, c.name, ed.name, inp.slot });
+                    for (ed.textures) |ts| c.diag.print(" {s}", .{ts.name});
+                    c.diag.print(")\n", .{});
+                    c.ok.* = false;
+                }
+                if (c.target("input", inp.target)) |t| {
+                    if (!c.written[t]) c.bad("input '{s}' reads target '{s}' before any pass writes it", .{ inp.slot, inp.target });
+                    if (out_target != null and out_target.? == t) c.bad("input '{s}' reads target '{s}', which the pass also draws into", .{ inp.slot, inp.target });
+                }
+            }
+            for (ed.textures) |ts| {
+                var given = false;
+                for (ins) |inp| if (std.mem.eql(u8, ts.name, inp.slot)) {
+                    given = true;
+                };
+                if (!given) c.bad("effect '{s}' needs an input for slot '{s}'", .{ ed.name, ts.name });
+            }
+        }
+
+        fn constants(c: @This(), reg_: []const fx.EffectDesc, e: u16, set: []const schema.Constant) void {
+            for (set) |k| {
+                var found = false;
+                for (reg_[e].blocks) |b| for (b.fields) |f| {
+                    if (!std.mem.eql(u8, f.name, k.name)) continue;
+                    found = true;
+                    if (f.kind != .user and f.kind != .per_texel) {
+                        c.bad("field '{s}' is filled by the engine and cannot be set", .{k.name});
+                    } else if (f.count != k.value.len) {
+                        c.bad("field '{s}' takes {d} numbers, got {d}", .{ k.name, f.count, k.value.len });
+                    }
+                };
+                if (!found) {
+                    c.diag.print("{s}: passes[{d}] '{s}': effect '{s}' has no field '{s}' (fields:", .{ c.file, c.i, c.name, reg_[e].name, k.name });
+                    for (reg_[e].blocks) |b| for (b.fields) |f| if (f.kind == .user or f.kind == .per_texel) c.diag.print(" {s}", .{f.name});
+                    c.diag.print(")\n", .{});
+                    c.ok.* = false;
+                }
+            }
+        }
+    };
+
+    for (graph.passes, 0..) |p, i| {
+        const c = P{ .file = file, .graph = graph, .diag = diag, .ok = &ok, .written = tgt_written, .i = i, .name = p.name };
+        switch (p.kind) {
+            .canvas => |cp| {
+                if (find(schema.Layer, graph.layers, cp.layer) == null) {
+                    diag.print("{s}: passes[{d}] '{s}': unknown layer '{s}'", .{ file, i, p.name, cp.layer });
+                    names(schema.Layer, graph.layers, diag);
+                    diag.print("\n", .{});
+                    ok = false;
+                }
+                if (cp.targets.len == 0 or cp.targets.len > max_mrt) c.bad("'targets' needs 1 or {d} names, got {d}", .{ max_mrt, cp.targets.len });
+                var first_key: ?SizeKey = null;
+                for (cp.targets, 0..) |tn, k| {
+                    const t = c.target("target", tn) orelse continue;
+                    const key = targetKey(graph.targets[t], viewports[0]);
+                    if (first_key) |fk| {
+                        if (!fk.eql(key)) c.bad("targets '{s}' and '{s}' differ in size", .{ cp.targets[0], tn });
+                    } else first_key = key;
+                    if (k > 0 and std.mem.eql(u8, cp.targets[0], tn)) c.bad("target '{s}' listed twice", .{tn});
+                    c.write(t, true);
+                }
+            },
+            .lights => |lp| {
+                if (c.target("target", lp.target)) |t| c.write(t, true);
+            },
+            .fullscreen => |fp| {
+                const out_t = c.target("target", fp.target);
+                if (c.effect(reg, fp.effect)) |e| {
+                    c.inputs(reg, e, fp.inputs, out_t);
+                    c.constants(reg, e, fp.set);
+                    if (out_t) |t| {
+                        const blend = fp.blend orelse reg[e].blend;
+                        c.write(t, blend != .none);
+                    }
+                }
+            },
+            .present => |pp| {
+                if (c.effect(reg, pp.effect)) |e| {
+                    c.inputs(reg, e, pp.inputs, null);
+                    c.constants(reg, e, pp.set);
+                }
+                if (pp.layers.len > 4) c.bad("at most 4 overlay layers", .{});
+                for (pp.layers) |ln| if (find(schema.Layer, graph.layers, ln) == null) {
+                    diag.print("{s}: passes[{d}] '{s}': unknown layer '{s}'", .{ file, i, p.name, ln });
+                    names(schema.Layer, graph.layers, diag);
+                    diag.print("\n", .{});
+                    ok = false;
+                };
+            },
+        }
+    }
+    if (!ok) return error.InvalidGraph;
+
+    // ---- steps, one run of passes per output.
+    const np = graph.passes.len;
+    var steps = try a.alloc(Step, np * n_out);
+    const use = try gpa.alloc(Use, nt * n_out);
+    defer gpa.free(use);
+    @memset(use, .{});
+
+    // Target instance = output * nt + target. Slot assignment comes after the lifetimes are known.
+    // Steps hold the instance id in `slot` until then.
+    var canvas_used: [max_layers * max_outputs]bool = @splat(false);
+    var si: usize = 0;
+    for (0..n_out) |o| {
+        for (graph.passes, 0..) |p, pi| {
+            const idx: u32 = @intCast(si);
+            const zone = zoneFor(p.name);
+            var st = Step{ .output = @intCast(o), .pass = @intCast(pi), .zone = zone, .data = undefined };
+            switch (p.kind) {
+                .canvas => |cp| {
+                    const li = find(schema.Layer, graph.layers, cp.layer).?;
+                    const cid: u16 = @intCast(li * max_outputs + if (graph.layers[li].per_output) o else 0);
+                    canvas_used[cid] = true;
+                    var cs = CanvasStep{ .canvas = cid, .layer_bit = @as(u32, 1) << @intCast(li), .space = cp.space, .n_targets = @intCast(cp.targets.len), .targets = undefined };
+                    for (cp.targets, 0..) |tn, k| {
+                        const t = find(schema.Target, graph.targets, tn).?;
+                        cs.targets[k] = .{ .slot = @intCast(o * nt + t) };
+                        touch(use, o * nt + t, idx, true);
+                    }
+                    st.data = .{ .canvas = cs };
+                },
+                .lights => |lp| {
+                    const t = find(schema.Target, graph.targets, lp.target).?;
+                    touch(use, o * nt + t, idx, true);
+                    st.data = .{ .lights = .{ .target = .{ .slot = @intCast(o * nt + t) } } };
+                },
+                .fullscreen => |fp| {
+                    const e: u16 = @intCast(find(fx.EffectDesc, reg, fp.effect).?);
+                    const t = find(schema.Target, graph.targets, fp.target).?;
+                    var fs = FullscreenStep{ .effect = e, .blend = fp.blend orelse reg[e].blend, .target = .{ .slot = @intCast(o * nt + t) }, .n_inputs = @intCast(fp.inputs.len), .inputs = undefined };
+                    for (fp.inputs, 0..) |inp, k| {
+                        const tt = find(schema.Target, graph.targets, inp.target).?;
+                        fs.inputs[k] = .{ .view = viewOf(reg[e], inp.slot), .slot = @intCast(o * nt + tt) };
+                        touch(use, o * nt + tt, idx, false);
+                    }
+                    touch(use, o * nt + t, idx, true);
+                    st.data = .{ .fullscreen = fs };
+                },
+                .present => |pp| {
+                    const e: u16 = @intCast(find(fx.EffectDesc, reg, pp.effect).?);
+                    var ps = PresentStep{ .effect = e, .blend = pp.blend orelse reg[e].blend, .n_inputs = @intCast(pp.inputs.len), .inputs = undefined, .n_overlay = @intCast(pp.layers.len), .overlay = undefined, .first = o == 0, .last = o + 1 == n_out };
+                    for (pp.inputs, 0..) |inp, k| {
+                        const tt = find(schema.Target, graph.targets, inp.target).?;
+                        ps.inputs[k] = .{ .view = viewOf(reg[e], inp.slot), .slot = @intCast(o * nt + tt) };
+                        touch(use, o * nt + tt, idx, false);
+                    }
+                    for (pp.layers, 0..) |ln, k| {
+                        const li = find(schema.Layer, graph.layers, ln).?;
+                        const cid: u16 = @intCast(li * max_outputs + if (graph.layers[li].per_output) o else 0);
+                        canvas_used[cid] = true;
+                        ps.overlay[k] = cid;
+                    }
+                    st.data = .{ .present = ps };
+                },
+            }
+            steps[si] = st;
+            si += 1;
+        }
+    }
+
+    // ---- slots: greedy by first use.
+    var slots: std.ArrayList(Slot) = .empty;
+    defer slots.deinit(gpa);
+    var slot_busy: std.ArrayList(u32) = .empty; // last step that uses the slot, +1
+    defer slot_busy.deinit(gpa);
+    const inst_slot = try gpa.alloc(u16, nt * n_out);
+    defer gpa.free(inst_slot);
+    // Instances ordered by first use are already in step order, so scan steps.
+    const done = try gpa.alloc(bool, nt * n_out);
+    defer gpa.free(done);
+    @memset(done, false);
+    for (0..steps.len) |s| {
+        var inst_buf: [max_inputs + max_mrt + 1]usize = undefined;
+        var n: usize = 0;
+        collectInstances(&steps[s], &inst_buf, &n);
+        for (inst_buf[0..n]) |inst| {
+            if (done[inst]) continue;
+            done[inst] = true;
+            const o = inst / nt;
+            const t = inst % nt;
+            const want = Slot{ .size = targetKey(graph.targets[t], viewports[o]), .format = graph.targets[t].format };
+            var pick: ?usize = null;
+            if (opt.alias) {
+                for (slots.items, 0..) |sl, k| {
+                    if (slot_busy.items[k] <= s and sl.format == want.format and sl.size.eql(want.size)) {
+                        pick = k;
+                        break;
+                    }
+                }
+            }
+            if (pick == null) {
+                try slots.append(gpa, want);
+                try slot_busy.append(gpa, 0);
+                pick = slots.items.len - 1;
+            }
+            inst_slot[inst] = @intCast(pick.?);
+            slot_busy.items[pick.?] = use[inst].last + 1;
+        }
+    }
+
+    // ---- resolve slot ids and clears.
+    @memset(done, false);
+    for (steps) |*st| {
+        switch (st.data) {
+            .canvas => |*cs| for (cs.targets[0..cs.n_targets]) |*tu| resolve(tu, inst_slot, done, graph, nt),
+            .lights => |*ls| resolve(&ls.target, inst_slot, done, graph, nt),
+            .fullscreen => |*fs| {
+                for (fs.inputs[0..fs.n_inputs]) |*iu| iu.slot = inst_slot[iu.slot];
+                resolve(&fs.target, inst_slot, done, graph, nt);
+            },
+            .present => |*ps| for (ps.inputs[0..ps.n_inputs]) |*iu| {
+                iu.slot = inst_slot[iu.slot];
+            },
+        }
+    }
+    // Fix: inputs of canvas/lights are none; a present step reads only.
+
+    // ---- merge consecutive offscreen steps with the same attachments.
+    if (opt.merge) {
+        var i: usize = 1;
+        while (i < steps.len) : (i += 1) {
+            if (canMerge(&steps[i - 1], &steps[i])) {
+                steps[i - 1].end = false;
+                steps[i].begin = false;
+            }
+        }
+    }
+
+    // ---- pass info and uniforms.
+    const passes = try a.alloc(PassInfo, np);
+    var decls: std.ArrayList(UniformDecl) = .empty;
+    defer decls.deinit(gpa);
+    for (graph.passes, 0..) |p, pi| {
+        var eff: ?u16 = null;
+        var sets: []const schema.Constant = &.{};
+        switch (p.kind) {
+            .fullscreen => |fp| {
+                eff = @intCast(find(fx.EffectDesc, reg, fp.effect).?);
+                sets = fp.set;
+            },
+            .present => |pp| {
+                eff = @intCast(find(fx.EffectDesc, reg, pp.effect).?);
+                sets = pp.set;
+            },
+            else => {},
+        }
+        passes[pi] = .{ .name = try a.dupe(u8, p.name), .effect = eff, .blocks = &.{} };
+        const e = eff orelse continue;
+        const ed = reg[e];
+        const blocks = try a.alloc(BlockValues, ed.blocks.len);
+        for (ed.blocks, 0..) |b, bi| {
+            const data = try a.alignedAlloc(u8, .@"16", b.size);
+            @memset(data, 0);
+            blocks[bi] = .{ .effect_block = @intCast(bi), .data = data };
+            for (b.fields, 0..) |f, fi| {
+                if (f.kind != .user and f.kind != .per_texel) continue;
+                for (0..f.count) |k| {
+                    const x = f.default[k] * f.scale;
+                    @memcpy(data[f.offset + k * 4 ..][0..4], std.mem.asBytes(&x));
+                }
+                var nm: std.ArrayList(u8) = .empty;
+                try nm.print(a, "{s}.{s}", .{ p.name, f.name });
+                try decls.append(gpa, .{ .name = nm.items, .pass = @intCast(pi), .block = @intCast(bi), .field = @intCast(fi) });
+            }
+        }
+        passes[pi].blocks = blocks;
+    }
+    const slots_out = try a.dupe(Slot, slots.items);
+    const uniforms_out = try a.dupe(UniformDecl, decls.items);
+    const layers_out = try dupeLayers(a, graph.layers);
+    // The arena moves into the plan, so nothing may allocate from `a` after this.
+    var plan = Plan{
+        .arena = arena,
+        .steps = steps,
+        .slots = slots_out,
+        .passes = passes,
+        .uniforms = uniforms_out,
+        .layers = layers_out,
+        .canvas_used = canvas_used,
+        .outputs = @intCast(n_out),
+        .viewports = @splat(m.Rect.r(0, 0, 1, 1)),
+    };
+    for (viewports, 0..) |v, i| plan.viewports[i] = v;
+    // Graph constants.
+    for (graph.passes) |p| {
+        const sets: []const schema.Constant = switch (p.kind) {
+            .fullscreen => |fp| fp.set,
+            .present => |pp| pp.set,
+            else => continue,
+        };
+        var nm: [128]u8 = undefined;
+        for (sets) |k| {
+            const full = std.fmt.bufPrint(&nm, "{s}.{s}", .{ p.name, k.name }) catch continue;
+            plan.setUniform(reg, full, k.value) catch unreachable;
+        }
+    }
+    return plan;
+}
+
+fn dupeLayers(a: std.mem.Allocator, layers: []const schema.Layer) ![]const schema.Layer {
+    const out = try a.alloc(schema.Layer, layers.len);
+    for (layers, 0..) |l, i| out[i] = .{ .name = try a.dupe(u8, l.name), .per_output = l.per_output };
+    return out;
+}
+
+var zone_name_buf: [96]u8 = undefined;
+
+fn zoneFor(name: []const u8) u16 {
+    const s = std.fmt.bufPrint(&zone_name_buf, "gfx.{s}", .{name}) catch return prof.zoneIdFor("gfx.pass");
+    return prof.zoneIdFor(s);
+}
+
+fn viewOf(e: fx.EffectDesc, slot: []const u8) u8 {
+    for (e.textures) |t| if (std.mem.eql(u8, t.name, slot)) return t.view;
+    unreachable;
+}
+
+fn targetKey(t: schema.Target, vp: m.Rect) SizeKey {
+    if (t.size) |s| return .{ .fixed = s };
+    return .{ .scale = t.scale, .vp_w = vp.size.x, .vp_h = vp.size.y };
+}
+
+fn touch(use: []Use, inst: usize, step: u32, write: bool) void {
+    const u = &use[inst];
+    u.first = @min(u.first, step);
+    u.last = @max(u.last, step);
+    if (write) u.written = true;
+}
+
+/// Instances (before slot assignment) a step touches, in the order they are first needed.
+fn collectInstances(st: *const Step, buf: []usize, n: *usize) void {
+    n.* = 0;
+    switch (st.data) {
+        .canvas => |cs| for (cs.targets[0..cs.n_targets]) |t| push(buf, n, t.slot),
+        .lights => |ls| push(buf, n, ls.target.slot),
+        .fullscreen => |fs| {
+            for (fs.inputs[0..fs.n_inputs]) |i| push(buf, n, i.slot);
+            push(buf, n, fs.target.slot);
+        },
+        .present => |ps| for (ps.inputs[0..ps.n_inputs]) |i| push(buf, n, i.slot),
+    }
+}
+
+fn push(buf: []usize, n: *usize, v: usize) void {
+    for (buf[0..n.*]) |x| if (x == v) return;
+    buf[n.*] = v;
+    n.* += 1;
+}
+
+/// Replaces an instance id with its slot, and records the clear if this is the first write.
+fn resolve(tu: *AttachUse, inst_slot: []const u16, done: []bool, graph: *const schema.Graph, nt: usize) void {
+    const inst: usize = tu.slot;
+    if (!done[inst]) {
+        done[inst] = true;
+        tu.clear = graph.targets[inst % nt].clear;
+    }
+    tu.slot = inst_slot[inst];
+}
+
+fn sameAttach(a: []const AttachUse, b: []const AttachUse) bool {
+    if (a.len != b.len) return false;
+    for (a, b) |x, y| if (x.slot != y.slot) return false;
+    return true;
+}
+
+fn canMerge(prev: *const Step, next: *const Step) bool {
+    if (prev.output != next.output) return false;
+    const pa = attachments(prev) orelse return false;
+    const na = attachments(next) orelse return false;
+    if (!sameAttach(pa.slice(), na.slice())) return false;
+    for (na.slice()) |u| if (u.clear != null) return false;
+    return true;
+}
+
+const AttachList = struct {
+    items: [max_mrt]AttachUse = undefined,
+    n: usize = 0,
+
+    fn slice(l: *const AttachList) []const AttachUse {
+        return l.items[0..l.n];
+    }
+};
+
+fn attachments(st: *const Step) ?AttachList {
+    var l = AttachList{};
+    switch (st.data) {
+        .canvas => |cs| {
+            for (cs.targets[0..cs.n_targets]) |t| {
+                l.items[l.n] = t;
+                l.n += 1;
+            }
+        },
+        .lights => |ls| {
+            l.items[0] = ls.target;
+            l.n = 1;
+        },
+        .fullscreen => |fs| {
+            l.items[0] = fs.target;
+            l.n = 1;
+        },
+        .present => return null,
+    }
+    return l;
+}

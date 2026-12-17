@@ -4,6 +4,7 @@
 //!   zig build run -- --headless --autopilot=full    regression run, exits non-zero when stuck
 //!   zig build run -- --headless --probe=mech_probe  mechanics probe (also jump_probe)
 //!   zig build run -- --autopilot=full --shots=/abs/dir   windowed run with screenshots
+//!   add --lockstep for frame-exact, repeatable screenshots
 //!   zig build run -- --headless --autopilot=full --bench=out.json [--frames=600] [--warmup=60]
 const std = @import("std");
 const e = @import("engine");
@@ -76,7 +77,7 @@ fn shutdown(_: *anyopaque) void {}
 
 // --------------------------------------------------------------------------- main
 
-fn argValue(args: []const [:0]const u8, name: []const u8) ?[]const u8 {
+fn argValue(args: []const [:0]const u8, name: []const u8) ?[:0]const u8 {
     for (args) |a| {
         if (std.mem.startsWith(u8, a, "--") and std.mem.startsWith(u8, a[2..], name) and a.len > name.len + 2 and a[name.len + 2] == '=') {
             return a[name.len + 3 ..];
@@ -155,6 +156,12 @@ pub fn main(init_: std.process.Init) !void {
         .headless = headless,
         .audio = !headless,
         .bench = bench,
+        .lockstep = hasFlag(args, "lockstep"),
+        .render_graph = .{
+            .name = "render.zon",
+            .embedded = @embedFile("game/render.zon"),
+            .path = argValue(args, "graph") orelse "src/game/render.zon",
+        },
     });
     std.process.exit(code);
 }

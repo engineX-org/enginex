@@ -72,6 +72,7 @@ pub const all_layers = components.all_layers;
 pub const View = brain.View;
 pub const Output = brain.Output;
 pub const CameraBrain = brain.CameraBrain;
+const max_outputs = brain.max_outputs;
 
 pub const Config = struct {
     /// Logical canvas size in pixels until `viewForRender` reads the real one.
@@ -144,14 +145,23 @@ pub fn viewFor(w: *ecs.World, output: u8, alpha: f32) View {
 }
 
 /// The renderer's call, once per frame: syncs the size of the views to the canvas (`gfx.view_w`,
-/// `gfx.view_h`, times the output's viewport), sets the world view of `gfx` from output 0 and
-/// returns it. Draw the background layer with `view.eye()` to keep parallax right.
+/// `gfx.view_h`, times the output's viewport), gives `gfx` the viewports and views of all outputs
+/// (the render graph runs once for each) and returns the view of output 0. Draw the background
+/// layer with `view.eye()` to keep parallax right.
 pub fn viewForRender(w: *ecs.World, alpha: f32) View {
     const b = systems.brainOf(w);
-    for (b.outputs[0..b.output_count]) |*o| o.view_size = .{ .x = gfx.view_w * o.viewport.size.x, .y = gfx.view_h * o.viewport.size.y };
-    const v = b.outputs[0].interpolated(alpha);
-    gfx.setView(v.eye(), v.zoom);
-    return v;
+    var vps: [max_outputs]m.Rect = undefined;
+    const n = b.output_count;
+    for (b.outputs[0..n], 0..) |*o, i| {
+        o.view_size = .{ .x = gfx.view_w * o.viewport.size.x, .y = gfx.view_h * o.viewport.size.y };
+        vps[i] = o.viewport;
+    }
+    gfx.setOutputs(vps[0..n]);
+    for (b.outputs[0..n], 0..) |*o, i| {
+        const ov = o.interpolated(alpha);
+        gfx.setOutputView(@intCast(i), .{ .center = ov.eye(), .zoom = ov.zoom, .layer_mask = ov.layer_mask });
+    }
+    return b.outputs[0].interpolated(alpha);
 }
 
 test {
