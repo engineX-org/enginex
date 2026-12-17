@@ -47,7 +47,7 @@ with `--frames=N` and `--warmup=N` writes a report; see `src/engine/profiler.zig
 ## Layout
 
 ```
-src/engine/    reusable engine: app loop, gfx, text, audio, input, physics2d (Mover), physics (ECS), physics3d, fx
+src/engine/    reusable engine: app loop, gfx, text, audio, input, physics2d (Mover), physics (ECS), camera (ECS), physics3d, fx
 src/game/      Courier: level data, player, enemies, story, HUD, menus, autopilot
 third_party/   single-header C libraries
 ```
@@ -135,10 +135,60 @@ const hero = world.spawn(.{ Transform2D{}, PrevTransform2D{}, Body2D{ .kind = .c
   characters, characters treat dynamic bodies as walls, no joints. Collider edits need
   `Body2D.rebuild = true`.
 
+## Cameras on the ECS
+
+`src/engine/camera/` is a Cinemachine-style camera system, exported as `engine.camera`. A virtual
+camera is an entity with `Camera2D` and `Transform2D` (its centre) plus optional behaviours. The
+`CameraBrain` resource picks the enabled camera with the highest `priority`, blends from the previous
+one, and hands the renderer the view.
+
+```zig
+camera.install(&world, .{});                       // after physics.install
+const cam = world.spawn(.{
+    Transform2D{ .pos = start },
+    camera.Camera2D{ .blend_in = camera.Blend.over(0.8) },
+    camera.Follow{ .target = hero, .offset = .{ .y = -150 }, .damping = .{ .lerp_per_second = 6 } },
+    camera.LookAhead{ .distance = 90, .min_speed = 40, .rate = 2.5 },
+    camera.Confiner{ .regions = &regions, .limits = world_rect, .probe_offset = .{ .y = -20 } },
+    camera.Shake{},
+});
+camera.addTrauma(&world, 0.4);                     // shakes the live camera
+camera.snap(&world);                               // after a teleport: place cameras, cut the view
+const view = camera.viewForRender(&world, alpha);  // per frame; calls gfx.setView(center, zoom)
+```
+
+- Per tick, per camera, in this order: `Shake`, `Path`, `Follow` (target + offset), `LookAhead`,
+  `DeadZone`, the `Confiner` regions (on the desired position), damping, the `Confiner` limits (on
+  the final position). `Path` skips everything between itself and `Shake`. A camera with no
+  behaviour stays where its `Transform2D` is, so game code can pan it by writing the transform.
+- `Damping`: `.none`, `.lerp_per_second = k` (`pos += (want - pos) * k * dt`, Godot's
+  `position_smoothing_speed`, tick-rate dependent), `.exp_per_second = k` (`1 - exp(-k dt)`, tick-rate
+  independent).
+- `Region` has `free_x`, `free_y` and `offset_scale`, for rules like "in the shaft the view is free
+  vertically and looks half as far up".
+- `Shake` is deterministic: `offset = (sin(phase.x) * amplitude.x, cos(phase.y) * amplitude.y) * trauma^2`.
+  `camera.setShakeScale(world, 0)` turns shake off.
+- Blends: `Blend.cut` or `Blend.over(seconds)` (an `Ease` curve is optional). A blend starts from the
+  view shown at the switch. Equal priorities: the camera enabled last wins, then the lower entity index.
+- The camera system is one exclusive system in `.post_update`. Install it after `physics.install` and
+  after game systems that move camera targets; register systems that read the view after it. Game code
+  that runs before `world.update` can set `Follow.offset`, `Facing.dir` or `Camera2D.enabled` and is
+  seen the same tick.
+- The brain keeps the previous and the current view; `viewForRender(world, alpha)` interpolates the
+  centre and zoom like `PrevTransform2D`, so the camera is smooth at any refresh rate. The shake
+  offset is the current tick's.
+- `gfx.setView(center, zoom)` scales only the world canvas. The background, foreground and HUD
+  canvases are in screen space; the game does its own parallax from `view.eye()`.
+- Split screen: `brain.addOutput(viewport)` adds an output, cameras pick one with `.output`,
+  `camera.viewFor(world, output, alpha)` returns its view. `gfx` draws one world view, so the game
+  would render the world once per output.
+- 3D later: add `Camera3D` next to `Camera2D`; `View` gains an orientation and field of view, and
+  priority, blends and the brain carry over.
+
 ## The game on the ECS
 
 Every object of the level is an entity (`src/game/components.zig`); `Game` keeps the plain state
-(story flags, dialogue, HUD, camera, audio, tweens, random stream) and reaches the systems through
+(story flags, dialogue, HUD, audio, tweens, random stream) and reaches the systems through
 the `GameRef` resource. A tick runs the plain code first (menus, dialogue, story, camera target),
 then `world.update`:
 
@@ -146,7 +196,7 @@ then `world.update`:
 |---|---|
 | `.pre_update` | `physics.savePrev` (`PrevTransform2D`, for render interpolation) |
 | `.update` | checkpoints, hazards, pickups, rocks, flicker, light fades, `heroPre`, `enemyThink`, `holdDead` |
-| `.post_update` | the physics systems, then `heroPost`, `scarfStep`, `enemyPost`, planks, relic bob, camera-following motes, emitters |
+| `.post_update` | the physics systems, then `heroPost`, `scarfStep`, `enemyPost`, planks, relic bob, the camera system, camera-following motes, emitters |
 
 Game systems all take `ResMut(GameRef)`, so they run one after another in registration order. The
 physics systems are exclusive and registered first by `physics.install`, so a system registered

@@ -354,7 +354,7 @@ pub const Menu = struct {
         e.audio.setBusDb(.sfx, -3.0 + m.linearToDb(@max(@as(f32, @floatFromInt(s.sfx)) / 10.0, 0.0001)));
         e.audio.setBusDb(.ambience, -9.0 + m.linearToDb(@max(@as(f32, @floatFromInt(s.sfx)) / 10.0, 0.0001)));
         e.app.setFullscreen(s.fullscreen);
-        g.shake_enabled = s.shake;
+        e.camera.setShakeScale(&g.world, if (s.shake) 1.0 else 0.0);
     }
 
     fn loadSettings(mn: *Menu) void {

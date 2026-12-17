@@ -1,4 +1,4 @@
-//! Chapter I: builds the world from Level, runs the story, camera, HUD state
+//! Chapter I: builds the world from Level, runs the story, HUD state
 //and effects.
 //! Port of game/scripts/game.gd. Rendering lives in render.zig, HUD and menus
 //in ui.zig.
@@ -7,7 +7,7 @@
 //(systems.zig, player.zig,
 //! enemy.zig) and the engine's 2D physics. `Game` keeps what is not a world
 //object: the story
-//! flags, dialogue, HUD state, camera, audio, settings, the tween list and the
+//! flags, dialogue, HUD state, audio, settings, the tween list and the
 //random stream. It is
 //! shared with the systems through the `GameRef` resource rather than copied
 //into the world,
@@ -22,6 +22,7 @@ const fx = e.fx;
 const app = e.app;
 const ecs = e.ecs;
 const physics = e.physics;
+const camera = e.camera;
 const controls = @import("controls.zig");
 const Vec2 = m.Vec2;
 const Rect = m.Rect;
@@ -112,15 +113,10 @@ pub const Game = struct {
     alarm_t: f32 = 0,
     real_t: f32 = 0,
 
-    // camera
-    cam_target: Vec2 = .{},
-    cam_smooth: Vec2 = .{},
-    cam_prev: Vec2 = .{},
-    cam_offset: Vec2 = .{},
-    trauma: f32 = 0,
-    look_ahead: f32 = 0,
-    shake_seed: f32 = 0,
-    shake_enabled: bool = true,
+    // camera entities (see "camera & fx")
+    cam_main: ecs.Entity = ecs.Entity.null_entity,
+    cam_title: ecs.Entity = ecs.Entity.null_entity,
+    cam_anchor: ecs.Entity = ecs.Entity.null_entity,
     mine_k: f32 = 0,
 
     // bridge, secrets, hazards
@@ -367,6 +363,7 @@ pub const Game = struct {
             Collider{ .shape = Hero.shape, .layer = .player },
             Hero.create(start),
             scarf,
+            camera.Facing{},
         });
         // The hero's lights follow it as children. The eye glints; the halo
         // lets the hero be found in
@@ -376,8 +373,7 @@ pub const Game = struct {
         g.halo_e = g.heroLight(v2(0, -44), Color.rgb(1.0, 0.9, 0.78), 0.2, 3.4, 0.85);
         g.heal_e = g.heroLight(v2(0, -40), Color.hex("ffa04a"), 0, 1.1, 0);
 
-        g.cam_target = start.add(v2(0, -120));
-        g.resetCamera();
+        const cam0 = g.buildCameras(start.add(v2(0, -120)));
 
         for (level.ENEMIES) |sp| {
             const ee = g.spawnEnemy(sp.kind, sp.p, sp.range, true);
@@ -410,7 +406,7 @@ pub const Game = struct {
                 .scale_max = 3,
                 .color = Color.rgba(0.95, 0.92, 0.85, 0.35),
                 .z = 5,
-            }, g.cam_smooth, g.rng.randi()),
+            }, cam0, g.rng.randi()),
             comps.FollowCamera{},
         });
     }
@@ -543,8 +539,7 @@ pub const Game = struct {
             .end_ready => g.end_ready = true,
             .respawn => {
                 g.respawnHero(g.checkpointPos(g.current_cp).add(v2(40, -4)));
-                g.cam_target = g.heroPos().add(v2(0, -120));
-                g.resetCamera();
+                g.snapCamera(-120);
             },
             .hitstop_end => app.time_scale = 1.0,
             .music_stop_a => audio.streamStop(0),
@@ -563,8 +558,8 @@ pub const Game = struct {
 
     pub fn startGame(g: *Game) void {
         if (g.ui.menu.mode != .hidden) g.ui.menu.hide(g);
-        g.cam_target = g.heroPos().add(v2(0, -150));
-        g.resetCamera();
+        g.world.get(camera.Camera2D, g.cam_title).?.enabled = false;
+        g.snapCamera(-150);
         g.hudVisible(true);
         g.state = .play;
         g.tweens.to(&g.fade_a, 0, 1.2, 0);
@@ -812,19 +807,12 @@ pub const Game = struct {
         }
         g.updatePrompt();
         const zc = prof.zone("game.camera");
-        g.updateCamera(delta);
+        g.driveCamera();
         zc.end();
         g.updateWorldState();
         if (g.toast_t > 0) g.toast_t -= delta;
         if (g.alarm and @mod(@as(i64, @intFromFloat(g.alarm_t * 10)), 37) == 0 and g.rng.randf() < 0.3) g.shake(0.15);
         g.spawnRocks(delta);
-        // The camera smooths on this tick's target; nothing in the world reads
-        // it before the
-        // emitters that follow it, which run in `.post_update`.
-        const zc2 = prof.zone("game.camera");
-        g.smoothCamera(delta);
-        zc2.end();
-
         const zw = prof.zone("game.world");
         g.world.update(delta);
         zw.end();
@@ -849,7 +837,7 @@ pub const Game = struct {
     /// Per-tick parts of _update_parallax that affect gameplay state (lights,
     //audio, post).
     fn updateWorldState(g: *Game) void {
-        const cam = g.cam_smooth.add(g.cam_offset);
+        const cam = camera.current(&g.world).eye();
         g.mine_k = m.clamp01((cam.y - level.MINE_TOP_Y * T) / (4.0 * T) + 0.5);
         g.world.get(comps.Light, g.halo_e).?.energy = m.lerp(0.14, 0.42, g.mine_k);
         g.updateAudio(g.mine_k);
@@ -1096,62 +1084,78 @@ pub const Game = struct {
 
     // ------------------------------------------------------------------ camera & fx
 
-    fn resetCamera(g: *Game) void {
-        g.cam_smooth = g.clampCam(g.cam_target);
-        g.cam_prev = g.cam_smooth;
-    }
+    /// Courier's world: x from -8 to 161 tiles, y from -14 to 44 tiles. The view never leaves it.
+    const CAM_LIMITS = Rect.r(-8 * T, -14 * T, 169 * T, 58 * T);
 
-    fn clampCam(g: *const Game, p: Vec2) Vec2 {
-        _ = g;
+    /// `level.CAM_AREAS` as camera regions. In the shaft the view is free vertically and looks half
+    /// as far up or down as elsewhere.
+    const CAM_REGIONS = blk: {
+        var r: [level.CAM_AREAS.len]camera.Region = undefined;
+        for (level.CAM_AREAS, 0..) |a, i| {
+            r[i] = .{
+                .rect = level.rpx(a.r),
+                .free_y = a.name == .shaft,
+                .offset_scale = if (a.name == .shaft) v2(1, 0.5) else Vec2.one,
+            };
+        }
+        break :blk r;
+    };
+
+    /// The hero looks 150 px up, or 40 px down while falling faster than 600 px/s.
+    const LOOK_UP: f32 = -150.0;
+    const LOOK_DOWN_WHEN_FALLING: f32 = 40.0;
+
+    /// Spawns the title camera, the gameplay camera and the anchor the title camera glides to.
+    /// Returns where the title camera starts (the view centre, inside the world limits).
+    fn buildCameras(g: *Game, at: Vec2) Vec2 {
+        const w = &g.world;
         const half = v2(gfx.view_w * 0.5, gfx.view_h * 0.5);
-        const lo = v2(-8 * T + half.x, -14 * T + half.y);
-        const hi = v2(161 * T - half.x, 44 * T - half.y);
-        return v2(if (lo.x > hi.x) (lo.x + hi.x) * 0.5 else m.clamp(p.x, lo.x, hi.x), if (lo.y > hi.y) (lo.y + hi.y) * 0.5 else m.clamp(p.y, lo.y, hi.y));
+        const cam0 = camera.Confiner.clampInto(CAM_LIMITS, at, half);
+        const title_pos = v2(24.0 * T, 6.6 * T);
+        g.cam_anchor = w.spawn(.{Transform2D{ .pos = title_pos }});
+        g.cam_title = w.spawn(.{
+            Transform2D{ .pos = cam0 },
+            camera.Camera2D{ .priority = 10 },
+            camera.Follow{ .target = g.cam_anchor, .damping = .{ .lerp_per_second = 6 } },
+            camera.Confiner{ .limits = CAM_LIMITS },
+        });
+        g.cam_main = w.spawn(.{
+            Transform2D{ .pos = cam0 },
+            camera.Camera2D{},
+            camera.Follow{ .target = g.hero_e, .offset = v2(0, LOOK_UP), .damping = .{ .lerp_per_second = 6 } },
+            camera.LookAhead{ .distance = 90, .min_speed = 40, .rate = 2.5 },
+            camera.Confiner{ .regions = &CAM_REGIONS, .limits = CAM_LIMITS, .probe_offset = v2(0, -20) },
+            camera.Shake{},
+        });
+        camera.snapCamera(w, g.cam_main);
+        return cam0;
     }
 
-    fn updateCamera(g: *Game, delta: f32) void {
+    /// Hard reset of the gameplay camera (start, respawn): it jumps to `look_up` px above the hero and
+    /// the view cuts to it.
+    fn snapCamera(g: *Game, look_up: f32) void {
+        const follow = g.world.get(camera.Follow, g.cam_main).?;
+        follow.offset.y = look_up;
+        camera.snap(&g.world);
+        follow.offset.y = LOOK_UP;
+    }
+
+    /// Before the world update: tells the cameras what only the game knows. The camera systems run
+    /// in `.post_update` and use it the same tick.
+    fn driveCamera(g: *Game) void {
+        const w = &g.world;
         if (g.state == .title) {
-            g.cam_target = v2((24.0 + 20.0 * @sin(g.real_t * 0.035)) * T, 6.6 * T);
+            // The title camera glides to a point that slowly sweeps along the street.
+            w.get(Transform2D, g.cam_anchor).?.pos = v2((24.0 + 20.0 * @sin(g.real_t * 0.035)) * T, 6.6 * T);
             return;
         }
         const p = g.hero();
-        const target_ahead = if (@abs(p.vel().x) > 40.0) p.h.facing * 90.0 else g.look_ahead;
-        g.look_ahead = m.lerp(g.look_ahead, target_ahead, 1.0 - @exp(-2.5 * delta));
-        var lookup: f32 = -150.0;
-        if (p.vel().y > 600.0) lookup = 40.0;
-        var want = p.pos().add(v2(g.look_ahead, lookup));
-        const feet = p.pos().add(v2(0, -20));
-        for (level.CAM_AREAS) |area| {
-            const r = level.rpx(area.r);
-            if (r.hasPoint(feet)) {
-                const half = v2(gfx.view_w * 0.5, gfx.view_h * 0.5);
-                want.x = if (r.size.x <= half.x * 2.0) r.center().x else m.clamp(want.x, r.pos.x + half.x, r.end().x - half.x);
-                want.y = if (r.size.y <= half.y * 2.0) r.center().y else m.clamp(want.y, r.pos.y + half.y, r.end().y - half.y);
-                if (area.name == .shaft) want.y = p.pos().y + lookup * 0.5;
-                break;
-            }
-        }
-        g.cam_target = want;
-        g.trauma = @max(g.trauma - delta * 1.6, 0);
-        g.shake_seed += delta * 40.0;
-        const s = g.trauma * g.trauma;
-        g.cam_offset = v2(@sin(g.shake_seed * 1.3) * 18.0 * s, @cos(g.shake_seed * 1.7) * 14.0 * s);
-    }
-
-    fn smoothCamera(g: *Game, delta: f32) void {
-        g.cam_prev = g.cam_smooth;
-        const c = 6.0 * delta;
-        g.cam_smooth = g.clampCam(g.cam_smooth.add(g.cam_target.sub(g.cam_smooth).scale(c)));
-    }
-
-    /// Screen centre this frame (interpolated, with shake), like get_screen_center_position().
-    pub fn camCenter(g: *const Game, alpha: f32) Vec2 {
-        return g.cam_prev.lerp(g.cam_smooth, alpha).add(g.cam_offset);
+        w.get(camera.Facing, g.hero_e).?.dir = p.h.facing;
+        w.get(camera.Follow, g.cam_main).?.offset.y = if (p.vel().y > 600.0) LOOK_DOWN_WHEN_FALLING else LOOK_UP;
     }
 
     pub fn shake(g: *Game, amount: f32) void {
-        if (!g.shake_enabled) return;
-        g.trauma = @min(g.trauma + amount, 1.0);
+        camera.addTrauma(&g.world, amount);
     }
 
     pub fn hitstop(g: *Game, t: f32) void {

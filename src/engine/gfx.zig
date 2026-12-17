@@ -558,7 +558,9 @@ const FogDraw = struct { fog: Fog, at_cmd: u32 };
 var fogs: std.ArrayList(FogDraw) = .empty;
 
 pub var canvas_modulate: Color = .white;
+/// The world view, set with `setView` (normally by `camera.viewForRender`).
 pub var camera_center: Vec2 = .{};
+pub var camera_zoom: f32 = 1;
 pub var post_params: struct {
     vignette: f32 = 0.5,
     grain: f32 = 0.03,
@@ -711,6 +713,14 @@ pub fn beginFrame() void {
     fogs.clearRetainingCapacity();
 }
 
+/// Sets the world view: `center` is the world point at the middle of the screen, `zoom` scales the
+/// world canvas (2 shows half as much, twice as large). The background, foreground and HUD canvases
+/// are in screen space and ignore it; a game that wants them to follow the camera reads `camera_center`.
+pub fn setView(center: Vec2, zoom: f32) void {
+    camera_center = center;
+    camera_zoom = zoom;
+}
+
 pub fn addFog(f: Fog) void {
     fogs.append(alloc, .{ .fog = f, .at_cmd = @intCast(bg.cmds.items.len) }) catch @panic("oom");
 }
@@ -837,7 +847,8 @@ pub fn endFrame() void {
 
     const xf_screen = canvasXform();
     // World coordinates -> NDC with the camera centred.
-    const xf_world = [4]f32{ 2.0 / view_w, -2.0 / view_h, (-camera_center.x + view_w * 0.5) * 2.0 / view_w - 1.0, 1.0 - (-camera_center.y + view_h * 0.5) * 2.0 / view_h };
+    const z = camera_zoom;
+    const xf_world = [4]f32{ 2.0 * z / view_w, -2.0 * z / view_h, (-camera_center.x * z + view_w * 0.5) * 2.0 / view_w - 1.0, 1.0 - (-camera_center.y * z + view_h * 0.5) * 2.0 / view_h };
 
     // 1. background layer (sky, plates, fog) into the scene target.
     const zbg = prof.zone("gfx.bg");
@@ -889,7 +900,7 @@ pub fn endFrame() void {
         for (lights.items, 0..) |l, i| {
             const sx = l.pos.x - camera_center.x;
             const sy = l.pos.y - camera_center.y;
-            if (@abs(sx) - l.radius > view_w * 0.5 or @abs(sy) - l.radius > view_h * 0.5) continue;
+            if (@abs(sx) - l.radius > view_w * 0.5 / z or @abs(sy) - l.radius > view_h * 0.5 / z) continue;
             fsp.light = .{ l.pos.x, l.pos.y, l.radius, l.shadow };
             fsp.color = .{ l.color.r * l.energy, l.color.g * l.energy, l.color.b * l.energy, 1 };
             sg.applyUniforms(shd_light.UB_fs_params, sg.asRange(&fsp));

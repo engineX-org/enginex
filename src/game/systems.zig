@@ -11,12 +11,13 @@
 //!                  holdDead                   a dead hero is not moved
 //!   .post_update   physics (sync, move characters, step, write back, events, hierarchy)
 //!                  heroPost, scarfStep, enemyPost   what the hero and enemies do with the move
-//!                  planks, bob, followCamera, emitters
+//!                  planks, bob, camera (engine), followCamera, emitters
 const std = @import("std");
 const e = @import("engine");
 const m = e.math;
 const ecs = e.ecs;
 const physics = e.physics;
+const camera = e.camera;
 const Vec2 = m.Vec2;
 const v2 = m.v2;
 const level = @import("level.zig");
@@ -46,6 +47,8 @@ pub fn install(w: *ecs.World) void {
     w.addSystem(.post_update, enemy_mod.enemyPost);
     w.addSystem(.post_update, planks);
     w.addSystem(.post_update, bob);
+    // The camera runs after everything that moves its targets; what reads its view follows.
+    camera.install(w, .{});
     w.addSystem(.post_update, followCamera);
     w.addSystem(.post_update, emitters);
 }
@@ -190,11 +193,11 @@ fn bob(q: ecs.Query(.{*comps.Bob})) void {
 }
 
 /// The drifting motes cover whatever the camera looks at.
-fn followCamera(q: ecs.Query(.{ *comps.Emitter, comps.FollowCamera }), gr: GameRes) void {
-    const g = gr.get().g;
+fn followCamera(q: ecs.Query(.{ *comps.Emitter, comps.FollowCamera }), brain: ecs.Res(camera.CameraBrain)) void {
+    const eye = brain.get().outputs[0].cur.eye();
     var it = q.chunks();
     while (it.next()) |ch| {
-        for (ch.slice(comps.Emitter)) |*em| em.em.pos = g.cam_smooth.add(g.cam_offset);
+        for (ch.slice(comps.Emitter)) |*em| em.em.pos = eye;
     }
 }
 

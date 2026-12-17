@@ -18,6 +18,7 @@ pub const physics = @import("physics/physics.zig");
 pub const fx = @import("fx.zig");
 pub const profiler = @import("profiler.zig");
 pub const ecs = @import("ecs/ecs.zig");
+pub const camera = @import("camera/camera.zig");
 pub const app = @import("app.zig");
 
 test {
@@ -27,5 +28,6 @@ test {
     _ = profiler;
     _ = ecs;
     _ = physics;
+    _ = camera;
     _ = @import("platform/paths.zig");
 }
