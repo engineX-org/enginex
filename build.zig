@@ -306,4 +306,80 @@ pub fn build(b: *std.Build) !void {
         same.step.dependOn(&validate.step);
         test_step.dependOn(&same.step);
     }
+
+    // Boids example (src/examples/boids): a large flocking sim on the ECS.
+    //   zig build boids -- [--count=N] [--workers=N] [--shot=/abs/file.png]
+    //   zig build -Doptimize=ReleaseFast boids-bench     headless table, reports in zig-out/bench/boids_*.json
+    const boids_mod = b.createModule(.{
+        .root_source_file = b.path("src/examples/boids/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "engine", .module = courier.engine_mod }},
+    });
+    const boids = b.addExecutable(.{ .name = "boids", .root_module = boids_mod });
+    for (shader_steps) |s| boids.step.dependOn(s);
+    b.installArtifact(boids);
+    const boids_run = b.addRunArtifact(boids);
+    boids_run.setCwd(b.path("."));
+    boids_run.addPassthruArgs();
+    b.step("boids", "Run the boids example (window)").dependOn(&boids_run.step);
+
+    const boids_bench = b.step("boids-bench", "Headless boids benchmark: 10k to 200k boids, 0 workers and all workers");
+    var boids_files: std.ArrayList([]const u8) = .empty;
+    var boids_prev: ?*std.Build.Step = null;
+    for ([_]u32{ 10_000, 50_000, 100_000, 200_000 }) |count| {
+        for ([_]?u32{ 0, null }) |workers| {
+            const out = if (workers) |w|
+                b.fmt("zig-out/bench/boids_{d}_w{d}.json", .{ count, w })
+            else
+                b.fmt("zig-out/bench/boids_{d}_wall.json", .{count});
+            const r = b.addRunArtifact(boids);
+            r.setCwd(b.path("."));
+            r.addArgs(&.{ "--headless", b.fmt("--count={d}", .{count}), b.fmt("--bench={s}", .{out}), "--frames=300", "--warmup=60" });
+            if (workers) |w| r.addArg(b.fmt("--workers={d}", .{w}));
+            r.has_side_effects = true;
+            r.expectExitCode(0);
+            if (boids_prev) |prev| r.step.dependOn(prev);
+            boids_prev = &r.step;
+            boids_files.append(b.allocator, out) catch @panic("oom");
+        }
+    }
+    const boids_table = b.addRunArtifact(boids);
+    boids_table.setCwd(b.path("."));
+    boids_table.addArg("--table");
+    boids_table.addArgs(boids_files.items);
+    boids_table.has_side_effects = true;
+    boids_table.expectExitCode(0);
+    boids_table.step.dependOn(boids_prev.?);
+    boids_bench.dependOn(&boids_table.step);
+
+    // The grid has its own module and a test that needs no engine.
+    const boids_grid_test = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/examples/boids/grid.zig"),
+        .target = target,
+        .optimize = optimize,
+    }) });
+    const boids_grid_run = b.addRunArtifact(boids_grid_test);
+    test_step.dependOn(&boids_grid_run.step);
+    b.step("test-boids", "Boids grid tests").dependOn(&boids_grid_run.step);
+
+    // The example compiles for the other targets too.
+    for ([_][]const u8{ "x86_64-windows-gnu", "x86_64-linux-gnu", "aarch64-linux-gnu" }) |triple| {
+        const t = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = triple }) catch unreachable);
+        const linux = t.result.os.tag == .linux;
+        const co = optionsFor(b, t, optimize, false, opt_jolt, opt_entity64, shader_steps, !linux);
+        const eng = createEngineModule(b, co, opt_profile, opt_entity64);
+        const root = b.createModule(.{
+            .root_source_file = b.path("src/examples/boids/main.zig"),
+            .target = t,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{.{ .name = "engine", .module = eng }},
+        });
+        const name = b.fmt("boids_{s}", .{triple});
+        const obj = if (linux) b.addObject(.{ .name = name, .root_module = root }) else b.addExecutable(.{ .name = name, .root_module = root });
+        for (shader_steps) |s| obj.step.dependOn(s);
+        check_cross.dependOn(&obj.step);
+    }
 }

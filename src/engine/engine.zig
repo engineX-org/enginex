@@ -24,6 +24,7 @@ pub const app = @import("app.zig");
 
 test {
     _ = physics3d;
+    _ = gfx;
     _ = input;
     _ = text;
     _ = profiler;

@@ -1,0 +1,20 @@
+// One world canvas, drawn into a scene target, then the window with a light vignette and the HUD
+// layer on top.
+.{
+    .layers = .{
+        .{ .name = "world" },
+        .{ .name = "hud" },
+    },
+    .targets = .{
+        .{ .name = "scene", .clear = .{ 0.02, 0.03, 0.05, 1 } },
+    },
+    .passes = .{
+        .{ .name = "world", .kind = .{ .canvas = .{ .layer = "world", .space = .world, .targets = .{"scene"} } } },
+        .{ .name = "final", .kind = .{ .present = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "scene" }}, .layers = .{"hud"}, .set = .{
+            .{ .name = "vignette", .value = .{0.25} },
+            .{ .name = "grain", .value = .{0} },
+            .{ .name = "darkness", .value = .{0} },
+            .{ .name = "fringe", .value = .{0} },
+        } } } },
+    },
+}

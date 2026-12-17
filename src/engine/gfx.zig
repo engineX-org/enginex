@@ -192,6 +192,20 @@ pub const Canvas = struct {
         for (0..3) |i| cv.push(p[i], uv[i], col[i], 0, 0, 0);
     }
 
+    /// Bulk triangles. Appends `n` triangles (3 * n vertices) to the draw command for `tex` and
+    /// `wrap` (extending the previous command when it matches) and returns the vertices for the
+    /// caller to fill, in order, with every field set (`u`, `v`, `mode`, `edge`, `soft` and `lit`
+    /// default to 0). The slice may be filled from worker threads, but nobody may touch this canvas
+    /// (draw to it, reserve again, reset it) until the fill is finished. It stays valid until the
+    /// next draw to the canvas, which may move the storage. `cv.xf`, `cv.modulate` and `cv.lit` do
+    /// not apply: positions and colours are written as they are.
+    pub fn reserveTris(cv: *Canvas, tex: ?*const Texture, wrap: Wrap, n: usize) []Vertex {
+        cv.begin(tex, wrap);
+        const out = cv.verts.addManyAsSlice(alloc, n * 3) catch @panic("oom");
+        cv.cmds.items[cv.cmds.items.len - 1].count += @intCast(n * 3);
+        return out;
+    }
+
     pub fn quad(cv: *Canvas, tex: ?*const Texture, repeat: bool, p: [4]Vec2, uv: [4]Vec2, col: [4]Color) void {
         cv.quadWrap(tex, if (repeat) .repeat_xy else .clamp, p, uv, col);
     }
@@ -361,7 +375,11 @@ var smp_repeat: sg.Sampler = .{};
 var smp_repeat_x: sg.Sampler = .{};
 var smp_repeat_y: sg.Sampler = .{};
 var vbuf: sg.Buffer = .{};
-const max_verts = 1 << 20;
+/// The transient vertex buffer starts at 2^20 vertices and doubles when a frame needs more. A frame
+/// above `max_verts` (2^26, 3 GiB of vertices) is cut at that size and reported.
+const first_verts: usize = 1 << 20;
+pub const max_verts: usize = 1 << 26;
+var vbuf_cap: usize = first_verts;
 
 var tex_cache: std.StringHashMapUnmanaged(*Texture) = .empty;
 
@@ -750,7 +768,7 @@ pub fn init(src: GraphSource) void {
     smp_repeat = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .REPEAT, .wrap_v = .REPEAT });
     smp_repeat_x = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .REPEAT, .wrap_v = .CLAMP_TO_EDGE });
     smp_repeat_y = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .REPEAT });
-    vbuf = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .write_transient = true }, .size = max_verts * @sizeOf(Vertex) });
+    vbuf = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .write_transient = true }, .size = first_verts * @sizeOf(Vertex) });
     is_metal = switch (sg.queryBackend()) {
         .METAL_MACOS, .METAL_IOS, .METAL_SIMULATOR => true,
         else => false,
@@ -1018,6 +1036,25 @@ const Batch = struct {
 };
 
 var frame_verts: std.ArrayList(Vertex) = .empty;
+
+/// Recreates the transient vertex buffer with room for `need` vertices (next power of two, at most
+/// `max_verts`). The old buffer is released by sokol once the frames using it are done. Logged
+/// once per growth. If the device refuses the size the old buffer stays.
+fn growVbuf(need: usize) void {
+    const want: usize = @min(max_verts, std.math.ceilPowerOfTwo(usize, need) catch max_verts);
+    if (want <= vbuf_cap) return;
+    const nb = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .write_transient = true }, .size = want * @sizeOf(Vertex) });
+    if (sg.queryBufferState(nb) != .VALID) {
+        sg.destroyBuffer(nb);
+        std.debug.print("gfx: cannot grow the vertex buffer to {d} vertices\n", .{want});
+        return;
+    }
+    sg.destroyBuffer(vbuf);
+    vbuf = nb;
+    vbuf_cap = want;
+    std.debug.print("gfx: vertex buffer grown to {d} vertices ({d} MiB)\n", .{ want, want * @sizeOf(Vertex) >> 20 });
+}
+
 
 fn flatten(cv: *Canvas, out: *std.ArrayList(Batch)) void {
     out.clearRetainingCapacity();
@@ -1305,9 +1342,10 @@ pub fn endFrame() void {
         const half = v2(g.vw, g.vh).scale(0.5 / g.zoom);
         g.quad_world = pushQuad(g.eye.sub(half), g.eye.add(half));
     }
-    if (frame_verts.items.len > max_verts) {
-        std.debug.print("gfx: vertex overflow ({d})\n", .{frame_verts.items.len});
-        frame_verts.shrinkRetainingCapacity(max_verts);
+    if (frame_verts.items.len > vbuf_cap) growVbuf(frame_verts.items.len);
+    if (frame_verts.items.len > vbuf_cap) {
+        std.debug.print("gfx: vertex overflow ({d} > {d})\n", .{ frame_verts.items.len, vbuf_cap });
+        frame_verts.shrinkRetainingCapacity(vbuf_cap);
     }
     sg.writeBufferTransient(.{ .src = .{ .data = .{ .ptr = frame_verts.items.ptr, .size = frame_verts.items.len * @sizeOf(Vertex) } }, .dst = .{ .buffer = vbuf }, .size = frame_verts.items.len * @sizeOf(Vertex) });
     zpack.end();
@@ -1383,4 +1421,25 @@ pub fn pixelScale() f32 {
 pub fn setHeadlessSize(w: i32, h: i32) void {
     fb_w = w;
     fb_h = h;
+}
+
+test "reserveTris opens one command, merges the next and splits on another wrap" {
+    var cv: Canvas = .{};
+    defer {
+        cv.verts.deinit(alloc);
+        cv.cmds.deinit(alloc);
+    }
+    const a = cv.reserveTris(null, .clamp, 4);
+    try std.testing.expectEqual(@as(usize, 12), a.len);
+    for (a, 0..) |*v, i| v.* = .{ .x = @floatFromInt(i), .y = 0, .u = 0, .v = 0, .r = 1, .g = 1, .b = 1, .a = 1 };
+    const b = cv.reserveTris(null, .clamp, 2);
+    try std.testing.expectEqual(@as(usize, 6), b.len);
+    try std.testing.expectEqual(@as(usize, 1), cv.cmds.items.len);
+    try std.testing.expectEqual(@as(u32, 18), cv.cmds.items[0].count);
+    try std.testing.expectEqual(@as(usize, 18), cv.verts.items.len);
+    try std.testing.expectEqual(@as(f32, 5), cv.verts.items[5].x);
+    _ = cv.reserveTris(null, .repeat_xy, 1);
+    try std.testing.expectEqual(@as(usize, 2), cv.cmds.items.len);
+    try std.testing.expectEqual(@as(u32, 18), cv.cmds.items[1].first);
+    try std.testing.expectEqual(@as(u32, 3), cv.cmds.items[1].count);
 }
