@@ -1,0 +1,20 @@
+// The 3D pipeline of the hero3d example: shadow atlases, depth prepass, light binning, lit opaque
+// and blended meshes into an HDR target, then the tonemap onto the window.
+.{
+    .layers = .{.{ .name = "hud" }},
+    .targets = .{
+        .{ .name = "sun_shadow", .format = .depth, .size = .{ 4096, 4096 }, .clear = .{ 1, 0, 0, 0 }, .note = "Four cascades of the sun, a 2 x 2 atlas." },
+        .{ .name = "spot_shadow", .format = .depth, .size = .{ 2048, 2048 }, .clear = .{ 1, 0, 0, 0 }, .note = "Shadow maps of up to four spot lights, a 2 x 2 atlas." },
+        .{ .name = "depth", .format = .depth, .clear = .{ 1, 0, 0, 0 } },
+        .{ .name = "hdr", .format = .rgba16f, .clear = .{ 0.05, 0.07, 0.11, 1 } },
+    },
+    .passes = .{
+        .{ .name = "sun_shadow", .kind = .{ .scene3d = .{ .stage = .sun_shadow, .depth = "sun_shadow" } } },
+        .{ .name = "spot_shadows", .kind = .{ .scene3d = .{ .stage = .spot_shadows, .depth = "spot_shadow" } } },
+        .{ .name = "depth_prepass", .kind = .{ .scene3d = .{ .stage = .depth_prepass, .depth = "depth" } } },
+        .{ .name = "light_binning", .kind = .{ .scene3d = .{ .stage = .light_binning } } },
+        .{ .name = "opaque", .kind = .{ .scene3d = .{ .stage = .opaque_pass, .color = "hdr", .depth = "depth", .reads = .{ "sun_shadow", "spot_shadow" }, .material = "materials/pbr.material", .skinned_material = "materials/pbr_skinned.material" } } },
+        .{ .name = "transparent", .kind = .{ .scene3d = .{ .stage = .transparent_pass, .color = "hdr", .depth = "depth", .reads = .{ "sun_shadow", "spot_shadow" }, .material = "materials/pbr.material", .skinned_material = "materials/pbr_skinned.material" } } },
+        .{ .name = "tonemap", .kind = .{ .present = .{ .material = "materials/tonemap.material", .inputs = .{.{ .slot = "hdr", .target = "hdr" }}, .layers = .{"hud"} } } },
+    },
+}

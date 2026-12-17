@@ -1,0 +1,35 @@
+//! The 3D renderer and its parts, exported as `engine.r3d`.
+pub const model = @import("model.zig");
+pub const anim = @import("anim.zig");
+pub const Animator = anim.Animator;
+pub const lights = @import("lights.zig");
+pub const cluster = @import("cluster.zig");
+pub const shadow = @import("shadow.zig");
+pub const camera3d = @import("camera3d.zig");
+pub const assets = @import("assets.zig");
+pub const components = @import("components.zig");
+pub const render = @import("render.zig");
+pub const MeshRenderer = components.MeshRenderer;
+pub const DirectionalLight = lights.DirectionalLight;
+pub const PointLight = lights.PointLight;
+pub const SpotLight = lights.SpotLight;
+pub const Camera3D = camera3d.Camera3D;
+pub const ThirdPersonOrbit = camera3d.ThirdPersonOrbit;
+pub const FirstPerson = camera3d.FirstPerson;
+pub const install = render.install;
+pub const beginFrame = render.beginFrame;
+pub const env = &render.env;
+
+test {
+    _ = model;
+    _ = anim;
+    _ = lights;
+    _ = cluster;
+    _ = shadow;
+    _ = camera3d;
+    _ = assets;
+    _ = render;
+    _ = @import("scene_test.zig");
+}
+
+
