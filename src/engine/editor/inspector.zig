@@ -11,6 +11,9 @@ const c = ig.c;
 const fields = @import("fields.zig");
 const state = @import("state.zig");
 const console = @import("console.zig");
+const gfx = @import("../gfx.zig");
+const tabs = @import("tabs.zig");
+const panels = @import("panels.zig");
 
 const Entity = ecs.Entity;
 const Field = scene.Field;
@@ -85,6 +88,7 @@ pub fn draw(ed: *Editor) void {
             }
         } else |_| {}
         removed = scene.removedOf(w, doc.refs().prefabs, e) catch .{};
+        instanceButtons(ed, sid, link.path, editable);
     } else if (w.get(scene.PrefabChild, e)) |pc| {
         ig.textColoredf(ig.v4(0.5, 0.75, 1.0, 1.0), "Node {d} of a prefab tree", .{pc.node});
         removed = scene.removedOf(w, doc.refs().prefabs, e) catch .{};
@@ -139,6 +143,20 @@ pub fn draw(ed: *Editor) void {
     }
 }
 
+/// Apply and revert for the root of an instance: fold its values into the prefab file, or put them back.
+fn instanceButtons(ed: *Editor, sid: u32, path: []const u8, editable: bool) void {
+    const doc = &ed.doc;
+    if (!editable) c.igBeginDisabled(true);
+    if (c.igSmallButton("Apply to prefab")) ed.report("apply to prefab", doc.applyInstance(sid));
+    if (c.igIsItemHovered(0)) c.igSetTooltip("Write this instance's values into the prefab file. Every instance of it changes.");
+    c.igSameLine();
+    if (c.igSmallButton("Revert all to prefab")) ed.report("revert to prefab", doc.revertInstance(sid));
+    if (c.igIsItemHovered(0)) c.igSetTooltip("Drop every override of this instance (its position stays).");
+    if (!editable) c.igEndDisabled();
+    if (c.igSmallButton("Open prefab in a tab")) tabs.open(ed, path);
+    if (c.igIsItemHovered(0)) c.igSetTooltip("Open the prefab file in its own tab.");
+}
+
 fn doDuplicate(ed: *Editor, sid: u32) @import("doc.zig").Error!void {
     const n = try ed.doc.duplicateEntity(sid);
     ed.scroll_hierarchy_to = n;
@@ -162,6 +180,10 @@ fn drawComponent(ed: *Editor, sid: u32, e: Entity, entry: usize, en: *const scen
     if (overridden) c.igPushStyleColorImVec4(c.ImGuiCol_Text, accent);
     const open = c.igCollapsingHeader(ig.labelf(&hb, "{s}{s}###hdr", .{ en.name, suffix }).ptr, c.ImGuiTreeNodeFlags_DefaultOpen);
     if (overridden) c.igPopStyleColor();
+    if (ed.inspector_scroll_to[0] != 0 and std.mem.eql(u8, std.mem.sliceTo(&ed.inspector_scroll_to, 0), en.name)) {
+        c.igSetScrollHereY(0.0);
+        ed.inspector_scroll_to[0] = 0;
+    }
 
     if (c.igBeginPopupContextItemEx("comp_menu", c.ImGuiPopupFlags_MouseButtonRight)) {
         const can_edit = editable and !derived;
@@ -323,9 +345,12 @@ fn drawLeafRow(ctx: *Ctx, f: *const Field, bytes: []u8, label: [:0]const u8, ori
         }
     }
     _ = c.igTableSetColumnIndex(1);
-    c.igSetNextItemWidth(-std.math.floatMin(f32));
+    const asset: ?scene.AssetKind = if (f.kind == .string) f.hint.asset else null;
+    c.igSetNextItemWidth(if (asset != null) -34 else -std.math.floatMin(f32));
     if (widget(ctx, f, bytes)) ctx.changed = true;
-    if (f.kind == .string) assetMark(ctx, f, bytes);
+    if (asset) |kind| {
+        if (assetControls(ctx, f, bytes, kind)) ctx.changed = true;
+    }
     _ = c.igTableSetColumnIndex(2);
     if (overridden) {
         if (c.igSmallButton("R")) {
@@ -334,18 +359,169 @@ fn drawLeafRow(ctx: *Ctx, f: *const Field, bytes: []u8, label: [:0]const u8, ori
         }
         if (c.igIsItemHovered(0)) c.igSetTooltip("Revert to the prefab's value");
     }
+    if (asset) |kind| {
+        if (kind == .data) styleSection(ctx, bytes);
+    }
 }
 
-fn assetMark(ctx: *Ctx, f: *const Field, bytes: []u8) void {
-    const kind = f.hint.asset orelse return;
-    const sl = fields.sliceOf(bytes);
-    if (sl.len == 0) return;
-    const check = ctx.ed.opts.asset_exists orelse defaultAssetExists;
-    const ok = check(sl.ptr[0..sl.len]);
+/// What follows the text box of a string that names a file: a button for the picker, then for a
+/// texture its thumbnail, or a note when the file is missing. Returns true when the picker chose a file.
+fn assetControls(ctx: *Ctx, f: *const Field, bytes: []u8, kind: scene.AssetKind) bool {
+    const ed = ctx.ed;
+    var changed = false;
     c.igSameLine();
-    if (ok) {
-        ig.textColoredf(ig.v4(0.4, 0.85, 0.5, 1), "{s}", .{@tagName(kind)});
-    } else ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "missing", .{});
+    if (c.igButton("...")) _ = c.igOpenPopup("pick_asset", 0);
+    if (c.igIsItemHovered(0)) c.igSetTooltip("Choose a file");
+    const sl = fields.sliceOf(bytes);
+    const current: []const u8 = sl.ptr[0..sl.len];
+    if (c.igBeginPopup("pick_asset", 0)) {
+        if (pickAsset(ed, kind, current)) |chosen| {
+            const dup = ed.doc.pool.allocator().dupe(u8, chosen) catch null;
+            if (dup) |d| {
+                fields.setSlice(bytes, d.ptr, d.len);
+                changed = true;
+            }
+            c.igCloseCurrentPopup();
+        }
+        c.igEndPopup();
+    }
+    _ = f;
+    if (current.len == 0) return changed;
+    const check = ed.opts.asset_exists orelse defaultAssetExists;
+    switch (kind) {
+        .texture => {
+            if (!check(current)) {
+                ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "missing", .{});
+            } else thumbnail(current, 120, 56);
+        },
+        .data => {
+            if (ed.doc.dataSetFor(current) == null) ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "not a file of this kind", .{});
+        },
+        else => {
+            if (check(current)) ig.textColoredf(ig.v4(0.4, 0.85, 0.5, 1), "{s}", .{@tagName(kind)}) else ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "missing", .{});
+        },
+    }
+    return changed;
+}
+
+/// A picture of a texture in a box of at most `max_w` x `max_h` points; the full size on hover.
+fn thumbnail(path: []const u8, max_w: f32, max_h: f32) void {
+    const tex = gfx.texture(path);
+    if (tex.view.id == 0 or tex.w < 1 or tex.h < 1) return;
+    const k = @min(@min(max_w / tex.w, max_h / tex.h), 1.0);
+    const size = ig.v2(tex.w * k, tex.h * k);
+    c.igImageEx(ig.imageRef(tex.view), size, ig.v2(0, 0), ig.v2(1, 1));
+    if (c.igIsItemHovered(0)) {
+        if (c.igBeginTooltip()) {
+            const kk = @min(@min(360 / tex.w, 360 / tex.h), 2.0);
+            c.igImageEx(ig.imageRef(tex.view), ig.v2(tex.w * kk, tex.h * kk), ig.v2(0, 0), ig.v2(1, 1));
+            ig.textColoredf(dim, "{s}   {d:.0} x {d:.0}", .{ path, tex.w, tex.h });
+            c.igEndTooltip();
+        }
+    }
+    c.igSameLine();
+    ig.textColoredf(dim, "{d:.0} x {d:.0}", .{ tex.w, tex.h });
+}
+
+/// The picker popup: the files of `kind`, filtered by folder and text. Returns the chosen path.
+fn pickAsset(ed: *Editor, kind: scene.AssetKind, current: []const u8) ?[]const u8 {
+    var chosen: ?[]const u8 = null;
+    const list: []const []u8 = switch (kind) {
+        .texture => blk: {
+            panels.scanTextures(ed);
+            break :blk ed.textures.items;
+        },
+        .data => blk: {
+            break :blk ed.style_files.items;
+        },
+        else => &.{},
+    };
+    // Folder filter: the folders that hold files, as a combo.
+    c.igSetNextItemWidth(160);
+    const folder = std.mem.sliceTo(&ed.texture_folder, 0);
+    var fb: [96]u8 = undefined;
+    if (c.igBeginCombo("##folder", ig.labelf(&fb, "{s}", .{if (folder.len == 0) "all folders" else folder}).ptr, 0)) {
+        if (c.igSelectableEx("all folders", folder.len == 0, 0, ig.v2(0, 0))) ed.texture_folder[0] = 0;
+        var last: []const u8 = "";
+        for (list) |p| {
+            const dir = if (std.mem.lastIndexOfScalar(u8, p, '/')) |i| p[0..i] else "";
+            if (std.mem.eql(u8, dir, last)) continue;
+            last = dir;
+            if (dir.len == 0 or dir.len >= ed.texture_folder.len) continue;
+            var db: [96]u8 = undefined;
+            if (c.igSelectableEx(ig.labelf(&db, "{s}", .{dir}).ptr, std.mem.eql(u8, dir, folder), 0, ig.v2(0, 0))) {
+                @memcpy(ed.texture_folder[0..dir.len], dir);
+                ed.texture_folder[dir.len] = 0;
+            }
+        }
+        c.igEndCombo();
+    }
+    c.igSameLine();
+    c.igSetNextItemWidth(160);
+    _ = c.igInputTextWithHint("##tfilter", "filter", &ed.texture_filter, ed.texture_filter.len, 0);
+    const filter = std.mem.sliceTo(&ed.texture_filter, 0);
+    const want_folder = std.mem.sliceTo(&ed.texture_folder, 0);
+    if (c.igBeginChild("##picker_list", ig.v2(380, 260), 0, 0)) {
+        var shown: usize = 0;
+        for (list) |p| {
+            if (want_folder.len > 0 and !std.mem.startsWith(u8, p, want_folder)) continue;
+            if (filter.len > 0 and ig.indexOfIgnoreCase(p, filter) == null) continue;
+            shown += 1;
+            var lb: [200]u8 = undefined;
+            if (c.igSelectableEx(ig.labelf(&lb, "{s}", .{p}).ptr, std.mem.eql(u8, p, current), 0, ig.v2(0, 0))) chosen = p;
+            if (kind == .texture and c.igIsItemHovered(0)) {
+                if (c.igBeginTooltip()) {
+                    thumbnail(p, 200, 140);
+                    c.igEndTooltip();
+                }
+            }
+        }
+        if (shown == 0) ig.textColoredf(dim, "no file matches", .{});
+    }
+    c.igEndChild();
+    return chosen;
+}
+
+/// The expandable "Style" section under a field that names a data file: the file's own fields, edited
+/// in place (the game draws them at once), saved with Ctrl+S.
+fn styleSection(ctx: *Ctx, path_bytes: []u8) void {
+    const sl = fields.sliceOf(path_bytes);
+    const path: []const u8 = sl.ptr[0..sl.len];
+    if (path.len == 0) return;
+    const ed = ctx.ed;
+    const doc = &ed.doc;
+    const set = doc.dataSetFor(path) orelse return;
+    c.igTableNextRow();
+    _ = c.igTableSetColumnIndex(0);
+    var hb: [200]u8 = undefined;
+    const dirty = doc.isDataDirty(path);
+    const open = c.igTreeNodeEx(ig.labelf(&hb, "Style{s}###style", .{if (dirty) "  (unsaved)" else ""}).ptr, c.ImGuiTreeNodeFlags_DefaultOpen | c.ImGuiTreeNodeFlags_SpanFullWidth);
+    _ = c.igTableSetColumnIndex(1);
+    ig.textColoredf(dim, "{s}", .{path});
+    if (!open) return;
+    drawStyleRows(ed, set, path, ctx.readonly);
+    c.igTreePop();
+}
+
+/// The rows of a data file's fields (inside a table of three columns).
+pub fn drawStyleRows(ed: *Editor, set: usize, path: []const u8, readonly: bool) void {
+    const doc = &ed.doc;
+    const live = doc.dataBytes(set, path) catch {
+        c.igTableNextRow();
+        _ = c.igTableSetColumnIndex(0);
+        ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "cannot read {s}", .{path});
+        return;
+    };
+    var sctx: Ctx = .{ .ed = ed, .sid = 0, .e = Entity.null_entity, .entry = 0, .prefab = false, .readonly = readonly };
+    const before = doc.takeDataBefore(set, path) catch return;
+    defer doc.freeBytes(before);
+    for (doc.dataSets()[set].fields.fields) |*f| {
+        sctx.path_len = 0;
+        drawField(&sctx, f, live[f.offset..][0..f.size], true);
+    }
+    if (sctx.changed) {
+        doc.commitData(set, path, before, c.igIsAnyItemActive(), "Edit style") catch |err| console.err("edit style: {s}", .{@errorName(err)});
+    }
 }
 
 fn defaultAssetExists(path: []const u8) bool {

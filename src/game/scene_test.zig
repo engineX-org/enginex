@@ -9,7 +9,7 @@ const comps = @import("components.zig");
 const Enemy = @import("enemy.zig").Enemy;
 
 const alloc = std.testing.allocator;
-const text = @embedFile("scenes/chapter1.zon");
+const text = @embedFile("scenes/chapter1.scene");
 
 fn newWorld() !ecs.World {
     e.sokol.time.setup();
@@ -42,10 +42,10 @@ test "scene: Courier's chapter loads with the objects the old level tables had" 
     try std.testing.expectEqual(@as(usize, 8), count(&w, comps.Zone));
     try std.testing.expectEqual(@as(usize, 3), count(&w, comps.CameraRegion));
     try std.testing.expectEqual(@as(usize, 6), count(&w, comps.SpawnPoint));
-    // A solid starts from its prefab: the region and one-way flag come from the prefab file.
+    // A solid starts from its prefab: the style and one-way flag come from the prefab file.
     const plank = l.find(6).?;
     try std.testing.expect(w.get(comps.Solid, plank).?.one_way);
-    try std.testing.expect(w.get(comps.Terrain, plank).?.region == .plank);
+    try std.testing.expectEqualStrings("styles/plank.style", w.get(comps.Terrain, plank).?.style);
     // The checkpoint finds its lantern light through the stored id.
     const cp = w.get(comps.Checkpoint, l.find(33).?).?;
     try std.testing.expect(w.has(comps.Light, cp.light));
@@ -256,4 +256,27 @@ test "draw order: the sorted list of a draw loop does not depend on the archetyp
         try std.testing.expectEqual(a.key, b.key);
         try std.testing.expectEqual(a.p, b.p);
     }
+}
+
+test "scene: every style file of the game reads and saves back to the same bytes" {
+    const terrain = @import("terrain.zig");
+    var store = scene.Store(terrain.Style).init(alloc, types.source());
+    defer store.deinit();
+    var n: usize = 0;
+    for (types.file_names) |name| {
+        if (!std.mem.endsWith(u8, name, ".style")) continue;
+        n += 1;
+        var diag: scene.Diag = .{};
+        const v = store.get(name, &diag) catch |err| {
+            std.debug.print("{s}\n", .{diag.message()});
+            return err;
+        };
+        var out: std.Io.Writer.Allocating = .init(alloc);
+        defer out.deinit();
+        try scene.Store(terrain.Style).writeText(&out.writer, v);
+        const file = types.source().read(alloc, name).?;
+        defer alloc.free(file);
+        try std.testing.expectEqualStrings(file, out.written());
+    }
+    try std.testing.expect(n >= 5);
 }

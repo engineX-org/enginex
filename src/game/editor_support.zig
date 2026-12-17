@@ -13,6 +13,7 @@ const Game = @import("game.zig").Game;
 const scene_load = @import("scene_load.zig");
 const comps = @import("components.zig");
 const level = @import("level.zig");
+const terrain = @import("terrain.zig");
 const Enemy = @import("enemy.zig").Enemy;
 
 pub fn world(g: *Game) *ecs.World {
@@ -42,6 +43,28 @@ pub fn finalize(g: *Game, ent: ecs.Entity) editor.Rebuild {
         if (w.has(T, ent)) return .scene;
     }
     return .none;
+}
+
+var data_sets: [1]e.scene.DataSet = undefined;
+var data_ready = false;
+
+/// The data files the Inspector can edit: terrain styles.
+pub fn data(g: *Game) []const e.scene.DataSet {
+    _ = g;
+    if (!data_ready) {
+        data_sets[0] = terrain.styles().dataSet("style", ".style");
+        data_ready = true;
+    }
+    return &data_sets;
+}
+
+/// A style changed: the drawn colours and textures follow at once (the shapes read the style), and
+/// the scene is built again when the edit ends because the outline, tufts and drips depend on it.
+pub fn dataChanged(g: *Game, set: usize, path: []const u8) editor.Rebuild {
+    _ = g;
+    _ = set;
+    _ = path;
+    return .scene;
 }
 
 /// Play starts in the game, not on its title screen.

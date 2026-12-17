@@ -45,10 +45,16 @@ pub const Error = error{
     SaveFailed,
     OutOfMemory,
     SceneError,
+    /// A prefab file changed on disk after the scene loaded it: reload before writing it.
+    StalePrefab,
+    NoSuchData,
+    NoSuchTab,
+    /// The entity is not the root of a prefab instance.
+    NotAnInstance,
 };
 
 pub const Options = struct {
-    /// The scene file, relative to the game's source (`"scenes/chapter1.zon"`).
+    /// The scene file, relative to the game's source (`"scenes/chapter1.scene"`).
     scene_path: []const u8,
     /// Where `save` writes it: `<source_dir>/<scene_path>`. Debug builds read from the same place.
     source_dir: []const u8,
@@ -61,11 +67,37 @@ const Bytes = []align(16) u8;
 const FieldCmd = struct { sid: u32, entry: u16, old: Bytes, new: Bytes };
 const NameCmd = struct { sid: u32, old: ?[]const u8, new: ?[]const u8 };
 const SnapCmd = struct { before: []u8, after: []u8, sel_before: ?u32, sel_after: ?u32 };
+/// An edit of a data file (a style): the file's path, and its value before and after.
+const DataCmd = struct { set: u16, path: []const u8, old: Bytes, new: Bytes };
 
 pub const Command = struct {
     label: []const u8,
-    data: union(enum) { field: FieldCmd, name: NameCmd, snap: SnapCmd },
+    data: union(enum) { field: FieldCmd, name: NameCmd, snap: SnapCmd, data: DataCmd },
 };
+
+pub const TabKind = enum {
+    /// A scene file edited as the scene: its entities are the world, saving writes the scene.
+    scene,
+    /// A prefab file. The world holds one instance of it, in an otherwise empty scene; edits are
+    /// overrides on that instance, and saving folds them into the file (`scene.applyToPrefab`).
+    prefab,
+};
+
+/// One open file. The active tab's state lives in the document itself (the world, the undo stacks,
+/// `selected`, `dirty`); the other tabs keep theirs here until they are switched to.
+pub const Tab = struct {
+    path: []const u8,
+    kind: TabKind,
+    /// The scene text while the tab is not active.
+    text: ?[]u8 = null,
+    undo: std.ArrayList(Command) = .empty,
+    redo: std.ArrayList(Command) = .empty,
+    selected: ?u32 = null,
+    dirty: bool = false,
+};
+
+/// The scene id of the one instance in a prefab tab.
+pub const prefab_root_id: u32 = 1;
 
 const max_history = 300;
 
@@ -91,6 +123,11 @@ pub const Doc = struct {
     dirty: bool = false,
     /// How long the game took to rebuild itself the last time, in ms.
     last_reload_ms: f64 = 0,
+    /// Open files. Empty until a second one opens; then `tabs[0]` is the scene in `Options`.
+    tabs: std.ArrayList(Tab) = .empty,
+    active_tab: usize = 0,
+    /// A prefab or style file was written: the next rebuild reads the files again.
+    files_changed: bool = false,
 
     pub fn init(gpa: Allocator, host: Host, opts: Options) Doc {
         return .{
@@ -109,6 +146,14 @@ pub const Doc = struct {
         d.redo_stack.deinit(d.gpa);
         if (d.open) |*c| d.freeCommand(c);
         if (d.snapshot) |s| d.gpa.free(s);
+        for (d.tabs.items) |*t| {
+            if (t.text) |x| d.gpa.free(x);
+            d.clearStack(&t.undo);
+            d.clearStack(&t.redo);
+            t.undo.deinit(d.gpa);
+            t.redo.deinit(d.gpa);
+        }
+        d.tabs.deinit(d.gpa);
         d.pool.deinit();
     }
 
@@ -334,7 +379,14 @@ pub const Doc = struct {
 
     fn reloadTimed(d: *Doc, bytes: []const u8) void {
         const t0 = sokol_time.now();
+        const refresh = d.files_changed;
+        const prefabs = d.refs().prefabs;
+        if (refresh) prefabs.refresh() catch {};
         d.host.reload(d.host.ctx, bytes);
+        if (refresh) {
+            d.refs().prefabs.releaseRetired();
+            d.files_changed = false;
+        }
         d.last_reload_ms = sokol_time.ms(sokol_time.since(t0));
         console.info("scene rebuilt in {d:.1} ms", .{d.last_reload_ms});
     }
@@ -656,6 +708,10 @@ pub const Doc = struct {
                 d.gpa.free(s.before);
                 d.gpa.free(s.after);
             },
+            .data => |x| {
+                d.gpa.free(x.old);
+                d.gpa.free(x.new);
+            },
         }
     }
 
@@ -711,7 +767,461 @@ pub const Doc = struct {
                 d.reloadTimed(if (backwards) s.before else s.after);
                 d.selected = if (backwards) s.sel_before else s.sel_after;
             },
+            .data => |x| {
+                const live = try d.dataBytes(x.set, x.path);
+                @memcpy(live, if (backwards) x.old else x.new);
+                d.touchData(x.set, x.path);
+            },
         }
+    }
+
+    // ------------------------------------------------------------------ data files (styles)
+
+    /// The data files the game reads (`Host.data`): terrain styles for Courier.
+    pub fn dataSets(d: *const Doc) []const scene.DataSet {
+        const f = d.host.data orelse return &.{};
+        return f(d.host.ctx);
+    }
+
+    /// The set that owns `path` (by its extension), or null.
+    pub fn dataSetFor(d: *const Doc, path: []const u8) ?usize {
+        for (d.dataSets(), 0..) |s, i| {
+            if (s.owns(path)) return i;
+        }
+        return null;
+    }
+
+    /// The live value of the data file `path` of set `set`, read on first use. Widgets edit these bytes.
+    pub fn dataBytes(d: *Doc, set: usize, path: []const u8) Error![]u8 {
+        const sets = d.dataSets();
+        if (set >= sets.len) return error.NoSuchData;
+        var diag: scene.Diag = .{};
+        return sets[set].get(path, &diag) catch {
+            console.lines(.err, diag.message());
+            return error.NoSuchData;
+        };
+    }
+
+    fn dupeData(d: *Doc, set: usize, b: []const u8) Error!Bytes {
+        const copy = try d.gpa.alignedAlloc(u8, .@"16", b.len);
+        errdefer d.gpa.free(copy);
+        @memcpy(copy, b);
+        if (!fields.detach(&d.dataSets()[set].fields, copy, d.pool.allocator())) return error.OutOfMemory;
+        return copy;
+    }
+
+    /// A copy of the live value of a data file as it is now, for `commitData`.
+    pub fn takeDataBefore(d: *Doc, set: usize, path: []const u8) Error!Bytes {
+        const live = try d.dataBytes(set, path);
+        return d.dupeData(set, live);
+    }
+
+    /// Records that the live value of data file `path` changed from `before` (the data twin of
+    /// `commit`): undo, the dirty mark and the game's `data_changed`.
+    pub fn commitData(d: *Doc, set: usize, path: []const u8, before: []const u8, merge: bool, label: []const u8) Error!void {
+        if (d.mode != .edit) return error.NotInEditMode;
+        const live = try d.dataBytes(set, path);
+        const ds = d.dataSets()[set];
+        if (ds.eqlFn(before, live)) return;
+        const joins = merge and if (d.open) |c| c.data == .data and c.data.data.set == set and std.mem.eql(u8, c.data.data.path, path) else false;
+        if (!joins) try d.closeEdit();
+        const new = try d.dupeData(set, live);
+        if (joins) {
+            d.gpa.free(d.open.?.data.data.new);
+            d.open.?.data.data.new = new;
+        } else {
+            errdefer d.gpa.free(new);
+            const old = try d.dupeData(set, before);
+            errdefer d.gpa.free(old);
+            const pool = d.pool.allocator();
+            d.open = .{ .label = try pool.dupe(u8, label), .data = .{ .data = .{ .set = @intCast(set), .path = try pool.dupe(u8, path), .old = old, .new = new } } };
+        }
+        d.touchData(set, path);
+    }
+
+    /// A data file changed: mark it unsaved and ask the game whether the scene has to be rebuilt
+    /// once the edit ends.
+    fn touchData(d: *Doc, set: usize, path: []const u8) void {
+        d.dataSets()[set].setDirty(path, true);
+        if (d.host.data_changed) |f| {
+            if (f(d.host.ctx, set, path) == .scene) d.rebuild_pending = true;
+        }
+    }
+
+    /// Sets the field at dotted `field` of the data file at `path` to `value` (a number, bool, enum,
+    /// `Color`, ... of the field's exact size, or a string for a string field). One undo step.
+    pub fn setDataField(d: *Doc, path: []const u8, field: []const u8, value: anytype) Error!void {
+        if (d.mode != .edit) return error.NotInEditMode;
+        const set = d.dataSetFor(path) orelse return error.NoSuchData;
+        const live = try d.dataBytes(set, path);
+        const loc = fields.locate(&d.dataSets()[set].fields, field) orelse return error.NoSuchField;
+        const before = try d.takeDataBefore(set, path);
+        defer d.freeBytes(before);
+        const T = @TypeOf(value);
+        if (comptime (@typeInfo(T) == .pointer)) {
+            if (loc.field.kind != .string) return error.WrongValueSize;
+            const dup = try d.pool.allocator().dupe(u8, value);
+            fields.setSlice(live[loc.offset..][0..loc.field.size], dup.ptr, dup.len);
+        } else {
+            if (@sizeOf(T) != loc.field.size) return error.WrongValueSize;
+            @memcpy(live[loc.offset..][0..loc.field.size], std.mem.asBytes(&value));
+        }
+        try d.commitData(set, path, before, false, "Edit style");
+        try d.closeEdit();
+    }
+
+    /// Reads a field of a data file as `T`.
+    pub fn getDataField(d: *Doc, comptime T: type, path: []const u8, field: []const u8) Error!T {
+        const set = d.dataSetFor(path) orelse return error.NoSuchData;
+        const live = try d.dataBytes(set, path);
+        const loc = fields.locate(&d.dataSets()[set].fields, field) orelse return error.NoSuchField;
+        if (@sizeOf(T) != loc.field.size) return error.WrongValueSize;
+        var out: T = undefined;
+        @memcpy(std.mem.asBytes(&out), live[loc.offset..][0..loc.field.size]);
+        return out;
+    }
+
+    /// Reads a string field of a data file.
+    pub fn getDataString(d: *Doc, path: []const u8, field: []const u8) Error![]const u8 {
+        const set = d.dataSetFor(path) orelse return error.NoSuchData;
+        const live = try d.dataBytes(set, path);
+        const loc = fields.locate(&d.dataSets()[set].fields, field) orelse return error.NoSuchField;
+        if (loc.field.kind != .string) return error.WrongValueSize;
+        const sl = fields.sliceOf(live[loc.offset..][0..loc.field.size]);
+        return sl.ptr[0..sl.len];
+    }
+
+    /// True while a data file has edits that are not on disk.
+    pub fn isDataDirty(d: *Doc, path: []const u8) bool {
+        const set = d.dataSetFor(path) orelse return false;
+        return d.dataSets()[set].isDirty(path);
+    }
+
+    /// True while any data file has unsaved edits.
+    pub fn anyDataDirty(d: *Doc) bool {
+        for (d.dataSets()) |s| {
+            var paths: std.ArrayList([]const u8) = .empty;
+            defer paths.deinit(d.gpa);
+            s.loaded(d.gpa, &paths) catch continue;
+            for (paths.items) |p| if (s.isDirty(p)) return true;
+        }
+        return false;
+    }
+
+    /// Writes the canonical text of one data file to `<source_dir>/<path>`.
+    pub fn saveData(d: *Doc, path: []const u8) Error!void {
+        const set = d.dataSetFor(path) orelse return error.NoSuchData;
+        _ = try d.dataBytes(set, path);
+        var out: std.Io.Writer.Allocating = .init(d.gpa);
+        defer out.deinit();
+        d.dataSets()[set].text(path, &out.writer) catch return error.SceneError;
+        var buf: [1024]u8 = undefined;
+        const full = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ d.opts.source_dir, path }, 0) catch return error.SaveFailed;
+        fileio.makeParentDirs(full);
+        if (!fileio.writeFile(full, out.written())) {
+            console.err("cannot write {s}", .{full});
+            return error.SaveFailed;
+        }
+        d.dataSets()[set].setDirty(path, false);
+        console.info("saved {s} ({d} bytes)", .{ full, out.written().len });
+    }
+
+    /// Writes every data file with unsaved edits.
+    pub fn saveAllData(d: *Doc) Error!void {
+        for (d.dataSets()) |s| {
+            var paths: std.ArrayList([]const u8) = .empty;
+            defer paths.deinit(d.gpa);
+            s.loaded(d.gpa, &paths) catch continue;
+            for (paths.items) |p| {
+                if (s.isDirty(p)) try d.saveData(p);
+            }
+        }
+    }
+
+    /// Throws away the edits of a data file: its text is read from disk again.
+    pub fn revertData(d: *Doc, path: []const u8) Error!void {
+        if (d.mode != .edit) return error.NotInEditMode;
+        const set = d.dataSetFor(path) orelse return error.NoSuchData;
+        try d.closeEdit();
+        var diag: scene.Diag = .{};
+        d.dataSets()[set].reload(path, &diag) catch {
+            console.lines(.err, diag.message());
+            return error.NoSuchData;
+        };
+        if (d.host.data_changed) |f| {
+            if (f(d.host.ctx, set, path) == .scene) try d.rebuild();
+        }
+    }
+
+    // ------------------------------------------------------------------ tabs
+
+    fn ensureTabs(d: *Doc) Error!void {
+        if (d.tabs.items.len > 0) return;
+        try d.tabs.append(d.gpa, .{ .path = d.opts.scene_path, .kind = .scene });
+    }
+
+    pub fn tabCount(d: *const Doc) usize {
+        return @max(d.tabs.items.len, 1);
+    }
+
+    pub fn tabPath(d: *const Doc, i: usize) []const u8 {
+        return if (d.tabs.items.len == 0) d.opts.scene_path else d.tabs.items[i].path;
+    }
+
+    pub fn tabKind(d: *const Doc, i: usize) TabKind {
+        return if (d.tabs.items.len == 0) .scene else d.tabs.items[i].kind;
+    }
+
+    /// Whether tab `i` has unsaved edits.
+    pub fn tabDirty(d: *const Doc, i: usize) bool {
+        if (i == d.active_tab) return d.dirty;
+        return d.tabs.items[i].dirty;
+    }
+
+    /// The file the active tab edits, relative to the source directory.
+    pub fn activePath(d: *const Doc) []const u8 {
+        return d.tabPath(d.active_tab);
+    }
+
+    pub fn isPrefabTab(d: *const Doc) bool {
+        return d.tabKind(d.active_tab) == .prefab;
+    }
+
+    /// Opens `path` (a `.scene` file) in its own tab, or switches to it when it is open. A scene file
+    /// is edited as the scene; a prefab file as one instance of it, in an empty scene. Each tab has its
+    /// own undo history and selection and shares the game's world: only the active tab's entities exist,
+    /// the other tabs keep their scene as text. Returns the tab's index.
+    pub fn openTab(d: *Doc, path: []const u8) Error!usize {
+        if (d.mode != .edit) return error.NotInEditMode;
+        try d.ensureTabs();
+        for (d.tabs.items, 0..) |t, i| {
+            if (std.mem.eql(u8, t.path, path)) {
+                try d.switchTab(i);
+                return i;
+            }
+        }
+        const bytes = d.refs().prefabs.source.read(d.gpa, path) orelse {
+            console.err("{s}: file not found", .{path});
+            return error.NoSuchTab;
+        };
+        defer d.gpa.free(bytes);
+        const kind: TabKind = switch (scene.fileKind(d.gpa, bytes)) {
+            .scene => .scene,
+            .prefab => .prefab,
+            .invalid => {
+                console.err("{s}: not a scene or prefab file", .{path});
+                return error.NoSuchTab;
+            },
+        };
+        const text: []u8 = switch (kind) {
+            .scene => try d.gpa.dupe(u8, bytes),
+            .prefab => try std.fmt.allocPrint(d.gpa, ".{{\n    .version = 1,\n    .entities = .{{\n        .{{\n            .id = {d},\n            .prefab = \"{f}\",\n        }},\n    }},\n}}\n", .{ prefab_root_id, std.zig.fmtString(path) }),
+        };
+        errdefer d.gpa.free(text);
+        const owned = try d.pool.allocator().dupe(u8, path);
+        try d.tabs.append(d.gpa, .{ .path = owned, .kind = kind, .text = text, .selected = if (kind == .prefab) prefab_root_id else null });
+        const idx = d.tabs.items.len - 1;
+        d.switchTab(idx) catch |err| {
+            // Not open after all.
+            if (d.tabs.items.len == idx + 1) {
+                d.gpa.free(d.tabs.items[idx].text orelse &.{});
+                _ = d.tabs.pop();
+            }
+            return err;
+        };
+        return idx;
+    }
+
+    /// Makes tab `i` the active one: the scene of the tab being left is kept as text with its undo
+    /// history and selection, and the game is rebuilt from the other tab's scene.
+    pub fn switchTab(d: *Doc, i: usize) Error!void {
+        if (d.mode != .edit) return error.NotInEditMode;
+        try d.ensureTabs();
+        if (i >= d.tabs.items.len) return error.NoSuchTab;
+        if (i == d.active_tab) return;
+        try d.closeEdit();
+        const text = try d.sceneBytes();
+        errdefer d.gpa.free(text);
+        const cur = &d.tabs.items[d.active_tab];
+        const next = &d.tabs.items[i];
+        cur.text = text;
+        cur.undo = d.undo_stack;
+        cur.redo = d.redo_stack;
+        cur.selected = d.selected;
+        cur.dirty = d.dirty;
+        d.undo_stack = next.undo;
+        d.redo_stack = next.redo;
+        next.undo = .empty;
+        next.redo = .empty;
+        d.selected = next.selected;
+        d.dirty = next.dirty;
+        const bytes = next.text.?;
+        next.text = null;
+        d.active_tab = i;
+        d.reloadTimed(bytes);
+        d.gpa.free(bytes);
+        if (d.selected) |s| {
+            if (d.entity(s) == null) d.selected = null;
+        }
+    }
+
+    /// Closes tab `i` (not the first). Unsaved edits of the tab are dropped.
+    pub fn closeTab(d: *Doc, i: usize) Error!void {
+        if (d.mode != .edit) return error.NotInEditMode;
+        if (i == 0 or i >= d.tabs.items.len) return error.NoSuchTab;
+        if (d.active_tab == i) try d.switchTab(0);
+        var t = d.tabs.orderedRemove(i);
+        if (t.text) |x| d.gpa.free(x);
+        d.clearStack(&t.undo);
+        d.clearStack(&t.redo);
+        t.undo.deinit(d.gpa);
+        t.redo.deinit(d.gpa);
+        if (d.active_tab > i) d.active_tab -= 1;
+    }
+
+    // ------------------------------------------------------------------ prefab files
+
+    /// Writes the prefab `root` was made from with the instance's values in it
+    /// (`scene.applyToPrefab`), then marks the files changed so the next rebuild reads them again.
+    /// Refuses with `error.StalePrefab` when the file changed on disk after the scene loaded it.
+    fn writePrefabFile(d: *Doc, root: Entity) Error!void {
+        const link = d.world().get(scene.PrefabLink, root) orelse return error.NotAnInstance;
+        var out: std.Io.Writer.Allocating = .init(d.gpa);
+        defer out.deinit();
+        var diag: scene.Diag = .{};
+        scene.applyToPrefab(d.world(), d.refs().prefabs, root, &out.writer, .{ .diag = &diag }) catch |err| {
+            console.lines(.err, diag.message());
+            return switch (err) {
+                error.StalePrefab => error.StalePrefab,
+                error.OutOfMemory => error.OutOfMemory,
+                else => error.SceneError,
+            };
+        };
+        var buf: [1024]u8 = undefined;
+        const full = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ d.opts.source_dir, link.path }, 0) catch return error.SaveFailed;
+        fileio.makeParentDirs(full);
+        if (!fileio.writeFile(full, out.written())) {
+            console.err("cannot write {s}", .{full});
+            return error.SaveFailed;
+        }
+        d.files_changed = true;
+        console.info("saved prefab {s} ({d} bytes)", .{ full, out.written().len });
+    }
+
+    /// Folds the values of the prefab instance `sid` (and of its tree) into its prefab file. Every
+    /// instance of the prefab changes with it; the scene is rebuilt to show that.
+    pub fn applyInstance(d: *Doc, sid: u32) Error!void {
+        if (d.mode != .edit) return error.NotInEditMode;
+        try d.closeEdit();
+        const e = d.entity(sid) orelse return error.NoSuchEntity;
+        try d.writePrefabFile(e);
+        d.dirty = true;
+        try d.rebuild();
+    }
+
+    /// Puts the instance `sid` back to what its prefab says: every component takes the prefab's
+    /// values, components the instance added go, components it removed come back. The instance's
+    /// position stays. One undo step. Refuses with `error.StalePrefab` when the prefab file changed
+    /// on disk since the scene loaded it, because nodes are matched by index.
+    pub fn revertInstance(d: *Doc, sid: u32) Error!void {
+        const e = d.entity(sid) orelse return error.NoSuchEntity;
+        const link = d.world().get(scene.PrefabLink, e) orelse return error.NotAnInstance;
+        if (d.refs().prefabs.isStale(link.path)) {
+            console.err("{s} changed on disk after the scene loaded it; reload the scene before reverting", .{link.path});
+            return error.StalePrefab;
+        }
+        _ = try d.structural("Revert all to prefab", sid, struct {
+            fn run(id: u32, dd: *Doc) Error!?u32 {
+                try dd.revertTree(dd.entity(id).?);
+                return id;
+            }
+        }.run);
+    }
+
+    fn revertTree(d: *Doc, root: Entity) Error!void {
+        const w = d.world();
+        const rf = d.refs();
+        const nr = (scene.nodeOf(w, rf.prefabs, root) catch return error.NoPrefab) orelse return error.NoPrefab;
+        const t = nr.template;
+        const ents = try d.gpa.alloc(Entity, t.nodes.len);
+        defer d.gpa.free(ents);
+        @memset(ents, Entity.null_entity);
+        ents[0] = root;
+        var q = w.query(.{scene.PrefabChild}).chunks();
+        while (q.next()) |ch| {
+            for (ch.entities(), ch.slice(scene.PrefabChild)) |ce, pc| {
+                if (pc.root.eql(root) and pc.node < ents.len) ents[pc.node] = ce;
+            }
+        }
+        for (t.nodes, 0..) |*tn, j| {
+            const ent = ents[j];
+            if (ent.isNull()) continue;
+            for (d.reg.entries, 0..) |*en, i| {
+                if (d.isDerived(ent, i)) continue;
+                const has = w.hasId(ent, d.reg.ids[i]);
+                if (tn.find(i)) |tb| {
+                    // The root keeps its place in the scene.
+                    if (j == 0 and std.mem.eql(u8, en.name, "Transform2D") and has) continue;
+                    if (!has) en.add(w, ent);
+                    const live = w.componentBytes(ent, d.reg.ids[i]) orelse continue;
+                    @memcpy(live, tb);
+                    for (tn.fixups) |f| {
+                        if (f.entry != i) continue;
+                        const target: Entity = if (f.target < ents.len) ents[f.target] else Entity.null_entity;
+                        @memcpy(live[f.offset..][0..@sizeOf(Entity)], std.mem.asBytes(&target));
+                    }
+                } else if (has) en.remove(w, ent);
+            }
+        }
+    }
+
+    /// Reads the prefab and scene files again (they changed on disk): the scene is built again from
+    /// what it holds now, on top of the new files.
+    pub fn reloadFiles(d: *Doc) Error!void {
+        try d.closeEdit();
+        d.files_changed = true;
+        try d.rebuild();
+    }
+
+    // ------------------------------------------------------------------ focus
+
+    /// The outlines of an entity: what the game says, else a point at its transform.
+    pub fn shapesOf(d: *Doc, e: Entity, out: *host_mod.ShapeList) void {
+        if (d.host.shapes) |f| f(d.host.ctx, e, out);
+        if (out.len > 0) return;
+        const entry = d.entryIndex("Transform2D") orelse return;
+        const b = d.world().componentBytes(e, d.reg.ids[entry]) orelse return;
+        const loc = fields.locate(&d.reg.entries[entry].fields, "pos") orelse return;
+        var p: m.Vec2 = undefined;
+        @memcpy(std.mem.asBytes(&p), b[loc.offset..][0..8]);
+        out.add(.{ .kind = .marker, .geom = .{ .point = p } });
+    }
+
+    /// What the scene view frames for entity `sid`: the union of its outlines that have an extent
+    /// (sprite, collider, area), else the point it sits at. Null when it has neither.
+    pub const Focus = struct { center: m.Vec2, bounds: ?m.Rect };
+
+    pub fn focusOf(d: *Doc, sid: u32) ?Focus {
+        const e = d.entity(sid) orelse return null;
+        var shp: host_mod.ShapeList = .{};
+        d.shapesOf(e, &shp);
+        var bounds: ?m.Rect = null;
+        var point: ?m.Vec2 = null;
+        for (shp.slice()) |s| {
+            if (s.geom == .point) {
+                if (point == null) point = s.geom.point;
+                continue;
+            }
+            const b = s.bounds();
+            if (bounds) |o| {
+                const lo = m.Vec2{ .x = @min(o.pos.x, b.pos.x), .y = @min(o.pos.y, b.pos.y) };
+                const hi = m.Vec2{ .x = @max(o.end().x, b.end().x), .y = @max(o.end().y, b.end().y) };
+                bounds = .{ .pos = lo, .size = hi.sub(lo) };
+            } else bounds = b;
+        }
+        if (bounds) |b| return .{ .center = b.center(), .bounds = b };
+        if (point) |p| return .{ .center = p, .bounds = null };
+        return null;
     }
 
     // ------------------------------------------------------------------ play, stop, save
@@ -744,14 +1254,24 @@ pub const Doc = struct {
         d.mode = .edit;
     }
 
-    /// Writes the scene file (`source_dir/scene_path`). Only in edit mode.
+    /// Saves the active tab and the data files with unsaved edits. A scene tab writes its scene file
+    /// (`source_dir/<path>`); a prefab tab folds its instance into the prefab file. Only in edit mode.
     pub fn save(d: *Doc) Error!void {
         if (d.mode != .edit) return error.NotInEditMode;
         try d.closeEdit();
+        try d.saveAllData();
+        if (d.isPrefabTab()) {
+            const root = d.entity(prefab_root_id) orelse return error.NoSuchEntity;
+            try d.writePrefabFile(root);
+            d.dirty = false;
+            // The instance now equals the file: build it again, which reads the files again.
+            try d.rebuild();
+            return;
+        }
         const bytes = try d.sceneBytes();
         defer d.gpa.free(bytes);
         var buf: [1024]u8 = undefined;
-        const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ d.opts.source_dir, d.opts.scene_path }, 0) catch return error.SaveFailed;
+        const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ d.opts.source_dir, d.activePath() }, 0) catch return error.SaveFailed;
         fileio.makeParentDirs(path);
         if (!fileio.writeFile(path, bytes)) {
             console.err("cannot write {s}", .{path});

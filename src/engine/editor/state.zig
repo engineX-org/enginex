@@ -7,13 +7,14 @@ const doc_mod = @import("doc.zig");
 const host_mod = @import("host.zig");
 const console = @import("console.zig");
 const ig = @import("ig.zig");
+const focus = @import("focus.zig");
 
 const Allocator = std.mem.Allocator;
 const Vec2 = m.Vec2;
 
 pub const Options = struct {
     host: host_mod.Host,
-    /// The scene file, relative to the game's source ("scenes/chapter1.zon").
+    /// The scene file, relative to the game's source ("scenes/chapter1.scene").
     scene_path: []const u8,
     /// Where the scene and prefab files are on disk, relative to the working directory.
     source_dir: []const u8 = "src/game",
@@ -25,22 +26,23 @@ pub const Options = struct {
     asset_exists: ?*const fn (path: []const u8) bool = null,
     /// A scripted session for screenshots (`--editor-shots=<dir>`): the window opens, the editor
     /// saves `editor_default.png`, selects `select` and saves `editor_selected.png`, moves it and
-    /// saves `editor_moved.png`, then quits.
+    /// saves `editor_moved.png`, selects `floor` for `editor_floor.png`, opens `prefab` in a tab for
+    /// `editor_prefab_tab.png`, then quits.
     script: ?Script = null,
 };
 
 pub const Script = struct {
     dir: []const u8,
     select: ?u32 = null,
+    /// A scene id with terrain, selected for `editor_floor.png` (the Inspector shows its style).
+    floor: u32 = 1,
+    /// The prefab file opened in a tab for `editor_prefab_tab.png`.
+    prefab: []const u8 = "prefabs/lantern.scene",
 };
 
 pub const Hit = struct { sid: u32, z: i32, area: f32 };
 
-pub const Camera = struct {
-    center: Vec2 = .{},
-    /// Logical points of the panel per world unit.
-    zoom: f32 = 0.5,
-};
+pub const Camera = focus.Camera;
 
 /// Where the scene view is in the window, in ImGui's logical points.
 pub const Panel = struct {
@@ -77,7 +79,18 @@ pub const Editor = struct {
     opts: Options,
 
     cam: Camera = .{},
+    /// A pan or zoom to an entity in progress (`focus.zig`).
+    cam_move: focus.Move = .{},
     cam_placed: bool = false,
+    /// Tab changes the tab bar asked for; they run at the start of the next frame.
+    tab_switch: ?usize = null,
+    tab_close: ?usize = null,
+    /// The active tab changed from outside the bar: the bar selects it once.
+    tab_sync: bool = false,
+    /// A component the Inspector scrolls to once (the scripted session uses it).
+    inspector_scroll_to: [32:0]u8 = @splat(0),
+    /// The camera each tab had when it was left.
+    tab_cams: std.ArrayList(?Camera) = .empty,
     scene: Panel = .{},
     game: Panel = .{},
 
@@ -101,6 +114,15 @@ pub const Editor = struct {
 
     assets: std.ArrayList([]u8) = .empty,
     selected_asset: ?usize = null,
+    /// Files the Assets panel lists besides scenes: styles.
+    style_files: std.ArrayList([]u8) = .empty,
+    /// Texture files below the asset root, for the picker (scanned on first use).
+    textures: std.ArrayList([]u8) = .empty,
+    textures_scanned: bool = false,
+    texture_filter: [64:0]u8 = @splat(0),
+    texture_folder: [64:0]u8 = @splat(0),
+    /// The style file the Style panel shows (opened from the Assets panel), or none.
+    open_style: [160:0]u8 = @splat(0),
 
     last_load_id: usize = 0,
     ini_path: [512:0]u8 = @splat(0),

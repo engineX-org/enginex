@@ -10,6 +10,7 @@ const fileio = @import("../fileio.zig");
 const host_mod = @import("host.zig");
 const doc_mod = @import("doc.zig");
 const fields = @import("fields.zig");
+const focus = @import("focus.zig");
 
 const alloc = std.testing.allocator;
 const Entity = ecs.Entity;
@@ -74,7 +75,54 @@ const torch_prefab: [:0]const u8 =
     \\} }
 ;
 
-const prefab_files = [_]scene.EmbeddedFile{.{ .path = "prefabs/torch.zon", .bytes = torch_prefab }};
+/// A data file: a look with a colour, a texture path and a number.
+const Look = struct {
+    tint: m.Color = .white,
+    art: []const u8 = "",
+    gain: f32 = 1,
+
+    pub const scene_hints = .{ .art = .{ .asset = .texture }, .gain = .{ .min = 0, .max = 4 } };
+};
+
+const floor_style: [:0]const u8 =
+    \\.{
+    \\    .version = 1,
+    \\    .tint = "3a404d",
+    \\    .art = "art/rock.png",
+    \\}
+    \\
+;
+
+/// A scene file with two entities, instanced inside another scene.
+const cluster_scene: [:0]const u8 =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{
+    \\            .id = 1,
+    \\            .name = "hub",
+    \\            .components = .{
+    \\                .Transform2D = .{ .pos = .{ 10, 10 } },
+    \\            },
+    \\        },
+    \\        .{
+    \\            .id = 2,
+    \\            .components = .{
+    \\                .Transform2D = .{ .pos = .{ 30, 10 } },
+    \\                .ChildOf = .{ .parent = 1 },
+    \\                .Lamp = .{ .energy = 7 },
+    \\            },
+    \\        },
+    \\    },
+    \\}
+    \\
+;
+
+const prefab_files = [_]scene.EmbeddedFile{
+    .{ .path = "prefabs/torch.scene", .bytes = torch_prefab },
+    .{ .path = "scenes/cluster.scene", .bytes = cluster_scene },
+    .{ .path = "styles/floor.style", .bytes = floor_style },
+};
 const prefab_source: scene.EmbeddedSource = .{ .files = &prefab_files };
 
 const scene_text =
@@ -98,7 +146,7 @@ const scene_text =
     \\        },
     \\        .{
     \\            .id = 3,
-    \\            .prefab = "prefabs/torch.zon",
+    \\            .prefab = "prefabs/torch.scene",
     \\            .components = .{
     \\                .Transform2D = .{ .pos = .{ 300, 40 } },
     \\                .Lamp = .{ .energy = 3 },
@@ -130,6 +178,8 @@ const Game = struct {
     world: ecs.World,
     prefabs: scene.Prefabs,
     loaded: scene.LoadResult,
+    looks: scene.Store(Look),
+    data_sets: [1]scene.DataSet = undefined,
     finalized: u32 = 0,
     reloads: u32 = 0,
     played: u32 = 0,
@@ -139,15 +189,17 @@ const Game = struct {
         const z = try scene.loader_dupeZ(alloc, text);
         defer alloc.free(z);
         var diag: scene.Diag = .{};
-        g.loaded = scene.loadBytes(&g.world, &g.prefabs, "scenes/t.zon", z, .{ .diag = &diag }) catch |err| {
+        g.loaded = scene.loadBytes(&g.world, &g.prefabs, "scenes/t.scene", z, .{ .diag = &diag }) catch |err| {
             std.debug.print("{s}\n", .{diag.message()});
             return err;
         };
         g.derive();
     }
 
-    fn init(g: *Game) !void {
-        g.prefabs = scene.Prefabs.init(alloc, registry(), prefab_source.source());
+    fn init(g: *Game, source: scene.Source) !void {
+        g.looks = scene.Store(Look).init(alloc, source);
+        g.data_sets = .{g.looks.dataSet("look", ".style")};
+        g.prefabs = scene.Prefabs.init(alloc, registry(), source);
         g.finalized = 0;
         g.reloads = 0;
         g.played = 0;
@@ -158,6 +210,7 @@ const Game = struct {
         g.loaded.deinit();
         g.world.deinit();
         g.prefabs.deinit();
+        g.looks.deinit();
     }
 
     /// What the game derives from `Wall.tiles`: the transform and the pixel rectangle.
@@ -188,12 +241,25 @@ const Game = struct {
         if (g.world.has(Wall, e)) return .scene;
         return .none;
     }
+    pub fn editorData(g: *Game) []const scene.DataSet {
+        return &g.data_sets;
+    }
+    pub fn editorDataChanged(g: *Game, set: usize, path: []const u8) host_mod.Rebuild {
+        _ = g;
+        _ = set;
+        _ = path;
+        return .none;
+    }
+    pub fn editorShapes(g: *Game, e: Entity, out: *host_mod.ShapeList) void {
+        if (g.world.get(Wall, e)) |w| out.add(.{ .kind = .collider, .geom = .{ .rect = w.rect } });
+    }
     pub fn editorPlay(g: *Game) void {
         g.played += 1;
     }
 };
 
 var clock_ready = false;
+var disk_source: scene.DiskSource = .{ .root = "" };
 
 const Fixture = struct {
     game: *Game,
@@ -201,16 +267,34 @@ const Fixture = struct {
     dir: []const u8,
 
     fn init() !Fixture {
+        return initWith(prefab_source.source());
+    }
+
+    /// The prefab, scene and style files live on disk under the test directory, so a test can change
+    /// them behind the editor's back.
+    fn initDisk() !Fixture {
+        const dir = ".zig-cache/editor_test";
+        for (prefab_files) |pf| {
+            var pb: [256]u8 = undefined;
+            const full = try std.fmt.bufPrintSentinel(&pb, "{s}/{s}", .{ dir, pf.path }, 0);
+            fileio.makeParentDirs(full);
+            if (!fileio.writeFile(full, pf.bytes)) return error.TestUnexpectedResult;
+        }
+        disk_source = .{ .root = dir };
+        return initWith(disk_source.source());
+    }
+
+    fn initWith(source: scene.Source) !Fixture {
         if (!clock_ready) {
             stm.setup();
             clock_ready = true;
         }
         const game = try alloc.create(Game);
         errdefer alloc.destroy(game);
-        try game.init();
+        try game.init(source);
         return .{
             .game = game,
-            .doc = Doc.init(alloc, host_mod.Host.from(Game, game), .{ .scene_path = "scenes/t.zon", .source_dir = ".zig-cache/editor_test" }),
+            .doc = Doc.init(alloc, host_mod.Host.from(Game, game), .{ .scene_path = "scenes/t.scene", .source_dir = ".zig-cache/editor_test" }),
             .dir = ".zig-cache/editor_test",
         };
     }
@@ -239,7 +323,7 @@ test "editor: saving without edits writes the bytes the scene was loaded from" {
     defer f.deinit();
     try f.expectText(scene_text);
     try f.doc.save();
-    const path = ".zig-cache/editor_test/scenes/t.zon";
+    const path = ".zig-cache/editor_test/scenes/t.scene";
     const on_disk = fileio.readFile(path) orelse return error.TestUnexpectedResult;
     defer fileio.alloc.free(on_disk);
     try std.testing.expectEqualStrings(scene_text, on_disk);
@@ -456,13 +540,13 @@ test "editor: an earlier field edit still undoes after the world was rebuilt" {
 test "editor: a prefab instance is made with a fresh id at a position" {
     var f = try Fixture.init();
     defer f.deinit();
-    const sid = try f.doc.instantiatePrefab("prefabs/torch.zon", .{ .x = 500, .y = 60 });
+    const sid = try f.doc.instantiatePrefab("prefabs/torch.scene", .{ .x = 500, .y = 60 });
     try std.testing.expectEqual(@as(u32, 6), sid);
     try std.testing.expectEqual(@as(f32, 500), (try f.doc.getField(Vec2, 6, "Transform2D", "pos")).x);
     try std.testing.expectEqual(@as(f32, 2), try f.doc.getField(f32, 6, "Lamp", "energy"));
     const t = try f.text();
     defer alloc.free(t);
-    try std.testing.expect(std.mem.indexOf(u8, t, ".prefab = \"prefabs/torch.zon\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, t, ".prefab = \"prefabs/torch.scene\"") != null);
     try f.doc.undo();
     try f.expectText(scene_text);
 }
@@ -586,4 +670,205 @@ test "editor: sparse enums, optional bools and enums, and unions go through the 
     // Every edit undoes.
     for (0..6) |_| try f.doc.undo();
     try f.expectText(scene_text);
+}
+
+
+// ---------------------------------------------------------------------------- focus, styles, tabs, prefab files
+
+fn readDisk(path: []const u8) ![]u8 {
+    var pb: [256]u8 = undefined;
+    const full = try std.fmt.bufPrintSentinel(&pb, ".zig-cache/editor_test/{s}", .{path}, 0);
+    return fileio.readFile(full) orelse error.TestUnexpectedResult;
+}
+
+fn writeDisk(path: []const u8, bytes: []const u8) !void {
+    var pb: [256]u8 = undefined;
+    const full = try std.fmt.bufPrintSentinel(&pb, ".zig-cache/editor_test/{s}", .{path}, 0);
+    if (!fileio.writeFile(full, bytes)) return error.TestUnexpectedResult;
+}
+
+test "editor: focus pans keeping the zoom, and a fit zooms to the bounds within the zoom range" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    // The lamp has no extent: it is centred on its transform.
+    f.doc.select(2);
+    const lamp = f.doc.focusOf(2).?;
+    try std.testing.expect(lamp.bounds == null);
+    var cam: focus.Camera = .{ .center = .{ .x = 0, .y = 0 }, .zoom = 0.8 };
+    var mv: focus.Move = .{};
+    focus.centerOn(cam, &mv, lamp.center);
+    focus.step(&cam, &mv, 0.05);
+    try std.testing.expect(mv.active() and cam.center.x > 0 and cam.center.x < 100);
+    focus.step(&cam, &mv, 1);
+    try std.testing.expect(!mv.active());
+    try std.testing.expectEqual(@as(f32, 100), cam.center.x);
+    try std.testing.expectEqual(@as(f32, 50), cam.center.y);
+    try std.testing.expectEqual(@as(f32, 0.8), cam.zoom);
+
+    // The wall has bounds (tiles 2,3,4,1 at 48 px): a fit centres on them and zooms so they fill the view with room.
+    f.doc.select(1);
+    const wall = f.doc.focusOf(1).?;
+    try std.testing.expectEqual(@as(f32, 192), wall.bounds.?.size.x);
+    focus.fit(cam, &mv, wall.bounds.?, .{ .x = 800, .y = 600 });
+    focus.finish(&cam, &mv);
+    try std.testing.expectEqual(wall.center.x, cam.center.x);
+    try std.testing.expectApproxEqAbs(@as(f32, 800.0 / (192 * focus.margin)), cam.zoom, 1e-4);
+
+    // A tiny box is clamped, a huge one too.
+    focus.fit(cam, &mv, .{ .pos = .{ .x = 0, .y = 0 }, .size = .{ .x = 1, .y = 1 } }, .{ .x = 800, .y = 600 });
+    focus.finish(&cam, &mv);
+    try std.testing.expect(cam.zoom <= focus.max_zoom);
+    focus.fit(cam, &mv, .{ .pos = .{ .x = 0, .y = 0 }, .size = .{ .x = 1e6, .y = 1e6 } }, .{ .x = 800, .y = 600 });
+    focus.finish(&cam, &mv);
+    try std.testing.expectEqual(focus.min_zoom, cam.zoom);
+}
+
+test "editor: a style edit shows at once, undoes, and saves canonically" {
+    var f = try Fixture.initDisk();
+    defer f.deinit();
+    const path = "styles/floor.style";
+    try std.testing.expectEqual(@as(f32, 1), try f.doc.getDataField(f32, path, "gain"));
+    try f.doc.setDataField(path, "gain", @as(f32, 2.5));
+    try f.doc.setDataField(path, "art", "art/other.png");
+    try f.doc.setDataField(path, "tint", m.Color.hex("ff0000"));
+    // The game's own copy is the live one.
+    const live = f.game.looks.find(path).?;
+    try std.testing.expectEqual(@as(f32, 2.5), live.gain);
+    try std.testing.expectEqualStrings("art/other.png", live.art);
+    try std.testing.expect(f.doc.isDataDirty(path) and f.doc.anyDataDirty());
+    for (0..3) |_| try f.doc.undo();
+    try std.testing.expectEqual(@as(f32, 1), live.gain);
+    try std.testing.expectEqualStrings("art/rock.png", live.art);
+    try std.testing.expect(live.tint.r < 0.5);
+    for (0..3) |_| try f.doc.redo();
+    try std.testing.expectEqual(@as(f32, 2.5), live.gain);
+
+    // Ctrl+S writes the scene and the style; the file is the canonical text of the live value.
+    try f.doc.save();
+    try std.testing.expect(!f.doc.isDataDirty(path));
+    const on_disk = try readDisk(path);
+    defer fileio.alloc.free(on_disk);
+    try std.testing.expectEqualStrings(".{\n    .version = 1,\n    .tint = \"ff0000\",\n    .art = \"art/other.png\",\n    .gain = 2.5,\n}\n", on_disk);
+
+    // Reading the saved file again gives the same value (a round trip), and revert drops later edits.
+    try f.doc.setDataField(path, "gain", @as(f32, 4));
+    try f.doc.revertData(path);
+    try std.testing.expectEqual(@as(f32, 2.5), try f.doc.getDataField(f32, path, "gain"));
+    try std.testing.expect(!f.doc.isDataDirty(path));
+}
+
+test "editor: a prefab opens in its own tab with its own history; saving writes the file and the scene's instances follow" {
+    var f = try Fixture.initDisk();
+    defer f.deinit();
+    f.doc.select(3);
+    try f.doc.setField(3, "Lamp", "energy", @as(f32, 4));
+    try std.testing.expectEqual(@as(usize, 1), f.doc.tabCount());
+
+    const idx = try f.doc.openTab("prefabs/torch.scene");
+    try std.testing.expectEqual(@as(usize, 1), idx);
+    try std.testing.expect(f.doc.isPrefabTab());
+    try std.testing.expect(!f.doc.canUndo()); // the scene's edit belongs to the scene's tab
+    try std.testing.expect(!f.doc.dirty);
+    // The world is the prefab: one instance, with the prefab's values.
+    try std.testing.expectEqual(@as(usize, 1), f.game.loaded.entities.len);
+    try std.testing.expectEqual(@as(f32, 2), try f.doc.getField(f32, 1, "Lamp", "energy"));
+    try f.doc.setField(1, "Lamp", "label", "lit");
+    try std.testing.expect(f.doc.dirty and f.doc.tabDirty(0));
+    try std.testing.expect(f.doc.canUndo());
+
+    // Opening it again switches instead of opening a second tab.
+    try std.testing.expectEqual(@as(usize, 1), try f.doc.openTab("prefabs/torch.scene"));
+    try std.testing.expectEqual(@as(usize, 2), f.doc.tabCount());
+
+    try f.doc.save();
+    try std.testing.expect(!f.doc.dirty);
+    const file = try readDisk("prefabs/torch.scene");
+    defer fileio.alloc.free(file);
+    try std.testing.expect(std.mem.indexOf(u8, file, ".label = \"lit\"") != null);
+
+    // Back in the scene: the instance there has the new label, keeps its own energy override and its edit history.
+    try f.doc.switchTab(0);
+    try std.testing.expect(!f.doc.isPrefabTab());
+    try std.testing.expectEqualStrings("lit", try f.doc.getString(3, "Lamp", "label"));
+    try std.testing.expectEqual(@as(f32, 4), try f.doc.getField(f32, 3, "Lamp", "energy"));
+    try std.testing.expect(f.doc.canUndo());
+    try f.doc.undo();
+    try std.testing.expectEqual(@as(f32, 3), try f.doc.getField(f32, 3, "Lamp", "energy"));
+
+    try f.doc.closeTab(1);
+    try std.testing.expectEqual(@as(usize, 1), f.doc.tabCount());
+    try std.testing.expectError(error.NoSuchTab, f.doc.closeTab(0));
+    // A scene file opens as a scene, not as an instance.
+    _ = try f.doc.openTab("scenes/cluster.scene");
+    try std.testing.expect(!f.doc.isPrefabTab());
+    try std.testing.expectEqual(@as(usize, 2), f.game.loaded.entities.len);
+    try f.doc.setField(2, "Lamp", "energy", @as(f32, 9));
+    try f.doc.save();
+    const cl = try readDisk("scenes/cluster.scene");
+    defer fileio.alloc.free(cl);
+    try std.testing.expect(std.mem.indexOf(u8, cl, ".energy = 9") != null);
+    try std.testing.expect(std.mem.indexOf(u8, cl, ".id = 2,") != null);
+}
+
+test "editor: dropping a scene file instances all of its entities at the drop position" {
+    var f = try Fixture.initDisk();
+    defer f.deinit();
+    const before = f.game.loaded.entities.len;
+    const sid = try f.doc.instantiatePrefab("scenes/cluster.scene", .{ .x = 640, .y = 480 });
+    try std.testing.expectEqual(before + 2, f.game.loaded.entities.len);
+    try std.testing.expectEqual(@as(f32, 640), (try f.doc.getField(Vec2, sid, "Transform2D", "pos")).x);
+    try std.testing.expect(f.doc.entity(sid + 1) != null);
+    try std.testing.expectEqual(@as(f32, 7), try f.doc.getField(f32, sid + 1, "Lamp", "energy"));
+    const t = try f.text();
+    defer alloc.free(t);
+    try std.testing.expect(std.mem.indexOf(u8, t, ".prefab = \"scenes/cluster.scene\"") != null);
+    try f.doc.undo();
+    try std.testing.expectEqual(before, f.game.loaded.entities.len);
+}
+
+test "editor: apply to prefab writes the file, revert all drops the overrides" {
+    var f = try Fixture.initDisk();
+    defer f.deinit();
+    try f.doc.setField(3, "Lamp", "label", "porch");
+    try f.doc.setField(3, "Lamp", "energy", @as(f32, 6));
+    try f.doc.applyInstance(3);
+    const file = try readDisk("prefabs/torch.scene");
+    defer fileio.alloc.free(file);
+    try std.testing.expect(std.mem.indexOf(u8, file, ".label = \"porch\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, file, ".energy = 6") != null);
+    // The instance equals its prefab now: the scene text no longer lists those overrides.
+    const t = try f.text();
+    defer alloc.free(t);
+    try std.testing.expect(std.mem.indexOf(u8, t, "porch") == null);
+    try std.testing.expect(std.mem.indexOf(u8, t, ".energy = 6") == null);
+
+    // Revert all: the position stays, every other override goes, and it is one undo step.
+    try f.doc.setField(3, "Lamp", "energy", @as(f32, 1));
+    try f.doc.setField(3, "Lamp", "label", "x");
+    try f.doc.setField(3, "Transform2D", "pos", Vec2{ .x = 1, .y = 2 });
+    try f.doc.revertInstance(3);
+    try std.testing.expectEqual(@as(f32, 6), try f.doc.getField(f32, 3, "Lamp", "energy"));
+    try std.testing.expectEqualStrings("porch", try f.doc.getString(3, "Lamp", "label"));
+    try std.testing.expectEqual(@as(f32, 1), (try f.doc.getField(Vec2, 3, "Transform2D", "pos")).x);
+    try f.doc.undo();
+    try std.testing.expectEqual(@as(f32, 1), try f.doc.getField(f32, 3, "Lamp", "energy"));
+    try std.testing.expectError(error.NotAnInstance, f.doc.applyInstance(2));
+}
+
+test "editor: apply and revert refuse a prefab file that changed on disk, until the files are read again" {
+    var f = try Fixture.initDisk();
+    defer f.deinit();
+    try f.doc.setField(3, "Lamp", "label", "mine");
+    try writeDisk("prefabs/torch.scene", ".{ .version = 1, .components = .{ .Transform2D = .{}, .Lamp = .{ .energy = 5, .label = \"theirs\" } } }");
+    try std.testing.expectError(error.StalePrefab, f.doc.applyInstance(3));
+    try std.testing.expectError(error.StalePrefab, f.doc.revertInstance(3));
+    const file = try readDisk("prefabs/torch.scene");
+    defer fileio.alloc.free(file);
+    try std.testing.expect(std.mem.indexOf(u8, file, "theirs") != null); // nothing was written over it
+    try std.testing.expectEqualStrings("mine", try f.doc.getString(3, "Lamp", "label"));
+    // Reading the files again brings the new prefab in; the scene's own override stays.
+    try f.doc.reloadFiles();
+    try std.testing.expectEqualStrings("mine", try f.doc.getString(3, "Lamp", "label"));
+    try std.testing.expectEqual(@as(f32, 3), try f.doc.getField(f32, 3, "Lamp", "energy"));
+    try f.doc.applyInstance(3);
 }

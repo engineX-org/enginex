@@ -32,7 +32,7 @@ fn same(d: *editor.Doc, want: []const u8, comptime what: []const u8) void {
 /// Returns the exit code: 0 when every check passed.
 pub fn run(g: *Game) u8 {
     const alloc = e.fileio.alloc;
-    const file = e.fileio.readFile("src/game/scenes/chapter1.zon") orelse {
+    const file = e.fileio.readFile("src/game/scenes/chapter1.scene") orelse {
         std.debug.print("editor probe: cannot read the scene file (run from the engine directory)\n", .{});
         return 1;
     };
@@ -80,7 +80,7 @@ pub fn run(g: *Game) u8 {
     d.undo() catch {};
     d.undo() catch {};
     same(&d, file, "undo of delete and duplicate restores the file");
-    const made = d.instantiatePrefab("prefabs/rebel.zon", .{ .x = 100, .y = 100 }) catch 0;
+    const made = d.instantiatePrefab("prefabs/rebel.scene", .{ .x = 100, .y = 100 }) catch 0;
     check(made != 0 and g.world.has(Enemy, d.entity(made).?), "a prefab instance appears");
     d.undo() catch {};
     d.addComponent(126, "Light") catch check(false, "add component");
@@ -104,10 +104,30 @@ pub fn run(g: *Game) u8 {
 
     // Save writes the canonical file.
     d.save() catch check(false, "save");
-    if (e.fileio.readFile(".zig-cache/editor_probe/scenes/chapter1.zon")) |saved| {
+    if (e.fileio.readFile(".zig-cache/editor_probe/scenes/chapter1.scene")) |saved| {
         defer alloc.free(saved);
         check(std.mem.eql(u8, saved, file), "the saved file has the same bytes as the original");
     } else check(false, "the saved file exists");
+
+    // A terrain style: edit, undo, save (canonical text, in the probe's folder).
+    const st = "styles/rock_outpost.style";
+    d.setDataField(st, "roughness", @as(f32, 9)) catch check(false, "edit a style");
+    check((d.getDataField(f32, st, "roughness") catch 0) == 9, "a style edit reads back");
+    d.undo() catch check(false, "undo a style edit");
+    check((d.getDataField(f32, st, "roughness") catch 0) == 5, "a style edit undoes");
+    d.setDataField(st, "roughness", @as(f32, 9)) catch {};
+    d.saveData(st) catch check(false, "save a style");
+    if (e.fileio.readFile(".zig-cache/editor_probe/styles/rock_outpost.style")) |saved| {
+        defer alloc.free(saved);
+        check(std.mem.indexOf(u8, saved, ".roughness = 9,") != null and !d.isDataDirty(st), "the saved style has the edit");
+    } else check(false, "the saved style exists");
+    d.undo() catch {};
+
+    // A prefab in its own tab and back: the scene comes back as it was.
+    _ = d.openTab("prefabs/lantern.scene") catch check(false, "open a prefab tab");
+    check(d.isPrefabTab() and d.entity(editor.doc.prefab_root_id) != null, "a prefab tab holds one instance");
+    d.switchTab(0) catch check(false, "switch back to the scene");
+    same(&d, file, "the scene is unchanged after a visit to a prefab tab");
 
     if (failures == 0) std.debug.print("editor probe: ok\n", .{});
     return if (failures == 0) 0 else 1;

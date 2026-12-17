@@ -39,8 +39,8 @@ pub const Foreground = struct {
         var rng = m.Rng.init(91);
         for (specs) |s| {
             const r = s.r;
-            if (s.region == .plank or s.region == .beam or s.region == .timber or r.size.x < 4.0) continue;
-            const mine = s.region == .mine;
+            if (s.style.lens == .none or r.size.x < 4.0) continue;
+            const mine = s.style.lens == .mine;
             // Only the main walking floors get near-lens pieces; raised ledges would float when seen from below.
             const main_floor = (!mine and r.pos.y == 10.0) or (mine and r.pos.y == 34.0);
             if (main_floor and r.size.x >= 10.0) {

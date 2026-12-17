@@ -2,7 +2,7 @@
 //!
 //!     const reg = scene.Registry.init(.{ Transform2D, Enemy });
 //!     var prefabs = scene.Prefabs.init(gpa, &reg, source);
-//!     var loaded = try scene.load(&world, &prefabs, "scenes/level.zon", .{ .diag = &diag });
+//!     var loaded = try scene.load(&world, &prefabs, "scenes/level.scene", .{ .diag = &diag });
 //!     defer loaded.deinit();
 //!     ...
 //!     try scene.save(&world, &prefabs, &writer, .{});
@@ -16,7 +16,7 @@
 //!             .{
 //!                 .id = 12,
 //!                 .name = "rebel_1",
-//!                 .prefab = "prefabs/rebel.zon",
+//!                 .prefab = "prefabs/rebel.scene",
 //!                 .remove = .{ .Collider2D },
 //!                 .components = .{
 //!                     .Transform2D = .{ .pos = .{ 2256, 480 } },
@@ -25,7 +25,7 @@
 //!             },
 //!             .{
 //!                 .id = 20,
-//!                 .prefab = "prefabs/lantern.zon", // a prefab with children
+//!                 .prefab = "prefabs/lantern.scene", // a prefab with children
 //!                 .components = .{ .Transform2D = .{ .pos = .{ 100, 200 } } },
 //!                 .children = .{
 //!                     .{ .local = 2, .id = 21 },
@@ -76,6 +76,7 @@ const Pairs = parse.Pairs;
 pub const format_version: u32 = parse.format_version;
 
 pub const LoadError = parse.LoadError;
+pub const FileKind = parse.FileKind;
 pub const SaveError = error{ WriteFailed, UnsavedReference, DuplicateId, PrefabNotFound, OutOfMemory };
 
 pub const Source = src.Source;
@@ -307,7 +308,10 @@ pub fn loadBytes(world: *ecs.World, prefabs: *Prefabs, name: []const u8, bytes: 
         if (blk.removed_children) |rn| {
             const t = tmpl orelse return ctx.fail(ctx.doc.loc(rn), ".removed_children deletes nodes of a prefab, and this entity has none", .{});
             try wk.skip.appendNTimes(gpa, false, n_nodes);
-            try readRemovedChildren(&ctx, reg, t, rn, wk.skip.items, wk.ov.items, arena, blk.prefab.?);
+            const changed = try arena.alloc(bool, n_nodes);
+            for (wk.ov.items, changed) |o, *c| c.* = o.comps != null or o.remove != null or o.name != null or o.id != null;
+            changed[0] = false;
+            try prefab.readRemovedChildren(&ctx, reg, t, rn, wk.skip.items, changed, arena, blk.prefab.?);
         }
 
         // Spawn the root, then the other nodes.
@@ -391,65 +395,6 @@ pub fn loadBytes(world: *ecs.World, prefabs: *Prefabs, name: []const u8, bytes: 
     result.ids = try arena.dupe(u32, ids.items);
     if (warnings.items.len > 0) result.warnings = try arena.dupe([]const u8, warnings.items);
     return result;
-}
-
-/// True when the fixup `f` is a `parent` field of a component: the hierarchy link (`ChildOf.parent`).
-fn isParentRef(reg: *const Registry, f: prefab.NodeFixup) bool {
-    for (reg.entries[f.entry].fields.fields) |fl| {
-        if (fl.offset == f.offset and std.mem.eql(u8, fl.name, "parent")) return true;
-    }
-    return false;
-}
-
-fn keyIsPrefix(prefix: []const u32, key: []const u32) bool {
-    return key.len > prefix.len and std.mem.eql(u32, prefix, key[0..prefix.len]);
-}
-
-/// Marks in `skip` (indexed by node) the nodes the `.removed_children` list `rn` deletes, with their
-/// descendants. A node that `.children` also gives changes is an error.
-fn readRemovedChildren(ctx: *reflect.ReadCtx, reg: *const Registry, t: *const Template, rn: Zoir.Node.Index, skip: []bool, ov: []const NodeOv, arena: Allocator, prefab_path: []const u8) LoadError!void {
-    const items: Zoir.Node.Index.Range = switch (rn.get(ctx.doc.zoir)) {
-        .array_literal => |r| r,
-        .empty_literal => return,
-        else => return ctx.fail(ctx.doc.loc(rn), "expected a list of children for .removed_children", .{}),
-    };
-    for (0..items.len) |k| {
-        const node = items.at(@intCast(k));
-        const key = try prefab.readKey(ctx, node, arena);
-        var kb: [64]u8 = undefined;
-        const ti = t.findNode(key) orelse {
-            if (ctx.stale_ok) continue;
-            return ctx.fail(ctx.doc.loc(node), "prefab \"{s}\" has no child {s}", .{ prefab_path, prefab.keyText(key, &kb) });
-        };
-        if (skip[ti]) return ctx.fail(ctx.doc.loc(node), "child {s} is removed twice", .{prefab.keyText(key, &kb)});
-        skip[ti] = true;
-    }
-    // Descendants, until nothing new is added.
-    var changed = true;
-    while (changed) {
-        changed = false;
-        for (t.nodes[1..], 1..) |n, j| {
-            if (skip[j]) continue;
-            var gone = false;
-            for (t.nodes[1..], 1..) |m, i| {
-                if (skip[i] and keyIsPrefix(m.key, n.key)) gone = true;
-            }
-            for (n.fixups) |f| {
-                if (skip[f.target] and isParentRef(reg, f)) gone = true;
-            }
-            if (gone) {
-                skip[j] = true;
-                changed = true;
-            }
-        }
-    }
-    for (ov, 0..) |o, j| {
-        if (j == 0 or !skip[j]) continue;
-        if (o.comps != null or o.remove != null or o.name != null or o.id != null) {
-            var kb: [64]u8 = undefined;
-            return ctx.fail(ctx.doc.loc(rn), "child {s} is both removed and changed by .children", .{prefab.keyText(t.nodes[j].key, &kb)});
-        }
-    }
 }
 
 /// Reads the `.children` entries of an instance into `ov` (indexed by node). Entries for nodes the
@@ -887,10 +832,10 @@ fn writeRemovedChildren(w: *Writer, gpa: Allocator, reg: *const Registry, t: *co
         const n = &t.nodes[j];
         var implied = false;
         for (gone.items) |i| {
-            if (keyIsPrefix(t.nodes[i].key, n.key)) implied = true;
+            if (prefab.keyIsPrefix(t.nodes[i].key, n.key)) implied = true;
         }
         for (n.fixups) |f| {
-            if (ents[f.target].isNull() and f.target != 0 and isParentRef(reg, f)) implied = true;
+            if (ents[f.target].isNull() and f.target != 0 and prefab.isParentRef(reg, f)) implied = true;
         }
         if (!implied) try listed.append(gpa, j);
     }
@@ -932,7 +877,7 @@ pub const ReloadError = LoadError || SaveError;
 /// must be gone before the next frame uses them.
 ///
 ///     // after writing a prefab file (`applyToPrefab`) or after an edit on disk:
-///     try scene.reload(&world, &prefabs, &loaded, "scenes/level.zon", .{ .diag = &diag });
+///     try scene.reload(&world, &prefabs, &loaded, "scenes/level.scene", .{ .diag = &diag });
 pub fn reload(world: *ecs.World, prefabs: *Prefabs, loaded: *LoadResult, name: []const u8, opts: LoadOptions) ReloadError!void {
     const gpa = prefabs.gpa;
     var text: Writer.Allocating = .init(gpa);

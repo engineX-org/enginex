@@ -4,7 +4,7 @@
         .{
             .id = 1,
             .name = "parade yard",
-            .prefab = "prefabs/ground_outpost.zon",
+            .prefab = "prefabs/ground_outpost.scene",
             .components = .{
                 .Solid = .{ .tiles = .{ -14, 10, 44, 16 } },
             },
@@ -12,7 +12,7 @@
         .{
             .id = 2,
             .name = "left cliff",
-            .prefab = "prefabs/ground_outpost.zon",
+            .prefab = "prefabs/ground_outpost.scene",
             .components = .{
                 .Solid = .{ .tiles = .{ -14, -24, 6, 34 } },
             },
@@ -20,7 +20,7 @@
         .{
             .id = 3,
             .name = "tutorial step",
-            .prefab = "prefabs/ground_outpost.zon",
+            .prefab = "prefabs/ground_outpost.scene",
             .components = .{
                 .Solid = .{ .tiles = .{ 14, 8, 4, 2 } },
             },
@@ -28,7 +28,7 @@
         .{
             .id = 4,
             .name = "rubble pit floor",
-            .prefab = "prefabs/ground_outpost.zon",
+            .prefab = "prefabs/ground_outpost.scene",
             .components = .{
                 .Solid = .{ .tiles = .{ 30, 12, 3, 14 } },
             },
@@ -36,7 +36,7 @@
         .{
             .id = 5,
             .name = "outpost street",
-            .prefab = "prefabs/ground_outpost.zon",
+            .prefab = "prefabs/ground_outpost.scene",
             .components = .{
                 .Solid = .{ .tiles = .{ 33, 10, 45, 14 } },
             },
@@ -44,7 +44,7 @@
         .{
             .id = 6,
             .name = "scaffold plank",
-            .prefab = "prefabs/plank.zon",
+            .prefab = "prefabs/plank.scene",
             .components = .{
                 .Solid = .{ .tiles = .{ 40, 7, 5, 0.6 } },
             },
@@ -52,7 +52,7 @@
         .{
             .id = 7,
             .name = "crate stack",
-            .prefab = "prefabs/timber.zon",
+            .prefab = "prefabs/timber.scene",
             .components = .{
                 .Solid = .{ .tiles = .{ 51, 8.2, 3, 1.8 } },
             },
@@ -60,7 +60,7 @@
         .{
             .id = 8,
             .name = "high imperial beam",
-            .prefab = "prefabs/beam.zon",
+            .prefab = "prefabs/beam.scene",
             .components = .{
                 .Solid = .{ .tiles = .{ 63, 2, 20, 0.8 } },
             },
@@ -68,7 +68,7 @@
         .{
             .id = 9,
             .name = "eastern bluff west",
-            .prefab = "prefabs/ground_outpost.zon",
+            .prefab = "prefabs/ground_outpost.scene",
             .components = .{
                 .Solid = .{ .tiles = .{ 83, 2, 7, 22 } },
             },
@@ -76,7 +76,7 @@
         .{
             .id = 10,
             .name = "chasm floor",
-            .prefab = "prefabs/ground_outpost.zon",
+            .prefab = "prefabs/ground_outpost.scene",
             .components = .{
                 .Solid = .{ .tiles = .{ 90, 13, 10, 11 } },
             },
@@ -84,7 +84,7 @@
         .{
             .id = 11,
             .name = "eastern bluff east",
-            .prefab = "prefabs/ground_outpost.zon",
+            .prefab = "prefabs/ground_outpost.scene",
             .components = .{
                 .Solid = .{ .tiles = .{ 100, 2, 9, 22 } },
             },
@@ -92,7 +92,7 @@
         .{
             .id = 12,
             .name = "far east cliff",
-            .prefab = "prefabs/ground_outpost.zon",
+            .prefab = "prefabs/ground_outpost.scene",
             .components = .{
                 .Solid = .{ .tiles = .{ 109, -24, 52, 26 } },
             },
@@ -100,7 +100,7 @@
         .{
             .id = 13,
             .name = "west mine wall",
-            .prefab = "prefabs/ground_mine.zon",
+            .prefab = "prefabs/ground_mine.scene",
             .components = .{
                 .Solid = .{ .tiles = .{ 60, 24, 18, 6 } },
             },
@@ -108,7 +108,7 @@
         .{
             .id = 14,
             .name = "hollow floor",
-            .prefab = "prefabs/ground_mine.zon",
+            .prefab = "prefabs/ground_mine.scene",
             .components = .{
                 .Solid = .{ .tiles = .{ 60, 34, 18, 10 } },
             },
@@ -116,7 +116,7 @@
         .{
             .id = 15,
             .name = "hollow back wall",
-            .prefab = "prefabs/ground_mine.zon",
+            .prefab = "prefabs/ground_mine.scene",
             .components = .{
                 .Solid = .{ .tiles = .{ 60, 30, 7, 4 } },
             },
@@ -124,7 +124,7 @@
         .{
             .id = 16,
             .name = "mine floor A",
-            .prefab = "prefabs/ground_mine.zon",
+            .prefab = "prefabs/ground_mine.scene",
             .components = .{
                 .Solid = .{ .tiles = .{ 78, 34, 22, 10 } },
             },
@@ -132,7 +132,7 @@
         .{
             .id = 17,
             .name = "crystal pit bottom",
-            .prefab = "prefabs/ground_mine.zon",
+            .prefab = "prefabs/ground_mine.scene",
             .components = .{
                 .Solid = .{ .tiles = .{ 100, 38, 6, 6 } },
             },
@@ -140,7 +140,7 @@
         .{
             .id = 18,
             .name = "mine floor B",
-            .prefab = "prefabs/ground_mine.zon",
+            .prefab = "prefabs/ground_mine.scene",
             .components = .{
                 .Solid = .{ .tiles = .{ 106, 34, 49, 10 } },
             },
@@ -148,7 +148,7 @@
         .{
             .id = 19,
             .name = "rock shelf",
-            .prefab = "prefabs/ground_mine.zon",
+            .prefab = "prefabs/ground_mine.scene",
             .components = .{
                 .Solid = .{ .tiles = .{ 88, 31, 3, 3 } },
             },
@@ -156,7 +156,7 @@
         .{
             .id = 20,
             .name = "scaffold over shelf",
-            .prefab = "prefabs/plank.zon",
+            .prefab = "prefabs/plank.scene",
             .components = .{
                 .Solid = .{ .tiles = .{ 93, 29.5, 3, 0.6 } },
             },
@@ -164,7 +164,7 @@
         .{
             .id = 21,
             .name = "mine ceiling east",
-            .prefab = "prefabs/ground_mine.zon",
+            .prefab = "prefabs/ground_mine.scene",
             .components = .{
                 .Solid = .{ .tiles = .{ 109, 24, 46, 3 } },
             },
@@ -172,7 +172,7 @@
         .{
             .id = 22,
             .name = "drill platform",
-            .prefab = "prefabs/timber.zon",
+            .prefab = "prefabs/timber.scene",
             .components = .{
                 .Solid = .{ .tiles = .{ 111, 31.5, 5, 2.5 } },
             },
@@ -180,7 +180,7 @@
         .{
             .id = 23,
             .name = "ore pile",
-            .prefab = "prefabs/ground_mine.zon",
+            .prefab = "prefabs/ground_mine.scene",
             .components = .{
                 .Solid = .{ .tiles = .{ 119, 32, 2, 2 } },
             },
@@ -188,7 +188,7 @@
         .{
             .id = 24,
             .name = "lookout plank",
-            .prefab = "prefabs/plank.zon",
+            .prefab = "prefabs/plank.scene",
             .components = .{
                 .Solid = .{ .tiles = .{ 123, 30, 3, 0.6 } },
             },
@@ -196,7 +196,7 @@
         .{
             .id = 25,
             .name = "east wall",
-            .prefab = "prefabs/ground_mine.zon",
+            .prefab = "prefabs/ground_mine.scene",
             .components = .{
                 .Solid = .{ .tiles = .{ 155, 18, 6, 26 } },
             },
@@ -204,7 +204,7 @@
         .{
             .id = 26,
             .name = "shelter door post",
-            .prefab = "prefabs/timber.zon",
+            .prefab = "prefabs/timber.scene",
             .components = .{
                 .Solid = .{ .tiles = .{ 130, 27, 1.2, 4.2 } },
             },
@@ -212,7 +212,7 @@
         .{
             .id = 27,
             .name = "crystal pit spikes",
-            .prefab = "prefabs/hazard.zon",
+            .prefab = "prefabs/hazard.scene",
             .components = .{
                 .Hazard = .{ .tiles = .{ 100, 36.6, 6, 1.4 } },
             },
@@ -220,7 +220,7 @@
         .{
             .id = 28,
             .name = "chasm spikes",
-            .prefab = "prefabs/hazard.zon",
+            .prefab = "prefabs/hazard.scene",
             .components = .{
                 .Hazard = .{ .tiles = .{ 90, 11.6, 10, 1.4 } },
             },
@@ -228,7 +228,7 @@
         .{
             .id = 29,
             .name = "rope bridge",
-            .prefab = "prefabs/bridge.zon",
+            .prefab = "prefabs/bridge.scene",
             .components = .{
                 .Solid = .{ .tiles = .{ 99.8, 34, 6.4, 0.5 } },
             },
@@ -236,21 +236,21 @@
         .{
             .id = 30,
             .name = "cracked wall",
-            .prefab = "prefabs/cracked_wall.zon",
+            .prefab = "prefabs/cracked_wall.scene",
             .components = .{
                 .Solid = .{ .tiles = .{ 77, 30, 1, 4 } },
             },
         },
         .{
             .id = 31,
-            .prefab = "prefabs/lantern.zon",
+            .prefab = "prefabs/lantern.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 96, 480 } },
             },
         },
         .{
             .id = 32,
-            .prefab = "prefabs/light_warm.zon",
+            .prefab = "prefabs/light_warm.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 114, 402 } },
                 .Light = .{ .energy = 1.1 },
@@ -266,14 +266,14 @@
         },
         .{
             .id = 34,
-            .prefab = "prefabs/lantern.zon",
+            .prefab = "prefabs/lantern.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 1728, 480 } },
             },
         },
         .{
             .id = 35,
-            .prefab = "prefabs/light_warm.zon",
+            .prefab = "prefabs/light_warm.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 1746, 402 } },
             },
@@ -288,14 +288,14 @@
         },
         .{
             .id = 37,
-            .prefab = "prefabs/lantern.zon",
+            .prefab = "prefabs/lantern.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 4128, 1632 } },
             },
         },
         .{
             .id = 38,
-            .prefab = "prefabs/light_warm.zon",
+            .prefab = "prefabs/light_warm.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 4146, 1554 } },
             },
@@ -310,14 +310,14 @@
         },
         .{
             .id = 40,
-            .prefab = "prefabs/lantern.zon",
+            .prefab = "prefabs/lantern.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 6384, 1632 } },
             },
         },
         .{
             .id = 41,
-            .prefab = "prefabs/light_warm.zon",
+            .prefab = "prefabs/light_warm.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 6402, 1554 } },
             },
@@ -340,77 +340,77 @@
         },
         .{
             .id = 44,
-            .prefab = "prefabs/ring.zon",
+            .prefab = "prefabs/ring.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 2928, 9.6 } },
             },
         },
         .{
             .id = 45,
-            .prefab = "prefabs/ring.zon",
+            .prefab = "prefabs/ring.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 4473.5996, -124.799995 } },
             },
         },
         .{
             .id = 46,
-            .prefab = "prefabs/ring.zon",
+            .prefab = "prefabs/ring.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 4675.2, -124.799995 } },
             },
         },
         .{
             .id = 47,
-            .prefab = "prefabs/ring.zon",
+            .prefab = "prefabs/ring.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 3864, 1416 } },
             },
         },
         .{
             .id = 48,
-            .prefab = "prefabs/ring.zon",
+            .prefab = "prefabs/ring.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 3864, 1152 } },
             },
         },
         .{
             .id = 49,
-            .prefab = "prefabs/ring.zon",
+            .prefab = "prefabs/ring.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 3864, 888 } },
             },
         },
         .{
             .id = 50,
-            .prefab = "prefabs/ring.zon",
+            .prefab = "prefabs/ring.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 3864, 624 } },
             },
         },
         .{
             .id = 51,
-            .prefab = "prefabs/ring.zon",
+            .prefab = "prefabs/ring.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 3864, 360 } },
             },
         },
         .{
             .id = 52,
-            .prefab = "prefabs/crystal.zon",
+            .prefab = "prefabs/crystal.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 3984, 1632 } },
             },
         },
         .{
             .id = 53,
-            .prefab = "prefabs/light_cyan.zon",
+            .prefab = "prefabs/light_cyan.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 3984, 1603.2001 } },
             },
         },
         .{
             .id = 54,
-            .prefab = "prefabs/crystal.zon",
+            .prefab = "prefabs/crystal.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 4838.4004, 1824 } },
                 .Sprite = .{ .scale = 0.9 },
@@ -418,14 +418,14 @@
         },
         .{
             .id = 55,
-            .prefab = "prefabs/light_cyan.zon",
+            .prefab = "prefabs/light_cyan.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 4838.4004, 1795.2001 } },
             },
         },
         .{
             .id = 56,
-            .prefab = "prefabs/crystal.zon",
+            .prefab = "prefabs/crystal.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 4924.8, 1824 } },
                 .Sprite = .{ .scale = 0.9 },
@@ -433,14 +433,14 @@
         },
         .{
             .id = 57,
-            .prefab = "prefabs/light_cyan.zon",
+            .prefab = "prefabs/light_cyan.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 4924.8, 1795.2001 } },
             },
         },
         .{
             .id = 58,
-            .prefab = "prefabs/crystal.zon",
+            .prefab = "prefabs/crystal.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 5020.8, 1824 } },
                 .Sprite = .{ .scale = 0.9 },
@@ -448,42 +448,42 @@
         },
         .{
             .id = 59,
-            .prefab = "prefabs/light_cyan.zon",
+            .prefab = "prefabs/light_cyan.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 5020.8, 1795.2001 } },
             },
         },
         .{
             .id = 60,
-            .prefab = "prefabs/crystal.zon",
+            .prefab = "prefabs/crystal.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 5616, 1632 } },
             },
         },
         .{
             .id = 61,
-            .prefab = "prefabs/light_cyan.zon",
+            .prefab = "prefabs/light_cyan.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 5616, 1603.2001 } },
             },
         },
         .{
             .id = 62,
-            .prefab = "prefabs/crystal.zon",
+            .prefab = "prefabs/crystal.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 7296, 1632 } },
             },
         },
         .{
             .id = 63,
-            .prefab = "prefabs/light_cyan.zon",
+            .prefab = "prefabs/light_cyan.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 7296, 1603.2001 } },
             },
         },
         .{
             .id = 64,
-            .prefab = "prefabs/light_warm.zon",
+            .prefab = "prefabs/light_warm.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 6432, 1488 } },
                 .Light = .{ .energy = 0.75, .size = 1.5 },
@@ -491,7 +491,7 @@
         },
         .{
             .id = 65,
-            .prefab = "prefabs/light_warm.zon",
+            .prefab = "prefabs/light_warm.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 6672, 1488 } },
                 .Light = .{ .energy = 0.75, .size = 1.5 },
@@ -499,7 +499,7 @@
         },
         .{
             .id = 66,
-            .prefab = "prefabs/light_warm.zon",
+            .prefab = "prefabs/light_warm.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 7008, 1488 } },
                 .Light = .{ .energy = 0.75, .size = 1.5 },
@@ -507,7 +507,7 @@
         },
         .{
             .id = 67,
-            .prefab = "prefabs/light_warm.zon",
+            .prefab = "prefabs/light_warm.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 7200, 1488 } },
                 .Light = .{ .energy = 0.75, .size = 1.5 },
@@ -515,7 +515,7 @@
         },
         .{
             .id = 68,
-            .prefab = "prefabs/prop.zon",
+            .prefab = "prefabs/prop.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 264, 480 } },
                 .Sprite = .{ .art = "art/props/outpost/lamp.png" },
@@ -523,14 +523,14 @@
         },
         .{
             .id = 69,
-            .prefab = "prefabs/lamp_flame.zon",
+            .prefab = "prefabs/lamp_flame.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 280, 362 } },
             },
         },
         .{
             .id = 70,
-            .prefab = "prefabs/prop_hanging.zon",
+            .prefab = "prefabs/prop_hanging.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 566.4, 220.79999 } },
                 .Sprite = .{ .art = "art/props/outpost/banner.png" },
@@ -538,7 +538,7 @@
         },
         .{
             .id = 71,
-            .prefab = "prefabs/prop.zon",
+            .prefab = "prefabs/prop.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 984, 480 } },
                 .Sprite = .{ .art = "art/props/outpost/crates.png" },
@@ -546,7 +546,7 @@
         },
         .{
             .id = 72,
-            .prefab = "prefabs/prop.zon",
+            .prefab = "prefabs/prop.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 1176, 480 } },
                 .Sprite = .{ .art = "art/props/outpost/rack.png" },
@@ -554,7 +554,7 @@
         },
         .{
             .id = 73,
-            .prefab = "prefabs/prop.zon",
+            .prefab = "prefabs/prop.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 1372.8, 480 } },
                 .Sprite = .{ .art = "art/props/outpost/signpost.png" },
@@ -562,7 +562,7 @@
         },
         .{
             .id = 74,
-            .prefab = "prefabs/prop.zon",
+            .prefab = "prefabs/prop.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 1737.6001, 480 } },
                 .Sprite = .{ .art = "art/props/outpost/sacks.png", .flip = true },
@@ -570,7 +570,7 @@
         },
         .{
             .id = 75,
-            .prefab = "prefabs/prop.zon",
+            .prefab = "prefabs/prop.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 2088, 480 } },
                 .Sprite = .{ .art = "art/props/outpost/lamp.png" },
@@ -578,7 +578,7 @@
         },
         .{
             .id = 76,
-            .prefab = "prefabs/lamp_flame.zon",
+            .prefab = "prefabs/lamp_flame.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 2104, 362 } },
                 .Flicker = .{ .index = 1 },
@@ -586,7 +586,7 @@
         },
         .{
             .id = 77,
-            .prefab = "prefabs/prop.zon",
+            .prefab = "prefabs/prop.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 2328, 480 } },
                 .Sprite = .{ .art = "art/props/outpost/pots.png" },
@@ -594,7 +594,7 @@
         },
         .{
             .id = 78,
-            .prefab = "prefabs/prop.zon",
+            .prefab = "prefabs/prop.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 2668.7998, 480 } },
                 .Sprite = .{ .art = "art/props/outpost/barrels.png" },
@@ -602,7 +602,7 @@
         },
         .{
             .id = 79,
-            .prefab = "prefabs/prop.zon",
+            .prefab = "prefabs/prop.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 3096, 480 } },
                 .Sprite = .{ .art = "art/props/outpost/cart.png" },
@@ -610,7 +610,7 @@
         },
         .{
             .id = 80,
-            .prefab = "prefabs/prop_hanging.zon",
+            .prefab = "prefabs/prop_hanging.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 3312, 211.20001 } },
                 .Sprite = .{ .art = "art/props/outpost/banner.png" },
@@ -618,7 +618,7 @@
         },
         .{
             .id = 81,
-            .prefab = "prefabs/prop.zon",
+            .prefab = "prefabs/prop.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 3513.5999, 480 } },
                 .Sprite = .{ .art = "art/props/outpost/wheel.png" },
@@ -626,7 +626,7 @@
         },
         .{
             .id = 82,
-            .prefab = "prefabs/prop.zon",
+            .prefab = "prefabs/prop.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 3676.7998, 480 } },
                 .Sprite = .{ .art = "art/props/outpost/lamp.png", .flip = true },
@@ -634,7 +634,7 @@
         },
         .{
             .id = 83,
-            .prefab = "prefabs/lamp_flame.zon",
+            .prefab = "prefabs/lamp_flame.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 3660.7998, 362 } },
                 .Flicker = .{ .index = 2 },
@@ -642,7 +642,7 @@
         },
         .{
             .id = 84,
-            .prefab = "prefabs/prop.zon",
+            .prefab = "prefabs/prop.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 4128, 96 } },
                 .Sprite = .{ .art = "art/props/outpost/signpost.png", .flip = true },
@@ -650,7 +650,7 @@
         },
         .{
             .id = 85,
-            .prefab = "prefabs/prop.zon",
+            .prefab = "prefabs/prop.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 4905.5996, 96 } },
                 .Sprite = .{ .art = "art/props/outpost/pots.png" },
@@ -658,7 +658,7 @@
         },
         .{
             .id = 86,
-            .prefab = "prefabs/prop.zon",
+            .prefab = "prefabs/prop.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 5164.8, 96 } },
                 .Sprite = .{ .art = "art/props/outpost/lamp.png", .flip = true },
@@ -666,7 +666,7 @@
         },
         .{
             .id = 87,
-            .prefab = "prefabs/lamp_flame.zon",
+            .prefab = "prefabs/lamp_flame.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 5148.8, -22 } },
                 .Flicker = .{ .index = 3 },
@@ -674,7 +674,7 @@
         },
         .{
             .id = 88,
-            .prefab = "prefabs/prop.zon",
+            .prefab = "prefabs/prop.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 4152, 1632 } },
                 .Sprite = .{ .art = "art/props/mine/support.png" },
@@ -682,7 +682,7 @@
         },
         .{
             .id = 89,
-            .prefab = "prefabs/support_flame.zon",
+            .prefab = "prefabs/support_flame.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 4152, 1554 } },
                 .Flicker = .{ .index = 4 },
@@ -690,7 +690,7 @@
         },
         .{
             .id = 90,
-            .prefab = "prefabs/prop.zon",
+            .prefab = "prefabs/prop.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 4492.8, 1632 } },
                 .Sprite = .{ .art = "art/props/mine/ore.png" },
@@ -698,7 +698,7 @@
         },
         .{
             .id = 91,
-            .prefab = "prefabs/prop.zon",
+            .prefab = "prefabs/prop.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 4684.8, 1632 } },
                 .Sprite = .{ .art = "art/props/mine/crystal_big.png" },
@@ -706,7 +706,7 @@
         },
         .{
             .id = 92,
-            .prefab = "prefabs/light_cyan.zon",
+            .prefab = "prefabs/light_cyan.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 4684.8, 1602 } },
                 .Light = .{ .energy = 0.55, .size = 1.3 },
@@ -714,7 +714,7 @@
         },
         .{
             .id = 93,
-            .prefab = "prefabs/prop.zon",
+            .prefab = "prefabs/prop.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 5164.8, 1632 } },
                 .Sprite = .{ .art = "art/props/mine/cage.png" },
@@ -722,7 +722,7 @@
         },
         .{
             .id = 94,
-            .prefab = "prefabs/prop.zon",
+            .prefab = "prefabs/prop.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 5390.4004, 1512 } },
                 .Sprite = .{ .art = "art/props/mine/crates_imp.png" },
@@ -730,7 +730,7 @@
         },
         .{
             .id = 95,
-            .prefab = "prefabs/prop.zon",
+            .prefab = "prefabs/prop.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 5616, 1632 } },
                 .Sprite = .{ .art = "art/props/mine/drill_bit.png", .flip = true },
@@ -738,7 +738,7 @@
         },
         .{
             .id = 96,
-            .prefab = "prefabs/prop.zon",
+            .prefab = "prefabs/prop.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 6168, 1632 } },
                 .Sprite = .{ .art = "art/props/mine/support.png" },
@@ -746,7 +746,7 @@
         },
         .{
             .id = 97,
-            .prefab = "prefabs/support_flame.zon",
+            .prefab = "prefabs/support_flame.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 6168, 1554 } },
                 .Flicker = .{ .index = 5 },
@@ -754,7 +754,7 @@
         },
         .{
             .id = 98,
-            .prefab = "prefabs/prop.zon",
+            .prefab = "prefabs/prop.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 6412.8003, 1632 } },
                 .Sprite = .{ .art = "art/props/mine/rope_bucket.png" },
@@ -762,7 +762,7 @@
         },
         .{
             .id = 99,
-            .prefab = "prefabs/prop_hanging.zon",
+            .prefab = "prefabs/prop_hanging.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 6576, 1296 } },
                 .Sprite = .{ .art = "art/props/mine/curtain.png" },
@@ -770,7 +770,7 @@
         },
         .{
             .id = 100,
-            .prefab = "prefabs/prop.zon",
+            .prefab = "prefabs/prop.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 6864, 1632 } },
                 .Sprite = .{ .art = "art/props/mine/bedroll.png" },
@@ -778,7 +778,7 @@
         },
         .{
             .id = 101,
-            .prefab = "prefabs/prop.zon",
+            .prefab = "prefabs/prop.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 7017.5996, 1632 } },
                 .Sprite = .{ .art = "art/props/outpost/pots.png" },
@@ -786,7 +786,7 @@
         },
         .{
             .id = 102,
-            .prefab = "prefabs/prop.zon",
+            .prefab = "prefabs/prop.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 7224, 1632 } },
                 .Sprite = .{ .art = "art/props/mine/crystal_small.png" },
@@ -794,7 +794,7 @@
         },
         .{
             .id = 103,
-            .prefab = "prefabs/light_cyan.zon",
+            .prefab = "prefabs/light_cyan.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 7224, 1602 } },
                 .Light = .{ .energy = 0.55, .size = 1.3 },
@@ -802,7 +802,7 @@
         },
         .{
             .id = 104,
-            .prefab = "prefabs/prop.zon",
+            .prefab = "prefabs/prop.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 7353.5996, 1632 } },
                 .Sprite = .{ .art = "art/props/mine/crystal_big.png" },
@@ -810,7 +810,7 @@
         },
         .{
             .id = 105,
-            .prefab = "prefabs/light_cyan.zon",
+            .prefab = "prefabs/light_cyan.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 7353.5996, 1602 } },
                 .Light = .{ .energy = 0.55, .size = 1.3 },
@@ -818,7 +818,7 @@
         },
         .{
             .id = 106,
-            .prefab = "prefabs/prop.zon",
+            .prefab = "prefabs/prop.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 3273.5999, 1632 } },
                 .Sprite = .{ .art = "art/props/mine/crystal_small.png" },
@@ -826,7 +826,7 @@
         },
         .{
             .id = 107,
-            .prefab = "prefabs/light_cyan.zon",
+            .prefab = "prefabs/light_cyan.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 3273.5999, 1602 } },
                 .Light = .{ .energy = 0.55, .size = 1.3 },
@@ -834,7 +834,7 @@
         },
         .{
             .id = 108,
-            .prefab = "prefabs/prop.zon",
+            .prefab = "prefabs/prop.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 3480, 1632 } },
                 .Sprite = .{ .art = "art/props/mine/support.png" },
@@ -842,7 +842,7 @@
         },
         .{
             .id = 109,
-            .prefab = "prefabs/support_flame.zon",
+            .prefab = "prefabs/support_flame.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 3480, 1554 } },
                 .Flicker = .{ .index = 6 },
@@ -851,14 +851,14 @@
         .{
             .id = 110,
             .name = "ember vessel",
-            .prefab = "prefabs/vessel.zon",
+            .prefab = "prefabs/vessel.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 3336, 1632 } },
             },
         },
         .{
             .id = 111,
-            .prefab = "prefabs/light_warm.zon",
+            .prefab = "prefabs/light_warm.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 3336, 1606 } },
                 .Light = .{ .energy = 0.9, .size = 0.9 },
@@ -866,7 +866,7 @@
         },
         .{
             .id = 112,
-            .prefab = "prefabs/rebel.zon",
+            .prefab = "prefabs/rebel.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 2256, 480 } },
                 .Enemy = .{ .patrol_range = 144 },
@@ -874,7 +874,7 @@
         },
         .{
             .id = 113,
-            .prefab = "prefabs/rebel.zon",
+            .prefab = "prefabs/rebel.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 2880, 480 } },
                 .Enemy = .{ .patrol_range = 192 },
@@ -882,7 +882,7 @@
         },
         .{
             .id = 114,
-            .prefab = "prefabs/mite.zon",
+            .prefab = "prefabs/mite.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 4080, 1632 } },
                 .Enemy = .{ .patrol_range = 96 },
@@ -890,7 +890,7 @@
         },
         .{
             .id = 115,
-            .prefab = "prefabs/mite.zon",
+            .prefab = "prefabs/mite.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 4296, 1488 } },
                 .Enemy = .{ .patrol_range = 48 },
@@ -898,7 +898,7 @@
         },
         .{
             .id = 116,
-            .prefab = "prefabs/mite.zon",
+            .prefab = "prefabs/mite.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 4656, 1632 } },
                 .Enemy = .{ .patrol_range = 96 },
@@ -906,7 +906,7 @@
         },
         .{
             .id = 117,
-            .prefab = "prefabs/rebel.zon",
+            .prefab = "prefabs/rebel.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 5976, 1632 } },
                 .Enemy = .{ .patrol_range = 96 },
@@ -914,7 +914,7 @@
         },
         .{
             .id = 118,
-            .prefab = "prefabs/rebel.zon",
+            .prefab = "prefabs/rebel.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 5856, 1632 } },
                 .Enemy = .{ .patrol_range = 96 },
@@ -922,7 +922,7 @@
         },
         .{
             .id = 119,
-            .prefab = "prefabs/rebel.zon",
+            .prefab = "prefabs/rebel.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 6096, 1632 } },
                 .Enemy = .{ .patrol_range = 96 },
@@ -930,7 +930,7 @@
         },
         .{
             .id = 120,
-            .prefab = "prefabs/trooper.zon",
+            .prefab = "prefabs/trooper.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 5232, 1632 } },
                 .Enemy = .{ .hostile = false, .patrol_range = 144 },
@@ -938,7 +938,7 @@
         },
         .{
             .id = 121,
-            .prefab = "prefabs/trooper.zon",
+            .prefab = "prefabs/trooper.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 5472, 1512 } },
                 .Enemy = .{ .hostile = false, .patrol_range = 48 },
@@ -947,7 +947,7 @@
         .{
             .id = 122,
             .name = "Prefect Vael",
-            .prefab = "prefabs/npc.zon",
+            .prefab = "prefabs/npc.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 432, 480 } },
                 .Sprite = .{ .art = "art/npc/officer.png" },
@@ -957,7 +957,7 @@
         .{
             .id = 123,
             .name = "Old Ama",
-            .prefab = "prefabs/npc.zon",
+            .prefab = "prefabs/npc.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 6768, 1632 } },
                 .Sprite = .{ .art = "art/npc/elder.png", .scale = 0.92 },
@@ -967,7 +967,7 @@
         .{
             .id = 124,
             .name = "Pip",
-            .prefab = "prefabs/npc.zon",
+            .prefab = "prefabs/npc.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 6912, 1632 } },
                 .Sprite = .{ .art = "art/npc/child.png", .scale = 0.66 },
@@ -977,7 +977,7 @@
         .{
             .id = 125,
             .name = "Kesh",
-            .prefab = "prefabs/npc.zon",
+            .prefab = "prefabs/npc.scene",
             .components = .{
                 .Transform2D = .{ .pos = .{ 5088, 96 } },
                 .Sprite = .{ .art = "art/npc/scout.png", .scale = 0.9 },

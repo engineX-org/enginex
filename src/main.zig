@@ -6,7 +6,7 @@
 //!   zig build run -- --autopilot=full --shots=/abs/dir   windowed run with screenshots
 //!   add --lockstep for frame-exact, repeatable screenshots
 //!   zig build run -- --editor                        the scene editor (Debug builds or -Deditor=true)
-//!   zig build run -- --scene-fmt=src/game/scenes/chapter1.zon   rewrite a scene file in canonical form
+//!   zig build run -- --scene-fmt=src/game/scenes/chapter1.scene   rewrite a scene, prefab or style file in canonical form
 //!   zig build run -- --headless --autopilot=full --bench=out.json [--frames=600] [--warmup=60]
 const std = @import("std");
 const e = @import("engine");
@@ -202,6 +202,8 @@ pub fn main(init_: std.process.Init) !void {
                 .script = if (argValue(args, "editor-shots")) |dir| .{
                     .dir = dir,
                     .select = if (argValue(args, "editor-select")) |s| std.fmt.parseInt(u32, s, 10) catch null else null,
+                    .floor = if (argValue(args, "editor-floor")) |s| std.fmt.parseInt(u32, s, 10) catch 1 else 1,
+                    .prefab = argValue(args, "editor-prefab") orelse "prefabs/lantern.scene",
                 } else null,
             }));
         }

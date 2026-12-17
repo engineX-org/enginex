@@ -1,4 +1,4 @@
 .{ .version = 1, .components = .{
     .Solid = .{},
-    .Terrain = .{ .region = .timber },
+    .Terrain = .{ .style = "styles/rock_mine.style" },
 } }

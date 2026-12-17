@@ -3,7 +3,7 @@
 //!     if (comptime engine.build_options.editor) {
 //!         if (hasFlag(args, "editor")) return engine.editor.run(app_game, app_config, .{
 //!             .host = engine.editor.Host.from(Game, &game),
-//!             .scene_path = "scenes/chapter1.zon",
+//!             .scene_path = "scenes/chapter1.scene",
 //!         });
 //!     }
 //!
@@ -32,6 +32,8 @@ const state = @import("state.zig");
 const inspector = @import("inspector.zig");
 const panels = @import("panels.zig");
 const viewport = @import("viewport.zig");
+const focus = @import("focus.zig");
+const tabs = @import("tabs.zig");
 
 pub const Host = host.Host;
 pub const SceneRefs = host.SceneRefs;
@@ -105,6 +107,11 @@ fn hookShutdown(ctx: *anyopaque) void {
     e.doc.deinit();
     for (e.assets.items) |s| e.gpa.free(s);
     e.assets.deinit(e.gpa);
+    for (e.style_files.items) |s| e.gpa.free(s);
+    e.style_files.deinit(e.gpa);
+    for (e.textures.items) |s| e.gpa.free(s);
+    e.textures.deinit(e.gpa);
+    e.tab_cams.deinit(e.gpa);
     e.items.deinit(e.gpa);
 }
 
@@ -151,6 +158,8 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
         .dpi_scale = sapp.dpiScale(),
     });
     e.frame_no += 1;
+    focus.step(&e.cam, &e.cam_move, @floatCast(dt));
+    tabs.applyRequests(e);
     runScript(e);
     // An edit ends when no widget holds it any more.
     if (!c.igIsAnyItemActive() and e.drag == null) e.report("edit", e.doc.closeEdit());
@@ -165,6 +174,7 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     viewport.gameView(e);
     inspector.draw(e);
     panels.assets(e);
+    panels.stylePanel(e);
     panels.consolePanel(e);
     panels.profilerPanel(e);
 }
@@ -178,6 +188,7 @@ fn runScript(e: *Editor) void {
             e.doc.select(s);
             e.scroll_hierarchy_to = s;
             viewport.frameSelected(e);
+            focus.finish(&e.cam, &e.cam_move);
         },
         110 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor_selected.png", .{sc.dir}) catch return),
         115 => if (sc.select) |s| {
@@ -197,7 +208,20 @@ fn runScript(e: *Editor) void {
             r2.size.y += 1;
             e.report("tiles", e.doc.setField(1, "Solid", "tiles", r2));
         } else |_| {},
-        190 => app.requestQuit(0),
+        // A floor with its style: the Inspector shows the style's textures and colours.
+        170 => {
+            e.doc.select(sc.floor);
+            e.scroll_hierarchy_to = sc.floor;
+            viewport.frameSelected(e);
+            focus.finish(&e.cam, &e.cam_move);
+        },
+        175 => @memcpy(e.inspector_scroll_to[0.."Terrain".len], "Terrain"),
+        210 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor_floor.png", .{sc.dir}) catch return),
+        // A prefab in its own tab.
+        215 => tabs.open(e, sc.prefab),
+        260 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor_prefab_tab.png", .{sc.dir}) catch return),
+        265 => tabs.switchTo(e, 0),
+        290 => app.requestQuit(0),
         else => {},
     }
 }
@@ -221,6 +245,8 @@ fn shortcuts(e: *Editor) void {
         e.report("undo", d.undo());
     }
     if (c.igIsKeyChordPressed(ig.ctrlChord(c.ImGuiKey_S))) saveScene(e);
+    // F brings the selection to the middle of the Scene view and zooms to fit it.
+    if (c.igIsKeyPressed(c.ImGuiKey_F) and !io.*.KeyCtrl and !io.*.KeySuper) viewport.frameSelected(e);
     if (d.editable()) {
         if (c.igIsKeyChordPressed(ig.ctrlChord(c.ImGuiKey_D))) {
             if (d.selected) |s| {
@@ -230,7 +256,11 @@ fn shortcuts(e: *Editor) void {
         if (c.igIsKeyPressed(c.ImGuiKey_Delete) or c.igIsKeyPressed(c.ImGuiKey_Backspace)) {
             if (d.selected) |s| e.report("delete", d.deleteEntity(s));
         }
-        if (c.igIsKeyPressed(c.ImGuiKey_F2)) e.renaming = d.selected;
+        if (c.igIsKeyPressed(c.ImGuiKey_F2)) {
+            if (d.selected) |sel| {
+                if (d.entity(sel)) |ent| panels.beginRename(e, ent, sel);
+            }
+        }
     }
 }
 
@@ -243,8 +273,9 @@ fn mainMenu(e: *Editor) void {
     defer c.igEndMainMenuBar();
     const d = &e.doc;
     if (c.igBeginMenu("File")) {
-        if (c.igMenuItemEx("Save scene", "Ctrl+S", false, d.editable())) saveScene(e);
+        if (c.igMenuItemEx("Save", "Ctrl+S", false, d.editable())) saveScene(e);
         if (c.igMenuItemEx("Rescan assets", null, false, true)) panels.scanAssets(e);
+        if (c.igMenuItemEx("Reload files from disk", null, false, d.editable())) e.report("reload files", d.reloadFiles());
         c.igEndMenu();
     }
     if (c.igBeginMenu("Edit")) {
@@ -306,7 +337,7 @@ fn toolbar(e: *Editor) void {
         .playing => "playing",
         .paused => "paused",
     };
-    ig.textColoredf(ig.v4(0.7, 0.7, 0.75, 1), "{s}{s}  {s}", .{ e.opts.scene_path, if (d.dirty) "*" else "", state_text });
+    ig.textColoredf(ig.v4(0.7, 0.7, 0.75, 1), "{s}{s}  {s}", .{ d.activePath(), if (d.dirty or d.anyDataDirty()) "*" else "", state_text });
     const st = std.mem.sliceTo(&e.status, 0);
     if (st.len > 0) {
         c.igSameLine();

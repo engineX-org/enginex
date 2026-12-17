@@ -30,7 +30,7 @@ pub fn dupeZ(gpa: Allocator, bytes: []const u8) Allocator.Error![:0]u8 {
 
 pub const EmbeddedFile = struct { path: []const u8, bytes: [:0]const u8 };
 
-/// Files compiled into the binary: `.{ .path = "prefabs/x.zon", .bytes = @embedFile("prefabs/x.zon") }`.
+/// Files compiled into the binary: `.{ .path = "prefabs/x.scene", .bytes = @embedFile("prefabs/x.scene") }`.
 pub const EmbeddedSource = struct {
     files: []const EmbeddedFile,
 

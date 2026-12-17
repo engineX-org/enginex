@@ -1,4 +1,7 @@
 //! Draws rock masses as inked, slightly irregular shapes with a lit top rim (terrain.gd).
+//!
+//! What a rock, plank, beam or timber looks like is data: a `Terrain` component names a style file
+//! (`styles/rock_outpost.style`), and the palette, the textures and the shape parameters come from it.
 const std = @import("std");
 const e = @import("engine");
 const m = e.math;
@@ -8,28 +11,91 @@ const Rect = m.Rect;
 const Color = m.Color;
 const v2 = m.v2;
 const level = @import("level.zig");
-const Region = level.Region;
 const alloc = e.fileio.alloc;
 
 const T = level.T;
-const INK = Color.hex("121118");
 
-const Palette = struct { fill: Color, inner: Color, rim: Color, tuft: Color };
-fn palette(r: Region) Palette {
-    return switch (r) {
-        .outpost => .{ .fill = Color.hex("3a404d"), .inner = Color.hex("2a2f3a"), .rim = Color.hex("9aa3b3"), .tuft = Color.hex("5d6a5f") },
-        .mine => .{ .fill = Color.hex("2e333f"), .inner = Color.hex("1f232c"), .rim = Color.hex("7d8899"), .tuft = Color.hex("3f5a63") },
-        .plank => .{ .fill = Color.hex("5a4b3e"), .inner = Color.hex("463a30"), .rim = Color.hex("9b8670"), .tuft = Color.transparent },
-        .timber => .{ .fill = Color.hex("7a6450"), .inner = Color.hex("6a5644"), .rim = Color.hex("b39a7c"), .tuft = Color.transparent },
-        .beam => .{ .fill = Color.hex("4a5468"), .inner = Color.hex("39414f"), .rim = Color.hex("aab4c6"), .tuft = Color.transparent },
+/// What gets drawn: an organic rock mass, or one of the built things.
+pub const Kind = enum { rock, plank, beam, timber };
+/// Which set of near-lens silhouettes the foreground puts along the floor (foreground.zig).
+pub const Lens = enum { none, outpost, mine };
+
+/// The look of a terrain piece, read from a `.style` file. A field left out of the file is the
+/// default below, which draws nothing in particular: every style file says what it needs.
+pub const Style = struct {
+    kind: Kind = .rock,
+    fill: Color = Color.hex("808080"),
+    inner: Color = Color.hex("808080"),
+    rim: Color = Color.hex("808080"),
+    tuft: Color = Color.transparent,
+    ink: Color = Color.hex("121118"),
+    /// Rock mass texture and its tint.
+    rock: []const u8 = "",
+    rock_tint: Color = Color.white,
+    /// Worn lip along the top of a wide rock, and its tint.
+    lip: []const u8 = "",
+    lip_tint: Color = Color.white,
+    /// Lip along the bottom of a rock that hangs from the top of the level.
+    edge: []const u8 = "",
+    /// How far the outline wanders from the rectangle, in pixels (rock only).
+    roughness: f32 = 0,
+    /// The dark that tall masses fade into, and how far down it takes to get there.
+    shade: Color = Color.transparent,
+    shade_height: f32 = 190.0,
+    tufts: bool = false,
+    drips: bool = false,
+    lens: Lens = .none,
+    /// Built things: tint of the wood, and the textures of walkway, rope, girder, post and crates.
+    wood: Color = Color.white,
+    walkway: []const u8 = "",
+    rope: []const u8 = "",
+    girder: []const u8 = "",
+    post: []const u8 = "",
+    crates: []const u8 = "",
+
+    pub const scene_hints = .{
+        .rock = .{ .asset = .texture },
+        .lip = .{ .asset = .texture },
+        .edge = .{ .asset = .texture },
+        .walkway = .{ .asset = .texture },
+        .rope = .{ .asset = .texture },
+        .girder = .{ .asset = .texture },
+        .post = .{ .asset = .texture },
+        .crates = .{ .asset = .texture },
+        .roughness = .{ .min = 0, .max = 20, .step = 0.1 },
+        .shade_height = .{ .min = 0, .max = 600, .step = 1 },
     };
+
+    pub fn built(st: *const Style) bool {
+        return st.kind != .rock;
+    }
+};
+
+/// The styles read so far. They stay in memory for the whole run, which is how the editor keeps an
+/// unsaved edit through a rebuild of the scene.
+var style_store: ?e.scene.Store(Style) = null;
+
+pub fn styles() *e.scene.Store(Style) {
+    if (style_store == null) style_store = e.scene.Store(Style).init(alloc, e.scene.Source.none);
+    return &style_store.?;
+}
+
+/// Where style files are read from (the scene's source).
+pub fn useSource(src: e.scene.Source) void {
+    styles().source = src;
+}
+
+/// The style at `path`; stops with the message when the file is missing or wrong, like a scene.
+pub fn style(path: []const u8) *const Style {
+    var diag: e.scene.Diag = .{};
+    return styles().get(path, &diag) catch |err|
+        std.debug.panic("cannot load style {s}: {s}\n{s}", .{ path, @errorName(err), diag.message() });
 }
 
 const Drip = struct { base: Vec2, length: f32, w: f32 };
 pub const Shape = struct {
     r: Rect,
-    region: Region,
-    pal: Palette,
+    style: *const Style,
     poly: []Vec2,
     tufts: []Vec2,
     drips: []Drip,
@@ -37,7 +103,7 @@ pub const Shape = struct {
 
 /// A rock, plank, beam or timber of the scene: its rectangle in tiles and its look. They come in the
 /// order of the scene file, and the random shapes are drawn in that order.
-pub const Spec = struct { r: Rect, region: Region };
+pub const Spec = struct { r: Rect, style: *const Style };
 
 pub const Terrain = struct {
     shapes: std.ArrayList(Shape) = .empty,
@@ -47,15 +113,13 @@ pub const Terrain = struct {
         var rng = m.Rng.init(7);
         for (specs) |s| {
             const r = level.rpx(s.r);
-            const built = s.region == .plank or s.region == .beam or s.region == .timber;
-            const poly = if (built) roughPoly(r, 0, &rng) else organicPoly(r, 5.0, &rng);
+            const poly = if (s.style.built()) roughPoly(r, 0, &rng) else organicPoly(r, s.style.roughness, &rng);
             t.shapes.append(alloc, .{
                 .r = r,
-                .region = s.region,
-                .pal = palette(s.region),
+                .style = s.style,
                 .poly = poly,
-                .tufts = tufts(r, &rng, s.region),
-                .drips = drips(r, poly, &rng, s.region),
+                .tufts = tufts(r, &rng, s.style),
+                .drips = drips(r, poly, &rng, s.style),
             }) catch @panic("oom");
         }
         return t;
@@ -104,9 +168,9 @@ pub const Terrain = struct {
         return pts.items;
     }
 
-    fn tufts(r: Rect, rng: *m.Rng, region: Region) []Vec2 {
+    fn tufts(r: Rect, rng: *m.Rng, st: *const Style) []Vec2 {
         var out: std.ArrayList(Vec2) = .empty;
-        if (region == .plank or region == .beam or r.size.x < 60) return out.items;
+        if (!st.tufts or r.size.x < 60) return out.items;
         var x = r.pos.x + rng.range(10, 40);
         while (x < r.end().x - 10) {
             out.append(alloc, v2(x, r.pos.y)) catch @panic("oom");
@@ -132,9 +196,9 @@ pub const Terrain = struct {
         return best orelse r.end().y;
     }
 
-    fn drips(r: Rect, poly: []const Vec2, rng: *m.Rng, region: Region) []Drip {
+    fn drips(r: Rect, poly: []const Vec2, rng: *m.Rng, st: *const Style) []Drip {
         var out: std.ArrayList(Drip) = .empty;
-        if (region != .mine or r.size.x < 60) return out.items;
+        if (!st.drips or r.size.x < 60) return out.items;
         var x = r.pos.x + rng.range(10, 40);
         while (x < r.end().x - 20) {
             const len = rng.range(14, 46);
@@ -147,14 +211,14 @@ pub const Terrain = struct {
         return out.items;
     }
 
-    fn drawBuilt(cv: *gfx.Canvas, region: Region, r: Rect) void {
-        const wood = Color.rgb(0.92, 0.92, 0.96);
-        switch (region) {
+    fn drawBuilt(cv: *gfx.Canvas, st: *const Style, r: Rect) void {
+        const wood = st.wood;
+        switch (st.kind) {
             .plank => {
-                const w = gfx.texture("art/v3/walkway.png");
+                const w = gfx.texture(st.walkway);
                 cv.texRect(w, Rect.r(r.pos.x - 4, r.pos.y - 6, r.size.x + 8, w.h), true, wood, false);
                 // Rope hangers up into the dark.
-                const rope = gfx.texture("art/v3/rope.png");
+                const rope = gfx.texture(st.rope);
                 for ([2]f32{ r.pos.x + 12, r.end().x - 12 }) |x| {
                     const saved = cv.xf;
                     cv.xf = saved.mul(gfx.Xform.make(v2(x, r.pos.y), -m.PI * 0.5, Vec2.one));
@@ -163,16 +227,16 @@ pub const Terrain = struct {
                 }
             },
             .beam => {
-                const g = gfx.texture("art/v3/girder.png");
-                cv.texRect(g, Rect.r(r.pos.x, r.pos.y - 6, r.size.x, g.h), true, Color.white, false);
+                const g = gfx.texture(st.girder);
+                cv.texRect(g, Rect.r(r.pos.x, r.pos.y - 6, r.size.x, g.h), true, wood, false);
             },
             .timber => {
                 if (r.size.x <= 3.2 * T and r.size.y <= 2.0 * T and r.pos.y < 20.0 * T) {
-                    const cr = gfx.texture("art/props/outpost/crates.png");
+                    const cr = gfx.texture(st.crates);
                     cv.texRect(cr, Rect.r(r.pos.x - 4, r.pos.y - 8, r.size.x + 8, r.size.y + 12), false, Color.white, false);
                     return;
                 }
-                const post = gfx.texture("art/v3/post.png");
+                const post = gfx.texture(st.post);
                 if (r.size.y > r.size.x * 1.5) {
                     cv.texRect(post, Rect.r(r.center().x - post.w * 0.5, r.pos.y, post.w, r.size.y), true, wood, false);
                     return;
@@ -182,10 +246,10 @@ pub const Terrain = struct {
                     cv.texRect(post, Rect.r(x - post.w * 0.5, r.pos.y + 20, post.w, r.size.y - 20), true, wood, false);
                     x += @max(60.0, (r.size.x - 16.0) / @max(1.0, @floor(r.size.x / 80.0)));
                 }
-                const w2 = gfx.texture("art/v3/walkway.png");
+                const w2 = gfx.texture(st.walkway);
                 cv.texRect(w2, Rect.r(r.pos.x - 4, r.pos.y - 6, r.size.x + 8, w2.h), true, wood, false);
             },
-            else => {},
+            .rock => {},
         }
     }
 
@@ -196,21 +260,19 @@ pub const Terrain = struct {
 
     /// One rock mass, plank, beam or timber.
     pub fn drawShape(cv: *gfx.Canvas, s: *const Shape) void {
-        const fade_top = Color.rgba(0.035, 0.04, 0.055, 0.0);
-        const fade_bot = Color.rgba(0.035, 0.04, 0.055, 0.62);
+        const st = s.style;
+        const fade_top = st.shade.withAlpha(0.0);
+        const fade_bot = st.shade;
         {
             const r = s.r;
-            const pal = s.pal;
-            const built = s.region == .plank or s.region == .beam or s.region == .timber;
-            if (built) {
-                drawBuilt(cv, s.region, r);
+            if (st.built()) {
+                drawBuilt(cv, st, r);
                 return;
             }
-            const tex = gfx.texture(if (s.region == .outpost) "art/rock_outpost.png" else "art/rock_mine.png");
-            const tint = if (s.region == .outpost) Color.rgb(0.82, 0.85, 0.92) else Color.rgb(0.78, 0.82, 0.9);
-            cv.polygon(s.poly, tint, tex, 1.0 / 512.0);
+            const tex = gfx.texture(st.rock);
+            cv.polygon(s.poly, st.rock_tint, tex, 1.0 / 512.0);
             // Fade into darkness away from the lit top edge: masses read as foreground rock.
-            const fade_h = @min(r.size.y - 18.0, 190.0);
+            const fade_h = @min(r.size.y - 18.0, st.shade_height);
             if (fade_h > 20.0 and r.size.y > 3.2 * T) {
                 cv.gradientRect(Rect.r(r.pos.x + 4, r.pos.y + 18, r.size.x - 8, fade_h), fade_top, fade_bot);
                 if (r.size.y - 18.0 > fade_h) {
@@ -225,7 +287,7 @@ pub const Terrain = struct {
                     const dir: f32 = if (side == 0) 1 else -1;
                     for (0..5) |k| {
                         const kf: f32 = @floatFromInt(k);
-                        cv.line(v2(x + dir * kf * 7, r.pos.y + 20), v2(x + dir * kf * 7, r.end().y - 4), pal.rim.withAlpha(0.16 - kf * 0.03), 7);
+                        cv.line(v2(x + dir * kf * 7, r.pos.y + 20), v2(x + dir * kf * 7, r.end().y - 4), st.rim.withAlpha(0.16 - kf * 0.03), 7);
                     }
                 }
             }
@@ -233,24 +295,23 @@ pub const Terrain = struct {
             defer closed.deinit(alloc);
             closed.appendSlice(alloc, s.poly) catch {};
             closed.append(alloc, s.poly[0]) catch {};
-            cv.polyline(closed.items, INK, 3.5);
+            cv.polyline(closed.items, st.ink, 3.5);
             if (r.size.x >= 90.0) {
                 // Decorated lip: worn stone rim with tufts poking above the walk line.
-                const et = gfx.texture(if (s.region == .outpost) "art/v3/lip_outpost.png" else "art/v3/lip_mine.png");
-                const lip = if (s.region == .outpost) Color.rgb(0.9, 0.92, 0.98) else Color.rgb(0.72, 0.78, 0.9);
-                cv.texRect(et, Rect.r(r.pos.x - 4, r.pos.y - 12, r.size.x + 8, et.h), true, lip, false);
-                if (s.region == .mine and r.end().y <= 28.0 and r.pos.y < 30.0) {
+                const et = gfx.texture(st.lip);
+                cv.texRect(et, Rect.r(r.pos.x - 4, r.pos.y - 12, r.size.x + 8, et.h), true, st.lip_tint, false);
+                if (st.edge.len > 0 and r.end().y <= 28.0 and r.pos.y < 30.0) {
                     // Godot compares pixel coordinates with tile numbers here, so this never fires.
-                    const eb = gfx.texture("art/fg/edge_bottom.png");
-                    cv.texRect(eb, Rect.r(r.pos.x - 6, r.end().y - 22, r.size.x + 12, eb.h), true, lip, false);
+                    const eb = gfx.texture(st.edge);
+                    cv.texRect(eb, Rect.r(r.pos.x - 6, r.end().y - 22, r.size.x + 12, eb.h), true, st.lip_tint, false);
                 }
             } else {
-                cv.line(r.pos.add(v2(2, 3)), v2(r.end().x - 2, r.pos.y + 3), pal.rim, 3);
+                cv.line(r.pos.add(v2(2, 3)), v2(r.end().x - 2, r.pos.y + 3), st.rim, 3);
             }
             for (s.drips) |d| {
                 const tri = [3]Vec2{ d.base.add(v2(-d.w * 0.5, -2)), d.base.add(v2(d.w * 0.5, -2)), d.base.add(v2(0, d.length)) };
-                cv.tri(null, false, tri, .{ .{}, .{}, .{} }, .{ pal.fill, pal.fill, pal.fill });
-                cv.polyline(&.{ tri[0], tri[2], tri[1] }, INK, 2.5);
+                cv.tri(null, false, tri, .{ .{}, .{}, .{} }, .{ st.fill, st.fill, st.fill });
+                cv.polyline(&.{ tri[0], tri[2], tri[1] }, st.ink, 2.5);
             }
         }
     }
@@ -263,7 +324,7 @@ pub const Terrain = struct {
                 const tri = [3]Vec2{ v2(x, hr.end().y), tip, v2(x + 18, hr.end().y) };
                 const col = Color.hex("6fd8ee");
                 cv.tri(null, false, tri, .{ .{}, .{}, .{} }, .{ col, col, col });
-                cv.polyline(&tri, INK, 2);
+                cv.polyline(&tri, Color.hex("121118"), 2);
             }
         }
     }

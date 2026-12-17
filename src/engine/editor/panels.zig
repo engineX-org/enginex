@@ -8,6 +8,10 @@ const c = ig.c;
 const state = @import("state.zig");
 const console = @import("console.zig");
 const doc_mod = @import("doc.zig");
+const viewport = @import("viewport.zig");
+const fileio = @import("../fileio.zig");
+const inspector = @import("inspector.zig");
+const tabs = @import("tabs.zig");
 
 const Entity = ecs.Entity;
 const Editor = state.Editor;
@@ -136,6 +140,14 @@ fn drawTree(ed: *Editor) void {
     }
 }
 
+pub fn beginRename(ed: *Editor, e: Entity, sid: u32) void {
+    ed.renaming = sid;
+    const nm = if (ed.doc.world().get(scene.Name, e)) |nn| nn.str else "";
+    const l = @min(nm.len, ed.rename_buf.len - 1);
+    @memcpy(ed.rename_buf[0..l], nm[0..l]);
+    ed.rename_buf[l] = 0;
+}
+
 fn drawNode(ed: *Editor, k: usize, first: []const usize, next: []const usize, guard: *u32) void {
     guard.* += 1;
     if (guard.* > 100_000) return;
@@ -186,13 +198,11 @@ fn row(ed: *Editor, k: usize, leaf: bool, tree: bool) bool {
     const open = c.igTreeNodeEx(label.ptr, flags);
     if (is_prefab or is_node) c.igPopStyleColor();
     _ = tree;
-    if (c.igIsItemClicked() and !c.igIsItemToggledOpen()) doc.select(it.sid);
-    if (c.igIsItemHovered(0) and c.igIsMouseDoubleClicked(0) and doc.editable()) {
-        ed.renaming = it.sid;
-        const nm = if (w.get(scene.Name, it.e)) |nn| nn.str else "";
-        const l = @min(nm.len, ed.rename_buf.len - 1);
-        @memcpy(ed.rename_buf[0..l], nm[0..l]);
-        ed.rename_buf[l] = 0;
+    // A click selects and brings the entity to the middle of the Scene view; a double click (or F)
+    // also zooms to fit it. Rename is F2 or the context menu.
+    if (c.igIsItemClicked() and !c.igIsItemToggledOpen()) {
+        doc.select(it.sid);
+        viewport.focusEntity(ed, it.sid, c.igIsMouseDoubleClicked(0));
     }
     if (is_prefab or is_node) {
         c.igSameLine();
@@ -202,7 +212,8 @@ fn row(ed: *Editor, k: usize, leaf: bool, tree: bool) bool {
         doc.select(it.sid);
         const can = doc.editable();
         if (!can) c.igBeginDisabled(true);
-        if (c.igMenuItemEx("Rename", "F2", false, true)) ed.renaming = it.sid;
+        if (c.igMenuItemEx("Rename", "F2", false, true)) beginRename(ed, it.e, it.sid);
+        if (c.igMenuItemEx("Frame", "F", false, true)) viewport.focusEntity(ed, it.sid, true);
         if (c.igMenuItemEx("Duplicate", "Ctrl+D", false, !is_node)) {
             if (doc.duplicateEntity(it.sid)) |nn| ed.scroll_hierarchy_to = nn else |err| ed.report("duplicate", err);
         }
@@ -215,34 +226,33 @@ fn row(ed: *Editor, k: usize, leaf: bool, tree: bool) bool {
 
 // ---------------------------------------------------------------------------- assets
 
-/// Lists the `.zon` files below the source directory. Paths are relative with `/`.
+/// Lists the `.scene` and data files below the source directory, through the engine's file layer.
+/// Paths are relative with `/`.
 pub fn scanAssets(ed: *Editor) void {
     for (ed.assets.items) |s| ed.gpa.free(s);
     ed.assets.clearRetainingCapacity();
-    const io = std.Io.Threaded.global_single_threaded.io();
-    var dir = std.Io.Dir.cwd().openDir(io, ed.opts.source_dir, .{ .iterate = true }) catch {
+    for (ed.style_files.items) |s| ed.gpa.free(s);
+    ed.style_files.clearRetainingCapacity();
+    fileio.listFiles(ed.gpa, ed.opts.source_dir, ".scene", &ed.assets) catch {
         console.warn("cannot list {s}", .{ed.opts.source_dir});
-        return;
     };
-    defer dir.close(io);
-    var walker = dir.walk(ed.gpa) catch return;
-    defer walker.deinit();
-    while (walker.next(io) catch null) |entry| {
-        if (entry.kind != .file or !std.mem.endsWith(u8, entry.path, ".zon")) continue;
-        const copy = ed.gpa.dupe(u8, entry.path) catch continue;
-        for (copy) |*ch| if (ch.* == '\\') {
-            ch.* = '/';
-        };
-        ed.assets.append(ed.gpa, copy) catch {
-            ed.gpa.free(copy);
-            continue;
-        };
+    for (ed.doc.dataSets()) |ds| {
+        const first = ed.style_files.items.len;
+        fileio.listFiles(ed.gpa, ed.opts.source_dir, ds.ext, &ed.style_files) catch {};
+        _ = first;
     }
-    std.mem.sort([]u8, ed.assets.items, {}, struct {
-        fn lt(_: void, a: []u8, b: []u8) bool {
-            return std.mem.lessThan(u8, a, b);
-        }
-    }.lt);
+    ed.textures_scanned = false;
+}
+
+/// Lists the PNG files below the asset root, once, for the texture picker.
+pub fn scanTextures(ed: *Editor) void {
+    if (ed.textures_scanned) return;
+    ed.textures_scanned = true;
+    for (ed.textures.items) |s| ed.gpa.free(s);
+    ed.textures.clearRetainingCapacity();
+    fileio.listFiles(ed.gpa, fileio.assetRoot(), ".png", &ed.textures) catch {
+        console.warn("cannot list {s}", .{fileio.assetRoot()});
+    };
 }
 
 pub fn assets(ed: *Editor) void {
@@ -254,12 +264,17 @@ pub fn assets(ed: *Editor) void {
     if (c.igButton("Refresh")) scanAssets(ed);
     c.igSameLine();
     const sel = ed.selected_asset;
-    const can_add = sel != null and std.mem.startsWith(u8, ed.assets.items[sel.?], "prefabs/") and ed.doc.editable();
+    const sel_path: ?[]const u8 = if (sel) |i| (if (i < ed.assets.items.len) ed.assets.items[i] else null) else null;
+    const can_add = sel_path != null and !std.mem.eql(u8, sel_path.?, ed.doc.activePath()) and ed.doc.editable();
     if (!can_add) c.igBeginDisabled(true);
-    if (c.igButton("Add to scene")) addPrefab(ed, ed.assets.items[sel.?], null);
+    if (c.igButton("Add to scene")) addPrefab(ed, sel_path.?, null);
     if (!can_add) c.igEndDisabled();
     c.igSameLine();
-    ig.textColoredf(dim, "{s}   drag a prefab into the Scene view or the Hierarchy", .{ed.opts.source_dir});
+    if (sel_path == null or !ed.doc.editable()) c.igBeginDisabled(true);
+    if (c.igButton("Open")) tabs.open(ed, sel_path.?);
+    if (sel_path == null or !ed.doc.editable()) c.igEndDisabled();
+    c.igSameLine();
+    ig.textColoredf(dim, "{s}   double click opens a tab; drag a scene into the Scene view or the Hierarchy", .{ed.opts.source_dir});
     c.igSeparator();
 
     var last_dir: []const u8 = "";
@@ -278,15 +293,15 @@ pub fn assets(ed: *Editor) void {
         if (!open_dir) continue;
         var lb: [256]u8 = undefined;
         const name = if (slash) |s| path[s + 1 ..] else path;
-        const is_prefab = std.mem.startsWith(u8, path, "prefabs/");
-        const is_scene_file = std.mem.eql(u8, path, ed.opts.scene_path);
+        var is_open = false;
+        for (0..ed.doc.tabCount()) |t| is_open = is_open or std.mem.eql(u8, ed.doc.tabPath(t), path);
         c.igPushIDInt(@intCast(i));
-        const label = ig.labelf(&lb, "{s}{s}", .{ name, if (is_scene_file) "   (open)" else "" });
+        const label = ig.labelf(&lb, "{s}{s}", .{ name, if (is_open) "   (open)" else "" });
         if (c.igSelectableEx(label.ptr, sel == i, c.ImGuiSelectableFlags_AllowDoubleClick, ig.v2(0, 0))) {
             ed.selected_asset = i;
-            if (c.igIsMouseDoubleClicked(0) and is_prefab and ed.doc.editable()) addPrefab(ed, path, null);
+            if (c.igIsMouseDoubleClicked(0) and ed.doc.editable()) tabs.open(ed, path);
         }
-        if (is_prefab and c.igBeginDragDropSource(0)) {
+        if (c.igBeginDragDropSource(0)) {
             var pb: [256]u8 = @splat(0);
             @memcpy(pb[0..path.len], path);
             _ = c.igSetDragDropPayload("PREFAB", &pb, path.len + 1, 0);
@@ -296,6 +311,62 @@ pub fn assets(ed: *Editor) void {
         c.igPopID();
     }
     if (ed.assets.items.len > 0 and last_dir.len > 0 and open_dir) c.igTreePop();
+
+    if (ed.style_files.items.len > 0 and c.igTreeNodeEx("styles", c.ImGuiTreeNodeFlags_DefaultOpen)) {
+        for (ed.style_files.items, 0..) |path, i| {
+            var lb: [256]u8 = undefined;
+            const open_now = std.mem.eql(u8, std.mem.sliceTo(&ed.open_style, 0), path);
+            c.igPushIDInt(@intCast(1000 + i));
+            const dirty = ed.doc.isDataDirty(path);
+            if (c.igSelectableEx(ig.labelf(&lb, "{s}{s}", .{ path, if (dirty) "*" else "" }).ptr, open_now, c.ImGuiSelectableFlags_AllowDoubleClick, ig.v2(0, 0))) {
+                if (c.igIsMouseDoubleClicked(0) or open_now) setOpenStyle(ed, path);
+            }
+            if (c.igIsItemHovered(0)) c.igSetTooltip("Double click to edit this style");
+            c.igPopID();
+        }
+        c.igTreePop();
+    }
+}
+
+fn setOpenStyle(ed: *Editor, path: []const u8) void {
+    const n = @min(path.len, ed.open_style.len - 1);
+    @memcpy(ed.open_style[0..n], path[0..n]);
+    ed.open_style[n] = 0;
+}
+
+/// The Style panel: the data file chosen in the Assets panel, its fields and Save / Revert.
+pub fn stylePanel(ed: *Editor) void {
+    const path = std.mem.sliceTo(&ed.open_style, 0);
+    if (path.len == 0) return;
+    var open = true;
+    if (!c.igBegin("Style", &open, 0)) {
+        c.igEnd();
+        return;
+    }
+    defer c.igEnd();
+    if (!open) {
+        ed.open_style[0] = 0;
+        return;
+    }
+    const doc = &ed.doc;
+    const set = doc.dataSetFor(path) orelse {
+        ig.textColoredf(dim, "{s} is not a file the game reads", .{path});
+        return;
+    };
+    ig.textColoredf(prefab_col, "{s}{s}", .{ path, if (doc.isDataDirty(path)) "  (unsaved)" else "" });
+    if (!doc.editable()) c.igBeginDisabled(true);
+    if (c.igButton("Save")) ed.report("save style", doc.saveData(path));
+    c.igSameLine();
+    if (c.igButton("Revert")) ed.report("revert style", doc.revertData(path));
+    if (!doc.editable()) c.igEndDisabled();
+    c.igSeparator();
+    if (c.igBeginTable("fields", 3, c.ImGuiTableFlags_Resizable | c.ImGuiTableFlags_SizingStretchProp | c.ImGuiTableFlags_NoSavedSettings)) {
+        c.igTableSetupColumnEx("name", c.ImGuiTableColumnFlags_WidthStretch, 0.42, 0);
+        c.igTableSetupColumnEx("value", c.ImGuiTableColumnFlags_WidthStretch, 0.58, 0);
+        c.igTableSetupColumnEx("revert", c.ImGuiTableColumnFlags_WidthFixed, 22, 0);
+        inspector.drawStyleRows(ed, set, path, !doc.editable());
+        c.igEndTable();
+    }
 }
 
 // ---------------------------------------------------------------------------- console
