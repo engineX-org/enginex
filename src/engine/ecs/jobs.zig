@@ -22,6 +22,20 @@ const slot_closing: u32 = 3;
 /// Idle iterations before a worker goes to sleep.
 const spin_before_sleep = 40_000;
 
+const task_cap = 64;
+/// Only the newest tasks are looked at when searching for work; no more than this can be open.
+const task_window = 32;
+const task_free: u32 = 0;
+const task_pending: u32 = 1;
+const task_claimed: u32 = 2;
+const task_done: u32 = 3;
+
+const TaskSlot = struct {
+    status: Atomic(u32) align(64) = .init(task_free),
+    f: RunFn = undefined,
+    ctx: *anyopaque = undefined,
+};
+
 const Slot = struct {
     state: Atomic(u32) align(64) = .init(slot_free),
     users: Atomic(u32) = .init(0),
@@ -39,6 +53,12 @@ pub const Pool = struct {
     slots: [max_slots]Slot align(64) = @splat(.{}),
     open_count: Atomic(u32) align(64) = .init(0),
     sleepers: Atomic(u32) = .init(0),
+    /// While above 0, idle workers keep spinning instead of sleeping (see `hold`).
+    hot: Atomic(u32) = .init(0),
+    /// One-off tasks started with `spawn`.
+    tq_slots: [task_cap]TaskSlot align(64) = @splat(.{}),
+    tq_tail: Atomic(u32) align(64) = .init(0),
+    tq_pending: Atomic(u32) align(64) = .init(0),
     stop: Atomic(bool) = .init(false),
     mutex: sync.Mutex = .{},
     cond: sync.Condition = .{},
@@ -89,7 +109,7 @@ pub const Pool = struct {
                 continue;
             }
             idle += 1;
-            if (idle < spin_before_sleep) {
+            if (idle < spin_before_sleep or p.hot.load(.acquire) != 0) {
                 std.atomic.spinLoopHint();
                 continue;
             }
@@ -106,6 +126,7 @@ pub const Pool = struct {
 
     /// Runs indices of any open job. Returns true when it ran at least one.
     fn helpOne(p: *Pool, thread: u32) bool {
+        if (p.helpTask(thread)) return true;
         if (p.open_count.load(.acquire) == 0) return false;
         var did = false;
         for (&p.slots) |*s| {
@@ -144,6 +165,11 @@ pub const Pool = struct {
             return;
         }
         const slot = s.?;
+        p.open(slot, count, ctx, f);
+        p.finish(slot, count);
+    }
+
+    fn open(p: *Pool, slot: *Slot, count: u32, ctx: *anyopaque, f: RunFn) void {
         slot.count = count;
         slot.ctx = ctx;
         slot.f = f;
@@ -152,11 +178,15 @@ pub const Pool = struct {
         slot.state.store(slot_open, .seq_cst);
         _ = p.open_count.fetchAdd(1, .seq_cst);
         if (p.sleepers.load(.seq_cst) > 0) p.wake();
+    }
 
+    /// Works on the job, helps with others until every index finished, then frees the slot.
+    fn finish(p: *Pool, slot: *Slot, count: u32) void {
+        const thread = prof.thread_index;
         while (true) {
             const i = slot.next.fetchAdd(1, .monotonic);
             if (i >= count) break;
-            f(ctx, i, thread);
+            slot.f(slot.ctx, i, thread);
             _ = slot.done.fetchAdd(1, .release);
         }
         while (slot.done.load(.acquire) < count) {
@@ -167,4 +197,77 @@ pub const Pool = struct {
         while (slot.users.load(.seq_cst) != 0) std.atomic.spinLoopHint();
         slot.state.store(slot_free, .release);
     }
+
+    /// A task started with `spawn` and not yet joined.
+    pub const Task = struct {
+        idx: u32,
+    };
+
+    /// Starts `f(ctx, 0, thread)` on another thread and returns at once. The call may run on any
+    /// worker, or on the thread that calls `join`. Returns null when the pool has no workers or its
+    /// task ring is full; the caller then has to run the work itself. Every task must be joined.
+    /// Starting and joining cost a few atomic operations, so it suits many small tasks.
+    pub fn spawn(p: *Pool, ctx: *anyopaque, f: RunFn) ?Task {
+        if (p.n_workers == 0) return null;
+        const idx = p.tq_tail.fetchAdd(1, .monotonic) % task_cap;
+        const s = &p.tq_slots[idx];
+        if (s.status.load(.acquire) != task_free) return null;
+        s.f = f;
+        s.ctx = ctx;
+        _ = p.tq_pending.fetchAdd(1, .monotonic);
+        s.status.store(task_pending, .release);
+        if (p.hot.load(.monotonic) == 0 and p.sleepers.load(.seq_cst) > 0) p.wake();
+        return .{ .idx = idx };
+    }
+
+    fn runTask(p: *Pool, s: *TaskSlot, thread: u32) void {
+        _ = p.tq_pending.fetchSub(1, .monotonic);
+        s.f(s.ctx, 0, thread);
+        s.status.store(task_done, .release);
+    }
+
+    /// Runs the oldest unclaimed task among the newest few.
+    fn helpTask(p: *Pool, thread: u32) bool {
+        if (p.tq_pending.load(.acquire) == 0) return false;
+        const tail = p.tq_tail.load(.acquire);
+        var i: u32 = @min(tail, task_window);
+        while (i > 0) {
+            i -= 1;
+            const s = &p.tq_slots[(tail -% 1 -% i) % task_cap];
+            if (s.status.load(.acquire) != task_pending) continue;
+            if (s.status.cmpxchgStrong(task_pending, task_claimed, .acquire, .monotonic) != null) continue;
+            p.runTask(s, thread);
+            return true;
+        }
+        return false;
+    }
+
+    /// Waits for a task from `spawn`, running it on this thread when no worker has started it, and
+    /// runs other tasks while it waits.
+    pub fn join(p: *Pool, task: Task) void {
+        const thread = prof.thread_index;
+        const s = &p.tq_slots[task.idx];
+        if (s.status.cmpxchgStrong(task_pending, task_claimed, .acquire, .monotonic) == null) p.runTask(s, thread);
+        while (s.status.load(.acquire) != task_done) {
+            if (!p.helpOne(thread)) std.atomic.spinLoopHint();
+        }
+        s.status.store(task_free, .release);
+    }
+
+    /// Wakes every sleeping worker and keeps them spinning until the matching `release`, so a burst of
+    /// small tasks (a physics step) does not pay a wake-up per task. Costs a core per worker while
+    /// held; hold it for a millisecond, not a frame.
+    pub fn hold(p: *Pool) void {
+        if (p.n_workers == 0) return;
+        _ = p.hot.fetchAdd(1, .seq_cst);
+        if (p.sleepers.load(.seq_cst) > 0) p.wake();
+    }
+
+    pub fn release(p: *Pool) void {
+        if (p.n_workers == 0) return;
+        _ = p.hot.fetchSub(1, .seq_cst);
+    }
+
+    /// Most tasks `spawn` can have open at once.
+    pub const max_tasks = task_window;
 };

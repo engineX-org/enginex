@@ -22,6 +22,8 @@ const Rotor = struct {
     }
 };
 
+const physics = engine.physics;
+
 const build_name = switch (builtin.mode) {
     .Debug => "Debug",
     .ReleaseSafe => "ReleaseSafe",
@@ -109,6 +111,110 @@ const Q = ecs.Query(.{ *Position, Velocity });
 
 fn warm(n: usize, comptime body: anytype, args: anytype) void {
     for (0..n) |_| @call(.auto, body, args);
+}
+
+
+// ---------------------------------------------------------------------------------- physics
+
+const BenchLayer = enum { world, body };
+const BL = physics.Layers(BenchLayer);
+const BenchCollider = BL.Collider2D;
+const Walker = struct { dir: f32 };
+
+fn benchMatrix() BL.Matrix {
+    var mx = BL.Matrix.none();
+    mx.collide(.body, .world);
+    return mx;
+}
+
+/// Game-side logic of the character scenario: gravity, walking, turning at walls.
+fn walk(b: *physics.Body2D, cs: physics.CharacterState2D, wk: *Walker) void {
+    if (cs.on_wall) wk.dir = -wk.dir;
+    b.velocity.x = wk.dir * 90;
+    b.velocity.y += 900 * dt;
+}
+
+fn tickWorld(w: *ecs.World) void {
+    w.update(dt);
+}
+
+fn nowMs() f64 {
+    return engine.sokol.time.ms(engine.sokol.time.now());
+}
+
+fn benchPile(alloc: std.mem.Allocator, comptime name: []const u8, threads: ?u32) !void {
+    var world = try ecs.World.init(alloc, .{ .threads = threads });
+    defer world.deinit();
+    const w = &world;
+    physics.install(w, .{ .layers = benchMatrix() });
+    const cols = 100;
+    const rows = 100;
+    const pitch = 13.0;
+    _ = w.spawn(.{ physics.Transform2D{ .pos = .{ .x = 650, .y = 1700 } }, physics.Body2D{ .kind = .static }, BenchCollider{ .shape = .{ .box = .{ .x = 700, .y = 10 } }, .layer = .world } });
+    _ = w.spawn(.{ physics.Transform2D{ .pos = .{ .x = -10, .y = 900 } }, physics.Body2D{ .kind = .static }, BenchCollider{ .shape = .{ .box = .{ .x = 10, .y = 900 } }, .layer = .world } });
+    _ = w.spawn(.{ physics.Transform2D{ .pos = .{ .x = 1320, .y = 900 } }, physics.Body2D{ .kind = .static }, BenchCollider{ .shape = .{ .box = .{ .x = 10, .y = 900 } }, .layer = .world } });
+    for (0..rows) |r| {
+        for (0..cols) |c| {
+            _ = w.spawn(.{
+                physics.Transform2D{ .pos = .{ .x = 6 + @as(f32, @floatFromInt(c)) * pitch + @as(f32, @floatFromInt((r * 7) % 5)), .y = 1550 - @as(f32, @floatFromInt(r)) * pitch } },
+                physics.Body2D{ .kind = .dynamic, .can_sleep = false },
+                BenchCollider{ .shape = .{ .box = .{ .x = 5, .y = 5 } }, .layer = .body },
+            });
+        }
+    }
+    const p = w.resource(physics.Physics2D).?;
+    // Let the boxes fall and pile up. Bodies never sleep here, so the last ticks measure a settled
+    // pile that is still fully simulated, the worst case.
+    for (0..30) |_| w.update(dt);
+    const measured = 120;
+    const t0 = nowMs();
+    for (0..measured) |_| frame(name, tickWorld, .{w});
+    const avg = (nowMs() - t0) / measured;
+    std.debug.print("ecs-bench: {s}: {d} bodies, {d} awake, box2d workers {d}, avg tick {d:.3} ms over the last {d} ticks\n", .{ name, p.bodyCount(), p.awakeBodyCount(), p.box2d_workers, avg, measured });
+}
+
+fn benchCharacters(alloc: std.mem.Allocator, comptime name: []const u8, threads: ?u32) !void {
+    var world = try ecs.World.init(alloc, .{ .threads = threads });
+    defer world.deinit();
+    const w = &world;
+    physics.install(w, .{ .layers = benchMatrix() });
+    w.addSystem(.update, struct {
+        fn run(q: ecs.Query(.{ *physics.Body2D, physics.CharacterState2D, *Walker })) void {
+            q.each(walk);
+        }
+    }.run);
+    const width = 2000.0;
+    _ = w.spawn(.{ physics.Transform2D{ .pos = .{ .x = width / 2, .y = 110 } }, physics.Body2D{ .kind = .static }, BenchCollider{ .shape = .{ .box = .{ .x = width / 2 + 20, .y = 10 } }, .layer = .world } });
+    _ = w.spawn(.{ physics.Transform2D{ .pos = .{ .x = -10, .y = 0 } }, physics.Body2D{ .kind = .static }, BenchCollider{ .shape = .{ .box = .{ .x = 10, .y = 200 } }, .layer = .world } });
+    _ = w.spawn(.{ physics.Transform2D{ .pos = .{ .x = width + 10, .y = 0 } }, physics.Body2D{ .kind = .static }, BenchCollider{ .shape = .{ .box = .{ .x = 10, .y = 200 } }, .layer = .world } });
+    for (0..20) |i| {
+        _ = w.spawn(.{ physics.Transform2D{ .pos = .{ .x = 50 + @as(f32, @floatFromInt(i)) * 95, .y = 90 } }, physics.Body2D{ .kind = .static }, BenchCollider{ .shape = .{ .box = .{ .x = 6, .y = 12 } }, .layer = .world } });
+    }
+    for (0..1000) |i| {
+        _ = w.spawn(.{
+            physics.Transform2D{ .pos = .{ .x = 10 + @as(f32, @floatFromInt(i)) * 1.99, .y = 60 } },
+            physics.Body2D{ .kind = .character },
+            physics.CharacterState2D{},
+            BenchCollider{ .shape = .{ .capsule = .{ .a = .{ .y = -8 }, .b = .{ .y = 8 }, .radius = 6 } }, .offset = .{ .y = -14 }, .layer = .body },
+            Walker{ .dir = if (i % 2 == 0) 1 else -1 },
+        });
+    }
+    for (0..180) |_| w.update(dt);
+    const measured = 240;
+    const t0 = nowMs();
+    for (0..measured) |_| frame(name, tickWorld, .{w});
+    const avg = (nowMs() - t0) / measured;
+    var floor_n: usize = 0;
+    var cq = w.query(.{physics.CharacterState2D});
+    var it = cq.chunks();
+    while (it.next()) |ch| {
+        for (ch.slice(physics.CharacterState2D)) |cs| floor_n += @intFromBool(cs.on_floor);
+    }
+    if (floor_n < 900) {
+        std.debug.print("ecs-bench: character check failed ({d} of 1000 on the floor)\n", .{floor_n});
+        std.process.exit(1);
+    }
+    std.debug.print("ecs-bench: {s}: 1000 characters ({d} on the floor), {d} workers, avg tick {d:.3} ms over the last {d} ticks\n", .{ name, floor_n, w.workerCount(), avg, measured });
 }
 
 pub fn main(init: std.process.Init) !void {
@@ -214,6 +320,12 @@ pub fn main(init: std.process.Init) !void {
         std.process.exit(1);
     }
     std.debug.print("ecs-bench: script check ok, {d} hooks ran {d:.0} times each, total angle {d:.1}\n", .{ checked, updates, angle_sum });
+
+    // Physics: a pile of 10k dynamic boxes and 1000 character bodies, without and with workers.
+    try benchPile(alloc, "physics_pile_10k_0w", 0);
+    try benchPile(alloc, "physics_pile_10k_nw", null);
+    try benchCharacters(alloc, "physics_characters_1000_0w", 0);
+    try benchCharacters(alloc, "physics_characters_1000_nw", null);
 
     const buf = try alloc.alloc(u8, 256 * 1024);
     defer alloc.free(buf);

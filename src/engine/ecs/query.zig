@@ -418,6 +418,13 @@ pub fn Query(comptime terms: anytype) type {
         /// shared state without synchronisation; use the `*Commands` parameter for structural
         /// changes.
         pub fn parEach(self: Self, comptime f: anytype) void {
+            self.parEachMin(f, 1024);
+        }
+
+        /// `parEach` for rows that cost a lot: a job gets at least `min_rows` rows (when the
+        /// pieces are that small) instead of 1024, so a few hundred heavy rows still spread over
+        /// the workers.
+        pub fn parEachMin(self: Self, comptime f: anytype, min_rows: u32) void {
             const w = self.world;
             const pl = comptime plan(@TypeOf(f));
             const z = prof.zone("ecs.parEach");
@@ -440,7 +447,7 @@ pub fn Query(comptime terms: anytype) type {
 
             const threads: u32 = w.pool.n_workers + 1;
             const avg_rows: u32 = @intCast(@max(1, rows / total));
-            const min_batch = (1024 + avg_rows - 1) / avg_rows;
+            const min_batch = (min_rows + avg_rows - 1) / avg_rows;
             const batch = @max(1, @max(min_batch, total / (threads * 32)));
             const n_jobs = (total + batch - 1) / batch;
 
