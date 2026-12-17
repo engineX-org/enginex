@@ -14,6 +14,8 @@ const game_mod = @import("game.zig");
 const Game = game_mod.Game;
 const comps = @import("components.zig");
 const Terrain = @import("terrain.zig").Terrain;
+const order = @import("draw_order.zig");
+const SceneId = e.scene.SceneId;
 const Hero = @import("player.zig").Hero;
 const Enemy = @import("enemy.zig").Enemy;
 const Scarf = @import("scarf.zig").Scarf;
@@ -43,6 +45,24 @@ const LAYERS = [_]Layer{
     .{ .plate = .{ .art = "art/bg/mine_mid.png", .fx = 0.48, .fy = 0.48, .anchor_y = 34.0 * T, .frac = 0.93, .h = 640, .mine = true, .tint = Color.rgb(0.6, 0.66, 0.78) } },
     .{ .fog = .{ .mine = true, .color = Color.rgba(0.16, 0.2, 0.27, 0.42), .depth = 0.6 } },
 };
+
+// Draw lists, kept between frames. Each is filled from a query and drawn in key order (see
+// draw_order.zig), so the picture does not depend on the archetype a component landed in.
+const SpriteItem = struct { t: Transform2D, sp: *const comps.Sprite, bob: f32 };
+const PlankItem = struct { pos: Vec2, pl: comps.Plank };
+const EnemyItem = struct { en: *const Enemy, t: Transform2D, prev: PrevTransform2D };
+const RockItem = struct { pos: Vec2, r: comps.Rock };
+var terrain_list: order.Ordered(*const comps.TerrainArt) = .{};
+var hazard_list: order.Ordered(Rect) = .{};
+var plank_list: order.Ordered(PlankItem) = .{};
+var breakable_list: order.Ordered(*const comps.Breakable) = .{};
+var sprite_list: order.Ordered(SpriteItem) = .{};
+var ring_list: order.Ordered(Vec2) = .{};
+var bridge_ring_list: order.Ordered(Vec2) = .{};
+var enemy_list: order.Ordered(EnemyItem) = .{};
+var emitter_list: order.Ordered(*comps.Emitter) = .{};
+var rock_list: order.Ordered(RockItem) = .{};
+var occluder_list: order.Ordered(Rect) = .{};
 
 /// A name that is not in render.zon is a bug in the game or the graph, so stop.
 fn set(name: []const u8, value: anytype) void {
@@ -120,21 +140,36 @@ pub fn draw(g: *Game, alpha: f32) void {
 
     cv.z = -3;
     Terrain.drawBackdrops(cv, g.facts.backdropRects());
-    var tit = w.query(.{comps.TerrainArt}).chunks();
+    terrain_list.clear();
+    var tit = w.query(.{ comps.TerrainArt, ?SceneId, ?comps.Spawned }).chunks();
     while (tit.next()) |ch| {
-        for (ch.slice(comps.TerrainArt)) |*art| Terrain.drawShape(cv, art);
+        const sids = ch.slice(SceneId);
+        const sps = ch.slice(comps.Spawned);
+        for (ch.slice(comps.TerrainArt), 0..) |*art, i| terrain_list.add(order.keyAt(sids, sps, i), art);
     }
-    var hit = w.query(.{comps.Hazard}).chunks();
+    for (terrain_list.sorted()) |it| Terrain.drawShape(cv, it.p);
+    hazard_list.clear();
+    var hit = w.query(.{ comps.Hazard, ?SceneId, ?comps.Spawned }).chunks();
     while (hit.next()) |ch| {
-        for (ch.slice(comps.Hazard)) |hz| Terrain.drawHazard(cv, hz.rect);
+        const sids = ch.slice(SceneId);
+        const sps = ch.slice(comps.Spawned);
+        for (ch.slice(comps.Hazard), 0..) |hz, i| hazard_list.add(order.keyAt(sids, sps, i), hz.rect);
     }
+    for (hazard_list.sorted()) |it| Terrain.drawHazard(cv, it.p);
 
     // Rope bridge (z -2): planks fall with the collapse, the side ropes drop and fade with them.
     cv.z = -2;
-    var plit = w.query(.{ Transform2D, comps.Plank }).chunks();
+    plank_list.clear();
+    var plit = w.query(.{ Transform2D, comps.Plank, ?SceneId, ?comps.Spawned }).chunks();
     while (plit.next()) |ch| {
-        for (ch.slice(Transform2D), ch.slice(comps.Plank)) |pt, pl| {
-            var o = pt.pos;
+        const sids = ch.slice(SceneId);
+        const sps = ch.slice(comps.Spawned);
+        for (ch.slice(Transform2D), ch.slice(comps.Plank), 0..) |pt, pl, i| plank_list.add(order.keyAt(sids, sps, i), .{ .pos = pt.pos, .pl = pl });
+    }
+    {
+        for (plank_list.sorted()) |item| {
+            const pl = item.p.pl;
+            var o = item.p.pos;
             var rot: f32 = 0;
             if (pl.falling and pl.delay <= 0) {
                 const k = pl.t / 0.9;
@@ -173,8 +208,15 @@ pub fn draw(g: *Game, alpha: f32) void {
         }
     }
     // Cracked wall.
-    var brit = w.query(.{comps.Breakable}).chunks();
-    while (brit.next()) |ch| for (ch.slice(comps.Breakable)) |b| {
+    breakable_list.clear();
+    var brit = w.query(.{ comps.Breakable, ?SceneId, ?comps.Spawned }).chunks();
+    while (brit.next()) |ch| {
+        const sids = ch.slice(SceneId);
+        const sps = ch.slice(comps.Spawned);
+        for (ch.slice(comps.Breakable), 0..) |*b, i| breakable_list.add(order.keyAt(sids, sps, i), b);
+    }
+    for (breakable_list.sorted()) |item| {
+        const b = item.p;
         if (b.hp <= 0) continue;
         const r = b.rect;
         cv.rect(r, Color.hex("2e333f"));
@@ -194,18 +236,24 @@ pub fn draw(g: *Game, alpha: f32) void {
             cv.polyline(&pts, Color.hex("0d0d12"), 2.5);
             cv.polyline(&pts, Color.rgba(0.55, 0.6, 0.7, 0.35), 1.0);
         }
-    };
+    }
 
     // Static sprites (props, lanterns, crystals, NPCs, vessel, relic).
-    var spit = w.query(.{ Transform2D, comps.Sprite, ?comps.Bob }).chunks();
+    sprite_list.clear();
+    var spit = w.query(.{ Transform2D, comps.Sprite, ?comps.Bob, ?SceneId, ?comps.Spawned }).chunks();
     while (spit.next()) |ch| {
         const bobs = ch.slice(comps.Bob);
-        for (ch.slice(Transform2D), ch.slice(comps.Sprite), 0..) |st, sp, i| {
-            cv.z = sp.z;
-            var p = sp.topLeft(st.pos);
-            if (bobs.len > 0) p = p.add(v2(0, bobs[i].offset()));
-            cv.texRect(sp.tex, .{ .pos = p, .size = sp.tex.size().scale(sp.k) }, false, sp.modulate, sp.flip);
+        const sids = ch.slice(SceneId);
+        const sps = ch.slice(comps.Spawned);
+        for (ch.slice(Transform2D), ch.slice(comps.Sprite), 0..) |st, *sp, i| {
+            sprite_list.add(order.keyAt(sids, sps, i), .{ .t = st, .sp = sp, .bob = if (bobs.len > 0) bobs[i].offset() else 0 });
         }
+    }
+    for (sprite_list.sorted()) |item| {
+        const sp = item.p.sp;
+        cv.z = sp.z;
+        const p = sp.topLeft(item.p.t.pos).add(v2(0, item.p.bob));
+        cv.texRect(sp.tex, .{ .pos = p, .size = sp.tex.size().scale(sp.k) }, false, sp.modulate, sp.flip);
     }
 
     // Hidden hollow veil (z 3).
@@ -225,25 +273,38 @@ pub fn draw(g: *Game, alpha: f32) void {
         cv.line(o, a, Color.hex("e2672b"), 5);
     }
     const ring_tex = gfx.texture("art/props/ring.png");
-    var rit = w.query(.{ Transform2D, comps.Ring }).chunks();
+    ring_list.clear();
+    var rit = w.query(.{ Transform2D, comps.Ring, ?SceneId, ?comps.Spawned }).chunks();
     while (rit.next()) |ch| {
-        for (ch.slice(Transform2D)) |rt| {
-            const r = rt.pos;
-            const sz = ring_tex.size().scale(0.55);
-            cv.texRect(ring_tex, .{ .pos = r.add(v2(0, -14)).sub(sz.scale(0.5)), .size = sz }, false, Color.white, false);
-        }
+        const sids = ch.slice(SceneId);
+        const sps = ch.slice(comps.Spawned);
+        for (ch.slice(Transform2D), 0..) |rt, i| ring_list.add(order.keyAt(sids, sps, i), rt.pos);
     }
-    var brq = w.query(.{ Transform2D, comps.BridgeRing }).chunks();
+    for (ring_list.sorted()) |it| {
+        const sz = ring_tex.size().scale(0.55);
+        cv.texRect(ring_tex, .{ .pos = it.p.add(v2(0, -14)).sub(sz.scale(0.5)), .size = sz }, false, Color.white, false);
+    }
+    bridge_ring_list.clear();
+    var brq = w.query(.{ Transform2D, comps.BridgeRing, ?SceneId, ?comps.Spawned }).chunks();
     while (brq.next()) |ch| {
-        for (ch.slice(Transform2D)) |rt| cv.line(rt.pos.add(v2(0, -200)), rt.pos.add(v2(0, -26)), INK, 4);
+        const sids = ch.slice(SceneId);
+        const sps = ch.slice(comps.Spawned);
+        for (ch.slice(Transform2D), 0..) |rt, i| bridge_ring_list.add(order.keyAt(sids, sps, i), rt.pos);
     }
+    for (bridge_ring_list.sorted()) |it| cv.line(it.p.add(v2(0, -200)), it.p.add(v2(0, -26)), INK, 4);
     hero.h.draw(w.get(Scarf, g.hero_e).?, cv, ppos, lift);
-    var eit = w.query(.{ Transform2D, PrevTransform2D, Enemy }).chunks();
+    enemy_list.clear();
+    var eit = w.query(.{ Transform2D, PrevTransform2D, Enemy, ?SceneId, ?comps.Spawned }).chunks();
     while (eit.next()) |ch| {
-        for (ch.slice(Transform2D), ch.slice(PrevTransform2D), ch.slice(Enemy)) |et, ep, *en| {
-            cv.z = 0;
-            en.draw(g, cv, placed(et, ep, alpha));
+        const sids = ch.slice(SceneId);
+        const sps = ch.slice(comps.Spawned);
+        for (ch.slice(Transform2D), ch.slice(PrevTransform2D), ch.slice(Enemy), 0..) |et, ep, *en, i| {
+            enemy_list.add(order.keyAt(sids, sps, i), .{ .en = en, .t = et, .prev = ep });
         }
+    }
+    for (enemy_list.sorted()) |it| {
+        cv.z = 0;
+        it.p.en.draw(g, cv, placed(it.p.t, it.p.prev, alpha));
     }
     cv.z = 0;
 
@@ -253,14 +314,26 @@ pub fn draw(g: *Game, alpha: f32) void {
     while (mit.next()) |ch| {
         for (ch.slice(comps.Emitter)) |*em| em.em.p.color = mote_color;
     }
-    var emit = w.query(.{comps.Emitter}).chunks();
+    emitter_list.clear();
+    var emit = w.query(.{ *comps.Emitter, ?SceneId, ?comps.Spawned }).chunks();
     while (emit.next()) |ch| {
-        for (ch.slice(comps.Emitter)) |*em| em.em.draw(cv);
+        const sids = ch.slice(SceneId);
+        const sps = ch.slice(comps.Spawned);
+        for (ch.slice(comps.Emitter), 0..) |*em, i| emitter_list.add(order.keyAt(sids, sps, i), em);
     }
+    for (emitter_list.sorted()) |it| it.p.em.draw(cv);
     cv.z = 3;
-    var rkit = w.query(.{ Transform2D, comps.Rock }).chunks();
+    rock_list.clear();
+    var rkit = w.query(.{ Transform2D, comps.Rock, ?SceneId, ?comps.Spawned }).chunks();
     while (rkit.next()) |ch| {
-        for (ch.slice(Transform2D), ch.slice(comps.Rock)) |rt, r| {
+        const sids = ch.slice(SceneId);
+        const sps = ch.slice(comps.Spawned);
+        for (ch.slice(Transform2D), ch.slice(comps.Rock), 0..) |rt, r, i| rock_list.add(order.keyAt(sids, sps, i), .{ .pos = rt.pos, .r = r });
+    }
+    {
+        for (rock_list.sorted()) |item| {
+            const rt = item.p;
+            const r = rt.r;
             if (r.warn > 0) {
                 // Trickling dust marks where a rock will fall.
                 const a = 0.35 + 0.35 * @sin(r.warn * 40.0);
@@ -284,21 +357,17 @@ pub fn draw(g: *Game, alpha: f32) void {
     cv.z = 0;
 
     // ---------------------------------------------------------------- lights
-    var lit = w.query(.{ Transform2D, ?PrevTransform2D, comps.Light }).chunks();
-    while (lit.next()) |ch| {
-        const prevs = ch.slice(PrevTransform2D);
-        for (ch.slice(Transform2D), ch.slice(comps.Light), 0..) |lt, l, i| {
-            if (l.energy <= 0.001) continue;
-            const p = if (prevs.len > 0) placed(lt, prevs[i], alpha) else lt.pos;
-            gfx.lights.append(alloc, .{ .pos = p, .color = l.color, .energy = l.energy, .radius = 128.0 * l.size, .shadow = l.shadow }) catch {};
-        }
-    }
-    var oit = w.query(.{comps.Solid}).chunks();
+    order.lights(w, alpha, &gfx.lights);
+    occluder_list.clear();
+    var oit = w.query(.{ comps.Solid, ?SceneId, ?comps.Spawned }).chunks();
     while (oit.next()) |ch| {
-        for (ch.slice(comps.Solid)) |sd| {
-            if (sd.occluder) gfx.occluders.append(alloc, sd.rect.grow(-6.0)) catch {};
+        const sids = ch.slice(SceneId);
+        const sps = ch.slice(comps.Spawned);
+        for (ch.slice(comps.Solid), 0..) |sd, i| {
+            if (sd.occluder) occluder_list.add(order.keyAt(sids, sps, i), sd.rect.grow(-6.0));
         }
     }
+    for (occluder_list.sorted()) |it| gfx.occluders.append(alloc, it.p) catch {};
 
     // ---------------------------------------------------------------- foreground + post
     g.fg.draw(gfx.layer("fg"), cam, vs, Color.white.lerp(Color.rgb(0.7, 0.75, 0.85), mine_k));

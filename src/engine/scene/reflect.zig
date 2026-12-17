@@ -130,6 +130,9 @@ pub const ReadCtx = struct {
     /// Where entity references go. Null where they make no sense (prefabs).
     fixups: ?*std.ArrayList(Fixup) = null,
     gpa: Allocator,
+    /// A scene being reloaded: `.remove` of a component and `.removed_children` of a node the prefab no
+    /// longer has are dropped instead of failing.
+    stale_ok: bool = false,
 
     pub fn fail(ctx: *ReadCtx, loc: Ast.Location, comptime fmt: []const u8, args: anytype) error{InvalidScene} {
         ctx.diag.print("{s}:{d}:{d}: error: " ++ fmt, .{ ctx.doc.name, loc.line + 1, loc.column + 1 } ++ args);

@@ -192,6 +192,9 @@ pub const LightFade = struct {
     t: f32 = 0,
     from: ?f32 = null,
 };
+/// Spawn sequence of a runtime entity that has no scene id. Draw order uses it after the scene ids
+/// (draw_order.zig), so entities made during play keep a stable place in a draw list.
+pub const Spawned = struct { seq: u32 };
 /// Makes a particle emitter follow the screen centre (the drifting motes).
 pub const FollowCamera = struct {};
 /// A particle emitter (`fx.Emitter`), updated by the game's emitter system.
