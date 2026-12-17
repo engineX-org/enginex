@@ -30,8 +30,6 @@ var font: text.FontVar = undefined;
 var shot_path: ?[:0]const u8 = null;
 var shot_frame: u32 = 240;
 var frames: u32 = 0;
-var ticks_since_render: u32 = 0;
-var last_tick_ms: f64 = 0;
 
 fn simOf() *Sim {
     return world.resource(Sim).?;
@@ -58,12 +56,6 @@ fn tick(_: *anyopaque, dt: f32, _: f32) void {
     if (map.justPressed(.pause)) s.paused = !s.paused;
     if (map.justPressed(.reset)) s.reset = true;
 
-    // A tick that costs more than a frame would make the loop run several per frame and fall
-    // further behind. Past that point the sim slows down instead: one tick per rendered frame.
-    // This moves to app.Config.max_ticks_per_frame.
-    ticks_since_render += 1;
-    if (ticks_since_render > 1 and last_tick_ms > 12) return;
-    const t0 = stm.now();
 
     s.dt = dt;
     world.update(dt);
@@ -72,7 +64,6 @@ fn tick(_: *anyopaque, dt: f32, _: f32) void {
         prof.counter("boids.workers", world.workerCount() + 1);
         if (frames % 30 == 0) prof.counter("boids.candidates_per_boid", @as(f64, @floatFromInt(s.grid.candidatePairs())) / @as(f64, @floatFromInt(@max(s.alive, 1))));
     }
-    last_tick_ms = stm.ms(stm.since(t0));
 }
 
 fn fmtCount(buf: []u8, n: u32) []const u8 {
@@ -116,7 +107,6 @@ fn drawHud(cv: *gfx.Canvas, s: *const Sim) void {
 }
 
 fn render_(_: *anyopaque, alpha: f32, _: f32) void {
-    ticks_since_render = 0;
     const s = simOf();
     frames += 1;
     if (s.w <= 0) return;
@@ -197,6 +187,9 @@ pub fn main(init_: std.process.Init) !void {
         .headless = headless,
         .bench = bench,
         .lockstep = hasFlag(args, "lockstep"),
+        // Two ticks keep full speed on a 30 Hz display; past that the sim slows instead of
+        // falling further behind when a tick costs more than a frame (500k+ boids).
+        .max_ticks_per_frame = 2,
         .render_graph = .{
             .name = "boids.zon",
             .embedded = @embedFile("boids.zon"),
