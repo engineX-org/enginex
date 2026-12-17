@@ -1,11 +1,13 @@
 const std = @import("std");
 const sokol = @import("sokol");
+const build_jolt = @import("build_jolt.zig");
 
 const Options = struct {
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
     gl: bool,
-    jolt: bool,
+    /// Jolt and joltc compiled for the target, and the translated joltc.h.
+    jolt: build_jolt.Built,
     entity64: bool,
     /// Compile the scene editor, Dear ImGui and the cimgui bindings into the engine (`-Deditor`).
     editor: bool,
@@ -45,7 +47,6 @@ fn shdcSubPath(b: *std.Build) []const u8 {
 fn createEngineModule(b: *std.Build, o: Options, profile: bool, entity64: bool) *std.Build.Module {
     const build_options = b.addOptions();
     build_options.addOption(bool, "gl", o.gl);
-    build_options.addOption(bool, "jolt", o.jolt);
     build_options.addOption(bool, "profile", profile);
     build_options.addOption(bool, "entity64", entity64);
     build_options.addOption(u32, "chunk_kib", chunk_kib);
@@ -66,11 +67,13 @@ fn createEngineModule(b: *std.Build, o: Options, profile: bool, entity64: bool) 
         .imports = &.{
             .{ .name = "sokol", .module = o.sokol_mod },
             .{ .name = "box2d", .module = o.dep_box2d.module("box2d") },
+            .{ .name = "joltc", .module = o.jolt.c },
             .{ .name = "build_options", .module = build_options.createModule() },
             .{ .name = "cdeps", .module = o.tp_c.createModule() },
         },
     });
     if (o.dep_cimgui) |ci| engine_mod.addImport("cimgui", ci.module("cimgui_docking"));
+    engine_mod.linkLibrary(o.jolt.lib);
     engine_mod.addIncludePath(b.path("third_party"));
     engine_mod.addCSourceFile(.{ .file = b.path("third_party/third_party.c"), .flags = &.{ "-O2", "-fno-sanitize=undefined" } });
     engine_mod.addIncludePath(b.path("src/engine/gamepad"));
@@ -114,7 +117,7 @@ fn optionsFor(
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
     gl: bool,
-    jolt: bool,
+    jolt_determinism: bool,
     entity64: bool,
     editor: bool,
     shader_steps: []const *std.Build.Step,
@@ -134,7 +137,7 @@ fn optionsFor(
         .target = target,
         .optimize = optimize,
         .gl = gl,
-        .jolt = jolt,
+        .jolt = build_jolt.add(b, .{ .target = target, .optimize = optimize, .cross_platform_determinism = jolt_determinism }),
         .entity64 = entity64,
         .editor = editor,
         .dep_sokol = dep_sokol,
@@ -154,7 +157,7 @@ pub fn build(b: *std.Build) !void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
     const opt_gl = b.option(bool, "gl", "Use the OpenGL backend instead of Metal/D3D11") orelse false;
-    const opt_jolt = b.option(bool, "jolt", "Compile the Jolt 3D physics backend (not wired yet)") orelse false;
+    const opt_jolt_det = b.option(bool, "jolt-determinism", "Build Jolt for cross-platform determinism: no FMA, strict floats (default true)") orelse true;
     const opt_profile = b.option(bool, "profile", "Compile the profiler, F3 overlay and --bench (default true)") orelse true;
 
     // Cross-linking for Linux from another host: the prefix holds lib/ and include/ of the X11,
@@ -191,7 +194,7 @@ pub fn build(b: *std.Build) !void {
         });
     }
 
-    const opts = optionsFor(b, target, optimize, opt_gl, opt_jolt, opt_entity64, opt_editor, shader_steps, true);
+    const opts = optionsFor(b, target, optimize, opt_gl, opt_jolt_det, opt_entity64, opt_editor, shader_steps, true);
     const courier = addCourier(b, opts, opt_profile, "courier");
     const exe = courier.exe;
     b.installArtifact(exe);
@@ -264,7 +267,7 @@ pub fn build(b: *std.Build) !void {
         // Windows links the sokol C library. Linux checks the Zig code against the sokol bindings
         // alone; its C sources are compiled by `check-cross-c`.
         const linux = t.result.os.tag == .linux;
-        const co = optionsFor(b, t, optimize, false, opt_jolt, opt_entity64, opt_editor, shader_steps, !linux);
+        const co = optionsFor(b, t, optimize, false, opt_jolt_det, opt_entity64, opt_editor, shader_steps, !linux);
         const cc = addCourier(b, co, opt_profile, b.fmt("courier_{s}", .{triple}));
         if (t.result.os.tag == .windows) {
             check_cross.dependOn(&cc.exe.step);
@@ -322,6 +325,8 @@ pub fn build(b: *std.Build) !void {
     if (opt_editor) test_editor.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = courier.engine_mod, .filters = &.{"editor:"} })).step);
     const test_scene = b.step("test-scene","Only the scene tests (add -Doptimize=ReleaseFast for the load benchmark)");
     test_scene.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = courier.engine_mod, .filters = &.{"scene:"} })).step);
+    const test_p3d = b.step("test-physics3d", "Only the 3D physics tests (Jolt)");
+    test_p3d.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = courier.engine_mod, .filters = &.{"physics3d:"} })).step);
     // Courier's scene file and prefabs through the scene API. Run from the project root, which is
     // where Debug builds look for them.
     const game_scene_test = b.addTest(.{ .root_module = b.createModule(.{
@@ -446,11 +451,41 @@ pub fn build(b: *std.Build) !void {
     test_step.dependOn(&boids_grid_run.step);
     b.step("test-boids", "Boids grid tests").dependOn(&boids_grid_run.step);
 
+    // 3D physics example (src/examples/physics3d): headless trace of Jolt bodies and characters.
+    //   zig build physics3d-demo -- [--ticks=1500] [--every=60] [--workers=N]
+    //   zig build -Doptimize=ReleaseFast physics3d-bench -- [--boxes=10000] [--characters=100] [--workers-list=0,3]
+    const p3_mod = b.createModule(.{
+        .root_source_file = b.path("src/examples/physics3d/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "engine", .module = courier.engine_mod }},
+    });
+    const p3_demo = b.addExecutable(.{ .name = "physics3d", .root_module = p3_mod });
+    for (shader_steps) |s| p3_demo.step.dependOn(s);
+    b.installArtifact(p3_demo);
+    const p3_run = b.addRunArtifact(p3_demo);
+    p3_run.setCwd(b.path("."));
+    p3_run.addPassthruArgs();
+    b.step("physics3d-demo", "Run the 3D physics demo (headless trace)").dependOn(&p3_run.step);
+    const p3_bench = b.addRunArtifact(p3_demo);
+    p3_bench.setCwd(b.path("."));
+    p3_bench.addArg("--bench");
+    p3_bench.addPassthruArgs();
+    p3_bench.has_side_effects = true;
+    b.step("physics3d-bench", "3D physics benchmark: 10k boxes and 100 characters, ms per step").dependOn(&p3_bench.step);
+    // The demo runs in `zig build test` and must print the same trace for any worker count.
+    const p3_check = b.addRunArtifact(p3_demo);
+    p3_check.setCwd(b.path("."));
+    p3_check.addArgs(&.{ "--ticks=900", "--every=300" });
+    p3_check.expectExitCode(0);
+    test_step.dependOn(&p3_check.step);
+
     // The example compiles for the other targets too.
     for ([_][]const u8{ "x86_64-windows-gnu", "x86_64-linux-gnu", "aarch64-linux-gnu" }) |triple| {
         const t = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = triple }) catch unreachable);
         const linux = t.result.os.tag == .linux;
-        const co = optionsFor(b, t, optimize, false, opt_jolt, opt_entity64, opt_editor, shader_steps, !linux);
+        const co = optionsFor(b, t, optimize, false, opt_jolt_det, opt_entity64, opt_editor, shader_steps, !linux);
         const eng = createEngineModule(b, co, opt_profile, opt_entity64);
         const root = b.createModule(.{
             .root_source_file = b.path("src/examples/boids/main.zig"),
@@ -463,5 +498,17 @@ pub fn build(b: *std.Build) !void {
         const obj = if (linux) b.addObject(.{ .name = name, .root_module = root }) else b.addExecutable(.{ .name = name, .root_module = root });
         for (shader_steps) |s| obj.step.dependOn(s);
         check_cross.dependOn(&obj.step);
+
+        const p3_root = b.createModule(.{
+            .root_source_file = b.path("src/examples/physics3d/main.zig"),
+            .target = t,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{.{ .name = "engine", .module = eng }},
+        });
+        const p3_name = b.fmt("physics3d_{s}", .{triple});
+        const p3_obj = if (linux) b.addObject(.{ .name = p3_name, .root_module = p3_root }) else b.addExecutable(.{ .name = p3_name, .root_module = p3_root });
+        for (shader_steps) |s| p3_obj.step.dependOn(s);
+        check_cross.dependOn(&p3_obj.step);
     }
 }
