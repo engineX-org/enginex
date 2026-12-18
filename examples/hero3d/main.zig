@@ -3,7 +3,7 @@
 //! props have colliders made from their models; the orbit camera keeps out of walls. The level is
 //! `hero3d.scene` with prefabs in `prefabs/`, so it is data.
 //!
-//!   zig build hero3d -- [--assets=<folder>] [--res=1600x900] [--shot=/abs/file.png] [--lockstep]
+//!   zig build hero3d -- [--assets=<folder>] [--res=1600x900] [--scale=1] [--shot=/abs/file.png] [--lockstep]
 //!   zig build hero3d -- --point-shadow-check             (window: shadows of two point lights darken the ground)
 //!   zig build hero3d -- --run-frames=120                 (window, real time, with the loading frame: quits after 120 frames)
 //!   zig build hero3d -- --aa-check                       (window: MSAA and FXAA soften the edges of a block)
@@ -570,6 +570,10 @@ pub fn main(init_: std.process.Init) !void {
         .headless = headless,
         .bench = bench,
         .lockstep = hasFlag(args, "lockstep"),
+        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "aa-check") or hasFlag(args, "env-check")))
+            .{ width * @as(i32, @intCast(argInt(args, "scale", 1))), height * @as(i32, @intCast(argInt(args, "scale", 1))) }
+        else
+            null,
         .report_startup = hasFlag(args, "report-startup"),
         .loading_frame = true,
         .width = width,

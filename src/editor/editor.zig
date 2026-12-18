@@ -79,6 +79,7 @@ pub fn run(g: app.Game, config: app.Config, opts: Options) u8 {
     var cfg = config;
     cfg.headless = false;
     cfg.lockstep = false;
+    cfg.shot_size = null;
     cfg.loading_frame = false;
     return app.run(g, cfg);
 }

@@ -4,7 +4,8 @@
 //!   zig build courier -- --headless --autopilot=full    regression run, exits non-zero when stuck
 //!   zig build courier -- --headless --probe=mech_probe  mechanics probe (also jump_probe)
 //!   zig build courier -- --autopilot=full --shots=/abs/dir   windowed run with screenshots
-//!   add --lockstep for frame-exact, repeatable screenshots
+//!   add --lockstep for frame-exact, repeatable screenshots, drawn offscreen at res x scale pixels
+//!   --res=WxH --scale=N  size of lockstep shots in points and pixels per point (default 1600x900, 2)
 //!   zig build courier -- --editor                        the scene editor (Debug builds or -Deditor=true)
 //!   zig build courier -- --scene-fmt=examples/courier/scenes/chapter1.scene   rewrite a scene, prefab or style file in canonical form
 //!   zig build courier -- --graph-fmt=examples/courier/render.zon   rewrite the render graph in canonical form
@@ -274,6 +275,13 @@ pub fn main(init_: std.process.Init) !void {
         }
         res_given = true;
     }
+    // Lockstep screenshots are res x scale pixels (default 1600x900 at 2: 3200x1800) on any display.
+    const lockstep = hasFlag(args, "lockstep");
+    const shot_scale: i32 = if (hasFlag(args, "lowdpi")) 1 else @intCast(intArg(args, "scale", 2));
+    const shot_size: ?[2]i32 = if (lockstep and argValue(args, "shots") != null and !headless)
+        .{ res_w * shot_scale, res_h * shot_scale }
+    else
+        null;
     const app_game: e.app.Game = .{ .ctx = &ctx, .init = init, .tick = tick, .render = render, .shutdown = shutdown };
     const app_config: e.app.Config = .{
         .title = "Courier — Chapter I: The Seal of Veyra",
@@ -281,7 +289,8 @@ pub fn main(init_: std.process.Init) !void {
         .headless = headless,
         .audio = !headless,
         .bench = bench,
-        .lockstep = hasFlag(args, "lockstep"),
+        .lockstep = lockstep,
+        .shot_size = shot_size,
         .width = res_w,
         .height = res_h,
         .high_dpi = !res_given and !hasFlag(args, "lowdpi"),
