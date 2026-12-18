@@ -98,6 +98,10 @@ pub const Stage3D = enum {
     sun_shadow,
     /// The shadow maps of the spot lights into a `depth` target (a 2 x 2 atlas).
     spot_shadows,
+    /// The six faces of up to four point lights, one tile each, into a `depth` target (a 6 x 4
+    /// grid of square tiles: the tile is the smaller of width / 6 and height / 4). A graph
+    /// without this stage has no point light shadows.
+    point_shadows,
     /// Assigns the lights to the clusters of the view (compute shader, or on the CPU). Draws nothing.
     light_binning,
     /// Opaque meshes, lit, into `color` with `depth` tested.

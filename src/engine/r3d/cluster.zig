@@ -220,7 +220,7 @@ fn randomLights(rng: *std.Random.DefaultPrng, out: []lights_mod.Packed, spread: 
     for (out) |*l| {
         const pos = Vec3.v((r.float(f32) - 0.5) * spread, r.float(f32) * 6 - 0.5, -r.float(f32) * spread * 0.8);
         if (r.boolean()) {
-            l.* = lights_mod.packPoint(pos, .{ .range = 0.5 + r.float(f32) * 8, .intensity = 5 });
+            l.* = lights_mod.packPoint(pos, .{ .range = 0.5 + r.float(f32) * 8, .intensity = 5 }, -1);
         } else {
             const dir = (Vec3{ .x = r.float(f32) - 0.5, .y = -r.float(f32), .z = r.float(f32) - 0.5 }).normalized();
             l.* = lights_mod.packSpot(pos, dir, .{ .range = 2 + r.float(f32) * 12, .outer_deg = 10 + r.float(f32) * 55, .inner_deg = 5 }, -1);
@@ -259,7 +259,7 @@ test "cluster: a light lands in exactly the clusters its sphere touches, and ove
     var a = try Bins.alloc(testing.allocator);
     defer a.free(testing.allocator);
     // One point light straight ahead, 10 m away, range 1: only clusters around the screen centre.
-    const one = [_]lights_mod.Packed{lights_mod.packPoint(Vec3.v(0, 2, -4), .{ .range = 1 })};
+    const one = [_]lights_mod.Packed{lights_mod.packPoint(Vec3.v(0, 2, -4), .{ .range = 1 }, -1)};
     binReference(v, &one, &a);
     var hit: usize = 0;
     for (0..clusters) |i| hit += a.counts[i];
@@ -271,7 +271,7 @@ test "cluster: a light lands in exactly the clusters its sphere touches, and ove
     try testing.expectEqual(@as(u32, 1), a.counts[ci]);
     // 100 lights on one spot: a cluster keeps 64, the rest overflow.
     var many: [100]lights_mod.Packed = undefined;
-    for (&many) |*l| l.* = lights_mod.packPoint(Vec3.v(0, 2, -4), .{ .range = 1 });
+    for (&many) |*l| l.* = lights_mod.packPoint(Vec3.v(0, 2, -4), .{ .range = 1 }, -1);
     binReference(v, &many, &a);
     try testing.expectEqual(@as(u32, max_per_cluster), a.counts[ci]);
     try testing.expect(a.overflow >= 36);
