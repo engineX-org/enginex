@@ -46,6 +46,7 @@ zig build -Doptimize=ReleaseFast hero3d -- --bench=out.json --frames=600
 | `--unthrottled` | With `--no-vsync` on macOS: render as fast as the GPU allows (for GPU timing). |
 | `--msaa=1\|2\|4\|8`, `--fxaa`, `--no-fxaa` | Samples of the `hdr` and `depth` targets and the `fxaa` pass, over what `hero3d.zon` says (it has 4x MSAA, FXAA off). |
 | `--taa`, `--render-scale=<f>`, `--debug=velocity`, `--aa-graph` | Load `hero3d_aa.zon`: temporal antialiasing (no MSAA unless `--msaa`), the scene at `f` times the window size with a resample pass (Lanczos down, sharpened bilinear up), the velocity target as colour. |
+| `--fsr2`, `--fsr2-quality=quality\|balanced\|performance\|ultra`, `--no-fsr2`, `--render-scale=<f>` | Load `hero3d_fsr2.zon`: FSR2 upscaling of the scene rendered at `f` (0.5 by default) or at the size the quality mode asks for; `--no-fsr2` is the same graph with a plain bilinear copy. |
 | `--no-ssao`, `--no-fog` | Switch the ambient occlusion passes off in the graph, and fog off in the scene, to compare or time them. |
 | `--shot=/abs/file.png` | Saves a screenshot. |
 | `--view=orbit\|fp`, `--yaw`, `--pitch`, `--distance`, `--hero-at=x,z` | The starting view. |
@@ -59,6 +60,7 @@ zig build -Doptimize=ReleaseFast hero3d -- --bench=out.json --frames=600
 | `--fx-check` | Window check that ambient occlusion darkens a crease and fog tints a far block. |
 | `--aa-check` | Window check that MSAA and FXAA soften the edges of a block. |
 | `--taa-check` | Window check of temporal antialiasing, ghosting, the velocity view and the render scale. |
+| `--fsr2-check` | Window check of FSR2: sharper than a bilinear resample at the same render scale, no ghost, a camera cut starts again. |
 | `--editor --editor-aa-check` | Editor check that the Render Graph panel's preview follows the FXAA switch. Takes `--editor-aa-focus=Game` and `--editor-aa-shot=<dir>`. |
 | `--bench=<out.json>` | Writes a profiler report. Takes `--frames=N` and `--warmup=N`. |
 | `--report-startup` | Prints where launch time goes. |
@@ -73,6 +75,7 @@ zig build test-hero3d-render   # window and GPU: point light shadows in screensh
 zig build test-hero3d-fx       # window and GPU: ambient occlusion and fog in screenshots
 zig build test-hero3d-aa       # window and GPU: MSAA and FXAA in screenshots, and the editor preview
 zig build test-hero3d-taa      # window and GPU: temporal antialiasing, velocity and render scale in screenshots
+zig build test-hero3d-fsr2     # window and GPU: FSR2 against a bilinear resample, ghosting and a camera cut in screenshots
 ```
 
 `-Dart=<dir>` points these steps at another asset folder.

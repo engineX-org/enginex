@@ -22,6 +22,8 @@
 //! --report-startup --workers=<n> --msaa=1|2|4|8 (samples of the hdr and depth targets) --fxaa | --no-fxaa
 //! --taa (temporal antialiasing, no MSAA unless --msaa) --render-scale=<f> (0.25 to 4: below 1 renders smaller and scales
 //! up, above 1 supersamples) --debug=velocity, or --aa-graph for the graph alone: these load hero3d_aa.zon, which hero3d.zon does not have the passes for
+//! --fsr2 (FSR2 upscaling at --render-scale=<f>, 0.5 by default) --fsr2-quality=quality|balanced|performance|ultra (the scale of that mode)
+//! --no-fsr2 (the same graph with a plain bilinear resample): these load hero3d_fsr2.zon
 //! The assets are in `assets/` next to this file. `--assets=<folder>` or the HERO3D_ART environment variable
 //! points at another folder.
 const std = @import("std");
@@ -36,6 +38,7 @@ const aa_check = @import("aa_check.zig");
 const env_check = @import("env_check.zig");
 const fx_check = @import("fx_check.zig");
 const taa_check = @import("taa_check.zig");
+const fsr2_check = @import("fsr2_check.zig");
 const editor_aa_check = @import("editor_aa_check.zig");
 var editor_aa: editor_aa_check.Check = .{};
 const prof = e.profiler;
@@ -103,6 +106,11 @@ var opt_render_scale: ?f32 = null;
 var opt_velocity_view = false;
 var aa_graph = false;
 var taa_checker: ?taa_check.Check = null;
+/// `--fsr2`, `--fsr2-quality=<mode>`, `--no-fsr2` and `--fsr2-check` need the passes of hero3d_fsr2.zon.
+var fsr2_graph = false;
+var opt_fsr2_quality: ?f32 = null;
+var opt_no_fsr2 = false;
+var fsr2_checker: ?fsr2_check.Check = null;
 var self_failed = false;
 var scene_override: ?[:0]const u8 = null;
 var start_fp = false;
@@ -238,6 +246,7 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
         setAntialiasing(opt_msaa, opt_fxaa);
         applyEffectFlags();
         applyAaOptions();
+        applyFsr2Options();
     }
     if (run_frames != 0 and frames >= run_frames) e.app.requestQuit(0);
     if (point_check) |*pc| if (pc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
@@ -245,6 +254,7 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
     if (env_checker) |*ec| if (ec.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (fx_checker) |*fc| if (fc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (taa_checker) |*tc| if (tc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
+    if (fsr2_checker) |*fc| if (fc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (shot_path) |p| {
         // A shot waits for the simulation, not for a frame count: frames can outrun ticks at launch.
         if (shot_frame_at == 0 and tick_count >= shot_tick and frames > 2) {
@@ -290,6 +300,21 @@ fn applyAaOptions() void {
         setPass(h, "resample", true);
     }
     if (opt_velocity_view) setPass(h, "velocity_view", true);
+}
+
+/// `--fsr2-quality`, `--render-scale` and `--no-fsr2` on hero3d_fsr2.zon, as the Render Graph panel would set them.
+fn applyFsr2Options() void {
+    if (!fsr2_graph) return;
+    const h = gfx.graphHost() orelse return;
+    if (opt_render_scale) |s| {
+        if (!h.setRenderScale(s)) std.debug.print("hero3d: --render-scale={d}: out of range\n", .{s});
+    }
+    if (opt_velocity_view) setPass(h, "velocity_view", true);
+    for (h.parsed.graph.passes, 0..) |p, i| {
+        if (!std.mem.eql(u8, p.name, "fsr2")) continue;
+        if (opt_fsr2_quality) |q| _ = h.setConstant(i, "quality", &.{q});
+        if (opt_no_fsr2) _ = h.setEnabled(i, false);
+    }
 }
 
 /// `--no-ssao` and `--no-fog`: the passes of ambient occlusion off in the graph, fog off in the scene.
@@ -567,7 +592,23 @@ pub fn main(init_: std.process.Init) !void {
         taa_checker = .{};
         scene_override = taa_check.scene_text;
     }
-    aa_graph = opt_taa or opt_render_scale != null or opt_velocity_view or taa_checker != null or hasFlag(args, "aa-graph");
+    if (argValue(args, "fsr2-quality")) |q| {
+        opt_fsr2_quality = if (std.mem.eql(u8, q, "quality")) 1 else if (std.mem.eql(u8, q, "balanced")) 2 else if (std.mem.eql(u8, q, "performance")) 3 else if (std.mem.eql(u8, q, "ultra")) 4 else blk: {
+            std.debug.print("hero3d: --fsr2-quality={s}: use quality, balanced, performance or ultra\n", .{q});
+            break :blk null;
+        };
+    }
+    opt_no_fsr2 = hasFlag(args, "no-fsr2");
+    if (hasFlag(args, "fsr2-check")) {
+        if (headless) {
+            std.debug.print("hero3d: --fsr2-check needs a window\n", .{});
+            std.process.exit(2);
+        }
+        fsr2_checker = .{};
+        scene_override = taa_check.scene_text;
+    }
+    fsr2_graph = hasFlag(args, "fsr2") or opt_fsr2_quality != null or opt_no_fsr2 or fsr2_checker != null;
+    aa_graph = !fsr2_graph and (opt_taa or opt_render_scale != null or opt_velocity_view or taa_checker != null or hasFlag(args, "aa-graph"));
     if (argValue(args, "scene")) |p| {
         if (e.fileio.readFile(p)) |bytes| {
             defer e.fileio.alloc.free(bytes);
@@ -640,7 +681,7 @@ pub fn main(init_: std.process.Init) !void {
         .headless = headless,
         .bench = bench,
         .lockstep = hasFlag(args, "lockstep"),
-        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check")))
+        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "fsr2-check")))
             .{ width * @as(i32, @intCast(argInt(args, "scale", 1))), height * @as(i32, @intCast(argInt(args, "scale", 1))) }
         else
             null,
@@ -652,8 +693,8 @@ pub fn main(init_: std.process.Init) !void {
         .vsync = !hasFlag(args, "no-vsync"),
         .unthrottled = hasFlag(args, "unthrottled"),
         .render_graph = .{
-            .name = if (aa_graph) "hero3d_aa.zon" else "hero3d.zon",
-            .embedded = if (aa_graph) @embedFile("hero3d_aa.zon") else @embedFile("hero3d.zon"),
+            .name = if (fsr2_graph) "hero3d_fsr2.zon" else if (aa_graph) "hero3d_aa.zon" else "hero3d.zon",
+            .embedded = if (fsr2_graph) @embedFile("hero3d_fsr2.zon") else if (aa_graph) @embedFile("hero3d_aa.zon") else @embedFile("hero3d.zon"),
             .materials = &.{
                 .{ .name = "materials/taa.material", .text = @embedFile("materials/taa.material") },
                 .{ .name = "materials/resample.material", .text = @embedFile("materials/resample.material") },
@@ -664,7 +705,7 @@ pub fn main(init_: std.process.Init) !void {
                 .{ .name = "materials/ssao.material", .text = @embedFile("materials/ssao.material") },
                 .{ .name = "materials/ssao_blur.material", .text = @embedFile("materials/ssao_blur.material") },
             },
-            .path = if (argValue(args, "graph")) |g| g else if (aa_graph) e.fileio.project_dir ++ "/hero3d_aa.zon" else e.fileio.project_dir ++ "/hero3d.zon",
+            .path = if (argValue(args, "graph")) |g| g else if (fsr2_graph) e.fileio.project_dir ++ "/hero3d_fsr2.zon" else if (aa_graph) e.fileio.project_dir ++ "/hero3d_aa.zon" else e.fileio.project_dir ++ "/hero3d.zon",
         },
     };
     if (comptime e.build_options.editor) {
