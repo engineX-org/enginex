@@ -57,6 +57,7 @@ const tr = e.transform;
 const text = e.text;
 const c3 = r3d.camera3d;
 const Vec3 = e.math3d.Vec3;
+const Quat = e.math3d.Quat;
 
 /// What the scene editor needs from this game (`enginex.editor.Host.from`): the world, the scene it was
 /// loaded from and how to build it again from edited text.
@@ -382,24 +383,37 @@ fn applyEffectFlags() void {
     };
 }
 
-/// `--volumetric`: the scene's Environment gets volumetric fog (the sun's shafts through the arch), and a fog
-/// volume lit by the shrine's lights sits around the shrine. The scene file stays as it is.
+/// `--volumetric`: thin fog that hangs low, a low sun behind the arch facing the camera so beams show through
+/// the arch and between the pillars, darker ambient light, and a fog volume around the shrine lit by its lights.
+/// The scene file stays as it is.
 fn volumetricDemo() void {
     if (game.byName(&sim.world, "environment")) |ent| {
         if (sim.world.get(r3d.Environment, ent)) |env| {
             env.volumetric_fog = true;
-            env.volumetric_fog_density = opt_volfog_density orelse 0.035;
-            env.volumetric_fog_anisotropy = 0.7;
-            env.volumetric_fog_ambient_inject = 0.1;
-            env.volumetric_fog_length = 48;
+            env.volumetric_fog_density = opt_volfog_density orelse 0.03;
+            env.volumetric_fog_anisotropy = 0.8;
+            env.volumetric_fog_ambient_inject = 0;
+            env.volumetric_fog_length = 40;
+            env.fog_height_falloff = 0.1;
+            env.ambient_energy = 0.2;
+            env.volumetric_fog_sky_affect = 0.25;
             if (opt_no_volfog_temporal) env.volumetric_fog_temporal_reprojection = false;
         }
     }
+    if (game.byName(&sim.world, "sun")) |ent| {
+        if (sim.world.get(tr.Transform3D, ent)) |t| t.rot = Quat.axisAngle(Vec3.up, 0.18).mul(Quat.axisAngle(Vec3.right, std.math.degreesToRadians(205)));
+    }
+    for ([_][]const u8{ "shrine glow", "arch lantern" }) |name| if (game.byName(&sim.world, name)) |ent| {
+        if (sim.world.get(r3d.PointLight, ent)) |l| l.volumetric_fog_energy = 0.3;
+    };
+    for ([_][]const u8{ "shrine spot a", "shrine spot b" }) |name| if (game.byName(&sim.world, name)) |ent| {
+        if (sim.world.get(r3d.SpotLight, ent)) |l| l.volumetric_fog_energy = 0.3;
+    };
     const shrine = game.byName(&sim.world, "shrine") orelse return;
     const at = (tr.world3(&sim.world, shrine) orelse return).pos;
     _ = sim.world.spawn(.{
         tr.Transform3D{ .pos = at.add(Vec3.v(0, 1.6, 0)) },
-        r3d.FogVolume{ .shape = .ellipsoid, .size = Vec3.v(6, 4, 6), .density = 0.06, .albedo = .{ .r = 1, .g = 0.85, .b = 0.6, .a = 1 }, .edge_fade = 0.6 },
+        r3d.FogVolume{ .shape = .ellipsoid, .size = Vec3.v(5, 3.5, 5), .density = 0.12, .albedo = .{ .r = 1, .g = 0.8, .b = 0.55, .a = 1 }, .edge_fade = 0.7 },
     });
 }
 
