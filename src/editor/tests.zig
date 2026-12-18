@@ -8,6 +8,9 @@ const ecs = @import("../ecs/ecs.zig");
 const physics = @import("../physics/physics.zig");
 const scene = @import("../scene/scene.zig");
 const fileio = @import("../fileio.zig");
+
+/// The test binaries of the 3D and the 2D profile run side by side, so each writes to its own folder.
+const test_dir = if (@import("../profile.zig").has3d) ".zig-cache/editor_test" else ".zig-cache/editor_test_2d";
 const host_mod = @import("host.zig");
 const doc_mod = @import("doc.zig");
 const fields = @import("fields.zig");
@@ -329,7 +332,7 @@ const Fixture = struct {
     /// The prefab, scene and style files live on disk under the test directory, so a test can change
     /// them behind the editor's back.
     fn initDisk() !Fixture {
-        const dir = ".zig-cache/editor_test";
+        const dir = test_dir;
         for (prefab_files) |pf| {
             var pb: [256]u8 = undefined;
             const full = try std.fmt.bufPrintSentinel(&pb, "{s}/{s}", .{ dir, pf.path }, 0);
@@ -350,8 +353,8 @@ const Fixture = struct {
         try game.init(source);
         return .{
             .game = game,
-            .doc = Doc.init(alloc, host_mod.Host.from(Game, game), .{ .scene_path = "scenes/t.scene", .source_dir = ".zig-cache/editor_test" }),
-            .dir = ".zig-cache/editor_test",
+            .doc = Doc.init(alloc, host_mod.Host.from(Game, game), .{ .scene_path = "scenes/t.scene", .source_dir = test_dir }),
+            .dir = test_dir,
         };
     }
 
@@ -379,7 +382,7 @@ test "editor: saving without edits writes the bytes the scene was loaded from" {
     defer f.deinit();
     try f.expectText(scene_text);
     try f.doc.save();
-    const path = ".zig-cache/editor_test/scenes/t.scene";
+    const path = test_dir ++ "/scenes/t.scene";
     const on_disk = fileio.readFile(path) orelse return error.TestUnexpectedResult;
     defer fileio.alloc.free(on_disk);
     try std.testing.expectEqualStrings(scene_text, on_disk);
@@ -739,13 +742,13 @@ test "editor: sparse enums, optional bools and enums, and unions go through the 
 
 fn readDisk(path: []const u8) ![]u8 {
     var pb: [256]u8 = undefined;
-    const full = try std.fmt.bufPrintSentinel(&pb, ".zig-cache/editor_test/{s}", .{path}, 0);
+    const full = try std.fmt.bufPrintSentinel(&pb, test_dir ++ "/{s}", .{path}, 0);
     return fileio.readFile(full) orelse error.TestUnexpectedResult;
 }
 
 fn writeDisk(path: []const u8, bytes: []const u8) !void {
     var pb: [256]u8 = undefined;
-    const full = try std.fmt.bufPrintSentinel(&pb, ".zig-cache/editor_test/{s}", .{path}, 0);
+    const full = try std.fmt.bufPrintSentinel(&pb, test_dir ++ "/{s}", .{path}, 0);
     if (!fileio.writeFile(full, bytes)) return error.TestUnexpectedResult;
 }
 
@@ -1041,7 +1044,7 @@ test "editor: a new scene opens in its own tab and Save as writes it under a nam
     try f.doc.saveAs("scenes/hall.scene");
     try std.testing.expectEqualStrings("scenes/hall.scene", f.doc.activePath());
     try std.testing.expect(!f.doc.dirty);
-    const on_disk = fileio.readFile(".zig-cache/editor_test/scenes/hall.scene") orelse return error.TestUnexpectedResult;
+    const on_disk = fileio.readFile(test_dir ++ "/scenes/hall.scene") orelse return error.TestUnexpectedResult;
     defer fileio.alloc.free(on_disk);
     try std.testing.expect(std.mem.indexOf(u8, on_disk, ".name = \"hall\"") != null);
     // A second new scene does not reuse a name that is open.
@@ -1078,7 +1081,7 @@ test "editor: saving a selection as a scene replaces it with an instance, and un
     try std.testing.expectEqual(@as(usize, 1), nodes);
     transform.propagate(f.doc.world());
     // The file: the lamp first, at the origin, and its child.
-    const file = fileio.readFile(".zig-cache/editor_test/prefabs/lamp_set.scene") orelse return error.TestUnexpectedResult;
+    const file = fileio.readFile(test_dir ++ "/prefabs/lamp_set.scene") orelse return error.TestUnexpectedResult;
     defer fileio.alloc.free(file);
     try std.testing.expect(std.mem.indexOf(u8, file, ".id = 1,") != null and std.mem.indexOf(u8, file, ".id = 2,") != null);
     try std.testing.expect(std.mem.indexOf(u8, file, "100, 50") == null);
