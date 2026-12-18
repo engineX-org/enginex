@@ -12,10 +12,8 @@
 //    swapchain image; benchmark with the immediate present mode.
 //  - Readback: a copy of the swapchain image into a host buffer, submitted after sg_commit and
 //    before the present. The submit waits on and signals the image's render_finished semaphore, so
-//    the present still waits for the frame. sokol_app creates swapchain images with
-//    COLOR_ATTACHMENT usage only; copying out of them needs TRANSFER_SRC. The validation layer
-//    reports that, and a driver may hand back compressed data. It works on RADV; until sokol_app
-//    adds the usage bit (a one-line change in the fork) treat it as an experiment.
+//    the present still waits for the frame. The copy needs TRANSFER_SRC usage on the swapchain
+//    images, which our sokol fork requests when the surface supports it.
 #include "gpu_timer.h"
 #include <stdlib.h>
 #include <string.h>

@@ -1169,8 +1169,8 @@ What the Vulkan backend (sokol's, documented upstream as experimental) does here
   submission, using the queue from `sg_environment`. Linux only.
 - Screenshots: a copy of the swapchain image after the frame is submitted
   (`gpu_vk_read_swapchain_rgba8`), so they include anything the frame drew (the profiler overlay when on).
-  sokol_app creates swapchain images without `TRANSFER_SRC` usage; the copy works on Mesa RADV, and the
-  validation layer reports it. It needs that one-bit fix in the sokol fork to be valid Vulkan.
+  Our sokol fork (talhaHavadar/sokol-zig, branch `enginex`) requests `TRANSFER_SRC` usage on swapchain
+  images where the surface supports it, so the copy is valid Vulkan.
 - No swap interval: `vsync = false` / `--no-vsync` selects the immediate present mode, and only FIFO or
   immediate exist (no mailbox). sokol documents frame pacing problems on Windows with NVIDIA and FIFO.
 - sokol stages all transient buffer writes of a frame in one buffer. The engine sets it to 128 MiB
