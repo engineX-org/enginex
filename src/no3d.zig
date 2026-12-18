@@ -12,3 +12,16 @@ pub fn cameraParams() [4]f32 {
 pub fn takeHistoryReset() bool {
     return false;
 }
+pub fn jitterNdc() [2]f32 {
+    return .{ 0, 0 };
+}
+/// FSR2 does not exist without the 3D renderer; `gfx` never runs it.
+pub const fsr2 = struct {
+    pub const Context = struct {
+        pub fn destroy(_: *Context) void {}
+    };
+    pub fn invalidate() void {}
+    pub fn jitterPhaseCount(_: i32, _: i32) i32 {
+        return 1;
+    }
+};
