@@ -253,6 +253,7 @@ fn frameCb() callconv(.c) void {
         if (quit_requested) break;
     }
     const zr = prof.zone("render.record");
+    gfx.frame_dt = @floatCast(dt);
     gfx.beginFrame();
     if (editor_hooks) |h| h.frame(h.ctx, dt);
     // Lockstep draws the state of the tick that just ran, not a blend with the one before.

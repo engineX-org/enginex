@@ -348,8 +348,16 @@ pub const Host = struct {
         if (p.enabled == on) return true;
         p.enabled = on;
         h.dirty = true;
-        if (h.hasMultisampled() or h.plan.history_step != null) _ = h.recompile(&.{});
+        if (h.hasMultisampled() or h.plan.history_step != null or h.isFsr2(p.*)) _ = h.recompile(&.{});
         return true;
+    }
+
+    /// The pass runs the `fsr2` effect: switching it changes the render scale, the jitter and the warnings.
+    fn isFsr2(h: *const Host, p: schema.Pass) bool {
+        if (p.kind != .fullscreen) return false;
+        const fp = p.kind.fullscreen;
+        const e = h.reg.find(schema.effectRef(fp.effect, fp.material)) orelse return false;
+        return h.reg.items[e].fsr2;
     }
 
     /// Sets the graph's `render_scale` and plans again: the `scaled` targets are made at the new size.
@@ -451,6 +459,10 @@ pub const Host = struct {
         var nm: [128]u8 = undefined;
         const full = std.fmt.bufPrint(&nm, "{s}.{s}", .{ h.parsed.graph.passes[pass].name, field }) catch return false;
         h.plan.setUniform(h.reg.slice(), full, vals) catch return false;
+        defer if (std.mem.eql(u8, field, "quality") and h.plan.passes[pass].effect != null and h.reg.items[h.plan.passes[pass].effect.?].fsr2) {
+            // The quality of an FSR2 pass sets the size of the scene targets.
+            _ = h.recompile(&.{});
+        };
         const arena = h.parsed.arena.allocator();
         const p = h.passMut(pass);
         const set_ptr: *[]const schema.Constant = switch (p.kind) {

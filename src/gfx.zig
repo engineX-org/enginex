@@ -31,6 +31,8 @@ const shd_debugview = @import("shd_debugview");
 const rg = @import("rendergraph/rendergraph.zig");
 const profile = @import("profile.zig");
 const r3d_render = if (profile.has3d) @import("r3d/render.zig") else @import("no3d.zig");
+const fsr2 = if (profile.has3d) @import("r3d/fsr2.zig") else @import("no3d.zig").fsr2;
+const shd_resample = if (profile.has3d) @import("shd_resample") else struct {};
 pub const View3D = if (profile.has3d) @import("r3d/camera3d.zig").View3D else struct {};
 const fxm = rg.effects;
 const pl = rg.plan;
@@ -465,6 +467,10 @@ const Target = struct {
     /// The single-sample image a multisampled colour image is resolved into, and its attachment.
     res: sg.Image = .{},
     res_att: sg.View = .{},
+    /// The image is also written by compute shaders (the output of FSR2): set before `make`, kept by
+    /// `destroy`. `store` is its storage image view.
+    storage: bool = false,
+    store: sg.View = .{},
 
     fn make(t: *Target, w: i32, h: i32, fmt: sg.PixelFormat) void {
         t.makeMs(w, h, fmt, 1);
@@ -472,14 +478,17 @@ const Target = struct {
 
     fn makeMs(t: *Target, w: i32, h: i32, fmt: sg.PixelFormat, samples: u8) void {
         if (t.w == w and t.h == h and t.img.id != 0 and t.samples == samples) return;
+        const storage = t.storage;
         t.destroy();
+        t.storage = storage;
         const sc: i32 = samples;
         if (fmt == .DEPTH) {
             t.img = sg.makeImage(.{ .usage = .{ .depth_stencil_attachment = true }, .width = w, .height = h, .pixel_format = fmt, .sample_count = sc });
             t.att = sg.makeView(.{ .depth_stencil_attachment = .{ .image = t.img } });
         } else {
-            t.img = sg.makeImage(.{ .usage = .{ .color_attachment = true }, .width = w, .height = h, .pixel_format = fmt, .sample_count = sc });
+            t.img = sg.makeImage(.{ .usage = .{ .color_attachment = true, .storage_image = storage }, .width = w, .height = h, .pixel_format = fmt, .sample_count = sc });
             t.att = sg.makeView(.{ .color_attachment = .{ .image = t.img } });
+            if (storage) t.store = sg.makeView(.{ .storage_image = .{ .image = t.img } });
         }
         if (samples > 1 and fmt != .DEPTH) {
             t.res = sg.makeImage(.{ .usage = .{ .resolve_attachment = true }, .width = w, .height = h, .pixel_format = fmt, .sample_count = 1 });
@@ -515,6 +524,7 @@ const Target = struct {
     fn destroy(t: *Target) void {
         if (t.img.id == 0) return;
         sg.destroyView(t.att);
+        if (t.store.id != 0) sg.destroyView(t.store);
         if (t.tex.id != 0) sg.destroyView(t.tex);
         if (t.res_att.id != 0) sg.destroyView(t.res_att);
         if (t.res.id != 0) sg.destroyImage(t.res);
@@ -590,6 +600,13 @@ const HistSet = struct {
     }
 };
 var hist_sets: [max_views][]HistSet = @splat(&.{});
+
+/// FSR2 can run: compute shaders and the storage images its passes bind.
+var fsr2_on = false;
+/// One upscaler per plan step and view.
+var fsr2_sets: [max_views][]fsr2.Context = @splat(&.{});
+/// What an FSR2 pass that cannot run draws: its `color` input, bilinear, at the size of the target.
+var fsr2_resample_pipe: sg.Pipeline = .{};
 
 /// The images of the target pool the frame is running on. The editor runs the graph once per view
 /// (game view, scene view), each with its own set, so a resize of one does not rebuild the other.
@@ -783,6 +800,11 @@ fn staticShader(name: []const u8, comptime f: fn (sg.Backend) sg.ShaderDesc) sg.
 /// next `activate` builds them again (from the recompiled programs of `dyns`).
 fn invalidatePipelines() void {
     r3d_render.invalidatePipelines();
+    fsr2.invalidate();
+    if (fsr2_resample_pipe.id != 0) {
+        sg.destroyPipeline(fsr2_resample_pipe);
+        fsr2_resample_pipe = .{};
+    }
     for (pipe_cache.items) |e| sg.destroyPipeline(e.pipe);
     pipe_cache.clearRetainingCapacity();
     for (&shader_cache) |*sh| {
@@ -1113,6 +1135,8 @@ pub var occluders_context: std.ArrayList(Rect) = .empty;
 
 /// Value of the `time` fields of effects (the grain of `post`, fog drift). The game sets it per frame.
 pub var time: f32 = 0;
+/// Seconds since the last frame, set by the app loop (a fixed step in lockstep runs).
+pub var frame_dt: f32 = 1.0 / 60.0;
 
 /// The camera of one output: where it looks and which layers it shows.
 pub const OutputView = struct {
@@ -1155,6 +1179,8 @@ pub fn init(src: GraphSource) void {
     }
     origin_top_left = sg.queryFeatures().origin_top_left;
     max_samples = queryMaxSamples();
+    fsr2_on = profile.has3d and sg.queryFeatures().compute and sg.queryLimits().max_storage_image_bindings_per_stage >= 4;
+    pl.has_compute = fsr2_on;
     if (!loadGraph(src)) std.process.exit(1);
     for (src.shader_dirs) |dir| hot.addDir(dir);
     activate();
@@ -1241,6 +1267,12 @@ fn activate() void {
         set.* = alloc.alloc(HistSet, h.plan.steps.len) catch @panic("oom");
         @memset(set.*, .{});
     }
+    for (&fsr2_sets) |*set| {
+        for (set.*) |*fc| fc.destroy();
+        if (set.len > 0) alloc.free(set.*);
+        set.* = alloc.alloc(fsr2.Context, h.plan.steps.len) catch @panic("oom");
+        @memset(set.*, .{});
+    }
     if (rt_steps.len > 0) alloc.free(rt_steps);
     const plan = &h.plan;
     for (plan.warnings) |wmsg| std.debug.print("gfx: warning: {s}\n", .{wmsg});
@@ -1268,6 +1300,10 @@ fn activate() void {
             .lights => |ls| rt.pipe = pipeFor(.{ .kind = .light, .dest = Dest.of(&.{dest(plan, ls.target)}) }),
             .fullscreen => |fs| {
                 const fmt = dest(plan, fs.target);
+                if (fs.fsr2) {
+                    if (fsr2_resample_pipe.id == 0) fsr2_resample_pipe = makeResamplePipe(fmt);
+                    continue;
+                }
                 const d = if (fs.history) Dest.of(&.{ fmt, fmt }) else Dest.of(&.{fmt});
                 rt.pipe = pipeFor(.{ .kind = .effect, .effect = fs.effect, .blend = fs.blend, .dest = d });
             },
@@ -1288,6 +1324,7 @@ fn realizeSlots() void {
     const plan = &host.?.plan;
     for (plan.slots, slot_imgs) |s, *img| {
         const px = s.size.pixels(fb_w, fb_h);
+        img.storage = s.storage and fsr2_on;
         img.makeMs(px[0], px[1], sgFormat(s.format), effectiveSamples(s.samples, s.format));
     }
 }
@@ -2004,6 +2041,99 @@ fn runHistory(plan: *const pl.Plan, fs: pl.FullscreenStep, hs: *HistSet, rt: *co
     hs.valid = true;
 }
 
+/// The plain resample an FSR2 pass draws when it is off or cannot run: the pipeline of the `resample`
+/// program into an `rgba16f` target, drawing a triangle.
+fn makeResamplePipe(fmt: sg.PixelFormat) sg.Pipeline {
+    if (comptime !profile.has3d) return .{};
+    var d: sg.PipelineDesc = .{ .shader = staticShader("resample", shd_resample.resampleShaderDesc), .color_count = 1 };
+    d.depth.pixel_format = .NONE;
+    d.colors[0].pixel_format = fmt;
+    return sg.makePipeline(d);
+}
+
+/// An FSR2 pass that does not run its upscaler (switched off, or the context has no compute shaders):
+/// the `color` input drawn bilinearly over the target.
+fn runFsr2Resample(fs: pl.FullscreenStep, pipe: sg.Pipeline) void {
+    if (comptime !profile.has3d) return;
+    const tgt = &slot_imgs[fs.target.slot];
+    var pa = sg.PassAction{};
+    pa.colors[0] = .{ .load_action = .DONTCARE };
+    var at = sg.Attachments{};
+    at.colors[0] = tgt.att;
+    sg.beginPass(.{ .action = pa, .attachments = at });
+    sg.applyViewport(0, 0, tgt.w, tgt.h, origin_top_left);
+    sg.applyPipeline(pipe);
+    sg.applyUniforms(shd_resample.UB_vs_params, sg.asRange(&shd_resample.VsParams{ .sys_flip = if (origin_top_left) 0 else 1 }));
+    var color = slot_imgs[fs.inputs[0].slot];
+    for (fs.inputs[0..fs.n_inputs]) |inp| if (inp.view == 0) {
+        color = slot_imgs[inp.slot];
+    };
+    var fp = std.mem.zeroes(shd_resample.FsParams);
+    fp.sharpen = 0;
+    fp.sys_texel_src = .{ 1.0 / @as(f32, @floatFromInt(color.w)), 1.0 / @as(f32, @floatFromInt(color.h)) };
+    fp.sys_enabled = 1;
+    sg.applyUniforms(shd_resample.UB_fs_params, sg.asRange(&fp));
+    var bind = sg.Bindings{};
+    bind.views[shd_resample.VIEW_src] = color.tex;
+    bind.samplers[shd_resample.SMP_smp] = smp_clamp;
+    sg.applyBindings(bind);
+    sg.draw(0, 3, 1);
+    sg.endPass();
+}
+
+/// The FSR2 step: the upscaler over the three inputs into the target, or the plain resample when the
+/// pass is off, the context cannot run it or the camera is not a perspective one.
+fn runFsr2(plan: *const pl.Plan, fs: pl.FullscreenStep, ctx: *fsr2.Context, pass: *const pl.PassInfo, on: bool, reset: bool) void {
+    if (comptime !profile.has3d) return;
+    const cam = r3d_render.cameraParams();
+    const tgt = &slot_imgs[fs.target.slot];
+    var view_color: sg.View = .{};
+    var view_vel: sg.View = .{};
+    var view_depth: sg.View = .{};
+    var render: [2]i32 = .{ 0, 0 };
+    for (fs.inputs[0..fs.n_inputs]) |inp| {
+        const img = &slot_imgs[inp.slot];
+        switch (inp.view) {
+            0 => {
+                view_color = img.tex;
+                render = .{ img.w, img.h };
+            },
+            1 => view_vel = img.tex,
+            else => view_depth = img.tex,
+        }
+    }
+    const display: [2]i32 = .{ tgt.w, tgt.h };
+    const camera_ok = cam[1] > 0 and cam[2] > 0 and cam[3] > cam[2];
+    const can = on and !plan.fsr2_fallback and fsr2_on and camera_ok and render[0] > 0 and render[0] <= display[0] and render[1] <= display[1];
+    if (!can) {
+        runFsr2Resample(fs, fsr2_resample_pipe);
+        return;
+    }
+    const fresh = ctx.ensure(render, display);
+    var sharp: [4]f32 = .{ 0, 0, 0, 0 };
+    var nm: [128]u8 = undefined;
+    const name = std.fmt.bufPrint(&nm, "{s}.sharpness", .{pass.name}) catch "";
+    _ = plan.getUniform(registry.slice(), name, &sharp);
+    const jit = r3d_render.jitterNdc();
+    const ys: f32 = if (origin_top_left) -1 else 1;
+    ctx.dispatch(.{
+        .color = view_color,
+        .velocity = view_vel,
+        .depth = view_depth,
+        .output = tgt.store,
+        .render = render,
+        .display = display,
+        .jitter = .{ jit[0] * @as(f32, @floatFromInt(render[0])) * 0.5, ys * jit[1] * @as(f32, @floatFromInt(render[1])) * 0.5 },
+        .motion_scale = .{ -1, -ys },
+        .near = cam[2],
+        .far = cam[3],
+        .tan_half_y = cam[1],
+        .dt = frame_dt,
+        .sharpness = sharp[0],
+        .reset = reset or fresh,
+    });
+}
+
 /// What the renderer needs to jitter the projection for the temporal pass of the graph.
 pub const TaaConfig = struct {
     /// Jitter positions before the sequence repeats (1: no jitter).
@@ -2019,6 +2149,15 @@ pub fn taaConfig() ?TaaConfig {
     const si = plan.history_step orelse return null;
     const st = plan.steps[si];
     if (!h.parsed.graph.passes[st.pass].enabled) return null;
+    if (st.data.fullscreen.fsr2) {
+        if (!fsr2_on) return null;
+        var render: [2]i32 = .{ 1, 1 };
+        for (st.data.fullscreen.inputs[0..st.data.fullscreen.n_inputs]) |inp| if (inp.view == 0) {
+            render = plan.slots[inp.slot].size.pixels(fb_w, fb_h);
+        };
+        const display = plan.slots[st.data.fullscreen.target.slot].size.pixels(fb_w, fb_h);
+        return .{ .phases = @intCast(@max(1, fsr2.jitterPhaseCount(render[0], display[0]))), .size = render };
+    }
     var v: [4]f32 = undefined;
     var nm: [128]u8 = undefined;
     const name = std.fmt.bufPrint(&nm, "{s}.phases", .{plan.passes[st.pass].name}) catch return null;
@@ -2351,7 +2490,11 @@ pub fn endFrame() void {
                 },
                 .fullscreen => |fs| {
                     const on = graph_passes[st.pass].enabled;
-                    if (fs.history) {
+                    if (fs.fsr2) {
+                        // The editor's scene view has no temporal state: it shows the input.
+                        const live = on and !(editor_mode and r.set != 0);
+                        runFsr2(plan, fs, &fsr2_sets[r.set][step_i], &plan.passes[st.pass], live, history_reset);
+                    } else if (fs.history) {
                         // The editor's scene view has no temporal state: it shows the input.
                         const live = on and !(editor_mode and r.set != 0);
                         runHistory(plan, fs, &hist_sets[r.set][step_i], rt, g, &plan.passes[st.pass], live, history_reset);
