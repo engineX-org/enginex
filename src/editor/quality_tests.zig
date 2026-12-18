@@ -213,6 +213,27 @@ test "editor: without compute shaders the Volumetric fog checkbox stays greyed a
     try std.testing.expect(!q.volumetricFog(&r.host));
 }
 
+test "editor: the Quality section's Screen-space reflections checkbox is greyed until the stage is added, then switches it" {
+    if (!profile.has3d) return error.SkipZigTest;
+    const r = try Rig.open(hero3d_path, null);
+    defer r.close();
+    const h = &r.host;
+    const ui = &graph_panel.ui;
+    try std.testing.expect(ui.q_ssr[2] > 0);
+    // Not in the graph: a click on the box changes nothing, "Add to graph" puts the stage in, off.
+    try std.testing.expect(ui.q_ssr_add[2] > 0);
+    r.click(ui.q_ssr);
+    try std.testing.expect(!q.has(h, .ssr));
+    r.click(ui.q_ssr_add);
+    try std.testing.expect(q.has(h, .ssr));
+    try std.testing.expect(ui.q_ssr_add[2] == 0);
+    try std.testing.expect(!q.ssr(h));
+    r.click(ui.q_ssr);
+    try std.testing.expect(q.ssr(h));
+    r.click(ui.q_ssr);
+    try std.testing.expect(!q.ssr(h));
+}
+
 test "editor: a 2D game's Quality section offers FXAA only" {
     const src: [:0]const u8 =
         \\.{
