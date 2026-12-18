@@ -13,7 +13,7 @@
 //! of the machine it runs on and passes the path in `build_options.shdc_path`). `COURIER_SHDC` or
 //! `hot.shdc_path` overrides it. Output goes to `shader_cache` in the user data folder. Only the
 //! language of the running backend is compiled: glsl410 (GL), glsl300es (GLES), hlsl5 (D3D11),
-//! metal_macos (Metal). The result becomes shaders and pipelines in `gfx.replacePrograms`; on any
+//! metal_macos (Metal), spirv_vk (Vulkan; the compiled SPIR-V goes to sokol as bytecode). The result becomes shaders and pipelines in `gfx.replacePrograms`; on any
 //! error nothing changes and the message (shdc's own, `file:line:col: error: ...`) is queued for
 //! the editor's Console and toast.
 //!
@@ -272,7 +272,7 @@ fn testBackend() sg.Backend {
     return switch (builtin.os.tag) {
         .macos => .METAL_MACOS,
         .windows => .D3D11,
-        else => .GLCORE,
+        else => if (build_options.vulkan) .VULKAN else .GLCORE,
     };
 }
 
@@ -302,8 +302,12 @@ test "hot: shdc compiles a shader into a runtime program that a material can use
     try std.testing.expectEqual(@as(usize, 1), progs.items.len);
     const p = &progs.items[0];
     try std.testing.expectEqualStrings("okfx", p.name);
-    try std.testing.expect(p.desc.fragment_func.source != null);
-    try std.testing.expect(p.desc.vertex_func.source != null);
+    // Source text for GL, D3D11 and Metal; SPIR-V bytes for Vulkan.
+    const has_code = if (testBackend() == .VULKAN)
+        p.desc.fragment_func.bytecode.size > 0 and p.desc.vertex_func.bytecode.size > 0
+    else
+        p.desc.fragment_func.source != null and p.desc.vertex_func.source != null;
+    try std.testing.expect(has_code);
     try std.testing.expectEqual(@as(u32, 16), p.desc.uniform_blocks[1].size);
     try std.testing.expectEqual(sg.ShaderStage.FRAGMENT, p.desc.uniform_blocks[1].stage);
     try std.testing.expectEqual(sg.ShaderStage.FRAGMENT, p.desc.views[0].texture.stage);

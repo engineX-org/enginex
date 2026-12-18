@@ -40,6 +40,8 @@ zig build check-cross                           # compile engine, game and tests
 zig build run -- --editor                       # the scene editor (see "Editor")
 zig build hero3d -- --assets=<art dir>        # the 3D example (see "3D")
 zig build test-3d                               # only the 3D tests
+zig build -Dvulkan=true                         # Linux or Windows: the Vulkan backend instead of GL / D3D11 (see "Graphics backends")
+zig build run -- --res=1600x900                 # a window of exactly that many pixels (no high-DPI scaling), for benchmarks
 ```
 
 `--lockstep` runs exactly one tick per rendered frame and ignores the wall clock, so
@@ -247,7 +249,8 @@ Editor builds only (`-Deditor=true`, the Debug default). The engine's shader
 folder and the folders in `GraphSource.shader_dirs` are watched (content compared
 twice a second; `--lockstep` turns it off). A changed `.glsl` goes through
 `sokol-shdc ... -f bare_yaml` for the language of the running backend only
-(glsl410 on GL, hlsl5 on D3D11, metal_macos on Metal) into `shader_cache` in the
+(glsl410 on GL, hlsl5 on D3D11, metal_macos on Metal, spirv_vk on Vulkan, where sokol takes
+the SPIR-V as bytecode) into `shader_cache` in the
 user data folder. The YAML and the source files it names become the same
 `sg.ShaderDesc` the generated module has (`material/shdc.zig`), the GPU shader
 is made, materials are checked again against the new reflection, and the
@@ -1071,7 +1074,7 @@ props, 84 point and spot lights, a sun with cascaded shadows and spot shadows.
   frame that comes before the first tick is complete.
 - `r3d.collider` makes physics shapes from models: `ModelCollider` (hull, mesh or box, in scene files) and
   `shapeFor`.
-- GPU time: on macOS the sum of `GPUEndTime - GPUStartTime` of the command buffers sokol commits (a hook on the queue class, no sokol patch), so display waiting is not counted; `GL_TIME_ELAPSED` queries on Linux (`gpu_ms` in bench reports). Apple GPUs change their clock with load, so repeat runs and compare medians.
+- GPU time: on macOS the sum of `GPUEndTime - GPUStartTime` of the command buffers sokol commits (a hook on the queue class, no sokol patch), so display waiting is not counted; `GL_TIME_ELAPSED` queries on Linux GL; timestamp queries on Linux Vulkan (`gpu_ms` in bench reports). Apple GPUs change their clock with load, so repeat runs and compare medians.
 
 hero3d is a small game: the hero is a Jolt character (WASD or left stick relative to the camera, Space/A jump
 with coyote time and a jump buffer, Shift/B dash, mouse/X attack with two swings), the wolf patrols, chases,
@@ -1095,7 +1098,7 @@ uniform scale, and the editor has no 3D view.
 | Platform | State |
 |---|---|
 | macOS | Full: Metal, GameController pads, GPU timer, screenshots |
-| Windows | Builds and runs on D3D11 with XInput pads. No GPU timer or screenshots yet |
+| Windows | Builds and runs on D3D11 with XInput pads. No GPU timer or screenshots yet. `-Dvulkan=true` is a compile check only (no Vulkan loader or headers in the cross setup) |
 | Linux | Runs on X11 or Xwayland with GL 4.3: GPU time from GL timer queries, screenshots. Linking needs the X11, Xi, Xcursor, GL and PulseAudio dev packages. No gamepads until an evdev backend exists. sokol_app multiplies the window by Xft.dpi / 96; an app with `high_dpi = false` is resized back at start. `vsync = false` sets Mesa's `vblank_mode=0`. A 30 Hz display (a capture dongle) caps vsynced runs at 33.3 ms |
 | Consoles | Need sokol backends (under NDA) plus platform files |
 
@@ -1142,6 +1145,41 @@ PKG_CONFIG_PATH="" PKG_CONFIG_LIBDIR="$ROOT/lib/pkgconfig:$ROOT/share/pkgconfig"
 Set `PKG_CONFIG_LIBDIR` as shown. Zig runs the host pkg-config, and without the
 restriction it
 can pick host libraries of the wrong format. `check-cross` does not need Nix.
+
+### Graphics backends
+
+| Platform | Default | Opt-in |
+|---|---|---|
+| macOS | Metal | `-Dbackend=gl` (legacy OpenGL). Vulkan is not a target: `-Dvulkan=true` stops the build with an error |
+| Windows | Direct3D 11 | `-Dbackend=gl`, `-Dbackend=vulkan` |
+| Linux | OpenGL 4.x | `-Dbackend=vulkan` |
+
+`-Dbackend=default|gl|vulkan` picks the backend; `-Dgl=true` and `-Dvulkan=true` are
+shorthands (naming two different ones is an error). GL stays selectable everywhere it
+exists. All shaders are always compiled for every language, SPIR-V (`spirv_vk`) included,
+so one shader build serves every backend. Vulkan links `libvulkan` instead of `libGL`;
+`flake.nix` adds `vulkan-loader` and `vulkan-headers` to the dev shell and the sysroots, and
+`nix run .#check-linux -- -Dvulkan=true` cross-links the Vulkan variant.
+
+What the Vulkan backend (sokol's, documented upstream as experimental) does here:
+
+- Everything renders: the 2D graph, hero3d with GPU light binning (compute), the editor and its view
+  images, boids, shader hot reload (SPIR-V bytecode).
+- GPU time: two timestamp command buffers (`profiler/gpu_timer_vk.c`) submitted around the frame's own
+  submission, using the queue from `sg_environment`. Linux only.
+- Screenshots: a copy of the swapchain image after the frame is submitted
+  (`gpu_vk_read_swapchain_rgba8`), so they include anything the frame drew (the profiler overlay when on).
+  sokol_app creates swapchain images without `TRANSFER_SRC` usage; the copy works on Mesa RADV, and the
+  validation layer reports it. It needs that one-bit fix in the sokol fork to be valid Vulkan.
+- No swap interval: `vsync = false` / `--no-vsync` selects the immediate present mode, and only FIFO or
+  immediate exist (no mailbox). sokol documents frame pacing problems on Windows with NVIDIA and FIFO.
+- sokol stages all transient buffer writes of a frame in one buffer. The engine sets it to 128 MiB
+  (`gfx.vulkan_desc`; sokol's default 16 MB drops sprites past ~80k per frame, with an error log).
+- Windows: the Zig code compiles, nothing links or runs yet. There is no GPU timer or readback there.
+
+`zig build check-cross -Dvulkan=true` (run on Linux; the macOS host refuses the option) compiles the Vulkan
+variants and stops at objects on Windows too; `check-cross-c -Dvulkan=true` compiles sokol's C for
+`SOKOL_VULKAN` and needs the Vulkan headers.
 
 ## 3D physics (Jolt)
 

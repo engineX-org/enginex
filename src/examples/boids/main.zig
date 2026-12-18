@@ -187,6 +187,8 @@ pub fn main(init_: std.process.Init) !void {
         .headless = headless,
         .bench = bench,
         .lockstep = hasFlag(args, "lockstep"),
+        .vsync = !hasFlag(args, "no-vsync"),
+        .report_startup = hasFlag(args, "report-startup"),
         // Two ticks keep full speed on a 30 Hz display; past that the sim slows instead of
         // falling further behind when a tick costs more than a frame (500k+ boids).
         .max_ticks_per_frame = 2,

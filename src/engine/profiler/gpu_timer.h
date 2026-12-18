@@ -12,6 +12,15 @@ void gpu_timer_after(const void* queue);
 // Latest finished measurement: (sequence << 40) | nanoseconds, or 0 when there is none yet.
 uint64_t gpu_timer_poll(void);
 
+// Vulkan (gpu_timer_vk.c, Linux). `gpu_vk_init` takes the handles of sg_environment before the
+// first frame. The timer then works through the calls above: `end` and `after` are the ones that
+// submit. `gpu_vk_read_swapchain_rgba8` copies the swapchain image of the frame sg_commit just
+// submitted (sg_swapchain.vulkan.render_image and .render_finished_semaphore) into `out`
+// (w*h*4 bytes, top row first, RGBA); returns 1 on success.
+void gpu_vk_init(const void* instance, const void* phys, const void* device, const void* queue, uint32_t family);
+void gpu_vk_shutdown(void);
+int gpu_vk_read_swapchain_rgba8(const void* image, const void* render_finished, int w, int h, int bgra, uint8_t* out);
+
 // Copies an RGBA8 MTLTexture (sg_mtl_query_image_info) into `out` (w*h*4 bytes, top row first).
 // Blocks until the GPU is done. Returns 1 on success.
 int gpu_read_texture_rgba8(const void* queue, const void* texture, int w, int h, uint8_t* out);

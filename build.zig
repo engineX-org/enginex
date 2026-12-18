@@ -6,6 +6,11 @@ const Options = struct {
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
     gl: bool,
+    /// Vulkan through sokol_gfx/sokol_app (Linux and Windows; `-Dvulkan=true` or `-Dbackend=vulkan`).
+    vulkan: bool,
+    /// The Vulkan C code of the engine (gpu_timer_vk.c) is compiled and linked: a native build or
+    /// a linked Linux cross build, not a compile check without the Vulkan headers.
+    vk_native: bool,
     /// Jolt and joltc compiled for the target, and the translated joltc.h.
     jolt: build_jolt.Built,
     entity64: bool,
@@ -21,6 +26,8 @@ const Options = struct {
     tp_c: *std.Build.Step.TranslateC,
     shader_steps: []const *std.Build.Step,
 };
+
+const Backend = enum { default, gl, vulkan };
 
 const Courier = struct { exe: *std.Build.Step.Compile, engine_mod: *std.Build.Module };
 
@@ -47,6 +54,8 @@ fn shdcSubPath(b: *std.Build) []const u8 {
 fn createEngineModule(b: *std.Build, o: Options, profile: bool, entity64: bool) *std.Build.Module {
     const build_options = b.addOptions();
     build_options.addOption(bool, "gl", o.gl);
+    build_options.addOption(bool, "vulkan", o.vulkan);
+    build_options.addOption(bool, "vk_native", o.vulkan and o.vk_native and o.target.result.os.tag == .linux);
     build_options.addOption(bool, "profile", profile);
     build_options.addOption(bool, "entity64", entity64);
     build_options.addOption(u32, "chunk_kib", chunk_kib);
@@ -87,8 +96,12 @@ fn createEngineModule(b: *std.Build, o: Options, profile: bool, entity64: bool) 
     } else {
         const gamepad_file = if (o.target.result.os.tag == .windows) "gamepad_windows.c" else "gamepad_none.c";
         engine_mod.addCSourceFile(.{ .file = b.path(b.fmt("src/engine/gamepad/{s}", .{gamepad_file})), .flags = &.{} });
-        // OpenGL on Linux has GL_TIME_ELAPSED queries; Direct3D 11 has none yet.
-        const timer_file = if (o.target.result.os.tag == .linux) "gpu_timer_gl.c" else "gpu_timer_none.c";
+        // OpenGL on Linux has GL_TIME_ELAPSED queries; Direct3D 11 has none yet. Vulkan on Linux
+        // has timestamp queries and a swapchain readback (gpu_timer_vk.c), which need the Vulkan
+        // headers, so cross checks without a sysroot (`vk_native` false) use the stub.
+        const linux = o.target.result.os.tag == .linux;
+        const timer_file = if (linux and o.vulkan and o.vk_native) "gpu_timer_vk.c" else if (linux and !o.vulkan) "gpu_timer_gl.c" else "gpu_timer_none.c";
+        if (std.mem.eql(u8, timer_file, "gpu_timer_vk.c")) engine_mod.linkSystemLibrary("vulkan", .{});
         engine_mod.addCSourceFile(.{ .file = b.path(b.fmt("src/engine/profiler/{s}", .{timer_file})), .flags = &.{} });
     }
     if (o.gl and o.target.result.os.tag == .macos) engine_mod.linkFramework("OpenGL", .{});
@@ -119,6 +132,7 @@ fn optionsFor(
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
     gl: bool,
+    vulkan: bool,
     jolt_determinism: bool,
     entity64: bool,
     editor: bool,
@@ -131,7 +145,7 @@ fn optionsFor(
         .optimize = optimize,
     });
     tp_c.addIncludePath(b.path("third_party"));
-    const dep_sokol = b.dependency("sokol", .{ .target = target, .optimize = optimize, .gl = gl, .dont_link_system_libs = !sokol_c, .with_sokol_imgui = editor });
+    const dep_sokol = b.dependency("sokol", .{ .target = target, .optimize = optimize, .gl = gl, .vulkan = vulkan, .dont_link_system_libs = !sokol_c, .with_sokol_imgui = editor });
     const dep_cimgui: ?*std.Build.Dependency = if (editor) b.dependency("cimgui", .{ .target = target, .optimize = optimize }) else null;
     // sokol_imgui.c includes cimgui.h, so the C library of sokol needs the docking headers.
     if (dep_cimgui) |ci| dep_sokol.artifact("sokol_clib").root_module.addIncludePath(ci.path("src-docking"));
@@ -139,6 +153,8 @@ fn optionsFor(
         .target = target,
         .optimize = optimize,
         .gl = gl,
+        .vulkan = vulkan,
+        .vk_native = sokol_c,
         .jolt = build_jolt.add(b, .{ .target = target, .optimize = optimize, .cross_platform_determinism = jolt_determinism }),
         .entity64 = entity64,
         .editor = editor,
@@ -158,7 +174,18 @@ fn optionsFor(
 pub fn build(b: *std.Build) !void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
-    const opt_gl = b.option(bool, "gl", "Use the OpenGL backend instead of Metal/D3D11") orelse false;
+    // Graphics backend. Default: Metal on macOS, Direct3D 11 on Windows, OpenGL on Linux. OpenGL
+    // and Vulkan are opt-in everywhere they exist; Vulkan is Linux and Windows only.
+    const opt_backend = b.option(Backend, "backend", "Graphics backend: default (Metal, D3D11, GL on Linux), gl, or vulkan (Linux, Windows)") orelse .default;
+    const opt_gl_flag = b.option(bool, "gl", "Same as -Dbackend=gl") orelse false;
+    const opt_vk_flag = b.option(bool, "vulkan", "Same as -Dbackend=vulkan") orelse false;
+    if (opt_gl_flag and opt_vk_flag) std.process.fatal("-Dgl=true and -Dvulkan=true select different backends; pick one (or use -Dbackend=gl|vulkan)", .{});
+    if ((opt_gl_flag and opt_backend == .vulkan) or (opt_vk_flag and opt_backend == .gl))
+        std.process.fatal("-Dbackend={s} conflicts with -D{s}=true", .{ @tagName(opt_backend), if (opt_gl_flag) "gl" else "vulkan" });
+    const opt_gl = opt_gl_flag or opt_backend == .gl;
+    const opt_vulkan = opt_vk_flag or opt_backend == .vulkan;
+    if (opt_vulkan and target.result.os.tag == .macos)
+        std.process.fatal("the Vulkan backend is not available on macOS (Metal is the macOS backend; -Dbackend=gl is the opt-in alternative)", .{});
     const opt_jolt_det = b.option(bool, "jolt-determinism", "Build Jolt for cross-platform determinism: no FMA, strict floats (default true)") orelse true;
     const opt_profile = b.option(bool, "profile", "Compile the profiler, F3 overlay and --bench (default true)") orelse true;
 
@@ -180,7 +207,7 @@ pub fn build(b: *std.Build) !void {
 
     // Shaders: one annotated GLSL file per effect, cross-compiled by sokol-shdc. They do not
     // depend on the target, so every target below shares these steps.
-    const dep_sokol = b.dependency("sokol", .{ .target = target, .optimize = optimize, .gl = opt_gl });
+    const dep_sokol = b.dependency("sokol", .{ .target = target, .optimize = optimize, .gl = opt_gl, .vulkan = opt_vulkan });
     const shdc_dep = dep_sokol.builder.dependency("shdc", .{});
     shdc_binary = shdc_dep.path(shdcSubPath(b));
     shader_folder = b.path("src/engine/shaders");
@@ -189,12 +216,13 @@ pub fn build(b: *std.Build) !void {
     for (shader_names, 0..) |name, i| {
         // The 3D shaders target the desktop backends. The light binning compute shader needs GL 4.3
         // (glsl430); on a GL context without compute the renderer bins on the CPU instead.
+        // Every shader also gets SPIR-V for the opt-in Vulkan backend.
         const slang: sokol.shdc.Slang = if (std.mem.eql(u8, name, "cluster"))
-            .{ .glsl430 = true, .metal_macos = true, .hlsl5 = true }
+            .{ .glsl430 = true, .metal_macos = true, .hlsl5 = true, .spirv_vk = true }
         else if (std.mem.eql(u8, name, "depth") or std.mem.eql(u8, name, "pbr") or std.mem.eql(u8, name, "tonemap"))
-            .{ .glsl410 = true, .metal_macos = true, .hlsl5 = true }
+            .{ .glsl410 = true, .metal_macos = true, .hlsl5 = true, .spirv_vk = true }
         else
-            .{ .glsl410 = true, .glsl300es = true, .metal_macos = true, .hlsl5 = true, .wgsl = true };
+            .{ .glsl410 = true, .glsl300es = true, .metal_macos = true, .hlsl5 = true, .wgsl = true, .spirv_vk = true };
         shader_steps[i] = try sokol.shdc.createSourceFile(b, .{
             .shdc_dep = shdc_dep,
             .input = b.fmt("src/engine/shaders/{s}.glsl", .{name}),
@@ -204,7 +232,7 @@ pub fn build(b: *std.Build) !void {
         });
     }
 
-    const opts = optionsFor(b, target, optimize, opt_gl, opt_jolt_det, opt_entity64, opt_editor, shader_steps, true);
+    const opts = optionsFor(b, target, optimize, opt_gl, opt_vulkan, opt_jolt_det, opt_entity64, opt_editor, shader_steps, true);
     const courier = addCourier(b, opts, opt_profile, "courier");
     const exe = courier.exe;
     b.installArtifact(exe);
@@ -275,11 +303,16 @@ pub fn build(b: *std.Build) !void {
         const query = std.Target.Query.parse(.{ .arch_os_abi = triple }) catch unreachable;
         const t = b.resolveTargetQuery(query);
         // Windows links the sokol C library. Linux checks the Zig code against the sokol bindings
-        // alone; its C sources are compiled by `check-cross-c`.
+        // alone; its C sources are compiled by `check-cross-c`. A Vulkan build has no Vulkan
+        // loader to link on Windows here (the headers and import library come from the Vulkan SDK)
+        // and COFF cannot stop at objects, so Windows is left out of the Vulkan check: its Zig code
+        // is the Linux Vulkan code, and `check-cross-c` compiles sokol's Vulkan C for Windows.
+        if (opt_vulkan and t.result.os.tag == .windows) continue;
         const linux = t.result.os.tag == .linux;
-        const co = optionsFor(b, t, optimize, false, opt_jolt_det, opt_entity64, opt_editor, shader_steps, !linux);
+        const objects_only = linux;
+        const co = optionsFor(b, t, optimize, false, opt_vulkan, opt_jolt_det, opt_entity64, opt_editor, shader_steps, !objects_only);
         const cc = addCourier(b, co, opt_profile, b.fmt("courier_{s}", .{triple}));
-        if (t.result.os.tag == .windows) {
+        if (!objects_only) {
             check_cross.dependOn(&cc.exe.step);
             const tst = b.addTest(.{ .root_module = cc.engine_mod, .name = b.fmt("engine_test_{s}", .{triple}) });
             check_cross.dependOn(&tst.step);
@@ -302,9 +335,15 @@ pub fn build(b: *std.Build) !void {
     // The C half of the Linux check: sokol's C sources need the X11, Xi, Xcursor, GL and
     // PulseAudio headers of a Linux sysroot, so this step only passes on a host that has them.
     const check_cross_c = b.step("check-cross-c", "Compile sokol's C sources for Linux (needs X11, GL, PulseAudio headers)");
-    for ([_][]const u8{ "x86_64-linux-gnu", "aarch64-linux-gnu" }) |triple| {
+    // With -Dvulkan=true the sources are built for SOKOL_VULKAN, and the Windows one is checked
+    // too when the Vulkan headers are on the search path (they are plain C headers).
+    const cross_c_triples = if (opt_vulkan)
+        &[_][]const u8{ "x86_64-linux-gnu", "aarch64-linux-gnu", "x86_64-windows-gnu" }
+    else
+        &[_][]const u8{ "x86_64-linux-gnu", "aarch64-linux-gnu" };
+    for (cross_c_triples) |triple| {
         const t = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = triple }) catch unreachable);
-        const dep = b.dependency("sokol", .{ .target = t, .optimize = optimize, .gl = false, .dont_link_system_libs = true, .with_sokol_imgui = opt_editor });
+        const dep = b.dependency("sokol", .{ .target = t, .optimize = optimize, .gl = false, .vulkan = opt_vulkan, .dont_link_system_libs = true, .with_sokol_imgui = opt_editor });
         if (opt_editor) dep.artifact("sokol_clib").root_module.addIncludePath(b.dependency("cimgui", .{ .target = t, .optimize = optimize }).path("src-docking"));
         check_cross_c.dependOn(&dep.artifact("sokol_clib").step);
     }
@@ -535,8 +574,9 @@ pub fn build(b: *std.Build) !void {
     // The example compiles for the other targets too.
     for ([_][]const u8{ "x86_64-windows-gnu", "x86_64-linux-gnu", "aarch64-linux-gnu" }) |triple| {
         const t = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = triple }) catch unreachable);
+        if (opt_vulkan and t.result.os.tag == .windows) continue;
         const linux = t.result.os.tag == .linux;
-        const co = optionsFor(b, t, optimize, false, opt_jolt_det, opt_entity64, opt_editor, shader_steps, !linux);
+        const co = optionsFor(b, t, optimize, false, opt_vulkan, opt_jolt_det, opt_entity64, opt_editor, shader_steps, !linux);
         const eng = createEngineModule(b, co, opt_profile, opt_entity64);
         const root = b.createModule(.{
             .root_source_file = b.path("src/examples/boids/main.zig"),
