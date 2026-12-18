@@ -11,6 +11,103 @@ from a fresh clone: its assets are in the repository.
 
 The repository will be published at github.com/talhaHavadar/engineX.
 
+## Start a new game
+
+One command writes a game that builds against engineX. Build the tool from this repository once:
+
+```sh
+zig build install --prefix ~/.local     # puts `enginex` in ~/.local/bin
+enginex init --2d my_game               # a box on a lit 2D canvas
+enginex init --3d my_game               # a cube on a ground, with a sun, a lamp and shadows
+```
+
+Without installing, run it through the build: `zig build init -- --2d my_game`.
+
+The folder it writes:
+
+```
+my_game/
+  build.zig            calls enginex.addGame
+  build.zig.zon        depends on engineX
+  src/main.zig         components, the world, input, the frame, one test
+  src/scenes/main.scene
+  src/render.zon       the render graph (3D also has src/materials/)
+  assets/fonts/        a font and its OFL license
+  README.md
+  .gitignore
+```
+
+`init` refuses a folder that is not empty unless you pass `--force`. It prints the next commands:
+
+```sh
+cd my_game
+zig fetch --save git+https://github.com/talhaHavadar/engineX
+zig build run                # play
+zig build run -- --editor    # the scene editor (Debug builds)
+zig build test
+```
+
+The repository is not published yet, so that URL works only once it is. Until then pass
+`--engine-path <dir>` to `init`. It writes a path dependency on a local copy of engineX and
+the `zig fetch` step is not needed.
+
+### The build helper
+
+`build.zig` of a game:
+
+```zig
+const std = @import("std");
+const enginex = @import("enginex");
+
+pub fn build(b: *std.Build) void {
+    const game = enginex.addGame(b, .{
+        .name = "my_game",
+        .root_source_file = b.path("src/main.zig"),
+        .profile = .@"2d",                 // .@"2d", .@"3d" or .both
+        .assets = b.path("assets"),
+        .project_dir = b.path("src"),      // where the editor reads and writes scenes
+        .target = b.standardTargetOptions(.{}),
+        .optimize = b.standardOptimizeOption(.{}),
+    });
+    _ = game;
+}
+```
+
+`addGame` adds the executable, installs it with a copy of the assets in `zig-out/bin/assets`, and adds the
+steps `run` and `test`. It returns `exe`, `module`, `engine` (the engine module built for this game),
+`run`, `run_step` and `test_step`. The command line options are the ones in "Build options".
+`game.addShader(.{ .name = "mine", .source = "src/shaders/mine.glsl" })` compiles a shader of the game with
+sokol-shdc and lets the game import it as `shd_mine`.
+
+In the game, `enginex.fileio.useDefaultAssetRoot()` sets the asset folder: the `assets` folder of the
+source tree when it exists, else `assets` next to the executable, else `assets` in the working directory.
+`enginex.fileio.project_dir` is the folder the editor reads and writes.
+
+### Profiles
+
+`.profile` is decided at build time.
+
+| Profile | What is built |
+|---|---|
+| `.@"2d"` | The 2D canvas, Box2D, the editor's 2D Scene view. No `r3d`, `physics3d`, Jolt or glTF reader. |
+| `.@"3d"` | Everything. The editor hides components, pass kinds and tools that are 2D-only. |
+| `.both` | Everything, with nothing hidden. Use it for a 3D world with a 2D HUD. |
+
+A 2D project that names `enginex.r3d` or `enginex.physics3d` gets a compile error that says so. Its
+render graph loader refuses a `scene3d` pass and names the pass and the file. Components, pass kinds and
+material layouts carry a dims tag: a component sets `pub const scene_dims = .@"2d"` or `.@"3d"`, and the
+default is both. The editor's Add component list, Render Graph panel and toolbar follow the profile.
+
+## Use engineX in an existing game
+
+1. In the game folder, run `zig fetch --save git+https://github.com/talhaHavadar/engineX`, or add a
+   `.path` dependency named `enginex` to `build.zig.zon`.
+2. Call `enginex.addGame` in `build.zig`, as above.
+3. In `main.zig`, `const e = @import("enginex");` and start the app with `e.app.run`. The generated
+   game in `enginex init` is the shortest working example.
+
+The editor needs a few methods on the game type. See "Editor".
+
 ## Features
 
 - 2D rendering: a recorded frame drawn by a render graph that is a data file,
@@ -49,6 +146,8 @@ Dependencies are in `build.zig.zon` and are fetched by `zig build`.
 ## Layout
 
 ```
+build.zig       the build helper `addGame` and the steps of this repository
+build_game.zig  the implementation of the helper
 src/            the engine, root file src/enginex.zig
 examples/       example games, each with its own assets/ folder
   courier/      a 2D metroidvania
@@ -56,7 +155,8 @@ examples/       example games, each with its own assets/ folder
   boids/        a flocking simulation on the ECS
   physics3d/    a headless trace of Jolt bodies and characters
   split_demo/   one world drawn through two render graph outputs
-tools/          the ECS benchmark and the benchmark report comparer
+tools/          the `enginex` command line with its templates, the ECS benchmark and
+                the benchmark report comparer
 third_party/    single-header C libraries
 ```
 
@@ -84,10 +184,8 @@ arguments. Debug is the default build mode. Add `-Doptimize=ReleaseFast` for a
 release build.
 
 `zig build` installs every example to `zig-out/bin/`. An example finds its
-assets in `examples/<name>/assets` when you run it from the repository root, in
-`assets` when you run it from the example folder, and in
-`../../examples/<name>/assets` when you run it from `zig-out/bin`.
-`--assets=<dir>` overrides the search.
+assets in `examples/<name>/assets`, the folder the build gave it, wherever you
+run it from. `--assets=<dir>` overrides this.
 
 Scenes, prefabs and the render graph are read from disk in Debug builds, so you
 can edit them and restart. Release builds use copies embedded in the binary.
@@ -100,7 +198,7 @@ can edit them and restart. Release builds use copies embedded in the binary.
 | `-Dtarget=<triple>` | Cross-compile, for example `x86_64-windows-gnu`. |
 | `-Dbackend=default\|gl\|vulkan` | Graphics backend. `-Dgl=true` and `-Dvulkan=true` are shorthands. |
 | `-Deditor=<bool>` | Compile the scene editor and Dear ImGui. Default: true for Debug builds. |
-| `-Dprofile=<bool>` | Compile the profiler, the F3 overlay and `--bench`. Default: true. |
+| `-Dprofiler=<bool>` | Compile the profiler, the F3 overlay and `--bench`. Default: true. |
 | `-Ddet-math=<bool>` | `math.det` in portable Zig (true, default) or the builtins. |
 | `-Djolt-determinism=<bool>` | Build Jolt for cross-platform determinism. Default: true. |
 | `-Dentity64=<bool>` | 64-bit entity handles instead of 32-bit. |
@@ -204,12 +302,13 @@ when the graph is loaded. Each pass has a profiler zone `gfx.<pass name>`.
 ### Your own shader
 
 1. Write `src/shaders/mine.glsl` with `@vs`, `@fs` and `@program`, and add
-   `"mine"` to `shader_names` in `build.zig`.
+   `game.addShader(.{ .name = "mine", .source = "src/shaders/mine.glsl" })` to
+   `build.zig`.
 2. Register it before `app.run`, with the names and slots from the generated
-   `mine.glsl.zig`:
+   module:
 
 ```zig
-const shd = @import("shaders/mine.glsl.zig");
+const shd = @import("shd_mine");
 try gfx.registerEffect(.{
     .name = "mine",
     .kind = .fullscreen,
@@ -976,7 +1075,7 @@ if (comptime e.build_options.editor) {
     if (hasFlag(args, "editor")) return e.editor.run(app_game, app_config, .{
         .host = e.editor.Host.from(Game, &game),
         .scene_path = "scenes/chapter1.scene",
-        .source_dir = "examples/courier",
+        .source_dir = e.fileio.project_dir,
         .grid = 48,
     });
 }
@@ -991,6 +1090,17 @@ edit changes what other entities derive from (Courier's solids, zones, spawn
 points); the editor then
 rebuilds once the edit ends, not on every frame of a drag.
 Without `editorShapes` an entity shows as a point at its `Transform2D`.
+
+The editor moves, parents and places entities through the engine's `Transform2D`,
+`Transform3D` and `ChildOf` types. It finds them in the registry by type, so an
+alias is fine. A game that registers none of them can still edit fields.
+
+A scripted session (screenshots for docs, a smoke test) is a hook the game gives
+in `Options.script`: `.{ .ctx = &state, .step = step }`. The editor calls
+`step(ctx, session, frame)` once per frame. `session` is an `editor.Session`:
+`select`, `selectAndFrame`, `screenshot`, `openTab`, `scrollInspectorTo`, `setContext`,
+`openRowMenu`, `selectGraphTarget`, `setMaterialParam`, `quit` and the document through
+`session.doc()`. Courier's script is `examples/courier/editor_script.zig`.
 
 ### How it works
 
@@ -1015,7 +1125,8 @@ Without `editorShapes` an entity shows as a point at its `Transform2D`.
   camera). The Game view's size is the size the game records its frame for.
 - Screenshots (`gfx.requestScreenshot`) of an editor frame capture the whole
   window (Metal and GL).
-  `--editor-shots=<dir> --editor-select=<id>` plays a short scripted session and
+  `--editor-shots=<dir> --editor-select=<id>` plays Courier's scripted session
+  (`examples/courier/editor_script.zig`) and
   saves nine: default, selected, moved, a floor with its style (`--editor-floor=<id>`), a prefab
   tab (`--editor-prefab=<path>`), the Inspector on a capsule collider (`--editor-capsule=<id>`), the row
   menu of that entity with Open scene open, and a sub-scene tab (`--editor-subscene=<file>`, centred
@@ -1200,7 +1311,7 @@ function, add its inputs to the table generator, regenerate the table and run th
 
 ## Profiling
 
-F3 toggles the profiler overlay. `-Dprofile=false` compiles the profiler out.
+F3 toggles the profiler overlay. `-Dprofiler=false` compiles the profiler out.
 `--bench=<out.json>` with `--frames=N` and `--warmup=N` runs an example for a
 fixed number of frames and writes a report. The format is in `src/profiler.zig`.
 
@@ -1245,12 +1356,16 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-hero3d-render` | Point light shadows in screenshots. Needs a window and a GPU. |
 | `check-cross` | Compile the engine and the examples for Windows and Linux. |
 | `check-cross-c` | Compile sokol's C sources for Linux. Needs a Linux sysroot. |
-| `check-noprofile` | Compile Courier with `-Dprofile=false`. |
+| `test-2d` | The engine unit tests built with the 2D profile. |
+| `test-init` | Generate a 2D and a 3D game with `enginex init`, build, test and run each. |
+| `init` | `zig build init -- --2d <dir>`: write a new game. |
+| `check-noprofile` | Compile Courier with `-Dprofiler=false`. |
 | `linux-link` | Link for Linux, with `-Dtarget` and `-Dlinux-sysroot`. |
 
 Tests describe what the engine does through its public interface. The engine
-tests read two fixtures: a font in `src/testdata/fonts` and the hero3d models in
-`examples/hero3d/assets`.
+tests read two fixtures in `src/testdata`: a font and a small skinned model,
+`models/rig.glb`, made by `tools/make_rig.py`. The checks on the real hero3d
+models are in `zig build test-hero3d`.
 
 ## Platforms
 
