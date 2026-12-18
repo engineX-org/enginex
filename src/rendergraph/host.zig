@@ -62,6 +62,8 @@ pub const Mat = struct {
     /// The file on disk, when there is one; watched.
     path: ?[:0]u8,
     hash: u64,
+    /// Made from the engine's default text because no file or embedded copy existed: `save` writes it.
+    unsaved: bool = false,
 };
 
 pub const Host = struct {
@@ -176,7 +178,18 @@ pub const Host = struct {
         if (!try h.loadMaterial(name, diag)) return error.InvalidGraph;
     }
 
+    /// Like `ensureMaterial`, but a material that no file or embedded copy provides is made from
+    /// `fallback`, and the next `save` writes it next to the graph.
+    pub fn ensureMaterialOr(h: *Host, name: []const u8, fallback: [:0]const u8, diag: *schema.Diag) InitError!void {
+        if (h.findMaterial(name) != null) return;
+        if (!try h.loadMaterialOr(name, fallback, diag)) return error.InvalidGraph;
+    }
+
     fn loadMaterial(h: *Host, name: []const u8, diag: *schema.Diag) InitError!bool {
+        return h.loadMaterialOr(name, "", diag);
+    }
+
+    fn loadMaterialOr(h: *Host, name: []const u8, fallback: [:0]const u8, diag: *schema.Diag) InitError!bool {
         const disk = h.materialDiskPath(name);
         var keep_disk = false;
         defer if (!keep_disk) if (disk) |d| h.gpa.free(d);
@@ -193,6 +206,11 @@ pub const Host = struct {
         if (text == null) for (h.source.materials) |e| if (std.mem.eql(u8, e.name, name)) {
             text = try h.gpa.dupeSentinel(u8, e.text, 0);
         };
+        var from_fallback = false;
+        if (text == null and fallback.len > 0) {
+            text = try h.gpa.dupeSentinel(u8, fallback, 0);
+            from_fallback = true;
+        }
         const src = text orelse {
             diag.print("{s}: material '{s}': no such file{s}{s}\n", .{ h.source.name, name, if (disk != null) " at " else "", if (disk) |d| d else "" });
             return false;
@@ -215,7 +233,7 @@ pub const Host = struct {
             mat.deinit();
             return false;
         };
-        try h.mats.append(h.gpa, .{ .mat = mat, .path = disk, .hash = hash });
+        try h.mats.append(h.gpa, .{ .mat = mat, .path = disk, .hash = hash, .unsaved = from_fallback and disk != null });
         keep_disk = true;
         return true;
     }
@@ -334,7 +352,8 @@ pub const Host = struct {
 
     // ------------------------------------------------------------------ edits of the panel
 
-    fn passMut(h: *Host, pass: usize) *schema.Pass {
+    /// The pass of the graph in memory, for edits that the caller plans again afterwards.
+    pub fn passMut(h: *Host, pass: usize) *schema.Pass {
         return @constCast(&h.parsed.graph.passes[pass]);
     }
 
@@ -416,7 +435,21 @@ pub const Host = struct {
         if (targets.len > max_targets) return false;
         var old: [max_targets]u8 = undefined;
         for (targets, 0..) |t, i| old[i] = t.samples;
-        var moved: [max_targets]bool = @splat(false);
+        h.applySamples(target, samples);
+        h.diag.reset();
+        if (!h.recompile(&.{})) {
+            for (targets, 0..) |*t, i| t.samples = old[i];
+            return false;
+        }
+        h.dirty = true;
+        return true;
+    }
+
+    /// `setSamples` without planning again: the caller does that and undoes the counts when the plan
+    /// is refused. At most 64 targets.
+    pub fn applySamples(h: *Host, target: usize, samples: u8) void {
+        const targets: []schema.Target = @constCast(h.parsed.graph.targets);
+        var moved: [64]bool = @splat(false);
         moved[target] = true;
         targets[target].samples = samples;
         var changed = true;
@@ -444,13 +477,6 @@ pub const Host = struct {
                 }
             }
         }
-        h.diag.reset();
-        if (!h.recompile(&.{})) {
-            for (targets, 0..) |*t, i| t.samples = old[i];
-            return false;
-        }
-        h.dirty = true;
-        return true;
     }
 
     fn targetIndex(h: *const Host, name: []const u8) ?usize {
@@ -518,6 +544,15 @@ pub const Host = struct {
         if (!h.source.write(path, text)) return error.WriteFailed;
         h.last_hash = std.hash.Wyhash.hash(0, text);
         h.dirty = false;
+        for (h.mats.items) |*mt| {
+            if (!mt.unsaved) continue;
+            const mp = mt.path orelse continue;
+            const mtext = try mt.mat.text(h.gpa);
+            defer h.gpa.free(mtext);
+            if (!h.source.write(mp, mtext)) return error.WriteFailed;
+            mt.hash = std.hash.Wyhash.hash(0, mtext);
+            mt.unsaved = false;
+        }
     }
 
     /// Writes a material to its file and remembers the new content, so it does not reload.
