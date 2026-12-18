@@ -306,6 +306,7 @@ pub fn main(init_: std.process.Init) !void {
         };
         std.process.exit(0);
     }
+    if (hasFlag(args, "editor-ids")) std.process.exit(@import("ids_check.zig").run());
     if (hasFlag(args, "scene-check")) {
         const bad = game.check(e.fileio.alloc);
         if (bad == 0) std.debug.print("hero3d: scene and prefabs are canonical\n", .{});

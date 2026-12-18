@@ -82,8 +82,8 @@ pub fn draw(g: *Game, alpha: f32) void {
     const cv = gfx.layer("world");
     cv.lit = true;
     const w = &g.world;
-    const hero = g.hero();
-    const ppos = placed(hero.k.g.*, w.get(PrevTransform2D, g.hero_e).?.*, alpha);
+    const hero = g.heroOpt();
+    const ppos = if (hero) |hr| placed(hr.k.g.*, w.get(PrevTransform2D, g.hero_e).?.*, alpha) else Vec2{};
 
     // Light shafts over the outpost (additive, z -4).
     cv.z = -4;
@@ -232,11 +232,11 @@ pub fn draw(g: *Game, alpha: f32) void {
 
     // z 0: the hook rope (drawn by the root node, so first), rings, then bodies.
     cv.z = 0;
-    if (hero.h.anchor) |a| {
-        const o = ppos.add(v2(-hero.h.facing * 6, -46));
+    if (hero) |hr| if (hr.h.anchor) |a| {
+        const o = ppos.add(v2(-hr.h.facing * 6, -46));
         cv.line(o, a, INK, 9);
         cv.line(o, a, Color.hex("e2672b"), 5);
-    }
+    };
     const ring_tex = gfx.texture("art/props/ring.png");
     ring_list.clear();
     var rit = w.query(.{ Global, comps.Ring, ?SceneId, ?comps.Spawned }).chunks();
@@ -257,7 +257,7 @@ pub fn draw(g: *Game, alpha: f32) void {
         for (ch.slice(Global), 0..) |rt, i| bridge_ring_list.add(order.keyAt(sids, sps, i), rt.pos);
     }
     for (bridge_ring_list.sorted()) |it| cv.line(it.p.add(v2(0, -200)), it.p.add(v2(0, -26)), INK, 4);
-    hero.h.draw(w.get(Scarf, g.hero_e).?, cv, ppos, lift);
+    if (hero) |hr| hr.h.draw(w.get(Scarf, g.hero_e).?, cv, ppos, lift);
     enemy_list.clear();
     var eit = w.query(.{ Global, PrevTransform2D, Enemy, ?SceneId, ?comps.Spawned }).chunks();
     while (eit.next()) |ch| {
@@ -336,7 +336,7 @@ pub fn draw(g: *Game, alpha: f32) void {
 
     // ---------------------------------------------------------------- foreground + post
     g.fg.draw(gfx.layer("fg"), cam, vs, Color.white.lerp(Color.rgb(0.7, 0.75, 0.85), mine_k));
-    const low: f32 = if (hero.h.hp == 1) 1.0 else 0.0;
+    const low: f32 = if (hero != null and hero.?.h.hp == 1) 1.0 else 0.0;
     set("post.danger", low * (0.55 + 0.45 * @sin(g.alarm_t * 4.0)));
     const hero_screen = ppos.add(v2(0, -44)).sub(cam).add(vs.scale(0.5));
     set("post.hero_uv", v2(hero_screen.x / vs.x, hero_screen.y / vs.y));

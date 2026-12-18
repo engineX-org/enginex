@@ -38,6 +38,7 @@ const enemy_mod = @import("enemy.zig");
 const Enemy = enemy_mod.Enemy;
 const scene_load = @import("scene_load.zig");
 const editor_support = @import("editor_support.zig");
+const editor_context = @import("editor_context.zig");
 const Scarf = @import("scarf.zig").Scarf;
 const Foreground = @import("foreground.zig").Foreground;
 const scene = e.scene;
@@ -185,6 +186,7 @@ pub const Game = struct {
     pub const editorShapes = editor_support.shapes;
     pub const editorData = editor_support.data;
     pub const editorDataChanged = editor_support.dataChanged;
+    pub const editorContext = editor_context.set;
 
     pub fn create(g: *Game) void {
         controls.setup();
@@ -256,8 +258,8 @@ pub const Game = struct {
     /// Finds what the scene built: the hero and its lights, the camera rig. The game does not make
     /// them, it only looks them up (by component or by name).
     fn buildEntities(g: *Game) void {
-        g.halo_e = g.find("halo");
-        g.heal_e = g.find("heal glow");
+        g.halo_e = g.findOpt("halo") orelse ecs.Entity.null_entity;
+        g.heal_e = g.findOpt("heal glow") orelse ecs.Entity.null_entity;
         const cam0 = g.findCameras();
 
         _ = g.spawn(.{
@@ -284,15 +286,16 @@ pub const Game = struct {
         return g.spawn(.{ Transform2D{ .pos = at }, comps.Light{ .color = color, .energy = energy, .size = size } });
     }
 
-    /// The entity the scene called `name`; the game stops when the scene does not have it.
-    pub fn find(g: *Game, name: []const u8) ecs.Entity {
+    /// The entity the scene called `name`, or null: a scene opened alone in the editor may lack the
+    /// hero's lights and the camera rig.
+    pub fn findOpt(g: *Game, name: []const u8) ?ecs.Entity {
         var it = g.world.query(.{scene.Name}).chunks();
         while (it.next()) |ch| {
             for (ch.entities(), ch.slice(scene.Name)) |ent, n| {
                 if (std.mem.eql(u8, n.str, name)) return ent;
             }
         }
-        std.debug.panic("the scene has no entity named \"{s}\"", .{name});
+        return null;
     }
 
     /// An enemy made during play (the escape troopers); the ones of the level come from the scene.
@@ -358,6 +361,21 @@ pub const Game = struct {
         return .{ .seq = g.spawn_seq };
     }
 
+    /// Whether the scene has a hero. A scene opened on its own in the editor (a mine, an outpost)
+    /// may have none; the hero's work and the camera rig's are skipped then.
+    pub fn hasHero(g: *const Game) bool {
+        return !g.hero_e.isNull();
+    }
+
+    pub fn heroOpt(g: *Game) ?HeroRef {
+        return if (g.hasHero()) g.hero() else null;
+    }
+
+    /// Freezes or frees the hero's controls (dialogue, title, end card). Nothing without a hero.
+    fn freezeHero(g: *Game, frozen: bool) void {
+        if (g.heroOpt()) |hr| hr.h.frozen = frozen;
+    }
+
     /// The hero's components, for plain code (story, camera, probes, enemies).
     pub fn hero(g: *Game) HeroRef {
         const w = &g.world;
@@ -368,6 +386,7 @@ pub const Game = struct {
     }
 
     pub fn heroPos(g: *Game) Vec2 {
+        if (!g.hasHero()) return .{};
         return g.world.get(comps.GlobalTransform2D, g.hero_e).?.pos;
     }
 
@@ -437,17 +456,17 @@ pub const Game = struct {
         g.fade_a = 0;
         g.ui.menu.showTitle(g);
         g.hudVisible(false);
-        g.hero().h.frozen = true;
+        g.freezeHero(true);
     }
 
     pub fn startGame(g: *Game) void {
         if (g.ui.menu.mode != .hidden) g.ui.menu.hide(g);
-        g.world.get(camera.Camera2D, g.cam_title).?.enabled = false;
+        if (!g.cam_title.isNull()) g.world.get(camera.Camera2D, g.cam_title).?.enabled = false;
         g.snapCamera(-150);
         g.hudVisible(true);
         g.state = .play;
         g.tweens.to(&g.fade_a, 0, 1.2, 0);
-        g.hero().h.frozen = false;
+        g.freezeHero(false);
         g.setObjective("Report to Prefect Vael.");
         g.tweens.call(1.0, g.cb(.area_outpost));
         g.musicPlay("outpost");
@@ -460,7 +479,7 @@ pub const Game = struct {
         g.dlg_i = 0;
         g.dlg_done = done;
         g.state = .dialog;
-        g.hero().h.frozen = true;
+        g.freezeHero(true);
         g.nextLine();
     }
 
@@ -468,7 +487,7 @@ pub const Game = struct {
         if (g.dlg_i >= g.dlg_queue.len) {
             g.dlg_open = false;
             g.state = .play;
-            g.hero().h.frozen = false;
+            g.freezeHero(false);
             const d = g.dlg_done;
             g.dlg_done = .none;
             g.dialogDone(d);
@@ -597,7 +616,7 @@ pub const Game = struct {
 
     pub fn takeRelic(g: *Game, ent: ecs.Entity) void {
         g.destroyLater(ent);
-        g.hero().h.has_grapple = true;
+        if (g.heroOpt()) |hr| hr.h.has_grapple = true;
         g.sfx("relic", 0);
         g.shake(0.3);
         g.say(&RELIC, .relic);
@@ -631,7 +650,7 @@ pub const Game = struct {
     fn endCard(g: *Game) void {
         g.state = .end;
         g.hudVisible(false);
-        g.hero().h.frozen = true;
+        g.freezeHero(true);
         g.tweens.to(&g.fade_a, 0.85, 1.5, 0);
         g.end_visible = true;
         const secs: i32 = @intFromFloat(g.play_time);
@@ -683,7 +702,7 @@ pub const Game = struct {
         if (g.in_play) {
             const zs = prof.zone("game.story");
             defer zs.end();
-            if (!g.flags.heal_hint and g.hero().h.ember >= player_mod.HEAL_COST) {
+            if (!g.flags.heal_hint and g.hasHero() and g.hero().h.ember >= player_mod.HEAL_COST) {
                 g.flags.heal_hint = true;
                 g.toast("Your ember glows. Hold  F  (Q · B) while standing to heal.", 5.0);
             }
@@ -723,14 +742,14 @@ pub const Game = struct {
     fn updateWorldState(g: *Game) void {
         const cam = camera.current(&g.world).eye();
         g.mine_k = m.clamp01((cam.y - level.MINE_TOP_Y * T) / (4.0 * T) + 0.5);
-        g.world.get(comps.Light, g.halo_e).?.energy = m.lerp(0.14, 0.42, g.mine_k);
+        if (!g.halo_e.isNull()) g.world.get(comps.Light, g.halo_e).?.energy = m.lerp(0.14, 0.42, g.mine_k);
         g.updateAudio(g.mine_k);
     }
 
     /// While the alarm sounds, rocks start falling ahead of the hero in the
     //mine.
     fn spawnRocks(g: *Game, delta: f32) void {
-        const hr = g.hero();
+        const hr = g.heroOpt() orelse return;
         const pp = hr.pos();
         const in_mine = pp.y > 25.0 * T and pp.x > 83.0 * T;
         if (g.alarm and in_mine and g.state == .play) {
@@ -747,7 +766,10 @@ pub const Game = struct {
 
     fn updatePrompt(g: *Game) void {
         var t: []const u8 = "";
-        const hr = g.hero();
+        const hr = g.heroOpt() orelse {
+            g.prompt = t;
+            return;
+        };
         if (g.state == .play and hr.h.has_grapple and hr.h.anchor == null) {
             const o = hr.pos().add(player_mod.CHEST);
             var it = g.world.query(.{ comps.GlobalTransform2D, comps.Ring }).chunks();
@@ -785,7 +807,7 @@ pub const Game = struct {
     pub fn lightCheckpoint(g: *Game, c: *comps.Checkpoint) void {
         c.active = true;
         g.current_cp = c.id;
-        g.hero().h.healFull();
+        if (g.heroOpt()) |hr| hr.h.healFull();
         if (c.lantern) {
             g.addLater(c.light, comps.LightFade{ .to = 1.2, .dur = 0.5 });
             g.sfx("checkpoint", 0);
@@ -874,7 +896,7 @@ pub const Game = struct {
             .ramp = .{ .{ .at = 0, .c = Color.rgba(1.0, 0.7, 0.35, 1.0) }, .{ .at = 1, .c = Color.rgba(0.4, 0.4, 0.5, 0.0) }, .{ .at = 1, .c = Color.transparent } },
             .z = 4,
         }, at);
-        g.hero().h.gainEmber(g, 1.5);
+        if (g.heroOpt()) |hr| hr.h.gainEmber(g, 1.5);
         g.sfx("kill", -4.0);
     }
 
@@ -882,7 +904,7 @@ pub const Game = struct {
     // secrets
 
     pub fn healCharge(g: *Game, at_feet: Vec2, k: f32) void {
-        g.world.get(comps.Light, g.heal_e).?.energy = k * 1.6;
+        if (!g.heal_e.isNull()) g.world.get(comps.Light, g.heal_e).?.energy = k * 1.6;
         if (k > 0 and g.rng.randf() < 0.5) {
             g.emit(.{
                 .one_shot = true,
@@ -903,7 +925,7 @@ pub const Game = struct {
         g.sfx("heal", 0);
         g.shake(0.15);
         g.sparks(at_feet.add(v2(0, -40)), 0);
-        g.world.get(comps.Light, g.heal_e).?.energy = 0;
+        if (!g.heal_e.isNull()) g.world.get(comps.Light, g.heal_e).?.energy = 0;
     }
 
     fn hitBreakable(g: *Game, be: ecs.Entity, w: *comps.Breakable) void {
@@ -936,9 +958,10 @@ pub const Game = struct {
 
     pub fn takeVessel(g: *Game, ent: ecs.Entity) void {
         g.destroyLater(ent);
-        const h = g.hero().h;
-        h.max_hp += 1;
-        h.healFull();
+        if (g.heroOpt()) |hr| {
+            hr.h.max_hp += 1;
+            hr.h.healFull();
+        }
         g.sfx("relic", 0);
         g.shake(0.3);
         g.say(&VESSEL, .none);
@@ -954,15 +977,17 @@ pub const Game = struct {
     /// camera and the gameplay camera. Returns where they start (the view centre the file gives
     /// them, inside the world limits). Nothing is moved here, so the editor's world is the file.
     fn findCameras(g: *Game) Vec2 {
-        g.cam_anchor = g.find("title anchor");
-        g.cam_title = g.find("title camera");
-        g.cam_main = g.find("main camera");
+        g.cam_anchor = g.findOpt("title anchor") orelse ecs.Entity.null_entity;
+        g.cam_title = g.findOpt("title camera") orelse ecs.Entity.null_entity;
+        g.cam_main = g.findOpt("main camera") orelse ecs.Entity.null_entity;
+        if (g.cam_main.isNull()) return .{};
         return g.world.get(Transform2D, g.cam_main).?.pos;
     }
 
     /// Hard reset of the gameplay camera (start, respawn): it jumps to `look_up` px above the hero and
     /// the view cuts to it.
     fn snapCamera(g: *Game, look_up: f32) void {
+        if (g.cam_main.isNull()) return;
         const follow = g.world.get(camera.Follow, g.cam_main).?;
         follow.offset.y = look_up;
         camera.snap(&g.world);
@@ -975,9 +1000,10 @@ pub const Game = struct {
         const w = &g.world;
         if (g.state == .title) {
             // The title camera glides to a point that slowly sweeps along the street.
-            w.get(Transform2D, g.cam_anchor).?.pos = v2((24.0 + 20.0 * @sin(g.real_t * 0.035)) * T, 6.6 * T);
+            if (!g.cam_anchor.isNull()) w.get(Transform2D, g.cam_anchor).?.pos = v2((24.0 + 20.0 * @sin(g.real_t * 0.035)) * T, 6.6 * T);
             return;
         }
+        if (!g.hasHero() or g.cam_main.isNull()) return;
         const p = g.hero();
         w.get(camera.Facing, g.hero_e).?.dir = p.h.facing;
         w.get(camera.Follow, g.cam_main).?.offset.y = if (p.vel().y > 600.0) LOOK_DOWN_WHEN_FALLING else LOOK_UP;
@@ -1091,6 +1117,7 @@ pub const Game = struct {
 
     pub fn render(g: *Game, alpha: f32) void {
         render_mod.draw(g, alpha);
+        if (comptime e.build_options.editor) editor_context.draw();
         ui.draw(g);
     }
 };

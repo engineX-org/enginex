@@ -389,6 +389,8 @@ const GameRes = ecs.ResMut(game_mod.GameRef);
 /// `.update`: every enemy's state machine, in spawn order.
 pub fn enemyThink(q: ecs.Query(.{ *Enemy, *Transform2D, *comps.GlobalTransform2D, *Body2D, *CharacterState2D }), gr: GameRes) void {
     const g = gr.get().g;
+    // Enemies watch the hero; a scene without one has nothing for them to do.
+    if (!g.hasHero()) return;
     const dt = q.world.dt;
     var it = q.chunks();
     while (it.next()) |ch| {

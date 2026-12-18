@@ -76,21 +76,7 @@ pub fn load(g: *Game) void {
     g.scene_loaded = loaded catch |err|
         std.debug.panic("cannot load {s}: {s}\n{s}", .{ types.scene_path, @errorName(err), diag.message() });
     finalize(g, &g.scene_loaded.?);
-    ensureStage(g);
     spawnPlanks(g);
-}
-
-/// A scene that has no hero (an editor tab on `outpost.scene`, a prefab tab) still needs one, and a
-/// camera, for the game to run. They come from `scenes/stage.scene` as entities without scene ids, so
-/// they are not part of the tab and are never saved.
-fn ensureStage(g: *Game) void {
-    const w = &g.world;
-    if (w.query(.{comps.Player}).count() > 0) return;
-    var diag: scene.Diag = .{};
-    _ = scene.instantiate(w, &g.prefabs, "scenes/stage.scene", .{ .diag = &diag }) catch |err|
-        std.debug.panic("cannot instantiate scenes/stage.scene: {s}\n{s}", .{ @errorName(err), diag.message() });
-    var it = w.query(.{comps.Player}).chunks();
-    while (it.next()) |ch| for (ch.entities()) |ent| finalizePlayer(g, ent);
 }
 
 pub fn unload(g: *Game) void {
@@ -160,6 +146,31 @@ fn finalize(g: *Game, res: *const scene.LoadResult) void {
     const terrain = Terrain.setup(specs.items);
     for (terrain_ents.items, terrain.shapes.items) |ent, shape| w.get(comps.TerrainArt, ent).?.* = shape;
     g.fg = Foreground.setup(specs.items);
+}
+
+/// What the editor's context preview needs of a loaded scene, and nothing of the game's own state:
+/// pixel rectangles of solids and hazards, sprites, and the terrain's shapes. The rectangles of
+/// backdrops go to `backdrops`.
+pub fn finalizeContext(w: *ecs.World, res: *const scene.LoadResult, backdrops: *std.ArrayList(Rect)) void {
+    var specs: std.ArrayList(@import("terrain.zig").Spec) = .empty;
+    defer specs.deinit(alloc);
+    var terrain_ents: std.ArrayList(ecs.Entity) = .empty;
+    defer terrain_ents.deinit(alloc);
+    for (res.entities) |ent| {
+        if (w.get(comps.Solid, ent)) |s| {
+            s.rect = level.rpx(s.tiles);
+            if (w.get(comps.Terrain, ent)) |t| {
+                specs.append(alloc, .{ .r = s.tiles, .style = terrain_mod.style(t.style) }) catch @panic("oom");
+                terrain_ents.append(alloc, ent) catch @panic("oom");
+            }
+        }
+        if (w.get(comps.Hazard, ent)) |h| h.rect = level.rpx(h.tiles);
+        if (w.get(comps.Sprite, ent)) |sp| finalizeSprite(sp);
+        if (w.get(comps.Backdrop, ent)) |b| backdrops.append(alloc, level.rpx(b.rect)) catch @panic("oom");
+    }
+    var terrain = Terrain.setup(specs.items);
+    defer terrain.shapes.deinit(alloc);
+    for (terrain_ents.items, terrain.shapes.items) |ent, shape| w.get(comps.TerrainArt, ent).?.* = shape;
 }
 
 /// The world position of an entity from the local transforms up its chain (the globals are not

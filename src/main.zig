@@ -252,6 +252,9 @@ pub fn main(init_: std.process.Init) !void {
                     .select = if (argValue(args, "editor-select")) |s| std.fmt.parseInt(u32, s, 10) catch null else null,
                     .floor = if (argValue(args, "editor-floor")) |s| std.fmt.parseInt(u32, s, 10) catch 1 else 1,
                     .prefab = argValue(args, "editor-prefab") orelse "prefabs/lantern.scene",
+                    .capsule = if (argValue(args, "editor-capsule")) |s| std.fmt.parseInt(u32, s, 10) catch 5 else 5,
+                    .sub_scene = argValue(args, "editor-subscene") orelse "scenes/mine.scene",
+                    .sub_focus = if (argValue(args, "editor-subfocus")) |s| std.fmt.parseInt(u32, s, 10) catch 0 else 0,
                 } else null,
             }));
         }

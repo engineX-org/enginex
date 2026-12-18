@@ -24,17 +24,24 @@ fn afterChange(ed: *Editor, from: usize) void {
             return;
         }
     }
-    // First time here: a prefab tab shows its one instance, framed.
+    // First time here: a prefab tab shows its one instance, framed; a scene tab starts on what it holds.
     if (ed.doc.selected) |s| {
         viewport.focusEntity(ed, s, true);
         focus.finish(&ed.cam, &ed.cam_move);
-    }
+    } else ed.cam_placed = false;
 }
 
 /// Opens `path` in a tab, or switches to its tab.
 pub fn open(ed: *Editor, path: []const u8) void {
     const from = ed.doc.active_tab;
     const idx = ed.doc.openTab(path) catch |err| return ed.report("open", err);
+    if (idx != from) afterChange(ed, from);
+}
+
+/// Opens the `index`th file behind entity `sid` (`Doc.sceneFilesOf`) in a tab, framed like `open`.
+pub fn openSceneOf(ed: *Editor, sid: u32, index: usize) doc_mod.Error!void {
+    const from = ed.doc.active_tab;
+    const idx = try ed.doc.openSceneOf(sid, index);
     if (idx != from) afterChange(ed, from);
 }
 

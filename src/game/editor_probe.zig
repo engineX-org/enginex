@@ -149,6 +149,71 @@ pub fn run(g: *Game) u8 {
     d.switchTab(0) catch check(false, "switch back to the scene");
     same(&d, file, "the scene is unchanged after a visit to a prefab tab");
 
+    checkRows(&d);
+    checkSubScenes(g, &d, file);
+
     if (failures == 0) std.debug.print("editor probe: ok\n", .{});
     return if (failures == 0) 0 else 1;
+}
+
+fn expectFiles(d: *editor.Doc, sid: u32, want: []const []const u8, comptime what: []const u8) void {
+    const files = d.sceneFilesOf(sid) catch {
+        check(false, what ++ " (no files)");
+        return;
+    };
+    var ok = files.len == want.len;
+    if (ok) for (want, files.slice()) |w, got| {
+        ok = ok and std.mem.eql(u8, w, got);
+    };
+    check(ok, what);
+    if (!ok) for (files.slice()) |f| std.debug.print("  got {s}\n", .{f});
+}
+
+fn tagIs(d: *editor.Doc, sid: u32, want: ?[]const u8, comptime what: []const u8) void {
+    const ent = d.entity(sid) orelse return check(false, what ++ " (no entity)");
+    const got = d.rowTag(ent);
+    check((got == null and want == null) or (got != null and want != null and std.mem.eql(u8, got.?, want.?)), what);
+    if (got) |t| if (want == null or !std.mem.eql(u8, t, want.?)) std.debug.print("  got {s}\n", .{t});
+}
+
+/// The Hierarchy's row tags and the files behind a row, on chapter1.scene: the stage (#4), the hero in
+/// it (#5), a node of the hero's own file inside it (#164, the eye glint) and a plain entity.
+fn checkRows(d: *editor.Doc) void {
+    tagIs(d, 4, "instance", "row tag of the stage instance");
+    tagIs(d, 5, "hero.scene", "row tag of the hero nested in the stage");
+    tagIs(d, 164, "node", "row tag of a node of the hero inside the stage");
+    expectFiles(d, 4, &.{ "scenes/stage.scene", "scenes/chapter1.scene" }, "files behind the stage instance");
+    expectFiles(d, 5, &.{ "prefabs/hero.scene", "scenes/stage.scene", "scenes/chapter1.scene" }, "files behind the nested hero");
+    expectFiles(d, 164, &.{ "prefabs/hero.scene", "scenes/stage.scene", "scenes/chapter1.scene" }, "files behind a node inside the hero");
+}
+
+/// A scene opened in a tab shows exactly its file: nothing is added to it, and the game's systems and
+/// drawing cope without a hero or a camera. Each sub-scene is loaded alone, played and drawn.
+fn checkSubScenes(g: *Game, d: *editor.Doc, chapter: []const u8) void {
+    for ([_][]const u8{ "scenes/mine.scene", "scenes/outpost.scene", "scenes/backdrop.scene" }) |path| {
+        _ = d.openTab(path) catch {
+            check(false, "open a sub-scene in a tab");
+            continue;
+        };
+        var buf: [96]u8 = undefined;
+        const full = std.fmt.bufPrintSentinel(&buf, "src/game/{s}", .{path}, 0) catch unreachable;
+        const on_disk = e.fileio.readFile(full);
+        if (on_disk) |bytes| {
+            defer e.fileio.alloc.free(bytes);
+            same(d, bytes, "a sub-scene's tab is exactly its file");
+        } else check(false, "read the sub-scene file");
+        // Everything in the world but the game's own effects belongs to the file: no hero, no camera rig.
+        check(!g.hasHero(), "a sub-scene has no hero of its own");
+        check(g.world.query(.{comps.Player}).count() == 0, "no hero entity is added to a sub-scene");
+        check(g.world.query(.{e.camera.Camera2D}).count() == 0, "no camera entity is added to a sub-scene");
+        d.play() catch check(false, "play a sub-scene");
+        for (0..120) |_| g.physicsTick(1.0 / 60.0, 1.0 / 60.0);
+        for (0..3) |_| {
+            e.gfx.beginFrame();
+            g.render(0.5);
+        }
+        d.stop();
+        d.switchTab(0) catch check(false, "back to the chapter");
+        same(d, chapter, "the chapter is unchanged after a visit to a sub-scene");
+    }
 }

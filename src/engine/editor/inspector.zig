@@ -23,6 +23,54 @@ const Editor = state.Editor;
 const accent = ig.v4(1.0, 0.72, 0.25, 1.0);
 const dim = ig.v4(0.6, 0.6, 0.65, 1.0);
 
+/// While set, every widget label reports the ID it has in the current ID stack, so a test can
+/// find two widgets of one frame that share one (`id_check.zig`). Null in the editor.
+pub var id_probe: ?*IdProbe = null;
+
+pub const IdProbe = struct {
+    gpa: std.mem.Allocator,
+    seen: std.AutoHashMapUnmanaged(c.ImGuiID, Where) = .empty,
+    duplicates: u32 = 0,
+    first: [320]u8 = undefined,
+    first_len: usize = 0,
+    /// Where the widget being drawn sits: the component and the dotted path of its field.
+    comp: []const u8 = "",
+    path: []const u8 = "",
+
+    pub const Where = struct { text: [96]u8 = undefined, len: usize = 0 };
+
+    pub fn deinit(p: *IdProbe) void {
+        p.seen.deinit(p.gpa);
+    }
+
+    /// Starts a frame: IDs only have to differ within one.
+    pub fn beginFrame(p: *IdProbe) void {
+        p.seen.clearRetainingCapacity();
+    }
+
+    fn note(p: *IdProbe, label: []const u8, id: c.ImGuiID) void {
+        var w: Where = .{};
+        const t = std.fmt.bufPrint(&w.text, "{s}.{s} {s}", .{ p.comp, p.path, label }) catch &w.text;
+        w.len = t.len;
+        const got = p.seen.getOrPut(p.gpa, id) catch return;
+        if (!got.found_existing) {
+            got.value_ptr.* = w;
+            return;
+        }
+        p.duplicates += 1;
+        if (p.first_len == 0) {
+            const msg = std.fmt.bufPrint(&p.first, "[{s}] and [{s}] share ID {x}", .{ got.value_ptr.text[0..got.value_ptr.len], w.text[0..w.len], id }) catch &p.first;
+            p.first_len = msg.len;
+        }
+    }
+};
+
+/// A widget label. Under a probe it records the ID the label has in the current ID stack.
+inline fn lbl(label: [:0]const u8) [*c]const u8 {
+    if (id_probe) |p| p.note(label, c.igGetID(label.ptr));
+    return label.ptr;
+}
+
 /// What the field widgets of one component need to know.
 const Ctx = struct {
     ed: *Editor,
@@ -66,7 +114,7 @@ pub fn draw(ed: *Editor) void {
     }
     if (!editable) c.igBeginDisabled(true);
     c.igSetNextItemWidth(-60);
-    if (c.igInputTextWithHint("##name", "name", &name_buf, name_buf.len, c.ImGuiInputTextFlags_EnterReturnsTrue)) {
+    if (c.igInputTextWithHint(lbl("##name"), "name", &name_buf, name_buf.len, c.ImGuiInputTextFlags_EnterReturnsTrue)) {
         ed.report("rename", doc.rename(sid, std.mem.sliceTo(&name_buf, 0)));
     }
     c.igSameLine();
@@ -205,17 +253,7 @@ fn drawComponent(ed: *Editor, sid: u32, e: Entity, entry: usize, en: *const scen
     defer doc.freeBytes(before);
 
     if (ctx.readonly) c.igBeginDisabled(true);
-    if (c.igBeginTable("fields", 3, c.ImGuiTableFlags_Resizable | c.ImGuiTableFlags_SizingStretchProp | c.ImGuiTableFlags_NoSavedSettings)) {
-        c.igTableSetupColumnEx("name", c.ImGuiTableColumnFlags_WidthStretch, 0.42, 0);
-        c.igTableSetupColumnEx("value", c.ImGuiTableColumnFlags_WidthStretch, 0.58, 0);
-        c.igTableSetupColumnEx("revert", c.ImGuiTableColumnFlags_WidthFixed, 22, 0);
-        for (en.fields.fields) |*f| {
-            if (!fields.shown(&en.fields, live, f)) continue;
-            ctx.path_len = 0;
-            drawField(&ctx, f, live[f.offset..][0..f.size], true);
-        }
-        c.igEndTable();
-    }
+    drawFieldTable(&ctx, en, live);
     if (ctx.readonly) c.igEndDisabled();
 
     if (ctx.changed) {
@@ -223,6 +261,31 @@ fn drawComponent(ed: *Editor, sid: u32, e: Entity, entry: usize, en: *const scen
         var lb: [64]u8 = undefined;
         doc.commit(sid, entry, before, active, ig.labelf(&lb, "Edit {s}", .{en.name})) catch |err| console.err("edit: {s}", .{@errorName(err)});
     }
+}
+
+/// The table of a component's fields, three columns: name, value, revert.
+fn drawFieldTable(ctx: *Ctx, en: *const scene.Entry, live: []u8) void {
+    if (id_probe) |p| p.comp = en.name;
+    if (!c.igBeginTable("fields", 3, c.ImGuiTableFlags_Resizable | c.ImGuiTableFlags_SizingStretchProp | c.ImGuiTableFlags_NoSavedSettings)) return;
+    c.igTableSetupColumnEx("name", c.ImGuiTableColumnFlags_WidthStretch, 0.42, 0);
+    c.igTableSetupColumnEx("value", c.ImGuiTableColumnFlags_WidthStretch, 0.58, 0);
+    c.igTableSetupColumnEx("revert", c.ImGuiTableColumnFlags_WidthFixed, 22, 0);
+    for (en.fields.fields) |*f| {
+        if (!fields.shown(&en.fields, live, f)) continue;
+        ctx.path_len = 0;
+        drawField(ctx, f, live[f.offset..][0..f.size], true);
+    }
+    c.igEndTable();
+}
+
+/// Draws the fields of component `entry` as the Inspector does, from `bytes` (a value of the
+/// component, edited in place), for tests: no entity, no prefab.
+pub fn drawEntryFields(ed: *Editor, entry: usize, bytes: []u8) void {
+    const en = &ed.doc.reg.entries[entry];
+    var ctx: Ctx = .{ .ed = ed, .sid = 0, .e = Entity.null_entity, .entry = entry, .prefab = false, .readonly = false };
+    c.igPushIDInt(@intCast(entry));
+    drawFieldTable(&ctx, en, bytes);
+    c.igPopID();
 }
 
 fn pushPath(ctx: *Ctx, name: []const u8) usize {
@@ -265,6 +328,7 @@ fn drawField(ctx: *Ctx, f: *const Field, bytes: []u8, top: bool) void {
     _ = top;
     const old_len = pushPath(ctx, f.name);
     defer ctx.path_len = old_len;
+    if (id_probe) |p| p.path = ctx.path[0..ctx.path_len];
     c.igPushIDInt(@intCast(f.offset));
     c.igPushID(f.name.ptr);
     defer {
@@ -283,7 +347,7 @@ fn drawField(ctx: *Ctx, f: *const Field, bytes: []u8, top: bool) void {
     switch (f.kind) {
         .@"struct" => {
             if (overridden) c.igPushStyleColorImVec4(c.ImGuiCol_Text, accent);
-            const open = c.igTreeNodeEx(label.ptr, c.ImGuiTreeNodeFlags_DefaultOpen | c.ImGuiTreeNodeFlags_SpanFullWidth);
+            const open = c.igTreeNodeEx(lbl(label), c.ImGuiTreeNodeFlags_DefaultOpen | c.ImGuiTreeNodeFlags_SpanFullWidth);
             if (overridden) c.igPopStyleColor();
             if (open) {
                 for (f.fields) |*sf| {
@@ -536,35 +600,35 @@ fn defaultAssetExists(path: []const u8) bool {
 /// One value widget. Returns true when the bytes changed.
 fn widget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
     switch (f.kind) {
-        .bool => return c.igCheckbox("##v", @ptrCast(bytes.ptr)),
+        .bool => return c.igCheckbox(lbl("##v"), @ptrCast(bytes.ptr)),
         .int => return intWidget(f, bytes),
         .float => {
             if (f.size == 8) {
                 var v: f64 = fields.readFloat(f, bytes);
-                const ch = c.igDragScalarEx("##v", c.ImGuiDataType_Double, &v, hintSpeed(f), null, null, "%.3f", 0);
+                const ch = c.igDragScalarEx(lbl("##v"), c.ImGuiDataType_Double, &v, hintSpeed(f), null, null, "%.3f", 0);
                 if (ch) fields.writeFloat(f, bytes, v);
                 return ch;
             }
             const p: *f32 = @ptrCast(@alignCast(bytes.ptr));
-            return c.igDragFloatEx("##v", p, hintSpeed(f), f.hint.min orelse 0, f.hint.max orelse 0, "%.3f", 0);
+            return c.igDragFloatEx(lbl("##v"), p, hintSpeed(f), f.hint.min orelse 0, f.hint.max orelse 0, "%.3f", 0);
         },
         .@"enum" => return enumWidget(f, bytes),
         .vec2 => {
             const p: *[2]f32 = @ptrCast(@alignCast(bytes.ptr));
-            return c.igDragFloat2Ex("##v", p, hintSpeed(f), f.hint.min orelse 0, f.hint.max orelse 0, "%.2f", 0);
+            return c.igDragFloat2Ex(lbl("##v"), p, hintSpeed(f), f.hint.min orelse 0, f.hint.max orelse 0, "%.2f", 0);
         },
         .vec3 => {
             const p: *[3]f32 = @ptrCast(@alignCast(bytes.ptr));
-            return c.igDragFloat3Ex("##v", p, hintSpeed(f), f.hint.min orelse 0, f.hint.max orelse 0, "%.2f", 0);
+            return c.igDragFloat3Ex(lbl("##v"), p, hintSpeed(f), f.hint.min orelse 0, f.hint.max orelse 0, "%.2f", 0);
         },
         .quat => return quatWidget(f, bytes),
         .color => {
             const p: *[4]f32 = @ptrCast(@alignCast(bytes.ptr));
-            return c.igColorEdit4("##v", p, c.ImGuiColorEditFlags_AlphaBar | c.ImGuiColorEditFlags_Float);
+            return c.igColorEdit4(lbl("##v"), p, c.ImGuiColorEditFlags_AlphaBar | c.ImGuiColorEditFlags_Float);
         },
         .rect => {
             const p: *[4]f32 = @ptrCast(@alignCast(bytes.ptr));
-            return c.igDragFloat4Ex("##v", p, hintSpeed(f), f.hint.min orelse 0, f.hint.max orelse 0, "%.2f", 0);
+            return c.igDragFloat4Ex(lbl("##v"), p, hintSpeed(f), f.hint.min orelse 0, f.hint.max orelse 0, "%.2f", 0);
         },
         .entity => return entityWidget(ctx, f, bytes),
         .string => return stringWidget(ctx, f, bytes),
@@ -575,10 +639,18 @@ fn widget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
             return false;
         },
         .@"struct" => {
+            // One widget per field, each with its own ID and its name in front of it.
             var changed = false;
             for (f.fields) |*sf| {
                 if (!fields.shown(f, bytes, sf)) continue;
+                c.igPushIDInt(@intCast(sf.offset));
+                c.igPushID(sf.name.ptr);
+                ig.textColoredf(dim, "{s}", .{sf.name});
+                c.igSameLine();
+                c.igSetNextItemWidth(-std.math.floatMin(f32));
                 if (widget(ctx, sf, bytes[sf.offset..][0..sf.size])) changed = true;
+                c.igPopID();
+                c.igPopID();
             }
             return changed;
         },
@@ -595,7 +667,7 @@ fn quatWidget(f: *const Field, bytes: []u8) bool {
     const q: *m3.Quat = @ptrCast(@alignCast(bytes.ptr));
     const e = q.toEuler();
     var deg: [3]f32 = .{ std.math.radiansToDegrees(e.x), std.math.radiansToDegrees(e.y), std.math.radiansToDegrees(e.z) };
-    const ch = c.igDragFloat3Ex("##v", &deg, f.hint.step orelse 0.5, 0, 0, "%.1f", 0);
+    const ch = c.igDragFloat3Ex(lbl("##v"), &deg, f.hint.step orelse 0.5, 0, 0, "%.1f", 0);
     if (ch) q.* = m3.Quat.fromEuler(std.math.degreesToRadians(deg[0]), std.math.degreesToRadians(deg[1]), std.math.degreesToRadians(deg[2])).normalized();
     return ch;
 }
@@ -614,7 +686,7 @@ fn intWidget(f: *const Field, bytes: []u8) bool {
     const speed: f32 = f.hint.step orelse 0.2;
     var scratch: [8]u8 align(8) = @splat(0);
     @memcpy(scratch[0..f.size], bytes[0..f.size]);
-    const ch = c.igDragScalarEx("##v", dt, &scratch, speed, null, null, null, 0);
+    const ch = c.igDragScalarEx(lbl("##v"), dt, &scratch, speed, null, null, null, 0);
     if (ch) {
         const bits_size: usize = f.size;
         @memcpy(bytes[0..bits_size], scratch[0..bits_size]);
@@ -628,7 +700,7 @@ fn enumWidget(f: *const Field, bytes: []u8) bool {
     var pb: [64]u8 = undefined;
     const preview = if (idx < f.names.len) ig.labelf(&pb, "{s}", .{f.names[idx]}) else ig.labelf(&pb, "{d}", .{v});
     var changed = false;
-    if (c.igBeginCombo("##v", preview.ptr, 0)) {
+    if (c.igBeginCombo(lbl("##v"), preview.ptr, 0)) {
         for (f.names, 0..) |n, i| {
             var nb: [64]u8 = undefined;
             if (c.igSelectableEx(ig.labelf(&nb, "{s}", .{n}).ptr, i == idx, 0, ig.v2(0, 0))) {
@@ -647,7 +719,7 @@ fn stringWidget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
     const sl = fields.sliceOf(bytes);
     const n = @min(sl.len, buf.len - 1);
     if (n > 0) @memcpy(buf[0..n], sl.ptr[0..n]);
-    if (c.igInputText("##v", &buf, buf.len, 0)) {
+    if (c.igInputText(lbl("##v"), &buf, buf.len, 0)) {
         const text = std.mem.sliceTo(&buf, 0);
         const dup = ctx.ed.doc.pool.allocator().dupe(u8, text) catch return false;
         fields.setSlice(bytes, dup.ptr, dup.len);
@@ -661,7 +733,7 @@ fn unionWidget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
     const idx = fields.unionIndex(f, bytes);
     var pb: [64]u8 = undefined;
     var changed = false;
-    if (c.igBeginCombo("##variant", ig.labelf(&pb, "{s}", .{f.names[idx]}).ptr, 0)) {
+    if (c.igBeginCombo(lbl("##variant"), ig.labelf(&pb, "{s}", .{f.names[idx]}).ptr, 0)) {
         for (f.names, 0..) |n, i| {
             var nb: [64]u8 = undefined;
             if (c.igSelectableEx(ig.labelf(&nb, "{s}", .{n}).ptr, i == idx, 0, ig.v2(0, 0))) {
@@ -677,7 +749,9 @@ fn unionWidget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
     const pf = &f.fields[now];
     if (pf.kind != .void) {
         c.igSetNextItemWidth(-std.math.floatMin(f32));
+        c.igPushID("payload");
         if (widget(ctx, pf, fields.unionPayload(f, bytes))) changed = true;
+        c.igPopID();
     }
     return changed;
 }
@@ -685,14 +759,16 @@ fn unionWidget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
 fn optionalWidget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
     var present = fields.optionalPresent(f, bytes);
     var changed = false;
-    if (c.igCheckbox("##has", &present)) {
+    if (c.igCheckbox(lbl("##has"), &present)) {
         fields.setOptionalPresent(f, bytes, present);
         changed = true;
     }
     if (present) {
         c.igSameLine();
         c.igSetNextItemWidth(-std.math.floatMin(f32));
+        c.igPushID("payload");
         if (widget(ctx, f.elem.?, fields.optionalPayload(f, bytes))) changed = true;
+        c.igPopID();
     }
     return changed;
 }
@@ -708,7 +784,7 @@ fn entityWidget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
         break :blk ig.labelf(&pb, "{s}", .{doc.labelOf(&lb, ent.*)});
     };
     var changed = false;
-    if (c.igBeginCombo("##v", preview.ptr, 0)) {
+    if (c.igBeginCombo(lbl("##v"), preview.ptr, 0)) {
         c.igSetNextItemWidth(-std.math.floatMin(f32));
         _ = c.igInputTextWithHint("##filter", "filter", &ed.entity_filter, ed.entity_filter.len, 0);
         if (c.igSelectableEx("None", ent.isNull(), 0, ig.v2(0, 0))) {

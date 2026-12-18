@@ -558,6 +558,7 @@ pub fn build(b: *std.Build) !void {
     for ([_][]const []const u8{
         &.{ "--headless", "--selftest" },
         &.{"--scene-check"},
+        &.{"--editor-ids"},
         &.{ "--headless", "--autopilot-check", "--seed=1", "--ticks=1500" },
         &.{ "--headless", "--autopilot-check", "--seed=7", "--ticks=900" },
     }) |args| {

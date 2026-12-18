@@ -75,10 +75,10 @@ pub fn draw(g: *Game) void {
     const cv = gfx.layer("hud");
     const W = gfx.view_w;
     const H = gfx.view_h;
-    const p = g.hero().h;
 
-    // HP: ember vessel that fills from the bottom, then the masks.
-    if (g.hud_a > 0.001) {
+    // HP: ember vessel that fills from the bottom, then the masks. A scene without a hero has no HUD.
+    if (g.hud_a > 0.001 and g.hasHero()) {
+        const p = g.hero().h;
         const a = g.hud_a;
         const o = v2(26, 18);
         const vsz = v2(78, 79);
