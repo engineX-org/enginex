@@ -1,0 +1,74 @@
+# hero3d
+
+hero3d is a small 3D action game on engineX. It shows the 3D renderer, Jolt
+characters, skinned animation and the 3D scene editor.
+
+A skinned hero runs, jumps, dashes and swings a sword. A wolf patrols, chases,
+leaps and bites. Crystals are physics sensors counted on the HUD. Props have
+colliders made from their models. The orbit camera keeps out of walls. The
+level is `hero3d.scene`, with prefabs in `prefabs/`, so it is data.
+
+## Run
+
+From the repository root:
+
+```sh
+zig build hero3d                                    # play
+zig build hero3d -- --editor                        # the scene editor on hero3d.scene
+zig build hero3d -- --headless --autopilot --seed=1 # trace of a scripted run
+zig build hero3d -- --view=fp --shot=/abs/f.png --lockstep
+zig build -Doptimize=ReleaseFast hero3d -- --bench=out.json --frames=600
+```
+
+## Controls
+
+| Action | Keyboard and mouse | Gamepad |
+|---|---|---|
+| Move | WASD, relative to the camera | Left stick |
+| Jump | Space (coyote time and a jump buffer) | A |
+| Dash | Shift | B |
+| Attack | Left mouse (two swings) | X |
+| Look | Mouse | Right stick |
+| Zoom | Wheel | |
+| First person | F | Y |
+| Mouse capture | Tab | |
+| Debug views | G | |
+| Profiler | F3 | |
+| Quit | Esc | |
+
+## Arguments
+
+| Argument | Effect |
+|---|---|
+| `--assets=<dir>` | Another asset folder. The `HERO3D_ART` environment variable does the same. |
+| `--res=WxH`, `--no-vsync`, `--lockstep` | Window size, pacing and frame-exact runs. |
+| `--shot=/abs/file.png` | Saves a screenshot. |
+| `--view=orbit\|fp`, `--yaw`, `--pitch`, `--distance`, `--hero-at=x,z` | The starting view. |
+| `--debug=<name>`, `--cluster=cpu\|gpu`, `--no-shadows`, `--no-point-shadows` | Rendering switches. |
+| `--scene=<file>`, `--graph=<file>` | Another scene or render graph file. |
+| `--workers=<n>` | ECS worker count. |
+| `--autopilot --seed=N [--ticks=N]` | A deterministic route that prints a trace. |
+| `--autopilot-check` | Runs the route twice and with every worker count, and checks the traces agree. Takes `--tick-hash=<file>`, `--expect-hash=0x..` and `--expect-state=0x..`. |
+| `--selftest`, `--scene-check`, `--editor-ids` | The checks run by `test-hero3d`. |
+| `--point-shadow-check` | Window check that point light shadows darken the ground. |
+| `--bench=<out.json>` | Writes a profiler report. Takes `--frames=N` and `--warmup=N`. |
+| `--report-startup` | Prints where launch time goes. |
+
+## Tests
+
+```sh
+zig build test-hero3d          # self check, scene check, editor ids, autopilot determinism
+zig build test-hero3d-golden   # autopilot hashes against the values pinned in build.zig
+zig build hero3d-hash          # print the hashes, to compare machines
+zig build test-hero3d-render   # window and GPU: point light shadows in screenshots
+```
+
+`-Dart=<dir>` points these steps at another asset folder.
+
+## Assets
+
+`assets/` holds the two skinned models (`hero.glb`, `wolf.glb`), seven props in
+`props/` and the font in `fonts/`. Textures are embedded in the models. The
+folder is about 32 MB. Licenses are in `assets/LICENSES.md`.
+
+The engine's glTF tests read the same models.

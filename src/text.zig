@@ -274,7 +274,7 @@ pub const RichStyles = struct {
 
 const Run = struct { text: []const u8, kind: u2 };
 
-/// Number of visible codepoints once [i]/[b] tags are stripped (RichTextLabel total characters).
+/// Number of visible codepoints once [i]/[b] tags are stripped.
 pub fn richCharCount(s: []const u8) usize {
     var n: usize = 0;
     var i: usize = 0;

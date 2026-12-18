@@ -174,7 +174,7 @@ pub fn ActionMap(comptime A: type) type {
         released_edge: [N]bool = @splat(false),
         repeat_edge: [N]bool = @splat(false),
 
-        /// Adds sources to an action (InputMap.action_add_event).
+        /// Adds sources to an action.
         pub fn bind(self: *Self, a: A, srcs: []const Source) void {
             const i = @intFromEnum(a);
             for (srcs) |s| {

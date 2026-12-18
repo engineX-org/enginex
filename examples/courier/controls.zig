@@ -37,7 +37,7 @@ pub fn setup() void {
     map.bind(.heal, &.{ .{ .key = .F }, .{ .key = .Q }, .{ .button = .b } });
     map.bind(.pause, &.{ .{ .key = .ESCAPE }, .{ .button = .start } });
     map.bind(.confirm, &.{ .{ .key = .ENTER }, .{ .key = .SPACE }, .{ .key = .E }, .{ .key = .J }, .{ .key = .X }, .{ .button = .a } });
-    // Game actions were created with InputMap.add_action(action, 0.3).
+    // Game actions use a deadzone of 0.3.
     for ([_]Action{ .move_left, .move_right, .move_up, .move_down, .jump, .attack, .grapple, .interact, .heal, .pause, .confirm }) |a| map.setDeadzone(a, 0.3);
 
     map.bind(.ui_up, &.{ .{ .key = .UP }, .{ .button = .dpad_up }, .{ .axis = .{ .axis = .left_y, .dir = -1 } } });
