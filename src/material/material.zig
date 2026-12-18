@@ -349,13 +349,16 @@ pub fn load(gpa: std.mem.Allocator, name: []const u8, source: [:0]const u8, reg:
     for (parsed.textures, 0..) |t, i| tex_params[i] = t;
     file.textures = tex_params;
 
+    const own_name = try a.dupe(u8, name);
+    const desc_name = try a.dupe(u8, name);
+    const program_name = try a.dupe(u8, parsed.shader);
     return .{
         .arena = arena,
-        .name = try a.dupe(u8, name),
+        .name = own_name,
         .file = file,
         .program = prog.*,
         .desc = .{
-            .name = try a.dupe(u8, name),
+            .name = desc_name,
             .kind = switch (parsed.layout) {
                 .fullscreen => .fullscreen,
                 .quad => .inline_quad,
@@ -368,7 +371,7 @@ pub fn load(gpa: std.mem.Allocator, name: []const u8, source: [:0]const u8, reg:
             .sampler_slot = if (prog.n_samplers > 0) prog.samplers[0].slot else 0,
             .blocks = blocks,
             .shader = entry.shader,
-            .program = try a.dupe(u8, parsed.shader),
+            .program = program_name,
             .sampler = parsed.sampler,
             .from_material = true,
             .bypass = bypass and parsed.layout == .fullscreen,
