@@ -168,6 +168,7 @@ fn hookEvent(ctx: *anyopaque, ev: *const sapp.Event) bool {
 /// The context preview joins the world canvas the game just recorded; only the Scene view draws it.
 fn hookAfterRender(ctx: *anyopaque) void {
     const e = self(ctx);
+    context.attach3D(e.doc.context);
     const cx = e.doc.context orelse return;
     cx.draw(e.opts.host, gfx.layer(e.opts.world_layer));
 }
@@ -313,6 +314,7 @@ fn runScript3(e: *Editor) void {
     const sc = e.opts.script3 orelse return;
     var pb: [600]u8 = undefined;
     if (e.frame_no < script_start) return;
+    if (sc.context_file) |file| return runContextScript3(e, sc.dir, file);
     switch (e.frame_no - script_start) {
         5 => c.igSetWindowFocusStr("Scene"),
         10 => {
@@ -351,6 +353,34 @@ fn runScript3(e: *Editor) void {
         },
         295 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor3d_game_overlays_off.png", .{sc.dir}) catch return),
         320 => app.requestQuit(0),
+        else => {},
+    }
+}
+
+/// The context session of `Script3.context_file`: the file in a tab without and with its context in
+/// the Scene view, then the Game view with the context on and off.
+fn runContextScript3(e: *Editor, dir: []const u8, file: []const u8) void {
+    var pb: [600]u8 = undefined;
+    switch (e.frame_no - script_start) {
+        5 => c.igSetWindowFocusStr("Scene"),
+        10 => {
+            e.doc.setContextOn(false);
+            tabs.open(e, file);
+        },
+        // Far enough back to see what lies around the file.
+        20 => {
+            e.show_grid = false;
+            e.cam3.dist = 16;
+            e.cam3.eye = e.cam3.pivot().sub(e.cam3.forward().scale(e.cam3.dist));
+        },
+        70 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor3d_context_off.png", .{dir}) catch return),
+        75 => e.doc.setContextOn(true),
+        125 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor3d_context_on.png", .{dir}) catch return),
+        130 => c.igSetWindowFocusStr("Game"),
+        165 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor3d_game_context_on.png", .{dir}) catch return),
+        170 => e.doc.setContextOn(false),
+        205 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor3d_game_context_off.png", .{dir}) catch return),
+        230 => app.requestQuit(0),
         else => {},
     }
 }
@@ -554,7 +584,7 @@ fn gizmoControls(e: *Editor) void {
 fn contextControls(e: *Editor) void {
     const d = &e.doc;
     const cands = d.contextCandidates(d.active_tab);
-    const none = cands.len == 0 or d.isPrefabTab();
+    const none = cands.len == 0;
     c.igSameLine();
     if (none) c.igBeginDisabled(true);
     var on = d.context_on;

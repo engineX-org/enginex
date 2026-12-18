@@ -496,6 +496,7 @@ pub fn main(init_: std.process.Init) !void {
                     .dir = dir,
                     .select = @intCast(argInt(args, "editor-select", 9)),
                     .light = @intCast(argInt(args, "editor-light", 25)),
+                    .context_file = argValue(args, "editor-context"),
                 } else null,
             }));
         }
