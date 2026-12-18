@@ -1130,7 +1130,9 @@ props, 86 point and spot lights, a sun with cascaded shadows, spot shadows and p
   1024 lights. Compute shader binning where the backend has compute (Metal,
   D3D11, GL 4.3). Otherwise the CPU bins into the same data, with identical
   output. `--cluster=cpu|gpu` forces one.
-- Shadows: sun cascades, spot lights and point lights. A point light with `cast_shadows = true` gets six
+- Shadows: sun cascades, spot lights and point lights. Every light casts shadows by default
+  (`cast_shadows = true`); set it to false for small fill lights so they leave the budget to the lights
+  that matter. A shadowed point light gets six
   90 degree depth faces, packed as tiles in one 2D target (6 across, 4 down: face = column, shadow slot =
   row; the tile is the smaller of width / 6 and height / 4, so a 3072 x 2048 target gives 512 texel tiles).
   The `point_shadows` stage of the render graph (a `depth` target, read by the lit passes) turns them on; a

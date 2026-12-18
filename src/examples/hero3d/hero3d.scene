@@ -205,7 +205,7 @@
             .name = "shrine spot a",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 1.33333, 0 }, .rot = .{ -0.00737, 0.9837, 0.17483, 0.04148 } },
-                .SpotLight = .{ .color = "ffc27a", .intensity = 60, .range = 16, .inner_deg = 18, .cast_shadows = true },
+                .SpotLight = .{ .color = "ffc27a", .intensity = 60, .range = 16, .inner_deg = 18 },
                 .ChildOf = .{ .parent = 9 },
             },
         },
@@ -214,7 +214,7 @@
             .name = "shrine spot b",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 1.33333, 0 }, .rot = .{ -0.05539, 0.88458, 0.10885, 0.45011 } },
-                .SpotLight = .{ .color = "ffc27a", .intensity = 60, .range = 16, .inner_deg = 16, .outer_deg = 28, .cast_shadows = true },
+                .SpotLight = .{ .color = "ffc27a", .intensity = 60, .range = 16, .inner_deg = 16, .outer_deg = 28 },
                 .ChildOf = .{ .parent = 9 },
             },
         },
@@ -511,7 +511,7 @@
             .name = "arch lantern",
             .components = .{
                 .Transform3D = .{ .pos = .{ -0.8, 2.2, -9 } },
-                .PointLight = .{ .color = "ffb866", .intensity = 140, .range = 11, .cast_shadows = true },
+                .PointLight = .{ .color = "ffb866", .intensity = 140, .range = 11 },
             },
         },
         .{
@@ -519,7 +519,7 @@
             .name = "shrine glow",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 2.1, 0 } },
-                .PointLight = .{ .color = "ffd39a", .intensity = 110, .range = 9, .cast_shadows = true },
+                .PointLight = .{ .color = "ffd39a", .intensity = 110, .range = 9 },
                 .ChildOf = .{ .parent = 9 },
             },
         },
