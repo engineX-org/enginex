@@ -93,8 +93,9 @@ layout(binding=2) uniform sys_fs_frame {
     vec4 fog_c;            // unit vector toward the sun, 1 when there is a sun
     vec4 fog_d;            // colour of the sun's light for the fog tint
     vec4 ao_params;        // 1 when an ambient occlusion map is bound, 0, 0, 0
-    vec4 vf_a;             // volumetric fog: 1 when its volume is bound, length, 1 / spread, depth of the volume in texels
+    vec4 vf_a;             // volumetric fog: 1 when its volume is bound, length, 1 / spread, number of depth slices
     vec4 vf_b;             // x: how much of the fog the sky takes (see sky.glsl)
+    vec4 vf_c;             // size of a slice in texels, slices across and down the volume image
 };
 layout(binding=3) uniform fs_material {
     vec4 base_color;       // @color
@@ -122,7 +123,7 @@ layout(binding=9) uniform texture2D sys_point_shadow;
 layout(binding=10) uniform texture2D sys_env_tex;
 layout(binding=11) uniform texture2D sys_brdf_tex;
 layout(binding=12) uniform texture2D sys_ao_tex;
-layout(binding=13) uniform texture3D sys_vf_tex;
+layout(binding=13) uniform texture2D sys_vf_tex;
 layout(binding=0) uniform sampler smp;
 layout(binding=1) uniform sampler sys_fetch_smp;
 layout(binding=2) uniform sampler sys_shadow_smp;
@@ -299,6 +300,21 @@ vec3 fog_colour(vec3 dir) {
     return mix(fog_b.rgb, fog_b.rgb * fog_d.rgb * 2.0 + fog_d.rgb * 0.1, lobe);
 }
 
+// The fog volume is a 2D image of its depth slices side by side, `vf_c.z` across and `vf_c.w` down
+// (see volfog.glsl): a lookup blends the two nearest slices by hand.
+vec4 vf_tap(float z, vec2 px) {
+    vec2 tile = vec2(mod(z, vf_c.z), floor(z / vf_c.z));
+    return textureLod(sampler2D(sys_vf_tex, sys_vf_smp), (tile * vf_c.xy + px) / (vf_c.xy * vf_c.zw), 0.0);
+}
+
+vec4 vf_volume(vec3 uvw) {
+    float zf = clamp(uvw.z * vf_a.w - 0.5, 0.0, vf_a.w - 1.0);
+    float z0 = floor(zf);
+    float z1 = min(z0 + 1.0, vf_a.w - 1.0);
+    vec2 px = clamp(uvw.xy * vf_c.xy, vec2(0.5), vf_c.xy - 0.5);
+    return mix(vf_tap(z0, px), vf_tap(z1, px), zf - z0);
+}
+
 // Volumetric fog towards a pixel: the light the fog adds (rgb) and the share of the surface's light
 // that gets through (a). `uv` is the pixel in 0..1 with y up, `depth` the planar view depth. The
 // volume holds the sums up to the centre of each depth cell, so the first half cell blends from
@@ -306,7 +322,7 @@ vec3 fog_colour(vec3 dir) {
 vec4 vf_lookup(vec2 uv, float depth) {
     float t = pow(clamp(depth / vf_a.y, 0.0, 1.0), vf_a.z);
     float half_cell = 0.5 / vf_a.w;
-    vec4 v = textureLod(sampler3D(sys_vf_tex, sys_vf_smp), vec3(uv, max(t, half_cell)), 0.0);
+    vec4 v = vf_volume(vec3(uv, max(t, half_cell)));
     float f = clamp(t / half_cell, 0.0, 1.0);
     return vec4(v.rgb * f, mix(1.0, v.a, f));
 }

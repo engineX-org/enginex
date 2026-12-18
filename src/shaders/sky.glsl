@@ -27,11 +27,12 @@ layout(binding=1) uniform sky_fs {
     vec4 fog_c;        // unit vector toward the sun, 1 when there is a sun
     vec4 fog_d;        // sun tint, w = how much of the fog the sky takes
     vec4 fog_cam;      // camera position, far plane (the sky lies there)
-    vec4 vf_a;         // volumetric fog (see pbr.glsl): 1 when its volume is bound, length, 1 / spread, depth of the volume in texels
+    vec4 vf_a;         // volumetric fog (see pbr.glsl): 1 when its volume is bound, length, 1 / spread, number of depth slices
     vec4 vf_b;         // how much of the fog the sky takes, 1 when render targets have their origin top left, width, height of the target
+    vec4 vf_c;         // size of a slice in texels, slices across and down the volume image
 };
 layout(binding=0) uniform texture2D sky_tex;
-layout(binding=1) uniform texture3D vf_tex;
+layout(binding=1) uniform texture2D vf_tex;
 layout(binding=0) uniform sampler sky_smp;
 layout(binding=1) uniform sampler vf_smp;
 in vec3 v_dir;
@@ -53,6 +54,15 @@ vec3 fog_colour(vec3 dir) {
     return mix(fog_b.rgb, fog_b.rgb * fog_d.rgb * 2.0 + fog_d.rgb * 0.1, lobe);
 }
 
+// The last slice of the fog volume at pixel `uv` (0..1, y up). The volume is a 2D image of its depth
+// slices side by side, `vf_c.z` across (see volfog.glsl).
+vec4 vf_end(vec2 uv) {
+    float z = vf_a.w - 1.0;
+    vec2 tile = vec2(mod(z, vf_c.z), floor(z / vf_c.z));
+    vec2 px = clamp(uv * vf_c.xy, vec2(0.5), vf_c.xy - 0.5);
+    return textureLod(sampler2D(vf_tex, vf_smp), (tile * vf_c.xy + px) / (vf_c.xy * vf_c.zw), 0.0);
+}
+
 void main() {
     vec3 d = normalize(v_dir);
     float lon = atan(d.x, -d.z) - params.y;
@@ -66,7 +76,7 @@ void main() {
         // The sky lies beyond the grid: it gets the fog of the grid's end.
         vec2 uv_px = gl_FragCoord.xy / vec2(vf_b.z, vf_b.w);
         if (vf_b.y > 0.5) uv_px.y = 1.0 - uv_px.y;
-        vec4 vf = textureLod(sampler3D(vf_tex, vf_smp), vec3(uv_px, 1.0), 0.0);
+        vec4 vf = vf_end(uv_px);
         c = mix(c, c * vf.a + vf.rgb, vf_b.x);
     } else if (fog_a.x > 0.0 && fog_d.w > 0.0) c = mix(c, fog_colour(d), fog_amount(fog_cam.y, d.y, fog_cam.w) * fog_d.w);
     frag_color = vec4(c, 1.0);

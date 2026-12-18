@@ -1,14 +1,17 @@
 //! Volumetric fog on a froxel grid, and the `FogVolume` component that adds local fog to it.
 //!
-//! The grid is a 3D image aligned to the camera frustum: x and y across the screen, z along the
-//! planar view depth, which is `length * t^spread` for the z coordinate `t` in 0..1 (texel `i` is
-//! centred on `t = (i + 0.5) / depth`). Each frame three compute passes run: `inject` writes into
+//! The grid is aligned to the camera frustum: x and y across the screen, z along the planar view
+//! depth, which is `length * t^spread` for the z coordinate `t` in 0..1 (slice `i` is centred on
+//! `t = (i + 0.5) / depth`). It is stored as a 2D image with the depth slices side by side (an
+//! "atlas"), `Grid.columns` across: sokol's Vulkan backend makes a 2D view of a 3D storage image,
+//! which Vulkan rejects, and a 2D image works the same on every backend. A lookup blends the two
+//! nearest slices by hand. Each frame three compute passes run: `inject` writes into
 //! every froxel the light the fog scatters towards the camera and its extinction (blended with the
 //! last frame's froxel at the same place in the world), `integrate` sums each column front to back
 //! into the light and transmittance up to each depth, and the lit passes and the sky read that
 //! volume with one filtered lookup per pixel (`vf_lookup` in `pbr.glsl` and `sky.glsl`).
 //!
-//! Needs compute shaders and storage images of 3D images. Without them the stage never runs and
+//! Needs compute shaders and storage images. Without them the stage never runs and
 //! `lookup` stays null, so the analytic fog of the `Environment` is used.
 const std = @import("std");
 const sokol = @import("sokol");
@@ -91,6 +94,15 @@ pub const Grid = struct {
         return .{ .w = std.math.clamp(g.w, 8, 512), .h = std.math.clamp(g.h, 8, 512), .d = std.math.clamp(g.d, 8, 256) };
     }
 
+    /// Slices across the image, and down it.
+    fn columns(g: Grid) u32 {
+        return @intFromFloat(@ceil(@sqrt(@as(f32, @floatFromInt(g.d)))));
+    }
+
+    fn rows(g: Grid) u32 {
+        return (g.d + g.columns() - 1) / g.columns();
+    }
+
     fn eql(a: Grid, b: Grid) bool {
         return a.w == b.w and a.h == b.h and a.d == b.d;
     }
@@ -103,11 +115,9 @@ const Vol = struct {
 
     fn make(g: Grid) Vol {
         const img = sg.makeImage(.{
-            .type = ._3D,
             .usage = .{ .storage_image = true },
-            .width = @intCast(g.w),
-            .height = @intCast(g.h),
-            .num_slices = @intCast(g.d),
+            .width = @intCast(g.w * g.columns()),
+            .height = @intCast(g.h * g.rows()),
             .pixel_format = .RGBA16F,
         });
         return .{
@@ -174,20 +184,18 @@ pub fn prepare() void {
 /// The sampler and the dummy volume the lit passes bind whether the fog runs or not.
 pub fn ensureResources() void {
     if (smp_lookup.id != 0) return;
-    smp_lookup = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE, .wrap_w = .CLAMP_TO_EDGE });
-    smp_fetch = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .mipmap_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE, .wrap_w = .CLAMP_TO_EDGE });
+    smp_lookup = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
+    smp_fetch = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .mipmap_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
     dummy = sg.makeImage(.{
-        .type = ._3D,
         .width = 1,
         .height = 1,
-        .num_slices = 1,
         .pixel_format = .RGBA16F,
         .data = sg.asRange(&clear_texel),
     });
     dummy_view = sg.makeView(.{ .texture = .{ .image = dummy } });
 }
 
-/// A 1 x 1 x 1 volume for passes that bind the fog without having any.
+/// A 1 x 1 image for passes that bind the fog without having any.
 pub fn dummyView() sg.View {
     ensureResources();
     return dummy_view;
@@ -199,9 +207,10 @@ pub fn lookupSampler() sg.Sampler {
 }
 
 /// What the lit passes and the sky need to apply the fog of view `set`: the volume and the uniform
-/// vectors `vf_a` (1, length, 1 / spread, depth in texels) and `vf_b` (how much of the fog the sky
-/// takes). Null when the stage did not run for this view this frame.
-pub const Lookup = struct { view: sg.View, a: [4]f32, b: [4]f32 };
+/// vectors `vf_a` (1, length, 1 / spread, number of slices), `vf_b` (how much of the fog the sky takes)
+/// and `vf_c` (width and height of a slice, slices across and down the image). Null when the stage did
+/// not run for this view this frame.
+pub const Lookup = struct { view: sg.View, a: [4]f32, b: [4]f32, c: [4]f32 };
 
 pub fn lookup(set: usize) ?Lookup {
     const s = &sets[set];
@@ -210,6 +219,7 @@ pub fn lookup(set: usize) ?Lookup {
         .view = s.integrated.tex,
         .a = .{ 1, s.length, 1.0 / s.spread, @floatFromInt(s.grid.d) },
         .b = .{ s.sky_affect, 0, 0, 0 },
+        .c = .{ @floatFromInt(s.grid.w), @floatFromInt(s.grid.h), @floatFromInt(s.grid.columns()), @floatFromInt(s.grid.rows()) },
     };
 }
 
@@ -222,16 +232,18 @@ pub fn beginView(set: usize) void {
 }
 
 fn clearVolume(v: Vol, g: Grid, value: [4]f32) void {
+    const w = g.w * g.columns();
+    const h = g.h * g.rows();
     sg.beginPass(.{ .compute = true });
     sg.applyPipeline(pipe_clear);
     var bind = sg.Bindings{};
     bind.views[shd.VIEW_out_clear] = v.store;
     sg.applyBindings(bind);
     var p = std.mem.zeroes(shd.VfClearParams);
-    p.size = .{ @floatFromInt(g.w), @floatFromInt(g.h), @floatFromInt(g.d), 0 };
+    p.size = .{ @floatFromInt(w), @floatFromInt(h), 0, 0 };
     p.value = value;
     sg.applyUniforms(shd.UB_vf_clear_params, sg.asRange(&p));
-    sg.dispatch(@intCast((g.w + 7) / 8), @intCast((g.h + 7) / 8), @intCast(g.d));
+    sg.dispatch(@intCast((w + 7) / 8), @intCast((h + 7) / 8), 1);
     sg.endPass();
 }
 
@@ -306,6 +318,7 @@ pub fn run(r: Run) bool {
     p.prev_view = s.prev_view_m.m;
     p.grid = .{ @floatFromInt(g.w), @floatFromInt(g.h), @floatFromInt(g.d), @mod(@as(f32, @floatFromInt(s.frame_no)) * 0.6180339887, 1.0) };
     p.geom = geom;
+    p.atlas = .{ @floatFromInt(g.columns()), @floatFromInt(g.rows()), 0, 0 };
     p.prev_geom = s.prev_geom;
     p.temporal = .{ if (reset) 0 else std.math.clamp(e.volumetric_fog_temporal_amount, 0, 0.99), if (gfx.originTopLeft()) 1 else 0, 0, 0 };
     p.fog_a = .{ e.volumetric_fog_density, e.fog_height_falloff, e.fog_height, e.volumetric_fog_anisotropy };
@@ -355,6 +368,7 @@ pub fn run(r: Run) bool {
         var ip = std.mem.zeroes(shd.VfIntParams);
         ip.grid = p.grid;
         ip.geom = geom;
+        ip.atlas = p.atlas;
         sg.applyUniforms(shd.UB_vf_int_params, sg.asRange(&ip));
         sg.dispatch(@intCast((g.w + 7) / 8), @intCast((g.h + 7) / 8), 1);
         sg.endPass();
