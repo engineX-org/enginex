@@ -38,6 +38,11 @@ fn step(ctx: ?*anyopaque, s: *e.editor.Session, frame: u32) void {
         },
         175 => s.setGraphPassEnabled("fxaa", true),
         205 => s.screenshot(after_png),
+        207 => if (self.shot_dir != null) {
+            // The picture of the Quality section shows FSR2.
+            e.gfx.addToGraph(.fsr2) catch {};
+            e.gfx.setUpscaler(.{ .fsr2 = .balanced }) catch {};
+        },
         210 => {
             s.selectGraphPass("fxaa");
             s.selectGraphTarget("hdr");
