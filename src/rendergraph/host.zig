@@ -338,14 +338,89 @@ pub const Host = struct {
         return @constCast(&h.parsed.graph.passes[pass]);
     }
 
-    /// Turns the drawing of a pass on or off. A present pass stays on. Returns false when refused.
+    /// Turns the drawing of a pass on or off. A present pass stays on unless its effect can be
+    /// bypassed (FXAA). Returns false when refused. A graph with multisampled targets is planned
+    /// again, because the pass that resolves a target is the last one that still draws.
     pub fn setEnabled(h: *Host, pass: usize, on: bool) bool {
         if (pass >= h.parsed.graph.passes.len) return false;
         const p = h.passMut(pass);
-        if (p.kind == .present) return false;
-        if (p.enabled != on) h.dirty = true;
+        if (p.kind == .present and !h.canBypass(p.*)) return false;
+        if (p.enabled == on) return true;
         p.enabled = on;
+        h.dirty = true;
+        if (h.hasMultisampled()) _ = h.recompile(&.{});
         return true;
+    }
+
+    /// True when the pass is a fullscreen or present pass of an effect that copies its input
+    /// when the pass is off.
+    pub fn canBypass(h: *const Host, p: schema.Pass) bool {
+        const name = switch (p.kind) {
+            .fullscreen => |fp| schema.effectRef(fp.effect, fp.material),
+            .present => |pp| schema.effectRef(pp.effect, pp.material),
+            else => return false,
+        };
+        const i = h.reg.find(name) orelse return false;
+        return h.reg.items[i].bypass;
+    }
+
+    fn hasMultisampled(h: *const Host) bool {
+        for (h.parsed.graph.targets) |t| if (t.samples > 1) return true;
+        return false;
+    }
+
+    /// Sets the sample count of a target and plans the graph again. The targets a pass draws
+    /// into together (the colour and depth of a mesh pass, the targets of one canvas pass) change
+    /// with it, because they must agree. Returns false when the graph does not accept the count
+    /// (the reason is in `diag`); every count stays as it was then.
+    pub fn setSamples(h: *Host, target: usize, samples: u8) bool {
+        const targets: []schema.Target = @constCast(h.parsed.graph.targets);
+        if (target >= targets.len) return false;
+        if (targets[target].samples == samples) return true;
+        const max_targets = 64;
+        if (targets.len > max_targets) return false;
+        var old: [max_targets]u8 = undefined;
+        for (targets, 0..) |t, i| old[i] = t.samples;
+        var moved: [max_targets]bool = @splat(false);
+        moved[target] = true;
+        targets[target].samples = samples;
+        var changed = true;
+        while (changed) {
+            changed = false;
+            for (h.parsed.graph.passes) |p| {
+                var pair: [2]?usize = .{ null, null };
+                switch (p.kind) {
+                    .scene3d => |sp| if (sp.color.len > 0 and sp.depth.len > 0) {
+                        pair = .{ h.targetIndex(sp.color), h.targetIndex(sp.depth) };
+                    },
+                    .canvas => |cp| if (cp.targets.len == 2) {
+                        pair = .{ h.targetIndex(cp.targets[0]), h.targetIndex(cp.targets[1]) };
+                    },
+                    else => {},
+                }
+                const a_i = pair[0] orelse continue;
+                const b_i = pair[1] orelse continue;
+                if (moved[a_i] != moved[b_i]) {
+                    moved[a_i] = true;
+                    moved[b_i] = true;
+                    targets[a_i].samples = samples;
+                    targets[b_i].samples = samples;
+                    changed = true;
+                }
+            }
+        }
+        h.diag.reset();
+        if (!h.recompile(&.{})) {
+            for (targets, 0..) |*t, i| t.samples = old[i];
+            return false;
+        }
+        h.dirty = true;
+        return true;
+    }
+
+    fn targetIndex(h: *const Host, name: []const u8) ?usize {
+        for (h.parsed.graph.targets, 0..) |t, i| if (std.mem.eql(u8, t.name, name)) return i;
+        return null;
     }
 
     pub fn isEnabled(h: *const Host, pass: usize) bool {

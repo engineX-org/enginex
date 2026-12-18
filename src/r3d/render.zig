@@ -757,6 +757,8 @@ const PipeKey = struct {
     blend: bool = false,
     shadow: bool = false,
     color: sg.PixelFormat = .NONE,
+    /// Samples of the attachments the pipeline draws into.
+    samples: u8 = 1,
 };
 const PipeEntry = struct { key: PipeKey, pipe: sg.Pipeline };
 var pipes: std.ArrayList(PipeEntry) = .empty;
@@ -812,7 +814,7 @@ fn meshLayout(skinned: bool, full: bool) sg.VertexLayoutState {
 
 fn pipeFor(key: PipeKey) sg.Pipeline {
     for (pipes.items) |e| if (std.meta.eql(e.key, key)) return e.pipe;
-    var d: sg.PipelineDesc = .{ .index_type = .UINT32, .cull_mode = cullMode(key.cull), .face_winding = .CCW, .sample_count = 1 };
+    var d: sg.PipelineDesc = .{ .index_type = .UINT32, .cull_mode = cullMode(key.cull), .face_winding = .CCW, .sample_count = key.samples };
     switch (key.kind) {
         .depth => {
             if (shader_depth_static.id == 0) {
@@ -853,6 +855,9 @@ var sun_slot: ?u16 = null;
 var spot_slot: ?u16 = null;
 var point_slot: ?u16 = null;
 var color_slot_format: sg.PixelFormat = .RGBA16F;
+var color_slot_samples: u8 = 1;
+/// Samples of the depth image the running depth pass draws into.
+var depth_pass_samples: u8 = 1;
 
 pub fn beginPrepare() void {
     sun_slot = null;
@@ -885,8 +890,9 @@ pub fn prepareStep(plan: *const pl.Plan, ss: pl.Scene3DStep, idx: usize) void {
             _ = pipeFor(.{ .kind = .depth, .skinned = true, .cull = .none, .shadow = true });
         },
         .depth_prepass => {
-            _ = pipeFor(.{ .kind = .depth, .skinned = false, .cull = .back });
-            _ = pipeFor(.{ .kind = .depth, .skinned = true, .cull = .back });
+            const n = gfx.slotSamples(plan, ss.depth.?.slot);
+            _ = pipeFor(.{ .kind = .depth, .skinned = false, .cull = .back, .samples = n });
+            _ = pipeFor(.{ .kind = .depth, .skinned = true, .cull = .back, .samples = n });
         },
         .light_binning => {
             if (gpu.use_gpu_bins and gpu.compute_pipe.id == 0) {
@@ -897,12 +903,13 @@ pub fn prepareStep(plan: *const pl.Plan, ss: pl.Scene3DStep, idx: usize) void {
         .opaque_pass, .transparent_pass => {
             const fmt = gfx.slotFormat(plan, ss.color.?.slot);
             color_slot_format = fmt;
+            color_slot_samples = gfx.slotSamples(plan, ss.color.?.slot);
             const blend = ss.stage == .transparent_pass;
             for ([_]u16{ ss.material, ss.skinned_material }) |e| {
                 if (e == pl.none_effect) continue;
                 const ed = gfx.effectDesc(e);
                 const skinned = ed.kind == .mesh_skinned;
-                for ([_]fxm.Cull{ ed.cull, .none }) |c| _ = pipeFor(.{ .kind = .pbr, .effect = e, .skinned = skinned, .cull = c, .blend = blend, .color = fmt });
+                for ([_]fxm.Cull{ ed.cull, .none }) |c| _ = pipeFor(.{ .kind = .pbr, .effect = e, .skinned = skinned, .cull = c, .blend = blend, .color = fmt, .samples = color_slot_samples });
             }
         },
     }
@@ -1071,11 +1078,12 @@ fn frameBlock(ss: pl.Scene3DStep, color_size: [2]i32) shd_pbr.SysFsFrame {
     return f;
 }
 
-fn runDepthPass(ss: pl.Scene3DStep, stage: @TypeOf(ss.stage)) void {
+fn runDepthPass(plan: *const pl.Plan, ss: pl.Scene3DStep, stage: @TypeOf(ss.stage)) void {
     const du = ss.depth.?;
     var at = sg.Attachments{};
     at.depth_stencil = gfx.slotAttachment(du.slot);
     const size = gfx.slotSize(du.slot);
+    depth_pass_samples = gfx.slotSamples(plan, du.slot);
     sg.beginPass(.{ .action = depthAction(du), .attachments = at });
     switch (stage) {
         .depth_prepass => {
@@ -1135,7 +1143,7 @@ fn drawOpaqueDepth(list: *const DrawList, vp: Mat4) void {
         if (prim.alpha_cutoff >= 0) continue;
         const skinned: i8 = @intFromBool(it.skinned);
         if (cur_skinned != skinned) {
-            sg.applyPipeline(pipeFor(.{ .kind = .depth, .skinned = it.skinned, .cull = .back }));
+            sg.applyPipeline(pipeFor(.{ .kind = .depth, .skinned = it.skinned, .cull = .back, .samples = depth_pass_samples }));
             sg.applyUniforms(shd_depth.UB_sys_vs_frame, sg.asRange(&vsf));
             cur_skinned = skinned;
         }
@@ -1173,9 +1181,10 @@ fn runBinning() void {
     sg.endPass();
 }
 
-fn runMeshPass(ss: pl.Scene3DStep, lists: [2]*const DrawList, color_size: [2]i32) void {
+fn runMeshPass(plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2]*const DrawList, color_size: [2]i32) void {
     const cu = ss.color.?;
     const du = ss.depth.?;
+    const samples = gfx.slotSamples(plan, cu.slot);
     var pa = sg.PassAction{};
     pa.colors[0] = if (cu.clear) |cc|
         .{ .load_action = .CLEAR, .clear_value = .{ .r = cc[0], .g = cc[1], .b = cc[2], .a = cc[3] } }
@@ -1184,6 +1193,10 @@ fn runMeshPass(ss: pl.Scene3DStep, lists: [2]*const DrawList, color_size: [2]i32
     pa.depth = depthAction(du).depth;
     var at = sg.Attachments{};
     at.colors[0] = gfx.slotAttachment(cu.slot);
+    if (samples > 1 and cu.resolve) {
+        at.resolves[0] = gfx.slotResolve(cu.slot);
+        pa.colors[0].store_action = .DONTCARE;
+    }
     at.depth_stencil = gfx.slotAttachment(du.slot);
     sg.beginPass(.{ .action = pa, .attachments = at });
     sg.applyViewport(0, 0, color_size[0], color_size[1], gfx.originTopLeft());
@@ -1203,7 +1216,7 @@ fn runMeshPass(ss: pl.Scene3DStep, lists: [2]*const DrawList, color_size: [2]i32
         if (effect == pl.none_effect) continue;
         const ed = gfx.effectDesc(effect);
         const cull: fxm.Cull = if (prim.double_sided) .none else ed.cull;
-        const key = PipeKey{ .kind = .pbr, .effect = effect, .skinned = it.skinned, .cull = cull, .blend = blend, .color = color_slot_format };
+        const key = PipeKey{ .kind = .pbr, .effect = effect, .skinned = it.skinned, .cull = cull, .blend = blend, .color = color_slot_format, .samples = samples };
         if (cur_key == null or !std.meta.eql(cur_key.?, key)) {
             const p = pipeFor(key);
             sg.applyPipeline(p);
@@ -1263,18 +1276,17 @@ pub fn runStep(plan: *const pl.Plan, ss: pl.Scene3DStep, step_index: usize, g: G
     _ = g;
     if (!frame.ready or gfx.headless) return;
     switch (ss.stage) {
-        .depth_prepass, .sun_shadow, .spot_shadows, .point_shadows => runDepthPass(ss, ss.stage),
+        .depth_prepass, .sun_shadow, .spot_shadows, .point_shadows => runDepthPass(plan, ss, ss.stage),
         .light_binning => runBinning(),
         .opaque_pass => {
             const size = gfx.slotSize(ss.color.?.slot);
-            runMeshPass(ss, .{ &camera_opaque, &context_opaque }, size);
+            runMeshPass(plan, ss, .{ &camera_opaque, &context_opaque }, size);
         },
         .transparent_pass => {
             const size = gfx.slotSize(ss.color.?.slot);
-            runMeshPass(ss, .{ &camera_transparent, &context_transparent }, size);
+            runMeshPass(plan, ss, .{ &camera_transparent, &context_transparent }, size);
         },
     }
-    _ = plan;
 }
 
 /// Frees what the renderer allocated (tests, shutdown).

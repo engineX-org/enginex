@@ -231,3 +231,14 @@ done:
     if (buf) vkDestroyBuffer(g_dev, buf, NULL);
     return ok;
 }
+
+int gpu_vk_max_samples(void) {
+    if (!g_phys) return 4;
+    VkPhysicalDeviceProperties props;
+    vkGetPhysicalDeviceProperties(g_phys, &props);
+    VkSampleCountFlags f = props.limits.framebufferColorSampleCounts & props.limits.framebufferDepthSampleCounts;
+    if (f & VK_SAMPLE_COUNT_8_BIT) return 8;
+    if (f & VK_SAMPLE_COUNT_4_BIT) return 4;
+    if (f & VK_SAMPLE_COUNT_2_BIT) return 2;
+    return 1;
+}

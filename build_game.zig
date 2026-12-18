@@ -296,6 +296,7 @@ const shaders = [_]Shader{
     .{ .name = "fog" },
     .{ .name = "post" },
     .{ .name = "bloom" },
+    .{ .name = "fxaa" },
     .{ .name = "debugview" },
     .{ .name = "depth", .three_d = true },
     .{ .name = "pbr", .three_d = true },

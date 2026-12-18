@@ -60,12 +60,17 @@ pub fn viewportPx(frac: f32, total: i32) i32 {
 pub const Slot = struct {
     size: SizeKey,
     format: Format,
+    /// Requested samples per pixel (the renderer lowers it to what the backend supports).
+    samples: u8 = 1,
 };
 
 pub const AttachUse = struct {
     slot: u16,
     /// Clear colour when this step starts the pass and the target is first written this frame.
     clear: ?[4]f32 = null,
+    /// The GPU pass this step starts ends with the resolve of this multisampled colour target
+    /// into its single-sample image, which later passes read.
+    resolve: bool = false,
 };
 
 pub const InputUse = struct {
@@ -163,6 +168,7 @@ pub const PassInfo = struct {
 pub const TargetInfo = struct {
     name: []const u8,
     format: Format,
+    samples: u8 = 1,
     /// Index in `Plan.slots`; null when no pass uses the target.
     slot: ?u16,
     last_write: u32,
@@ -278,7 +284,11 @@ fn namesOfStrings(items: []const []const u8, d: *Diag) void {
     d.print(")", .{});
 }
 
-const Use = struct { first: u32 = std.math.maxInt(u32), last: u32 = 0, last_write: u32 = 0, written: bool = false };
+const Use = struct { first: u32 = std.math.maxInt(u32), last: u32 = 0, last_write: u32 = 0, written: bool = false, read: bool = false };
+
+pub fn validSamples(n: u8) bool {
+    return n == 1 or n == 2 or n == 4 or n == 8;
+}
 
 /// Validates `graph` against `reg` and builds the plan for the given output viewports.
 pub fn compile(
@@ -324,6 +334,10 @@ pub fn compile(
             diag.print("{s}: targets[{d}] '{s}': size must not be 0\n", .{ file, i, t.name });
             ok = false;
         };
+        if (!validSamples(t.samples)) {
+            diag.print("{s}: targets[{d}] '{s}': samples must be 1, 2, 4 or 8, got {d}\n", .{ file, i, t.name, t.samples });
+            ok = false;
+        }
     }
     for (graph.passes, 0..) |p, i| {
         if (find(schema.Pass, graph.passes[0..i], p.name) != null) {
@@ -347,6 +361,9 @@ pub fn compile(
     const tgt_written = try gpa.alloc(bool, nt);
     defer gpa.free(tgt_written);
     @memset(tgt_written, false);
+    const tgt_read = try gpa.alloc(bool, nt);
+    defer gpa.free(tgt_read);
+    @memset(tgt_read, false);
 
     const P = struct {
         file: []const u8,
@@ -354,6 +371,7 @@ pub fn compile(
         diag: *Diag,
         ok: *bool,
         written: []bool,
+        read: []bool,
         i: usize,
         name: []const u8,
 
@@ -372,6 +390,7 @@ pub fn compile(
         }
 
         fn write(c: @This(), t: usize, partial: bool) void {
+            if (c.read[t] and c.graph.targets[t].samples > 1) c.bad("target '{s}' is multisampled and an earlier pass already read it: it is resolved once, after the last pass that draws into it", .{c.graph.targets[t].name});
             if (!c.written[t]) {
                 if (partial and c.graph.targets[t].clear == null) c.bad("target '{s}' is first drawn into by a pass that does not cover every pixel, so it needs a 'clear' colour", .{c.graph.targets[t].name});
                 c.written[t] = true;
@@ -399,6 +418,21 @@ pub fn compile(
             c.diag.print("{s}: passes[{d}] '{s}': unknown material '{s}'\n", .{ c.file, c.i, c.name, name });
             c.ok.* = false;
             return null;
+        }
+
+        fn samples(c: @This(), t: usize) u8 {
+            return c.graph.targets[t].samples;
+        }
+
+        /// A pass that draws geometry may write a multisampled target; the others may not.
+        fn noMsaaWrite(c: @This(), t: usize, what: []const u8) void {
+            if (c.samples(t) > 1) c.bad("{s} '{s}' has {d} samples, but this kind of pass cannot draw into a multisampled target (only canvas and scene3d passes can)", .{ what, c.graph.targets[t].name, c.samples(t) });
+        }
+
+        /// A multisampled colour target is read through its resolve; depth cannot be resolved.
+        fn readable(c: @This(), t: usize, what: []const u8) void {
+            const tg = c.graph.targets[t];
+            if (tg.samples > 1 and tg.format == .depth) c.bad("{s} '{s}' is a multisampled depth target ({d} samples), which cannot be read: sokol cannot resolve depth. Give the pass a single-sample depth target written by its own depth_prepass", .{ what, tg.name, tg.samples });
         }
 
         fn depthTarget(c: @This(), what: []const u8, name: []const u8) ?usize {
@@ -470,6 +504,8 @@ pub fn compile(
                     c.ok.* = false;
                 }
                 if (c.target("input", inp.target)) |t| {
+                    c.readable(t, "input");
+                    c.read[t] = true;
                     if (!c.written[t]) c.bad("input '{s}' reads target '{s}' before any pass writes it", .{ inp.slot, inp.target });
                     if (out_target != null and out_target.? == t) c.bad("input '{s}' reads target '{s}', which the pass also draws into", .{ inp.slot, inp.target });
                 }
@@ -507,7 +543,7 @@ pub fn compile(
     };
 
     for (graph.passes, 0..) |p, i| {
-        const c = P{ .file = file, .graph = graph, .diag = diag, .ok = &ok, .written = tgt_written, .i = i, .name = p.name };
+        const c = P{ .file = file, .graph = graph, .diag = diag, .ok = &ok, .written = tgt_written, .read = tgt_read, .i = i, .name = p.name };
         switch (p.kind) {
             .scene3d => |sp| {
                 const needs_color = sp.stage == .opaque_pass or sp.stage == .transparent_pass;
@@ -518,6 +554,8 @@ pub fn compile(
                 for (sp.reads) |rn| {
                     const t = c.target("read", rn) orelse continue;
                     if (!tgt_written[t]) c.bad("reads target '{s}' before any pass writes it", .{rn});
+                    c.readable(t, "read");
+                    tgt_read[t] = true;
                 }
                 if (needs_color) {
                     _ = c.meshMaterial(reg, "material", sp.material);
@@ -529,6 +567,11 @@ pub fn compile(
                     const t = find(schema.Target, graph.targets, rn) orelse continue;
                     if (color_t != null and color_t.? == t) c.bad("reads target '{s}', which the pass also draws into", .{rn});
                     if (depth_t != null and depth_t.? == t) c.bad("reads target '{s}', which the pass also draws into", .{rn});
+                }
+                const shadow_stage = sp.stage == .sun_shadow or sp.stage == .spot_shadows or sp.stage == .point_shadows;
+                if (shadow_stage) if (depth_t) |t| if (c.samples(t) > 1) c.bad("stage {s}: depth '{s}' has {d} samples, shadow maps are single-sample", .{ @tagName(sp.stage), sp.depth, c.samples(t) });
+                if (color_t != null and depth_t != null and needs_color and c.samples(color_t.?) != c.samples(depth_t.?)) {
+                    c.bad("color '{s}' has {d} samples but depth '{s}' has {d}: both must match", .{ sp.color, c.samples(color_t.?), sp.depth, c.samples(depth_t.?) });
                 }
                 if (color_t) |t| c.write(t, true);
                 if (depth_t) |t| c.write(t, true);
@@ -549,14 +592,19 @@ pub fn compile(
                         if (!fk.eql(key)) c.bad("targets '{s}' and '{s}' differ in size", .{ cp.targets[0], tn });
                     } else first_key = key;
                     if (k > 0 and std.mem.eql(u8, cp.targets[0], tn)) c.bad("target '{s}' listed twice", .{tn});
+                    if (k > 0) if (find(schema.Target, graph.targets, cp.targets[0])) |t0| if (c.samples(t0) != c.samples(t)) c.bad("targets '{s}' and '{s}' differ in samples", .{ cp.targets[0], tn });
                     c.write(t, true);
                 }
             },
             .lights => |lp| {
-                if (c.target("target", lp.target)) |t| c.write(t, true);
+                if (c.target("target", lp.target)) |t| {
+                    c.noMsaaWrite(t, "target");
+                    c.write(t, true);
+                }
             },
             .fullscreen => |fp| {
                 const out_t = c.target("target", fp.target);
+                if (out_t) |t| c.noMsaaWrite(t, "target");
                 if (c.effectOf(reg, fp.effect, fp.material)) |e| {
                     c.inputs(reg, e, fp.inputs, out_t);
                     c.constants(reg, e, fp.set);
@@ -589,6 +637,11 @@ pub fn compile(
     const use = try gpa.alloc(Use, nt * n_out);
     defer gpa.free(use);
     @memset(use, .{});
+    // The step after which a multisampled target is complete, i.e. its last drawing step. A
+    // disabled scene3d pass draws nothing, so it does not count; a canvas pass always runs.
+    const res_step = try gpa.alloc(u32, nt * n_out);
+    defer gpa.free(res_step);
+    @memset(res_step, std.math.maxInt(u32));
 
     // Target instance = output * nt + target. Slot assignment comes after the lifetimes are known.
     // Steps hold the instance id in `slot` until then.
@@ -606,6 +659,7 @@ pub fn compile(
                         const t = find(schema.Target, graph.targets, sp.color).?;
                         ss.color = .{ .slot = @intCast(o * nt + t) };
                         touch(use, o * nt + t, idx, true);
+                        if (p.enabled) res_step[o * nt + t] = idx;
                     }
                     if (sp.depth.len > 0) {
                         const t = find(schema.Target, graph.targets, sp.depth).?;
@@ -631,6 +685,7 @@ pub fn compile(
                         const t = find(schema.Target, graph.targets, tn).?;
                         cs.targets[k] = .{ .slot = @intCast(o * nt + t) };
                         touch(use, o * nt + t, idx, true);
+                        res_step[o * nt + t] = idx;
                     }
                     st.data = .{ .canvas = cs };
                 },
@@ -693,11 +748,11 @@ pub fn compile(
             done[inst] = true;
             const o = inst / nt;
             const t = inst % nt;
-            const want = Slot{ .size = targetKey(graph.targets[t], viewports[o]), .format = graph.targets[t].format };
+            const want = Slot{ .size = targetKey(graph.targets[t], viewports[o]), .format = graph.targets[t].format, .samples = graph.targets[t].samples };
             var pick: ?usize = null;
             if (opt.alias) {
                 for (slots.items, 0..) |sl, k| {
-                    if (slot_busy.items[k] <= s and sl.format == want.format and sl.size.eql(want.size)) {
+                    if (slot_busy.items[k] <= s and sl.format == want.format and sl.samples == want.samples and sl.size.eql(want.size)) {
                         pick = k;
                         break;
                     }
@@ -715,18 +770,19 @@ pub fn compile(
 
     // ---- resolve slot ids and clears.
     @memset(done, false);
-    for (steps) |*st| {
+    const rs = Resolver{ .inst_slot = inst_slot, .done = done, .graph = graph, .nt = nt, .use = use, .res_step = res_step };
+    for (steps, 0..) |*st, step_i| {
         switch (st.data) {
             .scene3d => |*ss| {
                 for (ss.reads[0..ss.n_reads]) |*r| r.* = inst_slot[r.*];
-                if (ss.color) |*cu| resolve(cu, inst_slot, done, graph, nt);
-                if (ss.depth) |*du| resolve(du, inst_slot, done, graph, nt);
+                if (ss.color) |*cu| rs.resolve(cu, step_i);
+                if (ss.depth) |*du| rs.resolve(du, step_i);
             },
-            .canvas => |*cs| for (cs.targets[0..cs.n_targets]) |*tu| resolve(tu, inst_slot, done, graph, nt),
-            .lights => |*ls| resolve(&ls.target, inst_slot, done, graph, nt),
+            .canvas => |*cs| for (cs.targets[0..cs.n_targets]) |*tu| rs.resolve(tu, step_i),
+            .lights => |*ls| rs.resolve(&ls.target, step_i),
             .fullscreen => |*fs| {
                 for (fs.inputs[0..fs.n_inputs]) |*iu| iu.slot = inst_slot[iu.slot];
-                resolve(&fs.target, inst_slot, done, graph, nt);
+                rs.resolve(&fs.target, step_i);
             },
             .present => |*ps| for (ps.inputs[0..ps.n_inputs]) |*iu| {
                 iu.slot = inst_slot[iu.slot];
@@ -742,6 +798,16 @@ pub fn compile(
             if (canMerge(&steps[i - 1], &steps[i])) {
                 steps[i - 1].end = false;
                 steps[i].begin = false;
+            }
+        }
+        // The GPU pass resolves when it ends, but starts with the first step's attachments.
+        var first: usize = 0;
+        for (steps, 0..) |*st, k| {
+            if (st.begin) first = k;
+            if (!st.end) continue;
+            if (steps[first].data == .canvas and st.data == .canvas) {
+                const dst = &steps[first].data.canvas;
+                for (dst.targets[0..dst.n_targets], st.data.canvas.targets[0..dst.n_targets]) |*d, e| d.resolve = d.resolve or e.resolve;
             }
         }
     }
@@ -791,7 +857,7 @@ pub fn compile(
     const targets_out = try a.alloc(TargetInfo, nt);
     for (graph.targets, 0..) |t, ti| {
         const used = use[ti].first != std.math.maxInt(u32);
-        targets_out[ti] = .{ .name = try a.dupe(u8, t.name), .format = t.format, .slot = if (used) inst_slot[ti] else null, .last_write = use[ti].last_write };
+        targets_out[ti] = .{ .name = try a.dupe(u8, t.name), .format = t.format, .samples = t.samples, .slot = if (used) inst_slot[ti] else null, .last_write = use[ti].last_write };
     }
     // The arena moves into the plan, so nothing may allocate from `a` after this.
     var plan = Plan{
@@ -853,7 +919,7 @@ fn touch(use: []Use, inst: usize, step: u32, write: bool) void {
     if (write) {
         u.written = true;
         u.last_write = @max(u.last_write, step);
-    }
+    } else u.read = true;
 }
 
 /// Instances (before slot assignment) a step touches, in the order they are first needed.
@@ -881,15 +947,27 @@ fn push(buf: []usize, n: *usize, v: usize) void {
     n.* += 1;
 }
 
-/// Replaces an instance id with its slot, and records the clear if this is the first write.
-fn resolve(tu: *AttachUse, inst_slot: []const u16, done: []bool, graph: *const schema.Graph, nt: usize) void {
-    const inst: usize = tu.slot;
-    if (!done[inst]) {
-        done[inst] = true;
-        tu.clear = graph.targets[inst % nt].clear;
+const Resolver = struct {
+    inst_slot: []const u16,
+    done: []bool,
+    graph: *const schema.Graph,
+    nt: usize,
+    use: []const Use,
+    res_step: []const u32,
+
+    /// Replaces an instance id with its slot, and records the clear if this is the first write.
+    /// A multisampled colour target that some pass reads is resolved at its last drawing step.
+    fn resolve(r: Resolver, tu: *AttachUse, step_i: usize) void {
+        const inst: usize = tu.slot;
+        const tg = r.graph.targets[inst % r.nt];
+        if (!r.done[inst]) {
+            r.done[inst] = true;
+            tu.clear = tg.clear;
+        }
+        tu.resolve = tg.samples > 1 and tg.format != .depth and r.use[inst].read and r.res_step[inst] == step_i;
+        tu.slot = r.inst_slot[inst];
     }
-    tu.slot = inst_slot[inst];
-}
+};
 
 fn sameAttach(a: []const AttachUse, b: []const AttachUse) bool {
     if (a.len != b.len) return false;

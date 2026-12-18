@@ -535,3 +535,223 @@ test "rendergraph: a recompiled shader replaces the program; a shader that does 
     try std.testing.expect(h.generation > gen);
     try std.testing.expectEqual(@as(f32, 0.5), h.findMaterial("m.material").?.params[1].hint.max);
 }
+
+// ---- antialiasing: multisampled targets and FXAA
+
+const msaa_2d =
+    \\.{
+    \\    .layers = .{ .{ .name = "world" }, .{ .name = "hud" } },
+    \\    .targets = .{ .{ .name = "scene", .samples = 4, .clear = .{ 0, 0, 0, 1 } } },
+    \\    .passes = .{
+    \\        .{ .name = "bg", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
+    \\        .{ .name = "fg", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
+    \\        .{ .name = "final", .kind = .{ .present = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "scene" }}, .layers = .{"hud"} } } },
+    \\    },
+    \\}
+;
+
+test "rendergraph: a multisampled target is resolved once, for the passes that read it" {
+    var d: schema.Diag = .{};
+    var b = try build(msaa_2d, &one_output, .{}, &d);
+    defer b.deinit();
+    try std.testing.expectEqual(@as(u8, 4), b.plan.slots[0].samples);
+    try std.testing.expectEqual(@as(u8, 4), b.plan.targets[0].samples);
+    // Both canvas passes share one GPU pass, which resolves when it ends.
+    try std.testing.expect(!b.plan.steps[0].end and !b.plan.steps[1].begin);
+    try std.testing.expect(b.plan.steps[0].data.canvas.targets[0].resolve);
+    // The present pass reads the same slot; the renderer samples its resolved image.
+    try std.testing.expectEqual(b.plan.steps[0].data.canvas.targets[0].slot, b.plan.steps[2].data.present.inputs[0].slot);
+}
+
+test "rendergraph: without merging, the last drawing pass resolves" {
+    var d: schema.Diag = .{};
+    var b = try build(msaa_2d, &one_output, .{ .merge = false }, &d);
+    defer b.deinit();
+    try std.testing.expect(!b.plan.steps[0].data.canvas.targets[0].resolve);
+    try std.testing.expect(b.plan.steps[1].data.canvas.targets[0].resolve);
+}
+
+test "rendergraph: a multisampled target is not drawn into again after a pass read it" {
+    try expectRejected(
+        \\.{
+        \\    .layers = .{ .{ .name = "world" }, .{ .name = "hud" } },
+        \\    .targets = .{ .{ .name = "scene", .samples = 4, .clear = .{ 0, 0, 0, 1 } }, .{ .name = "copy" } },
+        \\    .passes = .{
+        \\        .{ .name = "bg", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
+        \\        .{ .name = "tap", .kind = .{ .fullscreen = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "scene" }}, .target = "copy" } } },
+        \\        .{ .name = "fg", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
+        \\        .{ .name = "final", .kind = .{ .present = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "scene" }} } } },
+        \\    },
+        \\}
+    , "passes[2] 'fg': target 'scene' is multisampled and an earlier pass already read it");
+}
+
+test "rendergraph: the sample count must be 1, 2, 4 or 8" {
+    try expectRejected(mutate(".{ .name = \"scene\", .clear = .{ 0, 0, 0, 1 } }", ".{ .name = \"scene\", .samples = 3, .clear = .{ 0, 0, 0, 1 } }"), "test.zon: targets[0] 'scene': samples must be 1, 2, 4 or 8, got 3");
+    try expectRejected(mutate(".{ .name = \"scene\", .clear = .{ 0, 0, 0, 1 } }", ".{ .name = \"scene\", .samples = 0, .clear = .{ 0, 0, 0, 1 } }"), "samples must be 1, 2, 4 or 8, got 0");
+    for ([_][]const u8{ "1", "2", "4", "8" }) |n| {
+        var nb: [32]u8 = undefined;
+        const swapped = try std.mem.replaceOwned(u8, gpa, msaa_2d, ".samples = 4", std.fmt.bufPrint(&nb, ".samples = {s}", .{n}) catch unreachable);
+        defer gpa.free(swapped);
+        const text = try gpa.dupeSentinel(u8, swapped, 0);
+        defer gpa.free(text);
+        var d: schema.Diag = .{};
+        var b = try build(text, &one_output, .{}, &d);
+        b.deinit();
+    }
+}
+
+test "rendergraph: only canvas and 3D passes draw into a multisampled target" {
+    // The composite of `good` is a fullscreen pass into the scene target.
+    try expectRejected(mutate(".{ .name = \"scene\", .clear = .{ 0, 0, 0, 1 } }", ".{ .name = \"scene\", .samples = 2, .clear = .{ 0, 0, 0, 1 } }"), "test.zon: passes[3] 'composite': target 'scene' has 2 samples, but this kind of pass cannot draw into a multisampled target");
+}
+
+const graph_3d =
+    \\.{
+    \\    .layers = .{.{ .name = "hud" }},
+    \\    .targets = .{
+    \\        .{ .name = "shadow", .format = .depth, .size = .{ 1024, 1024 }, .clear = .{ 1, 0, 0, 0 } },
+    \\        .{ .name = "depth", .format = .depth, .samples = 4, .clear = .{ 1, 0, 0, 0 } },
+    \\        .{ .name = "depth1", .format = .depth, .clear = .{ 1, 0, 0, 0 } },
+    \\        .{ .name = "hdr", .format = .rgba16f, .samples = 4, .clear = .{ 0, 0, 0, 1 } },
+    \\    },
+    \\    .passes = .{
+    \\        .{ .name = "sun", .kind = .{ .scene3d = .{ .stage = .sun_shadow, .depth = "shadow" } } },
+    \\        .{ .name = "prepass", .kind = .{ .scene3d = .{ .stage = .depth_prepass, .depth = "depth" } } },
+    \\        .{ .name = "opaque", .kind = .{ .scene3d = .{ .stage = .opaque_pass, .color = "hdr", .depth = "depth", .reads = .{"shadow"}, .material = "mesh" } } },
+    \\        .{ .name = "transparent", .kind = .{ .scene3d = .{ .stage = .transparent_pass, .color = "hdr", .depth = "depth", .reads = .{"shadow"}, .material = "mesh" } } },
+    \\        .{ .name = "final", .kind = .{ .present = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "hdr" }} } } },
+    \\    },
+    \\}
+;
+
+fn build3d(source: [:0]const u8, diag: *schema.Diag) !Built {
+    var parsed = try schema.parseFor(gpa, "scene.zon", source, true, diag);
+    errdefer parsed.deinit();
+    var reg = fx.Registry.withBuiltins();
+    try reg.add(.{ .name = "mesh", .kind = .mesh_static, .blocks = &.{} });
+    const p = try plan_mod.compile(gpa, "scene.zon", &parsed.graph, reg.slice(), &one_output, diag, .{});
+    return .{ .parsed = parsed, .plan = p, .reg = &builtin_reg };
+}
+
+fn with3d(from: []const u8, to: []const u8) ![:0]u8 {
+    const text = try std.mem.replaceOwned(u8, gpa, graph_3d, from, to);
+    defer gpa.free(text);
+    return gpa.dupeSentinel(u8, text, 0);
+}
+
+fn expectRejected3d(from: []const u8, to: []const u8, needle: []const u8) !void {
+    const text = try with3d(from, to);
+    defer gpa.free(text);
+    var d: schema.Diag = .{};
+    if (build3d(text, &d)) |*b| {
+        var bb = b.*;
+        bb.deinit();
+        return error.TestExpectedRejection;
+    } else |err| try std.testing.expectEqual(error.InvalidGraph, err);
+    if (std.mem.indexOf(u8, d.message(), needle) == null) {
+        std.debug.print("message did not contain '{s}':\n{s}\n", .{ needle, d.message() });
+        return error.TestUnexpectedMessage;
+    }
+}
+
+test "rendergraph: a 3D frame with a multisampled colour and depth target resolves in its last pass" {
+    var d: schema.Diag = .{};
+    var b = try build3d(graph_3d, &d);
+    defer b.deinit();
+    const steps = b.plan.steps;
+    // The opaque pass keeps the multisampled image for the transparent pass; that one resolves.
+    try std.testing.expect(!steps[2].data.scene3d.color.?.resolve);
+    try std.testing.expect(steps[3].data.scene3d.color.?.resolve);
+    // Depth is never resolved, and the shadow map stays single-sample.
+    try std.testing.expect(!steps[2].data.scene3d.depth.?.resolve and !steps[3].data.scene3d.depth.?.resolve);
+    try std.testing.expectEqual(@as(u8, 1), b.plan.slots[steps[0].data.scene3d.depth.?.slot].samples);
+    try std.testing.expectEqual(@as(u8, 4), b.plan.slots[steps[1].data.scene3d.depth.?.slot].samples);
+}
+
+test "rendergraph: a disabled last pass moves the resolve to the pass before it" {
+    const text = try with3d(".{ .name = \"transparent\",", ".{ .name = \"transparent\", .enabled = false,");
+    defer gpa.free(text);
+    var d: schema.Diag = .{};
+    var b = try build3d(text, &d);
+    defer b.deinit();
+    try std.testing.expect(b.plan.steps[2].data.scene3d.color.?.resolve);
+    try std.testing.expect(!b.plan.steps[3].data.scene3d.color.?.resolve);
+}
+
+test "rendergraph: a multisampled depth target cannot be read or used as a shadow map" {
+    try expectRejected3d(".depth = \"depth\", .reads = .{\"shadow\"}, .material = \"mesh\" } } },\n        .{ .name = \"transparent\"", ".depth = \"depth\", .reads = .{\"depth\"}, .material = \"mesh\" } } },\n        .{ .name = \"transparent\"", "passes[2] 'opaque': read 'depth' is a multisampled depth target (4 samples), which cannot be read");
+    try expectRejected3d(".depth = \"shadow\" } } }", ".depth = \"depth\" } } }", "stage sun_shadow: depth 'depth' has 4 samples, shadow maps are single-sample");
+    try expectRejected3d(".slot = \"screen\", .target = \"hdr\" }}", ".slot = \"screen\", .target = \"depth\" }}", "scene.zon: passes[4] 'final': input 'depth' is a multisampled depth target");
+}
+
+test "rendergraph: colour and depth of a mesh pass must have the same sample count" {
+    try expectRejected3d(".depth = \"depth\", .reads = .{\"shadow\"}, .material = \"mesh\" } } },\n        .{ .name = \"transparent\"", ".depth = \"depth1\", .reads = .{\"shadow\"}, .material = \"mesh\" } } },\n        .{ .name = \"transparent\"", "passes[2] 'opaque': color 'hdr' has 4 samples but depth 'depth1' has 1");
+}
+
+test "rendergraph: the panel changes samples and bypasses FXAA, and a bad count changes nothing" {
+    const src: [:0]const u8 =
+        \\.{
+        \\    .layers = .{ .{ .name = "world" }, .{ .name = "hud" } },
+        \\    .targets = .{ .{ .name = "scene", .clear = .{ 0, 0, 0, 1 } } },
+        \\    .passes = .{
+        \\        .{ .name = "bg", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
+        \\        .{ .name = "fxaa", .kind = .{ .present = .{ .effect = "fxaa", .inputs = .{.{ .slot = "src", .target = "scene" }}, .layers = .{"hud"} } } },
+        \\    },
+        \\}
+    ;
+    var reg = fx.Registry.withBuiltins();
+    var d: schema.Diag = .{};
+    var h = try host_mod.Host.init(gpa, &reg, .{ .name = "render.zon", .embedded = src }, &one_output, &d);
+    defer h.deinit();
+    try std.testing.expectEqual(@as(u8, 1), h.plan.slots[0].samples);
+
+    const gen = h.generation;
+    try std.testing.expect(h.setSamples(0, 4));
+    try std.testing.expect(h.generation > gen);
+    try std.testing.expectEqual(@as(u8, 4), h.plan.slots[0].samples);
+    try std.testing.expect(h.plan.steps[0].data.canvas.targets[0].resolve);
+
+    // Refused: the old count and plan stay, and the reason is in the diag.
+    try std.testing.expect(!h.setSamples(0, 3));
+    try std.testing.expectEqual(@as(u8, 4), h.parsed.graph.targets[0].samples);
+    try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "samples must be 1, 2, 4 or 8, got 3") != null);
+
+    // The saved file carries the count.
+    const text = try h.graphText(gpa);
+    defer gpa.free(text);
+    try std.testing.expect(std.mem.indexOf(u8, text, ".samples = 4") != null);
+
+    // FXAA is a present pass that can be switched off; a pass whose effect cannot be bypassed cannot.
+    try std.testing.expect(h.canBypass(h.parsed.graph.passes[1]));
+    try std.testing.expect(h.setEnabled(1, false));
+    try std.testing.expect(!h.isEnabled(1));
+    try std.testing.expect(h.setEnabled(1, true));
+    try std.testing.expect(!h.canBypass(.{ .name = "x", .kind = .{ .present = .{ .effect = "post" } } }));
+}
+
+test "rendergraph: FXAA has quality settings that a game or the panel can set" {
+    const src: [:0]const u8 =
+        \\.{
+        \\    .layers = .{.{ .name = "world" }},
+        \\    .targets = .{ .{ .name = "scene", .clear = .{ 0, 0, 0, 1 } } },
+        \\    .passes = .{
+        \\        .{ .name = "bg", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
+        \\        .{ .name = "aa", .kind = .{ .present = .{ .effect = "fxaa", .inputs = .{.{ .slot = "src", .target = "scene" }}, .set = .{.{ .name = "subpix", .value = .{0.25} }} } } },
+        \\    },
+        \\}
+    ;
+    var d: schema.Diag = .{};
+    var b = try build(src, &one_output, .{}, &d);
+    defer b.deinit();
+    const reg = builtin_reg.slice();
+    var v: [4]f32 = undefined;
+    try std.testing.expectEqual(@as(?u8, 1), b.plan.getUniform(reg, "aa.subpix", &v));
+    try std.testing.expectEqual(@as(f32, 0.25), v[0]);
+    try std.testing.expectEqual(@as(?u8, 1), b.plan.getUniform(reg, "aa.search_steps", &v));
+    try std.testing.expectEqual(@as(f32, 12), v[0]);
+    try b.plan.setUniform(reg, "aa.edge_threshold", &.{0.125});
+    // What the engine fills is not a setting.
+    try std.testing.expectEqual(@as(?u8, null), b.plan.getUniform(reg, "aa.enabled", &v));
+    try std.testing.expectEqual(@as(?u8, null), b.plan.getUniform(reg, "aa.texel", &v));
+}
