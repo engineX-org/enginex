@@ -6,6 +6,7 @@
 //!   zig build hero3d -- [--assets=<folder>] [--res=1600x900] [--shot=/abs/file.png] [--lockstep]
 //!   zig build hero3d -- --point-shadow-check             (window: shadows of two point lights darken the ground)
 //!   zig build hero3d -- --aa-check                       (window: MSAA and FXAA soften the edges of a block)
+//!   zig build hero3d -- --env-check                      (window: the sky, its ambient light and its reflections)
 //!   zig build hero3d -- --editor --editor-aa-check [--editor-aa-focus=Game]   (window: the panel preview follows the FXAA switch)
 //!   zig build hero3d -- --headless --selftest            (extraction, animation and first-frame checks)
 //!   zig build hero3d -- --headless --autopilot --seed=1 [--ticks=1800] [--workers=N]   (prints a trace)
@@ -29,6 +30,7 @@ const ecs = e.ecs;
 const gfx = e.gfx;
 const point_shadow_check = @import("point_shadow_check.zig");
 const aa_check = @import("aa_check.zig");
+const env_check = @import("env_check.zig");
 const editor_aa_check = @import("editor_aa_check.zig");
 var editor_aa: editor_aa_check.Check = .{};
 const prof = e.profiler;
@@ -84,6 +86,7 @@ var shot_tick: u32 = 70;
 var selftest = false;
 var point_check: ?point_shadow_check.Check = null;
 var aa_checker: ?aa_check.Check = null;
+var env_checker: ?env_check.Check = null;
 /// `--msaa` and `--fxaa` / `--no-fxaa`, applied to the render graph once it is running.
 var opt_msaa: ?u8 = null;
 var opt_fxaa: ?bool = null;
@@ -169,7 +172,7 @@ fn tick(_: *anyopaque, dt: f32, _: f32) void {
     if (ap) |*a| {
         a.step(sim);
         if (opt_spin) sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.yaw += dt * 0.35;
-    } else if (!selftest and point_check == null and aa_checker == null) readControls();
+    } else if (!selftest and point_check == null and aa_checker == null and env_checker == null) readControls();
     sim.tick(dt);
     if (ap) |*a| {
         a.after(sim);
@@ -221,6 +224,7 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
     if (frames == 1) setAntialiasing(opt_msaa, opt_fxaa);
     if (point_check) |*pc| if (pc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (aa_checker) |*ac| if (ac.step(frames, tick_count)) |code| e.app.requestQuit(code);
+    if (env_checker) |*ec| if (ec.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (shot_path) |p| {
         // A shot waits for the simulation, not for a frame count: frames can outrun ticks at launch.
         if (shot_frame_at == 0 and tick_count >= shot_tick and frames > 2) {
@@ -478,6 +482,14 @@ pub fn main(init_: std.process.Init) !void {
         }
         aa_checker = .{ .set = aaSetter };
         scene_override = aa_check.scene_text;
+    }
+    if (hasFlag(args, "env-check")) {
+        if (headless) {
+            std.debug.print("hero3d: --env-check needs a window\n", .{});
+            std.process.exit(2);
+        }
+        env_checker = .{};
+        scene_override = env_check.scene_text;
     }
     if (argInt(args, "msaa", 0) != 0) opt_msaa = @intCast(argInt(args, "msaa", 1));
     if (hasFlag(args, "fxaa")) opt_fxaa = true;

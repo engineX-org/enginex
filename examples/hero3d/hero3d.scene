@@ -523,5 +523,12 @@
                 .ChildOf = .{ .parent = 9 },
             },
         },
+        .{
+            .id = 61,
+            .name = "environment",
+            .components = .{
+                .Environment = .{},
+            },
+        },
     },
 }
