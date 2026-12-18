@@ -1037,6 +1037,25 @@ pub fn volumetricFogAvailability() ?[]const u8 {
     return rg.quality.volumetricFogAvailability(h);
 }
 
+/// Switches the `ssr` stage of the running graph. `error.Unavailable` (the reason in
+/// `screenSpaceReflectionsAvailability`) when the graph lacks it; the scene's `Environment` still has to set `ssr`.
+pub fn setScreenSpaceReflections(on: bool) QualityError!void {
+    const h = graphHost() orelse return error.NoGraph;
+    return rg.quality.setSsr(h, on);
+}
+
+/// Whether the screen space reflections stage is on.
+pub fn screenSpaceReflections() bool {
+    const h = graphHost() orelse return false;
+    return rg.quality.ssr(h);
+}
+
+/// Null when `setScreenSpaceReflections(true)` works now, else the reason.
+pub fn screenSpaceReflectionsAvailability() ?[]const u8 {
+    const h = graphHost() orelse return "no render graph is loaded";
+    return rg.quality.ssrAvailability(h);
+}
+
 /// Whether the context has the compute shaders FSR2 needs.
 pub fn computeAvailable() bool {
     return fsr2_on;

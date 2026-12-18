@@ -74,6 +74,8 @@ pub const Feature = enum {
     render_scale,
     /// The `volumetric_fog` stage before the opaque pass.
     volumetric_fog,
+    /// The `ssr` stage after the blended meshes, and the target the tonemap (or the temporal pass) reads in place of the scene.
+    ssr,
 };
 
 pub const Error = error{
@@ -209,6 +211,10 @@ fn scene(h: *const Host) SceneResult {
     var i = oi + 1;
     while (i < g.passes.len) : (i += 1) {
         const p = g.passes[i];
+        if (p.kind == .scene3d and p.kind.scene3d.stage == .ssr and p.kind.scene3d.reads.len > 0 and std.mem.eql(u8, p.kind.scene3d.reads[0], cur)) {
+            cur = p.kind.scene3d.color;
+            continue;
+        }
         if (p.kind != .fullscreen) continue;
         const fp = p.kind.fullscreen;
         var slot: ?usize = null;
@@ -256,6 +262,11 @@ fn findVolfog(h: *const Host) ?usize {
     return null;
 }
 
+fn findSsr(h: *const Host) ?usize {
+    for (h.parsed.graph.passes, 0..) |p, i| if (p.kind == .scene3d and p.kind.scene3d.stage == .ssr) return i;
+    return null;
+}
+
 /// The mesh pass the fog stage goes in front of: the first `opaque_pass`.
 fn findOpaque(h: *const Host) ?usize {
     for (h.parsed.graph.passes, 0..) |p, i| if (p.kind == .scene3d and p.kind.scene3d.stage == .opaque_pass) return i;
@@ -282,6 +293,7 @@ pub fn has(h: *const Host, f: Feature) bool {
         },
         .render_scale => findResample(h) != null and anyScaled(h),
         .volumetric_fog => findVolfog(h) != null,
+        .ssr => findSsr(h) != null,
     };
 }
 
@@ -291,6 +303,7 @@ const only_3d = "this project has no 3D renderer (2D profile)";
 const volfog_needs_compute = "volumetric fog needs compute shaders (OpenGL 4.1 has none)";
 const volfog_needs_stage = "this graph has no volumetric_fog stage: add it to the graph first";
 const volfog_needs_opaque = "this graph has no 3D scene (a scene3d pass with stage .opaque_pass) to put the volumetric_fog stage before";
+const ssr_needs_stage = "this graph has no ssr stage: add it to the graph first";
 const no_graph_scene = "this graph has no 3D scene (a scene3d pass with stage .opaque_pass)";
 const needs_velocity = "this graph has no velocity stage: add TAA/FSR2 to the graph first";
 
@@ -649,6 +662,31 @@ pub fn setSharpness(h: *Host, value: f32) bool {
 
 // ------------------------------------------------------------------------------ adding to the graph
 
+// ------------------------------------------------------------------------------ screen space reflections
+
+/// Null when `setSsr(h, true)` works now, else why not. The stage needs no compute shaders.
+pub fn ssrAvailability(h: *const Host) ?[]const u8 {
+    if (!profile.has3d) return only_3d;
+    if (findSsr(h) == null) return ssr_needs_stage;
+    return null;
+}
+
+/// Whether the graph's `ssr` stage is on. The `Environment` of the scene still has to ask for it.
+pub fn ssr(h: *const Host) bool {
+    return passOn(h, findSsr(h));
+}
+
+/// Switches the `ssr` stage. Turning it on is refused (`error.Unavailable`, the reason in `h.diag`) when the
+/// graph has no such stage; turning it off never is.
+pub fn setSsr(h: *Host, on: bool) Error!void {
+    const i = findSsr(h) orelse {
+        if (!on) return;
+        return fail(h, ssrAvailability(h).?);
+    };
+    if (on) if (ssrAvailability(h)) |why| return fail(h, why);
+    _ = h.setEnabled(i, on);
+}
+
 // ------------------------------------------------------------------------------ volumetric fog
 
 /// Null when `setVolumetricFog(h, true)` works now, else why not.
@@ -852,6 +890,14 @@ pub fn canAdd(h: *Host, f: Feature) ?[]const u8 {
                 if (findOpaque(h) == null) return volfog_needs_opaque;
                 return null;
             }
+            if (f == .ssr) {
+                const s = switch (scene(h)) {
+                    .ok => |s| s,
+                    .no => |why| return why,
+                };
+                if (h.parsed.graph.targets[s.color].format != .rgba16f) return "expected the scene colour to be an rgba16f target";
+                return null;
+            }
             const s = switch (scene(h)) {
                 .ok => |s| s,
                 .no => |why| return why,
@@ -911,6 +957,7 @@ pub fn addToGraph(h: *Host, f: Feature) AddError!void {
         .taa, .fsr2 => try buildTemporal(&b, f),
         .render_scale => try buildRenderScale(&b),
         .volumetric_fog => try buildVolfog(&b),
+        .ssr => try buildSsr(&b),
     }
     try b.commit();
 }
@@ -1008,6 +1055,44 @@ fn buildVolfog(b: *Builder) AddError!void {
         .enabled = false,
         .note = "Light scattered by the Environment's volumetric fog and the FogVolumes, on a grid of cells along the view. Off: the distance fog. Needs compute shaders.",
         .kind = .{ .scene3d = .{ .stage = .volumetric_fog, .reads = reads.items } },
+    });
+}
+
+/// The `ssr` stage in front of the first pass that reads the scene colour after the meshes (the temporal pass,
+/// or the tonemap), reading the colour and the ambient occlusion map of the opaque pass, off until `setSsr`.
+fn buildSsr(b: *Builder) AddError!void {
+    const h = b.h;
+    const s = scene(h).ok;
+    const g = &h.parsed.graph;
+    const scene_name = g.targets[s.color].name;
+    const consumer_i = blk: {
+        var first = s.tone;
+        if (s.taa) |t| first = @min(first, t);
+        if (s.fsr2) |f| first = @min(first, f);
+        break :blk first;
+    };
+    const consumer_name = b.passes.items[consumer_i].name;
+    const slot = blk: {
+        for (b.passes.items[consumer_i].kind.fullscreen.inputs, 0..) |inp, k| if (std.mem.eql(u8, inp.target, scene_name)) break :blk k;
+        return refuse(h, "expected the pass '{s}' to read the scene colour '{s}'", .{ consumer_name, scene_name });
+    };
+    var reads: std.ArrayList([]const u8) = .empty;
+    try reads.append(b.a, scene_name);
+    for (g.passes) |p| if (p.kind == .scene3d and p.kind.scene3d.stage == .opaque_pass) {
+        for (p.kind.scene3d.reads) |rn| {
+            const ti = targetIdx(g, rn) orelse continue;
+            if (g.targets[ti].format == .r8 and g.targets[ti].samples == 1 and reads.items.len == 1) try reads.append(b.a, rn);
+        }
+    };
+    const src = g.targets[s.color];
+    const out = try b.addTarget(.{ .name = "hdr_ssr", .format = .rgba16f, .scale = src.scale, .size = src.size, .scaled = src.scaled, .note = "The scene with screen space reflections in place of the environment's specular light (a copy of its input while they are off)." });
+    const at = b.pIdx(consumer_name).?;
+    try b.rewire(at, slot, out);
+    try b.insertPass(at, .{
+        .name = "ssr",
+        .enabled = false,
+        .note = "Screen space reflections of the Environment (its ssr switch). Off: the pass copies the scene.",
+        .kind = .{ .scene3d = .{ .stage = .ssr, .color = out, .reads = reads.items } },
     });
 }
 

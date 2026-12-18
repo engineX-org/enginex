@@ -502,6 +502,89 @@ test "rendergraph: quality: volumetric fog needs compute shaders to be switched 
     try expectNoWarnings(h);
 }
 
+/// The target a pass reads in the input slot `slot`.
+fn inputOf(h: *host_mod.Host, pass: []const u8, slot: []const u8) []const u8 {
+    for (h.parsed.graph.passes[passIndex(h, pass)].kind.fullscreen.inputs) |inp| if (std.mem.eql(u8, inp.slot, slot)) return inp.target;
+    unreachable;
+}
+
+test "rendergraph: quality: screen space reflections are added after the meshes, off, and switch with their checks" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    for (graphs) |path| {
+        const r = try Rig.open(path);
+        defer r.close();
+        const h = r.h();
+        try std.testing.expect(!q.has(h, .ssr));
+        try std.testing.expect(std.mem.indexOf(u8, q.ssrAvailability(h).?, "no ssr stage") != null);
+        try std.testing.expectError(error.Unavailable, q.setSsr(h, true));
+        try std.testing.expect(!q.ssr(h));
+        try q.setSsr(h, false);
+
+        try q.addToGraph(h, .ssr);
+        try std.testing.expect(q.has(h, .ssr));
+        try std.testing.expect(h.dirty);
+        const stage = passIndex(h, "ssr");
+        try std.testing.expect(stage > passIndex(h, "opaque"));
+        try std.testing.expect(stage < passIndex(h, "tonemap"));
+        const sp = h.parsed.graph.passes[stage].kind.scene3d;
+        try std.testing.expectEqual(schema.Stage3D.ssr, sp.stage);
+        try std.testing.expectEqualStrings("hdr_ssr", sp.color);
+        try std.testing.expectEqualStrings("hdr", sp.reads[0]);
+        try std.testing.expect(!h.parsed.graph.passes[stage].enabled);
+        // The tonemap reads what the stage wrote in place of the scene.
+        const tone = h.parsed.graph.passes[passIndex(h, "tonemap")].kind.fullscreen;
+        try std.testing.expectEqualStrings("hdr_ssr", tone.inputs[0].target);
+        // Adding it again changes nothing.
+        try q.addToGraph(h, .ssr);
+        try std.testing.expectEqual(stage, passIndex(h, "ssr"));
+        try expectRoundTrip(h);
+        try expectNoWarnings(h);
+
+        try std.testing.expectEqual(@as(?[]const u8, null), q.ssrAvailability(h));
+        try q.setSsr(h, true);
+        try std.testing.expect(q.ssr(h));
+        try q.setSsr(h, false);
+        try std.testing.expect(!q.ssr(h));
+    }
+}
+
+test "rendergraph: quality: screen space reflections go in front of the temporal pass, whichever was added first" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    for ([_][2]q.Feature{ .{ .ssr, .taa }, .{ .taa, .ssr }, .{ .ssr, .fsr2 }, .{ .fsr2, .ssr } }) |order| {
+        const r = try Rig.open(hero3d_path);
+        defer r.close();
+        const h = r.h();
+        try q.addToGraph(h, order[0]);
+        try q.addToGraph(h, order[1]);
+        try expectRoundTrip(h);
+        try expectNoWarnings(h);
+        const temporal = if (order[0] == .taa or order[1] == .taa) "taa" else "fsr2";
+        try std.testing.expect(passIndex(h, "ssr") < passIndex(h, temporal));
+        try std.testing.expectEqualStrings("hdr_ssr", inputOf(h, temporal, "color"));
+        // Both are still found as the scene's stages.
+        try std.testing.expect(q.has(h, .ssr));
+        try std.testing.expect(q.has(h, if (std.mem.eql(u8, temporal, "taa")) .taa else .fsr2));
+        try q.setSsr(h, true);
+        try q.setAntialiasing(h, if (std.mem.eql(u8, temporal, "taa")) .taa else .none);
+        try expectNoWarnings(h);
+    }
+}
+
+test "rendergraph: quality: screen space reflections follow the render scale" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    const r = try Rig.open(hero3d_path);
+    defer r.close();
+    const h = r.h();
+    try q.addToGraph(h, .ssr);
+    try q.addToGraph(h, .render_scale);
+    try q.setUpscaler(h, .{ .render_scale = 0.5 });
+    try expectNoWarnings(h);
+    for (h.parsed.graph.targets) |t| if (std.mem.eql(u8, t.name, "hdr_ssr")) try std.testing.expect(t.scaled);
+}
+
 test "rendergraph: quality: a 2D graph refuses volumetric fog" {
     if (!profile.has3d) return error.SkipZigTest;
     const src: [:0]const u8 =
@@ -521,6 +604,9 @@ test "rendergraph: quality: a 2D graph refuses volumetric fog" {
     try std.testing.expect(std.mem.indexOf(u8, q.canAdd(&h, .volumetric_fog).?, "no 3D scene") != null);
     try std.testing.expectError(error.Refused, q.addToGraph(&h, .volumetric_fog));
     try std.testing.expectError(error.Unavailable, q.setVolumetricFog(&h, true));
+    try std.testing.expect(std.mem.indexOf(u8, q.canAdd(&h, .ssr).?, "opaque_pass") != null);
+    try std.testing.expectError(error.Refused, q.addToGraph(&h, .ssr));
+    try std.testing.expectError(error.Unavailable, q.setSsr(&h, true));
 }
 
 test "rendergraph: quality: the graphs that already have some of the passes take the rest and every mode" {
