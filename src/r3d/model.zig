@@ -798,9 +798,9 @@ fn buildClip(a: std.mem.Allocator, src: *allowzero c.cgltf_animation, g: *c.cglt
 
 const testing = std.testing;
 
-pub const test_art = "examples/hero3d/assets/";
+pub const test_art = "src/testdata/models/";
 
-/// Loads a file of the hero3d example's assets for tests; null (test skipped) when the folder is absent.
+/// Loads a model of `src/testdata/models` for tests; null (test skipped) when the folder is absent.
 pub fn loadTestFile(name: []const u8) ?Model {
     var buf: [512]u8 = undefined;
     const p = std.fmt.bufPrintSentinel(&buf, "{s}{s}", .{ test_art, name }, 0) catch return null;
@@ -839,30 +839,15 @@ fn expectCounts(name: []const u8, meshes: usize, skin_joints: usize, clip_names:
     }
 }
 
-test "gltf: hero.glb has 3 meshes, a 45 joint skin and its clips" {
-    try expectCounts("hero.glb", 3, 45, &.{ "Idle-loop", "Run-loop", "Jump", "Fall-loop", "Land", "Attack1", "Attack2", "Dash" }, 3);
-    var md = loadTestFile("hero.glb") orelse return error.SkipZigTest;
+test "gltf: rig.glb has a three joint skin, three clips and a normal-mapped material" {
+    try expectCounts("rig.glb", 1, 3, &.{ "Idle-loop", "Run-loop", "Land" }, 3);
+    var md = loadTestFile("rig.glb") orelse return error.SkipZigTest;
     defer md.deinit();
-    try testing.expectEqual(@as(usize, 3), md.instances.len);
+    try testing.expectEqual(@as(usize, 1), md.instances.len);
     try testing.expect(md.clips[md.clipIndex("Idle-loop").?].duration > 0.5);
-}
-
-test "gltf: wolf.glb has a 36 joint skin and its clips" {
-    try expectCounts("wolf.glb", 1, 36, &.{ "Idle-loop", "Run-loop", "Leap", "Bite", "Emerge" }, 3);
-}
-
-test "gltf: every prop loads with three embedded textures and a normal-mapped material" {
-    const props = [_][]const u8{ "arch", "boulder_moss", "crystal_cluster", "lantern_shrine", "pillar_broken", "root_tree", "training_dummy" };
-    for (props) |p| {
-        var nm: [64]u8 = undefined;
-        const name = try std.fmt.bufPrint(&nm, "props/{s}.glb", .{p});
-        try expectCounts(name, 1, 0, &.{}, 3);
-        var md = loadTestFile(name) orelse return error.SkipZigTest;
-        defer md.deinit();
-        const mt = md.materials[md.meshes[0].primitives[0].material];
-        try testing.expect(mt.base_color_image != none and mt.orm_image != none and mt.normal_image != none);
-        try testing.expect(!md.bounds.isEmpty());
-    }
+    const mt = md.materials[md.meshes[0].primitives[0].material];
+    try testing.expect(mt.base_color_image != none and mt.orm_image != none and mt.normal_image != none);
+    try testing.expect(!md.bounds.isEmpty());
 }
 
 test "gltf: invalid bytes are refused" {

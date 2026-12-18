@@ -267,6 +267,7 @@ fn selfCheck() void {
         if (f.entities != s.entities) fail("the first frame had {d} entities, a steady one {d}", .{ f.entities, s.entities });
         const lo = s.visible -| s.visible / 5;
         if (f.visible < lo or f.visible > s.visible + s.visible / 5) fail("the first frame showed {d} entities, a steady one {d}", .{ f.visible, s.visible });
+        checkArt();
         checkHerolessTab();
         if (!self_failed) std.debug.print("hero3d: selftest ok ({d} entities, {d} visible, {d} lights, first frame {d} visible)\n", .{ s.entities, s.visible, s.lights, f.visible });
         e.app.requestQuit(if (self_failed) 1 else 0);
@@ -275,6 +276,28 @@ fn selfCheck() void {
 
 /// The editor rebuilds the world from the open tab: one without the hero and the cameras (a prefab) must
 /// draw, and the HUD must leave the hero alone.
+/// The wolf and the props are what the art folder promises: counts, clips, three embedded textures and a normal map.
+fn checkArt() void {
+    const gpa = e.fileio.alloc;
+    const Model = r3d.model.Model;
+    var wolf = Model.load(gpa, "wolf.glb") catch return fail("wolf.glb does not load", .{});
+    defer wolf.deinit();
+    if (wolf.meshes.len != 1 or wolf.skin == null or wolf.skin.?.joints.len != 36 or wolf.images.len != 3) fail("wolf.glb is not what the art folder promises", .{});
+    for ([_][]const u8{ "Idle-loop", "Run-loop", "Leap", "Bite", "Emerge" }) |clip| {
+        if (wolf.clipIndex(clip) == null) fail("wolf.glb has no clip {s}", .{clip});
+    }
+    for ([_][]const u8{ "arch", "boulder_moss", "crystal_cluster", "lantern_shrine", "pillar_broken", "root_tree", "training_dummy" }) |prop| {
+        var nb: [64]u8 = undefined;
+        const name = std.fmt.bufPrint(&nb, "props/{s}.glb", .{prop}) catch unreachable;
+        var md = Model.load(gpa, name) catch return fail("{s} does not load", .{name});
+        defer md.deinit();
+        const mt = md.materials[md.meshes[0].primitives[0].material];
+        const none = r3d.model.none;
+        if (md.images.len != 3 or mt.base_color_image == none or mt.orm_image == none or mt.normal_image == none) fail("{s} lacks its three textures", .{name});
+        if (md.bounds.isEmpty()) fail("{s} has no bounds", .{name});
+    }
+}
+
 fn checkHerolessTab() void {
     const tab_text: [:0]const u8 = ".{\n    .version = 1,\n    .entities = .{\n        .{ .id = 1, .prefab = \"prefabs/crystal.scene\" },\n    },\n}\n";
     const keep = sim;
