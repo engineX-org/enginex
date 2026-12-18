@@ -1367,6 +1367,31 @@ fn shotPop() void {
     shot_count -= 1;
 }
 
+/// A decoded image: `px` is `w * h` RGBA8 texels, top row first.
+pub const Rgba = struct {
+    w: u32,
+    h: u32,
+    px: []u8,
+
+    pub fn deinit(self: Rgba) void {
+        alloc.free(self.px);
+    }
+};
+
+/// Reads a PNG back, such as a screenshot a check has taken. Null when it cannot be read.
+pub fn readImageFile(path: [:0]const u8) ?Rgba {
+    const data = fileio.readFile(path) orelse return null;
+    defer alloc.free(data);
+    var w: c_int = 0;
+    var h: c_int = 0;
+    var comp: c_int = 0;
+    const px = c.stbi_load_from_memory(data.ptr, @intCast(data.len), &w, &h, &comp, 4) orelse return null;
+    defer c.stbi_image_free(px);
+    const n: usize = @intCast(w * h * 4);
+    const out = alloc.dupe(u8, px[0..n]) catch return null;
+    return .{ .w = @intCast(w), .h = @intCast(h), .px = out };
+}
+
 fn writePng(path: []const u8, px: []u8, w: i32, h: i32, flip: bool) void {
     var i: usize = 3;
     while (i < px.len) : (i += 4) px[i] = 255;
