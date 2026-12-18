@@ -400,7 +400,7 @@ registered for materials to name.
 
 ### Antialiasing
 
-Three options, each opt-in in the graph file. MSAA and FXAA work for 2D and 3D games, temporal antialiasing for 3D.
+Four options, each opt-in in the graph file. MSAA and FXAA work for 2D and 3D games, temporal antialiasing and SMAA for 3D.
 
 **MSAA.** A target with `.samples = 4` is multisampled. `canvas` and `scene3d` passes draw into it;
 `fullscreen` and `lights` passes cannot (a clear message names the pass and target). The graph has no
@@ -558,7 +558,7 @@ the log and in the Render Graph panel).
 
 Not done: motion of masked and blended surfaces, TAA in the editor's Scene view
 (it shows the scene without TAA),
-motion blur. Temporal upscaling is FSR2, below.
+motion blur. Temporal upscaling is FSR2 and the morphological filter is SMAA, below.
 
 ### Render scale
 
@@ -679,6 +679,53 @@ runtime has `r16f` or `rg8`, and the atomic counters are storage buffers.
 
 hero3d shows it in `hero3d_fsr2.zon` (`--fsr2`, `--fsr2-quality=<mode>`,
 `--no-fsr2`, see its README).
+
+### SMAA
+
+SMAA 1x (Jimenez, Echevarria, Sousa, Masia and Gutierrez, "SMAA: Enhanced Subpixel
+Morphological Antialiasing") smooths edges from the shape of the aliased edges
+in the final LDR image. It keeps thin lines and texture detail that FXAA
+softens, and it costs three small passes. 3D projects only: the 2D profile does
+not fetch or build it. A game opts in with the `smaa` effect as its `present`
+pass, where FXAA sits; a graph without it is unchanged.
+
+```zig
+.{ .name = "tonemap", .kind = .{ .fullscreen = .{ .material = "materials/tonemap.material", .inputs = .{.{ .slot = "hdr", .target = "hdr" }}, .target = "ldr" } } },
+.{ .name = "smaa", .kind = .{ .present = .{ .effect = "smaa", .inputs = .{.{ .slot = "src", .target = "ldr" }}, .layers = .{"hud"}, .set = .{.{ .name = "preset", .value = .{3} }} } } },
+```
+
+- `preset` is 0 low, 1 medium, 2 high (the default) or 3 ultra, the `SMAA_PRESET_*`
+  values: the search length along an edge (4, 8, 16, 32 pixels), and for high and
+  ultra the diagonal search (8, 16) and the rounding of corners. The Render Graph
+  panel shows a list.
+- `edge_threshold` is the contrast that makes an edge, 0 to 0.5. 0 takes the
+  preset's (0.15, 0.1, 0.1, 0.05); a higher value finds fewer edges.
+- `.enabled = false`, or the panel's switch, makes the pass copy its input.
+- One `present` pass draws three images' worth of work: luma edge detection into an
+  `rg8` image, blending weights from it and the area and search textures into an
+  `rgba8` image, and the neighborhood blend into the window with the layers on top,
+  which stay sharp. The two images and the lookup textures belong to the engine, so
+  the graph names only `src`. The plan rejects what the pass cannot work on, each
+  with a message that names the pass and the target: a multisampled `src`, a
+  format other than `rgba8`, a size other than the output's, a `weights` input, and
+  the effect as a `fullscreen` pass.
+- SMAA with FXAA (a `fullscreen` pass of the `fxaa` effect) or after temporal
+  antialiasing or FSR2 is allowed and warned about (`gfx: warning: ...` in the log
+  and in the panel): each blurs what the other resolved.
+- Not done: SMAA T2x, S2x and 4x, predication and the colour and depth edge
+  detection. They need a velocity, a multisampled image or another input.
+
+The shaders and the lookup textures are Jimenez et al.'s, from the `smaa` package: a
+lazy dependency on the `talhaHavadar/smaa` fork of `iryoku/smaa` (MIT), fetched by 3D and
+`both` projects only. The fork adds a sokol-shdc wrapper, `sokol/smaa.glsl`, that
+includes `SMAA.hlsl` unchanged, and a package manifest. The engine reads
+`AreaTex.h` and `SearchTex.h` from the package at build time and uploads them once
+as an `rg8` 160 x 560 and an `r8` 64 x 16 image. The wrapper compiles the three
+programs for Metal, OpenGL 4.1, Vulkan and Direct3D 11; the last is checked to
+compile only (`check-cross`).
+
+hero3d shows it in `hero3d_smaa.zon` (`--smaa`, `--smaa-preset=<name>`,
+`--smaa-threshold=<f>`, `--no-smaa`, see its README).
 
 ### Render graph file
 
@@ -1490,7 +1537,7 @@ props, 86 point and spot lights, a sun with cascaded shadows, spot shadows and p
 - Screen space ambient occlusion and distance fog (see "Ambient occlusion and fog").
 - Cameras: `ThirdPersonOrbit` (with a collision callback) and `FirstPerson`,
   under the same brain with priorities and blends as 2D.
-- Temporal antialiasing, a render scale and FSR2 upscaling (see "Antialiasing", "Render scale" and "FSR2 upscaling").
+- Temporal antialiasing, a render scale, FSR2 upscaling and SMAA (see "Antialiasing", "Render scale", "FSR2 upscaling" and "SMAA").
 - Render graph: a `scene3d` pass kind, a `depth` image format, `.static_mesh`
   and `.skinned_mesh` material layouts and a `cull` field.
 
@@ -1777,6 +1824,7 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-hero3d-aa` | MSAA and FXAA soften the edges of a block in screenshots, and the editor's target preview follows the FXAA switch. Needs a window and a GPU. |
 | `test-hero3d-taa` | Temporal antialiasing softens the edges of a block and leaves no ghost of a block that moved, the velocity view shows its motion, and the render scale keeps the window size and softens at 1.5. Needs a window and a GPU. |
 | `test-hero3d-fsr2` | FSR2 at half the render scale is closer to the full resolution picture than a bilinear resample, leaves no ghost of a block that moved, and starts again at a camera cut; without compute shaders it resamples and warns. Needs a window and a GPU. |
+| `test-hero3d-smaa` | SMAA softens the edges of a block, keeps more of a grille of thin rods and of a texture than FXAA, a higher edge threshold finds fewer edges, and with the pass off the image equals the one without it. Needs a window and a GPU. |
 | `check-cross` | Compile the engine and the examples for Windows and Linux. |
 | `check-cross-c` | Compile sokol's C sources for Linux. Needs a Linux sysroot. |
 | `test-2d` | The engine unit tests built with the 2D profile. |
@@ -1920,8 +1968,8 @@ Apache License 2.0 with the code.
 
 Third-party code the engine builds or vendors keeps its own licence: sokol and
 Box2D (zlib, MIT), Dear ImGui and ImGuizmo (MIT), Jolt Physics and joltc (MIT),
-cgltf (MIT) and AMD FidelityFX Super Resolution 2 (MIT), fetched into 3D builds
-as the `fsr2` package. FSR2's notice:
+cgltf (MIT), AMD FidelityFX Super Resolution 2 (MIT) and SMAA (MIT), the last two fetched
+into 3D builds as the `fsr2` and `smaa` packages. FSR2's notice:
 
     Copyright (c) 2022-2023 Advanced Micro Devices, Inc. All rights reserved.
 
@@ -1942,3 +1990,30 @@ as the `fsr2` package. FSR2's notice:
     LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
     THE SOFTWARE.
+
+Jimenez et al.'s SMAA (MIT) is fetched into 3D builds as the `smaa` package. Its notice:
+
+    Copyright (C) 2013 Jorge Jimenez (jorge@iryoku.com)
+    Copyright (C) 2013 Jose I. Echevarria (joseignacioechevarria@gmail.com)
+    Copyright (C) 2013 Belen Masia (bmasia@unizar.es)
+    Copyright (C) 2013 Fernando Navarro (fernandn@microsoft.com)
+    Copyright (C) 2013 Diego Gutierrez (diegog@unizar.es)
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    this software and associated documentation files (the "Software"), to deal in
+    the Software without restriction, including without limitation the rights to
+    use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+    the Software, and to permit persons to whom the Software is furnished to do so,
+    subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software. As clarification, there is no
+    requirement that the copyright notice and permission be included in binary
+    distributions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+    FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+    COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+    IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+    CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
