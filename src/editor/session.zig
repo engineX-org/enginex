@@ -130,6 +130,11 @@ pub const Session = struct {
         return if (r[2] > 0 and r[3] > 0) r else null;
     }
 
+    /// The Scene and Game views stop asking for a picture, as if they were tabs behind another panel.
+    pub fn hideViews(_: Session, hidden: bool) void {
+        gfx.views_hidden = hidden;
+    }
+
     pub fn selectGraphTarget(_: Session, name: []const u8) void {
         graph_panel.selectTarget(name);
     }
