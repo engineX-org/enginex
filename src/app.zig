@@ -295,6 +295,8 @@ fn cleanupCb() callconv(.c) void {
     audio.shutdown();
     gfx.shutdownTimer();
     sokol.gfx.shutdown();
+    // sokol_app does not return from `sapp.run` on macOS, so a failing exit code has to leave here.
+    if (exit_code != 0) std.process.exit(exit_code);
 }
 
 pub fn run(g: Game, c: Config) u8 {
