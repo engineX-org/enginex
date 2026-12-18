@@ -50,7 +50,7 @@ pub const Config = struct {
     /// per frame. Two runs with the same seed and inputs draw the same images.
     lockstep: bool = false,
     /// Draw every frame offscreen at this many pixels instead of into the window (`gfx.setFixedSize`),
-    /// so screenshots do not depend on the display. For screenshot runs; the window shows a blank frame.
+    /// so screenshots do not depend on the display. For screenshot runs; the window shows that image scaled to fit.
     shot_size: ?[2]i32 = null,
     /// false asks the platform not to wait for vblank. Only honoured on Metal (displaySyncEnabled);
     /// sokol_app cannot pass swap interval 0 to GL, use vblank_mode=0 there.

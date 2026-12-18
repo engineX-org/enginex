@@ -630,6 +630,7 @@ fn build3d(source: [:0]const u8, diag: *schema.Diag) !Built {
     errdefer parsed.deinit();
     var reg = fx.Registry.withBuiltins();
     try reg.add(.{ .name = "mesh", .kind = .mesh_static, .blocks = &.{} });
+    try reg.add(.{ .name = "occlusion", .kind = .fullscreen, .textures = &.{.{ .name = "depth", .view = 0 }}, .blocks = &.{} });
     const p = try plan_mod.compile(gpa, "scene.zon", &parsed.graph, reg.slice(), &one_output, diag, .{});
     return .{ .parsed = parsed, .plan = p, .reg = &builtin_reg };
 }
@@ -775,4 +776,79 @@ test "rendergraph: FXAA has quality settings that a game or the panel can set" {
     // What the engine fills is not a setting.
     try std.testing.expectEqual(@as(?u8, null), b.plan.getUniform(reg, "aa.enabled", &v));
     try std.testing.expectEqual(@as(?u8, null), b.plan.getUniform(reg, "aa.texel", &v));
+}
+
+/// `graph_3d` with ambient occlusion: a second prepass into the single-sample depth, a fullscreen pass
+/// that reads it into an r8 target at half size, and the opaque pass reading that target.
+const graph_ao =
+    \\.{
+    \\    .layers = .{.{ .name = "hud" }},
+    \\    .targets = .{
+    \\        .{ .name = "depth", .format = .depth, .samples = 4, .clear = .{ 1, 0, 0, 0 } },
+    \\        .{ .name = "depth1", .format = .depth, .clear = .{ 1, 0, 0, 0 } },
+    \\        .{ .name = "ao", .format = .r8, .scale = 0.5, .clear = .{ 1, 1, 1, 1 } },
+    \\        .{ .name = "hdr", .format = .rgba16f, .samples = 4, .clear = .{ 0, 0, 0, 1 } },
+    \\    },
+    \\    .passes = .{
+    \\        .{ .name = "prepass", .kind = .{ .scene3d = .{ .stage = .depth_prepass, .depth = "depth" } } },
+    \\        .{ .name = "ao_depth", .kind = .{ .scene3d = .{ .stage = .depth_prepass, .depth = "depth1" } } },
+    \\        .{ .name = "ssao", .kind = .{ .fullscreen = .{ .effect = "occlusion", .inputs = .{.{ .slot = "depth", .target = "depth1" }}, .target = "ao" } } },
+    \\        .{ .name = "opaque", .kind = .{ .scene3d = .{ .stage = .opaque_pass, .color = "hdr", .depth = "depth", .reads = .{"ao"}, .material = "mesh" } } },
+    \\        .{ .name = "final", .kind = .{ .present = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "hdr" }} } } },
+    \\    },
+    \\}
+;
+
+fn withAo(from: []const u8, to: []const u8) ![:0]u8 {
+    const text = try std.mem.replaceOwned(u8, gpa, graph_ao, from, to);
+    defer gpa.free(text);
+    return gpa.dupeSentinel(u8, text, 0);
+}
+
+fn expectRejectedAo(from: []const u8, to: []const u8, needle: []const u8) !void {
+    const text = try withAo(from, to);
+    defer gpa.free(text);
+    var d: schema.Diag = .{};
+    if (build3d(text, &d)) |*b| {
+        var bb = b.*;
+        bb.deinit();
+        return error.TestExpectedRejection;
+    } else |err| try std.testing.expectEqual(error.InvalidGraph, err);
+    if (std.mem.indexOf(u8, d.message(), needle) == null) {
+        std.debug.print("message did not contain '{s}':\n{s}\n", .{ needle, d.message() });
+        return error.TestUnexpectedMessage;
+    }
+}
+
+test "rendergraph: ambient occlusion reads a single-sample depth from its own prepass and feeds the mesh pass" {
+    const text = try withAo(".layers", ".layers");
+    defer gpa.free(text);
+    var d: schema.Diag = .{};
+    var b = try build3d(text, &d);
+    defer b.deinit();
+    const steps = b.plan.steps;
+    const msaa_depth = steps[0].data.scene3d.depth.?.slot;
+    const ao_depth = steps[1].data.scene3d.depth.?.slot;
+    try std.testing.expect(msaa_depth != ao_depth);
+    try std.testing.expectEqual(@as(u8, 4), b.plan.slots[msaa_depth].samples);
+    try std.testing.expectEqual(@as(u8, 1), b.plan.slots[ao_depth].samples);
+    // The occlusion pass samples the second depth, and what it writes is what the opaque pass reads.
+    try std.testing.expectEqual(ao_depth, steps[2].data.fullscreen.inputs[0].slot);
+    const ao_slot = steps[2].data.fullscreen.target.slot;
+    try std.testing.expectEqual(@as(u8, 1), steps[3].data.scene3d.n_reads);
+    try std.testing.expectEqual(ao_slot, steps[3].data.scene3d.reads[0]);
+    try std.testing.expectEqual(schema.Format.r8, b.plan.slots[ao_slot].format);
+    // Half size is the scale of the target.
+    try std.testing.expectEqual(@as(f32, 0.5), b.plan.slots[ao_slot].size.scale);
+}
+
+test "rendergraph: ambient occlusion cannot read the multisampled depth or run before depth is written" {
+    try expectRejectedAo(".slot = \"depth\", .target = \"depth1\"", ".slot = \"depth\", .target = \"depth\"", "passes[2] 'ssao': input 'depth' is a multisampled depth target (4 samples), which cannot be read");
+    try expectRejectedAo(".stage = .depth_prepass, .depth = \"depth1\"", ".stage = .depth_prepass, .depth = \"depth\"", "passes[2] 'ssao': input 'depth' reads target 'depth1' before any pass writes it");
+}
+
+test "rendergraph: a mesh pass takes one r8 target as its occlusion map, written before it" {
+    try expectRejectedAo(".reads = .{\"ao\"}", ".reads = .{\"missing\"}", "passes[3] 'opaque': read 'missing': unknown target");
+    try expectRejectedAo(".reads = .{\"ao\"}", ".reads = .{\"hdr\"}", "read 'hdr' is a colour target with format rgba16f: a mesh pass takes an r8 target");
+    try expectRejectedAo(".reads = .{\"ao\"}", ".reads = .{ \"ao\", \"ao\" }", "at most one ambient occlusion map");
 }

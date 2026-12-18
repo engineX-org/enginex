@@ -410,6 +410,19 @@ pub fn build(b: *std.Build) !void {
         test_hero3d_env.dependOn(&r.step);
     }
 
+    // Needs a window and a GPU: ambient occlusion darkens the foot of a wall and not open floor, and
+    // fog moves a far block towards its colour and leaves a near one.
+    const test_hero3d_fx = b.step("test-hero3d-fx", "Rendered check of ambient occlusion and fog (window and GPU)");
+    {
+        const r = b.addRunArtifact(hero3d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--fx-check", "--lockstep" });
+        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_hero3d_fx.dependOn(&r.step);
+    }
+
     // Needs a window and a GPU too: MSAA and FXAA soften the silhouette of a block, and the editor's
     // target preview follows the FXAA switch even when no view panel is visible.
     const test_hero3d_aa = b.step("test-hero3d-aa", "Rendered checks of MSAA and FXAA and of the editor preview (window and GPU)");

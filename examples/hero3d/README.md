@@ -42,8 +42,10 @@ zig build -Doptimize=ReleaseFast hero3d -- --bench=out.json --frames=600
 |---|---|
 | `--assets=<dir>` | Another asset folder. The `HERO3D_ART` environment variable does the same. |
 | `--res=WxH`, `--no-vsync`, `--lockstep` | Window size, pacing and frame-exact runs. |
+| `--scale=N` | With `--lockstep` and a shot or a rendered check: pixels per point of the offscreen image (default 1). |
 | `--unthrottled` | With `--no-vsync` on macOS: render as fast as the GPU allows (for GPU timing). |
 | `--msaa=1\|2\|4\|8`, `--fxaa`, `--no-fxaa` | Samples of the `hdr` and `depth` targets and the `fxaa` pass, over what `hero3d.zon` says (it has 4x MSAA, FXAA off). |
+| `--no-ssao`, `--no-fog` | Switch the ambient occlusion passes off in the graph, and fog off in the scene, to compare or time them. |
 | `--shot=/abs/file.png` | Saves a screenshot. |
 | `--view=orbit\|fp`, `--yaw`, `--pitch`, `--distance`, `--hero-at=x,z` | The starting view. |
 | `--debug=<name>`, `--cluster=cpu\|gpu`, `--no-shadows`, `--no-point-shadows` | Rendering switches. |
@@ -53,6 +55,7 @@ zig build -Doptimize=ReleaseFast hero3d -- --bench=out.json --frames=600
 | `--autopilot-check` | Runs the route twice and with every worker count, and checks the traces agree. Takes `--tick-hash=<file>`, `--expect-hash=0x..` and `--expect-state=0x..`. |
 | `--selftest`, `--scene-check`, `--editor-ids` | The checks run by `test-hero3d`. |
 | `--point-shadow-check` | Window check that point light shadows darken the ground. |
+| `--fx-check` | Window check that ambient occlusion darkens a crease and fog tints a far block. |
 | `--aa-check` | Window check that MSAA and FXAA soften the edges of a block. |
 | `--editor --editor-aa-check` | Editor check that the Render Graph panel's preview follows the FXAA switch. Takes `--editor-aa-focus=Game` and `--editor-aa-shot=<dir>`. |
 | `--bench=<out.json>` | Writes a profiler report. Takes `--frames=N` and `--warmup=N`. |
@@ -65,6 +68,7 @@ zig build test-hero3d          # self check, scene check, editor ids, autopilot 
 zig build test-hero3d-golden   # autopilot hashes against the values pinned in build.zig
 zig build hero3d-hash          # print the hashes, to compare machines
 zig build test-hero3d-render   # window and GPU: point light shadows in screenshots
+zig build test-hero3d-fx       # window and GPU: ambient occlusion and fog in screenshots
 zig build test-hero3d-aa       # window and GPU: MSAA and FXAA in screenshots, and the editor preview
 ```
 

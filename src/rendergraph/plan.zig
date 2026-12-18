@@ -113,7 +113,7 @@ pub const Scene3DStep = struct {
     color: ?AttachUse = null,
     depth: ?AttachUse = null,
     n_reads: u8 = 0,
-    /// Image slots of the targets the pass samples (shadow maps).
+    /// Image slots of the targets the pass samples (shadow maps, the ambient occlusion map).
     reads: [4]u16 = @splat(0),
     /// Registry index of the material for static and for skinned meshes, or `none_effect`.
     material: u16 = none_effect,
@@ -552,12 +552,19 @@ pub fn compile(
                 if (!needs_color and sp.color.len > 0) c.bad("stage {s} draws no colour: remove 'color'", .{@tagName(sp.stage)});
                 if (!needs_depth and sp.depth.len > 0) c.bad("stage {s} draws no depth: remove 'depth'", .{@tagName(sp.stage)});
                 if (sp.reads.len > 4) c.bad("at most 4 'reads'", .{});
+                var colour_reads: u32 = 0;
                 for (sp.reads) |rn| {
                     const t = c.target("read", rn) orelse continue;
                     if (!tgt_written[t]) c.bad("reads target '{s}' before any pass writes it", .{rn});
                     c.readable(t, "read");
                     tgt_read[t] = true;
+                    if (needs_material and graph.targets[t].format != .depth) {
+                        if (graph.targets[t].format != .r8) c.bad("read '{s}' is a colour target with format {s}: a mesh pass takes an r8 target as its ambient occlusion map", .{ rn, @tagName(graph.targets[t].format) });
+                        if (graph.targets[t].samples > 1) c.bad("read '{s}' is the ambient occlusion map and cannot be multisampled", .{rn});
+                        colour_reads += 1;
+                    }
                 }
+                if (colour_reads > 1) c.bad("at most one ambient occlusion map (an r8 target) in 'reads'", .{});
                 if (sp.stage == .sky and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage sky draws with its own shader: remove 'material'", .{});
                 if (needs_material) {
                     _ = c.meshMaterial(reg, "material", sp.material);

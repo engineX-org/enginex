@@ -49,7 +49,7 @@ const alloc = fileio.alloc;
 
 // ------------------------------------------------------------------------------ settings
 
-pub const Debug = enum(u8) { none, cascades, clusters, normals, sun_shadow, sun_atlas };
+pub const Debug = enum(u8) { none, cascades, clusters, normals, sun_shadow, sun_atlas, ao };
 pub const ClusterMode = enum { auto, cpu, gpu };
 
 /// Look of the scene that is not an entity.
@@ -1061,7 +1061,42 @@ fn materialBlock(ed: *const fxm.EffectDesc, prim: assets.Prim) shd_pbr.FsMateria
     return out;
 }
 
-fn frameBlock(ss: pl.Scene3DStep, color_size: [2]i32) shd_pbr.SysFsFrame {
+/// The fog of the scene's `Environment` as the shaders take it, or null for none. The sun tint and
+/// scatter are 0 without a directional light.
+fn fogOf() ?ibl.Fog {
+    const e = frame.env orelse return null;
+    if (!e.enabled or !e.fog or e.fog_density <= 0) return null;
+    const col = envm.fogColor(&e, if (ibl.active) ibl.sh else null);
+    var out = ibl.Fog{
+        .a = .{ e.fog_density, e.fog_start, e.fog_height, e.fog_height_falloff },
+        .b = .{ col[0], col[1], col[2], e.fog_sun_scatter },
+        .c = .{ 0, 1, 0, 0 },
+        .d = .{ 0, 0, 0, e.fog_sky_affect },
+    };
+    if (frame.sun) |s| {
+        const top = @max(s.color[0], @max(s.color[1], @max(s.color[2], 1e-4)));
+        out.c = .{ s.to_sun.x, s.to_sun.y, s.to_sun.z, 1 };
+        out.d = .{ s.color[0] / top, s.color[1] / top, s.color[2] / top, e.fog_sky_affect };
+    }
+    return out;
+}
+
+/// tan of the half field of view in x and y, near and far of the camera of the frame, for passes that
+/// rebuild view space positions from depth (`sys_camera`). Zeros for an orthographic or missing camera.
+pub fn cameraParams() [4]f32 {
+    if (!frame.ready or frame.view.ortho) return .{ 0, 0, 0, 0 };
+    return .{ 1.0 / frame.proj.m[0], 1.0 / frame.proj.m[5], frame.view.near, frame.view.far };
+}
+
+/// The slot of the ambient occlusion map a mesh pass reads: a colour target among its reads.
+fn aoSlotOf(plan: *const pl.Plan, ss: pl.Scene3DStep) ?u16 {
+    for (ss.reads[0..ss.n_reads]) |r| {
+        if (gfx.slotFormat(plan, r) != .DEPTH) return r;
+    }
+    return null;
+}
+
+fn frameBlock(plan: *const pl.Plan, ss: pl.Scene3DStep, color_size: [2]i32) shd_pbr.SysFsFrame {
     var f = std.mem.zeroes(shd_pbr.SysFsFrame);
     const v = frame.view;
     f.cam_pos = .{ v.pos.x, v.pos.y, v.pos.z, if (gfx.originTopLeft()) 1 else 0 };
@@ -1082,6 +1117,13 @@ fn frameBlock(ss: pl.Scene3DStep, color_size: [2]i32) shd_pbr.SysFsFrame {
         f.env_color = .{ e.ambient_color.r * e.ambient_energy, e.ambient_color.g * e.ambient_energy, e.ambient_color.b * e.ambient_energy, 0 };
         for (0..9) |i| f.env_sh[i] = .{ ibl.sh[i][0] * k, ibl.sh[i][1] * k, ibl.sh[i][2] * k, 0 };
     };
+    if (fogOf()) |fg| {
+        f.fog_a = fg.a;
+        f.fog_b = fg.b;
+        f.fog_c = fg.c;
+        f.fog_d = fg.d;
+    }
+    if (aoSlotOf(plan, ss) != null) f.ao_params = .{ 1, 0, 0, 0 };
     f.sun_dir = .{ 0, 1, 0, 0 };
     f.sun_params = .{ 0.0005, 1.5, 4096, @floatFromInt(@intFromEnum(env.debug)) };
     if (frame.sun) |s| {
@@ -1239,7 +1281,8 @@ fn runMeshPass(plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2]*const DrawLi
     sg.applyViewport(0, 0, color_size[0], color_size[1], gfx.originTopLeft());
     const blend = ss.stage == .transparent_pass;
 
-    const fsf = frameBlock(ss, color_size);
+    const fsf = frameBlock(plan, ss, color_size);
+    const ao_slot = aoSlotOf(plan, ss);
     var cur_pipe: u32 = 0;
     var cur_key: ?PipeKey = null;
     for (lists, 0..) |list, li| for (list.batches.items) |b| {
@@ -1291,6 +1334,7 @@ fn runMeshPass(plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2]*const DrawLi
             if (spot_slot != null and r == spot_slot.?) bind.views[shd_pbr.VIEW_sys_spot_shadow] = gfx.slotTexture(r);
             if (point_slot != null and r == point_slot.?) bind.views[shd_pbr.VIEW_sys_point_shadow] = gfx.slotTexture(r);
         }
+        bind.views[shd_pbr.VIEW_sys_ao_tex] = if (ao_slot) |sl| gfx.slotTexture(sl) else ibl.dummyView();
         bind.views[shd_pbr.VIEW_sys_env_tex] = ibl.mapView();
         bind.views[shd_pbr.VIEW_sys_brdf_tex] = ibl.lutView();
         bind.samplers[shd_pbr.SMP_sys_env_smp] = ibl.mapSampler();
@@ -1345,7 +1389,10 @@ fn runSkyPass(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
             .tan_x = 1.0 / frame.proj.m[0],
             .tan_y = 1.0 / frame.proj.m[5],
             .height = @floatFromInt(size[1]),
-        }, if (frame.sun) |s| .{ .to_sun = s.to_sun, .color = s.color } else null);
+        }, if (frame.sun) |s| .{ .to_sun = s.to_sun, .color = s.color } else null, if (fogOf()) |fg| .{
+            .fog = fg,
+            .cam = .{ frame.view.pos.x, frame.view.pos.y, frame.view.pos.z, frame.view.far },
+        } else null);
     }
     sg.endPass();
 }

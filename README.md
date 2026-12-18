@@ -356,7 +356,8 @@ is why the parser reads the GLSL.
 Hints are a trailing comment on the member in the GLSL: `// @color` (vec3 or
 vec4, a colour picker in the panel) and `// @range 0 2` (a slider). Without a
 hint a float is a drag box. Members called `sys_*` are filled by the engine and
-are not parameters: `sys_time`, `sys_flip`, `sys_eye`, `sys_xform` (quad layout)
+are not parameters: `sys_time`, `sys_flip`, `sys_eye`, `sys_xform` (quad layout),
+`sys_camera` (a vec4 with the 3D camera's tan of the half field of view in x and y, near and far)
 and `sys_texel_<texture>` (1 / texture size).
 
 The material model keeps the vertex layout apart from the shader file. `Layout`
@@ -421,8 +422,8 @@ same count, and the panel moves them together.
 Depth cannot be resolved (sokol has no depth resolve), so a multisampled `depth` target is an
 attachment only: the depth prepass and the mesh passes draw and test against it, and no pass may read
 it. A pass that needs to sample depth gets its own single-sample `depth` target, written by a second
-`depth_prepass`, instead of a copy of the multisampled one. Nothing in the engine samples scene depth
-today (the clustered lighting bins from the light list), so hero3d has only the multisampled one.
+`depth_prepass`, instead of a copy of the multisampled one. Ambient occlusion is the one pass that
+samples scene depth (see "Ambient occlusion and fog"), so hero3d has both.
 Shadow maps stay single-sample, and the graph refuses a count above 1 on them.
 
 The count is lowered to what the backend supports: Metal and OpenGL are asked
@@ -1256,6 +1257,7 @@ props, 86 point and spot lights, a sun with cascaded shadows, spot shadows and p
   faces of lights that do not move, soft edges beyond the 3 x 3 PCF.
 - Sky and image based lighting: an `Environment` component and a `sky` stage in the render graph (see
   "Sky, ambient light and reflections").
+- Screen space ambient occlusion and distance fog (see "Ambient occlusion and fog").
 - Cameras: `ThirdPersonOrbit` (with a collision callback) and `FirstPerson`,
   under the same brain with priorities and blends as 2D.
 - Render graph: a `scene3d` pass kind, a `depth` image format, `.static_mesh`
@@ -1318,7 +1320,85 @@ care, and a render target has no per-backend face orientation to get wrong. Texe
 poles. The sun is not in the prefiltered sky or the harmonics: the directional light supplies it.
 
 Exposure stays in the tonemap material. The component is tagged `.@"3d"`, so a 2D project's editor
-does not offer it. Not done: reflection probes placed in the scene, SSAO, SSR, fog.
+does not offer it. Not done: reflection probes placed in the scene, SSR.
+
+### Ambient occlusion and fog
+
+Both are opt-in, like the sky. A graph without the ambient occlusion passes, or a scene whose
+`Environment` has `fog = false` (the default) or that has no `Environment`, renders as before, pixel
+for pixel.
+
+**Ambient occlusion (SSAO).** Three passes and one extra target read:
+
+```zig
+.targets = .{
+    .{ .name = "depth_ao", .format = .depth, .clear = .{ 1, 0, 0, 0 } },
+    .{ .name = "ao_raw", .format = .r8, .scale = 0.5, .clear = .{ 1, 1, 1, 1 } },
+    .{ .name = "ao", .format = .r8, .scale = 0.5, .clear = .{ 1, 1, 1, 1 } },
+    // ... depth, hdr
+},
+.passes = .{
+    // ... depth_prepass
+    .{ .name = "ssao_depth", .kind = .{ .scene3d = .{ .stage = .depth_prepass, .depth = "depth_ao" } } },
+    .{ .name = "ssao", .kind = .{ .fullscreen = .{ .material = "materials/ssao.material", .inputs = .{.{ .slot = "depth", .target = "depth_ao" }}, .target = "ao_raw" } } },
+    .{ .name = "ssao_blur", .kind = .{ .fullscreen = .{ .material = "materials/ssao_blur.material", .inputs = .{ .{ .slot = "ao", .target = "ao_raw" }, .{ .slot = "scene_depth", .target = "depth_ao" } }, .target = "ao" } } },
+    // the opaque pass: .reads = .{ "sun_shadow", "spot_shadow", "point_shadow", "ao" }
+},
+```
+
+`ssao` rebuilds the view space position and normal of each pixel from the depth (the normal from the
+neighbour that is closer in depth, so it does not bend over an edge) and counts how many of `samples`
+points of a cosine weighted hemisphere of `radius` metres lie behind the depth buffer, each weighted
+by how near its depth is to the pixel's (a point far in front of the surface does not count).
+`intensity` is the exponent of the result and `bias` the depth in metres a point may sink before it
+counts; the bias also grows with the slope of the surface, which a pixel-sized error would otherwise
+darken at grazing angles. The hemisphere is turned by a 4 x 4 pattern. `ssao_blur` averages 5 x 5
+taps, weighting each by how close its depth is to the centre's, so the pattern goes and edges stay.
+Both are `fullscreen` passes with materials (`ssao.material`, `ssao_blur.material`), so their
+settings are fields of the material: `radius`, `intensity`, `bias`, `samples` (1 to 32). They show in
+the Render Graph panel and change live. `sys_camera`, the camera's tan of the half field of view,
+near and far, is filled by the engine; an orthographic camera gives no occlusion.
+
+Half resolution is the `scale` of the `ao_raw` and `ao` targets (0.5 above, 1 for full size). That is
+the one place the size is set. The pbr shader reads `ao` with a linear sampler, so half size is
+bilinear upsampled and can halo a little at silhouettes. A mesh pass that lists an `r8` target in
+`reads` uses it as its occlusion map and multiplies it into the ambient and image based light
+only: direct lights, emission and the sky are untouched. Put it on the opaque pass; a blended
+surface would take the occlusion of what is behind it. A disabled `ssao` or `ssao_blur` leaves the
+`ao` target cleared to white (the clear colour in the file), so switching the passes off in the panel
+removes the effect. `--debug=ao` shows the map.
+
+With MSAA the depth cannot be read, so the passes read their own single-sample `depth_ao`, written
+by a second `depth_prepass` (`ssao_depth`). That is the cost: the scene's vertices are drawn once
+more, without pixel work, plus a half size `ssao` and `ssao_blur`. On an M4 hero3d (ReleaseFast,
+1280 x 900, 4x MSAA) the GPU time goes from 3.87 ms to 4.32 ms. Without MSAA, or in a game that
+has a single-sample depth already, the prepass can be left out and `ssao` can read the scene's.
+
+**Fog.** Fields of the `Environment` component (`fog` and the `fog_*` fields), shown in the Inspector
+when `fog` is on:
+
+```zig
+.Environment = .{ .fog = true, .fog_follow_sky = true, .fog_density = 0.012, .fog_start = 8, .fog_height_falloff = 0.08, .fog_sun_scatter = 0.5, .fog_sky_affect = 0.7 },
+```
+
+| Field | Meaning |
+|---|---|
+| `fog` | Switches it on. |
+| `fog_color`, `fog_follow_sky` | The colour, or the sky's horizon colour times `energy` (a panorama gives the mean of its ambient light around the horizon) |
+| `fog_density` | Per metre, at `fog_height` |
+| `fog_start` | Metres from the camera before the fog begins |
+| `fog_height`, `fog_height_falloff` | The density is `fog_density * exp(-falloff * (height - fog_height))`, integrated along the ray: fog hangs low and thins going up. 0 falloff is uniform fog |
+| `fog_sun_scatter` | 0 to 1: tint the fog with the sun's colour when looking towards the sun |
+| `fog_sky_affect` | 0 to 1: how much of the fog the sky takes |
+
+A surface's colour is mixed towards the fog colour by `1 - exp(-density * length)`, where the length is
+that of the ray from the camera through the fog (after `fog_start`). It is applied at the end of the
+pbr shader, in the opaque and the blended pass, so it needs no depth read and works with MSAA at no
+extra pass; the cost is a few instructions per pixel (not measurable on hero3d). It is not
+volumetric: nothing scatters the light of lamps. Fog does not need the `sky` stage. The sky is fogged
+as if it lay at the far plane, so with a height falloff the horizon takes the fog colour and the
+zenith stays clear, and the fog meets the sky without a seam; `fog_sky_affect = 0` leaves the sky out.
+Fog does not need ambient occlusion and the other way round.
 
 ## Deterministic math
 
@@ -1432,7 +1512,7 @@ Screenshots of a lockstep run do not depend on the display. With `--lockstep`
 and `--shots=<dir>` (Courier) or `--shot=<file>` and the rendered checks
 (hero3d), the engine draws every frame into an offscreen image of a fixed size
 (`app.Config.shot_size`, `gfx.setFixedSize`) and saves that image, whatever
-the window or the monitor. The window shows a blank frame. The size is
+the window or the monitor. The window shows that image scaled to fit. The size is
 `--res` in points times `--scale` in pixels per point: Courier defaults to
 1600x900 at scale 2 (3200x1800, `--lowdpi` is scale 1), hero3d to 1600x900 at
 scale 1. It is the image a window of that size would give, byte for byte. Only
@@ -1460,6 +1540,7 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-hero3d` | hero3d self check, scene check, editor ids and autopilot determinism. |
 | `test-hero3d-golden` | hero3d autopilot hashes against pinned values. |
 | `test-hero3d-render` | Point light shadows in screenshots. Needs a window and a GPU. |
+| `test-hero3d-fx` | Ambient occlusion darkens the foot of a wall and not open floor, and fog moves a far block to its colour and leaves a near one, in screenshots. Needs a window and a GPU. |
 | `test-hero3d-aa` | MSAA and FXAA soften the edges of a block in screenshots, and the editor's target preview follows the FXAA switch. Needs a window and a GPU. |
 | `check-cross` | Compile the engine and the examples for Windows and Linux. |
 | `check-cross-c` | Compile sokol's C sources for Linux. Needs a Linux sysroot. |

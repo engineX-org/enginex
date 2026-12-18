@@ -1,0 +1,5 @@
+.{
+    .shader = "ssao_blur",
+    .sampler = .{ .filter = .nearest },
+    .note = "Smooths the occlusion over 5 x 5 pixels, weighting each by how near its depth is to the centre's.",
+}
