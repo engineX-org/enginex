@@ -83,6 +83,14 @@
             },
         },
         .{
+            .id = 11,
+            .name = "tall",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, -100, -3 }, .rot = .{ 0, 0, 0.1741, 0.9847 }, .scale = .{ 0.8, 4, 0.8 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/ssr_glow.material", .cast_shadows = false },
+            },
+        },
+        .{
             .id = 9,
             .name = "focus",
             .components = .{

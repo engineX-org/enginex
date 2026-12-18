@@ -39,6 +39,8 @@ const same_on_png = dir ++ "ssr_same_on.png";
 const same_off_png = dir ++ "ssr_same_off.png";
 const edge_on_png = dir ++ "ssr_edge_on.png";
 const edge_off_png = dir ++ "ssr_edge_off.png";
+const jag_png = dir ++ "ssr_jag.png";
+const jag_half_png = dir ++ "ssr_jag_half.png";
 const taa_before_png = dir ++ "ssr_taa_before.png";
 const taa_nocube_png = dir ++ "ssr_taa_nocube.png";
 const taa_cut_png = dir ++ "ssr_taa_cut.png";
@@ -48,6 +50,17 @@ const frames_n = 8;
 /// Where the cube sits, and where it is when it has moved out of the picture.
 const cube_at = Vec3.v(0, 0, -3);
 const cube_far = Vec3.v(60, 0, -3);
+/// A tall pillar leaning 0.35 radians (`checks/ssr.scene`), so that its silhouette crosses the pixel grid at a slant,
+/// for the jaggedness of reflections.
+const tall_at = Vec3.v(2.5, 0, -3);
+const tall_tilt: f32 = 0.35;
+
+/// The mirror image in the floor of the point `h` metres up the pillar's left back edge.
+fn tallEdge(h: f32) Vec3 {
+    const c = @cos(tall_tilt);
+    const s = @sin(tall_tilt);
+    return Vec3.v(tall_at.x - 0.4 * c - h * s, -(-0.4 * s + h * c), tall_at.z - 0.4);
+}
 /// Where the cube's middle is in clip space x when it stands at the left edge of the picture.
 const edge_ndc = -0.85;
 /// The middle of the cube's front face, and its mirror image in the floor.
@@ -59,7 +72,7 @@ const aside_at = Vec3.v(-5, -0.8, -2.2);
 const glow = [3]f32{ 1.5, 0.9, 0.5 };
 
 const t_noise = 100;
-const t_taa = 115;
+const t_taa = 125;
 const t_taa_on = t_taa + 80;
 const t_taa_off = t_taa_on + frames_n + 60;
 const t_ghost = t_taa_off + frames_n + 80;
@@ -159,6 +172,18 @@ pub const Check = struct {
                 place(sim, "cube", cube_at);
             },
             t_noise...t_noise + frames_n - 1 => gfx.requestScreenshot(framePng(false, true, k - t_noise)),
+            108 => {
+                place(sim, "cube", cube_far);
+                place(sim, "tall", tall_at);
+            },
+            114 => gfx.requestScreenshot(jag_png),
+            115 => setHalf(sim, true),
+            121 => gfx.requestScreenshot(jag_half_png),
+            122 => {
+                setHalf(sim, false);
+                place(sim, "tall", Vec3.v(0, -100, -3));
+                place(sim, "cube", cube_at);
+            },
             else => {},
         }
         return self.stepTaa(sim, k);
@@ -226,6 +251,16 @@ pub const Check = struct {
             }
         }
         const floor = floorRoi(on);
+        const jag = gfx.readImageFile(jag_png) orelse return self.unreadable();
+        defer jag.deinit();
+        const jag_half = gfx.readImageFile(jag_half_png) orelse return self.unreadable();
+        defer jag_half.deinit();
+        const rms = silhouetteRms(self.vp, jag);
+        const rms_half = silhouetteRms(self.vp, jag_half);
+        std.debug.print("hero3d: ssr check: jaggedness: the left silhouette of a pillar's reflection deviates from a straight line by {d:.3} px RMS over {d} rows at full size, {d:.3} px over {d} rows at half size\n", .{ rms.rms, rms.rows, rms_half.rms, rms_half.rows });
+        if (rms.rows < 60 or rms_half.rows < 60) self.fail("the pillar's reflection has only {d} and {d} rows to measure, wanted 60", .{ rms.rows, rms_half.rows });
+        if (rms.rms > max_jag) self.fail("the silhouette of a reflection is jagged: {d:.3} px RMS from a straight line, wanted at most {d:.2}", .{ rms.rms, max_jag });
+        if (rms_half.rms > max_jag_half) self.fail("the silhouette of a half size reflection is jagged: {d:.3} px RMS from a straight line, wanted at most {d:.2}", .{ rms_half.rms, max_jag_half });
         self.image_px = pixelOf(self.vp, image_at, on.w, on.h);
         self.aside_px = pixelOf(self.vp, aside_at, on.w, on.h);
         self.edge_px = pixelOf(self.vp, Vec3.v(self.edge_x + 0.5, -0.8, -2.2), on.w, on.h);
@@ -336,6 +371,11 @@ fn floorRoi(img: gfx.Rgba) Roi {
     return .{ .x0 = img.w / 8, .x1 = img.w * 7 / 8, .y0 = img.h * 6 / 10, .y1 = img.h - 40 };
 }
 
+fn setHalf(sim: *game.Sim, on: bool) void {
+    const ent = game.byName(&sim.world, "environment") orelse return;
+    if (sim.world.get(r3d.Environment, ent)) |env| env.ssr_half_resolution = on;
+}
+
 fn setSsr(sim: *game.Sim, on: bool) void {
     const ent = game.byName(&sim.world, "environment") orelse return;
     if (sim.world.get(r3d.Environment, ent)) |env| env.ssr = on;
@@ -395,6 +435,65 @@ fn rgbAround(img: gfx.Rgba, at: [2]i32, r: i32) [3]f32 {
         }
     }
     return .{ sum[0] / n, sum[1] / n, sum[2] / n };
+}
+
+/// The most a silhouette may deviate from a straight line, in pixels RMS, at full and half size.
+const max_jag: f32 = 0.5;
+const max_jag_half: f32 = 0.6;
+
+const Silhouette = struct { rms: f32, rows: usize };
+
+/// The left silhouette of the reflection of the tall pillar, found per row as the sub-pixel position where the
+/// orange (red minus blue) crosses halfway between the floor beside it and the pillar's image, and its RMS
+/// distance from the least squares line through those positions.
+fn silhouetteRms(vp: m3.Mat4, img: gfx.Rgba) Silhouette {
+    const a = pixelOf(vp, tallEdge(0.2), img.w, img.h);
+    const b = pixelOf(vp, tallEdge(3.2), img.w, img.h);
+    var ys: [512]f64 = undefined;
+    var xs: [512]f64 = undefined;
+    var n: usize = 0;
+    var y = a[1] + 6;
+    while (y < b[1] and n < ys.len) : (y += 1) {
+        const t = @as(f32, @floatFromInt(y - a[1])) / @as(f32, @floatFromInt(@max(b[1] - a[1], 1)));
+        const ex = @as(f32, @floatFromInt(a[0])) + t * @as(f32, @floatFromInt(b[0] - a[0]));
+        const x0: i32 = @as(i32, @intFromFloat(ex)) - 40;
+        const x1: i32 = @as(i32, @intFromFloat(ex)) + 40;
+        const outside = tint(rgbAround(img, .{ x0, y }, 0));
+        const inside = tint(rgbAround(img, .{ x1, y }, 0));
+        if (inside - outside < 12) continue;
+        const mid = 0.5 * (inside + outside);
+        var x = x0;
+        while (x < x1) : (x += 1) {
+            const p0 = tint(rgbAround(img, .{ x, y }, 0));
+            const p1 = tint(rgbAround(img, .{ x + 1, y }, 0));
+            if (p0 < mid and p1 >= mid) {
+                xs[n] = @as(f64, @floatFromInt(x)) + @as(f64, (mid - p0) / @max(p1 - p0, 1e-3));
+                ys[n] = @floatFromInt(y);
+                n += 1;
+                break;
+            }
+        }
+    }
+    if (n < 3) return .{ .rms = 0, .rows = n };
+    var sy: f64 = 0;
+    var sx: f64 = 0;
+    var syy: f64 = 0;
+    var sxy: f64 = 0;
+    for (ys[0..n], xs[0..n]) |yy, xx| {
+        sy += yy;
+        sx += xx;
+        syy += yy * yy;
+        sxy += yy * xx;
+    }
+    const nf: f64 = @floatFromInt(n);
+    const slope = (nf * sxy - sy * sx) / (nf * syy - sy * sy);
+    const icpt = (sx - slope * sy) / nf;
+    var sum: f64 = 0;
+    for (ys[0..n], xs[0..n]) |yy, xx| {
+        const r = xx - (icpt + slope * yy);
+        sum += r * r;
+    }
+    return .{ .rms = @floatCast(@sqrt(sum / nf)), .rows = n };
 }
 
 /// How orange a colour is: red minus blue, in levels.
