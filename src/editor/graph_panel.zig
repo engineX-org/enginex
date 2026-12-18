@@ -4,8 +4,9 @@
 //! selected pass's material back to its `.material` file.
 //!
 //! The Targets list sets the samples of each target (1, 2, 4 or 8: multisampling); the pass list
-//! switches passes, FXAA included, and the settings below it edit the quality of FXAA and of every
-//! other effect.
+//! switches passes, FXAA and temporal antialiasing included, and the settings below it edit their
+//! quality and that of every other effect. A graph with `scaled` targets has a Render scale slider
+//! above the passes, and the notes of the plan (an antialiasing mix that costs more than it helps).
 //!
 //! Edits change the graph in memory (`rendergraph.host.Host`); the graph file reload of the engine
 //! keeps working, so saving the file and editing it by hand are both fine. A value the game sets
@@ -116,6 +117,7 @@ pub fn draw(ed: *Editor) void {
 
     toolbar(h);
     c.igSeparator();
+    renderScale(h);
 
     const avail = c.igGetContentRegionAvail();
     // The settings get half of the panel, at least 300 points, but the viewer keeps 260 in a small window.
@@ -168,6 +170,29 @@ fn toolbar(h: *rg.host.Host) void {
         c.igSameLine();
         ig.textColoredf(ig.v4(1, 0.45, 0.4, 1), "last reload failed, see Console", .{});
     }
+}
+
+/// The graph's render scale, when some target follows it: 1 is the window's size, above it the scene is
+/// supersampled, below it drawn smaller. Changed in steps of 0.05, because every change makes the scene
+/// targets again.
+fn renderScale(h: *rg.host.Host) void {
+    var any = false;
+    for (h.parsed.graph.targets) |t| if (t.scaled) {
+        any = true;
+    };
+    for (h.plan.warnings) |w| ig.textColoredf(ig.v4(1, 0.82, 0.35, 1), "{s}", .{w});
+    if (!any) return;
+    var v = h.parsed.graph.render_scale;
+    c.igSetNextItemWidth(220);
+    if (c.igSliderFloat("Render scale", &v, rg.plan.min_render_scale, 2.0)) {
+        const q = @round(v * 20) / 20;
+        if (q != h.parsed.graph.render_scale) _ = setRenderScale(h, q);
+    }
+    c.igSameLine();
+    if (c.igButton("1.0")) _ = setRenderScale(h, 1);
+    c.igSameLine();
+    ig.textColoredf(dim, "scene targets {d:.2}x the window", .{h.parsed.graph.render_scale});
+    c.igSeparator();
 }
 
 fn materialOf(p: rg.schema.Pass) []const u8 {
@@ -451,6 +476,13 @@ fn lastWriter(h: *rg.host.Host, t: rg.plan.TargetInfo) []const u8 {
 /// What the pass checkbox does. A pass with multisampled targets in the graph replans the frame.
 pub fn setPassEnabled(h: *rg.host.Host, pass: usize, on: bool) bool {
     return h.setEnabled(pass, on);
+}
+
+/// What the render scale slider does.
+pub fn setRenderScale(h: *rg.host.Host, scale: f32) bool {
+    if (h.setRenderScale(scale)) return true;
+    console.err("render graph: render scale {d} is not accepted: {s}", .{ scale, h.diag.message() });
+    return false;
 }
 
 /// What the samples selector does: sets the samples of target `index` (and of the targets drawn
