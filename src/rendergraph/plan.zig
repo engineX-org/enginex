@@ -206,8 +206,9 @@ pub const Plan = struct {
     canvas_used: [max_layers * max_outputs]bool,
     outputs: u8,
     viewports: [max_outputs]m.Rect,
-    /// The first step of output 0 whose effect keeps a history (temporal antialiasing) or is FSR2 that
-    /// can run: the pass that wants the jittered projection.
+    /// The first enabled step of output 0 whose effect keeps a history (temporal antialiasing) or is FSR2
+    /// that can run: the pass that wants the jittered projection. Without an enabled one, the first
+    /// such step.
     history_step: ?u32 = null,
     /// What the graph allows but does not recommend, in words, for the log and the panel.
     warnings: []const []const u8 = &.{},
@@ -293,6 +294,9 @@ pub const Options = struct {
 /// What the graphics context can do, set by `gfx` once the device exists: whether compute shaders and
 /// enough storage images are there. Plans are made for it unless `Options.compute` says otherwise.
 pub var has_compute: bool = true;
+
+/// The largest sample count the graphics device multisamples, set by `gfx` once the device exists.
+pub var max_samples: u8 = 8;
 
 /// The render scale a graph's enabled `fsr2` passes ask for with `quality`, or null when none does.
 pub fn fsr2Scale(graph: *const schema.Graph, reg: []const fx.EffectDesc) ?f32 {
@@ -1024,6 +1028,7 @@ pub fn compile(
         targets_out[ti] = .{ .name = try a.dupe(u8, t.name), .format = t.format, .samples = t.samples, .slot = if (used) inst_slot[ti] else null, .last_write = use[ti].last_write };
     }
     var history_step: ?u32 = null;
+    var first_history: ?u32 = null;
     var fsr2_fallback = false;
     var warns: std.ArrayList([]const u8) = .empty;
     for (steps, 0..) |st, k| {
@@ -1038,10 +1043,14 @@ pub fn compile(
             continue;
         }
         if (fs.history or fs.fsr2) {
-            history_step = @intCast(k);
-            break;
+            if (first_history == null) first_history = @intCast(k);
+            if (graph.passes[st.pass].enabled) {
+                history_step = @intCast(k);
+                break;
+            }
         }
     }
+    if (history_step == null) history_step = first_history;
     if (history_step) |hs| {
         const hp = graph.passes[steps[hs].pass];
         const what: []const u8 = if (steps[hs].data.fullscreen.fsr2) "FSR2" else "temporal antialiasing";
