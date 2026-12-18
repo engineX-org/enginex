@@ -1428,6 +1428,17 @@ GPU allows). hero3d takes `--res`, `--no-vsync`, `--unthrottled`, `--msaa=1|2|4|
 clock, so screenshot runs repeat byte for byte. `--seed=N` fixes the random
 seed. Courier, hero3d and boids take both.
 
+Screenshots of a lockstep run do not depend on the display. With `--lockstep`
+and `--shots=<dir>` (Courier) or `--shot=<file>` and the rendered checks
+(hero3d), the engine draws every frame into an offscreen image of a fixed size
+(`app.Config.shot_size`, `gfx.setFixedSize`) and saves that image, whatever
+the window or the monitor. The window shows a blank frame. The size is
+`--res` in points times `--scale` in pixels per point: Courier defaults to
+1600x900 at scale 2 (3200x1800, `--lowdpi` is scale 1), hero3d to 1600x900 at
+scale 1. It is the image a window of that size would give, byte for byte. Only
+Metal does this today. Elsewhere the frame is drawn into the window and a shot
+has the size of the window (a message says so). The editor ignores it.
+
 ## Testing
 
 `zig build test` runs the engine unit tests, the ECS tests with the other entity

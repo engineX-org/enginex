@@ -49,6 +49,9 @@ pub const Config = struct {
     /// wall clock is ignored, the render alpha is 1 and the profiler clock advances by one tick
     /// per frame. Two runs with the same seed and inputs draw the same images.
     lockstep: bool = false,
+    /// Draw every frame offscreen at this many pixels instead of into the window (`gfx.setFixedSize`),
+    /// so screenshots do not depend on the display. For screenshot runs; the window shows a blank frame.
+    shot_size: ?[2]i32 = null,
     /// false asks the platform not to wait for vblank. Only honoured on Metal (displaySyncEnabled);
     /// sokol_app cannot pass swap interval 0 to GL, use vblank_mode=0 there.
     vsync: bool = true,
@@ -195,6 +198,7 @@ fn initCb() callconv(.c) void {
     startup.begin("window to init_cb").endAt(run_start);
     const m_gfx = startup.begin("gfx.init");
     gfx.init(cfg.render_graph);
+    if (cfg.shot_size) |sz| gfx.setFixedSize(sz[0], sz[1]);
     m_gfx.end();
     audio.init(cfg.audio);
     input.gamepad.init(true);

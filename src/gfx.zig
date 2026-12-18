@@ -1436,6 +1436,22 @@ fn worldOnlyMask(plan: *const pl.Plan) u32 {
 
 // ----------------------------------------------------------------------------- screenshots
 
+/// Framebuffer size the frame is drawn at whatever the window is (`setFixedSize`).
+var fixed_size: ?[2]i32 = null;
+
+/// Draws the whole frame, every frame, into an offscreen image of w x h pixels instead of the
+/// window, so a screenshot has the same size and the same pixels on every display. The window gets
+/// a cleared frame. Metal only, and not with the editor, which has its own views: on other backends
+/// the frame is drawn into the window as before and a screenshot is the size of the window.
+pub fn setFixedSize(w: i32, h: i32) void {
+    if (headless or editor_mode) return;
+    if (!is_metal) {
+        std.debug.print("gfx: a fixed frame size needs Metal, drawing at the size of the window\n", .{});
+        return;
+    }
+    fixed_size = .{ w, h };
+}
+
 const shot_slots = 4;
 var shot_paths: [shot_slots][512]u8 = undefined;
 var shot_lens: [shot_slots]u16 = @splat(0);
@@ -1585,8 +1601,8 @@ fn readbackMetal(path: []const u8, bgra: bool) void {
 /// Call at the start of a rendered frame: reloads a changed graph file, resizes and clears all canvases.
 pub fn beginFrame() void {
     if (!headless) {
-        fb_w = sapp.width();
-        fb_h = sapp.height();
+        fb_w = if (fixed_size) |f| f[0] else sapp.width();
+        fb_h = if (fixed_size) |f| f[1] else sapp.height();
         if (editor_mode) applyViewSizes();
     }
     const scale = @min(@as(f32, @floatFromInt(fb_w)) / 1280.0, @as(f32, @floatFromInt(fb_h)) / 720.0);
@@ -2119,6 +2135,10 @@ pub fn endFrame() void {
         }
     } else {
         runs[0] = .{ .fb_w = fb_w, .fb_h = fb_h, .view_w = view_w, .view_h = view_h };
+        if (fixed_size != null) {
+            rt_shot.make(fb_w, fb_h, .RGBA8);
+            runs[0].target = &rt_shot;
+        }
         n_runs = 1;
     }
 
@@ -2153,7 +2173,7 @@ pub fn endFrame() void {
     zpack.end();
 
     const shot = shotPeek();
-    const metal_shot = shot != null and is_metal and !editor_mode;
+    const metal_shot = shot != null and is_metal and !editor_mode and fixed_size == null;
     if (metal_shot) rt_shot.make(fb_w, fb_h, .RGBA8);
 
     // The target viewer draws after the step that writes the target last.
@@ -2235,6 +2255,13 @@ pub fn endFrame() void {
     view_h = saved[3];
     slot_imgs = slot_sets[0];
 
+    if (fixed_size != null) {
+        var pa = sg.PassAction{};
+        pa.colors[0] = .{ .load_action = .CLEAR, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 1 } };
+        sg.beginPass(.{ .action = pa, .swapchain = frameSwapchain() });
+        sg.endPass();
+    }
+
     // The editor draws its interface over the views, into the window.
     var editor_shot = false;
     if (editor_mode) {
@@ -2280,7 +2307,7 @@ pub fn endFrame() void {
     if (shot) |path| {
         // Its own zone: the blocking readback and PNG encode would otherwise skew gfx.commit.
         const zshot = prof.zone("gfx.screenshot");
-        if (is_vk) readbackVulkan(path) else if (metal_shot or editor_shot) readbackMetal(path, editor_shot and shot_format == .BGRA8);
+        if (is_vk) readbackVulkan(path) else if (metal_shot or editor_shot or fixed_size != null) readbackMetal(path, editor_shot and shot_format == .BGRA8);
         shotPop();
         zshot.end();
     }
