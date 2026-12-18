@@ -19,8 +19,12 @@
 //! parameter of the shader has to be given. Members called `sys_*` belong to the engine:
 //! `sys_time` (seconds), `sys_flip` (1 when a sampled target is stored bottom-up), `sys_eye`
 //! (world point at the middle of the output), `sys_xform` (canvas to clip space, quad layout),
-//! `sys_camera` (vec4: tan of the half field of view in x and y, near and far of the 3D camera) and
-//! `sys_texel_<texture>` (one over the size of that texture, in pixels).
+//! `sys_camera` (vec4: tan of the half field of view in x and y, near and far of the 3D camera),
+//! `sys_texel_<texture>` (one over the size of that texture, in pixels) and `sys_enabled` (1 while the pass is
+//! on). A shader with `sys_enabled` copies its input when the pass is switched off, and the editor lets a pass
+//! of it be switched off without leaving a black target.
+//! A texture called `sys_history` (fullscreen layout) holds what the pass wrote into its second target last
+//! frame, and `sys_history_valid` is 0 on the first frame after it was lost (see `taa.glsl`).
 //! A texture slot with no entry in `textures` is filled by a pass input (a render target).
 //!
 //! The vertex layout is a parameter of the material, not of the shader file: `fullscreen` is one
@@ -186,6 +190,7 @@ fn engineKind(ctx: *Ctx, prog: *const reflect.Program, m: reflect.Member) ?fx.Fi
     if (std.mem.eql(u8, n, "sys_time") and m.ty == .float) return .time;
     if (std.mem.eql(u8, n, "sys_flip") and m.ty == .float) return .flip;
     if (std.mem.eql(u8, n, "sys_enabled") and m.ty == .float) return .enabled;
+    if (std.mem.eql(u8, n, "sys_history_valid") and m.ty == .float) return .history_valid;
     if (std.mem.eql(u8, n, "sys_eye") and m.ty == .vec2) return .eye;
     if (std.mem.eql(u8, n, "sys_xform") and m.ty == .vec4) return .xform;
     if (std.mem.eql(u8, n, "sys_camera") and m.ty == .vec4) return .camera;
@@ -196,7 +201,7 @@ fn engineKind(ctx: *Ctx, prog: *const reflect.Program, m: reflect.Member) ?fx.Fi
         ctx.ok = false;
         return null;
     }
-    ctx.diag.print("{s}: shader member '{s}' is not an engine field (sys_time float, sys_flip float, sys_eye vec2, sys_xform vec4, sys_camera vec4, sys_texel_<texture> vec2)\n", .{ ctx.name, n });
+    ctx.diag.print("{s}: shader member '{s}' is not an engine field (sys_time float, sys_flip float, sys_enabled float, sys_history_valid float, sys_eye vec2, sys_xform vec4, sys_camera vec4, sys_texel_<texture> vec2)\n", .{ ctx.name, n });
     ctx.ok = false;
     return null;
 }
@@ -325,8 +330,14 @@ pub fn load(gpa: std.mem.Allocator, name: []const u8, source: [:0]const u8, reg:
         for (parsed.textures) |t| if (std.mem.eql(u8, t.slot, im.name)) {
             fixed = try a.dupe(u8, t.path);
         };
-        tex[i] = .{ .name = try a.dupe(u8, im.name), .view = im.slot, .fixed = fixed };
+        const history = std.mem.eql(u8, im.name, "sys_history");
+        if (history and parsed.layout != .fullscreen) ctx.at(parsed.shader, "texture 'sys_history' is the pass's history, which only a .fullscreen material has", .{});
+        tex[i] = .{ .name = try a.dupe(u8, im.name), .view = im.slot, .fixed = fixed, .history = history };
     }
+    var bypass = false;
+    for (blocks) |b| for (b.fields) |f| if (f.kind == .enabled) {
+        bypass = true;
+    };
 
     if (!ctx.ok) return error.InvalidMaterial;
 
@@ -360,6 +371,7 @@ pub fn load(gpa: std.mem.Allocator, name: []const u8, source: [:0]const u8, reg:
             .program = try a.dupe(u8, parsed.shader),
             .sampler = parsed.sampler,
             .from_material = true,
+            .bypass = bypass and parsed.layout == .fullscreen,
         },
         .params = infos.items,
         .values = values.items,

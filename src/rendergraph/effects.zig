@@ -14,6 +14,8 @@ const shd_fxaa = @import("shd_fxaa");
 const shd_pbr = @import("shd_pbr");
 const shd_tonemap = @import("shd_tonemap");
 const shd_ssao = @import("shd_ssao");
+const shd_taa = @import("shd_taa");
+const shd_resample = @import("shd_resample");
 const reflect = @import("../material/reflect.zig");
 const profile = @import("../profile.zig");
 
@@ -46,6 +48,9 @@ pub const FieldKind = union(enum) {
     /// 1 when the pass is enabled, else 0. A pass whose effect is `bypass` still draws when it is
     /// switched off, and its shader copies the input.
     enabled,
+    /// 1 when the history image holds the last frame of this pass, 0 for the first frame after the
+    /// graph, the size or the camera changed (a material's `sys_history_valid`).
+    history_valid,
 };
 
 pub const Field = struct {
@@ -80,6 +85,9 @@ pub const TexSlot = struct {
     /// An image file (asset path) bound instead of a render target. A graph pass gives no input
     /// for it. Set by materials.
     fixed: []const u8 = "",
+    /// The image the pass wrote into its second target last frame (a material's `sys_history`). The
+    /// engine binds it; a graph pass gives no input for it, and the pass writes two targets.
+    history: bool = false,
 };
 
 pub const Sampler = struct {
@@ -123,6 +131,14 @@ pub const EffectDesc = struct {
     /// input. The effect needs one input and a target of the same size.
     bypass: bool = false,
 
+    /// A fullscreen effect with a `history` texture: the pass keeps its result for the next frame (temporal
+    /// antialiasing). It draws into its target and into a second image of the same size and format that
+    /// the engine owns.
+    pub fn usesHistory(e: *const EffectDesc) bool {
+        for (e.textures) |t| if (t.history) return true;
+        return false;
+    }
+
     pub fn programName(e: *const EffectDesc) []const u8 {
         return if (e.program.len > 0) e.program else e.name;
     }
@@ -139,6 +155,8 @@ const refl_fog = reflect.comptimeFile("fog.glsl", @embedFile("../shaders/fog.gls
 const refl_pbr = reflect.comptimeFile("pbr.glsl", @embedFile("../shaders/pbr.glsl"));
 const refl_ssao = reflect.comptimeFile("ssao.glsl", @embedFile("../shaders/ssao.glsl"));
 const refl_tonemap = reflect.comptimeFile("tonemap.glsl", @embedFile("../shaders/tonemap.glsl"));
+const refl_taa = reflect.comptimeFile("taa.glsl", @embedFile("../shaders/taa.glsl"));
+const refl_resample = reflect.comptimeFile("resample.glsl", @embedFile("../shaders/resample.glsl"));
 
 /// A shader program a material can name: its reflection and, when the binary has it, the
 /// precompiled shader.
@@ -165,6 +183,9 @@ const programs_3d: []const ProgramEntry = if (profile.has3d) &.{
     .{ .name = "tonemap", .info = refl_tonemap.find("tonemap").?, .shader = shd_tonemap.tonemapShaderDesc, .file = "tonemap.glsl" },
     .{ .name = "ssao", .info = refl_ssao.find("ssao").?, .shader = shd_ssao.ssaoShaderDesc, .file = "ssao.glsl" },
     .{ .name = "ssao_blur", .info = refl_ssao.find("ssao_blur").?, .shader = shd_ssao.ssaoBlurShaderDesc, .file = "ssao.glsl" },
+    .{ .name = "taa", .info = refl_taa.find("taa").?, .shader = shd_taa.taaShaderDesc, .file = "taa.glsl" },
+    .{ .name = "velocity_view", .info = refl_taa.find("velocity_view").?, .shader = shd_taa.velocityViewShaderDesc, .file = "taa.glsl" },
+    .{ .name = "resample", .info = refl_resample.find("resample").?, .shader = shd_resample.resampleShaderDesc, .file = "resample.glsl" },
     .{ .name = "pbr", .info = refl_pbr.find("pbr").?, .shader = shd_pbr.pbrShaderDesc, .file = "pbr.glsl" },
     .{ .name = "pbr_skinned", .info = refl_pbr.find("pbr_skinned").?, .shader = shd_pbr.pbrSkinnedShaderDesc, .file = "pbr.glsl" },
 } else &.{};
@@ -183,6 +204,9 @@ comptime {
         checkProgram(refl_pbr.find("pbr").?, shd_pbr);
         checkProgram(refl_ssao.find("ssao").?, shd_ssao);
         checkProgram(refl_ssao.find("ssao_blur").?, shd_ssao);
+        checkProgram(refl_taa.find("taa").?, shd_taa);
+        checkProgram(refl_taa.find("velocity_view").?, shd_taa);
+        checkProgram(refl_resample.find("resample").?, shd_resample);
     }
 }
 

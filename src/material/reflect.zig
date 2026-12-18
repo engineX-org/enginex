@@ -26,7 +26,8 @@
 //!
 //! Hints are a trailing comment on the member's line: `// @color` (vec3 or vec4, drawn as a colour
 //! picker) and `// @range <min> <max>` (a slider). A member named `sys_*` is filled by the engine
-//! and is not a material parameter (see `material.zig`).
+//! and is not a material parameter (see `material.zig`). A texture or sampler named `sys_*` is the
+//! engine's too and is not listed, except `sys_history`, which a fullscreen material has.
 const std = @import("std");
 const schema = @import("../rendergraph/schema.zig");
 
@@ -316,7 +317,7 @@ pub fn parse(out: *File, file: []const u8, src: []const u8, d: *Diag) ParseError
                 if (std.mem.indexOfScalar(u8, t, '}') == null) skip_block = true;
                 continue;
             }
-            if (std.mem.startsWith(u8, second, "sys_") and (std.mem.startsWith(u8, first, "texture") or std.mem.startsWith(u8, first, "utexture") or std.mem.eql(u8, first, "sampler"))) continue;
+            if (!std.mem.eql(u8, second, "sys_history") and std.mem.startsWith(u8, second, "sys_") and (std.mem.startsWith(u8, first, "texture") or std.mem.startsWith(u8, first, "utexture") or std.mem.eql(u8, first, "sampler"))) continue;
             if (std.mem.startsWith(u8, first, "texture") or std.mem.startsWith(u8, first, "utexture")) {
                 if (sec.n_images == max_images) {
                     d.print("{s}:{d}: more than {d} textures\n", .{ file, line_no, max_images });

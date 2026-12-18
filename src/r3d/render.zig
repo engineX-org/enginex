@@ -37,6 +37,7 @@ const ibl = @import("ibl.zig");
 const shd_pbr = @import("shd_pbr");
 const shd_depth = @import("shd_depth");
 const shd_cluster = @import("shd_cluster");
+const shd_velocity = @import("shd_velocity");
 
 const Vec3 = m3.Vec3;
 const Quat = m3.Quat;
@@ -101,6 +102,8 @@ const Item = struct {
     skinned: bool,
     anim: ?*const Animator,
     rows: [12]f32,
+    /// Index into `prev_pool`: the rows of last frame's matrix (temporal antialiasing only).
+    prev: u32 = 0,
 };
 
 const Batch = struct {
@@ -108,6 +111,9 @@ const Batch = struct {
     item: u32,
     count: u32,
     first_inst: u32,
+    /// First of its instances in the previous-frame rows (the camera's opaque list when temporal
+    /// antialiasing is on).
+    first_prev: u32 = 0,
 };
 
 const DrawList = struct {
@@ -130,6 +136,8 @@ const EntityDraw = struct {
     anim: ?*const Animator,
     cast: bool,
     visible: bool,
+    /// The world matrix of the last frame this entity was drawn (this frame's when it is new).
+    prev_world: Mat4 = Mat4.identity,
 };
 
 pub const Sun = struct {
@@ -149,8 +157,15 @@ pub const Frame = struct {
     view: cam3d.View3D = .{},
     aspect: f32 = 1,
     view_m: Mat4 = Mat4.identity,
+    /// Jittered when `taa_on`: everything drawn into the scene targets uses it.
     proj: Mat4 = Mat4.identity,
     vp: Mat4 = Mat4.identity,
+    /// The projection without the jitter, for culling and for velocity.
+    vp_still: Mat4 = Mat4.identity,
+    /// The graph has an enabled temporal pass and this view uses it.
+    taa_on: bool = false,
+    /// The jitter in clip space.
+    jitter: [2]f32 = .{ 0, 0 },
     frustum: Frustum = undefined,
     n_lights: u32 = 0,
     sun: ?Sun = null,
@@ -185,6 +200,10 @@ var point_lists: [max_point_faces]DrawList = @splat(.{});
 /// Side of a tile of the point shadow target; set when the graph is activated.
 var point_tile: u32 = 512;
 var inst_rows: std.ArrayList([12]f32) = .empty;
+/// Last frame's rows of the instances of the camera's opaque list (temporal antialiasing), in the
+/// order of `inst_rows` for that list, and the pool the items point into while the frame is built.
+var prev_inst_rows: std.ArrayList([12]f32) = .empty;
+var prev_pool: std.ArrayList([12]f32) = .empty;
 var bins: ?cluster.Bins = null;
 var boxes: ?*cluster.Boxes = null;
 var cluster_view: cluster.View = undefined;
@@ -285,6 +304,7 @@ fn cullOne(ctx: CullCtx, e: ecs.Entity, mr: *const MeshRenderer, g: tr.GlobalTra
         .anim = if (asset.skinned()) a else null,
         .cast = mr.cast_shadows,
         .visible = vis,
+        .prev_world = wm,
     };
 }
 
@@ -320,6 +340,11 @@ fn addEntity(list: *DrawList, e: *const EntityDraw, pass: Pass, transparent_list
         for (mesh.prims, 0..) |prim, pi| {
             if (pass == .shadow and (prim.blend or prim.alpha_cutoff >= 0)) continue;
             const target = if (prim.blend and pass == .camera) (transparent_list orelse continue) else list;
+            var prev: u32 = 0;
+            if (frame.taa_on and pass == .camera and target == list) {
+                prev = @intCast(prev_pool.items.len);
+                prev_pool.append(alloc, if (skinned) rowsOf(e.prev_world) else rowsOf(e.prev_world.mul(inst.offset))) catch @panic("oom");
+            }
             target.items.append(alloc, .{
                 .key = makeKey(e.material, skinned, e.asset, @intCast(inst.mesh), @intCast(pi)),
                 .dist = e.dist2,
@@ -331,6 +356,7 @@ fn addEntity(list: *DrawList, e: *const EntityDraw, pass: Pass, transparent_list
                 .skinned = skinned,
                 .anim = e.anim,
                 .rows = if (skinned) rowsOf(e.world) else rowsOf(mat),
+                .prev = prev,
             }) catch @panic("oom");
         }
     }
@@ -338,7 +364,7 @@ fn addEntity(list: *DrawList, e: *const EntityDraw, pass: Pass, transparent_list
 
 /// Sorts `list`, writes its instance rows into the frame's instance array and groups equal static
 /// items into batches.
-fn finishList(list: *DrawList, transparent: bool) void {
+fn finishList(list: *DrawList, transparent: bool, with_prev: bool) void {
     if (list.items.items.len == 0) return;
     if (transparent) std.sort.pdq(Item, list.items.items, {}, itemBackToFront) else std.sort.pdq(Item, list.items.items, {}, itemLess);
     var i: u32 = 0;
@@ -354,8 +380,12 @@ fn finishList(list: *DrawList, transparent: bool) void {
             return;
         }
         const first: u32 = @intCast(inst_rows.items.len);
-        for (list.items.items[i..j]) |x| inst_rows.append(alloc, x.rows) catch @panic("oom");
-        list.batches.append(alloc, .{ .item = i, .count = j - i, .first_inst = first }) catch @panic("oom");
+        const first_prev: u32 = @intCast(prev_inst_rows.items.len);
+        for (list.items.items[i..j]) |x| {
+            inst_rows.append(alloc, x.rows) catch @panic("oom");
+            if (with_prev) prev_inst_rows.append(alloc, prev_pool.items[x.prev]) catch @panic("oom");
+        }
+        list.batches.append(alloc, .{ .item = i, .count = j - i, .first_inst = first, .first_prev = first_prev }) catch @panic("oom");
         i = j;
     }
 }
@@ -522,7 +552,8 @@ pub fn beginFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32) void {
     game_world = w;
     game_view = view;
     game_alpha = alpha;
-    buildFrame(w, view, alpha, null);
+    taa.frame_no +%= 1;
+    buildFrame(w, view, alpha, null, 0);
 }
 
 /// A world that an editor's Scene view draws around the game's: its models dimmed by `context_dim`,
@@ -555,7 +586,7 @@ pub fn prepareView(set: usize, view: ?cam3d.View3D) void {
     const w = game_world orelse return;
     view_set = set;
     // Only an editor's Scene view (set 1) shows the context.
-    buildFrame(w, view orelse game_view, game_alpha, if (set == 1) context_world else null);
+    buildFrame(w, view orelse game_view, game_alpha, if (set == 1) context_world else null, set);
     uploadFrame();
 }
 
@@ -595,7 +626,7 @@ fn sphereReaches(c: Vec3, r: f32, b: Aabb) bool {
     return near.sub(c).lengthSq() <= r * r;
 }
 
-fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32, ctx: ?*ecs.World) void {
+fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32, ctx: ?*ecs.World, set: usize) void {
     const z = prof.zone("r3d.extract");
     defer z.end();
     // A frame is drawn from whatever exists now, not from what the last tick had time to prepare: the
@@ -609,7 +640,13 @@ fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32, ctx: ?*ecs.World) v
     frame.view_m = view.viewMatrix();
     frame.proj = view.projection(frame.aspect);
     frame.vp = frame.proj.mul(frame.view_m);
-    frame.frustum = Frustum.fromViewProj(frame.vp);
+    frame.vp_still = frame.vp;
+    frame.taa_on = false;
+    frame.jitter = .{ 0, 0 };
+    if (set == 0) {
+        if (gfx.taaConfig()) |cfg| beginTaa(w, view, cfg) else endTaa();
+    }
+    frame.frustum = Frustum.fromViewProj(frame.vp_still);
     frame.ready = true;
     last_stats = stats;
     stats = .{};
@@ -626,9 +663,12 @@ fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32, ctx: ?*ecs.World) v
     const total = extract(w, &ents, view, alpha);
     const n_ents = total.drawn;
     stats.entities = @intCast(total.all);
+    if (frame.taa_on) trackPoses(ents[0..n_ents]);
     const ctx_drawn: u32 = if (ctx) |cw| extract(cw, &context_ents, view, alpha).drawn else 0;
 
     inst_rows.clearRetainingCapacity();
+    prev_inst_rows.clearRetainingCapacity();
+    prev_pool.clearRetainingCapacity();
     dropped_instances = false;
     camera_opaque.reset();
     camera_transparent.reset();
@@ -666,15 +706,15 @@ fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32, ctx: ?*ecs.World) v
         for (0..frame.n_spot_shadows) |i| if (spot_frusta[i].intersectsAabb(e.bounds)) addEntity(&spot_lists[i], e, .shadow, null);
         addPointCasters(e, &point_frusta);
     }
-    finishList(&camera_opaque, false);
-    finishList(&camera_transparent, true);
-    finishList(&context_opaque, false);
-    finishList(&context_transparent, true);
-    for (0..n_casc) |i| finishList(&sun_lists[i], false);
-    for (0..frame.n_spot_shadows) |i| finishList(&spot_lists[i], false);
+    finishList(&camera_opaque, false, frame.taa_on);
+    finishList(&camera_transparent, true, false);
+    finishList(&context_opaque, false, false);
+    finishList(&context_transparent, true, false);
+    for (0..n_casc) |i| finishList(&sun_lists[i], false, false);
+    for (0..frame.n_spot_shadows) |i| finishList(&spot_lists[i], false, false);
     stats.point_lights = frame.n_point_shadows;
     for (0..frame.n_point_shadows * shadow.faces_per_light) |i| {
-        finishList(&point_lists[i], false);
+        finishList(&point_lists[i], false, false);
         if (point_lists[i].items.items.len > 0) stats.point_faces += 1;
     }
     if (dropped_instances) std.debug.print("r3d: more than {d} instances in a frame, the rest are not drawn\n", .{max_instances});
@@ -683,6 +723,187 @@ fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32, ctx: ?*ecs.World) v
     // The cluster grid of this view; the CPU binning (when used) runs in `uploadFrame`.
     const half_y: f32 = if (view.ortho) view.ortho_half_h else @tan(view.fov * 0.5);
     cluster_view = .{ .view = frame.view_m, .near = view.near, .far = view.far, .half_x = half_y * frame.aspect, .half_y = half_y, .ortho = view.ortho };
+}
+
+// ------------------------------------------------------------------------------ temporal antialiasing
+
+/// The state temporal antialiasing carries from frame to frame. It exists only while the graph has an
+/// enabled temporal pass; a graph without one never touches it.
+pub const Taa = struct {
+    /// Rendered frames, counted by `beginFrame`. The jitter position is this modulo the phases, so a
+    /// lockstep run draws the same sequence every time.
+    frame_no: u32 = 0,
+    /// The view-projection of the last game frame, without jitter, and the matrices and tan of the
+    /// field of view the sky motion needs.
+    vp: Mat4 = Mat4.identity,
+    prev_vp: Mat4 = Mat4.identity,
+    view_m: Mat4 = Mat4.identity,
+    prev_view_m: Mat4 = Mat4.identity,
+    tan: [2]f32 = .{ 1, 1 },
+    prev_tan: [2]f32 = .{ 1, 1 },
+    ortho: bool = false,
+    /// A last frame exists to take motion from.
+    have_prev: bool = false,
+    was_on: bool = false,
+    /// The frame whose first build rolled the matrices.
+    stamp: u32 = 0,
+    prev_view: cam3d.View3D = .{},
+    cuts: u32 = 0,
+    reset: bool = false,
+};
+pub var taa: Taa = .{};
+
+/// A camera that moves farther than this in one frame, or turns more than `cut_angle`, cuts.
+const cut_distance: f32 = 5;
+const cut_angle: f32 = 0.9;
+
+/// Asks the temporal pass to forget its history on the next frame: call it when the game moves the
+/// camera or the scene somewhere else at once. Cuts of the camera brain and big jumps of the view do it
+/// by themselves.
+pub fn resetHistory() void {
+    taa.reset = true;
+}
+
+/// For `gfx.endFrame`: whether the history has to be dropped now, and clears the request.
+pub fn takeHistoryReset() bool {
+    const r = taa.reset;
+    taa.reset = false;
+    return r;
+}
+
+/// Element `i` (from 1) of the Halton sequence in `base`, in [0, 1).
+pub fn halton(i: u32, base: u32) f32 {
+    var f: f32 = 1;
+    var r: f32 = 0;
+    var n = i;
+    const b: f32 = @floatFromInt(base);
+    while (n > 0) {
+        f /= b;
+        r += f * @as(f32, @floatFromInt(n % base));
+        n /= base;
+    }
+    return r;
+}
+
+/// The jitter of frame `frame_no`, in pixels (-0.5 to 0.5 on each axis), for a sequence of `phases`.
+pub fn jitterPixels(frame_no: u32, phases: u32) [2]f32 {
+    if (phases <= 1) return .{ 0, 0 };
+    const i = frame_no % phases + 1;
+    return .{ halton(i, 2) - 0.5, halton(i, 3) - 0.5 };
+}
+
+/// `proj` with the picture moved by `ndc` in clip space (x and y), whatever the projection is.
+pub fn jitterProjection(proj: Mat4, ndc: [2]f32) Mat4 {
+    var r = proj;
+    inline for (0..4) |c| {
+        r.m[c * 4 + 0] += ndc[0] * proj.m[c * 4 + 3];
+        r.m[c * 4 + 1] += ndc[1] * proj.m[c * 4 + 3];
+    }
+    return r;
+}
+
+fn tanOf(v: cam3d.View3D) [2]f32 {
+    const half_y: f32 = if (v.ortho) v.ortho_half_h else @tan(v.fov * 0.5);
+    return .{ half_y * frame.aspect, half_y };
+}
+
+/// Sets up the frame for the temporal pass: the jittered projection, and the matrices of last frame and
+/// the cut detection. The first build of a game frame moves this frame's matrices to last frame's; every
+/// build of the frame (an editor view is built again at the size of its panel) sets this frame's.
+fn beginTaa(w: *ecs.World, view: cam3d.View3D, cfg: gfx.TaaConfig) void {
+    frame.taa_on = true;
+    const px = jitterPixels(taa.frame_no, cfg.phases);
+    frame.jitter = .{ 2 * px[0] / @as(f32, @floatFromInt(@max(cfg.size[0], 1))), 2 * px[1] / @as(f32, @floatFromInt(@max(cfg.size[1], 1))) };
+    frame.proj = jitterProjection(frame.proj, frame.jitter);
+    frame.vp = frame.proj.mul(frame.view_m);
+    if (taa.stamp != taa.frame_no or !taa.was_on) {
+        const cuts = cam3d.brain(w).cuts;
+        var cut = !taa.was_on or !taa.have_prev or cuts != taa.cuts;
+        if (!cut) {
+            const a = taa.prev_view;
+            const angle = 2 * std.math.acos(std.math.clamp(@abs(a.rot.dot(view.rot)), 0, 1));
+            if (a.pos.sub(view.pos).length() > cut_distance or angle > cut_angle or a.ortho != view.ortho) cut = true;
+        }
+        if (cut) taa.reset = true;
+        taa.cuts = cuts;
+        taa.was_on = true;
+        taa.stamp = taa.frame_no;
+        taa.prev_vp = if (cut) frame.vp_still else taa.vp;
+        taa.prev_view_m = if (cut) frame.view_m else taa.view_m;
+        taa.prev_tan = if (cut) tanOf(view) else taa.tan;
+        taa.prev_view = view;
+    }
+    taa.vp = frame.vp_still;
+    taa.view_m = frame.view_m;
+    taa.tan = tanOf(view);
+    taa.ortho = view.ortho;
+    taa.have_prev = true;
+}
+
+/// Turns the temporal state off when the graph stops using it, so the next time it starts clean.
+pub fn endTaa() void {
+    taa.was_on = false;
+    taa.have_prev = false;
+}
+
+const Pose = struct { cur: Mat4 = Mat4.identity, prev: Mat4 = Mat4.identity, stamp: u32 = 0 };
+const PalPair = struct { cur: [anim.max_joints][12]f32, prev: [anim.max_joints][12]f32, stamp: u32 };
+var poses: std.ArrayList(Pose) = .empty;
+var palettes: std.AutoHashMapUnmanaged(u32, *PalPair) = .empty;
+
+/// Gives each entity drawn this frame the world matrix (and bone palette) it had the last frame it
+/// was drawn; an entity that was not drawn last frame gets its own. Another build of the same frame
+/// (an editor view) finds what the first one recorded.
+fn trackPoses(list: []EntityDraw) void {
+    const now = taa.frame_no;
+    for (list) |*e| {
+        const id: usize = e.id;
+        if (id >= poses.items.len) {
+            const old = poses.items.len;
+            poses.resize(alloc, id + 1) catch @panic("oom");
+            @memset(poses.items[old..], .{});
+        }
+        const p = &poses.items[id];
+        if (p.stamp != now) {
+            p.prev = if (p.stamp +% 1 == now) p.cur else e.world;
+            p.cur = e.world;
+            p.stamp = now;
+        }
+        e.prev_world = p.prev;
+        if (e.anim) |an| {
+            const gop = palettes.getOrPut(alloc, e.id) catch @panic("oom");
+            if (!gop.found_existing) {
+                gop.value_ptr.* = alloc.create(PalPair) catch @panic("oom");
+                gop.value_ptr.*.* = .{ .cur = an.palette, .prev = an.palette, .stamp = now -% 100 };
+            }
+            const pp = gop.value_ptr.*;
+            if (pp.stamp != now) {
+                pp.prev = if (pp.stamp +% 1 == now) pp.cur else an.palette;
+                pp.cur = an.palette;
+                pp.stamp = now;
+            }
+        }
+    }
+    if (now % 600 == 0) prunePalettes(now);
+}
+
+/// Drops the palettes of entities that have not been drawn for 600 frames.
+fn prunePalettes(now: u32) void {
+    var stale: [64]u32 = undefined;
+    var n: usize = 0;
+    var it = palettes.iterator();
+    while (it.next()) |kv| if (now -% kv.value_ptr.*.stamp > 600 and n < stale.len) {
+        stale[n] = kv.key_ptr.*;
+        n += 1;
+    };
+    for (stale[0..n]) |id| {
+        if (palettes.fetchRemove(id)) |kv| alloc.destroy(kv.value);
+    }
+}
+
+fn prevPalette(id: u32, current: *const [anim.max_joints][12]f32) *const [anim.max_joints][12]f32 {
+    const pp = palettes.get(id) orelse return current;
+    return if (pp.stamp == taa.frame_no) &pp.prev else current;
 }
 
 // ------------------------------------------------------------------------------ GPU resources
@@ -694,6 +915,8 @@ const Gpu = struct {
     ready: bool = false,
     // One set per view the editor draws in a frame: a transient resource is written once per frame.
     inst_buf: [view_sets]sg.Buffer = @splat(.{}),
+    /// Last frame's instance rows of the camera's opaque list; made when temporal antialiasing first needs them.
+    prev_buf: [view_sets]sg.Buffer = @splat(.{}),
     light_img: [view_sets]sg.Image = @splat(.{}),
     light_view: [view_sets]sg.View = @splat(.{}),
     // Light lists as written by the CPU...
@@ -708,6 +931,8 @@ const Gpu = struct {
     gpu_list_img: sg.Image = .{},
     gpu_list_tex: sg.View = .{},
     gpu_list_store: sg.View = .{},
+    /// A triangle over the whole target, for passes without a texture to bind.
+    tri_buf: sg.Buffer = .{},
     smp_material: sg.Sampler = .{},
     smp_fetch: sg.Sampler = .{},
     smp_shadow: sg.Sampler = .{},
@@ -755,6 +980,8 @@ fn ensureGpu() void {
         boxes = alloc.create(cluster.Boxes) catch @panic("oom");
     }
     stats.cluster_gpu = gpu.use_gpu_bins;
+    const tri = [_]f32{ -1, -1, 3, -1, -1, 3 };
+    gpu.tri_buf = sg.makeBuffer(.{ .data = sg.asRange(&tri) });
     gpu.smp_material = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .mipmap_filter = .LINEAR, .wrap_u = .REPEAT, .wrap_v = .REPEAT, .max_anisotropy = 8 });
     gpu.smp_fetch = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .mipmap_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
     gpu.smp_shadow = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE, .compare = .LESS_EQUAL });
@@ -765,7 +992,7 @@ fn ensureGpu() void {
 // ------------------------------------------------------------------------------ pipelines
 
 const PipeKey = struct {
-    kind: enum { depth, pbr },
+    kind: enum { depth, pbr, velocity, velocity_sky },
     effect: u16 = 0,
     skinned: bool,
     cull: fxm.Cull,
@@ -779,6 +1006,9 @@ const PipeEntry = struct { key: PipeKey, pipe: sg.Pipeline };
 var pipes: std.ArrayList(PipeEntry) = .empty;
 var shader_depth_static: sg.Shader = .{};
 var shader_depth_skinned: sg.Shader = .{};
+var shader_vel_static: sg.Shader = .{};
+var shader_vel_skinned: sg.Shader = .{};
+var shader_vel_sky: sg.Shader = .{};
 
 pub fn invalidatePipelines() void {
     for (pipes.items) |e| sg.destroyPipeline(e.pipe);
@@ -787,6 +1017,10 @@ pub fn invalidatePipelines() void {
     if (shader_depth_skinned.id != 0) sg.destroyShader(shader_depth_skinned);
     shader_depth_static = .{};
     shader_depth_skinned = .{};
+    for ([_]*sg.Shader{ &shader_vel_static, &shader_vel_skinned, &shader_vel_sky }) |sh| {
+        if (sh.id != 0) sg.destroyShader(sh.*);
+        sh.* = .{};
+    }
     ibl.invalidatePipelines();
     if (gpu.compute_pipe.id != 0) {
         sg.destroyPipeline(gpu.compute_pipe);
@@ -828,6 +1062,26 @@ fn meshLayout(skinned: bool, full: bool) sg.VertexLayoutState {
     return l;
 }
 
+/// Vertex streams of the velocity shaders: 0 the vertices (position only is read), 1 and 3 the
+/// per-instance rows of this and of the last frame, 2 joints and weights.
+fn velocityLayout(skinned: bool) sg.VertexLayoutState {
+    var l = sg.VertexLayoutState{};
+    l.buffers[0].stride = @sizeOf(assets.Vertex);
+    l.buffers[1] = .{ .stride = 48, .step_func = .PER_INSTANCE };
+    l.buffers[3] = .{ .stride = 48, .step_func = .PER_INSTANCE };
+    l.attrs[0] = .{ .format = .FLOAT3, .offset = @offsetOf(assets.Vertex, "pos"), .buffer_index = 0 };
+    inline for (0..3) |k| {
+        l.attrs[1 + k] = .{ .format = .FLOAT4, .offset = @intCast(16 * k), .buffer_index = 1 };
+        l.attrs[4 + k] = .{ .format = .FLOAT4, .offset = @intCast(16 * k), .buffer_index = 3 };
+    }
+    if (skinned) {
+        l.buffers[2].stride = @sizeOf(assets.SkinVertex);
+        l.attrs[7] = .{ .format = .UBYTE4N, .offset = @offsetOf(assets.SkinVertex, "joints"), .buffer_index = 2 };
+        l.attrs[8] = .{ .format = .UBYTE4N, .offset = @offsetOf(assets.SkinVertex, "weights"), .buffer_index = 2 };
+    }
+    return l;
+}
+
 fn pipeFor(key: PipeKey) sg.Pipeline {
     for (pipes.items) |e| if (std.meta.eql(e.key, key)) return e.pipe;
     var d: sg.PipelineDesc = .{ .index_type = .UINT32, .cull_mode = cullMode(key.cull), .face_winding = .CCW, .sample_count = key.samples };
@@ -846,6 +1100,26 @@ fn pipeFor(key: PipeKey) sg.Pipeline {
                 d.depth.bias = 1.5;
                 d.depth.bias_slope_scale = 2.0;
             }
+        },
+        .velocity => {
+            if (shader_vel_static.id == 0) {
+                shader_vel_static = gfx.programShader("velocity_static", shd_velocity.velocityStaticShaderDesc);
+                shader_vel_skinned = gfx.programShader("velocity_skinned", shd_velocity.velocitySkinnedShaderDesc);
+            }
+            d.shader = if (key.skinned) shader_vel_skinned else shader_vel_static;
+            d.layout = velocityLayout(key.skinned);
+            d.color_count = 1;
+            d.colors[0].pixel_format = key.color;
+            d.depth = .{ .pixel_format = .DEPTH, .compare = .LESS_EQUAL, .write_enabled = true };
+        },
+        .velocity_sky => {
+            if (shader_vel_sky.id == 0) shader_vel_sky = gfx.programShader("velocity_sky", shd_velocity.velocitySkyShaderDesc);
+            d.shader = shader_vel_sky;
+            d.index_type = .NONE;
+            d.layout.attrs[0] = .{ .format = .FLOAT2 };
+            d.color_count = 1;
+            d.colors[0].pixel_format = key.color;
+            d.depth = .{ .pixel_format = .DEPTH, .compare = .LESS_EQUAL, .write_enabled = false };
         },
         .pbr => {
             d.shader = gfx.effectShaderOf(key.effect);
@@ -913,6 +1187,13 @@ pub fn prepareStep(plan: *const pl.Plan, ss: pl.Scene3DStep, idx: usize) void {
             _ = pipeFor(.{ .kind = .depth, .skinned = false, .cull = .back, .samples = n });
             _ = pipeFor(.{ .kind = .depth, .skinned = true, .cull = .back, .samples = n });
         },
+        .velocity => {
+            const fmt = gfx.slotFormat(plan, ss.color.?.slot);
+            for ([_]fxm.Cull{ .back, .none }) |c| for ([_]bool{ false, true }) |skinned| {
+                _ = pipeFor(.{ .kind = .velocity, .skinned = skinned, .cull = c, .color = fmt });
+            };
+            _ = pipeFor(.{ .kind = .velocity_sky, .skinned = false, .cull = .none, .color = fmt });
+        },
         .light_binning => {
             if (gpu.use_gpu_bins and gpu.compute_pipe.id == 0) {
                 const sh = gfx.programShader("cluster_bin", shd_cluster.clusterBinShaderDesc);
@@ -957,6 +1238,11 @@ pub fn uploadFrame() void {
     if (inst_rows.items.len > 0) {
         const bytes = inst_rows.items.len * 48;
         sg.writeBufferTransient(.{ .src = .{ .data = .{ .ptr = inst_rows.items.ptr, .size = bytes } }, .dst = .{ .buffer = gpu.inst_buf[view_set] }, .size = bytes });
+    }
+    if (frame.taa_on and prev_inst_rows.items.len > 0) {
+        if (gpu.prev_buf[view_set].id == 0) gpu.prev_buf[view_set] = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .write_transient = true }, .size = max_instances * 48 });
+        const bytes = prev_inst_rows.items.len * 48;
+        sg.writeBufferTransient(.{ .src = .{ .data = .{ .ptr = prev_inst_rows.items.ptr, .size = bytes } }, .dst = .{ .buffer = gpu.prev_buf[view_set] }, .size = bytes });
     }
     // Lights: always the whole texture, so stale lights never show.
     const S = struct {
@@ -1355,6 +1641,87 @@ fn runMeshPass(plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2]*const DrawLi
     sg.endPass();
 }
 
+fn rotationOnly(view_m: Mat4) Mat4 {
+    var r = view_m;
+    r.m[12] = 0;
+    r.m[13] = 0;
+    r.m[14] = 0;
+    return r;
+}
+
+/// The velocity stage: the opaque meshes of the camera, then the sky's motion where no mesh is. Without
+/// temporal antialiasing the frame has no previous state and the motion is zero; the pass still fills its
+/// depth, which other passes of the graph may read.
+fn runVelocityPass(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
+    const cu = ss.color.?;
+    const du = ss.depth.?;
+    const size = gfx.slotSize(cu.slot);
+    const fmt = gfx.slotFormat(plan, cu.slot);
+    var pa = sg.PassAction{};
+    pa.colors[0] = if (cu.clear) |cc|
+        .{ .load_action = .CLEAR, .clear_value = .{ .r = cc[0], .g = cc[1], .b = cc[2], .a = cc[3] } }
+    else
+        .{ .load_action = .LOAD };
+    pa.depth = depthAction(du).depth;
+    var at = sg.Attachments{};
+    at.colors[0] = gfx.slotAttachment(cu.slot);
+    at.depth_stencil = gfx.slotAttachment(du.slot);
+    sg.beginPass(.{ .action = pa, .attachments = at });
+    sg.applyViewport(0, 0, size[0], size[1], gfx.originTopLeft());
+
+    var vsf: shd_velocity.SysVsFrame = undefined;
+    vsf.view_proj = frame.vp.m;
+    vsf.cur_vp = if (frame.taa_on) taa.vp.m else frame.vp.m;
+    vsf.prev_vp = if (frame.taa_on) taa.prev_vp.m else frame.vp.m;
+    var cur_key: ?PipeKey = null;
+    for (camera_opaque.batches.items) |b| {
+        const it = &camera_opaque.items.items[b.item];
+        const mesh = &assets.get(it.asset).meshes[it.mesh];
+        const prim = mesh.prims[it.prim];
+        if (prim.alpha_cutoff >= 0) continue;
+        const key = PipeKey{ .kind = .velocity, .skinned = it.skinned, .cull = if (prim.double_sided) .none else .back, .color = fmt };
+        if (cur_key == null or !std.meta.eql(cur_key.?, key)) {
+            sg.applyPipeline(pipeFor(key));
+            sg.applyUniforms(shd_velocity.UB_sys_vs_frame, sg.asRange(&vsf));
+            cur_key = key;
+        }
+        var bind = sg.Bindings{};
+        bind.vertex_buffers[0] = mesh.vb;
+        bind.vertex_buffers[1] = gpu.inst_buf[view_set];
+        bind.vertex_buffer_offsets[1] = @intCast(b.first_inst * 48);
+        bind.vertex_buffers[3] = if (frame.taa_on) gpu.prev_buf[view_set] else gpu.inst_buf[view_set];
+        bind.vertex_buffer_offsets[3] = @intCast((if (frame.taa_on) b.first_prev else b.first_inst) * 48);
+        bind.index_buffer = mesh.ib;
+        if (it.skinned) {
+            bind.vertex_buffers[2] = mesh.skin_vb;
+            if (it.anim) |an| {
+                sg.applyUniforms(shd_velocity.UB_sys_vs_skin, sg.asRange(std.mem.sliceAsBytes(&an.palette)));
+                const prev_pal = if (frame.taa_on) prevPalette(it.id, &an.palette) else &an.palette;
+                sg.applyUniforms(shd_velocity.UB_sys_vs_skin_prev, sg.asRange(std.mem.sliceAsBytes(prev_pal)));
+            }
+        }
+        sg.applyBindings(bind);
+        sg.draw(@intCast(prim.first_index), @intCast(prim.index_count), @intCast(b.count));
+    }
+
+    sg.applyPipeline(pipeFor(.{ .kind = .velocity_sky, .skinned = false, .cull = .none, .color = fmt }));
+    var sm = std.mem.zeroes(shd_velocity.SkyMotion);
+    if (!frame.taa_on or taa.ortho) {
+        sm.turn = Mat4.identity.m;
+        const t = if (frame.taa_on) taa.tan else tanOf(frame.view);
+        sm.tans = .{ t[0], t[1], t[0], t[1] };
+    } else {
+        sm.turn = rotationOnly(taa.prev_view_m).mul(rotationOnly(taa.view_m).transposed()).m;
+        sm.tans = .{ taa.tan[0], taa.tan[1], taa.prev_tan[0], taa.prev_tan[1] };
+    }
+    sg.applyUniforms(shd_velocity.UB_sky_motion, sg.asRange(&sm));
+    var tri = sg.Bindings{};
+    tri.vertex_buffers[0] = gpu.tri_buf;
+    sg.applyBindings(tri);
+    sg.draw(0, 3, 1);
+    sg.endPass();
+}
+
 /// Draws the sky behind what the mesh passes drew. Without an active environment the pass runs only
 /// when it clears a target or carries the multisample resolve.
 fn runSkyPass(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
@@ -1389,6 +1756,7 @@ fn runSkyPass(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
             .tan_x = 1.0 / frame.proj.m[0],
             .tan_y = 1.0 / frame.proj.m[5],
             .height = @floatFromInt(size[1]),
+            .jitter = frame.jitter,
         }, if (frame.sun) |s| .{ .to_sun = s.to_sun, .color = s.color } else null, if (fogOf()) |fg| .{
             .fog = fg,
             .cam = .{ frame.view.pos.x, frame.view.pos.y, frame.view.pos.z, frame.view.far },
@@ -1414,6 +1782,7 @@ pub fn runStep(plan: *const pl.Plan, ss: pl.Scene3DStep, step_index: usize, g: G
             runMeshPass(plan, ss, .{ &camera_transparent, &context_transparent }, size);
         },
         .sky => runSkyPass(plan, ss),
+        .velocity => runVelocityPass(plan, ss),
     }
 }
 
@@ -1442,6 +1811,13 @@ pub fn shutdown() void {
     context_transparent.items.deinit(alloc);
     context_transparent.batches.deinit(alloc);
     inst_rows.deinit(alloc);
+    prev_inst_rows.deinit(alloc);
+    prev_pool.deinit(alloc);
+    poses.deinit(alloc);
+    var pit = palettes.valueIterator();
+    while (pit.next()) |pp| alloc.destroy(pp.*);
+    palettes.deinit(alloc);
+    palettes = .empty;
     if (ents.len > 0) alloc.free(ents);
     ents = &.{};
     if (context_ents.len > 0) alloc.free(context_ents);
@@ -1582,4 +1958,74 @@ test "r3d: point shadows go to the nearest shadowed lights, at most the budget, 
     beginFrame(&w, cam3d.current(&w), 1);
     try std.testing.expectEqual(@as(u32, 0), frame.n_point_shadows);
     for (light_data[0..frame.n_lights]) |l| try std.testing.expect(l.cos_inner_shadow[1] < 0);
+}
+
+test "r3d: the jitter walks Halton 2, 3 inside one pixel, repeats every phase count, and is off for one phase" {
+    try std.testing.expectEqual([2]f32{ 0, 0 }, jitterPixels(5, 1));
+    for ([_]u32{ 8, 16 }) |phases| {
+        var seen: [16][2]f32 = undefined;
+        var mean = [2]f32{ 0, 0 };
+        for (0..phases) |i| {
+            const j = jitterPixels(@intCast(i), phases);
+            try std.testing.expect(@abs(j[0]) <= 0.5 and @abs(j[1]) <= 0.5);
+            for (seen[0..i]) |o| try std.testing.expect(o[0] != j[0] or o[1] != j[1]);
+            seen[i] = j;
+            mean[0] += j[0] / @as(f32, @floatFromInt(phases));
+            mean[1] += j[1] / @as(f32, @floatFromInt(phases));
+            // Frame i + phases is the same position again.
+            try std.testing.expectEqual(j, jitterPixels(@intCast(i + phases), phases));
+        }
+        // The positions are spread over the pixel, not bunched at one side.
+        try std.testing.expect(@abs(mean[0]) < 0.1 and @abs(mean[1]) < 0.1);
+    }
+    try std.testing.expectEqual(@as(f32, 0.5), halton(1, 2));
+    try std.testing.expectApproxEqAbs(@as(f32, 1.0 / 3.0), halton(1, 3), 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.75), halton(3, 2), 1e-6);
+}
+
+test "r3d: a jittered projection moves the picture by the offset in clip space and nothing else" {
+    const off = [2]f32{ 0.01, -0.02 };
+    const p = Vec3.v(0.7, -0.3, -5);
+    const persp = Mat4.perspective(1.0, 1.6, 0.1, 100);
+    const ortho = Mat4.orthographic(-8, 8, -5, 5, 0.1, 100);
+    for ([_]Mat4{ persp, ortho }) |proj| {
+        const a = proj.transform4(p);
+        const b = jitterProjection(proj, off).transform4(p);
+        try std.testing.expectApproxEqAbs(a.x / a.w + off[0], b.x / b.w, 1e-5);
+        try std.testing.expectApproxEqAbs(a.y / a.w + off[1], b.y / b.w, 1e-5);
+        try std.testing.expectApproxEqAbs(a.z / a.w, b.z / b.w, 1e-6);
+        try std.testing.expectEqual(a.w, b.w);
+    }
+}
+
+test "r3d: an entity's previous matrix is the one of the frame before, and an entity that was away starts still" {
+    var list = [_]EntityDraw{.{
+        .asset = 0,
+        .material = no_effect,
+        .id = 7,
+        .world = Mat4.translation(Vec3.v(1, 0, 0)),
+        .bounds = .{ .min = Vec3.v(0, 0, 0), .max = Vec3.v(1, 1, 1) },
+        .dist2 = 0,
+        .anim = null,
+        .cast = true,
+        .visible = true,
+    }};
+    defer poses.clearAndFree(alloc);
+    taa.frame_no = 10;
+    trackPoses(&list);
+    // First time seen: no motion.
+    try std.testing.expectEqual(list[0].world.m, list[0].prev_world.m);
+    taa.frame_no = 11;
+    list[0].world = Mat4.translation(Vec3.v(2, 0, 0));
+    trackPoses(&list);
+    try std.testing.expectEqual(@as(f32, 1), list[0].prev_world.m[12]);
+    // A second build of the same frame (an editor view) sees the same previous matrix.
+    list[0].world = Mat4.translation(Vec3.v(2, 0, 0));
+    trackPoses(&list);
+    try std.testing.expectEqual(@as(f32, 1), list[0].prev_world.m[12]);
+    // Not drawn for a frame: the next time it has no motion either.
+    taa.frame_no = 13;
+    list[0].world = Mat4.translation(Vec3.v(5, 0, 0));
+    trackPoses(&list);
+    try std.testing.expectEqual(@as(f32, 5), list[0].prev_world.m[12]);
 }

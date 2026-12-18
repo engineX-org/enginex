@@ -52,6 +52,10 @@ pub const Target = struct {
     /// needs to sample depth gets a second single-sample `depth` target and its own `depth_prepass`.
     /// Shadow maps stay single-sample. The count is lowered to what the backend supports.
     samples: u8 = 1,
+    /// The size also follows the graph's `render_scale`: the pixel size is `scale` times the output's
+    /// times `render_scale`. The 3D scene targets set it; targets that hold the final image and
+    /// everything the HUD draws into do not, so they stay at the output's size. Not with `size`.
+    scaled: bool = false,
 };
 
 /// Initial value of a uniform field of a fullscreen or present pass. The game can change it by
@@ -123,11 +127,18 @@ pub const Stage3D = enum {
     /// the environment (ambient and reflections); a graph without it, or a scene without an
     /// `Environment`, renders as before.
     sky,
+    /// Screen space motion of the opaque meshes (and of the sky, from the camera alone) into `color`,
+    /// a single-sample `rg16f` target, with its own single-sample `depth` that it clears and fills. The
+    /// value is the clip space position of the pixel this frame minus where the same surface point was in
+    /// the last frame, halved: the camera and each mesh's own motion, skinned meshes included, without the
+    /// jitter. The `taa` material reads it. Without an enabled temporal pass the
+    /// motion is zero, and the stage still fills its depth.
+    velocity,
 };
 
 pub const Scene3DPass = struct {
     stage: Stage3D,
-    /// The colour target of `opaque_pass`, `transparent_pass` and `sky`.
+    /// The colour target of `opaque_pass`, `transparent_pass`, `sky` and `velocity`.
     color: []const u8 = "",
     /// The depth target every stage but `light_binning` draws into or tests against.
     depth: []const u8 = "",
@@ -181,6 +192,10 @@ pub const Graph = struct {
     layers: []const Layer = &.{},
     targets: []const Target = &.{},
     passes: []const Pass,
+    /// Resolution of the targets that have `scaled`, as a factor of the output: above 1 renders the scene
+    /// larger and a later pass filters it down (supersampling), below 1 renders it smaller and a later
+    /// pass scales it up. 0.25 to 4. A graph that leaves it at 1 is unchanged.
+    render_scale: f32 = 1.0,
 };
 
 /// A parsed graph. Owns the strings and slices of `graph`.

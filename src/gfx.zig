@@ -573,6 +573,24 @@ pub fn slotSamples(plan: *const pl.Plan, slot: u16) u8 {
 }
 
 var rt_shot: Target = .{};
+
+/// The two images of a pass that keeps a history (temporal antialiasing): the pass reads the one it
+/// wrote last frame and writes the other, then they swap. One set per plan step and view.
+const HistSet = struct {
+    img: [2]Target = .{ .{}, .{} },
+    /// The image to read; the other one is written.
+    cur: u1 = 0,
+    /// The read image holds the last frame of this pass.
+    valid: bool = false,
+
+    fn destroy(h: *HistSet) void {
+        h.img[0].destroy();
+        h.img[1].destroy();
+        h.* = .{};
+    }
+};
+var hist_sets: [max_views][]HistSet = @splat(&.{});
+
 /// The images of the target pool the frame is running on. The editor runs the graph once per view
 /// (game view, scene view), each with its own set, so a resize of one does not rebuild the other.
 var slot_imgs: []Target = &.{};
@@ -928,6 +946,10 @@ fn pipeFor(key: PipeKey) sg.Pipeline {
     if (!dst.swapchain) {
         d.sample_count = dst.samples;
         d.depth.pixel_format = .NONE;
+        if (key.kind == .effect and dst.n == 2) {
+            d.color_count = 2;
+            d.colors[1] = .{ .blend = blendState(key.blend) };
+        }
         for (0..dst.n) |i| d.colors[i].pixel_format = dst.fmt[i];
     }
     const p = sg.makePipeline(d);
@@ -1213,8 +1235,15 @@ fn activate() void {
         @memset(set.*, .{});
     }
     slot_imgs = slot_sets[0];
+    for (&hist_sets) |*set| {
+        for (set.*) |*hs| hs.destroy();
+        if (set.len > 0) alloc.free(set.*);
+        set.* = alloc.alloc(HistSet, h.plan.steps.len) catch @panic("oom");
+        @memset(set.*, .{});
+    }
     if (rt_steps.len > 0) alloc.free(rt_steps);
     const plan = &h.plan;
+    for (plan.warnings) |wmsg| std.debug.print("gfx: warning: {s}\n", .{wmsg});
     rt_steps = alloc.alloc(RtStep, plan.steps.len) catch @panic("oom");
     r3d_render.beginPrepare();
     for (plan.steps, rt_steps, 0..) |st, *rt, si_index| {
@@ -1237,7 +1266,11 @@ fn activate() void {
             },
             .scene3d => |ss| r3d_render.prepareStep(plan, ss, si_index),
             .lights => |ls| rt.pipe = pipeFor(.{ .kind = .light, .dest = Dest.of(&.{dest(plan, ls.target)}) }),
-            .fullscreen => |fs| rt.pipe = pipeFor(.{ .kind = .effect, .effect = fs.effect, .blend = fs.blend, .dest = Dest.of(&.{dest(plan, fs.target)}) }),
+            .fullscreen => |fs| {
+                const fmt = dest(plan, fs.target);
+                const d = if (fs.history) Dest.of(&.{ fmt, fmt }) else Dest.of(&.{fmt});
+                rt.pipe = pipeFor(.{ .kind = .effect, .effect = fs.effect, .blend = fs.blend, .dest = d });
+            },
             .present => |ps| {
                 rt.pipe = pipeFor(.{ .kind = .effect, .effect = ps.effect, .blend = ps.blend, .dest = Dest.swap() });
                 rt.pipe_off = pipeFor(.{ .kind = .effect, .effect = ps.effect, .blend = ps.blend, .dest = Dest.of(&.{.RGBA8}) });
@@ -1780,6 +1813,8 @@ const Fill = struct {
     inputs: []const pl.InputUse = &.{},
     /// The pass is switched on; a `bypass` effect gets 0 here and copies its input.
     enabled: bool = true,
+    /// The history image of the pass holds the last frame.
+    history_valid: bool = false,
 };
 
 fn putFloats(out: []u8, offset: usize, vals: []const f32) void {
@@ -1809,6 +1844,7 @@ fn fillBlock(buf: *align(16) [256]u8, ed: *const EffectDesc, b: fxm.Block, shado
         .user => {},
         .flip => putFloats(out, fl.offset, &.{if (origin_top_left) 0 else 1}),
         .enabled => putFloats(out, fl.offset, &.{if (f.enabled) 1 else 0}),
+        .history_valid => putFloats(out, fl.offset, &.{if (f.history_valid) 1 else 0}),
         .time => putFloats(out, fl.offset, &.{time}),
         .eye => putFloats(out, fl.offset, &.{ f.eye.x, f.eye.y }),
         .xform => putFloats(out, fl.offset, &f.xform),
@@ -1924,6 +1960,71 @@ fn drawEffectFullscreen(effect: u16, pass: *const pl.PassInfo, inputs: []const p
     };
     sg.applyBindings(bind);
     sg.draw(0, 3, 1);
+}
+
+/// A pass whose effect keeps a history: draws into the target and into the history image that is not
+/// read this frame, with the other one bound as the effect's `history` texture, then swaps. A pass that
+/// is switched off still draws (its shader copies the input), so the history follows the picture and
+/// switching it on starts from the current frame. The history is lost when its images are made again
+/// (the graph or the size changed) and when `reset` says the camera cut.
+fn runHistory(plan: *const pl.Plan, fs: pl.FullscreenStep, hs: *HistSet, rt: *const RtStep, g: *const OutGeo, pass: *const pl.PassInfo, on: bool, reset: bool) void {
+    const ed = &registry.items[fs.effect];
+    const tgt = &slot_imgs[fs.target.slot];
+    const fmt = sgFormat(plan.slots[fs.target.slot].format);
+    for (&hs.img) |*img| {
+        const before = img.img.id;
+        img.make(tgt.w, tgt.h, fmt);
+        if (img.img.id != before) hs.valid = false;
+    }
+    if (reset) hs.valid = false;
+    const read = &hs.img[hs.cur];
+    const write = &hs.img[~hs.cur];
+    var pa = sg.PassAction{};
+    pa.colors[0] = .{ .load_action = .DONTCARE };
+    pa.colors[1] = .{ .load_action = .DONTCARE };
+    var at = sg.Attachments{};
+    at.colors[0] = tgt.att;
+    at.colors[1] = write.att;
+    sg.beginPass(.{ .action = pa, .attachments = at });
+    sg.applyPipeline(rt.pipe);
+    applyBlocks(ed, pass, .{ .eye = g.eye, .xform = g.xf_screen, .inputs = fs.inputs[0..fs.n_inputs], .enabled = on, .history_valid = hs.valid });
+    var bind = sg.Bindings{};
+    for (fs.inputs[0..fs.n_inputs]) |inp| bind.views[inp.view] = slot_imgs[inp.slot].tex;
+    for (ed.textures) |ts| if (ts.history) {
+        bind.views[ts.view] = read.tex;
+    };
+    bind.samplers[ed.sampler_slot] = switch (ed.sampler.filter) {
+        .linear => if (ed.sampler.wrap == .repeat) smp_repeat else smp_clamp,
+        .nearest => if (ed.sampler.wrap == .repeat) smp_nearest_repeat else smp_nearest,
+    };
+    sg.applyBindings(bind);
+    sg.draw(0, 3, 1);
+    sg.endPass();
+    hs.cur = ~hs.cur;
+    hs.valid = true;
+}
+
+/// What the renderer needs to jitter the projection for the temporal pass of the graph.
+pub const TaaConfig = struct {
+    /// Jitter positions before the sequence repeats (1: no jitter).
+    phases: u32,
+    /// Size in pixels of the image the pass resolves, which the jitter is a fraction of.
+    size: [2]i32,
+};
+
+/// The temporal antialiasing of the running graph: null when it has no such pass or the pass is off.
+pub fn taaConfig() ?TaaConfig {
+    const h = &(host orelse return null);
+    const plan = &h.plan;
+    const si = plan.history_step orelse return null;
+    const st = plan.steps[si];
+    if (!h.parsed.graph.passes[st.pass].enabled) return null;
+    var v: [4]f32 = undefined;
+    var nm: [128]u8 = undefined;
+    const name = std.fmt.bufPrint(&nm, "{s}.phases", .{plan.passes[st.pass].name}) catch return null;
+    const phases: u32 = if (plan.getUniform(registry.slice(), name, &v) != null) @intFromFloat(@round(std.math.clamp(v[0], 1, 16))) else 8;
+    const px = plan.slots[st.data.fullscreen.target.slot].size.pixels(fb_w, fb_h);
+    return .{ .phases = phases, .size = px };
 }
 
 fn runLights(rt: *const RtStep, g: *const OutGeo, light_first: u32) void {
@@ -2097,6 +2198,7 @@ pub fn endFrame() void {
     if (h.generation != active_gen) activate();
     const plan = &h.plan;
     const graph_passes = h.parsed.graph.passes;
+    const history_reset = r3d_render.takeHistoryReset();
 
     // What to run: the window, or in the editor each visible view panel.
     var runs: [max_views]Run = undefined;
@@ -2248,10 +2350,16 @@ pub fn endFrame() void {
                     if (st.end) sg.endPass();
                 },
                 .fullscreen => |fs| {
-                    if (st.begin) beginOffscreen(&.{fs.target});
                     const on = graph_passes[st.pass].enabled;
-                    if (on or registry.items[fs.effect].bypass) drawEffectFullscreen(fs.effect, &plan.passes[st.pass], fs.inputs[0..fs.n_inputs], rt.pipe, g, on);
-                    if (st.end) sg.endPass();
+                    if (fs.history) {
+                        // The editor's scene view has no temporal state: it shows the input.
+                        const live = on and !(editor_mode and r.set != 0);
+                        runHistory(plan, fs, &hist_sets[r.set][step_i], rt, g, &plan.passes[st.pass], live, history_reset);
+                    } else {
+                        if (st.begin) beginOffscreen(&.{fs.target});
+                        if (on or registry.items[fs.effect].bypass) drawEffectFullscreen(fs.effect, &plan.passes[st.pass], fs.inputs[0..fs.n_inputs], rt.pipe, g, on);
+                        if (st.end) sg.endPass();
+                    }
                 },
                 .present => |ps| runPresent(plan, ps, rt, g, &plan.passes[st.pass], shot, metal_shot, r, graph_passes[st.pass].enabled),
             }

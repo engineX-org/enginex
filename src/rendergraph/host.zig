@@ -348,7 +348,24 @@ pub const Host = struct {
         if (p.enabled == on) return true;
         p.enabled = on;
         h.dirty = true;
-        if (h.hasMultisampled()) _ = h.recompile(&.{});
+        if (h.hasMultisampled() or h.plan.history_step != null) _ = h.recompile(&.{});
+        return true;
+    }
+
+    /// Sets the graph's `render_scale` and plans again: the `scaled` targets are made at the new size.
+    /// Returns false for a value outside the range the graph accepts, and changes nothing then.
+    pub fn setRenderScale(h: *Host, scale: f32) bool {
+        const g: *schema.Graph = @constCast(&h.parsed.graph);
+        if (!(scale >= plan_mod.min_render_scale and scale <= plan_mod.max_render_scale)) return false;
+        if (g.render_scale == scale) return true;
+        const old = g.render_scale;
+        g.render_scale = scale;
+        h.diag.reset();
+        if (!h.recompile(&.{})) {
+            g.render_scale = old;
+            return false;
+        }
+        h.dirty = true;
         return true;
     }
 

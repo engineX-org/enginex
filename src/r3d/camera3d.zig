@@ -205,6 +205,8 @@ pub const CameraBrain3D = struct {
     collision: ?CollisionHook = null,
     /// Ticks run so far; stamps `Camera3D.rt.enabled_tick`.
     tick: u32 = 0,
+    /// Counts the cuts (a view that jumped instead of moving); temporal effects start again when it changes.
+    cuts: u32 = 0,
 
     pub const Blending = struct {
         active: bool = false,
@@ -379,7 +381,10 @@ fn resolve(b: *CameraBrain3D, cand: ?Cand, dt: f32, snapping: bool) void {
         };
         b.live = c.e;
     }
-    if (cut) b.blend.active = false;
+    if (cut) {
+        b.blend.active = false;
+        b.cuts +%= 1;
+    }
     var final = c.view;
     if (b.blend.active) {
         if (!started) b.blend.t += dt;
