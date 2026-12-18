@@ -14,6 +14,10 @@
 //! roughness and the length of the ray: a cone. Without a temporal pass the stride offset of a pixel is
 //! fixed, so a still picture does not flicker; with one it changes every frame and the pass averages it.
 //!
+//! The hit or miss of the march follows the pixel grid of an unantialiased depth buffer, so the trace is
+//! filtered along x and then y over the surface the pixel is on (weighted by the distance from its tangent
+//! plane and the angle between normals) before the composite.
+//!
 //! Everything runs in fragment shaders, so OpenGL 4.1 has it too.
 const std = @import("std");
 const sokol = @import("sokol");
@@ -61,6 +65,9 @@ const Set = struct {
     depth: Img = .{},
     blur: [levels - 1]Img = @splat(.{}),
     trace: Img = .{},
+    /// The trace filtered over the surface the pixel is on, at the size of the scene: along x, then along y.
+    resolved: Img = .{},
+    resolved2: Img = .{},
 
     fn destroy(s: *Set) void {
         s.nr.destroy();
@@ -68,6 +75,8 @@ const Set = struct {
         s.depth.destroy();
         for (&s.blur) |*b| b.destroy();
         s.trace.destroy();
+        s.resolved.destroy();
+        s.resolved2.destroy();
         s.* = .{};
     }
 };
@@ -75,6 +84,7 @@ const Set = struct {
 var sets: [gfx.max_views]Set = @splat(.{});
 var pipe_down: sg.Pipeline = .{};
 var pipe_trace: sg.Pipeline = .{};
+var pipe_resolve: sg.Pipeline = .{};
 var pipe_comp: sg.Pipeline = .{};
 var pipe_copy: sg.Pipeline = .{};
 var smp_linear: sg.Sampler = .{};
@@ -89,6 +99,7 @@ pub fn prepare() void {
     if (pipe_down.id != 0) return;
     pipe_down = fullscreen("ssr_down", shd.ssrDownShaderDesc);
     pipe_trace = fullscreen("ssr_trace", shd.ssrTraceShaderDesc);
+    pipe_resolve = fullscreen("ssr_resolve", shd.ssrResolveShaderDesc);
     pipe_comp = fullscreen("ssr_comp", shd.ssrCompShaderDesc);
     pipe_copy = fullscreen("ssr_copy", shd.ssrCopyShaderDesc);
 }
@@ -114,6 +125,8 @@ pub fn beginGbuffer(set: usize, w: i32, h: i32, half: bool) void {
         s.depth = Img.depth(w, h);
         for (&s.blur, 1..) |*b, i| b.* = Img.color(@max(w >> @intCast(i), 1), @max(h >> @intCast(i), 1), .RGBA16F);
         s.trace = if (half) Img.color(@max((w + 1) >> 1, 1), @max((h + 1) >> 1, 1), .RGBA16F) else Img.color(w, h, .RGBA16F);
+        s.resolved = Img.color(w, h, .RGBA16F);
+        s.resolved2 = Img.color(w, h, .RGBA16F);
     }
     var pa = sg.PassAction{};
     pa.colors[0] = .{ .load_action = .CLEAR, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 0 } };
@@ -126,6 +139,10 @@ pub fn beginGbuffer(set: usize, w: i32, h: i32, half: bool) void {
     sg.beginPass(.{ .action = pa, .attachments = at });
     sg.applyViewport(0, 0, w, h, gfx.originTopLeft());
 }
+
+/// The radius in pixels of the filter over the trace at roughness 0, and what each unit of roughness squared adds.
+const filter_radius: f32 = 3;
+const filter_radius_rough: f32 = 80;
 
 pub const Run = struct {
     set: usize,
@@ -220,6 +237,34 @@ pub fn finish(r: Run) void {
     }
 
     {
+        var rp = std.mem.zeroes(shd.SsrResolveParams);
+        rp.proj = r.proj;
+        rp.cam = tp.cam;
+        rp.rot0 = r.rot[0];
+        rp.rot1 = r.rot[1];
+        rp.rot2 = r.rot[2];
+        rp.size = tp.size;
+        rp.k = .{ r.roughness_cutoff, filter_radius, filter_radius_rough, 0 };
+        const passes = [2]struct { src: sg.View, dst: Img, dir: [4]f32 }{
+            .{ .src = s.trace.tex, .dst = s.resolved, .dir = .{ 1, 0, 0, 0 } },
+            .{ .src = s.resolved.tex, .dst = s.resolved2, .dir = .{ 0, 1, 0, 0 } },
+        };
+        for (passes) |p| {
+            var bind = sg.Bindings{};
+            bind.views[shd.VIEW_rs_trace] = p.src;
+            bind.views[shd.VIEW_rs_nr] = s.nr.tex;
+            bind.views[shd.VIEW_rs_depth] = s.depth.tex;
+            bind.samplers[shd.SMP_rs_fetch] = smp_fetch;
+            bind.samplers[shd.SMP_rs_lin] = smp_linear;
+            rp.dir = p.dir;
+            drawPass(p.dst.att, pipe_resolve, bind);
+            sg.applyUniforms(shd.UB_ssr_resolve_params, sg.asRange(&rp));
+            sg.draw(0, 3, 1);
+            sg.endPass();
+        }
+    }
+
+    {
         var cp = std.mem.zeroes(shd.SsrCompParams);
         cp.rot0 = r.rot[0];
         cp.rot1 = r.rot[1];
@@ -233,7 +278,7 @@ pub fn finish(r: Run) void {
         bind.views[shd.VIEW_cm_nr] = s.nr.tex;
         bind.views[shd.VIEW_cm_w] = s.wt.tex;
         bind.views[shd.VIEW_cm_depth] = s.depth.tex;
-        bind.views[shd.VIEW_cm_trace] = s.trace.tex;
+        bind.views[shd.VIEW_cm_trace] = s.resolved2.tex;
         bind.views[shd.VIEW_cm_env] = r.env_view;
         bind.samplers[shd.SMP_cm_fetch] = smp_fetch;
         bind.samplers[shd.SMP_cm_lin] = smp_linear;
@@ -256,7 +301,7 @@ pub fn copy(scene: sg.View, out: sg.View) void {
 }
 
 pub fn invalidatePipelines() void {
-    for ([_]*sg.Pipeline{ &pipe_down, &pipe_trace, &pipe_comp, &pipe_copy }) |p| {
+    for ([_]*sg.Pipeline{ &pipe_down, &pipe_trace, &pipe_resolve, &pipe_comp, &pipe_copy }) |p| {
         if (p.id != 0) sg.destroyPipeline(p.*);
         p.* = .{};
     }

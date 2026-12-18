@@ -424,6 +424,80 @@ void main() {
 
 @program ssr_trace vs_fs fs_trace
 
+@fs fs_resolve
+layout(binding=1) uniform ssr_resolve_params {
+    vec4 proj;             // P00, P11, P20, P21 of the projection of the scene
+    vec4 cam;              // near, far, 1 when targets have their origin bottom left, 0
+    vec4 rot0;             // rows of the rotation of the view matrix
+    vec4 rot1;
+    vec4 rot2;
+    vec4 size;             // width, height, 1 / width, 1 / height of the scene
+    vec4 dir;              // 1, 0 for the horizontal pass and 0, 1 for the vertical one, 0, 0
+    vec4 k;                // roughness cutoff, filter radius in pixels at roughness 0, and added per unit of roughness squared (at most 16), 0
+};
+layout(binding=0) uniform texture2D rs_trace;
+layout(binding=1) uniform texture2D rs_nr;
+layout(binding=2) uniform texture2D rs_depth;
+layout(binding=0) uniform sampler rs_fetch;
+layout(binding=1) uniform sampler rs_lin;
+@image_sample_type rs_nr unfilterable_float
+@image_sample_type rs_depth unfilterable_float
+@sampler_type rs_fetch nonfiltering
+in vec2 uv;
+out vec4 frag_color;
+
+vec3 oct_decode(vec2 e) {
+    vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
+    if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+    return normalize(n);
+}
+
+// View space position of the pixel `ip`, whose raw depth is `d`.
+vec3 pixel_pos(ivec2 ip, float d) {
+    float t = cam.x * cam.y / (cam.y - d * (cam.y - cam.x));
+    vec2 q = (vec2(ip) + 0.5) * size.zw;
+    vec2 ndc = vec2(q.x * 2.0 - 1.0, cam.z > 0.5 ? q.y * 2.0 - 1.0 : 1.0 - q.y * 2.0);
+    return vec3((ndc.x + proj.z) * t / proj.x, (ndc.y + proj.w) * t / proj.y, -t);
+}
+
+// The reflection of a pixel averaged with its neighbours on the same surface along one axis (two passes make the
+// filter), over a radius that grows with roughness: the hit-or-miss decision of the march follows the depth buffer's pixel grid, and this turns the
+// steps along a silhouette into a smooth fade. A neighbour counts as much as the distance of its position from
+// this pixel's tangent plane and the angle between the normals allow, so the edge of the surface stays.
+void main() {
+    frag_color = vec4(0.0);
+    ivec2 fp = ivec2(uv * size.xy);
+    vec4 nr = texelFetch(sampler2D(rs_nr, rs_fetch), fp, 0);
+    float d0 = texelFetch(sampler2D(rs_depth, rs_fetch), fp, 0).r;
+    if (nr.a < 0.5 || nr.b >= k.x || d0 >= 1.0) return;
+    vec3 N = oct_decode(nr.xy);
+    vec3 Nv = vec3(dot(rot0.xyz, N), dot(rot1.xyz, N), dot(rot2.xyz, N));
+    vec3 P = pixel_pos(fp, d0);
+    float tol = 0.02 * -P.z + 0.01;
+    float radius = min(k.y + k.z * nr.b * nr.b, 16.0);
+    float step_px = radius / 3.0;
+    vec4 sum = vec4(0.0);
+    float wsum = 0.0;
+    for (int i = -3; i <= 3; i++) {
+        ivec2 tp = fp + ivec2(floor(dir.xy * (float(i) * step_px) + 0.5));
+        if (any(lessThan(tp, ivec2(0))) || any(greaterThanEqual(tp, ivec2(size.xy)))) continue;
+        vec4 tn = texelFetch(sampler2D(rs_nr, rs_fetch), tp, 0);
+        float td = texelFetch(sampler2D(rs_depth, rs_fetch), tp, 0).r;
+        if (tn.a < 0.5 || tn.b >= k.x || td >= 1.0) continue;
+        float w = exp(-0.2 * float(i * i));
+        w *= 1.0 - smoothstep(0.02, 0.12, length(tn.xy - nr.xy));
+        if (w <= 0.0) continue;
+        w *= exp(-abs(dot(pixel_pos(tp, td) - P, Nv)) / tol);
+        vec4 h = textureLod(sampler2D(rs_trace, rs_lin), (vec2(tp) + 0.5) * size.zw, 0.0);
+        sum += w * h;
+        wsum += w;
+    }
+    frag_color = sum / max(wsum, 1e-4);
+}
+@end
+
+@program ssr_resolve vs_fs fs_resolve
+
 @fs fs_comp
 layout(binding=1) uniform ssr_comp_params {
     vec4 rot0;            // rows of the rotation of the view matrix
