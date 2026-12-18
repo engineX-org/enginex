@@ -474,6 +474,25 @@ pub fn build(b: *std.Build) !void {
         test_hero3d_fsr2.dependOn(&r.step);
     }
 
+    // Needs a window and a GPU: SMAA smooths a silhouette, keeps more of a grille and of a texture than
+    // FXAA does, and with the pass off copies its input. The first run takes the shots without SMAA and
+    // with FXAA on the default graph, the second takes SMAA's and compares.
+    const test_hero3d_smaa = b.step("test-hero3d-smaa", "Rendered check of SMAA (window and GPU)");
+    {
+        var prev_smaa: ?*std.Build.Step = null;
+        for ([_][]const u8{ "--smaa-ref", "--smaa-check" }) |flag| {
+            const r = b.addRunArtifact(hero3d.exe);
+            r.setCwd(b.path("."));
+            r.addArgs(&.{ flag, "--lockstep" });
+            if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+            r.has_side_effects = true;
+            r.expectExitCode(0);
+            if (prev_smaa) |p| r.step.dependOn(p);
+            prev_smaa = &r.step;
+            test_hero3d_smaa.dependOn(&r.step);
+        }
+    }
+
     // The `enginex` command line: `zig build init -- --2d my_game`, or `zig build install` and put
     // zig-out/bin on the PATH for `enginex init --2d my_game`.
     const cli = b.addExecutable(.{ .name = "enginex", .root_module = b.createModule(.{

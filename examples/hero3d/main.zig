@@ -24,6 +24,8 @@
 //! up, above 1 supersamples) --debug=velocity, or --aa-graph for the graph alone: these load hero3d_aa.zon, which hero3d.zon does not have the passes for
 //! --fsr2 (FSR2 upscaling at --render-scale=<f>, 0.5 by default) --fsr2-quality=quality|balanced|performance|ultra (the scale of that mode)
 //! --no-fsr2 (the same graph with a plain bilinear resample): these load hero3d_fsr2.zon
+//! --smaa (SMAA 1x on the tonemapped image, no MSAA unless --msaa) --smaa-preset=low|medium|high|ultra --smaa-threshold=<f>
+//! --no-smaa (the same graph with the pass off): these load hero3d_smaa.zon
 //! The assets are in `assets/` next to this file. `--assets=<folder>` or the HERO3D_ART environment variable
 //! points at another folder.
 const std = @import("std");
@@ -39,6 +41,7 @@ const env_check = @import("env_check.zig");
 const fx_check = @import("fx_check.zig");
 const taa_check = @import("taa_check.zig");
 const fsr2_check = @import("fsr2_check.zig");
+const smaa_check = @import("smaa_check.zig");
 const editor_aa_check = @import("editor_aa_check.zig");
 var editor_aa: editor_aa_check.Check = .{};
 const prof = e.profiler;
@@ -111,6 +114,13 @@ var fsr2_graph = false;
 var opt_fsr2_quality: ?f32 = null;
 var opt_no_fsr2 = false;
 var fsr2_checker: ?fsr2_check.Check = null;
+/// `--smaa`, `--smaa-preset=<name>`, `--smaa-threshold=<f>`, `--no-smaa` and `--smaa-check` need the passes of hero3d_smaa.zon.
+var smaa_graph = false;
+var opt_smaa_preset: ?f32 = null;
+var opt_smaa_threshold: ?f32 = null;
+var opt_no_smaa = false;
+var smaa_checker: ?smaa_check.Check = null;
+var smaa_ref_checker: ?smaa_check.Reference = null;
 var self_failed = false;
 var scene_override: ?[:0]const u8 = null;
 var start_fp = false;
@@ -247,6 +257,7 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
         applyEffectFlags();
         applyAaOptions();
         applyFsr2Options();
+        applySmaaOptions();
     }
     if (run_frames != 0 and frames >= run_frames) e.app.requestQuit(0);
     if (point_check) |*pc| if (pc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
@@ -255,6 +266,8 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
     if (fx_checker) |*fc| if (fc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (taa_checker) |*tc| if (tc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (fsr2_checker) |*fc| if (fc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
+    if (smaa_checker) |*sc| if (sc.step(frames, tick_count)) |code| e.app.requestQuit(code);
+    if (smaa_ref_checker) |*sc| if (sc.step(frames, tick_count)) |code| e.app.requestQuit(code);
     if (shot_path) |p| {
         // A shot waits for the simulation, not for a frame count: frames can outrun ticks at launch.
         if (shot_frame_at == 0 and tick_count >= shot_tick and frames > 2) {
@@ -314,6 +327,29 @@ fn applyFsr2Options() void {
         if (!std.mem.eql(u8, p.name, "fsr2")) continue;
         if (opt_fsr2_quality) |q| _ = h.setConstant(i, "quality", &.{q});
         if (opt_no_fsr2) _ = h.setEnabled(i, false);
+    }
+}
+
+/// `--smaa-preset`, `--smaa-threshold` and `--no-smaa` on hero3d_smaa.zon: the pass is on unless told otherwise.
+fn applySmaaOptions() void {
+    if (!smaa_graph) return;
+    const h = gfx.graphHost() orelse return;
+    for (h.parsed.graph.passes, 0..) |p, i| {
+        if (!std.mem.eql(u8, p.name, "smaa")) continue;
+        if (opt_smaa_preset) |v| _ = h.setConstant(i, "preset", &.{v});
+        if (opt_smaa_threshold) |v| _ = h.setConstant(i, "edge_threshold", &.{v});
+        _ = h.setEnabled(i, !opt_no_smaa);
+    }
+}
+
+/// How the SMAA check changes the pass: the calls the Render Graph panel makes.
+fn smaaSetter(on: bool, preset: f32, threshold: f32) void {
+    const h = gfx.graphHost() orelse return;
+    for (h.parsed.graph.passes, 0..) |p, i| {
+        if (!std.mem.eql(u8, p.name, "smaa")) continue;
+        _ = h.setConstant(i, "preset", &.{preset});
+        _ = h.setConstant(i, "edge_threshold", &.{threshold});
+        _ = h.setEnabled(i, on);
     }
 }
 
@@ -607,8 +643,33 @@ pub fn main(init_: std.process.Init) !void {
         fsr2_checker = .{};
         scene_override = taa_check.scene_text;
     }
-    fsr2_graph = hasFlag(args, "fsr2") or opt_fsr2_quality != null or opt_no_fsr2 or fsr2_checker != null;
-    aa_graph = !fsr2_graph and (opt_taa or opt_render_scale != null or opt_velocity_view or taa_checker != null or hasFlag(args, "aa-graph"));
+    if (argValue(args, "smaa-preset")) |p| {
+        opt_smaa_preset = if (std.mem.eql(u8, p, "low")) 0 else if (std.mem.eql(u8, p, "medium")) 1 else if (std.mem.eql(u8, p, "high")) 2 else if (std.mem.eql(u8, p, "ultra")) 3 else blk: {
+            std.debug.print("hero3d: --smaa-preset={s}: use low, medium, high or ultra\n", .{p});
+            break :blk null;
+        };
+    }
+    opt_smaa_threshold = argFloat(args, "smaa-threshold");
+    opt_no_smaa = hasFlag(args, "no-smaa");
+    if (hasFlag(args, "smaa-check")) {
+        if (headless) {
+            std.debug.print("hero3d: --smaa-check needs a window\n", .{});
+            std.process.exit(2);
+        }
+        smaa_checker = .{ .set = smaaSetter };
+        scene_override = smaa_check.scene_text;
+    }
+    if (hasFlag(args, "smaa-ref")) {
+        if (headless) {
+            std.debug.print("hero3d: --smaa-ref needs a window\n", .{});
+            std.process.exit(2);
+        }
+        smaa_ref_checker = .{ .set = aaSetter };
+        scene_override = smaa_check.scene_text;
+    }
+    smaa_graph = hasFlag(args, "smaa") or opt_smaa_preset != null or opt_smaa_threshold != null or opt_no_smaa or smaa_checker != null;
+    fsr2_graph = !smaa_graph and (hasFlag(args, "fsr2") or opt_fsr2_quality != null or opt_no_fsr2 or fsr2_checker != null);
+    aa_graph = !smaa_graph and !fsr2_graph and (opt_taa or opt_render_scale != null or opt_velocity_view or taa_checker != null or hasFlag(args, "aa-graph"));
     if (argValue(args, "scene")) |p| {
         if (e.fileio.readFile(p)) |bytes| {
             defer e.fileio.alloc.free(bytes);
@@ -681,7 +742,7 @@ pub fn main(init_: std.process.Init) !void {
         .headless = headless,
         .bench = bench,
         .lockstep = hasFlag(args, "lockstep"),
-        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "fsr2-check")))
+        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref")))
             .{ width * @as(i32, @intCast(argInt(args, "scale", 1))), height * @as(i32, @intCast(argInt(args, "scale", 1))) }
         else
             null,
@@ -693,8 +754,8 @@ pub fn main(init_: std.process.Init) !void {
         .vsync = !hasFlag(args, "no-vsync"),
         .unthrottled = hasFlag(args, "unthrottled"),
         .render_graph = .{
-            .name = if (fsr2_graph) "hero3d_fsr2.zon" else if (aa_graph) "hero3d_aa.zon" else "hero3d.zon",
-            .embedded = if (fsr2_graph) @embedFile("hero3d_fsr2.zon") else if (aa_graph) @embedFile("hero3d_aa.zon") else @embedFile("hero3d.zon"),
+            .name = if (smaa_graph) "hero3d_smaa.zon" else if (fsr2_graph) "hero3d_fsr2.zon" else if (aa_graph) "hero3d_aa.zon" else "hero3d.zon",
+            .embedded = if (smaa_graph) @embedFile("hero3d_smaa.zon") else if (fsr2_graph) @embedFile("hero3d_fsr2.zon") else if (aa_graph) @embedFile("hero3d_aa.zon") else @embedFile("hero3d.zon"),
             .materials = &.{
                 .{ .name = "materials/taa.material", .text = @embedFile("materials/taa.material") },
                 .{ .name = "materials/resample.material", .text = @embedFile("materials/resample.material") },
@@ -705,7 +766,7 @@ pub fn main(init_: std.process.Init) !void {
                 .{ .name = "materials/ssao.material", .text = @embedFile("materials/ssao.material") },
                 .{ .name = "materials/ssao_blur.material", .text = @embedFile("materials/ssao_blur.material") },
             },
-            .path = if (argValue(args, "graph")) |g| g else if (fsr2_graph) e.fileio.project_dir ++ "/hero3d_fsr2.zon" else if (aa_graph) e.fileio.project_dir ++ "/hero3d_aa.zon" else e.fileio.project_dir ++ "/hero3d.zon",
+            .path = if (argValue(args, "graph")) |g| g else if (smaa_graph) e.fileio.project_dir ++ "/hero3d_smaa.zon" else if (fsr2_graph) e.fileio.project_dir ++ "/hero3d_fsr2.zon" else if (aa_graph) e.fileio.project_dir ++ "/hero3d_aa.zon" else e.fileio.project_dir ++ "/hero3d.zon",
         },
     };
     if (comptime e.build_options.editor) {
