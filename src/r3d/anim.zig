@@ -408,8 +408,8 @@ test "anim: rotation slerps the short way and cubic spline hits the keys" {
     try testing.expectApproxEqAbs(@as(f32, 1.5), out[2], 1e-6);
 }
 
-test "anim: the bind pose gives an identity palette on the real hero" {
-    var md = model_mod.loadTestFile("hero.glb") orelse return error.SkipZigTest;
+test "anim: the bind pose gives an identity palette on the rig fixture" {
+    var md = model_mod.loadTestFile("rig.glb") orelse return error.SkipZigTest;
     defer md.deinit();
     var pose: [max_nodes]Trs = undefined;
     const n = md.nodes.len;
@@ -423,8 +423,8 @@ test "anim: the bind pose gives an identity palette on the real hero" {
     }
 }
 
-test "anim: play crossfades between two real clips and root motion stays off" {
-    var md = model_mod.loadTestFile("hero.glb") orelse return error.SkipZigTest;
+test "anim: play crossfades between two clips and root motion stays off" {
+    var md = model_mod.loadTestFile("rig.glb") orelse return error.SkipZigTest;
     defer md.deinit();
     var a = Animator{ .clip = "Idle-loop" };
     update(&a, &md, 1.0 / 60.0, null);

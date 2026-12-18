@@ -1331,8 +1331,6 @@ test "r3d: extraction culls, sorts front to back and groups equal meshes into on
     const was_headless = gfx.headless;
     gfx.headless = true;
     defer gfx.headless = was_headless;
-    fileio.setAssetRoot("examples/hero3d/assets");
-    if (!fileio.assetExists("props/arch.glb")) return error.SkipZigTest;
     var w = try testWorld();
     defer w.deinit();
     defer assets.unloadAll();
@@ -1342,12 +1340,12 @@ test "r3d: extraction culls, sorts front to back and groups equal meshes into on
     var in_front: u32 = 0;
     for (0..30) |i| {
         const z: f32 = -5 - @as(f32, @floatFromInt(i)) * 2;
-        _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(0, 0, z) }, MeshRenderer{ .mesh = "props/arch.glb" } });
+        _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(0, 0, z) }, MeshRenderer{ .mesh = "builtin:cube" } });
         in_front += 1;
     }
     // Behind the camera, and far off to the side: culled from the view.
-    for (0..10) |i| _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(0, 0, 10 + @as(f32, @floatFromInt(i))) }, MeshRenderer{ .mesh = "props/arch.glb", .cast_shadows = false } });
-    _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(900, 0, -20) }, MeshRenderer{ .mesh = "props/arch.glb", .cast_shadows = false } });
+    for (0..10) |i| _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(0, 0, 10 + @as(f32, @floatFromInt(i))) }, MeshRenderer{ .mesh = "builtin:cube", .cast_shadows = false } });
+    _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(900, 0, -20) }, MeshRenderer{ .mesh = "builtin:cube", .cast_shadows = false } });
     // A sun with two cascades, one point light in view, one far behind the camera.
     _ = w.spawn(.{ tr.Transform3D{ .rot = Quat.fromEuler(-1.0, 0.5, 0) }, comps.DirectionalLight{ .cascades = 2 } });
     _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(1, 2, -10) }, comps.PointLight{ .range = 4 } });
