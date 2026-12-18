@@ -85,7 +85,10 @@ fn createEngineModule(b: *std.Build, o: Options, profile: bool, entity64: bool) 
             .{ .name = "cdeps", .module = o.tp_c.createModule() },
         },
     });
-    if (o.dep_cimgui) |ci| engine_mod.addImport("cimgui", ci.module("cimgui_docking"));
+    if (o.dep_cimgui) |ci| {
+        engine_mod.addImport("cimgui", ci.module("cimgui_docking"));
+        addGizmo(b, engine_mod, ci);
+    }
     engine_mod.linkLibrary(o.jolt.lib);
     engine_mod.addIncludePath(b.path("third_party"));
     engine_mod.addCSourceFile(.{ .file = b.path("third_party/third_party.c"), .flags = &.{ "-O2", "-fno-sanitize=undefined" } });
@@ -110,6 +113,17 @@ fn createEngineModule(b: *std.Build, o: Options, profile: bool, entity64: bool) 
     }
     if (o.gl and o.target.result.os.tag == .macos) engine_mod.linkFramework("OpenGL", .{});
     return engine_mod;
+}
+
+/// ImGuizmo (C++, compiled against the same Dear ImGui sources as dcimgui) and the C shim the editor
+/// calls it through. Editor builds only.
+fn addGizmo(b: *std.Build, engine_mod: *std.Build.Module, ci: *std.Build.Dependency) void {
+    const gz = b.lazyDependency("imguizmo", .{}) orelse return;
+    engine_mod.link_libcpp = true;
+    const flags: []const []const u8 = &.{ "-std=c++17", "-fno-sanitize=undefined" };
+    engine_mod.addCSourceFile(.{ .file = gz.path("src/ImGuizmo.cpp"), .flags = flags });
+    engine_mod.addCSourceFile(.{ .file = b.path("src/engine/editor/gizmo_shim.cpp"), .flags = flags });
+    for ([_]std.Build.LazyPath{ ci.path("src-docking"), gz.path("src"), b.path("src/engine/editor") }) |inc| engine_mod.addIncludePath(inc);
 }
 
 /// One engine module plus the game executable. Built twice: the real one, and a profile=false
