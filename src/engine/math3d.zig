@@ -3,6 +3,7 @@
 //! column-major (`m[col * 4 + row]`), so they upload to a GLSL `mat4` as they are. Projections map
 //! depth to 0..1 (Metal and D3D11 clip space); the shader compiler remaps it for OpenGL.
 const std = @import("std");
+const dmath = @import("det.zig");
 
 pub const Vec3 = extern struct {
     x: f32 = 0,
@@ -92,8 +93,8 @@ pub const Quat = extern struct {
 
     pub fn axisAngle(axis: Vec3, angle: f32) Quat {
         const a = axis.normalized();
-        const s = @sin(angle * 0.5);
-        return .{ .x = a.x * s, .y = a.y * s, .z = a.z * s, .w = @cos(angle * 0.5) };
+        const s = dmath.sin(angle * 0.5);
+        return .{ .x = a.x * s, .y = a.y * s, .z = a.z * s, .w = dmath.cos(angle * 0.5) };
     }
 
     /// Yaw about +y, pitch about +x, roll about +z, applied in the order roll, pitch, yaw (a camera's).
@@ -152,10 +153,10 @@ pub const Quat = extern struct {
                 .w = a.w + (b.w - a.w) * t,
             }).normalized();
         }
-        const th = std.math.acos(@min(d, 1.0));
-        const s = @sin(th);
-        const wa = @sin((1 - t) * th) / s;
-        const wb = @sin(t * th) / s;
+        const th = dmath.acos(@min(d, 1.0));
+        const s = dmath.sin(th);
+        const wa = dmath.sin((1 - t) * th) / s;
+        const wb = dmath.sin(t * th) / s;
         return .{ .x = a.x * wa + b.x * wb, .y = a.y * wa + b.y * wb, .z = a.z * wa + b.z * wb, .w = a.w * wa + b.w * wb };
     }
 
@@ -201,12 +202,12 @@ pub const Quat = extern struct {
     /// Pitch (x), yaw (y) and roll (z) of `fromEuler`.
     pub fn toEuler(q: Quat) Vec3 {
         const f = q.rotate(Vec3.forward);
-        const yaw = std.math.atan2(-f.x, -f.z);
-        const pitch = std.math.asin(std.math.clamp(f.y, -1, 1));
+        const yaw = dmath.atan2(-f.x, -f.z);
+        const pitch = dmath.asin(std.math.clamp(f.y, -1, 1));
         const r = q.rotate(Vec3.right);
-        const flat_right = Vec3.v(@cos(yaw), 0, -@sin(yaw));
+        const flat_right = Vec3.v(dmath.cos(yaw), 0, -dmath.sin(yaw));
         const up_ref = flat_right.cross(f);
-        const roll = std.math.atan2(r.dot(up_ref), r.dot(flat_right));
+        const roll = dmath.atan2(r.dot(up_ref), r.dot(flat_right));
         return .{ .x = pitch, .y = yaw, .z = roll };
     }
 };

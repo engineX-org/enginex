@@ -16,6 +16,7 @@
 const std = @import("std");
 const ecs = @import("../ecs/ecs.zig");
 const m3 = @import("../math3d.zig");
+const det = @import("../det.zig");
 const model_mod = @import("model.zig");
 const tr = @import("../transform.zig");
 
@@ -265,7 +266,7 @@ fn advance(t: *Track, md: *const Model, dt: f32) void {
         return;
     }
     if (t.loop) {
-        t.time = @mod(t.time, dur);
+        t.time = det.mod(t.time, dur);
     } else if (t.time >= dur) {
         t.time = dur;
         t.finished = true;

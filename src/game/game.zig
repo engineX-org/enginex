@@ -1003,7 +1003,7 @@ pub const Game = struct {
         const w = &g.world;
         if (g.state == .title) {
             // The title camera glides to a point that slowly sweeps along the street.
-            if (!g.cam_anchor.isNull()) w.get(Transform2D, g.cam_anchor).?.pos = v2((24.0 + 20.0 * @sin(g.real_t * 0.035)) * T, 6.6 * T);
+            if (!g.cam_anchor.isNull()) w.get(Transform2D, g.cam_anchor).?.pos = v2((24.0 + 20.0 * m.det.sin(g.real_t * 0.035)) * T, 6.6 * T);
             return;
         }
         if (!g.hasHero() or g.cam_main.isNull()) return;

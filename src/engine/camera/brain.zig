@@ -35,7 +35,7 @@ pub const View = struct {
     pub fn mix(a: View, b: View, k: f32) View {
         if (k >= 1) return b;
         if (k <= 0) return .{ .center = a.center, .shake = a.shake, .zoom = a.zoom, .layer_mask = b.layer_mask };
-        const z = if (a.zoom > 0 and b.zoom > 0) a.zoom * std.math.pow(f32, b.zoom / a.zoom, k) else m.lerp(a.zoom, b.zoom, k);
+        const z = if (a.zoom > 0 and b.zoom > 0) a.zoom * m.det.pow(@as(f32, b.zoom / a.zoom), k) else m.lerp(a.zoom, b.zoom, k);
         return .{ .center = a.center.lerp(b.center, k), .shake = a.shake.lerp(b.shake, k), .zoom = z, .layer_mask = b.layer_mask };
     }
 };

@@ -32,6 +32,8 @@ pub const editor = if (build_options.editor) @import("editor/editor.zig") else s
 test {
     _ = physics3d;
     _ = math3d;
+    _ = @import("det/tests.zig");
+    _ = @import("det/statehash.zig");
     _ = gfx;
     _ = input;
     _ = text;

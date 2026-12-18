@@ -10,6 +10,7 @@ const ecs = e.ecs;
 const m = e.math;
 const tr = e.transform;
 const Vec3 = e.math3d.Vec3;
+const StateHash = m.det.StateHash;
 
 pub const Autopilot = struct {
     rng: m.Rng,
@@ -22,6 +23,12 @@ pub const Autopilot = struct {
     hash: std.hash.Wyhash = std.hash.Wyhash.init(0),
     ticks: u32 = 0,
     trace: ?*std.Io.Writer = null,
+    /// One line per tick with a hash per subsystem (`--tick-hash=<file>`), to find the first tick and
+    /// subsystem at which two machines differ: `tick ctl hero wolf cam anim crystals`.
+    tick_log: ?*std.Io.Writer = null,
+    /// Also hash every subsystem each tick into `state_hash` (`--autopilot-check` does).
+    full_state: bool = false,
+    state_hash: StateHash = .{},
 
     pub fn init(seed: u64) Autopilot {
         return .{ .rng = m.Rng.init(seed *% 0x9E3779B97F4A7C15 +% 17) };
@@ -137,6 +144,7 @@ pub const Autopilot = struct {
                 ap.hash.update(std.mem.sliceAsBytes(&wv));
             }
         }
+        if (ap.tick_log != null or ap.full_state) ap.logTick(ap.tick_log, sim);
         if (ap.trace) |w| {
             if (ap.ticks % 60 == 0) {
                 w.print("t={d:0>5} pos=({d:.2}, {d:.2}, {d:.2}) hero={s} hp={d} crystals={d}/{d} wolf={s}@{d:.1}\n", .{
@@ -146,6 +154,44 @@ pub const Autopilot = struct {
         }
     }
 
+    fn logTick(ap: *Autopilot, w_opt: ?*std.Io.Writer, sim: *game.Sim) void {
+        const wd = &sim.world;
+        var hc: StateHash = .{};
+        hc.update(sim.controls().*);
+        var hh: StateHash = .{};
+        hh.update(sim.heroState().*);
+        hh.update(wd.get(tr.Transform3D, sim.hero).?.*);
+        hh.update(wd.get(e.physics3d.Body3D, sim.hero).?.velocity);
+        hh.update(wd.get(e.physics3d.CharacterState3D, sim.hero).?.*);
+        var hw: StateHash = .{};
+        var ha: StateHash = .{};
+        var wit = wd.query(.{ game.Wolf, tr.Transform3D, e.physics3d.Body3D, e.physics3d.CharacterState3D, e.r3d.Animator }).chunks();
+        while (wit.next()) |ch| {
+            for (ch.slice(game.Wolf), ch.slice(tr.Transform3D), ch.slice(e.physics3d.Body3D), ch.slice(e.physics3d.CharacterState3D), ch.slice(e.r3d.Animator)) |wf, wt, wb, wcs, wan| {
+                hw.update(wf);
+                hw.update(wt);
+                hw.update(wb.velocity);
+                hw.update(wcs);
+                ha.update(wan);
+            }
+        }
+        ha.update(wd.get(e.r3d.Animator, sim.hero).?.*);
+        var hcam: StateHash = .{};
+        hcam.update(wd.get(tr.Transform3D, sim.orbit_cam).?.*);
+        hcam.update(wd.get(e.r3d.camera3d.ThirdPersonOrbit, sim.orbit_cam).?.*);
+        var hcr: StateHash = .{};
+        var cit = wd.query(.{ game.Crystal, tr.Transform3D }).chunks();
+        while (cit.next()) |ch| {
+            for (ch.entities(), ch.slice(tr.Transform3D)) |ent, t| {
+                hcr.update(ent.toBits());
+                hcr.update(t);
+            }
+        }
+        const parts = [_]u64{ hc.final(), hh.final(), hw.final(), hcam.final(), ha.final(), hcr.final() };
+        ap.state_hash.update(parts);
+        if (w_opt) |w| w.print("{d} {x:0>16} {x:0>16} {x:0>16} {x:0>16} {x:0>16} {x:0>16}\n", .{ ap.ticks, parts[0], parts[1], parts[2], parts[3], parts[4], parts[5] }) catch {};
+    }
+
     pub fn digest(ap: *Autopilot) u64 {
         return ap.hash.final();
     }
@@ -153,19 +199,23 @@ pub const Autopilot = struct {
 
 pub const Result = struct {
     hash: u64,
+    /// Over every subsystem of every tick (controls, hero, wolf, camera, animation, crystals).
+    state: u64,
     crystals: u32,
     deaths: u32,
     trace: []u8,
 };
 
 /// Runs `ticks` ticks of the autopilot in a fresh headless world and returns the trace and its hash.
-pub fn run(gpa: std.mem.Allocator, seed: u64, ticks: u32, workers: ?u32, scene_text: ?[:0]const u8) !Result {
+pub fn run(gpa: std.mem.Allocator, seed: u64, ticks: u32, workers: ?u32, scene_text: ?[:0]const u8, tick_log: ?*std.Io.Writer) !Result {
     const sim = try game.Sim.create(gpa, .{ .workers = workers, .scene_text = scene_text });
     defer sim.destroy(gpa);
     var out: std.Io.Writer.Allocating = .init(gpa);
     errdefer out.deinit();
     var ap = Autopilot.init(seed);
     ap.trace = &out.writer;
+    ap.tick_log = tick_log;
+    ap.full_state = true;
     sim.world.update(0);
     e.r3d.camera3d.snap(&sim.world);
     for (0..ticks) |_| {
@@ -174,5 +224,5 @@ pub fn run(gpa: std.mem.Allocator, seed: u64, ticks: u32, workers: ?u32, scene_t
         ap.after(sim);
     }
     const h = sim.heroState();
-    return .{ .hash = ap.digest(), .crystals = h.crystals, .deaths = h.deaths, .trace = try out.toOwnedSlice() };
+    return .{ .hash = ap.digest(), .state = ap.state_hash.final(), .crystals = h.crystals, .deaths = h.deaths, .trace = try out.toOwnedSlice() };
 }

@@ -14,6 +14,7 @@
 //! pushes bodies through the shared world, so a parallel move would make the result depend on thread
 //! timing (see "Characters" in physics3d.zig).
 const std = @import("std");
+const det = @import("../det.zig");
 const jc = @import("joltc");
 const ecs = @import("../ecs/ecs.zig");
 const prof = @import("../ecs/prof.zig");
@@ -223,7 +224,7 @@ fn syncOne(p: *Physics3D, t: Transform3D, b: *Body3D, parented: bool) void {
 // ---------------------------------------------------------------------------------- characters
 
 fn cosDeg(deg: f32) f32 {
-    return @cos(std.math.degreesToRadians(deg));
+    return det.cos(std.math.degreesToRadians(deg));
 }
 
 fn moveOne(w: *ecs.World, p: *Physics3D, e: Entity, t: *Transform3D, b: *Body3D, cs: *CharacterState3D, dt: f32) void {

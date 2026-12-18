@@ -12,6 +12,7 @@
 //!   --unthrottled       with --no-vsync on macOS: render as fast as the GPU allows, not once per refresh
 //!   --lowdpi            one pixel per point (1600x900 on a Retina display)
 //!   --pass-off=a,b      switch render graph passes off, for timing ablations
+//!   --tick-hash=<file>  one line of subsystem hashes per tick, to compare two machines
 const std = @import("std");
 const e = @import("engine");
 const Game = @import("game/game.zig").Game;
@@ -36,6 +37,55 @@ const Ctx = struct {
 };
 
 var ctx: Ctx = undefined;
+
+/// `--tick-hash=<file>`: one line per tick with a hash per subsystem (`tick hero world bodies camera rng`
+/// and the sum), to find the first tick and subsystem at which two machines differ.
+var tick_hash_path: ?[:0]const u8 = null;
+var tick_hash_out: std.Io.Writer.Allocating = undefined;
+var tick_hash_n: u32 = 0;
+
+fn logTickHash(g: *Game) void {
+    const comps = @import("game/components.zig");
+    const StateHash = e.math.det.StateHash;
+    const w = &g.world;
+    var hero: StateHash = .{};
+    const hr = g.hero();
+    // `HitSet.enemies` is `undefined` past `n`: hash the part that is set.
+    inline for (@typeInfo(@TypeOf(hr.h.*)).@"struct".field_names) |fname| {
+        if (comptime std.mem.eql(u8, fname, "swing_hits")) {
+            hero.update(hr.h.swing_hits.enemies[0..hr.h.swing_hits.n].len);
+            for (hr.h.swing_hits.enemies[0..hr.h.swing_hits.n]) |id| hero.update(id);
+            hero.update(hr.h.swing_hits.breakables);
+            hero.update(hr.h.swing_hits.hazard);
+        } else hero.update(@field(hr.h.*, fname));
+    }
+    hero.update(hr.k.t.*);
+    hero.update(hr.k.g.*);
+    hero.update(hr.k.b.*);
+    hero.update(hr.k.cs.*);
+    var world: StateHash = .{};
+    var tit = w.query(.{comps.Transform2D}).chunks();
+    while (tit.next()) |ch| {
+        for (ch.entities(), ch.slice(comps.Transform2D)) |ent, t| {
+            world.update(ent.toBits());
+            world.update(t);
+        }
+    }
+    var bodies: StateHash = .{};
+    var bit = w.query(.{comps.Body2D}).chunks();
+    while (bit.next()) |ch| for (ch.slice(comps.Body2D)) |b| bodies.update(b.velocity);
+    var cam: StateHash = .{};
+    var cit = w.query(.{ e.camera.Camera2D, comps.Transform2D }).chunks();
+    while (cit.next()) |ch| for (ch.slice(e.camera.Camera2D), ch.slice(comps.Transform2D)) |c2, t| {
+        cam.update(c2.enabled);
+        cam.update(t);
+    };
+    var rng: StateHash = .{};
+    rng.update(g.rng.prng);
+    const parts = [_]u64{ hero.final(), world.final(), bodies.final(), cam.final(), rng.final() };
+    tick_hash_n += 1;
+    tick_hash_out.writer.print("{d} {x:0>16} {x:0>16} {x:0>16} {x:0>16} {x:0>16}\n", .{ tick_hash_n, parts[0], parts[1], parts[2], parts[3], parts[4] }) catch {};
+}
 
 fn startDriver(c: *Ctx) void {
     c.driver = c.proto;
@@ -99,6 +149,7 @@ fn tick(p: *anyopaque, dt: f32, real_dt: f32) void {
         .jump => |*j| j.tick(g),
         .editor_probe => {},
     }
+    if (tick_hash_path != null) logTickHash(g);
 }
 
 fn render(p: *anyopaque, alpha: f32, _: f32) void {
@@ -107,7 +158,11 @@ fn render(p: *anyopaque, alpha: f32, _: f32) void {
     c.game.render(alpha);
 }
 
-fn shutdown(_: *anyopaque) void {}
+fn shutdown(_: *anyopaque) void {
+    if (tick_hash_path) |path| {
+        if (!e.fileio.writeFile(path, tick_hash_out.written())) std.debug.print("courier: cannot write {s}\n", .{path});
+    }
+}
 
 // --------------------------------------------------------------------------- main
 
@@ -172,6 +227,10 @@ pub fn main(init_: std.process.Init) !void {
     if (argValue(args, "seed")) |sd| @import("game/game.zig").seed_override = std.fmt.parseInt(u64, sd, 10) catch null;
     var game: Game = undefined;
     ctx = .{ .game = &game };
+    if (argValue(args, "tick-hash")) |path| {
+        tick_hash_path = path;
+        tick_hash_out = std.Io.Writer.Allocating.init(e.fileio.alloc);
+    }
     if (hasFlag(args, "autopilot")) {
         ctx.proto = .{ .autopilot = .{ .opts = .{
             .sloppy = hasFlag(args, "sloppy"),

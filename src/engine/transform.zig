@@ -56,8 +56,8 @@ pub const Transform2D = struct {
 
     /// The world transform of a child with local transform `self` under `parent`.
     pub fn under(self: Transform2D, parent: GlobalTransform2D) GlobalTransform2D {
-        const cs = @cos(parent.rot);
-        const sn = @sin(parent.rot);
+        const cs = m.det.cos(parent.rot);
+        const sn = m.det.sin(parent.rot);
         const o = self.pos.mul(parent.scale);
         return .{
             .pos = .{ .x = parent.pos.x + o.x * cs - o.y * sn, .y = parent.pos.y + o.x * sn + o.y * cs },
@@ -104,8 +104,8 @@ pub const GlobalTransform2D = struct {
     /// The local transform that places a child at world transform `self` under `parent`. The inverse
     /// of `Transform2D.under`. A parent with a zero scale axis gives zero on that axis.
     pub fn relativeTo(self: GlobalTransform2D, parent: GlobalTransform2D) Transform2D {
-        const cs = @cos(-parent.rot);
-        const sn = @sin(-parent.rot);
+        const cs = m.det.cos(-parent.rot);
+        const sn = m.det.sin(-parent.rot);
         const d = self.pos.sub(parent.pos);
         const r: Vec2 = .{ .x = d.x * cs - d.y * sn, .y = d.x * sn + d.y * cs };
         return .{

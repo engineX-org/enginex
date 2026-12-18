@@ -49,11 +49,11 @@ inline fn entityFromUserData(ud: ?*anyopaque) Entity {
 }
 
 inline fn rotOf(angle: f32) b2.b2Rot {
-    return .{ .c = @cos(angle), .s = @sin(angle) };
+    return .{ .c = m.det.cos(angle), .s = m.det.sin(angle) };
 }
 
 inline fn angleOf(q: b2.b2Rot) f32 {
-    return std.math.atan2(q.s, q.c);
+    return m.det.atan2(q.s, q.c);
 }
 
 fn resourceOf(w: *ecs.World) *Physics2D {

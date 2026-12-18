@@ -1,6 +1,10 @@
 //! 2D math in the same conventions as the Godot original: pixels, y grows downward.
 const std = @import("std");
 
+/// Deterministic sin, cos, atan2, exp, pow, ...: the same bits on every machine. Simulation uses
+/// these; rendering may use the builtins.
+pub const det = @import("det.zig");
+
 pub const TAU: f32 = std.math.tau;
 pub const PI: f32 = std.math.pi;
 
@@ -53,10 +57,10 @@ pub const Vec2 = extern struct {
         return .{ .x = a.y, .y = -a.x };
     }
     pub inline fn angle(a: Vec2) f32 {
-        return std.math.atan2(a.y, a.x);
+        return det.atan2(a.y, a.x);
     }
     pub inline fn fromAngle(a: f32) Vec2 {
-        return .{ .x = @cos(a), .y = @sin(a) };
+        return .{ .x = det.cos(a), .y = det.sin(a) };
     }
     pub fn lerp(a: Vec2, b: Vec2, t: f32) Vec2 {
         return .{ .x = a.x + (b.x - a.x) * t, .y = a.y + (b.y - a.y) * t };
@@ -166,20 +170,17 @@ pub fn moveToward(from: f32, to: f32, delta: f32) f32 {
     return from + std.math.sign(to - from) * delta;
 }
 pub fn fposmod(x: f32, y: f32) f32 {
-    var m = @mod(x, y);
-    if (m < 0) m += y;
-    return m;
+    return det.fposmod(x, y);
 }
 pub fn sign(x: f32) f32 {
     return if (x > 0) 1 else if (x < 0) -1 else 0;
 }
 /// Godot angle_difference(from, to): shortest signed angle from -> to.
 pub fn angleDifference(from: f32, to: f32) f32 {
-    const diff = fposmod(to - from, TAU);
-    return fposmod(2.0 * diff, TAU) - diff;
+    return det.angleDifference(from, to);
 }
 pub fn lerpAngle(from: f32, to: f32, t: f32) f32 {
-    return from + angleDifference(from, to) * t;
+    return det.lerpAngle(from, to, t);
 }
 pub fn linearToDb(x: f32) f32 {
     return @log(x) * 8.6858896380650365530225783783321;
