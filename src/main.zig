@@ -203,6 +203,20 @@ pub fn main(init_: std.process.Init) !void {
             .out_path = out_path,
         };
     }
+    // --res=WxH asks for a window of exactly that many pixels (no high-DPI scaling), for benchmarks.
+    var res_w: i32 = 1600;
+    var res_h: i32 = 900;
+    var res_given = false;
+    if (argValue(args, "res")) |r| {
+        var it = std.mem.splitScalar(u8, r, 'x');
+        res_w = std.fmt.parseInt(i32, it.next() orelse "", 10) catch 0;
+        res_h = std.fmt.parseInt(i32, it.next() orelse "", 10) catch 0;
+        if (res_w <= 0 or res_h <= 0) {
+            std.debug.print("courier: --res needs WxH, such as --res=1600x900\n", .{});
+            std.process.exit(2);
+        }
+        res_given = true;
+    }
     const app_game: e.app.Game = .{ .ctx = &ctx, .init = init, .tick = tick, .render = render, .shutdown = shutdown };
     const app_config: e.app.Config = .{
         .title = "Courier — Chapter I: The Seal of Veyra",
@@ -211,8 +225,10 @@ pub fn main(init_: std.process.Init) !void {
         .audio = !headless,
         .bench = bench,
         .lockstep = hasFlag(args, "lockstep"),
+        .width = res_w,
+        .height = res_h,
+        .high_dpi = !res_given and !hasFlag(args, "lowdpi"),
         .vsync = !hasFlag(args, "no-vsync"),
-        .high_dpi = !hasFlag(args, "lowdpi"),
         .unthrottled = hasFlag(args, "unthrottled"),
         .report_startup = hasFlag(args, "report-startup"),
         .render_graph = .{

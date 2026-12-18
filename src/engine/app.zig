@@ -285,6 +285,7 @@ fn cleanupCb() callconv(.c) void {
     game.shutdown(game.ctx);
     if (editor_hooks) |h| h.shutdown(h.ctx);
     audio.shutdown();
+    gfx.shutdownTimer();
     sokol.gfx.shutdown();
 }
 
@@ -335,6 +336,8 @@ pub fn run(g: Game, c: Config) u8 {
         .height = c.height,
         .high_dpi = c.high_dpi,
         .metal = .{ .disable_display_sync = !c.vsync },
+        // Vulkan has no swap interval; this picks the immediate present mode instead of FIFO.
+        .disable_vsync = !c.vsync,
         .window_title = c.title,
         .logger = if (editor_hooks) |h| h.logger else .{ .func = sokol.log.func },
     });

@@ -26,6 +26,7 @@ pub fn slangFor(backend: sg.Backend) ?[]const u8 {
         .METAL_MACOS => "metal_macos",
         .METAL_IOS => "metal_ios",
         .METAL_SIMULATOR => "metal_sim",
+        .VULKAN => "spirv_vk",
         else => null,
     };
 }
@@ -49,7 +50,8 @@ pub const Node = struct {
     }
 
     pub fn int(n: *const Node, key: []const u8) ?u32 {
-        const v = n.str(key) orelse return null;
+        // sokol-shdc writes the SPIR-V binding numbers as `0;`.
+        const v = std.mem.trimEnd(u8, n.str(key) orelse return null, ";");
         return std.fmt.parseInt(u32, v, 10) catch null;
     }
 
@@ -170,7 +172,12 @@ fn funcSource(a: std.mem.Allocator, f: *const Node, file: []const u8, what: []co
     };
     defer fileio.alloc.free(data);
     var out = sg.ShaderFunction{};
-    out.source = (try a.dupeSentinel(u8, data, 0)).ptr;
+    if (std.mem.eql(u8, f.str("is_binary") orelse "false", "true")) {
+        const bytes = try a.dupe(u8, data);
+        out.bytecode = .{ .ptr = bytes.ptr, .size = bytes.len };
+    } else {
+        out.source = (try a.dupeSentinel(u8, data, 0)).ptr;
+    }
     out.entry = (try a.dupeSentinel(u8, f.str("entry_point") orelse "main", 0)).ptr;
     if (f.str("d3d11_target")) |t| out.d3d11_target = (try a.dupeSentinel(u8, t, 0)).ptr;
     return out;
@@ -260,6 +267,7 @@ fn buildOne(gpa: std.mem.Allocator, file: []const u8, info: *const reflect.Progr
         blk.size = size;
         blk.hlsl_register_b_n = u8of(&ub, "hlsl_register_b_n");
         blk.msl_buffer_n = u8of(&ub, "msl_buffer_n");
+        blk.spirv_set0_binding_n = u8of(&ub, "spirv_set0_binding_n");
         for (ub.items("glsl_uniforms"), 0..) |gu, j| {
             if (j >= blk.glsl_uniforms.len) break;
             blk.glsl_uniforms[j].type = uniformType(gu.str("type") orelse "");
@@ -284,6 +292,7 @@ fn buildOne(gpa: std.mem.Allocator, file: []const u8, info: *const reflect.Progr
         v.multisampled = std.mem.eql(u8, t.str("multisampled") orelse "false", "true");
         v.hlsl_register_t_n = u8of(t, "hlsl_register_t_n");
         v.msl_texture_n = u8of(t, "msl_texture_n");
+        v.spirv_set1_binding_n = u8of(t, "spirv_set1_binding_n");
     }
     for (pn.items("samplers")) |sm| {
         const slot = u8of(&sm, "slot");
@@ -293,6 +302,7 @@ fn buildOne(gpa: std.mem.Allocator, file: []const u8, info: *const reflect.Progr
         s.sampler_type = samplerType(sm.str("sampler_type") orelse "");
         s.hlsl_register_s_n = u8of(&sm, "hlsl_register_s_n");
         s.msl_sampler_n = u8of(&sm, "msl_sampler_n");
+        s.spirv_set1_binding_n = u8of(&sm, "spirv_set1_binding_n");
     }
     for (pn.items("texture_sampler_pairs"), 0..) |tp, j| {
         if (j >= desc.texture_sampler_pairs.len) break;
@@ -357,4 +367,16 @@ test "shdc: the YAML subset parses into a tree" {
     try std.testing.expectEqual(@as(usize, 2), ubs.len);
     try std.testing.expectEqual(@as(u32, 48), ubs[0].int("size").?);
     try std.testing.expectEqual(@as(u32, 2), ubs[1].int("slot").?);
+}
+
+test "shdc: SPIR-V binding numbers keep their trailing semicolon out of the number" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const root = try parseYaml(arena.allocator(),
+        \\samplers:
+        \\  -
+        \\    slot: 0
+        \\    spirv_set1_binding_n: 32;
+    );
+    try std.testing.expectEqual(@as(u32, 32), root.items("samplers")[0].int("spirv_set1_binding_n").?);
 }

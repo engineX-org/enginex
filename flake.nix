@@ -11,9 +11,12 @@
 
       # The libraries sokol links on Linux: X11 Xi Xcursor GL pulse pulse-simple, plus the
       # pkg-config dependencies of those (xcb, Xau, Xdmcp, Xext, Xfixes, Xrender, xorgproto).
+      # vulkan-loader and vulkan-headers are for the opt-in Vulkan backend (-Dvulkan=true); sokol
+      # links libvulkan instead of libGL there. The headers are plain C and also serve the Windows
+      # compile check.
       sysrootPkgs = tp: with tp; [
         libx11 libxi libxcursor xorgproto libxcb libxext libxfixes libxrender libxau libxdmcp
-        libglvnd libpulseaudio
+        libglvnd libpulseaudio vulkan-loader vulkan-headers
       ];
 
       sysroot = host: linuxSystem:
@@ -32,6 +35,8 @@
           runtimeInputs = [ pkgs.pkg-config ];
           text = ''
             # Cross-link courier, ecs-bench and the unit tests for Linux into zig-out/linux-<arch>/.
+            # Pass -Dvulkan=true (or -Dbackend=vulkan) to link the Vulkan variant instead of GL;
+            # extra arguments go to zig build.
             for arch in x86_64 aarch64; do
               case $arch in
                 x86_64) root=${sysroot host "x86_64-linux"} ;;
@@ -40,7 +45,7 @@
               echo "== $arch-linux-gnu with sysroot $root"
               PKG_CONFIG_PATH="" PKG_CONFIG_LIBDIR="$root/lib/pkgconfig:$root/share/pkgconfig" \
                 zig build -Dtarget="$arch-linux-gnu" -Dlinux-sysroot="$root" \
-                  --prefix "zig-out/linux-$arch" linux-link
+                  --prefix "zig-out/linux-$arch" "$@" linux-link
             done
           '';
         };
@@ -58,7 +63,7 @@
         let pkgs = nixpkgs.legacyPackages.${host}; in {
           default = pkgs.mkShell {
             packages = [ pkgs.zig_0_17 pkgs.pkg-config ]
-              ++ pkgs.lib.optionals pkgs.stdenv.isLinux (sysrootPkgs pkgs);
+              ++ pkgs.lib.optionals pkgs.stdenv.isLinux (sysrootPkgs pkgs ++ [ pkgs.vulkan-tools pkgs.vulkan-validation-layers ]);
           };
         });
     };

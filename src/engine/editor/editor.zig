@@ -468,11 +468,11 @@ fn postFrame(_: ?*anyopaque, shot: gfx.ShotTarget) void {
         sg.beginPass(.{ .action = pa, .attachments = at });
         sokol.imgui.draw();
         sg.endPass();
-        sg.beginPass(.{ .action = pa, .swapchain = sglue.swapchain() });
+        sg.beginPass(.{ .action = pa, .swapchain = gfx.frameSwapchain() });
         sg.endPass();
         return;
     }
-    sg.beginPass(.{ .action = pa, .swapchain = sglue.swapchain() });
+    sg.beginPass(.{ .action = pa, .swapchain = gfx.frameSwapchain() });
     sokol.imgui.draw();
     if (shot.gl_path) |p| gfx.captureNow(p);
     sg.endPass();
