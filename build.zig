@@ -385,6 +385,16 @@ pub fn build(b: *std.Build) !void {
         r.has_side_effects = true;
         r.expectExitCode(0);
         test_hero3d_render.dependOn(&r.step);
+
+        // A run in real time starts with the loading frame, which lockstep runs skip.
+        const live = b.addRunArtifact(hero3d.exe);
+        live.setCwd(b.path("."));
+        live.addArgs(&.{ "--run-frames=120", "--no-vsync" });
+        if (opt_art) |dir| live.addArg(b.fmt("--assets={s}", .{dir}));
+        live.has_side_effects = true;
+        live.expectExitCode(0);
+        live.step.dependOn(&r.step);
+        test_hero3d_render.dependOn(&live.step);
     }
 
     // Needs a window and a GPU: the sky, the ambient light from it and the reflections of it show in

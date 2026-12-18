@@ -491,6 +491,25 @@ const Target = struct {
         t.w = w;
         t.h = h;
         t.samples = samples;
+        if (is_vk and !headless) t.clearOnce(fmt);
+    }
+
+    /// Vulkan: a new image has no access state until a pass writes it, and sokol asserts when a pass
+    /// samples such an image. A frame that skips a pass (the loading frame, or a pass with nothing
+    /// to draw) still lets later passes read its target, so every target is written once at creation.
+    fn clearOnce(t: *Target, fmt: sg.PixelFormat) void {
+        var at = sg.Attachments{};
+        var pa = sg.PassAction{};
+        if (fmt == .DEPTH) {
+            at.depth_stencil = t.att;
+            pa.depth = .{ .load_action = .CLEAR, .clear_value = 1 };
+        } else {
+            at.colors[0] = t.att;
+            pa.colors[0] = .{ .load_action = .CLEAR, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 0 } };
+            if (t.res_att.id != 0) at.resolves[0] = t.res_att;
+        }
+        sg.beginPass(.{ .action = pa, .attachments = at });
+        sg.endPass();
     }
 
     fn destroy(t: *Target) void {

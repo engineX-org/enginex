@@ -5,6 +5,7 @@
 //!
 //!   zig build hero3d -- [--assets=<folder>] [--res=1600x900] [--shot=/abs/file.png] [--lockstep]
 //!   zig build hero3d -- --point-shadow-check             (window: shadows of two point lights darken the ground)
+//!   zig build hero3d -- --run-frames=120                 (window, real time, with the loading frame: quits after 120 frames)
 //!   zig build hero3d -- --aa-check                       (window: MSAA and FXAA soften the edges of a block)
 //!   zig build hero3d -- --env-check                      (window: the sky, its ambient light and its reflections)
 //!   zig build hero3d -- --editor --editor-aa-check [--editor-aa-focus=Game]   (window: the panel preview follows the FXAA switch)
@@ -87,6 +88,7 @@ var selftest = false;
 var point_check: ?point_shadow_check.Check = null;
 var aa_checker: ?aa_check.Check = null;
 var env_checker: ?env_check.Check = null;
+var run_frames: u32 = 0;
 /// `--msaa` and `--fxaa` / `--no-fxaa`, applied to the render graph once it is running.
 var opt_msaa: ?u8 = null;
 var opt_fxaa: ?bool = null;
@@ -222,6 +224,7 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
     }
     if (!gfx.headless and font_ready) drawHud(gfx.layer("hud"));
     if (frames == 1) setAntialiasing(opt_msaa, opt_fxaa);
+    if (run_frames != 0 and frames >= run_frames) e.app.requestQuit(0);
     if (point_check) |*pc| if (pc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (aa_checker) |*ac| if (ac.step(frames, tick_count)) |code| e.app.requestQuit(code);
     if (env_checker) |*ec| if (ec.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
@@ -475,6 +478,7 @@ pub fn main(init_: std.process.Init) !void {
         point_check = .{};
         scene_override = point_shadow_check.scene_text;
     }
+    run_frames = @intCast(argInt(args, "run-frames", 0));
     if (hasFlag(args, "aa-check")) {
         if (headless) {
             std.debug.print("hero3d: --aa-check needs a window\n", .{});
