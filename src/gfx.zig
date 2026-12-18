@@ -1355,10 +1355,15 @@ pub fn viewScale(w: i32, h: i32) f32 {
 /// not visible simply does not ask, and the view is not drawn. Slot 0 is the game view: the game
 /// records its screen-space layers for this size.
 pub fn requestView(slot: u1, r: ViewRequest) void {
+    if (views_hidden) return;
     const vs = &view_slots[slot];
     vs.req = r;
     vs.want = true;
 }
+
+/// A test hook: behave as if no view panel were visible, as when the Render Graph panel is the tab
+/// in front of the Scene and Game views.
+pub var views_hidden = false;
 
 /// What view `slot` asked for last (the editor tests compare the Game view's requests).
 pub fn viewRequest(slot: u1) ViewRequest {
@@ -2063,6 +2068,27 @@ pub fn endFrame() void {
                 runs[n_runs].overlays = false;
             }
             n_runs += 1;
+        }
+        // The Render Graph panel shows a target while no view panel is visible (its tab is in
+        // front of them): the frame still runs, as the game view would, so the preview follows
+        // every change at once.
+        if (n_runs == 0 and peek_want) {
+            const vs = &view_slots[0];
+            if (vs.run_w <= 0 or vs.run_h <= 0) {
+                vs.run_w = 960;
+                vs.run_h = 540;
+            }
+            vs.target.make(vs.run_w, vs.run_h, .RGBA8);
+            const k = viewScale(vs.run_w, vs.run_h);
+            runs[0] = .{
+                .fb_w = vs.run_w,
+                .fb_h = vs.run_h,
+                .view_w = @as(f32, @floatFromInt(vs.run_w)) / k,
+                .view_h = @as(f32, @floatFromInt(vs.run_h)) / k,
+                .target = &vs.target,
+                .set = 0,
+            };
+            n_runs = 1;
         }
     } else {
         runs[0] = .{ .fb_w = fb_w, .fb_h = fb_h, .view_w = view_w, .view_h = view_h };
