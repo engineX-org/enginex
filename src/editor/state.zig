@@ -6,6 +6,7 @@ const ecs = @import("../ecs/ecs.zig");
 const doc_mod = @import("doc.zig");
 const host_mod = @import("host.zig");
 const console = @import("console.zig");
+const session_mod = @import("session.zig");
 const ig = @import("ig.zig");
 const focus = @import("focus.zig");
 const cam3 = @import("cam3.zig");
@@ -30,15 +31,9 @@ pub const Options = struct {
     world_layer: []const u8 = "world",
     /// Where an asset path of a field is looked for, to mark a missing file: `assetExists(path)`.
     asset_exists: ?*const fn (path: []const u8) bool = null,
-    /// A scripted session for screenshots (`--editor-shots=<dir>`): the window opens, the editor
-    /// saves `editor_default.png`, selects `select` and saves `editor_selected.png`, moves it and
-    /// saves `editor_moved.png`, selects `floor` for `editor_floor.png`, opens `prefab` in a tab for
-    /// `editor_prefab_tab.png`, then `capsule` for `editor_capsule.png` (its Collider2D in the Inspector),
-    /// the right-click menu of `capsule` with Open scene open for `editor_menu.png`, and `sub_scene` in a
-    /// tab without and with its context for `editor_subscene_alone.png` and `editor_subscene_context.png`, the Game
-    /// view with the context on and off for `editor_game_context_on.png` and `editor_game_context_off.png`,
-    /// then quits.
-    script: ?Script = null,
+    /// A scripted session (`--editor-shots=<dir>` in the examples): the editor calls the hook once per frame
+    /// with a `Session` (see `session.zig`), so a game takes the pictures of its own scenes.
+    script: ?session_mod.Hook = null,
     /// The same for a 3D scene (`--editor-shots=<dir>` of a 3D game).
     script3: ?Script3 = null,
 };
@@ -54,21 +49,6 @@ pub const Script3 = struct {
     /// Instead of the session above: a file opened in a tab for shots of its context in the Scene
     /// view (off, on) and of the Game view (on, off).
     context_file: ?[]const u8 = null,
-};
-
-pub const Script = struct {
-    dir: []const u8,
-    select: ?u32 = null,
-    /// A scene id with terrain, selected for `editor_floor.png` (the Inspector shows its style).
-    floor: u32 = 1,
-    /// The prefab file opened in a tab for `editor_prefab_tab.png`.
-    prefab: []const u8 = "prefabs/lantern.scene",
-    /// A scene id whose Collider2D is shown, and whose Hierarchy row gets the right-click menu.
-    capsule: u32 = 5,
-    /// A scene file below the main scene's, opened in a tab (it has a context scene).
-    sub_scene: []const u8 = "scenes/mine.scene",
-    /// A scene id of `sub_scene` the view is centred on (zoom 20%); 0 leaves the camera as it is.
-    sub_focus: u32 = 0,
 };
 
 pub const Hit = struct { sid: u32, z: i32, area: f32 };
@@ -216,7 +196,6 @@ pub const Editor = struct {
     log_serial: u64 = 0,
     status: [160:0]u8 = @splat(0),
     frame_no: u32 = 0,
-    script_pos: ?Vec2 = null,
     /// The scripted session opens the row menu of this entity, with Open scene open, then closes it.
     script_menu: ?u32 = null,
     script_submenu: bool = false,

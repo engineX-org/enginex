@@ -198,6 +198,7 @@ pub const Track = struct {
 };
 
 pub const Animator = struct {
+    pub const scene_dims = .@"3d";
     /// The clip played when the entity first appears; empty plays nothing (the rest pose).
     clip: []const u8 = "",
     speed: f32 = 1,

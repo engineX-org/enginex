@@ -1,260 +1,68 @@
+//! engineX. A game's build.zig calls `enginex.addGame`; the rest of this file builds the examples
+//! with that same helper and holds the engine's own test, check and benchmark steps.
 const std = @import("std");
-const sokol = @import("sokol");
-const build_jolt = @import("build_jolt.zig");
+const game_build = @import("build_game.zig");
 
-const Options = struct {
-    target: std.Build.ResolvedTarget,
-    optimize: std.builtin.OptimizeMode,
-    gl: bool,
-    /// Vulkan through sokol_gfx/sokol_app (Linux and Windows; `-Dvulkan=true` or `-Dbackend=vulkan`).
-    vulkan: bool,
-    /// The Vulkan C code of the engine (gpu_timer_vk.c) is compiled and linked: a native build or
-    /// a linked Linux cross build, not a compile check without the Vulkan headers.
-    vk_native: bool,
-    /// Jolt and joltc compiled for the target, and the translated joltc.h.
-    jolt: build_jolt.Built,
-    entity64: bool,
-    /// Compile the scene editor, Dear ImGui and the cimgui bindings into the engine (`-Deditor`).
-    editor: bool,
-    dep_sokol: *std.Build.Dependency,
-    /// The sokol Zig bindings. Normally `dep_sokol.module("sokol")`, which also pulls in the C
-    /// library; cross checks without a sysroot use the bindings alone.
-    sokol_mod: *std.Build.Module,
-    dep_box2d: *std.Build.Dependency,
-    /// dcimgui (Dear ImGui docking branch with C bindings); null when the editor is compiled out.
-    dep_cimgui: ?*std.Build.Dependency,
-    tp_c: *std.Build.Step.TranslateC,
-    shader_steps: []const *std.Build.Step,
+pub const Profile = game_build.Profile;
+pub const GameOptions = game_build.GameOptions;
+pub const Game = game_build.Game;
+
+/// Adds a game that depends on engineX. Call it from the build.zig of the game after
+/// `zig fetch --save` of the engine package.
+pub fn addGame(b: *std.Build, o: GameOptions) Game {
+    const engine = b.dependencyFromBuildZig(@This(), .{});
+    return game_build.addGame(b, engine.builder, o);
+}
+
+const Example = struct {
+    name: []const u8,
+    dir: []const u8,
+    profile: Profile,
+    assets: bool = true,
 };
 
-const Backend = enum { default, gl, vulkan };
+const examples = struct {
+    const courier: Example = .{ .name = "courier", .dir = "courier", .profile = .@"2d" };
+    const boids: Example = .{ .name = "boids", .dir = "boids", .profile = .@"2d" };
+    const hero3d: Example = .{ .name = "hero3d", .dir = "hero3d", .profile = .both };
+    const physics3d: Example = .{ .name = "physics3d", .dir = "physics3d", .profile = .@"3d", .assets = false };
+    const split_demo: Example = .{ .name = "split-demo", .dir = "split_demo", .profile = .@"2d", .assets = false };
+};
 
-const Example = struct { exe: *std.Build.Step.Compile, engine_mod: *std.Build.Module };
-
-/// ECS chunk size in KiB (-Dchunk-kib). Set once in `build`, read by every engine module.
-var chunk_kib: u32 = 256;
-
-/// `enginex.math.det` is the deterministic implementation (`-Ddet-math`, default true); false makes it the builtins.
-var det_math: bool = true;
-
-/// The sokol-shdc binary of the machine that runs the build, for shader hot reload in editor
-/// builds. Set once in `build`.
-var shdc_binary: ?std.Build.LazyPath = null;
-var shader_folder: ?std.Build.LazyPath = null;
-
-/// The folder of the sokol-shdc package that holds the host build of the tool, and its file name.
-fn shdcSubPath(b: *std.Build) []const u8 {
-    const h = b.graph.host.result;
-    const dir: []const u8 = switch (h.os.tag) {
-        .macos => if (h.cpu.arch == .aarch64) "osx_arm64" else "osx",
-        .linux => if (h.cpu.arch == .aarch64) "linux_arm64" else "linux",
-        .windows => "win32",
-        else => "linux",
-    };
-    return b.fmt("bin/{s}/sokol-shdc{s}", .{ dir, if (h.os.tag == .windows) ".exe" else "" });
-}
-
-fn createEngineModule(b: *std.Build, o: Options, profile: bool, entity64: bool) *std.Build.Module {
-    const build_options = b.addOptions();
-    build_options.addOption(bool, "gl", o.gl);
-    build_options.addOption(bool, "vulkan", o.vulkan);
-    build_options.addOption(bool, "vk_native", o.vulkan and o.vk_native and o.target.result.os.tag == .linux);
-    build_options.addOption(bool, "profile", profile);
-    build_options.addOption(bool, "entity64", entity64);
-    build_options.addOption(u32, "chunk_kib", chunk_kib);
-    build_options.addOption(bool, "det_math", det_math);
-    build_options.addOption(bool, "editor", o.editor);
-    if (o.editor) {
-        build_options.addOptionPathUntracked("shdc_path", shdc_binary.?);
-        build_options.addOptionPathUntracked("shader_dir", shader_folder.?);
-    } else {
-        build_options.addOption([]const u8, "shdc_path", "");
-        build_options.addOption([]const u8, "shader_dir", "");
-    }
-
-    const engine_mod = b.createModule(.{
-        .root_source_file = b.path("src/enginex.zig"),
-        .target = o.target,
-        .optimize = o.optimize,
-        .link_libc = true,
-        .imports = &.{
-            .{ .name = "sokol", .module = o.sokol_mod },
-            .{ .name = "box2d", .module = o.dep_box2d.module("box2d") },
-            .{ .name = "joltc", .module = o.jolt.c },
-            .{ .name = "build_options", .module = build_options.createModule() },
-            .{ .name = "cdeps", .module = o.tp_c.createModule() },
-        },
-    });
-    if (o.dep_cimgui) |ci| {
-        engine_mod.addImport("cimgui", ci.module("cimgui_docking"));
-        addGizmo(b, engine_mod, ci);
-    }
-    engine_mod.linkLibrary(o.jolt.lib);
-    engine_mod.addIncludePath(b.path("third_party"));
-    engine_mod.addCSourceFile(.{ .file = b.path("third_party/third_party.c"), .flags = &.{ "-O2", "-fno-sanitize=undefined" } });
-    engine_mod.addIncludePath(b.path("src/gamepad"));
-    engine_mod.addIncludePath(b.path("src/profiler"));
-    if (o.target.result.os.tag == .macos) {
-        engine_mod.addCSourceFile(.{ .file = b.path("src/gamepad/gamepad_macos.m"), .flags = &.{"-fobjc-arc"} });
-        engine_mod.addCSourceFile(.{ .file = b.path("src/profiler/gpu_timer_macos.m"), .flags = &.{"-fobjc-arc"} });
-        engine_mod.linkFramework("GameController", .{});
-        engine_mod.linkFramework("Foundation", .{});
-        engine_mod.linkFramework("Metal", .{});
-    } else {
-        const gamepad_file = if (o.target.result.os.tag == .windows) "gamepad_windows.c" else "gamepad_none.c";
-        engine_mod.addCSourceFile(.{ .file = b.path(b.fmt("src/gamepad/{s}", .{gamepad_file})), .flags = &.{} });
-        // OpenGL on Linux has GL_TIME_ELAPSED queries; Direct3D 11 has none yet. Vulkan on Linux
-        // has timestamp queries and a swapchain readback (gpu_timer_vk.c), which need the Vulkan
-        // headers, so cross checks without a sysroot (`vk_native` false) use the stub.
-        const linux = o.target.result.os.tag == .linux;
-        const timer_file = if (linux and o.vulkan and o.vk_native) "gpu_timer_vk.c" else if (linux and !o.vulkan) "gpu_timer_gl.c" else "gpu_timer_none.c";
-        if (std.mem.eql(u8, timer_file, "gpu_timer_vk.c")) engine_mod.linkSystemLibrary("vulkan", .{});
-        engine_mod.addCSourceFile(.{ .file = b.path(b.fmt("src/profiler/{s}", .{timer_file})), .flags = &.{} });
-    }
-    if (o.gl and o.target.result.os.tag == .macos) engine_mod.linkFramework("OpenGL", .{});
-    return engine_mod;
-}
-
-/// ImGuizmo (C++, compiled against the same Dear ImGui sources as dcimgui) and the C shim the editor
-/// calls it through. Editor builds only.
-fn addGizmo(b: *std.Build, engine_mod: *std.Build.Module, ci: *std.Build.Dependency) void {
-    const gz = b.lazyDependency("imguizmo", .{}) orelse return;
-    engine_mod.link_libcpp = true;
-    const flags: []const []const u8 = &.{ "-std=c++17", "-fno-sanitize=undefined" };
-    engine_mod.addCSourceFile(.{ .file = gz.path("src/ImGuizmo.cpp"), .flags = flags });
-    engine_mod.addCSourceFile(.{ .file = b.path("src/editor/gizmo_shim.cpp"), .flags = flags });
-    for ([_]std.Build.LazyPath{ ci.path("src-docking"), gz.path("src"), b.path("src/editor") }) |inc| engine_mod.addIncludePath(inc);
-}
-
-/// One engine module plus the executable of the example whose root file is `root`. Courier is built
-/// twice: the real one, and a profile=false copy that only has to compile (`zig build check-noprofile`).
-fn addExample(b: *std.Build, o: Options, profile: bool, name: []const u8, root: []const u8) Example {
-    const engine_mod = createEngineModule(b, o, profile, o.entity64);
-
-    const exe_mod = b.createModule(.{
-        .root_source_file = b.path(root),
-        .target = o.target,
-        .optimize = o.optimize,
-        .link_libc = true,
-        .imports = &.{
-            .{ .name = "enginex", .module = engine_mod },
-        },
-    });
-    const exe = b.addExecutable(.{ .name = name, .root_module = exe_mod });
-    for (o.shader_steps) |s| exe.step.dependOn(s);
-    return .{ .exe = exe, .engine_mod = engine_mod };
-}
-
-fn optionsFor(
-    b: *std.Build,
-    target: std.Build.ResolvedTarget,
-    optimize: std.builtin.OptimizeMode,
-    gl: bool,
-    vulkan: bool,
-    jolt_determinism: bool,
-    entity64: bool,
-    editor: bool,
-    shader_steps: []const *std.Build.Step,
-    sokol_c: bool,
-) Options {
-    const tp_c = b.addTranslateC(.{
-        .root_source_file = b.path("third_party/third_party.h"),
+/// One example through the same helper a user's game calls. The repository root is the working
+/// directory of every run, and the source folder of the example is its project folder.
+fn addExample(b: *std.Build, ex: Example, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, over: struct {
+    name: ?[]const u8 = null,
+    profiler: ?bool = null,
+}) Game {
+    return game_build.addGame(b, b, .{
+        .name = over.name orelse ex.name,
+        .root_source_file = b.path(b.fmt("examples/{s}/main.zig", .{ex.dir})),
         .target = target,
         .optimize = optimize,
+        .profile = ex.profile,
+        .assets = if (ex.assets) b.path(b.fmt("examples/{s}/assets", .{ex.dir})) else null,
+        .project_dir = b.path(b.fmt("examples/{s}", .{ex.dir})),
+        .standard_steps = false,
+        .profiler = over.profiler,
     });
-    tp_c.addIncludePath(b.path("third_party"));
-    const dep_sokol = b.dependency("sokol", .{ .target = target, .optimize = optimize, .gl = gl, .vulkan = vulkan, .dont_link_system_libs = !sokol_c, .with_sokol_imgui = editor });
-    const dep_cimgui: ?*std.Build.Dependency = if (editor) b.dependency("cimgui", .{ .target = target, .optimize = optimize }) else null;
-    // sokol_imgui.c includes cimgui.h, so the C library of sokol needs the docking headers.
-    if (dep_cimgui) |ci| dep_sokol.artifact("sokol_clib").root_module.addIncludePath(ci.path("src-docking"));
-    return .{
-        .target = target,
-        .optimize = optimize,
-        .gl = gl,
-        .vulkan = vulkan,
-        .vk_native = sokol_c,
-        .jolt = build_jolt.add(b, .{ .target = target, .optimize = optimize, .cross_platform_determinism = jolt_determinism }),
-        .entity64 = entity64,
-        .editor = editor,
-        .dep_sokol = dep_sokol,
-        .sokol_mod = if (sokol_c) dep_sokol.module("sokol") else b.createModule(.{
-            .root_source_file = dep_sokol.path("src/sokol/sokol.zig"),
-            .target = target,
-            .optimize = optimize,
-        }),
-        .dep_box2d = b.dependency("box2d", .{ .target = target, .optimize = optimize }),
-        .dep_cimgui = dep_cimgui,
-        .tp_c = tp_c,
-        .shader_steps = shader_steps,
-    };
 }
 
 pub fn build(b: *std.Build) !void {
+    // As a dependency the package only offers `addGame`.
+    if (b.pkg_hash.len != 0) return;
+
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
-    // Graphics backend. Default: Metal on macOS, Direct3D 11 on Windows, OpenGL on Linux. OpenGL
-    // and Vulkan are opt-in everywhere they exist; Vulkan is Linux and Windows only.
-    const opt_backend = b.option(Backend, "backend", "Graphics backend: default (Metal, D3D11, GL on Linux), gl, or vulkan (Linux, Windows)") orelse .default;
-    const opt_gl_flag = b.option(bool, "gl", "Same as -Dbackend=gl") orelse false;
-    const opt_vk_flag = b.option(bool, "vulkan", "Same as -Dbackend=vulkan") orelse false;
-    if (opt_gl_flag and opt_vk_flag) std.process.fatal("-Dgl=true and -Dvulkan=true select different backends; pick one (or use -Dbackend=gl|vulkan)", .{});
-    if ((opt_gl_flag and opt_backend == .vulkan) or (opt_vk_flag and opt_backend == .gl))
-        std.process.fatal("-Dbackend={s} conflicts with -D{s}=true", .{ @tagName(opt_backend), if (opt_gl_flag) "gl" else "vulkan" });
-    const opt_gl = opt_gl_flag or opt_backend == .gl;
-    const opt_vulkan = opt_vk_flag or opt_backend == .vulkan;
-    if (opt_vulkan and target.result.os.tag == .macos)
-        std.process.fatal("the Vulkan backend is not available on macOS (Metal is the macOS backend; -Dbackend=gl is the opt-in alternative)", .{});
-    const opt_jolt_det = b.option(bool, "jolt-determinism", "Build Jolt for cross-platform determinism: no FMA, strict floats (default true)") orelse true;
-    const opt_profile = b.option(bool, "profile", "Compile the profiler, F3 overlay and --bench (default true)") orelse true;
+    const flags = game_build.readFlags(b);
+    const opt_editor = flags.editor orelse (optimize == .debug);
 
-    // Cross-linking for Linux from another host: the prefix holds lib/ and include/ of the X11,
-    // GL and PulseAudio packages (see flake.nix). The caller must also restrict pkg-config to it
-    // (`PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR=<prefix>/lib/pkgconfig:<prefix>/share/pkgconfig`), because
-    // Zig runs the host pkg-config and the build script cannot change its environment.
-    if (b.option([]const u8, "linux-sysroot", "Prefix with the Linux X11, GL and PulseAudio libraries, for cross-linking")) |root| {
-        if (target.result.os.tag == .linux) b.addSearchPrefix(root);
-    }
+    // The engine with everything in it: its unit tests run here.
+    const engine_opts: game_build.EngineOptions = .{ .target = target, .optimize = optimize, .profile = .both };
+    const engine_mod = game_build.addEngine(b, b, engine_opts);
 
-    // The scene editor (`--editor`): Debug builds have it unless told otherwise. Shipping builds
-    // compile every editor file, Dear ImGui and the cimgui bindings out.
-    const opt_editor = b.option(bool, "editor", "Compile the scene editor and Dear ImGui (default: true for Debug builds)") orelse (optimize == .debug);
-
-    const opt_entity64 = b.option(bool, "entity64", "ECS entity handles are 64-bit (32+32) instead of 32-bit (20+12)") orelse false;
-    chunk_kib = b.option(u32, "chunk-kib", "ECS chunk size in KiB, a power of two from 16 (default 256; smaller saves memory on platforms that commit whole allocations)") orelse 256;
-    det_math = b.option(bool, "det-math", "enginex.math.det computes sin, cos, exp, atan2 and friends in portable Zig, bit-identical on every target (default true); false uses the builtins and libm") orelse true;
-    if (chunk_kib < 16 or !std.math.isPowerOfTwo(chunk_kib)) std.debug.panic("-Dchunk-kib must be a power of two >= 16, got {d}", .{chunk_kib});
-
-    // Shaders: one annotated GLSL file per effect, cross-compiled by sokol-shdc. They do not
-    // depend on the target, so every target below shares these steps.
-    const dep_sokol = b.dependency("sokol", .{ .target = target, .optimize = optimize, .gl = opt_gl, .vulkan = opt_vulkan });
-    const shdc_dep = dep_sokol.builder.dependency("shdc", .{});
-    shdc_binary = shdc_dep.path(shdcSubPath(b));
-    shader_folder = b.path("src/shaders");
-    const shader_names = [_][]const u8{ "sprite", "composite", "light", "fog", "post", "bloom", "debugview", "depth", "pbr", "tonemap", "cluster" };
-    const shader_steps = try b.allocator.alloc(*std.Build.Step, shader_names.len);
-    for (shader_names, 0..) |name, i| {
-        // The 3D shaders target the desktop backends. The light binning compute shader needs GL 4.3
-        // (glsl430); on a GL context without compute the renderer bins on the CPU instead.
-        // Every shader also gets SPIR-V for the opt-in Vulkan backend.
-        const slang: sokol.shdc.Slang = if (std.mem.eql(u8, name, "cluster"))
-            .{ .glsl430 = true, .metal_macos = true, .hlsl5 = true, .spirv_vk = true }
-        else if (std.mem.eql(u8, name, "depth") or std.mem.eql(u8, name, "pbr") or std.mem.eql(u8, name, "tonemap"))
-            .{ .glsl410 = true, .metal_macos = true, .hlsl5 = true, .spirv_vk = true }
-        else
-            .{ .glsl410 = true, .glsl300es = true, .metal_macos = true, .hlsl5 = true, .wgsl = true, .spirv_vk = true };
-        shader_steps[i] = try sokol.shdc.createSourceFile(b, .{
-            .shdc_dep = shdc_dep,
-            .input = b.fmt("src/shaders/{s}.glsl", .{name}),
-            .output = b.fmt("src/shaders/{s}.glsl.zig", .{name}),
-            .slang = slang,
-            .reflection = true,
-        });
-    }
-
-    const opts = optionsFor(b, target, optimize, opt_gl, opt_vulkan, opt_jolt_det, opt_entity64, opt_editor, shader_steps, true);
-    const courier = addExample(b, opts, opt_profile, "courier", "examples/courier/main.zig");
+    const courier = addExample(b, examples.courier, target, optimize, .{});
     const exe = courier.exe;
-    const engine_mod = courier.engine_mod;
     b.installArtifact(exe);
 
     const compare_mod = b.createModule(.{
@@ -266,12 +74,8 @@ pub fn build(b: *std.Build) !void {
     const compare = b.addExecutable(.{ .name = "bench-compare", .root_module = compare_mod });
     b.installArtifact(compare);
 
-    const run = b.addRunArtifact(exe);
-    run.setCwd(b.path("."));
-    run.addPassthruArgs();
-    run.step.dependOn(b.getInstallStep());
-    b.step("courier", "Run the Courier example").dependOn(&run.step);
-    b.step("run", "Same as `courier`").dependOn(&run.step);
+    b.step("courier", "Run the Courier example").dependOn(courier.run_step);
+    b.step("run", "Same as `courier`").dependOn(courier.run_step);
 
     // Headless benchmark: autopilot plays Chapter I, the profiler writes zig-out/bench/headless.json.
     // Pick the build mode with -Doptimize=ReleaseFast.
@@ -283,17 +87,16 @@ pub fn build(b: *std.Build) !void {
     b.step("bench", "Headless benchmark report in zig-out/bench/headless.json").dependOn(&bench.step);
 
     // ECS benchmark (tools/ecs_bench.zig): zig build -Doptimize=ReleaseFast ecs-bench, report in zig-out/bench/ecs.json.
-    const ecs_bench_mod = b.createModule(.{
+    const ecs_bench = game_build.addGame(b, b, .{
+        .name = "ecs-bench",
         .root_source_file = b.path("tools/ecs_bench.zig"),
         .target = target,
         .optimize = optimize,
-        .link_libc = true,
-        .imports = &.{.{ .name = "enginex", .module = engine_mod }},
+        .profile = .@"2d",
+        .standard_steps = false,
     });
-    const ecs_bench = b.addExecutable(.{ .name = "ecs-bench", .root_module = ecs_bench_mod });
-    for (shader_steps) |s| ecs_bench.step.dependOn(s);
-    b.installArtifact(ecs_bench);
-    const ecs_bench_run = b.addRunArtifact(ecs_bench);
+    b.installArtifact(ecs_bench.exe);
+    const ecs_bench_run = b.addRunArtifact(ecs_bench.exe);
     ecs_bench_run.setCwd(b.path("."));
     ecs_bench_run.addArgs(&.{"zig-out/bench/ecs.json"});
     ecs_bench_run.has_side_effects = true;
@@ -301,47 +104,48 @@ pub fn build(b: *std.Build) !void {
     b.step("ecs-bench", "ECS benchmark report in zig-out/bench/ecs.json").dependOn(&ecs_bench_run.step);
 
     // Manual check of two render graph outputs (examples/split_demo, a window with a split view).
-    const split_mod = b.createModule(.{
-        .root_source_file = b.path("examples/split_demo/main.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .imports = &.{.{ .name = "enginex", .module = engine_mod }},
-    });
-    const split_demo = b.addExecutable(.{ .name = "split-demo", .root_module = split_mod });
-    for (shader_steps) |s| split_demo.step.dependOn(s);
-    b.installArtifact(split_demo);
-    const split_run = b.addRunArtifact(split_demo);
-    split_run.setCwd(b.path("."));
-    split_run.addPassthruArgs();
-    b.step("split-demo", "Open a window with two render graph outputs").dependOn(&split_run.step);
+    const split_demo = addExample(b, examples.split_demo, target, optimize, .{});
+    b.installArtifact(split_demo.exe);
+    b.step("split-demo", "Open a window with two render graph outputs").dependOn(split_demo.run_step);
 
-    // Compile the whole engine, the game and the engine unit tests for other operating systems
+    // Compile the whole engine, the games and the engine unit tests for other operating systems
     // and CPUs, without running them. Windows links fully. Linux stops at objects because
     // linking needs the X11, GL, Xcursor and ALSA libraries of a Linux sysroot.
-    const check_cross = b.step("check-cross", "Compile engine, game and tests for Windows and Linux targets");
+    const check_cross = b.step("check-cross", "Compile engine, games and tests for Windows and Linux targets");
     for ([_][]const u8{ "x86_64-windows-gnu", "x86_64-linux-gnu", "aarch64-linux-gnu" }) |triple| {
         const query = std.Target.Query.parse(.{ .arch_os_abi = triple }) catch unreachable;
         const t = b.resolveTargetQuery(query);
-        // Windows links the sokol C library. Linux checks the Zig code against the sokol bindings
-        // alone; its C sources are compiled by `check-cross-c`. A Vulkan build has no Vulkan
-        // loader to link on Windows here (the headers and import library come from the Vulkan SDK)
-        // and COFF cannot stop at objects, so Windows is left out of the Vulkan check: its Zig code
-        // is the Linux Vulkan code, and `check-cross-c` compiles sokol's Vulkan C for Windows.
-        if (opt_vulkan and t.result.os.tag == .windows) continue;
+        // A Vulkan build has no Vulkan loader to link on Windows here (the headers and import
+        // library come from the Vulkan SDK) and COFF cannot stop at objects, so Windows is left
+        // out of the Vulkan check: its Zig code is the Linux Vulkan code, and `check-cross-c`
+        // compiles sokol's Vulkan C for Windows.
+        if (flags.vulkan and t.result.os.tag == .windows) continue;
         const linux = t.result.os.tag == .linux;
-        const objects_only = linux;
-        const co = optionsFor(b, t, optimize, false, opt_vulkan, opt_jolt_det, opt_entity64, opt_editor, shader_steps, !objects_only);
-        const cc = addExample(b, co, opt_profile, b.fmt("courier_{s}", .{triple}), "examples/courier/main.zig");
-        if (!objects_only) {
-            check_cross.dependOn(&cc.exe.step);
-            const tst = b.addTest(.{ .root_module = cc.engine_mod, .name = b.fmt("enginex_test_{s}", .{triple}) });
-            check_cross.dependOn(&tst.step);
-        } else {
-            const game_obj = b.addObject(.{ .name = b.fmt("courier_{s}", .{triple}), .root_module = cc.exe.root_module });
-            for (shader_steps) |s| game_obj.step.dependOn(s);
-            check_cross.dependOn(&game_obj.step);
-            const tst = b.addTest(.{ .root_module = cc.engine_mod, .name = b.fmt("enginex_test_{s}", .{triple}), .emit_object = true });
+        const checked = [_]Example{ examples.courier, examples.boids, examples.hero3d, examples.physics3d };
+        for (checked) |ex| {
+            const name = b.fmt("{s}_{s}", .{ ex.name, triple });
+            const opts: game_build.GameOptions = .{
+                .name = name,
+                .root_source_file = b.path(b.fmt("examples/{s}/main.zig", .{ex.dir})),
+                .target = t,
+                .optimize = optimize,
+                .profile = ex.profile,
+                .standard_steps = false,
+            };
+            if (linux) {
+                check_cross.dependOn(&game_build.addGameObject(b, b, opts).obj.step);
+            } else {
+                check_cross.dependOn(&game_build.addGame(b, b, opts).exe.step);
+            }
+        }
+        // The engine's unit tests, with every profile.
+        for ([_]Profile{ .@"2d", .both }) |profile| {
+            const eo: game_build.EngineOptions = .{ .target = t, .optimize = optimize, .profile = profile, .link = !linux };
+            const tst = b.addTest(.{
+                .root_module = game_build.addEngine(b, b, eo),
+                .name = b.fmt("enginex_test_{s}_{s}", .{ @tagName(profile), triple }),
+                .emit_object = linux,
+            });
             check_cross.dependOn(&tst.step);
         }
     }
@@ -358,59 +162,66 @@ pub fn build(b: *std.Build) !void {
     const check_cross_c = b.step("check-cross-c", "Compile sokol's C sources for Linux (needs X11, GL, PulseAudio headers)");
     // With -Dvulkan=true the sources are built for SOKOL_VULKAN, and the Windows one is checked
     // too when the Vulkan headers are on the search path (they are plain C headers).
-    const cross_c_triples = if (opt_vulkan)
+    const cross_c_triples = if (flags.vulkan)
         &[_][]const u8{ "x86_64-linux-gnu", "aarch64-linux-gnu", "x86_64-windows-gnu" }
     else
         &[_][]const u8{ "x86_64-linux-gnu", "aarch64-linux-gnu" };
     for (cross_c_triples) |triple| {
         const t = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = triple }) catch unreachable);
-        const dep = b.dependency("sokol", .{ .target = t, .optimize = optimize, .gl = false, .vulkan = opt_vulkan, .dont_link_system_libs = true, .with_sokol_imgui = opt_editor });
+        const dep = b.dependency("sokol", .{ .target = t, .optimize = optimize, .gl = false, .vulkan = flags.vulkan, .dont_link_system_libs = true, .with_sokol_imgui = opt_editor });
         if (opt_editor) dep.artifact("sokol_clib").root_module.addIncludePath(b.dependency("cimgui", .{ .target = t, .optimize = optimize }).path("src-docking"));
         check_cross_c.dependOn(&dep.artifact("sokol_clib").step);
     }
 
     // The profile=false build must keep compiling.
-    const noprof = addExample(b, opts, false, "courier_noprofile", "examples/courier/main.zig");
-    const check_noprofile = b.step("check-noprofile", "Compile the game with -Dprofile=false");
+    const noprof = addExample(b, examples.courier, target, optimize, .{ .name = "courier_noprofile", .profiler = false });
+    const check_noprofile = b.step("check-noprofile", "Compile the game with -Dprofiler=false");
     check_noprofile.dependOn(&noprof.exe.step);
 
     // Regression tier: the autopilot plays Chapter I headless and exits non-zero on a stuck step.
     const test_step = b.step("test", "Headless autopilot and mechanics probes, plus engine unit tests");
     const unit = b.addTest(.{ .root_module = engine_mod });
-    for (shader_steps) |s| unit.step.dependOn(s);
     test_step.dependOn(&b.addRunArtifact(unit).step);
 
     // The ECS tests also run with the other entity width, so both configurations stay green.
-    const other_width = createEngineModule(b, opts, opt_profile, !opt_entity64);
+    var other_opts = engine_opts;
+    other_opts.entity64 = !flags.entity64;
+    const other_width = game_build.addEngine(b, b, other_opts);
     const unit_other = b.addTest(.{ .root_module = other_width, .filters = &.{"ecs:"} });
     test_step.dependOn(&b.addRunArtifact(unit_other).step);
     const test_ecs = b.step("test-ecs", "Only the ECS tests, with both entity widths");
     test_ecs.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"ecs:"} })).step);
     test_ecs.dependOn(&b.addRunArtifact(unit_other).step);
+
+    // The 2D profile leaves out the 3D renderer, 3D physics, Jolt and cgltf; its tests must pass without them.
+    var two_d_opts = engine_opts;
+    two_d_opts.profile = .@"2d";
+    const unit_2d = b.addTest(.{ .root_module = game_build.addEngine(b, b, two_d_opts), .name = "enginex_test_2d" });
+    const test_2d = b.step("test-2d", "The engine unit tests built with the 2D profile");
+    test_2d.dependOn(&b.addRunArtifact(unit_2d).step);
+    test_step.dependOn(test_2d);
+
     const test_gfx = b.step("test-render", "Only the render graph, material and shader reflection tests");
     const test_render_run = b.addTest(.{ .root_module = engine_mod, .filters = &.{ "reflect:", "material:", "writer:", "rendergraph", "hot:", "shdc:" } });
-    for (shader_steps) |s| test_render_run.step.dependOn(s);
     test_gfx.dependOn(&b.addRunArtifact(test_render_run).step);
     const test_3d = b.step("test-3d", "Only the 3D tests (math, transforms, glTF, animation, lighting, cameras, scene)");
     const test_3d_run = b.addTest(.{ .root_module = engine_mod, .filters = &.{ "math3d", "transform3d", "gltf:", "anim:", "cluster:", "shadow:", "camera3d:", "r3d:" } });
-    for (shader_steps) |s| test_3d_run.step.dependOn(s);
     test_3d.dependOn(&b.addRunArtifact(test_3d_run).step);
     const test_det = b.step("test-det", "Only the deterministic math tests (golden tables of enginex.math.det; run on every machine you want to compare)");
     test_det.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"det:"} })).step);
     const test_editor = b.step("test-editor", "Only the editor tests (the document and its commands, no window)");
     if (opt_editor) test_editor.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"editor:"} })).step);
-    const test_scene = b.step("test-scene","Only the scene tests (add -Doptimize=ReleaseFast for the load benchmark)");
+    const test_scene = b.step("test-scene", "Only the scene tests (add -Doptimize=ReleaseFast for the load benchmark)");
     test_scene.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"scene:"} })).step);
     const test_p3d = b.step("test-physics3d", "Only the 3D physics tests (Jolt)");
     test_p3d.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"physics3d:"} })).step);
-    // Courier's scene file and prefabs through the scene API. Run from the project root, which is
-    // where Debug builds look for them.
+    // Courier's scene file and prefabs through the scene API.
     const game_scene_test = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("examples/courier/scene_test.zig"),
-        .target = opts.target,
-        .optimize = opts.optimize,
+        .target = target,
+        .optimize = optimize,
         .link_libc = true,
-        .imports = &.{.{ .name = "enginex", .module = engine_mod }},
+        .imports = &.{.{ .name = "enginex", .module = courier.engine }},
     }) });
     const game_scene_run = b.addRunArtifact(game_scene_test);
     game_scene_run.setCwd(b.path("."));
@@ -449,7 +260,7 @@ pub fn build(b: *std.Build) !void {
     }
 
     // Bench output must be valid, and a report compared with itself must show no regression.
-    if (opt_profile) {
+    if (flags.profiler) {
         const test_bench = b.addRunArtifact(exe);
         test_bench.setCwd(b.path("."));
         test_bench.addArgs(&.{ "--headless", "--autopilot=full", "--seed=1", "--bench=zig-out/bench/test.json", "--frames=600", "--warmup=60" });
@@ -473,20 +284,9 @@ pub fn build(b: *std.Build) !void {
     // Boids example (examples/boids): a large flocking sim on the ECS.
     //   zig build boids -- [--count=N] [--workers=N] [--shot=/abs/file.png]
     //   zig build -Doptimize=ReleaseFast boids-bench     headless table, reports in zig-out/bench/boids_*.json
-    const boids_mod = b.createModule(.{
-        .root_source_file = b.path("examples/boids/main.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .imports = &.{.{ .name = "enginex", .module = engine_mod }},
-    });
-    const boids = b.addExecutable(.{ .name = "boids", .root_module = boids_mod });
-    for (shader_steps) |s| boids.step.dependOn(s);
-    b.installArtifact(boids);
-    const boids_run = b.addRunArtifact(boids);
-    boids_run.setCwd(b.path("."));
-    boids_run.addPassthruArgs();
-    b.step("boids", "Run the boids example (window)").dependOn(&boids_run.step);
+    const boids = addExample(b, examples.boids, target, optimize, .{});
+    b.installArtifact(boids.exe);
+    b.step("boids", "Run the boids example (window)").dependOn(boids.run_step);
 
     const boids_bench = b.step("boids-bench", "Headless boids benchmark: 10k to 200k boids, 0 workers and all workers");
     var boids_files: std.ArrayList([]const u8) = .empty;
@@ -497,7 +297,7 @@ pub fn build(b: *std.Build) !void {
                 b.fmt("zig-out/bench/boids_{d}_w{d}.json", .{ count, w })
             else
                 b.fmt("zig-out/bench/boids_{d}_wall.json", .{count});
-            const r = b.addRunArtifact(boids);
+            const r = b.addRunArtifact(boids.exe);
             r.setCwd(b.path("."));
             r.addArgs(&.{ "--headless", b.fmt("--count={d}", .{count}), b.fmt("--bench={s}", .{out}), "--frames=300", "--warmup=60" });
             if (workers) |w| r.addArg(b.fmt("--workers={d}", .{w}));
@@ -508,7 +308,7 @@ pub fn build(b: *std.Build) !void {
             boids_files.append(b.allocator, out) catch @panic("oom");
         }
     }
-    const boids_table = b.addRunArtifact(boids);
+    const boids_table = b.addRunArtifact(boids.exe);
     boids_table.setCwd(b.path("."));
     boids_table.addArg("--table");
     boids_table.addArgs(boids_files.items);
@@ -530,50 +330,29 @@ pub fn build(b: *std.Build) !void {
     // 3D physics example (examples/physics3d): headless trace of Jolt bodies and characters.
     //   zig build physics3d -- [--ticks=1500] [--every=60] [--workers=N]
     //   zig build -Doptimize=ReleaseFast physics3d-bench -- [--boxes=10000] [--characters=100] [--workers-list=0,3]
-    const p3_mod = b.createModule(.{
-        .root_source_file = b.path("examples/physics3d/main.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .imports = &.{.{ .name = "enginex", .module = engine_mod }},
-    });
-    const p3_demo = b.addExecutable(.{ .name = "physics3d", .root_module = p3_mod });
-    for (shader_steps) |s| p3_demo.step.dependOn(s);
-    b.installArtifact(p3_demo);
-    const p3_run = b.addRunArtifact(p3_demo);
-    p3_run.setCwd(b.path("."));
-    p3_run.addPassthruArgs();
-    b.step("physics3d", "Run the 3D physics example (headless trace)").dependOn(&p3_run.step);
-    b.step("physics3d-demo", "Same as `physics3d`").dependOn(&p3_run.step);
-    const p3_bench = b.addRunArtifact(p3_demo);
+    const p3_demo = addExample(b, examples.physics3d, target, optimize, .{});
+    b.installArtifact(p3_demo.exe);
+    b.step("physics3d", "Run the 3D physics example (headless trace)").dependOn(p3_demo.run_step);
+    b.step("physics3d-demo", "Same as `physics3d`").dependOn(p3_demo.run_step);
+    const p3_bench = b.addRunArtifact(p3_demo.exe);
     p3_bench.setCwd(b.path("."));
     p3_bench.addArg("--bench");
     p3_bench.addPassthruArgs();
     p3_bench.has_side_effects = true;
     b.step("physics3d-bench", "3D physics benchmark: 10k boxes and 100 characters, ms per step").dependOn(&p3_bench.step);
     // The demo runs in `zig build test` and must print the same trace for any worker count.
-    const p3_check = b.addRunArtifact(p3_demo);
+    const p3_check = b.addRunArtifact(p3_demo.exe);
     p3_check.setCwd(b.path("."));
     p3_check.addArgs(&.{ "--ticks=900", "--every=300" });
     p3_check.expectExitCode(0);
     test_step.dependOn(&p3_check.step);
+
     // hero3d (examples/hero3d): the 3D renderer on a small scene.
     //   zig build hero3d -- [--shot=/abs/file.png] [--lockstep] [--bench=out.json]
     //   zig build -Doptimize=ReleaseFast hero3d -- --bench=zig-out/bench/hero3d.json
-    const hero3d_mod = b.createModule(.{
-        .root_source_file = b.path("examples/hero3d/main.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .imports = &.{.{ .name = "enginex", .module = engine_mod }},
-    });
-    const hero3d = b.addExecutable(.{ .name = "hero3d", .root_module = hero3d_mod });
-    for (shader_steps) |s| hero3d.step.dependOn(s);
-    b.installArtifact(hero3d);
-    const hero3d_run = b.addRunArtifact(hero3d);
-    hero3d_run.setCwd(b.path("."));
-    hero3d_run.addPassthruArgs();
-    b.step("hero3d", "Run the 3D example (window)").dependOn(&hero3d_run.step);
+    const hero3d = addExample(b, examples.hero3d, target, optimize, .{});
+    b.installArtifact(hero3d.exe);
+    b.step("hero3d", "Run the 3D example (window)").dependOn(hero3d.run_step);
     // Headless self check: the scene, the animation and the frame extraction, through the example.
     // The assets are examples/hero3d/assets; -Dart points the checks at another folder.
     const opt_art = b.option([]const u8, "art", "Asset folder for the hero3d steps (default examples/hero3d/assets)");
@@ -585,7 +364,7 @@ pub fn build(b: *std.Build) !void {
         &.{ "--headless", "--autopilot-check", "--seed=1", "--ticks=1500" },
         &.{ "--headless", "--autopilot-check", "--seed=7", "--ticks=900" },
     }) |args| {
-        const r = b.addRunArtifact(hero3d);
+        const r = b.addRunArtifact(hero3d.exe);
         r.setCwd(b.path("."));
         r.addArgs(args);
         if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
@@ -599,7 +378,7 @@ pub fn build(b: *std.Build) !void {
     // screenshots taken with them on and off.
     const test_hero3d_render = b.step("test-hero3d-render", "Rendered check of point light shadows (window and GPU)");
     {
-        const r = b.addRunArtifact(hero3d);
+        const r = b.addRunArtifact(hero3d.exe);
         r.setCwd(b.path("."));
         r.addArgs(&.{ "--point-shadow-check", "--lockstep" });
         if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
@@ -627,7 +406,7 @@ pub fn build(b: *std.Build) !void {
         .{ .seed = "7", .ticks = "1500", .hash = "0x8b36d04b361fef18", .state = "0x4a70c740de8d8b1e" },
     }) |pin| {
         for ([_]bool{ false, true }) |pinned| {
-            const r = b.addRunArtifact(hero3d);
+            const r = b.addRunArtifact(hero3d.exe);
             r.setCwd(b.path("."));
             r.addArgs(&.{ "--headless", "--autopilot-check", b.fmt("--seed={s}", .{pin.seed}), b.fmt("--ticks={s}", .{pin.ticks}) });
             if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
@@ -636,49 +415,5 @@ pub fn build(b: *std.Build) !void {
             r.expectExitCode(0);
             (if (pinned) test_hero3d_pinned else hero3d_hash).dependOn(&r.step);
         }
-    }
-
-    // The example compiles for the other targets too.
-    for ([_][]const u8{ "x86_64-windows-gnu", "x86_64-linux-gnu", "aarch64-linux-gnu" }) |triple| {
-        const t = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = triple }) catch unreachable);
-        if (opt_vulkan and t.result.os.tag == .windows) continue;
-        const linux = t.result.os.tag == .linux;
-        const co = optionsFor(b, t, optimize, false, opt_vulkan, opt_jolt_det, opt_entity64, opt_editor, shader_steps, !linux);
-        const eng = createEngineModule(b, co, opt_profile, opt_entity64);
-        const root = b.createModule(.{
-            .root_source_file = b.path("examples/boids/main.zig"),
-            .target = t,
-            .optimize = optimize,
-            .link_libc = true,
-            .imports = &.{.{ .name = "enginex", .module = eng }},
-        });
-        const name = b.fmt("boids_{s}", .{triple});
-        const obj = if (linux) b.addObject(.{ .name = name, .root_module = root }) else b.addExecutable(.{ .name = name, .root_module = root });
-        for (shader_steps) |s| obj.step.dependOn(s);
-        check_cross.dependOn(&obj.step);
-
-        const p3_root = b.createModule(.{
-            .root_source_file = b.path("examples/physics3d/main.zig"),
-            .target = t,
-            .optimize = optimize,
-            .link_libc = true,
-            .imports = &.{.{ .name = "enginex", .module = eng }},
-        });
-        const p3_name = b.fmt("physics3d_{s}", .{triple});
-        const p3_obj = if (linux) b.addObject(.{ .name = p3_name, .root_module = p3_root }) else b.addExecutable(.{ .name = p3_name, .root_module = p3_root });
-        for (shader_steps) |s| p3_obj.step.dependOn(s);
-        check_cross.dependOn(&p3_obj.step);
-
-        const root3 = b.createModule(.{
-            .root_source_file = b.path("examples/hero3d/main.zig"),
-            .target = t,
-            .optimize = optimize,
-            .link_libc = true,
-            .imports = &.{.{ .name = "enginex", .module = eng }},
-        });
-        const name3 = b.fmt("hero3d_{s}", .{triple});
-        const obj3 = if (linux) b.addObject(.{ .name = name3, .root_module = root3 }) else b.addExecutable(.{ .name = name3, .root_module = root3 });
-        for (shader_steps) |s| obj3.step.dependOn(s);
-        check_cross.dependOn(&obj3.step);
     }
 }

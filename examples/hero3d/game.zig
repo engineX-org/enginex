@@ -567,7 +567,7 @@ pub const Sim = struct {
         const s = try gpa.create(Sim);
         errdefer gpa.destroy(s);
         s.world = try ecs.World.init(gpa, .{ .threads = opt.workers });
-        s.disk = .{ .root = "examples/hero3d" };
+        s.disk = .{ .root = e.fileio.project_dir };
         s.layered = .{ .first = s.disk.source(), .second = embedded.source() };
         s.prefabs = scene.Prefabs.init(gpa, sharedRegistry(), s.layered.source());
 
@@ -671,7 +671,7 @@ pub fn moveFrom(yaw: f32, x: f32, fwd: f32) Vec3 {
 /// The canonical text of a scene or prefab file of this example: what the editor would save for it.
 pub fn canonical(gpa: std.mem.Allocator, rel: []const u8, bytes: [:0]const u8) ![]u8 {
     var reg = scene.Registry.init(scene_types);
-    var disk: scene.DiskSource = .{ .root = "examples/hero3d" };
+    var disk: scene.DiskSource = .{ .root = e.fileio.project_dir };
     var prefabs = scene.Prefabs.init(gpa, &reg, disk.source());
     defer prefabs.deinit();
     var diag: scene.Diag = .{};

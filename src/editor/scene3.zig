@@ -27,8 +27,8 @@ pub const point_extent: f32 = 0.5;
 /// `Transform2D`; an empty file follows the components a new entity starts with.
 pub fn is3d(ed: *Editor) bool {
     const doc = &ed.doc;
-    const e3 = doc.entryIndex("Transform3D") orelse return false;
-    const e2 = doc.entryIndex("Transform2D");
+    const e3 = doc.reg.indexOf(tr.Transform3D) orelse return false;
+    const e2 = doc.reg.indexOf(tr.Transform2D);
     const w = doc.world();
     var any3 = false;
     for (ed.items.items) |it| {
@@ -37,7 +37,7 @@ pub fn is3d(ed: *Editor) bool {
     }
     if (any3) return true;
     for (ed.opts.new_entity_components) |name| {
-        if (std.mem.eql(u8, name, "Transform3D")) return true;
+        if (doc.entryIndex(name)) |idx| if (idx == e3) return true;
     }
     return false;
 }

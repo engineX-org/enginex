@@ -51,7 +51,7 @@ fn render(_: *anyopaque, _: f32, _: f32) void {
 
 pub fn main(init_: std.process.Init) !void {
     const args = try init_.minimal.args.toSlice(init_.arena.allocator());
-    var graph: [:0]const u8 = "examples/split_demo/split.zon";
+    var graph: [:0]const u8 = e.fileio.project_dir ++ "/split.zon";
     for (args[1..]) |a| {
         if (std.mem.startsWith(u8, a, "--shot=")) shot_path = a[7..];
         if (std.mem.startsWith(u8, a, "--graph=")) graph = a[8..];

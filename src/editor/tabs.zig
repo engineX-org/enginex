@@ -6,6 +6,7 @@ const viewport = @import("viewport.zig");
 const focus = @import("focus.zig");
 const doc_mod = @import("doc.zig");
 const scene3 = @import("scene3.zig");
+const profile = @import("../profile.zig");
 
 const Editor = state.Editor;
 
@@ -23,7 +24,7 @@ fn afterChange(ed: *Editor, from: usize) void {
     const to = ed.doc.active_tab;
     // The new tab's entities are not listed yet: ask the document what kind of view it needs.
     ed.doc.list(&ed.items) catch {};
-    ed.is3d = scene3.is3d(ed);
+    ed.is3d = profile.has3d and scene3.is3d(ed);
     ed.cam3_move.cancel();
     ed.cam3_placed = false;
     if (to < ed.tab_cams3.items.len) {

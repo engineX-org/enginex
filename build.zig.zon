@@ -43,14 +43,17 @@
         .cimgui = .{
             .url = "git+https://github.com/floooh/dcimgui.git#461f457600a70a19001c735a513a2bec4c7caae7",
             .hash = "cimgui-0.1.0-44ClkVBEnAA-LAAR9o0cUrN7CsKHR5hsMj-Byh7sFJLK",
+            .lazy = true,
         },
         .joltc = .{
             .url = "https://github.com/amerkoleci/joltc/archive/add2fadd57f06468c1a5f70d0833ad6cf669a95d.tar.gz",
             .hash = "N-V-__8AADiNDAD0hoRmi9BdIuFC_YSKi8lgylD2Q-iHnB2G",
+            .lazy = true,
         },
         .jolt = .{
             .url = "https://github.com/jrouwe/JoltPhysics/archive/cf16769bb0ede9c45d57d06068ff0689e9702f5c.tar.gz",
             .hash = "N-V-__8AAJgyLAKn0VQnc3MlGUbJ7hXrEJNoZ4uxMLtBWrxJ",
+            .lazy = true,
         },
         .imguizmo = .{
             .url = "git+https://github.com/CedricGuillemet/ImGuizmo#5b473bc30438dc128520b90b688745bca85c4a91",
@@ -58,14 +61,15 @@
             .lazy = true,
         },
     },
+    // What a game that depends on engineX downloads: the build helper, the engine and the vendored
+    // C libraries. The examples, the tools and the generator of the test model stay in the repository.
     .paths = .{
         "build.zig",
         "build.zig.zon",
+        "build_game.zig",
+        "build_jolt.zig",
         "src",
         "third_party",
-        "build_jolt.zig",
-        "examples",
-        "tools",
         "README.md",
     },
 }

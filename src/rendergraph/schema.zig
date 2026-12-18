@@ -11,6 +11,7 @@
 //!         },
 //!     }
 const std = @import("std");
+const profile = @import("../profile.zig");
 
 /// `depth` is a 32 bit float depth buffer (3D passes); the others are colour formats.
 pub const Format = enum { rgba8, rgba16f, rgba32f, r8, rg8, r16f, rg16f, depth };
@@ -132,6 +133,16 @@ pub const Kind = union(enum) {
     present: PresentPass,
 };
 
+/// The profiles whose editor lists a pass of this kind. A `scene3d` pass needs the 3D renderer; a canvas
+/// or lights pass draws the 2D world.
+pub fn dims(k: Kind) profile.Dims {
+    return switch (k) {
+        .scene3d => .@"3d",
+        .canvas, .lights => .@"2d",
+        .fullscreen, .present => .any,
+    };
+}
+
 pub const Pass = struct {
     /// Profiler zone `gfx.<name>` and the prefix of its uniforms.
     name: []const u8,
@@ -190,8 +201,14 @@ pub const Diag = struct {
 
 pub const ParseError = error{ InvalidGraph, OutOfMemory };
 
-/// Parses `source`. `file` names the file in messages. On `InvalidGraph` the reason is in `diag`.
+/// Parses `source`. `file` names the file in messages. On `InvalidGraph` the reason is in `diag`. A project
+/// built without the 3D half refuses `scene3d` passes.
 pub fn parse(gpa: std.mem.Allocator, file: []const u8, source: [:0]const u8, diag: *Diag) ParseError!Parsed {
+    return parseFor(gpa, file, source, profile.has3d, diag);
+}
+
+/// `parse` for a project that has the 3D half or not.
+pub fn parseFor(gpa: std.mem.Allocator, file: []const u8, source: [:0]const u8, with3d: bool, diag: *Diag) ParseError!Parsed {
     var arena = std.heap.ArenaAllocator.init(gpa);
     errdefer arena.deinit();
     var zd: std.zon.parse.Diagnostics = undefined;
@@ -209,5 +226,16 @@ pub fn parse(gpa: std.mem.Allocator, file: []const u8, source: [:0]const u8, dia
             return error.InvalidGraph;
         },
     };
+    try checkProfile(graph, file, with3d, diag);
     return .{ .arena = arena, .graph = graph };
+}
+
+/// A project built without the 3D half has no renderer for `scene3d` passes: name the first one and the file.
+pub fn checkProfile(graph: Graph, file: []const u8, with3d: bool, diag: *Diag) error{InvalidGraph}!void {
+    if (with3d) return;
+    for (graph.passes) |p| {
+        if (p.kind != .scene3d) continue;
+        diag.print("{s}: pass '{s}' is a scene3d pass, but {s}\n", .{ file, p.name, profile.hint_3d });
+        return error.InvalidGraph;
+    }
 }

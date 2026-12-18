@@ -30,6 +30,7 @@ pub const Blend = union(enum) {
 
 /// A virtual camera. The brain shows the enabled camera with the highest `priority`.
 pub const Camera2D = struct {
+    pub const scene_dims = .@"2d";
     /// Higher wins. Equal priorities: the camera that was enabled last (the tick it was first seen
     /// enabled, or switched on again) wins; a tie there goes to the lower entity index.
     priority: i32 = 0,
@@ -77,6 +78,7 @@ pub const Damping = union(enum) {
 
 /// The camera moves toward `target`'s `Transform2D.pos + offset`.
 pub const Follow = struct {
+    pub const scene_dims = .@"2d";
     target: Entity = Entity.null_entity,
     offset: Vec2 = .{},
     damping: Damping = .{ .exp_per_second = 6 },
@@ -90,6 +92,7 @@ pub const Follow = struct {
 /// `Transform2D` moved in the last tick. Direction comes from a `Facing` component on the target,
 /// or, without one, from the sign of the horizontal velocity.
 pub const LookAhead = struct {
+    pub const scene_dims = .@"2d";
     distance: f32 = 90,
     min_speed: f32 = 40,
     /// Per second: each tick the lead moves by `1 - exp(-rate * dt)` of the way to its goal.
@@ -109,10 +112,14 @@ pub const Facing = struct { dir: f32 = 1 };
 /// The camera does not move while the target stays within `half_size` of where the camera is
 /// aiming (offset included). When the target leaves, the camera moves just enough to keep it on the
 /// edge of the zone.
-pub const DeadZone = struct { half_size: Vec2 = .{} };
+pub const DeadZone = struct {
+    pub const scene_dims = .@"2d";
+    half_size: Vec2 = .{},
+};
 
 /// A part of the world the view stays inside while the probe point is in it.
 pub const Region = struct {
+    pub const scene_dims = .@"2d";
     rect: Rect,
     /// Leave the view free on this axis: no clamp, no centring.
     free_x: bool = false,
@@ -139,6 +146,7 @@ pub const Region = struct {
 ///
 /// The slice behind `regions` must outlive the camera.
 pub const Confiner = struct {
+    pub const scene_dims = .@"2d";
     /// When the region clamp applies.
     /// - `.view` (default, like Cinemachine's confiner): after damping, to the camera's own
     ///   position. The view never leaves the region, even while easing toward a target outside it.
@@ -173,6 +181,7 @@ pub const Confiner = struct {
 ///
 /// The defaults: decay 1.6, amplitude (18, 14), frequency (52, 68).
 pub const Shake = struct {
+    pub const scene_dims = .@"2d";
     /// Runtime state is not saved in scene files.
     pub const scene_skip = .{ "trauma", "offset", "phase" };
     trauma: f32 = 0,

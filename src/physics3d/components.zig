@@ -28,6 +28,7 @@ pub const BodyKind = enum(u8) {
 /// of `Body3D` and `Collider3D` is removed. Edits to the collider, `kind`, damping, `gravity_scale`
 /// and the flags after creation are picked up by setting `rebuild`.
 pub const Body3D = struct {
+    pub const scene_dims = .@"3d";
     kind: BodyKind = .dynamic,
     /// Meters per second. In for kinematic and character bodies. For dynamic bodies it is in and
     /// out: the physics layer writes the simulated velocity back every tick, and a value that game
@@ -94,6 +95,7 @@ pub const GroundState = enum(u8) {
 /// separate component so that bodies that are not characters do not pay for it. A character body
 /// without it gets one at the end of its first tick and is created with these defaults.
 pub const CharacterState3D = struct {
+    pub const scene_dims = .@"3d";
     // Results of the last move.
     on_floor: bool = false,
     on_wall: bool = false,
@@ -168,6 +170,7 @@ pub fn Collider3D(comptime Layer: type) type {
     return struct {
         pub const LayerType = Layer;
         pub const scene_name = "Collider3D";
+        pub const scene_dims = .@"3d";
         shape: Shape,
         /// Shape center relative to the entity origin.
         offset: Vec3 = .{},

@@ -12,6 +12,7 @@
 const std = @import("std");
 const gfx = @import("../gfx.zig");
 const rg = @import("../rendergraph/rendergraph.zig");
+const profile = @import("../profile.zig");
 const ig = @import("ig.zig");
 const c = ig.c;
 const state = @import("state.zig");
@@ -33,7 +34,9 @@ const Ui = struct {
     /// A scripted session (`--editor-shots`) floats the panel so it can be photographed.
     scripted: bool = false,
 };
-var ui: Ui = .{};
+pub var ui: Ui = .{};
+/// A scripted session has ended the floating panel (`Session.hideGraphPanel`).
+pub var script_hidden = false;
 
 fn setToast(ok: bool, text: []const u8) void {
     const n = @min(text.len, ui.toast.len - 1);
@@ -80,10 +83,11 @@ fn drawToast() void {
 pub fn draw(ed: *Editor) void {
     drainReload();
     drawToast();
-    scriptStep(ed);
-    // The scripted session is over after the graph shots: the panel goes, so the later editor shots
-    // show the other panels.
-    if (ed.opts.script != null and ed.frame_no >= 130) return;
+    // A scripted session floats the panel until the script hides it, so the later shots show the other panels.
+    if (ed.opts.script != null) {
+        ui.scripted = !script_hidden;
+        if (script_hidden) return;
+    }
 
     if (ui.scripted) {
         const vp = c.igGetMainViewport();
@@ -193,6 +197,7 @@ fn passList(h: *rg.host.Host) void {
     c.igTableSetupScrollFreeze(0, 1);
     c.igTableHeadersRow();
     for (h.parsed.graph.passes, 0..) |p, i| {
+        if (!profile.visible(rg.schema.dims(p.kind))) continue;
         c.igTableNextRow();
         c.igPushIDInt(@intCast(i));
         defer c.igPopID();
@@ -367,35 +372,13 @@ fn lastWriter(h: *rg.host.Host, t: rg.plan.TargetInfo) []const u8 {
 
 // ---------------------------------------------------------------------------- scripted session
 
-/// With `--editor-shots=<dir>` the editor's own script takes three pictures; this one adds two of
-/// the Render Graph panel: the light mask target, and a material being edited.
-fn scriptStep(ed: *Editor) void {
-    const sc = ed.opts.script orelse return;
-    ui.scripted = ed.frame_no < 130;
-    var pb: [600]u8 = undefined;
-    const h = gfx.graphHost() orelse return;
-    switch (ed.frame_no) {
-        20 => selectTarget("lit"),
-        80 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/graph_light_mask.png", .{sc.dir}) catch return),
-        100 => {
-            selectPass(h, "post");
-            _ = rg.host.setMaterialParam(h, "materials/post.material", "vignette", &.{0.85});
-            _ = rg.host.setMaterialParam(h, "materials/post.material", "grain", &.{0.12});
-            _ = rg.host.setMaterialParam(h, "materials/post.material", "darkness", &.{0.55});
-            selectTarget("post");
-        },
-        125 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/graph_material.png", .{sc.dir}) catch return),
-        else => {},
-    }
-}
-
-fn selectTarget(name: []const u8) void {
+pub fn selectTarget(name: []const u8) void {
     const n = @min(name.len, ui.target_name.len - 1);
     @memcpy(ui.target_name[0..n], name[0..n]);
     ui.target_name[n] = 0;
 }
 
-fn selectPass(h: *rg.host.Host, name: []const u8) void {
+pub fn selectPass(h: *rg.host.Host, name: []const u8) void {
     for (h.parsed.graph.passes, 0..) |p, i| if (std.mem.eql(u8, p.name, name)) {
         ui.selected = i;
     };

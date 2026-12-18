@@ -25,12 +25,13 @@ const Color = m.Color;
 const Rect = m.Rect;
 const v2 = m.v2;
 
-const shd_sprite = @import("shaders/sprite.glsl.zig");
-const shd_light = @import("shaders/light.glsl.zig");
-const shd_debugview = @import("shaders/debugview.glsl.zig");
+const shd_sprite = @import("shd_sprite");
+const shd_light = @import("shd_light");
+const shd_debugview = @import("shd_debugview");
 const rg = @import("rendergraph/rendergraph.zig");
-const r3d_render = @import("r3d/render.zig");
-pub const View3D = @import("r3d/camera3d.zig").View3D;
+const profile = @import("profile.zig");
+const r3d_render = if (profile.has3d) @import("r3d/render.zig") else @import("no3d.zig");
+pub const View3D = if (profile.has3d) @import("r3d/camera3d.zig").View3D else struct {};
 const fxm = rg.effects;
 const pl = rg.plan;
 /// Shader hot reload exists only in editor builds; elsewhere these are empty.

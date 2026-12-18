@@ -33,13 +33,28 @@ const schema = @import("../rendergraph/schema.zig");
 const fx = @import("../rendergraph/effects.zig");
 const writer = @import("../rendergraph/writer.zig");
 const reflect = @import("reflect.zig");
+const profile = @import("../profile.zig");
 
 pub const Diag = schema.Diag;
 
 /// The vertex layout a material draws with. `static_mesh` and `skinned_mesh` are the layouts of the
 /// 3D renderer: the vertex streams are `r3d.model.Vertex` (pos, normal, tangent, uv0), per-instance
 /// matrix rows, and for `skinned_mesh` the joints and weights.
-pub const Layout = enum { fullscreen, quad, static_mesh, skinned_mesh };
+pub const Layout = enum {
+    fullscreen,
+    quad,
+    static_mesh,
+    skinned_mesh,
+
+    /// The profiles that have this layout: the mesh layouts need the 3D renderer.
+    pub fn dims(l: Layout) profile.Dims {
+        return switch (l) {
+            .fullscreen => .any,
+            .quad => .@"2d",
+            .static_mesh, .skinned_mesh => .@"3d",
+        };
+    }
+};
 
 pub const Param = struct {
     name: []const u8,
@@ -217,6 +232,7 @@ pub fn load(gpa: std.mem.Allocator, name: []const u8, source: [:0]const u8, reg:
         .fullscreen => if (prog.n_attrs != 0) ctx.at(parsed.shader, "shader '{s}' has vertex inputs; use .layout = .quad", .{parsed.shader}),
         .quad => if (!prog.hasAttr("pos") or !prog.hasAttr("uv0")) ctx.at(parsed.shader, "layout .quad needs the vertex inputs 'pos' and 'uv0' in shader '{s}'", .{parsed.shader}),
         .static_mesh, .skinned_mesh => {
+            if (!profile.has3d) ctx.at(parsed.shader, "layout .{s} is a 3D layout, but {s}", .{ @tagName(parsed.layout), profile.hint_3d });
             for ([_][]const u8{ "pos", "normal", "tangent", "uv0", "inst0", "inst1", "inst2" }) |attr| {
                 if (!prog.hasAttr(attr)) ctx.at(parsed.shader, "a mesh layout needs the vertex input '{s}' in shader '{s}'", .{ attr, parsed.shader });
             }

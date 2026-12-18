@@ -190,14 +190,15 @@ fn intArg(args: []const [:0]const u8, name: []const u8, default: u32) u32 {
     };
 }
 
-/// The art, audio and fonts are in `assets/` next to this file. `--assets=<dir>` overrides the search,
-/// which tries the repository root, this folder and `zig-out/bin`.
+/// The art, audio and fonts are in `assets/` next to this file; the build says where. `--assets=<dir>` overrides.
 fn findAssets(args: []const [:0]const u8) void {
     if (argValue(args, "assets")) |a| return e.fileio.setAssetRoot(a);
-    if (e.fileio.findAssetRoot(&.{ "examples/courier/assets", "assets", "../../examples/courier/assets" }, "fonts/Cinzel.ttf")) return;
-    std.debug.print("courier: cannot find the assets (run from the repository root or pass --assets=<dir>)\n", .{});
+    if (e.fileio.useDefaultAssetRoot()) return;
+    std.debug.print("courier: cannot find the assets (pass --assets=<dir>)\n", .{});
     std.process.exit(2);
 }
+
+var editor_script: @import("editor_script.zig").Script = undefined;
 
 pub fn main(init_: std.process.Init) !void {
     const args = try init_.minimal.args.toSlice(init_.arena.allocator());
@@ -291,7 +292,7 @@ pub fn main(init_: std.process.Init) !void {
             .name = "render.zon",
             .embedded = @embedFile("render.zon"),
             .materials = &.{.{ .name = "materials/post.material", .text = @embedFile("materials/post.material") }},
-            .path = argValue(args, "graph") orelse "examples/courier/render.zon",
+            .path = argValue(args, "graph") orelse e.fileio.project_dir ++ "/render.zon",
         },
     };
     // `--editor` opens the scene editor around the game (Debug builds, or -Deditor=true).
@@ -300,17 +301,20 @@ pub fn main(init_: std.process.Init) !void {
             std.process.exit(e.editor.run(app_game, app_config, .{
                 .host = e.editor.Host.from(Game, &game),
                 .scene_path = @import("scene_types.zig").scene_path,
-                .source_dir = "examples/courier",
+                .source_dir = e.fileio.project_dir,
                 .grid = level.T,
                 .asset_exists = e.fileio.assetExists,
-                .script = if (argValue(args, "editor-shots")) |dir| .{
-                    .dir = dir,
-                    .select = if (argValue(args, "editor-select")) |s| std.fmt.parseInt(u32, s, 10) catch null else null,
-                    .floor = if (argValue(args, "editor-floor")) |s| std.fmt.parseInt(u32, s, 10) catch 1 else 1,
-                    .prefab = argValue(args, "editor-prefab") orelse "prefabs/lantern.scene",
-                    .capsule = if (argValue(args, "editor-capsule")) |s| std.fmt.parseInt(u32, s, 10) catch 5 else 5,
-                    .sub_scene = argValue(args, "editor-subscene") orelse "scenes/mine.scene",
-                    .sub_focus = if (argValue(args, "editor-subfocus")) |s| std.fmt.parseInt(u32, s, 10) catch 0 else 0,
+                .script = if (argValue(args, "editor-shots")) |dir| blk: {
+                    editor_script = .{
+                        .dir = dir,
+                        .select = if (argValue(args, "editor-select")) |s| std.fmt.parseInt(u32, s, 10) catch null else null,
+                        .floor = if (argValue(args, "editor-floor")) |s| std.fmt.parseInt(u32, s, 10) catch 1 else 1,
+                        .prefab = argValue(args, "editor-prefab") orelse "prefabs/lantern.scene",
+                        .capsule = if (argValue(args, "editor-capsule")) |s| std.fmt.parseInt(u32, s, 10) catch 5 else 5,
+                        .sub_scene = argValue(args, "editor-subscene") orelse "scenes/mine.scene",
+                        .sub_focus = if (argValue(args, "editor-subfocus")) |s| std.fmt.parseInt(u32, s, 10) catch 0 else 0,
+                    };
+                    break :blk editor_script.hook();
                 } else null,
             }));
         }

@@ -32,9 +32,9 @@ const cluster = @import("cluster.zig");
 const shadow = @import("shadow.zig");
 const comps = @import("components.zig");
 
-const shd_pbr = @import("../shaders/pbr.glsl.zig");
-const shd_depth = @import("../shaders/depth.glsl.zig");
-const shd_cluster = @import("../shaders/cluster.glsl.zig");
+const shd_pbr = @import("shd_pbr");
+const shd_depth = @import("shd_depth");
+const shd_cluster = @import("shd_cluster");
 
 const Vec3 = m3.Vec3;
 const Quat = m3.Quat;

@@ -50,6 +50,7 @@ pub const max_depth = 32;
 /// static bodies, so game code moves a kinematic body by writing `Body2D.velocity` and a teleport goes
 /// through `physics.teleport`.
 pub const Transform2D = struct {
+    pub const scene_dims = .@"2d";
     pos: Vec2 = .{},
     rot: f32 = 0,
     scale: Vec2 = .one,
@@ -327,6 +328,7 @@ pub const Mat4 = m3.Mat4;
 /// world position is `parent.pos + parent.rot * (local.pos * parent.scale)`, its rotation
 /// `parent.rot * local.rot` and its scale `parent.scale * local.scale`.
 pub const Transform3D = struct {
+    pub const scene_dims = .@"3d";
     pos: Vec3 = .{},
     rot: Quat = .{},
     scale: Vec3 = .one,
