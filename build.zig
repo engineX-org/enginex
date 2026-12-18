@@ -387,6 +387,30 @@ pub fn build(b: *std.Build) !void {
         test_hero3d_render.dependOn(&r.step);
     }
 
+    // Needs a window and a GPU too: MSAA and FXAA soften the silhouette of a block, and the editor's
+    // target preview follows the FXAA switch even when no view panel is visible.
+    const test_hero3d_aa = b.step("test-hero3d-aa", "Rendered checks of MSAA and FXAA and of the editor preview (window and GPU)");
+    {
+        var prev_aa: ?*std.Build.Step = null;
+        const cases = [_][]const []const u8{
+            &.{ "--aa-check", "--lockstep" },
+            &.{ "--editor", "--editor-aa-check" },
+            &.{ "--editor", "--editor-aa-check", "--editor-aa-focus=Game" },
+        };
+        for (cases) |args| {
+            if (std.mem.eql(u8, args[0], "--editor") and !opt_editor) continue;
+            const r = b.addRunArtifact(hero3d.exe);
+            r.setCwd(b.path("."));
+            r.addArgs(args);
+            if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+            r.has_side_effects = true;
+            r.expectExitCode(0);
+            if (prev_aa) |p| r.step.dependOn(p);
+            prev_aa = &r.step;
+            test_hero3d_aa.dependOn(&r.step);
+        }
+    }
+
     // The `enginex` command line: `zig build init -- --2d my_game`, or `zig build install` and put
     // zig-out/bin on the PATH for `enginex init --2d my_game`.
     const cli = b.addExecutable(.{ .name = "enginex", .root_module = b.createModule(.{
