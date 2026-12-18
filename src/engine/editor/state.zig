@@ -8,6 +8,10 @@ const host_mod = @import("host.zig");
 const console = @import("console.zig");
 const ig = @import("ig.zig");
 const focus = @import("focus.zig");
+const cam3 = @import("cam3.zig");
+const gizmo = @import("gizmo.zig");
+const m3 = @import("../math3d.zig");
+const transform = @import("../transform.zig");
 
 const Allocator = std.mem.Allocator;
 const Vec2 = m.Vec2;
@@ -35,6 +39,18 @@ pub const Options = struct {
     /// view with the context on and off for `editor_game_context_on.png` and `editor_game_context_off.png`,
     /// then quits.
     script: ?Script = null,
+    /// The same for a 3D scene (`--editor-shots=<dir>` of a 3D game).
+    script3: ?Script3 = null,
+};
+
+/// A scripted session on a 3D scene: shots of the Scene view without overlays, with a selection and
+/// each gizmo, with the overlays, and of the Game view with the overlays on and off, then quits.
+pub const Script3 = struct {
+    dir: []const u8,
+    /// A scene id with a model: selected for the gizmo shots.
+    select: u32,
+    /// A scene id of a light: selected for the overlay shot.
+    light: u32 = 0,
 };
 
 pub const Script = struct {
@@ -55,6 +71,29 @@ pub const Script = struct {
 pub const Hit = struct { sid: u32, z: i32, area: f32 };
 
 pub const Camera = focus.Camera;
+
+pub const CamDrag = enum { none, fly, orbit, pan };
+
+/// A 3D pick: the entity and the distance along the ray.
+pub const Hit3 = struct { sid: u32, t: f32, surface: bool = false };
+
+/// The transform gizmo while a handle is held. `mat` is the matrix ImGuizmo edits; it stays here
+/// between frames so that the drag does not feed on the rounding of what was written to the world.
+pub const GizmoDrag = struct {
+    active: bool = false,
+    sid: u32 = 0,
+    op: gizmo.Op = .translate,
+    mat: m3.Mat4 = m3.Mat4.identity,
+    start_world: transform.GlobalTransform3D = .{},
+    start_local: transform.Transform3D = .{},
+    parent: transform.GlobalTransform3D = .{},
+};
+
+/// The matrices of the 3D Scene view as the last frame drew it.
+pub const View3Frame = struct {
+    view: m3.Mat4 = m3.Mat4.identity,
+    proj: m3.Mat4 = m3.Mat4.identity,
+};
 
 /// Where the scene view is in the window, in ImGui's logical points.
 pub const Panel = struct {
@@ -105,6 +144,26 @@ pub const Editor = struct {
     tab_cams: std.ArrayList(?Camera) = .empty,
     scene: Panel = .{},
     game: Panel = .{},
+
+    /// The Scene view shows a 3D scene (`scene3.is3d`); set each frame.
+    is3d: bool = false,
+    /// The 3D editor camera: editor state, never saved into a scene.
+    cam3: cam3.Cam = .{},
+    cam3_move: cam3.Move = .{},
+    cam3_placed: bool = false,
+    tab_cams3: std.ArrayList(?cam3.Cam) = .empty,
+    /// A focus asked for while models were still loading; it runs once they are.
+    focus3: ?struct { sid: u32, fit: bool } = null,
+    gizmo_op: gizmo.Op = .translate,
+    /// Gizmo axes follow the world (true) or the entity (false).
+    gizmo_world: bool = true,
+    gz: GizmoDrag = .{},
+    view3: View3Frame = .{},
+    hits3: std.ArrayList(Hit3) = .empty,
+    /// The mouse drag that moves the 3D camera, from the press to the release.
+    cam_drag: CamDrag = .none,
+    /// The right mouse button is held in the Scene view: the camera flies.
+    flying: bool = false,
 
     grid: f32,
     show_grid: bool = true,

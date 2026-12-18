@@ -36,6 +36,10 @@ const inspector = @import("inspector.zig");
 const panels = @import("panels.zig");
 const viewport = @import("viewport.zig");
 const focus = @import("focus.zig");
+pub const gizmo = @import("gizmo.zig");
+pub const cam3 = @import("cam3.zig");
+const scene3 = @import("scene3.zig");
+const view3d = @import("view3d.zig");
 const tabs = @import("tabs.zig");
 const graph_panel = @import("graph_panel.zig");
 
@@ -72,6 +76,7 @@ pub fn run(g: app.Game, config: app.Config, opts: Options) u8 {
     var cfg = config;
     cfg.headless = false;
     cfg.lockstep = false;
+    cfg.loading_frame = false;
     return app.run(g, cfg);
 }
 
@@ -90,6 +95,8 @@ fn hookInit(ctx: *anyopaque) void {
 
     const io = ig.io();
     io.*.ConfigFlags |= c.ImGuiConfigFlags_DockingEnable | c.ImGuiConfigFlags_NavEnableKeyboard;
+    // The 3D Scene view has no widget to hold a drag, so a window moves by its title bar only.
+    io.*.ConfigWindowsMoveFromTitleBarOnly = true;
     // The layout of the panels is the user's, kept in the user data folder (platform/paths.zig).
     var pb: [512]u8 = undefined;
     const path = fileio.userPath(&pb, "imgui.ini");
@@ -119,6 +126,8 @@ fn hookShutdown(ctx: *anyopaque) void {
     for (e.textures.items) |s| e.gpa.free(s);
     e.textures.deinit(e.gpa);
     e.tab_cams.deinit(e.gpa);
+    e.tab_cams3.deinit(e.gpa);
+    e.hits3.deinit(e.gpa);
     e.items.deinit(e.gpa);
 }
 
@@ -171,15 +180,26 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
         .delta_time = dt,
         .dpi_scale = sapp.dpiScale(),
     });
+    view3d.beginFrame();
     e.frame_no += 1;
     focus.step(&e.cam, &e.cam_move, @floatCast(dt));
+    e.cam3_move.step(&e.cam3, @floatCast(dt));
     // World transforms follow the edits (a parent was moved, a drag), so the views draw them right.
-    if (e.doc.mode == .edit) transform.propagate(e.doc.world());
+    if (e.doc.mode == .edit) {
+        const w = e.doc.world();
+        transform.propagate(w);
+        if (w.resource(transform.Installed3D) != null) {
+            transform.ensureGlobals3D(w);
+            transform.propagate3D(w);
+        }
+    }
     tabs.applyRequests(e);
     runScript(e);
+    runScript3(e);
     // An edit ends when no widget holds it any more.
-    if (!c.igIsAnyItemActive() and e.drag == null) e.report("edit", e.doc.closeEdit());
+    if (!c.igIsAnyItemActive() and e.drag == null and !e.gz.active) e.report("edit", e.doc.closeEdit());
     e.doc.list(&e.items) catch {};
+    e.is3d = scene3.is3d(e);
     reportLoad(e);
     shortcuts(e);
     mainMenu(e);
@@ -288,6 +308,52 @@ fn runScript(e: *Editor) void {
     }
 }
 
+/// The 3D session of `Options.script3`. Frames count from `script_start`.
+fn runScript3(e: *Editor) void {
+    const sc = e.opts.script3 orelse return;
+    var pb: [600]u8 = undefined;
+    if (e.frame_no < script_start) return;
+    switch (e.frame_no - script_start) {
+        10 => {
+            e.show_grid = false;
+            e.show_outlines = false;
+            e.doc.select(null);
+        },
+        60 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor3d_normal.png", .{sc.dir}) catch return),
+        65 => {
+            e.doc.select(sc.select);
+            e.scroll_hierarchy_to = sc.select;
+            e.gizmo_op = .translate;
+            viewport.frameSelected(e);
+            e.cam3_move.finish(&e.cam3);
+        },
+        100 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor3d_translate.png", .{sc.dir}) catch return),
+        105 => e.gizmo_op = .rotate,
+        140 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor3d_rotate.png", .{sc.dir}) catch return),
+        145 => e.gizmo_op = .scale,
+        180 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor3d_scale.png", .{sc.dir}) catch return),
+        185 => {
+            e.gizmo_op = .translate;
+            e.show_grid = true;
+            e.show_outlines = true;
+            if (sc.light != 0) e.doc.select(sc.light);
+            const pv = e.cam3.pivot();
+            e.cam3.dist = 14;
+            e.cam3.eye = pv.sub(e.cam3.forward().scale(e.cam3.dist));
+        },
+        225 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor3d_overlays.png", .{sc.dir}) catch return),
+        230 => c.igSetWindowFocusStr("Game"),
+        260 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor3d_game_overlays_on.png", .{sc.dir}) catch return),
+        265 => {
+            e.show_grid = false;
+            e.show_outlines = false;
+        },
+        295 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor3d_game_overlays_off.png", .{sc.dir}) catch return),
+        320 => app.requestQuit(0),
+        else => {},
+    }
+}
+
 /// Warnings of the scene load go to the console, once per load.
 fn reportLoad(e: *Editor) void {
     const loaded = e.doc.refs().loaded;
@@ -309,6 +375,12 @@ fn shortcuts(e: *Editor) void {
     if (c.igIsKeyChordPressed(ig.ctrlChord(c.ImGuiKey_S))) saveScene(e);
     // F brings the selection to the middle of the Scene view and zooms to fit it.
     if (c.igIsKeyPressed(c.ImGuiKey_F) and !io.*.KeyCtrl and !io.*.KeySuper) viewport.frameSelected(e);
+    if (e.is3d and !e.flying and !io.*.KeyCtrl and !io.*.KeySuper and !io.*.KeyAlt) {
+        if (c.igIsKeyPressed(c.ImGuiKey_W)) e.gizmo_op = .translate;
+        if (c.igIsKeyPressed(c.ImGuiKey_E)) e.gizmo_op = .rotate;
+        if (c.igIsKeyPressed(c.ImGuiKey_R)) e.gizmo_op = .scale;
+        if (c.igIsKeyPressed(c.ImGuiKey_X)) e.gizmo_world = !e.gizmo_world;
+    }
     if (d.editable()) {
         if (c.igIsKeyChordPressed(ig.ctrlChord(c.ImGuiKey_D))) {
             if (d.selected) |s| {
@@ -426,11 +498,15 @@ fn toolbar(e: *Editor) void {
     c.igSameLine();
     c.igTextUnformatted("|");
     c.igSameLine();
-    _ = c.igCheckbox("Grid", &e.show_grid);
-    c.igSameLine();
-    c.igSetNextItemWidth(70);
-    _ = c.igDragFloatEx("##grid", &e.grid, 1, 1, 512, "%.0f", 0);
-    if (c.igIsItemHovered(0)) c.igSetTooltip("Grid step in world units. Hold Ctrl (Cmd) while dragging to snap to it.");
+    if (e.is3d) {
+        gizmoControls(e);
+    } else {
+        _ = c.igCheckbox("Grid", &e.show_grid);
+        c.igSameLine();
+        c.igSetNextItemWidth(70);
+        _ = c.igDragFloatEx("##grid", &e.grid, 1, 1, 512, "%.0f", 0);
+        if (c.igIsItemHovered(0)) c.igSetTooltip("Grid step in world units. Hold Ctrl (Cmd) while dragging to snap to it.");
+    }
     c.igSameLine();
     _ = c.igCheckbox("Snap", &e.snap_always);
     c.igSameLine();
@@ -450,6 +526,27 @@ fn toolbar(e: *Editor) void {
         c.igSameLine();
         ig.textColoredf(ig.v4(1, 0.82, 0.35, 1), "{s}", .{st});
     }
+}
+
+/// The 3D Scene view's tools: the gizmo mode (W, E, R), its space (X) and the grid.
+fn gizmoControls(e: *Editor) void {
+    const tools = [3]struct { op: gizmo.Op, label: [:0]const u8, tip: [:0]const u8 }{
+        .{ .op = .translate, .label = "Move##gizmo_move", .tip = "Move (W)" },
+        .{ .op = .rotate, .label = "Rotate##gizmo_rotate", .tip = "Rotate (E)" },
+        .{ .op = .scale, .label = "Scale##gizmo_scale", .tip = "Scale (R)" },
+    };
+    for (tools) |t| {
+        const on = e.gizmo_op == t.op;
+        if (on) c.igPushStyleColor(c.ImGuiCol_Button, c.igGetColorU32(c.ImGuiCol_ButtonActive));
+        if (c.igButton(t.label.ptr)) e.gizmo_op = t.op;
+        if (on) c.igPopStyleColor();
+        if (c.igIsItemHovered(0)) c.igSetTooltip(t.tip.ptr);
+        c.igSameLine();
+    }
+    if (c.igButton(if (e.gizmo_world) "Global##gizmo_space" else "Local##gizmo_space")) e.gizmo_world = !e.gizmo_world;
+    if (c.igIsItemHovered(0)) c.igSetTooltip("Gizmo axes follow the world or the entity (X). Hold Ctrl (Cmd) to snap.");
+    c.igSameLine();
+    _ = c.igCheckbox("Grid##grid3", &e.show_grid);
 }
 
 /// The context preview: a switch for all tabs, and a choice of scene when several instance the file.
@@ -565,4 +662,5 @@ fn postFrame(_: ?*anyopaque, shot: gfx.ShotTarget) void {
 
 test {
     _ = @import("tests.zig");
+    _ = @import("tests3d.zig");
 }

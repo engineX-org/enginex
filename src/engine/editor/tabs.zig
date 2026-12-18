@@ -5,12 +5,15 @@ const state = @import("state.zig");
 const viewport = @import("viewport.zig");
 const focus = @import("focus.zig");
 const doc_mod = @import("doc.zig");
+const scene3 = @import("scene3.zig");
 
 const Editor = state.Editor;
 
 fn rememberCamera(ed: *Editor, tab: usize) void {
     while (ed.tab_cams.items.len <= tab) ed.tab_cams.append(ed.gpa, null) catch return;
     ed.tab_cams.items[tab] = ed.cam;
+    while (ed.tab_cams3.items.len <= tab) ed.tab_cams3.append(ed.gpa, null) catch return;
+    ed.tab_cams3.items[tab] = if (ed.cam3_placed) ed.cam3 else null;
 }
 
 fn afterChange(ed: *Editor, from: usize) void {
@@ -18,11 +21,31 @@ fn afterChange(ed: *Editor, from: usize) void {
     ed.cam_move.cancel();
     rememberCamera(ed, from);
     const to = ed.doc.active_tab;
+    // The new tab's entities are not listed yet: ask the document what kind of view it needs.
+    ed.doc.list(&ed.items) catch {};
+    ed.is3d = scene3.is3d(ed);
+    ed.cam3_move.cancel();
+    ed.cam3_placed = false;
+    if (to < ed.tab_cams3.items.len) {
+        if (ed.tab_cams3.items[to]) |cam| {
+            ed.cam3 = cam;
+            ed.cam3_placed = true;
+        }
+    }
     if (to < ed.tab_cams.items.len) {
         if (ed.tab_cams.items[to]) |cam| {
             ed.cam = cam;
             return;
         }
+    }
+    if (ed.is3d) {
+        if (!ed.cam3_placed and ed.doc.selected != null) {
+            ed.cam3_placed = true;
+            ed.cam3 = @import("cam3.zig").firstView(null);
+            viewport.focusEntity(ed, ed.doc.selected.?, true);
+            ed.cam3_move.finish(&ed.cam3);
+        }
+        return;
     }
     // First time here: a prefab tab shows its one instance, framed; a scene tab starts on what it holds.
     if (ed.doc.selected) |s| {
@@ -55,6 +78,7 @@ pub fn close(ed: *Editor, i: usize) void {
     const from = ed.doc.active_tab;
     ed.report("close tab", ed.doc.closeTab(i));
     if (i < ed.tab_cams.items.len) _ = ed.tab_cams.orderedRemove(i);
+    if (i < ed.tab_cams3.items.len) _ = ed.tab_cams3.orderedRemove(i);
     if (ed.doc.active_tab != from or i == from) {
         ed.tab_sync = true;
         if (ed.doc.active_tab < ed.tab_cams.items.len) {
