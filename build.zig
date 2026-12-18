@@ -460,6 +460,20 @@ pub fn build(b: *std.Build) !void {
         test_hero3d_taa.dependOn(&r.step);
     }
 
+    // Needs a window and a GPU: FSR2 at half the render scale is closer to the picture at full scale than
+    // a bilinear resample, leaves no ghost, and starts again at a camera cut. Without compute shaders
+    // (OpenGL 4.1) it checks that the pass resamples and warns.
+    const test_hero3d_fsr2 = b.step("test-hero3d-fsr2", "Rendered check of FSR2 upscaling (window and GPU)");
+    {
+        const r = b.addRunArtifact(hero3d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--fsr2-check", "--lockstep" });
+        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_hero3d_fsr2.dependOn(&r.step);
+    }
+
     // The `enginex` command line: `zig build init -- --2d my_game`, or `zig build install` and put
     // zig-out/bin on the PATH for `enginex init --2d my_game`.
     const cli = b.addExecutable(.{ .name = "enginex", .root_module = b.createModule(.{

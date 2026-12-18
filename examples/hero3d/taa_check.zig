@@ -174,7 +174,7 @@ pub const Check = struct {
     }
 };
 
-fn setPass(name: []const u8, on: bool) void {
+pub fn setPass(name: []const u8, on: bool) void {
     const h = gfx.graphHost() orelse return;
     for (h.parsed.graph.passes, 0..) |p, i| {
         if (std.mem.eql(u8, p.name, name)) _ = h.setEnabled(i, on);
@@ -188,12 +188,12 @@ fn setScale(scale: f32, resample: bool) void {
     setPass("resample", resample);
 }
 
-fn place(sim: *game.Sim, at: Vec3) void {
+pub fn place(sim: *game.Sim, at: Vec3) void {
     const ent = game.byName(&sim.world, "mover") orelse return;
     sim.world.get(tr.Transform3D, ent).?.pos = at;
 }
 
-fn pixelOf(vp: m3.Mat4, at: Vec3, img: gfx.Rgba) [2]i32 {
+pub fn pixelOf(vp: m3.Mat4, at: Vec3, img: gfx.Rgba) [2]i32 {
     const clip = vp.transform4(at);
     return .{
         @intFromFloat((clip.x / clip.w * 0.5 + 0.5) * @as(f32, @floatFromInt(img.w))),
@@ -202,7 +202,7 @@ fn pixelOf(vp: m3.Mat4, at: Vec3, img: gfx.Rgba) [2]i32 {
 }
 
 /// Mean colour (0..255) of the 25 x 25 pixels around `at`.
-fn mean(img: gfx.Rgba, at: [2]i32) [3]f32 {
+pub fn mean(img: gfx.Rgba, at: [2]i32) [3]f32 {
     var sum = [3]f32{ 0, 0, 0 };
     var n: f32 = 0;
     var j: i32 = -12;
@@ -220,6 +220,6 @@ fn mean(img: gfx.Rgba, at: [2]i32) [3]f32 {
 }
 
 /// The largest difference of a channel, in levels.
-fn diff(a: [3]f32, b: [3]f32) f32 {
+pub fn diff(a: [3]f32, b: [3]f32) f32 {
     return @max(@abs(a[0] - b[0]), @max(@abs(a[1] - b[1]), @abs(a[2] - b[2])));
 }
