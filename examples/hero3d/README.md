@@ -45,6 +45,7 @@ zig build -Doptimize=ReleaseFast hero3d -- --bench=out.json --frames=600
 | `--scale=N` | With `--lockstep` and a shot or a rendered check: pixels per point of the offscreen image (default 1). |
 | `--unthrottled` | With `--no-vsync` on macOS: render as fast as the GPU allows (for GPU timing). |
 | `--msaa=1\|2\|4\|8`, `--fxaa`, `--no-fxaa` | Samples of the `hdr` and `depth` targets and the `fxaa` pass, over what `hero3d.zon` says (it has 4x MSAA, FXAA off). |
+| `--taa`, `--render-scale=<f>`, `--debug=velocity` | Load `hero3d_aa.zon`: temporal antialiasing (no MSAA unless `--msaa`), the scene at `f` times the window size with a resample pass (Lanczos down, sharpened bilinear up), the velocity target as colour. |
 | `--no-ssao`, `--no-fog` | Switch the ambient occlusion passes off in the graph, and fog off in the scene, to compare or time them. |
 | `--shot=/abs/file.png` | Saves a screenshot. |
 | `--view=orbit\|fp`, `--yaw`, `--pitch`, `--distance`, `--hero-at=x,z` | The starting view. |
@@ -57,6 +58,7 @@ zig build -Doptimize=ReleaseFast hero3d -- --bench=out.json --frames=600
 | `--point-shadow-check` | Window check that point light shadows darken the ground. |
 | `--fx-check` | Window check that ambient occlusion darkens a crease and fog tints a far block. |
 | `--aa-check` | Window check that MSAA and FXAA soften the edges of a block. |
+| `--taa-check` | Window check of temporal antialiasing, ghosting, the velocity view and the render scale. |
 | `--editor --editor-aa-check` | Editor check that the Render Graph panel's preview follows the FXAA switch. Takes `--editor-aa-focus=Game` and `--editor-aa-shot=<dir>`. |
 | `--bench=<out.json>` | Writes a profiler report. Takes `--frames=N` and `--warmup=N`. |
 | `--report-startup` | Prints where launch time goes. |
@@ -70,6 +72,7 @@ zig build hero3d-hash          # print the hashes, to compare machines
 zig build test-hero3d-render   # window and GPU: point light shadows in screenshots
 zig build test-hero3d-fx       # window and GPU: ambient occlusion and fog in screenshots
 zig build test-hero3d-aa       # window and GPU: MSAA and FXAA in screenshots, and the editor preview
+zig build test-hero3d-taa      # window and GPU: temporal antialiasing, velocity and render scale in screenshots
 ```
 
 `-Dart=<dir>` points these steps at another asset folder.

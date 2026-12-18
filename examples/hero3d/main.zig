@@ -20,6 +20,8 @@
 //! Options: --view=orbit|fp --yaw=<rad> --pitch=<rad> --distance=<m> --hero-at=<x>,<z> --debug=<name>
 //! --cluster=cpu|gpu --no-shadows --no-vsync --unthrottled (macOS, with --no-vsync) --scene=<file> --graph=<file>
 //! --report-startup --workers=<n> --msaa=1|2|4|8 (samples of the hdr and depth targets) --fxaa | --no-fxaa
+//! --taa (temporal antialiasing, no MSAA unless --msaa) --render-scale=<f> (0.25 to 4: below 1 renders smaller and scales
+//! up, above 1 supersamples) --debug=velocity: these load hero3d_aa.zon, which hero3d.zon does not have the passes for
 //! The assets are in `assets/` next to this file. `--assets=<folder>` or the HERO3D_ART environment variable
 //! points at another folder.
 const std = @import("std");
@@ -33,6 +35,7 @@ const point_shadow_check = @import("point_shadow_check.zig");
 const aa_check = @import("aa_check.zig");
 const env_check = @import("env_check.zig");
 const fx_check = @import("fx_check.zig");
+const taa_check = @import("taa_check.zig");
 const editor_aa_check = @import("editor_aa_check.zig");
 var editor_aa: editor_aa_check.Check = .{};
 const prof = e.profiler;
@@ -94,6 +97,12 @@ var run_frames: u32 = 0;
 /// `--msaa` and `--fxaa` / `--no-fxaa`, applied to the render graph once it is running.
 var opt_msaa: ?u8 = null;
 var opt_fxaa: ?bool = null;
+/// `--taa`, `--render-scale=<f>` and `--debug=velocity` need the passes of hero3d_aa.zon.
+var opt_taa = false;
+var opt_render_scale: ?f32 = null;
+var opt_velocity_view = false;
+var aa_graph = false;
+var taa_checker: ?taa_check.Check = null;
 var self_failed = false;
 var scene_override: ?[:0]const u8 = null;
 var start_fp = false;
@@ -228,12 +237,14 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
     if (frames == 1) {
         setAntialiasing(opt_msaa, opt_fxaa);
         applyEffectFlags();
+        applyAaOptions();
     }
     if (run_frames != 0 and frames >= run_frames) e.app.requestQuit(0);
     if (point_check) |*pc| if (pc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (aa_checker) |*ac| if (ac.step(frames, tick_count)) |code| e.app.requestQuit(code);
     if (env_checker) |*ec| if (ec.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (fx_checker) |*fc| if (fc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
+    if (taa_checker) |*tc| if (tc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (shot_path) |p| {
         // A shot waits for the simulation, not for a frame count: frames can outrun ticks at launch.
         if (shot_frame_at == 0 and tick_count >= shot_tick and frames > 2) {
@@ -261,6 +272,24 @@ fn setAntialiasing(samples: ?u8, fxaa: ?bool) void {
     if (fxaa) |on| for (h.parsed.graph.passes, 0..) |p, i| {
         if (std.mem.eql(u8, p.name, "fxaa")) _ = h.setEnabled(i, on);
     };
+}
+
+fn setPass(h: anytype, name: []const u8, on: bool) void {
+    for (h.parsed.graph.passes, 0..) |p, i| {
+        if (std.mem.eql(u8, p.name, name)) _ = h.setEnabled(i, on);
+    }
+}
+
+/// `--taa`, `--render-scale` and `--debug=velocity` on hero3d_aa.zon, as the Render Graph panel would set them.
+fn applyAaOptions() void {
+    if (!aa_graph) return;
+    const h = gfx.graphHost() orelse return;
+    setPass(h, "taa", opt_taa);
+    if (opt_render_scale) |s| {
+        if (!h.setRenderScale(s)) std.debug.print("hero3d: --render-scale={d}: out of range\n", .{s});
+        setPass(h, "resample", true);
+    }
+    if (opt_velocity_view) setPass(h, "velocity_view", true);
 }
 
 /// `--no-ssao` and `--no-fog`: the passes of ambient occlusion off in the graph, fog off in the scene.
@@ -527,6 +556,18 @@ pub fn main(init_: std.process.Init) !void {
     opt_no_fog = hasFlag(args, "no-fog");
     if (hasFlag(args, "fxaa")) opt_fxaa = true;
     if (hasFlag(args, "no-fxaa")) opt_fxaa = false;
+    opt_taa = hasFlag(args, "taa");
+    opt_render_scale = argFloat(args, "render-scale");
+    opt_velocity_view = if (argValue(args, "debug")) |d| std.mem.eql(u8, d, "velocity") else false;
+    if (hasFlag(args, "taa-check")) {
+        if (headless) {
+            std.debug.print("hero3d: --taa-check needs a window\n", .{});
+            std.process.exit(2);
+        }
+        taa_checker = .{};
+        scene_override = taa_check.scene_text;
+    }
+    aa_graph = opt_taa or opt_render_scale != null or opt_velocity_view or taa_checker != null;
     if (argValue(args, "scene")) |p| {
         if (e.fileio.readFile(p)) |bytes| {
             defer e.fileio.alloc.free(bytes);
@@ -599,7 +640,7 @@ pub fn main(init_: std.process.Init) !void {
         .headless = headless,
         .bench = bench,
         .lockstep = hasFlag(args, "lockstep"),
-        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "fx-check")))
+        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check")))
             .{ width * @as(i32, @intCast(argInt(args, "scale", 1))), height * @as(i32, @intCast(argInt(args, "scale", 1))) }
         else
             null,
@@ -611,16 +652,19 @@ pub fn main(init_: std.process.Init) !void {
         .vsync = !hasFlag(args, "no-vsync"),
         .unthrottled = hasFlag(args, "unthrottled"),
         .render_graph = .{
-            .name = "hero3d.zon",
-            .embedded = @embedFile("hero3d.zon"),
+            .name = if (aa_graph) "hero3d_aa.zon" else "hero3d.zon",
+            .embedded = if (aa_graph) @embedFile("hero3d_aa.zon") else @embedFile("hero3d.zon"),
             .materials = &.{
+                .{ .name = "materials/taa.material", .text = @embedFile("materials/taa.material") },
+                .{ .name = "materials/resample.material", .text = @embedFile("materials/resample.material") },
+                .{ .name = "materials/velocity_view.material", .text = @embedFile("materials/velocity_view.material") },
                 .{ .name = "materials/pbr.material", .text = @embedFile("materials/pbr.material") },
                 .{ .name = "materials/pbr_skinned.material", .text = @embedFile("materials/pbr_skinned.material") },
                 .{ .name = "materials/tonemap.material", .text = @embedFile("materials/tonemap.material") },
                 .{ .name = "materials/ssao.material", .text = @embedFile("materials/ssao.material") },
                 .{ .name = "materials/ssao_blur.material", .text = @embedFile("materials/ssao_blur.material") },
             },
-            .path = if (argValue(args, "graph")) |g| g else e.fileio.project_dir ++ "/hero3d.zon",
+            .path = if (argValue(args, "graph")) |g| g else if (aa_graph) e.fileio.project_dir ++ "/hero3d_aa.zon" else e.fileio.project_dir ++ "/hero3d.zon",
         },
     };
     if (comptime e.build_options.editor) {
