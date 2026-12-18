@@ -43,6 +43,7 @@ pub const Host = host.Host;
 pub const SceneRefs = host.SceneRefs;
 pub const Rebuild = host.Rebuild;
 pub const ContextRequest = context.Request;
+pub const DrawStyle = context.DrawStyle;
 pub const Shape = host.Shape;
 pub const ShapeKind = host.ShapeKind;
 pub const ShapeList = host.ShapeList;
@@ -65,6 +66,7 @@ pub fn run(g: app.Game, config: app.Config, opts: Options) u8 {
         .event = hookEvent,
         .ticking = hookTicking,
         .frame = hookFrame,
+        .after_render = hookAfterRender,
         .logger = .{ .func = console.sokolLog },
     };
     var cfg = config;
@@ -153,6 +155,13 @@ fn hookEvent(ctx: *anyopaque, ev: *const sapp.Event) bool {
 }
 
 // ---------------------------------------------------------------------------- a frame
+
+/// The context preview joins the world canvas the game just recorded; only the Scene view draws it.
+fn hookAfterRender(ctx: *anyopaque) void {
+    const e = self(ctx);
+    const cx = e.doc.context orelse return;
+    cx.draw(e.opts.host, gfx.layer(e.opts.world_layer));
+}
 
 fn hookFrame(ctx: *anyopaque, dt: f64) void {
     const e = self(ctx);
@@ -264,8 +273,17 @@ fn runScript(e: *Editor) void {
         385 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor_subscene_alone.png", .{sc.dir}) catch return),
         390 => e.doc.setContextOn(true),
         435 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor_subscene_context.png", .{sc.dir}) catch return),
-        440 => tabs.switchTo(e, 0),
-        465 => app.requestQuit(0),
+        // The Game view with the context on and off: the two pictures are the same.
+        440 => c.igSetWindowFocusStr("Game"),
+        465 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor_game_context_on.png", .{sc.dir}) catch return),
+        470 => e.doc.setContextOn(false),
+        495 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor_game_context_off.png", .{sc.dir}) catch return),
+        500 => {
+            e.doc.setContextOn(true);
+            c.igSetWindowFocusStr("Scene");
+        },
+        505 => tabs.switchTo(e, 0),
+        530 => app.requestQuit(0),
         else => {},
     }
 }

@@ -148,29 +148,52 @@ fn finalize(g: *Game, res: *const scene.LoadResult) void {
     g.fg = Foreground.setup(specs.items);
 }
 
-/// What the editor's context preview needs of a loaded scene, and nothing of the game's own state:
-/// pixel rectangles of solids and hazards, sprites, and the terrain's shapes. The rectangles of
-/// backdrops go to `backdrops`.
-pub fn finalizeContext(w: *ecs.World, res: *const scene.LoadResult, backdrops: *std.ArrayList(Rect)) void {
+/// Builds a scene that is only held for the editor's context preview (`editor_context.zig`), in `w`
+/// (loaded as `res`), as the game builds its own: solids' and hazards' rectangles, sprites, enemies in
+/// their spawn pose, terrain shapes, backdrops, the hollow and the bridge's planks. What the game
+/// itself keeps (zones, spawn points, the hero) is not touched; the facts that drawing reads go to `f`.
+pub fn finalizeContext(w: *ecs.World, res: *const scene.LoadResult, f: *Facts) void {
     var specs: std.ArrayList(@import("terrain.zig").Spec) = .empty;
     defer specs.deinit(alloc);
     var terrain_ents: std.ArrayList(ecs.Entity) = .empty;
     defer terrain_ents.deinit(alloc);
     for (res.entities) |ent| {
         if (w.get(comps.Solid, ent)) |s| {
-            s.rect = level.rpx(s.tiles);
+            const r = level.rpx(s.tiles);
+            s.rect = r;
             if (w.get(comps.Terrain, ent)) |t| {
                 specs.append(alloc, .{ .r = s.tiles, .style = terrain_mod.style(t.style) }) catch @panic("oom");
                 terrain_ents.append(alloc, ent) catch @panic("oom");
             }
+            if (w.get(comps.Breakable, ent)) |b| b.rect = r;
+            if (w.has(comps.Bridge, ent)) f.bridge = r;
         }
         if (w.get(comps.Hazard, ent)) |h| h.rect = level.rpx(h.tiles);
         if (w.get(comps.Sprite, ent)) |sp| finalizeSprite(sp);
-        if (w.get(comps.Backdrop, ent)) |b| backdrops.append(alloc, level.rpx(b.rect)) catch @panic("oom");
+        if (w.get(Enemy, ent)) |en| makeEnemy(w, ent, en, 0);
+        if (w.get(comps.Backdrop, ent)) |b| {
+            if (f.backdrop_n < f.backdrops.len) {
+                f.backdrops[f.backdrop_n] = level.rpx(b.rect);
+                f.backdrop_n += 1;
+            }
+        }
+        if (w.get(comps.Hollow, ent)) |h| f.hollow = level.rpx(h.rect);
     }
     var terrain = Terrain.setup(specs.items);
     defer terrain.shapes.deinit(alloc);
     for (terrain_ents.items, terrain.shapes.items) |ent, shape| w.get(comps.TerrainArt, ent).?.* = shape;
+    // The rope bridge's planks, as `spawnPlanks` makes them.
+    const r = f.bridge;
+    const n: usize = @intFromFloat(r.size.x / 22.0);
+    const nf: f32 = @floatFromInt(n);
+    for (0..n) |k| {
+        const kf: f32 = @floatFromInt(k);
+        const t = Transform2D{ .pos = v2(r.pos.x + kf * (r.size.x / nf), r.pos.y) };
+        _ = w.spawn(.{ t, comps.GlobalTransform2D.of(t), comps.Plank{
+            .w = r.size.x / nf - 3.0,
+            .color = if (k % 2 == 0) Color.hex("6b5a49") else Color.hex("5d4e40"),
+        } });
+    }
 }
 
 /// The world position of an entity from the local transforms up its chain (the globals are not
@@ -214,9 +237,19 @@ pub fn finalizeSprite(sp: *comps.Sprite) void {
 pub fn finalizeEnemy(g: *Game, ent: ecs.Entity, en: *Enemy) void {
     const w = &g.world;
     const authored = en.*;
-    const at = worldPos(w, ent);
-    var made = Enemy.create(g.next_enemy_id, authored.kind, at);
+    makeEnemy(w, ent, en, g.next_enemy_id);
     g.next_enemy_id += 1;
+    if (!authored.hostile and g.ally_n < g.ally_ids.len) {
+        g.ally_ids[g.ally_n] = en.id;
+        g.ally_n += 1;
+    }
+}
+
+/// The authored enemy of the scene becomes the game's: its state, first animation frame and body.
+fn makeEnemy(w: *ecs.World, ent: ecs.Entity, en: *Enemy, id: u32) void {
+    const authored = en.*;
+    const at = worldPos(w, ent);
+    var made = Enemy.create(id, authored.kind, at);
     made.patrol_range = authored.patrol_range;
     made.hostile = authored.hostile;
     made.barks_aggro = authored.barks_aggro;
@@ -226,10 +259,6 @@ pub fn finalizeEnemy(g: *Game, ent: ecs.Entity, en: *Enemy) void {
     const c = w.get(comps.Collider, ent).?;
     c.shape = Enemy.shape(authored.kind);
     c.layer = .enemy;
-    if (!authored.hostile and g.ally_n < g.ally_ids.len) {
-        g.ally_ids[g.ally_n] = made.id;
-        g.ally_n += 1;
-    }
 }
 
 /// The rope bridge's planks: one per 22 px, alternating colours. They follow the bridge's rectangle.

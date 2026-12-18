@@ -22,6 +22,7 @@ const fileio = @import("../fileio.zig");
 const fields = @import("fields.zig");
 const console = @import("console.zig");
 const host_mod = @import("host.zig");
+const context_mod = @import("context.zig");
 const sokol_time = @import("sokol").time;
 const transform = @import("../transform.zig");
 
@@ -163,8 +164,8 @@ pub const Doc = struct {
     files_changed: bool = false,
     /// Whether tabs show their context scene (the toolbar's Context switch).
     context_on: bool = true,
-    /// A context scene is with the game now.
-    context_applied: bool = false,
+    /// The context scene of the active tab, built (`context.zig`), or null.
+    context: ?*context_mod.Context = null,
     /// Scene files this document wrote (a selection saved as a scene), served before the game's
     /// source so the next rebuild sees them whether or not the source is the disk.
     written: std.ArrayList(scene.EmbeddedFile) = .empty,
@@ -183,10 +184,7 @@ pub const Doc = struct {
     }
 
     pub fn deinit(d: *Doc) void {
-        if (d.context_applied) {
-            if (d.host.context) |f| f(d.host.ctx, null);
-            d.context_applied = false;
-        }
+        d.dropContext();
         d.written.deinit(d.gpa);
         d.clearStack(&d.undo_stack);
         d.clearStack(&d.redo_stack);
@@ -1251,24 +1249,24 @@ pub const Doc = struct {
         d.applyContext();
     }
 
-    /// Hands the game the context of the active tab, or takes it away.
+    fn dropContext(d: *Doc) void {
+        if (d.context) |c| c.destroy(d.host);
+        d.context = null;
+    }
+
+    /// Builds the context of the active tab, or drops it.
     fn applyContext(d: *Doc) void {
-        const f = d.host.context orelse return;
-        const want: ?[]const u8 = if (d.context_on and d.tabKind(d.active_tab) == .scene) d.tabContext() else null;
-        const path = want orelse {
-            if (d.context_applied) f(d.host.ctx, null);
-            d.context_applied = false;
-            return;
-        };
+        d.dropContext();
+        const path: []const u8 = (if (d.context_on and d.tabKind(d.active_tab) == .scene) d.tabContext() else null) orelse return;
         const bytes = d.refs().prefabs.source.read(d.gpa, path) orelse {
             console.warn("{s}: context scene not found", .{path});
-            if (d.context_applied) f(d.host.ctx, null);
-            d.context_applied = false;
             return;
         };
         defer d.gpa.free(bytes);
-        f(d.host.ctx, .{ .bytes = bytes, .hide = d.activePath(), .path = path });
-        d.context_applied = true;
+        d.context = context_mod.Context.create(d.gpa, d.host, .{ .bytes = bytes, .hide = d.activePath(), .path = path }) catch |err| {
+            console.warn("{s}: no context preview ({s})", .{ path, @errorName(err) });
+            return;
+        };
     }
 
     /// Closes tab `i` (not the first). Unsaved edits of the tab are dropped.

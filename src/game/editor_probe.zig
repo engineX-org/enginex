@@ -151,6 +151,7 @@ pub fn run(g: *Game) u8 {
 
     checkRows(&d);
     checkSubScenes(g, &d, file);
+    checkContext(g, &d);
 
     if (failures == 0) std.debug.print("editor probe: ok\n", .{});
     return if (failures == 0) 0 else 1;
@@ -216,4 +217,60 @@ fn checkSubScenes(g: *Game, d: *editor.Doc, chapter: []const u8) void {
         d.switchTab(0) catch check(false, "back to the chapter");
         same(d, chapter, "the chapter is unchanged after a visit to a sub-scene");
     }
+}
+
+/// A digest of what a canvas holds that the Game view draws: every command that is not the context's,
+/// with its vertices.
+fn digest(cv: *e.gfx.Canvas) struct { cmds: usize, hash: u64, context: usize } {
+    var h = std.hash.Wyhash.init(0);
+    var n: usize = 0;
+    var ctx: usize = 0;
+    for (cv.cmds.items) |cmd| {
+        if (cmd.context) {
+            ctx += 1;
+            continue;
+        }
+        n += 1;
+        h.update(std.mem.asBytes(&cmd.z));
+        h.update(std.mem.asBytes(&cmd.seq));
+        h.update(std.mem.asBytes(&cmd.view.id));
+        h.update(std.mem.asBytes(&cmd.count));
+        if (cmd.effect == 0) h.update(std.mem.sliceAsBytes(cv.verts.items[cmd.first..][0..cmd.count]));
+    }
+    return .{ .cmds = n, .hash = h.final(), .context = ctx };
+}
+
+/// The context preview of a sub-scene's tab: the editor builds the parent scene in a world of its own,
+/// Courier draws all of it through `render.zig` (terrain, sprites, enemies, lights), and the frame the
+/// Game view draws is the same with the context on and off.
+fn checkContext(g: *Game, d: *editor.Doc) void {
+    const render = @import("render.zig");
+    _ = d.openTab("scenes/mine.scene") catch return check(false, "open mine.scene");
+    const cx = d.context orelse return check(false, "a sub-scene tab has a context");
+    const host = editor.Host.from(Game, g);
+    const cv = e.gfx.layer("world");
+
+    // Without the context: what the game records.
+    e.gfx.beginFrame();
+    g.render(0.5);
+    const off = digest(cv);
+    const lights_off = e.gfx.lights.items.len;
+    check(off.context == 0 and off.cmds > 0, "a frame without the editor's context has none of its commands");
+
+    // With it: the game's commands and lights are the same, the context adds its own.
+    e.gfx.beginFrame();
+    g.render(0.5);
+    cx.draw(host, cv);
+    const on = digest(cv);
+    check(on.cmds == off.cmds and on.hash == off.hash, "the game's own commands are the same with the context on");
+    var own_lights: usize = 0;
+    for (e.gfx.lights.items) |l| own_lights += @intFromBool(!l.context);
+    check(own_lights == lights_off, "the game's own lights are the same with the context on");
+    check(on.context > 0, "the context records commands");
+    check(render.context_drawn.terrain > 0, "the context draws terrain");
+    check(render.context_drawn.sprites > 0, "the context draws props");
+    check(render.context_drawn.enemies > 0, "the context draws enemies");
+    check(render.context_drawn.lights > 0, "the context has lights");
+    check(e.gfx.occluders_context.items.len > 0, "the context has shadow casters");
+    d.switchTab(0) catch check(false, "back to the chapter");
 }

@@ -14,6 +14,7 @@ const fields = @import("fields.zig");
 const focus = @import("focus.zig");
 const editor_ids = @import("id_check.zig");
 const context_mod = @import("context.zig");
+const gfx = @import("../gfx.zig");
 
 const alloc = std.testing.allocator;
 const Entity = ecs.Entity;
@@ -233,14 +234,6 @@ const Game = struct {
     finalized: u32 = 0,
     reloads: u32 = 0,
     played: u32 = 0,
-    /// The context scene the document handed over (`editorContext`): its path, the file it leaves out
-    /// and the length of its text; `ctx_on` is false after the document took it back.
-    ctx_on: bool = false,
-    ctx_path: [64]u8 = undefined,
-    ctx_path_len: usize = 0,
-    ctx_hide: [64]u8 = undefined,
-    ctx_hide_len: usize = 0,
-    ctx_bytes: usize = 0,
 
     fn create(g: *Game, text: []const u8) !void {
         g.world = try ecs.World.init(alloc, .{ .threads = 0 });
@@ -314,17 +307,10 @@ const Game = struct {
     pub fn editorPlay(g: *Game) void {
         g.played += 1;
     }
-    pub fn editorContext(g: *Game, req: ?context_mod.Request) void {
-        const r = req orelse {
-            g.ctx_on = false;
-            return;
-        };
-        g.ctx_on = true;
-        g.ctx_path_len = r.path.len;
-        @memcpy(g.ctx_path[0..r.path.len], r.path);
-        g.ctx_hide_len = r.hide.len;
-        @memcpy(g.ctx_hide[0..r.hide.len], r.hide);
-        g.ctx_bytes = r.bytes.len;
+    /// Outlines in another world, for the context preview: the same as `editorShapes`.
+    pub fn editorShapesIn(g: *Game, w: *ecs.World, e: Entity, out: *host_mod.ShapeList) void {
+        _ = g;
+        if (w.get(Wall, e)) |wl| out.add(.{ .kind = .collider, .geom = .{ .rect = wl.rect } });
     }
 };
 
@@ -1218,22 +1204,24 @@ test "editor: saving a scene opened from the Hierarchy updates its instances exc
 
 const prefab_root = doc_mod.prefab_root_id;
 
-test "editor: a sub-scene's tab shows its parent scene as a context that the document hands to the game and never saves" {
+test "editor: a sub-scene's tab shows its parent scene as a context the editor builds and draws, never in the document" {
     var f = try Fixture.initDisk();
     defer f.deinit();
     // The scene instances cluster.scene, at (640, 480); the file is on disk for the search.
-    const inst = try f.doc.instantiatePrefab("scenes/cluster.scene", .{ .x = 640, .y = 480 });
+    _ = try f.doc.instantiatePrefab("scenes/cluster.scene", .{ .x = 640, .y = 480 });
     try f.doc.save();
     const parent_text = try f.text();
     defer alloc.free(parent_text);
-    try std.testing.expect(!f.game.ctx_on);
+    try std.testing.expect(f.doc.context == null);
 
     _ = try f.doc.openTab("scenes/cluster.scene");
     try std.testing.expectEqualStrings("scenes/t.scene", f.doc.tabContext().?);
-    try std.testing.expect(f.game.ctx_on);
-    try std.testing.expectEqualStrings("scenes/t.scene", f.game.ctx_path[0..f.game.ctx_path_len]);
-    try std.testing.expectEqualStrings("scenes/cluster.scene", f.game.ctx_hide[0..f.game.ctx_hide_len]);
-    try std.testing.expectEqual(parent_text.len, f.game.ctx_bytes);
+    const cx = f.doc.context.?;
+    // Built by the editor for a game that has no context code: the parent's own entities, without the
+    // instance of the edited file.
+    try std.testing.expectEqualStrings("scenes/t.scene", cx.path);
+    try std.testing.expectEqual(@as(usize, 5), cx.world.entityCount());
+    try std.testing.expectEqual(@as(f32, 630), cx.offset.x);
     // The tab is exactly its file: two entities, the context's are in no list of the document.
     try std.testing.expectEqual(@as(usize, 2), f.game.loaded.entities.len);
     var items: std.ArrayList(Doc.Item) = .empty;
@@ -1241,22 +1229,39 @@ test "editor: a sub-scene's tab shows its parent scene as a context that the doc
     try f.doc.list(&items);
     try std.testing.expectEqual(@as(usize, 2), items.items.len);
 
+    // Drawn with what the editor knows of any game (the outlines the game gives, else a marker): the
+    // commands are the Scene view's alone, behind the scene's, and the canvas is left as it was.
+    var cv: gfx.Canvas = .{};
+    defer {
+        cv.verts.deinit(fileio.alloc);
+        cv.cmds.deinit(fileio.alloc);
+        cv.fx_params.deinit(fileio.alloc);
+    }
+    cv.z = 4;
+    cx.draw(host_mod.Host.from(Game, f.game), &cv);
+    try std.testing.expect(cv.cmds.items.len > 0);
+    for (cv.cmds.items) |cmd| {
+        try std.testing.expect(cmd.context);
+        try std.testing.expect(cmd.z <= context_mod.z_back + 4);
+    }
+    try std.testing.expect(!cv.context and cv.z == 4 and cv.z_bias == 0);
+
     // The switch turns it off and on; the main scene and a prefab tab have none.
     f.doc.setContextOn(false);
-    try std.testing.expect(!f.game.ctx_on);
+    try std.testing.expect(f.doc.context == null);
     f.doc.setContextOn(true);
-    try std.testing.expect(f.game.ctx_on);
+    try std.testing.expect(f.doc.context != null);
     try f.doc.switchTab(0);
-    try std.testing.expect(!f.game.ctx_on);
+    try std.testing.expect(f.doc.context == null);
     _ = try f.doc.openTab("prefabs/torch.scene");
-    try std.testing.expect(!f.game.ctx_on);
+    try std.testing.expect(f.doc.context == null);
     try f.doc.switchTab(1);
-    try std.testing.expect(f.game.ctx_on);
+    try std.testing.expect(f.doc.context != null);
     try f.doc.setTabContext(null);
-    try std.testing.expect(!f.game.ctx_on);
+    try std.testing.expect(f.doc.context == null);
     try std.testing.expectError(error.NoSuchTab, f.doc.setTabContext("scenes/nowhere.scene"));
     try f.doc.setTabContext("scenes/t.scene");
-    try std.testing.expect(f.game.ctx_on);
+    try std.testing.expect(f.doc.context != null);
 
     // Saving the tab writes that file and no byte of the context.
     try f.doc.setField(2, "Lamp", "energy", @as(f32, 8));
@@ -1264,14 +1269,16 @@ test "editor: a sub-scene's tab shows its parent scene as a context that the doc
     const after = try readDisk("scenes/t.scene");
     defer fileio.alloc.free(after);
     try std.testing.expectEqualStrings(parent_text, after);
+}
 
-    // `leaveOut` on the parent's world: the instance and its nodes go, and the offset says where the
-    // file's root sits in the parent (the instance at 640,480; the file puts the root at 10,10).
-    try f.doc.switchTab(0);
+test "editor: leaving an instance out of a context says where its file sits in the parent" {
+    var f = try Fixture.initDisk();
+    defer f.deinit();
+    _ = try f.doc.instantiatePrefab("scenes/cluster.scene", .{ .x = 640, .y = 480 });
+    // The instance is at 640,480; the file puts the root at 10,10.
     const before = f.game.world.entityCount();
     const off = context_mod.leaveOut(&f.game.world, &f.game.prefabs, "scenes/cluster.scene");
     try std.testing.expectEqual(@as(f32, 630), off.x);
     try std.testing.expectEqual(@as(f32, 470), off.y);
     try std.testing.expectEqual(before - 2, f.game.world.entityCount());
-    _ = inst;
 }

@@ -82,6 +82,9 @@ pub const EditorHooks = struct {
     ticking: *const fn (ctx: *anyopaque) bool,
     /// Once per frame after `gfx.beginFrame` and before the game records its frame: builds the interface.
     frame: *const fn (ctx: *anyopaque, dt: f64) void,
+    /// Once per frame after the game recorded its frame and before it is drawn: the editor adds what only
+    /// its views show (the context preview).
+    after_render: *const fn (ctx: *anyopaque) void,
     logger: sokol.app.Logger = .{},
 };
 pub var editor_hooks: ?EditorHooks = null;
@@ -251,6 +254,7 @@ fn frameCb() callconv(.c) void {
     if (editor_hooks) |h| h.frame(h.ctx, dt);
     // Lockstep draws the state of the tick that just ran, not a blend with the one before.
     game.render(game.ctx, if (cfg.lockstep or !ticking) 1.0 else @floatCast(acc / TICK), @floatCast(dt));
+    if (editor_hooks) |h| h.after_render(h.ctx);
     zr.end();
     const zs = prof.zone("render.submit");
     gfx.endFrame();

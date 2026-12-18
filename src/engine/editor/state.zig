@@ -22,6 +22,8 @@ pub const Options = struct {
     new_entity_components: []const []const u8 = &.{"Transform2D"},
     /// World units between grid lines of the scene view, and the step of snapping.
     grid: f32 = 16,
+    /// The render graph layer the game's world is drawn into: the context preview joins it.
+    world_layer: []const u8 = "world",
     /// Where an asset path of a field is looked for, to mark a missing file: `assetExists(path)`.
     asset_exists: ?*const fn (path: []const u8) bool = null,
     /// A scripted session for screenshots (`--editor-shots=<dir>`): the window opens, the editor
@@ -29,7 +31,8 @@ pub const Options = struct {
     /// saves `editor_moved.png`, selects `floor` for `editor_floor.png`, opens `prefab` in a tab for
     /// `editor_prefab_tab.png`, then `capsule` for `editor_capsule.png` (its Collider2D in the Inspector),
     /// the right-click menu of `capsule` with Open scene open for `editor_menu.png`, and `sub_scene` in a
-    /// tab without and with its context for `editor_subscene_alone.png` and `editor_subscene_context.png`,
+    /// tab without and with its context for `editor_subscene_alone.png` and `editor_subscene_context.png`, the Game
+    /// view with the context on and off for `editor_game_context_on.png` and `editor_game_context_off.png`,
     /// then quits.
     script: ?Script = null,
 };
