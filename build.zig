@@ -593,6 +593,19 @@ pub fn build(b: *std.Build) !void {
         test_hero3d.dependOn(&r.step);
     }
 
+    // Needs a window and a GPU, so it is not part of `test`: point light shadows darken the ground in
+    // screenshots taken with them on and off.
+    const test_hero3d_render = b.step("test-hero3d-render", "Rendered check of point light shadows (window, GPU and the art folder)");
+    {
+        const r = b.addRunArtifact(hero3d);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--point-shadow-check", "--lockstep" });
+        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_hero3d_render.dependOn(&r.step);
+    }
+
     // The portable math against the builtins, in ns per call (use -Doptimize=ReleaseFast).
     const det_bench = b.addExecutable(.{ .name = "det-bench", .root_module = b.createModule(.{
         .root_source_file = b.path("src/engine/det/bench.zig"),

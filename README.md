@@ -1117,7 +1117,7 @@ or Bluetooth. Another platform needs one C function, `gp_native_poll` in
 
 `src/engine/r3d/` adds a 3D renderer on the same ECS and render graph. The
 `hero3d` example (`src/examples/hero3d/`) shows it: a skinned hero and wolf, PBR
-props, 84 point and spot lights, a sun with cascaded shadows and spot shadows.
+props, 86 point and spot lights, a sun with cascaded shadows, spot shadows and point shadows.
 
 - Components: `Transform3D` (same hierarchy rules as 2D, `setParent3`),
   `MeshRenderer`, `Animator`, `Light`, `Camera3D`.
@@ -1130,7 +1130,16 @@ props, 84 point and spot lights, a sun with cascaded shadows and spot shadows.
   1024 lights. Compute shader binning where the backend has compute (Metal,
   D3D11, GL 4.3). Otherwise the CPU bins into the same data, with identical
   output. `--cluster=cpu|gpu` forces one.
-- Shadows: sun cascades and spot lights. Point light shadows are not done.
+- Shadows: sun cascades, spot lights and point lights. A point light with `cast_shadows = true` gets six
+  90 degree depth faces, packed as tiles in one 2D target (6 across, 4 down: face = column, shadow slot =
+  row; the tile is the smaller of width / 6 and height / 4, so a 3072 x 2048 target gives 512 texel tiles).
+  The `point_shadows` stage of the render graph (a `depth` target, read by the lit passes) turns them on; a
+  graph without it has none and the lights stay unshadowed. At most 4 lights per frame get faces: the
+  lowest distance to the camera over range, ties by entity. A face with no casters, or that the view cannot
+  reach, is not drawn. `PointLight.depth_bias` is in metres along the face axis; the normal offset follows
+  the texel size at the fragment's distance. `--no-point-shadows` (`r3d.env.point_shadows`) turns them off
+  to compare. Counters: `r3d.point_lights`, `r3d.point_faces`, `r3d.point_draws`. Not done: caching the
+  faces of lights that do not move, soft edges beyond the 3 x 3 PCF.
 - Cameras: `ThirdPersonOrbit` (with a collision callback) and `FirstPerson`,
   under the same brain with priorities and blends as 2D.
 - Render graph: a `scene3d` pass kind, a `depth` image format, `.static_mesh`
@@ -1160,6 +1169,7 @@ zig build hero3d -- --assets=<dir with hero.glb> [--view=fp] [--shot=/abs/f.png 
 zig build hero3d -- --editor                                 # the scene editor on hero3d.scene
 zig build hero3d -- --headless --autopilot --seed=1          # trace of a scripted run
 zig build test-hero3d [-Dart=<dir>]                          # self check, scene check, autopilot determinism
+zig build test-hero3d-render [-Dart=<dir>]                   # window + GPU: point light shadows in screenshots
 zig build -Doptimize=ReleaseFast hero3d -- --assets=<dir> --bench=out.json --frames=600
 ```
 
