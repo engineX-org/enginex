@@ -232,7 +232,7 @@ composite, foreground, post, a four level glow chain, then the window and the HU
 | Field | Meaning |
 |---|---|
 | `layers` | Names the game draws into. List order gives the bit in `Camera2D.layer_mask`. `.per_output = true` gives each output its own canvas. |
-| `targets` | `format` (`rgba8`, `rgba16f`, `rgba32f`, `r8`, `rg8`, `r16f`, `rg16f`), `scale` of the output size (default 1.0) or fixed `size = .{ w, h }`, optional `clear`, `samples` (1, 2, 4 or 8, default 1: see "Antialiasing"). |
+| `targets` | `format` (`rgba8`, `rgba16f`, `rgba32f`, `r8`, `rg8`, `r16f`, `rg16f`), `scale` of the output size (default 1.0) or fixed `size = .{ w, h }`, optional `clear`, `samples` (1, 2, 4 or 8, default 1: see "Antialiasing"), `scaled` (follows the graph's `render_scale`, see "Render scale"). The graph has `render_scale` (default 1). |
 | `canvas` pass | Draws a layer into 1 target, or 2 for the lit world (colour and lit mask). `space` is `.screen` or `.world` (the view of the output). |
 | `lights` pass | Draws `gfx.lights` and `gfx.occluders` additively into a target. |
 | `fullscreen` pass | Runs an effect over a target. `inputs` bind targets to the effect's texture slots. `set` gives initial uniform values. `blend` overrides the effect's blend. |
@@ -400,7 +400,7 @@ registered for materials to name.
 
 ### Antialiasing
 
-Two options, each opt-in in the graph file, for 2D and 3D games.
+Three options, each opt-in in the graph file. MSAA and FXAA work for 2D and 3D games, temporal antialiasing for 3D.
 
 **MSAA.** A target with `.samples = 4` is multisampled. `canvas` and `scene3d` passes draw into it;
 `fullscreen` and `lights` passes cannot (a clear message names the pass and target). The graph has no
@@ -449,6 +449,165 @@ MSAA smooths the edges of geometry only; FXAA also smooths shader edges and alph
 softens fine texture detail a little. Use both, either, or neither. The 3D init template has 4x MSAA
 and an FXAA pass that is off; the 2D template has FXAA on and no MSAA. A custom effect gets the same
 switch with `EffectDesc.bypass = true` and a uniform field of kind `enabled`.
+
+**Temporal antialiasing (TAA), 3D.** It has three parts, all in the graph file.
+A graph that leaves them out
+renders as before, pixel for pixel: nothing is jittered, no velocity is drawn
+and no history is kept.
+
+1. A `velocity` stage (`scene3d`) draws the opaque meshes of the camera into an
+`rg16f` target, and clears and fills its
+   own single-sample depth. A pixel holds its clip space position this frame
+   minus the position of the same surface point
+   last frame, halved, from the unjittered matrices. It covers camera motion and
+   each mesh's own motion, skinned
+   meshes included (the instance's last world matrix and last bone palette).
+   `PrevTransform3D` interpolates the pose
+   that is drawn, and the velocity is between two drawn frames. The sky gets the
+   motion of the camera turning.
+   Masked (alpha cut-out) and blended meshes get the velocity of what is behind
+   them. The stage can double as the depth
+   prepass of ambient occlusion.
+2. While an enabled pass with a history effect exists, the 3D renderer jitters
+the projection of everything drawn into
+   the scene targets (prepasses, opaque, sky, transparent) by a Halton (2, 3)
+   position inside the pixel. Frame `n`
+   takes position `n mod phases`, with 8 or 16 phases. Culling, shadows and
+   light clusters use the plain matrices.
+3. The `taa` material (`src/shaders/taa.glsl`) is a fullscreen pass with the
+inputs `color` (the HDR scene), `velocity`
+   and `depth` (from the velocity stage). It follows Karis, "High Quality
+   Temporal Supersampling" (SIGGRAPH 2014),
+   Salvi, "An Excursion in Temporal Supersampling" (GDC 2016) and Pedersen,
+   "Temporal Reprojection Anti-Aliasing in INSIDE"
+   (GDC 2016). The pass reprojects the last result with the velocity of the
+   closest of the 3 x 3 depths around the pixel,
+   filters it with a Catmull-Rom kernel, clips it to the mean plus or minus
+   `variance_clip` standard deviations of the
+   3 x 3 colours around the pixel (in YCoCg), and blends. `blend` is the share
+   of the new frame (0.1); the history gets
+   less weight where it differs from the pixel and in fast motion. A shader with
+   a `sys_history` texture draws into two
+   targets, its own and a second image of the same size that the engine owns,
+   and reads what it wrote last frame.
+   `sharpen` (0 to 1) undoes some of the softness on the output only, not in the
+   history.
+
+```zig
+.targets = .{
+    .{ .name = "depth_vel", .format = .depth, .clear = .{ 1, 0, 0, 0 } },
+    .{ .name = "velocity", .format = .rg16f, .clear = .{ 0, 0, 0, 0 } },
+    .{ .name = "hdr", .format = .rgba16f, .clear = .{ 0.05, 0.07, 0.11, 1 } },
+    .{ .name = "hdr_taa", .format = .rgba16f },
+    // ... depth, ldr
+},
+.passes = .{
+    // ... shadows, depth_prepass, ssao (reading depth_vel), opaque, sky, transparent
+    .{ .name = "velocity", .kind = .{ .scene3d = .{ .stage = .velocity, .color = "velocity", .depth = "depth_vel" } } },
+    .{ .name = "taa", .kind = .{ .fullscreen = .{ .material = "materials/taa.material", .inputs = .{
+        .{ .slot = "color", .target = "hdr" }, .{ .slot = "velocity", .target = "velocity" }, .{ .slot = "depth", .target = "depth_vel" } }, .target = "hdr_taa" } } },
+    .{ .name = "tonemap", .kind = .{ .fullscreen = .{ .material = "materials/tonemap.material", .inputs = .{.{ .slot = "hdr", .target = "hdr_taa" }}, .target = "ldr" } } },
+    // ... present
+},
+```
+
+```zig
+// materials/taa.material
+.{ .shader = "taa", .sampler = .{ .filter = .nearest }, .params = .{
+    .{ .name = "blend", .value = .{0.1} }, .{ .name = "variance_clip", .value = .{1.0} },
+    .{ .name = "sharpen", .value = .{0.25} }, .{ .name = "phases", .value = .{8} } } }
+```
+
+The pass sits in linear HDR, after the passes that draw the scene and before the
+tonemap. The tonemap's exposure
+and curve see the resolved image, and nothing after it sees the jitter. Colours
+are compared and blended as
+`c / (1 + luma(c))`, so a bright highlight cannot dominate a blend or a clip
+whatever the exposure is. The history
+is stored in linear HDR. Switching the pass off in the panel (or `.enabled =
+false`) makes it copy `color`
+and stops the jitter. The velocity stage keeps drawing its depth with zero
+motion, so passes that read it do not
+change. `phases = 1` jitters nothing, to look at the pass alone.
+
+The history starts again (the pass shows the current frame once) when the graph,
+the render scale or the target size
+changes, when the pass is switched on, when the camera brain cuts
+(`CameraBrain3D.cuts`), when the view moves more than
+5 m or turns more than about 50 degrees in one frame, and when the game calls
+`r3d.render.resetHistory()`. Lockstep
+runs draw the same pictures every time: the jitter is the rendered frame count
+modulo `phases`, and the history
+follows from the frames before it.
+
+The plan checks that the target of a history pass is a single-sample float
+colour target with the size and format of
+its `color` input, that `velocity` is an `rg16f` target a `velocity` stage
+wrote, and that `depth` is a single-sample
+depth target, all at the same `scale`. It accepts every antialiasing mix and
+warns about two (`gfx: warning: ...` in
+the log and in the Render Graph panel).
+
+| Mix | Advice |
+|---|---|
+| TAA alone (no MSAA, FXAA off) | Recommended. The temporal pass antialiases geometry, alpha cut-outs and shading. |
+| TAA and MSAA | Works, because the pass reads the resolved image, but both cost. Warned. |
+| TAA and FXAA | Warned. FXAA blurs what TAA resolved. |
+| MSAA 4x alone | hero3d's default. Sharp, no ghosting, leaves shader and alpha-test aliasing. |
+| Render scale above 1 | Supersampling without TAA. With TAA the jitter samples a finer grid. |
+
+Not done: motion of masked and blended surfaces, TAA in the editor's Scene view
+(it shows the scene without TAA),
+motion blur, temporal upscaling such as FSR2.
+
+### Render scale
+
+`render_scale` on the graph and `.scaled = true` on a target: the target is
+`scale` times `render_scale` times the
+size of the output. The scene targets set it (colour, depth, velocity,
+occlusion, the tonemapped image). The targets
+that hold the final image and the HUD do not, so the HUD and every 2D layer stay
+at window resolution. Above 1 the
+scene is drawn larger (supersampling), below 1 smaller. The range is 0.25 to 4
+and a graph at 1 is unchanged. The
+Render Graph panel has a slider that changes it live, in steps of 0.05 because
+each step makes the scene targets again.
+
+The `resample` material (a `fullscreen` pass after the tonemap, on the LDR
+image) brings the scene back to the
+window's size:
+
+- A source larger than the output gets a Lanczos 2 filter stretched by the size
+  ratio (up to 3), so every source texel counts.
+- A source equal or smaller gets a bilinear read with `sharpen` (0 to 1), a
+  contrast adaptive sharpen written from
+  the published description of AMD's FidelityFX CAS. It sharpens flat areas more
+  than strong edges and does not overshoot.
+- When switched off, the pass copies its input bilinearly, so the window is
+  never black.
+
+```zig
+.render_scale = 1.5,
+.targets = .{
+    .{ .name = "depth", .format = .depth, .scaled = true, .clear = .{ 1, 0, 0, 0 } },
+    .{ .name = "hdr", .format = .rgba16f, .scaled = true, .clear = .{ 0.05, 0.07, 0.11, 1 } },
+    .{ .name = "ldr_scene", .scaled = true },      // the tonemap's output, 1.5 x the window
+    .{ .name = "ldr" },                            // window sized: resample's output, read by FXAA and the HUD
+},
+.passes = .{
+    // ... scene, tonemap into ldr_scene
+    .{ .name = "resample", .kind = .{ .fullscreen = .{ .material = "materials/resample.material", .inputs = .{.{ .slot = "src", .target = "ldr_scene" }}, .target = "ldr" } } },
+    // ... present (fxaa reading ldr, layers = .{"hud"})
+},
+```
+
+The tonemap runs before the filter, so the filter averages display values, not
+HDR ones. Shadow maps and light clusters
+keep their sizes. The 3D init template has no render scale and no TAA, and keeps
+4x MSAA with FXAA off.
+
+hero3d shows both in `hero3d_aa.zon` (`--taa`, `--render-scale=<f>`, see its
+README).
 
 ### Render graph file
 
@@ -1260,6 +1419,7 @@ props, 86 point and spot lights, a sun with cascaded shadows, spot shadows and p
 - Screen space ambient occlusion and distance fog (see "Ambient occlusion and fog").
 - Cameras: `ThirdPersonOrbit` (with a collision callback) and `FirstPerson`,
   under the same brain with priorities and blends as 2D.
+- Temporal antialiasing and a render scale (see "Antialiasing" and "Render scale").
 - Render graph: a `scene3d` pass kind, a `depth` image format, `.static_mesh`
   and `.skinned_mesh` material layouts and a `cull` field.
 
@@ -1542,6 +1702,7 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-hero3d-render` | Point light shadows in screenshots. Needs a window and a GPU. |
 | `test-hero3d-fx` | Ambient occlusion darkens the foot of a wall and not open floor, and fog moves a far block to its colour and leaves a near one, in screenshots. Needs a window and a GPU. |
 | `test-hero3d-aa` | MSAA and FXAA soften the edges of a block in screenshots, and the editor's target preview follows the FXAA switch. Needs a window and a GPU. |
+| `test-hero3d-taa` | Temporal antialiasing softens the edges of a block and leaves no ghost of a block that moved, the velocity view shows its motion, and the render scale keeps the window size and softens at 1.5. Needs a window and a GPU. |
 | `check-cross` | Compile the engine and the examples for Windows and Linux. |
 | `check-cross-c` | Compile sokol's C sources for Linux. Needs a Linux sysroot. |
 | `test-2d` | The engine unit tests built with the 2D profile. |
