@@ -165,7 +165,7 @@ pub const Mover = struct {
         touched: ?*Touched = null,
     };
 
-    /// The algorithm behind `moveAndSlide`, shared with `src/engine/physics`. It only reads the
+    /// The algorithm behind `moveAndSlide`, shared with `src/physics`. It only reads the
     /// Box2D world, so movers may run on several threads at once.
     pub fn slide(mv: *Mover, wid: b2.b2WorldId, opt: SlideOptions, dt: f32) void {
         const was_on_floor = mv.on_floor;

@@ -1,5 +1,5 @@
 // Light binning for clustered forward shading: one thread per cluster of the view frustum grid.
-// The same arithmetic as src/engine/r3d/cluster.zig (`binReference`): the cluster's view-space
+// The same arithmetic as src/r3d/cluster.zig (`binReference`): the cluster's view-space
 // box against the bounding sphere of every light, lights in ascending order, at most 64 per
 // cluster. Results go to two R32UI images that the pbr shader reads as textures.
 @cs cs_bin

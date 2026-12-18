@@ -297,9 +297,9 @@ pub fn spawnPrefab(g: *Game, path: []const u8, at: Vec2) ecs.Entity {
 /// Rewrites a scene, prefab or style file in canonical form (`courier --scene-fmt=<file>`). A style is
 /// read and written as a style; a `.scene` file is a scene when its entities have `.id` and a prefab
 /// otherwise (a scene is loaded into a throwaway world and saved again, a prefab is read and written
-/// as a prefab). Files are read from `src/game/`.
+/// as a prefab). Files are read from `examples/courier/`.
 pub fn format(path: []const u8) !void {
-    const rel = if (std.mem.indexOf(u8, path, "src/game/")) |at| path[at + "src/game/".len ..] else if (std.mem.lastIndexOf(u8, path, "prefabs/")) |at| path[at..] else path;
+    const rel = if (std.mem.indexOf(u8, path, "examples/courier/")) |at| path[at + "examples/courier/".len ..] else if (std.mem.lastIndexOf(u8, path, "prefabs/")) |at| path[at..] else path;
     if (std.mem.endsWith(u8, path, ".style")) return formatStyle(path, rel);
     const text0 = e.fileio.readFile(try std.fmt.allocPrintSentinel(alloc, "{s}", .{path}, 0)) orelse return error.FileNotFound;
     defer alloc.free(text0);
@@ -309,7 +309,7 @@ pub fn format(path: []const u8) !void {
     e.sokol.time.setup();
     var world = try ecs.World.init(alloc, .{ .threads = 0 });
     defer world.deinit();
-    var disk: scene.DiskSource = .{ .root = "src/game" };
+    var disk: scene.DiskSource = .{ .root = "examples/courier" };
     var prefabs = scene.Prefabs.init(alloc, types.registry(), disk.source());
     defer prefabs.deinit();
     const text = e.fileio.readFile(try std.fmt.allocPrintSentinel(alloc, "{s}", .{path}, 0)) orelse return error.FileNotFound;
@@ -328,7 +328,7 @@ pub fn format(path: []const u8) !void {
 }
 
 fn formatStyle(path: []const u8, rel: []const u8) !void {
-    var disk: scene.DiskSource = .{ .root = "src/game" };
+    var disk: scene.DiskSource = .{ .root = "examples/courier" };
     var store = scene.Store(terrain_mod.Style).init(alloc, disk.source());
     defer store.deinit();
     var diag: scene.Diag = .{};
@@ -344,7 +344,7 @@ fn formatStyle(path: []const u8, rel: []const u8) !void {
 }
 
 fn formatPrefab(path: []const u8, rel: []const u8) !void {
-    var disk: scene.DiskSource = .{ .root = "src/game" };
+    var disk: scene.DiskSource = .{ .root = "examples/courier" };
     var prefabs = scene.Prefabs.init(alloc, types.registry(), disk.source());
     defer prefabs.deinit();
     var diag: scene.Diag = .{};

@@ -1,6 +1,6 @@
 //! The component types Courier's scene files can hold, and where the files come from.
 //!
-//! Scene, prefab and style files are read from `src/game/` on disk in Debug builds (edit, restart, no
+//! Scene, prefab and style files are read from `examples/courier/` on disk in Debug builds (edit, restart, no
 //! rebuild) and fall back to the copies compiled into the binary; other builds use only the
 //! embedded copies, like render.zon.
 const std = @import("std");
@@ -107,7 +107,7 @@ const embedded_files = blk: {
 };
 
 const embedded: scene.EmbeddedSource = .{ .files = &embedded_files };
-var disk: scene.DiskSource = .{ .root = "src/game" };
+var disk: scene.DiskSource = .{ .root = "examples/courier" };
 var layered: scene.LayeredSource = undefined;
 
 /// Where `scene.load` and `scene.instantiate` read files from.

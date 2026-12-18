@@ -21,7 +21,7 @@ pub const Options = struct {
     /// The scene file, relative to the game's source ("scenes/chapter1.scene").
     scene_path: []const u8,
     /// Where the scene and prefab files are on disk, relative to the working directory.
-    source_dir: []const u8 = "src/game",
+    source_dir: []const u8 = ".",
     /// Components (by name) a new empty entity starts with.
     new_entity_components: []const []const u8 = &.{"Transform2D"},
     /// World units between grid lines of the scene view, and the step of snapping.

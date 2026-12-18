@@ -73,7 +73,7 @@ fn createEngineModule(b: *std.Build, o: Options, profile: bool, entity64: bool) 
     }
 
     const engine_mod = b.createModule(.{
-        .root_source_file = b.path("src/engine/engine.zig"),
+        .root_source_file = b.path("src/enginex.zig"),
         .target = o.target,
         .optimize = o.optimize,
         .link_libc = true,
@@ -92,24 +92,24 @@ fn createEngineModule(b: *std.Build, o: Options, profile: bool, entity64: bool) 
     engine_mod.linkLibrary(o.jolt.lib);
     engine_mod.addIncludePath(b.path("third_party"));
     engine_mod.addCSourceFile(.{ .file = b.path("third_party/third_party.c"), .flags = &.{ "-O2", "-fno-sanitize=undefined" } });
-    engine_mod.addIncludePath(b.path("src/engine/gamepad"));
-    engine_mod.addIncludePath(b.path("src/engine/profiler"));
+    engine_mod.addIncludePath(b.path("src/gamepad"));
+    engine_mod.addIncludePath(b.path("src/profiler"));
     if (o.target.result.os.tag == .macos) {
-        engine_mod.addCSourceFile(.{ .file = b.path("src/engine/gamepad/gamepad_macos.m"), .flags = &.{"-fobjc-arc"} });
-        engine_mod.addCSourceFile(.{ .file = b.path("src/engine/profiler/gpu_timer_macos.m"), .flags = &.{"-fobjc-arc"} });
+        engine_mod.addCSourceFile(.{ .file = b.path("src/gamepad/gamepad_macos.m"), .flags = &.{"-fobjc-arc"} });
+        engine_mod.addCSourceFile(.{ .file = b.path("src/profiler/gpu_timer_macos.m"), .flags = &.{"-fobjc-arc"} });
         engine_mod.linkFramework("GameController", .{});
         engine_mod.linkFramework("Foundation", .{});
         engine_mod.linkFramework("Metal", .{});
     } else {
         const gamepad_file = if (o.target.result.os.tag == .windows) "gamepad_windows.c" else "gamepad_none.c";
-        engine_mod.addCSourceFile(.{ .file = b.path(b.fmt("src/engine/gamepad/{s}", .{gamepad_file})), .flags = &.{} });
+        engine_mod.addCSourceFile(.{ .file = b.path(b.fmt("src/gamepad/{s}", .{gamepad_file})), .flags = &.{} });
         // OpenGL on Linux has GL_TIME_ELAPSED queries; Direct3D 11 has none yet. Vulkan on Linux
         // has timestamp queries and a swapchain readback (gpu_timer_vk.c), which need the Vulkan
         // headers, so cross checks without a sysroot (`vk_native` false) use the stub.
         const linux = o.target.result.os.tag == .linux;
         const timer_file = if (linux and o.vulkan and o.vk_native) "gpu_timer_vk.c" else if (linux and !o.vulkan) "gpu_timer_gl.c" else "gpu_timer_none.c";
         if (std.mem.eql(u8, timer_file, "gpu_timer_vk.c")) engine_mod.linkSystemLibrary("vulkan", .{});
-        engine_mod.addCSourceFile(.{ .file = b.path(b.fmt("src/engine/profiler/{s}", .{timer_file})), .flags = &.{} });
+        engine_mod.addCSourceFile(.{ .file = b.path(b.fmt("src/profiler/{s}", .{timer_file})), .flags = &.{} });
     }
     if (o.gl and o.target.result.os.tag == .macos) engine_mod.linkFramework("OpenGL", .{});
     return engine_mod;
@@ -122,8 +122,8 @@ fn addGizmo(b: *std.Build, engine_mod: *std.Build.Module, ci: *std.Build.Depende
     engine_mod.link_libcpp = true;
     const flags: []const []const u8 = &.{ "-std=c++17", "-fno-sanitize=undefined" };
     engine_mod.addCSourceFile(.{ .file = gz.path("src/ImGuizmo.cpp"), .flags = flags });
-    engine_mod.addCSourceFile(.{ .file = b.path("src/engine/editor/gizmo_shim.cpp"), .flags = flags });
-    for ([_]std.Build.LazyPath{ ci.path("src-docking"), gz.path("src"), b.path("src/engine/editor") }) |inc| engine_mod.addIncludePath(inc);
+    engine_mod.addCSourceFile(.{ .file = b.path("src/editor/gizmo_shim.cpp"), .flags = flags });
+    for ([_]std.Build.LazyPath{ ci.path("src-docking"), gz.path("src"), b.path("src/editor") }) |inc| engine_mod.addIncludePath(inc);
 }
 
 /// One engine module plus the game executable. Built twice: the real one, and a profile=false
@@ -132,7 +132,7 @@ fn addCourier(b: *std.Build, o: Options, profile: bool, name: []const u8) Courie
     const engine_mod = createEngineModule(b, o, profile, o.entity64);
 
     const exe_mod = b.createModule(.{
-        .root_source_file = b.path("src/main.zig"),
+        .root_source_file = b.path("examples/courier/main.zig"),
         .target = o.target,
         .optimize = o.optimize,
         .link_libc = true,
@@ -229,7 +229,7 @@ pub fn build(b: *std.Build) !void {
     const dep_sokol = b.dependency("sokol", .{ .target = target, .optimize = optimize, .gl = opt_gl, .vulkan = opt_vulkan });
     const shdc_dep = dep_sokol.builder.dependency("shdc", .{});
     shdc_binary = shdc_dep.path(shdcSubPath(b));
-    shader_folder = b.path("src/engine/shaders");
+    shader_folder = b.path("src/shaders");
     const shader_names = [_][]const u8{ "sprite", "composite", "light", "fog", "post", "bloom", "debugview", "depth", "pbr", "tonemap", "cluster" };
     const shader_steps = try b.allocator.alloc(*std.Build.Step, shader_names.len);
     for (shader_names, 0..) |name, i| {
@@ -244,8 +244,8 @@ pub fn build(b: *std.Build) !void {
             .{ .glsl410 = true, .glsl300es = true, .metal_macos = true, .hlsl5 = true, .wgsl = true, .spirv_vk = true };
         shader_steps[i] = try sokol.shdc.createSourceFile(b, .{
             .shdc_dep = shdc_dep,
-            .input = b.fmt("src/engine/shaders/{s}.glsl", .{name}),
-            .output = b.fmt("src/engine/shaders/{s}.glsl.zig", .{name}),
+            .input = b.fmt("src/shaders/{s}.glsl", .{name}),
+            .output = b.fmt("src/shaders/{s}.glsl.zig", .{name}),
             .slang = slang,
             .reflection = true,
         });
@@ -282,7 +282,7 @@ pub fn build(b: *std.Build) !void {
 
     // ECS benchmark: zig build -Doptimize=ReleaseFast ecs-bench, report in zig-out/bench/ecs.json.
     const ecs_bench_mod = b.createModule(.{
-        .root_source_file = b.path("src/ecs_bench.zig"),
+        .root_source_file = b.path("tools/ecs_bench.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
@@ -300,7 +300,7 @@ pub fn build(b: *std.Build) !void {
 
     // Manual check of two render graph outputs (a window with a split view).
     const split_mod = b.createModule(.{
-        .root_source_file = b.path("src/split_demo.zig"),
+        .root_source_file = b.path("examples/split_demo/main.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
@@ -404,7 +404,7 @@ pub fn build(b: *std.Build) !void {
     // Courier's scene file and prefabs through the scene API. Run from the project root, which is
     // where Debug builds look for them.
     const game_scene_test = b.addTest(.{ .root_module = b.createModule(.{
-        .root_source_file = b.path("src/game/scene_test.zig"),
+        .root_source_file = b.path("examples/courier/scene_test.zig"),
         .target = opts.target,
         .optimize = opts.optimize,
         .link_libc = true,
@@ -431,7 +431,7 @@ pub fn build(b: *std.Build) !void {
     // The render graph file is in canonical form: a Save of the render graph panel reads back to the same bytes.
     const graph_check = b.addRunArtifact(exe);
     graph_check.setCwd(b.path("."));
-    graph_check.addArgs(&.{"--graph-check=src/game/render.zon"});
+    graph_check.addArgs(&.{"--graph-check=examples/courier/render.zon"});
     graph_check.expectExitCode(0);
     test_step.dependOn(&graph_check.step);
 
@@ -468,11 +468,11 @@ pub fn build(b: *std.Build) !void {
         test_step.dependOn(&same.step);
     }
 
-    // Boids example (src/examples/boids): a large flocking sim on the ECS.
+    // Boids example (examples/boids): a large flocking sim on the ECS.
     //   zig build boids -- [--count=N] [--workers=N] [--shot=/abs/file.png]
     //   zig build -Doptimize=ReleaseFast boids-bench     headless table, reports in zig-out/bench/boids_*.json
     const boids_mod = b.createModule(.{
-        .root_source_file = b.path("src/examples/boids/main.zig"),
+        .root_source_file = b.path("examples/boids/main.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
@@ -517,7 +517,7 @@ pub fn build(b: *std.Build) !void {
 
     // The grid has its own module and a test that needs no engine.
     const boids_grid_test = b.addTest(.{ .root_module = b.createModule(.{
-        .root_source_file = b.path("src/examples/boids/grid.zig"),
+        .root_source_file = b.path("examples/boids/grid.zig"),
         .target = target,
         .optimize = optimize,
     }) });
@@ -525,11 +525,11 @@ pub fn build(b: *std.Build) !void {
     test_step.dependOn(&boids_grid_run.step);
     b.step("test-boids", "Boids grid tests").dependOn(&boids_grid_run.step);
 
-    // 3D physics example (src/examples/physics3d): headless trace of Jolt bodies and characters.
+    // 3D physics example (examples/physics3d): headless trace of Jolt bodies and characters.
     //   zig build physics3d-demo -- [--ticks=1500] [--every=60] [--workers=N]
     //   zig build -Doptimize=ReleaseFast physics3d-bench -- [--boxes=10000] [--characters=100] [--workers-list=0,3]
     const p3_mod = b.createModule(.{
-        .root_source_file = b.path("src/examples/physics3d/main.zig"),
+        .root_source_file = b.path("examples/physics3d/main.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
@@ -554,11 +554,11 @@ pub fn build(b: *std.Build) !void {
     p3_check.addArgs(&.{ "--ticks=900", "--every=300" });
     p3_check.expectExitCode(0);
     test_step.dependOn(&p3_check.step);
-    // hero3d (src/examples/hero3d): the 3D renderer on a small scene.
+    // hero3d (examples/hero3d): the 3D renderer on a small scene.
     //   zig build hero3d -- --assets=<art folder> [--shot=/abs/file.png] [--lockstep] [--bench=out.json]
     //   zig build -Doptimize=ReleaseFast hero3d -- --assets=<art folder> --bench=zig-out/bench/hero3d.json
     const hero3d_mod = b.createModule(.{
-        .root_source_file = b.path("src/examples/hero3d/main.zig"),
+        .root_source_file = b.path("examples/hero3d/main.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
@@ -608,7 +608,7 @@ pub fn build(b: *std.Build) !void {
 
     // The portable math against the builtins, in ns per call (use -Doptimize=ReleaseFast).
     const det_bench = b.addExecutable(.{ .name = "det-bench", .root_module = b.createModule(.{
-        .root_source_file = b.path("src/engine/det/bench.zig"),
+        .root_source_file = b.path("src/det/bench.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
@@ -644,7 +644,7 @@ pub fn build(b: *std.Build) !void {
         const co = optionsFor(b, t, optimize, false, opt_vulkan, opt_jolt_det, opt_entity64, opt_editor, shader_steps, !linux);
         const eng = createEngineModule(b, co, opt_profile, opt_entity64);
         const root = b.createModule(.{
-            .root_source_file = b.path("src/examples/boids/main.zig"),
+            .root_source_file = b.path("examples/boids/main.zig"),
             .target = t,
             .optimize = optimize,
             .link_libc = true,
@@ -656,7 +656,7 @@ pub fn build(b: *std.Build) !void {
         check_cross.dependOn(&obj.step);
 
         const p3_root = b.createModule(.{
-            .root_source_file = b.path("src/examples/physics3d/main.zig"),
+            .root_source_file = b.path("examples/physics3d/main.zig"),
             .target = t,
             .optimize = optimize,
             .link_libc = true,
@@ -668,7 +668,7 @@ pub fn build(b: *std.Build) !void {
         check_cross.dependOn(&p3_obj.step);
 
         const root3 = b.createModule(.{
-            .root_source_file = b.path("src/examples/hero3d/main.zig"),
+            .root_source_file = b.path("examples/hero3d/main.zig"),
             .target = t,
             .optimize = optimize,
             .link_libc = true,

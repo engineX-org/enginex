@@ -567,7 +567,7 @@ pub const Sim = struct {
         const s = try gpa.create(Sim);
         errdefer gpa.destroy(s);
         s.world = try ecs.World.init(gpa, .{ .threads = opt.workers });
-        s.disk = .{ .root = "src/examples/hero3d" };
+        s.disk = .{ .root = "examples/hero3d" };
         s.layered = .{ .first = s.disk.source(), .second = embedded.source() };
         s.prefabs = scene.Prefabs.init(gpa, sharedRegistry(), s.layered.source());
 
@@ -671,7 +671,7 @@ pub fn moveFrom(yaw: f32, x: f32, fwd: f32) Vec3 {
 /// The canonical text of a scene or prefab file of this example: what the editor would save for it.
 pub fn canonical(gpa: std.mem.Allocator, rel: []const u8, bytes: [:0]const u8) ![]u8 {
     var reg = scene.Registry.init(scene_types);
-    var disk: scene.DiskSource = .{ .root = "src/examples/hero3d" };
+    var disk: scene.DiskSource = .{ .root = "examples/hero3d" };
     var prefabs = scene.Prefabs.init(gpa, &reg, disk.source());
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
@@ -696,10 +696,10 @@ pub fn canonical(gpa: std.mem.Allocator, rel: []const u8, bytes: [:0]const u8) !
     return out.toOwnedSlice();
 }
 
-/// `--scene-fmt=<file>`: rewrites a scene or prefab of this example (paths under `src/examples/hero3d/`) in
+/// `--scene-fmt=<file>`: rewrites a scene or prefab of this example (paths under `examples/hero3d/`) in
 /// canonical form.
 pub fn format(gpa: std.mem.Allocator, path: []const u8) !void {
-    const rel = if (std.mem.indexOf(u8, path, "src/examples/hero3d/")) |at| path[at + "src/examples/hero3d/".len ..] else path;
+    const rel = if (std.mem.indexOf(u8, path, "examples/hero3d/")) |at| path[at + "examples/hero3d/".len ..] else path;
     var z_path_buf: [512]u8 = undefined;
     const zp = try std.fmt.bufPrintSentinel(&z_path_buf, "{s}", .{path}, 0);
     const text0 = e.fileio.readFile(zp) orelse return error.FileNotFound;

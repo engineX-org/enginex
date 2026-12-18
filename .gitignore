@@ -1,4 +1,4 @@
 zig-out/
 .zig-cache/
 zig-pkg/
-src/engine/shaders/*.glsl.zig
+src/shaders/*.glsl.zig
