@@ -367,8 +367,13 @@ pub const Host = struct {
         if (p.enabled == on) return true;
         p.enabled = on;
         h.dirty = true;
-        if (h.hasMultisampled() or h.plan.history_step != null or h.isFsr2(p.*) or h.hasSmaa()) _ = h.recompile(&.{});
+        if (h.hasMultisampled() or h.plan.history_step != null or h.isFsr2(p.*) or h.hasSmaa() or isVolfog(p.*)) _ = h.recompile(&.{});
         return true;
+    }
+
+    /// The pass is the volumetric fog stage: switching it changes what the plan warns about.
+    fn isVolfog(p: schema.Pass) bool {
+        return p.kind == .scene3d and p.kind.scene3d.stage == .volumetric_fog;
     }
 
     /// The graph has an SMAA pass: switching any antialiasing pass changes what the plan warns about.
