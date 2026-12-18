@@ -127,6 +127,14 @@ pub const Stage3D = enum {
     /// the environment (ambient and reflections); a graph without it, or a scene without an
     /// `Environment`, renders as before.
     sky,
+    /// Volumetric fog on a grid of cells along the view: fills a 3D volume (engine owned, nothing to
+    /// name but the shadow maps in `reads`, at most one of each: sun, spot and point) with the light the
+    /// `Environment`'s fog and its `FogVolume`s scatter, lit by the sun, the clustered lights and the
+    /// ambient light. The opaque, sky and transparent passes after it apply it instead of the distance
+    /// fog. Put it after `light_binning` and the shadow stages and before `opaque_pass`. Needs compute
+    /// shaders: without them the stage does nothing and the distance fog stays. A scene whose
+    /// `Environment` has `volumetric_fog` off renders as before.
+    volumetric_fog,
     /// Screen space motion of the opaque meshes (and of the sky, from the camera alone) into `color`,
     /// a single-sample `rg16f` target, with its own single-sample `depth` that it clears and fills. The
     /// value is the clip space position of the pixel this frame minus where the same surface point was in

@@ -684,6 +684,60 @@ test "rendergraph: a 3D frame with a multisampled colour and depth target resolv
 
 const sky_pass = ".{ .name = \"sky\", .kind = .{ .scene3d = .{ .stage = .sky, .color = \"hdr\", .depth = \"depth\" } } },\n        .{ .name = \"transparent\",";
 
+const volfog_pass = ".{ .name = \"fog\", .kind = .{ .scene3d = .{ .stage = .volumetric_fog, .reads = .{\"shadow\"} } } },\n        .{ .name = \"opaque\",";
+
+fn withVolfog(pass: []const u8) ![:0]u8 {
+    const text = try with3d(".{ .name = \"opaque\",", pass);
+    return text;
+}
+
+test "rendergraph: a volumetric fog stage reads shadow maps, draws nothing and runs between them and the meshes" {
+    const text = try withVolfog(volfog_pass);
+    defer gpa.free(text);
+    var d: schema.Diag = .{};
+    var b = try build3d(text, &d);
+    defer b.deinit();
+    const steps = b.plan.steps;
+    const fog = steps[2].data.scene3d;
+    try std.testing.expectEqual(schema.Stage3D.volumetric_fog, fog.stage);
+    try std.testing.expect(fog.color == null and fog.depth == null);
+    try std.testing.expectEqual(@as(u8, 1), fog.n_reads);
+    try std.testing.expectEqual(steps[0].data.scene3d.depth.?.slot, fog.reads[0]);
+    // The shadow map lives until the stage and the meshes have read it.
+    try std.testing.expectEqual(schema.Stage3D.opaque_pass, steps[3].data.scene3d.stage);
+}
+
+test "rendergraph: a volumetric fog stage takes no colour, depth, material or colour reads, and nothing unwritten" {
+    try expectRejected3d(".{ .name = \"opaque\",", ".{ .name = \"fog\", .kind = .{ .scene3d = .{ .stage = .volumetric_fog, .color = \"hdr\" } } },\n        .{ .name = \"opaque\",", "stage volumetric_fog draws no colour");
+    try expectRejected3d(".{ .name = \"opaque\",", ".{ .name = \"fog\", .kind = .{ .scene3d = .{ .stage = .volumetric_fog, .depth = \"depth\" } } },\n        .{ .name = \"opaque\",", "stage volumetric_fog draws no depth");
+    try expectRejected3d(".{ .name = \"opaque\",", ".{ .name = \"fog\", .kind = .{ .scene3d = .{ .stage = .volumetric_fog, .material = \"mesh\" } } },\n        .{ .name = \"opaque\",", "draws no meshes");
+    try expectRejected3d(".{ .name = \"opaque\",", ".{ .name = \"fog\", .kind = .{ .scene3d = .{ .stage = .volumetric_fog, .reads = .{\"hdr\"} } } },\n        .{ .name = \"opaque\",", "must be a depth target");
+    try expectRejected3d(".{ .name = \"sun\",", ".{ .name = \"fog\", .kind = .{ .scene3d = .{ .stage = .volumetric_fog, .reads = .{\"shadow\"} } } },\n        .{ .name = \"sun\",", "before any pass writes it");
+}
+
+test "rendergraph: a volumetric fog stage on a device without compute shaders warns and an off one does not" {
+    const text = try withVolfog(volfog_pass);
+    defer gpa.free(text);
+    var d: schema.Diag = .{};
+    var b = try build3dWith(text, &d, .{ .compute = false });
+    defer b.deinit();
+    try std.testing.expectEqual(@as(usize, 1), b.plan.warnings.len);
+    try std.testing.expect(std.mem.indexOf(u8, b.plan.warnings[0], "volumetric fog needs compute shaders") != null);
+    try std.testing.expect(std.mem.indexOf(u8, b.plan.warnings[0], "distance fog") != null);
+    const off = try std.mem.replaceOwned(u8, gpa, text, ".{ .name = \"fog\", .kind", ".{ .name = \"fog\", .enabled = false, .kind");
+    defer gpa.free(off);
+    const off0 = try gpa.dupeSentinel(u8, off, 0);
+    defer gpa.free(off0);
+    var d2: schema.Diag = .{};
+    var b2 = try build3dWith(off0, &d2, .{ .compute = false });
+    defer b2.deinit();
+    try std.testing.expectEqual(@as(usize, 0), b2.plan.warnings.len);
+    var d3: schema.Diag = .{};
+    var b3 = try build3dWith(text, &d3, .{ .compute = true });
+    defer b3.deinit();
+    try std.testing.expectEqual(@as(usize, 0), b3.plan.warnings.len);
+}
+
 test "rendergraph: a sky stage draws into the colour and depth of the mesh passes and does not own the resolve" {
     const text = try with3d(".{ .name = \"transparent\",", sky_pass);
     defer gpa.free(text);

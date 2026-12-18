@@ -8,6 +8,7 @@ const anim = @import("anim.zig");
 const lights = @import("lights.zig");
 const camera3d = @import("camera3d.zig");
 const environment = @import("environment.zig");
+const volfog = @import("volfog.zig");
 const ecs = @import("../ecs/ecs.zig");
 
 pub const Transform3D = tr.Transform3D;
@@ -16,6 +17,7 @@ pub const DirectionalLight = lights.DirectionalLight;
 pub const PointLight = lights.PointLight;
 pub const SpotLight = lights.SpotLight;
 pub const Environment = environment.Environment;
+pub const FogVolume = volfog.FogVolume;
 pub const Camera3D = camera3d.Camera3D;
 pub const ThirdPersonOrbit = camera3d.ThirdPersonOrbit;
 pub const FirstPerson = camera3d.FirstPerson;
@@ -58,6 +60,7 @@ pub const scene_components = .{
     PointLight,
     SpotLight,
     Environment,
+    FogVolume,
     Camera3D,
     ThirdPersonOrbit,
     FirstPerson,

@@ -27,9 +27,13 @@ layout(binding=1) uniform sky_fs {
     vec4 fog_c;        // unit vector toward the sun, 1 when there is a sun
     vec4 fog_d;        // sun tint, w = how much of the fog the sky takes
     vec4 fog_cam;      // camera position, far plane (the sky lies there)
+    vec4 vf_a;         // volumetric fog (see pbr.glsl): 1 when its volume is bound, length, 1 / spread, depth of the volume in texels
+    vec4 vf_b;         // how much of the fog the sky takes, 1 when render targets have their origin top left, width, height of the target
 };
 layout(binding=0) uniform texture2D sky_tex;
+layout(binding=1) uniform texture3D vf_tex;
 layout(binding=0) uniform sampler sky_smp;
+layout(binding=1) uniform sampler vf_smp;
 in vec3 v_dir;
 out vec4 frag_color;
 
@@ -58,7 +62,13 @@ void main() {
         float disc = smoothstep(params.w, sun_dir.w, dot(d, sun_dir.xyz));
         c += sun_color.rgb * disc * smoothstep(-0.02, 0.02, d.y);
     }
-    if (fog_a.x > 0.0 && fog_d.w > 0.0) c = mix(c, fog_colour(d), fog_amount(fog_cam.y, d.y, fog_cam.w) * fog_d.w);
+    if (vf_a.x > 0.5) {
+        // The sky lies beyond the grid: it gets the fog of the grid's end.
+        vec2 uv_px = gl_FragCoord.xy / vec2(vf_b.z, vf_b.w);
+        if (vf_b.y > 0.5) uv_px.y = 1.0 - uv_px.y;
+        vec4 vf = textureLod(sampler3D(vf_tex, vf_smp), vec3(uv_px, 1.0), 0.0);
+        c = mix(c, c * vf.a + vf.rgb, vf_b.x);
+    } else if (fog_a.x > 0.0 && fog_d.w > 0.0) c = mix(c, fog_colour(d), fog_amount(fog_cam.y, d.y, fog_cam.w) * fog_d.w);
     frag_color = vec4(c, 1.0);
 }
 @end

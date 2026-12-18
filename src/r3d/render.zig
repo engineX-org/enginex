@@ -33,6 +33,7 @@ const shadow = @import("shadow.zig");
 const comps = @import("components.zig");
 const envm = @import("environment.zig");
 const ibl = @import("ibl.zig");
+const volfog = @import("volfog.zig");
 
 const shd_pbr = @import("shd_pbr");
 const shd_depth = @import("shd_depth");
@@ -64,6 +65,9 @@ pub const Environment = struct {
     shadows: bool = true,
     /// Point light shadows alone, for the same.
     point_shadows: bool = true,
+    /// Cells of the volumetric fog grid in x, y and along the depth (see `volfog.zig`). A change
+    /// reallocates the volumes and drops their history.
+    volfog_grid: volfog.Grid = .{},
 };
 pub var env: Environment = .{};
 
@@ -147,6 +151,8 @@ pub const Sun = struct {
     cascades: u32,
     depth_bias: f32,
     normal_bias: f32,
+    /// The light's `volumetric_fog_energy`.
+    fog_energy: f32 = 1,
     vp: [max_cascades]Mat4,
     far: [4]f32,
     texel: [4]f32,
@@ -171,6 +177,8 @@ pub const Frame = struct {
     sun: ?Sun = null,
     /// The scene's `Environment` (the first enabled one), when it has one.
     env: ?envm.Environment = null,
+    fog_volumes: [volfog.max_volumes]volfog.Packed = undefined,
+    n_fog_volumes: u32 = 0,
     n_spot_shadows: u32 = 0,
     spot_vp: [lights_mod.max_spot_shadows]Mat4 = @splat(Mat4.identity),
     spot_bias: [4]f32 = @splat(0),
@@ -421,6 +429,17 @@ fn gatherEnvironment(w: *ecs.World) void {
             if (e.enabled and frame.env == null) frame.env = e;
         }
     }
+    frame.n_fog_volumes = 0;
+    const e = frame.env orelse return;
+    if (!e.volumetric_fog) return;
+    var vit = w.query(.{ volfog.FogVolume, tr.GlobalTransform3D }).chunks();
+    while (vit.next()) |ch| {
+        for (ch.slice(volfog.FogVolume), ch.slice(tr.GlobalTransform3D)) |v, g| {
+            if (!v.enabled or frame.n_fog_volumes >= volfog.max_volumes) continue;
+            frame.fog_volumes[frame.n_fog_volumes] = volfog.packVolume(v, Mat4.compose(g.pos, g.rot, g.scale));
+            frame.n_fog_volumes += 1;
+        }
+    }
 }
 
 /// A graph without a `point_shadows` pass gets none (a headless run keeps the choice, for checks).
@@ -448,6 +467,7 @@ fn gatherFrom(w: *ecs.World, view: cam3d.View3D, count: *u32, spot_ent: *[lights
                 .cascades = if (l.cast_shadows and env.shadows) std.math.clamp(@as(u32, l.cascades), 1, max_cascades) else 0,
                 .depth_bias = l.depth_bias,
                 .normal_bias = l.normal_bias,
+                .fog_energy = l.volumetric_fog_energy,
                 .vp = @splat(Mat4.identity),
                 .far = @splat(0),
                 .texel = @splat(0),
@@ -762,7 +782,12 @@ const cut_angle: f32 = 0.9;
 /// by themselves.
 pub fn resetHistory() void {
     taa.reset = true;
+    reset_epoch +%= 1;
 }
+
+/// Counts the requests of `resetHistory`: a temporal effect that is not the temporal pass compares it
+/// with the value it saw last.
+var reset_epoch: u32 = 0;
 
 /// For `gfx.endFrame`: whether the history has to be dropped now, and clears the request.
 pub fn takeHistoryReset() bool {
@@ -1027,6 +1052,7 @@ pub fn invalidatePipelines() void {
         sh.* = .{};
     }
     ibl.invalidatePipelines();
+    volfog.invalidatePipelines();
     if (gpu.compute_pipe.id != 0) {
         sg.destroyPipeline(gpu.compute_pipe);
         gpu.compute_pipe = .{};
@@ -1151,6 +1177,8 @@ var spot_slot: ?u16 = null;
 var point_slot: ?u16 = null;
 /// True when the active graph has a `sky` stage: only then does an `Environment` light the meshes.
 var sky_stage = false;
+/// True when the active graph has a `volumetric_fog` stage and the device can run it.
+var volfog_stage = false;
 var color_slot_format: sg.PixelFormat = .RGBA16F;
 var color_slot_samples: u8 = 1;
 /// Samples of the depth image the running depth pass draws into.
@@ -1161,6 +1189,7 @@ pub fn beginPrepare() void {
     spot_slot = null;
     point_slot = null;
     sky_stage = false;
+    volfog_stage = false;
 }
 
 /// Builds the pipelines of one `scene3d` step when the graph is activated.
@@ -1199,6 +1228,10 @@ pub fn prepareStep(plan: *const pl.Plan, ss: pl.Scene3DStep, idx: usize) void {
             };
             _ = pipeFor(.{ .kind = .velocity_sky, .skinned = false, .cull = .none, .color = fmt });
         },
+        .volumetric_fog => if (pl.has_compute) {
+            volfog_stage = true;
+            volfog.prepare();
+        },
         .light_binning => {
             if (gpu.use_gpu_bins and gpu.compute_pipe.id == 0) {
                 const sh = gfx.programShader("cluster_bin", shd_cluster.clusterBinShaderDesc);
@@ -1208,10 +1241,12 @@ pub fn prepareStep(plan: *const pl.Plan, ss: pl.Scene3DStep, idx: usize) void {
         .sky => {
             sky_stage = true;
             ibl.ensureResources();
+            volfog.ensureResources();
             _ = ibl.skyPipeline(gfx.slotFormat(plan, ss.color.?.slot), gfx.slotSamples(plan, ss.color.?.slot));
         },
         .opaque_pass, .transparent_pass => {
             ibl.ensureResources();
+            volfog.ensureResources();
             const fmt = gfx.slotFormat(plan, ss.color.?.slot);
             color_slot_format = fmt;
             color_slot_samples = gfx.slotSamples(plan, ss.color.?.slot);
@@ -1239,6 +1274,7 @@ pub fn uploadFrame() void {
     ensureGpu();
     const z = prof.zone("r3d.upload");
     defer z.end();
+    volfog.beginView(view_set);
     ibl.sync(if (sky_stage) (if (frame.env) |*e| e else null) else null);
     if (inst_rows.items.len > 0) {
         const bytes = inst_rows.items.len * 48;
@@ -1415,6 +1451,10 @@ fn frameBlock(plan: *const pl.Plan, ss: pl.Scene3DStep, color_size: [2]i32) shd_
         f.fog_d = fg.d;
     }
     if (aoSlotOf(plan, ss) != null) f.ao_params = .{ 1, 0, 0, 0 };
+    if (volfog.lookup(view_set)) |l| {
+        f.vf_a = l.a;
+        f.vf_b = l.b;
+    }
     f.sun_dir = .{ 0, 1, 0, 0 };
     f.sun_params = .{ 0.0005, 1.5, 4096, @floatFromInt(@intFromEnum(env.debug)) };
     if (frame.sun) |s| {
@@ -1551,6 +1591,86 @@ fn runBinning() void {
     sg.endPass();
 }
 
+/// The volumetric fog stage: fills the froxel volume of this view from the sun, the clustered lights,
+/// their shadow maps (the ones in the stage's `reads`), the ambient light and the fog volumes. The mesh
+/// and sky passes after it read the result. Without an environment that asks for it, nothing runs and
+/// they use the distance fog.
+fn runVolfog(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
+    _ = plan;
+    if (!volfog_stage) return;
+    const e = frame.env orelse return;
+    if (!e.volumetric_fog or (e.volumetric_fog_density <= 0 and frame.n_fog_volumes == 0)) return;
+    var p = std.mem.zeroes(volfog.VfParams);
+    p.cam_pos = .{ frame.view.pos.x, frame.view.pos.y, frame.view.pos.z, 0 };
+    p.cluster = .{ cluster_view.near, cluster_view.far, @log(cluster_view.far / cluster_view.near), @floatFromInt(frame.n_lights) };
+    var sun_view = gpu.dummy_depth_view;
+    var spot_view = gpu.dummy_depth_view;
+    var point_view = gpu.dummy_depth_view;
+    for (ss.reads[0..ss.n_reads]) |r| {
+        if (sun_slot != null and r == sun_slot.?) sun_view = gfx.slotTexture(r);
+        if (spot_slot != null and r == spot_slot.?) spot_view = gfx.slotTexture(r);
+        if (point_slot != null and r == point_slot.?) {
+            point_view = gfx.slotTexture(r);
+            const sz = gfx.slotSize(r);
+            p.point_params = .{ @floatFromInt(point_tile), @floatFromInt(sz[0]), @floatFromInt(sz[1]), shadow.pointTanHalf(point_tile) };
+        }
+    }
+    p.sun_dir = .{ 0, 1, 0, 0 };
+    if (frame.sun) |s| {
+        p.sun_dir = .{ s.to_sun.x, s.to_sun.y, s.to_sun.z, 1 };
+        const have_map = sun_view.id != gpu.dummy_depth_view.id;
+        p.sun_color = .{ s.color[0] * s.fog_energy, s.color[1] * s.fog_energy, s.color[2] * s.fog_energy, if (have_map) @floatFromInt(s.cascades) else 0 };
+        for (0..max_cascades) |i| p.cascade_vp[i] = s.vp[i].m;
+        p.cascade_far = s.far;
+        p.cascade_texel = s.texel;
+        p.sun_params = .{ s.depth_bias, 0, if (sun_slot) |sl| @floatFromInt(gfx.slotSize(sl)[0]) else 4096, 0 };
+    }
+    for (0..lights_mod.max_spot_shadows) |i| p.spot_vp[i] = frame.spot_vp[i].m;
+    p.spot_bias = frame.spot_bias;
+    p.spot_params = .{ if (spot_slot) |sl| @floatFromInt(gfx.slotSize(sl)[0]) else 2048, 0, 0, 0 };
+    if (e.volumetric_fog_ambient_inject > 0) {
+        const k = e.volumetric_fog_ambient_inject;
+        var amb = [3]f32{ 0, 0, 0 };
+        if (!ibl.active) {
+            amb = .{
+                (env.ambient_sky.r + env.ambient_ground.r) * 0.5,
+                (env.ambient_sky.g + env.ambient_ground.g) * 0.5,
+                (env.ambient_sky.b + env.ambient_ground.b) * 0.5,
+            };
+        } else switch (e.ambient) {
+            .sky => for (0..3) |c| {
+                amb[c] = ibl.sh[0][c] * 0.282095 * e.energy * e.ambient_energy;
+            },
+            .color => amb = .{ e.ambient_color.r * e.ambient_energy, e.ambient_color.g * e.ambient_energy, e.ambient_color.b * e.ambient_energy },
+            .off => {},
+        }
+        p.ambient = .{ amb[0] * k, amb[1] * k, amb[2] * k, 0 };
+    }
+    const cuts: u32 = if (game_world) |gw| cam3d.brain(gw).cuts else 0;
+    _ = volfog.run(.{
+        .set = view_set,
+        .env = &e,
+        .view = frame.view,
+        .view_m = frame.view_m,
+        .tan = .{ 1.0 / frame.proj.m[0], 1.0 / frame.proj.m[5] },
+        .grid = env.volfog_grid,
+        .cuts = cuts,
+        .epoch = reset_epoch,
+        .params = &p,
+        .bindings = .{
+            .light = gpu.light_view[view_set],
+            .count = if (gpu.use_gpu_bins) gpu.gpu_count_tex else gpu.cpu_count_view[view_set],
+            .list = if (gpu.use_gpu_bins) gpu.gpu_list_tex else gpu.cpu_list_view[view_set],
+            .sun_shadow = sun_view,
+            .spot_shadow = spot_view,
+            .point_shadow = point_view,
+            .fetch = gpu.smp_fetch,
+            .shadow = gpu.smp_shadow,
+        },
+        .volumes = frame.fog_volumes[0..frame.n_fog_volumes],
+    });
+}
+
 fn runMeshPass(plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2]*const DrawList, color_size: [2]i32) void {
     const cu = ss.color.?;
     const du = ss.depth.?;
@@ -1574,6 +1694,7 @@ fn runMeshPass(plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2]*const DrawLi
 
     const fsf = frameBlock(plan, ss, color_size);
     const ao_slot = aoSlotOf(plan, ss);
+    const vf_lookup = volfog.lookup(view_set);
     var cur_pipe: u32 = 0;
     var cur_key: ?PipeKey = null;
     for (lists, 0..) |list, li| for (list.batches.items) |b| {
@@ -1626,10 +1747,12 @@ fn runMeshPass(plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2]*const DrawLi
             if (point_slot != null and r == point_slot.?) bind.views[shd_pbr.VIEW_sys_point_shadow] = gfx.slotTexture(r);
         }
         bind.views[shd_pbr.VIEW_sys_ao_tex] = if (ao_slot) |sl| gfx.slotTexture(sl) else ibl.dummyView();
+        bind.views[shd_pbr.VIEW_sys_vf_tex] = if (vf_lookup) |l| l.view else volfog.dummyView();
         bind.views[shd_pbr.VIEW_sys_env_tex] = ibl.mapView();
         bind.views[shd_pbr.VIEW_sys_brdf_tex] = ibl.lutView();
         bind.samplers[shd_pbr.SMP_sys_env_smp] = ibl.mapSampler();
         bind.samplers[shd_pbr.SMP_sys_lut_smp] = ibl.lutSampler();
+        bind.samplers[shd_pbr.SMP_sys_vf_smp] = volfog.lookupSampler();
         bind.samplers[shd_pbr.SMP_smp] = gpu.smp_material;
         bind.samplers[shd_pbr.SMP_sys_fetch_smp] = gpu.smp_fetch;
         bind.samplers[shd_pbr.SMP_sys_shadow_smp] = gpu.smp_shadow;
@@ -1760,12 +1883,13 @@ fn runSkyPass(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
             .forward = Vec3.v(-vm[2], -vm[6], -vm[10]),
             .tan_x = 1.0 / frame.proj.m[0],
             .tan_y = 1.0 / frame.proj.m[5],
+            .width = @floatFromInt(size[0]),
             .height = @floatFromInt(size[1]),
             .jitter = frame.jitter,
         }, if (frame.sun) |s| .{ .to_sun = s.to_sun, .color = s.color } else null, if (fogOf()) |fg| .{
             .fog = fg,
             .cam = .{ frame.view.pos.x, frame.view.pos.y, frame.view.pos.z, frame.view.far },
-        } else null);
+        } else null, if (volfog.lookup(view_set)) |l| .{ .view = l.view, .sampler = volfog.lookupSampler(), .a = l.a, .b = l.b } else .{ .view = volfog.dummyView(), .sampler = volfog.lookupSampler(), .a = @splat(0), .b = @splat(0) });
     }
     sg.endPass();
 }
@@ -1778,6 +1902,7 @@ pub fn runStep(plan: *const pl.Plan, ss: pl.Scene3DStep, step_index: usize, g: G
     switch (ss.stage) {
         .depth_prepass, .sun_shadow, .spot_shadows, .point_shadows => runDepthPass(plan, ss, ss.stage),
         .light_binning => runBinning(),
+        .volumetric_fog => runVolfog(plan, ss),
         .opaque_pass => {
             const size = gfx.slotSize(ss.color.?.slot);
             runMeshPass(plan, ss, .{ &camera_opaque, &context_opaque }, size);
@@ -1795,6 +1920,7 @@ pub fn runStep(plan: *const pl.Plan, ss: pl.Scene3DStep, step_index: usize, g: G
 pub fn shutdown() void {
     invalidatePipelines();
     ibl.shutdown();
+    volfog.shutdown();
     camera_opaque.items.deinit(alloc);
     camera_opaque.batches.deinit(alloc);
     camera_transparent.items.deinit(alloc);
