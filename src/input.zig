@@ -46,7 +46,11 @@ fn keyIndex(k: Key) ?usize {
     return @intCast(i);
 }
 
+/// false drops device events and gamepad polls (`app.Config.live_input`).
+pub var live = true;
+
 pub fn onEvent(ev: *const sapp.Event) void {
+    if (!live) return;
     switch (ev.type) {
         .KEY_DOWN => {
             const i = keyIndex(ev.key_code) orelse return;
@@ -134,7 +138,7 @@ pub fn keyJustPressed(k: Key) bool {
 
 /// Engine hook, once per tick before the game runs.
 pub fn beginTick() void {
-    gamepad.poll();
+    if (live) gamepad.poll();
     mouse_dx_tick = mouse_dx_acc;
     mouse_dy_tick = mouse_dy_acc;
     mouse_scroll_tick = mouse_scroll_acc;
@@ -325,4 +329,21 @@ test "stick actions: hysteresis and one edge for actions sharing a stick" {
     // One push of the stick, wobbling around the 0.5 deadzone, is one press.
     try std.testing.expectEqual(@as(u32, 1), edges);
     try std.testing.expectEqual(@as(u32, 1), ui_edges);
+}
+
+// The device events of a running app cannot be produced from a test, so this goes through the hook.
+test "a run without live input ignores keys and mouse motion" {
+    live = false;
+    defer live = true;
+    var ev = std.mem.zeroes(sapp.Event);
+    ev.type = .KEY_DOWN;
+    ev.key_code = .W;
+    onEvent(&ev);
+    ev.type = .MOUSE_MOVE;
+    ev.mouse_dx = 40;
+    onEvent(&ev);
+    beginTick();
+    try std.testing.expect(!keyDown(.W));
+    try std.testing.expectEqual(@as(f32, 0), mouse_dx_tick);
+    endTick();
 }
