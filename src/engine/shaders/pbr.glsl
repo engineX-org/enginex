@@ -95,7 +95,7 @@ layout(binding=3) uniform fs_material {
     float occlusion;       // @range 0 1
 };
 layout(binding=4) uniform sys_fs_draw {
-    vec4 draw;             // alpha cutoff (<0: opaque), 0, 0, 0
+    vec4 draw;             // alpha cutoff (<0: opaque), dim (0 none, 1 grey and dark), 0, 0
 };
 
 layout(binding=0) uniform texture2D base_tex;
@@ -315,6 +315,12 @@ void main() {
         float d = shadow_pcf(sys_sun_shadow, c, uv, n3.z + 0.2, sun_params.z);
         color = vec3(a, b, d);
         if (n3.z > 1.0 || n3.z < 0.0) color = vec3(1.0, 0.0, 1.0);
+    }
+    // A context model of an editor view: less colour, less light.
+    float dim = draw.y;
+    if (dim > 0.0) {
+        float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+        color = mix(color, vec3(luma), dim) * (1.0 - 0.6 * dim);
     }
     frag_color = vec4(color, bc.a);
 }

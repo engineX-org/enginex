@@ -158,6 +158,10 @@ var ents: []EntityDraw = &.{};
 var ent_count = std.atomic.Value(u32).init(0);
 var camera_opaque: DrawList = .{};
 var camera_transparent: DrawList = .{};
+/// What a context world adds to a view (`setContext`): drawn after the world's own, dimmed.
+var context_ents: []EntityDraw = &.{};
+var context_opaque: DrawList = .{};
+var context_transparent: DrawList = .{};
 var sun_lists: [max_cascades]DrawList = @splat(.{});
 var spot_lists: [lights_mod.max_spot_shadows]DrawList = @splat(.{});
 var inst_rows: std.ArrayList([12]f32) = .empty;
@@ -343,15 +347,29 @@ fn sunDirection(rot: Quat) Vec3 {
 const LightCtx = struct { frustum: Frustum, count: *u32 };
 
 /// Collects lights and the sun from the world. Called by `beginFrame`.
-fn gatherLights(w: *ecs.World, view: cam3d.View3D, alpha: f32) void {
-    _ = alpha;
+fn gatherLights(worlds: []const *ecs.World, view: cam3d.View3D) void {
     frame.sun = null;
     frame.n_lights = 0;
     frame.n_spot_shadows = 0;
     var n: u32 = 0;
-    var spot_ent: [lights_mod.max_spot_shadows]struct { idx: u32, d2: f32, bias: f32, outer: f32, range: f32 } = undefined;
+    var spot_ent: [lights_mod.max_spot_shadows]SpotPick = undefined;
     var n_spot: usize = 0;
 
+    for (worlds) |w| {
+        gatherFrom(w, view, &n, &spot_ent, &n_spot);
+    }
+    finishLights(&spot_ent, n_spot, n);
+}
+
+const SpotPick = struct { idx: u32, d2: f32, bias: f32, outer: f32, range: f32 };
+
+fn gatherFrom(w: *ecs.World, view: cam3d.View3D, count: *u32, spot_ent: *[lights_mod.max_spot_shadows]SpotPick, n_spot_p: *usize) void {
+    var n = count.*;
+    var n_spot = n_spot_p.*;
+    defer {
+        count.* = n;
+        n_spot_p.* = n_spot;
+    }
     var sit = w.query(.{ comps.DirectionalLight, tr.GlobalTransform3D }).chunks();
     while (sit.next()) |ch| {
         for (ch.slice(comps.DirectionalLight), ch.slice(tr.GlobalTransform3D)) |l, g| {
@@ -406,6 +424,9 @@ fn gatherLights(w: *ecs.World, view: cam3d.View3D, alpha: f32) void {
             n += 1;
         }
     }
+}
+
+fn finishLights(spot_ent: *const [lights_mod.max_spot_shadows]SpotPick, n_spot: usize, n: u32) void {
     frame.n_lights = n;
     for (spot_ent[0..n_spot], 0..) |s, slot| {
         const pk = &light_data[s.idx];
@@ -446,7 +467,30 @@ pub fn beginFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32) void {
     game_world = w;
     game_view = view;
     game_alpha = alpha;
-    buildFrame(w, view, alpha);
+    buildFrame(w, view, alpha, null);
+}
+
+/// A world that an editor's Scene view draws around the game's: its models dimmed by `context_dim`,
+/// its lights and sun lighting everything the view shows. It is never ticked and has no part in the
+/// game's draw lists, so the game's own view (set 0) and a build without an editor never see it.
+/// Pass null to take it away. The world must outlive the frames that draw it.
+pub fn setContext(w: ?*ecs.World) void {
+    context_world = w;
+}
+
+var context_world: ?*ecs.World = null;
+
+/// How much the context is dimmed: 0 draws it like any entity, 1 as black and white at 40% brightness.
+pub const context_dim: f32 = 0.6;
+
+/// Draw items the last frame built from the context world (camera lists only).
+pub fn contextDraws() usize {
+    return context_opaque.items.items.len + context_transparent.items.items.len;
+}
+
+/// Draw items the last frame built from the game's own world, for the camera.
+pub fn cameraDraws() usize {
+    return camera_opaque.items.items.len + camera_transparent.items.items.len;
 }
 
 /// An editor view with a 3D scene: builds the frame for `view` (null: the game's camera) at the size of
@@ -455,11 +499,32 @@ pub fn beginFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32) void {
 pub fn prepareView(set: usize, view: ?cam3d.View3D) void {
     const w = game_world orelse return;
     view_set = set;
-    buildFrame(w, view orelse game_view, game_alpha);
+    // Only an editor's Scene view (set 1) shows the context.
+    buildFrame(w, view orelse game_view, game_alpha, if (set == 1) context_world else null);
     uploadFrame();
 }
 
-fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32) void {
+/// Culls the models of `w` against the frame's view into `buf` (grown as needed), in a stable order
+/// whatever the thread timing was. `all` counts every model, `drawn` those that made it into `buf`.
+fn extract(w: *ecs.World, buf: *[]EntityDraw, view: cam3d.View3D, alpha: f32) struct { all: usize, drawn: u32 } {
+    const q = w.query(.{ MeshRenderer, tr.GlobalTransform3D, ?tr.PrevTransform3D, ?Animator });
+    const total: usize = q.count();
+    if (buf.len < total) {
+        if (buf.len > 0) alloc.free(buf.*);
+        buf.* = alloc.alloc(EntityDraw, @max(total * 2, 64)) catch @panic("oom");
+    }
+    ent_count.store(0, .monotonic);
+    q.parEachCtx(CullCtx{ .out = buf.ptr, .cap = @intCast(buf.len), .n = &ent_count, .fr = frame.frustum, .eye = view.pos, .alpha = alpha }, cullOne);
+    const n: u32 = @min(ent_count.load(.monotonic), @as(u32, @intCast(buf.len)));
+    std.sort.pdq(EntityDraw, buf.*[0..n], {}, struct {
+        fn less(_: void, a: EntityDraw, b: EntityDraw) bool {
+            return a.id < b.id;
+        }
+    }.less);
+    return .{ .all = total, .drawn = n };
+}
+
+fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32, ctx: ?*ecs.World) void {
     const z = prof.zone("r3d.extract");
     defer z.end();
     // A frame is drawn from whatever exists now, not from what the last tick had time to prepare: the
@@ -479,33 +544,27 @@ fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32) void {
     stats = .{};
     stats.cluster_gpu = gpu.use_gpu_bins;
 
-    gatherLights(w, view, alpha);
+    if (ctx) |cw| {
+        tr.ensureGlobals3D(cw);
+        resolveSystem(cw);
+        gatherLights(&.{ w, cw }, view);
+    } else gatherLights(&.{w}, view);
 
     // Entities, culled in parallel.
-    const q = w.query(.{ MeshRenderer, tr.GlobalTransform3D, ?tr.PrevTransform3D, ?Animator });
-    const total: usize = q.count();
-    if (ents.len < total) {
-        if (ents.len > 0) alloc.free(ents);
-        ents = alloc.alloc(EntityDraw, @max(total * 2, 64)) catch @panic("oom");
-    }
-    ent_count.store(0, .monotonic);
-    q.parEachCtx(CullCtx{ .out = ents.ptr, .cap = @intCast(ents.len), .n = &ent_count, .fr = frame.frustum, .eye = view.pos, .alpha = alpha }, cullOne);
-    const n_ents: u32 = @min(ent_count.load(.monotonic), @as(u32, @intCast(ents.len)));
-    stats.entities = @intCast(total);
+    const total = extract(w, &ents, view, alpha);
+    const n_ents = total.drawn;
+    stats.entities = @intCast(total.all);
+    const ctx_drawn: u32 = if (ctx) |cw| extract(cw, &context_ents, view, alpha).drawn else 0;
 
     inst_rows.clearRetainingCapacity();
     dropped_instances = false;
     camera_opaque.reset();
     camera_transparent.reset();
+    context_opaque.reset();
+    context_transparent.reset();
     for (&sun_lists) |*l| l.reset();
     for (&spot_lists) |*l| l.reset();
 
-    // Stable order whatever the thread timing was.
-    std.sort.pdq(EntityDraw, ents[0..n_ents], {}, struct {
-        fn less(_: void, a: EntityDraw, b: EntityDraw) bool {
-            return a.id < b.id;
-        }
-    }.less);
 
     var sun_frusta: [max_cascades]Frustum = undefined;
     const n_casc: usize = if (frame.sun) |s| s.cascades else 0;
@@ -513,6 +572,7 @@ fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32) void {
     var spot_frusta: [lights_mod.max_spot_shadows]Frustum = undefined;
     for (0..frame.n_spot_shadows) |i| spot_frusta[i] = Frustum.fromViewProj(frame.spot_vp[i]);
 
+    
     for (ents[0..n_ents]) |*e| {
         if (e.visible) {
             addEntity(&camera_opaque, e, .camera, &camera_transparent);
@@ -522,8 +582,17 @@ fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32) void {
         for (0..n_casc) |i| if (sun_frusta[i].intersectsAabb(e.bounds)) addEntity(&sun_lists[i], e, .shadow, null);
         for (0..frame.n_spot_shadows) |i| if (spot_frusta[i].intersectsAabb(e.bounds)) addEntity(&spot_lists[i], e, .shadow, null);
     }
+    // The context is dimmed and casts shadows like the rest, but is not counted as the game's own.
+    for (context_ents[0..ctx_drawn]) |*e| {
+        if (e.visible) addEntity(&context_opaque, e, .camera, &context_transparent);
+        if (!e.cast) continue;
+        for (0..n_casc) |i| if (sun_frusta[i].intersectsAabb(e.bounds)) addEntity(&sun_lists[i], e, .shadow, null);
+        for (0..frame.n_spot_shadows) |i| if (spot_frusta[i].intersectsAabb(e.bounds)) addEntity(&spot_lists[i], e, .shadow, null);
+    }
     finishList(&camera_opaque, false);
     finishList(&camera_transparent, true);
+    finishList(&context_opaque, false);
+    finishList(&context_transparent, true);
     for (0..n_casc) |i| finishList(&sun_lists[i], false);
     for (0..frame.n_spot_shadows) |i| finishList(&spot_lists[i], false);
     if (dropped_instances) std.debug.print("r3d: more than {d} instances in a frame, the rest are not drawn\n", .{max_instances});
@@ -930,6 +999,7 @@ fn runDepthPass(ss: pl.Scene3DStep, stage: @TypeOf(ss.stage)) void {
             const start = stats.draws;
             // Masked and blended primitives are left out: they need the pixel shader.
             drawOpaqueDepth(&camera_opaque, frame.vp);
+            drawOpaqueDepth(&context_opaque, frame.vp);
             _ = start;
         },
         .sun_shadow => {
@@ -1006,7 +1076,7 @@ fn runBinning() void {
     sg.endPass();
 }
 
-fn runMeshPass(ss: pl.Scene3DStep, list: *const DrawList, color_size: [2]i32) void {
+fn runMeshPass(ss: pl.Scene3DStep, lists: [2]*const DrawList, color_size: [2]i32) void {
     const cu = ss.color.?;
     const du = ss.depth.?;
     var pa = sg.PassAction{};
@@ -1025,7 +1095,9 @@ fn runMeshPass(ss: pl.Scene3DStep, list: *const DrawList, color_size: [2]i32) vo
     const fsf = frameBlock(ss, color_size);
     var cur_pipe: u32 = 0;
     var cur_key: ?PipeKey = null;
-    for (list.batches.items) |b| {
+    for (lists, 0..) |list, li| for (list.batches.items) |b| {
+        // The second list is the context: the same shaders, dimmed.
+        const dim: f32 = if (li == 1) context_dim else 0;
         const it = &list.items.items[b.item];
         const a = assets.get(it.asset);
         const mesh = &a.meshes[it.mesh];
@@ -1077,12 +1149,12 @@ fn runMeshPass(ss: pl.Scene3DStep, list: *const DrawList, color_size: [2]i32) vo
         const mb = materialBlock(ed, prim);
         sg.applyUniforms(shd_pbr.UB_fs_material, sg.asRange(&mb));
         var draw_block = std.mem.zeroes(shd_pbr.SysFsDraw);
-        draw_block.draw = .{ prim.alpha_cutoff, 0, 0, 0 };
+        draw_block.draw = .{ prim.alpha_cutoff, dim, 0, 0 };
         sg.applyUniforms(shd_pbr.UB_sys_fs_draw, sg.asRange(&draw_block));
         sg.draw(@intCast(prim.first_index), @intCast(prim.index_count), @intCast(b.count));
         stats.draws += 1;
         stats.instances += b.count;
-    }
+    };
     sg.endPass();
 }
 
@@ -1096,11 +1168,11 @@ pub fn runStep(plan: *const pl.Plan, ss: pl.Scene3DStep, step_index: usize, g: G
         .light_binning => runBinning(),
         .opaque_pass => {
             const size = gfx.slotSize(ss.color.?.slot);
-            runMeshPass(ss, &camera_opaque, size);
+            runMeshPass(ss, .{ &camera_opaque, &context_opaque }, size);
         },
         .transparent_pass => {
             const size = gfx.slotSize(ss.color.?.slot);
-            runMeshPass(ss, &camera_transparent, size);
+            runMeshPass(ss, .{ &camera_transparent, &context_transparent }, size);
         },
     }
     _ = plan;
@@ -1121,9 +1193,15 @@ pub fn shutdown() void {
         l.items.deinit(alloc);
         l.batches.deinit(alloc);
     }
+    context_opaque.items.deinit(alloc);
+    context_opaque.batches.deinit(alloc);
+    context_transparent.items.deinit(alloc);
+    context_transparent.batches.deinit(alloc);
     inst_rows.deinit(alloc);
     if (ents.len > 0) alloc.free(ents);
     ents = &.{};
+    if (context_ents.len > 0) alloc.free(context_ents);
+    context_ents = &.{};
     assets.unloadAll();
 }
 
