@@ -168,6 +168,7 @@ fn tick(_: *anyopaque, dt: f32, _: f32) void {
 }
 
 fn drawHud(cv: *gfx.Canvas) void {
+    if (!sim.playable()) return;
     const st = sim.stats();
     const h = sim.heroState();
     var buf: [96]u8 = undefined;
@@ -251,9 +252,27 @@ fn selfCheck() void {
         if (f.entities != s.entities) fail("the first frame had {d} entities, a steady one {d}", .{ f.entities, s.entities });
         const lo = s.visible -| s.visible / 5;
         if (f.visible < lo or f.visible > s.visible + s.visible / 5) fail("the first frame showed {d} entities, a steady one {d}", .{ f.visible, s.visible });
+        checkHerolessTab();
         if (!self_failed) std.debug.print("hero3d: selftest ok ({d} entities, {d} visible, {d} lights, first frame {d} visible)\n", .{ s.entities, s.visible, s.lights, f.visible });
         e.app.requestQuit(if (self_failed) 1 else 0);
     }
+}
+
+/// The editor rebuilds the world from the open tab: one without the hero and the cameras (a prefab) must
+/// draw, and the HUD must leave the hero alone.
+fn checkHerolessTab() void {
+    const tab_text: [:0]const u8 = ".{\n    .version = 1,\n    .entities = .{\n        .{ .id = 1, .prefab = \"prefabs/crystal.scene\" },\n    },\n}\n";
+    const keep = sim;
+    sim = game.Sim.create(e.fileio.alloc, .{ .workers = sim_workers, .scene_text = tab_text, .editor = true }) catch |err| return fail("the hero-less tab does not load: {s}", .{@errorName(err)});
+    defer {
+        sim.destroy(e.fileio.alloc);
+        sim = keep;
+    }
+    if (sim.playable()) return fail("a tab without the hero is playable", .{});
+    var ctx: u8 = 0;
+    for (0..3) |_| render(&ctx, 1, 0);
+    drawHud(undefined);
+    if (r3d.render.stats.entities == 0) fail("the hero-less tab drew nothing", .{});
 }
 
 fn argValue(args: []const [:0]const u8, name: []const u8) ?[:0]const u8 {
