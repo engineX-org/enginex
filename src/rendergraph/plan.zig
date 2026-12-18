@@ -140,6 +140,8 @@ pub const PresentStep = struct {
     overlay: [4]u16,
     first: bool,
     last: bool,
+    /// The effect is SMAA (`EffectDesc.smaa`): the edge and weight passes run before this one draws.
+    smaa: bool = false,
 };
 
 pub const Step = struct {
@@ -565,6 +567,7 @@ pub fn compile(
                     slot_ok = true;
                     if (ts.fixed.len > 0) c.bad("texture slot '{s}' of '{s}' is an image file ({s}), not an input", .{ inp.slot, ed.name, ts.fixed });
                     if (ts.history) c.bad("texture slot '{s}' of '{s}' is the pass's own history, not an input", .{ inp.slot, ed.name });
+                    if (ts.owned) c.bad("texture slot '{s}' of '{s}' is an image the engine makes, not an input", .{ inp.slot, ed.name });
                 };
                 if (!slot_ok) {
                     c.diag.print("{s}: passes[{d}] '{s}': effect '{s}' has no texture slot '{s}' (slots:", .{ c.file, c.i, c.name, ed.name, inp.slot });
@@ -580,7 +583,7 @@ pub fn compile(
                 }
             }
             for (ed.textures) |ts| {
-                if (ts.fixed.len > 0 or ts.history) continue;
+                if (ts.fixed.len > 0 or ts.history or ts.owned) continue;
                 var given = false;
                 for (ins) |inp| if (std.mem.eql(u8, ts.name, inp.slot)) {
                     given = true;
@@ -644,6 +647,19 @@ pub fn compile(
             if (scene) |sk| if (sk.fixed == null and out.fixed == null and sk.vp_w == out.vp_w and sk.vp_h == out.vp_h and sk.scale > out.scale) {
                 c.bad("the scene (target '{s}') is larger than the target '{s}': FSR2 only upscales", .{ scene_name, tg.name });
             };
+        }
+
+        /// An SMAA pass reads `src`, a single-sample tonemapped `rgba8` image of the output's size: the
+        /// edge detection compares display values, and the blend moves pixels by whole pixels of the output.
+        fn smaaPass(c: @This(), ins: []const schema.TextureInput, vp0: m.Rect) void {
+            const window = SizeKey{ .scale = 1, .vp_w = vp0.size.x, .vp_h = vp0.size.y };
+            for (ins) |inp| {
+                const ti = find(schema.Target, c.graph.targets, inp.target) orelse continue;
+                const it = c.graph.targets[ti];
+                if (it.samples > 1) c.bad("input '{s}' (target '{s}') is multisampled ({d} samples): SMAA needs a single-sample image. Tonemap into a single-sample target and read that", .{ inp.slot, it.name, it.samples });
+                if (it.format != .rgba8) c.bad("input '{s}' (target '{s}') is .{s}: SMAA works on the tonemapped image, an .rgba8 target", .{ inp.slot, it.name, @tagName(it.format) });
+                if (!targetKey(it, vp0, c.rscale).eql(window)) c.bad("input '{s}' (target '{s}') is not the size of the output: SMAA blends pixels of the image it shows. Resample to the window's size first, or give the target scale 1 without 'scaled'", .{ inp.slot, it.name });
+            }
         }
 
         fn constants(c: @This(), reg_: []const fx.EffectDesc, e: u16, set: []const schema.Constant) void {
@@ -750,6 +766,7 @@ pub fn compile(
                 const out_t = c.target("target", fp.target);
                 if (out_t) |t| c.noMsaaWrite(t, "target");
                 if (c.effectOf(reg, fp.effect, fp.material)) |e| {
+                    if (reg[e].smaa) c.bad("effect '{s}' only runs as the 'present' pass: it draws the antialiased image with the layers on top", .{reg[e].name});
                     c.inputs(reg, e, fp.inputs, out_t);
                     c.constants(reg, e, fp.set);
                     if (reg[e].usesHistory()) c.historyPass(fp.inputs, out_t, viewports[0]);
@@ -764,6 +781,7 @@ pub fn compile(
                 if (c.effectOf(reg, pp.effect, pp.material)) |e| {
                     c.inputs(reg, e, pp.inputs, null);
                     c.constants(reg, e, pp.set);
+                    if (reg[e].smaa) c.smaaPass(pp.inputs, viewports[0]);
                 }
                 if (pp.layers.len > 4) c.bad("at most 4 overlay layers", .{});
                 for (pp.layers) |ln| if (find(schema.Layer, graph.layers, ln) == null) {
@@ -854,7 +872,7 @@ pub fn compile(
                 },
                 .present => |pp| {
                     const e: u16 = @intCast(find(fx.EffectDesc, reg, schema.effectRef(pp.effect, pp.material)).?);
-                    var ps = PresentStep{ .effect = e, .blend = pp.blend orelse reg[e].blend, .n_inputs = @intCast(pp.inputs.len), .inputs = undefined, .n_overlay = @intCast(pp.layers.len), .overlay = undefined, .first = o == 0, .last = o + 1 == n_out };
+                    var ps = PresentStep{ .effect = e, .blend = pp.blend orelse reg[e].blend, .n_inputs = @intCast(pp.inputs.len), .inputs = undefined, .n_overlay = @intCast(pp.layers.len), .overlay = undefined, .first = o == 0, .last = o + 1 == n_out, .smaa = reg[e].smaa };
                     for (pp.inputs, 0..) |inp, k| {
                         const tt = find(schema.Target, graph.targets, inp.target).?;
                         ps.inputs[k] = .{ .view = viewOf(reg[e], inp.slot), .slot = @intCast(o * nt + tt) };
@@ -1037,6 +1055,24 @@ pub fn compile(
                 if (p.kind != .present or !p.enabled) continue;
                 const ref = schema.effectRef(p.kind.present.effect, p.kind.present.material);
                 if (std.mem.eql(u8, ref, "fxaa")) try warns.append(a, try std.fmt.allocPrint(a, "pass '{s}': FXAA after {s} softens what the pass resolved; use one of them", .{ p.name, what }));
+            }
+        }
+    }
+    for (graph.passes) |p| {
+        if (p.kind != .present or !p.enabled) continue;
+        const pp = p.kind.present;
+        const e = find(fx.EffectDesc, reg, schema.effectRef(pp.effect, pp.material)).?;
+        if (!reg[e].smaa) continue;
+        for (steps) |st| {
+            if (st.output != 0 or st.data != .fullscreen) continue;
+            const fs = st.data.fullscreen;
+            const other = graph.passes[st.pass];
+            if (!other.enabled) continue;
+            if ((fs.fsr2 and compute) or fs.history) {
+                const what: []const u8 = if (fs.fsr2) "FSR2" else "temporal antialiasing";
+                try warns.append(a, try std.fmt.allocPrint(a, "pass '{s}': SMAA after {s} (pass '{s}') softens what the pass resolved; use one of them", .{ p.name, what, other.name }));
+            } else if (std.mem.eql(u8, schema.effectRef(other.kind.fullscreen.effect, other.kind.fullscreen.material), "fxaa")) {
+                try warns.append(a, try std.fmt.allocPrint(a, "pass '{s}': SMAA and FXAA (pass '{s}') both blur edges; use one of them", .{ p.name, other.name }));
             }
         }
     }

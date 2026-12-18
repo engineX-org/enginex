@@ -295,13 +295,36 @@ fn settings(h: *rg.host.Host) void {
         if (mat) |m| for (m.params) |pi| if (std.mem.eql(u8, pi.name, f.name)) {
             hint = pi.hint;
         };
-        if (editFloats(f.name, v[0..n], hint)) {
+        const changed = if (f.choices.len > 0 and n == 1) editChoice(f.name, &v[0], f.choices) else editFloats(f.name, v[0..n], hint);
+        if (changed) {
             if (mat != null) {
                 _ = rg.host.setMaterialParam(h, mat_name, f.name, v[0..n]);
             } else _ = h.setConstant(ui.selected, f.name, v[0..n]);
         }
     };
     if (shown == 0) ig.textColoredf(dim, "This effect has no settings.", .{});
+}
+
+/// A field that takes the whole numbers 0, 1, ... and names them: a list instead of a slider.
+fn editChoice(name: []const u8, v: *f32, choices: []const []const u8) bool {
+    var lb: [96]u8 = undefined;
+    const label = ig.labelf(&lb, "{s}", .{name});
+    const top: f32 = @floatFromInt(choices.len - 1);
+    const cur: usize = @intFromFloat(std.math.clamp(@round(v.*), 0, top));
+    var cb: [64]u8 = undefined;
+    var changed = false;
+    c.igSetNextItemWidth(-130);
+    if (c.igBeginCombo(label.ptr, ig.labelf(&cb, "{s}", .{choices[cur]}).ptr, 0)) {
+        for (choices, 0..) |ch, i| {
+            var ob: [64]u8 = undefined;
+            if (c.igSelectableEx(ig.labelf(&ob, "{s}", .{ch}).ptr, i == cur, 0, ig.v2(0, 0))) {
+                v.* = @floatFromInt(i);
+                changed = true;
+            }
+        }
+        c.igEndCombo();
+    }
+    return changed;
 }
 
 fn editFloats(name: []const u8, v: []f32, hint: rg.material.Hint) bool {

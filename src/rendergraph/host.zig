@@ -348,8 +348,18 @@ pub const Host = struct {
         if (p.enabled == on) return true;
         p.enabled = on;
         h.dirty = true;
-        if (h.hasMultisampled() or h.plan.history_step != null or h.isFsr2(p.*)) _ = h.recompile(&.{});
+        if (h.hasMultisampled() or h.plan.history_step != null or h.isFsr2(p.*) or h.hasSmaa()) _ = h.recompile(&.{});
         return true;
+    }
+
+    /// The graph has an SMAA pass: switching any antialiasing pass changes what the plan warns about.
+    fn hasSmaa(h: *const Host) bool {
+        for (h.parsed.graph.passes) |p| {
+            if (p.kind != .present) continue;
+            const e = h.reg.find(schema.effectRef(p.kind.present.effect, p.kind.present.material)) orelse continue;
+            if (h.reg.items[e].smaa) return true;
+        }
+        return false;
     }
 
     /// The pass runs the `fsr2` effect: switching it changes the render scale, the jitter and the warnings.
