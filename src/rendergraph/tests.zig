@@ -4,6 +4,7 @@ const m = @import("../math.zig");
 const schema = @import("schema.zig");
 const plan_mod = @import("plan.zig");
 const fx = @import("effects.zig");
+const profile = @import("../profile.zig");
 const host_mod = @import("host.zig");
 const reload = @import("reload.zig");
 const writer_mod = @import("writer.zig");
@@ -1172,4 +1173,127 @@ test "rendergraph: FSR2 with FXAA after it is allowed and warned about" {
     defer b.deinit();
     try std.testing.expectEqual(@as(usize, 1), b.plan.warnings.len);
     try std.testing.expect(std.mem.indexOf(u8, b.plan.warnings[0], "FXAA after FSR2") != null);
+}
+
+const graph_smaa =
+    \\.{
+    \\    .layers = .{.{ .name = "hud" }},
+    \\    .targets = .{
+    \\        .{ .name = "depth", .format = .depth, .clear = .{ 1, 0, 0, 0 } },
+    \\        .{ .name = "hdr", .format = .rgba16f, .clear = .{ 0, 0, 0, 1 } },
+    \\        .{ .name = "ldr" },
+    \\    },
+    \\    .passes = .{
+    \\        .{ .name = "opaque", .kind = .{ .scene3d = .{ .stage = .opaque_pass, .color = "hdr", .depth = "depth", .material = "mesh" } } },
+    \\        .{ .name = "tonemap", .kind = .{ .fullscreen = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "hdr" }}, .target = "ldr" } } },
+    \\        .{ .name = "smaa", .kind = .{ .present = .{ .effect = "smaa", .inputs = .{.{ .slot = "src", .target = "ldr" }}, .layers = .{"hud"} } } },
+    \\    },
+    \\}
+;
+
+fn replaced(text: []const u8, from: []const u8, to: []const u8) ![:0]u8 {
+    const out = try std.mem.replaceOwned(u8, gpa, text, from, to);
+    defer gpa.free(out);
+    return gpa.dupeSentinel(u8, out, 0);
+}
+
+fn withSmaa(from: []const u8, to: []const u8) ![:0]u8 {
+    return replaced(graph_smaa, from, to);
+}
+
+fn expectRejectedSmaa(from: []const u8, to: []const u8, needle: []const u8) !void {
+    const text = try withSmaa(from, to);
+    defer gpa.free(text);
+    try expectRejectedText(text, needle);
+}
+
+fn expectRejectedText(text: [:0]const u8, needle: []const u8) !void {
+    var d: schema.Diag = .{};
+    if (build3d(text, &d)) |*b| {
+        var bb = b.*;
+        bb.deinit();
+        return error.TestExpectedRejection;
+    } else |err| try std.testing.expectEqual(error.InvalidGraph, err);
+    if (std.mem.indexOf(u8, d.message(), needle) == null) {
+        std.debug.print("message did not contain '{s}':\n{s}\n", .{ needle, d.message() });
+        return error.TestUnexpectedMessage;
+    }
+}
+
+test "rendergraph: an SMAA present pass reads one image, has a preset and a threshold and can be switched off" {
+    if (!profile.has3d) return error.SkipZigTest;
+    var d: schema.Diag = .{};
+    var b = try build3d(graph_smaa, &d);
+    defer b.deinit();
+    try std.testing.expectEqual(@as(usize, 0), b.plan.warnings.len);
+    const present = b.plan.steps[b.plan.steps.len - 1].data.present;
+    try std.testing.expect(present.smaa);
+    try std.testing.expectEqual(@as(u8, 1), present.n_inputs);
+    var v: [4]f32 = undefined;
+    try std.testing.expectEqual(@as(?u8, 1), b.plan.getUniform(b.reg.slice(), "smaa.preset", &v));
+    try std.testing.expectEqual(@as(f32, 2), v[0]);
+    try std.testing.expectEqual(@as(?u8, 1), b.plan.getUniform(b.reg.slice(), "smaa.edge_threshold", &v));
+    try std.testing.expectEqual(@as(f32, 0), v[0]);
+    // The settings can be set in the graph.
+    const set = try withSmaa(".layers = .{\"hud\"} }", ".layers = .{\"hud\"}, .set = .{ .{ .name = \"preset\", .value = .{3} }, .{ .name = \"edge_threshold\", .value = .{0.2} } } }");
+    defer gpa.free(set);
+    var b2 = try build3d(set, &d);
+    defer b2.deinit();
+    _ = b2.plan.getUniform(b2.reg.slice(), "smaa.preset", &v);
+    try std.testing.expectEqual(@as(f32, 3), v[0]);
+    // A switched off pass stays valid.
+    const off = try withSmaa(".{ .name = \"smaa\",", ".{ .name = \"smaa\", .enabled = false,");
+    defer gpa.free(off);
+    var b3 = try build3d(off, &d);
+    defer b3.deinit();
+}
+
+test "rendergraph: an SMAA pass needs a single-sample rgba8 image of the output's size, and only runs as the present pass" {
+    if (!profile.has3d) return error.SkipZigTest;
+    try expectRejectedSmaa(".{ .name = \"ldr\" }", ".{ .name = \"ldr\", .format = .rgba16f }", "input 'src' (target 'ldr') is .rgba16f: SMAA works on the tonemapped image, an .rgba8 target");
+    try expectRejectedSmaa(".{ .name = \"ldr\" }", ".{ .name = \"ldr\", .samples = 4 }", "input 'src' (target 'ldr') is multisampled (4 samples): SMAA needs a single-sample image");
+    try expectRejectedSmaa(".{ .name = \"ldr\" }", ".{ .name = \"ldr\", .scale = 0.5 }", "input 'src' (target 'ldr') is not the size of the output");
+    try expectRejectedSmaa(".{ .name = \"ldr\" }", ".{ .name = \"ldr\", .size = .{ 640, 360 } }", "input 'src' (target 'ldr') is not the size of the output");
+    try expectRejectedSmaa(".inputs = .{.{ .slot = \"src\", .target = \"ldr\" }}", ".inputs = .{ .{ .slot = \"src\", .target = \"ldr\" }, .{ .slot = \"weights\", .target = \"ldr\" } }", "texture slot 'weights' of 'smaa' is an image the engine makes, not an input");
+    try expectRejectedSmaa(".effect = \"post\"", ".effect = \"smaa\"", "effect 'smaa' only runs as the 'present' pass");
+    // A scaled target at a render scale other than 1 is another size.
+    const scaled = try withSmaa(".{ .name = \"ldr\" }", ".{ .name = \"ldr\", .scaled = true }");
+    defer gpa.free(scaled);
+    const text = try replaced(scaled, ".layers = .{.{ .name = \"hud\" }},", ".layers = .{.{ .name = \"hud\" }},\n    .render_scale = 0.5,");
+    defer gpa.free(text);
+    try expectRejectedText(text, "is not the size of the output");
+}
+
+test "rendergraph: SMAA with FXAA or with a temporal pass is allowed and warned about" {
+    if (!profile.has3d) return error.SkipZigTest;
+    var d: schema.Diag = .{};
+    const fxaa_pass = ".{ .name = \"fxaa\", .kind = .{ .fullscreen = .{ .effect = \"fxaa\", .inputs = .{.{ .slot = \"src\", .target = \"ldr\" }}, .target = \"ldr2\" } } },\n        .{ .name = \"smaa\",";
+    const a = try withSmaa(".{ .name = \"smaa\",", fxaa_pass);
+    defer gpa.free(a);
+    const a2 = try replaced(a, ".{ .name = \"ldr\" },", ".{ .name = \"ldr\" },\n        .{ .name = \"ldr2\" },");
+    defer gpa.free(a2);
+    const fxaa_text = try replaced(a2, ".inputs = .{.{ .slot = \"src\", .target = \"ldr\" }}, .layers", ".inputs = .{.{ .slot = \"src\", .target = \"ldr2\" }}, .layers");
+    defer gpa.free(fxaa_text);
+    var b = try build3d(fxaa_text, &d);
+    defer b.deinit();
+    try std.testing.expectEqual(@as(usize, 1), b.plan.warnings.len);
+    try std.testing.expect(std.mem.indexOf(u8, b.plan.warnings[0], "SMAA and FXAA (pass 'fxaa') both blur edges") != null);
+    // With FXAA switched off there is nothing to warn about.
+    const fxaa_off = try replaced(fxaa_text, ".{ .name = \"fxaa\",", ".{ .name = \"fxaa\", .enabled = false,");
+    defer gpa.free(fxaa_off);
+    var b2 = try build3d(fxaa_off, &d);
+    defer b2.deinit();
+    try std.testing.expectEqual(@as(usize, 0), b2.plan.warnings.len);
+
+    // A temporal pass before the tonemap.
+    const final_pass = ".{ .name = \"final\", .kind = .{ .present = .{ .effect = \"post\", .inputs = .{.{ .slot = \"screen\", .target = \"hdr_taa\" }} } } },";
+    const tm = ".{ .name = \"tonemap\", .kind = .{ .fullscreen = .{ .effect = \"post\", .inputs = .{.{ .slot = \"screen\", .target = \"hdr_taa\" }}, .target = \"ldr\" } } },\n        .{ .name = \"smaa\", .kind = .{ .present = .{ .effect = \"smaa\", .inputs = .{.{ .slot = \"src\", .target = \"ldr\" }} } } },";
+    const t1 = try replaced(graph_taa, final_pass, tm);
+    defer gpa.free(t1);
+    const taa_text = try replaced(t1, ".{ .name = \"hdr_taa\", .format = .rgba16f, .scaled = true },", ".{ .name = \"hdr_taa\", .format = .rgba16f, .scaled = true },\n        .{ .name = \"ldr\" },");
+    defer gpa.free(taa_text);
+    var b3 = try build3d(taa_text, &d);
+    defer b3.deinit();
+    try std.testing.expectEqual(@as(usize, 1), b3.plan.warnings.len);
+    try std.testing.expect(std.mem.indexOf(u8, b3.plan.warnings[0], "SMAA after temporal antialiasing (pass 'taa')") != null);
 }

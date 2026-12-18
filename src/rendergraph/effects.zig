@@ -16,6 +16,7 @@ const shd_tonemap = @import("shd_tonemap");
 const shd_ssao = @import("shd_ssao");
 const shd_taa = @import("shd_taa");
 const shd_resample = @import("shd_resample");
+const shd_smaa = @import("shd_smaa");
 const reflect = @import("../material/reflect.zig");
 const profile = @import("../profile.zig");
 
@@ -65,6 +66,8 @@ pub const Field = struct {
     scale: f32 = 1,
     /// A slider range for the editor: min, max. Equal values mean none.
     range: [2]f32 = .{ 0, 0 },
+    /// Names of the whole values 0, 1, ... the field takes; the editor shows a list instead of a slider.
+    choices: []const []const u8 = &.{},
 };
 
 pub const Stage = enum { vs, fs };
@@ -88,6 +91,9 @@ pub const TexSlot = struct {
     /// The image the pass wrote into its second target last frame (a material's `sys_history`). The
     /// engine binds it; a graph pass gives no input for it, and the pass writes two targets.
     history: bool = false,
+    /// An image the engine makes for the pass and binds (the blending weights of SMAA). A graph
+    /// pass gives no input for it.
+    owned: bool = false,
 };
 
 pub const Sampler = struct {
@@ -130,6 +136,10 @@ pub const EffectDesc = struct {
     /// only the fields and texture slots the graph names. The pass keeps its own history like a
     /// temporal pass, and its target is also a storage image.
     fsr2: bool = false,
+    /// The effect is SMAA 1x, a `present` effect: before it draws, `gfx` runs the edge detection and the
+    /// blending weight pass of the effect's `src` input into images it owns, and the effect draws the
+    /// neighborhood blending with them. Needs `bypass`.
+    smaa: bool = false,
     /// A fullscreen effect that can be switched off in the editor without leaving a black target:
     /// a disabled pass still draws, with a field of kind `enabled` at 0 so the shader copies its
     /// input. The effect needs one input and a target of the same size.
@@ -398,6 +408,31 @@ pub const fsr2_effect = EffectDesc{
     } }},
 };
 
+/// SMAA 1x (3D projects), the third pass of the three. Inputs: `src`, a single-sample `rgba8` image of
+/// the output's size that is already tonemapped; `weights` is the engine's. `preset` is 0 low, 1 medium,
+/// 2 high, 3 ultra; `edge_threshold` 0 takes the preset's (0.15, 0.1, 0.1, 0.05).
+pub const smaa_effect = if (profile.has3d) EffectDesc{
+    .name = "smaa",
+    .kind = .fullscreen,
+    .smaa = true,
+    .bypass = true,
+    .textures = &.{
+        .{ .name = "src", .view = shd_smaa.VIEW_src },
+        .{ .name = "weights", .view = shd_smaa.VIEW_weights, .owned = true },
+    },
+    .sampler_slot = shd_smaa.SMP_smp_lin,
+    .blocks = &.{
+        flip_vs,
+        .{ .stage = .fs, .slot = shd_smaa.UB_fs_params, .size = @sizeOf(shd_smaa.FsParams), .fields = &.{
+            .{ .name = "preset", .offset = off(shd_smaa.FsParams, "preset"), .count = 1, .default = .{ 2, 0, 0, 0 }, .range = .{ 0, 3 }, .choices = &.{ "low", "medium", "high", "ultra" } },
+            .{ .name = "edge_threshold", .offset = off(shd_smaa.FsParams, "edge_threshold"), .count = 1, .range = .{ 0, 0.5 } },
+            .{ .name = "texel", .offset = off(shd_smaa.FsParams, "sys_texel_src"), .count = 2, .kind = .{ .texel = 0 } },
+            .{ .name = "enabled", .offset = off(shd_smaa.FsParams, "sys_enabled"), .count = 1, .kind = .enabled },
+        } },
+    },
+    .shader = shd_smaa.smaaBlendShaderDesc,
+} else undefined;
+
 /// The effects a graph can name: the built-ins first, then the ones a game added.
 pub const Registry = struct {
     items: [max_effects]EffectDesc = undefined,
@@ -412,7 +447,10 @@ pub const Registry = struct {
             r.len += 1;
         }
         for (builtin_programs) |p| r.addProgram(p) catch unreachable;
-        if (profile.has3d) r.add(fsr2_effect) catch unreachable;
+        if (profile.has3d) {
+            r.add(fsr2_effect) catch unreachable;
+            r.add(smaa_effect) catch unreachable;
+        }
         return r;
     }
 

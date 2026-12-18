@@ -33,6 +33,8 @@ const profile = @import("profile.zig");
 const r3d_render = if (profile.has3d) @import("r3d/render.zig") else @import("no3d.zig");
 const fsr2 = if (profile.has3d) @import("r3d/fsr2.zig") else @import("no3d.zig").fsr2;
 const shd_resample = if (profile.has3d) @import("shd_resample") else struct {};
+const shd_smaa = if (profile.has3d) @import("shd_smaa") else struct {};
+const smaa = if (profile.has3d) @import("smaa.zig") else @import("no3d.zig").smaa;
 pub const View3D = if (profile.has3d) @import("r3d/camera3d.zig").View3D else struct {};
 const fxm = rg.effects;
 const pl = rg.plan;
@@ -601,6 +603,21 @@ const HistSet = struct {
 };
 var hist_sets: [max_views][]HistSet = @splat(&.{});
 
+/// The images between the passes of an SMAA present step: its edges and blending weights, at the size of
+/// the pass's input. One set per plan step and view.
+const SmaaSet = struct {
+    edges: Target = .{},
+    weights: Target = .{},
+
+    fn destroy(s: *SmaaSet) void {
+        s.edges.destroy();
+        s.weights.destroy();
+    }
+};
+var smaa_sets: [max_views][]SmaaSet = @splat(&.{});
+/// The image `drawEffectFullscreen` binds to the `owned` texture slot of the effect it draws.
+var owned_view: sg.View = .{};
+
 /// FSR2 can run: compute shaders and the storage images its passes bind.
 var fsr2_on = false;
 /// One upscaler per plan step and view.
@@ -801,6 +818,7 @@ fn staticShader(name: []const u8, comptime f: fn (sg.Backend) sg.ShaderDesc) sg.
 fn invalidatePipelines() void {
     r3d_render.invalidatePipelines();
     fsr2.invalidate();
+    smaa.invalidate();
     if (fsr2_resample_pipe.id != 0) {
         sg.destroyPipeline(fsr2_resample_pipe);
         fsr2_resample_pipe = .{};
@@ -1267,6 +1285,12 @@ fn activate() void {
         set.* = alloc.alloc(HistSet, h.plan.steps.len) catch @panic("oom");
         @memset(set.*, .{});
     }
+    for (&smaa_sets) |*set| {
+        for (set.*) |*ss| ss.destroy();
+        if (set.len > 0) alloc.free(set.*);
+        set.* = alloc.alloc(SmaaSet, h.plan.steps.len) catch @panic("oom");
+        @memset(set.*, .{});
+    }
     for (&fsr2_sets) |*set| {
         for (set.*) |*fc| fc.destroy();
         if (set.len > 0) alloc.free(set.*);
@@ -1308,6 +1332,7 @@ fn activate() void {
                 rt.pipe = pipeFor(.{ .kind = .effect, .effect = fs.effect, .blend = fs.blend, .dest = d });
             },
             .present => |ps| {
+                if (ps.smaa) _ = smaa.pipelines();
                 rt.pipe = pipeFor(.{ .kind = .effect, .effect = ps.effect, .blend = ps.blend, .dest = Dest.swap() });
                 rt.pipe_off = pipeFor(.{ .kind = .effect, .effect = ps.effect, .blend = ps.blend, .dest = Dest.of(&.{.RGBA8}) });
                 rt.sprite_swap[0] = pipeFor(.{ .kind = .sprite, .blend = .alpha, .dest = Dest.swap() });
@@ -1990,13 +2015,63 @@ fn drawEffectFullscreen(effect: u16, pass: *const pl.PassInfo, inputs: []const p
     for (inputs) |inp| bind.views[inp.view] = slot_imgs[inp.slot].tex;
     for (ed.textures) |ts| if (ts.fixed.len > 0) {
         bind.views[ts.view] = texture(ts.fixed).view;
+    } else if (ts.owned) {
+        bind.views[ts.view] = owned_view;
     };
     bind.samplers[ed.sampler_slot] = switch (ed.sampler.filter) {
         .linear => if (ed.sampler.wrap == .repeat) smp_repeat else smp_clamp,
         .nearest => if (ed.sampler.wrap == .repeat) smp_nearest_repeat else smp_nearest,
     };
+    if (comptime profile.has3d) {
+        if (ed.smaa) bind.samplers[shd_smaa.SMP_smp_pt] = smp_nearest;
+    }
     sg.applyBindings(bind);
     sg.draw(0, 3, 1);
+}
+
+/// The first two passes of an SMAA step: the edges of its `src` input, then the blending weights from
+/// the edges and the lookup textures, into the images of `set`. Returns the weights for the blend pass.
+fn runSmaaPasses(ps: pl.PresentStep, set: *SmaaSet, pass: *const pl.PassInfo, g: *const OutGeo) sg.View {
+    if (comptime !profile.has3d) return .{};
+    const ed = &registry.items[ps.effect];
+    const inputs = ps.inputs[0..ps.n_inputs];
+    var src = slot_imgs[ps.inputs[0].slot];
+    for (inputs) |inp| if (inp.view == shd_smaa.VIEW_src) {
+        src = slot_imgs[inp.slot];
+    };
+    set.edges.make(src.w, src.h, smaa.edges_format);
+    set.weights.make(src.w, src.h, smaa.weights_format);
+    const pipes = smaa.pipelines();
+    const lookup = smaa.textures();
+    const fill = Fill{ .eye = g.eye, .xform = g.xf_screen, .inputs = inputs };
+    var pa = sg.PassAction{};
+    pa.colors[0] = .{ .load_action = .CLEAR, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 0 } };
+    var at = sg.Attachments{};
+    at.colors[0] = set.edges.att;
+    sg.beginPass(.{ .action = pa, .attachments = at });
+    sg.applyPipeline(pipes.edges);
+    applyBlocks(ed, pass, fill);
+    var bind = sg.Bindings{};
+    bind.views[shd_smaa.VIEW_color_tex] = src.tex;
+    bind.samplers[shd_smaa.SMP_smp_lin] = smp_clamp;
+    bind.samplers[shd_smaa.SMP_smp_pt] = smp_nearest;
+    sg.applyBindings(bind);
+    sg.draw(0, 3, 1);
+    sg.endPass();
+    at.colors[0] = set.weights.att;
+    sg.beginPass(.{ .action = pa, .attachments = at });
+    sg.applyPipeline(pipes.weights);
+    applyBlocks(ed, pass, fill);
+    bind = .{};
+    bind.views[shd_smaa.VIEW_edges_tex] = set.edges.tex;
+    bind.views[shd_smaa.VIEW_area_tex] = lookup.area;
+    bind.views[shd_smaa.VIEW_search_tex] = lookup.search;
+    bind.samplers[shd_smaa.SMP_smp_lin] = smp_clamp;
+    bind.samplers[shd_smaa.SMP_smp_pt] = smp_nearest;
+    sg.applyBindings(bind);
+    sg.draw(0, 3, 1);
+    sg.endPass();
+    return set.weights.tex;
 }
 
 /// A pass whose effect keeps a history: draws into the target and into the history image that is not
@@ -2199,8 +2274,10 @@ fn runLights(rt: *const RtStep, g: *const OutGeo, light_first: u32) void {
     }
 }
 
-fn runPresent(plan: *const pl.Plan, ps: pl.PresentStep, rt: *const RtStep, g: *const OutGeo, pass: *const pl.PassInfo, shot: ?[]const u8, metal_shot: bool, r: Run, enabled: bool) void {
+fn runPresent(plan: *const pl.Plan, ps: pl.PresentStep, rt: *const RtStep, g: *const OutGeo, pass: *const pl.PassInfo, shot: ?[]const u8, metal_shot: bool, r: Run, enabled: bool, smaa_set: *SmaaSet) void {
     const inputs = ps.inputs[0..ps.n_inputs];
+    owned_view = white_tex.view;
+    if (ps.smaa and enabled) owned_view = runSmaaPasses(ps, smaa_set, pass, g);
     if (r.target) |t| {
         // An editor view: the final image goes into the view's own RGBA8 target.
         var pa = sg.PassAction{};
@@ -2504,7 +2581,7 @@ pub fn endFrame() void {
                         if (st.end) sg.endPass();
                     }
                 },
-                .present => |ps| runPresent(plan, ps, rt, g, &plan.passes[st.pass], shot, metal_shot, r, graph_passes[st.pass].enabled),
+                .present => |ps| runPresent(plan, ps, rt, g, &plan.passes[st.pass], shot, metal_shot, r, graph_passes[st.pass].enabled, &smaa_sets[r.set][step_i]),
             }
             if (peek_step) |ps| if (ps == step_i and ri == peek_run and st.end) {
                 if (!peek_out) peekCapture(slot_imgs[peek_slot]) else if (r.target) |t| peekCapture(t.*);
