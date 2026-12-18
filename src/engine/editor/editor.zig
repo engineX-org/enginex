@@ -409,7 +409,7 @@ fn mainMenu(e: *Editor) void {
     const d = &e.doc;
     if (c.igBeginMenu("File")) {
         if (c.igMenuItemEx("New scene", null, false, d.editable())) {
-            if (d.newScene()) |_| {} else |err| e.report("new scene", err);
+            tabs.requestNew(e);
         }
         c.igSeparator();
         if (c.igMenuItemEx("Save", "Ctrl+S", false, d.editable())) saveScene(e);

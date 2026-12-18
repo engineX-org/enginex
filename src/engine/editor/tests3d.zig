@@ -24,6 +24,8 @@ const view3d = @import("view3d.zig");
 const scene3 = @import("scene3.zig");
 const cam3 = @import("cam3.zig");
 const gizmo = @import("gizmo.zig");
+const panels = @import("panels.zig");
+const tabs = @import("tabs.zig");
 
 const alloc = std.testing.allocator;
 const Vec3 = m3.Vec3;
@@ -90,6 +92,12 @@ const prefab_files = [_]scene.EmbeddedFile{
     \\    .MeshRenderer = .{ .mesh = "builtin:cube" },
     \\} }
     },
+    .{ .path = "prefabs/lamp.scene", .bytes =
+    \\.{ .version = 1, .components = .{
+    \\    .Transform3D = .{},
+    \\    .PointLight = .{ .range = 5 },
+    \\} }
+    },
 };
 
 const Game3 = struct {
@@ -138,6 +146,8 @@ const Harness = struct {
     ed: *state.Editor,
     ctx: *c.ImGuiContext,
     was_headless: bool,
+    /// Draw the Hierarchy too, as the editor's frame does.
+    hierarchy: bool = false,
 
     fn init(text: []const u8) !*Harness {
         if (!clock_ready) {
@@ -202,11 +212,17 @@ const Harness = struct {
         }
         ed.cam3_move.step(&ed.cam3, 1.0 / 60.0);
         if (!c.igIsAnyItemActive() and ed.drag == null and !ed.gz.active) ed.report("edit", ed.doc.closeEdit());
+        tabs.applyRequests(ed);
         ed.doc.list(&ed.items) catch {};
         ed.is3d = scene3.is3d(ed);
         c.igSetNextWindowPos(ig.v2(0, 0), 0);
         c.igSetNextWindowSize(ig.v2(1000, 700), 0);
         viewport.sceneView(ed);
+        if (h.hierarchy) {
+            c.igSetNextWindowPos(ig.v2(0, 0), 0);
+            c.igSetNextWindowSize(ig.v2(300, 400), 0);
+            panels.hierarchy(ed);
+        }
         c.igEndFrame();
     }
 
@@ -734,4 +750,53 @@ test "editor: a 2D scene keeps the 2D Scene view" {
     defer ed.items.deinit(alloc);
     try ed.doc.list(&ed.items);
     try std.testing.expect(!scene3.is3d(&ed));
+}
+
+const inst_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .prefab = "prefabs/lamp.scene" },
+    \\        .{ .id = 2, .name = "a", .components = .{ .Transform3D = .{}, .MeshRenderer = .{ .mesh = "builtin:cube" } } },
+    \\        .{ .id = 3, .name = "b", .components = .{ .Transform3D = .{}, .MeshRenderer = .{ .mesh = "builtin:cube" } } },
+    \\        .{ .id = 4, .name = "c", .components = .{ .Transform3D = .{}, .MeshRenderer = .{ .mesh = "builtin:cube" } } },
+    \\        .{ .id = 5, .name = "d", .components = .{ .Transform3D = .{}, .MeshRenderer = .{ .mesh = "builtin:cube" } } },
+    \\        .{ .id = 6, .name = "e", .components = .{ .Transform3D = .{}, .MeshRenderer = .{ .mesh = "builtin:cube" } } },
+    \\    },
+    \\}
+    \\
+;
+
+test "editor: Open scene in a row menu opens the tab after the tree is drawn, with other tabs open" {
+    var h = try Harness.init(inst_scene);
+    defer h.deinit();
+    h.hierarchy = true;
+    h.settle();
+    const n = h.ed.items.items.len;
+    try std.testing.expect(n >= 6);
+    tabs.request(h.ed, "prefabs/cube.scene");
+    h.settle();
+    tabs.request(h.ed, "prefabs/lamp.scene");
+    h.settle();
+    try std.testing.expectEqual(@as(usize, 3), h.ed.doc.tabCount());
+    tabs.request(h.ed, "scenes/t3.scene");
+    h.settle();
+    try std.testing.expectEqual(@as(usize, 0), h.ed.doc.active_tab);
+    try std.testing.expectEqual(n, h.ed.items.items.len);
+
+    // The right-click menu of the instance row, Open scene open: the first entry is the lamp file.
+    h.ed.script_menu = 1;
+    h.ed.script_submenu = true;
+    h.frame();
+    h.frame();
+    const mp = ig.io().*.MousePos;
+    h.mouseTo(ig.v2(mp.x + 30, mp.y + 16));
+    h.dragTo(ig.v2(mp.x + 30, mp.y + 16), ig.v2(mp.x + 330, mp.y + 16), 20);
+    h.button(0, true);
+    h.button(0, false);
+    h.settle();
+
+    try std.testing.expectEqualStrings("prefabs/lamp.scene", h.ed.doc.activePath());
+    try std.testing.expectEqual(@as(usize, 1), h.ed.items.items.len);
+    try std.testing.expectEqual(@as(usize, 3), h.ed.doc.tabCount());
 }

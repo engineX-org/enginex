@@ -61,11 +61,23 @@ pub fn open(ed: *Editor, path: []const u8) void {
     if (idx != from) afterChange(ed, from);
 }
 
-/// Opens the `index`th file behind entity `sid` (`Doc.sceneFilesOf`) in a tab, framed like `open`.
-pub fn openSceneOf(ed: *Editor, sid: u32, index: usize) doc_mod.Error!void {
+/// Opens a new empty scene in a tab, framed like `open`.
+pub fn newScene(ed: *Editor) void {
     const from = ed.doc.active_tab;
-    const idx = try ed.doc.openSceneOf(sid, index);
-    if (idx != from) afterChange(ed, from);
+    _ = ed.doc.newScene() catch |err| return ed.report("new scene", err);
+    if (ed.doc.active_tab != from) afterChange(ed, from);
+}
+
+/// Asks for `path` to open in a tab at the start of the next frame. A panel must use this and not
+/// `open`: the tab change rebuilds the world and the entity list the panel is drawing from.
+pub fn request(ed: *Editor, path: []const u8) void {
+    if (path.len > ed.tab_open.len) return ed.report("open", error.BadPath);
+    @memcpy(ed.tab_open[0..path.len], path);
+    ed.tab_open_len = path.len;
+}
+
+pub fn requestNew(ed: *Editor) void {
+    ed.tab_new = true;
 }
 
 pub fn switchTo(ed: *Editor, i: usize) void {
@@ -96,5 +108,16 @@ pub fn applyRequests(ed: *Editor) void {
     if (ed.tab_switch) |i| {
         ed.tab_switch = null;
         if (i < ed.doc.tabCount()) switchTo(ed, i);
+    }
+    if (ed.tab_open_len > 0) {
+        var buf: [256]u8 = undefined;
+        const n = ed.tab_open_len;
+        @memcpy(buf[0..n], ed.tab_open[0..n]);
+        ed.tab_open_len = 0;
+        open(ed, buf[0..n]);
+    }
+    if (ed.tab_new) {
+        ed.tab_new = false;
+        newScene(ed);
     }
 }
