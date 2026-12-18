@@ -774,6 +774,7 @@ does not change until a mode is set. Passes that need a material the project doe
 | `.taa` | The `velocity` stage with its depth and `rg16f` targets, a `taa` pass and its `hdr_taa` target before the tonemap (before FSR2 when the graph has it), `scaled` on every scene target written before the tonemap |
 | `.fsr2` | The same velocity stage and scaling, an `fsr2` pass and a window sized `hdr_up` before the tonemap. The tonemap then writes a window sized target |
 | `.render_scale` | `scaled` on the scene targets, a `resample` pass after the tonemap, and the tonemap writes a scaled `ldr_scene` (window sized when the graph has FSR2) |
+| `.volumetric_fog` | The `volumetric_fog` stage, off, before the opaque pass, reading the shadow maps the graph has. Needs compute shaders (see "Volumetric fog") |
 | `.smaa`, `.fxaa` | The other one's present pass (`fxaa` or `smaa`, with the HUD layers) becomes a fullscreen pass into a new `ldr_fxaa` target, and the new effect is the present pass |
 
 A graph is refused, with the reason in `host.diag` and the graph unchanged, when it lacks the shape the
@@ -1596,6 +1597,8 @@ props, 86 point and spot lights, a sun with cascaded shadows, spot shadows and p
 - Sky and image based lighting: an `Environment` component and a `sky` stage in the render graph (see
   "Sky, ambient light and reflections").
 - Screen space ambient occlusion and distance fog (see "Ambient occlusion and fog").
+- Volumetric fog on a froxel grid, lit by the sun, the lights and their shadow maps, with local `FogVolume`
+  entities (see "Volumetric fog").
 - Cameras: `ThirdPersonOrbit` (with a collision callback) and `FirstPerson`,
   under the same brain with priorities and blends as 2D.
 - Temporal antialiasing, a render scale, FSR2 upscaling and SMAA (see "Antialiasing", "Render scale", "FSR2 upscaling" and "SMAA").
@@ -1738,6 +1741,95 @@ volumetric: nothing scatters the light of lamps. Fog does not need the `sky` sta
 as if it lay at the far plane, so with a height falloff the horizon takes the fog colour and the
 zenith stays clear, and the fog meets the sky without a seam; `fog_sky_affect = 0` leaves the sky out.
 Fog does not need ambient occlusion and the other way round.
+
+### Volumetric fog
+
+Opt in per project: add a `volumetric_fog` stage to the graph before the opaque pass and set
+`volumetric_fog` on the scene's `Environment`. Light then scatters in the fog the way it does in
+Godot 4's and Frostbite's: shafts of the sun through gaps, lamps that glow in the air, fog that is
+dark where a shadow falls. A graph without the stage, a scene whose `Environment` has it off, and a
+scene without an `Environment` render as before, pixel for pixel.
+
+```zig
+.{ .name = "volumetric_fog", .kind = .{ .scene3d = .{ .stage = .volumetric_fog, .reads = .{ "sun_shadow", "spot_shadow", "point_shadow" } } } },
+```
+
+```zig
+.Environment = .{ .volumetric_fog = true, .volumetric_fog_density = 0.03, .volumetric_fog_anisotropy = 0.6, .volumetric_fog_length = 64 },
+.FogVolume = .{ .shape = .ellipsoid, .size = .{ 6, 4, 6 }, .density = 0.2, .albedo = "ffd9a8" },
+```
+
+`gfx.addToGraph(.volumetric_fog)` puts the stage in, switched off (see "Quality settings"), and
+`gfx.setVolumetricFog(true)` or the Volumetric fog checkbox of the Render Graph panel switches it on.
+
+| `Environment` field | Default | Meaning |
+|---|---|---|
+| `volumetric_fog` | off | Switches it on for the scene. While it runs it replaces the distance fog of `fog` |
+| `volumetric_fog_density` | 0.05 | Per metre at `fog_height`. `fog_height` and `fog_height_falloff` shape it: `density * exp(-falloff * (height - fog_height))` |
+| `volumetric_fog_albedo` | white | The colour of the light the fog scatters (linear) |
+| `volumetric_fog_emission` | black | Light the fog gives off per metre at density 1, lit or not |
+| `volumetric_fog_anisotropy` | 0.2 | Henyey Greenstein g, -0.95 to 0.95: above 0 the fog scatters light on towards where it was going, so shafts show when you look at a light |
+| `volumetric_fog_length` | 64 | Metres the grid covers. Surfaces beyond it and the sky get the fog of its end |
+| `volumetric_fog_detail_spread` | 2 | The depth of z coordinate `t` of the grid is `length * t^spread`: 1 is even, higher puts more cells near the camera (Godot's detail spread) |
+| `volumetric_fog_ambient_inject` | 0 | Scales the ambient light (the sky's average, `ambient_color`, or the two colour gradient) that the fog scatters |
+| `volumetric_fog_sky_affect` | 1 | How much of the fog at the end of the grid the sky takes |
+| `volumetric_fog_temporal_reprojection` | on | Blends each frame's grid with the last one's at the same place in the world |
+| `volumetric_fog_temporal_amount` | 0.9 | The share of the history that stays, 0 to 0.99 |
+
+`DirectionalLight`, `PointLight` and `SpotLight` have `volumetric_fog_energy` (1): the share of their
+light the fog scatters, 0 leaves a light out of the fog. A `FogVolume` entity adds local fog: `shape`
+(`box` or `ellipsoid`), `size` in metres times the entity's scale, `density` (negative takes fog
+away), `albedo`, `emission` and `edge_fade` (the share of the half extent over which the density
+falls to zero). Up to 32 volumes per frame. The editor draws a volume as its box or ellipses.
+`r3d.env.volfog_grid` is the grid, 160 x 90 x 64 cells by default (`--volfog-grid=WxHxD` in hero3d).
+
+**How it works.** The grid is a 3D `rgba16f` image aligned to the camera frustum: x and y across
+the screen, z along the view depth. Three compute passes run each frame, in the `volumetric_fog`
+stage:
+
+1. `inject` fills every cell with the light the fog scatters towards the camera and its extinction:
+   the global density with its height falloff plus the volumes at the cell's world position, lit by
+   the sun (with its cascaded shadow map), the point and spot lights of the cell's cluster (with
+   the shadow maps the atlases have) and the ambient light, times the Henyey Greenstein phase
+   function. The sample is jittered along the depth by a pattern that changes every frame, and the
+   result is blended with the last frame's cell at the same world position.
+2. `integrate` sums each column front to back: the light that reaches the eye and the
+   transmittance, up to the centre of each cell.
+3. The opaque and transparent passes and the sky read that volume with one filtered lookup at the
+   pixel's depth: `color * transmittance + light`. A blended surface takes the fog up to itself and
+   keeps the fog behind it from what it blends with.
+
+The volume is engine owned, so the stage names no targets, only the shadow maps it reads (`reads`,
+at most one of each kind). Put it after `light_binning` and the shadow stages and before
+`opaque_pass`. A camera cut, `r3d.render.resetHistory()` (the call the temporal antialiasing and
+FSR2 take too), a change of the grid and a frame without the stage drop the history. Each view
+(the editor draws two) has its own volumes. An orthographic camera has no volumetric fog.
+
+**Fallback.** The stage needs compute shaders and storage images of 3D images: Metal and Vulkan
+run it (tested), Direct3D 11 and OpenGL 4.3 compile it. Without them (OpenGL 4.1 on macOS, GLES, WebGL) the plan warns, for example
+`gfx: warning: pass 'volumetric_fog': volumetric fog needs compute shaders ... the Environment's
+distance fog is used instead`, the stage does nothing, and the analytic fog of `fog` is drawn.
+`gfx.volumetricFogAvailability()` says why the stage cannot be switched on, and the panel's checkbox
+is greyed with that reason. The 3D image is a real 3D texture on every backend that has the stage:
+no atlas of slices was needed.
+
+**Cost.** hero3d on an M4 (ReleaseFast, 1512 x 900, 4x MSAA, the sun with spot and point shadows,
+21 lights in view; `--unthrottled --no-vsync`, 600 frames, mean of 3 runs after 2 warm-ups), GPU time per frame:
+
+| Fog | GPU ms | Over analytic |
+|---|---|---|
+| analytic distance fog (`hero3d.zon`) | 4.71 | 0 |
+| volumetric, 96 x 54 x 48 | 5.01 | +0.30 |
+| volumetric, 160 x 90 x 64 (default) | 5.57 | +0.86 |
+| volumetric, 240 x 135 x 96 | 7.74 | +3.04 |
+
+The cost is the cells: it goes with width times height times depth, and the lookups in the lit
+passes are a few instructions per pixel.
+
+Limits: cells do not know where the surfaces are, so the light of a lit cell just behind a wall
+leaks a little into the pixels in front of it, which shows against black; shafts are as sharp as a
+cell (10 pixels at 1600 wide); no noise textures or animated density (a follow up); no volumetric
+fog in an orthographic view.
 
 ## Deterministic math
 
@@ -1885,6 +1977,7 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-hero3d-aa` | MSAA and FXAA soften the edges of a block in screenshots, and the editor's target preview follows the FXAA switch. Needs a window and a GPU. |
 | `test-hero3d-taa` | Temporal antialiasing softens the edges of a block and leaves no ghost of a block that moved, the velocity view shows its motion, and the render scale keeps the window size and softens at 1.5. Needs a window and a GPU. |
 | `test-hero3d-fsr2` | FSR2 at half the render scale is closer to the full resolution picture than a bilinear resample, leaves no ghost of a block that moved, and starts again at a camera cut; without compute shaders it resamples and warns. Needs a window and a GPU. |
+| `test-hero3d-volfog` | Volumetric fog off draws what the graph without the stage draws, byte for byte; a wall's shadow darkens the air; a lamp lights a fog volume; reprojection calms a still picture; a camera cut or a reset drops the history. Without compute shaders it checks the warning and the distance fog. Needs a window and a GPU. |
 | `test-hero3d-smaa` | SMAA softens the edges of a block, keeps more of a grille of thin rods and of a texture than FXAA, a higher edge threshold finds fewer edges, and with the pass off the image equals the one without it. Needs a window and a GPU. |
 | `check-cross` | Compile the engine and the examples for Windows and Linux. |
 | `check-cross-c` | Compile sokol's C sources for Linux. Needs a Linux sysroot. |
