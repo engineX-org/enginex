@@ -1524,15 +1524,18 @@ fn readbackVulkan(path: []const u8) void {
     if (!build_options.vk_native) return;
     const sw = vk_swapchain;
     const sc = sw.vulkan;
-    const n: usize = @intCast(fb_w * fb_h * 4);
+    // The image is the window. fb_w is the size of the Game view while the editor has one.
+    const w = sw.width;
+    const h = sw.height;
+    const n: usize = @intCast(w * h * 4);
     const px = alloc.alloc(u8, n) catch return;
     defer alloc.free(px);
     const bgra: c_int = @intFromBool(sw.color_format == .BGRA8);
-    if (gpu_vk_read_swapchain_rgba8(sc.render_image, sc.render_finished_semaphore, fb_w, fb_h, bgra, px.ptr) != 1) {
+    if (gpu_vk_read_swapchain_rgba8(sc.render_image, sc.render_finished_semaphore, w, h, bgra, px.ptr) != 1) {
         std.debug.print("gfx: screenshot readback failed\n", .{});
         return;
     }
-    writePng(path, px, fb_w, fb_h, false);
+    writePng(path, px, w, h, false);
 }
 
 /// Frees the Vulkan timer objects. Call before `sg.shutdown`, which destroys the device.

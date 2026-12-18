@@ -68,6 +68,10 @@ fn evaluate(self: *Check) u8 {
     const y0: usize = @intFromFloat(@max(rect[1], 0));
     const x1: usize = @min(@as(usize, @intFromFloat(rect[0] + rect[2])), before.w);
     const y1: usize = @min(@as(usize, @intFromFloat(rect[1] + rect[3])), before.h);
+    if (x1 <= x0 or y1 <= y0) {
+        std.debug.print("hero3d: FAIL the preview at {d},{d} {d}x{d} lies outside the {d} x {d} screenshot\n", .{ rect[0], rect[1], rect[2], rect[3], before.w, before.h });
+        return 1;
+    }
     var changed: usize = 0;
     var total: usize = 0;
     var y = y0;
