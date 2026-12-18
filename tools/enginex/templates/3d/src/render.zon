@@ -19,6 +19,7 @@
         .{ .name = "depth_prepass", .kind = .{ .scene3d = .{ .stage = .depth_prepass, .depth = "depth" } } },
         .{ .name = "light_binning", .kind = .{ .scene3d = .{ .stage = .light_binning } } },
         .{ .name = "opaque", .kind = .{ .scene3d = .{ .stage = .opaque_pass, .color = "hdr", .depth = "depth", .reads = .{ "sun_shadow", "spot_shadow", "point_shadow" }, .material = "materials/pbr.material" } } },
+        .{ .name = "sky", .note = "The Environment's sky where no mesh is, and its ambient light and reflections for the meshes. Nothing without an Environment.", .kind = .{ .scene3d = .{ .stage = .sky, .color = "hdr", .depth = "depth" } } },
         .{ .name = "transparent", .kind = .{ .scene3d = .{ .stage = .transparent_pass, .color = "hdr", .depth = "depth", .reads = .{ "sun_shadow", "spot_shadow", "point_shadow" }, .material = "materials/pbr.material" } } },
         .{ .name = "tonemap", .kind = .{ .fullscreen = .{ .material = "materials/tonemap.material", .inputs = .{.{ .slot = "hdr", .target = "hdr" }}, .target = "ldr" } } },
         .{ .name = "fxaa", .enabled = false, .note = "Off: the pass copies ldr to the window. FXAA works on the tonemapped image, so it sits after the tonemap.", .kind = .{ .present = .{ .effect = "fxaa", .inputs = .{.{ .slot = "src", .target = "ldr" }}, .layers = .{"hud"} } } },

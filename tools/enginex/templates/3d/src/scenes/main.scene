@@ -42,5 +42,12 @@
                 .PointLight = .{ .color = "ffb866", .intensity = 120, .range = 10 },
             },
         },
+        .{
+            .id = 6,
+            .name = "environment",
+            .components = .{
+                .Environment = .{},
+            },
+        },
     },
 }

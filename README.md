@@ -1254,6 +1254,8 @@ props, 86 point and spot lights, a sun with cascaded shadows, spot shadows and p
   the texel size at the fragment's distance. `--no-point-shadows` (`r3d.env.point_shadows`) turns them off
   to compare. Counters: `r3d.point_lights`, `r3d.point_faces`, `r3d.point_draws`. Not done: caching the
   faces of lights that do not move, soft edges beyond the 3 x 3 PCF.
+- Sky and image based lighting: an `Environment` component and a `sky` stage in the render graph (see
+  "Sky, ambient light and reflections").
 - Cameras: `ThirdPersonOrbit` (with a collision callback) and `FirstPerson`,
   under the same brain with priorities and blends as 2D.
 - Render graph: a `scene3d` pass kind, a `depth` image format, `.static_mesh`
@@ -1278,6 +1280,45 @@ uniform scale. The editor opens 3D scenes (see "The 3D Scene view"). A tab with 
 game camera, such as a prefab, does not tick the simulation. The Game view
 draws from a camera at the origin and shows little. The Scene view draws the
 tab from the editor camera.
+
+### Sky, ambient light and reflections
+
+Opt in per project: add a `sky` stage to the graph (after `opaque`, same `color` and `depth`) and an
+`Environment` component to one entity of the scene. Without the stage, or without the component, the
+renderer draws as before (the two-colour `r3d.env.ambient_*` light), pixel for pixel.
+
+```zig
+.{ .name = "sky", .kind = .{ .scene3d = .{ .stage = .sky, .color = "hdr", .depth = "depth" } } },
+```
+
+```zig
+.Environment = .{ .zenith = "2347b3", .horizon = "8cadd9", .ground = "242120", .curve = 0.3 },
+```
+
+| Field | Meaning |
+|---|---|
+| `sky` | `procedural` or `panorama` |
+| `energy` | Multiplies the sky seen directly, its ambient light and its reflections |
+| `zenith`, `horizon`, `ground`, `curve` | Procedural sky: three linear colours blended along `curve` |
+| `sun_size_deg`, `sun_energy` | The sun's disc, placed and coloured by the scene's first `DirectionalLight`. Size 0 draws none |
+| `panorama`, `rotation_deg` | An equirectangular `.hdr` (Radiance RGBE), `.png` or `.jpg` from the asset folder, turned about +Y |
+| `ambient` | `sky` (9 spherical harmonics coefficients of the sky), `color` (`ambient_color`) or `off`; `ambient_energy` scales it |
+| `reflections`, `reflection_energy` | Specular light from the prefiltered sky, with the split-sum BRDF table; the material's metallic, roughness and occlusion apply |
+
+The sky is baked to an equirect HDR image (512 x 256 for a procedural sky, at most 2048 wide for a
+panorama), with its mip chain. The CPU projects it to the spherical harmonics. The GPU prefilters it
+into a 1024 x 512 equirect image whose 7 mip levels hold roughness 0 to 1, one draw per level. This
+runs on the first frame and again only when the sky, its colours, `curve`, the panorama path or
+`rotation_deg` change, so editing them in the Inspector updates the scene live. Brightness fields are
+uniforms and bake nothing. The BRDF table (64 x 64, RG16F) is computed once on the CPU.
+
+Storage is equirect 2D images with mips, not cube maps. The source is equirect already, one draw per
+level replaces six per face and level, lookups use an explicit mip so the longitude seam needs no
+care, and a render target has no per-backend face orientation to get wrong. Texels stretch near the
+poles. The sun is not in the prefiltered sky or the harmonics: the directional light supplies it.
+
+Exposure stays in the tonemap material. The component is tagged `.@"3d"`, so a 2D project's editor
+does not offer it. Not done: reflection probes placed in the scene, SSAO, SSR, fog.
 
 ## Deterministic math
 

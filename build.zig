@@ -387,6 +387,19 @@ pub fn build(b: *std.Build) !void {
         test_hero3d_render.dependOn(&r.step);
     }
 
+    // Needs a window and a GPU: the sky, the ambient light from it and the reflections of it show in
+    // screenshots taken with the environment on and off.
+    const test_hero3d_env = b.step("test-hero3d-env", "Rendered check of the sky, ambient light and reflections (window and GPU)");
+    {
+        const r = b.addRunArtifact(hero3d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--env-check", "--lockstep" });
+        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_hero3d_env.dependOn(&r.step);
+    }
+
     // Needs a window and a GPU too: MSAA and FXAA soften the silhouette of a block, and the editor's
     // target preview follows the FXAA switch even when no view panel is visible.
     const test_hero3d_aa = b.step("test-hero3d-aa", "Rendered checks of MSAA and FXAA and of the editor preview (window and GPU)");

@@ -265,4 +265,5 @@ test "the cube moves at its speed and the scene has a sun, a lamp and a camera" 
     try std.testing.expectEqual(@as(usize, 1), g.world.query(.{r3d.DirectionalLight}).count());
     try std.testing.expectEqual(@as(usize, 1), g.world.query(.{r3d.PointLight}).count());
     try std.testing.expectEqual(@as(usize, 1), g.world.query(.{r3d.Camera3D}).count());
+    try std.testing.expectEqual(@as(usize, 1), g.world.query(.{r3d.Environment}).count());
 }
