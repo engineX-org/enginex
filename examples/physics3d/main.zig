@@ -1,6 +1,6 @@
 //! 3D physics demo: Jolt through `physics3d`, headless, with a trace that is the same on every run.
 //!
-//!   zig build physics3d-demo -- [--ticks=1500] [--every=60] [--workers=N] [--seed=1]
+//!   zig build physics3d -- [--ticks=1500] [--every=60] [--workers=N] [--seed=1]
 //!   zig build -Doptimize=ReleaseFast physics3d-bench -- [--boxes=10000] [--characters=100] [--workers-list=0,3]
 //!
 //! The world: a floor, five ramps of 10 to 70 degrees with a character walking up each (the ones

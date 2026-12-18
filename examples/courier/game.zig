@@ -156,7 +156,7 @@ pub const Game = struct {
     dlg_i: usize = 0,
     dlg_done: Done = .none,
     dlg_chars: f32 = 0,
-    dlg_visible: i32 = -1, // RichTextLabel.visible_characters, -1 = all
+    dlg_visible: i32 = -1, // visible characters of the dialogue line, -1 = all
     dlg_open: bool = false,
     paused: bool = false,
 

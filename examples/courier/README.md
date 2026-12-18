@@ -1,0 +1,177 @@
+# Courier
+
+Courier is a 2D metroidvania in ink and parallax art, and the largest example
+of engineX. Chapter I, "The Seal of Veyra", follows Courier Seven, an imperial
+messenger who carries a sealed order down into a rebel mine. The hero runs,
+jumps, strikes forward, up and down, pogoes off enemies and swings from rings
+with a scarf hook.
+
+It uses most of the engine: the ECS, Box2D characters, the camera rig, the
+render graph with lights and post effects, scenes and prefabs, styles, the
+audio mixer and the scene editor.
+
+## Run
+
+From the repository root:
+
+```sh
+zig build courier                  # play
+zig build courier -- --editor      # the scene editor on chapter1.scene
+zig build -Doptimize=ReleaseFast courier
+```
+
+## Controls
+
+| Action | Keyboard | Gamepad |
+|---|---|---|
+| Move | A D, arrow keys | Left stick, d-pad |
+| Jump | Space, Z | A |
+| Strike | J, X | X |
+| Scarf hook | K, C, Shift | RB |
+| Interact | E, Enter | Y |
+| Heal | F, Q | B |
+| Pause | Esc | Start |
+
+Hold up or down while striking to strike up or down. A down strike in the air
+pogoes off an enemy.
+
+## Arguments
+
+| Argument | Effect |
+|---|---|
+| `--headless` | No window and no audio. |
+| `--autopilot[=full]` | The autopilot plays Chapter I. It exits 1 when a step gets stuck. |
+| `--sloppy` | The autopilot reacts slower, as a careless player would. |
+| `--probe=mech_probe\|jump_probe` | Headless probes of the mechanics and of jump heights. |
+| `--seed=N` | Fixes the random seed. |
+| `--lockstep` | One tick per frame, so screenshot runs repeat byte for byte. |
+| `--shots=<abs dir>` | Saves screenshots during an autopilot run. |
+| `--log=<file>` | Writes the autopilot trace. |
+| `--tick-hash=<file>` | One line of subsystem hashes per tick, to compare two machines. |
+| `--bench=<out.json>` | Writes a profiler report. Takes `--frames=N` and `--warmup=N`. |
+| `--editor`, `--editor-probe` | The scene editor, and its headless check. |
+| `--scene-fmt=<file>` | Rewrites a scene, prefab or style file in canonical form. |
+| `--graph-fmt=<file>`, `--graph-check=<file>` | Rewrites the render graph in canonical form, or checks that it is. |
+| `--graph=<file>` | Loads another render graph file. |
+| `--res=WxH`, `--lowdpi`, `--no-vsync`, `--unthrottled`, `--pass-off=a,b` | Timing options. |
+| `--assets=<dir>` | Another asset folder. |
+
+Examples:
+
+```sh
+zig build courier -- --headless --autopilot=full             # one regression run
+zig build courier -- --headless --probe=jump_probe           # jump heights
+zig build courier -- --autopilot=full --seed=1 --lockstep --shots=/abs/dir
+```
+
+A full autopilot run with seed 1 ends with `done code=0 time=84.0 deaths=0 hp=4`.
+
+## Folder
+
+```
+main.zig         arguments, app config, editor hookup
+game.zig         the game state, story and tick
+player.zig       the hero: movement, strikes, pogo, scarf hook
+enemy.zig        rebel, trooper and cave mite state machine
+terrain.zig      rock, plank, beam and timber drawing
+render.zig       world drawing for a frame
+ui.zig           HUD, dialogue, menus and the end card
+autopilot.zig    the autopilot and the probes
+scene_load.zig   fills in what depends on the game after a scene loads
+scenes/          chapter1.scene and the scenes it instances
+prefabs/         entity trees: lanterns, enemies, props
+styles/          terrain looks
+materials/       the post-process material
+render.zon       the render graph
+assets/          art, audio and fonts
+```
+
+## Assets
+
+`assets/` holds only the files Courier loads: about 24 MB of art, audio and
+fonts. Paths in scenes and styles, such as `art/props/lantern.png`, are
+relative to it. Licenses are in `assets/LICENSES.md`.
+
+## How the game uses the ECS
+
+Every object of the level is an entity (`components.zig`), loaded from
+`scenes/chapter1.scene` and `prefabs/` (see "Scenes"; `scene_load.zig` fills in what
+depends on the game). The game does not build entities, it finds them by component or name:
+
+| File | Holds |
+|---|---|
+| `scenes/chapter1.scene` | four instances: `backdrop`, `outpost`, `mine` and `stage` (the hero's start is an override on `stage`) |
+| `scenes/stage.scene` | the hero (`prefabs/hero.scene`) and the camera rig (`Camera` group: `title anchor`, `title camera`, `main camera`) |
+| `scenes/outpost.scene`, `scenes/mine.scene` | a root and the groups `Terrain`, `Props`, `Lights`, `Enemies`, `NPCs`, `Story` (zones, spawn markers) below it; every entity has a name |
+| `scenes/backdrop.scene` | the background: `ParallaxLayer` plates and `FogLayer` bands under `Layers` |
+
+- The hero is `prefabs/hero.scene`: a `character` body, a collider, the `Player` marker (the loader adds
+  the hero's state, scarf and facing next to it, `finalize` fills them in) and three child lights
+  (`eye glint`, `halo`, `heal glow`). The animated body is drawn by the `Hero` component, so the prefab
+  has no `Sprite`. A respawn moves the entity (`physics.teleport` and `transform.settle`); nothing is
+  made again.
+- The camera rig is entities: `Camera2D`, `Follow` (the target is an entity reference to the hero),
+  `LookAhead`, `Confiner` with its `regions` and `limits` as data in pixels (they replace the old
+  `CameraRegion` entities, whose order mattered) and `Shake`. `Game` looks the cameras up by name.
+  Entity references cannot cross scene files, so the rig lives in `stage.scene` with the hero.
+- A scene that has no hero or camera rig (an editor tab on `outpost.scene`, a prefab tab) is left as it
+  is: the hero's systems, the HUD and the camera work are skipped, and a test loads each sub-scene alone.
+- Lanterns, lamps, crystals and the vessel are prefab trees that own their lights (`prefabs/lantern.scene`,
+  `prop_lamp`, `prop_support`, `prop_glow`, `crystal`, `vessel`); the lantern's `Checkpoint.light` is its
+  child node.
+- `ParallaxLayer { art, scroll, height, frac, tiles, tint, realm, z }` draws a plate at `scroll` times
+  the camera with its baseline at the entity's world y; `FogLayer { color, depth, realm, z }` a fog band.
+  `realm` (`outpost`, `mine`, `always`) says which half of the level they fade in with. Layers and bands
+  draw back to front by `z`, then by file order.
+
+`Game` keeps
+the plain state
+(story flags, dialogue, HUD, audio, tweens, random stream) and reaches the
+systems through
+the `GameRef` resource. A tick runs the plain code first (menus, dialogue,
+story, camera target),
+then `world.update`:
+
+| Phase | Systems |
+|---|---|
+| `.pre_update` | `transform.ensureGlobals`, `transform.savePrev` (`PrevTransform2D`, for render interpolation), `transform.propagate` |
+| `.update` | checkpoints, hazards, pickups, rocks, flicker, light fades, `heroPre`, `enemyThink`, `holdDead` |
+| `.post_update` | `transform.propagate`, the physics systems (and `propagate` again), then `heroPost`, `scarfStep`, `enemyPost`, planks, relic bob, the camera system, camera-following motes, emitters |
+
+Game systems all take `ResMut(GameRef)`, so they run one after another in
+registration order. The
+physics systems are exclusive and registered first by `physics.install`, so a
+system registered
+after it in `.post_update` sees the moved bodies. The hero and the enemies set
+`Body2D.velocity`
+before the move and read `CharacterState2D` after it. Collision layers: `world`,
+`one_way`, `player`,
+`enemy`, `hazard`; the hero and the enemies collide with `world` and `one_way`
+and not with each other.
+Tweens and menu callbacks run after the world update and change the world
+directly; systems and the
+story record changes through `ecs.Commands`.
+
+Draw order does not depend on the ECS. A query visits archetypes in the order they were made, which
+shifts when a component gets its id or an entity changes shape, and draws at equal z keep
+submission order. So every Courier draw loop whose result depends on order (lights, terrain shapes,
+hazards, planks, the cracked wall, sprites, rings, enemies, emitters, falling rocks, occluders)
+collects its items and sorts them by a key that belongs to the entity (`draw_order.zig`):
+the scene id (file order), then the `Spawned` sequence that `Game.spawn` gives entities made during play. Tests
+build the chapter twice with different archetypes and compare the emitted lights.
+
+
+## Terrain styles
+
+A `Terrain` component names its style: `.Terrain = .{ .style = "styles/rock_mine.style" }`. The style
+holds the palette (`fill`, `inner`, `rim`, `tuft`, `ink`), the textures (`rock`, `lip`, `edge`,
+`walkway`, `rope`, `girder`, `post`, `crates`), the tints, the shape (`kind`: rock, plank, beam or
+timber, `roughness`, `shade`), growth (`tufts`, `drips`) and which near-lens silhouettes the
+foreground puts along it (`lens`). Files are embedded for release builds and read from disk in Debug.
+A `Store` keeps what it read for the whole run, so an unsaved edit survives a rebuild of the scene.
+
+## Tests
+
+`zig build test` runs the autopilot (normal and sloppy), the mechanics and jump
+probes, the scene tests on Courier's scene file, the render graph check and the
+editor probe. `zig build test-scene` runs only the scene tests.

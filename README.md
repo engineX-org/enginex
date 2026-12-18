@@ -1,91 +1,118 @@
-# Courier on a Zig engine
+# engineX
 
-A small 2D engine in Zig and a port of Chapter I of Courier onto it. The Godot
-project in
-`../game` is still the source of the art, audio and fonts. This build reads them
-from there.
+engineX is a game engine in Zig 0.17.1 for 2D and 3D games. It uses sokol for
+the window, graphics and audio, Box2D for 2D physics and Jolt for 3D physics. On
+top of those it has an ECS, a render graph, a scene format and a scene editor
+built on Dear ImGui.
 
-## Stack
+A game is a Zig program that imports the `enginex` module. This repository
+holds the engine in `src/` and example games in `examples/`. Every example runs
+from a fresh clone: its assets are in the repository.
 
-| Part | Library |
-|---|---|
-| Window, input, audio device | sokol_app, sokol_audio |
-| Rendering | sokol_gfx (Metal on macOS, D3D11 on Windows, GL on Linux), shaders cross-compiled by sokol-shdc |
-| 2D physics | Box2D 3.2, character mover API |
-| 3D physics | Jolt Physics through `src/engine/physics3d/` |
-| Images, fonts, MP3 | stb_image, stb_truetype, dr_mp3 (vendored in `third_party/`) |
+The repository will be published at github.com/talhaHavadar/engineX.
 
-Zig 0.17.1 is required.
+## Features
 
-## Commands
+- 2D rendering: a recorded frame drawn by a render graph that is a data file,
+  with SDF text, lights, shadows and post effects.
+- 3D rendering: glTF models, skinning, PBR materials, clustered forward lights
+  and shadows for the sun, spot lights and point lights.
+- An archetype ECS with a worker pool and deterministic command order.
+- Box2D and Jolt behind ECS components, with character movers.
+- Scenes and prefabs as text files, with variants and nesting.
+- A scene editor for 2D and 3D scenes with undo, prefab editing and a render
+  graph panel.
+- A software audio mixer with buses, reverb and a compressor.
+- Cameras with follow, look-ahead, confinement, shake and blends.
+- Portable deterministic math, so a simulation gives the same bits on every
+  machine.
+- A profiler with a CPU and GPU overlay and JSON benchmark reports.
 
-Run these from this directory.
+## Platforms and backends
 
-```sh
-zig build run                                   # play
-zig build test                                  # engine unit tests, autopilot (normal and sloppy), mech and jump probes
-zig build run -- --headless --autopilot=full    # one regression run, exits 1 when a step gets stuck
-zig build run -- --headless --probe=jump_probe  # jump heights, compared with the Godot build
-zig build run -- --autopilot=full --shots=/abs/dir   # windowed run that saves screenshots
-zig build run -- --autopilot=full --seed=1 --lockstep --shots=/abs/dir   # same, identical images every run
-zig build split-demo                            # two render graph outputs in one window
-zig build -Doptimize=ReleaseFast bench          # headless profile report in zig-out/bench/headless.json
-zig-out/bin/bench-compare a.json b.json         # compare two reports, exit 1 on regression
-zig build -Doptimize=ReleaseFast                # release binary in zig-out/bin/courier
-zig build -Doptimize=ReleaseFast ecs-bench      # ECS benchmark (also the 100k transform hierarchy) in zig-out/bench/ecs.json
-zig build test-ecs                              # only the ECS tests, both entity widths
-zig build test-scene                            # scene tests and Courier's scene file (-Doptimize=ReleaseFast adds the 10k load timing)
-zig build run -- --scene-fmt=src/game/scenes/chapter1.scene   # rewrite a scene, prefab or style file in canonical form
-zig build check-cross                           # compile engine, game and tests for Windows and Linux
-zig build run -- --editor                       # the scene editor (see "Editor")
-zig build hero3d -- --assets=<art dir>        # the 3D example (see "3D"); --editor opens it in the editor
-zig build test-3d                               # only the 3D tests
-zig build test-det                              # golden tables of the deterministic math (run it on each machine)
-zig build hero3d-hash -Dart=<art dir>        # print the hero3d autopilot hashes, to compare machines
-zig build -Dvulkan=true                         # Linux or Windows: the Vulkan backend instead of GL / D3D11 (see "Graphics backends")
-zig build run -- --res=1600x900                 # a window of exactly that many pixels (no high-DPI scaling), for benchmarks
-```
+| Platform | Default backend | Notes |
+|---|---|---|
+| macOS | Metal | Full support. |
+| Windows | Direct3D 11 | XInput pads. No GPU timer or screenshots yet. |
+| Linux | OpenGL 4.x | Vulkan with `-Dbackend=vulkan`. No gamepads yet. |
 
-`--lockstep` runs exactly one tick per rendered frame and ignores the wall clock, so
-screenshot runs repeat byte for byte. `--seed=N` fixes the random seed. `--log=<file>` writes the autopilot trace.
-`--assets=<dir>`
-points at the Godot project when the binary does not run from `engine/`.
+See "Platforms" and "Graphics backends" for details. Consoles need sokol
+backends that are under NDA.
 
-Screenshots work on Metal (offscreen copy plus blit readback) and on the GL
-build.
+## Requirements
 
-Timing helpers: `--lowdpi` (one pixel per point, 1600x900 on Retina), `--pass-off=a,b` (switch graph passes
-off), `--no-vsync` and, on macOS, `--unthrottled` (render as fast as the GPU allows; sokol_app's display link
-alone never exceeds the refresh rate).
+- Zig 0.17.1.
+- On Linux, the X11, Xi, Xcursor, GL and PulseAudio development packages.
 
-F3 toggles the profiler overlay. `-Dprofile=false` compiles the profiler out.
-`--bench=<out.json>`
-with `--frames=N` and `--warmup=N` writes a report; see
-`src/engine/profiler.zig`.
+Dependencies are in `build.zig.zon` and are fetched by `zig build`.
 
 ## Layout
 
 ```
-src/engine/    reusable engine: app loop, gfx, text, audio, input, physics2d (Mover), physics (ECS), camera (ECS), physics3d, fx
-src/game/      Courier: level data, player, enemies, story, HUD, menus, autopilot
-third_party/   single-header C libraries
+src/            the engine, root file src/enginex.zig
+examples/       example games, each with its own assets/ folder
+  courier/      a 2D metroidvania
+  hero3d/       a 3D action game
+  boids/        a flocking simulation on the ECS
+  physics3d/    a headless trace of Jolt bodies and characters
+  split_demo/   one world drawn through two render graph outputs
+tools/          the ECS benchmark and the benchmark report comparer
+third_party/    single-header C libraries
 ```
 
-The app loop runs physics at a fixed 60 Hz and interpolates rendering between
-ticks, like Godot
-with physics interpolation on. `Engine.time_scale` (hit-stop) scales the tick
-delta, not the
-tick rate, as in Godot.
+The engine folders under `src/` are `ecs`, `rendergraph`, `scene`, `editor`,
+`r3d`, `physics`, `physics3d`, `camera`, `det`, `profiler`, `platform`,
+`gamepad`, `material` and `shaders`. The files `app.zig`, `gfx.zig`, `text.zig`,
+`audio.zig`, `input.zig`, `fx.zig`, `fileio.zig` and `physics2d.zig` are the app
+loop and the 2D layer.
 
-A frame is recorded first and drawn second. The game draws into named layers
-(`gfx.layer("world")`). At the end of the frame the render graph draws them. The
-graph is a data file, `src/game/render.zon` for Courier, described below.
+## Quick start
+
+Run these from the repository root.
+
+```sh
+zig build courier                   # 2D metroidvania
+zig build hero3d                    # 3D action game
+zig build boids -- --count=50000    # flocking simulation
+zig build physics3d                 # headless 3D physics trace
+zig build split-demo                # two render graph outputs in one window
+zig build test                      # unit tests, example checks and autopilot runs
+```
+
+Arguments after `--` go to the example. Each example README lists its
+arguments. Debug is the default build mode. Add `-Doptimize=ReleaseFast` for a
+release build.
+
+`zig build` installs every example to `zig-out/bin/`. An example finds its
+assets in `examples/<name>/assets` when you run it from the repository root, in
+`assets` when you run it from the example folder, and in
+`../../examples/<name>/assets` when you run it from `zig-out/bin`.
+`--assets=<dir>` overrides the search.
+
+Scenes, prefabs and the render graph are read from disk in Debug builds, so you
+can edit them and restart. Release builds use copies embedded in the binary.
+
+### Build options
+
+| Option | Meaning |
+|---|---|
+| `-Doptimize=<mode>` | `Debug` (default), `ReleaseSafe`, `ReleaseFast` or `ReleaseSmall`. |
+| `-Dtarget=<triple>` | Cross-compile, for example `x86_64-windows-gnu`. |
+| `-Dbackend=default\|gl\|vulkan` | Graphics backend. `-Dgl=true` and `-Dvulkan=true` are shorthands. |
+| `-Deditor=<bool>` | Compile the scene editor and Dear ImGui. Default: true for Debug builds. |
+| `-Dprofile=<bool>` | Compile the profiler, the F3 overlay and `--bench`. Default: true. |
+| `-Ddet-math=<bool>` | `math.det` in portable Zig (true, default) or the builtins. |
+| `-Djolt-determinism=<bool>` | Build Jolt for cross-platform determinism. Default: true. |
+| `-Dentity64=<bool>` | 64-bit entity handles instead of 32-bit. |
+| `-Dchunk-kib=<n>` | ECS chunk size in KiB, a power of two from 16. Default 256. |
+| `-Dlinux-sysroot=<dir>` | Prefix with the Linux libraries, for cross-linking. |
+| `-Dart=<dir>` | Asset folder for the hero3d test steps. Default `examples/hero3d/assets`. |
 
 ## Render graph
 
-`src/engine/rendergraph/` turns a `.zon` file into the frame pipeline. `gfx.zig`
+`src/rendergraph/` turns a `.zon` file into the frame pipeline. `gfx.zig`
 runs it. The file lists layers, render targets and passes. Courier's file
-reproduces the old fixed chain: background, lit world (two targets), lights,
+(`examples/courier/render.zon`) has the background, the lit world (two targets), lights,
 composite, foreground, post, a four level glow chain, then the window and the HUD.
 
 ```zig
@@ -146,8 +173,8 @@ The engine takes the graph through `app.Config.render_graph`:
 ```zig
 .render_graph = .{
     .name = "render.zon",
-    .embedded = @embedFile("game/render.zon"),   // same parser, same schema
-    .path = "src/game/render.zon",               // Debug builds: load and watch this file
+    .embedded = @embedFile("render.zon"),        // same parser, same schema
+    .path = "examples/courier/render.zon",     // Debug builds: load and watch this file
 },
 ```
 
@@ -176,7 +203,7 @@ when the graph is loaded. Each pass has a profiler zone `gfx.<pass name>`.
 
 ### Your own shader
 
-1. Write `src/engine/shaders/mine.glsl` with `@vs`, `@fs` and `@program`, and add
+1. Write `src/shaders/mine.glsl` with `@vs`, `@fs` and `@program`, and add
    `"mine"` to `shader_names` in `build.zig`.
 2. Register it before `app.run`, with the names and slots from the generated
    `mine.glsl.zig`:
@@ -203,7 +230,7 @@ try gfx.registerEffect(.{
 A material is a `.material` file (ZON) that names a shader program and gives its
 parameters. A pass says `.material = "materials/post.material"` instead of
 `.effect`. The path is relative to the folder of the graph file. Courier's `post`
-pass is one (`src/game/materials/post.material`).
+pass is one (`examples/courier/materials/post.material`).
 
 ```zig
 .{
@@ -264,7 +291,7 @@ shaders.
 
 The tool is the host build that the sokol-shdc package brings (`bin/osx_arm64`,
 `bin/osx`, `bin/linux`, `bin/linux_arm64`, `bin/win32`); `build.zig` picks the
-one of the machine that builds and bakes its path in. `COURIER_SHDC=<path>`
+one of the machine that builds and bakes its path in. `ENGINEX_SHDC=<path>`
 overrides it. Compiling blocks the frame for about 0.2 s. Limits: a `.glsl` file
 has at most 4 programs, 3 uniform blocks per program, and its uniforms sit
 directly in `@vs`/`@fs`; a program that is new (no effect, no material) is
@@ -276,14 +303,14 @@ registered for materials to name.
 (`rendergraph/writer.zig`): a file that was saved reads back to the same bytes.
 Comments do not survive, so documentation is data: `.note` on the file, a target
 or a pass. A pass has `.enabled = false` to skip its drawing. Fields equal to
-their default are left out. `courier --graph-fmt=<file>` rewrites a file in that
+their default are left out. `zig build courier -- --graph-fmt=<file>` rewrites a file in that
 layout, `--graph-check=<file>` fails when it is not (`zig build test` checks
-`src/game/render.zon`).
+`examples/courier/render.zon`).
 
 ## ECS
 
-`src/engine/ecs/` is an archetype ECS with a worker pool, exported as
-`engine.ecs`.
+`src/ecs/` is an archetype ECS with a worker pool, exported as
+`enginex.ecs`.
 
 ```zig
 var world = try ecs.World.init(alloc, .{ .threads = null }); // null = cpu count - 1 workers
@@ -320,13 +347,11 @@ world.update(dt);
 
 ## Transform hierarchy
 
-`src/engine/transform.zig` (exported as `engine.transform`) gives every entity a position in a tree,
-like Unity and Godot.
+`src/transform.zig` (exported as `enginex.transform`) gives every entity a position in a tree.
 
 - `Transform2D` is **local**: relative to the parent, or to the world when the entity has none.
-- `ChildOf{ .parent }` names the parent. It replaces the old physics `ChildOf` (which carried its own
-  `offset`, `rot`, `scale`): the local numbers are now the entity's own `Transform2D`. Scene files
-  store local transforms. The name stayed because scene files, the editor and prefabs already use it.
+- `ChildOf{ .parent }` names the parent. The local numbers are the entity's own `Transform2D`. Scene files
+  store local transforms.
 - `GlobalTransform2D` is the **world** transform, computed by `transform.propagate` and read by
   everything that cares where an entity is in the world: drawing, camera follow, picking, physics
   bodies. The scene loader adds it next to `Transform2D`; `ensureGlobals` (a `.pre_update` system) adds it
@@ -368,9 +393,9 @@ motion. Cameras may be children too: a camera is steered in world space and keep
 
 ## 2D physics on the ECS
 
-`src/engine/physics/` puts Box2D bodies behind components. Courier's world runs
-on it (see "The game on the ECS"). It reuses the move_and_slide of
-`physics2d.zig` (`Mover.slide`). Exported as `engine.physics`.
+`src/physics/` puts Box2D bodies behind components. Courier's world runs
+on it (see `examples/courier/README.md`). Characters use the `Mover.slide` of
+`physics2d.zig`. Exported as `enginex.physics`.
 
 ```zig
 const Layer = enum { world, player, enemy, hazard, trigger };
@@ -391,7 +416,7 @@ const hero = world.spawn(.{ Transform2D{}, PrevTransform2D{}, Body2D{ .kind = .c
 
 - Body kinds: `static`, `kinematic` (moves by `velocity`, never pushed),
   `dynamic` (Box2D) and
-  `character` (Godot's CharacterBody2D: set `velocity`, read
+  `character` (set `velocity`, read
   `CharacterState2D.on_floor`, `on_wall`,
   `on_ceiling`, `wall_normal`). Gravity is not applied to characters or
   kinematic bodies.
@@ -427,8 +452,8 @@ const hero = world.spawn(.{ Transform2D{}, PrevTransform2D{}, Body2D{ .kind = .c
 
 ## Cameras on the ECS
 
-`src/engine/camera/` is a Cinemachine-style camera system, exported as
-`engine.camera`. A virtual
+`src/camera/` is a Cinemachine-style camera system, exported as
+`enginex.camera`. A virtual
 camera is an entity with `Camera2D` and `Transform2D` (its centre) plus optional
 behaviours. The
 `CameraBrain` resource picks the enabled camera with the highest `priority`,
@@ -436,7 +461,7 @@ blends from the previous
 one, and hands the renderer the view. Follow targets, the confiner probe and the view centre are world
 positions (`transform.world`); a camera under a parent keeps its local `Transform2D` and is steered in
 world space. All of the camera components are registered for scene files, so a rig is data: see
-`scenes/stage.scene`.
+`examples/courier/scenes/stage.scene`.
 
 ```zig
 camera.install(&world, .{});                       // after physics.install
@@ -467,8 +492,7 @@ const view = camera.viewForRender(&world, alpha);  // per frame; calls gfx.setVi
   behaviour stays where its `Transform2D` is, so game code can pan it by writing
   the transform.
 - `Damping`: `.none`, `.lerp_per_second = k` (`pos += (want - pos) * k * dt`,
-  Godot's
-  `position_smoothing_speed`, tick-rate dependent), `.exp_per_second = k` (`1 -
+  tick-rate dependent), `.exp_per_second = k` (`1 -
   exp(-k dt)`, tick-rate
   independent).
 - `Region` has `free_x`, `free_y` and `offset_scale`, for rules like "in the
@@ -506,79 +530,12 @@ const view = camera.viewForRender(&world, alpha);  // per frame; calls gfx.setVi
   field of view, and
   priority, blends and the brain carry over.
 
-## The game on the ECS
-
-Every object of the level is an entity (`src/game/components.zig`), loaded from
-`src/game/scenes/chapter1.scene` and `src/game/prefabs/` (see "Scenes"; `scene_load.zig` fills in what
-depends on the game). The game does not build entities, it finds them by component or name:
-
-| File | Holds |
-|---|---|
-| `scenes/chapter1.scene` | four instances: `backdrop`, `outpost`, `mine` and `stage` (the hero's start is an override on `stage`) |
-| `scenes/stage.scene` | the hero (`prefabs/hero.scene`) and the camera rig (`Camera` group: `title anchor`, `title camera`, `main camera`) |
-| `scenes/outpost.scene`, `scenes/mine.scene` | a root and the groups `Terrain`, `Props`, `Lights`, `Enemies`, `NPCs`, `Story` (zones, spawn markers) below it; every entity has a name |
-| `scenes/backdrop.scene` | the background: `ParallaxLayer` plates and `FogLayer` bands under `Layers` |
-
-- The hero is `prefabs/hero.scene`: a `character` body, a collider, the `Player` marker (the loader adds
-  the hero's state, scarf and facing next to it, `finalize` fills them in) and three child lights
-  (`eye glint`, `halo`, `heal glow`). The animated body is drawn by the `Hero` component, so the prefab
-  has no `Sprite`. A respawn moves the entity (`physics.teleport` and `transform.settle`); nothing is
-  made again.
-- The camera rig is entities: `Camera2D`, `Follow` (the target is an entity reference to the hero),
-  `LookAhead`, `Confiner` with its `regions` and `limits` as data in pixels (they replace the old
-  `CameraRegion` entities, whose order mattered) and `Shake`. `Game` looks the cameras up by name.
-  Entity references cannot cross scene files, so the rig lives in `stage.scene` with the hero.
-- A scene that has no hero or camera rig (an editor tab on `outpost.scene`, a prefab tab) is left as it
-  is: the hero's systems, the HUD and the camera work are skipped, and a test loads each sub-scene alone.
-- Lanterns, lamps, crystals and the vessel are prefab trees that own their lights (`prefabs/lantern.scene`,
-  `prop_lamp`, `prop_support`, `prop_glow`, `crystal`, `vessel`); the lantern's `Checkpoint.light` is its
-  child node.
-- `ParallaxLayer { art, scroll, height, frac, tiles, tint, realm, z }` draws a plate at `scroll` times
-  the camera with its baseline at the entity's world y; `FogLayer { color, depth, realm, z }` a fog band.
-  `realm` (`outpost`, `mine`, `always`) says which half of the level they fade in with. Layers and bands
-  draw back to front by `z`, then by file order.
-
-`Game` keeps
-the plain state
-(story flags, dialogue, HUD, audio, tweens, random stream) and reaches the
-systems through
-the `GameRef` resource. A tick runs the plain code first (menus, dialogue,
-story, camera target),
-then `world.update`:
-
-| Phase | Systems |
-|---|---|
-| `.pre_update` | `transform.ensureGlobals`, `transform.savePrev` (`PrevTransform2D`, for render interpolation), `transform.propagate` |
-| `.update` | checkpoints, hazards, pickups, rocks, flicker, light fades, `heroPre`, `enemyThink`, `holdDead` |
-| `.post_update` | `transform.propagate`, the physics systems (and `propagate` again), then `heroPost`, `scarfStep`, `enemyPost`, planks, relic bob, the camera system, camera-following motes, emitters |
-
-Game systems all take `ResMut(GameRef)`, so they run one after another in
-registration order. The
-physics systems are exclusive and registered first by `physics.install`, so a
-system registered
-after it in `.post_update` sees the moved bodies. The hero and the enemies set
-`Body2D.velocity`
-before the move and read `CharacterState2D` after it. Collision layers: `world`,
-`one_way`, `player`,
-`enemy`, `hazard`; the hero and the enemies collide with `world` and `one_way`
-and not with each other.
-Tweens and menu callbacks run after the world update and change the world
-directly; systems and the
-story record changes through `ecs.Commands`.
-
-Draw order does not depend on the ECS. A query visits archetypes in the order they were made, which
-shifts when a component gets its id or an entity changes shape, and draws at equal z keep
-submission order. So every Courier draw loop whose result depends on order (lights, terrain shapes,
-hazards, planks, the cracked wall, sprites, rings, enemies, emitters, falling rocks, occluders)
-collects its items and sorts them by a key that belongs to the entity (`src/game/draw_order.zig`):
-the scene id (file order), then the `Spawned` sequence that `Game.spawn` gives entities made during play. Tests
-build the chapter twice with different archetypes and compare the emitted lights.
 
 ## Scenes
 
-`src/engine/scene/` (exported as `engine.scene`) loads and saves entities from `.scene` files (ZON text). A game
+`src/scene/` (exported as `enginex.scene`) loads and saves entities from `.scene` files (ZON text). A game
 registers its component types once; reflection over the types is generated at compile time, so the
-editor mode of a game (`--editor`, step 5b) lists, inspects, edits and saves the game's own types
+editor lists, inspects, edits and saves the game's own types
 without runtime plugins.
 
 ```zig
@@ -620,7 +577,7 @@ try scene.save(&world, &prefabs, &writer, .{});           // entities that carry
   (min, max, step, asset kind, `when`) for the inspector, `scene_derives = .{ A, B }` for components the
   loader adds next to it and does not save (the game fills them in after load). A field of any other
   type is a compile error that names it. `Entry.fields` is the inspector description.
-- Hierarchy is the `ChildOf` component (`engine.transform`); its `parent` is an entity reference and the
+- Hierarchy is the `ChildOf` component (`enginex.transform`); its `parent` is an entity reference and the
   entity's `Transform2D` is local to it. `GlobalTransform2D` is derived (`Transform2D.scene_derives`) and never saved.
 - Errors read `file:line:col: error: message`. `Source` is `DiskSource`, `EmbeddedSource` or
   `LayeredSource`: Debug builds of a game read the files from disk and fall back to embedded copies.
@@ -716,9 +673,9 @@ try scene.applyToPrefab(&world, &prefabs, lantern, &writer, .{});      // the sa
 `savePrefab` writes a prefab as `load` read it: a tree lists its nodes under `.entities` with their
 `.local` ids; a node over a base prefab (a variant, or a node with `.prefab`) writes only what differs
 from that base: fields, added components, `.remove`, and `.children` for nodes of the base. Load then
-save of every Courier prefab gives the same bytes (a test covers all of them). A file with one plain
+save of every prefab of Courier gives the same bytes (a test covers all of them). A file with one plain
 entity is written compactly (`.{ .version = 1, .components = .{ ... } }`), every other file one key per
-line. `courier --scene-fmt=src/game/prefabs/x.scene` rewrites a file in that form.
+line. `zig build courier -- --scene-fmt=examples/courier/prefabs/x.scene` rewrites a file in that form.
 
 `applyToPrefab` takes an instance (the root entity and its `PrefabChild` nodes) and writes the prefab
 file it came from with the instance's current values: what the instance changed becomes part of the
@@ -804,8 +761,7 @@ dead. Courier does not use it: its title is a menu over the world that is alread
 ### Data files (styles)
 
 `scene.Store(T)` reads a struct `T` from a text file through the scene `Source`, with the same
-reflection as components (`scene.data`). Courier uses it for terrain looks: `styles/rock_outpost.style`,
-`rock_mine.style`, `plank.style`, `beam.style`, `timber.style`.
+reflection as components (`scene.data`). Courier uses it for terrain looks (`examples/courier/styles/`).
 
 ```zig
 // styles/rock_mine.style: `.version`, then the fields that differ from the type's defaults, one per line
@@ -839,21 +795,15 @@ pub const scene_hints = .{
 A field with no `when`, or whose sibling is not an enum or bool, is always shown. Hidden fields keep their
 values and stay in the file; only the panel changes (`editor.fields.shown`).
 
-A `Terrain` component names its style: `.Terrain = .{ .style = "styles/rock_mine.style" }`. The style
-holds the palette (`fill`, `inner`, `rim`, `tuft`, `ink`), the textures (`rock`, `lip`, `edge`,
-`walkway`, `rope`, `girder`, `post`, `crates`), the tints, the shape (`kind`: rock, plank, beam or
-timber, `roughness`, `shade`), growth (`tufts`, `drips`) and which near-lens silhouettes the
-foreground puts along it (`lens`). Files are embedded for release builds and read from disk in Debug.
-A `Store` keeps what it read for the whole run, so an unsaved edit survives a rebuild of the scene.
 
 ## Editor
 
-`engine.editor` is a scene editor that wraps a game: `zig build run -- --editor`
+`enginex.editor` is a scene editor that wraps a game: `zig build courier -- --editor`
 for Courier.
 It edits the scene file the game loads, with the game's own component types.
 
 ```sh
-zig build run -- --editor                 # Debug builds have the editor
+zig build courier -- --editor             # Debug builds have the editor
 zig build -Doptimize=ReleaseFast -Deditor=true    # a Release build with it
 zig build -Deditor=false                  # no editor files, no Dear ImGui in the binary
 zig build test-editor                     # the editor tests, without a window
@@ -861,7 +811,7 @@ zig build test-editor                     # the editor tests, without a window
 
 `-Deditor` defaults to true for Debug and false otherwise. Without it every
 editor file, Dear
-ImGui and the cimgui bindings stay out of the build, and `engine.editor` is an
+ImGui and the cimgui bindings stay out of the build, and `enginex.editor` is an
 empty struct.
 `zig build check-cross` passes with both settings. Dear ImGui (docking branch,
 MIT) comes from
@@ -887,7 +837,7 @@ goes back.
 | Assets | The `.scene` and style files below the source directory (listed through `fileio.listFiles`); drag a scene into the Scene view or the Hierarchy to instance it (at the drop position in the Scene view), double click to open it in a tab, double click a style to edit it in the Style panel |
 | Style | The style file chosen in the Assets panel: its fields, Save and Revert |
 | Console | The editor's messages, scene load warnings and errors, and sokol's log |
-| Profiler | `engine.profiler` data: frame times, GPU time, the busiest zones |
+| Profiler | `enginex.profiler` data: frame times, GPU time, the busiest zones |
 | Render Graph | The passes in order with an on switch each (a disabled pass skips its drawing, its target is still cleared), the settings of the selected pass (the fields of its effect, or the parameters of its material with sliders and colour pickers, live), Save graph (`render.zon`) and Save material, and a target viewer: any render target as the frame left it, with channel select (RGB, R, G, B, A) and exposure in EV for float targets. Shader hot reload messages go to the Console and a toast. A tab next to Profiler; `editor/graph_panel.zig` |
 
 ### The 3D Scene view
@@ -1011,22 +961,22 @@ A game implements a few methods and passes them in `main`:
 
 ```zig
 pub fn editorWorld(g: *Game) *ecs.World
-pub fn editorScene(g: *Game) engine.editor.SceneRefs          // .{ .prefabs = &g.prefabs, .loaded = &g.scene_loaded.? }
+pub fn editorScene(g: *Game) e.editor.SceneRefs               // .{ .prefabs = &g.prefabs, .loaded = &g.scene_loaded.? }
 pub fn editorReload(g: *Game, bytes: []const u8) void         // tear down, rebuild from these scene bytes
 // optional
-pub fn editorFinalize(g: *Game, e: ecs.Entity) engine.editor.Rebuild   // after an edit; .scene asks for a rebuild
+pub fn editorFinalize(g: *Game, ent: ecs.Entity) e.editor.Rebuild   // after an edit; .scene asks for a rebuild
 pub fn editorPlay(g: *Game) void                              // after Play rebuilt the scene (skip a title screen)
-pub fn editorShapes(g: *Game, e: ecs.Entity, out: *engine.editor.ShapeList) void  // outlines to draw and pick by
-pub fn editorData(g: *Game) []const engine.scene.DataSet                          // data files (styles) the Inspector edits
-pub fn editorDataChanged(g: *Game, set: usize, path: []const u8) engine.editor.Rebuild
+pub fn editorShapes(g: *Game, ent: ecs.Entity, out: *e.editor.ShapeList) void  // outlines to draw and pick by
+pub fn editorData(g: *Game) []const e.scene.DataSet                               // data files (styles) the Inspector edits
+pub fn editorDataChanged(g: *Game, set: usize, path: []const u8) e.editor.Rebuild
 ```
 
 ```zig
-if (comptime engine.build_options.editor) {
-    if (hasFlag(args, "editor")) return engine.editor.run(app_game, app_config, .{
-        .host = engine.editor.Host.from(Game, &game),
+if (comptime e.build_options.editor) {
+    if (hasFlag(args, "editor")) return e.editor.run(app_game, app_config, .{
+        .host = e.editor.Host.from(Game, &game),
         .scene_path = "scenes/chapter1.scene",
-        .source_dir = "src/game",
+        .source_dir = "examples/courier",
         .grid = 48,
     });
 }
@@ -1035,7 +985,7 @@ if (comptime engine.build_options.editor) {
 `editorReload` must read the prefab files again (the editor writes them; a game that keeps its
 `Prefabs` across a reload gets them refreshed by the editor first) and must read `bytes` instead of the file for every later load;
 Courier does it in
-`scene_load.zig` (`setOverride`) and `editor_support.zig`. `editorFinalize`
+`examples/courier/scene_load.zig` (`setOverride`) and `editor_support.zig`. `editorFinalize`
 returns `.scene` when the
 edit changes what other entities derive from (Courier's solids, zones, spawn
 points); the editor then
@@ -1052,7 +1002,7 @@ Without `editorShapes` an entity shows as a point at its `Transform2D`.
   add a prefab store
   the scene text before and after and hand it to `editorReload`. `doc.zig` holds
   all commands and
-  has no ImGui, so `editor/tests.zig` and `courier --headless --editor-probe`
+  has no ImGui, so `editor/tests.zig` and `zig build courier -- --headless --editor-probe`
   drive them directly.
 - Rendering. `gfx.requestView` asks for a view; with an editor the graph runs
   once per visible view into
@@ -1079,19 +1029,18 @@ Without `editorShapes` an entity shows as a point at its `Transform2D`.
 - Optionals, unions and sparse enums are edited through accessors the registry generates in `Field` (`opt`, `un`, `values`), not by layout.
 - Limits: slices cannot be resized, a node of a
   prefab tree cannot be
-  deleted on its own, a prefab tab edits values of the existing nodes, and `zig build run --
-  --editor` needs the working
-  directory to be `engine/`.
+  deleted on its own, a prefab tab edits values of the existing nodes, and the editor needs the working
+  directory to be the repository root.
 
 ## Input and gamepads
 
-`src/engine/input.zig` has a generic action map. A game declares its own action
+`src/input.zig` has a generic action map. A game declares its own action
 enum and binds
 keys, gamepad buttons and stick or trigger directions to each action:
 
 ```zig
 const Act = enum { left, right, jump };
-var map = engine.input.ActionMap(Act){};
+var map = e.input.ActionMap(Act){};
 map.bind(.jump, &.{ .{ .key = .SPACE }, .{ .button = .a } });
 map.bind(.left, &.{ .{ .key = .A }, .{ .button = .dpad_left }, .{ .axis = .{ .axis = .left_x, .dir = -1 } } });
 map.setDeadzone(.left, 0.3);
@@ -1099,24 +1048,23 @@ map.setDeadzone(.left, 0.3);
 
 Call `map.update()` at the start of each physics tick. Then `pressed`,
 `justPressed`,
-`justReleased`, `strength` and `axis(neg, pos)` behave like Godot's Input
-functions. Actions
+`justReleased`, `strength` and `axis(neg, pos)` read the state. Actions
 listen to every connected pad. Courier's bindings are in
-`src/game/controls.zig`.
+`examples/courier/controls.zig`.
 
-`src/engine/gamepad.zig` gives direct access to up to four pads with an Xbox
+`src/gamepad.zig` gives direct access to up to four pads with an Xbox
 layout. The engine
 polls them once per tick and logs connects and disconnects. On macOS the backend
 is the
 GameController framework, which supports Xbox, PlayStation and Switch Pro
 controllers over USB
 or Bluetooth. Another platform needs one C function, `gp_native_poll` in
-`src/engine/gamepad/gamepad_native.h`, and a line in `build.zig` to compile it.
+`src/gamepad/gamepad_native.h`, and a line in `build.zig` to compile it.
 
 ## 3D
 
-`src/engine/r3d/` adds a 3D renderer on the same ECS and render graph. The
-`hero3d` example (`src/examples/hero3d/`) shows it: a skinned hero and wolf, PBR
+`src/r3d/` adds a 3D renderer on the same ECS and render graph. The
+`hero3d` example (`examples/hero3d/`) shows it: a skinned hero and wolf, PBR
 props, 86 point and spot lights, a sun with cascaded shadows, spot shadows and point shadows.
 
 - Components: `Transform3D` (same hierarchy rules as 2D, `setParent3`),
@@ -1160,31 +1108,16 @@ props, 86 point and spot lights, a sun with cascaded shadows, spot shadows and p
   `shapeFor`.
 - GPU time: on macOS the sum of `GPUEndTime - GPUStartTime` of the command buffers sokol commits (a hook on the queue class, no sokol patch), so display waiting is not counted; `GL_TIME_ELAPSED` queries on Linux GL; timestamp queries on Linux Vulkan (`gpu_ms` in bench reports). Apple GPUs change their clock with load, so repeat runs and compare medians.
 
-hero3d is a small game: the hero is a Jolt character (WASD or left stick relative to the camera, Space/A jump
-with coyote time and a jump buffer, Shift/B dash, mouse/X attack with two swings), the wolf patrols, chases,
-leaps and bites, crystals are physics sensors counted on the HUD, props have colliders from their models, the
-orbit camera uses `physics3d.installCameraCollision` and F toggles first person. The level is `hero3d.scene`
-with prefabs in `prefabs/`. `--autopilot --seed=N` plays a deterministic route and prints a trace.
-
-```sh
-zig build hero3d -- --assets=<dir with hero.glb> [--view=fp] [--shot=/abs/f.png --lockstep]
-zig build hero3d -- --editor                                 # the scene editor on hero3d.scene
-zig build hero3d -- --headless --autopilot --seed=1          # trace of a scripted run
-zig build test-hero3d [-Dart=<dir>]                          # self check, scene check, autopilot determinism
-zig build test-hero3d-render [-Dart=<dir>]                   # window + GPU: point light shadows in screenshots
-zig build -Doptimize=ReleaseFast hero3d -- --assets=<dir> --bench=out.json --frames=600
-```
-
 Limits: animation steps at the 60 Hz tick, only graph output 0 renders in 3D,
 masked and blended primitives cast no shadows, no MSAA or FXAA, normals assume
-uniform scale. The editor opens its scene (`--editor`, see "The 3D Scene view").
-A tab of the editor can have no hero and no cameras (a prefab such as `crystal.scene`): the simulation
-does not tick, the HUD is skipped, and the Game view draws from a camera at the origin, so it shows
-little. The Scene view draws the tab from the editor camera.
+uniform scale. The editor opens 3D scenes (see "The 3D Scene view"). A tab with no
+game camera, such as a prefab, does not tick the simulation. The Game view
+draws from a camera at the origin and shows little. The Scene view draws the
+tab from the editor camera.
 
 ## Deterministic math
 
-Simulation uses `engine.math.det`. Rendering may use the builtins.
+Simulation uses `enginex.math.det`. Rendering may use the builtins.
 
 Two machines that run the same simulation from the same inputs must end in the same state. Replays, lockstep netplay,
 a trace compared across a Mac and a Linux box and a bug report that says "seed 7, tick 993" all need it. Jolt and
@@ -1199,12 +1132,12 @@ Box2D already give the same bits everywhere. Game code does not when it calls `@
   difference of one ulp then turned the hero by a full circle on Linux and not on macOS (hero3d, seed 1, tick 993).
 - `std.math.pow` for f32 is an approximation that differs from libm in 45% of inputs. It is the same everywhere.
 
-`engine.math.det` has these functions in plain Zig. It uses add, subtract, multiply, divide, square root,
+`enginex.math.det` has these functions in plain Zig. It uses add, subtract, multiply, divide, square root,
 comparisons and bit operations. Zig's float mode is strict on every target, so there is no fused multiply-add and no
 reordering. The same operations give the same bits on x86_64 and arm64.
 
 ```zig
-const det = engine.math.det;
+const det = e.math.det;
 const s = det.sin(angle);               // f32 or f64, same type out
 const a = det.atan2(dir.x, dir.z);      // y first, like std.math.atan2
 const k = 1 - det.exp(-rate * dt);
@@ -1214,7 +1147,7 @@ const r = det.mod(x, tau);              // [0, tau), the bits LLVM's @mod gives,
 The functions are `sin cos tan sincos atan atan2 asin acos exp log pow sqrt fmod mod fposmod angleDifference
 lerpAngle`. Each is within 1 ulp of the correctly rounded result. `pow` is within 0.54 ulp in f64, and the f32 `pow` is
 the f64 result rounded once. `sqrt` is the hardware instruction, which IEEE-754 requires to be exact. The code is
-musl and FreeBSD msun, taken from Zig's `compiler_rt` and `std.math` and copied into `src/engine/det/`, so a Zig
+musl and FreeBSD msun, taken from Zig's `compiler_rt` and `std.math` and copied into `src/det/`, so a Zig
 upgrade cannot change the bits.
 
 The engine calls `det` wherever a value feeds the simulation: `Vec2.angle` and `fromAngle`, `lerpAngle`,
@@ -1241,8 +1174,8 @@ laptop, f32: `sin` 2.2 (builtin 2.2), `cos` 2.4 (2.4), `tan` 2.0 (2.4), `exp` 1.
 line per tick and diff two files:
 
 ```sh
-zig build hero3d -- --headless --autopilot-check --seed=1 --ticks=1500 --assets=<art> --tick-hash=mac.txt
-zig build run -- --headless --autopilot=full --seed=1 --tick-hash=mac.txt
+zig build hero3d -- --headless --autopilot-check --seed=1 --ticks=1500 --tick-hash=mac.txt
+zig build courier -- --headless --autopilot=full --seed=1 --tick-hash=mac.txt
 # run the same on the other machine into linux.txt, then
 diff mac.txt linux.txt | head -1       # the first line is the first differing tick
 ```
@@ -1252,18 +1185,72 @@ Compare the columns of the first differing line to see which subsystem went firs
 
 `hero3d --autopilot-check` prints `hash=` (hero and wolf positions) and `state=` (every subsystem on every tick). It
 checks that two runs and every worker count agree. `--expect-hash=0x..` and `--expect-state=0x..` fail the run when
-this machine gives other values. For the author's art folder, seed 1, 1500 ticks, the values are
+this machine gives other values. For the assets in `examples/hero3d/assets`, seed 1, 1500 ticks, the values are
 `hash=0x6b55618dbef1825c state=0x91918a71770a9147`. For seed 7 they are `hash=0x8b36d04b361fef18
-state=0x4a70c740de8d8b1e`. `zig build hero3d-hash -Dart=<art>` prints both lines. Run it on each machine and compare.
-`zig build test-hero3d-golden -Dart=<art>` checks the pinned values. Debug and ReleaseFast builds give the same values.
+state=0x4a70c740de8d8b1e`. `zig build hero3d-hash` prints both lines. Run it on each machine and compare.
+`zig build test-hero3d-golden` checks the pinned values. Debug and ReleaseFast builds give the same values.
 
-### Tests
+### Determinism tests
 
-`zig build test-det` runs `src/engine/det/tests.zig` through the public functions. `golden.zig` holds 128 random inputs
+`zig build test-det` runs `src/det/tests.zig` through the public functions. `golden.zig` holds 128 random inputs
 per function and width. Each has the bits the code gave when the table was made, and the correctly rounded result
 computed with 140-digit decimal arithmetic. The test fails when a bit differs, so the same file passing on x86_64 and
 arm64 is the cross-machine check. It also fails when a result is more than 1 ulp from the correct one. To add a
 function, add its inputs to the table generator, regenerate the table and run the test on both machines.
+
+## Profiling
+
+F3 toggles the profiler overlay. `-Dprofile=false` compiles the profiler out.
+`--bench=<out.json>` with `--frames=N` and `--warmup=N` runs an example for a
+fixed number of frames and writes a report. The format is in `src/profiler.zig`.
+
+```sh
+zig build -Doptimize=ReleaseFast bench                  # Courier, headless: zig-out/bench/headless.json
+zig build -Doptimize=ReleaseFast ecs-bench              # ECS and transform benchmark: zig-out/bench/ecs.json
+zig build -Doptimize=ReleaseFast boids-bench            # 10k to 200k boids: zig-out/bench/boids_*.json
+zig build -Doptimize=ReleaseFast physics3d-bench        # 10k boxes and 100 characters
+zig build -Doptimize=ReleaseFast det-bench              # deterministic math against the builtins
+zig-out/bin/bench-compare a.json b.json                 # compare two reports, exit 1 on regression
+```
+
+Courier takes the timing options `--lowdpi` (one pixel per point), `--res=WxH`
+(a window of exactly that many pixels), `--pass-off=a,b` (switch render graph
+passes off), `--no-vsync` and, on macOS, `--unthrottled` (render as fast as the
+GPU allows). hero3d takes `--res` and `--no-vsync`, boids takes `--no-vsync`.
+
+`--lockstep` runs exactly one tick per rendered frame and ignores the wall
+clock, so screenshot runs repeat byte for byte. `--seed=N` fixes the random
+seed. Courier, hero3d and boids take both.
+
+## Testing
+
+`zig build test` runs the engine unit tests, the ECS tests with the other entity
+width, the scene tests of Courier, the headless autopilot, mechanics and jump
+probes of Courier, the hero3d self checks and autopilot determinism, the
+physics3d trace, the render graph file check and the benchmark report check.
+
+| Step | What it runs |
+|---|---|
+| `test` | Everything above. |
+| `test-ecs` | The ECS tests with both entity widths. |
+| `test-scene` | Scene tests and Courier's scene file. |
+| `test-render` | Render graph, material and shader reflection tests. |
+| `test-3d` | Math, transforms, glTF, animation, lighting and 3D cameras. |
+| `test-physics3d` | The Jolt tests. |
+| `test-det` | Golden tables of `math.det`. Run it on each machine. |
+| `test-editor` | The editor document and its commands, without a window. |
+| `test-boids` | The boids grid. |
+| `test-hero3d` | hero3d self check, scene check, editor ids and autopilot determinism. |
+| `test-hero3d-golden` | hero3d autopilot hashes against pinned values. |
+| `test-hero3d-render` | Point light shadows in screenshots. Needs a window and a GPU. |
+| `check-cross` | Compile the engine and the examples for Windows and Linux. |
+| `check-cross-c` | Compile sokol's C sources for Linux. Needs a Linux sysroot. |
+| `check-noprofile` | Compile Courier with `-Dprofile=false`. |
+| `linux-link` | Link for Linux, with `-Dtarget` and `-Dlinux-sysroot`. |
+
+Tests describe what the engine does through its public interface. The engine
+tests read two fixtures: a font in `src/testdata/fonts` and the hero3d models in
+`examples/hero3d/assets`.
 
 ## Platforms
 
@@ -1274,16 +1261,16 @@ function, add its inputs to the table generator, regenerate the table and run th
 | Linux | Runs on X11 or Xwayland with GL 4.3: GPU time from GL timer queries, screenshots. Linking needs the X11, Xi, Xcursor, GL and PulseAudio dev packages. No gamepads until an evdev backend exists. sokol_app multiplies the window by Xft.dpi / 96; an app with `high_dpi = false` is resized back at start. `vsync = false` sets Mesa's `vblank_mode=0`. A 30 Hz display (a capture dongle) caps vsynced runs at 33.3 ms |
 | Consoles | Need sokol backends (under NDA) plus platform files |
 
-OS-specific code lives in small backend files: `src/engine/platform/` (threads,
+OS-specific code lives in small backend files: `src/platform/` (threads,
 user data
-paths), `src/engine/gamepad/` and `src/engine/profiler/gpu_timer_*`. An OS
+paths), `src/gamepad/` and `src/profiler/gpu_timer_*`. An OS
 without a backend
 fails to compile with an error that names the file to extend. User data goes to
 `~/Library/Application Support/<app>`, `%APPDATA%\<app>` or
 `$XDG_CONFIG_HOME/<app>`
 (`~/.config/<app>`), with `<app>` taken from `app.Config.app_name`.
 
-`zig build check-cross` compiles the engine, the game and the engine unit tests
+`zig build check-cross` compiles the engine, the examples and the engine unit tests
 for
 `x86_64-windows-gnu` (linked), `x86_64-linux-gnu` and `aarch64-linux-gnu` (Zig
 code only,
@@ -1302,7 +1289,7 @@ packages on
 cache.nixos.org (no Linux builder needed):
 
 ```sh
-nix run .#check-linux          # links courier, ecs-bench, bench-compare and engine-test
+nix run .#check-linux          # links courier, ecs-bench, bench-compare and enginex-test
                                # into zig-out/linux-x86_64/bin and zig-out/linux-aarch64/bin
 nix build .#linux-sysroot-x86_64   # or linux-sysroot-aarch64, to get the prefix yourself
 ```
@@ -1355,7 +1342,7 @@ variants and stops at objects on Windows too; `check-cross-c -Dvulkan=true` comp
 
 ## 3D physics (Jolt)
 
-`engine.physics3d` runs Jolt Physics v5.7.0 (jrouwe/JoltPhysics, commit
+`enginex.physics3d` runs Jolt Physics v5.7.0 (jrouwe/JoltPhysics, commit
 cf16769) through the joltc C API (amerkoleci/joltc, commit add2fad). Both are
 MIT, pinned in `build.zig.zon` and built unmodified by `build_jolt.zig` with
 Zig's libc++.
@@ -1378,22 +1365,8 @@ simulated body becomes a root where it stands, with a log line. Install physics 
 
 Jolt's jobs run on the ECS worker pool; no extra threads start. The same
 inputs give the same results on any worker count and on macOS and Linux, as long as the game code that feeds
-it uses `engine.math.det` (see "Deterministic math").
+it uses `enginex.math.det` (see "Deterministic math").
 
     zig build test-physics3d
-    zig build physics3d-demo
+    zig build physics3d
     zig build -Doptimize=ReleaseFast physics3d-bench
-
-## Differences from the Godot build
-
-- Gamepads work on macOS and Windows (XInput). Linux reports no pads until an
-  evdev backend is written.
-- Light shadows have hard edges. Godot filters them with PCF.
-- Font weights are approximated. The Godot build selects weights 500 and 600
-  from variable
-  fonts. stb_truetype cannot select them, so the SDF text shader thickens the
-  glyphs instead.
-- Terrain roughness and foreground placement use a different random generator
-  with the same
-  seeds, so the exact shapes differ.
-- Enemy bark labels use Cormorant instead of Godot's default theme font.
