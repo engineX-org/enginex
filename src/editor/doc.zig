@@ -421,7 +421,7 @@ pub const Doc = struct {
     /// so a drag is one undo step once `closeEdit` runs).
     pub fn setTransform3D(d: *Doc, sid: u32, t: transform.Transform3D, merge: bool, label: []const u8) Error!void {
         const e = d.entity(sid) orelse return error.NoSuchEntity;
-        const entry = d.entryIndex("Transform3D") orelse return error.NoSuchComponent;
+        const entry = d.reg.indexOf(transform.Transform3D) orelse return error.NoSuchComponent;
         if (d.isDerived(e, entry)) return error.IsDerived;
         const live = d.world().componentBytes(e, d.reg.ids[entry]) orelse return error.LacksComponent;
         const fs = &d.reg.entries[entry].fields;
@@ -438,7 +438,7 @@ pub const Doc = struct {
     /// Moves the entity's `Transform2D.pos` (a drag; `merge` joins the edit in progress).
     pub fn setPos(d: *Doc, sid: u32, pos: m.Vec2, merge: bool) Error!void {
         const e = d.entity(sid) orelse return error.NoSuchEntity;
-        const entry = d.entryIndex("Transform2D") orelse return error.NoSuchComponent;
+        const entry = d.reg.indexOf(transform.Transform2D) orelse return error.NoSuchComponent;
         if (d.isDerived(e, entry)) return error.IsDerived;
         const live = d.world().componentBytes(e, d.reg.ids[entry]) orelse return error.LacksComponent;
         const loc = fields.locate(&d.reg.entries[entry].fields, "pos") orelse return error.NoSuchField;
@@ -570,7 +570,7 @@ pub const Doc = struct {
     }
 
     fn writePos(d: *Doc, e: Entity, p: m.Vec2) void {
-        const entry = d.entryIndex("Transform2D") orelse return;
+        const entry = d.reg.indexOf(transform.Transform2D) orelse return;
         if (d.isDerived(e, entry)) return;
         const live = d.world().componentBytes(e, d.reg.ids[entry]) orelse return;
         const loc = fields.locate(&d.reg.entries[entry].fields, "pos") orelse return;
@@ -578,7 +578,7 @@ pub const Doc = struct {
     }
 
     fn writePos3(d: *Doc, e: Entity, p: m3.Vec3) void {
-        const entry = d.entryIndex("Transform3D") orelse return;
+        const entry = d.reg.indexOf(transform.Transform3D) orelse return;
         if (d.isDerived(e, entry)) return;
         const live = d.world().componentBytes(e, d.reg.ids[entry]) orelse return;
         const loc = fields.locate(&d.reg.entries[entry].fields, "pos") orelse return;
@@ -598,7 +598,7 @@ pub const Doc = struct {
 
     /// The entities whose `ChildOf.parent` is `e`, below it, in the order found.
     fn descendantsOf(d: *Doc, e: Entity, out: *std.ArrayList(Entity)) Error!void {
-        const entry = d.entryIndex("ChildOf") orelse return;
+        const entry = d.reg.indexOf(transform.ChildOf) orelse return;
         const loc = fields.locate(&d.reg.entries[entry].fields, "parent") orelse return;
         const w = d.world();
         var i: usize = 0;
@@ -1407,7 +1407,7 @@ pub const Doc = struct {
                 const has = w.hasId(ent, d.reg.ids[i]);
                 if (tn.find(i)) |tb| {
                     // The root keeps its place in the scene.
-                    if (j == 0 and std.mem.eql(u8, en.name, "Transform2D") and has) continue;
+                    if (j == 0 and d.reg.indexOf(transform.Transform2D) == i and has) continue;
                     if (!has) en.add(w, ent);
                     const live = w.componentBytes(ent, d.reg.ids[i]) orelse continue;
                     @memcpy(live, tb);
@@ -1435,7 +1435,7 @@ pub const Doc = struct {
     pub fn shapesOf(d: *Doc, e: Entity, out: *host_mod.ShapeList) void {
         if (d.host.shapes) |f| f(d.host.ctx, e, out);
         if (out.len > 0) return;
-        const entry = d.entryIndex("Transform2D") orelse return;
+        const entry = d.reg.indexOf(transform.Transform2D) orelse return;
         const b = d.world().componentBytes(e, d.reg.ids[entry]) orelse return;
         const loc = fields.locate(&d.reg.entries[entry].fields, "pos") orelse return;
         var p: m.Vec2 = undefined;
@@ -1750,8 +1750,8 @@ pub const Doc = struct {
             };
         }
         const sroot = loaded.find(sid).?;
-        if (d.entryIndex("ChildOf")) |ci| if (scratch.hasId(sroot, d.reg.ids[ci])) d.reg.entries[ci].remove(&scratch, sroot);
-        if (d.entryIndex("Transform2D")) |ti| {
+        if (d.reg.indexOf(transform.ChildOf)) |ci| if (scratch.hasId(sroot, d.reg.ids[ci])) d.reg.entries[ci].remove(&scratch, sroot);
+        if (d.reg.indexOf(transform.Transform2D)) |ti| {
             if (scratch.componentBytes(sroot, d.reg.ids[ti])) |tb| d.reg.entries[ti].initDefault(tb);
         }
         var out: std.Io.Writer.Allocating = .init(d.gpa);
@@ -1823,7 +1823,7 @@ pub const Doc = struct {
 
     /// The `ChildOf.parent` of `e`, when the game registered `ChildOf` and `e` has it.
     pub fn parentOf(d: *Doc, e: Entity) ?Entity {
-        const entry = d.entryIndex("ChildOf") orelse return null;
+        const entry = d.reg.indexOf(transform.ChildOf) orelse return null;
         const loc = fields.locate(&d.reg.entries[entry].fields, "parent") orelse return null;
         const b = d.world().componentBytes(e, d.reg.ids[entry]) orelse return null;
         const p: *const Entity = @ptrCast(@alignCast(b[loc.offset..].ptr));

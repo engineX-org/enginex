@@ -17,6 +17,10 @@
 //!     pub fn editorContextDraw(g: *Game, state: ?*anyopaque, world: *ecs.World, cv: *gfx.Canvas, style: editor.DrawStyle) void
 //!     pub fn editorContextFree(g: *Game, state: ?*anyopaque) void   // the last four draw the context preview (context.zig)
 //!
+//! The editor places, moves and parents entities through the engine's `transform.Transform2D`,
+//! `Transform3D` and `ChildOf` (found in the registry by type, so an alias is fine). A game that
+//! registers none of them still edits fields, but has no moving, no parenting and no context placement.
+//!
 //! `editorReload` must read the scene and prefab files again (the editor writes them): a game that
 //! keeps its `Prefabs` across a reload gets them refreshed by the editor first.
 const std = @import("std");

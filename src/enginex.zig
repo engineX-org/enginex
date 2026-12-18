@@ -1,10 +1,14 @@
 //! engineX: sokol for windowing, graphics and audio, Box2D for 2D physics, Jolt for 3D physics, an
 //! ECS, a render graph, a scene format and an ImGui editor. A game imports this module as
 //! `enginex`.
+//!
+//! The project profile (`GameOptions.profile` in build.zig) decides which half is compiled:
+//! `physics3d` and `r3d` exist in `3d` and `both` projects only.
 pub const sokol = @import("sokol");
 pub const b2 = @import("box2d");
 pub const c = @import("cdeps");
 pub const build_options = @import("build_options");
+pub const profile = @import("profile.zig");
 
 pub const math = @import("math.zig");
 pub const math3d = @import("math3d.zig");
@@ -16,13 +20,13 @@ pub const audio = @import("audio.zig");
 pub const input = @import("input.zig");
 pub const gamepad = @import("gamepad.zig");
 pub const physics2d = @import("physics2d.zig");
-pub const physics3d = @import("physics3d/physics3d.zig");
+pub const physics3d = if (profile.has3d) @import("physics3d/physics3d.zig") else @compileError("enginex.physics3d needs `.profile = .@\"3d\"` or `.both` in build.zig");
 pub const physics = @import("physics/physics.zig");
 pub const fx = @import("fx.zig");
 pub const profiler = @import("profiler.zig");
 pub const ecs = @import("ecs/ecs.zig");
 pub const transform = @import("transform.zig");
-pub const r3d = @import("r3d/r3d.zig");
+pub const r3d = if (profile.has3d) @import("r3d/r3d.zig") else @compileError("enginex.r3d needs `.profile = .@\"3d\"` or `.both` in build.zig");
 pub const camera = @import("camera/camera.zig");
 pub const scene = @import("scene/scene.zig");
 pub const app = @import("app.zig");
@@ -31,7 +35,6 @@ pub const startup = @import("startup.zig");
 pub const editor = if (build_options.editor) @import("editor/editor.zig") else struct {};
 
 test {
-    _ = physics3d;
     _ = math3d;
     _ = @import("det/tests.zig");
     _ = @import("det/statehash.zig");
@@ -41,13 +44,17 @@ test {
     _ = profiler;
     _ = ecs;
     _ = transform;
-    _ = r3d;
     _ = physics;
     _ = camera;
     _ = scene;
     _ = rendergraph;
     _ = app;
     _ = @import("platform/paths.zig");
+    _ = @import("profile_tests.zig");
+    if (profile.has3d) {
+        _ = physics3d;
+        _ = r3d;
+    }
     if (build_options.editor) _ = editor;
     if (build_options.editor) _ = @import("material/hot.zig");
     if (build_options.editor) _ = @import("material/shdc.zig");

@@ -35,6 +35,7 @@ pub const BodyKind = enum(u8) {
 /// either of `Body2D` and `Collider2D` is removed. Edits to `Collider2D`, `kind`, `gravity_scale`,
 /// `fixed_rotation`, damping or `bullet` after creation are picked up by setting `rebuild`.
 pub const Body2D = struct {
+    pub const scene_dims = .@"2d";
     kind: BodyKind = .dynamic,
     /// Pixels per second. In for kinematic and character bodies. For dynamic bodies it is in and
     /// out: the physics layer writes the simulated velocity back every tick, and a value that game
@@ -93,6 +94,7 @@ pub const max_character_contacts = 8;
 /// separate component so that bodies that are not characters do not pay for it. A character body
 /// without it gets one at the end of its first tick and is not moved until the next.
 pub const CharacterState2D = struct {
+    pub const scene_dims = .@"2d";
     // Results of the last move_and_slide.
     on_floor: bool = false,
     on_wall: bool = false,
@@ -134,6 +136,7 @@ pub fn Collider2D(comptime Layer: type) type {
     return struct {
         pub const LayerType = Layer;
         pub const scene_name = "Collider2D";
+        pub const scene_dims = .@"2d";
         shape: Shape,
         offset: Vec2 = .{},
         layer: Layer,

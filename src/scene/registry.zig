@@ -8,6 +8,7 @@ const std = @import("std");
 const ecs = @import("../ecs/ecs.zig");
 const reflect = @import("reflect.zig");
 const comps = @import("components.zig");
+const profile = @import("../profile.zig");
 
 pub const Field = reflect.Field;
 pub const max_types = 128;
@@ -31,6 +32,8 @@ pub const Entry = struct {
     fields: Field,
     /// Components the loader adds next to this one (`scene_derives`); they are not saved.
     derives: []const DeriveInfo,
+    /// `scene_dims` of the type: the profiles whose editor offers it in Add component.
+    dims: profile.Dims,
 
     componentId: *const fn () u16,
     initDefault: *const fn ([]u8) void,
@@ -136,6 +139,7 @@ fn makeEntry(comptime T: type) Entry {
             .complete_default = reflect.allDefaults(T),
             .fields = fields,
             .derives = deriveList(T),
+            .dims = if (@hasDecl(T, "scene_dims")) T.scene_dims else .any,
             .componentId = th.id,
             .initDefault = th.initDefault,
             .read = th.read,

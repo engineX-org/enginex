@@ -309,7 +309,7 @@ pub fn format(path: []const u8) !void {
     e.sokol.time.setup();
     var world = try ecs.World.init(alloc, .{ .threads = 0 });
     defer world.deinit();
-    var disk: scene.DiskSource = .{ .root = "examples/courier" };
+    var disk: scene.DiskSource = .{ .root = e.fileio.project_dir };
     var prefabs = scene.Prefabs.init(alloc, types.registry(), disk.source());
     defer prefabs.deinit();
     const text = e.fileio.readFile(try std.fmt.allocPrintSentinel(alloc, "{s}", .{path}, 0)) orelse return error.FileNotFound;
@@ -328,7 +328,7 @@ pub fn format(path: []const u8) !void {
 }
 
 fn formatStyle(path: []const u8, rel: []const u8) !void {
-    var disk: scene.DiskSource = .{ .root = "examples/courier" };
+    var disk: scene.DiskSource = .{ .root = e.fileio.project_dir };
     var store = scene.Store(terrain_mod.Style).init(alloc, disk.source());
     defer store.deinit();
     var diag: scene.Diag = .{};
@@ -344,7 +344,7 @@ fn formatStyle(path: []const u8, rel: []const u8) !void {
 }
 
 fn formatPrefab(path: []const u8, rel: []const u8) !void {
-    var disk: scene.DiskSource = .{ .root = "examples/courier" };
+    var disk: scene.DiskSource = .{ .root = e.fileio.project_dir };
     var prefabs = scene.Prefabs.init(alloc, types.registry(), disk.source());
     defer prefabs.deinit();
     var diag: scene.Diag = .{};

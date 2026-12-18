@@ -40,6 +40,7 @@ pub const Ease = @import("../camera/ease.zig").Ease;
 pub const Projection = enum { perspective, orthographic };
 
 pub const Camera3D = struct {
+    pub const scene_dims = .@"3d";
     projection: Projection = .perspective,
     /// Vertical field of view in degrees (perspective).
     fov_deg: f32 = 60,
@@ -65,6 +66,7 @@ pub const Camera3D = struct {
 /// elevation of the camera above the pivot (positive looks down on the target). Feed it with
 /// `look` and `zoom`; the system damps the pivot's follow and the distance.
 pub const ThirdPersonOrbit = struct {
+    pub const scene_dims = .@"3d";
     target: Entity = Entity.null_entity,
     /// Added to the target's world position: the point the camera orbits (head height).
     pivot_offset: Vec3 = .{ .y = 1.4 },
@@ -117,6 +119,7 @@ pub const ThirdPersonOrbit = struct {
 
 /// Mouse-look at the eye of the target.
 pub const FirstPerson = struct {
+    pub const scene_dims = .@"3d";
     target: Entity = Entity.null_entity,
     /// Added to the target's world position: the eye.
     eye_offset: Vec3 = .{ .y = 1.6 },

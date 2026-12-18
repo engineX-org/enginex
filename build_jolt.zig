@@ -21,9 +21,10 @@ pub const Built = struct {
     c: *std.Build.Module,
 };
 
-pub fn add(b: *std.Build, o: Options) Built {
-    const jolt = b.dependency("jolt", .{});
-    const joltc = b.dependency("joltc", .{});
+/// `b` owns the steps, `eb` is the builder of the engine package that holds the dependencies.
+pub fn add(b: *std.Build, eb: *std.Build, o: Options) Built {
+    const jolt = eb.dependency("jolt", .{});
+    const joltc = eb.dependency("joltc", .{});
     const target = o.target;
     const mod = b.createModule(.{ .target = target, .optimize = o.optimize, .link_libc = true, .link_libcpp = true });
 

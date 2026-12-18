@@ -6,13 +6,14 @@ const std = @import("std");
 const sokol = @import("sokol");
 const sg = sokol.gfx;
 
-const shd_composite = @import("../shaders/composite.glsl.zig");
-const shd_fog = @import("../shaders/fog.glsl.zig");
-const shd_post = @import("../shaders/post.glsl.zig");
-const shd_bloom = @import("../shaders/bloom.glsl.zig");
-const shd_pbr = @import("../shaders/pbr.glsl.zig");
-const shd_tonemap = @import("../shaders/tonemap.glsl.zig");
+const shd_composite = @import("shd_composite");
+const shd_fog = @import("shd_fog");
+const shd_post = @import("shd_post");
+const shd_bloom = @import("shd_bloom");
+const shd_pbr = @import("shd_pbr");
+const shd_tonemap = @import("shd_tonemap");
 const reflect = @import("../material/reflect.zig");
+const profile = @import("../profile.zig");
 
 pub const BlendMode = enum { none, alpha, add, premul };
 
@@ -133,17 +134,23 @@ pub const ProgramEntry = struct {
     file: []const u8,
 };
 
-pub const builtin_programs = [_]ProgramEntry{
+const programs_2d = [_]ProgramEntry{
     .{ .name = "composite", .info = refl_composite.find("composite").?, .shader = shd_composite.compositeShaderDesc, .file = "composite.glsl" },
     .{ .name = "post", .info = refl_post.find("post").?, .shader = shd_post.postShaderDesc, .file = "post.glsl" },
     .{ .name = "bloom_down", .info = refl_bloom.find("bloom_down").?, .shader = shd_bloom.bloomDownShaderDesc, .file = "bloom.glsl" },
     .{ .name = "bloom_blur", .info = refl_bloom.find("bloom_blur").?, .shader = shd_bloom.bloomBlurShaderDesc, .file = "bloom.glsl" },
     .{ .name = "bloom_final", .info = refl_bloom.find("bloom_final").?, .shader = shd_bloom.bloomFinalShaderDesc, .file = "bloom.glsl" },
     .{ .name = "fog", .info = refl_fog.find("fog").?, .shader = shd_fog.fogShaderDesc, .file = "fog.glsl" },
+};
+
+/// The programs of the 3D renderer; a 2D project has no such shaders.
+const programs_3d: []const ProgramEntry = if (profile.has3d) &.{
     .{ .name = "tonemap", .info = refl_tonemap.find("tonemap").?, .shader = shd_tonemap.tonemapShaderDesc, .file = "tonemap.glsl" },
     .{ .name = "pbr", .info = refl_pbr.find("pbr").?, .shader = shd_pbr.pbrShaderDesc, .file = "pbr.glsl" },
     .{ .name = "pbr_skinned", .info = refl_pbr.find("pbr_skinned").?, .shader = shd_pbr.pbrSkinnedShaderDesc, .file = "pbr.glsl" },
-};
+} else &.{};
+
+pub const builtin_programs = programs_2d ++ programs_3d;
 
 comptime {
     // The generated module and the reflection of the source must agree on slots and sizes.
@@ -151,8 +158,10 @@ comptime {
     checkProgram(refl_post.find("post").?, shd_post);
     checkProgram(refl_fog.find("fog").?, shd_fog);
     checkProgram(refl_bloom.find("bloom_down").?, shd_bloom);
-    checkProgram(refl_tonemap.find("tonemap").?, shd_tonemap);
-    checkProgram(refl_pbr.find("pbr").?, shd_pbr);
+    if (profile.has3d) {
+        checkProgram(refl_tonemap.find("tonemap").?, shd_tonemap);
+        checkProgram(refl_pbr.find("pbr").?, shd_pbr);
+    }
 }
 
 fn checkProgram(comptime p: *const reflect.Program, comptime mod: type) void {

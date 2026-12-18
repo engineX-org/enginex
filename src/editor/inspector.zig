@@ -7,6 +7,7 @@ const scene = @import("../scene/scene.zig");
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
 const fileio = @import("../fileio.zig");
+const profile = @import("../profile.zig");
 const ig = @import("ig.zig");
 const c = ig.c;
 const fields = @import("fields.zig");
@@ -154,7 +155,7 @@ pub fn draw(ed: *Editor) void {
     if (c.igBeginPopup("add_component", 0)) {
         var any = false;
         for (doc.reg.entries, 0..) |*en, i| {
-            if (w.hasId(e, doc.reg.ids[i]) or doc.isDerived(e, i)) continue;
+            if (w.hasId(e, doc.reg.ids[i]) or doc.isDerived(e, i) or !profile.visible(en.dims)) continue;
             any = true;
             var lb: [96]u8 = undefined;
             if (c.igSelectable(ig.labelf(&lb, "{s}", .{en.name}).ptr)) {

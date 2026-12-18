@@ -1,0 +1,130 @@
+//! What a game's scripted editor session may do. `Options.script` (`--editor-shots=<dir>` in the
+//! examples) is a hook the editor calls once per frame with a `Session`; the game decides which
+//! entities to select, which panels to open and when to take pictures, so the engine names no
+//! component or file of any game.
+//!
+//!     fn step(ctx: ?*anyopaque, s: *editor.Session, frame: u32) void {
+//!         switch (frame) {
+//!             40 => s.screenshot("shots/default.png"),
+//!             60 => s.selectAndFrame(3),
+//!             100 => s.quit(),
+//!             else => {},
+//!         }
+//!     }
+//!
+//! `frame` counts editor frames from 0. The Render Graph panel starts floating, and stays so until
+//! the script calls `hideGraphPanel`; a script that photographs other panels hides it first.
+const std = @import("std");
+const app = @import("../app.zig");
+const gfx = @import("../gfx.zig");
+const rg = @import("../rendergraph/rendergraph.zig");
+const ig = @import("ig.zig");
+const state = @import("state.zig");
+const doc_mod = @import("doc.zig");
+const tabs = @import("tabs.zig");
+const viewport = @import("viewport.zig");
+const focus = @import("focus.zig");
+const graph_panel = @import("graph_panel.zig");
+
+pub const Hook = struct {
+    ctx: ?*anyopaque = null,
+    step: *const fn (ctx: ?*anyopaque, session: *Session, frame: u32) void,
+};
+
+pub const Session = struct {
+    ed: *state.Editor,
+
+    pub fn doc(s: Session) *doc_mod.Doc {
+        return &s.ed.doc;
+    }
+
+    /// Logs a failed edit, as the editor does for the user's own edits.
+    pub fn report(s: Session, what: []const u8, r: doc_mod.Error!void) void {
+        s.ed.report(what, r);
+    }
+
+    /// Saves the whole window to `path` (a PNG) at the end of this frame.
+    pub fn screenshot(_: Session, path: []const u8) void {
+        gfx.requestScreenshot(path);
+    }
+
+    pub fn select(s: Session, sid: u32) void {
+        s.ed.doc.select(sid);
+    }
+
+    /// Selects `sid`, scrolls the Hierarchy to it and brings it to the middle of the Scene view.
+    pub fn selectAndFrame(s: Session, sid: u32) void {
+        s.ed.doc.select(sid);
+        s.ed.scroll_hierarchy_to = sid;
+        viewport.frameSelected(s.ed);
+        focus.finish(&s.ed.cam, &s.ed.cam_move);
+    }
+
+    /// Centres the Scene view on `sid` at once, with `zoom` when given.
+    pub fn centerOn(s: Session, sid: u32, zoom: ?f32) void {
+        if (zoom) |z| s.ed.cam.zoom = z;
+        viewport.focusEntity(s.ed, sid, false);
+        focus.finish(&s.ed.cam, &s.ed.cam_move);
+    }
+
+    /// The Inspector scrolls to the component of this name on the next frame.
+    pub fn scrollInspectorTo(s: Session, component: []const u8) void {
+        const n = @min(component.len, s.ed.inspector_scroll_to.len - 1);
+        @memcpy(s.ed.inspector_scroll_to[0..n], component[0..n]);
+        s.ed.inspector_scroll_to[n] = 0;
+    }
+
+    /// Opens a scene or prefab file in a tab, or switches to it when it is open.
+    pub fn openTab(s: Session, path: []const u8) void {
+        tabs.open(s.ed, path);
+    }
+
+    pub fn switchTab(s: Session, index: usize) void {
+        tabs.switchTo(s.ed, index);
+    }
+
+    pub fn setContext(s: Session, on: bool) void {
+        s.ed.doc.setContextOn(on);
+    }
+
+    /// Gives an ImGui window (by title, such as "Game" or "Scene") the focus.
+    pub fn focusWindow(_: Session, title: [:0]const u8) void {
+        ig.c.igSetWindowFocusStr(title.ptr);
+    }
+
+    /// Opens the right-click menu of the Hierarchy row of `sid`, with its Open scene submenu open or not.
+    pub fn openRowMenu(s: Session, sid: u32, submenu: bool) void {
+        s.ed.script_menu = sid;
+        s.ed.script_submenu = submenu;
+    }
+
+    pub fn closeRowMenu(s: Session) void {
+        s.ed.script_close_menu = true;
+    }
+
+    /// The Render Graph panel floats over the editor (so it can be photographed) until `hideGraphPanel`.
+    pub fn hideGraphPanel(_: Session) void {
+        graph_panel.script_hidden = true;
+        graph_panel.ui.scripted = false;
+    }
+
+    pub fn selectGraphTarget(_: Session, name: []const u8) void {
+        graph_panel.selectTarget(name);
+    }
+
+    pub fn selectGraphPass(_: Session, name: []const u8) void {
+        const h = gfx.graphHost() orelse return;
+        graph_panel.selectPass(h, name);
+    }
+
+    /// Sets a parameter of a material of the render graph, as the panel's slider would.
+    pub fn setMaterialParam(_: Session, material: []const u8, param: []const u8, value: []const f32) void {
+        const h = gfx.graphHost() orelse return;
+        _ = rg.host.setMaterialParam(h, material, param, value);
+    }
+
+    /// Ends the run with exit code 0.
+    pub fn quit(_: Session) void {
+        app.requestQuit(0);
+    }
+};

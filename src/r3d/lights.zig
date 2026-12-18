@@ -12,6 +12,7 @@ pub const Vec3 = m3.Vec3;
 
 /// The sun. At most one casts shadows (the first enabled one found).
 pub const DirectionalLight = struct {
+    pub const scene_dims = .@"3d";
     color: Color = .white,
     intensity: f32 = 3,
     enabled: bool = true,
@@ -28,6 +29,7 @@ pub const DirectionalLight = struct {
 };
 
 pub const PointLight = struct {
+    pub const scene_dims = .@"3d";
     color: Color = .white,
     intensity: f32 = 10,
     /// Light reaches no further than this, in metres.
@@ -41,6 +43,7 @@ pub const PointLight = struct {
 };
 
 pub const SpotLight = struct {
+    pub const scene_dims = .@"3d";
     color: Color = .white,
     intensity: f32 = 40,
     range: f32 = 14,

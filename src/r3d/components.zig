@@ -21,6 +21,7 @@ pub const FirstPerson = camera3d.FirstPerson;
 /// Draws a glTF model at the entity's world transform. A skinned model plays the clips of the
 /// entity's `Animator`.
 pub const MeshRenderer = struct {
+    pub const scene_dims = .@"3d";
     /// The `.glb` or `.gltf` file, relative to the asset root.
     mesh: []const u8 = "",
     /// A `.material` file that replaces the material of the render graph pass for this entity

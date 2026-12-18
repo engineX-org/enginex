@@ -155,8 +155,8 @@ pub fn main(init_: std.process.Init) !void {
     const args = try init_.minimal.args.toSlice(init_.arena.allocator());
     if (hasFlag(args, "table")) return table.print(args[1..]);
 
-    if (argValue(args, "assets")) |a| e.fileio.setAssetRoot(a) else if (!e.fileio.findAssetRoot(&.{ "examples/boids/assets", "assets", "../../examples/boids/assets" }, "fonts/Cormorant.ttf")) {
-        std.debug.print("boids: cannot find the assets (run from the repository root or pass --assets=<dir>)\n", .{});
+    if (argValue(args, "assets")) |a| e.fileio.setAssetRoot(a) else if (!e.fileio.useDefaultAssetRoot()) {
+        std.debug.print("boids: cannot find the assets (pass --assets=<dir>)\n", .{});
         std.process.exit(2);
     }
     const headless = hasFlag(args, "headless");
@@ -198,7 +198,7 @@ pub fn main(init_: std.process.Init) !void {
         .render_graph = .{
             .name = "boids.zon",
             .embedded = @embedFile("boids.zon"),
-            .path = if (argValue(args, "graph")) |g| g else "examples/boids/boids.zon",
+            .path = if (argValue(args, "graph")) |g| g else e.fileio.project_dir ++ "/boids.zon",
         },
     });
     std.process.exit(code);

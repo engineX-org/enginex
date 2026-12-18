@@ -421,7 +421,7 @@ pub fn main(init_: std.process.Init) !void {
     }
     if (argValue(args, "assets") orelse artFromEnv()) |art| {
         e.fileio.setAssetRoot(art);
-    } else if (!e.fileio.findAssetRoot(&.{ "examples/hero3d/assets", "assets", "../../examples/hero3d/assets" }, "hero.glb")) {
+    } else if (!e.fileio.useDefaultAssetRoot()) {
         std.debug.print("hero3d: cannot find the assets (run from the repository root, pass --assets=<dir> or set HERO3D_ART)\n", .{});
         std.process.exit(2);
     }
@@ -527,7 +527,7 @@ pub fn main(init_: std.process.Init) !void {
                 .{ .name = "materials/pbr_skinned.material", .text = @embedFile("materials/pbr_skinned.material") },
                 .{ .name = "materials/tonemap.material", .text = @embedFile("materials/tonemap.material") },
             },
-            .path = if (argValue(args, "graph")) |g| g else "examples/hero3d/hero3d.zon",
+            .path = if (argValue(args, "graph")) |g| g else e.fileio.project_dir ++ "/hero3d.zon",
         },
     };
     if (comptime e.build_options.editor) {
@@ -536,7 +536,7 @@ pub fn main(init_: std.process.Init) !void {
             std.process.exit(e.editor.run(app_game, app_config, .{
                 .host = e.editor.Host.from(EditorHost, &host_ctx),
                 .scene_path = "hero3d.scene",
-                .source_dir = "examples/hero3d",
+                .source_dir = e.fileio.project_dir,
                 .new_entity_components = &.{"Transform3D"},
                 .grid = 1,
                 .asset_exists = e.fileio.assetExists,

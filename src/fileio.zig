@@ -83,6 +83,45 @@ pub fn findAssetRoot(candidates: []const []const u8, marker: []const u8) bool {
     return false;
 }
 
+/// The folder of the game's source files (scenes, render graph, styles), as the build saw it. Debug
+/// and editor builds read and write files there; a shipped build does not rely on it.
+pub const project_dir: []const u8 = blk: {
+    const d = build_options.project_dir;
+    break :blk if (std.mem.endsWith(u8, d, "/.")) d[0 .. d.len - 2] else d;
+};
+
+fn dirExists(path: []const u8) bool {
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var dir = std.Io.Dir.cwd().openDir(io, path, .{}) catch return false;
+    dir.close(io);
+    return true;
+}
+
+/// Sets the asset root the build gave the game (`GameOptions.assets`): that folder in the source
+/// tree when it exists, else `assets` next to the executable (where the build installs a copy), else
+/// `assets` in the working directory. False, with the root unchanged, when none exists.
+pub fn useDefaultAssetRoot() bool {
+    if (build_options.assets_dir.len > 0 and dirExists(build_options.assets_dir)) {
+        setAssetRoot(build_options.assets_dir);
+        return true;
+    }
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var exe_buf: [400]u8 = undefined;
+    if (std.process.executableDirPath(io, &exe_buf)) |n| {
+        var buf: [512]u8 = undefined;
+        const next_to_exe = std.fmt.bufPrint(&buf, "{s}/assets", .{exe_buf[0..n]}) catch "";
+        if (next_to_exe.len > 0 and dirExists(next_to_exe)) {
+            setAssetRoot(next_to_exe);
+            return true;
+        }
+    } else |_| {}
+    if (dirExists("assets")) {
+        setAssetRoot("assets");
+        return true;
+    }
+    return false;
+}
+
 /// The folder `assetPath` resolves against.
 pub fn assetRoot() []const u8 {
     return root_buf[0..root_len];

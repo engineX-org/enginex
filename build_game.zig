@@ -1,0 +1,486 @@
+//! The build helper a game's build.zig calls (`enginex.addGame`), and the one build.zig of this
+//! repository uses for its own examples.
+//!
+//! Everything the engine module needs comes in through `build_options`: the project profile, the
+//! graphics backend, the editor, the profiler, the ECS widths, the shader compiler and the folders
+//! of the game. The engine's shaders are compiled with sokol-shdc into the build cache and reach
+//! the engine as modules; nothing is written into a source folder.
+const std = @import("std");
+const sokol = @import("sokol");
+const build_jolt = @import("build_jolt.zig");
+
+const Build = std.Build;
+
+/// What the project is made of. `2d` leaves out the 3D renderer, 3D physics, Jolt and cgltf.
+/// `3d` and `both` have them; `both` is for a 3D world with a 2D HUD or a mix.
+pub const Profile = enum {
+    @"2d",
+    @"3d",
+    both,
+
+    pub fn has3d(p: Profile) bool {
+        return p != .@"2d";
+    }
+};
+
+/// What the engine module is built with.
+pub const EngineOptions = struct {
+    target: Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+    profile: Profile = .both,
+    /// The folder with the game's runtime assets. The engine finds it from the executable
+    /// (`fileio.useDefaultAssetRoot`).
+    assets: ?Build.LazyPath = null,
+    /// The folder the editor reads and writes scenes in. Default: the build root.
+    project_dir: ?Build.LazyPath = null,
+    /// false uses the sokol Zig bindings alone, without its C library and the system libraries.
+    link: bool = true,
+    /// Overrides of `-Dprofiler`, `-Dentity64` and `-Deditor`.
+    profiler: ?bool = null,
+    entity64: ?bool = null,
+    editor: ?bool = null,
+};
+
+pub const GameOptions = struct {
+    name: []const u8,
+    root_source_file: Build.LazyPath,
+    target: Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+    profile: Profile = .both,
+    /// The folder with the game's runtime assets. The build installs a copy next to the
+    /// executable and tells the engine where the source folder is.
+    assets: ?Build.LazyPath = null,
+    /// The folder the editor reads and writes scenes in. Default: the build root.
+    project_dir: ?Build.LazyPath = null,
+    /// Adds the `run` and `test` steps and installs the executable and the assets. Turn it off
+    /// when one build.zig has several games and names its own steps.
+    standard_steps: bool = true,
+    install_assets: bool = true,
+    /// Overrides of `-Dprofiler`, `-Dentity64` and `-Deditor`.
+    profiler: ?bool = null,
+    entity64: ?bool = null,
+    editor: ?bool = null,
+
+    fn engineOptions(o: GameOptions) EngineOptions {
+        return .{
+            .target = o.target,
+            .optimize = o.optimize,
+            .profile = o.profile,
+            .assets = o.assets,
+            .project_dir = o.project_dir,
+            .profiler = o.profiler,
+            .entity64 = o.entity64,
+            .editor = o.editor,
+        };
+    }
+};
+
+pub const Game = struct {
+    exe: *Build.Step.Compile,
+    /// The game's root module; it imports the engine as `enginex`.
+    module: *Build.Module,
+    /// The engine module, built for this game's profile and flags.
+    engine: *Build.Module,
+    /// `exe` run in the build root with the arguments after `--`; depends on the install step.
+    run: *Build.Step.Run,
+    run_step: *Build.Step,
+    /// Runs the tests of the game's root module.
+    test_step: *Build.Step,
+    b: *Build,
+
+    pub const ShaderOptions = struct {
+        /// The game imports the result as `shd_<name>`.
+        name: []const u8,
+        /// A sokol-shdc GLSL file (`@vs`, `@fs`, `@program`), relative to the build root.
+        source: []const u8,
+    };
+
+    /// Compiles a shader of the game with sokol-shdc for every backend, into the build cache, and
+    /// makes it importable by the game as `shd_<name>`.
+    pub fn addShader(g: Game, o: ShaderOptions) void {
+        const sh = readFlags(g.b);
+        const out = sokol.shdc.compile(g.b, .{
+            .shdc_dep = sh.shdc.?,
+            .input = o.source,
+            .output = g.b.fmt("{s}.glsl.zig", .{o.name}),
+            .slang = .{ .glsl410 = true, .glsl300es = true, .metal_macos = true, .hlsl5 = true, .wgsl = true, .spirv_vk = true },
+            .reflection = true,
+        }) catch |err| std.debug.panic("sokol-shdc: {s}", .{@errorName(err)});
+        const mod = g.b.createModule(.{
+            .root_source_file = out,
+            .imports = &.{.{ .name = "sokol", .module = g.engine.import_table.get("sokol").? }},
+        });
+        g.module.addImport(g.b.fmt("shd_{s}", .{o.name}), mod);
+    }
+};
+
+/// Called from a game's build.zig. `b` is the game's builder, `engine_build` the builder of the
+/// engine package (the build.zig of the engine passes its own; `enginex.addGame` looks it up).
+pub fn addGame(b: *Build, engine_build: *Build, o: GameOptions) Game {
+    const engine = addEngine(b, engine_build, o.engineOptions());
+    const mod = gameModule(b, engine, o);
+    const exe = b.addExecutable(.{ .name = o.name, .root_module = mod });
+
+    const run = b.addRunArtifact(exe);
+    run.setCwd(b.path("."));
+    run.addPassthruArgs();
+    run.step.dependOn(b.getInstallStep());
+
+    const test_run = b.addRunArtifact(b.addTest(.{ .root_module = mod }));
+    test_run.setCwd(b.path("."));
+
+    if (o.standard_steps) {
+        b.installArtifact(exe);
+        if (o.assets) |dir| if (o.install_assets) {
+            b.getInstallStep().dependOn(&b.addInstallDirectory(.{ .source_dir = dir, .install_dir = .bin, .install_subdir = "assets" }).step);
+        };
+        b.step("run", "Run the game; arguments after -- go to it").dependOn(&run.step);
+        b.step("test", "Run the game's tests").dependOn(&test_run.step);
+    }
+    return .{ .exe = exe, .module = mod, .engine = engine, .run = run, .run_step = &run.step, .test_step = &test_run.step, .b = b };
+}
+
+pub const GameObject = struct {
+    obj: *Build.Step.Compile,
+    module: *Build.Module,
+    engine: *Build.Module,
+};
+
+/// The game compiled to an object file with nothing linked: a cross check for a target without a
+/// sysroot. It uses the sokol Zig bindings alone.
+pub fn addGameObject(b: *Build, engine_build: *Build, o: GameOptions) GameObject {
+    var eo = o.engineOptions();
+    eo.link = false;
+    const engine = addEngine(b, engine_build, eo);
+    const mod = gameModule(b, engine, o);
+    return .{ .obj = b.addObject(.{ .name = o.name, .root_module = mod }), .module = mod, .engine = engine };
+}
+
+fn gameModule(b: *Build, engine: *Build.Module, o: GameOptions) *Build.Module {
+    return b.createModule(.{
+        .root_source_file = o.root_source_file,
+        .target = o.target,
+        .optimize = o.optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "enginex", .module = engine }},
+    });
+}
+
+/// The engine module alone, for tests and tools of the engine itself.
+pub fn addEngine(b: *Build, engine_build: *Build, o: EngineOptions) *Build.Module {
+    const sh = readFlags(b);
+    return createEngineModule(b, engine_build, sh, configure(b, sh, o));
+}
+
+const Backend = enum { default, gl, vulkan };
+
+/// The command line options, read once per builder: Zig refuses to declare an option twice.
+pub const Flags = struct {
+    b: *Build,
+    gl: bool,
+    vulkan: bool,
+    jolt_determinism: bool,
+    profiler: bool,
+    editor: ?bool,
+    entity64: bool,
+    chunk_kib: u32,
+    det_math: bool,
+    shdc: ?*Build.Dependency = null,
+    /// Output of sokol-shdc per shader name.
+    shader_out: std.StringHashMapUnmanaged(Build.LazyPath) = .empty,
+    jolt: std.AutoHashMapUnmanaged(u64, build_jolt.Built) = .empty,
+};
+
+var shared_state: ?*Flags = null;
+
+pub fn readFlags(b: *Build) *Flags {
+    if (shared_state) |s| {
+        std.debug.assert(s.b == b);
+        return s;
+    }
+    const backend = b.option(Backend, "backend", "Graphics backend: default (Metal, D3D11, GL on Linux), gl, or vulkan (Linux, Windows)") orelse .default;
+    const gl_flag = b.option(bool, "gl", "Same as -Dbackend=gl") orelse false;
+    const vk_flag = b.option(bool, "vulkan", "Same as -Dbackend=vulkan") orelse false;
+    if (gl_flag and vk_flag) std.process.fatal("-Dgl=true and -Dvulkan=true select different backends; pick one (or use -Dbackend=gl|vulkan)", .{});
+    if ((gl_flag and backend == .vulkan) or (vk_flag and backend == .gl))
+        std.process.fatal("-Dbackend={s} conflicts with -D{s}=true", .{ @tagName(backend), if (gl_flag) "gl" else "vulkan" });
+    const chunk_kib = b.option(u32, "chunk-kib", "ECS chunk size in KiB, a power of two from 16 (default 256; smaller saves memory on platforms that commit whole allocations)") orelse 256;
+    if (chunk_kib < 16 or !std.math.isPowerOfTwo(chunk_kib)) std.debug.panic("-Dchunk-kib must be a power of two >= 16, got {d}", .{chunk_kib});
+    const s = b.allocator.create(Flags) catch @panic("oom");
+    s.* = .{
+        .b = b,
+        .gl = gl_flag or backend == .gl,
+        .vulkan = vk_flag or backend == .vulkan,
+        .jolt_determinism = b.option(bool, "jolt-determinism", "Build Jolt for cross-platform determinism: no FMA, strict floats (default true)") orelse true,
+        .profiler = b.option(bool, "profiler", "Compile the profiler, F3 overlay and --bench (default true)") orelse true,
+        .editor = b.option(bool, "editor", "Compile the scene editor and Dear ImGui (default: true for Debug builds)"),
+        .entity64 = b.option(bool, "entity64", "ECS entity handles are 64-bit (32+32) instead of 32-bit (20+12)") orelse false,
+        .chunk_kib = chunk_kib,
+        .det_math = b.option(bool, "det-math", "enginex.math.det computes sin, cos, exp, atan2 and friends in portable Zig, bit-identical on every target (default true); false uses the builtins and libm") orelse true,
+    };
+    // Cross-linking for Linux from another host: the prefix holds lib/ and include/ of the X11,
+    // GL and PulseAudio packages (see flake.nix). The caller must also restrict pkg-config to it
+    // (`PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR=<prefix>/lib/pkgconfig:<prefix>/share/pkgconfig`),
+    // because Zig runs the host pkg-config and the build script cannot change its environment.
+    if (b.option([]const u8, "linux-sysroot", "Prefix with the Linux X11, GL and PulseAudio libraries, for cross-linking")) |root| {
+        b.addSearchPrefix(root);
+    }
+    shared_state = s;
+    return s;
+}
+
+/// The resolved flags of one game.
+const Config = struct {
+    target: Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+    profile: Profile,
+    gl: bool,
+    vulkan: bool,
+    link: bool,
+    profiler: bool,
+    entity64: bool,
+    editor: bool,
+    assets: ?Build.LazyPath,
+    project_dir: Build.LazyPath,
+};
+
+fn configure(b: *Build, sh: *Flags, o: EngineOptions) Config {
+    if (sh.vulkan and o.target.result.os.tag == .macos)
+        std.process.fatal("the Vulkan backend is not available on macOS (Metal is the macOS backend; -Dbackend=gl is the opt-in alternative)", .{});
+    return .{
+        .target = o.target,
+        .optimize = o.optimize,
+        .profile = o.profile,
+        .gl = sh.gl and o.link,
+        .vulkan = sh.vulkan,
+        .link = o.link,
+        .profiler = o.profiler orelse sh.profiler,
+        .entity64 = o.entity64 orelse sh.entity64,
+        .editor = o.editor orelse sh.editor orelse (o.optimize == .debug),
+        .assets = o.assets,
+        .project_dir = o.project_dir orelse b.path("."),
+    };
+}
+
+/// The absolute path of a source or dependency path: a run from another working directory (the
+/// executable in zig-out/bin) still finds the files.
+fn absolute(b: *Build, p: Build.LazyPath) []const u8 {
+    const arena = b.allocator;
+    const owner: *Build, const sub: []const u8 = switch (p) {
+        .src_path => |sp| .{ sp.owner, sp.sub_path },
+        .dependency => |d| .{ d.dependency.builder, d.sub_path },
+        else => std.debug.panic("enginex: expected a path in the source tree or in a package", .{}),
+    };
+    const cwd = std.process.currentPathAlloc(b.graph.io, arena) catch @panic("cannot read the working directory");
+    return std.fs.path.resolve(arena, &.{ cwd, owner.root.root_dir.path orelse ".", owner.root.sub_path, sub }) catch @panic("oom");
+}
+
+/// The folder of the sokol-shdc package that holds the host build of the tool, and its file name.
+fn shdcSubPath(b: *Build) []const u8 {
+    const h = b.graph.host.result;
+    const dir: []const u8 = switch (h.os.tag) {
+        .macos => if (h.cpu.arch == .aarch64) "osx_arm64" else "osx",
+        .linux => if (h.cpu.arch == .aarch64) "linux_arm64" else "linux",
+        .windows => "win32",
+        else => "linux",
+    };
+    return b.fmt("bin/{s}/sokol-shdc{s}", .{ dir, if (h.os.tag == .windows) ".exe" else "" });
+}
+
+const Shader = struct { name: []const u8, three_d: bool = false, compute: bool = false };
+
+const shaders = [_]Shader{
+    .{ .name = "sprite" },
+    .{ .name = "composite" },
+    .{ .name = "light" },
+    .{ .name = "fog" },
+    .{ .name = "post" },
+    .{ .name = "bloom" },
+    .{ .name = "debugview" },
+    .{ .name = "depth", .three_d = true },
+    .{ .name = "pbr", .three_d = true },
+    .{ .name = "tonemap", .three_d = true },
+    .{ .name = "cluster", .three_d = true, .compute = true },
+};
+
+fn shdcDependency(sh: *Flags, sokol_dep: *Build.Dependency) *Build.Dependency {
+    return sh.shdc orelse blk: {
+        sh.shdc = sokol_dep.builder.dependency("shdc", .{});
+        break :blk sh.shdc.?;
+    };
+}
+
+fn shaderOutput(eb: *Build, sh: *Flags, sokol_dep: *Build.Dependency, sh_def: Shader) Build.LazyPath {
+    if (sh.shader_out.get(sh_def.name)) |p| return p;
+    const shdc_dep = shdcDependency(sh, sokol_dep);
+    // The 3D shaders target the desktop backends. The light binning compute shader needs GL 4.3
+    // (glsl430); on a GL context without compute the renderer bins on the CPU instead.
+    // Every shader also gets SPIR-V for the opt-in Vulkan backend.
+    const slang: sokol.shdc.Slang = if (sh_def.compute)
+        .{ .glsl430 = true, .metal_macos = true, .hlsl5 = true, .spirv_vk = true }
+    else if (sh_def.three_d)
+        .{ .glsl410 = true, .metal_macos = true, .hlsl5 = true, .spirv_vk = true }
+    else
+        .{ .glsl410 = true, .glsl300es = true, .metal_macos = true, .hlsl5 = true, .wgsl = true, .spirv_vk = true };
+    const out = sokol.shdc.compile(eb, .{
+        .shdc_dep = shdc_dep,
+        .input = eb.fmt("src/shaders/{s}.glsl", .{sh_def.name}),
+        .output = eb.fmt("{s}.glsl.zig", .{sh_def.name}),
+        .slang = slang,
+        .reflection = true,
+    }) catch |err| std.debug.panic("sokol-shdc: {s}", .{@errorName(err)});
+    sh.shader_out.put(eb.allocator, sh_def.name, out) catch @panic("oom");
+    return out;
+}
+
+fn createEngineModule(b: *Build, eb: *Build, sh: *Flags, c: Config) *Build.Module {
+    const target = c.target;
+    const optimize = c.optimize;
+    const tos = target.result.os.tag;
+    const has3d = c.profile.has3d();
+    // The Vulkan C code of the engine (gpu_timer_vk.c) is compiled and linked: a native build or a
+    // linked Linux cross build, not a compile check without the Vulkan headers.
+    const vk_native = c.vulkan and c.link and tos == .linux;
+
+    const dep_sokol = eb.dependency("sokol", .{
+        .target = target,
+        .optimize = optimize,
+        .gl = c.gl,
+        .vulkan = c.vulkan,
+        .dont_link_system_libs = !c.link,
+        .with_sokol_imgui = c.editor,
+    });
+    const sokol_mod = if (c.link) dep_sokol.module("sokol") else eb.createModule(.{
+        .root_source_file = dep_sokol.path("src/sokol/sokol.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    const dep_cimgui: ?*Build.Dependency = if (c.editor) eb.dependency("cimgui", .{ .target = target, .optimize = optimize }) else null;
+    // sokol_imgui.c includes cimgui.h, so the C library of sokol needs the docking headers.
+    if (dep_cimgui) |ci| dep_sokol.artifact("sokol_clib").root_module.addIncludePath(ci.path("src-docking"));
+
+    const shdc_dep = shdcDependency(sh, dep_sokol);
+
+    const options = b.addOptions();
+    options.addOption(bool, "gl", c.gl);
+    options.addOption(bool, "vulkan", c.vulkan);
+    options.addOption(bool, "vk_native", vk_native);
+    options.addOption(bool, "profile", c.profiler);
+    options.addOption(bool, "entity64", c.entity64);
+    options.addOption(u32, "chunk_kib", sh.chunk_kib);
+    options.addOption(bool, "det_math", sh.det_math);
+    options.addOption(bool, "editor", c.editor);
+    options.addOption(bool, "dim2d", c.profile != .@"3d");
+    options.addOption(bool, "dim3d", has3d);
+    options.addOption([]const u8, "project_dir", absolute(b, c.project_dir));
+    options.addOption([]const u8, "assets_dir", if (c.assets) |a| absolute(b, a) else "");
+    if (c.editor) {
+        options.addOption([]const u8, "shdc_path", absolute(b, shdc_dep.path(shdcSubPath(b))));
+        options.addOption([]const u8, "shader_dir", absolute(b, eb.path("src/shaders")));
+    } else {
+        options.addOption([]const u8, "shdc_path", "");
+        options.addOption([]const u8, "shader_dir", "");
+    }
+
+    const tp_c = b.addTranslateC(.{
+        .root_source_file = eb.path("third_party/third_party.h"),
+        .target = target,
+        .optimize = optimize,
+    });
+    tp_c.addIncludePath(eb.path("third_party"));
+
+    const mod = b.createModule(.{
+        .root_source_file = eb.path("src/enginex.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "sokol", .module = sokol_mod },
+            .{ .name = "box2d", .module = eb.dependency("box2d", .{ .target = target, .optimize = optimize }).module("box2d") },
+            .{ .name = "build_options", .module = options.createModule() },
+            .{ .name = "cdeps", .module = tp_c.createModule() },
+        },
+    });
+
+    for (shaders) |s| {
+        if (s.three_d and !has3d) continue;
+        const sm = b.createModule(.{
+            .root_source_file = shaderOutput(eb, sh, dep_sokol, s),
+            .imports = &.{.{ .name = "sokol", .module = sokol_mod }},
+        });
+        mod.addImport(b.fmt("shd_{s}", .{s.name}), sm);
+    }
+
+    if (has3d) addThreeD(b, eb, sh, c, mod);
+    if (dep_cimgui) |ci| {
+        mod.addImport("cimgui", ci.module("cimgui_docking"));
+        if (has3d) addGizmo(b, eb, mod, ci);
+    }
+    mod.addIncludePath(eb.path("third_party"));
+    mod.addCSourceFile(.{ .file = eb.path("third_party/third_party.c"), .flags = &.{ "-O2", "-fno-sanitize=undefined" } });
+    mod.addIncludePath(eb.path("src/gamepad"));
+    mod.addIncludePath(eb.path("src/profiler"));
+    if (tos == .macos) {
+        mod.addCSourceFile(.{ .file = eb.path("src/gamepad/gamepad_macos.m"), .flags = &.{"-fobjc-arc"} });
+        mod.addCSourceFile(.{ .file = eb.path("src/profiler/gpu_timer_macos.m"), .flags = &.{"-fobjc-arc"} });
+        mod.linkFramework("GameController", .{});
+        mod.linkFramework("Foundation", .{});
+        mod.linkFramework("Metal", .{});
+    } else {
+        const gamepad_file = if (tos == .windows) "gamepad_windows.c" else "gamepad_none.c";
+        mod.addCSourceFile(.{ .file = eb.path(eb.fmt("src/gamepad/{s}", .{gamepad_file})), .flags = &.{} });
+        // OpenGL on Linux has GL_TIME_ELAPSED queries; Direct3D 11 has none yet. Vulkan on Linux
+        // has timestamp queries and a swapchain readback (gpu_timer_vk.c), which need the Vulkan
+        // headers, so cross checks without a sysroot use the stub.
+        const linux = tos == .linux;
+        const timer_file = if (linux and c.vulkan and vk_native) "gpu_timer_vk.c" else if (linux and !c.vulkan) "gpu_timer_gl.c" else "gpu_timer_none.c";
+        if (std.mem.eql(u8, timer_file, "gpu_timer_vk.c")) mod.linkSystemLibrary("vulkan", .{});
+        mod.addCSourceFile(.{ .file = eb.path(eb.fmt("src/profiler/{s}", .{timer_file})), .flags = &.{} });
+    }
+    if (c.gl and tos == .macos) mod.linkFramework("OpenGL", .{});
+    return mod;
+}
+
+/// Jolt with its C wrapper, and cgltf: what a 2D game leaves out.
+fn addThreeD(b: *Build, eb: *Build, sh: *Flags, c: Config, mod: *Build.Module) void {
+    const key = joltKey(c);
+    const jolt = sh.jolt.get(key) orelse blk: {
+        const built = build_jolt.add(b, eb, .{ .target = c.target, .optimize = c.optimize, .cross_platform_determinism = sh.jolt_determinism });
+        sh.jolt.put(eb.allocator, key, built) catch @panic("oom");
+        break :blk built;
+    };
+    mod.addImport("joltc", jolt.c);
+    mod.linkLibrary(jolt.lib);
+    const gltf_c = b.addTranslateC(.{
+        .root_source_file = eb.path("third_party/cgltf.h"),
+        .target = c.target,
+        .optimize = c.optimize,
+    });
+    gltf_c.addIncludePath(eb.path("third_party"));
+    mod.addImport("cgltf", gltf_c.createModule());
+    mod.addCSourceFile(.{ .file = eb.path("third_party/cgltf.c"), .flags = &.{ "-O2", "-fno-sanitize=undefined" } });
+}
+
+fn joltKey(c: Config) u64 {
+    const t = c.target.result;
+    var h = std.hash.Wyhash.init(0);
+    h.update(std.mem.asBytes(&t.cpu.arch));
+    h.update(std.mem.asBytes(&t.os.tag));
+    h.update(std.mem.asBytes(&t.abi));
+    h.update(std.mem.asBytes(&c.optimize));
+    h.update(t.cpu.model.name);
+    h.update(std.mem.asBytes(&t.cpu.features.ints));
+    return h.final();
+}
+
+/// ImGuizmo (C++, compiled against the same Dear ImGui sources as dcimgui) and the C shim the editor
+/// calls it through. Editor builds only.
+fn addGizmo(b: *Build, eb: *Build, mod: *Build.Module, ci: *Build.Dependency) void {
+    _ = b;
+    const gz = eb.dependency("imguizmo", .{});
+    mod.link_libcpp = true;
+    const flags: []const []const u8 = &.{ "-std=c++17", "-fno-sanitize=undefined" };
+    mod.addCSourceFile(.{ .file = gz.path("src/ImGuizmo.cpp"), .flags = flags });
+    mod.addCSourceFile(.{ .file = eb.path("src/editor/gizmo_shim.cpp"), .flags = flags });
+    for ([_]Build.LazyPath{ ci.path("src-docking"), gz.path("src"), eb.path("src/editor") }) |inc| mod.addIncludePath(inc);
+}

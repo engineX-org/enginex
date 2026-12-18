@@ -14,5 +14,3 @@
 #include "stb/stb_truetype.h"
 #define DR_MP3_IMPLEMENTATION
 #include "dr/dr_mp3.h"
-#define CGLTF_IMPLEMENTATION
-#include "cgltf/cgltf.h"

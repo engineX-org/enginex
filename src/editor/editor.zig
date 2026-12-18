@@ -18,6 +18,7 @@ const sapp = sokol.app;
 const sglue = sokol.glue;
 const app = @import("../app.zig");
 const gfx = @import("../gfx.zig");
+const profile = @import("../profile.zig");
 const fileio = @import("../fileio.zig");
 const scene = @import("../scene/scene.zig");
 const m = @import("../math.zig");
@@ -52,6 +53,8 @@ pub const Shape = host.Shape;
 pub const ShapeKind = host.ShapeKind;
 pub const ShapeList = host.ShapeList;
 pub const Doc = doc.Doc;
+pub const Session = @import("session.zig").Session;
+pub const ScriptHook = @import("session.zig").Hook;
 pub const Options = state.Options;
 
 const Editor = state.Editor;
@@ -168,7 +171,7 @@ fn hookEvent(ctx: *anyopaque, ev: *const sapp.Event) bool {
 /// The context preview joins the world canvas the game just recorded; only the Scene view draws it.
 fn hookAfterRender(ctx: *anyopaque) void {
     const e = self(ctx);
-    context.attach3D(e.doc.context);
+    if (comptime profile.has3d) context.attach3D(e.doc.context);
     const cx = e.doc.context orelse return;
     cx.draw(e.opts.host, gfx.layer(e.opts.world_layer));
 }
@@ -181,7 +184,7 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
         .delta_time = dt,
         .dpi_scale = sapp.dpiScale(),
     });
-    view3d.beginFrame();
+    if (comptime profile.has3d) view3d.beginFrame();
     e.frame_no += 1;
     focus.step(&e.cam, &e.cam_move, @floatCast(dt));
     e.cam3_move.step(&e.cam3, @floatCast(dt));
@@ -200,7 +203,7 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     // An edit ends when no widget holds it any more.
     if (!c.igIsAnyItemActive() and e.drag == null and !e.gz.active) e.report("edit", e.doc.closeEdit());
     e.doc.list(&e.items) catch {};
-    e.is3d = scene3.is3d(e);
+    e.is3d = profile.has3d and scene3.is3d(e);
     reportLoad(e);
     shortcuts(e);
     mainMenu(e);
@@ -221,96 +224,14 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
 const script_start: u32 = 130;
 
 fn runScript(e: *Editor) void {
-    const sc = e.opts.script orelse return;
-    var pb: [600]u8 = undefined;
-    // The Render Graph session (graph_panel.zig) floats its panel over the first frames; the editor
-    // shots follow it so that nothing covers the panels they show.
-    if (e.frame_no < script_start) return;
-    switch (e.frame_no - script_start) {
-        45 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor_default.png", .{sc.dir}) catch return),
-        60 => if (sc.select) |s| {
-            e.doc.select(s);
-            e.scroll_hierarchy_to = s;
-            viewport.frameSelected(e);
-            focus.finish(&e.cam, &e.cam_move);
-        },
-        110 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor_selected.png", .{sc.dir}) catch return),
-        115 => if (sc.select) |s| {
-            if (e.doc.getField(m.Vec2, s, "Transform2D", "pos")) |p| {
-                e.report("move", e.doc.setPos(s, .{ .x = p.x + 96, .y = p.y - 48 }, false));
-                e.report("move", e.doc.closeEdit());
-            } else |_| {}
-        },
-        150 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor_moved.png", .{sc.dir}) catch return),
-        // Rebuild timings (they are logged: "scene rebuilt in N ms").
-        155 => if (e.doc.createEntity("timing")) |sid| {
-            e.script_pos = .{ .x = @floatFromInt(sid), .y = 0 };
-        } else |_| {},
-        160 => if (e.script_pos) |p| e.report("delete", e.doc.deleteEntity(@intFromFloat(p.x))),
-        165 => if (e.doc.getField(m.Rect, 1, "Solid", "tiles")) |r| {
-            var r2 = r;
-            r2.size.y += 1;
-            e.report("tiles", e.doc.setField(1, "Solid", "tiles", r2));
-        } else |_| {},
-        // A floor with its style: the Inspector shows the style's textures and colours.
-        170 => {
-            e.doc.select(sc.floor);
-            e.scroll_hierarchy_to = sc.floor;
-            viewport.frameSelected(e);
-            focus.finish(&e.cam, &e.cam_move);
-        },
-        175 => @memcpy(e.inspector_scroll_to[0.."Terrain".len], "Terrain"),
-        210 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor_floor.png", .{sc.dir}) catch return),
-        // A prefab in its own tab.
-        215 => tabs.open(e, sc.prefab),
-        260 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor_prefab_tab.png", .{sc.dir}) catch return),
-        265 => tabs.switchTo(e, 0),
-        // The capsule's two points have IDs of their own: the Inspector shows both.
-        270 => {
-            e.doc.select(sc.capsule);
-            e.scroll_hierarchy_to = sc.capsule;
-            viewport.frameSelected(e);
-            focus.finish(&e.cam, &e.cam_move);
-            @memcpy(e.inspector_scroll_to[0.."Collider2D".len], "Collider2D");
-        },
-        300 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor_capsule.png", .{sc.dir}) catch return),
-        // The right-click menu of the hero's row, with Open scene open.
-        305 => {
-            e.script_menu = sc.capsule;
-            e.script_submenu = true;
-        },
-        325 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor_menu.png", .{sc.dir}) catch return),
-        330 => e.script_close_menu = true,
-        // A sub-scene in a tab: exactly its file, then with its context.
-        340 => {
-            e.doc.setContextOn(false);
-            tabs.open(e, sc.sub_scene);
-        },
-        350 => if (sc.sub_focus != 0) {
-            e.cam.zoom = 0.2;
-            viewport.focusEntity(e, sc.sub_focus, false);
-            focus.finish(&e.cam, &e.cam_move);
-        },
-        385 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor_subscene_alone.png", .{sc.dir}) catch return),
-        390 => e.doc.setContextOn(true),
-        435 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor_subscene_context.png", .{sc.dir}) catch return),
-        // The Game view with the context on and off: the two pictures are the same.
-        440 => c.igSetWindowFocusStr("Game"),
-        465 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor_game_context_on.png", .{sc.dir}) catch return),
-        470 => e.doc.setContextOn(false),
-        495 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor_game_context_off.png", .{sc.dir}) catch return),
-        500 => {
-            e.doc.setContextOn(true);
-            c.igSetWindowFocusStr("Scene");
-        },
-        505 => tabs.switchTo(e, 0),
-        530 => app.requestQuit(0),
-        else => {},
-    }
+    const hook = e.opts.script orelse return;
+    var session = Session{ .ed = e };
+    hook.step(hook.ctx, &session, e.frame_no);
 }
 
 /// The 3D session of `Options.script3`. Frames count from `script_start`.
 fn runScript3(e: *Editor) void {
+    if (comptime !profile.has3d) return;
     const sc = e.opts.script3 orelse return;
     var pb: [600]u8 = undefined;
     if (e.frame_no < script_start) return;
@@ -529,9 +450,9 @@ fn toolbar(e: *Editor) void {
     c.igSameLine();
     c.igTextUnformatted("|");
     c.igSameLine();
-    if (e.is3d) {
+    if (profile.has3d and e.is3d) {
         gizmoControls(e);
-    } else {
+    } else if (profile.has2d) {
         _ = c.igCheckbox("Grid", &e.show_grid);
         c.igSameLine();
         c.igSetNextItemWidth(70);
@@ -693,5 +614,5 @@ fn postFrame(_: ?*anyopaque, shot: gfx.ShotTarget) void {
 
 test {
     _ = @import("tests.zig");
-    _ = @import("tests3d.zig");
+    if (profile.has3d) _ = @import("tests3d.zig");
 }

@@ -213,7 +213,7 @@ pub fn leaveOutPlace(world: *ecs.World, prefabs: *scene.Prefabs, hide: []const u
 
 fn place3Of(world: *ecs.World, prefabs: *scene.Prefabs, root: ecs.Entity) ?Place3 {
     const reg = prefabs.reg;
-    const entry = reg.find("Transform3D") orelse return null;
+    const entry = reg.indexOf(transform.Transform3D) orelse return null;
     if (reg.entries[entry].size != @sizeOf(transform.Transform3D)) return null;
     const inst = transform.computeWorld3(world, root) orelse return null;
     const nr = (scene.nodeOf(world, prefabs, root) catch return null) orelse return null;
@@ -243,7 +243,7 @@ fn place3(world: *ecs.World, place: ?Place3) bool {
 /// World position of instance root `root` minus the position its file gives the root.
 fn offsetOf(world: *ecs.World, prefabs: *scene.Prefabs, root: ecs.Entity) m.Vec2 {
     const reg = prefabs.reg;
-    const entry = reg.find("Transform2D") orelse return .{};
+    const entry = reg.indexOf(transform.Transform2D) orelse return .{};
     const loc = fields.locate(&reg.entries[entry].fields, "pos") orelse return .{};
     const nr = (scene.nodeOf(world, prefabs, root) catch return .{}) orelse return .{};
     const file_bytes = nr.node.find(entry) orelse return .{};

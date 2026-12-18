@@ -11,7 +11,7 @@
 //! per file, at most `max_joints` joints (the bone palette is a uniform block), at most
 //! `max_nodes` nodes in a skinned file.
 const std = @import("std");
-const c = @import("cdeps");
+const c = @import("cgltf");
 const fileio = @import("../fileio.zig");
 const m3 = @import("../math3d.zig");
 

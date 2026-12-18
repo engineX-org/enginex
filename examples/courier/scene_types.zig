@@ -107,7 +107,7 @@ const embedded_files = blk: {
 };
 
 const embedded: scene.EmbeddedSource = .{ .files = &embedded_files };
-var disk: scene.DiskSource = .{ .root = "examples/courier" };
+var disk: scene.DiskSource = .{ .root = e.fileio.project_dir };
 var layered: scene.LayeredSource = undefined;
 
 /// Where `scene.load` and `scene.instantiate` read files from.

@@ -1,0 +1,8 @@
+//! What `gfx` calls in place of the 3D renderer when the project has no 3D half (profile `2d`). A
+//! graph with a `scene3d` pass never gets this far: the render graph loader refuses it.
+pub fn invalidatePipelines() void {}
+pub fn beginPrepare() void {}
+pub fn prepareStep(_: anytype, _: anytype, _: usize) void {}
+pub fn prepareView(_: usize, _: anytype) void {}
+pub fn uploadFrame() void {}
+pub fn runStep(_: anytype, _: anytype, _: usize, _: anytype) void {}

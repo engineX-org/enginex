@@ -6,6 +6,8 @@ const ecs = @import("../ecs/ecs.zig");
 const scene = @import("../scene/scene.zig");
 const m = @import("../math.zig");
 const gfx = @import("../gfx.zig");
+const transform = @import("../transform.zig");
+const profile = @import("../profile.zig");
 const ig = @import("ig.zig");
 const c = ig.c;
 const state = @import("state.zig");
@@ -49,7 +51,7 @@ pub fn sceneView(ed: *Editor) void {
     ed.scene.pos = pos;
     ed.scene.size = avail;
     ed.scene.visible = true;
-    if (ed.is3d) return view3d.draw(ed, pos, avail);
+    if (profile.has3d and ed.is3d) return view3d.draw(ed, pos, avail);
     if (!ed.cam_placed) {
         ed.cam_placed = true;
         placeCamera(ed);
@@ -210,7 +212,7 @@ pub fn frameSelected(ed: *Editor) void {
 /// Pans the camera to entity `sid`. With `fit` it also zooms to fit the entity's bounds; without it
 /// the zoom stays. An entity with no bounds is centred on its transform either way.
 pub fn focusEntity(ed: *Editor, sid: u32, fit: bool) void {
-    if (ed.is3d) return view3d.focus(ed, sid, fit);
+    if (profile.has3d and ed.is3d) return view3d.focus(ed, sid, fit);
     const f = ed.doc.focusOf(sid) orelse return;
     const view = Vec2{ .x = ed.scene.size.x, .y = ed.scene.size.y };
     if (fit and f.bounds != null) focus.fit(ed.cam, &ed.cam_move, f.bounds.?, view) else focus.centerOn(ed.cam, &ed.cam_move, f.center);
@@ -277,7 +279,7 @@ fn pickAll(ed: *Editor, p: Vec2, out: *std.ArrayList(state.Hit)) void {
 fn transformPos(ed: *Editor, sid: u32) ?Vec2 {
     const doc = &ed.doc;
     const e = doc.entity(sid) orelse return null;
-    const entry = doc.entryIndex("Transform2D") orelse return null;
+    const entry = doc.reg.indexOf(transform.Transform2D) orelse return null;
     if (doc.isDerived(e, entry)) return null;
     const b = doc.world().componentBytes(e, doc.reg.ids[entry]) orelse return null;
     const loc = fields.locate(&doc.reg.entries[entry].fields, "pos") orelse return null;
