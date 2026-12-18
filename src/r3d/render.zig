@@ -1454,6 +1454,7 @@ fn frameBlock(plan: *const pl.Plan, ss: pl.Scene3DStep, color_size: [2]i32) shd_
     if (volfog.lookup(view_set)) |l| {
         f.vf_a = l.a;
         f.vf_b = l.b;
+        f.vf_c = l.c;
     }
     f.sun_dir = .{ 0, 1, 0, 0 };
     f.sun_params = .{ 0.0005, 1.5, 4096, @floatFromInt(@intFromEnum(env.debug)) };
@@ -1889,7 +1890,7 @@ fn runSkyPass(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
         }, if (frame.sun) |s| .{ .to_sun = s.to_sun, .color = s.color } else null, if (fogOf()) |fg| .{
             .fog = fg,
             .cam = .{ frame.view.pos.x, frame.view.pos.y, frame.view.pos.z, frame.view.far },
-        } else null, if (volfog.lookup(view_set)) |l| .{ .view = l.view, .sampler = volfog.lookupSampler(), .a = l.a, .b = l.b } else .{ .view = volfog.dummyView(), .sampler = volfog.lookupSampler(), .a = @splat(0), .b = @splat(0) });
+        } else null, if (volfog.lookup(view_set)) |l| .{ .view = l.view, .sampler = volfog.lookupSampler(), .a = l.a, .b = l.b, .c = l.c } else .{ .view = volfog.dummyView(), .sampler = volfog.lookupSampler(), .a = @splat(0), .b = @splat(0), .c = @splat(1) });
     }
     sg.endPass();
 }

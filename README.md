@@ -1783,9 +1783,12 @@ away), `albedo`, `emission` and `edge_fade` (the share of the half extent over w
 falls to zero). Up to 32 volumes per frame. The editor draws a volume as its box or ellipses.
 `r3d.env.volfog_grid` is the grid, 160 x 90 x 64 cells by default (`--volfog-grid=WxHxD` in hero3d).
 
-**How it works.** The grid is a 3D `rgba16f` image aligned to the camera frustum: x and y across
-the screen, z along the view depth. Three compute passes run each frame, in the `volumetric_fog`
-stage:
+**How it works.** The grid is aligned to the camera frustum: x and y across the screen, z along the
+view depth. It is stored in `rgba16f` images as a 2D atlas, the depth slices side by side (8 x 8
+tiles of 160 x 90 texels for the default grid), and a lookup blends the two nearest slices by hand.
+A real 3D image would filter in depth by itself, but sokol's Vulkan backend makes a 2D view of a 3D
+storage image, which Vulkan rejects, so the atlas is the layout on every backend. Three compute
+passes run each frame, in the `volumetric_fog` stage:
 
 1. `inject` fills every cell with the light the fog scatters towards the camera and its extinction:
    the global density with its height falloff plus the volumes at the cell's world position, lit by
@@ -1805,13 +1808,12 @@ at most one of each kind). Put it after `light_binning` and the shadow stages an
 FSR2 take too), a change of the grid and a frame without the stage drop the history. Each view
 (the editor draws two) has its own volumes. An orthographic camera has no volumetric fog.
 
-**Fallback.** The stage needs compute shaders and storage images of 3D images: Metal and Vulkan
-run it (tested), Direct3D 11 and OpenGL 4.3 compile it. Without them (OpenGL 4.1 on macOS, GLES, WebGL) the plan warns, for example
+**Fallback.** The stage needs compute shaders and storage images: Metal and Vulkan run it (tested),
+Direct3D 11 and OpenGL 4.3 compile it. Without them (OpenGL 4.1 on macOS, GLES, WebGL) the plan warns, for example
 `gfx: warning: pass 'volumetric_fog': volumetric fog needs compute shaders ... the Environment's
 distance fog is used instead`, the stage does nothing, and the analytic fog of `fog` is drawn.
 `gfx.volumetricFogAvailability()` says why the stage cannot be switched on, and the panel's checkbox
-is greyed with that reason. The 3D image is a real 3D texture on every backend that has the stage:
-no atlas of slices was needed.
+is greyed with that reason.
 
 **Cost.** hero3d on an M4 (ReleaseFast, 1512 x 900, 4x MSAA, the sun with spot and point shadows,
 21 lights in view; `--unthrottled --no-vsync`, 600 frames, mean of 3 runs after 2 warm-ups), GPU time per frame:

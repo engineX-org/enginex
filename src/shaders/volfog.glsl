@@ -4,6 +4,10 @@
 // into the light and the transmittance up to each depth, and the lit passes and the sky read that
 // volume (`vf_lookup` in pbr.glsl and sky.glsl). `cs_clear` writes a constant into a volume.
 //
+// A volume is a 2D image holding the depth slices side by side, `atlas.x` across and `atlas.y`
+// down, slice z at tile (z % across, z / across): sokol's Vulkan backend makes 2D views of 3D
+// storage images, which Vulkan rejects. A lookup blends the two nearest slices by hand.
+//
 // Depth along the grid: the planar view depth of z coordinate t in 0..1 is `length * t^spread`.
 // Texel i holds the froxel centred on t = (i + 0.5) / depth.
 //
@@ -36,6 +40,7 @@ layout(binding=0) uniform vf_params {
     vec4 point_params;     // tile size, atlas width, atlas height, tan of the half angle of a tile (0 tile: no map)
     vec4 cluster;          // near, far, ln(far / near), lights in the texture
     vec4 counts;           // fog volumes, 0, 0, 0
+    vec4 atlas;            // slices across and down the volume image, 0, 0
     vec4 vol_row0[32];     // inverse of the volume's world matrix with its size folded in, rows 0 to 2
     vec4 vol_row1[32];
     vec4 vol_row2[32];
@@ -49,11 +54,11 @@ layout(binding=2) uniform utexture2D cl_list;
 layout(binding=3) uniform texture2D sun_shadow_tex;
 layout(binding=4) uniform texture2D spot_shadow_tex;
 layout(binding=5) uniform texture2D point_shadow_tex;
-layout(binding=6) uniform texture3D history_tex;
+layout(binding=6) uniform texture2D history_tex;
 layout(binding=0) uniform sampler fetch_smp;
 layout(binding=1) uniform sampler shadow_smp;
 layout(binding=2) uniform sampler history_smp;
-layout(binding=7, rgba16f) uniform writeonly image3D out_scatter;
+layout(binding=7, rgba16f) uniform writeonly image2D out_scatter;
 @image_sample_type light_tex unfilterable_float
 @sampler_type fetch_smp nonfiltering
 
@@ -146,6 +151,21 @@ float point_shadow(int slot, vec4 light, float bias, vec3 wpos) {
         }
     }
     return s / 9.0;
+}
+
+// The last frame's volume at x, y and z coordinates `uvw` (0 to 1, texel centres at (i + 0.5) / n), the
+// two nearest slices blended.
+vec4 history_tap(float z, vec2 px) {
+    vec2 tile = vec2(mod(z, atlas.x), floor(z / atlas.x));
+    return textureLod(sampler2D(history_tex, history_smp), (tile * grid.xy + px) / (grid.xy * atlas.xy), 0.0);
+}
+
+vec4 history_volume(vec3 uvw) {
+    float zf = clamp(uvw.z * grid.z - 0.5, 0.0, grid.z - 1.0);
+    float z0 = floor(zf);
+    float z1 = min(z0 + 1.0, grid.z - 1.0);
+    vec2 px = clamp(uvw.xy * grid.xy, vec2(0.5), grid.xy - 0.5);
+    return mix(history_tap(z0, px), history_tap(z1, px), zf - z0);
 }
 
 // Henyey Greenstein phase function, integrating to 1 over the sphere. `cos_t` is 1 when the light
@@ -256,13 +276,13 @@ void main() {
             vec2 puv = vec2(pv.x / (pd * prev_geom.x), pv.y / (pd * prev_geom.y)) * 0.5 + 0.5;
             float pt = pow(pd / prev_geom.z, 1.0 / prev_geom.w);
             if (all(greaterThanEqual(puv, vec2(0.0))) && all(lessThanEqual(puv, vec2(1.0))) && pt >= 0.0 && pt <= 1.0) {
-                vec4 h = textureLod(sampler3D(history_tex, history_smp), vec3(puv, pt), 0.0);
+                vec4 h = history_volume(vec3(puv, pt));
                 if (any(isnan(h)) || any(isinf(h))) h = result;
                 result = mix(result, h, temporal.x);
             }
         }
     }
-    imageStore(out_scatter, id, result);
+    imageStore(out_scatter, ivec2(id.x + (id.z % int(atlas.x + 0.5)) * W, id.y + (id.z / int(atlas.x + 0.5)) * H), result);
 }
 @end
 
@@ -272,10 +292,11 @@ layout(local_size_x=8, local_size_y=8, local_size_z=1) in;
 layout(binding=0) uniform vf_int_params {
     vec4 grid;             // width, height, depth
     vec4 geom;             // tan x, tan y, length, spread
+    vec4 atlas;            // slices across and down the volume image, 0, 0
 };
-layout(binding=0) uniform texture3D scatter_tex;
+layout(binding=0) uniform texture2D scatter_tex;
 layout(binding=0) uniform sampler int_fetch_smp;
-layout(binding=1, rgba16f) uniform writeonly image3D out_volume;
+layout(binding=1, rgba16f) uniform writeonly image2D out_volume;
 @image_sample_type scatter_tex unfilterable_float
 @sampler_type int_fetch_smp nonfiltering
 
@@ -296,28 +317,29 @@ void main() {
         float d = geom.z * pow(t, geom.w);
         float ds = (d - prev_d) * ray_len;
         prev_d = d;
-        vec4 s = texelFetch(sampler3D(scatter_tex, int_fetch_smp), ivec3(id, z), 0);
+        ivec2 at = ivec2(id.x + (z % int(atlas.x + 0.5)) * W, id.y + (z / int(atlas.x + 0.5)) * H);
+        vec4 s = texelFetch(sampler2D(scatter_tex, int_fetch_smp), at, 0);
         float seg = exp(-s.a * ds);
         vec3 gain = s.a > 1e-5 ? s.rgb * ((1.0 - seg) / s.a) : s.rgb * ds;
         light += trans * gain;
         trans *= seg;
-        imageStore(out_volume, ivec3(id, z), vec4(light, trans));
+        imageStore(out_volume, at, vec4(light, trans));
     }
 }
 @end
 
-// Writes `value` to every texel of a volume.
+// Writes `value` to every texel of a volume image.
 @cs cs_clear
 layout(local_size_x=8, local_size_y=8, local_size_z=1) in;
 layout(binding=0) uniform vf_clear_params {
-    vec4 size;             // width, height, depth
+    vec4 size;             // width and height of the image
     vec4 value;
 };
-layout(binding=0, rgba16f) uniform writeonly image3D out_clear;
+layout(binding=0, rgba16f) uniform writeonly image2D out_clear;
 
 void main() {
-    ivec3 id = ivec3(gl_GlobalInvocationID);
-    if (float(id.x) >= size.x || float(id.y) >= size.y || float(id.z) >= size.z) return;
+    ivec2 id = ivec2(gl_GlobalInvocationID.xy);
+    if (float(id.x) >= size.x || float(id.y) >= size.y) return;
     imageStore(out_clear, id, value);
 }
 @end
