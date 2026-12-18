@@ -506,5 +506,22 @@
                 .Crystal = .{ .base_y = 1.2492, .phase = 1.03821, .spin = 0.54633 },
             },
         },
+        .{
+            .id = 59,
+            .name = "arch lantern",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -0.8, 2.2, -9 } },
+                .PointLight = .{ .color = "ffb866", .intensity = 140, .range = 11, .cast_shadows = true },
+            },
+        },
+        .{
+            .id = 60,
+            .name = "shrine glow",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 2.1, 0 } },
+                .PointLight = .{ .color = "ffd39a", .intensity = 110, .range = 9, .cast_shadows = true },
+                .ChildOf = .{ .parent = 9 },
+            },
+        },
     },
 }

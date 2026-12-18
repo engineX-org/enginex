@@ -4,6 +4,7 @@
 //! `hero3d.scene` with prefabs in `prefabs/`, so it is data.
 //!
 //!   zig build hero3d -- --assets=<art folder> [--res=1600x900] [--shot=/abs/file.png] [--lockstep]
+//!   zig build hero3d -- --point-shadow-check             (window: shadows of two point lights darken the ground)
 //!   zig build hero3d -- --headless --selftest            (extraction, animation and first-frame checks)
 //!   zig build hero3d -- --headless --autopilot --seed=1 [--ticks=1800] [--workers=N]   (prints a trace)
 //!   zig build hero3d -- --headless --autopilot-check --seed=1 [--tick-hash=file] [--expect-hash=0x..] [--expect-state=0x..]   (two runs and 0 vs N workers give one trace; the file gets a line of subsystem hashes per tick)
@@ -22,6 +23,7 @@ const autopilot = @import("autopilot.zig");
 
 const ecs = e.ecs;
 const gfx = e.gfx;
+const point_shadow_check = @import("point_shadow_check.zig");
 const prof = e.profiler;
 const m = e.math;
 const r3d = e.r3d;
@@ -73,6 +75,7 @@ var opt_spin = false;
 var shot_path: ?[:0]const u8 = null;
 var shot_tick: u32 = 70;
 var selftest = false;
+var point_check: ?point_shadow_check.Check = null;
 var self_failed = false;
 var scene_override: ?[:0]const u8 = null;
 var start_fp = false;
@@ -155,7 +158,7 @@ fn tick(_: *anyopaque, dt: f32, _: f32) void {
     if (ap) |*a| {
         a.step(sim);
         if (opt_spin) sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.yaw += dt * 0.35;
-    } else if (!selftest) readControls();
+    } else if (!selftest and point_check == null) readControls();
     sim.tick(dt);
     if (ap) |*a| {
         a.after(sim);
@@ -198,9 +201,13 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
         prof.counter("r3d.visible", s.visible);
         prof.counter("r3d.lights", s.lights);
         prof.counter("r3d.shadow_draws", s.shadow_draws);
+        prof.counter("r3d.point_lights", s.point_lights);
+        prof.counter("r3d.point_faces", s.point_faces);
+        prof.counter("r3d.point_draws", s.point_draws);
         prof.counter("r3d.cluster_overflow", s.cluster_overflow);
     }
     if (!gfx.headless and font_ready) drawHud(gfx.layer("hud"));
+    if (point_check) |*pc| if (pc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (shot_path) |p| {
         // A shot waits for the simulation, not for a frame count: frames can outrun ticks at launch.
         if (shot_frame_at == 0 and tick_count >= shot_tick and frames > 2) {
@@ -208,7 +215,7 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
             gfx.requestScreenshot(p);
             const st = r3d.render.stats;
             std.debug.print("hero3d: view ({d:.2}, {d:.2}, {d:.2}) hero ({d:.2}, {d:.2}, {d:.2})\n", .{ view.pos.x, view.pos.y, view.pos.z, sim.heroPos().x, sim.heroPos().y, sim.heroPos().z });
-            std.debug.print("hero3d: shot: {d} entities, {d} visible, {d} draws ({d} instances), {d} shadow draws, {d} lights, {s} binning, overflow {d}\n", .{ st.entities, st.visible, st.draws, st.instances, st.shadow_draws, st.lights, if (st.cluster_gpu) "gpu" else "cpu", st.cluster_overflow });
+            std.debug.print("hero3d: shot: {d} entities, {d} visible, {d} draws ({d} instances), {d} shadow draws, {d} lights ({d} point shadows, {d} faces), {s} binning, overflow {d}\n", .{ st.entities, st.visible, st.draws, st.instances, st.shadow_draws, st.lights, st.point_lights, st.point_faces, if (st.cluster_gpu) "gpu" else "cpu", st.cluster_overflow });
         }
         if (shot_frame_at != 0 and frames == shot_frame_at + 8) e.app.requestQuit(0);
     }
@@ -244,6 +251,13 @@ fn selfCheck() void {
         const s = r3d.render.stats;
         if (s.visible < 10) fail("only {d} entities visible", .{s.visible});
         if (s.lights < 15) fail("only {d} lights in view", .{s.lights});
+        var shadowed_points: u32 = 0;
+        var pit = sim.world.query(.{r3d.PointLight}).chunks();
+        while (pit.next()) |ch| for (ch.slice(r3d.PointLight)) |pl| {
+            if (pl.cast_shadows) shadowed_points += 1;
+        };
+        if (shadowed_points < 1) fail("no point light casts shadows", .{});
+        if (r3d.render.frame.n_point_shadows > r3d.lights.max_point_shadows) fail("{d} point shadow slots", .{r3d.render.frame.n_point_shadows});
         const sun = r3d.render.frame.sun orelse return fail("no sun", .{});
         if (sun.cascades != 4) fail("the sun has {d} cascades", .{sun.cascades});
         // The first frame, built before any tick (`first_frame_stats`), drew the same entities as a frame
@@ -386,7 +400,7 @@ pub fn main(init_: std.process.Init) !void {
     const art = argValue(args, "assets") orelse (artFromEnv() orelse default_art);
     e.fileio.setAssetRoot(art);
     e.fileio.setFallbackAssetRoot(argValue(args, "fonts") orelse "../game");
-    if ((selftest or hasFlag(args, "autopilot-check")) and !e.fileio.assetExists("hero.glb")) {
+    if ((selftest or hasFlag(args, "autopilot-check") or hasFlag(args, "point-shadow-check")) and !e.fileio.assetExists("hero.glb")) {
         std.debug.print("hero3d: skipped, no art folder (give --assets=<dir with hero.glb> or set HERO3D_ART)\n", .{});
         return;
     }
@@ -394,6 +408,14 @@ pub fn main(init_: std.process.Init) !void {
     opt_spin = hasFlag(args, "spin");
     shot_path = argValue(args, "shot");
     shot_tick = argInt(args, "shot-tick", 70);
+    if (hasFlag(args, "point-shadow-check")) {
+        if (headless) {
+            std.debug.print("hero3d: --point-shadow-check needs a window\n", .{});
+            std.process.exit(2);
+        }
+        point_check = .{};
+        scene_override = point_shadow_check.scene_text;
+    }
     if (argValue(args, "scene")) |p| {
         if (e.fileio.readFile(p)) |bytes| {
             defer e.fileio.alloc.free(bytes);
@@ -404,6 +426,7 @@ pub fn main(init_: std.process.Init) !void {
     if (argValue(args, "debug")) |d| r3d.env.debug = std.meta.stringToEnum(r3d.render.Debug, d) orelse .none;
     if (argValue(args, "cluster")) |cm| r3d.env.cluster_mode = std.meta.stringToEnum(r3d.render.ClusterMode, cm) orelse .auto;
     if (hasFlag(args, "no-shadows")) r3d.env.shadows = false;
+    if (hasFlag(args, "no-point-shadows")) r3d.env.point_shadows = false;
     if (argInt(args, "texture-size", 0) != 0) r3d.assets.max_texture_size = argInt(args, "texture-size", 2048);
     var width: i32 = 1600;
     var height: i32 = 900;
