@@ -1,6 +1,6 @@
 //! 2D physics on Box2D v3. The level is static boxes; characters are kinematic capsule
 //! movers driven through Box2D's character-mover API (b2World_CollideMover + b2SolvePlanes
-//! + b2World_CastMover), wrapped to behave like Godot's CharacterBody2D.move_and_slide().
+//! + b2World_CastMover), wrapped as `moveAndSlide`.
 //!
 //! Units: b2SetLengthUnitsPerMeter(48) lets the whole engine stay in pixels (one tile = 1 m).
 const std = @import("std");
@@ -65,7 +65,7 @@ pub const World = struct {
     }
 };
 
-/// Godot CharacterBody2D equivalent. `pos` is the body origin (the feet line for every
+/// A kinematic character. `pos` is the body origin (the feet line for every
 /// character in this game); the capsule is given relative to it.
 pub const Mover = struct {
     pos: Vec2 = .{},

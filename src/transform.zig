@@ -1,4 +1,4 @@
-//! Transform hierarchy for the 2D world, Unity and Godot style.
+//! Transform hierarchy for the 2D world.
 //!
 //! `Transform2D` is local: relative to the entity's parent, or to the world when it has none.
 //! `ChildOf` names the parent. The engine computes `GlobalTransform2D`, the world transform, once per

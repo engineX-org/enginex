@@ -60,8 +60,8 @@ pub const Camera2D = struct {
 pub const Damping = union(enum) {
     /// The camera is always where it wants to be.
     none,
-    /// `pos += (want - pos) * min(k * dt, 1)`. Godot's Camera2D `position_smoothing_speed = k`. The
-    /// result depends on the tick rate; use it to match a Godot or hand-written lerp exactly.
+    /// `pos += (want - pos) * min(k * dt, 1)`. The
+    /// result depends on the tick rate; use it to match a hand-written lerp exactly.
     lerp_per_second: f32,
     /// `pos += (want - pos) * (1 - exp(-k * dt))`. The same motion at any tick rate.
     exp_per_second: f32,

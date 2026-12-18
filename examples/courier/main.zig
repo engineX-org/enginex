@@ -1,14 +1,14 @@
-//! Courier on the Zig engine.
+//! Courier, a 2D metroidvania, as an example game on engineX.
 //!
-//!   zig build run                                   play
-//!   zig build run -- --headless --autopilot=full    regression run, exits non-zero when stuck
-//!   zig build run -- --headless --probe=mech_probe  mechanics probe (also jump_probe)
-//!   zig build run -- --autopilot=full --shots=/abs/dir   windowed run with screenshots
+//!   zig build courier                                   play
+//!   zig build courier -- --headless --autopilot=full    regression run, exits non-zero when stuck
+//!   zig build courier -- --headless --probe=mech_probe  mechanics probe (also jump_probe)
+//!   zig build courier -- --autopilot=full --shots=/abs/dir   windowed run with screenshots
 //!   add --lockstep for frame-exact, repeatable screenshots
-//!   zig build run -- --editor                        the scene editor (Debug builds or -Deditor=true)
-//!   zig build run -- --scene-fmt=examples/courier/scenes/chapter1.scene   rewrite a scene, prefab or style file in canonical form
-//!   zig build run -- --graph-fmt=examples/courier/render.zon   rewrite the render graph in canonical form
-//!   zig build run -- --headless --autopilot=full --bench=out.json [--frames=600] [--warmup=60]
+//!   zig build courier -- --editor                        the scene editor (Debug builds or -Deditor=true)
+//!   zig build courier -- --scene-fmt=examples/courier/scenes/chapter1.scene   rewrite a scene, prefab or style file in canonical form
+//!   zig build courier -- --graph-fmt=examples/courier/render.zon   rewrite the render graph in canonical form
+//!   zig build courier -- --headless --autopilot=full --bench=out.json [--frames=600] [--warmup=60]
 //!   --unthrottled       with --no-vsync on macOS: render as fast as the GPU allows, not once per refresh
 //!   --lowdpi            one pixel per point (1600x900 on a Retina display)
 //!   --pass-off=a,b      switch render graph passes off, for timing ablations

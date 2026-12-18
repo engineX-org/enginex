@@ -1,6 +1,6 @@
 //! TTF text through one shared signed-distance-field atlas (stb_truetype).
-//! SDF glyphs scale to any size and give Godot-style outlines, shadows and synthetic weight
-//! (the Godot version used variable-font weights, which stb_truetype cannot select).
+//! SDF glyphs scale to any size and give outlines, shadows and synthetic weight (stb_truetype
+//! cannot select variable-font weights).
 const std = @import("std");
 const c = @import("cdeps");
 const gfx = @import("gfx.zig");
@@ -36,7 +36,7 @@ pub const Font = struct {
     glyphs: std.AutoHashMapUnmanaged(u21, Glyph) = .empty,
 };
 
-/// Godot FontVariation: a base font with weight (as SDF embolden) and extra glyph spacing.
+/// A base font with weight (as SDF embolden) and extra glyph spacing.
 pub const FontVar = struct {
     font: *Font,
     embolden: f32 = 0,
@@ -172,7 +172,7 @@ pub fn measure(fv: *const FontVar, size: f32, s: []const u8) f32 {
     return w;
 }
 
-/// Draws one line with its box top-left at `pos` (Godot Label line box: ascent + descent).
+/// Draws one line with its box top-left at `pos` (line box: ascent + descent).
 /// `max_chars` limits the drawn codepoints (typewriter); returns the pen advance.
 pub fn drawLine(cv: *gfx.Canvas, st: Style, pos: Vec2, s: []const u8, max_chars: ?usize) f32 {
     if (gfx.headless or !ready) return 0;
@@ -322,7 +322,7 @@ fn styleFor(rs: *const RichStyles, kind: u2) Style {
     };
 }
 
-/// Centred, word-wrapped rich text (Godot RichTextLabel with fit_content). Draws when `cv`
+/// Centred, word-wrapped rich text (fit to its content). Draws when `cv`
 /// is set; returns the content height either way.
 pub fn rich(cv: ?*gfx.Canvas, rs: *const RichStyles, pos: Vec2, width: f32, s: []const u8, visible: ?usize) f32 {
     var runs: std.ArrayList(Run) = .empty;

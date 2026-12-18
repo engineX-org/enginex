@@ -1,5 +1,4 @@
-//! Courier's actions and their keyboard and gamepad bindings (game.gd _setup_input plus
-//! Godot's built-in ui_* actions).
+//! Courier's actions and their keyboard and gamepad bindings, and the menu navigation actions.
 const e = @import("enginex");
 const input = e.input;
 

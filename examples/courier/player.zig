@@ -1,5 +1,5 @@
 //! Courier Seven. Snappy hold-to-rise jump; instant run and turn; directional strikes with a
-//! down-strike pogo; scarf hook swing. Port of player.gd. Inputs come through in_* fields so
+//! down-strike pogo; scarf hook swing. Inputs come through in_* fields so
 //! the autopilot drives the same code a player does.
 const std = @import("std");
 const e = @import("enginex");
@@ -65,7 +65,7 @@ const Frame = struct { tex: *gfx.Texture, anchor: Vec2 };
 var frames: std.EnumArray(Anim, std.ArrayList(Frame)) = .initFill(.empty);
 var frames_loaded = false;
 
-/// What a strike has already hit this swing (Godot's swing_hits dictionary).
+/// What a strike has already hit this swing.
 pub const HitSet = struct {
     enemies: [32]u32 = undefined,
     n: usize = 0,
@@ -608,7 +608,7 @@ pub fn drawShadow(cv: *gfx.Canvas, at: Vec2, width: f32, height_above: ?f32) voi
 
 pub const SLASH_LIFE: f32 = 0.14;
 
-/// A pale crescent smear that sweeps through the strike, then fades (slash_fx.gd).
+/// A pale crescent smear that sweeps through the strike, then fades.
 fn drawSlash(p: *const Hero, cv: *gfx.Canvas, at: Vec2) void {
     if (p.slash_t >= SLASH_LIFE) return;
     const k = p.slash_t / SLASH_LIFE;

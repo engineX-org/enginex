@@ -24,7 +24,7 @@ pub const BodyKind = enum(u8) {
     kinematic,
     /// Simulated by Box2D.
     dynamic,
-    /// Godot's CharacterBody2D: set `velocity`, the physics layer calls move_and_slide and writes the
+    /// A character: set `velocity`, the physics layer calls move_and_slide and writes the
     /// slid velocity and the floor, wall and ceiling flags to `CharacterState2D`. It is a kinematic
     /// body in Box2D, so triggers and dynamic bodies see it. See `CharacterState2D`.
     character,

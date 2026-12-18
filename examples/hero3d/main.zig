@@ -33,7 +33,7 @@ const text = e.text;
 const c3 = r3d.camera3d;
 const Vec3 = e.math3d.Vec3;
 
-/// What the scene editor needs from this game (`engine.editor.Host.from`): the world, the scene it was
+/// What the scene editor needs from this game (`enginex.editor.Host.from`): the world, the scene it was
 /// loaded from and how to build it again from edited text.
 const EditorHost = struct {
     pub fn editorWorld(_: *EditorHost) *ecs.World {

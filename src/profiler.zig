@@ -1,7 +1,7 @@
 //! Built-in profiler: named CPU zones, per-frame counters, GPU time, an F3 overlay and a JSON
 //! bench report.
 //!
-//!     const prof = engine.profiler;
+//!     const prof = enginex.profiler;
 //!     const z = prof.zone("physics");   // name must be comptime-known
 //!     defer z.end();
 //!     prof.counter("enemies", 12);       // per-frame value, last write wins (sticky across frames)

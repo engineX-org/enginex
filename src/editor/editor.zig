@@ -1,8 +1,8 @@
 //! The scene editor. A game opts in from its `main`:
 //!
-//!     if (comptime engine.build_options.editor) {
-//!         if (hasFlag(args, "editor")) return engine.editor.run(app_game, app_config, .{
-//!             .host = engine.editor.Host.from(Game, &game),
+//!     if (comptime e.build_options.editor) {
+//!         if (hasFlag(args, "editor")) return e.editor.run(app_game, app_config, .{
+//!             .host = e.editor.Host.from(Game, &game),
 //!             .scene_path = "scenes/chapter1.scene",
 //!         });
 //!     }

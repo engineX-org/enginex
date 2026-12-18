@@ -1,4 +1,4 @@
-//! Out-of-focus silhouettes between the camera and the play plane (foreground.gd).
+//! Out-of-focus silhouettes between the camera and the play plane.
 //! Each piece has a world anchor and is drawn at (anchor - camera) * DEPTH + screen centre,
 //! so it slides faster than the world on both axes, like something near the lens.
 const std = @import("std");

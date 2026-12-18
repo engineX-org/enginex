@@ -253,7 +253,7 @@ pub const builtin = [_]EffectDesc{
         .blocks = &.{
             flip_vs,
             .{ .stage = .fs, .slot = shd_bloom.UB_final_params, .size = @sizeOf(shd_bloom.FinalParams), .fields = &.{
-                // Godot's glow_intensity; the shader wants half of it.
+                // The shader wants half of the glow intensity.
                 .{ .name = "intensity", .offset = 0, .count = 1, .default = .{ 0.75, 0, 0, 0 }, .scale = 0.5 },
             } },
         },

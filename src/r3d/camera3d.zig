@@ -1,4 +1,4 @@
-//! 3D cameras in the style of the 2D rig (`engine.camera`): a camera is an entity with `Camera3D`
+//! 3D cameras in the style of the 2D rig (`enginex.camera`): a camera is an entity with `Camera3D`
 //! and a `Transform3D`, optionally steered by a rig (`ThirdPersonOrbit` or `FirstPerson`). A brain
 //! resource picks the enabled camera with the highest `priority`, blends from the previous one
 //! with the same `Blend` and `Ease` types, and hands the renderer the view.

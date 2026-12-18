@@ -1,4 +1,4 @@
-// Drifting fog band: vertical gradient times soft moving noise (port of fog.gdshader).
+// Drifting fog band: vertical gradient times soft moving noise.
 @vs vs
 layout(binding=0) uniform vs_params { vec4 xform; };
 in vec2 pos;

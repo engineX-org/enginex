@@ -1,4 +1,4 @@
-//! Tests of `engine.math.det` through its public functions.
+//! Tests of `enginex.math.det` through its public functions.
 //!
 //! The golden tables (golden.zig) hold random inputs with the bits the implementation gave when they were
 //! made. A machine that gives other bits fails, so the same tests running on x86_64 and arm64 are the

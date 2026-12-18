@@ -1,4 +1,4 @@
-//! The 3D renderer and its parts, exported as `engine.r3d`.
+//! The 3D renderer and its parts, exported as `enginex.r3d`.
 pub const model = @import("model.zig");
 pub const anim = @import("anim.zig");
 pub const Animator = anim.Animator;

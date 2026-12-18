@@ -1,4 +1,4 @@
-// Godot-style glow: bright-pass, blurred mip chain, soft-light blend onto the image.
+// Glow: bright-pass, blurred mip chain, soft-light blend onto the image.
 @vs vs
 layout(binding=0) uniform vs_params { vec4 flip; };
 out vec2 uv;

@@ -1,4 +1,4 @@
-// Final look (port of post.gdshader): hero-centred darkness, split tint, fringe, vignette, grain.
+// Final look: hero-centred darkness, split tint, fringe, vignette, grain.
 // Members called sys_* are filled by the engine; the others are material parameters.
 @vs vs
 layout(binding=0) uniform vs_params { float sys_flip; };

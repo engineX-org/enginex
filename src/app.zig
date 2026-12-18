@@ -1,6 +1,5 @@
-//! Application loop: fixed 60 Hz physics ticks with render interpolation, like Godot with
-//! physics_ticks_per_second = 60 and physics interpolation on. Engine.time_scale scales the
-//! tick delta but not the tick rate, as in Godot.
+//! Application loop: fixed 60 Hz physics ticks with render interpolation between ticks.
+//! Engine.time_scale scales the tick delta but not the tick rate.
 //!
 //! Headless mode runs the same ticks with no window, audio or GPU, as fast as possible.
 const std = @import("std");

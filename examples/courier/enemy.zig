@@ -1,4 +1,4 @@
-//! Rebel fighter, imperial trooper or cave mite. One state machine, data per kind (enemy.gd).
+//! Rebel fighter, imperial trooper or cave mite. One state machine, data per kind.
 const std = @import("std");
 const e = @import("enginex");
 const m = e.math;
@@ -105,7 +105,7 @@ pub const Enemy = struct {
     last_hit_t: f32 = -10,
     armored_t: f32 = 0,
     squash: f32 = 0,
-    in_group: bool = true, // Godot "enemies" group membership
+    in_group: bool = true, // false once the enemy is down
     freed: bool = false,
     alpha: f32 = 1,
     shadow_h: ?f32 = null,
