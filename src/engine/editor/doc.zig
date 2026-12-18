@@ -18,6 +18,7 @@ const std = @import("std");
 const ecs = @import("../ecs/ecs.zig");
 const scene = @import("../scene/scene.zig");
 const m = @import("../math.zig");
+const m3 = @import("../math3d.zig");
 const fileio = @import("../fileio.zig");
 const fields = @import("fields.zig");
 const console = @import("console.zig");
@@ -409,6 +410,31 @@ pub const Doc = struct {
         return sl.ptr[0..sl.len];
     }
 
+    /// The local `Transform3D` of entity `sid`.
+    pub fn getTransform3D(d: *Doc, sid: u32) Error!transform.Transform3D {
+        const e = d.entity(sid) orelse return error.NoSuchEntity;
+        const t = d.world().get(transform.Transform3D, e) orelse return error.LacksComponent;
+        return t.*;
+    }
+
+    /// Sets the local `Transform3D` of entity `sid` (a gizmo drag; `merge` joins the edit in progress,
+    /// so a drag is one undo step once `closeEdit` runs).
+    pub fn setTransform3D(d: *Doc, sid: u32, t: transform.Transform3D, merge: bool, label: []const u8) Error!void {
+        const e = d.entity(sid) orelse return error.NoSuchEntity;
+        const entry = d.entryIndex("Transform3D") orelse return error.NoSuchComponent;
+        if (d.isDerived(e, entry)) return error.IsDerived;
+        const live = d.world().componentBytes(e, d.reg.ids[entry]) orelse return error.LacksComponent;
+        const fs = &d.reg.entries[entry].fields;
+        const before = try d.takeBefore(e, entry);
+        defer d.freeBytes(before);
+        inline for (.{ .{ "pos", t.pos }, .{ "rot", t.rot }, .{ "scale", t.scale } }) |kv| {
+            const loc = fields.locate(fs, kv[0]) orelse return error.NoSuchField;
+            const v = kv[1];
+            @memcpy(live[loc.offset..][0..@sizeOf(@TypeOf(v))], std.mem.asBytes(&v));
+        }
+        try d.commit(sid, entry, before, merge, label);
+    }
+
     /// Moves the entity's `Transform2D.pos` (a drag; `merge` joins the edit in progress).
     pub fn setPos(d: *Doc, sid: u32, pos: m.Vec2, merge: bool) Error!void {
         const e = d.entity(sid) orelse return error.NoSuchEntity;
@@ -515,8 +541,17 @@ pub const Doc = struct {
 
     /// Makes an entity of the prefab file at `path`, with the same tree and overrides of nothing.
     pub fn instantiatePrefab(d: *Doc, path: []const u8, at: ?m.Vec2) Error!u32 {
-        const Ctx = struct { path: []const u8, at: ?m.Vec2 };
-        const r = (try d.structural("Add prefab", Ctx{ .path = path, .at = at }, struct {
+        return d.instantiateAt(path, at, null);
+    }
+
+    /// `instantiatePrefab` for a 3D scene: the instance's root is placed at world position `at`.
+    pub fn instantiatePrefab3(d: *Doc, path: []const u8, at: m3.Vec3) Error!u32 {
+        return d.instantiateAt(path, null, at);
+    }
+
+    fn instantiateAt(d: *Doc, path: []const u8, at: ?m.Vec2, at3: ?m3.Vec3) Error!u32 {
+        const Ctx = struct { path: []const u8, at: ?m.Vec2, at3: ?m3.Vec3 };
+        const r = (try d.structural("Add prefab", Ctx{ .path = path, .at = at, .at3 = at3 }, struct {
             fn run(c: Ctx, dd: *Doc) Error!?u32 {
                 const rf = dd.refs();
                 const sid = rf.loaded.next_id;
@@ -527,6 +562,7 @@ pub const Doc = struct {
                     return error.SceneError;
                 };
                 if (c.at) |p| dd.writePos(e, p);
+                if (c.at3) |p| dd.writePos3(e, p);
                 return sid;
             }
         }.run)).?;
@@ -539,6 +575,14 @@ pub const Doc = struct {
         const live = d.world().componentBytes(e, d.reg.ids[entry]) orelse return;
         const loc = fields.locate(&d.reg.entries[entry].fields, "pos") orelse return;
         @memcpy(live[loc.offset..][0..8], std.mem.asBytes(&p));
+    }
+
+    fn writePos3(d: *Doc, e: Entity, p: m3.Vec3) void {
+        const entry = d.entryIndex("Transform3D") orelse return;
+        if (d.isDerived(e, entry)) return;
+        const live = d.world().componentBytes(e, d.reg.ids[entry]) orelse return;
+        const loc = fields.locate(&d.reg.entries[entry].fields, "pos") orelse return;
+        @memcpy(live[loc.offset..][0..12], std.mem.asBytes(&p));
     }
 
     /// Entities that go with `e` when it is deleted or duplicated: its prefab tree.
