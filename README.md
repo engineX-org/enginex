@@ -40,6 +40,8 @@ zig build check-cross                           # compile engine, game and tests
 zig build run -- --editor                       # the scene editor (see "Editor")
 zig build hero3d -- --assets=<art dir>        # the 3D example (see "3D")
 zig build test-3d                               # only the 3D tests
+zig build test-det                              # golden tables of the deterministic math (run it on each machine)
+zig build hero3d-hash -Dart=<art dir>        # print the hero3d autopilot hashes, to compare machines
 zig build -Dvulkan=true                         # Linux or Windows: the Vulkan backend instead of GL / D3D11 (see "Graphics backends")
 zig build run -- --res=1600x900                 # a window of exactly that many pixels (no high-DPI scaling), for benchmarks
 ```
@@ -1130,6 +1132,89 @@ Limits: animation steps at the 60 Hz tick, only graph output 0 renders in 3D,
 masked and blended primitives cast no shadows, no MSAA or FXAA, normals assume
 uniform scale, and the editor has no 3D view.
 
+## Deterministic math
+
+Simulation uses `engine.math.det`. Rendering may use the builtins.
+
+Two machines that run the same simulation from the same inputs must end in the same state. Replays, lockstep netplay,
+a trace compared across a Mac and a Linux box and a bug report that says "seed 7, tick 993" all need it. Jolt and
+Box2D already give the same bits everywhere. Game code does not when it calls `@sin`, `@cos`, `@exp`, `@log`, `@tan`,
+`std.math.atan2` or `@mod` on floats:
+
+- In ReleaseFast on macOS, LLVM merges `@sin(x)` and `@cos(x)` into libSystem's `__sincosf_stret`, and `@exp`,
+  `@log` and `@tan` call libSystem. On Linux and in Debug they run Zig's compiler_rt or glibc. These differ in the
+  last bit for 1% (sin) to 20% (tan) of inputs.
+- `@mod` on floats is lowered by the backend. LLVM computes `fmod(fmod(x, y) + y, y)` for a negative `x`. Zig's own
+  x86_64 backend, the Debug default on x86_64 Linux, gives `y` where LLVM gives `0` for a tiny negative `x`. A heading
+  difference of one ulp then turned the hero by a full circle on Linux and not on macOS (hero3d, seed 1, tick 993).
+- `std.math.pow` for f32 is an approximation that differs from libm in 45% of inputs. It is the same everywhere.
+
+`engine.math.det` has these functions in plain Zig. It uses add, subtract, multiply, divide, square root,
+comparisons and bit operations. Zig's float mode is strict on every target, so there is no fused multiply-add and no
+reordering. The same operations give the same bits on x86_64 and arm64.
+
+```zig
+const det = engine.math.det;
+const s = det.sin(angle);               // f32 or f64, same type out
+const a = det.atan2(dir.x, dir.z);      // y first, like std.math.atan2
+const k = 1 - det.exp(-rate * dt);
+const r = det.mod(x, tau);              // [0, tau), the bits LLVM's @mod gives, on every backend
+```
+
+The functions are `sin cos tan sincos atan atan2 asin acos exp log pow sqrt fmod mod fposmod angleDifference
+lerpAngle`. Each is within 1 ulp of the correctly rounded result. `pow` is within 0.54 ulp in f64, and the f32 `pow` is
+the f64 result rounded once. `sqrt` is the hardware instruction, which IEEE-754 requires to be exact. The code is
+musl and FreeBSD msun, taken from Zig's `compiler_rt` and `std.math` and copied into `src/engine/det/`, so a Zig
+upgrade cannot change the bits.
+
+The engine calls `det` wherever a value feeds the simulation: `Vec2.angle` and `fromAngle`, `lerpAngle`,
+`angleDifference`, `fposmod`, `Quat.axisAngle`, `fromEuler`, `slerp` and `toEuler`, 2D transform propagation, camera
+damping, shake, look-ahead and paths, the Box2D rotation helpers, the Jolt slope angle and the animation clock.
+Projections, light clusters, shadow splits, the audio mixer and the editor keep the builtins, because the last bit
+does not matter there. Games follow the same split. Steering, AI, timers, camera rigs and procedural spawns call
+`det`. A pulse in a shader uniform may call `@sin`.
+
+Do not compute one quantity with `det` on one machine and a builtin on another.
+
+`-Ddet-math=false` makes every `det` function the builtin, for a game that wants libm speed and does not need
+cross-machine determinism. The names stay the same. `det.impl` always has the portable code. `fmod`, `mod`,
+`angleDifference` and `lerpAngle` stay portable in both modes, because their result must not depend on the backend.
+
+`zig build det-bench` (use `-Doptimize=ReleaseFast`) prints ns per call against the builtins. On an Apple M-series
+laptop, f32: `sin` 2.2 (builtin 2.2), `cos` 2.4 (2.4), `tan` 2.0 (2.4), `exp` 1.9 (1.2), `log` 1.7 (1.5),
+`atan2` 3.3 (3.2), `pow` 6.9 (`std.math.pow` 8.4), `mod` 3.4 (`@mod` 5.6). On an x86_64 Linux laptop, `sin` 1.6
+(2.6), `exp` 3.0 (4.0), `pow` 8.9 (18.8). hero3d runs 100000 ticks in 1.67 s before and after the change.
+
+### Finding where two runs differ
+
+`det.StateHash` hashes components, structs and floats by bit pattern. Hash each subsystem into its own hash, print one
+line per tick and diff two files:
+
+```sh
+zig build hero3d -- --headless --autopilot-check --seed=1 --ticks=1500 --assets=<art> --tick-hash=mac.txt
+zig build run -- --headless --autopilot=full --seed=1 --tick-hash=mac.txt
+# run the same on the other machine into linux.txt, then
+diff mac.txt linux.txt | head -1       # the first line is the first differing tick
+```
+
+hero3d writes `tick controls hero wolf camera animation crystals`. Courier writes `tick hero world bodies camera rng`.
+Compare the columns of the first differing line to see which subsystem went first, then print its fields at that tick.
+
+`hero3d --autopilot-check` prints `hash=` (hero and wolf positions) and `state=` (every subsystem on every tick). It
+checks that two runs and every worker count agree. `--expect-hash=0x..` and `--expect-state=0x..` fail the run when
+this machine gives other values. For the author's art folder, seed 1, 1500 ticks, the values are
+`hash=0x6b55618dbef1825c state=0x91918a71770a9147`. For seed 7 they are `hash=0x8b36d04b361fef18
+state=0x4a70c740de8d8b1e`. `zig build hero3d-hash -Dart=<art>` prints both lines. Run it on each machine and compare.
+`zig build test-hero3d-golden -Dart=<art>` checks the pinned values. Debug and ReleaseFast builds give the same values.
+
+### Tests
+
+`zig build test-det` runs `src/engine/det/tests.zig` through the public functions. `golden.zig` holds 128 random inputs
+per function and width. Each has the bits the code gave when the table was made, and the correctly rounded result
+computed with 140-digit decimal arithmetic. The test fails when a bit differs, so the same file passing on x86_64 and
+arm64 is the cross-machine check. It also fails when a result is more than 1 ulp from the correct one. To add a
+function, add its inputs to the table generator, regenerate the table and run the test on both machines.
+
 ## Platforms
 
 | Platform | State |
@@ -1242,7 +1327,8 @@ simulated body becomes a root where it stands, with a log line. Install physics 
 `.camera_layers`, pulled in at once, eased back out at `recover_speed`).
 
 Jolt's jobs run on the ECS worker pool; no extra threads start. The same
-inputs give the same results on any worker count and on macOS and Linux.
+inputs give the same results on any worker count and on macOS and Linux, as long as the game code that feeds
+it uses `engine.math.det` (see "Deterministic math").
 
     zig build test-physics3d
     zig build physics3d-demo

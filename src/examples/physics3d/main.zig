@@ -77,7 +77,7 @@ fn staticBox(w: *ecs.World, c: Vec3, half: Vec3, rot: p3.Quat, layer: Layer) Ent
 fn ramp(w: *ecs.World, x0: f32, y0: f32, z: f32, deg: f32, len: f32) Entity {
     const th = std.math.degreesToRadians(deg);
     const half_t: f32 = 0.1;
-    const c: Vec3 = .{ .x = x0 + @cos(th) * len / 2 + @sin(th) * half_t, .y = y0 + @sin(th) * len / 2 - @cos(th) * half_t, .z = z };
+    const c: Vec3 = .{ .x = x0 + e.math.det.cos(th) * len / 2 + e.math.det.sin(th) * half_t, .y = y0 + e.math.det.sin(th) * len / 2 - e.math.det.cos(th) * half_t, .z = z };
     return staticBox(w, c, .{ .x = len / 2, .y = half_t, .z = 1.5 }, p3.Quat.axisAngle(.{ .z = 1 }, th), .world);
 }
 
@@ -306,7 +306,7 @@ fn benchOnce(boxes: u32, characters: u32, workers: u32, ticks: u32) !BenchResult
         const ang = @as(f32, @floatFromInt(tk)) * 0.03;
         for (chars.items, 0..) |ch, k| {
             const ph = ang + @as(f32, @floatFromInt(k));
-            drive(&w, ch, @cos(ph) * 2, @sin(ph) * 2);
+            drive(&w, ch, e.math.det.cos(ph) * 2, e.math.det.sin(ph) * 2);
         }
         const t0 = stm.now();
         w.update(dt);

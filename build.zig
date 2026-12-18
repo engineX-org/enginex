@@ -34,6 +34,9 @@ const Courier = struct { exe: *std.Build.Step.Compile, engine_mod: *std.Build.Mo
 /// ECS chunk size in KiB (-Dchunk-kib). Set once in `build`, read by every engine module.
 var chunk_kib: u32 = 256;
 
+/// `engine.math.det` is the deterministic implementation (`-Ddet-math`, default true); false makes it the builtins.
+var det_math: bool = true;
+
 /// The sokol-shdc binary of the machine that runs the build, for shader hot reload in editor
 /// builds. Set once in `build`.
 var shdc_binary: ?std.Build.LazyPath = null;
@@ -59,6 +62,7 @@ fn createEngineModule(b: *std.Build, o: Options, profile: bool, entity64: bool) 
     build_options.addOption(bool, "profile", profile);
     build_options.addOption(bool, "entity64", entity64);
     build_options.addOption(u32, "chunk_kib", chunk_kib);
+    build_options.addOption(bool, "det_math", det_math);
     build_options.addOption(bool, "editor", o.editor);
     if (o.editor) {
         build_options.addOptionPathUntracked("shdc_path", shdc_binary.?);
@@ -203,6 +207,7 @@ pub fn build(b: *std.Build) !void {
 
     const opt_entity64 = b.option(bool, "entity64", "ECS entity handles are 64-bit (32+32) instead of 32-bit (20+12)") orelse false;
     chunk_kib = b.option(u32, "chunk-kib", "ECS chunk size in KiB, a power of two from 16 (default 256; smaller saves memory on platforms that commit whole allocations)") orelse 256;
+    det_math = b.option(bool, "det-math", "engine.math.det computes sin, cos, exp, atan2 and friends in portable Zig, bit-identical on every target (default true); false uses the builtins and libm") orelse true;
     if (chunk_kib < 16 or !std.math.isPowerOfTwo(chunk_kib)) std.debug.panic("-Dchunk-kib must be a power of two >= 16, got {d}", .{chunk_kib});
 
     // Shaders: one annotated GLSL file per effect, cross-compiled by sokol-shdc. They do not
@@ -374,6 +379,8 @@ pub fn build(b: *std.Build) !void {
     const test_3d_run = b.addTest(.{ .root_module = courier.engine_mod, .filters = &.{ "math3d", "transform3d", "gltf:", "anim:", "cluster:", "shadow:", "camera3d:", "r3d:" } });
     for (shader_steps) |s| test_3d_run.step.dependOn(s);
     test_3d.dependOn(&b.addRunArtifact(test_3d_run).step);
+    const test_det = b.step("test-det", "Only the deterministic math tests (golden tables of engine.math.det; run on every machine you want to compare)");
+    test_det.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = courier.engine_mod, .filters = &.{"det:"} })).step);
     const test_editor = b.step("test-editor", "Only the editor tests (the document and its commands, no window)");
     if (opt_editor) test_editor.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = courier.engine_mod, .filters = &.{"editor:"} })).step);
     const test_scene = b.step("test-scene","Only the scene tests (add -Doptimize=ReleaseFast for the load benchmark)");
@@ -570,6 +577,36 @@ pub fn build(b: *std.Build) !void {
         r.expectExitCode(0);
         test_step.dependOn(&r.step);
         test_hero3d.dependOn(&r.step);
+    }
+
+    // The portable math against the builtins, in ns per call (use -Doptimize=ReleaseFast).
+    const det_bench = b.addExecutable(.{ .name = "det-bench", .root_module = b.createModule(.{
+        .root_source_file = b.path("src/engine/det/bench.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    }) });
+    b.step("det-bench", "ns per call of engine.math.det against the builtins (-Doptimize=ReleaseFast)").dependOn(&b.addRunArtifact(det_bench).step);
+
+    // Cross-machine determinism: the same hashes on every machine and build mode. `hero3d-hash` prints
+    // them (run it on each machine and compare); `test-hero3d-golden` fails when they differ from the
+    // values pinned here, which are for the author's art folder (give -Dart=<dir> or HERO3D_ART).
+    const hero3d_hash = b.step("hero3d-hash", "Print the hero3d autopilot hash and state hash (seeds 1 and 7) to compare machines");
+    const test_hero3d_pinned = b.step("test-hero3d-golden", "hero3d autopilot hashes against the values pinned in build.zig (author's art folder)");
+    for ([_]struct { seed: []const u8, ticks: []const u8, hash: []const u8, state: []const u8 }{
+        .{ .seed = "1", .ticks = "1500", .hash = "0x6b55618dbef1825c", .state = "0x91918a71770a9147" },
+        .{ .seed = "7", .ticks = "1500", .hash = "0x8b36d04b361fef18", .state = "0x4a70c740de8d8b1e" },
+    }) |pin| {
+        for ([_]bool{ false, true }) |pinned| {
+            const r = b.addRunArtifact(hero3d);
+            r.setCwd(b.path("."));
+            r.addArgs(&.{ "--headless", "--autopilot-check", b.fmt("--seed={s}", .{pin.seed}), b.fmt("--ticks={s}", .{pin.ticks}) });
+            if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+            if (pinned) r.addArgs(&.{ b.fmt("--expect-hash={s}", .{pin.hash}), b.fmt("--expect-state={s}", .{pin.state}) });
+            r.has_side_effects = true;
+            r.expectExitCode(0);
+            (if (pinned) test_hero3d_pinned else hero3d_hash).dependOn(&r.step);
+        }
     }
 
     // The example compiles for the other targets too.

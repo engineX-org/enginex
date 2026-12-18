@@ -6,7 +6,7 @@
 //!   zig build hero3d -- --assets=<art folder> [--res=1600x900] [--shot=/abs/file.png] [--lockstep]
 //!   zig build hero3d -- --headless --selftest            (extraction, animation and first-frame checks)
 //!   zig build hero3d -- --headless --autopilot --seed=1 [--ticks=1800] [--workers=N]   (prints a trace)
-//!   zig build hero3d -- --headless --autopilot-check --seed=1   (two runs and 0 vs N workers give one trace)
+//!   zig build hero3d -- --headless --autopilot-check --seed=1 [--tick-hash=file] [--expect-hash=0x..] [--expect-state=0x..]   (two runs and 0 vs N workers give one trace; the file gets a line of subsystem hashes per tick)
 //!   zig build -Doptimize=ReleaseFast hero3d -- --assets=<art> --bench=out.json --frames=600
 //!
 //! Keys: WASD / left stick move, Space / A jump (coyote time, jump buffer), Shift / B dash, left mouse / X
@@ -269,22 +269,45 @@ fn autopilotCheck(args: []const [:0]const u8) u8 {
     defer if (first) |f| gpa.free(f.trace);
     var ok = true;
     for (runs, 0..) |workers, i| {
-        const r = autopilot.run(gpa, seed, ticks, workers, null) catch |err| {
+        var tick_log: std.Io.Writer.Allocating = .init(gpa);
+        defer tick_log.deinit();
+        const want_log = i == 0 and argValue(args, "tick-hash") != null;
+        const r = autopilot.run(gpa, seed, ticks, workers, null, if (want_log) &tick_log.writer else null) catch |err| {
             std.debug.print("hero3d: autopilot failed: {s}\n", .{@errorName(err)});
             return 1;
         };
         defer if (i != 0) gpa.free(r.trace);
+        if (want_log) {
+            var pbuf: [512]u8 = undefined;
+            const zp = std.fmt.bufPrintSentinel(&pbuf, "{s}", .{argValue(args, "tick-hash").?}, 0) catch return 1;
+            if (!e.fileio.writeFile(zp, tick_log.written())) {
+                std.debug.print("hero3d: cannot write {s}\n", .{zp});
+                return 1;
+            }
+        }
         if (i == 0) {
             std.debug.print("{s}", .{r.trace});
-            std.debug.print("hero3d: autopilot ticks={d} seed={d} crystals={d} deaths={d} hash=0x{x:0>16}\n", .{ ticks, seed, r.crystals, r.deaths, r.hash });
+            std.debug.print("hero3d: autopilot ticks={d} seed={d} crystals={d} deaths={d} hash=0x{x:0>16} state=0x{x:0>16}\n", .{ ticks, seed, r.crystals, r.deaths, r.hash, r.state });
             first = r;
             continue;
         }
         const label = if (workers) |w| if (w == 0) "again with 0 workers" else "with workers" else "with all workers";
-        if (r.hash != first.?.hash or !std.mem.eql(u8, r.trace, first.?.trace)) {
+        if (r.hash != first.?.hash or r.state != first.?.state or !std.mem.eql(u8, r.trace, first.?.trace)) {
             std.debug.print("hero3d: FAIL {s} gave hash 0x{x:0>16}, the first run 0x{x:0>16}\n", .{ label, r.hash, first.?.hash });
             ok = false;
         } else std.debug.print("hero3d: {s}: same trace\n", .{label});
+    }
+    // Pinned values (`--expect-hash=0x..`, `--expect-state=0x..`): the same on every machine and build mode.
+    for ([_]struct { flag: []const u8, got: u64 }{ .{ .flag = "expect-hash", .got = first.?.hash }, .{ .flag = "expect-state", .got = first.?.state } }) |pin| {
+        const v = argValue(args, pin.flag) orelse continue;
+        const want = std.fmt.parseInt(u64, std.mem.trimStart(u8, v, "0x"), 16) catch {
+            std.debug.print("hero3d: bad --{s}={s}\n", .{ pin.flag, v });
+            return 2;
+        };
+        if (want != pin.got) {
+            std.debug.print("hero3d: FAIL {s}: this machine gave 0x{x:0>16}, expected 0x{x:0>16}\n", .{ pin.flag, pin.got, want });
+            ok = false;
+        } else std.debug.print("hero3d: {s} matches\n", .{pin.flag});
     }
     if (first.?.crystals < 3) {
         std.debug.print("hero3d: FAIL the autopilot collected only {d} crystals\n", .{first.?.crystals});

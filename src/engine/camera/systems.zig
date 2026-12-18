@@ -133,10 +133,10 @@ fn stepCamera(w: *ecs.World, view_size: Vec2, cam: *const Camera2D, tr: *Transfo
     if (p.shake) |s| {
         if (!snapping) {
             s.trauma = @max(s.trauma - dt * s.decay, 0);
-            s.phase.x = @mod(s.phase.x + s.frequency.x * dt, m.TAU);
-            s.phase.y = @mod(s.phase.y + s.frequency.y * dt, m.TAU);
+            s.phase.x = m.det.mod(s.phase.x + s.frequency.x * dt, m.TAU);
+            s.phase.y = m.det.mod(s.phase.y + s.frequency.y * dt, m.TAU);
             const sq = s.trauma * s.trauma;
-            s.offset = .{ .x = @sin(s.phase.x) * s.amplitude.x * sq, .y = @cos(s.phase.y) * s.amplitude.y * sq };
+            s.offset = .{ .x = m.det.sin(s.phase.x) * s.amplitude.x * sq, .y = m.det.cos(s.phase.y) * s.amplitude.y * sq };
         }
     }
     if (p.path) |pa| {
@@ -234,7 +234,7 @@ fn stepLookAhead(w: *ecs.World, l: *LookAhead, target: Entity, tp: Vec2, dt: f32
     if (dt <= 0) return;
     const dir: f32 = if (w.get(Facing, target)) |f| f.dir else m.sign(vel.x);
     const goal = if (@abs(vel.x) > l.min_speed) dir * l.distance else l.value;
-    l.value = m.lerp(l.value, goal, 1.0 - @exp(-l.rate * dt));
+    l.value = m.lerp(l.value, goal, 1.0 - m.det.exp(-l.rate * dt));
 }
 
 fn advancePath(pa: *Path, dt: f32) void {
@@ -251,8 +251,8 @@ fn advancePath(pa: *Path, dt: f32) void {
             pa.t = pa.duration;
             pa.playing = false;
         },
-        .loop => pa.t = @mod(pa.t, pa.duration),
-        .pingpong => pa.t = @mod(pa.t, pa.duration * 2),
+        .loop => pa.t = m.det.mod(pa.t, pa.duration),
+        .pingpong => pa.t = m.det.mod(pa.t, pa.duration * 2),
     }
 }
 

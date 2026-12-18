@@ -56,10 +56,10 @@ pub const Scarf = struct {
         s.facing = face;
         const raw_acc = vel.sub(s.prev_vel).scale(1.0 / @max(delta, 0.0001));
         s.prev_vel = vel;
-        s.accel = s.accel.lerp(raw_acc.limitLength(6000.0), 1.0 - @exp(-12.0 * delta));
+        s.accel = s.accel.lerp(raw_acc.limitLength(6000.0), 1.0 - m.det.exp(-12.0 * delta));
         const speed = vel.length();
         const speed_k = m.clamp(speed / 360.0, 0.0, 1.2);
-        s.wave_amp = m.lerp(s.wave_amp, 0.32 * m.clamp01(speed_k), 1.0 - @exp(-4.0 * delta));
+        s.wave_amp = m.lerp(s.wave_amp, 0.32 * m.clamp01(speed_k), 1.0 - m.det.exp(-4.0 * delta));
         s.wave_phase += delta * (5.0 + 6.0 * speed_k);
 
         const air = vel.scale(-1.0 / 260.0).sub(s.accel.scale(1.0 / 5200.0));
@@ -76,7 +76,7 @@ pub const Scarf = struct {
                 const stiff = m.lerp(ROOT_STIFF, TIP_STIFF, k) / tail.lag;
                 const damp = 2.0 * @sqrt(stiff) * DAMPING_RATIO;
                 var target = if (si == 0) base_target else m.lerpAngle(base_target, tail.angles[si - 1], 0.55);
-                target += @sin(s.wave_phase + tail.phase - @as(f32, @floatFromInt(si)) * 0.7) * s.wave_amp * (0.25 + k);
+                target += m.det.sin(s.wave_phase + tail.phase - @as(f32, @floatFromInt(si)) * 0.7) * s.wave_amp * (0.25 + k);
                 target += idle_sway * (0.3 + k) * (1.0 - m.clamp01(speed_k));
                 const err = m.angleDifference(tail.angles[si], target);
                 tail.spins[si] += (err * stiff - tail.spins[si] * damp) * delta;

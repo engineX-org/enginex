@@ -130,11 +130,11 @@ fn flat(v: Vec3) Vec3 {
 }
 
 fn headingOf(d: Vec3) f32 {
-    return std.math.atan2(d.x, d.z);
+    return m.det.atan2(d.x, d.z);
 }
 
 fn forwardOf(heading: f32) Vec3 {
-    return .{ .x = @sin(heading), .z = @cos(heading) };
+    return .{ .x = m.det.sin(heading), .z = m.det.cos(heading) };
 }
 
 fn approach(cur: f32, target: f32, step: f32) f32 {
@@ -213,7 +213,7 @@ fn stepHero(w: *ecs.World, ent: ecs.Entity, h: *Hero, t: *tr.Transform3D, b: *p3
         h.spawned = true;
         h.spawn = t.pos;
         h.hp = h.max_hp;
-        h.heading = 2 * std.math.atan2(t.rot.y, t.rot.w);
+        h.heading = 2 * m.det.atan2(t.rot.y, t.rot.w);
     }
     h.hit_pending = false;
     h.state_t += dt;
@@ -362,7 +362,7 @@ fn wolfSystem(w: *ecs.World) void {
                 wf.homed = true;
                 wf.home = t.pos;
                 wf.hp = wf.max_hp;
-                wf.heading = 2 * std.math.atan2(t.rot.y, t.rot.w);
+                wf.heading = 2 * m.det.atan2(t.rot.y, t.rot.w);
             }
             wf.state_t += dt;
             wf.cooldown = @max(0, wf.cooldown - dt);
@@ -497,7 +497,7 @@ fn crystalSystem(w: *ecs.World) void {
     var it = w.query(.{ *Crystal, *tr.Transform3D }).chunks();
     while (it.next()) |ch| {
         for (ch.slice(Crystal), ch.slice(tr.Transform3D)) |*c, *x| {
-            x.pos.y = c.base_y + @sin(time * 0.9 + c.phase) * 0.12;
+            x.pos.y = c.base_y + m.det.sin(time * 0.9 + c.phase) * 0.12;
             x.rot = Quat.axisAngle(Vec3.up, time * c.spin + c.phase);
         }
     }
@@ -643,8 +643,8 @@ pub fn byName(w: *ecs.World, name: []const u8) ?ecs.Entity {
 
 /// World direction for stick input `(x, y)` (x right, y forward) seen from a camera with `yaw`.
 pub fn moveFrom(yaw: f32, x: f32, fwd: f32) Vec3 {
-    const f = Vec3.v(-@sin(yaw), 0, -@cos(yaw));
-    const r = Vec3.v(@cos(yaw), 0, -@sin(yaw));
+    const f = Vec3.v(-m.det.sin(yaw), 0, -m.det.cos(yaw));
+    const r = Vec3.v(m.det.cos(yaw), 0, -m.det.sin(yaw));
     var d = f.scale(fwd).add(r.scale(x));
     const l = d.length();
     if (l > 1) d = d.scale(1 / l);

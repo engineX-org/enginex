@@ -70,7 +70,7 @@ pub const Damping = union(enum) {
         return switch (self) {
             .none => 1.0,
             .lerp_per_second => |k| std.math.clamp(k * dt, 0.0, 1.0),
-            .exp_per_second => |k| 1.0 - @exp(-k * dt),
+            .exp_per_second => |k| 1.0 - m.det.exp(-k * dt),
         };
     }
 };
