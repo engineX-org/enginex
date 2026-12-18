@@ -12,11 +12,11 @@
 //! anything else with IEEE floats. The results are within 1 ulp of the exact value (sin, cos, tan, atan,
 //! asin, acos, atan2, exp, log: well below 1 ulp; pow: 0.54 ulp for f64, f32 is the f64 result rounded).
 //!
-//! The rule: simulation uses `engine.math.det`; rendering may use the builtins, because it is faster
+//! The rule: simulation uses `enginex.math.det`; rendering may use the builtins, because it is faster
 //! and its last bit does not matter. Build with `-Ddet-math=false` to make these functions the builtins
 //! (for a game that never needs cross-machine determinism); the names stay the same.
 //!
-//!     const det = engine.math.det;
+//!     const det = enginex.math.det;
 //!     const s = det.sin(angle);          // f32 in, f32 out; f64 works the same
 //!     const a = det.atan2(dir.x, dir.z);
 //!     const k = 1 - det.exp(-rate * dt);
@@ -61,7 +61,7 @@ pub const impl = struct {
 };
 
 inline fn check(comptime T: type) void {
-    if (T != f32 and T != f64) @compileError("engine.math.det works on f32 and f64, not " ++ @typeName(T));
+    if (T != f32 and T != f64) @compileError("enginex.math.det works on f32 and f64, not " ++ @typeName(T));
 }
 
 pub inline fn sin(x: anytype) @TypeOf(x) {
@@ -157,7 +157,7 @@ pub const StateHash = @import("det/statehash.zig").StateHash;
 pub const fmod = @import("det/fmod.zig").fmod;
 pub const mod = @import("det/fmod.zig").mod;
 
-/// Godot's `fposmod`: `mod` with a result of the sign of `y`.
+/// `fposmod`: `mod` with a result of the sign of `y`.
 pub inline fn fposmod(x: anytype, y: @TypeOf(x)) @TypeOf(x) {
     return mod(x, y);
 }

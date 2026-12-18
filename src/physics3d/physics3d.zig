@@ -55,7 +55,7 @@
 //! Characters. `.character` bodies use Jolt's CharacterVirtual: the shape is swept through the world,
 //! slides along walls, walks up slopes up to `max_slope_deg`, steps up stairs up to `step_height`
 //! and sticks to the ground over `floor_snap`. They push dynamic bodies with `push_strength` and
-//! ride moving ground. Like Godot's CharacterBody3D they take no gravity: add it to `velocity` while
+//! ride moving ground. They take no gravity: add it to `velocity` while
 //! `!on_floor`. The physics layer writes the slid velocity back to `Body3D.velocity`, so a game that
 //! only adds gravity and input to it keeps correct values. Characters are moved one after the other
 //! in ECS order for determinism.

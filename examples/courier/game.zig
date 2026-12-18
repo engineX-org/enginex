@@ -1,7 +1,5 @@
-//! Chapter I: builds the world from Level, runs the story, HUD state
-//and effects.
-//! Port of game/scripts/game.gd. Rendering lives in render.zig, HUD and menus
-//in ui.zig.
+//! Chapter I: builds the world from Level, runs the story, HUD state and effects.
+//! Rendering lives in render.zig, HUD and menus in ui.zig.
 //!
 //! The world objects are ECS entities (components.zig) moved by systems
 //(systems.zig, player.zig,

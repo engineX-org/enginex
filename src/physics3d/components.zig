@@ -16,7 +16,7 @@ pub const BodyKind = enum(u8) {
     kinematic,
     /// Simulated by Jolt.
     dynamic,
-    /// Godot's CharacterBody3D: set `velocity`, the physics layer slides the character through the
+    /// A character: set `velocity`, the physics layer slides the character through the
     /// world (Jolt's CharacterVirtual: slopes, stairs, ground sticking) and writes the slid
     /// velocity and the floor, wall and ceiling state to `CharacterState3D`. The entity origin is
     /// the character's feet.

@@ -1,4 +1,4 @@
-//! Test drivers that play the game through the player's input fields (tests/*.gd):
+//! Test drivers that play the game through the player's input fields:
 //! the Chapter I autopilot and the mechanics and jump probes.
 const std = @import("std");
 const e = @import("enginex");
@@ -530,7 +530,7 @@ pub const MechProbe = struct {
 };
 
 /// Headless: measure jump height and airtime for held, tapped and half-held jumps, and check
-/// them against the heights the Godot build produces.
+/// them against reference heights.
 pub const JumpProbe = struct {
     tick_n: i64 = 0,
     trial: usize = 0,
@@ -580,7 +580,7 @@ pub const JumpProbe = struct {
                 }
             },
             .done => {
-                // Reference values measured on the Godot 4.6 build (tests/jump_probe.gd).
+                // Reference heights in tiles for held, tapped and half-held jumps.
                 const want = [3]f32{ 3.93, 0.97, 1.93 };
                 var ok = true;
                 for (want, pr.heights) |w, h| ok = ok and @abs(w - h) < 0.05;

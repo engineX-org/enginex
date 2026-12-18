@@ -1,5 +1,4 @@
-//! HUD, dialogue panel, title/pause/options menus and the end card (game.gd HUD section and
-//! menu.gd). Layout numbers are the Godot ones; containers are laid out by hand.
+//! HUD, dialogue panel, title/pause/options menus and the end card. Containers are laid out by hand.
 const std = @import("std");
 const e = @import("enginex");
 const m = e.math;
@@ -28,7 +27,7 @@ pub const Ui = struct {
         const italic = text.loadFont("fonts/Cormorant-Italic.ttf");
         text.finish();
         return .{
-            // Godot used wght 600 / 500 variations; SDF emboldening stands in for them.
+            // SDF emboldening gives the title and text weights.
             .font_title = .{ .font = cinzel, .embolden = 0.01, .spacing = 2 },
             .font_text = .{ .font = cormorant, .embolden = 0.02 },
             .font_italic = .{ .font = italic, .embolden = 0.0 },
@@ -36,7 +35,7 @@ pub const Ui = struct {
         };
     }
 
-    /// Godot _label(): outline 6, soft drop shadow.
+    /// Outline 6, soft drop shadow.
     pub fn style(u: *const Ui, size: f32, color: Color, font: ?*const text.FontVar) text.Style {
         return .{
             .font = font orelse &u.font_text,
@@ -281,7 +280,7 @@ pub const Menu = struct {
         mn.sel = 0;
     }
 
-    /// Menu input (menu.gd _input), run every tick even while the world is paused.
+    /// Menu input, run every tick even while the world is paused.
     pub fn tick(mn: *Menu, g: *Game) void {
         mn.embers.update(1.0 / 60.0);
         if (mn.mode == .hidden) {

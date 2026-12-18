@@ -1,6 +1,6 @@
 //! Cameras on the ECS, in the style of Cinemachine. A virtual camera is an entity; a brain picks
 //! the one to show, blends between cameras and gives the renderer the view. Exported as
-//! `engine.camera`.
+//! `enginex.camera`.
 //!
 //!     camera.install(&world, .{});                      // after physics.install
 //!

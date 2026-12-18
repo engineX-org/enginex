@@ -1,4 +1,4 @@
-//! Keyboard state and a generic action map with Godot InputMap semantics.
+//! Keyboard state and a generic action map.
 //!
 //! A game declares its own action enum and binds keys, gamepad buttons and stick or trigger
 //! directions to it:
@@ -9,8 +9,7 @@
 //!     map.bind(.left, &.{ .{ .key = .A }, .{ .button = .dpad_left }, .{ .axis = .{ .axis = .left_x, .dir = -1 } } });
 //!
 //! Call `map.update()` at the start of every physics tick. Edges then mean "since the last
-//! tick", like is_action_just_pressed inside _physics_process. Actions listen to every
-//! connected pad, like Godot's device -1.
+//! tick". Actions listen to every connected pad.
 const std = @import("std");
 const sokol = @import("sokol");
 const sapp = sokol.app;
@@ -162,7 +161,7 @@ pub fn ActionMap(comptime A: type) type {
 
         sources: [N][MAX_SOURCES]Source = undefined,
         counts: [N]u8 = @splat(0),
-        /// Stick and trigger travel ignored before an action counts as held (Godot's action deadzone).
+        /// Stick and trigger travel ignored before an action counts as held.
         deadzone: [N]f32 = @splat(0.5),
         strength_now: [N]f32 = @splat(0),
         held: [N]bool = @splat(false),

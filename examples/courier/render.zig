@@ -1,6 +1,5 @@
 //! World drawing for a frame: background plates and fog, the lit world canvas, scene lights,
-//! the foreground layer and post-process parameters (game.gd _update_parallax and the
-//! various _draw callbacks).
+//! the foreground layer and post-process parameters.
 const std = @import("std");
 const e = @import("enginex");
 const m = e.math;

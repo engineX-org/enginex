@@ -2,7 +2,7 @@
 //!
 //! A frame is recorded first and drawn second. Each layer is a `Canvas` that collects
 //! triangles with a z index; at the end of the frame every canvas is sorted by z (stable,
-//! so equal z keeps submission order like Godot's tree order), packed into one transient
+//! so equal z keeps submission order), packed into one transient
 //! vertex buffer and drawn by the passes of the render graph (`rendergraph/`, a `.zon` file the
 //! game gives to `app.Config.render_graph`). The graph names the layers, the render targets and
 //! the passes; this file records, compiles it to GPU objects and runs it.
@@ -80,7 +80,7 @@ pub const Fog = struct {
     alpha: f32,
 };
 
-/// 2x3 affine transform (column vectors a,b and origin), like Godot's Transform2D.
+/// 2x3 affine transform (column vectors a,b and origin).
 pub const Xform = struct {
     ax: f32 = 1,
     ay: f32 = 0,
@@ -140,7 +140,7 @@ pub const Canvas = struct {
     lit: bool = false,
     blend: Blend = .alpha,
     seq: u32 = 0,
-    /// Multiplied into every colour (Godot's CanvasItem modulate for whole groups).
+    /// Multiplied into every colour (for whole groups).
     modulate: Color = .white,
     /// What is drawn while this is set belongs to the editor's context preview: only the Scene view
     /// of an editor shows it. The game's own view, and any frame without an editor, never see it.
@@ -263,7 +263,7 @@ pub const Canvas = struct {
         cv.quad(null, false, .{ r.pos, v2(e.x, r.pos.y), e, v2(r.pos.x, e.y) }, .{ .{}, .{}, .{}, .{} }, .{ top, top, bottom, bottom });
     }
 
-    /// Godot draw_texture_rect / Sprite2D: tile repeats the texture at its native size.
+    /// Draws a texture in `r`: tile repeats the texture at its native size.
     pub fn texRect(cv: *Canvas, tex: *const Texture, r: Rect, tile: bool, col: Color, flip_h: bool) void {
         const e = r.end();
         var ua: f32 = 0;
@@ -285,7 +285,7 @@ pub const Canvas = struct {
     }
 
     /// Filled polygon as a fan around its centroid; fine for the convex or star-shaped polygons used here.
-    /// With a texture, uv = point * uv_scale (Godot's draw_colored_polygon with uvs = p / 512).
+    /// With a texture, uv = point * uv_scale.
     pub fn polygon(cv: *Canvas, pts: []const Vec2, col: Color, tex: ?*const Texture, uv_scale: f32) void {
         if (pts.len < 3) return;
         var cen = Vec2{};
@@ -306,7 +306,7 @@ pub const Canvas = struct {
         cv.quad(null, false, .{ a.add(d), b.add(d), b.sub(d), a.sub(d) }, .{ .{}, .{}, .{}, .{} }, .{ col, col, col, col });
     }
 
-    /// Thick polyline with mitred joins (Godot draw_polyline).
+    /// Thick polyline with mitred joins.
     pub fn polyline(cv: *Canvas, pts: []const Vec2, col: Color, width: f32) void {
         if (pts.len < 2) return;
         const n = pts.len;
@@ -351,7 +351,7 @@ pub const Canvas = struct {
         }
     }
 
-    /// Godot StyleBoxFlat with rounded corners and a soft shadow.
+    /// A filled box with rounded corners and a soft shadow.
     pub fn styleBox(cv: *Canvas, r: Rect, fill: Color, radius: f32, shadow: Color, shadow_size: f32) void {
         if (shadow.a > 0 and shadow_size > 0) {
             const steps: f32 = 6;
@@ -888,7 +888,7 @@ pub fn initHeadless(src: GraphSource) bool {
 
 // ----------------------------------------------------------------------------- frame state
 
-/// Logical canvas size (Godot "canvas_items" stretch with "expand" aspect on a 1280x720 base).
+/// Logical canvas size (a 1280x720 base, expanded to the window aspect).
 pub var view_w: f32 = 1280;
 pub var view_h: f32 = 720;
 var fb_w: i32 = 1280;

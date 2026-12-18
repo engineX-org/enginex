@@ -1,4 +1,4 @@
-//! 2D math in the same conventions as the Godot original: pixels, y grows downward.
+//! 2D math: pixels, y grows downward.
 const std = @import("std");
 
 /// Deterministic sin, cos, atan2, exp, pow, ...: the same bits on every machine. Simulation uses
@@ -52,7 +52,7 @@ pub const Vec2 = extern struct {
         const l = a.length();
         return if (l > 0) a.scale(1.0 / l) else .{};
     }
-    /// Godot's Vector2.orthogonal(): (y, -x).
+    /// Perpendicular vector: (y, -x).
     pub inline fn orthogonal(a: Vec2) Vec2 {
         return .{ .x = a.y, .y = -a.x };
     }
@@ -97,7 +97,7 @@ pub const Rect = struct {
     pub fn hasPoint(a: Rect, p: Vec2) bool {
         return p.x >= a.pos.x and p.y >= a.pos.y and p.x < a.pos.x + a.size.x and p.y < a.pos.y + a.size.y;
     }
-    /// Godot's Rect2.intersects(): touching edges do not count.
+    /// True when the rects overlap: touching edges do not count.
     pub fn intersects(a: Rect, b: Rect) bool {
         if (a.pos.x >= b.pos.x + b.size.x) return false;
         if (a.pos.x + a.size.x <= b.pos.x) return false;
@@ -132,7 +132,7 @@ pub const Color = extern struct {
     pub fn rgb(r_: f32, g_: f32, b_: f32) Color {
         return .{ .r = r_, .g = g_, .b = b_, .a = 1 };
     }
-    /// "14131a" style hex, like Godot's Color("...").
+    /// "14131a" style hex.
     pub fn hex(comptime s: []const u8) Color {
         const p = comptime std.fmt.parseInt(u32, s, 16) catch unreachable;
         return .{
@@ -175,7 +175,7 @@ pub fn fposmod(x: f32, y: f32) f32 {
 pub fn sign(x: f32) f32 {
     return if (x > 0) 1 else if (x < 0) -1 else 0;
 }
-/// Godot angle_difference(from, to): shortest signed angle from -> to.
+/// Shortest signed angle from -> to.
 pub fn angleDifference(from: f32, to: f32) f32 {
     return det.angleDifference(from, to);
 }
@@ -193,7 +193,7 @@ pub fn smoothstep(e0: f32, e1: f32, x: f32) f32 {
     return t * t * (3.0 - 2.0 * t);
 }
 
-/// Process-wide random source, the counterpart of Godot's global randf()/randi().
+/// Process-wide random source.
 pub const Rng = struct {
     prng: std.Random.DefaultPrng,
 
@@ -214,7 +214,7 @@ pub const Rng = struct {
     }
 };
 
-/// Godot's FastNoiseLite 1D simplex is approximated by smooth value noise; only used for idle sway.
+/// Smooth 1D value noise, for idle sway.
 pub fn valueNoise1(x: f32, seed: u32) f32 {
     const i = @floor(x);
     const f = x - i;

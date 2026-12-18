@@ -256,7 +256,7 @@ fn moveOne(w: *ecs.World, p: *Physics3D, e: Entity, t: *Transform3D, b: *Body3D,
     jc.JPH_CharacterVirtual_SetMass(ch, cs.mass);
     jc.JPH_CharacterVirtual_SetMaxStrength(ch, cs.push_strength);
 
-    // Like Godot, the character rides what it stands on: the ground's velocity is added to the move
+    // The character rides what it stands on: the ground's velocity is added to the move
     // and left out of the velocity written back.
     const vel_in = b.velocity;
     const vin = v3(if (cs.on_floor) vel_in.add(cs.floor_velocity) else vel_in);

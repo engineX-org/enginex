@@ -221,7 +221,7 @@ pub fn build(b: *std.Build) !void {
 
     const opt_entity64 = b.option(bool, "entity64", "ECS entity handles are 64-bit (32+32) instead of 32-bit (20+12)") orelse false;
     chunk_kib = b.option(u32, "chunk-kib", "ECS chunk size in KiB, a power of two from 16 (default 256; smaller saves memory on platforms that commit whole allocations)") orelse 256;
-    det_math = b.option(bool, "det-math", "engine.math.det computes sin, cos, exp, atan2 and friends in portable Zig, bit-identical on every target (default true); false uses the builtins and libm") orelse true;
+    det_math = b.option(bool, "det-math", "enginex.math.det computes sin, cos, exp, atan2 and friends in portable Zig, bit-identical on every target (default true); false uses the builtins and libm") orelse true;
     if (chunk_kib < 16 or !std.math.isPowerOfTwo(chunk_kib)) std.debug.panic("-Dchunk-kib must be a power of two >= 16, got {d}", .{chunk_kib});
 
     // Shaders: one annotated GLSL file per effect, cross-compiled by sokol-shdc. They do not
@@ -395,7 +395,7 @@ pub fn build(b: *std.Build) !void {
     const test_3d_run = b.addTest(.{ .root_module = engine_mod, .filters = &.{ "math3d", "transform3d", "gltf:", "anim:", "cluster:", "shadow:", "camera3d:", "r3d:" } });
     for (shader_steps) |s| test_3d_run.step.dependOn(s);
     test_3d.dependOn(&b.addRunArtifact(test_3d_run).step);
-    const test_det = b.step("test-det", "Only the deterministic math tests (golden tables of engine.math.det; run on every machine you want to compare)");
+    const test_det = b.step("test-det", "Only the deterministic math tests (golden tables of enginex.math.det; run on every machine you want to compare)");
     test_det.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"det:"} })).step);
     const test_editor = b.step("test-editor", "Only the editor tests (the document and its commands, no window)");
     if (opt_editor) test_editor.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"editor:"} })).step);
@@ -615,7 +615,7 @@ pub fn build(b: *std.Build) !void {
         .optimize = optimize,
         .link_libc = true,
     }) });
-    b.step("det-bench", "ns per call of engine.math.det against the builtins (-Doptimize=ReleaseFast)").dependOn(&b.addRunArtifact(det_bench).step);
+    b.step("det-bench", "ns per call of enginex.math.det against the builtins (-Doptimize=ReleaseFast)").dependOn(&b.addRunArtifact(det_bench).step);
 
     // Cross-machine determinism: the same hashes on every machine and build mode. `hero3d-hash` prints
     // them (run it on each machine and compare); `test-hero3d-golden` fails when they differ from the

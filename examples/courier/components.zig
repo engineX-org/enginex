@@ -143,8 +143,7 @@ pub const Breakable = struct {
 
 /// A textured sprite (scene). `Transform2D.pos` is the anchor, `pivot` (a fraction of the drawn size)
 /// plus `pivot_px` is where the anchor sits on the image, so (0.5, 1) is "standing on this point".
-/// The drawn size is the image size times `unit * scale`; `unit` is the 0.8 art scale of the Godot
-/// project. `finalize` loads the texture and fills `tex`, `k` and `origin`.
+/// The drawn size is the image size times `unit * scale`; `unit` is the art scale (0.8). `finalize` loads the texture and fills `tex`, `k` and `origin`.
 pub const Sprite = struct {
     art: []const u8 = "",
     scale: f32 = 1,
@@ -197,7 +196,7 @@ pub const Light = struct {
 };
 /// Flickering lamp: the energy is driven by the alarm clock; `index` offsets the phase (scene).
 pub const Flicker = struct { index: f32 = 0 };
-/// Linear fade of a light's energy (a Godot tween on `energy`), used by the checkpoint lanterns.
+/// Linear fade of a light's energy (a tween on `energy`), used by the checkpoint lanterns.
 pub const LightFade = struct {
     to: f32,
     dur: f32,

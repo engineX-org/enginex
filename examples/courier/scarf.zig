@@ -1,5 +1,5 @@
 //! The hero's scarf: two painted cloth tails driven by spring-based secondary animation.
-//! Port of scarf.gd: each tail is a chain of fixed-length segments described by angles,
+//! Each tail is a chain of fixed-length segments described by angles,
 //! eased toward where the "air" pushes the cloth.
 const e = @import("enginex");
 const m = e.math;

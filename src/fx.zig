@@ -1,5 +1,4 @@
-//! Tweens, delayed calls and CPU particles: the parts of Godot's Tween, SceneTreeTimer and
-//! CPUParticles2D that the game uses.
+//! Tweens, delayed calls and CPU particles.
 const std = @import("std");
 const m = @import("math.zig");
 const gfx = @import("gfx.zig");
@@ -31,7 +30,7 @@ const Item = struct {
 };
 
 /// Each entry waits `delay`, then animates `target` from its value at that moment to `to`
-/// (Godot captures the start value when a tweener begins), or fires a callback.
+/// (the start value is captured when the tween begins), or fires a callback.
 pub const Tweens = struct {
     items: std.ArrayList(Item) = .empty,
 
@@ -44,7 +43,7 @@ pub const Tweens = struct {
     pub fn call(tw: *Tweens, delay: f32, cb: Callback) void {
         tw.items.append(alloc, .{ .target = null, .dur = 0, .delay = delay, .cb = cb }) catch @panic("oom");
     }
-    /// Timer that ignores Engine.time_scale (Godot create_timer(..., ignore_time_scale=true)).
+    /// Timer that ignores Engine.time_scale.
     pub fn callReal(tw: *Tweens, delay: f32, cb: Callback) void {
         tw.items.append(alloc, .{ .target = null, .dur = 0, .delay = delay, .cb = cb, .real_time = true }) catch @panic("oom");
     }
@@ -125,7 +124,7 @@ pub const ParticleParams = struct {
     scale_min: f32 = 1,
     scale_max: f32 = 1,
     color: Color = .white,
-    /// Optional colour ramp over the lifetime (up to three stops, Godot Gradient points).
+    /// Optional colour ramp over the lifetime (up to three stops).
     ramp: ?[3]struct { at: f32, c: Color } = null,
     ramp_n: u8 = 2,
     z: i32 = 0,

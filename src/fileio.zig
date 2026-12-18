@@ -207,7 +207,7 @@ pub fn userPath(buf: []u8, name: []const u8) [:0]const u8 {
 
 extern "c" fn time(t: ?*c_long) c_long;
 
-/// Seed for the global random source (Godot's randomize()).
+/// Seed for the global random source.
 pub fn timeSeed() u64 {
     return @intCast(time(null));
 }

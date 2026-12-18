@@ -1,6 +1,5 @@
 //! Software mixer on sokol_audio: one-shot WAV effects, looping MP3 streams (dr_mp3),
-//! three buses (Music, Ambience, SFX) and a reverb + compressor on SFX, mirroring the
-//! Godot bus layout of the original.
+//! three buses (Music, Ambience, SFX) and a reverb + compressor on SFX.
 const std = @import("std");
 const sokol = @import("sokol");
 const saudio = sokol.audio;
@@ -107,7 +106,7 @@ pub fn loadStream(rel: []const u8) ?*StreamData {
 
 // ----------------------------------------------------------------------------- control
 
-/// Godot AudioStreamPlayer.play() on the first free SFX player; false when all 12 are busy.
+/// Plays on the first free SFX player; false when all 12 are busy.
 pub fn play(snd: *const Sound, vol_db: f32, pitch: f32) bool {
     if (!enabled) return true;
     acquire();
@@ -157,7 +156,7 @@ pub fn streamSetDb(slot: usize, db: f32) void {
 
 // ----------------------------------------------------------------------------- effects
 
-/// Freeverb-style reverb (4 combs, 2 allpasses per side) with Godot's room/damping/wet/dry.
+/// Freeverb-style reverb (4 combs, 2 allpasses per side) with room, damping, wet and dry settings.
 const Reverb = struct {
     const comb_len = [4]usize{ 1116, 1188, 1277, 1356 };
     const ap_len = [2]usize{ 556, 441 };
@@ -209,7 +208,7 @@ const Reverb = struct {
 };
 pub var reverb: Reverb = .{};
 
-/// Feed-forward compressor, threshold -12 dB, ratio 3 (Godot AudioEffectCompressor defaults otherwise).
+/// Feed-forward compressor, threshold -12 dB, ratio 3 (attack 20 ms, release 250 ms).
 var comp_env: f32 = 0;
 fn compress(l: *f32, r: *f32) void {
     const peak = @max(@abs(l.*), @abs(r.*));
@@ -274,7 +273,7 @@ fn streamCb(buffer: [*c]f32, num_frames: i32, num_channels: i32) callconv(.c) vo
     for (&streams) |*sv| {
         if (!sv.playing or sv.data == null) continue;
         const g = m.dbToLinear(sv.volume_db + bus_db[@intFromEnum(sv.bus)]);
-        // Silent players keep decoding so they stay in time, as Godot keeps playing at -80 dB.
+        // Silent players keep decoding so they stay in time.
         var done: usize = 0;
         const ch: usize = @max(sv.dec.channels, 1);
         while (done < nf) {

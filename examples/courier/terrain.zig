@@ -1,4 +1,4 @@
-//! Draws rock masses as inked, slightly irregular shapes with a lit top rim (terrain.gd).
+//! Draws rock masses as inked, slightly irregular shapes with a lit top rim.
 //!
 //! What a rock, plank, beam or timber looks like is data: a `Terrain` component names a style file
 //! (`styles/rock_outpost.style`), and the palette, the textures and the shape parameters come from it.
@@ -308,7 +308,7 @@ pub const Terrain = struct {
                 const et = gfx.texture(st.lip);
                 cv.texRect(et, Rect.r(r.pos.x - 4, r.pos.y - 12, r.size.x + 8, et.h), true, st.lip_tint, false);
                 if (st.edge.len > 0 and r.end().y <= 28.0 and r.pos.y < 30.0) {
-                    // Godot compares pixel coordinates with tile numbers here, so this never fires.
+                    // This compares pixel coordinates with tile numbers, so it never holds.
                     const eb = gfx.texture(st.edge);
                     cv.texRect(eb, Rect.r(r.pos.x - 6, r.end().y - 22, r.size.x + 12, eb.h), true, st.lip_tint, false);
                 }
