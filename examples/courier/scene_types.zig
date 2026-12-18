@@ -5,7 +5,7 @@
 //! embedded copies, like render.zon.
 const std = @import("std");
 const builtin = @import("builtin");
-const e = @import("engine");
+const e = @import("enginex");
 const scene = e.scene;
 const comps = @import("components.zig");
 const enemy = @import("enemy.zig");

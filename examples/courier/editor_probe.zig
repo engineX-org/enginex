@@ -3,7 +3,7 @@
 //! world: saving without edits reproduces the file, edits and structural changes undo, Play runs
 //! the game and Stop brings the scene back. Writes only to `.zig-cache/editor_probe/`.
 const std = @import("std");
-const e = @import("engine");
+const e = @import("enginex");
 const editor = e.editor;
 const m = e.math;
 const Game = @import("game.zig").Game;

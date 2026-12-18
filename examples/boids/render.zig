@@ -4,11 +4,11 @@
 //! range once with `Canvas.reserveTris` and fills it from the worker pool, one slice of a chunk
 //! per job.
 const std = @import("std");
-const engine = @import("engine");
+const e = @import("enginex");
 const sim = @import("sim.zig");
 
-const ecs = engine.ecs;
-const gfx = engine.gfx;
+const ecs = e.ecs;
+const gfx = e.gfx;
 const Vertex = gfx.Vertex;
 const Position = sim.Position;
 const Velocity = sim.Velocity;

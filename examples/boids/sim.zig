@@ -14,11 +14,11 @@
 //! reads what another writes. Each system is timed by the scheduler (zones `sys.resize`,
 //! `sys.grid`, `sys.steer`, `sys.integrate`).
 const std = @import("std");
-const engine = @import("engine");
+const e = @import("enginex");
 const grid_mod = @import("grid.zig");
 
-const ecs = engine.ecs;
-const m = engine.math;
+const ecs = e.ecs;
+const m = e.math;
 const Vec2 = m.Vec2;
 const Grid = grid_mod.Grid;
 
@@ -92,8 +92,8 @@ pub fn resize(q: ecs.Query(.{*Position}), sim: ecs.ResMut(Sim), cmd: *ecs.Comman
     while (it.next()) |ch| {
         const ps = ch.slice(Position);
         const es = ch.entities();
-        for (ps, es) |*p, e| {
-            if (row >= keep) cmd.destroy(e) else p.p = p.p.mul(k);
+        for (ps, es) |*p, ent| {
+            if (row >= keep) cmd.destroy(ent) else p.p = p.p.mul(k);
             row += 1;
         }
     }

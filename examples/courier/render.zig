@@ -2,7 +2,7 @@
 //! the foreground layer and post-process parameters (game.gd _update_parallax and the
 //! various _draw callbacks).
 const std = @import("std");
-const e = @import("engine");
+const e = @import("enginex");
 const m = e.math;
 const gfx = e.gfx;
 const Vec2 = m.Vec2;

@@ -62,10 +62,25 @@ fn grew(old: usize, new: usize) void {
 var root_buf: [512]u8 = undefined;
 var root_len: usize = 0;
 
-/// Assets stay in the Godot project (`game/`) so both versions share one copy.
+/// Sets the folder `assetPath` resolves against.
 pub fn setAssetRoot(path: []const u8) void {
     @memcpy(root_buf[0..path.len], path);
     root_len = path.len;
+}
+
+/// Sets the asset root to the first of `candidates` (paths relative to the working directory) that
+/// holds the file `marker`. False, with the root unchanged, when none does. An example lists the
+/// folders its assets are in when it runs from the repository root, from its own folder and from
+/// `zig-out/bin`.
+pub fn findAssetRoot(candidates: []const []const u8, marker: []const u8) bool {
+    for (candidates) |dir| {
+        var buf: [1024]u8 = undefined;
+        const probe = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ dir, marker }, 0) catch continue;
+        if (!exists(probe)) continue;
+        setAssetRoot(dir);
+        return true;
+    }
+    return false;
 }
 
 /// The folder `assetPath` resolves against.
@@ -102,22 +117,9 @@ pub fn readFile(path: [:0]const u8) ?[]u8 {
     return mem;
 }
 
-var fallback_buf: [512]u8 = undefined;
-var fallback_len: usize = 0;
-
-/// A second folder `readAsset` tries when the file is not under the asset root (a 3D example that
-/// takes its models from an art folder and its fonts from the game's).
-pub fn setFallbackAssetRoot(path: []const u8) void {
-    @memcpy(fallback_buf[0..path.len], path);
-    fallback_len = path.len;
-}
-
 pub fn readAsset(rel: []const u8) ?[]u8 {
     var buf: [1024]u8 = undefined;
-    if (readFile(assetPath(&buf, rel))) |d| return d;
-    if (fallback_len == 0) return null;
-    const p = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ fallback_buf[0..fallback_len], rel }, 0) catch return null;
-    return readFile(p);
+    return readFile(assetPath(&buf, rel));
 }
 
 pub fn writeFile(path: [:0]const u8, data: []const u8) bool {

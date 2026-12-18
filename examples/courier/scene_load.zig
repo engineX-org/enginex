@@ -9,7 +9,7 @@
 //! so enemy ids and the sequence of random numbers are unchanged. Draw order at equal z follows the
 //! scene ids, which ascend in file order (draw_order.zig).
 const std = @import("std");
-const e = @import("engine");
+const e = @import("enginex");
 const m = e.math;
 const gfx = e.gfx;
 const ecs = e.ecs;

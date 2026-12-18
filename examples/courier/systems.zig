@@ -13,7 +13,7 @@
 //!                  heroPost, scarfStep, enemyPost   what the hero and enemies do with the move
 //!                  planks, bob, camera (engine), followCamera, emitters
 const std = @import("std");
-const e = @import("engine");
+const e = @import("enginex");
 const m = e.math;
 const ecs = e.ecs;
 const physics = e.physics;

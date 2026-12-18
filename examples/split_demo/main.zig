@@ -3,7 +3,7 @@
 //!
 //!   zig build split-demo -- [--shot=/abs/file.png] [--graph=examples/split_demo/split.zon]
 const std = @import("std");
-const e = @import("engine");
+const e = @import("enginex");
 const gfx = e.gfx;
 const m = e.math;
 const Color = m.Color;

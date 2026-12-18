@@ -1,6 +1,6 @@
 //! Courier's actions and their keyboard and gamepad bindings (game.gd _setup_input plus
 //! Godot's built-in ui_* actions).
-const e = @import("engine");
+const e = @import("enginex");
 const input = e.input;
 
 pub const Action = enum {

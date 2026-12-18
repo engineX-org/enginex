@@ -1,7 +1,7 @@
 //! Chapter I constants: the tile size, the enums the scene file uses and the unit conversions.
 //! The world itself (solids, rings, props, enemies, zones, camera regions) is in
 //! `scenes/chapter1.scene` and `prefabs/`; see scene_load.zig.
-const m = @import("engine").math;
+const m = @import("enginex").math;
 const Rect = m.Rect;
 const Vec2 = m.Vec2;
 

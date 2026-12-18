@@ -1,7 +1,7 @@
 //! Courier's scene file through the public scene API: it loads, every prefab it uses loads, and
 //! load then save gives the same bytes. Names start with "scene:" like the engine's scene tests.
 const std = @import("std");
-const e = @import("engine");
+const e = @import("enginex");
 const scene = e.scene;
 const ecs = e.ecs;
 const types = @import("scene_types.zig");

@@ -798,9 +798,9 @@ fn buildClip(a: std.mem.Allocator, src: *allowzero c.cgltf_animation, g: *c.cglt
 
 const testing = std.testing;
 
-pub const test_art = "/Users/talha/sandbox/sculta/poc_demo/godot/art/";
+pub const test_art = "examples/hero3d/assets/";
 
-/// Loads a file of the user's art folder for tests; null (test skipped) when the folder is absent.
+/// Loads a file of the hero3d example's assets for tests; null (test skipped) when the folder is absent.
 pub fn loadTestFile(name: []const u8) ?Model {
     var buf: [512]u8 = undefined;
     const p = std.fmt.bufPrintSentinel(&buf, "{s}{s}", .{ test_art, name }, 0) catch return null;
@@ -845,10 +845,6 @@ test "gltf: hero.glb has 3 meshes, a 45 joint skin and its clips" {
     defer md.deinit();
     try testing.expectEqual(@as(usize, 3), md.instances.len);
     try testing.expect(md.clips[md.clipIndex("Idle-loop").?].duration > 0.5);
-}
-
-test "gltf: hero_layered.glb has 7 meshes" {
-    try expectCounts("hero_layered.glb", 7, 45, &.{ "Idle-loop", "Run-loop" }, 10);
 }
 
 test "gltf: wolf.glb has a 36 joint skin and its clips" {

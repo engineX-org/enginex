@@ -386,12 +386,12 @@ pub fn rich(cv: ?*gfx.Canvas, rs: *const RichStyles, pos: Vec2, width: f32, s: [
 
 test "loading a font twice reuses its glyphs instead of baking new ones" {
     // Text drawing cannot be observed headless, so this checks the atlas directly.
-    fileio.setAssetRoot("../game");
+    fileio.setAssetRoot("src/testdata");
     gfx.headless = false;
     defer gfx.headless = true;
-    const a = loadFont("fonts/Cormorant.ttf");
+    const a = loadFont("fonts/Cinzel.ttf");
     const pen = .{ pen_x, pen_y };
-    const b = loadFont("fonts/Cormorant.ttf");
+    const b = loadFont("fonts/Cinzel.ttf");
     try std.testing.expect(a == b);
     try std.testing.expect(a.glyphs.count() > 0);
     try std.testing.expectEqual(pen, .{ pen_x, pen_y });

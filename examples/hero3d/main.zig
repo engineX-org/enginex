@@ -3,21 +3,22 @@
 //! props have colliders made from their models; the orbit camera keeps out of walls. The level is
 //! `hero3d.scene` with prefabs in `prefabs/`, so it is data.
 //!
-//!   zig build hero3d -- --assets=<art folder> [--res=1600x900] [--shot=/abs/file.png] [--lockstep]
+//!   zig build hero3d -- [--assets=<folder>] [--res=1600x900] [--shot=/abs/file.png] [--lockstep]
 //!   zig build hero3d -- --point-shadow-check             (window: shadows of two point lights darken the ground)
 //!   zig build hero3d -- --headless --selftest            (extraction, animation and first-frame checks)
 //!   zig build hero3d -- --headless --autopilot --seed=1 [--ticks=1800] [--workers=N]   (prints a trace)
 //!   zig build hero3d -- --headless --autopilot-check --seed=1 [--tick-hash=file] [--expect-hash=0x..] [--expect-state=0x..]   (two runs and 0 vs N workers give one trace; the file gets a line of subsystem hashes per tick)
-//!   zig build -Doptimize=ReleaseFast hero3d -- --assets=<art> --bench=out.json --frames=600
+//!   zig build -Doptimize=ReleaseFast hero3d -- --bench=out.json --frames=600
 //!
 //! Keys: WASD / left stick move, Space / A jump (coyote time, jump buffer), Shift / B dash, left mouse / X
 //! attack, mouse / right stick look, wheel zoom, F / Y first person, Tab mouse capture, G debug views,
 //! F3 profiler, Esc quit.
 //! Options: --view=orbit|fp --yaw=<rad> --pitch=<rad> --distance=<m> --hero-at=<x>,<z> --debug=<name>
 //! --cluster=cpu|gpu --no-shadows --no-vsync --scene=<file> --graph=<file> --report-startup --workers=<n>
-//! The art folder can also come from the HERO3D_ART environment variable.
+//! The assets are in `assets/` next to this file. `--assets=<folder>` or the HERO3D_ART environment variable
+//! points at another folder.
 const std = @import("std");
-const e = @import("engine");
+const e = @import("enginex");
 const game = @import("game.zig");
 const autopilot = @import("autopilot.zig");
 
@@ -318,8 +319,6 @@ fn artFromEnv() ?[]const u8 {
     return std.mem.span(p);
 }
 
-const default_art = "/Users/talha/sandbox/sculta/poc_demo/godot/art";
-
 /// `--autopilot-check`: the same seed twice, then with every worker count, must give one trace.
 fn autopilotCheck(args: []const [:0]const u8) u8 {
     const seed: u64 = argInt(args, "seed", 1);
@@ -397,12 +396,15 @@ pub fn main(init_: std.process.Init) !void {
         if (bad == 0) std.debug.print("hero3d: scene and prefabs are canonical\n", .{});
         std.process.exit(if (bad == 0) 0 else 1);
     }
-    const art = argValue(args, "assets") orelse (artFromEnv() orelse default_art);
-    e.fileio.setAssetRoot(art);
-    e.fileio.setFallbackAssetRoot(argValue(args, "fonts") orelse "../game");
-    if ((selftest or hasFlag(args, "autopilot-check") or hasFlag(args, "point-shadow-check")) and !e.fileio.assetExists("hero.glb")) {
-        std.debug.print("hero3d: skipped, no art folder (give --assets=<dir with hero.glb> or set HERO3D_ART)\n", .{});
-        return;
+    if (argValue(args, "assets") orelse artFromEnv()) |art| {
+        e.fileio.setAssetRoot(art);
+    } else if (!e.fileio.findAssetRoot(&.{ "examples/hero3d/assets", "assets", "../../examples/hero3d/assets" }, "hero.glb")) {
+        std.debug.print("hero3d: cannot find the assets (run from the repository root, pass --assets=<dir> or set HERO3D_ART)\n", .{});
+        std.process.exit(2);
+    }
+    if (!e.fileio.assetExists("hero.glb") or !e.fileio.assetExists("fonts/Cormorant.ttf")) {
+        std.debug.print("hero3d: the asset folder needs hero.glb and fonts/Cormorant.ttf\n", .{});
+        std.process.exit(2);
     }
     if (hasFlag(args, "autopilot-check")) std.process.exit(autopilotCheck(args));
     opt_spin = hasFlag(args, "spin");

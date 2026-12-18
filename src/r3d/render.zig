@@ -1331,7 +1331,7 @@ test "r3d: extraction culls, sorts front to back and groups equal meshes into on
     const was_headless = gfx.headless;
     gfx.headless = true;
     defer gfx.headless = was_headless;
-    fileio.setAssetRoot("/Users/talha/sandbox/sculta/poc_demo/godot/art");
+    fileio.setAssetRoot("examples/hero3d/assets");
     if (!fileio.assetExists("props/arch.glb")) return error.SkipZigTest;
     var w = try testWorld();
     defer w.deinit();
