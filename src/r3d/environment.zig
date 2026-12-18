@@ -1,0 +1,452 @@
+//! The `Environment` component (one per scene, like a world environment node) and the CPU half of
+//! image based lighting: the sky as an equirectangular image, its mip chain, the 9 spherical
+//! harmonics coefficients of diffuse ambient light, and the split-sum BRDF table.
+//!
+//! The sky is baked to an equirectangular HDR image whichever source it has. `ibl.zig` uploads it and
+//! prefilters it on the GPU; the sky pass draws it. Brightness settings (`energy`,
+//! `ambient_energy`, `reflection_energy`) are applied when drawing, so changing them rebakes nothing.
+//!
+//! Directions: world space, +Y up, -Z forward. The image maps `u` to the longitude of the direction,
+//! `atan2(x, -z)`, so the middle column looks along -Z, and `v` to the angle from +Y (row 0 is the
+//! zenith). `rotation_deg` turns the sky about +Y.
+const std = @import("std");
+const c = @import("cdeps");
+const m = @import("../math.zig");
+const m3 = @import("../math3d.zig");
+const fileio = @import("../fileio.zig");
+const hdr = @import("hdr.zig");
+
+const Vec3 = m3.Vec3;
+pub const Color = m.Color;
+
+pub const SkyKind = enum {
+    /// Three colours (zenith, horizon, ground) blended by a curve, plus the sun's disc.
+    procedural,
+    /// An equirectangular image: `.hdr` (Radiance RGBE), `.png` or `.jpg`.
+    panorama,
+};
+
+pub const AmbientMode = enum {
+    /// Diffuse light from the sky (spherical harmonics).
+    sky,
+    /// One flat colour.
+    color,
+    off,
+};
+
+/// What surrounds the scene: the sky behind it and the light the sky casts on it. A graph with a
+/// `sky` stage draws the sky and lights meshes from it; a graph without one ignores the component.
+/// The first enabled one found is used.
+pub const Environment = struct {
+    pub const scene_dims = .@"3d";
+    enabled: bool = true,
+    sky: SkyKind = .procedural,
+    /// Multiplies the sky seen directly, the sky's ambient light and its reflections.
+    energy: f32 = 1,
+
+    /// Straight up. Linear RGB.
+    zenith: Color = .{ .r = 0.14, .g = 0.3, .b = 0.7, .a = 1 },
+    horizon: Color = .{ .r = 0.55, .g = 0.68, .b = 0.85, .a = 1 },
+    ground: Color = .{ .r = 0.14, .g = 0.13, .b = 0.12, .a = 1 },
+    /// Below 1 the horizon colour stays near the horizon; above 1 it spreads towards the zenith.
+    curve: f32 = 0.3,
+    /// Angular radius of the sun's disc in degrees. The first `DirectionalLight` gives its direction
+    /// and colour; 0 draws no disc.
+    sun_size_deg: f32 = 1.2,
+    /// Radiance of the disc: the light's colour times its intensity, times this.
+    sun_energy: f32 = 10,
+
+    /// Asset path of the panorama.
+    panorama: []const u8 = "",
+    /// Turns the panorama about the vertical axis, in degrees.
+    rotation_deg: f32 = 0,
+
+    ambient: AmbientMode = .sky,
+    ambient_color: Color = .{ .r = 0.2, .g = 0.2, .b = 0.2, .a = 1 },
+    ambient_energy: f32 = 1,
+
+    reflections: bool = true,
+    reflection_energy: f32 = 1,
+
+    pub const scene_hints = .{
+        .energy = .{ .min = 0, .max = 8, .step = 0.02 },
+        .zenith = .{ .when = .{ .sky = .{.procedural} } },
+        .horizon = .{ .when = .{ .sky = .{.procedural} } },
+        .ground = .{ .when = .{ .sky = .{.procedural} } },
+        .curve = .{ .min = 0.02, .max = 4, .step = 0.01, .when = .{ .sky = .{.procedural} } },
+        .sun_size_deg = .{ .min = 0, .max = 20, .step = 0.05, .when = .{ .sky = .{.procedural} } },
+        .sun_energy = .{ .min = 0, .max = 400, .step = 0.5, .when = .{ .sky = .{.procedural} } },
+        .panorama = .{ .asset = .panorama, .when = .{ .sky = .{.panorama} } },
+        .rotation_deg = .{ .min = -360, .max = 360, .step = 0.5, .when = .{ .sky = .{.panorama} } },
+        .ambient_color = .{ .when = .{ .ambient = .{.color} } },
+        .ambient_energy = .{ .min = 0, .max = 8, .step = 0.02 },
+        .reflection_energy = .{ .min = 0, .max = 8, .step = 0.02, .when = .{ .reflections = .{true} } },
+    };
+};
+
+/// True when two settings bake to the same image: only these fields change what the GPU prefilters.
+pub fn sameBake(a: *const Environment, b: *const Environment) bool {
+    if (a.sky != b.sky) return false;
+    return switch (a.sky) {
+        .procedural => std.meta.eql(a.zenith, b.zenith) and std.meta.eql(a.horizon, b.horizon) and std.meta.eql(a.ground, b.ground) and a.curve == b.curve,
+        .panorama => std.mem.eql(u8, a.panorama, b.panorama) and a.rotation_deg == b.rotation_deg,
+    };
+}
+
+// ------------------------------------------------------------------------------ sky
+
+/// Procedural sky radiance towards `d` (unit length): the horizon colour at the horizon, the zenith
+/// colour overhead and the ground colour below, each reached along `curve`.
+pub fn proceduralSky(e: *const Environment, d: Vec3) [3]f32 {
+    const y = std.math.clamp(d.y, -1, 1);
+    const k = 1.0 / @max(e.curve, 0.01);
+    const t = 1.0 - std.math.pow(f32, 1.0 - @abs(y), k);
+    const far = if (y >= 0) e.zenith else e.ground;
+    return .{
+        e.horizon.r + (far.r - e.horizon.r) * t,
+        e.horizon.g + (far.g - e.horizon.g) * t,
+        e.horizon.b + (far.b - e.horizon.b) * t,
+    };
+}
+
+/// Direction of the centre of an equirect texel. `u` and `v` are in 0..1, `yaw` in radians.
+pub fn texelDirection(u: f32, v: f32, yaw: f32) Vec3 {
+    const lon = (u - 0.5) * (2 * std.math.pi) + yaw;
+    const th = v * std.math.pi;
+    const s = @sin(th);
+    return Vec3.v(s * @sin(lon), @cos(th), -s * @cos(lon));
+}
+
+pub const proc_w = 512;
+pub const proc_h = 256;
+/// Panoramas wider than this are halved until they fit.
+pub const max_panorama_w = 2048;
+
+/// A baked sky: the equirect mip chain as RGBA half floats (all levels packed, level 0 first), and the
+/// diffuse ambient light it casts.
+pub const Source = struct {
+    w: u32,
+    h: u32,
+    mips: u32,
+    rgba16: []u16,
+    sh: Sh,
+    /// Turns the lookups of shaders so the image sits as the settings say (`texelDirection`).
+    yaw: f32,
+
+    pub fn deinit(s: Source, gpa: std.mem.Allocator) void {
+        gpa.free(s.rgba16);
+    }
+};
+
+/// Bakes the sky the settings describe. A panorama that cannot be read gives null (the reason is
+/// printed): the caller keeps what it had.
+pub fn bake(gpa: std.mem.Allocator, e: *const Environment) ?Source {
+    switch (e.sky) {
+        .procedural => {
+            const px = gpa.alloc(f32, proc_w * proc_h * 3) catch return null;
+            defer gpa.free(px);
+            for (0..proc_h) |j| {
+                const v = (@as(f32, @floatFromInt(j)) + 0.5) / proc_h;
+                for (0..proc_w) |i| {
+                    const u = (@as(f32, @floatFromInt(i)) + 0.5) / proc_w;
+                    px[(j * proc_w + i) * 3 ..][0..3].* = proceduralSky(e, texelDirection(u, v, 0));
+                }
+            }
+            return buildSource(gpa, .{ .w = proc_w, .h = proc_h, .rgb = px }, 0) catch null;
+        },
+        .panorama => {
+            const img = loadPanorama(gpa, e.panorama) orelse return null;
+            defer img.deinit(gpa);
+            return buildSource(gpa, img, std.math.degreesToRadians(e.rotation_deg)) catch null;
+        },
+    }
+}
+
+/// Reads an `.hdr`, or a png or jpg (decoded from sRGB to linear), from the asset folder.
+pub fn loadPanorama(gpa: std.mem.Allocator, path: []const u8) ?hdr.Image {
+    if (path.len == 0) return null;
+    const bytes = fileio.readAsset(path) orelse {
+        std.debug.print("r3d: cannot read panorama '{s}'\n", .{path});
+        return null;
+    };
+    defer fileio.alloc.free(bytes);
+    if (hdr.looksLikeHdr(bytes)) {
+        return hdr.decode(gpa, bytes) catch |err| {
+            std.debug.print("r3d: cannot decode panorama '{s}': {s}\n", .{ path, @errorName(err) });
+            return null;
+        };
+    }
+    var w: c_int = 0;
+    var h: c_int = 0;
+    var comp: c_int = 0;
+    const px = c.stbi_load_from_memory(bytes.ptr, @intCast(bytes.len), &w, &h, &comp, 3) orelse {
+        std.debug.print("r3d: cannot decode panorama '{s}'\n", .{path});
+        return null;
+    };
+    defer c.stbi_image_free(px);
+    const n: usize = @intCast(w * h * 3);
+    const out = gpa.alloc(f32, n) catch return null;
+    for (out, px[0..n]) |*o, b| o.* = srgbToLinear(@as(f32, @floatFromInt(b)) / 255.0);
+    return .{ .w = @intCast(w), .h = @intCast(h), .rgb = out };
+}
+
+fn srgbToLinear(x: f32) f32 {
+    return if (x <= 0.04045) x / 12.92 else std.math.pow(f32, (x + 0.055) / 1.055, 2.4);
+}
+
+fn toHalf(x: f32) u16 {
+    const clamped = std.math.clamp(x, 0, 60000);
+    return @bitCast(@as(f16, @floatCast(clamped)));
+}
+
+/// Mip chain of `img` (starting no wider than `max_panorama_w`) as half floats, the spherical
+/// harmonics from a small level of it.
+pub fn buildSource(gpa: std.mem.Allocator, img: hdr.Image, yaw: f32) !Source {
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var levels: std.ArrayList(hdr.Image) = .empty;
+    var cur = img;
+    // Halve until it fits (the caller's image stays untouched).
+    while (cur.w > max_panorama_w) cur = try halve(arena, cur);
+    const base = cur;
+    try levels.append(arena, base);
+    while (cur.w > 1 or cur.h > 1) {
+        cur = try halve(arena, cur);
+        try levels.append(arena, cur);
+    }
+    var total: usize = 0;
+    for (levels.items) |l| total += @as(usize, l.w) * l.h * 4;
+    const out = try gpa.alloc(u16, total);
+    errdefer gpa.free(out);
+    var o: usize = 0;
+    var sh_level = levels.items[0];
+    for (levels.items) |l| {
+        for (0..@as(usize, l.w) * l.h) |i| {
+            out[o] = toHalf(l.rgb[i * 3]);
+            out[o + 1] = toHalf(l.rgb[i * 3 + 1]);
+            out[o + 2] = toHalf(l.rgb[i * 3 + 2]);
+            out[o + 3] = toHalf(1);
+            o += 4;
+        }
+        if (l.w >= 128) sh_level = l;
+    }
+    return .{ .w = base.w, .h = base.h, .mips = @intCast(levels.items.len), .rgba16 = out, .sh = project(sh_level, yaw), .yaw = yaw };
+}
+
+/// A level half the size (at least 1 x 1), each texel the mean of up to 2 x 2.
+fn halve(arena: std.mem.Allocator, src: hdr.Image) !hdr.Image {
+    const w = @max(src.w / 2, 1);
+    const h = @max(src.h / 2, 1);
+    const rgb = try arena.alloc(f32, @as(usize, w) * h * 3);
+    for (0..h) |y| for (0..w) |x| {
+        var acc = [3]f32{ 0, 0, 0 };
+        var n: f32 = 0;
+        for (0..2) |dy| for (0..2) |dx| {
+            const sx = @min(x * 2 + dx, src.w - 1);
+            const sy = @min(y * 2 + dy, src.h - 1);
+            const p = src.rgb[(sy * src.w + sx) * 3 ..][0..3];
+            acc[0] += p[0];
+            acc[1] += p[1];
+            acc[2] += p[2];
+            n += 1;
+        };
+        rgb[(y * w + x) * 3 ..][0..3].* = .{ acc[0] / n, acc[1] / n, acc[2] / n };
+    };
+    return .{ .w = w, .h = h, .rgb = rgb };
+}
+
+// ------------------------------------------------------------------------------ spherical harmonics
+
+/// Diffuse ambient light as 9 spherical harmonics coefficients per colour channel, already
+/// convolved with the cosine lobe: `evalSh(sh, n)` is the radiance a white diffuse surface facing
+/// `n` reflects, so a sky of constant radiance L gives L.
+pub const Sh = [9][3]f32;
+
+/// The real spherical harmonics basis up to l = 2 at unit direction `d`.
+pub fn shBasis(d: Vec3) [9]f32 {
+    return .{
+        0.282095,
+        0.488603 * d.y,
+        0.488603 * d.z,
+        0.488603 * d.x,
+        1.092548 * d.x * d.y,
+        1.092548 * d.y * d.z,
+        0.315392 * (3 * d.z * d.z - 1),
+        1.092548 * d.x * d.z,
+        0.546274 * (d.x * d.x - d.y * d.y),
+    };
+}
+
+/// Cosine lobe factor of each coefficient divided by pi.
+const sh_lobe = [9]f32{ 1, 2.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0, 0.25, 0.25, 0.25, 0.25, 0.25 };
+
+/// Projects an equirect image onto the basis, weighting each texel by its solid angle.
+pub fn project(img: hdr.Image, yaw: f32) Sh {
+    var acc: [9][3]f64 = @splat(@splat(0));
+    var weight: f64 = 0;
+    for (0..img.h) |j| {
+        const v = (@as(f32, @floatFromInt(j)) + 0.5) / @as(f32, @floatFromInt(img.h));
+        const dw: f64 = @sin(v * std.math.pi);
+        for (0..img.w) |i| {
+            const u = (@as(f32, @floatFromInt(i)) + 0.5) / @as(f32, @floatFromInt(img.w));
+            const b = shBasis(texelDirection(u, v, yaw));
+            const p = img.rgb[(j * img.w + i) * 3 ..][0..3];
+            weight += dw;
+            for (0..9) |k| for (0..3) |ch| {
+                acc[k][ch] += @as(f64, p[ch]) * b[k] * dw;
+            };
+        }
+    }
+    // The texels' weights sum to the sphere's area, 4 pi, up to the sampling error.
+    const norm = 4.0 * std.math.pi / weight;
+    var out: Sh = undefined;
+    for (0..9) |k| for (0..3) |ch| {
+        out[k][ch] = @floatCast(acc[k][ch] * norm * sh_lobe[k]);
+    };
+    return out;
+}
+
+/// What the shader does: the ambient radiance a white diffuse surface facing `n` reflects.
+pub fn evalSh(sh: Sh, n: Vec3) [3]f32 {
+    const b = shBasis(n);
+    var out = [3]f32{ 0, 0, 0 };
+    for (0..9) |k| for (0..3) |ch| {
+        out[ch] += sh[k][ch] * b[k];
+    };
+    return out;
+}
+
+// ------------------------------------------------------------------------------ BRDF table
+
+pub const brdf_size = 64;
+const brdf_samples = 128;
+
+fn hammersley(i: u32, n: u32) [2]f32 {
+    return .{ @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(n)), @as(f32, @floatFromInt(@bitReverse(i))) * 2.3283064365386963e-10 };
+}
+
+/// The split-sum scale and bias of the specular reflectance for `n.v` and perceptual roughness:
+/// F0 * scale + bias is the share of the prefiltered light a surface reflects.
+pub fn integrateBrdf(nv: f32, rough: f32) [2]f32 {
+    const a = @max(rough * rough, 1e-4);
+    const vx = @sqrt(1 - nv * nv);
+    const vz = nv;
+    var scale: f32 = 0;
+    var bias: f32 = 0;
+    for (0..brdf_samples) |i| {
+        const xi = hammersley(@intCast(i), brdf_samples);
+        const phi = 2 * std.math.pi * xi[0];
+        const cos_t = @sqrt((1 - xi[1]) / (1 + (a * a - 1) * xi[1]));
+        const sin_t = @sqrt(1 - cos_t * cos_t);
+        const hx = sin_t * @cos(phi);
+        const hz = cos_t;
+        const vh = vx * hx + vz * hz;
+        const lz = 2 * vh * hz - vz;
+        if (lz <= 0 or vh <= 0) continue;
+        const k = a / 2;
+        const gv = nv / (nv * (1 - k) + k);
+        const gl = lz / (lz * (1 - k) + k);
+        const g_vis = gv * gl * vh / @max(hz * nv, 1e-5);
+        const fc = std.math.pow(f32, 1 - vh, 5);
+        scale += (1 - fc) * g_vis;
+        bias += fc * g_vis;
+    }
+    return .{ scale / brdf_samples, bias / brdf_samples };
+}
+
+/// The table as RG half floats: x is n.v, y the perceptual roughness (texel centres).
+pub fn buildBrdfTable(gpa: std.mem.Allocator) ![]u16 {
+    const out = try gpa.alloc(u16, brdf_size * brdf_size * 2);
+    for (0..brdf_size) |j| for (0..brdf_size) |i| {
+        const nv = std.math.clamp((@as(f32, @floatFromInt(i)) + 0.5) / brdf_size, 0.001, 1);
+        const rough = (@as(f32, @floatFromInt(j)) + 0.5) / brdf_size;
+        const r = integrateBrdf(nv, rough);
+        out[(j * brdf_size + i) * 2] = toHalf(r[0]);
+        out[(j * brdf_size + i) * 2 + 1] = toHalf(r[1]);
+    };
+    return out;
+}
+
+// ------------------------------------------------------------------------------ tests
+
+const testing = std.testing;
+
+fn flatSky(col: Color) Environment {
+    return .{ .zenith = col, .horizon = col, .ground = col };
+}
+
+test "environment: a constant sky lights every normal with its own colour" {
+    // The public interface (a rendered frame) shows this only after the shader, the tonemap and 8 bit
+    // quantisation; the coefficients need an exact check of their own.
+    const col = Color{ .r = 0.8, .g = 0.4, .b = 0.1, .a = 1 };
+    const env = flatSky(col);
+    const src = bake(testing.allocator, &env).?;
+    defer src.deinit(testing.allocator);
+    const normals = [_]Vec3{ Vec3.v(0, 1, 0), Vec3.v(0, -1, 0), Vec3.v(1, 0, 0), Vec3.v(0, 0, -1), Vec3.v(0.6, 0.0, 0.8), Vec3.v(0.3, -0.5, 0.812403) };
+    for (normals) |n| {
+        const l = evalSh(src.sh, n.normalized());
+        try testing.expectApproxEqAbs(col.r, l[0], 2e-3);
+        try testing.expectApproxEqAbs(col.g, l[1], 2e-3);
+        try testing.expectApproxEqAbs(col.b, l[2], 2e-3);
+    }
+}
+
+test "environment: a sky lit from above lights up-facing normals most" {
+    // Same reason: exact numbers for the projection, which no pixel check pins down.
+    var env = flatSky(Color.black);
+    env.zenith = .{ .r = 1, .g = 1, .b = 1, .a = 1 };
+    env.horizon = Color.black;
+    env.curve = 1;
+    const src = bake(testing.allocator, &env).?;
+    defer src.deinit(testing.allocator);
+    const Case = struct { n: Vec3, min: f32, max: f32 };
+    const table = [_]Case{
+        .{ .n = Vec3.v(0, 1, 0), .min = 0.5, .max = 1.0 },
+        .{ .n = Vec3.v(1, 0, 0), .min = 0.1, .max = 0.35 },
+        .{ .n = Vec3.v(0, -1, 0), .min = -0.02, .max = 0.02 },
+    };
+    var prev: f32 = 2;
+    for (table) |cs| {
+        const l = evalSh(src.sh, cs.n);
+        try testing.expect(l[0] >= cs.min and l[0] <= cs.max);
+        try testing.expect(l[0] < prev);
+        prev = l[0];
+    }
+}
+
+test "environment: the source chain has every level and the bake settings decide a rebake" {
+    const env = Environment{};
+    const src = bake(testing.allocator, &env).?;
+    defer src.deinit(testing.allocator);
+    try testing.expectEqual(@as(u32, proc_w), src.w);
+    try testing.expectEqual(@as(u32, 10), src.mips);
+    var n: usize = 0;
+    var w: usize = src.w;
+    var h: usize = src.h;
+    for (0..src.mips) |_| {
+        n += w * h * 4;
+        w = @max(w / 2, 1);
+        h = @max(h / 2, 1);
+    }
+    try testing.expectEqual(n, src.rgba16.len);
+
+    var other = env;
+    other.energy = 3;
+    other.sun_energy = 5;
+    other.ambient = .color;
+    try testing.expect(sameBake(&env, &other));
+    other.horizon.r += 0.1;
+    try testing.expect(!sameBake(&env, &other));
+}
+
+test "environment: the split-sum table stays in range and grows with grazing angle" {
+    const head_on = integrateBrdf(0.95, 0.3);
+    const grazing = integrateBrdf(0.1, 0.3);
+    try testing.expect(head_on[0] > 0.8 and head_on[0] <= 1.0);
+    try testing.expect(head_on[1] < 0.1);
+    try testing.expect(grazing[1] > head_on[1]);
+    const rough = integrateBrdf(0.5, 1.0);
+    try testing.expect(rough[0] + rough[1] < 1.0 and rough[0] + rough[1] > 0.1);
+}

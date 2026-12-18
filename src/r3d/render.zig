@@ -31,6 +31,8 @@ const lights_mod = @import("lights.zig");
 const cluster = @import("cluster.zig");
 const shadow = @import("shadow.zig");
 const comps = @import("components.zig");
+const envm = @import("environment.zig");
+const ibl = @import("ibl.zig");
 
 const shd_pbr = @import("shd_pbr");
 const shd_depth = @import("shd_depth");
@@ -152,6 +154,8 @@ pub const Frame = struct {
     frustum: Frustum = undefined,
     n_lights: u32 = 0,
     sun: ?Sun = null,
+    /// The scene's `Environment` (the first enabled one), when it has one.
+    env: ?envm.Environment = null,
     n_spot_shadows: u32 = 0,
     spot_vp: [lights_mod.max_spot_shadows]Mat4 = @splat(Mat4.identity),
     spot_bias: [4]f32 = @splat(0),
@@ -377,6 +381,16 @@ fn gatherLights(worlds: []const *ecs.World, view: cam3d.View3D) void {
         gatherFrom(w, view, &n, &spot_ent, &n_spot, &point_pick);
     }
     finishLights(&spot_ent, n_spot, &point_pick, n);
+}
+
+fn gatherEnvironment(w: *ecs.World) void {
+    frame.env = null;
+    var it = w.query(.{envm.Environment}).chunks();
+    while (it.next()) |ch| {
+        for (ch.slice(envm.Environment)) |e| {
+            if (e.enabled and frame.env == null) frame.env = e;
+        }
+    }
 }
 
 /// A graph without a `point_shadows` pass gets none (a headless run keeps the choice, for checks).
@@ -606,6 +620,7 @@ fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32, ctx: ?*ecs.World) v
         resolveSystem(cw);
         gatherLights(&.{ w, cw }, view);
     } else gatherLights(&.{w}, view);
+    gatherEnvironment(w);
 
     // Entities, culled in parallel.
     const total = extract(w, &ents, view, alpha);
@@ -772,6 +787,7 @@ pub fn invalidatePipelines() void {
     if (shader_depth_skinned.id != 0) sg.destroyShader(shader_depth_skinned);
     shader_depth_static = .{};
     shader_depth_skinned = .{};
+    ibl.invalidatePipelines();
     if (gpu.compute_pipe.id != 0) {
         sg.destroyPipeline(gpu.compute_pipe);
         gpu.compute_pipe = .{};
@@ -854,6 +870,8 @@ fn pipeFor(key: PipeKey) sg.Pipeline {
 var sun_slot: ?u16 = null;
 var spot_slot: ?u16 = null;
 var point_slot: ?u16 = null;
+/// True when the active graph has a `sky` stage: only then does an `Environment` light the meshes.
+var sky_stage = false;
 var color_slot_format: sg.PixelFormat = .RGBA16F;
 var color_slot_samples: u8 = 1;
 /// Samples of the depth image the running depth pass draws into.
@@ -863,6 +881,7 @@ pub fn beginPrepare() void {
     sun_slot = null;
     spot_slot = null;
     point_slot = null;
+    sky_stage = false;
 }
 
 /// Builds the pipelines of one `scene3d` step when the graph is activated.
@@ -900,7 +919,13 @@ pub fn prepareStep(plan: *const pl.Plan, ss: pl.Scene3DStep, idx: usize) void {
                 gpu.compute_pipe = sg.makePipeline(.{ .compute = true, .shader = sh });
             }
         },
+        .sky => {
+            sky_stage = true;
+            ibl.ensureResources();
+            _ = ibl.skyPipeline(gfx.slotFormat(plan, ss.color.?.slot), gfx.slotSamples(plan, ss.color.?.slot));
+        },
         .opaque_pass, .transparent_pass => {
+            ibl.ensureResources();
             const fmt = gfx.slotFormat(plan, ss.color.?.slot);
             color_slot_format = fmt;
             color_slot_samples = gfx.slotSamples(plan, ss.color.?.slot);
@@ -928,6 +953,7 @@ pub fn uploadFrame() void {
     ensureGpu();
     const z = prof.zone("r3d.upload");
     defer z.end();
+    ibl.sync(if (sky_stage) (if (frame.env) |*e| e else null) else null);
     if (inst_rows.items.len > 0) {
         const bytes = inst_rows.items.len * 48;
         sg.writeBufferTransient(.{ .src = .{ .data = .{ .ptr = inst_rows.items.ptr, .size = bytes } }, .dst = .{ .buffer = gpu.inst_buf[view_set] }, .size = bytes });
@@ -1045,6 +1071,17 @@ fn frameBlock(ss: pl.Scene3DStep, color_size: [2]i32) shd_pbr.SysFsFrame {
     f.cluster = .{ v.near, v.far, @log(v.far / v.near), @floatFromInt(frame.n_lights) };
     f.ambient_sky = .{ env.ambient_sky.r, env.ambient_sky.g, env.ambient_sky.b, 1 };
     f.ambient_ground = .{ env.ambient_ground.r, env.ambient_ground.g, env.ambient_ground.b, 1 };
+    if (ibl.active) if (frame.env) |e| {
+        const mode: f32 = switch (e.ambient) {
+            .sky => 1,
+            .color => 2,
+            .off => 3,
+        };
+        f.env_mode = .{ mode, if (e.reflections) e.energy * e.reflection_energy else 0, @floatFromInt(ibl.levels - 1), 0 };
+        const k = e.energy * e.ambient_energy;
+        f.env_color = .{ e.ambient_color.r * e.ambient_energy, e.ambient_color.g * e.ambient_energy, e.ambient_color.b * e.ambient_energy, 0 };
+        for (0..9) |i| f.env_sh[i] = .{ ibl.sh[i][0] * k, ibl.sh[i][1] * k, ibl.sh[i][2] * k, 0 };
+    };
     f.sun_dir = .{ 0, 1, 0, 0 };
     f.sun_params = .{ 0.0005, 1.5, 4096, @floatFromInt(@intFromEnum(env.debug)) };
     if (frame.sun) |s| {
@@ -1254,6 +1291,10 @@ fn runMeshPass(plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2]*const DrawLi
             if (spot_slot != null and r == spot_slot.?) bind.views[shd_pbr.VIEW_sys_spot_shadow] = gfx.slotTexture(r);
             if (point_slot != null and r == point_slot.?) bind.views[shd_pbr.VIEW_sys_point_shadow] = gfx.slotTexture(r);
         }
+        bind.views[shd_pbr.VIEW_sys_env_tex] = ibl.mapView();
+        bind.views[shd_pbr.VIEW_sys_brdf_tex] = ibl.lutView();
+        bind.samplers[shd_pbr.SMP_sys_env_smp] = ibl.mapSampler();
+        bind.samplers[shd_pbr.SMP_sys_lut_smp] = ibl.lutSampler();
         bind.samplers[shd_pbr.SMP_smp] = gpu.smp_material;
         bind.samplers[shd_pbr.SMP_sys_fetch_smp] = gpu.smp_fetch;
         bind.samplers[shd_pbr.SMP_sys_shadow_smp] = gpu.smp_shadow;
@@ -1267,6 +1308,45 @@ fn runMeshPass(plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2]*const DrawLi
         stats.draws += 1;
         stats.instances += b.count;
     };
+    sg.endPass();
+}
+
+/// Draws the sky behind what the mesh passes drew. Without an active environment the pass runs only
+/// when it clears a target or carries the multisample resolve.
+fn runSkyPass(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
+    const cu = ss.color.?;
+    const du = ss.depth.?;
+    const env_ptr: ?*const envm.Environment = if (ibl.active and frame.env != null) &frame.env.? else null;
+    if (env_ptr == null and cu.clear == null and du.clear == null and !cu.resolve) return;
+    const size = gfx.slotSize(cu.slot);
+    const samples = gfx.slotSamples(plan, cu.slot);
+    var pa = sg.PassAction{};
+    pa.colors[0] = if (cu.clear) |cc|
+        .{ .load_action = .CLEAR, .clear_value = .{ .r = cc[0], .g = cc[1], .b = cc[2], .a = cc[3] } }
+    else
+        .{ .load_action = .LOAD };
+    pa.depth = depthAction(du).depth;
+    var at = sg.Attachments{};
+    at.colors[0] = gfx.slotAttachment(cu.slot);
+    if (samples > 1 and cu.resolve) {
+        at.resolves[0] = gfx.slotResolve(cu.slot);
+        pa.colors[0].store_action = .DONTCARE;
+    }
+    at.depth_stencil = gfx.slotAttachment(du.slot);
+    sg.beginPass(.{ .action = pa, .attachments = at });
+    sg.applyViewport(0, 0, size[0], size[1], gfx.originTopLeft());
+    if (env_ptr) |e| {
+        sg.applyPipeline(ibl.skyPipeline(gfx.slotFormat(plan, cu.slot), samples));
+        const vm = frame.view_m.m;
+        ibl.drawSky(e, .{
+            .right = Vec3.v(vm[0], vm[4], vm[8]),
+            .up = Vec3.v(vm[1], vm[5], vm[9]),
+            .forward = Vec3.v(-vm[2], -vm[6], -vm[10]),
+            .tan_x = 1.0 / frame.proj.m[0],
+            .tan_y = 1.0 / frame.proj.m[5],
+            .height = @floatFromInt(size[1]),
+        }, if (frame.sun) |s| .{ .to_sun = s.to_sun, .color = s.color } else null);
+    }
     sg.endPass();
 }
 
@@ -1286,12 +1366,14 @@ pub fn runStep(plan: *const pl.Plan, ss: pl.Scene3DStep, step_index: usize, g: G
             const size = gfx.slotSize(ss.color.?.slot);
             runMeshPass(plan, ss, .{ &camera_transparent, &context_transparent }, size);
         },
+        .sky => runSkyPass(plan, ss),
     }
 }
 
 /// Frees what the renderer allocated (tests, shutdown).
 pub fn shutdown() void {
     invalidatePipelines();
+    ibl.shutdown();
     camera_opaque.items.deinit(alloc);
     camera_opaque.batches.deinit(alloc);
     camera_transparent.items.deinit(alloc);

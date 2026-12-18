@@ -669,6 +669,27 @@ test "rendergraph: a 3D frame with a multisampled colour and depth target resolv
     try std.testing.expectEqual(@as(u8, 4), b.plan.slots[steps[1].data.scene3d.depth.?.slot].samples);
 }
 
+const sky_pass = ".{ .name = \"sky\", .kind = .{ .scene3d = .{ .stage = .sky, .color = \"hdr\", .depth = \"depth\" } } },\n        .{ .name = \"transparent\",";
+
+test "rendergraph: a sky stage draws into the colour and depth of the mesh passes and does not own the resolve" {
+    const text = try with3d(".{ .name = \"transparent\",", sky_pass);
+    defer gpa.free(text);
+    var d: schema.Diag = .{};
+    var b = try build3d(text, &d);
+    defer b.deinit();
+    const steps = b.plan.steps;
+    try std.testing.expectEqual(schema.Stage3D.sky, steps[3].data.scene3d.stage);
+    try std.testing.expect(!steps[3].data.scene3d.color.?.resolve);
+    try std.testing.expect(steps[4].data.scene3d.color.?.resolve);
+    try std.testing.expectEqual(steps[2].data.scene3d.color.?.slot, steps[3].data.scene3d.color.?.slot);
+    try std.testing.expectEqual(steps[2].data.scene3d.depth.?.slot, steps[3].data.scene3d.depth.?.slot);
+}
+
+test "rendergraph: a sky stage needs a colour target and refuses a material" {
+    try expectRejected3d(".{ .name = \"transparent\",", ".{ .name = \"sky\", .kind = .{ .scene3d = .{ .stage = .sky, .depth = \"depth\" } } },\n        .{ .name = \"transparent\",", "passes[3] 'sky'");
+    try expectRejected3d(".{ .name = \"transparent\",", ".{ .name = \"sky\", .kind = .{ .scene3d = .{ .stage = .sky, .color = \"hdr\", .depth = \"depth\", .material = \"mesh\" } } },\n        .{ .name = \"transparent\",", "stage sky draws with its own shader");
+}
+
 test "rendergraph: a disabled last pass moves the resolve to the pass before it" {
     const text = try with3d(".{ .name = \"transparent\",", ".{ .name = \"transparent\", .enabled = false,");
     defer gpa.free(text);

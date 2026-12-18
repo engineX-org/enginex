@@ -117,11 +117,17 @@ pub const Stage3D = enum {
     opaque_pass,
     /// Blended meshes, back to front, into `color`; depth is tested, not written.
     transparent_pass,
+    /// The sky of the scene's `Environment` into `color`, in the pixels the meshes drawn so far left
+    /// at the far plane of `depth`: put it after `opaque_pass`, with the same `color` and `depth`. It
+    /// replaces the target's clear colour there. A graph with this stage also lights its meshes from
+    /// the environment (ambient and reflections); a graph without it, or a scene without an
+    /// `Environment`, renders as before.
+    sky,
 };
 
 pub const Scene3DPass = struct {
     stage: Stage3D,
-    /// The colour target of `opaque_pass` and `transparent_pass`.
+    /// The colour target of `opaque_pass`, `transparent_pass` and `sky`.
     color: []const u8 = "",
     /// The depth target every stage but `light_binning` draws into or tests against.
     depth: []const u8 = "",

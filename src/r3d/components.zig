@@ -7,6 +7,7 @@ const tr = @import("../transform.zig");
 const anim = @import("anim.zig");
 const lights = @import("lights.zig");
 const camera3d = @import("camera3d.zig");
+const environment = @import("environment.zig");
 const ecs = @import("../ecs/ecs.zig");
 
 pub const Transform3D = tr.Transform3D;
@@ -14,6 +15,7 @@ pub const Animator = anim.Animator;
 pub const DirectionalLight = lights.DirectionalLight;
 pub const PointLight = lights.PointLight;
 pub const SpotLight = lights.SpotLight;
+pub const Environment = environment.Environment;
 pub const Camera3D = camera3d.Camera3D;
 pub const ThirdPersonOrbit = camera3d.ThirdPersonOrbit;
 pub const FirstPerson = camera3d.FirstPerson;
@@ -55,6 +57,7 @@ pub const scene_components = .{
     DirectionalLight,
     PointLight,
     SpotLight,
+    Environment,
     Camera3D,
     ThirdPersonOrbit,
     FirstPerson,

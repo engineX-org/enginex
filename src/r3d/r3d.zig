@@ -10,6 +10,10 @@ pub const assets = @import("assets.zig");
 pub const collider = @import("collider.zig");
 pub const components = @import("components.zig");
 pub const render = @import("render.zig");
+pub const environment = @import("environment.zig");
+pub const hdr = @import("hdr.zig");
+pub const ibl = @import("ibl.zig");
+pub const Environment = environment.Environment;
 pub const MeshRenderer = components.MeshRenderer;
 pub const DirectionalLight = lights.DirectionalLight;
 pub const PointLight = lights.PointLight;
@@ -31,6 +35,8 @@ test {
     _ = collider;
     _ = assets;
     _ = render;
+    _ = environment;
+    _ = hdr;
     _ = @import("scene_test.zig");
 }
 

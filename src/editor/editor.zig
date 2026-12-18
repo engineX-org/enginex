@@ -128,6 +128,8 @@ fn hookShutdown(ctx: *anyopaque) void {
     e.style_files.deinit(e.gpa);
     for (e.textures.items) |s| e.gpa.free(s);
     e.textures.deinit(e.gpa);
+    for (e.panoramas.items) |s| e.gpa.free(s);
+    e.panoramas.deinit(e.gpa);
     e.tab_cams.deinit(e.gpa);
     e.tab_cams3.deinit(e.gpa);
     e.hits3.deinit(e.gpa);

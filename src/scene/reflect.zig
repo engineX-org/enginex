@@ -31,7 +31,7 @@ const Writer = std.Io.Writer;
 pub const Entity = ecs.Entity;
 
 /// What a string field names. `data` is a data file (`data.zig`) that the editor can open in place.
-pub const AssetKind = enum { texture, sound, font, data, other };
+pub const AssetKind = enum { texture, sound, font, data, other, panorama };
 
 /// How a field is shown and edited.
 pub const Kind = enum { bool, int, float, @"enum", vec2, vec3, quat, color, rect, entity, string, array, slice, optional, @"struct", @"union", void };
