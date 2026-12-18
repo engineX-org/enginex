@@ -120,7 +120,8 @@ fn uploadSource(src: envm.Source) void {
     g.src_yaw = src.yaw;
 }
 
-/// One draw per level of the prefiltered map.
+/// One draw per level of the prefiltered map. Vulkan tracks one access state per image, and a pass
+/// that does not load discards every level, so the later levels load to keep the earlier ones.
 fn prefilter() void {
     ensureMap();
     const pipe = filterPipe();
@@ -128,7 +129,8 @@ fn prefilter() void {
         const w: i32 = @max(map_w >> @intCast(k), 1);
         const h: i32 = @max(map_h >> @intCast(k), 1);
         var pa = sg.PassAction{};
-        pa.colors[0] = .{ .load_action = .DONTCARE, .store_action = .STORE };
+        const keep = k > 0 and sg.queryBackend() == .VULKAN;
+        pa.colors[0] = .{ .load_action = if (keep) .LOAD else .DONTCARE, .store_action = .STORE };
         var at = sg.Attachments{};
         at.colors[0] = g.map_att[k];
         sg.beginPass(.{ .action = pa, .attachments = at });
