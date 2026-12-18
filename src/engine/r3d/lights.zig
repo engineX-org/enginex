@@ -35,7 +35,7 @@ pub const PointLight = struct {
     enabled: bool = true,
     /// Casts omnidirectional shadows when the render graph has a `point_shadows` pass. At most
     /// `max_point_shadows` lights per frame get them, the nearest first.
-    cast_shadows: bool = false,
+    cast_shadows: bool = true,
     /// Depth bias in metres along the face axis the fragment falls on.
     depth_bias: f32 = 0.03,
 };
@@ -48,7 +48,7 @@ pub const SpotLight = struct {
     inner_deg: f32 = 20,
     outer_deg: f32 = 32,
     enabled: bool = true,
-    cast_shadows: bool = false,
+    cast_shadows: bool = true,
     depth_bias: f32 = 0.004,
 };
 

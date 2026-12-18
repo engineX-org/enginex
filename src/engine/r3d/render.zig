@@ -1414,7 +1414,7 @@ test "r3d: point shadows go to the nearest shadowed lights, at most the budget, 
         // A caster under each light.
         _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(0.5, 0.5, z), .scale = Vec3.v(0.5, 0.5, 0.5) }, MeshRenderer{ .mesh = "builtin:cube" } });
     }
-    _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(0, 2, -1.5) }, comps.PointLight{ .range = 20 } });
+    _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(0, 2, -1.5) }, comps.PointLight{ .range = 20, .cast_shadows = false } });
     w.update(1.0 / 60.0);
     w.update(1.0 / 60.0);
 
