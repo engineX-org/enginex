@@ -136,6 +136,10 @@ pub const Editor = struct {
     /// Tab changes the tab bar asked for; they run at the start of the next frame.
     tab_switch: ?usize = null,
     tab_close: ?usize = null,
+    /// A file to open and a new scene to start, asked for from inside a panel (`tabs.request`).
+    tab_open: [256]u8 = undefined,
+    tab_open_len: usize = 0,
+    tab_new: bool = false,
     /// The active tab changed from outside the bar: the bar selects it once.
     tab_sync: bool = false,
     /// A component the Inspector scrolls to once (the scripted session uses it).

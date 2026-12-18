@@ -300,7 +300,7 @@ fn openSceneMenu(ed: *Editor, sid: u32) void {
         const label = ig.labelf(&lb, "{s}{s}###file{d}", .{ path, if (here) "  (this tab)" else "", i });
         if (c.igMenuItemEx(label.ptr, null, false, doc.editable())) picked = i;
     }
-    if (picked) |i| ed.report("open scene", tabs.openSceneOf(ed, sid, i));
+    if (picked) |i| tabs.request(ed, files.slice()[i]);
 }
 
 // ---------------------------------------------------------------------------- assets
@@ -350,7 +350,7 @@ pub fn assets(ed: *Editor) void {
     if (!can_add) c.igEndDisabled();
     c.igSameLine();
     if (sel_path == null or !ed.doc.editable()) c.igBeginDisabled(true);
-    if (c.igButton("Open")) tabs.open(ed, sel_path.?);
+    if (c.igButton("Open")) tabs.request(ed, sel_path.?);
     if (sel_path == null or !ed.doc.editable()) c.igEndDisabled();
     c.igSameLine();
     ig.textColoredf(dim, "{s}   double click opens a tab; drag a scene into the Scene view or the Hierarchy", .{ed.opts.source_dir});
@@ -378,7 +378,7 @@ pub fn assets(ed: *Editor) void {
         const label = ig.labelf(&lb, "{s}{s}", .{ name, if (is_open) "   (open)" else "" });
         if (c.igSelectableEx(label.ptr, sel == i, c.ImGuiSelectableFlags_AllowDoubleClick, ig.v2(0, 0))) {
             ed.selected_asset = i;
-            if (c.igIsMouseDoubleClicked(0) and ed.doc.editable()) tabs.open(ed, path);
+            if (c.igIsMouseDoubleClicked(0) and ed.doc.editable()) tabs.request(ed, path);
         }
         if (c.igBeginDragDropSource(0)) {
             var pb: [256]u8 = @splat(0);

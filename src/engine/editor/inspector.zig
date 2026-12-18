@@ -202,7 +202,7 @@ fn instanceButtons(ed: *Editor, sid: u32, path: []const u8, editable: bool) void
     if (c.igSmallButton("Revert to scene file")) ed.report("revert to scene file", doc.revertInstance(sid));
     if (c.igIsItemHovered(0)) c.igSetTooltip("Drop every override of this instance (its position stays).");
     if (!editable) c.igEndDisabled();
-    if (c.igSmallButton("Open scene in a tab")) tabs.open(ed, path);
+    if (c.igSmallButton("Open scene in a tab")) tabs.request(ed, path);
     if (c.igIsItemHovered(0)) c.igSetTooltip("Open the scene file in its own tab.");
 }
 
