@@ -1,14 +1,16 @@
 // The 3D frame of {{name}}: the shadow atlases of the sun, the spot lights and the point lights, a
-// depth prepass, light binning, lit opaque and blended meshes into an HDR target, then the tonemap
-// onto the window with the HUD on top.
+// depth prepass, light binning, lit opaque and blended meshes into a 4x multisampled HDR target,
+// then the tonemap into an LDR target and FXAA (off) onto the window with the HUD on top. Set the
+// `samples` of hdr and depth to 1 to turn MSAA off, and remove `.enabled = false` for FXAA.
 .{
     .layers = .{.{ .name = "hud" }},
     .targets = .{
         .{ .name = "sun_shadow", .format = .depth, .size = .{ 4096, 4096 }, .clear = .{ 1, 0, 0, 0 }, .note = "Four cascades of the sun, a 2 x 2 atlas." },
         .{ .name = "spot_shadow", .format = .depth, .size = .{ 2048, 2048 }, .clear = .{ 1, 0, 0, 0 }, .note = "Shadow maps of up to four spot lights, a 2 x 2 atlas." },
         .{ .name = "point_shadow", .format = .depth, .size = .{ 3072, 2048 }, .clear = .{ 1, 0, 0, 0 }, .note = "Six faces of up to four point lights, a 6 x 4 grid of 512 texel tiles." },
-        .{ .name = "depth", .format = .depth, .clear = .{ 1, 0, 0, 0 } },
-        .{ .name = "hdr", .format = .rgba16f, .clear = .{ 0.05, 0.07, 0.11, 1 } },
+        .{ .name = "depth", .format = .depth, .samples = 4, .clear = .{ 1, 0, 0, 0 }, .note = "Multisampled like hdr. A depth buffer is not resolved: nothing reads it." },
+        .{ .name = "hdr", .format = .rgba16f, .samples = 4, .clear = .{ 0.05, 0.07, 0.11, 1 }, .note = "4x multisampled. The tonemap reads the resolved image." },
+        .{ .name = "ldr", .note = "The tonemapped, sRGB encoded image that FXAA reads." },
     },
     .passes = .{
         .{ .name = "sun_shadow", .kind = .{ .scene3d = .{ .stage = .sun_shadow, .depth = "sun_shadow" } } },
@@ -18,6 +20,7 @@
         .{ .name = "light_binning", .kind = .{ .scene3d = .{ .stage = .light_binning } } },
         .{ .name = "opaque", .kind = .{ .scene3d = .{ .stage = .opaque_pass, .color = "hdr", .depth = "depth", .reads = .{ "sun_shadow", "spot_shadow", "point_shadow" }, .material = "materials/pbr.material" } } },
         .{ .name = "transparent", .kind = .{ .scene3d = .{ .stage = .transparent_pass, .color = "hdr", .depth = "depth", .reads = .{ "sun_shadow", "spot_shadow", "point_shadow" }, .material = "materials/pbr.material" } } },
-        .{ .name = "tonemap", .kind = .{ .present = .{ .material = "materials/tonemap.material", .inputs = .{.{ .slot = "hdr", .target = "hdr" }}, .layers = .{"hud"} } } },
+        .{ .name = "tonemap", .kind = .{ .fullscreen = .{ .material = "materials/tonemap.material", .inputs = .{.{ .slot = "hdr", .target = "hdr" }}, .target = "ldr" } } },
+        .{ .name = "fxaa", .enabled = false, .note = "Off: the pass copies ldr to the window. FXAA works on the tonemapped image, so it sits after the tonemap.", .kind = .{ .present = .{ .effect = "fxaa", .inputs = .{.{ .slot = "src", .target = "ldr" }}, .layers = .{"hud"} } } },
     },
 }
