@@ -1820,10 +1820,10 @@ is greyed with that reason.
 
 | Fog | GPU ms | Over analytic |
 |---|---|---|
-| analytic distance fog (`hero3d.zon`) | 4.71 | 0 |
-| volumetric, 96 x 54 x 48 | 5.01 | +0.30 |
-| volumetric, 160 x 90 x 64 (default) | 5.57 | +0.86 |
-| volumetric, 240 x 135 x 96 | 7.74 | +3.04 |
+| analytic distance fog (`hero3d.zon`) | 4.66 | 0 |
+| volumetric, 96 x 54 x 48 | 5.05 | +0.39 |
+| volumetric, 160 x 90 x 64 (default) | 5.66 | +1.00 |
+| volumetric, 240 x 135 x 96 | 7.81 | +3.15 |
 
 The cost is the cells: it goes with width times height times depth, and the lookups in the lit
 passes are a few instructions per pixel.
