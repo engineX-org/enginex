@@ -232,7 +232,7 @@ composite, foreground, post, a four level glow chain, then the window and the HU
 | Field | Meaning |
 |---|---|
 | `layers` | Names the game draws into. List order gives the bit in `Camera2D.layer_mask`. `.per_output = true` gives each output its own canvas. |
-| `targets` | `format` (`rgba8`, `rgba16f`, `rgba32f`, `r8`, `rg8`, `r16f`, `rg16f`), `scale` of the output size (default 1.0) or fixed `size = .{ w, h }`, optional `clear`. |
+| `targets` | `format` (`rgba8`, `rgba16f`, `rgba32f`, `r8`, `rg8`, `r16f`, `rg16f`), `scale` of the output size (default 1.0) or fixed `size = .{ w, h }`, optional `clear`, `samples` (1, 2, 4 or 8, default 1: see "Antialiasing"). |
 | `canvas` pass | Draws a layer into 1 target, or 2 for the lit world (colour and lit mask). `space` is `.screen` or `.world` (the view of the output). |
 | `lights` pass | Draws `gfx.lights` and `gfx.occluders` additively into a target. |
 | `fullscreen` pass | Runs an effect over a target. `inputs` bind targets to the effect's texture slots. `set` gives initial uniform values. `blend` overrides the effect's blend. |
@@ -258,6 +258,7 @@ Built-in effects:
 | `bloom_down` | `texel`, `bright_pass` |
 | `bloom_blur` | `dir` (a direction, divided by the input size) |
 | `bloom_final` | `intensity` (glow strength) |
+| `fxaa` | `subpix`, `edge_threshold`, `edge_threshold_min`, `search_steps` (see "Antialiasing") |
 | `fog` | inline only, see below |
 
 `Canvas.effect(id, params)` runs an inline effect over the canvas at that point
@@ -395,6 +396,58 @@ overrides it. Compiling blocks the frame for about 0.2 s. Limits: a `.glsl` file
 has at most 4 programs, 3 uniform blocks per program, and its uniforms sit
 directly in `@vs`/`@fs`; a program that is new (no effect, no material) is
 registered for materials to name.
+
+### Antialiasing
+
+Two options, each opt-in in the graph file, for 2D and 3D games.
+
+**MSAA.** A target with `.samples = 4` is multisampled. `canvas` and `scene3d` passes draw into it;
+`fullscreen` and `lights` passes cannot (a clear message names the pass and target). The graph has no
+explicit resolve. A multisampled colour target is resolved into a single-sample image at the end of the
+last pass that draws into it, and every pass that reads the target (`inputs`, a `present` pass) sees
+that image, so what a reader gets is always single-sample. When no pass reads the target there is no
+resolve. A pass that is switched off in the editor does not count as the last one. Passes that draw
+together must agree: the colour and depth of a mesh pass, and the targets of one canvas pass, have the
+same count, and the panel moves them together.
+
+```zig
+.targets = .{
+    .{ .name = "depth", .format = .depth, .samples = 4, .clear = .{ 1, 0, 0, 0 } },
+    .{ .name = "hdr", .format = .rgba16f, .samples = 4, .clear = .{ 0.05, 0.07, 0.11, 1 } },
+    .{ .name = "ldr" },
+},
+```
+
+Depth cannot be resolved (sokol has no depth resolve), so a multisampled `depth` target is an
+attachment only: the depth prepass and the mesh passes draw and test against it, and no pass may read
+it. A pass that needs to sample depth gets its own single-sample `depth` target, written by a second
+`depth_prepass`, instead of a copy of the multisampled one. Nothing in the engine samples scene depth
+today (the clustered lighting bins from the light list), so hero3d has only the multisampled one.
+Shadow maps stay single-sample, and the graph refuses a count above 1 on them.
+
+The count is lowered to what the backend supports: Metal and OpenGL are asked
+(`supportsTextureSampleCount`, `GL_MAX_SAMPLES`), Vulkan reads the device limits, and D3D11 is taken to
+give 8. A format the backend cannot multisample falls back to 1. The Targets list of the Render Graph
+panel shows both numbers when they differ.
+
+**FXAA.** The `fxaa` effect is FXAA 3.11 in the quality variant (Timothy Lottes' algorithm, written
+for this engine from the published description): luma edge detection, a sub-pixel blend and a search
+along the edge. It works on the final LDR image, so it sits after the tonemap and before the HUD:
+the tonemap is a `fullscreen` pass into an LDR target and `fxaa` is the `present` pass that reads it
+and draws the HUD layers on top, which stay sharp. Settings: `subpix` (0 to 1, default 0.75),
+`edge_threshold` (0.063 to 0.333, default 0.166), `edge_threshold_min` (default 0.0833) and
+`search_steps` (1 to 12, default 12). `.enabled = false` on the pass switches it off; the pass then
+copies its input, so the window is never black. The Render Graph panel has a switch for it.
+
+```zig
+.{ .name = "tonemap", .kind = .{ .fullscreen = .{ .material = "materials/tonemap.material", .inputs = .{.{ .slot = "hdr", .target = "hdr" }}, .target = "ldr" } } },
+.{ .name = "fxaa", .kind = .{ .present = .{ .effect = "fxaa", .inputs = .{.{ .slot = "src", .target = "ldr" }}, .layers = .{"hud"} } } },
+```
+
+MSAA smooths the edges of geometry only; FXAA also smooths shader edges and alpha cut-outs but
+softens fine texture detail a little. Use both, either, or neither. The 3D init template has 4x MSAA
+and an FXAA pass that is off; the 2D template has FXAA on and no MSAA. A custom effect gets the same
+switch with `EffectDesc.bypass = true` and a uniform field of kind `enabled`.
 
 ### Render graph file
 
@@ -937,7 +990,7 @@ goes back.
 | Style | The style file chosen in the Assets panel: its fields, Save and Revert |
 | Console | The editor's messages, scene load warnings and errors, and sokol's log |
 | Profiler | `enginex.profiler` data: frame times, GPU time, the busiest zones |
-| Render Graph | The passes in order with an on switch each (a disabled pass skips its drawing, its target is still cleared), the settings of the selected pass (the fields of its effect, or the parameters of its material with sliders and colour pickers, live), Save graph (`render.zon`) and Save material, and a target viewer: any render target as the frame left it, with channel select (RGB, R, G, B, A) and exposure in EV for float targets. Shader hot reload messages go to the Console and a toast. A tab next to Profiler; `editor/graph_panel.zig` |
+| Render Graph | The passes in order with an on switch each (a disabled pass skips its drawing, its target is still cleared), the settings of the selected pass (the fields of its effect, or the parameters of its material with sliders and colour pickers, live), Save graph (`render.zon`) and Save material, and a Targets list with a samples selector (1x, 2x, 4x, 8x) for each target, and a target viewer: any render target as the frame left it, or `(output)`, the final image of the view, with channel select (RGB, R, G, B, A) and exposure in EV for float targets. The viewer draws even when no view panel is visible, so it follows every edit at once. The FXAA pass has a switch and sliders like any other pass. Shader hot reload messages go to the Console and a toast. A tab next to Profiler; `editor/graph_panel.zig` |
 
 ### The 3D Scene view
 
@@ -1220,7 +1273,7 @@ props, 86 point and spot lights, a sun with cascaded shadows, spot shadows and p
 - GPU time: on macOS the sum of `GPUEndTime - GPUStartTime` of the command buffers sokol commits (a hook on the queue class, no sokol patch), so display waiting is not counted; `GL_TIME_ELAPSED` queries on Linux GL; timestamp queries on Linux Vulkan (`gpu_ms` in bench reports). Apple GPUs change their clock with load, so repeat runs and compare medians.
 
 Limits: animation steps at the 60 Hz tick, only graph output 0 renders in 3D,
-masked and blended primitives cast no shadows, no MSAA or FXAA, normals assume
+masked and blended primitives cast no shadows, normals assume
 uniform scale. The editor opens 3D scenes (see "The 3D Scene view"). A tab with no
 game camera, such as a prefab, does not tick the simulation. The Game view
 draws from a camera at the origin and shows little. The Scene view draws the
@@ -1327,7 +1380,8 @@ zig-out/bin/bench-compare a.json b.json                 # compare two reports, e
 Courier takes the timing options `--lowdpi` (one pixel per point), `--res=WxH`
 (a window of exactly that many pixels), `--pass-off=a,b` (switch render graph
 passes off), `--no-vsync` and, on macOS, `--unthrottled` (render as fast as the
-GPU allows). hero3d takes `--res` and `--no-vsync`, boids takes `--no-vsync`.
+GPU allows). hero3d takes `--res`, `--no-vsync`, `--unthrottled`, `--msaa=1|2|4|8` and `--fxaa` /
+`--no-fxaa`, boids takes `--no-vsync`.
 
 `--lockstep` runs exactly one tick per rendered frame and ignores the wall
 clock, so screenshot runs repeat byte for byte. `--seed=N` fixes the random
@@ -1354,6 +1408,7 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-hero3d` | hero3d self check, scene check, editor ids and autopilot determinism. |
 | `test-hero3d-golden` | hero3d autopilot hashes against pinned values. |
 | `test-hero3d-render` | Point light shadows in screenshots. Needs a window and a GPU. |
+| `test-hero3d-aa` | MSAA and FXAA soften the edges of a block in screenshots, and the editor's target preview follows the FXAA switch. Needs a window and a GPU. |
 | `check-cross` | Compile the engine and the examples for Windows and Linux. |
 | `check-cross-c` | Compile sokol's C sources for Linux. Needs a Linux sysroot. |
 | `test-2d` | The engine unit tests built with the 2D profile. |
