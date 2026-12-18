@@ -3,10 +3,11 @@
 //! and a viewer for any render target of the frame. Save writes `render.zon` canonically, and the
 //! selected pass's material back to its `.material` file.
 //!
-//! The Targets list sets the samples of each target (1, 2, 4 or 8: multisampling); the pass list
-//! switches passes, FXAA and temporal antialiasing included, and the settings below it edit their
-//! quality and that of every other effect. A graph with `scaled` targets has a Render scale slider
-//! above the passes, and the notes of the plan (an antialiasing mix that costs more than it helps).
+//! The Quality section at the top picks the antialiasing and the upscaling by name (`rendergraph.quality`),
+//! greys out what the graph or the device cannot do with the reason as a tooltip, and adds the passes a
+//! missing mode needs. Below it, the Targets list sets the samples of each target (1, 2, 4 or 8:
+//! multisampling); the pass list switches single passes, and the settings edit their quality and that
+//! of every other effect.
 //!
 //! Edits change the graph in memory (`rendergraph.host.Host`); the graph file reload of the engine
 //! keeps working, so saving the file and editing it by hand are both fine. A value the game sets
@@ -42,7 +43,14 @@ const Ui = struct {
     preview: [4]f32 = @splat(0),
     /// A script selected a pass: scroll the list to its row.
     scroll_to_selected: bool = false,
+    /// Where the Quality section drew its combos and their options last frame: x, y, w, h in ImGui
+    /// points, zero w when not drawn. Index 0 is the antialiasing list, 1 the upscaling list.
+    q_combo: [2][4]f32 = @splat(@splat(0)),
+    q_option: [2][max_options][4]f32 = @splat(@splat(@splat(0))),
+    q_option_on: [2][max_options]bool = @splat(@splat(false)),
+    q_add: [2][max_options][4]f32 = @splat(@splat(@splat(0))),
 };
+const max_options = 16;
 pub var ui: Ui = .{};
 /// A scripted session has ended the floating panel (`Session.hideGraphPanel`).
 pub var script_hidden = false;
@@ -117,7 +125,7 @@ pub fn draw(ed: *Editor) void {
 
     toolbar(h);
     c.igSeparator();
-    renderScale(h);
+    quality(h);
 
     const avail = c.igGetContentRegionAvail();
     // The settings get half of the panel, at least 300 points, but the viewer keeps 260 in a small window.
@@ -172,29 +180,206 @@ fn toolbar(h: *rg.host.Host) void {
     }
 }
 
-/// The graph's render scale, when some target follows it: 1 is the window's size, above it the scene is
-/// supersampled, below it drawn smaller. Changed in steps of 0.05, because every change makes the scene
-/// targets again.
-fn renderScale(h: *rg.host.Host) void {
-    var any = false;
-    for (h.parsed.graph.targets) |t| if (t.scaled) {
-        any = true;
-    };
-    for (h.plan.warnings) |w| ig.textColoredf(ig.v4(1, 0.82, 0.35, 1), "{s}", .{w});
-    if (!any) return;
-    var v = h.parsed.graph.render_scale;
-    c.igSetNextItemWidth(220);
-    if (c.igSliderFloat("Render scale", &v, rg.plan.min_render_scale, 2.0)) {
-        const q = @round(v * 20) / 20;
-        if (q != h.parsed.graph.render_scale) _ = setRenderScale(h, q);
+// ---------------------------------------------------------------------------- quality
+
+const quality_api = rg.quality;
+
+const AaOption = struct { label: [:0]const u8, mode: quality_api.Antialiasing };
+
+const aa_options_2d = [_]AaOption{
+    .{ .label = "None", .mode = .none },
+    .{ .label = "FXAA", .mode = .fxaa },
+};
+
+const aa_options_3d = aa_options_2d ++ [_]AaOption{
+    .{ .label = "SMAA Low", .mode = .{ .smaa = .low } },
+    .{ .label = "SMAA Medium", .mode = .{ .smaa = .medium } },
+    .{ .label = "SMAA High", .mode = .{ .smaa = .high } },
+    .{ .label = "SMAA Ultra", .mode = .{ .smaa = .ultra } },
+    .{ .label = "MSAA 2x", .mode = .{ .msaa = 2 } },
+    .{ .label = "MSAA 4x", .mode = .{ .msaa = 4 } },
+    .{ .label = "MSAA 8x", .mode = .{ .msaa = 8 } },
+    .{ .label = "TAA", .mode = .taa },
+};
+
+const UpOption = struct { label: [:0]const u8, mode: quality_api.Upscaler };
+
+/// The render scale a pick of "Render scale" starts at.
+const default_render_scale: f32 = 0.75;
+
+const up_options = [_]UpOption{
+    .{ .label = "Off", .mode = .off },
+    .{ .label = "Render scale", .mode = .{ .render_scale = default_render_scale } },
+    .{ .label = "FSR2 Quality", .mode = .{ .fsr2 = .quality } },
+    .{ .label = "FSR2 Balanced", .mode = .{ .fsr2 = .balanced } },
+    .{ .label = "FSR2 Performance", .mode = .{ .fsr2 = .performance } },
+    .{ .label = "FSR2 Ultra Performance", .mode = .{ .fsr2 = .ultra_performance } },
+};
+
+/// Whether the graph draws a 3D scene. A 2D game, even in a project that has the 3D half, offers no 3D
+/// options.
+fn graphIs3d(h: *const rg.host.Host) bool {
+    if (!profile.visible(.@"3d")) return false;
+    for (h.parsed.graph.passes) |p| if (p.kind == .scene3d) return true;
+    return false;
+}
+
+fn rectOf() [4]f32 {
+    const lo = c.igGetItemRectMin();
+    const hi = c.igGetItemRectMax();
+    return .{ lo.x, lo.y, hi.x - lo.x, hi.y - lo.y };
+}
+
+const Row = struct { clicked: bool = false, add: bool = false };
+
+/// One entry of a Quality list. A mode that cannot be set is greyed with its reason as the tooltip, and
+/// when adding passes to the graph would make it selectable it has an "Add to graph" button.
+fn optionRow(list: usize, i: usize, label: [:0]const u8, selected: bool, reason: ?[]const u8, addable: bool) Row {
+    var r = Row{};
+    const off = reason != null;
+    if (off) c.igBeginDisabled(true);
+    const clicked = c.igSelectableEx(label.ptr, selected, c.ImGuiSelectableFlags_AllowOverlap, ig.v2(0, 0));
+    if (i < max_options) {
+        ui.q_option[list][i] = rectOf();
+        ui.q_option_on[list][i] = !off;
     }
-    c.igSameLine();
-    if (c.igButton("1.0")) _ = setRenderScale(h, 1);
-    c.igSameLine();
-    ig.textColoredf(dim, "scene targets {d:.2}x the window", .{h.plan.render_scale});
-    if (h.plan.render_scale != h.parsed.graph.render_scale) ig.textColoredf(dim, "the quality of the FSR2 pass sets this; 0 gives the slider back", .{});
+    if (off) c.igEndDisabled();
+    if (off and c.igIsItemHovered(c.ImGuiHoveredFlags_AllowWhenDisabled)) {
+        var tb: [320]u8 = undefined;
+        c.igSetTooltip(ig.labelf(&tb, "{s}", .{reason.?}).ptr);
+    }
+    if (!off) r.clicked = clicked;
+    if (off and addable) {
+        c.igSameLine();
+        c.igPushIDInt(@intCast(i));
+        if (c.igSmallButton("Add to graph")) r.add = true;
+        if (i < max_options) ui.q_add[list][i] = rectOf();
+        c.igPopID();
+    }
+    return r;
+}
+
+fn addToGraph(h: *rg.host.Host, f: quality_api.Feature) void {
+    quality_api.addToGraph(h, f) catch |err| {
+        const msg = if (err == error.Refused) h.diag.message() else "out of memory";
+        console.lines(.err, msg);
+        setToast(false, std.mem.sliceTo(msg, '\n'));
+        return;
+    };
+    setStatus("added {s} to the graph", .{@tagName(f)});
+}
+
+fn qualityError(h: *rg.host.Host) void {
+    const msg = h.diag.message();
+    console.lines(.err, msg);
+    setToast(false, std.mem.sliceTo(msg, '\n'));
+}
+
+fn aaLabel(mode: quality_api.Antialiasing, buf: []u8) [:0]const u8 {
+    return switch (mode) {
+        .none => "None",
+        .fxaa => "FXAA",
+        .smaa => |p| ig.labelf(buf, "SMAA {s}", .{switch (p) {
+            .low => "Low",
+            .medium => "Medium",
+            .high => "High",
+            .ultra => "Ultra",
+        }}),
+        .msaa => |n| ig.labelf(buf, "MSAA {d}x", .{n}),
+        .taa => "TAA",
+    };
+}
+
+fn upLabel(mode: quality_api.Upscaler) [:0]const u8 {
+    return switch (mode) {
+        .off => "Off",
+        .render_scale => "Render scale",
+        .fsr2 => |q| switch (q) {
+            .quality => "FSR2 Quality",
+            .balanced => "FSR2 Balanced",
+            .performance => "FSR2 Performance",
+            .ultra_performance => "FSR2 Ultra Performance",
+            .custom => "FSR2 (graph scale)",
+        },
+    };
+}
+
+/// The Quality section: antialiasing, upscaling, the render scale and sharpness that go with them, and
+/// the notes of the plan. It sets modes with `rendergraph.quality`, as `gfx.setAntialiasing` and
+/// `gfx.setUpscaler` do, so a game and the panel share one code path.
+pub fn quality(h: *rg.host.Host) void {
+    ui.q_combo = @splat(@splat(0));
+    ui.q_option = @splat(@splat(@splat(0)));
+    ui.q_option_on = @splat(@splat(false));
+    ui.q_add = @splat(@splat(@splat(0)));
+    c.igSeparatorText("Quality");
+    const is3d = graphIs3d(h);
+    const aa_options: []const AaOption = if (is3d) &aa_options_3d else &aa_options_2d;
+
+    const cur_aa = quality_api.antialiasing(h);
+    var lb: [48]u8 = undefined;
+    c.igSetNextItemWidth(220);
+    if (c.igBeginCombo("Antialiasing", aaLabel(cur_aa, &lb).ptr, c.ImGuiComboFlags_HeightLarge)) {
+        ui.q_combo[0] = rectOf();
+        for (aa_options, 0..) |o, i| {
+            const reason = quality_api.antialiasingAvailability(h, o.mode);
+            const need = quality_api.antialiasingNeeds(h, o.mode);
+            const addable = need != null and quality_api.canAdd(h, need.?) == null;
+            const row = optionRow(0, i, o.label, std.meta.eql(o.mode, cur_aa), reason, addable);
+            if (row.add) addToGraph(h, need.?);
+            if (row.clicked) quality_api.setAntialiasing(h, o.mode) catch qualityError(h);
+        }
+        c.igEndCombo();
+    } else ui.q_combo[0] = rectOf();
+
+    if (is3d) {
+        const cur_up = quality_api.upscaler(h);
+        c.igSetNextItemWidth(220);
+        const open = c.igBeginCombo("Upscaling", upLabel(cur_up).ptr, c.ImGuiComboFlags_HeightLarge);
+        ui.q_combo[1] = rectOf();
+        if (open) {
+            for (up_options, 0..) |o, i| {
+                var mode = o.mode;
+                if (mode == .render_scale and cur_up == .render_scale) mode = cur_up;
+                const reason = quality_api.upscalerAvailability(h, mode);
+                const need = quality_api.upscalerNeeds(h, mode);
+                const addable = need != null and quality_api.canAdd(h, need.?) == null;
+                const same = std.meta.activeTag(mode) == std.meta.activeTag(cur_up) and
+                    (mode != .fsr2 or mode.fsr2 == cur_up.fsr2);
+                const row = optionRow(1, i, o.label, same, reason, addable);
+                if (row.add) addToGraph(h, need.?);
+                if (row.clicked) quality_api.setUpscaler(h, mode) catch qualityError(h);
+            }
+            c.igEndCombo();
+        }
+        c.igSameLine();
+        if (h.plan.render_scale != 1) {
+            ig.textColoredf(dim, "({d:.2}x)", .{h.plan.render_scale});
+        } else ig.textColoredf(dim, "(native)", .{});
+
+        switch (cur_up) {
+            .render_scale => |v| {
+                var x = v;
+                c.igSetNextItemWidth(220);
+                if (c.igSliderFloat("Render scale", &x, plan_min_scale, 2.0)) {
+                    const qv = @round(x * 20) / 20;
+                    if (qv != v) quality_api.setUpscaler(h, .{ .render_scale = qv }) catch qualityError(h);
+                }
+            },
+            .fsr2 => ig.textColoredf(dim, "Render scale   set by FSR2 ({d:.2}x)", .{h.plan.render_scale}),
+            .off => {},
+        }
+        if (cur_up != .off) if (quality_api.sharpness(h)) |sv| {
+            var x = sv;
+            c.igSetNextItemWidth(220);
+            if (c.igSliderFloat("Sharpness", &x, 0, 1)) _ = quality_api.setSharpness(h, x);
+        };
+    }
+    for (h.plan.warnings) |w| ig.textColoredf(ig.v4(1, 0.82, 0.35, 1), "{s}", .{w});
     c.igSeparator();
 }
+
+const plan_min_scale = rg.plan.min_render_scale;
 
 fn materialOf(p: rg.schema.Pass) []const u8 {
     return switch (p.kind) {
