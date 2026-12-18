@@ -1737,7 +1737,9 @@ GPU allows). hero3d takes `--res`, `--no-vsync`, `--unthrottled`, `--msaa=1|2|4|
 
 `--lockstep` runs exactly one tick per rendered frame and ignores the wall
 clock, so screenshot runs repeat byte for byte. `--seed=N` fixes the random
-seed. Courier, hero3d and boids take both.
+seed. Courier, hero3d and boids take both. A lockstep run ignores the keyboard,
+mouse and gamepads, so touching them does not change the frames.
+`app.Config.live_input = true` turns them back on.
 
 Screenshots of a lockstep run do not depend on the display. With `--lockstep`
 and `--shots=<dir>` (Courier) or `--shot=<file>` and the rendered checks

@@ -49,6 +49,9 @@ pub const Config = struct {
     /// wall clock is ignored, the render alpha is 1 and the profiler clock advances by one tick
     /// per frame. Two runs with the same seed and inputs draw the same images.
     lockstep: bool = false,
+    /// Whether the keyboard, mouse and gamepads reach `input`. null: yes, except in a lockstep run,
+    /// whose frames must not depend on someone touching the mouse while it runs.
+    live_input: ?bool = null,
     /// Draw every frame offscreen at this many pixels instead of into the window (`gfx.setFixedSize`),
     /// so screenshots do not depend on the display. For screenshot runs; the window shows that image scaled to fit.
     shot_size: ?[2]i32 = null,
@@ -195,6 +198,7 @@ fn initCb() callconv(.c) void {
     undoX11Scale();
     if (builtin.os.tag == .macos and cfg.unthrottled and !cfg.vsync) gpu_frame_driver_start(sapp.macosGetWindow());
     gfx.hot_reload = gfx.hot_reload and !cfg.lockstep;
+    input.live = cfg.live_input orelse !cfg.lockstep;
     startup.begin("window to init_cb").endAt(run_start);
     const m_gfx = startup.begin("gfx.init");
     gfx.init(cfg.render_graph);
