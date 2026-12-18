@@ -5,6 +5,8 @@
 //!
 //!   zig build hero3d -- [--assets=<folder>] [--res=1600x900] [--shot=/abs/file.png] [--lockstep]
 //!   zig build hero3d -- --point-shadow-check             (window: shadows of two point lights darken the ground)
+//!   zig build hero3d -- --aa-check                       (window: MSAA and FXAA soften the edges of a block)
+//!   zig build hero3d -- --editor --editor-aa-check [--editor-aa-focus=Game]   (window: the panel preview follows the FXAA switch)
 //!   zig build hero3d -- --headless --selftest            (extraction, animation and first-frame checks)
 //!   zig build hero3d -- --headless --autopilot --seed=1 [--ticks=1800] [--workers=N]   (prints a trace)
 //!   zig build hero3d -- --headless --autopilot-check --seed=1 [--tick-hash=file] [--expect-hash=0x..] [--expect-state=0x..]   (two runs and 0 vs N workers give one trace; the file gets a line of subsystem hashes per tick)
@@ -14,7 +16,8 @@
 //! attack, mouse / right stick look, wheel zoom, F / Y first person, Tab mouse capture, G debug views,
 //! F3 profiler, Esc quit.
 //! Options: --view=orbit|fp --yaw=<rad> --pitch=<rad> --distance=<m> --hero-at=<x>,<z> --debug=<name>
-//! --cluster=cpu|gpu --no-shadows --no-vsync --scene=<file> --graph=<file> --report-startup --workers=<n>
+//! --cluster=cpu|gpu --no-shadows --no-vsync --unthrottled (macOS, with --no-vsync) --scene=<file> --graph=<file>
+//! --report-startup --workers=<n> --msaa=1|2|4|8 (samples of the hdr and depth targets) --fxaa | --no-fxaa
 //! The assets are in `assets/` next to this file. `--assets=<folder>` or the HERO3D_ART environment variable
 //! points at another folder.
 const std = @import("std");
@@ -25,6 +28,9 @@ const autopilot = @import("autopilot.zig");
 const ecs = e.ecs;
 const gfx = e.gfx;
 const point_shadow_check = @import("point_shadow_check.zig");
+const aa_check = @import("aa_check.zig");
+const editor_aa_check = @import("editor_aa_check.zig");
+var editor_aa: editor_aa_check.Check = .{};
 const prof = e.profiler;
 const m = e.math;
 const r3d = e.r3d;
@@ -77,6 +83,10 @@ var shot_path: ?[:0]const u8 = null;
 var shot_tick: u32 = 70;
 var selftest = false;
 var point_check: ?point_shadow_check.Check = null;
+var aa_checker: ?aa_check.Check = null;
+/// `--msaa` and `--fxaa` / `--no-fxaa`, applied to the render graph once it is running.
+var opt_msaa: ?u8 = null;
+var opt_fxaa: ?bool = null;
 var self_failed = false;
 var scene_override: ?[:0]const u8 = null;
 var start_fp = false;
@@ -159,7 +169,7 @@ fn tick(_: *anyopaque, dt: f32, _: f32) void {
     if (ap) |*a| {
         a.step(sim);
         if (opt_spin) sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.yaw += dt * 0.35;
-    } else if (!selftest and point_check == null) readControls();
+    } else if (!selftest and point_check == null and aa_checker == null) readControls();
     sim.tick(dt);
     if (ap) |*a| {
         a.after(sim);
@@ -208,7 +218,9 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
         prof.counter("r3d.cluster_overflow", s.cluster_overflow);
     }
     if (!gfx.headless and font_ready) drawHud(gfx.layer("hud"));
+    if (frames == 1) setAntialiasing(opt_msaa, opt_fxaa);
     if (point_check) |*pc| if (pc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
+    if (aa_checker) |*ac| if (ac.step(frames, tick_count)) |code| e.app.requestQuit(code);
     if (shot_path) |p| {
         // A shot waits for the simulation, not for a frame count: frames can outrun ticks at launch.
         if (shot_frame_at == 0 and tick_count >= shot_tick and frames > 2) {
@@ -223,6 +235,24 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
 }
 
 var shot_frame_at: u32 = 0;
+
+/// Sets the samples of the `hdr` and `depth` targets and switches the `fxaa` pass, as the Render
+/// Graph panel would. A null leaves that setting as the graph file has it.
+fn setAntialiasing(samples: ?u8, fxaa: ?bool) void {
+    const h = gfx.graphHost() orelse return;
+    if (samples) |n| for (h.parsed.graph.targets, 0..) |t, i| {
+        if (std.mem.eql(u8, t.name, "hdr") or std.mem.eql(u8, t.name, "depth")) {
+            if (!h.setSamples(i, n)) std.debug.print("hero3d: --msaa={d}: {s}", .{ n, h.diag.message() });
+        }
+    };
+    if (fxaa) |on| for (h.parsed.graph.passes, 0..) |p, i| {
+        if (std.mem.eql(u8, p.name, "fxaa")) _ = h.setEnabled(i, on);
+    };
+}
+
+fn aaSetter(msaa: u8, fxaa: bool) void {
+    setAntialiasing(msaa, fxaa);
+}
 
 /// Headless checks of the whole path: scene, colliders, animation, extraction, the first frame. Exits non-zero on a failure.
 fn selfCheck() void {
@@ -441,6 +471,17 @@ pub fn main(init_: std.process.Init) !void {
         point_check = .{};
         scene_override = point_shadow_check.scene_text;
     }
+    if (hasFlag(args, "aa-check")) {
+        if (headless) {
+            std.debug.print("hero3d: --aa-check needs a window\n", .{});
+            std.process.exit(2);
+        }
+        aa_checker = .{ .set = aaSetter };
+        scene_override = aa_check.scene_text;
+    }
+    if (argInt(args, "msaa", 0) != 0) opt_msaa = @intCast(argInt(args, "msaa", 1));
+    if (hasFlag(args, "fxaa")) opt_fxaa = true;
+    if (hasFlag(args, "no-fxaa")) opt_fxaa = false;
     if (argValue(args, "scene")) |p| {
         if (e.fileio.readFile(p)) |bytes| {
             defer e.fileio.alloc.free(bytes);
@@ -519,6 +560,7 @@ pub fn main(init_: std.process.Init) !void {
         .height = height,
         .high_dpi = false,
         .vsync = !hasFlag(args, "no-vsync"),
+        .unthrottled = hasFlag(args, "unthrottled"),
         .render_graph = .{
             .name = "hero3d.zon",
             .embedded = @embedFile("hero3d.zon"),
@@ -540,6 +582,11 @@ pub fn main(init_: std.process.Init) !void {
                 .new_entity_components = &.{"Transform3D"},
                 .grid = 1,
                 .asset_exists = e.fileio.assetExists,
+                .script = if (hasFlag(args, "editor-aa-check")) blk: {
+                    if (argValue(args, "editor-aa-focus")) |w| editor_aa.focus = if (std.mem.eql(u8, w, "Game")) "Game" else "Scene";
+                    editor_aa.shot_dir = argValue(args, "editor-aa-shot");
+                    break :blk editor_aa.hook();
+                } else null,
                 .script3 = if (argValue(args, "editor-shots")) |dir| .{
                     .dir = dir,
                     .select = @intCast(argInt(args, "editor-select", 9)),
