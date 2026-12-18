@@ -387,6 +387,50 @@ pub fn build(b: *std.Build) !void {
         test_hero3d_render.dependOn(&r.step);
     }
 
+    // The `enginex` command line: `zig build init -- --2d my_game`, or `zig build install` and put
+    // zig-out/bin on the PATH for `enginex init --2d my_game`.
+    const cli = b.addExecutable(.{ .name = "enginex", .root_module = b.createModule(.{
+        .root_source_file = b.path("tools/enginex/main.zig"),
+        .target = target,
+        .optimize = optimize,
+    }) });
+    b.installArtifact(cli);
+    const init_run = b.addRunArtifact(cli);
+    init_run.addArg("init");
+    init_run.addPassthruArgs();
+    b.step("init", "Write a new game: zig build init -- --2d <dir> | --3d <dir> [--engine-path <dir>] [--force]").dependOn(&init_run.step);
+
+    // Generates a 2D and a 3D game into .zig-cache/test-init, builds, tests and runs each of them for
+    // a few frames, from `zig build run` and from zig-out/bin. The games go with the cache.
+    const test_init = b.step("test-init", "Generate a 2D and a 3D game, build, test and run them headless");
+    var prev: ?*std.Build.Step = null;
+    for ([_][]const u8{ "2d", "3d" }) |dim| {
+        const name = b.fmt("init_{s}", .{dim});
+        const dir = std.Build.LazyPath.cache_root.path(b, b.fmt("test-init/{s}", .{name}));
+        const gen = b.addRunArtifact(cli);
+        gen.addArgs(&.{ "init", b.fmt("--{s}", .{dim}), "--force", "--engine-path" });
+        gen.addDirectoryArg(b.path("."));
+        gen.addDirectoryArg(dir);
+        gen.has_side_effects = true;
+        if (prev) |p| gen.step.dependOn(p);
+        var last: *std.Build.Step = &gen.step;
+        const cmds = [_][]const []const u8{
+            &.{ b.graph.zig_exe, "build" },
+            &.{ b.graph.zig_exe, "build", "test" },
+            &.{ b.graph.zig_exe, "build", "run", "--", "--headless", "--frames=5" },
+            &.{ b.fmt("./zig-out/bin/{s}", .{name}), "--headless", "--frames=5" },
+        };
+        for (cmds) |argv| {
+            const r = b.addSystemCommand(argv);
+            r.setCwd(dir);
+            r.has_side_effects = true;
+            r.step.dependOn(last);
+            last = &r.step;
+        }
+        prev = last;
+    }
+    test_init.dependOn(prev.?);
+
     // The portable math against the builtins, in ns per call (use -Doptimize=ReleaseFast).
     const det_bench = b.addExecutable(.{ .name = "det-bench", .root_module = b.createModule(.{
         .root_source_file = b.path("src/det/bench.zig"),

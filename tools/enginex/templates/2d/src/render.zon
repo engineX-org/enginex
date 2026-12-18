@@ -1,0 +1,30 @@
+// The frame of {{name}}: the world is drawn into colour and a lit mask, the lights into their own
+// target, and the composite puts them together; the window gets a light vignette and the HUD.
+.{
+    .layers = .{
+        .{ .name = "world" },
+        .{ .name = "hud" },
+    },
+    .targets = .{
+        .{ .name = "scene", .clear = .{ 0.03, 0.04, 0.06, 1 } },
+        .{ .name = "albedo", .format = .rgba16f, .clear = .{ 0, 0, 0, 0 } },
+        .{ .name = "lit", .clear = .{ 0, 0, 0, 0 } },
+        .{ .name = "light", .format = .rgba16f, .clear = .{ 0, 0, 0, 0 } },
+    },
+    .passes = .{
+        .{ .name = "world", .kind = .{ .canvas = .{ .layer = "world", .targets = .{ "albedo", "lit" } } } },
+        .{ .name = "lights", .kind = .{ .lights = .{ .target = "light" } } },
+        .{ .name = "composite", .note = "albedo * (modulate + lit * lights): the modulate is the ambient light.", .kind = .{ .fullscreen = .{
+            .effect = "composite",
+            .inputs = .{ .{ .slot = "albedo_tex", .target = "albedo" }, .{ .slot = "lit_tex", .target = "lit" }, .{ .slot = "light_tex", .target = "light" } },
+            .target = "scene",
+            .set = .{.{ .name = "modulate", .value = .{ 0.22, 0.24, 0.32, 1 } }},
+        } } },
+        .{ .name = "final", .kind = .{ .present = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "scene" }}, .layers = .{"hud"}, .set = .{
+            .{ .name = "vignette", .value = .{0.25} },
+            .{ .name = "grain", .value = .{0} },
+            .{ .name = "darkness", .value = .{0} },
+            .{ .name = "fringe", .value = .{0} },
+        } } } },
+    },
+}
