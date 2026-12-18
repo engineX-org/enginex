@@ -29,6 +29,10 @@
 //! --volumetric (volumetric fog in the scene's Environment, with --volfog-grid=<w>x<h>x<d> for the grid and
 //! --no-volfog-temporal for no history, --volfog-density=<f>): loads hero3d_volumetric.zon, which hero3d.zon does not have the stage for
 //! --volfog-check (the rendered check of the volumetric fog, window and GPU)
+//! --ssr (screen space reflections: a polished and a satin pool in front of the arch, and the scene's Environment asks for them)
+//! with --ssr-steps=<n>, --ssr-half (half resolution) and --ssr-off (the stage in the graph, the Environment off): loads hero3d_ssr.zon;
+//! --ssr-no-stage has the same pools and view with hero3d.zon (the baseline of a benchmark)
+//! --ssr-check, with --ssr-ref for its reference shot (the rendered check of the reflections, window and GPU)
 //! --quality-check (gfx.setAntialiasing and gfx.setUpscaler through every mode on the default graph, window and GPU)
 //! The assets are in `assets/` next to this file. `--assets=<folder>` or the HERO3D_ART environment variable
 //! points at another folder.
@@ -48,6 +52,7 @@ const fsr2_check = @import("fsr2_check.zig");
 const smaa_check = @import("smaa_check.zig");
 const quality_check = @import("quality_check.zig");
 const volfog_check = @import("volfog_check.zig");
+const ssr_check = @import("ssr_check.zig");
 const editor_aa_check = @import("editor_aa_check.zig");
 var editor_aa: editor_aa_check.Check = .{};
 const prof = e.profiler;
@@ -131,6 +136,7 @@ var smaa_ref_checker: ?smaa_check.Reference = null;
 /// `--quality-check` switches the settings of the default graph through every mode at run time.
 var quality_checker: ?quality_check.Check = null;
 var volfog_checker: ?volfog_check.Check = null;
+var ssr_checker: ?ssr_check.Check = null;
 var self_failed = false;
 var scene_override: ?[:0]const u8 = null;
 var start_fp = false;
@@ -213,7 +219,7 @@ fn tick(_: *anyopaque, dt: f32, _: f32) void {
     if (ap) |*a| {
         a.step(sim);
         if (opt_spin) sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.yaw += dt * 0.35;
-    } else if (!selftest and point_check == null and aa_checker == null and env_checker == null and fx_checker == null and volfog_checker == null) readControls();
+    } else if (!selftest and point_check == null and aa_checker == null and env_checker == null and fx_checker == null and volfog_checker == null and ssr_checker == null) readControls();
     sim.tick(dt);
     if (ap) |*a| {
         a.after(sim);
@@ -280,6 +286,7 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
     if (smaa_ref_checker) |*sc| if (sc.step(frames, tick_count)) |code| e.app.requestQuit(code);
     if (quality_checker) |*qc| if (qc.step(frames, tick_count)) |code| e.app.requestQuit(code);
     if (volfog_checker) |*vc| if (vc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
+    if (ssr_checker) |*sc| if (sc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (shot_path) |p| {
         // A shot waits for the simulation, not for a frame count: frames can outrun ticks at launch.
         if (shot_frame_at == 0 and tick_count >= shot_tick and frames > 2) {
@@ -372,12 +379,20 @@ var opt_no_fog = false;
 var volumetric_graph = false;
 var opt_no_volfog_temporal = false;
 var opt_volfog_density: ?f32 = null;
+/// `--ssr`: hero3d_ssr.zon, a pool, and the scene's Environment asks for screen space reflections.
+var ssr_graph = false;
+/// The pools and the view of `--ssr`, whether or not the graph has the stage.
+var ssr_demo = false;
+var opt_ssr_off = false;
+var opt_ssr_half = false;
+var opt_ssr_steps: ?u32 = null;
 
 fn applyEffectFlags() void {
     if (opt_no_ssao) if (gfx.graphHost()) |h| for (h.parsed.graph.passes, 0..) |p, i| {
         if (std.mem.eql(u8, p.name, "ssao_depth") or std.mem.eql(u8, p.name, "ssao") or std.mem.eql(u8, p.name, "ssao_blur")) _ = h.setEnabled(i, false);
     };
     if (volumetric_graph and volfog_checker == null) volumetricDemo();
+    if (ssr_demo and ssr_checker == null) ssrDemo();
     if (opt_no_fog) if (game.byName(&sim.world, "environment")) |ent| {
         if (sim.world.get(r3d.Environment, ent)) |env| env.fog = false;
     };
@@ -414,6 +429,26 @@ fn volumetricDemo() void {
     _ = sim.world.spawn(.{
         tr.Transform3D{ .pos = at.add(Vec3.v(0, 1.6, 0)) },
         r3d.FogVolume{ .shape = .ellipsoid, .size = Vec3.v(5, 3.5, 5), .density = 0.12, .albedo = .{ .r = 1, .g = 0.8, .b = 0.55, .a = 1 }, .edge_fade = 0.7 },
+    });
+}
+
+/// `--ssr`: two pools between the camera and the arch, one polished and one satin, so the arch, the pillars and
+/// the hero show in them, sharp in the first and blurred in the second. The scene file stays as it is.
+fn ssrDemo() void {
+    if (game.byName(&sim.world, "environment")) |ent| {
+        if (sim.world.get(r3d.Environment, ent)) |env| {
+            env.ssr = !opt_ssr_off;
+            env.ssr_half_resolution = opt_ssr_half;
+            if (opt_ssr_steps) |n| env.ssr_max_steps = n;
+        }
+    }
+    _ = sim.world.spawn(.{
+        tr.Transform3D{ .pos = Vec3.v(-3.3, 0.015, -4.4), .scale = Vec3.v(6.5, 0.03, 7.6) },
+        r3d.MeshRenderer{ .mesh = "builtin:cube", .material = "materials/pool.material", .cast_shadows = false },
+    });
+    _ = sim.world.spawn(.{
+        tr.Transform3D{ .pos = Vec3.v(3.3, 0.015, -4.4), .scale = Vec3.v(6.5, 0.03, 7.6) },
+        r3d.MeshRenderer{ .mesh = "builtin:cube", .material = "materials/pool_satin.material", .cast_shadows = false },
     });
 }
 
@@ -754,6 +789,28 @@ pub fn main(init_: std.process.Init) !void {
             .d = std.fmt.parseInt(u32, it.next() orelse "", 10) catch d.d,
         };
     }
+    if (hasFlag(args, "ssr-check")) {
+        if (headless) {
+            std.debug.print("hero3d: --ssr-check needs a window\n", .{});
+            std.process.exit(2);
+        }
+        ssr_checker = .{};
+        scene_override = ssr_check.scene_text;
+    }
+    if (hasFlag(args, "ssr-ref")) {
+        if (headless) {
+            std.debug.print("hero3d: --ssr-ref needs a window\n", .{});
+            std.process.exit(2);
+        }
+        ssr_checker = .{ .ref = true };
+        scene_override = ssr_check.scene_text;
+    }
+    opt_ssr_off = hasFlag(args, "ssr-off");
+    opt_ssr_half = hasFlag(args, "ssr-half");
+    if (argInt(args, "ssr-steps", 0) > 0) opt_ssr_steps = @intCast(argInt(args, "ssr-steps", 0));
+    const ssr_no_stage = hasFlag(args, "ssr-no-stage");
+    ssr_demo = hasFlag(args, "ssr") or ssr_no_stage or opt_ssr_off or opt_ssr_half or opt_ssr_steps != null;
+    ssr_graph = (ssr_demo and !ssr_no_stage) or (ssr_checker != null and !ssr_checker.?.ref);
     smaa_graph = hasFlag(args, "smaa") or opt_smaa_preset != null or opt_smaa_threshold != null or opt_no_smaa or smaa_checker != null;
     fsr2_graph = !smaa_graph and (hasFlag(args, "fsr2") or opt_fsr2_quality != null or opt_no_fsr2 or fsr2_checker != null);
     aa_graph = !smaa_graph and !fsr2_graph and (opt_taa or opt_render_scale != null or opt_velocity_view or taa_checker != null or hasFlag(args, "aa-graph"));
@@ -806,6 +863,13 @@ pub fn main(init_: std.process.Init) !void {
         const t = sim.world.get(tr.Transform3D, sim.hero).?;
         t.pos = Vec3.v(x, 0, z);
     }
+    if (ssr_demo and ssr_checker == null) {
+        // The demo's view: the hero stands in a pool and the camera looks across them at the arch.
+        const orbit = sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?;
+        if (argFloat(args, "pitch") == null) orbit.pitch = 0.16;
+        if (argFloat(args, "distance") == null) orbit.distance = 5.2;
+        if (argValue(args, "hero-at") == null) sim.world.get(tr.Transform3D, sim.hero).?.pos = Vec3.v(-1.2, 0, -1.8);
+    }
     // In a headless run models load and the first view exists before anything is drawn; a windowed run
     // has no GPU yet here, so its models load in the first tick (after a loading frame).
     if (headless) {
@@ -829,7 +893,7 @@ pub fn main(init_: std.process.Init) !void {
         .headless = headless,
         .bench = bench,
         .lockstep = hasFlag(args, "lockstep"),
-        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref") or hasFlag(args, "quality-check") or hasFlag(args, "volfog-check") or hasFlag(args, "volfog-ref")))
+        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref") or hasFlag(args, "quality-check") or hasFlag(args, "volfog-check") or hasFlag(args, "volfog-ref") or hasFlag(args, "ssr-check") or hasFlag(args, "ssr-ref")))
             .{ width * @as(i32, @intCast(argInt(args, "scale", 1))), height * @as(i32, @intCast(argInt(args, "scale", 1))) }
         else
             null,
@@ -841,8 +905,8 @@ pub fn main(init_: std.process.Init) !void {
         .vsync = !hasFlag(args, "no-vsync"),
         .unthrottled = hasFlag(args, "unthrottled"),
         .render_graph = .{
-            .name = if (volumetric_graph) "hero3d_volumetric.zon" else if (smaa_graph) "hero3d_smaa.zon" else if (fsr2_graph) "hero3d_fsr2.zon" else if (aa_graph) "hero3d_aa.zon" else "hero3d.zon",
-            .embedded = if (volumetric_graph) @embedFile("hero3d_volumetric.zon") else if (smaa_graph) @embedFile("hero3d_smaa.zon") else if (fsr2_graph) @embedFile("hero3d_fsr2.zon") else if (aa_graph) @embedFile("hero3d_aa.zon") else @embedFile("hero3d.zon"),
+            .name = if (ssr_graph) "hero3d_ssr.zon" else if (volumetric_graph) "hero3d_volumetric.zon" else if (smaa_graph) "hero3d_smaa.zon" else if (fsr2_graph) "hero3d_fsr2.zon" else if (aa_graph) "hero3d_aa.zon" else "hero3d.zon",
+            .embedded = if (ssr_graph) @embedFile("hero3d_ssr.zon") else if (volumetric_graph) @embedFile("hero3d_volumetric.zon") else if (smaa_graph) @embedFile("hero3d_smaa.zon") else if (fsr2_graph) @embedFile("hero3d_fsr2.zon") else if (aa_graph) @embedFile("hero3d_aa.zon") else @embedFile("hero3d.zon"),
             .materials = &.{
                 .{ .name = "materials/taa.material", .text = @embedFile("materials/taa.material") },
                 .{ .name = "materials/resample.material", .text = @embedFile("materials/resample.material") },
@@ -852,8 +916,14 @@ pub fn main(init_: std.process.Init) !void {
                 .{ .name = "materials/tonemap.material", .text = @embedFile("materials/tonemap.material") },
                 .{ .name = "materials/ssao.material", .text = @embedFile("materials/ssao.material") },
                 .{ .name = "materials/ssao_blur.material", .text = @embedFile("materials/ssao_blur.material") },
+                .{ .name = "materials/pool.material", .text = @embedFile("materials/pool.material") },
+                .{ .name = "materials/pool_satin.material", .text = @embedFile("materials/pool_satin.material") },
+                .{ .name = "materials/ssr_mirror.material", .text = @embedFile("materials/ssr_mirror.material") },
+                .{ .name = "materials/ssr_rough.material", .text = @embedFile("materials/ssr_rough.material") },
+                .{ .name = "materials/ssr_glow.material", .text = @embedFile("materials/ssr_glow.material") },
+                .{ .name = "materials/ssr_white.material", .text = @embedFile("materials/ssr_white.material") },
             },
-            .path = if (argValue(args, "graph")) |g| g else if (volumetric_graph) e.fileio.project_dir ++ "/hero3d_volumetric.zon" else if (smaa_graph) e.fileio.project_dir ++ "/hero3d_smaa.zon" else if (fsr2_graph) e.fileio.project_dir ++ "/hero3d_fsr2.zon" else if (aa_graph) e.fileio.project_dir ++ "/hero3d_aa.zon" else e.fileio.project_dir ++ "/hero3d.zon",
+            .path = if (argValue(args, "graph")) |g| g else if (ssr_graph) e.fileio.project_dir ++ "/hero3d_ssr.zon" else if (volumetric_graph) e.fileio.project_dir ++ "/hero3d_volumetric.zon" else if (smaa_graph) e.fileio.project_dir ++ "/hero3d_smaa.zon" else if (fsr2_graph) e.fileio.project_dir ++ "/hero3d_fsr2.zon" else if (aa_graph) e.fileio.project_dir ++ "/hero3d_aa.zon" else e.fileio.project_dir ++ "/hero3d.zon",
         },
     };
     if (comptime e.build_options.editor) {

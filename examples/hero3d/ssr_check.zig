@@ -1,0 +1,482 @@
+//! Rendered check of screen space reflections (`--ssr-check`, and `--ssr-ref` for its reference shot; both need
+//! a window and a GPU). `checks/ssr.scene` is a mirror floor (white metal, roughness 0) beside a cube that
+//! is bright orange, in front of a grey sky, with no light but the sky's. The cube's colour is not in the
+//! environment, so the orange in the floor can only come from the picture.
+//!
+//! - Off: with `Environment.ssr` off, or the stage off in the graph, the shot equals the one the default graph
+//!   (no stage) takes in the `--ssr-ref` run, to the byte.
+//! - Position: with the reflections on, the floor under the cube is orange where the cube's image lies, and is
+//!   not at a place where it does not.
+//! - Rough: a floor rougher than the cutoff looks as it does with the reflections off.
+//! - Off the screen: with the cube out of view, the floor equals the one without reflections.
+//! - Energy: under a sky of one colour a white cube is nearly that colour, so its image in the floor is not
+//!   brighter than the sky's (the reflection replaces the environment's, it does not add to it).
+//! - Stable: a still camera gives the same picture every frame without TAA, and nearly so with it. The stage
+//!   keeps no history of its own: TAA's is the one that resets on a cut.
+//! - Cuts: with TAA the reflection is there too, and the first frame after a camera cut equals the settled one.
+const std = @import("std");
+const e = @import("enginex");
+const game = @import("game.zig");
+
+const gfx = e.gfx;
+const r3d = e.r3d;
+const tr = e.transform;
+const m3 = e.math3d;
+const Vec3 = m3.Vec3;
+
+pub const scene_text: [:0]const u8 = @embedFile("checks/ssr.scene");
+
+const dir = "zig-out/";
+const ref_png = dir ++ "ssr_ref.png";
+const off_png = dir ++ "ssr_off.png";
+const on_png = dir ++ "ssr_on.png";
+const stage_off_png = dir ++ "ssr_stage_off.png";
+const nocube_on_png = dir ++ "ssr_nocube_on.png";
+const nocube_off_png = dir ++ "ssr_nocube_off.png";
+const rough_on_png = dir ++ "ssr_rough_on.png";
+const rough_off_png = dir ++ "ssr_rough_off.png";
+const same_on_png = dir ++ "ssr_same_on.png";
+const same_off_png = dir ++ "ssr_same_off.png";
+const edge_on_png = dir ++ "ssr_edge_on.png";
+const edge_off_png = dir ++ "ssr_edge_off.png";
+const taa_before_png = dir ++ "ssr_taa_before.png";
+const taa_nocube_png = dir ++ "ssr_taa_nocube.png";
+const taa_cut_png = dir ++ "ssr_taa_cut.png";
+const taa_cut_settled_png = dir ++ "ssr_taa_cut_settled.png";
+const frames_n = 8;
+
+/// Where the cube sits, and where it is when it has moved out of the picture.
+const cube_at = Vec3.v(0, 0, -3);
+const cube_far = Vec3.v(60, 0, -3);
+/// Where the cube's middle is in clip space x when it stands at the left edge of the picture.
+const edge_ndc = -0.85;
+/// The middle of the cube's front face, and its mirror image in the floor.
+const face_at = Vec3.v(0, 0.8, -2.2);
+const image_at = Vec3.v(0, -0.8, -2.2);
+/// A floor point the cube's image does not reach.
+const aside_at = Vec3.v(-5, -0.8, -2.2);
+/// The colour (linear) of the sky of the energy test, under which the white cube has it too.
+const glow = [3]f32{ 1.5, 0.9, 0.5 };
+
+const t_noise = 100;
+const t_taa = 115;
+const t_taa_on = t_taa + 80;
+const t_taa_off = t_taa_on + frames_n + 60;
+const t_ghost = t_taa_off + frames_n + 80;
+
+fn framePng(taa: bool, on: bool, i: usize) [:0]const u8 {
+    const S = struct {
+        var bufs: [2][2][frames_n][64:0]u8 = undefined;
+    };
+    const buf = &S.bufs[@intFromBool(taa)][@intFromBool(on)][i];
+    const text = std.fmt.bufPrint(buf, dir ++ "ssr_f_{s}_{s}_{d}.png", .{ if (taa) "taa" else "msaa", if (on) "on" else "off", i }) catch unreachable;
+    buf[text.len] = 0;
+    return buf[0..text.len :0];
+}
+
+pub const Check = struct {
+    t0: u32 = 0,
+    failed: bool = false,
+    /// The reference run: the default graph, no stage.
+    ref: bool = false,
+    /// The view and projection of the first frame, for finding the points above in a shot.
+    vp: m3.Mat4 = m3.Mat4.identity,
+    image_px: [2]i32 = .{ 0, 0 },
+    aside_px: [2]i32 = .{ 0, 0 },
+    edge_px: [2]i32 = .{ 0, 0 },
+    /// The world x that puts the cube at `edge_ndc`, whatever the shape of the window.
+    edge_x: f32 = 0,
+
+    /// Call once per rendered frame after `r3d.beginFrame`. Returns the exit code when done.
+    pub fn step(self: *Check, sim: *game.Sim, frames: u32, tick_count: u32) ?u8 {
+        if (tick_count < 300 or frames < 4) return null;
+        if (self.t0 == 0) self.t0 = frames;
+        const k = frames - self.t0;
+        if (self.ref) {
+            switch (k) {
+                0 => {
+                    setAmbientOcclusion(false);
+                    setSsr(sim, true);
+                },
+                8 => gfx.requestScreenshot(ref_png),
+                16 => return 0,
+                else => {},
+            }
+            return null;
+        }
+        switch (k) {
+            0 => {
+                setAmbientOcclusion(false);
+                setSsr(sim, false);
+                self.vp = r3d.render.frame.vp_still;
+                const a = self.vp.transform4(cube_at);
+                const b = self.vp.transform4(cube_at.add(Vec3.v(1, 0, 0)));
+                self.edge_x = cube_at.x + (edge_ndc - a.x / a.w) / (b.x / b.w - a.x / a.w);
+            },
+            8 => gfx.requestScreenshot(off_png),
+            9 => setSsr(sim, true),
+            17 => gfx.requestScreenshot(on_png),
+            18 => setPass("ssr", false),
+            26 => gfx.requestScreenshot(stage_off_png),
+            27 => {
+                setPass("ssr", true);
+                place(sim, "cube", cube_far);
+            },
+            35 => gfx.requestScreenshot(nocube_on_png),
+            36 => setSsr(sim, false),
+            44 => gfx.requestScreenshot(nocube_off_png),
+            45 => {
+                setSsr(sim, true);
+                place(sim, "cube", cube_at);
+                place(sim, "mirror", Vec3.v(0, -300.1, 0));
+                place(sim, "mirror rough", Vec3.v(0, -0.1, 0));
+            },
+            53 => gfx.requestScreenshot(rough_on_png),
+            54 => setSsr(sim, false),
+            62 => gfx.requestScreenshot(rough_off_png),
+            63 => {
+                setSsr(sim, true);
+                place(sim, "mirror", Vec3.v(0, -0.1, 0));
+                place(sim, "mirror rough", Vec3.v(0, -200.1, 0));
+                setSky(sim, glow);
+                place(sim, "cube", Vec3.v(0, -100, -3));
+                place(sim, "cube white", cube_at);
+            },
+            71 => gfx.requestScreenshot(same_on_png),
+            72 => setSsr(sim, false),
+            80 => gfx.requestScreenshot(same_off_png),
+            81 => {
+                setSsr(sim, true);
+                setSky(sim, null);
+                place(sim, "cube white", Vec3.v(0, -100, -3));
+                place(sim, "cube", Vec3.v(self.edge_x, cube_at.y, cube_at.z));
+            },
+            89 => gfx.requestScreenshot(edge_on_png),
+            90 => setSsr(sim, false),
+            98 => gfx.requestScreenshot(edge_off_png),
+            99 => {
+                setSsr(sim, true);
+                place(sim, "cube", cube_at);
+            },
+            t_noise...t_noise + frames_n - 1 => gfx.requestScreenshot(framePng(false, true, k - t_noise)),
+            else => {},
+        }
+        return self.stepTaa(sim, k);
+    }
+
+    fn stepTaa(self: *Check, sim: *game.Sim, k: u32) ?u8 {
+        switch (k) {
+            t_taa => {
+                gfx.addToGraph(.taa) catch |err| self.fail("addToGraph(.taa): {s}", .{@errorName(err)});
+                gfx.setAntialiasing(.taa) catch |err| self.fail("setAntialiasing(.taa): {s}", .{@errorName(err)});
+            },
+            t_taa_on...t_taa_on + frames_n - 1 => gfx.requestScreenshot(framePng(true, true, k - t_taa_on)),
+            t_taa_on + frames_n => setSsr(sim, false),
+            t_taa_off...t_taa_off + frames_n - 1 => gfx.requestScreenshot(framePng(true, false, k - t_taa_off)),
+            t_taa_off + frames_n => setSsr(sim, true),
+            t_ghost - 2 => gfx.requestScreenshot(taa_before_png),
+            t_ghost - 1 => place(sim, "cube", cube_far),
+            t_ghost + 60 => gfx.requestScreenshot(taa_nocube_png),
+            t_ghost + 61 => {
+                place(sim, "cube", cube_at);
+                sim.setFirstPerson(true);
+            },
+            t_ghost + 62 => gfx.requestScreenshot(taa_cut_png),
+            t_ghost + 122 => gfx.requestScreenshot(taa_cut_settled_png),
+            t_ghost + 123 => return self.evaluate(),
+            else => {},
+        }
+        return null;
+    }
+
+    fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
+        std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
+        self.failed = true;
+    }
+
+    fn evaluate(self: *Check) u8 {
+        const ref = gfx.readImageFile(ref_png) orelse return self.unreadable();
+        defer ref.deinit();
+        const off = gfx.readImageFile(off_png) orelse return self.unreadable();
+        defer off.deinit();
+        const on = gfx.readImageFile(on_png) orelse return self.unreadable();
+        defer on.deinit();
+        const stage_off = gfx.readImageFile(stage_off_png) orelse return self.unreadable();
+        defer stage_off.deinit();
+        const nocube_on = gfx.readImageFile(nocube_on_png) orelse return self.unreadable();
+        defer nocube_on.deinit();
+        const nocube_off = gfx.readImageFile(nocube_off_png) orelse return self.unreadable();
+        defer nocube_off.deinit();
+        const rough_on = gfx.readImageFile(rough_on_png) orelse return self.unreadable();
+        defer rough_on.deinit();
+        const rough_off = gfx.readImageFile(rough_off_png) orelse return self.unreadable();
+        defer rough_off.deinit();
+        const same_on = gfx.readImageFile(same_on_png) orelse return self.unreadable();
+        defer same_on.deinit();
+        const same_off = gfx.readImageFile(same_off_png) orelse return self.unreadable();
+        defer same_off.deinit();
+        const edge_on = gfx.readImageFile(edge_on_png) orelse return self.unreadable();
+        defer edge_on.deinit();
+        const edge_off = gfx.readImageFile(edge_off_png) orelse return self.unreadable();
+        defer edge_off.deinit();
+        for ([_]gfx.Rgba{ off, on, stage_off, nocube_on, nocube_off, rough_on, rough_off, same_on, same_off, edge_on, edge_off }) |img| {
+            if (img.w != ref.w or img.h != ref.h) {
+                self.fail("the shots differ in size: {d} x {d} against {d} x {d}", .{ img.w, img.h, ref.w, ref.h });
+                return 1;
+            }
+        }
+        const floor = floorRoi(on);
+        self.image_px = pixelOf(self.vp, image_at, on.w, on.h);
+        self.aside_px = pixelOf(self.vp, aside_at, on.w, on.h);
+        self.edge_px = pixelOf(self.vp, Vec3.v(self.edge_x + 0.5, -0.8, -2.2), on.w, on.h);
+
+        // Off: byte for byte what the graph without the stage draws.
+        const same_env = std.mem.eql(u8, off.px, ref.px);
+        const same_stage = std.mem.eql(u8, stage_off.px, ref.px);
+        std.debug.print("hero3d: ssr check: off equals the graph without the stage: environment off {}, stage off {}\n", .{ same_env, same_stage });
+        if (!same_env) self.fail("with Environment.ssr off the picture differs from the graph without the stage ({d:.3} levels)", .{meanAbs(off, ref)});
+        if (!same_stage) self.fail("with the stage off the picture differs from the graph without the stage ({d:.3} levels)", .{meanAbs(stage_off, ref)});
+
+        // Position: orange under the cube's image, not beside it.
+        const img_on = rgbAround(on, self.image_px, 6);
+        const img_off = rgbAround(off, self.image_px, 6);
+        const side_on = rgbAround(on, self.aside_px, 6);
+        const side_off = rgbAround(off, self.aside_px, 6);
+        const shift = tint(img_on) - tint(img_off);
+        const shift_side = tint(side_on) - tint(side_off);
+        std.debug.print("hero3d: ssr check: position: floor at the cube's image {d:.0}/{d:.0}/{d:.0} with, {d:.0}/{d:.0}/{d:.0} without (red minus blue {d:.0} levels more); beside it {d:.0}/{d:.0}/{d:.0} and {d:.0}/{d:.0}/{d:.0} ({d:.0} more)\n", .{ img_on[0], img_on[1], img_on[2], img_off[0], img_off[1], img_off[2], shift, side_on[0], side_on[1], side_on[2], side_off[0], side_off[1], side_off[2], shift_side });
+        if (shift < 30) self.fail("the floor at the cube's image turned only {d:.0} levels more orange (red minus blue), wanted 30", .{shift});
+        if (@abs(shift_side) > 4) self.fail("the floor beside the cube's image changed by {d:.0} levels of orange (red minus blue), wanted at most 4", .{shift_side});
+
+        // Rough floor: the picture without reflections.
+        const rough_diff = meanAbsIn(rough_on, rough_off, floor);
+        const rough_max = maxAbsIn(rough_on, rough_off, floor);
+        std.debug.print("hero3d: ssr check: rough floor: reflections on and off differ by {d:.4} levels on average, {d} at most\n", .{ rough_diff, rough_max });
+        if (rough_diff > 0.05 or rough_max > 2) self.fail("a floor above the roughness cutoff changes by {d:.4} levels on average and {d} at most with the reflections on", .{ rough_diff, rough_max });
+
+        // Cube out of the picture: the floor of the environment alone.
+        const away_diff = meanAbsIn(nocube_on, nocube_off, floor);
+        const away_dark = maxDarkerIn(nocube_on, nocube_off, floor);
+        const away_low = minLumaRatioIn(nocube_on, nocube_off, floor);
+        std.debug.print("hero3d: ssr check: cube out of view: reflections on and off differ by {d:.4} levels on average, no pixel darker by more than {d}, none under {d:.2} of its brightness\n", .{ away_diff, away_dark, away_low });
+        if (away_diff > 0.1) self.fail("with nothing to reflect the floor changes by {d:.4} levels on average", .{away_diff});
+        if (away_dark > 3 or away_low < 0.97) self.fail("with nothing to reflect a pixel of the floor is {d} levels darker (to {d:.2} of its brightness) than without reflections", .{ away_dark, away_low });
+
+        // The cube at the edge of the picture: reflections fade, they do not cut off.
+        const edge_diff = meanAbsIn(edge_on, edge_off, floor);
+        const edge_low = minLumaRatioIn(edge_on, edge_off, floor);
+        const edge_side = rgbAround(edge_on, self.edge_px, 10);
+        const edge_base = rgbAround(edge_off, self.edge_px, 10);
+        std.debug.print("hero3d: ssr check: cube at the edge: the floor in its image {d:.0}/{d:.0}/{d:.0} with, {d:.0}/{d:.0}/{d:.0} without; differ by {d:.4} levels on average, no pixel under {d:.2} of its brightness without\n", .{ edge_side[0], edge_side[1], edge_side[2], edge_base[0], edge_base[1], edge_base[2], edge_diff, edge_low });
+        if (tint(edge_side) - tint(edge_base) < 8) self.fail("the cube at the edge of the picture does not show in the floor ({d:.0} levels of orange)", .{tint(edge_side) - tint(edge_base)});
+        if (edge_low < 0.5) self.fail("with the cube at the edge a pixel of the floor is {d:.2} of its brightness without reflections", .{edge_low});
+
+        // Energy: the sky is the cube's colour, so the floor reflects the same light either way.
+        const lum_on = meanLumaIn(same_on, floor);
+        const lum_off = meanLumaIn(same_off, floor);
+        const spot_on = lumaAround(same_on, self.image_px, 20);
+        const spot_off = lumaAround(same_off, self.image_px, 20);
+        std.debug.print("hero3d: ssr check: energy: the floor is {d:.2} bright with the reflections and {d:.2} without ({d:.3}x); in the cube's image {d:.2} and {d:.2} ({d:.3}x)\n", .{ lum_on, lum_off, lum_on / @max(lum_off, 1e-3), spot_on, spot_off, spot_on / @max(spot_off, 1e-3) });
+        if (lum_on > 1.04 * lum_off or lum_on < 0.96 * lum_off) self.fail("the floor is {d:.2} bright with reflections and {d:.2} without, wanted within 4%", .{ lum_on, lum_off });
+        if (spot_on > 1.03 * spot_off or spot_on < 0.8 * spot_off) self.fail("the floor in the cube's image is {d:.2} bright with reflections and {d:.2} without, wanted between 0.8x and 1.03x: the white cube is a little darker than the sky it stands against, and a reflection that adds to the environment's would be brighter", .{ spot_on, spot_off });
+
+        // Still camera, without and with TAA.
+        const noise_msaa = still(false, true) orelse return self.unreadable();
+        const noise_taa_on = still(true, true) orelse return self.unreadable();
+        const noise_taa_off = still(true, false) orelse return self.unreadable();
+        std.debug.print("hero3d: ssr check: still camera: change from frame to frame {d:.4} levels without TAA; with TAA {d:.4} with the reflections, {d:.4} without\n", .{ noise_msaa, noise_taa_on, noise_taa_off });
+        if (noise_msaa > 0.01) self.fail("a still picture without TAA changes by {d:.4} levels from one frame to the next", .{noise_msaa});
+        if (noise_taa_on > noise_taa_off + 0.25) self.fail("with TAA the reflections add {d:.4} levels of frame to frame change over the {d:.4} without them, wanted at most 0.25", .{ noise_taa_on - noise_taa_off, noise_taa_off });
+
+        // Cuts.
+        const before = gfx.readImageFile(taa_before_png) orelse return self.unreadable();
+        defer before.deinit();
+        const nocube_taa = gfx.readImageFile(taa_nocube_png) orelse return self.unreadable();
+        defer nocube_taa.deinit();
+        const cut = gfx.readImageFile(taa_cut_png) orelse return self.unreadable();
+        defer cut.deinit();
+        const settled = gfx.readImageFile(taa_cut_settled_png) orelse return self.unreadable();
+        defer settled.deinit();
+        const was = tint(rgbAround(before, self.image_px, 6));
+        const base = tint(rgbAround(nocube_taa, self.image_px, 6));
+        std.debug.print("hero3d: ssr check: with TAA: orange (red minus blue) in the cube's image {d:.0} with the cube, {d:.0} without\n", .{ was, base });
+        if (was < base + 30) self.fail("with TAA the cube's image shows only {d:.0} levels of orange over the floor's {d:.0}", .{ was, base });
+        const cut_diff = meanAbsIn(cut, settled, floor);
+        std.debug.print("hero3d: ssr check: the first frame after a camera cut differs from the settled one by {d:.3} levels\n", .{cut_diff});
+        if (cut_diff > 3) self.fail("the first frame after a camera cut differs from the settled one by {d:.3} levels: the history was not dropped", .{cut_diff});
+
+        if (!self.failed) std.debug.print("hero3d: ssr check ok\n", .{});
+        return if (self.failed) 1 else 0;
+    }
+
+    fn unreadable(self: *Check) u8 {
+        self.fail("cannot read the shots in zig-out (a screenshot needs Metal, or a GL build, and --ssr-ref has to run first)", .{});
+        return 1;
+    }
+};
+
+/// The mean change from frame to frame over the series, in levels.
+fn still(taa: bool, on: bool) ?f32 {
+    var sum: f32 = 0;
+    var i: usize = 0;
+    while (i + 1 < frames_n) : (i += 1) {
+        const a = gfx.readImageFile(framePng(taa, on, i)) orelse return null;
+        defer a.deinit();
+        const b = gfx.readImageFile(framePng(taa, on, i + 1)) orelse return null;
+        defer b.deinit();
+        sum += meanAbsIn(a, b, floorRoi(a));
+    }
+    return sum / (frames_n - 1);
+}
+
+const Roi = struct { x0: usize, x1: usize, y0: usize, y1: usize };
+
+/// The floor of the picture: the lower part, clear of the HUD.
+fn floorRoi(img: gfx.Rgba) Roi {
+    return .{ .x0 = img.w / 8, .x1 = img.w * 7 / 8, .y0 = img.h * 6 / 10, .y1 = img.h - 40 };
+}
+
+fn setSsr(sim: *game.Sim, on: bool) void {
+    const ent = game.byName(&sim.world, "environment") orelse return;
+    if (sim.world.get(r3d.Environment, ent)) |env| env.ssr = on;
+}
+
+/// A sky of one colour (linear), or the scene's own.
+fn setSky(sim: *game.Sim, colour: ?[3]f32) void {
+    const ent = game.byName(&sim.world, "environment") orelse return;
+    const env = sim.world.get(r3d.Environment, ent) orelse return;
+    if (colour) |c| {
+        const col: e.math.Color = .{ .r = c[0], .g = c[1], .b = c[2], .a = 1 };
+        env.zenith = col;
+        env.horizon = col;
+        env.ground = col;
+    } else {
+        env.zenith = .{ .r = 0.155, .g = 0.258, .b = 0.451, .a = 1 };
+        env.horizon = .{ .r = 0.27, .g = 0.366, .b = 0.51, .a = 1 };
+        env.ground = .{ .r = 0.042, .g = 0.047, .b = 0.058, .a = 1 };
+    }
+}
+
+/// The ambient occlusion darkens the cube's own image, which the energy check compares with the sky's.
+fn setAmbientOcclusion(on: bool) void {
+    for ([_][]const u8{ "ssao_depth", "ssao", "ssao_blur" }) |name| setPass(name, on);
+}
+
+fn setPass(name: []const u8, on: bool) void {
+    _ = gfx.setPassEnabled(name, on);
+}
+
+fn place(sim: *game.Sim, name: []const u8, at: Vec3) void {
+    const ent = game.byName(&sim.world, name) orelse return;
+    sim.world.get(tr.Transform3D, ent).?.pos = at;
+}
+
+fn pixelOf(vp: m3.Mat4, at: Vec3, w: u32, h: u32) [2]i32 {
+    const clip = vp.transform4(at);
+    return .{
+        @intFromFloat((clip.x / clip.w * 0.5 + 0.5) * @as(f32, @floatFromInt(w))),
+        @intFromFloat((1 - (clip.y / clip.w * 0.5 + 0.5)) * @as(f32, @floatFromInt(h))),
+    };
+}
+
+/// Mean colour (0..255) of the square of side 2 * `r` + 1 around `at`.
+fn rgbAround(img: gfx.Rgba, at: [2]i32, r: i32) [3]f32 {
+    var sum = [3]f32{ 0, 0, 0 };
+    var n: f32 = 0;
+    var j: i32 = -r;
+    while (j <= r) : (j += 1) {
+        var i: i32 = -r;
+        while (i <= r) : (i += 1) {
+            const xx = std.math.clamp(at[0] + i, 0, @as(i32, @intCast(img.w)) - 1);
+            const yy = std.math.clamp(at[1] + j, 0, @as(i32, @intCast(img.h)) - 1);
+            const o = (@as(usize, @intCast(yy)) * img.w + @as(usize, @intCast(xx))) * 4;
+            for (0..3) |ch| sum[ch] += @floatFromInt(img.px[o + ch]);
+            n += 1;
+        }
+    }
+    return .{ sum[0] / n, sum[1] / n, sum[2] / n };
+}
+
+/// How orange a colour is: red minus blue, in levels.
+fn tint(c: [3]f32) f32 {
+    return c[0] - c[2];
+}
+
+fn lumaAround(img: gfx.Rgba, at: [2]i32, r: i32) f32 {
+    const c = rgbAround(img, at, r);
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+}
+
+/// The lowest brightness of a pixel of `a` as a share of the same pixel of `b`, over pixels `b` shows.
+fn minLumaRatioIn(a: gfx.Rgba, b: gfx.Rgba, r: Roi) f32 {
+    var lowest: f32 = 1;
+    var y = r.y0;
+    while (y < r.y1) : (y += 1) {
+        var x = r.x0;
+        while (x < r.x1) : (x += 1) {
+            const o = (y * a.w + x) * 4;
+            const la = 0.2126 * @as(f32, @floatFromInt(a.px[o])) + 0.7152 * @as(f32, @floatFromInt(a.px[o + 1])) + 0.0722 * @as(f32, @floatFromInt(a.px[o + 2]));
+            const lb = 0.2126 * @as(f32, @floatFromInt(b.px[o])) + 0.7152 * @as(f32, @floatFromInt(b.px[o + 1])) + 0.0722 * @as(f32, @floatFromInt(b.px[o + 2]));
+            if (lb > 8) lowest = @min(lowest, la / lb);
+        }
+    }
+    return lowest;
+}
+
+fn meanLumaIn(img: gfx.Rgba, r: Roi) f32 {
+    var sum: f64 = 0;
+    var y = r.y0;
+    while (y < r.y1) : (y += 1) {
+        var x = r.x0;
+        while (x < r.x1) : (x += 1) {
+            const o = (y * img.w + x) * 4;
+            sum += 0.2126 * @as(f64, @floatFromInt(img.px[o])) + 0.7152 * @as(f64, @floatFromInt(img.px[o + 1])) + 0.0722 * @as(f64, @floatFromInt(img.px[o + 2]));
+        }
+    }
+    return @floatCast(sum / @as(f64, @floatFromInt((r.x1 - r.x0) * (r.y1 - r.y0))));
+}
+
+/// The mean absolute difference of two whole images, in levels.
+fn meanAbs(a: gfx.Rgba, b: gfx.Rgba) f32 {
+    return meanAbsIn(a, b, .{ .x0 = 0, .x1 = a.w, .y0 = 0, .y1 = a.h });
+}
+
+fn meanAbsIn(a: gfx.Rgba, b: gfx.Rgba, r: Roi) f32 {
+    var sum: f64 = 0;
+    var y = r.y0;
+    while (y < r.y1) : (y += 1) {
+        var x = r.x0;
+        while (x < r.x1) : (x += 1) {
+            const o = (y * a.w + x) * 4;
+            for (0..3) |ch| sum += @abs(@as(f64, @floatFromInt(a.px[o + ch])) - @as(f64, @floatFromInt(b.px[o + ch])));
+        }
+    }
+    return @floatCast(sum / @as(f64, @floatFromInt((r.x1 - r.x0) * (r.y1 - r.y0) * 3)));
+}
+
+fn maxAbsIn(a: gfx.Rgba, b: gfx.Rgba, r: Roi) i32 {
+    var most: i32 = 0;
+    var y = r.y0;
+    while (y < r.y1) : (y += 1) {
+        var x = r.x0;
+        while (x < r.x1) : (x += 1) {
+            const o = (y * a.w + x) * 4;
+            for (0..3) |ch| most = @max(most, @as(i32, @intCast(@abs(@as(i32, a.px[o + ch]) - @as(i32, b.px[o + ch])))));
+        }
+    }
+    return most;
+}
+
+/// The most levels by which a pixel of `a` is darker than the same pixel of `b`.
+fn maxDarkerIn(a: gfx.Rgba, b: gfx.Rgba, r: Roi) i32 {
+    var most: i32 = 0;
+    var y = r.y0;
+    while (y < r.y1) : (y += 1) {
+        var x = r.x0;
+        while (x < r.x1) : (x += 1) {
+            const o = (y * a.w + x) * 4;
+            for (0..3) |ch| most = @max(most, @as(i32, b.px[o + ch]) - @as(i32, a.px[o + ch]));
+        }
+    }
+    return most;
+}

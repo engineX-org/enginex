@@ -527,6 +527,28 @@ pub fn build(b: *std.Build) !void {
         }
     }
 
+    // Needs a window and a GPU: with the reflections off, or the stage off, the picture is the one of the graph
+    // without the stage to the byte; a mirror floor shows the colour of the cube above it where the cube's image
+    // lies and nowhere else; a rough floor, a cube out of view and a sky of the cube's colour leave the floor
+    // as the environment alone draws it; a still camera gives a still picture, with and without TAA; and a reset of the
+    // history leaves no ghost. The first run takes the reference shot with the default graph, the second
+    // compares against it.
+    const test_hero3d_ssr = b.step("test-hero3d-ssr", "Rendered check of screen space reflections (window and GPU)");
+    {
+        var prev_ssr: ?*std.Build.Step = null;
+        for ([_][]const u8{ "--ssr-ref", "--ssr-check" }) |flag| {
+            const r = b.addRunArtifact(hero3d.exe);
+            r.setCwd(b.path("."));
+            r.addArgs(&.{ flag, "--lockstep" });
+            if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+            r.has_side_effects = true;
+            r.expectExitCode(0);
+            if (prev_ssr) |p| r.step.dependOn(p);
+            prev_ssr = &r.step;
+            test_hero3d_ssr.dependOn(&r.step);
+        }
+    }
+
     // The `enginex` command line: `zig build init -- --2d my_game`, or `zig build install` and put
     // zig-out/bin on the PATH for `enginex init --2d my_game`.
     const cli = b.addExecutable(.{ .name = "enginex", .root_module = b.createModule(.{
