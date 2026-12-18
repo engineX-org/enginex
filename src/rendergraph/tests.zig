@@ -626,6 +626,10 @@ const graph_3d =
 ;
 
 fn build3d(source: [:0]const u8, diag: *schema.Diag) !Built {
+    return build3dWith(source, diag, .{});
+}
+
+fn build3dWith(source: [:0]const u8, diag: *schema.Diag, opt: plan_mod.Options) !Built {
     var parsed = try schema.parseFor(gpa, "scene.zon", source, true, diag);
     errdefer parsed.deinit();
     var reg = fx.Registry.withBuiltins();
@@ -637,7 +641,8 @@ fn build3d(source: [:0]const u8, diag: *schema.Diag) !Built {
         .{ .name = "depth", .view = 2 },
         .{ .name = "sys_history", .view = 3, .history = true },
     }, .blocks = &.{} });
-    const p = try plan_mod.compile(gpa, "scene.zon", &parsed.graph, reg.slice(), &one_output, diag, .{});
+    try reg.put(fx.fsr2_effect);
+    const p = try plan_mod.compile(gpa, "scene.zon", &parsed.graph, reg.slice(), &one_output, diag, opt);
     return .{ .parsed = parsed, .plan = p, .reg = &builtin_reg };
 }
 
@@ -1027,4 +1032,144 @@ test "rendergraph: the panel changes the render scale, and a bad value changes n
     const text1 = try h.graphText(gpa);
     defer gpa.free(text1);
     try std.testing.expect(std.mem.indexOf(u8, text1, "render_scale") == null);
+}
+
+/// A 3D frame with FSR2: the scene into `hdr` at the render scale, a velocity stage, and the `fsr2` pass
+/// into `hdr_up` at the size of the output.
+const graph_fsr2 =
+    \\.{
+    \\    .layers = .{.{ .name = "hud" }},
+    \\    .render_scale = 0.5,
+    \\    .targets = .{
+    \\        .{ .name = "depth", .format = .depth, .scaled = true, .clear = .{ 1, 0, 0, 0 } },
+    \\        .{ .name = "depth_vel", .format = .depth, .scaled = true, .clear = .{ 1, 0, 0, 0 } },
+    \\        .{ .name = "velocity", .format = .rg16f, .scaled = true, .clear = .{ 0, 0, 0, 0 } },
+    \\        .{ .name = "hdr", .format = .rgba16f, .scaled = true, .clear = .{ 0, 0, 0, 1 } },
+    \\        .{ .name = "hdr_up", .format = .rgba16f },
+    \\    },
+    \\    .passes = .{
+    \\        .{ .name = "opaque", .kind = .{ .scene3d = .{ .stage = .opaque_pass, .color = "hdr", .depth = "depth", .material = "mesh" } } },
+    \\        .{ .name = "velocity", .kind = .{ .scene3d = .{ .stage = .velocity, .color = "velocity", .depth = "depth_vel" } } },
+    \\        .{ .name = "fsr2", .kind = .{ .fullscreen = .{ .effect = "fsr2", .target = "hdr_up", .inputs = .{
+    \\            .{ .slot = "color", .target = "hdr" }, .{ .slot = "velocity", .target = "velocity" }, .{ .slot = "depth", .target = "depth_vel" } } } } },
+    \\        .{ .name = "final", .kind = .{ .present = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "hdr_up" }} } } },
+    \\    },
+    \\}
+;
+
+fn withFsr2(from: []const u8, to: []const u8) ![:0]u8 {
+    const text = try std.mem.replaceOwned(u8, gpa, graph_fsr2, from, to);
+    defer gpa.free(text);
+    return gpa.dupeSentinel(u8, text, 0);
+}
+
+fn expectRejectedFsr2(from: []const u8, to: []const u8, needle: []const u8) !void {
+    const text = try withFsr2(from, to);
+    defer gpa.free(text);
+    var d: schema.Diag = .{};
+    if (build3d(text, &d)) |*b| {
+        var bb = b.*;
+        bb.deinit();
+        return error.TestExpectedRejection;
+    } else |err| try std.testing.expectEqual(error.InvalidGraph, err);
+    if (std.mem.indexOf(u8, d.message(), needle) == null) {
+        std.debug.print("message did not contain '{s}':\n{s}\n", .{ needle, d.message() });
+        return error.TestUnexpectedMessage;
+    }
+}
+
+test "rendergraph: an FSR2 pass upscales the scene into a storage image and asks for the jitter" {
+    var d: schema.Diag = .{};
+    var b = try build3d(graph_fsr2, &d);
+    defer b.deinit();
+    const st = b.plan.steps[2];
+    try std.testing.expect(st.data.fullscreen.fsr2);
+    try std.testing.expect(st.begin and st.end);
+    try std.testing.expectEqual(@as(?u32, 2), b.plan.history_step);
+    try std.testing.expect(!b.plan.fsr2_fallback);
+    const hdr = b.plan.steps[0].data.scene3d.color.?.slot;
+    const up = st.data.fullscreen.target.slot;
+    try std.testing.expectEqual([2]i32{ 500, 300 }, b.plan.slots[hdr].size.pixels(1000, 600));
+    try std.testing.expectEqual([2]i32{ 1000, 600 }, b.plan.slots[up].size.pixels(1000, 600));
+    try std.testing.expect(b.plan.slots[up].storage);
+    try std.testing.expect(!b.plan.slots[hdr].storage);
+    try std.testing.expectEqual(@as(usize, 0), b.plan.warnings.len);
+}
+
+test "rendergraph: the quality of an FSR2 pass sets the render scale, and 0 leaves it to the graph" {
+    var d: schema.Diag = .{};
+    const cases = [_]struct { q: []const u8, scale: f32 }{
+        .{ .q = "0", .scale = 0.5 },
+        .{ .q = "1", .scale = 1.0 / 1.5 },
+        .{ .q = "2", .scale = 1.0 / 1.7 },
+        .{ .q = "3", .scale = 0.5 },
+        .{ .q = "4", .scale = 1.0 / 3.0 },
+    };
+    for (cases) |cs| {
+        const set = try std.fmt.allocPrint(gpa, ".target = \"hdr_up\", .set = .{{ .{{ .name = \"quality\", .value = .{{{s}}} }} }}, .inputs", .{cs.q});
+        defer gpa.free(set);
+        const text = try withFsr2(".target = \"hdr_up\", .inputs", set);
+        defer gpa.free(text);
+        var b = try build3d(text, &d);
+        defer b.deinit();
+        try std.testing.expectApproxEqAbs(cs.scale, b.plan.render_scale, 1e-6);
+        const hdr = b.plan.steps[0].data.scene3d.color.?.slot;
+        const want: i32 = @intFromFloat(@floor(1000 * cs.scale));
+        try std.testing.expectEqual(want, b.plan.slots[hdr].size.pixels(1000, 600)[0]);
+    }
+    // A pass that is switched off does not decide.
+    const off = try withFsr2(".{ .name = \"fsr2\", .kind = .{ .fullscreen = .{ .effect = \"fsr2\", .target = \"hdr_up\", .inputs", ".{ .name = \"fsr2\", .enabled = false, .kind = .{ .fullscreen = .{ .effect = \"fsr2\", .target = \"hdr_up\", .set = .{.{ .name = \"quality\", .value = .{3} }}, .inputs");
+    defer gpa.free(off);
+    var b = try build3d(off, &d);
+    defer b.deinit();
+    try std.testing.expectEqual(@as(f32, 0.5), b.plan.render_scale);
+}
+
+test "rendergraph: an FSR2 pass needs float colour, a velocity stage, single-sample depth and sizes that fit" {
+    // Colour that is not a float format.
+    try expectRejectedFsr2(".{ .name = \"hdr\", .format = .rgba16f,", ".{ .name = \"hdr\", .format = .rgba8,", "input 'color' (target 'hdr') must be a float colour format (.rgba16f or .rgba32f), got .rgba8");
+    // The velocity is not the target of a velocity stage.
+    try expectRejectedFsr2(".{ .slot = \"velocity\", .target = \"velocity\" }", ".{ .slot = \"velocity\", .target = \"hdr\" }", "input 'velocity' (target 'hdr') must be an .rg16f target written by a scene3d pass with stage .velocity");
+    try expectRejectedFsr2(".stage = .velocity, .color = \"velocity\", .depth = \"depth_vel\"", ".stage = .depth_prepass, .depth = \"depth_vel\"", "input 'velocity' reads target 'velocity' before any pass writes it");
+    // Multisampled depth.
+    try expectRejectedFsr2(".{ .name = \"depth_vel\", .format = .depth,", ".{ .name = \"depth_vel\", .format = .depth, .samples = 4,", "input 'depth' (target 'depth_vel') is multisampled");
+    // The depth must be depth.
+    try expectRejectedFsr2(".{ .slot = \"depth\", .target = \"depth_vel\" }", ".{ .slot = \"depth\", .target = \"hdr\" }", "input 'depth' (target 'hdr') must have format .depth");
+    // The inputs are all the size of the scene.
+    try expectRejectedFsr2(".{ .name = \"velocity\", .format = .rg16f, .scaled = true,", ".{ .name = \"velocity\", .format = .rg16f,", "input 'velocity' (target 'velocity') must have the size of target 'hdr'");
+    // The target is rgba16f, single-sample, and not smaller than the scene.
+    try expectRejectedFsr2(".{ .name = \"hdr_up\", .format = .rgba16f }", ".{ .name = \"hdr_up\", .format = .rgba8 }", "target 'hdr_up' is written by FSR2 and must be .rgba16f, got .rgba8");
+    try expectRejectedFsr2(".{ .name = \"hdr_up\", .format = .rgba16f }", ".{ .name = \"hdr_up\", .format = .rgba16f, .samples = 4 }", "target 'hdr_up' is written by FSR2 and cannot be multisampled");
+    try expectRejectedFsr2(".render_scale = 0.5,", ".render_scale = 2,", "the scene (target 'hdr') is larger than the target 'hdr_up': FSR2 only upscales");
+    // An effect that is not there.
+    try expectRejectedFsr2(".effect = \"fsr2\"", ".effect = \"fsr3\"", "unknown effect 'fsr3'");
+}
+
+test "rendergraph: without compute shaders an FSR2 pass resamples, warns and asks for no jitter" {
+    var d: schema.Diag = .{};
+    var b = try build3dWith(graph_fsr2, &d, .{ .compute = false });
+    defer b.deinit();
+    try std.testing.expect(b.plan.fsr2_fallback);
+    try std.testing.expectEqual(@as(?u32, null), b.plan.history_step);
+    try std.testing.expectEqual(@as(usize, 1), b.plan.warnings.len);
+    try std.testing.expect(std.mem.indexOf(u8, b.plan.warnings[0], "FSR2 needs compute shaders") != null);
+    // The step is still there and writes its target.
+    try std.testing.expect(b.plan.steps[2].data.fullscreen.fsr2);
+    // A pass that is switched off has nothing to warn about.
+    const off = try withFsr2(".{ .name = \"fsr2\",", ".{ .name = \"fsr2\", .enabled = false,");
+    defer gpa.free(off);
+    var b2 = try build3dWith(off, &d, .{ .compute = false });
+    defer b2.deinit();
+    try std.testing.expect(!b2.plan.fsr2_fallback);
+    try std.testing.expectEqual(@as(usize, 0), b2.plan.warnings.len);
+}
+
+test "rendergraph: FSR2 with FXAA after it is allowed and warned about" {
+    var d: schema.Diag = .{};
+    const fxaa = try withFsr2(".effect = \"post\", .inputs = .{.{ .slot = \"screen\", .target = \"hdr_up\" }}", ".effect = \"fxaa\", .inputs = .{.{ .slot = \"src\", .target = \"hdr_up\" }}");
+    defer gpa.free(fxaa);
+    var b = try build3d(fxaa, &d);
+    defer b.deinit();
+    try std.testing.expectEqual(@as(usize, 1), b.plan.warnings.len);
+    try std.testing.expect(std.mem.indexOf(u8, b.plan.warnings[0], "FXAA after FSR2") != null);
 }

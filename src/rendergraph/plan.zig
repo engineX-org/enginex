@@ -64,6 +64,8 @@ pub const Slot = struct {
     format: Format,
     /// Requested samples per pixel (the renderer lowers it to what the backend supports).
     samples: u8 = 1,
+    /// A compute pass writes the image (the output of FSR2), so it is also a storage image.
+    storage: bool = false,
 };
 
 pub const AttachUse = struct {
@@ -104,6 +106,9 @@ pub const FullscreenStep = struct {
     /// The effect keeps an image of its result for the next frame (`EffectDesc.usesHistory`). Such a step is
     /// its own GPU pass.
     history: bool = false,
+    /// The effect is FSR2 (`EffectDesc.fsr2`): a chain of compute passes, or a resample of `color` when
+    /// `Plan.fsr2_fallback` is set. Not a draw, so it is its own GPU pass.
+    fsr2: bool = false,
     blend: fx.BlendMode,
     target: AttachUse,
     n_inputs: u8,
@@ -199,11 +204,17 @@ pub const Plan = struct {
     canvas_used: [max_layers * max_outputs]bool,
     outputs: u8,
     viewports: [max_outputs]m.Rect,
-    /// The first step of output 0 whose effect keeps a history (temporal antialiasing).
+    /// The first step of output 0 whose effect keeps a history (temporal antialiasing) or is FSR2 that
+    /// can run: the pass that wants the jittered projection.
     history_step: ?u32 = null,
     /// What the graph allows but does not recommend, in words, for the log and the panel.
     warnings: []const []const u8 = &.{},
+    /// The factor the `scaled` targets were sized with: the graph's `render_scale`, or the one of the
+    /// `quality` of an enabled `fsr2` pass.
     render_scale: f32 = 1,
+    /// An enabled `fsr2` pass could not run because the context has no compute shaders: it resamples
+    /// its `color` input instead, and the scene is not jittered.
+    fsr2_fallback: bool = false,
 
     pub fn deinit(p: *Plan) void {
         p.arena.deinit();
@@ -273,7 +284,32 @@ pub const Options = struct {
     alias: bool = true,
     /// Merge consecutive steps with the same attachments into one GPU pass.
     merge: bool = true,
+    /// The context has compute shaders, which `fsr2` needs. Null takes `has_compute`.
+    compute: ?bool = null,
 };
+
+/// What the graphics context can do, set by `gfx` once the device exists: whether compute shaders and
+/// enough storage images are there. Plans are made for it unless `Options.compute` says otherwise.
+pub var has_compute: bool = true;
+
+/// The render scale a graph's enabled `fsr2` passes ask for with `quality`, or null when none does.
+pub fn fsr2Scale(graph: *const schema.Graph, reg: []const fx.EffectDesc) ?f32 {
+    for (graph.passes) |p| {
+        if (!p.enabled or p.kind != .fullscreen) continue;
+        const fp = p.kind.fullscreen;
+        const e = find(fx.EffectDesc, reg, schema.effectRef(fp.effect, fp.material)) orelse continue;
+        if (!reg[e].fsr2) continue;
+        var q: f32 = 0;
+        for (reg[e].blocks) |b| for (b.fields) |f| {
+            if (std.mem.eql(u8, f.name, "quality")) q = f.default[0];
+        };
+        for (fp.set) |k| if (std.mem.eql(u8, k.name, "quality") and k.value.len == 1) {
+            q = k.value[0];
+        };
+        if (fx.fsr2Ratio(fx.fsr2QualityOf(q))) |ratio| return 1.0 / ratio;
+    }
+    return null;
+}
 
 const Err = error{ InvalidGraph, OutOfMemory };
 
@@ -335,6 +371,8 @@ pub fn compile(
         diag.print("{s}: render_scale must be between {d} and {d}, got {d}\n", .{ file, min_render_scale, max_render_scale, graph.render_scale });
         ok = false;
     }
+    const rscale = fsr2Scale(graph, reg) orelse graph.render_scale;
+    const compute = opt.compute orelse has_compute;
     for (graph.targets, 0..) |t, i| {
         if (t.scaled and t.size != null) {
             diag.print("{s}: targets[{d}] '{s}': 'scaled' follows the output's size, not a fixed 'size'\n", .{ file, i, t.name });
@@ -385,6 +423,9 @@ pub fn compile(
     const tgt_velocity = try gpa.alloc(bool, nt);
     defer gpa.free(tgt_velocity);
     @memset(tgt_velocity, false);
+    const tgt_storage = try gpa.alloc(bool, nt);
+    defer gpa.free(tgt_storage);
+    @memset(tgt_storage, false);
 
     const P = struct {
         file: []const u8,
@@ -395,6 +436,10 @@ pub fn compile(
         read: []bool,
         /// Targets a velocity stage writes.
         velocity: []bool,
+        /// Targets an `fsr2` pass writes.
+        storage: []bool,
+        /// The factor the `scaled` targets are sized with.
+        rscale: f32,
         i: usize,
         name: []const u8,
 
@@ -550,11 +595,11 @@ pub fn compile(
             const ot = out_t orelse return;
             const tg = c.graph.targets[ot];
             if (tg.format != .rgba16f and tg.format != .rgba32f) c.bad("target '{s}' keeps a history and must be a float colour format (.rgba16f or .rgba32f), got .{s}", .{ tg.name, @tagName(tg.format) });
-            const key = targetKey(tg, vp0, c.graph.render_scale);
+            const key = targetKey(tg, vp0, c.rscale);
             for (ins) |inp| {
                 const ti = find(schema.Target, c.graph.targets, inp.target) orelse continue;
                 const it = c.graph.targets[ti];
-                if (!targetKey(it, vp0, c.graph.render_scale).eql(key)) c.bad("input '{s}' (target '{s}') must have the size of the target '{s}': give them the same 'scale', and 'scaled' on all or none", .{ inp.slot, it.name, tg.name });
+                if (!targetKey(it, vp0, c.rscale).eql(key)) c.bad("input '{s}' (target '{s}') must have the size of the target '{s}': give them the same 'scale', and 'scaled' on all or none", .{ inp.slot, it.name, tg.name });
                 if (std.mem.eql(u8, inp.slot, "color") and it.format != tg.format) c.bad("input 'color' (target '{s}') must have the format of the target '{s}' (.{s})", .{ it.name, tg.name, @tagName(tg.format) });
                 if (std.mem.eql(u8, inp.slot, "velocity")) {
                     if (it.format != .rg16f or !c.velocity[ti]) c.bad("input 'velocity' (target '{s}') must be an .rg16f target written by a scene3d pass with stage .velocity before this pass", .{it.name});
@@ -564,6 +609,41 @@ pub fn compile(
                     if (it.samples > 1) c.bad("input 'depth' (target '{s}') is multisampled: give the velocity stage a single-sample depth target and read that", .{it.name});
                 }
             }
+        }
+
+        /// An FSR2 pass reads `color` (a float colour target), `velocity` and `depth` at the size of the scene
+        /// and writes an `rgba16f` target at the size of the output, which is not smaller than the scene.
+        fn fsr2Pass(c: @This(), ins: []const schema.TextureInput, out_t: ?usize, vp0: m.Rect) void {
+            const ot = out_t orelse return;
+            const tg = c.graph.targets[ot];
+            if (tg.format != .rgba16f) c.bad("target '{s}' is written by FSR2 and must be .rgba16f, got .{s}", .{ tg.name, @tagName(tg.format) });
+            if (tg.samples > 1) c.bad("target '{s}' is written by FSR2 and cannot be multisampled", .{tg.name});
+            c.storage[ot] = true;
+            var scene: ?SizeKey = null;
+            var scene_name: []const u8 = "";
+            for (ins) |inp| {
+                const ti = find(schema.Target, c.graph.targets, inp.target) orelse continue;
+                const it = c.graph.targets[ti];
+                const key = targetKey(it, vp0, c.rscale);
+                if (scene) |sk| {
+                    if (!sk.eql(key)) c.bad("input '{s}' (target '{s}') must have the size of target '{s}': 'color', 'velocity' and 'depth' are all the size of the scene", .{ inp.slot, it.name, scene_name });
+                } else {
+                    scene = key;
+                    scene_name = it.name;
+                }
+                if (std.mem.eql(u8, inp.slot, "color") and it.format != .rgba16f and it.format != .rgba32f) c.bad("input 'color' (target '{s}') must be a float colour format (.rgba16f or .rgba32f), got .{s}", .{ it.name, @tagName(it.format) });
+                if (std.mem.eql(u8, inp.slot, "velocity")) {
+                    if (it.format != .rg16f or !c.velocity[ti]) c.bad("input 'velocity' (target '{s}') must be an .rg16f target written by a scene3d pass with stage .velocity before this pass", .{it.name});
+                }
+                if (std.mem.eql(u8, inp.slot, "depth")) {
+                    if (it.format != .depth) c.bad("input 'depth' (target '{s}') must have format .depth", .{it.name});
+                    if (it.samples > 1) c.bad("input 'depth' (target '{s}') is multisampled: give the velocity stage a single-sample depth target and read that", .{it.name});
+                }
+            }
+            const out = targetKey(tg, vp0, c.rscale);
+            if (scene) |sk| if (sk.fixed == null and out.fixed == null and sk.vp_w == out.vp_w and sk.vp_h == out.vp_h and sk.scale > out.scale) {
+                c.bad("the scene (target '{s}') is larger than the target '{s}': FSR2 only upscales", .{ scene_name, tg.name });
+            };
         }
 
         fn constants(c: @This(), reg_: []const fx.EffectDesc, e: u16, set: []const schema.Constant) void {
@@ -589,7 +669,7 @@ pub fn compile(
     };
 
     for (graph.passes, 0..) |p, i| {
-        const c = P{ .file = file, .graph = graph, .diag = diag, .ok = &ok, .written = tgt_written, .read = tgt_read, .velocity = tgt_velocity, .i = i, .name = p.name };
+        const c = P{ .file = file, .graph = graph, .diag = diag, .ok = &ok, .written = tgt_written, .read = tgt_read, .velocity = tgt_velocity, .storage = tgt_storage, .rscale = rscale, .i = i, .name = p.name };
         switch (p.kind) {
             .scene3d => |sp| {
                 const needs_color = sp.stage == .opaque_pass or sp.stage == .transparent_pass or sp.stage == .sky or sp.stage == .velocity;
@@ -651,7 +731,7 @@ pub fn compile(
                 var first_key: ?SizeKey = null;
                 for (cp.targets, 0..) |tn, k| {
                     const t = c.target("target", tn) orelse continue;
-                    const key = targetKey(graph.targets[t], viewports[0], graph.render_scale);
+                    const key = targetKey(graph.targets[t], viewports[0], rscale);
                     if (first_key) |fk| {
                         if (!fk.eql(key)) c.bad("targets '{s}' and '{s}' differ in size", .{ cp.targets[0], tn });
                     } else first_key = key;
@@ -673,6 +753,7 @@ pub fn compile(
                     c.inputs(reg, e, fp.inputs, out_t);
                     c.constants(reg, e, fp.set);
                     if (reg[e].usesHistory()) c.historyPass(fp.inputs, out_t, viewports[0]);
+                    if (reg[e].fsr2) c.fsr2Pass(fp.inputs, out_t, viewports[0]);
                     if (out_t) |t| {
                         const blend = fp.blend orelse reg[e].blend;
                         c.write(t, blend != .none);
@@ -762,7 +843,7 @@ pub fn compile(
                 .fullscreen => |fp| {
                     const e: u16 = @intCast(find(fx.EffectDesc, reg, schema.effectRef(fp.effect, fp.material)).?);
                     const t = find(schema.Target, graph.targets, fp.target).?;
-                    var fs = FullscreenStep{ .effect = e, .history = reg[e].usesHistory(), .blend = fp.blend orelse reg[e].blend, .target = .{ .slot = @intCast(o * nt + t) }, .n_inputs = @intCast(fp.inputs.len), .inputs = undefined };
+                    var fs = FullscreenStep{ .effect = e, .history = reg[e].usesHistory(), .fsr2 = reg[e].fsr2, .blend = fp.blend orelse reg[e].blend, .target = .{ .slot = @intCast(o * nt + t) }, .n_inputs = @intCast(fp.inputs.len), .inputs = undefined };
                     for (fp.inputs, 0..) |inp, k| {
                         const tt = find(schema.Target, graph.targets, inp.target).?;
                         fs.inputs[k] = .{ .view = viewOf(reg[e], inp.slot), .slot = @intCast(o * nt + tt) };
@@ -813,11 +894,11 @@ pub fn compile(
             done[inst] = true;
             const o = inst / nt;
             const t = inst % nt;
-            const want = Slot{ .size = targetKey(graph.targets[t], viewports[o], graph.render_scale), .format = graph.targets[t].format, .samples = graph.targets[t].samples };
+            const want = Slot{ .size = targetKey(graph.targets[t], viewports[o], rscale), .format = graph.targets[t].format, .samples = graph.targets[t].samples, .storage = tgt_storage[t] };
             var pick: ?usize = null;
             if (opt.alias) {
                 for (slots.items, 0..) |sl, k| {
-                    if (slot_busy.items[k] <= s and sl.format == want.format and sl.samples == want.samples and sl.size.eql(want.size)) {
+                    if (slot_busy.items[k] <= s and sl.format == want.format and sl.samples == want.samples and sl.storage == want.storage and sl.size.eql(want.size)) {
                         pick = k;
                         break;
                     }
@@ -925,23 +1006,37 @@ pub fn compile(
         targets_out[ti] = .{ .name = try a.dupe(u8, t.name), .format = t.format, .samples = t.samples, .slot = if (used) inst_slot[ti] else null, .last_write = use[ti].last_write };
     }
     var history_step: ?u32 = null;
-    for (steps, 0..) |st, k| if (st.output == 0 and st.data == .fullscreen and st.data.fullscreen.history) {
-        history_step = @intCast(k);
-        break;
-    };
+    var fsr2_fallback = false;
     var warns: std.ArrayList([]const u8) = .empty;
+    for (steps, 0..) |st, k| {
+        if (st.output != 0 or st.data != .fullscreen) continue;
+        const fs = st.data.fullscreen;
+        if (fs.fsr2 and !compute) {
+            const fp = graph.passes[st.pass];
+            if (fp.enabled) {
+                fsr2_fallback = true;
+                try warns.append(a, try std.fmt.allocPrint(a, "pass '{s}': FSR2 needs compute shaders, which this graphics backend or context does not have: the pass resamples the scene to the output's size instead, without jitter or history", .{fp.name}));
+            }
+            continue;
+        }
+        if (fs.history or fs.fsr2) {
+            history_step = @intCast(k);
+            break;
+        }
+    }
     if (history_step) |hs| {
         const hp = graph.passes[steps[hs].pass];
+        const what: []const u8 = if (steps[hs].data.fullscreen.fsr2) "FSR2" else "temporal antialiasing";
         if (hp.enabled) {
             for (hp.kind.fullscreen.inputs) |inp| {
                 if (!std.mem.eql(u8, inp.slot, "color")) continue;
                 const ti = find(schema.Target, graph.targets, inp.target).?;
-                if (graph.targets[ti].samples > 1) try warns.append(a, try std.fmt.allocPrint(a, "pass '{s}': temporal antialiasing on a {d}x multisampled colour target: allowed, but both cost; temporal antialiasing alone is the usual choice", .{ hp.name, graph.targets[ti].samples }));
+                if (graph.targets[ti].samples > 1) try warns.append(a, try std.fmt.allocPrint(a, "pass '{s}': {s} on a {d}x multisampled colour target: allowed, but both cost; {s} alone is the usual choice", .{ hp.name, what, graph.targets[ti].samples, what }));
             }
             for (graph.passes) |p| {
                 if (p.kind != .present or !p.enabled) continue;
                 const ref = schema.effectRef(p.kind.present.effect, p.kind.present.material);
-                if (std.mem.eql(u8, ref, "fxaa")) try warns.append(a, try std.fmt.allocPrint(a, "pass '{s}': FXAA after temporal antialiasing softens what the temporal pass resolved; use one of them", .{p.name}));
+                if (std.mem.eql(u8, ref, "fxaa")) try warns.append(a, try std.fmt.allocPrint(a, "pass '{s}': FXAA after {s} softens what the pass resolved; use one of them", .{ p.name, what }));
             }
         }
     }
@@ -959,7 +1054,8 @@ pub fn compile(
         .viewports = @splat(m.Rect.r(0, 0, 1, 1)),
         .history_step = history_step,
         .warnings = warns.items,
-        .render_scale = graph.render_scale,
+        .render_scale = rscale,
+        .fsr2_fallback = fsr2_fallback,
     };
     for (viewports, 0..) |v, i| plan.viewports[i] = v;
     // Graph constants.
@@ -1096,7 +1192,7 @@ fn attachments(st: *const Step) ?AttachList {
             l.n = 1;
         },
         .fullscreen => |fs| {
-            if (fs.history) return null;
+            if (fs.history or fs.fsr2) return null;
             l.items[0] = fs.target;
             l.n = 1;
         },

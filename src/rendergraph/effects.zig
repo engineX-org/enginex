@@ -126,6 +126,10 @@ pub const EffectDesc = struct {
     sampler: Sampler = .{},
     /// Built from a material file; `name` is the material's path.
     from_material: bool = false,
+    /// The effect is FSR2, a chain of compute passes that `gfx` runs itself; it has no shader here,
+    /// only the fields and texture slots the graph names. The pass keeps its own history like a
+    /// temporal pass, and its target is also a storage image.
+    fsr2: bool = false,
     /// A fullscreen effect that can be switched off in the editor without leaving a black target:
     /// a disabled pass still draws, with a field of kind `enabled` at 0 so the shader copies its
     /// input. The effect needs one input and a target of the same size.
@@ -354,6 +358,46 @@ pub const builtin = [_]EffectDesc{
     },
 };
 
+/// The ways to ask for the resolution FSR2 renders at, as `quality` of the `fsr2` effect. `custom`
+/// leaves it to the graph's `render_scale`.
+pub const Fsr2Quality = enum(u8) { custom, quality, balanced, performance, ultra_performance };
+
+/// Pixels per output pixel on each axis for a quality mode (`ffxFsr2GetUpscaleRatioFromQualityMode`),
+/// or null for `custom`.
+pub fn fsr2Ratio(q: Fsr2Quality) ?f32 {
+    return switch (q) {
+        .custom => null,
+        .quality => 1.5,
+        .balanced => 1.7,
+        .performance => 2.0,
+        .ultra_performance => 3.0,
+    };
+}
+
+/// The mode a `quality` field value stands for; values off the list round to the nearest.
+pub fn fsr2QualityOf(v: f32) Fsr2Quality {
+    const n: u8 = @intFromFloat(std.math.clamp(@round(v), 0, 4));
+    return @enumFromInt(n);
+}
+
+/// AMD FidelityFX Super Resolution 2 (3D projects). Inputs: `color` (the jittered HDR scene, float),
+/// `velocity` (an `rg16f` target of a `velocity` stage) and `depth` (the single-sample depth of that
+/// stage), all at the size of the scene. The target is an `rgba16f` image at the size of the output.
+pub const fsr2_effect = EffectDesc{
+    .name = "fsr2",
+    .kind = .fullscreen,
+    .fsr2 = true,
+    .textures = &.{
+        .{ .name = "color", .view = 0 },
+        .{ .name = "velocity", .view = 1 },
+        .{ .name = "depth", .view = 2 },
+    },
+    .blocks = &.{.{ .stage = .fs, .slot = 0, .size = 16, .fields = &.{
+        .{ .name = "quality", .offset = 0, .count = 1, .default = .{ 0, 0, 0, 0 }, .range = .{ 0, 4 } },
+        .{ .name = "sharpness", .offset = 4, .count = 1, .default = .{ 0.5, 0, 0, 0 }, .range = .{ 0, 1 } },
+    } }},
+};
+
 /// The effects a graph can name: the built-ins first, then the ones a game added.
 pub const Registry = struct {
     items: [max_effects]EffectDesc = undefined,
@@ -368,6 +412,7 @@ pub const Registry = struct {
             r.len += 1;
         }
         for (builtin_programs) |p| r.addProgram(p) catch unreachable;
+        if (profile.has3d) r.add(fsr2_effect) catch unreachable;
         return r;
     }
 

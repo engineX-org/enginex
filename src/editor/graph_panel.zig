@@ -191,7 +191,8 @@ fn renderScale(h: *rg.host.Host) void {
     c.igSameLine();
     if (c.igButton("1.0")) _ = setRenderScale(h, 1);
     c.igSameLine();
-    ig.textColoredf(dim, "scene targets {d:.2}x the window", .{h.parsed.graph.render_scale});
+    ig.textColoredf(dim, "scene targets {d:.2}x the window", .{h.plan.render_scale});
+    if (h.plan.render_scale != h.parsed.graph.render_scale) ig.textColoredf(dim, "the quality of the FSR2 pass sets this; 0 gives the slider back", .{});
     c.igSeparator();
 }
 
