@@ -6,8 +6,8 @@
 //!   zig build run -- --autopilot=full --shots=/abs/dir   windowed run with screenshots
 //!   add --lockstep for frame-exact, repeatable screenshots
 //!   zig build run -- --editor                        the scene editor (Debug builds or -Deditor=true)
-//!   zig build run -- --scene-fmt=src/game/scenes/chapter1.scene   rewrite a scene, prefab or style file in canonical form
-//!   zig build run -- --graph-fmt=src/game/render.zon   rewrite the render graph in canonical form
+//!   zig build run -- --scene-fmt=examples/courier/scenes/chapter1.scene   rewrite a scene, prefab or style file in canonical form
+//!   zig build run -- --graph-fmt=examples/courier/render.zon   rewrite the render graph in canonical form
 //!   zig build run -- --headless --autopilot=full --bench=out.json [--frames=600] [--warmup=60]
 //!   --unthrottled       with --no-vsync on macOS: render as fast as the GPU allows, not once per refresh
 //!   --lowdpi            one pixel per point (1600x900 on a Retina display)
@@ -15,10 +15,10 @@
 //!   --tick-hash=<file>  one line of subsystem hashes per tick, to compare two machines
 const std = @import("std");
 const e = @import("engine");
-const Game = @import("game/game.zig").Game;
-const ap_mod = @import("game/autopilot.zig");
-const scene_load = @import("game/scene_load.zig");
-const level = @import("game/level.zig");
+const Game = @import("game.zig").Game;
+const ap_mod = @import("autopilot.zig");
+const scene_load = @import("scene_load.zig");
+const level = @import("level.zig");
 const gfx = e.gfx;
 
 const Driver = union(enum) {
@@ -45,7 +45,7 @@ var tick_hash_out: std.Io.Writer.Allocating = undefined;
 var tick_hash_n: u32 = 0;
 
 fn logTickHash(g: *Game) void {
-    const comps = @import("game/components.zig");
+    const comps = @import("components.zig");
     const StateHash = e.math.det.StateHash;
     const w = &g.world;
     var hero: StateHash = .{};
@@ -96,7 +96,7 @@ fn startDriver(c: *Ctx) void {
         .jump => |*p| p.start(c.game),
         .editor_probe => {
             if (comptime e.build_options.editor) {
-                e.app.requestQuit(@import("game/editor_probe.zig").run(c.game));
+                e.app.requestQuit(@import("editor_probe.zig").run(c.game));
             } else {
                 std.debug.print("courier: this build has no editor\n", .{});
                 e.app.requestQuit(2);
@@ -224,7 +224,7 @@ pub fn main(init_: std.process.Init) !void {
     findAssets(args);
     pass_off = argValue(args, "pass-off");
     const headless = hasFlag(args, "headless");
-    if (argValue(args, "seed")) |sd| @import("game/game.zig").seed_override = std.fmt.parseInt(u64, sd, 10) catch null;
+    if (argValue(args, "seed")) |sd| @import("game.zig").seed_override = std.fmt.parseInt(u64, sd, 10) catch null;
     var game: Game = undefined;
     ctx = .{ .game = &game };
     if (argValue(args, "tick-hash")) |path| {
@@ -292,9 +292,9 @@ pub fn main(init_: std.process.Init) !void {
         .report_startup = hasFlag(args, "report-startup"),
         .render_graph = .{
             .name = "render.zon",
-            .embedded = @embedFile("game/render.zon"),
-            .materials = &.{.{ .name = "materials/post.material", .text = @embedFile("game/materials/post.material") }},
-            .path = argValue(args, "graph") orelse "src/game/render.zon",
+            .embedded = @embedFile("render.zon"),
+            .materials = &.{.{ .name = "materials/post.material", .text = @embedFile("materials/post.material") }},
+            .path = argValue(args, "graph") orelse "examples/courier/render.zon",
         },
     };
     // `--editor` opens the scene editor around the game (Debug builds, or -Deditor=true).
@@ -302,8 +302,8 @@ pub fn main(init_: std.process.Init) !void {
         if (hasFlag(args, "editor")) {
             std.process.exit(e.editor.run(app_game, app_config, .{
                 .host = e.editor.Host.from(Game, &game),
-                .scene_path = @import("game/scene_types.zig").scene_path,
-                .source_dir = "src/game",
+                .scene_path = @import("scene_types.zig").scene_path,
+                .source_dir = "examples/courier",
                 .grid = level.T,
                 .asset_exists = e.fileio.assetExists,
                 .script = if (argValue(args, "editor-shots")) |dir| .{

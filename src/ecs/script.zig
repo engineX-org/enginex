@@ -4,7 +4,7 @@
 //!     pub fn update(self: *T, go: ecs.GameObject) void      // every `.update` phase
 //!     pub fn onDestroy(self: *T, go: ecs.GameObject) void   // when the entity is destroyed
 //!
-//! Physics hooks, called by the 2D physics layer (`src/engine/physics`) once per tick after the
+//! Physics hooks, called by the 2D physics layer (`src/physics`) once per tick after the
 //! step, on both entities of a pair:
 //!
 //!     pub fn onCollisionEnter(self: *T, go: ecs.GameObject, other: ecs.GameObject) void

@@ -502,7 +502,7 @@ pub fn main(init_: std.process.Init) !void {
                 .{ .name = "materials/pbr_skinned.material", .text = @embedFile("materials/pbr_skinned.material") },
                 .{ .name = "materials/tonemap.material", .text = @embedFile("materials/tonemap.material") },
             },
-            .path = if (argValue(args, "graph")) |g| g else "src/examples/hero3d/hero3d.zon",
+            .path = if (argValue(args, "graph")) |g| g else "examples/hero3d/hero3d.zon",
         },
     };
     if (comptime e.build_options.editor) {
@@ -511,7 +511,7 @@ pub fn main(init_: std.process.Init) !void {
             std.process.exit(e.editor.run(app_game, app_config, .{
                 .host = e.editor.Host.from(EditorHost, &host_ctx),
                 .scene_path = "hero3d.scene",
-                .source_dir = "src/examples/hero3d",
+                .source_dir = "examples/hero3d",
                 .new_entity_components = &.{"Transform3D"},
                 .grid = 1,
                 .asset_exists = e.fileio.assetExists,

@@ -47,7 +47,7 @@ fn idOf(g: *Game, name: []const u8) u32 {
 /// Returns the exit code: 0 when every check passed.
 pub fn run(g: *Game) u8 {
     const alloc = e.fileio.alloc;
-    const file = e.fileio.readFile("src/game/scenes/chapter1.scene") orelse {
+    const file = e.fileio.readFile("examples/courier/scenes/chapter1.scene") orelse {
         std.debug.print("editor probe: cannot read the scene file (run from the engine directory)\n", .{});
         return 1;
     };
@@ -197,7 +197,7 @@ fn checkSubScenes(g: *Game, d: *editor.Doc, chapter: []const u8) void {
             continue;
         };
         var buf: [96]u8 = undefined;
-        const full = std.fmt.bufPrintSentinel(&buf, "src/game/{s}", .{path}, 0) catch unreachable;
+        const full = std.fmt.bufPrintSentinel(&buf, "examples/courier/{s}", .{path}, 0) catch unreachable;
         const on_disk = e.fileio.readFile(full);
         if (on_disk) |bytes| {
             defer e.fileio.alloc.free(bytes);

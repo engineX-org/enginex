@@ -1,7 +1,7 @@
 //! Manual check of two render graph outputs: one world, two cameras, each with its own
 //! background and HUD canvas, and a layer that only the left camera shows.
 //!
-//!   zig build split-demo -- [--shot=/abs/file.png] [--graph=src/demo/split.zon]
+//!   zig build split-demo -- [--shot=/abs/file.png] [--graph=examples/split_demo/split.zon]
 const std = @import("std");
 const e = @import("engine");
 const gfx = e.gfx;
@@ -51,7 +51,7 @@ fn render(_: *anyopaque, _: f32, _: f32) void {
 
 pub fn main(init_: std.process.Init) !void {
     const args = try init_.minimal.args.toSlice(init_.arena.allocator());
-    var graph: [:0]const u8 = "src/demo/split.zon";
+    var graph: [:0]const u8 = "examples/split_demo/split.zon";
     for (args[1..]) |a| {
         if (std.mem.startsWith(u8, a, "--shot=")) shot_path = a[7..];
         if (std.mem.startsWith(u8, a, "--graph=")) graph = a[8..];
@@ -62,7 +62,7 @@ pub fn main(init_: std.process.Init) !void {
         .app_name = "SplitDemo",
         .audio = false,
         .lockstep = shot_path != null,
-        .render_graph = .{ .name = "split.zon", .embedded = @embedFile("demo/split.zon"), .path = graph },
+        .render_graph = .{ .name = "split.zon", .embedded = @embedFile("split.zon"), .path = graph },
     });
     std.process.exit(code);
 }
