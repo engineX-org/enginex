@@ -84,6 +84,7 @@ layout(binding=2) uniform sys_fs_frame {
     mat4 spot_vp[4];
     vec4 spot_params;      // atlas size in texels
     vec4 spot_bias;        // depth bias of each spot shadow slot
+    vec4 point_params;     // tile size, atlas width, atlas height, tan of the half angle of a tile (0 tile: no map)
 };
 layout(binding=3) uniform fs_material {
     vec4 base_color;       // @color
@@ -107,6 +108,7 @@ layout(binding=5) uniform utexture2D sys_cl_count;
 layout(binding=6) uniform utexture2D sys_cl_list;
 layout(binding=7) uniform texture2D sys_sun_shadow;
 layout(binding=8) uniform texture2D sys_spot_shadow;
+layout(binding=9) uniform texture2D sys_point_shadow;
 layout(binding=0) uniform sampler smp;
 layout(binding=1) uniform sampler sys_fetch_smp;
 layout(binding=2) uniform sampler sys_shadow_smp;
@@ -178,6 +180,46 @@ float spot_shadow(int slot, vec3 wpos, vec3 n, float ndl) {
     vec3 ndc = clip.xyz / clip.w;
     if (clip.w <= 0.0 || abs(ndc.x) > 1.0 || abs(ndc.y) > 1.0) return 1.0;
     return shadow_pcf(sys_spot_shadow, slot, to_shadow_uv(ndc), ndc.z - pick(spot_bias, slot), spot_params.x);
+}
+
+// The six faces of a point light's shadow map, as `shadow.point_faces` has them: a 90 degree
+// projection (widened by the guard band) along the dominant axis of the fragment's offset from the
+// light, near plane `shadow.pointNear`, far plane the range, one tile each in a 6 x 4 grid
+// (column = face, row = slot).
+float point_shadow(int slot, vec4 light, float bias, vec3 wpos, vec3 n, float ndl) {
+    float tile = point_params.x;
+    if (tile < 1.0) return 1.0;
+    float th = point_params.w;
+    float range = light.w;
+    float near = max(0.05, range * 0.01);
+    vec3 d = wpos - light.xyz;
+    vec3 a = abs(d);
+    d += n * (2.0 * max(a.x, max(a.y, a.z)) * th / tile * 1.5 * (1.0 - ndl));
+    a = abs(d);
+    vec3 fwd_t[6] = vec3[6](vec3(1.0, 0.0, 0.0), vec3(-1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, -1.0, 0.0), vec3(0.0, 0.0, 1.0), vec3(0.0, 0.0, -1.0));
+    vec3 up_t[6] = vec3[6](vec3(0.0, 1.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, -1.0), vec3(0.0, 0.0, 1.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 1.0, 0.0));
+    int face;
+    if (a.x >= a.y && a.x >= a.z) face = d.x >= 0.0 ? 0 : 1;
+    else if (a.y >= a.z) face = d.y >= 0.0 ? 2 : 3;
+    else face = d.z >= 0.0 ? 4 : 5;
+    vec3 fwd = fwd_t[face];
+    vec3 up = up_t[face];
+    vec3 right = cross(fwd, up);
+    float depth = dot(d, fwd);
+    if (depth <= near) return 1.0;
+    vec2 ndc = vec2(dot(d, right), dot(d, up)) / (depth * th);
+    vec2 uv = to_shadow_uv(vec3(ndc, 0.0));
+    float dd = max(depth - bias, near);
+    float ref = range * (dd - near) / ((range - near) * dd);
+    vec2 atlas = point_params.yz;
+    vec2 base = (vec2(float(face), float(slot)) + uv) * tile / atlas;
+    float s = 0.0;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            s += shadow_tap(sys_point_shadow, base + vec2(float(x), float(y)) / atlas, ref);
+        }
+    }
+    return s / 9.0;
 }
 
 float d_ggx(float nh, float a) {
@@ -272,6 +314,10 @@ void main() {
             radiance *= spot;
             int slot = int(t3.y + 0.5);
             if (t3.y > -0.5 && slot < 4) radiance *= spot_shadow(slot, v_pos, normalize(v_nor), clamp(ndl, 0.0, 1.0));
+        } else {
+            vec4 t3 = fetch_light(li, 3);
+            int slot = int(t3.y + 0.5);
+            if (t3.y > -0.5 && slot < 4) radiance *= point_shadow(slot, t0, t3.z, v_pos, normalize(v_nor), clamp(ndl, 0.0, 1.0));
         }
         color += brdf(N, V, L, albedo, metal, rough, f0, nv) * radiance;
     }

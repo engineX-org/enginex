@@ -33,6 +33,11 @@ pub const PointLight = struct {
     /// Light reaches no further than this, in metres.
     range: f32 = 8,
     enabled: bool = true,
+    /// Casts omnidirectional shadows when the render graph has a `point_shadows` pass. At most
+    /// `max_point_shadows` lights per frame get them, the nearest first.
+    cast_shadows: bool = false,
+    /// Depth bias in metres along the face axis the fragment falls on.
+    depth_bias: f32 = 0.03,
 };
 
 pub const SpotLight = struct {
@@ -51,6 +56,8 @@ pub const SpotLight = struct {
 pub const max_lights = 1024;
 /// Spot lights with a shadow map.
 pub const max_spot_shadows = 4;
+/// Point lights with shadows, six faces each.
+pub const max_point_shadows = 4;
 
 pub const kind_point: f32 = 0;
 pub const kind_spot: f32 = 1;
@@ -63,18 +70,18 @@ pub const Packed = extern struct {
     color_kind: [4]f32,
     /// Direction the light shines (spot), and the cosine of the outer angle.
     dir_cos_outer: [4]f32,
-    /// Cosine of the inner angle, shadow slot (-1 none), 0, 0.
+    /// Cosine of the inner angle (spot), shadow slot (-1 none), depth bias in metres (point), 0.
     cos_inner_shadow: [4]f32,
 };
 
 pub const texels_per_light = 4;
 
-pub fn packPoint(pos: Vec3, c: PointLight) Packed {
+pub fn packPoint(pos: Vec3, c: PointLight, shadow_slot: i32) Packed {
     return .{
         .pos_range = .{ pos.x, pos.y, pos.z, c.range },
         .color_kind = .{ c.color.r * c.intensity, c.color.g * c.intensity, c.color.b * c.intensity, kind_point },
         .dir_cos_outer = .{ 0, -1, 0, -1 },
-        .cos_inner_shadow = .{ -1, -1, 0, 0 },
+        .cos_inner_shadow = .{ -1, @floatFromInt(shadow_slot), c.depth_bias, 0 },
     };
 }
 

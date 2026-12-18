@@ -59,6 +59,8 @@ pub const Environment = struct {
     cluster_mode: ClusterMode = .auto,
     /// Cascades and spot shadow maps can be turned off for comparison and benchmarks.
     shadows: bool = true,
+    /// Point light shadows alone, for the same.
+    point_shadows: bool = true,
 };
 pub var env: Environment = .{};
 
@@ -71,6 +73,10 @@ pub const Stats = struct {
     cluster_overflow: u32 = 0,
     cluster_gpu: bool = false,
     shadow_draws: u32 = 0,
+    /// Point lights with a shadow slot, the faces of them that have casters, and the draws of those.
+    point_lights: u32 = 0,
+    point_faces: u32 = 0,
+    point_draws: u32 = 0,
 };
 pub var stats: Stats = .{};
 /// The counters of the last finished frame (`stats` restarts when a frame is built).
@@ -149,6 +155,12 @@ pub const Frame = struct {
     n_spot_shadows: u32 = 0,
     spot_vp: [lights_mod.max_spot_shadows]Mat4 = @splat(Mat4.identity),
     spot_bias: [4]f32 = @splat(0),
+    n_point_shadows: u32 = 0,
+    point_pos: [lights_mod.max_point_shadows]Vec3 = @splat(Vec3.v(0, 0, 0)),
+    point_range: [lights_mod.max_point_shadows]f32 = @splat(0),
+    /// Per slot and face: its matrix, and whether the view can see anything the face covers.
+    point_vp: [lights_mod.max_point_shadows][shadow.faces_per_light]Mat4 = @splat(@splat(Mat4.identity)),
+    point_face_on: [lights_mod.max_point_shadows][shadow.faces_per_light]bool = @splat(@splat(false)),
 };
 pub var frame: Frame = .{};
 
@@ -164,6 +176,10 @@ var context_opaque: DrawList = .{};
 var context_transparent: DrawList = .{};
 var sun_lists: [max_cascades]DrawList = @splat(.{});
 var spot_lists: [lights_mod.max_spot_shadows]DrawList = @splat(.{});
+const max_point_faces = lights_mod.max_point_shadows * shadow.faces_per_light;
+var point_lists: [max_point_faces]DrawList = @splat(.{});
+/// Side of a tile of the point shadow target; set when the graph is activated.
+var point_tile: u32 = 512;
 var inst_rows: std.ArrayList([12]f32) = .empty;
 var bins: ?cluster.Bins = null;
 var boxes: ?*cluster.Boxes = null;
@@ -351,19 +367,26 @@ fn gatherLights(worlds: []const *ecs.World, view: cam3d.View3D) void {
     frame.sun = null;
     frame.n_lights = 0;
     frame.n_spot_shadows = 0;
+    frame.n_point_shadows = 0;
     var n: u32 = 0;
     var spot_ent: [lights_mod.max_spot_shadows]SpotPick = undefined;
     var n_spot: usize = 0;
+    var point_pick = shadow.PointPicker{};
 
     for (worlds) |w| {
-        gatherFrom(w, view, &n, &spot_ent, &n_spot);
+        gatherFrom(w, view, &n, &spot_ent, &n_spot, &point_pick);
     }
-    finishLights(&spot_ent, n_spot, n);
+    finishLights(&spot_ent, n_spot, &point_pick, n);
+}
+
+/// A graph without a `point_shadows` pass gets none (a headless run keeps the choice, for checks).
+fn pointShadowsWanted() bool {
+    return env.shadows and env.point_shadows and (point_slot != null or gfx.headless);
 }
 
 const SpotPick = struct { idx: u32, d2: f32, bias: f32, outer: f32, range: f32 };
 
-fn gatherFrom(w: *ecs.World, view: cam3d.View3D, count: *u32, spot_ent: *[lights_mod.max_spot_shadows]SpotPick, n_spot_p: *usize) void {
+fn gatherFrom(w: *ecs.World, view: cam3d.View3D, count: *u32, spot_ent: *[lights_mod.max_spot_shadows]SpotPick, n_spot_p: *usize, point_pick: *shadow.PointPicker) void {
     var n = count.*;
     var n_spot = n_spot_p.*;
     defer {
@@ -389,12 +412,17 @@ fn gatherFrom(w: *ecs.World, view: cam3d.View3D, count: *u32, spot_ent: *[lights
         }
     }
 
+    const want_point = pointShadowsWanted();
     var pit = w.query(.{ comps.PointLight, tr.GlobalTransform3D }).chunks();
     while (pit.next()) |ch| {
-        for (ch.slice(comps.PointLight), ch.slice(tr.GlobalTransform3D)) |l, g| {
+        for (ch.slice(comps.PointLight), ch.slice(tr.GlobalTransform3D), ch.entities()) |l, g, ent| {
             if (!l.enabled or n >= lights_mod.max_lights) continue;
             if (!frame.frustum.intersectsSphere(g.pos, l.range)) continue;
-            light_data[n] = lights_mod.packPoint(g.pos, l);
+            light_data[n] = lights_mod.packPoint(g.pos, l, -1);
+            if (l.cast_shadows and want_point and l.range > 0) {
+                const dist = g.pos.sub(view.pos).length();
+                point_pick.offer(.{ .score = dist / l.range, .id = ent.index, .order = n, .light = n });
+            }
             n += 1;
         }
     }
@@ -426,8 +454,21 @@ fn gatherFrom(w: *ecs.World, view: cam3d.View3D, count: *u32, spot_ent: *[lights
     }
 }
 
-fn finishLights(spot_ent: *const [lights_mod.max_spot_shadows]SpotPick, n_spot: usize, n: u32) void {
+fn finishLights(spot_ent: *const [lights_mod.max_spot_shadows]SpotPick, n_spot: usize, point_pick: *const shadow.PointPicker, n: u32) void {
     frame.n_lights = n;
+    for (point_pick.picked(), 0..) |c, slot| {
+        const pk = &light_data[c.light];
+        pk.cos_inner_shadow[1] = @floatFromInt(slot);
+        const pos = Vec3.v(pk.pos_range[0], pk.pos_range[1], pk.pos_range[2]);
+        const range = pk.pos_range[3];
+        frame.point_pos[slot] = pos;
+        frame.point_range[slot] = range;
+        for (0..shadow.faces_per_light) |f| {
+            frame.point_vp[slot][f] = shadow.pointMatrix(pos, @intCast(f), range, point_tile);
+            frame.point_face_on[slot][f] = shadow.pointFaceInView(frame.frustum, pos, @intCast(f), range);
+        }
+    }
+    frame.n_point_shadows = @intCast(point_pick.picked().len);
     for (spot_ent[0..n_spot], 0..) |s, slot| {
         const pk = &light_data[s.idx];
         pk.cos_inner_shadow[1] = @floatFromInt(slot);
@@ -524,6 +565,22 @@ fn extract(w: *ecs.World, buf: *[]EntityDraw, view: cam3d.View3D, alpha: f32) st
     return .{ .all = total, .drawn = n };
 }
 
+/// Adds a shadow caster to the face lists of the point lights whose face it reaches.
+fn addPointCasters(e: *const EntityDraw, frusta: *const [max_point_faces]Frustum) void {
+    for (0..frame.n_point_shadows) |s| {
+        if (!sphereReaches(frame.point_pos[s], frame.point_range[s], e.bounds)) continue;
+        for (0..shadow.faces_per_light) |f| {
+            const i = s * shadow.faces_per_light + f;
+            if (frame.point_face_on[s][f] and frusta[i].intersectsAabb(e.bounds)) addEntity(&point_lists[i], e, .shadow, null);
+        }
+    }
+}
+
+fn sphereReaches(c: Vec3, r: f32, b: Aabb) bool {
+    const near = Vec3.v(std.math.clamp(c.x, b.min.x, b.max.x), std.math.clamp(c.y, b.min.y, b.max.y), std.math.clamp(c.z, b.min.z, b.max.z));
+    return near.sub(c).lengthSq() <= r * r;
+}
+
 fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32, ctx: ?*ecs.World) void {
     const z = prof.zone("r3d.extract");
     defer z.end();
@@ -564,12 +621,17 @@ fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32, ctx: ?*ecs.World) v
     context_transparent.reset();
     for (&sun_lists) |*l| l.reset();
     for (&spot_lists) |*l| l.reset();
+    for (&point_lists) |*l| l.reset();
 
     var sun_frusta: [max_cascades]Frustum = undefined;
     const n_casc: usize = if (frame.sun) |s| s.cascades else 0;
     for (0..n_casc) |i| sun_frusta[i] = Frustum.fromViewProj(frame.sun.?.vp[i]);
     var spot_frusta: [lights_mod.max_spot_shadows]Frustum = undefined;
     for (0..frame.n_spot_shadows) |i| spot_frusta[i] = Frustum.fromViewProj(frame.spot_vp[i]);
+    var point_frusta: [max_point_faces]Frustum = undefined;
+    for (0..frame.n_point_shadows) |s| for (0..shadow.faces_per_light) |f| {
+        point_frusta[s * shadow.faces_per_light + f] = Frustum.fromViewProj(frame.point_vp[s][f]);
+    };
 
     for (ents[0..n_ents]) |*e| {
         if (e.visible) {
@@ -579,6 +641,7 @@ fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32, ctx: ?*ecs.World) v
         if (!e.cast) continue;
         for (0..n_casc) |i| if (sun_frusta[i].intersectsAabb(e.bounds)) addEntity(&sun_lists[i], e, .shadow, null);
         for (0..frame.n_spot_shadows) |i| if (spot_frusta[i].intersectsAabb(e.bounds)) addEntity(&spot_lists[i], e, .shadow, null);
+        addPointCasters(e, &point_frusta);
     }
     // The context is dimmed and casts shadows like the rest, but is not counted as the game's own.
     for (context_ents[0..ctx_drawn]) |*e| {
@@ -586,6 +649,7 @@ fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32, ctx: ?*ecs.World) v
         if (!e.cast) continue;
         for (0..n_casc) |i| if (sun_frusta[i].intersectsAabb(e.bounds)) addEntity(&sun_lists[i], e, .shadow, null);
         for (0..frame.n_spot_shadows) |i| if (spot_frusta[i].intersectsAabb(e.bounds)) addEntity(&spot_lists[i], e, .shadow, null);
+        addPointCasters(e, &point_frusta);
     }
     finishList(&camera_opaque, false);
     finishList(&camera_transparent, true);
@@ -593,6 +657,11 @@ fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32, ctx: ?*ecs.World) v
     finishList(&context_transparent, true);
     for (0..n_casc) |i| finishList(&sun_lists[i], false);
     for (0..frame.n_spot_shadows) |i| finishList(&spot_lists[i], false);
+    stats.point_lights = frame.n_point_shadows;
+    for (0..frame.n_point_shadows * shadow.faces_per_light) |i| {
+        finishList(&point_lists[i], false);
+        if (point_lists[i].items.items.len > 0) stats.point_faces += 1;
+    }
     if (dropped_instances) std.debug.print("r3d: more than {d} instances in a frame, the rest are not drawn\n", .{max_instances});
     stats.lights = frame.n_lights;
 
@@ -782,11 +851,13 @@ fn pipeFor(key: PipeKey) sg.Pipeline {
 
 var sun_slot: ?u16 = null;
 var spot_slot: ?u16 = null;
+var point_slot: ?u16 = null;
 var color_slot_format: sg.PixelFormat = .RGBA16F;
 
 pub fn beginPrepare() void {
     sun_slot = null;
     spot_slot = null;
+    point_slot = null;
 }
 
 /// Builds the pipelines of one `scene3d` step when the graph is activated.
@@ -802,6 +873,14 @@ pub fn prepareStep(plan: *const pl.Plan, ss: pl.Scene3DStep, idx: usize) void {
         },
         .spot_shadows => {
             spot_slot = ss.depth.?.slot;
+            _ = pipeFor(.{ .kind = .depth, .skinned = false, .cull = .none, .shadow = true });
+            _ = pipeFor(.{ .kind = .depth, .skinned = true, .cull = .none, .shadow = true });
+        },
+        .point_shadows => {
+            point_slot = ss.depth.?.slot;
+            const fb = gfx.fbSize();
+            const size = plan.slots[point_slot.?].size.pixels(fb[0], fb[1]);
+            point_tile = shadow.pointTile(@intCast(size[0]), @intCast(size[1]));
             _ = pipeFor(.{ .kind = .depth, .skinned = false, .cull = .none, .shadow = true });
             _ = pipeFor(.{ .kind = .depth, .skinned = true, .cull = .none, .shadow = true });
         },
@@ -982,6 +1061,13 @@ fn frameBlock(ss: pl.Scene3DStep, color_size: [2]i32) shd_pbr.SysFsFrame {
     f.spot_bias = frame.spot_bias;
     f.spot_params = .{ 2048, 0, 0, 0 };
     if (spot_slot) |sl| f.spot_params[0] = @floatFromInt(gfx.slotSize(sl)[0]);
+    if (point_slot) |sl| {
+        const have_map = for (ss.reads[0..ss.n_reads]) |r| {
+            if (r == sl) break true;
+        } else false;
+        const sz = gfx.slotSize(sl);
+        if (have_map) f.point_params = .{ @floatFromInt(point_tile), @floatFromInt(sz[0]), @floatFromInt(sz[1]), shadow.pointTanHalf(point_tile) };
+    }
     return f;
 }
 
@@ -1017,6 +1103,19 @@ fn runDepthPass(ss: pl.Scene3DStep, stage: @TypeOf(ss.stage)) void {
                 drawDepthList(&spot_lists[i], frame.spot_vp[i], .none, true);
                 stats.shadow_draws += stats.draws - before;
             }
+        },
+        .point_shadows => {
+            const z = prof.zone("r3d.point_shadows");
+            defer z.end();
+            for (0..frame.n_point_shadows) |s| for (0..shadow.faces_per_light) |f| {
+                const list = &point_lists[s * shadow.faces_per_light + f];
+                if (list.batches.items.len == 0) continue;
+                const r = shadow.pointRect(@intCast(s), @intCast(f), point_tile);
+                applyViewportTile(@intCast(r[0]), @intCast(r[1]), @intCast(r[2]), @intCast(r[3]));
+                const before = stats.draws;
+                drawDepthList(list, frame.point_vp[s][f], .none, true);
+                stats.point_draws += stats.draws - before;
+            };
         },
         else => unreachable,
     }
@@ -1136,9 +1235,11 @@ fn runMeshPass(ss: pl.Scene3DStep, lists: [2]*const DrawList, color_size: [2]i32
         bind.views[shd_pbr.VIEW_sys_cl_list] = if (gpu.use_gpu_bins) gpu.gpu_list_tex else gpu.cpu_list_view[view_set];
         bind.views[shd_pbr.VIEW_sys_sun_shadow] = gpu.dummy_depth_view;
         bind.views[shd_pbr.VIEW_sys_spot_shadow] = gpu.dummy_depth_view;
+        bind.views[shd_pbr.VIEW_sys_point_shadow] = gpu.dummy_depth_view;
         for (ss.reads[0..ss.n_reads]) |r| {
             if (sun_slot != null and r == sun_slot.?) bind.views[shd_pbr.VIEW_sys_sun_shadow] = gfx.slotTexture(r);
             if (spot_slot != null and r == spot_slot.?) bind.views[shd_pbr.VIEW_sys_spot_shadow] = gfx.slotTexture(r);
+            if (point_slot != null and r == point_slot.?) bind.views[shd_pbr.VIEW_sys_point_shadow] = gfx.slotTexture(r);
         }
         bind.samplers[shd_pbr.SMP_smp] = gpu.smp_material;
         bind.samplers[shd_pbr.SMP_sys_fetch_smp] = gpu.smp_fetch;
@@ -1162,7 +1263,7 @@ pub fn runStep(plan: *const pl.Plan, ss: pl.Scene3DStep, step_index: usize, g: G
     _ = g;
     if (!frame.ready or gfx.headless) return;
     switch (ss.stage) {
-        .depth_prepass, .sun_shadow, .spot_shadows => runDepthPass(ss, ss.stage),
+        .depth_prepass, .sun_shadow, .spot_shadows, .point_shadows => runDepthPass(ss, ss.stage),
         .light_binning => runBinning(),
         .opaque_pass => {
             const size = gfx.slotSize(ss.color.?.slot);
@@ -1188,6 +1289,10 @@ pub fn shutdown() void {
         l.batches.deinit(alloc);
     }
     for (&spot_lists) |*l| {
+        l.items.deinit(alloc);
+        l.batches.deinit(alloc);
+    }
+    for (&point_lists) |*l| {
         l.items.deinit(alloc);
         l.batches.deinit(alloc);
     }
@@ -1290,4 +1395,52 @@ test "r3d: a frame built before the first tick draws everything that exists, fro
     beginFrame(&w, view, 0.5);
     try std.testing.expectEqual(@as(u32, 20), stats.entities);
     try std.testing.expect(stats.visible >= 10);
+}
+
+test "r3d: point shadows go to the nearest shadowed lights, at most the budget, the same every frame" {
+    const was_headless = gfx.headless;
+    gfx.headless = true;
+    defer gfx.headless = was_headless;
+    var w = try testWorld();
+    defer w.deinit();
+    defer assets.unloadAll();
+    _ = w.spawn(.{ tr.Transform3D{}, comps.Camera3D{ .far = 100 } });
+    // Six shadowed lights, each farther from the camera than the one before, and a nearer one that
+    // does not cast.
+    const n_shadowed = 6;
+    for (0..n_shadowed) |i| {
+        const z = -3 - 2 * @as(f32, @floatFromInt(i));
+        _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(0, 2, z) }, comps.PointLight{ .range = 20, .cast_shadows = true } });
+        // A caster under each light.
+        _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(0.5, 0.5, z), .scale = Vec3.v(0.5, 0.5, 0.5) }, MeshRenderer{ .mesh = "builtin:cube" } });
+    }
+    _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(0, 2, -1.5) }, comps.PointLight{ .range = 20 } });
+    w.update(1.0 / 60.0);
+    w.update(1.0 / 60.0);
+
+    for (0..3) |_| {
+        beginFrame(&w, cam3d.current(&w), 1);
+        try std.testing.expectEqual(@as(u32, n_shadowed + 1), frame.n_lights);
+        try std.testing.expectEqual(@as(u32, lights_mod.max_point_shadows), frame.n_point_shadows);
+        try std.testing.expectEqual(@as(u32, lights_mod.max_point_shadows), stats.point_lights);
+        // Slot k holds the (k+1)-th nearest shadowed light.
+        var seen: u32 = 0;
+        for (light_data[0..frame.n_lights]) |l| {
+            const slot = l.cos_inner_shadow[1];
+            if (slot < 0) continue;
+            seen += 1;
+            const k: f32 = @floor(slot);
+            try std.testing.expectEqual(-3 - 2 * k, l.pos_range[2]);
+        }
+        try std.testing.expectEqual(@as(u32, lights_mod.max_point_shadows), seen);
+        // The caster under slot 0's light is in the face that looks down, not in the one that looks up.
+        try std.testing.expect(point_lists[3].items.items.len > 0);
+        try std.testing.expectEqual(@as(usize, 0), point_lists[2].items.items.len);
+    }
+    // Switched off, no light gets a slot.
+    env.point_shadows = false;
+    defer env.point_shadows = true;
+    beginFrame(&w, cam3d.current(&w), 1);
+    try std.testing.expectEqual(@as(u32, 0), frame.n_point_shadows);
+    for (light_data[0..frame.n_lights]) |l| try std.testing.expect(l.cos_inner_shadow[1] < 0);
 }
