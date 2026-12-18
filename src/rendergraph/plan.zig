@@ -546,7 +546,8 @@ pub fn compile(
         const c = P{ .file = file, .graph = graph, .diag = diag, .ok = &ok, .written = tgt_written, .read = tgt_read, .i = i, .name = p.name };
         switch (p.kind) {
             .scene3d => |sp| {
-                const needs_color = sp.stage == .opaque_pass or sp.stage == .transparent_pass;
+                const needs_color = sp.stage == .opaque_pass or sp.stage == .transparent_pass or sp.stage == .sky;
+                const needs_material = sp.stage == .opaque_pass or sp.stage == .transparent_pass;
                 const needs_depth = sp.stage != .light_binning;
                 if (!needs_color and sp.color.len > 0) c.bad("stage {s} draws no colour: remove 'color'", .{@tagName(sp.stage)});
                 if (!needs_depth and sp.depth.len > 0) c.bad("stage {s} draws no depth: remove 'depth'", .{@tagName(sp.stage)});
@@ -557,7 +558,8 @@ pub fn compile(
                     c.readable(t, "read");
                     tgt_read[t] = true;
                 }
-                if (needs_color) {
+                if (sp.stage == .sky and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage sky draws with its own shader: remove 'material'", .{});
+                if (needs_material) {
                     _ = c.meshMaterial(reg, "material", sp.material);
                     if (sp.skinned_material.len > 0) _ = c.meshMaterial(reg, "skinned_material", sp.skinned_material);
                 }

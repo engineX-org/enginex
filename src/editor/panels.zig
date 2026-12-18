@@ -321,6 +321,21 @@ pub fn scanAssets(ed: *Editor) void {
         _ = first;
     }
     ed.textures_scanned = false;
+    ed.panoramas_scanned = false;
+}
+
+/// Lists the panorama images below the asset root, once, for the sky picker.
+pub fn scanPanoramas(ed: *Editor) void {
+    if (ed.panoramas_scanned) return;
+    ed.panoramas_scanned = true;
+    for (ed.panoramas.items) |s| ed.gpa.free(s);
+    ed.panoramas.clearRetainingCapacity();
+    for ([_][]const u8{ ".hdr", ".png", ".jpg" }) |ext| {
+        fileio.listFiles(ed.gpa, fileio.assetRoot(), ext, &ed.panoramas) catch {
+            console.warn("cannot list {s}", .{fileio.assetRoot()});
+            return;
+        };
+    }
 }
 
 /// Lists the PNG files below the asset root, once, for the texture picker.

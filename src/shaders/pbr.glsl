@@ -85,6 +85,9 @@ layout(binding=2) uniform sys_fs_frame {
     vec4 spot_params;      // atlas size in texels
     vec4 spot_bias;        // depth bias of each spot shadow slot
     vec4 point_params;     // tile size, atlas width, atlas height, tan of the half angle of a tile (0 tile: no map)
+    vec4 env_mode;         // ambient (0 the two colours above, 1 sky, 2 flat colour, 3 none), reflection scale (0 off), top mip of the reflection map, 0
+    vec4 env_color;        // flat ambient radiance
+    vec4 env_sh[9];        // sky ambient: spherical harmonics coefficients, convolved with the cosine lobe
 };
 layout(binding=3) uniform fs_material {
     vec4 base_color;       // @color
@@ -109,9 +112,13 @@ layout(binding=6) uniform utexture2D sys_cl_list;
 layout(binding=7) uniform texture2D sys_sun_shadow;
 layout(binding=8) uniform texture2D sys_spot_shadow;
 layout(binding=9) uniform texture2D sys_point_shadow;
+layout(binding=10) uniform texture2D sys_env_tex;
+layout(binding=11) uniform texture2D sys_brdf_tex;
 layout(binding=0) uniform sampler smp;
 layout(binding=1) uniform sampler sys_fetch_smp;
 layout(binding=2) uniform sampler sys_shadow_smp;
+layout(binding=3) uniform sampler sys_env_smp;
+layout(binding=4) uniform sampler sys_lut_smp;
 @image_sample_type sys_light_tex unfilterable_float
 @sampler_type sys_fetch_smp nonfiltering
 
@@ -251,6 +258,20 @@ vec3 brdf(vec3 n, vec3 v, vec3 l, vec3 albedo, float metal, float rough, vec3 f0
     return (diff + spec) * nl;
 }
 
+// Diffuse ambient light of the sky for a surface facing n.
+vec3 sh_ambient(vec3 n) {
+    float b[9] = float[9](0.282095, 0.488603 * n.y, 0.488603 * n.z, 0.488603 * n.x, 1.092548 * n.x * n.y, 1.092548 * n.y * n.z,
+        0.315392 * (3.0 * n.z * n.z - 1.0), 1.092548 * n.x * n.z, 0.546274 * (n.x * n.x - n.y * n.y));
+    vec3 c = vec3(0.0);
+    for (int i = 0; i < 9; i++) c += env_sh[i].rgb * b[i];
+    return max(c, vec3(0.0));
+}
+
+// Position of a direction in the equirect sky images (see `r3d/environment.zig`).
+vec2 sky_uv(vec3 d) {
+    return vec2(atan(d.x, -d.z) / (2.0 * PI) + 0.5, acos(clamp(d.y, -1.0, 1.0)) / PI);
+}
+
 void main() {
     vec4 bc = texture(sampler2D(base_tex, smp), v_uv) * base_color;
     if (draw.x >= 0.0 && bc.a < draw.x) discard;
@@ -322,12 +343,28 @@ void main() {
         color += brdf(N, V, L, albedo, metal, rough, f0, nv) * radiance;
     }
 
-    // Ambient: a sky / ground gradient, with a rough specular term.
-    float up = N.y * 0.5 + 0.5;
-    vec3 amb = mix(ambient_ground.rgb, ambient_sky.rgb, up);
-    vec3 f_amb = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(clamp(1.0 - nv, 0.0, 1.0), 5.0);
-    vec3 refl_amb = mix(ambient_ground.rgb, ambient_sky.rgb, clamp(reflect(-V, N).y * 0.5 + 0.5, 0.0, 1.0));
-    color += (amb * albedo * (1.0 - metal) + refl_amb * f_amb * (1.0 - rough * 0.7)) * occl;
+    if (env_mode.x < 0.5) {
+        // Ambient: a sky / ground gradient, with a rough specular term.
+        float up = N.y * 0.5 + 0.5;
+        vec3 amb = mix(ambient_ground.rgb, ambient_sky.rgb, up);
+        vec3 f_amb = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(clamp(1.0 - nv, 0.0, 1.0), 5.0);
+        vec3 refl_amb = mix(ambient_ground.rgb, ambient_sky.rgb, clamp(reflect(-V, N).y * 0.5 + 0.5, 0.0, 1.0));
+        color += (amb * albedo * (1.0 - metal) + refl_amb * f_amb * (1.0 - rough * 0.7)) * occl;
+    } else {
+        // Image based ambient: the sky's diffuse light, and its prefiltered reflection scaled by the
+        // split-sum table.
+        vec3 diffuse = vec3(0.0);
+        if (env_mode.x < 1.5) diffuse = sh_ambient(N);
+        else if (env_mode.x < 2.5) diffuse = env_color.rgb;
+        vec2 ab = textureLod(sampler2D(sys_brdf_tex, sys_lut_smp), vec2(nv, rough), 0.0).rg;
+        vec3 spec_w = f0 * ab.x + ab.y;
+        vec3 spec = vec3(0.0);
+        if (env_mode.y > 0.0) {
+            vec3 pre = textureLod(sampler2D(sys_env_tex, sys_env_smp), sky_uv(reflect(-V, N)), rough * env_mode.z).rgb;
+            spec = pre * spec_w * env_mode.y;
+        }
+        color += (diffuse * albedo * (1.0 - metal) * (1.0 - spec_w) + spec) * occl;
+    }
 
     vec3 em = texture(sampler2D(emissive_tex, smp), v_uv).rgb * emissive * emissive_strength;
     color += em;

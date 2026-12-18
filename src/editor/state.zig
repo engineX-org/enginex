@@ -183,6 +183,9 @@ pub const Editor = struct {
     /// Texture files below the asset root, for the picker (scanned on first use).
     textures: std.ArrayList([]u8) = .empty,
     textures_scanned: bool = false,
+    /// Sky panoramas (`.hdr`, `.png`, `.jpg`) below the asset root, for the picker of `Environment`.
+    panoramas: std.ArrayList([]u8) = .empty,
+    panoramas_scanned: bool = false,
     texture_filter: [64:0]u8 = @splat(0),
     texture_folder: [64:0]u8 = @splat(0),
     /// The style file the Style panel shows (opened from the Assets panel), or none.

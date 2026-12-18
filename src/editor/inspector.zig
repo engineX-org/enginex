@@ -503,6 +503,10 @@ fn pickAsset(ed: *Editor, kind: scene.AssetKind, current: []const u8) ?[]const u
         .data => blk: {
             break :blk ed.style_files.items;
         },
+        .panorama => blk: {
+            panels.scanPanoramas(ed);
+            break :blk ed.panoramas.items;
+        },
         else => &.{},
     };
     // Folder filter: the folders that hold files, as a combo.
