@@ -201,7 +201,8 @@ void main() {
         float albedo_w = max(dens, 0.0) + 1e-6;
         // Scattering coefficient: the albedo weighted share of the extinction.
         vec3 sigma_s = min(scat, vec3(total));
-        vec3 view_dir = normalize(cam_pos.xyz - wpos);
+        vec3 to_cam = cam_pos.xyz - wpos;
+        vec3 view_dir = to_cam / max(length(to_cam), 1e-3);
         vec3 lum = ambient.rgb;
         if (sun_dir.w > 0.5) {
             float vis = sun_shadow(wpos, dist);
@@ -245,6 +246,8 @@ void main() {
         result = vec4(min(s, vec3(60000.0)), min(total, 60000.0));
     }
 
+    if (any(isnan(result)) || any(isinf(result))) result = vec4(0.0);
+
     // Keep the share of the last frame's value at the same place in the world.
     if (temporal.x > 0.0) {
         vec4 pv = prev_view * vec4(wpos, 1.0);
@@ -254,6 +257,7 @@ void main() {
             float pt = pow(pd / prev_geom.z, 1.0 / prev_geom.w);
             if (all(greaterThanEqual(puv, vec2(0.0))) && all(lessThanEqual(puv, vec2(1.0))) && pt >= 0.0 && pt <= 1.0) {
                 vec4 h = textureLod(sampler3D(history_tex, history_smp), vec3(puv, pt), 0.0);
+                if (any(isnan(h)) || any(isinf(h))) h = result;
                 result = mix(result, h, temporal.x);
             }
         }
