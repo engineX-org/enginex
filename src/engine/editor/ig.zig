@@ -65,6 +65,14 @@ pub fn indexOfIgnoreCase(hay: []const u8, needle: []const u8) ?usize {
     return null;
 }
 
+/// Points per pixel of the window. A test without a window sets `dpi_override`.
+pub var dpi_override: ?f32 = null;
+
+pub fn dpi() f32 {
+    if (dpi_override) |k| return k;
+    return sokol.app.dpiScale();
+}
+
 pub fn imageRef(view: sokol.gfx.View) c.ImTextureRef {
     return .{ ._TexData = null, ._TexID = simgui.imtextureid(view) };
 }

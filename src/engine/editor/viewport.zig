@@ -14,6 +14,7 @@ const fields = @import("fields.zig");
 const panels = @import("panels.zig");
 const console = @import("console.zig");
 const focus = @import("focus.zig");
+const view3d = @import("view3d.zig");
 
 const Vec2 = m.Vec2;
 const Editor = state.Editor;
@@ -26,9 +27,7 @@ const col_sprite = ig.col32(120, 190, 255, 200);
 const col_select = ig.col32(255, 220, 60, 255);
 const col_hover = ig.col32(255, 255, 255, 150);
 
-fn dpi() f32 {
-    return sokol.app.dpiScale();
-}
+const dpi = ig.dpi;
 
 pub fn sceneView(ed: *Editor) void {
     c.igPushStyleVarImVec2(c.ImGuiStyleVar_WindowPadding, ig.v2(0, 0));
@@ -50,6 +49,7 @@ pub fn sceneView(ed: *Editor) void {
     ed.scene.pos = pos;
     ed.scene.size = avail;
     ed.scene.visible = true;
+    if (ed.is3d) return view3d.draw(ed, pos, avail);
     if (!ed.cam_placed) {
         ed.cam_placed = true;
         placeCamera(ed);
@@ -210,6 +210,7 @@ pub fn frameSelected(ed: *Editor) void {
 /// Pans the camera to entity `sid`. With `fit` it also zooms to fit the entity's bounds; without it
 /// the zoom stays. An entity with no bounds is centred on its transform either way.
 pub fn focusEntity(ed: *Editor, sid: u32, fit: bool) void {
+    if (ed.is3d) return view3d.focus(ed, sid, fit);
     const f = ed.doc.focusOf(sid) orelse return;
     const view = Vec2{ .x = ed.scene.size.x, .y = ed.scene.size.y };
     if (fit and f.bounds != null) focus.fit(ed.cam, &ed.cam_move, f.bounds.?, view) else focus.centerOn(ed.cam, &ed.cam_move, f.center);

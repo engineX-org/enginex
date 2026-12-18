@@ -338,6 +338,10 @@ fn viewer(h: *rg.host.Host) void {
         ig.textColoredf(dim, "No pass uses this target.", .{});
         return;
     }
+    if (t.format == .depth) {
+        ig.textColoredf(dim, "A depth target cannot be shown.", .{});
+        return;
+    }
     gfx.peekTarget(t.name, ui.channel, ui.ev);
     if (gfx.peekImage()) |img| {
         ig.textColoredf(dim, "{s}   {d} x {d}   {s}   after '{s}'", .{ t.name, img.w, img.h, @tagName(t.format), lastWriter(h, t) });

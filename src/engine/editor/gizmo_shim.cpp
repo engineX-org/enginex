@@ -27,7 +27,5 @@ void gz_view_cube(float *view, float length, float x, float y, float w, float h,
 
 int gz_view_cube_hovered(void) { return ImGuizmo::IsViewManipulateHovered() ? 1 : 0; }
 int gz_view_cube_using(void) { return ImGuizmo::IsUsingViewManipulate() ? 1 : 0; }
-void gz_set_id(int id) { ImGuizmo::SetID(id); }
-void gz_set_size(float s) { ImGuizmo::SetGizmoSizeClipSpace(s); }
 
 }

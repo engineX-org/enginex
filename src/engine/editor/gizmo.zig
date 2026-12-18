@@ -13,8 +13,6 @@ extern fn gz_is_using() c_int;
 extern fn gz_view_cube(view: [*]f32, length: f32, x: f32, y: f32, w: f32, h: f32, background: c_uint) void;
 extern fn gz_view_cube_hovered() c_int;
 extern fn gz_view_cube_using() c_int;
-extern fn gz_set_id(id: c_int) void;
-extern fn gz_set_size(clip_space_size: f32) void;
 
 pub fn beginFrame() void {
     gz_begin_frame();
@@ -23,14 +21,6 @@ pub fn beginFrame() void {
 /// The panel the gizmo draws into, with the draw list of the current window.
 pub fn setViewport(drawlist: ?*anyopaque, x: f32, y: f32, w: f32, h: f32, orthographic: bool) void {
     gz_set_viewport(drawlist, x, y, w, h, @intFromBool(orthographic));
-}
-
-pub fn setId(id: i32) void {
-    gz_set_id(id);
-}
-
-pub fn setSize(clip_space_size: f32) void {
-    gz_set_size(clip_space_size);
 }
 
 /// Draws the handles of `op` on `matrix` and lets the pointer drag them. Returns true when

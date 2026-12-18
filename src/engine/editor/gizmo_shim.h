@@ -25,9 +25,6 @@ int gz_is_using(void);
 void gz_view_cube(float *view, float length, float x, float y, float w, float h, unsigned int background);
 int gz_view_cube_hovered(void);
 int gz_view_cube_using(void);
-/* Makes the gizmo's ImGui IDs unique when there are several. */
-void gz_set_id(int id);
-void gz_set_size(float clip_space_size);
 
 #ifdef __cplusplus
 }
