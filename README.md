@@ -775,6 +775,7 @@ does not change until a mode is set. Passes that need a material the project doe
 | `.fsr2` | The same velocity stage and scaling, an `fsr2` pass and a window sized `hdr_up` before the tonemap. The tonemap then writes a window sized target |
 | `.render_scale` | `scaled` on the scene targets, a `resample` pass after the tonemap, and the tonemap writes a scaled `ldr_scene` (window sized when the graph has FSR2) |
 | `.volumetric_fog` | The `volumetric_fog` stage, off, before the opaque pass, reading the shadow maps the graph has. Needs compute shaders (see "Volumetric fog") |
+| `.ssr` | The `ssr` stage, off, in front of the first pass that reads the scene colour after the meshes (the temporal pass, or the tonemap), and an `hdr_ssr` target that pass reads in place of the scene. It follows the render scale and needs no compute shaders (see "Screen-space reflections") |
 | `.smaa`, `.fxaa` | The other one's present pass (`fxaa` or `smaa`, with the HUD layers) becomes a fullscreen pass into a new `ldr_fxaa` target, and the new effect is the present pass |
 
 A graph is refused, with the reason in `host.diag` and the graph unchanged, when it lacks the shape the
@@ -786,7 +787,9 @@ and `.render_scale`, or a last present pass of the fxaa or smaa effect with one 
 The Render Graph panel starts with a Quality section that calls the same functions. Its Antialiasing
 and Upscaling lists grey out what the graph or the device cannot do, with the reason as a tooltip, and
 a mode that only needs passes has an Add to graph button. The render scale slider shows for the render
-scale upscaler, sharpness for FSR2 or the resample pass, and the notes of the plan under them. A 2D
+scale upscaler, sharpness for FSR2 or the resample pass, and the notes of the plan under them. The
+Volumetric fog and Screen-space reflections checkboxes switch those stages, greyed with the reason when the
+graph lacks the stage (with an Add to graph button) or the device cannot run it. A 2D
 game's list has None and FXAA. hero3d checks all of it at run time with `--quality-check`.
 
 ### Render graph file
@@ -1599,6 +1602,7 @@ props, 86 point and spot lights, a sun with cascaded shadows, spot shadows and p
 - Screen space ambient occlusion and distance fog (see "Ambient occlusion and fog").
 - Volumetric fog on a froxel grid, lit by the sun, the lights and their shadow maps, with local `FogVolume`
   entities (see "Volumetric fog").
+- Screen-space reflections of the `Environment`, in fragment shaders (see "Screen-space reflections").
 - Cameras: `ThirdPersonOrbit` (with a collision callback) and `FirstPerson`,
   under the same brain with priorities and blends as 2D.
 - Temporal antialiasing, a render scale, FSR2 upscaling and SMAA (see "Antialiasing", "Render scale", "FSR2 upscaling" and "SMAA").
@@ -1662,7 +1666,8 @@ care, and a render target has no per-backend face orientation to get wrong. Texe
 poles. The sun is not in the prefiltered sky or the harmonics: the directional light supplies it.
 
 Exposure stays in the tonemap material. The component is tagged `.@"3d"`, so a 2D project's editor
-does not offer it. Not done: reflection probes placed in the scene, SSR.
+does not offer it. Not done: reflection probes placed in the scene. Screen space reflections are in
+"Screen-space reflections".
 
 ### Ambient occlusion and fog
 
@@ -1833,6 +1838,107 @@ leaks a little into the pixels in front of it, which shows against black; shafts
 cell (10 pixels at 1600 wide); no noise textures or animated density (a follow up); no volumetric
 fog in an orthographic view.
 
+### Screen-space reflections
+
+Opt in per project: add an `ssr` stage to the graph after the blended meshes, point the tonemap (or the
+temporal pass) at its target, and set `ssr` on the scene's `Environment`. Glossy surfaces then reflect what
+the camera sees, the way Godot 4's Environment SSR does. Where a ray misses or leaves the picture, the
+reflection of the sky (see "Sky, ambient light and reflections") stays, so there is no hole. A graph
+without the stage, a scene whose `Environment` has `ssr` off (the default) and a scene without an
+`Environment` render as before, pixel for pixel.
+
+```zig
+.{ .name = "hdr_ssr", .format = .rgba16f },       // target: the scene with the reflections
+.{ .name = "ssr", .kind = .{ .scene3d = .{ .stage = .ssr, .color = "hdr_ssr", .reads = .{ "hdr", "ao" } } } },
+// the tonemap reads "hdr_ssr" where it read "hdr"
+```
+
+```zig
+.Environment = .{ .ssr = true, .ssr_max_steps = 64, .ssr_fade_in = 0.15, .ssr_fade_out = 2.0, .ssr_depth_tolerance = 0.2 },
+```
+
+`reads` is the lit scene colour (a multisampled target is read through its resolve) and, optionally, the
+ambient occlusion map of the opaque pass. `color` is a single-sample `rgba16f` target of the same size. The
+`sky` stage has to be in the graph: the environment's reflection is what the stage replaces, so without it
+the plan warns (`gfx: warning: pass 'ssr': screen space reflections replace the environment's specular
+light, and the graph has no sky stage ... the pass copies the scene`) and the stage copies its input.
+`gfx.addToGraph(.ssr)` puts the stage in, off (see "Quality settings"); `gfx.setScreenSpaceReflections(true)`
+or the Screen-space reflections checkbox of the Render Graph panel switches it on.
+
+| `Environment` field | Default | Meaning |
+|---|---|---|
+| `ssr` | off | Switches it on for the scene |
+| `ssr_max_steps` | 64 | Steps of the march, 8 to 256. The stride is the ray's length on the screen over this, at least one pixel |
+| `ssr_fade_in` | 0.15 | Metres of ray from the surface over which the reflection fades in, which hides the contact line |
+| `ssr_fade_out` | 2.0 | Exponent of the fade towards the end of the ray: the reflection is `1 - (distance / length)^fade_out` strong, with `length` the distance to where the ray leaves the picture. Higher keeps it strong until closer to the end, 0 does not fade |
+| `ssr_depth_tolerance` | 0.2 | Metres behind a surface within which a ray counts as hitting it. A ray that goes farther behind goes on |
+| `ssr_roughness_cutoff` | 0.5 | Surfaces rougher than this get no reflection; it fades out over the last 30% |
+| `ssr_half_resolution` | off | Traces at half the size of the picture and upsamples the result |
+
+**How it works.** All four steps are fragment shaders, so OpenGL 4.1 on macOS has it too:
+
+1. The opaque meshes of the camera are drawn again into engine owned single-sample images: the world normal
+   (octahedral) and roughness, the weight of the environment's specular light, and a depth. The weight is
+   what `pbr.glsl` multiplies the prefiltered sky with (the split-sum scale of Fresnel and roughness, the
+   material's occlusion, the ambient occlusion map and the fog), so the stage uses the lit passes' own
+   Fresnel and roughness. Normal maps, skinned meshes and alpha cut-outs are the ones the opaque pass has.
+   This is the cost of a mesh pass without lights, and MSAA does not matter: the images are single-sample.
+2. The lit scene is blurred into four smaller copies (half, a quarter, an eighth and a sixteenth of the size),
+   each its own image, since sokol tracks a Vulkan image's access as a whole and a pass may not read and
+   write one.
+3. Each pixel whose roughness is under the cutoff marches its reflection ray in screen space with perspective
+   correct interpolation: a linear march with the stride above, and a bisection (6 steps) of the segment where
+   the ray crosses the depth. A crossing counts as a hit when the ray is less than `ssr_depth_tolerance`
+   behind the surface. The hit takes its colour from the scene or the blurred copies, blended by a cone: its
+   width at the hit grows with the roughness squared and with the distance the ray travelled, so rough
+   surfaces blur and a mirror stays sharp. The result fades with the ray's length (`ssr_fade_in`,
+   `ssr_fade_out`), within 8% of the screen edge, with roughness towards the cutoff, and for rays that head
+   back at the camera, which the picture cannot answer.
+4. The composite writes `scene + weight * (reflection - confidence * sky)` to `color`: the reflection takes the
+   place of the environment's specular light where a ray hit, in proportion to how sure the hit is, and is
+   not added to it. Where the confidence is 0 the scene is the pixel as it was.
+
+A hierarchical depth march would reach farther per step, but it needs a depth mip chain made of separate
+images per level and a pass per level. The linear march costs one depth fetch per step, which the table
+below shows is cheap at 64 steps; the stride is where it loses thin objects, which the thickness test and
+the bisection make up for partly. Reflections of what is not on the screen are the environment's.
+
+**Temporal.** The stage keeps no history of its own. The start of each pixel's march is offset by a
+pattern fixed per pixel, so a still camera gives the same picture every frame (the check measures a
+frame to frame change of 0 without TAA). With TAA or FSR2 in the graph the offset changes every frame and
+their history averages it; the stage goes in front of them, so they take the reflections as part of the
+scene, and they drop their history at a camera cut or `r3d.render.resetHistory()` as they always do. Rays
+use the jittered projection the scene was drawn with, and `render_scale` below 1 shrinks the stage's
+images with the scene's.
+
+**Limits.** Anything the picture does not show is not reflected, so a mirror shows the environment where an
+object is behind the camera or off the screen. The stride can skip an object thinner than a few pixels at
+64 steps and a long ray. Silhouettes in a reflection are as jagged as the depth buffer's texels (TAA smooths
+them). Blended surfaces draw before the stage, so they show in reflections but get none, and a blended
+surface in front of a glossy one gets its reflection added to the whole pixel. The sky behind opaque
+surfaces gets none. An orthographic camera and a graph without the `sky` stage get none. There are no
+backend limits: Metal, OpenGL 4.1 and Vulkan run it, so no fallback warning exists beyond the one for a
+missing `sky` stage.
+
+**Cost.** hero3d on an M4 (ReleaseFast, 1512 x 900, 4x MSAA; `--unthrottled --no-vsync`, 600 frames, mean
+of 3 runs after 2 warm-ups), GPU time per frame, with `--ssr` (two pools in view) and the default graph for
+the baseline (`--ssr-no-stage`):
+
+| Graph | GPU ms | Over the graph without the stage |
+|---|---|---|
+| no `ssr` stage (`--ssr-no-stage`) | 4.36 | 0 |
+| stage in the graph, `Environment.ssr` off (`--ssr-off`) | 4.36 | 0 |
+| `ssr` on, full size (`--ssr`) | 5.76 | +1.39 |
+| `ssr` on, half size trace (`--ssr --ssr-half`) | 5.31 | +0.94 |
+| `ssr` on, 16 steps (`--ssr-steps=16`) | 5.34 | +0.98 |
+| `ssr` on, 128 steps (`--ssr-steps=128`) | 6.41 | +2.04 |
+| `ssr` on, 256 steps (`--ssr-steps=256`) | 7.48 | +3.12 |
+
+The stage off costs a copy of the scene, which is below what the timer resolves. Switched on, it costs a
+fixed part (the second mesh pass, the blurred copies and the composite, about 0.8 ms here) and the trace,
+which grows by about 0.01 ms per step for the pools in view. A scene with more glossy surface in view costs
+more, and a graph that does not add the stage pays nothing.
+
 ## Deterministic math
 
 Simulation uses `enginex.math.det`. Rendering may use the builtins.
@@ -1980,6 +2086,8 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-hero3d-taa` | Temporal antialiasing softens the edges of a block and leaves no ghost of a block that moved, the velocity view shows its motion, and the render scale keeps the window size and softens at 1.5. Needs a window and a GPU. |
 | `test-hero3d-fsr2` | FSR2 at half the render scale is closer to the full resolution picture than a bilinear resample, leaves no ghost of a block that moved, and starts again at a camera cut; without compute shaders it resamples and warns. Needs a window and a GPU. |
 | `test-hero3d-volfog` | Volumetric fog off draws what the graph without the stage draws, byte for byte; a wall's shadow darkens the air; a lamp lights a fog volume; reprojection calms a still picture; a camera cut or a reset drops the history. Without compute shaders it checks the warning and the distance fog. Needs a window and a GPU. |
+| `test-hero3d-quality` | The antialiasing and upscaling settings: `gfx.setAntialiasing` and `gfx.setUpscaler` through every mode on the default graph, after Add to graph. Needs a window and a GPU. |
+| `test-hero3d-ssr` | Screen-space reflections off (the Environment's switch, or the stage) draw what the graph without the stage draws, byte for byte; a smooth floor shows the colour of a cube where the cube's image lies and not beside it; a rough floor, a cube out of view and a sky of the cube's colour leave the floor as the environment alone draws it, with no dark pixels at the edge of the picture; a still camera gives a still picture, with and without TAA, and the first frame after a camera cut equals the settled one. Needs a window and a GPU. |
 | `test-hero3d-smaa` | SMAA softens the edges of a block, keeps more of a grille of thin rods and of a texture than FXAA, a higher edge threshold finds fewer edges, and with the pass off the image equals the one without it. Needs a window and a GPU. |
 | `check-cross` | Compile the engine and the examples for Windows and Linux. |
 | `check-cross-c` | Compile sokol's C sources for Linux. Needs a Linux sysroot. |
