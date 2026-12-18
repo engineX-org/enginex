@@ -447,6 +447,19 @@ pub fn build(b: *std.Build) !void {
         }
     }
 
+    // Needs a window and a GPU: temporal antialiasing softens a silhouette and leaves no ghost of a
+    // block that moved, and the render scale keeps the window's size and softens at 1.5.
+    const test_hero3d_taa = b.step("test-hero3d-taa", "Rendered check of temporal antialiasing and the render scale (window and GPU)");
+    {
+        const r = b.addRunArtifact(hero3d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--taa-check", "--lockstep" });
+        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_hero3d_taa.dependOn(&r.step);
+    }
+
     // The `enginex` command line: `zig build init -- --2d my_game`, or `zig build install` and put
     // zig-out/bin on the PATH for `enginex init --2d my_game`.
     const cli = b.addExecutable(.{ .name = "enginex", .root_module = b.createModule(.{

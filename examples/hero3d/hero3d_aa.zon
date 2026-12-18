@@ -1,0 +1,41 @@
+// hero3d with the antialiasing options of the engine, for comparing them (`--taa`, `--render-scale=<f>`,
+// `--msaa=<n>`, `--fxaa`; hero3d.zon is what runs without them). Same lighting as hero3d.zon. The
+// differences: the targets of the scene follow the graph's `render_scale`; a velocity pass (also the
+// depth prepass of the ambient occlusion, so nothing is drawn twice) feeds a temporal pass between the
+// scene and the tonemap; and a resample pass brings the tonemapped image to the window's size before FXAA.
+// The scene is not multisampled here: `--msaa=4` adds it.
+.{
+    .layers = .{.{ .name = "hud" }},
+    .targets = .{
+        .{ .name = "sun_shadow", .format = .depth, .size = .{ 4096, 4096 }, .clear = .{ 1, 0, 0, 0 }, .note = "Four cascades of the sun, a 2 x 2 atlas." },
+        .{ .name = "spot_shadow", .format = .depth, .size = .{ 2048, 2048 }, .clear = .{ 1, 0, 0, 0 }, .note = "Shadow maps of up to four spot lights, a 2 x 2 atlas." },
+        .{ .name = "point_shadow", .format = .depth, .size = .{ 3072, 2048 }, .clear = .{ 1, 0, 0, 0 }, .note = "Six faces of up to four point lights, a 6 x 4 grid of 512 texel tiles." },
+        .{ .name = "depth", .format = .depth, .scaled = true, .clear = .{ 1, 0, 0, 0 }, .note = "Depth of the opaque and the transparent pass. Multisampled together with hdr by --msaa; nothing reads it." },
+        .{ .name = "depth_vel", .format = .depth, .scaled = true, .clear = .{ 1, 0, 0, 0 }, .note = "Single-sample depth of the velocity pass: what the ambient occlusion and the temporal pass read." },
+        .{ .name = "velocity", .format = .rg16f, .scaled = true, .clear = .{ 0, 0, 0, 0 }, .note = "Motion of each pixel since the last frame, in half clip space units." },
+        .{ .name = "ao_raw", .format = .r8, .scale = 0.5, .scaled = true, .clear = .{ 1, 1, 1, 1 }, .note = "Occlusion before the blur, at half the scene's size." },
+        .{ .name = "ao", .format = .r8, .scale = 0.5, .scaled = true, .clear = .{ 1, 1, 1, 1 }, .note = "Ambient occlusion, 1 where nothing is occluded." },
+        .{ .name = "hdr", .format = .rgba16f, .scaled = true, .clear = .{ 0.05, 0.07, 0.11, 1 }, .note = "The lit scene, before the temporal pass." },
+        .{ .name = "hdr_taa", .format = .rgba16f, .scaled = true, .note = "What the temporal pass resolved (a copy of hdr while it is off)." },
+        .{ .name = "ldr_scene", .scaled = true, .note = "The tonemapped scene at the render scale." },
+        .{ .name = "ldr", .note = "The tonemapped, sRGB encoded image at the window's size that FXAA reads." },
+    },
+    .passes = .{
+        .{ .name = "sun_shadow", .kind = .{ .scene3d = .{ .stage = .sun_shadow, .depth = "sun_shadow" } } },
+        .{ .name = "spot_shadows", .kind = .{ .scene3d = .{ .stage = .spot_shadows, .depth = "spot_shadow" } } },
+        .{ .name = "point_shadows", .kind = .{ .scene3d = .{ .stage = .point_shadows, .depth = "point_shadow" } } },
+        .{ .name = "depth_prepass", .kind = .{ .scene3d = .{ .stage = .depth_prepass, .depth = "depth" } } },
+        .{ .name = "velocity", .note = "Motion vectors and a single-sample depth. Zero motion while the temporal pass is off.", .kind = .{ .scene3d = .{ .stage = .velocity, .color = "velocity", .depth = "depth_vel" } } },
+        .{ .name = "ssao", .kind = .{ .fullscreen = .{ .material = "materials/ssao.material", .inputs = .{.{ .slot = "depth", .target = "depth_vel" }}, .target = "ao_raw" } } },
+        .{ .name = "ssao_blur", .kind = .{ .fullscreen = .{ .material = "materials/ssao_blur.material", .inputs = .{ .{ .slot = "ao", .target = "ao_raw" }, .{ .slot = "scene_depth", .target = "depth_vel" } }, .target = "ao" } } },
+        .{ .name = "light_binning", .kind = .{ .scene3d = .{ .stage = .light_binning } } },
+        .{ .name = "opaque", .kind = .{ .scene3d = .{ .stage = .opaque_pass, .color = "hdr", .depth = "depth", .reads = .{ "sun_shadow", "spot_shadow", "point_shadow", "ao" }, .material = "materials/pbr.material", .skinned_material = "materials/pbr_skinned.material" } } },
+        .{ .name = "sky", .note = "The Environment's sky where no mesh is, and its ambient light and reflections for the meshes.", .kind = .{ .scene3d = .{ .stage = .sky, .color = "hdr", .depth = "depth" } } },
+        .{ .name = "transparent", .kind = .{ .scene3d = .{ .stage = .transparent_pass, .color = "hdr", .depth = "depth", .reads = .{ "sun_shadow", "spot_shadow", "point_shadow" }, .material = "materials/pbr.material", .skinned_material = "materials/pbr_skinned.material" } } },
+        .{ .name = "taa", .enabled = false, .note = "Temporal antialiasing, in HDR before the tonemap. Off: copies hdr. Blended things (transparent pass) take the motion of what is behind them.", .kind = .{ .fullscreen = .{ .material = "materials/taa.material", .inputs = .{ .{ .slot = "color", .target = "hdr" }, .{ .slot = "velocity", .target = "velocity" }, .{ .slot = "depth", .target = "depth_vel" } }, .target = "hdr_taa" } } },
+        .{ .name = "tonemap", .kind = .{ .fullscreen = .{ .material = "materials/tonemap.material", .inputs = .{.{ .slot = "hdr", .target = "hdr_taa" }}, .target = "ldr_scene" } } },
+        .{ .name = "resample", .enabled = false, .note = "Scene size to window size: a Lanczos filter down from a render scale above 1, bilinear with a contrast adaptive sharpen up from one below. Off: a bilinear copy.", .kind = .{ .fullscreen = .{ .material = "materials/resample.material", .inputs = .{.{ .slot = "src", .target = "ldr_scene" }}, .target = "ldr" } } },
+        .{ .name = "velocity_view", .enabled = false, .note = "Shows the velocity target instead of the picture (--debug=velocity).", .kind = .{ .fullscreen = .{ .material = "materials/velocity_view.material", .inputs = .{.{ .slot = "velocity", .target = "velocity" }}, .target = "ldr" } } },
+        .{ .name = "fxaa", .enabled = false, .note = "Off: the pass copies ldr to the window.", .kind = .{ .present = .{ .effect = "fxaa", .inputs = .{.{ .slot = "src", .target = "ldr" }}, .layers = .{"hud"} } } },
+    },
+}

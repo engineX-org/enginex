@@ -80,13 +80,13 @@ pub const Check = struct {
 };
 
 /// The part of the image the block is in, as fractions of the 1600 x 900 frame.
-const Roi = struct {
+pub const Roi = struct {
     x0: usize,
     y0: usize,
     x1: usize,
     y1: usize,
 
-    fn of(img: gfx.Rgba) Roi {
+    pub fn of(img: gfx.Rgba) Roi {
         const w: f32 = @floatFromInt(img.w);
         const h: f32 = @floatFromInt(img.h);
         return .{
@@ -98,20 +98,20 @@ const Roi = struct {
     }
 };
 
-fn luma(img: gfx.Rgba, x: usize, y: usize) f32 {
+pub fn luma(img: gfx.Rgba, x: usize, y: usize) f32 {
     const o = (y * img.w + x) * 4;
     return 0.2126 * @as(f32, @floatFromInt(img.px[o])) + 0.7152 * @as(f32, @floatFromInt(img.px[o + 1])) + 0.0722 * @as(f32, @floatFromInt(img.px[o + 2]));
 }
 
 /// The pixels of the unantialiased image where brightness jumps by more than 50 levels in one step,
 /// horizontally or vertically.
-const Edges = struct {
+pub const Edges = struct {
     n: usize,
     list: [4096]Edge,
 
     const Edge = struct { x: u16, y: u16, dx: u1, step: f32 };
 
-    fn find(img: gfx.Rgba, r: Roi) Edges {
+    pub fn find(img: gfx.Rgba, r: Roi) Edges {
         var out = Edges{ .n = 0, .list = undefined };
         var y = r.y0;
         while (y < r.y1) : (y += 1) {
@@ -134,7 +134,7 @@ const Edges = struct {
 
     /// The share of those edges that another image has softened: the largest step across the
     /// edge, looking one pixel to each side, is below 80% of the step in the unantialiased image.
-    fn soften(edges: Edges, img: gfx.Rgba, r: Roi) f32 {
+    pub fn soften(edges: Edges, img: gfx.Rgba, r: Roi) f32 {
         _ = r;
         var soft: usize = 0;
         for (edges.list[0..edges.n]) |ed| {
