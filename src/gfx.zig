@@ -453,35 +453,105 @@ pub fn texture(rel: []const u8) *Texture {
 
 /// One image of the target pool. Targets of the graph map to these (see `rendergraph/plan.zig`).
 const Target = struct {
+    /// The image passes draw into. With `samples` > 1 it is multisampled and cannot be sampled.
     img: sg.Image = .{},
     att: sg.View = .{},
+    /// What passes sample: a view of `img`, or of `res` when multisampled. Empty for a
+    /// multisampled depth image.
     tex: sg.View = .{},
     w: i32 = 0,
     h: i32 = 0,
+    samples: u8 = 1,
+    /// The single-sample image a multisampled colour image is resolved into, and its attachment.
+    res: sg.Image = .{},
+    res_att: sg.View = .{},
 
     fn make(t: *Target, w: i32, h: i32, fmt: sg.PixelFormat) void {
-        if (t.w == w and t.h == h and t.img.id != 0) return;
+        t.makeMs(w, h, fmt, 1);
+    }
+
+    fn makeMs(t: *Target, w: i32, h: i32, fmt: sg.PixelFormat, samples: u8) void {
+        if (t.w == w and t.h == h and t.img.id != 0 and t.samples == samples) return;
         t.destroy();
+        const sc: i32 = samples;
         if (fmt == .DEPTH) {
-            t.img = sg.makeImage(.{ .usage = .{ .depth_stencil_attachment = true }, .width = w, .height = h, .pixel_format = fmt, .sample_count = 1 });
+            t.img = sg.makeImage(.{ .usage = .{ .depth_stencil_attachment = true }, .width = w, .height = h, .pixel_format = fmt, .sample_count = sc });
             t.att = sg.makeView(.{ .depth_stencil_attachment = .{ .image = t.img } });
         } else {
-            t.img = sg.makeImage(.{ .usage = .{ .color_attachment = true }, .width = w, .height = h, .pixel_format = fmt, .sample_count = 1 });
+            t.img = sg.makeImage(.{ .usage = .{ .color_attachment = true }, .width = w, .height = h, .pixel_format = fmt, .sample_count = sc });
             t.att = sg.makeView(.{ .color_attachment = .{ .image = t.img } });
         }
-        t.tex = sg.makeView(.{ .texture = .{ .image = t.img } });
+        if (samples > 1 and fmt != .DEPTH) {
+            t.res = sg.makeImage(.{ .usage = .{ .resolve_attachment = true }, .width = w, .height = h, .pixel_format = fmt, .sample_count = 1 });
+            t.res_att = sg.makeView(.{ .resolve_attachment = .{ .image = t.res } });
+            t.tex = sg.makeView(.{ .texture = .{ .image = t.res } });
+        } else if (samples == 1) {
+            t.tex = sg.makeView(.{ .texture = .{ .image = t.img } });
+        }
         t.w = w;
         t.h = h;
+        t.samples = samples;
     }
 
     fn destroy(t: *Target) void {
         if (t.img.id == 0) return;
         sg.destroyView(t.att);
-        sg.destroyView(t.tex);
+        if (t.tex.id != 0) sg.destroyView(t.tex);
+        if (t.res_att.id != 0) sg.destroyView(t.res_att);
+        if (t.res.id != 0) sg.destroyImage(t.res);
         sg.destroyImage(t.img);
         t.* = .{};
     }
 };
+
+// ----------------------------------------------------------------------------- multisampling
+
+extern fn gpu_mtl_supports_samples(device: ?*const anyopaque, n: c_int) c_int;
+extern fn gpu_vk_max_samples() c_int;
+extern "c" fn glGetIntegerv(pname: c_uint, data: *c_int) void;
+
+/// The most samples the backend gives a render target, found once after `sg.setup`. Sokol has no
+/// query for it. Vulkan and D3D11 guarantee 4 samples for the formats the graph uses (D3D11 also 8).
+var max_samples: u8 = 1;
+
+fn queryMaxSamples() u8 {
+    const os = @import("builtin").os.tag;
+    const raw: c_int = switch (sg.queryBackend()) {
+        .METAL_MACOS, .METAL_IOS, .METAL_SIMULATOR => blk: {
+            if (comptime os != .macos) break :blk 4;
+            var n: c_int = 8;
+            while (n > 1 and gpu_mtl_supports_samples(sg.mtlDevice(), n) != 1) n = @divTrunc(n, 2);
+            break :blk n;
+        },
+        .GLCORE, .GLES3 => blk: {
+            if (comptime os == .windows or !gl_capture) break :blk 4;
+            var v: c_int = 1;
+            glGetIntegerv(0x8D57, &v); // GL_MAX_SAMPLES
+            break :blk v;
+        },
+        .D3D11 => 8,
+        .VULKAN => if (build_options.vk_native) gpu_vk_max_samples() else 4,
+        else => 4,
+    };
+    var n: u8 = 8;
+    while (n > 1 and n > raw) n /= 2;
+    return n;
+}
+
+/// The sample count a slot really gets: the request lowered to the backend's limit, and 1 for a
+/// format that cannot be multisampled. The pipelines of the passes that draw into it use the same.
+pub fn effectiveSamples(requested: u8, fmt: rg.schema.Format) u8 {
+    if (requested <= 1 or headless) return 1;
+    if (!sg.queryPixelformat(sgFormat(fmt)).msaa) return 1;
+    var n: u8 = 8;
+    while (n > 1 and (n > requested or n > max_samples)) n /= 2;
+    return n;
+}
+
+/// Samples of the image behind plan slot `slot`.
+pub fn slotSamples(plan: *const pl.Plan, slot: u16) u8 {
+    return effectiveSamples(plan.slots[slot].samples, plan.slots[slot].format);
+}
 
 var rt_shot: Target = .{};
 /// The images of the target pool the frame is running on. The editor runs the graph once per view
@@ -512,6 +582,11 @@ pub fn slotAttachment(slot: u16) sg.View {
 /// For `r3d`: the image of `slot` as a texture.
 pub fn slotTexture(slot: u16) sg.View {
     return slot_imgs[slot].tex;
+}
+
+/// For `r3d`: the resolve attachment of a multisampled colour image.
+pub fn slotResolve(slot: u16) sg.View {
+    return slot_imgs[slot].res_att;
 }
 
 pub fn slotSize(slot: u16) [2]i32 {
@@ -616,6 +691,7 @@ const Dest = struct {
     n: u8 = 0,
     fmt: [2]sg.PixelFormat = .{ .DEFAULT, .DEFAULT },
     swapchain: bool = false,
+    samples: u8 = 1,
 
     fn swap() Dest {
         return .{ .swapchain = true };
@@ -628,7 +704,7 @@ const Dest = struct {
     }
 
     fn eql(a: Dest, b: Dest) bool {
-        return a.n == b.n and a.swapchain == b.swapchain and a.fmt[0] == b.fmt[0] and a.fmt[1] == b.fmt[1];
+        return a.n == b.n and a.swapchain == b.swapchain and a.samples == b.samples and a.fmt[0] == b.fmt[0] and a.fmt[1] == b.fmt[1];
     }
 };
 
@@ -831,7 +907,7 @@ fn pipeFor(key: PipeKey) sg.Pipeline {
         },
     }
     if (!dst.swapchain) {
-        d.sample_count = 1;
+        d.sample_count = dst.samples;
         d.depth.pixel_format = .NONE;
         for (0..dst.n) |i| d.colors[i].pixel_format = dst.fmt[i];
     }
@@ -1037,6 +1113,7 @@ pub fn init(src: GraphSource) void {
         is_vk = true;
     }
     origin_top_left = sg.queryFeatures().origin_top_left;
+    max_samples = queryMaxSamples();
     if (!loadGraph(src)) std.process.exit(1);
     for (src.shader_dirs) |dir| hot.addDir(dir);
     activate();
@@ -1127,7 +1204,8 @@ fn activate() void {
             .canvas => |cs| {
                 var fmts: [2]sg.PixelFormat = undefined;
                 for (cs.targets[0..cs.n_targets], 0..) |t, i| fmts[i] = dest(plan, t);
-                const d = Dest.of(fmts[0..cs.n_targets]);
+                var d = Dest.of(fmts[0..cs.n_targets]);
+                d.samples = slotSamples(plan, cs.targets[0].slot);
                 const kind: PipeKind = if (cs.n_targets == 2) .sprite_mrt else .sprite;
                 rt.sprite[0] = pipeFor(.{ .kind = kind, .blend = .alpha, .dest = d });
                 rt.sprite[1] = pipeFor(.{ .kind = kind, .blend = .add, .dest = d });
@@ -1158,7 +1236,7 @@ fn realizeSlots() void {
     const plan = &host.?.plan;
     for (plan.slots, slot_imgs) |s, *img| {
         const px = s.size.pixels(fb_w, fb_h);
-        img.make(px[0], px[1], sgFormat(s.format));
+        img.makeMs(px[0], px[1], sgFormat(s.format), effectiveSamples(s.samples, s.format));
     }
 }
 
@@ -1652,6 +1730,8 @@ const Fill = struct {
     xform: [4]f32,
     draw: ?*const [8]f32 = null,
     inputs: []const pl.InputUse = &.{},
+    /// The pass is switched on; a `bypass` effect gets 0 here and copies its input.
+    enabled: bool = true,
 };
 
 fn putFloats(out: []u8, offset: usize, vals: []const f32) void {
@@ -1680,6 +1760,7 @@ fn fillBlock(buf: *align(16) [256]u8, ed: *const EffectDesc, b: fxm.Block, shado
     for (b.fields) |fl| switch (fl.kind) {
         .user => {},
         .flip => putFloats(out, fl.offset, &.{if (origin_top_left) 0 else 1}),
+        .enabled => putFloats(out, fl.offset, &.{if (f.enabled) 1 else 0}),
         .time => putFloats(out, fl.offset, &.{time}),
         .eye => putFloats(out, fl.offset, &.{ f.eye.x, f.eye.y }),
         .xform => putFloats(out, fl.offset, &f.xform),
@@ -1765,7 +1846,12 @@ fn beginOffscreen(att: []const pl.AttachUse) void {
         } else {
             pa.colors[i] = .{ .load_action = .LOAD };
         }
-        at.colors[i] = slot_imgs[u.slot].att;
+        const img = &slot_imgs[u.slot];
+        at.colors[i] = img.att;
+        if (img.samples > 1 and u.resolve) {
+            at.resolves[i] = img.res_att;
+            pa.colors[i].store_action = .DONTCARE;
+        }
     }
     sg.beginPass(.{ .action = pa, .attachments = at });
 }
@@ -1774,10 +1860,10 @@ fn setViewport(g: *const OutGeo) void {
     if (!g.full) sg.applyViewport(g.px[0], g.px[1], g.px[2], g.px[3], true);
 }
 
-fn drawEffectFullscreen(effect: u16, pass: *const pl.PassInfo, inputs: []const pl.InputUse, pipe: sg.Pipeline, g: *const OutGeo) void {
+fn drawEffectFullscreen(effect: u16, pass: *const pl.PassInfo, inputs: []const pl.InputUse, pipe: sg.Pipeline, g: *const OutGeo, enabled: bool) void {
     const ed = &registry.items[effect];
     sg.applyPipeline(pipe);
-    applyBlocks(ed, pass, .{ .eye = g.eye, .xform = g.xf_screen, .inputs = inputs });
+    applyBlocks(ed, pass, .{ .eye = g.eye, .xform = g.xf_screen, .inputs = inputs, .enabled = enabled });
     var bind = sg.Bindings{};
     for (inputs) |inp| bind.views[inp.view] = slot_imgs[inp.slot].tex;
     for (ed.textures) |ts| if (ts.fixed.len > 0) {
@@ -1824,7 +1910,7 @@ fn runLights(rt: *const RtStep, g: *const OutGeo, light_first: u32) void {
     }
 }
 
-fn runPresent(plan: *const pl.Plan, ps: pl.PresentStep, rt: *const RtStep, g: *const OutGeo, pass: *const pl.PassInfo, shot: ?[]const u8, metal_shot: bool, r: Run) void {
+fn runPresent(plan: *const pl.Plan, ps: pl.PresentStep, rt: *const RtStep, g: *const OutGeo, pass: *const pl.PassInfo, shot: ?[]const u8, metal_shot: bool, r: Run, enabled: bool) void {
     const inputs = ps.inputs[0..ps.n_inputs];
     if (r.target) |t| {
         // An editor view: the final image goes into the view's own RGBA8 target.
@@ -1834,7 +1920,7 @@ fn runPresent(plan: *const pl.Plan, ps: pl.PresentStep, rt: *const RtStep, g: *c
         att.colors[0] = t.att;
         sg.beginPass(.{ .action = pa, .attachments = att });
         setViewport(g);
-        drawEffectFullscreen(ps.effect, pass, inputs, rt.pipe_off, g);
+        drawEffectFullscreen(ps.effect, pass, inputs, rt.pipe_off, g, enabled);
         if (r.overlays) for (ps.overlay[0..ps.n_overlay]) |cid| drawBatches(batches_cur[cid].items, rt.sprite, g.xf_screen, null, g, &canvases[cid], false);
         sg.endPass();
         return;
@@ -1846,7 +1932,7 @@ fn runPresent(plan: *const pl.Plan, ps: pl.PresentStep, rt: *const RtStep, g: *c
         att.colors[0] = rt_shot.att;
         sg.beginPass(.{ .action = pa, .attachments = att });
         setViewport(g);
-        drawEffectFullscreen(ps.effect, pass, inputs, rt.pipe_off, g);
+        drawEffectFullscreen(ps.effect, pass, inputs, rt.pipe_off, g, enabled);
         for (ps.overlay[0..ps.n_overlay]) |cid| drawBatches(batches_cur[cid].items, rt.sprite, g.xf_screen, null, g, &canvases[cid], false);
         sg.endPass();
     }
@@ -1854,7 +1940,7 @@ fn runPresent(plan: *const pl.Plan, ps: pl.PresentStep, rt: *const RtStep, g: *c
     pa.colors[0] = .{ .load_action = if (ps.first) .CLEAR else .LOAD, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 1 } };
     sg.beginPass(.{ .action = pa, .swapchain = frameSwapchain() });
     setViewport(g);
-    drawEffectFullscreen(ps.effect, pass, inputs, rt.pipe, g);
+    drawEffectFullscreen(ps.effect, pass, inputs, rt.pipe, g, enabled);
     for (ps.overlay[0..ps.n_overlay]) |cid| drawBatches(batches_cur[cid].items, rt.sprite_swap, g.xf_screen, null, g, &canvases[cid], false);
     _ = plan;
     if (ps.last) {
@@ -2071,10 +2157,11 @@ pub fn endFrame() void {
                 },
                 .fullscreen => |fs| {
                     if (st.begin) beginOffscreen(&.{fs.target});
-                    if (graph_passes[st.pass].enabled) drawEffectFullscreen(fs.effect, &plan.passes[st.pass], fs.inputs[0..fs.n_inputs], rt.pipe, g);
+                    const on = graph_passes[st.pass].enabled;
+                    if (on or registry.items[fs.effect].bypass) drawEffectFullscreen(fs.effect, &plan.passes[st.pass], fs.inputs[0..fs.n_inputs], rt.pipe, g, on);
                     if (st.end) sg.endPass();
                 },
-                .present => |ps| runPresent(plan, ps, rt, g, &plan.passes[st.pass], shot, metal_shot, r),
+                .present => |ps| runPresent(plan, ps, rt, g, &plan.passes[st.pass], shot, metal_shot, r, graph_passes[st.pass].enabled),
             }
             if (peek_step) |ps| if (ps == step_i and ri == peek_run and st.end) peekCapture(peek_slot);
         }

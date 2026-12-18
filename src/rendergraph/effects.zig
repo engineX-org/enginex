@@ -10,6 +10,7 @@ const shd_composite = @import("shd_composite");
 const shd_fog = @import("shd_fog");
 const shd_post = @import("shd_post");
 const shd_bloom = @import("shd_bloom");
+const shd_fxaa = @import("shd_fxaa");
 const shd_pbr = @import("shd_pbr");
 const shd_tonemap = @import("shd_tonemap");
 const reflect = @import("../material/reflect.zig");
@@ -38,6 +39,9 @@ pub const FieldKind = union(enum) {
     per_texel: u8,
     /// 1 / size in pixels of input texture `n`, per axis (a material's `sys_texel_<image>`).
     texel: u8,
+    /// 1 when the pass is enabled, else 0. A pass whose effect is `bypass` still draws when it is
+    /// switched off, and its shader copies the input.
+    enabled,
 };
 
 pub const Field = struct {
@@ -50,6 +54,8 @@ pub const Field = struct {
     default: [4]f32 = .{ 0, 0, 0, 0 },
     /// Multiplied into a user value when it is written to the block.
     scale: f32 = 1,
+    /// A slider range for the editor: min, max. Equal values mean none.
+    range: [2]f32 = .{ 0, 0 },
 };
 
 pub const Stage = enum { vs, fs };
@@ -108,6 +114,10 @@ pub const EffectDesc = struct {
     sampler: Sampler = .{},
     /// Built from a material file; `name` is the material's path.
     from_material: bool = false,
+    /// A fullscreen effect that can be switched off in the editor without leaving a black target:
+    /// a disabled pass still draws, with a field of kind `enabled` at 0 so the shader copies its
+    /// input. The effect needs one input and a target of the same size.
+    bypass: bool = false,
 
     pub fn programName(e: *const EffectDesc) []const u8 {
         return if (e.program.len > 0) e.program else e.name;
@@ -120,6 +130,7 @@ pub const max_programs = 24;
 const refl_composite = reflect.comptimeFile("composite.glsl", @embedFile("../shaders/composite.glsl"));
 const refl_post = reflect.comptimeFile("post.glsl", @embedFile("../shaders/post.glsl"));
 const refl_bloom = reflect.comptimeFile("bloom.glsl", @embedFile("../shaders/bloom.glsl"));
+const refl_fxaa = reflect.comptimeFile("fxaa.glsl", @embedFile("../shaders/fxaa.glsl"));
 const refl_fog = reflect.comptimeFile("fog.glsl", @embedFile("../shaders/fog.glsl"));
 const refl_pbr = reflect.comptimeFile("pbr.glsl", @embedFile("../shaders/pbr.glsl"));
 const refl_tonemap = reflect.comptimeFile("tonemap.glsl", @embedFile("../shaders/tonemap.glsl"));
@@ -141,6 +152,7 @@ const programs_2d = [_]ProgramEntry{
     .{ .name = "bloom_blur", .info = refl_bloom.find("bloom_blur").?, .shader = shd_bloom.bloomBlurShaderDesc, .file = "bloom.glsl" },
     .{ .name = "bloom_final", .info = refl_bloom.find("bloom_final").?, .shader = shd_bloom.bloomFinalShaderDesc, .file = "bloom.glsl" },
     .{ .name = "fog", .info = refl_fog.find("fog").?, .shader = shd_fog.fogShaderDesc, .file = "fog.glsl" },
+    .{ .name = "fxaa", .info = refl_fxaa.find("fxaa").?, .shader = shd_fxaa.fxaaShaderDesc, .file = "fxaa.glsl" },
 };
 
 /// The programs of the 3D renderer; a 2D project has no such shaders.
@@ -158,6 +170,7 @@ comptime {
     checkProgram(refl_post.find("post").?, shd_post);
     checkProgram(refl_fog.find("fog").?, shd_fog);
     checkProgram(refl_bloom.find("bloom_down").?, shd_bloom);
+    checkProgram(refl_fxaa.find("fxaa").?, shd_fxaa);
     if (profile.has3d) {
         checkProgram(refl_tonemap.find("tonemap").?, shd_tonemap);
         checkProgram(refl_pbr.find("pbr").?, shd_pbr);
@@ -174,7 +187,7 @@ fn checkProgram(comptime p: *const reflect.Program, comptime mod: type) void {
 }
 
 /// Indices of the built-in effects in `builtin`.
-pub const Builtin = enum(u8) { composite, post, bloom_down, bloom_blur, bloom_final, fog };
+pub const Builtin = enum(u8) { composite, post, bloom_down, bloom_blur, bloom_final, fog, fxaa };
 
 fn off(comptime T: type, comptime field: []const u8) u16 {
     return @offsetOf(T, field);
@@ -286,6 +299,25 @@ pub const builtin = [_]EffectDesc{
             } },
         },
         .shader = shd_fog.fogShaderDesc,
+    },
+    .{
+        .name = "fxaa",
+        .kind = .fullscreen,
+        .bypass = true,
+        .textures = &.{.{ .name = "src", .view = shd_fxaa.VIEW_src }},
+        .sampler_slot = shd_fxaa.SMP_smp,
+        .blocks = &.{
+            flip_vs,
+            .{ .stage = .fs, .slot = shd_fxaa.UB_fs_params, .size = @sizeOf(shd_fxaa.FsParams), .fields = &.{
+                .{ .name = "subpix", .offset = off(shd_fxaa.FsParams, "subpix"), .count = 1, .default = .{ 0.75, 0, 0, 0 }, .range = .{ 0, 1 } },
+                .{ .name = "edge_threshold", .offset = off(shd_fxaa.FsParams, "edge_threshold"), .count = 1, .default = .{ 0.166, 0, 0, 0 }, .range = .{ 0.063, 0.333 } },
+                .{ .name = "edge_threshold_min", .offset = off(shd_fxaa.FsParams, "edge_threshold_min"), .count = 1, .default = .{ 0.0833, 0, 0, 0 }, .range = .{ 0.0312, 0.0833 } },
+                .{ .name = "search_steps", .offset = off(shd_fxaa.FsParams, "search_steps"), .count = 1, .default = .{ 12, 0, 0, 0 }, .range = .{ 1, 12 } },
+                .{ .name = "texel", .offset = off(shd_fxaa.FsParams, "sys_texel_src"), .count = 2, .kind = .{ .texel = 0 } },
+                .{ .name = "enabled", .offset = off(shd_fxaa.FsParams, "sys_enabled"), .count = 1, .kind = .enabled },
+            } },
+        },
+        .shader = shd_fxaa.fxaaShaderDesc,
     },
 };
 

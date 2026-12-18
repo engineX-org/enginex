@@ -204,7 +204,7 @@ test "writer: layout, defaults, round trip of the schema" {
         \\    },
         \\    .targets = .{
         \\        .{ .name = "scene", .clear = .{ 0, 0, 0, 1 } },
-        \\        .{ .name = "glow", .format = .rgba16f, .scale = 0.5 },
+        \\        .{ .name = "glow", .format = .rgba16f, .scale = 0.5, .samples = 4 },
         \\    },
         \\    .passes = .{
         \\        .{ .name = "bg", .kind = .{ .canvas = .{ .layer = "bg", .space = .screen, .targets = .{"scene"} } } },

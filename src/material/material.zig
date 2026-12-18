@@ -184,6 +184,7 @@ fn engineKind(ctx: *Ctx, prog: *const reflect.Program, m: reflect.Member) ?fx.Fi
     const n = m.name;
     if (std.mem.eql(u8, n, "sys_time") and m.ty == .float) return .time;
     if (std.mem.eql(u8, n, "sys_flip") and m.ty == .float) return .flip;
+    if (std.mem.eql(u8, n, "sys_enabled") and m.ty == .float) return .enabled;
     if (std.mem.eql(u8, n, "sys_eye") and m.ty == .vec2) return .eye;
     if (std.mem.eql(u8, n, "sys_xform") and m.ty == .vec4) return .xform;
     if (std.mem.startsWith(u8, n, "sys_texel_") and m.ty == .vec2) {

@@ -135,3 +135,8 @@ int gpu_read_texture_rgba8(const void* queue, const void* texture, int w, int h,
         return 1;
     }
 }
+
+int gpu_mtl_supports_samples(const void* device, int n) {
+    if (!device) return 0;
+    return [(__bridge id<MTLDevice>)device supportsTextureSampleCount:(NSUInteger)n] ? 1 : 0;
+}

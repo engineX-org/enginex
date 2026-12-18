@@ -44,6 +44,14 @@ pub const Target = struct {
     /// Colour the target is cleared to when the first pass of a frame writes it. Without it the
     /// first pass loads the old contents, so only a pass that covers every pixel may write first.
     clear: ?[4]f32 = null,
+    /// Samples per pixel: 1, 2, 4 or 8. Above 1 the target is multisampled, and only `canvas` and
+    /// `scene3d` passes may draw into it. Every pass that reads a multisampled colour target sees
+    /// the resolved, single-sample image: the engine resolves it at the end of the last pass that
+    /// draws into it, so nothing in the file names the resolve. A multisampled `depth` target is an
+    /// attachment only (a depth buffer cannot be resolved) and no pass may read it; a pass that
+    /// needs to sample depth gets a second single-sample `depth` target and its own `depth_prepass`.
+    /// Shadow maps stay single-sample. The count is lowered to what the backend supports.
+    samples: u8 = 1,
 };
 
 /// Initial value of a uniform field of a fullscreen or present pass. The game can change it by
