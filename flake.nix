@@ -1,5 +1,5 @@
 {
-  description = "Linux sysroots for cross-linking the Zig engine from any host";
+  description = "Linux sysroots for cross-linking engineX from any host";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 

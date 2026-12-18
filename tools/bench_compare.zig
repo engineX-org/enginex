@@ -1,4 +1,4 @@
-//! Compare or validate `courier --bench` reports.
+//! Compare or validate an example's `--bench` reports.
 //!
 //!   bench-compare a.json b.json [--threshold=10]   table of old, new and % change; exit 1 on a regression
 //!   bench-compare --validate a.json                check the schema; exit 1 when it is wrong

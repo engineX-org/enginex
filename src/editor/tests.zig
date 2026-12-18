@@ -42,7 +42,7 @@ const Lamp = struct {
     pub const scene_hints = .{ .energy = .{ .min = 0, .max = 4, .step = 0.1 } };
 };
 
-/// Its position comes from `tiles`, like Courier's solids: the transform is derived.
+/// Its position comes from `tiles`: the transform is derived.
 const Wall = struct {
     tiles: m.Rect = .{ .size = .{ .x = 1, .y = 1 } },
     rect: m.Rect = .{},

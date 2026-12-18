@@ -29,12 +29,12 @@ const Options = struct {
 
 const Backend = enum { default, gl, vulkan };
 
-const Courier = struct { exe: *std.Build.Step.Compile, engine_mod: *std.Build.Module };
+const Example = struct { exe: *std.Build.Step.Compile, engine_mod: *std.Build.Module };
 
 /// ECS chunk size in KiB (-Dchunk-kib). Set once in `build`, read by every engine module.
 var chunk_kib: u32 = 256;
 
-/// `engine.math.det` is the deterministic implementation (`-Ddet-math`, default true); false makes it the builtins.
+/// `enginex.math.det` is the deterministic implementation (`-Ddet-math`, default true); false makes it the builtins.
 var det_math: bool = true;
 
 /// The sokol-shdc binary of the machine that runs the build, for shader hot reload in editor
@@ -126,18 +126,18 @@ fn addGizmo(b: *std.Build, engine_mod: *std.Build.Module, ci: *std.Build.Depende
     for ([_]std.Build.LazyPath{ ci.path("src-docking"), gz.path("src"), b.path("src/editor") }) |inc| engine_mod.addIncludePath(inc);
 }
 
-/// One engine module plus the game executable. Built twice: the real one, and a profile=false
-/// copy that only has to compile (`zig build check-noprofile`).
-fn addCourier(b: *std.Build, o: Options, profile: bool, name: []const u8) Courier {
+/// One engine module plus the executable of the example whose root file is `root`. Courier is built
+/// twice: the real one, and a profile=false copy that only has to compile (`zig build check-noprofile`).
+fn addExample(b: *std.Build, o: Options, profile: bool, name: []const u8, root: []const u8) Example {
     const engine_mod = createEngineModule(b, o, profile, o.entity64);
 
     const exe_mod = b.createModule(.{
-        .root_source_file = b.path("examples/courier/main.zig"),
+        .root_source_file = b.path(root),
         .target = o.target,
         .optimize = o.optimize,
         .link_libc = true,
         .imports = &.{
-            .{ .name = "engine", .module = engine_mod },
+            .{ .name = "enginex", .module = engine_mod },
         },
     });
     const exe = b.addExecutable(.{ .name = name, .root_module = exe_mod });
@@ -252,8 +252,9 @@ pub fn build(b: *std.Build) !void {
     }
 
     const opts = optionsFor(b, target, optimize, opt_gl, opt_vulkan, opt_jolt_det, opt_entity64, opt_editor, shader_steps, true);
-    const courier = addCourier(b, opts, opt_profile, "courier");
+    const courier = addExample(b, opts, opt_profile, "courier", "examples/courier/main.zig");
     const exe = courier.exe;
+    const engine_mod = courier.engine_mod;
     b.installArtifact(exe);
 
     const compare_mod = b.createModule(.{
@@ -269,7 +270,8 @@ pub fn build(b: *std.Build) !void {
     run.setCwd(b.path("."));
     run.addPassthruArgs();
     run.step.dependOn(b.getInstallStep());
-    b.step("run", "Run Courier").dependOn(&run.step);
+    b.step("courier", "Run the Courier example").dependOn(&run.step);
+    b.step("run", "Same as `courier`").dependOn(&run.step);
 
     // Headless benchmark: autopilot plays Chapter I, the profiler writes zig-out/bench/headless.json.
     // Pick the build mode with -Doptimize=ReleaseFast.
@@ -280,13 +282,13 @@ pub fn build(b: *std.Build) !void {
     bench.expectExitCode(0);
     b.step("bench", "Headless benchmark report in zig-out/bench/headless.json").dependOn(&bench.step);
 
-    // ECS benchmark: zig build -Doptimize=ReleaseFast ecs-bench, report in zig-out/bench/ecs.json.
+    // ECS benchmark (tools/ecs_bench.zig): zig build -Doptimize=ReleaseFast ecs-bench, report in zig-out/bench/ecs.json.
     const ecs_bench_mod = b.createModule(.{
         .root_source_file = b.path("tools/ecs_bench.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
-        .imports = &.{.{ .name = "engine", .module = courier.engine_mod }},
+        .imports = &.{.{ .name = "enginex", .module = engine_mod }},
     });
     const ecs_bench = b.addExecutable(.{ .name = "ecs-bench", .root_module = ecs_bench_mod });
     for (shader_steps) |s| ecs_bench.step.dependOn(s);
@@ -298,13 +300,13 @@ pub fn build(b: *std.Build) !void {
     ecs_bench_run.expectExitCode(0);
     b.step("ecs-bench", "ECS benchmark report in zig-out/bench/ecs.json").dependOn(&ecs_bench_run.step);
 
-    // Manual check of two render graph outputs (a window with a split view).
+    // Manual check of two render graph outputs (examples/split_demo, a window with a split view).
     const split_mod = b.createModule(.{
         .root_source_file = b.path("examples/split_demo/main.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
-        .imports = &.{.{ .name = "engine", .module = courier.engine_mod }},
+        .imports = &.{.{ .name = "enginex", .module = engine_mod }},
     });
     const split_demo = b.addExecutable(.{ .name = "split-demo", .root_module = split_mod });
     for (shader_steps) |s| split_demo.step.dependOn(s);
@@ -330,16 +332,16 @@ pub fn build(b: *std.Build) !void {
         const linux = t.result.os.tag == .linux;
         const objects_only = linux;
         const co = optionsFor(b, t, optimize, false, opt_vulkan, opt_jolt_det, opt_entity64, opt_editor, shader_steps, !objects_only);
-        const cc = addCourier(b, co, opt_profile, b.fmt("courier_{s}", .{triple}));
+        const cc = addExample(b, co, opt_profile, b.fmt("courier_{s}", .{triple}), "examples/courier/main.zig");
         if (!objects_only) {
             check_cross.dependOn(&cc.exe.step);
-            const tst = b.addTest(.{ .root_module = cc.engine_mod, .name = b.fmt("engine_test_{s}", .{triple}) });
+            const tst = b.addTest(.{ .root_module = cc.engine_mod, .name = b.fmt("enginex_test_{s}", .{triple}) });
             check_cross.dependOn(&tst.step);
         } else {
             const game_obj = b.addObject(.{ .name = b.fmt("courier_{s}", .{triple}), .root_module = cc.exe.root_module });
             for (shader_steps) |s| game_obj.step.dependOn(s);
             check_cross.dependOn(&game_obj.step);
-            const tst = b.addTest(.{ .root_module = cc.engine_mod, .name = b.fmt("engine_test_{s}", .{triple}), .emit_object = true });
+            const tst = b.addTest(.{ .root_module = cc.engine_mod, .name = b.fmt("enginex_test_{s}", .{triple}), .emit_object = true });
             check_cross.dependOn(&tst.step);
         }
     }
@@ -348,7 +350,7 @@ pub fn build(b: *std.Build) !void {
     // -Dtarget=<arch>-linux-gnu and -Dlinux-sysroot; `nix run .#check-linux` does both.
     const linux_link = b.step("linux-link", "Link courier, ecs-bench and the unit tests (use with -Dtarget=*-linux-gnu and -Dlinux-sysroot)");
     linux_link.dependOn(b.getInstallStep());
-    const unit_install = b.addInstallArtifact(b.addTest(.{ .root_module = courier.engine_mod, .name = "engine-test" }), .{});
+    const unit_install = b.addInstallArtifact(b.addTest(.{ .root_module = engine_mod, .name = "enginex-test" }), .{});
     linux_link.dependOn(&unit_install.step);
 
     // The C half of the Linux check: sokol's C sources need the X11, Xi, Xcursor, GL and
@@ -368,13 +370,13 @@ pub fn build(b: *std.Build) !void {
     }
 
     // The profile=false build must keep compiling.
-    const noprof = addCourier(b, opts, false, "courier_noprofile");
+    const noprof = addExample(b, opts, false, "courier_noprofile", "examples/courier/main.zig");
     const check_noprofile = b.step("check-noprofile", "Compile the game with -Dprofile=false");
     check_noprofile.dependOn(&noprof.exe.step);
 
     // Regression tier: the autopilot plays Chapter I headless and exits non-zero on a stuck step.
     const test_step = b.step("test", "Headless autopilot and mechanics probes, plus engine unit tests");
-    const unit = b.addTest(.{ .root_module = courier.engine_mod });
+    const unit = b.addTest(.{ .root_module = engine_mod });
     for (shader_steps) |s| unit.step.dependOn(s);
     test_step.dependOn(&b.addRunArtifact(unit).step);
 
@@ -383,24 +385,24 @@ pub fn build(b: *std.Build) !void {
     const unit_other = b.addTest(.{ .root_module = other_width, .filters = &.{"ecs:"} });
     test_step.dependOn(&b.addRunArtifact(unit_other).step);
     const test_ecs = b.step("test-ecs", "Only the ECS tests, with both entity widths");
-    test_ecs.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = courier.engine_mod, .filters = &.{"ecs:"} })).step);
+    test_ecs.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"ecs:"} })).step);
     test_ecs.dependOn(&b.addRunArtifact(unit_other).step);
     const test_gfx = b.step("test-render", "Only the render graph, material and shader reflection tests");
-    const test_render_run = b.addTest(.{ .root_module = courier.engine_mod, .filters = &.{ "reflect:", "material:", "writer:", "rendergraph", "hot:", "shdc:" } });
+    const test_render_run = b.addTest(.{ .root_module = engine_mod, .filters = &.{ "reflect:", "material:", "writer:", "rendergraph", "hot:", "shdc:" } });
     for (shader_steps) |s| test_render_run.step.dependOn(s);
     test_gfx.dependOn(&b.addRunArtifact(test_render_run).step);
     const test_3d = b.step("test-3d", "Only the 3D tests (math, transforms, glTF, animation, lighting, cameras, scene)");
-    const test_3d_run = b.addTest(.{ .root_module = courier.engine_mod, .filters = &.{ "math3d", "transform3d", "gltf:", "anim:", "cluster:", "shadow:", "camera3d:", "r3d:" } });
+    const test_3d_run = b.addTest(.{ .root_module = engine_mod, .filters = &.{ "math3d", "transform3d", "gltf:", "anim:", "cluster:", "shadow:", "camera3d:", "r3d:" } });
     for (shader_steps) |s| test_3d_run.step.dependOn(s);
     test_3d.dependOn(&b.addRunArtifact(test_3d_run).step);
     const test_det = b.step("test-det", "Only the deterministic math tests (golden tables of engine.math.det; run on every machine you want to compare)");
-    test_det.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = courier.engine_mod, .filters = &.{"det:"} })).step);
+    test_det.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"det:"} })).step);
     const test_editor = b.step("test-editor", "Only the editor tests (the document and its commands, no window)");
-    if (opt_editor) test_editor.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = courier.engine_mod, .filters = &.{"editor:"} })).step);
+    if (opt_editor) test_editor.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"editor:"} })).step);
     const test_scene = b.step("test-scene","Only the scene tests (add -Doptimize=ReleaseFast for the load benchmark)");
-    test_scene.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = courier.engine_mod, .filters = &.{"scene:"} })).step);
+    test_scene.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"scene:"} })).step);
     const test_p3d = b.step("test-physics3d", "Only the 3D physics tests (Jolt)");
-    test_p3d.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = courier.engine_mod, .filters = &.{"physics3d:"} })).step);
+    test_p3d.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"physics3d:"} })).step);
     // Courier's scene file and prefabs through the scene API. Run from the project root, which is
     // where Debug builds look for them.
     const game_scene_test = b.addTest(.{ .root_module = b.createModule(.{
@@ -408,7 +410,7 @@ pub fn build(b: *std.Build) !void {
         .target = opts.target,
         .optimize = opts.optimize,
         .link_libc = true,
-        .imports = &.{.{ .name = "engine", .module = courier.engine_mod }},
+        .imports = &.{.{ .name = "enginex", .module = engine_mod }},
     }) });
     const game_scene_run = b.addRunArtifact(game_scene_test);
     game_scene_run.setCwd(b.path("."));
@@ -476,7 +478,7 @@ pub fn build(b: *std.Build) !void {
         .target = target,
         .optimize = optimize,
         .link_libc = true,
-        .imports = &.{.{ .name = "engine", .module = courier.engine_mod }},
+        .imports = &.{.{ .name = "enginex", .module = engine_mod }},
     });
     const boids = b.addExecutable(.{ .name = "boids", .root_module = boids_mod });
     for (shader_steps) |s| boids.step.dependOn(s);
@@ -526,14 +528,14 @@ pub fn build(b: *std.Build) !void {
     b.step("test-boids", "Boids grid tests").dependOn(&boids_grid_run.step);
 
     // 3D physics example (examples/physics3d): headless trace of Jolt bodies and characters.
-    //   zig build physics3d-demo -- [--ticks=1500] [--every=60] [--workers=N]
+    //   zig build physics3d -- [--ticks=1500] [--every=60] [--workers=N]
     //   zig build -Doptimize=ReleaseFast physics3d-bench -- [--boxes=10000] [--characters=100] [--workers-list=0,3]
     const p3_mod = b.createModule(.{
         .root_source_file = b.path("examples/physics3d/main.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
-        .imports = &.{.{ .name = "engine", .module = courier.engine_mod }},
+        .imports = &.{.{ .name = "enginex", .module = engine_mod }},
     });
     const p3_demo = b.addExecutable(.{ .name = "physics3d", .root_module = p3_mod });
     for (shader_steps) |s| p3_demo.step.dependOn(s);
@@ -541,7 +543,8 @@ pub fn build(b: *std.Build) !void {
     const p3_run = b.addRunArtifact(p3_demo);
     p3_run.setCwd(b.path("."));
     p3_run.addPassthruArgs();
-    b.step("physics3d-demo", "Run the 3D physics demo (headless trace)").dependOn(&p3_run.step);
+    b.step("physics3d", "Run the 3D physics example (headless trace)").dependOn(&p3_run.step);
+    b.step("physics3d-demo", "Same as `physics3d`").dependOn(&p3_run.step);
     const p3_bench = b.addRunArtifact(p3_demo);
     p3_bench.setCwd(b.path("."));
     p3_bench.addArg("--bench");
@@ -555,14 +558,14 @@ pub fn build(b: *std.Build) !void {
     p3_check.expectExitCode(0);
     test_step.dependOn(&p3_check.step);
     // hero3d (examples/hero3d): the 3D renderer on a small scene.
-    //   zig build hero3d -- --assets=<art folder> [--shot=/abs/file.png] [--lockstep] [--bench=out.json]
-    //   zig build -Doptimize=ReleaseFast hero3d -- --assets=<art folder> --bench=zig-out/bench/hero3d.json
+    //   zig build hero3d -- [--shot=/abs/file.png] [--lockstep] [--bench=out.json]
+    //   zig build -Doptimize=ReleaseFast hero3d -- --bench=zig-out/bench/hero3d.json
     const hero3d_mod = b.createModule(.{
         .root_source_file = b.path("examples/hero3d/main.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
-        .imports = &.{.{ .name = "engine", .module = courier.engine_mod }},
+        .imports = &.{.{ .name = "enginex", .module = engine_mod }},
     });
     const hero3d = b.addExecutable(.{ .name = "hero3d", .root_module = hero3d_mod });
     for (shader_steps) |s| hero3d.step.dependOn(s);
@@ -572,9 +575,8 @@ pub fn build(b: *std.Build) !void {
     hero3d_run.addPassthruArgs();
     b.step("hero3d", "Run the 3D example (window)").dependOn(&hero3d_run.step);
     // Headless self check: the scene, the animation and the frame extraction, through the example.
-    // It needs the art folder; the step passes without it.
-    // The art folder comes from -Dart, then HERO3D_ART, then the author's default.
-    const opt_art = b.option([]const u8, "art", "Art folder for the 3D example's tests (hero.glb, wolf.glb, props/)");
+    // The assets are examples/hero3d/assets; -Dart points the checks at another folder.
+    const opt_art = b.option([]const u8, "art", "Asset folder for the hero3d steps (default examples/hero3d/assets)");
     const test_hero3d = b.step("test-hero3d", "Self check, scene check and autopilot determinism of the 3D example");
     for ([_][]const []const u8{
         &.{ "--headless", "--selftest" },
@@ -595,7 +597,7 @@ pub fn build(b: *std.Build) !void {
 
     // Needs a window and a GPU, so it is not part of `test`: point light shadows darken the ground in
     // screenshots taken with them on and off.
-    const test_hero3d_render = b.step("test-hero3d-render", "Rendered check of point light shadows (window, GPU and the art folder)");
+    const test_hero3d_render = b.step("test-hero3d-render", "Rendered check of point light shadows (window and GPU)");
     {
         const r = b.addRunArtifact(hero3d);
         r.setCwd(b.path("."));
@@ -617,9 +619,9 @@ pub fn build(b: *std.Build) !void {
 
     // Cross-machine determinism: the same hashes on every machine and build mode. `hero3d-hash` prints
     // them (run it on each machine and compare); `test-hero3d-golden` fails when they differ from the
-    // values pinned here, which are for the author's art folder (give -Dart=<dir> or HERO3D_ART).
+    // values pinned here, which are for the assets in examples/hero3d/assets.
     const hero3d_hash = b.step("hero3d-hash", "Print the hero3d autopilot hash and state hash (seeds 1 and 7) to compare machines");
-    const test_hero3d_pinned = b.step("test-hero3d-golden", "hero3d autopilot hashes against the values pinned in build.zig (author's art folder)");
+    const test_hero3d_pinned = b.step("test-hero3d-golden", "hero3d autopilot hashes against the values pinned in build.zig (examples/hero3d/assets)");
     for ([_]struct { seed: []const u8, ticks: []const u8, hash: []const u8, state: []const u8 }{
         .{ .seed = "1", .ticks = "1500", .hash = "0x6b55618dbef1825c", .state = "0x91918a71770a9147" },
         .{ .seed = "7", .ticks = "1500", .hash = "0x8b36d04b361fef18", .state = "0x4a70c740de8d8b1e" },
@@ -648,7 +650,7 @@ pub fn build(b: *std.Build) !void {
             .target = t,
             .optimize = optimize,
             .link_libc = true,
-            .imports = &.{.{ .name = "engine", .module = eng }},
+            .imports = &.{.{ .name = "enginex", .module = eng }},
         });
         const name = b.fmt("boids_{s}", .{triple});
         const obj = if (linux) b.addObject(.{ .name = name, .root_module = root }) else b.addExecutable(.{ .name = name, .root_module = root });
@@ -660,7 +662,7 @@ pub fn build(b: *std.Build) !void {
             .target = t,
             .optimize = optimize,
             .link_libc = true,
-            .imports = &.{.{ .name = "engine", .module = eng }},
+            .imports = &.{.{ .name = "enginex", .module = eng }},
         });
         const p3_name = b.fmt("physics3d_{s}", .{triple});
         const p3_obj = if (linux) b.addObject(.{ .name = p3_name, .root_module = p3_root }) else b.addExecutable(.{ .name = p3_name, .root_module = p3_root });
@@ -672,7 +674,7 @@ pub fn build(b: *std.Build) !void {
             .target = t,
             .optimize = optimize,
             .link_libc = true,
-            .imports = &.{.{ .name = "engine", .module = eng }},
+            .imports = &.{.{ .name = "enginex", .module = eng }},
         });
         const name3 = b.fmt("hero3d_{s}", .{triple});
         const obj3 = if (linux) b.addObject(.{ .name = name3, .root_module = root3 }) else b.addExecutable(.{ .name = name3, .root_module = root3 });

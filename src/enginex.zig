@@ -1,5 +1,6 @@
-//! Minimal 2D engine: sokol for windowing, graphics and audio; Box2D for 2D physics; Jolt for 3D
-//! physics. The game sits on top in src/game.
+//! engineX: sokol for windowing, graphics and audio, Box2D for 2D physics, Jolt for 3D physics, an
+//! ECS, a render graph, a scene format and an ImGui editor. A game imports this module as
+//! `enginex`.
 pub const sokol = @import("sokol");
 pub const b2 = @import("box2d");
 pub const c = @import("cdeps");

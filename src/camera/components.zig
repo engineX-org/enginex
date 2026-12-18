@@ -117,7 +117,7 @@ pub const Region = struct {
     /// Leave the view free on this axis: no clamp, no centring.
     free_x: bool = false,
     free_y: bool = false,
-    /// Scales `Follow.offset` while the probe is in the region. A region rule like Courier's shaft
+    /// Scales `Follow.offset` while the probe is in the region. A region rule such as a shaft
     /// ("look half as far up") is `.{ .free_y = true, .offset_scale = .{ .x = 1, .y = 0.5 } }`.
     offset_scale: Vec2 = .one,
 
@@ -143,7 +143,7 @@ pub const Confiner = struct {
     /// - `.view` (default, like Cinemachine's confiner): after damping, to the camera's own
     ///   position. The view never leaves the region, even while easing toward a target outside it.
     /// - `.target`: before damping, to where the camera wants to go. The camera eases toward the
-    ///   clamped target, so it can drift past a region edge while catching up (Courier's feel).
+    ///   clamped target, so it can drift past a region edge while catching up.
     /// World `limits` always apply last, to the camera's position.
     clamp: enum { view, target } = .view,
     regions: []const Region = &.{},
@@ -171,7 +171,7 @@ pub const Confiner = struct {
 /// The offset is added to the final view and is not interpolated between ticks. Add trauma with
 /// `camera.addTrauma`.
 ///
-/// The defaults are Courier's: decay 1.6, amplitude (18, 14), frequency (52, 68).
+/// The defaults: decay 1.6, amplitude (18, 14), frequency (52, 68).
 pub const Shake = struct {
     /// Runtime state is not saved in scene files.
     pub const scene_skip = .{ "trauma", "offset", "phase" };
