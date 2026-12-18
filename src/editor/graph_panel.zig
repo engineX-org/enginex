@@ -3,6 +3,10 @@
 //! and a viewer for any render target of the frame. Save writes `render.zon` canonically, and the
 //! selected pass's material back to its `.material` file.
 //!
+//! The Targets list sets the samples of each target (1, 2, 4 or 8: multisampling); the pass list
+//! switches passes, FXAA included, and the settings below it edit the quality of FXAA and of every
+//! other effect.
+//!
 //! Edits change the graph in memory (`rendergraph.host.Host`); the graph file reload of the engine
 //! keeps working, so saving the file and editing it by hand are both fine. A value the game sets
 //! every frame (`post.danger`) is overwritten again on the next frame.
@@ -33,6 +37,10 @@ const Ui = struct {
     status: [160]u8 = @splat(0),
     /// A scripted session (`--editor-shots`) floats the panel so it can be photographed.
     scripted: bool = false,
+    /// Where the target preview was drawn last frame: x, y, w, h in window pixels. Zero w: none.
+    preview: [4]f32 = @splat(0),
+    /// A script selected a pass: scroll the list to its row.
+    scroll_to_selected: bool = false,
 };
 pub var ui: Ui = .{};
 /// A scripted session has ended the floating panel (`Session.hideGraphPanel`).
@@ -110,11 +118,14 @@ pub fn draw(ed: *Editor) void {
     c.igSeparator();
 
     const avail = c.igGetContentRegionAvail();
-    const left_w = @max(avail.x * 0.5, 300);
+    // The settings get half of the panel, at least 300 points, but the viewer keeps 260 in a small window.
+    const left_w = @min(@max(avail.x * 0.5, 300), @max(avail.x - 260, avail.x * 0.4));
     if (c.igBeginChild("##passes", ig.v2(left_w, 0), 0, 0)) {
         passList(h);
         c.igSeparator();
         settings(h);
+        c.igSeparator();
+        targetList(h);
     }
     c.igEndChild();
     c.igSameLine();
@@ -203,13 +214,17 @@ fn passList(h: *rg.host.Host) void {
         defer c.igPopID();
         _ = c.igTableSetColumnIndex(0);
         var on = h.isEnabled(i);
-        const locked = p.kind == .present;
+        const locked = p.kind == .present and !h.canBypass(p);
         if (locked) c.igBeginDisabled(true);
-        if (c.igCheckbox("##on", &on)) _ = h.setEnabled(i, on);
+        if (c.igCheckbox("##on", &on)) _ = setPassEnabled(h, i, on);
         if (locked) c.igEndDisabled();
         _ = c.igTableSetColumnIndex(1);
         var lb: [96]u8 = undefined;
         if (c.igSelectableEx(ig.labelf(&lb, "{s}", .{p.name}).ptr, ui.selected == i, c.ImGuiSelectableFlags_SpanAllColumns, ig.v2(0, 0))) ui.selected = i;
+        if (ui.scroll_to_selected and ui.selected == i) {
+            c.igSetScrollHereY(0.5);
+            ui.scroll_to_selected = false;
+        }
         if (c.igIsItemHovered(0) and p.note.len > 0) {
             var nb: [320]u8 = undefined;
             c.igSetTooltip(ig.labelf(&nb, "{s}", .{p.note}).ptr);
@@ -250,6 +265,7 @@ fn settings(h: *rg.host.Host) void {
         var v = [4]f32{ 0, 0, 0, 0 };
         const n = h.plan.getUniform(h.reg.slice(), full, &v) orelse continue;
         var hint = rg.material.Hint{};
+        if (f.range[1] > f.range[0]) hint = .{ .has_range = true, .min = f.range[0], .max = f.range[1] };
         if (mat) |m| for (m.params) |pi| if (std.mem.eql(u8, pi.name, f.name)) {
             hint = pi.hint;
         };
@@ -280,6 +296,49 @@ fn editFloats(name: []const u8, v: []f32, hint: rg.material.Hint) bool {
     };
 }
 
+// ---------------------------------------------------------------------------- targets
+
+const sample_choices = [_]u8{ 1, 2, 4, 8 };
+
+fn targetList(h: *rg.host.Host) void {
+    if (!c.igCollapsingHeader("Targets", c.ImGuiTreeNodeFlags_DefaultOpen)) return;
+    const flags = c.ImGuiTableFlags_RowBg | c.ImGuiTableFlags_SizingStretchProp | c.ImGuiTableFlags_BordersInnerV;
+    if (!c.igBeginTableEx("targets", 3, flags, ig.v2(0, 0), 0)) return;
+    defer c.igEndTable();
+    c.igTableSetupColumnEx("target", c.ImGuiTableColumnFlags_WidthStretch, 2, 0);
+    c.igTableSetupColumnEx("format", c.ImGuiTableColumnFlags_WidthStretch, 1, 0);
+    c.igTableSetupColumnEx("samples", c.ImGuiTableColumnFlags_WidthStretch, 2, 0);
+    c.igTableHeadersRow();
+    for (h.parsed.graph.targets, 0..) |t, i| {
+        c.igTableNextRow();
+        c.igPushIDInt(@intCast(i));
+        defer c.igPopID();
+        _ = c.igTableSetColumnIndex(0);
+        ig.textf("{s}", .{t.name});
+        if (c.igIsItemHovered(0) and t.note.len > 0) {
+            var nb: [320]u8 = undefined;
+            c.igSetTooltip(ig.labelf(&nb, "{s}", .{t.note}).ptr);
+        }
+        _ = c.igTableSetColumnIndex(1);
+        ig.textf("{s}", .{@tagName(t.format)});
+        _ = c.igTableSetColumnIndex(2);
+        var lb: [32]u8 = undefined;
+        c.igSetNextItemWidth(70);
+        if (c.igBeginCombo("##samples", ig.labelf(&lb, "{d}x", .{t.samples}).ptr, 0)) {
+            for (sample_choices) |n| {
+                var ob: [32]u8 = undefined;
+                if (c.igSelectableEx(ig.labelf(&ob, "{d}x", .{n}).ptr, n == t.samples, 0, ig.v2(0, 0))) _ = setTargetSamples(h, i, n);
+            }
+            c.igEndCombo();
+        }
+        const real = gfx.effectiveSamples(t.samples, t.format);
+        if (real != t.samples) {
+            c.igSameLine();
+            ig.textColoredf(dim, "{d}x here", .{real});
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------- target viewer
 
 const channel_names = [_][:0]const u8{ "RGB", "R", "G", "B", "A" };
@@ -291,7 +350,11 @@ fn isFloatFormat(f: rg.schema.Format) bool {
     };
 }
 
+/// The target list of the viewer is the graph's targets, then the final image of the view.
+const output_entry = gfx.output_target;
+
 fn viewer(h: *rg.host.Host) void {
+    ui.preview = @splat(0);
     const targets = h.plan.targets;
     if (targets.len == 0) return;
     // Keep the choice by name when the graph reloads.
@@ -302,24 +365,31 @@ fn viewer(h: *rg.host.Host) void {
         idx = i;
         found = true;
     };
+    if (std.mem.eql(u8, cur, output_entry)) {
+        idx = targets.len;
+        found = true;
+    }
     if (!found) {
         idx = @min(ui.target, targets.len - 1);
     }
+    const is_output = idx == targets.len;
     var cb: [96]u8 = undefined;
     c.igSetNextItemWidth(170);
-    if (c.igBeginCombo("target", ig.labelf(&cb, "{s}", .{targets[idx].name}).ptr, 0)) {
+    if (c.igBeginCombo("target", ig.labelf(&cb, "{s}", .{if (is_output) output_entry else targets[idx].name}).ptr, 0)) {
         for (targets, 0..) |t, i| {
             if (t.slot == null) continue;
             var lb: [96]u8 = undefined;
             if (c.igSelectableEx(ig.labelf(&lb, "{s}", .{t.name}).ptr, i == idx, 0, ig.v2(0, 0))) idx = i;
         }
+        if (c.igSelectableEx(output_entry, idx == targets.len, 0, ig.v2(0, 0))) idx = targets.len;
         c.igEndCombo();
     }
     ui.target = idx;
-    const t = targets[idx];
-    const n = @min(t.name.len, ui.target_name.len - 1);
-    @memcpy(ui.target_name[0..n], t.name[0..n]);
+    const name = if (idx == targets.len) output_entry else targets[idx].name;
+    const n = @min(name.len, ui.target_name.len - 1);
+    @memcpy(ui.target_name[0..n], name[0..n]);
     ui.target_name[n] = 0;
+    const t: rg.plan.TargetInfo = if (idx == targets.len) .{ .name = output_entry, .format = .rgba8, .slot = 0, .last_write = 0 } else targets[idx];
 
     c.igSameLine();
     c.igSetNextItemWidth(90);
@@ -349,7 +419,9 @@ fn viewer(h: *rg.host.Host) void {
     }
     gfx.peekTarget(t.name, ui.channel, ui.ev);
     if (gfx.peekImage()) |img| {
-        ig.textColoredf(dim, "{s}   {d} x {d}   {s}   after '{s}'", .{ t.name, img.w, img.h, @tagName(t.format), lastWriter(h, t) });
+        if (idx == targets.len) {
+            ig.textColoredf(dim, "{s}   {d} x {d}   what the view shows", .{ t.name, img.w, img.h });
+        } else ig.textColoredf(dim, "{s}   {d} x {d}   {s}   after '{s}'", .{ t.name, img.w, img.h, @tagName(t.format), lastWriter(h, t) });
         const avail = c.igGetContentRegionAvail();
         const aspect = @as(f32, @floatFromInt(img.w)) / @as(f32, @floatFromInt(img.h));
         var w = avail.x;
@@ -360,6 +432,10 @@ fn viewer(h: *rg.host.Host) void {
         }
         const flip = gfx.viewFlipped();
         c.igImageEx(ig.imageRef(img.view), ig.v2(w, hh), ig.v2(0, if (flip) 1 else 0), ig.v2(1, if (flip) 0 else 1));
+        const lo = c.igGetItemRectMin();
+        const hi = c.igGetItemRectMax();
+        const k = ig.dpi();
+        ui.preview = .{ lo.x * k, lo.y * k, (hi.x - lo.x) * k, (hi.y - lo.y) * k };
     } else {
         ig.textColoredf(dim, "Waiting for a frame...", .{});
     }
@@ -372,6 +448,22 @@ fn lastWriter(h: *rg.host.Host, t: rg.plan.TargetInfo) []const u8 {
 
 // ---------------------------------------------------------------------------- scripted session
 
+/// What the pass checkbox does. A pass with multisampled targets in the graph replans the frame.
+pub fn setPassEnabled(h: *rg.host.Host, pass: usize, on: bool) bool {
+    return h.setEnabled(pass, on);
+}
+
+/// What the samples selector does: sets the samples of target `index` (and of the targets drawn
+/// together with it). A graph that refuses the count keeps the old one and the reason goes to the
+/// Console and a toast.
+pub fn setTargetSamples(h: *rg.host.Host, index: usize, samples: u8) bool {
+    if (h.setSamples(index, samples)) return true;
+    const msg = h.diag.message();
+    console.lines(.err, msg);
+    setToast(false, std.mem.sliceTo(msg, '\n'));
+    return false;
+}
+
 pub fn selectTarget(name: []const u8) void {
     const n = @min(name.len, ui.target_name.len - 1);
     @memcpy(ui.target_name[0..n], name[0..n]);
@@ -381,5 +473,6 @@ pub fn selectTarget(name: []const u8) void {
 pub fn selectPass(h: *rg.host.Host, name: []const u8) void {
     for (h.parsed.graph.passes, 0..) |p, i| if (std.mem.eql(u8, p.name, name)) {
         ui.selected = i;
+        ui.scroll_to_selected = true;
     };
 }

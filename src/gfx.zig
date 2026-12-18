@@ -1995,9 +1995,11 @@ pub fn peekImage() ?Peek {
     return .{ .view = peek_img.tex, .w = peek_img.w, .h = peek_img.h };
 }
 
-fn peekCapture(slot: u16) void {
-    const src = slot_imgs[slot];
-    if (src.img.id == 0) return;
+/// The name the viewer asks for to see the final image of the view (what the last pass drew).
+pub const output_target = "(output)";
+
+fn peekCapture(src: Target) void {
+    if (src.img.id == 0 or src.tex.id == 0) return;
     if (peek_img.img.id != 0 and (peek_img.w != src.w or peek_img.h != src.h)) {
         // The interface may already point at the old image this frame: it dies one resize later.
         peek_old.destroy();
@@ -2104,7 +2106,13 @@ pub fn endFrame() void {
     // The target viewer draws after the step that writes the target last.
     var peek_step: ?usize = null;
     var peek_slot: u16 = 0;
-    if (peek_want and editor_mode) {
+    var peek_out = false;
+    if (peek_want and editor_mode and std.mem.eql(u8, peek_name[0..peek_len], output_target)) {
+        for (plan.steps, 0..) |st, i| if (st.data == .present and st.output == 0) {
+            peek_step = i;
+            peek_out = true;
+        };
+    } else if (peek_want and editor_mode) {
         for (plan.targets) |t| {
             if (!std.mem.eql(u8, t.name, peek_name[0..peek_len])) continue;
             if (t.slot) |sl| {
@@ -2163,7 +2171,9 @@ pub fn endFrame() void {
                 },
                 .present => |ps| runPresent(plan, ps, rt, g, &plan.passes[st.pass], shot, metal_shot, r, graph_passes[st.pass].enabled),
             }
-            if (peek_step) |ps| if (ps == step_i and ri == peek_run and st.end) peekCapture(peek_slot);
+            if (peek_step) |ps| if (ps == step_i and ri == peek_run and st.end) {
+                if (!peek_out) peekCapture(slot_imgs[peek_slot]) else if (r.target) |t| peekCapture(t.*);
+            };
         }
     }
     fb_w = saved[0];

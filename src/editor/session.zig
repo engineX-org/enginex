@@ -108,6 +108,28 @@ pub const Session = struct {
         graph_panel.ui.scripted = false;
     }
 
+    /// Switches a pass of the render graph on or off, as its checkbox in the panel does.
+    pub fn setGraphPassEnabled(_: Session, name: []const u8, on: bool) void {
+        const h = gfx.graphHost() orelse return;
+        for (h.parsed.graph.passes, 0..) |p, i| if (std.mem.eql(u8, p.name, name)) {
+            _ = graph_panel.setPassEnabled(h, i, on);
+        };
+    }
+
+    /// Sets the samples of a render target, as the selector in the panel's Targets list does.
+    pub fn setGraphTargetSamples(_: Session, name: []const u8, samples: u8) void {
+        const h = gfx.graphHost() orelse return;
+        for (h.parsed.graph.targets, 0..) |t, i| if (std.mem.eql(u8, t.name, name)) {
+            _ = graph_panel.setTargetSamples(h, i, samples);
+        };
+    }
+
+    /// Where the panel drew the target preview last frame, in window pixels (x, y, w, h), or null.
+    pub fn graphPreviewRect(_: Session) ?[4]f32 {
+        const r = graph_panel.ui.preview;
+        return if (r[2] > 0 and r[3] > 0) r else null;
+    }
+
     pub fn selectGraphTarget(_: Session, name: []const u8) void {
         graph_panel.selectTarget(name);
     }
