@@ -45,7 +45,7 @@ zig build -Doptimize=ReleaseFast hero3d -- --bench=out.json --frames=600
 | `--scale=N` | With `--lockstep` and a shot or a rendered check: pixels per point of the offscreen image (default 1). |
 | `--unthrottled` | With `--no-vsync` on macOS: render as fast as the GPU allows (for GPU timing). |
 | `--msaa=1\|2\|4\|8`, `--fxaa`, `--no-fxaa` | Samples of the `hdr` and `depth` targets and the `fxaa` pass, over what `hero3d.zon` says (it has 4x MSAA, FXAA off). |
-| `--taa`, `--render-scale=<f>`, `--debug=velocity` | Load `hero3d_aa.zon`: temporal antialiasing (no MSAA unless `--msaa`), the scene at `f` times the window size with a resample pass (Lanczos down, sharpened bilinear up), the velocity target as colour. |
+| `--taa`, `--render-scale=<f>`, `--debug=velocity`, `--aa-graph` | Load `hero3d_aa.zon`: temporal antialiasing (no MSAA unless `--msaa`), the scene at `f` times the window size with a resample pass (Lanczos down, sharpened bilinear up), the velocity target as colour. |
 | `--no-ssao`, `--no-fog` | Switch the ambient occlusion passes off in the graph, and fog off in the scene, to compare or time them. |
 | `--shot=/abs/file.png` | Saves a screenshot. |
 | `--view=orbit\|fp`, `--yaw`, `--pitch`, `--distance`, `--hero-at=x,z` | The starting view. |

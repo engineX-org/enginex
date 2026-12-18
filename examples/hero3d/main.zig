@@ -21,7 +21,7 @@
 //! --cluster=cpu|gpu --no-shadows --no-vsync --unthrottled (macOS, with --no-vsync) --scene=<file> --graph=<file>
 //! --report-startup --workers=<n> --msaa=1|2|4|8 (samples of the hdr and depth targets) --fxaa | --no-fxaa
 //! --taa (temporal antialiasing, no MSAA unless --msaa) --render-scale=<f> (0.25 to 4: below 1 renders smaller and scales
-//! up, above 1 supersamples) --debug=velocity: these load hero3d_aa.zon, which hero3d.zon does not have the passes for
+//! up, above 1 supersamples) --debug=velocity, or --aa-graph for the graph alone: these load hero3d_aa.zon, which hero3d.zon does not have the passes for
 //! The assets are in `assets/` next to this file. `--assets=<folder>` or the HERO3D_ART environment variable
 //! points at another folder.
 const std = @import("std");
@@ -567,7 +567,7 @@ pub fn main(init_: std.process.Init) !void {
         taa_checker = .{};
         scene_override = taa_check.scene_text;
     }
-    aa_graph = opt_taa or opt_render_scale != null or opt_velocity_view or taa_checker != null;
+    aa_graph = opt_taa or opt_render_scale != null or opt_velocity_view or taa_checker != null or hasFlag(args, "aa-graph");
     if (argValue(args, "scene")) |p| {
         if (e.fileio.readFile(p)) |bytes| {
             defer e.fileio.alloc.free(bytes);
