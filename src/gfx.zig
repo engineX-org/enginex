@@ -2654,7 +2654,11 @@ pub fn endFrame() void {
             defer zone.end();
             const g = &geos[ri][st.output];
             switch (st.data) {
-                .scene3d => |ss| if (st.output == 0 and graph_passes[st.pass].enabled) r3d_render.runStep(plan, ss, step_i, .{ .w = r.fb_w, .h = r.fb_h }),
+                .scene3d => |ss| {
+                    // A stage that writes the picture the next pass reads copies it while it is off.
+                    const on = graph_passes[st.pass].enabled;
+                    if (st.output == 0 and (on or ss.stage == .ssr)) r3d_render.runStep(plan, ss, step_i, .{ .w = r.fb_w, .h = r.fb_h }, on);
+                },
                 .canvas => |cs| {
                     if (st.begin) beginOffscreen(cs.targets[0..cs.n_targets]);
                     if (graph_passes[st.pass].enabled and pl.visible(cs, g.mask)) {

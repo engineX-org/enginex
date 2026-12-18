@@ -738,6 +738,92 @@ test "rendergraph: a volumetric fog stage on a device without compute shaders wa
     try std.testing.expectEqual(@as(usize, 0), b3.plan.warnings.len);
 }
 
+const ssr_target = ".{ .name = \"hdr\", .format = .rgba16f, .samples = 4, .clear = .{ 0, 0, 0, 1 } },\n        .{ .name = \"hdr_ssr\", .format = .rgba16f },";
+const ssr_pass = ".{ .name = \"ssr\", .kind = .{ .scene3d = .{ .stage = .ssr, .color = \"hdr_ssr\", .reads = .{\"hdr\"} } } },\n        .{ .name = \"final\",";
+
+/// The 3D graph with an ssr stage after the transparent pass, which the final pass reads.
+fn withSsr(pass: []const u8) ![:0]u8 {
+    const a = try with3d(".{ .name = \"hdr\", .format = .rgba16f, .samples = 4, .clear = .{ 0, 0, 0, 1 } },", ssr_target);
+    defer gpa.free(a);
+    const b = try std.mem.replaceOwned(u8, gpa, a, ".{ .name = \"final\",", pass);
+    defer gpa.free(b);
+    const c = try std.mem.replaceOwned(u8, gpa, b, ".slot = \"screen\", .target = \"hdr\"", ".slot = \"screen\", .target = \"hdr_ssr\"");
+    defer gpa.free(c);
+    return gpa.dupeSentinel(u8, c, 0);
+}
+
+fn expectRejectedSsr(pass: []const u8, needle: []const u8) !void {
+    const text = try withSsr(pass);
+    defer gpa.free(text);
+    var d: schema.Diag = .{};
+    if (build3d(text, &d)) |*b| {
+        var bb = b.*;
+        bb.deinit();
+        return error.TestExpectedRejection;
+    } else |err| try std.testing.expectEqual(error.InvalidGraph, err);
+    if (std.mem.indexOf(u8, d.message(), needle) == null) {
+        std.debug.print("message did not contain '{s}':\n{s}\n", .{ needle, d.message() });
+        return error.TestUnexpectedMessage;
+    }
+}
+
+test "rendergraph: an ssr stage reads the scene colour, writes a single-sample target and makes the scene resolve" {
+    const text = try withSsr(ssr_pass);
+    defer gpa.free(text);
+    var d: schema.Diag = .{};
+    var b = try build3d(text, &d);
+    defer b.deinit();
+    const steps = b.plan.steps;
+    const transparent = steps[3].data.scene3d;
+    const ssr = steps[4].data.scene3d;
+    try std.testing.expectEqual(schema.Stage3D.ssr, ssr.stage);
+    try std.testing.expect(ssr.depth == null);
+    try std.testing.expect(transparent.color.?.resolve);
+    try std.testing.expectEqual(@as(u8, 1), ssr.n_reads);
+    try std.testing.expectEqual(transparent.color.?.slot, ssr.reads[0]);
+    try std.testing.expect(ssr.color.?.slot != transparent.color.?.slot);
+    try std.testing.expectEqual(@as(u8, 1), b.plan.slots[ssr.color.?.slot].samples);
+    // The stage covers every pixel, so its target needs no clear colour.
+    try std.testing.expect(ssr.color.?.clear == null);
+}
+
+test "rendergraph: an ssr stage refuses what it does not use and what it cannot read" {
+    try expectRejectedSsr(".{ .name = \"ssr\", .kind = .{ .scene3d = .{ .stage = .ssr, .color = \"hdr_ssr\", .depth = \"depth\", .reads = .{\"hdr\"} } } },\n        .{ .name = \"final\",", "stage ssr draws no depth");
+    try expectRejectedSsr(".{ .name = \"ssr\", .kind = .{ .scene3d = .{ .stage = .ssr, .color = \"hdr_ssr\", .reads = .{\"hdr\"}, .material = \"mesh\" } } },\n        .{ .name = \"final\",", "stage ssr draws with its own shader");
+    try expectRejectedSsr(".{ .name = \"ssr\", .kind = .{ .scene3d = .{ .stage = .ssr, .color = \"hdr_ssr\" } } },\n        .{ .name = \"final\",", "'reads' needs 1 or 2 targets");
+    try expectRejectedSsr(".{ .name = \"ssr\", .kind = .{ .scene3d = .{ .stage = .ssr, .color = \"hdr_ssr\", .reads = .{\"hdr\", \"hdr\", \"hdr\"} } } },\n        .{ .name = \"final\",", "'reads' needs 1 or 2 targets");
+    try expectRejectedSsr(".{ .name = \"ssr\", .kind = .{ .scene3d = .{ .stage = .ssr, .color = \"hdr_ssr\", .reads = .{ \"hdr\", \"hdr\" } } } },\n        .{ .name = \"final\",", "reads[1] 'hdr' is the ambient occlusion map");
+    try expectRejectedSsr(".{ .name = \"ssr\", .kind = .{ .scene3d = .{ .stage = .ssr, .color = \"hdr_ssr\", .reads = .{\"shadow\"} } } },\n        .{ .name = \"final\",", "reads[0] 'shadow' is the lit scene");
+    try expectRejectedSsr(".{ .name = \"ssr\", .kind = .{ .scene3d = .{ .stage = .ssr, .color = \"hdr\", .reads = .{\"hdr\"} } } },\n        .{ .name = \"final\",", "must be a single-sample .rgba16f target");
+    try expectRejectedSsr(".{ .name = \"ssr\", .kind = .{ .scene3d = .{ .stage = .ssr, .color = \"hdr_ssr\", .reads = .{\"hdr_ssr\"} } } },\n        .{ .name = \"final\",", "reads target 'hdr_ssr', which it also writes");
+}
+
+test "rendergraph: an ssr stage in a graph without a sky stage warns, and an off one does not" {
+    const text = try withSsr(ssr_pass);
+    defer gpa.free(text);
+    var d: schema.Diag = .{};
+    var b = try build3d(text, &d);
+    defer b.deinit();
+    try std.testing.expectEqual(@as(usize, 1), b.plan.warnings.len);
+    try std.testing.expect(std.mem.indexOf(u8, b.plan.warnings[0], "no sky stage") != null);
+    const off = try std.mem.replaceOwned(u8, gpa, text, ".{ .name = \"ssr\", .kind", ".{ .name = \"ssr\", .enabled = false, .kind");
+    defer gpa.free(off);
+    const off0 = try gpa.dupeSentinel(u8, off, 0);
+    defer gpa.free(off0);
+    var d2: schema.Diag = .{};
+    var b2 = try build3d(off0, &d2);
+    defer b2.deinit();
+    try std.testing.expectEqual(@as(usize, 0), b2.plan.warnings.len);
+    const with_sky = try std.mem.replaceOwned(u8, gpa, text, ".{ .name = \"transparent\",", sky_pass);
+    defer gpa.free(with_sky);
+    const with_sky0 = try gpa.dupeSentinel(u8, with_sky, 0);
+    defer gpa.free(with_sky0);
+    var d3: schema.Diag = .{};
+    var b3 = try build3d(with_sky0, &d3);
+    defer b3.deinit();
+    try std.testing.expectEqual(@as(usize, 0), b3.plan.warnings.len);
+}
+
 test "rendergraph: a sky stage draws into the colour and depth of the mesh passes and does not own the resolve" {
     const text = try with3d(".{ .name = \"transparent\",", sky_pass);
     defer gpa.free(text);

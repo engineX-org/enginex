@@ -596,6 +596,27 @@ pub fn compile(
             }
         }
 
+        /// The `ssr` stage: `reads` is the lit scene (rgba16f) and optionally the ambient occlusion map (r8),
+        /// `color` a single-sample rgba16f target of the scene's size.
+        fn ssrStage(c: @This(), sp: schema.Scene3DPass, color_t: ?usize, vp0: m.Rect) void {
+            if (sp.reads.len == 0 or sp.reads.len > 2) {
+                c.bad("stage ssr reads the lit scene colour and optionally the ambient occlusion map: 'reads' needs 1 or 2 targets, got {d}", .{sp.reads.len});
+                return;
+            }
+            const out = color_t orelse return;
+            const ot = c.graph.targets[out];
+            if (ot.format != .rgba16f or ot.samples > 1) c.bad("stage ssr: color '{s}' must be a single-sample .rgba16f target", .{sp.color});
+            for (sp.reads, 0..) |rn, k| {
+                const t = find(schema.Target, c.graph.targets, rn) orelse continue;
+                const tg = c.graph.targets[t];
+                if (t == out) c.bad("stage ssr: reads target '{s}', which it also writes", .{rn});
+                if (k == 0) {
+                    if (tg.format != .rgba16f) c.bad("stage ssr: reads[0] '{s}' is the lit scene and must be an .rgba16f target", .{rn});
+                    if (!targetKey(tg, vp0, c.rscale).eql(targetKey(ot, vp0, c.rscale))) c.bad("stage ssr: color '{s}' and the scene '{s}' differ in size", .{ sp.color, rn });
+                } else if (tg.format != .r8 or tg.samples > 1) c.bad("stage ssr: reads[1] '{s}' is the ambient occlusion map and must be a single-sample .r8 target", .{rn});
+            }
+        }
+
         /// A pass that keeps a history (temporal antialiasing) reads `color`, `velocity` and `depth` at the
         /// size of its target, which is as large as `color` and holds the same format.
         fn historyPass(c: @This(), ins: []const schema.TextureInput, out_t: ?usize, vp0: m.Rect) void {
@@ -692,9 +713,9 @@ pub fn compile(
         const c = P{ .file = file, .graph = graph, .diag = diag, .ok = &ok, .written = tgt_written, .read = tgt_read, .velocity = tgt_velocity, .storage = tgt_storage, .rscale = rscale, .i = i, .name = p.name };
         switch (p.kind) {
             .scene3d => |sp| {
-                const needs_color = sp.stage == .opaque_pass or sp.stage == .transparent_pass or sp.stage == .sky or sp.stage == .velocity;
+                const needs_color = sp.stage == .opaque_pass or sp.stage == .transparent_pass or sp.stage == .sky or sp.stage == .velocity or sp.stage == .ssr;
                 const needs_material = sp.stage == .opaque_pass or sp.stage == .transparent_pass;
-                const needs_depth = sp.stage != .light_binning and sp.stage != .volumetric_fog;
+                const needs_depth = sp.stage != .light_binning and sp.stage != .volumetric_fog and sp.stage != .ssr;
                 if (!needs_color and sp.color.len > 0) c.bad("stage {s} draws no colour: remove 'color'", .{@tagName(sp.stage)});
                 if (!needs_depth and sp.depth.len > 0) c.bad("stage {s} draws no depth: remove 'depth'", .{@tagName(sp.stage)});
                 if (sp.reads.len > 4) c.bad("at most 4 'reads'", .{});
@@ -714,6 +735,7 @@ pub fn compile(
                 if (colour_reads > 1) c.bad("at most one ambient occlusion map (an r8 target) in 'reads'", .{});
                 if ((sp.stage == .sky or sp.stage == .velocity) and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage {s} draws with its own shader: remove 'material'", .{@tagName(sp.stage)});
                 if (sp.stage == .volumetric_fog and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage volumetric_fog draws no meshes: remove 'material'", .{});
+                if (sp.stage == .ssr and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage ssr draws with its own shader: remove 'material'", .{});
                 if (sp.stage == .velocity and sp.reads.len > 0) c.bad("stage velocity reads nothing: remove 'reads'", .{});
                 if (needs_material) {
                     _ = c.meshMaterial(reg, "material", sp.material);
@@ -731,6 +753,7 @@ pub fn compile(
                 if (color_t != null and depth_t != null and needs_color and c.samples(color_t.?) != c.samples(depth_t.?)) {
                     c.bad("color '{s}' has {d} samples but depth '{s}' has {d}: both must match", .{ sp.color, c.samples(color_t.?), sp.depth, c.samples(depth_t.?) });
                 }
+                if (sp.stage == .ssr) c.ssrStage(sp, color_t, viewports[0]);
                 if (sp.stage == .velocity) {
                     if (color_t) |t| {
                         if (graph.targets[t].format != .rg16f) c.bad("stage velocity: color '{s}' must have format .rg16f, got .{s}", .{ sp.color, @tagName(graph.targets[t].format) });
@@ -739,7 +762,7 @@ pub fn compile(
                     }
                     if (depth_t) |t| if (c.samples(t) > 1) c.bad("stage velocity: depth '{s}' has {d} samples: give it a single-sample depth target of its own", .{ sp.depth, c.samples(t) });
                 }
-                if (color_t) |t| c.write(t, true);
+                if (color_t) |t| c.write(t, sp.stage != .ssr);
                 if (depth_t) |t| c.write(t, true);
             },
             .canvas => |cp| {
@@ -1037,6 +1060,15 @@ pub fn compile(
         if (st.output != 0 or st.data != .scene3d or st.data.scene3d.stage != .volumetric_fog or compute) continue;
         const vp = graph.passes[st.pass];
         if (vp.enabled) try warns.append(a, try std.fmt.allocPrint(a, "pass '{s}': volumetric fog needs compute shaders, which this graphics backend or context does not have: the stage is skipped and the Environment's distance fog is used instead", .{vp.name}));
+    }
+    var has_sky = false;
+    for (steps) |st| if (st.output == 0 and st.data == .scene3d and st.data.scene3d.stage == .sky) {
+        has_sky = true;
+    };
+    for (steps) |st| {
+        if (st.output != 0 or st.data != .scene3d or st.data.scene3d.stage != .ssr or has_sky) continue;
+        const sp = graph.passes[st.pass];
+        if (sp.enabled) try warns.append(a, try std.fmt.allocPrint(a, "pass '{s}': screen space reflections replace the environment's specular light, and the graph has no sky stage, so no environment lights the meshes: the pass copies the scene", .{sp.name}));
     }
     for (steps, 0..) |st, k| {
         if (st.output != 0 or st.data != .fullscreen) continue;
