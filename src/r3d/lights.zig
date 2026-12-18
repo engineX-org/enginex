@@ -26,6 +26,8 @@ pub const DirectionalLight = struct {
     /// Depth bias in world units along the light, and normal offset in texels of a cascade.
     depth_bias: f32 = 0.002,
     normal_bias: f32 = 1.5,
+    /// Scales the light the volumetric fog scatters from this light; 0 leaves it out.
+    volumetric_fog_energy: f32 = 1,
 };
 
 pub const PointLight = struct {
@@ -40,6 +42,8 @@ pub const PointLight = struct {
     cast_shadows: bool = true,
     /// Depth bias in metres along the face axis the fragment falls on.
     depth_bias: f32 = 0.03,
+    /// Scales the light the volumetric fog scatters from this light; 0 leaves it out.
+    volumetric_fog_energy: f32 = 1,
 };
 
 pub const SpotLight = struct {
@@ -53,6 +57,8 @@ pub const SpotLight = struct {
     enabled: bool = true,
     cast_shadows: bool = true,
     depth_bias: f32 = 0.004,
+    /// Scales the light the volumetric fog scatters from this light; 0 leaves it out.
+    volumetric_fog_energy: f32 = 1,
 };
 
 /// Lights per frame the renderer handles (point and spot together).
@@ -73,7 +79,8 @@ pub const Packed = extern struct {
     color_kind: [4]f32,
     /// Direction the light shines (spot), and the cosine of the outer angle.
     dir_cos_outer: [4]f32,
-    /// Cosine of the inner angle (spot), shadow slot (-1 none), depth bias in metres (point), 0.
+    /// Cosine of the inner angle (spot), shadow slot (-1 none), depth bias in metres (point), the
+    /// light's `volumetric_fog_energy`.
     cos_inner_shadow: [4]f32,
 };
 
@@ -84,7 +91,7 @@ pub fn packPoint(pos: Vec3, c: PointLight, shadow_slot: i32) Packed {
         .pos_range = .{ pos.x, pos.y, pos.z, c.range },
         .color_kind = .{ c.color.r * c.intensity, c.color.g * c.intensity, c.color.b * c.intensity, kind_point },
         .dir_cos_outer = .{ 0, -1, 0, -1 },
-        .cos_inner_shadow = .{ -1, @floatFromInt(shadow_slot), c.depth_bias, 0 },
+        .cos_inner_shadow = .{ -1, @floatFromInt(shadow_slot), c.depth_bias, c.volumetric_fog_energy },
     };
 }
 
@@ -95,7 +102,7 @@ pub fn packSpot(pos: Vec3, dir: Vec3, c: SpotLight, shadow_slot: i32) Packed {
         .pos_range = .{ pos.x, pos.y, pos.z, c.range },
         .color_kind = .{ c.color.r * c.intensity, c.color.g * c.intensity, c.color.b * c.intensity, kind_spot },
         .dir_cos_outer = .{ dir.x, dir.y, dir.z, @cos(outer) },
-        .cos_inner_shadow = .{ @cos(inner), @floatFromInt(shadow_slot), 0, 0 },
+        .cos_inner_shadow = .{ @cos(inner), @floatFromInt(shadow_slot), 0, c.volumetric_fog_energy },
     };
 }
 

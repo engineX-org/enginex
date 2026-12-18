@@ -92,6 +92,36 @@ pub const Environment = struct {
     /// falloff the horizon fogs and the zenith stays clear.
     fog_sky_affect: f32 = 1,
 
+    /// Fog that lights scatter in, on a grid of cells along the view (see `volfog.zig`), in a graph
+    /// with a `volumetric_fog` stage. It replaces the distance fog above while it runs, which a
+    /// device without compute shaders never does. `fog_height` and `fog_height_falloff` shape its
+    /// global density; `FogVolume` entities add local fog.
+    volumetric_fog: bool = false,
+    /// Per metre, at `fog_height`.
+    volumetric_fog_density: f32 = 0.05,
+    /// Linear RGB: the colour of the light the fog scatters.
+    volumetric_fog_albedo: Color = .{ .r = 1, .g = 1, .b = 1, .a = 1 },
+    /// Linear RGB light the fog gives off per metre at density 1, whatever lights it.
+    volumetric_fog_emission: Color = .{ .r = 0, .g = 0, .b = 0, .a = 1 },
+    /// Henyey Greenstein asymmetry, -1 to 1: above 0 the fog scatters light on towards where it was
+    /// going (shafts when looking at a light), below 0 back at it.
+    volumetric_fog_anisotropy: f32 = 0.2,
+    /// Metres from the camera the grid covers; farther surfaces and the sky get the fog of its end.
+    volumetric_fog_length: f32 = 64,
+    /// Where the depth cells go: the depth of cell coordinate `t` is `length * t^detail_spread`, so
+    /// 1 spaces them evenly and higher values put more of them near the camera.
+    volumetric_fog_detail_spread: f32 = 2,
+    /// Scales the ambient light of the environment scattered by the fog; 0 leaves the fog dark
+    /// where no light reaches it.
+    volumetric_fog_ambient_inject: f32 = 0,
+    /// 0 to 1: how much of the fog at the end of the grid the sky takes.
+    volumetric_fog_sky_affect: f32 = 1,
+    /// Blend each frame's grid with the last one's at the same place in the world, which removes the
+    /// noise of the jittered samples. A camera cut starts the history again.
+    volumetric_fog_temporal_reprojection: bool = true,
+    /// 0 to 0.99: the share of the history that stays.
+    volumetric_fog_temporal_amount: f32 = 0.9,
+
     pub const scene_hints = .{
         .energy = .{ .min = 0, .max = 8, .step = 0.02 },
         .zenith = .{ .when = .{ .sky = .{.procedural} } },
@@ -113,6 +143,16 @@ pub const Environment = struct {
         .fog_height_falloff = .{ .min = 0, .max = 2, .step = 0.005, .when = .{ .fog = .{true} } },
         .fog_sun_scatter = .{ .min = 0, .max = 1, .step = 0.01, .when = .{ .fog = .{true} } },
         .fog_sky_affect = .{ .min = 0, .max = 1, .step = 0.01, .when = .{ .fog = .{true} } },
+        .volumetric_fog_density = .{ .min = 0, .max = 2, .step = 0.001, .when = .{ .volumetric_fog = .{true} } },
+        .volumetric_fog_albedo = .{ .when = .{ .volumetric_fog = .{true} } },
+        .volumetric_fog_emission = .{ .when = .{ .volumetric_fog = .{true} } },
+        .volumetric_fog_anisotropy = .{ .min = -0.95, .max = 0.95, .step = 0.01, .when = .{ .volumetric_fog = .{true} } },
+        .volumetric_fog_length = .{ .min = 4, .max = 1000, .step = 0.5, .when = .{ .volumetric_fog = .{true} } },
+        .volumetric_fog_detail_spread = .{ .min = 0.25, .max = 8, .step = 0.01, .when = .{ .volumetric_fog = .{true} } },
+        .volumetric_fog_ambient_inject = .{ .min = 0, .max = 4, .step = 0.01, .when = .{ .volumetric_fog = .{true} } },
+        .volumetric_fog_sky_affect = .{ .min = 0, .max = 1, .step = 0.01, .when = .{ .volumetric_fog = .{true} } },
+        .volumetric_fog_temporal_reprojection = .{ .when = .{ .volumetric_fog = .{true} } },
+        .volumetric_fog_temporal_amount = .{ .min = 0, .max = 0.99, .step = 0.01, .when = .{ .volumetric_fog = .{true} } },
     };
 };
 

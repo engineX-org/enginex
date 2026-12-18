@@ -235,7 +235,8 @@ pub const SkyView = struct {
     forward: m3.Vec3,
     tan_x: f32,
     tan_y: f32,
-    /// Height of the target in pixels.
+    /// Size of the target in pixels.
+    width: f32 = 1,
     height: f32,
     /// The offset of the projection in clip space, when the frame is jittered.
     jitter: [2]f32 = .{ 0, 0 },
@@ -251,8 +252,12 @@ pub const Fog = struct { a: [4]f32, b: [4]f32, c: [4]f32, d: [4]f32 };
 /// Where the camera is and how far the sky lies, for fogging the sky.
 pub const SkyFog = struct { fog: Fog, cam: [4]f32 };
 
+/// The volumetric fog volume the sky reads (see `volfog.zig`): `a` and `b` are the `vf_a` and `vf_b`
+/// vectors of `sky.glsl`, minus the size of the target, which `drawSky` fills. `a[0]` 0 leaves the volume unused.
+pub const SkyVf = struct { view: sg.View, sampler: sg.Sampler, a: [4]f32, b: [4]f32 };
+
 /// Draws the sky into the pass that is open. Does nothing without an active environment.
-pub fn drawSky(e: *const Environment, v: SkyView, sun: ?Sun, fog: ?SkyFog) void {
+pub fn drawSky(e: *const Environment, v: SkyView, sun: ?Sun, fog: ?SkyFog, vf: SkyVf) void {
     if (!active) return;
     var vs = std.mem.zeroes(shd_sky.SkyVs);
     vs.cam_right = .{ v.right.x, v.right.y, v.right.z, v.tan_x };
@@ -260,6 +265,8 @@ pub fn drawSky(e: *const Environment, v: SkyView, sun: ?Sun, fog: ?SkyFog) void 
     vs.cam_fwd = .{ v.forward.x, v.forward.y, v.forward.z, 0 };
     vs.jitter = .{ v.jitter[0], v.jitter[1], 0, 0 };
     var fs = std.mem.zeroes(shd_sky.SkyFs);
+    fs.vf_a = vf.a;
+    fs.vf_b = .{ vf.b[0], if (gfx.originTopLeft()) 1 else 0, v.width, v.height };
     fs.sun_dir = .{ 0, 1, 0, 2 };
     fs.params = .{ e.energy, g.src_yaw, 0, 1 };
     if (fog) |fg| {
@@ -283,7 +290,9 @@ pub fn drawSky(e: *const Environment, v: SkyView, sun: ?Sun, fog: ?SkyFog) void 
     sg.applyUniforms(shd_sky.UB_sky_fs, sg.asRange(&fs));
     var bind = sg.Bindings{};
     bind.views[shd_sky.VIEW_sky_tex] = g.src_view;
+    bind.views[shd_sky.VIEW_vf_tex] = vf.view;
     bind.samplers[shd_sky.SMP_sky_smp] = g.smp_map;
+    bind.samplers[shd_sky.SMP_vf_smp] = vf.sampler;
     sg.applyBindings(bind);
     sg.draw(0, 3, 1);
 }

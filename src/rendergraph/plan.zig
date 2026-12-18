@@ -694,7 +694,7 @@ pub fn compile(
             .scene3d => |sp| {
                 const needs_color = sp.stage == .opaque_pass or sp.stage == .transparent_pass or sp.stage == .sky or sp.stage == .velocity;
                 const needs_material = sp.stage == .opaque_pass or sp.stage == .transparent_pass;
-                const needs_depth = sp.stage != .light_binning;
+                const needs_depth = sp.stage != .light_binning and sp.stage != .volumetric_fog;
                 if (!needs_color and sp.color.len > 0) c.bad("stage {s} draws no colour: remove 'color'", .{@tagName(sp.stage)});
                 if (!needs_depth and sp.depth.len > 0) c.bad("stage {s} draws no depth: remove 'depth'", .{@tagName(sp.stage)});
                 if (sp.reads.len > 4) c.bad("at most 4 'reads'", .{});
@@ -704,6 +704,7 @@ pub fn compile(
                     if (!tgt_written[t]) c.bad("reads target '{s}' before any pass writes it", .{rn});
                     c.readable(t, "read");
                     tgt_read[t] = true;
+                    if (sp.stage == .volumetric_fog and graph.targets[t].format != .depth) c.bad("stage volumetric_fog reads shadow maps: read '{s}' must be a depth target", .{rn});
                     if (needs_material and graph.targets[t].format != .depth) {
                         if (graph.targets[t].format != .r8) c.bad("read '{s}' is a colour target with format {s}: a mesh pass takes an r8 target as its ambient occlusion map", .{ rn, @tagName(graph.targets[t].format) });
                         if (graph.targets[t].samples > 1) c.bad("read '{s}' is the ambient occlusion map and cannot be multisampled", .{rn});
@@ -712,6 +713,7 @@ pub fn compile(
                 }
                 if (colour_reads > 1) c.bad("at most one ambient occlusion map (an r8 target) in 'reads'", .{});
                 if ((sp.stage == .sky or sp.stage == .velocity) and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage {s} draws with its own shader: remove 'material'", .{@tagName(sp.stage)});
+                if (sp.stage == .volumetric_fog and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage volumetric_fog draws no meshes: remove 'material'", .{});
                 if (sp.stage == .velocity and sp.reads.len > 0) c.bad("stage velocity reads nothing: remove 'reads'", .{});
                 if (needs_material) {
                     _ = c.meshMaterial(reg, "material", sp.material);
@@ -1031,6 +1033,11 @@ pub fn compile(
     var first_history: ?u32 = null;
     var fsr2_fallback = false;
     var warns: std.ArrayList([]const u8) = .empty;
+    for (steps) |st| {
+        if (st.output != 0 or st.data != .scene3d or st.data.scene3d.stage != .volumetric_fog or compute) continue;
+        const vp = graph.passes[st.pass];
+        if (vp.enabled) try warns.append(a, try std.fmt.allocPrint(a, "pass '{s}': volumetric fog needs compute shaders, which this graphics backend or context does not have: the stage is skipped and the Environment's distance fog is used instead", .{vp.name}));
+    }
     for (steps, 0..) |st, k| {
         if (st.output != 0 or st.data != .fullscreen) continue;
         const fs = st.data.fullscreen;
