@@ -34,7 +34,8 @@
           name = "check-linux";
           runtimeInputs = [ pkgs.pkg-config ];
           text = ''
-            # Cross-link courier, ecs-bench and the unit tests for Linux into zig-out/linux-<arch>/.
+            # Cross-link the examples, ecs-bench, the enginex tool and the unit tests for Linux into
+            # zig-out/linux-<arch>/ (the `linux-link` step).
             # Pass -Dvulkan=true (or -Dbackend=vulkan) to link the Vulkan variant instead of GL;
             # extra arguments go to zig build.
             for arch in x86_64 aarch64; do
