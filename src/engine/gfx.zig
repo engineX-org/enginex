@@ -30,6 +30,7 @@ const shd_light = @import("shaders/light.glsl.zig");
 const shd_debugview = @import("shaders/debugview.glsl.zig");
 const rg = @import("rendergraph/rendergraph.zig");
 const r3d_render = @import("r3d/render.zig");
+pub const View3D = @import("r3d/camera3d.zig").View3D;
 const fxm = rg.effects;
 const pl = rg.plan;
 /// Shader hot reload exists only in editor builds; elsewhere these are empty.
@@ -1210,6 +1211,9 @@ pub const ViewRequest = struct {
     /// only: the screen-space layers (background, foreground, HUD) are laid out for the game's view.
     zoom_px: f32 = 0,
     center: Vec2 = .{},
+    /// The camera of a 3D scene (`r3d`): the view draws the 3D passes from here instead of from the
+    /// game's camera, whatever `zoom_px` says.
+    view3d: ?View3D = null,
 };
 
 const ViewSlot = struct {
@@ -1275,6 +1279,11 @@ pub fn requestView(slot: u1, r: ViewRequest) void {
     const vs = &view_slots[slot];
     vs.req = r;
     vs.want = true;
+}
+
+/// What view `slot` asked for last (the editor tests compare the Game view's requests).
+pub fn viewRequest(slot: u1) ViewRequest {
+    return view_slots[slot].req;
 }
 
 /// The image of a view as drawn by the last frame, for `sokol.imgui.imtextureid`. Null before the first.
@@ -1563,6 +1572,8 @@ const Run = struct {
     look: ?struct { center: Vec2, zoom: f32 } = null,
     mask: ?u32 = null,
     overlays: bool = true,
+    /// The 3D scene is drawn from this camera instead of the game's.
+    view3d: ?View3D = null,
     /// null: the swapchain.
     target: ?*Target = null,
     set: usize = 0,
@@ -1931,6 +1942,7 @@ pub fn endFrame() void {
                 .target = &vs.target,
                 .set = i,
             };
+            runs[n_runs].view3d = vs.req.view3d;
             if (vs.req.zoom_px > 0) {
                 runs[n_runs].look = .{ .center = vs.req.center, .zoom = vs.req.zoom_px / k };
                 runs[n_runs].mask = worldOnlyMask(plan);
@@ -1970,7 +1982,7 @@ pub fn endFrame() void {
         std.debug.print("gfx: vertex overflow ({d} > {d})\n", .{ frame_verts.items.len, vbuf_cap });
         frame_verts.shrinkRetainingCapacity(vbuf_cap);
     }
-    sg.writeBufferTransient(.{ .src = .{ .data = .{ .ptr = frame_verts.items.ptr, .size = frame_verts.items.len * @sizeOf(Vertex) } }, .dst = .{ .buffer = vbuf }, .size = frame_verts.items.len * @sizeOf(Vertex) });
+    if (frame_verts.items.len > 0) sg.writeBufferTransient(.{ .src = .{ .data = .{ .ptr = frame_verts.items.ptr, .size = frame_verts.items.len * @sizeOf(Vertex) } }, .dst = .{ .buffer = vbuf }, .size = frame_verts.items.len * @sizeOf(Vertex) });
     zpack.end();
 
     const shot = shotPeek();
@@ -2010,7 +2022,7 @@ pub fn endFrame() void {
         view_h = r.view_h;
         slot_imgs = slot_sets[r.set];
         realizeSlots();
-        if (ri == 0) r3d_render.uploadFrame(r.fb_w, r.fb_h);
+        if (editor_mode) r3d_render.prepareView(r.set, r.view3d) else if (ri == 0) r3d_render.uploadFrame();
         for (plan.steps, rt_steps, 0..) |*st, *rt, step_i| {
             if (editor_mode and st.output != 0) continue;
             const zone = prof.zoneNamed(st.zone);

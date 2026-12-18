@@ -434,9 +434,32 @@ fn fitCascades(sun: *Sun, l: comps.DirectionalLight, view: cam3d.View3D) void {
     }
 }
 
+/// The world, view and interpolation of the game's last `beginFrame`: an editor view builds the
+/// frame again from the same world with a camera of its own (`prepareView`).
+var game_world: ?*ecs.World = null;
+var game_view: cam3d.View3D = .{};
+var game_alpha: f32 = 1;
+
 /// Builds everything the passes of this frame draw. Call once per frame from the render callback,
 /// after the camera brain has the view (`camera3d.viewForRender`).
 pub fn beginFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32) void {
+    game_world = w;
+    game_view = view;
+    game_alpha = alpha;
+    buildFrame(w, view, alpha);
+}
+
+/// An editor view with a 3D scene: builds the frame for `view` (null: the game's camera) at the size of
+/// the image `gfx.fbSize` says, and uploads it into the resources of view `set`. Before the first
+/// `beginFrame`, or without a 3D world, it does nothing.
+pub fn prepareView(set: usize, view: ?cam3d.View3D) void {
+    const w = game_world orelse return;
+    view_set = set;
+    buildFrame(w, view orelse game_view, game_alpha);
+    uploadFrame();
+}
+
+fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32) void {
     const z = prof.zone("r3d.extract");
     defer z.end();
     // A frame is drawn from whatever exists now, not from what the last tick had time to prepare: the
@@ -518,14 +541,15 @@ pub const RunGeo = Geo;
 
 const Gpu = struct {
     ready: bool = false,
-    inst_buf: sg.Buffer = .{},
-    light_img: sg.Image = .{},
-    light_view: sg.View = .{},
+    // One set per view the editor draws in a frame: a transient resource is written once per frame.
+    inst_buf: [view_sets]sg.Buffer = @splat(.{}),
+    light_img: [view_sets]sg.Image = @splat(.{}),
+    light_view: [view_sets]sg.View = @splat(.{}),
     // Light lists as written by the CPU...
-    cpu_count_img: sg.Image = .{},
-    cpu_count_view: sg.View = .{},
-    cpu_list_img: sg.Image = .{},
-    cpu_list_view: sg.View = .{},
+    cpu_count_img: [view_sets]sg.Image = @splat(.{}),
+    cpu_count_view: [view_sets]sg.View = @splat(.{}),
+    cpu_list_img: [view_sets]sg.Image = @splat(.{}),
+    cpu_list_view: [view_sets]sg.View = @splat(.{}),
     // ...and as written by the compute shader.
     gpu_count_img: sg.Image = .{},
     gpu_count_tex: sg.View = .{},
@@ -542,15 +566,20 @@ const Gpu = struct {
     compute_pipe: sg.Pipeline = .{},
 };
 var gpu: Gpu = .{};
+/// The set of GPU resources the current view reads and writes.
+var view_set: usize = 0;
+const view_sets = gfx.max_views;
 
 const light_tex_w: i32 = lights_mod.max_lights * lights_mod.texels_per_light;
 
 fn ensureGpu() void {
     if (gpu.ready) return;
     gpu.ready = true;
-    gpu.inst_buf = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .write_transient = true }, .size = max_instances * 48 });
-    gpu.light_img = sg.makeImage(.{ .usage = .{ .write_transient = true }, .width = light_tex_w, .height = 1, .pixel_format = .RGBA32F });
-    gpu.light_view = sg.makeView(.{ .texture = .{ .image = gpu.light_img } });
+    for (0..view_sets) |i| {
+        gpu.inst_buf[i] = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .write_transient = true }, .size = max_instances * 48 });
+        gpu.light_img[i] = sg.makeImage(.{ .usage = .{ .write_transient = true }, .width = light_tex_w, .height = 1, .pixel_format = .RGBA32F });
+        gpu.light_view[i] = sg.makeView(.{ .texture = .{ .image = gpu.light_img[i] } });
+    }
     const feats = sg.queryFeatures();
     gpu.use_gpu_bins = switch (env.cluster_mode) {
         .cpu => false,
@@ -565,10 +594,12 @@ fn ensureGpu() void {
         gpu.gpu_list_tex = sg.makeView(.{ .texture = .{ .image = gpu.gpu_list_img } });
         gpu.gpu_list_store = sg.makeView(.{ .storage_image = .{ .image = gpu.gpu_list_img } });
     } else {
-        gpu.cpu_count_img = sg.makeImage(.{ .usage = .{ .write_transient = true }, .width = cluster.clusters, .height = 1, .pixel_format = .R32UI });
-        gpu.cpu_count_view = sg.makeView(.{ .texture = .{ .image = gpu.cpu_count_img } });
-        gpu.cpu_list_img = sg.makeImage(.{ .usage = .{ .write_transient = true }, .width = cluster.max_per_cluster, .height = cluster.clusters, .pixel_format = .R32UI });
-        gpu.cpu_list_view = sg.makeView(.{ .texture = .{ .image = gpu.cpu_list_img } });
+        for (0..view_sets) |i| {
+            gpu.cpu_count_img[i] = sg.makeImage(.{ .usage = .{ .write_transient = true }, .width = cluster.clusters, .height = 1, .pixel_format = .R32UI });
+            gpu.cpu_count_view[i] = sg.makeView(.{ .texture = .{ .image = gpu.cpu_count_img[i] } });
+            gpu.cpu_list_img[i] = sg.makeImage(.{ .usage = .{ .write_transient = true }, .width = cluster.max_per_cluster, .height = cluster.clusters, .pixel_format = .R32UI });
+            gpu.cpu_list_view[i] = sg.makeView(.{ .texture = .{ .image = gpu.cpu_list_img[i] } });
+        }
         bins = cluster.Bins.alloc(alloc) catch @panic("oom");
         boxes = alloc.create(cluster.Boxes) catch @panic("oom");
     }
@@ -739,16 +770,14 @@ fn spotLightData(i: u32) *const lights_mod.Packed {
 
 /// Writes the frame's instances, lights and (without compute shaders) cluster lists to the GPU.
 /// Called by `gfx.endFrame` before the passes run.
-pub fn uploadFrame(fb_w: i32, fb_h: i32) void {
-    _ = fb_w;
-    _ = fb_h;
+pub fn uploadFrame() void {
     if (!frame.ready or gfx.headless) return;
     ensureGpu();
     const z = prof.zone("r3d.upload");
     defer z.end();
     if (inst_rows.items.len > 0) {
         const bytes = inst_rows.items.len * 48;
-        sg.writeBufferTransient(.{ .src = .{ .data = .{ .ptr = inst_rows.items.ptr, .size = bytes } }, .dst = .{ .buffer = gpu.inst_buf }, .size = bytes });
+        sg.writeBufferTransient(.{ .src = .{ .data = .{ .ptr = inst_rows.items.ptr, .size = bytes } }, .dst = .{ .buffer = gpu.inst_buf[view_set] }, .size = bytes });
     }
     // Lights: always the whole texture, so stale lights never show.
     const S = struct {
@@ -763,7 +792,7 @@ pub fn uploadFrame(fb_w: i32, fb_h: i32) void {
     }
     sg.writeImageTransient(.{
         .src = .{ .data = .{ .ptr = &S.texels, .size = @sizeOf(@TypeOf(S.texels)) }, .bytes_per_row = light_tex_w * 16 },
-        .dst = .{ .image = gpu.light_img },
+        .dst = .{ .image = gpu.light_img[view_set] },
         .size = .{ .width = light_tex_w, .height = 1, .num_slices = 1 },
     });
     if (!gpu.use_gpu_bins) {
@@ -775,12 +804,12 @@ pub fn uploadFrame(fb_w: i32, fb_h: i32) void {
         stats.cluster_overflow = bn.overflow;
         sg.writeImageTransient(.{
             .src = .{ .data = .{ .ptr = bn.counts.ptr, .size = bn.counts.len * 4 }, .bytes_per_row = cluster.clusters * 4 },
-            .dst = .{ .image = gpu.cpu_count_img },
+            .dst = .{ .image = gpu.cpu_count_img[view_set] },
             .size = .{ .width = cluster.clusters, .height = 1, .num_slices = 1 },
         });
         sg.writeImageTransient(.{
             .src = .{ .data = .{ .ptr = bn.indices.ptr, .size = bn.indices.len * 4 }, .bytes_per_row = cluster.max_per_cluster * 4 },
-            .dst = .{ .image = gpu.cpu_list_img },
+            .dst = .{ .image = gpu.cpu_list_img[view_set] },
             .size = .{ .width = cluster.max_per_cluster, .height = cluster.clusters, .num_slices = 1 },
         });
     }
@@ -810,7 +839,7 @@ fn drawDepthList(list: *const DrawList, vp: Mat4, cull: fxm.Cull, shadow_pass: b
         }
         var bind = sg.Bindings{};
         bind.vertex_buffers[0] = mesh.vb;
-        bind.vertex_buffers[1] = gpu.inst_buf;
+        bind.vertex_buffers[1] = gpu.inst_buf[view_set];
         bind.vertex_buffer_offsets[1] = @intCast(b.first_inst * 48);
         bind.index_buffer = mesh.ib;
         if (it.skinned) {
@@ -945,7 +974,7 @@ fn drawOpaqueDepth(list: *const DrawList, vp: Mat4) void {
         }
         var bind = sg.Bindings{};
         bind.vertex_buffers[0] = mesh.vb;
-        bind.vertex_buffers[1] = gpu.inst_buf;
+        bind.vertex_buffers[1] = gpu.inst_buf[view_set];
         bind.vertex_buffer_offsets[1] = @intCast(b.first_inst * 48);
         bind.index_buffer = mesh.ib;
         if (it.skinned) {
@@ -963,7 +992,7 @@ fn runBinning() void {
     sg.beginPass(.{ .compute = true });
     sg.applyPipeline(gpu.compute_pipe);
     var bind = sg.Bindings{};
-    bind.views[shd_cluster.VIEW_light_tex] = gpu.light_view;
+    bind.views[shd_cluster.VIEW_light_tex] = gpu.light_view[view_set];
     bind.views[shd_cluster.VIEW_out_count] = gpu.gpu_count_store;
     bind.views[shd_cluster.VIEW_out_list] = gpu.gpu_list_store;
     bind.samplers[shd_cluster.SMP_fetch_smp] = gpu.smp_fetch;
@@ -1018,7 +1047,7 @@ fn runMeshPass(ss: pl.Scene3DStep, list: *const DrawList, color_size: [2]i32) vo
         }
         var bind = sg.Bindings{};
         bind.vertex_buffers[0] = mesh.vb;
-        bind.vertex_buffers[1] = gpu.inst_buf;
+        bind.vertex_buffers[1] = gpu.inst_buf[view_set];
         bind.vertex_buffer_offsets[1] = @intCast(b.first_inst * 48);
         bind.index_buffer = mesh.ib;
         if (it.skinned) {
@@ -1032,9 +1061,9 @@ fn runMeshPass(ss: pl.Scene3DStep, list: *const DrawList, color_size: [2]i32) vo
         for (ed.textures) |ts| if (ts.fixed.len > 0) {
             bind.views[ts.view] = assets.fileTexture(ts.fixed, ts.view == shd_pbr.VIEW_base_tex or ts.view == shd_pbr.VIEW_emissive_tex);
         };
-        bind.views[shd_pbr.VIEW_sys_light_tex] = gpu.light_view;
-        bind.views[shd_pbr.VIEW_sys_cl_count] = if (gpu.use_gpu_bins) gpu.gpu_count_tex else gpu.cpu_count_view;
-        bind.views[shd_pbr.VIEW_sys_cl_list] = if (gpu.use_gpu_bins) gpu.gpu_list_tex else gpu.cpu_list_view;
+        bind.views[shd_pbr.VIEW_sys_light_tex] = gpu.light_view[view_set];
+        bind.views[shd_pbr.VIEW_sys_cl_count] = if (gpu.use_gpu_bins) gpu.gpu_count_tex else gpu.cpu_count_view[view_set];
+        bind.views[shd_pbr.VIEW_sys_cl_list] = if (gpu.use_gpu_bins) gpu.gpu_list_tex else gpu.cpu_list_view[view_set];
         bind.views[shd_pbr.VIEW_sys_sun_shadow] = gpu.dummy_depth_view;
         bind.views[shd_pbr.VIEW_sys_spot_shadow] = gpu.dummy_depth_view;
         for (ss.reads[0..ss.n_reads]) |r| {
