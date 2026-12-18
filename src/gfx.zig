@@ -1339,7 +1339,8 @@ fn ensureShotDepth(w: i32, h: i32) sg.View {
 /// Reads the window's pixels into a PNG at `path` (GL). Call inside the pass that drew the window.
 pub fn captureNow(path: []const u8) void {
     if (is_vk) return; // read back after the frame is submitted instead
-    if (gl_capture and sg.queryBackend() == .GLCORE) captureGl(path) else std.debug.print("gfx: screenshots are not supported on {s}\n", .{@tagName(sg.queryBackend())});
+    // The editor calls this inside the window's pass: the image is the window, not the game view.
+    if (gl_capture and sg.queryBackend() == .GLCORE) captureGlSized(path, sapp.width(), sapp.height()) else std.debug.print("gfx: screenshots are not supported on {s}\n", .{@tagName(sg.queryBackend())});
 }
 pub var post_frame: ?*const fn (ctx: ?*anyopaque, shot: ShotTarget) void = null;
 pub var post_ctx: ?*anyopaque = null;
@@ -1494,12 +1495,16 @@ extern "c" fn glReadPixels(x: c_int, y: c_int, w: c_int, h: c_int, format: c_uin
 
 /// GL: read the default framebuffer inside the final pass.
 fn captureGl(path: []const u8) void {
+    captureGlSized(path, fb_w, fb_h);
+}
+
+fn captureGlSized(path: []const u8, w: i32, h: i32) void {
     if (!gl_capture) return;
-    const n: usize = @intCast(fb_w * fb_h * 4);
+    const n: usize = @intCast(w * h * 4);
     const px = alloc.alloc(u8, n) catch return;
     defer alloc.free(px);
-    glReadPixels(0, 0, fb_w, fb_h, 0x1908, 0x1401, px.ptr); // GL_RGBA, GL_UNSIGNED_BYTE
-    writePng(path, px, fb_w, fb_h, true);
+    glReadPixels(0, 0, w, h, 0x1908, 0x1401, px.ptr); // GL_RGBA, GL_UNSIGNED_BYTE
+    writePng(path, px, w, h, true);
 }
 
 /// The swapchain of the frame being drawn. sokol_app acquires the next image on the first
