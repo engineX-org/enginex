@@ -785,6 +785,11 @@ pub fn halton(i: u32, base: u32) f32 {
     return r;
 }
 
+/// The jitter the frame being drawn moved the picture by, in clip space (zero without a temporal pass).
+pub fn jitterNdc() [2]f32 {
+    return frame.jitter;
+}
+
 /// The jitter of frame `frame_no`, in pixels (-0.5 to 0.5 on each axis), for a sequence of `phases`.
 pub fn jitterPixels(frame_no: u32, phases: u32) [2]f32 {
     if (phases <= 1) return .{ 0, 0 };
