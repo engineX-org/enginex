@@ -1,0 +1,455 @@
+//! Tests of the antialiasing and upscaling settings through `quality.zig`: every mode on the graph of the
+//! hero3d example and on the graph of the `enginex init --3d` template, after "Add to graph". Graph files
+//! are read from the repository (the tests run from its root). No GPU.
+const std = @import("std");
+const m = @import("../math.zig");
+const profile = @import("../profile.zig");
+const schema = @import("schema.zig");
+const plan_mod = @import("plan.zig");
+const fx = @import("effects.zig");
+const host_mod = @import("host.zig");
+const writer_mod = @import("writer.zig");
+const q = @import("quality.zig");
+
+const gpa = std.testing.allocator;
+const one_output = [_]m.Rect{m.Rect.r(0, 0, 1, 1)};
+
+const hero3d_path: [:0]const u8 = "examples/hero3d/hero3d.zon";
+const template_path: [:0]const u8 = "tools/enginex/templates/3d/src/render.zon";
+
+var written: std.ArrayList([]u8) = .empty;
+
+fn captureWrite(path: [:0]const u8, data: []const u8) bool {
+    _ = data;
+    const copy = gpa.dupe(u8, path) catch return false;
+    written.append(gpa, copy) catch return false;
+    return true;
+}
+
+fn clearWritten() void {
+    for (written.items) |p| gpa.free(p);
+    written.clearAndFree(gpa);
+}
+
+fn wasWritten(suffix: []const u8) bool {
+    for (written.items) |p| if (std.mem.endsWith(u8, p, suffix)) return true;
+    return false;
+}
+
+const Rig = struct {
+    reg: fx.Registry,
+    host: host_mod.Host,
+
+    fn open(path: [:0]const u8) !*Rig {
+        const r = try gpa.create(Rig);
+        errdefer gpa.destroy(r);
+        r.reg = fx.Registry.withBuiltins();
+        var d: schema.Diag = .{};
+        r.host = host_mod.Host.init(gpa, &r.reg, .{ .name = "render.zon", .path = path, .write = captureWrite }, &one_output, &d) catch |err| {
+            std.debug.print("{s}: {s}\n", .{ path, d.message() });
+            return err;
+        };
+        return r;
+    }
+
+    fn close(r: *Rig) void {
+        r.host.deinit();
+        gpa.destroy(r);
+    }
+
+    fn h(r: *Rig) *host_mod.Host {
+        return &r.host;
+    }
+};
+
+const graphs = [_][:0]const u8{ hero3d_path, template_path };
+
+fn expectNoWarnings(h: *host_mod.Host) !void {
+    for (h.plan.warnings) |w| std.debug.print("warning: {s}\n", .{w});
+    try std.testing.expectEqual(@as(usize, 0), h.plan.warnings.len);
+}
+
+fn addAll(h: *host_mod.Host) !void {
+    for (std.enums.values(q.Feature)) |f| try q.addToGraph(h, f);
+}
+
+fn passOn(h: *host_mod.Host, name: []const u8) bool {
+    for (h.parsed.graph.passes) |p| if (std.mem.eql(u8, p.name, name)) return p.enabled;
+    return false;
+}
+
+test "rendergraph: quality: every antialiasing mode can be set after adding what it needs, and reads back" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    for (graphs) |path| {
+        const r = try Rig.open(path);
+        defer r.close();
+        const h = r.h();
+        try addAll(h);
+        const modes = [_]q.Antialiasing{
+            .none,           .fxaa,         .{ .smaa = .low }, .{ .smaa = .medium }, .{ .smaa = .high }, .{ .smaa = .ultra },
+            .{ .msaa = 2 },  .{ .msaa = 4 }, .{ .msaa = 8 },    .taa,                  .none,
+        };
+        for (modes) |mode| {
+            q.setAntialiasing(h, mode) catch |err| {
+                std.debug.print("{s}: {any}: {s}\n", .{ path, mode, h.diag.message() });
+                return err;
+            };
+            try std.testing.expectEqualDeep(mode, q.antialiasing(h));
+            try expectNoWarnings(h);
+            try std.testing.expect(h.dirty);
+        }
+        // Each mode's passes are the ones that are on.
+        try q.setAntialiasing(h, .taa);
+        try std.testing.expect(passOn(h, "taa") and passOn(h, "velocity"));
+        try std.testing.expect(!passOn(h, "fxaa") and !passOn(h, "smaa"));
+        try std.testing.expect(h.plan.history_step != null);
+        try q.setAntialiasing(h, .none);
+        try std.testing.expect(!passOn(h, "taa") and !passOn(h, "velocity"));
+        try std.testing.expect(h.plan.history_step != null and !h.parsed.graph.passes[h.plan.steps[h.plan.history_step.?].pass].enabled);
+    }
+}
+
+test "rendergraph: quality: every upscaler can be set, off is the native resolution" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    for (graphs) |path| {
+        const r = try Rig.open(path);
+        defer r.close();
+        const h = r.h();
+        try addAll(h);
+        const native = r.host.plan.slots[sceneSlot(h)].size.pixels(1000, 600);
+        const modes = [_]q.Upscaler{
+            .{ .render_scale = 0.75 }, .{ .render_scale = 1.5 }, .{ .fsr2 = .quality }, .{ .fsr2 = .balanced },
+            .{ .fsr2 = .performance }, .{ .fsr2 = .ultra_performance },                  .off,
+        };
+        for (modes) |mode| {
+            q.setUpscaler(h, mode) catch |err| {
+                std.debug.print("{s}: {any}: {s}\n", .{ path, mode, h.diag.message() });
+                return err;
+            };
+            try std.testing.expectEqualDeep(mode, q.upscaler(h));
+            try expectNoWarnings(h);
+        }
+        // FSR2 draws the scene at the size its mode says.
+        try q.setUpscaler(h, .{ .fsr2 = .balanced });
+        try std.testing.expectApproxEqAbs(1.0 / 1.7, h.plan.render_scale, 1e-6);
+        const px = h.plan.slots[sceneSlot(h)].size.pixels(1000, 600);
+        try std.testing.expect(px[0] < 1000 and px[0] > 500);
+        try std.testing.expect(passOn(h, "fsr2") and passOn(h, "velocity"));
+        // Off: render scale 1, the FSR2 pass off, the scene as large as before anything was set.
+        try q.setUpscaler(h, .off);
+        try std.testing.expectEqual(@as(f32, 1), h.parsed.graph.render_scale);
+        try std.testing.expectEqual(@as(f32, 1), h.plan.render_scale);
+        try std.testing.expect(!passOn(h, "fsr2") and !passOn(h, "resample"));
+        try std.testing.expectEqual(native, h.plan.slots[sceneSlot(h)].size.pixels(1000, 600));
+        try std.testing.expectEqual(q.Upscaler.off, q.upscaler(h));
+    }
+}
+
+/// The slot of the target the lit scene is drawn into.
+fn sceneSlot(h: *host_mod.Host) usize {
+    for (h.parsed.graph.passes) |p| if (p.kind == .scene3d and p.kind.scene3d.stage == .opaque_pass) {
+        for (h.plan.targets) |t| if (std.mem.eql(u8, t.name, p.kind.scene3d.color)) return t.slot.?;
+    };
+    unreachable;
+}
+
+test "rendergraph: quality: modes that do not go together are resolved by the last setter" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    const r = try Rig.open(hero3d_path);
+    defer r.close();
+    const h = r.h();
+    try addAll(h);
+
+    // hero3d starts with 4x MSAA.
+    try std.testing.expectEqualDeep(q.Antialiasing{ .msaa = 4 }, q.antialiasing(h));
+
+    // FSR2 switches off MSAA and the filters; TAA switches FSR2 off and restores the native size.
+    try q.setAntialiasing(h, .fxaa);
+    try q.setUpscaler(h, .{ .fsr2 = .balanced });
+    try std.testing.expectEqual(q.Antialiasing.none, q.antialiasing(h));
+    try std.testing.expect(!passOn(h, "fxaa"));
+    try std.testing.expectEqual(@as(u8, 1), h.parsed.graph.targets[colorTarget(h)].samples);
+    try q.setAntialiasing(h, .taa);
+    try std.testing.expectEqual(q.Upscaler.off, q.upscaler(h));
+    try std.testing.expectEqual(@as(f32, 1), h.plan.render_scale);
+    try std.testing.expect(!passOn(h, "fsr2") and passOn(h, "taa"));
+
+    // FSR2 again switches TAA off.
+    try q.setUpscaler(h, .{ .fsr2 = .quality });
+    try std.testing.expect(!passOn(h, "taa") and passOn(h, "fsr2"));
+    try std.testing.expectEqual(q.Antialiasing.none, q.antialiasing(h));
+
+    // A filter or MSAA switches FSR2 off.
+    inline for (.{ q.Antialiasing.fxaa, q.Antialiasing{ .smaa = .high }, q.Antialiasing{ .msaa = 4 } }) |mode| {
+        try q.setUpscaler(h, .{ .fsr2 = .performance });
+        try q.setAntialiasing(h, mode);
+        try std.testing.expectEqual(q.Upscaler.off, q.upscaler(h));
+        try std.testing.expectEqualDeep(mode, q.antialiasing(h));
+    }
+
+    // FXAA and SMAA replace each other, MSAA replaces both.
+    try q.setAntialiasing(h, .fxaa);
+    try q.setAntialiasing(h, .{ .smaa = .low });
+    try std.testing.expect(!passOn(h, "fxaa") and passOn(h, "smaa"));
+    try q.setAntialiasing(h, .fxaa);
+    try std.testing.expect(passOn(h, "fxaa") and !passOn(h, "smaa"));
+    try q.setAntialiasing(h, .{ .msaa = 2 });
+    try std.testing.expect(!passOn(h, "fxaa") and !passOn(h, "smaa"));
+    try std.testing.expectEqual(@as(u8, 2), h.parsed.graph.targets[colorTarget(h)].samples);
+
+    // The render scale upscaler keeps the antialiasing, FSR2 off keeps it too.
+    try q.setAntialiasing(h, .taa);
+    try q.setUpscaler(h, .{ .render_scale = 0.8 });
+    try std.testing.expectEqual(q.Antialiasing.taa, q.antialiasing(h));
+    try std.testing.expectEqual(@as(f32, 0.8), h.parsed.graph.render_scale);
+}
+
+fn colorTarget(h: *host_mod.Host) usize {
+    for (h.parsed.graph.passes) |p| if (p.kind == .scene3d and p.kind.scene3d.stage == .opaque_pass) {
+        for (h.parsed.graph.targets, 0..) |t, i| if (std.mem.eql(u8, t.name, p.kind.scene3d.color)) return i;
+    };
+    unreachable;
+}
+
+test "rendergraph: quality: a mode the graph lacks is refused with a reason and changes nothing" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    const r = try Rig.open(hero3d_path);
+    defer r.close();
+    const h = r.h();
+    const before = try h.graphText(gpa);
+    defer gpa.free(before);
+    const gen = h.generation;
+
+    try std.testing.expect(std.mem.indexOf(u8, q.antialiasingAvailability(h, .taa).?, "no velocity stage") != null);
+    try std.testing.expect(q.antialiasingAvailability(h, .{ .smaa = .high }) != null);
+    try std.testing.expect(q.antialiasingAvailability(h, .{ .msaa = 3 }) != null);
+    try std.testing.expect(q.upscalerAvailability(h, .{ .fsr2 = .balanced }) != null);
+    try std.testing.expect(q.upscalerAvailability(h, .{ .render_scale = 0.5 }) != null);
+    try std.testing.expect(q.upscalerAvailability(h, .{ .render_scale = 9 }) != null);
+    try std.testing.expect(q.antialiasingAvailability(h, .fxaa) == null);
+    try std.testing.expect(q.antialiasingAvailability(h, .{ .msaa = 8 }) == null);
+    try std.testing.expectError(error.Unavailable, q.setAntialiasing(h, .taa));
+    try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "no velocity stage") != null);
+    try std.testing.expectError(error.Unavailable, q.setUpscaler(h, .{ .fsr2 = .quality }));
+    try std.testing.expectError(error.Unavailable, q.setUpscaler(h, .{ .render_scale = 0.5 }));
+    try std.testing.expectEqual(gen, h.generation);
+    try std.testing.expect(!h.dirty);
+    const after = try h.graphText(gpa);
+    defer gpa.free(after);
+    try std.testing.expectEqualStrings(before, after);
+
+    // What `addToGraph` would add is named for the mode.
+    try std.testing.expectEqual(@as(?q.Feature, .taa), q.antialiasingNeeds(h, .taa));
+    try std.testing.expectEqual(@as(?q.Feature, .smaa), q.antialiasingNeeds(h, .{ .smaa = .high }));
+    try std.testing.expectEqual(@as(?q.Feature, .fsr2), q.upscalerNeeds(h, .{ .fsr2 = .balanced }));
+    try std.testing.expectEqual(@as(?q.Feature, .render_scale), q.upscalerNeeds(h, .{ .render_scale = 0.5 }));
+    try std.testing.expectEqual(@as(?q.Feature, null), q.antialiasingNeeds(h, .{ .msaa = 3 }));
+
+    // Without compute shaders FSR2 stays unavailable even with the pass in the graph, and cannot be added.
+    const had = plan_mod.has_compute;
+    defer plan_mod.has_compute = had;
+    plan_mod.has_compute = false;
+    try std.testing.expect(std.mem.indexOf(u8, q.upscalerAvailability(h, .{ .fsr2 = .balanced }).?, "needs compute shaders") != null);
+    try std.testing.expectEqual(@as(?q.Feature, null), q.upscalerNeeds(h, .{ .fsr2 = .balanced }));
+    try std.testing.expect(q.canAdd(h, .fsr2) != null);
+    try std.testing.expectError(error.Refused, q.addToGraph(h, .fsr2));
+    plan_mod.has_compute = true;
+    try q.addToGraph(h, .fsr2);
+    plan_mod.has_compute = false;
+    try std.testing.expect(q.upscalerAvailability(h, .{ .fsr2 = .balanced }) != null);
+    try std.testing.expectError(error.Unavailable, q.setUpscaler(h, .{ .fsr2 = .balanced }));
+    // The other modes still work.
+    plan_mod.has_compute = true;
+    try q.addToGraph(h, .taa);
+    plan_mod.has_compute = false;
+    try q.setAntialiasing(h, .taa);
+
+    // A sample count above what the device does.
+    const had_samples = plan_mod.max_samples;
+    defer plan_mod.max_samples = had_samples;
+    plan_mod.max_samples = 4;
+    try std.testing.expect(q.antialiasingAvailability(h, .{ .msaa = 8 }) != null);
+    try std.testing.expectError(error.Unavailable, q.setAntialiasing(h, .{ .msaa = 8 }));
+    try q.setAntialiasing(h, .{ .msaa = 4 });
+}
+
+test "rendergraph: quality: a graph with no 3D scene refuses what needs one" {
+    if (!profile.has3d) return error.SkipZigTest;
+    const src: [:0]const u8 =
+        \\.{
+        \\    .layers = .{ .{ .name = "world" }, .{ .name = "hud" } },
+        \\    .targets = .{ .{ .name = "scene", .clear = .{ 0, 0, 0, 1 } } },
+        \\    .passes = .{
+        \\        .{ .name = "bg", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
+        \\        .{ .name = "final", .kind = .{ .present = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "scene" }}, .layers = .{"hud"} } } },
+        \\    },
+        \\}
+    ;
+    var reg = fx.Registry.withBuiltins();
+    var d: schema.Diag = .{};
+    var h = try host_mod.Host.init(gpa, &reg, .{ .name = "render.zon", .embedded = src }, &one_output, &d);
+    defer h.deinit();
+    const before = try h.graphText(gpa);
+    defer gpa.free(before);
+    for (std.enums.values(q.Feature)) |f| {
+        try std.testing.expectError(error.Refused, q.addToGraph(&h, f));
+        try std.testing.expect(h.diag.len > 0);
+    }
+    try std.testing.expectError(error.Refused, q.addToGraph(&h, .fxaa));
+    try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "present pass of the fxaa or smaa effect") != null);
+    try std.testing.expectError(error.Refused, q.addToGraph(&h, .taa));
+    try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "opaque_pass") != null);
+    try std.testing.expect(q.antialiasingAvailability(&h, .{ .msaa = 4 }) != null);
+    const after = try h.graphText(gpa);
+    defer gpa.free(after);
+    try std.testing.expectEqualStrings(before, after);
+}
+
+test "rendergraph: quality: add to graph plans and round-trips through the canonical writer" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    for (graphs) |path| {
+        for (std.enums.values(q.Feature)) |feature| {
+            const r = try Rig.open(path);
+            defer r.close();
+            const h = r.h();
+            const was = q.has(h, feature);
+            q.addToGraph(h, feature) catch |err| {
+                std.debug.print("{s}: add {s}: {s}\n", .{ path, @tagName(feature), h.diag.message() });
+                return err;
+            };
+            try std.testing.expect(q.has(h, feature));
+            try std.testing.expect(h.dirty or was);
+            try expectNoWarnings(h);
+            try expectRoundTrip(h);
+            // Adding again changes nothing.
+            const text = try h.graphText(gpa);
+            defer gpa.free(text);
+            try q.addToGraph(h, feature);
+            const again = try h.graphText(gpa);
+            defer gpa.free(again);
+            try std.testing.expectEqualStrings(text, again);
+        }
+        // All together, in the other order too.
+        const r = try Rig.open(path);
+        defer r.close();
+        const h = r.h();
+        for ([_]q.Feature{ .render_scale, .fsr2, .taa, .smaa, .fxaa }) |f| try q.addToGraph(h, f);
+        try expectNoWarnings(h);
+        try expectRoundTrip(h);
+        // The picture is unchanged until a mode is chosen: nothing added is on.
+        for (h.parsed.graph.passes) |p| if (std.mem.eql(u8, p.name, "taa") or std.mem.eql(u8, p.name, "fsr2") or
+            std.mem.eql(u8, p.name, "resample") or std.mem.eql(u8, p.name, "velocity") or std.mem.eql(u8, p.name, "smaa"))
+        {
+            try std.testing.expect(!p.enabled);
+        };
+    }
+}
+
+fn expectRoundTrip(h: *host_mod.Host) !void {
+    const text = try h.graphText(gpa);
+    defer gpa.free(text);
+    const src = try gpa.dupeSentinel(u8, text, 0);
+    defer gpa.free(src);
+    var d: schema.Diag = .{};
+    var parsed = schema.parse(gpa, "again.zon", src, &d) catch |err| {
+        std.debug.print("{s}\n{s}\n", .{ d.message(), text });
+        return err;
+    };
+    defer parsed.deinit();
+    const out = try writer_mod.toOwned(gpa, parsed.graph);
+    defer gpa.free(out);
+    try std.testing.expectEqualStrings(text, out);
+    var plan = plan_mod.compile(gpa, "again.zon", &parsed.graph, h.reg.slice(), &one_output, &d, .{}) catch |err| {
+        std.debug.print("{s}\n", .{d.message()});
+        return err;
+    };
+    plan.deinit();
+}
+
+test "rendergraph: quality: add to graph writes the materials it made next to the graph on save" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    // The template has neither the taa nor the resample material; hero3d has both on disk.
+    const r = try Rig.open(template_path);
+    defer r.close();
+    const h = r.h();
+    try q.addToGraph(h, .taa);
+    try q.addToGraph(h, .render_scale);
+    try std.testing.expect(h.findMaterial("materials/taa.material") != null);
+    try h.save();
+    try std.testing.expect(wasWritten("render.zon"));
+    try std.testing.expect(wasWritten("materials/taa.material"));
+    try std.testing.expect(wasWritten("materials/resample.material"));
+    try std.testing.expect(!h.dirty);
+
+    clearWritten();
+    const r2 = try Rig.open(hero3d_path);
+    defer r2.close();
+    try q.addToGraph(r2.h(), .taa);
+    try r2.h().save();
+    try std.testing.expect(wasWritten("hero3d.zon"));
+    try std.testing.expect(!wasWritten("taa.material"));
+}
+
+test "rendergraph: quality: the sharpness follows what upscales the scene" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    const r = try Rig.open(hero3d_path);
+    defer r.close();
+    const h = r.h();
+    try std.testing.expectEqual(@as(?f32, null), q.sharpness(h));
+    try std.testing.expect(!q.setSharpness(h, 0.3));
+    try addAll(h);
+    try q.setUpscaler(h, .{ .render_scale = 0.7 });
+    try std.testing.expect(q.setSharpness(h, 0.3));
+    try std.testing.expectEqual(@as(?f32, 0.3), q.sharpness(h));
+    try q.setUpscaler(h, .{ .fsr2 = .balanced });
+    try std.testing.expectEqual(@as(?f32, 0.5), q.sharpness(h));
+    try std.testing.expect(q.setSharpness(h, 0.8));
+    try std.testing.expectEqual(@as(?f32, 0.8), q.sharpness(h));
+    try std.testing.expect(!q.setSharpness(h, 1.5));
+}
+
+test "rendergraph: quality: the temporal pass that is on gets the jitter, whatever the order in the graph" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    const r = try Rig.open(hero3d_path);
+    defer r.close();
+    const h = r.h();
+    try addAll(h);
+    try q.setUpscaler(h, .{ .fsr2 = .balanced });
+    const st = h.plan.steps[h.plan.history_step.?];
+    try std.testing.expect(st.data.fullscreen.fsr2);
+    try q.setAntialiasing(h, .taa);
+    const st2 = h.plan.steps[h.plan.history_step.?];
+    try std.testing.expect(st2.data.fullscreen.history);
+}
+
+test "rendergraph: quality: the graphs that already have some of the passes take the rest and every mode" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    const paths = [_][:0]const u8{ "examples/hero3d/hero3d_aa.zon", "examples/hero3d/hero3d_fsr2.zon", "examples/hero3d/hero3d_smaa.zon" };
+    for (paths) |path| {
+        const r = try Rig.open(path);
+        defer r.close();
+        const h = r.h();
+        try addAll(h);
+        try expectRoundTrip(h);
+        for ([_]q.Antialiasing{ .taa, .fxaa, .{ .smaa = .ultra }, .{ .msaa = 4 }, .none }) |mode| {
+            try q.setAntialiasing(h, mode);
+            try std.testing.expectEqualDeep(mode, q.antialiasing(h));
+            try expectNoWarnings(h);
+        }
+        for ([_]q.Upscaler{ .{ .render_scale = 0.6 }, .{ .fsr2 = .ultra_performance }, .off }) |mode| {
+            try q.setUpscaler(h, mode);
+            try std.testing.expectEqualDeep(mode, q.upscaler(h));
+            try expectNoWarnings(h);
+        }
+        try std.testing.expectEqual(@as(f32, 1), h.plan.render_scale);
+    }
+}
