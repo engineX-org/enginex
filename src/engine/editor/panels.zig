@@ -215,6 +215,8 @@ fn row(ed: *Editor, k: usize, leaf: bool, tree: bool) bool {
     if (is_prefab or is_node) c.igPushStyleColorImVec4(c.ImGuiCol_Text, prefab_col);
     const open = c.igTreeNodeEx(label.ptr, flags);
     if (is_prefab or is_node) c.igPopStyleColor();
+    // The row is the tree node plus its tag; a right click on either opens the row menu.
+    var menu_clicked = c.igIsItemClickedEx(c.ImGuiMouseButton_Right);
     _ = tree;
     // Drag an entity onto another to make it a child of it (it keeps its place in the world); hold
     // Alt (Option) to keep its local transform instead, so it moves with the new parent.
@@ -240,7 +242,13 @@ fn row(ed: *Editor, k: usize, leaf: bool, tree: bool) bool {
     if (doc.rowTag(it.e)) |tag| {
         c.igSameLine();
         ig.textColoredf(dim, "{s}", .{tag});
+        if (c.igIsItemClicked()) {
+            doc.select(it.sid);
+            viewport.focusEntity(ed, it.sid, c.igIsMouseDoubleClicked(0));
+        }
+        if (c.igIsItemClickedEx(c.ImGuiMouseButton_Right)) menu_clicked = true;
     }
+    if (menu_clicked) _ = c.igOpenPopup("row_menu", 0);
     if (ed.script_menu == it.sid) {
         // The scripted session opens the menu next to the row, as a right click there would.
         ed.script_menu = null;
@@ -248,7 +256,7 @@ fn row(ed: *Editor, k: usize, leaf: bool, tree: bool) bool {
         ig.io().*.MousePos = ig.v2(r.x + 70, r.y + 6);
         _ = c.igOpenPopup("row_menu", 0);
     }
-    if (c.igBeginPopupContextItemEx("row_menu", c.ImGuiPopupFlags_MouseButtonRight)) {
+    if (c.igBeginPopup("row_menu", 0)) {
         if (ed.script_close_menu) {
             ed.script_close_menu = false;
             c.igCloseCurrentPopup();
