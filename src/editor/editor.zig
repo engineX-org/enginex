@@ -618,4 +618,5 @@ fn postFrame(_: ?*anyopaque, shot: gfx.ShotTarget) void {
 test {
     _ = @import("tests.zig");
     if (profile.has3d) _ = @import("tests3d.zig");
+    _ = @import("quality_tests.zig");
 }

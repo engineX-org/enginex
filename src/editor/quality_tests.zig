@@ -1,0 +1,203 @@
+//! Editor tests of the Quality section of the Render Graph panel. The real section is drawn in a headless
+//! Dear ImGui context that is fed mouse events frame by frame: the tests open the lists, click options and
+//! "Add to graph", and check the graph afterwards. Names start with "editor:".
+const std = @import("std");
+const m = @import("../math.zig");
+const profile = @import("../profile.zig");
+const rg = @import("../rendergraph/rendergraph.zig");
+const ig = @import("ig.zig");
+const c = ig.c;
+const graph_panel = @import("graph_panel.zig");
+
+const alloc = std.testing.allocator;
+const q = rg.quality;
+const one_output = [_]m.Rect{m.Rect.r(0, 0, 1, 1)};
+
+const Rig = struct {
+    reg: rg.effects.Registry,
+    host: rg.host.Host,
+    ctx: *c.ImGuiContext,
+
+    fn open(path: [:0]const u8, source: ?[:0]const u8) !*Rig {
+        const r = try alloc.create(Rig);
+        errdefer alloc.destroy(r);
+        r.reg = rg.effects.Registry.withBuiltins();
+        var d: rg.schema.Diag = .{};
+        const src: rg.host.Source = if (source) |t| .{ .name = "render.zon", .embedded = t } else .{ .name = "render.zon", .path = path, .write = noWrite };
+        r.host = try rg.host.Host.init(alloc, &r.reg, src, &one_output, &d);
+        errdefer r.host.deinit();
+        ig.dpi_override = 1;
+        r.ctx = c.igCreateContext(null).?;
+        const io = ig.io();
+        io.*.IniFilename = null;
+        io.*.LogFilename = null;
+        io.*.DisplaySize = ig.v2(900, 700);
+        io.*.DeltaTime = 1.0 / 60.0;
+        io.*.BackendFlags |= c.ImGuiBackendFlags_RendererHasTextures;
+        for (0..3) |_| r.frame();
+        return r;
+    }
+
+    fn close(r: *Rig) void {
+        c.igDestroyContext(r.ctx);
+        ig.dpi_override = null;
+        r.host.deinit();
+        alloc.destroy(r);
+    }
+
+    fn frame(r: *Rig) void {
+        c.igNewFrame();
+        c.igSetNextWindowPos(ig.v2(0, 0), 0);
+        c.igSetNextWindowSize(ig.v2(600, 500), 0);
+        if (c.igBegin("Render Graph", null, c.ImGuiWindowFlags_NoSavedSettings)) graph_panel.quality(&r.host);
+        c.igEnd();
+        c.igEndFrame();
+    }
+
+    fn settle(r: *Rig) void {
+        r.frame();
+        r.frame();
+    }
+
+    fn click(r: *Rig, rect: [4]f32) void {
+        r.clickAt(rect, 0.4);
+    }
+
+    /// Clicks at `fx` of the width of `rect`.
+    fn clickAt(r: *Rig, rect: [4]f32, fx: f32) void {
+        const p = ig.v2(rect[0] + rect[2] * fx, rect[1] + rect[3] * 0.5);
+        c.ImGuiIO_AddMousePosEvent(ig.io(), p.x, p.y);
+        r.settle();
+        c.ImGuiIO_AddMouseButtonEvent(ig.io(), 0, true);
+        r.settle();
+        c.ImGuiIO_AddMouseButtonEvent(ig.io(), 0, false);
+        r.settle();
+    }
+
+    /// Opens list `list` (0 antialiasing, 1 upscaling), unless it is open.
+    fn openList(r: *Rig, list: usize) !void {
+        if (graph_panel.ui.q_option[list][0][2] > 0) return;
+        const rect = graph_panel.ui.q_combo[list];
+        try std.testing.expect(rect[2] > 0);
+        r.click(rect);
+        try std.testing.expect(graph_panel.ui.q_option[list][0][2] > 0);
+    }
+};
+
+fn noWrite(_: [:0]const u8, _: []const u8) bool {
+    return true;
+}
+
+const hero3d_path: [:0]const u8 = "examples/hero3d/hero3d.zon";
+
+test "editor: the Quality section sets the antialiasing, greys out a mode the graph lacks and adds it on request" {
+    if (!profile.has3d) return error.SkipZigTest;
+    const r = try Rig.open(hero3d_path, null);
+    defer r.close();
+    const h = &r.host;
+    const ui = &graph_panel.ui;
+    // hero3d starts with MSAA 4x.
+    try std.testing.expectEqualDeep(q.Antialiasing{ .msaa = 4 }, q.antialiasing(h));
+
+    // FXAA is in the graph: one click.
+    try r.openList(0);
+    try std.testing.expect(ui.q_option_on[0][1]);
+    r.click(ui.q_option[0][1]);
+    try std.testing.expectEqual(q.Antialiasing.fxaa, q.antialiasing(h));
+    try std.testing.expect(h.dirty);
+
+    // TAA is not: greyed, and a click on it changes nothing.
+    try r.openList(0);
+    const taa = 9;
+    try std.testing.expect(!ui.q_option_on[0][taa]);
+    try std.testing.expect(ui.q_add[0][taa][2] > 0);
+    r.clickAt(ui.q_option[0][taa], 0.95);
+    try std.testing.expectEqual(q.Antialiasing.fxaa, q.antialiasing(h));
+    try std.testing.expect(!q.has(h, .taa));
+    try r.openList(0);
+
+    // "Add to graph" puts the passes in; the option is selectable afterwards and the graph is unsaved.
+    r.click(ui.q_add[0][taa]);
+    try std.testing.expect(q.has(h, .taa));
+    try std.testing.expect(h.dirty);
+    try r.openList(0);
+    try std.testing.expect(ui.q_option_on[0][taa]);
+    try std.testing.expect(ui.q_add[0][taa][2] == 0);
+    r.click(ui.q_option[0][taa]);
+    try std.testing.expectEqual(q.Antialiasing.taa, q.antialiasing(h));
+    for (h.plan.warnings) |w| std.debug.print("{s}\n", .{w});
+    try std.testing.expectEqual(@as(usize, 0), h.plan.warnings.len);
+}
+
+test "editor: the Quality section's upscaling list drives FSR2 and the render scale, and Off restores the native size" {
+    if (!profile.has3d) return error.SkipZigTest;
+    const r = try Rig.open(hero3d_path, null);
+    defer r.close();
+    const h = &r.host;
+    const ui = &graph_panel.ui;
+
+    try r.openList(1);
+    // Off is always there; the others need passes.
+    try std.testing.expect(ui.q_option_on[1][0]);
+    try std.testing.expect(!ui.q_option_on[1][3]);
+    r.click(ui.q_add[1][3]);
+    try r.openList(1);
+    try std.testing.expect(ui.q_option_on[1][3]);
+    r.click(ui.q_option[1][3]);
+    try std.testing.expectEqual(q.Upscaler{ .fsr2 = .balanced }, q.upscaler(h));
+    try std.testing.expect(h.plan.render_scale < 0.6);
+    // MSAA went off with FSR2.
+    try std.testing.expectEqual(q.Antialiasing.none, q.antialiasing(h));
+
+    try r.openList(1);
+    r.click(ui.q_option[1][0]);
+    try std.testing.expectEqual(q.Upscaler.off, q.upscaler(h));
+    try std.testing.expectEqual(@as(f32, 1), h.plan.render_scale);
+
+    // Render scale: add, pick, and the slider is there.
+    try r.openList(1);
+    r.click(ui.q_add[1][1]);
+    try r.openList(1);
+    r.click(ui.q_option[1][1]);
+    try std.testing.expectEqual(@as(f32, 0.75), h.parsed.graph.render_scale);
+    try std.testing.expect(q.upscaler(h) == .render_scale);
+}
+
+test "editor: without compute shaders the FSR2 option stays greyed and cannot be added" {
+    if (!profile.has3d) return error.SkipZigTest;
+    const had = rg.plan.has_compute;
+    defer rg.plan.has_compute = had;
+    rg.plan.has_compute = false;
+    const r = try Rig.open(hero3d_path, null);
+    defer r.close();
+    const ui = &graph_panel.ui;
+    try r.openList(1);
+    try std.testing.expect(!ui.q_option_on[1][3]);
+    try std.testing.expect(ui.q_add[1][3][2] == 0);
+    r.clickAt(ui.q_option[1][3], 0.95);
+    try std.testing.expectEqual(q.Upscaler.off, q.upscaler(&r.host));
+}
+
+test "editor: a 2D game's Quality section offers FXAA only" {
+    const src: [:0]const u8 =
+        \\.{
+        \\    .layers = .{ .{ .name = "world" }, .{ .name = "hud" } },
+        \\    .targets = .{ .{ .name = "scene", .clear = .{ 0, 0, 0, 1 } } },
+        \\    .passes = .{
+        \\        .{ .name = "bg", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
+        \\        .{ .name = "fxaa", .kind = .{ .present = .{ .effect = "fxaa", .inputs = .{.{ .slot = "src", .target = "scene" }}, .layers = .{"hud"} } } },
+        \\    },
+        \\}
+    ;
+    const r = try Rig.open("", src);
+    defer r.close();
+    const ui = &graph_panel.ui;
+    try std.testing.expectEqual(q.Antialiasing.fxaa, q.antialiasing(&r.host));
+    try r.openList(0);
+    try std.testing.expect(ui.q_option[0][1][2] > 0);
+    try std.testing.expect(ui.q_option[0][2][2] == 0);
+    // No upscaling list.
+    try std.testing.expect(ui.q_combo[1][2] == 0);
+    r.click(ui.q_option[0][0]);
+    try std.testing.expectEqual(q.Antialiasing.none, q.antialiasing(&r.host));
+}
