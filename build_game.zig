@@ -467,6 +467,7 @@ fn addThreeD(b: *Build, eb: *Build, sh: *Flags, c: Config, mod: *Build.Module) v
     mod.addImport("cgltf", gltf_c.createModule());
     mod.addCSourceFile(.{ .file = eb.path("third_party/cgltf.c"), .flags = &.{ "-O2", "-fno-sanitize=undefined" } });
     addFsr2(b, eb, sh, mod);
+    addSmaa(b, eb, sh, mod, c);
 }
 
 const fsr2_passes = [_][]const u8{ "reconstruct_previous_depth", "depth_clip", "lock", "accumulate", "rcas", "compute_luminance_pyramid" };
@@ -492,6 +493,33 @@ fn addFsr2(b: *Build, eb: *Build, sh: *Flags, mod: *Build.Module) void {
             .imports = &.{.{ .name = "sokol", .module = sokol_mod }},
         });
         mod.addImport(b.fmt("shd_fsr2_{s}", .{name}), sm);
+    }
+}
+
+/// SMAA 1x (the `smaa` package, MIT): its shaders compiled with sokol-shdc from the wrapper in the
+/// package as `shd_smaa`, and the area and search textures as C arrays (`smaa_area`,
+/// `smaa_search`). Only 3D projects fetch the package.
+fn addSmaa(b: *Build, eb: *Build, sh: *Flags, mod: *Build.Module, c: Config) void {
+    const dep = eb.dependency("smaa", .{});
+    const sokol_mod = mod.import_table.get("sokol").?;
+    const run = eb.addRunFile(sh.shdc.?.path(shdcSubPath(eb)));
+    run.addArgs(&.{ "-l", "glsl410:metal_macos:hlsl5:spirv_vk", "-f", "sokol_zig", "--reflection", "--no-log-cmdline", "--input" });
+    run.addFileArg(dep.path("sokol/smaa.glsl"));
+    // The wrapper includes SMAA.hlsl; sokol-shdc reads it itself, so tell the cache.
+    run.addFileInput(dep.path("SMAA.hlsl"));
+    run.addArg("--output");
+    const out = run.addOutputFileArg("smaa.glsl.zig");
+    mod.addImport("shd_smaa", b.createModule(.{
+        .root_source_file = out,
+        .imports = &.{.{ .name = "sokol", .module = sokol_mod }},
+    }));
+    for ([_][]const u8{ "AreaTex", "SearchTex" }, [_][]const u8{ "smaa_area", "smaa_search" }) |header, name| {
+        const tc = b.addTranslateC(.{
+            .root_source_file = dep.path(eb.fmt("Textures/{s}.h", .{header})),
+            .target = c.target,
+            .optimize = c.optimize,
+        });
+        mod.addImport(name, tc.createModule());
     }
 }
 
