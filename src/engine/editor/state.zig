@@ -27,7 +27,10 @@ pub const Options = struct {
     /// A scripted session for screenshots (`--editor-shots=<dir>`): the window opens, the editor
     /// saves `editor_default.png`, selects `select` and saves `editor_selected.png`, moves it and
     /// saves `editor_moved.png`, selects `floor` for `editor_floor.png`, opens `prefab` in a tab for
-    /// `editor_prefab_tab.png`, then quits.
+    /// `editor_prefab_tab.png`, then `capsule` for `editor_capsule.png` (its Collider2D in the Inspector),
+    /// the right-click menu of `capsule` with Open scene open for `editor_menu.png`, and `sub_scene` in a
+    /// tab without and with its context for `editor_subscene_alone.png` and `editor_subscene_context.png`,
+    /// then quits.
     script: ?Script = null,
 };
 
@@ -38,6 +41,12 @@ pub const Script = struct {
     floor: u32 = 1,
     /// The prefab file opened in a tab for `editor_prefab_tab.png`.
     prefab: []const u8 = "prefabs/lantern.scene",
+    /// A scene id whose Collider2D is shown, and whose Hierarchy row gets the right-click menu.
+    capsule: u32 = 5,
+    /// A scene file below the main scene's, opened in a tab (it has a context scene).
+    sub_scene: []const u8 = "scenes/mine.scene",
+    /// A scene id of `sub_scene` the view is centred on (zoom 20%); 0 leaves the camera as it is.
+    sub_focus: u32 = 0,
 };
 
 pub const Hit = struct { sid: u32, z: i32, area: f32 };
@@ -139,6 +148,10 @@ pub const Editor = struct {
     status: [160:0]u8 = @splat(0),
     frame_no: u32 = 0,
     script_pos: ?Vec2 = null,
+    /// The scripted session opens the row menu of this entity, with Open scene open, then closes it.
+    script_menu: ?u32 = null,
+    script_submenu: bool = false,
+    script_close_menu: bool = false,
 
     pub const PathDialog = enum { none, save_as, save_selection };
 

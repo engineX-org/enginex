@@ -29,6 +29,8 @@ pub const host = @import("host.zig");
 pub const doc = @import("doc.zig");
 pub const fields = @import("fields.zig");
 pub const console = @import("console.zig");
+pub const id_check = @import("id_check.zig");
+pub const context = @import("context.zig");
 const state = @import("state.zig");
 const inspector = @import("inspector.zig");
 const panels = @import("panels.zig");
@@ -40,6 +42,7 @@ const graph_panel = @import("graph_panel.zig");
 pub const Host = host.Host;
 pub const SceneRefs = host.SceneRefs;
 pub const Rebuild = host.Rebuild;
+pub const ContextRequest = context.Request;
 pub const Shape = host.Shape;
 pub const ShapeKind = host.ShapeKind;
 pub const ShapeList = host.ShapeList;
@@ -232,7 +235,37 @@ fn runScript(e: *Editor) void {
         215 => tabs.open(e, sc.prefab),
         260 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor_prefab_tab.png", .{sc.dir}) catch return),
         265 => tabs.switchTo(e, 0),
-        290 => app.requestQuit(0),
+        // The capsule's two points have IDs of their own: the Inspector shows both.
+        270 => {
+            e.doc.select(sc.capsule);
+            e.scroll_hierarchy_to = sc.capsule;
+            viewport.frameSelected(e);
+            focus.finish(&e.cam, &e.cam_move);
+            @memcpy(e.inspector_scroll_to[0.."Collider2D".len], "Collider2D");
+        },
+        300 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor_capsule.png", .{sc.dir}) catch return),
+        // The right-click menu of the hero's row, with Open scene open.
+        305 => {
+            e.script_menu = sc.capsule;
+            e.script_submenu = true;
+        },
+        325 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor_menu.png", .{sc.dir}) catch return),
+        330 => e.script_close_menu = true,
+        // A sub-scene in a tab: exactly its file, then with its context.
+        340 => {
+            e.doc.setContextOn(false);
+            tabs.open(e, sc.sub_scene);
+        },
+        350 => if (sc.sub_focus != 0) {
+            e.cam.zoom = 0.2;
+            viewport.focusEntity(e, sc.sub_focus, false);
+            focus.finish(&e.cam, &e.cam_move);
+        },
+        385 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor_subscene_alone.png", .{sc.dir}) catch return),
+        390 => e.doc.setContextOn(true),
+        435 => gfx.requestScreenshot(std.fmt.bufPrint(&pb, "{s}/editor_subscene_context.png", .{sc.dir}) catch return),
+        440 => tabs.switchTo(e, 0),
+        465 => app.requestQuit(0),
         else => {},
     }
 }
@@ -384,6 +417,7 @@ fn toolbar(e: *Editor) void {
     _ = c.igCheckbox("Snap", &e.snap_always);
     c.igSameLine();
     _ = c.igCheckbox("Outlines", &e.show_outlines);
+    contextControls(e);
     c.igSameLine();
     c.igTextUnformatted("|");
     c.igSameLine();
@@ -398,6 +432,39 @@ fn toolbar(e: *Editor) void {
         c.igSameLine();
         ig.textColoredf(ig.v4(1, 0.82, 0.35, 1), "{s}", .{st});
     }
+}
+
+/// The context preview: a switch for all tabs, and a choice of scene when several instance the file.
+fn contextControls(e: *Editor) void {
+    const d = &e.doc;
+    const cands = d.contextCandidates(d.active_tab);
+    const none = cands.len == 0 or d.isPrefabTab();
+    c.igSameLine();
+    if (none) c.igBeginDisabled(true);
+    var on = d.context_on;
+    if (c.igCheckbox("Context", &on)) d.setContextOn(on);
+    if (c.igIsItemHovered(c.ImGuiHoveredFlags_AllowWhenDisabled)) {
+        var tb: [240]u8 = undefined;
+        const tip = if (d.tabContext()) |p|
+            ig.labelf(&tb, "The scene that instances this file, greyed out behind it: {s}. Not selectable, not in the Hierarchy, never saved.", .{p})
+        else
+            ig.labelf(&tb, "No scene instances this file, so there is no context to show.", .{});
+        c.igSetTooltip(tip.ptr);
+    }
+    if (cands.len > 1) {
+        c.igSameLine();
+        c.igSetNextItemWidth(150);
+        var pb: [96]u8 = undefined;
+        const cur = d.tabContext() orelse "(none)";
+        if (c.igBeginCombo("##context_scene", ig.labelf(&pb, "{s}", .{std.fs.path.basename(cur)}).ptr, 0)) {
+            for (cands) |p| {
+                var lb: [160]u8 = undefined;
+                if (c.igSelectableEx(ig.labelf(&lb, "{s}", .{p}).ptr, std.mem.eql(u8, p, cur), 0, ig.v2(0, 0))) e.report("context", d.setTabContext(p));
+            }
+            c.igEndCombo();
+        }
+    }
+    if (none) c.igEndDisabled();
 }
 
 fn dockHost(e: *Editor) void {

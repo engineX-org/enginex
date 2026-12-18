@@ -237,13 +237,25 @@ fn row(ed: *Editor, k: usize, leaf: bool, tree: bool) bool {
         doc.select(it.sid);
         viewport.focusEntity(ed, it.sid, c.igIsMouseDoubleClicked(0));
     }
-    if (is_prefab or is_node) {
+    if (doc.rowTag(it.e)) |tag| {
         c.igSameLine();
-        ig.textColoredf(dim, "{s}", .{if (is_node) "node" else "instance"});
+        ig.textColoredf(dim, "{s}", .{tag});
+    }
+    if (ed.script_menu == it.sid) {
+        // The scripted session opens the menu next to the row, as a right click there would.
+        ed.script_menu = null;
+        const r = c.igGetItemRectMin();
+        ig.io().*.MousePos = ig.v2(r.x + 70, r.y + 6);
+        _ = c.igOpenPopup("row_menu", 0);
     }
     if (c.igBeginPopupContextItemEx("row_menu", c.ImGuiPopupFlags_MouseButtonRight)) {
+        if (ed.script_close_menu) {
+            ed.script_close_menu = false;
+            c.igCloseCurrentPopup();
+        }
         doc.select(it.sid);
         const can = doc.editable();
+        openSceneMenu(ed, it.sid);
         if (!can) c.igBeginDisabled(true);
         if (c.igMenuItemEx("Rename", "F2", false, true)) beginRename(ed, it.e, it.sid);
         if (c.igMenuItemEx("Frame", "F", false, true)) viewport.focusEntity(ed, it.sid, true);
@@ -257,6 +269,30 @@ fn row(ed: *Editor, k: usize, leaf: bool, tree: bool) bool {
         c.igEndPopup();
     }
     return open;
+}
+
+/// Right click > Open scene: one entry per file behind the row (`Doc.sceneFilesOf`), each opening
+/// that file in its own tab. Not disabled while the game runs only because opening needs edit mode.
+fn openSceneMenu(ed: *Editor, sid: u32) void {
+    const doc = &ed.doc;
+    if (ed.script_submenu) {
+        ed.script_submenu = false;
+        _ = c.igOpenPopupID(c.igGetID("Open scene"), 0);
+    }
+    if (!c.igBeginMenu("Open scene")) return;
+    defer c.igEndMenu();
+    const files = doc.sceneFilesOf(sid) catch {
+        ig.textColoredf(dim, "no file", .{});
+        return;
+    };
+    var picked: ?usize = null;
+    for (files.slice(), 0..) |path, i| {
+        var lb: [200]u8 = undefined;
+        const here = std.mem.eql(u8, path, doc.activePath());
+        const label = ig.labelf(&lb, "{s}{s}###file{d}", .{ path, if (here) "  (this tab)" else "", i });
+        if (c.igMenuItemEx(label.ptr, null, false, doc.editable())) picked = i;
+    }
+    if (picked) |i| ed.report("open scene", tabs.openSceneOf(ed, sid, i));
 }
 
 // ---------------------------------------------------------------------------- assets

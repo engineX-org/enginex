@@ -56,7 +56,7 @@ pub fn install(w: *ecs.World) void {
 /// Lanterns light up when the hero comes near; a lit lantern becomes the respawn point.
 fn checkpoints(q: ecs.Query(.{ *comps.Checkpoint, comps.GlobalTransform2D }), gr: GameRes) void {
     const g = gr.get().g;
-    if (!g.in_play) return;
+    if (!g.in_play or !g.hasHero()) return;
     const at = g.heroPos();
     var it = q.chunks();
     while (it.next()) |ch| {
@@ -79,7 +79,7 @@ fn checkpoints(q: ecs.Query(.{ *comps.Checkpoint, comps.GlobalTransform2D }), gr
 fn hazards(gr: GameRes, phys: ecs.Res(physics.Physics2D)) void {
     const g = gr.get().g;
     if (!g.in_play) return;
-    const hr = g.hero();
+    const hr = g.heroOpt() orelse return;
     const box = hr.hurtRect();
     var hits: [1]ecs.Entity = undefined;
     if (phys.get().overlapBox(box.center(), box.size.scale(0.5), comps.hazard_mask, &hits) > 0) {
@@ -93,7 +93,7 @@ fn hazards(gr: GameRes, phys: ecs.Res(physics.Physics2D)) void {
 /// The relic and the ember vessel are taken by walking up to them.
 fn pickups(q: ecs.Query(.{ comps.Pickup, comps.GlobalTransform2D, comps.Sprite, ?comps.Bob }), gr: GameRes) void {
     const g = gr.get().g;
-    if (!g.in_play) return;
+    if (!g.in_play or !g.hasHero()) return;
     const at = g.heroPos();
     var it = q.chunks();
     while (it.next()) |ch| {
@@ -115,7 +115,7 @@ fn pickups(q: ecs.Query(.{ comps.Pickup, comps.GlobalTransform2D, comps.Sprite, 
 fn rocks(q: ecs.Query(.{ *comps.Rock, *Transform2D }), gr: GameRes, cmd: *ecs.Commands) void {
     const g = gr.get().g;
     const dt = q.world.dt;
-    const hr = g.hero();
+    const hr = g.heroOpt();
     var it = q.chunks();
     while (it.next()) |ch| {
         for (ch.entities(), ch.slice(comps.Rock), ch.slice(Transform2D)) |re, *r, *t| {
@@ -126,10 +126,10 @@ fn rocks(q: ecs.Query(.{ *comps.Rock, *Transform2D }), gr: GameRes, cmd: *ecs.Co
             r.vy = @min(r.vy + 2200.0 * dt, 1100.0);
             t.pos.y += r.vy * dt;
             const rr = m.Rect{ .pos = t.pos.sub(v2(r.r, r.r)), .size = v2(r.r * 2, r.r * 2) };
-            if (hr.hurtRect().intersects(rr)) {
+            if (hr != null and hr.?.hurtRect().intersects(rr)) {
                 const p = t.pos;
                 cmd.destroy(re);
-                hr.hurt(g, 1, p.x);
+                hr.?.hurt(g, 1, p.x);
                 g.dust(p, 6);
             } else if (g.isSolidPoint(t.pos.add(v2(0, r.r))) or t.pos.y > 45.0 * T) {
                 const p = t.pos.add(v2(0, r.r));

@@ -526,8 +526,8 @@ depends on the game). The game does not build entities, it finds them by compone
   `LookAhead`, `Confiner` with its `regions` and `limits` as data in pixels (they replace the old
   `CameraRegion` entities, whose order mattered) and `Shake`. `Game` looks the cameras up by name.
   Entity references cannot cross scene files, so the rig lives in `stage.scene` with the hero.
-- A scene that has no hero (an editor tab on `outpost.scene`, a prefab tab) gets `stage.scene`
-  instantiated without scene ids, so the game keeps running and the editor never saves it.
+- A scene that has no hero or camera rig (an editor tab on `outpost.scene`, a prefab tab) is left as it
+  is: the hero's systems, the HUD and the camera work are skipped, and a test loads each sub-scene alone.
 - Lanterns, lamps, crystals and the vessel are prefab trees that own their lights (`prefabs/lantern.scene`,
   `prop_lamp`, `prop_support`, `prop_glow`, `crystal`, `vessel`); the lantern's `Checkpoint.light` is its
   child node.
@@ -878,7 +878,7 @@ goes back.
 |---|---|
 | Scene | A tab bar (below) over the world, seen through the game's render graph, with an editor camera (middle mouse or Space and left drag pans, the wheel zooms at the cursor, F frames the selection), a grid, outlines of colliders and triggers, click to select (click again on the same spot to cycle through what lies there), drag to move. Hold Ctrl (Cmd) to snap to the grid; the step is in the toolbar |
 | Game | What the game's camera shows, with its HUD, drawn for the size of the panel |
-| Hierarchy | Entities that have a scene id, as a tree by `ChildOf`; instances of scene files are marked `instance`, their nodes `node`. Drag a row onto another to make it a child (it keeps its place in the world); hold Alt (Option) to keep its local transform, so it moves with the new parent; drop on the empty space to take it out of its parent. One undo step each. A click selects and pans the Scene view to the entity (about 0.15 s, zoom kept); a double click or F also zooms to fit its sprite, collider or area (an entity with no extent is centred on its `Transform2D`). Rename (F2 or the context menu), duplicate (Ctrl+D), delete (Del), create, drop a scene |
+| Hierarchy | Entities that have a scene id, as a tree by `ChildOf`; instances of scene files are marked `instance`, an instance nested in another file's tree shows its file name (`hero.scene`), other nodes `node`. Right click any row, Open scene: one entry per file behind it (the file that defines it, the files that hold or layer on it, then the tab's file), each opening in its own tab. Drag a row onto another to make it a child (it keeps its place in the world); hold Alt (Option) to keep its local transform, so it moves with the new parent; drop on the empty space to take it out of its parent. One undo step each. A click selects and pans the Scene view to the entity (about 0.15 s, zoom kept); a double click or F also zooms to fit its sprite, collider or area (an entity with no extent is centred on its `Transform2D`). Rename (F2 or the context menu), duplicate (Ctrl+D), delete (Del), create, drop a scene |
 | Inspector | Every registered component of the selection, from the registry's `Field` tree: ints, floats, bools, enums, `Vec2`, colours, rectangles, arrays, optionals, nested structs, strings, entity pickers. Hints (`min`, `max`, `step`) apply. A field that overrides its prefab is drawn bold with an R button that reverts it. Components the game derives are read-only. Add and remove components |
 | Assets | The `.scene` and style files below the source directory (listed through `fileio.listFiles`); drag a scene into the Scene view or the Hierarchy to instance it (at the drop position in the Scene view), double click to open it in a tab, double click a style to edit it in the Style panel |
 | Style | The style file chosen in the Assets panel: its fields, Save and Revert |
@@ -921,15 +921,14 @@ memory, so it works whatever the game's source is. All of it is undoable.
 Every open file has a tab over the Scene view (double click a `.scene` in Assets, or Open in the
 Inspector). The game has one world, so only the active tab's entities exist; the other tabs keep
 their scene as text, with their own undo history, selection and camera. Switching rebuilds the game
-from the other tab's text. A tab whose scene has no hero gets `stage.scene` (see "The game on the ECS").
+from the other tab's text. A tab shows exactly its file: the editor adds nothing to it. Courier's systems and drawing skip the hero and camera work when the scene has none (a sub-scene like `mine.scene` opened alone), and the editor camera is used.
 
 - A scene file (entities with `.id`) opens as the scene: Ctrl+S writes it like the main scene.
 - A prefab file opens as one instance of itself in an empty scene (`prefab_root_id`, scene id 1).
   Edits are overrides on that instance; Ctrl+S folds them into the file with
   `scene.applyToPrefab`, then the game is built again from the files, so every instance in the
   other tabs shows the new prefab when you switch to it. Nodes of a prefab cannot be added or
-  deleted this way (that needs the prefab text), and Courier's own hero and background are drawn in
-  every tab because they belong to the game, not the scene.
+  deleted this way (that needs the prefab text).
 - The Inspector shows Apply to scene file and Revert to scene file on an instance (Revert keeps the
   position and is one undo step). Both, and Ctrl+S in a prefab tab, refuse with a console error when
   the prefab file (or one it is layered on) changed on disk after the scene loaded it, because
@@ -939,6 +938,23 @@ from the other tab's text. A tab whose scene has no hero gets `stage.scene` (see
   an expandable Style section with the style's fields (colours as pickers); editing it redraws the
   terrain at once, undoes, and is written by Ctrl+S next to the scene, in canonical form. Courier
   rebuilds the scene when the edit ends because outlines and tufts depend on the style.
+
+### Context preview
+
+A scene tab can show the scene that instances its file, greyed out behind it, like Unity's prefab
+mode environment: `mine.scene` opens with `chapter1.scene` around it. The context is not part of the
+tab: it is not in the Hierarchy, cannot be picked, is never saved, and the instances of the edited file
+inside it are left out. It is placed so the edited file sits where it does in the parent (the offset of
+the instance's root from the file's root is undone). The toolbar's Context switch turns it on or off
+for all tabs, and a menu picks the scene when several instance the file. The default is the first
+scene found that has `.prefab = "<file>"`, the editor's main scene first. The main scene and prefab tabs
+have none. The Game view shows it too.
+
+The document hands the text to the game (`Host.context`, game method `editorContext(g, ?ContextRequest)`);
+the game builds it in a world of its own and draws it behind everything else, using
+`editor.context.leaveOut(world, prefabs, req.hide)`, which returns the offset. Courier does it in
+`editor_context.zig` and draws only terrain, hazards, backdrops and sprites. A game without
+`editorContext` has no context preview.
 
 ### Opting in
 
@@ -1001,8 +1017,13 @@ Without `editorShapes` an entity shows as a point at its `Transform2D`.
 - Screenshots (`gfx.requestScreenshot`) of an editor frame capture the whole
   window (Metal and GL).
   `--editor-shots=<dir> --editor-select=<id>` plays a short scripted session and
-  saves five: default, selected, moved, a floor with its style (`--editor-floor=<id>`) and a prefab
-  tab (`--editor-prefab=<path>`).
+  saves nine: default, selected, moved, a floor with its style (`--editor-floor=<id>`), a prefab
+  tab (`--editor-prefab=<path>`), the Inspector on a capsule collider (`--editor-capsule=<id>`), the row
+  menu of that entity with Open scene open, and a sub-scene tab (`--editor-subscene=<file>`, centred
+  with `--editor-subfocus=<id>`) without and with its context.
+- Inspector widgets. Every widget has an ID of its own (a struct, union payload, array element or
+  optional payload pushes one); `editor.id_check.run(gpa, &registry)` draws every component headless
+  and counts duplicates. Courier's tests, `hero3d --editor-ids` and the editor tests call it.
 - Optionals, unions and sparse enums are edited through accessors the registry generates in `Field` (`opt`, `un`, `values`), not by layout.
 - Limits: slices cannot be resized, a node of a
   prefab tree cannot be

@@ -106,6 +106,27 @@ pub const Tab = struct {
     redo: std.ArrayList(Command) = .empty,
     selected: ?u32 = null,
     dirty: bool = false,
+    /// The scenes that instance this file, found when the tab opened (`context_candidates`), and the
+    /// one drawn greyed out around it; null for none.
+    candidates: FileList = .{},
+    context: ?[]const u8 = null,
+};
+
+/// A short list of file paths.
+pub const FileList = struct {
+    items: [16][]const u8 = undefined,
+    len: usize = 0,
+
+    pub fn slice(l: *const FileList) []const []const u8 {
+        return l.items[0..l.len];
+    }
+
+    pub fn add(l: *FileList, path: []const u8) void {
+        for (l.slice()) |p| if (std.mem.eql(u8, p, path)) return;
+        if (l.len == l.items.len) return;
+        l.items[l.len] = path;
+        l.len += 1;
+    }
 };
 
 /// The scene id of the one instance in a prefab tab.
@@ -140,6 +161,10 @@ pub const Doc = struct {
     active_tab: usize = 0,
     /// A prefab or style file was written: the next rebuild reads the files again.
     files_changed: bool = false,
+    /// Whether tabs show their context scene (the toolbar's Context switch).
+    context_on: bool = true,
+    /// A context scene is with the game now.
+    context_applied: bool = false,
     /// Scene files this document wrote (a selection saved as a scene), served before the game's
     /// source so the next rebuild sees them whether or not the source is the disk.
     written: std.ArrayList(scene.EmbeddedFile) = .empty,
@@ -158,6 +183,10 @@ pub const Doc = struct {
     }
 
     pub fn deinit(d: *Doc) void {
+        if (d.context_applied) {
+            if (d.host.context) |f| f(d.host.ctx, null);
+            d.context_applied = false;
+        }
         d.written.deinit(d.gpa);
         d.clearStack(&d.undo_stack);
         d.clearStack(&d.redo_stack);
@@ -999,6 +1028,47 @@ pub const Doc = struct {
         }
     }
 
+    // ------------------------------------------------------------------ the files behind an entity
+
+    /// Every file that shapes entity `sid`: the file that defines its node, the files layered on it
+    /// (the scene or prefab that holds it, variants over it), innermost first, and the active tab's
+    /// file last (the file the entity is listed in). A plain entity has just the tab's file. Paths
+    /// belong to the prefab cache or the document, and stay valid until the next rebuild.
+    pub fn sceneFilesOf(d: *Doc, sid: u32) Error!FileList {
+        const e = d.entity(sid) orelse return error.NoSuchEntity;
+        var out: FileList = .{};
+        const chain = scene.chainOf(d.world(), d.refs().prefabs, e) catch &.{};
+        for (chain) |p| out.add(p);
+        out.add(d.activePath());
+        return out;
+    }
+
+    /// The command behind the Hierarchy's Open scene menu: opens the `index`th file of
+    /// `sceneFilesOf(sid)` in its own tab (or switches to its tab). Returns the tab's index.
+    pub fn openSceneOf(d: *Doc, sid: u32, index: usize) Error!usize {
+        const files = try d.sceneFilesOf(sid);
+        if (index >= files.len) return error.NoSuchTab;
+        return d.openTab(files.items[index]);
+    }
+
+    /// What the Hierarchy writes next to a row: null for an entity that is not from a scene file,
+    /// "instance" for the root of an instance, the file's name ("hero.scene") for an instance nested
+    /// in another file's tree, "node" for any other node of an instance.
+    pub fn rowTag(d: *Doc, e: Entity) ?[]const u8 {
+        const w = d.world();
+        if (w.has(scene.PrefabLink, e)) return "instance";
+        if (!w.has(scene.PrefabChild, e)) return null;
+        const nr = (scene.nodeOf(w, d.refs().prefabs, e) catch return "node") orelse return "node";
+        const mine = nr.node.sources;
+        const root = nr.template.nodes[0].sources;
+        // The files this node has beyond what the whole instance has: the nested prefab it comes from.
+        var common: usize = 0;
+        while (common < mine.len and common < root.len and std.mem.eql(u8, mine[mine.len - 1 - common], root[root.len - 1 - common])) common += 1;
+        const own = mine[0 .. mine.len - common];
+        if (own.len == 0 or nr.node.key.len != 1) return "node";
+        return std.fs.path.basename(own[own.len - 1]);
+    }
+
     // ------------------------------------------------------------------ tabs
 
     fn ensureTabs(d: *Doc) Error!void {
@@ -1065,7 +1135,12 @@ pub const Doc = struct {
         };
         errdefer d.gpa.free(text);
         const owned = try d.pool.allocator().dupe(u8, path);
-        try d.tabs.append(d.gpa, .{ .path = owned, .kind = kind, .text = text, .selected = if (kind == .prefab) prefab_root_id else null });
+        var tab: Tab = .{ .path = owned, .kind = kind, .text = text, .selected = if (kind == .prefab) prefab_root_id else null };
+        if (kind == .scene) {
+            tab.candidates = d.findContexts(owned);
+            if (tab.candidates.len > 0) tab.context = tab.candidates.items[0];
+        }
+        try d.tabs.append(d.gpa, tab);
         const idx = d.tabs.items.len - 1;
         d.switchTab(idx) catch |err| {
             // Not open after all.
@@ -1109,6 +1184,91 @@ pub const Doc = struct {
         if (d.selected) |s| {
             if (d.entity(s) == null) d.selected = null;
         }
+        d.applyContext();
+    }
+
+    // ------------------------------------------------------------------ context preview
+
+    /// The scene files that instance `path` (`.prefab = "<path>"`), the first tab's scene first. Their
+    /// paths belong to the document. Not for every frame: it reads the scene files.
+    fn findContexts(d: *Doc, path: []const u8) FileList {
+        var out: FileList = .{};
+        var needle_buf: [300]u8 = undefined;
+        const needle = std.fmt.bufPrint(&needle_buf, ".prefab = \"{s}\"", .{path}) catch return out;
+        var files: std.ArrayList([]u8) = .empty;
+        defer {
+            for (files.items) |f| d.gpa.free(f);
+            files.deinit(d.gpa);
+        }
+        fileio.listFiles(d.gpa, d.opts.source_dir, ".scene", &files) catch {};
+        // The scene the editor was started on comes first, then the others by name.
+        const main = d.tabPath(0);
+        var order: std.ArrayList([]const u8) = .empty;
+        defer order.deinit(d.gpa);
+        order.append(d.gpa, main) catch return out;
+        for (files.items) |f| order.append(d.gpa, f) catch return out;
+        for (order.items) |f| {
+            if (std.mem.eql(u8, f, path)) continue;
+            const bytes = d.refs().prefabs.source.read(d.gpa, f) orelse continue;
+            defer d.gpa.free(bytes);
+            if (std.mem.indexOf(u8, bytes, needle) == null) continue;
+            if (scene.fileKind(d.gpa, bytes) != .scene) continue;
+            const owned = d.pool.allocator().dupe(u8, f) catch return out;
+            out.add(owned);
+        }
+        return out;
+    }
+
+    /// The scenes tab `i` can show as its context.
+    pub fn contextCandidates(d: *const Doc, i: usize) []const []const u8 {
+        if (i >= d.tabs.items.len) return &.{};
+        return d.tabs.items[i].candidates.slice();
+    }
+
+    /// The context scene of the active tab (whether shown or not), or null.
+    pub fn tabContext(d: *const Doc) ?[]const u8 {
+        if (d.active_tab >= d.tabs.items.len) return null;
+        return d.tabs.items[d.active_tab].context;
+    }
+
+    /// Turns the context preview on or off for all tabs.
+    pub fn setContextOn(d: *Doc, on: bool) void {
+        d.context_on = on;
+        d.applyContext();
+    }
+
+    /// Chooses the context scene of the active tab (one of `contextCandidates`), or none.
+    pub fn setTabContext(d: *Doc, path: ?[]const u8) Error!void {
+        if (d.active_tab >= d.tabs.items.len) return error.NoSuchTab;
+        const t = &d.tabs.items[d.active_tab];
+        if (path) |p| {
+            var found: ?[]const u8 = null;
+            for (t.candidates.slice()) |c| {
+                if (std.mem.eql(u8, c, p)) found = c;
+            }
+            t.context = found orelse return error.NoSuchTab;
+        } else t.context = null;
+        d.applyContext();
+    }
+
+    /// Hands the game the context of the active tab, or takes it away.
+    fn applyContext(d: *Doc) void {
+        const f = d.host.context orelse return;
+        const want: ?[]const u8 = if (d.context_on and d.tabKind(d.active_tab) == .scene) d.tabContext() else null;
+        const path = want orelse {
+            if (d.context_applied) f(d.host.ctx, null);
+            d.context_applied = false;
+            return;
+        };
+        const bytes = d.refs().prefabs.source.read(d.gpa, path) orelse {
+            console.warn("{s}: context scene not found", .{path});
+            if (d.context_applied) f(d.host.ctx, null);
+            d.context_applied = false;
+            return;
+        };
+        defer d.gpa.free(bytes);
+        f(d.host.ctx, .{ .bytes = bytes, .hide = d.activePath(), .path = path });
+        d.context_applied = true;
     }
 
     /// Closes tab `i` (not the first). Unsaved edits of the tab are dropped.

@@ -12,6 +12,8 @@ const host_mod = @import("host.zig");
 const doc_mod = @import("doc.zig");
 const fields = @import("fields.zig");
 const focus = @import("focus.zig");
+const editor_ids = @import("id_check.zig");
+const context_mod = @import("context.zig");
 
 const alloc = std.testing.allocator;
 const Entity = ecs.Entity;
@@ -58,6 +60,25 @@ const Gizmo = struct {
     flag: ?bool = null,
     kind: ?Sparse = null,
     shape: Shape = .none,
+};
+
+/// Nested unions, optionals and arrays: the payload widgets of one field must not share an ID.
+const Capsule = struct { a: Vec2 = .{}, b: Vec2 = .{}, radius: f32 = 8 };
+const Inner = union(enum) { left: Vec2, right: Vec2 };
+const Body = union(enum) {
+    box: Vec2,
+    circle: f32,
+    capsule: Capsule,
+    pair: struct { x: ?Vec2 = null, y: ?Vec2 = null },
+    nested: Inner,
+};
+const Deep = struct {
+    body: Body = .{ .box = .{} },
+    extra: ?Body = null,
+    twin: ?Capsule = null,
+    grid: [3]Vec2 = @splat(.{}),
+    bodies: [2]Body = @splat(.{ .circle = 1 }),
+    mode: LampMode = .soft,
 };
 
 var reg_storage: scene.Registry = undefined;
@@ -121,7 +142,33 @@ const cluster_scene: [:0]const u8 =
     \\
 ;
 
+/// A tree with a nested prefab (the torch) and a plain node; `rig` nests the desk in its turn.
+const desk_prefab: [:0]const u8 =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .local = 1, .name = "desk", .components = .{ .Transform2D = .{} } },
+    \\        .{ .local = 2, .prefab = "prefabs/torch.scene", .components = .{ .ChildOf = .{ .parent = 1 } } },
+    \\        .{ .local = 3, .name = "shelf", .components = .{ .Transform2D = .{ .pos = .{ 4, 4 } }, .ChildOf = .{ .parent = 1 }, .Lamp = .{ .energy = 2, .label = "shelf" } } },
+    \\    },
+    \\}
+    \\
+;
+
+const rig_prefab: [:0]const u8 =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .local = 1, .name = "rig", .components = .{ .Transform2D = .{} } },
+    \\        .{ .local = 2, .prefab = "prefabs/desk.scene", .components = .{ .ChildOf = .{ .parent = 1 } } },
+    \\    },
+    \\}
+    \\
+;
+
 const prefab_files = [_]scene.EmbeddedFile{
+    .{ .path = "prefabs/desk.scene", .bytes = desk_prefab },
+    .{ .path = "prefabs/rig.scene", .bytes = rig_prefab },
     .{ .path = "prefabs/torch.scene", .bytes = torch_prefab },
     .{ .path = "scenes/cluster.scene", .bytes = cluster_scene },
     .{ .path = "styles/floor.style", .bytes = floor_style },
@@ -186,6 +233,14 @@ const Game = struct {
     finalized: u32 = 0,
     reloads: u32 = 0,
     played: u32 = 0,
+    /// The context scene the document handed over (`editorContext`): its path, the file it leaves out
+    /// and the length of its text; `ctx_on` is false after the document took it back.
+    ctx_on: bool = false,
+    ctx_path: [64]u8 = undefined,
+    ctx_path_len: usize = 0,
+    ctx_hide: [64]u8 = undefined,
+    ctx_hide_len: usize = 0,
+    ctx_bytes: usize = 0,
 
     fn create(g: *Game, text: []const u8) !void {
         g.world = try ecs.World.init(alloc, .{ .threads = 0 });
@@ -258,6 +313,18 @@ const Game = struct {
     }
     pub fn editorPlay(g: *Game) void {
         g.played += 1;
+    }
+    pub fn editorContext(g: *Game, req: ?context_mod.Request) void {
+        const r = req orelse {
+            g.ctx_on = false;
+            return;
+        };
+        g.ctx_on = true;
+        g.ctx_path_len = r.path.len;
+        @memcpy(g.ctx_path[0..r.path.len], r.path);
+        g.ctx_hide_len = r.hide.len;
+        @memcpy(g.ctx_hide[0..r.hide.len], r.hide);
+        g.ctx_bytes = r.bytes.len;
     }
 };
 
@@ -1045,4 +1112,166 @@ test "editor: a selection that points across its edge is not saved as a scene" {
     try f.expectText(scene_text);
     try std.testing.expectError(error.BadPath, f.doc.saveSelectionAsScene(2, "prefabs/lamp"));
     try std.testing.expectError(error.NoSuchEntity, f.doc.saveSelectionAsScene(77, "prefabs/x.scene"));
+}
+
+test "editor: no two widgets of the Inspector share an ID" {
+    // The registry of the tests above plus nested unions, optionals and arrays: a union's payload
+    // with two Vec2 fields (a capsule) used to give both one ID.
+    const reg = scene.Registry.init(.{ Transform2D, ChildOf, Lamp, Wall, Switch, Gizmo, Deep });
+    const r = try editor_ids.run(alloc, &reg);
+    if (r.duplicates > 0) std.debug.print("duplicate widget ID: {s}\n", .{r.firstText()});
+    try std.testing.expectEqual(@as(u32, 0), r.duplicates);
+    try std.testing.expectEqual(@as(usize, 7), r.components);
+    try std.testing.expect(r.frames > r.components);
+}
+
+/// The scene id of the entity called `name` (the first), 0 when there is none.
+fn sidNamed(f: *Fixture, name: []const u8) u32 {
+    var q = f.game.world.query(.{ scene.Name, scene.SceneId }).chunks();
+    while (q.next()) |ch| {
+        for (ch.slice(scene.Name), ch.slice(scene.SceneId)) |n, sid| if (std.mem.eql(u8, n.str, name)) return sid.id;
+    }
+    return 0;
+}
+
+fn expectFiles(f: *Fixture, sid: u32, want: []const []const u8) !void {
+    const files = try f.doc.sceneFilesOf(sid);
+    try std.testing.expectEqual(want.len, files.len);
+    for (want, files.slice()) |w, g| try std.testing.expectEqualStrings(w, g);
+}
+
+fn nodeSid(f: *Fixture, root: u32, node: u32) u32 {
+    var q = f.game.world.query(.{ scene.PrefabChild, scene.SceneId }).chunks();
+    const re = f.doc.entity(root).?;
+    while (q.next()) |ch| {
+        for (ch.slice(scene.PrefabChild), ch.slice(scene.SceneId)) |pc, sid| if (pc.root.eql(re) and pc.node == node) return sid.id;
+    }
+    return 0;
+}
+
+test "editor: every row names the scene files behind it and Open scene opens each in a tab" {
+    var f = try Fixture.initDisk();
+    defer f.deinit();
+    const rig = try f.doc.instantiatePrefab("prefabs/rig.scene", .{ .x = 0, .y = 0 });
+    // rig tree: node 0 rig, 1 desk (nested prefab), 2 its torch, 3 its shelf
+    const desk = nodeSid(&f, rig, 1);
+    const torch = nodeSid(&f, rig, 2);
+    const shelf = nodeSid(&f, rig, 3);
+    try std.testing.expect(desk != 0 and torch != 0 and shelf != 0);
+
+    // Row tags: an instance, a nested instance by its file name, nodes inside keep "node".
+    try std.testing.expectEqualStrings("instance", f.doc.rowTag(f.doc.entity(rig).?).?);
+    try std.testing.expectEqualStrings("desk.scene", f.doc.rowTag(f.doc.entity(desk).?).?);
+    try std.testing.expectEqualStrings("node", f.doc.rowTag(f.doc.entity(torch).?).?);
+    try std.testing.expectEqualStrings("node", f.doc.rowTag(f.doc.entity(shelf).?).?);
+    try std.testing.expect(f.doc.rowTag(f.doc.entity(2).?) == null); // a plain entity
+
+    // The files behind a row: the file that defines the node, what holds it, then the tab.
+    try expectFiles(&f, 2, &.{"scenes/t.scene"});
+    try expectFiles(&f, rig, &.{ "prefabs/rig.scene", "scenes/t.scene" });
+    try expectFiles(&f, desk, &.{ "prefabs/desk.scene", "prefabs/rig.scene", "scenes/t.scene" });
+    try expectFiles(&f, shelf, &.{ "prefabs/desk.scene", "prefabs/rig.scene", "scenes/t.scene" });
+    try expectFiles(&f, 3, &.{ "prefabs/torch.scene", "scenes/t.scene" });
+
+    // The deepest node of the rig lives in torch.scene: Open scene on it opens that file in a tab.
+    const idx = try f.doc.openSceneOf(torch, 0);
+    try std.testing.expectEqual(@as(usize, 1), idx);
+    try std.testing.expectEqualStrings("prefabs/torch.scene", f.doc.activePath());
+    // Another file of the same row opens another tab; opening one again switches to it.
+    try f.doc.switchTab(0);
+    try std.testing.expectEqual(@as(usize, 2), try f.doc.openSceneOf(torch, 1));
+    try std.testing.expectEqualStrings("prefabs/desk.scene", f.doc.activePath());
+    try f.doc.switchTab(0);
+    try std.testing.expectEqual(@as(usize, 1), try f.doc.openSceneOf(torch, 0));
+    try std.testing.expectEqual(@as(usize, 3), f.doc.tabCount());
+    try f.doc.switchTab(0);
+    try std.testing.expectError(error.NoSuchTab, f.doc.openSceneOf(torch, 9));
+}
+
+test "editor: saving a scene opened from the Hierarchy updates its instances except overridden fields" {
+    var f = try Fixture.initDisk();
+    defer f.deinit();
+    const rig = try f.doc.instantiatePrefab("prefabs/rig.scene", .{ .x = 0, .y = 0 });
+    const shelf = nodeSid(&f, rig, 3);
+    // The rig instance overrides the shelf's label and nothing else.
+    try f.doc.setField(shelf, "Lamp", "label", "mine");
+    try f.doc.closeEdit();
+
+    // Open scene > the desk (the file that defines the shelf), edit the shelf there, save.
+    _ = try f.doc.openSceneOf(shelf, 0);
+    try std.testing.expectEqualStrings("prefabs/desk.scene", f.doc.activePath());
+    const in_tab = nodeSid(&f, prefab_root, 2);
+    try std.testing.expect(in_tab != 0);
+    try f.doc.setField(in_tab, "Lamp", "energy", @as(f32, 5));
+    try f.doc.setField(in_tab, "Lamp", "label", "desk edit");
+    try f.doc.save();
+    const file = try readDisk("prefabs/desk.scene");
+    defer fileio.alloc.free(file);
+    try std.testing.expect(std.mem.indexOf(u8, file, ".energy = 5") != null);
+
+    // Back in the scene the instance follows the file, except the field it overrides.
+    try f.doc.switchTab(0);
+    const shelf2 = nodeSid(&f, rig, 3);
+    try std.testing.expectEqual(@as(f32, 5), try f.doc.getField(f32, shelf2, "Lamp", "energy"));
+    try std.testing.expectEqualStrings("mine", try f.doc.getString(shelf2, "Lamp", "label"));
+}
+
+const prefab_root = doc_mod.prefab_root_id;
+
+test "editor: a sub-scene's tab shows its parent scene as a context that the document hands to the game and never saves" {
+    var f = try Fixture.initDisk();
+    defer f.deinit();
+    // The scene instances cluster.scene, at (640, 480); the file is on disk for the search.
+    const inst = try f.doc.instantiatePrefab("scenes/cluster.scene", .{ .x = 640, .y = 480 });
+    try f.doc.save();
+    const parent_text = try f.text();
+    defer alloc.free(parent_text);
+    try std.testing.expect(!f.game.ctx_on);
+
+    _ = try f.doc.openTab("scenes/cluster.scene");
+    try std.testing.expectEqualStrings("scenes/t.scene", f.doc.tabContext().?);
+    try std.testing.expect(f.game.ctx_on);
+    try std.testing.expectEqualStrings("scenes/t.scene", f.game.ctx_path[0..f.game.ctx_path_len]);
+    try std.testing.expectEqualStrings("scenes/cluster.scene", f.game.ctx_hide[0..f.game.ctx_hide_len]);
+    try std.testing.expectEqual(parent_text.len, f.game.ctx_bytes);
+    // The tab is exactly its file: two entities, the context's are in no list of the document.
+    try std.testing.expectEqual(@as(usize, 2), f.game.loaded.entities.len);
+    var items: std.ArrayList(Doc.Item) = .empty;
+    defer items.deinit(alloc);
+    try f.doc.list(&items);
+    try std.testing.expectEqual(@as(usize, 2), items.items.len);
+
+    // The switch turns it off and on; the main scene and a prefab tab have none.
+    f.doc.setContextOn(false);
+    try std.testing.expect(!f.game.ctx_on);
+    f.doc.setContextOn(true);
+    try std.testing.expect(f.game.ctx_on);
+    try f.doc.switchTab(0);
+    try std.testing.expect(!f.game.ctx_on);
+    _ = try f.doc.openTab("prefabs/torch.scene");
+    try std.testing.expect(!f.game.ctx_on);
+    try f.doc.switchTab(1);
+    try std.testing.expect(f.game.ctx_on);
+    try f.doc.setTabContext(null);
+    try std.testing.expect(!f.game.ctx_on);
+    try std.testing.expectError(error.NoSuchTab, f.doc.setTabContext("scenes/nowhere.scene"));
+    try f.doc.setTabContext("scenes/t.scene");
+    try std.testing.expect(f.game.ctx_on);
+
+    // Saving the tab writes that file and no byte of the context.
+    try f.doc.setField(2, "Lamp", "energy", @as(f32, 8));
+    try f.doc.save();
+    const after = try readDisk("scenes/t.scene");
+    defer fileio.alloc.free(after);
+    try std.testing.expectEqualStrings(parent_text, after);
+
+    // `leaveOut` on the parent's world: the instance and its nodes go, and the offset says where the
+    // file's root sits in the parent (the instance at 640,480; the file puts the root at 10,10).
+    try f.doc.switchTab(0);
+    const before = f.game.world.entityCount();
+    const off = context_mod.leaveOut(&f.game.world, &f.game.prefabs, "scenes/cluster.scene");
+    try std.testing.expectEqual(@as(f32, 630), off.x);
+    try std.testing.expectEqual(@as(f32, 470), off.y);
+    try std.testing.expectEqual(before - 2, f.game.world.entityCount());
+    _ = inst;
 }

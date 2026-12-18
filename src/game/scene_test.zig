@@ -405,3 +405,12 @@ test "scene: Courier's levels load and unload as scenes of their own" {
     scenes.unloadAll();
     try std.testing.expectEqual(@as(usize, 0), w.entityCount());
 }
+
+test "scene: the Inspector draws every Courier component with a unique ID per widget" {
+    // Headless Dear ImGui: Collider2D.shape = capsule has two Vec2 payload fields, which once shared an ID.
+    if (comptime !e.build_options.editor) return error.SkipZigTest;
+    const r = try e.editor.id_check.run(alloc, types.registry());
+    if (r.duplicates > 0) std.debug.print("duplicate widget ID: {s}\n", .{r.firstText()});
+    try std.testing.expectEqual(@as(u32, 0), r.duplicates);
+    try std.testing.expect(r.components > 20);
+}
