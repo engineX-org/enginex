@@ -1,25 +1,156 @@
 //! The context preview of a tab: the scene that instances the file being edited, drawn greyed out
-//! around it, as Unity shows a prefab's environment. The document hands a game the text of the
-//! context scene (`Request`); the game builds it in a world of its own that no panel sees, so it is
-//! not in the Hierarchy, cannot be selected and is never saved. `leaveOut` is what the game does with
-//! the loaded context: the instances of the edited file go (the tab shows that file itself) and the
-//! rest is placed so the edited file sits where it does in the parent.
+//! around it, as Unity shows a prefab's environment, in the Scene view only.
+//!
+//! The editor builds it itself, for any game: the context scene is loaded into a world of its own with
+//! the game's registry and prefab source, the instances of the edited file are left out (`leaveOut`),
+//! the world is never ticked, and nothing in it has a place in the Hierarchy, the picking or a save.
+//! It is drawn into commands that only the Scene view runs (`gfx.Canvas.context`, `z_bias`), so the Game
+//! view and every non-editor frame never see it.
+//!
+//! A game can add to this with optional `Host` hooks, all about its own world data and drawing:
+//!
+//!     editorContextPrepare(g, world, loaded) ?*anyopaque   // spawn-state setup (its finalize); returns its state
+//!     editorContextDraw(g, state, world, canvas, style)     // draw `world` with the game's own renderers
+//!     editorContextFree(g, state)
+//!
+//! Without `editorContextDraw` the editor draws what it can know about any game: for each entity with a
+//! `GlobalTransform2D`, the outlines `editorShapesIn(g, world, e, out)` gives, else a marker.
 const std = @import("std");
 const ecs = @import("../ecs/ecs.zig");
 const scene = @import("../scene/scene.zig");
 const transform = @import("../transform.zig");
+const gfx = @import("../gfx.zig");
 const m = @import("../math.zig");
 const fields = @import("fields.zig");
+const host_mod = @import("host.zig");
 
-/// What `editorContext` receives. `bytes` is only valid during the call.
+/// What `Doc` builds a context from. `bytes` is only valid during the call.
 pub const Request = struct {
     /// The context scene as the files have it.
     bytes: []const u8,
     /// The file the tab edits, as a scene file's `.prefab` names it.
     hide: []const u8,
-    /// Where `bytes` comes from (for messages and for the game's prefab names).
+    /// Where `bytes` comes from (for messages).
     path: []const u8,
 };
+
+/// How a context is drawn: `tint` is multiplied into every colour of the canvas, `alpha` is how much
+/// of their light a game should keep for lights of the context, `shift` how far the context is moved
+/// (it is drawn at minus `shift`; a game that puts lights in world space has to move them itself).
+pub const DrawStyle = struct {
+    tint: m.Color = m.Color.rgba(0.85, 0.87, 0.95, 0.55),
+    alpha: f32 = 0.5,
+    shift: m.Vec2 = .{},
+};
+
+/// The context commands sit this far behind the scene's own (z).
+pub const z_back: i32 = -1000;
+
+pub const Context = struct {
+    gpa: std.mem.Allocator,
+    world: ecs.World,
+    prefabs: scene.Prefabs,
+    loaded: scene.LoadResult,
+    /// How far the edited file sits from where the context puts it; the context is drawn at minus this.
+    offset: m.Vec2 = .{},
+    /// The game's state for this context (`editorContextPrepare`).
+    state: ?*anyopaque = null,
+    path: []u8,
+
+    /// Builds the context of `req`. The world is owned by the result, on the heap: it points into itself.
+    pub fn create(gpa: std.mem.Allocator, host: host_mod.Host, req: Request) !*Context {
+        const c = try gpa.create(Context);
+        errdefer gpa.destroy(c);
+        c.gpa = gpa;
+        c.world = try ecs.World.init(gpa, .{ .threads = 0 });
+        errdefer c.world.deinit();
+        const refs = host.scene(host.ctx);
+        c.prefabs = scene.Prefabs.init(gpa, refs.prefabs.reg, refs.prefabs.source);
+        errdefer c.prefabs.deinit();
+        const z = try scene.loader_dupeZ(gpa, req.bytes);
+        defer gpa.free(z);
+        var diag: scene.Diag = .{};
+        c.loaded = scene.loadBytes(&c.world, &c.prefabs, req.path, z, .{ .diag = &diag }) catch |err| {
+            std.debug.print("editor: the context scene {s} does not load: {s}\n", .{ req.path, diag.message() });
+            return err;
+        };
+        errdefer c.loaded.deinit();
+        c.path = try gpa.dupe(u8, req.path);
+        c.offset = leaveOut(&c.world, &c.prefabs, req.hide);
+        c.state = if (host.context_prepare) |f| f(host.ctx, &c.world, &c.loaded) else null;
+        transform.settle(&c.world);
+        return c;
+    }
+
+    pub fn destroy(c: *Context, host: host_mod.Host) void {
+        if (host.context_free) |f| f(host.ctx, c.state);
+        c.loaded.deinit();
+        c.world.deinit();
+        c.prefabs.deinit();
+        c.gpa.free(c.path);
+        c.gpa.destroy(c);
+    }
+
+    /// Records the context into `cv`, a canvas of the world layer, as commands of the Scene view only.
+    /// Call it once a frame after the game recorded its own.
+    pub fn draw(c: *Context, host: host_mod.Host, cv: *gfx.Canvas) void {
+        const saved = .{ cv.xf, cv.z, cv.modulate, cv.blend, cv.context, cv.z_bias };
+        defer {
+            cv.xf = saved[0];
+            cv.z = saved[1];
+            cv.modulate = saved[2];
+            cv.blend = saved[3];
+            cv.context = saved[4];
+            cv.z_bias = saved[5];
+        }
+        const style: DrawStyle = .{ .shift = c.offset };
+        cv.xf = gfx.Xform.make(c.offset.scale(-1), 0, m.Vec2.one);
+        cv.modulate = style.tint;
+        cv.context = true;
+        cv.z_bias = z_back;
+        cv.z = 0;
+        cv.blend = .alpha;
+        if (host.context_draw) |f| return f(host.ctx, c.state, &c.world, cv, style);
+        drawFallback(c, host, cv);
+    }
+};
+
+const ink = m.Color.rgba(0.85, 0.87, 0.95, 1);
+const fill = m.Color.rgba(0.55, 0.6, 0.75, 0.35);
+
+/// What any game gets: the outlines of its entities, or a marker where an entity is.
+fn drawFallback(c: *Context, host: host_mod.Host, cv: *gfx.Canvas) void {
+    var q = c.world.query(.{ transform.GlobalTransform2D }).chunks();
+    while (q.next()) |ch| {
+        for (ch.entities(), ch.slice(transform.GlobalTransform2D)) |e, t| {
+            var list: host_mod.ShapeList = .{};
+            if (host.shapes_in) |f| f(host.ctx, &c.world, e, &list);
+            if (list.len == 0) list.add(.{ .kind = .marker, .geom = .{ .point = t.pos } });
+            for (list.slice()) |s| drawShape(cv, s);
+        }
+    }
+}
+
+fn drawShape(cv: *gfx.Canvas, s: host_mod.Shape) void {
+    switch (s.geom) {
+        .rect => |r| {
+            cv.rect(r, fill);
+            cv.rectOutline(r, ink, 2);
+        },
+        .circle => |g| {
+            cv.circle(g.c, g.r, fill);
+        },
+        .capsule => |g| {
+            cv.line(g.a, g.b, fill, g.r * 2);
+            cv.circle(g.a, g.r, fill);
+            cv.circle(g.b, g.r, fill);
+        },
+        .point => |p| {
+            cv.line(p.add(m.v2(-6, 0)), p.add(m.v2(6, 0)), ink, 2);
+            cv.line(p.add(m.v2(0, -6)), p.add(m.v2(0, 6)), ink, 2);
+        },
+    }
+}
 
 /// Destroys every instance of `hide` in `world` (the roots and their tree nodes) and returns how far
 /// the first of them sat from where the file puts its root: the context is shifted by minus that, so

@@ -942,19 +942,35 @@ from the other tab's text. A tab shows exactly its file: the editor adds nothing
 ### Context preview
 
 A scene tab can show the scene that instances its file, greyed out behind it, like Unity's prefab
-mode environment: `mine.scene` opens with `chapter1.scene` around it. The context is not part of the
-tab: it is not in the Hierarchy, cannot be picked, is never saved, and the instances of the edited file
-inside it are left out. It is placed so the edited file sits where it does in the parent (the offset of
-the instance's root from the file's root is undone). The toolbar's Context switch turns it on or off
-for all tabs, and a menu picks the scene when several instance the file. The default is the first
-scene found that has `.prefab = "<file>"`, the editor's main scene first. The main scene and prefab tabs
-have none. The Game view shows it too.
+mode environment: `mine.scene` opens with `chapter1.scene` around it. The editor builds it for any game:
+the context scene is loaded into a world of its own (the game's registry and prefab source), never
+ticked, with the instances of the edited file left out (`editor.context.leaveOut`) and placed so the file
+sits where it does in the parent (the instance root's offset from the file's root is undone). It is not
+in the Hierarchy, cannot be picked, is never saved. The toolbar's Context switch turns it on or off for
+all tabs, and a menu picks the scene when several instance the file. The default is the first scene found
+with `.prefab = "<file>"`, the editor's main scene first; the main scene and prefab tabs have none.
 
-The document hands the text to the game (`Host.context`, game method `editorContext(g, ?ContextRequest)`);
-the game builds it in a world of its own and draws it behind everything else, using
-`editor.context.leaveOut(world, prefabs, req.hide)`, which returns the offset. Courier does it in
-`editor_context.zig` and draws only terrain, hazards, backdrops and sprites. A game without
-`editorContext` has no context preview.
+Only the Scene view shows it. The commands go into the world layer's canvas (`Options.world_layer`,
+default `"world"`) marked `gfx.Canvas.context`, behind the tab's own (`z_bias`), with their lights and
+shadow casters (`gfx.Light.context`, `gfx.occluders_context`); the Game view and every frame without an
+editor run the same canvas without them, so the Game view is pixel-identical with the switch on and off
+(the shots `editor_game_context_on.png` and `_off.png`, and a probe that compares the recorded commands).
+
+What the context looks like comes from the game, through optional host hooks about its own world data:
+
+```zig
+pub fn editorContextPrepare(g: *Game, world: *ecs.World, loaded: *const scene.LoadResult) ?*anyopaque // spawn-state setup
+pub fn editorContextDraw(g: *Game, state: ?*anyopaque, world: *ecs.World, cv: *gfx.Canvas, style: editor.DrawStyle) void
+pub fn editorContextFree(g: *Game, state: ?*anyopaque) void
+pub fn editorShapesIn(g: *Game, world: *ecs.World, e: ecs.Entity, out: *editor.ShapeList) void
+```
+
+`cv` is already set up (tint, shift, z bias); `style.alpha` dims lights. Courier's `editorContextDraw` runs
+the same `render.zig` code as the real world against the context world: terrain, props, enemies and
+NPCs in their first frame, lanterns, crystals, planks, and lights. A game with none of the hooks gets an
+outline view of what the editor knows of any game: the shapes `editorShapesIn` gives for every entity with
+a `GlobalTransform2D`, else a marker. The engine has no sprite, light or terrain component of its own, so
+a game that wants those drawn implements `editorContextDraw`.
 
 ### Opting in
 

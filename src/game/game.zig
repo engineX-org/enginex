@@ -186,7 +186,10 @@ pub const Game = struct {
     pub const editorShapes = editor_support.shapes;
     pub const editorData = editor_support.data;
     pub const editorDataChanged = editor_support.dataChanged;
-    pub const editorContext = editor_context.set;
+    pub const editorShapesIn = editor_support.shapesIn;
+    pub const editorContextPrepare = editor_context.prepare;
+    pub const editorContextDraw = editor_context.draw;
+    pub const editorContextFree = editor_context.free;
 
     pub fn create(g: *Game) void {
         controls.setup();
@@ -1117,7 +1120,6 @@ pub const Game = struct {
 
     pub fn render(g: *Game, alpha: f32) void {
         render_mod.draw(g, alpha);
-        if (comptime e.build_options.editor) editor_context.draw();
         ui.draw(g);
     }
 };

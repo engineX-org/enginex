@@ -126,6 +126,8 @@ const Cmd = struct {
     count: u32,
     /// 0 for triangles, else 1 + index of the inline effect in the registry.
     effect: u8 = 0,
+    /// Drawn for the editor's Scene view only (`Canvas.context`).
+    context: bool = false,
 };
 
 pub const Canvas = struct {
@@ -139,6 +141,11 @@ pub const Canvas = struct {
     seq: u32 = 0,
     /// Multiplied into every colour (Godot's CanvasItem modulate for whole groups).
     modulate: Color = .white,
+    /// What is drawn while this is set belongs to the editor's context preview: only the Scene view
+    /// of an editor shows it. The game's own view, and any frame without an editor, never see it.
+    context: bool = false,
+    /// Added to `z` of every command (the context preview sits behind the scene it surrounds).
+    z_bias: i32 = 0,
 
     pub fn reset(cv: *Canvas) void {
         cv.verts.clearRetainingCapacity();
@@ -149,6 +156,8 @@ pub const Canvas = struct {
         cv.seq = 0;
         cv.blend = .alpha;
         cv.modulate = .white;
+        cv.context = false;
+        cv.z_bias = 0;
     }
 
     fn begin(cv: *Canvas, tex: ?*const Texture, repeat: Wrap) void {
@@ -156,9 +165,9 @@ pub const Canvas = struct {
         const first: u32 = @intCast(cv.verts.items.len);
         if (cv.cmds.items.len > 0) {
             const last = &cv.cmds.items[cv.cmds.items.len - 1];
-            if (last.effect == 0 and last.z == cv.z and last.view.id == view.id and last.repeat == repeat and last.blend == cv.blend and last.first + last.count == first) return;
+            if (last.effect == 0 and last.z == cv.z + cv.z_bias and last.view.id == view.id and last.repeat == repeat and last.blend == cv.blend and last.first + last.count == first and last.context == cv.context) return;
         }
-        cv.cmds.append(alloc, .{ .z = cv.z, .seq = cv.seq, .view = view, .repeat = repeat, .blend = cv.blend, .first = first, .count = 0 }) catch @panic("oom");
+        cv.cmds.append(alloc, .{ .z = cv.z + cv.z_bias, .seq = cv.seq, .view = view, .repeat = repeat, .blend = cv.blend, .first = first, .count = 0, .context = cv.context }) catch @panic("oom");
         cv.seq += 1;
     }
 
@@ -168,7 +177,7 @@ pub const Canvas = struct {
         var p: [8]f32 = @splat(0);
         @memcpy(p[0..@min(params.len, 8)], params[0..@min(params.len, 8)]);
         cv.fx_params.append(alloc, p) catch @panic("oom");
-        cv.cmds.append(alloc, .{ .z = cv.z, .seq = cv.seq, .view = white_tex.view, .repeat = .clamp, .blend = .alpha, .first = @intCast(cv.fx_params.items.len - 1), .count = 0, .effect = @intCast(id + 1) }) catch @panic("oom");
+        cv.cmds.append(alloc, .{ .z = cv.z + cv.z_bias, .seq = cv.seq, .view = white_tex.view, .repeat = .clamp, .blend = .alpha, .first = @intCast(cv.fx_params.items.len - 1), .count = 0, .effect = @intCast(id + 1), .context = cv.context }) catch @panic("oom");
         cv.seq += 1;
     }
 
@@ -887,6 +896,13 @@ var fb_h: i32 = 720;
 const max_canvases = pl.max_layers * pl.max_outputs;
 var canvases: [max_canvases]Canvas = @splat(.{});
 var batches: [max_canvases]std.ArrayList(Batch) = @splat(.empty);
+/// The same canvases with the context preview's commands in, for the editor's Scene view. Only filled
+/// in a frame that has some (`ctx_frame`); every other run draws `batches`.
+var batches_all: [max_canvases]std.ArrayList(Batch) = @splat(.empty);
+var batches_cur: *[max_canvases]std.ArrayList(Batch) = &batches;
+var ctx_frame = false;
+/// The run being drawn shows the context preview.
+var cur_ctx = false;
 /// Where draws to an unknown layer go. Never drawn.
 var sink: Canvas = .{};
 var warned_layers: std.ArrayList([]u8) = .empty;
@@ -967,10 +983,14 @@ pub const Light = struct {
     energy: f32,
     radius: f32,
     shadow: f32 = 0,
+    /// Part of the editor's context preview: only the Scene view lights with it.
+    context: bool = false,
 };
 /// Scene lights and shadow casters of this frame, drawn by every `lights` pass.
 pub var lights: std.ArrayList(Light) = .empty;
 pub var occluders: std.ArrayList(Rect) = .empty;
+/// Shadow casters of the editor's context preview (see `Canvas.context`).
+pub var occluders_context: std.ArrayList(Rect) = .empty;
 
 /// Value of the `time` fields of effects (the grain of `post`, fog drift). The game sets it per frame.
 pub var time: f32 = 0;
@@ -1442,6 +1462,7 @@ pub fn beginFrame() void {
     sink.reset();
     lights.clearRetainingCapacity();
     occluders.clearRetainingCapacity();
+    occluders_context.clearRetainingCapacity();
 }
 
 // ----------------------------------------------------------------------------- frame execution
@@ -1478,27 +1499,38 @@ fn growVbuf(need: usize) void {
 }
 
 
-fn flatten(cv: *Canvas, out: *std.ArrayList(Batch)) void {
+fn flatten(cv: *Canvas, out: *std.ArrayList(Batch), all: *std.ArrayList(Batch)) void {
     out.clearRetainingCapacity();
+    all.clearRetainingCapacity();
     std.sort.insertion(Cmd, cv.cmds.items, {}, Canvas.lessThan);
+    var has_ctx = false;
+    for (cv.cmds.items) |cmd| has_ctx = has_ctx or cmd.context;
+    if (has_ctx) ctx_frame = true;
     for (cv.cmds.items) |cmd| {
         if (cmd.effect != 0) {
-            out.append(alloc, .{ .fx = cmd.effect, .fx_params = cmd.first }) catch @panic("oom");
+            const b: Batch = .{ .fx = cmd.effect, .fx_params = cmd.first };
+            if (!cmd.context) out.append(alloc, b) catch @panic("oom");
+            if (has_ctx) all.append(alloc, b) catch @panic("oom");
             continue;
         }
         if (cmd.count == 0) continue;
         const first: u32 = @intCast(frame_verts.items.len);
         frame_verts.appendSlice(alloc, cv.verts.items[cmd.first .. cmd.first + cmd.count]) catch @panic("oom");
         const bidx = @intFromEnum(cmd.blend);
-        if (out.items.len > 0) {
-            const last = &out.items[out.items.len - 1];
-            if (last.fx == 0 and last.pipe_idx == bidx and last.view.id == cmd.view.id and last.repeat == cmd.repeat and last.first + last.count == first) {
-                last.count += cmd.count;
-                continue;
-            }
-        }
-        out.append(alloc, .{ .pipe_idx = bidx, .view = cmd.view, .repeat = cmd.repeat, .first = first, .count = cmd.count }) catch @panic("oom");
+        if (!cmd.context) addBatch(out, bidx, cmd, first);
+        if (has_ctx) addBatch(all, bidx, cmd, first);
     }
+}
+
+fn addBatch(out: *std.ArrayList(Batch), bidx: u1, cmd: Cmd, first: u32) void {
+    if (out.items.len > 0) {
+        const last = &out.items[out.items.len - 1];
+        if (last.fx == 0 and last.pipe_idx == bidx and last.view.id == cmd.view.id and last.repeat == cmd.repeat and last.first + last.count == first) {
+            last.count += cmd.count;
+            return;
+        }
+    }
+    out.append(alloc, .{ .pipe_idx = bidx, .view = cmd.view, .repeat = cmd.repeat, .first = first, .count = cmd.count }) catch @panic("oom");
 }
 
 /// Per-output numbers of this frame.
@@ -1730,11 +1762,21 @@ fn runLights(rt: *const RtStep, g: *const OutGeo, light_first: u32) void {
     bind.vertex_buffers[0] = vbuf;
     sg.applyBindings(bind);
     var fsp: shd_light.FsParams = std.mem.zeroes(shd_light.FsParams);
-    const n = @min(occluders.items.len, 48);
-    for (occluders.items[0..n], 0..) |o, i| fsp.occ[i] = .{ o.pos.x, o.pos.y, o.end().x, o.end().y };
+    var n: usize = 0;
+    for (occluders.items) |o| {
+        if (n == 48) break;
+        fsp.occ[n] = .{ o.pos.x, o.pos.y, o.end().x, o.end().y };
+        n += 1;
+    }
+    if (cur_ctx) for (occluders_context.items) |o| {
+        if (n == 48) break;
+        fsp.occ[n] = .{ o.pos.x, o.pos.y, o.end().x, o.end().y };
+        n += 1;
+    };
     fsp.count = .{ @floatFromInt(n), 0, 0, 0 };
     const z = g.zoom;
     for (lights.items, 0..) |l, i| {
+        if (l.context and !cur_ctx) continue;
         const sx = l.pos.x - g.eye.x;
         const sy = l.pos.y - g.eye.y;
         if (@abs(sx) - l.radius > g.vw * 0.5 / z or @abs(sy) - l.radius > g.vh * 0.5 / z) continue;
@@ -1756,7 +1798,7 @@ fn runPresent(plan: *const pl.Plan, ps: pl.PresentStep, rt: *const RtStep, g: *c
         sg.beginPass(.{ .action = pa, .attachments = att });
         setViewport(g);
         drawEffectFullscreen(ps.effect, pass, inputs, rt.pipe_off, g);
-        if (r.overlays) for (ps.overlay[0..ps.n_overlay]) |cid| drawBatches(batches[cid].items, rt.sprite, g.xf_screen, null, g, &canvases[cid], false);
+        if (r.overlays) for (ps.overlay[0..ps.n_overlay]) |cid| drawBatches(batches_cur[cid].items, rt.sprite, g.xf_screen, null, g, &canvases[cid], false);
         sg.endPass();
         return;
     }
@@ -1768,7 +1810,7 @@ fn runPresent(plan: *const pl.Plan, ps: pl.PresentStep, rt: *const RtStep, g: *c
         sg.beginPass(.{ .action = pa, .attachments = att });
         setViewport(g);
         drawEffectFullscreen(ps.effect, pass, inputs, rt.pipe_off, g);
-        for (ps.overlay[0..ps.n_overlay]) |cid| drawBatches(batches[cid].items, rt.sprite, g.xf_screen, null, g, &canvases[cid], false);
+        for (ps.overlay[0..ps.n_overlay]) |cid| drawBatches(batches_cur[cid].items, rt.sprite, g.xf_screen, null, g, &canvases[cid], false);
         sg.endPass();
     }
     var pa = sg.PassAction{};
@@ -1776,7 +1818,7 @@ fn runPresent(plan: *const pl.Plan, ps: pl.PresentStep, rt: *const RtStep, g: *c
     sg.beginPass(.{ .action = pa, .swapchain = frameSwapchain() });
     setViewport(g);
     drawEffectFullscreen(ps.effect, pass, inputs, rt.pipe, g);
-    for (ps.overlay[0..ps.n_overlay]) |cid| drawBatches(batches[cid].items, rt.sprite_swap, g.xf_screen, null, g, &canvases[cid], false);
+    for (ps.overlay[0..ps.n_overlay]) |cid| drawBatches(batches_cur[cid].items, rt.sprite_swap, g.xf_screen, null, g, &canvases[cid], false);
     _ = plan;
     if (ps.last) {
         if (!g.full) sg.applyViewport(0, 0, fb_w, fb_h, true);
@@ -1904,8 +1946,9 @@ pub fn endFrame() void {
     // Pack every canvas that a pass draws into one vertex stream.
     const zpack = prof.zone("gfx.pack");
     frame_verts.clearRetainingCapacity();
+    ctx_frame = false;
     for (0..max_canvases) |i| {
-        if (plan.canvas_used[i]) flatten(&canvases[i], &batches[i]);
+        if (plan.canvas_used[i]) flatten(&canvases[i], &batches[i], &batches_all[i]);
     }
     for (runs[0..n_runs], 0..) |r, ri| computeGeo(plan, &geos[ri], r);
     const light_first: u32 = @intCast(frame_verts.items.len);
@@ -1957,6 +2000,9 @@ pub fn endFrame() void {
 
     const saved = .{ fb_w, fb_h, view_w, view_h };
     for (runs[0..n_runs], 0..) |r, ri| {
+        // Only an editor's Scene view (set 1) shows the context preview.
+        cur_ctx = ctx_frame and editor_mode and r.set == 1;
+        batches_cur = if (cur_ctx) &batches_all else &batches;
         // The helpers below read the size of the image they draw into from these.
         fb_w = r.fb_w;
         fb_h = r.fb_h;
@@ -1976,7 +2022,7 @@ pub fn endFrame() void {
                     if (st.begin) beginOffscreen(cs.targets[0..cs.n_targets]);
                     if (graph_passes[st.pass].enabled and pl.visible(cs, g.mask)) {
                         const world = cs.space == .world;
-                        drawBatches(batches[cs.canvas].items, rt.sprite, if (world) g.xf_world else g.xf_screen, rt, g, &canvases[cs.canvas], world);
+                        drawBatches(batches_cur[cs.canvas].items, rt.sprite, if (world) g.xf_world else g.xf_screen, rt, g, &canvases[cs.canvas], world);
                     }
                     if (st.end) sg.endPass();
                 },
@@ -2081,4 +2127,62 @@ test "reserveTris opens one command, merges the next and splits on another wrap"
     try std.testing.expectEqual(@as(usize, 2), cv.cmds.items.len);
     try std.testing.expectEqual(@as(u32, 18), cv.cmds.items[1].first);
     try std.testing.expectEqual(@as(u32, 3), cv.cmds.items[1].count);
+}
+
+test "flatten: the batches without context commands are the same with and without a context in the canvas" {
+    var plain: Canvas = .{};
+    var mixed: Canvas = .{};
+    defer {
+        for ([_]*Canvas{ &plain, &mixed }) |cv| {
+            cv.verts.deinit(alloc);
+            cv.cmds.deinit(alloc);
+            cv.fx_params.deinit(alloc);
+        }
+        frame_verts.clearRetainingCapacity();
+    }
+    const tri = [3]Vec2{ v2(0, 0), v2(4, 0), v2(0, 4) };
+    for (0..3) |i| {
+        const z: i32 = @intCast(i);
+        plain.z = z;
+        plain.polygon(&tri, Color.white, null, 0);
+        mixed.z = z;
+        mixed.polygon(&tri, Color.white, null, 0);
+        // A context command at the same z, and one behind everything, between the real ones.
+        mixed.context = true;
+        mixed.z_bias = -100;
+        mixed.polygon(&tri, Color.rgb(0.5, 0.5, 0.5), null, 0);
+        mixed.z_bias = 0;
+        mixed.polygon(&tri, Color.rgb(0.5, 0.5, 0.5), null, 0);
+        mixed.context = false;
+    }
+    var out_plain: std.ArrayList(Batch) = .empty;
+    var all_plain: std.ArrayList(Batch) = .empty;
+    var out_mixed: std.ArrayList(Batch) = .empty;
+    var all_mixed: std.ArrayList(Batch) = .empty;
+    defer for ([_]*std.ArrayList(Batch){ &out_plain, &all_plain, &out_mixed, &all_mixed }) |l| l.deinit(alloc);
+    ctx_frame = false;
+    flatten(&plain, &out_plain, &all_plain);
+    try std.testing.expect(!ctx_frame);
+    try std.testing.expectEqual(@as(usize, 0), all_plain.items.len);
+    flatten(&mixed, &out_mixed, &all_mixed);
+    try std.testing.expect(ctx_frame);
+    ctx_frame = false;
+    // Drawing the plain batches in order draws the same triangles with and without the context's
+    // commands in the canvas (the batches may split where the context's vertices sit between them).
+    var bytes_plain: std.ArrayList(u8) = .empty;
+    var bytes_mixed: std.ArrayList(u8) = .empty;
+    defer bytes_plain.deinit(alloc);
+    defer bytes_mixed.deinit(alloc);
+    for (out_plain.items) |a| try bytes_plain.appendSlice(alloc, std.mem.sliceAsBytes(frame_verts.items[a.first..][0..a.count]));
+    for (out_mixed.items) |b| try bytes_mixed.appendSlice(alloc, std.mem.sliceAsBytes(frame_verts.items[b.first..][0..b.count]));
+    try std.testing.expect(std.mem.eql(u8, bytes_plain.items, bytes_mixed.items));
+    // The Scene view's batches hold the context's commands too.
+    var n_all: u32 = 0;
+    for (all_mixed.items) |b| n_all += b.count;
+    var n_plain: u32 = 0;
+    for (out_mixed.items) |b| n_plain += b.count;
+    var n_expect: u32 = 0;
+    for (out_plain.items) |b| n_expect += b.count;
+    try std.testing.expectEqual(n_expect, n_plain);
+    try std.testing.expectEqual(n_expect * 3, n_all);
 }

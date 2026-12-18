@@ -13,6 +13,8 @@ const level = @import("level.zig");
 const game_mod = @import("game.zig");
 const Game = game_mod.Game;
 const comps = @import("components.zig");
+const scene_load = @import("scene_load.zig");
+const ecs = e.ecs;
 const Terrain = @import("terrain.zig").Terrain;
 const order = @import("draw_order.zig");
 const SceneId = e.scene.SceneId;
@@ -81,15 +83,34 @@ pub fn draw(g: *Game, alpha: f32) void {
 
     const cv = gfx.layer("world");
     cv.lit = true;
-    const w = &g.world;
+    const ppos = drawWorld(g, &g.world, &g.facts, cv, alpha, mine_k, lift, .{});
     const hero = g.heroOpt();
+
+    // ---------------------------------------------------------------- foreground + post
+    g.fg.draw(gfx.layer("fg"), cam, vs, Color.white.lerp(Color.rgb(0.7, 0.75, 0.85), mine_k));
+    const low: f32 = if (hero != null and hero.?.h.hp == 1) 1.0 else 0.0;
+    set("post.danger", low * (0.55 + 0.45 * @sin(g.alarm_t * 4.0)));
+    const hero_screen = ppos.add(v2(0, -44)).sub(cam).add(vs.scale(0.5));
+    set("post.hero_uv", v2(hero_screen.x / vs.x, hero_screen.y / vs.y));
+    set("post.darkness", m.lerp(0.16, 0.5, mine_k));
+    set("final.intensity", 0.75);
+}
+
+/// The world canvas of a frame: terrain, props, the hero, enemies, particles, then the lights and
+/// shadow casters. Returns where the hero is drawn. With `ctx` it draws a world the editor shows as
+/// context (`editor_context.zig`): the same code against another `Game`, un-ticked, shifted by minus
+/// `ctx.shift`, with its lights dimmed and only for the Scene view.
+const Ctx = struct { on: bool = false, shift: Vec2 = .{}, dim: f32 = 1 };
+
+fn drawWorld(g: *Game, w: *ecs.World, facts: *const scene_load.Facts, cv: *gfx.Canvas, alpha: f32, mine_k: f32, lift: Color, ctx: Ctx) Vec2 {
+    const hero = if (ctx.on) null else g.heroOpt();
     const ppos = if (hero) |hr| placed(hr.k.g.*, w.get(PrevTransform2D, g.hero_e).?.*, alpha) else Vec2{};
 
     // Light shafts over the outpost (additive, z -4).
     cv.z = -4;
     cv.blend = .add;
     const shafts = [_]Vec2{ v2(9, -6), v2(31, -6), v2(52, -6), v2(72, -6), v2(95, -8) };
-    for (shafts, 0..) |s, i| {
+    for (if (ctx.on) shafts[0..0] else shafts[0..], 0..) |s, i| {
         const fi: f32 = @floatFromInt(i);
         const top = s.scale(48.0);
         const a = 0.07 + 0.035 * @sin(g.real_t * 0.6 + fi * 1.9);
@@ -104,7 +125,7 @@ pub fn draw(g: *Game, alpha: f32) void {
     cv.blend = .alpha;
 
     cv.z = -3;
-    Terrain.drawBackdrops(cv, g.facts.backdropRects());
+    Terrain.drawBackdrops(cv, facts.backdropRects());
     terrain_list.clear();
     var tit = w.query(.{ comps.TerrainArt, ?SceneId, ?comps.Spawned }).chunks();
     while (tit.next()) |ch| {
@@ -150,7 +171,7 @@ pub fn draw(g: *Game, alpha: f32) void {
         }
     }
     {
-        const r = g.facts.bridge;
+        const r = facts.bridge;
         // After the collapse each end falls like a plank (ease-in over 0.9 s after its own delay);
         // the middle follows the average, and the rope fades out as it drops.
         var drop = [2]f32{ 0, 0 };
@@ -224,7 +245,7 @@ pub fn draw(g: *Game, alpha: f32) void {
     // Hidden hollow veil (z 3).
     if (g.veil_a > 0.001) {
         cv.z = 3;
-        const r = g.facts.hollow;
+        const r = facts.hollow;
         const pts = [_]Vec2{ r.pos, v2(r.end().x, r.pos.y), r.end(), v2(r.pos.x, r.end().y) };
         cv.polygon(&pts, Color.rgb(0.78, 0.82, 0.9).withAlpha(g.veil_a), gfx.texture("art/rock_mine.png"), 1.0 / 512.0);
         cv.rect(r, Color.rgba(0.035, 0.04, 0.055, 0.55 * g.veil_a));
@@ -322,7 +343,12 @@ pub fn draw(g: *Game, alpha: f32) void {
     cv.z = 0;
 
     // ---------------------------------------------------------------- lights
-    order.lights(w, alpha, &gfx.lights);
+    if (ctx.on) {
+        var found: std.ArrayList(gfx.Light) = .empty;
+        defer found.deinit(alloc);
+        order.lights(w, alpha, &found);
+        for (found.items) |l| gfx.lights.append(alloc, .{ .pos = l.pos.sub(ctx.shift), .color = l.color, .energy = l.energy * ctx.dim, .radius = l.radius, .shadow = l.shadow, .context = true }) catch {};
+    } else order.lights(w, alpha, &gfx.lights);
     occluder_list.clear();
     var oit = w.query(.{ comps.Solid, ?SceneId, ?comps.Spawned }).chunks();
     while (oit.next()) |ch| {
@@ -332,17 +358,32 @@ pub fn draw(g: *Game, alpha: f32) void {
             if (sd.occluder) occluder_list.add(order.keyAt(sids, sps, i), sd.rect.grow(-6.0));
         }
     }
-    for (occluder_list.sorted()) |it| gfx.occluders.append(alloc, it.p) catch {};
-
-    // ---------------------------------------------------------------- foreground + post
-    g.fg.draw(gfx.layer("fg"), cam, vs, Color.white.lerp(Color.rgb(0.7, 0.75, 0.85), mine_k));
-    const low: f32 = if (hero != null and hero.?.h.hp == 1) 1.0 else 0.0;
-    set("post.danger", low * (0.55 + 0.45 * @sin(g.alarm_t * 4.0)));
-    const hero_screen = ppos.add(v2(0, -44)).sub(cam).add(vs.scale(0.5));
-    set("post.hero_uv", v2(hero_screen.x / vs.x, hero_screen.y / vs.y));
-    set("post.darkness", m.lerp(0.16, 0.5, mine_k));
-    set("final.intensity", 0.75);
+    for (occluder_list.sorted()) |it| {
+        if (ctx.on) {
+            gfx.occluders_context.append(alloc, .{ .pos = it.p.pos.sub(ctx.shift), .size = it.p.size }) catch {};
+        } else gfx.occluders.append(alloc, it.p) catch {};
+    }
+    return ppos;
 }
+
+/// The editor's context preview (see `editor/context.zig`): draws `world`, a scene that is only held
+/// and never ticked, with its own `facts`, by the code the real world uses. The editor has set `cv` up
+/// (commands for the Scene view only, behind the tab's, tinted, shifted by minus `style.shift`).
+/// `g` gives the state the draw reads that is not the scene's (time, alarm); lights are dimmed.
+pub fn drawContext(g: *Game, world: *ecs.World, facts: *const scene_load.Facts, cv: *gfx.Canvas, style: e.editor.DrawStyle) void {
+    _ = drawWorld(g, world, facts, cv, 1, mineK(g), Color.white, .{ .on = true, .shift = style.shift, .dim = style.alpha });
+    context_drawn = .{ .terrain = terrain_list.list.items.len, .sprites = sprite_list.list.items.len, .enemies = enemy_list.list.items.len, .lights = 0 };
+    for (gfx.lights.items) |l| context_drawn.lights += @intFromBool(l.context);
+}
+
+/// How deep in the mine the view is (0 outpost, 1 mine), from the game's camera.
+fn mineK(g: *Game) f32 {
+    const cam = e.camera.current(&g.world).eye();
+    return m.clamp01((cam.y - level.MINE_TOP_Y * T) / (4.0 * T) + 0.5);
+}
+
+/// What the last `drawContext` drew, for tests.
+pub var context_drawn: struct { terrain: usize = 0, sprites: usize = 0, enemies: usize = 0, lights: usize = 0 } = .{};
 
 const BgItem = union(enum) { plate: struct { l: *const comps.ParallaxLayer, y: f32, x: f32 }, fog: *const comps.FogLayer };
 var bg_list: order.Ordered(struct { z: i32, item: BgItem }) = .{};
