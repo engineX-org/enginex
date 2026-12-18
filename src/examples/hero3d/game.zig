@@ -520,7 +520,21 @@ pub const Options = struct {
     workers: ?u32 = null,
     /// The scene to load instead of the embedded one (text read by the caller).
     scene_text: ?[:0]const u8 = null,
+    /// The editor builds the scene from any text, so a scene without the hero or the cameras loads.
+    editor: bool = false,
 };
+
+/// The registry outlives every `Sim`: the editor keeps a pointer to it across scene rebuilds.
+var shared_reg: scene.Registry = undefined;
+var shared_reg_ready = false;
+
+fn sharedRegistry() *scene.Registry {
+    if (!shared_reg_ready) {
+        shared_reg = scene.Registry.init(scene_types);
+        shared_reg_ready = true;
+    }
+    return &shared_reg;
+}
 
 const embedded_files = [_]scene.EmbeddedFile{
     .{ .path = "prefabs/hero.scene", .bytes = @embedFile("prefabs/hero.scene") },
@@ -540,7 +554,6 @@ pub const scene_text: [:0]const u8 = @embedFile("hero3d.scene");
 
 pub const Sim = struct {
     world: ecs.World,
-    reg: scene.Registry,
     prefabs: scene.Prefabs,
     disk: scene.DiskSource,
     layered: scene.LayeredSource,
@@ -554,10 +567,9 @@ pub const Sim = struct {
         const s = try gpa.create(Sim);
         errdefer gpa.destroy(s);
         s.world = try ecs.World.init(gpa, .{ .threads = opt.workers });
-        s.reg = scene.Registry.init(scene_types);
         s.disk = .{ .root = "src/examples/hero3d" };
         s.layered = .{ .first = s.disk.source(), .second = embedded.source() };
-        s.prefabs = scene.Prefabs.init(gpa, &s.reg, s.layered.source());
+        s.prefabs = scene.Prefabs.init(gpa, sharedRegistry(), s.layered.source());
 
         var mx = L.Matrix.none();
         mx.collide(.player, .world);
@@ -580,9 +592,9 @@ pub const Sim = struct {
             std.debug.print("hero3d: cannot load the scene:\n{s}\n", .{diag.message()});
             return error.BadScene;
         };
-        s.hero = byName(w, "hero") orelse return error.NoHero;
-        s.orbit_cam = byName(w, "orbit camera") orelse return error.NoCamera;
-        s.fp_cam = byName(w, "first person camera") orelse return error.NoCamera;
+        s.hero = byName(w, "hero") orelse if (opt.editor) ecs.Entity.null_entity else return error.NoHero;
+        s.orbit_cam = byName(w, "orbit camera") orelse if (opt.editor) ecs.Entity.null_entity else return error.NoCamera;
+        s.fp_cam = byName(w, "first person camera") orelse if (opt.editor) ecs.Entity.null_entity else return error.NoCamera;
         var n: u32 = 0;
         var cit = w.query(.{Crystal}).chunks();
         while (cit.next()) |ch| n += @intCast(ch.entities().len);
@@ -595,6 +607,11 @@ pub const Sim = struct {
         s.prefabs.deinit();
         s.world.deinit();
         gpa.destroy(s);
+    }
+
+    /// The hero and both cameras exist, so the game can run.
+    pub fn playable(s: *Sim) bool {
+        return !s.hero.isNull() and !s.orbit_cam.isNull() and !s.fp_cam.isNull();
     }
 
     pub fn heroState(s: *Sim) *Hero {

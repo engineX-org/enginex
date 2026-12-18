@@ -30,10 +30,38 @@ const text = e.text;
 const c3 = r3d.camera3d;
 const Vec3 = e.math3d.Vec3;
 
+/// What the scene editor needs from this game (`engine.editor.Host.from`): the world, the scene it was
+/// loaded from and how to build it again from edited text.
+const EditorHost = struct {
+    pub fn editorWorld(_: *EditorHost) *ecs.World {
+        return &sim.world;
+    }
+
+    pub fn editorScene(_: *EditorHost) e.editor.SceneRefs {
+        return .{ .prefabs = &sim.prefabs, .loaded = &sim.loaded };
+    }
+
+    pub fn editorReload(_: *EditorHost, bytes: []const u8) void {
+        const scene_copy = e.fileio.alloc.dupeSentinel(u8, bytes, 0) catch @panic("oom");
+        sim.destroy(e.fileio.alloc);
+        sim = game.Sim.create(e.fileio.alloc, .{ .workers = sim_workers, .scene_text = scene_copy, .editor = true }) catch |err| {
+            std.debug.print("hero3d: the editor handed over a scene that does not load: {s}\n", .{@errorName(err)});
+            @panic("scene");
+        };
+        if (sim_text) |old| e.fileio.alloc.free(old);
+        sim_text = scene_copy;
+    }
+};
+
 const Act = enum { fwd, back, left, right, jump, dash, attack, cam, debug, mouse, quit };
 
 var map: e.input.ActionMap(Act) = .{};
 var sim: *game.Sim = undefined;
+/// `--editor`: the scene editor hosts the game (see `EditorHost`).
+var in_editor = false;
+var sim_workers: ?u32 = null;
+/// The text the current `sim` was built from (the editor rebuilds from edited scene text).
+var sim_text: ?[:0]u8 = null;
 var ap: ?autopilot.Autopilot = null;
 var font: text.FontVar = undefined;
 var mouse_captured = false;
@@ -70,7 +98,7 @@ fn init(_: *anyopaque) void {
     map.bind(.mouse, &.{.{ .key = .TAB }});
     map.bind(.quit, &.{.{ .key = .ESCAPE }});
     if (start_fp) sim.setFirstPerson(true);
-    if (!gfx.headless and !selftest and shot_path == null and ap == null) setMouse(true);
+    if (!gfx.headless and !selftest and shot_path == null and ap == null and !in_editor) setMouse(true);
 }
 
 fn setMouse(on: bool) void {
@@ -114,6 +142,7 @@ var font_ready = false;
 
 fn tick(_: *anyopaque, dt: f32, _: f32) void {
     tick_count += 1;
+    if (in_editor and !sim.playable()) return;
     if (!font_ready and tick_count == 4) loadFont();
     map.update();
     if (map.justPressed(.quit)) e.app.requestQuit(0);
@@ -376,7 +405,9 @@ pub fn main(init_: std.process.Init) !void {
     }
 
     const workers: ?u32 = if (argValue(args, "workers")) |_| argInt(args, "workers", 0) else null;
-    sim = try game.Sim.create(e.fileio.alloc, .{ .workers = workers, .scene_text = scene_override });
+    in_editor = hasFlag(args, "editor");
+    sim_workers = workers;
+    sim = try game.Sim.create(e.fileio.alloc, .{ .workers = workers, .scene_text = scene_override, .editor = in_editor });
     defer sim.destroy(e.fileio.alloc);
     if (ap != null and show_trace) {
         trace_buf = std.Io.Writer.Allocating.init(e.fileio.alloc);
@@ -407,7 +438,8 @@ pub fn main(init_: std.process.Init) !void {
     }
 
     var dummy: u8 = 0;
-    const code = e.app.run(.{ .ctx = &dummy, .init = init, .tick = tick, .render = render, .shutdown = shutdown }, .{
+    const app_game: e.app.Game = .{ .ctx = &dummy, .init = init, .tick = tick, .render = render, .shutdown = shutdown };
+    const app_config: e.app.Config = .{
         .title = "hero3d",
         .app_name = "Hero3D",
         .audio = false,
@@ -430,7 +462,29 @@ pub fn main(init_: std.process.Init) !void {
             },
             .path = if (argValue(args, "graph")) |g| g else "src/examples/hero3d/hero3d.zon",
         },
-    });
+    };
+    if (comptime e.build_options.editor) {
+        if (in_editor) {
+            var host_ctx: EditorHost = .{};
+            std.process.exit(e.editor.run(app_game, app_config, .{
+                .host = e.editor.Host.from(EditorHost, &host_ctx),
+                .scene_path = "hero3d.scene",
+                .source_dir = "src/examples/hero3d",
+                .new_entity_components = &.{"Transform3D"},
+                .grid = 1,
+                .asset_exists = e.fileio.assetExists,
+                .script3 = if (argValue(args, "editor-shots")) |dir| .{
+                    .dir = dir,
+                    .select = @intCast(argInt(args, "editor-select", 9)),
+                    .light = @intCast(argInt(args, "editor-light", 25)),
+                } else null,
+            }));
+        }
+    } else if (in_editor) {
+        std.debug.print("hero3d: this build has no editor (build with -Deditor=true)\n", .{});
+        std.process.exit(2);
+    }
+    const code = e.app.run(app_game, app_config);
     if (show_trace) std.debug.print("{s}", .{trace_buf.written()});
     std.process.exit(code);
 }
