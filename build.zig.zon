@@ -55,6 +55,11 @@
             .hash = "N-V-__8AAJgyLAKn0VQnc3MlGUbJ7hXrEJNoZ4uxMLtBWrxJ",
             .lazy = true,
         },
+        .fsr2 = .{
+            .url = "git+https://github.com/talhaHavadar/FidelityFX-FSR2#5a54870861a7d0242b88dae3e62ebc5eb1bc9d7f",
+            .hash = "fsr2-2.2.1-p2VOokaqCgDRSmXKZzdTDqcZinP3TrUzLYb1Tb0w2fvh",
+            .lazy = true,
+        },
         .imguizmo = .{
             .url = "git+https://github.com/CedricGuillemet/ImGuizmo#5b473bc30438dc128520b90b688745bca85c4a91",
             .hash = "N-V-__8AAKUbeACQBpRhNJ_YGOwUNWzQqdfHyjkGiM-YVaeF",

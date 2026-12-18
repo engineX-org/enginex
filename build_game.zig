@@ -466,6 +466,33 @@ fn addThreeD(b: *Build, eb: *Build, sh: *Flags, c: Config, mod: *Build.Module) v
     gltf_c.addIncludePath(eb.path("third_party"));
     mod.addImport("cgltf", gltf_c.createModule());
     mod.addCSourceFile(.{ .file = eb.path("third_party/cgltf.c"), .flags = &.{ "-O2", "-fno-sanitize=undefined" } });
+    addFsr2(b, eb, sh, mod);
+}
+
+const fsr2_passes = [_][]const u8{ "reconstruct_previous_depth", "depth_clip", "lock", "accumulate", "rcas", "compute_luminance_pyramid" };
+
+/// AMD FidelityFX Super Resolution 2 (the `fsr2` package, MIT): its six compute shaders compiled
+/// with sokol-shdc from the wrappers in the package, importable as `shd_fsr2_<pass>`. Only 3D
+/// projects fetch the package.
+fn addFsr2(b: *Build, eb: *Build, sh: *Flags, mod: *Build.Module) void {
+    const dep = eb.dependency("fsr2", .{});
+    const sokol_mod = mod.import_table.get("sokol").?;
+    for (fsr2_passes) |name| {
+        const run = eb.addRunFile(sh.shdc.?.path(shdcSubPath(eb)));
+        run.addArgs(&.{ "-l", "glsl430:metal_macos:hlsl5:spirv_vk", "-f", "sokol_zig", "--reflection", "--no-log-cmdline", "--input" });
+        run.addFileArg(dep.path(eb.fmt("src/ffx-fsr2-api/shaders/sokol/ffx_fsr2_{s}_pass_sokol.glsl", .{name})));
+        // The wrapper includes these; sokol-shdc reads them itself, so tell the cache.
+        for ([_][]const u8{ "ffx_fsr2_sokol_prelude.h", "ffx_fsr2_callbacks_sokol.h" }) |inc| {
+            run.addFileInput(dep.path(eb.fmt("src/ffx-fsr2-api/shaders/sokol/{s}", .{inc})));
+        }
+        run.addArg("--output");
+        const out = run.addOutputFileArg(eb.fmt("fsr2_{s}.glsl.zig", .{name}));
+        const sm = b.createModule(.{
+            .root_source_file = out,
+            .imports = &.{.{ .name = "sokol", .module = sokol_mod }},
+        });
+        mod.addImport(b.fmt("shd_fsr2_{s}", .{name}), sm);
+    }
 }
 
 fn joltKey(c: Config) u64 {
