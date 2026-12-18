@@ -38,7 +38,7 @@ zig build test-scene                            # scene tests and Courier's scen
 zig build run -- --scene-fmt=src/game/scenes/chapter1.scene   # rewrite a scene, prefab or style file in canonical form
 zig build check-cross                           # compile engine, game and tests for Windows and Linux
 zig build run -- --editor                       # the scene editor (see "Editor")
-zig build hero3d -- --assets=<art dir>        # the 3D example (see "3D")
+zig build hero3d -- --assets=<art dir>        # the 3D example (see "3D"); --editor opens it in the editor
 zig build test-3d                               # only the 3D tests
 zig build test-det                              # golden tables of the deterministic math (run it on each machine)
 zig build hero3d-hash -Dart=<art dir>        # print the hero3d autopilot hashes, to compare machines
@@ -866,7 +866,9 @@ empty struct.
 `zig build check-cross` passes with both settings. Dear ImGui (docking branch,
 MIT) comes from
 floooh/dcimgui, pinned by commit in `build.zig.zon`, and drives sokol through
-`sokol_imgui`.
+`sokol_imgui`. The 3D Scene view's gizmo is ImGuizmo (MIT), pinned by commit in
+`build.zig.zon` as a lazy dependency, so it is fetched and compiled as C++ (with the shim
+`editor/gizmo_shim.cpp`, a C interface for the Zig side) only when `-Deditor` is on.
 
 Panels, docked like Unity's: Hierarchy left, Scene (with a Game tab) in the
 middle, Inspector right,
@@ -878,7 +880,7 @@ goes back.
 
 | Panel | What it does |
 |---|---|
-| Scene | A tab bar (below) over the world, seen through the game's render graph, with an editor camera (middle mouse or Space and left drag pans, the wheel zooms at the cursor, F frames the selection), a grid, outlines of colliders and triggers, click to select (click again on the same spot to cycle through what lies there), drag to move. Hold Ctrl (Cmd) to snap to the grid; the step is in the toolbar |
+| Scene | In a 3D scene, the 3D view below. Otherwise a tab bar (below) over the world, seen through the game's render graph, with an editor camera (middle mouse or Space and left drag pans, the wheel zooms at the cursor, F frames the selection), a grid, outlines of colliders and triggers, click to select (click again on the same spot to cycle through what lies there), drag to move. Hold Ctrl (Cmd) to snap to the grid; the step is in the toolbar |
 | Game | What the game's camera shows, with its HUD, drawn for the size of the panel |
 | Hierarchy | Entities that have a scene id, as a tree by `ChildOf`; instances of scene files are marked `instance`, an instance nested in another file's tree shows its file name (`hero.scene`), other nodes `node`. Right click any row, Open scene: one entry per file behind it (the file that defines it, the files that hold or layer on it, then the tab's file), each opening in its own tab. Drag a row onto another to make it a child (it keeps its place in the world); hold Alt (Option) to keep its local transform, so it moves with the new parent; drop on the empty space to take it out of its parent. One undo step each. A click selects and pans the Scene view to the entity (about 0.15 s, zoom kept); a double click or F also zooms to fit its sprite, collider or area (an entity with no extent is centred on its `Transform2D`). Rename (F2 or the context menu), duplicate (Ctrl+D), delete (Del), create, drop a scene |
 | Inspector | Every registered component of the selection, from the registry's `Field` tree: ints, floats, bools, enums, `Vec2`, colours, rectangles, arrays, optionals, nested structs, strings, entity pickers. Hints (`min`, `max`, `step`) apply. A field that overrides its prefab is drawn bold with an R button that reverts it. Components the game derives are read-only. Add and remove components |
@@ -887,6 +889,25 @@ goes back.
 | Console | The editor's messages, scene load warnings and errors, and sokol's log |
 | Profiler | `engine.profiler` data: frame times, GPU time, the busiest zones |
 | Render Graph | The passes in order with an on switch each (a disabled pass skips its drawing, its target is still cleared), the settings of the selected pass (the fields of its effect, or the parameters of its material with sliders and colour pickers, live), Save graph (`render.zon`) and Save material, and a target viewer: any render target as the frame left it, with channel select (RGB, R, G, B, A) and exposure in EV for float targets. Shader hot reload messages go to the Console and a toast. A tab next to Profiler; `editor/graph_panel.zig` |
+
+### The 3D Scene view
+
+A tab is 3D when its entities carry `Transform3D` and none carries `Transform2D`; an empty file follows
+`Options.new_entity_components`. The Scene view then draws the world through `r3d` from an editor camera
+into an image of the panel's size (`gfx.ViewRequest.view3d`; the editor builds the 3D frame once for each
+view, so the Game view keeps the game's camera and never shows an overlay). 2D tabs are unchanged.
+hero3d opens in it: `zig build hero3d -- --editor`.
+
+| What | How |
+|---|---|
+| Camera | Right mouse drag looks; while it is held WASD fly, Q and E go down and up, Shift is faster, the wheel changes the speed. Alt and left drag orbit the pivot, middle drag pans, the wheel dollies toward the cursor. The view cube (top right, ImGuizmo) turns the view. The camera is editor state, never saved; the first view frames the whole scene, F or a double click in the Hierarchy frames the selection (eased move), a single click there centres on it |
+| Select | Left click casts a ray: model triangles (the box when a model has more than 400k), colliders without a model by their shape (read through the registry, so any `Collider3D` layer enum works), lights, cameras and empty entities by their icon. Clicking the same spot again cycles through the hits. The Hierarchy follows |
+| Gizmo | W move, E rotate, R scale (toolbar buttons show the mode), X or the toolbar switches global and local axes. Ctrl (Cmd) snaps: 0.5 m, 15 degrees, 0.1 (`view3d.snap_*`). The gizmo's matrix is converted into the entity's local `Transform3D` through its parent (`GlobalTransform3D.relativeTo`), only the part the mode changes. A drag is one undo step. Nothing can be edited while the game runs |
+| Overlays | An XZ grid that fades with distance (Grid), light icons with the sun's direction, a point light's range and a spot light's cones, camera frusta, collider wireframes (Outlines), the selection's box, the hovered object. All are ImGui lines projected from 3D and clipped at the camera plane |
+| Assets | Dragging a scene file from Assets into the view puts it on the surface under the cursor, else on y = 0 |
+
+The window needs no widget over the 3D view (ImGuizmo ignores clicks that land on one), so
+`ConfigWindowsMoveFromTitleBarOnly` is on and the view reads the mouse directly.
 
 Toolbar: Play, Pause, Stop. Play saves the scene to memory, builds the game from
 it and runs
@@ -1123,6 +1144,7 @@ with prefabs in `prefabs/`. `--autopilot --seed=N` plays a deterministic route a
 
 ```sh
 zig build hero3d -- --assets=<dir with hero.glb> [--view=fp] [--shot=/abs/f.png --lockstep]
+zig build hero3d -- --editor                                 # the scene editor on hero3d.scene
 zig build hero3d -- --headless --autopilot --seed=1          # trace of a scripted run
 zig build test-hero3d [-Dart=<dir>]                          # self check, scene check, autopilot determinism
 zig build -Doptimize=ReleaseFast hero3d -- --assets=<dir> --bench=out.json --frames=600
@@ -1130,7 +1152,7 @@ zig build -Doptimize=ReleaseFast hero3d -- --assets=<dir> --bench=out.json --fra
 
 Limits: animation steps at the 60 Hz tick, only graph output 0 renders in 3D,
 masked and blended primitives cast no shadows, no MSAA or FXAA, normals assume
-uniform scale, and the editor has no 3D view.
+uniform scale. The editor opens its scene (`--editor`, see "The 3D Scene view").
 
 ## Deterministic math
 
