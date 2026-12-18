@@ -565,14 +565,12 @@ fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32, ctx: ?*ecs.World) v
     for (&sun_lists) |*l| l.reset();
     for (&spot_lists) |*l| l.reset();
 
-
     var sun_frusta: [max_cascades]Frustum = undefined;
     const n_casc: usize = if (frame.sun) |s| s.cascades else 0;
     for (0..n_casc) |i| sun_frusta[i] = Frustum.fromViewProj(frame.sun.?.vp[i]);
     var spot_frusta: [lights_mod.max_spot_shadows]Frustum = undefined;
     for (0..frame.n_spot_shadows) |i| spot_frusta[i] = Frustum.fromViewProj(frame.spot_vp[i]);
 
-    
     for (ents[0..n_ents]) |*e| {
         if (e.visible) {
             addEntity(&camera_opaque, e, .camera, &camera_transparent);
