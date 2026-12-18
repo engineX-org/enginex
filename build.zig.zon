@@ -60,6 +60,11 @@
             .hash = "fsr2-2.2.1-p2VOokaqCgDRSmXKZzdTDqcZinP3TrUzLYb1Tb0w2fvh",
             .lazy = true,
         },
+        .smaa = .{
+            .url = "git+https://github.com/talhaHavadar/smaa#e773d0b83b51076ed9f038b0a079d96fb0d14501",
+            .hash = "smaa-2.8.0-bvdDPInhEgAstIUcSOLYu0D-VGkBzAyM6siGidpT7TLt",
+            .lazy = true,
+        },
         .imguizmo = .{
             .url = "git+https://github.com/CedricGuillemet/ImGuizmo#5b473bc30438dc128520b90b688745bca85c4a91",
             .hash = "N-V-__8AAKUbeACQBpRhNJ_YGOwUNWzQqdfHyjkGiM-YVaeF",
