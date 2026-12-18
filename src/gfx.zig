@@ -947,6 +947,83 @@ pub fn graphHost() ?*rg.host.Host {
     return null;
 }
 
+pub const Antialiasing = rg.quality.Antialiasing;
+pub const Upscaler = rg.quality.Upscaler;
+pub const SmaaPreset = rg.quality.SmaaPreset;
+pub const Fsr2Mode = rg.quality.Fsr2Mode;
+pub const QualityFeature = rg.quality.Feature;
+pub const QualityError = rg.quality.Error || error{NoGraph};
+
+/// Turns the pass called `name` of the running graph on or off, as the Render Graph panel's switch does.
+/// False when there is no such pass or it cannot be switched off (a present pass without a bypass).
+pub fn setPassEnabled(name: []const u8, on: bool) bool {
+    const h = graphHost() orelse return false;
+    for (h.parsed.graph.passes, 0..) |p, i| if (std.mem.eql(u8, p.name, name)) return h.setEnabled(i, on);
+    return false;
+}
+
+/// Whether the pass called `name` is on. Null when there is no such pass.
+pub fn passEnabled(name: []const u8) ?bool {
+    const h = graphHost() orelse return null;
+    for (h.parsed.graph.passes) |p| if (std.mem.eql(u8, p.name, name)) return p.enabled;
+    return null;
+}
+
+/// Sets the antialiasing of the running graph and switches off what does not go with it (the table
+/// in `rendergraph/quality.zig`). `error.Unavailable` carries the reason in `antialiasingAvailability`.
+pub fn setAntialiasing(mode: Antialiasing) QualityError!void {
+    const h = graphHost() orelse return error.NoGraph;
+    return rg.quality.setAntialiasing(h, mode);
+}
+
+/// What the running graph does about antialiasing.
+pub fn antialiasing() Antialiasing {
+    const h = graphHost() orelse return .none;
+    return rg.quality.antialiasing(h);
+}
+
+/// Null when `setAntialiasing(mode)` works now, else the reason.
+pub fn antialiasingAvailability(mode: Antialiasing) ?[]const u8 {
+    const h = graphHost() orelse return "no render graph is loaded";
+    return rg.quality.antialiasingAvailability(h, mode);
+}
+
+/// Sets how the scene is brought to the window's size. `.off` is the native resolution.
+pub fn setUpscaler(mode: Upscaler) QualityError!void {
+    const h = graphHost() orelse return error.NoGraph;
+    return rg.quality.setUpscaler(h, mode);
+}
+
+/// What the running graph does about the resolution.
+pub fn upscaler() Upscaler {
+    const h = graphHost() orelse return .off;
+    return rg.quality.upscaler(h);
+}
+
+/// Null when `setUpscaler(mode)` works now, else the reason.
+pub fn upscalerAvailability(mode: Upscaler) ?[]const u8 {
+    const h = graphHost() orelse return "no render graph is loaded";
+    return rg.quality.upscalerAvailability(h, mode);
+}
+
+/// Sharpness (0 to 1) of FSR2 or of the resample pass, whichever upscales. Null when neither is in the graph.
+pub fn upscalerSharpness() ?f32 {
+    const h = graphHost() orelse return null;
+    return rg.quality.sharpness(h);
+}
+
+pub fn setUpscalerSharpness(value: f32) bool {
+    const h = graphHost() orelse return false;
+    return rg.quality.setSharpness(h, value);
+}
+
+/// Adds the passes `feature` needs to the running graph (see `rendergraph/quality.zig`). Error.Refused
+/// leaves the graph as it was.
+pub fn addToGraph(feature: QualityFeature) (rg.quality.AddError || error{NoGraph})!void {
+    const h = graphHost() orelse return error.NoGraph;
+    return rg.quality.addToGraph(h, feature);
+}
+
 /// Pipelines are built when a graph is activated, never while drawing.
 fn pipeFor(key: PipeKey) sg.Pipeline {
     for (pipe_cache.items) |e| {
@@ -1199,6 +1276,7 @@ pub fn init(src: GraphSource) void {
     max_samples = queryMaxSamples();
     fsr2_on = profile.has3d and sg.queryFeatures().compute and sg.queryLimits().max_storage_image_bindings_per_stage >= 4;
     pl.has_compute = fsr2_on;
+    pl.max_samples = max_samples;
     if (!loadGraph(src)) std.process.exit(1);
     for (src.shader_dirs) |dir| hot.addDir(dir);
     activate();
