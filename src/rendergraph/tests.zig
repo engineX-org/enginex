@@ -631,6 +631,12 @@ fn build3d(source: [:0]const u8, diag: *schema.Diag) !Built {
     var reg = fx.Registry.withBuiltins();
     try reg.add(.{ .name = "mesh", .kind = .mesh_static, .blocks = &.{} });
     try reg.add(.{ .name = "occlusion", .kind = .fullscreen, .textures = &.{.{ .name = "depth", .view = 0 }}, .blocks = &.{} });
+    try reg.add(.{ .name = "taa", .kind = .fullscreen, .bypass = true, .textures = &.{
+        .{ .name = "color", .view = 0 },
+        .{ .name = "velocity", .view = 1 },
+        .{ .name = "depth", .view = 2 },
+        .{ .name = "sys_history", .view = 3, .history = true },
+    }, .blocks = &.{} });
     const p = try plan_mod.compile(gpa, "scene.zon", &parsed.graph, reg.slice(), &one_output, diag, .{});
     return .{ .parsed = parsed, .plan = p, .reg = &builtin_reg };
 }
@@ -851,4 +857,174 @@ test "rendergraph: a mesh pass takes one r8 target as its occlusion map, written
     try expectRejectedAo(".reads = .{\"ao\"}", ".reads = .{\"missing\"}", "passes[3] 'opaque': read 'missing': unknown target");
     try expectRejectedAo(".reads = .{\"ao\"}", ".reads = .{\"hdr\"}", "read 'hdr' is a colour target with format rgba16f: a mesh pass takes an r8 target");
     try expectRejectedAo(".reads = .{\"ao\"}", ".reads = .{ \"ao\", \"ao\" }", "at most one ambient occlusion map");
+}
+
+/// A 3D frame with temporal antialiasing: a velocity stage with its own depth, the scene into `hdr`
+/// without multisampling, and the temporal pass into `hdr_taa`. The scene targets follow the render scale.
+const graph_taa =
+    \\.{
+    \\    .layers = .{.{ .name = "hud" }},
+    \\    .render_scale = 1.5,
+    \\    .targets = .{
+    \\        .{ .name = "depth", .format = .depth, .scaled = true, .clear = .{ 1, 0, 0, 0 } },
+    \\        .{ .name = "depth_vel", .format = .depth, .scaled = true, .clear = .{ 1, 0, 0, 0 } },
+    \\        .{ .name = "velocity", .format = .rg16f, .scaled = true, .clear = .{ 0, 0, 0, 0 } },
+    \\        .{ .name = "hdr", .format = .rgba16f, .scaled = true, .clear = .{ 0, 0, 0, 1 } },
+    \\        .{ .name = "hdr_taa", .format = .rgba16f, .scaled = true },
+    \\    },
+    \\    .passes = .{
+    \\        .{ .name = "opaque", .kind = .{ .scene3d = .{ .stage = .opaque_pass, .color = "hdr", .depth = "depth", .material = "mesh" } } },
+    \\        .{ .name = "velocity", .kind = .{ .scene3d = .{ .stage = .velocity, .color = "velocity", .depth = "depth_vel" } } },
+    \\        .{ .name = "taa", .kind = .{ .fullscreen = .{ .effect = "taa", .target = "hdr_taa", .inputs = .{
+    \\            .{ .slot = "color", .target = "hdr" }, .{ .slot = "velocity", .target = "velocity" }, .{ .slot = "depth", .target = "depth_vel" } } } } },
+    \\        .{ .name = "final", .kind = .{ .present = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "hdr_taa" }} } } },
+    \\    },
+    \\}
+;
+
+fn withTaa(from: []const u8, to: []const u8) ![:0]u8 {
+    const text = try std.mem.replaceOwned(u8, gpa, graph_taa, from, to);
+    defer gpa.free(text);
+    return gpa.dupeSentinel(u8, text, 0);
+}
+
+fn expectRejectedTaa(from: []const u8, to: []const u8, needle: []const u8) !void {
+    const text = try withTaa(from, to);
+    defer gpa.free(text);
+    var d: schema.Diag = .{};
+    if (build3d(text, &d)) |*b| {
+        var bb = b.*;
+        bb.deinit();
+        return error.TestExpectedRejection;
+    } else |err| try std.testing.expectEqual(error.InvalidGraph, err);
+    if (std.mem.indexOf(u8, d.message(), needle) == null) {
+        std.debug.print("message did not contain '{s}':\n{s}\n", .{ needle, d.message() });
+        return error.TestUnexpectedMessage;
+    }
+}
+
+test "rendergraph: a temporal pass keeps a history, reads the velocity and is its own GPU pass" {
+    var d: schema.Diag = .{};
+    var b = try build3d(graph_taa, &d);
+    defer b.deinit();
+    const steps = b.plan.steps;
+    try std.testing.expectEqual(@as(?u32, 2), b.plan.history_step);
+    const t = steps[2].data.fullscreen;
+    try std.testing.expect(t.history);
+    try std.testing.expect(steps[2].begin and steps[2].end);
+    // Three inputs: the history is the engine's, not the graph's.
+    try std.testing.expectEqual(@as(u8, 3), t.n_inputs);
+    // The velocity stage draws into its own colour and depth.
+    const v = steps[1].data.scene3d;
+    try std.testing.expectEqual(schema.Stage3D.velocity, v.stage);
+    try std.testing.expectEqual(schema.Format.rg16f, b.plan.slots[v.color.?.slot].format);
+    try std.testing.expect(v.depth.?.clear != null and v.color.?.clear != null);
+    try std.testing.expectEqual(@as(usize, 0), b.plan.warnings.len);
+}
+
+test "rendergraph: scaled targets follow the render scale and the others keep the output's size" {
+    const text = try withTaa(".{ .name = \"hdr_taa\", .format = .rgba16f, .scaled = true },", ".{ .name = \"hdr_taa\", .format = .rgba16f, .scaled = true },\n        .{ .name = \"ui\" },");
+    defer gpa.free(text);
+    var d: schema.Diag = .{};
+    var b = try build3d(text, &d);
+    defer b.deinit();
+    const hdr = b.plan.steps[0].data.scene3d.color.?.slot;
+    try std.testing.expectEqual([2]i32{ 1500, 900 }, b.plan.slots[hdr].size.pixels(1000, 600));
+    try std.testing.expectEqual(@as(f32, 1.5), b.plan.render_scale);
+    // The same graph at 0.5.
+    const half = try withTaa(".render_scale = 1.5,", ".render_scale = 0.5,");
+    defer gpa.free(half);
+    var b2 = try build3d(half, &d);
+    defer b2.deinit();
+    try std.testing.expectEqual([2]i32{ 500, 300 }, b2.plan.slots[b2.plan.steps[0].data.scene3d.color.?.slot].size.pixels(1000, 600));
+}
+
+test "rendergraph: the render scale has a range, and a fixed size does not follow it" {
+    try expectRejectedTaa(".render_scale = 1.5,", ".render_scale = 0,", "render_scale must be between 0.25 and 4, got 0");
+    try expectRejectedTaa(".render_scale = 1.5,", ".render_scale = 9,", "render_scale must be between");
+    try expectRejectedTaa(".{ .name = \"hdr_taa\", .format = .rgba16f, .scaled = true },", ".{ .name = \"hdr_taa\", .format = .rgba16f, .scaled = true, .size = .{ 64, 64 } },", "targets[4] 'hdr_taa': 'scaled' follows the output's size, not a fixed 'size'");
+}
+
+test "rendergraph: the velocity stage needs a single-sample rg16f target, its own depth, and no reads" {
+    try expectRejectedTaa(".{ .name = \"velocity\", .format = .rg16f,", ".{ .name = \"velocity\", .format = .rgba16f,", "stage velocity: color 'velocity' must have format .rg16f, got .rgba16f");
+    try expectRejectedTaa(".{ .name = \"velocity\", .format = .rg16f,", ".{ .name = \"velocity\", .format = .rg16f, .samples = 4,", "stage velocity: color 'velocity' has 4 samples");
+    try expectRejectedTaa(".{ .name = \"depth_vel\", .format = .depth,", ".{ .name = \"depth_vel\", .format = .depth, .samples = 4,", "stage velocity: depth 'depth_vel' has 4 samples");
+    try expectRejectedTaa(".color = \"velocity\", .depth = \"depth_vel\" }", ".color = \"velocity\", .depth = \"depth_vel\", .material = \"mesh\" }", "stage velocity draws with its own shader");
+}
+
+test "rendergraph: the temporal pass needs a velocity target written by a velocity stage, at its own size" {
+    // The velocity input is the colour target instead.
+    try expectRejectedTaa(".{ .slot = \"velocity\", .target = \"velocity\" }", ".{ .slot = \"velocity\", .target = \"hdr\" }", "input 'velocity' (target 'hdr') must be an .rg16f target written by a scene3d pass with stage .velocity");
+    // No velocity stage before the pass.
+    try expectRejectedTaa(".stage = .velocity, .color = \"velocity\", .depth = \"depth_vel\"", ".stage = .depth_prepass, .depth = \"depth_vel\"", "input 'velocity' reads target 'velocity' before any pass writes it");
+    // A velocity target that does not follow the render scale is another size.
+    try expectRejectedTaa(".{ .name = \"velocity\", .format = .rg16f, .scaled = true,", ".{ .name = \"velocity\", .format = .rg16f,", "input 'velocity' (target 'velocity') must have the size of the target 'hdr_taa'");
+    // The history is the pass's own.
+    try expectRejectedTaa(".{ .slot = \"depth\", .target = \"depth_vel\" }", ".{ .slot = \"depth\", .target = \"depth_vel\" }, .{ .slot = \"sys_history\", .target = \"hdr\" }", "is the pass's own history, not an input");
+    // The target is a float colour format and not multisampled.
+    try expectRejectedTaa(".{ .name = \"hdr_taa\", .format = .rgba16f,", ".{ .name = \"hdr_taa\", .format = .rgba8,", "keeps a history and must be a float colour format");
+    try expectRejectedTaa(".{ .name = \"hdr_taa\", .format = .rgba16f,", ".{ .name = \"hdr_taa\", .format = .rgba16f, .samples = 4,", "has 4 samples, but this kind of pass cannot draw into a multisampled target");
+}
+
+test "rendergraph: temporal antialiasing on multisampled colour, or with FXAA, is allowed and warned about" {
+    const msaa = try withTaa(".{ .name = \"depth\", .format = .depth, .scaled = true,", ".{ .name = \"depth\", .format = .depth, .samples = 4, .scaled = true,");
+    defer gpa.free(msaa);
+    const both = try std.mem.replaceOwned(u8, gpa, msaa, ".{ .name = \"hdr\", .format = .rgba16f, .scaled = true,", ".{ .name = \"hdr\", .format = .rgba16f, .samples = 4, .scaled = true,");
+    defer gpa.free(both);
+    const text = try gpa.dupeSentinel(u8, both, 0);
+    defer gpa.free(text);
+    var d: schema.Diag = .{};
+    var b = try build3d(text, &d);
+    defer b.deinit();
+    try std.testing.expectEqual(@as(usize, 1), b.plan.warnings.len);
+    try std.testing.expect(std.mem.indexOf(u8, b.plan.warnings[0], "4x multisampled colour target") != null);
+
+    const fxaa = try withTaa(".effect = \"post\", .inputs = .{.{ .slot = \"screen\", .target = \"hdr_taa\" }}", ".effect = \"fxaa\", .inputs = .{.{ .slot = \"src\", .target = \"hdr_taa\" }}");
+    defer gpa.free(fxaa);
+    var b2 = try build3d(fxaa, &d);
+    defer b2.deinit();
+    try std.testing.expectEqual(@as(usize, 1), b2.plan.warnings.len);
+    try std.testing.expect(std.mem.indexOf(u8, b2.plan.warnings[0], "FXAA after temporal antialiasing") != null);
+
+    // A pass that is switched off warns about nothing.
+    const off = try withTaa(".{ .name = \"taa\",", ".{ .name = \"taa\", .enabled = false,");
+    defer gpa.free(off);
+    var b3 = try build3d(off, &d);
+    defer b3.deinit();
+    try std.testing.expectEqual(@as(usize, 0), b3.plan.warnings.len);
+}
+
+test "rendergraph: the panel changes the render scale, and a bad value changes nothing" {
+    const src: [:0]const u8 =
+        \\.{
+        \\    .layers = .{ .{ .name = "world" }, .{ .name = "hud" } },
+        \\    .render_scale = 1.5,
+        \\    .targets = .{ .{ .name = "scene", .scaled = true, .clear = .{ 0, 0, 0, 1 } } },
+        \\    .passes = .{
+        \\        .{ .name = "bg", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
+        \\        .{ .name = "fxaa", .kind = .{ .present = .{ .effect = "fxaa", .inputs = .{.{ .slot = "src", .target = "scene" }}, .layers = .{"hud"} } } },
+        \\    },
+        \\}
+    ;
+    var reg = fx.Registry.withBuiltins();
+    var d: schema.Diag = .{};
+    var h = try host_mod.Host.init(gpa, &reg, .{ .name = "render.zon", .embedded = src }, &one_output, &d);
+    defer h.deinit();
+    try std.testing.expectEqual([2]i32{ 1500, 900 }, h.plan.slots[0].size.pixels(1000, 600));
+    const gen = h.generation;
+    try std.testing.expect(h.setRenderScale(0.75));
+    try std.testing.expect(h.generation > gen);
+    try std.testing.expectEqual([2]i32{ 750, 450 }, h.plan.slots[0].size.pixels(1000, 600));
+    try std.testing.expect(h.dirty);
+    try std.testing.expect(!h.setRenderScale(0.1));
+    try std.testing.expect(!h.setRenderScale(std.math.nan(f32)));
+    try std.testing.expectEqual(@as(f32, 0.75), h.parsed.graph.render_scale);
+    // The saved file carries it, and a graph at 1 does not.
+    const text = try h.graphText(gpa);
+    defer gpa.free(text);
+    try std.testing.expect(std.mem.indexOf(u8, text, ".render_scale = 0.75") != null);
+    try std.testing.expect(h.setRenderScale(1));
+    const text1 = try h.graphText(gpa);
+    defer gpa.free(text1);
+    try std.testing.expect(std.mem.indexOf(u8, text1, "render_scale") == null);
 }

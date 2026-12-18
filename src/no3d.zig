@@ -9,3 +9,6 @@ pub fn runStep(_: anytype, _: anytype, _: usize, _: anytype) void {}
 pub fn cameraParams() [4]f32 {
     return .{ 0, 0, 0, 0 };
 }
+pub fn takeHistoryReset() bool {
+    return false;
+}

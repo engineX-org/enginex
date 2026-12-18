@@ -16,6 +16,8 @@ pub const max_layers = 32;
 pub const max_inputs = 8;
 pub const max_blocks = 2;
 pub const max_mrt = 2;
+pub const min_render_scale: f32 = 0.25;
+pub const max_render_scale: f32 = 4;
 
 pub const Diag = schema.Diag;
 pub const Format = schema.Format;
@@ -99,6 +101,9 @@ pub const LightsStep = struct {
 
 pub const FullscreenStep = struct {
     effect: u16,
+    /// The effect keeps an image of its result for the next frame (`EffectDesc.usesHistory`). Such a step is
+    /// its own GPU pass.
+    history: bool = false,
     blend: fx.BlendMode,
     target: AttachUse,
     n_inputs: u8,
@@ -194,6 +199,11 @@ pub const Plan = struct {
     canvas_used: [max_layers * max_outputs]bool,
     outputs: u8,
     viewports: [max_outputs]m.Rect,
+    /// The first step of output 0 whose effect keeps a history (temporal antialiasing).
+    history_step: ?u32 = null,
+    /// What the graph allows but does not recommend, in words, for the log and the panel.
+    warnings: []const []const u8 = &.{},
+    render_scale: f32 = 1,
 
     pub fn deinit(p: *Plan) void {
         p.arena.deinit();
@@ -321,7 +331,15 @@ pub fn compile(
             ok = false;
         }
     }
+    if (!(graph.render_scale >= min_render_scale and graph.render_scale <= max_render_scale)) {
+        diag.print("{s}: render_scale must be between {d} and {d}, got {d}\n", .{ file, min_render_scale, max_render_scale, graph.render_scale });
+        ok = false;
+    }
     for (graph.targets, 0..) |t, i| {
+        if (t.scaled and t.size != null) {
+            diag.print("{s}: targets[{d}] '{s}': 'scaled' follows the output's size, not a fixed 'size'\n", .{ file, i, t.name });
+            ok = false;
+        }
         if (find(schema.Target, graph.targets[0..i], t.name) != null) {
             diag.print("{s}: targets[{d}]: duplicate target '{s}'\n", .{ file, i, t.name });
             ok = false;
@@ -364,6 +382,9 @@ pub fn compile(
     const tgt_read = try gpa.alloc(bool, nt);
     defer gpa.free(tgt_read);
     @memset(tgt_read, false);
+    const tgt_velocity = try gpa.alloc(bool, nt);
+    defer gpa.free(tgt_velocity);
+    @memset(tgt_velocity, false);
 
     const P = struct {
         file: []const u8,
@@ -372,6 +393,8 @@ pub fn compile(
         ok: *bool,
         written: []bool,
         read: []bool,
+        /// Targets a velocity stage writes.
+        velocity: []bool,
         i: usize,
         name: []const u8,
 
@@ -496,6 +519,7 @@ pub fn compile(
                 for (ed.textures) |ts| if (std.mem.eql(u8, ts.name, inp.slot)) {
                     slot_ok = true;
                     if (ts.fixed.len > 0) c.bad("texture slot '{s}' of '{s}' is an image file ({s}), not an input", .{ inp.slot, ed.name, ts.fixed });
+                    if (ts.history) c.bad("texture slot '{s}' of '{s}' is the pass's own history, not an input", .{ inp.slot, ed.name });
                 };
                 if (!slot_ok) {
                     c.diag.print("{s}: passes[{d}] '{s}': effect '{s}' has no texture slot '{s}' (slots:", .{ c.file, c.i, c.name, ed.name, inp.slot });
@@ -511,12 +535,34 @@ pub fn compile(
                 }
             }
             for (ed.textures) |ts| {
-                if (ts.fixed.len > 0) continue;
+                if (ts.fixed.len > 0 or ts.history) continue;
                 var given = false;
                 for (ins) |inp| if (std.mem.eql(u8, ts.name, inp.slot)) {
                     given = true;
                 };
                 if (!given) c.bad("effect '{s}' needs an input for slot '{s}'", .{ ed.name, ts.name });
+            }
+        }
+
+        /// A pass that keeps a history (temporal antialiasing) reads `color`, `velocity` and `depth` at the
+        /// size of its target, which is as large as `color` and holds the same format.
+        fn historyPass(c: @This(), ins: []const schema.TextureInput, out_t: ?usize, vp0: m.Rect) void {
+            const ot = out_t orelse return;
+            const tg = c.graph.targets[ot];
+            if (tg.format != .rgba16f and tg.format != .rgba32f) c.bad("target '{s}' keeps a history and must be a float colour format (.rgba16f or .rgba32f), got .{s}", .{ tg.name, @tagName(tg.format) });
+            const key = targetKey(tg, vp0, c.graph.render_scale);
+            for (ins) |inp| {
+                const ti = find(schema.Target, c.graph.targets, inp.target) orelse continue;
+                const it = c.graph.targets[ti];
+                if (!targetKey(it, vp0, c.graph.render_scale).eql(key)) c.bad("input '{s}' (target '{s}') must have the size of the target '{s}': give them the same 'scale', and 'scaled' on all or none", .{ inp.slot, it.name, tg.name });
+                if (std.mem.eql(u8, inp.slot, "color") and it.format != tg.format) c.bad("input 'color' (target '{s}') must have the format of the target '{s}' (.{s})", .{ it.name, tg.name, @tagName(tg.format) });
+                if (std.mem.eql(u8, inp.slot, "velocity")) {
+                    if (it.format != .rg16f or !c.velocity[ti]) c.bad("input 'velocity' (target '{s}') must be an .rg16f target written by a scene3d pass with stage .velocity before this pass", .{it.name});
+                }
+                if (std.mem.eql(u8, inp.slot, "depth")) {
+                    if (it.format != .depth) c.bad("input 'depth' (target '{s}') must have format .depth", .{it.name});
+                    if (it.samples > 1) c.bad("input 'depth' (target '{s}') is multisampled: give the velocity stage a single-sample depth target and read that", .{it.name});
+                }
             }
         }
 
@@ -543,10 +589,10 @@ pub fn compile(
     };
 
     for (graph.passes, 0..) |p, i| {
-        const c = P{ .file = file, .graph = graph, .diag = diag, .ok = &ok, .written = tgt_written, .read = tgt_read, .i = i, .name = p.name };
+        const c = P{ .file = file, .graph = graph, .diag = diag, .ok = &ok, .written = tgt_written, .read = tgt_read, .velocity = tgt_velocity, .i = i, .name = p.name };
         switch (p.kind) {
             .scene3d => |sp| {
-                const needs_color = sp.stage == .opaque_pass or sp.stage == .transparent_pass or sp.stage == .sky;
+                const needs_color = sp.stage == .opaque_pass or sp.stage == .transparent_pass or sp.stage == .sky or sp.stage == .velocity;
                 const needs_material = sp.stage == .opaque_pass or sp.stage == .transparent_pass;
                 const needs_depth = sp.stage != .light_binning;
                 if (!needs_color and sp.color.len > 0) c.bad("stage {s} draws no colour: remove 'color'", .{@tagName(sp.stage)});
@@ -565,7 +611,8 @@ pub fn compile(
                     }
                 }
                 if (colour_reads > 1) c.bad("at most one ambient occlusion map (an r8 target) in 'reads'", .{});
-                if (sp.stage == .sky and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage sky draws with its own shader: remove 'material'", .{});
+                if ((sp.stage == .sky or sp.stage == .velocity) and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage {s} draws with its own shader: remove 'material'", .{@tagName(sp.stage)});
+                if (sp.stage == .velocity and sp.reads.len > 0) c.bad("stage velocity reads nothing: remove 'reads'", .{});
                 if (needs_material) {
                     _ = c.meshMaterial(reg, "material", sp.material);
                     if (sp.skinned_material.len > 0) _ = c.meshMaterial(reg, "skinned_material", sp.skinned_material);
@@ -582,6 +629,14 @@ pub fn compile(
                 if (color_t != null and depth_t != null and needs_color and c.samples(color_t.?) != c.samples(depth_t.?)) {
                     c.bad("color '{s}' has {d} samples but depth '{s}' has {d}: both must match", .{ sp.color, c.samples(color_t.?), sp.depth, c.samples(depth_t.?) });
                 }
+                if (sp.stage == .velocity) {
+                    if (color_t) |t| {
+                        if (graph.targets[t].format != .rg16f) c.bad("stage velocity: color '{s}' must have format .rg16f, got .{s}", .{ sp.color, @tagName(graph.targets[t].format) });
+                        if (c.samples(t) > 1) c.bad("stage velocity: color '{s}' has {d} samples, the velocity target is single-sample", .{ sp.color, c.samples(t) });
+                        tgt_velocity[t] = true;
+                    }
+                    if (depth_t) |t| if (c.samples(t) > 1) c.bad("stage velocity: depth '{s}' has {d} samples: give it a single-sample depth target of its own", .{ sp.depth, c.samples(t) });
+                }
                 if (color_t) |t| c.write(t, true);
                 if (depth_t) |t| c.write(t, true);
             },
@@ -596,7 +651,7 @@ pub fn compile(
                 var first_key: ?SizeKey = null;
                 for (cp.targets, 0..) |tn, k| {
                     const t = c.target("target", tn) orelse continue;
-                    const key = targetKey(graph.targets[t], viewports[0]);
+                    const key = targetKey(graph.targets[t], viewports[0], graph.render_scale);
                     if (first_key) |fk| {
                         if (!fk.eql(key)) c.bad("targets '{s}' and '{s}' differ in size", .{ cp.targets[0], tn });
                     } else first_key = key;
@@ -617,6 +672,7 @@ pub fn compile(
                 if (c.effectOf(reg, fp.effect, fp.material)) |e| {
                     c.inputs(reg, e, fp.inputs, out_t);
                     c.constants(reg, e, fp.set);
+                    if (reg[e].usesHistory()) c.historyPass(fp.inputs, out_t, viewports[0]);
                     if (out_t) |t| {
                         const blend = fp.blend orelse reg[e].blend;
                         c.write(t, blend != .none);
@@ -706,7 +762,7 @@ pub fn compile(
                 .fullscreen => |fp| {
                     const e: u16 = @intCast(find(fx.EffectDesc, reg, schema.effectRef(fp.effect, fp.material)).?);
                     const t = find(schema.Target, graph.targets, fp.target).?;
-                    var fs = FullscreenStep{ .effect = e, .blend = fp.blend orelse reg[e].blend, .target = .{ .slot = @intCast(o * nt + t) }, .n_inputs = @intCast(fp.inputs.len), .inputs = undefined };
+                    var fs = FullscreenStep{ .effect = e, .history = reg[e].usesHistory(), .blend = fp.blend orelse reg[e].blend, .target = .{ .slot = @intCast(o * nt + t) }, .n_inputs = @intCast(fp.inputs.len), .inputs = undefined };
                     for (fp.inputs, 0..) |inp, k| {
                         const tt = find(schema.Target, graph.targets, inp.target).?;
                         fs.inputs[k] = .{ .view = viewOf(reg[e], inp.slot), .slot = @intCast(o * nt + tt) };
@@ -757,7 +813,7 @@ pub fn compile(
             done[inst] = true;
             const o = inst / nt;
             const t = inst % nt;
-            const want = Slot{ .size = targetKey(graph.targets[t], viewports[o]), .format = graph.targets[t].format, .samples = graph.targets[t].samples };
+            const want = Slot{ .size = targetKey(graph.targets[t], viewports[o], graph.render_scale), .format = graph.targets[t].format, .samples = graph.targets[t].samples };
             var pick: ?usize = null;
             if (opt.alias) {
                 for (slots.items, 0..) |sl, k| {
@@ -868,6 +924,27 @@ pub fn compile(
         const used = use[ti].first != std.math.maxInt(u32);
         targets_out[ti] = .{ .name = try a.dupe(u8, t.name), .format = t.format, .samples = t.samples, .slot = if (used) inst_slot[ti] else null, .last_write = use[ti].last_write };
     }
+    var history_step: ?u32 = null;
+    for (steps, 0..) |st, k| if (st.output == 0 and st.data == .fullscreen and st.data.fullscreen.history) {
+        history_step = @intCast(k);
+        break;
+    };
+    var warns: std.ArrayList([]const u8) = .empty;
+    if (history_step) |hs| {
+        const hp = graph.passes[steps[hs].pass];
+        if (hp.enabled) {
+            for (hp.kind.fullscreen.inputs) |inp| {
+                if (!std.mem.eql(u8, inp.slot, "color")) continue;
+                const ti = find(schema.Target, graph.targets, inp.target).?;
+                if (graph.targets[ti].samples > 1) try warns.append(a, try std.fmt.allocPrint(a, "pass '{s}': temporal antialiasing on a {d}x multisampled colour target: allowed, but both cost; temporal antialiasing alone is the usual choice", .{ hp.name, graph.targets[ti].samples }));
+            }
+            for (graph.passes) |p| {
+                if (p.kind != .present or !p.enabled) continue;
+                const ref = schema.effectRef(p.kind.present.effect, p.kind.present.material);
+                if (std.mem.eql(u8, ref, "fxaa")) try warns.append(a, try std.fmt.allocPrint(a, "pass '{s}': FXAA after temporal antialiasing softens what the temporal pass resolved; use one of them", .{p.name}));
+            }
+        }
+    }
     // The arena moves into the plan, so nothing may allocate from `a` after this.
     var plan = Plan{
         .arena = arena,
@@ -880,6 +957,9 @@ pub fn compile(
         .canvas_used = canvas_used,
         .outputs = @intCast(n_out),
         .viewports = @splat(m.Rect.r(0, 0, 1, 1)),
+        .history_step = history_step,
+        .warnings = warns.items,
+        .render_scale = graph.render_scale,
     };
     for (viewports, 0..) |v, i| plan.viewports[i] = v;
     // Graph constants.
@@ -916,9 +996,9 @@ fn viewOf(e: fx.EffectDesc, slot: []const u8) u8 {
     unreachable;
 }
 
-fn targetKey(t: schema.Target, vp: m.Rect) SizeKey {
+fn targetKey(t: schema.Target, vp: m.Rect, render_scale: f32) SizeKey {
     if (t.size) |s| return .{ .fixed = s };
-    return .{ .scale = t.scale, .vp_w = vp.size.x, .vp_h = vp.size.y };
+    return .{ .scale = if (t.scaled) t.scale * render_scale else t.scale, .vp_w = vp.size.x, .vp_h = vp.size.y };
 }
 
 fn touch(use: []Use, inst: usize, step: u32, write: bool) void {
@@ -1016,6 +1096,7 @@ fn attachments(st: *const Step) ?AttachList {
             l.n = 1;
         },
         .fullscreen => |fs| {
+            if (fs.history) return null;
             l.items[0] = fs.target;
             l.n = 1;
         },

@@ -6,13 +6,14 @@ layout(binding=0) uniform sky_vs {
     vec4 cam_right;    // xyz right axis of the camera, w = tan of half the horizontal field of view
     vec4 cam_up;       // xyz up axis, w = tan of half the vertical field of view
     vec4 cam_fwd;      // xyz forward axis
+    vec4 jitter;       // xy: the sub-pixel offset of the projection in clip space (temporal antialiasing), else 0
 };
 out vec3 v_dir;
 void main() {
     vec2 p = vec2(float((gl_VertexIndex << 1) & 2), float(gl_VertexIndex & 2));
     vec2 ndc = p * 2.0 - 1.0;
     gl_Position = vec4(ndc, 1.0, 1.0);
-    v_dir = cam_fwd.xyz + cam_right.xyz * (ndc.x * cam_right.w) + cam_up.xyz * (ndc.y * cam_up.w);
+    v_dir = cam_fwd.xyz + cam_right.xyz * ((ndc.x - jitter.x) * cam_right.w) + cam_up.xyz * ((ndc.y - jitter.y) * cam_up.w);
 }
 @end
 

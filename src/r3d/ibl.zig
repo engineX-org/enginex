@@ -237,6 +237,8 @@ pub const SkyView = struct {
     tan_y: f32,
     /// Height of the target in pixels.
     height: f32,
+    /// The offset of the projection in clip space, when the frame is jittered.
+    jitter: [2]f32 = .{ 0, 0 },
 };
 
 pub const Sun = struct { to_sun: m3.Vec3, color: [3]f32 };
@@ -256,6 +258,7 @@ pub fn drawSky(e: *const Environment, v: SkyView, sun: ?Sun, fog: ?SkyFog) void 
     vs.cam_right = .{ v.right.x, v.right.y, v.right.z, v.tan_x };
     vs.cam_up = .{ v.up.x, v.up.y, v.up.z, v.tan_y };
     vs.cam_fwd = .{ v.forward.x, v.forward.y, v.forward.z, 0 };
+    vs.jitter = .{ v.jitter[0], v.jitter[1], 0, 0 };
     var fs = std.mem.zeroes(shd_sky.SkyFs);
     fs.sun_dir = .{ 0, 1, 0, 2 };
     fs.params = .{ e.energy, g.src_yaw, 0, 1 };
