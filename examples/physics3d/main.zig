@@ -13,7 +13,7 @@
 //! There is no window: the 3D renderer is a separate piece of work, and a debug view of a 3D scene on the
 //! 2D canvas would say less than the trace does.
 const std = @import("std");
-const e = @import("engine");
+const e = @import("enginex");
 
 const ecs = e.ecs;
 const p3 = e.physics3d;

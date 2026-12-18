@@ -14,7 +14,7 @@
 //! because the story, the HUD and the autopilot read and write it from plain
 //code between ticks.
 const std = @import("std");
-const e = @import("engine");
+const e = @import("enginex");
 const m = e.math;
 const gfx = e.gfx;
 const audio = e.audio;

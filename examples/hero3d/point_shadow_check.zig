@@ -3,7 +3,7 @@
 //! patch of ground. The check takes a screenshot with the shadows on and one with them off, and
 //! compares the brightness of the shadowed patches and of lit patches next to them.
 const std = @import("std");
-const e = @import("engine");
+const e = @import("enginex");
 const game = @import("game.zig");
 
 const gfx = e.gfx;

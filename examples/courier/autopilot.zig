@@ -1,7 +1,7 @@
 //! Test drivers that play the game through the player's input fields (tests/*.gd):
 //! the Chapter I autopilot and the mechanics and jump probes.
 const std = @import("std");
-const e = @import("engine");
+const e = @import("enginex");
 const m = e.math;
 const Vec2 = m.Vec2;
 const v2 = m.v2;

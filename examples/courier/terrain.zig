@@ -3,7 +3,7 @@
 //! What a rock, plank, beam or timber looks like is data: a `Terrain` component names a style file
 //! (`styles/rock_outpost.style`), and the palette, the textures and the shape parameters come from it.
 const std = @import("std");
-const e = @import("engine");
+const e = @import("enginex");
 const m = e.math;
 const gfx = e.gfx;
 const Vec2 = m.Vec2;

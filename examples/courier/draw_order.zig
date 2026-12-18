@@ -9,7 +9,7 @@
 //! The key is the entity's scene id when it has one (file order, then the ids that runtime
 //! prefabs take), else its `Spawned` sequence (after every scene id), else the largest key.
 const std = @import("std");
-const e = @import("engine");
+const e = @import("enginex");
 const gfx = e.gfx;
 const ecs = e.ecs;
 const m = e.math;

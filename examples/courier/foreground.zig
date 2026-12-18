@@ -2,7 +2,7 @@
 //! Each piece has a world anchor and is drawn at (anchor - camera) * DEPTH + screen centre,
 //! so it slides faster than the world on both axes, like something near the lens.
 const std = @import("std");
-const e = @import("engine");
+const e = @import("enginex");
 const m = e.math;
 const gfx = e.gfx;
 const Vec2 = m.Vec2;

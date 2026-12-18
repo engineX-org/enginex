@@ -1,6 +1,6 @@
 //! Rebel fighter, imperial trooper or cave mite. One state machine, data per kind (enemy.gd).
 const std = @import("std");
-const e = @import("engine");
+const e = @import("enginex");
 const m = e.math;
 const gfx = e.gfx;
 const Vec2 = m.Vec2;

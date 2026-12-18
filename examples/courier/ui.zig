@@ -1,7 +1,7 @@
 //! HUD, dialogue panel, title/pause/options menus and the end card (game.gd HUD section and
 //! menu.gd). Layout numbers are the Godot ones; containers are laid out by hand.
 const std = @import("std");
-const e = @import("engine");
+const e = @import("enginex");
 const m = e.math;
 const gfx = e.gfx;
 const text = e.text;

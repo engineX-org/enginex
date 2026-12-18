@@ -14,7 +14,7 @@
 //!   --pass-off=a,b      switch render graph passes off, for timing ablations
 //!   --tick-hash=<file>  one line of subsystem hashes per tick, to compare two machines
 const std = @import("std");
-const e = @import("engine");
+const e = @import("enginex");
 const Game = @import("game.zig").Game;
 const ap_mod = @import("autopilot.zig");
 const scene_load = @import("scene_load.zig");
@@ -190,15 +190,12 @@ fn intArg(args: []const [:0]const u8, name: []const u8, default: u32) u32 {
     };
 }
 
-/// The art and audio live in the Godot project; find it from the working directory.
+/// The art, audio and fonts are in `assets/` next to this file. `--assets=<dir>` overrides the search,
+/// which tries the repository root, this folder and `zig-out/bin`.
 fn findAssets(args: []const [:0]const u8) void {
     if (argValue(args, "assets")) |a| return e.fileio.setAssetRoot(a);
-    for ([_][:0]const u8{ "../game", "game", "../../game" }) |cand| {
-        var buf: [256]u8 = undefined;
-        const probe = std.fmt.bufPrintSentinel(&buf, "{s}/project.godot", .{cand}, 0) catch continue;
-        if (e.fileio.exists(probe)) return e.fileio.setAssetRoot(cand);
-    }
-    std.debug.print("courier: cannot find the game assets (run from engine/ or pass --assets=<path to game/>)\n", .{});
+    if (e.fileio.findAssetRoot(&.{ "examples/courier/assets", "assets", "../../examples/courier/assets" }, "fonts/Cinzel.ttf")) return;
+    std.debug.print("courier: cannot find the assets (run from the repository root or pass --assets=<dir>)\n", .{});
     std.process.exit(2);
 }
 

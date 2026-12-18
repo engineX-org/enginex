@@ -9,7 +9,7 @@
 //! relic and the vessel. Story, dialogue, HUD, menus, audio, camera and settings stay plain code in
 //! `Game` (see game.zig).
 const std = @import("std");
-const e = @import("engine");
+const e = @import("enginex");
 const m = e.math;
 const gfx = e.gfx;
 const ecs = e.ecs;

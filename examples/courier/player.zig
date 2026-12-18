@@ -2,7 +2,7 @@
 //! down-strike pogo; scarf hook swing. Port of player.gd. Inputs come through in_* fields so
 //! the autopilot drives the same code a player does.
 const std = @import("std");
-const e = @import("engine");
+const e = @import("enginex");
 const m = e.math;
 const gfx = e.gfx;
 const controls = @import("controls.zig");

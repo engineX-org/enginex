@@ -7,7 +7,7 @@
 //! Keys: Up / + doubles the count, Down / - halves it (gamepad: d-pad up and down), Space pauses,
 //! R resets, F3 shows the profiler, Esc quits.
 const std = @import("std");
-const e = @import("engine");
+const e = @import("enginex");
 const sim_mod = @import("sim.zig");
 const render = @import("render.zig");
 const table = @import("table.zig");
@@ -155,7 +155,10 @@ pub fn main(init_: std.process.Init) !void {
     const args = try init_.minimal.args.toSlice(init_.arena.allocator());
     if (hasFlag(args, "table")) return table.print(args[1..]);
 
-    e.fileio.setAssetRoot(if (argValue(args, "assets")) |a| a else "../game");
+    if (argValue(args, "assets")) |a| e.fileio.setAssetRoot(a) else if (!e.fileio.findAssetRoot(&.{ "examples/boids/assets", "assets", "../../examples/boids/assets" }, "fonts/Cormorant.ttf")) {
+        std.debug.print("boids: cannot find the assets (run from the repository root or pass --assets=<dir>)\n", .{});
+        std.process.exit(2);
+    }
     const headless = hasFlag(args, "headless");
     const count = std.math.clamp(argInt(args, "count", 10_000), sim_mod.min_boids, sim_mod.max_boids);
     const threads: ?u32 = if (argValue(args, "workers")) |w| (std.fmt.parseInt(u32, w, 10) catch null) else null;

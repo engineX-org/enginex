@@ -3,7 +3,7 @@
 //! the nearest crystals comes next and when the spare jumps happen), so two runs, and runs with any
 //! number of workers, must print the same trace. It drives the same `Controls` the keyboard does.
 const std = @import("std");
-const e = @import("engine");
+const e = @import("enginex");
 const game = @import("game.zig");
 
 const ecs = e.ecs;

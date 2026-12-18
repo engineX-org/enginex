@@ -1,6 +1,6 @@
 //! Small asset helpers shared by the game modules.
 const std = @import("std");
-const e = @import("engine");
+const e = @import("enginex");
 const v2 = e.math.v2;
 const Vec2 = e.math.Vec2;
 

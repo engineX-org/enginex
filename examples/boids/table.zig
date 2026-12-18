@@ -2,7 +2,7 @@
 //!
 //!   boids --table zig-out/bench/boids_10000_w0.json ...
 const std = @import("std");
-const e = @import("engine");
+const e = @import("enginex");
 
 fn after(json: []const u8, key: []const u8, field: []const u8) ?f64 {
     var buf: [96]u8 = undefined;

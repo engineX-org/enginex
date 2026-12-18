@@ -2,7 +2,7 @@
 //! rebuild itself from scene text, what an edit has to refresh, and the outlines of its objects.
 //! `Game` exposes these as the `editor*` methods the engine's `Host.from` looks for.
 const std = @import("std");
-const e = @import("engine");
+const e = @import("enginex");
 const editor = e.editor;
 const m = e.math;
 const ecs = e.ecs;
