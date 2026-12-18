@@ -506,6 +506,27 @@ pub fn build(b: *std.Build) !void {
         test_hero3d_quality.dependOn(&r.step);
     }
 
+    // Needs a window and a GPU: volumetric fog draws what the graph without its stage draws while it is off, the
+    // sun's shafts stop at the shadow of a wall, a lamp lights a fog volume, reprojection calms a still
+    // picture and a camera cut starts the history again. The first run takes the reference shots with the
+    // default graph, the second compares them. Without compute shaders (OpenGL 4.1) the second run checks that
+    // the stage warns and the distance fog stays.
+    const test_hero3d_volfog = b.step("test-hero3d-volfog", "Rendered check of volumetric fog (window and GPU)");
+    {
+        var prev_volfog: ?*std.Build.Step = null;
+        for ([_][]const u8{ "--volfog-ref", "--volfog-check" }) |flag| {
+            const r = b.addRunArtifact(hero3d.exe);
+            r.setCwd(b.path("."));
+            r.addArgs(&.{ flag, "--lockstep" });
+            if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+            r.has_side_effects = true;
+            r.expectExitCode(0);
+            if (prev_volfog) |p| r.step.dependOn(p);
+            prev_volfog = &r.step;
+            test_hero3d_volfog.dependOn(&r.step);
+        }
+    }
+
     // The `enginex` command line: `zig build init -- --2d my_game`, or `zig build install` and put
     // zig-out/bin on the PATH for `enginex init --2d my_game`.
     const cli = b.addExecutable(.{ .name = "enginex", .root_module = b.createModule(.{
