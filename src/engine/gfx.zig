@@ -985,9 +985,14 @@ pub const OutputView = struct {
 };
 var out_views: [pl.max_outputs]OutputView = @splat(.{});
 
+/// Vulkan stages every transient buffer write of a frame in one buffer (16 MB by default; more is
+/// dropped with an error and a partial frame). 100k sprites cost about 19 MB of vertices, so 128 MB
+/// (allocated twice) covers 400k. Ignored by the other backends.
+const vulkan_desc: sg.VulkanDesc = .{ .transient_staging_buffer_size = 128 * 1024 * 1024 };
+
 pub fn init(src: GraphSource) void {
     if (headless) return;
-    sg.setup(.{ .environment = sglue.environment(), .logger = .{ .func = sokol.log.func }, .uniform_buffer_size = 4 * 1024 * 1024, .view_pool_size = 2048, .image_pool_size = 1024 });
+    sg.setup(.{ .environment = sglue.environment(), .logger = .{ .func = sokol.log.func }, .uniform_buffer_size = 4 * 1024 * 1024, .view_pool_size = 2048, .image_pool_size = 1024, .vulkan = vulkan_desc });
     const white = [4]u8{ 255, 255, 255, 255 };
     white_tex = textureFromPixels(1, 1, &white, .RGBA8);
     smp_clamp = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
@@ -1003,6 +1008,12 @@ pub fn init(src: GraphSource) void {
     };
     // GL_TIME_ELAPSED queries (gpu_timer_gl.c) are built for Linux only.
     is_gl_timer = sg.queryBackend() == .GLCORE and @import("builtin").os.tag == .linux;
+    // Vulkan timestamps and swapchain readback (gpu_timer_vk.c) need the handles of the device.
+    if (build_options.vk_native and sg.queryBackend() == .VULKAN) {
+        const env = sglue.environment().vulkan;
+        gpu_vk_init(env.instance, env.physical_device, env.device, env.queue, env.queue_family_index);
+        is_vk = true;
+    }
     origin_top_left = sg.queryFeatures().origin_top_left;
     if (!loadGraph(src)) std.process.exit(1);
     for (src.shader_dirs) |dir| hot.addDir(dir);
@@ -1015,6 +1026,8 @@ pub fn init(src: GraphSource) void {
 
 var is_metal = false;
 var is_gl_timer = false;
+/// Vulkan with the native timer and readback code compiled in.
+var is_vk = false;
 var origin_top_left = true;
 var last_gpu_seq: u64 = 0;
 
@@ -1022,10 +1035,13 @@ extern fn gpu_timer_begin(queue: ?*const anyopaque) void;
 extern fn gpu_timer_end() void;
 extern fn gpu_timer_after(queue: ?*const anyopaque) void;
 extern fn gpu_timer_poll() u64;
+extern fn gpu_vk_shutdown() void;
+extern fn gpu_vk_init(instance: ?*const anyopaque, phys: ?*const anyopaque, device: ?*const anyopaque, queue: ?*const anyopaque, family: u32) void;
+extern fn gpu_vk_read_swapchain_rgba8(image: ?*const anyopaque, render_finished: ?*const anyopaque, w: c_int, h: c_int, bgra: c_int, out: [*]u8) c_int;
 extern fn gpu_read_texture_rgba8(queue: ?*const anyopaque, tex: ?*const anyopaque, w: c_int, h: c_int, out: [*]u8) c_int;
 
 fn gpuTiming() bool {
-    return prof.enabled and (is_metal or is_gl_timer);
+    return prof.enabled and (is_metal or is_gl_timer or is_vk);
 }
 
 /// The command queue Metal's timer brackets; GL's timer needs none.
@@ -1219,6 +1235,7 @@ fn ensureShotDepth(w: i32, h: i32) sg.View {
 
 /// Reads the window's pixels into a PNG at `path` (GL). Call inside the pass that drew the window.
 pub fn captureNow(path: []const u8) void {
+    if (is_vk) return; // read back after the frame is submitted instead
     if (gl_capture and sg.queryBackend() == .GLCORE) captureGl(path) else std.debug.print("gfx: screenshots are not supported on {s}\n", .{@tagName(sg.queryBackend())});
 }
 pub var post_frame: ?*const fn (ctx: ?*anyopaque, shot: ShotTarget) void = null;
@@ -1332,8 +1349,8 @@ fn writePng(path: []const u8, px: []u8, w: i32, h: i32, flip: bool) void {
 }
 
 /// GL is the default backend on Linux and opt-in elsewhere (-Dgl=true); glReadPixels is only
-/// linked in those builds.
-const gl_capture = build_options.gl or @import("builtin").os.tag == .linux;
+/// linked in those builds. A Vulkan build (-Dvulkan=true) links no GL.
+const gl_capture = build_options.gl or (@import("builtin").os.tag == .linux and !build_options.vulkan);
 
 extern "c" fn glReadPixels(x: c_int, y: c_int, w: c_int, h: c_int, format: c_uint, typ: c_uint, data: ?*anyopaque) void;
 
@@ -1345,6 +1362,39 @@ fn captureGl(path: []const u8) void {
     defer alloc.free(px);
     glReadPixels(0, 0, fb_w, fb_h, 0x1908, 0x1401, px.ptr); // GL_RGBA, GL_UNSIGNED_BYTE
     writePng(path, px, fb_w, fb_h, true);
+}
+
+/// The swapchain of the frame being drawn. sokol_app acquires the next image on the first
+/// `sglue.swapchain()` call after a present, so asking again after the commit would take a second one.
+var vk_swapchain: sg.Swapchain = .{};
+
+/// The swapchain of the window for `sg.beginPass`. Every pass on the window takes it from here.
+pub fn frameSwapchain() sg.Swapchain {
+    const sc = sglue.swapchain();
+    if (is_vk) vk_swapchain = sc;
+    return sc;
+}
+
+/// Vulkan: copy the swapchain image back after the frame was submitted and before it is presented.
+/// Includes whatever the frame drew on top (the profiler overlay when it is on).
+fn readbackVulkan(path: []const u8) void {
+    if (!build_options.vk_native) return;
+    const sw = vk_swapchain;
+    const sc = sw.vulkan;
+    const n: usize = @intCast(fb_w * fb_h * 4);
+    const px = alloc.alloc(u8, n) catch return;
+    defer alloc.free(px);
+    const bgra: c_int = @intFromBool(sw.color_format == .BGRA8);
+    if (gpu_vk_read_swapchain_rgba8(sc.render_image, sc.render_finished_semaphore, fb_w, fb_h, bgra, px.ptr) != 1) {
+        std.debug.print("gfx: screenshot readback failed\n", .{});
+        return;
+    }
+    writePng(path, px, fb_w, fb_h, false);
+}
+
+/// Frees the Vulkan timer objects. Call before `sg.shutdown`, which destroys the device.
+pub fn shutdownTimer() void {
+    if (build_options.vk_native and is_vk) gpu_vk_shutdown();
 }
 
 /// Metal: read the offscreen copy back after the frame was submitted.
@@ -1723,14 +1773,14 @@ fn runPresent(plan: *const pl.Plan, ps: pl.PresentStep, rt: *const RtStep, g: *c
     }
     var pa = sg.PassAction{};
     pa.colors[0] = .{ .load_action = if (ps.first) .CLEAR else .LOAD, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 1 } };
-    sg.beginPass(.{ .action = pa, .swapchain = sglue.swapchain() });
+    sg.beginPass(.{ .action = pa, .swapchain = frameSwapchain() });
     setViewport(g);
     drawEffectFullscreen(ps.effect, pass, inputs, rt.pipe, g);
     for (ps.overlay[0..ps.n_overlay]) |cid| drawBatches(batches[cid].items, rt.sprite_swap, g.xf_screen, null, g, &canvases[cid], false);
     _ = plan;
     if (ps.last) {
         if (!g.full) sg.applyViewport(0, 0, fb_w, fb_h, true);
-        if (shot != null and !is_metal) {
+        if (shot != null and !is_metal and !is_vk) {
             if (gl_capture and sg.queryBackend() == .GLCORE) captureGl(shot.?) else std.debug.print("gfx: screenshots are not supported on {s}\n", .{@tagName(sg.queryBackend())});
         }
         prof.drawOverlay(fb_w, fb_h);
@@ -1963,7 +2013,9 @@ pub fn endFrame() void {
                 tgt.att = rt_shot.att;
                 tgt.depth = ensureShotDepth(ww, wh);
                 editor_shot = true;
-            } else if (shot) |path| tgt.gl_path = path;
+            } else if (shot) |path| {
+                if (!is_vk) tgt.gl_path = path;
+            }
             f(post_ctx, tgt);
         }
     }
@@ -1994,7 +2046,7 @@ pub fn endFrame() void {
     if (shot) |path| {
         // Its own zone: the blocking readback and PNG encode would otherwise skew gfx.commit.
         const zshot = prof.zone("gfx.screenshot");
-        if (metal_shot or editor_shot) readbackMetal(path, editor_shot and shot_format == .BGRA8);
+        if (is_vk) readbackVulkan(path) else if (metal_shot or editor_shot) readbackMetal(path, editor_shot and shot_format == .BGRA8);
         shotPop();
         zshot.end();
     }
