@@ -13,6 +13,7 @@ const shd_bloom = @import("shd_bloom");
 const shd_fxaa = @import("shd_fxaa");
 const shd_pbr = @import("shd_pbr");
 const shd_tonemap = @import("shd_tonemap");
+const shd_ssao = @import("shd_ssao");
 const reflect = @import("../material/reflect.zig");
 const profile = @import("../profile.zig");
 
@@ -39,6 +40,9 @@ pub const FieldKind = union(enum) {
     per_texel: u8,
     /// 1 / size in pixels of input texture `n`, per axis (a material's `sys_texel_<image>`).
     texel: u8,
+    /// The 3D camera of the frame: tan of the half field of view in x and y, near and far (a material's
+    /// `sys_camera`). Zeros when no 3D frame was recorded.
+    camera,
     /// 1 when the pass is enabled, else 0. A pass whose effect is `bypass` still draws when it is
     /// switched off, and its shader copies the input.
     enabled,
@@ -133,6 +137,7 @@ const refl_bloom = reflect.comptimeFile("bloom.glsl", @embedFile("../shaders/blo
 const refl_fxaa = reflect.comptimeFile("fxaa.glsl", @embedFile("../shaders/fxaa.glsl"));
 const refl_fog = reflect.comptimeFile("fog.glsl", @embedFile("../shaders/fog.glsl"));
 const refl_pbr = reflect.comptimeFile("pbr.glsl", @embedFile("../shaders/pbr.glsl"));
+const refl_ssao = reflect.comptimeFile("ssao.glsl", @embedFile("../shaders/ssao.glsl"));
 const refl_tonemap = reflect.comptimeFile("tonemap.glsl", @embedFile("../shaders/tonemap.glsl"));
 
 /// A shader program a material can name: its reflection and, when the binary has it, the
@@ -158,6 +163,8 @@ const programs_2d = [_]ProgramEntry{
 /// The programs of the 3D renderer; a 2D project has no such shaders.
 const programs_3d: []const ProgramEntry = if (profile.has3d) &.{
     .{ .name = "tonemap", .info = refl_tonemap.find("tonemap").?, .shader = shd_tonemap.tonemapShaderDesc, .file = "tonemap.glsl" },
+    .{ .name = "ssao", .info = refl_ssao.find("ssao").?, .shader = shd_ssao.ssaoShaderDesc, .file = "ssao.glsl" },
+    .{ .name = "ssao_blur", .info = refl_ssao.find("ssao_blur").?, .shader = shd_ssao.ssaoBlurShaderDesc, .file = "ssao.glsl" },
     .{ .name = "pbr", .info = refl_pbr.find("pbr").?, .shader = shd_pbr.pbrShaderDesc, .file = "pbr.glsl" },
     .{ .name = "pbr_skinned", .info = refl_pbr.find("pbr_skinned").?, .shader = shd_pbr.pbrSkinnedShaderDesc, .file = "pbr.glsl" },
 } else &.{};
@@ -174,6 +181,8 @@ comptime {
     if (profile.has3d) {
         checkProgram(refl_tonemap.find("tonemap").?, shd_tonemap);
         checkProgram(refl_pbr.find("pbr").?, shd_pbr);
+        checkProgram(refl_ssao.find("ssao").?, shd_ssao);
+        checkProgram(refl_ssao.find("ssao_blur").?, shd_ssao);
     }
 }
 

@@ -88,6 +88,11 @@ layout(binding=2) uniform sys_fs_frame {
     vec4 env_mode;         // ambient (0 the two colours above, 1 sky, 2 flat colour, 3 none), reflection scale (0 off), top mip of the reflection map, 0
     vec4 env_color;        // flat ambient radiance
     vec4 env_sh[9];        // sky ambient: spherical harmonics coefficients, convolved with the cosine lobe
+    vec4 fog_a;            // density at the reference height (0: no fog), start distance, reference height, height falloff
+    vec4 fog_b;            // fog colour, sun scatter
+    vec4 fog_c;            // unit vector toward the sun, 1 when there is a sun
+    vec4 fog_d;            // colour of the sun's light for the fog tint
+    vec4 ao_params;        // 1 when an ambient occlusion map is bound, 0, 0, 0
 };
 layout(binding=3) uniform fs_material {
     vec4 base_color;       // @color
@@ -114,6 +119,7 @@ layout(binding=8) uniform texture2D sys_spot_shadow;
 layout(binding=9) uniform texture2D sys_point_shadow;
 layout(binding=10) uniform texture2D sys_env_tex;
 layout(binding=11) uniform texture2D sys_brdf_tex;
+layout(binding=12) uniform texture2D sys_ao_tex;
 layout(binding=0) uniform sampler smp;
 layout(binding=1) uniform sampler sys_fetch_smp;
 layout(binding=2) uniform sampler sys_shadow_smp;
@@ -272,11 +278,30 @@ vec2 sky_uv(vec3 d) {
     return vec2(atan(d.x, -d.z) / (2.0 * PI) + 0.5, acos(clamp(d.y, -1.0, 1.0)) / PI);
 }
 
+// Share of the colour that the fog replaces along a ray of length `dist` from a point at height
+// `cam_y` going up by `dir_y` per unit: 1 - exp(-optical depth). The density is
+// density * exp(-falloff * (height - reference height)), integrated along the ray.
+float fog_amount(float cam_y, float dir_y, float dist) {
+    float d = max(dist - fog_a.y, 0.0);
+    float k = fog_a.w;
+    float dens = fog_a.x * exp(clamp(-k * (cam_y - fog_a.z), -20.0, 20.0));
+    float x = clamp(k * dir_y * d, -30.0, 30.0);
+    float integral = abs(x) < 1e-3 ? d * (1.0 - 0.5 * x) : d * (1.0 - exp(-x)) / x;
+    return 1.0 - exp(-dens * integral);
+}
+
+vec3 fog_colour(vec3 dir) {
+    float lobe = pow(max(dot(dir, fog_c.xyz), 0.0), 8.0) * fog_c.w * fog_b.w;
+    return mix(fog_b.rgb, fog_b.rgb * fog_d.rgb * 2.0 + fog_d.rgb * 0.1, lobe);
+}
+
 void main() {
     vec4 bc = texture(sampler2D(base_tex, smp), v_uv) * base_color;
     if (draw.x >= 0.0 && bc.a < draw.x) discard;
     vec3 orm = texture(sampler2D(orm_tex, smp), v_uv).rgb;
     float occl = mix(1.0, orm.r, occlusion);
+    float ao = 1.0;
+    if (ao_params.x > 0.5) ao = texture(sampler2D(sys_ao_tex, sys_lut_smp), gl_FragCoord.xy * viewport.zw).r;
     float rough = clamp(orm.g * roughness, 0.04, 1.0);
     float metal = clamp(orm.b * metallic, 0.0, 1.0);
     vec3 albedo = bc.rgb;
@@ -349,7 +374,7 @@ void main() {
         vec3 amb = mix(ambient_ground.rgb, ambient_sky.rgb, up);
         vec3 f_amb = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(clamp(1.0 - nv, 0.0, 1.0), 5.0);
         vec3 refl_amb = mix(ambient_ground.rgb, ambient_sky.rgb, clamp(reflect(-V, N).y * 0.5 + 0.5, 0.0, 1.0));
-        color += (amb * albedo * (1.0 - metal) + refl_amb * f_amb * (1.0 - rough * 0.7)) * occl;
+        color += (amb * albedo * (1.0 - metal) + refl_amb * f_amb * (1.0 - rough * 0.7)) * occl * ao;
     } else {
         // Image based ambient: the sky's diffuse light, and its prefiltered reflection scaled by the
         // split-sum table.
@@ -363,11 +388,18 @@ void main() {
             vec3 pre = textureLod(sampler2D(sys_env_tex, sys_env_smp), sky_uv(reflect(-V, N)), rough * env_mode.z).rgb;
             spec = pre * spec_w * env_mode.y;
         }
-        color += (diffuse * albedo * (1.0 - metal) * (1.0 - spec_w) + spec) * occl;
+        color += (diffuse * albedo * (1.0 - metal) * (1.0 - spec_w) + spec) * occl * ao;
     }
 
     vec3 em = texture(sampler2D(emissive_tex, smp), v_uv).rgb * emissive * emissive_strength;
     color += em;
+
+    if (fog_a.x > 0.0) {
+        vec3 to_p = v_pos - cam_pos.xyz;
+        float dist = length(to_p);
+        vec3 dir = to_p / max(dist, 1e-4);
+        color = mix(color, fog_colour(dir), fog_amount(cam_pos.y, dir.y, dist));
+    }
 
     int dbg = int(sun_params.w + 0.5);
     if (dbg == 1) {
@@ -388,6 +420,8 @@ void main() {
             if (t > 0.5) lo = mid; else hi = mid;
         }
         color = vec3(lo);
+    } else if (dbg == 6) {
+        color = vec3(ao);
     } else if (dbg == 4) {
         int c = clamp(cascade, 0, 3);
         vec4 clip = cascade_vp[c] * vec4(v_pos, 1.0);

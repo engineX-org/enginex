@@ -131,7 +131,9 @@ pub const Scene3DPass = struct {
     color: []const u8 = "",
     /// The depth target every stage but `light_binning` draws into or tests against.
     depth: []const u8 = "",
-    /// Targets the pass samples (the shadow maps). The pass runs after the passes that write them.
+    /// Targets the pass samples: the shadow maps and, for a mesh pass, one `r8` target that is its
+    /// ambient occlusion map, multiplied into the ambient light. The pass runs after the passes that
+    /// write them.
     reads: []const []const u8 = &.{},
     /// Material (`layout = .static_mesh`) for meshes without a material of their own.
     material: []const u8 = "",

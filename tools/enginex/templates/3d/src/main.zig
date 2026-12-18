@@ -224,6 +224,8 @@ pub fn main(init_: std.process.Init) !void {
             .materials = &.{
                 .{ .name = "materials/pbr.material", .text = @embedFile("materials/pbr.material") },
                 .{ .name = "materials/tonemap.material", .text = @embedFile("materials/tonemap.material") },
+                .{ .name = "materials/ssao.material", .text = @embedFile("materials/ssao.material") },
+                .{ .name = "materials/ssao_blur.material", .text = @embedFile("materials/ssao_blur.material") },
             },
             .path = argValue(args, "graph") orelse e.fileio.project_dir ++ "/render.zon",
         },

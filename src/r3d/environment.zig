@@ -68,6 +68,30 @@ pub const Environment = struct {
     reflections: bool = true,
     reflection_energy: f32 = 1,
 
+    /// Distance fog in the lit passes and the sky: the share of a surface's colour replaced by the fog
+    /// colour is `1 - exp(-density * length of the ray through the fog)`. Not volumetric: nothing
+    /// scatters the light of the lamps.
+    fog: bool = false,
+    /// Linear RGB. Ignored while `fog_follow_sky` is on.
+    fog_color: Color = .{ .r = 0.6, .g = 0.68, .b = 0.8, .a = 1 },
+    /// Take the colour from the sky's horizon (times `energy`) instead of `fog_color`. A panorama
+    /// gives the average of its ambient light around the horizon.
+    fog_follow_sky: bool = false,
+    /// Per metre, at `fog_height`.
+    fog_density: f32 = 0.02,
+    /// Metres from the camera before the fog begins.
+    fog_start: f32 = 0,
+    /// World height at which the density is `fog_density`.
+    fog_height: f32 = 0,
+    /// Per metre of height: the density falls by this exponent going up and grows going down. 0 is
+    /// uniform fog.
+    fog_height_falloff: f32 = 0,
+    /// 0 to 1: tint the fog with the sun's colour when looking towards the sun.
+    fog_sun_scatter: f32 = 0,
+    /// 0 to 1: how much of the fog the sky takes. The sky lies at the far plane, so with a height
+    /// falloff the horizon fogs and the zenith stays clear.
+    fog_sky_affect: f32 = 1,
+
     pub const scene_hints = .{
         .energy = .{ .min = 0, .max = 8, .step = 0.02 },
         .zenith = .{ .when = .{ .sky = .{.procedural} } },
@@ -81,6 +105,14 @@ pub const Environment = struct {
         .ambient_color = .{ .when = .{ .ambient = .{.color} } },
         .ambient_energy = .{ .min = 0, .max = 8, .step = 0.02 },
         .reflection_energy = .{ .min = 0, .max = 8, .step = 0.02, .when = .{ .reflections = .{true} } },
+        .fog_color = .{ .when = .{ .fog = .{true} } },
+        .fog_follow_sky = .{ .when = .{ .fog = .{true} } },
+        .fog_density = .{ .min = 0, .max = 0.5, .step = 0.0005, .when = .{ .fog = .{true} } },
+        .fog_start = .{ .min = 0, .max = 500, .step = 0.5, .when = .{ .fog = .{true} } },
+        .fog_height = .{ .min = -100, .max = 100, .step = 0.1, .when = .{ .fog = .{true} } },
+        .fog_height_falloff = .{ .min = 0, .max = 2, .step = 0.005, .when = .{ .fog = .{true} } },
+        .fog_sun_scatter = .{ .min = 0, .max = 1, .step = 0.01, .when = .{ .fog = .{true} } },
+        .fog_sky_affect = .{ .min = 0, .max = 1, .step = 0.01, .when = .{ .fog = .{true} } },
     };
 };
 
@@ -316,6 +348,28 @@ pub fn evalSh(sh: Sh, n: Vec3) [3]f32 {
         out[ch] += sh[k][ch] * b[k];
     };
     return out;
+}
+
+/// The fog colour: `fog_color`, or with `fog_follow_sky` the sky at the horizon times `energy`. A
+/// panorama has no analytic horizon, so it takes the mean of `sh` (the baked sky's ambient light)
+/// around the horizon ring, and `fog_color` while `sh` is not there yet.
+pub fn fogColor(e: *const Environment, sh: ?Sh) [3]f32 {
+    const own = [3]f32{ e.fog_color.r, e.fog_color.g, e.fog_color.b };
+    if (!e.fog_follow_sky) return own;
+    switch (e.sky) {
+        .procedural => return .{ e.horizon.r * e.energy, e.horizon.g * e.energy, e.horizon.b * e.energy },
+        .panorama => {
+            const s = sh orelse return own;
+            var sum = [3]f32{ 0, 0, 0 };
+            const n = 8;
+            for (0..n) |i| {
+                const a = @as(f32, @floatFromInt(i)) / n * 2 * std.math.pi;
+                const irr = evalSh(s, Vec3.v(@cos(a), 0, @sin(a)));
+                for (0..3) |ch| sum[ch] += irr[ch] / n;
+            }
+            return .{ sum[0] * e.energy, sum[1] * e.energy, sum[2] * e.energy };
+        },
+    }
 }
 
 // ------------------------------------------------------------------------------ BRDF table

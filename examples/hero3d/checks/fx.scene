@@ -1,0 +1,72 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "ground",
+            .components = .{
+                .Transform3D = .{ .scale = .{ 24, 1, 24 } },
+                .MeshRenderer = .{ .mesh = "builtin:ground", .cast_shadows = false },
+                .Body3D = .{ .kind = .static },
+                .Collider3D = .{ .shape = .{ .box = .{ 24, 0.5, 24 } }, .offset = .{ 0, -0.5, 0 }, .layer = .world },
+            },
+        },
+        .{
+            .id = 2,
+            .name = "hero",
+            .prefab = "prefabs/hero.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 3, 0, 3 }, .rot = .{ 0, 1, 0, 0 } },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "orbit camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 3, 9 } },
+                .Camera3D = .{ .fov_deg = 55, .far = 160, .priority = 1 },
+                .ThirdPersonOrbit = .{ .target = 2, .pivot_offset = .{ 0, 0.7, 0 }, .pitch = 0.1, .distance = 9, .collision_radius = 0.2 },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "first person camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 1.6, 3 } },
+                .Camera3D = .{ .fov_deg = 75, .far = 160, .priority = 2, .enabled = false },
+                .FirstPerson = .{ .target = 2, .eye_offset = .{ 0, 0.85, 0 } },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "wall",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 0, 6 }, .scale = .{ 4, 2, 0.4 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 6,
+            .name = "near block",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 4.5, 0, 8.5 }, .scale = .{ 1.2, 1.2, 1.2 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 7,
+            .name = "far block",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 8, 0, -20 }, .scale = .{ 3, 3, 3 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 8,
+            .name = "environment",
+            .components = .{
+                .Environment = .{ .sun_size_deg = 0, .fog_color = "ff8020", .fog_density = 0.03, .fog_start = 8, .fog_sky_affect = 0 },
+            },
+        },
+    },
+}

@@ -197,6 +197,11 @@ pub fn lutSampler() sg.Sampler {
     return g.smp_lut;
 }
 
+/// A white 1 x 1 image for a mesh pass without an ambient occlusion map.
+pub fn dummyView() sg.View {
+    return g.dummy_view;
+}
+
 /// Resources a mesh pass binds even without an environment (`mapView` is a dummy then).
 pub fn ensureResources() void {
     ensureBase();
@@ -236,8 +241,16 @@ pub const SkyView = struct {
 
 pub const Sun = struct { to_sun: m3.Vec3, color: [3]f32 };
 
+/// The fog uniforms the mesh shader and the sky share (see `pbr.glsl`): density, start, reference
+/// height and falloff; colour and sun scatter; direction of the sun (w = 1 when there is one); the
+/// sun's colour as a tint and, for the sky, how much of the fog it takes.
+pub const Fog = struct { a: [4]f32, b: [4]f32, c: [4]f32, d: [4]f32 };
+
+/// Where the camera is and how far the sky lies, for fogging the sky.
+pub const SkyFog = struct { fog: Fog, cam: [4]f32 };
+
 /// Draws the sky into the pass that is open. Does nothing without an active environment.
-pub fn drawSky(e: *const Environment, v: SkyView, sun: ?Sun) void {
+pub fn drawSky(e: *const Environment, v: SkyView, sun: ?Sun, fog: ?SkyFog) void {
     if (!active) return;
     var vs = std.mem.zeroes(shd_sky.SkyVs);
     vs.cam_right = .{ v.right.x, v.right.y, v.right.z, v.tan_x };
@@ -246,6 +259,13 @@ pub fn drawSky(e: *const Environment, v: SkyView, sun: ?Sun) void {
     var fs = std.mem.zeroes(shd_sky.SkyFs);
     fs.sun_dir = .{ 0, 1, 0, 2 };
     fs.params = .{ e.energy, g.src_yaw, 0, 1 };
+    if (fog) |fg| {
+        fs.fog_a = fg.fog.a;
+        fs.fog_b = fg.fog.b;
+        fs.fog_c = fg.fog.c;
+        fs.fog_d = fg.fog.d;
+        fs.fog_cam = fg.cam;
+    }
     if (sun) |s| if (e.sky == .procedural and e.sun_size_deg > 0 and e.sun_energy > 0) {
         const r = std.math.degreesToRadians(e.sun_size_deg);
         fs.sun_dir = .{ s.to_sun.x, s.to_sun.y, s.to_sun.z, @cos(r) };

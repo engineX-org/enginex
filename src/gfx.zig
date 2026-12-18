@@ -502,7 +502,7 @@ const Target = struct {
         var pa = sg.PassAction{};
         if (fmt == .DEPTH) {
             at.depth_stencil = t.att;
-            pa.depth = .{ .load_action = .CLEAR, .clear_value = 1 };
+            pa.depth = .{ .load_action = .CLEAR, .store_action = .STORE, .clear_value = 1 };
         } else {
             at.colors[0] = t.att;
             pa.colors[0] = .{ .load_action = .CLEAR, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 0 } };
@@ -1440,8 +1440,8 @@ fn worldOnlyMask(plan: *const pl.Plan) u32 {
 var fixed_size: ?[2]i32 = null;
 
 /// Draws the whole frame, every frame, into an offscreen image of w x h pixels instead of the
-/// window, so a screenshot has the same size and the same pixels on every display. The window gets
-/// a cleared frame. Metal only, and not with the editor, which has its own views: on other backends
+/// window, so a screenshot has the same size and the same pixels on every display. The window shows
+/// that image scaled to fit. Metal only, and not with the editor, which has its own views: on other backends
 /// the frame is drawn into the window as before and a screenshot is the size of the window.
 pub fn setFixedSize(w: i32, h: i32) void {
     if (headless or editor_mode) return;
@@ -1812,6 +1812,7 @@ fn fillBlock(buf: *align(16) [256]u8, ed: *const EffectDesc, b: fxm.Block, shado
         .time => putFloats(out, fl.offset, &.{time}),
         .eye => putFloats(out, fl.offset, &.{ f.eye.x, f.eye.y }),
         .xform => putFloats(out, fl.offset, &f.xform),
+        .camera => putFloats(out, fl.offset, &r3d_render.cameraParams()),
         .draw => |d| if (f.draw) |dp| putFloats(out, fl.offset, dp[d .. d + fl.count]),
         .texel => |n| {
             const view = ed.textures[n].view;
@@ -1971,6 +1972,16 @@ fn runPresent(plan: *const pl.Plan, ps: pl.PresentStep, rt: *const RtStep, g: *c
         drawEffectFullscreen(ps.effect, pass, inputs, rt.pipe_off, g, enabled);
         if (r.overlays) for (ps.overlay[0..ps.n_overlay]) |cid| drawBatches(batches_cur[cid].items, rt.sprite, g.xf_screen, null, g, &canvases[cid], false);
         sg.endPass();
+        if (fixed_size != null and ps.last) {
+            // The window shows the fixed size image, scaled to fit.
+            var wa = sg.PassAction{};
+            wa.colors[0] = .{ .load_action = .CLEAR, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 1 } };
+            sg.beginPass(.{ .action = wa, .swapchain = frameSwapchain() });
+            sg.applyViewport(0, 0, sapp.width(), sapp.height(), true);
+            drawEffectFullscreen(ps.effect, pass, inputs, rt.pipe, g, enabled);
+            for (ps.overlay[0..ps.n_overlay]) |cid| drawBatches(batches_cur[cid].items, rt.sprite_swap, g.xf_screen, null, g, &canvases[cid], false);
+            sg.endPass();
+        }
         return;
     }
     if (metal_shot) {
@@ -2254,13 +2265,6 @@ pub fn endFrame() void {
     view_w = saved[2];
     view_h = saved[3];
     slot_imgs = slot_sets[0];
-
-    if (fixed_size != null) {
-        var pa = sg.PassAction{};
-        pa.colors[0] = .{ .load_action = .CLEAR, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 1 } };
-        sg.beginPass(.{ .action = pa, .swapchain = frameSwapchain() });
-        sg.endPass();
-    }
 
     // The editor draws its interface over the views, into the window.
     var editor_shot = false;

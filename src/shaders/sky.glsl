@@ -21,6 +21,11 @@ layout(binding=1) uniform sky_fs {
     vec4 sun_dir;      // xyz unit vector toward the sun, w = cos of the disc's angular radius (1 or more: no disc)
     vec4 sun_color;    // radiance of the disc
     vec4 params;       // sky energy, rotation in radians, mip level to read, cos of the disc's soft edge
+    vec4 fog_a;        // as in pbr.glsl: density (0: no fog), start, reference height, height falloff
+    vec4 fog_b;        // fog colour, sun scatter
+    vec4 fog_c;        // unit vector toward the sun, 1 when there is a sun
+    vec4 fog_d;        // sun tint, w = how much of the fog the sky takes
+    vec4 fog_cam;      // camera position, far plane (the sky lies there)
 };
 layout(binding=0) uniform texture2D sky_tex;
 layout(binding=0) uniform sampler sky_smp;
@@ -28,6 +33,20 @@ in vec3 v_dir;
 out vec4 frag_color;
 
 const float PI = 3.14159265;
+
+float fog_amount(float cam_y, float dir_y, float dist) {
+    float d = max(dist - fog_a.y, 0.0);
+    float k = fog_a.w;
+    float dens = fog_a.x * exp(clamp(-k * (cam_y - fog_a.z), -20.0, 20.0));
+    float x = clamp(k * dir_y * d, -30.0, 30.0);
+    float integral = abs(x) < 1e-3 ? d * (1.0 - 0.5 * x) : d * (1.0 - exp(-x)) / x;
+    return 1.0 - exp(-dens * integral);
+}
+
+vec3 fog_colour(vec3 dir) {
+    float lobe = pow(max(dot(dir, fog_c.xyz), 0.0), 8.0) * fog_c.w * fog_b.w;
+    return mix(fog_b.rgb, fog_b.rgb * fog_d.rgb * 2.0 + fog_d.rgb * 0.1, lobe);
+}
 
 void main() {
     vec3 d = normalize(v_dir);
@@ -38,6 +57,7 @@ void main() {
         float disc = smoothstep(params.w, sun_dir.w, dot(d, sun_dir.xyz));
         c += sun_color.rgb * disc * smoothstep(-0.02, 0.02, d.y);
     }
+    if (fog_a.x > 0.0 && fog_d.w > 0.0) c = mix(c, fog_colour(d), fog_amount(fog_cam.y, d.y, fog_cam.w) * fog_d.w);
     frag_color = vec4(c, 1.0);
 }
 @end

@@ -1,0 +1,11 @@
+.{
+    .shader = "ssao",
+    .sampler = .{ .filter = .nearest },
+    .note = "Ambient occlusion: how much of a hemisphere around each pixel lies behind the depth buffer. Radius and bias are in metres.",
+    .params = .{
+        .{ .name = "radius", .value = .{1.0} },
+        .{ .name = "intensity", .value = .{1.6} },
+        .{ .name = "bias", .value = .{0.03} },
+        .{ .name = "samples", .value = .{16} },
+    },
+}

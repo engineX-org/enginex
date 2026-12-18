@@ -3,7 +3,7 @@
 //! props have colliders made from their models; the orbit camera keeps out of walls. The level is
 //! `hero3d.scene` with prefabs in `prefabs/`, so it is data.
 //!
-//!   zig build hero3d -- [--assets=<folder>] [--res=1600x900] [--scale=1] [--shot=/abs/file.png] [--lockstep]
+//!   zig build hero3d -- [--assets=<folder>] [--res=1600x900] [--scale=1] [--no-ssao] [--no-fog] [--shot=/abs/file.png] [--lockstep]
 //!   zig build hero3d -- --point-shadow-check             (window: shadows of two point lights darken the ground)
 //!   zig build hero3d -- --run-frames=120                 (window, real time, with the loading frame: quits after 120 frames)
 //!   zig build hero3d -- --aa-check                       (window: MSAA and FXAA soften the edges of a block)
@@ -32,6 +32,7 @@ const gfx = e.gfx;
 const point_shadow_check = @import("point_shadow_check.zig");
 const aa_check = @import("aa_check.zig");
 const env_check = @import("env_check.zig");
+const fx_check = @import("fx_check.zig");
 const editor_aa_check = @import("editor_aa_check.zig");
 var editor_aa: editor_aa_check.Check = .{};
 const prof = e.profiler;
@@ -88,6 +89,7 @@ var selftest = false;
 var point_check: ?point_shadow_check.Check = null;
 var aa_checker: ?aa_check.Check = null;
 var env_checker: ?env_check.Check = null;
+var fx_checker: ?fx_check.Check = null;
 var run_frames: u32 = 0;
 /// `--msaa` and `--fxaa` / `--no-fxaa`, applied to the render graph once it is running.
 var opt_msaa: ?u8 = null;
@@ -174,7 +176,7 @@ fn tick(_: *anyopaque, dt: f32, _: f32) void {
     if (ap) |*a| {
         a.step(sim);
         if (opt_spin) sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.yaw += dt * 0.35;
-    } else if (!selftest and point_check == null and aa_checker == null and env_checker == null) readControls();
+    } else if (!selftest and point_check == null and aa_checker == null and env_checker == null and fx_checker == null) readControls();
     sim.tick(dt);
     if (ap) |*a| {
         a.after(sim);
@@ -223,11 +225,15 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
         prof.counter("r3d.cluster_overflow", s.cluster_overflow);
     }
     if (!gfx.headless and font_ready) drawHud(gfx.layer("hud"));
-    if (frames == 1) setAntialiasing(opt_msaa, opt_fxaa);
+    if (frames == 1) {
+        setAntialiasing(opt_msaa, opt_fxaa);
+        applyEffectFlags();
+    }
     if (run_frames != 0 and frames >= run_frames) e.app.requestQuit(0);
     if (point_check) |*pc| if (pc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (aa_checker) |*ac| if (ac.step(frames, tick_count)) |code| e.app.requestQuit(code);
     if (env_checker) |*ec| if (ec.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
+    if (fx_checker) |*fc| if (fc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (shot_path) |p| {
         // A shot waits for the simulation, not for a frame count: frames can outrun ticks at launch.
         if (shot_frame_at == 0 and tick_count >= shot_tick and frames > 2) {
@@ -254,6 +260,19 @@ fn setAntialiasing(samples: ?u8, fxaa: ?bool) void {
     };
     if (fxaa) |on| for (h.parsed.graph.passes, 0..) |p, i| {
         if (std.mem.eql(u8, p.name, "fxaa")) _ = h.setEnabled(i, on);
+    };
+}
+
+/// `--no-ssao` and `--no-fog`: the passes of ambient occlusion off in the graph, fog off in the scene.
+var opt_no_ssao = false;
+var opt_no_fog = false;
+
+fn applyEffectFlags() void {
+    if (opt_no_ssao) if (gfx.graphHost()) |h| for (h.parsed.graph.passes, 0..) |p, i| {
+        if (std.mem.eql(u8, p.name, "ssao_depth") or std.mem.eql(u8, p.name, "ssao") or std.mem.eql(u8, p.name, "ssao_blur")) _ = h.setEnabled(i, false);
+    };
+    if (opt_no_fog) if (game.byName(&sim.world, "environment")) |ent| {
+        if (sim.world.get(r3d.Environment, ent)) |env| env.fog = false;
     };
 }
 
@@ -495,7 +514,17 @@ pub fn main(init_: std.process.Init) !void {
         env_checker = .{};
         scene_override = env_check.scene_text;
     }
+    if (hasFlag(args, "fx-check")) {
+        if (headless) {
+            std.debug.print("hero3d: --fx-check needs a window\n", .{});
+            std.process.exit(2);
+        }
+        fx_checker = .{};
+        scene_override = fx_check.scene_text;
+    }
     if (argInt(args, "msaa", 0) != 0) opt_msaa = @intCast(argInt(args, "msaa", 1));
+    opt_no_ssao = hasFlag(args, "no-ssao");
+    opt_no_fog = hasFlag(args, "no-fog");
     if (hasFlag(args, "fxaa")) opt_fxaa = true;
     if (hasFlag(args, "no-fxaa")) opt_fxaa = false;
     if (argValue(args, "scene")) |p| {
@@ -570,7 +599,7 @@ pub fn main(init_: std.process.Init) !void {
         .headless = headless,
         .bench = bench,
         .lockstep = hasFlag(args, "lockstep"),
-        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "aa-check") or hasFlag(args, "env-check")))
+        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "fx-check")))
             .{ width * @as(i32, @intCast(argInt(args, "scale", 1))), height * @as(i32, @intCast(argInt(args, "scale", 1))) }
         else
             null,
@@ -588,6 +617,8 @@ pub fn main(init_: std.process.Init) !void {
                 .{ .name = "materials/pbr.material", .text = @embedFile("materials/pbr.material") },
                 .{ .name = "materials/pbr_skinned.material", .text = @embedFile("materials/pbr_skinned.material") },
                 .{ .name = "materials/tonemap.material", .text = @embedFile("materials/tonemap.material") },
+                .{ .name = "materials/ssao.material", .text = @embedFile("materials/ssao.material") },
+                .{ .name = "materials/ssao_blur.material", .text = @embedFile("materials/ssao_blur.material") },
             },
             .path = if (argValue(args, "graph")) |g| g else e.fileio.project_dir ++ "/hero3d.zon",
         },

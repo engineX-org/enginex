@@ -527,7 +527,7 @@
             .id = 61,
             .name = "environment",
             .components = .{
-                .Environment = .{},
+                .Environment = .{ .fog = true, .fog_follow_sky = true, .fog_density = 0.012, .fog_start = 8, .fog_height_falloff = 0.08, .fog_sun_scatter = 0.5, .fog_sky_affect = 0.7 },
             },
         },
     },

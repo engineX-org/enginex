@@ -32,6 +32,8 @@ const files_3d = [_]File{
     .{ .path = "src/scenes/main.scene", .text = @embedFile("templates/3d/src/scenes/main.scene") },
     .{ .path = "src/materials/pbr.material", .text = @embedFile("templates/3d/src/materials/pbr.material") },
     .{ .path = "src/materials/tonemap.material", .text = @embedFile("templates/3d/src/materials/tonemap.material") },
+    .{ .path = "src/materials/ssao.material", .text = @embedFile("templates/3d/src/materials/ssao.material") },
+    .{ .path = "src/materials/ssao_blur.material", .text = @embedFile("templates/3d/src/materials/ssao_blur.material") },
 };
 
 const usage =
