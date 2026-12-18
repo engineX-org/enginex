@@ -72,6 +72,8 @@ pub const Feature = enum {
     fsr2,
     /// Scaled scene targets and the `resample` pass after the tonemap.
     render_scale,
+    /// The `volumetric_fog` stage before the opaque pass.
+    volumetric_fog,
 };
 
 pub const Error = error{
@@ -249,6 +251,17 @@ fn findResample(h: *const Host) ?usize {
     return null;
 }
 
+fn findVolfog(h: *const Host) ?usize {
+    for (h.parsed.graph.passes, 0..) |p, i| if (p.kind == .scene3d and p.kind.scene3d.stage == .volumetric_fog) return i;
+    return null;
+}
+
+/// The mesh pass the fog stage goes in front of: the first `opaque_pass`.
+fn findOpaque(h: *const Host) ?usize {
+    for (h.parsed.graph.passes, 0..) |p, i| if (p.kind == .scene3d and p.kind.scene3d.stage == .opaque_pass) return i;
+    return null;
+}
+
 fn anyScaled(h: *const Host) bool {
     for (h.parsed.graph.targets) |t| if (t.scaled) return true;
     return false;
@@ -268,12 +281,16 @@ pub fn has(h: *const Host, f: Feature) bool {
             .no => false,
         },
         .render_scale => findResample(h) != null and anyScaled(h),
+        .volumetric_fog => findVolfog(h) != null,
     };
 }
 
 // ------------------------------------------------------------------------------ availability
 
 const only_3d = "this project has no 3D renderer (2D profile)";
+const volfog_needs_compute = "volumetric fog needs compute shaders (OpenGL 4.1 has none)";
+const volfog_needs_stage = "this graph has no volumetric_fog stage: add it to the graph first";
+const volfog_needs_opaque = "this graph has no 3D scene (a scene3d pass with stage .opaque_pass) to put the volumetric_fog stage before";
 const no_graph_scene = "this graph has no 3D scene (a scene3d pass with stage .opaque_pass)";
 const needs_velocity = "this graph has no velocity stage: add TAA/FSR2 to the graph first";
 
@@ -632,6 +649,32 @@ pub fn setSharpness(h: *Host, value: f32) bool {
 
 // ------------------------------------------------------------------------------ adding to the graph
 
+// ------------------------------------------------------------------------------ volumetric fog
+
+/// Null when `setVolumetricFog(h, true)` works now, else why not.
+pub fn volumetricFogAvailability(h: *const Host) ?[]const u8 {
+    if (!profile.has3d) return only_3d;
+    if (findVolfog(h) == null) return volfog_needs_stage;
+    if (!plan_mod.has_compute) return volfog_needs_compute;
+    return null;
+}
+
+/// Whether the graph's `volumetric_fog` stage is on. The `Environment` of the scene still has to ask for it.
+pub fn volumetricFog(h: *const Host) bool {
+    return passOn(h, findVolfog(h));
+}
+
+/// Switches the `volumetric_fog` stage. Turning it on is refused (`error.Unavailable`, the reason in
+/// `h.diag`) when the graph has no such stage or the device has no compute shaders; turning it off never is.
+pub fn setVolumetricFog(h: *Host, on: bool) Error!void {
+    const i = findVolfog(h) orelse {
+        if (!on) return;
+        return fail(h, volumetricFogAvailability(h).?);
+    };
+    if (on) if (volumetricFogAvailability(h)) |why| return fail(h, why);
+    _ = h.setEnabled(i, on);
+}
+
 const taa_material_name = "materials/taa.material";
 const taa_material =
     \\.{
@@ -804,6 +847,11 @@ pub fn canAdd(h: *Host, f: Feature) ?[]const u8 {
         else => {
             if (!profile.has3d) return only_3d;
             if (f == .fsr2 and !plan_mod.has_compute) return "FSR2 needs compute shaders (OpenGL 4.1 has none)";
+            if (f == .volumetric_fog) {
+                if (!plan_mod.has_compute) return volfog_needs_compute;
+                if (findOpaque(h) == null) return volfog_needs_opaque;
+                return null;
+            }
             const s = switch (scene(h)) {
                 .ok => |s| s,
                 .no => |why| return why,
@@ -862,6 +910,7 @@ pub fn addToGraph(h: *Host, f: Feature) AddError!void {
         .fxaa, .smaa => try buildAa(&b, f),
         .taa, .fsr2 => try buildTemporal(&b, f),
         .render_scale => try buildRenderScale(&b),
+        .volumetric_fog => try buildVolfog(&b),
     }
     try b.commit();
 }
@@ -941,6 +990,25 @@ fn buildTemporal(b: *Builder, f: Feature) AddError!void {
         // The tonemap now reads a window sized image, so it writes one.
         b.targets.items[s.tone_out].scaled = false;
     }
+}
+
+/// The `volumetric_fog` stage in front of the opaque pass, reading the shadow maps the graph has (the first
+/// sun, spot and point stage), off until `setVolumetricFog`.
+fn buildVolfog(b: *Builder) AddError!void {
+    const oi = findOpaque(b.h).?;
+    var reads: std.ArrayList([]const u8) = .empty;
+    for ([_]schema.Stage3D{ .sun_shadow, .spot_shadows, .point_shadows }) |stage| {
+        for (b.passes.items[0..oi]) |p| if (p.kind == .scene3d and p.kind.scene3d.stage == stage and p.kind.scene3d.depth.len > 0) {
+            try reads.append(b.a, p.kind.scene3d.depth);
+            break;
+        };
+    }
+    try b.insertPass(oi, .{
+        .name = "volumetric_fog",
+        .enabled = false,
+        .note = "Light scattered by the Environment's volumetric fog and the FogVolumes, on a grid of cells along the view. Off: the distance fog. Needs compute shaders.",
+        .kind = .{ .scene3d = .{ .stage = .volumetric_fog, .reads = reads.items } },
+    });
 }
 
 fn colorSlot(p: schema.Pass) usize {

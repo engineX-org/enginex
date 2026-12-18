@@ -178,6 +178,41 @@ test "editor: without compute shaders the FSR2 option stays greyed and cannot be
     try std.testing.expectEqual(q.Upscaler.off, q.upscaler(&r.host));
 }
 
+test "editor: the Quality section's Volumetric fog checkbox is greyed until the stage is added, then switches it" {
+    if (!profile.has3d) return error.SkipZigTest;
+    const r = try Rig.open(hero3d_path, null);
+    defer r.close();
+    const h = &r.host;
+    const ui = &graph_panel.ui;
+    try std.testing.expect(ui.q_volfog[2] > 0);
+    // Not in the graph: a click on the box changes nothing, "Add to graph" puts the stage in, off.
+    try std.testing.expect(ui.q_volfog_add[2] > 0);
+    r.click(ui.q_volfog);
+    try std.testing.expect(!q.has(h, .volumetric_fog));
+    r.click(ui.q_volfog_add);
+    try std.testing.expect(q.has(h, .volumetric_fog));
+    try std.testing.expect(ui.q_volfog_add[2] == 0);
+    try std.testing.expect(!q.volumetricFog(h));
+    r.click(ui.q_volfog);
+    try std.testing.expect(q.volumetricFog(h));
+    r.click(ui.q_volfog);
+    try std.testing.expect(!q.volumetricFog(h));
+}
+
+test "editor: without compute shaders the Volumetric fog checkbox stays greyed and cannot be added" {
+    if (!profile.has3d) return error.SkipZigTest;
+    const had = rg.plan.has_compute;
+    defer rg.plan.has_compute = had;
+    rg.plan.has_compute = false;
+    const r = try Rig.open(hero3d_path, null);
+    defer r.close();
+    const ui = &graph_panel.ui;
+    try std.testing.expect(ui.q_volfog[2] > 0);
+    try std.testing.expect(ui.q_volfog_add[2] == 0);
+    r.click(ui.q_volfog);
+    try std.testing.expect(!q.volumetricFog(&r.host));
+}
+
 test "editor: a 2D game's Quality section offers FXAA only" {
     const src: [:0]const u8 =
         \\.{

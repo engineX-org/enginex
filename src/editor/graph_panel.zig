@@ -49,6 +49,9 @@ const Ui = struct {
     q_option: [2][max_options][4]f32 = @splat(@splat(@splat(0))),
     q_option_on: [2][max_options]bool = @splat(@splat(false)),
     q_add: [2][max_options][4]f32 = @splat(@splat(@splat(0))),
+    /// The Volumetric fog checkbox and its Add to graph button, zero w when not drawn.
+    q_volfog: [4]f32 = @splat(0),
+    q_volfog_add: [4]f32 = @splat(0),
 };
 const max_options = 16;
 pub var ui: Ui = .{};
@@ -312,6 +315,8 @@ pub fn quality(h: *rg.host.Host) void {
     ui.q_option = @splat(@splat(@splat(0)));
     ui.q_option_on = @splat(@splat(false));
     ui.q_add = @splat(@splat(@splat(0)));
+    ui.q_volfog = @splat(0);
+    ui.q_volfog_add = @splat(0);
     c.igSeparatorText("Quality");
     const is3d = graphIs3d(h);
     const aa_options: []const AaOption = if (is3d) &aa_options_3d else &aa_options_2d;
@@ -375,8 +380,31 @@ pub fn quality(h: *rg.host.Host) void {
             if (c.igSliderFloat("Sharpness", &x, 0, 1)) _ = quality_api.setSharpness(h, x);
         };
     }
+    if (is3d) volumetricFogRow(h);
     for (h.plan.warnings) |w| ig.textColoredf(ig.v4(1, 0.82, 0.35, 1), "{s}", .{w});
     c.igSeparator();
+}
+
+/// The Volumetric fog checkbox: the graph's stage, greyed with the reason as the tooltip when the graph has
+/// none or the device cannot run it, with an Add to graph button for the first case.
+fn volumetricFogRow(h: *rg.host.Host) void {
+    const reason = quality_api.volumetricFogAvailability(h);
+    var on = quality_api.volumetricFog(h);
+    if (reason != null) c.igBeginDisabled(true);
+    const clicked = c.igCheckbox("Volumetric fog", &on);
+    ui.q_volfog = rectOf();
+    if (reason != null) c.igEndDisabled();
+    if (reason) |why| {
+        if (c.igIsItemHovered(c.ImGuiHoveredFlags_AllowWhenDisabled)) {
+            var tb: [320]u8 = undefined;
+            c.igSetTooltip(ig.labelf(&tb, "{s}", .{why}).ptr);
+        }
+        if (!quality_api.has(h, .volumetric_fog) and quality_api.canAdd(h, .volumetric_fog) == null) {
+            c.igSameLine();
+            if (c.igSmallButton("Add to graph")) addToGraph(h, .volumetric_fog);
+            ui.q_volfog_add = rectOf();
+        }
+    } else if (clicked) quality_api.setVolumetricFog(h, on) catch qualityError(h);
 }
 
 const plan_min_scale = rg.plan.min_render_scale;

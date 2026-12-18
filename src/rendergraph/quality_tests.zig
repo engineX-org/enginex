@@ -430,6 +430,99 @@ test "rendergraph: quality: the temporal pass that is on gets the jitter, whatev
     try std.testing.expect(st2.data.fullscreen.history);
 }
 
+fn passIndex(h: *host_mod.Host, name: []const u8) usize {
+    for (h.parsed.graph.passes, 0..) |p, i| if (std.mem.eql(u8, p.name, name)) return i;
+    unreachable;
+}
+
+test "rendergraph: quality: volumetric fog is added before the opaque pass, off, and switches with its checks" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    for (graphs) |path| {
+        const r = try Rig.open(path);
+        defer r.close();
+        const h = r.h();
+        try std.testing.expect(!q.has(h, .volumetric_fog));
+        try std.testing.expect(std.mem.indexOf(u8, q.volumetricFogAvailability(h).?, "no volumetric_fog stage") != null);
+        try std.testing.expectError(error.Unavailable, q.setVolumetricFog(h, true));
+        try std.testing.expect(!q.volumetricFog(h));
+        try q.setVolumetricFog(h, false);
+
+        try q.addToGraph(h, .volumetric_fog);
+        try std.testing.expect(q.has(h, .volumetric_fog));
+        try std.testing.expect(h.dirty);
+        const fog = passIndex(h, "volumetric_fog");
+        try std.testing.expect(fog < passIndex(h, "opaque"));
+        // After the shadow stage whose map it reads.
+        try std.testing.expect(fog > passIndex(h, "sun_shadow"));
+        const sp = h.parsed.graph.passes[fog].kind.scene3d;
+        try std.testing.expectEqual(schema.Stage3D.volumetric_fog, sp.stage);
+        try std.testing.expect(sp.reads.len >= 1);
+        try std.testing.expect(!h.parsed.graph.passes[fog].enabled);
+        // Adding it again changes nothing.
+        try q.addToGraph(h, .volumetric_fog);
+        try std.testing.expectEqual(fog, passIndex(h, "volumetric_fog"));
+        try expectRoundTrip(h);
+        try expectNoWarnings(h);
+
+        try std.testing.expectEqual(@as(?[]const u8, null), q.volumetricFogAvailability(h));
+        try q.setVolumetricFog(h, true);
+        try std.testing.expect(q.volumetricFog(h));
+        try expectNoWarnings(h);
+        try q.setVolumetricFog(h, false);
+        try std.testing.expect(!q.volumetricFog(h));
+    }
+}
+
+test "rendergraph: quality: volumetric fog needs compute shaders to be switched on or added, and warns when planned without them" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    const had = plan_mod.has_compute;
+    defer plan_mod.has_compute = had;
+    const r = try Rig.open(hero3d_path);
+    defer r.close();
+    const h = r.h();
+    plan_mod.has_compute = false;
+    try std.testing.expect(std.mem.indexOf(u8, q.canAdd(h, .volumetric_fog).?, "needs compute shaders") != null);
+    try std.testing.expectError(error.Refused, q.addToGraph(h, .volumetric_fog));
+    plan_mod.has_compute = true;
+    try q.addToGraph(h, .volumetric_fog);
+    try q.setVolumetricFog(h, true);
+    plan_mod.has_compute = false;
+    try std.testing.expect(h.recompile(&.{}));
+    try std.testing.expect(std.mem.indexOf(u8, q.volumetricFogAvailability(h).?, "needs compute shaders") != null);
+    try std.testing.expectError(error.Unavailable, q.setVolumetricFog(h, true));
+    var warned = false;
+    for (h.plan.warnings) |w| if (std.mem.indexOf(u8, w, "volumetric fog needs compute shaders") != null) {
+        warned = true;
+    };
+    try std.testing.expect(warned);
+    // Off is always allowed, and an off stage warns of nothing.
+    try q.setVolumetricFog(h, false);
+    try expectNoWarnings(h);
+}
+
+test "rendergraph: quality: a 2D graph refuses volumetric fog" {
+    if (!profile.has3d) return error.SkipZigTest;
+    const src: [:0]const u8 =
+        \\.{
+        \\    .layers = .{ .{ .name = "world" }, .{ .name = "hud" } },
+        \\    .targets = .{ .{ .name = "scene", .clear = .{ 0, 0, 0, 1 } } },
+        \\    .passes = .{
+        \\        .{ .name = "bg", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
+        \\        .{ .name = "final", .kind = .{ .present = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "scene" }}, .layers = .{"hud"} } } },
+        \\    },
+        \\}
+    ;
+    var reg = fx.Registry.withBuiltins();
+    var d: schema.Diag = .{};
+    var h = try host_mod.Host.init(gpa, &reg, .{ .name = "render.zon", .embedded = src }, &one_output, &d);
+    defer h.deinit();
+    try std.testing.expect(std.mem.indexOf(u8, q.canAdd(&h, .volumetric_fog).?, "no 3D scene") != null);
+    try std.testing.expectError(error.Refused, q.addToGraph(&h, .volumetric_fog));
+    try std.testing.expectError(error.Unavailable, q.setVolumetricFog(&h, true));
+}
+
 test "rendergraph: quality: the graphs that already have some of the passes take the rest and every mode" {
     if (!profile.has3d) return error.SkipZigTest;
     defer clearWritten();

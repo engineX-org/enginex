@@ -1017,6 +1017,26 @@ pub fn setUpscalerSharpness(value: f32) bool {
     return rg.quality.setSharpness(h, value);
 }
 
+/// Switches the `volumetric_fog` stage of the running graph. `error.Unavailable` (the reason in
+/// `volumetricFogAvailability`) when the graph lacks it or the device has no compute shaders; the
+/// scene's `Environment` still has to set `volumetric_fog`.
+pub fn setVolumetricFog(on: bool) QualityError!void {
+    const h = graphHost() orelse return error.NoGraph;
+    return rg.quality.setVolumetricFog(h, on);
+}
+
+/// Whether the volumetric fog stage is on.
+pub fn volumetricFog() bool {
+    const h = graphHost() orelse return false;
+    return rg.quality.volumetricFog(h);
+}
+
+/// Null when `setVolumetricFog(true)` works now, else the reason.
+pub fn volumetricFogAvailability() ?[]const u8 {
+    const h = graphHost() orelse return "no render graph is loaded";
+    return rg.quality.volumetricFogAvailability(h);
+}
+
 /// Whether the context has the compute shaders FSR2 needs.
 pub fn computeAvailable() bool {
     return fsr2_on;
