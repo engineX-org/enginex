@@ -1,0 +1,16 @@
+.{
+    .name = .{{ident}},
+    .version = "0.0.0",
+    .fingerprint = {{fingerprint}},
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+{{engine_dep}}
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "assets",
+        "README.md",
+    },
+}

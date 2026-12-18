@@ -1,0 +1,29 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "camera",
+            .components = .{
+                .Transform2D = .{},
+                .Camera2D = .{},
+            },
+        },
+        .{
+            .id = 2,
+            .name = "box",
+            .components = .{
+                .Transform2D = .{ .pos = .{ -120, 40 } },
+                .Box = .{},
+            },
+        },
+        .{
+            .id = 3,
+            .name = "lamp",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 140, -90 } },
+                .Lamp = .{},
+            },
+        },
+    },
+}

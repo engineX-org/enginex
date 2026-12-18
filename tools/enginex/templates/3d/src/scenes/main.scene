@@ -1,0 +1,46 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "ground",
+            .components = .{
+                .Transform3D = .{ .scale = .{ 24, 1, 24 } },
+                .MeshRenderer = .{ .mesh = "builtin:ground", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 2,
+            .name = "cube",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 0.5, 0 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube" },
+                .Mover = .{},
+            },
+        },
+        .{
+            .id = 3,
+            .name = "camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 5, 9 }, .rot = .{ -0.2474, 0, 0, 0.9689 } },
+                .Camera3D = .{ .fov_deg = 55, .far = 160 },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "sun",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot = .{ -0.3046, -0.38145, -0.13475, 0.8623 } },
+                .DirectionalLight = .{ .color = "ffd9a8", .intensity = 3.6, .shadow_distance = 45 },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "lamp",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 2.5, 2.2, 1.5 } },
+                .PointLight = .{ .color = "ffb866", .intensity = 120, .range = 10 },
+            },
+        },
+    },
+}
