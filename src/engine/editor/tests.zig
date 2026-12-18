@@ -1246,7 +1246,7 @@ test "editor: a sub-scene's tab shows its parent scene as a context the editor b
     }
     try std.testing.expect(!cv.context and cv.z == 4 and cv.z_bias == 0);
 
-    // The switch turns it off and on; the main scene and a prefab tab have none.
+    // The switch turns it off and on; the main scene has none, a prefab tab has its instancing scene.
     f.doc.setContextOn(false);
     try std.testing.expect(f.doc.context == null);
     f.doc.setContextOn(true);
@@ -1254,7 +1254,7 @@ test "editor: a sub-scene's tab shows its parent scene as a context the editor b
     try f.doc.switchTab(0);
     try std.testing.expect(f.doc.context == null);
     _ = try f.doc.openTab("prefabs/torch.scene");
-    try std.testing.expect(f.doc.context == null);
+    try std.testing.expect(f.doc.context != null);
     try f.doc.switchTab(1);
     try std.testing.expect(f.doc.context != null);
     try f.doc.setTabContext(null);

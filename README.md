@@ -964,20 +964,30 @@ from the other tab's text. A tab shows exactly its file: the editor adds nothing
 
 ### Context preview
 
-A scene tab can show the scene that instances its file, greyed out behind it, like Unity's prefab
+A scene or prefab tab can show the scene that instances its file, greyed out behind it, like Unity's prefab
 mode environment: `mine.scene` opens with `chapter1.scene` around it. The editor builds it for any game:
 the context scene is loaded into a world of its own (the game's registry and prefab source), never
 ticked, with the instances of the edited file left out (`editor.context.leaveOut`) and placed so the file
 sits where it does in the parent (the instance root's offset from the file's root is undone). It is not
 in the Hierarchy, cannot be picked, is never saved. The toolbar's Context switch turns it on or off for
 all tabs, and a menu picks the scene when several instance the file. The default is the first scene found
-with `.prefab = "<file>"`, the editor's main scene first; the main scene and prefab tabs have none.
+with `.prefab = "<file>"`, the editor's main scene first; the main scene has none.
 
 Only the Scene view shows it. The commands go into the world layer's canvas (`Options.world_layer`,
 default `"world"`) marked `gfx.Canvas.context`, behind the tab's own (`z_bias`), with their lights and
 shadow casters (`gfx.Light.context`, `gfx.occluders_context`); the Game view and every frame without an
 editor run the same canvas without them, so the Game view is pixel-identical with the switch on and off
 (the shots `editor_game_context_on.png` and `_off.png`, and a probe that compares the recorded commands).
+
+In a 3D tab the context is drawn by the renderer, with no game hooks. The context scene's models are
+placed so the file's root sits where the instance did (rotation and scale included), the instances of
+the file are left out, and `r3d.render.setContext` (`editor.context.attach3D`, once a frame) hands the
+world to the renderer. Its models are drawn after the tab's own, in the Scene view's frame only
+(slot 1), with `render.context_dim` of colour and light taken out in the PBR shader (`sys_fs_draw.draw.y`;
+an effect with another shader draws them undimmed). Its lights and sun light the whole view and its models
+cast shadows. It is never ticked, so animated models stand in their bind pose. The Game view's frame is
+built without it. `zig build hero3d -- --editor --editor-shots=<dir> --editor-context=<file>` opens a file in
+a tab and saves the Scene view with the context off and on and the Game view on and off.
 
 What the context looks like comes from the game, through optional host hooks about its own world data:
 
@@ -1060,6 +1070,9 @@ Without `editorShapes` an entity shows as a point at its `Transform2D`.
   tab (`--editor-prefab=<path>`), the Inspector on a capsule collider (`--editor-capsule=<id>`), the row
   menu of that entity with Open scene open, and a sub-scene tab (`--editor-subscene=<file>`, centred
   with `--editor-subfocus=<id>`) without and with its context.
+- Tabs. A panel never opens, switches or closes a tab while it draws: the change rebuilds the world and
+  the entity list the panel is walking. `tabs.request(ed, path)` and `tabs.requestNew(ed)` queue it, and
+  `tabs.applyRequests` runs it at the start of the next frame, next to the tab bar's own requests.
 - Inspector widgets. Every widget has an ID of its own (a struct, union payload, array element or
   optional payload pushes one); `editor.id_check.run(gpa, &registry)` draws every component headless
   and counts duplicates. Courier's tests, `hero3d --editor-ids` and the editor tests call it.
@@ -1153,6 +1166,9 @@ zig build -Doptimize=ReleaseFast hero3d -- --assets=<dir> --bench=out.json --fra
 Limits: animation steps at the 60 Hz tick, only graph output 0 renders in 3D,
 masked and blended primitives cast no shadows, no MSAA or FXAA, normals assume
 uniform scale. The editor opens its scene (`--editor`, see "The 3D Scene view").
+A tab of the editor can have no hero and no cameras (a prefab such as `crystal.scene`): the simulation
+does not tick, the HUD is skipped, and the Game view draws from a camera at the origin, so it shows
+little. The Scene view draws the tab from the editor camera.
 
 ## Deterministic math
 

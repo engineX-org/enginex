@@ -51,6 +51,9 @@ pub const Script3 = struct {
     select: u32,
     /// A scene id of a light: selected for the overlay shot.
     light: u32 = 0,
+    /// Instead of the session above: a file opened in a tab for shots of its context in the Scene
+    /// view (off, on) and of the Game view (on, off).
+    context_file: ?[]const u8 = null,
 };
 
 pub const Script = struct {

@@ -1178,10 +1178,8 @@ pub const Doc = struct {
         errdefer d.gpa.free(text);
         const owned = try d.pool.allocator().dupe(u8, path);
         var tab: Tab = .{ .path = owned, .kind = kind, .text = text, .selected = if (kind == .prefab) prefab_root_id else null };
-        if (kind == .scene) {
-            tab.candidates = d.findContexts(owned);
-            if (tab.candidates.len > 0) tab.context = tab.candidates.items[0];
-        }
+        tab.candidates = d.findContexts(owned);
+        if (tab.candidates.len > 0) tab.context = tab.candidates.items[0];
         try d.tabs.append(d.gpa, tab);
         const idx = d.tabs.items.len - 1;
         d.switchTab(idx) catch |err| {
@@ -1301,7 +1299,7 @@ pub const Doc = struct {
     /// Builds the context of the active tab, or drops it.
     fn applyContext(d: *Doc) void {
         d.dropContext();
-        const path: []const u8 = (if (d.context_on and d.tabKind(d.active_tab) == .scene) d.tabContext() else null) orelse return;
+        const path: []const u8 = (if (d.context_on) d.tabContext() else null) orelse return;
         const bytes = d.refs().prefabs.source.read(d.gpa, path) orelse {
             console.warn("{s}: context scene not found", .{path});
             return;

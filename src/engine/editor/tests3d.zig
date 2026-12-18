@@ -25,6 +25,7 @@ const scene3 = @import("scene3.zig");
 const cam3 = @import("cam3.zig");
 const gizmo = @import("gizmo.zig");
 const panels = @import("panels.zig");
+const context_mod = @import("context.zig");
 const tabs = @import("tabs.zig");
 
 const alloc = std.testing.allocator;
@@ -85,6 +86,20 @@ const scene_text =
     \\
 ;
 
+/// Two scenes that instance prefabs/cube.scene, each somewhere else and turned; a floor, a box and a
+/// sun around it.
+fn ctxScene(comptime at: []const u8, comptime rot: []const u8, comptime box: []const u8) [:0]const u8 {
+    return ".{\n    .version = 1,\n    .entities = .{\n" ++
+        "        .{ .id = 1, .name = \"floor\", .components = .{ .Transform3D = .{ .scale = .{ 20, 1, 20 } }, .MeshRenderer = .{ .mesh = \"builtin:ground\" } } },\n" ++
+        "        .{ .id = 2, .name = \"box\", .components = .{ .Transform3D = .{ .pos = " ++ box ++ " }, .MeshRenderer = .{ .mesh = \"builtin:cube\" } } },\n" ++
+        "        .{ .id = 3, .name = \"sun\", .components = .{ .Transform3D = .{ .rot = .{ -0.3046, -0.38145, -0.13475, 0.8623 } }, .DirectionalLight = .{} } },\n" ++
+        "        .{ .id = 4, .name = \"inst\", .prefab = \"prefabs/cube.scene\", .components = .{ .Transform3D = .{ .pos = " ++ at ++ ", .rot = " ++ rot ++ " } } },\n" ++
+        "    },\n}\n";
+}
+
+const ctx_scene_a = ctxScene(".{ 6, 0, 2 }", ".{ 0, 0.70710677, 0, 0.70710677 }", ".{ 0, 0.5, 0 }");
+const ctx_scene_b = ctxScene(".{ -3, 1, 0 }", ".{ 0, 0, 0, 1 }", ".{ 1, 0.5, 1 }");
+
 const prefab_files = [_]scene.EmbeddedFile{
     .{ .path = "prefabs/cube.scene", .bytes =
     \\.{ .version = 1, .components = .{
@@ -92,6 +107,8 @@ const prefab_files = [_]scene.EmbeddedFile{
     \\    .MeshRenderer = .{ .mesh = "builtin:cube" },
     \\} }
     },
+    .{ .path = "scenes/t3.scene", .bytes = ctx_scene_a },
+    .{ .path = "scenes/other.scene", .bytes = ctx_scene_b },
     .{ .path = "prefabs/lamp.scene", .bytes =
     \\.{ .version = 1, .components = .{
     \\    .Transform3D = .{},
@@ -213,6 +230,7 @@ const Harness = struct {
         ed.cam3_move.step(&ed.cam3, 1.0 / 60.0);
         if (!c.igIsAnyItemActive() and ed.drag == null and !ed.gz.active) ed.report("edit", ed.doc.closeEdit());
         tabs.applyRequests(ed);
+        context_mod.attach3D(ed.doc.context);
         ed.doc.list(&ed.items) catch {};
         ed.is3d = scene3.is3d(ed);
         c.igSetNextWindowPos(ig.v2(0, 0), 0);
@@ -799,4 +817,114 @@ test "editor: Open scene in a row menu opens the tab after the tree is drawn, wi
     try std.testing.expectEqualStrings("prefabs/lamp.scene", h.ed.doc.activePath());
     try std.testing.expectEqual(@as(usize, 1), h.ed.items.items.len);
     try std.testing.expectEqual(@as(usize, 3), h.ed.doc.tabCount());
+}
+
+/// Builds the frames the Game view (slot 0) and the Scene view (slot 1) would draw, as `gfx` does.
+fn buildViews(h: *Harness) struct { game_camera: usize, game_context: usize, scene_camera: usize, scene_context: usize } {
+    r3d_render.beginFrame(&h.game.world, .{}, 1);
+    r3d_render.prepareView(0, null);
+    const g = .{ r3d_render.cameraDraws(), r3d_render.contextDraws() };
+    r3d_render.prepareView(1, h.ed.cam3.view3d());
+    return .{ .game_camera = g[0], .game_context = g[1], .scene_camera = r3d_render.cameraDraws(), .scene_context = r3d_render.contextDraws() };
+}
+
+fn writeDisk(path: []const u8, bytes: []const u8) !void {
+    var pb: [256]u8 = undefined;
+    const full = try std.fmt.bufPrintSentinel(&pb, "{s}/{s}", .{ source_dir, path }, 0);
+    fileio.makeParentDirs(full);
+    if (!fileio.writeFile(full, bytes)) return error.TestUnexpectedResult;
+}
+
+fn contextBox(h: *Harness) ?tr.GlobalTransform3D {
+    const cx = h.ed.doc.context orelse return null;
+    var q = cx.world.query(.{ scene.Name, tr.GlobalTransform3D }).chunks();
+    while (q.next()) |ch| {
+        for (ch.slice(scene.Name), ch.slice(tr.GlobalTransform3D)) |n, g| if (std.mem.eql(u8, n.str, "box")) return g;
+    }
+    return null;
+}
+
+test "editor: a 3D file instanced by a scene shows that scene dimmed around it, in the Scene view only" {
+    try writeDisk("scenes/t3.scene", ctx_scene_a);
+    try writeDisk("scenes/other.scene", ctx_scene_b);
+    var h = try Harness.init(ctx_scene_a);
+    defer h.deinit();
+    // The main scene has none; the prefab opens with the scene that instances it.
+    try std.testing.expect(h.ed.doc.context == null);
+    tabs.request(h.ed, "prefabs/cube.scene");
+    h.settle();
+    try std.testing.expect(h.ed.is3d);
+    const cx = h.ed.doc.context orelse return error.NoContext;
+    try std.testing.expect(cx.is3d);
+    try std.testing.expectEqualStrings("scenes/t3.scene", cx.path);
+
+    // The tab is its file: one instance in the Hierarchy, none of the context's entities.
+    try std.testing.expectEqual(@as(usize, 1), h.ed.items.items.len);
+    const before = try h.ed.doc.sceneBytes();
+    defer alloc.free(before);
+    try std.testing.expect(std.mem.indexOf(u8, before, "floor") == null);
+
+    // The instance the tab stands for is left out and the rest is placed so the file's root (the
+    // origin) is where the instance was: it sat at (6, 0, 2) turned a quarter about y.
+    var inst_roots: usize = 0;
+    var pq = cx.world.query(.{scene.PrefabLink}).chunks();
+    while (pq.next()) |ch| inst_roots += ch.entities().len;
+    try std.testing.expectEqual(@as(usize, 0), inst_roots);
+    const w_inst = (tr.Transform3D{ .pos = Vec3.v(6, 0, 2), .rot = .{ .x = 0, .y = 0.70710677, .z = 0, .w = 0.70710677 } }).matrix();
+    const want = w_inst.inverseAffine().transformPoint(Vec3.v(0, 0.5, 0));
+    try expectVec(want, contextBox(h).?.pos, 1e-4);
+
+    // The Scene view's frame has the context's models, the Game view's has not.
+    const on = buildViews(h);
+    try std.testing.expect(on.scene_context > 0);
+    try std.testing.expectEqual(@as(usize, 0), on.game_context);
+    try std.testing.expect(on.scene_camera > 0);
+
+    // The Game view's frame is the same with the switch on and off.
+    h.ed.doc.setContextOn(false);
+    h.settle();
+    try std.testing.expect(h.ed.doc.context == null);
+    const off = buildViews(h);
+    try std.testing.expectEqual(@as(usize, 0), off.scene_context);
+    try std.testing.expectEqual(on.game_camera, off.game_camera);
+    try std.testing.expectEqual(on.scene_camera, off.scene_camera);
+    try std.testing.expectEqual(@as(usize, 0), off.game_context);
+    h.ed.doc.setContextOn(true);
+    h.settle();
+    try std.testing.expect(buildViews(h).scene_context > 0);
+
+    // The document is untouched by it, and saving writes none of it.
+    const after = try h.ed.doc.sceneBytes();
+    defer alloc.free(after);
+    try std.testing.expectEqualStrings(before, after);
+    try std.testing.expect(!h.ed.doc.dirty);
+}
+
+test "editor: a click on the context selects nothing, and the chooser switches the scene" {
+    try writeDisk("scenes/t3.scene", ctx_scene_a);
+    try writeDisk("scenes/other.scene", ctx_scene_b);
+    var h = try Harness.init(ctx_scene_a);
+    defer h.deinit();
+    tabs.request(h.ed, "prefabs/cube.scene");
+    h.settle();
+    try std.testing.expectEqual(@as(usize, 2), h.ed.doc.contextCandidates(h.ed.doc.active_tab).len);
+    h.ed.cam3 = .{ .eye = Vec3.v(0, 6, 9), .yaw = 0, .pitch = -0.5, .dist = 11 };
+    h.settle();
+
+    // The context's box is on screen under the pointer, and a click there picks nothing.
+    const at = contextBox(h).?.pos;
+    const spot = h.screen(at);
+    try std.testing.expect(spot.x > h.ed.scene.pos.x and spot.x < h.ed.scene.pos.x + h.ed.scene.size.x);
+    h.ed.doc.select(h.ed.items.items[0].sid);
+    h.click(spot);
+    try std.testing.expectEqual(@as(?u32, null), h.ed.doc.selected);
+    try std.testing.expectEqual(@as(usize, 1), h.ed.items.items.len);
+
+    // The other scene puts the instance elsewhere: the box lands at another place.
+    try h.ed.doc.setTabContext("scenes/other.scene");
+    h.settle();
+    try std.testing.expectEqualStrings("scenes/other.scene", h.ed.doc.context.?.path);
+    const w_inst = (tr.Transform3D{ .pos = Vec3.v(-3, 1, 0) }).matrix();
+    try expectVec(w_inst.inverseAffine().transformPoint(Vec3.v(1, 0.5, 1)), contextBox(h).?.pos, 1e-4);
+    try std.testing.expect(buildViews(h).scene_context > 0);
 }
