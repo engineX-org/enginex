@@ -1875,7 +1875,7 @@ or the Screen-space reflections checkbox of the Render Graph panel switches it o
 | `ssr_roughness_cutoff` | 0.5 | Surfaces rougher than this get no reflection; it fades out over the last 30% |
 | `ssr_half_resolution` | off | Traces at half the size of the picture and upsamples the result |
 
-**How it works.** All four steps are fragment shaders, so OpenGL 4.1 on macOS has it too:
+**How it works.** All five steps are fragment shaders, so OpenGL 4.1 on macOS has it too:
 
 1. The opaque meshes of the camera are drawn again into engine owned single-sample images: the world normal
    (octahedral) and roughness, the weight of the environment's specular light, and a depth. The weight is
@@ -1894,7 +1894,14 @@ or the Screen-space reflections checkbox of the Render Graph panel switches it o
    surfaces blur and a mirror stays sharp. The result fades with the ray's length (`ssr_fade_in`,
    `ssr_fade_out`), within 8% of the screen edge, with roughness towards the cutoff, and for rays that head
    back at the camera, which the picture cannot answer.
-4. The composite writes `scene + weight * (reflection - confidence * sky)` to `color`: the reflection takes the
+4. The trace is filtered over the surface the pixel is on. The march decides hit or miss against the depth
+   buffer, which has no antialiasing, so along a silhouette in a reflection the decision follows the pixel grid
+   and, stretched across a surface seen at a grazing angle, shows as steps several pixels wide and as a hard
+   cut where an object ends. Two passes (along x, then along y) average 7 taps each, over 3 pixels at roughness
+   0 and up to 16 at high roughness (`3 + 80 * roughness^2`), weighting each tap by its distance from the
+   pixel's tangent plane and the angle between the normals, so the edge of the surface stays sharp. A half
+   size trace is upsampled by the same taps, which are taken from the full size depth and normals.
+5. The composite writes `scene + weight * (reflection - confidence * sky)` to `color`: the reflection takes the
    place of the environment's specular light where a ray hit, in proportion to how sure the hit is, and is
    not added to it. Where the confidence is 0 the scene is the pixel as it was.
 
@@ -1913,8 +1920,7 @@ images with the scene's.
 
 **Limits.** Anything the picture does not show is not reflected, so a mirror shows the environment where an
 object is behind the camera or off the screen. The stride can skip an object thinner than a few pixels at
-64 steps and a long ray. Silhouettes in a reflection are as jagged as the depth buffer's texels (TAA smooths
-them). Blended surfaces draw before the stage, so they show in reflections but get none, and a blended
+64 steps and a long ray. Reflected silhouettes are soft: the filter costs the sharpness of a mirror, about 3 pixels. Blended surfaces draw before the stage, so they show in reflections but get none, and a blended
 surface in front of a glossy one gets its reflection added to the whole pixel. The sky behind opaque
 surfaces gets none. An orthographic camera and a graph without the `sky` stage get none. There are no
 backend limits: Metal, OpenGL 4.1 and Vulkan run it, so no fallback warning exists beyond the one for a
@@ -1926,17 +1932,17 @@ the baseline (`--ssr-no-stage`):
 
 | Graph | GPU ms | Over the graph without the stage |
 |---|---|---|
-| no `ssr` stage (`--ssr-no-stage`) | 4.36 | 0 |
-| stage in the graph, `Environment.ssr` off (`--ssr-off`) | 4.36 | 0 |
-| `ssr` on, full size (`--ssr`) | 5.76 | +1.39 |
-| `ssr` on, half size trace (`--ssr --ssr-half`) | 5.31 | +0.94 |
-| `ssr` on, 16 steps (`--ssr-steps=16`) | 5.34 | +0.98 |
-| `ssr` on, 128 steps (`--ssr-steps=128`) | 6.41 | +2.04 |
-| `ssr` on, 256 steps (`--ssr-steps=256`) | 7.48 | +3.12 |
+| no `ssr` stage (`--ssr-no-stage`) | 4.39 | 0 |
+| stage in the graph, `Environment.ssr` off (`--ssr-off`) | 4.39 | 0 |
+| `ssr` on, full size (`--ssr`) | 6.13 | +1.74 |
+| `ssr` on, half size trace (`--ssr --ssr-half`) | 5.68 | +1.29 |
+| `ssr` on, 16 steps (`--ssr-steps=16`) | 5.73 | +1.33 |
+| `ssr` on, 128 steps (`--ssr-steps=128`) | 6.67 | +2.28 |
+| `ssr` on, 256 steps (`--ssr-steps=256`) | 7.89 | +3.50 |
 
 The stage off costs a copy of the scene, which is below what the timer resolves. Switched on, it costs a
-fixed part (the second mesh pass, the blurred copies and the composite, about 0.8 ms here) and the trace,
-which grows by about 0.01 ms per step for the pools in view. A scene with more glossy surface in view costs
+fixed part (the second mesh pass, the blurred copies, the filter and the composite, about 1.2 ms here; the
+filter is about 0.35 ms of it) and the trace, which grows by about 0.009 ms per step for the pools in view. A scene with more glossy surface in view costs
 more, and a graph that does not add the stage pays nothing.
 
 ## Deterministic math
@@ -2087,7 +2093,7 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-hero3d-fsr2` | FSR2 at half the render scale is closer to the full resolution picture than a bilinear resample, leaves no ghost of a block that moved, and starts again at a camera cut; without compute shaders it resamples and warns. Needs a window and a GPU. |
 | `test-hero3d-volfog` | Volumetric fog off draws what the graph without the stage draws, byte for byte; a wall's shadow darkens the air; a lamp lights a fog volume; reprojection calms a still picture; a camera cut or a reset drops the history. Without compute shaders it checks the warning and the distance fog. Needs a window and a GPU. |
 | `test-hero3d-quality` | The antialiasing and upscaling settings: `gfx.setAntialiasing` and `gfx.setUpscaler` through every mode on the default graph, after Add to graph. Needs a window and a GPU. |
-| `test-hero3d-ssr` | Screen-space reflections off (the Environment's switch, or the stage) draw what the graph without the stage draws, byte for byte; a smooth floor shows the colour of a cube where the cube's image lies and not beside it; a rough floor, a cube out of view and a sky of the cube's colour leave the floor as the environment alone draws it, with no dark pixels at the edge of the picture; a still camera gives a still picture, with and without TAA, and the first frame after a camera cut equals the settled one. Needs a window and a GPU. |
+| `test-hero3d-ssr` | Screen-space reflections off (the Environment's switch, or the stage) draw what the graph without the stage draws, byte for byte; a smooth floor shows the colour of a cube where the cube's image lies and not beside it; a rough floor, a cube out of view and a sky of the cube's colour leave the floor as the environment alone draws it, with no dark pixels at the edge of the picture; a still camera gives a still picture, with and without TAA, and the first frame after a camera cut equals the settled one; the silhouette of the reflection of a leaning pillar stays within 0.5 pixels RMS of a straight line (0.6 at half size). Needs a window and a GPU. |
 | `test-hero3d-smaa` | SMAA softens the edges of a block, keeps more of a grille of thin rods and of a texture than FXAA, a higher edge threshold finds fewer edges, and with the pass off the image equals the one without it. Needs a window and a GPU. |
 | `check-cross` | Compile the engine and the examples for Windows and Linux. |
 | `check-cross-c` | Compile sokol's C sources for Linux. Needs a Linux sysroot. |
