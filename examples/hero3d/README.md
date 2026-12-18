@@ -47,6 +47,7 @@ zig build -Doptimize=ReleaseFast hero3d -- --bench=out.json --frames=600
 | `--msaa=1\|2\|4\|8`, `--fxaa`, `--no-fxaa` | Samples of the `hdr` and `depth` targets and the `fxaa` pass, over what `hero3d.zon` says (it has 4x MSAA, FXAA off). |
 | `--taa`, `--render-scale=<f>`, `--debug=velocity`, `--aa-graph` | Load `hero3d_aa.zon`: temporal antialiasing (no MSAA unless `--msaa`), the scene at `f` times the window size with a resample pass (Lanczos down, sharpened bilinear up), the velocity target as colour. |
 | `--smaa`, `--smaa-preset=low\|medium\|high\|ultra`, `--smaa-threshold=<f>`, `--no-smaa` | Load `hero3d_smaa.zon`: SMAA 1x on the tonemapped image, without MSAA unless `--msaa` is given; `--no-smaa` is the same graph with the pass off. |
+| `--quality-check` | Default graph: adds what it lacks, switches through none, FXAA, SMAA, MSAA, TAA, FSR2, a render scale and off with `gfx.setAntialiasing` and `gfx.setUpscaler`, and checks the shots. |
 | `--fsr2`, `--fsr2-quality=quality\|balanced\|performance\|ultra`, `--no-fsr2`, `--render-scale=<f>` | Load `hero3d_fsr2.zon`: FSR2 upscaling of the scene rendered at `f` (0.5 by default) or at the size the quality mode asks for; `--no-fsr2` is the same graph with a plain bilinear copy. |
 | `--no-ssao`, `--no-fog` | Switch the ambient occlusion passes off in the graph, and fog off in the scene, to compare or time them. |
 | `--shot=/abs/file.png` | Saves a screenshot. |
@@ -78,6 +79,7 @@ zig build test-hero3d-aa       # window and GPU: MSAA and FXAA in screenshots, a
 zig build test-hero3d-taa      # window and GPU: temporal antialiasing, velocity and render scale in screenshots
 zig build test-hero3d-fsr2     # window and GPU: FSR2 against a bilinear resample, ghosting and a camera cut in screenshots
 zig build test-hero3d-smaa     # window and GPU: SMAA against FXAA on edges, thin rods and a texture in screenshots
+zig build test-hero3d-quality  # window and GPU: gfx.setAntialiasing and gfx.setUpscaler through every mode, off equals native
 ```
 
 `-Dart=<dir>` points these steps at another asset folder.

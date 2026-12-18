@@ -570,7 +570,7 @@ that hold the final image and the HUD do not, so the HUD and every 2D layer stay
 at window resolution. Above 1 the
 scene is drawn larger (supersampling), below 1 smaller. The range is 0.25 to 4
 and a graph at 1 is unchanged. The
-Render Graph panel has a slider that changes it live, in steps of 0.05 because
+Render Graph panel has a slider (in its Quality section, see "Quality settings") that changes it live, in steps of 0.05 because
 each step makes the scene targets again.
 
 The `resample` material (a `fullscreen` pass after the tonemap, on the LDR
@@ -726,6 +726,67 @@ compile only (`check-cross`).
 
 hero3d shows it in `hero3d_smaa.zon` (`--smaa`, `--smaa-preset=<name>`,
 `--smaa-threshold=<f>`, `--no-smaa`, see its README).
+
+### Quality settings
+
+A game or a settings menu picks the antialiasing and the upscaling by name, in one call each. The
+calls change the passes, targets and constants of the running graph, so nobody edits a pass list.
+
+```zig
+try gfx.setAntialiasing(.{ .smaa = .high });        // none, fxaa, smaa, msaa (2, 4, 8), taa
+try gfx.setUpscaler(.{ .fsr2 = .balanced });        // off, render_scale (f32), fsr2
+try gfx.setUpscaler(.off);                          // native resolution: render scale 1, FSR2 off
+if (gfx.antialiasingAvailability(.taa)) |why| log(why); // null when the mode can be set now
+const now = gfx.antialiasing();                     // what the graph does
+_ = gfx.setUpscalerSharpness(0.4);                  // FSR2's sharpness, or the render scale's sharpen
+_ = gfx.setPassEnabled("fxaa", true);               // any pass by name; gfx.passEnabled(name) reads it
+```
+
+A mode the graph cannot express (the passes are missing) or the device cannot run (FSR2 without
+compute shaders, MSAA above what the device multisamples) fails with `error.Unavailable`. The reason
+is in `gfx.antialiasingAvailability(mode)` or `gfx.upscalerAvailability(mode)`, for example "this
+graph has no velocity stage: add TAA/FSR2 to the graph first" or "FSR2 needs compute shaders (OpenGL
+4.1 has none)". Nothing falls back to another mode. The last call wins when two modes do not go together:
+
+| Call | Switches off |
+|---|---|
+| `setAntialiasing(.taa)` | FXAA, SMAA, MSAA of the scene colour, FSR2 |
+| `setAntialiasing(.fxaa)` | SMAA, TAA, MSAA of the scene colour, FSR2 |
+| `setAntialiasing(.smaa)` | FXAA, TAA, MSAA of the scene colour, FSR2 |
+| `setAntialiasing(.msaa)` | FXAA, SMAA, TAA, FSR2 |
+| `setAntialiasing(.none)` | FXAA, SMAA, TAA, MSAA of the scene colour |
+| `setUpscaler(.fsr2)` | FXAA, SMAA, TAA, MSAA of the scene colour, render scale |
+| `setUpscaler(.render_scale)` | FSR2 |
+| `setUpscaler(.off)` | FSR2, render scale (back to 1) |
+
+FSR2 and TAA resolve the image themselves, so a filter or MSAA on top would soften or repeat it.
+Whatever switches FSR2 off restores the native resolution: the `.off` upscaler is render scale 1 and
+the FSR2 pass off, not a small image stretched. `gfx.antialiasing()` returns the first of TAA,
+SMAA, FXAA, MSAA that is on; FSR2 shows in `gfx.upscaler()`. `.render_scale` at 1 reads back as `.off`.
+
+**Add to graph.** `gfx.addToGraph(feature)` (`rendergraph.quality.addToGraph` on a host) puts into a
+graph what a mode needs, plans it and marks the graph unsaved. The new passes are off, so the picture
+does not change until a mode is set. Passes that need a material the project does not have (`taa`,
+`resample`) get the engine's default material, which Save writes next to the graph.
+
+| Feature | What it adds |
+|---|---|
+| `.taa` | The `velocity` stage with its depth and `rg16f` targets, a `taa` pass and its `hdr_taa` target before the tonemap (before FSR2 when the graph has it), `scaled` on every scene target written before the tonemap |
+| `.fsr2` | The same velocity stage and scaling, an `fsr2` pass and a window sized `hdr_up` before the tonemap. The tonemap then writes a window sized target |
+| `.render_scale` | `scaled` on the scene targets, a `resample` pass after the tonemap, and the tonemap writes a scaled `ldr_scene` (window sized when the graph has FSR2) |
+| `.smaa`, `.fxaa` | The other one's present pass (`fxaa` or `smaa`, with the HUD layers) becomes a fullscreen pass into a new `ldr_fxaa` target, and the new effect is the present pass |
+
+A graph is refused, with the reason in `host.diag` and the graph unchanged, when it lacks the shape the
+patch needs: a `scene3d` pass with stage `opaque_pass` into a colour and a depth target followed by a
+fullscreen pass (the tonemap) that reads that colour and writes an `rgba8` target for `.taa`, `.fsr2`
+and `.render_scale`, or a last present pass of the fxaa or smaa effect with one `rgba8` input `src` for
+`.fxaa` and `.smaa`. A 2D project refuses everything but FXAA, which it has already.
+
+The Render Graph panel starts with a Quality section that calls the same functions. Its Antialiasing
+and Upscaling lists grey out what the graph or the device cannot do, with the reason as a tooltip, and
+a mode that only needs passes has an Add to graph button. The render scale slider shows for the render
+scale upscaler, sharpness for FSR2 or the resample pass, and the notes of the plan under them. A 2D
+game's list has None and FXAA. hero3d checks all of it at run time with `--quality-check`.
 
 ### Render graph file
 
@@ -1268,7 +1329,7 @@ goes back.
 | Style | The style file chosen in the Assets panel: its fields, Save and Revert |
 | Console | The editor's messages, scene load warnings and errors, and sokol's log |
 | Profiler | `enginex.profiler` data: frame times, GPU time, the busiest zones |
-| Render Graph | The passes in order with an on switch each (a disabled pass skips its drawing, its target is still cleared), the settings of the selected pass (the fields of its effect, or the parameters of its material with sliders and colour pickers, live), Save graph (`render.zon`) and Save material, and a Targets list with a samples selector (1x, 2x, 4x, 8x) for each target, and a target viewer: any render target as the frame left it, or `(output)`, the final image of the view, with channel select (RGB, R, G, B, A) and exposure in EV for float targets. The viewer draws even when no view panel is visible, so it follows every edit at once. The FXAA pass has a switch and sliders like any other pass. Shader hot reload messages go to the Console and a toast. A tab next to Profiler; `editor/graph_panel.zig` |
+| Render Graph | A Quality section (antialiasing and upscaling by name, see "Quality settings"), the passes in order with an on switch each (a disabled pass skips its drawing, its target is still cleared), the settings of the selected pass (the fields of its effect, or the parameters of its material with sliders and colour pickers, live), Save graph (`render.zon`) and Save material, and a Targets list with a samples selector (1x, 2x, 4x, 8x) for each target, and a target viewer: any render target as the frame left it, or `(output)`, the final image of the view, with channel select (RGB, R, G, B, A) and exposure in EV for float targets. The viewer draws even when no view panel is visible, so it follows every edit at once. The FXAA pass has a switch and sliders like any other pass. Shader hot reload messages go to the Console and a toast. A tab next to Profiler; `editor/graph_panel.zig` |
 
 ### The 3D Scene view
 
