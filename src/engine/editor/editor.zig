@@ -314,6 +314,7 @@ fn runScript3(e: *Editor) void {
     var pb: [600]u8 = undefined;
     if (e.frame_no < script_start) return;
     switch (e.frame_no - script_start) {
+        5 => c.igSetWindowFocusStr("Scene"),
         10 => {
             e.show_grid = false;
             e.show_outlines = false;
