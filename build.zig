@@ -493,6 +493,19 @@ pub fn build(b: *std.Build) !void {
         }
     }
 
+    // Needs a window and a GPU: one process switches the default graph through every antialiasing and
+    // upscaling mode with the runtime settings, and the shots after "off" equal the native shot.
+    const test_hero3d_quality = b.step("test-hero3d-quality", "Rendered check of the antialiasing and upscaling settings (window and GPU)");
+    {
+        const r = b.addRunArtifact(hero3d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--quality-check", "--lockstep" });
+        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_hero3d_quality.dependOn(&r.step);
+    }
+
     // The `enginex` command line: `zig build init -- --2d my_game`, or `zig build install` and put
     // zig-out/bin on the PATH for `enginex init --2d my_game`.
     const cli = b.addExecutable(.{ .name = "enginex", .root_module = b.createModule(.{

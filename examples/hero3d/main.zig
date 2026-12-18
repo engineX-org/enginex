@@ -26,6 +26,7 @@
 //! --no-fsr2 (the same graph with a plain bilinear resample): these load hero3d_fsr2.zon
 //! --smaa (SMAA 1x on the tonemapped image, no MSAA unless --msaa) --smaa-preset=low|medium|high|ultra --smaa-threshold=<f>
 //! --no-smaa (the same graph with the pass off): these load hero3d_smaa.zon
+//! --quality-check (gfx.setAntialiasing and gfx.setUpscaler through every mode on the default graph, window and GPU)
 //! The assets are in `assets/` next to this file. `--assets=<folder>` or the HERO3D_ART environment variable
 //! points at another folder.
 const std = @import("std");
@@ -42,6 +43,7 @@ const fx_check = @import("fx_check.zig");
 const taa_check = @import("taa_check.zig");
 const fsr2_check = @import("fsr2_check.zig");
 const smaa_check = @import("smaa_check.zig");
+const quality_check = @import("quality_check.zig");
 const editor_aa_check = @import("editor_aa_check.zig");
 var editor_aa: editor_aa_check.Check = .{};
 const prof = e.profiler;
@@ -121,6 +123,8 @@ var opt_smaa_threshold: ?f32 = null;
 var opt_no_smaa = false;
 var smaa_checker: ?smaa_check.Check = null;
 var smaa_ref_checker: ?smaa_check.Reference = null;
+/// `--quality-check` switches the settings of the default graph through every mode at run time.
+var quality_checker: ?quality_check.Check = null;
 var self_failed = false;
 var scene_override: ?[:0]const u8 = null;
 var start_fp = false;
@@ -268,6 +272,7 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
     if (fsr2_checker) |*fc| if (fc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (smaa_checker) |*sc| if (sc.step(frames, tick_count)) |code| e.app.requestQuit(code);
     if (smaa_ref_checker) |*sc| if (sc.step(frames, tick_count)) |code| e.app.requestQuit(code);
+    if (quality_checker) |*qc| if (qc.step(frames, tick_count)) |code| e.app.requestQuit(code);
     if (shot_path) |p| {
         // A shot waits for the simulation, not for a frame count: frames can outrun ticks at launch.
         if (shot_frame_at == 0 and tick_count >= shot_tick and frames > 2) {
@@ -667,6 +672,14 @@ pub fn main(init_: std.process.Init) !void {
         smaa_ref_checker = .{ .set = aaSetter };
         scene_override = smaa_check.scene_text;
     }
+    if (hasFlag(args, "quality-check")) {
+        if (headless) {
+            std.debug.print("hero3d: --quality-check needs a window\n", .{});
+            std.process.exit(2);
+        }
+        quality_checker = .{};
+        scene_override = quality_check.scene_text;
+    }
     smaa_graph = hasFlag(args, "smaa") or opt_smaa_preset != null or opt_smaa_threshold != null or opt_no_smaa or smaa_checker != null;
     fsr2_graph = !smaa_graph and (hasFlag(args, "fsr2") or opt_fsr2_quality != null or opt_no_fsr2 or fsr2_checker != null);
     aa_graph = !smaa_graph and !fsr2_graph and (opt_taa or opt_render_scale != null or opt_velocity_view or taa_checker != null or hasFlag(args, "aa-graph"));
@@ -742,7 +755,7 @@ pub fn main(init_: std.process.Init) !void {
         .headless = headless,
         .bench = bench,
         .lockstep = hasFlag(args, "lockstep"),
-        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref")))
+        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref") or hasFlag(args, "quality-check")))
             .{ width * @as(i32, @intCast(argInt(args, "scale", 1))), height * @as(i32, @intCast(argInt(args, "scale", 1))) }
         else
             null,

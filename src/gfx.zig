@@ -1017,6 +1017,11 @@ pub fn setUpscalerSharpness(value: f32) bool {
     return rg.quality.setSharpness(h, value);
 }
 
+/// Whether the context has the compute shaders FSR2 needs.
+pub fn computeAvailable() bool {
+    return fsr2_on;
+}
+
 /// Adds the passes `feature` needs to the running graph (see `rendergraph/quality.zig`). Error.Refused
 /// leaves the graph as it was.
 pub fn addToGraph(feature: QualityFeature) (rg.quality.AddError || error{NoGraph})!void {
