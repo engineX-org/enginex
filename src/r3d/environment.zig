@@ -122,6 +122,24 @@ pub const Environment = struct {
     /// 0 to 0.99: the share of the history that stays.
     volumetric_fog_temporal_amount: f32 = 0.9,
 
+    /// Screen space reflections in a graph with an `ssr` stage (see `ssr.zig`): glossy surfaces reflect
+    /// what the camera sees, and where the ray leaves the screen or misses the environment's reflection
+    /// stays. Needs the `sky` stage, which gives the meshes their environment light.
+    ssr: bool = false,
+    /// Steps of the ray march through the depth; the stride grows with the length of the ray on screen.
+    ssr_max_steps: u32 = 64,
+    /// Metres of ray from the surface over which the reflection fades in, which hides the contact.
+    ssr_fade_in: f32 = 0.15,
+    /// Exponent of the fade towards the end of the ray: `1 - (distance / length)^fade_out`. Higher
+    /// keeps the reflection strong until closer to the end; 0 does not fade.
+    ssr_fade_out: f32 = 2.0,
+    /// Metres behind a surface within which a ray counts as hitting it; a ray passing farther behind goes on.
+    ssr_depth_tolerance: f32 = 0.2,
+    /// Surfaces rougher than this get no reflection (they fade out over the last 30%).
+    ssr_roughness_cutoff: f32 = 0.5,
+    /// Traces at half the size of the picture and upsamples the result.
+    ssr_half_resolution: bool = false,
+
     pub const scene_hints = .{
         .energy = .{ .min = 0, .max = 8, .step = 0.02 },
         .zenith = .{ .when = .{ .sky = .{.procedural} } },
@@ -143,6 +161,12 @@ pub const Environment = struct {
         .fog_height_falloff = .{ .min = 0, .max = 2, .step = 0.005, .when = .{ .fog = .{true} } },
         .fog_sun_scatter = .{ .min = 0, .max = 1, .step = 0.01, .when = .{ .fog = .{true} } },
         .fog_sky_affect = .{ .min = 0, .max = 1, .step = 0.01, .when = .{ .fog = .{true} } },
+        .ssr_max_steps = .{ .min = 8, .max = 256, .step = 1, .when = .{ .ssr = .{true} } },
+        .ssr_fade_in = .{ .min = 0, .max = 5, .step = 0.01, .when = .{ .ssr = .{true} } },
+        .ssr_fade_out = .{ .min = 0, .max = 8, .step = 0.05, .when = .{ .ssr = .{true} } },
+        .ssr_depth_tolerance = .{ .min = 0.01, .max = 5, .step = 0.01, .when = .{ .ssr = .{true} } },
+        .ssr_roughness_cutoff = .{ .min = 0.05, .max = 1, .step = 0.01, .when = .{ .ssr = .{true} } },
+        .ssr_half_resolution = .{ .when = .{ .ssr = .{true} } },
         .volumetric_fog_density = .{ .min = 0, .max = 2, .step = 0.001, .when = .{ .volumetric_fog = .{true} } },
         .volumetric_fog_albedo = .{ .when = .{ .volumetric_fog = .{true} } },
         .volumetric_fog_emission = .{ .when = .{ .volumetric_fog = .{true} } },

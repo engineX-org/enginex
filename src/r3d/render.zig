@@ -34,11 +34,13 @@ const comps = @import("components.zig");
 const envm = @import("environment.zig");
 const ibl = @import("ibl.zig");
 const volfog = @import("volfog.zig");
+const ssr = @import("ssr.zig");
 
 const shd_pbr = @import("shd_pbr");
 const shd_depth = @import("shd_depth");
 const shd_cluster = @import("shd_cluster");
 const shd_velocity = @import("shd_velocity");
+const shd_ssr = @import("shd_ssr");
 
 const Vec3 = m3.Vec3;
 const Quat = m3.Quat;
@@ -1022,7 +1024,7 @@ fn ensureGpu() void {
 // ------------------------------------------------------------------------------ pipelines
 
 const PipeKey = struct {
-    kind: enum { depth, pbr, velocity, velocity_sky },
+    kind: enum { depth, pbr, velocity, velocity_sky, ssr_gbuf },
     effect: u16 = 0,
     skinned: bool,
     cull: fxm.Cull,
@@ -1039,6 +1041,8 @@ var shader_depth_skinned: sg.Shader = .{};
 var shader_vel_static: sg.Shader = .{};
 var shader_vel_skinned: sg.Shader = .{};
 var shader_vel_sky: sg.Shader = .{};
+var shader_ssr_static: sg.Shader = .{};
+var shader_ssr_skinned: sg.Shader = .{};
 
 pub fn invalidatePipelines() void {
     for (pipes.items) |e| sg.destroyPipeline(e.pipe);
@@ -1047,12 +1051,13 @@ pub fn invalidatePipelines() void {
     if (shader_depth_skinned.id != 0) sg.destroyShader(shader_depth_skinned);
     shader_depth_static = .{};
     shader_depth_skinned = .{};
-    for ([_]*sg.Shader{ &shader_vel_static, &shader_vel_skinned, &shader_vel_sky }) |sh| {
+    for ([_]*sg.Shader{ &shader_vel_static, &shader_vel_skinned, &shader_vel_sky, &shader_ssr_static, &shader_ssr_skinned }) |sh| {
         if (sh.id != 0) sg.destroyShader(sh.*);
         sh.* = .{};
     }
     ibl.invalidatePipelines();
     volfog.invalidatePipelines();
+    ssr.invalidatePipelines();
     if (gpu.compute_pipe.id != 0) {
         sg.destroyPipeline(gpu.compute_pipe);
         gpu.compute_pipe = .{};
@@ -1152,6 +1157,18 @@ fn pipeFor(key: PipeKey) sg.Pipeline {
             d.colors[0].pixel_format = key.color;
             d.depth = .{ .pixel_format = .DEPTH, .compare = .LESS_EQUAL, .write_enabled = false };
         },
+        .ssr_gbuf => {
+            if (shader_ssr_static.id == 0) {
+                shader_ssr_static = gfx.programShader("ssr_gbuf_static", shd_ssr.ssrGbufStaticShaderDesc);
+                shader_ssr_skinned = gfx.programShader("ssr_gbuf_skinned", shd_ssr.ssrGbufSkinnedShaderDesc);
+            }
+            d.shader = if (key.skinned) shader_ssr_skinned else shader_ssr_static;
+            d.layout = meshLayout(key.skinned, true);
+            d.color_count = 2;
+            d.colors[0].pixel_format = .RGBA16F;
+            d.colors[1].pixel_format = .RGBA16F;
+            d.depth = .{ .pixel_format = .DEPTH, .compare = .LESS_EQUAL, .write_enabled = true };
+        },
         .pbr => {
             d.shader = gfx.effectShaderOf(key.effect);
             d.layout = meshLayout(key.skinned, true);
@@ -1179,6 +1196,9 @@ var point_slot: ?u16 = null;
 var sky_stage = false;
 /// True when the active graph has a `volumetric_fog` stage and the device can run it.
 var volfog_stage = false;
+/// The materials of the opaque pass: the `ssr` stage draws the same meshes with the same parameters.
+var opaque_material: u16 = pl.none_effect;
+var opaque_skinned_material: u16 = pl.none_effect;
 var color_slot_format: sg.PixelFormat = .RGBA16F;
 var color_slot_samples: u8 = 1;
 /// Samples of the depth image the running depth pass draws into.
@@ -1190,6 +1210,8 @@ pub fn beginPrepare() void {
     point_slot = null;
     sky_stage = false;
     volfog_stage = false;
+    opaque_material = pl.none_effect;
+    opaque_skinned_material = pl.none_effect;
 }
 
 /// Builds the pipelines of one `scene3d` step when the graph is activated.
@@ -1244,7 +1266,19 @@ pub fn prepareStep(plan: *const pl.Plan, ss: pl.Scene3DStep, idx: usize) void {
             volfog.ensureResources();
             _ = ibl.skyPipeline(gfx.slotFormat(plan, ss.color.?.slot), gfx.slotSamples(plan, ss.color.?.slot));
         },
+        .ssr => {
+            ibl.ensureResources();
+            volfog.ensureResources();
+            ssr.prepare();
+            for ([_]bool{ false, true }) |skinned| for ([_]fxm.Cull{ .back, .none }) |c| {
+                _ = pipeFor(.{ .kind = .ssr_gbuf, .skinned = skinned, .cull = c });
+            };
+        },
         .opaque_pass, .transparent_pass => {
+            if (ss.stage == .opaque_pass) {
+                opaque_material = ss.material;
+                opaque_skinned_material = ss.skinned_material;
+            }
             ibl.ensureResources();
             volfog.ensureResources();
             const fmt = gfx.slotFormat(plan, ss.color.?.slot);
@@ -1851,6 +1885,110 @@ fn runVelocityPass(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
     sg.endPass();
 }
 
+/// The `ssr` stage (see `ssr.zig`): the opaque meshes again into the images the reflection march reads,
+/// then the march and the composite into the stage's colour target. While the stage is off, the scene
+/// has no environment light or `Environment.ssr` is off, the target gets a copy of the scene.
+fn runSsrPass(plan: *const pl.Plan, ss: pl.Scene3DStep, enabled: bool) void {
+    _ = plan;
+    const cu = ss.color.?;
+    const scene = gfx.slotTexture(ss.reads[0]);
+    const out = gfx.slotAttachment(cu.slot);
+    const e = frame.env orelse {
+        ssr.copy(scene, out);
+        return;
+    };
+    if (!enabled or !e.enabled or !e.ssr or !ibl.active or frame.view.ortho) {
+        ssr.copy(scene, out);
+        return;
+    }
+    const size = gfx.slotSize(cu.slot);
+    ssr.beginGbuffer(view_set, size[0], size[1], e.ssr_half_resolution);
+
+    var fsf = std.mem.zeroes(shd_ssr.SsrGFrame);
+    const v = frame.view;
+    fsf.cam_pos = .{ v.pos.x, v.pos.y, v.pos.z, if (gfx.originTopLeft()) 1 else 0 };
+    fsf.viewport = .{ @floatFromInt(size[0]), @floatFromInt(size[1]), 1.0 / @as(f32, @floatFromInt(size[0])), 1.0 / @as(f32, @floatFromInt(size[1])) };
+    const vm = frame.view_m.m;
+    fsf.view_z = .{ vm[2], vm[6], vm[10], vm[14] };
+    if (fogOf()) |fg| fsf.fog_a = fg.a;
+    const ao_view: ?sg.View = if (ss.n_reads > 1) gfx.slotTexture(ss.reads[1]) else null;
+    if (ao_view != null) fsf.ao_params = .{ 1, 0, 0, 0 };
+    const vf_lookup = volfog.lookup(view_set);
+    if (vf_lookup) |l| {
+        fsf.vf_a = l.a;
+        fsf.vf_c = l.c;
+    }
+    var vsf: shd_ssr.SysVsFrame = undefined;
+    vsf.view_proj = frame.vp.m;
+
+    var cur_key: ?PipeKey = null;
+    for (camera_opaque.batches.items) |b| {
+        const it = &camera_opaque.items.items[b.item];
+        const mesh = &assets.get(it.asset).meshes[it.mesh];
+        const prim = mesh.prims[it.prim];
+        const effect: u16 = if (it.effect != no_effect) it.effect else if (it.skinned) opaque_skinned_material else opaque_material;
+        if (effect == pl.none_effect) continue;
+        const ed = gfx.effectDesc(effect);
+        const key = PipeKey{ .kind = .ssr_gbuf, .skinned = it.skinned, .cull = if (prim.double_sided) .none else ed.cull };
+        if (cur_key == null or !std.meta.eql(cur_key.?, key)) {
+            sg.applyPipeline(pipeFor(key));
+            cur_key = key;
+            sg.applyUniforms(shd_ssr.UB_sys_vs_frame, sg.asRange(&vsf));
+            sg.applyUniforms(shd_ssr.UB_ssr_g_frame, sg.asRange(&fsf));
+        }
+        var bind = sg.Bindings{};
+        bind.vertex_buffers[0] = mesh.vb;
+        bind.vertex_buffers[1] = gpu.inst_buf[view_set];
+        bind.vertex_buffer_offsets[1] = @intCast(b.first_inst * 48);
+        bind.index_buffer = mesh.ib;
+        if (it.skinned) {
+            bind.vertex_buffers[2] = mesh.skin_vb;
+            if (it.anim) |an| sg.applyUniforms(shd_ssr.UB_sys_vs_skin, sg.asRange(std.mem.sliceAsBytes(&an.palette)));
+        }
+        bind.views[shd_ssr.VIEW_base_tex] = prim.views[0];
+        bind.views[shd_ssr.VIEW_normal_tex] = prim.views[1];
+        bind.views[shd_ssr.VIEW_orm_tex] = prim.views[2];
+        for (ed.textures) |ts| if (ts.fixed.len > 0 and ts.view <= shd_ssr.VIEW_orm_tex) {
+            bind.views[ts.view] = assets.fileTexture(ts.fixed, ts.view == shd_pbr.VIEW_base_tex);
+        };
+        bind.views[shd_ssr.VIEW_g_brdf_tex] = ibl.lutView();
+        bind.views[shd_ssr.VIEW_g_ao_tex] = ao_view orelse ibl.dummyView();
+        bind.views[shd_ssr.VIEW_g_vf_tex] = if (vf_lookup) |l| l.view else volfog.dummyView();
+        bind.samplers[shd_ssr.SMP_smp] = gpu.smp_material;
+        bind.samplers[shd_ssr.SMP_g_lut_smp] = ibl.lutSampler();
+        bind.samplers[shd_ssr.SMP_g_vf_smp] = volfog.lookupSampler();
+        sg.applyBindings(bind);
+        const mb = materialBlock(ed, prim);
+        comptime std.debug.assert(@sizeOf(@TypeOf(mb)) == @sizeOf(shd_ssr.FsMaterial));
+        sg.applyUniforms(shd_ssr.UB_fs_material, sg.asRange(&mb));
+        var draw_block = std.mem.zeroes(shd_ssr.SsrGDraw);
+        draw_block.draw = .{ prim.alpha_cutoff, 0, 0, 0 };
+        sg.applyUniforms(shd_ssr.UB_ssr_g_draw, sg.asRange(&draw_block));
+        sg.draw(@intCast(prim.first_index), @intCast(prim.index_count), @intCast(b.count));
+    }
+
+    const pm = frame.proj.m;
+    ssr.finish(.{
+        .set = view_set,
+        .scene = scene,
+        .out = out,
+        .proj = .{ pm[0], pm[5], pm[8], pm[9] },
+        .near = v.near,
+        .far = v.far,
+        .rot = .{ .{ vm[0], vm[4], vm[8], 0 }, .{ vm[1], vm[5], vm[9], 0 }, .{ vm[2], vm[6], vm[10], 0 } },
+        .steps = @floatFromInt(std.math.clamp(e.ssr_max_steps, 8, 256)),
+        .tolerance = @max(e.ssr_depth_tolerance, 0.001),
+        .fade_in = @max(e.ssr_fade_in, 0),
+        .fade_out = @max(e.ssr_fade_out, 0),
+        .roughness_cutoff = std.math.clamp(e.ssr_roughness_cutoff, 0.05, 1),
+        .noise_phase = if (frame.taa_on) @floatFromInt(taa.frame_no % 16 + 1) else 0,
+        .env_scale = if (e.reflections) e.energy * e.reflection_energy else 0,
+        .env_top_mip = @floatFromInt(ibl.levels - 1),
+        .env_view = ibl.mapView(),
+        .env_smp = ibl.mapSampler(),
+    });
+}
+
 /// Draws the sky behind what the mesh passes drew. Without an active environment the pass runs only
 /// when it clears a target or carries the multisample resolve.
 fn runSkyPass(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
@@ -1896,7 +2034,7 @@ fn runSkyPass(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
 }
 
 /// Runs one `scene3d` step of the plan. Called by `gfx.endFrame` for output 0.
-pub fn runStep(plan: *const pl.Plan, ss: pl.Scene3DStep, step_index: usize, g: Geo) void {
+pub fn runStep(plan: *const pl.Plan, ss: pl.Scene3DStep, step_index: usize, g: Geo, enabled: bool) void {
     _ = step_index;
     _ = g;
     if (!frame.ready or gfx.headless) return;
@@ -1914,6 +2052,7 @@ pub fn runStep(plan: *const pl.Plan, ss: pl.Scene3DStep, step_index: usize, g: G
         },
         .sky => runSkyPass(plan, ss),
         .velocity => runVelocityPass(plan, ss),
+        .ssr => runSsrPass(plan, ss, enabled),
     }
 }
 
@@ -1922,6 +2061,7 @@ pub fn shutdown() void {
     invalidatePipelines();
     ibl.shutdown();
     volfog.shutdown();
+    ssr.shutdown();
     camera_opaque.items.deinit(alloc);
     camera_opaque.batches.deinit(alloc);
     camera_transparent.items.deinit(alloc);

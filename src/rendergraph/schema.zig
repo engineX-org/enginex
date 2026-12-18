@@ -135,6 +135,16 @@ pub const Stage3D = enum {
     /// shaders: without them the stage does nothing and the distance fog stays. A scene whose
     /// `Environment` has `volumetric_fog` off renders as before.
     volumetric_fog,
+    /// Screen space reflections of the `Environment` (`ssr`): draws the opaque meshes again into engine
+    /// owned images (normal, roughness, how much of the pixel's light is reflection), marches the
+    /// reflection ray of each glossy pixel through the depth, takes the colour of the hit from `reads[0]`
+    /// (the lit scene, a colour target the opaque and sky passes drew, resolved if multisampled) blurred by
+    /// roughness, and writes the scene to `color` with the reflection in place of the environment's
+    /// specular light where the ray hit. `reads[1]`, optional, is the ambient occlusion map of the opaque
+    /// pass. Put it after `transparent_pass`; `color` is a single-sample `rgba16f` target of the size of
+    /// `reads[0]`, which later passes read in place of it. Off in the graph, or `Environment.ssr` off,
+    /// the pass copies `reads[0]`.
+    ssr,
     /// Screen space motion of the opaque meshes (and of the sky, from the camera alone) into `color`,
     /// a single-sample `rg16f` target, with its own single-sample `depth` that it clears and fills. The
     /// value is the clip space position of the pixel this frame minus where the same surface point was in
@@ -146,7 +156,7 @@ pub const Stage3D = enum {
 
 pub const Scene3DPass = struct {
     stage: Stage3D,
-    /// The colour target of `opaque_pass`, `transparent_pass`, `sky` and `velocity`.
+    /// The colour target of `opaque_pass`, `transparent_pass`, `sky`, `velocity` and `ssr`.
     color: []const u8 = "",
     /// The depth target every stage but `light_binning` draws into or tests against.
     depth: []const u8 = "",
