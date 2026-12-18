@@ -52,7 +52,7 @@ test "ecs: camera follow with lerp damping matches the hand-written smoothing an
     const t = target(&w, 100, 50);
     const cam = w.spawn(.{ Transform2D{}, camera.Camera2D{}, camera.Follow{ .target = t, .damping = .{ .lerp_per_second = 6 } } });
     w.update(dt);
-    // pos += (target - pos) * (6 * dt), the formula of Courier's old camera.
+    // pos += (target - pos) * (6 * dt).
     try expectApprox(100 * (6 * dt), posOf(&w, cam).x, 1e-4);
     try expectApprox(50 * (6 * dt), posOf(&w, cam).y, 1e-4);
     tick(&w, 120);
@@ -217,7 +217,7 @@ test "ecs: camera shake is deterministic, follows the formula and decays to zero
     camera.addTrauma(&a, 0.7);
     camera.addTrauma(&b, 0.7);
     try expectApprox(0.7, a.get(camera.Shake, ca).?.trauma, 1e-6);
-    // Courier's formula: trauma decays 1.6/s; offset = (sin(seed * 1.3) * 18, cos(seed * 1.7) * 14) * trauma^2, seed += 40 dt.
+    // Trauma decays 1.6/s; offset = (sin(seed * 1.3) * 18, cos(seed * 1.7) * 14) * trauma^2, seed += 40 dt.
     var seed: f32 = dt * 40; // the first tick above advanced it already
     var trauma: f32 = 0.7;
     for (0..90) |_| {

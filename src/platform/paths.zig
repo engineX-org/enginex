@@ -80,7 +80,7 @@ test "user dir on each OS family" {
     };
     var buf: [128]u8 = undefined;
     const t = std.testing;
-    try t.expectEqualStrings("/Users/a/Library/Application Support/CourierZig", userDirFor(.macos, &buf, "CourierZig", Fake{ .home = "/Users/a" }).?);
+    try t.expectEqualStrings("/Users/a/Library/Application Support/MyGame", userDirFor(.macos, &buf, "MyGame", Fake{ .home = "/Users/a" }).?);
     try t.expectEqualStrings("C:\\Users\\a\\AppData\\Roaming\\Game", userDirFor(.windows, &buf, "Game", Fake{ .appdata = "C:\\Users\\a\\AppData\\Roaming" }).?);
     try t.expectEqualStrings("/xdg/Game", userDirFor(.linux, &buf, "Game", Fake{ .home = "/home/a", .xdg = "/xdg" }).?);
     try t.expectEqualStrings("/home/a/.config/Game", userDirFor(.linux, &buf, "Game", Fake{ .home = "/home/a" }).?);

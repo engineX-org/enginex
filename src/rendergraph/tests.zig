@@ -10,7 +10,7 @@ const writer_mod = @import("writer.zig");
 
 const gpa = std.testing.allocator;
 
-/// A small graph with the shape of Courier's: bg, lit world (two targets), lights, composite onto
+/// A small graph with the shape of a typical 2D frame: bg, lit world (two targets), lights, composite onto
 /// the scene, fg on the same target, post, one glow level and present with a HUD overlay.
 const good =
     \\.{

@@ -1,13 +1,13 @@
 //! ECS benchmark. Every scenario runs in its own profiler zone, one profiler frame per repetition,
-//! and the report (the same format as `courier --bench`) goes to the path in argv[1]
+//! and the report (the same format as an example's `--bench`) goes to the path in argv[1]
 //! (default zig-out/bench/ecs.json). Run with `zig build -Doptimize=ReleaseFast ecs-bench`.
 const std = @import("std");
 const builtin = @import("builtin");
-const engine = @import("engine");
+const e = @import("enginex");
 
-const ecs = engine.ecs;
-const prof = engine.profiler;
-const fileio = engine.fileio;
+const ecs = e.ecs;
+const prof = e.profiler;
+const fileio = e.fileio;
 
 const Vec3 = struct { x: f32, y: f32, z: f32 };
 const Position = struct { v: Vec3 };
@@ -22,8 +22,8 @@ const Rotor = struct {
     }
 };
 
-const physics = engine.physics;
-const transform = engine.transform;
+const physics = e.physics;
+const transform = e.transform;
 
 /// 100k entities in trees of three levels (1 root, 4 children, 16 grandchildren): the cost of
 /// `transform.propagate` for the first pass (depths are worked out), a steady tick, and a tick where
@@ -99,9 +99,9 @@ fn step(p: *Position, v: Velocity) void {
 }
 
 fn spawnAll(w: *ecs.World, out: []ecs.Entity) void {
-    for (out, 0..) |*e, i| {
+    for (out, 0..) |*ent, i| {
         const f: f32 = @floatFromInt(i & 1023);
-        e.* = w.spawn(.{ Position{ .v = .{ .x = f, .y = 0, .z = 0 } }, Velocity{ .v = .{ .x = 1, .y = 0.5, .z = 0.25 } } });
+        ent.* = w.spawn(.{ Position{ .v = .{ .x = f, .y = 0, .z = 0 } }, Velocity{ .v = .{ .x = 1, .y = 0.5, .z = 0.25 } } });
     }
 }
 
@@ -150,13 +150,13 @@ noinline fn runLanes(l: Lanes) void {
     }
 }
 fn destroyAll(w: *ecs.World, es: []const ecs.Entity) void {
-    for (es) |e| w.destroy(e);
+    for (es) |ent| w.destroy(ent);
 }
 fn addTags(w: *ecs.World, es: []const ecs.Entity) void {
-    for (es) |e| w.add(e, Tag{});
+    for (es) |ent| w.add(ent, Tag{});
 }
 fn removeTags(w: *ecs.World, es: []const ecs.Entity) void {
-    for (es) |e| w.remove(e, Tag);
+    for (es) |ent| w.remove(ent, Tag);
 }
 fn runScripts(w: *ecs.World) void {
     w.runPhase(.update, dt);
@@ -194,7 +194,7 @@ fn tickWorld(w: *ecs.World) void {
 }
 
 fn nowMs() f64 {
-    return engine.sokol.time.ms(engine.sokol.time.now());
+    return e.sokol.time.ms(e.sokol.time.now());
 }
 
 fn benchPile(alloc: std.mem.Allocator, comptime name: []const u8, threads: ?u32) !void {
@@ -273,7 +273,7 @@ fn benchCharacters(alloc: std.mem.Allocator, comptime name: []const u8, threads:
 }
 
 pub fn main(init: std.process.Init) !void {
-    engine.sokol.time.setup();
+    e.sokol.time.setup();
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     const out_path: []const u8 = if (args.len > 1) args[1] else "zig-out/bench/ecs.json";
     const alloc = fileio.alloc;

@@ -10,7 +10,7 @@
 //!
 //! The binary is the host build of sokol-shdc that the build fetched with the sokol package
 //! (`bin/osx_arm64`, `bin/osx`, `bin/linux`, `bin/linux_arm64`, `bin/win32`; the build picks the one
-//! of the machine it runs on and passes the path in `build_options.shdc_path`). `COURIER_SHDC` or
+//! of the machine it runs on and passes the path in `build_options.shdc_path`). `ENGINEX_SHDC` or
 //! `hot.shdc_path` overrides it. Output goes to `shader_cache` in the user data folder. Only the
 //! language of the running backend is compiled: glsl410 (GL), glsl300es (GLES), hlsl5 (D3D11),
 //! metal_macos (Metal), spirv_vk (Vulkan; the compiled SPIR-V goes to sokol as bytecode). The result becomes shaders and pipelines in `gfx.replacePrograms`; on any
@@ -39,7 +39,7 @@ pub var shdc_path: ?[]const u8 = null;
 
 fn compilerPath() ?[]const u8 {
     if (shdc_path) |p| return p;
-    if (fileio.env("COURIER_SHDC")) |p| return p;
+    if (fileio.env("ENGINEX_SHDC")) |p| return p;
     if (build_options.shdc_path.len > 0) return build_options.shdc_path;
     return null;
 }
@@ -101,7 +101,7 @@ pub fn compileFile(gpa: std.mem.Allocator, backend: sg.Backend, glsl_path: []con
         return error.NoCompiler;
     };
     const tool = compilerPath() orelse {
-        diag.print("{s}: sokol-shdc was not found (build with -Deditor=true, or set COURIER_SHDC)\n", .{glsl_path});
+        diag.print("{s}: sokol-shdc was not found (build with -Deditor=true, or set ENGINEX_SHDC)\n", .{glsl_path});
         return error.NoCompiler;
     };
 
@@ -283,7 +283,7 @@ fn fixture(buf: []u8, name: []const u8) []const u8 {
 }
 
 fn scratch(buf: []u8) []const u8 {
-    return std.fmt.bufPrint(buf, ".zig-cache/courier_hot_test", .{}) catch unreachable;
+    return std.fmt.bufPrint(buf, ".zig-cache/enginex_hot_test", .{}) catch unreachable;
 }
 
 test "hot: shdc compiles a shader into a runtime program that a material can use" {

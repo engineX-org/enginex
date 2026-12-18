@@ -35,8 +35,8 @@ pub const Bench = struct {
 };
 
 pub const Config = struct {
-    title: [:0]const u8 = "Courier",
-    /// Names the per-user data folder (settings). Courier keeps "CourierZig" so old settings are found.
+    title: [:0]const u8 = "engineX",
+    /// Names the per-user data folder (settings).
     app_name: []const u8 = "Game",
     width: i32 = 1600,
     height: i32 = 900,

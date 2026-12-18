@@ -894,7 +894,7 @@ pub const Doc = struct {
 
     // ------------------------------------------------------------------ data files (styles)
 
-    /// The data files the game reads (`Host.data`): terrain styles for Courier.
+    /// The data files the game reads (`Host.data`), such as terrain styles.
     pub fn dataSets(d: *const Doc) []const scene.DataSet {
         const f = d.host.data orelse return &.{};
         return f(d.host.ctx);

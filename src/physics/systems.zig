@@ -318,7 +318,7 @@ fn oneWayCb(shape: b2.b2ShapeId, ctx: ?*anyopaque) callconv(.c) bool {
 /// A one-way platform blocks a mover only while its feet are on or above the platform's top edge.
 /// This looks at the one-way platforms around the mover: if one is to be landed on, they all block;
 /// if only ones to be passed are around, none does. (Box2D movers filter by category, so the
-/// decision is made for the whole class, like Courier's own rule. Platforms stacked closer than a
+/// decision is made for the whole class. Platforms stacked closer than a
 /// character is tall can therefore interfere with each other.)
 fn passesOneWay(p: *const Physics2D, mv: *const phys2d.Mover, layer: u8, dt: f32) bool {
     const feet = mv.pos.y + @max(mv.c1.y, mv.c2.y) + mv.radius;
