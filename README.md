@@ -558,7 +558,7 @@ the log and in the Render Graph panel).
 
 Not done: motion of masked and blended surfaces, TAA in the editor's Scene view
 (it shows the scene without TAA),
-motion blur, temporal upscaling such as FSR2.
+motion blur. Temporal upscaling is FSR2, below.
 
 ### Render scale
 
@@ -608,6 +608,77 @@ keep their sizes. The 3D init template has no render scale and no TAA, and keeps
 
 hero3d shows both in `hero3d_aa.zon` (`--taa`, `--render-scale=<f>`, see its
 README).
+
+### FSR2 upscaling
+
+AMD FidelityFX Super Resolution 2.2.1 renders the 3D scene at a lower
+resolution and upscales it to the output's size from several jittered frames.
+It works on the HDR scene, before the tonemap, and ends with RCAS sharpening.
+A game opts in with an `fsr2` pass; a graph without one is unchanged. It needs a
+velocity stage like TAA, and a perspective camera.
+
+```zig
+.render_scale = 0.5,                         // or `quality` below
+.targets = .{
+    .{ .name = "depth_vel", .format = .depth, .scaled = true, .clear = .{ 1, 0, 0, 0 } },
+    .{ .name = "velocity", .format = .rg16f, .scaled = true, .clear = .{ 0, 0, 0, 0 } },
+    .{ .name = "hdr", .format = .rgba16f, .scaled = true, .clear = .{ 0.05, 0.07, 0.11, 1 } },
+    .{ .name = "hdr_up", .format = .rgba16f },  // window sized: what FSR2 writes
+    .{ .name = "ldr" },
+},
+.passes = .{
+    // ... shadows, a `velocity` stage into velocity and depth_vel, the lit scene into hdr
+    .{ .name = "fsr2", .kind = .{ .fullscreen = .{
+        .effect = "fsr2",
+        .inputs = .{ .{ .slot = "color", .target = "hdr" }, .{ .slot = "velocity", .target = "velocity" }, .{ .slot = "depth", .target = "depth_vel" } },
+        .target = "hdr_up",
+        .set = .{ .{ .name = "sharpness", .value = .{0.5} }, .{ .name = "quality", .value = .{1} } },
+    } } },
+    .{ .name = "tonemap", .kind = .{ .fullscreen = .{ .material = "materials/tonemap.material", .inputs = .{.{ .slot = "hdr", .target = "hdr_up" }}, .target = "ldr" } } },
+    // ... present
+},
+```
+
+- `quality` picks the resolution the scene targets get, as FSR2 names them: 1
+  Quality (1.5x fewer pixels per axis), 2 Balanced (1.7x), 3 Performance (2x), 4
+  Ultra Performance (3x). It replaces the graph's `render_scale`, and the Render
+  Graph panel shows that. 0 (the default) leaves the size to `render_scale`.
+- `sharpness` is 0 to 1, as in FSR2's `sharpness`. 0 passes the image through
+  RCAS unchanged; FSR2 itself then skips RCAS, which the engine does not.
+- The pass writes an `rgba16f` target that is a storage image, at the size of the
+  output or larger than its `color` input; it only upscales. `color`, `velocity`
+  and `depth` must have the same size. The depth is the single-sample depth of the
+  velocity stage, and the velocity is converted from the engine's convention.
+  The plan rejects a colour that is not a float format, a velocity that no
+  `velocity` stage wrote, a multisampled depth and sizes that do not fit, each
+  with a message naming the pass and the target.
+- The projection is jittered with FSR2's sequence (Halton 2, 3 in render pixels,
+  `8 * ratio^2` phases). History starts again like TAA's: a new size, a camera
+  cut, `r3d.render.resetHistory()`. Exposure is FSR2's automatic one.
+- Switched off, or in the editor's Scene view, the pass copies `color` bilinearly
+  to the size of the target. Not done: reactive and transparency masks (a
+  transparent surface takes the motion of what is behind it), half precision,
+  dynamic resolution, orthographic cameras (the pass copies).
+
+FSR2 runs as six compute passes (luminance pyramid, reconstruction and dilation,
+depth clip, lock, accumulation and RCAS), so it needs a context with compute
+shaders: Metal, Vulkan, Direct3D 11 and OpenGL 4.3. On a context without them
+(OpenGL 4.1 on macOS, GLES, WebGL) the pass resamples `color` instead, the scene
+is not jittered, and the log says `gfx: warning: pass 'fsr2': FSR2 needs compute
+shaders ...` (also in the Render Graph panel). Direct3D 11 is checked to compile
+only (`check-cross`).
+
+The shaders are AMD's, from the `fsr2` package: a lazy dependency on the
+`talhaHavadar/FidelityFX-FSR2` fork (v2.2.1, MIT), fetched by 3D and `both`
+projects only. The fork adds sokol-shdc wrappers around AMD's headers and a
+package manifest; it changes AMD's files in two `#include` lines. The engine
+does not use the C++ runtime; `src/r3d/fsr2.zig` follows `ffx_fsr2.cpp`
+(resources, constants, dispatch sizes). The formats sokol can bind as storage
+images are fewer than FSR2 uses, so some images are `r32f` or `rgba16f` where the
+runtime has `r16f` or `rg8`, and the atomic counters are storage buffers.
+
+hero3d shows it in `hero3d_fsr2.zon` (`--fsr2`, `--fsr2-quality=<mode>`,
+`--no-fsr2`, see its README).
 
 ### Render graph file
 
@@ -1419,7 +1490,7 @@ props, 86 point and spot lights, a sun with cascaded shadows, spot shadows and p
 - Screen space ambient occlusion and distance fog (see "Ambient occlusion and fog").
 - Cameras: `ThirdPersonOrbit` (with a collision callback) and `FirstPerson`,
   under the same brain with priorities and blends as 2D.
-- Temporal antialiasing and a render scale (see "Antialiasing" and "Render scale").
+- Temporal antialiasing, a render scale and FSR2 upscaling (see "Antialiasing", "Render scale" and "FSR2 upscaling").
 - Render graph: a `scene3d` pass kind, a `depth` image format, `.static_mesh`
   and `.skinned_mesh` material layouts and a `cull` field.
 
@@ -1703,6 +1774,7 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-hero3d-fx` | Ambient occlusion darkens the foot of a wall and not open floor, and fog moves a far block to its colour and leaves a near one, in screenshots. Needs a window and a GPU. |
 | `test-hero3d-aa` | MSAA and FXAA soften the edges of a block in screenshots, and the editor's target preview follows the FXAA switch. Needs a window and a GPU. |
 | `test-hero3d-taa` | Temporal antialiasing softens the edges of a block and leaves no ghost of a block that moved, the velocity view shows its motion, and the render scale keeps the window size and softens at 1.5. Needs a window and a GPU. |
+| `test-hero3d-fsr2` | FSR2 at half the render scale is closer to the full resolution picture than a bilinear resample, leaves no ghost of a block that moved, and starts again at a camera cut; without compute shaders it resamples and warns. Needs a window and a GPU. |
 | `check-cross` | Compile the engine and the examples for Windows and Linux. |
 | `check-cross-c` | Compile sokol's C sources for Linux. Needs a Linux sysroot. |
 | `test-2d` | The engine unit tests built with the 2D profile. |
@@ -1843,3 +1915,28 @@ engineX and the example code are licensed under the Apache License 2.0; see
 the SIL Open Font License 1.1 and Courier's audio is CC0 1.0. The test models
 in `src/testdata` are generated by `tools/make_rig.py` and fall under the
 Apache License 2.0 with the code.
+
+Third-party code the engine builds or vendors keeps its own licence: sokol and
+Box2D (zlib, MIT), Dear ImGui and ImGuizmo (MIT), Jolt Physics and joltc (MIT),
+cgltf (MIT) and AMD FidelityFX Super Resolution 2 (MIT), fetched into 3D builds
+as the `fsr2` package. FSR2's notice:
+
+    Copyright (c) 2022-2023 Advanced Micro Devices, Inc. All rights reserved.
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+    THE SOFTWARE.
