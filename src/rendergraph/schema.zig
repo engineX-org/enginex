@@ -145,6 +145,16 @@ pub const Stage3D = enum {
     /// `reads[0]`, which later passes read in place of it. Off in the graph, or `Environment.ssr` off,
     /// the pass copies `reads[0]`.
     ssr,
+    /// Screen space indirect lighting of the `Environment` (`ssil`): one bounce of diffuse light from what
+    /// is on the screen. `reads[0]` is a single-sample `depth` target that a `depth_prepass` wrote before the
+    /// stage; `reads[1]` is the lit scene colour (an `rgba16f` target the opaque and sky passes draw into,
+    /// resolved if multisampled), which the stage takes as the last frame ended: a later pass draws it, and no
+    /// other target shares its image. `color` is a single-sample `rgba16f` target of the size of both: the
+    /// light that the surfaces around each pixel bounce to it (rgb) and how open the hemisphere above it is
+    /// (a). Put it before `opaque_pass`, which lists `color` in its `reads` to add the light to its ambient
+    /// light and occlude the environment's ambient light with the openness. Off in the graph, or with
+    /// `Environment.ssil` off, the stage draws nothing and the opaque pass lights as before.
+    ssil,
     /// Screen space motion of the opaque meshes (and of the sky, from the camera alone) into `color`,
     /// a single-sample `rg16f` target, with its own single-sample `depth` that it clears and fills. The
     /// value is the clip space position of the pixel this frame minus where the same surface point was in
@@ -156,13 +166,13 @@ pub const Stage3D = enum {
 
 pub const Scene3DPass = struct {
     stage: Stage3D,
-    /// The colour target of `opaque_pass`, `transparent_pass`, `sky`, `velocity` and `ssr`.
+    /// The colour target of `opaque_pass`, `transparent_pass`, `sky`, `velocity`, `ssr` and `ssil`.
     color: []const u8 = "",
     /// The depth target every stage but `light_binning` draws into or tests against.
     depth: []const u8 = "",
     /// Targets the pass samples: the shadow maps and, for a mesh pass, one `r8` target that is its
-    /// ambient occlusion map, multiplied into the ambient light. The pass runs after the passes that
-    /// write them.
+    /// ambient occlusion map, multiplied into the ambient light, and one `rgba16f` target that an `ssil`
+    /// stage wrote (its indirect light). The pass runs after the passes that write them.
     reads: []const []const u8 = &.{},
     /// Material (`layout = .static_mesh`) for meshes without a material of their own.
     material: []const u8 = "",

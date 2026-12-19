@@ -2707,7 +2707,12 @@ pub fn endFrame() void {
                         if (st.end) sg.endPass();
                     }
                 },
-                .present => |ps| runPresent(plan, ps, rt, g, &plan.passes[st.pass], shot, metal_shot, r, graph_passes[st.pass].enabled, &smaa_sets[r.set][step_i]),
+                .present => |ps| {
+                    // The last frame's picture for the stages that read it: before the window's pass, which
+                    // a screenshot reads back from the bound framebuffer on OpenGL.
+                    r3d_render.endView();
+                    runPresent(plan, ps, rt, g, &plan.passes[st.pass], shot, metal_shot, r, graph_passes[st.pass].enabled, &smaa_sets[r.set][step_i]);
+                },
             }
             if (peek_step) |ps| if (ps == step_i and ri == peek_run and st.end) {
                 if (!peek_out) peekCapture(slot_imgs[peek_slot]) else if (r.target) |t| peekCapture(t.*);

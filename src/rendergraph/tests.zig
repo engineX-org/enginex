@@ -798,6 +798,118 @@ test "rendergraph: an ssr stage refuses what it does not use and what it cannot 
     try expectRejectedSsr(".{ .name = \"ssr\", .kind = .{ .scene3d = .{ .stage = .ssr, .color = \"hdr_ssr\", .reads = .{\"hdr_ssr\"} } } },\n        .{ .name = \"final\",", "reads target 'hdr_ssr', which it also writes");
 }
 
+const ssil_target = ".{ .name = \"hdr\", .format = .rgba16f, .samples = 4, .clear = .{ 0, 0, 0, 1 } },\n        .{ .name = \"ssil\", .format = .rgba16f },";
+const ssil_pass = ".{ .name = \"prepass1\", .kind = .{ .scene3d = .{ .stage = .depth_prepass, .depth = \"depth1\" } } },\n        .{ .name = \"ssil\", .kind = .{ .scene3d = .{ .stage = .ssil, .color = \"ssil\", .reads = .{ \"depth1\", \"hdr\" } } } },\n        .{ .name = \"opaque\",";
+
+/// The 3D graph with an ssil stage before the opaque pass, which reads its target.
+fn withSsil(pass: []const u8) ![:0]u8 {
+    const a = try with3d(".{ .name = \"hdr\", .format = .rgba16f, .samples = 4, .clear = .{ 0, 0, 0, 1 } },", ssil_target);
+    defer gpa.free(a);
+    const b = try std.mem.replaceOwned(u8, gpa, a, ".{ .name = \"opaque\",", pass);
+    defer gpa.free(b);
+    const c = try std.mem.replaceOwned(u8, gpa, b, ".stage = .opaque_pass, .color = \"hdr\", .depth = \"depth\", .reads = .{\"shadow\"}", ".stage = .opaque_pass, .color = \"hdr\", .depth = \"depth\", .reads = .{ \"shadow\", \"ssil\" }");
+    defer gpa.free(c);
+    return gpa.dupeSentinel(u8, c, 0);
+}
+
+fn expectRejectedSsil(pass: []const u8, needle: []const u8) !void {
+    const text = try withSsil(pass);
+    defer gpa.free(text);
+    var d: schema.Diag = .{};
+    if (build3d(text, &d)) |*b| {
+        var bb = b.*;
+        bb.deinit();
+        return error.TestExpectedRejection;
+    } else |err| try std.testing.expectEqual(error.InvalidGraph, err);
+    if (std.mem.indexOf(u8, d.message(), needle) == null) {
+        std.debug.print("message did not contain '{s}':\n{s}\n", .{ needle, d.message() });
+        return error.TestUnexpectedMessage;
+    }
+}
+
+/// An ssil stage with these fields, after its own depth prepass.
+fn ssilStage(comptime fields: []const u8) []const u8 {
+    return ".{ .name = \"prepass1\", .kind = .{ .scene3d = .{ .stage = .depth_prepass, .depth = \"depth1\" } } },\n        .{ .name = \"ssil\", .kind = .{ .scene3d = .{ .stage = .ssil, " ++ fields ++ " } } },\n        .{ .name = \"opaque\",";
+}
+
+test "rendergraph: an ssil stage reads a single-sample depth and the last frame's scene, and the opaque pass reads what it writes" {
+    const text = try withSsil(ssil_pass);
+    defer gpa.free(text);
+    var d: schema.Diag = .{};
+    var b = try build3d(text, &d);
+    defer b.deinit();
+    const steps = b.plan.steps;
+    const stage = steps[3].data.scene3d;
+    const opaque_step = steps[4].data.scene3d;
+    try std.testing.expectEqual(schema.Stage3D.ssil, stage.stage);
+    try std.testing.expect(stage.depth == null and stage.color != null);
+    try std.testing.expectEqual(@as(u8, 2), stage.n_reads);
+    try std.testing.expectEqual(steps[2].data.scene3d.depth.?.slot, stage.reads[0]);
+    // The lit scene is what the opaque pass draws into, read before it is drawn: the picture of the last frame.
+    try std.testing.expectEqual(opaque_step.color.?.slot, stage.reads[1]);
+    try std.testing.expectEqual(@as(u8, 1), b.plan.slots[stage.color.?.slot].samples);
+    try std.testing.expectEqual(schema.Format.rgba16f, b.plan.slots[stage.color.?.slot].format);
+    try std.testing.expectEqual(@as(u8, 2), opaque_step.n_reads);
+    try std.testing.expectEqual(stage.color.?.slot, opaque_step.reads[1]);
+    try std.testing.expect(stage.color.?.slot != opaque_step.color.?.slot);
+}
+
+test "rendergraph: the lit scene of an ssil stage keeps its image for itself" {
+    // A single-sample scene: another target of its kind could share the image once it is no longer used, but not
+    // here, where the next frame reads the scene before anything draws into it.
+    const text = try withSsil(ssil_pass);
+    defer gpa.free(text);
+    const single = try std.mem.replaceOwned(u8, gpa, text, ".{ .name = \"hdr\", .format = .rgba16f, .samples = 4,", ".{ .name = \"hdr\", .format = .rgba16f,");
+    defer gpa.free(single);
+    const single0 = try std.mem.replaceOwned(u8, gpa, single, ".{ .name = \"depth\", .format = .depth, .samples = 4,", ".{ .name = \"depth\", .format = .depth,");
+    defer gpa.free(single0);
+    const text2 = try gpa.dupeSentinel(u8, single0, 0);
+    defer gpa.free(text2);
+    var d: schema.Diag = .{};
+    var b = try build3d(text2, &d);
+    defer b.deinit();
+    var hdr: ?u16 = null;
+    for (b.plan.targets) |t| if (std.mem.eql(u8, t.name, "hdr")) {
+        hdr = t.slot;
+    };
+    var n: usize = 0;
+    for (b.plan.targets) |t| if (t.slot != null and t.slot.? == hdr.?) {
+        n += 1;
+    };
+    try std.testing.expectEqual(@as(usize, 1), n);
+}
+
+test "rendergraph: an ssil stage refuses what it does not use and what it cannot read" {
+    try expectRejectedSsil(ssilStage(".color = \"ssil\", .depth = \"depth1\", .reads = .{ \"depth1\", \"hdr\" }"), "stage ssil draws no depth");
+    try expectRejectedSsil(ssilStage(".color = \"ssil\", .reads = .{ \"depth1\", \"hdr\" }, .material = \"mesh\""), "stage ssil draws no meshes");
+    try expectRejectedSsil(ssilStage(".color = \"ssil\", .reads = .{\"depth1\"}"), "'reads' needs 2 targets");
+    try expectRejectedSsil(ssilStage(".color = \"ssil\", .reads = .{ \"depth1\", \"hdr\", \"hdr\" }"), "'reads' needs 2 targets");
+    try expectRejectedSsil(ssilStage(".color = \"ssil\", .reads = .{ \"depth\", \"hdr\" }"), "reads[0] 'depth' must be a single-sample .depth target");
+    try expectRejectedSsil(ssilStage(".color = \"ssil\", .reads = .{ \"shadow\", \"hdr\" }"), "differ in size");
+    try expectRejectedSsil(ssilStage(".color = \"hdr\", .reads = .{ \"depth1\", \"ssil\" }"), "must be a single-sample .rgba16f target");
+    try expectRejectedSsil(ssilStage(".color = \"ssil\", .reads = .{ \"depth1\", \"ssil\" }"), "reads target 'ssil', which it also writes");
+    try expectRejectedSsil(ssilStage(".reads = .{ \"depth1\", \"hdr\" }"), "needs a 'color'");
+}
+
+test "rendergraph: an ssil stage reads a scene that some pass draws, and a mesh pass reads one indirect light map" {
+    const text = try withSsil(ssil_pass);
+    defer gpa.free(text);
+    // The scene is never drawn.
+    const no_scene = try std.mem.replaceOwned(u8, gpa, text, ".reads = .{ \"depth1\", \"hdr\" }", ".reads = .{ \"depth1\", \"ssil\" }");
+    defer gpa.free(no_scene);
+    const no_scene0 = try gpa.dupeSentinel(u8, no_scene, 0);
+    defer gpa.free(no_scene0);
+    var d: schema.Diag = .{};
+    try std.testing.expectError(error.InvalidGraph, build3d(no_scene0, &d));
+    // Two maps of indirect light.
+    const two = try std.mem.replaceOwned(u8, gpa, text, ".reads = .{ \"shadow\", \"ssil\" }", ".reads = .{ \"shadow\", \"ssil\", \"hdr\" }");
+    defer gpa.free(two);
+    const two0 = try gpa.dupeSentinel(u8, two, 0);
+    defer gpa.free(two0);
+    var d2: schema.Diag = .{};
+    try std.testing.expectError(error.InvalidGraph, build3d(two0, &d2));
+}
+
 test "rendergraph: an ssr stage in a graph without a sky stage warns, and an off one does not" {
     const text = try withSsr(ssr_pass);
     defer gpa.free(text);
@@ -1001,7 +1113,7 @@ test "rendergraph: ambient occlusion cannot read the multisampled depth or run b
 
 test "rendergraph: a mesh pass takes one r8 target as its occlusion map, written before it" {
     try expectRejectedAo(".reads = .{\"ao\"}", ".reads = .{\"missing\"}", "passes[3] 'opaque': read 'missing': unknown target");
-    try expectRejectedAo(".reads = .{\"ao\"}", ".reads = .{\"hdr\"}", "read 'hdr' is a colour target with format rgba16f: a mesh pass takes an r8 target");
+    try expectRejectedAo(".name = \"ao\", .format = .r8", ".name = \"ao\", .format = .rg8", "read 'ao' is a colour target with format rg8: a mesh pass takes an r8 target");
     try expectRejectedAo(".reads = .{\"ao\"}", ".reads = .{ \"ao\", \"ao\" }", "at most one ambient occlusion map");
 }
 

@@ -35,6 +35,7 @@ const envm = @import("environment.zig");
 const ibl = @import("ibl.zig");
 const volfog = @import("volfog.zig");
 const ssr = @import("ssr.zig");
+const ssil = @import("ssil.zig");
 
 const shd_pbr = @import("shd_pbr");
 const shd_depth = @import("shd_depth");
@@ -1058,6 +1059,7 @@ pub fn invalidatePipelines() void {
     ibl.invalidatePipelines();
     volfog.invalidatePipelines();
     ssr.invalidatePipelines();
+    ssil.invalidatePipelines();
     if (gpu.compute_pipe.id != 0) {
         sg.destroyPipeline(gpu.compute_pipe);
         gpu.compute_pipe = .{};
@@ -1274,6 +1276,9 @@ pub fn prepareStep(plan: *const pl.Plan, ss: pl.Scene3DStep, idx: usize) void {
                 _ = pipeFor(.{ .kind = .ssr_gbuf, .skinned = skinned, .cull = c });
             };
         },
+        .ssil => {
+            ssil.prepare();
+        },
         .opaque_pass, .transparent_pass => {
             if (ss.stage == .opaque_pass) {
                 opaque_material = ss.material;
@@ -1309,6 +1314,7 @@ pub fn uploadFrame() void {
     const z = prof.zone("r3d.upload");
     defer z.end();
     volfog.beginView(view_set);
+    ssil.beginView(view_set);
     ibl.sync(if (sky_stage) (if (frame.env) |*e| e else null) else null);
     if (inst_rows.items.len > 0) {
         const bytes = inst_rows.items.len * 48;
@@ -1449,10 +1455,18 @@ pub fn cameraParams() [4]f32 {
     return .{ 1.0 / frame.proj.m[0], 1.0 / frame.proj.m[5], frame.view.near, frame.view.far };
 }
 
-/// The slot of the ambient occlusion map a mesh pass reads: a colour target among its reads.
+/// The slot of the ambient occlusion map a mesh pass reads: an `r8` target among its reads.
 fn aoSlotOf(plan: *const pl.Plan, ss: pl.Scene3DStep) ?u16 {
     for (ss.reads[0..ss.n_reads]) |r| {
-        if (gfx.slotFormat(plan, r) != .DEPTH) return r;
+        if (gfx.slotFormat(plan, r) == .R8) return r;
+    }
+    return null;
+}
+
+/// The slot of the indirect light a mesh pass reads: an `rgba16f` target among its reads.
+fn ssilSlotOf(plan: *const pl.Plan, ss: pl.Scene3DStep) ?u16 {
+    for (ss.reads[0..ss.n_reads]) |r| {
+        if (gfx.slotFormat(plan, r) == .RGBA16F) return r;
     }
     return null;
 }
@@ -1485,6 +1499,9 @@ fn frameBlock(plan: *const pl.Plan, ss: pl.Scene3DStep, color_size: [2]i32) shd_
         f.fog_d = fg.d;
     }
     if (aoSlotOf(plan, ss) != null) f.ao_params = .{ 1, 0, 0, 0 };
+    if (ssilSlotOf(plan, ss) != null) if (ssil.intensity(view_set)) |k| {
+        f.ssil_params = .{ 1, k, 0, 0 };
+    };
     if (volfog.lookup(view_set)) |l| {
         f.vf_a = l.a;
         f.vf_b = l.b;
@@ -1729,6 +1746,7 @@ fn runMeshPass(plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2]*const DrawLi
 
     const fsf = frameBlock(plan, ss, color_size);
     const ao_slot = aoSlotOf(plan, ss);
+    const ssil_slot = ssilSlotOf(plan, ss);
     const vf_lookup = volfog.lookup(view_set);
     var cur_pipe: u32 = 0;
     var cur_key: ?PipeKey = null;
@@ -1783,6 +1801,7 @@ fn runMeshPass(plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2]*const DrawLi
         }
         bind.views[shd_pbr.VIEW_sys_ao_tex] = if (ao_slot) |sl| gfx.slotTexture(sl) else ibl.dummyView();
         bind.views[shd_pbr.VIEW_sys_vf_tex] = if (vf_lookup) |l| l.view else volfog.dummyView();
+        bind.views[shd_pbr.VIEW_sys_ssil_tex] = if (ssil_slot) |sl| gfx.slotTexture(sl) else ibl.dummyView();
         bind.views[shd_pbr.VIEW_sys_env_tex] = ibl.mapView();
         bind.views[shd_pbr.VIEW_sys_brdf_tex] = ibl.lutView();
         bind.samplers[shd_pbr.SMP_sys_env_smp] = ibl.mapSampler();
@@ -1989,6 +2008,47 @@ fn runSsrPass(plan: *const pl.Plan, ss: pl.Scene3DStep, enabled: bool) void {
     });
 }
 
+/// The slot of the lit scene the `ssil` stage of this frame reads, which `endView` keeps for the next frame.
+var ssil_scene_slot: ?u16 = null;
+
+/// Called by `gfx.endFrame` before the present step of a view, when the passes before it ran.
+pub fn endView() void {
+    if (ssil_scene_slot) |sl| ssil.capture(view_set, gfx.slotTexture(sl));
+    ssil_scene_slot = null;
+}
+
+/// The `ssil` stage (see `ssil.zig`): the light the surfaces on the screen bounce, into the stage's colour
+/// target, which the opaque pass reads. Without an `Environment` that asks for it, or with an orthographic
+/// camera, it does nothing and the opaque pass lights as before.
+fn runSsilPass(ss: pl.Scene3DStep) void {
+    const e = frame.env orelse return;
+    if (!e.enabled or !e.ssil or frame.view.ortho) return;
+    const cu = ss.color.?;
+    const size = gfx.slotSize(cu.slot);
+    const pm = frame.proj.m;
+    ssil_scene_slot = ss.reads[1];
+    ssil.run(.{
+        .set = view_set,
+        .depth = gfx.slotTexture(ss.reads[0]),
+        .scene = gfx.slotTexture(ss.reads[1]),
+        .out = gfx.slotAttachment(cu.slot),
+        .proj = .{ pm[0], pm[5], pm[8], pm[9] },
+        .view_m = frame.view_m,
+        .view = frame.view,
+        .w = size[0],
+        .h = size[1],
+        .near = frame.view.near,
+        .far = frame.view.far,
+        .radius = e.ssil_radius,
+        .intensity = e.ssil_intensity,
+        .sharpness = e.ssil_sharpness,
+        .normal_rejection = e.ssil_normal_rejection,
+        .half = e.ssil_half_resolution,
+        .cuts = if (game_world) |gw| cam3d.brain(gw).cuts else 0,
+        .epoch = reset_epoch,
+    });
+}
+
 /// Draws the sky behind what the mesh passes drew. Without an active environment the pass runs only
 /// when it clears a target or carries the multisample resolve.
 fn runSkyPass(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
@@ -2053,6 +2113,7 @@ pub fn runStep(plan: *const pl.Plan, ss: pl.Scene3DStep, step_index: usize, g: G
         .sky => runSkyPass(plan, ss),
         .velocity => runVelocityPass(plan, ss),
         .ssr => runSsrPass(plan, ss, enabled),
+        .ssil => runSsilPass(ss),
     }
 }
 
@@ -2062,6 +2123,7 @@ pub fn shutdown() void {
     ibl.shutdown();
     volfog.shutdown();
     ssr.shutdown();
+    ssil.shutdown();
     camera_opaque.items.deinit(alloc);
     camera_opaque.batches.deinit(alloc);
     camera_transparent.items.deinit(alloc);

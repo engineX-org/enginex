@@ -16,6 +16,8 @@ pub const max_layers = 32;
 pub const max_inputs = 8;
 pub const max_blocks = 2;
 pub const max_mrt = 2;
+/// Targets a `scene3d` pass lists in `reads`.
+pub const max_reads = 5;
 pub const min_render_scale: f32 = 0.25;
 pub const max_render_scale: f32 = 4;
 
@@ -123,8 +125,8 @@ pub const Scene3DStep = struct {
     color: ?AttachUse = null,
     depth: ?AttachUse = null,
     n_reads: u8 = 0,
-    /// Image slots of the targets the pass samples (shadow maps, the ambient occlusion map).
-    reads: [4]u16 = @splat(0),
+    /// Image slots of the targets the pass samples (shadow maps, the ambient occlusion map, the indirect light).
+    reads: [max_reads]u16 = @splat(0),
     /// Registry index of the material for static and for skinned meshes, or `none_effect`.
     material: u16 = none_effect,
     skinned_material: u16 = none_effect,
@@ -617,6 +619,27 @@ pub fn compile(
             }
         }
 
+        /// The `ssil` stage: `reads[0]` is a single-sample depth target, `reads[1]` the lit scene (rgba16f) as
+        /// the last frame left it, `color` a single-sample rgba16f target. All three have the size of the scene.
+        fn ssilStage(c: @This(), sp: schema.Scene3DPass, color_t: ?usize, vp0: m.Rect) void {
+            if (sp.reads.len != 2) {
+                c.bad("stage ssil reads the depth and the lit scene colour: 'reads' needs 2 targets, got {d}", .{sp.reads.len});
+                return;
+            }
+            const out = color_t orelse return;
+            const ot = c.graph.targets[out];
+            if (ot.format != .rgba16f or ot.samples > 1) c.bad("stage ssil: color '{s}' must be a single-sample .rgba16f target", .{sp.color});
+            for (sp.reads, 0..) |rn, k| {
+                const t = find(schema.Target, c.graph.targets, rn) orelse continue;
+                const tg = c.graph.targets[t];
+                if (t == out) c.bad("stage ssil: reads target '{s}', which it also writes", .{rn});
+                if (!targetKey(tg, vp0, c.rscale).eql(targetKey(ot, vp0, c.rscale))) c.bad("stage ssil: color '{s}' and '{s}' differ in size", .{ sp.color, rn });
+                if (k == 0) {
+                    if (tg.format != .depth or tg.samples > 1) c.bad("stage ssil: reads[0] '{s}' must be a single-sample .depth target a depth_prepass wrote (a multisampled depth cannot be read)", .{rn});
+                } else if (tg.format != .rgba16f) c.bad("stage ssil: reads[1] '{s}' is the lit scene and must be an .rgba16f target", .{rn});
+            }
+        }
+
         /// A pass that keeps a history (temporal antialiasing) reads `color`, `velocity` and `depth` at the
         /// size of its target, which is as large as `color` and holds the same format.
         fn historyPass(c: @This(), ins: []const schema.TextureInput, out_t: ?usize, vp0: m.Rect) void {
@@ -713,29 +736,34 @@ pub fn compile(
         const c = P{ .file = file, .graph = graph, .diag = diag, .ok = &ok, .written = tgt_written, .read = tgt_read, .velocity = tgt_velocity, .storage = tgt_storage, .rscale = rscale, .i = i, .name = p.name };
         switch (p.kind) {
             .scene3d => |sp| {
-                const needs_color = sp.stage == .opaque_pass or sp.stage == .transparent_pass or sp.stage == .sky or sp.stage == .velocity or sp.stage == .ssr;
+                const needs_color = sp.stage == .opaque_pass or sp.stage == .transparent_pass or sp.stage == .sky or sp.stage == .velocity or sp.stage == .ssr or sp.stage == .ssil;
                 const needs_material = sp.stage == .opaque_pass or sp.stage == .transparent_pass;
-                const needs_depth = sp.stage != .light_binning and sp.stage != .volumetric_fog and sp.stage != .ssr;
+                const needs_depth = sp.stage != .light_binning and sp.stage != .volumetric_fog and sp.stage != .ssr and sp.stage != .ssil;
                 if (!needs_color and sp.color.len > 0) c.bad("stage {s} draws no colour: remove 'color'", .{@tagName(sp.stage)});
                 if (!needs_depth and sp.depth.len > 0) c.bad("stage {s} draws no depth: remove 'depth'", .{@tagName(sp.stage)});
-                if (sp.reads.len > 4) c.bad("at most 4 'reads'", .{});
+                if (sp.reads.len > max_reads) c.bad("at most {d} 'reads'", .{max_reads});
                 var colour_reads: u32 = 0;
-                for (sp.reads) |rn| {
+                var ssil_reads: u32 = 0;
+                for (sp.reads, 0..) |rn, k| {
                     const t = c.target("read", rn) orelse continue;
+                    // The lit scene of the ssil stage is the last frame's: a later pass writes it.
+                    if (sp.stage == .ssil and k == 1) continue;
                     if (!tgt_written[t]) c.bad("reads target '{s}' before any pass writes it", .{rn});
                     c.readable(t, "read");
                     tgt_read[t] = true;
                     if (sp.stage == .volumetric_fog and graph.targets[t].format != .depth) c.bad("stage volumetric_fog reads shadow maps: read '{s}' must be a depth target", .{rn});
                     if (needs_material and graph.targets[t].format != .depth) {
-                        if (graph.targets[t].format != .r8) c.bad("read '{s}' is a colour target with format {s}: a mesh pass takes an r8 target as its ambient occlusion map", .{ rn, @tagName(graph.targets[t].format) });
-                        if (graph.targets[t].samples > 1) c.bad("read '{s}' is the ambient occlusion map and cannot be multisampled", .{rn});
-                        colour_reads += 1;
+                        if (graph.targets[t].format != .r8 and graph.targets[t].format != .rgba16f) c.bad("read '{s}' is a colour target with format {s}: a mesh pass takes an r8 target as its ambient occlusion map and an rgba16f target as the indirect light of an ssil stage", .{ rn, @tagName(graph.targets[t].format) });
+                        if (graph.targets[t].samples > 1) c.bad("read '{s}' is the ambient occlusion map or the indirect light and cannot be multisampled", .{rn});
+                        if (graph.targets[t].format == .rgba16f) ssil_reads += 1 else colour_reads += 1;
                     }
                 }
                 if (colour_reads > 1) c.bad("at most one ambient occlusion map (an r8 target) in 'reads'", .{});
+                if (ssil_reads > 1) c.bad("at most one indirect light map (an rgba16f target an ssil stage wrote) in 'reads'", .{});
                 if ((sp.stage == .sky or sp.stage == .velocity) and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage {s} draws with its own shader: remove 'material'", .{@tagName(sp.stage)});
                 if (sp.stage == .volumetric_fog and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage volumetric_fog draws no meshes: remove 'material'", .{});
                 if (sp.stage == .ssr and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage ssr draws with its own shader: remove 'material'", .{});
+                if (sp.stage == .ssil and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage ssil draws no meshes: remove 'material'", .{});
                 if (sp.stage == .velocity and sp.reads.len > 0) c.bad("stage velocity reads nothing: remove 'reads'", .{});
                 if (needs_material) {
                     _ = c.meshMaterial(reg, "material", sp.material);
@@ -754,6 +782,7 @@ pub fn compile(
                     c.bad("color '{s}' has {d} samples but depth '{s}' has {d}: both must match", .{ sp.color, c.samples(color_t.?), sp.depth, c.samples(depth_t.?) });
                 }
                 if (sp.stage == .ssr) c.ssrStage(sp, color_t, viewports[0]);
+                if (sp.stage == .ssil) c.ssilStage(sp, color_t, viewports[0]);
                 if (sp.stage == .velocity) {
                     if (color_t) |t| {
                         if (graph.targets[t].format != .rg16f) c.bad("stage velocity: color '{s}' must have format .rg16f, got .{s}", .{ sp.color, @tagName(graph.targets[t].format) });
@@ -762,7 +791,7 @@ pub fn compile(
                     }
                     if (depth_t) |t| if (c.samples(t) > 1) c.bad("stage velocity: depth '{s}' has {d} samples: give it a single-sample depth target of its own", .{ sp.depth, c.samples(t) });
                 }
-                if (color_t) |t| c.write(t, sp.stage != .ssr);
+                if (color_t) |t| c.write(t, sp.stage != .ssr and sp.stage != .ssil);
                 if (depth_t) |t| c.write(t, true);
             },
             .canvas => |cp| {
@@ -820,6 +849,15 @@ pub fn compile(
                     ok = false;
                 };
             },
+        }
+    }
+    // The lit scene an ssil stage reads is drawn later in the frame.
+    for (graph.passes, 0..) |p, i| {
+        if (p.kind != .scene3d or p.kind.scene3d.stage != .ssil or p.kind.scene3d.reads.len < 2) continue;
+        const t = find(schema.Target, graph.targets, p.kind.scene3d.reads[1]) orelse continue;
+        if (!tgt_written[t]) {
+            diag.print("{s}: passes[{d}] '{s}': stage ssil: reads[1] '{s}' is the lit scene, which no pass draws into\n", .{ file, i, p.name, p.kind.scene3d.reads[1] });
+            ok = false;
         }
     }
     if (!ok) return error.InvalidGraph;
@@ -932,6 +970,14 @@ pub fn compile(
     const done = try gpa.alloc(bool, nt * n_out);
     defer gpa.free(done);
     @memset(done, false);
+    // The lit scene of an ssil stage keeps last frame's picture until the stage reads it: no other target
+    // shares its image, whatever the lifetimes say.
+    const keep = try gpa.alloc(bool, nt * n_out);
+    defer gpa.free(keep);
+    @memset(keep, false);
+    for (steps) |st| if (st.data == .scene3d and st.data.scene3d.stage == .ssil) {
+        keep[st.data.scene3d.reads[1]] = true;
+    };
     for (0..steps.len) |s| {
         var inst_buf: [max_inputs + max_mrt + 1]usize = undefined;
         var n: usize = 0;
@@ -943,7 +989,7 @@ pub fn compile(
             const t = inst % nt;
             const want = Slot{ .size = targetKey(graph.targets[t], viewports[o], rscale), .format = graph.targets[t].format, .samples = graph.targets[t].samples, .storage = tgt_storage[t] };
             var pick: ?usize = null;
-            if (opt.alias) {
+            if (opt.alias and !keep[inst]) {
                 for (slots.items, 0..) |sl, k| {
                     if (slot_busy.items[k] <= s and sl.format == want.format and sl.samples == want.samples and sl.storage == want.storage and sl.size.eql(want.size)) {
                         pick = k;
@@ -957,7 +1003,7 @@ pub fn compile(
                 pick = slots.items.len - 1;
             }
             inst_slot[inst] = @intCast(pick.?);
-            slot_busy.items[pick.?] = use[inst].last + 1;
+            slot_busy.items[pick.?] = if (keep[inst]) std.math.maxInt(u32) else use[inst].last + 1;
         }
     }
 
