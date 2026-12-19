@@ -423,6 +423,19 @@ pub fn build(b: *std.Build) !void {
         test_hero3d_env.dependOn(&r.step);
     }
 
+    // Needs a window and a GPU: a material on a builtin cube means what its parameters say (metal shows the
+    // sky, matte the sun, an emissive colour glows) and a cube without a material looks as it always did.
+    const test_hero3d_material = b.step("test-hero3d-material", "Rendered check of materials on the builtin meshes (window and GPU)");
+    {
+        const r = b.addRunArtifact(hero3d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--material-check", "--lockstep" });
+        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_hero3d_material.dependOn(&r.step);
+    }
+
     // Needs a window and a GPU: ambient occlusion darkens the foot of a wall and not open floor, and
     // fog moves a far block towards its colour and leaves a near one.
     const test_hero3d_fx = b.step("test-hero3d-fx", "Rendered check of ambient occlusion and fog (window and GPU)");
