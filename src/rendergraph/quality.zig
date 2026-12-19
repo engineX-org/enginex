@@ -76,6 +76,8 @@ pub const Feature = enum {
     volumetric_fog,
     /// The `ssr` stage after the blended meshes, and the target the tonemap (or the temporal pass) reads in place of the scene.
     ssr,
+    /// The `ssil` stage before the opaque pass, which reads its target, with a single-sample depth for it.
+    ssil,
 };
 
 pub const Error = error{
@@ -267,6 +269,11 @@ fn findSsr(h: *const Host) ?usize {
     return null;
 }
 
+fn findSsil(h: *const Host) ?usize {
+    for (h.parsed.graph.passes, 0..) |p, i| if (p.kind == .scene3d and p.kind.scene3d.stage == .ssil) return i;
+    return null;
+}
+
 /// The mesh pass the fog stage goes in front of: the first `opaque_pass`.
 fn findOpaque(h: *const Host) ?usize {
     for (h.parsed.graph.passes, 0..) |p, i| if (p.kind == .scene3d and p.kind.scene3d.stage == .opaque_pass) return i;
@@ -294,6 +301,7 @@ pub fn has(h: *const Host, f: Feature) bool {
         .render_scale => findResample(h) != null and anyScaled(h),
         .volumetric_fog => findVolfog(h) != null,
         .ssr => findSsr(h) != null,
+        .ssil => findSsil(h) != null,
     };
 }
 
@@ -304,6 +312,9 @@ const volfog_needs_compute = "volumetric fog needs compute shaders (OpenGL 4.1 h
 const volfog_needs_stage = "this graph has no volumetric_fog stage: add it to the graph first";
 const volfog_needs_opaque = "this graph has no 3D scene (a scene3d pass with stage .opaque_pass) to put the volumetric_fog stage before";
 const ssr_needs_stage = "this graph has no ssr stage: add it to the graph first";
+const ssil_needs_stage = "this graph has no ssil stage: add it to the graph first";
+const volfog_needs_opaque_for_ssil = "this graph has no 3D scene (a scene3d pass with stage .opaque_pass) to put the ssil stage before";
+const own_depth_name = "ssil_depth";
 const no_graph_scene = "this graph has no 3D scene (a scene3d pass with stage .opaque_pass)";
 const needs_velocity = "this graph has no velocity stage: add TAA/FSR2 to the graph first";
 
@@ -687,6 +698,44 @@ pub fn setSsr(h: *Host, on: bool) Error!void {
     _ = h.setEnabled(i, on);
 }
 
+// ------------------------------------------------------------------------------ screen space indirect lighting
+
+/// Null when `setSsil(h, true)` works now, else why not. The stage needs no compute shaders.
+pub fn ssilAvailability(h: *const Host) ?[]const u8 {
+    if (!profile.has3d) return only_3d;
+    if (findSsil(h) == null) return ssil_needs_stage;
+    return null;
+}
+
+/// Whether the graph's `ssil` stage is on. The `Environment` of the scene still has to ask for it.
+pub fn ssil(h: *const Host) bool {
+    return passOn(h, findSsil(h));
+}
+
+/// The depth prepass `addToGraph` put in for the stage, if the stage has one of its own: it runs only while
+/// the stage does.
+fn ssilOwnDepth(h: *const Host, stage: usize) ?usize {
+    const reads = h.parsed.graph.passes[stage].kind.scene3d.reads;
+    if (reads.len == 0) return null;
+    for (h.parsed.graph.passes, 0..) |p, i| {
+        if (p.kind != .scene3d or p.kind.scene3d.stage != .depth_prepass) continue;
+        if (std.mem.eql(u8, p.name, own_depth_name) and std.mem.eql(u8, p.kind.scene3d.depth, reads[0])) return i;
+    }
+    return null;
+}
+
+/// Switches the `ssil` stage (and the depth prepass `addToGraph` made for it). Turning it on is refused
+/// (`error.Unavailable`, the reason in `h.diag`) when the graph has no such stage; turning it off never is.
+pub fn setSsil(h: *Host, on: bool) Error!void {
+    const i = findSsil(h) orelse {
+        if (!on) return;
+        return fail(h, ssilAvailability(h).?);
+    };
+    if (on) if (ssilAvailability(h)) |why| return fail(h, why);
+    if (ssilOwnDepth(h, i)) |d| _ = h.setEnabled(d, on);
+    _ = h.setEnabled(i, on);
+}
+
 // ------------------------------------------------------------------------------ volumetric fog
 
 /// Null when `setVolumetricFog(h, true)` works now, else why not.
@@ -890,6 +939,14 @@ pub fn canAdd(h: *Host, f: Feature) ?[]const u8 {
                 if (findOpaque(h) == null) return volfog_needs_opaque;
                 return null;
             }
+            if (f == .ssil) {
+                const oi = findOpaque(h) orelse return volfog_needs_opaque_for_ssil;
+                const op = h.parsed.graph.passes[oi].kind.scene3d;
+                const ci = targetIdx(&h.parsed.graph, op.color) orelse return no_graph_scene;
+                if (h.parsed.graph.targets[ci].format != .rgba16f) return "expected the scene colour to be an rgba16f target";
+                if (op.reads.len >= plan_mod.max_reads) return "the opaque pass already reads as many targets as a pass can";
+                return null;
+            }
             if (f == .ssr) {
                 const s = switch (scene(h)) {
                     .ok => |s| s,
@@ -958,6 +1015,7 @@ pub fn addToGraph(h: *Host, f: Feature) AddError!void {
         .render_scale => try buildRenderScale(&b),
         .volumetric_fog => try buildVolfog(&b),
         .ssr => try buildSsr(&b),
+        .ssil => try buildSsil(&b),
     }
     try b.commit();
 }
@@ -1094,6 +1152,56 @@ fn buildSsr(b: *Builder) AddError!void {
         .note = "Screen space reflections of the Environment (its ssr switch). Off: the pass copies the scene.",
         .kind = .{ .scene3d = .{ .stage = .ssr, .color = out, .reads = reads.items } },
     });
+}
+
+/// The `ssil` stage in front of the first opaque pass, reading a single-sample depth written before it (the
+/// depth prepass of the ambient occlusion if the graph has one at the size of the scene, else a new one; never the
+/// scene's own depth, which MSAA makes multisampled) and the
+/// scene colour, into a new `ssil` target that the opaque pass reads. Off until `setSsil`.
+fn buildSsil(b: *Builder) AddError!void {
+    const h = b.h;
+    const g = &h.parsed.graph;
+    const oi = findOpaque(h).?;
+    const op = g.passes[oi].kind.scene3d;
+    const scene_t = g.targets[targetIdx(g, op.color).?];
+    var depth_name: ?[]const u8 = null;
+    for (g.passes[0..oi]) |p| {
+        if (p.kind != .scene3d or p.kind.scene3d.stage != .depth_prepass) continue;
+        const ti = targetIdx(g, p.kind.scene3d.depth) orelse continue;
+        const t = g.targets[ti];
+        // The scene's own depth goes multisampled with MSAA: the stage's depth stays single-sample.
+        if (std.mem.eql(u8, t.name, op.depth)) continue;
+        if (t.samples != 1 or t.format != .depth or t.scaled != scene_t.scaled or t.scale != scene_t.scale) continue;
+        if ((t.size == null) != (scene_t.size == null)) continue;
+        if (t.size) |sz| if (scene_t.size.?[0] != sz[0] or scene_t.size.?[1] != sz[1]) continue;
+        depth_name = t.name;
+        break;
+    }
+    var at = oi;
+    if (depth_name == null) {
+        depth_name = try b.addTarget(.{ .name = "depth_ssil", .format = .depth, .scale = scene_t.scale, .size = scene_t.size, .scaled = scene_t.scaled, .clear = .{ 1, 0, 0, 0 }, .note = "A single-sample depth for the indirect light: the multisampled one cannot be read." });
+        try b.insertPass(at, .{
+            .name = own_depth_name,
+            .enabled = false,
+            .note = "Depth again into the single-sample target for the ssil stage. Switched on with it.",
+            .kind = .{ .scene3d = .{ .stage = .depth_prepass, .depth = depth_name.? } },
+        });
+        at += 1;
+    }
+    const out = try b.addTarget(.{ .name = "ssil", .format = .rgba16f, .scale = scene_t.scale, .size = scene_t.size, .scaled = scene_t.scaled, .note = "The light that surfaces around each pixel bounce to it (rgb) and how open its hemisphere is (a), for the opaque pass." });
+    const reads = try b.a.dupe([]const u8, &.{ depth_name.?, scene_t.name });
+    try b.insertPass(at, .{
+        .name = "ssil",
+        .enabled = false,
+        .note = "Screen space indirect lighting of the Environment (its ssil switch). Reads the lit scene as the last frame left it.",
+        .kind = .{ .scene3d = .{ .stage = .ssil, .color = out, .reads = reads } },
+    });
+    const oi_new = at + 1;
+    const op_new = &b.passes.items[oi_new].kind.scene3d;
+    const list = try b.a.alloc([]const u8, op_new.reads.len + 1);
+    @memcpy(list[0..op_new.reads.len], op_new.reads);
+    list[op_new.reads.len] = out;
+    op_new.reads = list;
 }
 
 fn colorSlot(p: schema.Pass) usize {

@@ -585,6 +585,113 @@ test "rendergraph: quality: screen space reflections follow the render scale" {
     for (h.parsed.graph.targets) |t| if (std.mem.eql(u8, t.name, "hdr_ssr")) try std.testing.expect(t.scaled);
 }
 
+test "rendergraph: quality: screen space indirect lighting goes in before the opaque pass, off, and switches with its depth" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    for (graphs) |path| {
+        const r = try Rig.open(path);
+        defer r.close();
+        const h = r.h();
+        try std.testing.expect(!q.has(h, .ssil));
+        try std.testing.expect(std.mem.indexOf(u8, q.ssilAvailability(h).?, "no ssil stage") != null);
+        try std.testing.expectError(error.Unavailable, q.setSsil(h, true));
+        try std.testing.expect(!q.ssil(h));
+        try q.setSsil(h, false);
+
+        try q.addToGraph(h, .ssil);
+        try std.testing.expect(q.has(h, .ssil));
+        try std.testing.expect(h.dirty);
+        const stage = passIndex(h, "ssil");
+        const op = passIndex(h, "opaque");
+        try std.testing.expect(stage < op);
+        const sp = h.parsed.graph.passes[stage].kind.scene3d;
+        try std.testing.expectEqual(schema.Stage3D.ssil, sp.stage);
+        try std.testing.expectEqualStrings("ssil", sp.color);
+        try std.testing.expectEqualStrings("hdr", sp.reads[1]);
+        try std.testing.expect(!h.parsed.graph.passes[stage].enabled);
+        // The depth it reads is single-sample, written before it, and is not the scene's own.
+        const opaque_depth = h.parsed.graph.passes[op].kind.scene3d.depth;
+        try std.testing.expect(!std.mem.eql(u8, sp.reads[0], opaque_depth));
+        // The opaque pass reads what the stage wrote.
+        var read_it = false;
+        for (h.parsed.graph.passes[op].kind.scene3d.reads) |rn| if (std.mem.eql(u8, rn, "ssil")) {
+            read_it = true;
+        };
+        try std.testing.expect(read_it);
+        // Adding it again changes nothing.
+        try q.addToGraph(h, .ssil);
+        try std.testing.expectEqual(stage, passIndex(h, "ssil"));
+        try expectRoundTrip(h);
+        try expectNoWarnings(h);
+
+        try std.testing.expectEqual(@as(?[]const u8, null), q.ssilAvailability(h));
+        try q.setSsil(h, true);
+        try std.testing.expect(q.ssil(h));
+        try q.setSsil(h, false);
+        try std.testing.expect(!q.ssil(h));
+    }
+}
+
+test "rendergraph: quality: the depth prepass added for the indirect light runs with the stage, and the graph's own is shared" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    // hero3d has a single-sample depth of its ambient occlusion: the stage reads that one and adds no prepass.
+    {
+        const r = try Rig.open(hero3d_path);
+        defer r.close();
+        const h = r.h();
+        try q.addToGraph(h, .ssil);
+        const sp = h.parsed.graph.passes[passIndex(h, "ssil")].kind.scene3d;
+        try std.testing.expectEqualStrings("depth_ao", sp.reads[0]);
+        try std.testing.expectEqual(@as(usize, passIndex(h, "ssil") + 1), passIndex(h, "opaque"));
+        for (h.parsed.graph.passes) |p| try std.testing.expect(!std.mem.eql(u8, p.name, "ssil_depth"));
+    }
+    // A graph with only the scene's depth gets a prepass of its own, off until the stage is, and MSAA does not break it.
+    {
+        const r = try Rig.open("examples/hero3d/hero3d_aa.zon");
+        defer r.close();
+        const h = r.h();
+        try q.addToGraph(h, .ssil);
+        const sp = h.parsed.graph.passes[passIndex(h, "ssil")].kind.scene3d;
+        try std.testing.expectEqualStrings("depth_ssil", sp.reads[0]);
+        try std.testing.expect(!passOn(h, "ssil_depth"));
+        try q.setSsil(h, true);
+        try std.testing.expect(passOn(h, "ssil_depth") and passOn(h, "ssil"));
+        try q.setAntialiasing(h, .{ .msaa = 4 });
+        try expectNoWarnings(h);
+        try q.setSsil(h, false);
+        try std.testing.expect(!passOn(h, "ssil_depth") and !passOn(h, "ssil"));
+    }
+}
+
+test "rendergraph: quality: screen space indirect lighting survives every antialiasing and upscaling mode" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    const r = try Rig.open(hero3d_path);
+    defer r.close();
+    const h = r.h();
+    try q.addToGraph(h, .ssil);
+    try q.addToGraph(h, .ssr);
+    try q.addToGraph(h, .taa);
+    try q.addToGraph(h, .fsr2);
+    try q.addToGraph(h, .render_scale);
+    try q.setSsil(h, true);
+    try expectRoundTrip(h);
+    for ([_]q.Antialiasing{ .taa, .fxaa, .{ .msaa = 4 }, .none }) |mode| {
+        try q.setAntialiasing(h, mode);
+        try std.testing.expect(q.ssil(h));
+        try expectNoWarnings(h);
+    }
+    for ([_]q.Upscaler{ .{ .render_scale = 0.6 }, .{ .fsr2 = .balanced }, .off }) |mode| {
+        try q.setUpscaler(h, mode);
+        try std.testing.expect(q.ssil(h));
+        try expectNoWarnings(h);
+    }
+    // The stage's targets follow the render scale with the scene's.
+    try q.setUpscaler(h, .{ .render_scale = 0.5 });
+    for (h.parsed.graph.targets) |t| if (std.mem.eql(u8, t.name, "ssil")) try std.testing.expect(t.scaled);
+}
+
 test "rendergraph: quality: a 2D graph refuses volumetric fog" {
     if (!profile.has3d) return error.SkipZigTest;
     const src: [:0]const u8 =
