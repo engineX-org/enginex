@@ -55,6 +55,9 @@ const Ui = struct {
     /// The Screen-space reflections checkbox and its Add to graph button, zero w when not drawn.
     q_ssr: [4]f32 = @splat(0),
     q_ssr_add: [4]f32 = @splat(0),
+    /// The Screen-space indirect lighting checkbox and its Add to graph button, zero w when not drawn.
+    q_ssil: [4]f32 = @splat(0),
+    q_ssil_add: [4]f32 = @splat(0),
 };
 const max_options = 16;
 pub var ui: Ui = .{};
@@ -322,6 +325,8 @@ pub fn quality(h: *rg.host.Host) void {
     ui.q_volfog_add = @splat(0);
     ui.q_ssr = @splat(0);
     ui.q_ssr_add = @splat(0);
+    ui.q_ssil = @splat(0);
+    ui.q_ssil_add = @splat(0);
     c.igSeparatorText("Quality");
     const is3d = graphIs3d(h);
     const aa_options: []const AaOption = if (is3d) &aa_options_3d else &aa_options_2d;
@@ -387,6 +392,7 @@ pub fn quality(h: *rg.host.Host) void {
     }
     if (is3d) volumetricFogRow(h);
     if (is3d) ssrRow(h);
+    if (is3d) ssilRow(h);
     for (h.plan.warnings) |w| ig.textColoredf(ig.v4(1, 0.82, 0.35, 1), "{s}", .{w});
     c.igSeparator();
 }
@@ -433,6 +439,27 @@ fn ssrRow(h: *rg.host.Host) void {
             ui.q_ssr_add = rectOf();
         }
     } else if (clicked) quality_api.setSsr(h, on) catch qualityError(h);
+}
+
+/// The Screen-space indirect lighting checkbox, like the reflections one.
+fn ssilRow(h: *rg.host.Host) void {
+    const reason = quality_api.ssilAvailability(h);
+    var on = quality_api.ssil(h);
+    if (reason != null) c.igBeginDisabled(true);
+    const clicked = c.igCheckbox("Screen-space indirect lighting", &on);
+    ui.q_ssil = rectOf();
+    if (reason != null) c.igEndDisabled();
+    if (reason) |why| {
+        if (c.igIsItemHovered(c.ImGuiHoveredFlags_AllowWhenDisabled)) {
+            var tb: [320]u8 = undefined;
+            c.igSetTooltip(ig.labelf(&tb, "{s}", .{why}).ptr);
+        }
+        if (!quality_api.has(h, .ssil) and quality_api.canAdd(h, .ssil) == null) {
+            c.igSameLine();
+            if (c.igSmallButton("Add to graph##ssil")) addToGraph(h, .ssil);
+            ui.q_ssil_add = rectOf();
+        }
+    } else if (clicked) quality_api.setSsil(h, on) catch qualityError(h);
 }
 
 const plan_min_scale = rg.plan.min_render_scale;

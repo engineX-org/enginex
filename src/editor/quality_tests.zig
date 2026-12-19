@@ -234,6 +234,27 @@ test "editor: the Quality section's Screen-space reflections checkbox is greyed 
     try std.testing.expect(!q.ssr(h));
 }
 
+test "editor: the Quality section's Screen-space indirect lighting checkbox is greyed until the stage is added, then switches it" {
+    if (!profile.has3d) return error.SkipZigTest;
+    const r = try Rig.open(hero3d_path, null);
+    defer r.close();
+    const h = &r.host;
+    const ui = &graph_panel.ui;
+    try std.testing.expect(ui.q_ssil[2] > 0);
+    // Not in the graph: a click on the box changes nothing, "Add to graph" puts the stage in, off.
+    try std.testing.expect(ui.q_ssil_add[2] > 0);
+    r.click(ui.q_ssil);
+    try std.testing.expect(!q.has(h, .ssil));
+    r.click(ui.q_ssil_add);
+    try std.testing.expect(q.has(h, .ssil));
+    try std.testing.expect(ui.q_ssil_add[2] == 0);
+    try std.testing.expect(!q.ssil(h));
+    r.click(ui.q_ssil);
+    try std.testing.expect(q.ssil(h));
+    r.click(ui.q_ssil);
+    try std.testing.expect(!q.ssil(h));
+}
+
 test "editor: a 2D game's Quality section offers FXAA only" {
     const src: [:0]const u8 =
         \\.{

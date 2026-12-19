@@ -1056,6 +1056,26 @@ pub fn screenSpaceReflectionsAvailability() ?[]const u8 {
     return rg.quality.ssrAvailability(h);
 }
 
+/// Switches the `ssil` stage of the running graph, and the depth prepass `addToGraph` made for it.
+/// `error.Unavailable` (the reason in `screenSpaceIndirectLightingAvailability`) when the graph lacks the stage;
+/// the scene's `Environment` still has to set `ssil`.
+pub fn setScreenSpaceIndirectLighting(on: bool) QualityError!void {
+    const h = graphHost() orelse return error.NoGraph;
+    return rg.quality.setSsil(h, on);
+}
+
+/// Whether the screen space indirect lighting stage is on.
+pub fn screenSpaceIndirectLighting() bool {
+    const h = graphHost() orelse return false;
+    return rg.quality.ssil(h);
+}
+
+/// Null when `setScreenSpaceIndirectLighting(true)` works now, else the reason.
+pub fn screenSpaceIndirectLightingAvailability() ?[]const u8 {
+    const h = graphHost() orelse return "no render graph is loaded";
+    return rg.quality.ssilAvailability(h);
+}
+
 /// Whether the context has the compute shaders FSR2 needs.
 pub fn computeAvailable() bool {
     return fsr2_on;
