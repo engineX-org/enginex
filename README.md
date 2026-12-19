@@ -378,6 +378,13 @@ Load and reload: materials load with the graph, are watched like it, and the
 embedded copies (`Source.materials`) serve shipping builds. A material that does
 not check is rejected and the old one keeps running.
 
+A mesh takes its material from `MeshRenderer.material`, a `.material` of the `pbr` program. Its
+`base_color`, `metallic`, `roughness` and `normal_scale` multiply the factors of the mesh's own glTF
+material, and `emissive` is added to the file's; the file's textures stay. The engine's own meshes,
+`builtin:cube` and `builtin:ground`, have the neutral factors of glTF's defaults, so a material on one of them means exactly what it says: metallic 1 is metal,
+`emissive` glows without a texture. A builtin mesh without a material draws as a grey cube and as a
+rough flagstone floor, which is its own look and not a material's.
+
 ### Shader hot reload
 
 Editor builds only (`-Deditor=true`, the Debug default). The engine's shader
@@ -2192,6 +2199,7 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-hero3d-golden` | hero3d autopilot hashes against pinned values. |
 | `test-hero3d-render` | Point light shadows in screenshots. Needs a window and a GPU. |
 | `test-hero3d-shadow` | The sun's cascaded shadows and a spot light's shadow in screenshots: the ground in a plank's shadow is darker with shadows on than off, a patch beside it is not. Needs a window and a GPU. |
+| `test-hero3d-material` | Materials on `builtin:cube` mean what they say: a smooth metal cube takes the colour of the sky and none of the sun, a matte cube shows the sun, a rough metal cube is blurred, an emissive colour glows, and a cube without a material looks as it always did. Needs a window and a GPU. |
 | `test-hero3d-fx` | Ambient occlusion darkens the foot of a wall and not open floor, and fog moves a far block to its colour and leaves a near one, in screenshots. Needs a window and a GPU. |
 | `test-hero3d-aa` | MSAA and FXAA soften the edges of a block in screenshots, and the editor's target preview follows the FXAA switch. Needs a window and a GPU. |
 | `test-hero3d-taa` | Temporal antialiasing softens the edges of a block and leaves no ghost of a block that moved, the velocity view shows its motion, and the render scale keeps the window size and softens at 1.5. Needs a window and a GPU. |
