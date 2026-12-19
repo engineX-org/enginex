@@ -258,7 +258,6 @@ pub fn run(r: Run) void {
     const proj: [4]f32 = r.proj;
     const cam: [4]f32 = .{ r.near, r.far, bottom_left, @floatFromInt(s.frame_no % 4096) };
     const size: [4]f32 = .{ fw, fh, 1.0 / fw, 1.0 / fh };
-    const misc: [4]f32 = .{ if (sg.queryBackend() == .GLCORE) 1 else 0, 0, 0, 0 };
     const work: [4]f32 = .{ fww, fwh, ratio, samples };
     const cur_to_prev = rows(s.prev_view_m.mul(r.view_m.inverseAffine()));
     const valid: f32 = if (reset) 0 else 1;
@@ -279,7 +278,6 @@ pub fn run(r: Run) void {
         p.proj = proj;
         p.cam = cam;
         p.size = size;
-        p.misc = misc;
         sg.applyUniforms(shd.UB_ssil_geo_params, sg.asRange(&p));
         sg.draw(0, 3, 1);
         sg.endPass();
@@ -303,7 +301,6 @@ pub fn run(r: Run) void {
         p.m0 = cur_to_prev[0];
         p.m1 = cur_to_prev[1];
         p.m2 = cur_to_prev[2];
-        p.misc = misc;
         sg.applyUniforms(shd.UB_ssil_trace_params, sg.asRange(&p));
         sg.draw(0, 3, 1);
         sg.endPass();

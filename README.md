@@ -325,6 +325,11 @@ try gfx.registerEffect(.{
    `post.glsl`) should add `.{ .stage = .vs, .slot = 0, .size = 16, .fields = &.{.{ .name = "flip", .offset = 0, .count = 1, .kind = .flip }} }`.
    Field kinds `time`, `eye`, `per_texel` and `draw` ask the engine to fill the value.
 
+A vertex shader that draws a mesh with the engine's `view_proj` writes depth in
+the range 0 to 1. Add `@glsl_options fixup_clipspace` to it, so that OpenGL
+(whose clip space is -1 to 1) stores the same depth as Metal and Vulkan. The
+shadow maps, SSAO, SSR and SSIL all read that depth.
+
 ### Materials
 
 A material is a `.material` file (ZON) that names a shader program and gives its
