@@ -76,7 +76,7 @@ pub const Check = struct {
         }
         const open_ratio = luma(mean(ao, open_at)) / luma(mean(base, open_at));
         std.debug.print("hero3d: fx check: occlusion keeps {d:.2} of the light at the foot of the wall and {d:.2} on open floor\n", .{ crease_ratio, open_ratio });
-        if (!(crease_ratio < 0.9)) self.fail("the foot of the wall is not darker with occlusion on (ratio {d:.2})", .{crease_ratio});
+        if (!(crease_ratio < 0.8)) self.fail("the foot of the wall is not darker with occlusion on (ratio {d:.2})", .{crease_ratio});
         if (!(open_ratio > 0.97)) self.fail("open floor changed with occlusion on (ratio {d:.2})", .{open_ratio});
 
         const far_shift = chroma(mean(fog, far_at)) - chroma(mean(base, far_at));

@@ -438,7 +438,7 @@ fn rgbAround(img: gfx.Rgba, at: [2]i32, r: i32) [3]f32 {
 }
 
 /// The most a silhouette may deviate from a straight line, in pixels RMS, at full and half size.
-const max_jag: f32 = 0.5;
+const max_jag: f32 = 0.3;
 const max_jag_half: f32 = 0.6;
 
 const Silhouette = struct { rms: f32, rows: usize };
