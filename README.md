@@ -2191,6 +2191,7 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-hero3d` | hero3d self check, scene check, editor ids and autopilot determinism. |
 | `test-hero3d-golden` | hero3d autopilot hashes against pinned values. |
 | `test-hero3d-render` | Point light shadows in screenshots. Needs a window and a GPU. |
+| `test-hero3d-shadow` | The sun's cascaded shadows and a spot light's shadow in screenshots: the ground in a plank's shadow is darker with shadows on than off, a patch beside it is not. Needs a window and a GPU. |
 | `test-hero3d-fx` | Ambient occlusion darkens the foot of a wall and not open floor, and fog moves a far block to its colour and leaves a near one, in screenshots. Needs a window and a GPU. |
 | `test-hero3d-aa` | MSAA and FXAA soften the edges of a block in screenshots, and the editor's target preview follows the FXAA switch. Needs a window and a GPU. |
 | `test-hero3d-taa` | Temporal antialiasing softens the edges of a block and leaves no ghost of a block that moved, the velocity view shows its motion, and the render scale keeps the window size and softens at 1.5. Needs a window and a GPU. |

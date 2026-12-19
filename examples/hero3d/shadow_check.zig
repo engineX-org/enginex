@@ -1,0 +1,125 @@
+//! Rendered check of the sun's cascaded shadows and of spot light shadows (`--shadow-check`, needs a
+//! window and a GPU). `checks/shadow.scene` has a plank above the ground under the sun and another
+//! under a spot light. The check takes a shot with the shadows on and one with them off for each
+//! light, with the other light disabled, and compares the brightness of a patch of ground in the
+//! shadow of a plank and of a lit patch beside it.
+const std = @import("std");
+const e = @import("enginex");
+const game = @import("game.zig");
+
+const gfx = e.gfx;
+const r3d = e.r3d;
+const Vec3 = e.math3d.Vec3;
+
+pub const scene_text: [:0]const u8 = @embedFile("checks/shadow.scene");
+
+const Light = enum { sun, spot };
+const Spot = struct { name: []const u8, light: Light, at: Vec3, shadowed: bool };
+const spots = [_]Spot{
+    .{ .name = "in the sun plank's shadow", .light = .sun, .at = Vec3.v(3, 0, -1.155), .shadowed = true },
+    .{ .name = "beside the sun plank's shadow", .light = .sun, .at = Vec3.v(0, 0, -1.155), .shadowed = false },
+    .{ .name = "in the spot plank's shadow", .light = .spot, .at = Vec3.v(-3, 0, 0), .shadowed = true },
+    .{ .name = "beside the spot plank's shadow", .light = .spot, .at = Vec3.v(-1, 0, 0), .shadowed = false },
+};
+
+const png_names = [_][:0]const u8{ "zig-out/shadow_sun_on.png", "zig-out/shadow_sun_off.png", "zig-out/shadow_spot_on.png", "zig-out/shadow_spot_off.png" };
+
+fn shotIndex(light: Light, on: bool) usize {
+    const first: usize = if (light == .sun) 0 else 2;
+    return first + @intFromBool(!on);
+}
+
+pub const Check = struct {
+    t0: u32 = 0,
+    failed: bool = false,
+
+    /// Call once per rendered frame after `r3d.beginFrame`. Returns the exit code when done.
+    pub fn step(self: *Check, sim: *game.Sim, frames: u32, tick_count: u32) ?u8 {
+        if (tick_count < 40 or frames < 4) return null;
+        if (self.t0 == 0) self.t0 = frames;
+        switch (frames - self.t0) {
+            0 => setLights(sim, .sun, true),
+            3 => gfx.requestScreenshot(png_names[shotIndex(.sun, true)]),
+            8 => setLights(sim, .sun, false),
+            11 => gfx.requestScreenshot(png_names[shotIndex(.sun, false)]),
+            16 => setLights(sim, .spot, true),
+            19 => gfx.requestScreenshot(png_names[shotIndex(.spot, true)]),
+            24 => setLights(sim, .spot, false),
+            27 => gfx.requestScreenshot(png_names[shotIndex(.spot, false)]),
+            36 => return self.evaluate(),
+            else => {},
+        }
+        return null;
+    }
+
+    fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
+        std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
+        self.failed = true;
+    }
+
+    fn evaluate(self: *Check) u8 {
+        var imgs: [png_names.len]gfx.Rgba = undefined;
+        var have: usize = 0;
+        defer for (imgs[0..have]) |img| img.deinit();
+        for (png_names) |name| {
+            imgs[have] = gfx.readImageFile(name) orelse return self.unreadable();
+            have += 1;
+        }
+        const vp = r3d.render.frame.vp;
+        for (spots) |s| {
+            const on = imgs[shotIndex(s.light, true)];
+            const off = imgs[shotIndex(s.light, false)];
+            if (on.w != off.w or on.h != off.h) {
+                self.fail("the two shots of the {s} differ in size", .{@tagName(s.light)});
+                continue;
+            }
+            const clip = vp.transform4(s.at);
+            const px: i32 = @intFromFloat((clip.x / clip.w * 0.5 + 0.5) * @as(f32, @floatFromInt(on.w)));
+            const py: i32 = @intFromFloat((1 - (clip.y / clip.w * 0.5 + 0.5)) * @as(f32, @floatFromInt(on.h)));
+            const a = luma(on, px, py);
+            const b = luma(off, px, py);
+            const ratio = a / @max(b, 1e-3);
+            std.debug.print("hero3d: shadow {s}: pixel ({d}, {d}) on {d:.1} off {d:.1} ratio {d:.2}\n", .{ s.name, px, py, a, b, ratio });
+            if (b < 20) self.fail("{s} is nearly black without shadows ({d:.1})", .{ s.name, b });
+            if (s.shadowed and ratio > 0.7) self.fail("{s} is not darker with shadows on (ratio {d:.2})", .{ s.name, ratio });
+            if (!s.shadowed and ratio < 0.95) self.fail("{s} lost light with shadows on (ratio {d:.2})", .{ s.name, ratio });
+        }
+        if (!self.failed) std.debug.print("hero3d: shadow check ok\n", .{});
+        return if (self.failed) 1 else 0;
+    }
+
+    fn unreadable(self: *Check) u8 {
+        self.fail("cannot read the shots (a screenshot needs Metal, or a GL build)", .{});
+        return 1;
+    }
+};
+
+/// Lights `light` alone, with its shadows on or off.
+fn setLights(sim: *game.Sim, light: Light, shadows: bool) void {
+    const sun = game.byName(&sim.world, "sun") orelse return;
+    const spot = game.byName(&sim.world, "spot") orelse return;
+    const sun_light = sim.world.get(r3d.DirectionalLight, sun).?;
+    const spot_light = sim.world.get(r3d.SpotLight, spot).?;
+    sun_light.enabled = light == .sun;
+    sun_light.cast_shadows = shadows;
+    spot_light.enabled = light == .spot;
+    spot_light.cast_shadows = shadows;
+}
+
+/// Mean brightness (0..255) of the 7 x 7 pixels around (x, y).
+fn luma(img: gfx.Rgba, x: i32, y: i32) f32 {
+    var sum: f32 = 0;
+    var n: f32 = 0;
+    var j: i32 = -3;
+    while (j <= 3) : (j += 1) {
+        var i: i32 = -3;
+        while (i <= 3) : (i += 1) {
+            const xx = std.math.clamp(x + i, 0, @as(i32, @intCast(img.w)) - 1);
+            const yy = std.math.clamp(y + j, 0, @as(i32, @intCast(img.h)) - 1);
+            const o = (@as(usize, @intCast(yy)) * img.w + @as(usize, @intCast(xx))) * 4;
+            sum += 0.2126 * @as(f32, @floatFromInt(img.px[o])) + 0.7152 * @as(f32, @floatFromInt(img.px[o + 1])) + 0.0722 * @as(f32, @floatFromInt(img.px[o + 2]));
+            n += 1;
+        }
+    }
+    return sum / n;
+}

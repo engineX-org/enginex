@@ -397,6 +397,19 @@ pub fn build(b: *std.Build) !void {
         test_hero3d_render.dependOn(&live.step);
     }
 
+    // Needs a window and a GPU, so it is not part of `test`: the sun's cascaded shadows and a spot light's shadow
+    // darken the ground in screenshots taken with them on and off.
+    const test_hero3d_shadow = b.step("test-hero3d-shadow", "Rendered check of sun and spot light shadows (window and GPU)");
+    {
+        const r = b.addRunArtifact(hero3d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--shadow-check", "--lockstep" });
+        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_hero3d_shadow.dependOn(&r.step);
+    }
+
     // Needs a window and a GPU: the sky, the ambient light from it and the reflections of it show in
     // screenshots taken with the environment on and off.
     const test_hero3d_env = b.step("test-hero3d-env", "Rendered check of the sky, ambient light and reflections (window and GPU)");
