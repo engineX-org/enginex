@@ -66,6 +66,7 @@ zig build -Doptimize=ReleaseFast hero3d -- --bench=out.json --frames=600
 | `--selftest`, `--scene-check`, `--editor-ids` | The checks run by `test-hero3d`. |
 | `--point-shadow-check` | Window check that point light shadows darken the ground. |
 | `--shadow-check` | Window check that the sun's and a spot light's shadows darken the ground. |
+| `--material-check` | Window check of materials on `builtin:cube`: metal, matte, rough metal, an emissive colour and a cube without a material. |
 | `--fx-check` | Window check that ambient occlusion darkens a crease and fog tints a far block. |
 | `--aa-check` | Window check that MSAA and FXAA soften the edges of a block. |
 | `--taa-check` | Window check of temporal antialiasing, ghosting, the velocity view and the render scale. |
@@ -82,6 +83,7 @@ zig build test-hero3d-golden   # autopilot hashes against the values pinned in b
 zig build hero3d-hash          # print the hashes, to compare machines
 zig build test-hero3d-render   # window and GPU: point light shadows in screenshots
 zig build test-hero3d-shadow   # window and GPU: sun and spot light shadows in screenshots
+zig build test-hero3d-material # window and GPU: metal, matte and emissive materials on builtin cubes in screenshots
 zig build test-hero3d-fx       # window and GPU: ambient occlusion and fog in screenshots
 zig build test-hero3d-aa       # window and GPU: MSAA and FXAA in screenshots, and the editor preview
 zig build test-hero3d-taa      # window and GPU: temporal antialiasing, velocity and render scale in screenshots

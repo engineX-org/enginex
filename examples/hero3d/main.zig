@@ -8,6 +8,7 @@
 //!   zig build hero3d -- --run-frames=120                 (window, real time, with the loading frame: quits after 120 frames)
 //!   zig build hero3d -- --aa-check                       (window: MSAA and FXAA soften the edges of a block)
 //!   zig build hero3d -- --env-check                      (window: the sky, its ambient light and its reflections)
+//!   zig build hero3d -- --material-check                 (window: materials on the builtin meshes)
 //!   zig build hero3d -- --editor --editor-aa-check [--editor-aa-focus=Game]   (window: the panel preview follows the FXAA switch)
 //!   zig build hero3d -- --headless --selftest            (extraction, animation and first-frame checks)
 //!   zig build hero3d -- --headless --autopilot --seed=1 [--ticks=1800] [--workers=N]   (prints a trace)
@@ -50,6 +51,7 @@ const gfx = e.gfx;
 const point_shadow_check = @import("point_shadow_check.zig");
 const aa_check = @import("aa_check.zig");
 const env_check = @import("env_check.zig");
+const material_check = @import("material_check.zig");
 const fx_check = @import("fx_check.zig");
 const taa_check = @import("taa_check.zig");
 const fsr2_check = @import("fsr2_check.zig");
@@ -116,6 +118,7 @@ var selftest = false;
 var point_check: ?point_shadow_check.Check = null;
 var aa_checker: ?aa_check.Check = null;
 var env_checker: ?env_check.Check = null;
+var material_checker: ?material_check.Check = null;
 var fx_checker: ?fx_check.Check = null;
 var run_frames: u32 = 0;
 /// `--msaa` and `--fxaa` / `--no-fxaa`, applied to the render graph once it is running.
@@ -227,7 +230,7 @@ fn tick(_: *anyopaque, dt: f32, _: f32) void {
     if (ap) |*a| {
         a.step(sim);
         if (opt_spin) sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.yaw += dt * 0.35;
-    } else if (!selftest and point_check == null and aa_checker == null and env_checker == null and fx_checker == null and volfog_checker == null and ssr_checker == null and ssil_checker == null and shadow_checker == null) readControls();
+    } else if (!selftest and point_check == null and aa_checker == null and env_checker == null and material_checker == null and fx_checker == null and volfog_checker == null and ssr_checker == null and ssil_checker == null and shadow_checker == null) readControls();
     sim.tick(dt);
     if (ap) |*a| {
         a.after(sim);
@@ -287,6 +290,7 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
     if (point_check) |*pc| if (pc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (aa_checker) |*ac| if (ac.step(frames, tick_count)) |code| e.app.requestQuit(code);
     if (env_checker) |*ec| if (ec.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
+    if (material_checker) |*mc| if (mc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (fx_checker) |*fc| if (fc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (taa_checker) |*tc| if (tc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (fsr2_checker) |*fc| if (fc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
@@ -743,6 +747,14 @@ pub fn main(init_: std.process.Init) !void {
         env_checker = .{};
         scene_override = env_check.scene_text;
     }
+    if (hasFlag(args, "material-check")) {
+        if (headless) {
+            std.debug.print("hero3d: --material-check needs a window\n", .{});
+            std.process.exit(2);
+        }
+        material_checker = .{};
+        scene_override = material_check.scene_text;
+    }
     if (hasFlag(args, "fx-check")) {
         if (headless) {
             std.debug.print("hero3d: --fx-check needs a window\n", .{});
@@ -976,7 +988,7 @@ pub fn main(init_: std.process.Init) !void {
         .headless = headless,
         .bench = bench,
         .lockstep = hasFlag(args, "lockstep"),
-        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "shadow-check") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref") or hasFlag(args, "quality-check") or hasFlag(args, "volfog-check") or hasFlag(args, "volfog-ref") or hasFlag(args, "ssr-check") or hasFlag(args, "ssr-ref") or hasFlag(args, "ssil-check") or hasFlag(args, "ssil-ref")))
+        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "shadow-check") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "material-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref") or hasFlag(args, "quality-check") or hasFlag(args, "volfog-check") or hasFlag(args, "volfog-ref") or hasFlag(args, "ssr-check") or hasFlag(args, "ssr-ref") or hasFlag(args, "ssil-check") or hasFlag(args, "ssil-ref")))
             .{ width * @as(i32, @intCast(argInt(args, "scale", 1))), height * @as(i32, @intCast(argInt(args, "scale", 1))) }
         else
             null,
@@ -1008,6 +1020,11 @@ pub fn main(init_: std.process.Init) !void {
                 .{ .name = "materials/ssil_red.material", .text = @embedFile("materials/ssil_red.material") },
                 .{ .name = "materials/ssil_white.material", .text = @embedFile("materials/ssil_white.material") },
                 .{ .name = "materials/ssil_glow.material", .text = @embedFile("materials/ssil_glow.material") },
+                .{ .name = "materials/material_metal.material", .text = @embedFile("materials/material_metal.material") },
+                .{ .name = "materials/material_metal_rough.material", .text = @embedFile("materials/material_metal_rough.material") },
+                .{ .name = "materials/material_matte.material", .text = @embedFile("materials/material_matte.material") },
+                .{ .name = "materials/material_glow.material", .text = @embedFile("materials/material_glow.material") },
+                .{ .name = "materials/material_grey.material", .text = @embedFile("materials/material_grey.material") },
             },
             .path = if (argValue(args, "graph")) |g| g else if (ssil_graph) e.fileio.project_dir ++ "/hero3d_ssil.zon" else if (ssr_graph) e.fileio.project_dir ++ "/hero3d_ssr.zon" else if (volumetric_graph) e.fileio.project_dir ++ "/hero3d_volumetric.zon" else if (smaa_graph) e.fileio.project_dir ++ "/hero3d_smaa.zon" else if (fsr2_graph) e.fileio.project_dir ++ "/hero3d_fsr2.zon" else if (aa_graph) e.fileio.project_dir ++ "/hero3d_aa.zon" else e.fileio.project_dir ++ "/hero3d.zon",
         },
