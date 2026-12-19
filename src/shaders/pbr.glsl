@@ -96,6 +96,7 @@ layout(binding=2) uniform sys_fs_frame {
     vec4 vf_a;             // volumetric fog: 1 when its volume is bound, length, 1 / spread, number of depth slices
     vec4 vf_b;             // x: how much of the fog the sky takes (see sky.glsl)
     vec4 vf_c;             // size of a slice in texels, slices across and down the volume image
+    vec4 ssil_params;      // 1 when the indirect light of the ssil stage is bound, its intensity, 0, 0
 };
 layout(binding=3) uniform fs_material {
     vec4 base_color;       // @color
@@ -124,6 +125,7 @@ layout(binding=10) uniform texture2D sys_env_tex;
 layout(binding=11) uniform texture2D sys_brdf_tex;
 layout(binding=12) uniform texture2D sys_ao_tex;
 layout(binding=13) uniform texture2D sys_vf_tex;
+layout(binding=14) uniform texture2D sys_ssil_tex;
 layout(binding=0) uniform sampler smp;
 layout(binding=1) uniform sampler sys_fetch_smp;
 layout(binding=2) uniform sampler sys_shadow_smp;
@@ -400,7 +402,36 @@ void main() {
         color += brdf(N, V, L, albedo, metal, rough, f0, nv) * radiance;
     }
 
-    if (env_mode.x < 0.5) {
+    if (ssil_params.x > 0.5) {
+        // With the indirect light of the ssil stage: the ambient light as below, its diffuse part occluded by how
+        // open the hemisphere is (an ambient occlusion map already occludes, so the smaller of the two counts),
+        // plus the light that nearby surfaces bounce to the pixel.
+        vec4 sv = texture(sampler2D(sys_ssil_tex, sys_lut_smp), gl_FragCoord.xy * viewport.zw);
+        float open_amb = ao_params.x > 0.5 ? min(ao, sv.a) : sv.a;
+        vec3 amb_diffuse;
+        vec3 amb_spec;
+        if (env_mode.x < 0.5) {
+            float up = N.y * 0.5 + 0.5;
+            vec3 amb = mix(ambient_ground.rgb, ambient_sky.rgb, up);
+            vec3 f_amb = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(clamp(1.0 - nv, 0.0, 1.0), 5.0);
+            vec3 refl_amb = mix(ambient_ground.rgb, ambient_sky.rgb, clamp(reflect(-V, N).y * 0.5 + 0.5, 0.0, 1.0));
+            amb_diffuse = amb * albedo * (1.0 - metal);
+            amb_spec = refl_amb * f_amb * (1.0 - rough * 0.7);
+        } else {
+            vec3 diffuse = vec3(0.0);
+            if (env_mode.x < 1.5) diffuse = sh_ambient(N);
+            else if (env_mode.x < 2.5) diffuse = env_color.rgb;
+            vec2 ab = textureLod(sampler2D(sys_brdf_tex, sys_lut_smp), vec2(nv, rough), 0.0).rg;
+            vec3 spec_w = f0 * ab.x + ab.y;
+            amb_diffuse = diffuse * albedo * (1.0 - metal) * (1.0 - spec_w);
+            amb_spec = vec3(0.0);
+            if (env_mode.y > 0.0) {
+                vec3 pre = textureLod(sampler2D(sys_env_tex, sys_env_smp), sky_uv(reflect(-V, N)), rough * env_mode.z).rgb;
+                amb_spec = pre * spec_w * env_mode.y;
+            }
+        }
+        color += (amb_diffuse * open_amb + amb_spec * ao + sv.rgb * ssil_params.y * albedo * (1.0 - metal)) * occl;
+    } else if (env_mode.x < 0.5) {
         // Ambient: a sky / ground gradient, with a rough specular term.
         float up = N.y * 0.5 + 0.5;
         vec3 amb = mix(ambient_ground.rgb, ambient_sky.rgb, up);

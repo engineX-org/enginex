@@ -140,6 +140,22 @@ pub const Environment = struct {
     /// Traces at half the size of the picture and upsamples the result.
     ssr_half_resolution: bool = false,
 
+    /// Screen space indirect lighting in a graph with an `ssil` stage (see `ssil.zig`): one bounce of
+    /// diffuse light from what the camera sees, added to the ambient light of the opaque meshes. Nearby
+    /// geometry also occludes the environment's ambient light, as in Godot 4's SSIL.
+    ssil: bool = false,
+    /// Metres around a pixel that bounce light reaches it from.
+    ssil_radius: f32 = 5.0,
+    /// Scales the bounced light. Above 1 the bounce can feed on itself in an enclosed room, which the
+    /// stage bounds by clamping the brightness it takes from the picture.
+    ssil_intensity: f32 = 1.0,
+    /// 0 to 1: how much the denoise keeps edges. Higher takes fewer neighbours across a change of depth.
+    ssil_sharpness: f32 = 0.98,
+    /// 0 to 8: how much the denoise rejects neighbours whose surface faces another way. 0 ignores normals.
+    ssil_normal_rejection: f32 = 1.0,
+    /// Computes the light at half the size of the picture and upsamples it.
+    ssil_half_resolution: bool = false,
+
     pub const scene_hints = .{
         .energy = .{ .min = 0, .max = 8, .step = 0.02 },
         .zenith = .{ .when = .{ .sky = .{.procedural} } },
@@ -167,6 +183,11 @@ pub const Environment = struct {
         .ssr_depth_tolerance = .{ .min = 0.01, .max = 5, .step = 0.01, .when = .{ .ssr = .{true} } },
         .ssr_roughness_cutoff = .{ .min = 0.05, .max = 1, .step = 0.01, .when = .{ .ssr = .{true} } },
         .ssr_half_resolution = .{ .when = .{ .ssr = .{true} } },
+        .ssil_radius = .{ .min = 0.1, .max = 50, .step = 0.05, .when = .{ .ssil = .{true} } },
+        .ssil_intensity = .{ .min = 0, .max = 8, .step = 0.01, .when = .{ .ssil = .{true} } },
+        .ssil_sharpness = .{ .min = 0, .max = 1, .step = 0.005, .when = .{ .ssil = .{true} } },
+        .ssil_normal_rejection = .{ .min = 0, .max = 8, .step = 0.05, .when = .{ .ssil = .{true} } },
+        .ssil_half_resolution = .{ .when = .{ .ssil = .{true} } },
         .volumetric_fog_density = .{ .min = 0, .max = 2, .step = 0.001, .when = .{ .volumetric_fog = .{true} } },
         .volumetric_fog_albedo = .{ .when = .{ .volumetric_fog = .{true} } },
         .volumetric_fog_emission = .{ .when = .{ .volumetric_fog = .{true} } },
