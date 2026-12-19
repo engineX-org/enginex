@@ -1,0 +1,110 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "floor",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, -0.2, 0 }, .scale = .{ 60, 0.2, 60 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/ssil_white.material", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 2,
+            .name = "hero",
+            .prefab = "prefabs/hero.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 200, 0, 200 } },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "orbit camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 1.7, 6 } },
+                .Camera3D = .{ .fov_deg = 55, .far = 160, .priority = 1 },
+                .ThirdPersonOrbit = .{ .target = 9, .pivot_offset = .{ 0, 0, 0 }, .pitch = 0.2, .distance = 9, .collision_radius = 0.2 },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "first person camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 1.6, 3 } },
+                .Camera3D = .{ .fov_deg = 55, .far = 160, .priority = 2, .enabled = false },
+                .FirstPerson = .{ .target = 9, .eye_offset = .{ 0, 2.2, 9 } },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "wall red",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 0, -4.2 }, .scale = .{ 14, 3.2, 0.4 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/ssil_red.material" },
+            },
+        },
+        .{
+            .id = 6,
+            .name = "environment",
+            .components = .{
+                .Environment = .{
+                    .zenith = "6e8bb3",
+                    .horizon = "8ea3bd",
+                    .ground = "3a3d44",
+                    .sun_size_deg = 0,
+                    .ambient = .sky,
+                    .reflections = true,
+                    .ssil = true,
+                    .ssil_radius = 2.5,
+                },
+            },
+        },
+        .{
+            .id = 8,
+            .name = "sun",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot = .{ -0.3377, -0.3095, 0, 0.8889 } },
+                .DirectionalLight = .{ .color = "ffffff", .intensity = 3, .shadow_distance = 60 },
+            },
+        },
+        .{
+            .id = 9,
+            .name = "focus",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 0.8, -3 } },
+            },
+        },
+        .{
+            .id = 10,
+            .name = "wall lit",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 2.6, -100, -1 }, .scale = .{ 0.3, 3, 5 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/ssil_white.material" },
+            },
+        },
+        .{
+            .id = 11,
+            .name = "wall dark",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -2.6, -100, -1 }, .scale = .{ 0.3, 3, 5 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/ssil_white.material" },
+            },
+        },
+        .{
+            .id = 12,
+            .name = "pillar red",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, -100, -2.5 }, .scale = .{ 0.3, 2, 0.3 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/ssil_glow.material" },
+            },
+        },
+        .{
+            .id = 13,
+            .name = "metal",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 2.5, 0.02, -3.2 }, .scale = .{ 2, 0.04, 1.2 } },
+                .MeshRenderer = .{ .mesh = "props/mirror_cube.glb", .cast_shadows = false },
+            },
+        },
+    },
+}

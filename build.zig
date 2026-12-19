@@ -549,6 +549,28 @@ pub fn build(b: *std.Build) !void {
         }
     }
 
+    // Needs a window and a GPU: with the indirect light off, or the stage off, the picture is the one of the graph
+    // without the stage to the byte; a white floor takes the red of a lit wall beside it, and not beyond the radius;
+    // a white wall in the shade takes the light of the lit one opposite; the picture does not grow over 120 frames; an
+    // open floor, a metal slab and a still camera do not change or flicker; a moving camera keeps the bounce and
+    // a reset or a camera cut drops it; half size, TAA, a render scale and FSR2 show it. The first run takes the
+    // reference shot with the default graph, the second compares against it.
+    const test_hero3d_ssil = b.step("test-hero3d-ssil", "Rendered check of screen space indirect lighting (window and GPU)");
+    {
+        var prev_ssil: ?*std.Build.Step = null;
+        for ([_][]const u8{ "--ssil-ref", "--ssil-check" }) |flag| {
+            const r = b.addRunArtifact(hero3d.exe);
+            r.setCwd(b.path("."));
+            r.addArgs(&.{ flag, "--lockstep" });
+            if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+            r.has_side_effects = true;
+            r.expectExitCode(0);
+            if (prev_ssil) |p| r.step.dependOn(p);
+            prev_ssil = &r.step;
+            test_hero3d_ssil.dependOn(&r.step);
+        }
+    }
+
     // The `enginex` command line: `zig build init -- --2d my_game`, or `zig build install` and put
     // zig-out/bin on the PATH for `enginex init --2d my_game`.
     const cli = b.addExecutable(.{ .name = "enginex", .root_module = b.createModule(.{

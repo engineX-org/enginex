@@ -33,6 +33,10 @@
 //! with --ssr-steps=<n>, --ssr-half (half resolution) and --ssr-off (the stage in the graph, the Environment off): loads hero3d_ssr.zon;
 //! --ssr-no-stage has the same pools and view with hero3d.zon (the baseline of a benchmark)
 //! --ssr-check, with --ssr-ref for its reference shot (the rendered check of the reflections, window and GPU)
+//! --ssil (screen space indirect lighting: a red wall and a shaded return wall beside the arch, and the scene's Environment asks for it)
+//! with --ssil-radius=<m>, --ssil-intensity=<f>, --ssil-half (half resolution) and --ssil-off (the stage in the graph, the Environment off):
+//! loads hero3d_ssil.zon; --ssil-no-stage has the same walls and view with hero3d.zon (the baseline of a benchmark)
+//! --ssil-check, with --ssil-ref for its reference shot (the rendered check of the indirect light, window and GPU)
 //! --quality-check (gfx.setAntialiasing and gfx.setUpscaler through every mode on the default graph, window and GPU)
 //! The assets are in `assets/` next to this file. `--assets=<folder>` or the HERO3D_ART environment variable
 //! points at another folder.
@@ -53,6 +57,7 @@ const smaa_check = @import("smaa_check.zig");
 const quality_check = @import("quality_check.zig");
 const volfog_check = @import("volfog_check.zig");
 const ssr_check = @import("ssr_check.zig");
+const ssil_check = @import("ssil_check.zig");
 const editor_aa_check = @import("editor_aa_check.zig");
 var editor_aa: editor_aa_check.Check = .{};
 const prof = e.profiler;
@@ -137,6 +142,7 @@ var smaa_ref_checker: ?smaa_check.Reference = null;
 var quality_checker: ?quality_check.Check = null;
 var volfog_checker: ?volfog_check.Check = null;
 var ssr_checker: ?ssr_check.Check = null;
+var ssil_checker: ?ssil_check.Check = null;
 var self_failed = false;
 var scene_override: ?[:0]const u8 = null;
 var start_fp = false;
@@ -219,7 +225,7 @@ fn tick(_: *anyopaque, dt: f32, _: f32) void {
     if (ap) |*a| {
         a.step(sim);
         if (opt_spin) sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.yaw += dt * 0.35;
-    } else if (!selftest and point_check == null and aa_checker == null and env_checker == null and fx_checker == null and volfog_checker == null and ssr_checker == null) readControls();
+    } else if (!selftest and point_check == null and aa_checker == null and env_checker == null and fx_checker == null and volfog_checker == null and ssr_checker == null and ssil_checker == null) readControls();
     sim.tick(dt);
     if (ap) |*a| {
         a.after(sim);
@@ -287,6 +293,7 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
     if (quality_checker) |*qc| if (qc.step(frames, tick_count)) |code| e.app.requestQuit(code);
     if (volfog_checker) |*vc| if (vc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (ssr_checker) |*sc| if (sc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
+    if (ssil_checker) |*sc| if (sc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (shot_path) |p| {
         // A shot waits for the simulation, not for a frame count: frames can outrun ticks at launch.
         if (shot_frame_at == 0 and tick_count >= shot_tick and frames > 2) {
@@ -386,6 +393,14 @@ var ssr_demo = false;
 var opt_ssr_off = false;
 var opt_ssr_half = false;
 var opt_ssr_steps: ?u32 = null;
+/// `--ssil`: hero3d_ssil.zon, two walls, and the scene's Environment asks for screen space indirect lighting.
+var ssil_graph = false;
+/// The walls and the view of `--ssil`, whether or not the graph has the stage.
+var ssil_demo = false;
+var opt_ssil_off = false;
+var opt_ssil_half = false;
+var opt_ssil_radius: ?f32 = null;
+var opt_ssil_intensity: ?f32 = null;
 
 fn applyEffectFlags() void {
     if (opt_no_ssao) if (gfx.graphHost()) |h| for (h.parsed.graph.passes, 0..) |p, i| {
@@ -393,6 +408,7 @@ fn applyEffectFlags() void {
     };
     if (volumetric_graph and volfog_checker == null) volumetricDemo();
     if (ssr_demo and ssr_checker == null) ssrDemo();
+    if (ssil_demo and ssil_checker == null) ssilDemo();
     if (opt_no_fog) if (game.byName(&sim.world, "environment")) |ent| {
         if (sim.world.get(r3d.Environment, ent)) |env| env.fog = false;
     };
@@ -449,6 +465,32 @@ fn ssrDemo() void {
     _ = sim.world.spawn(.{
         tr.Transform3D{ .pos = Vec3.v(3.3, 0.015, -4.4), .scale = Vec3.v(6.5, 0.03, 7.6) },
         r3d.MeshRenderer{ .mesh = "builtin:cube", .material = "materials/pool_satin.material", .cast_shadows = false },
+    });
+}
+
+/// `--ssil`: a red wall behind the hero in full sun, a pale floor in front of it and a pale wall at its left end in the
+/// shade, so the floor and the shaded wall take the red light the wall bounces. The scene file stays as it is.
+fn ssilDemo() void {
+    if (game.byName(&sim.world, "environment")) |ent| {
+        if (sim.world.get(r3d.Environment, ent)) |env| {
+            env.ssil = !opt_ssil_off;
+            env.ssil_half_resolution = opt_ssil_half;
+            if (opt_ssil_radius) |r| env.ssil_radius = r;
+            if (opt_ssil_intensity) |k| env.ssil_intensity = k;
+        }
+    }
+    const white = "materials/ssil_white.material";
+    _ = sim.world.spawn(.{
+        tr.Transform3D{ .pos = Vec3.v(-2.5, 0, -5.6), .scale = Vec3.v(7, 3, 0.3) },
+        r3d.MeshRenderer{ .mesh = "builtin:cube", .material = "materials/ssil_red.material" },
+    });
+    _ = sim.world.spawn(.{
+        tr.Transform3D{ .pos = Vec3.v(-5.85, 0, -3.4), .scale = Vec3.v(0.3, 3, 4.6) },
+        r3d.MeshRenderer{ .mesh = "builtin:cube", .material = white },
+    });
+    _ = sim.world.spawn(.{
+        tr.Transform3D{ .pos = Vec3.v(-2.5, 0, -3.3), .scale = Vec3.v(7, 0.03, 4.4) },
+        r3d.MeshRenderer{ .mesh = "builtin:cube", .material = white, .cast_shadows = false },
     });
 }
 
@@ -797,6 +839,29 @@ pub fn main(init_: std.process.Init) !void {
         ssr_checker = .{};
         scene_override = ssr_check.scene_text;
     }
+    if (hasFlag(args, "ssil-check")) {
+        if (headless) {
+            std.debug.print("hero3d: --ssil-check needs a window\n", .{});
+            std.process.exit(2);
+        }
+        ssil_checker = .{};
+        scene_override = ssil_check.scene_text;
+    }
+    if (hasFlag(args, "ssil-ref")) {
+        if (headless) {
+            std.debug.print("hero3d: --ssil-ref needs a window\n", .{});
+            std.process.exit(2);
+        }
+        ssil_checker = .{ .ref = true };
+        scene_override = ssil_check.scene_text;
+    }
+    opt_ssil_off = hasFlag(args, "ssil-off");
+    opt_ssil_half = hasFlag(args, "ssil-half");
+    opt_ssil_radius = argFloat(args, "ssil-radius");
+    opt_ssil_intensity = argFloat(args, "ssil-intensity");
+    const ssil_no_stage = hasFlag(args, "ssil-no-stage");
+    ssil_demo = hasFlag(args, "ssil") or ssil_no_stage or opt_ssil_off or opt_ssil_half or opt_ssil_radius != null or opt_ssil_intensity != null;
+    ssil_graph = (ssil_demo and !ssil_no_stage) or (ssil_checker != null and !ssil_checker.?.ref);
     if (hasFlag(args, "ssr-ref")) {
         if (headless) {
             std.debug.print("hero3d: --ssr-ref needs a window\n", .{});
@@ -870,6 +935,13 @@ pub fn main(init_: std.process.Init) !void {
         if (argFloat(args, "distance") == null) orbit.distance = 5.2;
         if (argValue(args, "hero-at") == null) sim.world.get(tr.Transform3D, sim.hero).?.pos = Vec3.v(-1.2, 0, -1.8);
     }
+    if (ssil_demo and ssil_checker == null) {
+        // The demo's view: the hero stands before the red wall and the camera looks at it and the shaded wall.
+        const orbit = sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?;
+        if (argFloat(args, "pitch") == null) orbit.pitch = 0.26;
+        if (argFloat(args, "distance") == null) orbit.distance = 6.5;
+        if (argValue(args, "hero-at") == null) sim.world.get(tr.Transform3D, sim.hero).?.pos = Vec3.v(-2.8, 0, -2.2);
+    }
     // In a headless run models load and the first view exists before anything is drawn; a windowed run
     // has no GPU yet here, so its models load in the first tick (after a loading frame).
     if (headless) {
@@ -893,7 +965,7 @@ pub fn main(init_: std.process.Init) !void {
         .headless = headless,
         .bench = bench,
         .lockstep = hasFlag(args, "lockstep"),
-        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref") or hasFlag(args, "quality-check") or hasFlag(args, "volfog-check") or hasFlag(args, "volfog-ref") or hasFlag(args, "ssr-check") or hasFlag(args, "ssr-ref")))
+        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref") or hasFlag(args, "quality-check") or hasFlag(args, "volfog-check") or hasFlag(args, "volfog-ref") or hasFlag(args, "ssr-check") or hasFlag(args, "ssr-ref") or hasFlag(args, "ssil-check") or hasFlag(args, "ssil-ref")))
             .{ width * @as(i32, @intCast(argInt(args, "scale", 1))), height * @as(i32, @intCast(argInt(args, "scale", 1))) }
         else
             null,
@@ -905,8 +977,8 @@ pub fn main(init_: std.process.Init) !void {
         .vsync = !hasFlag(args, "no-vsync"),
         .unthrottled = hasFlag(args, "unthrottled"),
         .render_graph = .{
-            .name = if (ssr_graph) "hero3d_ssr.zon" else if (volumetric_graph) "hero3d_volumetric.zon" else if (smaa_graph) "hero3d_smaa.zon" else if (fsr2_graph) "hero3d_fsr2.zon" else if (aa_graph) "hero3d_aa.zon" else "hero3d.zon",
-            .embedded = if (ssr_graph) @embedFile("hero3d_ssr.zon") else if (volumetric_graph) @embedFile("hero3d_volumetric.zon") else if (smaa_graph) @embedFile("hero3d_smaa.zon") else if (fsr2_graph) @embedFile("hero3d_fsr2.zon") else if (aa_graph) @embedFile("hero3d_aa.zon") else @embedFile("hero3d.zon"),
+            .name = if (ssil_graph) "hero3d_ssil.zon" else if (ssr_graph) "hero3d_ssr.zon" else if (volumetric_graph) "hero3d_volumetric.zon" else if (smaa_graph) "hero3d_smaa.zon" else if (fsr2_graph) "hero3d_fsr2.zon" else if (aa_graph) "hero3d_aa.zon" else "hero3d.zon",
+            .embedded = if (ssil_graph) @embedFile("hero3d_ssil.zon") else if (ssr_graph) @embedFile("hero3d_ssr.zon") else if (volumetric_graph) @embedFile("hero3d_volumetric.zon") else if (smaa_graph) @embedFile("hero3d_smaa.zon") else if (fsr2_graph) @embedFile("hero3d_fsr2.zon") else if (aa_graph) @embedFile("hero3d_aa.zon") else @embedFile("hero3d.zon"),
             .materials = &.{
                 .{ .name = "materials/taa.material", .text = @embedFile("materials/taa.material") },
                 .{ .name = "materials/resample.material", .text = @embedFile("materials/resample.material") },
@@ -922,8 +994,11 @@ pub fn main(init_: std.process.Init) !void {
                 .{ .name = "materials/ssr_rough.material", .text = @embedFile("materials/ssr_rough.material") },
                 .{ .name = "materials/ssr_glow.material", .text = @embedFile("materials/ssr_glow.material") },
                 .{ .name = "materials/ssr_white.material", .text = @embedFile("materials/ssr_white.material") },
+                .{ .name = "materials/ssil_red.material", .text = @embedFile("materials/ssil_red.material") },
+                .{ .name = "materials/ssil_white.material", .text = @embedFile("materials/ssil_white.material") },
+                .{ .name = "materials/ssil_glow.material", .text = @embedFile("materials/ssil_glow.material") },
             },
-            .path = if (argValue(args, "graph")) |g| g else if (ssr_graph) e.fileio.project_dir ++ "/hero3d_ssr.zon" else if (volumetric_graph) e.fileio.project_dir ++ "/hero3d_volumetric.zon" else if (smaa_graph) e.fileio.project_dir ++ "/hero3d_smaa.zon" else if (fsr2_graph) e.fileio.project_dir ++ "/hero3d_fsr2.zon" else if (aa_graph) e.fileio.project_dir ++ "/hero3d_aa.zon" else e.fileio.project_dir ++ "/hero3d.zon",
+            .path = if (argValue(args, "graph")) |g| g else if (ssil_graph) e.fileio.project_dir ++ "/hero3d_ssil.zon" else if (ssr_graph) e.fileio.project_dir ++ "/hero3d_ssr.zon" else if (volumetric_graph) e.fileio.project_dir ++ "/hero3d_volumetric.zon" else if (smaa_graph) e.fileio.project_dir ++ "/hero3d_smaa.zon" else if (fsr2_graph) e.fileio.project_dir ++ "/hero3d_fsr2.zon" else if (aa_graph) e.fileio.project_dir ++ "/hero3d_aa.zon" else e.fileio.project_dir ++ "/hero3d.zon",
         },
     };
     if (comptime e.build_options.editor) {
