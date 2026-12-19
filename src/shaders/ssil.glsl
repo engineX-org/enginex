@@ -24,9 +24,7 @@ void main() {
 @end
 
 @block common
-// `gl` is 1 on OpenGL, where the depth buffer holds the clip space z (0 to 1) as 0.5 to 1.
-float lin_depth(float d, float gl) {
-    if (gl > 0.5) d = d * 2.0 - 1.0;
+float lin_depth(float d) {
     return cam.x * cam.y / (cam.y - d * (cam.y - cam.x));
 }
 
@@ -73,7 +71,6 @@ layout(binding=1) uniform ssil_geo_params {
     vec4 proj;             // P00, P11, P20, P21 of the projection the scene was drawn with (jitter included)
     vec4 cam;              // near, far, 1 when targets have their origin bottom left, 0
     vec4 size;             // width, height, 1 / width, 1 / height of the scene
-    vec4 misc;             // 1 when the depth buffer is OpenGL's, 0, 0, 0
 };
 layout(binding=0) uniform texture2D geo_depth;
 layout(binding=0) uniform sampler geo_smp;
@@ -84,7 +81,7 @@ out vec4 frag_color;
 @include_block common
 
 float view_t(ivec2 p) {
-    return lin_depth(texelFetch(sampler2D(geo_depth, geo_smp), p, 0).r, misc.x);
+    return lin_depth(texelFetch(sampler2D(geo_depth, geo_smp), p, 0).r);
 }
 
 vec3 pos_at(ivec2 p, float t) {
@@ -134,7 +131,6 @@ layout(binding=1) uniform ssil_trace_params {
     vec4 m0;               // rows of the matrix from this frame's view space to last frame's
     vec4 m1;
     vec4 m2;
-    vec4 misc;             // 1 when the depth buffer is OpenGL's, 0, 0, 0
 };
 layout(binding=0) uniform texture2D tr_depth;
 layout(binding=1) uniform texture2D tr_geo;
@@ -157,7 +153,7 @@ void main() {
     ivec2 fp = clamp(wp * int(work.z + 0.5), ivec2(0), isz - 1);
     float d0 = texelFetch(sampler2D(tr_depth, tr_fetch), fp, 0).r;
     if (d0 >= 1.0) return;
-    float t0 = lin_depth(d0, misc.x);
+    float t0 = lin_depth(d0);
     vec3 pos = view_pos(ndc_of_uv((vec2(wp) + 0.5) / work.xy), t0);
     vec4 g0 = texelFetch(sampler2D(tr_geo, tr_fetch), fp, 0);
     vec3 n = oct_decode(g0.xy);
@@ -189,7 +185,7 @@ void main() {
         float ds = texelFetch(sampler2D(tr_depth, tr_fetch), sp, 0).r;
         // The sky is open: it is neither a surface that bounces light nor one that occludes.
         if (ds >= 1.0) continue;
-        float ts = lin_depth(ds, misc.x);
+        float ts = lin_depth(ds);
         // Most points are in front of what the depth shows: the rest fetch the geometry of the pixel.
         if (st - ts < bias + 0.003 * ts) continue;
         vec4 gs = texelFetch(sampler2D(tr_geo, tr_fetch), sp, 0);

@@ -6,6 +6,7 @@
 // textures (base_tex is sRGB, the others are linear: normal_tex in OpenGL convention, orm_tex has
 // occlusion in R, roughness in G, metalness in B).
 @vs vs_static
+@glsl_options fixup_clipspace
 layout(binding=0) uniform sys_vs_frame { mat4 view_proj; };
 layout(location=0) in vec3 pos;
 layout(location=1) in vec3 normal;
@@ -30,6 +31,7 @@ void main() {
 @end
 
 @vs vs_skinned
+@glsl_options fixup_clipspace
 layout(binding=0) uniform sys_vs_frame { mat4 view_proj; };
 layout(binding=1) uniform sys_vs_skin { vec4 bones[192]; };
 layout(location=0) in vec3 pos;

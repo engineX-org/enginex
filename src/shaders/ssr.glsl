@@ -12,6 +12,7 @@
 // ssr_copy    The scene as it is.
 
 @vs vs_g_static
+@glsl_options fixup_clipspace
 layout(binding=0) uniform sys_vs_frame { mat4 view_proj; };
 layout(location=0) in vec3 pos;
 layout(location=1) in vec3 normal;
@@ -36,6 +37,7 @@ void main() {
 @end
 
 @vs vs_g_skinned
+@glsl_options fixup_clipspace
 layout(binding=0) uniform sys_vs_frame { mat4 view_proj; };
 layout(binding=1) uniform sys_vs_skin { vec4 bones[192]; };
 layout(location=0) in vec3 pos;

@@ -5,6 +5,7 @@
 // skinned mesh, from its last bone palette. The sky gets the motion of the camera turning alone.
 // Instances: rows of the 3x4 world matrix, as in depth.glsl, this frame in 1 to 3 and last frame in 4 to 6.
 @vs vs_static
+@glsl_options fixup_clipspace
 layout(binding=0) uniform sys_vs_frame { mat4 view_proj; mat4 cur_vp; mat4 prev_vp; };
 layout(location=0) in vec3 pos;
 layout(location=1) in vec4 inst0;
@@ -28,6 +29,7 @@ void main() {
 @end
 
 @vs vs_skinned
+@glsl_options fixup_clipspace
 layout(binding=0) uniform sys_vs_frame { mat4 view_proj; mat4 cur_vp; mat4 prev_vp; };
 layout(binding=1) uniform sys_vs_skin { vec4 bones[192]; };
 layout(binding=2) uniform sys_vs_skin_prev { vec4 prev_bones[192]; };
