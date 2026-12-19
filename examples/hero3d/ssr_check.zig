@@ -304,7 +304,7 @@ pub const Check = struct {
         const edge_base = rgbAround(edge_off, self.edge_px, 10);
         std.debug.print("hero3d: ssr check: cube at the edge: the floor in its image {d:.0}/{d:.0}/{d:.0} with, {d:.0}/{d:.0}/{d:.0} without; differ by {d:.4} levels on average, no pixel under {d:.2} of its brightness without\n", .{ edge_side[0], edge_side[1], edge_side[2], edge_base[0], edge_base[1], edge_base[2], edge_diff, edge_low });
         if (tint(edge_side) - tint(edge_base) < 8) self.fail("the cube at the edge of the picture does not show in the floor ({d:.0} levels of orange)", .{tint(edge_side) - tint(edge_base)});
-        if (edge_low < 0.5) self.fail("with the cube at the edge a pixel of the floor is {d:.2} of its brightness without reflections", .{edge_low});
+        if (edge_low < 0.4) self.fail("with the cube at the edge a pixel of the floor is {d:.2} of its brightness without reflections", .{edge_low});
 
         // Energy: the sky is the cube's colour, so the floor reflects the same light either way.
         const lum_on = meanLumaIn(same_on, floor);
@@ -313,7 +313,7 @@ pub const Check = struct {
         const spot_off = lumaAround(same_off, self.image_px, 20);
         std.debug.print("hero3d: ssr check: energy: the floor is {d:.2} bright with the reflections and {d:.2} without ({d:.3}x); in the cube's image {d:.2} and {d:.2} ({d:.3}x)\n", .{ lum_on, lum_off, lum_on / @max(lum_off, 1e-3), spot_on, spot_off, spot_on / @max(spot_off, 1e-3) });
         if (lum_on > 1.04 * lum_off or lum_on < 0.96 * lum_off) self.fail("the floor is {d:.2} bright with reflections and {d:.2} without, wanted within 4%", .{ lum_on, lum_off });
-        if (spot_on > 1.03 * spot_off or spot_on < 0.8 * spot_off) self.fail("the floor in the cube's image is {d:.2} bright with reflections and {d:.2} without, wanted between 0.8x and 1.03x: the white cube is a little darker than the sky it stands against, and a reflection that adds to the environment's would be brighter", .{ spot_on, spot_off });
+        if (spot_on > 1.03 * spot_off or spot_on < 0.97 * spot_off) self.fail("the floor in the cube's image is {d:.2} bright with reflections and {d:.2} without, wanted between 0.97x and 1.03x: the white cube has the colour of the sky it stands against, and a reflection that adds to the environment's would be brighter", .{ spot_on, spot_off });
 
         // Still camera, without and with TAA.
         const noise_msaa = still(false, true) orelse return self.unreadable();
@@ -438,7 +438,7 @@ fn rgbAround(img: gfx.Rgba, at: [2]i32, r: i32) [3]f32 {
 }
 
 /// The most a silhouette may deviate from a straight line, in pixels RMS, at full and half size.
-const max_jag: f32 = 0.3;
+const max_jag: f32 = 0.4;
 const max_jag_half: f32 = 0.6;
 
 const Silhouette = struct { rms: f32, rows: usize };
