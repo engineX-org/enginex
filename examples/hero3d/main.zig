@@ -58,6 +58,7 @@ const quality_check = @import("quality_check.zig");
 const volfog_check = @import("volfog_check.zig");
 const ssr_check = @import("ssr_check.zig");
 const ssil_check = @import("ssil_check.zig");
+const shadow_check = @import("shadow_check.zig");
 const editor_aa_check = @import("editor_aa_check.zig");
 var editor_aa: editor_aa_check.Check = .{};
 const prof = e.profiler;
@@ -143,6 +144,7 @@ var quality_checker: ?quality_check.Check = null;
 var volfog_checker: ?volfog_check.Check = null;
 var ssr_checker: ?ssr_check.Check = null;
 var ssil_checker: ?ssil_check.Check = null;
+var shadow_checker: ?shadow_check.Check = null;
 var self_failed = false;
 var scene_override: ?[:0]const u8 = null;
 var start_fp = false;
@@ -225,7 +227,7 @@ fn tick(_: *anyopaque, dt: f32, _: f32) void {
     if (ap) |*a| {
         a.step(sim);
         if (opt_spin) sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.yaw += dt * 0.35;
-    } else if (!selftest and point_check == null and aa_checker == null and env_checker == null and fx_checker == null and volfog_checker == null and ssr_checker == null and ssil_checker == null) readControls();
+    } else if (!selftest and point_check == null and aa_checker == null and env_checker == null and fx_checker == null and volfog_checker == null and ssr_checker == null and ssil_checker == null and shadow_checker == null) readControls();
     sim.tick(dt);
     if (ap) |*a| {
         a.after(sim);
@@ -294,6 +296,7 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
     if (volfog_checker) |*vc| if (vc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (ssr_checker) |*sc| if (sc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (ssil_checker) |*sc| if (sc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
+    if (shadow_checker) |*hc| if (hc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (shot_path) |p| {
         // A shot waits for the simulation, not for a frame count: frames can outrun ticks at launch.
         if (shot_frame_at == 0 and tick_count >= shot_tick and frames > 2) {
@@ -715,6 +718,14 @@ pub fn main(init_: std.process.Init) !void {
         point_check = .{};
         scene_override = point_shadow_check.scene_text;
     }
+    if (hasFlag(args, "shadow-check")) {
+        if (headless) {
+            std.debug.print("hero3d: --shadow-check needs a window\n", .{});
+            std.process.exit(2);
+        }
+        shadow_checker = .{};
+        scene_override = shadow_check.scene_text;
+    }
     run_frames = @intCast(argInt(args, "run-frames", 0));
     if (hasFlag(args, "aa-check")) {
         if (headless) {
@@ -965,7 +976,7 @@ pub fn main(init_: std.process.Init) !void {
         .headless = headless,
         .bench = bench,
         .lockstep = hasFlag(args, "lockstep"),
-        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref") or hasFlag(args, "quality-check") or hasFlag(args, "volfog-check") or hasFlag(args, "volfog-ref") or hasFlag(args, "ssr-check") or hasFlag(args, "ssr-ref") or hasFlag(args, "ssil-check") or hasFlag(args, "ssil-ref")))
+        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "shadow-check") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref") or hasFlag(args, "quality-check") or hasFlag(args, "volfog-check") or hasFlag(args, "volfog-ref") or hasFlag(args, "ssr-check") or hasFlag(args, "ssr-ref") or hasFlag(args, "ssil-check") or hasFlag(args, "ssil-ref")))
             .{ width * @as(i32, @intCast(argInt(args, "scale", 1))), height * @as(i32, @intCast(argInt(args, "scale", 1))) }
         else
             null,
