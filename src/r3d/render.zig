@@ -1414,15 +1414,18 @@ fn fieldDefault(ed: *const fxm.EffectDesc, name: []const u8) [4]f32 {
     return .{ 1, 1, 1, 1 };
 }
 
-fn materialBlock(ed: *const fxm.EffectDesc, prim: assets.Prim) shd_pbr.FsMaterial {
+/// The parameters of the draw's effect times the factors of the primitive's material, or, for a draw
+/// without a material of its own (`bare`), times the primitive's bare look.
+fn materialBlock(ed: *const fxm.EffectDesc, prim: assets.Prim, bare: bool) shd_pbr.FsMaterial {
     var out = std.mem.zeroes(shd_pbr.FsMaterial);
+    const base_color = if (bare) prim.bare.base_color else prim.base_color;
     const bc = fieldDefault(ed, "base_color");
-    out.base_color = .{ prim.base_color[0] * bc[0], prim.base_color[1] * bc[1], prim.base_color[2] * bc[2], prim.base_color[3] * bc[3] };
+    out.base_color = .{ base_color[0] * bc[0], base_color[1] * bc[1], base_color[2] * bc[2], base_color[3] * bc[3] };
     const em = fieldDefault(ed, "emissive");
     out.emissive = .{ prim.emissive[0] + em[0], prim.emissive[1] + em[1], prim.emissive[2] + em[2] };
     out.emissive_strength = fieldDefault(ed, "emissive_strength")[0];
-    out.metallic = prim.metallic * fieldDefault(ed, "metallic")[0];
-    out.roughness = prim.roughness * fieldDefault(ed, "roughness")[0];
+    out.metallic = (if (bare) prim.bare.metallic else prim.metallic) * fieldDefault(ed, "metallic")[0];
+    out.roughness = (if (bare) prim.bare.roughness else prim.roughness) * fieldDefault(ed, "roughness")[0];
     out.normal_scale = prim.normal_scale * fieldDefault(ed, "normal_scale")[0];
     out.occlusion = fieldDefault(ed, "occlusion")[0];
     return out;
@@ -1784,7 +1787,7 @@ fn runMeshPass(plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2]*const DrawLi
         bind.views[shd_pbr.VIEW_base_tex] = prim.views[0];
         bind.views[shd_pbr.VIEW_normal_tex] = prim.views[1];
         bind.views[shd_pbr.VIEW_orm_tex] = prim.views[2];
-        bind.views[shd_pbr.VIEW_emissive_tex] = prim.views[3];
+        bind.views[shd_pbr.VIEW_emissive_tex] = if (it.effect == no_effect) prim.bare.emissive_view else prim.views[3];
         for (ed.textures) |ts| if (ts.fixed.len > 0) {
             bind.views[ts.view] = assets.fileTexture(ts.fixed, ts.view == shd_pbr.VIEW_base_tex or ts.view == shd_pbr.VIEW_emissive_tex);
         };
@@ -1811,7 +1814,7 @@ fn runMeshPass(plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2]*const DrawLi
         bind.samplers[shd_pbr.SMP_sys_fetch_smp] = gpu.smp_fetch;
         bind.samplers[shd_pbr.SMP_sys_shadow_smp] = gpu.smp_shadow;
         sg.applyBindings(bind);
-        const mb = materialBlock(ed, prim);
+        const mb = materialBlock(ed, prim, it.effect == no_effect);
         sg.applyUniforms(shd_pbr.UB_fs_material, sg.asRange(&mb));
         var draw_block = std.mem.zeroes(shd_pbr.SysFsDraw);
         draw_block.draw = .{ prim.alpha_cutoff, dim, 0, 0 };
@@ -1977,7 +1980,7 @@ fn runSsrPass(plan: *const pl.Plan, ss: pl.Scene3DStep, enabled: bool) void {
         bind.samplers[shd_ssr.SMP_g_lut_smp] = ibl.lutSampler();
         bind.samplers[shd_ssr.SMP_g_vf_smp] = volfog.lookupSampler();
         sg.applyBindings(bind);
-        const mb = materialBlock(ed, prim);
+        const mb = materialBlock(ed, prim, it.effect == no_effect);
         comptime std.debug.assert(@sizeOf(@TypeOf(mb)) == @sizeOf(shd_ssr.FsMaterial));
         sg.applyUniforms(shd_ssr.UB_fs_material, sg.asRange(&mb));
         var draw_block = std.mem.zeroes(shd_ssr.SsrGDraw);

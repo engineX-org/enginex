@@ -47,6 +47,16 @@ pub const Prim = struct {
     blend: bool,
     /// Textures: base colour (sRGB), normal, occlusion-roughness-metalness, emissive.
     views: [4]sg.View,
+    /// What a draw without a material of its own uses instead of the factors and the emissive texture above.
+    bare: Bare,
+};
+
+/// The surface of a `Prim` as a draw without a material of its own shows it.
+pub const Bare = struct {
+    base_color: [4]f32,
+    metallic: f32,
+    roughness: f32,
+    emissive_view: sg.View,
 };
 
 pub const MeshGpu = struct {
@@ -226,6 +236,7 @@ fn buildPrims(a: *Asset) LoadError!void {
         g.prims = try alloc.alloc(Prim, mesh.primitives.len);
         for (mesh.primitives, g.prims) |p, *out| {
             const mt = md.materials[p.material];
+            const bare = mt.bare orelse model_mod.Bare{ .base_color = mt.base_color, .metallic = mt.metallic, .roughness = mt.roughness };
             out.* = .{
                 .first_index = p.first_index,
                 .index_count = p.index_count,
@@ -241,8 +252,14 @@ fn buildPrims(a: *Asset) LoadError!void {
                     imageView(a, mt.base_color_image, true, 0),
                     imageView(a, mt.normal_image, false, 1),
                     imageView(a, mt.orm_image, false, 2),
-                    imageView(a, mt.emissive_image, true, 3),
+                    imageView(a, mt.emissive_image, true, if (mt.bare != null) 0 else 3),
                 } else @splat(.{}),
+                .bare = .{
+                    .base_color = bare.base_color,
+                    .metallic = bare.metallic,
+                    .roughness = bare.roughness,
+                    .emissive_view = if (a.has_gpu) imageView(a, mt.emissive_image, true, 3) else .{},
+                },
             };
         }
     }

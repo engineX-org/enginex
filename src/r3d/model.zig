@@ -64,6 +64,13 @@ pub const AlphaMode = enum { opaque_, mask, blend };
 /// Index into `Model.images`, or `none`.
 pub const none: u32 = std.math.maxInt(u32);
 
+/// The look of a surface drawn without a material of its own.
+pub const Bare = struct {
+    base_color: [4]f32,
+    metallic: f32,
+    roughness: f32,
+};
+
 pub const Material = struct {
     name: []const u8 = "",
     base_color: [4]f32 = .{ 1, 1, 1, 1 },
@@ -80,6 +87,11 @@ pub const Material = struct {
     orm_image: u32 = none,
     normal_image: u32 = none,
     emissive_image: u32 = none,
+    /// The base colour, metallic and roughness a draw without a material of its own takes in place of
+    /// the factors above, and a sign that those factors are neutral: a material's parameters then are
+    /// the surface's own, and a missing emissive texture is white, so that `emissive` shows. Null for
+    /// a file's materials, whose factors are used as they are.
+    bare: ?Bare = null,
 };
 
 /// Where the pixels of an image come from: embedded bytes (`.glb`), or a file next to the model.
@@ -392,7 +404,8 @@ pub const Model = struct {
 
 /// Models the engine makes itself: `builtin:ground`, a 2 x 2 m flagstone plane on y = 0 (scale it
 /// with `Transform3D`; the texture repeats every metre), and `builtin:cube`, a 1 m grey cube with its
-/// base on y = 0.
+/// base on y = 0. Their factors are the neutral ones of glTF; the grey and the stone are what a mesh
+/// without a material shows (`Material.bare`).
 fn builtin(gpa: std.mem.Allocator, name: []const u8) LoadError!Model {
     const is_ground = std.mem.eql(u8, name, "builtin:ground");
     const is_cube = std.mem.eql(u8, name, "builtin:cube");
@@ -444,7 +457,7 @@ fn builtin(gpa: std.mem.Allocator, name: []const u8) LoadError!Model {
     prims[0] = .{ .first_index = 0, .index_count = @intCast(idx.items.len), .material = 0 };
     meshes[0] = .{ .name = name, .vertices = verts.items, .skin_vertices = &.{}, .indices = idx.items, .primitives = prims, .bounds = bounds };
     const mats = try a.alloc(Material, 1);
-    mats[0] = .{ .name = "builtin", .base_color = if (is_ground) .{ 1, 1, 1, 1 } else .{ 0.3, 0.29, 0.28, 1 }, .metallic = 0, .roughness = 0.8 };
+    mats[0] = .{ .name = "builtin", .bare = .{ .base_color = if (is_ground) .{ 1, 1, 1, 1 } else .{ 0.3, 0.29, 0.28, 1 }, .metallic = 0, .roughness = 0.8 } };
     var images: []Image = &.{};
     if (is_ground) {
         const size = 1024;
@@ -453,7 +466,7 @@ fn builtin(gpa: std.mem.Allocator, name: []const u8) LoadError!Model {
         images = try a.alloc(Image, 1);
         images[0] = .{ .name = "flagstones", .raw = px, .raw_w = size, .raw_h = size };
         mats[0].base_color_image = 0;
-        mats[0].roughness = 0.9;
+        mats[0].bare.?.roughness = 0.9;
     }
     const insts = try a.alloc(Instance, 1);
     insts[0] = .{ .mesh = 0, .node = 0, .offset = Mat4.identity };

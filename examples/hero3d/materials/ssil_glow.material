@@ -3,11 +3,11 @@
     .note = "A very bright red for --ssil-check: a narrow pillar of it bounces enough red light to measure.",
     .layout = .static_mesh,
     .params = .{
-        .{ .name = "base_color", .value = .{ 9, 0.5, 0.25, 1 } },
+        .{ .name = "base_color", .value = .{ 2.7, 0.145, 0.07, 1 } },
         .{ .name = "emissive", .value = .{ 0, 0, 0 } },
         .{ .name = "emissive_strength", .value = .{1} },
         .{ .name = "metallic", .value = .{0} },
-        .{ .name = "roughness", .value = .{1} },
+        .{ .name = "roughness", .value = .{0.8} },
         .{ .name = "normal_scale", .value = .{1} },
         .{ .name = "occlusion", .value = .{1} },
     },
