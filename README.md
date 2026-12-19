@@ -776,6 +776,7 @@ does not change until a mode is set. Passes that need a material the project doe
 | `.render_scale` | `scaled` on the scene targets, a `resample` pass after the tonemap, and the tonemap writes a scaled `ldr_scene` (window sized when the graph has FSR2) |
 | `.volumetric_fog` | The `volumetric_fog` stage, off, before the opaque pass, reading the shadow maps the graph has. Needs compute shaders (see "Volumetric fog") |
 | `.ssr` | The `ssr` stage, off, in front of the first pass that reads the scene colour after the meshes (the temporal pass, or the tonemap), and an `hdr_ssr` target that pass reads in place of the scene. It follows the render scale and needs no compute shaders (see "Screen-space reflections") |
+| `.ssil` | The `ssil` stage, off, in front of the opaque pass, a new `ssil` target that the opaque pass reads, and a single-sample depth for the stage: the graph's own depth prepass of the ambient occlusion when it has one at the size of the scene, else a `depth_ssil` target with its own prepass (switched with the stage). It follows the render scale and needs no compute shaders (see "Screen-space indirect lighting") |
 | `.smaa`, `.fxaa` | The other one's present pass (`fxaa` or `smaa`, with the HUD layers) becomes a fullscreen pass into a new `ldr_fxaa` target, and the new effect is the present pass |
 
 A graph is refused, with the reason in `host.diag` and the graph unchanged, when it lacks the shape the
@@ -788,7 +789,7 @@ The Render Graph panel starts with a Quality section that calls the same functio
 and Upscaling lists grey out what the graph or the device cannot do, with the reason as a tooltip, and
 a mode that only needs passes has an Add to graph button. The render scale slider shows for the render
 scale upscaler, sharpness for FSR2 or the resample pass, and the notes of the plan under them. The
-Volumetric fog and Screen-space reflections checkboxes switch those stages, greyed with the reason when the
+Volumetric fog, Screen-space reflections and Screen-space indirect lighting checkboxes switch those stages, greyed with the reason when the
 graph lacks the stage (with an Add to graph button) or the device cannot run it. A 2D
 game's list has None and FXAA. hero3d checks all of it at run time with `--quality-check`.
 
@@ -1945,6 +1946,104 @@ fixed part (the second mesh pass, the blurred copies, the filter and the composi
 filter is about 0.35 ms of it) and the trace, which grows by about 0.009 ms per step for the pools in view. A scene with more glossy surface in view costs
 more, and a graph that does not add the stage pays nothing.
 
+### Screen-space indirect lighting
+
+Opt in per project: add an `ssil` stage to the graph before the opaque pass, list its target in the opaque pass's
+`reads`, and set `ssil` on the scene's `Environment`. Each surface then takes one bounce of diffuse light from what
+the camera sees, the way Godot 4's Environment SSIL does: a red wall in the sun tints the floor beside it, and a lit
+panel brightens the shaded wall that faces it. It adds to the ambient diffuse light of the opaque meshes and does not
+touch direct lighting, emission, the sky or the reflections. A graph without the stage, a scene whose `Environment`
+has `ssil` off (the default) and a scene without an `Environment` render as before, pixel for pixel.
+
+```zig
+.{ .name = "ssil", .format = .rgba16f },          // target: light (rgb) and openness (a)
+.{ .name = "ssil", .kind = .{ .scene3d = .{ .stage = .ssil, .color = "ssil", .reads = .{ "depth_ao", "hdr" } } } },
+// the opaque pass: .reads = .{ "sun_shadow", "spot_shadow", "point_shadow", "ao", "ssil" }
+```
+
+```zig
+.Environment = .{ .ssil = true, .ssil_radius = 5, .ssil_intensity = 1, .ssil_sharpness = 0.98, .ssil_normal_rejection = 1 },
+```
+
+`reads[0]` is a single-sample depth that a `depth_prepass` wrote before the stage (the `depth_ao` of the ambient
+occlusion, or a prepass of its own: with MSAA the scene's depth cannot be read). `reads[1]` is the lit scene colour,
+the target the opaque and sky passes draw into. `color` is a single-sample `rgba16f` target of the same size. The
+graph keeps the lit scene's image for the stage alone. `gfx.addToGraph(.ssil)` puts all of it in, off (see "Quality
+settings"); `gfx.setScreenSpaceIndirectLighting(true)` or the Screen-space indirect lighting checkbox of the Render
+Graph panel switches it on.
+
+| `Environment` field | Default | Meaning |
+|---|---|---|
+| `ssil` | off | Switches it on for the scene |
+| `ssil_radius` | 5.0 | Metres around a pixel that bounce light reaches it from, and that occlude |
+| `ssil_intensity` | 1.0 | Scales the bounced light (not the occlusion). Above `1 / albedo` an enclosed room could feed on itself; the cap below bounds it |
+| `ssil_sharpness` | 0.98 | 0 to 1: how little the filter takes across a change of depth. The tolerance is `0.004 + 0.3 * (1 - sharpness)^1.2` of the distance to the pixel |
+| `ssil_normal_rejection` | 1.0 | 0 to 8: how much the filter rejects neighbours that face another way (their normals' cosine to the power `8 * value`); 0 ignores normals |
+| `ssil_half_resolution` | off | Computes the light at half the size of the picture and upsamples it |
+
+**How it works.** All of it is fragment shaders, so OpenGL 4.1 on macOS has it too, and no mesh is drawn again:
+
+1. The normal of each pixel is rebuilt from the depth, as the ambient occlusion does (the neighbour that is closer in
+   depth on each axis, so a normal does not bend over an edge), with the distance and the depth slope.
+2. Each pixel takes 8 points of a cosine weighted hemisphere of `radius` metres, turned by a 4 x 4 pattern that moves
+   every frame. A point that lies behind the depth buffer, within the radius of the pixel and not on the pixel's own plane, is a
+   surface that bounces light and occludes: its colour is what that point of the surface had at the end of the last
+   frame (the pixel is moved from this frame's view to last frame's, and counts only where the depth it had matches),
+   weighted so that the sum is the light of the surfaces around the pixel whatever their distance, fading out at the
+   radius. A surface must face the pixel and lie above its plane. The sky is neither: a point over the sky is open.
+3. The trace is blended with last frame's result at the same place in the world (a share of 0.9 at most; the first
+   frames after a reset average), then filtered along x and y over 7 taps, each weighted by its distance from the
+   pixel's tangent plane and the angle between the normals. At half size a bilateral upsample takes the four nearest
+   texels by the same weights.
+4. The opaque pass adds `albedo * light * intensity * (1 - metallic)` (times the material's occlusion) to its ambient
+   diffuse light, and multiplies the diffuse part of the environment's ambient light (the harmonics of the sky, the
+   flat colour or the two colour gradient) with the openness `a`, as Godot does. With an ambient occlusion map in the
+   graph the smaller of the openness and the map counts, so the same crevice is not darkened twice. The specular
+   ambient light keeps the map alone, and a metal surface (no diffuse term) is untouched.
+
+**The source is last frame.** The light of this frame's colour would have to exist before the pass that applies it.
+A pass after the meshes would need the albedo and the occlusion of every pixel again (a second mesh pass), and could not
+occlude the harmonics in place. So the stage reads the lit scene as it was at the end of the last frame (`gfx` copies
+it once per frame), moved to where each surface is now, which is what Godot does. Consequences: the light a pixel
+gets from a surface that moves lags by a frame (a moving surface gives none, as its depth does not match), light that
+the pixel receives is in the next frame's source and bounces again, and the first frame after a camera cut or
+`r3d.render.resetHistory()` has the occlusion but no bounce, and the next has about half of it. The bounce does not grow without
+bound: the brightness taken from the picture is capped at 16 (linear), which bounds the sum however high the intensity is
+(the check measures 0.1% growth between frame 10 and frame 120 at the default intensity). Where the picture does not show the surface (off the
+screen, hidden behind something) no light comes from it.
+
+**With the other stages.** MSAA: the stage reads the resolved scene, so the cost does not change. A render scale
+below 1 and FSR2 shrink its images with the scene's; TAA and FSR2 take the light as part of the scene and keep their
+own history, which they drop at a cut as always (the stage drops its own at the same moments). Memory is six
+`rgba16f` images of the scene's size, 48 bytes a pixel (about 100 MB at 1920 x 1080), less at half size.
+Nothing has a backend limit, so there is no fallback warning.
+
+**Limits.** Only what is on the screen bounces; a surface behind the camera does not light the floor in front of it.
+A thin wall can leak: a point behind a surface the camera sees counts as lit by what is in front of it within the radius,
+whatever stands between (the depth shows only the front). A silhouette against a far background can halo
+a little where the filter upsamples. Blended surfaces are not a source of light nor a receiver.
+
+**Cost.** hero3d on an M4 (ReleaseFast, 1512 x 900, 4x MSAA; `--unthrottled --no-vsync`, 600 frames, mean of 3 runs after
+2 warm-ups), GPU time per frame, with `--ssil` (the walls in view) and the default graph for the baseline (`--ssil-no-stage`):
+
+| Graph | GPU ms | Over the graph without the stage |
+|---|---|---|
+| no `ssil` stage (`--ssil-no-stage`) | 3.94 | 0 |
+| stage in the graph, `Environment.ssil` off (`--ssil-off`) | 3.97 | +0.03 |
+| `ssil` on, full size (`--ssil`) | 6.74 | +2.80 |
+| `ssil` on, half size (`--ssil --ssil-half`) | 5.49 | +1.55 |
+
+Switching the passes off one by one at full size showed the trace as the largest
+part and the two filter passes as about
+1.2 ms (measured before the trace skipped the geometry fetch of points that are
+in front of the depth). Half size runs the
+trace and the filter on a quarter of the pixels; the rest is the normals, the
+upsample and the copy of the scene, which
+stay at full size. The cost does not depend on what is in view.
+
+A graph that does not add the stage pays nothing; the stage off in the graph, or `Environment.ssil` off, runs none of
+its passes.
+
 ## Deterministic math
 
 Simulation uses `enginex.math.det`. Rendering may use the builtins.
@@ -2094,6 +2193,7 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-hero3d-volfog` | Volumetric fog off draws what the graph without the stage draws, byte for byte; a wall's shadow darkens the air; a lamp lights a fog volume; reprojection calms a still picture; a camera cut or a reset drops the history. Without compute shaders it checks the warning and the distance fog. Needs a window and a GPU. |
 | `test-hero3d-quality` | The antialiasing and upscaling settings: `gfx.setAntialiasing` and `gfx.setUpscaler` through every mode on the default graph, after Add to graph. Needs a window and a GPU. |
 | `test-hero3d-ssr` | Screen-space reflections off (the Environment's switch, or the stage) draw what the graph without the stage draws, byte for byte; a smooth floor shows the colour of a cube where the cube's image lies and not beside it; a rough floor, a cube out of view and a sky of the cube's colour leave the floor as the environment alone draws it, with no dark pixels at the edge of the picture; a still camera gives a still picture, with and without TAA, and the first frame after a camera cut equals the settled one; the silhouette of the reflection of a leaning pillar stays within 0.5 pixels RMS of a straight line (0.6 at half size). Needs a window and a GPU. |
+| `test-hero3d-ssil` | Screen-space indirect lighting off (the Environment's switch, or the stage) draws what the graph without the stage draws, byte for byte; a white floor beside a lit red wall is redder near it, less farther and not beyond the radius; a white wall in the shade is brighter with a lit one opposite; the picture does not grow over 120 still frames; an open floor under a bright coloured sky and a metal slab do not change; a still camera gives a still picture; a camera on the move keeps the bounce; `resetHistory` and a camera cut drop the history and it comes back; half size, TAA, a render scale and FSR2 show the bounce. Needs a window and a GPU. |
 | `test-hero3d-smaa` | SMAA softens the edges of a block, keeps more of a grille of thin rods and of a texture than FXAA, a higher edge threshold finds fewer edges, and with the pass off the image equals the one without it. Needs a window and a GPU. |
 | `check-cross` | Compile the engine and the examples for Windows and Linux. |
 | `check-cross-c` | Compile sokol's C sources for Linux. Needs a Linux sysroot. |
