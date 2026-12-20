@@ -19,6 +19,10 @@
 //!         },
 //!     }
 //!
+//! A tree may also say `.next_local = 9`: no node of this file has had, or will get, a local id of 9 or
+//! more. The editor writes it when it deletes the node with the highest id, so a later new node does not
+//! take over an id that scenes may still have overrides for. Without it the next id is the highest plus one.
+//!
 //! A node (or the single entity of a one-entity file) may have:
 //!
 //!     .prefab = "prefabs/base.scene"       // start from that prefab: its root, and its children
@@ -131,6 +135,8 @@ pub const Template = struct {
     hash: u64 = 0,
     /// The nodes the file's own blocks delete with `.removed_children`, as written.
     removed: []const Removed = &.{},
+    /// `.next_local` of a tree: ids below it are taken, whether a node has them now or not. 0 for none.
+    next_local: u32 = 0,
 
     pub fn root(t: *const Template) *const TemplateNode {
         return &t.nodes[0];
@@ -258,8 +264,10 @@ pub const Prefabs = struct {
         if (list_node) |ln| {
             for (root.names, 0..) |_, i| {
                 const key = root.name(&ctx, i);
-                if (!std.mem.eql(u8, key, "version") and !std.mem.eql(u8, key, "entities"))
-                    return ctx.fail(ctx.doc.nameLoc(root.val(i)), "unknown key .{s} in a prefab with .entities (expected .version and .entities)", .{key});
+                if (std.mem.eql(u8, key, "next_local")) {
+                    b.next_local = try parse.readNumber(&ctx, root.val(i));
+                } else if (!std.mem.eql(u8, key, "version") and !std.mem.eql(u8, key, "entities"))
+                    return ctx.fail(ctx.doc.nameLoc(root.val(i)), "unknown key .{s} in a prefab with .entities (expected .version, .entities and .next_local)", .{key});
             }
             const items: Zoir.Node.Index.Range = switch (ln.get(ctx.doc.zoir)) {
                 .array_literal => |r| r,
@@ -496,6 +504,7 @@ const Builder = struct {
     locals: std.AutoHashMapUnmanaged(u32, u32) = .empty,
     /// What `.removed_children` lists, per block.
     removed: std.ArrayList(Removed) = .empty,
+    next_local: u32 = 0,
 
     fn deinit(b: *Builder) void {
         for (b.nodes.items) |*n| {
@@ -750,7 +759,7 @@ const Builder = struct {
             };
         }
         const t = try a.create(Template);
-        t.* = .{ .path = b.path, .nodes = nodes, .tree = !b.passthrough, .removed = try a.dupe(Removed, b.removed.items) };
+        t.* = .{ .path = b.path, .nodes = nodes, .tree = !b.passthrough, .removed = try a.dupe(Removed, b.removed.items), .next_local = b.next_local };
         return t;
     }
 };

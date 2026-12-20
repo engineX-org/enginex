@@ -276,6 +276,9 @@ pub fn loadBytes(world: *ecs.World, prefabs: *Prefabs, name: []const u8, bytes: 
     defer pending.deinit(gpa);
     var warnings: std.ArrayList([]const u8) = .empty;
     defer warnings.deinit(gpa);
+    // Nodes of prefabs that the file's `.children` entries name and the prefab no longer has.
+    var dropped: std.ArrayList(Dropped) = .empty;
+    defer dropped.deinit(gpa);
 
     var last_mask: Mask = .{};
     var last_arch: u32 = std.math.maxInt(u32);
@@ -300,10 +303,10 @@ pub fn loadBytes(world: *ecs.World, prefabs: *Prefabs, name: []const u8, bytes: 
         try wk.ov.append(gpa, .{ .id = eid, .name = blk.name, .comps = blk.comps, .remove = blk.remove });
         if (n_nodes > 1) {
             try wk.ov.appendNTimes(gpa, .{}, n_nodes - 1);
-            if (blk.children) |cn| try readChildren(&ctx, gpa, tmpl.?, cn, wk.ov.items, &warnings, arena, blk.prefab.?);
+            if (blk.children) |cn| try readChildren(&ctx, gpa, tmpl.?, cn, wk.ov.items, &warnings, &dropped, eid, arena, blk.prefab.?);
         } else if (blk.children) |cn| {
             // A prefab that has no children: every entry is stale.
-            try readChildren(&ctx, gpa, tmpl.?, cn, wk.ov.items, &warnings, arena, blk.prefab.?);
+            try readChildren(&ctx, gpa, tmpl.?, cn, wk.ov.items, &warnings, &dropped, eid, arena, blk.prefab.?);
         }
         if (blk.removed_children) |rn| {
             const t = tmpl orelse return ctx.fail(ctx.doc.loc(rn), ".removed_children deletes nodes of a prefab, and this entity has none", .{});
@@ -387,8 +390,21 @@ pub fn loadBytes(world: *ecs.World, prefabs: *Prefabs, name: []const u8, bytes: 
 
     for (fixups.items) |fx| {
         if (fx.id == reflect.Fixup.null_id) continue;
-        fx.dest.* = result.by_id.get(fx.id) orelse
-            return ctx.fail(ctx.doc.loc(fx.node), "entity reference {d} does not name any entity of this scene", .{fx.id});
+        if (result.by_id.get(fx.id)) |target| {
+            fx.dest.* = target;
+            continue;
+        }
+        // A parent link to a node that the prefab lost since the scene was saved: the entity goes under
+        // the instance root instead, keeping its local transform, and the load says so.
+        for (dropped.items) |dr| {
+            if (dr.id != fx.id) continue;
+            const inst_root = result.by_id.get(dr.root) orelse continue;
+            const holder = holderOf(world, reg, entities.items, ids.items, fx.dest) orelse continue;
+            const loc = ctx.doc.loc(fx.node);
+            try warnings.append(gpa, try std.fmt.allocPrint(arena, "{s}:{d}:{d}: warning: entity {d} was a child of node {d}, which prefab \"{s}\" no longer has; it goes under the instance root {d}", .{ ctx.doc.name, loc.line + 1, loc.column + 1, holder, fx.id, dr.path, dr.root }));
+            fx.dest.* = inst_root;
+            break;
+        } else return ctx.fail(ctx.doc.loc(fx.node), "entity reference {d} does not name any entity of this scene", .{fx.id});
     }
 
     result.entities = try arena.dupe(Entity, entities.items);
@@ -397,9 +413,28 @@ pub fn loadBytes(world: *ecs.World, prefabs: *Prefabs, name: []const u8, bytes: 
     return result;
 }
 
+/// An entry of `.children` for a node its prefab lost: the scene id it had and the instance it belongs to.
+const Dropped = struct { id: u32, root: u32, path: []const u8 };
+
+/// The scene id of the entity whose `parent` field (the hierarchy link) `dest` is, or null when `dest` is
+/// any other entity field.
+fn holderOf(world: *ecs.World, reg: *const Registry, ents: []const Entity, ids: []const u32, dest: *Entity) ?u32 {
+    const at = @intFromPtr(dest);
+    for (ents, ids) |e, id| {
+        for (reg.entries, 0..) |_, i| {
+            const b = world.componentBytes(e, reg.ids[i]) orelse continue;
+            const lo = @intFromPtr(b.ptr);
+            if (at < lo or at + @sizeOf(Entity) > lo + b.len) continue;
+            const f: prefab.NodeFixup = .{ .entry = @intCast(i), .offset = @intCast(at - lo), .target = 0 };
+            return if (prefab.isParentRef(reg, f)) id else null;
+        }
+    }
+    return null;
+}
+
 /// Reads the `.children` entries of an instance into `ov` (indexed by node). Entries for nodes the
 /// prefab does not have become warnings.
-fn readChildren(ctx: *reflect.ReadCtx, gpa: Allocator, t: *const Template, cn: Zoir.Node.Index, ov: []NodeOv, warnings: *std.ArrayList([]const u8), arena: Allocator, prefab_path: []const u8) LoadError!void {
+fn readChildren(ctx: *reflect.ReadCtx, gpa: Allocator, t: *const Template, cn: Zoir.Node.Index, ov: []NodeOv, warnings: *std.ArrayList([]const u8), dropped: *std.ArrayList(Dropped), root_id: u32, arena: Allocator, prefab_path: []const u8) LoadError!void {
     const items: Zoir.Node.Index.Range = switch (cn.get(ctx.doc.zoir)) {
         .array_literal => |r| r,
         .empty_literal => return,
@@ -416,6 +451,7 @@ fn readChildren(ctx: *reflect.ReadCtx, gpa: Allocator, t: *const Template, cn: Z
         const ti = t.findNode(key) orelse {
             const loc = ctx.doc.loc(ln);
             try warnings.append(gpa, try std.fmt.allocPrint(arena, "{s}:{d}:{d}: warning: prefab \"{s}\" has no child {s} any more; its entry is dropped", .{ ctx.doc.name, loc.line + 1, loc.column + 1, prefab_path, prefab.keyText(key, &kb) }));
+            if (cb.id) |cid| try dropped.append(gpa, .{ .id = cid, .root = root_id, .path = prefab_path });
             continue;
         };
         if (seen.has(ti)) return ctx.fail(ctx.doc.loc(ln), "child {s} is listed twice", .{prefab.keyText(key, &kb)});

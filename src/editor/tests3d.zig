@@ -1498,3 +1498,81 @@ test "editor: saving a 3D selection as a scene keeps the instance's place and st
     try std.testing.expect(h.sid("box b") != 0);
     try expectVec(h.world(h.sid("box b")).pos, before.matrix().transformPoint(Vec3.v(0, 0, 0)), 1e-4);
 }
+
+fn expectWarning(h: *Harness, needle: []const u8) !void {
+    for (h.game.loaded.warnings) |wn| {
+        if (std.mem.indexOf(u8, wn, needle) != null) return;
+    }
+    std.debug.print("no warning with {s}; warnings:\n", .{needle});
+    for (h.game.loaded.warnings) |wn| std.debug.print("  {s}\n", .{wn});
+    return error.TestExpectedWarning;
+}
+
+test "editor: a local id of a deleted node is never given to a new node, so a scene's old override does not land on it" {
+    var h = try Harness.initDisk(rig_scene);
+    defer h.deinit();
+    tabs.request(h.ed, "prefabs/rig.scene");
+    h.settle();
+    // The lamp has the highest id (4). It goes, and the file remembers that 4 was taken.
+    try h.ed.doc.deleteEntity(h.sid("lamp"));
+    try h.ed.doc.save();
+    const first = try readDisk("prefabs/rig.scene");
+    defer fileio.alloc.free(first);
+    try expectLacks(first, ".local = 4");
+    try expectHas(first, ".next_local = 5");
+    // Another save, another new node.
+    h.ed.doc.select(doc_mod.prefab_root_id);
+    _ = try h.ed.doc.createEntity("fresh");
+    try h.ed.doc.save();
+    const second = try readDisk("prefabs/rig.scene");
+    defer fileio.alloc.free(second);
+    try expectHas(second, ".local = 5");
+    try expectLacks(second, ".local = 4");
+
+    // The scene still has an override for node 4 (a light with range 9). It is dropped with a warning
+    // and does not touch the new node.
+    tabs.request(h.ed, "scenes/t3.scene");
+    h.settle();
+    try expectWarning(h, "has no child 4 any more");
+    const fresh = h.sid("fresh");
+    try std.testing.expect(fresh != 0);
+    try std.testing.expect(!h.game.world.has(r3d_comps.PointLight, h.ed.doc.entity(fresh).?));
+}
+
+test "editor: a scene entity under a prefab node that the prefab deleted loads, under the instance root, with a warning" {
+    const text =
+        \\.{
+        \\    .version = 1,
+        \\    .entities = .{
+        \\        .{ .id = 2, .prefab = "prefabs/rig.scene", .components = .{
+        \\            .Transform3D = .{ .pos = .{ 2, 0, 1 } },
+        \\        }, .children = .{
+        \\            .{ .local = 2, .id = 3 },
+        \\            .{ .local = 3, .id = 4 },
+        \\            .{ .local = 4, .id = 5 },
+        \\        } },
+        \\        .{ .id = 6, .name = "a", .components = .{
+        \\            .Transform3D = .{ .pos = .{ 5, 0, 0 } },
+        \\            .ChildOf = .{ .parent = 3 },
+        \\        } },
+        \\    },
+        \\}
+        \\
+    ;
+    var h = try Harness.initDisk(text);
+    defer h.deinit();
+    try std.testing.expect(h.ed.doc.parentOf(h.ed.doc.entity(6).?).?.eql(h.ed.doc.entity(h.sid("arm")).?));
+    tabs.request(h.ed, "prefabs/rig.scene");
+    h.settle();
+    try h.ed.doc.deleteEntity(h.sid("arm"));
+    try h.ed.doc.save();
+    tabs.request(h.ed, "scenes/t3.scene");
+    h.settle();
+    // It loaded: the entity is there, under the instance root, with its own local transform.
+    const a = h.sid("a");
+    try std.testing.expect(a != 0);
+    try std.testing.expect(h.ed.doc.parentOf(h.ed.doc.entity(a).?).?.eql(h.ed.doc.entity(2).?));
+    try expectVec(Vec3.v(5, 0, 0), h.local(a).pos, 1e-6);
+    try expectWarning(h, "entity 6 was a child of node 3");
+    try std.testing.expectEqual(@as(u32, 0), h.sid("arm"));
+}

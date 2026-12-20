@@ -1203,7 +1203,9 @@ instance's values like `applyToPrefab`, and also the tree the tab changed.
 - Nodes keep their local ids, and scenes that instance the file address their overrides by those ids
   (`.children`), so adding or deleting nodes never shifts the overrides of the others. A scene's entry
   for a node that is gone is dropped on load with a warning. A new node takes an id above the highest the
-  file has, so it can reuse the id of a node deleted in an earlier save.
+  file has and above `.next_local`, a number the file keeps (written when the node with the highest id
+  was deleted), so an id is never given twice. A scene entity that was a child of a node the prefab
+  lost loads under the instance root, with a warning.
 - A file with one plain entity becomes a tree when it gets its first node: the old entity is
   `.local = 1`, which is the key it had.
 - Refused with `error.Unsupported` or `error.UnsavedReference` and a message in the diag, with nothing

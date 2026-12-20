@@ -173,7 +173,7 @@ pub fn applyTabToPrefab(world: *ecs.World, prefabs: *Prefabs, root: Entity, w: *
         return error.Unsupported;
     }
 
-    var next_local: u32 = 1;
+    var next_local: u32 = @max(1, t.next_local);
     for (t.nodes) |n| next_local = @max(next_local, n.key[0] + 1);
     for (t.removed) |r| next_local = @max(next_local, r.block + 1);
     var nodes: std.ArrayList(TemplateNode) = .empty;
@@ -272,7 +272,7 @@ pub fn applyTabToPrefab(world: *ecs.World, prefabs: *Prefabs, root: Entity, w: *
     }
 
     const tx = try a.create(Template);
-    tx.* = .{ .path = t.path, .nodes = nodes.items, .tree = tree, .hash = t.hash, .removed = removed.items };
+    tx.* = .{ .path = t.path, .nodes = nodes.items, .tree = tree, .hash = t.hash, .removed = removed.items, .next_local = next_local };
     return write(prefabs, tx, .{ .world = world, .ents = ents.items }, true, w, diag);
 }
 
@@ -602,7 +602,14 @@ fn write(prefabs: *Prefabs, t: *const Template, inst: ?Instance, tab: bool, w: *
         return;
     }
 
-    try w.writeAll(".{\n    .version = 1,\n    .entities = .{\n");
+    try w.writeAll(".{\n    .version = 1,\n");
+    // The next free id, when it is not simply above the highest id written.
+    var highest: u32 = 0;
+    for (t.nodes, 0..) |n, j| {
+        if (st.isBlock(j) and !st.gone(j)) highest = @max(highest, n.key[0]);
+    }
+    if (t.next_local > highest + 1) try w.print("    .next_local = {d},\n", .{t.next_local});
+    try w.writeAll("    .entities = .{\n");
     for (t.nodes, 0..) |n, j| {
         if (!st.isBlock(j)) continue;
         if (st.gone(j)) continue;
