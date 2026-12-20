@@ -794,6 +794,7 @@ pub fn compile(
                     if (!tgt_written[t]) c.bad("reads target '{s}' before any pass writes it", .{rn});
                     c.readable(t, "read");
                     tgt_read[t] = true;
+                    if (sp.stage == .particles and (graph.targets[t].format != .depth or graph.targets[t].samples > 1)) c.bad("stage particles reads a single-sample depth target for its soft edges: read '{s}' is not one", .{rn});
                     if (sp.stage == .volumetric_fog and graph.targets[t].format != .depth) c.bad("stage volumetric_fog reads shadow maps: read '{s}' must be a depth target", .{rn});
                     if (needs_material and graph.targets[t].format != .depth) {
                         if (graph.targets[t].format != .r8 and graph.targets[t].format != .rgba16f) c.bad("read '{s}' is a colour target with format {s}: a mesh pass takes an r8 target as its ambient occlusion map and an rgba16f target as the indirect light of an ssil stage", .{ rn, @tagName(graph.targets[t].format) });
@@ -813,7 +814,7 @@ pub fn compile(
                 if (sp.stage == .sdfgi and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage sdfgi draws no meshes: remove 'material'", .{});
                 if (sp.stage == .sdfgi and sp.reads.len > 0) c.bad("stage sdfgi reads nothing: remove 'reads'", .{});
                 if (sp.stage == .particles and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage particles draws with its own shader: remove 'material'", .{});
-                if (sp.stage == .particles and sp.reads.len > 0) c.bad("stage particles reads nothing: remove 'reads'", .{});
+                if (sp.stage == .particles and sp.reads.len > 1) c.bad("stage particles reads at most one target: a single-sample depth for the soft edges", .{});
                 if (sp.stage == .velocity and sp.reads.len > 0) c.bad("stage velocity reads nothing: remove 'reads'", .{});
                 if (needs_material) {
                     _ = c.meshMaterial(reg, "material", sp.material);

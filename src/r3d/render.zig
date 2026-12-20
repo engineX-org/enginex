@@ -1460,6 +1460,7 @@ pub fn beginPrepare() void {
     point_slot = null;
     sky_stage = false;
     volfog_stage = false;
+    particles.beginPrepare();
     sdfgi_stage = false;
     opaque_material = pl.none_effect;
     opaque_skinned_material = pl.none_effect;
@@ -2282,6 +2283,7 @@ fn runVelocityPass(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
     tri.vertex_buffers[0] = gpu.tri_buf;
     sg.applyBindings(tri);
     sg.draw(0, 3, 1);
+    particles.drawVelocity(particleView(vsf.cur_vp, vsf.prev_vp), fmt);
     sg.endPass();
 }
 
@@ -2564,20 +2566,33 @@ pub fn runStep(plan: *const pl.Plan, ss: pl.Scene3DStep, step_index: usize, g: G
             runMeshPass(plan, ss, .{ &camera_transparent, &context_transparent }, size);
         },
         .sky => runSkyPass(plan, ss),
-        .velocity => runVelocityPass(plan, ss),
+        .velocity => {
+            particles.flushFrame();
+            runVelocityPass(plan, ss);
+        },
         .ssr => runSsrPass(plan, ss, enabled),
         .ssil => runSsilPass(ss),
         .glow => runGlowPass(ss, enabled),
         .dof => runDofPass(ss, enabled),
         .exposure => runExposurePass(ss, enabled),
         .sdfgi => runSdfgi(),
-        .particles => particles.run(plan, ss, .{
-            .view_proj = frame.vp,
-            .right = Vec3.v(frame.view_m.m[0], frame.view_m.m[4], frame.view_m.m[8]),
-            .up = Vec3.v(frame.view_m.m[1], frame.view_m.m[5], frame.view_m.m[9]),
-            .pos = frame.view.pos,
-        }),
+        .particles => particles.run(plan, ss, particleView(if (frame.taa_on) taa.vp.m else frame.vp.m, if (frame.taa_on) taa.prev_vp.m else frame.vp.m)),
     }
+}
+
+/// What the particles take of the view. `cur` and `prev` are the unjittered projections of this frame and the last.
+fn particleView(cur: [16]f32, prev: [16]f32) particles.View {
+    return .{
+        .view_proj = frame.vp,
+        .right = Vec3.v(frame.view_m.m[0], frame.view_m.m[4], frame.view_m.m[8]),
+        .up = Vec3.v(frame.view_m.m[1], frame.view_m.m[5], frame.view_m.m[9]),
+        .pos = frame.view.pos,
+        .near = frame.view.near,
+        .far = frame.view.far,
+        .ortho = frame.view.ortho,
+        .cur_vp = .{ .m = cur },
+        .prev_vp = .{ .m = prev },
+    };
 }
 
 /// Frees what the renderer allocated (tests, shutdown).

@@ -92,7 +92,10 @@ pub const GpuParticles3D = struct {
     /// `stretched`: extra length of a particle per metre per second of its speed.
     stretch: f32 = 0.1,
     /// Sharpness of the edge of the dot: 0 is a hard disc, 1 fades from the middle.
-    softness: f32 = 0.5,
+    edge_softness: f32 = 0.5,
+    /// Metres over which a particle fades out towards the surface it cuts into, so a quad does not show a line where it
+    /// meets the floor or a wall. 0 turns it off. It needs a single-sample depth target in the stage's `reads`.
+    softness: f32 = 0.25,
     /// A square of the colour in place of the dot.
     square: bool = false,
     /// A PNG relative to the asset root, in place of the dot. Its alpha shapes the particle.
@@ -117,7 +120,8 @@ pub const GpuParticles3D = struct {
         .lifetime_randomness = .{ .min = 0, .max = 1, .step = 0.01 },
         .size = .{ .min = 0, .max = 100, .step = 0.01 },
         .stretch = .{ .min = 0, .max = 10, .step = 0.01 },
-        .softness = .{ .min = 0, .max = 1, .step = 0.01 },
+        .edge_softness = .{ .min = 0, .max = 1, .step = 0.01 },
+        .softness = .{ .min = 0, .max = 10, .step = 0.01 },
         .texture = .{ .asset = .texture },
         .h_frames = .{ .min = 1, .max = 16, .step = 1 },
         .v_frames = .{ .min = 1, .max = 16, .step = 1 },
@@ -460,7 +464,7 @@ fn flush() void {
     }
 }
 
-const PipeKey = struct { color: sg.PixelFormat, samples: u8, additive: bool };
+const PipeKey = struct { color: sg.PixelFormat, samples: u8, additive: bool, velocity: bool = false };
 const PipeEntry = struct { key: PipeKey, pipe: sg.Pipeline };
 var pipes: std.ArrayList(PipeEntry) = .empty;
 var smp_tex: sg.Sampler = .{};
@@ -468,7 +472,7 @@ var smp_tex: sg.Sampler = .{};
 fn pipeline(key: PipeKey) sg.Pipeline {
     for (pipes.items) |p| if (std.meta.eql(p.key, key)) return p.pipe;
     var d: sg.PipelineDesc = .{
-        .shader = gfx.programShader("particles_draw", shd.particlesDrawShaderDesc),
+        .shader = if (key.velocity) gfx.programShader("particles_velocity", shd.particlesVelocityShaderDesc) else gfx.programShader("particles_draw", shd.particlesDrawShaderDesc),
         .cull_mode = .NONE,
         .sample_count = key.samples,
     };
@@ -477,7 +481,7 @@ fn pipeline(key: PipeKey) sg.Pipeline {
     d.colors[0].blend = .{
         .enabled = true,
         .src_factor_rgb = .SRC_ALPHA,
-        .dst_factor_rgb = if (key.additive) .ONE else .ONE_MINUS_SRC_ALPHA,
+        .dst_factor_rgb = if (key.additive and !key.velocity) .ONE else .ONE_MINUS_SRC_ALPHA,
         .src_factor_alpha = .ZERO,
         .dst_factor_alpha = .ONE,
     };
@@ -489,6 +493,7 @@ fn pipeline(key: PipeKey) sg.Pipeline {
 
 /// Makes what the draw needs when the graph is activated on this device.
 pub fn prepare(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
+    stage_present = true;
     simm.prepare();
     if (smp_tex.id == 0) smp_tex = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
     const cu = ss.color.?;
@@ -522,7 +527,30 @@ pub const View = struct {
     right: Vec3,
     up: Vec3,
     pos: Vec3,
+    near: f32 = 0.1,
+    far: f32 = 100,
+    ortho: bool = false,
+    /// The projections without the jitter, this frame's and the last frame's (for the velocity target).
+    cur_vp: Mat4 = Mat4.identity,
+    prev_vp: Mat4 = Mat4.identity,
 };
+
+/// True while the graph has a particles stage: only then do the emitters simulate on the device.
+var stage_present = false;
+
+/// Emitters drawn into the velocity target by the last velocity pass that ran (for checks).
+pub var velocity_draws: u32 = 0;
+
+/// For `render.beginPrepare`: the graph is about to be activated again.
+pub fn beginPrepare() void {
+    stage_present = false;
+}
+
+/// Replays the steps of the ticks since the last frame on the device, before a pass that draws the particles (the
+/// velocity stage may come before the particles stage). Not inside a pass.
+pub fn flushFrame() void {
+    if (stage_present) flush();
+}
 
 fn lerpXf(a: process.Xf, b: process.Xf, s: f32) process.Xf {
     var o: process.Xf = undefined;
@@ -545,6 +573,14 @@ fn lessKey(_: void, a: *Emitter, b: *Emitter) bool {
 /// that resolves the multisampled colour.
 pub fn run(plan: *const pl.Plan, ss: pl.Scene3DStep, view: View) void {
     flush();
+    var depth_view: ?sg.View = null;
+    var depth_ratio = [2]f32{ 1, 1 };
+    if (ss.n_reads > 0 and !view.ortho) {
+        depth_view = gfx.slotTexture(ss.reads[0]);
+        const ds = gfx.slotSize(ss.reads[0]);
+        const cs = gfx.slotSize(ss.color.?.slot);
+        depth_ratio = .{ @as(f32, @floatFromInt(ds[0])) / @as(f32, @floatFromInt(cs[0])), @as(f32, @floatFromInt(ds[1])) / @as(f32, @floatFromInt(cs[1])) };
+    }
     const cu = ss.color.?;
     const du = ss.depth.?;
     const size = gfx.slotSize(cu.slot);
@@ -572,14 +608,28 @@ pub fn run(plan: *const pl.Plan, ss: pl.Scene3DStep, view: View) void {
     }
     std.mem.sort(*Emitter, order.items, {}, lessKey);
     const fmt = gfx.slotFormat(plan, cu.slot);
-    for (order.items) |e| drawEmitter(e, view, fmt, samples);
+    for (order.items) |e| drawEmitter(e, view, fmt, samples, depth_view, depth_ratio, false);
     sg.endPass();
 }
 
-fn drawEmitter(e: *Emitter, view: View, fmt: sg.PixelFormat, samples: u8) void {
+/// Draws the particles into the velocity target of the pass that is open, with their own motion, weighted by their alpha. The
+/// target is single-sample and its depth holds the opaque meshes, which the particles are tested against.
+pub fn drawVelocity(view: View, fmt: sg.PixelFormat) void {
+    if (!stage_present) return;
+    var order: std.ArrayList(*Emitter) = .empty;
+    defer order.deinit(alloc);
+    for (emitters.values()) |e| {
+        if (e.sim != null and e.comp.visible) order.append(alloc, e) catch @panic("oom");
+    }
+    std.mem.sort(*Emitter, order.items, {}, lessKey);
+    for (order.items) |e| drawEmitter(e, view, fmt, 1, null, .{ 1, 1 }, true);
+    velocity_draws = @intCast(order.items.len);
+}
+
+fn drawEmitter(e: *Emitter, view: View, fmt: sg.PixelFormat, samples: u8, depth_view: ?sg.View, depth_ratio: [2]f32, velocity: bool) void {
     const p = &e.comp;
     const s = &e.sim.?;
-    sg.applyPipeline(pipeline(.{ .color = fmt, .samples = samples, .additive = p.blend == .additive }));
+    sg.applyPipeline(pipeline(.{ .color = fmt, .samples = samples, .additive = p.blend == .additive, .velocity = velocity }));
     var vs = std.mem.zeroes(shd.PdVs);
     vs.view_proj = view.view_proj.m;
     vs.cam_right = .{ view.right.x, view.right.y, view.right.z, @floatFromInt(simm.state_width) };
@@ -601,7 +651,9 @@ fn drawEmitter(e: *Emitter, view: View, fmt: sg.PixelFormat, samples: u8) void {
     vs.mode = .{ @floatFromInt(@intFromEnum(p.billboard)), p.stretch, @floatFromInt(@max(p.h_frames, 1)), @floatFromInt(@max(p.v_frames, 1)) };
     vs.anim = .{ p.anim_speed, p.anim_offset, p.energy, if (textured) 1 else 0 };
     var fs = std.mem.zeroes(shd.PdFs);
-    fs.shape = .{ if (textured) 2 else if (p.square) 1 else 0, p.softness, 0, 0 };
+    fs.shape = .{ if (textured) 2 else if (p.square) 1 else 0, p.edge_softness, 0, 0 };
+    fs.soft = .{ p.softness, view.near, view.far, if (depth_view != null) 1 else 0 };
+    fs.depth_px = .{ depth_ratio[0], depth_ratio[1], 0, 0 };
     var bind = sg.Bindings{};
     const tx = s.textures();
     bind.views[shd.VIEW_st_a] = tx[0];
@@ -610,8 +662,19 @@ fn drawEmitter(e: *Emitter, view: View, fmt: sg.PixelFormat, samples: u8) void {
     bind.views[shd.VIEW_tex] = if (textured) gfx.texture(p.texture).view else gfx.white_tex.view;
     bind.samplers[shd.SMP_st_smp] = simm.sampler();
     bind.samplers[shd.SMP_tex_smp] = smp_tex;
+    if (!velocity) {
+        bind.views[shd.VIEW_scene_depth] = depth_view orelse gfx.white_tex.view;
+        bind.samplers[shd.SMP_depth_smp] = simm.sampler();
+    }
     sg.applyBindings(bind);
     sg.applyUniforms(shd.UB_pd_vs, sg.asRange(&vs));
+    if (velocity) {
+        var vv = std.mem.zeroes(shd.PdVel);
+        vv.cur_vp = view.cur_vp.m;
+        vv.prev_vp = view.prev_vp.m;
+        vv.move = .{ @max(gfx.frame_dt, 0) * @max(p.speed_scale, 0), 0, 0, 0 };
+        sg.applyUniforms(shd.UB_pd_vel, sg.asRange(&vv));
+    }
     sg.applyUniforms(shd.UB_pd_fs, sg.asRange(&fs));
     sg.draw(0, 6, @intCast(s.amount));
 }
