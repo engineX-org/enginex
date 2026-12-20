@@ -2591,6 +2591,85 @@ view (each 1.6 m wide, with an albedo, a normal
 and an ORM texture) 8.60 ms. A scene without decals runs one extra uniform test
 per fragment. Not yet measured on a quiet machine.
 
+### Asset streaming
+
+Models load when the camera comes near and unload when it leaves, on a worker
+  thread, under a memory budget, and their textures start small and grow as the
+  camera nears. It is off by default: nothing runs and models load when their
+  entity first shows up, as they always did.
+
+```zig
+r3d.streaming.settings = .{ .enabled = true, .memory_budget_mb = 512, .load_radius = 150, .unload_radius = 200 };
+```
+
+Set it before the first update. The streamed things are the `MeshRenderer`s
+  whose `mesh` is a file (not `builtin:`). A model path is one unit: its
+  distance is the distance from the camera to the nearest entity that uses it,
+  less that entity's bounding radius. `streaming.setFocus(pos)` streams around
+  another point.
+
+| Setting | Default | |
+| --- | --- | --- |
+| `enabled` | false | Off: the renderer loads models as before. |
+| `memory_budget_mb` | 512 | What the streamed models hold: CPU data, buffers, textures and what waits for its upload. |
+| `load_radius` | 150 | Metres. A model loads when the nearest entity is this close. |
+| `unload_radius` | 200 | Metres. A model is freed when the nearest entity is farther. The gap is the hysteresis. |
+| `max_jobs` | 2 | Reads, decodes and texture upgrades at the same time on the workers. |
+| `streaming_mipmaps` | true | Textures load at `initial_texture_size` and grow with the camera. |
+| `initial_texture_size` | 256 | Longest side of a texture at load. |
+| `min_texture_size` | 64 | |
+| `mip_margin` | 2 | A texture is kept this many times larger than the object looks on the screen. |
+| `upload_mb_per_frame` | 8 | What the main thread sends to the GPU in one update; one model or image always goes through. |
+
+- A model is read and its images decoded on a pool worker
+  (`jobs.Pool.spawnBackground`: a task that only workers run, never the thread
+  that owns the pool, so a frame never waits for it). The main thread then makes
+  the buffers and textures. Until then its entities are not drawn, so pick a
+  `load_radius` larger than the camera's far plane, plus the biggest model, plus
+  what the camera travels while a model loads. Then nothing pops into the view.
+  A pool with no workers (`--workers=0`) runs one job per update on the main
+  thread.
+- A load that would not fit in the budget first frees the models farthest from
+  the camera that are outside `load_radius`. When nothing is left to free it
+  waits, and `stats.starved` counts it. The budget holds `Asset.bytes` of the
+  loaded models plus the decoded images that wait for their upload plus an
+  estimate for the jobs that run (the size the model had last time, or twice its
+  file). The working memory of a worker while it decodes one image (the decoded
+  pixels next to the mip chain) is not in it.
+- A texture is kept at least `mip_margin` times larger than the object looks on
+  the screen (`2 * radius * view_scale / distance` pixels, with the nearest
+  entity and the camera's field of view), so the levels the GPU samples are in
+  it. The levels of a small texture are the levels of a large one bit for bit,
+  so the swap, a new image made on the main thread and the old one destroyed
+  (sokol images are immutable), changes no pixel. Textures never shrink while
+  the model stays; the whole model is freed at once. A texture upgrade uploads
+  one image at most per update, up to 22 MB for a 2048 x 2048 image.
+- A model something else loaded (`assets.load`, a `ModelCollider`) stays where
+  it is and is not counted.
+- Models are read through `fileio.asset_io`, an interface of two functions
+  (`read`, `size`) that a platform with its own file system replaces; the
+  default reads files below the asset root. Both are called from worker threads.
+  External `.bin` buffers of a `.gltf` are still read by cgltf itself.
+- `streaming.stats` has what is loaded, the bytes, the largest bytes ever held,
+  loads, unloads, upgrades, loads that did not fit, the main thread time of the
+  last and of the longest update, and the longest a worker spent on a model. The
+  profiler has the zone `r3d.streaming` and the counters `stream.resident_mb`
+  and `stream.in_flight`.
+- hero3d: `--streaming` walks a road of 10 stations of props, 900 m long, that
+  holds 520 MB of models, with a budget of 200 MB (`--streaming-budget=<mb>`);
+  `--streaming-off` has the same world loaded at the start. The rendered check
+  `zig build test-hero3d-streaming` runs `--streaming-ref` (streaming off) and
+  `--streaming-check`: the streamed models stay under the budget, every prop
+  within the far plane has its model and got it at least 5 m ahead of the far
+  plane, no update takes more than 10 ms of the main thread, the 99th percentile
+  of the frames stays within 40 ms of the reference run, everything is freed
+  with the camera far from the road, and shots of a walk back, in windows where
+  stations come in and textures grow, differ from the reference run by under 6
+  levels in every block of 16 x 16 pixels.
+- Not done: regions (only distance), LODs (see mesh LOD), streaming of audio and
+  of `.gltf` buffers through the interface, a cancel for a job whose model is no
+  longer wanted, shrinking textures of a model that stays.
+
 ### SDFGI
 
 Opt in per project: add an `sdfgi` stage to the graph before the opaque pass and set `sdfgi` on the scene's
@@ -2909,6 +2988,7 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-hero3d-decal` | No decal in view, an inert decal, a cull mask that shares no layer and a decal past its distance fade all draw the scene without decals, byte for byte, and giving the meshes the layer brings the decal back to the byte; a decal changes its box and not one pixel outside it; the albedo mix, the upper and lower fades give their numbers; a normal fade of 0.5 keeps a wall at a right angle free of paint while the floor keeps it; a normal map tilted towards the sun, a metal ORM texture and an emission texture change what they should; a one texel checker on a floor and a wall does not flicker in any 16 x 16 or 4 x 4 block as the camera orbits, and a target does not swim on its surface, without and with TAA. Needs a window and a GPU. |
 | `test-hero3d-glow` | Glow off (the Environment's switch, or the stage) draws what the graph without the stage draws, byte for byte; a surface under the threshold adds no glow and is not changed by the blend, one over it glows; a 7 pixel dot at 20.0 has a glow within a band of the measured one (peak 0.10 to 0.22, a tenth at 12 to 35 px); a 2 pixel glint at 300.0 splashes under 0.05; a dot that moves a pixel a frame keeps its glow's peak and energy within x1.2; the dot and a slab sliding 1.5 pixels a frame, without and with TAA, change no 16 x 16 block by more than a bound and keep its step steady; a still camera with TAA gives a still glow; `addToGraph(.taa)` on a graph with the stage puts the temporal pass in front of it. Needs a window and a GPU. |
 | `test-hero3d-exposure` | A camera with the default exposure, and the stage off, draw what the graph without the stage draws, byte for byte; a camera multiplier of 2 and 0.5 scales a wall by 2 and 0.5; each tonemap curve (and white point) reads within 2 levels of a reference at greys of 0.05 to 4; auto exposure starts settled, settles a 0.05 wall and a 0.8 wall to the same display value, falls back smoothly in about 90 frames after a turn from the dark wall to the bright one and rises smoothly on the way back (no reversal, no step beyond a bound, no 16 x 16 block that steps more than 14 levels), and a still camera, without and with TAA, changes no block; `addToGraph(.taa)` on a graph with the stage puts the temporal pass in front of it. Writes `zig-out/exposure_curve.csv`, the mean level and the largest block step of every frame. Needs a window and a GPU. |
+| `test-hero3d-streaming` | Asset streaming over a road of props that holds 2.6 times the memory budget: the streamed models stay under the budget, every prop within the far plane has its model, no update takes more than 10 ms of the main thread, the 99th percentile of the frames stays within 40 ms of the same walk with streaming off, everything is freed with the camera far from the road, and a walk back shows no 16 x 16 block that differs from the run with everything loaded (the first run is that reference). Needs a window and a GPU. |
 | `test-hero3d-smaa` | SMAA softens the edges of a block, keeps more of a grille of thin rods and of a texture than FXAA, a higher edge threshold finds fewer edges, and with the pass off the image equals the one without it. Needs a window and a GPU. |
 | `check-cross` | Compile the engine and the examples for Windows and Linux. |
 | `check-cross-c` | Compile sokol's C sources for Linux. Needs a Linux sysroot. |

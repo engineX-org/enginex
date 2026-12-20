@@ -1,0 +1,53 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 2,
+            .name = "hero",
+            .prefab = "prefabs/hero.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 200, 0, 200 } },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "orbit camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 1.7, 6 } },
+                .Camera3D = .{ .fov_deg = 55, .far = 80, .priority = 1 },
+                .ThirdPersonOrbit = .{ .target = 9, .pivot_offset = .{ 0, 0, 0 }, .pitch = 0.08, .distance = 5, .collision_radius = 0.2 },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "first person camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 1.6, 3 } },
+                .Camera3D = .{ .fov_deg = 55, .far = 80, .priority = 2, .enabled = false },
+                .FirstPerson = .{ .target = 9, .eye_offset = .{ 0, 2.7, 9 } },
+            },
+        },
+        .{
+            .id = 6,
+            .name = "environment",
+            .components = .{
+                .Environment = .{ .fog = true, .fog_follow_sky = true, .fog_density = 0.006, .fog_start = 20, .fog_height_falloff = 0.08, .fog_sun_scatter = 0.5, .fog_sky_affect = 0.7 },
+            },
+        },
+        .{
+            .id = 7,
+            .name = "sun",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot = .{ -0.3046, -0.38145, -0.13475, 0.8623 } },
+                .DirectionalLight = .{ .color = .{ 1, 0.93139815, 0.8316242 }, .intensity = 3.6, .shadow_distance = 45 },
+            },
+        },
+        .{
+            .id = 9,
+            .name = "focus",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 0.8, 0 } },
+            },
+        },
+    },
+}

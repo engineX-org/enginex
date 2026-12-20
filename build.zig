@@ -741,6 +741,26 @@ pub fn build(b: *std.Build) !void {
         test_hero3d_decal.dependOn(&r.step);
     }
 
+    // Needs a window and a GPU: a road of props that holds more than the memory budget; the camera walks it with asset streaming
+    // on. The streamed models stay under the budget, every prop within the far plane has its model, no frame is long, everything
+    // is freed far from the road, and a walk back, looking the other way, shows no block that differs from the run with everything
+    // loaded. The first run is that reference run (streaming off), the second is the check.
+    const test_hero3d_streaming = b.step("test-hero3d-streaming", "Rendered check of asset streaming (window and GPU)");
+    {
+        var prev_streaming: ?*std.Build.Step = null;
+        for ([_][]const u8{ "--streaming-ref", "--streaming-check" }) |flag| {
+            const r = b.addRunArtifact(hero3d.exe);
+            r.setCwd(b.path("."));
+            r.addArgs(&.{ flag, "--lockstep", "--no-vsync", "--res=800x450" });
+            if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+            r.has_side_effects = true;
+            r.expectExitCode(0);
+            if (prev_streaming) |p| r.step.dependOn(p);
+            prev_streaming = &r.step;
+            test_hero3d_streaming.dependOn(&r.step);
+        }
+    }
+
     // Needs a window and a GPU: the occlusion view shows the map as it is (white 255 where nothing occludes); an
     // open floor and wall stay at 1; a thin pole by a wall, a small box on a big one, the joint of a wall and a floor,
     // a room corner and the foot of a box darken as much as the reference renderer darkens them, from two camera
