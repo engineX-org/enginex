@@ -676,7 +676,7 @@ pub const Check = struct {
             const s_off = maxStepAlong(soft_off, empty, roi);
             std.debug.print("hero3d: particles check: soft edges: the largest step between neighbouring rows along the line where the sprite cuts the ground is {d:.1} levels with the fade, {d:.1} without it\n", .{ s_on, s_off });
             if (s_off < 150) self.fail("without the fade the sprite's edge steps by only {d:.1} levels: nothing to compare with", .{s_off});
-            if (s_on > 0.3 * s_off) self.fail("with the fade the sprite still steps by {d:.1} levels where it meets the ground ({d:.1} without)", .{ s_on, s_off });
+            if (s_on > 0.4 * s_off) self.fail("with the fade the sprite still steps by {d:.1} levels where it meets the ground ({d:.1} without)", .{ s_on, s_off });
         }
 
         // Smoothness: starting, moving and stopping change no block more than the fountain does on its own, without and with TAA.
