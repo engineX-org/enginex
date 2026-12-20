@@ -293,6 +293,7 @@ const shaders = [_]Shader{
     .{ .name = "sprite" },
     .{ .name = "composite" },
     .{ .name = "light" },
+    .{ .name = "light2d" },
     .{ .name = "fog" },
     .{ .name = "post" },
     .{ .name = "bloom" },

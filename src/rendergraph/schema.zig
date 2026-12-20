@@ -80,6 +80,15 @@ pub const CanvasPass = struct {
 
 pub const LightsPass = struct {
     target: []const u8,
+    /// Soft lights (`lights2d`): point and directional lights with soft shadows, normal maps and light
+    /// masks. Off, the pass draws the classic lights: a linear falloff and hard shadows from rects.
+    soft: bool = false,
+    /// The lit world target (second target of the world canvas pass). A soft pass reads the light mask
+    /// of each pixel from it. Empty: every light lights every pixel.
+    lit: []const u8 = "",
+    /// An `rgba8` target that holds the normals of the sprites drawn with `lights2d.drawSprite` (rgb
+    /// the normal, alpha the coverage), cleared to `.{ 0.5, 0.5, 1, 0 }`. Empty: no normal maps.
+    normal: []const u8 = "",
 };
 
 pub const FullscreenPass = struct {

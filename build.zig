@@ -27,6 +27,7 @@ const examples = struct {
     const hero3d: Example = .{ .name = "hero3d", .dir = "hero3d", .profile = .both };
     const physics3d: Example = .{ .name = "physics3d", .dir = "physics3d", .profile = .@"3d", .assets = false };
     const split_demo: Example = .{ .name = "split-demo", .dir = "split_demo", .profile = .@"2d", .assets = false };
+    const lights2d: Example = .{ .name = "lights2d", .dir = "lights2d", .profile = .@"2d", .assets = false };
 };
 
 /// One example through the same helper a user's game calls. The repository root is the working
@@ -121,7 +122,7 @@ pub fn build(b: *std.Build) !void {
         // compiles sokol's Vulkan C for Windows.
         if (flags.vulkan and t.result.os.tag == .windows) continue;
         const linux = t.result.os.tag == .linux;
-        const checked = [_]Example{ examples.courier, examples.boids, examples.hero3d, examples.physics3d };
+        const checked = [_]Example{ examples.courier, examples.boids, examples.hero3d, examples.physics3d, examples.lights2d };
         for (checked) |ex| {
             const name = b.fmt("{s}_{s}", .{ ex.name, triple });
             const opts: game_build.GameOptions = .{
@@ -279,6 +280,22 @@ pub fn build(b: *std.Build) !void {
         same.expectExitCode(0);
         same.step.dependOn(&validate.step);
         test_step.dependOn(&same.step);
+    }
+
+    // Soft 2D lights (examples/lights2d): a game with no art. `test-lights2d` needs a window and a GPU: it
+    // measures the pictures of point and directional lights, soft shadows, normal maps and light masks, and a
+    // series of frames with a light and an occluder moving.
+    const lights2d = addExample(b, examples.lights2d, target, optimize, .{});
+    b.installArtifact(lights2d.exe);
+    b.step("lights2d", "Run the soft 2D lights example (window)").dependOn(lights2d.run_step);
+    const test_lights2d = b.step("test-lights2d", "Rendered check of soft 2D lights (window and GPU)");
+    {
+        const r = b.addRunArtifact(lights2d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--check", "--lockstep" });
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_lights2d.dependOn(&r.step);
     }
 
     // Boids example (examples/boids): a large flocking sim on the ECS.

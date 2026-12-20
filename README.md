@@ -153,6 +153,7 @@ examples/       example games, each with its own assets/ folder
   courier/      a 2D metroidvania
   hero3d/       a 3D action game
   boids/        a flocking simulation on the ECS
+  lights2d/     soft 2D lights, shadows, normal maps and masks, with their rendered check
   physics3d/    a headless trace of Jolt bodies and characters
   split_demo/   one world drawn through two render graph outputs
 tools/          the `enginex` command line with its templates, the ECS benchmark and
@@ -234,7 +235,7 @@ composite, foreground, post, a four level glow chain, then the window and the HU
 | `layers` | Names the game draws into. List order gives the bit in `Camera2D.layer_mask`. `.per_output = true` gives each output its own canvas. |
 | `targets` | `format` (`rgba8`, `rgba16f`, `rgba32f`, `r8`, `rg8`, `r16f`, `rg16f`), `scale` of the output size (default 1.0) or fixed `size = .{ w, h }`, optional `clear`, `samples` (1, 2, 4 or 8, default 1: see "Antialiasing"), `scaled` (follows the graph's `render_scale`, see "Render scale"). The graph has `render_scale` (default 1). |
 | `canvas` pass | Draws a layer into 1 target, or 2 for the lit world (colour and lit mask). `space` is `.screen` or `.world` (the view of the output). |
-| `lights` pass | Draws `gfx.lights` and `gfx.occluders` additively into a target. |
+| `lights` pass | Draws `gfx.lights` and `gfx.occluders` additively into a target. `soft = true` draws soft lights instead (see "2D lights and soft shadows"). |
 | `fullscreen` pass | Runs an effect over a target. `inputs` bind targets to the effect's texture slots. `set` gives initial uniform values. `blend` overrides the effect's blend. |
 | `present` pass | The last pass. Runs an effect onto the window, then draws `layers` in screen space. |
 
@@ -845,6 +846,58 @@ or a pass. A pass has `.enabled = false` to skip its drawing. Fields equal to
 their default are left out. `zig build courier -- --graph-fmt=<file>` rewrites a file in that
 layout, `--graph-check=<file>` fails when it is not (`zig build test` checks
 `examples/courier/render.zon`).
+
+## 2D lights and soft shadows
+
+`enginex.lights2d` lights any 2D game: point and directional lights, shadows from occluder
+polygons that soften with the size of the light, normal mapped sprites and light masks. A game
+opts in with `soft = true` on its `lights` pass. Without it the pass draws the classic lights
+(a linear falloff, hard shadows from `gfx.occluders` rects) and nothing below runs, so existing
+games draw as before. A 3D-only game has no `lights` pass and pays nothing.
+
+```zig
+.{ .name = "world", .kind = .{ .canvas = .{ .layer = "world", .targets = .{ "albedo", "lit" } } } },
+.{ .name = "normals", .kind = .{ .canvas = .{ .layer = "normals", .targets = .{"normal"} } } },
+.{ .name = "lights", .kind = .{ .lights = .{ .target = "light", .soft = true, .lit = "lit", .normal = "normal" } } },
+```
+
+`lit` is the second target of the lit world pass: a soft pass reads the light mask of each pixel
+from it. `normal` is an `rgba8` target cleared to `.{ 0.5, 0.5, 1, 0 }` that holds the normal
+maps. Both are optional. `examples/lights2d` is a whole graph, and `zig build test-lights2d`
+(window and GPU) measures it.
+
+Components, each with `Transform2D` (and a `GlobalTransform2D`, which the transform systems add).
+`lights2d.gather(&world, alpha)` turns them into this frame's lights and occluders; a game that
+does not use ECS fills `gfx.lights`, `gfx.occluders` and `lights2d.addOccluder` itself.
+
+| Component | Fields (default) |
+|---|---|
+| `PointLight2D` | `color` (white), `energy` (1), `range` (128 px), `height` (0), `falloff` (1, linear), `offset`, `enabled`, `shadow_enabled` (false), `shadow_color` (black, alpha = darkness), `shadow_filter` (`.pcf13`; `.none`, `.pcf5`), `shadow_filter_smooth` (0 px), `size` (0 px), `cull_mask` (255), `shadow_mask` (1) |
+| `DirectionalLight2D` | `color`, `energy`, `height`, `enabled`, `max_distance` (2000 px), the shadow fields above, `size` (0, degrees), `cull_mask`, `shadow_mask`. The entity's rotation is the direction: 0 shines towards +y. |
+| `LightOccluder2D` | `polygon` (local points), `closed` (true), `light_mask` (1) |
+| `CanvasModulate` | `color`, `pass` ("composite"): the ambient tint, written into `<pass>.modulate` |
+
+How a pixel is lit: `colour * energy * falloff * facing * shadow`.
+
+- `facing` is 1 for a sprite without a normal map and `max(N.L, 0)` with one, with
+  `L = normalize(to_light_xy, height)`. A normal map is red = +x, green = up the screen, blue =
+  out of the screen. With `height` 0 a light gives a flat normal no light at all, so raise it.
+- Draw a sprite with `lights2d.drawSprite(world, normals, .{ .diffuse, .normal }, rect, tint, mask)`,
+  which draws the colour into the lit world canvas and the normal map into the normals canvas.
+  `mask` sets `Canvas.light_mask`: bits 0 to 7 that a light's `cull_mask` is tested against (0 is
+  every light). Light masks are 8 bits wide because the lit target is an `rgba8` image.
+- An occluder blocks a light when `light_mask & shadow_mask != 0`. A shadow is the nearest
+  occluder edge along each ray, kept in a 2048 column map per light (up to 32 shadow casting
+  lights, 1024 edges within the range of each).
+- `size` is the radius of the light in px (degrees for a directional light). The penumbra
+  half-width at a pixel is `size * (receiver - blocker) / blocker` (`tan(size) * (receiver -
+  blocker)` for a directional light) plus `shadow_filter_smooth`, so a shadow is sharp at the foot of
+  its occluder and widens away from it. The filter averages at least one tap per map column across
+  it, so there are no steps. With `size` 0 the edge is as wide as the filter.
+- A directional light's shadow map covers the view of the first output (its camera), plus 5 %.
+- `lights2d.shadow_bias` (1.5 px) keeps a surface from shadowing itself where it meets the
+  polygon.
+- The editor's context preview lights are not shadowed by soft lights.
 
 ## ECS
 

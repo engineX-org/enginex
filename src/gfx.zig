@@ -27,6 +27,8 @@ const v2 = m.v2;
 
 const shd_sprite = @import("shd_sprite");
 const shd_light = @import("shd_light");
+const shd_light2d = @import("shd_light2d");
+const lights2d = @import("lights2d.zig");
 const shd_debugview = @import("shd_debugview");
 const rg = @import("rendergraph/rendergraph.zig");
 const profile = @import("profile.zig");
@@ -143,6 +145,9 @@ pub const Canvas = struct {
     xf: Xform = .{},
     z: i32 = 0,
     lit: bool = false,
+    /// Which lights touch what is drawn while `lit` is set: bits 0 to 7 of `Light.cull_mask`. 0 is
+    /// every light. Soft lights (`lights2d`) read it; the classic lights pass lights everything.
+    light_mask: u8 = 0,
     blend: Blend = .alpha,
     seq: u32 = 0,
     /// Multiplied into every colour (for whole groups).
@@ -208,7 +213,7 @@ pub const Canvas = struct {
             .mode = mode,
             .edge = edge,
             .soft = soft,
-            .lit = if (cv.lit and cv.blend == .alpha) 1 else 0,
+            .lit = if (cv.lit and cv.blend == .alpha) (if (cv.light_mask == 0) 1 else 1 + @as(f32, @floatFromInt(cv.light_mask))) else 0,
         }) catch @panic("oom");
         cv.cmds.items[cv.cmds.items.len - 1].count += 1;
     }
@@ -779,7 +784,7 @@ const Dest = struct {
     }
 };
 
-const PipeKind = enum { sprite, sprite_mrt, light, effect };
+const PipeKind = enum { sprite, sprite_mrt, light, light2d, effect };
 const PipeKey = struct { kind: PipeKind, effect: u16 = 0, blend: fxm.BlendMode = .none, dest: Dest };
 const PipeEntry = struct { key: PipeKey, pipe: sg.Pipeline };
 
@@ -788,6 +793,7 @@ var shader_cache: [fxm.max_effects]sg.Shader = @splat(.{});
 var sh_sprite: sg.Shader = .{};
 var sh_sprite_mrt: sg.Shader = .{};
 var sh_light: sg.Shader = .{};
+var sh_light2d: sg.Shader = .{};
 
 /// Programs the editor recompiled; they replace the precompiled shaders of the same name.
 var dyns: if (editor_build) std.ArrayList(*shdc.Dyn) else void = if (editor_build) .empty else {};
@@ -819,6 +825,7 @@ fn invalidatePipelines() void {
     r3d_render.invalidatePipelines();
     fsr2.invalidate();
     smaa.invalidate();
+    lights2d.invalidate();
     if (fsr2_resample_pipe.id != 0) {
         sg.destroyPipeline(fsr2_resample_pipe);
         fsr2_resample_pipe = .{};
@@ -829,7 +836,7 @@ fn invalidatePipelines() void {
         if (sh.id != 0) sg.destroyShader(sh.*);
         sh.* = .{};
     }
-    for ([_]*sg.Shader{ &sh_sprite, &sh_sprite_mrt, &sh_light }) |sh| {
+    for ([_]*sg.Shader{ &sh_sprite, &sh_sprite_mrt, &sh_light, &sh_light2d }) |sh| {
         // These are made from `dyns` or from the precompiled program, never shared with a Dyn's own.
         if (sh.id != 0 and !isDynShader(sh.*)) sg.destroyShader(sh.*);
         sh.* = .{};
@@ -1137,6 +1144,7 @@ fn pipeFor(key: PipeKey) sg.Pipeline {
         sh_sprite_mrt = staticShader("sprite_mrt", shd_sprite.spriteMrtShaderDesc);
         sh_light = staticShader("light", shd_light.lightShaderDesc);
     }
+    if (key.kind == .light2d and sh_light2d.id == 0) sh_light2d = staticShader("light2d", shd_light2d.light2dShaderDesc);
     const dst = key.dest;
     var d: sg.PipelineDesc = .{};
     switch (key.kind) {
@@ -1154,6 +1162,13 @@ fn pipeFor(key: PipeKey) sg.Pipeline {
             l.buffers[0].stride = @sizeOf(Vertex);
             l.attrs[0] = .{ .format = .FLOAT2, .offset = 0 };
             d = .{ .shader = sh_light, .layout = l, .color_count = 1 };
+            d.colors[0] = .{ .blend = one_one };
+        },
+        .light2d => {
+            var l = sg.VertexLayoutState{};
+            l.buffers[0].stride = @sizeOf(Vertex);
+            l.attrs[0] = .{ .format = .FLOAT2, .offset = 0 };
+            d = .{ .shader = sh_light2d, .layout = l, .color_count = 1 };
             d.colors[0] = .{ .blend = one_one };
         },
         .effect => {
@@ -1316,18 +1331,47 @@ pub fn getUniform(name: []const u8, out: *[4]f32) ?u8 {
     return h.plan.getUniform(registry.slice(), name, out);
 }
 
+pub const LightKind = enum { point, directional };
+pub const ShadowFilter = enum { none, pcf5, pcf13 };
+
+/// A light of this frame. The first fields are all the classic `lights` pass reads; a pass with
+/// `soft = true` (`lights2d.zig`) reads the rest as well.
 pub const Light = struct {
     pos: Vec2,
     color: Color,
     energy: f32,
+    /// Where the light has faded out; the farthest a blocker casts a shadow for a directional light.
     radius: f32,
+    /// Classic: how dark a rect occluder makes the light (0 = no shadows). Soft: the same, for the
+    /// occluder polygons; 0 turns the shadows of this light off.
     shadow: f32 = 0,
     /// Part of the editor's context preview: only the Scene view lights with it.
     context: bool = false,
+    kind: LightKind = .point,
+    /// Directional: the way the light travels.
+    direction: Vec2 = .{ .x = 0, .y = 1 },
+    /// Height above the canvas in px, for normal maps.
+    height: f32 = 0,
+    /// Exponent of the falloff: 1 is linear.
+    falloff: f32 = 1,
+    /// Radius of the light in px (degrees for a directional light): the penumbra grows with it.
+    size: f32 = 0,
+    filter: ShadowFilter = .pcf13,
+    /// Penumbra px added to every shadow.
+    smooth: f32 = 0,
+    shadow_color: Color = .black,
+    /// Bits 0 to 7 of the light mask of a sprite (`Canvas.light_mask`) the light touches.
+    cull_mask: u8 = 255,
+    /// Bits of `OccluderSegment.mask` that cast a shadow.
+    shadow_mask: u32 = 1,
 };
+/// One edge of an occluder polygon, for the soft lights.
+pub const OccluderSegment = struct { a: Vec2, b: Vec2, mask: u32 = 1 };
 /// Scene lights and shadow casters of this frame, drawn by every `lights` pass.
 pub var lights: std.ArrayList(Light) = .empty;
 pub var occluders: std.ArrayList(Rect) = .empty;
+/// Occluder polygon edges of this frame, for the soft lights only (`lights2d.addOccluder`).
+pub var occluder_segments: std.ArrayList(OccluderSegment) = .empty;
 /// Shadow casters of the editor's context preview (see `Canvas.context`).
 pub var occluders_context: std.ArrayList(Rect) = .empty;
 
@@ -1483,6 +1527,7 @@ fn activate() void {
     for (plan.warnings) |wmsg| std.debug.print("gfx: warning: {s}\n", .{wmsg});
     rt_steps = alloc.alloc(RtStep, plan.steps.len) catch @panic("oom");
     r3d_render.beginPrepare();
+    lights2d.soft_used = false;
     for (plan.steps, rt_steps, 0..) |st, *rt, si_index| {
         rt.* = .{};
         switch (st.data) {
@@ -1502,7 +1547,10 @@ fn activate() void {
                 }
             },
             .scene3d => |ss| r3d_render.prepareStep(plan, ss, si_index),
-            .lights => |ls| rt.pipe = pipeFor(.{ .kind = .light, .dest = Dest.of(&.{dest(plan, ls.target)}) }),
+            .lights => |ls| {
+                rt.pipe = pipeFor(.{ .kind = if (ls.soft) .light2d else .light, .dest = Dest.of(&.{dest(plan, ls.target)}) });
+                if (ls.soft) lights2d.soft_used = true;
+            },
             .fullscreen => |fs| {
                 const fmt = dest(plan, fs.target);
                 if (fs.fsr2) {
@@ -1900,6 +1948,7 @@ pub fn beginFrame() void {
     lights.clearRetainingCapacity();
     occluders.clearRetainingCapacity();
     occluders_context.clearRetainingCapacity();
+    occluder_segments.clearRetainingCapacity();
 }
 
 // ----------------------------------------------------------------------------- frame execution
@@ -2455,6 +2504,24 @@ fn runLights(rt: *const RtStep, g: *const OutGeo, light_first: u32) void {
     }
 }
 
+fn runSoftLights(ls: pl.LightsStep, rt: *const RtStep, g: *const OutGeo, light_first: u32) void {
+    lights2d.run(.{
+        .pipe = rt.pipe,
+        .vbuf = vbuf,
+        .xf = g.xf_world,
+        .eye = g.eye,
+        .zoom = g.zoom,
+        .w = g.vw,
+        .h = g.vh,
+        .light_first = light_first,
+        .view_quad = g.quad_world,
+        .lit = if (ls.lit) |s| slot_imgs[s].tex else null,
+        .normal = if (ls.normal) |s| slot_imgs[s].tex else null,
+        .flipped = !origin_top_left,
+        .ctx = cur_ctx,
+    });
+}
+
 fn runPresent(plan: *const pl.Plan, ps: pl.PresentStep, rt: *const RtStep, g: *const OutGeo, pass: *const pl.PassInfo, shot: ?[]const u8, metal_shot: bool, r: Run, enabled: bool, smaa_set: *SmaaSet) void {
     const inputs = ps.inputs[0..ps.n_inputs];
     owned_view = white_tex.view;
@@ -2725,6 +2792,10 @@ pub fn endFrame() void {
         view_h = r.view_h;
         slot_imgs = slot_sets[r.set];
         realizeSlots();
+        if (lights2d.soft_used) {
+            const g0 = &geos[ri][0];
+            lights2d.buildShadows(.{ .eye = g0.eye, .zoom = g0.zoom, .w = g0.vw, .h = g0.vh, .ctx = cur_ctx });
+        }
         if (editor_mode) r3d_render.prepareView(r.set, r.view3d) else if (ri == 0) r3d_render.uploadFrame();
         for (plan.steps, rt_steps, 0..) |*st, *rt, step_i| {
             if (editor_mode and st.output != 0) continue;
@@ -2747,7 +2818,9 @@ pub fn endFrame() void {
                 },
                 .lights => |ls| {
                     if (st.begin) beginOffscreen(&.{ls.target});
-                    if (graph_passes[st.pass].enabled) runLights(rt, g, light_first);
+                    if (graph_passes[st.pass].enabled) {
+                        if (ls.soft) runSoftLights(ls, rt, g, light_first) else runLights(rt, g, light_first);
+                    }
                     if (st.end) sg.endPass();
                 },
                 .fullscreen => |fs| {
