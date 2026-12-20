@@ -27,6 +27,7 @@ const gizmo = @import("gizmo.zig");
 const panels = @import("panels.zig");
 const context_mod = @import("context.zig");
 const tabs = @import("tabs.zig");
+const inspector = @import("inspector.zig");
 
 const alloc = std.testing.allocator;
 const Vec3 = m3.Vec3;
@@ -118,19 +119,24 @@ const prefab_files = [_]scene.EmbeddedFile{
 };
 
 const Game3 = struct {
-    world: ecs.World,
+    /// On the heap, and a new one on every reload, as a game that rebuilds its state does: a pointer to
+    /// the old world is a pointer to freed memory.
+    world: *ecs.World,
     prefabs: scene.Prefabs,
     loaded: scene.LoadResult,
     source: scene.EmbeddedSource = .{ .files = &prefab_files },
 
     fn create(g: *Game3, text: []const u8) !void {
-        g.world = try ecs.World.init(alloc, .{ .threads = 0 });
-        tr.install3D(&g.world);
-        r3d_render.install(&g.world);
+        const w = try alloc.create(ecs.World);
+        errdefer alloc.destroy(w);
+        w.* = try ecs.World.init(alloc, .{ .threads = 0 });
+        g.world = w;
+        tr.install3D(g.world);
+        r3d_render.install(g.world);
         const z = try scene.loader_dupeZ(alloc, text);
         defer alloc.free(z);
         var diag: scene.Diag = .{};
-        g.loaded = scene.loadBytes(&g.world, &g.prefabs, "scenes/t3.scene", z, .{ .diag = &diag }) catch |err| {
+        g.loaded = scene.loadBytes(g.world, &g.prefabs, "scenes/t3.scene", z, .{ .diag = &diag }) catch |err| {
             std.debug.print("{s}\n", .{diag.message()});
             return err;
         };
@@ -141,17 +147,23 @@ const Game3 = struct {
     fn destroy(g: *Game3) void {
         g.loaded.deinit();
         g.world.deinit();
+        alloc.destroy(g.world);
     }
 
     pub fn editorWorld(g: *Game3) *ecs.World {
-        return &g.world;
+        return g.world;
     }
     pub fn editorScene(g: *Game3) host_mod.SceneRefs {
         return .{ .prefabs = &g.prefabs, .loaded = &g.loaded };
     }
     pub fn editorReload(g: *Game3, bytes: []const u8) void {
-        g.destroy();
+        // The new world is made before the old one is freed, so it never lands at the old address.
+        const old_world = g.world;
+        var old_loaded = g.loaded;
         g.create(bytes) catch @panic("the editor handed over a scene that does not load");
+        old_loaded.deinit();
+        old_world.deinit();
+        alloc.destroy(old_world);
     }
 };
 
@@ -165,6 +177,8 @@ const Harness = struct {
     was_headless: bool,
     /// Draw the Hierarchy too, as the editor's frame does.
     hierarchy: bool = false,
+    /// Draw the Inspector too.
+    inspector: bool = false,
 
     fn init(text: []const u8) !*Harness {
         if (!clock_ready) {
@@ -241,6 +255,11 @@ const Harness = struct {
             c.igSetNextWindowSize(ig.v2(300, 400), 0);
             panels.hierarchy(ed);
         }
+        if (h.inspector) {
+            c.igSetNextWindowPos(ig.v2(600, 0), 0);
+            c.igSetNextWindowSize(ig.v2(400, 700), 0);
+            inspector.draw(ed);
+        }
         c.igEndFrame();
     }
 
@@ -261,7 +280,7 @@ const Harness = struct {
     }
 
     fn world(h: *Harness, sid_: u32) tr.GlobalTransform3D {
-        return tr.computeWorld3(&h.game.world, h.ed.doc.entity(sid_).?).?;
+        return tr.computeWorld3(h.game.world, h.ed.doc.entity(sid_).?).?;
     }
 
     // ---- input: events are queued, then a frame or two runs them
@@ -821,7 +840,7 @@ test "editor: Open scene in a row menu opens the tab after the tree is drawn, wi
 
 /// Builds the frames the Game view (slot 0) and the Scene view (slot 1) would draw, as `gfx` does.
 fn buildViews(h: *Harness) struct { game_camera: usize, game_context: usize, scene_camera: usize, scene_context: usize } {
-    r3d_render.beginFrame(&h.game.world, .{}, 1);
+    r3d_render.beginFrame(h.game.world, .{}, 1);
     r3d_render.prepareView(0, null);
     const g = .{ r3d_render.cameraDraws(), r3d_render.contextDraws() };
     r3d_render.prepareView(1, h.ed.cam3.view3d());
@@ -927,4 +946,23 @@ test "editor: a click on the context selects nothing, and the chooser switches t
     const w_inst = (tr.Transform3D{ .pos = Vec3.v(-3, 1, 0) }).matrix();
     try expectVec(w_inst.inverseAffine().transformPoint(Vec3.v(1, 0.5, 1)), contextBox(h).?.pos, 1e-4);
     try std.testing.expect(buildViews(h).scene_context > 0);
+}
+
+test "editor: adding a component in the Inspector survives the game building a new world" {
+    var h = try Harness.init(scene_text);
+    defer h.deinit();
+    h.inspector = true;
+    const pivot = h.sid("pivot");
+    h.ed.doc.selected = pivot;
+    h.settle();
+    const light = for (h.ed.doc.reg.entries, 0..) |en, i| {
+        if (std.mem.eql(u8, en.name, "PointLight")) break i;
+    } else return error.NoPointLight;
+    try std.testing.expect(inspector.ui.add_button.x > 0);
+    h.click(inspector.ui.add_button);
+    try std.testing.expect(inspector.ui.add_option[light].x > 0);
+    const before = h.game.world;
+    h.click(inspector.ui.add_option[light]);
+    try std.testing.expect(h.game.world != before);
+    try std.testing.expect(h.game.world.has(r3d_comps.PointLight, h.ed.doc.entity(pivot).?));
 }

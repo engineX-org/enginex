@@ -28,6 +28,19 @@ const dim = ig.v4(0.6, 0.6, 0.65, 1.0);
 /// find two widgets of one frame that share one (`id_check.zig`). Null in the editor.
 pub var id_probe: ?*IdProbe = null;
 
+/// Where the last frame drew the "Add component..." button and the entries of its list (by registry
+/// index), as centre points, for tests that click them. Zero when not drawn.
+pub var ui: struct {
+    add_button: c.ImVec2 = .{ .x = 0, .y = 0 },
+    add_option: [128]c.ImVec2 = @splat(.{ .x = 0, .y = 0 }),
+} = .{};
+
+fn centreOf() c.ImVec2 {
+    const lo = c.igGetItemRectMin();
+    const hi = c.igGetItemRectMax();
+    return .{ .x = 0.5 * (lo.x + hi.x), .y = 0.5 * (lo.y + hi.y) };
+}
+
 pub const IdProbe = struct {
     gpa: std.mem.Allocator,
     seen: std.AutoHashMapUnmanaged(c.ImGuiID, Where) = .empty,
@@ -106,6 +119,8 @@ pub fn draw(ed: *Editor) void {
     };
     const w = doc.world();
     const editable = doc.editable();
+    const reloads = doc.reloads;
+    ui = .{};
 
     // ---- header: name, id, prefab
     var name_buf: [128:0]u8 = @splat(0);
@@ -121,6 +136,7 @@ pub fn draw(ed: *Editor) void {
     c.igSameLine();
     ig.textColoredf(dim, "#{d}", .{sid});
     if (!editable) c.igEndDisabled();
+    if (doc.reloads != reloads) return;
 
     var removed: scene.EntrySet = .{};
     if (w.get(scene.PrefabLink, e)) |link| {
@@ -143,29 +159,36 @@ pub fn draw(ed: *Editor) void {
         ig.textColoredf(ig.v4(0.5, 0.75, 1.0, 1.0), "Node {d} of a scene file", .{pc.node});
         removed = scene.removedOf(w, doc.refs().prefabs, e) catch .{};
     }
+    if (doc.reloads != reloads) return;
 
     if (!editable) c.igBeginDisabled(true);
     if (c.igButton("Duplicate")) ed.report("duplicate", doDuplicate(ed, sid));
     c.igSameLine();
     if (c.igButton("Delete")) ed.report("delete", doc.deleteEntity(sid));
     if (!editable) c.igEndDisabled();
+    if (doc.reloads != reloads) return;
     c.igSameLine();
     if (!editable) c.igBeginDisabled(true);
     if (c.igButton("Add component...")) _ = c.igOpenPopup("add_component", 0);
+    ui.add_button = centreOf();
     if (c.igBeginPopup("add_component", 0)) {
         var any = false;
         for (doc.reg.entries, 0..) |*en, i| {
             if (w.hasId(e, doc.reg.ids[i]) or doc.isDerived(e, i) or !profile.visible(en.dims)) continue;
             any = true;
             var lb: [96]u8 = undefined;
-            if (c.igSelectable(ig.labelf(&lb, "{s}", .{en.name}).ptr)) {
+            const picked = c.igSelectable(ig.labelf(&lb, "{s}", .{en.name}).ptr);
+            if (i < ui.add_option.len) ui.add_option[i] = centreOf();
+            if (picked) {
                 ed.report("add component", doc.addComponent(sid, en.name));
+                break;
             }
         }
         if (!any) ig.textColoredf(dim, "every component is there", .{});
         c.igEndPopup();
     }
     if (!editable) c.igEndDisabled();
+    if (doc.reloads != reloads) return;
     c.igSeparator();
 
     if (!editable) ig.textColoredf(dim, "The game is running: values are live, edits are off.", .{});
@@ -175,6 +198,7 @@ pub fn draw(ed: *Editor) void {
     for (doc.reg.entries, 0..) |*en, i| {
         if (!w.hasId(e, doc.reg.ids[i])) continue;
         drawComponent(ed, sid, e, i, en, prefab_node, editable);
+        if (doc.reloads != reloads) return;
     }
     // Components the prefab has and this entity removed.
     var any_removed = false;
@@ -190,6 +214,7 @@ pub fn draw(ed: *Editor) void {
         if (!editable) c.igBeginDisabled(true);
         if (c.igSmallButton(ig.labelf(&lb, "Restore##{s}", .{en.name}).ptr)) ed.report("restore", doc.restoreComponent(sid, en.name));
         if (!editable) c.igEndDisabled();
+        if (doc.reloads != reloads) return;
     }
 }
 
@@ -215,6 +240,7 @@ fn doDuplicate(ed: *Editor, sid: u32) @import("doc.zig").Error!void {
 fn drawComponent(ed: *Editor, sid: u32, e: Entity, entry: usize, en: *const scene.Entry, prefab_node: bool, editable: bool) void {
     const doc = &ed.doc;
     const w = doc.world();
+    const reloads = doc.reloads;
     const derived = doc.isDerived(e, entry);
     var origin_kind: ?scene.OriginKind = null;
     if (prefab_node) {
@@ -243,7 +269,7 @@ fn drawComponent(ed: *Editor, sid: u32, e: Entity, entry: usize, en: *const scen
         if (!can_edit) c.igEndDisabled();
         c.igEndPopup();
     }
-    if (!open) return;
+    if (!open or doc.reloads != reloads) return;
     const live = w.componentBytes(e, doc.reg.ids[entry]) orelse return;
     if (en.fields.fields.len == 0) {
         ig.textColoredf(dim, "(no fields)", .{});
@@ -257,7 +283,7 @@ fn drawComponent(ed: *Editor, sid: u32, e: Entity, entry: usize, en: *const scen
     drawFieldTable(&ctx, en, live);
     if (ctx.readonly) c.igEndDisabled();
 
-    if (ctx.changed) {
+    if (ctx.changed and doc.reloads == reloads) {
         const active = c.igIsAnyItemActive();
         var lb: [64]u8 = undefined;
         doc.commit(sid, entry, before, active, ig.labelf(&lb, "Edit {s}", .{en.name})) catch |err| console.err("edit: {s}", .{@errorName(err)});
@@ -271,10 +297,13 @@ fn drawFieldTable(ctx: *Ctx, en: *const scene.Entry, live: []u8) void {
     c.igTableSetupColumnEx("name", c.ImGuiTableColumnFlags_WidthStretch, 0.42, 0);
     c.igTableSetupColumnEx("value", c.ImGuiTableColumnFlags_WidthStretch, 0.58, 0);
     c.igTableSetupColumnEx("revert", c.ImGuiTableColumnFlags_WidthFixed, 22, 0);
+    const reloads = ctx.ed.doc.reloads;
     for (en.fields.fields) |*f| {
         if (!fields.shown(&en.fields, live, f)) continue;
         ctx.path_len = 0;
         drawField(ctx, f, live[f.offset..][0..f.size], true);
+        // `live` is in the world a revert just freed.
+        if (ctx.ed.doc.reloads != reloads) break;
     }
     c.igEndTable();
 }
