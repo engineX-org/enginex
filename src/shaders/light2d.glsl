@@ -17,8 +17,8 @@ void main() {
 
 @fs fs_shadow
 layout(binding=0) uniform shadow_params {
-    vec4 info;       // x = columns, y = rows in use
-    vec4 rows[64];   // per row, two vec4: (origin xy, range or max distance, kind), (dir xy, count, extent)
+    vec4 info;       // y = rows in use
+    vec4 rows[96];   // per row, three vec4: (origin xy, range or max distance, kind), (dir xy, count, extent), (columns)
 };
 layout(binding=0) uniform texture2D seg_tex;
 layout(binding=0) uniform sampler seg_smp;
@@ -30,9 +30,11 @@ void main() {
     int row = int(gl_FragCoord.y);
     float far = 1.0e9;
     if (float(row) >= info.y) { frag_color = vec4(far); return; }
-    vec4 a = rows[row * 2];
-    vec4 b = rows[row * 2 + 1];
-    float f = (float(col) + 0.5) / info.x;
+    vec4 a = rows[row * 3];
+    vec4 b = rows[row * 3 + 1];
+    float cols = rows[row * 3 + 2].x;
+    if (float(col) >= cols) { frag_color = vec4(far); return; }
+    float f = (float(col) + 0.5) / cols;
     vec2 org;
     vec2 dir;
     if (a.w < 0.5) {
@@ -62,6 +64,38 @@ void main() {
 }
 @end
 
+@fs fs_levels
+layout(binding=0) uniform level_params {
+    vec4 info;       // y = lights in use, z = levels per light
+    vec4 rows[96];   // as in the shadow pass; only the columns of each row are read
+};
+layout(binding=0) uniform texture2D map_tex;
+layout(binding=0) uniform sampler map_smp;
+@image_sample_type map_tex unfilterable_float
+@sampler_type map_smp nonfiltering
+out vec4 frag_color;
+void main() {
+    int col = int(gl_FragCoord.x);
+    int y = int(gl_FragCoord.y);
+    int nl = int(info.z);
+    int row = y / nl;
+    int k = y - row * nl;
+    int w = int(rows[row * 3 + 2].x);
+    if (col >= w) { frag_color = vec4(1.0e9, 1.0e9, 0.0, 0.0); return; }
+    float lo = 1.0e9;
+    float hi = -1.0e9;
+    if (float(row) >= info.y) { frag_color = vec4(1.0e9, 1.0e9, 0.0, 0.0); return; }
+    int n = 1 << k;
+    for (int i = 0; i < 32; i++) {
+        if (i >= n) break;
+        float d = texelFetch(sampler2D(map_tex, map_smp), ivec2((col + i) % w, row), 0).r;
+        lo = min(lo, d);
+        hi = max(hi, d);
+    }
+    frag_color = vec4(lo, hi, 0.0, 0.0);
+}
+@end
+
 @vs vs
 layout(binding=0) uniform vs_params { vec4 xform; };
 in vec2 pos;
@@ -86,13 +120,27 @@ layout(binding=1) uniform fs_params {
 layout(binding=0) uniform texture2D shadow_tex;
 layout(binding=1) uniform texture2D lit_tex;
 layout(binding=2) uniform texture2D normal_tex;
+layout(binding=3) uniform texture2D levels_tex;
 layout(binding=0) uniform sampler fetch_smp;
 layout(binding=1) uniform sampler smp;
 @image_sample_type shadow_tex unfilterable_float
+@image_sample_type levels_tex unfilterable_float
 @sampler_type fetch_smp nonfiltering
 in vec2 wpos;
 in vec2 ndc;
 out vec4 frag_color;
+
+// atan(y, x) to about 1e-5 rad, a few instructions instead of the library call.
+float fast_atan2(float y, float x) {
+    float ax = abs(x);
+    float ay = abs(y);
+    float a = min(ax, ay) / max(max(ax, ay), 1.0e-20);
+    float t = a * a;
+    float r = ((-0.0464964749 * t + 0.15931422) * t - 0.327622764) * t * a + a;
+    if (ay > ax) r = 1.57079637 - r;
+    if (x < 0.0) r = 3.14159274 - r;
+    return y < 0.0 ? -r : r;
+}
 
 float map_depth(float c) {
     int w = int(misc.z);
@@ -106,6 +154,108 @@ float map_depth(float c) {
     return texelFetch(sampler2D(shadow_tex, fetch_smp), ivec2(col, int(dirx.w)), 0).r;
 }
 
+// Smallest and largest depth of the columns a to b of this light's row. Level k of the levels image holds
+// the min and max of the 2^k columns that start at a texel, so a window costs a few fetches.
+vec2 range_minmax(int a, int b) {
+    int w = int(misc.z);
+    if (light.w > 0.5) {
+        a = max(a, 0);
+        b = min(b, w - 1);
+        if (b < a) return vec2(1.0e9);
+    }
+    int len = b - a + 1;
+    int k = min(int(log2(float(len)) + 1.0e-4), 5);
+    int span = 1 << k;
+    int base = int(dirx.w) * 6 + k;
+    vec2 r = vec2(1.0e9, -1.0e9);
+    int j = a;
+    for (int t = 0; t < 12; t++) {
+        int at = max(min(j, b - span + 1), a);
+        int col = at % w;
+        if (col < 0) col += w;
+        vec2 m = texelFetch(sampler2D(levels_tex, fetch_smp), ivec2(col, base), 0).rg;
+        r = vec2(min(r.x, m.x), max(r.y, m.y));
+        j += span;
+        if (j > b) break;
+    }
+    return r;
+}
+
+// The levels' answer for the 2^k columns from j: 1 all lit, 0 all blocked, else a mix of both (2).
+int block_state(int j, int k, float limit) {
+    int w = int(misc.z);
+    int col = j % w;
+    if (col < 0) col += w;
+    vec2 m = texelFetch(sampler2D(levels_tex, fetch_smp), ivec2(col, int(dirx.w) * 6 + k), 0).rg;
+    return m.x >= limit ? 1 : (m.y >= limit ? 2 : 0);
+}
+
+// The fraction of the columns a to b of this light's row that are not blocked, that is, deeper than
+// limit. The window is split into blocks of 2^k columns (two to four of them, up to 16 for a very wide one) and the levels say whether
+// each is all lit, all blocked or mixed. A mixed block is followed down its levels to the column where the
+// depth crosses the limit, two fetches a level: one edge in a window costs about a dozen fetches however
+// wide the window is, and is counted exactly. A second mixed block (a second edge in the window) is
+// counted as half lit.
+float lit_fraction(int a, int b, float limit) {
+    int w = int(misc.z);
+    if (light.w > 0.5) {
+        a = max(a, 0);
+        b = min(b, w - 1);
+        if (b < a) return 1.0;
+    }
+    int n = clamp(b - a + 1, 1, 512);
+    int k = clamp(int(log2(float(n)) + 1.0e-4) - 2, 0, 5);
+    int bs = 1 << k;
+    int nb = min(n / bs, 16);
+    float lit = 0.0;
+    int mj = 0;
+    int mk = -1;
+    for (int t = 0; t < 16; t++) {
+        if (t >= nb) break;
+        int j = a + t * bs;
+        int st = block_state(j, k, limit);
+        if (st == 1) {
+            lit += float(bs);
+        } else if (st == 2) {
+            if (mk < 0) {
+                mj = j;
+                mk = k;
+            } else {
+                lit += 0.5 * float(bs);
+            }
+        }
+    }
+    // The columns past the whole blocks, counted by the block that ends at b.
+    int tail = n - nb * bs;
+    if (tail > 0) {
+        int st = block_state(b - bs + 1, k, limit);
+        lit += (st == 1 ? 1.0 : (st == 2 ? 0.5 : 0.0)) * float(tail);
+    }
+    for (int d = 0; d < 5; d++) {
+        if (mk <= 0) break;
+        int h = 1 << (mk - 1);
+        int s0 = block_state(mj, mk - 1, limit);
+        int s1 = block_state(mj + h, mk - 1, limit);
+        float add = 0.0;
+        int next = -1;
+        if (s0 == 1) add += float(h);
+        if (s1 == 1) add += float(h);
+        if (s0 == 2 && s1 == 2) {
+            add += 0.5 * float(h);
+            next = 0;
+        } else if (s0 == 2) {
+            next = 0;
+        } else if (s1 == 2) {
+            next = 1;
+        }
+        lit += add;
+        if (next < 0) break;
+        mj += next * h;
+        mk -= 1;
+    }
+    return lit / float(n);
+}
+
 float visibility() {
     float wf = misc.z;
     float dr;
@@ -114,7 +264,7 @@ float visibility() {
     if (light.w < 0.5) {
         vec2 d = wpos - light.xy;
         dr = length(d);
-        float th = atan(d.y, d.x);
+        float th = fast_atan2(d.y, d.x);
         if (th < 0.0) th += 6.28318530718;
         c = th / 6.28318530718 * wf;
         cols_per_px = wf / (6.28318530718 * max(dr, 1.0));
@@ -129,33 +279,28 @@ float visibility() {
     float limit = dr - misc.w;
     int taps = int(shape.w);
     float size = shape.y;
-    float half_px = shape.z;
-    if (size > 0.0) {
-        float ang = tan(radians(size));
-        float win = light.w < 0.5 ? 3.0 * size : ang * dr;
-        float sum = 0.0;
-        float cnt = 0.0;
-        for (int i = -8; i <= 8; i++) {
-            float dm = map_depth(c + win * (float(i) / 8.0) * cols_per_px);
-            if (dm < limit) { sum += dm; cnt += 1.0; }
-        }
-        if (cnt < 0.5) return 1.0;
-        float db = sum / cnt;
-        half_px += light.w < 0.5 ? size * (dr - db) / max(db, 1.0) : ang * (dr - db);
-        // Every tap of the search is blocked and the penumbra fits in the window: inside the shadow.
-        if (cnt > 16.5 && half_px < win * 0.9) return 0.0;
-    }
+    float smooth_px = shape.z;
+    float ang = tan(radians(size));
+    // The window that can hold a blocker: the blocker search's, or the filter's without one. No blocker
+    // in it is full light.
+    float reach = size > 0.0 ? (light.w < 0.5 ? 3.0 * size : ang * dr) : max(smooth_px, 0.75 / cols_per_px);
+    vec2 mm = range_minmax(int(floor(c - reach * cols_per_px)), int(floor(c + reach * cols_per_px)));
+    if (mm.x >= limit) return 1.0;
     if (taps < 2) return map_depth(c) < limit ? 0.0 : 1.0;
+    // The penumbra half width at this pixel, from the nearest blocker in the window.
+    float half_px = smooth_px;
+    if (size > 0.0) half_px += light.w < 0.5 ? size * (dr - mm.x) / max(mm.x, 1.0) : ang * (dr - mm.x);
+    // Every column of the window blocks, and the penumbra fits in it: inside the shadow.
+    if (mm.y < limit && half_px < reach * 0.9) return 0.0;
     half_px = max(half_px, 0.75 / cols_per_px);
-    // At least one tap per map column across the penumbra, so a wide one has no visible steps.
-    int n = clamp(int(2.0 * half_px * cols_per_px) + 1, taps, 64);
-    float acc = 0.0;
-    for (int i = 0; i < 64; i++) {
-        if (i >= n) break;
-        float off = (float(i) / float(n - 1) * 2.0 - 1.0) * half_px;
-        acc += map_depth(c + off * cols_per_px) < limit ? 0.0 : 1.0;
-    }
-    return acc / float(n);
+    // The window of the penumbra itself is much narrower than the search's: most pixels near an edge are
+    // outside it, wholly lit or wholly blocked.
+    int a = int(floor(c - half_px * cols_per_px));
+    int b = int(floor(c + half_px * cols_per_px));
+    vec2 m2 = range_minmax(a, b);
+    if (m2.x >= limit) return 1.0;
+    if (m2.y < limit) return 0.0;
+    return lit_fraction(a, b, limit);
 }
 
 void main() {
@@ -172,17 +317,21 @@ void main() {
     } else {
         lv = vec3(dirx.xy, color.a);
     }
+    vec3 mul = vec3(1.0);
+    if (dirx.w >= 0.0) {
+        mul = mix(vec3(1.0), shadow.rgb, (1.0 - visibility()) * shadow.a);
+        if (mul.r + mul.g + mul.b <= 0.0) { frag_color = vec4(0.0, 0.0, 0.0, 1.0); return; }
+    }
     vec4 lt = texture(sampler2D(lit_tex, smp), uv);
     float mask = lt.r > 0.002 ? floor(lt.g / lt.r * 255.0 + 0.5) : 255.0;
     if ((int(mask) & int(misc.x)) == 0) discard;
     vec4 nt = texture(sampler2D(normal_tex, smp), uv);
     vec3 n = normalize(vec3(nt.r * 2.0 - 1.0, -(nt.g * 2.0 - 1.0), nt.b * 2.0 - 1.0));
     float facing = mix(1.0, max(dot(n, normalize(lv)), 0.0), nt.a);
-    vec3 mul = vec3(1.0);
-    if (dirx.w >= 0.0) mul = mix(vec3(1.0), shadow.rgb, (1.0 - visibility()) * shadow.a);
     frag_color = vec4(color.rgb * (atten * facing) * mul, 1.0);
 }
 @end
 
 @program light2d_shadow vs_shadow fs_shadow
+@program light2d_levels vs_shadow fs_levels
 @program light2d vs fs

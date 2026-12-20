@@ -16,12 +16,14 @@
 //! one row per light, one column per ray (an angle for a point light, a step across the view for a
 //! directional one). A texel holds the distance to the first occluder segment on that ray. A fragment
 //! shader finds it by looping over the occluder segments of the light, so the cost is columns times
-//! the segments within the range of each light, and it needs no compute shader (GL 4.1 works).
-//! Then each light is one additive quad. A pixel looks up the shadow map at its own angle. With a
-//! `size` above 0 it first searches the map around that angle for the blocker, then averages 5 or 13
-//! taps across the penumbra the blocker's distance gives: `size * (receiver - blocker) / blocker`,
-//! so a shadow is sharp at the foot of its occluder and widens away from it, and a larger light
-//! gives a wider penumbra.
+//! the segments within the range of each light, and it needs no compute shader (GL 4.1 works). A second
+//! pass keeps the smallest and largest depth of 1 to 32 columns from every texel.
+//! Then each light is one additive quad. A pixel looks up the levels around its own angle: no blocker
+//! in the window is full light. Otherwise the nearest blocker gives the penumbra,
+//! `size * (receiver - blocker) / blocker` wide, so a shadow is sharp at the foot of its occluder and
+//! widens away from it, and a larger light gives a wider penumbra. If the levels show the penumbra's
+//! own window is all lit or all blocked that is the answer; else the lit columns of the window are
+//! counted by following the levels down to the edge, a dozen fetches however wide the penumbra is.
 const std = @import("std");
 const sokol = @import("sokol");
 const sg = sokol.gfx;
@@ -47,12 +49,18 @@ pub const ShadowFilter = gfx.ShadowFilter;
 pub const map_columns = 2048;
 /// Shadow casting lights per frame. More lights still light, without shadows.
 pub const max_shadow_lights = 32;
+/// Levels of the min and max depth of a map row: windows of 1, 2, 4 to 32 columns.
+const levels = 6;
+
 /// Occluder segments one light's shadow map looks at. A light in range of more drops the rest.
 pub const max_segments = 1024;
 
 /// How far in px a receiver may sit in front of an occluder's depth and still count as lit. It keeps
 /// a surface from shadowing itself where it touches the polygon.
 pub var shadow_bias: f32 = 1.5;
+/// Benchmarks: every shadow pass and every light is drawn this many times, so a frame's cost is the one the
+/// lights make and not the display's pacing.
+pub var bench_repeat: u32 = 1;
 
 // ------------------------------------------------------------------------------ components
 
@@ -285,8 +293,13 @@ const Gpu = struct {
     map_tex: sg.View = .{},
     seg_img: sg.Image = .{},
     seg_tex: sg.View = .{},
+    lev_img: sg.Image = .{},
+    lev_att: sg.View = .{},
+    lev_tex: sg.View = .{},
     shader: sg.Shader = .{},
     pipe: sg.Pipeline = .{},
+    lev_shader: sg.Shader = .{},
+    lev_pipe: sg.Pipeline = .{},
     smp_fetch: sg.Sampler = .{},
     smp_lin: sg.Sampler = .{},
     flat_lit_img: sg.Image = .{},
@@ -305,7 +318,7 @@ var all_segs: std.ArrayList(Seg) = .empty;
 /// The shadow map row of each light of `gfx.lights`, or -1.
 var row_of: std.ArrayList(i8) = .empty;
 var rows_used: u32 = 0;
-var row_uniform: [max_shadow_lights * 2][4]f32 = undefined;
+var row_uniform: [max_shadow_lights * 3][4]f32 = undefined;
 
 const SegStore = struct {
     var texels: [max_shadow_lights * max_segments][4]f32 = undefined;
@@ -318,7 +331,7 @@ pub var stats: Stats = .{};
 fn ensureGpu() void {
     if (gpu.ready) return;
     gpu.ready = true;
-    gpu.supported = sg.queryPixelformat(.R32F).render and sg.queryPixelformat(.RGBA32F).sample;
+    gpu.supported = sg.queryPixelformat(.R32F).render and sg.queryPixelformat(.RG32F).render and sg.queryPixelformat(.RGBA32F).sample;
     gpu.smp_fetch = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
     gpu.smp_lin = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
     const white = [4]u8{ 255, 255, 255, 255 };
@@ -333,19 +346,34 @@ fn ensureGpu() void {
     gpu.map_tex = sg.makeView(.{ .texture = .{ .image = gpu.map_img } });
     gpu.seg_img = sg.makeImage(.{ .usage = .{ .write_transient = true }, .width = max_segments, .height = max_shadow_lights, .pixel_format = .RGBA32F });
     gpu.seg_tex = sg.makeView(.{ .texture = .{ .image = gpu.seg_img } });
+    gpu.lev_img = sg.makeImage(.{ .usage = .{ .color_attachment = true }, .width = map_columns, .height = max_shadow_lights * levels, .pixel_format = .RG32F });
+    gpu.lev_att = sg.makeView(.{ .color_attachment = .{ .image = gpu.lev_img } });
+    gpu.lev_tex = sg.makeView(.{ .texture = .{ .image = gpu.lev_img } });
+    makePipes();
+    // Vulkan: an image must be written before a pass samples it.
+    var pa = sg.PassAction{};
+    pa.colors[0] = .{ .load_action = .CLEAR, .clear_value = .{ .r = 1e9, .g = 1e9, .b = 0, .a = 0 } };
+    inline for (.{ gpu.map_att, gpu.lev_att }) |att| {
+        var at = sg.Attachments{};
+        at.colors[0] = att;
+        sg.beginPass(.{ .action = pa, .attachments = at });
+        sg.endPass();
+    }
+}
+
+fn makePipes() void {
     gpu.shader = sg.makeShader(shd.light2dShadowShaderDesc(sg.queryBackend()));
     var d: sg.PipelineDesc = .{ .shader = gpu.shader, .color_count = 1 };
     d.colors[0].pixel_format = .R32F;
     d.sample_count = 1;
     d.depth.pixel_format = .NONE;
     gpu.pipe = sg.makePipeline(d);
-    // Vulkan: an image must be written before a pass samples it.
-    var pa = sg.PassAction{};
-    pa.colors[0] = .{ .load_action = .CLEAR, .clear_value = .{ .r = 1e9, .g = 0, .b = 0, .a = 0 } };
-    var at = sg.Attachments{};
-    at.colors[0] = gpu.map_att;
-    sg.beginPass(.{ .action = pa, .attachments = at });
-    sg.endPass();
+    gpu.lev_shader = sg.makeShader(shd.light2dLevelsShaderDesc(sg.queryBackend()));
+    d = .{ .shader = gpu.lev_shader, .color_count = 1 };
+    d.colors[0].pixel_format = .RG32F;
+    d.sample_count = 1;
+    d.depth.pixel_format = .NONE;
+    gpu.lev_pipe = sg.makePipeline(d);
 }
 
 /// Drops the GPU objects of the shadow pass (the shaders were recompiled).
@@ -353,12 +381,9 @@ pub fn invalidate() void {
     if (!gpu.ready or !gpu.supported) return;
     if (gpu.pipe.id != 0) sg.destroyPipeline(gpu.pipe);
     if (gpu.shader.id != 0) sg.destroyShader(gpu.shader);
-    gpu.shader = sg.makeShader(shd.light2dShadowShaderDesc(sg.queryBackend()));
-    var d: sg.PipelineDesc = .{ .shader = gpu.shader, .color_count = 1 };
-    d.colors[0].pixel_format = .R32F;
-    d.sample_count = 1;
-    d.depth.pixel_format = .NONE;
-    gpu.pipe = sg.makePipeline(d);
+    if (gpu.lev_pipe.id != 0) sg.destroyPipeline(gpu.lev_pipe);
+    if (gpu.lev_shader.id != 0) sg.destroyShader(gpu.lev_shader);
+    makePipes();
 }
 
 /// The view the shadow maps are built for.
@@ -370,6 +395,11 @@ pub const View = struct {
     /// The editor's Scene view: lights of the context preview count.
     ctx: bool,
 };
+
+/// Columns of the shadow map of a point light: a small light needs fewer rays for the same px between two.
+fn columnsFor(range: f32) f32 {
+    return if (range >= 512) map_columns else if (range >= 192) map_columns / 2 else map_columns / 4;
+}
 
 fn pointVisible(l: gfx.Light, v: View) bool {
     const sx = l.pos.x - v.eye.x;
@@ -447,11 +477,13 @@ pub fn buildShadows(v: View) void {
         stats.segments += @intCast(n);
         stats.dropped += dropped;
         if (l.kind == .point) {
-            row_uniform[r * 2] = .{ l.pos.x, l.pos.y, l.radius, 0 };
-            row_uniform[r * 2 + 1] = .{ 0, 0, @floatFromInt(n), 0 };
+            row_uniform[r * 3] = .{ l.pos.x, l.pos.y, l.radius, 0 };
+            row_uniform[r * 3 + 1] = .{ 0, 0, @floatFromInt(n), 0 };
+            row_uniform[r * 3 + 2] = .{ columnsFor(l.radius), 0, 0, 0 };
         } else {
-            row_uniform[r * 2] = .{ v.eye.x, v.eye.y, l.radius, 1 };
-            row_uniform[r * 2 + 1] = .{ dir_to.x, dir_to.y, @floatFromInt(n), half_diag };
+            row_uniform[r * 3] = .{ v.eye.x, v.eye.y, l.radius, 1 };
+            row_uniform[r * 3 + 1] = .{ dir_to.x, dir_to.y, @floatFromInt(n), half_diag };
+            row_uniform[r * 3 + 2] = .{ map_columns, 0, 0, 0 };
         }
     }
     stats.rows = rows_used;
@@ -464,19 +496,38 @@ pub fn buildShadows(v: View) void {
     var pa = sg.PassAction{};
     pa.colors[0] = .{ .load_action = .DONTCARE, .store_action = .STORE };
     var at = sg.Attachments{};
-    at.colors[0] = gpu.map_att;
-    sg.beginPass(.{ .action = pa, .attachments = at });
-    sg.applyPipeline(gpu.pipe);
-    var fsp = std.mem.zeroes(shd.ShadowParams);
-    fsp.info = .{ map_columns, @floatFromInt(rows_used), 0, 0 };
-    @memcpy(fsp.rows[0 .. max_shadow_lights * 2], row_uniform[0 .. max_shadow_lights * 2]);
-    sg.applyUniforms(shd.UB_shadow_params, sg.asRange(&fsp));
-    var bind = sg.Bindings{};
-    bind.views[shd.VIEW_seg_tex] = gpu.seg_tex;
-    bind.samplers[shd.SMP_seg_smp] = gpu.smp_fetch;
-    sg.applyBindings(bind);
-    sg.draw(0, 3, 1);
-    sg.endPass();
+    var rep_n: u32 = 0;
+    while (rep_n < bench_repeat) : (rep_n += 1) {
+        at.colors[0] = gpu.map_att;
+        sg.beginPass(.{ .action = pa, .attachments = at });
+        sg.applyPipeline(gpu.pipe);
+        var fsp = std.mem.zeroes(shd.ShadowParams);
+        fsp.info = .{ 0, @floatFromInt(rows_used), 0, 0 };
+        @memcpy(fsp.rows[0 .. max_shadow_lights * 3], row_uniform[0 .. max_shadow_lights * 3]);
+        sg.applyUniforms(shd.UB_shadow_params, sg.asRange(&fsp));
+        var bind = sg.Bindings{};
+        bind.views[shd.VIEW_seg_tex] = gpu.seg_tex;
+        bind.samplers[shd.SMP_seg_smp] = gpu.smp_fetch;
+        sg.applyBindings(bind);
+        sg.draw(0, 3, 1);
+        sg.endPass();
+
+        // The levels: the min and max depth of 2^k columns from each texel, so a pixel looks at a whole
+        // window of the map in a few fetches.
+        at.colors[0] = gpu.lev_att;
+        sg.beginPass(.{ .action = pa, .attachments = at });
+        sg.applyPipeline(gpu.lev_pipe);
+        var lp = std.mem.zeroes(shd.LevelParams);
+        lp.info = .{ 0, @floatFromInt(rows_used), levels, 0 };
+        @memcpy(lp.rows[0 .. max_shadow_lights * 3], row_uniform[0 .. max_shadow_lights * 3]);
+        sg.applyUniforms(shd.UB_level_params, sg.asRange(&lp));
+        bind = .{};
+        bind.views[shd.VIEW_map_tex] = gpu.map_tex;
+        bind.samplers[shd.SMP_map_smp] = gpu.smp_fetch;
+        sg.applyBindings(bind);
+        sg.draw(0, 3, 1);
+        sg.endPass();
+    }
 }
 
 pub const Run = struct {
@@ -503,38 +554,43 @@ pub fn run(a: Run) void {
     if (gfx.lights.items.len == 0) return;
     sg.applyPipeline(a.pipe);
     sg.applyUniforms(shd.UB_vs_params, sg.asRange(&shd.VsParams{ .xform = a.xf }));
-    for (gfx.lights.items, 0..) |l, i| {
-        if (l.context and !a.ctx) continue;
-        if (l.kind == .point) {
-            const sx = l.pos.x - a.eye.x;
-            const sy = l.pos.y - a.eye.y;
-            if (@abs(sx) - l.radius > a.w * 0.5 / a.zoom or @abs(sy) - l.radius > a.h * 0.5 / a.zoom) continue;
+    var rep_n: u32 = 0;
+    while (rep_n < bench_repeat) : (rep_n += 1) {
+        for (gfx.lights.items, 0..) |l, i| {
+            if (l.context and !a.ctx) continue;
+            if (l.kind == .point) {
+                const sx = l.pos.x - a.eye.x;
+                const sy = l.pos.y - a.eye.y;
+                if (@abs(sx) - l.radius > a.w * 0.5 / a.zoom or @abs(sy) - l.radius > a.h * 0.5 / a.zoom) continue;
+            }
+            const row: i32 = if (i < row_of.items.len) row_of.items[i] else -1;
+            var f = std.mem.zeroes(shd.FsParams);
+            const e = l.energy;
+            f.light = .{ l.pos.x, l.pos.y, l.radius, if (l.kind == .point) 0 else 1 };
+            f.color = .{ l.color.r * e, l.color.g * e, l.color.b * e, l.height };
+            f.shape = .{ l.falloff, l.size, l.smooth, switch (l.filter) {
+                .none => 0,
+                .pcf5 => 5,
+                .pcf13 => 13,
+            } };
+            f.shadow = .{ l.shadow_color.r, l.shadow_color.g, l.shadow_color.b, l.shadow };
+            const dir_to = if (l.kind == .directional) l.direction.scale(-1).normalized() else Vec2{};
+            if (l.kind == .directional) f.light = .{ a.eye.x, a.eye.y, l.radius, 1 };
+            f.dirx = .{ dir_to.x, dir_to.y, if (row >= 0 and l.kind == .directional) row_uniform[@as(usize, @intCast(row)) * 3 + 1][3] else 0, @floatFromInt(row) };
+            const cols: f32 = if (row >= 0) row_uniform[@as(usize, @intCast(row)) * 3 + 2][0] else map_columns;
+            f.misc = .{ @floatFromInt(l.cull_mask), if (a.flipped) 1 else 0, cols, shadow_bias };
+            sg.applyUniforms(shd.UB_fs_params, sg.asRange(&f));
+            var bind = sg.Bindings{};
+            bind.vertex_buffers[0] = a.vbuf;
+            bind.views[shd.VIEW_shadow_tex] = if (gpu.supported) gpu.map_tex else gpu.flat_lit;
+            bind.views[shd.VIEW_lit_tex] = a.lit orelse gpu.flat_lit;
+            bind.views[shd.VIEW_normal_tex] = a.normal orelse gpu.flat_normal;
+            bind.views[shd.VIEW_levels_tex] = if (gpu.supported) gpu.lev_tex else gpu.flat_lit;
+            bind.samplers[shd.SMP_fetch_smp] = gpu.smp_fetch;
+            bind.samplers[shd.SMP_smp] = gpu.smp_lin;
+            sg.applyBindings(bind);
+            sg.draw(if (l.kind == .point) a.light_first + @as(u32, @intCast(i)) * 6 else a.view_quad, 6, 1);
         }
-        const row: i32 = if (i < row_of.items.len) row_of.items[i] else -1;
-        var f = std.mem.zeroes(shd.FsParams);
-        const e = l.energy;
-        f.light = .{ l.pos.x, l.pos.y, l.radius, if (l.kind == .point) 0 else 1 };
-        f.color = .{ l.color.r * e, l.color.g * e, l.color.b * e, l.height };
-        f.shape = .{ l.falloff, l.size, l.smooth, switch (l.filter) {
-            .none => 0,
-            .pcf5 => 5,
-            .pcf13 => 13,
-        } };
-        f.shadow = .{ l.shadow_color.r, l.shadow_color.g, l.shadow_color.b, l.shadow };
-        const dir_to = if (l.kind == .directional) l.direction.scale(-1).normalized() else Vec2{};
-        if (l.kind == .directional) f.light = .{ a.eye.x, a.eye.y, l.radius, 1 };
-        f.dirx = .{ dir_to.x, dir_to.y, if (row >= 0 and l.kind == .directional) row_uniform[@as(usize, @intCast(row)) * 2 + 1][3] else 0, @floatFromInt(row) };
-        f.misc = .{ @floatFromInt(l.cull_mask), if (a.flipped) 1 else 0, map_columns, shadow_bias };
-        sg.applyUniforms(shd.UB_fs_params, sg.asRange(&f));
-        var bind = sg.Bindings{};
-        bind.vertex_buffers[0] = a.vbuf;
-        bind.views[shd.VIEW_shadow_tex] = if (gpu.supported) gpu.map_tex else gpu.flat_lit;
-        bind.views[shd.VIEW_lit_tex] = a.lit orelse gpu.flat_lit;
-        bind.views[shd.VIEW_normal_tex] = a.normal orelse gpu.flat_normal;
-        bind.samplers[shd.SMP_fetch_smp] = gpu.smp_fetch;
-        bind.samplers[shd.SMP_smp] = gpu.smp_lin;
-        sg.applyBindings(bind);
-        sg.draw(if (l.kind == .point) a.light_first + @as(u32, @intCast(i)) * 6 else a.view_quad, 6, 1);
     }
 }
 

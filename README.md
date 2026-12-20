@@ -887,13 +887,18 @@ How a pixel is lit: `colour * energy * falloff * facing * shadow`.
   `mask` sets `Canvas.light_mask`: bits 0 to 7 that a light's `cull_mask` is tested against (0 is
   every light). Light masks are 8 bits wide because the lit target is an `rgba8` image.
 - An occluder blocks a light when `light_mask & shadow_mask != 0`. A shadow is the nearest
-  occluder edge along each ray, kept in a 2048 column map per light (up to 32 shadow casting
-  lights, 1024 edges within the range of each).
+  occluder edge along each ray, kept in a map per light: 2048 columns for a range of 512 px or
+  more, 1024 from 192 px, else 512 (up to 32 shadow casting lights, 1024 edges within the range
+  of each). A second image holds the smallest and largest depth of 1 to 32 columns from each
+  texel, so a pixel decides lit, blocked or in the penumbra from a few fetches, and counts
+  the lit columns of a penumbra window exactly by following the levels down to the edge.
 - `size` is the radius of the light in px (degrees for a directional light). The penumbra
   half-width at a pixel is `size * (receiver - blocker) / blocker` (`tan(size) * (receiver -
   blocker)` for a directional light) plus `shadow_filter_smooth`, so a shadow is sharp at the foot of
-  its occluder and widens away from it. The filter averages at least one tap per map column across
-  it, so there are no steps. With `size` 0 the edge is as wide as the filter.
+  its occluder and widens away from it. `blocker` is the nearest occluder in a window around
+  the pixel. The filter counts every map column across the penumbra, so there are no steps;
+  `.pcf5` and `.pcf13` give the same filter and `.none` a hard edge. With `size` 0 the edge
+  is as wide as a map column.
 - A directional light's shadow map covers the view of the first output (its camera), plus 5 %.
 - `lights2d.shadow_bias` (1.5 px) keeps a surface from shadowing itself where it meets the
   polygon.
