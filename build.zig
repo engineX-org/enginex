@@ -497,6 +497,15 @@ pub fn build(b: *std.Build) !void {
         r.has_side_effects = true;
         r.expectExitCode(0);
         test_hero3d_taa.dependOn(&r.step);
+        // The sharpening of the temporal pass cannot push a bright rim past its bound.
+        const sharpen = b.addRunArtifact(hero3d.exe);
+        sharpen.setCwd(b.path("."));
+        sharpen.addArgs(&.{ "--taa-sharpen-check", "--lockstep" });
+        if (opt_art) |dir| sharpen.addArg(b.fmt("--assets={s}", .{dir}));
+        sharpen.has_side_effects = true;
+        sharpen.expectExitCode(0);
+        sharpen.step.dependOn(&r.step);
+        test_hero3d_taa.dependOn(&sharpen.step);
     }
 
     // Needs a window and a GPU: FSR2 at half the render scale is closer to the picture at full scale than

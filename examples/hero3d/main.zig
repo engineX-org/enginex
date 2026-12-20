@@ -24,6 +24,7 @@
 //! --report-startup --workers=<n> --msaa=1|2|4|8 (samples of the hdr and depth targets) --fxaa | --no-fxaa
 //! --taa (temporal antialiasing, no MSAA unless --msaa) --render-scale=<f> (0.25 to 4: below 1 renders smaller and scales
 //! up, above 1 supersamples) --debug=velocity, or --aa-graph for the graph alone: these load hero3d_aa.zon, which hero3d.zon does not have the passes for
+//! --taa-sharpen-check (a cube that emits 5.0 on a floor that emits 0.1: the sharpening of the temporal pass stays within its bound)
 //! --fsr2 (FSR2 upscaling at --render-scale=<f>, 0.5 by default) --fsr2-quality=quality|balanced|performance|ultra (the scale of that mode)
 //! --no-fsr2 (the same graph with a plain bilinear resample): these load hero3d_fsr2.zon
 //! --smaa (SMAA 1x on the tonemapped image, no MSAA unless --msaa) --smaa-preset=low|medium|high|ultra --smaa-threshold=<f>
@@ -61,6 +62,7 @@ const material_check = @import("material_check.zig");
 const sky_check = @import("sky_check.zig");
 const fx_check = @import("fx_check.zig");
 const taa_check = @import("taa_check.zig");
+const taa_sharpen_check = @import("taa_sharpen_check.zig");
 const fsr2_check = @import("fsr2_check.zig");
 const smaa_check = @import("smaa_check.zig");
 const quality_check = @import("quality_check.zig");
@@ -144,6 +146,7 @@ var opt_render_scale: ?f32 = null;
 var opt_velocity_view = false;
 var aa_graph = false;
 var taa_checker: ?taa_check.Check = null;
+var taa_sharpen_checker: ?taa_sharpen_check.Check = null;
 /// `--fsr2`, `--fsr2-quality=<mode>`, `--no-fsr2` and `--fsr2-check` need the passes of hero3d_fsr2.zon.
 var fsr2_graph = false;
 var opt_fsr2_quality: ?f32 = null;
@@ -314,6 +317,7 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
     if (sky_checker) |*kc| if (kc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (fx_checker) |*fc| if (fc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (taa_checker) |*tc| if (tc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
+    if (taa_sharpen_checker) |*tc| if (tc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (fsr2_checker) |*fc| if (fc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (smaa_checker) |*sc| if (sc.step(frames, tick_count)) |code| e.app.requestQuit(code);
     if (smaa_ref_checker) |*sc| if (sc.step(frames, tick_count)) |code| e.app.requestQuit(code);
@@ -865,6 +869,14 @@ pub fn main(init_: std.process.Init) !void {
         taa_checker = .{};
         scene_override = taa_check.scene_text;
     }
+    if (hasFlag(args, "taa-sharpen-check")) {
+        if (headless) {
+            std.debug.print("hero3d: --taa-sharpen-check needs a window\n", .{});
+            std.process.exit(2);
+        }
+        taa_sharpen_checker = .{};
+        scene_override = taa_sharpen_check.scene_text;
+    }
     if (argValue(args, "fsr2-quality")) |q| {
         opt_fsr2_quality = if (std.mem.eql(u8, q, "quality")) 1 else if (std.mem.eql(u8, q, "balanced")) 2 else if (std.mem.eql(u8, q, "performance")) 3 else if (std.mem.eql(u8, q, "ultra")) 4 else blk: {
             std.debug.print("hero3d: --fsr2-quality={s}: use quality, balanced, performance or ultra\n", .{q});
@@ -1024,7 +1036,7 @@ pub fn main(init_: std.process.Init) !void {
     sdfgi_graph = (sdfgi_demo and !sdfgi_no_stage) or (sdfgi_checker != null and !sdfgi_checker.?.ref);
     smaa_graph = hasFlag(args, "smaa") or opt_smaa_preset != null or opt_smaa_threshold != null or opt_no_smaa or smaa_checker != null;
     fsr2_graph = !smaa_graph and (hasFlag(args, "fsr2") or opt_fsr2_quality != null or opt_no_fsr2 or fsr2_checker != null);
-    aa_graph = !smaa_graph and !fsr2_graph and (opt_taa or opt_render_scale != null or opt_velocity_view or taa_checker != null or hasFlag(args, "aa-graph"));
+    aa_graph = !smaa_graph and !fsr2_graph and (opt_taa or opt_render_scale != null or opt_velocity_view or taa_checker != null or taa_sharpen_checker != null or hasFlag(args, "aa-graph"));
     if (argValue(args, "scene")) |p| {
         if (e.fileio.readFile(p)) |bytes| {
             defer e.fileio.alloc.free(bytes);
@@ -1120,7 +1132,7 @@ pub fn main(init_: std.process.Init) !void {
         .headless = headless,
         .bench = bench,
         .lockstep = hasFlag(args, "lockstep"),
-        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "shadow-check") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "material-check") or hasFlag(args, "sky-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref") or hasFlag(args, "quality-check") or hasFlag(args, "volfog-check") or hasFlag(args, "volfog-ref") or hasFlag(args, "ssr-check") or hasFlag(args, "ssr-ref") or hasFlag(args, "ssil-check") or hasFlag(args, "ssil-ref") or hasFlag(args, "sdfgi-check") or hasFlag(args, "sdfgi-ref")))
+        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "shadow-check") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "material-check") or hasFlag(args, "sky-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "taa-sharpen-check") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref") or hasFlag(args, "quality-check") or hasFlag(args, "volfog-check") or hasFlag(args, "volfog-ref") or hasFlag(args, "ssr-check") or hasFlag(args, "ssr-ref") or hasFlag(args, "ssil-check") or hasFlag(args, "ssil-ref") or hasFlag(args, "sdfgi-check") or hasFlag(args, "sdfgi-ref")))
             .{ width * @as(i32, @intCast(argInt(args, "scale", 1))), height * @as(i32, @intCast(argInt(args, "scale", 1))) }
         else
             null,
@@ -1136,6 +1148,8 @@ pub fn main(init_: std.process.Init) !void {
             .embedded = if (sky_graph) @embedFile("hero3d_sky.zon") else if (sdfgi_graph) @embedFile("hero3d_sdfgi.zon") else if (ssil_graph) @embedFile("hero3d_ssil.zon") else if (ssr_graph) @embedFile("hero3d_ssr.zon") else if (volumetric_graph) @embedFile("hero3d_volumetric.zon") else if (smaa_graph) @embedFile("hero3d_smaa.zon") else if (fsr2_graph) @embedFile("hero3d_fsr2.zon") else if (aa_graph) @embedFile("hero3d_aa.zon") else @embedFile("hero3d.zon"),
             .materials = &.{
                 .{ .name = "materials/taa.material", .text = @embedFile("materials/taa.material") },
+                .{ .name = "materials/taa_sharpen_floor.material", .text = @embedFile("materials/taa_sharpen_floor.material") },
+                .{ .name = "materials/taa_sharpen_lamp.material", .text = @embedFile("materials/taa_sharpen_lamp.material") },
                 .{ .name = "materials/resample.material", .text = @embedFile("materials/resample.material") },
                 .{ .name = "materials/velocity_view.material", .text = @embedFile("materials/velocity_view.material") },
                 .{ .name = "materials/pbr.material", .text = @embedFile("materials/pbr.material") },

@@ -11,7 +11,8 @@
 // not depend on the exposure the tonemap applies later. The history is kept in linear HDR.
 //
 // `sys_history` is the image this pass wrote last frame; the pass writes two targets: location 0 is
-// the image the graph sees (sharpened), location 1 the history for the next frame (not sharpened).
+// the image the graph sees (sharpened, at most 1 + `sharpen` times the unsharpened colour), location 1
+// the history for the next frame (not sharpened).
 // Members called sys_* are filled by the engine; the others are material parameters.
 @vs vs
 layout(binding=0) uniform vs_params { float sys_flip; };
@@ -156,8 +157,14 @@ void main() {
     w *= 1.0 - 0.3 * clamp(speed / 16.0, 0.0, 1.0);
     vec3 sq = max(from_ycocg(mix(centre, h, w)), vec3(0.0));
     frag_history = vec4(unsquash(sq), 1.0);
+    // Sharpening in the squashed space can reach luma 1, where `unsquash` blows up. Hold the squashed
+    // luma below 1 and the result to the pixel's own value times 1 + sharpen: sharpening adds contrast,
+    // it does not add more than that much light.
     vec3 sharp = max(sq + sharpen * (sq - cross_sum * 0.25), vec3(0.0));
-    frag_color = vec4(unsquash(sharp), 1.0);
+    float sharp_luma = dot(sharp, LUMA);
+    sharp *= min(1.0, 0.95 / max(sharp_luma, 1e-4));
+    vec3 lin = unsquash(sq);
+    frag_color = vec4(min(unsquash(sharp), lin * (1.0 + sharpen)), 1.0);
 }
 @end
 
