@@ -116,6 +116,24 @@ pub const Rect = struct {
     }
 };
 
+/// sRGB to linear light for one channel. Values above 1 follow the same curve, so an HDR colour
+/// keeps its hue; a negative value mirrors the positive side.
+pub fn srgbToLinear(c: f32) f32 {
+    if (c < 0) return -srgbToLinear(-c);
+    if (c <= 0.04045) return c / 12.92;
+    return std.math.pow(f32, (c + 0.055) / 1.055, 2.4);
+}
+
+/// The inverse of `srgbToLinear`.
+pub fn linearToSrgb(c: f32) f32 {
+    if (c < 0) return -linearToSrgb(-c);
+    if (c <= 0.0031308) return c * 12.92;
+    return 1.055 * std.math.pow(f32, c, 1.0 / 2.4) - 0.055;
+}
+
+/// A colour as written: its channels are sRGB, as in an image editor or a hex code, and 2D drawing
+/// shows them as they are. The 3D renderer lights with `toLinear()` of a colour (lights, sky, ambient
+/// and fog colours), converting each one once when it uploads it.
 pub const Color = extern struct {
     r: f32 = 1,
     g: f32 = 1,
@@ -141,6 +159,15 @@ pub const Color = extern struct {
             .b = @as(f32, @floatFromInt(p & 0xff)) / 255.0,
             .a = 1,
         };
+    }
+    /// The colour whose linear value is `r`, `g`, `b`: stores their sRGB encoding.
+    pub fn fromLinear(r_: f32, g_: f32, b_: f32) Color {
+        return .{ .r = linearToSrgb(r_), .g = linearToSrgb(g_), .b = linearToSrgb(b_), .a = 1 };
+    }
+    /// The same colour in linear light: the sRGB transfer function on each channel, alpha as it is.
+    /// Channels above 1 follow the same curve.
+    pub fn toLinear(a: Color) Color {
+        return .{ .r = srgbToLinear(a.r), .g = srgbToLinear(a.g), .b = srgbToLinear(a.b), .a = a.a };
     }
     pub fn lerp(a: Color, b: Color, t: f32) Color {
         return .{ .r = a.r + (b.r - a.r) * t, .g = a.g + (b.g - a.g) * t, .b = a.b + (b.b - a.b) * t, .a = a.a + (b.a - a.a) * t };
@@ -230,4 +257,16 @@ fn hash1(i: i32, seed: u32) f32 {
     h *%= 0x85ebca6b;
     h ^= h >> 13;
     return @as(f32, @floatFromInt(h & 0xffffff)) / 16777215.0;
+}
+
+test "Color.toLinear: the sRGB curve, extended above 1" {
+    const t = std.testing;
+    const c = Color.rgba(0.5, 1, 0, 0.25).toLinear();
+    try t.expectApproxEqAbs(@as(f32, 0.21404114), c.r, 1e-6);
+    try t.expectEqual(@as(f32, 1), c.g);
+    try t.expectEqual(@as(f32, 0), c.b);
+    try t.expectEqual(@as(f32, 0.25), c.a);
+    try t.expectApproxEqAbs(@as(f32, 0.04045 / 12.92), srgbToLinear(0.04045), 1e-7);
+    try t.expect(srgbToLinear(2) > srgbToLinear(1.5) and srgbToLinear(1.5) > 1);
+    for ([_]f32{ 0, 0.001, 0.2, 0.7, 1, 3 }) |v| try t.expectApproxEqRel(v, linearToSrgb(srgbToLinear(v)), 1e-5);
 }

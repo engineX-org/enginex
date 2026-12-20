@@ -1,6 +1,7 @@
 //! Light components and their GPU layout. A light is an entity with a `Transform3D` and one of
 //! `DirectionalLight` (the sun, shines along the entity's -z), `PointLight` or `SpotLight` (shines
-//! along -z). Colour is linear RGB; `intensity` multiplies it. Radiance of a point or spot light at
+//! along -z). A `color` is sRGB, as written; the renderer converts it to linear light once when it packs
+//! the light, and `intensity` multiplies the linear colour. Radiance of a point or spot light at
 //! distance `d` is `colour * intensity / d^2`, windowed to zero at `range`; the sun's is
 //! `colour * intensity` everywhere.
 const std = @import("std");
@@ -75,7 +76,7 @@ pub const kind_spot: f32 = 1;
 pub const Packed = extern struct {
     /// World position and range.
     pos_range: [4]f32,
-    /// Linear colour times intensity, and the kind (0 point, 1 spot).
+    /// Linear colour (the light's sRGB colour converted) times intensity, and the kind (0 point, 1 spot).
     color_kind: [4]f32,
     /// Direction the light shines (spot), and the cosine of the outer angle.
     dir_cos_outer: [4]f32,
@@ -87,9 +88,10 @@ pub const Packed = extern struct {
 pub const texels_per_light = 4;
 
 pub fn packPoint(pos: Vec3, c: PointLight, shadow_slot: i32) Packed {
+    const lin = c.color.toLinear();
     return .{
         .pos_range = .{ pos.x, pos.y, pos.z, c.range },
-        .color_kind = .{ c.color.r * c.intensity, c.color.g * c.intensity, c.color.b * c.intensity, kind_point },
+        .color_kind = .{ lin.r * c.intensity, lin.g * c.intensity, lin.b * c.intensity, kind_point },
         .dir_cos_outer = .{ 0, -1, 0, -1 },
         .cos_inner_shadow = .{ -1, @floatFromInt(shadow_slot), c.depth_bias, c.volumetric_fog_energy },
     };
@@ -98,9 +100,10 @@ pub fn packPoint(pos: Vec3, c: PointLight, shadow_slot: i32) Packed {
 pub fn packSpot(pos: Vec3, dir: Vec3, c: SpotLight, shadow_slot: i32) Packed {
     const outer = std.math.degreesToRadians(@max(c.outer_deg, 0.5));
     const inner = std.math.degreesToRadians(std.math.clamp(c.inner_deg, 0, c.outer_deg - 0.1));
+    const lin = c.color.toLinear();
     return .{
         .pos_range = .{ pos.x, pos.y, pos.z, c.range },
-        .color_kind = .{ c.color.r * c.intensity, c.color.g * c.intensity, c.color.b * c.intensity, kind_spot },
+        .color_kind = .{ lin.r * c.intensity, lin.g * c.intensity, lin.b * c.intensity, kind_spot },
         .dir_cos_outer = .{ dir.x, dir.y, dir.z, @cos(outer) },
         .cos_inner_shadow = .{ @cos(inner), @floatFromInt(shadow_slot), 0, c.volumetric_fog_energy },
     };

@@ -60,8 +60,10 @@ pub const ClusterMode = enum { auto, cpu, gpu };
 
 /// Look of the scene that is not an entity.
 pub const Environment = struct {
-    ambient_sky: m.Color = .{ .r = 0.32, .g = 0.38, .b = 0.5, .a = 1 },
-    ambient_ground: m.Color = .{ .r = 0.09, .g = 0.08, .b = 0.07, .a = 1 },
+    /// The hemisphere ambient light of a graph without a `sky` stage. sRGB as written, like every
+    /// colour; the defaults are the sRGB form of linear (0.32, 0.38, 0.5) and (0.09, 0.08, 0.07).
+    ambient_sky: m.Color = .{ .r = 0.6012434, .g = 0.64995646, .b = 0.7353569, .a = 1 },
+    ambient_ground: m.Color = .{ .r = 0.33183002, .g = 0.31330416, .b = 0.29337206, .a = 1 },
     debug: Debug = .none,
     /// `auto` bins lights with the compute shader when the backend has one, else on the CPU.
     cluster_mode: ClusterMode = .auto,
@@ -182,7 +184,8 @@ pub const Frame = struct {
     frustum: Frustum = undefined,
     n_lights: u32 = 0,
     sun: ?Sun = null,
-    /// The scene's `Environment` (the first enabled one), when it has one.
+    /// The scene's `Environment` (the first enabled one), when it has one, with its colours converted
+    /// to linear light.
     env: ?envm.Environment = null,
     fog_volumes: [volfog.max_volumes]volfog.Packed = undefined,
     n_fog_volumes: u32 = 0,
@@ -435,7 +438,7 @@ fn gatherEnvironment(w: *ecs.World) void {
     var it = w.query(.{envm.Environment}).chunks();
     while (it.next()) |ch| {
         for (ch.slice(envm.Environment)) |e| {
-            if (e.enabled and frame.env == null) frame.env = e;
+            if (e.enabled and frame.env == null) frame.env = e.toLinear();
         }
     }
     frame.n_fog_volumes = 0;
@@ -538,9 +541,10 @@ fn gatherFrom(w: *ecs.World, view: cam3d.View3D, count: *u32, spot_ent: *[lights
         for (ch.slice(comps.DirectionalLight), ch.slice(tr.GlobalTransform3D)) |l, g| {
             if (!l.enabled or frame.sun != null) continue;
             const to_sun = sunDirection(g.rot);
+            const lin = l.color.toLinear();
             frame.sun = .{
                 .to_sun = to_sun,
-                .color = .{ l.color.r * l.intensity, l.color.g * l.intensity, l.color.b * l.intensity },
+                .color = .{ lin.r * l.intensity, lin.g * l.intensity, lin.b * l.intensity },
                 .cascades = if (l.cast_shadows and env.shadows) std.math.clamp(@as(u32, l.cascades), 1, max_cascades) else 0,
                 .depth_bias = l.depth_bias,
                 .normal_bias = l.normal_bias,
@@ -1572,8 +1576,10 @@ fn frameBlock(plan: *const pl.Plan, ss: pl.Scene3DStep, color_size: [2]i32) shd_
     const vm = frame.view_m.m;
     f.view_z = .{ vm[2], vm[6], vm[10], vm[14] };
     f.cluster = .{ v.near, v.far, @log(v.far / v.near), @floatFromInt(frame.n_lights) };
-    f.ambient_sky = .{ env.ambient_sky.r, env.ambient_sky.g, env.ambient_sky.b, 1 };
-    f.ambient_ground = .{ env.ambient_ground.r, env.ambient_ground.g, env.ambient_ground.b, 1 };
+    const amb_sky = env.ambient_sky.toLinear();
+    const amb_ground = env.ambient_ground.toLinear();
+    f.ambient_sky = .{ amb_sky.r, amb_sky.g, amb_sky.b, 1 };
+    f.ambient_ground = .{ amb_ground.r, amb_ground.g, amb_ground.b, 1 };
     if (ibl.active) if (frame.env) |e| {
         const mode: f32 = switch (e.ambient) {
             .sky => 1,
@@ -1825,10 +1831,12 @@ fn runVolfog(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
         const k = e.volumetric_fog_ambient_inject;
         var amb = [3]f32{ 0, 0, 0 };
         if (!ibl.active) {
+            const sky_lin = env.ambient_sky.toLinear();
+            const ground_lin = env.ambient_ground.toLinear();
             amb = .{
-                (env.ambient_sky.r + env.ambient_ground.r) * 0.5,
-                (env.ambient_sky.g + env.ambient_ground.g) * 0.5,
-                (env.ambient_sky.b + env.ambient_ground.b) * 0.5,
+                (sky_lin.r + ground_lin.r) * 0.5,
+                (sky_lin.g + ground_lin.g) * 0.5,
+                (sky_lin.b + ground_lin.b) * 0.5,
             };
         } else switch (e.ambient) {
             .sky => for (0..3) |c| {
