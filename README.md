@@ -1822,6 +1822,7 @@ props, 86 point and spot lights, a sun with cascaded shadows, spot shadows and p
   faces of lights that do not move, soft edges beyond the 3 x 3 PCF.
 - Draw distance: a range of distances per `MeshRenderer`, with a dither fade, and a per-mesh shadow distance (see
   "Draw distance").
+- Occlusion culling: meshes hidden behind large opaque meshes are not drawn (see "Occlusion culling").
 - Sky and image based lighting: an `Environment` component and a `sky` stage in the render graph (see
   "Sky, ambient light and reflections").
 - Screen space ambient occlusion and distance fog (see "Ambient occlusion and fog").
@@ -1967,6 +1968,68 @@ backs a camera away from a prop through all its levels and compares every 16 x 1
 same series at level 0: no block may depart from level 0's own change by more than a bound in a frame, in the
 frames where a level changes, and a camera swaying over a threshold may change the level at most twice.
 `--lod-mutation=coarse|hysteresis` runs the check with a far too coarse threshold, or no hysteresis; both must fail.
+
+### Occlusion culling
+
+A mesh that the meshes in front of it hide completely is left out of the draw lists. It is off by default; a frame
+built without it is the same as before, byte for byte.
+
+```zig
+r3d.env.occlusion_culling = true;
+```
+
+| Setting (`r3d.env`) | Default | Meaning |
+| --- | --- | --- |
+| `occlusion_culling` | `false` | Turns it on. |
+| `occlusion_width` | 256 | Texels across the depth buffer; the height follows the aspect. Fewer is faster and culls less. |
+| `occlusion_triangles` | 30000 | Triangles the occluders of one view may use. |
+| `occlusion_min_screen_share` | 0.004 | A mesh is an occluder when its bounds cover this share of the screen or more. |
+
+How it works:
+
+- The large opaque meshes of the view are rasterised on the CPU into a small depth buffer, nearest and largest first,
+  until the triangle budget is spent. A mesh that does not fit in what is left is not an occluder.
+- The buffer is built from the camera that draws the frame, then a pyramid of the farthest occluder depth in each
+  block is made from it (a hierarchical Z). The bounds of every mesh are tested against the pyramid before the mesh
+  goes into a draw list.
+- Nothing is read back from the GPU and there is no history, so it works the same on Metal, Vulkan and GL.
+  A camera cut, a fast turn or a moving occluder needs no special case: the first frame after a cut is tested like
+  any other, because the buffer is made from that frame's own view.
+- Only static, opaque meshes with the default material occlude. A skinned mesh, a mesh with a blended or alpha
+  tested primitive (those primitives are skipped), a mesh with its own material effect and a mesh in a fade do not.
+  A one-sided mesh occludes only from its front, as it is drawn.
+- Shadows keep their own culling: a hidden mesh still casts into the cascades and the shadow maps. SDFGI,
+  decals and asset streaming do not look at it either.
+
+It never culls what can show. A texel is covered only when its centre is inside a triangle and the buffer is then
+eroded by one texel with a 3 x 3 maximum (so an occluder's outline gives up a texel, and a slanted occluder counts
+as far away as it gets in the texel); a mesh must be 0.5 % of its distance and 5 cm behind the occluder; a mesh whose
+bounds reach the near plane counts as in view. The cost is that a mesh peeking out by less than a texel
+(about 0.4 % of the screen width) is drawn though it is hidden.
+
+Cost and gain, `hero3d --occlusion-wall=40` (1600 props, 1380 of them in the frustum, all behind one wall; ReleaseFast,
+600 frames, mean of three runs, M4, a busy machine): the view draws 1380 meshes without it and 20 with it. With
+shadows on the frame goes from 22.1 to 15.0 ms and the GPU from 24.8 to 12.1 ms (the shadow maps still draw
+every prop); with `--no-shadows`, from 14.1 to 8.4 ms and the GPU from 14.4 to 5.5 ms. The rasteriser and the tests cost
+1.0 to 1.5 ms at 256 texels across and 0.9 to 1.0 ms at 128. Identical props are one
+instanced draw already, so the draw calls fall by a handful while the instances fall from 1380 to 20.
+
+Counters: `Stats.occlusion_culled` (meshes it kept out of the view), `Stats.occluders` and
+`Stats.occluder_triangles`; the profiler has `r3d.occlusion` (the zone), `r3d.occlusion_culled` and
+`r3d.occluder_triangles`. `Stats.visible` and the draw counts are after it.
+
+`hero3d --occlusion-wall=<n> --occlusion-culling` puts a wall in front of an n x n field of props to time it, with
+`--occlusion-width=<texels>` and `--occlusion-triangles=<n>`. `--occlusion-check` (build step
+`test-hero3d-occlusion`) shoots a camera path past a wall (a walk along it, a fast turn, cuts to places behind the wall,
+under the ground, against it and inside it, a prop that walks out from behind it and a wall that slides away) with
+culling off, off again and on, and compares every 16 x 16 block of every frame of the on run with the off run.
+
+Not done:
+
+- A Hi-Z from last frame's depth, reprojected. It needs a GPU read-back, which sokol has no call for on Vulkan, and
+  it pops on a cut, so the buffer is made on the CPU from the current view instead. SSR keeps marching without a pyramid.
+- An occluder proxy: a low-poly stand-in for a detailed building. A mesh over the triangle budget is not an occluder.
+- The editor's context world is drawn as before: it neither occludes nor is culled.
 
 ### Colours
 

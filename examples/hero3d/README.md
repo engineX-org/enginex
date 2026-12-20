@@ -78,6 +78,9 @@ zig build -Doptimize=ReleaseFast hero3d -- --bench=out.json --frames=600
 | `--shadow-check` | Window check that the sun's and a spot light's shadows darken the ground. |
 | `--distance-check` | Window check of the draw and shadow distances on `checks/distance.scene`: a camera backs away through a fade, every 16 x 16 block of the frame series follows the mix of the picture with and without the mesh, a hard cut shows the pop a fade avoids, with and without temporal antialiasing (`zig build test-hero3d-distance`). |
 | `--distance-field=<n>`, `--draw-distance=<m>`, `--draw-fade=<m>`, `--shadow-distance=<m>` | An n x n field of props with a draw distance, a fade and a shadow distance, for benchmarks. |
+| `--occlusion-culling`, `--occlusion-width=<texels>`, `--occlusion-triangles=<n>` | Turn on occlusion culling and set its depth buffer width and triangle budget. |
+| `--occlusion-wall=<n>` | A wall in front of an n x n field of props, for timing occlusion culling. |
+| `--occlusion-check` | Window check of occlusion culling on `checks/occlusion.scene`: a camera path past a wall with a fast turn and cuts, shot with culling off, off again and on; every 16 x 16 block of every frame with culling on must match the run with it off, and the draw counts must drop behind the wall. Build step `test-hero3d-occlusion`. |
 | `--material-check` | Window check of materials on `builtin:cube`: metal, matte, rough metal, an emissive colour and a cube without a material. |
 | `--no-roughness-limiter` | The roughness limiter off (it is on by default). `--roughness-amount=<f>` (0.25) and `--roughness-limit=<f>` (0.18) tune it. |
 | `--roughness-check` | Window check of the roughness limiter on `checks/roughness.scene`: a rippled shiny floor under a slow camera sparkles less with it on, a flat plate does not change, amount 0 changes nothing (`zig build test-hero3d-roughness`). |
