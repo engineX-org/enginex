@@ -2954,6 +2954,106 @@ CPU simulation draws the same picture as the GPU's; particles rest on a plane, h
 without it; local coordinates follow the emitter; a fountain that starts, moves and stops changes no 16 x 16 block more than
 its steady motion does; and a second process draws the same burst byte for byte.
 
+### Trails
+
+A trail is a camera facing ribbon that follows a path and fades along it. Two
+things make one: a `Trail3D` component on a
+moving entity (a sword tip, a projectile), and `trail_enabled` on a
+`GpuParticles3D`, which draws a ribbon behind every
+particle. Both are drawn by the `particles` stage, after the particles and
+against the same depth, so a graph without that
+stage draws no trails (`gfx: warning:` once, when a `Trail3D` exists and the
+stage is missing or off). Nothing changes in a
+scene without trails. `zig build hero3d -- --trails` shows an orb, a swinging
+blade and a spark burst with trails.
+
+The history is made of ticks. A `Trail3D` records the world place of its entity
+(plus `offset`, in the entity's space) in
+the `.post_update` phase of every tick, and a frame draws the head where the
+entity is between the last two ticks. A frame
+rate below the tick rate does not thin the path: a swing is as round at 15
+frames per second as at 60. The pieces between two
+points are a curve that only looks back, so it never changes after the tick that
+made it, and a trail does not wobble as it
+grows. `smooth` sets the pieces per step (1 is straight lines). Times are kept
+in doubles, so the picture does not depend on
+how long the game has been running.
+
+| Field of `Trail3D` | Default | Meaning |
+| --- | --- | --- |
+| `emitting` | true | False stops recording. What is there fades out. A new start does not join the old path |
+| `lifetime` | 0.5 | Seconds of path shown, at most 60 |
+| `offset` | 0, 0, 0 | The point of the entity that leaves the trail |
+| `visible` | true | False hides the ribbon but it goes on recording |
+| `smooth` | 3 | Pieces drawn between two recorded points, 1 to 8 |
+| `break_distance` | 0 | A jump longer than this many metres starts a new path. 0 joins everything |
+| `look` | see below | Width, colour and texture |
+
+`look` is shared with particle trails:
+
+| Field of `Look` | Default | Meaning |
+| --- | --- | --- |
+| `width` | 0.2 | Metres at the head, times `width_curve`. A particle trail also multiplies the particle's scale |
+| `width_curve` | 1, 0.7, 0.35, 0 | Width over the length: head, a third, two thirds, tail |
+| `color_ramp` | white, alpha 1, 0.7, 0.35, 0 | Colour over the length, in four steps |
+| `energy` | 1 | Multiplies the colour. Above 1 it shows in glow |
+| `blend` | alpha | `additive` adds to the picture |
+| `texture` | none | A PNG. Its x runs from head to tail, its y across. Its alpha shapes the ribbon |
+| `texture_repeat` | 1 | Repeats of the texture over the length |
+| `edge_softness` | 0.5 | Sharpness of the sides of a plain ribbon |
+| `softness` | 0.25 | Metres over which a ribbon fades towards the surface it cuts into. Needs the depth in the stage's `reads`, as for particles |
+
+The length axis is time: 0 at the head and 1 at the tail, where a point is
+`lifetime` seconds old. A trail that is younger
+than its `lifetime` is stretched over the length it has, so it starts as a point
+and not with a blunt end. A trail whose entity
+stopped shrinks and fades as one.
+
+**Particle trails.** `GpuParticles3D.trail_enabled` (off), `trail_lifetime` (0.3
+s), `trail_points` (16, 2 to 64) and `trail`
+(a `Look`). The device keeps a ring of the last `trail_points` positions of
+every particle, written after the simulation
+steps by a compute shader (`particles_trail.glsl`) or by the CPU without compute
+shaders, and the draw reads it
+(`trails.glsl`, one instance a particle, two vertices a point). A point is taken
+when `trail_lifetime / (trail_points - 1)`
+seconds have passed on the emitter's clock, so a trail is at most `trail_points`
+simulation steps long. The ring costs
+`amount * trail_points` texels of 16 bytes, at most 64 MiB an emitter: a bigger
+emitter keeps fewer points and warns. The
+ribbon takes the particle's colour and scale and dissolves over the last
+`trail_lifetime` of the particle's life, which
+spares a pop when the particle dies. With local coordinates the trail moves with
+the emitter. The history code is in
+`src/particles/trail.zig` and does not depend on the 3D renderer.
+
+**Temporal antialiasing and FSR2.** Ribbons are drawn into the velocity target.
+A point of the path stays where it is in the
+world, so only the head carries a motion vector: the entity's step for a
+`Trail3D`, the particle's velocity for a particle
+trail.
+
+`zig build test-hero3d-trails` checks the picture of a black room. No trail
+recording, or the stage off, draws the graph
+without the stage to the byte. A ribbon starts and ends where the entity and its
+path `lifetime` seconds ago are, and is as
+thick as `width`. It narrows and fades as its curves say. On a circle every
+place recorded in the last `lifetime` is lit and
+the places beside it and the ones it left earlier are dark. A swing of 20
+degrees a tick draws one picture with a frame every
+tick and with a frame every fourth tick. A pause does not leave a ribbon across
+the gap. A ribbon fades out towards the ground.
+A particle's trail follows the CPU reference positions of its last
+`trail_lifetime`, and the CPU simulation draws the same
+burst as the device. A trail that starts, moves and stops changes no 16 x 16
+block more than its steady motion does, with and
+without TAA, and leaves a ghost of at most 30% of its energy under TAA. A second
+process draws the same circle and burst byte
+for byte.
+
+Not done: tube trails, trail meshes that follow a skeleton, and sorting trails
+by depth against each other.
+
 ## Deterministic math
 
 Simulation uses `enginex.math.det`. Rendering may use the builtins.
