@@ -142,6 +142,8 @@ float visibility() {
         if (cnt < 0.5) return 1.0;
         float db = sum / cnt;
         half_px += light.w < 0.5 ? size * (dr - db) / max(db, 1.0) : ang * (dr - db);
+        // Every tap of the search is blocked and the penumbra fits in the window: inside the shadow.
+        if (cnt > 16.5 && half_px < win * 0.9) return 0.0;
     }
     if (taps < 2) return map_depth(c) < limit ? 0.0 : 1.0;
     half_px = max(half_px, 0.75 / cols_per_px);
