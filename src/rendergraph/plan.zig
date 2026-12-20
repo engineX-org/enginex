@@ -101,6 +101,10 @@ pub fn visible(cs: CanvasStep, mask: u32) bool {
 
 pub const LightsStep = struct {
     target: AttachUse,
+    soft: bool = false,
+    /// Image slots the soft pass samples: the lit mask target and the normal target.
+    lit: ?u16 = null,
+    normal: ?u16 = null,
 };
 
 pub const FullscreenStep = struct {
@@ -836,10 +840,21 @@ pub fn compile(
                 }
             },
             .lights => |lp| {
-                if (c.target("target", lp.target)) |t| {
+                const out_t = c.target("target", lp.target);
+                if (out_t) |t| {
                     c.noMsaaWrite(t, "target");
-                    c.write(t, true);
                 }
+                if (!lp.soft and (lp.lit.len > 0 or lp.normal.len > 0)) c.bad("'lit' and 'normal' need 'soft = true'", .{});
+                for ([_][]const u8{ lp.lit, lp.normal }, [_][]const u8{ "lit", "normal" }) |name, what| {
+                    if (name.len == 0) continue;
+                    const t = c.target(what, name) orelse continue;
+                    c.readable(t, what);
+                    c.read[t] = true;
+                    if (!c.written[t]) c.bad("{s} '{s}' is read before any pass writes it", .{ what, name });
+                    if (out_t != null and out_t.? == t) c.bad("{s} '{s}' is the target the pass draws into", .{ what, name });
+                    if (c.samples(t) > 1) c.bad("{s} '{s}' is multisampled; a soft lights pass samples a single-sample target", .{ what, name });
+                }
+                if (out_t) |t| c.write(t, true);
             },
             .fullscreen => |fp| {
                 const out_t = c.target("target", fp.target);
@@ -943,8 +958,19 @@ pub fn compile(
                 },
                 .lights => |lp| {
                     const t = find(schema.Target, graph.targets, lp.target).?;
+                    var ls = LightsStep{ .target = .{ .slot = @intCast(o * nt + t) }, .soft = lp.soft };
+                    if (lp.lit.len > 0) {
+                        const lt = find(schema.Target, graph.targets, lp.lit).?;
+                        ls.lit = @intCast(o * nt + lt);
+                        touch(use, o * nt + lt, idx, false);
+                    }
+                    if (lp.normal.len > 0) {
+                        const nt_ = find(schema.Target, graph.targets, lp.normal).?;
+                        ls.normal = @intCast(o * nt + nt_);
+                        touch(use, o * nt + nt_, idx, false);
+                    }
                     touch(use, o * nt + t, idx, true);
-                    st.data = .{ .lights = .{ .target = .{ .slot = @intCast(o * nt + t) } } };
+                    st.data = .{ .lights = ls };
                 },
                 .fullscreen => |fp| {
                     const e: u16 = @intCast(find(fx.EffectDesc, reg, schema.effectRef(fp.effect, fp.material)).?);
@@ -1039,7 +1065,11 @@ pub fn compile(
                 if (ss.depth) |*du| rs.resolve(du, step_i);
             },
             .canvas => |*cs| for (cs.targets[0..cs.n_targets]) |*tu| rs.resolve(tu, step_i),
-            .lights => |*ls| rs.resolve(&ls.target, step_i),
+            .lights => |*ls| {
+                if (ls.lit) |*l| l.* = inst_slot[l.*];
+                if (ls.normal) |*n| n.* = inst_slot[n.*];
+                rs.resolve(&ls.target, step_i);
+            },
             .fullscreen => |*fs| {
                 for (fs.inputs[0..fs.n_inputs]) |*iu| iu.slot = inst_slot[iu.slot];
                 rs.resolve(&fs.target, step_i);
@@ -1273,7 +1303,11 @@ fn collectInstances(st: *const Step, buf: []usize, n: *usize) void {
             if (ss.depth) |du| push(buf, n, du.slot);
         },
         .canvas => |cs| for (cs.targets[0..cs.n_targets]) |t| push(buf, n, t.slot),
-        .lights => |ls| push(buf, n, ls.target.slot),
+        .lights => |ls| {
+            if (ls.lit) |l| push(buf, n, l);
+            if (ls.normal) |nm| push(buf, n, nm);
+            push(buf, n, ls.target.slot);
+        },
         .fullscreen => |fs| {
             for (fs.inputs[0..fs.n_inputs]) |i| push(buf, n, i.slot);
             push(buf, n, fs.target.slot);

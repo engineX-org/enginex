@@ -1549,3 +1549,16 @@ test "rendergraph: SMAA with FXAA or with a temporal pass is allowed and warned 
     try std.testing.expectEqual(@as(usize, 1), b3.plan.warnings.len);
     try std.testing.expect(std.mem.indexOf(u8, b3.plan.warnings[0], "SMAA after temporal antialiasing (pass 'taa')") != null);
 }
+
+test "rendergraph: a soft lights pass reads the lit mask and the normals, and rejects what it cannot read" {
+    const soft = mutate(".lights = .{ .target = \"light\" }", ".lights = .{ .target = \"light\", .soft = true, .lit = \"lit\" }");
+    var d: schema.Diag = .{};
+    var b = try build(soft, &one_output, .{}, &d);
+    defer b.deinit();
+    const ls = b.plan.steps[2].data.lights;
+    try std.testing.expect(ls.soft);
+    try std.testing.expect(ls.lit != null and ls.normal == null);
+    try expectRejected(mutate(".lights = .{ .target = \"light\" }", ".lights = .{ .target = \"light\", .lit = \"lit\" }"), "need 'soft = true'");
+    try expectRejected(mutate(".lights = .{ .target = \"light\" }", ".lights = .{ .target = \"light\", .soft = true, .normal = \"post\" }"), "read before any pass writes it");
+    try expectRejected(mutate(".lights = .{ .target = \"light\" }", ".lights = .{ .target = \"light\", .soft = true, .lit = \"litt\" }"), "unknown target");
+}

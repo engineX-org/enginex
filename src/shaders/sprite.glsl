@@ -1,6 +1,7 @@
 // One shader for every 2D draw: textured quads, flat shapes and SDF text.
 // params.x = mode (0 texture, 1 SDF text), params.y = SDF edge, params.z = SDF softness,
-// params.w = lit flag (world pass only: 1 when scene lights may touch this pixel).
+// params.w = lit flag (world pass only: 1 when scene lights may touch this pixel; above 1.5 the
+// light mask of the pixel is params.w - 1, bits 0 to 7, which soft lights read from the lit target).
 @vs vs
 layout(binding=0) uniform vs_params {
     vec4 xform;
@@ -55,7 +56,9 @@ void main() {
     vec4 c = shade(uv, color, params);
     frag_color = c;
     // Blending uses this attachment's own alpha, so alpha carries coverage, rgb the lit flag.
-    frag_lit = vec4(vec3(params.w * c.a), c.a);
+    float flag = min(params.w, 1.0);
+    float mask = params.w > 1.5 ? (params.w - 1.0) / 255.0 : 1.0;
+    frag_lit = vec4(flag * c.a, flag * mask * c.a, flag * c.a, c.a);
 }
 @end
 
