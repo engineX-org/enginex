@@ -182,8 +182,9 @@ fn mean(shot: Shot, y: f32, span: [2]f32) f32 {
     return s / @as(f32, @floatFromInt(@max(p.len, 1)));
 }
 
-fn blockStep(a: gfx.Rgba, b: gfx.Rgba) f32 {
-    const bs = 16;
+/// Blocks are 12.8 world px square: 16 px of a 1600 x 900 shot, the same part of the picture at any window size.
+fn blockStep(a: gfx.Rgba, b: gfx.Rgba, k: f32) f32 {
+    const bs: usize = @max(4, @as(usize, @intFromFloat(@round(12.8 * k))));
     var worst: f32 = 0;
     var by: usize = 0;
     while (by + bs <= a.h) : (by += bs) {
@@ -196,7 +197,7 @@ fn blockStep(a: gfx.Rgba, b: gfx.Rgba) f32 {
                 da += @as(f32, @floatFromInt(@as(u32, a.px[o]) + a.px[o + 1] + a.px[o + 2]));
                 db += @as(f32, @floatFromInt(@as(u32, b.px[o]) + b.px[o + 1] + b.px[o + 2]));
             };
-            worst = @max(worst, @abs(db - da) / (bs * bs * 3));
+            worst = @max(worst, @abs(db - da) / @as(f32, @floatFromInt(bs * bs * 3)));
         }
     }
     return worst;
@@ -336,6 +337,7 @@ fn evaluate() u8 {
 
     // frames of a moving light and occluder
     {
+        const kx = @as(f32, @floatFromInt(prev_w())) / gfx.view_w;
         var worst: f32 = 0;
         var worst_at: usize = 0;
         var moved: f32 = 0;
@@ -356,7 +358,7 @@ fn evaluate() u8 {
                 std.debug.print("\nlights2d: FAIL cannot read frame {d} of the series\n", .{i});
                 return 1;
             };
-            const d = blockStep(prev, cur);
+            const d = blockStep(prev, cur, kx);
             std.debug.print(" {d:.1}", .{d});
             steps[n_steps] = d;
             n_steps += 1;
@@ -364,7 +366,7 @@ fn evaluate() u8 {
                 worst = d;
                 worst_at = i;
             }
-            moved = blockStep(first, cur);
+            moved = blockStep(first, cur, kx);
             prev.deinit();
             prev = cur;
         }
@@ -384,6 +386,13 @@ fn evaluate() u8 {
     }
     std.debug.print("lights2d: check passed\n", .{});
     return 0;
+}
+
+fn prev_w() u32 {
+    var b: [96]u8 = undefined;
+    const img = gfx.readImageFile(seriesPath(&b, 2)) orelse return 1;
+    defer img.deinit();
+    return img.w;
 }
 
 fn normalize3(v: [3]f32) [3]f32 {
