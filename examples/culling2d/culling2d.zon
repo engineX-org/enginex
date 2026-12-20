@@ -1,0 +1,36 @@
+// The graph of the culling2d example: a screen-space background (parallax plates), a lit world with
+// soft lights and normal maps, a screen-space HUD. "bg" and "hud" are recorded once per output, so
+// the split-screen scene gives each half its own; "world" and "normals" are shared by both outputs,
+// each drawing them from its own camera.
+.{
+    .layers = .{
+        .{ .name = "bg", .per_output = true },
+        .{ .name = "world" },
+        .{ .name = "normals" },
+        .{ .name = "hud", .per_output = true },
+    },
+    .targets = .{
+        .{ .name = "scene", .clear = .{ 0, 0, 0, 1 } },
+        .{ .name = "albedo", .format = .rgba16f, .clear = .{ 0, 0, 0, 0 } },
+        .{ .name = "lit", .clear = .{ 0, 0, 0, 0 } },
+        .{ .name = "normal", .clear = .{ 0.5, 0.5, 1, 0 } },
+        .{ .name = "light", .format = .rgba16f, .clear = .{ 0, 0, 0, 0 } },
+    },
+    .passes = .{
+        .{ .name = "bg", .kind = .{ .canvas = .{ .layer = "bg", .space = .screen, .targets = .{"scene"} } } },
+        .{ .name = "world", .kind = .{ .canvas = .{ .layer = "world", .space = .world, .targets = .{ "albedo", "lit" } } } },
+        .{ .name = "normals", .kind = .{ .canvas = .{ .layer = "normals", .space = .world, .targets = .{"normal"} } } },
+        .{ .name = "lights", .kind = .{ .lights = .{ .target = "light", .soft = true, .lit = "lit", .normal = "normal" } } },
+        .{ .name = "composite", .kind = .{ .fullscreen = .{ .effect = "composite", .inputs = .{
+            .{ .slot = "albedo_tex", .target = "albedo" },
+            .{ .slot = "lit_tex", .target = "lit" },
+            .{ .slot = "light_tex", .target = "light" },
+        }, .target = "scene", .set = .{.{ .name = "modulate", .value = .{ 0.35, 0.35, 0.4, 1 } }} } } },
+        .{ .name = "final", .kind = .{ .present = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "scene" }}, .layers = .{"hud"}, .set = .{
+            .{ .name = "vignette", .value = .{0} },
+            .{ .name = "grain", .value = .{0} },
+            .{ .name = "darkness", .value = .{0} },
+            .{ .name = "fringe", .value = .{0} },
+        } } } },
+    },
+}
