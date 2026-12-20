@@ -79,7 +79,7 @@ pub const Environment = struct {
     /// a pixel (a detailed normal map, a thin ridge), the roughness there is raised so that the highlight is
     /// wider than the pixel and does not shimmer. A setting of the renderer, not of a scene, so it is here and
     /// not in the `Environment` component.
-    roughness_limiter: bool = false,
+    roughness_limiter: bool = true,
     /// How much the variance of the normal across a pixel widens the highlight. 0 to 4.
     roughness_limiter_amount: f32 = 0.25,
     /// The most the squared roughness grows by, 0 to 1.

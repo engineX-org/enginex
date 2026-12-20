@@ -48,7 +48,7 @@
 //! --sdfgi-no-stage (the same room with hero3d.zon, the baseline of a benchmark), --sdfgi-cascades=<n>, --sdfgi-bounce=<f>, --sdfgi-rays=<n>, --sdfgi-moving-light, --sdfgi-teleport, --sdfgi-warmup=<n>, --sdfgi-normal-bias=<f>
 //! and --sdfgi-debug=<gi|cascades>: loads hero3d_sdfgi.zon
 //! --sdfgi-check, with --sdfgi-ref for its reference shot (the rendered check of SDFGI, window and GPU)
-//! --roughness-limiter (the screen space roughness limiter on) with --roughness-amount=<f> and --roughness-limit=<f>
+//! --no-roughness-limiter (the screen space roughness limiter off; it is on by default), --roughness-amount=<f> and --roughness-limit=<f>
 //! --roughness-check (the rendered check of the roughness limiter: shimmer of a normal-mapped floor, a flat plate, window and GPU)
 //! --quality-check (gfx.setAntialiasing and gfx.setUpscaler through every mode on the default graph, window and GPU)
 //! The assets are in `assets/` next to this file. `--assets=<folder>` or the HERO3D_ART environment variable
@@ -881,11 +881,9 @@ pub fn main(init_: std.process.Init) !void {
         env_checker = .{};
         scene_override = env_check.scene_text;
     }
-    if (hasFlag(args, "roughness-limiter")) {
-        r3d.render.env.roughness_limiter = true;
-        if (argFloat(args, "roughness-amount")) |a| r3d.render.env.roughness_limiter_amount = a;
-        if (argFloat(args, "roughness-limit")) |l| r3d.render.env.roughness_limiter_limit = l;
-    }
+    if (hasFlag(args, "no-roughness-limiter")) r3d.render.env.roughness_limiter = false;
+    if (argFloat(args, "roughness-amount")) |a| r3d.render.env.roughness_limiter_amount = a;
+    if (argFloat(args, "roughness-limit")) |l| r3d.render.env.roughness_limiter_limit = l;
     if (hasFlag(args, "roughness-check")) {
         if (headless) {
             std.debug.print("hero3d: --roughness-check needs a window\n", .{});
