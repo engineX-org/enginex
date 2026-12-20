@@ -34,6 +34,7 @@ const shadow = @import("shadow.zig");
 const comps = @import("components.zig");
 const distance = @import("distance.zig");
 const lod = @import("lod.zig");
+const occlusion = @import("occlusion.zig");
 const envm = @import("environment.zig");
 const ibl = @import("ibl.zig");
 const volfog = @import("volfog.zig");
@@ -92,6 +93,17 @@ pub const Environment = struct {
     roughness_limiter_amount: f32 = 0.25,
     /// The most the squared roughness grows by, 0 to 1.
     roughness_limiter_limit: f32 = 0.18,
+    /// Occlusion culling (see `occlusion.zig`): the large opaque meshes of the view are rasterised into a small depth
+    /// buffer on the CPU, and a mesh that they hide completely is not drawn. Off by default; a frame without it is
+    /// built as before, byte for byte. Shadows keep their own culling: a hidden mesh still casts.
+    occlusion_culling: bool = false,
+    /// Texels across the depth buffer; the height follows the aspect. Smaller is faster and culls less.
+    occlusion_width: u32 = 256,
+    /// Triangles the occluders of one view may use. The nearest and largest meshes go first; a mesh that does not
+    /// fit in what is left is not an occluder.
+    occlusion_triangles: u32 = 30000,
+    /// A mesh is an occluder when its bounds cover this share of the screen (0 to 1) or more.
+    occlusion_min_screen_share: f32 = 0.004,
 };
 pub var env: Environment = .{};
 
@@ -118,6 +130,10 @@ pub const Stats = struct {
     /// Triangles submitted to the camera's lists and to the shadow maps' lists, after level of detail.
     triangles: u64 = 0,
     shadow_triangles: u64 = 0,
+    /// Occlusion culling: meshes it kept out of the view, the meshes and triangles it rasterised as occluders.
+    occlusion_culled: u32 = 0,
+    occluders: u32 = 0,
+    occluder_triangles: u32 = 0,
 };
 pub var stats: Stats = .{};
 /// The counters of the last finished frame (`stats` restarts when a frame is built).
@@ -925,6 +941,7 @@ fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32, ctx: ?*ecs.World, s
     const n_ents = total.drawn;
     stats.entities = @intCast(total.all);
     if (frame.taa_on) trackPoses(ents[0..n_ents]);
+    if (env.occlusion_culling) cullOccluded(ents[0..n_ents]);
     const ctx_drawn: u32 = if (ctx) |cw| extract(cw, &context_ents, view, alpha).drawn else 0;
 
     inst_rows.clearRetainingCapacity();
@@ -985,6 +1002,100 @@ fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32, ctx: ?*ecs.World, s
     // The cluster grid of this view; the CPU binning (when used) runs in `uploadFrame`.
     const half_y: f32 = if (view.ortho) view.ortho_half_h else @tan(view.fov * 0.5);
     cluster_view = .{ .view = frame.view_m, .near = view.near, .far = view.far, .half_x = half_y * frame.aspect, .half_y = half_y, .ortho = view.ortho };
+}
+
+// ------------------------------------------------------------------------------ occlusion culling
+
+const Occluder = struct { share: f32, idx: u32, tris: u32 };
+
+fn occluderLess(_: void, a: Occluder, b: Occluder) bool {
+    if (a.share != b.share) return a.share > b.share;
+    return a.idx < b.idx;
+}
+
+/// The triangles the opaque, one-sided or two-sided surface of an entity gives an occluder, 0 when it is none.
+fn occluderTriangles(e: *const EntityDraw) u32 {
+    if (!e.visible or e.fade < 1 or e.material != no_effect) return 0;
+    const asset = assets.get(e.asset);
+    if (asset.skinned()) return 0;
+    var n: u32 = 0;
+    for (asset.model.instances) |inst| for (asset.meshes[inst.mesh].prims) |prim| {
+        if (prim.blend or prim.alpha_cutoff >= 0) continue;
+        n += prim.index_count / 3;
+    };
+    return n;
+}
+
+var occ_clip: std.ArrayList(occlusion.Clip) = .empty;
+var occ_list: std.ArrayList(Occluder) = .empty;
+
+fn rasteriseOccluder(e: *const EntityDraw, vp: Mat4) void {
+    const asset = assets.get(e.asset);
+    for (asset.model.instances) |inst| {
+        const mesh = &asset.model.meshes[inst.mesh];
+        const mvp = vp.mul(e.world.mul(inst.offset));
+        occ_clip.resize(alloc, mesh.vertices.len) catch @panic("oom");
+        for (mesh.vertices, occ_clip.items) |vtx, *out| {
+            const x = vtx.pos[0];
+            const y = vtx.pos[1];
+            const z = vtx.pos[2];
+            out.* = .{
+                mvp.m[0] * x + mvp.m[4] * y + mvp.m[8] * z + mvp.m[12],
+                mvp.m[1] * x + mvp.m[5] * y + mvp.m[9] * z + mvp.m[13],
+                mvp.m[2] * x + mvp.m[6] * y + mvp.m[10] * z + mvp.m[14],
+                mvp.m[3] * x + mvp.m[7] * y + mvp.m[11] * z + mvp.m[15],
+            };
+        }
+        for (asset.meshes[inst.mesh].prims) |prim| {
+            if (prim.blend or prim.alpha_cutoff >= 0) continue;
+            const side: occlusion.Side = if (prim.double_sided) .both else .back;
+            const idx = mesh.indices[prim.first_index..][0..prim.index_count];
+            var t: usize = 0;
+            while (t + 2 < idx.len) : (t += 3) {
+                const a = occ_clip.items[idx[t]];
+                const b = occ_clip.items[idx[t + 1]];
+                const c = occ_clip.items[idx[t + 2]];
+                occlusion.triangle(a, b, c, side);
+            }
+        }
+    }
+}
+
+/// Takes the meshes the large opaque meshes of the view hide out of `list` (their `visible` flag; shadows keep
+/// their own culling and an occluded mesh still casts).
+fn cullOccluded(list: []EntityDraw) void {
+    const z = prof.zone("r3d.occlusion");
+    defer z.end();
+    const w: u32 = std.math.clamp(env.occlusion_width, 32, 2048);
+    const h: u32 = @max(@as(u32, @intFromFloat(@ceil(@as(f32, @floatFromInt(w)) / frame.aspect))), 1);
+    occlusion.begin(w, h, frame.view.ortho);
+    const vp = frame.vp_still;
+    occ_list.clearRetainingCapacity();
+    for (list, 0..) |*e, i| {
+        const tris = occluderTriangles(e);
+        if (tris == 0) continue;
+        const share = occlusion.screenShare(occlusion.project_box(vp, e.bounds));
+        if (share < env.occlusion_min_screen_share) continue;
+        occ_list.append(alloc, .{ .share = share, .idx = @intCast(i), .tris = tris }) catch @panic("oom");
+    }
+    std.sort.pdq(Occluder, occ_list.items, {}, occluderLess);
+    var left = env.occlusion_triangles;
+    for (occ_list.items) |o| {
+        if (o.tris > left) continue;
+        left -= o.tris;
+        rasteriseOccluder(&list[o.idx], vp);
+        stats.occluders += 1;
+        stats.occluder_triangles += o.tris;
+    }
+    if (stats.occluders == 0) return;
+    occlusion.finish();
+    for (list) |*e| {
+        if (!e.visible) continue;
+        if (occlusion.occluded(vp, e.bounds)) {
+            e.visible = false;
+            stats.occlusion_culled += 1;
+        }
+    }
 }
 
 // ------------------------------------------------------------------------------ temporal antialiasing
@@ -1789,7 +1900,7 @@ pub fn cameraParams() [4]f32 {
 pub fn tonemapParams() [4]f32 {
     const e = frame.env orelse return .{ 0, 0, 0, 0 };
     if (!frame.ready or !e.enabled) return .{ 0, 0, 0, 0 };
-    return .{ @floatFromInt(@intFromEnum(e.tonemap)), e.tonemap_white, 0, 0 };
+    return .{ @floatFromInt(@backingInt(e.tonemap)), e.tonemap_white, 0, 0 };
 }
 
 /// The number of the debug view in `env.debug`, for a pass's `sys_debug`.
@@ -2653,6 +2764,11 @@ pub fn shutdown() void {
     sdfgi.shutdown();
     streaming.shutdown();
     particles.shutdown();
+    occlusion.shutdown();
+    occ_clip.deinit(alloc);
+    occ_clip = .empty;
+    occ_list.deinit(alloc);
+    occ_list = .empty;
     gi_statics.deinit(alloc);
     gi_statics = .empty;
     gi_lights.deinit(alloc);
@@ -2807,6 +2923,197 @@ test "r3d: a draw distance leaves far meshes out and fades the ones in the margi
     beginFrame(&w, cam3d.current(&w), 1);
     try std.testing.expectEqual(@as(u32, 4), stats.visible);
     try std.testing.expectEqual(@as(usize, 2), camera_opaque.batches.items.len);
+}
+
+test "r3d: occlusion culling leaves out what a wall hides and nothing else, and is off by default" {
+    const was_headless = gfx.headless;
+    gfx.headless = true;
+    defer gfx.headless = was_headless;
+    defer env.occlusion_culling = false;
+    var w = try testWorld();
+    defer w.deinit();
+    defer assets.unloadAll();
+    _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(0, 2, 0) }, comps.Camera3D{ .far = 200 } });
+    _ = w.spawn(.{ tr.Transform3D{ .rot = Quat.fromEuler(-1.0, 0.5, 0) }, comps.DirectionalLight{ .cascades = 2 } });
+    // A wall 8 m wide and 4 m high (its base on the ground), 10 m ahead of a camera at its middle height.
+    _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(0, 0, -10), .scale = Vec3.v(8, 4, 1) }, MeshRenderer{ .mesh = "builtin:cube" } });
+    // Behind it and hidden: three.
+    for ([_][2]f32{ .{ 0, 0 }, .{ 3, 1 }, .{ -6, -2 } }) |p| _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(p[0], p[1], -25) }, MeshRenderer{ .mesh = "builtin:cube" } });
+    // Behind it and showing: above the wall, and past its side.
+    _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(0, 9, -25) }, MeshRenderer{ .mesh = "builtin:cube" } });
+    _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(11, 0, -25) }, MeshRenderer{ .mesh = "builtin:cube" } });
+    // In front of it, and reaching through it.
+    _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(0, 0, -5) }, MeshRenderer{ .mesh = "builtin:cube" } });
+    _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(2, 0, -10), .scale = Vec3.v(3, 3, 3) }, MeshRenderer{ .mesh = "builtin:cube" } });
+    w.update(1.0 / 60.0);
+    w.update(1.0 / 60.0);
+    beginFrame(&w, cam3d.current(&w), 1);
+    try std.testing.expectEqual(@as(u32, 8), stats.visible);
+    try std.testing.expectEqual(@as(u32, 0), stats.occlusion_culled);
+    const drawn_off = camera_opaque.items.items.len;
+    var casters_off: usize = 0;
+    for (sun_lists[0..2]) |l| casters_off += l.items.items.len;
+    env.occlusion_culling = true;
+    beginFrame(&w, cam3d.current(&w), 1);
+    try std.testing.expectEqual(@as(u32, 3), stats.occlusion_culled);
+    try std.testing.expectEqual(@as(u32, 5), stats.visible);
+    try std.testing.expect(stats.occluders >= 1);
+    try std.testing.expectEqual(drawn_off - 3, camera_opaque.items.items.len);
+    // Shadows keep their own culling: the hidden meshes still cast.
+    var casters: usize = 0;
+    for (sun_lists[0..2]) |l| casters += l.items.items.len;
+    try std.testing.expectEqual(casters_off, casters);
+}
+
+test "r3d: a one-sided surface occludes from its front only" {
+    const was_headless = gfx.headless;
+    gfx.headless = true;
+    defer gfx.headless = was_headless;
+    defer env.occlusion_culling = false;
+    env.occlusion_culling = true;
+    var w = try testWorld();
+    defer w.deinit();
+    defer assets.unloadAll();
+    // Looking forward from below a ground at a cube above it: the ground is not drawn from there, so it hides nothing.
+    _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(0, -3, 0) }, comps.Camera3D{ .far = 200 } });
+    _ = w.spawn(.{ tr.Transform3D{ .scale = Vec3.v(100, 1, 100) }, MeshRenderer{ .mesh = "builtin:ground" } });
+    _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(0, 1, -12) }, MeshRenderer{ .mesh = "builtin:cube" } });
+    w.update(1.0 / 60.0);
+    w.update(1.0 / 60.0);
+    beginFrame(&w, cam3d.current(&w), 1);
+    try std.testing.expectEqual(@as(u32, 0), stats.occlusion_culled);
+    try std.testing.expectEqual(@as(u32, 2), stats.visible);
+}
+
+test "r3d: a one-sided ground hides a cube below it from above" {
+    const was_headless = gfx.headless;
+    gfx.headless = true;
+    defer gfx.headless = was_headless;
+    defer env.occlusion_culling = false;
+    env.occlusion_culling = true;
+    var w = try testWorld();
+    defer w.deinit();
+    defer assets.unloadAll();
+    _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(0, 3, 0), .rot = Quat.fromEuler(-0.3, 0, 0) }, comps.Camera3D{ .far = 200 } });
+    _ = w.spawn(.{ tr.Transform3D{ .scale = Vec3.v(100, 1, 100) }, MeshRenderer{ .mesh = "builtin:ground" } });
+    _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(0, -3, -12) }, MeshRenderer{ .mesh = "builtin:cube" } });
+    _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(0, 1, -12) }, MeshRenderer{ .mesh = "builtin:cube" } });
+    w.update(1.0 / 60.0);
+    w.update(1.0 / 60.0);
+    beginFrame(&w, cam3d.current(&w), 1);
+    try std.testing.expectEqual(@as(u32, 1), stats.occlusion_culled);
+    try std.testing.expectEqual(@as(u32, 2), stats.visible);
+}
+
+/// True when the ray from `o` along `d` reaches `b` (slab test).
+fn rayHitsBox(o: Vec3, d: Vec3, b: Aabb) ?f32 {
+    var t0: f32 = 0;
+    var t1: f32 = std.math.inf(f32);
+    inline for (.{ "x", "y", "z" }) |ax| {
+        const oo = @field(o, ax);
+        const dd = @field(d, ax);
+        const lo = @field(b.min, ax);
+        const hi = @field(b.max, ax);
+        if (@abs(dd) < 1e-9) {
+            if (oo < lo or oo > hi) return null;
+        } else {
+            var a = (lo - oo) / dd;
+            var c = (hi - oo) / dd;
+            if (a > c) std.mem.swap(f32, &a, &c);
+            t0 = @max(t0, a);
+            t1 = @min(t1, c);
+            if (t0 > t1) return null;
+        }
+    }
+    return t0;
+}
+
+test "r3d: occlusion culling never leaves out a box that has a point in view, at the edges of the wall and of the screen" {
+    const was_headless = gfx.headless;
+    gfx.headless = true;
+    defer gfx.headless = was_headless;
+    defer env.occlusion_culling = false;
+    gfx.setHeadlessSize(1600, 900);
+    defer gfx.setHeadlessSize(1280, 720);
+    env.occlusion_culling = true;
+    var w = try testWorld();
+    defer w.deinit();
+    defer assets.unloadAll();
+    const camera = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(0, 2.5, 16) }, comps.Camera3D{ .far = 200 } });
+    const wall = w.spawn(.{ tr.Transform3D{ .scale = Vec3.v(24, 8, 1.5) }, MeshRenderer{ .mesh = "builtin:cube" } });
+    // A wall near the camera that reaches past the edge of the screen, like a slider seen from the side.
+    const near_wall = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(3.65, 0, 8), .scale = Vec3.v(8, 5, 1) }, MeshRenderer{ .mesh = "builtin:cube" } });
+    const prop = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(0, 0, -3), .scale = Vec3.v(1.5, 3, 1.5) }, MeshRenderer{ .mesh = "builtin:cube" } });
+    w.update(1.0 / 60.0);
+    w.update(1.0 / 60.0);
+    const occluders = [_]Aabb{
+        .{ .min = Vec3.v(-12, 0, -0.75), .max = Vec3.v(12, 8, 0.75) },
+        .{ .min = Vec3.v(-0.35, 0, 7.5), .max = Vec3.v(7.65, 5, 8.5) },
+    };
+    _ = wall;
+    _ = near_wall;
+    var culled_steps: u32 = 0;
+    var shown_steps: u32 = 0;
+    // The camera looks straight ahead, so the outlines of the walls are vertical on the screen. It moves a little between sweeps: where an outline falls in a texel changes with it.
+    for ([_]f32{ 0, 0.31, 0.52, 0.77, 1.13 }) |cam_x| {
+        const cam_pos = Vec3.v(cam_x, 2.5, 16);
+        if (w.get(tr.Transform3D, camera)) |t| t.pos = cam_pos;
+        var x: f32 = 8;
+        while (x < 26) : (x += 0.08) {
+            for ([_]f32{ -3, -9 }) |z| {
+                if (w.get(tr.Transform3D, prop)) |t| t.pos = Vec3.v(x, 0, z);
+                w.update(1.0 / 60.0);
+                beginFrame(&w, cam3d.current(&w), 1);
+                var culled = false;
+                for (ents[0..stats.entities]) |e| if (e.id == prop.index and !e.visible) {
+                    culled = true;
+                };
+                if (!culled) {
+                    shown_steps += 1;
+                    continue;
+                }
+                culled_steps += 1;
+                // Every point of the box's surface that the camera can see through the frame must be behind a wall.
+                const b = Aabb{ .min = Vec3.v(x - 0.75, 0, z - 0.75), .max = Vec3.v(x + 0.75, 3, z + 0.75) };
+                var i: u32 = 0;
+                while (i <= 36) : (i += 1) {
+                    var j: u32 = 0;
+                    while (j <= 36) : (j += 1) {
+                        const u: f32 = @as(f32, @floatFromInt(i)) / 36.0;
+                        const v: f32 = @as(f32, @floatFromInt(j)) / 36.0;
+                        const pts = [_]Vec3{
+                            Vec3.v(b.min.x + 1.5 * u, b.min.y + 3 * v, b.min.z),
+                            Vec3.v(b.min.x + 1.5 * u, b.min.y + 3 * v, b.max.z),
+                            Vec3.v(b.min.x, b.min.y + 3 * v, b.min.z + 1.5 * u),
+                            Vec3.v(b.max.x, b.min.y + 3 * v, b.min.z + 1.5 * u),
+                            Vec3.v(b.min.x + 1.5 * u, b.max.y, b.min.z + 1.5 * v),
+                        };
+                        for (pts) |p| {
+                            const clip = frame.vp_still;
+                            const cw = clip.m[3] * p.x + clip.m[7] * p.y + clip.m[11] * p.z + clip.m[15];
+                            const cx = (clip.m[0] * p.x + clip.m[4] * p.y + clip.m[8] * p.z + clip.m[12]) / cw;
+                            const cy = (clip.m[1] * p.x + clip.m[5] * p.y + clip.m[9] * p.z + clip.m[13]) / cw;
+                            if (cw <= 0 or @abs(cx) > 1 or @abs(cy) > 1) continue;
+                            const dir = p.sub(cam_pos);
+                            const len = dir.length();
+                            const d = dir.scale(1 / len);
+                            var blocked = false;
+                            for (occluders) |o| if (rayHitsBox(cam_pos, d, o)) |t| {
+                                if (t < len - 0.01) blocked = true;
+                            };
+                            if (!blocked) {
+                                std.debug.print("occlusion culled a box at x {d:.3} z {d:.1} with a point in view at {d:.3} {d:.3} {d:.3}\n", .{ x, z, p.x, p.y, p.z });
+                                return error.CulledAVisibleBox;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // The sweep covers both: boxes the walls hide, and boxes that show.
+    try std.testing.expect(culled_steps > 40);
+    try std.testing.expect(shown_steps > 40);
 }
 
 test "r3d: a margin without a fade keeps a mesh from flickering at its limit, and a dependent fades against its parent" {

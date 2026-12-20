@@ -11,6 +11,7 @@ pub const lod = @import("lod.zig");
 pub const streaming = @import("streaming.zig");
 pub const collider = @import("collider.zig");
 pub const components = @import("components.zig");
+pub const occlusion = @import("occlusion.zig");
 pub const render = @import("render.zig");
 pub const environment = @import("environment.zig");
 pub const hdr = @import("hdr.zig");
