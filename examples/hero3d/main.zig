@@ -70,6 +70,11 @@
 //! (the same emitters with hero3d.zon, the baseline of a benchmark): loads hero3d_particles.zon
 //! --particles-check, with --particles-ref for its reference shot and --particles-repeat for the second run (the rendered check of the
 //! particles, window and GPU)
+//! --trails (trails: an orb that wanders around the shrine, a swinging blade and a burst of sparks that all leave ribbons) with
+//! --trails-amount=<n> for the number of sparks, --trails-off (the stage in the graph, switched off) and --trails-no-stage (the same
+//! entities with hero3d.zon, the baseline of a benchmark): loads hero3d_particles.zon
+//! --trails-check, with --trails-ref for its reference shot and --trails-repeat for the second run (the rendered check of the
+//! trails, window and GPU)
 //! --quality-check (gfx.setAntialiasing and gfx.setUpscaler through every mode on the default graph, window and GPU)
 //! The assets are in `assets/` next to this file. `--assets=<folder>` or the HERO3D_ART environment variable
 //! points at another folder.
@@ -101,6 +106,7 @@ const ssr_check = @import("ssr_check.zig");
 const ssil_check = @import("ssil_check.zig");
 const ssao_check = @import("ssao_check.zig");
 const particles_check = @import("particles_check.zig");
+const trails_check = @import("trails_check.zig");
 const sdfgi_check = @import("sdfgi_check.zig");
 const streaming_check = @import("streaming_check.zig");
 const shadow_check = @import("shadow_check.zig");
@@ -206,6 +212,13 @@ var sdfgi_checker: ?sdfgi_check.Check = null;
 var streaming_demo = false;
 var streaming_checker: ?streaming_check.Check = null;
 var particles_checker: ?particles_check.Check = null;
+var trails_checker: ?trails_check.Check = null;
+/// `--trails`: the trails demo, on the particles graph.
+var trails_demo = false;
+var opt_trails_off = false;
+var opt_trails_amount: u32 = 400;
+var trails_orbs: [3]ecs.Entity = @splat(ecs.Entity.null_entity);
+var trails_center = Vec3{};
 /// `--particles`: hero3d_particles.zon, and emitters at the shrine.
 var particles_graph = false;
 var particles_demo = false;
@@ -298,13 +311,14 @@ fn tick(_: *anyopaque, dt: f32, _: f32) void {
     if (ap) |*a| {
         a.step(sim);
         if (opt_spin) sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.yaw += dt * 0.35;
-    } else if (!selftest and point_check == null and aa_checker == null and env_checker == null and material_checker == null and roughness_checker == null and sky_checker == null and fx_checker == null and volfog_checker == null and ssr_checker == null and ssil_checker == null and ssao_checker == null and sdfgi_checker == null and shadow_checker == null and streaming_checker == null and particles_checker == null) readControls();
+    } else if (!selftest and point_check == null and aa_checker == null and env_checker == null and material_checker == null and roughness_checker == null and sky_checker == null and fx_checker == null and volfog_checker == null and ssr_checker == null and ssil_checker == null and ssao_checker == null and sdfgi_checker == null and shadow_checker == null and streaming_checker == null and particles_checker == null and trails_checker == null) readControls();
     if (streaming_demo and streaming_checker == null) if (game.byName(&sim.world, "focus")) |ent| {
         sim.world.get(tr.Transform3D, ent).?.pos = Vec3.v(0, 1.6, streaming_check.demoFocusZ(tick_count));
     };
     if (opt_walk) if (game.byName(&sim.world, "focus")) |ent| {
         sim.world.get(tr.Transform3D, ent).?.pos.x += 5.0 * dt;
     };
+    if (trails_demo and trails_checker == null) trailsDemoStep();
     sim.tick(dt);
     if (ap) |*a| {
         a.after(sim);
@@ -392,6 +406,7 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
         std.debug.print("hero3d: streaming: {d} models loaded ({d:.1} MB), {d} in flight, {d} loads, {d} unloads, {d} texture upgrades, main thread {d:.2} ms (longest {d:.2})\n", .{ st.loaded, @as(f64, @floatFromInt(st.resident_bytes)) / 1048576.0, st.in_flight, st.loads, st.unloads, st.upgrades, st.update_ms, st.update_ms_max });
     }
     if (particles_checker) |*pc| if (pc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
+    if (trails_checker) |*tc| if (tc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (shadow_checker) |*hc| if (hc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (distance_checker) |*dc| if (dc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (shot_path) |p| {
@@ -565,9 +580,10 @@ fn applyEffectFlags() void {
     if (decals_demo and decal_checker == null) decalsDemo();
     if (sdfgi_demo and sdfgi_checker == null) sdfgiDemo();
     if (distance_field) |f| distance_check.spawnField(&sim.world, f);
-    if (particles_graph and particles_checker == null) particlesAntialiasing();
+    if (particles_graph and particles_checker == null and trails_checker == null) particlesAntialiasing();
     if (particles_demo and particles_checker == null) particlesDemo();
-    if (opt_particles_off) _ = gfx.setParticles(false) catch {};
+    if (trails_demo and trails_checker == null) trailsDemo();
+    if (opt_particles_off or opt_trails_off) _ = gfx.setParticles(false) catch {};
     if (opt_no_fog) if (game.byName(&sim.world, "environment")) |ent| {
         if (sim.world.get(r3d.Environment, ent)) |env| env.fog = false;
     };
@@ -763,6 +779,79 @@ fn ssilDemo() void {
         tr.Transform3D{ .pos = Vec3.v(-2.5, 0, -3.3), .scale = Vec3.v(7, 0.03, 4.4) },
         r3d.MeshRenderer{ .mesh = "builtin:cube", .material = white, .cast_shadows = false },
     });
+}
+
+/// `--trails`: a glowing orb that wanders around the shrine, a blade that swings through the air at the speed of a sword, a
+/// burst of sparks with trails, all at dusk so the added light shows. `--trails-off` switches the stage off and
+/// `--trails-no-stage` runs the same on hero3d.zon.
+fn trailsDemo() void {
+    if (game.byName(&sim.world, "environment")) |ent| {
+        if (sim.world.get(r3d.Environment, ent)) |env| {
+            env.energy = 0.12;
+            env.ambient_energy = 0.8;
+        }
+    }
+    if (game.byName(&sim.world, "sun")) |ent| {
+        if (sim.world.get(r3d.DirectionalLight, ent)) |l| l.intensity *= 0.12;
+    }
+    const shrine = game.byName(&sim.world, "shrine") orelse return;
+    trails_center = (tr.world3(&sim.world, shrine) orelse return).pos.add(Vec3.v(0, 1.4, 0));
+    const gold = [4]m.Color{
+        m.Color.fromLinear(1.0, 0.85, 0.4).withAlpha(1),
+        m.Color.fromLinear(1.0, 0.55, 0.12).withAlpha(0.8),
+        m.Color.fromLinear(0.9, 0.25, 0.05).withAlpha(0.4),
+        m.Color.fromLinear(0.5, 0.08, 0.02).withAlpha(0),
+    };
+    const cyan = [4]m.Color{
+        m.Color.fromLinear(0.6, 1.0, 1.0).withAlpha(1),
+        m.Color.fromLinear(0.2, 0.7, 1.0).withAlpha(0.7),
+        m.Color.fromLinear(0.05, 0.3, 1.0).withAlpha(0.35),
+        m.Color.fromLinear(0.02, 0.1, 0.6).withAlpha(0),
+    };
+    trails_orbs[0] = sim.world.spawn(.{
+        tr.Transform3D{ .pos = trails_center },
+        r3d.Trail3D{ .lifetime = 1.6, .look = .{ .width = 0.22, .color_ramp = cyan, .blend = .additive, .energy = 5 } },
+    });
+    trails_orbs[1] = sim.world.spawn(.{
+        tr.Transform3D{ .pos = trails_center },
+        r3d.Trail3D{ .lifetime = 0.35, .look = .{ .width = 0.5, .width_curve = .{ 0.4, 1, 0.8, 0 }, .color_ramp = gold, .blend = .additive, .energy = 6 } },
+    });
+    _ = sim.world.spawn(.{
+        tr.Transform3D{ .pos = trails_center.add(Vec3.v(0, 0.2, 0)) },
+        r3d.GpuParticles3D{
+            .amount = opt_trails_amount,
+            .lifetime = 2.2,
+            .lifetime_randomness = 0.3,
+            .blend = .additive,
+            .size = .{ .x = 0.04, .y = 0.04 },
+            .energy = 6,
+            .trail_enabled = true,
+            .trail_lifetime = 0.45,
+            .trail_points = 16,
+            .trail = .{ .width = 0.05, .color_ramp = gold, .blend = .additive, .energy = 3 },
+            .process = .{
+                .direction = Vec3.v(0, 1, 0),
+                .spread = 60,
+                .initial_velocity_min = 1.2,
+                .initial_velocity_max = 3.2,
+                .gravity = Vec3.v(0, -2.5, 0),
+                .color_ramp = gold,
+            },
+        },
+    });
+}
+
+/// Moves the orb (a slow figure of eight around the shrine) and the blade (a pendulum through a half circle).
+fn trailsDemoStep() void {
+    const t = @as(f32, @floatFromInt(tick_count)) / 60.0;
+    if (trails_orbs[0].isNull()) return;
+    if (sim.world.get(tr.Transform3D, trails_orbs[0])) |x| {
+        x.pos = trails_center.add(Vec3.v(2.6 * @sin(t * 0.9), 0.4 * @sin(t * 1.7), 1.8 * @sin(t * 1.8)));
+    }
+    if (sim.world.get(tr.Transform3D, trails_orbs[1])) |x| {
+        const a = 1.25 * @sin(t * 3.4);
+        x.pos = trails_center.add(Vec3.v(2.2 * @sin(a), 2.2 * (1 - @cos(a)) - 1.0, 0.8));
+    }
 }
 
 /// `--particles --taa` and `--particles --fsr2`: the particles graph gets the passes of the mode with `addToGraph`, then the setting.
@@ -1472,6 +1561,20 @@ pub fn main(init_: std.process.Init) !void {
     particles_demo = hasFlag(args, "particles") or particles_no_stage or opt_particles_off or opt_particles_cpu or hasFlag(args, "particles-amount");
     particles_graph = (particles_demo and !particles_no_stage) or (particles_checker != null and !particles_checker.?.ref);
     if (opt_particles_cpu) r3d.particles.force_cpu = true;
+    if (hasFlag(args, "trails-check") or hasFlag(args, "trails-ref") or hasFlag(args, "trails-repeat")) {
+        if (headless) {
+            std.debug.print("hero3d: --trails-check needs a window\n", .{});
+            std.process.exit(2);
+        }
+        trails_checker = .{ .ref = hasFlag(args, "trails-ref"), .repeat = hasFlag(args, "trails-repeat") };
+        scene_override = trails_check.scene_text;
+        particles_graph = !trails_checker.?.ref;
+    }
+    opt_trails_off = hasFlag(args, "trails-off");
+    if (argInt(args, "trails-amount", 0) > 0) opt_trails_amount = @intCast(argInt(args, "trails-amount", 0));
+    const trails_no_stage = hasFlag(args, "trails-no-stage");
+    trails_demo = hasFlag(args, "trails") or trails_no_stage or opt_trails_off;
+    if (trails_demo and !trails_no_stage) particles_graph = true;
     if (hasFlag(args, "sdfgi-check")) {
         if (headless) {
             std.debug.print("hero3d: --sdfgi-check needs a window\n", .{});
@@ -1615,7 +1718,7 @@ pub fn main(init_: std.process.Init) !void {
         .headless = headless,
         .bench = bench,
         .lockstep = hasFlag(args, "lockstep"),
-        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "shadow-check") or hasFlag(args, "distance-check") or hasFlag(args, "particles-check") or hasFlag(args, "particles-ref") or hasFlag(args, "particles-repeat") or hasFlag(args, "streaming-check") or hasFlag(args, "streaming-ref") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "material-check") or hasFlag(args, "roughness-check") or hasFlag(args, "sky-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "taa-sharpen-check") or hasFlag(args, "glow-check") or hasFlag(args, "glow-ref") or hasFlag(args, "dof-check") or hasFlag(args, "dof-ref") or hasFlag(args, "decal-check") or hasFlag(args, "exposure-check") or hasFlag(args, "exposure-ref") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref") or hasFlag(args, "quality-check") or hasFlag(args, "volfog-check") or hasFlag(args, "volfog-ref") or hasFlag(args, "ssr-check") or hasFlag(args, "ssr-ref") or hasFlag(args, "ssil-check") or hasFlag(args, "ssil-ref") or hasFlag(args, "sdfgi-check") or hasFlag(args, "sdfgi-ref")))
+        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "shadow-check") or hasFlag(args, "distance-check") or hasFlag(args, "particles-check") or hasFlag(args, "particles-ref") or hasFlag(args, "particles-repeat") or hasFlag(args, "trails-check") or hasFlag(args, "trails-ref") or hasFlag(args, "trails-repeat") or hasFlag(args, "streaming-check") or hasFlag(args, "streaming-ref") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "material-check") or hasFlag(args, "roughness-check") or hasFlag(args, "sky-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "taa-sharpen-check") or hasFlag(args, "glow-check") or hasFlag(args, "glow-ref") or hasFlag(args, "dof-check") or hasFlag(args, "dof-ref") or hasFlag(args, "decal-check") or hasFlag(args, "exposure-check") or hasFlag(args, "exposure-ref") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref") or hasFlag(args, "quality-check") or hasFlag(args, "volfog-check") or hasFlag(args, "volfog-ref") or hasFlag(args, "ssr-check") or hasFlag(args, "ssr-ref") or hasFlag(args, "ssil-check") or hasFlag(args, "ssil-ref") or hasFlag(args, "sdfgi-check") or hasFlag(args, "sdfgi-ref")))
             .{ width * @as(i32, @intCast(argInt(args, "scale", 1))), height * @as(i32, @intCast(argInt(args, "scale", 1))) }
         else
             null,

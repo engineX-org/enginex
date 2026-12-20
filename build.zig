@@ -840,6 +840,29 @@ pub fn build(b: *std.Build) !void {
         }
     }
 
+    // Needs a window and a GPU: with no trail recording, or the stage off, the picture is the one of the graph without the stage
+    // to the byte; a ribbon runs from the entity back along its recorded path, as wide and as faded as its curves say, and
+    // joins no path across a pause; a fast swing is one picture at a frame every tick and every fourth tick; the ribbon of a
+    // particle follows the reference's path for its lifetime; a ribbon fades out towards the ground; trails that start, move
+    // and stop never change a 16 x 16 block more than their steady motion does, and leave no ghost under TAA. The first run
+    // takes the reference shot with the default graph, the second runs the checks and the third takes the circle and the
+    // burst again and compares them with the second's, byte for byte.
+    const test_hero3d_trails = b.step("test-hero3d-trails", "Rendered check of trails (window and GPU)");
+    {
+        var prev_trails: ?*std.Build.Step = null;
+        for ([_][]const u8{ "--trails-ref", "--trails-check", "--trails-repeat" }) |flag| {
+            const r = b.addRunArtifact(hero3d.exe);
+            r.setCwd(b.path("."));
+            r.addArgs(&.{ flag, "--lockstep" });
+            if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+            r.has_side_effects = true;
+            r.expectExitCode(0);
+            if (prev_trails) |p| r.step.dependOn(p);
+            prev_trails = &r.step;
+            test_hero3d_trails.dependOn(&r.step);
+        }
+    }
+
     // The `enginex` command line: `zig build init -- --2d my_game`, or `zig build install` and put
     // zig-out/bin on the PATH for `enginex init --2d my_game`.
     const cli = b.addExecutable(.{ .name = "enginex", .root_module = b.createModule(.{
