@@ -94,10 +94,18 @@ fn pairNear(r: *Report, first: Scene, second: Scene, share: f64) void {
     const name = std.fmt.bufPrint(&name_buf, "{s} ~ {s}", .{ @tagName(second), @tagName(first) }) catch "pair";
     const d = compare(a, b) orelse return r.is(name, false, "the pictures differ in size", .{});
     const frac = @as(f64, @floatFromInt(d.px)) / @as(f64, @floatFromInt(@as(u64, a.w) * a.h));
-    r.is(name, d.max <= 1 and frac <= share, "{d} pixels differ ({d:.3} % of the picture), largest step {d}", .{ d.px, frac * 100, d.max });
+    r.is(name, d.max <= (if (wholeScale(a)) @as(u8, 1) else 16) and frac <= share, "{d} pixels differ ({d:.3} % of the picture), largest step {d}", .{ d.px, frac * 100, d.max });
 }
 
-fn pair(r: *Report, first: Scene, second: Scene, bands: bool) void {
+/// The picture is a whole multiple of the 1600 x 900 view, so a scale of the grid maps texels to pixels
+/// as intended. On a window of another size (GL and Vulkan outside a fixed frame) every scale is odd.
+fn wholeScale(a: gfx.Rgba) bool {
+    return a.w % 1600 == 0 and a.h * 16 == a.w * 9;
+}
+
+/// `same_triangles`: both pictures draw the same triangles, so they must be equal at any size. Else
+/// they must be equal at a whole scale and within a step of 16 on 0.2 % of the pixels at another.
+fn pair(r: *Report, first: Scene, second: Scene, bands: bool, same_triangles: bool) void {
     const a = gfx.readImageFile(scenePath(first)) orelse {
         r.is(@tagName(second), false, "cannot read {s} (a screenshot needs Metal, or a GL build)", .{scenePath(first)});
         return;
@@ -115,7 +123,9 @@ fn pair(r: *Report, first: Scene, second: Scene, bands: bool) void {
         return;
     };
     const pixels: u64 = @as(u64, a.w) * a.h;
-    r.is(name, d.px == 0 and d.ink * 20 > pixels, "{d} of {d} pixels differ (largest step {d}); {d:.1} % of the picture is not background", .{ d.px, pixels, d.max, @as(f64, @floatFromInt(d.ink)) * 100.0 / @as(f64, @floatFromInt(pixels)) });
+    const strict = same_triangles or wholeScale(a);
+    const equal = if (strict) d.px == 0 else d.max <= 16 and d.px * 500 <= pixels;
+    r.is(name, equal and d.ink * 20 > pixels, "{d} of {d} pixels differ (largest step {d}); {d:.1} % of the picture is not background", .{ d.px, pixels, d.max, @as(f64, @floatFromInt(d.ink)) * 100.0 / @as(f64, @floatFromInt(pixels)) });
     if (bands and d.px != 0) std.debug.print("mesh2d:      by scale 1, 2, 1.37: {d}, {d}, {d}\n", .{ d.band[0], d.band[1], d.band[2] });
 }
 
@@ -131,12 +141,12 @@ fn evaluate() u8 {
     const fractions = [4]f64{ 0.85, 0.9, 0.6, 0.35 };
     for (&scenes.tests, fractions) |*img, f| measure(&r, img, f);
     for (scenes.real.items) |*img| measure(&r, img, 1.0);
-    pair(&r, .quad, .rect, true);
-    pair(&r, .quad, .trim, true);
-    pair(&r, .trim, .comp, true);
-    pair(&r, .lit_quad, .lit_rect, true);
-    pair(&r, .lit_quad, .lit_trim, true);
-    pair(&r, .lit_trim, .lit_comp, true);
+    pair(&r, .quad, .rect, true, true);
+    pair(&r, .quad, .trim, true, false);
+    pair(&r, .trim, .comp, true, true);
+    pair(&r, .lit_quad, .lit_rect, true, true);
+    pair(&r, .lit_quad, .lit_trim, true, false);
+    pair(&r, .lit_trim, .lit_comp, true, true);
     // Courier's art is up to 1629 texels wide: the UVs of other triangles differ in the last bits and a linear
     // sampler turns that into a step on a few pixels. The measure above (no texel missed) is the exact one.
     pairNear(&r, .real_quad, .real_trim, 0.001);
