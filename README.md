@@ -2664,8 +2664,9 @@ Set it before the first update. The streamed things are the `MeshRenderer`s
   `--streaming-off` has the same world loaded at the start. The rendered check
   `zig build test-hero3d-streaming` runs `--streaming-ref` (streaming off) and
   `--streaming-check`: the streamed models stay under the budget, every prop
-  within the far plane has its model and got it at least 5 m ahead of the far
-  plane, no update takes more than 20 ms of CPU time of the main thread (frame
+  within the far plane has its model (the camera holds still until every model
+  within the far plane plus 25 m is there, so a slow worker cannot show a
+  pop), every model is wanted 50 m ahead of the far plane, no update takes more than 20 ms of CPU time of the main thread (frame
   wall times are printed, never asserted), everything is freed
   with the camera far from the road, and shots of a walk back, in windows where
   stations come in and textures grow, differ from the reference run by under 6
