@@ -104,6 +104,7 @@ pub fn main(init_: std.process.Init) !void {
         std.debug.print("lights2d: unknown scene '{s}'\n", .{s});
         std.process.exit(2);
     };
+    e.lights2d.bench_repeat = argInt(args, "repeat", 1);
     bench_opts = .{ .lights = argInt(args, "lights", 8), .occluders = argInt(args, "occluders", 200) };
     var bench: ?e.app.Bench = null;
     if (argValue(args, "bench")) |out| {
@@ -118,11 +119,27 @@ pub fn main(init_: std.process.Init) !void {
         const h = std.fmt.parseInt(i32, it.next() orelse "", 10) catch 0;
         if (w > 0 and h > 0) shot_size = .{ w, h };
     }
+    if (argValue(args, "fixed")) |r| {
+        var it = std.mem.splitScalar(u8, r, 'x');
+        const w = std.fmt.parseInt(i32, it.next() orelse "", 10) catch 0;
+        const h = std.fmt.parseInt(i32, it.next() orelse "", 10) catch 0;
+        if (w > 0 and h > 0) shot_size = .{ w, h };
+    }
     if (mode == .check and shot_size == null) shot_size = .{ 1600, 900 };
+    // --res with a bench or a view asks for a window of exactly that many pixels.
+    var win: [2]i32 = .{ 1600, 900 };
+    const exact = argValue(args, "res") != null and mode != .check;
+    if (exact) {
+        win = shot_size.?;
+        shot_size = null;
+    }
 
     var dummy: u8 = 0;
     const code = e.app.run(.{ .ctx = &dummy, .init = init, .tick = tick, .render = render, .shutdown = shutdown }, .{
         .title = "lights2d",
+        .width = win[0],
+        .height = win[1],
+        .high_dpi = !exact,
         .app_name = "Lights2D",
         .audio = false,
         .bench = bench,
