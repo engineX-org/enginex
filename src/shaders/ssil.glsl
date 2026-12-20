@@ -286,7 +286,7 @@ layout(binding=1) uniform ssil_blur_params {
     vec4 size;
     vec4 work;             // width, height of this pass, scene pixels per pass pixel (1 or 2), 0
     vec4 dir;              // 1, 0 for the horizontal pass and 0, 1 for the vertical one, 0, 0
-    vec4 flt;              // how far a neighbour's position may be from this pixel's tangent plane (share of the distance), exponent of the normal match, 0, 0
+    vec4 flt;              // how far a neighbour's position may be from this pixel's tangent plane (share of the distance), exponent of the normal match, how much of the result shows (1 unless this pass writes the stage's output while it fades in), 0
 };
 layout(binding=0) uniform texture2D bl_src;
 layout(binding=1) uniform texture2D bl_geo;
@@ -298,7 +298,7 @@ in vec2 uv;
 out vec4 frag_color;
 @include_block common
 
-void main() {
+void blur_main() {
     ivec2 isz = ivec2(size.xy + 0.5);
     ivec2 wsz = ivec2(work.xy + 0.5);
     int ratio = int(work.z + 0.5);
@@ -325,6 +325,10 @@ void main() {
     }
     if (wsum > 1e-5) frag_color = sum / wsum;
 }
+void main() {
+    blur_main();
+    if (flt.z < 1.0) frag_color = vec4(frag_color.rgb * flt.z, 1.0 + (frag_color.a - 1.0) * flt.z);
+}
 @end
 
 @program ssil_blur vs_fs fs_blur
@@ -335,7 +339,7 @@ layout(binding=1) uniform ssil_up_params {
     vec4 cam;
     vec4 size;
     vec4 work;             // width, height of the half size image, 2, 0
-    vec4 flt;
+    vec4 flt;              // as in the blur
 };
 layout(binding=0) uniform texture2D up_src;
 layout(binding=1) uniform texture2D up_geo;
@@ -347,7 +351,7 @@ in vec2 uv;
 out vec4 frag_color;
 @include_block common
 
-void main() {
+void up_main() {
     ivec2 isz = ivec2(size.xy + 0.5);
     ivec2 wsz = ivec2(work.xy + 0.5);
     ivec2 fp = clamp(ivec2(uv * size.xy), ivec2(0), isz - 1);
@@ -382,6 +386,10 @@ void main() {
     } else {
         frag_color = texelFetch(sampler2D(up_src, up_fetch), clamp(fp / 2, ivec2(0), wsz - 1), 0);
     }
+}
+void main() {
+    up_main();
+    if (flt.z < 1.0) frag_color = vec4(frag_color.rgb * flt.z, 1.0 + (frag_color.a - 1.0) * flt.z);
 }
 @end
 
