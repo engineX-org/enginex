@@ -282,6 +282,36 @@ pub fn drawSprite(world: *gfx.Canvas, normals: *gfx.Canvas, tex: CanvasTexture, 
     }
 }
 
+var normal_scratch: std.ArrayList(gfx.MeshVertex) = .empty;
+
+/// `drawSprite` for a triangle mesh: `world` gets the mesh with `tex.diffuse`, `normals` the same
+/// triangles with `tex.normal` (plain white, vertex colours do not tint normals), both with the
+/// transform and z of `world`. The UVs address both textures.
+pub fn drawMesh(world: *gfx.Canvas, normals: *gfx.Canvas, tex: CanvasTexture, wrap: gfx.Wrap, verts: []const gfx.MeshVertex, indices: []const u32, light_mask: u8) void {
+    const was_lit = world.lit;
+    const was_mask = world.light_mask;
+    world.lit = true;
+    world.light_mask = light_mask;
+    world.mesh(tex.diffuse, wrap, verts, indices);
+    world.lit = was_lit;
+    world.light_mask = was_mask;
+    if (tex.normal) |n| {
+        normal_scratch.clearRetainingCapacity();
+        normal_scratch.appendSlice(alloc, verts) catch return;
+        for (normal_scratch.items) |*v| v.color = .white;
+        const was_xf = normals.xf;
+        const was_z = normals.z;
+        const was_mod = normals.modulate;
+        normals.xf = world.xf;
+        normals.z = world.z;
+        normals.modulate = .white;
+        normals.mesh(n, wrap, normal_scratch.items, indices);
+        normals.xf = was_xf;
+        normals.z = was_z;
+        normals.modulate = was_mod;
+    }
+}
+
 // ------------------------------------------------------------------------------ the renderer
 
 const Gpu = struct {
