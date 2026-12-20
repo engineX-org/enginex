@@ -563,14 +563,52 @@ const Measure = struct {
     b: Bleed,
 };
 
+/// Where a nominal point of the 1600 x 900 picture is in a shot of another size: the scene is laid out from the height of
+/// the picture, so a point keeps its place relative to the middle, scaled by the height.
+fn scaled(img: gfx.Rgba, nominal: i32, vertical: bool) i32 {
+    const s: f32 = @as(f32, @floatFromInt(img.h)) / 900.0;
+    const mid: f32 = if (vertical) 450 else 800;
+    const centre: f32 = if (vertical) @as(f32, @floatFromInt(img.h)) / 2 else @as(f32, @floatFromInt(img.w)) / 2;
+    return @intFromFloat(@round(centre + (@as(f32, @floatFromInt(nominal)) - mid) * s));
+}
+
+/// The place near `ex` where row `y` crosses half way between its levels `60 px` either side, which an edge keeps however
+/// much it is blurred (and a shot a pixel or two off the nominal position does not move).
+fn locate(img: gfx.Rgba, ex: i32, y: i32) i32 {
+    const inside = at(img, ex - 60, y);
+    const outside = at(img, ex + 60, y);
+    const half = (inside + outside) / 2;
+    const best = ex;
+    var d: i32 = 0;
+    while (d <= 12) : (d += 1) {
+        inline for ([_]i32{ 1, -1 }) |sign| {
+            const x = ex + sign * d;
+            if (at(img, x - 1, y) >= half and at(img, x, y) < half) return x;
+        }
+    }
+    return best;
+}
+
+fn edgeAt(img: gfx.Rgba, ex: i32, ey: i32) struct { x: i32, y: i32 } {
+    const x = scaled(img, ex, false);
+    const y = scaled(img, ey, true);
+    return .{ .x = locate(img, x, y), .y = y };
+}
+
 fn measure(img: gfx.Rgba) Measure {
+    const far = edgeAt(img, 400, 300);
+    const focus = edgeAt(img, 900, 300);
+    const mid = edgeAt(img, 1400, 300);
+    const near = edgeAt(img, 400, 700);
+    const a = edgeAt(img, 860, 700);
+    const b = edgeAt(img, 1360, 700);
     return .{
-        .far = edge(img, 400, 300),
-        .focus = edge(img, 900, 300),
-        .mid = edge(img, 1400, 300),
-        .near = edge(img, 400, 700),
-        .a = bleed(img, 860, 700),
-        .b = bleed(img, 1360, 700),
+        .far = edge(img, far.x, far.y),
+        .focus = edge(img, focus.x, focus.y),
+        .mid = edge(img, mid.x, mid.y),
+        .near = edge(img, near.x, near.y),
+        .a = bleed(img, a.x, a.y),
+        .b = bleed(img, b.x, b.y),
     };
 }
 
@@ -578,10 +616,12 @@ fn measure(img: gfx.Rgba) Measure {
 fn fireStats(img: gfx.Rgba) struct { peak: f32, energy: f32 } {
     var peak: f32 = 0;
     var energy: f32 = 0;
-    var y: i32 = 450 - 60;
-    while (y <= 450 + 60) : (y += 1) {
-        var x: i32 = 1500 + 7 - 60;
-        while (x <= 1500 + 7 + 60) : (x += 1) {
+    const cy = scaled(img, 450, true);
+    const cx = scaled(img, 1500, false);
+    var y: i32 = cy - 60;
+    while (y <= cy + 60) : (y += 1) {
+        var x: i32 = cx + 7 - 60;
+        while (x <= cx + 7 + 60) : (x += 1) {
             const v = at(img, x, y);
             peak = @max(peak, v);
             energy += v;
