@@ -1,6 +1,6 @@
 .{ .version = 1, .components = .{
     .Transform3D = .{},
     .MeshRenderer = .{ .mesh = "props/crystal_cluster.glb" },
-    .PointLight = .{ .color = "7fb8ff", .intensity = 6, .range = 4 },
+    .PointLight = .{ .color = .{ 0.73406404, 0.8658766, 1 }, .intensity = 6, .range = 4 },
     .ModelCollider = .{ .layer = .world },
 } }

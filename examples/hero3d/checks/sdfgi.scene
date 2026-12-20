@@ -37,9 +37,9 @@
             .name = "environment",
             .components = .{
                 .Environment = .{
-                    .zenith = "3d6fb8",
-                    .horizon = "9bb7d6",
-                    .ground = "3a3d44",
+                    .zenith = .{ 0.5263194, 0.6910111, 0.8658766 },
+                    .horizon = .{ 0.80236465, 0.86378795, 0.92569304 },
+                    .ground = .{ 0.5142316, 0.5263194, 0.5532369 },
                     .sun_size_deg = 0,
                     .energy = 0.8,
                     .ambient = .sky,
@@ -54,7 +54,7 @@
             .name = "sun",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot = .{ -0.33716, 0.57992, 0, 0.74163 } },
-                .DirectionalLight = .{ .color = "fff1dc", .intensity = 24, .shadow_distance = 60 },
+                .DirectionalLight = .{ .color = .{ 1, 0.97546786, 0.93705744 }, .intensity = 24, .shadow_distance = 60 },
             },
         },
         .{

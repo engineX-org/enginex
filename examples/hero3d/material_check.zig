@@ -128,11 +128,11 @@ pub const Check = struct {
     }
 };
 
-/// A sky of one colour (linear) above the horizon, the ground below it as the scene has it.
+/// A sky of one colour (given in linear light, stored as sRGB) above the horizon, the ground below it as the scene has it.
 fn setSky(sim: *game.Sim, colour: [3]f32) void {
     const ent = game.byName(&sim.world, "environment") orelse return;
     const env = sim.world.get(r3d.Environment, ent) orelse return;
-    const col: e.math.Color = .{ .r = colour[0], .g = colour[1], .b = colour[2], .a = 1 };
+    const col = e.math.Color.fromLinear(colour[0], colour[1], colour[2]);
     env.zenith = col;
     env.horizon = col;
 }

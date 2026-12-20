@@ -65,7 +65,7 @@
             .id = 8,
             .name = "environment",
             .components = .{
-                .Environment = .{ .sun_size_deg = 0, .fog_color = "ff8020", .fog_density = 0.03, .fog_start = 8, .fog_sky_affect = 0 },
+                .Environment = .{ .sun_size_deg = 0, .fog_color = .{ 1, 0.73664695, 0.3892968 }, .fog_density = 0.03, .fog_start = 8, .fog_sky_affect = 0 },
             },
         },
     },

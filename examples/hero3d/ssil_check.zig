@@ -498,19 +498,19 @@ fn setSsil(sim: *game.Sim, on: bool) void {
     if (sim.world.get(r3d.Environment, ent)) |env| env.ssil = on;
 }
 
-/// A sky of one colour (linear), or the scene's own.
+/// A sky of one colour (given in linear light, stored as sRGB), or the scene's own.
 fn setSky(sim: *game.Sim, colour: ?[3]f32) void {
     const ent = game.byName(&sim.world, "environment") orelse return;
     const env = sim.world.get(r3d.Environment, ent) orelse return;
     if (colour) |c| {
-        const col: e.math.Color = .{ .r = c[0], .g = c[1], .b = c[2], .a = 1 };
+        const col = e.math.Color.fromLinear(c[0], c[1], c[2]);
         env.zenith = col;
         env.horizon = col;
         env.ground = col;
     } else {
-        env.zenith = e.math.Color.hex("6e8bb3");
-        env.horizon = e.math.Color.hex("8ea3bd");
-        env.ground = e.math.Color.hex("3a3d44");
+        env.zenith = e.math.Color.rgb(0.68820333, 0.76431364, 0.8553662);
+        env.horizon = e.math.Color.rgb(0.7716357, 0.8205323, 0.8762218);
+        env.ground = e.math.Color.rgb(0.5142316, 0.5263194, 0.5532369);
     }
 }
 

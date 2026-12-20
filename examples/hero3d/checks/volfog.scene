@@ -55,7 +55,7 @@
                     .ambient = .off,
                     .reflections = false,
                     .fog = false,
-                    .fog_color = "99aacc",
+                    .fog_color = .{ 0.7977377, 0.83600694, 0.9063317 },
                     .fog_density = 0.03,
                     .volumetric_fog = true,
                     .volumetric_fog_density = 0.03,

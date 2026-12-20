@@ -48,9 +48,9 @@
             .name = "environment",
             .components = .{
                 .Environment = .{
-                    .zenith = "6e8bb3",
-                    .horizon = "8ea3bd",
-                    .ground = "3a3d44",
+                    .zenith = .{ 0.68820333, 0.76431364, 0.8553662 },
+                    .horizon = .{ 0.7716357, 0.8205323, 0.8762218 },
+                    .ground = .{ 0.5142316, 0.5263194, 0.5532369 },
                     .sun_size_deg = 0,
                     .ambient = .sky,
                     .reflections = true,

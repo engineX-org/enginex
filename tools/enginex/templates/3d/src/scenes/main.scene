@@ -31,7 +31,7 @@
             .name = "sun",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot = .{ -0.3046, -0.38145, -0.13475, 0.8623 } },
-                .DirectionalLight = .{ .color = "ffd9a8", .intensity = 3.6, .shadow_distance = 45 },
+                .DirectionalLight = .{ .color = .{ 1, 0.93139815, 0.8316242 }, .intensity = 3.6, .shadow_distance = 45 },
             },
         },
         .{
@@ -39,7 +39,7 @@
             .name = "lamp",
             .components = .{
                 .Transform3D = .{ .pos = .{ 2.5, 2.2, 1.5 } },
-                .PointLight = .{ .color = "ffb866", .intensity = 120, .range = 10 },
+                .PointLight = .{ .color = .{ 1, 0.8658766, 0.66518503 }, .intensity = 120, .range = 10 },
             },
         },
         .{
