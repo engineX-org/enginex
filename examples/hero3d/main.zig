@@ -39,6 +39,7 @@
 //! with --ssil-radius=<m>, --ssil-intensity=<f>, --ssil-half (half resolution) and --ssil-off (the stage in the graph, the Environment off):
 //! loads hero3d_ssil.zon; --ssil-no-stage has the same walls and view with hero3d.zon (the baseline of a benchmark)
 //! --ssil-check, with --ssil-ref for its reference shot (the rendered check of the indirect light, window and GPU)
+//! --ssao-check (the rendered check of the ambient occlusion: thin occluders, creases, the debug view, a moving camera; window and GPU)
 //! --sdfgi (a closed room lit through a window, with SDFGI on) with --sdfgi-off (the stage in the graph, the Environment off),
 //! --sdfgi-no-stage (the same room with hero3d.zon, the baseline of a benchmark), --sdfgi-cascades=<n>, --sdfgi-bounce=<f>, --sdfgi-rays=<n>, --sdfgi-moving-light, --sdfgi-teleport, --sdfgi-warmup=<n>, --sdfgi-normal-bias=<f>
 //! and --sdfgi-debug=<gi|cascades>: loads hero3d_sdfgi.zon
@@ -66,6 +67,7 @@ const quality_check = @import("quality_check.zig");
 const volfog_check = @import("volfog_check.zig");
 const ssr_check = @import("ssr_check.zig");
 const ssil_check = @import("ssil_check.zig");
+const ssao_check = @import("ssao_check.zig");
 const sdfgi_check = @import("sdfgi_check.zig");
 const shadow_check = @import("shadow_check.zig");
 const editor_aa_check = @import("editor_aa_check.zig");
@@ -159,6 +161,7 @@ var quality_checker: ?quality_check.Check = null;
 var volfog_checker: ?volfog_check.Check = null;
 var ssr_checker: ?ssr_check.Check = null;
 var ssil_checker: ?ssil_check.Check = null;
+var ssao_checker: ?ssao_check.Check = null;
 var sdfgi_checker: ?sdfgi_check.Check = null;
 var shadow_checker: ?shadow_check.Check = null;
 var self_failed = false;
@@ -238,12 +241,12 @@ fn tick(_: *anyopaque, dt: f32, _: f32) void {
     if (map.justPressed(.mouse) and !gfx.headless) setMouse(!mouse_captured);
     if (map.justPressed(.debug)) {
         const n = @typeInfo(r3d.render.Debug).@"enum".field_names.len;
-        r3d.env.debug = @enumFromInt((@intFromEnum(r3d.env.debug) + 1) % n);
+        r3d.env.debug = @fromBackingInt(@intCast((@backingInt(r3d.env.debug) + 1) % n));
     }
     if (ap) |*a| {
         a.step(sim);
         if (opt_spin) sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.yaw += dt * 0.35;
-    } else if (!selftest and point_check == null and aa_checker == null and env_checker == null and material_checker == null and sky_checker == null and fx_checker == null and volfog_checker == null and ssr_checker == null and ssil_checker == null and sdfgi_checker == null and shadow_checker == null) readControls();
+    } else if (!selftest and point_check == null and aa_checker == null and env_checker == null and material_checker == null and sky_checker == null and fx_checker == null and volfog_checker == null and ssr_checker == null and ssil_checker == null and ssao_checker == null and sdfgi_checker == null and shadow_checker == null) readControls();
     if (opt_walk) if (game.byName(&sim.world, "focus")) |ent| {
         sim.world.get(tr.Transform3D, ent).?.pos.x += 5.0 * dt;
     };
@@ -318,6 +321,7 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
     if (volfog_checker) |*vc| if (vc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (ssr_checker) |*sc| if (sc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (ssil_checker) |*sc| if (sc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
+    if (ssao_checker) |*sc| if (sc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (sdfgi_checker) |*sc| if (sc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (shadow_checker) |*hc| if (hc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (shot_path) |p| {
@@ -944,6 +948,14 @@ pub fn main(init_: std.process.Init) !void {
         ssr_checker = .{};
         scene_override = ssr_check.scene_text;
     }
+    if (hasFlag(args, "ssao-check")) {
+        if (headless) {
+            std.debug.print("hero3d: --ssao-check needs a window\n", .{});
+            std.process.exit(2);
+        }
+        ssao_checker = .{};
+        scene_override = ssao_check.scene_text;
+    }
     if (hasFlag(args, "ssil-check")) {
         if (headless) {
             std.debug.print("hero3d: --ssil-check needs a window\n", .{});
@@ -1131,6 +1143,7 @@ pub fn main(init_: std.process.Init) !void {
                 .{ .name = "materials/tonemap.material", .text = @embedFile("materials/tonemap.material") },
                 .{ .name = "materials/ssao.material", .text = @embedFile("materials/ssao.material") },
                 .{ .name = "materials/ssao_blur.material", .text = @embedFile("materials/ssao_blur.material") },
+                .{ .name = "materials/ssao_white.material", .text = @embedFile("materials/ssao_white.material") },
                 .{ .name = "materials/pool.material", .text = @embedFile("materials/pool.material") },
                 .{ .name = "materials/pool_satin.material", .text = @embedFile("materials/pool_satin.material") },
                 .{ .name = "materials/ssr_mirror.material", .text = @embedFile("materials/ssr_mirror.material") },
