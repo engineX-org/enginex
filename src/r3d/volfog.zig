@@ -269,8 +269,8 @@ fn allocate(s: *Set, g: Grid) void {
 /// The textures and samplers `inject` reads, which the renderer owns.
 pub const Bindings = struct {
     light: sg.View,
-    count: sg.View,
-    list: sg.View,
+    /// The cluster lists of the lights (see `cluster.zig` for the layout).
+    clusters: sg.View,
     sun_shadow: sg.View,
     spot_shadow: sg.View,
     point_shadow: sg.View,
@@ -345,8 +345,7 @@ pub fn run(r: Run) bool {
         sg.applyPipeline(pipe_inject);
         var bind = sg.Bindings{};
         bind.views[shd.VIEW_light_tex] = r.bindings.light;
-        bind.views[shd.VIEW_cl_count] = r.bindings.count;
-        bind.views[shd.VIEW_cl_list] = r.bindings.list;
+        bind.views[shd.VIEW_cl_tex] = r.bindings.clusters;
         bind.views[shd.VIEW_sun_shadow_tex] = r.bindings.sun_shadow;
         bind.views[shd.VIEW_spot_shadow_tex] = r.bindings.spot_shadow;
         bind.views[shd.VIEW_point_shadow_tex] = r.bindings.point_shadow;

@@ -10,6 +10,7 @@ const gfx = @import("../gfx.zig");
 const lights = @import("../r3d/lights.zig");
 const camera3d = @import("../r3d/camera3d.zig");
 const volfog = @import("../r3d/volfog.zig");
+const decal = @import("../r3d/decal.zig");
 const ig = @import("ig.zig");
 const c = ig.c;
 const state = @import("state.zig");
@@ -49,6 +50,7 @@ const col_hover = ig.col32(255, 255, 255, 170);
 const col_camera = ig.col32(120, 190, 255, 230);
 const col_empty = ig.col32(200, 120, 255, 200);
 const col_fog = ig.col32(150, 200, 255, 230);
+const col_decal = ig.col32(255, 170, 70, 230);
 
 const dpi = ig.dpi;
 
@@ -316,6 +318,19 @@ fn drawFogVolume(pt: Painter, v: volfog.FogVolume, g: tr.GlobalTransform3D, stro
     }
 }
 
+/// A decal's box, and an arrow through it along its projection axis (local -y), from the upper face to the lower one.
+fn drawDecal(pt: Painter, d: decal.Decal, g: tr.GlobalTransform3D, strong: bool) void {
+    const col = alpha(col_decal, if (strong) 255 else 150);
+    const half = Vec3.v(d.size.x * g.scale.x, d.size.y * g.scale.y, d.size.z * g.scale.z).scale(0.5);
+    pt.box(Mat4.compose(g.pos, g.rot, Vec3.one), .{ .min = half.neg(), .max = half }, col, 1);
+    const up = g.rot.rotate(Vec3.up);
+    const x = g.rot.rotate(Vec3.right).scale(half.x * 0.12);
+    const tip = g.pos.sub(up.scale(half.y));
+    pt.line(g.pos.add(up.scale(half.y)), tip, col, 1);
+    pt.line(tip, tip.add(up.scale(half.y * 0.25)).add(x), col, 1);
+    pt.line(tip, tip.add(up.scale(half.y * 0.25)).sub(x), col, 1);
+}
+
 fn drawCollider(pt: Painter, co: scene3.Collider, strong: bool) void {
     const col = alpha(if (co.trigger) col_trigger else col_collider, if (strong) 255 else 170);
     const world = Mat4.compose(co.pos, co.rot, Vec3.one);
@@ -378,6 +393,7 @@ fn drawEntities(pt: Painter, ed: *Editor) void {
         if (scene3.lightKind(w, it.e)) |k| drawLight(pt, ed, it.e, k, g, sel, hov);
         if (w.get(camera3d.Camera3D, it.e)) |cam| drawCameraGlyph(pt, cam.*, g, sel, hov);
         if (w.get(volfog.FogVolume, it.e)) |fv| drawFogVolume(pt, fv.*, g, sel or hov);
+        if (w.get(decal.Decal, it.e)) |dc| drawDecal(pt, dc.*, g, sel or hov);
         if (ed.show_outlines) {
             if (scene3.colliderOf(ed, it.e)) |co| drawCollider(pt, co, sel or hov);
         }

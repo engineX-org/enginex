@@ -9,6 +9,7 @@ const lights = @import("lights.zig");
 const camera3d = @import("camera3d.zig");
 const environment = @import("environment.zig");
 const volfog = @import("volfog.zig");
+const decal = @import("decal.zig");
 const ecs = @import("../ecs/ecs.zig");
 const distance = @import("distance.zig");
 
@@ -20,6 +21,7 @@ pub const SpotLight = lights.SpotLight;
 pub const Environment = environment.Environment;
 pub const FogVolume = volfog.FogVolume;
 pub const FadeMode = distance.FadeMode;
+pub const Decal = decal.Decal;
 pub const Camera3D = camera3d.Camera3D;
 pub const ThirdPersonOrbit = camera3d.ThirdPersonOrbit;
 pub const FirstPerson = camera3d.FirstPerson;
@@ -68,6 +70,8 @@ pub const MeshRenderer = struct {
     /// over `shadow_distance_margin` metres before the distance, so it does not pop.
     shadow_distance: f32 = 0,
     shadow_distance_margin: f32 = 2,
+    /// The layers the mesh is on, a bit each: a `Decal` marks it only when the two share a bit with its `cull_mask`.
+    layers: u32 = 1,
     rt: Runtime = .{},
 
     pub const scene_skip = .{"rt"};
@@ -97,6 +101,7 @@ pub const scene_components = .{
     SpotLight,
     Environment,
     FogVolume,
+    Decal,
     Camera3D,
     ThirdPersonOrbit,
     FirstPerson,

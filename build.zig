@@ -206,7 +206,7 @@ pub fn build(b: *std.Build) !void {
     const test_render_run = b.addTest(.{ .root_module = engine_mod, .filters = &.{ "reflect:", "material:", "writer:", "rendergraph", "hot:", "shdc:" } });
     test_gfx.dependOn(&b.addRunArtifact(test_render_run).step);
     const test_3d = b.step("test-3d", "Only the 3D tests (math, transforms, glTF, animation, lighting, cameras, scene)");
-    const test_3d_run = b.addTest(.{ .root_module = engine_mod, .filters = &.{ "math3d", "transform3d", "gltf:", "anim:", "cluster:", "shadow:", "camera3d:", "r3d:" } });
+    const test_3d_run = b.addTest(.{ .root_module = engine_mod, .filters = &.{ "math3d", "transform3d", "gltf:", "anim:", "cluster:", "decal:", "shadow:", "camera3d:", "r3d:" } });
     test_3d.dependOn(&b.addRunArtifact(test_3d_run).step);
     const test_det = b.step("test-det", "Only the deterministic math tests (golden tables of enginex.math.det; run on every machine you want to compare)");
     test_det.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"det:"} })).step);
@@ -723,6 +723,22 @@ pub fn build(b: *std.Build) !void {
             prev_dof = &r.step;
             test_hero3d_dof.dependOn(&r.step);
         }
+    }
+
+    // Needs a window and a GPU: with no decal, an inert one, one whose cull mask the floor does not share and one past its
+    // distance fade the picture equals the scene without decals to the byte; a decal changes its box and nothing outside
+    // it; the albedo mix and the upper and lower fades give what they should; a normal fade keeps a wall at a right angle
+    // free of paint; the normal, ORM and emission textures change what they should; a checker of one texel on a floor and a
+    // wall does not flicker as the camera orbits them, and a target does not swim on its surface, without and with TAA.
+    const test_hero3d_decal = b.step("test-hero3d-decal", "Rendered check of decals (window and GPU)");
+    {
+        const r = b.addRunArtifact(hero3d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--decal-check", "--lockstep" });
+        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_hero3d_decal.dependOn(&r.step);
     }
 
     // Needs a window and a GPU: the occlusion view shows the map as it is (white 255 where nothing occludes); an

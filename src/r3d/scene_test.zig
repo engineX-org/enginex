@@ -220,3 +220,52 @@ test "r3d: gi_mode and the SDFGI settings load, default to static and off, and r
     try std.testing.expectEqualStrings(first, second);
     try std.testing.expectEqual(comps.MeshRenderer.GiMode.disabled, w2.get(comps.MeshRenderer, byName(&w2, "prop").?).?.gi_mode);
 }
+
+const decal_text =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "wall", .components = .{ .Transform3D = .{}, .MeshRenderer = .{ .mesh = "builtin:cube", .layers = 6 } } },
+    \\        .{ .id = 2, .name = "plain", .components = .{ .Transform3D = .{}, .Decal = .{} } },
+    \\        .{ .id = 3, .name = "oil", .components = .{ .Transform3D = .{ .pos = .{ 1, 0.5, 2 } }, .Decal = .{ .size = .{ 3, 1, 4 }, .texture_albedo = "decals/oil.png", .texture_normal = "decals/oil_n.png", .normal_fade = 0.4, .albedo_mix = 0.8, .distance_fade = true, .cull_mask = 6, .modulate = .{ .r = 0.5, .g = 0.5, .b = 0.5, .a = 1 } } } },
+    \\    },
+    \\}
+    \\
+;
+
+test "r3d: decals load with the defaults of a Godot decal, mesh layers load, and both round trip" {
+    stm.setup();
+    var w = try ecs.World.init(alloc, .{ .threads = 0 });
+    defer w.deinit();
+    var prefabs = scene.Prefabs.init(alloc, registry(), scene.Source.none);
+    defer prefabs.deinit();
+    var diag: scene.Diag = .{};
+    var loaded = scene.loadBytes(&w, &prefabs, "t.scene", decal_text, .{ .diag = &diag }) catch |e| {
+        std.debug.print("{s}\n", .{diag.message()});
+        return e;
+    };
+    defer loaded.deinit();
+    try std.testing.expectEqual(@as(u32, 6), w.get(comps.MeshRenderer, byName(&w, "wall").?).?.layers);
+    const d = w.get(comps.Decal, byName(&w, "plain").?).?;
+    try std.testing.expect(d.enabled and d.size.x == 2 and d.size.y == 2 and d.size.z == 2);
+    try std.testing.expect(d.emission_energy == 1 and d.albedo_mix == 1 and d.normal_fade == 0 and d.upper_fade == 0.3 and d.lower_fade == 0.3);
+    try std.testing.expect(!d.distance_fade and d.distance_fade_begin == 40 and d.distance_fade_length == 10 and d.cull_mask == 1048575);
+    try std.testing.expect(d.modulate.r == 1 and d.modulate.a == 1 and d.texture_albedo.len == 0);
+    const oil = w.get(comps.Decal, byName(&w, "oil").?).?;
+    try std.testing.expectEqualStrings("decals/oil.png", oil.texture_albedo);
+    try std.testing.expect(oil.size.z == 4 and oil.normal_fade == 0.4 and oil.cull_mask == 6 and oil.distance_fade);
+    const first = try saveToString(&w, &prefabs);
+    defer alloc.free(first);
+    try std.testing.expect(std.mem.indexOf(u8, first, "\"decals/oil_n.png\"") != null);
+    const first0 = try alloc.dupeSentinel(u8, first, 0);
+    defer alloc.free(first0);
+    var w2 = try ecs.World.init(alloc, .{ .threads = 0 });
+    defer w2.deinit();
+    var prefabs2 = scene.Prefabs.init(alloc, registry(), scene.Source.none);
+    defer prefabs2.deinit();
+    var loaded2 = try scene.loadBytes(&w2, &prefabs2, "t.scene", first0, .{ .diag = &diag });
+    defer loaded2.deinit();
+    const second = try saveToString(&w2, &prefabs2);
+    defer alloc.free(second);
+    try std.testing.expectEqualStrings(first, second);
+}
