@@ -10,6 +10,8 @@
 //!   zig build hero3d -- --distance-field=60 --draw-distance=80 --draw-fade=10 --shadow-distance=40   (a field of props to time it)
 //!   zig build hero3d -- --lod-check                     (window: a camera backing away from a prop crosses its levels of detail with no pop)
 //!   zig build hero3d -- --lod --distance-field=60 [--lod-bias=<f>] [--lod-threshold=<px>]   (levels on, the field of props; prints triangle counts)
+//!   zig build hero3d -- --occlusion-check               (window: a frame path with occlusion culling on equals the same path with it off)
+//!   zig build hero3d -- --occlusion-wall=40 --occlusion-culling   (a wall in front of a field of props to time it)
 //!   zig build hero3d -- --aa-check                       (window: MSAA and FXAA soften the edges of a block)
 //!   zig build hero3d -- --env-check                      (window: the sky, its ambient light and its reflections)
 //!   zig build hero3d -- --sky-check                      (window: colours are sRGB as written, the renderer lights with their linear value)
@@ -114,6 +116,7 @@ const streaming_check = @import("streaming_check.zig");
 const shadow_check = @import("shadow_check.zig");
 const distance_check = @import("distance_check.zig");
 const lod_check = @import("lod_check.zig");
+const occlusion_check = @import("occlusion_check.zig");
 const editor_aa_check = @import("editor_aa_check.zig");
 var editor_aa: editor_aa_check.Check = .{};
 const prof = e.profiler;
@@ -235,6 +238,9 @@ var lod_checker: ?lod_check.Check = null;
 var lod_demo = false;
 /// `--distance-field=<n>`: a field of props with draw and shadow distances (see `distance_check.Field`).
 var distance_field: ?distance_check.Field = null;
+var occlusion_checker: ?occlusion_check.Check = null;
+/// `--occlusion-wall=<n>`: a wall in front of an n x n field of props (see `occlusion_check.spawnWall`).
+var occlusion_wall: u32 = 0;
 var self_failed = false;
 var scene_override: ?[:0]const u8 = null;
 var start_fp = false;
@@ -375,6 +381,8 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
         prof.counter("r3d.faded", s.faded);
         prof.counter("r3d.triangles", s.triangles);
         prof.counter("r3d.shadow_triangles", s.shadow_triangles);
+        prof.counter("r3d.occlusion_culled", s.occlusion_culled);
+        prof.counter("r3d.occluder_triangles", s.occluder_triangles);
         prof.counter("r3d.cluster_overflow", s.cluster_overflow);
     }
     if (!gfx.headless and font_ready) drawHud(gfx.layer("hud"));
@@ -422,6 +430,7 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
         const st = r3d.render.stats;
         std.debug.print("hero3d: lod: {d} triangles in the camera lists, {d} in the shadow lists, {d} draws\n", .{ st.triangles, st.shadow_triangles, st.draws });
     }
+    if (occlusion_checker) |*oc| if (oc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (shot_path) |p| {
         // A shot waits for the simulation, not for a frame count: frames can outrun ticks at launch.
         if (shot_frame_at == 0 and tick_count >= shot_tick and frames > 2) {
@@ -593,6 +602,7 @@ fn applyEffectFlags() void {
     if (decals_demo and decal_checker == null) decalsDemo();
     if (sdfgi_demo and sdfgi_checker == null) sdfgiDemo();
     if (distance_field) |f| distance_check.spawnField(&sim.world, f);
+    if (occlusion_wall > 0) occlusion_check.spawnWall(&sim.world, occlusion_wall);
     if (particles_graph and particles_checker == null and trails_checker == null) particlesAntialiasing();
     if (particles_demo and particles_checker == null) particlesDemo();
     if (trails_demo and trails_checker == null) trailsDemo();
@@ -1295,6 +1305,18 @@ pub fn main(init_: std.process.Init) !void {
             };
         }
     }
+    if (hasFlag(args, "occlusion-check")) {
+        if (headless) {
+            std.debug.print("hero3d: --occlusion-check needs a window\n", .{});
+            std.process.exit(2);
+        }
+        occlusion_checker = .{};
+        scene_override = occlusion_check.scene_text;
+    }
+    occlusion_wall = @intCast(argInt(args, "occlusion-wall", 0));
+    if (hasFlag(args, "occlusion-culling")) r3d.env.occlusion_culling = true;
+    if (argInt(args, "occlusion-width", 0) > 0) r3d.env.occlusion_width = @intCast(argInt(args, "occlusion-width", 256));
+    if (argInt(args, "occlusion-triangles", 0) > 0) r3d.env.occlusion_triangles = @intCast(argInt(args, "occlusion-triangles", 30000));
     if (argInt(args, "distance-field", 0) > 0) distance_field = .{
         .n = @intCast(argInt(args, "distance-field", 0)),
         .draw_end = argFloat(args, "draw-distance") orelse 0,
@@ -1752,7 +1774,7 @@ pub fn main(init_: std.process.Init) !void {
         .headless = headless,
         .bench = bench,
         .lockstep = hasFlag(args, "lockstep"),
-        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "shadow-check") or hasFlag(args, "lod-check") or hasFlag(args, "distance-check") or hasFlag(args, "particles-check") or hasFlag(args, "particles-ref") or hasFlag(args, "particles-repeat") or hasFlag(args, "trails-check") or hasFlag(args, "trails-ref") or hasFlag(args, "trails-repeat") or hasFlag(args, "streaming-check") or hasFlag(args, "streaming-ref") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "material-check") or hasFlag(args, "roughness-check") or hasFlag(args, "sky-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "taa-sharpen-check") or hasFlag(args, "glow-check") or hasFlag(args, "glow-ref") or hasFlag(args, "dof-check") or hasFlag(args, "dof-ref") or hasFlag(args, "decal-check") or hasFlag(args, "exposure-check") or hasFlag(args, "exposure-ref") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref") or hasFlag(args, "quality-check") or hasFlag(args, "volfog-check") or hasFlag(args, "volfog-ref") or hasFlag(args, "ssr-check") or hasFlag(args, "ssr-ref") or hasFlag(args, "ssil-check") or hasFlag(args, "ssil-ref") or hasFlag(args, "sdfgi-check") or hasFlag(args, "sdfgi-ref")))
+        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "shadow-check") or hasFlag(args, "occlusion-check") or hasFlag(args, "lod-check") or hasFlag(args, "distance-check") or hasFlag(args, "particles-check") or hasFlag(args, "particles-ref") or hasFlag(args, "particles-repeat") or hasFlag(args, "trails-check") or hasFlag(args, "trails-ref") or hasFlag(args, "trails-repeat") or hasFlag(args, "streaming-check") or hasFlag(args, "streaming-ref") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "material-check") or hasFlag(args, "roughness-check") or hasFlag(args, "sky-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "taa-sharpen-check") or hasFlag(args, "glow-check") or hasFlag(args, "glow-ref") or hasFlag(args, "dof-check") or hasFlag(args, "dof-ref") or hasFlag(args, "decal-check") or hasFlag(args, "exposure-check") or hasFlag(args, "exposure-ref") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref") or hasFlag(args, "quality-check") or hasFlag(args, "volfog-check") or hasFlag(args, "volfog-ref") or hasFlag(args, "ssr-check") or hasFlag(args, "ssr-ref") or hasFlag(args, "ssil-check") or hasFlag(args, "ssil-ref") or hasFlag(args, "sdfgi-check") or hasFlag(args, "sdfgi-ref")))
             .{ width * @as(i32, @intCast(argInt(args, "scale", 1))), height * @as(i32, @intCast(argInt(args, "scale", 1))) }
         else
             null,
