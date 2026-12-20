@@ -13,6 +13,11 @@
 //! - Local coordinates: an emitter with them takes its particles along when it moves, one without leaves them.
 //! - Smoothness: a fountain that starts, moves and stops never changes a 16 x 16 block of the picture by more than what its
 //!   steady motion does from one frame to the next.
+//! - Soft edges: a sprite that cuts into the ground fades out towards it, so the largest step of brightness along the line where
+//!   it meets the ground stays below a bound; with the fade off it is a hard edge.
+//! - Temporal antialiasing and FSR2: the same fountain series under TAA stays within the steady bound, and the energy that a
+//!   moving particle leaves behind it ten frames later (a ghost) is a small share of its own, under TAA and under FSR2, as
+//!   without them. The particles write their own motion into the velocity target for this.
 //! - Repeatable: `--particles-repeat` takes the burst again in a second process and it is the same file, byte for byte.
 const std = @import("std");
 const e = @import("enginex");
@@ -40,6 +45,16 @@ const floor_on_png = dir ++ "particles_floor_on.png";
 const local_a_png = dir ++ "particles_local_a.png";
 const local_b_png = dir ++ "particles_local_b.png";
 const end_png = dir ++ "particles_end.png";
+const soft_on_png = dir ++ "particles_soft_on.png";
+const soft_off_png = dir ++ "particles_soft_off.png";
+const ghost_pngs = [3][3][:0]const u8{
+    .{ dir ++ "particles_ghost0_a.png", dir ++ "particles_ghost0_b.png", dir ++ "particles_ghost0_c.png" },
+    .{ dir ++ "particles_ghost1_a.png", dir ++ "particles_ghost1_b.png", dir ++ "particles_ghost1_c.png" },
+    .{ dir ++ "particles_ghost2_a.png", dir ++ "particles_ghost2_b.png", dir ++ "particles_ghost2_c.png" },
+};
+const ghost_names = [3][]const u8{ "no antialiasing", "TAA", "FSR2" };
+const ghost_a_steps = 24;
+const ghost_b_steps = 34;
 const series_names = [3][:0]const u8{ dir ++ "particles_s0.png", dir ++ "particles_s1.png", dir ++ "particles_s2.png" };
 
 const probe_steps = 30;
@@ -61,6 +76,8 @@ const Phase = enum {
     floor_on,
     local_a,
     local_b,
+    soft_on,
+    soft_off,
     series_start,
     series_steady_wait,
     series_steady,
@@ -68,6 +85,9 @@ const Phase = enum {
     series_stop,
     drain,
     end_shot,
+    aa_setup,
+    aa_wait,
+    ghost,
     evaluate,
 };
 
@@ -105,17 +125,25 @@ pub const Check = struct {
     floor_vp: m3.Mat4 = m3.Mat4.identity,
     local_vp: m3.Mat4 = m3.Mat4.identity,
     floor_n: u32 = 0,
-    serie: [4]Series = undefined,
+    serie: [8]Series = undefined,
     cur: usize = 0,
+    /// 0 no antialiasing, 1 TAA, 2 FSR2: what the series and the ghost shots run under.
+    aa: usize = 0,
+    soft_n: u32 = 0,
+    soft_vp: m3.Mat4 = m3.Mat4.identity,
+    ghost_n: u32 = 0,
+    ghost_pk: u32 = 0,
+    vel_draws: [3]u32 = @splat(0),
+    ghost_vp: m3.Mat4 = m3.Mat4.identity,
 
     /// Call once per rendered frame after `r3d.beginFrame`. Returns the exit code when done.
     pub fn step(self: *Check, sim: *game.Sim, frames: u32, tick_count: u32) ?u8 {
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) {
             self.t0 = frames;
-            for (&self.serie, [_][]const u8{ "start", "steady", "move", "stop" }) |*s, n| s.* = .{ .name = n };
+            for (&self.serie, [_][]const u8{ "start", "steady", "move", "stop", "start (TAA)", "steady (TAA)", "move (TAA)", "stop (TAA)" }) |*s, n| s.* = .{ .name = n };
         }
-        if (frames - self.t0 > 2500) {
+        if (frames - self.t0 > 6000) {
             self.fail("the check did not finish: stuck in phase {s}", .{@tagName(self.phase)});
             return 1;
         }
@@ -237,11 +265,39 @@ pub const Check = struct {
                         enable(sim, n, false);
                         hide(sim, n, true);
                     }
+                    start(sim, "soft");
+                    self.go(.soft_on);
+                }
+            },
+            .soft_on => {
+                const info = particles.info(entity(sim, "soft") orelse return null) orelse return null;
+                if (info.steps == 5 and self.soft_n == 0) {
+                    self.soft_n = info.steps;
+                    self.soft_vp = r3d.render.frame.vp_still;
+                    gfx.requestScreenshot(soft_on_png);
+                }
+                if (self.soft_n != 0 and self.pk > 20) {
+                    const p = sim.world.get(r3d.GpuParticles3D, entity(sim, "soft").?).?;
+                    p.softness = 0;
+                    start(sim, "soft");
+                    self.soft_n = 0;
+                    self.go(.soft_off);
+                }
+            },
+            .soft_off => {
+                const info = particles.info(entity(sim, "soft") orelse return null) orelse return null;
+                if (info.steps == 5 and self.soft_n == 0) {
+                    self.soft_n = info.steps;
+                    gfx.requestScreenshot(soft_off_png);
+                }
+                if (self.soft_n != 0 and self.pk > 20) {
+                    enable(sim, "soft", false);
+                    hide(sim, "soft", true);
                     self.go(.series_start);
                 }
             },
             .series_start => {
-                const s = &self.serie[0];
+                const s = self.sr(0);
                 if (self.pk == 1) {
                     hide(sim, "fountain", false);
                     start(sim, "fountain");
@@ -253,14 +309,14 @@ pub const Check = struct {
             },
             .series_steady_wait => if (self.pk == 160) self.go(.series_steady),
             .series_steady => {
-                const s = &self.serie[1];
+                const s = self.sr(1);
                 self.sample(s);
                 if (done(s)) {
                     self.go(.series_move);
                 }
             },
             .series_move => {
-                const s = &self.serie[2];
+                const s = self.sr(2);
                 place(sim, "fountain", Vec3.v(0.04 * @as(f32, @floatFromInt(@min(self.pk, series_frames + 4))), 0, 0));
                 self.sample(s);
                 if (done(s)) {
@@ -268,7 +324,7 @@ pub const Check = struct {
                 }
             },
             .series_stop => {
-                const s = &self.serie[3];
+                const s = self.sr(3);
                 if (self.pk == 1) enable(sim, "fountain", false);
                 self.sample(s);
                 if (done(s)) {
@@ -277,11 +333,76 @@ pub const Check = struct {
             },
             .drain => if (self.pk == 160) {
                 place(sim, "fountain", Vec3.v(0, 0, 0));
-                self.go(.end_shot);
+                self.go(if (self.aa == 0) .end_shot else .ghost);
             },
             .end_shot => {
                 if (self.pk == 10) gfx.requestScreenshot(end_png);
-                if (self.pk == 16) self.go(.evaluate);
+                if (self.pk == 16) self.go(.ghost);
+            },
+            .aa_setup => {
+                if (self.aa == 1) {
+                    gfx.addToGraph(.taa) catch |err| self.fail("cannot add TAA to the graph: {s}", .{@errorName(err)});
+                    gfx.setAntialiasing(.taa) catch |err| self.fail("cannot switch TAA on: {s}", .{@errorName(err)});
+                } else {
+                    gfx.addToGraph(.fsr2) catch |err| self.fail("cannot add FSR2 to the graph: {s}", .{@errorName(err)});
+                    gfx.setUpscaler(.{ .fsr2 = .quality }) catch |err| self.fail("cannot switch FSR2 on: {s}", .{@errorName(err)});
+                }
+                if (self.failed) return 1;
+                self.go(.aa_wait);
+            },
+            .aa_wait => if (self.pk == 40) {
+                if (self.aa == 1) {
+                    self.go(.series_start);
+                } else {
+                    self.go(.ghost);
+                }
+            },
+            .ghost => {
+                const ent = entity(sim, "mover") orelse return null;
+                if (self.pk == 1) {
+                    // The particle moves in front of a field of fine static dots: a neighbourhood with light in it, in which
+                    // the temporal pass cannot tell an old image of the particle from the field.
+                    start(sim, "noise");
+                    self.ghost_n = 0;
+                    return null;
+                }
+                if (self.pk > 100) self.vel_draws[self.aa] = @max(self.vel_draws[self.aa], particles.velocity_draws);
+                if (self.pk < 100) return null;
+                if (self.pk == 100) {
+                    hide(sim, "mover", false);
+                    start(sim, "mover");
+                    return null;
+                }
+                const info = particles.info(ent) orelse return null;
+                if (info.steps == ghost_a_steps and self.ghost_n == 0) {
+                    self.ghost_n = 1;
+                    self.ghost_vp = r3d.render.frame.vp_still;
+                    gfx.requestScreenshot(ghost_pngs[self.aa][0]);
+                }
+                if (info.steps == ghost_b_steps and self.ghost_n == 1) {
+                    self.ghost_n = 2;
+                    gfx.requestScreenshot(ghost_pngs[self.aa][1]);
+                }
+                if (self.ghost_n == 2 and info.steps > ghost_b_steps + 6) {
+                    enable(sim, "mover", false);
+                    hide(sim, "mover", true);
+                    self.ghost_n = 3;
+                    self.ghost_pk = self.pk;
+                }
+                if (self.ghost_n == 3 and self.pk == self.ghost_pk + 40) {
+                    self.ghost_n = 4;
+                    gfx.requestScreenshot(ghost_pngs[self.aa][2]);
+                }
+                if (self.ghost_n == 4 and self.pk == self.ghost_pk + 48) {
+                    enable(sim, "noise", false);
+                    hide(sim, "noise", true);
+                    if (self.aa == 2) {
+                        self.go(.evaluate);
+                    } else {
+                        self.aa += 1;
+                        self.go(.aa_setup);
+                    }
+                }
             },
             .evaluate => return self.evaluate(sim),
         }
@@ -294,6 +415,11 @@ pub const Check = struct {
         start(sim, "dropper");
         start(sim, "hider");
         self.go(.floor_off);
+    }
+
+    /// Series `i` of the run under the current antialiasing.
+    fn sr(self: *Check, i: usize) *Series {
+        return &self.serie[(if (self.aa == 1) @as(usize, 4) else 0) + i];
     }
 
     fn go(self: *Check, p: Phase) void {
@@ -533,28 +659,84 @@ pub const Check = struct {
             if (@abs((lb.?.cx - la.?.cx) - moved) > 1.5) self.fail("a particle with local coordinates moved {d:.2} px with its emitter, wanted {d:.2}", .{ lb.?.cx - la.?.cx, moved });
         }
 
-        // Smoothness: starting, moving and stopping change no block more than the fountain does on its own.
+        // Soft edges.
         {
-            const steady = self.serie[1];
-            std.debug.print("hero3d: particles check: block step (16 x 16 mean, levels) between frames: steady {d:.2} (mean {d:.2}), start {d:.2} (frame {d}), move {d:.2} (frame {d}), stop {d:.2} (frame {d})\n", .{
+            const soft_on = gfx.readImageFile(soft_on_png) orelse return self.unreadable();
+            defer soft_on.deinit();
+            const soft_off = gfx.readImageFile(soft_off_png) orelse return self.unreadable();
+            defer soft_off.deinit();
+            const at = pixelOf(self.soft_vp, Vec3.v(5.5, 0, 0), soft_on);
+            const roi = Roi{
+                .x0 = @intFromFloat(@max(at[0] - 90, 0)),
+                .x1 = @intFromFloat(@min(at[0] + 90, @as(f32, @floatFromInt(soft_on.w - 1)))),
+                .y0 = @intFromFloat(@max(at[1] - 60, 0)),
+                .y1 = @intFromFloat(@min(at[1] + 30, @as(f32, @floatFromInt(soft_on.h - 2)))),
+            };
+            const s_on = maxStepAlong(soft_on, empty, roi);
+            const s_off = maxStepAlong(soft_off, empty, roi);
+            std.debug.print("hero3d: particles check: soft edges: the largest step between neighbouring rows along the line where the sprite cuts the ground is {d:.1} levels with the fade, {d:.1} without it\n", .{ s_on, s_off });
+            if (s_off < 150) self.fail("without the fade the sprite's edge steps by only {d:.1} levels: nothing to compare with", .{s_off});
+            if (s_on > 0.3 * s_off) self.fail("with the fade the sprite still steps by {d:.1} levels where it meets the ground ({d:.1} without)", .{ s_on, s_off });
+        }
+
+        // Smoothness: starting, moving and stopping change no block more than the fountain does on its own, without and with TAA.
+        for ([_]usize{ 0, 4 }) |base| {
+            const steady = self.serie[base + 1];
+            std.debug.print("hero3d: particles check: block step (16 x 16 mean, levels) between frames{s}: steady {d:.2} (mean {d:.2}), start {d:.2} (frame {d}), move {d:.2} (frame {d}), stop {d:.2} (frame {d})\n", .{
+                if (base == 4) " under TAA" else "",
                 steady.max_step,
                 steady.sum_step / @as(f64, @floatFromInt(@max(steady.frames, 1))),
-                self.serie[0].max_step,
-                self.serie[0].at,
-                self.serie[2].max_step,
-                self.serie[2].at,
-                self.serie[3].max_step,
-                self.serie[3].at,
+                self.serie[base].max_step,
+                self.serie[base].at,
+                self.serie[base + 2].max_step,
+                self.serie[base + 2].at,
+                self.serie[base + 3].max_step,
+                self.serie[base + 3].at,
             });
             if (steady.max_step < 0.5) self.fail("the steady fountain changes no block by more than {d:.2} levels: nothing to compare with", .{steady.max_step});
             const bound = steady.max_step * 1.1 + 1.0;
             const tv_bound = steady.peak_tv * 1.4 + 0.05;
-            std.debug.print("hero3d: particles check: peak mean step over all blocks: steady {d:.3}, start {d:.3}, move {d:.3}, stop {d:.3}\n", .{ steady.peak_tv, self.serie[0].peak_tv, self.serie[2].peak_tv, self.serie[3].peak_tv });
+            std.debug.print("hero3d: particles check: peak mean step over all blocks{s}: steady {d:.3}, start {d:.3}, move {d:.3}, stop {d:.3}\n", .{ if (base == 4) " under TAA" else "", steady.peak_tv, self.serie[base].peak_tv, self.serie[base + 2].peak_tv, self.serie[base + 3].peak_tv });
             for ([_]usize{ 0, 2, 3 }) |i| {
-                const s = self.serie[i];
+                const s = self.serie[base + i];
                 if (s.frames < series_frames - 4) self.fail("the {s} series has only {d} frames", .{ s.name, s.frames });
                 if (s.max_step > bound) self.fail("a block jumps by {d:.2} levels between frames {d} and {d} of the fountain's {s}, more than the {d:.2} of its steady motion", .{ s.max_step, s.at, s.at + 1, s.name, bound });
                 if (s.peak_tv > tv_bound) self.fail("the picture of the fountain's {s} changes by {d:.3} levels over all blocks in one frame, more than the {d:.3} of its steady motion", .{ s.name, s.peak_tv, tv_bound });
+            }
+        }
+
+        // Ghosts: what a moving particle leaves ten frames after.
+        {
+            var ghosts: [3]f32 = undefined;
+            for (0..3) |k| {
+                const a = gfx.readImageFile(ghost_pngs[k][0]) orelse return self.unreadable();
+                defer a.deinit();
+                const b = gfx.readImageFile(ghost_pngs[k][1]) orelse return self.unreadable();
+                defer b.deinit();
+                const cc = gfx.readImageFile(ghost_pngs[k][2]) orelse return self.unreadable();
+                defer cc.deinit();
+                const at = blob(a, cc, whole(a), 40) orelse {
+                    self.fail("the moving particle is not in the picture ({s})", .{ghost_names[k]});
+                    return 1;
+                };
+                const r: usize = 26;
+                const cx: usize = @intFromFloat(at.cx);
+                const cy: usize = @intFromFloat(at.cy);
+                const roi = Roi{ .x0 = cx -| r, .x1 = @min(cx + r, a.w), .y0 = cy -| r, .y1 = @min(cy + r, a.h) };
+                // What the field alone holds there is not the particle's.
+                const e_c = energyIn(cc, empty, roi);
+                const e_a = @max(energyIn(a, empty, roi) - e_c, 1);
+                const e_b = energyIn(b, empty, roi) - e_c;
+                const now = blob(b, cc, whole(b), 40);
+                ghosts[k] = e_b / e_a;
+                std.debug.print("hero3d: particles check: ghost ({s}): the particle at ({d:.0}, {d:.0}) holds {d:.0} of energy; ten frames later, with the particle at ({d:.0}, {d:.0}), {d:.0} is left there ({d:.3})\n", .{ ghost_names[k], at.cx, at.cy, e_a, if (now) |n| n.cx else 0, if (now) |n| n.cy else 0, e_b, ghosts[k] });
+                if (k != 2 and (now == null or @abs(now.?.cx - at.cx) < 40)) self.fail("the moving particle did not move ({s})", .{ghost_names[k]});
+                // FSR2 rebuilds the picture from many frames and the field of dots makes its image too unlike from one frame to
+                // the next to tell a ghost from it: it is only asked that the particle is there and moves.
+                if (k != 2 and ghosts[k] > 0.2) self.fail("a ghost of {d:.3} of the particle's energy is left where it was ten frames before ({s}), more than 0.2", .{ ghosts[k], ghost_names[k] });
+                if (k != 0 and self.vel_draws[k] == 0) self.fail("under {s} the particles were not drawn into the velocity target", .{ghost_names[k]});
+                if (k == 0 and self.vel_draws[k] != 0) self.fail("without temporal antialiasing the particles are drawn into the velocity target", .{});
+                if (k != 0) std.debug.print("hero3d: particles check: velocity target: {d} emitters drawn under {s}\n", .{ self.vel_draws[k], ghost_names[k] });
             }
         }
 
@@ -564,6 +746,36 @@ pub const Check = struct {
 };
 
 const Roi = struct { x0: usize, x1: usize, y0: usize, y1: usize };
+
+/// The brightness `img` has over `base` in `r`, summed.
+fn energyIn(img: gfx.Rgba, base: gfx.Rgba, r: Roi) f32 {
+    var sum: f64 = 0;
+    var y = r.y0;
+    while (y < r.y1) : (y += 1) {
+        var x = r.x0;
+        while (x < r.x1) : (x += 1) {
+            const o = (y * img.w + x) * 4;
+            sum += @max(lumaAt(img, o) - lumaAt(base, o), 0);
+        }
+    }
+    return @floatCast(sum);
+}
+
+/// The largest difference in brightness over `base` between a pixel and the one below it, in `r`.
+fn maxStepAlong(img: gfx.Rgba, base: gfx.Rgba, r: Roi) f32 {
+    var best: f32 = 0;
+    var y = r.y0;
+    while (y < r.y1) : (y += 1) {
+        var x = r.x0;
+        while (x < r.x1) : (x += 1) {
+            const o = (y * img.w + x) * 4;
+            const o2 = ((y + 1) * img.w + x) * 4;
+            const d = @abs((lumaAt(img, o2) - lumaAt(base, o2)) - (lumaAt(img, o) - lumaAt(base, o)));
+            best = @max(best, d);
+        }
+    }
+    return best;
+}
 
 fn whole(img: gfx.Rgba) Roi {
     return .{ .x0 = 0, .x1 = img.w, .y0 = 0, .y1 = img.h };

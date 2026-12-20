@@ -177,6 +177,7 @@ var opt_msaa: ?u8 = null;
 var opt_fxaa: ?bool = null;
 /// `--taa`, `--render-scale=<f>` and `--debug=velocity` need the passes of hero3d_aa.zon.
 var opt_taa = false;
+var opt_fsr2 = false;
 var opt_render_scale: ?f32 = null;
 var opt_velocity_view = false;
 var aa_graph = false;
@@ -564,6 +565,7 @@ fn applyEffectFlags() void {
     if (decals_demo and decal_checker == null) decalsDemo();
     if (sdfgi_demo and sdfgi_checker == null) sdfgiDemo();
     if (distance_field) |f| distance_check.spawnField(&sim.world, f);
+    if (particles_graph and particles_checker == null) particlesAntialiasing();
     if (particles_demo and particles_checker == null) particlesDemo();
     if (opt_particles_off) _ = gfx.setParticles(false) catch {};
     if (opt_no_fog) if (game.byName(&sim.world, "environment")) |ent| {
@@ -763,6 +765,17 @@ fn ssilDemo() void {
     });
 }
 
+/// `--particles --taa` and `--particles --fsr2`: the particles graph gets the passes of the mode with `addToGraph`, then the setting.
+fn particlesAntialiasing() void {
+    if (opt_fsr2) {
+        gfx.addToGraph(.fsr2) catch |err| return std.debug.print("hero3d: --fsr2 with particles: {s}\n", .{@errorName(err)});
+        gfx.setUpscaler(.{ .fsr2 = if (opt_fsr2_quality) |q| (if (q <= 1) .quality else if (q <= 2) .balanced else if (q <= 3) .performance else .ultra_performance) else .quality }) catch {};
+    } else if (opt_taa) {
+        gfx.addToGraph(.taa) catch |err| return std.debug.print("hero3d: --taa with particles: {s}\n", .{@errorName(err)});
+        gfx.setAntialiasing(.taa) catch {};
+    }
+}
+
 /// `--particles`: a bed of embers that rise from the shrine with the wind in them, a column of smoke above it, and a
 /// fountain of sparks near the arch. The scene file stays as it is.
 fn particlesDemo() void {
@@ -793,7 +806,7 @@ fn particlesDemo() void {
             .blend = .additive,
             .size = .{ .x = 0.05, .y = 0.05 },
             .energy = 4,
-            .softness = 0.9,
+            .edge_softness = 0.9,
             .process = .{
                 .emission_shape = .sphere,
                 .emission_extents = Vec3.v(0.5, 0.5, 0.5),
@@ -812,34 +825,42 @@ fn particlesDemo() void {
             },
         },
     });
+    // Smoke: dark and dull, alpha blended, big and slow, thin at both ends of its life, growing as it rises.
     const smoke_ramp = [4]m.Color{
-        m.Color.fromLinear(0.5, 0.5, 0.52).withAlpha(0),
-        m.Color.fromLinear(0.45, 0.44, 0.46).withAlpha(0.12),
-        m.Color.fromLinear(0.35, 0.35, 0.38).withAlpha(0.08),
-        m.Color.fromLinear(0.25, 0.25, 0.28).withAlpha(0),
+        m.Color.fromLinear(0.07, 0.07, 0.075).withAlpha(0),
+        m.Color.fromLinear(0.06, 0.06, 0.065).withAlpha(0.55),
+        m.Color.fromLinear(0.05, 0.05, 0.055).withAlpha(0.4),
+        m.Color.fromLinear(0.04, 0.04, 0.045).withAlpha(0),
     };
     _ = sim.world.spawn(.{
-        tr.Transform3D{ .pos = at.add(Vec3.v(0, 2.2, 0)) },
+        tr.Transform3D{ .pos = at.add(Vec3.v(0.2, 1.7, 0)) },
         r3d.GpuParticles3D{
-            .amount = 60,
-            .lifetime = 6,
-            .size = .{ .x = 1.4, .y = 1.4 },
-            .softness = 1,
+            .amount = 36,
+            .lifetime = 11,
+            .lifetime_randomness = 0.3,
+            .size = .{ .x = 2.6, .y = 2.6 },
+            .edge_softness = 1,
+            .softness = 0.6,
             .process = .{
                 .emission_shape = .sphere,
-                .emission_extents = Vec3.v(0.25, 0.25, 0.25),
+                .emission_extents = Vec3.v(0.35, 0.2, 0.35),
                 .direction = Vec3.v(0, 1, 0),
-                .spread = 12,
-                .initial_velocity_min = 0.4,
-                .initial_velocity_max = 0.7,
-                .gravity = Vec3.v(0.05, 0.1, 0),
-                .damping_min = 0.05,
-                .damping_max = 0.1,
-                .turbulence_strength = 0.5,
-                .turbulence_scale = 0.4,
-                .angular_velocity_min = -12,
-                .angular_velocity_max = 12,
-                .scale_curve = .{ 0.5, 0.9, 1.3, 1.8 },
+                .spread = 18,
+                .initial_velocity_min = 0.15,
+                .initial_velocity_max = 0.35,
+                .gravity = Vec3.v(0.04, 0.02, 0),
+                .damping_min = 0.02,
+                .damping_max = 0.05,
+                .turbulence_strength = 0.25,
+                .turbulence_scale = 0.25,
+                .turbulence_speed = 0.08,
+                .angle_min = 0,
+                .angle_max = 360,
+                .angular_velocity_min = -5,
+                .angular_velocity_max = 5,
+                .scale_min = 0.7,
+                .scale_max = 1.2,
+                .scale_curve = .{ 0.5, 1.0, 1.6, 2.3 },
                 .color_ramp = smoke_ramp,
             },
         },
@@ -1216,6 +1237,7 @@ pub fn main(init_: std.process.Init) !void {
     if (hasFlag(args, "fxaa")) opt_fxaa = true;
     if (hasFlag(args, "no-fxaa")) opt_fxaa = false;
     opt_taa = hasFlag(args, "taa");
+    opt_fsr2 = hasFlag(args, "fsr2");
     opt_render_scale = argFloat(args, "render-scale");
     opt_velocity_view = if (argValue(args, "debug")) |d| std.mem.eql(u8, d, "velocity") else false;
     if (hasFlag(args, "taa-check")) {
