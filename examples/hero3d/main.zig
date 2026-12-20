@@ -48,6 +48,8 @@
 //! --sdfgi-no-stage (the same room with hero3d.zon, the baseline of a benchmark), --sdfgi-cascades=<n>, --sdfgi-bounce=<f>, --sdfgi-rays=<n>, --sdfgi-moving-light, --sdfgi-teleport, --sdfgi-warmup=<n>, --sdfgi-normal-bias=<f>
 //! and --sdfgi-debug=<gi|cascades>: loads hero3d_sdfgi.zon
 //! --sdfgi-check, with --sdfgi-ref for its reference shot (the rendered check of SDFGI, window and GPU)
+//! --roughness-limiter (the screen space roughness limiter on) with --roughness-amount=<f> and --roughness-limit=<f>
+//! --roughness-check (the rendered check of the roughness limiter: shimmer of a normal-mapped floor, a flat plate, window and GPU)
 //! --quality-check (gfx.setAntialiasing and gfx.setUpscaler through every mode on the default graph, window and GPU)
 //! The assets are in `assets/` next to this file. `--assets=<folder>` or the HERO3D_ART environment variable
 //! points at another folder.
@@ -62,6 +64,7 @@ const point_shadow_check = @import("point_shadow_check.zig");
 const aa_check = @import("aa_check.zig");
 const env_check = @import("env_check.zig");
 const material_check = @import("material_check.zig");
+const roughness_check = @import("roughness_check.zig");
 const sky_check = @import("sky_check.zig");
 const fx_check = @import("fx_check.zig");
 const taa_check = @import("taa_check.zig");
@@ -136,6 +139,7 @@ var point_check: ?point_shadow_check.Check = null;
 var aa_checker: ?aa_check.Check = null;
 var env_checker: ?env_check.Check = null;
 var material_checker: ?material_check.Check = null;
+var roughness_checker: ?roughness_check.Check = null;
 var sky_checker: ?sky_check.Check = null;
 /// `--sky-check` loads hero3d_sky.zon, which copies the HDR target to the window.
 var sky_graph = false;
@@ -253,7 +257,7 @@ fn tick(_: *anyopaque, dt: f32, _: f32) void {
     if (ap) |*a| {
         a.step(sim);
         if (opt_spin) sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.yaw += dt * 0.35;
-    } else if (!selftest and point_check == null and aa_checker == null and env_checker == null and material_checker == null and sky_checker == null and fx_checker == null and volfog_checker == null and ssr_checker == null and ssil_checker == null and ssao_checker == null and sdfgi_checker == null and shadow_checker == null) readControls();
+    } else if (!selftest and point_check == null and aa_checker == null and env_checker == null and material_checker == null and roughness_checker == null and sky_checker == null and fx_checker == null and volfog_checker == null and ssr_checker == null and ssil_checker == null and ssao_checker == null and sdfgi_checker == null and shadow_checker == null) readControls();
     if (opt_walk) if (game.byName(&sim.world, "focus")) |ent| {
         sim.world.get(tr.Transform3D, ent).?.pos.x += 5.0 * dt;
     };
@@ -318,6 +322,7 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
     if (aa_checker) |*ac| if (ac.step(frames, tick_count)) |code| e.app.requestQuit(code);
     if (env_checker) |*ec| if (ec.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (material_checker) |*mc| if (mc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
+    if (roughness_checker) |*rc| if (rc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (sky_checker) |*kc| if (kc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (fx_checker) |*fc| if (fc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (taa_checker) |*tc| if (tc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
@@ -876,6 +881,19 @@ pub fn main(init_: std.process.Init) !void {
         env_checker = .{};
         scene_override = env_check.scene_text;
     }
+    if (hasFlag(args, "roughness-limiter")) {
+        r3d.render.env.roughness_limiter = true;
+        if (argFloat(args, "roughness-amount")) |a| r3d.render.env.roughness_limiter_amount = a;
+        if (argFloat(args, "roughness-limit")) |l| r3d.render.env.roughness_limiter_limit = l;
+    }
+    if (hasFlag(args, "roughness-check")) {
+        if (headless) {
+            std.debug.print("hero3d: --roughness-check needs a window\n", .{});
+            std.process.exit(2);
+        }
+        roughness_checker = .{};
+        scene_override = roughness_check.scene_text;
+    }
     if (hasFlag(args, "material-check")) {
         if (headless) {
             std.debug.print("hero3d: --material-check needs a window\n", .{});
@@ -1198,7 +1216,7 @@ pub fn main(init_: std.process.Init) !void {
         .headless = headless,
         .bench = bench,
         .lockstep = hasFlag(args, "lockstep"),
-        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "shadow-check") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "material-check") or hasFlag(args, "sky-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "taa-sharpen-check") or hasFlag(args, "glow-check") or hasFlag(args, "glow-ref") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref") or hasFlag(args, "quality-check") or hasFlag(args, "volfog-check") or hasFlag(args, "volfog-ref") or hasFlag(args, "ssr-check") or hasFlag(args, "ssr-ref") or hasFlag(args, "ssil-check") or hasFlag(args, "ssil-ref") or hasFlag(args, "sdfgi-check") or hasFlag(args, "sdfgi-ref")))
+        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "shadow-check") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "material-check") or hasFlag(args, "roughness-check") or hasFlag(args, "sky-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "taa-sharpen-check") or hasFlag(args, "glow-check") or hasFlag(args, "glow-ref") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref") or hasFlag(args, "quality-check") or hasFlag(args, "volfog-check") or hasFlag(args, "volfog-ref") or hasFlag(args, "ssr-check") or hasFlag(args, "ssr-ref") or hasFlag(args, "ssil-check") or hasFlag(args, "ssil-ref") or hasFlag(args, "sdfgi-check") or hasFlag(args, "sdfgi-ref")))
             .{ width * @as(i32, @intCast(argInt(args, "scale", 1))), height * @as(i32, @intCast(argInt(args, "scale", 1))) }
         else
             null,

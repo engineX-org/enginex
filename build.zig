@@ -436,6 +436,20 @@ pub fn build(b: *std.Build) !void {
         test_hero3d_material.dependOn(&r.step);
     }
 
+    // Needs a window and a GPU: on a shiny floor with a fine normal map and a camera that moves a few millimetres a
+    // frame, the roughness limiter cuts the frame to frame shimmer, leaves a flat plate as it was, and at amount 0
+    // changes nothing.
+    const test_hero3d_roughness = b.step("test-hero3d-roughness", "Rendered check of the roughness limiter (window and GPU)");
+    {
+        const r = b.addRunArtifact(hero3d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--roughness-check", "--lockstep" });
+        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_hero3d_roughness.dependOn(&r.step);
+    }
+
     // Needs a window and a GPU: a colour is sRGB as written and the renderer lights with its linear value: a white
     // floor under a uniform sky or a light has the radiance of the converted colour, read from the HDR target.
     const test_hero3d_sky = b.step("test-hero3d-sky", "Rendered check of the colour model: sRGB colours, linear lighting (window and GPU)");
