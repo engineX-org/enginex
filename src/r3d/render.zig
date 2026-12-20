@@ -25,6 +25,7 @@ const prof = @import("../profiler.zig");
 const pl = @import("../rendergraph/plan.zig");
 const fxm = @import("../rendergraph/effects.zig");
 const assets = @import("assets.zig");
+const streaming = @import("streaming.zig");
 const anim = @import("anim.zig");
 const cam3d = @import("camera3d.zig");
 const lights_mod = @import("lights.zig");
@@ -273,13 +274,14 @@ pub fn install(w: *ecs.World) void {
 }
 
 fn resolveSystem(w: *ecs.World) void {
+    streaming.update(w);
     // Models that are new load together, so their images decode in parallel.
     var want: std.ArrayList([]const u8) = .empty;
     defer want.deinit(alloc);
     var scan = w.query(.{MeshRenderer}).chunks();
     while (scan.next()) |ch| {
         for (ch.slice(MeshRenderer)) |mr| {
-            if (!mr.rt.failed and mr.rt.asset == assets.invalid and mr.mesh.len > 0 and assets.find(mr.mesh) == null) want.append(alloc, mr.mesh) catch return;
+            if (!mr.rt.failed and mr.rt.asset == assets.invalid and mr.mesh.len > 0 and assets.find(mr.mesh) == null and !streaming.holds(mr.mesh)) want.append(alloc, mr.mesh) catch return;
         }
     }
     if (want.items.len > 1) assets.loadMany(want.items);
@@ -292,7 +294,7 @@ fn resolveSystem(w: *ecs.World) void {
 /// Loads the model and the override material of a renderer that has not got them yet.
 pub fn resolveOne(mr: *MeshRenderer) void {
     if (mr.rt.failed) return;
-    if (mr.rt.asset == assets.invalid and mr.mesh.len > 0) {
+    if (mr.rt.asset == assets.invalid and mr.mesh.len > 0 and !streaming.holds(mr.mesh)) {
         mr.rt.asset = assets.load(mr.mesh) catch {
             std.debug.print("r3d: cannot load model '{s}'\n", .{mr.mesh});
             mr.rt.failed = true;
@@ -2578,6 +2580,7 @@ pub fn shutdown() void {
     dof.shutdown();
     exposure.shutdown();
     sdfgi.shutdown();
+    streaming.shutdown();
     gi_statics.deinit(alloc);
     gi_statics = .empty;
     gi_lights.deinit(alloc);

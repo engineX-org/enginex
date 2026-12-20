@@ -31,6 +31,10 @@ pub const invalid: Handle = std.math.maxInt(u32);
 pub const Tex = struct {
     img: sg.Image = .{},
     view: sg.View = .{},
+    /// Size of the top mip, and the bytes of the whole chain (0 until streaming asks for them).
+    w: u32 = 0,
+    h: u32 = 0,
+    bytes: usize = 0,
 };
 
 /// A draw range of a mesh with everything the pixel shader needs from its material.
@@ -80,28 +84,53 @@ pub const Asset = struct {
     has_gpu: bool,
     /// Images decoded ahead of `buildPrims`; freed right after.
     pre: []?Mipped = &.{},
+    /// Bytes the model holds: its file and CPU data, the vertex and index buffers and the textures.
+    bytes: usize = 0,
+    /// Made by the streamer, which unloads it again when it is far away. Anything loaded another way
+    /// (`load`, a collider) stays until `unloadAll`.
+    streamed: bool = false,
+    /// The longest side its textures were scaled down to; 0 is `max_texture_size`.
+    tex_cap: u32 = 0,
 
     pub fn skinned(a: *const Asset) bool {
         return a.model.skin != null;
     }
 };
 
-var assets: std.ArrayList(*Asset) = .empty;
+/// A handle is a slot; an unloaded asset leaves its slot empty and a later load may take it.
+var assets: std.ArrayList(?*Asset) = .empty;
 var white: Tex = .{};
 var flat_normal: Tex = .{};
 var black: Tex = .{};
 
 pub fn get(h: Handle) *Asset {
-    return assets.items[h];
+    return assets.items[h].?;
 }
 
+/// The slots in use or free; handles are below it.
 pub fn count() usize {
     return assets.items.len;
 }
 
+/// True while `h` names a loaded asset.
+pub fn alive(h: Handle) bool {
+    return h < assets.items.len and assets.items[h] != null;
+}
+
 pub fn find(path: []const u8) ?Handle {
-    for (assets.items, 0..) |a, i| if (std.mem.eql(u8, a.path, path)) return @intCast(i);
+    for (assets.items, 0..) |slot, i| if (slot) |a| {
+        if (std.mem.eql(u8, a.path, path)) return @intCast(i);
+    };
     return null;
+}
+
+fn insert(a: *Asset) Handle {
+    for (assets.items, 0..) |slot, i| if (slot == null) {
+        assets.items[i] = a;
+        return @intCast(i);
+    };
+    assets.append(alloc, a) catch @panic("oom");
+    return @intCast(assets.items.len - 1);
 }
 
 pub const LoadError = model_mod.LoadError;
@@ -139,14 +168,25 @@ pub fn loadMany(paths: []const []const u8) void {
             std.debug.print("r3d: cannot build '{s}'\n", .{a.path});
             continue;
         };
-        assets.append(alloc, a) catch @panic("oom");
+        measure(a);
+        _ = insert(a);
     }
 }
 
 fn parse(path: []const u8) LoadError!*Asset {
-    const m_parse = startup.begin("glb read+parse");
+    const a = try parseCpu(path, true);
+    errdefer freeAsset(a);
+    const m_up = startup.begin("mesh upload");
+    if (a.has_gpu) try uploadModel(a);
+    m_up.end();
+    return a;
+}
+
+/// Reads and parses a model, without touching the GPU. With `timed` false it is safe on a worker thread.
+fn parseCpu(path: []const u8, timed: bool) LoadError!*Asset {
+    const m_parse = if (timed) startup.begin("glb read+parse") else undefined;
     var md = try Model.load(alloc, path);
-    m_parse.end();
+    if (timed) m_parse.end();
     errdefer md.deinit();
     const a = try alloc.create(Asset);
     errdefer alloc.destroy(a);
@@ -161,10 +201,34 @@ fn parse(path: []const u8) LoadError!*Asset {
     @memset(a.tex_srgb, .{});
     @memset(a.tex_linear, .{});
     for (a.meshes) |*m| m.* = .{};
-    const m_up = startup.begin("mesh upload");
-    if (a.has_gpu) try uploadModel(a);
-    m_up.end();
     return a;
+}
+
+/// Counts the bytes a model holds, once its textures are made (`Asset.bytes`).
+fn measure(a: *Asset) void {
+    var geo: usize = 0;
+    for (a.model.meshes) |mesh| geo += mesh.vertices.len * @sizeOf(Vertex) + mesh.skin_vertices.len * @sizeOf(SkinVertex) + mesh.indices.len * 4;
+    a.bytes += a.model.arena.queryCapacity() + a.model.file.len + if (a.has_gpu) geo else 0;
+}
+
+fn freeAsset(a: *Asset) void {
+    if (a.has_gpu) {
+        for (a.meshes) |m| {
+            if (m.vb.id != 0) sg.destroyBuffer(m.vb);
+            if (m.skin_vb.id != 0) sg.destroyBuffer(m.skin_vb);
+            if (m.ib.id != 0) sg.destroyBuffer(m.ib);
+        }
+        for (a.tex_srgb) |t| destroyTex(t);
+        for (a.tex_linear) |t| destroyTex(t);
+    }
+    freePre(a);
+    for (a.meshes) |m| alloc.free(m.prims);
+    alloc.free(a.meshes);
+    alloc.free(a.tex_srgb);
+    alloc.free(a.tex_linear);
+    alloc.free(a.path);
+    a.model.deinit();
+    alloc.destroy(a);
 }
 
 /// Frees every model and texture (shutdown, tests).
@@ -174,25 +238,16 @@ pub fn unloadAll() void {
         alloc.free(f.path);
     }
     file_textures.clearAndFree(alloc);
-    for (assets.items) |a| {
-        if (a.has_gpu) {
-            for (a.meshes) |m| {
-                if (m.vb.id != 0) sg.destroyBuffer(m.vb);
-                if (m.skin_vb.id != 0) sg.destroyBuffer(m.skin_vb);
-                if (m.ib.id != 0) sg.destroyBuffer(m.ib);
-            }
-            for (a.tex_srgb) |t| destroyTex(t);
-            for (a.tex_linear) |t| destroyTex(t);
-        }
-        for (a.meshes) |m| alloc.free(m.prims);
-        alloc.free(a.meshes);
-        alloc.free(a.tex_srgb);
-        alloc.free(a.tex_linear);
-        alloc.free(a.path);
-        a.model.deinit();
-        alloc.destroy(a);
-    }
+    for (assets.items) |slot| if (slot) |a| freeAsset(a);
     assets.clearAndFree(alloc);
+}
+
+/// Frees one model and its textures and empties its slot. The caller clears every handle that names it
+/// and makes sure no draw of it is still being built.
+pub fn unload(h: Handle) void {
+    const a = assets.items[h] orelse return;
+    assets.items[h] = null;
+    freeAsset(a);
 }
 
 fn destroyTex(t: Tex) void {
@@ -287,7 +342,9 @@ fn imageView(a: *Asset, image: u32, srgb: bool, slot: usize) sg.View {
     const list = if (srgb) a.tex_srgb else a.tex_linear;
     if (list[image].img.id == 0) {
         const im = a.model.images[image];
-        list[image] = if (image < a.pre.len and a.pre[image] != null) uploadMips(a.pre[image].?, srgb) else makeTexture(a, im, srgb);
+        const have_pre = image < a.pre.len and a.pre[image] != null;
+        list[image] = if (have_pre) uploadMips(a.pre[image].?, srgb) else makeTexture(a, im, srgb);
+        a.bytes += list[image].bytes;
     }
     const t = list[image];
     return if (t.img.id != 0) t.view else defaultView(slot);
@@ -327,7 +384,7 @@ fn makeTexture(a: *Asset, im: model_mod.Image, srgb: bool) Tex {
 }
 
 fn makeTextureBytes(label: []const u8, bytes: []const u8, srgb: bool) Tex {
-    const m = decodeMips(bytes, label) orelse return .{};
+    const m = decodeMips(bytes, label, max_texture_size) orelse return .{};
     defer alloc.free(m.data);
     return uploadMips(m, srgb);
 }
@@ -340,16 +397,22 @@ pub fn makeTexturePixels(rgba: []const u8, width: usize, height: usize, srgb: bo
 }
 
 /// All mip levels of one image, packed one after the other (what sokol wants as one range).
-const Mipped = struct { data: []u8, w: usize, h: usize, mips: u32 };
+pub const Mipped = struct { data: []u8, w: usize, h: usize, mips: u32 };
 
 /// Scales to `max_texture_size` and builds the mip chain. CPU only, so it runs on worker threads.
 fn buildMips(rgba: []const u8, width: usize, height: usize) ?Mipped {
+    return buildMipsCap(rgba, width, height, max_texture_size);
+}
+
+/// `buildMips` with the longest side `cap` instead of `max_texture_size`. The levels of a smaller cap are the
+/// levels of a larger one, bit for bit, so swapping one for the other changes nothing at a distance.
+fn buildMipsCap(rgba: []const u8, width: usize, height: usize, cap: u32) ?Mipped {
     var cur_w: usize = width;
     var cur_h: usize = height;
     var level = alloc.alloc(u8, cur_w * cur_h * 4) catch return null;
     @memcpy(level, rgba[0 .. cur_w * cur_h * 4]);
     defer alloc.free(level);
-    while (cur_w > max_texture_size or cur_h > max_texture_size) {
+    while (cur_w > cap or cur_h > cap) {
         const next = downsample(level, cur_w, cur_h) orelse return null;
         alloc.free(level);
         level = next.data;
@@ -396,11 +459,11 @@ fn uploadMips(m: Mipped, srgb: bool) Tex {
         .pixel_format = if (srgb) .SRGB8A8 else .RGBA8,
         .data = .{ .ptr = m.data.ptr, .size = m.data.len },
     });
-    return .{ .img = img, .view = sg.makeView(.{ .texture = .{ .image = img } }) };
+    return .{ .img = img, .view = sg.makeView(.{ .texture = .{ .image = img } }), .w = @intCast(m.w), .h = @intCast(m.h), .bytes = m.data.len };
 }
 
-/// Decodes PNG or JPEG bytes and builds the mips. Thread safe.
-fn decodeMips(bytes: []const u8, label: []const u8) ?Mipped {
+/// Decodes PNG or JPEG bytes and builds the mips, scaled down to `cap`. Thread safe.
+fn decodeMips(bytes: []const u8, label: []const u8, cap: u32) ?Mipped {
     var w: c_int = 0;
     var h: c_int = 0;
     var comp: c_int = 0;
@@ -411,24 +474,19 @@ fn decodeMips(bytes: []const u8, label: []const u8) ?Mipped {
     }
     defer c.stbi_image_free(px);
     const n: usize = @intCast(w * h * 4);
-    return buildMips(px[0..n], @intCast(w), @intCast(h));
+    return buildMipsCap(px[0..n], @intCast(w), @intCast(h), cap);
 }
 
 /// Worker pool for decoding the images of a model in parallel; set by `r3d.install`.
 pub var pool: ?*jobs.Pool = null;
 
 const PreJob = struct { a: *Asset, image: u32 };
-const PreCtx = struct { jobs: []const PreJob };
+const PreCtx = struct { jobs: []const PreJob, cap: u32 };
 
-fn preJob(ctx: *anyopaque, index: u32, _: u32) void {
-    const pc: *PreCtx = @ptrCast(@alignCast(ctx));
-    const job = pc.jobs[index];
-    const im = job.a.model.images[job.image];
-    const out = &job.a.pre[job.image];
-    if (im.raw.len > 0) {
-        out.* = buildMips(im.raw, im.raw_w, im.raw_h);
-        return;
-    }
+/// The pixels of one image of a model as a mip chain scaled to `cap`: raw pixels, embedded bytes or a file.
+/// Thread safe.
+fn decodeImage(im: model_mod.Image, cap: u32) ?Mipped {
+    if (im.raw.len > 0) return buildMipsCap(im.raw, im.raw_w, im.raw_h, cap);
     var file: ?[]u8 = null;
     defer if (file) |f| alloc.free(f);
     var bytes: []const u8 = im.bytes;
@@ -436,8 +494,25 @@ fn preJob(ctx: *anyopaque, index: u32, _: u32) void {
         file = fileio.readAsset(im.path);
         if (file) |f| bytes = f;
     }
-    if (bytes.len == 0) return;
-    out.* = decodeMips(bytes, im.name);
+    if (bytes.len == 0) return null;
+    return decodeMips(bytes, im.name, cap);
+}
+
+fn preJob(ctx: *anyopaque, index: u32, _: u32) void {
+    const pc: *PreCtx = @ptrCast(@alignCast(ctx));
+    const job = pc.jobs[index];
+    job.a.pre[job.image] = decodeImage(job.a.model.images[job.image], pc.cap);
+}
+
+/// The images the materials of `a` use, once each.
+fn usedImages(a: *const Asset, out: *std.ArrayList(u32)) bool {
+    for (a.model.materials) |mt| {
+        for ([_]u32{ mt.base_color_image, mt.normal_image, mt.orm_image, mt.emissive_image }) |im| {
+            if (im == model_mod.none or std.mem.indexOfScalar(u32, out.items, im) != null) continue;
+            out.append(alloc, im) catch return false;
+        }
+    }
+    return true;
 }
 
 /// Decodes every image the materials of `list` use, all on the worker pool at once, so the textures
@@ -448,21 +523,146 @@ fn predecode(list: []const *Asset) void {
     var work: std.ArrayList(PreJob) = .empty;
     defer work.deinit(alloc);
     for (list) |a| {
-        const md = &a.model;
-        a.pre = alloc.alloc(?Mipped, md.images.len) catch return;
+        a.pre = alloc.alloc(?Mipped, a.model.images.len) catch return;
         @memset(a.pre, null);
         var seen: std.ArrayList(u32) = .empty;
         defer seen.deinit(alloc);
-        for (md.materials) |mt| {
-            for ([_]u32{ mt.base_color_image, mt.normal_image, mt.orm_image, mt.emissive_image }) |im| {
-                if (im == model_mod.none or std.mem.indexOfScalar(u32, seen.items, im) != null) continue;
-                seen.append(alloc, im) catch return;
-                work.append(alloc, .{ .a = a, .image = im }) catch return;
+        if (!usedImages(a, &seen)) return;
+        for (seen.items) |im| work.append(alloc, .{ .a = a, .image = im }) catch return;
+    }
+    var pc: PreCtx = .{ .jobs = work.items, .cap = max_texture_size };
+    if (pool) |p| p.run(@intCast(work.items.len), &pc, preJob) else for (0..work.items.len) |i| preJob(&pc, @intCast(i), 0);
+}
+
+// ------------------------------------------------------------------------------ streaming
+
+/// Reads a model and decodes its images on the calling thread, scaled down to `cap`, without touching
+/// the GPU or the asset list: safe on a worker thread. `finish` makes it usable. Null when the file is
+/// missing or broken.
+pub fn stage(path: []const u8, cap: u32) ?*Asset {
+    const a = parseCpu(path, false) catch return null;
+    a.streamed = true;
+    a.tex_cap = cap;
+    a.pre = alloc.alloc(?Mipped, a.model.images.len) catch {
+        freeAsset(a);
+        return null;
+    };
+    @memset(a.pre, null);
+    if (!gfx.headless) {
+        var seen: std.ArrayList(u32) = .empty;
+        defer seen.deinit(alloc);
+        if (!usedImages(a, &seen)) {
+            freeAsset(a);
+            return null;
+        }
+        for (seen.items) |im| a.pre[im] = decodeImage(a.model.images[im], cap);
+    }
+    return a;
+}
+
+/// What a staged model will hold once it is on the GPU: `Asset.bytes` without the textures made later, plus
+/// the decoded images.
+pub fn stagedBytes(a: *const Asset) usize {
+    var geo: usize = 0;
+    for (a.model.meshes) |mesh| geo += mesh.vertices.len * @sizeOf(Vertex) + mesh.skin_vertices.len * @sizeOf(SkinVertex) + mesh.indices.len * 4;
+    var n: usize = a.model.arena.queryCapacity() + a.model.file.len + if (a.has_gpu) geo else 0;
+    for (a.pre) |m| if (m) |mm| {
+        n += mm.data.len;
+    };
+    return n;
+}
+
+/// Puts a staged model on the GPU and in the asset list. Main thread. Null, with everything freed, when
+/// it cannot be built.
+pub fn finish(a: *Asset) ?Handle {
+    if (a.has_gpu) uploadModel(a) catch {
+        freeAsset(a);
+        return null;
+    };
+    buildPrims(a) catch {
+        std.debug.print("r3d: cannot build '{s}'\n", .{a.path});
+        freeAsset(a);
+        return null;
+    };
+    freePre(a);
+    measure(a);
+    return insert(a);
+}
+
+/// Throws a staged model away.
+pub fn discard(a: *Asset) void {
+    freeAsset(a);
+}
+
+/// Where `cap` leaves an image of `w` x `h`: halved until the longest side fits.
+fn fit(w: u32, h: u32, cap: u32) [2]u32 {
+    var fw = w;
+    var fh = h;
+    while (fw > cap or fh > cap) {
+        fw = @max(1, fw / 2);
+        fh = @max(1, fh / 2);
+    }
+    return .{ fw, fh };
+}
+
+/// Decodes again, for the textures of `a` that are smaller than `cap` would make them, the images at `cap`
+/// into `out` (one entry per image, null for those that stay). Thread safe while the main thread leaves the
+/// asset's textures alone.
+pub fn decodeUpgrade(a: *const Asset, cap: u32, out: []?Mipped) void {
+    @memset(out, null);
+    for (a.model.images, 0..) |im, i| {
+        const cur = if (a.tex_srgb[i].img.id != 0) a.tex_srgb[i] else if (a.tex_linear[i].img.id != 0) a.tex_linear[i] else continue;
+        if (im.raw.len == 0 and im.bytes.len > 0) {
+            var w: c_int = 0;
+            var h: c_int = 0;
+            var comp: c_int = 0;
+            if (c.stbi_info_from_memory(im.bytes.ptr, @intCast(im.bytes.len), &w, &h, &comp) != 0) {
+                const want = fit(@intCast(w), @intCast(h), @min(cap, max_texture_size));
+                if (want[0] == cur.w and want[1] == cur.h) continue;
             }
         }
+        out[i] = decodeImage(im, @min(cap, max_texture_size));
+        if (out[i]) |mm| if (mm.w == cur.w and mm.h == cur.h) {
+            alloc.free(mm.data);
+            out[i] = null;
+        };
     }
-    var pc: PreCtx = .{ .jobs = work.items };
-    if (pool) |p| p.run(@intCast(work.items.len), &pc, preJob) else for (0..work.items.len) |i| preJob(&pc, @intCast(i), 0);
+}
+
+/// Frees what `decodeUpgrade` made and `swapTexture` did not take.
+pub fn dropUpgrade(out: []?Mipped) void {
+    for (out) |m| if (m) |mm| alloc.free(mm.data);
+}
+
+/// Replaces the textures of image `image` (sRGB and linear, whichever exist) by ones made from `mp` and
+/// points every draw range at them. Takes `mp`. Main thread.
+pub fn swapTexture(a: *Asset, image: u32, mp: Mipped) void {
+    defer alloc.free(mp.data);
+    inline for (.{ true, false }) |srgb| {
+        const list = if (srgb) a.tex_srgb else a.tex_linear;
+        const old = list[image];
+        if (old.img.id != 0) {
+            const new = uploadMips(mp, srgb);
+            list[image] = new;
+            a.bytes = a.bytes - old.bytes + new.bytes;
+            retarget(a, old.view, new.view);
+            destroyTex(old);
+        }
+    }
+}
+
+/// The bytes the texture upload of `mp` copies.
+pub fn mippedBytes(mp: Mipped) usize {
+    return mp.data.len;
+}
+
+fn retarget(a: *Asset, from: sg.View, to: sg.View) void {
+    for (a.meshes) |g| for (g.prims) |*p| {
+        for (&p.views) |*v| if (v.id == from.id) {
+            v.* = to;
+        };
+        if (p.bare.emissive_view.id == from.id) p.bare.emissive_view = to;
+    };
 }
 
 fn freePre(a: *Asset) void {
