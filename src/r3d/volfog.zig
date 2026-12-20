@@ -44,9 +44,10 @@ pub const FogVolume = struct {
     size: Vec3 = .{ .x = 4, .y = 4, .z = 4 },
     /// Per metre. A negative value takes fog away from the global density and the other volumes.
     density: f32 = 0.2,
-    /// Linear RGB: the colour of the light the fog scatters.
+    /// sRGB, converted to linear when packed: the colour of the light the fog scatters.
     albedo: m.Color = .{ .r = 1, .g = 1, .b = 1, .a = 1 },
-    /// Linear RGB light the fog gives off per metre at density 1, whatever lights it.
+    /// sRGB (converted to linear when packed) light the fog gives off per metre at density 1,
+    /// whatever lights it.
     emission: m.Color = .{ .r = 0, .g = 0, .b = 0, .a = 1 },
     /// Share of the half extent over which the density falls to zero at the edge, 0 to 1.
     edge_fade: f32 = 0.2,
@@ -71,6 +72,8 @@ pub const Packed = struct {
 /// `world` is the entity's world matrix.
 pub fn packVolume(v: FogVolume, world: Mat4) Packed {
     const inv = world.inverseAffine().m;
+    const albedo = v.albedo.toLinear();
+    const emission = v.emission.toLinear();
     const sx = 1.0 / @max(v.size.x, 1e-4);
     const sy = 1.0 / @max(v.size.y, 1e-4);
     const sz = 1.0 / @max(v.size.z, 1e-4);
@@ -79,8 +82,8 @@ pub fn packVolume(v: FogVolume, world: Mat4) Packed {
         .row1 = .{ inv[1] * sy, inv[5] * sy, inv[9] * sy, inv[13] * sy },
         .row2 = .{ inv[2] * sz, inv[6] * sz, inv[10] * sz, inv[14] * sz },
         .a = .{ v.density, if (v.shape == .box) 0 else 1, std.math.clamp(v.edge_fade, 0, 1), 0 },
-        .albedo = .{ v.albedo.r, v.albedo.g, v.albedo.b, 0 },
-        .emit = .{ v.emission.r, v.emission.g, v.emission.b, 0 },
+        .albedo = .{ albedo.r, albedo.g, albedo.b, 0 },
+        .emit = .{ emission.r, emission.g, emission.b, 0 },
     };
 }
 

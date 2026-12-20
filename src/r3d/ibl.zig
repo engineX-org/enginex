@@ -165,7 +165,7 @@ pub fn sync(e: ?*const Environment) void {
     if (!env.enabled) return;
     ensureBase();
     if (last == null or !envm.sameBake(&last.?, env)) {
-        const src = envm.bake(alloc, env) orelse envm.bake(alloc, &Environment{}) orelse return;
+        const src = envm.bake(alloc, env) orelse envm.bake(alloc, &(Environment{}).toLinear()) orelse return;
         defer src.deinit(alloc);
         uploadSource(src);
         prefilter();

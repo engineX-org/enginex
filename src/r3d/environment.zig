@@ -6,6 +6,10 @@
 //! prefilters it on the GPU; the sky pass draws it. Brightness settings (`energy`,
 //! `ambient_energy`, `reflection_energy`) are applied when drawing, so changing them rebakes nothing.
 //!
+//! Colours: the `Environment` component holds sRGB colours as written. `Environment.toLinear` gives the
+//! linear form the renderer lights with, and every function below (`proceduralSky`, `bake`, `fogColor`)
+//! takes that linear form, so a colour is converted once.
+//!
 //! Directions: world space, +Y up, -Z forward. The image maps `u` to the longitude of the direction,
 //! `atan2(x, -z)`, so the middle column looks along -Z, and `v` to the angle from +Y (row 0 is the
 //! zenith). `rotation_deg` turns the sky about +Y.
@@ -44,10 +48,12 @@ pub const Environment = struct {
     /// Multiplies the sky seen directly, the sky's ambient light and its reflections.
     energy: f32 = 1,
 
-    /// Straight up. Linear RGB.
-    zenith: Color = .{ .r = 0.14, .g = 0.3, .b = 0.7, .a = 1 },
-    horizon: Color = .{ .r = 0.55, .g = 0.68, .b = 0.85, .a = 1 },
-    ground: Color = .{ .r = 0.14, .g = 0.13, .b = 0.12, .a = 1 },
+    /// Straight up. Every colour of the environment is sRGB as written, like a hex code in an image
+    /// editor; the renderer converts it to linear light once (`toLinear`). The defaults are the sRGB
+    /// form of the linear values (0.14, 0.3, 0.7), (0.55, 0.68, 0.85) and (0.14, 0.13, 0.12).
+    zenith: Color = .{ .r = 0.4100209, .g = 0.5838315, .b = 0.8543058, .a = 1 },
+    horizon: Color = .{ .r = 0.7673756, .g = 0.84338915, .b = 0.93092453, .a = 1 },
+    ground: Color = .{ .r = 0.4100209, .g = 0.39588124, .b = 0.38109183, .a = 1 },
     /// Below 1 the horizon colour stays near the horizon; above 1 it spreads towards the zenith.
     curve: f32 = 0.3,
     /// Angular radius of the sun's disc in degrees. The first `DirectionalLight` gives its direction
@@ -62,7 +68,8 @@ pub const Environment = struct {
     rotation_deg: f32 = 0,
 
     ambient: AmbientMode = .sky,
-    ambient_color: Color = .{ .r = 0.2, .g = 0.2, .b = 0.2, .a = 1 },
+    /// sRGB; the default is linear 0.2.
+    ambient_color: Color = .{ .r = 0.4845292, .g = 0.4845292, .b = 0.4845292, .a = 1 },
     ambient_energy: f32 = 1,
 
     reflections: bool = true,
@@ -72,8 +79,8 @@ pub const Environment = struct {
     /// colour is `1 - exp(-density * length of the ray through the fog)`. Not volumetric: nothing
     /// scatters the light of the lamps.
     fog: bool = false,
-    /// Linear RGB. Ignored while `fog_follow_sky` is on.
-    fog_color: Color = .{ .r = 0.6, .g = 0.68, .b = 0.8, .a = 1 },
+    /// sRGB; the default is linear (0.6, 0.68, 0.8). Ignored while `fog_follow_sky` is on.
+    fog_color: Color = .{ .r = 0.7977377, .g = 0.84338915, .b = 0.9063317, .a = 1 },
     /// Take the colour from the sky's horizon (times `energy`) instead of `fog_color`. A panorama
     /// gives the average of its ambient light around the horizon.
     fog_follow_sky: bool = false,
@@ -99,9 +106,9 @@ pub const Environment = struct {
     volumetric_fog: bool = false,
     /// Per metre, at `fog_height`.
     volumetric_fog_density: f32 = 0.05,
-    /// Linear RGB: the colour of the light the fog scatters.
+    /// sRGB: the colour of the light the fog scatters.
     volumetric_fog_albedo: Color = .{ .r = 1, .g = 1, .b = 1, .a = 1 },
-    /// Linear RGB light the fog gives off per metre at density 1, whatever lights it.
+    /// sRGB light the fog gives off per metre at density 1, whatever lights it.
     volumetric_fog_emission: Color = .{ .r = 0, .g = 0, .b = 0, .a = 1 },
     /// Henyey Greenstein asymmetry, -1 to 1: above 0 the fog scatters light on towards where it was
     /// going (shafts when looking at a light), below 0 back at it.
@@ -237,6 +244,17 @@ pub const Environment = struct {
         .volumetric_fog_temporal_reprojection = .{ .when = .{ .volumetric_fog = .{true} } },
         .volumetric_fog_temporal_amount = .{ .min = 0, .max = 0.99, .step = 0.01, .when = .{ .volumetric_fog = .{true} } },
     };
+
+    /// The environment as the renderer lights with it: every colour field converted from sRGB to
+    /// linear light. `sky`, `fog`, `ambient` and the sky bake below take this form; they never convert
+    /// again.
+    pub fn toLinear(e: Environment) Environment {
+        var out = e;
+        inline for (.{ "zenith", "horizon", "ground", "ambient_color", "fog_color", "volumetric_fog_albedo", "volumetric_fog_emission" }) |f| {
+            @field(out, f) = @field(e, f).toLinear();
+        }
+        return out;
+    }
 };
 
 /// True when two settings bake to the same image: only these fields change what the GPU prefilters.
