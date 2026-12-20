@@ -67,7 +67,7 @@ const text =
     \\            .name = "orbit camera",
     \\            .components = .{
     \\                .Transform3D = .{},
-    \\                .Camera3D = .{ .fov_deg = 50, .priority = 1, .blend_in = .{ .ease = .{ .seconds = 0.6 } } },
+    \\                .Camera3D = .{ .fov_deg = 50, .priority = 1, .blend_in = .{ .ease = .{ .seconds = 0.6 } }, .dof = .{ .far = true, .far_distance = 12, .amount = 0.2, .shape = .circle, .quality = .high } },
     \\                .ThirdPersonOrbit = .{ .target = 1, .distance = 5, .pivot_offset = .{ 0, 1.5, 0 } },
     \\            },
     \\        },
@@ -127,6 +127,9 @@ test "r3d: a 3D scene file loads every 3D component and round trips" {
     try std.testing.expectEqual(@as(f32, 5), orbit.distance);
     try std.testing.expect(!w.get(comps.Camera3D, byName(&w, "eye camera").?).?.enabled);
     try std.testing.expectEqual(@as(f32, 0.6), w.get(comps.Camera3D, byName(&w, "orbit camera").?).?.blend_in.ease.seconds);
+    const dof = w.get(comps.Camera3D, byName(&w, "orbit camera").?).?.dof;
+    try std.testing.expect(dof.far and !dof.near and dof.far_distance == 12 and dof.amount == 0.2 and dof.shape == .circle and dof.quality == .high);
+    try std.testing.expect(!w.get(comps.Camera3D, byName(&w, "eye camera").?).?.dof.active());
 
     // The hierarchy works: after a tick the lantern sits above the hero.
     tr.install3D(&w);

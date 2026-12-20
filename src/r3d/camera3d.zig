@@ -39,6 +39,94 @@ pub const Ease = @import("../camera/ease.zig").Ease;
 
 pub const Projection = enum { perspective, orthographic };
 
+/// The shape of a bright out of focus point.
+pub const BokehShape = enum { box, hexagon, circle };
+
+/// How many samples a blur takes, and at what size it takes them: `very_low` and `low` work at half the size of
+/// the picture, `medium` and `high` at its size; `circle` always at half.
+pub const BokehQuality = enum { very_low, low, medium, high };
+
+/// Depth of field of a camera: what is nearer than `near_distance` or farther than `far_distance` is blurred, by
+/// as much as `amount` allows. Off until `far` or `near` is set. Blended with the camera.
+///
+/// A negative transition asks for a physical blur instead of a smooth one: the blur then grows with the distance
+/// from the focus, as the lens of a camera makes it, with no end.
+pub const DepthOfField = struct {
+    /// Blur what is farther than `far_distance`.
+    far: bool = false,
+    /// Where the far blur begins, in metres from the camera along its view.
+    far_distance: f32 = 10,
+    /// The distance beyond `far_distance` over which the blur grows to its largest.
+    far_transition: f32 = 5,
+    /// Blur what is nearer than `near_distance`.
+    near: bool = false,
+    near_distance: f32 = 2,
+    /// The distance before `near_distance` over which the blur grows to its largest.
+    near_transition: f32 = 1,
+    /// The largest blur: 1 is a radius of 64 pixels of a picture of any size.
+    amount: f32 = 0.1,
+    shape: BokehShape = .hexagon,
+    quality: BokehQuality = .low,
+
+    pub fn active(d: DepthOfField) bool {
+        return (d.far or d.near) and d.amount > 0;
+    }
+
+    /// What the renderer takes from the camera.
+    pub fn view(d: DepthOfField) Dof {
+        const size = std.math.clamp(d.amount, 0, 1) * 64;
+        return .{
+            .far = .{ .on = d.far, .distance = d.far_distance, .transition = d.far_transition, .size = size },
+            .near = .{ .on = d.near, .distance = d.near_distance, .transition = d.near_transition, .size = size },
+            .shape = d.shape,
+            .quality = d.quality,
+        };
+    }
+};
+
+/// One side (far or near) of the depth of field of a view.
+pub const DofSide = struct {
+    on: bool = false,
+    distance: f32 = 0,
+    transition: f32 = 0,
+    /// The largest blur radius in pixels, scaled by how much of this side a blend between cameras has.
+    size: f32 = 0,
+};
+
+/// The depth of field of a view (`DepthOfField` of the live camera, and of the blend between two).
+pub const Dof = struct {
+    far: DofSide = .{},
+    near: DofSide = .{},
+    shape: BokehShape = .hexagon,
+    quality: BokehQuality = .low,
+
+    pub fn active(d: Dof) bool {
+        return (d.far.on and d.far.size > 0.001) or (d.near.on and d.near.size > 0.001);
+    }
+
+    fn mixSide(a: DofSide, b: DofSide, k: f32) DofSide {
+        if (a.on and b.on) return .{
+            .on = true,
+            .distance = m.lerp(a.distance, b.distance, k),
+            .transition = if ((a.transition < 0) != (b.transition < 0)) (if (k < 0.5) a.transition else b.transition) else m.lerp(a.transition, b.transition, k),
+            .size = m.lerp(a.size, b.size, k),
+        };
+        // A camera without this side fades it in or out instead of switching it.
+        if (a.on) return .{ .on = true, .distance = a.distance, .transition = a.transition, .size = a.size * (1 - k) };
+        if (b.on) return .{ .on = true, .distance = b.distance, .transition = b.transition, .size = b.size * k };
+        return .{};
+    }
+
+    pub fn mix(a: Dof, b: Dof, k: f32) Dof {
+        return .{
+            .far = mixSide(a.far, b.far, k),
+            .near = mixSide(a.near, b.near, k),
+            .shape = if (k < 0.5) a.shape else b.shape,
+            .quality = if (k < 0.5) a.quality else b.quality,
+        };
+    }
+};
+
 pub const Camera3D = struct {
     pub const scene_dims = .@"3d";
     projection: Projection = .perspective,
@@ -53,6 +141,8 @@ pub const Camera3D = struct {
     enabled: bool = true,
     /// How the view arrives here when this camera becomes the live one.
     blend_in: Blend = .cut,
+    /// Blur by distance, off by default (see `DepthOfField`). Needs the `dof` stage in the render graph.
+    dof: DepthOfField = .{},
     rt: Runtime = .{},
 
     pub const scene_skip = .{"rt"};
@@ -163,6 +253,7 @@ pub const View3D = struct {
     far: f32 = 200,
     ortho: bool = false,
     ortho_half_h: f32 = 10,
+    dof: Dof = .{},
 
     pub fn viewMatrix(v: View3D) Mat4 {
         return Mat4.compose(v.pos, v.rot, Vec3.one).inverseAffine();
@@ -192,6 +283,7 @@ pub const View3D = struct {
             .far = m.lerp(a.far, b.far, k),
             .ortho = if (k < 0.5) a.ortho else b.ortho,
             .ortho_half_h = m.lerp(a.ortho_half_h, b.ortho_half_h, k),
+            .dof = Dof.mix(a.dof, b.dof, k),
         };
     }
 };
@@ -311,6 +403,7 @@ fn run(w: *ecs.World, dt: f32, snapping: bool) void {
                 .far = cam.far,
                 .ortho = cam.projection == .orthographic,
                 .ortho_half_h = cam.ortho_size,
+                .dof = cam.dof.view(),
             };
             const cand = Cand{ .e = e, .cam = cam.*, .view = view };
             if (best == null or better(cand, best.?)) best = cand;
@@ -524,4 +617,30 @@ test "camera3d: orthographic and perspective projections map the view centre to 
     const oc = o.projection(2.0).mul(o.viewMatrix()).transform4(Vec3.v(10, 5, 0));
     try testing.expectApproxEqAbs(@as(f32, 1), oc.x, 1e-5);
     try testing.expectApproxEqAbs(@as(f32, 1), oc.y, 1e-5);
+}
+
+test "camera3d: depth of field follows the live camera and blends with the view" {
+    var w = try testWorld();
+    defer w.deinit();
+    const a = w.spawn(.{ tr.Transform3D{}, Camera3D{} });
+    w.update(1.0 / 60.0);
+    try testing.expect(!current(&w).dof.active());
+    // A camera with far blur takes over with a blend: the far side fades in and the distance is its own.
+    const b = w.spawn(.{ tr.Transform3D{}, Camera3D{ .priority = 5, .blend_in = Blend.over(1.0), .dof = .{ .far = true, .far_distance = 20, .amount = 0.2 } } });
+    w.update(0.5);
+    w.update(0.25);
+    const mid = current(&w).dof;
+    try testing.expect(mid.far.on and !mid.near.on);
+    try testing.expect(mid.far.size > 0.1 and mid.far.size < 0.2 * 64);
+    try testing.expectEqual(@as(f32, 20), mid.far.distance);
+    w.update(1.0);
+    try testing.expectApproxEqAbs(@as(f32, 0.2 * 64), current(&w).dof.far.size, 1e-3);
+    // Back to a camera without it: a cut, no blur.
+    w.get(Camera3D, b).?.enabled = false;
+    w.update(1.0 / 60.0);
+    try testing.expect(brain(&w).live.eql(a));
+    try testing.expect(!current(&w).dof.active());
+    // Two cameras with blur blend their distances.
+    const mixed = Dof.mix((DepthOfField{ .far = true, .far_distance = 10, .amount = 0.1 }).view(), (DepthOfField{ .far = true, .far_distance = 30, .amount = 0.1 }).view(), 0.5);
+    try testing.expectApproxEqAbs(@as(f32, 20), mixed.far.distance, 1e-4);
 }

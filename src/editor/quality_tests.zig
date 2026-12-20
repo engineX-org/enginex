@@ -275,6 +275,26 @@ test "editor: the Quality section's Glow checkbox is greyed until the stage is a
     try std.testing.expect(!q.glow(h));
 }
 
+test "editor: the Quality section's Depth of field checkbox is greyed until the stage is added, then switches it" {
+    if (!profile.has3d) return error.SkipZigTest;
+    const r = try Rig.open(hero3d_path, null);
+    defer r.close();
+    const h = &r.host;
+    const ui = &graph_panel.ui;
+    try std.testing.expect(ui.q_dof[2] > 0);
+    try std.testing.expect(ui.q_dof_add[2] > 0);
+    r.click(ui.q_dof);
+    try std.testing.expect(!q.has(h, .dof));
+    r.click(ui.q_dof_add);
+    try std.testing.expect(q.has(h, .dof));
+    try std.testing.expect(ui.q_dof_add[2] == 0);
+    try std.testing.expect(!q.dof(h));
+    r.click(ui.q_dof);
+    try std.testing.expect(q.dof(h));
+    r.click(ui.q_dof);
+    try std.testing.expect(!q.dof(h));
+}
+
 test "editor: the Quality section's SDFGI checkbox is greyed until the stage is added, then switches it" {
     if (!profile.has3d) return error.SkipZigTest;
     const r = try Rig.open(hero3d_path, null);

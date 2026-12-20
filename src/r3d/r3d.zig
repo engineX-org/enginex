@@ -21,6 +21,7 @@ pub const DirectionalLight = lights.DirectionalLight;
 pub const PointLight = lights.PointLight;
 pub const SpotLight = lights.SpotLight;
 pub const Camera3D = camera3d.Camera3D;
+pub const DepthOfField = camera3d.DepthOfField;
 pub const ThirdPersonOrbit = camera3d.ThirdPersonOrbit;
 pub const FirstPerson = camera3d.FirstPerson;
 pub const install = render.install;

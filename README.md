@@ -821,6 +821,7 @@ does not change until a mode is set. Passes that need a material the project doe
 | `.ssil` | The `ssil` stage, off, in front of the opaque pass, a new `ssil` target that the opaque pass reads, and a single-sample depth for the stage: the graph's own depth prepass of the ambient occlusion when it has one at the size of the scene, else a `depth_ssil` target with its own prepass (switched with the stage). It follows the render scale and needs no compute shaders (see "Screen-space indirect lighting") |
 | `.sdfgi` | The `sdfgi` stage, off, in front of the opaque pass. Needs compute shaders (see "SDFGI") |
 | `.glow` | The `glow` stage, off, in front of the tonemap and after the temporal pass or FSR2 and the reflections (the temporal pass goes in front of it whichever was added first), and an `hdr_glow` target the tonemap reads in place of the scene. It follows the size of what it reads and needs no compute shaders (see "Glow") |
+| `.dof` | The `dof` stage, off, after the temporal pass or FSR2 and in front of the glow stage or the tonemap, an `hdr_dof` target that pass reads in place of the scene, and a single-sample depth for the stage: the graph's own depth prepass of the ambient occlusion when it has one at the size of the scene, else a `depth_dof` target with its own prepass (switched with the stage). It follows the size of what it reads and needs no compute shaders (see "Depth of field") |
 | `.smaa`, `.fxaa` | The other one's present pass (`fxaa` or `smaa`, with the HUD layers) becomes a fullscreen pass into a new `ldr_fxaa` target, and the new effect is the present pass |
 
 A graph is refused, with the reason in `host.diag` and the graph unchanged, when it lacks the shape the
@@ -833,7 +834,7 @@ The Render Graph panel starts with a Quality section that calls the same functio
 and Upscaling lists grey out what the graph or the device cannot do, with the reason as a tooltip, and
 a mode that only needs passes has an Add to graph button. The render scale slider shows for the render
 scale upscaler, sharpness for FSR2 or the resample pass, and the notes of the plan under them. The
-Volumetric fog, Screen-space reflections, Screen-space indirect lighting, SDFGI and Glow checkboxes switch those stages, greyed with the reason when the
+Volumetric fog, Screen-space reflections, Screen-space indirect lighting, SDFGI, Depth of field and Glow checkboxes switch those stages, greyed with the reason when the
 graph lacks the stage (with an Add to graph button) or the device cannot run it. A 2D
 game's list has None and FXAA. hero3d checks all of it at run time with `--quality-check`.
 
@@ -2326,6 +2327,57 @@ full size copy.
 A graph that does not add the stage pays nothing; the stage off in the graph, or `Environment.glow` off, only copies the
 image.
 
+### Depth of field
+
+Opt in per project and per camera: add a `dof` stage to the graph after the temporal pass (or after the scene, in a graph
+without one) and before the glow and the tonemap, and set `dof` on the `Camera3D` that is live. What is farther than
+`far_distance`, or nearer than `near_distance`, is then blurred, by as much as `amount` allows. A graph without the
+stage, a camera whose `dof` asks for no blur (the default) and a scene without a camera render as before, byte for byte.
+
+```zig
+.{ .name = "hdr_dof", .format = .rgba16f },       // target: the scene with the blur applied
+.{ .name = "dof", .kind = .{ .scene3d = .{ .stage = .dof, .color = "hdr_dof", .reads = .{ "hdr", "depth_ao" } } } },
+// the tonemap (or the glow stage) reads "hdr_dof" in place of "hdr"; "depth_ao" is a single-sample depth a depth_prepass wrote
+```
+
+```zig
+.Camera3D = .{ .dof = .{ .far = true, .far_distance = 8, .far_transition = 12, .amount = 0.12 } },
+```
+
+`gfx.addToGraph(.dof)` puts the stage in, off, in the right place whatever the graph has (see "Quality settings");
+`gfx.setDepthOfField(true)` or the Depth of field checkbox of the Render Graph panel's Quality section switches it, and
+`gfx.depthOfFieldAvailability()` says why it cannot.
+
+| `Camera3D.dof` | Default | |
+| --- | --- | --- |
+| `far`, `near` | off, off | Blur what is beyond the far distance, what is nearer than the near distance |
+| `far_distance`, `far_transition` | 10 m, 5 m | Where the far blur begins, and the distance over which it grows to its largest |
+| `near_distance`, `near_transition` | 2 m, 1 m | Where the near blur begins (nearer than it), and the distance before it over which it grows |
+| `amount` | 0.1 | The largest blur: 1 is a radius of 64 pixels of the picture, whatever its size |
+| `shape` | `.hexagon` | `.box`, `.hexagon` or `.circle`: the shape of a bright blurred point |
+| `quality` | `.low` | `.very_low`, `.low`, `.medium` or `.high`: 6, 12, 12 or 24 samples each side of a line (the circle: how dense its spiral is); the first two blur at half the size of the picture |
+
+A negative transition asks for the physical blur of a lens: it grows with the distance from the focus and has no end
+(it is cut at 32 pixels). The settings blend with the camera: a cut takes the new ones at once, a blend between two
+cameras moves the distances, transitions and amount between theirs, and a side that only one of them has fades in or out.
+
+- The blur radius of a pixel is carried in the alpha channel of a copy of the picture. A sample counts for a pixel only as
+  far as the smaller of the two radii reaches, so a sharp slab neither spreads over a blurred wall behind it nor takes
+  its colour in, and a blurred near object spreads over the sharp surface behind it with a smooth edge. The half size
+  qualities mix their result back by the radius, taking the four texels around a pixel by their bilinear weights less
+  those that belong to another surface, so the half size image does not bleed over a depth edge.
+- It sits after the temporal pass and FSR2: the blur would not survive their history (the radius changes with the focus and
+  a blurred pixel that is reprojected is blurred again), the radius is in pixels of the window and the sharpening of FSR2
+  would sharpen the bokeh. It sits before the glow, so the bright points of the bokeh bloom. With a render scale below 1
+  and no FSR2 it works at the render size, and the blur is scaled up with the picture.
+- The depth is read by position, so it may have the size of the render while the picture has the one of the window (FSR2).
+  With MSAA it is the single-sample depth the graph draws for the ambient occlusion, or a prepass of its own.
+- Everything runs in fragment shaders, so OpenGL 4.1 has it too. Memory is 8 bytes per pixel for the picture with its radius, 8
+  more at full size for the box and the hexagon at medium and high, and 2 * 8 / 4 for the half size images.
+- The box and the hexagon at the two lowest qualities blur the transition zone as wide as at the two highest.
+
+Cost: see the table in "Depth of field cost" of the hero3d README.
+
 ### SDFGI
 
 Opt in per project: add an `sdfgi` stage to the graph before the opaque pass and set `sdfgi` on the scene's
@@ -2640,6 +2692,7 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-hero3d-quality` | The antialiasing and upscaling settings: `gfx.setAntialiasing` and `gfx.setUpscaler` through every mode on the default graph, after Add to graph. Needs a window and a GPU. |
 | `test-hero3d-ssr` | Screen-space reflections off (the Environment's switch, or the stage) draw what the graph without the stage draws, byte for byte; a smooth floor shows the colour of a cube where the cube's image lies and not beside it; a rough floor, a cube out of view and a sky of the cube's colour leave the floor as the environment alone draws it, with no dark pixels at the edge of the picture; a still camera gives a still picture, with and without TAA, and the first frame after a camera cut equals the settled one; the silhouette of the reflection of a leaning pillar stays within 0.5 pixels RMS of a straight line (0.6 at half size). Needs a window and a GPU. |
 | `test-hero3d-ssil` | Screen-space indirect lighting off (the Environment's switch, or the stage) draws what the graph without the stage draws, byte for byte; a white floor beside a lit red wall is redder near it, less farther and not beyond the radius; a white wall in the shade is brighter with a lit one opposite; the picture does not grow over 120 still frames; an open floor under a bright coloured sky and a metal slab do not change; a still camera gives a still picture; a camera on the move keeps the bounce; `resetHistory` and a camera cut drop the history and it comes back; half size, TAA, a render scale and FSR2 show the bounce; switching the light on in a settled still view adds light from the first frames, comes within a measured bound of the settled picture and changes no 16 x 16 block between two frames by more than a camera cut does. Needs a window and a GPU. |
+| `test-hero3d-dof` | Depth of field off (the camera's, or the stage) draws what the graph without the stage draws, byte for byte; a slab beyond the far distance has a blurred edge, one in focus is as sharp as without the stage, one in the transition is in between; a slab at 1 m has a smooth edge with no ring over a sharp wall; a sharp slab and a blurred wall do not bleed over each other either way; the shapes and qualities blur alike; the blur holds with TAA, with a render scale of 0.5 and with FSR2; a camera that slides while the focus distance falls, without and with TAA, and a point that moves a pixel a frame, do not flicker. Needs a window and a GPU. |
 | `test-hero3d-glow` | Glow off (the Environment's switch, or the stage) draws what the graph without the stage draws, byte for byte; a surface under the threshold adds no glow and is not changed by the blend, one over it glows; a 7 pixel dot at 20.0 has a glow within a band of the measured one (peak 0.10 to 0.22, a tenth at 12 to 35 px); a 2 pixel glint at 300.0 splashes under 0.05; a dot that moves a pixel a frame keeps its glow's peak and energy within x1.2; the dot and a slab sliding 1.5 pixels a frame, without and with TAA, change no 16 x 16 block by more than a bound and keep its step steady; a still camera with TAA gives a still glow; `addToGraph(.taa)` on a graph with the stage puts the temporal pass in front of it. Needs a window and a GPU. |
 | `test-hero3d-smaa` | SMAA softens the edges of a block, keeps more of a grille of thin rods and of a texture than FXAA, a higher edge threshold finds fewer edges, and with the pass off the image equals the one without it. Needs a window and a GPU. |
 | `check-cross` | Compile the engine and the examples for Windows and Linux. |

@@ -670,6 +670,27 @@ pub fn build(b: *std.Build) !void {
         }
     }
 
+    // Needs a window and a GPU: with the camera's blur off or the stage off the picture equals the one of the graph without the
+    // stage to the byte; the far slab is blurred, the one in focus is not; the near slab's edge is smooth; a sharp slab and a blurred wall
+    // do not bleed over each other; the shapes and the qualities blur alike; the blur holds with TAA, a render scale and FSR2; a camera
+    // that slides while the focus changes, and a firefly that moves, do not flicker. The first run takes the reference shot with the default
+    // graph, the second compares.
+    const test_hero3d_dof = b.step("test-hero3d-dof", "Rendered check of depth of field (window and GPU)");
+    {
+        var prev_dof: ?*std.Build.Step = null;
+        for ([_][]const u8{ "--dof-ref", "--dof-check" }) |flag| {
+            const r = b.addRunArtifact(hero3d.exe);
+            r.setCwd(b.path("."));
+            r.addArgs(&.{ flag, "--lockstep" });
+            if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+            r.has_side_effects = true;
+            r.expectExitCode(0);
+            if (prev_dof) |p| r.step.dependOn(p);
+            prev_dof = &r.step;
+            test_hero3d_dof.dependOn(&r.step);
+        }
+    }
+
     // Needs a window and a GPU: the occlusion view shows the map as it is (white 255 where nothing occludes); an
     // open floor and wall stay at 1; a thin pole by a wall, a small box on a big one, the joint of a wall and a floor,
     // a room corner and the foot of a box darken as much as the reference renderer darkens them, from two camera

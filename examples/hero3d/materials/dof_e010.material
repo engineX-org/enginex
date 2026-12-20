@@ -1,0 +1,14 @@
+.{
+    .shader = "pbr",
+    .note = "Black, emitting 0.1, for --dof-check.",
+    .layout = .static_mesh,
+    .params = .{
+        .{ .name = "base_color", .value = .{ 0, 0, 0, 1 } },
+        .{ .name = "emissive", .value = .{ 1, 1, 1 } },
+        .{ .name = "emissive_strength", .value = .{0.1} },
+        .{ .name = "metallic", .value = .{0} },
+        .{ .name = "roughness", .value = .{1} },
+        .{ .name = "normal_scale", .value = .{1} },
+        .{ .name = "occlusion", .value = .{1} },
+    },
+}
