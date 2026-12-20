@@ -81,5 +81,13 @@
                 .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/material_matte.material", .cast_shadows = false },
             },
         },
+        .{
+            .id = 11,
+            .name = "wall",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 0, -20 }, .scale = .{ 10, 4, 0.2 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/material_matte.material", .cast_shadows = false },
+            },
+        },
     },
 }

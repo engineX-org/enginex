@@ -1723,15 +1723,27 @@ renderer draws as before (the two-colour `r3d.env.ambient_*` light), pixel for p
 | `sky` | `procedural` or `panorama` |
 | `energy` | Multiplies the sky seen directly, its ambient light and its reflections |
 | `zenith`, `horizon`, `ground`, `curve` | Procedural sky: three sRGB colours (see "Colours") blended along `curve` |
+| `ground_follow_horizon`, `ground_horizon`, `ground_curve` | The ground half of the gradient: `ground_horizon` (sRGB) is the ground's colour at the horizon, used once `ground_follow_horizon` is off (it is on, so the ground meets the horizon in `horizon`); `ground_curve` shapes the ground like `curve` shapes the sky, 0 (the default) uses `curve` |
 | `sun_size_deg`, `sun_energy` | The sun's disc, placed and coloured by the scene's first `DirectionalLight`. Size 0 draws none |
 | `panorama`, `rotation_deg` | An equirectangular `.hdr` (Radiance RGBE), `.png` or `.jpg` from the asset folder, turned about +Y |
 | `ambient` | `sky` (9 spherical harmonics coefficients of the sky), `color` (`ambient_color`) or `off`; `ambient_energy` scales it |
 | `reflections`, `reflection_energy` | Specular light from the prefiltered sky, with the split-sum BRDF table; the material's metallic, roughness and occlusion apply |
 
+The procedural gradient has a sky half and a ground half. With `y` the height of a direction (the sine of its
+elevation), the share of the near colour is `(1 - |y|)^(1 / curve)` above the horizon (`horizon` towards `zenith`)
+and `(1 - |y|)^(1 / ground_curve)` below it (`ground_horizon` towards `ground`). A small `ground_curve` such as 0.03
+keeps the ground's horizon colour to a thin band, so a surface that faces sideways sees mostly the ground colour in
+its lower half. The defaults leave the gradient as it was before the ground fields existed (the ground half
+used `curve` and `horizon`), so a scene that sets none of them renders pixel for pixel as before. The sky you see
+and the light it casts come from the same baked image, so one gradient serves both. `test-hero3d-sky` measures a
+white floor and a white wall under a gradient with both curves against the numerical integral of the gradient,
+within 5 %. The ambient light is 9 spherical harmonics coefficients, which blur a bright horizon band by a few
+per cent.
+
 The sky is baked to an equirect HDR image (512 x 256 for a procedural sky, at most 2048 wide for a
 panorama), with its mip chain. The CPU projects it to the spherical harmonics. The GPU prefilters it
 into a 1024 x 512 equirect image whose 7 mip levels hold roughness 0 to 1, one draw per level. This
-runs on the first frame and again only when the sky, its colours, `curve`, the panorama path or
+runs on the first frame and again only when the sky, its colours, `curve` and the ground fields, the panorama path or
 `rotation_deg` change, so editing them in the Inspector updates the scene live. Brightness fields are
 uniforms and bake nothing. The BRDF table (64 x 64, RG16F) is computed once on the CPU.
 
