@@ -436,6 +436,19 @@ pub fn build(b: *std.Build) !void {
         test_hero3d_material.dependOn(&r.step);
     }
 
+    // Needs a window and a GPU: a colour is sRGB as written and the renderer lights with its linear value: a white
+    // floor under a uniform sky or a light has the radiance of the converted colour, read from the HDR target.
+    const test_hero3d_sky = b.step("test-hero3d-sky", "Rendered check of the colour model: sRGB colours, linear lighting (window and GPU)");
+    {
+        const r = b.addRunArtifact(hero3d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--sky-check", "--lockstep" });
+        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_hero3d_sky.dependOn(&r.step);
+    }
+
     // Needs a window and a GPU: ambient occlusion darkens the foot of a wall and not open floor, and
     // fog moves a far block towards its colour and leaves a near one.
     const test_hero3d_fx = b.step("test-hero3d-fx", "Rendered check of ambient occlusion and fog (window and GPU)");
