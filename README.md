@@ -1736,18 +1736,38 @@ for pixel.
 },
 ```
 
-`ssao` rebuilds the view space position and normal of each pixel from the depth (the normal from the
-neighbour that is closer in depth, so it does not bend over an edge) and counts how many of `samples`
-points of a cosine weighted hemisphere of `radius` metres lie behind the depth buffer, each weighted
-by how near its depth is to the pixel's (a point far in front of the surface does not count).
-`intensity` is the exponent of the result and `bias` the depth in metres a point may sink before it
-counts; the bias also grows with the slope of the surface, which a pixel-sized error would otherwise
-darken at grazing angles. The hemisphere is turned by a 4 x 4 pattern. `ssao_blur` averages 5 x 5
-taps, weighting each by how close its depth is to the centre's, so the pattern goes and edges stay.
-Both are `fullscreen` passes with materials (`ssao.material`, `ssao_blur.material`), so their
-settings are fields of the material: `radius`, `intensity`, `bias`, `samples` (1 to 32). They show in
-the Render Graph panel and change live. `sys_camera`, the camera's tan of the half field of view,
-near and far, is filled by the engine; an orthographic camera gives no occlusion.
+`ssao` measures, for each pixel, how much of its hemisphere the visible surface around it hides. It rebuilds the
+view space position of depth texels and the normal of the pixel (from the neighbour on each axis that is closer in
+depth, so it does not bend over an edge; the graph has no normal target). It reads `samples` pairs of depth texels
+on a disk around the pixel (each texel and the one opposite it, the disk turned by a 4 x 4 pattern), `radius` metres
+wide at the pixel's distance. Each texel is a point of the visible surface, and it hides
+`max(0, cos - horizon) * (1 - d^2 / radius^2)` of the hemisphere, with `cos` the angle between the normal and the
+direction to the point and `d` its distance. The four neighbouring texels add the same at a quarter of the range,
+times `detail`, for creases finer than the disk (not across a depth edge). A tap far in front of the pixel counts less,
+so a near object does not leave a halo on what is behind it. The weighted mean times `intensity`, capped at 0.98, is
+the obscurance, and the map holds `(1 - obscurance) ^ power`. The test reads the surface that is seen, not a volume
+behind it, so an 8 cm pole 11 cm from a wall darkens the wall, and a flat surface stays at exactly 1 (`horizon` is the
+cosine below which a point does not occlude). The disk shrinks when the camera is within 1.2 `radius` of the surface
+and towards the screen border, so a crease at the edge of the picture or close to the camera keeps its occlusion; it is
+at most 35% of the picture's height. `ssao_blur` averages 5 x 5 taps, weighting each by how close its depth is to the
+centre's, so the pattern goes and edges stay.
+Both are `fullscreen` passes with materials (`ssao.material`, `ssao_blur.material`), so their settings are fields of
+the material. They show in the Render Graph panel and change live. `sys_camera`, the camera's tan of the half field of
+view, near and far, is filled by the engine; an orthographic camera gives no occlusion.
+
+| `ssao.material` field | Default | Meaning |
+|---|---|---|
+| `radius` | 1.0 | Reach in metres. |
+| `intensity` | 1.75 | Gain on the obscurance before the power. |
+| `power` | 1.5 | Exponent of the result: higher darkens creases more and leaves the open parts alone. |
+| `bias` | 0.01 | Fraction of the distance the pixel is moved towards the camera, so depth rounding does not shade a flat surface. |
+| `samples` | 6 | Pairs of taps per pixel (1 to 16). The cost is linear in it; the pattern and the blur hide the noise. |
+| `horizon` | 0.06 | Cosine under which a point is not an occluder. 0 shades flat surfaces a little at grazing angles. |
+| `detail` | 0.5 | Weight of the four neighbouring texels (0 off). |
+| `fade_from`, `fade_to` | 50, 300 | Distances in metres between which the occlusion fades out. |
+
+`intensity` and `power` replace the single exponent of earlier versions (1.6), and `bias` is now a fraction, not metres.
+A material file from before needs the new fields (a material has to give every parameter of its shader).
 
 Half resolution is the `scale` of the `ao_raw` and `ao` targets (0.5 above, 1 for full size). That is
 the one place the size is set. The pbr shader reads `ao` with a linear sampler, so half size is
@@ -1756,13 +1776,20 @@ bilinear upsampled and can halo a little at silhouettes. A mesh pass that lists 
 only: direct lights, emission and the sky are untouched. Put it on the opaque pass; a blended
 surface would take the occlusion of what is behind it. A disabled `ssao` or `ssao_blur` leaves the
 `ao` target cleared to white (the clear colour in the file), so switching the passes off in the panel
-removes the effect. `--debug=ao` shows the map.
+removes the effect. `--debug=ao` (`Debug.ao`) shows the map itself in the scene colour: occlusion 1 is white 255. The sky
+is not drawn, and the tonemap, exposure, vignette and the temporal pass pass it through (a pass reads `sys_debug`, the
+number of the debug view, to step aside; FSR2 and the render scale filters still act on it).
+
+Combined with the other ambient terms: the map multiplies the ambient and image based light, the light of SDFGI too, and
+the specular ambient. With the `ssil` stage on, the diffuse ambient takes the smaller of the map and the stage's
+openness (the stage's own occlusion), as before.
 
 With MSAA the depth cannot be read, so the passes read their own single-sample `depth_ao`, written
 by a second `depth_prepass` (`ssao_depth`). That is the cost: the scene's vertices are drawn once
 more, without pixel work, plus a half size `ssao` and `ssao_blur`. On an M4 hero3d (ReleaseFast,
-1280 x 900, 4x MSAA) the GPU time goes from 3.87 ms to 4.32 ms. Without MSAA, or in a game that
-has a single-sample depth already, the prepass can be left out and `ssao` can read the scene's.
+1280 x 900, 4x MSAA) the passes cost about 0.3 ms of the 7.5 ms frame, the same as the 16-point volume test
+they replaced (a busy machine: the runs vary by 0.3 ms). Without MSAA, or in a game that has a single-sample depth
+already, the prepass can be left out and `ssao` can read the scene's.
 
 **Fog.** Fields of the `Environment` component (`fog` and the `fog_*` fields), shown in the Inspector
 when `fog` is on:
@@ -2096,8 +2123,9 @@ cascades reach, and the sky's light still comes in wherever rays leave the room.
 whose `Environment` has `sdfgi` off (the default) and a scene without an `Environment` render as before, pixel for
 pixel.
 
-SDFGI light is not multiplied by SSAO (its dither showed as a grid in the light); the contact shading that SSAO would add
-to it waits for issue 043.
+SDFGI's diffuse light is multiplied by the ambient occlusion map like the sky's ambient light: the contact shading at
+joints and under objects that the probes are too coarse for. The map has no grid in it (a flat surface is exactly 1 and
+the 4 x 4 pattern is blurred away), so it does not show in the light.
 
 ```zig
 .{ .name = "sdfgi", .kind = .{ .scene3d = .{ .stage = .sdfgi } } },   // before the opaque pass
