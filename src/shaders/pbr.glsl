@@ -69,7 +69,9 @@ void main() {
 }
 @end
 
-@fs fs
+// The fragment shader is a block so that the program with the roughness limiter is a separate compile of it: the
+// program without it holds no trace of it.
+@block fs_body
 layout(binding=2) uniform sys_fs_frame {
     vec4 cam_pos;          // xyz eye, w = 1 when render targets have their origin top left
     vec4 viewport;         // width, height, 1 / width, 1 / height of the target
@@ -107,6 +109,7 @@ layout(binding=2) uniform sys_fs_frame {
     vec4 gi_f;             // cells of a cascade in x, y and z, cell columns of its slice atlas
     vec4 gi_g;             // first row of the visibility of the cells in the probe image, rows of a cascade of it
     vec4 gi_cas[8];        // per cascade: lattice of its first probe, metres per cell
+    vec4 rough_limit;      // roughness limiter: 1 when on, amount, limit, 0
 };
 layout(binding=3) uniform fs_material {
     vec4 base_color;       // @color
@@ -543,6 +546,17 @@ void main() {
     nt.xy *= normal_scale;
     N = normalize(mat3(T, B, N) * nt);
     if (!gl_FrontFacing) N = -N;
+#ifdef ROUGHNESS_LIMITER
+    {
+        // Specular antialiasing: the more the normal changes across a pixel, the wider the highlight the pixel must
+        // show. Adds the variance of the normal to the squared roughness (Tokuyoshi and Kaplanyan 2019).
+        vec3 dndx = dFdx(N);
+        vec3 dndy = dFdy(N);
+        float variance = rough_limit.y * (dot(dndx, dndx) + dot(dndy, dndy));
+        float widen = min(2.0 * variance, rough_limit.z);
+        rough = sqrt(min(1.0, rough * rough + widen));
+    }
+#endif
     vec3 V = normalize(cam_pos.xyz - v_pos);
     float nv = max(dot(N, V), 1e-4);
     vec3 f0 = mix(vec3(0.04), albedo, metal);
@@ -742,5 +756,16 @@ void main() {
 }
 @end
 
+@fs fs
+@include_block fs_body
+@end
+
+@fs fs_limiter
+#define ROUGHNESS_LIMITER 1
+@include_block fs_body
+@end
+
 @program pbr vs_static fs
 @program pbr_skinned vs_skinned fs
+@program pbr_limiter vs_static fs_limiter
+@program pbr_skinned_limiter vs_skinned fs_limiter
