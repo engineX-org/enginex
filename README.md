@@ -1741,6 +1741,8 @@ props, 86 point and spot lights, a sun with cascaded shadows, spot shadows and p
   the texel size at the fragment's distance. `--no-point-shadows` (`r3d.env.point_shadows`) turns them off
   to compare. Counters: `r3d.point_lights`, `r3d.point_faces`, `r3d.point_draws`. Not done: caching the
   faces of lights that do not move, soft edges beyond the 3 x 3 PCF.
+- Draw distance: a range of distances per `MeshRenderer`, with a dither fade, and a per-mesh shadow distance (see
+  "Draw distance").
 - Sky and image based lighting: an `Environment` component and a `sky` stage in the render graph (see
   "Sky, ambient light and reflections").
 - Screen space ambient occlusion and distance fog (see "Ambient occlusion and fog").
@@ -1772,6 +1774,56 @@ uniform scale. The editor opens 3D scenes (see "The 3D Scene view"). A tab with 
 game camera, such as a prefab, does not tick the simulation. The Game view
 draws from a camera at the origin and shows little. The Scene view draws the
 tab from the editor camera.
+
+### Draw distance
+
+A `MeshRenderer` can be drawn only within a range of distances from the camera, and can stop casting shadows at a
+distance. Without these fields set nothing changes: a frame is drawn as before, byte for byte.
+
+```zig
+.MeshRenderer = .{
+    .mesh = "props/tree.glb",
+    .visibility_range_end = 80,
+    .visibility_range_end_margin = 10,
+    .visibility_range_fade_mode = .self,
+    .shadow_distance = 30,
+},
+```
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `visibility_range_begin` | 0 | Metres from the camera to the centre of the mesh's bounds from which it is drawn. |
+| `visibility_range_end` | 0 | Metres past which it is not drawn. 0 is no limit. |
+| `visibility_range_begin_margin` | 0 | Fade in over this many metres past the begin. |
+| `visibility_range_end_margin` | 0 | Fade out over this many metres before the end. |
+| `visibility_range_fade_mode` | `.disabled` | `.disabled`, `.self` or `.dependencies`. |
+| `visibility_parent` | none | An entity with `.dependencies` whose fade this mesh follows. |
+| `shadow_distance` | 0 | Metres past which it casts no shadow. 0 is no limit. |
+| `shadow_distance_margin` | 2 | The shadow fades out over this many metres before `shadow_distance`. |
+
+- `.disabled`: drawn or not. A margin is hysteresis: a hidden mesh comes back only that far inside the range,
+  a shown one stays that far outside it, so a camera resting on a limit does not flicker.
+- `.self`: the mesh fades itself over the margins.
+- `.dependencies`: the mesh itself is drawn or not as with `.disabled`. The meshes that name it as their
+  `visibility_parent` fade by what its fade leaves: gone while it is solid, whole when it is out of range.
+  Give a far proxy of a group `.dependencies` and make the detailed meshes of the group its dependents, and the
+  detail crosses over to the proxy without a hole.
+- A mesh outside its range casts no shadow. Inside it, `shadow_distance` limits the shadow alone.
+- The camera's `far` plane still applies, and `Environment` SDFGI ignores the range: a static mesh stays in the
+  field whether it is drawn or not.
+
+How a fade is drawn: the pixel shaders keep a share of the mesh's pixels by an 8 x 8 ordered pattern fixed on the
+screen (and on the shadow map), so a fade is 64 steps with no extra pass and no sorting. Without temporal antialiasing the pattern shows as a fine
+screen door; with it the pattern averages out. A mesh in a fade is its own draw, so a few fading meshes cost a few
+more draws. The depth prepass, the velocity pass, the reflection pass and the shadow maps dither with the same
+weight, so ambient occlusion, motion vectors and shadows agree with the picture.
+
+Counters: `Stats.range_culled` (meshes kept out by the range), `Stats.faded` (meshes in a fade) and
+`Stats.shadow_culled` (shadows dropped by the distance); the profiler has `r3d.range_culled` and `r3d.faded`.
+`hero3d --distance-field=<n>` spawns an n x n field of props to measure it, with `--draw-distance=<m>`,
+`--draw-fade=<m>` and `--shadow-distance=<m>`. `--distance-check` (build step `test-hero3d-distance`) backs a
+camera away through a fade and compares every 16 x 16 block of a frame series with the mix of the picture with and
+without the mesh.
 
 ### Colours
 
