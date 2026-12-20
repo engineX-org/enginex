@@ -49,6 +49,10 @@ pub const Prim = struct {
     views: [4]sg.View,
     /// What a draw without a material of its own uses instead of the factors and the emissive texture above.
     bare: Bare,
+    /// Linear average colour of the base colour texture (white without one, or without a GPU) and of the
+    /// emissive texture (black without one), which SDFGI uses for the colour of a mesh.
+    base_average: [3]f32 = .{ 1, 1, 1 },
+    emissive_average: [3]f32 = .{ 0, 0, 0 },
 };
 
 /// The surface of a `Prim` as a draw without a material of its own shows it.
@@ -260,9 +264,22 @@ fn buildPrims(a: *Asset) LoadError!void {
                     .roughness = bare.roughness,
                     .emissive_view = if (a.has_gpu) imageView(a, mt.emissive_image, true, 3) else .{},
                 },
+                .base_average = imageAverage(a, mt.base_color_image) orelse .{ 1, 1, 1 },
+                .emissive_average = imageAverage(a, mt.emissive_image) orelse .{ 0, 0, 0 },
             };
         }
     }
+}
+
+/// The average colour of an sRGB image, in linear light: its last mip, the one texel of the chain. Null
+/// without the image or while it is not decoded.
+fn imageAverage(a: *const Asset, image: u32) ?[3]f32 {
+    if (image == model_mod.none or image >= a.pre.len) return null;
+    const mp = a.pre[image] orelse return null;
+    const px = mp.data[mp.data.len - 4 ..];
+    var out: [3]f32 = undefined;
+    for (0..3) |i| out[i] = std.math.pow(f32, @as(f32, @floatFromInt(px[i])) / 255.0, 2.2);
+    return out;
 }
 
 fn imageView(a: *Asset, image: u32, srgb: bool, slot: usize) sg.View {

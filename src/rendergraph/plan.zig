@@ -738,7 +738,7 @@ pub fn compile(
             .scene3d => |sp| {
                 const needs_color = sp.stage == .opaque_pass or sp.stage == .transparent_pass or sp.stage == .sky or sp.stage == .velocity or sp.stage == .ssr or sp.stage == .ssil;
                 const needs_material = sp.stage == .opaque_pass or sp.stage == .transparent_pass;
-                const needs_depth = sp.stage != .light_binning and sp.stage != .volumetric_fog and sp.stage != .ssr and sp.stage != .ssil;
+                const needs_depth = sp.stage != .light_binning and sp.stage != .volumetric_fog and sp.stage != .ssr and sp.stage != .ssil and sp.stage != .sdfgi;
                 if (!needs_color and sp.color.len > 0) c.bad("stage {s} draws no colour: remove 'color'", .{@tagName(sp.stage)});
                 if (!needs_depth and sp.depth.len > 0) c.bad("stage {s} draws no depth: remove 'depth'", .{@tagName(sp.stage)});
                 if (sp.reads.len > max_reads) c.bad("at most {d} 'reads'", .{max_reads});
@@ -764,6 +764,8 @@ pub fn compile(
                 if (sp.stage == .volumetric_fog and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage volumetric_fog draws no meshes: remove 'material'", .{});
                 if (sp.stage == .ssr and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage ssr draws with its own shader: remove 'material'", .{});
                 if (sp.stage == .ssil and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage ssil draws no meshes: remove 'material'", .{});
+                if (sp.stage == .sdfgi and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage sdfgi draws no meshes: remove 'material'", .{});
+                if (sp.stage == .sdfgi and sp.reads.len > 0) c.bad("stage sdfgi reads nothing: remove 'reads'", .{});
                 if (sp.stage == .velocity and sp.reads.len > 0) c.bad("stage velocity reads nothing: remove 'reads'", .{});
                 if (needs_material) {
                     _ = c.meshMaterial(reg, "material", sp.material);
@@ -1106,6 +1108,11 @@ pub fn compile(
         if (st.output != 0 or st.data != .scene3d or st.data.scene3d.stage != .volumetric_fog or compute) continue;
         const vp = graph.passes[st.pass];
         if (vp.enabled) try warns.append(a, try std.fmt.allocPrint(a, "pass '{s}': volumetric fog needs compute shaders, which this graphics backend or context does not have: the stage is skipped and the Environment's distance fog is used instead", .{vp.name}));
+    }
+    for (steps) |st| {
+        if (st.output != 0 or st.data != .scene3d or st.data.scene3d.stage != .sdfgi or compute) continue;
+        const gp = graph.passes[st.pass];
+        if (gp.enabled) try warns.append(a, try std.fmt.allocPrint(a, "pass '{s}': SDFGI needs compute shaders, which this graphics backend or context does not have: the stage is skipped and the meshes keep the sky's ambient light", .{gp.name}));
     }
     var has_sky = false;
     for (steps) |st| if (st.output == 0 and st.data == .scene3d and st.data.scene3d.stage == .sky) {

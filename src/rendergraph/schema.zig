@@ -155,6 +155,15 @@ pub const Stage3D = enum {
     /// light and occlude the environment's ambient light with the openness. Off in the graph, or with
     /// `Environment.ssil` off, the stage draws nothing and the opaque pass lights as before.
     ssil,
+    /// Signed distance field global illumination of the `Environment` (`sdfgi`, see `r3d/sdfgi.zig`): voxelises
+    /// the meshes whose `gi_mode` is `.static` into nested camera centred grids, builds a distance field of
+    /// each, lights the voxels with the sun and the lights and traces probes through the field. The opaque
+    /// and transparent passes after it read the probes for their ambient diffuse light and part of their
+    /// ambient reflections. The stage has no `color`, `depth`, `reads` or `material`; put it before
+    /// `opaque_pass`. Needs compute shaders and storage images: without them the stage is skipped with a
+    /// warning and the ambient light stays the sky's (and the `ssil` stage's, when there is one). A graph
+    /// without it, or with `Environment.sdfgi` off, renders as before.
+    sdfgi,
     /// Screen space motion of the opaque meshes (and of the sky, from the camera alone) into `color`,
     /// a single-sample `rg16f` target, with its own single-sample `depth` that it clears and fills. The
     /// value is the clip space position of the pixel this frame minus where the same surface point was in

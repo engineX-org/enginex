@@ -78,6 +78,8 @@ pub const Feature = enum {
     ssr,
     /// The `ssil` stage before the opaque pass, which reads its target, with a single-sample depth for it.
     ssil,
+    /// The `sdfgi` stage before the opaque pass.
+    sdfgi,
 };
 
 pub const Error = error{
@@ -269,6 +271,11 @@ fn findSsr(h: *const Host) ?usize {
     return null;
 }
 
+fn findSdfgi(h: *const Host) ?usize {
+    for (h.parsed.graph.passes, 0..) |p, i| if (p.kind == .scene3d and p.kind.scene3d.stage == .sdfgi) return i;
+    return null;
+}
+
 fn findSsil(h: *const Host) ?usize {
     for (h.parsed.graph.passes, 0..) |p, i| if (p.kind == .scene3d and p.kind.scene3d.stage == .ssil) return i;
     return null;
@@ -302,6 +309,7 @@ pub fn has(h: *const Host, f: Feature) bool {
         .volumetric_fog => findVolfog(h) != null,
         .ssr => findSsr(h) != null,
         .ssil => findSsil(h) != null,
+        .sdfgi => findSdfgi(h) != null,
     };
 }
 
@@ -312,6 +320,9 @@ const volfog_needs_compute = "volumetric fog needs compute shaders (OpenGL 4.1 h
 const volfog_needs_stage = "this graph has no volumetric_fog stage: add it to the graph first";
 const volfog_needs_opaque = "this graph has no 3D scene (a scene3d pass with stage .opaque_pass) to put the volumetric_fog stage before";
 const ssr_needs_stage = "this graph has no ssr stage: add it to the graph first";
+const sdfgi_needs_compute = "SDFGI needs compute shaders (OpenGL 4.1 has none)";
+const sdfgi_needs_stage = "this graph has no sdfgi stage: add it to the graph first";
+const sdfgi_needs_opaque = "this graph has no 3D scene (a scene3d pass with stage .opaque_pass) to put the sdfgi stage before";
 const ssil_needs_stage = "this graph has no ssil stage: add it to the graph first";
 const volfog_needs_opaque_for_ssil = "this graph has no 3D scene (a scene3d pass with stage .opaque_pass) to put the ssil stage before";
 const own_depth_name = "ssil_depth";
@@ -762,6 +773,32 @@ pub fn setVolumetricFog(h: *Host, on: bool) Error!void {
     _ = h.setEnabled(i, on);
 }
 
+// ------------------------------------------------------------------------------ sdfgi
+
+/// Null when `setSdfgi(h, true)` works now, else why not.
+pub fn sdfgiAvailability(h: *const Host) ?[]const u8 {
+    if (!profile.has3d) return only_3d;
+    if (findSdfgi(h) == null) return sdfgi_needs_stage;
+    if (!plan_mod.has_compute) return sdfgi_needs_compute;
+    return null;
+}
+
+/// Whether the graph's `sdfgi` stage is on. The `Environment` of the scene still has to ask for it.
+pub fn sdfgi(h: *const Host) bool {
+    return passOn(h, findSdfgi(h));
+}
+
+/// Switches the `sdfgi` stage. Turning it on is refused (`error.Unavailable`, the reason in `h.diag`) when
+/// the graph has no such stage or the device has no compute shaders; turning it off never is.
+pub fn setSdfgi(h: *Host, on: bool) Error!void {
+    const i = findSdfgi(h) orelse {
+        if (!on) return;
+        return fail(h, sdfgiAvailability(h).?);
+    };
+    if (on) if (sdfgiAvailability(h)) |why| return fail(h, why);
+    _ = h.setEnabled(i, on);
+}
+
 const taa_material_name = "materials/taa.material";
 const taa_material =
     \\.{
@@ -939,6 +976,11 @@ pub fn canAdd(h: *Host, f: Feature) ?[]const u8 {
                 if (findOpaque(h) == null) return volfog_needs_opaque;
                 return null;
             }
+            if (f == .sdfgi) {
+                if (!plan_mod.has_compute) return sdfgi_needs_compute;
+                if (findOpaque(h) == null) return sdfgi_needs_opaque;
+                return null;
+            }
             if (f == .ssil) {
                 const oi = findOpaque(h) orelse return volfog_needs_opaque_for_ssil;
                 const op = h.parsed.graph.passes[oi].kind.scene3d;
@@ -1016,6 +1058,7 @@ pub fn addToGraph(h: *Host, f: Feature) AddError!void {
         .volumetric_fog => try buildVolfog(&b),
         .ssr => try buildSsr(&b),
         .ssil => try buildSsil(&b),
+        .sdfgi => try buildSdfgi(&b),
     }
     try b.commit();
 }
@@ -1113,6 +1156,17 @@ fn buildVolfog(b: *Builder) AddError!void {
         .enabled = false,
         .note = "Light scattered by the Environment's volumetric fog and the FogVolumes, on a grid of cells along the view. Off: the distance fog. Needs compute shaders.",
         .kind = .{ .scene3d = .{ .stage = .volumetric_fog, .reads = reads.items } },
+    });
+}
+
+/// The `sdfgi` stage in front of the opaque pass, off until `setSdfgi`.
+fn buildSdfgi(b: *Builder) AddError!void {
+    const oi = findOpaque(b.h).?;
+    try b.insertPass(oi, .{
+        .name = "sdfgi",
+        .enabled = false,
+        .note = "Signed distance field global illumination of the Environment (its sdfgi switch): bounce light and rough reflections from the static meshes, at any distance and off screen. Off: the sky's ambient light. Needs compute shaders.",
+        .kind = .{ .scene3d = .{ .stage = .sdfgi } },
     });
 }
 

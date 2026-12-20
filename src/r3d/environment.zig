@@ -156,6 +156,34 @@ pub const Environment = struct {
     /// Computes the light at half the size of the picture and upsamples it.
     ssil_half_resolution: bool = false,
 
+    /// Signed distance field global illumination in a graph with an `sdfgi` stage (see `sdfgi.zig`):
+    /// light bounces between the meshes whose `gi_mode` is `.static`, at any distance and off screen, and
+    /// replaces the ambient diffuse light and part of the ambient reflections. Needs compute shaders and
+    /// the `sky` stage.
+    sdfgi: bool = false,
+    /// Nested grids around the camera, 1 to 8; each covers twice the extent of the one before.
+    sdfgi_cascades: u32 = 4,
+    /// Metres per cell of the finest cascade.
+    sdfgi_min_cell_size: f32 = 0.2,
+    /// Vertical size of a cascade relative to its horizontal size, 0.5 to 1.
+    sdfgi_y_scale: f32 = 0.75,
+    /// Weighs a probe by whether it sees the point it lights, which keeps light from leaking through walls.
+    sdfgi_use_occlusion: bool = true,
+    /// Light the sky gives the scene. Off for an interior that the sky does not reach.
+    sdfgi_read_sky_light: bool = true,
+    /// 0 to 4: how much of the light that reaches a surface bounces on. Above 1 an enclosed room brightens.
+    sdfgi_bounce_feedback: f32 = 0.5,
+    /// Scales the light the probes give.
+    sdfgi_energy: f32 = 1,
+    /// Cells a lit point moves along its normal before the probes are read.
+    sdfgi_normal_bias: f32 = 2.5,
+    /// Rounds of probe updates that run in the first frame of a cascade that starts from nothing (the first frame with SDFGI
+    /// on, a reset, a jump of the camera farther than the cascade is wide), so that the light is settled when it first shows.
+    /// 0 spreads the work over the following frames instead; a game can pay for it behind a loading screen.
+    sdfgi_warmup_sweeps: u32 = 32,
+    /// Probes per cascade and frame whose light is traced again.
+    sdfgi_probe_updates: u32 = 4096,
+
     pub const scene_hints = .{
         .energy = .{ .min = 0, .max = 8, .step = 0.02 },
         .zenith = .{ .when = .{ .sky = .{.procedural} } },
@@ -188,6 +216,16 @@ pub const Environment = struct {
         .ssil_sharpness = .{ .min = 0, .max = 1, .step = 0.005, .when = .{ .ssil = .{true} } },
         .ssil_normal_rejection = .{ .min = 0, .max = 8, .step = 0.05, .when = .{ .ssil = .{true} } },
         .ssil_half_resolution = .{ .when = .{ .ssil = .{true} } },
+        .sdfgi_cascades = .{ .min = 1, .max = 8, .step = 1, .when = .{ .sdfgi = .{true} } },
+        .sdfgi_min_cell_size = .{ .min = 0.02, .max = 4, .step = 0.01, .when = .{ .sdfgi = .{true} } },
+        .sdfgi_y_scale = .{ .min = 0.5, .max = 1, .step = 0.05, .when = .{ .sdfgi = .{true} } },
+        .sdfgi_use_occlusion = .{ .when = .{ .sdfgi = .{true} } },
+        .sdfgi_read_sky_light = .{ .when = .{ .sdfgi = .{true} } },
+        .sdfgi_bounce_feedback = .{ .min = 0, .max = 4, .step = 0.01, .when = .{ .sdfgi = .{true} } },
+        .sdfgi_energy = .{ .min = 0, .max = 8, .step = 0.02, .when = .{ .sdfgi = .{true} } },
+        .sdfgi_normal_bias = .{ .min = 0, .max = 4, .step = 0.05, .when = .{ .sdfgi = .{true} } },
+        .sdfgi_warmup_sweeps = .{ .min = 0, .max = 64, .step = 1, .when = .{ .sdfgi = .{true} } },
+        .sdfgi_probe_updates = .{ .min = 8, .max = 4096, .step = 8, .when = .{ .sdfgi = .{true} } },
         .volumetric_fog_density = .{ .min = 0, .max = 2, .step = 0.001, .when = .{ .volumetric_fog = .{true} } },
         .volumetric_fog_albedo = .{ .when = .{ .volumetric_fog = .{true} } },
         .volumetric_fog_emission = .{ .when = .{ .volumetric_fog = .{true} } },
