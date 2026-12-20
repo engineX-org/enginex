@@ -1,0 +1,260 @@
+// The room of `--sdfgi` and `--sdfgi-check`: a closed room 8 x 6 x 3 m with a red wall on the left and a green one on
+// the right, a skylight in the ceiling that the sun shines through, a lamp on the floor at the back and a block on the
+// floor. A partition and its side close off a corner of the room with a second lamp in it. `crate` and `beacon` are
+// meshes that the check moves
+// in and out. The walls are 0.4 m thick, so that the voxels of their two faces do not meet.
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 2,
+            .name = "hero",
+            .prefab = "prefabs/hero.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 200, 0, 200 } },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "orbit camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 1.6, -0.3 } },
+                .Camera3D = .{ .fov_deg = 50, .far = 160, .priority = 1 },
+                .ThirdPersonOrbit = .{ .target = 9, .pivot_offset = .{ 0, 0, 0 }, .pitch = 0.04, .distance = 3, .collision_radius = 0.05 },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "first person camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 1.6, 3 } },
+                .Camera3D = .{ .fov_deg = 50, .far = 160, .priority = 2, .enabled = false },
+                .FirstPerson = .{ .target = 9, .eye_offset = .{ 2.0, 0.2, 2.8 } },
+            },
+        },
+        .{
+            .id = 6,
+            .name = "environment",
+            .components = .{
+                .Environment = .{
+                    .zenith = "3d6fb8",
+                    .horizon = "9bb7d6",
+                    .ground = "3a3d44",
+                    .sun_size_deg = 0,
+                    .energy = 0.8,
+                    .ambient = .sky,
+                    .reflections = true,
+                    .sdfgi_bounce_feedback = 1,
+                    .sdfgi = true,
+                },
+            },
+        },
+        .{
+            .id = 8,
+            .name = "sun",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot = .{ -0.33716, 0.57992, 0, 0.74163 } },
+                .DirectionalLight = .{ .color = "fff1dc", .intensity = 24, .shadow_distance = 60 },
+            },
+        },
+        .{
+            .id = 9,
+            .name = "focus",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 1.6, -5.4 } },
+            },
+        },
+        .{
+            .id = 21,
+            .name = "ground",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, -1.2, -3 }, .scale = .{ 60, 0.6, 60 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/sdfgi_ground.material" },
+            },
+        },
+        .{
+            .id = 22,
+            .name = "floor",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, -0.4, -3 }, .scale = .{ 8.8, 0.4, 6.8 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/sdfgi_floor.material" },
+            },
+        },
+        .{
+            .id = 23,
+            .name = "ceiling back",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 3, -5.2 }, .scale = .{ 8.8, 0.4, 2.4 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/sdfgi_white.material" },
+            },
+        },
+        .{
+            .id = 24,
+            .name = "ceiling front",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 3, -0.8 }, .scale = .{ 8.8, 0.4, 2.4 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/sdfgi_white.material" },
+            },
+        },
+        .{
+            .id = 25,
+            .name = "ceiling left",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -2.7, 3, -3.0 }, .scale = .{ 3.4, 0.4, 2.0 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/sdfgi_white.material" },
+            },
+        },
+        .{
+            .id = 26,
+            .name = "ceiling right",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 2.7, 3, -3.0 }, .scale = .{ 3.4, 0.4, 2.0 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/sdfgi_white.material" },
+            },
+        },
+        .{
+            .id = 27,
+            .name = "back wall",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 0, -6.2 }, .scale = .{ 8.8, 3, 0.4 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/sdfgi_white.material" },
+            },
+        },
+        .{
+            .id = 28,
+            .name = "front wall",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 0, 0.2 }, .scale = .{ 8.8, 3, 0.4 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/sdfgi_white.material" },
+            },
+        },
+        .{
+            .id = 29,
+            .name = "red wall",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -4.2, 0, -3 }, .scale = .{ 0.4, 3, 6.8 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/sdfgi_red.material" },
+            },
+        },
+        .{
+            .id = 30,
+            .name = "green wall",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 4.2, 0, -3 }, .scale = .{ 0.4, 3, 6.8 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/sdfgi_green.material" },
+            },
+        },
+        .{
+            .id = 32,
+            .name = "block",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 2.4, 0, -0.9 }, .scale = .{ 0.9, 0.9, 0.9 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/sdfgi_white.material" },
+            },
+        },
+        .{
+            .id = 33,
+            .name = "partition",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -3.1, 0, -4.4 }, .scale = .{ 1.8, 3, 0.2 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/sdfgi_white.material" },
+            },
+        },
+        .{
+            .id = 34,
+            .name = "beacon",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0.4, -100, -5.5 }, .scale = .{ 0.4, 0.4, 0.4 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/sdfgi_beacon.material", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 35,
+            .name = "crate",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 1.5, -100, -4.6 }, .scale = .{ 1.2, 1.2, 1.2 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/sdfgi_glow.material" },
+            },
+        },
+        .{
+            .id = 70,
+            .name = "lamp",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 1.4, 0, -5.5 }, .scale = .{ 0.5, 0.5, 0.5 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/sdfgi_glow.material", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 71,
+            .name = "vault lamp",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -3.0, 0, -5.4 }, .scale = .{ 0.5, 0.5, 0.5 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/sdfgi_glow.material", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 72,
+            .name = "partition side",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -2.0, 0, -5.3 }, .scale = .{ 0.4, 3, 1.4 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/sdfgi_white.material" },
+            },
+        },
+        .{
+            .id = 80,
+            .name = "box floor",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 300.07, -2.27, 300.11 }, .scale = .{ 4.8, 0.4, 4.8 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/sdfgi_box_wall.material" },
+            },
+        },
+        .{
+            .id = 81,
+            .name = "box ceiling",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 300.07, 2.13, 300.11 }, .scale = .{ 4.8, 0.4, 4.8 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/sdfgi_box_wall.material" },
+            },
+        },
+        .{
+            .id = 82,
+            .name = "box left",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 297.87, -1.87, 300.11 }, .scale = .{ 0.4, 4.0, 4.8 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/sdfgi_box_wall.material" },
+            },
+        },
+        .{
+            .id = 83,
+            .name = "box right",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 302.27, -1.87, 300.11 }, .scale = .{ 0.4, 4.0, 4.8 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/sdfgi_box_wall.material" },
+            },
+        },
+        .{
+            .id = 84,
+            .name = "box back",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 300.07, -1.87, 297.91 }, .scale = .{ 4.0, 4.0, 0.4 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/sdfgi_box_wall.material" },
+            },
+        },
+        .{
+            .id = 85,
+            .name = "box front",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 300.07, -1.87, 302.31 }, .scale = .{ 4.0, 4.0, 0.4 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/sdfgi_box_wall.material" },
+            },
+        },
+        .{
+            .id = 86,
+            .name = "box lamp",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 300.07, -1.57, 299.81 }, .scale = .{ 0.4, 0.4, 0.4 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/sdfgi_box_lamp.material", .cast_shadows = false },
+            },
+        },
+    },
+}
