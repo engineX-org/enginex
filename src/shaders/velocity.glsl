@@ -81,6 +81,29 @@ void main() {
 }
 @end
 
+@fs fs_fade
+layout(binding=3) uniform sys_fs_fade {
+    vec4 fade;             // x: the share of the mesh that is drawn
+};
+in vec3 v_cur;
+in vec3 v_prev;
+out vec4 frag_color;
+// The 8 x 8 ordered dither of a fade: a threshold in (0, 1) for the pixel at `p` (`distance.zig`).
+float fade_threshold(vec2 p) {
+    ivec2 i = ivec2(p) & 7;
+    int x = i.x ^ i.y;
+    int y = i.y;
+    int b = ((y & 1) << 5) | ((x & 1) << 4) | ((y & 2) << 2) | ((x & 2) << 1) | ((y & 4) >> 1) | ((x & 4) >> 2);
+    return (float(b) + 0.5) / 64.0;
+}
+void main() {
+    if (fade.x <= fade_threshold(gl_FragCoord.xy)) discard;
+    vec2 a = v_cur.xy / v_cur.z;
+    vec2 b = v_prev.z > 1e-5 ? v_prev.xy / v_prev.z : a;
+    frag_color = vec4((a - b) * 0.5, 0.0, 1.0);
+}
+@end
+
 @vs vs_sky
 layout(location=0) in vec2 pos;
 out vec2 v_ndc;
@@ -107,4 +130,6 @@ void main() {
 
 @program velocity_static vs_static fs
 @program velocity_skinned vs_skinned fs
+@program velocity_static_fade vs_static fs_fade
+@program velocity_skinned_fade vs_skinned fs_fade
 @program velocity_sky vs_sky fs_sky

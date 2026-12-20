@@ -1416,7 +1416,7 @@ const vulkan_desc: sg.VulkanDesc = .{ .transient_staging_buffer_size = 128 * 102
 
 pub fn init(src: GraphSource) void {
     if (headless) return;
-    sg.setup(.{ .environment = sglue.environment(), .logger = .{ .func = sokol.log.func }, .uniform_buffer_size = 4 * 1024 * 1024, .view_pool_size = 2048, .image_pool_size = 1024, .shader_pool_size = 256, .vulkan = vulkan_desc });
+    sg.setup(.{ .environment = sglue.environment(), .logger = .{ .func = sokol.log.func }, .uniform_buffer_size = 4 * 1024 * 1024, .view_pool_size = 2048, .image_pool_size = 1024, .shader_pool_size = 256, .pipeline_pool_size = 256, .vulkan = vulkan_desc });
     const white = [4]u8{ 255, 255, 255, 255 };
     white_tex = textureFromPixels(1, 1, &white, .RGBA8);
     smp_clamp = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });

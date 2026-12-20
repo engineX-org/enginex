@@ -44,5 +44,25 @@ void main() {
 }
 @end
 
+// A mesh in the middle of a fade (`distance.zig`): the pixels the pixel shader of the colour pass draws.
+@fs fs_fade
+layout(binding=2) uniform sys_fs_fade {
+    vec4 fade;             // x: the share of the mesh that is drawn
+};
+// The 8 x 8 ordered dither of a fade: a threshold in (0, 1) for the pixel at `p` (`distance.zig`).
+float fade_threshold(vec2 p) {
+    ivec2 i = ivec2(p) & 7;
+    int x = i.x ^ i.y;
+    int y = i.y;
+    int b = ((y & 1) << 5) | ((x & 1) << 4) | ((y & 2) << 2) | ((x & 2) << 1) | ((y & 4) >> 1) | ((x & 4) >> 2);
+    return (float(b) + 0.5) / 64.0;
+}
+void main() {
+    if (fade.x <= fade_threshold(gl_FragCoord.xy)) discard;
+}
+@end
+
 @program depth_static vs_static fs
 @program depth_skinned vs_skinned fs
+@program depth_static_fade vs_static fs_fade
+@program depth_skinned_fade vs_skinned fs_fade
