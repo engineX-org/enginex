@@ -643,9 +643,6 @@ pub const Check = struct {
                     self.fail("setScreenSpaceIndirectLighting: {s}", .{@errorName(err)});
                 };
                 setSsil(sim, true);
-                // The stage shows nothing until its history is reset (a camera cut does it): switching it on in a still view
-                // needs the reset.
-                r3d.render.resetHistory();
             },
             T.j_on => self.shot(.j_on),
             T.end => return self.evaluate(),
