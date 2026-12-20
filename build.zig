@@ -29,6 +29,7 @@ const examples = struct {
     const split_demo: Example = .{ .name = "split-demo", .dir = "split_demo", .profile = .@"2d", .assets = false };
     const lights2d: Example = .{ .name = "lights2d", .dir = "lights2d", .profile = .@"2d", .assets = false };
     const mesh2d: Example = .{ .name = "mesh2d", .dir = "mesh2d", .profile = .@"2d", .assets = false };
+    const culling2d: Example = .{ .name = "culling2d", .dir = "culling2d", .profile = .@"2d", .assets = false };
 };
 
 /// One example through the same helper a user's game calls. The repository root is the working
@@ -123,7 +124,7 @@ pub fn build(b: *std.Build) !void {
         // compiles sokol's Vulkan C for Windows.
         if (flags.vulkan and t.result.os.tag == .windows) continue;
         const linux = t.result.os.tag == .linux;
-        const checked = [_]Example{ examples.courier, examples.boids, examples.hero3d, examples.physics3d, examples.lights2d, examples.mesh2d };
+        const checked = [_]Example{ examples.courier, examples.boids, examples.hero3d, examples.physics3d, examples.lights2d, examples.mesh2d, examples.culling2d };
         for (checked) |ex| {
             const name = b.fmt("{s}_{s}", .{ ex.name, triple });
             const opts: game_build.GameOptions = .{
@@ -313,6 +314,22 @@ pub fn build(b: *std.Build) !void {
         r.has_side_effects = true;
         r.expectExitCode(0);
         test_mesh2d.dependOn(&r.step);
+    }
+
+    // Canvas culling (examples/culling2d): `test-culling2d` needs a window and a GPU. It draws a big world through one
+    // camera, a zoomed camera and two cameras side by side, with and without culling, and compares the screenshots byte
+    // for byte.
+    const culling2d = addExample(b, examples.culling2d, target, optimize, .{});
+    b.installArtifact(culling2d.exe);
+    b.step("culling2d", "Run the canvas culling example (window)").dependOn(culling2d.run_step);
+    const test_culling2d = b.step("test-culling2d", "Rendered check of 2D culling (window and GPU)");
+    {
+        const r = b.addRunArtifact(culling2d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--check", "--lockstep" });
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_culling2d.dependOn(&r.step);
     }
 
     // Boids example (examples/boids): a large flocking sim on the ECS.

@@ -1,0 +1,295 @@
+//! The scenes of the culling2d example: a big 2D world drawn through the cameras of one or two outputs,
+//! with parallax plates in screen space, rotated and scaled sprites, meshes, polygons, additive halos
+//! and soft lights with shadows. Every camera has items around the edge of its view (some just
+//! inside, some just outside), and lights and shadow casters outside the view that reach into it, so
+//! a wrong cull shows as a changed picture.
+const std = @import("std");
+const e = @import("enginex");
+
+const gfx = e.gfx;
+const l2d = e.lights2d;
+const m = e.math;
+const Vec2 = m.Vec2;
+const Rect = m.Rect;
+const Color = m.Color;
+const v2 = m.v2;
+const alloc = e.fileio.alloc;
+
+pub const Scene = enum { single, zoom, split, bench };
+
+pub var current: Scene = .single;
+/// Sprites of the bench scene.
+pub var bench_sprites: u32 = 20000;
+/// Lights of the bench scene.
+pub var bench_lights: u32 = 8;
+
+const tw = 64;
+const th = 48;
+var tex_blob: gfx.Texture = .{};
+var tex_dome: gfx.Texture = .{};
+var tex_ring: gfx.Texture = .{};
+var ring_verts: [32]gfx.MeshVertex = undefined;
+var ring_idx: [16 * 6]u32 = undefined;
+
+fn rng(state: *u32) f32 {
+    state.* = state.* *% 1664525 +% 1013904223;
+    return @as(f32, @floatFromInt(state.* >> 8)) / 16777216.0;
+}
+
+fn enc(v: f32) u8 {
+    return @intFromFloat(std.math.clamp(v * 0.5 + 0.5, 0, 1) * 255);
+}
+
+pub fn init() !void {
+    const blob = try alloc.alloc(u8, tw * th * 4);
+    const dome = try alloc.alloc(u8, tw * th * 4);
+    const ring = try alloc.alloc(u8, tw * th * 4);
+    defer alloc.free(blob);
+    defer alloc.free(dome);
+    defer alloc.free(ring);
+    for (0..th) |y| for (0..tw) |x| {
+        const o = (y * tw + x) * 4;
+        const fx: f32 = @floatFromInt(x);
+        const fy: f32 = @floatFromInt(y);
+        const dx = (fx + 0.5 - tw / 2.0) / (tw / 2.0);
+        const dy = (fy + 0.5 - th / 2.0) / (th / 2.0);
+        const r = @sqrt(dx * dx + dy * dy);
+        const a: u8 = @intFromFloat(std.math.clamp((1 - r) * 6, 0, 1) * 255);
+        const chk: f32 = if (((x / 8) + (y / 8)) % 2 == 0) 40 else 0;
+        blob[o..][0..4].* = .{ @intFromFloat(@min(255, 60 + 160 * fx / tw + chk)), @intFromFloat(@min(255, 70 + 140 * fy / th + chk)), @intFromFloat(220 - 120 * fx / tw), a };
+        const nz = @sqrt(@max(0.05, 1 - @min(1, r * r)));
+        dome[o..][0..4].* = .{ enc(dx), enc(dy), enc(nz), a };
+        const ra: u8 = @intFromFloat(std.math.clamp(@min(1 - r, r - 0.45) * 8, 0, 1) * 255);
+        ring[o..][0..4].* = .{ 230, @intFromFloat(120 + 100 * fy / th), 80, ra };
+    };
+    tex_blob = gfx.textureFromPixels(tw, th, blob, .RGBA8);
+    tex_dome = gfx.textureFromPixels(tw, th, dome, .RGBA8);
+    tex_ring = gfx.textureFromPixels(tw, th, ring, .RGBA8);
+    // A ring of 16 segments as a mesh, 60 x 44 around its centre.
+    for (0..16) |i| {
+        const a = @as(f32, @floatFromInt(i)) / 16.0 * m.TAU;
+        const d = Vec2.fromAngle(a);
+        const uv_o = v2(0.5 + 0.5 * d.x, 0.5 + 0.5 * d.y);
+        const uv_i = v2(0.5 + 0.25 * d.x, 0.5 + 0.25 * d.y);
+        ring_verts[i * 2] = .{ .pos = v2(30 * d.x, 22 * d.y), .uv = uv_o, .color = .white };
+        ring_verts[i * 2 + 1] = .{ .pos = v2(15 * d.x, 11 * d.y), .uv = uv_i, .color = Color.rgb(0.8, 0.9, 1) };
+        const n = (i + 1) % 16;
+        const k = i * 6;
+        const a0: u32 = @intCast(i * 2);
+        const b0: u32 = @intCast(i * 2 + 1);
+        const a1: u32 = @intCast(n * 2);
+        const b1: u32 = @intCast(n * 2 + 1);
+        ring_idx[k..][0..6].* = .{ a0, a1, b0, a1, b1, b0 };
+    }
+}
+
+pub fn setup(s: Scene) void {
+    current = s;
+}
+
+/// One camera.
+pub const View = struct {
+    center: Vec2,
+    zoom: f32,
+    /// Logical size of the output.
+    w: f32,
+    h: f32,
+
+    fn half(v: View) Vec2 {
+        return v2(v.w * 0.5 / v.zoom, v.h * 0.5 / v.zoom);
+    }
+};
+
+pub fn outputs(s: Scene) usize {
+    return if (s == .split) 2 else 1;
+}
+
+pub fn viewOf(s: Scene, o: usize, frame: u32) View {
+    const t: f32 = @floatFromInt(frame);
+    switch (s) {
+        .single, .bench => return .{ .center = v2(150 + 7 * t, 60 + 3 * t), .zoom = 1, .w = gfx.view_w, .h = gfx.view_h },
+        .zoom => return .{ .center = v2(-300 + 5 * t, 200 - 2 * t), .zoom = 1.7, .w = gfx.view_w, .h = gfx.view_h },
+        .split => return if (o == 0)
+            .{ .center = v2(-200 + 6 * t, 80), .zoom = 1, .w = gfx.view_w * 0.5, .h = gfx.view_h }
+        else
+            .{ .center = v2(1300 - 4 * t, 700 + 2 * t), .zoom = 0.75, .w = gfx.view_w * 0.5, .h = gfx.view_h },
+    }
+}
+
+const Kind = enum { lit_sprite, sprite, mesh, halo, star };
+
+fn z0(i: usize) i32 {
+    return @as(i32, @intCast(i % 5)) - 2;
+}
+
+/// One item of the world at `pos`, turned by `rot` and scaled.
+fn item(w: *gfx.Canvas, n: *gfx.Canvas, kind: Kind, pos: Vec2, rot: f32, scale: Vec2, z: i32, tint: Color) void {
+    w.xf = gfx.Xform.make(pos, rot, scale);
+    w.z = z;
+    n.z = z;
+    switch (kind) {
+        .lit_sprite => l2d.drawSprite(w, n, .{ .diffuse = &tex_blob, .normal = &tex_dome }, Rect.r(-32, -24, 64, 48), tint, 0),
+        .sprite => w.texRect(&tex_blob, Rect.r(-32, -24, 64, 48), false, tint, false),
+        .mesh => {
+            w.lit = true;
+            w.mesh(&tex_ring, .clamp, &ring_verts, &ring_idx);
+            w.lit = false;
+        },
+        .halo => {
+            w.blend = .add;
+            const c = tint.fade(0.45);
+            const o = Color.rgba(tint.r, tint.g, tint.b, 0);
+            w.quad(null, false, .{ v2(-60, -60), v2(60, -60), v2(60, 60), v2(-60, 60) }, .{ .{}, .{}, .{}, .{} }, .{ o, c, o, c });
+            w.blend = .alpha;
+        },
+        .star => {
+            const pts = [_]Vec2{ v2(0, -30), v2(8, -9), v2(30, -9), v2(12, 5), v2(19, 28), v2(0, 14), v2(-19, 28), v2(-12, 5), v2(-30, -9), v2(-8, -9) };
+            w.polygon(&pts, tint, null, 0);
+        },
+    }
+    w.xf = .{};
+    n.xf = .{};
+}
+
+fn palette(i: usize) Color {
+    const cs = [_]Color{ Color.rgb(1, 1, 1), Color.rgb(1, 0.8, 0.7), Color.rgb(0.7, 0.9, 1), Color.rgb(0.9, 1, 0.7), Color.rgb(1, 0.7, 1) };
+    return cs[i % cs.len];
+}
+
+/// Items around the edge of the view of one camera: some across the edge, some just outside it.
+fn edgeItems(w: *gfx.Canvas, n: *gfx.Canvas, v: View, seed: u32) void {
+    var st: u32 = seed;
+    const h = v.half();
+    for (0..4) |side| {
+        for (0..9) |k| {
+            const t = rng(&st) * 2 - 1;
+            const d = rng(&st) * 90 - 40;
+            const pos = switch (side) {
+                0 => v2(v.center.x - h.x - d, v.center.y + t * h.y),
+                1 => v2(v.center.x + h.x + d, v.center.y + t * h.y),
+                2 => v2(v.center.x + t * h.x, v.center.y - h.y - d),
+                else => v2(v.center.x + t * h.x, v.center.y + h.y + d),
+            };
+            const kind: Kind = @enumFromInt(k % 5);
+            const s = 0.5 + rng(&st) * 1.3;
+            item(w, n, kind, pos, rng(&st) * m.TAU, v2(s, s * (0.7 + rng(&st) * 0.6)), z0(k), palette(k));
+        }
+    }
+}
+
+const field_half = v2(3200, 2000);
+
+fn field(w: *gfx.Canvas, n: *gfx.Canvas, count: u32, seed: u32) void {
+    var st: u32 = seed;
+    var i: u32 = 0;
+    while (i < count) : (i += 1) {
+        const pos = v2((rng(&st) * 2 - 1) * field_half.x, (rng(&st) * 2 - 1) * field_half.y);
+        const kind: Kind = @enumFromInt(i % 5);
+        const s = 0.4 + rng(&st) * 1.4;
+        item(w, n, kind, pos, rng(&st) * m.TAU, v2(s, s * (0.7 + rng(&st) * 0.6)), z0(i), palette(i));
+    }
+}
+
+fn lightsFor(v: View, seed: u32) void {
+    var st: u32 = seed;
+    const h = v.half();
+    // Two lights in the view.
+    for (0..2) |_| {
+        const p = v2(v.center.x + (rng(&st) * 2 - 1) * h.x * 0.7, v.center.y + (rng(&st) * 2 - 1) * h.y * 0.7);
+        gfx.lights.append(alloc, .{ .pos = p, .color = Color.rgb(1, 0.9, 0.7), .energy = 1.4, .radius = 380, .shadow = 1, .size = 6 }) catch {};
+    }
+    // Lights outside the view whose range reaches in, each with a wall between it and the view that
+    // is outside as well: its shadow falls into the view.
+    for (0..6) |k| {
+        const side = k % 4;
+        const along = rng(&st) * 2 - 1;
+        const away = 60 + rng(&st) * 180;
+        const out = switch (side) {
+            0 => v2(-1, 0),
+            1 => v2(1, 0),
+            2 => v2(0, -1),
+            else => v2(0, 1),
+        };
+        const edge = v2(v.center.x + out.x * h.x + (if (out.x == 0) along * h.x else 0), v.center.y + out.y * h.y + (if (out.y == 0) along * h.y else 0));
+        const lp = edge.add(out.scale(away));
+        gfx.lights.append(alloc, .{ .pos = lp, .color = palette(k + 1), .energy = 1.6, .radius = 520, .shadow = 1, .size = 8 }) catch {};
+        const wall_c = edge.add(out.scale(away * 0.5));
+        const along_v = v2(-out.y, out.x);
+        const a = wall_c.add(along_v.scale(70));
+        const b = wall_c.sub(along_v.scale(70));
+        const th_v = out.scale(10);
+        const poly = [_]Vec2{ a, b, b.add(th_v), a.add(th_v) };
+        l2d.addOccluder(&poly, true, 1);
+    }
+    // A wall in the view.
+    const c = v.center;
+    const poly = [_]Vec2{ c.add(v2(-60, -20)), c.add(v2(80, -20)), c.add(v2(80, -10)), c.add(v2(-60, -10)) };
+    l2d.addOccluder(&poly, true, 1);
+}
+
+/// Parallax plates in screen space: four depths, each moving by its factor of the camera.
+fn background(bg: *gfx.Canvas, v: View) void {
+    bg.rect(Rect.r(0, 0, v.w, v.h), Color.hex("30405f"));
+    const factors = [4]f32{ 0.1, 0.3, 0.6, 0.9 };
+    for (factors, 0..) |f, li| {
+        const pitch: f32 = 420 + 90 * @as(f32, @floatFromInt(li));
+        const span = pitch * 9;
+        const ly: f32 = 60 + 150 * @as(f32, @floatFromInt(li));
+        for (0..9) |i| {
+            const x = @mod(@as(f32, @floatFromInt(i)) * pitch - v.center.x * f, span) - pitch;
+            const k = @as(f32, @floatFromInt(li)) * 0.18;
+            const tint = Color.rgb(0.35 + k, 0.4 + k, 0.55 + k * 0.5);
+            bg.xf = gfx.Xform.make(v2(x + 200, ly + 100 + 30 * @sin(@as(f32, @floatFromInt(i)) * 1.7)), 0.15 * @as(f32, @floatFromInt(i % 3)) - 0.15, v2(1, 1));
+            bg.texRect(&tex_ring, Rect.r(-200, -100, 400, 200), false, tint, false);
+            bg.xf = .{};
+        }
+    }
+}
+
+fn hud(h: *gfx.Canvas, v: View) void {
+    h.rect(Rect.r(16, 16, 120, 28), Color.hex("e8c547"));
+    h.rect(Rect.r(v.w - 60, v.h - 10, 200, 40), Color.hex("6ad1b3"));
+    h.rect(Rect.r(v.w + 50, 0, 100, 100), Color.hex("ff4f4f"));
+    h.rect(Rect.r(-300, 200, 200, 60), Color.hex("ff4fff"));
+    h.circle(v2(v.w - 30, 40), 18, Color.hex("ffffff"));
+}
+
+/// Records the frame of `frame` (the frames of two runs of a scene are the same).
+pub fn record(frame: u32) void {
+    const n_out = outputs(current);
+    var rects: [2]Rect = undefined;
+    if (n_out == 1) {
+        rects[0] = Rect.r(0, 0, 1, 1);
+    } else {
+        rects = .{ Rect.r(0, 0, 0.5, 1), Rect.r(0.5, 0, 0.5, 1) };
+    }
+    gfx.setOutputs(rects[0..n_out]);
+    const w = gfx.layer("world");
+    const n = gfx.layer("normals");
+    // A translucent lit floor under everything: the lights show on it as pools and shadows.
+    w.lit = true;
+    w.z = -10;
+    w.rect(Rect.r(-5000, -3000, 10000, 6000), Color.rgba(0.55, 0.55, 0.55, 0.6));
+    w.lit = false;
+    for (0..n_out) |o| {
+        const v = viewOf(current, o, frame);
+        gfx.setOutputView(@intCast(o), .{ .center = v.center, .zoom = v.zoom });
+        background(gfx.layerFor("bg", @intCast(o)), v);
+        hud(gfx.layerFor("hud", @intCast(o)), v);
+        if (current != .bench) {
+            edgeItems(w, n, v, 4242 + @as(u32, @intCast(o)) * 77);
+            lightsFor(v, 99 + @as(u32, @intCast(o)) * 13);
+        }
+    }
+    if (current == .bench) {
+        field(w, n, bench_sprites, 2024);
+        lightsFor(viewOf(current, 0, frame), 5);
+        var st: u32 = 31;
+        for (0..bench_lights) |_| {
+            const p = v2((rng(&st) * 2 - 1) * field_half.x, (rng(&st) * 2 - 1) * field_half.y);
+            gfx.lights.append(alloc, .{ .pos = p, .color = Color.white, .energy = 0.8, .radius = 300, .shadow = 0 }) catch {};
+        }
+    } else {
+        field(w, n, 1500, 2024);
+    }
+}
