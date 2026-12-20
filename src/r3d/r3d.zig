@@ -22,6 +22,8 @@ pub const Decal = decal.Decal;
 pub const particles = @import("particles.zig");
 pub const GpuParticles3D = particles.GpuParticles3D;
 pub const ParticleCollider = particles.ParticleCollider;
+pub const trail = @import("trail.zig");
+pub const Trail3D = trail.Trail3D;
 pub const MeshRenderer = components.MeshRenderer;
 pub const DirectionalLight = lights.DirectionalLight;
 pub const PointLight = lights.PointLight;
@@ -49,6 +51,7 @@ test {
     _ = volfog;
     _ = decal;
     _ = particles;
+    _ = trail;
     _ = @import("../particles/process.zig");
     _ = @import("../particles/cpu.zig");
     _ = hdr;

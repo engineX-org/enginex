@@ -1401,7 +1401,7 @@ fn buildParticles(b: *Builder) AddError!void {
     try b.insertPass(last + 1, .{
         .name = "particles",
         .enabled = false,
-        .note = "GPU particles of the GpuParticles3D emitters, simulated in compute shaders and drawn as quads after the meshes. Off: nothing is drawn.",
+        .note = "GPU particles of the GpuParticles3D emitters, simulated in compute shaders and drawn as quads after the meshes, with the ribbons of Trail3D and of particle trails. Off: nothing is drawn.",
         .kind = .{ .scene3d = .{ .stage = .particles, .color = op.color, .depth = op.depth, .reads = reads.items } },
     });
 }
