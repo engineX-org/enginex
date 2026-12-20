@@ -158,6 +158,9 @@ pub const Doc = struct {
     dirty: bool = false,
     /// How long the game took to rebuild itself the last time, in ms.
     last_reload_ms: f64 = 0,
+    /// Counts the times the game built its scene again. A rebuild may free the world and every
+    /// entity handle taken from it: a panel that started drawing with them stops when this changes.
+    reloads: u32 = 0,
     /// Open files. Empty until a second one opens; then `tabs[0]` is the scene in `Options`.
     tabs: std.ArrayList(Tab) = .empty,
     active_tab: usize = 0,
@@ -455,6 +458,7 @@ pub const Doc = struct {
         const prefabs = d.refs().prefabs;
         if (refresh) prefabs.refresh() catch {};
         d.host.reload(d.host.ctx, bytes);
+        d.reloads +%= 1;
         if (refresh) {
             d.refs().prefabs.releaseRetired();
             d.files_changed = false;
