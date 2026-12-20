@@ -76,6 +76,9 @@ pub const MeshRenderer = struct {
     /// over `shadow_distance_margin` metres before the distance, so it does not pop.
     shadow_distance: f32 = 0,
     shadow_distance_margin: f32 = 2,
+    /// How much finer than the others this mesh keeps its levels of detail (see `r3d.lod`): 2 holds them
+    /// to half the screen error, 0.5 allows twice as much. It multiplies the global `lod.settings.bias`.
+    lod_bias: f32 = 1,
     /// The layers the mesh is on, a bit each: a `Decal` marks it only when the two share a bit with its `cull_mask`.
     layers: u32 = 1,
     rt: Runtime = .{},
@@ -94,6 +97,10 @@ pub const MeshRenderer = struct {
         failed: bool = false,
         /// Hysteresis of a mesh with a margin and no fade (see `distance.Shown`).
         shown: distance.Shown = .unknown,
+        /// The levels of detail the last frame chose for the camera and for the shadow maps; they carry the
+        /// hysteresis (see `lod.zig`).
+        lod: u8 = 0xff,
+        shadow_lod: u8 = 0xff,
         /// Index of the model in the streamer's table (`streaming.zig`), or none.
         stream: u32 = std.math.maxInt(u32),
     };
