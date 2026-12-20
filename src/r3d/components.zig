@@ -88,6 +88,8 @@ pub const MeshRenderer = struct {
         failed: bool = false,
         /// Hysteresis of a mesh with a margin and no fade (see `distance.Shown`).
         shown: distance.Shown = .unknown,
+        /// Index of the model in the streamer's table (`streaming.zig`), or none.
+        stream: u32 = std.math.maxInt(u32),
     };
 };
 
