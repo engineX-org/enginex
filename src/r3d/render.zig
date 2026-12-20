@@ -75,6 +75,15 @@ pub const Environment = struct {
     /// Cells of the volumetric fog grid in x, y and along the depth (see `volfog.zig`). A change
     /// reallocates the volumes and drops their history.
     volfog_grid: volfog.Grid = .{},
+    /// Screen space roughness limiter, a specular antialiasing: where the normal of a surface changes fast across
+    /// a pixel (a detailed normal map, a thin ridge), the roughness there is raised so that the highlight is
+    /// wider than the pixel and does not shimmer. A setting of the renderer, not of a scene, so it is here and
+    /// not in the `Environment` component.
+    roughness_limiter: bool = false,
+    /// How much the variance of the normal across a pixel widens the highlight. 0 to 4.
+    roughness_limiter_amount: f32 = 0.25,
+    /// The most the squared roughness grows by, 0 to 1.
+    roughness_limiter_limit: f32 = 0.18,
 };
 pub var env: Environment = .{};
 
@@ -1117,6 +1126,8 @@ const PipeKey = struct {
     color: sg.PixelFormat = .NONE,
     /// Samples of the attachments the pipeline draws into.
     samples: u8 = 1,
+    /// The roughness limiter's variant of the built-in `pbr` program.
+    limiter: bool = false,
 };
 const PipeEntry = struct { key: PipeKey, pipe: sg.Pipeline };
 var pipes: std.ArrayList(PipeEntry) = .empty;
@@ -1127,6 +1138,25 @@ var shader_vel_skinned: sg.Shader = .{};
 var shader_vel_sky: sg.Shader = .{};
 var shader_ssr_static: sg.Shader = .{};
 var shader_ssr_skinned: sg.Shader = .{};
+var shader_pbr_limiter: sg.Shader = .{};
+var shader_pbr_limiter_skinned: sg.Shader = .{};
+
+/// The shader of a mesh pass pipeline: the effect's own, or for the built-in `pbr` programs with the roughness
+/// limiter on their variant of it (a separate compile, so that off is the program of a build without the limiter).
+fn pbrShader(key: PipeKey) sg.Shader {
+    if (key.limiter) {
+        const program = gfx.effectDesc(key.effect).programName();
+        if (std.mem.eql(u8, program, "pbr")) {
+            if (shader_pbr_limiter.id == 0) shader_pbr_limiter = gfx.programShader("pbr_limiter", shd_pbr.pbrLimiterShaderDesc);
+            return shader_pbr_limiter;
+        }
+        if (std.mem.eql(u8, program, "pbr_skinned")) {
+            if (shader_pbr_limiter_skinned.id == 0) shader_pbr_limiter_skinned = gfx.programShader("pbr_skinned_limiter", shd_pbr.pbrSkinnedLimiterShaderDesc);
+            return shader_pbr_limiter_skinned;
+        }
+    }
+    return gfx.effectShaderOf(key.effect);
+}
 
 pub fn invalidatePipelines() void {
     for (pipes.items) |e| sg.destroyPipeline(e.pipe);
@@ -1135,7 +1165,7 @@ pub fn invalidatePipelines() void {
     if (shader_depth_skinned.id != 0) sg.destroyShader(shader_depth_skinned);
     shader_depth_static = .{};
     shader_depth_skinned = .{};
-    for ([_]*sg.Shader{ &shader_vel_static, &shader_vel_skinned, &shader_vel_sky, &shader_ssr_static, &shader_ssr_skinned }) |sh| {
+    for ([_]*sg.Shader{ &shader_vel_static, &shader_vel_skinned, &shader_vel_sky, &shader_ssr_static, &shader_ssr_skinned, &shader_pbr_limiter, &shader_pbr_limiter_skinned }) |sh| {
         if (sh.id != 0) sg.destroyShader(sh.*);
         sh.* = .{};
     }
@@ -1257,7 +1287,7 @@ fn pipeFor(key: PipeKey) sg.Pipeline {
             d.depth = .{ .pixel_format = .DEPTH, .compare = .LESS_EQUAL, .write_enabled = true };
         },
         .pbr => {
-            d.shader = gfx.effectShaderOf(key.effect);
+            d.shader = pbrShader(key);
             d.layout = meshLayout(key.skinned, true);
             d.color_count = 1;
             d.colors[0].pixel_format = key.color;
@@ -1393,7 +1423,7 @@ pub fn prepareStep(plan: *const pl.Plan, ss: pl.Scene3DStep, idx: usize) void {
                 if (e == pl.none_effect) continue;
                 const ed = gfx.effectDesc(e);
                 const skinned = ed.kind == .mesh_skinned;
-                for ([_]fxm.Cull{ ed.cull, .none }) |c| _ = pipeFor(.{ .kind = .pbr, .effect = e, .skinned = skinned, .cull = c, .blend = blend, .color = fmt, .samples = color_slot_samples });
+                for ([_]fxm.Cull{ ed.cull, .none }) |c| _ = pipeFor(.{ .kind = .pbr, .effect = e, .skinned = skinned, .cull = c, .blend = blend, .color = fmt, .samples = color_slot_samples, .limiter = env.roughness_limiter });
             }
         },
     }
@@ -1637,6 +1667,7 @@ fn frameBlock(plan: *const pl.Plan, ss: pl.Scene3DStep, color_size: [2]i32) shd_
         f.gi_b[2] = cut * 0.7;
         f.gi_b[3] = cut;
     }
+    if (env.roughness_limiter) f.rough_limit = .{ 1, std.math.clamp(env.roughness_limiter_amount, 0, 4), std.math.clamp(env.roughness_limiter_limit, 0, 1), 0 };
     f.sun_dir = .{ 0, 1, 0, 0 };
     f.sun_params = .{ 0.0005, 1.5, 4096, @floatFromInt(@backingInt(env.debug)) };
     if (frame.sun) |s| {
@@ -1933,7 +1964,7 @@ fn runMeshPass(plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2]*const DrawLi
         if (effect == pl.none_effect) continue;
         const ed = gfx.effectDesc(effect);
         const cull: fxm.Cull = if (prim.double_sided) .none else ed.cull;
-        const key = PipeKey{ .kind = .pbr, .effect = effect, .skinned = it.skinned, .cull = cull, .blend = blend, .color = color_slot_format, .samples = samples };
+        const key = PipeKey{ .kind = .pbr, .effect = effect, .skinned = it.skinned, .cull = cull, .blend = blend, .color = color_slot_format, .samples = samples, .limiter = env.roughness_limiter };
         if (cur_key == null or !std.meta.eql(cur_key.?, key)) {
             const p = pipeFor(key);
             sg.applyPipeline(p);
