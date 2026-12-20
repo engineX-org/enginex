@@ -1021,6 +1021,144 @@ test "editor: a click on the context selects nothing, and the chooser switches t
     try std.testing.expect(buildViews(h).scene_context > 0);
 }
 
+const nest3_leaf =
+    \\.{ .version = 1, .components = .{
+    \\    .Transform3D = .{ .pos = .{ 1, 0, 0 } },
+    \\    .MeshRenderer = .{ .mesh = "builtin:cube" },
+    \\} }
+;
+
+/// Uses the leaf twice, at (2, 0, 0) and (0, 0, 4).
+const nest3_mid =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .local = 1, .name = "mid", .components = .{ .Transform3D = .{} } },
+    \\        .{ .local = 2, .prefab = "prefabs/nest3_leaf.scene", .components = .{ .Transform3D = .{ .pos = .{ 2, 0, 0 } }, .ChildOf = .{ .parent = 1 } } },
+    \\        .{ .local = 3, .prefab = "prefabs/nest3_leaf.scene", .components = .{ .Transform3D = .{ .pos = .{ 0, 0, 4 } }, .ChildOf = .{ .parent = 1 } } },
+    \\    },
+    \\}
+    \\
+;
+
+const nest3_wing =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .local = 1, .name = "wing", .components = .{ .Transform3D = .{} } },
+    \\        .{ .local = 2, .prefab = "prefabs/nest3_mid.scene", .components = .{ .Transform3D = .{ .pos = .{ 3, 0, 0 } }, .ChildOf = .{ .parent = 1 } } },
+    \\        .{ .local = 3, .name = "box", .components = .{ .Transform3D = .{ .pos = .{ 0, 1, 0 } }, .ChildOf = .{ .parent = 1 }, .MeshRenderer = .{ .mesh = "builtin:cube" } } },
+    \\    },
+    \\}
+    \\
+;
+
+/// The wing is moved, turned a quarter about y and doubled: the middle level.
+const nest3_outer =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .prefab = "prefabs/nest3_wing.scene", .components = .{ .Transform3D = .{ .pos = .{ 10, 0, 0 }, .rot = .{ 0, 0.70710677, 0, 0.70710677 }, .scale = .{ 2, 2, 2 } } } },
+    \\        .{ .id = 2, .name = "other", .components = .{ .Transform3D = .{ .pos = .{ 0, 0, 5 } }, .MeshRenderer = .{ .mesh = "builtin:cube" } } },
+    \\    },
+    \\}
+    \\
+;
+
+const nest3_near =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .prefab = "prefabs/nest3_mid.scene", .components = .{ .Transform3D = .{ .pos = .{ 4, 0, 0 } } } },
+    \\    },
+    \\}
+    \\
+;
+
+/// The scene the editor starts on: the wing, so the leaf is three files down.
+const nest3_main =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .prefab = "prefabs/nest3_wing.scene" },
+    \\    },
+    \\}
+    \\
+;
+
+fn namedPos(h: *Harness, name: []const u8) ?Vec3 {
+    const cx = h.ed.doc.context orelse return null;
+    var q = cx.world.query(.{ scene.Name, tr.GlobalTransform3D }).chunks();
+    while (q.next()) |ch| {
+        for (ch.slice(scene.Name), ch.slice(tr.GlobalTransform3D)) |n, g| if (std.mem.eql(u8, n.str, name)) return g.pos;
+    }
+    return null;
+}
+
+test "editor: a 3D file used through other files shows the scene that holds it, placed through every level" {
+    try writeDisk("prefabs/nest3_leaf.scene", nest3_leaf);
+    try writeDisk("prefabs/nest3_mid.scene", nest3_mid);
+    try writeDisk("prefabs/nest3_wing.scene", nest3_wing);
+    try writeDisk("scenes/nest3_outer.scene", nest3_outer);
+    try writeDisk("scenes/nest3_near.scene", nest3_near);
+    defer writeDisk("scenes/t3.scene", ctx_scene_a) catch {};
+    const h = try Harness.initDisk(nest3_main);
+    defer h.deinit();
+    tabs.request(h.ed, "prefabs/nest3_leaf.scene");
+    h.settle();
+    try std.testing.expect(h.ed.is3d);
+
+    // The started-on scene first, then the nearest, then by name; indirect ones say how.
+    const cands = h.ed.doc.contextCandidates(h.ed.doc.active_tab);
+    try std.testing.expectEqual(@as(usize, 3), cands.len);
+    try std.testing.expectEqualStrings("scenes/t3.scene", cands[0]);
+    try std.testing.expectEqualStrings("scenes/nest3_near.scene", cands[1]);
+    try std.testing.expectEqualStrings("scenes/nest3_outer.scene", cands[2]);
+    var lb: [200]u8 = undefined;
+    try std.testing.expectEqualStrings("scenes/nest3_outer.scene (via prefabs/nest3_wing.scene > prefabs/nest3_mid.scene)", h.ed.doc.contextLabel(h.ed.doc.active_tab, 2, &lb));
+    try std.testing.expectEqualStrings("scenes/nest3_near.scene (via prefabs/nest3_mid.scene)", h.ed.doc.contextLabel(h.ed.doc.active_tab, 1, &lb));
+
+    try h.ed.doc.setTabContext("scenes/nest3_outer.scene");
+    h.settle();
+    const cx = h.ed.doc.context orelse return error.NoContext;
+    try std.testing.expect(cx.is3d);
+    // Two leaves in the wing: the first is used, and the picker says there are two.
+    try std.testing.expectEqual(@as(usize, 2), h.ed.doc.contextInstances());
+    var nb: [80]u8 = undefined;
+    try std.testing.expectEqualStrings("2 instances, the first is shown", h.ed.doc.contextNote(&nb));
+
+    // Both leaves are gone and the rest is there: the pillar "box" and "other" keep their meshes, the
+    // wing and its mid have none.
+    var meshes: usize = 0;
+    var mq = cx.world.query(.{r3d_comps.MeshRenderer}).chunks();
+    while (mq.next()) |ch| meshes += ch.entities().len;
+    try std.testing.expectEqual(@as(usize, 2), meshes);
+
+    // Where the first leaf is in the scene, through the wing (moved, turned, doubled) and the mid.
+    const wing = tr.Transform3D{ .pos = Vec3.v(10, 0, 0), .rot = .{ .x = 0, .y = 0.70710677, .z = 0, .w = 0.70710677 }, .scale = Vec3.v(2, 2, 2) };
+    const wing_g = tr.GlobalTransform3D.of(wing);
+    const mid_g = (tr.Transform3D{ .pos = Vec3.v(3, 0, 0) }).under(wing_g);
+    const leaf_g = (tr.Transform3D{ .pos = Vec3.v(2, 0, 0) }).under(mid_g);
+    try expectVec(Vec3.v(10, 0, -10), leaf_g.pos, 1e-4);
+    // The file puts the leaf's root at (1, 0, 0).
+    const to_file = (tr.Transform3D{ .pos = Vec3.v(1, 0, 0) }).matrix().mul(leaf_g.matrix().inverseAffine());
+    const box_world = (tr.Transform3D{ .pos = Vec3.v(0, 1, 0) }).under(wing_g).pos;
+    try expectVec(to_file.transformPoint(box_world), namedPos(h, "box").?, 1e-4);
+    try expectVec(to_file.transformPoint(Vec3.v(0, 0, 5)), namedPos(h, "other").?, 1e-4);
+    // Not the place a position-only move would give.
+    const moved_only = box_world.sub(leaf_g.pos).add(Vec3.v(1, 0, 0));
+    try std.testing.expect(namedPos(h, "box").?.sub(moved_only).length() > 1);
+    try std.testing.expect(buildViews(h).scene_context > 0);
+
+    // The near scene holds the mid once, two leaves again.
+    try h.ed.doc.setTabContext("scenes/nest3_near.scene");
+    h.settle();
+    try std.testing.expectEqual(@as(usize, 2), h.ed.doc.contextInstances());
+    // The tab is still just the file, and the document is not dirty.
+    try std.testing.expectEqual(@as(usize, 1), h.ed.items.items.len);
+    try std.testing.expect(!h.ed.doc.dirty);
+}
+
 test "editor: adding a component in the Inspector survives the game building a new world" {
     var h = try Harness.init(scene_text);
     defer h.deinit();

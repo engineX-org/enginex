@@ -1459,10 +1459,19 @@ A scene or prefab tab can show the scene that instances its file, greyed out beh
 mode environment: `mine.scene` opens with `chapter1.scene` around it. The editor builds it for any game:
 the context scene is loaded into a world of its own (the game's registry and prefab source), never
 ticked, with the instances of the edited file left out (`editor.context.leaveOut`) and placed so the file
-sits where it does in the parent (the instance root's offset from the file's root is undone). It is not
+sits where it does in the parent (the instance's move, turn and scale are undone, 2D and 3D). It is not
 in the Hierarchy, cannot be picked, is never saved. The toolbar's Context switch turns it on or off for
-all tabs, and a menu picks the scene when several instance the file. The default is the first scene found
-with `.prefab = "<file>"`, the editor's main scene first; the main scene has none.
+all tabs, and a menu picks the scene when several hold the file.
+
+A scene counts when it holds the file directly (`.prefab = "<file>"`) or through other files, up to 8
+files deep (`hero.scene` in `stage.scene` in `chapter1.scene`: opening `hero.scene` offers `chapter1.scene`
+too). Files that name each other are walked once. The menu lists the editor's main scene first when it
+qualifies, then the nearest scene first, each level by name, and labels an indirect one with the files
+between, outermost first: `scenes/chapter1.scene (via scenes/stage.scene)`. The first entry is the default.
+The file is drawn where it ends up in the chosen scene, through the position, turn and scale of every
+level between, and every instance of it at any depth is left out, and nothing else. When the scene holds
+the file more than once, the preview uses the first (lowest scene id of the holder, then file order) and
+the toolbar says `N instances, the first is shown`; there is no way yet to choose another.
 
 Only the Scene view shows it. The commands go into the world layer's canvas (`Options.world_layer`,
 default `"world"`) marked `gfx.Canvas.context`, behind the tab's own (`z_bias`), with their lights and

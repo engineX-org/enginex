@@ -135,6 +135,8 @@ pub const Tab = struct {
     /// The scenes that instance this file, found when the tab opened (`context_candidates`), and the
     /// one drawn greyed out around it; null for none.
     candidates: FileList = .{},
+    /// Per candidate: the files between it and this one (`Doc.contextVia`).
+    cand_via: [16][]const u8 = @splat(""),
     context: ?[]const u8 = null,
 };
 
@@ -157,6 +159,9 @@ pub const FileList = struct {
 
 /// The scene id of the one instance in a prefab tab.
 pub const prefab_root_id: u32 = 1;
+
+/// How many files may sit between a context scene and the file it contains.
+pub const max_context_depth: u32 = 8;
 
 /// The scene a prefab tab starts from: one instance of the file, with the id `prefab_root_id`.
 fn prefabTabText(gpa: Allocator, path: []const u8) Allocator.Error![]u8 {
@@ -1459,7 +1464,7 @@ pub const Doc = struct {
         errdefer d.gpa.free(text);
         const owned = try d.pool.allocator().dupe(u8, path);
         var tab: Tab = .{ .path = owned, .kind = kind, .text = text, .selected = if (kind == .prefab) prefab_root_id else null };
-        tab.candidates = d.findContexts(owned);
+        tab.candidates = d.findContexts(owned, &tab.cand_via);
         if (tab.candidates.len > 0) tab.context = tab.candidates.items[0];
         try d.tabs.append(d.gpa, tab);
         const idx = d.tabs.items.len - 1;
@@ -1522,34 +1527,123 @@ pub const Doc = struct {
 
     // ------------------------------------------------------------------ context preview
 
-    /// The scene files that instance `path` (`.prefab = "<path>"`), the first tab's scene first. Their
-    /// paths belong to the document. Not for every frame: it reads the scene files.
-    fn findContexts(d: *Doc, path: []const u8) FileList {
+    /// The scene files that contain `path`, directly (`.prefab = "<path>"`) or through other files, up to
+    /// `max_context_depth` files deep. Order: the scene the editor was started on first, when it
+    /// qualifies, then the nearest first (a scene that instances the file before one that instances a
+    /// file that does), each level by name. A cycle between files is walked once. Their paths belong to
+    /// the document. `via` gets, per candidate, the files between it and `path` as text (outermost
+    /// first, empty for a direct one). Not for every frame: it reads every scene file.
+    fn findContexts(d: *Doc, path: []const u8, via: *[16][]const u8) FileList {
         var out: FileList = .{};
-        var needle_buf: [300]u8 = undefined;
-        const needle = std.fmt.bufPrint(&needle_buf, ".prefab = \"{s}\"", .{path}) catch return out;
+        var arena: std.heap.ArenaAllocator = .init(d.gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
         var files: std.ArrayList([]u8) = .empty;
         defer {
             for (files.items) |f| d.gpa.free(f);
             files.deinit(d.gpa);
         }
         fileio.listFiles(d.gpa, d.opts.source_dir, ".scene", &files) catch {};
-        // The scene the editor was started on comes first, then the others by name.
         const main = d.tabPath(0);
         var order: std.ArrayList([]const u8) = .empty;
-        defer order.deinit(d.gpa);
-        order.append(d.gpa, main) catch return out;
-        for (files.items) |f| order.append(d.gpa, f) catch return out;
+        order.append(a, main) catch return out;
+        for (files.items) |f| {
+            if (!std.mem.eql(u8, f, main)) order.append(a, f) catch return out;
+        }
+
+        // What each file names with `.prefab = "..."`, and whether it is a scene.
+        const Node = struct { name: []const u8, refs: []const []const u8, is_scene: bool, next: ?usize = null, depth: u32 = 0, seen: bool = false };
+        var nodes: std.ArrayList(Node) = .empty;
         for (order.items) |f| {
-            if (std.mem.eql(u8, f, path)) continue;
             const bytes = d.refs().prefabs.source.read(d.gpa, f) orelse continue;
             defer d.gpa.free(bytes);
-            if (std.mem.indexOf(u8, bytes, needle) == null) continue;
-            if (scene.fileKind(d.gpa, bytes) != .scene) continue;
-            const owned = d.pool.allocator().dupe(u8, f) catch return out;
+            var names: std.ArrayList([]const u8) = .empty;
+            var rest: []const u8 = bytes;
+            const key = ".prefab = \"";
+            while (std.mem.indexOf(u8, rest, key)) |at| {
+                rest = rest[at + key.len ..];
+                const end = std.mem.indexOfScalar(u8, rest, '"') orelse break;
+                names.append(a, a.dupe(u8, rest[0..end]) catch return out) catch return out;
+                rest = rest[end..];
+            }
+            nodes.append(a, .{ .name = a.dupe(u8, f) catch return out, .refs = names.items, .is_scene = scene.fileKind(d.gpa, bytes) == .scene }) catch return out;
+        }
+
+        // Breadth first from the edited file up to the files that name it: `next` is the file one step
+        // closer to it.
+        var queue: std.ArrayList(?usize) = .empty;
+        queue.append(a, null) catch return out;
+        var head: usize = 0;
+        var found: std.ArrayList(usize) = .empty;
+        while (head < queue.items.len) : (head += 1) {
+            const cur = queue.items[head];
+            const cur_name = if (cur) |c| nodes.items[c].name else path;
+            const cur_depth: u32 = if (cur) |c| nodes.items[c].depth else 0;
+            if (cur_depth >= max_context_depth) continue;
+            for (nodes.items, 0..) |*n, i| {
+                if (n.seen or std.mem.eql(u8, n.name, path)) continue;
+                const names = for (n.refs) |r| {
+                    if (std.mem.eql(u8, r, cur_name)) break true;
+                } else false;
+                if (!names) continue;
+                n.seen = true;
+                n.next = cur;
+                n.depth = cur_depth + 1;
+                queue.append(a, i) catch return out;
+                if (n.is_scene) found.append(a, i) catch return out;
+            }
+        }
+        // The started-on scene first, the others as found (nearest first).
+        var sorted: std.ArrayList(usize) = .empty;
+        for (found.items) |i| {
+            if (std.mem.eql(u8, nodes.items[i].name, main)) sorted.append(a, i) catch return out;
+        }
+        for (found.items) |i| {
+            if (!std.mem.eql(u8, nodes.items[i].name, main)) sorted.append(a, i) catch return out;
+        }
+        for (sorted.items) |i| {
+            if (out.len == out.items.len) break;
+            const owned = d.pool.allocator().dupe(u8, nodes.items[i].name) catch return out;
+            var text: std.ArrayList(u8) = .empty;
+            var cur = nodes.items[i].next;
+            while (cur) |c| : (cur = nodes.items[c].next) {
+                if (text.items.len > 0) text.appendSlice(a, " > ") catch break;
+                text.appendSlice(a, nodes.items[c].name) catch break;
+            }
+            via[out.len] = d.pool.allocator().dupe(u8, text.items) catch "";
             out.add(owned);
         }
         return out;
+    }
+
+    /// The files between candidate `k` of tab `i` and the edited file, outermost first, separated by
+    /// " > "; empty when the scene names the file itself.
+    pub fn contextVia(d: *const Doc, i: usize, k: usize) []const u8 {
+        if (i >= d.tabs.items.len or k >= d.tabs.items[i].candidates.len) return "";
+        return d.tabs.items[i].cand_via[k];
+    }
+
+    /// The picker's text for candidate `k` of tab `i`: the path, and `(via ...)` for an indirect one.
+    pub fn contextLabel(d: *const Doc, i: usize, k: usize, buf: []u8) []const u8 {
+        const cands = d.contextCandidates(i);
+        if (k >= cands.len) return "";
+        const via = d.contextVia(i, k);
+        if (via.len == 0) return std.fmt.bufPrint(buf, "{s}", .{cands[k]}) catch cands[k];
+        return std.fmt.bufPrint(buf, "{s} (via {s})", .{ cands[k], via }) catch cands[k];
+    }
+
+    /// How many instances of the edited file the shown context holds (it draws the file at the first
+    /// one), 0 with no context.
+    pub fn contextInstances(d: *const Doc) usize {
+        const c = d.context orelse return 0;
+        return c.instances;
+    }
+
+    /// What the picker says when the context scene holds the file more than once; empty otherwise.
+    pub fn contextNote(d: *const Doc, buf: []u8) []const u8 {
+        const n = d.contextInstances();
+        if (n < 2) return "";
+        return std.fmt.bufPrint(buf, "{d} instances, the first is shown", .{n}) catch "";
     }
 
     /// The scenes tab `i` can show as its context.

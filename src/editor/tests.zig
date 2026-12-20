@@ -1286,6 +1286,179 @@ test "editor: leaving an instance out of a context says where its file sits in t
     try std.testing.expectEqual(before - 2, f.game.world.entityCount());
 }
 
+const nest_leaf: [:0]const u8 =
+    \\.{ .version = 1, .components = .{
+    \\    .Transform2D = .{ .pos = .{ 5, 0 } },
+    \\    .Lamp = .{ .label = "leaf" },
+    \\} }
+;
+
+/// Uses the leaf twice: at (10, 0) and at (0, 20).
+const nest_mid: [:0]const u8 =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .local = 1, .name = "mid", .components = .{ .Transform2D = .{} } },
+    \\        .{ .local = 2, .prefab = "prefabs/nest_leaf.scene", .components = .{ .Transform2D = .{ .pos = .{ 10, 0 } }, .ChildOf = .{ .parent = 1 } } },
+    \\        .{ .local = 3, .prefab = "prefabs/nest_leaf.scene", .components = .{ .Transform2D = .{ .pos = .{ 0, 20 } }, .ChildOf = .{ .parent = 1 } } },
+    \\    },
+    \\}
+    \\
+;
+
+const nest_wing: [:0]const u8 =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .local = 1, .name = "wing", .components = .{ .Transform2D = .{} } },
+    \\        .{ .local = 2, .prefab = "prefabs/nest_mid.scene", .components = .{ .Transform2D = .{ .pos = .{ 30, 0 } }, .ChildOf = .{ .parent = 1 } } },
+    \\        .{ .local = 3, .name = "pillar", .components = .{ .Transform2D = .{ .pos = .{ 1, 1 } }, .ChildOf = .{ .parent = 1 } } },
+    \\    },
+    \\}
+    \\
+;
+
+/// The wing is moved, turned a quarter and doubled: the middle level of the chain.
+const nest_outer: [:0]const u8 =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .prefab = "prefabs/nest_wing.scene", .components = .{ .Transform2D = .{ .pos = .{ 100, 200 }, .rot = 1.5707964, .scale = .{ 2, 2 } } } },
+    \\        .{ .id = 2, .name = "other", .components = .{ .Transform2D = .{ .pos = .{ -50, -50 } } } },
+    \\    },
+    \\}
+    \\
+;
+
+const nest_near: [:0]const u8 =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .prefab = "prefabs/nest_mid.scene", .components = .{ .Transform2D = .{ .pos = .{ 7, 7 } } } },
+    \\    },
+    \\}
+    \\
+;
+
+/// The scene the editor starts on: the wing, so the leaf is three files down.
+const nest_main: [:0]const u8 =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .prefab = "prefabs/nest_wing.scene", .components = .{ .Transform2D = .{ .pos = .{ 1, 1 } } } },
+    \\    },
+    \\}
+    \\
+;
+
+/// Two scenes that name each other, one of them a leaf's holder: the walk up from the leaf ends.
+const nest_cyc_leaf: [:0]const u8 =
+    \\.{ .version = 1, .components = .{ .Transform2D = .{} } }
+;
+const nest_cyc_a: [:0]const u8 =
+    \\.{ .version = 1, .entities = .{
+    \\    .{ .id = 1, .prefab = "prefabs/nest_cyc_leaf.scene" },
+    \\    .{ .id = 2, .prefab = "scenes/nest_cyc_b.scene" },
+    \\} }
+    \\
+;
+const nest_cyc_b: [:0]const u8 =
+    \\.{ .version = 1, .entities = .{
+    \\    .{ .id = 1, .prefab = "scenes/nest_cyc_a.scene" },
+    \\} }
+    \\
+;
+
+fn writeNestFiles() !void {
+    try writeDisk("prefabs/nest_leaf.scene", nest_leaf);
+    try writeDisk("prefabs/nest_mid.scene", nest_mid);
+    try writeDisk("prefabs/nest_wing.scene", nest_wing);
+    try writeDisk("scenes/nest_outer.scene", nest_outer);
+    try writeDisk("scenes/nest_near.scene", nest_near);
+    try writeDisk("scenes/t.scene", nest_main);
+}
+
+test "editor: a file used through other files shows the scene that holds it, placed through every level" {
+    try writeNestFiles();
+    // The scene on disk is put back for the tests after this one.
+    defer writeDisk("scenes/t.scene", scene_text) catch {};
+    var f = try Fixture.initDisk();
+    defer f.deinit();
+    _ = try f.doc.openTab("prefabs/nest_leaf.scene");
+
+    // The leaf is two files down from the near scene and three from the outer one and the started-on
+    // scene: that scene first, then the nearest, then by name.
+    const cands = f.doc.contextCandidates(f.doc.active_tab);
+    try std.testing.expectEqual(@as(usize, 3), cands.len);
+    try std.testing.expectEqualStrings("scenes/t.scene", cands[0]);
+    try std.testing.expectEqualStrings("scenes/nest_near.scene", cands[1]);
+    try std.testing.expectEqualStrings("scenes/nest_outer.scene", cands[2]);
+    var lb: [200]u8 = undefined;
+    try std.testing.expectEqualStrings("scenes/t.scene (via prefabs/nest_wing.scene > prefabs/nest_mid.scene)", f.doc.contextLabel(f.doc.active_tab, 0, &lb));
+    try std.testing.expectEqualStrings("scenes/nest_near.scene (via prefabs/nest_mid.scene)", f.doc.contextLabel(f.doc.active_tab, 1, &lb));
+    try std.testing.expectEqualStrings("scenes/t.scene", f.doc.tabContext().?);
+
+    try f.doc.setTabContext("scenes/nest_outer.scene");
+    const cx = f.doc.context.?;
+    // The leaf sits twice in the wing; the context uses the first and says so.
+    try std.testing.expectEqual(@as(usize, 2), f.doc.contextInstances());
+    var nb: [80]u8 = undefined;
+    try std.testing.expectEqualStrings("2 instances, the first is shown", f.doc.contextNote(&nb));
+    // The wing, its mid, the pillar and "other" are left; both leaves and nothing else are gone.
+    try std.testing.expectEqual(@as(usize, 4), cx.world.entityCount());
+    var lamps: usize = 0;
+    var lq = cx.world.query(.{Lamp}).chunks();
+    while (lq.next()) |ch| lamps += ch.entities().len;
+    try std.testing.expectEqual(@as(usize, 0), lamps);
+
+    // The first leaf is at (40, 0) in the wing: world (100, 280), turned a quarter, doubled. Drawn
+    // through the context's transform, each of the four entities lands where the leaf's own file
+    // would see it: the wing at (-35, 0), its mid (-5, 0), the pillar (-34, 1), "other" (-160, 75).
+    var cv: gfx.Canvas = .{};
+    defer {
+        cv.verts.deinit(fileio.alloc);
+        cv.cmds.deinit(fileio.alloc);
+        cv.fx_params.deinit(fileio.alloc);
+    }
+    cx.draw(host_mod.Host.from(Game, f.game), &cv);
+    try std.testing.expectEqual(@as(usize, 48), cv.verts.items.len);
+    const want = [_]Vec2{ .{ .x = -35, .y = 0 }, .{ .x = -5, .y = 0 }, .{ .x = -34, .y = 1 }, .{ .x = -160, .y = 75 } };
+    var seen: [4]bool = @splat(false);
+    for (0..4) |k| {
+        var sum: Vec2 = .{};
+        for (cv.verts.items[(k * 12)..][0..12]) |v| sum = sum.add(.{ .x = v.x, .y = v.y });
+        const at = sum.scale(1.0 / 12.0);
+        for (want, 0..) |w, i| {
+            if (@abs(w.x - at.x) < 1e-2 and @abs(w.y - at.y) < 1e-2) seen[i] = true;
+        }
+    }
+    for (seen) |x| try std.testing.expect(x);
+
+    // The near scene holds the mid once, moved but not turned: the leaf is at (17, 7).
+    try f.doc.setTabContext("scenes/nest_near.scene");
+    try std.testing.expectEqual(@as(usize, 2), f.doc.contextInstances());
+    try std.testing.expectEqual(@as(f32, 12), f.doc.context.?.offset.x);
+    try std.testing.expectEqual(@as(f32, 7), f.doc.context.?.offset.y);
+    // The tab is still just the file.
+    try std.testing.expectEqual(@as(usize, 1), f.game.loaded.entities.len);
+}
+
+test "editor: finding a file's scenes ends when scenes name each other" {
+    try writeNestFiles();
+    try writeDisk("prefabs/nest_cyc_leaf.scene", nest_cyc_leaf);
+    try writeDisk("scenes/nest_cyc_a.scene", nest_cyc_a);
+    try writeDisk("scenes/nest_cyc_b.scene", nest_cyc_b);
+    defer writeDisk("scenes/t.scene", scene_text) catch {};
+    var f = try Fixture.initDisk();
+    defer f.deinit();
+    _ = try f.doc.openTab("prefabs/nest_cyc_leaf.scene");
+    // Each scene of the cycle is a candidate once.
+    try std.testing.expectEqual(@as(usize, 2), f.doc.contextCandidates(f.doc.active_tab).len);
+    var lb: [200]u8 = undefined;
+    try std.testing.expectEqualStrings("scenes/nest_cyc_a.scene", f.doc.contextCandidates(f.doc.active_tab)[0]);
+    try std.testing.expectEqualStrings("scenes/nest_cyc_b.scene (via scenes/nest_cyc_a.scene)", f.doc.contextLabel(f.doc.active_tab, 1, &lb));
+}
+
 test "editor: a 2D prefab tab adds, moves and deletes nodes, and the scene that instances it follows" {
     var f = try Fixture.initDisk();
     defer f.deinit();
