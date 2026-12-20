@@ -154,6 +154,7 @@ examples/       example games, each with its own assets/ folder
   hero3d/       a 3D action game
   boids/        a flocking simulation on the ECS
   lights2d/     soft 2D lights, shadows, normal maps and masks, with their rendered check
+  mesh2d/       2D meshes and the sprite trim, with their rendered check and fill bench
   physics3d/    a headless trace of Jolt bodies and characters
   split_demo/   one world drawn through two render graph outputs
 tools/          the `enginex` command line with its templates, the ECS benchmark and
@@ -907,6 +908,41 @@ How a pixel is lit: `colour * energy * falloff * facing * shadow`.
 - `lights2d.shadow_bias` (1.5 px) keeps a surface from shadowing itself where it meets the
   polygon.
 - The editor's context preview lights are not shadowed by soft lights.
+
+## 2D meshes
+
+`enginex.mesh2d` draws arbitrary triangle meshes in the canvas and cuts the transparent part off a
+sprite. `gfx.Canvas.mesh(tex, wrap, vertices, indices)` takes `gfx.MeshVertex` (`pos`, `uv`,
+`color`) and a triangle list. It is drawn with an index buffer, with the canvas transform,
+`modulate` and `lit` like a quad, and it batches with the meshes next to it that share texture,
+wrap, blend and z. A mesh over the area of a quad, with the quad's UVs, draws the same bytes.
+
+`mesh2d.Mesh2D` is the scene component (`vertices`, `indices`, `art`, `normal_art`, `modulate`, `z`,
+`wrap`, `visible`, `lit`, `light_mask`). Add it to the scene registry and call
+`mesh2d.draw(&world, cv, normals, alpha)` once per canvas; `normals` is the normals canvas of
+the soft lights or null. `Mesh2D.bounds(global)` gives the world rectangle for the editor's
+outline and picking. `lights2d.drawMesh` is `drawSprite` for a mesh. `gfx.registerTexture(name, tex)` names a
+texture made in code so `art` can find it.
+
+`mesh2d.trim(alloc, rgba, w, h, .{})` turns an RGBA8 image into a mesh that leaves out its
+transparent areas: positions in texels, UVs 0 to 1. The opaque texels are grown by `margin` (2),
+enclosed holes are filled, each piece is simplified with Douglas-Peucker (`epsilon`, 1 texel) and cut
+into triangles. A `margin` above `epsilon + 0.5` keeps every texel a linear sampler reads, so the
+trimmed sprite draws the same pixels as the quad. `mesh2d.coverageGaps` counts the texels a mesh
+misses and the points two triangles cover. Pieces never overlap where the texture is not empty.
+
+```zig
+var mesh = try mesh2d.trim(alloc, rgba.px, rgba.w, rgba.h, .{});
+cv.mesh(tex, .clamp, mesh.vertices, mesh.indices);       // texel positions: scale with cv.xf
+```
+
+`examples/mesh2d` is the check and the bench. `zig build test-mesh2d` (window and GPU) compares
+screenshots byte for byte: a mesh of the rectangle, a trimmed mesh and a component against the quad,
+lit and unlit, for four test shapes at scales 1, 2 and 1.5, and Courier's art. At scales where
+a linear sampler's weights are not whole multiples of 1/6, and on textures over 1000 texels wide,
+different triangles interpolate in different last bits and a few pixels (0.04 %) move by one step.
+Fill bench: `zig build -Doptimize=ReleaseFast mesh2d -- --bench=out.json --mode=quad|trim --layers=16
+--no-vsync --unthrottled --res=1600x900`. `--trim-report [file.png]` prints the vertices and kept area.
 
 ## ECS
 
