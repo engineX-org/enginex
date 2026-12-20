@@ -619,6 +619,23 @@ pub fn compile(
             }
         }
 
+        /// The `glow` stage: `reads[0]` is the HDR scene (rgba16f, resolved if multisampled), `color` a single-sample
+        /// rgba16f target of its size.
+        fn glowStage(c: @This(), sp: schema.Scene3DPass, color_t: ?usize, vp0: m.Rect) void {
+            if (sp.reads.len != 1) {
+                c.bad("stage glow reads the HDR scene colour: 'reads' needs 1 target, got {d}", .{sp.reads.len});
+                return;
+            }
+            const out = color_t orelse return;
+            const ot = c.graph.targets[out];
+            if (ot.format != .rgba16f or ot.samples > 1) c.bad("stage glow: color '{s}' must be a single-sample .rgba16f target", .{sp.color});
+            const t = find(schema.Target, c.graph.targets, sp.reads[0]) orelse return;
+            const tg = c.graph.targets[t];
+            if (t == out) c.bad("stage glow: reads target '{s}', which it also writes", .{sp.reads[0]});
+            if (tg.format != .rgba16f) c.bad("stage glow: reads[0] '{s}' is the HDR scene and must be an .rgba16f target", .{sp.reads[0]});
+            if (!targetKey(tg, vp0, c.rscale).eql(targetKey(ot, vp0, c.rscale))) c.bad("stage glow: color '{s}' and the scene '{s}' differ in size", .{ sp.color, sp.reads[0] });
+        }
+
         /// The `ssil` stage: `reads[0]` is a single-sample depth target, `reads[1]` the lit scene (rgba16f) as
         /// the last frame left it, `color` a single-sample rgba16f target. All three have the size of the scene.
         fn ssilStage(c: @This(), sp: schema.Scene3DPass, color_t: ?usize, vp0: m.Rect) void {
@@ -736,9 +753,9 @@ pub fn compile(
         const c = P{ .file = file, .graph = graph, .diag = diag, .ok = &ok, .written = tgt_written, .read = tgt_read, .velocity = tgt_velocity, .storage = tgt_storage, .rscale = rscale, .i = i, .name = p.name };
         switch (p.kind) {
             .scene3d => |sp| {
-                const needs_color = sp.stage == .opaque_pass or sp.stage == .transparent_pass or sp.stage == .sky or sp.stage == .velocity or sp.stage == .ssr or sp.stage == .ssil;
+                const needs_color = sp.stage == .opaque_pass or sp.stage == .transparent_pass or sp.stage == .sky or sp.stage == .velocity or sp.stage == .ssr or sp.stage == .ssil or sp.stage == .glow;
                 const needs_material = sp.stage == .opaque_pass or sp.stage == .transparent_pass;
-                const needs_depth = sp.stage != .light_binning and sp.stage != .volumetric_fog and sp.stage != .ssr and sp.stage != .ssil and sp.stage != .sdfgi;
+                const needs_depth = sp.stage != .light_binning and sp.stage != .volumetric_fog and sp.stage != .ssr and sp.stage != .ssil and sp.stage != .sdfgi and sp.stage != .glow;
                 if (!needs_color and sp.color.len > 0) c.bad("stage {s} draws no colour: remove 'color'", .{@tagName(sp.stage)});
                 if (!needs_depth and sp.depth.len > 0) c.bad("stage {s} draws no depth: remove 'depth'", .{@tagName(sp.stage)});
                 if (sp.reads.len > max_reads) c.bad("at most {d} 'reads'", .{max_reads});
@@ -762,6 +779,7 @@ pub fn compile(
                 if (ssil_reads > 1) c.bad("at most one indirect light map (an rgba16f target an ssil stage wrote) in 'reads'", .{});
                 if ((sp.stage == .sky or sp.stage == .velocity) and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage {s} draws with its own shader: remove 'material'", .{@tagName(sp.stage)});
                 if (sp.stage == .volumetric_fog and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage volumetric_fog draws no meshes: remove 'material'", .{});
+                if (sp.stage == .glow and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage glow draws with its own shader: remove 'material'", .{});
                 if (sp.stage == .ssr and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage ssr draws with its own shader: remove 'material'", .{});
                 if (sp.stage == .ssil and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage ssil draws no meshes: remove 'material'", .{});
                 if (sp.stage == .sdfgi and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage sdfgi draws no meshes: remove 'material'", .{});
@@ -784,6 +802,7 @@ pub fn compile(
                     c.bad("color '{s}' has {d} samples but depth '{s}' has {d}: both must match", .{ sp.color, c.samples(color_t.?), sp.depth, c.samples(depth_t.?) });
                 }
                 if (sp.stage == .ssr) c.ssrStage(sp, color_t, viewports[0]);
+                if (sp.stage == .glow) c.glowStage(sp, color_t, viewports[0]);
                 if (sp.stage == .ssil) c.ssilStage(sp, color_t, viewports[0]);
                 if (sp.stage == .velocity) {
                     if (color_t) |t| {
@@ -793,7 +812,7 @@ pub fn compile(
                     }
                     if (depth_t) |t| if (c.samples(t) > 1) c.bad("stage velocity: depth '{s}' has {d} samples: give it a single-sample depth target of its own", .{ sp.depth, c.samples(t) });
                 }
-                if (color_t) |t| c.write(t, sp.stage != .ssr and sp.stage != .ssil);
+                if (color_t) |t| c.write(t, sp.stage != .ssr and sp.stage != .ssil and sp.stage != .glow);
                 if (depth_t) |t| c.write(t, true);
             },
             .canvas => |cp| {

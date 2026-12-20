@@ -619,6 +619,26 @@ pub fn build(b: *std.Build) !void {
         }
     }
 
+    // Needs a window and a GPU: with the glow off in the Environment or the stage off the picture equals the one of the graph
+    // without the stage to the byte; a surface under the threshold adds no glow and one over it does; a dot has the glow
+    // it should; a 300.0 glint splashes almost nothing; a dot that moves a pixel a frame and objects that slide, without and
+    // with TAA, do not flicker. The first run takes the reference shot with the default graph, the second compares.
+    const test_hero3d_glow = b.step("test-hero3d-glow", "Rendered check of glow (window and GPU)");
+    {
+        var prev_glow: ?*std.Build.Step = null;
+        for ([_][]const u8{ "--glow-ref", "--glow-check" }) |flag| {
+            const r = b.addRunArtifact(hero3d.exe);
+            r.setCwd(b.path("."));
+            r.addArgs(&.{ flag, "--lockstep" });
+            if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+            r.has_side_effects = true;
+            r.expectExitCode(0);
+            if (prev_glow) |p| r.step.dependOn(p);
+            prev_glow = &r.step;
+            test_hero3d_glow.dependOn(&r.step);
+        }
+    }
+
     // Needs a window and a GPU: the occlusion view shows the map as it is (white 255 where nothing occludes); an
     // open floor and wall stay at 1; a thin pole by a wall, a small box on a big one, the joint of a wall and a floor,
     // a room corner and the foot of a box darken as much as the reference renderer darkens them, from two camera

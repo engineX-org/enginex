@@ -35,6 +35,7 @@ const envm = @import("environment.zig");
 const ibl = @import("ibl.zig");
 const volfog = @import("volfog.zig");
 const ssr = @import("ssr.zig");
+const glow = @import("glow.zig");
 const ssil = @import("ssil.zig");
 const sdfgi = @import("sdfgi.zig");
 
@@ -1142,6 +1143,7 @@ pub fn invalidatePipelines() void {
     volfog.invalidatePipelines();
     ssr.invalidatePipelines();
     ssil.invalidatePipelines();
+    glow.invalidatePipelines();
     sdfgi.invalidatePipelines();
     if (gpu.compute_pipe.id != 0) {
         sg.destroyPipeline(gpu.compute_pipe);
@@ -1369,6 +1371,7 @@ pub fn prepareStep(plan: *const pl.Plan, ss: pl.Scene3DStep, idx: usize) void {
         .ssil => {
             ssil.prepare();
         },
+        .glow => glow.prepare(),
         .sdfgi => if (pl.has_compute) {
             sdfgi_stage = true;
             ibl.ensureResources();
@@ -2219,6 +2222,24 @@ fn runSsilPass(ss: pl.Scene3DStep) void {
     });
 }
 
+/// The `glow` stage (see `glow.zig`): the HDR scene with the `Environment`'s glow added, into the stage's colour
+/// target. While the stage is off, or the scene has no environment with `glow` on, the target gets a copy.
+fn runGlowPass(ss: pl.Scene3DStep, enabled: bool) void {
+    const cu = ss.color.?;
+    const scene = gfx.slotTexture(ss.reads[0]);
+    const out = gfx.slotAttachment(cu.slot);
+    const size = gfx.slotSize(cu.slot);
+    const e = frame.env orelse {
+        glow.copy(scene, out, size[0], size[1]);
+        return;
+    };
+    if (!enabled or !e.enabled or !e.glow) {
+        glow.copy(scene, out, size[0], size[1]);
+        return;
+    }
+    glow.run(.{ .set = view_set, .scene = scene, .out = out, .w = size[0], .h = size[1], .p = glow.Params.of(&e) });
+}
+
 /// Draws the sky behind what the mesh passes drew. Without an active environment the pass runs only
 /// when it clears a target or carries the multisample resolve.
 fn runSkyPass(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
@@ -2284,6 +2305,7 @@ pub fn runStep(plan: *const pl.Plan, ss: pl.Scene3DStep, step_index: usize, g: G
         .velocity => runVelocityPass(plan, ss),
         .ssr => runSsrPass(plan, ss, enabled),
         .ssil => runSsilPass(ss),
+        .glow => runGlowPass(ss, enabled),
         .sdfgi => runSdfgi(),
     }
 }
@@ -2295,6 +2317,7 @@ pub fn shutdown() void {
     volfog.shutdown();
     ssr.shutdown();
     ssil.shutdown();
+    glow.shutdown();
     sdfgi.shutdown();
     gi_statics.deinit(alloc);
     gi_statics = .empty;
