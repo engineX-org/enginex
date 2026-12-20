@@ -24,6 +24,9 @@
 //!     @end
 //!     @program name vs fs
 //!
+//! A `@block name` section (shdc's shared code) holds declarations too, and a fragment or vertex section that has
+//! `@include_block name` takes them as its own, so two shaders can share one body.
+//!
 //! Hints are a trailing comment on the member's line: `// @color` (vec3 or vec4, drawn as a colour
 //! picker) and `// @range <min> <max>` (a slider). A member named `sys_*` is filled by the engine
 //! and is not a material parameter (see `material.zig`). A texture or sampler named `sys_*` is the
@@ -199,6 +202,8 @@ pub const File = struct {
 const Section = struct {
     name: []const u8 = "",
     stage: Stage = .vs,
+    /// A `@block`: only found by an `@include_block`, never by a `@program`.
+    block: bool = false,
     n_blocks: u8 = 0,
     blocks: [max_blocks]Block = @splat(.{}),
     n_images: u8 = 0,
@@ -207,9 +212,13 @@ const Section = struct {
     samplers: [max_samplers]Sampler = @splat(.{}),
     n_attrs: u8 = 0,
     attrs: [max_attrs]Attr = @splat(.{}),
+    /// The `@block`s this section includes.
+    n_inc: u8 = 0,
+    inc: [max_includes][]const u8 = @splat(""),
 };
 
 const max_sections = 12;
+const max_includes = 2;
 
 pub const ParseError = error{InvalidShader};
 
@@ -247,14 +256,24 @@ pub fn parse(out: *File, file: []const u8, src: []const u8, d: *Diag) ParseError
         if (t[0] == '@') {
             var it = std.mem.tokenizeAny(u8, t, " \t");
             const tag = it.next().?;
-            if (std.mem.eql(u8, tag, "@vs") or std.mem.eql(u8, tag, "@fs")) {
+            if (std.mem.eql(u8, tag, "@vs") or std.mem.eql(u8, tag, "@fs") or std.mem.eql(u8, tag, "@block")) {
                 if (n_secs == max_sections) {
                     d.print("{s}:{d}: more than {d} @vs/@fs sections\n", .{ file, line_no, max_sections });
                     return error.InvalidShader;
                 }
-                secs[n_secs] = .{ .name = it.next() orelse "", .stage = if (tag[1] == 'v') .vs else .fs };
+                secs[n_secs] = .{ .name = it.next() orelse "", .stage = if (tag[1] == 'v') .vs else .fs, .block = tag[1] == 'b' };
                 cur = n_secs;
                 n_secs += 1;
+            } else if (std.mem.eql(u8, tag, "@include_block")) {
+                if (cur) |ci| {
+                    const sec = &secs[ci];
+                    if (sec.n_inc == max_includes) {
+                        d.print("{s}:{d}: more than {d} @include_block in one section\n", .{ file, line_no, max_includes });
+                        return error.InvalidShader;
+                    }
+                    sec.inc[sec.n_inc] = it.next() orelse "";
+                    sec.n_inc += 1;
+                }
             } else if (std.mem.eql(u8, tag, "@end")) {
                 cur = null;
             } else if (std.mem.eql(u8, tag, "@program")) {
@@ -272,7 +291,7 @@ pub fn parse(out: *File, file: []const u8, src: []const u8, d: *Diag) ParseError
                     ok = false;
                     continue;
                 }
-                if (!join(&out.programs[out.n], pname, vs.?, fs.?, file, line_no, d)) ok = false;
+                if (!join(&out.programs[out.n], pname, secs[0..n_secs], vs.?, fs.?, file, line_no, d)) ok = false;
                 out.n += 1;
             }
             continue;
@@ -385,13 +404,31 @@ pub fn parse(out: *File, file: []const u8, src: []const u8, d: *Diag) ParseError
 }
 
 fn findSection(secs: []const Section, name: []const u8, stage: Stage) ?*const Section {
-    for (secs) |*s| if (s.stage == stage and std.mem.eql(u8, s.name, name)) return s;
+    for (secs) |*s| if (!s.block and s.stage == stage and std.mem.eql(u8, s.name, name)) return s;
     return null;
 }
 
-fn join(p: *Program, name: []const u8, vs: *const Section, fs: *const Section, file: []const u8, line: u32, d: *Diag) bool {
+fn findBlock(secs: []const Section, name: []const u8) ?*const Section {
+    for (secs) |*s| if (s.block and std.mem.eql(u8, s.name, name)) return s;
+    return null;
+}
+
+fn join(p: *Program, name: []const u8, secs: []const Section, vs: *const Section, fs: *const Section, file: []const u8, line: u32, d: *Diag) bool {
     p.* = .{ .name = name };
+    var parts: [2 + 2 * max_includes]*const Section = undefined;
+    var n_parts: usize = 0;
     for ([_]*const Section{ vs, fs }) |s| {
+        parts[n_parts] = s;
+        n_parts += 1;
+        for (s.inc[0..s.n_inc]) |bn| {
+            parts[n_parts] = findBlock(secs, bn) orelse {
+                d.print("{s}:{d}: @program {s}: no @block '{s}'\n", .{ file, line, name, bn });
+                return false;
+            };
+            n_parts += 1;
+        }
+    }
+    for (parts[0..n_parts]) |s| {
         for (s.blocks[0..s.n_blocks]) |b| {
             if (p.n_blocks == max_blocks) {
                 d.print("{s}:{d}: @program {s}: more than {d} uniform blocks\n", .{ file, line, name, max_blocks });
@@ -584,4 +621,34 @@ test "reflect: errors name the file and line" {
     ;
     try std.testing.expectError(error.InvalidShader, parse(&f, "bad.glsl", src, &d));
     try std.testing.expect(std.mem.indexOf(u8, d.message(), "bad.glsl:6: ") != null);
+}
+
+test "reflect: two programs share the declarations of a block" {
+    const src =
+        \\@vs vs
+        \\layout(binding=0) uniform vs_params { vec4 xform; };
+        \\@end
+        \\@block body
+        \\layout(binding=1) uniform fs_params { float amount; };
+        \\layout(binding=0) uniform texture2D screen;
+        \\@end
+        \\@fs plain
+        \\@include_block body
+        \\@end
+        \\@fs variant
+        \\#define VARIANT 1
+        \\@include_block body
+        \\@end
+        \\@program a vs plain
+        \\@program b vs variant
+    ;
+    var f: File = undefined;
+    var d: Diag = .{};
+    try parse(&f, "t.glsl", src, &d);
+    for ([_][]const u8{ "a", "b" }) |n| {
+        const p = f.find(n).?;
+        try std.testing.expectEqual(@as(u8, 2), p.n_blocks);
+        try std.testing.expectEqual(@as(u16, 16), p.findBlock("fs_params").?.size);
+        try std.testing.expectEqual(@as(u8, 1), p.n_images);
+    }
 }
