@@ -173,6 +173,13 @@ pub const Stage3D = enum {
     /// warning and the ambient light stays the sky's (and the `ssil` stage's, when there is one). A graph
     /// without it, or with `Environment.sdfgi` off, renders as before.
     sdfgi,
+    /// GPU particles (`GpuParticles3D`, see `r3d/particles.zig`): simulates every emitter in compute shaders and
+    /// draws the particles as camera facing quads, alpha blended or added, into `color` against `depth`
+    /// (neither is cleared by this stage unless it says so). Put it after `transparent_pass`, with the same
+    /// `color` and `depth`: it takes no `reads` and no `material`. Without compute shaders the simulation runs
+    /// on the CPU for at most 100000 particles per emitter, with a warning. A scene without emitters draws as
+    /// the graph without the stage does.
+    particles,
     /// Screen space motion of the opaque meshes (and of the sky, from the camera alone) into `color`,
     /// a single-sample `rg16f` target, with its own single-sample `depth` that it clears and fills. The
     /// value is the clip space position of the pixel this frame minus where the same surface point was in
@@ -203,7 +210,7 @@ pub const Stage3D = enum {
 
 pub const Scene3DPass = struct {
     stage: Stage3D,
-    /// The colour target of `opaque_pass`, `transparent_pass`, `sky`, `velocity`, `ssr` and `ssil`.
+    /// The colour target of `opaque_pass`, `transparent_pass`, `sky`, `particles`, `velocity`, `ssr` and `ssil`.
     color: []const u8 = "",
     /// The depth target every stage but `light_binning` draws into or tests against.
     depth: []const u8 = "",

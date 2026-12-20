@@ -779,7 +779,7 @@ pub fn compile(
         const c = P{ .file = file, .graph = graph, .diag = diag, .ok = &ok, .written = tgt_written, .read = tgt_read, .velocity = tgt_velocity, .storage = tgt_storage, .rscale = rscale, .i = i, .name = p.name };
         switch (p.kind) {
             .scene3d => |sp| {
-                const needs_color = sp.stage == .opaque_pass or sp.stage == .transparent_pass or sp.stage == .sky or sp.stage == .velocity or sp.stage == .ssr or sp.stage == .ssil or sp.stage == .glow or sp.stage == .dof or sp.stage == .exposure;
+                const needs_color = sp.stage == .opaque_pass or sp.stage == .transparent_pass or sp.stage == .sky or sp.stage == .particles or sp.stage == .velocity or sp.stage == .ssr or sp.stage == .ssil or sp.stage == .glow or sp.stage == .dof or sp.stage == .exposure;
                 const needs_material = sp.stage == .opaque_pass or sp.stage == .transparent_pass;
                 const needs_depth = sp.stage != .light_binning and sp.stage != .volumetric_fog and sp.stage != .ssr and sp.stage != .ssil and sp.stage != .sdfgi and sp.stage != .glow and sp.stage != .dof and sp.stage != .exposure;
                 if (!needs_color and sp.color.len > 0) c.bad("stage {s} draws no colour: remove 'color'", .{@tagName(sp.stage)});
@@ -812,6 +812,8 @@ pub fn compile(
                 if (sp.stage == .ssil and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage ssil draws no meshes: remove 'material'", .{});
                 if (sp.stage == .sdfgi and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage sdfgi draws no meshes: remove 'material'", .{});
                 if (sp.stage == .sdfgi and sp.reads.len > 0) c.bad("stage sdfgi reads nothing: remove 'reads'", .{});
+                if (sp.stage == .particles and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage particles draws with its own shader: remove 'material'", .{});
+                if (sp.stage == .particles and sp.reads.len > 0) c.bad("stage particles reads nothing: remove 'reads'", .{});
                 if (sp.stage == .velocity and sp.reads.len > 0) c.bad("stage velocity reads nothing: remove 'reads'", .{});
                 if (needs_material) {
                     _ = c.meshMaterial(reg, "material", sp.material);
@@ -1187,6 +1189,11 @@ pub fn compile(
         if (st.output != 0 or st.data != .scene3d or st.data.scene3d.stage != .sdfgi or compute) continue;
         const gp = graph.passes[st.pass];
         if (gp.enabled) try warns.append(a, try std.fmt.allocPrint(a, "pass '{s}': SDFGI needs compute shaders, which this graphics backend or context does not have: the stage is skipped and the meshes keep the sky's ambient light", .{gp.name}));
+    }
+    for (steps) |st| {
+        if (st.output != 0 or st.data != .scene3d or st.data.scene3d.stage != .particles or compute) continue;
+        const pp = graph.passes[st.pass];
+        if (pp.enabled) try warns.append(a, try std.fmt.allocPrint(a, "pass '{s}': GPU particles need compute shaders, which this graphics backend or context does not have: the particles are simulated on the CPU, at most 100000 per emitter", .{pp.name}));
     }
     var has_sky = false;
     for (steps) |st| if (st.output == 0 and st.data == .scene3d and st.data.scene3d.stage == .sky) {

@@ -1562,3 +1562,40 @@ test "rendergraph: a soft lights pass reads the lit mask and the normals, and re
     try expectRejected(mutate(".lights = .{ .target = \"light\" }", ".lights = .{ .target = \"light\", .soft = true, .normal = \"post\" }"), "read before any pass writes it");
     try expectRejected(mutate(".lights = .{ .target = \"light\" }", ".lights = .{ .target = \"light\", .soft = true, .lit = \"litt\" }"), "unknown target");
 }
+
+const particles_pass = ".{ .name = \"particles\", .kind = .{ .scene3d = .{ .stage = .particles, .color = \"hdr\", .depth = \"depth\" } } },\n        .{ .name = \"final\",";
+
+test "rendergraph: a particles stage draws into the colour and depth of the mesh passes and resolves the multisampled colour" {
+    const text = try with3d(".{ .name = \"final\",", particles_pass);
+    defer gpa.free(text);
+    var d: schema.Diag = .{};
+    var b = try build3d(text, &d);
+    defer b.deinit();
+    var found = false;
+    for (b.plan.steps) |st| {
+        if (st.data != .scene3d or st.data.scene3d.stage != .particles) continue;
+        found = true;
+        try std.testing.expect(st.data.scene3d.color != null and st.data.scene3d.depth != null);
+        try std.testing.expectEqual(@as(u8, 0), st.data.scene3d.n_reads);
+    }
+    try std.testing.expect(found);
+}
+
+test "rendergraph: a particles stage takes no material and no reads" {
+    try expectRejected3d(".{ .name = \"final\",", ".{ .name = \"particles\", .kind = .{ .scene3d = .{ .stage = .particles, .color = \"hdr\", .depth = \"depth\", .material = \"mesh\" } } },\n        .{ .name = \"final\",", "draws with its own shader");
+    try expectRejected3d(".{ .name = \"final\",", ".{ .name = \"particles\", .kind = .{ .scene3d = .{ .stage = .particles, .color = \"hdr\", .depth = \"depth\", .reads = .{\"shadow\"} } } },\n        .{ .name = \"final\",", "reads nothing");
+}
+
+test "rendergraph: a particles stage on a device without compute shaders warns that the CPU simulates, and an off one does not" {
+    const text = try with3d(".{ .name = \"final\",", particles_pass);
+    defer gpa.free(text);
+    var d: schema.Diag = .{};
+    var b = try build3dWith(text, &d, .{ .compute = false });
+    defer b.deinit();
+    try std.testing.expectEqual(@as(usize, 1), b.plan.warnings.len);
+    try std.testing.expect(std.mem.indexOf(u8, b.plan.warnings[0], "simulated on the CPU") != null);
+    var d2: schema.Diag = .{};
+    var b2 = try build3dWith(text, &d2, .{ .compute = true });
+    defer b2.deinit();
+    try std.testing.expectEqual(@as(usize, 0), b2.plan.warnings.len);
+}

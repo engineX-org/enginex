@@ -10,6 +10,7 @@ const camera3d = @import("camera3d.zig");
 const environment = @import("environment.zig");
 const volfog = @import("volfog.zig");
 const decal = @import("decal.zig");
+const particles = @import("particles.zig");
 const ecs = @import("../ecs/ecs.zig");
 const distance = @import("distance.zig");
 
@@ -22,6 +23,9 @@ pub const Environment = environment.Environment;
 pub const FogVolume = volfog.FogVolume;
 pub const FadeMode = distance.FadeMode;
 pub const Decal = decal.Decal;
+
+pub const GpuParticles3D = particles.GpuParticles3D;
+pub const ParticleCollider = particles.ParticleCollider;
 pub const Camera3D = camera3d.Camera3D;
 pub const ThirdPersonOrbit = camera3d.ThirdPersonOrbit;
 pub const FirstPerson = camera3d.FirstPerson;
@@ -104,6 +108,8 @@ pub const scene_components = .{
     Environment,
     FogVolume,
     Decal,
+    GpuParticles3D,
+    ParticleCollider,
     Camera3D,
     ThirdPersonOrbit,
     FirstPerson,
