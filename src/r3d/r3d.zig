@@ -14,8 +14,10 @@ pub const environment = @import("environment.zig");
 pub const hdr = @import("hdr.zig");
 pub const ibl = @import("ibl.zig");
 pub const volfog = @import("volfog.zig");
+pub const decal = @import("decal.zig");
 pub const Environment = environment.Environment;
 pub const FogVolume = volfog.FogVolume;
+pub const Decal = decal.Decal;
 pub const MeshRenderer = components.MeshRenderer;
 pub const DirectionalLight = lights.DirectionalLight;
 pub const PointLight = lights.PointLight;
@@ -40,6 +42,7 @@ test {
     _ = render;
     _ = environment;
     _ = volfog;
+    _ = decal;
     _ = hdr;
     _ = @import("scene_test.zig");
 }

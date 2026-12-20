@@ -49,8 +49,7 @@ layout(binding=0) uniform vf_params {
     vec4 vol_emit[32];
 };
 layout(binding=0) uniform texture2D light_tex;
-layout(binding=1) uniform utexture2D cl_count;
-layout(binding=2) uniform utexture2D cl_list;
+layout(binding=1) uniform utexture2D cl_tex;
 layout(binding=3) uniform texture2D sun_shadow_tex;
 layout(binding=4) uniform texture2D spot_shadow_tex;
 layout(binding=5) uniform texture2D point_shadow_tex;
@@ -63,6 +62,7 @@ layout(binding=7, rgba16f) uniform writeonly image2D out_scatter;
 @sampler_type fetch_smp nonfiltering
 
 const float PI = 3.14159265;
+const int MAX_PER = 64;
 const int GX = 16;
 const int GY = 9;
 const int GZ = 24;
@@ -232,9 +232,9 @@ void main() {
         ivec2 tile = ivec2(clamp(floor((ndc * 0.5 + 0.5) * vec2(float(GX), float(GY))), vec2(0.0), vec2(float(GX - 1), float(GY - 1))));
         int slice = int(clamp(floor(log(max(dist, cluster.x) / cluster.x) / cluster.z * float(GZ)), 0.0, float(GZ - 1)));
         int ci = (slice * GY + tile.y) * GX + tile.x;
-        int count = int(texelFetch(usampler2D(cl_count, fetch_smp), ivec2(ci, 0), 0).r);
+        int count = int(texelFetch(usampler2D(cl_tex, fetch_smp), ivec2(MAX_PER, ci), 0).r);
         for (int i = 0; i < count; i++) {
-            int li = int(texelFetch(usampler2D(cl_list, fetch_smp), ivec2(i, ci), 0).r);
+            int li = int(texelFetch(usampler2D(cl_tex, fetch_smp), ivec2(i, ci), 0).r);
             vec4 t0 = fetch_light(li, 0);
             vec4 t1 = fetch_light(li, 1);
             vec4 t3 = fetch_light(li, 3);

@@ -35,6 +35,7 @@ const distance = @import("distance.zig");
 const envm = @import("environment.zig");
 const ibl = @import("ibl.zig");
 const volfog = @import("volfog.zig");
+const decal = @import("decal.zig");
 const ssr = @import("ssr.zig");
 const glow = @import("glow.zig");
 const dof = @import("dof.zig");
@@ -97,6 +98,9 @@ pub const Stats = struct {
     instances: u32 = 0,
     lights: u32 = 0,
     cluster_overflow: u32 = 0,
+    /// Decals drawn this frame, and the ones a full cluster dropped (summed over clusters).
+    decals: u32 = 0,
+    decal_overflow: u32 = 0,
     cluster_gpu: bool = false,
     shadow_draws: u32 = 0,
     /// Point lights with a shadow slot, the faces of them that have casters, and the draws of those.
@@ -135,6 +139,8 @@ const Item = struct {
     gi_off: bool = false,
     /// How much of the mesh is drawn: below 1 the pixel shaders dither it (see `distance.zig`).
     fade: f32 = 1,
+    /// The mesh's `layers`, which a decal's `cull_mask` is tested against.
+    layers: u32 = 1,
 };
 
 const Batch = struct {
@@ -173,6 +179,7 @@ const EntityDraw = struct {
     /// The weights of `distance.zig` for the camera and for the shadow maps.
     fade: f32 = 1,
     shadow_fade: f32 = 1,
+    layers: u32 = 1,
 };
 
 pub const Sun = struct {
@@ -211,6 +218,9 @@ pub const Frame = struct {
     env: ?envm.Environment = null,
     fog_volumes: [volfog.max_volumes]volfog.Packed = undefined,
     n_fog_volumes: u32 = 0,
+    decals: [decal.max_decals]decal.Packed = undefined,
+    decal_boxes: [decal.max_decals]cluster.DecalBox = undefined,
+    n_decals: u32 = 0,
     n_spot_shadows: u32 = 0,
     spot_vp: [lights_mod.max_spot_shadows]Mat4 = @splat(Mat4.identity),
     spot_bias: [4]f32 = @splat(0),
@@ -247,6 +257,7 @@ var inst_rows: std.ArrayList([12]f32) = .empty;
 var prev_inst_rows: std.ArrayList([12]f32) = .empty;
 var prev_pool: std.ArrayList([12]f32) = .empty;
 var bins: ?cluster.Bins = null;
+var decal_bins: ?cluster.Bins = null;
 var boxes: ?*cluster.Boxes = null;
 var cluster_view: cluster.View = undefined;
 var dropped_instances: bool = false;
@@ -389,11 +400,13 @@ fn cullOne(ctx: CullCtx, e: ecs.Entity, mr: *MeshRenderer, g: tr.GlobalTransform
         .gi_off = mr.gi_mode == .disabled,
         .fade = fade,
         .shadow_fade = shadow_fade,
+        .layers = mr.layers,
     };
 }
 
 fn itemLess(_: void, a: Item, b: Item) bool {
     if (a.key != b.key) return a.key < b.key;
+    if (a.layers != b.layers) return a.layers < b.layers;
     if (a.dist != b.dist) return a.dist < b.dist;
     return a.id < b.id;
 }
@@ -444,6 +457,7 @@ fn addEntity(list: *DrawList, e: *const EntityDraw, pass: Pass, transparent_list
                 .prev = prev,
                 .gi_off = e.gi_off,
                 .fade = fade,
+                .layers = e.layers,
             }) catch @panic("oom");
         }
     }
@@ -460,7 +474,7 @@ fn finishList(list: *DrawList, transparent: bool, with_prev: bool) void {
         const it = &list.items.items[i];
         var j = i + 1;
         if (!it.skinned and !transparent and it.fade >= 1) {
-            while (j < n and list.items.items[j].key == it.key) j += 1;
+            while (j < n and list.items.items[j].key == it.key and list.items.items[j].layers == it.layers) j += 1;
         }
         if (inst_rows.items.len + (j - i) > max_instances) {
             dropped_instances = true;
@@ -498,6 +512,34 @@ fn gatherLights(worlds: []const *ecs.World, view: cam3d.View3D) void {
         gatherFrom(w, view, &n, &spot_ent, &n_spot, &point_pick);
     }
     finishLights(&spot_ent, n_spot, &point_pick, n);
+}
+
+/// Collects the decals of the worlds the view shows. Every enabled decal's textures are loaded, in view or not, so that
+/// turning the camera never rebuilds the texture array; only the ones that can reach the view are packed.
+fn gatherDecals(worlds: []const *ecs.World, view: cam3d.View3D) void {
+    frame.n_decals = 0;
+    if (!decal.available()) return;
+    for (worlds) |w| {
+        var it = w.query(.{ decal.Decal, tr.GlobalTransform3D }).chunks();
+        while (it.next()) |ch| {
+            for (ch.slice(decal.Decal), ch.slice(tr.GlobalTransform3D)) |d, g| {
+                if (!d.enabled) continue;
+                const texs = [4]i32{ decal.layerOf(d.texture_albedo), decal.layerOf(d.texture_normal), decal.layerOf(d.texture_orm), decal.layerOf(d.texture_emission) };
+                if (frame.n_decals >= decal.max_decals) continue;
+                const pk = decal.pack(d, Mat4.compose(g.pos, g.rot, g.scale), view.pos, texs) orelse continue;
+                if (!frame.frustum.intersectsSphere(Vec3.v(pk.center[0], pk.center[1], pk.center[2]), pk.center[3])) continue;
+                frame.decals[frame.n_decals] = pk;
+                frame.decal_boxes[frame.n_decals] = .{
+                    .center = Vec3.v(pk.center[0], pk.center[1], pk.center[2]),
+                    .ax = Vec3.v(pk.half_x[0], pk.half_x[1], pk.half_x[2]),
+                    .ay = Vec3.v(pk.half_y[0], pk.half_y[1], pk.half_y[2]),
+                    .az = Vec3.v(pk.half_z[0], pk.half_z[1], pk.half_z[2]),
+                };
+                frame.n_decals += 1;
+            }
+        }
+    }
+    stats.decals = frame.n_decals;
 }
 
 fn gatherEnvironment(w: *ecs.World) void {
@@ -829,6 +871,7 @@ fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32, ctx: ?*ecs.World, s
         resolveSystem(cw);
         gatherLights(&.{ w, cw }, view);
     } else gatherLights(&.{w}, view);
+    gatherDecals(if (ctx) |cw| &.{ w, cw } else &.{w}, view);
     gatherEnvironment(w);
     gatherGi(w, view);
 
@@ -1106,15 +1149,10 @@ const Gpu = struct {
     prev_buf: [view_sets]sg.Buffer = @splat(.{}),
     light_img: [view_sets]sg.Image = @splat(.{}),
     light_view: [view_sets]sg.View = @splat(.{}),
-    // Light lists as written by the CPU...
-    cpu_count_img: [view_sets]sg.Image = @splat(.{}),
-    cpu_count_view: [view_sets]sg.View = @splat(.{}),
+    // Light and decal lists (`cluster.list_width` by twice the clusters) as written by the CPU...
     cpu_list_img: [view_sets]sg.Image = @splat(.{}),
     cpu_list_view: [view_sets]sg.View = @splat(.{}),
     // ...and as written by the compute shader.
-    gpu_count_img: sg.Image = .{},
-    gpu_count_tex: sg.View = .{},
-    gpu_count_store: sg.View = .{},
     gpu_list_img: sg.Image = .{},
     gpu_list_tex: sg.View = .{},
     gpu_list_store: sg.View = .{},
@@ -1134,13 +1172,16 @@ var view_set: usize = 0;
 const view_sets = gfx.max_views;
 
 const light_tex_w: i32 = lights_mod.max_lights * lights_mod.texels_per_light;
+comptime {
+    std.debug.assert(decal.decals_per_row * decal.texels_per_decal <= light_tex_w);
+}
 
 fn ensureGpu() void {
     if (gpu.ready) return;
     gpu.ready = true;
     for (0..view_sets) |i| {
         gpu.inst_buf[i] = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .write_transient = true }, .size = max_instances * 48 });
-        gpu.light_img[i] = sg.makeImage(.{ .usage = .{ .write_transient = true }, .width = light_tex_w, .height = 1, .pixel_format = .RGBA32F });
+        gpu.light_img[i] = sg.makeImage(.{ .usage = .{ .write_transient = true }, .width = light_tex_w, .height = 1 + decal.max_rows, .pixel_format = .RGBA32F });
         gpu.light_view[i] = sg.makeView(.{ .texture = .{ .image = gpu.light_img[i] } });
     }
     const feats = sg.queryFeatures();
@@ -1150,20 +1191,16 @@ fn ensureGpu() void {
         .auto => feats.compute,
     };
     if (gpu.use_gpu_bins) {
-        gpu.gpu_count_img = sg.makeImage(.{ .usage = .{ .storage_image = true }, .width = cluster.clusters, .height = 1, .pixel_format = .R32UI });
-        gpu.gpu_count_tex = sg.makeView(.{ .texture = .{ .image = gpu.gpu_count_img } });
-        gpu.gpu_count_store = sg.makeView(.{ .storage_image = .{ .image = gpu.gpu_count_img } });
-        gpu.gpu_list_img = sg.makeImage(.{ .usage = .{ .storage_image = true }, .width = cluster.max_per_cluster, .height = cluster.clusters, .pixel_format = .R32UI });
+        gpu.gpu_list_img = sg.makeImage(.{ .usage = .{ .storage_image = true }, .width = cluster.list_width, .height = 2 * cluster.clusters, .pixel_format = .R32UI });
         gpu.gpu_list_tex = sg.makeView(.{ .texture = .{ .image = gpu.gpu_list_img } });
         gpu.gpu_list_store = sg.makeView(.{ .storage_image = .{ .image = gpu.gpu_list_img } });
     } else {
         for (0..view_sets) |i| {
-            gpu.cpu_count_img[i] = sg.makeImage(.{ .usage = .{ .write_transient = true }, .width = cluster.clusters, .height = 1, .pixel_format = .R32UI });
-            gpu.cpu_count_view[i] = sg.makeView(.{ .texture = .{ .image = gpu.cpu_count_img[i] } });
-            gpu.cpu_list_img[i] = sg.makeImage(.{ .usage = .{ .write_transient = true }, .width = cluster.max_per_cluster, .height = cluster.clusters, .pixel_format = .R32UI });
+            gpu.cpu_list_img[i] = sg.makeImage(.{ .usage = .{ .write_transient = true }, .width = cluster.list_width, .height = 2 * cluster.clusters, .pixel_format = .R32UI });
             gpu.cpu_list_view[i] = sg.makeView(.{ .texture = .{ .image = gpu.cpu_list_img[i] } });
         }
         bins = cluster.Bins.alloc(alloc) catch @panic("oom");
+        decal_bins = cluster.Bins.alloc(alloc) catch @panic("oom");
         boxes = alloc.create(cluster.Boxes) catch @panic("oom");
     }
     stats.cluster_gpu = gpu.use_gpu_bins;
@@ -1550,21 +1587,29 @@ pub fn uploadFrame() void {
         const bytes = prev_inst_rows.items.len * 48;
         sg.writeBufferTransient(.{ .src = .{ .data = .{ .ptr = prev_inst_rows.items.ptr, .size = bytes } }, .dst = .{ .buffer = gpu.prev_buf[view_set] }, .size = bytes });
     }
-    // Lights: always the whole texture, so stale lights never show.
+    // Lights: always the whole first row, so stale lights never show; the decals' rows follow when there are decals.
     const S = struct {
-        var texels: [light_tex_w][4]f32 = undefined;
+        var texels: [light_tex_w * (1 + decal.max_rows)][4]f32 = undefined;
+        var lists: [2 * cluster.clusters * cluster.list_width]u32 = undefined;
     };
-    @memset(std.mem.sliceAsBytes(&S.texels), 0);
+    const decal_rows: usize = if (frame.n_decals == 0) 0 else (frame.n_decals + decal.decals_per_row - 1) / decal.decals_per_row;
+    const rows = 1 + decal_rows;
+    @memset(std.mem.sliceAsBytes(S.texels[0 .. rows * light_tex_w]), 0);
     for (light_data[0..frame.n_lights], 0..) |l, i| {
         S.texels[i * 4] = l.pos_range;
         S.texels[i * 4 + 1] = l.color_kind;
         S.texels[i * 4 + 2] = l.dir_cos_outer;
         S.texels[i * 4 + 3] = l.cos_inner_shadow;
     }
+    for (frame.decals[0..frame.n_decals], 0..) |d, i| {
+        const at = (1 + i / decal.decals_per_row) * light_tex_w + (i % decal.decals_per_row) * decal.texels_per_decal;
+        @memcpy(std.mem.sliceAsBytes(S.texels[at..][0..decal.texels_per_decal]), std.mem.asBytes(&d));
+    }
+    decal.sync();
     sg.writeImageTransient(.{
-        .src = .{ .data = .{ .ptr = &S.texels, .size = @sizeOf(@TypeOf(S.texels)) }, .bytes_per_row = light_tex_w * 16 },
+        .src = .{ .data = .{ .ptr = &S.texels, .size = rows * light_tex_w * 16 }, .bytes_per_row = light_tex_w * 16 },
         .dst = .{ .image = gpu.light_img[view_set] },
-        .size = .{ .width = light_tex_w, .height = 1, .num_slices = 1 },
+        .size = .{ .width = light_tex_w, .height = @intCast(rows), .num_slices = 1 },
     });
     if (!gpu.use_gpu_bins) {
         const z2 = prof.zone("r3d.bin_cpu");
@@ -1573,15 +1618,18 @@ pub fn uploadFrame() void {
         boxes.?.* = cluster.Boxes.init(cluster_view);
         cluster.binCpu(cluster_view, boxes.?, light_data[0..frame.n_lights], bn);
         stats.cluster_overflow = bn.overflow;
+        var dn: ?*const cluster.Bins = null;
+        if (frame.n_decals > 0) {
+            cluster.binDecalsCpu(cluster_view, boxes.?, frame.decal_boxes[0..frame.n_decals], &decal_bins.?);
+            stats.decal_overflow = decal_bins.?.overflow;
+            dn = &decal_bins.?;
+        }
+        cluster.packLists(bn, dn, &S.lists);
+        const lines: usize = if (dn != null) 2 * cluster.clusters else cluster.clusters;
         sg.writeImageTransient(.{
-            .src = .{ .data = .{ .ptr = bn.counts.ptr, .size = bn.counts.len * 4 }, .bytes_per_row = cluster.clusters * 4 },
-            .dst = .{ .image = gpu.cpu_count_img[view_set] },
-            .size = .{ .width = cluster.clusters, .height = 1, .num_slices = 1 },
-        });
-        sg.writeImageTransient(.{
-            .src = .{ .data = .{ .ptr = bn.indices.ptr, .size = bn.indices.len * 4 }, .bytes_per_row = cluster.max_per_cluster * 4 },
+            .src = .{ .data = .{ .ptr = &S.lists, .size = lines * cluster.list_width * 4 }, .bytes_per_row = cluster.list_width * 4 },
             .dst = .{ .image = gpu.cpu_list_img[view_set] },
-            .size = .{ .width = cluster.max_per_cluster, .height = cluster.clusters, .num_slices = 1 },
+            .size = .{ .width = cluster.list_width, .height = @intCast(lines), .num_slices = 1 },
         });
     }
 }
@@ -1730,6 +1778,7 @@ fn frameBlock(plan: *const pl.Plan, ss: pl.Scene3DStep, color_size: [2]i32) shd_
     const vm = frame.view_m.m;
     f.view_z = .{ vm[2], vm[6], vm[10], vm[14] };
     f.cluster = .{ v.near, v.far, @log(v.far / v.near), @floatFromInt(frame.n_lights) };
+    f.decal_a = .{ @floatFromInt(frame.n_decals), decal.texels_per_decal, decal.decals_per_row, 0 };
     const amb_sky = env.ambient_sky.toLinear();
     const amb_ground = env.ambient_ground.toLinear();
     f.ambient_sky = .{ amb_sky.r, amb_sky.g, amb_sky.b, 1 };
@@ -1907,7 +1956,6 @@ fn runBinning() void {
     sg.applyPipeline(gpu.compute_pipe);
     var bind = sg.Bindings{};
     bind.views[shd_cluster.VIEW_light_tex] = gpu.light_view[view_set];
-    bind.views[shd_cluster.VIEW_out_count] = gpu.gpu_count_store;
     bind.views[shd_cluster.VIEW_out_list] = gpu.gpu_list_store;
     bind.samplers[shd_cluster.SMP_fetch_smp] = gpu.smp_fetch;
     sg.applyBindings(bind);
@@ -1915,6 +1963,7 @@ fn runBinning() void {
     p.view = frame.view_m.m;
     p.proj = .{ cluster_view.half_x, cluster_view.half_y, if (cluster_view.ortho) 1 else 0, @floatFromInt(frame.n_lights) };
     p.zp = .{ cluster_view.near, cluster_view.far, cluster_view.far / cluster_view.near, 0 };
+    p.dec = .{ @floatFromInt(frame.n_decals), decal.texels_per_decal, decal.decals_per_row, 0 };
     sg.applyUniforms(shd_cluster.UB_cs_params, sg.asRange(&p));
     sg.dispatch((cluster.clusters + 63) / 64, 1, 1);
     sg.endPass();
@@ -2029,8 +2078,7 @@ fn runVolfog(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
         .params = &p,
         .bindings = .{
             .light = gpu.light_view[view_set],
-            .count = if (gpu.use_gpu_bins) gpu.gpu_count_tex else gpu.cpu_count_view[view_set],
-            .list = if (gpu.use_gpu_bins) gpu.gpu_list_tex else gpu.cpu_list_view[view_set],
+            .clusters = if (gpu.use_gpu_bins) gpu.gpu_list_tex else gpu.cpu_list_view[view_set],
             .sun_shadow = sun_view,
             .spot_shadow = spot_view,
             .point_shadow = point_view,
@@ -2108,8 +2156,9 @@ fn runMeshPass(plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2]*const DrawLi
             bind.views[ts.view] = assets.fileTexture(ts.fixed, ts.view == shd_pbr.VIEW_base_tex or ts.view == shd_pbr.VIEW_emissive_tex);
         };
         bind.views[shd_pbr.VIEW_sys_light_tex] = gpu.light_view[view_set];
-        bind.views[shd_pbr.VIEW_sys_cl_count] = if (gpu.use_gpu_bins) gpu.gpu_count_tex else gpu.cpu_count_view[view_set];
-        bind.views[shd_pbr.VIEW_sys_cl_list] = if (gpu.use_gpu_bins) gpu.gpu_list_tex else gpu.cpu_list_view[view_set];
+        bind.views[shd_pbr.VIEW_sys_cl_tex] = if (gpu.use_gpu_bins) gpu.gpu_list_tex else gpu.cpu_list_view[view_set];
+        bind.views[shd_pbr.VIEW_sys_decal_tex] = decal.view();
+        bind.samplers[shd_pbr.SMP_sys_decal_smp] = decal.sampler();
         bind.views[shd_pbr.VIEW_sys_sun_shadow] = gpu.dummy_depth_view;
         bind.views[shd_pbr.VIEW_sys_spot_shadow] = gpu.dummy_depth_view;
         bind.views[shd_pbr.VIEW_sys_point_shadow] = gpu.dummy_depth_view;
@@ -2135,6 +2184,7 @@ fn runMeshPass(plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2]*const DrawLi
         sg.applyUniforms(shd_pbr.UB_fs_material, sg.asRange(&mb));
         var draw_block = std.mem.zeroes(shd_pbr.SysFsDraw);
         draw_block.draw = .{ prim.alpha_cutoff, dim, if (it.gi_off) 0 else 1, if (it.fade < 1) it.fade else 0 };
+        draw_block.draw_b = .{ @floatFromInt(it.layers & 0xfffff), 0, 0, 0 };
         sg.applyUniforms(shd_pbr.UB_sys_fs_draw, sg.asRange(&draw_block));
         sg.draw(@intCast(prim.first_index), @intCast(prim.index_count), @intCast(b.count));
         stats.draws += 1;

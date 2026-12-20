@@ -110,6 +110,7 @@ layout(binding=2) uniform sys_fs_frame {
     vec4 gi_g;             // first row of the visibility of the cells in the probe image, rows of a cascade of it
     vec4 gi_cas[8];        // per cascade: lattice of its first probe, metres per cell
     vec4 rough_limit;      // roughness limiter: 1 when on, amount, limit, 0
+    vec4 decal_a;          // decals: number in the light texture (0: none), texels per decal, decals per texture row, 0
 };
 layout(binding=3) uniform fs_material {
     vec4 base_color;       // @color
@@ -122,6 +123,7 @@ layout(binding=3) uniform fs_material {
 };
 layout(binding=4) uniform sys_fs_draw {
     vec4 draw;             // alpha cutoff (<0: opaque), dim (0 none, 1 grey and dark), 1 to take SDFGI light, share drawn in a fade (0: all)
+    vec4 draw_b;           // layers of the mesh, 0, 0, 0
 };
 
 layout(binding=0) uniform texture2D base_tex;
@@ -129,8 +131,8 @@ layout(binding=1) uniform texture2D normal_tex;
 layout(binding=2) uniform texture2D orm_tex;
 layout(binding=3) uniform texture2D emissive_tex;
 layout(binding=4) uniform texture2D sys_light_tex;
-layout(binding=5) uniform utexture2D sys_cl_count;
-layout(binding=6) uniform utexture2D sys_cl_list;
+layout(binding=5) uniform utexture2D sys_cl_tex;
+layout(binding=6) uniform texture2DArray sys_decal_tex;
 layout(binding=7) uniform texture2D sys_sun_shadow;
 layout(binding=8) uniform texture2D sys_spot_shadow;
 layout(binding=9) uniform texture2D sys_point_shadow;
@@ -146,6 +148,7 @@ layout(binding=2) uniform sampler sys_shadow_smp;
 layout(binding=3) uniform sampler sys_env_smp;
 layout(binding=4) uniform sampler sys_lut_smp;
 layout(binding=5) uniform sampler sys_vf_smp;
+layout(binding=6) uniform sampler sys_decal_smp;
 @image_sample_type sys_light_tex unfilterable_float
 @sampler_type sys_fetch_smp nonfiltering
 
@@ -160,6 +163,8 @@ const int GX = 16;
 const int GY = 9;
 const int GZ = 24;
 const int MAX_PER = 64;
+const int NC = GX * GY * GZ;
+const int DECAL_TEXELS = 12;
 
 vec4 fetch_light(int i, int k) {
     return texelFetch(sampler2D(sys_light_tex, sys_fetch_smp), ivec2(i * 4 + k, 0), 0);
@@ -537,6 +542,20 @@ float fade_threshold(vec2 p) {
     return (float(b) + 0.5) / 64.0;
 }
 
+// A decal's texel k (see `decal.Packed`): rows of the light texture after the lights'.
+vec4 fetch_decal(int d, int k) {
+    int per_row = int(decal_a.z + 0.5);
+    return texelFetch(sampler2D(sys_light_tex, sys_fetch_smp), ivec2((d % per_row) * DECAL_TEXELS + k, 1 + d / per_row), 0);
+}
+
+vec3 srgb_to_linear(vec3 c) {
+    return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
+}
+
+vec4 decal_tex(float layer, vec2 uv, vec2 gx, vec2 gy) {
+    return textureGrad(sampler2DArray(sys_decal_tex, sys_decal_smp), vec3(uv, layer), gx, gy);
+}
+
 void main() {
     if (draw.w > 0.0 && draw.w <= fade_threshold(gl_FragCoord.xy)) discard;
     vec4 bc = texture(sampler2D(base_tex, smp), v_uv) * base_color;
@@ -556,6 +575,67 @@ void main() {
     nt.xy *= normal_scale;
     N = normalize(mat3(T, B, N) * nt);
     if (!gl_FrontFacing) N = -N;
+    // Cluster of this fragment.
+    float view_depth = -dot(view_z, vec4(v_pos, 1.0));
+    vec2 ndc = vec2(gl_FragCoord.x * viewport.z * 2.0 - 1.0, gl_FragCoord.y * viewport.w * 2.0 - 1.0);
+    if (cam_pos.w > 0.5) ndc.y = -ndc.y;
+    ivec2 tile = ivec2(clamp(floor((ndc * 0.5 + 0.5) * vec2(float(GX), float(GY))), vec2(0.0), vec2(float(GX - 1), float(GY - 1))));
+    int slice = int(clamp(floor(log(max(view_depth, cluster.x) / cluster.x) / cluster.z * float(GZ)), 0.0, float(GZ - 1)));
+    int ci = (slice * GY + tile.y) * GX + tile.x;
+
+    // Decals: they change the surface before it is lit. The position's derivatives come from outside the loop and the
+    // lookups take explicit gradients, so that the mip level and the filtering are those of the surface, not of the
+    // pixel's neighbours in other clusters.
+    vec3 decal_em = vec3(0.0);
+    if (decal_a.x > 0.5) {
+        vec3 dpdx = dFdx(v_pos);
+        vec3 dpdy = dFdy(v_pos);
+        vec3 ng = normalize(v_nor);
+        if (!gl_FrontFacing) ng = -ng;
+        int layers = int(draw_b.x + 0.5);
+        int dcount = int(texelFetch(usampler2D(sys_cl_tex, sys_fetch_smp), ivec2(MAX_PER, NC + ci), 0).r);
+        for (int i = 0; i < dcount; i++) {
+            int di = int(texelFetch(usampler2D(sys_cl_tex, sys_fetch_smp), ivec2(i, NC + ci), 0).r);
+            vec4 t5 = fetch_decal(di, 5);
+            if ((layers & int(t5.w + 0.5)) == 0) continue;
+            vec4 r0 = fetch_decal(di, 0);
+            vec4 r1 = fetch_decal(di, 1);
+            vec4 r2 = fetch_decal(di, 2);
+            vec3 q = vec3(dot(r0.xyz, v_pos) + r0.w, dot(r1.xyz, v_pos) + r1.w, dot(r2.xyz, v_pos) + r2.w);
+            vec2 gx = vec2(dot(r0.xyz, dpdx), dot(r2.xyz, dpdx));
+            vec2 gy = vec2(dot(r0.xyz, dpdy), dot(r2.xyz, dpdy));
+            // The sides of the box are one pixel wide ramps, so that its edge does not crawl when it is not transparent.
+            vec2 edge = clamp((0.5 - abs(q.xz - 0.5)) / max(abs(gx) + abs(gy), vec2(1e-5)) + 0.5, 0.0, 1.0);
+            float cover = edge.x * edge.y;
+            if (cover <= 0.0 || abs(q.y) >= 1.0) continue;
+            vec4 t6 = fetch_decal(di, 6);
+            float fade = pow(1.0 - abs(q.y), q.y > 0.0 ? t6.x : t6.y);
+            if (t5.z > 0.0) fade *= smoothstep(t5.z, 1.0, dot(ng, normalize(r1.xyz)) * 0.5 + 0.5);
+            fade *= cover;
+            vec4 t3 = fetch_decal(di, 3);
+            vec4 md = fetch_decal(di, 4);
+            float a = md.a * fade;
+            if (t3.x > -0.5) {
+                vec4 tx = decal_tex(t3.x, q.xz, gx, gy);
+                a *= tx.a;
+                albedo = mix(albedo, srgb_to_linear(tx.rgb) * md.rgb, a * t5.y);
+            }
+            if (t3.y > -0.5) {
+                vec3 tn = decal_tex(t3.y, q.xz, gx, gy).xyz;
+                vec2 nxy = tn.xy * vec2(2.0, -2.0) - vec2(1.0, -1.0);
+                float nz = sqrt(max(0.0, 1.0 - dot(nxy, nxy)));
+                vec3 dn = normalize(r0.xyz) * nxy.x + normalize(r1.xyz) * nz + normalize(r2.xyz) * nxy.y;
+                N = normalize(mix(N, dn, a));
+            }
+            if (t3.z > -0.5) {
+                vec3 o = decal_tex(t3.z, q.xz, gx, gy).xyz;
+                occl = mix(occl, o.r, a);
+                rough = max(mix(rough, o.g, a), 0.04);
+                metal = mix(metal, o.b, a);
+            }
+            if (t3.w > -0.5) decal_em += srgb_to_linear(decal_tex(t3.w, q.xz, gx, gy).rgb) * (t5.x * fade);
+        }
+    }
 #ifdef ROUGHNESS_LIMITER
     {
         // Specular antialiasing: the more the normal changes across a pixel, the wider the highlight the pixel must
@@ -570,7 +650,6 @@ void main() {
     vec3 V = normalize(cam_pos.xyz - v_pos);
     float nv = max(dot(N, V), 1e-4);
     vec3 f0 = mix(vec3(0.04), albedo, metal);
-    float view_depth = -dot(view_z, vec4(v_pos, 1.0));
 
     vec3 color = vec3(0.0);
     int cascade = 0;
@@ -583,15 +662,9 @@ void main() {
         color += brdf(N, V, L, albedo, metal, rough, f0, nv) * sun_color.rgb * sh;
     }
 
-    // Cluster of this fragment.
-    vec2 ndc = vec2(gl_FragCoord.x * viewport.z * 2.0 - 1.0, gl_FragCoord.y * viewport.w * 2.0 - 1.0);
-    if (cam_pos.w > 0.5) ndc.y = -ndc.y;
-    ivec2 tile = ivec2(clamp(floor((ndc * 0.5 + 0.5) * vec2(float(GX), float(GY))), vec2(0.0), vec2(float(GX - 1), float(GY - 1))));
-    int slice = int(clamp(floor(log(max(view_depth, cluster.x) / cluster.x) / cluster.z * float(GZ)), 0.0, float(GZ - 1)));
-    int ci = (slice * GY + tile.y) * GX + tile.x;
-    int count = int(texelFetch(usampler2D(sys_cl_count, sys_fetch_smp), ivec2(ci, 0), 0).r);
+    int count = int(texelFetch(usampler2D(sys_cl_tex, sys_fetch_smp), ivec2(MAX_PER, ci), 0).r);
     for (int i = 0; i < count; i++) {
-        int li = int(texelFetch(usampler2D(sys_cl_list, sys_fetch_smp), ivec2(i, ci), 0).r);
+        int li = int(texelFetch(usampler2D(sys_cl_tex, sys_fetch_smp), ivec2(i, ci), 0).r);
         vec4 t0 = fetch_light(li, 0);
         vec4 t1 = fetch_light(li, 1);
         vec3 to_l = t0.xyz - v_pos;
@@ -707,7 +780,7 @@ void main() {
     }
 
     vec3 em = texture(sampler2D(emissive_tex, smp), v_uv).rgb * emissive * emissive_strength;
-    color += em;
+    color += em + decal_em;
 
     if (vf_a.x > 0.5) {
         vec4 vf = vf_lookup(ndc * 0.5 + 0.5, view_depth);

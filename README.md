@@ -1475,7 +1475,7 @@ hero3d opens in it: `zig build hero3d -- --editor`.
 | Camera | Right mouse drag looks; while it is held WASD fly, Q and E go down and up, Shift is faster, the wheel changes the speed. Alt and left drag orbit the pivot, middle drag pans, the wheel dollies toward the cursor. The view cube (top right, ImGuizmo) turns the view. The camera is editor state, never saved; the first view frames the whole scene, F or a double click in the Hierarchy frames the selection (eased move), a single click there centres on it |
 | Select | Left click casts a ray: model triangles (the box when a model has more than 400k), colliders without a model by their shape (read through the registry, so any `Collider3D` layer enum works), lights, cameras and empty entities by their icon. Clicking the same spot again cycles through the hits. The Hierarchy follows |
 | Gizmo | W move, E rotate, R scale (toolbar buttons show the mode), X or the toolbar switches global and local axes. Ctrl (Cmd) snaps: 0.5 m, 15 degrees, 0.1 (`view3d.snap_*`). The gizmo's matrix is converted into the entity's local `Transform3D` through its parent (`GlobalTransform3D.relativeTo`), only the part the mode changes. A drag is one undo step. Nothing can be edited while the game runs |
-| Overlays | An XZ grid that fades with distance (Grid), light icons with the sun's direction, a point light's range and a spot light's cones, camera frusta, collider wireframes (Outlines), the selection's box, the hovered object. All are ImGui lines projected from 3D and clipped at the camera plane |
+| Overlays | An XZ grid that fades with distance (Grid), light icons with the sun's direction, a point light's range and a spot light's cones, camera frusta, fog volume and decal boxes, collider wireframes (Outlines), the selection's box, the hovered object. All are ImGui lines projected from 3D and clipped at the camera plane |
 | Assets | Dragging a scene file from Assets into the view puts it on the surface under the cursor, else on y = 0 |
 
 The window needs no widget over the 3D view (ImGuizmo ignores clicks that land on one), so
@@ -1720,7 +1720,7 @@ or Bluetooth. Another platform needs one C function, `gp_native_poll` in
 props, 86 point and spot lights, a sun with cascaded shadows, spot shadows and point shadows.
 
 - Components: `Transform3D` (same hierarchy rules as 2D, `setParent3`),
-  `MeshRenderer`, `Animator`, `Light`, `Camera3D`.
+  `MeshRenderer`, `Animator`, `Light`, `Camera3D`, `Decal`, `FogVolume`.
 - Models: glTF 2.0 and `.glb` through vendored cgltf. Meshes, skins, clips,
   metal-rough PBR with ORM packing and embedded or external textures.
   `builtin:ground` and `builtin:cube` need no file.
@@ -1749,6 +1749,7 @@ props, 86 point and spot lights, a sun with cascaded shadows, spot shadows and p
 - Screen space ambient occlusion and distance fog (see "Ambient occlusion and fog").
 - Volumetric fog on a froxel grid, lit by the sun, the lights and their shadow maps, with local `FogVolume`
   entities (see "Volumetric fog").
+- Decals: a `Decal` entity projects albedo, normal, ORM and emission textures onto the surfaces in its box (see "Decals").
 - Screen-space reflections of the `Environment`, in fragment shaders (see "Screen-space reflections").
 - Cameras: `ThirdPersonOrbit` (with a collision callback) and `FirstPerson`,
   under the same brain with priorities and blends as 2D.
@@ -2512,6 +2513,84 @@ and `.agx`, 141 with `.aces_fit`, 109 with `.reinhard` at a white of 4, 150 with
 reference implementation and with an independent renderer's levels (see `test-hero3d-exposure`). hero3d has
 `--tonemap=aces_fit|linear|reinhard|filmic|aces|agx` and `--tonemap-white=<f>`.
 
+### Decals
+
+A `Decal` entity projects a picture onto the surfaces inside its box: colour, a normal map, occlusion, roughness and
+metalness, and emission. There is nothing to add to the render graph: the lit passes apply decals as they shade. A scene
+without a decal renders as before, byte for byte.
+
+```zig
+_ = world.spawn(.{
+    Transform3D{ .pos = Vec3.v(2, 0.1, 1) },
+    r3d.Decal{ .size = Vec3.v(2.6, 1, 2.6), .texture_albedo = "decals/oil.png", .texture_normal = "decals/oil_n.png" },
+});
+```
+
+The box is the entity's `Transform3D` times `size`. The picture lies on the box's local x and z axes (u along x, v along z, so
+a decal on a floor, seen from above with the top of the screen towards -z, is upright) and projects along local y, from the
+upper face down to the lower face.
+
+| `Decal` | Default | |
+| --- | --- | --- |
+| `enabled` | true | |
+| `size` | 2, 2, 2 | The box, in metres, before the entity's scale |
+| `texture_albedo` | none | sRGB colour with opacity in alpha. Without it the decal paints no colour |
+| `texture_normal` | none | Normal map with the green channel towards v (down the picture), as in DirectX normal maps |
+| `texture_orm` | none | Occlusion in red, roughness in green, metalness in blue, blended in by the decal's opacity |
+| `texture_emission` | none | sRGB, added to the light the surface gives off whatever lights it |
+| `emission_energy` | 1 | Multiplies the emission texture |
+| `modulate` | white | sRGB colour that multiplies the albedo; its alpha is the opacity |
+| `albedo_mix` | 1 | 0 keeps the surface's colour under the decal, 1 replaces it |
+| `normal_fade` | 0 | 0 projects on every surface; towards 1 only on surfaces that face the box's +y. At 0.5 a wall at a right angle to it gets nothing |
+| `upper_fade`, `lower_fade` | 0.3, 0.3 | The exponent of the fade towards the upper and lower face: `(1 - |y|)^exponent` with y in -1..1 over the box. 0 is a hard edge |
+| `distance_fade`, `distance_fade_begin`, `distance_fade_length` | off, 40 m, 10 m | From `begin` metres between the camera and the decal's centre, the decal fades out over `length` metres. Past that it is not drawn at all |
+| `cull_mask` | all 20 bits | The decal marks a mesh when the two share a bit of this and the mesh's `MeshRenderer.layers` (1 by default) |
+
+The decal is a component like `FogVolume`: the editor draws its box as an orange wire, with an arrow along the projection,
+and the Inspector edits its fields (the textures with the asset picker). `Decal` is 3D only and is not compiled into a 2D game.
+
+**How it works.**
+
+- Binning. A decal is binned into the clusters of the view next to the lights: the list image has `2 * 3456` rows of 65
+  texels, the lights' indices and count first and the decals' after them. A cluster takes a decal when its box and the
+  decal's box overlap (a separating axis test on the oriented box, not a sphere, so a flat decal reaches few clusters;
+  `cluster.binDecalsCpu`, and the same test in `cluster.glsl` where there is compute). At most 64 decals per cluster, 512 in
+  a frame (`r3d.render.stats.decal_overflow` counts the ones a full cluster dropped). A decal that the camera cannot see is
+  dropped before it is binned.
+- Data. The light texture has a row of decals under the row of lights: 12 texels each (three rows of the world to box
+  matrix, the layers of its four textures, modulate, the parameters, and its box for the binning).
+- Shading. In `pbr.glsl`, before the lighting, a fragment loops over the decals of its cluster. A decal changes the
+  albedo, the normal, the occlusion, roughness and metalness, and adds emission, in the order of the entities. The program
+  with and without the roughness limiter both have it, and the limiter then sees the decal's normal.
+- Sampling. The position's derivatives are taken once outside the loop and turned into the picture's gradients per decal,
+  so a lookup with `textureGrad` has the mip level and the anisotropic footprint of the surface and not of the neighbouring
+  pixels in another cluster. The sides of the box are one pixel wide ramps, so an opaque edge does not crawl.
+- Textures. Every texture of every enabled decal (in view or not, so that the camera turning never rebuilds anything) is a
+  layer of one RGBA8 `texture2DArray` with a full mip chain, made when the set changes. An array and not an atlas: Metal, Vulkan,
+  GL 4.1 and Direct3D 11 all have them, a layer wraps, mips and filters in hardware, and a low mip cannot bleed into the next
+  picture of an atlas. The cost is that all layers have one size, `r3d.decal.layer_size` (512 by default, `setLayerSize`):
+  a picture is scaled to it, so a small one is stored larger than it is. 256 layers at most. Albedo and emission are decoded
+  from sRGB in the shader, filtered in sRGB space as the mips of the model textures are.
+- The light texture and the cluster lists share images so that the lit shader still has 16 texture and sampler pairs, the
+  limit of OpenGL 4.1 on macOS (the first 15 were the lights', shadows', sky, fog and indirect light, and the lists in two
+  images). Decals work on every backend; the OpenGL context needs array textures, and without them decals are off with a
+  `gfx: warning:`.
+
+Limits: the lit passes only. The screen-space passes that read their own buffers do not see a decal: ambient occlusion and
+indirect light use the geometry's depth and normal, and the reflection stage shades what it reflects from the surface's own
+material (a reflected decal does show, from the picture it reflects). Without an albedo texture a decal still blends its
+normal and ORM textures, by the opacity of `modulate`. A decal is applied to blended (transparent) meshes too. Decals that
+overlap are applied in the order of the entities, the last on top.
+
+Cost, GPU time of hero3d at 1600 x 900, ReleaseFast, Metal, `--unthrottled
+--no-vsync`, mean of the last three of five runs of
+600 frames on a Mac that other builds were using (load average 12 to 27, so the
+runs vary by about 1 ms): before decals existed
+6.10 ms, no decal 5.98 ms, 10 decals in view 6.27 ms, 100 overlapping decals in
+view (each 1.6 m wide, with an albedo, a normal
+and an ORM texture) 8.60 ms. A scene without decals runs one extra uniform test
+per fragment. Not yet measured on a quiet machine.
+
 ### SDFGI
 
 Opt in per project: add an `sdfgi` stage to the graph before the opaque pass and set `sdfgi` on the scene's
@@ -2827,6 +2906,7 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-hero3d-ssr` | Screen-space reflections off (the Environment's switch, or the stage) draw what the graph without the stage draws, byte for byte; a smooth floor shows the colour of a cube where the cube's image lies and not beside it; a rough floor, a cube out of view and a sky of the cube's colour leave the floor as the environment alone draws it, with no dark pixels at the edge of the picture; a still camera gives a still picture, with and without TAA, and the first frame after a camera cut equals the settled one; the silhouette of the reflection of a leaning pillar stays within 0.5 pixels RMS of a straight line (0.6 at half size). Needs a window and a GPU. |
 | `test-hero3d-ssil` | Screen-space indirect lighting off (the Environment's switch, or the stage) draws what the graph without the stage draws, byte for byte; a white floor beside a lit red wall is redder near it, less farther and not beyond the radius; a white wall in the shade is brighter with a lit one opposite; the picture does not grow over 120 still frames; an open floor under a bright coloured sky and a metal slab do not change; a still camera gives a still picture; a camera on the move keeps the bounce; `resetHistory` and a camera cut drop the history and it comes back; half size, TAA, a render scale and FSR2 show the bounce; switching the light on in a settled still view adds light from the first frames, comes within a measured bound of the settled picture and changes no 16 x 16 block between two frames by more than a camera cut does. Needs a window and a GPU. |
 | `test-hero3d-dof` | Depth of field off (the camera's, or the stage) draws what the graph without the stage draws, byte for byte; a slab beyond the far distance has a blurred edge, one in focus is as sharp as without the stage, one in the transition is in between; a slab at 1 m has a smooth edge with no ring over a sharp wall; a sharp slab and a blurred wall do not bleed over each other either way; the shapes and qualities blur alike; the blur holds with TAA, with a render scale of 0.5 and with FSR2; a camera that slides while the focus distance falls, without and with TAA, and a point that moves a pixel a frame, do not flicker. Needs a window and a GPU. |
+| `test-hero3d-decal` | No decal in view, an inert decal, a cull mask that shares no layer and a decal past its distance fade all draw the scene without decals, byte for byte, and giving the meshes the layer brings the decal back to the byte; a decal changes its box and not one pixel outside it; the albedo mix, the upper and lower fades give their numbers; a normal fade of 0.5 keeps a wall at a right angle free of paint while the floor keeps it; a normal map tilted towards the sun, a metal ORM texture and an emission texture change what they should; a one texel checker on a floor and a wall does not flicker in any 16 x 16 or 4 x 4 block as the camera orbits, and a target does not swim on its surface, without and with TAA. Needs a window and a GPU. |
 | `test-hero3d-glow` | Glow off (the Environment's switch, or the stage) draws what the graph without the stage draws, byte for byte; a surface under the threshold adds no glow and is not changed by the blend, one over it glows; a 7 pixel dot at 20.0 has a glow within a band of the measured one (peak 0.10 to 0.22, a tenth at 12 to 35 px); a 2 pixel glint at 300.0 splashes under 0.05; a dot that moves a pixel a frame keeps its glow's peak and energy within x1.2; the dot and a slab sliding 1.5 pixels a frame, without and with TAA, change no 16 x 16 block by more than a bound and keep its step steady; a still camera with TAA gives a still glow; `addToGraph(.taa)` on a graph with the stage puts the temporal pass in front of it. Needs a window and a GPU. |
 | `test-hero3d-exposure` | A camera with the default exposure, and the stage off, draw what the graph without the stage draws, byte for byte; a camera multiplier of 2 and 0.5 scales a wall by 2 and 0.5; each tonemap curve (and white point) reads within 2 levels of a reference at greys of 0.05 to 4; auto exposure starts settled, settles a 0.05 wall and a 0.8 wall to the same display value, falls back smoothly in about 90 frames after a turn from the dark wall to the bright one and rises smoothly on the way back (no reversal, no step beyond a bound, no 16 x 16 block that steps more than 14 levels), and a still camera, without and with TAA, changes no block; `addToGraph(.taa)` on a graph with the stage puts the temporal pass in front of it. Writes `zig-out/exposure_curve.csv`, the mean level and the largest block step of every frame. Needs a window and a GPU. |
 | `test-hero3d-smaa` | SMAA softens the edges of a block, keeps more of a grille of thin rods and of a texture than FXAA, a higher edge threshold finds fewer edges, and with the pass off the image equals the one without it. Needs a window and a GPU. |

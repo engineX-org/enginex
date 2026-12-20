@@ -5,3 +5,4 @@
 | `fonts/Cormorant.ttf` | SIL Open Font License 1.1, copyright 2015 The Cormorant Project Authors. The license text in `fonts/OFL.txt` applies. |
 | `hero.glb`, `wolf.glb`, `props/` | CC0 1.0 (public domain dedication), https://creativecommons.org/publicdomain/zero/1.0/ |
 | `white.png` | CC0 1.0 (public domain dedication), a 4 x 4 white image made for the SDFGI lamps |
+| `decals/*.png` | CC0 1.0 (public domain dedication), made by `tools/make_decal_textures.py` for the decals check and demo |

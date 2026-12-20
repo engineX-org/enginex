@@ -1,18 +1,20 @@
 // Light binning for clustered forward shading: one thread per cluster of the view frustum grid.
 // The same arithmetic as src/r3d/cluster.zig (`binReference`): the cluster's view-space
 // box against the bounding sphere of every light, lights in ascending order, at most 64 per
-// cluster. Results go to two R32UI images that the pbr shader reads as textures.
+// cluster. Decals are binned the same way, by an exact test of their box against the cluster's. Results go to one
+// R32UI image that the pbr shader reads as a texture: 65 texels a row, the indices and then the count, the rows of the
+// lights first and the rows of the decals after them.
 @cs cs_bin
 layout(local_size_x=64, local_size_y=1, local_size_z=1) in;
 layout(binding=0) uniform cs_params {
     mat4 view;
     vec4 proj;      // half_x, half_y, 1 for an orthographic camera, number of lights
     vec4 zp;        // near, far, far / near, 0
+    vec4 dec;       // number of decals, texels per decal, decals per row, 0
 };
 layout(binding=0) uniform texture2D light_tex;
 layout(binding=0) uniform sampler fetch_smp;
-layout(binding=1, r32ui) uniform writeonly uimage2D out_count;
-layout(binding=2, r32ui) uniform writeonly uimage2D out_list;
+layout(binding=1, r32ui) uniform writeonly uimage2D out_list;
 @image_sample_type light_tex unfilterable_float
 @sampler_type fetch_smp nonfiltering
 
@@ -20,6 +22,44 @@ const int GX = 16;
 const int GY = 9;
 const int GZ = 24;
 const int MAX_PER = 64;
+const int NC = GX * GY * GZ;
+
+// Whether a box with centre c and half axes a0, a1, a2 meets the box [bmin, bmax]: the separating axis test of
+// `obbHitsAabb` in cluster.zig.
+bool obb_hits(vec3 c, vec3 a0, vec3 a1, vec3 a2, vec3 bmin, vec3 bmax) {
+    vec3 bc = 0.5 * (bmin + bmax);
+    vec3 hb = 0.5 * (bmax - bmin);
+    vec3 d = c - bc;
+    vec3 e = abs(a0) + abs(a1) + abs(a2);
+    if (abs(d.x) > hb.x + e.x || abs(d.y) > hb.y + e.y || abs(d.z) > hb.z + e.z) return false;
+    vec3 ax[3] = vec3[3](a0, a1, a2);
+    for (int i = 0; i < 3; i++) {
+        float l = length(ax[i]);
+        if (l < 1e-6) continue;
+        vec3 u = ax[i] / l;
+        float rb = dot(hb, abs(u));
+        if (abs(dot(u, d)) > l + rb) return false;
+    }
+    vec3 un[3] = vec3[3](vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, 1.0));
+    for (int j = 0; j < 3; j++) {
+        for (int i = 0; i < 3; i++) {
+            vec3 n = cross(un[j], ax[i]);
+            float nl = length(n);
+            if (nl < 1e-6) continue;
+            vec3 nn = n / nl;
+            float ro = abs(dot(nn, a0)) + abs(dot(nn, a1)) + abs(dot(nn, a2));
+            float rb = dot(hb, abs(nn));
+            if (abs(dot(nn, d)) > ro + rb) return false;
+        }
+    }
+    return true;
+}
+
+vec4 fetch_decal(int d, int k) {
+    int per_row = int(dec.z + 0.5);
+    int stride = int(dec.y + 0.5);
+    return texelFetch(sampler2D(light_tex, fetch_smp), ivec2((d % per_row) * stride + k, 1 + d / per_row), 0);
+}
 
 vec3 corner(float nx, float ny, float z) {
     if (proj.z > 0.5) return vec3(nx * proj.x, ny * proj.y, -z);
@@ -72,7 +112,23 @@ void main() {
             n++;
         }
     }
-    imageStore(out_count, ivec2(ci, 0), uvec4(uint(n)));
+    imageStore(out_list, ivec2(MAX_PER, ci), uvec4(uint(n)));
+    int nd = 0;
+    int decals = int(dec.x + 0.5);
+    for (int di = 0; di < decals; di++) {
+        vec4 t7 = fetch_decal(di, 7);
+        vec3 vc = (view * vec4(t7.xyz, 1.0)).xyz;
+        vec3 a0 = (view * vec4(fetch_decal(di, 8).xyz, 0.0)).xyz;
+        vec3 a1 = (view * vec4(fetch_decal(di, 9).xyz, 0.0)).xyz;
+        vec3 a2 = (view * vec4(fetch_decal(di, 10).xyz, 0.0)).xyz;
+        vec3 dd = clamp(vc, bmin, bmax) - vc;
+        if (dot(dd, dd) > t7.w * t7.w) continue;
+        if (nd < MAX_PER && obb_hits(vc, a0, a1, a2, bmin, bmax)) {
+            imageStore(out_list, ivec2(nd, NC + ci), uvec4(uint(di)));
+            nd++;
+        }
+    }
+    imageStore(out_list, ivec2(MAX_PER, NC + ci), uvec4(uint(nd)));
 }
 @end
 

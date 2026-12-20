@@ -36,6 +36,8 @@
 //! --exposure-off (the stage in the graph, the cameras without exposure) --exposure-no-stage (the default graph, the baseline of a benchmark)
 //! --tonemap=aces_fit|linear|reinhard|filmic|aces|agx --tonemap-white=<f> (the curve and the white point of the tonemap material)
 //! --exposure-check, with --exposure-ref for its reference shot (the rendered check of exposure, auto exposure and the curves, window and GPU)
+//! --decals (paint on the ground: a target with a normal map and a glossy ORM texture, a glowing ring) --decals-n=<n> (n small decals on a grid over the
+//! ground in view, for benchmarks) --decal-check (the rendered check of decals: footprint, fades, normal fade, cull mask, orbiting without flicker, window and GPU)
 //! --taa-sharpen-check (a cube that emits 5.0 on a floor that emits 0.1: the sharpening of the temporal pass stays within its bound)
 //! --fsr2 (FSR2 upscaling at --render-scale=<f>, 0.5 by default) --fsr2-quality=quality|balanced|performance|ultra (the scale of that mode)
 //! --no-fsr2 (the same graph with a plain bilinear resample): these load hero3d_fsr2.zon
@@ -81,6 +83,7 @@ const taa_sharpen_check = @import("taa_sharpen_check.zig");
 const glow_check = @import("glow_check.zig");
 const dof_check = @import("dof_check.zig");
 const exposure_check = @import("exposure_check.zig");
+const decal_check = @import("decal_check.zig");
 const fsr2_check = @import("fsr2_check.zig");
 const smaa_check = @import("smaa_check.zig");
 const quality_check = @import("quality_check.zig");
@@ -347,6 +350,7 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
     if (glow_checker) |*gc| if (gc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (dof_checker) |*dc| if (dc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (exposure_checker) |*xc| if (xc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
+    if (decal_checker) |*dc| if (dc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (fsr2_checker) |*fc| if (fc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (smaa_checker) |*sc| if (sc.step(frames, tick_count)) |code| e.app.requestQuit(code);
     if (smaa_ref_checker) |*sc| if (sc.step(frames, tick_count)) |code| e.app.requestQuit(code);
@@ -487,6 +491,11 @@ var opt_glow_levels: ?u32 = null;
 /// `--dof`: hero3d_dof.zon, and the live cameras ask for depth of field.
 var dof_graph = false;
 var dof_checker: ?dof_check.Check = null;
+var decal_checker: ?decal_check.Check = null;
+/// `--decals` (and `--decals-n=<n>`): decals on the ground in front of the camera, from the default textures.
+var decals_demo = false;
+var opt_decals_n: u32 = 0;
+var opt_decals_hero = false;
 var dof_demo = false;
 var opt_dof_off = false;
 var opt_dof_near = false;
@@ -521,6 +530,7 @@ fn applyEffectFlags() void {
     if (dof_demo) dofDemo();
     if (exposure_demo) exposureDemo();
     if (opt_tonemap != null or opt_tonemap_white != null) tonemapOptions();
+    if (decals_demo and decal_checker == null) decalsDemo();
     if (sdfgi_demo and sdfgi_checker == null) sdfgiDemo();
     if (distance_field) |f| distance_check.spawnField(&sim.world, f);
     if (opt_no_fog) if (game.byName(&sim.world, "environment")) |ent| {
@@ -621,6 +631,42 @@ fn exposureDemo() void {
         if (opt_exposure_multiplier) |k| cam.exposure.multiplier = k;
         if (opt_exposure_speed) |k| cam.exposure.speed = k;
         if (opt_exposure_scale) |k| cam.exposure.scale = k;
+    }
+}
+
+/// `--decals`: a target of paint on the ground left of the hero with a normal map and a glossy ORM texture, a glowing
+/// ring on the right, and a decal on the arch's wall. `--decals-n=<n>` adds `n` small decals on a grid over the ground in
+/// view (for benchmarks), each with its own turn.
+fn decalsDemo() void {
+    const D = r3d.Decal;
+    const rot = struct {
+        fn yaw(a: f32) Quat {
+            return Quat.axisAngle(Vec3.up, a);
+        }
+    }.yaw;
+    if (opt_decals_hero) {
+        _ = sim.world.spawn(.{
+            tr.Transform3D{ .pos = Vec3.v(-2.2, 0.1, 1.2), .rot = rot(0.4) },
+            D{ .size = Vec3.v(2.6, 1, 2.6), .texture_albedo = "decals/target.png", .texture_normal = "decals/target_n.png", .texture_orm = "decals/target_orm.png" },
+        });
+        _ = sim.world.spawn(.{
+            tr.Transform3D{ .pos = Vec3.v(2.4, 0.1, 0.4), .rot = rot(-0.3) },
+            D{ .size = Vec3.v(2.2, 1, 2.2), .texture_emission = "decals/target_glow.png", .texture_albedo = "decals/target.png", .albedo_mix = 0.25, .emission_energy = 2.5 },
+        });
+    }
+    var i: u32 = 0;
+    const n = opt_decals_n;
+    const cols: u32 = @max(1, @as(u32, @intFromFloat(@ceil(@sqrt(@as(f32, @floatFromInt(@max(n, 1))) * 1.6)))));
+    while (i < n) : (i += 1) {
+        const r: u32 = i / cols;
+        const c: u32 = i % cols;
+        const rows: u32 = (n + cols - 1) / cols;
+        const fx = (@as(f32, @floatFromInt(c)) + 0.5) / @as(f32, @floatFromInt(cols)) - 0.5;
+        const fz = (@as(f32, @floatFromInt(r)) + 0.5) / @as(f32, @floatFromInt(rows)) - 0.5;
+        _ = sim.world.spawn(.{
+            tr.Transform3D{ .pos = Vec3.v(fx * 16, 0.05, 1.5 + fz * 8), .rot = rot(@as(f32, @floatFromInt(i)) * 0.7) },
+            D{ .size = Vec3.v(1.6, 1, 1.6), .texture_albedo = "decals/target.png", .texture_normal = "decals/target_n.png", .texture_orm = "decals/target_orm.png" },
+        });
     }
 }
 
@@ -1174,6 +1220,17 @@ pub fn main(init_: std.process.Init) !void {
         std.debug.print("hero3d: --dof-quality={s}: use very_low, low, medium or high\n", .{v});
         break :blk null;
     };
+    opt_decals_hero = hasFlag(args, "decals");
+    opt_decals_n = argInt(args, "decals-n", 0);
+    decals_demo = opt_decals_hero or opt_decals_n > 0;
+    if (hasFlag(args, "decal-check")) {
+        if (headless) {
+            std.debug.print("hero3d: --decal-check needs a window\n", .{});
+            std.process.exit(2);
+        }
+        decal_checker = .{};
+        scene_override = decal_check.scene_text;
+    }
     const dof_no_stage = hasFlag(args, "dof-no-stage");
     dof_demo = hasFlag(args, "dof") or dof_no_stage or opt_dof_off or opt_dof_near or opt_dof_amount != null or opt_dof_shape != null or opt_dof_quality != null;
     for ([_][]const u8{ "dof-check", "dof-ref" }) |flag| if (hasFlag(args, flag)) {
@@ -1358,7 +1415,7 @@ pub fn main(init_: std.process.Init) !void {
         .headless = headless,
         .bench = bench,
         .lockstep = hasFlag(args, "lockstep"),
-        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "shadow-check") or hasFlag(args, "distance-check") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "material-check") or hasFlag(args, "roughness-check") or hasFlag(args, "sky-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "taa-sharpen-check") or hasFlag(args, "glow-check") or hasFlag(args, "glow-ref") or hasFlag(args, "dof-check") or hasFlag(args, "dof-ref") or hasFlag(args, "exposure-check") or hasFlag(args, "exposure-ref") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref") or hasFlag(args, "quality-check") or hasFlag(args, "volfog-check") or hasFlag(args, "volfog-ref") or hasFlag(args, "ssr-check") or hasFlag(args, "ssr-ref") or hasFlag(args, "ssil-check") or hasFlag(args, "ssil-ref") or hasFlag(args, "sdfgi-check") or hasFlag(args, "sdfgi-ref")))
+        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "shadow-check") or hasFlag(args, "distance-check") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "material-check") or hasFlag(args, "roughness-check") or hasFlag(args, "sky-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "taa-sharpen-check") or hasFlag(args, "glow-check") or hasFlag(args, "glow-ref") or hasFlag(args, "dof-check") or hasFlag(args, "dof-ref") or hasFlag(args, "decal-check") or hasFlag(args, "exposure-check") or hasFlag(args, "exposure-ref") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref") or hasFlag(args, "quality-check") or hasFlag(args, "volfog-check") or hasFlag(args, "volfog-ref") or hasFlag(args, "ssr-check") or hasFlag(args, "ssr-ref") or hasFlag(args, "ssil-check") or hasFlag(args, "ssil-ref") or hasFlag(args, "sdfgi-check") or hasFlag(args, "sdfgi-ref")))
             .{ width * @as(i32, @intCast(argInt(args, "scale", 1))), height * @as(i32, @intCast(argInt(args, "scale", 1))) }
         else
             null,
