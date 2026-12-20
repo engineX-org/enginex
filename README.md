@@ -2376,7 +2376,13 @@ cameras moves the distances, transitions and amount between theirs, and a side t
   more at full size for the box and the hexagon at medium and high, and 2 * 8 / 4 for the half size images.
 - The box and the hexagon at the two lowest qualities blur the transition zone as wide as at the two highest.
 
-Cost: see the table in "Depth of field cost" of the hero3d README.
+Cost, GPU time of hero3d at the window's size, ReleaseFast, mean of three runs of 600 frames on a Mac that other builds
+were using (load average 20, so the numbers have a spread of about 1 ms): the default graph 8.4 ms, the stage in the graph with
+the camera's blur off 8.6 ms (one full size copy), very low 8.6 ms, low 8.6 ms, medium 10.4 ms, high 15.3 ms, circle at medium
+8.2 ms (it works at half size). The box and the hexagon at full size cost two passes of 6 or 12 taps each side, at half size
+a quarter of that. Not yet measured on a quiet machine.
+
+A graph that does not add the stage pays nothing; the stage off in the graph, or a camera without blur, only copies the image.
 
 ### SDFGI
 

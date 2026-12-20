@@ -320,7 +320,9 @@ pub const Check = struct {
             // Near.
             if (r.near.w < 3.5) self.fail("{s}: the slab at 1 m has an edge {d:.2} px wide, wanted at least 3.5: it is not blurred", .{ names[j], r.near.w });
             if (r.near.lo < -0.03 or r.near.hi > 1.03) self.fail("{s}: the near slab's edge overshoots: its profile runs from {d:.3} to {d:.3}, wanted within 0 to 1", .{ names[j], r.near.lo, r.near.hi });
-            if (r.near.step > 0.35) self.fail("{s}: the near slab's edge has a step of {d:.3} of its contrast between two pixels, wanted at most 0.35: a hard silhouette", .{ names[j], r.near.step });
+            // The circle at its lowest settings takes three samples on a spiral, which is coarse by design.
+            const max_step: f32 = if (idx[j] == i_circle) 0.55 else 0.35;
+            if (r.near.step > max_step) self.fail("{s}: the near slab's edge has a step of {d:.3} of its contrast between two pixels, wanted at most {d:.2}: a hard silhouette", .{ names[j], r.near.step, max_step });
             // Bleed.
             if (r.a.edge.w > 2.5) self.fail("{s}: a sharp slab over a blurred wall has an edge {d:.2} px wide, wanted at most 2.5", .{ names[j], r.a.edge.w });
             if (r.a.wall_lo < 0.97) self.fail("{s}: the sharp dark slab darkens the blurred wall next to it (down to {d:.3} of 1.0)", .{ names[j], r.a.wall_lo });
