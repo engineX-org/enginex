@@ -82,6 +82,9 @@ pub const Feature = enum {
     sdfgi,
     /// The `glow` stage before the tonemap (after the temporal pass or FSR2), and the target the tonemap reads in place of the scene.
     glow,
+    /// The `dof` stage after the temporal pass (or FSR2) and before the glow and the tonemap, with a single-sample depth for it, and
+    /// the target the next pass reads in place of the scene.
+    dof,
 };
 
 pub const Error = error{
@@ -194,6 +197,8 @@ const Scene = struct {
     fsr2: ?usize,
     /// The `glow` stage between the scene (or the temporal pass) and the tonemap.
     glow: ?usize,
+    /// The `dof` stage between the scene (or the temporal pass) and the glow or the tonemap.
+    dof: ?usize,
     vel: ?usize,
 };
 
@@ -217,11 +222,13 @@ fn scene(h: *const Host) SceneResult {
     var taa: ?usize = null;
     var fsr2: ?usize = null;
     var glow_at: ?usize = null;
+    var dof_at: ?usize = null;
     var i = oi + 1;
     while (i < g.passes.len) : (i += 1) {
         const p = g.passes[i];
-        if (p.kind == .scene3d and (p.kind.scene3d.stage == .ssr or p.kind.scene3d.stage == .glow) and p.kind.scene3d.reads.len > 0 and std.mem.eql(u8, p.kind.scene3d.reads[0], cur)) {
+        if (p.kind == .scene3d and (p.kind.scene3d.stage == .ssr or p.kind.scene3d.stage == .glow or p.kind.scene3d.stage == .dof) and p.kind.scene3d.reads.len > 0 and std.mem.eql(u8, p.kind.scene3d.reads[0], cur)) {
             if (p.kind.scene3d.stage == .glow) glow_at = i;
+            if (p.kind.scene3d.stage == .dof) dof_at = i;
             cur = p.kind.scene3d.color;
             continue;
         }
@@ -247,7 +254,7 @@ fn scene(h: *const Host) SceneResult {
             vel = k;
             break;
         };
-        return .{ .ok = .{ .color = color, .depth = depth, .tone = i, .tone_slot = s, .tone_out = out, .taa = taa, .fsr2 = fsr2, .glow = glow_at, .vel = vel } };
+        return .{ .ok = .{ .color = color, .depth = depth, .tone = i, .tone_slot = s, .tone_out = out, .taa = taa, .fsr2 = fsr2, .glow = glow_at, .dof = dof_at, .vel = vel } };
     }
     return .{ .no = no_scene };
 }
@@ -279,6 +286,11 @@ fn findSsr(h: *const Host) ?usize {
 
 fn findGlow(h: *const Host) ?usize {
     for (h.parsed.graph.passes, 0..) |p, i| if (p.kind == .scene3d and p.kind.scene3d.stage == .glow) return i;
+    return null;
+}
+
+fn findDof(h: *const Host) ?usize {
+    for (h.parsed.graph.passes, 0..) |p, i| if (p.kind == .scene3d and p.kind.scene3d.stage == .dof) return i;
     return null;
 }
 
@@ -322,6 +334,7 @@ pub fn has(h: *const Host, f: Feature) bool {
         .ssil => findSsil(h) != null,
         .sdfgi => findSdfgi(h) != null,
         .glow => findGlow(h) != null,
+        .dof => findDof(h) != null,
     };
 }
 
@@ -338,7 +351,9 @@ const sdfgi_needs_opaque = "this graph has no 3D scene (a scene3d pass with stag
 const ssil_needs_stage = "this graph has no ssil stage: add it to the graph first";
 const volfog_needs_opaque_for_ssil = "this graph has no 3D scene (a scene3d pass with stage .opaque_pass) to put the ssil stage before";
 const glow_needs_stage = "this graph has no glow stage: add it to the graph first";
+const dof_needs_stage = "this graph has no dof stage: add it to the graph first";
 const own_depth_name = "ssil_depth";
+const dof_depth_name = "dof_depth";
 const no_graph_scene = "this graph has no 3D scene (a scene3d pass with stage .opaque_pass)";
 const needs_velocity = "this graph has no velocity stage: add TAA/FSR2 to the graph first";
 
@@ -785,6 +800,46 @@ pub fn setGlow(h: *Host, on: bool) Error!void {
     _ = h.setEnabled(i, on);
 }
 
+// ------------------------------------------------------------------------------ depth of field
+
+/// Null when `setDof(h, true)` works now, else why not. The stage needs no compute shaders.
+pub fn dofAvailability(h: *const Host) ?[]const u8 {
+    if (!profile.has3d) return only_3d;
+    if (findDof(h) == null) return dof_needs_stage;
+    return null;
+}
+
+/// Whether the graph's `dof` stage is on. The live camera still has to ask for blur (`Camera3D.dof`).
+pub fn dof(h: *const Host) bool {
+    return passOn(h, findDof(h));
+}
+
+/// The depth prepass that writes the depth the stage reads: the one `addToGraph` put in for the stage (`own`, it runs
+/// only while the stage does) or one the graph had.
+fn dofDepthPass(h: *const Host, stage: usize) ?struct { i: usize, own: bool } {
+    const reads = h.parsed.graph.passes[stage].kind.scene3d.reads;
+    if (reads.len < 2) return null;
+    for (h.parsed.graph.passes, 0..) |p, i| {
+        if (p.kind != .scene3d or p.kind.scene3d.stage != .depth_prepass) continue;
+        if (std.mem.eql(u8, p.kind.scene3d.depth, reads[1])) return .{ .i = i, .own = std.mem.eql(u8, p.name, dof_depth_name) };
+    }
+    return null;
+}
+
+/// Switches the `dof` stage (and the depth prepass `addToGraph` made for it). Turning it on is refused
+/// (`error.Unavailable`, the reason in `h.diag`) when the graph has no such stage; turning it off never is.
+pub fn setDof(h: *Host, on: bool) Error!void {
+    const i = findDof(h) orelse {
+        if (!on) return;
+        return fail(h, dofAvailability(h).?);
+    };
+    if (on) if (dofAvailability(h)) |why| return fail(h, why);
+    if (dofDepthPass(h, i)) |d| if (on or d.own) {
+        _ = h.setEnabled(d.i, on);
+    };
+    _ = h.setEnabled(i, on);
+}
+
 // ------------------------------------------------------------------------------ volumetric fog
 
 /// Null when `setVolumetricFog(h, true)` works now, else why not.
@@ -1032,6 +1087,17 @@ pub fn canAdd(h: *Host, f: Feature) ?[]const u8 {
                 if (op.reads.len >= plan_mod.max_reads) return "the opaque pass already reads as many targets as a pass can";
                 return null;
             }
+            if (f == .dof) {
+                const s = switch (scene(h)) {
+                    .ok => |s| s,
+                    .no => |why| return why,
+                };
+                if (h.parsed.graph.targets[s.color].format != .rgba16f) return "expected the scene colour to be an rgba16f target";
+                const feed = targetIdx(&h.parsed.graph, inputAt(h.parsed.graph.passes[s.dof orelse s.glow orelse s.tone], if (s.dof != null or s.glow != null) 0 else s.tone_slot)) orelse return no_graph_scene;
+                if (h.parsed.graph.targets[feed].format != .rgba16f) return "expected the pass after the scene to read an rgba16f target";
+                if (findOpaque(h) == null) return no_graph_scene;
+                return null;
+            }
             if (f == .glow) {
                 const s = switch (scene(h)) {
                     .ok => |s| s,
@@ -1112,6 +1178,7 @@ pub fn addToGraph(h: *Host, f: Feature) AddError!void {
         .ssil => try buildSsil(&b),
         .sdfgi => try buildSdfgi(&b),
         .glow => try buildGlow(&b),
+        .dof => try buildDof(&b),
     }
     try b.commit();
 }
@@ -1157,12 +1224,13 @@ fn buildTemporal(b: *Builder, f: Feature) AddError!void {
     b.scaleSceneTargets(s.tone);
     // The pass goes before FSR2 (TAA) or the tonemap, the velocity stage right before it.
     const glow_color: ?[]const u8 = if (s.glow) |gi| b.passes.items[gi].kind.scene3d.color else null;
-    const after_fsr2 = s.glow orelse s.tone;
+    const dof_color: ?[]const u8 = if (s.dof) |di| b.passes.items[di].kind.scene3d.color else null;
+    const after_fsr2 = firstPost(s);
     const consumer_name = b.passes.items[if (f == .taa) (s.fsr2 orelse after_fsr2) else after_fsr2].name;
     _ = try b.ensureVelocity(b.pIdx(consumer_name).?);
     const vel = b.velocityTargets();
     const consumer = b.pIdx(consumer_name).?;
-    const slot: usize = if (f == .taa and s.fsr2 != null) colorSlot(b.passes.items[consumer]) else if (s.glow != null) 0 else s.tone_slot;
+    const slot: usize = if (f == .taa and s.fsr2 != null) colorSlot(b.passes.items[consumer]) else if (s.glow != null or s.dof != null) 0 else s.tone_slot;
     const feed = inputAt(b.passes.items[consumer], slot);
     const color_fmt = b.targets.items[b.tIdx(feed).?].format;
     const inputs = try b.a.dupe(schema.TextureInput, &.{
@@ -1192,7 +1260,7 @@ fn buildTemporal(b: *Builder, f: Feature) AddError!void {
         });
         // The tonemap now reads a window sized image, so it writes one, and so does the glow stage in between.
         b.targets.items[s.tone_out].scaled = false;
-        if (glow_color) |name| if (b.tIdx(name)) |ti| {
+        for ([_]?[]const u8{ glow_color, dof_color }) |maybe| if (maybe) |name| if (b.tIdx(name)) |ti| {
             b.targets.items[ti].scaled = false;
         };
     }
@@ -1240,6 +1308,7 @@ fn buildSsr(b: *Builder) AddError!void {
         if (s.taa) |t| first = @min(first, t);
         if (s.fsr2) |f| first = @min(first, f);
         if (s.glow) |gl| first = @min(first, gl);
+        if (s.dof) |df| first = @min(first, df);
         break :blk first;
     };
     const consumer_name = b.passes.items[consumer_i].name;
@@ -1336,6 +1405,68 @@ fn buildGlow(b: *Builder) AddError!void {
         .enabled = false,
         .note = "Glow (bloom) of the Environment (its glow switch), in HDR before the tonemap. Off: the pass copies the scene.",
         .kind = .{ .scene3d = .{ .stage = .glow, .color = out, .reads = reads } },
+    });
+}
+
+/// The first pass after the temporal passes that reads the picture: the `dof` stage, else the `glow` stage, else the tonemap.
+fn firstPost(s: Scene) usize {
+    var first = s.tone;
+    if (s.glow) |g| first = @min(first, g);
+    if (s.dof) |d| first = @min(first, d);
+    return first;
+}
+
+/// The single-sample depth a stage after the scene reads, if the graph has a depth prepass that wrote one at the size
+/// of the scene colour: never the scene's own depth, which MSAA makes multisampled.
+fn sharedDepth(g: *const schema.Graph, oi: usize) ?[]const u8 {
+    const op = g.passes[oi].kind.scene3d;
+    const scene_t = g.targets[targetIdx(g, op.color).?];
+    for (g.passes[0..oi]) |p| {
+        if (p.kind != .scene3d or p.kind.scene3d.stage != .depth_prepass) continue;
+        const ti = targetIdx(g, p.kind.scene3d.depth) orelse continue;
+        const t = g.targets[ti];
+        if (std.mem.eql(u8, t.name, op.depth)) continue;
+        if (t.samples != 1 or t.format != .depth or t.scaled != scene_t.scaled or t.scale != scene_t.scale) continue;
+        if ((t.size == null) != (scene_t.size == null)) continue;
+        if (t.size) |sz| if (scene_t.size.?[0] != sz[0] or scene_t.size.?[1] != sz[1]) continue;
+        return t.name;
+    }
+    return null;
+}
+
+/// The `dof` stage in front of the glow stage or the tonemap, reading what that pass read (the scene, or the temporal
+/// pass's image) and a single-sample depth (the one of a depth prepass the graph has, else a new prepass of its own
+/// that runs with the stage) into a new `hdr_dof` target of the size of the picture, which that pass reads instead. Off
+/// until `setDof`.
+fn buildDof(b: *Builder) AddError!void {
+    const h = b.h;
+    const s = scene(h).ok;
+    const g = &h.parsed.graph;
+    const oi = findOpaque(h).?;
+    const scene_t = g.targets[s.color];
+    var depth_name = sharedDepth(g, oi);
+    const consumer = firstPost(s);
+    const feed = inputAt(g.passes[consumer], if (consumer == s.tone) s.tone_slot else 0);
+    const src = g.targets[targetIdx(g, feed).?];
+    const out = try b.addTarget(.{ .name = "hdr_dof", .format = .rgba16f, .scale = src.scale, .size = src.size, .scaled = src.scaled, .note = "The scene with the depth of field of the camera applied (a copy of its input while it is off)." });
+    const at = b.pIdx(g.passes[oi].name).?;
+    if (depth_name == null) {
+        depth_name = try b.addTarget(.{ .name = "depth_dof", .format = .depth, .scale = scene_t.scale, .size = scene_t.size, .scaled = scene_t.scaled, .clear = .{ 1, 0, 0, 0 }, .note = "A single-sample depth for the depth of field: the multisampled one cannot be read." });
+        try b.insertPass(at, .{
+            .name = dof_depth_name,
+            .enabled = false,
+            .note = "Depth again into the single-sample target for the dof stage. Switched on with it.",
+            .kind = .{ .scene3d = .{ .stage = .depth_prepass, .depth = depth_name.? } },
+        });
+    }
+    const cons_i = b.pIdx(g.passes[consumer].name).?;
+    try b.rewire(cons_i, if (consumer == s.tone) s.tone_slot else 0, out);
+    const reads = try b.a.dupe([]const u8, &.{ feed, depth_name.? });
+    try b.insertPass(cons_i, .{
+        .name = "dof",
+        .enabled = false,
+        .note = "Depth of field of the live camera (its dof settings): blur by distance, in HDR before the glow and the tonemap. Off: the pass copies the scene.",
+        .kind = .{ .scene3d = .{ .stage = .dof, .color = out, .reads = reads } },
     });
 }
 

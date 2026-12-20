@@ -36,6 +36,7 @@ const ibl = @import("ibl.zig");
 const volfog = @import("volfog.zig");
 const ssr = @import("ssr.zig");
 const glow = @import("glow.zig");
+const dof = @import("dof.zig");
 const ssil = @import("ssil.zig");
 const sdfgi = @import("sdfgi.zig");
 
@@ -1174,6 +1175,7 @@ pub fn invalidatePipelines() void {
     ssr.invalidatePipelines();
     ssil.invalidatePipelines();
     glow.invalidatePipelines();
+    dof.invalidatePipelines();
     sdfgi.invalidatePipelines();
     if (gpu.compute_pipe.id != 0) {
         sg.destroyPipeline(gpu.compute_pipe);
@@ -1402,6 +1404,7 @@ pub fn prepareStep(plan: *const pl.Plan, ss: pl.Scene3DStep, idx: usize) void {
             ssil.prepare();
         },
         .glow => glow.prepare(),
+        .dof => dof.prepare(),
         .sdfgi => if (pl.has_compute) {
             sdfgi_stage = true;
             ibl.ensureResources();
@@ -2271,6 +2274,32 @@ fn runGlowPass(ss: pl.Scene3DStep, enabled: bool) void {
     glow.run(.{ .set = view_set, .scene = scene, .out = out, .w = size[0], .h = size[1], .p = glow.Params.of(&e) });
 }
 
+/// The `dof` stage (see `dof.zig`): the HDR scene blurred by the distance of its pixels, as the live camera's `Camera3D.dof`
+/// asks, into the stage's colour target. While the stage is off, or the camera asks for no blur, the target gets a copy.
+fn runDofPass(ss: pl.Scene3DStep, enabled: bool) void {
+    const cu = ss.color.?;
+    const scene = gfx.slotTexture(ss.reads[0]);
+    const out = gfx.slotAttachment(cu.slot);
+    const size = gfx.slotSize(cu.slot);
+    const v = frame.view;
+    if (!enabled or !v.dof.active()) {
+        dof.copy(scene, out, size[0], size[1]);
+        return;
+    }
+    const dsize = gfx.slotSize(ss.reads[1]);
+    dof.run(.{
+        .set = view_set,
+        .scene = scene,
+        .depth = gfx.slotTexture(ss.reads[1]),
+        .out = out,
+        .w = size[0],
+        .h = size[1],
+        .depth_w = dsize[0],
+        .depth_h = dsize[1],
+        .p = .{ .dof = v.dof, .near = v.near, .far = v.far, .ortho = v.ortho },
+    });
+}
+
 /// Draws the sky behind what the mesh passes drew. Without an active environment the pass runs only
 /// when it clears a target or carries the multisample resolve.
 fn runSkyPass(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
@@ -2337,6 +2366,7 @@ pub fn runStep(plan: *const pl.Plan, ss: pl.Scene3DStep, step_index: usize, g: G
         .ssr => runSsrPass(plan, ss, enabled),
         .ssil => runSsilPass(ss),
         .glow => runGlowPass(ss, enabled),
+        .dof => runDofPass(ss, enabled),
         .sdfgi => runSdfgi(),
     }
 }
@@ -2349,6 +2379,7 @@ pub fn shutdown() void {
     ssr.shutdown();
     ssil.shutdown();
     glow.shutdown();
+    dof.shutdown();
     sdfgi.shutdown();
     gi_statics.deinit(alloc);
     gi_statics = .empty;

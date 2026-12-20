@@ -186,6 +186,13 @@ pub const Stage3D = enum {
     /// `reads[0]`, which the tonemap reads in place of it. The stage owns its images. Put it after the temporal pass
     /// and before the tonemap. Off in the graph, or `Environment.glow` off, the pass copies `reads[0]`.
     glow,
+    /// Depth of field of the live camera (`Camera3D.dof`, see `r3d/dof.zig`): blurs `reads[0]` (the HDR scene, after the
+    /// temporal pass or FSR2 when the graph has one) by the distance of each pixel, read from `reads[1]` (a
+    /// single-sample depth target a `depth_prepass` wrote, which may have the size of the render rather than the one
+    /// of the scene when FSR2 upscaled it), and writes the result to `color`, a single-sample `rgba16f` target of
+    /// the size of `reads[0]`. The stage owns its images. Put it after the temporal pass and before the glow and
+    /// the tonemap. Off in the graph, or a camera without depth of field, the pass copies `reads[0]`.
+    dof,
 };
 
 pub const Scene3DPass = struct {

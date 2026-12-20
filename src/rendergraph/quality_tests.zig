@@ -940,3 +940,138 @@ test "rendergraph: quality: the graphs that already have some of the passes take
         try std.testing.expectEqual(@as(f32, 1), h.plan.render_scale);
     }
 }
+
+test "rendergraph: quality: depth of field is added before the tonemap, off, and switches with its depth" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    for (graphs) |path| {
+        const r = try Rig.open(path);
+        defer r.close();
+        const h = r.h();
+        try std.testing.expect(!q.has(h, .dof));
+        try std.testing.expect(std.mem.indexOf(u8, q.dofAvailability(h).?, "no dof stage") != null);
+        try std.testing.expectError(error.Unavailable, q.setDof(h, true));
+        try std.testing.expect(!q.dof(h));
+        try q.setDof(h, false);
+
+        try q.addToGraph(h, .dof);
+        try std.testing.expect(q.has(h, .dof));
+        const stage = passIndex(h, "dof");
+        try std.testing.expect(stage > passIndex(h, "opaque"));
+        try std.testing.expect(stage < passIndex(h, "tonemap"));
+        const sp = h.parsed.graph.passes[stage].kind.scene3d;
+        try std.testing.expectEqual(schema.Stage3D.dof, sp.stage);
+        try std.testing.expectEqualStrings("hdr_dof", sp.color);
+        try std.testing.expectEqualStrings("hdr", sp.reads[0]);
+        try std.testing.expectEqual(@as(usize, 2), sp.reads.len);
+        // The depth is single-sample, though the scene's own may not be.
+        for (h.parsed.graph.targets) |t| if (std.mem.eql(u8, t.name, sp.reads[1])) {
+            try std.testing.expectEqual(@as(u8, 1), t.samples);
+        };
+        try std.testing.expect(!h.parsed.graph.passes[stage].enabled);
+        const tone = h.parsed.graph.passes[passIndex(h, "tonemap")].kind.fullscreen;
+        try std.testing.expectEqualStrings("hdr_dof", tone.inputs[0].target);
+        try q.addToGraph(h, .dof);
+        try std.testing.expectEqual(stage, passIndex(h, "dof"));
+        try expectRoundTrip(h);
+        try expectNoWarnings(h);
+
+        try std.testing.expectEqual(@as(?[]const u8, null), q.dofAvailability(h));
+        try q.setDof(h, true);
+        try std.testing.expect(q.dof(h));
+        // The pass that draws the depth runs with the stage.
+        for (h.parsed.graph.passes) |p| if (p.kind == .scene3d and p.kind.scene3d.stage == .depth_prepass and std.mem.eql(u8, p.kind.scene3d.depth, sp.reads[1])) try std.testing.expect(p.enabled);
+        try expectNoWarnings(h);
+        try q.setDof(h, false);
+        try std.testing.expect(!q.dof(h));
+    }
+}
+
+test "rendergraph: quality: depth of field goes after the temporal pass and before the glow, whichever was added first" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    const orders = [_][4]q.Feature{
+        .{ .dof, .taa, .glow, .ssr },  .{ .taa, .dof, .glow, .ssr },  .{ .glow, .dof, .taa, .ssr },  .{ .glow, .taa, .dof, .ssr },
+        .{ .ssr, .taa, .glow, .dof },  .{ .dof, .glow, .ssr, .taa },  .{ .dof, .fsr2, .glow, .ssr }, .{ .glow, .fsr2, .dof, .ssr },
+        .{ .fsr2, .glow, .dof, .ssr },
+    };
+    for (orders) |order| {
+        const temporal = if (std.mem.indexOfScalar(q.Feature, &order, .taa) != null) "taa" else "fsr2";
+        if (std.mem.eql(u8, temporal, "fsr2") and !plan_mod.has_compute) continue;
+        const r = try Rig.open(hero3d_path);
+        defer r.close();
+        const h = r.h();
+        for (order) |f| try q.addToGraph(h, f);
+        try expectRoundTrip(h);
+        try expectNoWarnings(h);
+        try std.testing.expect(passIndex(h, "ssr") < passIndex(h, temporal));
+        try std.testing.expect(passIndex(h, temporal) < passIndex(h, "dof"));
+        try std.testing.expect(passIndex(h, "dof") < passIndex(h, "glow"));
+        try std.testing.expect(passIndex(h, "glow") < passIndex(h, "tonemap"));
+        // The stage reads what the temporal pass wrote, the glow what the stage wrote, the tonemap what the glow wrote.
+        const dp = h.parsed.graph.passes[passIndex(h, "dof")].kind.scene3d;
+        const gp = h.parsed.graph.passes[passIndex(h, "glow")].kind.scene3d;
+        const tp = h.parsed.graph.passes[passIndex(h, temporal)].kind.fullscreen;
+        try std.testing.expectEqualStrings(tp.target, dp.reads[0]);
+        try std.testing.expectEqualStrings(dp.color, gp.reads[0]);
+        try std.testing.expectEqualStrings(gp.color, inputOf(h, "tonemap", "hdr"));
+        try q.setDof(h, true);
+        try q.setGlow(h, true);
+        if (std.mem.eql(u8, temporal, "taa")) try q.setAntialiasing(h, .taa);
+        try expectNoWarnings(h);
+    }
+}
+
+test "rendergraph: quality: depth of field follows the render scale and an FSR2 output" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    {
+        const r = try Rig.open(hero3d_path);
+        defer r.close();
+        const h = r.h();
+        try q.addToGraph(h, .dof);
+        try q.addToGraph(h, .render_scale);
+        try q.setUpscaler(h, .{ .render_scale = 0.5 });
+        try q.setDof(h, true);
+        try expectNoWarnings(h);
+        for (h.parsed.graph.targets) |t| if (std.mem.eql(u8, t.name, "hdr_dof")) try std.testing.expect(t.scaled);
+    }
+    if (plan_mod.has_compute) {
+        const r = try Rig.open(hero3d_path);
+        defer r.close();
+        const h = r.h();
+        try q.addToGraph(h, .dof);
+        try q.addToGraph(h, .glow);
+        try q.addToGraph(h, .fsr2);
+        try q.setUpscaler(h, .{ .fsr2 = .balanced });
+        try q.setDof(h, true);
+        try expectNoWarnings(h);
+        // The picture is the window's size, the depth the render's.
+        for (h.parsed.graph.targets) |t| {
+            if (std.mem.eql(u8, t.name, "hdr_dof") or std.mem.eql(u8, t.name, "hdr_glow")) try std.testing.expect(!t.scaled);
+            if (std.mem.eql(u8, t.name, "depth_ao")) try std.testing.expect(t.scaled);
+        }
+    }
+}
+
+test "rendergraph: a dof stage reads the scene and one single-sample depth and draws no meshes" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    const r = try Rig.open(hero3d_path);
+    defer r.close();
+    const h = r.h();
+    try q.addToGraph(h, .dof);
+    const di = passIndex(h, "dof");
+    const keep = h.parsed.graph.passes[di].kind.scene3d;
+    h.passMut(di).kind = .{ .scene3d = .{ .stage = .dof, .color = keep.color, .reads = &.{"hdr"} } };
+    try std.testing.expect(!h.recompile(&.{}));
+    try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "stage dof reads the HDR scene colour and a depth") != null);
+    h.passMut(di).kind = .{ .scene3d = .{ .stage = .dof, .color = keep.color, .reads = &.{ "hdr", "depth" } } };
+    try std.testing.expect(!h.recompile(&.{}));
+    try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "must be a single-sample .depth target") != null);
+    h.passMut(di).kind = .{ .scene3d = .{ .stage = .dof, .color = keep.color, .reads = keep.reads, .depth = "depth" } };
+    try std.testing.expect(!h.recompile(&.{}));
+    try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "stage dof draws no depth") != null);
+    h.passMut(di).kind = .{ .scene3d = keep };
+    try std.testing.expect(h.recompile(&.{}));
+}
