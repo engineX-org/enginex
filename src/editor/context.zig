@@ -26,7 +26,6 @@ const transform = @import("../transform.zig");
 const gfx = @import("../gfx.zig");
 const m = @import("../math.zig");
 const r3d_render = @import("../r3d/render.zig");
-const fields = @import("fields.zig");
 const host_mod = @import("host.zig");
 
 /// What `Doc` builds a context from. `bytes` is only valid during the call.
@@ -58,6 +57,11 @@ pub const Context = struct {
     loaded: scene.LoadResult,
     /// How far the edited file sits from where the context puts it; the context is drawn at minus this.
     offset: m.Vec2 = .{},
+    /// 2D: how the context is drawn so the edited file's root keeps its place: the moves, turns and
+    /// scales of the levels between the file and the scene undone. Null when there is no instance.
+    map2: ?transform.GlobalTransform2D = null,
+    /// How many instances of the edited file the context scene held; the first gave the place.
+    instances: usize = 0,
     /// The context has 3D entities: the 3D renderer draws it (`attach3D`), not the canvas.
     is3d: bool = false,
     /// The game's state for this context (`editorContextPrepare`).
@@ -85,6 +89,8 @@ pub const Context = struct {
         c.path = try gpa.dupe(u8, req.path);
         const place = leaveOutPlace(&c.world, &c.prefabs, req.hide);
         c.offset = place.offset;
+        c.map2 = place.map2;
+        c.instances = place.count;
         c.is3d = place3(&c.world, place.in3);
         c.state = if (host.context_prepare) |f| f(host.ctx, &c.world, &c.loaded) else null;
         transform.settle(&c.world);
@@ -113,7 +119,7 @@ pub const Context = struct {
             cv.z_bias = saved[5];
         }
         const style: DrawStyle = .{ .shift = c.offset };
-        cv.xf = gfx.Xform.make(c.offset.scale(-1), 0, m.Vec2.one);
+        cv.xf = if (c.map2) |mp| gfx.Xform.make(mp.pos, mp.rot, mp.scale) else gfx.Xform.make(c.offset.scale(-1), 0, m.Vec2.one);
         cv.modulate = style.tint;
         cv.context = true;
         cv.z_bias = z_back;
@@ -167,10 +173,10 @@ fn drawShape(cv: *gfx.Canvas, s: host_mod.Shape) void {
     }
 }
 
-/// Destroys every instance of `hide` in `world` (the roots and their tree nodes) and returns how far
-/// the first of them sat from where the file puts its root: the context is shifted by minus that, so
-/// the edited file, shown where its file puts it, lines up with the rest. Zero when the context has
-/// no instance of the file, or one that was not moved.
+/// Destroys every instance of `hide` in `world`, direct or inside another file (the roots and their
+/// tree nodes, and only those), and returns how far the first of them sat from where the file puts its
+/// root: the context is shifted by minus that, so the edited file, shown where its file puts it, lines
+/// up with the rest. Zero when the context has no instance of the file, or one that was not moved.
 pub fn leaveOut(world: *ecs.World, prefabs: *scene.Prefabs, hide: []const u8) m.Vec2 {
     return leaveOutPlace(world, prefabs, hide).offset;
 }
@@ -178,47 +184,136 @@ pub fn leaveOut(world: *ecs.World, prefabs: *scene.Prefabs, hide: []const u8) m.
 /// Where a 3D instance sat in its scene and where its file puts the root.
 pub const Place3 = struct { file: transform.GlobalTransform3D, inst: transform.GlobalTransform3D };
 
-pub const Placement = struct { offset: m.Vec2 = .{}, in3: ?Place3 = null };
+pub const Placement = struct {
+    /// 2D: the instance's position minus the position its file gives the root.
+    offset: m.Vec2 = .{},
+    /// 2D: the transform that carries the context into the edited file's space (position, turn and
+    /// scale of every level), when both ends have a `Transform2D`.
+    map2: ?transform.GlobalTransform2D = null,
+    in3: ?Place3 = null,
+    /// How many instances of the file the world held (the first one gave the place).
+    count: usize = 0,
+};
 
-/// `leaveOut` for games of any dimension: the 2D offset, and for a 3D instance its place in the scene.
+/// One instance of the edited file in the world: the entity of its root, and the nodes it spans.
+const Hit = struct {
+    /// The root entity of the instance that holds it (the one with the `PrefabLink`).
+    holder: ecs.Entity,
+    /// The node of the holder's file where the instance's root sits; 0 when the holder is it.
+    node: u32,
+    /// The nodes of the holder's file that belong to the instance: `first ..< last`.
+    first: u32,
+    last: u32,
+    /// Scene id of the holder, to order the instances as the file lists them.
+    sid: u32,
+};
+
+fn hasSource(n: *const scene.TemplateNode, hide: []const u8) bool {
+    for (n.sources) |s| if (std.mem.eql(u8, s, hide)) return true;
+    return false;
+}
+
+fn keyStarts(prefix: []const u32, key: []const u32) bool {
+    return key.len > prefix.len and std.mem.eql(u32, prefix, key[0..prefix.len]);
+}
+
+/// The instances of `hide` that the instance `holder` of its file `t` contains: runs of nodes that
+/// `hide` shaped. A run starts at the node that is the file's root and goes on while the nodes sit
+/// under its key (the keys of an embedded file's nodes start with the key of its root).
+fn findIn(prefabs: *scene.Prefabs, t: *const scene.Template, holder: ecs.Entity, sid: u32, hide: []const u8, out: *std.ArrayList(Hit)) bool {
+    var root_key: ?[]const u32 = null;
+    for (t.nodes, 0..) |*n, j| {
+        if (!hasSource(n, hide)) {
+            root_key = null;
+            continue;
+        }
+        if (root_key == null or (t.tree and !keyStarts(root_key.?, n.key))) {
+            root_key = n.key;
+            out.append(prefabs.gpa, .{ .holder = holder, .node = @intCast(j), .first = @intCast(j), .last = @intCast(j + 1), .sid = sid }) catch return false;
+        } else {
+            out.items[out.items.len - 1].last = @intCast(j + 1);
+        }
+    }
+    return true;
+}
+
+/// `leaveOut` for games of any dimension: the 2D offset and map, and for a 3D instance its place.
 pub fn leaveOutPlace(world: *ecs.World, prefabs: *scene.Prefabs, hide: []const u8) Placement {
-    var roots: std.ArrayList(ecs.Entity) = .empty;
-    defer roots.deinit(prefabs.gpa);
+    var hits: std.ArrayList(Hit) = .empty;
+    defer hits.deinit(prefabs.gpa);
     var q = world.query(.{scene.PrefabLink}).chunks();
     while (q.next()) |ch| {
         for (ch.entities(), ch.slice(scene.PrefabLink)) |e, l| {
-            if (std.mem.eql(u8, l.path, hide)) roots.append(prefabs.gpa, e) catch return .{};
+            const sid: u32 = if (world.get(scene.SceneId, e)) |s| s.id else 0;
+            if (std.mem.eql(u8, l.path, hide)) {
+                hits.append(prefabs.gpa, .{ .holder = e, .node = 0, .first = 0, .last = std.math.maxInt(u32), .sid = sid }) catch return .{};
+                continue;
+            }
+            var diag: scene.Diag = .{};
+            const t = prefabs.get(l.path, &diag) catch continue;
+            if (!findIn(prefabs, t, e, sid, hide, &hits)) return .{};
         }
     }
-    if (roots.items.len == 0) return .{};
-    const offset = offsetOf(world, prefabs, roots.items[0]);
-    const in3 = place3Of(world, prefabs, roots.items[0]);
-    var nodes: std.ArrayList(ecs.Entity) = .empty;
-    defer nodes.deinit(prefabs.gpa);
+    if (hits.items.len == 0) return .{};
+    std.mem.sort(Hit, hits.items, {}, struct {
+        fn lt(_: void, a: Hit, b: Hit) bool {
+            return if (a.sid != b.sid) a.sid < b.sid else a.node < b.node;
+        }
+    }.lt);
+    const root = nodeEntity(world, hits.items[0].holder, hits.items[0].node);
+    var place: Placement = .{ .count = hits.items.len };
+    if (root) |r| {
+        const file_root: ?*const scene.TemplateNode = blk: {
+            var diag: scene.Diag = .{};
+            const t = prefabs.get(hide, &diag) catch break :blk null;
+            break :blk &t.nodes[0];
+        };
+        if (file_root) |fr| {
+            const o = place2Of(world, prefabs, r, fr);
+            place.offset = o.offset;
+            place.map2 = o.map;
+            place.in3 = place3Of(world, prefabs, r, fr);
+        }
+    }
+    var gone: std.ArrayList(ecs.Entity) = .empty;
+    defer gone.deinit(prefabs.gpa);
     var cq = world.query(.{scene.PrefabChild}).chunks();
     while (cq.next()) |ch| {
         for (ch.entities(), ch.slice(scene.PrefabChild)) |e, pc| {
-            for (roots.items) |r| {
-                if (pc.root.eql(r)) {
-                    nodes.append(prefabs.gpa, e) catch return .{ .offset = offset, .in3 = in3 };
+            for (hits.items) |h| {
+                if (pc.root.eql(h.holder) and pc.node >= h.first and pc.node < h.last) {
+                    gone.append(prefabs.gpa, e) catch return place;
                     break;
                 }
             }
         }
     }
-    for (nodes.items) |e| world.destroy(e);
-    for (roots.items) |e| world.destroy(e);
-    return .{ .offset = offset, .in3 = in3 };
+    for (hits.items) |h| {
+        if (h.first == 0) gone.append(prefabs.gpa, h.holder) catch return place;
+    }
+    for (gone.items) |e| world.destroy(e);
+    return place;
 }
 
-fn place3Of(world: *ecs.World, prefabs: *scene.Prefabs, root: ecs.Entity) ?Place3 {
+/// The entity of node `node` of the instance `holder`.
+fn nodeEntity(world: *ecs.World, holder: ecs.Entity, node: u32) ?ecs.Entity {
+    if (node == 0) return holder;
+    var q = world.query(.{scene.PrefabChild}).chunks();
+    while (q.next()) |ch| {
+        for (ch.entities(), ch.slice(scene.PrefabChild)) |e, pc| {
+            if (pc.root.eql(holder) and pc.node == node) return e;
+        }
+    }
+    return null;
+}
+
+fn place3Of(world: *ecs.World, prefabs: *scene.Prefabs, root: ecs.Entity, file_root: *const scene.TemplateNode) ?Place3 {
     const reg = prefabs.reg;
     const entry = reg.indexOf(transform.Transform3D) orelse return null;
     if (reg.entries[entry].size != @sizeOf(transform.Transform3D)) return null;
     const inst = transform.computeWorld3(world, root) orelse return null;
-    const nr = (scene.nodeOf(world, prefabs, root) catch return null) orelse return null;
     var file: transform.Transform3D = .{};
-    if (nr.node.find(entry)) |bytes| {
+    if (file_root.find(entry)) |bytes| {
         if (bytes.len < @sizeOf(transform.Transform3D)) return null;
         @memcpy(std.mem.asBytes(&file), bytes[0..@sizeOf(transform.Transform3D)]);
     }
@@ -240,15 +335,18 @@ fn place3(world: *ecs.World, place: ?Place3) bool {
     return true;
 }
 
-/// World position of instance root `root` minus the position its file gives the root.
-fn offsetOf(world: *ecs.World, prefabs: *scene.Prefabs, root: ecs.Entity) m.Vec2 {
+const Place2 = struct { offset: m.Vec2 = .{}, map: ?transform.GlobalTransform2D = null };
+
+/// 2D: where instance root `root` sits in its world, against where its file puts the root.
+fn place2Of(world: *ecs.World, prefabs: *scene.Prefabs, root: ecs.Entity, file_root: *const scene.TemplateNode) Place2 {
     const reg = prefabs.reg;
     const entry = reg.indexOf(transform.Transform2D) orelse return .{};
-    const loc = fields.locate(&reg.entries[entry].fields, "pos") orelse return .{};
-    const nr = (scene.nodeOf(world, prefabs, root) catch return .{}) orelse return .{};
-    const file_bytes = nr.node.find(entry) orelse return .{};
-    var file_pos: m.Vec2 = undefined;
-    @memcpy(std.mem.asBytes(&file_pos), file_bytes[loc.offset..][0..@sizeOf(m.Vec2)]);
-    const at = (transform.computeWorld(world, root) orelse return .{}).pos;
-    return at.sub(file_pos);
+    if (reg.entries[entry].size != @sizeOf(transform.Transform2D)) return .{};
+    const file_bytes = file_root.find(entry) orelse return .{};
+    var file: transform.Transform2D = undefined;
+    @memcpy(std.mem.asBytes(&file), file_bytes[0..@sizeOf(transform.Transform2D)]);
+    const at = transform.computeWorld(world, root) orelse return .{};
+    const ident: transform.GlobalTransform2D = .{};
+    const into = ident.relativeTo(at).under(transform.GlobalTransform2D.of(file));
+    return .{ .offset = at.pos.sub(file.pos), .map = into };
 }

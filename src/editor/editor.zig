@@ -527,12 +527,20 @@ fn contextControls(e: *Editor) void {
         var pb: [96]u8 = undefined;
         const cur = d.tabContext() orelse "(none)";
         if (c.igBeginCombo("##context_scene", ig.labelf(&pb, "{s}", .{std.fs.path.basename(cur)}).ptr, 0)) {
-            for (cands) |p| {
-                var lb: [160]u8 = undefined;
-                if (c.igSelectableEx(ig.labelf(&lb, "{s}", .{p}).ptr, std.mem.eql(u8, p, cur), 0, ig.v2(0, 0))) e.report("context", d.setTabContext(p));
+            for (cands, 0..) |p, k| {
+                var tb2: [320]u8 = undefined;
+                var lb: [320]u8 = undefined;
+                if (c.igSelectableEx(ig.labelf(&lb, "{s}", .{d.contextLabel(d.active_tab, k, &tb2)}).ptr, std.mem.eql(u8, p, cur), 0, ig.v2(0, 0))) e.report("context", d.setTabContext(p));
             }
             c.igEndCombo();
         }
+    }
+    var nb: [80]u8 = undefined;
+    const note = d.contextNote(&nb);
+    if (note.len > 0) {
+        c.igSameLine();
+        var lb: [96]u8 = undefined;
+        c.igTextDisabled("%s", ig.labelf(&lb, "{s}", .{note}).ptr);
     }
     if (none) c.igEndDisabled();
 }
