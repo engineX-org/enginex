@@ -17,9 +17,18 @@ pub const Source = struct {
     }.f };
 
     pub fn read(s: Source, gpa: Allocator, path: []const u8) ?[:0]u8 {
+        if (editor_overlay) |o| {
+            if (o.readFn(o.ctx, gpa, path)) |bytes| return bytes;
+        }
         return s.readFn(s.ctx, gpa, path);
     }
 };
+
+/// Files the editor serves in place of the game's own: a prefab it wrote somewhere the game does not
+/// read from, or the old text of a prefab while an undo went back past its save. Every `Source.read`
+/// looks here first, so a game that builds a new `Prefabs` on each reload reads them too. Null outside
+/// the editor.
+pub var editor_overlay: ?Source = null;
 
 /// A zero-terminated copy of `bytes`.
 pub fn dupeZ(gpa: Allocator, bytes: []const u8) Allocator.Error![:0]u8 {

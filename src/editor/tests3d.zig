@@ -175,6 +175,11 @@ const Game3 = struct {
     source: scene.EmbeddedSource = .{ .files = &prefab_files },
     /// For tests that save files and read them back through the game: the files live on disk.
     disk: scene.DiskSource = .{ .root = source_dir },
+    on_disk: bool = false,
+
+    fn ownSource(g: *Game3) scene.Source {
+        return if (g.on_disk) g.disk.source() else g.source.source();
+    }
 
     fn create(g: *Game3, text: []const u8) !void {
         const w = try alloc.create(ecs.World);
@@ -208,12 +213,16 @@ const Game3 = struct {
     }
     pub fn editorReload(g: *Game3, bytes: []const u8) void {
         // The new world is made before the old one is freed, so it never lands at the old address.
+        // A new prefab cache too, reading the game's own source, as hero3d's `Sim.create` does.
         const old_world = g.world;
         var old_loaded = g.loaded;
+        var old_prefabs = g.prefabs;
+        g.prefabs = scene.Prefabs.init(alloc, registry(), g.ownSource());
         g.create(bytes) catch @panic("the editor handed over a scene that does not load");
         old_loaded.deinit();
         old_world.deinit();
         alloc.destroy(old_world);
+        old_prefabs.deinit();
     }
 };
 
@@ -255,7 +264,8 @@ const Harness = struct {
         h.game = try alloc.create(Game3);
         h.game.source = .{ .files = &prefab_files };
         h.game.disk = .{ .root = source_dir };
-        h.game.prefabs = scene.Prefabs.init(alloc, registry(), if (disk) h.game.disk.source() else h.game.source.source());
+        h.game.on_disk = disk;
+        h.game.prefabs = scene.Prefabs.init(alloc, registry(), h.game.ownSource());
         try h.game.create(text);
         h.ed = try alloc.create(state.Editor);
         h.ed.* = .{

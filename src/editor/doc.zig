@@ -210,8 +210,6 @@ pub const Doc = struct {
     /// source so the next rebuild sees them whether or not the source is the disk.
     written: std.ArrayList(scene.EmbeddedFile) = .empty,
     written_source: scene.EmbeddedSource = .{ .files = &.{} },
-    layered_source: scene.LayeredSource = undefined,
-    original_source: ?scene.Source = null,
 
     pub fn init(gpa: Allocator, host: Host, opts: Options) Doc {
         return .{
@@ -225,6 +223,7 @@ pub const Doc = struct {
 
     pub fn deinit(d: *Doc) void {
         d.dropContext();
+        scene.setEditorOverlay(null);
         d.written.deinit(d.gpa);
         d.clearStack(&d.undo_stack);
         d.clearStack(&d.redo_stack);
@@ -1164,12 +1163,7 @@ pub const Doc = struct {
         while (i < d.written.items.len) {
             if (std.mem.eql(u8, d.written.items[i].path, path)) _ = d.written.orderedRemove(i) else i += 1;
         }
-        d.written_source = .{ .files = d.written.items };
-        const prefabs = d.refs().prefabs;
-        if (d.original_source) |orig| {
-            d.layered_source = .{ .first = d.written_source.source(), .second = orig };
-            prefabs.source = d.layered_source.source();
-        }
+        d.syncOverlay();
         d.files_changed = true;
     }
 
@@ -1967,12 +1961,14 @@ pub const Doc = struct {
             }
         }
         if (!replaced) try d.written.append(d.gpa, .{ .path = owned_path, .bytes = owned });
-        d.written_source = .{ .files = d.written.items };
-        const prefabs = d.refs().prefabs;
-        if (d.original_source == null) d.original_source = prefabs.source;
-        d.layered_source = .{ .first = d.written_source.source(), .second = d.original_source.? };
-        prefabs.source = d.layered_source.source();
+        d.syncOverlay();
         d.files_changed = true;
+    }
+
+    /// Points `scene.setEditorOverlay` at the files served from memory, or at nothing.
+    fn syncOverlay(d: *Doc) void {
+        d.written_source = .{ .files = d.written.items };
+        scene.setEditorOverlay(if (d.written.items.len > 0) d.written_source.source() else null);
     }
 
     /// Writes the active scene tab under `path` (relative to the source directory, ending in `.scene`)
