@@ -62,6 +62,8 @@ const Ui = struct {
     q_glow_add: [4]f32 = @splat(0),
     q_dof: [4]f32 = @splat(0),
     q_dof_add: [4]f32 = @splat(0),
+    q_exposure: [4]f32 = @splat(0),
+    q_exposure_add: [4]f32 = @splat(0),
     /// The SDFGI checkbox and its Add to graph button, zero w when not drawn.
     q_sdfgi: [4]f32 = @splat(0),
     q_sdfgi_add: [4]f32 = @splat(0),
@@ -338,6 +340,8 @@ pub fn quality(h: *rg.host.Host) void {
     ui.q_glow_add = @splat(0);
     ui.q_dof = @splat(0);
     ui.q_dof_add = @splat(0);
+    ui.q_exposure = @splat(0);
+    ui.q_exposure_add = @splat(0);
     ui.q_sdfgi = @splat(0);
     ui.q_sdfgi_add = @splat(0);
     c.igSeparatorText("Quality");
@@ -408,6 +412,7 @@ pub fn quality(h: *rg.host.Host) void {
     if (is3d) ssilRow(h);
     if (is3d) sdfgiRow(h);
     if (is3d) dofRow(h);
+    if (is3d) exposureRow(h);
     if (is3d) glowRow(h);
     for (h.plan.warnings) |w| ig.textColoredf(ig.v4(1, 0.82, 0.35, 1), "{s}", .{w});
     c.igSeparator();
@@ -476,6 +481,27 @@ fn ssilRow(h: *rg.host.Host) void {
             ui.q_ssil_add = rectOf();
         }
     } else if (clicked) quality_api.setSsil(h, on) catch qualityError(h);
+}
+
+/// The Auto exposure checkbox, like the reflections one.
+fn exposureRow(h: *rg.host.Host) void {
+    const reason = quality_api.exposureAvailability(h);
+    var on = quality_api.autoExposure(h);
+    if (reason != null) c.igBeginDisabled(true);
+    const clicked = c.igCheckbox("Auto exposure", &on);
+    ui.q_exposure = rectOf();
+    if (reason != null) c.igEndDisabled();
+    if (reason) |why| {
+        if (c.igIsItemHovered(c.ImGuiHoveredFlags_AllowWhenDisabled)) {
+            var tb: [320]u8 = undefined;
+            c.igSetTooltip(ig.labelf(&tb, "{s}", .{why}).ptr);
+        }
+        if (!quality_api.has(h, .exposure) and quality_api.canAdd(h, .exposure) == null) {
+            c.igSameLine();
+            if (c.igSmallButton("Add to graph##exposure")) addToGraph(h, .exposure);
+            ui.q_exposure_add = rectOf();
+        }
+    } else if (clicked) quality_api.setAutoExposure(h, on) catch qualityError(h);
 }
 
 /// The Depth of field checkbox, like the reflections one. The blur itself is set on the camera (`Camera3D.dof`).

@@ -85,6 +85,8 @@ pub const Feature = enum {
     /// The `dof` stage after the temporal pass (or FSR2) and before the glow and the tonemap, with a single-sample depth for it, and
     /// the target the next pass reads in place of the scene.
     dof,
+    /// The `exposure` stage before the glow stage (or the tonemap), after the temporal pass or FSR2, and the target the next pass reads in place of the scene.
+    exposure,
 };
 
 pub const Error = error{
@@ -199,6 +201,8 @@ const Scene = struct {
     glow: ?usize,
     /// The `dof` stage between the scene (or the temporal pass) and the glow or the tonemap.
     dof: ?usize,
+    /// The `exposure` stage between the scene (or the temporal pass) and the glow stage or the tonemap.
+    exposure: ?usize,
     vel: ?usize,
 };
 
@@ -223,12 +227,14 @@ fn scene(h: *const Host) SceneResult {
     var fsr2: ?usize = null;
     var glow_at: ?usize = null;
     var dof_at: ?usize = null;
+    var exposure_at: ?usize = null;
     var i = oi + 1;
     while (i < g.passes.len) : (i += 1) {
         const p = g.passes[i];
-        if (p.kind == .scene3d and (p.kind.scene3d.stage == .ssr or p.kind.scene3d.stage == .glow or p.kind.scene3d.stage == .dof) and p.kind.scene3d.reads.len > 0 and std.mem.eql(u8, p.kind.scene3d.reads[0], cur)) {
+        if (p.kind == .scene3d and (p.kind.scene3d.stage == .ssr or p.kind.scene3d.stage == .glow or p.kind.scene3d.stage == .dof or p.kind.scene3d.stage == .exposure) and p.kind.scene3d.reads.len > 0 and std.mem.eql(u8, p.kind.scene3d.reads[0], cur)) {
             if (p.kind.scene3d.stage == .glow) glow_at = i;
             if (p.kind.scene3d.stage == .dof) dof_at = i;
+            if (p.kind.scene3d.stage == .exposure) exposure_at = i;
             cur = p.kind.scene3d.color;
             continue;
         }
@@ -254,7 +260,7 @@ fn scene(h: *const Host) SceneResult {
             vel = k;
             break;
         };
-        return .{ .ok = .{ .color = color, .depth = depth, .tone = i, .tone_slot = s, .tone_out = out, .taa = taa, .fsr2 = fsr2, .glow = glow_at, .dof = dof_at, .vel = vel } };
+        return .{ .ok = .{ .color = color, .depth = depth, .tone = i, .tone_slot = s, .tone_out = out, .taa = taa, .fsr2 = fsr2, .glow = glow_at, .dof = dof_at, .exposure = exposure_at, .vel = vel } };
     }
     return .{ .no = no_scene };
 }
@@ -291,6 +297,11 @@ fn findGlow(h: *const Host) ?usize {
 
 fn findDof(h: *const Host) ?usize {
     for (h.parsed.graph.passes, 0..) |p, i| if (p.kind == .scene3d and p.kind.scene3d.stage == .dof) return i;
+    return null;
+}
+
+fn findExposure(h: *const Host) ?usize {
+    for (h.parsed.graph.passes, 0..) |p, i| if (p.kind == .scene3d and p.kind.scene3d.stage == .exposure) return i;
     return null;
 }
 
@@ -335,6 +346,7 @@ pub fn has(h: *const Host, f: Feature) bool {
         .sdfgi => findSdfgi(h) != null,
         .glow => findGlow(h) != null,
         .dof => findDof(h) != null,
+        .exposure => findExposure(h) != null,
     };
 }
 
@@ -352,6 +364,7 @@ const ssil_needs_stage = "this graph has no ssil stage: add it to the graph firs
 const volfog_needs_opaque_for_ssil = "this graph has no 3D scene (a scene3d pass with stage .opaque_pass) to put the ssil stage before";
 const glow_needs_stage = "this graph has no glow stage: add it to the graph first";
 const dof_needs_stage = "this graph has no dof stage: add it to the graph first";
+const exposure_needs_stage = "this graph has no exposure stage: add it to the graph first";
 const own_depth_name = "ssil_depth";
 const dof_depth_name = "dof_depth";
 const no_graph_scene = "this graph has no 3D scene (a scene3d pass with stage .opaque_pass)";
@@ -840,6 +853,31 @@ pub fn setDof(h: *Host, on: bool) Error!void {
     _ = h.setEnabled(i, on);
 }
 
+// ------------------------------------------------------------------------------ auto exposure
+
+/// Null when `setAutoExposure(h, true)` works now, else why not. The stage needs no compute shaders.
+pub fn exposureAvailability(h: *const Host) ?[]const u8 {
+    if (!profile.has3d) return only_3d;
+    if (findExposure(h) == null) return exposure_needs_stage;
+    return null;
+}
+
+/// Whether the graph's `exposure` stage is on. The camera still has to ask for auto exposure (`Camera3D.exposure`).
+pub fn autoExposure(h: *const Host) bool {
+    return passOn(h, findExposure(h));
+}
+
+/// Switches the `exposure` stage. Turning it on is refused (`error.Unavailable`, the reason in `h.diag`) when the
+/// graph has no such stage; turning it off never is.
+pub fn setAutoExposure(h: *Host, on: bool) Error!void {
+    const i = findExposure(h) orelse {
+        if (!on) return;
+        return fail(h, exposureAvailability(h).?);
+    };
+    if (on) if (exposureAvailability(h)) |why| return fail(h, why);
+    _ = h.setEnabled(i, on);
+}
+
 // ------------------------------------------------------------------------------ volumetric fog
 
 /// Null when `setVolumetricFog(h, true)` works now, else why not.
@@ -1093,12 +1131,12 @@ pub fn canAdd(h: *Host, f: Feature) ?[]const u8 {
                     .no => |why| return why,
                 };
                 if (h.parsed.graph.targets[s.color].format != .rgba16f) return "expected the scene colour to be an rgba16f target";
-                const feed = targetIdx(&h.parsed.graph, inputAt(h.parsed.graph.passes[s.dof orelse s.glow orelse s.tone], if (s.dof != null or s.glow != null) 0 else s.tone_slot)) orelse return no_graph_scene;
+                const feed = targetIdx(&h.parsed.graph, inputAt(h.parsed.graph.passes[s.exposure orelse s.glow orelse s.tone], if (s.exposure != null or s.glow != null) 0 else s.tone_slot)) orelse return no_graph_scene;
                 if (h.parsed.graph.targets[feed].format != .rgba16f) return "expected the pass after the scene to read an rgba16f target";
                 if (findOpaque(h) == null) return no_graph_scene;
                 return null;
             }
-            if (f == .glow) {
+            if (f == .glow or f == .exposure) {
                 const s = switch (scene(h)) {
                     .ok => |s| s,
                     .no => |why| return why,
@@ -1179,6 +1217,7 @@ pub fn addToGraph(h: *Host, f: Feature) AddError!void {
         .sdfgi => try buildSdfgi(&b),
         .glow => try buildGlow(&b),
         .dof => try buildDof(&b),
+        .exposure => try buildExposure(&b),
     }
     try b.commit();
 }
@@ -1225,12 +1264,13 @@ fn buildTemporal(b: *Builder, f: Feature) AddError!void {
     // The pass goes before FSR2 (TAA) or the tonemap, the velocity stage right before it.
     const glow_color: ?[]const u8 = if (s.glow) |gi| b.passes.items[gi].kind.scene3d.color else null;
     const dof_color: ?[]const u8 = if (s.dof) |di| b.passes.items[di].kind.scene3d.color else null;
+    const exposure_color: ?[]const u8 = if (s.exposure) |gi| b.passes.items[gi].kind.scene3d.color else null;
     const after_fsr2 = firstPost(s);
     const consumer_name = b.passes.items[if (f == .taa) (s.fsr2 orelse after_fsr2) else after_fsr2].name;
     _ = try b.ensureVelocity(b.pIdx(consumer_name).?);
     const vel = b.velocityTargets();
     const consumer = b.pIdx(consumer_name).?;
-    const slot: usize = if (f == .taa and s.fsr2 != null) colorSlot(b.passes.items[consumer]) else if (s.glow != null or s.dof != null) 0 else s.tone_slot;
+    const slot: usize = if (f == .taa and s.fsr2 != null) colorSlot(b.passes.items[consumer]) else if (after_fsr2 != s.tone) 0 else s.tone_slot;
     const feed = inputAt(b.passes.items[consumer], slot);
     const color_fmt = b.targets.items[b.tIdx(feed).?].format;
     const inputs = try b.a.dupe(schema.TextureInput, &.{
@@ -1260,7 +1300,7 @@ fn buildTemporal(b: *Builder, f: Feature) AddError!void {
         });
         // The tonemap now reads a window sized image, so it writes one, and so does the glow stage in between.
         b.targets.items[s.tone_out].scaled = false;
-        for ([_]?[]const u8{ glow_color, dof_color }) |maybe| if (maybe) |name| if (b.tIdx(name)) |ti| {
+        for ([_]?[]const u8{ glow_color, dof_color, exposure_color }) |maybe| if (maybe) |name| if (b.tIdx(name)) |ti| {
             b.targets.items[ti].scaled = false;
         };
     }
@@ -1309,6 +1349,7 @@ fn buildSsr(b: *Builder) AddError!void {
         if (s.fsr2) |f| first = @min(first, f);
         if (s.glow) |gl| first = @min(first, gl);
         if (s.dof) |df| first = @min(first, df);
+        if (s.exposure) |ex| first = @min(first, ex);
         break :blk first;
     };
     const consumer_name = b.passes.items[consumer_i].name;
@@ -1408,11 +1449,13 @@ fn buildGlow(b: *Builder) AddError!void {
     });
 }
 
-/// The first pass after the temporal passes that reads the picture: the `dof` stage, else the `glow` stage, else the tonemap.
+/// The first pass after the temporal passes that reads the picture: the `dof`, `exposure` or `glow` stage, whichever the graph
+/// has first (they run in that order), else the tonemap.
 fn firstPost(s: Scene) usize {
     var first = s.tone;
     if (s.glow) |g| first = @min(first, g);
     if (s.dof) |d| first = @min(first, d);
+    if (s.exposure) |e| first = @min(first, e);
     return first;
 }
 
@@ -1445,7 +1488,7 @@ fn buildDof(b: *Builder) AddError!void {
     const oi = findOpaque(h).?;
     const scene_t = g.targets[s.color];
     var depth_name = sharedDepth(g, oi);
-    const consumer = firstPost(s);
+    const consumer = s.exposure orelse s.glow orelse s.tone;
     const feed = inputAt(g.passes[consumer], if (consumer == s.tone) s.tone_slot else 0);
     const src = g.targets[targetIdx(g, feed).?];
     const out = try b.addTarget(.{ .name = "hdr_dof", .format = .rgba16f, .scale = src.scale, .size = src.size, .scaled = src.scaled, .note = "The scene with the depth of field of the camera applied (a copy of its input while it is off)." });
@@ -1467,6 +1510,29 @@ fn buildDof(b: *Builder) AddError!void {
         .enabled = false,
         .note = "Depth of field of the live camera (its dof settings): blur by distance, in HDR before the glow and the tonemap. Off: the pass copies the scene.",
         .kind = .{ .scene3d = .{ .stage = .dof, .color = out, .reads = reads } },
+    });
+}
+
+/// The `exposure` stage in front of the glow stage (or the tonemap), reading what that pass read (the scene, or the
+/// temporal pass's image) into a new `hdr_exposed` target of the same size that the pass reads instead. Off until
+/// `setAutoExposure`.
+fn buildExposure(b: *Builder) AddError!void {
+    const h = b.h;
+    const s = scene(h).ok;
+    const g = &h.parsed.graph;
+    const at_i = s.glow orelse s.tone;
+    const slot: usize = if (s.glow != null) 0 else s.tone_slot;
+    const feed = inputAt(g.passes[at_i], slot);
+    const src = g.targets[targetIdx(g, feed).?];
+    const out = try b.addTarget(.{ .name = "hdr_exposed", .format = .rgba16f, .scale = src.scale, .size = src.size, .scaled = src.scaled, .note = "The scene times the camera's exposure and the auto exposure (a copy of its input while they are off)." });
+    const at = b.pIdx(g.passes[at_i].name).?;
+    try b.rewire(at, slot, out);
+    const reads = try b.a.dupe([]const u8, &.{feed});
+    try b.insertPass(at, .{
+        .name = "exposure",
+        .enabled = false,
+        .note = "Exposure of the camera (Camera3D.exposure) and auto exposure, in HDR before the glow and the tonemap. Off: the pass copies the scene.",
+        .kind = .{ .scene3d = .{ .stage = .exposure, .color = out, .reads = reads } },
     });
 }
 

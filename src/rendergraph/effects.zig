@@ -55,6 +55,9 @@ pub const FieldKind = union(enum) {
     /// The renderer's debug view as a number (`r3d.Debug`, 0 for none), so a pass can step aside while a
     /// debug view draws into the scene colour (a material's `sys_debug`).
     debug,
+    /// The tonemap of the scene's `Environment`: curve number in x (`r3d.environment.Tonemap`), white point in y, 0 and 0
+    /// without an environment (a material's `sys_tonemap`).
+    tonemap,
 };
 
 pub const Field = struct {

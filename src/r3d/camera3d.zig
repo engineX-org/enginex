@@ -127,6 +127,31 @@ pub const Dof = struct {
     }
 };
 
+/// How a camera exposes the picture. It takes effect in a render graph that has the `exposure` stage
+/// (`gfx.setAutoExposure`, `addToGraph(.exposure)`); the exposure of the tonemap material comes on top.
+pub const Exposure = struct {
+    /// The scene's brightness is multiplied by this. 1 leaves it as it is.
+    multiplier: f32 = 1,
+    /// Follow the brightness of the image: the multiplier is scaled by `scale` over the mean brightness (the mean over
+    /// the pixels of the largest colour channel, kept between the two sensitivities), which moves toward the
+    /// brightness of each frame over time. A cut starts at the right exposure.
+    auto: bool = false,
+    /// How fast the exposure follows, per second: each frame moves `1 - exp(-speed * dt)` of the way.
+    speed: f32 = 0.5,
+    /// The mean brightness that leaves the image as it is (the multiplier is `scale` over the mean brightness).
+    scale: f32 = 0.4,
+    /// The lowest and the highest sensitivity (ISO) the camera takes: the mean brightness is kept between
+    /// 0.00125 times each. A dark scene is lifted up to the highest, a bright one is held at the lowest.
+    min_sensitivity: f32 = 0,
+    max_sensitivity: f32 = 800,
+
+    pub fn mix(a: Exposure, b: Exposure, k: f32) Exposure {
+        var r = if (k < 0.5) a else b;
+        r.multiplier = m.lerp(a.multiplier, b.multiplier, k);
+        return r;
+    }
+};
+
 pub const Camera3D = struct {
     pub const scene_dims = .@"3d";
     projection: Projection = .perspective,
@@ -143,6 +168,7 @@ pub const Camera3D = struct {
     blend_in: Blend = .cut,
     /// Blur by distance, off by default (see `DepthOfField`). Needs the `dof` stage in the render graph.
     dof: DepthOfField = .{},
+    exposure: Exposure = .{},
     rt: Runtime = .{},
 
     pub const scene_skip = .{"rt"};
@@ -254,6 +280,7 @@ pub const View3D = struct {
     ortho: bool = false,
     ortho_half_h: f32 = 10,
     dof: Dof = .{},
+    exposure: Exposure = .{},
 
     pub fn viewMatrix(v: View3D) Mat4 {
         return Mat4.compose(v.pos, v.rot, Vec3.one).inverseAffine();
@@ -284,6 +311,7 @@ pub const View3D = struct {
             .ortho = if (k < 0.5) a.ortho else b.ortho,
             .ortho_half_h = m.lerp(a.ortho_half_h, b.ortho_half_h, k),
             .dof = Dof.mix(a.dof, b.dof, k),
+            .exposure = Exposure.mix(a.exposure, b.exposure, k),
         };
     }
 };
@@ -404,6 +432,7 @@ fn run(w: *ecs.World, dt: f32, snapping: bool) void {
                 .ortho = cam.projection == .orthographic,
                 .ortho_half_h = cam.ortho_size,
                 .dof = cam.dof.view(),
+                .exposure = cam.exposure,
             };
             const cand = Cand{ .e = e, .cam = cam.*, .view = view };
             if (best == null or better(cand, best.?)) best = cand;

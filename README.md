@@ -821,7 +821,8 @@ does not change until a mode is set. Passes that need a material the project doe
 | `.ssil` | The `ssil` stage, off, in front of the opaque pass, a new `ssil` target that the opaque pass reads, and a single-sample depth for the stage: the graph's own depth prepass of the ambient occlusion when it has one at the size of the scene, else a `depth_ssil` target with its own prepass (switched with the stage). It follows the render scale and needs no compute shaders (see "Screen-space indirect lighting") |
 | `.sdfgi` | The `sdfgi` stage, off, in front of the opaque pass. Needs compute shaders (see "SDFGI") |
 | `.glow` | The `glow` stage, off, in front of the tonemap and after the temporal pass or FSR2 and the reflections (the temporal pass goes in front of it whichever was added first), and an `hdr_glow` target the tonemap reads in place of the scene. It follows the size of what it reads and needs no compute shaders (see "Glow") |
-| `.dof` | The `dof` stage, off, after the temporal pass or FSR2 and in front of the glow stage or the tonemap, an `hdr_dof` target that pass reads in place of the scene, and a single-sample depth for the stage: the graph's own depth prepass of the ambient occlusion when it has one at the size of the scene, else a `depth_dof` target with its own prepass (switched with the stage). It follows the size of what it reads and needs no compute shaders (see "Depth of field") |
+| `.dof` | The `dof` stage, off, after the temporal pass or FSR2 and in front of the exposure stage, the glow stage or the tonemap, an `hdr_dof` target that pass reads in place of the scene, and a single-sample depth for the stage: the graph's own depth prepass of the ambient occlusion when it has one at the size of the scene, else a `depth_dof` target with its own prepass (switched with the stage). It follows the size of what it reads and needs no compute shaders (see "Depth of field") |
+| `.exposure` | The `exposure` stage, off, in front of the glow stage (or the tonemap) and after the temporal pass or FSR2, the reflections and the depth of field (the temporal pass goes in front of it whichever was added first), and an `hdr_exposed` target that pass reads in place of the scene. It follows the size of what it reads and needs no compute shaders (see "Exposure and auto exposure") |
 | `.smaa`, `.fxaa` | The other one's present pass (`fxaa` or `smaa`, with the HUD layers) becomes a fullscreen pass into a new `ldr_fxaa` target, and the new effect is the present pass |
 
 A graph is refused, with the reason in `host.diag` and the graph unchanged, when it lacks the shape the
@@ -1902,7 +1903,9 @@ level replaces six per face and level, lookups use an explicit mip so the longit
 care, and a render target has no per-backend face orientation to get wrong. Texels stretch near the
 poles. The sun is not in the prefiltered sky or the harmonics: the directional light supplies it.
 
-Exposure stays in the tonemap material. The component is tagged `.@"3d"`, so a 2D project's editor
+The tonemap curve is `Environment.tonemap` (see "Tonemap curves"), the camera's exposure is on `Camera3D` (see
+"Exposure and auto exposure"), and the exposure, saturation and vignette of the whole picture stay in the tonemap
+material. The component is tagged `.@"3d"`, so a 2D project's editor
 does not offer it. Not done: reflection probes placed in the scene. Screen space reflections are in
 "Screen-space reflections".
 
@@ -2360,7 +2363,8 @@ are not computed. The glow sits after TAA or FSR2, so it does not flicker with t
   above white alone. The textbook formula `colour + glow - colour * glow` would take light away from a bright pixel
   inside its own glow.
 - `.softlight` works on the HDR colour, before the tonemap, and leaves a channel above 1 alone.
-- The exposure of the tonemap material is not applied before the threshold: it compares the HDR image as it is.
+- The exposure of the camera (`Camera3D.exposure`, applied by the `exposure` stage in front of the glow) is applied before the
+  threshold, so the threshold compares what the camera exposes. The exposure of the tonemap material is not: it comes after.
 - The threshold is taken per tap before the first blur, so the energy a bright pixel puts into the glow does not depend
   on where it falls on the pixel grid. Taking it after the blur makes a moving 7 pixel dot's glow vary by x1.29 from frame
   to frame, against x1.13 here; the cost is that a small bright dot glows more (a dot that is 7 pixels wide at 20.0: peak
@@ -2435,6 +2439,78 @@ the camera's blur off 8.6 ms (one full size copy), very low 8.6 ms, low 8.6 ms, 
 a quarter of that. Not yet measured on a quiet machine.
 
 A graph that does not add the stage pays nothing; the stage off in the graph, or a camera without blur, only copies the image.
+
+### Exposure and auto exposure
+
+Opt in per project: add an `exposure` stage to the graph after the temporal pass (or after the scene, in a graph without
+one) (and after the `dof` stage, when it has one) and before the glow stage and the tonemap, and set `exposure` on the `Camera3D` that is live. The stage multiplies the
+HDR image by the camera's exposure: a fixed `multiplier`, and with `auto` a factor that follows how bright the image is, so
+that a dark room and a sunlit field both come out at about the same brightness once the eye has adapted. A graph without
+the stage, and a camera whose exposure is the default (`multiplier` 1, `auto` off), render as before, pixel for pixel.
+
+```zig
+.{ .name = "hdr_exposed", .format = .rgba16f },     // target: the scene times the exposure
+.{ .name = "exposure", .kind = .{ .scene3d = .{ .stage = .exposure, .color = "hdr_exposed", .reads = .{"hdr"} } } },
+// the glow stage (or the tonemap) reads "hdr_exposed" in place of "hdr"
+```
+
+```zig
+.Camera3D = .{ .exposure = .{ .auto = true, .speed = 0.5, .scale = 0.4, .max_sensitivity = 800 } },
+```
+
+`gfx.addToGraph(.exposure)` puts the stage in, off, in the right place whatever the graph has (see "Quality settings");
+`gfx.setAutoExposure(true)` or the Auto exposure checkbox of the Render Graph panel's Quality section switches it, and
+`gfx.autoExposureAvailability()` says why it cannot. The stage needs no compute shaders.
+
+| Field of `Camera3D.exposure` | Default | Meaning |
+|---|---|---|
+| `multiplier` | 1 | The scene's brightness is multiplied by this |
+| `auto` | off | Follow the brightness of the image |
+| `speed` | 0.5 | How fast the exposure follows, per second: a frame moves `1 - exp(-speed * dt)` of the way, in stops |
+| `scale` | 0.4 | The mean brightness that is left as it is: the factor is `scale` over the mean brightness |
+| `min_sensitivity`, `max_sensitivity` | 0, 800 | The mean brightness is kept between 0.00125 times each (ISO 100 reads 0.125), so a dark scene is lifted at most up to the highest and a bright one held at the lowest |
+
+- The brightness of a frame is the mean over all pixels of the largest colour channel, taken on the image as it is before
+  the stage's own factor, so there is no loop that could ring: the same image always gives the same target.
+- It is measured in a chain of fragment passes, each reading 4 x 4 texels of the level above (every level is an image of its
+  own, which Vulkan wants), so OpenGL 4.1 has it too. The chain ends in one `rgba32f` texel, the target, which a second pass
+  moves the state toward. A device that cannot render to `rgba32f` prints `gfx: warning:` once and keeps the multiplier.
+- The state moves in stops (the log of the brightness): a change of 16 x moves the exposure by the same number of stops in
+  every frame instead of by most of it in the first, so there is no jump at the start of a fall in brightness. A frame
+  step is `dt`, the time of the frame, so the pace is the same at any frame rate.
+- A camera cut, `r3d.render.resetHistory()`, a resize, a view that jumps more than 5 m or turns more than 0.9 radians in a
+  frame, and the stage coming back after it was off take the target at once: they start settled, with no fade.
+- The stage reads the image after TAA or FSR2, which keep their history in the unexposed image: a change of exposure never
+  invalidates it, and FSR2 sees the same image with auto exposure on as off. FSR2 keeps its own exposure for its upscale.
+- The camera's exposure is applied before the glow, so the glow threshold compares what the camera exposes. The exposure of
+  the tonemap material comes after both.
+- A still camera and a still image give a constant exposure: the measure is an exact mean, and the state stops moving
+  when it reaches the target.
+- Memory is 16 bytes per texel of a chain that is a sixteenth of the image and a bit more, and two texels of state. Cost:
+  one full size read for the first level, a few small passes, and one full size multiply that also copies the image while
+  the exposure is off.
+
+### Tonemap curves
+
+`Environment.tonemap` selects the curve the tonemap pass applies after the exposure, saturation and vignette of its
+material, and `tonemap_white` the scene value that maps to white. A scene without an `Environment` and the default
+(`.aces_fit`) draw the curve every graph had before, pixel for pixel. The tonemap material reads the choice through the
+engine field `sys_tonemap` (a `vec4`: curve number, white point), so a material file written before the curves needs no
+change.
+
+| `tonemap` | Curve | White point |
+|---|---|---|
+| `.aces_fit` | The fit of the ACES curve by Narkowicz, as before | none |
+| `.linear` | No curve, clamped at 1 | none |
+| `.reinhard` | Reinhard's extended formula `c * (1 + c / w^2) / (1 + c)` | `tonemap_white`, at least 1 (with 1 it clips like `.linear`) |
+| `.filmic` | The filmic curve of Hable (Uncharted 2), input scaled by 2, divided by its value at the white point | `tonemap_white`, at least 1 |
+| `.aces` | The ACES reference rendering and output transform in Hill's fit, input scaled by 1.8, divided by its value at the white point | `tonemap_white`, at least 1 |
+| `.agx` | Blender's AgX inset and outset matrices around a toe and shoulder curve with AgX's contrast | `tonemap_white`, at least 2, 16.29 when 0 |
+
+`tonemap_white` 0 takes the default of the curve: 1, and 16.29 for AgX. A grey card of 0.18 reads 118 levels with `.linear`
+and `.agx`, 141 with `.aces_fit`, 109 with `.reinhard` at a white of 4, 150 with `.filmic` and 149 with `.aces`; the rendered check compares every curve at greys of 0.05, 0.18, 0.5, 1 and 4 with a
+reference implementation and with an independent renderer's levels (see `test-hero3d-exposure`). hero3d has
+`--tonemap=aces_fit|linear|reinhard|filmic|aces|agx` and `--tonemap-white=<f>`.
 
 ### SDFGI
 
@@ -2752,6 +2828,7 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-hero3d-ssil` | Screen-space indirect lighting off (the Environment's switch, or the stage) draws what the graph without the stage draws, byte for byte; a white floor beside a lit red wall is redder near it, less farther and not beyond the radius; a white wall in the shade is brighter with a lit one opposite; the picture does not grow over 120 still frames; an open floor under a bright coloured sky and a metal slab do not change; a still camera gives a still picture; a camera on the move keeps the bounce; `resetHistory` and a camera cut drop the history and it comes back; half size, TAA, a render scale and FSR2 show the bounce; switching the light on in a settled still view adds light from the first frames, comes within a measured bound of the settled picture and changes no 16 x 16 block between two frames by more than a camera cut does. Needs a window and a GPU. |
 | `test-hero3d-dof` | Depth of field off (the camera's, or the stage) draws what the graph without the stage draws, byte for byte; a slab beyond the far distance has a blurred edge, one in focus is as sharp as without the stage, one in the transition is in between; a slab at 1 m has a smooth edge with no ring over a sharp wall; a sharp slab and a blurred wall do not bleed over each other either way; the shapes and qualities blur alike; the blur holds with TAA, with a render scale of 0.5 and with FSR2; a camera that slides while the focus distance falls, without and with TAA, and a point that moves a pixel a frame, do not flicker. Needs a window and a GPU. |
 | `test-hero3d-glow` | Glow off (the Environment's switch, or the stage) draws what the graph without the stage draws, byte for byte; a surface under the threshold adds no glow and is not changed by the blend, one over it glows; a 7 pixel dot at 20.0 has a glow within a band of the measured one (peak 0.10 to 0.22, a tenth at 12 to 35 px); a 2 pixel glint at 300.0 splashes under 0.05; a dot that moves a pixel a frame keeps its glow's peak and energy within x1.2; the dot and a slab sliding 1.5 pixels a frame, without and with TAA, change no 16 x 16 block by more than a bound and keep its step steady; a still camera with TAA gives a still glow; `addToGraph(.taa)` on a graph with the stage puts the temporal pass in front of it. Needs a window and a GPU. |
+| `test-hero3d-exposure` | A camera with the default exposure, and the stage off, draw what the graph without the stage draws, byte for byte; a camera multiplier of 2 and 0.5 scales a wall by 2 and 0.5; each tonemap curve (and white point) reads within 2 levels of a reference at greys of 0.05 to 4; auto exposure starts settled, settles a 0.05 wall and a 0.8 wall to the same display value, falls back smoothly in about 90 frames after a turn from the dark wall to the bright one and rises smoothly on the way back (no reversal, no step beyond a bound, no 16 x 16 block that steps more than 14 levels), and a still camera, without and with TAA, changes no block; `addToGraph(.taa)` on a graph with the stage puts the temporal pass in front of it. Writes `zig-out/exposure_curve.csv`, the mean level and the largest block step of every frame. Needs a window and a GPU. |
 | `test-hero3d-smaa` | SMAA softens the edges of a block, keeps more of a grille of thin rods and of a texture than FXAA, a higher edge threshold finds fewer edges, and with the pass off the image equals the one without it. Needs a window and a GPU. |
 | `check-cross` | Compile the engine and the examples for Windows and Linux. |
 | `check-cross-c` | Compile sokol's C sources for Linux. Needs a Linux sysroot. |

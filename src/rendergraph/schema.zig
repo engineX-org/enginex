@@ -193,6 +193,12 @@ pub const Stage3D = enum {
     /// the size of `reads[0]`. The stage owns its images. Put it after the temporal pass and before the glow and
     /// the tonemap. Off in the graph, or a camera without depth of field, the pass copies `reads[0]`.
     dof,
+    /// Exposure of the camera and auto exposure (`Camera3D.exposure`, see `r3d/exposure.zig`): multiplies `reads[0]` (the
+    /// HDR scene, after the temporal pass or FSR2 when the graph has one) by the camera's exposure and, when the
+    /// camera asks for it, by a factor that follows the brightness of the image over time, and writes the result to
+    /// `color`, a single-sample `rgba16f` target of the size of `reads[0]`. Put it after the temporal pass and before
+    /// the glow stage and the tonemap. Off in the graph, or with a camera that has neither, the pass copies `reads[0]`.
+    exposure,
 };
 
 pub const Scene3DPass = struct {

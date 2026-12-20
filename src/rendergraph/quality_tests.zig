@@ -783,6 +783,105 @@ test "rendergraph: a glow stage reads one target and draws no meshes" {
     try std.testing.expect(h.recompile(&.{}));
 }
 
+test "rendergraph: quality: exposure is added before the tonemap, off, and switches with its check" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    for (graphs) |path| {
+        const r = try Rig.open(path);
+        defer r.close();
+        const h = r.h();
+        try std.testing.expect(!q.has(h, .exposure));
+        try std.testing.expect(std.mem.indexOf(u8, q.exposureAvailability(h).?, "no exposure stage") != null);
+        try std.testing.expectError(error.Unavailable, q.setAutoExposure(h, true));
+        try std.testing.expect(!q.autoExposure(h));
+        try q.setAutoExposure(h, false);
+
+        try q.addToGraph(h, .exposure);
+        try std.testing.expect(q.has(h, .exposure));
+        const stage = passIndex(h, "exposure");
+        try std.testing.expect(stage > passIndex(h, "opaque"));
+        try std.testing.expect(stage < passIndex(h, "tonemap"));
+        const sp = h.parsed.graph.passes[stage].kind.scene3d;
+        try std.testing.expectEqual(schema.Stage3D.exposure, sp.stage);
+        try std.testing.expectEqualStrings("hdr_exposed", sp.color);
+        try std.testing.expectEqualStrings("hdr", sp.reads[0]);
+        try std.testing.expect(!h.parsed.graph.passes[stage].enabled);
+        try std.testing.expectEqualStrings("hdr_exposed", inputOf(h, "tonemap", "hdr"));
+        try q.addToGraph(h, .exposure);
+        try std.testing.expectEqual(stage, passIndex(h, "exposure"));
+        try expectRoundTrip(h);
+        try expectNoWarnings(h);
+
+        try std.testing.expectEqual(@as(?[]const u8, null), q.exposureAvailability(h));
+        try q.setAutoExposure(h, true);
+        try std.testing.expect(q.autoExposure(h));
+        try q.setAutoExposure(h, false);
+        try std.testing.expect(!q.autoExposure(h));
+    }
+}
+
+test "rendergraph: quality: exposure goes after the temporal pass and the reflections and before the glow, whichever was added first" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    const orders = [_][4]q.Feature{
+        .{ .exposure, .glow, .taa, .ssr }, .{ .glow, .exposure, .taa, .ssr }, .{ .taa, .glow, .exposure, .ssr },
+        .{ .ssr, .taa, .exposure, .glow }, .{ .glow, .ssr, .taa, .exposure }, .{ .exposure, .fsr2, .glow, .ssr },
+        .{ .glow, .fsr2, .ssr, .exposure }, .{ .fsr2, .exposure, .ssr, .glow },
+    };
+    for (orders) |order| {
+        const r = try Rig.open(hero3d_path);
+        defer r.close();
+        const h = r.h();
+        for (order) |f| try q.addToGraph(h, f);
+        try expectRoundTrip(h);
+        try expectNoWarnings(h);
+        var temporal: []const u8 = "fsr2";
+        for (order) |f| if (f == .taa) {
+            temporal = "taa";
+        };
+        try std.testing.expect(passIndex(h, "ssr") < passIndex(h, temporal));
+        try std.testing.expect(passIndex(h, temporal) < passIndex(h, "exposure"));
+        try std.testing.expect(passIndex(h, "exposure") < passIndex(h, "glow"));
+        try std.testing.expect(passIndex(h, "glow") < passIndex(h, "tonemap"));
+        // Each stage reads what the one before it wrote, and the tonemap what the glow wrote.
+        const ex = h.parsed.graph.passes[passIndex(h, "exposure")].kind.scene3d;
+        const gl = h.parsed.graph.passes[passIndex(h, "glow")].kind.scene3d;
+        const tp = h.parsed.graph.passes[passIndex(h, temporal)].kind.fullscreen;
+        try std.testing.expectEqualStrings(tp.target, ex.reads[0]);
+        try std.testing.expectEqualStrings(ex.color, gl.reads[0]);
+        try std.testing.expectEqualStrings(gl.color, inputOf(h, "tonemap", "hdr"));
+        try q.setAutoExposure(h, true);
+        try q.setGlow(h, true);
+        if (std.mem.eql(u8, temporal, "taa")) try q.setAntialiasing(h, .taa);
+        try expectNoWarnings(h);
+    }
+}
+
+test "rendergraph: quality: exposure follows the render scale and an FSR2 output" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    {
+        const r = try Rig.open(hero3d_path);
+        defer r.close();
+        const h = r.h();
+        try q.addToGraph(h, .exposure);
+        try q.addToGraph(h, .render_scale);
+        try q.setUpscaler(h, .{ .render_scale = 0.5 });
+        try expectNoWarnings(h);
+        for (h.parsed.graph.targets) |t| if (std.mem.eql(u8, t.name, "hdr_exposed")) try std.testing.expect(t.scaled);
+    }
+    if (plan_mod.has_compute) {
+        const r = try Rig.open(hero3d_path);
+        defer r.close();
+        const h = r.h();
+        try q.addToGraph(h, .exposure);
+        try q.addToGraph(h, .fsr2);
+        try q.setUpscaler(h, .{ .fsr2 = .balanced });
+        try expectNoWarnings(h);
+        for (h.parsed.graph.targets) |t| if (std.mem.eql(u8, t.name, "hdr_exposed")) try std.testing.expect(!t.scaled);
+    }
+}
+
 test "rendergraph: quality: screen space indirect lighting goes in before the opaque pass, off, and switches with its depth" {
     if (!profile.has3d) return error.SkipZigTest;
     defer clearWritten();
@@ -1019,6 +1118,60 @@ test "rendergraph: quality: depth of field goes after the temporal pass and befo
         try q.setGlow(h, true);
         if (std.mem.eql(u8, temporal, "taa")) try q.setAntialiasing(h, .taa);
         try expectNoWarnings(h);
+    }
+}
+
+test "rendergraph: quality: depth of field, exposure and glow come in that order, whichever was added first" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    const perms = [_][3]q.Feature{
+        .{ .dof, .exposure, .glow }, .{ .dof, .glow, .exposure }, .{ .exposure, .dof, .glow },
+        .{ .exposure, .glow, .dof }, .{ .glow, .dof, .exposure }, .{ .glow, .exposure, .dof },
+    };
+    for ([_]q.Feature{ .taa, .fsr2 }) |temporal_f| {
+        if (temporal_f == .fsr2 and !plan_mod.has_compute) continue;
+        for (perms) |perm| for ([_]usize{ 0, 1, 2, 3 }) |at| {
+            const r = try Rig.open(hero3d_path);
+            defer r.close();
+            const h = r.h();
+            // The temporal pass and the reflections are added before, between or after the three.
+            if (at == 0) {
+                try q.addToGraph(h, temporal_f);
+                try q.addToGraph(h, .ssr);
+            }
+            for (perm, 0..) |f, i| {
+                if (at == 1 and i == 1) try q.addToGraph(h, temporal_f);
+                if (at == 2 and i == 2) try q.addToGraph(h, .ssr);
+                try q.addToGraph(h, f);
+            }
+            if (at == 1) try q.addToGraph(h, .ssr);
+            if (at == 2) try q.addToGraph(h, temporal_f);
+            if (at == 3) {
+                try q.addToGraph(h, .ssr);
+                try q.addToGraph(h, temporal_f);
+            }
+            try expectRoundTrip(h);
+            try expectNoWarnings(h);
+            const temporal = if (temporal_f == .taa) "taa" else "fsr2";
+            try std.testing.expect(passIndex(h, "ssr") < passIndex(h, temporal));
+            try std.testing.expect(passIndex(h, temporal) < passIndex(h, "dof"));
+            try std.testing.expect(passIndex(h, "dof") < passIndex(h, "exposure"));
+            try std.testing.expect(passIndex(h, "exposure") < passIndex(h, "glow"));
+            try std.testing.expect(passIndex(h, "glow") < passIndex(h, "tonemap"));
+            // Each stage reads what the one before it wrote, and the tonemap what the glow wrote.
+            const tp = h.parsed.graph.passes[passIndex(h, temporal)].kind.fullscreen;
+            const dp = h.parsed.graph.passes[passIndex(h, "dof")].kind.scene3d;
+            const xp = h.parsed.graph.passes[passIndex(h, "exposure")].kind.scene3d;
+            const gp = h.parsed.graph.passes[passIndex(h, "glow")].kind.scene3d;
+            try std.testing.expectEqualStrings(tp.target, dp.reads[0]);
+            try std.testing.expectEqualStrings(dp.color, xp.reads[0]);
+            try std.testing.expectEqualStrings(xp.color, gp.reads[0]);
+            try std.testing.expectEqualStrings(gp.color, inputOf(h, "tonemap", "hdr"));
+            try q.setDof(h, true);
+            try q.setAutoExposure(h, true);
+            try q.setGlow(h, true);
+            try expectNoWarnings(h);
+        };
     }
 }
 

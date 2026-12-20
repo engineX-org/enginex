@@ -20,6 +20,7 @@
 //! `sys_time` (seconds), `sys_flip` (1 when a sampled target is stored bottom-up), `sys_eye`
 //! (world point at the middle of the output), `sys_xform` (canvas to clip space, quad layout),
 //! `sys_camera` (vec4: tan of the half field of view in x and y, near and far of the 3D camera),
+//! `sys_tonemap` (vec4: the curve number and the white point of the scene's `Environment`, zeros without one),
 //! `sys_texel_<texture>` (one over the size of that texture, in pixels) and `sys_enabled` (1 while the pass is
 //! on). A shader with `sys_enabled` copies its input when the pass is switched off, and the editor lets a pass
 //! of it be switched off without leaving a black target.
@@ -196,6 +197,7 @@ fn engineKind(ctx: *Ctx, prog: *const reflect.Program, m: reflect.Member) ?fx.Fi
     if (std.mem.eql(u8, n, "sys_eye") and m.ty == .vec2) return .eye;
     if (std.mem.eql(u8, n, "sys_xform") and m.ty == .vec4) return .xform;
     if (std.mem.eql(u8, n, "sys_camera") and m.ty == .vec4) return .camera;
+    if (std.mem.eql(u8, n, "sys_tonemap") and m.ty == .vec4) return .tonemap;
     if (std.mem.startsWith(u8, n, "sys_texel_") and m.ty == .vec2) {
         const img = n["sys_texel_".len..];
         for (prog.imageList(), 0..) |im, i| if (std.mem.eql(u8, im.name, img)) return .{ .texel = @intCast(i) };
@@ -203,7 +205,7 @@ fn engineKind(ctx: *Ctx, prog: *const reflect.Program, m: reflect.Member) ?fx.Fi
         ctx.ok = false;
         return null;
     }
-    ctx.diag.print("{s}: shader member '{s}' is not an engine field (sys_time float, sys_flip float, sys_enabled float, sys_history_valid float, sys_debug float, sys_eye vec2, sys_xform vec4, sys_camera vec4, sys_texel_<texture> vec2)\n", .{ ctx.name, n });
+    ctx.diag.print("{s}: shader member '{s}' is not an engine field (sys_time float, sys_flip float, sys_enabled float, sys_history_valid float, sys_debug float, sys_eye vec2, sys_xform vec4, sys_camera vec4, sys_tonemap vec4, sys_texel_<texture> vec2)\n", .{ ctx.name, n });
     ctx.ok = false;
     return null;
 }

@@ -38,6 +38,7 @@ const volfog = @import("volfog.zig");
 const ssr = @import("ssr.zig");
 const glow = @import("glow.zig");
 const dof = @import("dof.zig");
+const exposure = @import("exposure.zig");
 const ssil = @import("ssil.zig");
 const sdfgi = @import("sdfgi.zig");
 
@@ -1242,6 +1243,7 @@ pub fn invalidatePipelines() void {
     ssil.invalidatePipelines();
     glow.invalidatePipelines();
     dof.invalidatePipelines();
+    exposure.invalidatePipelines();
     sdfgi.invalidatePipelines();
     if (gpu.compute_pipe.id != 0) {
         sg.destroyPipeline(gpu.compute_pipe);
@@ -1494,6 +1496,7 @@ pub fn prepareStep(plan: *const pl.Plan, ss: pl.Scene3DStep, idx: usize) void {
         },
         .glow => glow.prepare(),
         .dof => dof.prepare(),
+        .exposure => exposure.prepare(),
         .sdfgi => if (pl.has_compute) {
             sdfgi_stage = true;
             ibl.ensureResources();
@@ -1682,6 +1685,14 @@ fn fogOf() ?ibl.Fog {
 pub fn cameraParams() [4]f32 {
     if (!frame.ready or frame.view.ortho) return .{ 0, 0, 0, 0 };
     return .{ 1.0 / frame.proj.m[0], 1.0 / frame.proj.m[5], frame.view.near, frame.view.far };
+}
+
+/// The tonemap of the scene's `Environment` for a pass's `sys_tonemap`: the curve number and the white point, zeros
+/// (the default curve) without an environment.
+pub fn tonemapParams() [4]f32 {
+    const e = frame.env orelse return .{ 0, 0, 0, 0 };
+    if (!frame.ready or !e.enabled) return .{ 0, 0, 0, 0 };
+    return .{ @floatFromInt(@intFromEnum(e.tonemap)), e.tonemap_white, 0, 0 };
 }
 
 /// The number of the debug view in `env.debug`, for a pass's `sys_debug`.
@@ -2380,6 +2391,34 @@ fn runGlowPass(ss: pl.Scene3DStep, enabled: bool) void {
     glow.run(.{ .set = view_set, .scene = scene, .out = out, .w = size[0], .h = size[1], .p = glow.Params.of(&e) });
 }
 
+/// The `exposure` stage (see `exposure.zig`): the HDR scene times the exposure of the camera, into the stage's colour
+/// target. While the stage is off, or the camera neither scales nor asks for auto exposure, the target gets a copy.
+fn runExposurePass(ss: pl.Scene3DStep, enabled: bool) void {
+    const cu = ss.color.?;
+    const scene = gfx.slotTexture(ss.reads[0]);
+    const out = gfx.slotAttachment(cu.slot);
+    const size = gfx.slotSize(cu.slot);
+    const p = exposure.Params.of(frame.view.exposure);
+    if (!enabled or !p.active()) {
+        exposure.copy(view_set, scene, out, size[0], size[1]);
+        return;
+    }
+    const q = frame.view.rot;
+    exposure.run(.{
+        .set = view_set,
+        .scene = scene,
+        .out = out,
+        .w = size[0],
+        .h = size[1],
+        .p = p,
+        .dt = gfx.frame_dt,
+        .cuts = if (game_world) |gw| cam3d.brain(gw).cuts else 0,
+        .epoch = reset_epoch,
+        .pos = .{ frame.view.pos.x, frame.view.pos.y, frame.view.pos.z },
+        .rot = .{ q.x, q.y, q.z, q.w },
+    });
+}
+
 /// The `dof` stage (see `dof.zig`): the HDR scene blurred by the distance of its pixels, as the live camera's `Camera3D.dof`
 /// asks, into the stage's colour target. While the stage is off, or the camera asks for no blur, the target gets a copy.
 fn runDofPass(ss: pl.Scene3DStep, enabled: bool) void {
@@ -2473,6 +2512,7 @@ pub fn runStep(plan: *const pl.Plan, ss: pl.Scene3DStep, step_index: usize, g: G
         .ssil => runSsilPass(ss),
         .glow => runGlowPass(ss, enabled),
         .dof => runDofPass(ss, enabled),
+        .exposure => runExposurePass(ss, enabled),
         .sdfgi => runSdfgi(),
     }
 }
@@ -2486,6 +2526,7 @@ pub fn shutdown() void {
     ssil.shutdown();
     glow.shutdown();
     dof.shutdown();
+    exposure.shutdown();
     sdfgi.shutdown();
     gi_statics.deinit(alloc);
     gi_statics = .empty;
