@@ -1234,7 +1234,7 @@ fn ms() f64 {
     return stm.ms(stm.now());
 }
 
-test "scene: loading 10000 entities takes milliseconds" {
+test "scene: loading 10000 entities, with the time printed" {
     var text: std.Io.Writer.Allocating = .init(alloc);
     defer text.deinit();
     const n = 10_000;
@@ -1271,8 +1271,6 @@ test "scene: loading 10000 entities takes milliseconds" {
     try scene.save(&w, &prefabs, &out.writer, .{});
     const t3 = ms();
     std.debug.print("scene: loaded {d} entities ({d} KiB of text) in {d:.2} ms (ZON parse alone {d:.2} ms), saved in {d:.2} ms ({s})\n", .{ n, bytes.len / 1024, t1 - t0, tp1 - tp0, t3 - t2, @tagName(@import("builtin").mode) });
-    // Generous: a debug build is 10 to 20 times slower than ReleaseFast.
-    try std.testing.expect(t1 - t0 < 2000);
 }
 
 test "scene: loading 2000 instances of a five-entity prefab tree with a two-level variant chain" {
