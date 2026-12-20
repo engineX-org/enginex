@@ -12,7 +12,8 @@
 //! the same arithmetic on the CPU, for at most `sim.cpu_max_amount` particles per emitter.
 //!
 //! Particles are drawn as camera facing quads, alpha blended or added, after the meshes, against the
-//! depth of the scene. They are not lit and take no fog.
+//! depth of the scene. They are not lit and take no fog. With `trail_enabled` every particle also draws a ribbon
+//! behind it from the history of its positions (see `trail.zig`).
 const std = @import("std");
 const sokol = @import("sokol");
 const sg = sokol.gfx;
@@ -26,6 +27,8 @@ const pl = @import("../rendergraph/plan.zig");
 const process = @import("../particles/process.zig");
 const cpu = @import("../particles/cpu.zig");
 const simm = @import("../particles/sim.zig");
+const ptrail = @import("../particles/trail.zig");
+const trailm = @import("trail.zig");
 
 const shd = @import("shd_particles");
 
@@ -109,6 +112,18 @@ pub const GpuParticles3D = struct {
     anim_offset: f32 = 0,
     /// Multiplies the colour: above 1 the particle is brighter than the screen's white and shows in glow.
     energy: f32 = 1,
+    /// A ribbon behind every particle, from the last `trail_lifetime` seconds of its path. The ribbon takes the
+    /// particle's colour and scale, and dissolves over the last `trail_lifetime` of the particle's life. It costs
+    /// `trail_points` positions per particle on the device.
+    trail_enabled: bool = false,
+    /// Seconds of path a trail shows.
+    trail_lifetime: f32 = 0.3,
+    /// Positions kept per particle, 2 to 64. Fewer are kept for an emitter with very many particles (the
+    /// history is at most 64 MiB), with a warning. A trail is at most `trail_points` steps of the simulation
+    /// long: more points for a longer trail at a high rate.
+    trail_points: u8 = 16,
+    /// Width, colour and texture over the length of the ribbon.
+    trail: trailm.Look = .{},
 
     pub const scene_hints = .{
         .amount = .{ .min = 1, .max = 4194304, .step = 1 },
@@ -126,6 +141,8 @@ pub const GpuParticles3D = struct {
         .h_frames = .{ .min = 1, .max = 16, .step = 1 },
         .v_frames = .{ .min = 1, .max = 16, .step = 1 },
         .energy = .{ .min = 0, .max = 100, .step = 0.05 },
+        .trail_lifetime = .{ .min = 0.01, .max = 60, .step = 0.05 },
+        .trail_points = .{ .min = 2, .max = 64, .step = 1 },
     };
 };
 
@@ -177,6 +194,10 @@ const Emitter = struct {
     steps_total: u32 = 0,
     comp: GpuParticles3D = .{},
     cfg: process.Config = .{},
+    hist: ?ptrail.History = null,
+    /// The clock at the last point of the trails' history.
+    rec_t: f32 = -1.0e30,
+    trail_warned: bool = false,
     have_xf: bool = false,
     xf_prev: process.Xf = process.xf_identity,
     xf_cur: process.Xf = process.xf_identity,
@@ -211,6 +232,7 @@ fn getEmitter(key: u64) *Emitter {
 }
 
 fn destroyEmitter(e: *Emitter) void {
+    if (e.hist) |*h| h.destroy(alloc);
     if (e.sim) |*s| s.destroy(alloc);
     alloc.destroy(e);
 }
@@ -366,6 +388,7 @@ pub fn system(w: *ecs.World) void {
 /// the last. A world that is not ticking (the editor outside play mode) shows its particles moving anyway,
 /// in real time.
 pub fn beginFrame(w: *ecs.World, alpha: f32) void {
+    trailm.beginFrame(w, alpha);
     frame_alpha = std.math.clamp(alpha, 0, 1);
     flushed = false;
     if (alpha >= 1 and ticks == ticks_at_frame) advance(w, std.math.clamp(gfx.frame_dt, 0, 0.1));
@@ -436,32 +459,76 @@ fn flush() void {
                 e.restart = true;
             }
         }
+        var fresh = false;
         if (e.sim == null) {
             e.sim = simm.Sim.create(alloc, e.backend, e.amount) catch {
                 std.debug.print("gfx: warning: cannot allocate particles\n", .{});
                 continue;
             };
             e.restart = false;
+            fresh = true;
         } else if (e.restart) {
             e.sim.?.clear();
             e.restart = false;
+            fresh = true;
         }
         const s = &e.sim.?;
+        syncHistory(e, fresh);
         const xf = e.xf_cur;
         var k: u32 = 0;
         while (k < e.pre_steps) : (k += 1) {
             const t0 = @as(f32, @floatFromInt(k)) / pre_hz;
             var sp = process.pack(&e.comp.process, e.cfg, .{ .t0 = t0, .t1 = t0 + 1.0 / pre_hz, .dt = 1.0 / pre_hz, .prev = xf, .cur = xf }, colliders[0..n_colliders]);
             s.step(&sp);
+            record(e, s, t0 + 1.0 / pre_hz);
         }
         e.pre_steps = 0;
         for (e.pending[0..e.n_pending]) |st| {
             var sp = process.pack(&e.comp.process, e.cfg, st, colliders[0..n_colliders]);
             s.step(&sp);
+            record(e, s, st.t1);
         }
         e.n_pending = 0;
         s.upload();
+        if (e.hist) |*h| h.upload();
     }
+}
+
+/// Makes, resizes or drops the position history of the trails of `e` to what its component asks for.
+fn syncHistory(e: *Emitter, fresh: bool) void {
+    const want: u32 = if (e.comp.trail_enabled) ptrail.pointsFor(e.amount, e.comp.trail_points) else 0;
+    if (e.comp.trail_enabled and want == 0 and !e.trail_warned) {
+        e.trail_warned = true;
+        std.debug.print("gfx: warning: a particle emitter with {d} particles has no room for trails\n", .{e.amount});
+    } else if (want != 0 and want < @min(@max(e.comp.trail_points, ptrail.min_points), ptrail.max_points) and !e.trail_warned) {
+        e.trail_warned = true;
+        std.debug.print("gfx: warning: a particle emitter with {d} particles keeps {d} points per trail, not {d}\n", .{ e.amount, want, e.comp.trail_points });
+    }
+    if (e.hist) |*h| {
+        if (want == 0 or h.points != want or h.amount != e.amount or h.backend != e.backend) {
+            h.destroy(alloc);
+            e.hist = null;
+        }
+    }
+    if (e.hist == null and want != 0) {
+        e.hist = ptrail.History.create(alloc, e.backend, e.amount, want) catch {
+            std.debug.print("gfx: warning: cannot allocate particle trails\n", .{});
+            return;
+        };
+        e.rec_t = -1.0e30;
+    } else if (fresh) {
+        if (e.hist) |*h| h.clear();
+        e.rec_t = -1.0e30;
+    }
+}
+
+/// After a step that ended at clock `t1`: takes the positions into the history when a point is due.
+fn record(e: *Emitter, s: *const simm.Sim, t1: f32) void {
+    const h = &(e.hist orelse return);
+    const interval = @max(e.comp.trail_lifetime, 0.01) / @as(f32, @floatFromInt(h.points - 1));
+    if (t1 - e.rec_t < interval * 0.999) return;
+    h.record(s, t1);
+    e.rec_t = t1;
 }
 
 const PipeKey = struct { color: sg.PixelFormat, samples: u8, additive: bool, velocity: bool = false };
@@ -501,9 +568,12 @@ pub fn prepare(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
     const samples = gfx.slotSamples(plan, cu.slot);
     _ = pipeline(.{ .color = fmt, .samples = samples, .additive = false });
     _ = pipeline(.{ .color = fmt, .samples = samples, .additive = true });
+    trailm.prepare(fmt, samples);
+    trailm.preparePipelines(fmt, samples);
 }
 
 pub fn invalidatePipelines() void {
+    trailm.invalidatePipelines();
     for (pipes.items) |p| sg.destroyPipeline(p.pipe);
     pipes.clearRetainingCapacity();
     simm.invalidatePipelines();
@@ -518,22 +588,12 @@ pub fn shutdown() void {
     for (emitters.values()) |e| destroyEmitter(e);
     emitters.deinit(alloc);
     emitters = .empty;
+    trailm.shutdown();
     simm.shutdown();
 }
 
 /// What the draw needs of the view.
-pub const View = struct {
-    view_proj: Mat4,
-    right: Vec3,
-    up: Vec3,
-    pos: Vec3,
-    near: f32 = 0.1,
-    far: f32 = 100,
-    ortho: bool = false,
-    /// The projections without the jitter, this frame's and the last frame's (for the velocity target).
-    cur_vp: Mat4 = Mat4.identity,
-    prev_vp: Mat4 = Mat4.identity,
-};
+pub const View = trailm.View;
 
 /// True while the graph has a particles stage: only then do the emitters simulate on the device.
 var stage_present = false;
@@ -544,12 +604,16 @@ pub var velocity_draws: u32 = 0;
 /// For `render.beginPrepare`: the graph is about to be activated again.
 pub fn beginPrepare() void {
     stage_present = false;
+    trailm.beginPrepare();
 }
 
 /// Replays the steps of the ticks since the last frame on the device, before a pass that draws the particles (the
 /// velocity stage may come before the particles stage). Not inside a pass.
 pub fn flushFrame() void {
-    if (stage_present) flush();
+    if (stage_present) {
+        flush();
+        trailm.flushFrame();
+    }
 }
 
 fn lerpXf(a: process.Xf, b: process.Xf, s: f32) process.Xf {
@@ -573,6 +637,7 @@ fn lessKey(_: void, a: *Emitter, b: *Emitter) bool {
 /// that resolves the multisampled colour.
 pub fn run(plan: *const pl.Plan, ss: pl.Scene3DStep, view: View) void {
     flush();
+    trailm.flushFrame();
     var depth_view: ?sg.View = null;
     var depth_ratio = [2]f32{ 1, 1 };
     if (ss.n_reads > 0 and !view.ortho) {
@@ -608,6 +673,7 @@ pub fn run(plan: *const pl.Plan, ss: pl.Scene3DStep, view: View) void {
     }
     std.mem.sort(*Emitter, order.items, {}, lessKey);
     const fmt = gfx.slotFormat(plan, cu.slot);
+    trailm.drawRibbons(view, fmt, samples, depth_view, depth_ratio, false);
     for (order.items) |e| drawEmitter(e, view, fmt, samples, depth_view, depth_ratio, false);
     sg.endPass();
 }
@@ -622,6 +688,7 @@ pub fn drawVelocity(view: View, fmt: sg.PixelFormat) void {
         if (e.sim != null and e.comp.visible) order.append(alloc, e) catch @panic("oom");
     }
     std.mem.sort(*Emitter, order.items, {}, lessKey);
+    trailm.drawRibbons(view, fmt, 1, null, .{ 1, 1 }, true);
     for (order.items) |e| drawEmitter(e, view, fmt, 1, null, .{ 1, 1 }, true);
     velocity_draws = @intCast(order.items.len);
 }
@@ -629,6 +696,7 @@ pub fn drawVelocity(view: View, fmt: sg.PixelFormat) void {
 fn drawEmitter(e: *Emitter, view: View, fmt: sg.PixelFormat, samples: u8, depth_view: ?sg.View, depth_ratio: [2]f32, velocity: bool) void {
     const p = &e.comp;
     const s = &e.sim.?;
+    drawTrails(e, view, fmt, samples, depth_view, depth_ratio, velocity);
     sg.applyPipeline(pipeline(.{ .color = fmt, .samples = samples, .additive = p.blend == .additive, .velocity = velocity }));
     var vs = std.mem.zeroes(shd.PdVs);
     vs.view_proj = view.view_proj.m;
@@ -648,7 +716,7 @@ fn drawEmitter(e: *Emitter, view: View, fmt: sg.PixelFormat, samples: u8, depth_
     }
     vs.spin = .{ rad(pr.angle_min), rad(pr.angle_max), rad(pr.angular_velocity_min), rad(pr.angular_velocity_max) };
     const textured = p.texture.len > 0;
-    vs.mode = .{ @floatFromInt(@intFromEnum(p.billboard)), p.stretch, @floatFromInt(@max(p.h_frames, 1)), @floatFromInt(@max(p.v_frames, 1)) };
+    vs.mode = .{ @floatFromInt(@backingInt(p.billboard)), p.stretch, @floatFromInt(@max(p.h_frames, 1)), @floatFromInt(@max(p.v_frames, 1)) };
     vs.anim = .{ p.anim_speed, p.anim_offset, p.energy, if (textured) 1 else 0 };
     var fs = std.mem.zeroes(shd.PdFs);
     fs.shape = .{ if (textured) 2 else if (p.square) 1 else 0, p.edge_softness, 0, 0 };
@@ -677,4 +745,34 @@ fn drawEmitter(e: *Emitter, view: View, fmt: sg.PixelFormat, samples: u8, depth_
     }
     sg.applyUniforms(shd.UB_pd_fs, sg.asRange(&fs));
     sg.draw(0, 6, @intCast(s.amount));
+}
+
+/// The ribbons behind the particles of `e`, before its quads.
+fn drawTrails(e: *Emitter, view: View, fmt: sg.PixelFormat, samples: u8, depth_view: ?sg.View, depth_ratio: [2]f32, velocity: bool) void {
+    const p = &e.comp;
+    if (!p.trail_enabled) return;
+    const h = &(e.hist orelse return);
+    const back = e.last_dt * (1 - frame_alpha);
+    const pr = &p.process;
+    trailm.drawParticles(.{
+        .sim = &e.sim.?,
+        .hist = h,
+        .look = p.trail,
+        .time = e.t - back,
+        .clock = e.t,
+        .lifetime = @max(p.trail_lifetime, 0.01),
+        .back = back,
+        .move_dt = @max(gfx.frame_dt, 0) * @max(p.speed_scale, 0),
+        .xf = if (p.local_coords) lerpXf(e.xf_prev, e.xf_cur, frame_alpha) else process.xf_identity,
+        .scale_min = pr.scale_min,
+        .scale_max = pr.scale_max,
+        .scale_curve = pr.scale_curve,
+        .ramp = pr.color_ramp,
+    }, view, fmt, samples, depth_view, depth_ratio, velocity);
+}
+
+/// Points per particle of the trails of `entity` (0 without trails), for checks.
+pub fn trailPoints(entity: ecs.Entity) u32 {
+    const e = emitters.get(entity.toBits()) orelse return 0;
+    return if (e.hist) |h| h.points else 0;
 }

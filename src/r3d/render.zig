@@ -44,6 +44,7 @@ const exposure = @import("exposure.zig");
 const ssil = @import("ssil.zig");
 const sdfgi = @import("sdfgi.zig");
 const particles = @import("particles.zig");
+const trail = @import("trail.zig");
 
 const shd_pbr = @import("shd_pbr");
 const shd_depth = @import("shd_depth");
@@ -273,6 +274,7 @@ pub fn install(w: *ecs.World) void {
     w.addSystem(.pre_update, resolveSystem);
     w.addSystem(.update, animateSystem);
     w.addSystem(.update, particles.system);
+    w.addSystem(.post_update, trail.system);
 }
 
 fn resolveSystem(w: *ecs.World) void {

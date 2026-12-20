@@ -318,6 +318,8 @@ const shaders = [_]Shader{
     .{ .name = "sdfgi", .three_d = true, .compute = true },
     .{ .name = "particles", .three_d = true },
     .{ .name = "particles_sim", .three_d = true, .compute = true },
+    .{ .name = "particles_trail", .three_d = true, .compute = true },
+    .{ .name = "trails", .three_d = true },
 };
 
 fn shdcDependency(sh: *Flags, sokol_dep: *Build.Dependency) *Build.Dependency {
