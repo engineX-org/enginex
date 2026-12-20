@@ -577,7 +577,9 @@ pub const Check = struct {
             defer b.deinit();
             const same = a.w == b.w and a.h == b.h and std.mem.eql(u8, a.px, b.px);
             std.debug.print("hero3d: trails check: repeat: {s} of a second run equals the first run's to the byte: {}\n", .{ name, same });
-            if (!same) self.fail("{s} of the second run differs from the first run's ({d:.4} levels)", .{ name, meanAbs(a, b) });
+            if (!same and (a.w != b.w or a.h != b.h)) {
+                self.fail("{s} of the second run is {d} x {d}, the first run's {d} x {d}", .{ name, b.w, b.h, a.w, a.h });
+            } else if (!same) self.fail("{s} of the second run differs from the first run's ({d:.4} levels)", .{ name, meanAbs(a, b) });
         }
         if (!self.failed) std.debug.print("hero3d: trails repeat ok\n", .{});
         return if (self.failed) 1 else 0;
