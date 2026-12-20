@@ -30,6 +30,7 @@ const examples = struct {
     const lights2d: Example = .{ .name = "lights2d", .dir = "lights2d", .profile = .@"2d", .assets = false };
     const mesh2d: Example = .{ .name = "mesh2d", .dir = "mesh2d", .profile = .@"2d", .assets = false };
     const culling2d: Example = .{ .name = "culling2d", .dir = "culling2d", .profile = .@"2d", .assets = false };
+    const particles2d: Example = .{ .name = "particles2d", .dir = "particles2d", .profile = .@"2d", .assets = false };
 };
 
 /// One example through the same helper a user's game calls. The repository root is the working
@@ -124,7 +125,7 @@ pub fn build(b: *std.Build) !void {
         // compiles sokol's Vulkan C for Windows.
         if (flags.vulkan and t.result.os.tag == .windows) continue;
         const linux = t.result.os.tag == .linux;
-        const checked = [_]Example{ examples.courier, examples.boids, examples.hero3d, examples.physics3d, examples.lights2d, examples.mesh2d, examples.culling2d };
+        const checked = [_]Example{ examples.courier, examples.boids, examples.hero3d, examples.physics3d, examples.lights2d, examples.mesh2d, examples.culling2d, examples.particles2d };
         for (checked) |ex| {
             const name = b.fmt("{s}_{s}", .{ ex.name, triple });
             const opts: game_build.GameOptions = .{
@@ -330,6 +331,28 @@ pub fn build(b: *std.Build) !void {
         r.has_side_effects = true;
         r.expectExitCode(0);
         test_culling2d.dependOn(&r.step);
+    }
+
+    // 2D particles (examples/particles2d): `test-particles2d` needs a window and a GPU. It checks bursts against the CPU
+    // reference, the frame of a sprite sheet by age, blending and draw order, off-screen emitters, lights, and series of
+    // frames of a fountain that starts, moves and stops. The second run takes the burst again and compares it byte for byte.
+    const particles2d = addExample(b, examples.particles2d, target, optimize, .{});
+    b.installArtifact(particles2d.exe);
+    b.step("particles2d", "Run the 2D particles example (window)").dependOn(particles2d.run_step);
+    const test_particles2d = b.step("test-particles2d", "Rendered check of 2D GPU particles (window and GPU)");
+    {
+        var prev_p2d: ?*std.Build.Step = null;
+        for ([_][]const u8{ "--check", "--repeat" }) |flag| {
+            const r = b.addRunArtifact(particles2d.exe);
+            r.setCwd(b.path("."));
+            r.addArgs(&.{ "--check", "--lockstep" });
+            if (std.mem.eql(u8, flag, "--repeat")) r.addArg("--repeat");
+            r.has_side_effects = true;
+            r.expectExitCode(0);
+            if (prev_p2d) |p| r.step.dependOn(p);
+            prev_p2d = &r.step;
+            test_particles2d.dependOn(&r.step);
+        }
     }
 
     // Boids example (examples/boids): a large flocking sim on the ECS.
