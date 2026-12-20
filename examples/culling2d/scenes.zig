@@ -14,6 +14,9 @@ const Rect = m.Rect;
 const Color = m.Color;
 const v2 = m.v2;
 const alloc = e.fileio.alloc;
+const p2d = e.particles2d;
+const ecs = e.ecs;
+const tr = e.transform;
 
 pub const Scene = enum { single, zoom, split, bench };
 
@@ -41,6 +44,8 @@ fn enc(v: f32) u8 {
 }
 
 pub fn init() !void {
+    world = try ecs.World.init(alloc, .{ .threads = 0 });
+    p2d.install(&world);
     const blob = try alloc.alloc(u8, tw * th * 4);
     const dome = try alloc.alloc(u8, tw * th * 4);
     const ring = try alloc.alloc(u8, tw * th * 4);
@@ -83,8 +88,70 @@ pub fn init() !void {
     }
 }
 
+var world: ecs.World = undefined;
+var emitters: std.ArrayList(ecs.Entity) = .empty;
+var emitters_for: Scene = .bench;
+
+fn v3(x: f32, y: f32) e.math3d.Vec3 {
+    return .{ .x = x, .y = y, .z = 0 };
+}
+
+pub fn tick(dt: f32) void {
+    world.update(dt);
+}
+
+/// Frame of the shot of a scene, whose views the particle emitters are placed around.
+const shot_frame: u32 = 8;
+
+/// Particle emitters around the edge of every view at the frame of the shot: some straddle it, some lie wholly
+/// outside, with bounds that reach in or do not. A wrong bound or a wrong cull changes the picture.
+fn spawnParticles(s: Scene) void {
+    // The same scene again (the other variant of a check) starts the same emitters over: the seed of an emitter
+    // includes the index of its entity, so new entities would be other particles.
+    if (s == emitters_for and emitters.items.len > 0) {
+        for (emitters.items) |ent| p2d.restart(ent);
+        return;
+    }
+    emitters_for = s;
+    for (emitters.items) |ent| world.destroy(ent);
+    emitters.clearRetainingCapacity();
+    if (s == .bench) return;
+    for (0..outputs(s)) |o| {
+        const v = viewOf(s, o, shot_frame);
+        const hf = v.half();
+        const spots = [_]Vec2{
+            v2(v.center.x - hf.x + 30, v.center.y - 40),
+            v2(v.center.x + hf.x - 30, v.center.y + 60),
+            v2(v.center.x + 20, v.center.y - hf.y - 60),
+            v2(v.center.x - 60, v.center.y + hf.y + 120),
+            v2(v.center.x - hf.x - 70, v.center.y),
+            v2(v.center.x + hf.x + 350, v.center.y + 100),
+        };
+        for (spots, 0..) |p, i| {
+            const pos = p;
+            const ent = world.spawn(.{
+                tr.Transform2D{ .pos = pos },
+                tr.GlobalTransform2D{ .pos = pos },
+                p2d.GpuParticles2D{
+                    .amount = 120,
+                    .lifetime = 1.2,
+                    .preprocess = 1.2,
+                    .seed = @intCast(o * 8 + i),
+                    .blend = if (i % 2 == 0) .alpha else .additive,
+                    .size = v2(18, 18),
+                    .edge_softness = 0.6,
+                    .z = @intCast(i % 3),
+                    .process = .{ .spread = 180, .initial_velocity_min = 20, .initial_velocity_max = 60, .gravity = v3(0, 20), .color_ramp = .{ Color.rgba(1, 0.8, 0.3, 0.9), Color.rgba(1, 0.5, 0.2, 0.8), Color.rgba(0.8, 0.3, 0.6, 0.5), Color.rgba(0.4, 0.2, 0.8, 0) } },
+                },
+            });
+            emitters.append(alloc, ent) catch @panic("oom");
+        }
+    }
+}
+
 pub fn setup(s: Scene) void {
     current = s;
+    spawnParticles(s);
 }
 
 /// One camera.
@@ -266,6 +333,7 @@ pub fn record(frame: u32) void {
     gfx.setOutputs(rects[0..n_out]);
     const w = gfx.layer("world");
     const n = gfx.layer("normals");
+    p2d.draw(&world, w, 1.0);
     // A translucent lit floor under everything: the lights show on it as pools and shadows.
     w.lit = true;
     w.z = -10;

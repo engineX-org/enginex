@@ -963,6 +963,7 @@ the picture is the same bytes.
 | `Canvas.cull` | Switch for one canvas. Default on. |
 | `gfx.cull_margin`, `Canvas.cull_margin` | Canvas units added around every view. Default 0. Set it when a custom shader or an inline effect shows a draw beyond its bounds. |
 | `Canvas.reserveTrisIn(tex, wrap, n, bounds)` | `reserveTris` with the rectangle that holds every vertex written. Bulk draws such as particle batches pass their bounds here. `reserveTris` and `Canvas.effect` are never culled. |
+| `Canvas.custom(.{ .data, .bounds, .prepare, .draw })` | A draw made by other code (the 2D particles). Its `bounds` (after the canvas transform) are its box: it is kept for the views that see it and left out of the others, and `prepare` runs either way. |
 
 Every view also keeps what is within 2 canvas units of its edge, so rounding in the GPU transform
 cannot drop the last pixel of a draw.
@@ -1105,9 +1106,10 @@ particle takes the diffuse light of the soft lights like a sprite without a norm
 that has one). Additive particles are never lit. Unlit particles in a lit graph show `albedo * ambient`, as unlit sprites do.
 
 **Culling.** Each frame an emitter hands the canvas `bounds`: the rectangle its particles can be in (its shape, the speed they
-start with, every acceleration, and where the emitter stood during the last lifetime). `Canvas.custom` keeps it, and the draw
-skips itself when the view of an output does not touch it (`particles2d.drawn` and `culled` count what the last frame did). An
-emitter that is not drawn still simulates, so panning to it shows the right particles. The bound is not tight.
+start with, every acceleration, and where the emitter stood during the last lifetime). `Canvas.custom` records the draw like any
+other, with those bounds (after the canvas transform) as its box, so the canvas keeps it for the outputs whose view sees the box and
+leaves it out of the others, with `gfx.cull_stats` counting it (`particles2d.drawn` counts the emitters the last frame drew).
+An emitter that is left out still simulates, so panning to it shows the right particles. The bound is not tight.
 
 **Timing.** A tick only records the emitter's clock and place. Before the passes of the next frame `gfx` replays those steps
 (`prepare`: compute passes cannot run inside a canvas pass), so a run depends on the ticks and not on the frame rate; a frame
