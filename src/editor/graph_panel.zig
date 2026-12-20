@@ -67,6 +67,9 @@ const Ui = struct {
     /// The SDFGI checkbox and its Add to graph button, zero w when not drawn.
     q_sdfgi: [4]f32 = @splat(0),
     q_sdfgi_add: [4]f32 = @splat(0),
+    /// The GPU particles checkbox and its Add to graph button, zero w when not drawn.
+    q_particles: [4]f32 = @splat(0),
+    q_particles_add: [4]f32 = @splat(0),
 };
 const max_options = 16;
 pub var ui: Ui = .{};
@@ -344,6 +347,8 @@ pub fn quality(h: *rg.host.Host) void {
     ui.q_exposure_add = @splat(0);
     ui.q_sdfgi = @splat(0);
     ui.q_sdfgi_add = @splat(0);
+    ui.q_particles = @splat(0);
+    ui.q_particles_add = @splat(0);
     c.igSeparatorText("Quality");
     const is3d = graphIs3d(h);
     const aa_options: []const AaOption = if (is3d) &aa_options_3d else &aa_options_2d;
@@ -414,6 +419,7 @@ pub fn quality(h: *rg.host.Host) void {
     if (is3d) dofRow(h);
     if (is3d) exposureRow(h);
     if (is3d) glowRow(h);
+    if (is3d) particlesRow(h);
     for (h.plan.warnings) |w| ig.textColoredf(ig.v4(1, 0.82, 0.35, 1), "{s}", .{w});
     c.igSeparator();
 }
@@ -565,6 +571,27 @@ fn sdfgiRow(h: *rg.host.Host) void {
             ui.q_sdfgi_add = rectOf();
         }
     } else if (clicked) quality_api.setSdfgi(h, on) catch qualityError(h);
+}
+
+/// The GPU particles checkbox, like the reflections one.
+fn particlesRow(h: *rg.host.Host) void {
+    const reason = quality_api.particlesAvailability(h);
+    var on = quality_api.particles(h);
+    if (reason != null) c.igBeginDisabled(true);
+    const clicked = c.igCheckbox("GPU particles", &on);
+    ui.q_particles = rectOf();
+    if (reason != null) c.igEndDisabled();
+    if (reason) |why| {
+        if (c.igIsItemHovered(c.ImGuiHoveredFlags_AllowWhenDisabled)) {
+            var tb: [320]u8 = undefined;
+            c.igSetTooltip(ig.labelf(&tb, "{s}", .{why}).ptr);
+        }
+        if (!quality_api.has(h, .particles) and quality_api.canAdd(h, .particles) == null) {
+            c.igSameLine();
+            if (c.igSmallButton("Add to graph##particles")) addToGraph(h, .particles);
+            ui.q_particles_add = rectOf();
+        }
+    } else if (clicked) quality_api.setParticles(h, on) catch qualityError(h);
 }
 
 const plan_min_scale = rg.plan.min_render_scale;

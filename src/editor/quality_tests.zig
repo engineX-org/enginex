@@ -335,6 +335,26 @@ test "editor: the Quality section's SDFGI checkbox is greyed until the stage is 
     try std.testing.expect(!q.sdfgi(h));
 }
 
+test "editor: the Quality section's GPU particles checkbox is greyed until the stage is added, then switches it" {
+    if (!profile.has3d) return error.SkipZigTest;
+    const r = try Rig.open(hero3d_path, null);
+    defer r.close();
+    const h = &r.host;
+    const ui = &graph_panel.ui;
+    try std.testing.expect(ui.q_particles[2] > 0);
+    try std.testing.expect(ui.q_particles_add[2] > 0);
+    r.click(ui.q_particles);
+    try std.testing.expect(!q.has(h, .particles));
+    r.click(ui.q_particles_add);
+    try std.testing.expect(q.has(h, .particles));
+    try std.testing.expect(ui.q_particles_add[2] == 0);
+    try std.testing.expect(!q.particles(h));
+    r.click(ui.q_particles);
+    try std.testing.expect(q.particles(h));
+    r.click(ui.q_particles);
+    try std.testing.expect(!q.particles(h));
+}
+
 test "editor: without compute shaders the SDFGI checkbox stays greyed and cannot be added" {
     if (!profile.has3d) return error.SkipZigTest;
     const had = rg.plan.has_compute;

@@ -87,6 +87,8 @@ pub const Feature = enum {
     dof,
     /// The `exposure` stage before the glow stage (or the tonemap), after the temporal pass or FSR2, and the target the next pass reads in place of the scene.
     exposure,
+    /// The `particles` stage after the last mesh pass that draws into the scene colour.
+    particles,
 };
 
 pub const Error = error{
@@ -310,6 +312,11 @@ fn findSdfgi(h: *const Host) ?usize {
     return null;
 }
 
+fn findParticles(h: *const Host) ?usize {
+    for (h.parsed.graph.passes, 0..) |p, i| if (p.kind == .scene3d and p.kind.scene3d.stage == .particles) return i;
+    return null;
+}
+
 fn findSsil(h: *const Host) ?usize {
     for (h.parsed.graph.passes, 0..) |p, i| if (p.kind == .scene3d and p.kind.scene3d.stage == .ssil) return i;
     return null;
@@ -347,6 +354,7 @@ pub fn has(h: *const Host, f: Feature) bool {
         .glow => findGlow(h) != null,
         .dof => findDof(h) != null,
         .exposure => findExposure(h) != null,
+        .particles => findParticles(h) != null,
     };
 }
 
@@ -360,6 +368,8 @@ const ssr_needs_stage = "this graph has no ssr stage: add it to the graph first"
 const sdfgi_needs_compute = "SDFGI needs compute shaders (OpenGL 4.1 has none)";
 const sdfgi_needs_stage = "this graph has no sdfgi stage: add it to the graph first";
 const sdfgi_needs_opaque = "this graph has no 3D scene (a scene3d pass with stage .opaque_pass) to put the sdfgi stage before";
+const particles_needs_stage = "this graph has no particles stage: add it to the graph first";
+const particles_needs_opaque = "this graph has no 3D scene (a scene3d pass with stage .opaque_pass) to put the particles stage after";
 const ssil_needs_stage = "this graph has no ssil stage: add it to the graph first";
 const volfog_needs_opaque_for_ssil = "this graph has no 3D scene (a scene3d pass with stage .opaque_pass) to put the ssil stage before";
 const glow_needs_stage = "this graph has no glow stage: add it to the graph first";
@@ -904,6 +914,31 @@ pub fn setVolumetricFog(h: *Host, on: bool) Error!void {
     _ = h.setEnabled(i, on);
 }
 
+// ------------------------------------------------------------------------------ particles
+
+/// Null when `setParticles(h, true)` works now, else why not. Without compute shaders the particles run on the CPU.
+pub fn particlesAvailability(h: *const Host) ?[]const u8 {
+    if (!profile.has3d) return only_3d;
+    if (findParticles(h) == null) return particles_needs_stage;
+    return null;
+}
+
+/// Whether the graph's `particles` stage is on.
+pub fn particles(h: *const Host) bool {
+    return passOn(h, findParticles(h));
+}
+
+/// Switches the `particles` stage. Turning it on is refused (`error.Unavailable`, the reason in `h.diag`) when the
+/// graph has no such stage; turning it off never is.
+pub fn setParticles(h: *Host, on: bool) Error!void {
+    const i = findParticles(h) orelse {
+        if (!on) return;
+        return fail(h, particlesAvailability(h).?);
+    };
+    if (on) if (particlesAvailability(h)) |why| return fail(h, why);
+    _ = h.setEnabled(i, on);
+}
+
 // ------------------------------------------------------------------------------ sdfgi
 
 /// Null when `setSdfgi(h, true)` works now, else why not.
@@ -1112,6 +1147,10 @@ pub fn canAdd(h: *Host, f: Feature) ?[]const u8 {
                 if (findOpaque(h) == null) return volfog_needs_opaque;
                 return null;
             }
+            if (f == .particles) {
+                if (findOpaque(h) == null) return particles_needs_opaque;
+                return null;
+            }
             if (f == .sdfgi) {
                 if (!plan_mod.has_compute) return sdfgi_needs_compute;
                 if (findOpaque(h) == null) return sdfgi_needs_opaque;
@@ -1218,6 +1257,7 @@ pub fn addToGraph(h: *Host, f: Feature) AddError!void {
         .glow => try buildGlow(&b),
         .dof => try buildDof(&b),
         .exposure => try buildExposure(&b),
+        .particles => try buildParticles(&b),
     }
     try b.commit();
 }
@@ -1333,6 +1373,26 @@ fn buildSdfgi(b: *Builder) AddError!void {
         .enabled = false,
         .note = "Signed distance field global illumination of the Environment (its sdfgi switch): bounce light and rough reflections from the static meshes, at any distance and off screen. Off: the sky's ambient light. Needs compute shaders.",
         .kind = .{ .scene3d = .{ .stage = .sdfgi } },
+    });
+}
+
+/// The `particles` stage after the last mesh pass that draws into the colour and depth of the opaque pass,
+/// off until `setParticles`.
+fn buildParticles(b: *Builder) AddError!void {
+    const oi = findOpaque(b.h).?;
+    const op = b.passes.items[oi].kind.scene3d;
+    var last = oi;
+    for (b.passes.items[oi + 1 ..], oi + 1..) |p, i| {
+        if (p.kind != .scene3d) continue;
+        const sp = p.kind.scene3d;
+        const mesh_stage = sp.stage == .sky or sp.stage == .transparent_pass or sp.stage == .particles;
+        if (mesh_stage and std.mem.eql(u8, sp.color, op.color) and std.mem.eql(u8, sp.depth, op.depth)) last = i;
+    }
+    try b.insertPass(last + 1, .{
+        .name = "particles",
+        .enabled = false,
+        .note = "GPU particles of the GpuParticles3D emitters, simulated in compute shaders and drawn as quads after the meshes. Off: nothing is drawn.",
+        .kind = .{ .scene3d = .{ .stage = .particles, .color = op.color, .depth = op.depth } },
     });
 }
 

@@ -1064,6 +1064,25 @@ pub fn sdfgiAvailability() ?[]const u8 {
     return rg.quality.sdfgiAvailability(h);
 }
 
+/// Switches the `particles` stage of the running graph. `error.Unavailable` (the reason in `particlesAvailability`)
+/// when the graph lacks it. Without compute shaders the particles are simulated on the CPU.
+pub fn setParticles(on: bool) QualityError!void {
+    const h = graphHost() orelse return error.NoGraph;
+    return rg.quality.setParticles(h, on);
+}
+
+/// Whether the particles stage is on.
+pub fn particles() bool {
+    const h = graphHost() orelse return false;
+    return rg.quality.particles(h);
+}
+
+/// Null when `setParticles(true)` works now, else the reason.
+pub fn particlesAvailability() ?[]const u8 {
+    const h = graphHost() orelse return "no render graph is loaded";
+    return rg.quality.particlesAvailability(h);
+}
+
 /// Switches the `ssr` stage of the running graph. `error.Unavailable` (the reason in
 /// `screenSpaceReflectionsAvailability`) when the graph lacks it; the scene's `Environment` still has to set `ssr`.
 pub fn setScreenSpaceReflections(on: bool) QualityError!void {

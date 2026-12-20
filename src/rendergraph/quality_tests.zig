@@ -545,6 +545,38 @@ test "rendergraph: quality: SDFGI is added before the opaque pass, off, and swit
     }
 }
 
+test "rendergraph: quality: particles are added after the transparent pass, off, and switch with their checks" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    for (graphs) |path| {
+        const r = try Rig.open(path);
+        defer r.close();
+        const h = r.h();
+        try std.testing.expect(!q.has(h, .particles));
+        try std.testing.expect(std.mem.indexOf(u8, q.particlesAvailability(h).?, "no particles stage") != null);
+        try std.testing.expectError(error.Unavailable, q.setParticles(h, true));
+        try q.setParticles(h, false);
+
+        try q.addToGraph(h, .particles);
+        try std.testing.expect(q.has(h, .particles));
+        const pi = passIndex(h, "particles");
+        try std.testing.expect(pi > passIndex(h, "opaque"));
+        const sp = h.parsed.graph.passes[pi].kind.scene3d;
+        try std.testing.expectEqual(schema.Stage3D.particles, sp.stage);
+        try std.testing.expect(!h.parsed.graph.passes[pi].enabled);
+        try q.addToGraph(h, .particles);
+        try std.testing.expectEqual(pi, passIndex(h, "particles"));
+        try expectRoundTrip(h);
+        try expectNoWarnings(h);
+
+        try std.testing.expectEqual(@as(?[]const u8, null), q.particlesAvailability(h));
+        try q.setParticles(h, true);
+        try std.testing.expect(q.particles(h));
+        try q.setParticles(h, false);
+        try std.testing.expect(!q.particles(h));
+    }
+}
+
 test "rendergraph: quality: SDFGI needs compute shaders to be switched on or added, and warns when planned without them" {
     if (!profile.has3d) return error.SkipZigTest;
     defer clearWritten();
