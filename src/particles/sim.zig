@@ -89,7 +89,7 @@ pub const Sim = struct {
         switch (backend) {
             .gpu => {
                 pipelines();
-                var g: Gpu = undefined;
+                var g: Gpu = .{ .img = undefined, .tex = undefined, .store = undefined };
                 for (0..2) |set| for (0..3) |k| {
                     const img = sg.makeImage(.{ .usage = .{ .storage_image = true }, .width = @intCast(state_width), .height = @intCast(h), .pixel_format = .RGBA32F });
                     g.img[set][k] = img;
