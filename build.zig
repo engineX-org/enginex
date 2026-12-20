@@ -474,6 +474,19 @@ pub fn build(b: *std.Build) !void {
         test_hero3d_distance.dependOn(&r.step);
     }
 
+    // Needs a window and a GPU, so it is not part of `test`: a prop far from the camera has fewer triangles, and a camera backing
+    // away through the thresholds between its levels sees no pop in a frame series, with and without temporal antialiasing.
+    const test_hero3d_lod = b.step("test-hero3d-lod", "Rendered check of mesh levels of detail (window and GPU)");
+    {
+        const r = b.addRunArtifact(hero3d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--lod-check", "--lockstep" });
+        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_hero3d_lod.dependOn(&r.step);
+    }
+
     // Needs a window and a GPU: the sky, the ambient light from it and the reflections of it show in
     // screenshots taken with the environment on and off.
     const test_hero3d_env = b.step("test-hero3d-env", "Rendered check of the sky, ambient light and reflections (window and GPU)");

@@ -1801,6 +1801,7 @@ props, 86 point and spot lights, a sun with cascaded shadows, spot shadows and p
 - Models: glTF 2.0 and `.glb` through vendored cgltf. Meshes, skins, clips,
   metal-rough PBR with ORM packing and embedded or external textures.
   `builtin:ground` and `builtin:cube` need no file.
+  Levels of detail from `MSFT_lod` or made with meshoptimizer (see "Mesh level of detail").
 - Animation: clips with crossfade, loop or once, and root motion
   (off, extract or apply).
 - Lighting: clustered forward, 16x9x24 clusters, up to 64 lights per cluster and
@@ -1903,6 +1904,69 @@ Counters: `Stats.range_culled` (meshes kept out by the range), `Stats.faded` (me
 `--draw-fade=<m>` and `--shadow-distance=<m>`. `--distance-check` (build step `test-hero3d-distance`) backs a
 camera away through a fade and compares every 16 x 16 block of a frame series with the mix of the picture with and
 without the mesh.
+
+### Mesh level of detail
+
+A model can carry coarser versions of its meshes. The renderer draws the coarsest one whose error, projected on the
+screen, stays under a threshold, so a far prop costs a fraction of the triangles. Level of detail is off until
+`r3d.lod.settings.enabled` is set: with it off no level is made and every mesh draws level 0, so a frame is
+drawn as before, byte for byte. Set it before the first model loads (a model that loaded without it keeps level 0
+only).
+
+```zig
+r3d.lod.settings.enabled = true;     // before the models load
+r3d.lod.settings.threshold_px = 1;   // the default
+// per object: 2 holds a mesh to half the error, 0.5 allows twice as much
+.MeshRenderer = .{ .mesh = "props/rock.glb", .lod_bias = 0.5 },
+```
+
+Where the levels come from, in this order:
+
+- The file's own: glTF `MSFT_lod`. A node that names other nodes in `ids` gets their meshes as its levels (a
+  primitive takes the range of the level's primitive with the same material); the level nodes are not drawn on their
+  own. The node's `extras.MSFT_screencoverage` says where each level starts (a fraction of the screen height); without
+  it a level starts at half the coverage of the one before. A skinned mesh keeps level 0 only.
+- Generated at import, when the file has none: meshoptimizer's simplifier (MIT) makes up to `levels` coarser
+  index lists of every primitive from the full one. It never moves or adds a vertex, so a level is another range of
+  the same index buffer and a switch changes one draw range. The normal, the texture coordinates and, on a skinned
+  mesh, the joint weights steer the collapses, so texture seams and hard edges cost more to collapse than flat
+  parts. A level that saves under 10 % of the one before is dropped. Import takes a few milliseconds a model, on the
+  loading thread.
+
+Each level has an error: the largest distance its surface strays from the full mesh, in model units. The renderer
+projects it on the screen with the object's scale, its distance and the camera's field of view (or ortho size) and
+the framebuffer height. A level is used while the error is within `threshold_px` / (`bias` x `lod_bias`) pixels.
+
+| Setting (`r3d.lod.settings`) | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | false | Make levels at import and pick them when drawing. |
+| `threshold_px` | 1 | Screen error a level may have, in pixels. |
+| `bias` | 1 | Global multiplier on quality: above 1 keeps finer levels, below 1 takes coarser ones. |
+| `hysteresis` | 0.15 | A level changes only once the error is this fraction past the threshold. |
+| `shadow_scale` | 2 | Shadow maps allow this many times the error, so they use coarser levels. |
+| `levels` | 3 | Import: coarser levels to make (at most 5). |
+| `ratio` | 0.5 | Import: the share of indices a level keeps of the one before. |
+| `max_error` | 0.05 | Import: error limit of a level, as a fraction of the primitive's size. |
+
+`MeshRenderer.lod_bias` (default 1) is the per-object multiplier. `Asset.finest_lod` (default 0) is a floor on
+the level of one model: a streamer that has loaded only the coarse data of a model raises it, and sets it back
+when the rest arrives.
+
+How a switch stays out of sight: the camera's level and the shadow's each carry hysteresis from frame to frame
+(`MeshRenderer.rt.lod`), so a camera resting at a threshold does not flip a mesh between two levels. The threshold
+sets how big a switch can be (a level's error is at most that many pixels). There is no crossfade between
+levels: a switch changes silhouette and shading by under a pixel at the default threshold, which the frame series
+below measures. The levels of one mesh draw as one batch per level; the depth prepass, the velocity pass and the
+shadow maps use the same level of an item as the colour pass, so they agree. SDFGI bakes level 0.
+
+Counters: `Stats.triangles` and `Stats.shadow_triangles` (submitted to the camera's and the shadow maps' lists, after
+level of detail); the profiler has `r3d.triangles` and `r3d.shadow_triangles` in hero3d.
+`hero3d --lod` turns it on (`--lod-bias=<f>`, `--lod-threshold=<px>`, `--lod-shadow-scale=<f>`) and prints the
+counts; with `--distance-field=<n>` it runs on the field of props. `--lod-check` (build step `test-hero3d-lod`)
+backs a camera away from a prop through all its levels and compares every 16 x 16 block of a frame series with the
+same series at level 0: no block may depart from level 0's own change by more than a bound in a frame, in the
+frames where a level changes, and a camera swaying over a threshold may change the level at most twice.
+`--lod-mutation=coarse|hysteresis` runs the check with a far too coarse threshold, or no hysteresis; both must fail.
 
 ### Colours
 
@@ -3396,7 +3460,8 @@ Apache License 2.0 with the code.
 
 Third-party code the engine builds or vendors keeps its own licence: sokol and
 Box2D (zlib, MIT), Dear ImGui and ImGuizmo (MIT), Jolt Physics and joltc (MIT),
-cgltf (MIT), AMD FidelityFX Super Resolution 2 (MIT) and SMAA (MIT), the last two fetched
+cgltf (MIT), meshoptimizer (MIT, copyright (c) 2016-2026 Arseny Kapoulkine, fetched
+into 3D builds as the `meshopt` package), AMD FidelityFX Super Resolution 2 (MIT) and SMAA (MIT), the last two fetched
 into 3D builds as the `fsr2` and `smaa` packages. FSR2's notice:
 
     Copyright (c) 2022-2023 Advanced Micro Devices, Inc. All rights reserved.
@@ -3445,3 +3510,26 @@ Jimenez et al.'s SMAA (MIT) is fetched into 3D builds as the `smaa` package. Its
     COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
     IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
     CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Zeux's meshoptimizer (MIT) is fetched into 3D builds as the `meshopt` package, and its simplifier is built
+into the engine. Its notice:
+
+    Copyright (c) 2016-2026 Arseny Kapoulkine
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
