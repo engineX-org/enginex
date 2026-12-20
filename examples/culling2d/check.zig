@@ -18,6 +18,12 @@ const shot_at = 8;
 
 const order = [_]Scene{ .single, .zoom, .split };
 
+/// Two outputs of a window need two swapchain passes in a frame, which the Vulkan backend of sokol does not
+/// allow (it asserts), with or without culling. The split scene is left out there.
+fn skipped(s: Scene) bool {
+    return s == .split and std.ascii.eqlIgnoreCase(gfx.backendName(), "vulkan");
+}
+
 fn variantPath(s: Scene, cull: bool) [:0]const u8 {
     return switch (s) {
         inline else => |t| if (cull) dir ++ "culling2d_" ++ @tagName(t) ++ "_on.png" else dir ++ "culling2d_" ++ @tagName(t) ++ "_off.png",
@@ -42,6 +48,7 @@ pub fn drive(frame: u32) Step {
     const f = frame % per_variant;
     const s = order[k / 2];
     const cull = k % 2 == 1;
+    if (skipped(s)) return .{ .frame = f };
     if (f == 0) {
         scenes.setup(s);
         gfx.culling = cull;
@@ -92,6 +99,10 @@ fn comparePair(r: *Report, s: Scene) void {
 fn evaluate() u8 {
     var r = Report{};
     for (order, 0..) |s, i| {
+        if (skipped(s)) {
+            std.debug.print("culling2d: skip {s}: two outputs need two swapchain passes, which Vulkan does not support\n", .{@tagName(s)});
+            continue;
+        }
         comparePair(&r, s);
         const on = stats_on[i];
         const off = stats_off[i];
