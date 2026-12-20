@@ -944,6 +944,45 @@ different triangles interpolate in different last bits and a few pixels (0.04 %)
 Fill bench: `zig build -Doptimize=ReleaseFast mesh2d -- --bench=out.json --mode=quad|trim --layers=16
 --no-vsync --unthrottled --res=1600x900`. `--trim-report [file.png]` prints the vertices and kept area.
 
+## 2D culling
+
+The canvas leaves out a draw (a quad, mesh, polygon, circle or glyph) when its bounds miss the view
+of the output that draws it. Games need no change. Every canvas call records the bounds of the
+vertices it emitted, after `Canvas.xf`. At the end of the frame each canvas pass tests those bounds
+against the rectangle its output shows: the camera's view for a `.world` layer, the output's size
+for a `.screen` layer and the present pass's overlay layers. A draw that no view sees is not copied
+into the vertex buffer, and a draw that one output sees and another does not is only in the batches
+of the first. A split-screen game or an editor with two views culls each view against its own
+rectangle, with that view's centre and zoom. Draw order, blending and batching are unchanged, so
+the picture is the same bytes.
+
+| Setting | Meaning |
+|---|---|
+| `gfx.culling` | Switch for all canvases. Default on. Courier and `culling2d` take `--no-cull`. |
+| `Canvas.cull` | Switch for one canvas. Default on. |
+| `gfx.cull_margin`, `Canvas.cull_margin` | Canvas units added around every view. Default 0. Set it when a custom shader or an inline effect shows a draw beyond its bounds. |
+| `Canvas.reserveTrisIn(tex, wrap, n, bounds)` | `reserveTris` with the rectangle that holds every vertex written. Bulk draws such as particle batches pass their bounds here. `reserveTris` and `Canvas.effect` are never culled. |
+
+Every view also keeps what is within 2 canvas units of its edge, so rounding in the GPU transform
+cannot drop the last pixel of a draw.
+
+Lights, occluders and shadow casters (`gfx.lights`, `lights2d.addOccluder`) are not canvas draws and
+are not culled: a light outside the view still lights it, and a wall outside the view still casts a
+shadow into it. Glow, blur and the other passes of the graph work on targets that hold only the view,
+so a draw outside the view has no effect on them with or without culling.
+
+The profiler has the counters `gfx.cull_items` (draws tested, summed over views), `gfx.culled_items`
+and `gfx.culled_vertices`. `gfx.vertices` and `gfx.indices` count what was uploaded. `gfx.cull_stats`
+holds the same numbers for the last frame, with the draws left out of each output.
+
+`examples/culling2d` is the check and the stress bench. `zig build test-culling2d` (window and GPU)
+draws three scenes with culling off and on and compares the screenshots byte for byte: one camera, a
+zoomed camera, and two cameras side by side. Each has parallax plates in screen space, rotated and
+scaled sprites, meshes, additive halos, and soft lights and walls inside and outside the view. It
+also asserts that culling left draws out in every view of the split scene. Bench:
+`zig build -Doptimize=ReleaseFast culling2d -- --bench=out.json --sprites=20000 [--no-cull]
+--no-vsync --unthrottled --res=1600x900`.
+
 ## ECS
 
 `src/ecs/` is an archetype ECS with a worker pool, exported as
