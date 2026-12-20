@@ -33,6 +33,7 @@ layout(binding=1) uniform taa_params {
     float sys_flip;
     float sys_enabled;
     float sys_history_valid;
+    float sys_debug;
 };
 layout(binding=0) uniform texture2D color;
 layout(binding=1) uniform texture2D velocity;
@@ -92,7 +93,8 @@ void main() {
     ivec2 size = ivec2(1.0 / sys_texel_color + 0.5);
     ivec2 p = clamp(ivec2(uv * vec2(size)), ivec2(0), size - 1);
     vec3 cur = color_at(p, size);
-    if (sys_enabled < 0.5) {
+    // The renderer's occlusion view is the map itself: no history in it.
+    if (sys_enabled < 0.5 || (sys_debug > 5.5 && sys_debug < 6.5)) {
         frag_color = vec4(cur, 1.0);
         frag_history = vec4(cur, 1.0);
         return;

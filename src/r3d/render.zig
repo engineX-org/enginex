@@ -1552,6 +1552,17 @@ pub fn cameraParams() [4]f32 {
     return .{ 1.0 / frame.proj.m[0], 1.0 / frame.proj.m[5], frame.view.near, frame.view.far };
 }
 
+/// The number of the debug view in `env.debug`, for a pass's `sys_debug`.
+pub fn debugMode() f32 {
+    return @floatFromInt(@backingInt(env.debug));
+}
+
+/// The colour a pass clears its target to: white while the occlusion view draws, so the picture holds
+/// nothing but the occlusion (1 where there is no mesh).
+fn clearColor(cc: [4]f32) [4]f32 {
+    return if (env.debug == .ao) .{ 1, 1, 1, 1 } else cc;
+}
+
 /// The slot of the ambient occlusion map a mesh pass reads: an `r8` target among its reads.
 fn aoSlotOf(plan: *const pl.Plan, ss: pl.Scene3DStep) ?u16 {
     for (ss.reads[0..ss.n_reads]) |r| {
@@ -1621,7 +1632,7 @@ fn frameBlock(plan: *const pl.Plan, ss: pl.Scene3DStep, color_size: [2]i32) shd_
         f.gi_b[3] = cut;
     }
     f.sun_dir = .{ 0, 1, 0, 0 };
-    f.sun_params = .{ 0.0005, 1.5, 4096, @floatFromInt(@intFromEnum(env.debug)) };
+    f.sun_params = .{ 0.0005, 1.5, 4096, @floatFromInt(@backingInt(env.debug)) };
     if (frame.sun) |s| {
         f.sun_dir = .{ s.to_sun.x, s.to_sun.y, s.to_sun.z, 1 };
         const have_map = sun_slot != null and blk: {
@@ -1882,10 +1893,10 @@ fn runMeshPass(plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2]*const DrawLi
     const du = ss.depth.?;
     const samples = gfx.slotSamples(plan, cu.slot);
     var pa = sg.PassAction{};
-    pa.colors[0] = if (cu.clear) |cc|
-        .{ .load_action = .CLEAR, .clear_value = .{ .r = cc[0], .g = cc[1], .b = cc[2], .a = cc[3] } }
-    else
-        .{ .load_action = .LOAD };
+    pa.colors[0] = if (cu.clear) |cc0| blk: {
+        const cc = clearColor(cc0);
+        break :blk .{ .load_action = .CLEAR, .clear_value = .{ .r = cc[0], .g = cc[1], .b = cc[2], .a = cc[3] } };
+    } else .{ .load_action = .LOAD };
     pa.depth = depthAction(du).depth;
     var at = sg.Attachments{};
     at.colors[0] = gfx.slotAttachment(cu.slot);
@@ -2210,15 +2221,15 @@ fn runSsilPass(ss: pl.Scene3DStep) void {
 fn runSkyPass(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
     const cu = ss.color.?;
     const du = ss.depth.?;
-    const env_ptr: ?*const envm.Environment = if (ibl.active and frame.env != null) &frame.env.? else null;
+    const env_ptr: ?*const envm.Environment = if (ibl.active and frame.env != null and env.debug != .ao) &frame.env.? else null;
     if (env_ptr == null and cu.clear == null and du.clear == null and !cu.resolve) return;
     const size = gfx.slotSize(cu.slot);
     const samples = gfx.slotSamples(plan, cu.slot);
     var pa = sg.PassAction{};
-    pa.colors[0] = if (cu.clear) |cc|
-        .{ .load_action = .CLEAR, .clear_value = .{ .r = cc[0], .g = cc[1], .b = cc[2], .a = cc[3] } }
-    else
-        .{ .load_action = .LOAD };
+    pa.colors[0] = if (cu.clear) |cc0| blk: {
+        const cc = clearColor(cc0);
+        break :blk .{ .load_action = .CLEAR, .clear_value = .{ .r = cc[0], .g = cc[1], .b = cc[2], .a = cc[3] } };
+    } else .{ .load_action = .LOAD };
     pa.depth = depthAction(du).depth;
     var at = sg.Attachments{};
     at.colors[0] = gfx.slotAttachment(cu.slot);
