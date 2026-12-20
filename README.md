@@ -823,6 +823,8 @@ does not change until a mode is set. Passes that need a material the project doe
 | `.glow` | The `glow` stage, off, in front of the tonemap and after the temporal pass or FSR2 and the reflections (the temporal pass goes in front of it whichever was added first), and an `hdr_glow` target the tonemap reads in place of the scene. It follows the size of what it reads and needs no compute shaders (see "Glow") |
 | `.dof` | The `dof` stage, off, after the temporal pass or FSR2 and in front of the exposure stage, the glow stage or the tonemap, an `hdr_dof` target that pass reads in place of the scene, and a single-sample depth for the stage: the graph's own depth prepass of the ambient occlusion when it has one at the size of the scene, else a `depth_dof` target with its own prepass (switched with the stage). It follows the size of what it reads and needs no compute shaders (see "Depth of field") |
 | `.exposure` | The `exposure` stage, off, in front of the glow stage (or the tonemap) and after the temporal pass or FSR2, the reflections and the depth of field (the temporal pass goes in front of it whichever was added first), and an `hdr_exposed` target that pass reads in place of the scene. It follows the size of what it reads and needs no compute shaders (see "Exposure and auto exposure") |
+| `.dof` | The `dof` stage, off, after the temporal pass or FSR2 and in front of the glow stage or the tonemap, an `hdr_dof` target that pass reads in place of the scene, and a single-sample depth for the stage: the graph's own depth prepass of the ambient occlusion when it has one at the size of the scene, else a `depth_dof` target with its own prepass (switched with the stage). It follows the size of what it reads and needs no compute shaders (see "Depth of field") |
+| `.particles` | The `particles` stage, off, after the last mesh pass that draws into the scene colour. Runs on the CPU without compute shaders (see "GPU particles") |
 | `.smaa`, `.fxaa` | The other one's present pass (`fxaa` or `smaa`, with the HUD layers) becomes a fullscreen pass into a new `ldr_fxaa` target, and the new effect is the present pass |
 
 A graph is refused, with the reason in `host.diag` and the graph unchanged, when it lacks the shape the
@@ -2834,6 +2836,74 @@ probe, 21.2 MB, with the two copies of what the probes showed, 1.8 MB: 214 MB in
 
 A graph that does not add the stage pays nothing; the stage off in the graph, or `Environment.sdfgi` off, runs none of
 its passes.
+
+### GPU particles
+
+Opt in per project: add a `particles` stage to the graph after the transparent pass, with the colour and depth of the
+mesh passes, and put `GpuParticles3D` components on entities. The stage simulates every emitter in a compute shader and
+draws the particles as camera facing quads (alpha blended or added) against the depth of the scene. A graph without the
+stage, or a scene without emitters, renders as before, byte for byte. A 2D project has neither the component nor the stage.
+
+```zig
+.{ .name = "particles", .kind = .{ .scene3d = .{ .stage = .particles, .color = "hdr", .depth = "depth" } } },   // after the transparent pass
+```
+
+```zig
+.GpuParticles3D = .{ .amount = 400, .lifetime = 3, .blend = .additive, .size = .{ 0.1, 0.1 },
+    .process = .{ .direction = .{ 0, 1, 0 }, .spread = 20, .initial_velocity_min = 3, .initial_velocity_max = 5 } },
+```
+
+`gfx.addToGraph(.particles)` puts the stage in, off (see "Quality settings"); `gfx.setParticles(true)` switches it on and
+`gfx.particlesAvailability()` says why not. `zig build hero3d -- --particles` shows embers, smoke and a spark fountain.
+
+**The simulation.** Particle `i` of an emitter is born `i / amount` of the way through every `lifetime` (squeezed by
+`explosiveness`) and dies after its own life. Everything it does at birth is a hash of the seed, its index and its cycle, so
+the same scene gives the same particles in every run. A tick of the game does not touch the device: it records the emitter's
+clock and place (`r3d.particles.advance`), and the next frame replays those steps in the compute shader, so a run depends on
+the ticks and not on the frame rate. A frame between two ticks draws the particles moved back along their velocity from the
+newest state. A particle born between two ticks starts where the emitter was at that moment, so a moving emitter leaves an
+even trail. The state is three RGBA32F images (position and age, velocity and cycle, life and three random numbers), 48 bytes
+a particle on top of the swap copy. At most 4194304 particles an emitter.
+
+The simulation is in `src/particles/` and does not depend on the 3D renderer: `Process` (the parameters), `cpu.zig` (the same
+arithmetic on the CPU), `sim.zig` (the device state) and `src/shaders/particles_sim.glsl`. A 2D emitter uses them the same way
+with a flat emission shape and draws the three textures itself.
+
+**Without compute shaders** (OpenGL 4.1) the steps run on the CPU, for at most 100000 particles an emitter, and the plan says so
+with a `gfx: warning:`. The draw is the same. `r3d.particles.force_cpu` does it on any device.
+
+| Field | Default | |
+|---|---|---|
+| `emitting` | true | A change from false to true starts the emitter again (`r3d.particles.restart(entity)` too) |
+| `amount`, `lifetime` | 8, 1 s | |
+| `one_shot` | off | One cycle, then nothing |
+| `preprocess` | 0 | Seconds simulated before the first frame, at 60 steps a second, up to 10 |
+| `speed_scale` | 1 | The emitter's clock, 0 pauses |
+| `explosiveness`, `randomness`, `lifetime_randomness` | 0 | 1 makes every birth at once; scatter of the birth times; shorter lives |
+| `local_coords` | off | The particles move with the emitter; colliders do not apply |
+| `seed` | 0 | Mixed with the entity's index and `r3d.particles.global_seed` |
+| `visible` | true | False hides the particles; they go on being simulated |
+| `blend` | alpha | `additive` for fire and sparks |
+| `billboard` | camera | `y_axis`, or `stretched` along the velocity (`stretch` per m/s) |
+| `size`, `softness`, `square`, `energy` | 0.25 m, 0.5, off, 1 | `energy` above 1 is brighter than white |
+| `texture`, `h_frames`, `v_frames`, `anim_speed`, `anim_offset` | none | A PNG (its alpha shapes the particle) played as a sheet over a life |
+
+`process` (`Process`): `emission_shape` (`point`, `sphere`, `sphere_surface`, `box`, `ring`), `emission_extents`,
+`ring_inner_radius`, `emission_offset`, `direction` (1, 0, 0), `spread` 45 degrees, `flatness`, `initial_velocity_min` and
+`_max` (0), `gravity` (0, -9.8, 0), `linear_accel`, `radial_accel`, `tangential_accel` and `damping` (each a `_min` and `_max`),
+`turbulence_strength` (0, off), `_scale` and `_speed`, `collision_mode` (`disabled`, `rigid`, `hide_on_contact`),
+`collision_bounce`, `collision_friction`, `collision_radius`, `angle_min` and `_max`, `angular_velocity_min` and `_max`,
+`scale_min` and `_max`, `scale_curve` and `color_ramp` (four values at 0, 1/3, 2/3 and 1 of a life). A `ParticleCollider`
+component (plane, box or ball; the first eight in the world count) is what `collision_mode` collides with. Not there yet:
+sub-emitters, particles drawn as meshes, emission from the points of a mesh, attractors, depth sorting and soft edges against
+the scene. Particles are not lit and take no fog. Under TAA they are not in the velocity target, so a moving particle leaves a
+faint trail (issue 022).
+
+`zig build test-hero3d-particles` checks the picture of a black room: no emitters and the stage off draw the graph without the
+stage to the byte; one particle is where its fall puts it, within a pixel; a burst is where the CPU reference puts it and the
+CPU simulation draws the same picture as the GPU's; particles rest on a plane, hide on contact or fall out of the picture
+without it; local coordinates follow the emitter; a fountain that starts, moves and stops changes no 16 x 16 block more than
+its steady motion does; and a second process draws the same burst byte for byte.
 
 ## Deterministic math
 

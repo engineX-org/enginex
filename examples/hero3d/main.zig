@@ -65,6 +65,11 @@
 //! walks it) with --streaming-budget=<mb> and --streaming-off (the same world with every model loaded at the start, the baseline of
 //! a benchmark): the stats of the streamer print every 120 frames
 //! --streaming-check, with --streaming-ref for its reference run (the rendered check of the asset streaming, window and GPU)
+//! --particles (GPU particles: embers and smoke at the shrine, and a spark fountain) with --particles-amount=<n> for the number of
+//! embers, --particles-cpu (simulate on the CPU), --particles-off (the stage in the graph, switched off) and --particles-no-stage
+//! (the same emitters with hero3d.zon, the baseline of a benchmark): loads hero3d_particles.zon
+//! --particles-check, with --particles-ref for its reference shot and --particles-repeat for the second run (the rendered check of the
+//! particles, window and GPU)
 //! --quality-check (gfx.setAntialiasing and gfx.setUpscaler through every mode on the default graph, window and GPU)
 //! The assets are in `assets/` next to this file. `--assets=<folder>` or the HERO3D_ART environment variable
 //! points at another folder.
@@ -95,6 +100,7 @@ const volfog_check = @import("volfog_check.zig");
 const ssr_check = @import("ssr_check.zig");
 const ssil_check = @import("ssil_check.zig");
 const ssao_check = @import("ssao_check.zig");
+const particles_check = @import("particles_check.zig");
 const sdfgi_check = @import("sdfgi_check.zig");
 const streaming_check = @import("streaming_check.zig");
 const shadow_check = @import("shadow_check.zig");
@@ -198,6 +204,13 @@ var sdfgi_checker: ?sdfgi_check.Check = null;
 /// `--streaming`: the road of props with asset streaming on (`--streaming-off`: every model loaded, as before).
 var streaming_demo = false;
 var streaming_checker: ?streaming_check.Check = null;
+var particles_checker: ?particles_check.Check = null;
+/// `--particles`: hero3d_particles.zon, and emitters at the shrine.
+var particles_graph = false;
+var particles_demo = false;
+var opt_particles_amount: u32 = 2000;
+var opt_particles_cpu = false;
+var opt_particles_off = false;
 var shadow_checker: ?shadow_check.Check = null;
 var distance_checker: ?distance_check.Check = null;
 /// `--distance-field=<n>`: a field of props with draw and shadow distances (see `distance_check.Field`).
@@ -284,7 +297,7 @@ fn tick(_: *anyopaque, dt: f32, _: f32) void {
     if (ap) |*a| {
         a.step(sim);
         if (opt_spin) sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.yaw += dt * 0.35;
-    } else if (!selftest and point_check == null and aa_checker == null and env_checker == null and material_checker == null and roughness_checker == null and sky_checker == null and fx_checker == null and volfog_checker == null and ssr_checker == null and ssil_checker == null and ssao_checker == null and sdfgi_checker == null and shadow_checker == null and streaming_checker == null) readControls();
+    } else if (!selftest and point_check == null and aa_checker == null and env_checker == null and material_checker == null and roughness_checker == null and sky_checker == null and fx_checker == null and volfog_checker == null and ssr_checker == null and ssil_checker == null and ssao_checker == null and sdfgi_checker == null and shadow_checker == null and streaming_checker == null and particles_checker == null) readControls();
     if (streaming_demo and streaming_checker == null) if (game.byName(&sim.world, "focus")) |ent| {
         sim.world.get(tr.Transform3D, ent).?.pos = Vec3.v(0, 1.6, streaming_check.demoFocusZ(tick_count));
     };
@@ -377,6 +390,7 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
         const st = r3d.streaming.stats;
         std.debug.print("hero3d: streaming: {d} models loaded ({d:.1} MB), {d} in flight, {d} loads, {d} unloads, {d} texture upgrades, main thread {d:.2} ms (longest {d:.2})\n", .{ st.loaded, @as(f64, @floatFromInt(st.resident_bytes)) / 1048576.0, st.in_flight, st.loads, st.unloads, st.upgrades, st.update_ms, st.update_ms_max });
     }
+    if (particles_checker) |*pc| if (pc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (shadow_checker) |*hc| if (hc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (distance_checker) |*dc| if (dc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (shot_path) |p| {
@@ -550,6 +564,8 @@ fn applyEffectFlags() void {
     if (decals_demo and decal_checker == null) decalsDemo();
     if (sdfgi_demo and sdfgi_checker == null) sdfgiDemo();
     if (distance_field) |f| distance_check.spawnField(&sim.world, f);
+    if (particles_demo and particles_checker == null) particlesDemo();
+    if (opt_particles_off) _ = gfx.setParticles(false) catch {};
     if (opt_no_fog) if (game.byName(&sim.world, "environment")) |ent| {
         if (sim.world.get(r3d.Environment, ent)) |env| env.fog = false;
     };
@@ -744,6 +760,120 @@ fn ssilDemo() void {
     _ = sim.world.spawn(.{
         tr.Transform3D{ .pos = Vec3.v(-2.5, 0, -3.3), .scale = Vec3.v(7, 0.03, 4.4) },
         r3d.MeshRenderer{ .mesh = "builtin:cube", .material = white, .cast_shadows = false },
+    });
+}
+
+/// `--particles`: a bed of embers that rise from the shrine with the wind in them, a column of smoke above it, and a
+/// fountain of sparks near the arch. The scene file stays as it is.
+fn particlesDemo() void {
+    // Dusk: embers and sparks are added light, which a bright day washes out.
+    if (game.byName(&sim.world, "environment")) |ent| {
+        if (sim.world.get(r3d.Environment, ent)) |env| {
+            env.energy = 0.12;
+            env.ambient_energy = 0.8;
+        }
+    }
+    if (game.byName(&sim.world, "sun")) |ent| {
+        if (sim.world.get(r3d.DirectionalLight, ent)) |l| l.intensity *= 0.12;
+    }
+    const shrine = game.byName(&sim.world, "shrine") orelse return;
+    const at = (tr.world3(&sim.world, shrine) orelse return).pos;
+    const ember_ramp = [4]m.Color{
+        m.Color.fromLinear(0.6, 0.15, 0.02).withAlpha(0),
+        m.Color.fromLinear(1.0, 0.45, 0.08).withAlpha(0.9),
+        m.Color.fromLinear(0.9, 0.18, 0.03).withAlpha(0.6),
+        m.Color.fromLinear(0.3, 0.04, 0.01).withAlpha(0),
+    };
+    _ = sim.world.spawn(.{
+        tr.Transform3D{ .pos = at.add(Vec3.v(0, 1.4, 0)) },
+        r3d.GpuParticles3D{
+            .amount = opt_particles_amount,
+            .lifetime = 5,
+            .lifetime_randomness = 0.4,
+            .blend = .additive,
+            .size = .{ .x = 0.05, .y = 0.05 },
+            .energy = 4,
+            .softness = 0.9,
+            .process = .{
+                .emission_shape = .sphere,
+                .emission_extents = Vec3.v(0.5, 0.5, 0.5),
+                .direction = Vec3.v(0, 1, 0),
+                .spread = 40,
+                .initial_velocity_min = 0.3,
+                .initial_velocity_max = 1.2,
+                .gravity = Vec3.v(0, 0.35, 0),
+                .damping_min = 0.1,
+                .damping_max = 0.3,
+                .turbulence_strength = 1.6,
+                .turbulence_scale = 0.8,
+                .scale_min = 0.4,
+                .scale_max = 1.6,
+                .color_ramp = ember_ramp,
+            },
+        },
+    });
+    const smoke_ramp = [4]m.Color{
+        m.Color.fromLinear(0.5, 0.5, 0.52).withAlpha(0),
+        m.Color.fromLinear(0.45, 0.44, 0.46).withAlpha(0.12),
+        m.Color.fromLinear(0.35, 0.35, 0.38).withAlpha(0.08),
+        m.Color.fromLinear(0.25, 0.25, 0.28).withAlpha(0),
+    };
+    _ = sim.world.spawn(.{
+        tr.Transform3D{ .pos = at.add(Vec3.v(0, 2.2, 0)) },
+        r3d.GpuParticles3D{
+            .amount = 60,
+            .lifetime = 6,
+            .size = .{ .x = 1.4, .y = 1.4 },
+            .softness = 1,
+            .process = .{
+                .emission_shape = .sphere,
+                .emission_extents = Vec3.v(0.25, 0.25, 0.25),
+                .direction = Vec3.v(0, 1, 0),
+                .spread = 12,
+                .initial_velocity_min = 0.4,
+                .initial_velocity_max = 0.7,
+                .gravity = Vec3.v(0.05, 0.1, 0),
+                .damping_min = 0.05,
+                .damping_max = 0.1,
+                .turbulence_strength = 0.5,
+                .turbulence_scale = 0.4,
+                .angular_velocity_min = -12,
+                .angular_velocity_max = 12,
+                .scale_curve = .{ 0.5, 0.9, 1.3, 1.8 },
+                .color_ramp = smoke_ramp,
+            },
+        },
+    });
+    const spark_ramp = [4]m.Color{
+        m.Color.fromLinear(1, 0.8, 0.4).withAlpha(0),
+        m.Color.fromLinear(1, 0.7, 0.25).withAlpha(1),
+        m.Color.fromLinear(1, 0.5, 0.1).withAlpha(0.8),
+        m.Color.fromLinear(0.8, 0.2, 0.05).withAlpha(0),
+    };
+    _ = sim.world.spawn(.{
+        tr.Transform3D{ .pos = Vec3.v(-2.2, 0.1, -4.2) },
+        r3d.GpuParticles3D{
+            .amount = 300,
+            .lifetime = 1.6,
+            .blend = .additive,
+            .billboard = .stretched,
+            .size = .{ .x = 0.02, .y = 0.025 },
+            .stretch = 0.06,
+            .energy = 6,
+            .process = .{
+                .direction = Vec3.v(0, 1, 0),
+                .spread = 18,
+                .initial_velocity_min = 3,
+                .initial_velocity_max = 5.5,
+                .collision_mode = .rigid,
+                .collision_bounce = 0.4,
+                .color_ramp = spark_ramp,
+            },
+        },
+    });
+    _ = sim.world.spawn(.{
+        tr.Transform3D{},
+        r3d.ParticleCollider{ .shape = .plane },
     });
 }
 
@@ -1305,6 +1435,21 @@ pub fn main(init_: std.process.Init) !void {
     const ssr_no_stage = hasFlag(args, "ssr-no-stage");
     ssr_demo = hasFlag(args, "ssr") or ssr_no_stage or opt_ssr_off or opt_ssr_half or opt_ssr_steps != null;
     ssr_graph = (ssr_demo and !ssr_no_stage) or (ssr_checker != null and !ssr_checker.?.ref);
+    if (hasFlag(args, "particles-check") or hasFlag(args, "particles-ref") or hasFlag(args, "particles-repeat")) {
+        if (headless) {
+            std.debug.print("hero3d: --particles-check needs a window\n", .{});
+            std.process.exit(2);
+        }
+        particles_checker = .{ .ref = hasFlag(args, "particles-ref"), .repeat = hasFlag(args, "particles-repeat") };
+        scene_override = particles_check.scene_text;
+    }
+    opt_particles_cpu = hasFlag(args, "particles-cpu");
+    opt_particles_off = hasFlag(args, "particles-off");
+    if (argInt(args, "particles-amount", 0) > 0) opt_particles_amount = @intCast(argInt(args, "particles-amount", 0));
+    const particles_no_stage = hasFlag(args, "particles-no-stage");
+    particles_demo = hasFlag(args, "particles") or particles_no_stage or opt_particles_off or opt_particles_cpu or hasFlag(args, "particles-amount");
+    particles_graph = (particles_demo and !particles_no_stage) or (particles_checker != null and !particles_checker.?.ref);
+    if (opt_particles_cpu) r3d.particles.force_cpu = true;
     if (hasFlag(args, "sdfgi-check")) {
         if (headless) {
             std.debug.print("hero3d: --sdfgi-check needs a window\n", .{});
@@ -1448,7 +1593,7 @@ pub fn main(init_: std.process.Init) !void {
         .headless = headless,
         .bench = bench,
         .lockstep = hasFlag(args, "lockstep"),
-        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "shadow-check") or hasFlag(args, "distance-check") or hasFlag(args, "streaming-check") or hasFlag(args, "streaming-ref") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "material-check") or hasFlag(args, "roughness-check") or hasFlag(args, "sky-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "taa-sharpen-check") or hasFlag(args, "glow-check") or hasFlag(args, "glow-ref") or hasFlag(args, "dof-check") or hasFlag(args, "dof-ref") or hasFlag(args, "decal-check") or hasFlag(args, "exposure-check") or hasFlag(args, "exposure-ref") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref") or hasFlag(args, "quality-check") or hasFlag(args, "volfog-check") or hasFlag(args, "volfog-ref") or hasFlag(args, "ssr-check") or hasFlag(args, "ssr-ref") or hasFlag(args, "ssil-check") or hasFlag(args, "ssil-ref") or hasFlag(args, "sdfgi-check") or hasFlag(args, "sdfgi-ref")))
+        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "shadow-check") or hasFlag(args, "distance-check") or hasFlag(args, "particles-check") or hasFlag(args, "particles-ref") or hasFlag(args, "particles-repeat") or hasFlag(args, "streaming-check") or hasFlag(args, "streaming-ref") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "material-check") or hasFlag(args, "roughness-check") or hasFlag(args, "sky-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "taa-sharpen-check") or hasFlag(args, "glow-check") or hasFlag(args, "glow-ref") or hasFlag(args, "dof-check") or hasFlag(args, "dof-ref") or hasFlag(args, "decal-check") or hasFlag(args, "exposure-check") or hasFlag(args, "exposure-ref") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref") or hasFlag(args, "quality-check") or hasFlag(args, "volfog-check") or hasFlag(args, "volfog-ref") or hasFlag(args, "ssr-check") or hasFlag(args, "ssr-ref") or hasFlag(args, "ssil-check") or hasFlag(args, "ssil-ref") or hasFlag(args, "sdfgi-check") or hasFlag(args, "sdfgi-ref")))
             .{ width * @as(i32, @intCast(argInt(args, "scale", 1))), height * @as(i32, @intCast(argInt(args, "scale", 1))) }
         else
             null,
@@ -1460,8 +1605,8 @@ pub fn main(init_: std.process.Init) !void {
         .vsync = !hasFlag(args, "no-vsync"),
         .unthrottled = hasFlag(args, "unthrottled"),
         .render_graph = .{
-            .name = if (exposure_graph) "hero3d_exposure.zon" else if (dof_graph) "hero3d_dof.zon" else if (glow_graph) "hero3d_glow.zon" else if (sky_graph) "hero3d_sky.zon" else if (sdfgi_graph) "hero3d_sdfgi.zon" else if (ssil_graph) "hero3d_ssil.zon" else if (ssr_graph) "hero3d_ssr.zon" else if (volumetric_graph) "hero3d_volumetric.zon" else if (smaa_graph) "hero3d_smaa.zon" else if (fsr2_graph) "hero3d_fsr2.zon" else if (aa_graph) "hero3d_aa.zon" else "hero3d.zon",
-            .embedded = if (exposure_graph) @embedFile("hero3d_exposure.zon") else if (dof_graph) @embedFile("hero3d_dof.zon") else if (glow_graph) @embedFile("hero3d_glow.zon") else if (sky_graph) @embedFile("hero3d_sky.zon") else if (sdfgi_graph) @embedFile("hero3d_sdfgi.zon") else if (ssil_graph) @embedFile("hero3d_ssil.zon") else if (ssr_graph) @embedFile("hero3d_ssr.zon") else if (volumetric_graph) @embedFile("hero3d_volumetric.zon") else if (smaa_graph) @embedFile("hero3d_smaa.zon") else if (fsr2_graph) @embedFile("hero3d_fsr2.zon") else if (aa_graph) @embedFile("hero3d_aa.zon") else @embedFile("hero3d.zon"),
+            .name = if (particles_graph) "hero3d_particles.zon" else if (exposure_graph) "hero3d_exposure.zon" else if (dof_graph) "hero3d_dof.zon" else if (glow_graph) "hero3d_glow.zon" else if (sky_graph) "hero3d_sky.zon" else if (sdfgi_graph) "hero3d_sdfgi.zon" else if (ssil_graph) "hero3d_ssil.zon" else if (ssr_graph) "hero3d_ssr.zon" else if (volumetric_graph) "hero3d_volumetric.zon" else if (smaa_graph) "hero3d_smaa.zon" else if (fsr2_graph) "hero3d_fsr2.zon" else if (aa_graph) "hero3d_aa.zon" else "hero3d.zon",
+            .embedded = if (particles_graph) @embedFile("hero3d_particles.zon") else if (exposure_graph) @embedFile("hero3d_exposure.zon") else if (dof_graph) @embedFile("hero3d_dof.zon") else if (glow_graph) @embedFile("hero3d_glow.zon") else if (sky_graph) @embedFile("hero3d_sky.zon") else if (sdfgi_graph) @embedFile("hero3d_sdfgi.zon") else if (ssil_graph) @embedFile("hero3d_ssil.zon") else if (ssr_graph) @embedFile("hero3d_ssr.zon") else if (volumetric_graph) @embedFile("hero3d_volumetric.zon") else if (smaa_graph) @embedFile("hero3d_smaa.zon") else if (fsr2_graph) @embedFile("hero3d_fsr2.zon") else if (aa_graph) @embedFile("hero3d_aa.zon") else @embedFile("hero3d.zon"),
             .materials = &.{
                 .{ .name = "materials/taa.material", .text = @embedFile("materials/taa.material") },
                 .{ .name = "materials/taa_sharpen_floor.material", .text = @embedFile("materials/taa_sharpen_floor.material") },
@@ -1508,7 +1653,7 @@ pub fn main(init_: std.process.Init) !void {
                 .{ .name = "materials/sdfgi_box_wall.material", .text = @embedFile("materials/sdfgi_box_wall.material") },
                 .{ .name = "materials/sdfgi_box_lamp.material", .text = @embedFile("materials/sdfgi_box_lamp.material") },
             },
-            .path = if (argValue(args, "graph")) |g| g else if (exposure_graph) e.fileio.project_dir ++ "/hero3d_exposure.zon" else if (dof_graph) e.fileio.project_dir ++ "/hero3d_dof.zon" else if (glow_graph) e.fileio.project_dir ++ "/hero3d_glow.zon" else if (sky_graph) e.fileio.project_dir ++ "/hero3d_sky.zon" else if (sdfgi_graph) e.fileio.project_dir ++ "/hero3d_sdfgi.zon" else if (ssil_graph) e.fileio.project_dir ++ "/hero3d_ssil.zon" else if (ssr_graph) e.fileio.project_dir ++ "/hero3d_ssr.zon" else if (volumetric_graph) e.fileio.project_dir ++ "/hero3d_volumetric.zon" else if (smaa_graph) e.fileio.project_dir ++ "/hero3d_smaa.zon" else if (fsr2_graph) e.fileio.project_dir ++ "/hero3d_fsr2.zon" else if (aa_graph) e.fileio.project_dir ++ "/hero3d_aa.zon" else e.fileio.project_dir ++ "/hero3d.zon",
+            .path = if (argValue(args, "graph")) |g| g else if (particles_graph) e.fileio.project_dir ++ "/hero3d_particles.zon" else if (exposure_graph) e.fileio.project_dir ++ "/hero3d_exposure.zon" else if (dof_graph) e.fileio.project_dir ++ "/hero3d_dof.zon" else if (glow_graph) e.fileio.project_dir ++ "/hero3d_glow.zon" else if (sky_graph) e.fileio.project_dir ++ "/hero3d_sky.zon" else if (sdfgi_graph) e.fileio.project_dir ++ "/hero3d_sdfgi.zon" else if (ssil_graph) e.fileio.project_dir ++ "/hero3d_ssil.zon" else if (ssr_graph) e.fileio.project_dir ++ "/hero3d_ssr.zon" else if (volumetric_graph) e.fileio.project_dir ++ "/hero3d_volumetric.zon" else if (smaa_graph) e.fileio.project_dir ++ "/hero3d_smaa.zon" else if (fsr2_graph) e.fileio.project_dir ++ "/hero3d_fsr2.zon" else if (aa_graph) e.fileio.project_dir ++ "/hero3d_aa.zon" else e.fileio.project_dir ++ "/hero3d.zon",
         },
     };
     if (comptime e.build_options.editor) {
