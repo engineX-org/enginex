@@ -29,6 +29,7 @@ const shd_sprite = @import("shd_sprite");
 const shd_light = @import("shd_light");
 const shd_light2d = @import("shd_light2d");
 const lights2d = @import("lights2d.zig");
+const particles2d = @import("particles2d.zig");
 const shd_debugview = @import("shd_debugview");
 const rg = @import("rendergraph/rendergraph.zig");
 const profile = @import("profile.zig");
@@ -145,6 +146,8 @@ const Cmd = struct {
     /// they cover its vertices (and indices), in order.
     item_first: u32 = 0,
     item_count: u32 = 0,
+    /// A draw made by code outside the canvas (`Canvas.custom`): `first` is its index in `Canvas.customs`.
+    custom: bool = false,
 };
 
 /// One draw call of a canvas (a quad, a mesh, a polygon, a glyph): its bounds in canvas space and
@@ -184,6 +187,36 @@ const ViewRect = struct {
     }
 };
 
+/// What a custom draw has to match: the colour attachments of the pass it is drawn in.
+pub const CustomTarget = struct {
+    /// 1, or 2 when the pass also writes the light mask of lit sprites (`fmt[1]`).
+    n: u8 = 1,
+    fmt: [2]sg.PixelFormat = .{ .DEFAULT, .DEFAULT },
+    /// The window's own pass: formats and samples are the swapchain's.
+    swapchain: bool = false,
+    samples: u8 = 1,
+};
+
+/// What a custom draw gets when the pass reaches it.
+pub const CustomEnv = struct {
+    target: CustomTarget,
+    /// Canvas coordinates to clip space, as the sprites use it: `x * xform[0] + xform[2]`, `y * xform[1] + xform[3]`.
+    xform: [4]f32,
+};
+
+/// A draw of code that is not the canvas (`Canvas.custom`), put in the draw order of the canvas like a sprite: the
+/// particles of `particles2d` are one. `data` is what it needs to find its own state; the canvas keeps no pointers.
+pub const Custom = struct {
+    data: u64,
+    /// The rectangle it covers in the canvas, before the canvas transform. Like the bounds of any draw, it is kept
+    /// for the views that see it and left out of the others (`culling`), and `prepare` runs either way.
+    bounds: Rect,
+    /// Called once per frame before any pass begins, for work that cannot run inside a pass (compute).
+    prepare: ?*const fn (data: u64) void = null,
+    /// Called inside the pass of the canvas, at its place in the draw order.
+    draw: *const fn (data: u64, env: *const CustomEnv) void,
+};
+
 /// One vertex of a mesh drawn with `Canvas.mesh`.
 pub const MeshVertex = struct {
     pos: Vec2,
@@ -206,6 +239,8 @@ pub const Canvas = struct {
     cull_margin: f32 = 0,
     /// Set by `pack`: some command of the canvas is for the editor's context preview.
     has_ctx: bool = false,
+    /// The custom draws of the frame, in the order they were recorded.
+    customs: std.ArrayList(Custom) = .empty,
     fx_params: std.ArrayList([8]f32) = .empty,
     xf: Xform = .{},
     z: i32 = 0,
@@ -228,6 +263,7 @@ pub const Canvas = struct {
         cv.indices.clearRetainingCapacity();
         cv.cmds.clearRetainingCapacity();
         cv.items.clearRetainingCapacity();
+        cv.customs.clearRetainingCapacity();
         cv.fx_params.clearRetainingCapacity();
         cv.xf = .{};
         cv.z = 0;
@@ -243,7 +279,7 @@ pub const Canvas = struct {
         const first: u32 = @intCast(cv.verts.items.len);
         if (cv.cmds.items.len > 0) {
             const last = &cv.cmds.items[cv.cmds.items.len - 1];
-            if (last.effect == 0 and !last.indexed and last.z == cv.z + cv.z_bias and last.view.id == view.id and last.repeat == repeat and last.blend == cv.blend and last.first + last.count == first and last.context == cv.context) return;
+            if (last.effect == 0 and !last.custom and !last.indexed and last.z == cv.z + cv.z_bias and last.view.id == view.id and last.repeat == repeat and last.blend == cv.blend and last.first + last.count == first and last.context == cv.context) return;
         }
         cv.cmds.append(alloc, .{ .z = cv.z + cv.z_bias, .seq = cv.seq, .view = view, .repeat = repeat, .blend = cv.blend, .first = first, .count = 0, .context = cv.context, .item_first = @intCast(cv.items.items.len) }) catch @panic("oom");
         cv.seq += 1;
@@ -272,6 +308,25 @@ pub const Canvas = struct {
         @memcpy(p[0..@min(params.len, 8)], params[0..@min(params.len, 8)]);
         cv.fx_params.append(alloc, p) catch @panic("oom");
         cv.cmds.append(alloc, .{ .z = cv.z + cv.z_bias, .seq = cv.seq, .view = white_tex.view, .repeat = .clamp, .blend = .alpha, .first = @intCast(cv.fx_params.items.len - 1), .count = 0, .effect = @intCast(id + 1), .context = cv.context }) catch @panic("oom");
+        cv.seq += 1;
+    }
+
+    /// A draw made by code outside the canvas, at this point of the draw order (`z` and the order of the calls, like a
+    /// sprite). `c.bounds` is in the canvas's coordinates before `cv.xf`: it is kept as its box after it. The draw runs
+    /// once for every output of the pass that shows this canvas, and skips itself when `CustomEnv.view` does not touch
+    /// its bounds.
+    pub fn custom(cv: *Canvas, draw: Custom) void {
+        var d = draw;
+        const corners = [4]Vec2{ cv.xf.apply(draw.bounds.pos), cv.xf.apply(v2(draw.bounds.pos.x + draw.bounds.size.x, draw.bounds.pos.y)), cv.xf.apply(v2(draw.bounds.pos.x, draw.bounds.pos.y + draw.bounds.size.y)), cv.xf.apply(draw.bounds.pos.add(draw.bounds.size)) };
+        var lo = corners[0];
+        var hi = corners[0];
+        for (corners[1..]) |p| {
+            lo = v2(@min(lo.x, p.x), @min(lo.y, p.y));
+            hi = v2(@max(hi.x, p.x), @max(hi.y, p.y));
+        }
+        d.bounds = .{ .pos = lo, .size = hi.sub(lo) };
+        cv.customs.append(alloc, d) catch @panic("oom");
+        cv.cmds.append(alloc, .{ .z = cv.z + cv.z_bias, .seq = cv.seq, .view = white_tex.view, .repeat = .clamp, .blend = .alpha, .first = @intCast(cv.customs.items.len - 1), .count = 0, .context = cv.context, .custom = true }) catch @panic("oom");
         cv.seq += 1;
     }
 
@@ -988,6 +1043,7 @@ fn invalidatePipelines() void {
     fsr2.invalidate();
     smaa.invalidate();
     lights2d.invalidate();
+    particles2d.invalidate();
     if (fsr2_resample_pipe.id != 0) {
         sg.destroyPipeline(fsr2_resample_pipe);
         fsr2_resample_pipe = .{};
@@ -1603,6 +1659,8 @@ pub var occluders_context: std.ArrayList(Rect) = .empty;
 pub var time: f32 = 0;
 /// Seconds since the last frame, set by the app loop (a fixed step in lockstep runs).
 pub var frame_dt: f32 = 1.0 / 60.0;
+/// Frames begun so far (`beginFrame`).
+pub var frame_count: u64 = 0;
 
 /// The camera of one output: where it looks and which layers it shows.
 pub const OutputView = struct {
@@ -1647,8 +1705,9 @@ pub fn init(src: GraphSource) void {
     }
     origin_top_left = sg.queryFeatures().origin_top_left;
     max_samples = queryMaxSamples();
-    fsr2_on = profile.has3d and sg.queryFeatures().compute and sg.queryLimits().max_storage_image_bindings_per_stage >= 4;
-    pl.has_compute = fsr2_on;
+    const compute_ok = sg.queryFeatures().compute and sg.queryLimits().max_storage_image_bindings_per_stage >= 4;
+    fsr2_on = profile.has3d and compute_ok;
+    pl.has_compute = compute_ok;
     pl.max_samples = max_samples;
     if (!loadGraph(src)) std.process.exit(1);
     for (src.shader_dirs) |dir| hot.addDir(dir);
@@ -2164,6 +2223,7 @@ fn readbackMetal(path: []const u8, bgra: bool) void {
 
 /// Call at the start of a rendered frame: reloads a changed graph file, resizes and clears all canvases.
 pub fn beginFrame() void {
+    frame_count += 1;
     if (!headless) {
         fb_w = if (fixed_size) |f| f[0] else sapp.width();
         fb_h = if (fixed_size) |f| f[1] else sapp.height();
@@ -2204,6 +2264,8 @@ const Batch = struct {
     fx_params: u32 = 0,
     /// `first` and `count` count indices of `frame_indices`, not vertices.
     indexed: bool = false,
+    /// 1 + the index of a custom draw in `Canvas.customs`, else 0.
+    custom: u32 = 0,
 };
 
 var frame_verts: std.ArrayList(Vertex) = .empty;
@@ -2302,6 +2364,24 @@ fn build(cv: *Canvas, view: ?ViewRect, slot: usize, out: *std.ArrayList(Batch), 
     out.clearRetainingCapacity();
     all.clearRetainingCapacity();
     for (cv.cmds.items) |cmd| {
+        if (cmd.custom) {
+            const cu = cv.customs.items[cmd.first];
+            const box = Item{ .x0 = cu.bounds.pos.x, .y0 = cu.bounds.pos.y, .x1 = cu.bounds.pos.x + cu.bounds.size.x, .y1 = cu.bounds.pos.y + cu.bounds.size.y, .vfirst = 0, .vcount = 0 };
+            if (view) |v| {
+                if (!cmd.context) cull_stats.items += 1;
+                if (!v.sees(box)) {
+                    if (!cmd.context) {
+                        cull_stats.culled += 1;
+                        if (slot < pl.max_outputs) cull_stats.culled_by_output[slot] += 1;
+                    }
+                    continue;
+                }
+            }
+            const b: Batch = .{ .custom = cmd.first + 1 };
+            if (!cmd.context) out.append(alloc, b) catch @panic("oom");
+            if (cv.has_ctx) all.append(alloc, b) catch @panic("oom");
+            continue;
+        }
         if (cmd.effect != 0) {
             const b: Batch = .{ .fx = cmd.effect, .fx_params = cmd.first };
             if (!cmd.context) out.append(alloc, b) catch @panic("oom");
@@ -2340,7 +2420,7 @@ fn flatten(cv: *Canvas, out: *std.ArrayList(Batch), all: *std.ArrayList(Batch)) 
 fn addBatch(out: *std.ArrayList(Batch), bidx: u1, cmd: Cmd, first: u32, count: u32) void {
     if (out.items.len > 0) {
         const last = &out.items[out.items.len - 1];
-        if (last.fx == 0 and last.indexed == cmd.indexed and last.pipe_idx == bidx and last.view.id == cmd.view.id and last.repeat == cmd.repeat and last.first + last.count == first) {
+        if (last.fx == 0 and last.custom == 0 and last.indexed == cmd.indexed and last.pipe_idx == bidx and last.view.id == cmd.view.id and last.repeat == cmd.repeat and last.first + last.count == first) {
             last.count += count;
             return;
         }
@@ -2565,6 +2645,17 @@ fn applyBlocks(ed: *const EffectDesc, pass: ?*const pl.PassInfo, f: Fill) void {
 fn drawBatches(list: []const Batch, pipes_for: SpritePipes, xf: [4]f32, rt: ?*const RtStep, g: *const OutGeo, canvas: *const Canvas, world: bool) void {
     var cur: i32 = -1;
     for (list) |b| {
+        if (b.custom != 0) {
+            cur = -1;
+            const cu = &canvas.customs.items[b.custom - 1];
+            const d = pipes_for.dest;
+            const env = CustomEnv{
+                .target = .{ .n = d.n, .fmt = d.fmt, .swapchain = d.swapchain, .samples = d.samples },
+                .xform = xf,
+            };
+            cu.draw(cu.data, &env);
+            continue;
+        }
         if (b.fx != 0) {
             cur = -1;
             const r = rt orelse continue;
@@ -3144,6 +3235,10 @@ pub fn endFrame() void {
     if (frame_indices.items.len > 0) sg.writeBufferTransient(.{ .src = .{ .data = .{ .ptr = frame_indices.items.ptr, .size = frame_indices.items.len * @sizeOf(u32) } }, .dst = .{ .buffer = ibuf }, .size = frame_indices.items.len * @sizeOf(u32) });
     if (frame_verts.items.len > 0) sg.writeBufferTransient(.{ .src = .{ .data = .{ .ptr = frame_verts.items.ptr, .size = frame_verts.items.len * @sizeOf(Vertex) } }, .dst = .{ .buffer = vbuf }, .size = frame_verts.items.len * @sizeOf(Vertex) });
     zpack.end();
+    for (0..max_canvases) |i| {
+        if (!plan.canvas_used[i]) continue;
+        for (canvases[i].customs.items) |cu| if (cu.prepare) |f| f(cu.data);
+    }
 
     const shot = shotPeek();
     const metal_shot = shot != null and is_metal and !editor_mode and fixed_size == null;
