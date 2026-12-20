@@ -1,0 +1,76 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "floor",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 0, 0 } },
+                .MeshRenderer = .{ .mesh = "props/normal_floor.glb", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 2,
+            .name = "hero",
+            .prefab = "prefabs/hero.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 200, 0, 200 } },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "orbit camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 1.2, 8 } },
+                .Camera3D = .{ .fov_deg = 55, .far = 160, .priority = 1 },
+                .ThirdPersonOrbit = .{ .target = 9, .pivot_offset = .{ 0, 0, 0 }, .pitch = 0.6, .distance = 5, .collision_radius = 0.2 },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "first person camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 1.6, 3 } },
+                .Camera3D = .{ .fov_deg = 55, .far = 160, .priority = 2, .enabled = false },
+                .FirstPerson = .{ .target = 9, .eye_offset = .{ 0, 2.7, 9 } },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "plate",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 0.02, 0 }, .scale = .{ 3, 0.04, 2.5 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/roughness_plate.material", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 6,
+            .name = "sun",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot = .{ -0.9763, 0, 0, 0.2164 } },
+                .DirectionalLight = .{ .color = "ffffff", .intensity = 3, .shadow_distance = 60 },
+            },
+        },
+        .{
+            .id = 7,
+            .name = "environment",
+            .components = .{
+                .Environment = .{
+                    .zenith = .{ 0.68820333, 0.76431364, 0.8553662 },
+                    .horizon = .{ 0.7716357, 0.8205323, 0.8762218 },
+                    .ground = .{ 0.5142316, 0.5263194, 0.5532369 },
+                    .sun_size_deg = 0,
+                    .ambient = .sky,
+                    .reflections = true,
+                },
+            },
+        },
+        .{
+            .id = 9,
+            .name = "focus",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 0.8, 0 } },
+            },
+        },
+    },
+}

@@ -740,6 +740,34 @@ compile only (`check-cross`).
 hero3d shows it in `hero3d_smaa.zon` (`--smaa`, `--smaa-preset=<name>`,
 `--smaa-threshold=<f>`, `--no-smaa`, see its README).
 
+### Roughness limiter
+
+A highlight narrower than a pixel flickers when the camera moves: a detailed normal map or a thin curved
+surface turns the normal quickly from one pixel to the next, and the sun's glint lands on a pixel centre in
+one frame and between two in the next. The roughness limiter (specular antialiasing, after Tokuyoshi and
+Kaplanyan) widens the highlight where the normal changes fast: the squared roughness of a pixel grows by
+`2 * amount * (|dN/dx|^2 + |dN/dy|^2)`, at most by `limit`, where `N` is the shading normal after the normal
+map and the derivatives are the pixel quad's. A flat surface, or a smooth one that curves slowly, has no
+change in its normal and keeps its roughness. It costs a few instructions per pixel in the mesh passes. The built-in `pbr` programs have a second compile
+with the limiter in it (`pbr_limiter`, from the same source), which the mesh passes use while the switch is on;
+with it off they use the program a build without the limiter has, so nothing changes. A shader of your own does
+not get it, and neither does the G-buffer that reflections read the roughness cutoff from.
+
+It is a setting of the renderer and not of a scene, so it is in `r3d.render.env` (the same struct as
+`volfog_grid`), not in the `Environment` component, and a scene without an `Environment` has it too:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `roughness_limiter` | `false` | Switches it on. Off draws exactly what a build without it draws. |
+| `roughness_limiter_amount` | `0.25` | 0 to 4. How much the variance of the normal widens the highlight. |
+| `roughness_limiter_limit` | `0.18` | 0 to 1. The most the squared roughness grows by (a roughness of 0.04 rises to 0.43 at most). |
+
+It is off by default so that no existing picture changes. Switch it on at start up
+(`r3d.render.env.roughness_limiter = true;`). It leaves a mirror-smooth flat surface alone, softens the
+sparkle of a rippled shiny floor, and also makes a rippled surface glossier (the widened highlight covers
+more pixels), so a floor made for sparkle looks different with it on. hero3d shows it with `--roughness-limiter`
+(`--roughness-amount=<f>`, `--roughness-limit=<f>`).
+
 ### Quality settings
 
 A game or a settings menu picks the antialiasing and the upscaling by name, in one call each. The
@@ -2545,6 +2573,7 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-hero3d-shadow` | The sun's cascaded shadows and a spot light's shadow in screenshots: the ground in a plank's shadow is darker with shadows on than off, a patch beside it is not. Needs a window and a GPU. |
 | `test-hero3d-sky` | Colours are sRGB as written: a white floor under a uniform sky, a sun, a point light and a spot light has the radiance of the colour converted to linear, read from the HDR target (the graph copies it to the window with no tonemap). Needs a window and a GPU. |
 | `test-hero3d-material` | Materials on `builtin:cube` mean what they say: a smooth metal cube takes the colour of the sky and none of the sun, a matte cube shows the sun, a rough metal cube is blurred, an emissive colour glows, and a cube without a material looks as it always did. Needs a window and a GPU. |
+| `test-hero3d-roughness` | The roughness limiter, on a rippled shiny metal floor seen from above with a camera that moves a millimetre a frame and no TAA: with it on, the share of floor pixels that jump 24 levels between two frames (sparkles) falls at least 10 times and the largest change of a 16 x 16 block between two frames at least 1.3 times; a flat plate of the same metal is not changed by it while the floor is; amount 0 draws what it draws off. Needs a window and a GPU. |
 | `test-hero3d-fx` | Ambient occlusion darkens the foot of a wall and not open floor, and fog moves a far block to its colour and leaves a near one, in screenshots. Needs a window and a GPU. |
 | `test-hero3d-aa` | MSAA and FXAA soften the edges of a block in screenshots, and the editor's target preview follows the FXAA switch. Needs a window and a GPU. |
 | `test-hero3d-taa` | Temporal antialiasing softens the edges of a block and leaves no ghost of a block that moved, the velocity view shows its motion, and the render scale keeps the window size and softens at 1.5. Needs a window and a GPU. |
