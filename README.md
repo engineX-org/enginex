@@ -2132,8 +2132,8 @@ A skinned mesh and a blended primitive are never in the field.
 | `sdfgi_bounce_feedback` | 0.5 | 0 to 4: how much of the light that reaches a surface bounces on. 1 is the physical value |
 | `sdfgi_energy` | 1 | Scales the light the probes give |
 | `sdfgi_normal_bias` | 2.5 | Cells a lit point moves along its normal before the probes are read. Voxels are up to a cell thicker than the mesh, so less than 2 lets light in from behind a wall |
-| `sdfgi_probe_updates` | 4096 | Probes per cascade and frame that are traced again, until the cascade settles. At or above the number of probes (3072) every probe moves a step each frame; less makes groups of them move in turn |
-| `sdfgi_warmup_sweeps` | 32 | Rounds of bounce, trace and integration that a cascade starting from nothing runs in its first frame. 0 spreads the work over later frames, and the light climbs and flickers while it does |
+| `sdfgi_probe_ray_count` | 16 | Rays per probe and frame of the finest cascade, 1 to 64 (rounded down to a power of two); the next cascade has a quarter as many and the others 4, so 28 rays per probe position at the default. Every probe of every cascade is traced in every frame, so this is the cost, whatever changes. A probe shows the average of its last 24 frames of rays (384 at 16): fewer rays are noisier, they do not make the light follow a change more slowly |
+| `sdfgi_warmup_sweeps` | 48 | Rounds of bounce, trace and integration that a cascade starting from nothing runs in its first frame; each puts a frame of rays into one of the 24 history slots, so under 24 leaves slots equal. 0 spreads the work over later frames, and the light climbs and flickers while it does |
 
 **How it works.** All of it is compute shaders; every volume is a 2D image of its slices side by side, because
 sokol's Vulkan backend rejects 3D storage image views.
@@ -2148,10 +2148,15 @@ sokol's Vulkan backend rejects 3D storage image views.
 4. Probes sit 6 cells apart, 1.2 m at the finest cascade, half a spacing off the world's axes so that a floor or a
    wall at a round number does not run through a row of them. A probe at or inside a surface is pushed out of it along
    the gradient of the field, or along the nearest axis when it is inside a solid (by at most half a spacing), and left
-   out when that does not work. Each traces 8 x 8 directions through the fields and takes `blend` (a fifth) of the new result, every probe
-   in every frame, so light that goes away fades like 0.8 to the n after n frames, also with the light that bounces
-   back, and the whole room fades together. The directions keep the same offsets while the light fades, so the
-   estimates do not jump from frame to frame; once it has settled, new offsets are averaged in over 48 more frames. It integrates an irradiance map from the radiance it keeps.
+   out when that does not work. Every probe of every cascade traces `sdfgi_probe_ray_count` rays in every frame and
+   adds what they found, as spherical harmonics of order 2 (9 texels), to a ring of 24 slots; the rays of slot s are
+   the directions s, s + 24, s + 48 ... of a spiral over the sphere that starts at an angle of its own for each probe,
+   so that the 24 slots together cover it evenly. The probe shows the average of its slots: an irradiance map from the
+   harmonics and a radiance map for rough reflections. Because the rays of a slot are always the same, a light that
+   does not change gives the same slots in every frame and the picture does not move at all (0.0000 levels measured),
+   and one that does change moves the average one slot a frame, in steps of the same size, whatever lights, meshes
+   or camera do. A blend of 0.2 of the average into what the probe showed in the last frame (a second copy of the nine
+   texels, ping-ponged) turns a change that arrives everywhere at once into a fade with steps that shrink.
 5. For every cell of a cascade, a pass marches through the distance field to each of the 8 probes of the cube the cell
    is in and stores how much of the way is clear (8 values of 5 bits in one texel of the probe image). It runs when
    the field changes.
@@ -2162,18 +2167,19 @@ sokol's Vulkan backend rejects 3D storage image views.
    maps.
 
 **Warm-up.** A cascade that starts from nothing (the first frame with SDFGI on, `resetHistory`, a camera cut, a jump of
-the camera farther than the grid is wide) runs `sdfgi_warmup_sweeps` rounds in its first frame, the first half taking
-half of each result and the rest averaging, so the light is settled when it first shows: no climb from black and no
-flicker. A slab of new cells that a moving camera uncovers does the same for its new probes only. The first frame
-costs more (see below); a game can switch SDFGI on behind a loading screen. With 0 the cascades converge over the
-following frames.
+the camera farther than the grid is wide) runs `sdfgi_warmup_sweeps` rounds in its first frame, each putting one frame
+of rays into a slot, and shows the result at once: no climb from black and no flicker. A slab of new cells that a
+moving camera uncovers does the same for its new probes (12 rounds at most), and a cascade whose voxels changed (a static
+mesh that moved or was switched on, a lamp) puts 24 rounds of rays into its slots in the frame, after 8 rounds that let the
+bounce of the new light settle, so that its slots hold the new light together, and the picture fades to it from the old. The first frame costs more (see below); a game can
+switch SDFGI on behind a loading screen. With 0 the cascades converge over the following frames.
 
-**Settling.** A cascade whose cells and lights have not changed for 200 sweeps over its probes (the last 48 of them
-averaged, so the picture it keeps is not the aliasing of one set of directions) is left alone: no tracing, no bounce pass, no
-irradiance pass, and with every cascade settled the stage runs nothing. A mesh that changed, was moved, or an
-uncovered slab resets the cascades whose cells it touches and no others; a changed light, sun or sky resets all of
-them. A static mesh that moves every frame therefore keeps its cascades busy: make it `.dynamic`. Skinned meshes are
-never static, so a character does not wake the probes.
+**Constant cost.** SDFGI does the same work in every frame: it traces the rays, adds them to the history, integrates the
+probes, and computes the direct light and the bounce of a quarter of the voxels (slabs of the grid, in turn), whether
+the lights, the sun and the sky change or not. A point light that moves in every frame, a flickering lamp or a turning
+sun costs what a still room costs (see the table below). Only a change of the voxels (a static mesh that moves, appears or
+goes) and a moved grid cost more in their frame: they voxelise, flood and run the rounds of the warm-up for the cascades
+they touch.
 
 **Falls back.** OpenGL 4.1 on macOS has no compute shaders: `gfx.setSdfgi(true)` fails with `error.Unavailable`, the
 stage is skipped with a `gfx: warning:` that names the reason, and the meshes keep the sky's ambient light (and SSIL or
@@ -2189,39 +2195,52 @@ SSAO where the graph has them). A graph the device cannot run is never half run.
   so a small bright light close to a surface (a lamp 0.5 m from a wall) lights a wide, soft patch, not a sharp one, and
   a surface lit only by something at its own height is lit less than it should be. Make a lamp that has to light its
   surroundings sharply a real light.
-- A cascade has 3072 probes, so a sweep of them takes 1 frame at the default budget; a changed light fades within
-  about 60 frames, and a room settles in about 200, at a GPU cost of about 12 ms a frame while it does. With a budget of
-  256 a cascade needs 2400 frames to settle.
-- Between two frames no 16 x 16 pixel block of the picture changes by more than a third of the change a lamp makes (31
-  levels in the first frame of a lamp switching on, 10 switching off), and the changes only shrink. Godot gives a lamp as
-  a light at once and fades only its bounce, 0.1 to 0.4 levels a frame; a lamp here is a mesh, so all of its light fades in.
+- A light that changes reaches the picture over the 24 frames of the history, and the direct light of the voxels
+  4 frames later (a point light that moves is followed with a lag of about half a second). A mesh that goes out is
+  different: it changes the voxels, the slots are filled at once and the light fades in about 20 frames.
+- Between two frames no 16 x 16 pixel block of the picture changes by more than a quarter of the change a lamp makes (29
+  levels in the first frame of a lamp switching on, 12 switching off), and the changes only shrink. A point light that
+  moves in every frame gives at most 4 levels (Godot 4.6.3 with the same light: 13.6, almost all of it the light's own
+  direct light on the surfaces it passes). Godot gives a lamp as a light at once and fades only its bounce; a lamp here
+  is a mesh, so all of its light fades in.
+- A mesh that gives off light is a few cells of voxels, and a few cells of it are bigger than the mesh: a 0.4 m lamp
+  at 0.2 m cells (two cells) gives about 49% more bounce than its surface should, the same lamp at 0.1 m cells (four
+  cells) 23%; a lamp of 1 m at 0.2 m cells (five cells) is within 2%. A lamp that has to be exact is a real light, or has cells under it of at
+  most a fifth of its size.
 - The finest cascade reaches 9.6 m from the camera, and its probes cover 8 m of it; what is farther is lit by the next
   cascade, with cells twice the size.
 - Moving a static mesh each frame bakes its cells and resets its cascades each frame; make it `.dynamic`.
 
-**Cost and memory.** hero3d on the Mac (ReleaseFast, 1280 x 900, 4x MSAA; `--unthrottled --no-vsync`, 600 frames, mean of 3
-runs after 2 warm-ups), GPU time per frame, in the room of `--sdfgi` (the baseline is the same room with `hero3d.zon`):
+**Cost and memory.** hero3d on the Mac (an M4 Pro, ReleaseFast, 1280 x 900, 4x MSAA; `--unthrottled --no-vsync`, 600
+frames after 120, 5 runs of each line taken in turn, the first 2 dropped, mean of the other 3), GPU time per frame in
+the room of `--sdfgi`, on a quiet machine. The timer counts in steps of 0.26 ms, so a median is one of those, and the
+mean tells more:
 
-| Graph | GPU ms | Over the graph with the Environment off |
-|---|---|---|
-| stage in the graph, `Environment.sdfgi` off (`--sdfgi-off`) | 2.03 | 0 |
-| `sdfgi` on, 2048 probes per cascade and frame (`--sdfgi`) | 4.04 | +2.0 |
-| `sdfgi` on, 256 probes (`--sdfgi-updates=256`) | 5.43 | +3.4 (does not settle in 600 frames) |
-| `sdfgi` on, 64 probes (`--sdfgi-updates=64`) | 5.15 | +3.1 (does not settle in 600 frames) |
-| `sdfgi` on, 2048 probes, the camera turning (`--spin`) | 4.45 | +2.4 (noisy run) |
+| Graph | Median ms | Mean ms | Over the same view with `Environment.sdfgi` off (median / mean) |
+|---|---|---|---|
+| stage in the graph, `sdfgi` off (`--sdfgi-off`) | 1.77 | 1.96 | 0 |
+| on, lights still (`--sdfgi`) | 6.03 | 5.88 | +4.3 / +3.9 |
+| on, a point light moving in every frame (`--sdfgi-moving-light`) | 6.55 | 6.01 | +4.8 / +4.1 (+0.5 / +0.1 over still) |
+| on, the camera jumped 300 m into the closed box (`--sdfgi-teleport`; off in the same view: 1.64 / 1.93) | 5.51 | 5.31 | +3.9 / +3.4 |
 
-The first frame with SDFGI on voxelises and builds everything, 65 ms of GPU time here, and the warm-up adds 30 ms at the
-default 32 rounds, measured over the first frames of `--sdfgi --sdfgi-warmup=<n> --warmup=0`. A camera that walks at 5 m/s
-(`--walk`, one grid step every 0.24 s) costs a median of 3.0 ms against 3.8 ms for a still camera; the frame that moves
-the grid costs up to 23 ms (31 ms with `--sdfgi-warmup=0`, which also leaves the new probes to settle over 200 frames at
-+12 ms).
+The cost does not depend on the light. About 2.1 ms of the +3.9 are the lookups that every lit pixel makes in the probes
+(8 probes with the visibility of the cells around the point, in 1 or 2 cascades), which are the whole cost of a room
+that settled in the build before this one (3.9 ms against 1.8 for the same room, measured the same way). The rest, about
+1.9 ms, is the work that used to stop: 28 rays for each probe position (16, 4, 4 and 4 for the four cascades) with their
+history, the integration of the 12 288 probes, and the direct light and the bounce of a quarter of the voxels (a few
+tenths of a millisecond for the last two). That build cost about 12 ms more than a room at rest for as long as any light
+changed. On a machine that is busy with other work the GPU time of the lines without SDFGI grows (3.6 to 3.9 ms measured
+while other builds ran) and the difference shrinks to about +2.0 ms, because the timer then also counts waiting.
 
-The 600 frames include the first 100 or so in which the cascades settle; after that the stage costs the lookup in every
-mesh pixel alone.
+The first frame with SDFGI on voxelises and builds everything and runs the warm-up, 113 ms of GPU time here. A camera
+that walks at 5 m/s (`--walk`, one grid step every 0.24 s) has a median of 5.0 ms against 1.8 with SDFGI off; the frame
+that moves a grid costs up to 26 ms (voxels, distance field and the rounds that fill the history of its new probes).
 
 Memory at 4 cascades, 96 x 72 x 96 cells: 6 RGBA16F volumes of 5.5 MB per cascade (albedo, normal, emission, distance
-field, direct light, light) = 33 MB a cascade, 133 MB in all, the two jump flooding images 11 MB and the probe image 47 MB
-(radiance and irradiance tiles and the visibility of the cells) and the trace image 10 MB, 201 MB in all. `sdfgi_cascades` and the cell count (`cells` in `r3d/sdfgi.zig`) set it.
+field, direct light, light) = 33 MB a cascade, 133 MB in all, the two jump flooding images 11 MB, the probe image 47 MB
+(radiance and irradiance tiles and the visibility of the cells), and the history of the probes: 24 slots of 9 texels per
+probe, 21.2 MB, with the two copies of what the probes showed, 1.8 MB: 214 MB in all (`r3d.render.sdfgiMemoryBytes()`).
+`sdfgi_cascades` and the cell count (`cells` in `r3d/sdfgi.zig`) set it.
 
 A graph that does not add the stage pays nothing; the stage off in the graph, or `Environment.sdfgi` off, runs none of
 its passes.

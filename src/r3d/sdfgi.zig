@@ -95,6 +95,8 @@ const cell_slices: u32 = 4;
 const warm_grace: u32 = 6;
 /// Rounds that write the first slot again and again before the slots are filled, for a cascade whose voxels changed.
 const bounce_rounds: u32 = 8;
+/// Rounds that fill the history of the new probes of a moved grid; the frames after refresh the other slots.
+const scroll_rounds: u32 = 12;
 /// Grids whose middle is no farther than this many cells from the camera stay put.
 const scroll_slack: i32 = probe_spacing / 2;
 
@@ -1081,9 +1083,12 @@ pub fn run(r: Run) bool {
     // The light of new voxels takes a few bounces to reach the probes and come back, and a slot that is written before it
     // has would keep the old bounce until the frames refresh it: the first rounds write the first slot over and over.
     var lead: u32 = 0;
+    // The rounds of a cascade that only moved leave the voxels' light alone.
+    var bounce = false;
     for (0..ncas) |ci| {
         const c = &s.casc[ci];
         if (c.changed and !c.warm and !c.scrolled) lead = bounce_rounds;
+        if (c.warm or c.changed) bounce = true;
     }
     for (0..ncas) |ci| {
         const c = &s.casc[ci];
@@ -1091,7 +1096,7 @@ pub fn run(r: Run) bool {
             need[ci] = @max(wanted, 1);
         } else if (c.scrolled) {
             // New probes of a slab take the light the voxels already have, which takes only a few rounds.
-            need[ci] = @max(@min(wanted, history_slots), 1);
+            need[ci] = @max(@min(wanted, scroll_rounds), 1);
         } else if (c.changed) {
             need[ci] = history_slots;
         }
@@ -1102,10 +1107,15 @@ pub fn run(r: Run) bool {
     p.cfg = .{ feedback, @floatFromInt(slabs), display_blend, if (e.sdfgi_read_sky_light) 1 else 0 };
     var it: u32 = 0;
     while (it < rounds) : (it += 1) {
-        for (0..ncas) |ci| p.casq[ci] = .{ if (it < need[ci]) 1 else 0, 1, if (it == 0 and (s.casc[ci].warm or s.casc[ci].scrolled)) 1 else 0, 0 };
+        for (0..ncas) |ci| {
+            const c = &s.casc[ci];
+            // A cascade that only moved has new probes to fill, and the others are as they were.
+            const only_new: f32 = if (c.scrolled and !c.warm and !c.changed) 1 else 0;
+            p.casq[ci] = .{ if (it < need[ci]) 1 else 0, 1, if (it == 0 and (c.warm or c.scrolled)) 1 else 0, only_new };
+        }
         p.ring = .{ @floatFromInt(rays), 1, @floatFromInt(@max(it, lead) - lead), history_slots };
         p.cfg[1] = @floatFromInt(d.z);
-        if (it > 0 and feedback > 0) passCombine(s, &p, d, d.z * nc);
+        if (it > 0 and feedback > 0 and bounce) passCombine(s, &p, d, d.z * nc);
         passTrace(s, &p, pg, r.sky, ncas, rays);
         passIrradiance(s, &p, pg, ncas);
     }

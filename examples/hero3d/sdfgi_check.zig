@@ -15,9 +15,10 @@
 //!   frame to the next.
 //! - Modes: a dynamic crate changes nothing, the same crate as a static mesh lights its surroundings, moved it takes
 //!   that light with it, and a crate that is `.disabled` is lit as without SDFGI.
-//! - Settling: the probes of a cascade stop being traced when nothing in it changed. A static mesh moving every frame 60 m
-//!   away, in the coarsest cascade only, leaves the picture of the room unchanged; a lamp put out leaves less than a tenth
-//!   of its bounce on the far wall 60 frames later.
+//! - Constant cost: the probes are traced in every frame, and a settled picture does not move at all. A static mesh moving
+//!   every frame 60 m away, in the coarsest cascade only, leaves the picture of the room unchanged; a lamp put out leaves
+//!   less than a tenth of its light on the far wall 60 frames later; a point light that moves in every frame moves the
+//!   picture by block steps no larger than Godot's.
 //! - Occlusion: the cells around a point say which probes see it, so a wall hides the light of a lamp behind it, the
 //!   lamp lights the wall in a smooth pool (no rectangle of probes) and a corner stays dark but not black.
 //! - Resets: `resetHistory` and a camera cut drop what the probes know, and it comes back.
@@ -1091,15 +1092,17 @@ pub const Check = struct {
     }
 };
 
-/// The closed box: albedo of its walls, the lamp's radiance and its surface, the surface of the six walls inside.
+/// The closed box: albedo of its walls (the material's, per colour channel), the lamp's radiance and its surface (a cube of
+/// 1 m, five cells: a lamp of two cells gives 49% more bounce than its surface should, one of four cells 23%, see the README),
+/// the surface of the six walls inside.
 const box_albedo = [3]f32{ 0.5, 0.483333, 0.466667 };
 const box_lamp_radiance: f32 = 5;
 const box_lamp_area: f32 = 6 * 1.0 * 1.0;
 const box_wall_area: f32 = 6 * 4 * 4;
 /// The wall is not uniformly lit (corners are darker, the wall behind the lamp brighter), so the region mean is only
-/// within this share of the mean over all the walls.
+/// within this share of the mean over all the walls (measured: 3% under).
 const box_tol: f32 = 0.10;
-/// Radiance of the box wall in the lamp's light alone, at least (the closed form gives 0.085 and the voxels a little more).
+/// Radiance of the box wall in the lamp's light alone, at least (0.14 measured).
 const min_box_direct: f32 = 0.04;
 /// The far wall varies by 0.35% with probes 1.6 m apart (0.20% with probes 0.8 m apart, bound 0.30% then).
 const max_blotch: f32 = 0.4;
@@ -1133,11 +1136,11 @@ const max_far: f32 = 0.0005;
 /// Godot's shares times 0.9, for the five places of `joints` in the check.
 const min_joint = [_]f32{ 0.83, 0.75, 0.61, 0.85, 0.66 };
 /// The largest change of a 16 x 16 block between two frames. Godot 4.6.3 in the same room (tools/godot-sdfgi, `series=`):
-/// after the first frame 108 at start (this code: 0), 214 walking at 5 m/s (this code: 199, almost all of it the motion of
+/// after the first frame 108 at start (this code: 1), 214 walking at 5 m/s (this code: 203, almost all of it the motion of
 /// the camera, bound at Godot's plus 20%). For a lamp Godot's numbers do not compare: its light is a real light that
 /// lights the room at once, and only its bounce fades (steps of 0.1 to 0.4); here the lamp is a mesh that gives off light
-/// and everything it does to the room fades in, from 31 levels in the first frame (a fifth of the change) down. The bound
-/// is what this code measures plus a margin, and the steps may not grow (see `max_step_growth`).
+/// and everything it does to the room fades in, from 30 levels in the first frame (a fifth of the change) down; switching
+/// off, 13. The bound is what this code measures plus a margin, and the steps may not grow (see `max_step_growth`).
 const max_block_start: f32 = 10;
 const max_block_lamp: f32 = 40;
 const max_block_walk: f32 = 257;
@@ -1155,7 +1158,7 @@ const max_ssil_change: f32 = 1;
 const max_step_growth: f32 = 1.25;
 /// The first frame with SDFGI on is within this many levels (mean over the picture) of the settled one, and no two
 /// frames after it differ by more than the second.
-/// Measured: the first frame 5.9 (room) and 5.2 (teleport) levels from the settled one, the largest step 1.4; the code
+/// Measured: the first frame 3.5 (room) and 1.5 (teleport) levels from the settled one, the largest step 0.1; the code
 /// without the warm-up gives 44 and 29, and 15 and 14.
 const max_first_gap: f32 = 8;
 const max_warm_step: f32 = 2;
