@@ -1,0 +1,36 @@
+// hero3d.zon with SDFGI (`--sdfgi`): the `sdfgi` stage before the opaque pass voxelises the static meshes and traces
+// probes through their distance fields, and the opaque and transparent passes read the probes for their ambient light.
+// A scene whose Environment has `sdfgi` off, or a stage that is off in the editor, lights as hero3d.zon does.
+// The 3D pipeline of the hero3d example: shadow atlases, depth prepass, light binning, lit opaque
+// and blended meshes into a 4x multisampled HDR target, then the tonemap into an LDR target and
+// FXAA (off) onto the window.
+.{
+    .layers = .{.{ .name = "hud" }},
+    .targets = .{
+        .{ .name = "sun_shadow", .format = .depth, .size = .{ 4096, 4096 }, .clear = .{ 1, 0, 0, 0 }, .note = "Four cascades of the sun, a 2 x 2 atlas." },
+        .{ .name = "spot_shadow", .format = .depth, .size = .{ 2048, 2048 }, .clear = .{ 1, 0, 0, 0 }, .note = "Shadow maps of up to four spot lights, a 2 x 2 atlas." },
+        .{ .name = "point_shadow", .format = .depth, .size = .{ 3072, 2048 }, .clear = .{ 1, 0, 0, 0 }, .note = "Six faces of up to four point lights, a 6 x 4 grid of 512 texel tiles." },
+        .{ .name = "depth", .format = .depth, .samples = 4, .clear = .{ 1, 0, 0, 0 }, .note = "Multisampled like hdr. A depth buffer is not resolved: nothing reads it." },
+        .{ .name = "depth_ao", .format = .depth, .clear = .{ 1, 0, 0, 0 }, .note = "A single-sample copy of the scene depth for ambient occlusion: the multisampled one cannot be read." },
+        .{ .name = "ao_raw", .format = .r8, .scale = 0.5, .clear = .{ 1, 1, 1, 1 }, .note = "Occlusion before the blur, at half size." },
+        .{ .name = "ao", .format = .r8, .scale = 0.5, .clear = .{ 1, 1, 1, 1 }, .note = "Ambient occlusion, 1 where nothing is occluded. The opaque pass multiplies it into the ambient light." },
+        .{ .name = "hdr", .format = .rgba16f, .samples = 4, .clear = .{ 0.05, 0.07, 0.11, 1 }, .note = "4x multisampled. The tonemap reads the resolved image." },
+        .{ .name = "ldr", .note = "The tonemapped, sRGB encoded image that FXAA reads." },
+    },
+    .passes = .{
+        .{ .name = "sun_shadow", .kind = .{ .scene3d = .{ .stage = .sun_shadow, .depth = "sun_shadow" } } },
+        .{ .name = "spot_shadows", .kind = .{ .scene3d = .{ .stage = .spot_shadows, .depth = "spot_shadow" } } },
+        .{ .name = "point_shadows", .kind = .{ .scene3d = .{ .stage = .point_shadows, .depth = "point_shadow" } } },
+        .{ .name = "depth_prepass", .kind = .{ .scene3d = .{ .stage = .depth_prepass, .depth = "depth" } } },
+        .{ .name = "ssao_depth", .note = "Depth again into the single-sample target: this prepass is the price of ambient occlusion with MSAA.", .kind = .{ .scene3d = .{ .stage = .depth_prepass, .depth = "depth_ao" } } },
+        .{ .name = "ssao", .kind = .{ .fullscreen = .{ .material = "materials/ssao.material", .inputs = .{.{ .slot = "depth", .target = "depth_ao" }}, .target = "ao_raw" } } },
+        .{ .name = "ssao_blur", .kind = .{ .fullscreen = .{ .material = "materials/ssao_blur.material", .inputs = .{ .{ .slot = "ao", .target = "ao_raw" }, .{ .slot = "scene_depth", .target = "depth_ao" } }, .target = "ao" } } },
+        .{ .name = "light_binning", .kind = .{ .scene3d = .{ .stage = .light_binning } } },
+        .{ .name = "sdfgi", .note = "Signed distance field global illumination: bounce light and rough reflections from the static meshes, at any distance and off screen. Needs compute shaders.", .kind = .{ .scene3d = .{ .stage = .sdfgi } } },
+        .{ .name = "opaque", .kind = .{ .scene3d = .{ .stage = .opaque_pass, .color = "hdr", .depth = "depth", .reads = .{ "sun_shadow", "spot_shadow", "point_shadow", "ao" }, .material = "materials/pbr.material", .skinned_material = "materials/pbr_skinned.material" } } },
+        .{ .name = "sky", .note = "The Environment's sky where no mesh is, and its ambient light and reflections for the meshes. Nothing without an Environment.", .kind = .{ .scene3d = .{ .stage = .sky, .color = "hdr", .depth = "depth" } } },
+        .{ .name = "transparent", .kind = .{ .scene3d = .{ .stage = .transparent_pass, .color = "hdr", .depth = "depth", .reads = .{ "sun_shadow", "spot_shadow", "point_shadow" }, .material = "materials/pbr.material", .skinned_material = "materials/pbr_skinned.material" } } },
+        .{ .name = "tonemap", .kind = .{ .fullscreen = .{ .material = "materials/tonemap.material", .inputs = .{.{ .slot = "hdr", .target = "hdr" }}, .target = "ldr" } } },
+        .{ .name = "fxaa", .enabled = false, .note = "Off: the pass copies ldr to the window. FXAA works on the tonemapped image, so it sits after the tonemap.", .kind = .{ .present = .{ .effect = "fxaa", .inputs = .{.{ .slot = "src", .target = "ldr" }}, .layers = .{"hud"} } } },
+    },
+}
