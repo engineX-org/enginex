@@ -96,7 +96,7 @@ layout(binding=3) uniform fs_material {
     float occlusion;       // @range 0 1
 };
 layout(binding=4) uniform ssr_g_draw {
-    vec4 draw;             // alpha cutoff (<0: opaque), 0, 0, 0
+    vec4 draw;             // alpha cutoff (<0: opaque), 0, 0, share drawn in a fade (0: all)
 };
 layout(binding=0) uniform texture2D base_tex;
 layout(binding=1) uniform texture2D normal_tex;
@@ -151,7 +151,17 @@ float vf_transmittance(vec2 uv, float depth) {
     return mix(1.0, v, clamp(t / half_cell, 0.0, 1.0));
 }
 
+// The 8 x 8 ordered dither of a fade: a threshold in (0, 1) for the pixel at `p` (`distance.zig`).
+float fade_threshold(vec2 p) {
+    ivec2 i = ivec2(p) & 7;
+    int x = i.x ^ i.y;
+    int y = i.y;
+    int b = ((y & 1) << 5) | ((x & 1) << 4) | ((y & 2) << 2) | ((x & 2) << 1) | ((y & 4) >> 1) | ((x & 4) >> 2);
+    return (float(b) + 0.5) / 64.0;
+}
+
 void main() {
+    if (draw.w > 0.0 && draw.w <= fade_threshold(gl_FragCoord.xy)) discard;
     vec4 bc = texture(sampler2D(base_tex, smp), v_uv) * base_color;
     if (draw.x >= 0.0 && bc.a < draw.x) discard;
     vec3 orm = texture(sampler2D(orm_tex, smp), v_uv).rgb;

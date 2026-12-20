@@ -10,6 +10,7 @@ const camera3d = @import("camera3d.zig");
 const environment = @import("environment.zig");
 const volfog = @import("volfog.zig");
 const ecs = @import("../ecs/ecs.zig");
+const distance = @import("distance.zig");
 
 pub const Transform3D = tr.Transform3D;
 pub const Animator = anim.Animator;
@@ -18,6 +19,7 @@ pub const PointLight = lights.PointLight;
 pub const SpotLight = lights.SpotLight;
 pub const Environment = environment.Environment;
 pub const FogVolume = volfog.FogVolume;
+pub const FadeMode = distance.FadeMode;
 pub const Camera3D = camera3d.Camera3D;
 pub const ThirdPersonOrbit = camera3d.ThirdPersonOrbit;
 pub const FirstPerson = camera3d.FirstPerson;
@@ -48,6 +50,24 @@ pub const MeshRenderer = struct {
     visible: bool = true,
     cast_shadows: bool = true,
     gi_mode: GiMode = .static,
+    /// Draw distance, in metres from the camera to the centre of the mesh's bounds. The mesh is drawn from
+    /// `visibility_range_begin` up to `visibility_range_end`; 0 means no limit on that side. The camera's
+    /// `far` plane still applies.
+    visibility_range_begin: f32 = 0,
+    /// With a fade mode: the mesh fades in over this many metres past `begin`. With `.disabled`: a hidden mesh
+    /// is shown only this far inside the range, and a shown one stays this far outside it.
+    visibility_range_begin_margin: f32 = 0,
+    visibility_range_end: f32 = 0,
+    /// With a fade mode: the mesh fades out over this many metres before `end`. With `.disabled`: as for the begin.
+    visibility_range_end_margin: f32 = 0,
+    visibility_range_fade_mode: FadeMode = .disabled,
+    /// The mesh whose range this one follows, when that mesh has the `.dependencies` fade mode: this mesh is
+    /// drawn as far as the parent's fade leaves room for it. Empty is no parent.
+    visibility_parent: ecs.Entity = ecs.Entity.null_entity,
+    /// Past this distance the mesh casts no shadow (it is still drawn); 0 is no limit. The shadow fades out
+    /// over `shadow_distance_margin` metres before the distance, so it does not pop.
+    shadow_distance: f32 = 0,
+    shadow_distance_margin: f32 = 2,
     rt: Runtime = .{},
 
     pub const scene_skip = .{"rt"};
@@ -62,6 +82,8 @@ pub const MeshRenderer = struct {
         /// Registry index of the override material, or 0xffff.
         material: u16 = 0xffff,
         failed: bool = false,
+        /// Hysteresis of a mesh with a margin and no fade (see `distance.Shown`).
+        shown: distance.Shown = .unknown,
     };
 };
 

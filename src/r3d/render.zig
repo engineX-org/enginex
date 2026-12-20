@@ -31,6 +31,7 @@ const lights_mod = @import("lights.zig");
 const cluster = @import("cluster.zig");
 const shadow = @import("shadow.zig");
 const comps = @import("components.zig");
+const distance = @import("distance.zig");
 const envm = @import("environment.zig");
 const ibl = @import("ibl.zig");
 const volfog = @import("volfog.zig");
@@ -101,6 +102,10 @@ pub const Stats = struct {
     point_lights: u32 = 0,
     point_faces: u32 = 0,
     point_draws: u32 = 0,
+    /// Meshes the draw distance kept out of the view, meshes in the middle of a fade, and meshes whose shadow it dropped.
+    range_culled: u32 = 0,
+    faded: u32 = 0,
+    shadow_culled: u32 = 0,
 };
 pub var stats: Stats = .{};
 /// The counters of the last finished frame (`stats` restarts when a frame is built).
@@ -127,6 +132,8 @@ const Item = struct {
     prev: u32 = 0,
     /// The mesh's `gi_mode` is `.disabled`: it takes no SDFGI light.
     gi_off: bool = false,
+    /// How much of the mesh is drawn: below 1 the pixel shaders dither it (see `distance.zig`).
+    fade: f32 = 1,
 };
 
 const Batch = struct {
@@ -162,6 +169,9 @@ const EntityDraw = struct {
     /// The world matrix of the last frame this entity was drawn (this frame's when it is new).
     prev_world: Mat4 = Mat4.identity,
     gi_off: bool = false,
+    /// The weights of `distance.zig` for the camera and for the shadow maps.
+    fade: f32 = 1,
+    shadow_fade: f32 = 1,
 };
 
 pub const Sun = struct {
@@ -216,6 +226,8 @@ var light_data: [lights_mod.max_lights]lights_mod.Packed = undefined;
 
 var ents: []EntityDraw = &.{};
 var ent_count = std.atomic.Value(u32).init(0);
+var range_culled_count = std.atomic.Value(u32).init(0);
+var shadow_culled_count = std.atomic.Value(u32).init(0);
 var camera_opaque: DrawList = .{};
 var camera_transparent: DrawList = .{};
 /// What a context world adds to a view (`setContext`): drawn after the world's own, dimmed.
@@ -305,9 +317,32 @@ const CullCtx = struct {
     fr: Frustum,
     eye: Vec3,
     alpha: f32,
+    world: *ecs.World,
+    range_culled: *std.atomic.Value(u32),
+    shadow_culled: *std.atomic.Value(u32),
 };
 
-fn cullOne(ctx: CullCtx, e: ecs.Entity, mr: *const MeshRenderer, g: tr.GlobalTransform3D, prev: ?tr.PrevTransform3D, a: ?*const Animator) void {
+fn rangeOf(mr: *const MeshRenderer) distance.Range {
+    return .{
+        .begin = mr.visibility_range_begin,
+        .begin_margin = mr.visibility_range_begin_margin,
+        .end = mr.visibility_range_end,
+        .end_margin = mr.visibility_range_end_margin,
+        .mode = mr.visibility_range_fade_mode,
+    };
+}
+
+/// How much of a mesh is left by the fade of the mesh it names as its `visibility_parent`.
+fn parentWeight(ctx: CullCtx, parent: ecs.Entity) f32 {
+    const pm = ctx.world.get(MeshRenderer, parent) orelse return 1;
+    if (pm.rt.asset == assets.invalid) return 1;
+    const g = ctx.world.get(tr.GlobalTransform3D, parent) orelse return 1;
+    const t = if (ctx.world.get(tr.PrevTransform3D, parent)) |p| tr.GlobalTransform3D.interpolate(p.*, g.*, ctx.alpha) else g.local();
+    const b = assets.get(pm.rt.asset).model.bounds.transformed(Mat4.compose(t.pos, t.rot, t.scale));
+    return distance.dependentWeight(rangeOf(pm), b.center().sub(ctx.eye).length());
+}
+
+fn cullOne(ctx: CullCtx, e: ecs.Entity, mr: *MeshRenderer, g: tr.GlobalTransform3D, prev: ?tr.PrevTransform3D, a: ?*const Animator) void {
     if (mr.rt.asset == assets.invalid or (!mr.visible and !mr.cast_shadows)) return;
     const asset = assets.get(mr.rt.asset);
     const t = if (prev) |p| tr.GlobalTransform3D.interpolate(p, g, ctx.alpha) else g.local();
@@ -319,8 +354,24 @@ fn cullOne(ctx: CullCtx, e: ecs.Entity, mr: *const MeshRenderer, g: tr.GlobalTra
         b.min = b.min.sub(ex);
         b.max = b.max.add(ex);
     }
-    const vis = mr.visible and ctx.fr.intersectsAabb(b);
-    if (!vis and !mr.cast_shadows) return;
+    const dist2 = b.center().sub(ctx.eye).lengthSq();
+    // The draw distance. A mesh without limits takes none of these branches.
+    var fade: f32 = 1;
+    var shadow_fade: f32 = 1;
+    const range = rangeOf(mr);
+    const has_parent = !mr.visibility_parent.isNull();
+    if (range.limited() or has_parent or mr.shadow_distance > 0) {
+        const d = @sqrt(dist2);
+        fade = distance.weight(range, d, &mr.rt.shown);
+        if (has_parent) fade *= parentWeight(ctx, mr.visibility_parent);
+        // A mesh outside its draw range casts no shadow either.
+        shadow_fade = @min(fade, distance.shadowWeight(mr.shadow_distance, mr.shadow_distance_margin, d));
+        if (mr.visible and fade <= 0) _ = ctx.range_culled.fetchAdd(1, .monotonic);
+        if (mr.cast_shadows and shadow_fade <= 0 and fade > 0) _ = ctx.shadow_culled.fetchAdd(1, .monotonic);
+    }
+    const vis = mr.visible and fade > 0 and ctx.fr.intersectsAabb(b);
+    const cast = mr.cast_shadows and shadow_fade > 0;
+    if (!vis and !cast) return;
     const i = ctx.n.fetchAdd(1, .monotonic);
     if (i >= ctx.cap) return;
     ctx.out[i] = .{
@@ -329,12 +380,14 @@ fn cullOne(ctx: CullCtx, e: ecs.Entity, mr: *const MeshRenderer, g: tr.GlobalTra
         .id = e.index,
         .world = wm,
         .bounds = b,
-        .dist2 = b.center().sub(ctx.eye).lengthSq(),
+        .dist2 = dist2,
         .anim = if (asset.skinned()) a else null,
-        .cast = mr.cast_shadows,
+        .cast = cast,
         .visible = vis,
         .prev_world = wm,
         .gi_off = mr.gi_mode == .disabled,
+        .fade = fade,
+        .shadow_fade = shadow_fade,
     };
 }
 
@@ -363,6 +416,7 @@ const Pass = enum { camera, shadow };
 /// Expands one entity into the items of `list`: one per primitive of every mesh instance.
 fn addEntity(list: *DrawList, e: *const EntityDraw, pass: Pass, transparent_list: ?*DrawList) void {
     const asset = assets.get(e.asset);
+    const fade: f32 = if (pass == .camera) e.fade else e.shadow_fade;
     for (asset.model.instances) |inst| {
         const mesh = &asset.meshes[inst.mesh];
         const mat = e.world.mul(inst.offset);
@@ -376,7 +430,7 @@ fn addEntity(list: *DrawList, e: *const EntityDraw, pass: Pass, transparent_list
                 prev_pool.append(alloc, if (skinned) rowsOf(e.prev_world) else rowsOf(e.prev_world.mul(inst.offset))) catch @panic("oom");
             }
             target.items.append(alloc, .{
-                .key = makeKey(e.material, skinned, e.asset, @intCast(inst.mesh), @intCast(pi)) | @intFromBool(e.gi_off),
+                .key = makeKey(e.material, skinned, e.asset, @intCast(inst.mesh), @intCast(pi)) | @intFromBool(e.gi_off) | (if (fade < 1) @as(u64, 2) else 0),
                 .dist = e.dist2,
                 .id = e.id,
                 .asset = e.asset,
@@ -388,6 +442,7 @@ fn addEntity(list: *DrawList, e: *const EntityDraw, pass: Pass, transparent_list
                 .rows = if (skinned) rowsOf(e.world) else rowsOf(mat),
                 .prev = prev,
                 .gi_off = e.gi_off,
+                .fade = fade,
             }) catch @panic("oom");
         }
     }
@@ -403,7 +458,7 @@ fn finishList(list: *DrawList, transparent: bool, with_prev: bool) void {
     while (i < n) {
         const it = &list.items.items[i];
         var j = i + 1;
-        if (!it.skinned and !transparent) {
+        if (!it.skinned and !transparent and it.fade >= 1) {
             while (j < n and list.items.items[j].key == it.key) j += 1;
         }
         if (inst_rows.items.len + (j - i) > max_instances) {
@@ -705,15 +760,19 @@ pub fn prepareView(set: usize, view: ?cam3d.View3D) void {
 /// Culls the models of `w` against the frame's view into `buf` (grown as needed), in a stable order
 /// whatever the thread timing was. `all` counts every model, `drawn` those that made it into `buf`.
 fn extract(w: *ecs.World, buf: *[]EntityDraw, view: cam3d.View3D, alpha: f32) struct { all: usize, drawn: u32 } {
-    const q = w.query(.{ MeshRenderer, tr.GlobalTransform3D, ?tr.PrevTransform3D, ?Animator });
+    const q = w.query(.{ *MeshRenderer, tr.GlobalTransform3D, ?tr.PrevTransform3D, ?Animator });
     const total: usize = q.count();
     if (buf.len < total) {
         if (buf.len > 0) alloc.free(buf.*);
         buf.* = alloc.alloc(EntityDraw, @max(total * 2, 64)) catch @panic("oom");
     }
     ent_count.store(0, .monotonic);
-    q.parEachCtx(CullCtx{ .out = buf.ptr, .cap = @intCast(buf.len), .n = &ent_count, .fr = frame.frustum, .eye = view.pos, .alpha = alpha }, cullOne);
+    range_culled_count.store(0, .monotonic);
+    shadow_culled_count.store(0, .monotonic);
+    q.parEachCtx(CullCtx{ .out = buf.ptr, .cap = @intCast(buf.len), .n = &ent_count, .fr = frame.frustum, .eye = view.pos, .alpha = alpha, .world = w, .range_culled = &range_culled_count, .shadow_culled = &shadow_culled_count }, cullOne);
     const n: u32 = @min(ent_count.load(.monotonic), @as(u32, @intCast(buf.len)));
+    stats.range_culled += range_culled_count.load(.monotonic);
+    stats.shadow_culled += shadow_culled_count.load(.monotonic);
     std.sort.pdq(EntityDraw, buf.*[0..n], {}, struct {
         fn less(_: void, a: EntityDraw, b: EntityDraw) bool {
             return a.id < b.id;
@@ -805,6 +864,7 @@ fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32, ctx: ?*ecs.World, s
         if (e.visible) {
             addEntity(&camera_opaque, e, .camera, &camera_transparent);
             stats.visible += 1;
+            if (e.fade < 1) stats.faded += 1;
         }
         if (!e.cast) continue;
         for (0..n_casc) |i| if (sun_frusta[i].intersectsAabb(e.bounds)) addEntity(&sun_lists[i], e, .shadow, null);
@@ -1124,6 +1184,8 @@ const PipeKey = struct {
     cull: fxm.Cull,
     blend: bool = false,
     shadow: bool = false,
+    /// The pixel shader dithers the mesh away by a fade weight (`distance.zig`); depth and velocity only.
+    fade: bool = false,
     color: sg.PixelFormat = .NONE,
     /// Samples of the attachments the pipeline draws into.
     samples: u8 = 1,
@@ -1134,6 +1196,10 @@ const PipeEntry = struct { key: PipeKey, pipe: sg.Pipeline };
 var pipes: std.ArrayList(PipeEntry) = .empty;
 var shader_depth_static: sg.Shader = .{};
 var shader_depth_skinned: sg.Shader = .{};
+var shader_depth_static_fade: sg.Shader = .{};
+var shader_depth_skinned_fade: sg.Shader = .{};
+var shader_vel_static_fade: sg.Shader = .{};
+var shader_vel_skinned_fade: sg.Shader = .{};
 var shader_vel_static: sg.Shader = .{};
 var shader_vel_skinned: sg.Shader = .{};
 var shader_vel_sky: sg.Shader = .{};
@@ -1166,7 +1232,7 @@ pub fn invalidatePipelines() void {
     if (shader_depth_skinned.id != 0) sg.destroyShader(shader_depth_skinned);
     shader_depth_static = .{};
     shader_depth_skinned = .{};
-    for ([_]*sg.Shader{ &shader_vel_static, &shader_vel_skinned, &shader_vel_sky, &shader_ssr_static, &shader_ssr_skinned, &shader_pbr_limiter, &shader_pbr_limiter_skinned }) |sh| {
+    for ([_]*sg.Shader{ &shader_depth_static_fade, &shader_depth_skinned_fade, &shader_vel_static_fade, &shader_vel_skinned_fade, &shader_vel_static, &shader_vel_skinned, &shader_vel_sky, &shader_ssr_static, &shader_ssr_skinned, &shader_pbr_limiter, &shader_pbr_limiter_skinned }) |sh| {
         if (sh.id != 0) sg.destroyShader(sh.*);
         sh.* = .{};
     }
@@ -1246,7 +1312,14 @@ fn pipeFor(key: PipeKey) sg.Pipeline {
                 shader_depth_static = gfx.programShader("depth_static", shd_depth.depthStaticShaderDesc);
                 shader_depth_skinned = gfx.programShader("depth_skinned", shd_depth.depthSkinnedShaderDesc);
             }
-            d.shader = if (key.skinned) shader_depth_skinned else shader_depth_static;
+            if (key.fade and shader_depth_static_fade.id == 0) {
+                shader_depth_static_fade = gfx.programShader("depth_static_fade", shd_depth.depthStaticFadeShaderDesc);
+                shader_depth_skinned_fade = gfx.programShader("depth_skinned_fade", shd_depth.depthSkinnedFadeShaderDesc);
+            }
+            d.shader = if (key.fade)
+                (if (key.skinned) shader_depth_skinned_fade else shader_depth_static_fade)
+            else
+                (if (key.skinned) shader_depth_skinned else shader_depth_static);
             d.layout = meshLayout(key.skinned, false);
             d.color_count = 0;
             d.colors[0].pixel_format = .NONE;
@@ -1261,7 +1334,14 @@ fn pipeFor(key: PipeKey) sg.Pipeline {
                 shader_vel_static = gfx.programShader("velocity_static", shd_velocity.velocityStaticShaderDesc);
                 shader_vel_skinned = gfx.programShader("velocity_skinned", shd_velocity.velocitySkinnedShaderDesc);
             }
-            d.shader = if (key.skinned) shader_vel_skinned else shader_vel_static;
+            if (key.fade and shader_vel_static_fade.id == 0) {
+                shader_vel_static_fade = gfx.programShader("velocity_static_fade", shd_velocity.velocityStaticFadeShaderDesc);
+                shader_vel_skinned_fade = gfx.programShader("velocity_skinned_fade", shd_velocity.velocitySkinnedFadeShaderDesc);
+            }
+            d.shader = if (key.fade)
+                (if (key.skinned) shader_vel_skinned_fade else shader_vel_static_fade)
+            else
+                (if (key.skinned) shader_vel_skinned else shader_vel_static);
             d.layout = velocityLayout(key.skinned);
             d.color_count = 1;
             d.colors[0].pixel_format = key.color;
@@ -1349,12 +1429,16 @@ pub fn prepareStep(plan: *const pl.Plan, ss: pl.Scene3DStep, idx: usize) void {
         .sun_shadow => {
             sun_slot = ss.depth.?.slot;
             _ = pipeFor(.{ .kind = .depth, .skinned = false, .cull = .none, .shadow = true });
+            _ = pipeFor(.{ .kind = .depth, .skinned = false, .cull = .none, .shadow = true, .fade = true });
             _ = pipeFor(.{ .kind = .depth, .skinned = true, .cull = .none, .shadow = true });
+            _ = pipeFor(.{ .kind = .depth, .skinned = true, .cull = .none, .shadow = true, .fade = true });
         },
         .spot_shadows => {
             spot_slot = ss.depth.?.slot;
             _ = pipeFor(.{ .kind = .depth, .skinned = false, .cull = .none, .shadow = true });
+            _ = pipeFor(.{ .kind = .depth, .skinned = false, .cull = .none, .shadow = true, .fade = true });
             _ = pipeFor(.{ .kind = .depth, .skinned = true, .cull = .none, .shadow = true });
+            _ = pipeFor(.{ .kind = .depth, .skinned = true, .cull = .none, .shadow = true, .fade = true });
         },
         .point_shadows => {
             point_slot = ss.depth.?.slot;
@@ -1362,17 +1446,22 @@ pub fn prepareStep(plan: *const pl.Plan, ss: pl.Scene3DStep, idx: usize) void {
             const size = plan.slots[point_slot.?].size.pixels(fb[0], fb[1]);
             point_tile = shadow.pointTile(@intCast(size[0]), @intCast(size[1]));
             _ = pipeFor(.{ .kind = .depth, .skinned = false, .cull = .none, .shadow = true });
+            _ = pipeFor(.{ .kind = .depth, .skinned = false, .cull = .none, .shadow = true, .fade = true });
             _ = pipeFor(.{ .kind = .depth, .skinned = true, .cull = .none, .shadow = true });
+            _ = pipeFor(.{ .kind = .depth, .skinned = true, .cull = .none, .shadow = true, .fade = true });
         },
         .depth_prepass => {
             const n = gfx.slotSamples(plan, ss.depth.?.slot);
             _ = pipeFor(.{ .kind = .depth, .skinned = false, .cull = .back, .samples = n });
+            _ = pipeFor(.{ .kind = .depth, .skinned = false, .cull = .back, .samples = n, .fade = true });
             _ = pipeFor(.{ .kind = .depth, .skinned = true, .cull = .back, .samples = n });
+            _ = pipeFor(.{ .kind = .depth, .skinned = true, .cull = .back, .samples = n, .fade = true });
         },
         .velocity => {
             const fmt = gfx.slotFormat(plan, ss.color.?.slot);
             for ([_]fxm.Cull{ .back, .none }) |c| for ([_]bool{ false, true }) |skinned| {
                 _ = pipeFor(.{ .kind = .velocity, .skinned = skinned, .cull = c, .color = fmt });
+                _ = pipeFor(.{ .kind = .velocity, .skinned = skinned, .cull = c, .color = fmt, .fade = true });
             };
             _ = pipeFor(.{ .kind = .velocity_sky, .skinned = false, .cull = .none, .color = fmt });
         },
@@ -1503,6 +1592,7 @@ fn applyViewportTile(x: i32, y: i32, w: i32, h: i32) void {
 
 fn drawDepthList(list: *const DrawList, vp: Mat4, cull: fxm.Cull, shadow_pass: bool) void {
     var cur_skinned: i8 = -1;
+    var cur_fade = false;
     var vsf: shd_depth.SysVsFrame = undefined;
     vsf.view_proj = vp.m;
     for (list.batches.items) |b| {
@@ -1511,11 +1601,14 @@ fn drawDepthList(list: *const DrawList, vp: Mat4, cull: fxm.Cull, shadow_pass: b
         const mesh = &a.meshes[it.mesh];
         const prim = mesh.prims[it.prim];
         const skinned: i8 = @intFromBool(it.skinned);
-        if (cur_skinned != skinned) {
-            sg.applyPipeline(pipeFor(.{ .kind = .depth, .skinned = it.skinned, .cull = cull, .shadow = shadow_pass }));
+        const fading = it.fade < 1;
+        if (cur_skinned != skinned or cur_fade != fading) {
+            sg.applyPipeline(pipeFor(.{ .kind = .depth, .skinned = it.skinned, .cull = cull, .shadow = shadow_pass, .fade = fading }));
             sg.applyUniforms(shd_depth.UB_sys_vs_frame, sg.asRange(&vsf));
             cur_skinned = skinned;
+            cur_fade = fading;
         }
+        if (fading) applyDepthFade(it.fade);
         var bind = sg.Bindings{};
         bind.vertex_buffers[0] = mesh.vb;
         bind.vertex_buffers[1] = gpu.inst_buf[view_set];
@@ -1756,9 +1849,15 @@ fn runDepthPass(plan: *const pl.Plan, ss: pl.Scene3DStep, stage: @TypeOf(ss.stag
     sg.endPass();
 }
 
+fn applyDepthFade(fade: f32) void {
+    const fb = shd_depth.SysFsFade{ .fade = .{ fade, 0, 0, 0 } };
+    sg.applyUniforms(shd_depth.UB_sys_fs_fade, sg.asRange(&fb));
+}
+
 /// The prepass skips masked primitives (they discard in the pixel shader).
 fn drawOpaqueDepth(list: *const DrawList, vp: Mat4) void {
     var cur_skinned: i8 = -1;
+    var cur_fade = false;
     var vsf: shd_depth.SysVsFrame = undefined;
     vsf.view_proj = vp.m;
     for (list.batches.items) |b| {
@@ -1768,11 +1867,14 @@ fn drawOpaqueDepth(list: *const DrawList, vp: Mat4) void {
         const prim = mesh.prims[it.prim];
         if (prim.alpha_cutoff >= 0) continue;
         const skinned: i8 = @intFromBool(it.skinned);
-        if (cur_skinned != skinned) {
-            sg.applyPipeline(pipeFor(.{ .kind = .depth, .skinned = it.skinned, .cull = .back, .samples = depth_pass_samples }));
+        const fading = it.fade < 1;
+        if (cur_skinned != skinned or cur_fade != fading) {
+            sg.applyPipeline(pipeFor(.{ .kind = .depth, .skinned = it.skinned, .cull = .back, .samples = depth_pass_samples, .fade = fading }));
             sg.applyUniforms(shd_depth.UB_sys_vs_frame, sg.asRange(&vsf));
             cur_skinned = skinned;
+            cur_fade = fading;
         }
+        if (fading) applyDepthFade(it.fade);
         var bind = sg.Bindings{};
         bind.vertex_buffers[0] = mesh.vb;
         bind.vertex_buffers[1] = gpu.inst_buf[view_set];
@@ -2021,7 +2123,7 @@ fn runMeshPass(plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2]*const DrawLi
         const mb = materialBlock(ed, prim, it.effect == no_effect);
         sg.applyUniforms(shd_pbr.UB_fs_material, sg.asRange(&mb));
         var draw_block = std.mem.zeroes(shd_pbr.SysFsDraw);
-        draw_block.draw = .{ prim.alpha_cutoff, dim, if (it.gi_off) 0 else 1, 0 };
+        draw_block.draw = .{ prim.alpha_cutoff, dim, if (it.gi_off) 0 else 1, if (it.fade < 1) it.fade else 0 };
         sg.applyUniforms(shd_pbr.UB_sys_fs_draw, sg.asRange(&draw_block));
         sg.draw(@intCast(prim.first_index), @intCast(prim.index_count), @intCast(b.count));
         stats.draws += 1;
@@ -2068,11 +2170,15 @@ fn runVelocityPass(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
         const mesh = &assets.get(it.asset).meshes[it.mesh];
         const prim = mesh.prims[it.prim];
         if (prim.alpha_cutoff >= 0) continue;
-        const key = PipeKey{ .kind = .velocity, .skinned = it.skinned, .cull = if (prim.double_sided) .none else .back, .color = fmt };
+        const key = PipeKey{ .kind = .velocity, .skinned = it.skinned, .cull = if (prim.double_sided) .none else .back, .color = fmt, .fade = it.fade < 1 };
         if (cur_key == null or !std.meta.eql(cur_key.?, key)) {
             sg.applyPipeline(pipeFor(key));
             sg.applyUniforms(shd_velocity.UB_sys_vs_frame, sg.asRange(&vsf));
             cur_key = key;
+        }
+        if (key.fade) {
+            const fb = shd_velocity.SysFsFade{ .fade = .{ it.fade, 0, 0, 0 } };
+            sg.applyUniforms(shd_velocity.UB_sys_fs_fade, sg.asRange(&fb));
         }
         var bind = sg.Bindings{};
         bind.vertex_buffers[0] = mesh.vb;
@@ -2188,7 +2294,7 @@ fn runSsrPass(plan: *const pl.Plan, ss: pl.Scene3DStep, enabled: bool) void {
         comptime std.debug.assert(@sizeOf(@TypeOf(mb)) == @sizeOf(shd_ssr.FsMaterial));
         sg.applyUniforms(shd_ssr.UB_fs_material, sg.asRange(&mb));
         var draw_block = std.mem.zeroes(shd_ssr.SsrGDraw);
-        draw_block.draw = .{ prim.alpha_cutoff, 0, 0, 0 };
+        draw_block.draw = .{ prim.alpha_cutoff, 0, 0, if (it.fade < 1) it.fade else 0 };
         sg.applyUniforms(shd_ssr.UB_ssr_g_draw, sg.asRange(&draw_block));
         sg.draw(@intCast(prim.first_index), @intCast(prim.index_count), @intCast(b.count));
     }
@@ -2486,6 +2592,102 @@ test "r3d: extraction culls, sorts front to back and groups equal meshes into on
     beginFrame(&w, cam3d.current(&w), 1);
     try std.testing.expectEqual(in_front, camera_opaque.batches.items[0].count);
     try std.testing.expectEqual(cap, camera_opaque.items.capacity);
+}
+
+test "r3d: a draw distance leaves far meshes out and fades the ones in the margin, shadows included" {
+    const was_headless = gfx.headless;
+    gfx.headless = true;
+    defer gfx.headless = was_headless;
+    var w = try testWorld();
+    defer w.deinit();
+    defer assets.unloadAll();
+    _ = w.spawn(.{ tr.Transform3D{}, comps.Camera3D{ .far = 200 } });
+    _ = w.spawn(.{ tr.Transform3D{ .rot = Quat.fromEuler(-1.0, 0.5, 0) }, comps.DirectionalLight{ .cascades = 2 } });
+    const limit = 40;
+    // In the range, in the fade, and past it; all with the same range.
+    for ([_]f32{ 10, 35, 45 }) |z| _ = w.spawn(.{
+        tr.Transform3D{ .pos = Vec3.v(0, 0, -z) },
+        MeshRenderer{ .mesh = "builtin:cube", .visibility_range_end = limit, .visibility_range_end_margin = 10, .visibility_range_fade_mode = .self },
+    });
+    // Two meshes that are always drawn: one with a shadow distance past its place, one before it.
+    _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(3, 0, -20) }, MeshRenderer{ .mesh = "builtin:cube", .shadow_distance = 60 } });
+    _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(-3, 0, -20) }, MeshRenderer{ .mesh = "builtin:cube", .shadow_distance = 15 } });
+    w.update(1.0 / 60.0);
+    w.update(1.0 / 60.0);
+    beginFrame(&w, cam3d.current(&w), 1);
+    // The mesh at 45 m is not drawn (a count of what the camera sees), and the one at 35 m is half there.
+    try std.testing.expectEqual(@as(u32, 4), stats.visible);
+    try std.testing.expectEqual(@as(u32, 1), stats.range_culled);
+    try std.testing.expectEqual(@as(u32, 1), stats.faded);
+    var solid: u32 = 0;
+    var half: u32 = 0;
+    for (camera_opaque.items.items) |it| {
+        if (it.fade >= 1) solid += 1 else if (@abs(it.fade - 0.5) < 1e-3) half += 1;
+    }
+    try std.testing.expectEqual(@as(u32, 3), solid);
+    try std.testing.expectEqual(@as(u32, 1), half);
+    // A faded mesh is its own draw: the three solid cubes make one batch and the faded one another.
+    try std.testing.expectEqual(@as(usize, 2), camera_opaque.batches.items.len);
+    // The shadow of the mesh with a distance of 15 m is gone at 20 m (it is in the margin: gone since the margin is 2 m).
+    try std.testing.expectEqual(@as(u32, 1), stats.shadow_culled);
+    var cast_half = false;
+    var cast_solid: u32 = 0;
+    for (sun_lists[0..2]) |l| for (l.items.items) |it| {
+        if (@abs(it.fade - 0.5) < 1e-3) cast_half = true else if (it.fade >= 1) cast_solid += 1;
+    };
+    try std.testing.expect(cast_half);
+    try std.testing.expect(cast_solid >= 2);
+    // Fades follow the camera, not the order of the entities: a second build gives the same lists.
+    beginFrame(&w, cam3d.current(&w), 1);
+    try std.testing.expectEqual(@as(u32, 4), stats.visible);
+    try std.testing.expectEqual(@as(usize, 2), camera_opaque.batches.items.len);
+}
+
+test "r3d: a margin without a fade keeps a mesh from flickering at its limit, and a dependent fades against its parent" {
+    const was_headless = gfx.headless;
+    gfx.headless = true;
+    defer gfx.headless = was_headless;
+    var w = try testWorld();
+    defer w.deinit();
+    defer assets.unloadAll();
+    _ = w.spawn(.{ tr.Transform3D{}, comps.Camera3D{ .far = 200 } });
+    // Drawn from 20 m, with 4 m of hysteresis: it appears at 24 m and goes at 16 m, whichever way the camera comes.
+    const rock = w.spawn(.{
+        tr.Transform3D{ .pos = Vec3.v(0, 0, -22) },
+        MeshRenderer{ .mesh = "builtin:cube", .visibility_range_begin = 20, .visibility_range_begin_margin = 4 },
+    });
+    // A far proxy that fades its dependents between 50 m and 60 m, and a detailed mesh that follows it.
+    const proxy = w.spawn(.{
+        tr.Transform3D{ .pos = Vec3.v(4, 0, -55) },
+        MeshRenderer{ .mesh = "builtin:cube", .visibility_range_begin = 50, .visibility_range_begin_margin = 10, .visibility_range_fade_mode = .dependencies },
+    });
+    _ = w.spawn(.{
+        tr.Transform3D{ .pos = Vec3.v(-4, 0, -55) },
+        MeshRenderer{ .mesh = "builtin:cube", .visibility_parent = proxy },
+    });
+    w.update(1.0 / 60.0);
+    w.update(1.0 / 60.0);
+    const Step = struct { z: f32, shown: bool };
+    // Starts inside the plain range: shown. Then the margin decides.
+    for ([_]Step{ .{ .z = -22, .shown = true }, .{ .z = -18, .shown = true }, .{ .z = -14, .shown = false }, .{ .z = -22, .shown = false }, .{ .z = -25, .shown = true } }) |st| {
+        w.get(tr.Transform3D, rock).?.pos.z = st.z;
+        w.update(1.0 / 60.0);
+        beginFrame(&w, cam3d.current(&w), 1);
+        var rock_drawn = false;
+        for (camera_opaque.items.items) |it| {
+            if (@abs(it.rows[11] - st.z) < 1e-3) rock_drawn = true;
+        }
+        try std.testing.expectEqual(st.shown, rock_drawn);
+    }
+    // At 55 m the proxy is halfway through its margin: it is drawn whole and the detailed mesh half.
+    var proxy_fade: f32 = -1;
+    var detail_fade: f32 = -1;
+    for (camera_opaque.items.items) |it| {
+        if (@abs(it.rows[3] - 4) < 1e-3) proxy_fade = it.fade;
+        if (@abs(it.rows[3] + 4) < 1e-3) detail_fade = it.fade;
+    }
+    try std.testing.expectEqual(@as(f32, 1), proxy_fade);
+    try std.testing.expect(@abs(detail_fade - 0.5) < 0.02);
 }
 
 test "r3d: a frame built before the first tick draws everything that exists, from the camera's place" {
