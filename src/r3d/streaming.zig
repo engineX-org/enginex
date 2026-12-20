@@ -125,6 +125,31 @@ pub fn setFocus(p: ?Vec3) void {
     focus_override = p;
 }
 
+/// True when, as of the last update, an entity that uses the model at `path` is within `load_radius`: the
+/// model is wanted, whether or not a job could start yet. For checks.
+pub fn wanted(path: []const u8) bool {
+    const idx = by_path.get(path) orelse return false;
+    return entries.items[idx].wanted;
+}
+
+/// True while a model with an entity within `max_dist` metres is not yet there at the quality its distance
+/// asks for: not loaded, a job running or textures that are to grow. A camera that waits for this to turn false
+/// before it moves nearer cannot see a model pop in, whatever the speed of the workers. For checks.
+pub fn pending(max_dist: f32) bool {
+    for (entries.items) |e| {
+        if (e.users == 0 or e.dist > max_dist) continue;
+        switch (e.phase) {
+            .absent, .loading => return true,
+            .failed => {},
+            .ready => {
+                if (e.job != null) return true;
+                if (settings.streaming_mipmaps and !e.pinned and wantCap(e) > assets.get(e.handle).tex_cap) return true;
+            },
+        }
+    }
+    return false;
+}
+
 /// True for a mesh the streamer owns while streaming is on: the normal loader leaves it alone.
 pub fn holds(path: []const u8) bool {
     return settings.enabled and !std.mem.startsWith(u8, path, "builtin:");
@@ -148,6 +173,8 @@ const Entry = struct {
     job: ?*Job = null,
     cooldown: u32 = 0,
     evict: bool = false,
+    /// Set by the last update: an entity that uses the model is within `load_radius`.
+    wanted: bool = false,
 };
 
 const Kind = enum { load, upgrade };
@@ -501,6 +528,7 @@ fn startJobs() void {
     cands.clearRetainingCapacity();
     for (entries.items) |e| {
         if (e.cooldown > 0) e.cooldown -= 1;
+        e.wanted = e.users > 0 and e.dist <= settings.load_radius;
         if (e.users == 0 or e.job != null or e.dist > settings.load_radius) continue;
         switch (e.phase) {
             .absent => if (e.cooldown == 0) cands.append(alloc, .{ .e = e, .dist = e.dist }) catch return,

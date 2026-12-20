@@ -55,14 +55,16 @@ const models = [_][]const u8{
     "props/training_dummy.glb",
 };
 
+const load_radius_m: f32 = 130;
+
 /// The streaming settings of the demo and the check.
 pub fn settings(budget_mb: f32) r3d.streaming.Settings {
-    return .{ .enabled = true, .memory_budget_mb = budget_mb, .load_radius = 130, .unload_radius = 170, .max_jobs = 2 };
+    return .{ .enabled = true, .memory_budget_mb = budget_mb, .load_radius = load_radius_m, .unload_radius = 170, .max_jobs = 2 };
 }
 
 pub const default_budget_mb: f32 = 200;
 
-const Prop = struct { ent: e.ecs.Entity, pos: Vec3, radius: f32, was_there: bool = false };
+const Prop = struct { ent: e.ecs.Entity, path: []const u8, pos: Vec3, radius: f32, was_there: bool = false, was_wanted: bool = false };
 var props: [stations * props_per_station]Prop = undefined;
 var n_props: usize = 0;
 
@@ -103,7 +105,7 @@ pub fn populate(sim: *game.Sim) void {
                 tr.Transform3D{ .pos = pos, .rot = Quat.axisAngle(Vec3.up, rnd.float(f32) * 6.2831853), .scale = Vec3.v(scale, scale, scale) },
                 r3d.MeshRenderer{ .mesh = models[kind] },
             });
-            props[n_props] = .{ .ent = ent, .pos = pos.add(Vec3.v(0, radius[kind] * scale * 0.5, 0)), .radius = radius[kind] * scale };
+            props[n_props] = .{ .ent = ent, .path = models[kind], .pos = pos.add(Vec3.v(0, radius[kind] * scale * 0.5, 0)), .radius = radius[kind] * scale };
             n_props += 1;
         }
     }
@@ -153,8 +155,16 @@ const n_shots = windows.len * shots_per_window;
 /// Bounds. Only counts, state and the CPU time of the main thread are asserted: wall time depends on what else the
 /// machine does, so the frame times are printed and never asserted.
 pub const max_stream_ms: f32 = 20;
-pub const free_wait_frames: u32 = 600;
-pub const lead_min_m: f32 = 5;
+/// Waits that end the check with a failure: a streamer that is broken or starved never gets there.
+pub const wait_limit_ns: u64 = 60_000_000_000;
+/// The camera waits for what is within the far plane plus this, because a model of a radius up to 25 m is
+/// not yet known when it is first wanted.
+pub const hold_margin_m: f32 = 25;
+/// How far ahead of the far plane a model must be wanted: 50 m, which the design of the settings gives (130 m of
+/// load radius less 80 m of far plane). A mutation of the settings must not move it. Its
+/// radius and a few frames of walking are the slack.
+pub const wanted_lead_m: f32 = 50;
+pub const wanted_slack_m: f32 = 3;
 /// Levels of 255 a 16 x 16 block may differ from the reference, and may step more than it does.
 pub const diff_tol: f32 = 6;
 pub const pop_tol: f32 = 6;
@@ -177,6 +187,17 @@ pub const Check = struct {
     frame_ms: [2048]f32 = undefined,
     late: u32 = 0,
     min_lead: f32 = 1e9,
+    /// The smallest `surface distance - far + radius` of a prop at the first frame its model was wanted.
+    min_wanted: f32 = 1e9,
+    /// Frames of the walk where the camera held still for a model, the longest wait of one hold in
+    /// milliseconds, and when the current hold began.
+    pos: u32 = 0,
+    held: u32 = 0,
+    hold_max_ms: f32 = 0,
+    hold_since: u64 = 0,
+    phase_ns: u64 = 0,
+    /// A wait ran out: the check ends with a failure at once.
+    timed_out: bool = false,
     stream_ms_max: f32 = 0,
     stream_wall_max: f32 = 0,
     peak_resident: usize = 0,
@@ -191,6 +212,8 @@ pub const Check = struct {
         defer self.last_ns = now;
         defer if (self.phase != .done) pace(now);
         const dt_ms = ms(now - self.last_ns);
+        if (self.phase_ns == 0) self.phase_ns = now;
+        if (self.timed_out) return 1;
         const k = frames - self.t0;
         switch (self.phase) {
             .warm => {
@@ -200,13 +223,17 @@ pub const Check = struct {
                     self.quiet += 1;
                 } else if (st.in_flight == 0 and st.loaded >= 1) self.quiet += 1 else self.quiet = 0;
                 if (self.quiet >= 40) self.begin(.forward, frames);
+                self.expire(now, "the models near the start");
                 setFocus(sim, 0, 1.6);
                 setYaw(sim, 0);
             },
             .forward => {
                 if (k > 5) self.measure(sim, dt_ms);
-                setFocus(sim, -step_m * @as(f32, @floatFromInt(k)), 1.6);
-                if (k >= walk_frames) self.begin(.free, frames);
+                if (self.mayAdvance(now)) {
+                    setFocus(sim, -step_m * @as(f32, @floatFromInt(self.pos)), 1.6);
+                    self.pos += 1;
+                }
+                if (self.pos >= walk_frames) self.begin(.free, frames);
             },
             .free => {
                 if (k == 0 and !self.ref) {
@@ -216,7 +243,8 @@ pub const Check = struct {
                 // A model that a job still reads cannot go: wait for the jobs.
                 self.quiet = if (streaming.stats.in_flight == 0) self.quiet + 1 else 0;
                 const idle = self.ref or (k >= free_frames and self.quiet >= 3);
-                if (idle or k >= free_wait_frames) {
+                if (!idle) self.expire(now, "the jobs to end");
+                if (idle or self.failed) {
                     self.freed_after = k;
                     self.freed_loaded = streaming.stats.loaded;
                     self.freed_bytes = streaming.stats.resident_bytes;
@@ -230,18 +258,22 @@ pub const Check = struct {
             .preroll => {
                 self.preroll_frames = k;
                 const st = streaming.stats;
-                const settled = if (self.ref) k >= preroll_min else (k >= preroll_min and st.in_flight == 0 and st.loaded >= 1);
-                if (settled or k >= preroll_max) self.begin(.back, frames);
+                const settled = if (self.ref) k >= preroll_min else (k >= preroll_min and st.in_flight == 0 and st.loaded >= 1 and !streaming.pending(far + hold_margin_m));
+                if (!settled) self.expire(now, "the models at the end of the road");
+                if (settled or self.failed) self.begin(.back, frames);
             },
             .back => {
-                const i: i32 = @intCast(k);
-                setFocus(sim, -step_m * @as(f32, @floatFromInt(walk_frames)) + step_m * @as(f32, @floatFromInt(i)), 1.6);
-                for (windows, 0..) |wd, wi| {
-                    const start = windowStart(wd.station, wd.ahead);
-                    const j: i32 = i - start;
-                    if (j >= 0 and j < shots_per_window) gfx.requestScreenshot(shotPath(self.ref, wi * shots_per_window + @as(usize, @intCast(j))));
+                const i: i32 = @intCast(self.pos);
+                if (self.mayAdvance(now)) {
+                    setFocus(sim, -step_m * @as(f32, @floatFromInt(walk_frames)) + step_m * @as(f32, @floatFromInt(i)), 1.6);
+                    for (windows, 0..) |wd, wi| {
+                        const start = windowStart(wd.station, wd.ahead);
+                        const j: i32 = i - start;
+                        if (j >= 0 and j < shots_per_window) gfx.requestScreenshot(shotPath(self.ref, wi * shots_per_window + @as(usize, @intCast(j))));
+                    }
+                    self.pos += 1;
                 }
-                if (k >= windows_end + 6) self.phase = .done;
+                if (self.pos >= windows_end + 6) self.phase = .done;
             },
             .done => return if (self.ref) 0 else self.evaluate(),
         }
@@ -251,10 +283,42 @@ pub const Check = struct {
     fn begin(self: *Check, p: Phase, frames: u32) void {
         self.phase = p;
         self.t0 = frames + 1;
+        self.pos = 0;
+        self.hold_since = 0;
+        self.phase_ns = nowNs();
         if (p == .forward) {
             streaming.stats.update_ms_max = 0;
             streaming.stats.update_cpu_ms_max = 0;
             streaming.stats.peak_bytes = 0;
+        }
+    }
+
+    /// True when the camera may move on this frame. It holds still while a model within the far plane and a margin
+    /// is not there at the quality its distance asks for, however long that takes the workers, so no model is ever
+    /// seen to pop in. The reference run, which has everything, never holds. A hold that lasts over a minute fails
+    /// the check: the streamer is broken or starved.
+    fn mayAdvance(self: *Check, now: u64) bool {
+        if (self.ref or !streaming.pending(far + hold_margin_m)) {
+            if (self.hold_since != 0) self.hold_max_ms = @max(self.hold_max_ms, ms(now -| self.hold_since));
+            self.hold_since = 0;
+            return true;
+        }
+        self.held += 1;
+        if (self.hold_since == 0) self.hold_since = now;
+        if (now -| self.hold_since > wait_limit_ns) {
+            self.fail("the camera waited over a minute for a model within {d:.0} m: the streamer does not deliver", .{far + hold_margin_m});
+            self.hold_since = 0;
+            self.timed_out = true;
+            return true;
+        }
+        return false;
+    }
+
+    /// Fails the check, once, when a phase waits for `what` longer than the limit.
+    fn expire(self: *Check, now: u64, what: []const u8) void {
+        if (now -| self.phase_ns > wait_limit_ns and !self.timed_out) {
+            self.fail("waited over a minute for {s}", .{what});
+            self.timed_out = true;
         }
     }
 
@@ -274,9 +338,16 @@ pub const Check = struct {
             const there = mr.rt.asset != r3d.assets.invalid;
             const surf = p.pos.sub(cam).length() - p.radius;
             if (surf <= far and !there) self.late += 1;
-            if (self.frame_n == 1) p.was_there = there;
+            if (self.frame_n == 1) {
+                p.was_there = there;
+                p.was_wanted = streaming.wanted(p.path);
+            }
             if (there and !p.was_there) self.min_lead = @min(self.min_lead, surf - far);
             p.was_there = there;
+            if (!p.was_wanted and streaming.wanted(p.path)) {
+                p.was_wanted = true;
+                self.min_wanted = @min(self.min_wanted, surf - far + p.radius);
+            }
         }
     }
 
@@ -327,9 +398,10 @@ pub const Check = struct {
         if (st.upgrades == 0) self.fail("no texture grew while the camera walked up to the props", .{});
 
         // Present.
-        std.debug.print("hero3d: streaming check: present: {d} prop-frames within the far plane ({d:.0} m) had no model; the first time a model was there it was at least {d:.1} m ahead of the far plane\n", .{ self.late, far, self.min_lead });
+        std.debug.print("hero3d: streaming check: present: {d} prop-frames within the far plane ({d:.0} m) had no model; the camera held still for {d} frames (the longest wait {d:.0} ms) for what was within {d:.0} m; the first time a model was there it was {d:.1} m ahead of the far plane (printed, not asserted)\n", .{ self.late, far, self.held, self.hold_max_ms, far + hold_margin_m, self.min_lead });
         if (self.late != 0) self.fail("{d} prop-frames were within the far plane and their model was not loaded", .{self.late});
-        if (self.min_lead < lead_min_m) self.fail("a model arrived {d:.1} m ahead of the far plane, wanted at least {d:.1} m", .{ self.min_lead, lead_min_m });
+        std.debug.print("hero3d: streaming check: wanted: every model was wanted when its prop was at least {d:.1} m (surface plus radius) ahead of the far plane; the settings want it {d:.0} m ahead\n", .{ self.min_wanted, wanted_lead_m });
+        if (self.min_wanted + wanted_slack_m < wanted_lead_m) self.fail("a model was wanted only {d:.1} m ahead of the far plane (surface plus radius), wanted at least {d:.0} m: it is asked for too late", .{ self.min_wanted, wanted_lead_m });
 
         // Frames.
         const mean: f64 = self.frame_sum / @as(f64, @floatFromInt(@max(self.frame_n, 1)));
