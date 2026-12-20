@@ -54,8 +54,19 @@ pub const Environment = struct {
     zenith: Color = .{ .r = 0.4100209, .g = 0.5838315, .b = 0.8543058, .a = 1 },
     horizon: Color = .{ .r = 0.7673756, .g = 0.84338915, .b = 0.93092453, .a = 1 },
     ground: Color = .{ .r = 0.4100209, .g = 0.39588124, .b = 0.38109183, .a = 1 },
-    /// Below 1 the horizon colour stays near the horizon; above 1 it spreads towards the zenith.
+    /// Shapes the sky above the horizon: the horizon colour's share at height `y` (the sine of the
+    /// elevation, 0 at the horizon, 1 overhead) is `(1 - y)^(1 / curve)`. Below 1 the horizon colour
+    /// stays near the horizon; above 1 it spreads towards the zenith.
     curve: f32 = 0.3,
+    /// Take the colour where the ground meets the horizon from `horizon`. Turn it off to give the
+    /// ground its own colour there (`ground_horizon`).
+    ground_follow_horizon: bool = true,
+    /// sRGB; the colour of the ground at the horizon, used while `ground_follow_horizon` is off. The
+    /// default is `horizon`'s.
+    ground_horizon: Color = .{ .r = 0.7673756, .g = 0.84338915, .b = 0.93092453, .a = 1 },
+    /// As `curve`, below the horizon: `ground_horizon`'s share at depth `y` is `(1 - y)^(1 / ground_curve)`.
+    /// 0 uses `curve`. A small value (0.03) keeps the ground's horizon colour to a thin band.
+    ground_curve: f32 = 0,
     /// Angular radius of the sun's disc in degrees. The first `DirectionalLight` gives its direction
     /// and colour; 0 draws no disc.
     sun_size_deg: f32 = 1.2,
@@ -202,6 +213,9 @@ pub const Environment = struct {
         .horizon = .{ .when = .{ .sky = .{.procedural} } },
         .ground = .{ .when = .{ .sky = .{.procedural} } },
         .curve = .{ .min = 0.02, .max = 4, .step = 0.01, .when = .{ .sky = .{.procedural} } },
+        .ground_follow_horizon = .{ .when = .{ .sky = .{.procedural} } },
+        .ground_horizon = .{ .when = .{ .ground_follow_horizon = .{false} } },
+        .ground_curve = .{ .min = 0, .max = 4, .step = 0.005, .when = .{ .sky = .{.procedural} } },
         .sun_size_deg = .{ .min = 0, .max = 20, .step = 0.05, .when = .{ .sky = .{.procedural} } },
         .sun_energy = .{ .min = 0, .max = 400, .step = 0.5, .when = .{ .sky = .{.procedural} } },
         .panorama = .{ .asset = .panorama, .when = .{ .sky = .{.panorama} } },
@@ -255,7 +269,7 @@ pub const Environment = struct {
     /// again.
     pub fn toLinear(e: Environment) Environment {
         var out = e;
-        inline for (.{ "zenith", "horizon", "ground", "ambient_color", "fog_color", "volumetric_fog_albedo", "volumetric_fog_emission" }) |f| {
+        inline for (.{ "zenith", "horizon", "ground", "ground_horizon", "ambient_color", "fog_color", "volumetric_fog_albedo", "volumetric_fog_emission" }) |f| {
             @field(out, f) = @field(e, f).toLinear();
         }
         return out;
@@ -266,24 +280,30 @@ pub const Environment = struct {
 pub fn sameBake(a: *const Environment, b: *const Environment) bool {
     if (a.sky != b.sky) return false;
     return switch (a.sky) {
-        .procedural => std.meta.eql(a.zenith, b.zenith) and std.meta.eql(a.horizon, b.horizon) and std.meta.eql(a.ground, b.ground) and a.curve == b.curve,
+        .procedural => std.meta.eql(a.zenith, b.zenith) and std.meta.eql(a.horizon, b.horizon) and std.meta.eql(a.ground, b.ground) and a.curve == b.curve and
+            a.ground_follow_horizon == b.ground_follow_horizon and std.meta.eql(a.ground_horizon, b.ground_horizon) and a.ground_curve == b.ground_curve,
         .panorama => std.mem.eql(u8, a.panorama, b.panorama) and a.rotation_deg == b.rotation_deg,
     };
 }
 
 // ------------------------------------------------------------------------------ sky
 
-/// Procedural sky radiance towards `d` (unit length): the horizon colour at the horizon, the zenith
-/// colour overhead and the ground colour below, each reached along `curve`.
+/// Procedural sky radiance towards `d` (unit length). Above the horizon the colour runs from the
+/// horizon colour to the zenith colour, below it from `ground_horizon` (the horizon colour unless
+/// `ground_follow_horizon` is off) to the ground colour. With `y` the height of `d`, the near colour's
+/// share is `(1 - |y|)^(1 / curve)` above the horizon and `(1 - |y|)^(1 / ground_curve)` below it.
+/// Drawing the sky and lighting the scene both read the image this bakes, so they cannot disagree.
 pub fn proceduralSky(e: *const Environment, d: Vec3) [3]f32 {
     const y = std.math.clamp(d.y, -1, 1);
-    const k = 1.0 / @max(e.curve, 0.01);
-    const t = 1.0 - std.math.pow(f32, 1.0 - @abs(y), k);
-    const far = if (y >= 0) e.zenith else e.ground;
+    const up = y >= 0;
+    const near = if (up or e.ground_follow_horizon) e.horizon else e.ground_horizon;
+    const far = if (up) e.zenith else e.ground;
+    const curve = if (up or e.ground_curve <= 0) e.curve else e.ground_curve;
+    const t = 1.0 - std.math.pow(f32, 1.0 - @abs(y), 1.0 / @max(curve, 0.01));
     return .{
-        e.horizon.r + (far.r - e.horizon.r) * t,
-        e.horizon.g + (far.g - e.horizon.g) * t,
-        e.horizon.b + (far.b - e.horizon.b) * t,
+        near.r + (far.r - near.r) * t,
+        near.g + (far.g - near.g) * t,
+        near.b + (far.b - near.b) * t,
     };
 }
 
