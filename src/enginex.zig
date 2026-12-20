@@ -16,6 +16,7 @@ pub const fileio = @import("fileio.zig");
 pub const rendergraph = @import("rendergraph/rendergraph.zig");
 pub const gfx = @import("gfx.zig");
 pub const lights2d = @import("lights2d.zig");
+pub const mesh2d = @import("mesh2d.zig");
 pub const text = @import("text.zig");
 pub const audio = @import("audio.zig");
 pub const input = @import("input.zig");
@@ -41,6 +42,7 @@ test {
     _ = @import("det/statehash.zig");
     _ = gfx;
     _ = lights2d;
+    _ = mesh2d;
     _ = input;
     _ = text;
     _ = profiler;
