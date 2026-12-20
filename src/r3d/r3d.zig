@@ -19,6 +19,9 @@ pub const decal = @import("decal.zig");
 pub const Environment = environment.Environment;
 pub const FogVolume = volfog.FogVolume;
 pub const Decal = decal.Decal;
+pub const particles = @import("particles.zig");
+pub const GpuParticles3D = particles.GpuParticles3D;
+pub const ParticleCollider = particles.ParticleCollider;
 pub const MeshRenderer = components.MeshRenderer;
 pub const DirectionalLight = lights.DirectionalLight;
 pub const PointLight = lights.PointLight;
@@ -45,6 +48,9 @@ test {
     _ = environment;
     _ = volfog;
     _ = decal;
+    _ = particles;
+    _ = @import("../particles/process.zig");
+    _ = @import("../particles/cpu.zig");
     _ = hdr;
     _ = @import("scene_test.zig");
 }

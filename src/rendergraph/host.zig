@@ -367,7 +367,7 @@ pub const Host = struct {
         if (p.enabled == on) return true;
         p.enabled = on;
         h.dirty = true;
-        if (h.hasMultisampled() or h.plan.history_step != null or h.isFsr2(p.*) or h.hasSmaa() or isVolfog(p.*) or isSdfgi(p.*) or isSsr(p.*)) _ = h.recompile(&.{});
+        if (h.hasMultisampled() or h.plan.history_step != null or h.isFsr2(p.*) or h.hasSmaa() or isVolfog(p.*) or isSdfgi(p.*) or isParticles(p.*) or isSsr(p.*)) _ = h.recompile(&.{});
         return true;
     }
 
@@ -384,6 +384,11 @@ pub const Host = struct {
     /// The pass is the SDFGI stage: switching it changes what the plan warns about.
     fn isSdfgi(p: schema.Pass) bool {
         return p.kind == .scene3d and p.kind.scene3d.stage == .sdfgi;
+    }
+
+    /// The pass is the particles stage: switching it changes what the plan warns about.
+    fn isParticles(p: schema.Pass) bool {
+        return p.kind == .scene3d and p.kind.scene3d.stage == .particles;
     }
 
     /// The graph has an SMAA pass: switching any antialiasing pass changes what the plan warns about.

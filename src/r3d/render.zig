@@ -43,6 +43,7 @@ const dof = @import("dof.zig");
 const exposure = @import("exposure.zig");
 const ssil = @import("ssil.zig");
 const sdfgi = @import("sdfgi.zig");
+const particles = @import("particles.zig");
 
 const shd_pbr = @import("shd_pbr");
 const shd_depth = @import("shd_depth");
@@ -271,6 +272,7 @@ pub fn install(w: *ecs.World) void {
     assets.pool = w.pool;
     w.addSystem(.pre_update, resolveSystem);
     w.addSystem(.update, animateSystem);
+    w.addSystem(.update, particles.system);
 }
 
 fn resolveSystem(w: *ecs.World) void {
@@ -764,6 +766,7 @@ pub fn beginFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32) void {
     game_world = w;
     game_view = view;
     game_alpha = alpha;
+    particles.beginFrame(w, alpha);
     taa.frame_no +%= 1;
     buildFrame(w, view, alpha, null, 0);
 }
@@ -1284,6 +1287,7 @@ pub fn invalidatePipelines() void {
     dof.invalidatePipelines();
     exposure.invalidatePipelines();
     sdfgi.invalidatePipelines();
+    particles.invalidatePipelines();
     if (gpu.compute_pipe.id != 0) {
         sg.destroyPipeline(gpu.compute_pipe);
         gpu.compute_pipe = .{};
@@ -1536,6 +1540,7 @@ pub fn prepareStep(plan: *const pl.Plan, ss: pl.Scene3DStep, idx: usize) void {
         .glow => glow.prepare(),
         .dof => dof.prepare(),
         .exposure => exposure.prepare(),
+        .particles => particles.prepare(plan, ss),
         .sdfgi => if (pl.has_compute) {
             sdfgi_stage = true;
             ibl.ensureResources();
@@ -2566,6 +2571,12 @@ pub fn runStep(plan: *const pl.Plan, ss: pl.Scene3DStep, step_index: usize, g: G
         .dof => runDofPass(ss, enabled),
         .exposure => runExposurePass(ss, enabled),
         .sdfgi => runSdfgi(),
+        .particles => particles.run(plan, ss, .{
+            .view_proj = frame.vp,
+            .right = Vec3.v(frame.view_m.m[0], frame.view_m.m[4], frame.view_m.m[8]),
+            .up = Vec3.v(frame.view_m.m[1], frame.view_m.m[5], frame.view_m.m[9]),
+            .pos = frame.view.pos,
+        }),
     }
 }
 
@@ -2581,6 +2592,7 @@ pub fn shutdown() void {
     exposure.shutdown();
     sdfgi.shutdown();
     streaming.shutdown();
+    particles.shutdown();
     gi_statics.deinit(alloc);
     gi_statics = .empty;
     gi_lights.deinit(alloc);

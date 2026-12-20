@@ -206,7 +206,7 @@ pub fn build(b: *std.Build) !void {
     const test_render_run = b.addTest(.{ .root_module = engine_mod, .filters = &.{ "reflect:", "material:", "writer:", "rendergraph", "hot:", "shdc:" } });
     test_gfx.dependOn(&b.addRunArtifact(test_render_run).step);
     const test_3d = b.step("test-3d", "Only the 3D tests (math, transforms, glTF, animation, lighting, cameras, scene)");
-    const test_3d_run = b.addTest(.{ .root_module = engine_mod, .filters = &.{ "math3d", "transform3d", "gltf:", "anim:", "cluster:", "decal:", "shadow:", "camera3d:", "r3d:" } });
+    const test_3d_run = b.addTest(.{ .root_module = engine_mod, .filters = &.{ "math3d", "transform3d", "gltf:", "anim:", "cluster:", "decal:", "shadow:", "camera3d:", "r3d:", "particles:", "process:" } });
     test_3d.dependOn(&b.addRunArtifact(test_3d_run).step);
     const test_det = b.step("test-det", "Only the deterministic math tests (golden tables of enginex.math.det; run on every machine you want to compare)");
     test_det.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"det:"} })).step);
@@ -798,6 +798,28 @@ pub fn build(b: *std.Build) !void {
             if (prev_sdfgi) |p| r.step.dependOn(p);
             prev_sdfgi = &r.step;
             test_hero3d_sdfgi.dependOn(&r.step);
+        }
+    }
+
+    // Needs a window and a GPU: with no emitter running, or the stage off, the picture is the one of the graph without the
+    // stage to the byte; one particle is where the fall puts it; a burst is where the CPU reference puts it, and the
+    // simulation on the CPU draws the same picture; particles rest on a plane collider, hide on contact and fall out of
+    // the picture without it; local coordinates move with the emitter; and a fountain that starts, moves and stops never
+    // changes a 16 x 16 block more than its steady motion does. The first run takes the reference shot with the default
+    // graph, the second runs the checks and the third takes the burst again and compares it with the second's, byte for byte.
+    const test_hero3d_particles = b.step("test-hero3d-particles", "Rendered check of GPU particles (window and GPU)");
+    {
+        var prev_particles: ?*std.Build.Step = null;
+        for ([_][]const u8{ "--particles-ref", "--particles-check", "--particles-repeat" }) |flag| {
+            const r = b.addRunArtifact(hero3d.exe);
+            r.setCwd(b.path("."));
+            r.addArgs(&.{ flag, "--lockstep" });
+            if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+            r.has_side_effects = true;
+            r.expectExitCode(0);
+            if (prev_particles) |p| r.step.dependOn(p);
+            prev_particles = &r.step;
+            test_hero3d_particles.dependOn(&r.step);
         }
     }
 
