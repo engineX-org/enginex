@@ -136,10 +136,24 @@ const Cmd = struct {
     effect: u8 = 0,
     /// Drawn for the editor's Scene view only (`Canvas.context`).
     context: bool = false,
+    /// An indexed mesh draw: `first` and `count` are a range of `Canvas.indices`, whose vertices are
+    /// `Canvas.verts[vfirst .. vfirst + vcount]`.
+    indexed: bool = false,
+    vfirst: u32 = 0,
+    vcount: u32 = 0,
+};
+
+/// One vertex of a mesh drawn with `Canvas.mesh`.
+pub const MeshVertex = struct {
+    pos: Vec2,
+    uv: Vec2 = .{},
+    color: Color = .white,
 };
 
 pub const Canvas = struct {
     verts: std.ArrayList(Vertex) = .empty,
+    /// Triangle indices of the indexed (mesh) commands, into `verts`.
+    indices: std.ArrayList(u32) = .empty,
     cmds: std.ArrayList(Cmd) = .empty,
     fx_params: std.ArrayList([8]f32) = .empty,
     xf: Xform = .{},
@@ -160,6 +174,7 @@ pub const Canvas = struct {
 
     pub fn reset(cv: *Canvas) void {
         cv.verts.clearRetainingCapacity();
+        cv.indices.clearRetainingCapacity();
         cv.cmds.clearRetainingCapacity();
         cv.fx_params.clearRetainingCapacity();
         cv.xf = .{};
@@ -176,7 +191,7 @@ pub const Canvas = struct {
         const first: u32 = @intCast(cv.verts.items.len);
         if (cv.cmds.items.len > 0) {
             const last = &cv.cmds.items[cv.cmds.items.len - 1];
-            if (last.effect == 0 and last.z == cv.z + cv.z_bias and last.view.id == view.id and last.repeat == repeat and last.blend == cv.blend and last.first + last.count == first and last.context == cv.context) return;
+            if (last.effect == 0 and !last.indexed and last.z == cv.z + cv.z_bias and last.view.id == view.id and last.repeat == repeat and last.blend == cv.blend and last.first + last.count == first and last.context == cv.context) return;
         }
         cv.cmds.append(alloc, .{ .z = cv.z + cv.z_bias, .seq = cv.seq, .view = view, .repeat = repeat, .blend = cv.blend, .first = first, .count = 0, .context = cv.context }) catch @panic("oom");
         cv.seq += 1;
@@ -198,7 +213,44 @@ pub const Canvas = struct {
         cv.effect(@backingInt(fxm.Builtin.fog), &.{ f.color.r, f.color.g, f.color.b, f.color.a, f.depth, f.speed, f.alpha });
     }
 
+    fn beginMesh(cv: *Canvas, tex: ?*const Texture, repeat: Wrap) void {
+        const view = if (tex) |t| t.view else white_tex.view;
+        const vfirst: u32 = @intCast(cv.verts.items.len);
+        if (cv.cmds.items.len > 0) {
+            const last = &cv.cmds.items[cv.cmds.items.len - 1];
+            if (last.effect == 0 and last.indexed and last.z == cv.z + cv.z_bias and last.view.id == view.id and last.repeat == repeat and last.blend == cv.blend and last.vfirst + last.vcount == vfirst and last.context == cv.context) return;
+        }
+        cv.cmds.append(alloc, .{ .z = cv.z + cv.z_bias, .seq = cv.seq, .view = view, .repeat = repeat, .blend = cv.blend, .first = @intCast(cv.indices.items.len), .count = 0, .context = cv.context, .indexed = true, .vfirst = vfirst }) catch @panic("oom");
+        cv.seq += 1;
+    }
+
+    /// An indexed triangle mesh: `indices` lists triangles (three per triangle) into `verts`. It is
+    /// drawn with the canvas transform, `modulate` and `lit` like a quad, and batches with the meshes
+    /// before and after it that share its texture, wrap, blend and z. A triangle list with an index
+    /// outside `verts` draws nothing.
+    pub fn mesh(cv: *Canvas, tex: ?*const Texture, wrap: Wrap, verts: []const MeshVertex, indices: []const u32) void {
+        const n = indices.len / 3 * 3;
+        if (n == 0 or verts.len == 0) return;
+        for (indices[0..n]) |i| if (i >= verts.len) {
+            std.debug.print("gfx: mesh index {d} is outside its {d} vertices\n", .{ i, verts.len });
+            return;
+        };
+        cv.beginMesh(tex, wrap);
+        const base: u32 = @intCast(cv.verts.items.len);
+        for (verts) |v| cv.emit(v.pos, v.uv, v.color, 0, 0, 0);
+        cv.indices.ensureUnusedCapacity(alloc, n) catch @panic("oom");
+        for (indices[0..n]) |i| cv.indices.appendAssumeCapacity(base + i);
+        const cmd = &cv.cmds.items[cv.cmds.items.len - 1];
+        cmd.vcount += @intCast(verts.len);
+        cmd.count += @intCast(n);
+    }
+
     fn push(cv: *Canvas, p: Vec2, uv: Vec2, col: Color, mode: f32, edge: f32, soft: f32) void {
+        cv.emit(p, uv, col, mode, edge, soft);
+        cv.cmds.items[cv.cmds.items.len - 1].count += 1;
+    }
+
+    fn emit(cv: *Canvas, p: Vec2, uv: Vec2, col: Color, mode: f32, edge: f32, soft: f32) void {
         const w = cv.xf.apply(p);
         const cc = col.mul(cv.modulate);
         cv.verts.append(alloc, .{
@@ -215,7 +267,6 @@ pub const Canvas = struct {
             .soft = soft,
             .lit = if (cv.lit and cv.blend == .alpha) (if (cv.light_mask == 0) 1 else 1 + @as(f32, @floatFromInt(cv.light_mask))) else 0,
         }) catch @panic("oom");
-        cv.cmds.items[cv.cmds.items.len - 1].count += 1;
     }
 
     pub fn tri(cv: *Canvas, tex: ?*const Texture, repeat: bool, p: [3]Vec2, uv: [3]Vec2, col: [3]Color) void {
@@ -408,6 +459,10 @@ var smp_repeat: sg.Sampler = .{};
 var smp_repeat_x: sg.Sampler = .{};
 var smp_repeat_y: sg.Sampler = .{};
 var vbuf: sg.Buffer = .{};
+/// The transient index buffer of the mesh draws, grown like `vbuf`.
+var ibuf: sg.Buffer = .{};
+const first_indices: usize = 1 << 16;
+var ibuf_cap: usize = 0;
 /// The transient vertex buffer starts at 2^20 vertices and doubles when a frame needs more. A frame
 /// above `max_verts` (2^26, 3 GiB of vertices) is cut at that size and reported.
 const first_verts: usize = 1 << 20;
@@ -456,6 +511,19 @@ pub fn texture(rel: []const u8) *Texture {
     const key = alloc.dupe(u8, rel) catch @panic("oom");
     tex_cache.put(alloc, key, t) catch @panic("oom");
     return t;
+}
+
+/// Names a texture made in code (`textureFromPixels`) so that `texture(name)`, and the `art` field of a
+/// component, find it. A name that is taken is replaced.
+pub fn registerTexture(rel: []const u8, tex: Texture) void {
+    if (tex_cache.get(rel)) |t| {
+        t.* = tex;
+        return;
+    }
+    const t = alloc.create(Texture) catch @panic("oom");
+    t.* = tex;
+    const key = alloc.dupe(u8, rel) catch @panic("oom");
+    tex_cache.put(alloc, key, t) catch @panic("oom");
 }
 
 // ----------------------------------------------------------------------------- render targets
@@ -785,7 +853,7 @@ const Dest = struct {
 };
 
 const PipeKind = enum { sprite, sprite_mrt, light, light2d, effect };
-const PipeKey = struct { kind: PipeKind, effect: u16 = 0, blend: fxm.BlendMode = .none, dest: Dest };
+const PipeKey = struct { kind: PipeKind, effect: u16 = 0, blend: fxm.BlendMode = .none, dest: Dest, indexed: bool = false };
 const PipeEntry = struct { key: PipeKey, pipe: sg.Pipeline };
 
 var pipe_cache: std.ArrayList(PipeEntry) = .empty;
@@ -1195,7 +1263,7 @@ pub fn addToGraph(feature: QualityFeature) (rg.quality.AddError || error{NoGraph
 /// Pipelines are built when a graph is activated, never while drawing.
 fn pipeFor(key: PipeKey) sg.Pipeline {
     for (pipe_cache.items) |e| {
-        if (e.key.kind == key.kind and e.key.effect == key.effect and e.key.blend == key.blend and e.key.dest.eql(key.dest)) return e.pipe;
+        if (e.key.kind == key.kind and e.key.effect == key.effect and e.key.blend == key.blend and e.key.indexed == key.indexed and e.key.dest.eql(key.dest)) return e.pipe;
     }
     if (sh_sprite.id == 0) {
         sh_sprite = staticShader("sprite", shd_sprite.spriteShaderDesc);
@@ -1236,6 +1304,7 @@ fn pipeFor(key: PipeKey) sg.Pipeline {
             d.colors[0] = .{ .blend = blendState(key.blend) };
         },
     }
+    if (key.indexed) d.index_type = .UINT32;
     if (!dst.swapchain) {
         d.sample_count = dst.samples;
         d.depth.pixel_format = .NONE;
@@ -1465,6 +1534,8 @@ pub fn init(src: GraphSource) void {
     smp_repeat_x = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .REPEAT, .wrap_v = .CLAMP_TO_EDGE });
     smp_repeat_y = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .REPEAT });
     vbuf = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .write_transient = true }, .size = first_verts * @sizeOf(Vertex) });
+    ibuf = sg.makeBuffer(.{ .usage = .{ .index_buffer = true, .write_transient = true }, .size = first_indices * @sizeOf(u32) });
+    ibuf_cap = first_indices;
     is_metal = switch (sg.queryBackend()) {
         .METAL_MACOS, .METAL_IOS, .METAL_SIMULATOR => true,
         else => false,
@@ -1534,14 +1605,31 @@ pub fn backendName() []const u8 {
 
 const max_inline = 4;
 
+/// The sprite pipelines (alpha, add) of a destination. The indexed ones, for meshes, are made when a
+/// mesh is first drawn into it.
+const SpritePipes = struct {
+    pipe: [2]sg.Pipeline = .{ .{}, .{} },
+    kind: PipeKind = .sprite,
+    dest: Dest = .{},
+
+    fn make(kind: PipeKind, d: Dest) SpritePipes {
+        return .{ .pipe = .{ pipeFor(.{ .kind = kind, .blend = .alpha, .dest = d }), pipeFor(.{ .kind = kind, .blend = .add, .dest = d }) }, .kind = kind, .dest = d };
+    }
+
+    fn get(sp: SpritePipes, blend_idx: u1, indexed: bool) sg.Pipeline {
+        if (!indexed) return sp.pipe[blend_idx];
+        return pipeFor(.{ .kind = sp.kind, .blend = if (blend_idx == 0) .alpha else .add, .dest = sp.dest, .indexed = true });
+    }
+};
+
 /// GPU objects of one step of the plan.
 const RtStep = struct {
     /// Sprite pipelines (alpha, add) for canvas steps; the effect, light or present pipeline in `pipe`.
-    sprite: [2]sg.Pipeline = .{ .{}, .{} },
+    sprite: SpritePipes = .{},
     pipe: sg.Pipeline = .{},
     /// Present: the same image into an RGBA8 target (screenshots), and the overlay layers on both.
     pipe_off: sg.Pipeline = .{},
-    sprite_swap: [2]sg.Pipeline = .{ .{}, .{} },
+    sprite_swap: SpritePipes = .{},
     n_fx: u8 = 0,
     fx_id: [max_inline]u16 = undefined,
     fx_pipe: [max_inline]sg.Pipeline = undefined,
@@ -1595,8 +1683,7 @@ fn activate() void {
                 var d = Dest.of(fmts[0..cs.n_targets]);
                 d.samples = slotSamples(plan, cs.targets[0].slot);
                 const kind: PipeKind = if (cs.n_targets == 2) .sprite_mrt else .sprite;
-                rt.sprite[0] = pipeFor(.{ .kind = kind, .blend = .alpha, .dest = d });
-                rt.sprite[1] = pipeFor(.{ .kind = kind, .blend = .add, .dest = d });
+                rt.sprite = SpritePipes.make(kind, d);
                 for (registry.slice(), 0..) |e, ei| {
                     if (e.kind != .inline_quad or rt.n_fx == max_inline) continue;
                     rt.fx_id[rt.n_fx] = @intCast(ei);
@@ -1622,10 +1709,8 @@ fn activate() void {
                 if (ps.smaa) _ = smaa.pipelines();
                 rt.pipe = pipeFor(.{ .kind = .effect, .effect = ps.effect, .blend = ps.blend, .dest = Dest.swap() });
                 rt.pipe_off = pipeFor(.{ .kind = .effect, .effect = ps.effect, .blend = ps.blend, .dest = Dest.of(&.{.RGBA8}) });
-                rt.sprite_swap[0] = pipeFor(.{ .kind = .sprite, .blend = .alpha, .dest = Dest.swap() });
-                rt.sprite_swap[1] = pipeFor(.{ .kind = .sprite, .blend = .add, .dest = Dest.swap() });
-                rt.sprite[0] = pipeFor(.{ .kind = .sprite, .blend = .alpha, .dest = Dest.of(&.{.RGBA8}) });
-                rt.sprite[1] = pipeFor(.{ .kind = .sprite, .blend = .add, .dest = Dest.of(&.{.RGBA8}) });
+                rt.sprite_swap = SpritePipes.make(.sprite, Dest.swap());
+                rt.sprite = SpritePipes.make(.sprite, Dest.of(&.{.RGBA8}));
             },
         }
     }
@@ -2020,9 +2105,27 @@ const Batch = struct {
     /// 0 for triangles, else 1 + registry index of an inline effect.
     fx: u8 = 0,
     fx_params: u32 = 0,
+    /// `first` and `count` count indices of `frame_indices`, not vertices.
+    indexed: bool = false,
 };
 
 var frame_verts: std.ArrayList(Vertex) = .empty;
+var frame_indices: std.ArrayList(u32) = .empty;
+
+/// The same for the transient index buffer.
+fn growIbuf(need: usize) void {
+    const want: usize = @min(max_verts, std.math.ceilPowerOfTwo(usize, need) catch max_verts);
+    if (want <= ibuf_cap) return;
+    const nb = sg.makeBuffer(.{ .usage = .{ .index_buffer = true, .write_transient = true }, .size = want * @sizeOf(u32) });
+    if (sg.queryBufferState(nb) != .VALID) {
+        sg.destroyBuffer(nb);
+        std.debug.print("gfx: cannot grow the index buffer to {d} indices\n", .{want});
+        return;
+    }
+    sg.destroyBuffer(ibuf);
+    ibuf = nb;
+    ibuf_cap = want;
+}
 
 /// Recreates the transient vertex buffer with room for `need` vertices (next power of two, at most
 /// `max_verts`). The old buffer is released by sokol once the frames using it are done. Logged
@@ -2057,8 +2160,16 @@ fn flatten(cv: *Canvas, out: *std.ArrayList(Batch), all: *std.ArrayList(Batch)) 
             continue;
         }
         if (cmd.count == 0) continue;
-        const first: u32 = @intCast(frame_verts.items.len);
-        frame_verts.appendSlice(alloc, cv.verts.items[cmd.first .. cmd.first + cmd.count]) catch @panic("oom");
+        var first: u32 = @intCast(frame_verts.items.len);
+        if (cmd.indexed) {
+            const vbase = first;
+            frame_verts.appendSlice(alloc, cv.verts.items[cmd.vfirst .. cmd.vfirst + cmd.vcount]) catch @panic("oom");
+            first = @intCast(frame_indices.items.len);
+            frame_indices.ensureUnusedCapacity(alloc, cmd.count) catch @panic("oom");
+            for (cv.indices.items[cmd.first .. cmd.first + cmd.count]) |i| frame_indices.appendAssumeCapacity(i - cmd.vfirst + vbase);
+        } else {
+            frame_verts.appendSlice(alloc, cv.verts.items[cmd.first .. cmd.first + cmd.count]) catch @panic("oom");
+        }
         const bidx = @backingInt(cmd.blend);
         if (!cmd.context) addBatch(out, bidx, cmd, first);
         if (has_ctx) addBatch(all, bidx, cmd, first);
@@ -2068,12 +2179,12 @@ fn flatten(cv: *Canvas, out: *std.ArrayList(Batch), all: *std.ArrayList(Batch)) 
 fn addBatch(out: *std.ArrayList(Batch), bidx: u1, cmd: Cmd, first: u32) void {
     if (out.items.len > 0) {
         const last = &out.items[out.items.len - 1];
-        if (last.fx == 0 and last.pipe_idx == bidx and last.view.id == cmd.view.id and last.repeat == cmd.repeat and last.first + last.count == first) {
+        if (last.fx == 0 and last.indexed == cmd.indexed and last.pipe_idx == bidx and last.view.id == cmd.view.id and last.repeat == cmd.repeat and last.first + last.count == first) {
             last.count += cmd.count;
             return;
         }
     }
-    out.append(alloc, .{ .pipe_idx = bidx, .view = cmd.view, .repeat = cmd.repeat, .first = first, .count = cmd.count }) catch @panic("oom");
+    out.append(alloc, .{ .pipe_idx = bidx, .view = cmd.view, .repeat = cmd.repeat, .first = first, .count = cmd.count, .indexed = cmd.indexed }) catch @panic("oom");
 }
 
 /// Per-output numbers of this frame.
@@ -2235,7 +2346,7 @@ fn applyBlocks(ed: *const EffectDesc, pass: ?*const pl.PassInfo, f: Fill) void {
     }
 }
 
-fn drawBatches(list: []const Batch, pipes_for: [2]sg.Pipeline, xf: [4]f32, rt: ?*const RtStep, g: *const OutGeo, canvas: *const Canvas, world: bool) void {
+fn drawBatches(list: []const Batch, pipes_for: SpritePipes, xf: [4]f32, rt: ?*const RtStep, g: *const OutGeo, canvas: *const Canvas, world: bool) void {
     var cur: i32 = -1;
     for (list) |b| {
         if (b.fx != 0) {
@@ -2254,13 +2365,15 @@ fn drawBatches(list: []const Batch, pipes_for: [2]sg.Pipeline, xf: [4]f32, rt: ?
             }
             continue;
         }
-        if (cur != b.pipe_idx) {
-            sg.applyPipeline(pipes_for[b.pipe_idx]);
+        const want: i32 = @as(i32, b.pipe_idx) * 2 + @intFromBool(b.indexed);
+        if (cur != want) {
+            sg.applyPipeline(pipes_for.get(b.pipe_idx, b.indexed));
             sg.applyUniforms(shd_sprite.UB_vs_params, sg.asRange(&shd_sprite.VsParams{ .xform = xf }));
-            cur = b.pipe_idx;
+            cur = want;
         }
         var bind = sg.Bindings{};
         bind.vertex_buffers[0] = vbuf;
+        if (b.indexed) bind.index_buffer = ibuf;
         bind.views[shd_sprite.VIEW_tex] = b.view;
         bind.samplers[shd_sprite.SMP_smp] = switch (b.repeat) {
             .clamp => smp_clamp,
@@ -2781,6 +2894,7 @@ pub fn endFrame() void {
     // Pack every canvas that a pass draws into one vertex stream.
     const zpack = prof.zone("gfx.pack");
     frame_verts.clearRetainingCapacity();
+    frame_indices.clearRetainingCapacity();
     ctx_frame = false;
     for (0..max_canvases) |i| {
         if (plan.canvas_used[i]) flatten(&canvases[i], &batches[i], &batches_all[i]);
@@ -2805,6 +2919,12 @@ pub fn endFrame() void {
         std.debug.print("gfx: vertex overflow ({d} > {d})\n", .{ frame_verts.items.len, vbuf_cap });
         frame_verts.shrinkRetainingCapacity(vbuf_cap);
     }
+    if (frame_indices.items.len > ibuf_cap) growIbuf(frame_indices.items.len);
+    if (frame_indices.items.len > ibuf_cap) {
+        std.debug.print("gfx: index overflow ({d} > {d})\n", .{ frame_indices.items.len, ibuf_cap });
+        frame_indices.shrinkRetainingCapacity(ibuf_cap);
+    }
+    if (frame_indices.items.len > 0) sg.writeBufferTransient(.{ .src = .{ .data = .{ .ptr = frame_indices.items.ptr, .size = frame_indices.items.len * @sizeOf(u32) } }, .dst = .{ .buffer = ibuf }, .size = frame_indices.items.len * @sizeOf(u32) });
     if (frame_verts.items.len > 0) sg.writeBufferTransient(.{ .src = .{ .data = .{ .ptr = frame_verts.items.ptr, .size = frame_verts.items.len * @sizeOf(Vertex) } }, .dst = .{ .buffer = vbuf }, .size = frame_verts.items.len * @sizeOf(Vertex) });
     zpack.end();
 
@@ -2944,6 +3064,7 @@ pub fn endFrame() void {
         prof.counter("gpu.uniform_kb", st.size_apply_uniforms / 1024);
         prof.counter("gpu.buffer_writes", st.num_write_buffer_transient);
         prof.counter("gfx.vertices", frame_verts.items.len);
+        prof.counter("gfx.indices", frame_indices.items.len);
     }
     const zfinal = prof.zone("gfx.commit");
     const queue = if (gpuTiming()) timerQueue() else null;
@@ -3054,4 +3175,55 @@ test "flatten: the batches without context commands are the same with and withou
     for (out_plain.items) |b| n_expect += b.count;
     try std.testing.expectEqual(n_expect, n_plain);
     try std.testing.expectEqual(n_expect * 3, n_all);
+}
+
+test "flatten: meshes with the same state share one indexed batch and keep their triangles" {
+    var cv: Canvas = .{};
+    defer {
+        cv.verts.deinit(alloc);
+        cv.indices.deinit(alloc);
+        cv.cmds.deinit(alloc);
+        frame_verts.clearRetainingCapacity();
+        frame_indices.clearRetainingCapacity();
+    }
+    frame_verts.clearRetainingCapacity();
+    frame_indices.clearRetainingCapacity();
+    const tri = [3]MeshVertex{ .{ .pos = v2(0, 0) }, .{ .pos = v2(4, 0) }, .{ .pos = v2(0, 4) } };
+    const idx = [3]u32{ 0, 1, 2 };
+    // Two meshes, a quad of the same texture between two more meshes, and a mesh with another blend.
+    cv.xf = .{ .ox = 10 };
+    cv.mesh(null, .clamp, &tri, &idx);
+    cv.xf = .{ .ox = 20 };
+    cv.mesh(null, .clamp, &tri, &idx);
+    cv.xf = .{};
+    cv.rect(Rect.r(0, 0, 1, 1), .white);
+    cv.xf = .{ .ox = 30 };
+    cv.mesh(null, .clamp, &tri, &idx);
+    cv.blend = .add;
+    cv.xf = .{ .ox = 40 };
+    cv.mesh(null, .clamp, &tri, &idx);
+    var out: std.ArrayList(Batch) = .empty;
+    var all: std.ArrayList(Batch) = .empty;
+    defer out.deinit(alloc);
+    defer all.deinit(alloc);
+    ctx_frame = false;
+    flatten(&cv, &out, &all);
+    try std.testing.expectEqual(@as(usize, 4), out.items.len);
+    try std.testing.expect(out.items[0].indexed and out.items[0].count == 6);
+    try std.testing.expect(!out.items[1].indexed and out.items[1].count == 6);
+    try std.testing.expect(out.items[2].indexed and out.items[2].count == 3 and out.items[2].pipe_idx == 0);
+    try std.testing.expect(out.items[3].indexed and out.items[3].count == 3 and out.items[3].pipe_idx == 1);
+    // The indices of each batch name the vertices of its own triangles, whatever came before.
+    const want_x = [_]f32{ 10, 20, 30, 40 };
+    var seen: usize = 0;
+    for (out.items) |b| {
+        if (!b.indexed) continue;
+        var k: u32 = 0;
+        while (k < b.count) : (k += 3) {
+            const v = frame_verts.items[frame_indices.items[b.first + k + 1]];
+            try std.testing.expectEqual(want_x[seen] + 4, v.x);
+            seen += 1;
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 4), seen);
 }
