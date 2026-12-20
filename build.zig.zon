@@ -65,6 +65,11 @@
             .hash = "smaa-2.8.0-bvdDPInhEgAstIUcSOLYu0D-VGkBzAyM6siGidpT7TLt",
             .lazy = true,
         },
+        .meshopt = .{
+            .url = "git+https://github.com/zeux/meshoptimizer#9e1f07b159d3cb777f1c67ed31fc11fd117986f4",
+            .hash = "N-V-__8AAMexJQB791CEydy9LrMMkHO21qTqFvwU2Lx4R5Oj",
+            .lazy = true,
+        },
         .imguizmo = .{
             .url = "git+https://github.com/CedricGuillemet/ImGuizmo#5b473bc30438dc128520b90b688745bca85c4a91",
             .hash = "N-V-__8AAKUbeACQBpRhNJ_YGOwUNWzQqdfHyjkGiM-YVaeF",
@@ -78,6 +83,7 @@
         "build.zig.zon",
         "build_game.zig",
         "build_jolt.zig",
+        "build_meshopt.zig",
         "src",
         "third_party",
         "README.md",
