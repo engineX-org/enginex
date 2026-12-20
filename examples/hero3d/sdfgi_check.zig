@@ -76,6 +76,7 @@ const Shot = enum {
     box_dark,
     l_lit,
     l_off,
+    l_ref,
     warm_ref,
     tele_ref,
 };
@@ -95,6 +96,9 @@ const far_n = 8;
 const warm_n = 40;
 /// Frames of the walk: 5 m/s for a second one way and a second back.
 const walk_n = 120;
+/// Frames shot while a point light moves in every frame, after `mov_lead` frames of moving it.
+const mov_n = 60;
+const mov_lead = 150;
 
 fn stillPng(i: usize) [:0]const u8 {
     const S = struct {
@@ -154,6 +158,9 @@ const view_room: View = .{ .focus = Vec3.v(0.6, 1.84, -2.92), .pitch = 0.0, .dis
 const box_c = Vec3.v(300.07, 0.13, 300.11);
 const view_dark: View = .{ .focus = Vec3.v(box_c.x, box_c.y, box_c.z - 2), .pitch = 0.0, .distance = 3.6, .fov = 75 };
 const view_box: View = .{ .focus = Vec3.v(box_c.x, box_c.y + 0.3, box_c.z - 2), .pitch = 0.0, .distance = 3.6, .fov = 50 };
+/// Where the camera is in the first frames after the jump into the box: at the distance of the view it came from, so that the rig
+/// has no distance to recover (it takes a few frames at 6 m/s), and the picture moves with the light alone.
+const view_tele: View = .{ .focus = Vec3.v(box_c.x, box_c.y + 0.3, box_c.z - 2), .pitch = 0.0, .distance = 3.0, .fov = 50 };
 const view_c: View = .{ .focus = Vec3.v(0, 0.0, -4.2), .pitch = 0.55 };
 
 /// The far wall, left of the middle.
@@ -187,6 +194,9 @@ const glide_n = 120;
 const tonemap_exposure: f32 = 1.1;
 /// Frames for the light of a closed box to settle at full feedback: each frame spreads it one bounce.
 const box_settle = 500;
+/// Frames more for the bounce of a lamp that was put out in the closed box to be gone: each bounce takes about 30 frames to
+/// come back from the history of the probes, and at full feedback half of it is left after each.
+const dark_wait: u32 = 300;
 /// What `sdfgi_bounce_feedback` the settled shots use; the physical value (all of the light bounces on) converges, more does not.
 const feedback_full: f32 = 1;
 /// The sky's energy in the check: low, so that the sky's ambient light alone leaves the room dark.
@@ -264,12 +274,13 @@ const T = struct {
     const box_fb1_set = box_fb0 + 1;
     const box_fb1 = box_fb1_set + box_settle;
     const dark_set = box_fb1 + 1;
-    const box_dark = dark_set + settle;
+    const box_dark = dark_set + settle + dark_wait;
     const lamp_set = box_dark + 1;
     const l_lit = lamp_set + settle + 60;
     const l_off_set = l_lit + 1;
     const l_off = l_off_set + lamp_decay;
-    const j_set = l_off + 1;
+    const l_ref = l_off + settle;
+    const j_set = l_ref + 1;
     const j_off = j_set + settle;
     const j_on_set = j_off + 1;
     const j_on = j_on_set + settle;
@@ -292,7 +303,10 @@ const T = struct {
     const walk_set = loff_last + 1;
     const walk_first = walk_set + 150;
     const walk_last = walk_first + walk_n - 1;
-    const end = walk_last + 1;
+    const mov_set = walk_last + 1;
+    const mov_first = mov_set + mov_lead;
+    const mov_last = mov_first + mov_n - 1;
+    const end = mov_last + 1;
 };
 
 pub const Check = struct {
@@ -305,6 +319,8 @@ pub const Check = struct {
     scroll_vps: [scroll_n]m3.Mat4 = @splat(m3.Mat4.identity),
     warm_vps: [warm_n]m3.Mat4 = @splat(m3.Mat4.identity),
     can_ssil: bool = true,
+    /// The point light of the moving light phase.
+    mover: ?e.ecs.Entity = null,
 
     fn shot(self: *Check, comptime s: Shot) void {
         self.vps[@backingInt(s)] = r3d.render.frame.vp_still;
@@ -342,9 +358,6 @@ pub const Check = struct {
                 setNoSsao();
                 hideLamps(sim);
                 setSunIntensity(sim, check_sun);
-                if (envOf(sim)) |env| {
-                    env.sdfgi_probe_updates = 4096;
-                }
             },
             T.a_off => self.shot(.a_off),
             T.stage_off_set => {
@@ -413,7 +426,6 @@ pub const Check = struct {
                 setSdfgi(sim, true);
                 place(sim, "beacon", Vec3.v(0.4, hidden_y, -5.5));
                 // The probes keep what they know, so that only what the cascades do while they scroll shows.
-                if (envOf(sim)) |env| env.sdfgi_probe_updates = 8;
                 setView(sim, .{ .focus = Vec3.v(scroll_x0, 1.6, -5.4), .fov = 50 });
             },
             T.scroll_first...T.scroll_last => {
@@ -426,7 +438,6 @@ pub const Check = struct {
             T.f_set => {
                 setSun(sim, true);
                 setView(sim, view_g);
-                if (envOf(sim)) |env| env.sdfgi_probe_updates = 4096;
                 place(sim, "crate", Vec3.v(crate_at.x, hidden_y, crate_at.z));
             },
             T.f_hidden => self.shot(.f_hidden),
@@ -469,7 +480,6 @@ pub const Check = struct {
                 if (envOf(sim)) |env| env.sdfgi_warmup_sweeps = (r3d.Environment{}).sdfgi_warmup_sweeps;
                 sim.setFirstPerson(false);
                 setFeedback(sim, 0.5);
-                if (envOf(sim)) |env| env.sdfgi_probe_updates = (r3d.Environment{}).sdfgi_probe_updates;
                 setView(sim, view_f);
             },
             T.still_first...T.still_last => gfx.requestScreenshot(stillPng(k - T.still_first)),
@@ -496,10 +506,7 @@ pub const Check = struct {
                 setSun(sim, false);
                 setFeedback(sim, 0);
                 setView(sim, view_box);
-                if (envOf(sim)) |env| {
-                    env.sdfgi_read_sky_light = false;
-                    env.sdfgi_probe_updates = 4096;
-                }
+                if (envOf(sim)) |env| env.sdfgi_read_sky_light = false;
             },
             T.box_fb0 => self.shot(.box_fb0),
             T.box_fb1_set => setFeedback(sim, 1),
@@ -520,14 +527,12 @@ pub const Check = struct {
                 setEnergy(sim, check_energy);
                 setFeedback(sim, feedback_full);
                 place(sim, "lamp", lamp_at);
-                if (envOf(sim)) |env| {
-                    env.sdfgi_read_sky_light = true;
-                    env.sdfgi_probe_updates = (r3d.Environment{}).sdfgi_probe_updates;
-                }
+                if (envOf(sim)) |env| env.sdfgi_read_sky_light = true;
             },
             T.l_lit => self.shot(.l_lit),
             T.l_off_set => place(sim, "lamp", Vec3.v(lamp_at.x, hidden_y, lamp_at.z)),
             T.l_off => self.shot(.l_off),
+            T.l_ref => self.shot(.l_ref),
             // A static mesh that moves every frame far from the camera keeps the light of the room still.
             T.far_set => {
                 setSun(sim, true);
@@ -551,7 +556,6 @@ pub const Check = struct {
                 setEnergy(sim, room_energy);
                 setFeedback(sim, feedback_full);
                 place(sim, "lamp", lamp_at);
-                if (envOf(sim)) |env| env.sdfgi_probe_updates = (r3d.Environment{}).sdfgi_probe_updates;
                 setSdfgi(sim, false);
             },
             T.warm_first...T.warm_last => {
@@ -569,7 +573,7 @@ pub const Check = struct {
             },
             T.tele_first...T.tele_last => {
                 const i = k - T.tele_first;
-                if (i == 0) setView(sim, view_box);
+                if (i == 0) setView(sim, view_tele);
                 gfx.requestScreenshot(warmPng("tele", i));
             },
             T.tele_ref => self.shot(.tele_ref),
@@ -599,14 +603,30 @@ pub const Check = struct {
                 place(sim, "focus", Vec3.v(view_room.focus.x + 5.0 / 60.0 * t, view_room.focus.y, view_room.focus.z));
                 gfx.requestScreenshot(warmPng("walk", i));
             },
+            // A point light that moves in every frame, in the room: the only light that changes.
+            T.mov_set => {
+                setView(sim, view_room);
+                setSun(sim, true);
+                setSunIntensity(sim, room_sun);
+                setEnergy(sim, room_energy);
+                setFeedback(sim, feedback_full);
+                place(sim, "box lamp", Vec3.v(box_c.x, hidden_y, box_c.z));
+                place(sim, "lamp", lamp_at);
+                self.mover = sim.world.spawn(.{
+                    tr.Transform3D{ .pos = moverAt(mov_lead - 1) },
+                    r3d.PointLight{ .color = e.math.Color.rgba(1, 0.78, 0.45, 1), .intensity = mover_intensity, .range = 7, .cast_shadows = false },
+                });
+            },
+            T.mov_set + 1...T.mov_last => {
+                const i = k - T.mov_set;
+                if (self.mover) |ent| sim.world.get(tr.Transform3D, ent).?.pos = moverAt(@as(u32, @intCast(i)) + mov_lead - 1);
+                if (k >= T.mov_first) gfx.requestScreenshot(warmPng("mov", k - T.mov_first));
+            },
             T.j_set => {
                 setSun(sim, true);
                 setEnergy(sim, check_energy);
                 place(sim, "box lamp", Vec3.v(box_c.x, box_c.y - 1.5, box_c.z - 0.3));
-                if (envOf(sim)) |env| {
-                    env.sdfgi_read_sky_light = true;
-                    env.sdfgi_probe_updates = (r3d.Environment{}).sdfgi_probe_updates;
-                }
+                if (envOf(sim)) |env| env.sdfgi_read_sky_light = true;
                 setView(sim, view_f);
                 sim.setFirstPerson(false);
                 setFeedback(sim, 0.5);
@@ -919,9 +939,14 @@ pub const Check = struct {
         const pl_off = pixelOf(self.vps[@backingInt(Shot.l_off)], wall_l, w, h);
         const lin_lit = linearOfLevel(lumaAround(l_lit_img, pl_lit, 6));
         const lin_off = linearOfLevel(lumaAround(l_off_img, pl_off, 6));
-        std.debug.print("hero3d: sdfgi check: lamp out: the far wall has radiance {d:.4} with the lamp and {d:.4} {d} frames after it went out ({d:.1}%)\n", .{ lin_lit, lin_off, lamp_decay, 100 * lin_off / @max(lin_lit, 1e-6) });
-        if (lin_lit < min_lamp_wall) self.fail("the lamp gives the far wall radiance {d:.4}, wanted at least {d:.3}", .{ lin_lit, min_lamp_wall });
-        if (lin_off > max_decay * lin_lit) self.fail("{d} frames after the lamp went out the far wall still has {d:.0}% of its light, wanted at most {d:.0}%", .{ lamp_decay, 100 * lin_off / lin_lit, 100 * max_decay });
+        // What the room gives the wall without the lamp (the sky's light, which stays) is not part of the lamp's light.
+        const l_ref_img = imgs[@backingInt(Shot.l_ref)].?;
+        const pl_ref = pixelOf(self.vps[@backingInt(Shot.l_ref)], wall_l, w, h);
+        const lin_ref = linearOfLevel(lumaAround(l_ref_img, pl_ref, 6));
+        const left = (lin_off - lin_ref) / @max(lin_lit - lin_ref, 1e-6);
+        std.debug.print("hero3d: sdfgi check: lamp out: the far wall has radiance {d:.4} with the lamp, {d:.4} {d} frames after it went out and {d:.4} long after; {d:.1}% of the lamp's light is left\n", .{ lin_lit, lin_off, lamp_decay, lin_ref, 100 * left });
+        if (lin_lit - lin_ref < min_lamp_wall) self.fail("the lamp gives the far wall radiance {d:.4}, wanted at least {d:.3}", .{ lin_lit - lin_ref, min_lamp_wall });
+        if (left > max_decay) self.fail("{d} frames after the lamp went out the far wall still has {d:.0}% of its light, wanted at most {d:.0}%", .{ lamp_decay, 100 * left, 100 * max_decay });
 
         // Far: a static mesh that moves each frame 60 m away, where only the coarsest cascade has it, does not stir the
         // light of the room.
@@ -968,7 +993,7 @@ pub const Check = struct {
 
         // Blocks: the largest change of the mean of a 16 x 16 block from one frame to the next, over all blocks, in each
         // situation. A group of probes that updates on its own while the rest of the room holds still shows here.
-        inline for (.{ .{ "warm", warm_n, 2, max_block_start }, .{ "tele", warm_n, 2, max_block_start }, .{ "lon", warm_n, 1, max_block_lamp }, .{ "loff", warm_n, 1, max_block_lamp }, .{ "walk", walk_n, 0, max_block_walk } }) |sit| {
+        inline for (.{ .{ "warm", warm_n, 2, max_block_start }, .{ "tele", warm_n, 2, max_block_start }, .{ "lon", warm_n, 1, max_block_lamp }, .{ "loff", warm_n, 1, max_block_lamp }, .{ "walk", walk_n, 0, max_block_walk }, .{ "mov", mov_n, 0, max_block_move } }) |sit| {
             const tag = sit[0];
             const n: usize = sit[1];
             const from: usize = sit[2];
@@ -1000,6 +1025,17 @@ pub const Check = struct {
             if (blk_worst > sit[3]) self.fail("{s}: a 16 x 16 block changes by {d:.2} levels from one frame to the next, wanted at most {d:.1}", .{ tag, blk_worst, @as(f32, sit[3]) });
         }
 
+        // A light that moves in every frame moves the picture (its own light on the surfaces, and the bounce that follows it).
+        {
+            const m0 = gfx.readImageFile(warmPng("mov", 0)) orelse return self.unreadable();
+            defer m0.deinit();
+            const m1 = gfx.readImageFile(warmPng("mov", mov_n - 1)) orelse return self.unreadable();
+            defer m1.deinit();
+            const moved = meanAbs(m0, m1);
+            std.debug.print("hero3d: sdfgi check: moving light: the picture differs by {d:.2} levels on average between the first and the last of {d} frames\n", .{ moved, mov_n });
+            if (moved < min_move_change) self.fail("a point light that moves through the room changes the picture by {d:.2} levels, wanted at least {d:.1}", .{ moved, min_move_change });
+        }
+
         // Dark: a closed box with nothing in it stays dark under a bright sky and sun, at its joints too.
         const dark = imgs[@backingInt(Shot.box_dark)].?;
         const vp_dark = self.vps[@backingInt(Shot.box_dark)];
@@ -1021,12 +1057,17 @@ pub const Check = struct {
         const bb = pixelOf(vp_box, Vec3.v(box_c.x + 1.2, box_c.y + 0.2, box_c.z - 2), w, h);
         const lin_0 = linearIn(box_0, ba, bb);
         const lin_1 = linearIn(box_1, ba, bb);
-        const first_bounce = box_albedo * box_albedo * box_lamp_radiance * box_lamp_area / (box_wall_area * (1 - box_albedo));
+        var series: f32 = 0;
+        for (box_albedo) |a| series += a * a / (1 - a) / 3;
+        const first_bounce = series * box_lamp_radiance * box_lamp_area / box_wall_area;
         if (lin_0 < min_box_direct) self.fail("the closed box that the camera glided to over 300 m has a lamp and a wall of radiance {d:.4}, wanted at least {d:.2}: the grids did not follow the camera", .{ lin_0, min_box_direct });
         std.debug.print("hero3d: sdfgi check: energy: the back wall of the closed box has radiance {d:.4} without bounce and {d:.4} with it; the bounced share is {d:.4}, the series gives {d:.4} for a uniform box\n", .{ lin_0, lin_1, lin_1 - lin_0, first_bounce });
         if (lin_1 - lin_0 < (1 - box_tol) * first_bounce or lin_1 - lin_0 > (1 + box_tol) * first_bounce) self.fail("the bounced light on the box wall is {d:.4}, the closed form gives {d:.4} (within {d:.0}%)", .{ lin_1 - lin_0, first_bounce, 100 * box_tol });
 
-        // Screen space indirect light on top.
+        // Screen space indirect light on top. Where the probes reach, they replace the sky's ambient light, the only light
+        // that the stage's openness darkens, so on top of SDFGI the stage adds the bounce of the screen alone: a little
+        // (0.01 levels in this dark room). With the settled light being the same in both shots, the picture can only differ
+        // by that; the earlier bound of 0.02 levels at least was met by the light settling again after the reset (3.2 levels).
         if (self.can_ssil) {
             const j_off = imgs[@backingInt(Shot.j_off)].?;
             const j_on = imgs[@backingInt(Shot.j_on)].?;
@@ -1036,9 +1077,10 @@ pub const Check = struct {
             const dj = meanAbs(j_off, j_on);
             std.debug.print("hero3d: sdfgi check: ssil on top: the far wall is {d:.1} bright without it and {d:.1} with it; the pictures differ by {d:.2} levels on average\n", .{ lj_off, lj_on, dj });
             if (lj_on < 0.6 * lj_off or lj_on > 1.6 * lj_off) self.fail("with the ssil stage on top the far wall goes from {d:.1} to {d:.1}", .{ lj_off, lj_on });
-            if (dj < 0.02) self.fail("the ssil stage on top changes nothing", .{});
+            if (dj > max_ssil_change) self.fail("the ssil stage on top changes the picture by {d:.2} levels, wanted at most {d:.1}", .{ dj, max_ssil_change });
         }
 
+        std.debug.print("hero3d: sdfgi check: memory: SDFGI keeps {d:.1} MB of images\n", .{@as(f64, @floatFromInt(r3d.render.sdfgiMemoryBytes())) / 1.0e6});
         if (!self.failed) std.debug.print("hero3d: sdfgi check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
@@ -1050,13 +1092,13 @@ pub const Check = struct {
 };
 
 /// The closed box: albedo of its walls, the lamp's radiance and its surface, the surface of the six walls inside.
-const box_albedo: f32 = 0.5;
-const box_lamp_radiance: f32 = 30;
-const box_lamp_area: f32 = 6 * 0.4 * 0.4;
+const box_albedo = [3]f32{ 0.5, 0.483333, 0.466667 };
+const box_lamp_radiance: f32 = 5;
+const box_lamp_area: f32 = 6 * 1.0 * 1.0;
 const box_wall_area: f32 = 6 * 4 * 4;
 /// The wall is not uniformly lit (corners are darker, the wall behind the lamp brighter), so the region mean is only
 /// within this share of the mean over all the walls.
-const box_tol: f32 = 0.25;
+const box_tol: f32 = 0.10;
 /// Radiance of the box wall in the lamp's light alone, at least (the closed form gives 0.085 and the voxels a little more).
 const min_box_direct: f32 = 0.04;
 /// The far wall varies by 0.35% with probes 1.6 m apart (0.20% with probes 0.8 m apart, bound 0.30% then).
@@ -1099,6 +1141,14 @@ const min_joint = [_]f32{ 0.83, 0.75, 0.61, 0.85, 0.66 };
 const max_block_start: f32 = 10;
 const max_block_lamp: f32 = 40;
 const max_block_walk: f32 = 257;
+/// A point light that moves in every frame (x = 3 sin(0.03 k) m, 3.6 m/s at most): Godot 4.6.3 in the same room with an omni
+/// light of the same colour and range gives at most 13.6 levels (`mode=moving`, almost all of it the light's own direct
+/// light on the surfaces it passes); this code is bound by the same number (it measures 3.7).
+const max_block_move: f32 = 13.6;
+/// What a point light gives in `moverAt`, as the intensity of Godot's omni light of energy 8 (divided by pi there).
+const mover_intensity: f32 = 8 * std.math.pi;
+const min_move_change: f32 = 1;
+const max_ssil_change: f32 = 1;
 /// Over a lamp switching on or off the largest block step of a frame is at most this much (and 1 level) more than the one
 /// before: a fade shrinks, while probes that update one group after another make it jump (the code before gave 117, 78, 0,
 /// 89, 104, 0 ...).
@@ -1111,6 +1161,11 @@ const max_first_gap: f32 = 8;
 const max_warm_step: f32 = 2;
 const min_lamp_wall: f32 = 0.02;
 const max_decay: f32 = 0.1;
+
+/// Where the light of the moving light phase is in its `k`-th frame.
+fn moverAt(k: u32) Vec3 {
+    return Vec3.v(3.0 * @sin(0.03 * @as(f32, @floatFromInt(k))), 1.2, -3.0);
+}
 
 fn setView(sim: *game.Sim, v: View) void {
     place(sim, "focus", v.focus);

@@ -1756,6 +1756,11 @@ fn runBinning() void {
     sg.endPass();
 }
 
+/// Bytes of the images SDFGI keeps for the view of the last frame, for reports.
+pub fn sdfgiMemoryBytes() usize {
+    return sdfgi.memoryBytes(view_set);
+}
+
 /// The `sdfgi` stage (see `sdfgi.zig`): voxels, distance fields, light and probes of this view, which the mesh
 /// passes after it read. Without an `Environment` that asks for it, a sky stage to take the sky from, or with an
 /// orthographic camera, it does nothing and the meshes keep the sky's ambient light.

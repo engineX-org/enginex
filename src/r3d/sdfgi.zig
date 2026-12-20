@@ -21,13 +21,21 @@
 //! it (shadowed by marching the distance fields, so lights and shadows work off screen and beyond the shadow
 //! maps), plus its emission, plus `sdfgi_bounce_feedback` times the probes' irradiance times the albedo.
 //!
-//! Probes. Every cascade has a sparse lattice of probes, `probe_spacing` cells apart. A probe keeps an octahedral
-//! radiance map (8 x 8 directions in a tile with a border of one texel) of the voxel light seen along each direction
-//! and an irradiance map (6 x 6) integrated from it. Probes are traced `sdfgi_probe_updates` a frame per cascade in
-//! turn (new ones at once) and each result takes `blend` of the probe's value, so a changed light fades out in a few
-//! sweeps over the probes instead of lingering. A cascade whose voxels and lights have not changed for `settle_sweeps`
-//! sweeps is left alone, and so is the whole stage when all cascades are. A probe lives at its lattice index modulo
-//! the probe counts, so a moved grid keeps the probes it still covers.
+//! Probes. Every cascade has a sparse lattice of probes, `probe_spacing` cells apart. A probe sees the voxel light along
+//! `sdfgi_probe_ray_count` rays in every frame (all probes of all cascades, whatever changed), keeps what they found as
+//! spherical harmonics of order 2 in one of `history_slots` slots, and shows the average of the slots as an octahedral
+//! radiance map (8 x 8 directions in a tile with a border of one texel) and an irradiance map (6 x 6). The rays of slot s
+//! are the directions s, s + slots, s + 2 slots ... of a spiral over the sphere that starts at an angle of its own for
+//! each probe, so the slots together cover it evenly. A changed light moves the average one slot a frame, in steps that
+//! are the same in every frame, and a light that does not change gives the same rays and the same slots again and again:
+//! the picture does not move and the work does not depend on the light. The probe image shows a blend of the average into
+//! what the probe showed (`display_blend`), so that a light that changes everywhere at once, a mesh that gives off light
+//! and moves, fades in steps that shrink. A probe lives at its lattice index modulo the probe counts, so a moved grid keeps
+//! the probes it still covers; the probes it uncovers, and a cascade that starts from nothing, run rounds of `history_slots`
+//! slots in the frame (and a cascade whose voxels changed does the same, so that its light is in all slots at once).
+//!
+//! Voxel light. The direct light and the bounce of the cells are computed for a slab in every `cell_slices` of them in each
+//! frame, so that a light that moves is followed in every frame at the same cost.
 //!
 //! Occlusion. Probes are far apart, so every cell of a cascade also stores how much each of the 8 probes of the probe
 //! cube around it sees it (marched through the distance field when the field is built). The mesh passes
@@ -73,20 +81,20 @@ const tile_rad = 10;
 const tile_irr = 8;
 const tiles_per_row = 128;
 const tri_w = 4096;
-/// The share of a probe's value that a new trace takes. Constant, so that what was lit and is not any more fades
-/// like `(1 - blend)^n` after n traces, also with the light that bounces back.
-const blend: f32 = 0.2;
-/// The warm-up converges fast: its first half takes this much of each round.
-const warm_blend: f32 = 0.5;
-/// A cascade that nothing changed in is traced again for this many sweeps over its probes, and then left alone. The
-/// first `settle_sweeps - anneal_sweeps` take `blend` of each trace; the last ones average, so that the picture the probes
-/// are left with is not the noise of one trace.
-const settle_sweeps: u32 = 200;
-const anneal_sweeps: u32 = 48;
+/// Frames of rays that a probe keeps, each as spherical harmonics (9 texels of 8 bytes): what the probe shows is their
+/// average, so a changed light takes this many frames to arrive in full. 21 MB at the default 4 cascades.
+pub const history_slots: u32 = 24;
+/// The share of the light a probe shows that comes from the average of the slots in each frame. Less than 1, so that a
+/// light that changes in all probes at once (a lamp that goes on, a mesh that moves) fades in steps that shrink.
+const display_blend: f32 = 0.2;
+/// Rays per probe in a frame, at most: the threads of a workgroup.
+const max_rays: u32 = 64;
+/// The direct light and the bounce of the voxels are computed for a share of the cells in each frame.
+const cell_slices: u32 = 4;
 /// A light that changes within this many frames of a warm-up warms up again.
 const warm_grace: u32 = 6;
-/// Rounds a slab of new probes runs in the frame the grid moves.
-const scroll_warm_rounds: u32 = 8;
+/// Rounds that write the first slot again and again before the slots are filled, for a cascade whose voxels changed.
+const bounce_rounds: u32 = 8;
 /// Grids whose middle is no farther than this many cells from the camera stay put.
 const scroll_slack: i32 = probe_spacing / 2;
 
@@ -224,16 +232,11 @@ const Cascade = struct {
     /// The lattice of the first probe the last frame the probes were chosen.
     probe_origin: [3]i32 = .{ 0, 0, 0 },
     valid_probes: bool = false,
-    probe_next: u32 = 0,
     boxes: [8]Box = undefined,
     n_boxes: u32 = 0,
     tri_first: u32 = 0,
     tri_count: u32 = 0,
     relit: bool = false,
-    /// Sweeps over the probes since something in or below this cascade changed.
-    sweeps: u32 = 0,
-    /// Probes are traced this frame.
-    active: bool = false,
     /// The probes start from nothing (a fresh start, a reset or a jump of the grid): warm them up in this frame.
     warm: bool = false,
     /// This frame's boxes: a slab the grid uncovered, and cells of a mesh that changed.
@@ -252,7 +255,10 @@ const Set = struct {
     direct: Img = .{},
     light: Img = .{},
     jfa: [2]Img = @splat(.{}),
-    rad: Img = .{},
+    ring: Img = .{},
+    /// What the probes showed in the last frame and the frame before, as spherical harmonics.
+    shown: [2]Img = @splat(.{}),
+    shown_idx: u1 = 0,
     probe: Img = .{},
     tri_img: sg.Image = .{},
     tri_view: sg.View = .{},
@@ -273,7 +279,6 @@ const Set = struct {
     frame_no: u32 = 0,
     prev_epoch: u32 = 0,
     prev_cuts: u32 = 0,
-    reset_probes: bool = false,
     /// Frames since a cascade last warmed up.
     warm_age: u32 = 100,
     warned_tris: bool = false,
@@ -282,7 +287,7 @@ const Set = struct {
 
     fn bytes(s: *const Set) usize {
         var n: usize = 0;
-        for ([_]Img{ s.vox_albedo, s.vox_normal, s.vox_emit, s.sdf, s.place, s.direct, s.light, s.jfa[0], s.jfa[1], s.rad, s.probe }) |i| n += i.bytes();
+        for ([_]Img{ s.vox_albedo, s.vox_normal, s.vox_emit, s.sdf, s.place, s.direct, s.light, s.jfa[0], s.jfa[1], s.ring, s.shown[0], s.shown[1], s.probe }) |i| n += i.bytes();
         return n;
     }
 };
@@ -415,7 +420,7 @@ fn makeCleared(w: i32, h: i32) Img {
 }
 
 fn destroyAll(s: *Set) void {
-    for ([_]*Img{ &s.vox_albedo, &s.vox_normal, &s.vox_emit, &s.sdf, &s.place, &s.direct, &s.light, &s.jfa[0], &s.jfa[1], &s.rad, &s.probe }) |i| i.destroy();
+    for ([_]*Img{ &s.vox_albedo, &s.vox_normal, &s.vox_emit, &s.sdf, &s.place, &s.direct, &s.light, &s.jfa[0], &s.jfa[1], &s.ring, &s.shown[0], &s.shown[1], &s.probe }) |i| i.destroy();
     if (s.ctl_img.id != 0) {
         sg.destroyView(s.ctl_view);
         sg.destroyImage(s.ctl_img);
@@ -468,7 +473,9 @@ fn allocate(s: *Set, key: Key) void {
     s.jfa[0] = makeCleared(w, h);
     s.jfa[1] = makeCleared(w, h);
     const pg = ProbeGeo.of(d, key.cascades);
-    s.rad = makeCleared(pg.w, pg.rad_h);
+    s.ring = makeCleared(tiles_per_row * 9, nc * pg.rows * @as(i32, history_slots));
+    s.shown[0] = makeCleared(tiles_per_row * 9, nc * pg.rows);
+    s.shown[1] = makeCleared(tiles_per_row * 9, nc * pg.rows);
     s.place = makeCleared(tiles_per_row, nc * pg.rows);
     s.probe = makeCleared(pg.w, pg.full());
     s.ctl_stride = pg.rows * tiles_per_row;
@@ -711,11 +718,27 @@ fn passFor(pipe: sg.Pipeline, bind: sg.Bindings, p: *const GiParams, gx: i32, gy
     sg.endPass();
 }
 
+/// Rays per probe and frame of the finest cascade: a power of two from 1 to 64, so that the rays of whole probes fill a
+/// workgroup of 64 threads.
+fn rayCount(n: u32) u32 {
+    var k: u32 = 1;
+    while (k * 2 <= @min(n, max_rays)) k *= 2;
+    return k;
+}
+
+/// Rays per probe and frame of cascade `c`: a quarter as many for each coarser one, at least 4 (or all of `count` when it is
+/// less). The finest cascade lights what is near the camera and shows most; a coarse one lights what is far away, and its
+/// light changes slowly and shows in few pixels, so it gets what a probe of it needs to keep a few rays in each slot.
+fn raysOf(count: u32, c: usize) u32 {
+    const n = rayCount(count);
+    return @max(n >> @intCast(@min(2 * c, 6)), @min(n, 4));
+}
+
 fn groups(n: i32) i32 {
     return @divTrunc(n + 7, 8);
 }
 
-fn passCombine(s: *Set, p: *const GiParams, d: Dims, nc: i32) void {
+fn passCombine(s: *Set, p: *const GiParams, d: Dims, depth: i32) void {
     var bind = sg.Bindings{};
     bind.views[shd.VIEW_c_albedo] = s.vox_albedo.tex;
     bind.views[shd.VIEW_c_normal] = s.vox_normal.tex;
@@ -724,31 +747,44 @@ fn passCombine(s: *Set, p: *const GiParams, d: Dims, nc: i32) void {
     bind.views[shd.VIEW_c_out] = s.light.store;
     bind.samplers[shd.SMP_c_fetch] = smp_fetch;
     bind.samplers[shd.SMP_c_lin] = smp_linear;
-    passFor(pipe_combine, bind, p, groups(d.x), groups(d.y), d.z * nc);
+    passFor(pipe_combine, bind, p, groups(d.x), groups(d.y), depth);
 }
 
-fn passTrace(s: *Set, p: *const GiParams, pg: ProbeGeo, sky: Sky) void {
+/// Traces the probes of the cascades that `casq` marks, each cascade in a pass of its own: a coarse cascade lights what is
+/// far and slow to change, and gets fewer rays (see `raysOf`).
+fn passTrace(s: *Set, p: *GiParams, pg: ProbeGeo, sky: Sky, ncas: u32, count: u32) void {
     var bind = sg.Bindings{};
     bind.views[shd.VIEW_t_sdf] = s.sdf.tex;
     bind.views[shd.VIEW_t_light] = s.light.tex;
-    bind.views[shd.VIEW_t_hist] = s.probe.tex;
     bind.views[shd.VIEW_t_ctl] = s.ctl_view;
     bind.views[shd.VIEW_t_env] = if (sky.view.id != 0) sky.view else dummy_view;
     bind.views[shd.VIEW_t_normal] = s.vox_normal.tex;
     bind.views[shd.VIEW_t_place] = s.place.tex;
-    bind.views[shd.VIEW_t_out] = s.rad.store;
+    bind.views[shd.VIEW_t_out] = s.ring.store;
     bind.samplers[shd.SMP_t_fetch] = smp_fetch;
     bind.samplers[shd.SMP_t_env_smp] = if (sky.sampler.id != 0) sky.sampler else smp_linear;
-    passFor(pipe_trace, bind, p, groups(pg.w), groups(pg.rad_h), 1);
+    const slot = p.ring[2];
+    for (0..ncas) |ci| {
+        if (p.casq[ci][0] < 0.5) continue;
+        const rays = raysOf(count, ci);
+        p.ring[0] = @floatFromInt(rays);
+        p.lights_n[1] = @floatFromInt(ci);
+        const threads: i32 = @as(i32, @intCast(rays)) * tiles_per_row * pg.rows;
+        passFor(pipe_trace, bind, p, @divTrunc(threads + 63, 64), 1, 1);
+    }
+    p.lights_n[1] = 0;
+    p.ring[2] = slot;
 }
 
-fn passIrradiance(s: *Set, p: *const GiParams, pg: ProbeGeo) void {
+fn passIrradiance(s: *Set, p: *const GiParams, pg: ProbeGeo, ncas: u32) void {
     var bind = sg.Bindings{};
-    bind.views[shd.VIEW_r_rad] = s.rad.tex;
+    bind.views[shd.VIEW_r_ring] = s.ring.tex;
+    bind.views[shd.VIEW_r_prev] = s.shown[s.shown_idx].tex;
     bind.views[shd.VIEW_r_ctl] = s.ctl_view;
     bind.views[shd.VIEW_r_out] = s.probe.store;
+    bind.views[shd.VIEW_r_shown] = s.shown[s.shown_idx ^ 1].store;
     bind.samplers[shd.SMP_r_fetch] = smp_fetch;
-    passFor(pipe_irradiance, bind, p, groups(pg.w), groups(pg.total()), 1);
+    passFor(pipe_irradiance, bind, p, tiles_per_row, pg.rows * @as(i32, @intCast(ncas)), 1);
 }
 
 /// Runs the passes for one view. Returns false (and leaves the view without SDFGI) for a camera or settings the
@@ -847,7 +883,9 @@ pub fn run(r: Run) bool {
 
     // A reset drops what the probes know, not the visibility of the cells; the next trace starts from the direct light alone.
     if (reset) {
-        clearImg(s.rad, .{ 0, 0, 0, 0 });
+        clearImg(s.ring, .{ 0, 0, 0, 0 });
+        clearImg(s.shown[0], .{ 0, 0, 0, 0 });
+        clearImg(s.shown[1], .{ 0, 0, 0, 0 });
         clearRows(s.probe, .{ 0, 0, 0, 0 }, pg.total());
     }
 
@@ -929,7 +967,9 @@ pub fn run(r: Run) bool {
     p.box_hi = @splat(@splat(0));
     p.step_a = @splat(0);
 
-    // Which cascades are lit again: those that changed, and all of them when the lights did.
+    // The lights and the sky of the first frames of a scene are not final yet (a sun that has not got its direction, a
+    // sky still being filtered): a change in the frames right after a warm-up is part of the start, so it warms up
+    // again. Later changes are followed by the history, in every frame at the same cost.
     var lights_buf: [max_lights * 4][4]f32 = undefined;
     @memset(std.mem.sliceAsBytes(&lights_buf), 0);
     const n_lights = @min(r.lights.len, max_lights);
@@ -948,34 +988,13 @@ pub fn run(r: Run) bool {
     const hash = hasher.final();
     const lights_changed = hash != s.light_hash or reset;
     s.light_hash = hash;
-    // The sun, the lights and the sky of the first frames of a scene are not final yet (a sun that has not got its
-    // direction, a sky still being filtered): a change in the frames right after a warm-up is part of the start.
     s.warm_age +|= 1;
-    if (lights_changed and !reset and s.warm_age <= warm_grace) {
+    const regrace = lights_changed and !reset and s.warm_age <= warm_grace;
+    if (regrace) {
         for (0..ncas) |ci| {
             s.casc[ci].warm = true;
             s.casc[ci].valid_probes = false;
         }
-    }
-    // A box of cells to fill resets the probes of the cascades it is in, no others.
-    for (0..ncas) |ci| {
-        const c = &s.casc[ci];
-        if (lights_changed or c.changed) {
-            c.sweeps = 0;
-        }
-        // A slab of new cells only brings new probes, which the rounds below settle in this frame: the others stay.
-        c.active = c.sweeps < settle_sweeps or c.warm or c.scrolled;
-    }
-    var any_relit = false;
-    var any_active = false;
-    for (0..ncas) |ci| {
-        const c = &s.casc[ci];
-        if (lights_changed) c.relit = true;
-        p.casp[ci][3] = if (c.relit) 1 else 0;
-        const k = c.sweeps -| (settle_sweeps - anneal_sweeps);
-        p.casq[ci] = .{ if (c.active) 1 else 0, if (k == 0) blend else @max(1.0 / (@as(f32, @floatFromInt(k)) + 1.0 / blend), 0.02), 1, @floatFromInt(k) };
-        any_relit = any_relit or c.relit;
-        any_active = any_active or c.active;
     }
 
     const extent0 = cellSize(cell0, ncas - 1) * @as(f32, @floatFromInt(d.x));
@@ -987,121 +1006,126 @@ pub fn run(r: Run) bool {
     p.amb_sky = .{ r.sky.ambient_sky[0], r.sky.ambient_sky[1], r.sky.ambient_sky[2], 0 };
     p.amb_gnd = .{ r.sky.ambient_ground[0], r.sky.ambient_ground[1], r.sky.ambient_ground[2], 0 };
     const feedback = std.math.clamp(e.sdfgi_bounce_feedback, 0, 4);
-    p.cfg = .{ feedback, 0, @floatFromInt(s.frame_no), if (e.sdfgi_read_sky_light) 1 else 0 };
+    p.cfg = .{ feedback, 0, 0, if (e.sdfgi_read_sky_light) 1 else 0 };
     p.step_a = .{ 0, 0, 0, if (e.sdfgi_use_occlusion) 1 else 0 };
 
-    if (any_active) {
-        if (any_relit) {
-            sg.writeImageTransient(.{
-                .src = .{ .data = .{ .ptr = &lights_buf, .size = @sizeOf(@TypeOf(lights_buf)) }, .bytes_per_row = max_lights * 4 * 16 },
-                .dst = .{ .image = s.lights_img },
-                .size = .{ .width = max_lights * 4, .height = 1, .num_slices = 1 },
-            });
-            var bind = sg.Bindings{};
-            bind.views[shd.VIEW_d_albedo] = s.vox_albedo.tex;
-            bind.views[shd.VIEW_d_normal] = s.vox_normal.tex;
-            bind.views[shd.VIEW_d_emit] = s.vox_emit.tex;
-            bind.views[shd.VIEW_d_sdf] = s.sdf.tex;
-            bind.views[shd.VIEW_d_lights] = s.lights_view;
-            bind.views[shd.VIEW_d_out] = s.direct.store;
-            bind.samplers[shd.SMP_d_fetch] = smp_fetch;
-            passFor(pipe_direct, bind, &p, groups(d.x), groups(d.y), d.z * nc);
-        }
+    // The same passes run in every frame. The direct light and the bounce of the voxels are computed for a slice of the
+    // cells of a cascade, unless its voxels changed or it starts from nothing, when all of them are.
+    const slice: f32 = @floatFromInt(s.frame_no % cell_slices);
+    var slabs: i32 = @divExact(d.z, @as(i32, cell_slices));
+    for (0..ncas) |ci| {
+        const c = &s.casc[ci];
+        const all = c.relit or c.warm or c.scrolled or c.changed;
+        if (all) slabs = d.z;
+        p.casp[ci][3] = 1;
+        p.casq[ci] = .{ 1, if (all) 1 else @floatFromInt(cell_slices), 0, slice };
+    }
+    p.cfg[1] = @floatFromInt(slabs);
+    sg.writeImageTransient(.{
+        .src = .{ .data = .{ .ptr = &lights_buf, .size = @sizeOf(@TypeOf(lights_buf)) }, .bytes_per_row = max_lights * 4 * 16 },
+        .dst = .{ .image = s.lights_img },
+        .size = .{ .width = max_lights * 4, .height = 1, .num_slices = 1 },
+    });
+    {
+        var bind = sg.Bindings{};
+        bind.views[shd.VIEW_d_albedo] = s.vox_albedo.tex;
+        bind.views[shd.VIEW_d_normal] = s.vox_normal.tex;
+        bind.views[shd.VIEW_d_emit] = s.vox_emit.tex;
+        bind.views[shd.VIEW_d_sdf] = s.sdf.tex;
+        bind.views[shd.VIEW_d_lights] = s.lights_view;
+        bind.views[shd.VIEW_d_out] = s.direct.store;
+        bind.samplers[shd.SMP_d_fetch] = smp_fetch;
+        passFor(pipe_direct, bind, &p, groups(d.x), groups(d.y), slabs * nc);
+    }
+    passCombine(s, &p, d, slabs * nc);
 
-
-        if (any_relit or feedback > 0) passCombine(s, &p, d, nc);
-
-        // Which probes are traced this frame.
-        if (reset) s.reset_probes = true;
-        const budget: u32 = std.math.clamp(e.sdfgi_probe_updates, 8, @as(u32, @intCast(pg.count)));
-        const count: u32 = @intCast(pg.count);
-        for (0..ncas) |ci| {
-            const c = &s.casc[ci];
-            const first = ci * @as(usize, @intCast(s.ctl_stride));
-            const slot = s.ctl.items[first..][0..count];
-            @memset(slot, .{ 0, 0, 0, 0 });
-            const new_origin = [3]i32{ @divExact(c.origin[0], probe_spacing), @divExact(c.origin[1], probe_spacing), @divExact(c.origin[2], probe_spacing) };
-            if (!c.active) {
-                c.probe_origin = new_origin;
-                continue;
-            }
-            var picked: u32 = 0;
-            if (s.reset_probes or !c.valid_probes) {
-                for (slot) |*t| t.* = .{ 255, 255, 0, 0 };
-                picked = count;
-            } else {
-                for (slot, 0..) |*t, pid| {
-                    const ti = [3]i32{ @intCast(pid % @as(usize, @intCast(pg.n[0]))), @intCast((pid / @as(usize, @intCast(pg.n[0]))) % @as(usize, @intCast(pg.n[1]))), @intCast(pid / @as(usize, @intCast(pg.n[0] * pg.n[1]))) };
-                    var changed = false;
-                    for (0..3) |i| {
-                        const kn = new_origin[i] + @mod(ti[i] - new_origin[i], pg.n[i]);
-                        const ko = c.probe_origin[i] + @mod(ti[i] - c.probe_origin[i], pg.n[i]);
-                        if (kn != ko) changed = true;
-                    }
-                    if (changed) {
-                        t.* = .{ 255, 255, 0, 0 };
-                        picked += 1;
-                    }
+    // Which probes are new: all of them after a reset, and the ones a moved grid uncovered.
+    const count: u32 = @intCast(pg.count);
+    for (0..ncas) |ci| {
+        const c = &s.casc[ci];
+        const first = ci * @as(usize, @intCast(s.ctl_stride));
+        const slot = s.ctl.items[first..][0..count];
+        @memset(slot, .{ 255, 0, 0, 0 });
+        const new_origin = [3]i32{ @divExact(c.origin[0], probe_spacing), @divExact(c.origin[1], probe_spacing), @divExact(c.origin[2], probe_spacing) };
+        if (reset or !c.valid_probes) {
+            for (slot) |*t| t.* = .{ 255, 255, 0, 0 };
+        } else if (!std.mem.eql(i32, &new_origin, &c.probe_origin)) {
+            for (slot, 0..) |*t, pid| {
+                const ti = [3]i32{ @intCast(pid % @as(usize, @intCast(pg.n[0]))), @intCast((pid / @as(usize, @intCast(pg.n[0]))) % @as(usize, @intCast(pg.n[1]))), @intCast(pid / @as(usize, @intCast(pg.n[0] * pg.n[1]))) };
+                var moved = false;
+                for (0..3) |i| {
+                    const kn = new_origin[i] + @mod(ti[i] - new_origin[i], pg.n[i]);
+                    const ko = c.probe_origin[i] + @mod(ti[i] - c.probe_origin[i], pg.n[i]);
+                    if (kn != ko) moved = true;
                 }
-                var guard: u32 = 0;
-                while (picked < budget and guard < count and c.sweeps < settle_sweeps) : (guard += 1) {
-                    const pid = c.probe_next % count;
-                    c.probe_next = pid + 1;
-                    if (c.probe_next >= count) {
-                        c.probe_next = 0;
-                        c.sweeps +|= 1;
-                    }
-                    if (slot[pid][0] == 0) {
-                        slot[pid] = .{ 255, 0, 0, 0 };
-                        picked += 1;
-                    }
-                }
+                if (moved) t.* = .{ 255, 255, 0, 0 };
             }
-            c.probe_origin = new_origin;
-            c.valid_probes = true;
         }
-        s.reset_probes = false;
-        sg.writeImageTransient(.{
-            .src = .{ .data = .{ .ptr = s.ctl.items.ptr, .size = s.ctl.items.len * 4 }, .bytes_per_row = tiles_per_row * 4 },
-            .dst = .{ .image = s.ctl_img },
-            .size = .{ .width = tiles_per_row, .height = nc * pg.rows, .num_slices = 1 },
-        });
-        passTrace(s, &p, pg, r.sky);
-        passIrradiance(s, &p, pg);
+        c.probe_origin = new_origin;
+        c.valid_probes = true;
+    }
+    sg.writeImageTransient(.{
+        .src = .{ .data = .{ .ptr = s.ctl.items.ptr, .size = s.ctl.items.len * 4 }, .bytes_per_row = tiles_per_row * 4 },
+        .dst = .{ .image = s.ctl_img },
+        .size = .{ .width = tiles_per_row, .height = nc * pg.rows, .num_slices = 1 },
+    });
 
-        // Cascades that start from nothing run more rounds of bounce, trace and integration right now, the first
-        // half taking half of each result and the rest averaging, so that what is shown from this frame is the
-        // settled light and not the climb to it.
-        var warm_n: u32 = 0;
-        // Only cascades that start from nothing need the bounce between the rounds: new probes of a slab take the light
-        // the voxels already have.
-        var any_warm = false;
-        for (0..ncas) |ci| any_warm = any_warm or s.casc[ci].warm;
-        for (0..ncas) |ci| if (s.casc[ci].warm or s.casc[ci].scrolled) {
-            warm_n = std.math.clamp(e.sdfgi_warmup_sweeps, 0, 64);
-        };
-        // New probes of a slab only average their own traces, which takes a few rounds.
-        if (!any_warm) warm_n = @min(warm_n, scroll_warm_rounds);
-        var it: u32 = 1;
-        while (it < warm_n) : (it += 1) {
-            const half = warm_n / 2;
-            const share: f32 = if (it < half) warm_blend else 1.0 / @as(f32, @floatFromInt(it - half + 2));
-            const jitter: f32 = if (it < half) 0 else @floatFromInt(it - half + 1);
-            for (0..ncas) |ci| p.casq[ci] = .{ if (s.casc[ci].warm or s.casc[ci].scrolled) 1 else 0, share, 0, jitter };
-            if (feedback > 0 and any_warm) passCombine(s, &p, d, nc);
-            passTrace(s, &p, pg, r.sky);
-            passIrradiance(s, &p, pg);
+    // Cascades that start from nothing, got new probes, or have voxels that changed run rounds of bounce, trace and
+    // integration right now, so that what is shown from this frame is the settled light and not the climb to it: a
+    // round puts the rays of one history slot into it, as the frames of a settled scene do in turn. The first round
+    // fills every slot of the new probes. A cascade with new voxels shows the light it had and fades to the new one
+    // (the blend of the integration), a cascade that starts from nothing shows the new one at once.
+    const wanted = std.math.clamp(e.sdfgi_warmup_sweeps, 0, 64);
+    var rounds: u32 = 0;
+    var need: [max_cascades]u32 = @splat(0);
+    // The light of new voxels takes a few bounces to reach the probes and come back, and a slot that is written before it
+    // has would keep the old bounce until the frames refresh it: the first rounds write the first slot over and over.
+    var lead: u32 = 0;
+    for (0..ncas) |ci| {
+        const c = &s.casc[ci];
+        if (c.changed and !c.warm and !c.scrolled) lead = bounce_rounds;
+    }
+    for (0..ncas) |ci| {
+        const c = &s.casc[ci];
+        if (c.warm) {
+            need[ci] = @max(wanted, 1);
+        } else if (c.scrolled) {
+            // New probes of a slab take the light the voxels already have, which takes only a few rounds.
+            need[ci] = @max(@min(wanted, history_slots), 1);
+        } else if (c.changed) {
+            need[ci] = history_slots;
         }
-        for (0..ncas) |ci| {
-            const c = &s.casc[ci];
-            if (c.warm) {
-                s.warm_age = 0;
-                c.warm = false;
-                // The warm-up averaged: nothing is left to settle.
-                if (warm_n > 0) c.sweeps = settle_sweeps;
-            }
+        if (need[ci] > 0) need[ci] += lead;
+        rounds = @max(rounds, need[ci]);
+    }
+    const rays = rayCount(e.sdfgi_probe_ray_count);
+    p.cfg = .{ feedback, @floatFromInt(slabs), display_blend, if (e.sdfgi_read_sky_light) 1 else 0 };
+    var it: u32 = 0;
+    while (it < rounds) : (it += 1) {
+        for (0..ncas) |ci| p.casq[ci] = .{ if (it < need[ci]) 1 else 0, 1, if (it == 0 and (s.casc[ci].warm or s.casc[ci].scrolled)) 1 else 0, 0 };
+        p.ring = .{ @floatFromInt(rays), 1, @floatFromInt(@max(it, lead) - lead), history_slots };
+        p.cfg[1] = @floatFromInt(d.z);
+        if (it > 0 and feedback > 0) passCombine(s, &p, d, d.z * nc);
+        passTrace(s, &p, pg, r.sky, ncas, rays);
+        passIrradiance(s, &p, pg, ncas);
+    }
+    for (0..ncas) |ci| {
+        const c = &s.casc[ci];
+        if (c.warm) {
+            // A warm-up that a light change in the grace period asked for does not extend the period: a light that moves
+            // in every frame would warm the cascades up in every frame.
+            if (!regrace) s.warm_age = 0;
+            c.warm = false;
         }
     }
+
+    // The trace of every frame: `rays` rays of every probe, into the slot of the frame.
+    for (0..ncas) |ci| p.casq[ci] = .{ 1, 1, 0, 0 };
+    p.cfg[1] = @floatFromInt(slabs);
+    p.ring = .{ @floatFromInt(rays), 0, @floatFromInt(s.frame_no % history_slots), history_slots };
+    passTrace(s, &p, pg, r.sky, ncas, rays);
+    passIrradiance(s, &p, pg, ncas);
+    s.shown_idx ^= 1;
 
     s.look = .{
         .view = s.probe.tex,

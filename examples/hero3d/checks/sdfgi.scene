@@ -252,7 +252,7 @@
             .id = 86,
             .name = "box lamp",
             .components = .{
-                .Transform3D = .{ .pos = .{ 300.07, -1.57, 299.81 }, .scale = .{ 0.4, 0.4, 0.4 } },
+                .Transform3D = .{ .pos = .{ 300.07, -1.47, 299.81 }, .scale = .{ 1, 1, 1 } },
                 .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/sdfgi_box_lamp.material", .cast_shadows = false },
             },
         },
