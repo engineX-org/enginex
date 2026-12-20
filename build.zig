@@ -683,6 +683,27 @@ pub fn build(b: *std.Build) !void {
         }
     }
 
+    // Needs a window and a GPU: with the stage off, or a camera with the default exposure, the picture equals the one of the
+    // graph without the stage to the byte; a camera multiplier scales the picture; each tonemap curve matches a reference;
+    // auto exposure starts settled, settles both walls to the same value, falls back smoothly after a turn from a dark wall
+    // to a bright one and rises smoothly on the way back, and does not change a still camera's picture. The first run
+    // takes the reference shot with the default graph, the second compares.
+    const test_hero3d_exposure = b.step("test-hero3d-exposure", "Rendered check of exposure, auto exposure and the tonemap curves (window and GPU)");
+    {
+        var prev_exposure: ?*std.Build.Step = null;
+        for ([_][]const u8{ "--exposure-ref", "--exposure-check" }) |flag| {
+            const r = b.addRunArtifact(hero3d.exe);
+            r.setCwd(b.path("."));
+            r.addArgs(&.{ flag, "--lockstep" });
+            if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+            r.has_side_effects = true;
+            r.expectExitCode(0);
+            if (prev_exposure) |p| r.step.dependOn(p);
+            prev_exposure = &r.step;
+            test_hero3d_exposure.dependOn(&r.step);
+        }
+    }
+
     // Needs a window and a GPU: with the camera's blur off or the stage off the picture equals the one of the graph without the
     // stage to the byte; the far slab is blurred, the one in focus is not; the near slab's edge is smooth; a sharp slab and a blurred wall
     // do not bleed over each other; the shapes and the qualities blur alike; the blur holds with TAA, a render scale and FSR2; a camera

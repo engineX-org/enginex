@@ -275,6 +275,26 @@ test "editor: the Quality section's Glow checkbox is greyed until the stage is a
     try std.testing.expect(!q.glow(h));
 }
 
+test "editor: the Quality section's Auto exposure checkbox is greyed until the stage is added, then switches it" {
+    if (!profile.has3d) return error.SkipZigTest;
+    const r = try Rig.open(hero3d_path, null);
+    defer r.close();
+    const h = &r.host;
+    const ui = &graph_panel.ui;
+    try std.testing.expect(ui.q_exposure[2] > 0);
+    try std.testing.expect(ui.q_exposure_add[2] > 0);
+    r.click(ui.q_exposure);
+    try std.testing.expect(!q.has(h, .exposure));
+    r.click(ui.q_exposure_add);
+    try std.testing.expect(q.has(h, .exposure));
+    try std.testing.expect(ui.q_exposure_add[2] == 0);
+    try std.testing.expect(!q.autoExposure(h));
+    r.click(ui.q_exposure);
+    try std.testing.expect(q.autoExposure(h));
+    r.click(ui.q_exposure);
+    try std.testing.expect(!q.autoExposure(h));
+}
+
 test "editor: the Quality section's Depth of field checkbox is greyed until the stage is added, then switches it" {
     if (!profile.has3d) return error.SkipZigTest;
     const r = try Rig.open(hero3d_path, null);

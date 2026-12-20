@@ -1141,6 +1141,26 @@ pub fn depthOfFieldAvailability() ?[]const u8 {
     return rg.quality.dofAvailability(h);
 }
 
+/// Switches the `exposure` stage of the running graph (auto exposure and the camera's exposure; `Camera3D.exposure`).
+/// `error.Unavailable` (the reason in `autoExposureAvailability`) when the graph lacks the stage; the camera still
+/// has to ask for auto exposure.
+pub fn setAutoExposure(on: bool) QualityError!void {
+    const h = graphHost() orelse return error.NoGraph;
+    return rg.quality.setAutoExposure(h, on);
+}
+
+/// Whether the exposure stage is on.
+pub fn autoExposure() bool {
+    const h = graphHost() orelse return false;
+    return rg.quality.autoExposure(h);
+}
+
+/// Null when `setAutoExposure(true)` works now, else the reason.
+pub fn autoExposureAvailability() ?[]const u8 {
+    const h = graphHost() orelse return "no render graph is loaded";
+    return rg.quality.exposureAvailability(h);
+}
+
 /// Whether the context has the compute shaders FSR2 needs.
 pub fn computeAvailable() bool {
     return fsr2_on;
@@ -2160,6 +2180,7 @@ fn fillBlock(buf: *align(16) [256]u8, ed: *const EffectDesc, b: fxm.Block, shado
         .eye => putFloats(out, fl.offset, &.{ f.eye.x, f.eye.y }),
         .xform => putFloats(out, fl.offset, &f.xform),
         .camera => putFloats(out, fl.offset, &r3d_render.cameraParams()),
+        .tonemap => putFloats(out, fl.offset, &r3d_render.tonemapParams()),
         .draw => |d| if (f.draw) |dp| putFloats(out, fl.offset, dp[d .. d + fl.count]),
         .texel => |n| {
             const view = ed.textures[n].view;
@@ -2825,7 +2846,7 @@ pub fn endFrame() void {
                 .scene3d => |ss| {
                     // A stage that writes the picture the next pass reads copies it while it is off.
                     const on = graph_passes[st.pass].enabled;
-                    if (st.output == 0 and (on or ss.stage == .ssr or ss.stage == .glow or ss.stage == .dof)) r3d_render.runStep(plan, ss, step_i, .{ .w = r.fb_w, .h = r.fb_h }, on);
+                    if (st.output == 0 and (on or ss.stage == .ssr or ss.stage == .glow or ss.stage == .dof or ss.stage == .exposure)) r3d_render.runStep(plan, ss, step_i, .{ .w = r.fb_w, .h = r.fb_h }, on);
                 },
                 .canvas => |cs| {
                     if (st.begin) beginOffscreen(cs.targets[0..cs.n_targets]);

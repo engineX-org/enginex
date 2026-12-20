@@ -44,6 +44,24 @@ pub const GlowBlend = enum {
     mix,
 };
 
+/// The curve that takes the HDR image to the display (`Environment.tonemap`), in a graph whose tonemap material
+/// reads `sys_tonemap` (the shipped one does). A scene without an `Environment` gets `.aces_fit`.
+pub const Tonemap = enum {
+    /// The fit of the ACES curve by Narkowicz: the look every graph had before the curves were selectable.
+    aces_fit,
+    /// No curve: the value is clamped at 1.
+    linear,
+    /// Reinhard's extended formula, which maps the white point to 1; with a white of 1 it clips like `.linear`.
+    reinhard,
+    /// The filmic curve of Hable, with the white point mapped to 1.
+    filmic,
+    /// The ACES reference rendering and output transform (Hill's fit), with the white point mapped to 1.
+    aces,
+    /// AgX: Blender's inset and outset matrices around a toe and shoulder curve. Desaturates toward white instead of
+    /// shifting hue.
+    agx,
+};
+
 pub const AmbientMode = enum {
     /// Diffuse light from the sky (spherical harmonics).
     sky,
@@ -261,7 +279,15 @@ pub const Environment = struct {
     /// 0 to 1: how much of the glow takes the map's colour and brightness.
     glow_map_strength: f32 = 0.8,
 
+    /// The curve of the tonemap (in a graph whose tonemap material reads `sys_tonemap`). The exposure, saturation and
+    /// vignette of the material, and the exposure of the camera (`Camera3D.exposure`), come before it.
+    tonemap: Tonemap = .aces_fit,
+    /// The scene value that the curve maps to white, for `.reinhard`, `.filmic`, `.aces` and `.agx`. 0 takes the default of
+    /// the curve: 1, and 16.29 for AgX. Below 1 (below 2 for AgX) it is raised to it.
+    tonemap_white: f32 = 0,
+
     pub const scene_hints = .{
+        .tonemap_white = .{ .min = 0, .max = 16.5, .step = 0.05 },
         .energy = .{ .min = 0, .max = 8, .step = 0.02 },
         .zenith = .{ .when = .{ .sky = .{.procedural} } },
         .horizon = .{ .when = .{ .sky = .{.procedural} } },
