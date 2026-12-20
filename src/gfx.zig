@@ -141,6 +141,47 @@ const Cmd = struct {
     indexed: bool = false,
     vfirst: u32 = 0,
     vcount: u32 = 0,
+    /// The draws of this command: `Canvas.items[item_first .. item_first + item_count]`. Together
+    /// they cover its vertices (and indices), in order.
+    item_first: u32 = 0,
+    item_count: u32 = 0,
+};
+
+/// One draw call of a canvas (a quad, a mesh, a polygon, a glyph): its bounds in canvas space and
+/// where its vertices sit in the canvas. The renderer tests the bounds against the view of each
+/// output that draws the canvas and leaves out what misses it (see `culling`).
+const Item = struct {
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    /// Vertices of the draw: `Canvas.verts[vfirst .. vfirst + vcount]`.
+    vfirst: u32,
+    vcount: u32,
+    /// Indexed draws: `Canvas.indices[ifirst .. ifirst + icount]`.
+    ifirst: u32 = 0,
+    icount: u32 = 0,
+    /// Where `pack` put its vertices and indices in the frame's streams, or `unpacked`.
+    fv: u32 = unpacked,
+    fi: u32 = 0,
+};
+const unpacked = std.math.maxInt(u32);
+
+/// A rectangle in canvas space: the part of a canvas one output shows.
+const ViewRect = struct {
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+
+    const all = ViewRect{ .x0 = -std.math.inf(f32), .y0 = -std.math.inf(f32), .x1 = std.math.inf(f32), .y1 = std.math.inf(f32) };
+
+    fn sees(r: ViewRect, it: Item) bool {
+        return !(it.x1 < r.x0 or it.x0 > r.x1 or it.y1 < r.y0 or it.y0 > r.y1);
+    }
+    fn eql(a: ViewRect, b: ViewRect) bool {
+        return a.x0 == b.x0 and a.y0 == b.y0 and a.x1 == b.x1 and a.y1 == b.y1;
+    }
 };
 
 /// One vertex of a mesh drawn with `Canvas.mesh`.
@@ -155,6 +196,16 @@ pub const Canvas = struct {
     /// Triangle indices of the indexed (mesh) commands, into `verts`.
     indices: std.ArrayList(u32) = .empty,
     cmds: std.ArrayList(Cmd) = .empty,
+    /// One entry for each draw call, in the order of the calls (see `Item`).
+    items: std.ArrayList(Item) = .empty,
+    /// Draws of this canvas that miss the view of an output are not drawn by it. Off: every draw is
+    /// drawn by every output that shows the canvas. See also `gfx.culling`.
+    cull: bool = true,
+    /// Extra canvas units around the view that still count as seen, for a game whose own effects
+    /// spread what a draw shows beyond its bounds (a custom shader that smears or offsets).
+    cull_margin: f32 = 0,
+    /// Set by `pack`: some command of the canvas is for the editor's context preview.
+    has_ctx: bool = false,
     fx_params: std.ArrayList([8]f32) = .empty,
     xf: Xform = .{},
     z: i32 = 0,
@@ -176,6 +227,7 @@ pub const Canvas = struct {
         cv.verts.clearRetainingCapacity();
         cv.indices.clearRetainingCapacity();
         cv.cmds.clearRetainingCapacity();
+        cv.items.clearRetainingCapacity();
         cv.fx_params.clearRetainingCapacity();
         cv.xf = .{};
         cv.z = 0;
@@ -193,8 +245,24 @@ pub const Canvas = struct {
             const last = &cv.cmds.items[cv.cmds.items.len - 1];
             if (last.effect == 0 and !last.indexed and last.z == cv.z + cv.z_bias and last.view.id == view.id and last.repeat == repeat and last.blend == cv.blend and last.first + last.count == first and last.context == cv.context) return;
         }
-        cv.cmds.append(alloc, .{ .z = cv.z + cv.z_bias, .seq = cv.seq, .view = view, .repeat = repeat, .blend = cv.blend, .first = first, .count = 0, .context = cv.context }) catch @panic("oom");
+        cv.cmds.append(alloc, .{ .z = cv.z + cv.z_bias, .seq = cv.seq, .view = view, .repeat = repeat, .blend = cv.blend, .first = first, .count = 0, .context = cv.context, .item_first = @intCast(cv.items.items.len) }) catch @panic("oom");
         cv.seq += 1;
+    }
+
+    /// Closes the draw call whose vertices start at `v0` (and, for a mesh, whose indices start at
+    /// `ix0`): records its bounds, from the vertices as they were emitted.
+    fn endItem(cv: *Canvas, v0: usize, ix0: usize) void {
+        const vs = cv.verts.items[v0..];
+        if (vs.len == 0) return;
+        var it = Item{ .x0 = vs[0].x, .y0 = vs[0].y, .x1 = vs[0].x, .y1 = vs[0].y, .vfirst = @intCast(v0), .vcount = @intCast(vs.len), .ifirst = @intCast(ix0), .icount = @intCast(cv.indices.items.len - ix0) };
+        for (vs[1..]) |v| {
+            it.x0 = @min(it.x0, v.x);
+            it.y0 = @min(it.y0, v.y);
+            it.x1 = @max(it.x1, v.x);
+            it.y1 = @max(it.y1, v.y);
+        }
+        cv.items.append(alloc, it) catch @panic("oom");
+        cv.cmds.items[cv.cmds.items.len - 1].item_count += 1;
     }
 
     /// Runs an inline effect (an `inline_quad` effect of the registry) over the whole canvas at this
@@ -220,7 +288,7 @@ pub const Canvas = struct {
             const last = &cv.cmds.items[cv.cmds.items.len - 1];
             if (last.effect == 0 and last.indexed and last.z == cv.z + cv.z_bias and last.view.id == view.id and last.repeat == repeat and last.blend == cv.blend and last.vfirst + last.vcount == vfirst and last.context == cv.context) return;
         }
-        cv.cmds.append(alloc, .{ .z = cv.z + cv.z_bias, .seq = cv.seq, .view = view, .repeat = repeat, .blend = cv.blend, .first = @intCast(cv.indices.items.len), .count = 0, .context = cv.context, .indexed = true, .vfirst = vfirst }) catch @panic("oom");
+        cv.cmds.append(alloc, .{ .z = cv.z + cv.z_bias, .seq = cv.seq, .view = view, .repeat = repeat, .blend = cv.blend, .first = @intCast(cv.indices.items.len), .count = 0, .context = cv.context, .indexed = true, .vfirst = vfirst, .item_first = @intCast(cv.items.items.len) }) catch @panic("oom");
         cv.seq += 1;
     }
 
@@ -237,12 +305,14 @@ pub const Canvas = struct {
         };
         cv.beginMesh(tex, wrap);
         const base: u32 = @intCast(cv.verts.items.len);
+        const ix0 = cv.indices.items.len;
         for (verts) |v| cv.emit(v.pos, v.uv, v.color, 0, 0, 0);
         cv.indices.ensureUnusedCapacity(alloc, n) catch @panic("oom");
         for (indices[0..n]) |i| cv.indices.appendAssumeCapacity(base + i);
         const cmd = &cv.cmds.items[cv.cmds.items.len - 1];
         cmd.vcount += @intCast(verts.len);
         cmd.count += @intCast(n);
+        cv.endItem(base, ix0);
     }
 
     fn push(cv: *Canvas, p: Vec2, uv: Vec2, col: Color, mode: f32, edge: f32, soft: f32) void {
@@ -271,7 +341,9 @@ pub const Canvas = struct {
 
     pub fn tri(cv: *Canvas, tex: ?*const Texture, repeat: bool, p: [3]Vec2, uv: [3]Vec2, col: [3]Color) void {
         cv.begin(tex, if (repeat) .repeat_xy else .clamp);
+        const v0 = cv.verts.items.len;
         for (0..3) |i| cv.push(p[i], uv[i], col[i], 0, 0, 0);
+        cv.endItem(v0, 0);
     }
 
     /// Bulk triangles. Appends `n` triangles (3 * n vertices) to the draw command for `tex` and
@@ -282,9 +354,23 @@ pub const Canvas = struct {
     /// next draw to the canvas, which may move the storage. `cv.xf`, `cv.modulate` and `cv.lit` do
     /// not apply: positions and colours are written as they are.
     pub fn reserveTris(cv: *Canvas, tex: ?*const Texture, wrap: Wrap, n: usize) []Vertex {
+        return cv.reserveTrisIn(tex, wrap, n, null);
+    }
+
+    /// `reserveTris` for triangles that all lie inside `bounds` (canvas space, after any transform
+    /// the caller applies itself). An output whose view misses `bounds` leaves the whole draw out.
+    /// Null bounds: the draw is always drawn. Bounds that are too small cut the draw at the edge of
+    /// the view, so they must hold every vertex written, and the extra spread of the effect
+    /// they stand for.
+    pub fn reserveTrisIn(cv: *Canvas, tex: ?*const Texture, wrap: Wrap, n: usize, bounds: ?Rect) []Vertex {
         cv.begin(tex, wrap);
+        const v0 = cv.verts.items.len;
         const out = cv.verts.addManyAsSlice(alloc, n * 3) catch @panic("oom");
         cv.cmds.items[cv.cmds.items.len - 1].count += @intCast(n * 3);
+        const b = bounds orelse Rect{ .pos = v2(-std.math.inf(f32), -std.math.inf(f32)), .size = v2(std.math.inf(f32), std.math.inf(f32)) };
+        const e = if (bounds != null) b.end() else v2(std.math.inf(f32), std.math.inf(f32));
+        cv.items.append(alloc, .{ .x0 = b.pos.x, .y0 = b.pos.y, .x1 = e.x, .y1 = e.y, .vfirst = @intCast(v0), .vcount = @intCast(n * 3) }) catch @panic("oom");
+        cv.cmds.items[cv.cmds.items.len - 1].item_count += 1;
         return out;
     }
 
@@ -294,17 +380,21 @@ pub const Canvas = struct {
 
     pub fn quadWrap(cv: *Canvas, tex: ?*const Texture, repeat: Wrap, p: [4]Vec2, uv: [4]Vec2, col: [4]Color) void {
         cv.begin(tex, repeat);
+        const v0 = cv.verts.items.len;
         const idx = [6]usize{ 0, 1, 2, 0, 2, 3 };
         for (idx) |i| cv.push(p[i], uv[i], col[i], 0, 0, 0);
+        cv.endItem(v0, 0);
     }
 
     /// SDF glyph quad; the text module computes edge/softness per pass.
     pub fn glyph(cv: *Canvas, tex: *const Texture, p0: Vec2, p1: Vec2, uv0: Vec2, uv1: Vec2, col: Color, edge: f32, soft: f32) void {
         cv.begin(tex, .clamp);
+        const v0 = cv.verts.items.len;
         const p = [4]Vec2{ p0, v2(p1.x, p0.y), p1, v2(p0.x, p1.y) };
         const uv = [4]Vec2{ uv0, v2(uv1.x, uv0.y), uv1, v2(uv0.x, uv1.y) };
         const idx = [6]usize{ 0, 1, 2, 0, 2, 3 };
         for (idx) |i| cv.push(p[i], uv[i], col, 1, edge, soft);
+        cv.endItem(v0, 0);
     }
 
     pub fn rect(cv: *Canvas, r: Rect, col: Color) void {
@@ -353,6 +443,7 @@ pub const Canvas = struct {
         for (pts) |p| cen = cen.add(p);
         cen = cen.scale(1.0 / @as(f32, @floatFromInt(pts.len)));
         cv.begin(tex, if (tex != null) .repeat_xy else .clamp);
+        const v0 = cv.verts.items.len;
         for (0..pts.len) |i| {
             const a = pts[i];
             const b = pts[(i + 1) % pts.len];
@@ -360,6 +451,7 @@ pub const Canvas = struct {
             cv.push(a, a.scale(uv_scale), col, 0, 0, 0);
             cv.push(b, b.scale(uv_scale), col, 0, 0, 0);
         }
+        cv.endItem(v0, 0);
     }
 
     pub fn line(cv: *Canvas, a: Vec2, b: Vec2, col: Color, width: f32) void {
@@ -403,6 +495,8 @@ pub const Canvas = struct {
     pub fn circle(cv: *Canvas, center: Vec2, radius: f32, col: Color) void {
         const segs: usize = if (radius < 6) 12 else 28;
         cv.begin(null, .clamp);
+        const v0 = cv.verts.items.len;
+        defer cv.endItem(v0, 0);
         for (0..segs) |i| {
             const a0 = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(segs)) * m.TAU;
             const a1 = @as(f32, @floatFromInt(i + 1)) / @as(f32, @floatFromInt(segs)) * m.TAU;
@@ -1376,11 +1470,14 @@ var fb_h: i32 = 720;
 
 const max_canvases = pl.max_layers * pl.max_outputs;
 var canvases: [max_canvases]Canvas = @splat(.{});
-var batches: [max_canvases]std.ArrayList(Batch) = @splat(.empty);
+/// One list for each canvas and each view that draws it: `slot = run * max_outputs + output`.
+const max_slots = max_views * pl.max_outputs;
+const SlotBatches = [max_slots]std.ArrayList(Batch);
+var batches: [max_canvases]SlotBatches = @splat(@splat(.empty));
 /// The same canvases with the context preview's commands in, for the editor's Scene view. Only filled
 /// in a frame that has some (`ctx_frame`); every other run draws `batches`.
-var batches_all: [max_canvases]std.ArrayList(Batch) = @splat(.empty);
-var batches_cur: *[max_canvases]std.ArrayList(Batch) = &batches;
+var batches_all: [max_canvases]SlotBatches = @splat(@splat(.empty));
+var batches_cur: *[max_canvases]SlotBatches = &batches;
 var ctx_frame = false;
 /// The run being drawn shows the context preview.
 var cur_ctx = false;
@@ -2145,46 +2242,110 @@ fn growVbuf(need: usize) void {
     std.debug.print("gfx: vertex buffer grown to {d} vertices ({d} MiB)\n", .{ want, want * @sizeOf(Vertex) >> 20 });
 }
 
-fn flatten(cv: *Canvas, out: *std.ArrayList(Batch), all: *std.ArrayList(Batch)) void {
+/// Whether canvases leave out the draws that miss the view of the output that draws them. On by
+/// default; `Canvas.cull` switches it off for one canvas. Every output has its own view, so a
+/// split-screen game or an editor with two views culls each against its own rectangle. The
+/// picture does not change: a draw that is left out has no pixel in the view.
+pub var culling = true;
+/// Extra canvas units around every view that still count as seen, for all canvases (see
+/// `Canvas.cull_margin`).
+pub var cull_margin: f32 = 0;
+/// A draw whose bounds end within this many canvas units outside the view is kept anyway: the
+/// rounding of the transform on the GPU may put its edge into the last pixel.
+const cull_pad: f32 = 2;
+
+/// What culling did to the last frame, summed over the views that drew a canvas.
+pub const CullStats = struct {
+    /// Draw calls tested.
+    items: u32 = 0,
+    /// Draw calls left out of a view.
+    culled: u32 = 0,
+    /// Vertices of the draws left out.
+    culled_vertices: u32 = 0,
+    /// Draw calls left out of the view of each output (of the first run).
+    culled_by_output: [pl.max_outputs]u32 = @splat(0),
+};
+pub var cull_stats: CullStats = .{};
+
+/// Sorts the commands of `cv` and copies the draws that `views` can see into the frame's vertex
+/// and index streams (all draws for null `views`), noting where each went.
+fn pack(cv: *Canvas, views: ?[]const ViewRect) void {
+    std.sort.pdq(Cmd, cv.cmds.items, {}, Canvas.lessThan);
+    cv.has_ctx = false;
+    for (cv.cmds.items) |cmd| cv.has_ctx = cv.has_ctx or cmd.context;
+    if (cv.has_ctx) ctx_frame = true;
+    for (cv.cmds.items) |cmd| {
+        if (cmd.effect != 0 or cmd.count == 0) continue;
+        for (cv.items.items[cmd.item_first..][0..cmd.item_count]) |*it| {
+            it.fv = unpacked;
+            const seen = if (views) |vs| blk: {
+                for (vs) |v| if (v.sees(it.*)) break :blk true;
+                break :blk false;
+            } else true;
+            if (!seen) continue;
+            const vbase: u32 = @intCast(frame_verts.items.len);
+            frame_verts.appendSlice(alloc, cv.verts.items[it.vfirst..][0..it.vcount]) catch @panic("oom");
+            it.fv = vbase;
+            if (cmd.indexed) {
+                it.fi = @intCast(frame_indices.items.len);
+                frame_indices.ensureUnusedCapacity(alloc, it.icount) catch @panic("oom");
+                for (cv.indices.items[it.ifirst..][0..it.icount]) |i| frame_indices.appendAssumeCapacity(i - it.vfirst + vbase);
+            }
+        }
+    }
+}
+
+/// The batches of `cv` for one view: `out` without the context preview's commands, `all` with them
+/// (only when the canvas has some). A draw that `view` does not see is left out; null `view` keeps
+/// every draw `pack` put in the streams.
+fn build(cv: *Canvas, view: ?ViewRect, slot: usize, out: *std.ArrayList(Batch), all: *std.ArrayList(Batch)) void {
     out.clearRetainingCapacity();
     all.clearRetainingCapacity();
-    std.sort.insertion(Cmd, cv.cmds.items, {}, Canvas.lessThan);
-    var has_ctx = false;
-    for (cv.cmds.items) |cmd| has_ctx = has_ctx or cmd.context;
-    if (has_ctx) ctx_frame = true;
     for (cv.cmds.items) |cmd| {
         if (cmd.effect != 0) {
             const b: Batch = .{ .fx = cmd.effect, .fx_params = cmd.first };
             if (!cmd.context) out.append(alloc, b) catch @panic("oom");
-            if (has_ctx) all.append(alloc, b) catch @panic("oom");
+            if (cv.has_ctx) all.append(alloc, b) catch @panic("oom");
             continue;
         }
         if (cmd.count == 0) continue;
-        var first: u32 = @intCast(frame_verts.items.len);
-        if (cmd.indexed) {
-            const vbase = first;
-            frame_verts.appendSlice(alloc, cv.verts.items[cmd.vfirst .. cmd.vfirst + cmd.vcount]) catch @panic("oom");
-            first = @intCast(frame_indices.items.len);
-            frame_indices.ensureUnusedCapacity(alloc, cmd.count) catch @panic("oom");
-            for (cv.indices.items[cmd.first .. cmd.first + cmd.count]) |i| frame_indices.appendAssumeCapacity(i - cmd.vfirst + vbase);
-        } else {
-            frame_verts.appendSlice(alloc, cv.verts.items[cmd.first .. cmd.first + cmd.count]) catch @panic("oom");
-        }
         const bidx = @backingInt(cmd.blend);
-        if (!cmd.context) addBatch(out, bidx, cmd, first);
-        if (has_ctx) addBatch(all, bidx, cmd, first);
+        for (cv.items.items[cmd.item_first..][0..cmd.item_count]) |it| {
+            if (view) |v| {
+                if (!cmd.context) cull_stats.items += 1;
+                if (!v.sees(it)) {
+                    if (!cmd.context) {
+                        cull_stats.culled += 1;
+                        cull_stats.culled_vertices += it.vcount;
+                        if (slot < pl.max_outputs) cull_stats.culled_by_output[slot] += 1;
+                    }
+                    continue;
+                }
+            }
+            if (it.fv == unpacked) continue;
+            const first = if (cmd.indexed) it.fi else it.fv;
+            const count = if (cmd.indexed) it.icount else it.vcount;
+            if (!cmd.context) addBatch(out, bidx, cmd, first, count);
+            if (cv.has_ctx) addBatch(all, bidx, cmd, first, count);
+        }
     }
 }
 
-fn addBatch(out: *std.ArrayList(Batch), bidx: u1, cmd: Cmd, first: u32) void {
+/// Packs and builds `cv` for no view in particular: every draw is kept.
+fn flatten(cv: *Canvas, out: *std.ArrayList(Batch), all: *std.ArrayList(Batch)) void {
+    pack(cv, null);
+    build(cv, null, 0, out, all);
+}
+
+fn addBatch(out: *std.ArrayList(Batch), bidx: u1, cmd: Cmd, first: u32, count: u32) void {
     if (out.items.len > 0) {
         const last = &out.items[out.items.len - 1];
         if (last.fx == 0 and last.indexed == cmd.indexed and last.pipe_idx == bidx and last.view.id == cmd.view.id and last.repeat == cmd.repeat and last.first + last.count == first) {
-            last.count += cmd.count;
+            last.count += count;
             return;
         }
     }
-    out.append(alloc, .{ .pipe_idx = bidx, .view = cmd.view, .repeat = cmd.repeat, .first = first, .count = cmd.count, .indexed = cmd.indexed }) catch @panic("oom");
+    out.append(alloc, .{ .pipe_idx = bidx, .view = cmd.view, .repeat = cmd.repeat, .first = first, .count = count, .indexed = cmd.indexed }) catch @panic("oom");
 }
 
 /// Per-output numbers of this frame.
@@ -2203,6 +2364,8 @@ const OutGeo = struct {
     /// First vertex of the quads inline effects draw: screen space, then world space.
     quad_screen: u32 = 0,
     quad_world: u32 = 0,
+    /// `run * max_outputs + output`: the index of this view in `batches`.
+    slot: u8 = 0,
 };
 var geos: [max_views][pl.max_outputs]OutGeo = undefined;
 
@@ -2254,6 +2417,59 @@ fn computeGeo(plan: *const pl.Plan, dst: *[pl.max_outputs]OutGeo, r: Run) void {
             .px = .{ x0, y0, w, h },
             .full = x0 == 0 and y0 == 0 and w == r.fb_w and h == r.fb_h,
         };
+    }
+}
+
+/// What a canvas shows of one view: the rectangle of canvas space the view covers, grown by the
+/// margins. Everything for a canvas that does not cull.
+fn viewRectOf(cv: *const Canvas, g: *const OutGeo, world: bool) ViewRect {
+    if (!culling or !cv.cull) return ViewRect.all;
+    const zoom = if (world) g.zoom else 1;
+    const pad = cull_pad / zoom + cull_margin + cv.cull_margin;
+    if (!world) return .{ .x0 = -pad, .y0 = -pad, .x1 = g.vw + pad, .y1 = g.vh + pad };
+    const hw = g.vw * 0.5 / zoom;
+    const hh = g.vh * 0.5 / zoom;
+    return .{ .x0 = g.eye.x - hw - pad, .y0 = g.eye.y - hh - pad, .x1 = g.eye.x + hw + pad, .y1 = g.eye.y + hh + pad };
+}
+
+/// The views that draw each canvas this frame (a slot of `OutGeo`), with the rectangle each sees.
+var canvas_views: [max_canvases][max_slots]?ViewRect = undefined;
+
+fn needView(cid: u16, g: *const OutGeo, world: bool) void {
+    const r = viewRectOf(&canvases[cid], g, world);
+    const cur = &canvas_views[cid][g.slot];
+    // One canvas drawn in both spaces by one view is not culled there.
+    cur.* = if (cur.*) |old| (if (old.eql(r)) r else ViewRect.all) else r;
+}
+
+/// Packs every canvas that a pass draws into the frame's vertex stream and builds its batches for
+/// each view that draws it, leaving out the draws that view does not see. The conditions are the
+/// ones the passes draw under in `endFrame`.
+fn packCanvases(plan: *const pl.Plan, runs: []const Run, graph_passes: anytype) void {
+    cull_stats = .{};
+    for (&canvas_views) |*row| row.* = @splat(null);
+    for (runs, 0..) |r, ri| {
+        for (plan.steps) |st| {
+            if (editor_mode and st.output != 0) continue;
+            const g = &geos[ri][st.output];
+            switch (st.data) {
+                .canvas => |cs| if (graph_passes[st.pass].enabled and pl.visible(cs, g.mask)) needView(cs.canvas, g, cs.space == .world),
+                .present => |ps| if (r.overlays) for (ps.overlay[0..ps.n_overlay]) |cid| needView(cid, g, false),
+                else => {},
+            }
+        }
+    }
+    for (0..max_canvases) |i| {
+        if (!plan.canvas_used[i]) continue;
+        const cv = &canvases[i];
+        var rects: [max_slots]ViewRect = undefined;
+        var n: usize = 0;
+        for (canvas_views[i]) |v| if (v) |r| {
+            rects[n] = r;
+            n += 1;
+        };
+        pack(cv, rects[0..n]);
+        for (canvas_views[i], 0..) |v, slot| if (v) |r| build(cv, r, slot, &batches[i][slot], &batches_all[i][slot]);
     }
 }
 
@@ -2707,7 +2923,7 @@ fn runPresent(plan: *const pl.Plan, ps: pl.PresentStep, rt: *const RtStep, g: *c
         sg.beginPass(.{ .action = pa, .attachments = att });
         setViewport(g);
         drawEffectFullscreen(ps.effect, pass, inputs, rt.pipe_off, g, enabled);
-        if (r.overlays) for (ps.overlay[0..ps.n_overlay]) |cid| drawBatches(batches_cur[cid].items, rt.sprite, g.xf_screen, null, g, &canvases[cid], false);
+        if (r.overlays) for (ps.overlay[0..ps.n_overlay]) |cid| drawBatches(batches_cur[cid][g.slot].items, rt.sprite, g.xf_screen, null, g, &canvases[cid], false);
         sg.endPass();
         if (fixed_size != null and ps.last) {
             // The window shows the fixed size image, scaled to fit.
@@ -2716,7 +2932,7 @@ fn runPresent(plan: *const pl.Plan, ps: pl.PresentStep, rt: *const RtStep, g: *c
             sg.beginPass(.{ .action = wa, .swapchain = frameSwapchain() });
             sg.applyViewport(0, 0, sapp.width(), sapp.height(), true);
             drawEffectFullscreen(ps.effect, pass, inputs, rt.pipe, g, enabled);
-            for (ps.overlay[0..ps.n_overlay]) |cid| drawBatches(batches_cur[cid].items, rt.sprite_swap, g.xf_screen, null, g, &canvases[cid], false);
+            for (ps.overlay[0..ps.n_overlay]) |cid| drawBatches(batches_cur[cid][g.slot].items, rt.sprite_swap, g.xf_screen, null, g, &canvases[cid], false);
             sg.endPass();
         }
         return;
@@ -2729,7 +2945,7 @@ fn runPresent(plan: *const pl.Plan, ps: pl.PresentStep, rt: *const RtStep, g: *c
         sg.beginPass(.{ .action = pa, .attachments = att });
         setViewport(g);
         drawEffectFullscreen(ps.effect, pass, inputs, rt.pipe_off, g, enabled);
-        for (ps.overlay[0..ps.n_overlay]) |cid| drawBatches(batches_cur[cid].items, rt.sprite, g.xf_screen, null, g, &canvases[cid], false);
+        for (ps.overlay[0..ps.n_overlay]) |cid| drawBatches(batches_cur[cid][g.slot].items, rt.sprite, g.xf_screen, null, g, &canvases[cid], false);
         sg.endPass();
     }
     var pa = sg.PassAction{};
@@ -2737,7 +2953,7 @@ fn runPresent(plan: *const pl.Plan, ps: pl.PresentStep, rt: *const RtStep, g: *c
     sg.beginPass(.{ .action = pa, .swapchain = frameSwapchain() });
     setViewport(g);
     drawEffectFullscreen(ps.effect, pass, inputs, rt.pipe, g, enabled);
-    for (ps.overlay[0..ps.n_overlay]) |cid| drawBatches(batches_cur[cid].items, rt.sprite_swap, g.xf_screen, null, g, &canvases[cid], false);
+    for (ps.overlay[0..ps.n_overlay]) |cid| drawBatches(batches_cur[cid][g.slot].items, rt.sprite_swap, g.xf_screen, null, g, &canvases[cid], false);
     _ = plan;
     if (ps.last) {
         if (!g.full) sg.applyViewport(0, 0, fb_w, fb_h, true);
@@ -2896,10 +3112,11 @@ pub fn endFrame() void {
     frame_verts.clearRetainingCapacity();
     frame_indices.clearRetainingCapacity();
     ctx_frame = false;
-    for (0..max_canvases) |i| {
-        if (plan.canvas_used[i]) flatten(&canvases[i], &batches[i], &batches_all[i]);
+    for (runs[0..n_runs], 0..) |r, ri| {
+        computeGeo(plan, &geos[ri], r);
+        for (0..plan.outputs) |o| geos[ri][o].slot = @intCast(ri * pl.max_outputs + o);
     }
-    for (runs[0..n_runs], 0..) |r, ri| computeGeo(plan, &geos[ri], r);
+    packCanvases(plan, runs[0..n_runs], graph_passes);
     const light_first: u32 = @intCast(frame_verts.items.len);
     for (lights.items) |l| {
         const r = l.radius;
@@ -2991,7 +3208,7 @@ pub fn endFrame() void {
                     if (st.begin) beginOffscreen(cs.targets[0..cs.n_targets]);
                     if (graph_passes[st.pass].enabled and pl.visible(cs, g.mask)) {
                         const world = cs.space == .world;
-                        drawBatches(batches_cur[cs.canvas].items, rt.sprite, if (world) g.xf_world else g.xf_screen, rt, g, &canvases[cs.canvas], world);
+                        drawBatches(batches_cur[cs.canvas][g.slot].items, rt.sprite, if (world) g.xf_world else g.xf_screen, rt, g, &canvases[cs.canvas], world);
                     }
                     if (st.end) sg.endPass();
                 },
@@ -3065,6 +3282,9 @@ pub fn endFrame() void {
         prof.counter("gpu.buffer_writes", st.num_write_buffer_transient);
         prof.counter("gfx.vertices", frame_verts.items.len);
         prof.counter("gfx.indices", frame_indices.items.len);
+        prof.counter("gfx.cull_items", cull_stats.items);
+        prof.counter("gfx.culled_items", cull_stats.culled);
+        prof.counter("gfx.culled_vertices", cull_stats.culled_vertices);
     }
     const zfinal = prof.zone("gfx.commit");
     const queue = if (gpuTiming()) timerQueue() else null;
@@ -3103,6 +3323,7 @@ test "reserveTris opens one command, merges the next and splits on another wrap"
     defer {
         cv.verts.deinit(alloc);
         cv.cmds.deinit(alloc);
+        cv.items.deinit(alloc);
     }
     const a = cv.reserveTris(null, .clamp, 4);
     try std.testing.expectEqual(@as(usize, 12), a.len);
@@ -3126,6 +3347,7 @@ test "flatten: the batches without context commands are the same with and withou
         for ([_]*Canvas{ &plain, &mixed }) |cv| {
             cv.verts.deinit(alloc);
             cv.cmds.deinit(alloc);
+            cv.items.deinit(alloc);
             cv.fx_params.deinit(alloc);
         }
         frame_verts.clearRetainingCapacity();
@@ -3183,6 +3405,7 @@ test "flatten: meshes with the same state share one indexed batch and keep their
         cv.verts.deinit(alloc);
         cv.indices.deinit(alloc);
         cv.cmds.deinit(alloc);
+        cv.items.deinit(alloc);
         frame_verts.clearRetainingCapacity();
         frame_indices.clearRetainingCapacity();
     }
@@ -3226,4 +3449,51 @@ test "flatten: meshes with the same state share one indexed batch and keep their
         }
     }
     try std.testing.expectEqual(@as(usize, 4), seen);
+}
+
+test "culling: each view of a canvas keeps the draws it sees and the stream holds what some view sees" {
+    var cv: Canvas = .{};
+    defer {
+        cv.verts.deinit(alloc);
+        cv.indices.deinit(alloc);
+        cv.cmds.deinit(alloc);
+        cv.items.deinit(alloc);
+        frame_verts.clearRetainingCapacity();
+        frame_indices.clearRetainingCapacity();
+    }
+    frame_verts.clearRetainingCapacity();
+    frame_indices.clearRetainingCapacity();
+    // Quads at x = 0, 100, 200, 300 and one far away, a mesh at 250, and a bulk draw with no bounds.
+    for ([_]f32{ 0, 100, 200, 300, 5000 }) |x| cv.rect(Rect.r(x, 0, 10, 10), .white);
+    const tri = [3]MeshVertex{ .{ .pos = v2(250, 0) }, .{ .pos = v2(260, 0) }, .{ .pos = v2(250, 10) } };
+    cv.mesh(null, .clamp, &tri, &[3]u32{ 0, 1, 2 });
+    _ = cv.reserveTris(null, .clamp, 1);
+    const left = ViewRect{ .x0 = -5, .y0 = -5, .x1 = 150, .y1 = 50 };
+    const right = ViewRect{ .x0 = 150, .y0 = -5, .x1 = 400, .y1 = 50 };
+    pack(&cv, &.{ left, right });
+    var out_l: std.ArrayList(Batch) = .empty;
+    var out_r: std.ArrayList(Batch) = .empty;
+    var all: std.ArrayList(Batch) = .empty;
+    defer for ([_]*std.ArrayList(Batch){ &out_l, &out_r, &all }) |l| l.deinit(alloc);
+    cull_stats = .{};
+    build(&cv, left, 0, &out_l, &all);
+    build(&cv, right, 1, &out_r, &all);
+    var n_l: u32 = 0;
+    var n_r: u32 = 0;
+    for (out_l.items) |b| n_l += if (b.indexed) 0 else b.count;
+    for (out_r.items) |b| n_r += if (b.indexed) 0 else b.count;
+    // Left: two quads and the unbounded draw. Right: two quads and the unbounded draw. The quad at
+    // 5000 is in no view, so it is not in the stream: 4 quads, the mesh's 3 vertices and 3 more.
+    try std.testing.expectEqual(@as(u32, 2 * 6 + 3), n_l);
+    try std.testing.expectEqual(@as(u32, 2 * 6 + 3), n_r);
+    try std.testing.expectEqual(@as(usize, 4 * 6 + 3 + 3), frame_verts.items.len);
+    try std.testing.expectEqual(@as(u32, 4), cull_stats.culled_by_output[0]);
+    try std.testing.expectEqual(@as(u32, 3), cull_stats.culled_by_output[1]);
+    // The mesh is in the right view only.
+    var mesh_l: usize = 0;
+    var mesh_r: usize = 0;
+    for (out_l.items) |b| mesh_l += @intFromBool(b.indexed);
+    for (out_r.items) |b| mesh_r += @intFromBool(b.indexed);
+    try std.testing.expectEqual(@as(usize, 0), mesh_l);
+    try std.testing.expectEqual(@as(usize, 1), mesh_r);
 }

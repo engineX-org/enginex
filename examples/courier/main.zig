@@ -13,6 +13,7 @@
 //!   --unthrottled       with --no-vsync on macOS: render as fast as the GPU allows, not once per refresh
 //!   --lowdpi            one pixel per point (1600x900 on a Retina display)
 //!   --pass-off=a,b      switch render graph passes off, for timing ablations
+//!   --no-cull           draw every quad and mesh, whether it is in view or not (A/B for culling)
 //!   --tick-hash=<file>  one line of subsystem hashes per tick, to compare two machines
 const std = @import("std");
 const e = @import("enginex");
@@ -222,6 +223,7 @@ pub fn main(init_: std.process.Init) !void {
     }
     findAssets(args);
     pass_off = argValue(args, "pass-off");
+    if (hasFlag(args, "no-cull")) gfx.culling = false;
     const headless = hasFlag(args, "headless");
     if (argValue(args, "seed")) |sd| @import("game.zig").seed_override = std.fmt.parseInt(u64, sd, 10) catch null;
     var game: Game = undefined;
