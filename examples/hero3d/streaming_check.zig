@@ -115,6 +115,14 @@ pub fn demoFocusZ(tick: u32) f32 {
     return -@mod(@as(f32, @floatFromInt(tick)) * step_m, len);
 }
 
+extern "c" fn usleep(us: c_uint) c_int;
+
+/// The frame takes at least 1/60 s of wall time, so a machine that renders faster than that still walks the road at
+/// 30 m/s of real time and the models get the time they would get in a game.
+fn pace(start_ns: u64) void {
+    while (nowNs() - start_ns < 16_600_000) _ = usleep(300);
+}
+
 fn nowNs() u64 {
     return @intFromFloat(stm.ns(stm.now()));
 }
@@ -183,6 +191,7 @@ pub const Check = struct {
         if (tick_count < 300 or frames < 4) return null;
         const now = nowNs();
         defer self.last_ns = now;
+        defer if (self.phase != .done) pace(now);
         const dt_ms = ms(now - self.last_ns);
         const k = frames - self.t0;
         switch (self.phase) {
@@ -285,6 +294,7 @@ pub const Check = struct {
         }
         var buf: [256]u8 = undefined;
         const txt = std.fmt.bufPrintSentinel(&buf, "world_bytes={d}\nframe_max={d:.3}\nframe_p99={d:.3}\n", .{ total, self.frame_max, self.p99() }, 0) catch return;
+        e.fileio.makeParentDirs(ref_txt);
         _ = e.fileio.writeFile(ref_txt, txt);
         std.debug.print("hero3d: streaming ref: the world holds {d:.1} MB, frames of the walk: mean {d:.2} ms, longest {d:.2} ms ({d} frames)\n", .{ @as(f64, @floatFromInt(total)) / 1048576.0, self.frame_sum / @as(f64, @floatFromInt(@max(self.frame_n, 1))), self.frame_max, self.frame_n });
     }
