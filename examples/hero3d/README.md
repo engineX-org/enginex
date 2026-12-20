@@ -69,7 +69,7 @@ zig build -Doptimize=ReleaseFast hero3d -- --bench=out.json --frames=600
 | `--point-shadow-check` | Window check that point light shadows darken the ground. |
 | `--shadow-check` | Window check that the sun's and a spot light's shadows darken the ground. |
 | `--material-check` | Window check of materials on `builtin:cube`: metal, matte, rough metal, an emissive colour and a cube without a material. |
-| `--roughness-limiter` | The roughness limiter on, with `--roughness-amount=<f>` (0.25) and `--roughness-limit=<f>` (0.18). |
+| `--no-roughness-limiter` | The roughness limiter off (it is on by default). `--roughness-amount=<f>` (0.25) and `--roughness-limit=<f>` (0.18) tune it. |
 | `--roughness-check` | Window check of the roughness limiter on `checks/roughness.scene`: a rippled shiny floor under a slow camera sparkles less with it on, a flat plate does not change, amount 0 changes nothing (`zig build test-hero3d-roughness`). |
 | `--sky-check` | Window check of the colour model: sRGB colours, linear lighting, and a gradient sky with a sky curve and a ground curve lighting a white floor and a white wall, read from the HDR target through `hero3d_sky.zon`. |
 | `--ssao-check` | Window check of the ambient occlusion on `checks/ssao.scene`: the occlusion view (`--debug=ao`) reads 255 where nothing occludes, a thin pole, a small box on a big one, creases and the foot of a box darken within a factor of the reference values from two camera pitches, flat surfaces stay at 1, and a slow camera move adds no flicker (`zig build test-hero3d-ssao`). |

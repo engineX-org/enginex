@@ -758,15 +758,15 @@ It is a setting of the renderer and not of a scene, so it is in `r3d.render.env`
 
 | Field | Default | Meaning |
 |---|---|---|
-| `roughness_limiter` | `false` | Switches it on. Off draws exactly what a build without it draws. |
+| `roughness_limiter` | `true` | Switches it on, as Godot has it. Off draws exactly what a build without it draws. |
 | `roughness_limiter_amount` | `0.25` | 0 to 4. How much the variance of the normal widens the highlight. |
 | `roughness_limiter_limit` | `0.18` | 0 to 1. The most the squared roughness grows by (a roughness of 0.04 rises to 0.43 at most). |
 
-It is off by default so that no existing picture changes. Switch it on at start up
-(`r3d.render.env.roughness_limiter = true;`). It leaves a mirror-smooth flat surface alone, softens the
+It is on by default, as in Godot. Switch it off at start up
+(`r3d.render.env.roughness_limiter = false;`). It leaves a mirror-smooth flat surface alone, softens the
 sparkle of a rippled shiny floor, and also makes a rippled surface glossier (the widened highlight covers
-more pixels), so a floor made for sparkle looks different with it on. hero3d shows it with `--roughness-limiter`
-(`--roughness-amount=<f>`, `--roughness-limit=<f>`).
+more pixels), so a floor made for sparkle looks different with it on. hero3d turns it off with `--no-roughness-limiter`
+and tunes it with `--roughness-amount=<f>` and `--roughness-limit=<f>`.
 
 ### Quality settings
 
