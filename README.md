@@ -503,7 +503,8 @@ inputs `color` (the HDR scene), `velocity`
    targets, its own and a second image of the same size that the engine owns,
    and reads what it wrote last frame.
    `sharpen` (0 to 1) undoes some of the softness on the output only, not in the
-   history.
+   history. A pixel never gets more than `1 + sharpen` times its unsharpened
+   colour, so a bright emissive rim cannot overflow the HDR image.
 
 ```zig
 .targets = .{
