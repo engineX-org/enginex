@@ -135,7 +135,7 @@ pub const Check = struct {
         _ = frame;
         eye_now = self.eye;
         self.last_drawn = p2d.drawn;
-        self.last_culled = p2d.culled;
+        self.last_culled = gfx.cull_stats.culled;
         if (!self.started) {
             self.started = true;
             for (&self.serie, [_][]const u8{ "start", "steady", "move", "stop" }) |*s, n| s.* = .{ .name = n };

@@ -31,7 +31,8 @@ fn init(_: *anyopaque) void {
 
 fn shutdown(_: *anyopaque) void {}
 
-fn tick(_: *anyopaque, _: f32, _: f32) void {
+fn tick(_: *anyopaque, dt: f32, _: f32) void {
+    scenes.tick(dt);
     map.update();
     if (map.justPressed(.quit)) e.app.requestQuit(0);
 }
@@ -40,7 +41,7 @@ fn render(_: *anyopaque, _: f32, _: f32) void {
     defer frame += 1;
     switch (mode) {
         .view => {
-            scenes.setup(scene_arg);
+            if (frame == 0) scenes.setup(scene_arg);
             scenes.record(frame);
             if (shot_path) |p| {
                 if (frame == shot_frame) gfx.requestScreenshot(p);
