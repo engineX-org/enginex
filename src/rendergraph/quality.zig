@@ -1388,11 +1388,21 @@ fn buildParticles(b: *Builder) AddError!void {
         const mesh_stage = sp.stage == .sky or sp.stage == .transparent_pass or sp.stage == .particles;
         if (mesh_stage and std.mem.eql(u8, sp.color, op.color) and std.mem.eql(u8, sp.depth, op.depth)) last = i;
     }
+    // The soft edges read a single-sample depth that an earlier pass fills: the depth of the occlusion prepass, say.
+    var reads: std.ArrayList([]const u8) = .empty;
+    for (b.passes.items[0 .. last + 1]) |p| {
+        if (p.kind != .scene3d or !p.enabled or reads.items.len > 0) continue;
+        const sp = p.kind.scene3d;
+        if (sp.stage != .depth_prepass and sp.stage != .velocity) continue;
+        const ti = targetIdx(&b.h.parsed.graph, sp.depth) orelse continue;
+        const t = b.h.parsed.graph.targets[ti];
+        if (t.format == .depth and t.samples == 1 and !std.mem.eql(u8, sp.depth, op.depth)) try reads.append(b.a, sp.depth);
+    }
     try b.insertPass(last + 1, .{
         .name = "particles",
         .enabled = false,
         .note = "GPU particles of the GpuParticles3D emitters, simulated in compute shaders and drawn as quads after the meshes. Off: nothing is drawn.",
-        .kind = .{ .scene3d = .{ .stage = .particles, .color = op.color, .depth = op.depth } },
+        .kind = .{ .scene3d = .{ .stage = .particles, .color = op.color, .depth = op.depth, .reads = reads.items } },
     });
 }
 

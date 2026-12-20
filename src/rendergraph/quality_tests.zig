@@ -70,7 +70,10 @@ fn expectNoWarnings(h: *host_mod.Host) !void {
 }
 
 fn addAll(h: *host_mod.Host) !void {
-    for (std.enums.values(q.Feature)) |f| try q.addToGraph(h, f);
+    for (std.enums.values(q.Feature)) |f| q.addToGraph(h, f) catch |err| {
+        std.debug.print("adding {s}: {s}\n", .{ @tagName(f), h.diag.message() });
+        return err;
+    };
 }
 
 fn passOn(h: *host_mod.Host, name: []const u8) bool {

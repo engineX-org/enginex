@@ -2885,7 +2885,8 @@ with a `gfx: warning:`. The draw is the same. `r3d.particles.force_cpu` does it 
 | `visible` | true | False hides the particles; they go on being simulated |
 | `blend` | alpha | `additive` for fire and sparks |
 | `billboard` | camera | `y_axis`, or `stretched` along the velocity (`stretch` per m/s) |
-| `size`, `softness`, `square`, `energy` | 0.25 m, 0.5, off, 1 | `energy` above 1 is brighter than white |
+| `size`, `edge_softness`, `square`, `energy` | 0.25 m, 0.5, off, 1 | `edge_softness` is the fade of the dot's rim; `energy` above 1 is brighter than white |
+| `softness` | 0.25 m | A particle fades out over this distance towards the surface it cuts into, so a quad shows no line where it meets the floor or a wall. 0 is off |
 | `texture`, `h_frames`, `v_frames`, `anim_speed`, `anim_offset` | none | A PNG (its alpha shapes the particle) played as a sheet over a life |
 
 `process` (`Process`): `emission_shape` (`point`, `sphere`, `sphere_surface`, `box`, `ring`), `emission_extents`,
@@ -2895,9 +2896,21 @@ with a `gfx: warning:`. The draw is the same. `r3d.particles.force_cpu` does it 
 `collision_bounce`, `collision_friction`, `collision_radius`, `angle_min` and `_max`, `angular_velocity_min` and `_max`,
 `scale_min` and `_max`, `scale_curve` and `color_ramp` (four values at 0, 1/3, 2/3 and 1 of a life). A `ParticleCollider`
 component (plane, box or ball; the first eight in the world count) is what `collision_mode` collides with. Not there yet:
-sub-emitters, particles drawn as meshes, emission from the points of a mesh, attractors, depth sorting and soft edges against
-the scene. Particles are not lit and take no fog. Under TAA they are not in the velocity target, so a moving particle leaves a
-faint trail (issue 022).
+sub-emitters, particles drawn as meshes, emission from the points of a mesh, attractors and depth sorting. Particles are not lit
+and take no fog.
+
+**Soft edges** read a single-sample depth that the stage lists in `reads` (`addToGraph(.particles)` picks the depth of the occlusion
+prepass; `hero3d_particles.zon` reads `depth_ao`). A graph whose only depth is the multisampled scene depth has none, and the
+particles then end in a hard line where they cut a surface.
+
+**Temporal antialiasing and FSR2.** The particles are drawn into the velocity target too, inside the velocity pass and tested against
+its depth, with the motion each one made since the last frame (its velocity times the frame time, through the projections without
+the jitter) and its alpha as the weight, so the temporal pass reprojects a moving particle along its own motion and not along that
+of what lies behind. The motion of an emitter with `local_coords` is not in it. Engines that have a reactive mask for transparents
+use that instead; this renderer has none yet (issue 021), and a mask would make a moving particle show with no history at all.
+`--particles --taa` and `--particles --fsr2` run the demo that way. The temporal pass clamps its history to the colours around the
+pixel, which keeps a particle on a dark background from leaving a trail whatever its velocity; over a busy background the same
+behaviour as for any moving object stays (10% of a particle's energy ten frames after, in the check).
 
 `zig build test-hero3d-particles` checks the picture of a black room: no emitters and the stage off draw the graph without the
 stage to the byte; one particle is where its fall puts it, within a pixel; a burst is where the CPU reference puts it and the

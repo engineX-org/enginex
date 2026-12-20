@@ -1581,9 +1581,9 @@ test "rendergraph: a particles stage draws into the colour and depth of the mesh
     try std.testing.expect(found);
 }
 
-test "rendergraph: a particles stage takes no material and no reads" {
+test "rendergraph: a particles stage takes no material and only a single-sample depth to read" {
     try expectRejected3d(".{ .name = \"final\",", ".{ .name = \"particles\", .kind = .{ .scene3d = .{ .stage = .particles, .color = \"hdr\", .depth = \"depth\", .material = \"mesh\" } } },\n        .{ .name = \"final\",", "draws with its own shader");
-    try expectRejected3d(".{ .name = \"final\",", ".{ .name = \"particles\", .kind = .{ .scene3d = .{ .stage = .particles, .color = \"hdr\", .depth = \"depth\", .reads = .{\"shadow\"} } } },\n        .{ .name = \"final\",", "reads nothing");
+    try expectRejected3d(".{ .name = \"final\",", ".{ .name = \"particles\", .kind = .{ .scene3d = .{ .stage = .particles, .color = \"hdr\", .depth = \"depth\", .reads = .{\"hdr\"} } } },\n        .{ .name = \"final\",", "single-sample depth");
 }
 
 test "rendergraph: a particles stage on a device without compute shaders warns that the CPU simulates, and an off one does not" {
