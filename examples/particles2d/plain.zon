@@ -1,0 +1,20 @@
+// One world canvas into a scene target and the window: no lights, no post work, so a GPU
+// time of the particle bench is the canvas draws and the copy to the window.
+.{
+    .layers = .{
+        .{ .name = "world" },
+        .{ .name = "hud" },
+    },
+    .targets = .{
+        .{ .name = "scene", .clear = .{ 0.02, 0.03, 0.05, 1 } },
+    },
+    .passes = .{
+        .{ .name = "world", .kind = .{ .canvas = .{ .layer = "world", .space = .world, .targets = .{"scene"} } } },
+        .{ .name = "final", .kind = .{ .present = .{ .effect = "post", .inputs = .{.{ .slot = "screen", .target = "scene" }}, .layers = .{"hud"}, .set = .{
+            .{ .name = "vignette", .value = .{0} },
+            .{ .name = "grain", .value = .{0} },
+            .{ .name = "darkness", .value = .{0} },
+            .{ .name = "fringe", .value = .{0} },
+        } } } },
+    },
+}

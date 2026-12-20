@@ -155,6 +155,7 @@ examples/       example games, each with its own assets/ folder
   boids/        a flocking simulation on the ECS
   lights2d/     soft 2D lights, shadows, normal maps and masks, with their rendered check
   mesh2d/       2D meshes and the sprite trim, with their rendered check and fill bench
+  particles2d/  2D GPU particles with their rendered check and fill bench
   physics3d/    a headless trace of Jolt bodies and characters
   split_demo/   one world drawn through two render graph outputs
 tools/          the `enginex` command line with its templates, the ECS benchmark and
@@ -1066,6 +1067,74 @@ the parent's world transform at the start of the step. A parent that moves in th
 such a body along. A simulated body under another simulated body is detached when its body is made (it
 becomes a root where it stands, and the log says so), because the two would fight over the same
 motion. Cameras may be children too: a camera is steered in world space and keeps its local transform.
+
+## 2D GPU particles
+
+`enginex.particles2d` is the `GpuParticles2D` component and its canvas draw. It runs the simulation of the 3D particles
+(`src/particles`, see "GPU particles") in the x y plane and draws textured quads into a canvas, alpha blended or added. A 2D
+profile build has no 3D code in it: `test-2d` and `check-noprofile` build it that way.
+
+```zig
+particles2d.install(&world);                          // the `.update` tick, once
+particles2d.draw(&world, gfx.layer("world"), alpha);  // every frame, from the render callback
+```
+
+Register `particles2d.GpuParticles2D` in the scene registry for scene files and the inspector. The entity needs `Transform2D`.
+Units are the canvas's: velocities are units per second, and the default gravity is 98 down (y grows downwards).
+
+The 2D differences from the 3D emitter: a shape is flat (`point`, `sphere` is a disc, `sphere_surface` a circle, `box` a rectangle
+of `emission_extents.x` and `.y`, `ring` an annulus), `spread` is a fan of angles around `direction` (180 is a full circle),
+tangential acceleration turns around the z axis, nothing moves in z, and there is no collision. The `Process` fields are the
+3D ones, and only their x and y parts count.
+
+| Field | Default | |
+|---|---|---|
+| `emitting`, `amount`, `lifetime`, `one_shot`, `preprocess`, `speed_scale`, `explosiveness`, `randomness`, `lifetime_randomness`, `local_coords`, `seed`, `visible` | as in 3D | `amount` is 8 |
+| `process` | gravity (0, 98) | the process material |
+| `blend` | `alpha` | `additive` for fire, sparks, glow |
+| `size` | 8 x 8 | quad size in canvas units before `process.scale_*` |
+| `edge_softness`, `square` | 0.5, false | the untextured particle is a soft disc, or a square |
+| `texture`, `h_frames`, `v_frames`, `anim_speed`, `anim_offset` | none, 1, 1, 1, 0 | a sheet that a particle plays over its life, `anim_speed` times; `anim_offset` 1 starts each particle on its own frame |
+| `align_to_velocity` | false | the quad's x axis follows the velocity (sparks, rain) |
+| `energy`, `modulate` | 1, white | multiply the colour; `energy` above 1 shows in glow |
+| `z` | 0 | place in the canvas's draw order, like a sprite |
+| `lit`, `light_mask` | false, 0 | see below |
+
+**Lights.** Particles are not lit by default. With `lit` set on the emitter and `lit` set on the canvas, an alpha blended
+particle takes the diffuse light of the soft lights like a sprite without a normal map (it writes the lit target of a graph
+that has one). Additive particles are never lit. Unlit particles in a lit graph show `albedo * ambient`, as unlit sprites do.
+
+**Culling.** Each frame an emitter hands the canvas `bounds`: the rectangle its particles can be in (its shape, the speed they
+start with, every acceleration, and where the emitter stood during the last lifetime). `Canvas.custom` keeps it, and the draw
+skips itself when the view of an output does not touch it (`particles2d.drawn` and `culled` count what the last frame did). An
+emitter that is not drawn still simulates, so panning to it shows the right particles. The bound is not tight.
+
+**Timing.** A tick only records the emitter's clock and place. Before the passes of the next frame `gfx` replays those steps
+(`prepare`: compute passes cannot run inside a canvas pass), so a run depends on the ticks and not on the frame rate; a frame
+between two ticks draws the particles moved back along their velocity. The same scene and seed give the same particles in every
+run, and under `--lockstep` the same bytes. `particles2d.global_seed` is mixed into every seed.
+
+**Without compute shaders** (OpenGL 4.1) the steps run on the CPU for at most 100000 particles an emitter, with a
+`gfx: warning:` once. `particles2d.force_cpu` does it on any device. The CPU path is the reference of the check.
+
+Courier keeps its own CPU effects (`fx.zig`); nothing here changes them.
+
+`zig build particles2d -- --scene=burst|sheet|blend|cull|fountain|lit|demo|bench` shows the example's scenes (`demo`: fire, smoke,
+sparks, a portal ring, confetti from a sheet). `zig build test-particles2d` is the rendered check (window and GPU). Burst
+positions are compared pixel by pixel with the CPU reference (`particles2d.replay`), the burst count, the sheet frame of each
+particle at four ages, the blend equations and the z order, an emitter that is culled and then panned to, lights, and
+series of frames of a fountain that starts, moves and stops: no 16 x 16 block may change more between frames than the steady
+fountain's blocks do, and no lit pixel may lie outside the emitter's bounds. A second run takes the burst again and compares the
+file byte for byte. `zig build -Doptimize=ReleaseFast particles2d -- --bench=out.json --amount=100000 [--additive] --frames=600
+--warmup=120 --no-vsync --unthrottled --res=1280x720` is the fill bench.
+
+GPU time of the frame on an Apple M-series Mac (Metal, ReleaseFast, 1280 x 720, 600 frames, mean of the last 3 of 5 runs; the
+machine was busy, so read the figures to about 0.3 ms). A frame with one particle takes 0.55 ms (clear and composite):
+
+| Particles | Alpha | Additive |
+|---|---|---|
+| 10,000 | 0.80 ms | 1.05 ms |
+| 100,000 | 2.35 ms | 3.01 ms |
 
 ## 2D physics on the ECS
 
