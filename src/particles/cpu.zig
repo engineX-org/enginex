@@ -137,6 +137,21 @@ fn mixRows(a: [3]V4, b: [3]V4, s: f32) [3]V4 {
 fn sampleShape(p: *const StepParams, r0: f32, r1: f32, r2: f32) V3 {
     const kind: i32 = @intFromFloat(p.p3[0] + 0.5);
     const e = v3(p.ext[0], p.ext[1], p.ext[2]);
+    if (p.vel[3] > 0.5) {
+        if (kind == 1 or kind == 2) {
+            const ang = 6.2831853 * r0;
+            const r = e[0] * (if (kind == 1) @sqrt(r2) else 1.0);
+            return v3(@cos(ang) * r, @sin(ang) * r, 0.0);
+        }
+        if (kind == 3) return v3(r0 * 2.0 - 1.0, r1 * 2.0 - 1.0, 0.0) * v3(e[0], e[1], 0.0);
+        if (kind == 4) {
+            const ang = 6.2831853 * r0;
+            const inner = @min(p.p3[1], e[0]);
+            const r = @sqrt(mix(inner * inner, e[0] * e[0], r1));
+            return v3(@cos(ang) * r, @sin(ang) * r, 0.0);
+        }
+        return splat(0);
+    }
     if (kind == 1 or kind == 2) {
         const z = 2.0 * r0 - 1.0;
         const phi = 6.2831853 * r1;
@@ -154,7 +169,11 @@ fn sampleShape(p: *const StepParams, r0: f32, r1: f32, r2: f32) V3 {
     return splat(0);
 }
 
-fn sampleCone(d: V3, spread: f32, flatness: f32, r1: f32, r2: f32) V3 {
+fn sampleCone(d: V3, spread: f32, flatness: f32, r1: f32, r2: f32, planar: bool) V3 {
+    if (planar) {
+        const ang = std.math.atan2(d[1], d[0]) + (r1 * 2.0 - 1.0) * spread;
+        return v3(@cos(ang), @sin(ang), 0.0);
+    }
     const cs = 1.0 - r1 * (1.0 - @cos(spread));
     const sn = @sqrt(@max(0.0, 1.0 - cs * cs));
     const phi = 6.2831853 * r2;
@@ -169,6 +188,7 @@ fn integrate(p: *const StepParams, pos: *V3, vlc: *V3, h: f32, seed: u32, i: u32
     const rad = mix(p.acc0[2], p.acc0[3], rnd(seed, i, c, 8));
     const tan_a = mix(p.acc1[0], p.acc1[1], rnd(seed, i, c, 9));
     const damp = mix(p.acc1[2], p.acc1[3], rnd(seed, i, c, 10));
+    const planar = p.vel[3] > 0.5;
     var force = v3(p.grav[0], p.grav[1], p.grav[2]);
     const speed = len(vlc.*);
     if (lin != 0.0 and speed > 1e-6) force += vlc.* / splat(speed) * splat(lin);
@@ -177,13 +197,14 @@ fn integrate(p: *const StepParams, pos: *V3, vlc: *V3, h: f32, seed: u32, i: u32
     if (dist > 1e-6) {
         const r = away / splat(dist);
         force += r * splat(rad);
-        const t = cross(r, v3(0, 1, 0));
+        const t = if (planar) cross(v3(0, 0, 1), r) else cross(r, v3(0, 1, 0));
         const tl = len(t);
         if (tl > 1e-6) force += t / splat(tl) * splat(tan_a);
     }
     if (p.turb[0] != 0.0) {
         const q = pos.* * splat(p.turb[1]) + splat(time * p.turb[2]);
-        const n = v3(noise3(q, seed), noise3(q + v3(31.4, 17.3, 47.9), seed), noise3(q + v3(-23.1, 61.7, 5.3), seed));
+        var n = v3(noise3(q, seed), noise3(q + v3(31.4, 17.3, 47.9), seed), noise3(q + v3(-23.1, 61.7, 5.3), seed));
+        if (planar) n[2] = 0.0;
         force += n * splat(p.turb[0] * p.turb[3]);
     }
     vlc.* += force * splat(h);
@@ -280,7 +301,7 @@ fn stepOne(state: *State, p: *const StepParams, amount: f32, seed: u32, i: u32) 
             const s: f32 = if (dt > 0.0) 1.0 - elapsed / dt else 1.0;
             const rows = mixRows(p.prev, p.cur, s);
             const lp = sampleShape(p, rnd(seed, i, c, 1), rnd(seed, i, c, 2), rnd(seed, i, c, 3)) + v3(p.off[0], p.off[1], p.off[2]);
-            const d = sampleCone(v3(p.dir[0], p.dir[1], p.dir[2]), p.dir[3], p.vel[0], rnd(seed, i, c, 4), rnd(seed, i, c, 5));
+            const d = sampleCone(v3(p.dir[0], p.dir[1], p.dir[2]), p.dir[3], p.vel[0], rnd(seed, i, c, 4), rnd(seed, i, c, 5), p.vel[3] > 0.5);
             const v = d * splat(mix(p.vel[1], p.vel[2], rnd(seed, i, c, 6)));
             if (local) {
                 pos = lp;
