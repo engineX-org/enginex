@@ -42,5 +42,6 @@ test {
     _ = @import("entity.zig");
     _ = @import("archetype.zig");
     _ = @import("tests.zig");
+    _ = @import("jobs.zig");
     _ = @import("../platform/sync.zig");
 }
