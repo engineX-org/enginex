@@ -70,6 +70,7 @@ zig build -Doptimize=ReleaseFast hero3d -- --bench=out.json --frames=600
 | `--shadow-check` | Window check that the sun's and a spot light's shadows darken the ground. |
 | `--material-check` | Window check of materials on `builtin:cube`: metal, matte, rough metal, an emissive colour and a cube without a material. |
 | `--sky-check` | Window check of the colour model: sRGB colours, linear lighting, read from the HDR target through `hero3d_sky.zon`. |
+| `--ssao-check` | Window check of the ambient occlusion on `checks/ssao.scene`: the occlusion view (`--debug=ao`) reads 255 where nothing occludes, a thin pole, a small box on a big one, creases and the foot of a box darken within a factor of the reference values from two camera pitches, flat surfaces stay at 1, and a slow camera move adds no flicker (`zig build test-hero3d-ssao`). |
 | `--fx-check` | Window check that ambient occlusion darkens a crease and fog tints a far block. |
 | `--aa-check` | Window check that MSAA and FXAA soften the edges of a block. |
 | `--taa-check` | Window check of temporal antialiasing, ghosting, the velocity view and the render scale. |
@@ -89,6 +90,7 @@ zig build test-hero3d-shadow   # window and GPU: sun and spot light shadows in s
 zig build test-hero3d-material # window and GPU: metal, matte and emissive materials on builtin cubes in screenshots
 zig build test-hero3d-sky      # window and GPU: a sky and lights of known sRGB colours light a white floor with their linear value
 zig build test-hero3d-fx       # window and GPU: ambient occlusion and fog in screenshots
+zig build test-hero3d-ssao     # window and GPU: ambient occlusion on thin occluders and creases, the debug view, a moving camera
 zig build test-hero3d-aa       # window and GPU: MSAA and FXAA in screenshots, and the editor preview
 zig build test-hero3d-taa      # window and GPU: temporal antialiasing, velocity and render scale in screenshots
 zig build test-hero3d-fsr2     # window and GPU: FSR2 against a bilinear resample, ghosting and a camera cut in screenshots

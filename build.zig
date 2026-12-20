@@ -610,6 +610,21 @@ pub fn build(b: *std.Build) !void {
         }
     }
 
+    // Needs a window and a GPU: the occlusion view shows the map as it is (white 255 where nothing occludes); an
+    // open floor and wall stay at 1; a thin pole by a wall, a small box on a big one, the joint of a wall and a floor,
+    // a room corner and the foot of a box darken as much as the reference renderer darkens them, from two camera
+    // pitches; a slow camera move adds no flicker to a 16 x 16 block.
+    const test_hero3d_ssao = b.step("test-hero3d-ssao", "Rendered check of ambient occlusion (window and GPU)");
+    {
+        const r = b.addRunArtifact(hero3d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--ssao-check", "--lockstep" });
+        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_hero3d_ssao.dependOn(&r.step);
+    }
+
     // Needs a window and a GPU: with SDFGI off, or the stage off, the picture is the one of the graph without the
     // stage to the byte; the far wall of a closed room gets bounce light and the colour of a red wall that is out
     // of the picture; more bounce feedback gives more light; a lamp lights the floor and the partition keeps its
