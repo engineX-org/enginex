@@ -29,9 +29,11 @@ const dim = ig.v4(0.6, 0.6, 0.65, 1.0);
 pub var id_probe: ?*IdProbe = null;
 
 /// Where the last frame drew the "Add component..." button and the entries of its list (by registry
-/// index), as centre points, for tests that click them. Zero when not drawn.
+/// index), and the instance buttons, as centre points, for tests that click them. Zero when not drawn.
 pub var ui: struct {
     add_button: c.ImVec2 = .{ .x = 0, .y = 0 },
+    apply_button: c.ImVec2 = .{ .x = 0, .y = 0 },
+    revert_button: c.ImVec2 = .{ .x = 0, .y = 0 },
     add_option: [128]c.ImVec2 = @splat(.{ .x = 0, .y = 0 }),
 } = .{};
 
@@ -222,10 +224,14 @@ pub fn draw(ed: *Editor) void {
 fn instanceButtons(ed: *Editor, sid: u32, path: []const u8, editable: bool) void {
     const doc = &ed.doc;
     if (!editable) c.igBeginDisabled(true);
-    if (c.igSmallButton("Apply to scene file")) ed.report("apply to scene file", doc.applyInstance(sid));
+    const apply_pressed = c.igSmallButton("Apply to scene file");
+    ui.apply_button = centreOf();
+    if (apply_pressed) ed.report("apply to scene file", doc.applyInstance(sid));
     if (c.igIsItemHovered(0)) c.igSetTooltip("Write this instance's values into the scene file. Every instance of it changes.");
     c.igSameLine();
-    if (c.igSmallButton("Revert to scene file")) ed.report("revert to scene file", doc.revertInstance(sid));
+    const revert_pressed = c.igSmallButton("Revert to scene file");
+    ui.revert_button = centreOf();
+    if (revert_pressed) ed.report("revert to scene file", doc.revertInstance(sid));
     if (c.igIsItemHovered(0)) c.igSetTooltip("Drop every override of this instance (its position stays).");
     if (!editable) c.igEndDisabled();
     if (c.igSmallButton("Open scene in a tab")) tabs.request(ed, path);

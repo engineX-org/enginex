@@ -26,6 +26,7 @@ const cam3 = @import("cam3.zig");
 const gizmo = @import("gizmo.zig");
 const panels = @import("panels.zig");
 const context_mod = @import("context.zig");
+const console_mod = @import("console.zig");
 const tabs = @import("tabs.zig");
 const inspector = @import("inspector.zig");
 
@@ -116,6 +117,53 @@ const prefab_files = [_]scene.EmbeddedFile{
     \\    .PointLight = .{ .range = 5 },
     \\} }
     },
+    .{ .path = "prefabs/shrine.scene", .bytes =
+    \\.{ .version = 1, .components = .{
+    \\    .Transform3D = .{},
+    \\    .MeshRenderer = .{ .mesh = "builtin:cube" },
+    \\} }
+    },
+    .{ .path = "prefabs/holder.scene", .bytes =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .local = 1, .name = "holder", .components = .{ .Transform3D = .{} } },
+    \\        .{ .local = 2, .prefab = "prefabs/rig.scene", .components = .{
+    \\            .Transform3D = .{ .pos = .{ 0, 0, 5 } },
+    \\            .ChildOf = .{ .parent = 1 },
+    \\        } },
+    \\    },
+    \\}
+    \\
+    },
+    .{ .path = "prefabs/rig_variant.scene", .bytes =
+    \\.{ .version = 1, .prefab = "prefabs/rig.scene", .components = .{ .Transform3D = .{ .pos = .{ 0, 0, 1 } } } }
+    \\
+    },
+    .{ .path = "prefabs/rig.scene", .bytes =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .local = 1, .name = "rig", .components = .{ .Transform3D = .{} } },
+    \\        .{ .local = 2, .name = "arm", .components = .{
+    \\            .Transform3D = .{ .pos = .{ 1, 0, 0 } },
+    \\            .ChildOf = .{ .parent = 1 },
+    \\            .MeshRenderer = .{ .mesh = "builtin:cube" },
+    \\        } },
+    \\        .{ .local = 3, .name = "hand", .components = .{
+    \\            .Transform3D = .{ .pos = .{ 0, 1, 0 } },
+    \\            .ChildOf = .{ .parent = 2 },
+    \\            .PointLight = .{ .range = 5 },
+    \\        } },
+    \\        .{ .local = 4, .name = "lamp", .components = .{
+    \\            .Transform3D = .{ .pos = .{ 0, 0, 2 } },
+    \\            .ChildOf = .{ .parent = 1 },
+    \\            .PointLight = .{ .range = 7 },
+    \\        } },
+    \\    },
+    \\}
+    \\
+    },
 };
 
 const Game3 = struct {
@@ -125,6 +173,8 @@ const Game3 = struct {
     prefabs: scene.Prefabs,
     loaded: scene.LoadResult,
     source: scene.EmbeddedSource = .{ .files = &prefab_files },
+    /// For tests that save files and read them back through the game: the files live on disk.
+    disk: scene.DiskSource = .{ .root = source_dir },
 
     fn create(g: *Game3, text: []const u8) !void {
         const w = try alloc.create(ecs.World);
@@ -181,6 +231,18 @@ const Harness = struct {
     inspector: bool = false,
 
     fn init(text: []const u8) !*Harness {
+        return initWith(text, false);
+    }
+
+    /// The prefab and scene files are written to the source directory first and the game reads them
+    /// from there, so what the editor saves is what the next load sees.
+    fn initDisk(text: []const u8) !*Harness {
+        for (prefab_files) |pf| try writeDisk(pf.path, pf.bytes);
+        try writeDisk("scenes/t3.scene", text);
+        return initWith(text, true);
+    }
+
+    fn initWith(text: []const u8, disk: bool) !*Harness {
         if (!clock_ready) {
             stm.setup();
             clock_ready = true;
@@ -192,7 +254,8 @@ const Harness = struct {
         gfx.headless = true;
         h.game = try alloc.create(Game3);
         h.game.source = .{ .files = &prefab_files };
-        h.game.prefabs = scene.Prefabs.init(alloc, registry(), h.game.source.source());
+        h.game.disk = .{ .root = source_dir };
+        h.game.prefabs = scene.Prefabs.init(alloc, registry(), if (disk) h.game.disk.source() else h.game.source.source());
         try h.game.create(text);
         h.ed = try alloc.create(state.Editor);
         h.ed.* = .{
@@ -965,4 +1028,473 @@ test "editor: adding a component in the Inspector survives the game building a n
     h.click(inspector.ui.add_option[light]);
     try std.testing.expect(h.game.world != before);
     try std.testing.expect(h.game.world.has(r3d_comps.PointLight, h.ed.doc.entity(pivot).?));
+}
+
+// ---------------------------------------------------------------------------- issue 069: prefab tabs, 3D reparent
+
+fn readDisk(path: []const u8) ![]u8 {
+    var pb: [256]u8 = undefined;
+    const full = try std.fmt.bufPrintSentinel(&pb, "{s}/{s}", .{ source_dir, path }, 0);
+    return fileio.readFile(full) orelse error.TestUnexpectedResult;
+}
+
+fn expectHas(hay: []const u8, needle: []const u8) !void {
+    if (std.mem.indexOf(u8, hay, needle) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ needle, hay });
+        return error.TestExpectedContains;
+    }
+}
+
+fn expectLacks(hay: []const u8, needle: []const u8) !void {
+    if (std.mem.indexOf(u8, hay, needle) != null) {
+        std.debug.print("unexpected {s} in:\n{s}\n", .{ needle, hay });
+        return error.TestExpectedLacks;
+    }
+}
+
+fn expectPoint(p: ImVec2) !void {
+    try std.testing.expect(p.x > 0 and p.y > 0);
+}
+
+fn registryIndex(h: *Harness, name: []const u8) !usize {
+    for (h.ed.doc.reg.entries, 0..) |en, i| {
+        if (std.mem.eql(u8, en.name, name)) return i;
+    }
+    return error.NoSuchComponent;
+}
+
+/// Drags the row of `from` onto the row of `to` in the Hierarchy, as the pointer would.
+fn dragRow(h: *Harness, from: u32, to: u32) !void {
+    return dragRowWith(h, from, to, false);
+}
+
+/// `alt` is held when the pointer is let go over the target, which keeps the local transform.
+fn dragRowWith(h: *Harness, from: u32, to: u32, alt: bool) !void {
+    h.settle();
+    const a = panels.ui.rowOf(from) orelse return error.NoRow;
+    const b = panels.ui.rowOf(to) orelse return error.NoRow;
+    h.mouseTo(a);
+    h.button(0, true);
+    h.dragTo(a, b, 8);
+    if (alt) h.key(c.ImGuiMod_Alt, true);
+    h.button(0, false);
+    if (alt) h.key(c.ImGuiMod_Alt, false);
+    h.settle();
+}
+
+const shrine_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "floor", .components = .{
+    \\            .Transform3D = .{ .scale = .{ 20, 1, 20 } },
+    \\            .MeshRenderer = .{ .mesh = "builtin:ground" },
+    \\        } },
+    \\        .{ .id = 2, .name = "shrine", .prefab = "prefabs/shrine.scene", .components = .{
+    \\            .Transform3D = .{ .pos = .{ 3.4, 0, -0.8 }, .rot = .{ 0, -0.29552, 0, 0.95534 }, .scale = .{ 1.5, 1.5, 1.5 } },
+    \\        } },
+    \\    },
+    \\}
+    \\
+;
+
+/// An instance of the tree prefab: its lamp node has an override, and two plain entities wait to be
+/// moved under it.
+const rig_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 2, .prefab = "prefabs/rig.scene", .components = .{
+    \\            .Transform3D = .{ .pos = .{ 2, 0, 1 }, .rot = .{ 0, 0.70710677, 0, 0.70710677 } },
+    \\        }, .children = .{
+    \\            .{ .local = 2, .id = 3 },
+    \\            .{ .local = 3, .id = 4 },
+    \\            .{ .local = 4, .id = 5, .components = .{ .PointLight = .{ .range = 9 } } },
+    \\        } },
+    \\        .{ .id = 6, .name = "a", .components = .{ .Transform3D = .{ .pos = .{ 5, 0, 0 } } } },
+    \\        .{ .id = 7, .name = "b", .components = .{ .Transform3D = .{ .pos = .{ 0, 0, 4 } } } },
+    \\    },
+    \\}
+    \\
+;
+
+fn lastConsoleLine() []const u8 {
+    return console_mod.at(console_mod.len() - 1).slice();
+}
+
+test "editor: + Entity in a prefab tab adds a node under the root, Save writes it into the file, and the instance shows it" {
+    var h = try Harness.initDisk(shrine_scene);
+    defer h.deinit();
+    h.hierarchy = true;
+    h.inspector = true;
+    h.settle();
+    tabs.request(h.ed, "prefabs/shrine.scene");
+    h.settle();
+    try std.testing.expect(h.ed.doc.isPrefabTab());
+    try std.testing.expectEqual(@as(usize, 1), h.ed.items.items.len);
+
+    // + Entity, then a PointLight from the Inspector's list, as the user did.
+    try expectPoint(panels.ui.add_entity);
+    h.click(panels.ui.add_entity);
+    try std.testing.expectEqual(@as(usize, 2), h.ed.items.items.len);
+    const light = h.ed.doc.selected.?;
+    try std.testing.expect(h.ed.doc.parentOf(h.ed.doc.entity(light).?).?.eql(h.ed.doc.entity(doc_mod.prefab_root_id).?));
+    h.settle();
+    const point_light = try registryIndex(h, "PointLight");
+    h.click(inspector.ui.add_button);
+    try expectPoint(inspector.ui.add_option[point_light]);
+    h.click(inspector.ui.add_option[point_light]);
+    try std.testing.expect(h.game.world.has(r3d_comps.PointLight, h.ed.doc.entity(light).?));
+    try h.ed.doc.rename(light, "ankara light");
+    try h.ed.doc.setTransform3D(light, .{ .pos = Vec3.v(0, 2, 0) }, false, "Move");
+    try std.testing.expect(h.ed.doc.dirty);
+
+    try h.ed.doc.save();
+    const file = try readDisk("prefabs/shrine.scene");
+    defer fileio.alloc.free(file);
+    try expectHas(file, ".entities");
+    try expectHas(file, ".local = 1");
+    try expectHas(file, ".MeshRenderer = .{ .mesh = \"builtin:cube\" }");
+    try expectHas(file, ".local = 2");
+    try expectHas(file, ".name = \"ankara light\"");
+    try expectHas(file, ".PointLight");
+    try expectHas(file, ".ChildOf = .{ .parent = 1 }");
+    try expectHas(file, ".pos = .{ 0, 2, 0 }");
+    // The tab reads the file again: the node is part of the instance now, and nothing is left to save.
+    try std.testing.expect(!h.ed.doc.dirty);
+    try std.testing.expectEqual(@as(usize, 2), h.ed.items.items.len);
+    try std.testing.expect(h.game.world.has(scene.PrefabChild, h.ed.doc.entity(h.sid("ankara light")).?));
+
+    // The scene that instances it has the light as a child of the shrine, where the file puts it.
+    tabs.request(h.ed, "scenes/t3.scene");
+    h.settle();
+    const shrine = h.sid("shrine");
+    const lamp = h.sid("ankara light");
+    try std.testing.expect(lamp != 0);
+    try std.testing.expect(h.game.world.has(r3d_comps.PointLight, h.ed.doc.entity(lamp).?));
+    try std.testing.expect(h.ed.doc.parentOf(h.ed.doc.entity(lamp).?).?.eql(h.ed.doc.entity(shrine).?));
+    const inst = tr.Transform3D{ .pos = Vec3.v(3.4, 0, -0.8), .rot = .{ .x = 0, .y = -0.29552, .z = 0, .w = 0.95534 }, .scale = Vec3.v(1.5, 1.5, 1.5) };
+    try expectVec(inst.matrix().transformPoint(Vec3.v(0, 2, 0)), h.world(lamp).pos, 1e-3);
+    // The instance itself keeps its own place.
+    try expectVec(Vec3.v(3.4, 0, -0.8), h.local(shrine).pos, 1e-5);
+    try expectNear(1.5, h.local(shrine).scale.x, 1e-6);
+}
+
+test "editor: a prefab tab deletes and reparents nodes; a scene's override on another node still applies" {
+    var h = try Harness.initDisk(rig_scene);
+    defer h.deinit();
+    h.hierarchy = true;
+    h.settle();
+    // The scene's override of the lamp.
+    try std.testing.expectEqual(@as(f32, 9), try h.ed.doc.getField(f32, h.sid("lamp"), "PointLight", "range"));
+    tabs.request(h.ed, "prefabs/rig.scene");
+    h.settle();
+    try std.testing.expect(h.ed.doc.isPrefabTab());
+    try std.testing.expectEqual(@as(usize, 4), h.ed.items.items.len);
+
+    // The hand goes (the Delete button), the lamp moves under the arm (a drag in the Hierarchy).
+    h.ed.doc.select(h.sid("hand"));
+    h.settle();
+    try expectPoint(panels.ui.delete);
+    h.click(panels.ui.delete);
+    try std.testing.expectEqual(@as(usize, 3), h.ed.items.items.len);
+    try std.testing.expectEqual(@as(u32, 0), h.sid("hand"));
+    try dragRow(h, h.sid("lamp"), h.sid("arm"));
+    try std.testing.expect(h.ed.doc.parentOf(h.ed.doc.entity(h.sid("lamp")).?).?.eql(h.ed.doc.entity(h.sid("arm")).?));
+    // It stayed where it was in the world: the rig is at the origin here, the lamp 2 along z.
+    try expectVec(Vec3.v(0, 0, 2), h.world(h.sid("lamp")).pos, 1e-4);
+    try std.testing.expect(h.ed.doc.dirty);
+    try h.ed.doc.save();
+
+    const file = try readDisk("prefabs/rig.scene");
+    defer fileio.alloc.free(file);
+    try expectLacks(file, "hand");
+    try expectLacks(file, ".local = 3");
+    try expectHas(file, ".local = 2");
+    try expectHas(file, ".local = 4");
+    try expectHas(file, ".range = 7");
+    // The lamp's parent is the arm, local id 2.
+    const lamp_at = std.mem.indexOf(u8, file, ".local = 4").?;
+    try expectHas(file[lamp_at..], ".ChildOf = .{ .parent = 2 }");
+    // The root and arm keep their ids and their components.
+    try expectHas(file, ".local = 1");
+    try expectHas(file, ".mesh = \"builtin:cube\"");
+
+    // The scene: the hand is gone, the lamp is under the arm, and the override on the lamp still holds.
+    tabs.request(h.ed, "scenes/t3.scene");
+    h.settle();
+    try std.testing.expectEqual(@as(u32, 0), h.sid("hand"));
+    const lamp = h.sid("lamp");
+    try std.testing.expectEqual(@as(f32, 9), try h.ed.doc.getField(f32, lamp, "PointLight", "range"));
+    try std.testing.expect(h.ed.doc.parentOf(h.ed.doc.entity(lamp).?).?.eql(h.ed.doc.entity(h.sid("arm")).?));
+    // The instance keeps its own place; the lamp sits where its new parent and its local say.
+    const inst = tr.Transform3D{ .pos = Vec3.v(2, 0, 1), .rot = .{ .x = 0, .y = 0.70710677, .z = 0, .w = 0.70710677 } };
+    try expectVec(inst.matrix().transformPoint(Vec3.v(0, 0, 2)), h.world(lamp).pos, 1e-3);
+    // Saving the scene keeps the override and the other node's id.
+    const text = try h.ed.doc.sceneBytes();
+    defer alloc.free(text);
+    try expectHas(text, ".range = 9");
+}
+
+test "editor: a node added to a prefab does not take the place of one that is gone, and a nested prefab can be added" {
+    var h = try Harness.initDisk(rig_scene);
+    defer h.deinit();
+    h.hierarchy = true;
+    tabs.request(h.ed, "prefabs/rig.scene");
+    h.settle();
+    // Under the arm: a new empty node and an instance of the lamp prefab dropped into the tab.
+    h.ed.doc.select(h.sid("arm"));
+    const empty = try h.ed.doc.createEntity("empty");
+    h.ed.doc.select(h.sid("arm"));
+    const lamp_inst = try h.ed.doc.instantiatePrefab3("prefabs/lamp.scene", Vec3.v(0, 3, 0));
+    try std.testing.expect(h.ed.doc.parentOf(h.ed.doc.entity(lamp_inst).?).?.eql(h.ed.doc.entity(h.sid("arm")).?));
+    _ = empty;
+    // The last node of the file goes; the new ones come after the ids it had.
+    try h.ed.doc.deleteEntity(h.sid("lamp"));
+    try h.ed.doc.save();
+    const file = try readDisk("prefabs/rig.scene");
+    defer fileio.alloc.free(file);
+    try expectHas(file, ".local = 5");
+    try expectHas(file, ".local = 6");
+    try expectHas(file, ".prefab = \"prefabs/lamp.scene\"");
+    try expectLacks(file, ".local = 4");
+    // The file loads as a prefab: the scene that instances it builds from it.
+    tabs.request(h.ed, "scenes/t3.scene");
+    h.settle();
+    try std.testing.expect(h.sid("empty") != 0);
+    try std.testing.expectEqual(@as(u32, 0), h.sid("lamp"));
+    var lamps: usize = 0;
+    var q = h.game.world.query(.{r3d_comps.PointLight}).chunks();
+    while (q.next()) |ch| lamps += ch.entities().len;
+    // The hand's light and the nested lamp instance's.
+    try std.testing.expectEqual(@as(usize, 2), lamps);
+}
+
+
+test "editor: a prefab tab refuses what the file cannot hold, and says why" {
+    var h = try Harness.initDisk(rig_scene);
+    defer h.deinit();
+    tabs.request(h.ed, "prefabs/rig.scene");
+    h.settle();
+    const root = doc_mod.prefab_root_id;
+    // The root: no delete, no copy, no parent.
+    try std.testing.expectError(error.PrefabRoot, h.ed.doc.deleteEntity(root));
+    try std.testing.expectError(error.PrefabRoot, h.ed.doc.duplicateEntity(root));
+    try std.testing.expectError(error.PrefabRoot, h.ed.doc.reparent(root, h.sid("arm"), .world));
+    // The file itself, and a prefab that holds it, cannot be dropped into it: the file would contain itself.
+    try std.testing.expectError(error.NotSavable, h.ed.doc.instantiatePrefab3("prefabs/rig.scene", Vec3.v(0, 0, 0)));
+    try std.testing.expectError(error.NotSavable, h.ed.doc.instantiatePrefab3("prefabs/holder.scene", Vec3.v(0, 0, 0)));
+    try std.testing.expect(!h.ed.doc.dirty);
+    try std.testing.expectEqual(@as(usize, 4), h.ed.items.items.len);
+
+    // A variant of a prefab that has children keeps the base's ids, so it takes no new node.
+    tabs.request(h.ed, "prefabs/rig_variant.scene");
+    h.settle();
+    h.ed.doc.select(doc_mod.prefab_root_id);
+    try std.testing.expectError(error.NotSavable, h.ed.doc.createEntity("x"));
+    try std.testing.expect(!h.ed.doc.dirty);
+
+    // Nodes a nested prefab brought: no new node below them, no copy, nothing moved under them.
+    tabs.request(h.ed, "prefabs/holder.scene");
+    h.settle();
+    const arm = h.sid("arm");
+    try std.testing.expect(arm != 0);
+    h.ed.doc.select(arm);
+    try std.testing.expectError(error.NotSavable, h.ed.doc.createEntity("x"));
+    try std.testing.expectError(error.NotSavable, h.ed.doc.duplicateEntity(arm));
+    try std.testing.expectError(error.NotSavable, h.ed.doc.reparent(h.sid("lamp"), arm, .world));
+    try std.testing.expect(!h.ed.doc.dirty);
+    try std.testing.expect(std.mem.indexOf(u8, lastConsoleLine(), "nested prefab") != null);
+}
+
+test "editor: a prefab tab deletes and moves the nodes of a nested prefab, and the file says so" {
+    var h = try Harness.initDisk(rig_scene);
+    defer h.deinit();
+    tabs.request(h.ed, "prefabs/holder.scene");
+    h.settle();
+    // The nested rig's hand goes, and its lamp moves under the holder's own root.
+    try h.ed.doc.deleteEntity(h.sid("hand"));
+    try h.ed.doc.reparent(h.sid("lamp"), doc_mod.prefab_root_id, .world);
+    try h.ed.doc.save();
+    const file = try readDisk("prefabs/holder.scene");
+    defer fileio.alloc.free(file);
+    try expectHas(file, ".removed_children = .{ 3 }");
+    try expectHas(file, ".local = 4");
+    try expectHas(file, ".ChildOf = .{ .parent = 1 }");
+    try std.testing.expectEqual(@as(u32, 0), h.sid("hand"));
+    try std.testing.expect(h.ed.doc.parentOf(h.ed.doc.entity(h.sid("lamp")).?).?.eql(h.ed.doc.entity(doc_mod.prefab_root_id).?));
+    // The rig file itself did not change.
+    const rig = try readDisk("prefabs/rig.scene");
+    defer fileio.alloc.free(rig);
+    try expectHas(rig, ".local = 3");
+}
+
+test "editor: Duplicate in a prefab tab copies a node under the same parent, and Save writes the copy" {
+    var h = try Harness.initDisk(rig_scene);
+    defer h.deinit();
+    h.hierarchy = true;
+    tabs.request(h.ed, "prefabs/rig.scene");
+    h.settle();
+    h.ed.doc.select(h.sid("hand"));
+    h.settle();
+    try expectPoint(panels.ui.duplicate);
+    h.click(panels.ui.duplicate);
+    try std.testing.expectEqual(@as(usize, 5), h.ed.items.items.len);
+    const copy = h.ed.doc.selected.?;
+    try std.testing.expect(h.ed.doc.parentOf(h.ed.doc.entity(copy).?).?.eql(h.ed.doc.entity(h.sid("arm")).?));
+    try h.ed.doc.save();
+    const file = try readDisk("prefabs/rig.scene");
+    defer fileio.alloc.free(file);
+    try expectHas(file, ".name = \"hand copy\"");
+    try expectHas(file, ".local = 5");
+    try std.testing.expect(h.sid("hand copy") != 0);
+    try std.testing.expectEqual(@as(usize, 5), h.ed.items.items.len);
+}
+
+test "editor: dragging a 3D entity onto another reparents it keeping its world place, or its local one with Alt, and undo restores it" {
+    var h = try Harness.init(scene_text);
+    defer h.deinit();
+    h.hierarchy = true;
+    h.settle();
+    const a = h.sid("box a");
+    const pivot = h.sid("pivot");
+    const before = try h.ed.doc.sceneBytes();
+    defer alloc.free(before);
+    try expectVec(Vec3.v(0, 0, 0), h.world(a).pos, 1e-5);
+
+    // Keep world: the cube stays where it is in the world, its local transform is recomputed.
+    try dragRow(h, a, pivot);
+    try std.testing.expect(h.ed.doc.parentOf(h.ed.doc.entity(a).?).?.eql(h.ed.doc.entity(pivot).?));
+    try expectVec(Vec3.v(0, 0, 0), h.world(a).pos, 1e-4);
+    try std.testing.expect(h.local(a).pos.x != 0 or h.local(a).pos.z != 0);
+    try std.testing.expect(h.ed.doc.dirty);
+    // One undo step.
+    try h.ed.doc.undo();
+    try std.testing.expect(h.ed.doc.parentOf(h.ed.doc.entity(h.sid("box a")).?) == null);
+    const undone = try h.ed.doc.sceneBytes();
+    defer alloc.free(undone);
+    try std.testing.expectEqualStrings(before, undone);
+
+    // Keep local (Alt): the numbers stay, the cube moves with its new parent.
+    try dragRowWith(h, h.sid("box a"), h.sid("pivot"), true);
+    const a2 = h.sid("box a");
+    try std.testing.expect(h.ed.doc.parentOf(h.ed.doc.entity(a2).?).?.eql(h.ed.doc.entity(h.sid("pivot")).?));
+    try expectVec(Vec3.v(0, 0, 0), h.local(a2).pos, 1e-6);
+    try expectVec(Vec3.v(6, 0, 2), h.world(a2).pos, 1e-4);
+    try h.ed.doc.undo();
+    const undone2 = try h.ed.doc.sceneBytes();
+    defer alloc.free(undone2);
+    try std.testing.expectEqualStrings(before, undone2);
+}
+
+test "editor: a failed reparent says so in the console and changes nothing" {
+    const text =
+        \\.{
+        \\    .version = 1,
+        \\    .entities = .{
+        \\        .{ .id = 1, .name = "post", .components = .{ .Transform3D = .{ .pos = .{ 1, 0, 0 } } } },
+        \\        .{ .id = 2, .name = "group" },
+        \\        .{ .id = 3, .name = "child", .components = .{ .Transform3D = .{}, .ChildOf = .{ .parent = 1 } } },
+        \\    },
+        \\}
+        \\
+    ;
+    var h = try Harness.init(text);
+    defer h.deinit();
+    const before = try h.ed.doc.sceneBytes();
+    defer alloc.free(before);
+    // A parent without a transform: the entity stays where it is.
+    h.ed.report("reparent", h.ed.doc.reparent(1, 2, .world));
+    try std.testing.expect(std.mem.indexOf(u8, lastConsoleLine(), "reparent") != null);
+    try std.testing.expect(std.mem.indexOf(u8, lastConsoleLine(), "Transform3D") != null);
+    // Under its own child: a cycle.
+    h.ed.report("reparent", h.ed.doc.reparent(1, 3, .world));
+    try std.testing.expect(std.mem.indexOf(u8, lastConsoleLine(), "under itself") != null);
+    const after = try h.ed.doc.sceneBytes();
+    defer alloc.free(after);
+    try std.testing.expectEqualStrings(before, after);
+    try std.testing.expect(!h.ed.doc.dirty);
+    try std.testing.expect(!h.ed.doc.canUndo());
+}
+
+test "editor: a scene entity dragged under a prefab instance, or one of its nodes, is still a child after save and reload" {
+    var h = try Harness.initDisk(rig_scene);
+    defer h.deinit();
+    h.hierarchy = true;
+    h.settle();
+    const a = h.sid("a");
+    const b = h.sid("b");
+    // `a` under the instance root (id 2), `b` under the arm node.
+    try dragRow(h, a, 2);
+    try dragRow(h, h.sid("b"), h.sid("arm"));
+    try std.testing.expect(h.ed.doc.parentOf(h.ed.doc.entity(a).?).?.eql(h.ed.doc.entity(2).?));
+    try std.testing.expect(h.ed.doc.parentOf(h.ed.doc.entity(b).?).?.eql(h.ed.doc.entity(h.sid("arm")).?));
+    const a_world = h.world(a).pos;
+    try expectVec(Vec3.v(5, 0, 0), a_world, 1e-4);
+    try h.ed.doc.save();
+
+    // A new world, built from the file as saved.
+    const saved = try readDisk("scenes/t3.scene");
+    defer fileio.alloc.free(saved);
+    h.game.editorReload(saved);
+    h.ed.doc.reloads +%= 1;
+    h.settle();
+    try std.testing.expect(h.ed.doc.parentOf(h.ed.doc.entity(h.sid("a")).?).?.eql(h.ed.doc.entity(2).?));
+    try std.testing.expect(h.ed.doc.parentOf(h.ed.doc.entity(h.sid("b")).?).?.eql(h.ed.doc.entity(h.sid("arm")).?));
+    try expectVec(a_world, h.world(h.sid("a")).pos, 1e-4);
+    try expectVec(Vec3.v(0, 0, 4), h.world(h.sid("b")).pos, 1e-4);
+}
+
+test "editor: Revert to scene file on a 3D instance keeps its position, rotation and scale" {
+    const text =
+        \\.{
+        \\    .version = 1,
+        \\    .entities = .{
+        \\        .{ .id = 1, .name = "shrine", .prefab = "prefabs/shrine.scene", .components = .{
+        \\            .Transform3D = .{ .pos = .{ 3.4, 0, -0.8 }, .rot = .{ 0, -0.29552, 0, 0.95534 }, .scale = .{ 1.5, 1.5, 1.5 } },
+        \\            .MeshRenderer = .{ .mesh = "builtin:ground" },
+        \\        } },
+        \\    },
+        \\}
+        \\
+    ;
+    var h = try Harness.init(text);
+    defer h.deinit();
+    h.inspector = true;
+    h.ed.doc.select(1);
+    h.settle();
+    try std.testing.expectEqualStrings("builtin:ground", try h.ed.doc.getString(1, "MeshRenderer", "mesh"));
+    try expectPoint(inspector.ui.revert_button);
+    h.click(inspector.ui.revert_button);
+    // The file's mesh is back; the place is the scene's.
+    try std.testing.expectEqualStrings("builtin:cube", try h.ed.doc.getString(1, "MeshRenderer", "mesh"));
+    const t = h.local(1);
+    try expectVec(Vec3.v(3.4, 0, -0.8), t.pos, 1e-5);
+    try expectNear(-0.29552, t.rot.y, 1e-5);
+    try expectNear(0.95534, t.rot.w, 1e-5);
+    try expectVec(Vec3.v(1.5, 1.5, 1.5), t.scale, 1e-6);
+    const after = try h.ed.doc.sceneBytes();
+    defer alloc.free(after);
+    try expectHas(after, ".scale = .{ 1.5, 1.5, 1.5 }");
+    try h.ed.doc.undo();
+    try std.testing.expectEqualStrings("builtin:ground", try h.ed.doc.getString(1, "MeshRenderer", "mesh"));
+}
+
+test "editor: saving a 3D selection as a scene keeps the instance's place and starts the file at the origin" {
+    var h = try Harness.initDisk(scene_text);
+    defer h.deinit();
+    const pivot = h.sid("pivot");
+    const before = h.local(pivot);
+    const id = try h.ed.doc.saveSelectionAsScene(pivot, "prefabs/pivot_group.scene");
+    try std.testing.expectEqual(pivot, id);
+    const t = h.local(id);
+    try expectVec(before.pos, t.pos, 1e-6);
+    try expectVec(before.scale, t.scale, 1e-6);
+    try expectNear(before.rot.y, t.rot.y, 1e-6);
+    const file = try readDisk("prefabs/pivot_group.scene");
+    defer fileio.alloc.free(file);
+    try expectLacks(file, ".pos = .{ 6");
+    try expectLacks(file, ".scale = .{ 2");
+    try std.testing.expect(h.sid("box b") != 0);
+    try expectVec(h.world(h.sid("box b")).pos, before.matrix().transformPoint(Vec3.v(0, 0, 0)), 1e-4);
 }

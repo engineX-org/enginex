@@ -56,8 +56,14 @@ pub const Error = error{
     NotAnInstance,
     /// The new parent is the entity or below it.
     Cycle,
-    /// The entity has no `Transform2D`, so it cannot have a parent.
+    /// The entity or its new parent has no transform of the same kind (`Transform2D` or `Transform3D`).
     NoTransform,
+    /// The root of a prefab file cannot be deleted, duplicated or given a parent.
+    PrefabRoot,
+    /// The prefab file cannot hold this edit; the console says why.
+    NotSavable,
+    /// The game does not register `ChildOf`, so a prefab file cannot have nodes below its root.
+    NoHierarchy,
     /// Saving a selection: an entity inside points at one outside (or the other way round), so the
     /// file would not stand on its own.
     ReferencesOutside,
@@ -93,7 +99,9 @@ pub const TabKind = enum {
     /// A scene file edited as the scene: its entities are the world, saving writes the scene.
     scene,
     /// A prefab file. The world holds one instance of it, in an otherwise empty scene; edits are
-    /// overrides on that instance, and saving folds them into the file (`scene.applyToPrefab`).
+    /// overrides on that instance, and saving folds them into the file (`scene.applyTabToPrefab`).
+    /// Entities added in the tab are new nodes below the root (below the selected node), and entities
+    /// deleted from it are deleted nodes. There is no top level beside the root.
     prefab,
 };
 
@@ -133,6 +141,15 @@ pub const FileList = struct {
 
 /// The scene id of the one instance in a prefab tab.
 pub const prefab_root_id: u32 = 1;
+
+/// The scene a prefab tab starts from: one instance of the file, with the id `prefab_root_id`.
+fn prefabTabText(gpa: Allocator, path: []const u8) Allocator.Error![]u8 {
+    return std.fmt.allocPrint(gpa, ".{{\n    .version = 1,\n    .entities = .{{\n        .{{\n            .id = {d},\n            .prefab = \"{f}\",\n        }},\n    }},\n}}\n", .{ prefab_root_id, std.zig.fmtString(path) });
+}
+
+fn keyIsPrefix(prefix: []const u32, key: []const u32) bool {
+    return key.len > prefix.len and std.mem.eql(u32, prefix, key[0..prefix.len]);
+}
 
 const max_history = 300;
 
@@ -478,27 +495,125 @@ pub const Doc = struct {
 
     /// Makes `parent` (a scene id, or null for the scene's top level) the parent of `sid`. With
     /// `.world` the entity stays where it is in the world (its local transform is recomputed), with
-    /// `.local` its local transform stays and it moves with the new parent. One undo step. A parent
-    /// that is the entity or below it is `error.Cycle`.
-    pub fn reparent(d: *Doc, sid: u32, parent: ?u32, keep: transform.Keep) Error!void {
+    /// `.local` its local transform stays and it moves with the new parent. Works for `Transform2D`
+    /// and `Transform3D` entities; both must have the same kind. One undo step. A parent that is the
+    /// entity or below it is `error.Cycle`.
+    ///
+    /// In a prefab tab the top level is the root: the root has no parent (`error.PrefabRoot`), null
+    /// means the root, and the new parent must be a node the file itself holds (not one that comes
+    /// from a nested prefab), or the move could not be saved (`error.NotSavable`).
+    pub fn reparent(d: *Doc, sid: u32, parent_in: ?u32, keep: transform.Keep) Error!void {
         const e = d.entity(sid) orelse return error.NoSuchEntity;
+        var parent = parent_in;
         if (parent) |ps| _ = d.entity(ps) orelse return error.NoSuchEntity;
+        if (d.isPrefabTab()) {
+            if (sid == prefab_root_id) {
+                console.warn("the root of a prefab file has no parent", .{});
+                return error.PrefabRoot;
+            }
+            if (parent == null) parent = prefab_root_id;
+            if (!d.isOwnNode(d.entity(parent.?).?)) {
+                console.warn("#{d} comes from a nested prefab: a node cannot be moved under it, because the file could not say where it went", .{parent.?});
+                return error.NotSavable;
+            }
+        }
         if (d.parentOf(e)) |cur| {
             if (parent != null and d.entity(parent.?).?.eql(cur)) return;
         } else if (parent == null) return;
+        // Say no before the world is rebuilt for nothing.
+        try d.checkParentable(e, if (parent) |ps| d.entity(ps) else null);
         const Ctx = struct { sid: u32, parent: ?u32, keep: transform.Keep };
         _ = try d.structural(if (keep == .world) "Reparent" else "Reparent (keep local)", Ctx{ .sid = sid, .parent = parent, .keep = keep }, struct {
             fn run(c: Ctx, dd: *Doc) Error!?u32 {
                 const ent = dd.entity(c.sid).?;
                 const par: ?Entity = if (c.parent) |ps| dd.entity(ps) else null;
-                transform.setParent(dd.world(), ent, par, c.keep) catch |err| return switch (err) {
-                    error.Cycle => error.Cycle,
-                    error.NoTransform => error.NoTransform,
-                    error.Dead => error.NoSuchEntity,
-                };
+                try dd.setParentOf(ent, par, c.keep);
                 return c.sid;
             }
         }.run);
+    }
+
+    /// The checks `transform.setParent` and `setParent3` make, so a refusal costs no rebuild.
+    fn checkParentable(d: *Doc, e: Entity, par: ?Entity) Error!void {
+        const w = d.world();
+        const three = w.has(transform.Transform3D, e);
+        const own = three or w.has(transform.Transform2D, e);
+        const same = if (par) |p| (if (three) w.has(transform.Transform3D, p) else w.has(transform.Transform2D, p)) else true;
+        if (!own or !same) {
+            console.warn("#{d} and its new parent need the same kind of transform (Transform2D or Transform3D)", .{d.sidOf(e) orelse 0});
+            return error.NoTransform;
+        }
+        if (par) |p| if (transform.isDescendantOf(w, p, e)) return error.Cycle;
+    }
+
+    /// `transform.setParent` or `setParent3`, whichever the entity's transform asks for.
+    fn setParentOf(d: *Doc, ent: Entity, par: ?Entity, keep: transform.Keep) Error!void {
+        const w = d.world();
+        const r = if (w.has(transform.Transform3D, ent))
+            transform.setParent3(w, ent, par, keep)
+        else
+            transform.setParent(w, ent, par, keep);
+        r catch |err| switch (err) {
+            error.Cycle => return error.Cycle,
+            error.Dead => return error.NoSuchEntity,
+            error.NoTransform => {
+                console.warn("#{d} and its new parent need the same kind of transform (Transform2D or Transform3D)", .{d.sidOf(ent) orelse 0});
+                return error.NoTransform;
+            },
+        };
+    }
+
+    /// Whether the file the active tab edits holds `e` itself: the root, a node of its own list, or an
+    /// entity added in the tab. A node that comes from a nested or base prefab is not.
+    fn isOwnNode(d: *Doc, e: Entity) bool {
+        const w = d.world();
+        if (!w.has(scene.PrefabChild, e)) return true;
+        const nr = (scene.nodeOf(w, d.refs().prefabs, e) catch return false) orelse return false;
+        return nr.template.tree and nr.node.key.len == 1;
+    }
+
+    /// Where an entity added in a prefab tab goes: the selected node, else the root. Refuses a parent
+    /// the file cannot hold new nodes under, and a game that has no `ChildOf`.
+    fn tabParent(d: *Doc) Error!u32 {
+        try d.tabAddable();
+        var sid = prefab_root_id;
+        if (d.selected) |s| {
+            if (d.entity(s) != null) sid = s;
+        }
+        if (!d.isOwnNode(d.entity(sid).?)) {
+            console.warn("#{d} comes from a nested prefab: select a node of this file to add under", .{sid});
+            return error.NotSavable;
+        }
+        return sid;
+    }
+
+    /// Whether the file of the active prefab tab can hold nodes of its own at all.
+    fn tabAddable(d: *Doc) Error!void {
+        if (d.reg.indexOf(transform.ChildOf) == null) {
+            console.err("this game does not register ChildOf, so a prefab file has only its root", .{});
+            return error.NoHierarchy;
+        }
+        const root = d.entity(prefab_root_id) orelse return error.NoSuchEntity;
+        const link = d.world().get(scene.PrefabLink, root) orelse return error.NotAnInstance;
+        var diag: scene.Diag = .{};
+        const t = d.refs().prefabs.get(link.path, &diag) catch return error.SceneError;
+        if (!t.tree and t.nodes.len > 1) {
+            console.err("{s} is a variant of a prefab that has children: add nodes to the base prefab", .{link.path});
+            return error.NotSavable;
+        }
+    }
+
+    /// Makes `e` (new in a prefab tab) a child of `parent`.
+    fn attachTo(d: *Doc, e: Entity, parent: Entity, keep: transform.Keep) Error!void {
+        const w = d.world();
+        if (w.has(transform.Transform3D, e) and w.has(transform.Transform3D, parent)) return d.setParentOf(e, parent, keep);
+        if (w.has(transform.Transform2D, e) and w.has(transform.Transform2D, parent)) return d.setParentOf(e, parent, keep);
+        const ci = d.reg.indexOf(transform.ChildOf) orelse return error.NoHierarchy;
+        const en = &d.reg.entries[ci];
+        if (!w.hasId(e, d.reg.ids[ci])) en.add(w, e);
+        const loc = fields.locate(&en.fields, "parent") orelse return error.NoSuchField;
+        const b = w.componentBytes(e, d.reg.ids[ci]) orelse return error.LacksComponent;
+        @memcpy(b[loc.offset..][0..@sizeOf(Entity)], std.mem.asBytes(&parent));
     }
 
     // ------------------------------------------------------------------ structural edits
@@ -524,10 +639,14 @@ pub const Doc = struct {
         return sel_after;
     }
 
-    /// A new entity with a scene id, a name and the components of `Options.new_entity_components`.
+    /// A new entity with a scene id, a name and the components of `Options.new_entity_components`. In a
+    /// prefab tab it is a new node of the file: a child of the selected node, else of the root, at
+    /// the parent's origin.
     pub fn createEntity(d: *Doc, name: []const u8) Error!u32 {
-        const r = (try d.structural("Create entity", name, struct {
-            fn run(nm: []const u8, dd: *Doc) Error!?u32 {
+        const Ctx = struct { name: []const u8, parent: ?u32 };
+        const parent: ?u32 = if (d.mode == .edit and d.isPrefabTab()) try d.tabParent() else null;
+        const r = (try d.structural("Create entity", Ctx{ .name = name, .parent = parent }, struct {
+            fn run(c: Ctx, dd: *Doc) Error!?u32 {
                 const loaded = dd.refs().loaded;
                 const sid = loaded.next_id;
                 loaded.next_id += 1;
@@ -536,7 +655,8 @@ pub const Doc = struct {
                 for (dd.opts.new_entity_components) |cn| {
                     if (dd.entryIndex(cn)) |i| dd.reg.entries[i].add(w, e);
                 }
-                if (nm.len > 0) w.add(e, scene.Name{ .str = try dd.pool.allocator().dupe(u8, nm) });
+                if (c.name.len > 0) w.add(e, scene.Name{ .str = try dd.pool.allocator().dupe(u8, c.name) });
+                if (c.parent) |ps| try dd.attachTo(e, dd.entity(ps).?, .local);
                 return sid;
             }
         }.run)).?;
@@ -554,8 +674,13 @@ pub const Doc = struct {
     }
 
     fn instantiateAt(d: *Doc, path: []const u8, at: ?m.Vec2, at3: ?m3.Vec3) Error!u32 {
-        const Ctx = struct { path: []const u8, at: ?m.Vec2, at3: ?m3.Vec3 };
-        const r = (try d.structural("Add prefab", Ctx{ .path = path, .at = at, .at3 = at3 }, struct {
+        const Ctx = struct { path: []const u8, at: ?m.Vec2, at3: ?m3.Vec3, parent: ?u32 };
+        var parent: ?u32 = null;
+        if (d.mode == .edit and d.isPrefabTab()) {
+            parent = try d.tabParent();
+            try d.checkNoCycle(path);
+        }
+        const r = (try d.structural("Add prefab", Ctx{ .path = path, .at = at, .at3 = at3, .parent = parent }, struct {
             fn run(c: Ctx, dd: *Doc) Error!?u32 {
                 const rf = dd.refs();
                 const sid = rf.loaded.next_id;
@@ -567,10 +692,27 @@ pub const Doc = struct {
                 };
                 if (c.at) |p| dd.writePos(e, p);
                 if (c.at3) |p| dd.writePos3(e, p);
+                if (c.parent) |ps| try dd.attachTo(e, dd.entity(ps).?, .world);
                 return sid;
             }
         }.run)).?;
         return r;
+    }
+
+    /// A prefab tab cannot hold an instance of a prefab that contains the tab's own file.
+    fn checkNoCycle(d: *Doc, path: []const u8) Error!void {
+        const me = d.activePath();
+        var bad = std.mem.eql(u8, path, me);
+        var diag: scene.Diag = .{};
+        if (d.refs().prefabs.get(path, &diag)) |t| {
+            for (t.nodes) |n| {
+                for (n.sources) |sp| bad = bad or std.mem.eql(u8, sp, me);
+            }
+        } else |_| {}
+        if (bad) {
+            console.err("{s} contains {s}, so {s} cannot hold an instance of it", .{ path, me, me });
+            return error.NotSavable;
+        }
     }
 
     fn writePos(d: *Doc, e: Entity, p: m.Vec2) void {
@@ -624,11 +766,50 @@ pub const Doc = struct {
         }
     }
 
+    /// Adds `e` to `out` unless it is there.
+    fn addUnique(d: *Doc, out: *std.ArrayList(Entity), e: Entity) Error!void {
+        for (out.items) |o| if (o.eql(e)) return;
+        try out.append(d.gpa, e);
+    }
+
+    /// What goes when node `e` of a prefab tab is deleted: its `ChildOf` descendants, the nodes below
+    /// it in the file (the nodes of a nested prefab it holds), and the same for each of those.
+    fn tabDeleteSet(d: *Doc, e: Entity, out: *std.ArrayList(Entity)) Error!void {
+        const w = d.world();
+        try d.addUnique(out, e);
+        var i: usize = 0;
+        while (i < out.items.len) : (i += 1) {
+            const cur = out.items[i];
+            var kids: std.ArrayList(Entity) = .empty;
+            defer kids.deinit(d.gpa);
+            try d.descendantsOf(cur, &kids);
+            try d.treeOf(cur, &kids);
+            for (kids.items) |k| try d.addUnique(out, k);
+            const pc = w.get(scene.PrefabChild, cur) orelse continue;
+            const nr = (scene.nodeOf(w, d.refs().prefabs, cur) catch continue) orelse continue;
+            const key = nr.node.key;
+            var q = w.query(.{scene.PrefabChild}).chunks();
+            while (q.next()) |ch| {
+                for (ch.entities(), ch.slice(scene.PrefabChild)) |ce, other| {
+                    if (!other.root.eql(pc.root) or other.node >= nr.template.nodes.len) continue;
+                    if (keyIsPrefix(key, nr.template.nodes[other.node].key)) try d.addUnique(out, ce);
+                }
+            }
+        }
+    }
+
     /// Deletes the entity, the entities that are children of it (`ChildOf`) and its prefab tree.
-    /// A node of a prefab tree cannot be deleted on its own: delete or edit the prefab instead.
+    /// A node of a prefab tree cannot be deleted on its own: delete or edit the prefab instead. In a
+    /// prefab tab every node but the root can go (with the nodes below it), and saving takes it out of
+    /// the file.
     pub fn deleteEntity(d: *Doc, sid: u32) Error!void {
         const e = d.entity(sid) orelse return error.NoSuchEntity;
-        if (d.world().has(scene.PrefabChild, e)) {
+        const tab = d.isPrefabTab();
+        if (tab and sid == prefab_root_id) {
+            console.warn("the root of a prefab file cannot be deleted: close the tab instead", .{});
+            return error.PrefabRoot;
+        }
+        if (!tab and d.world().has(scene.PrefabChild, e)) {
             console.warn("entity {d} is a node of a prefab tree; delete the whole instance or change the prefab", .{sid});
             return error.IsTreeChild;
         }
@@ -637,9 +818,13 @@ pub const Doc = struct {
                 const ent = dd.entity(id).?;
                 var all: std.ArrayList(Entity) = .empty;
                 defer all.deinit(dd.gpa);
-                try dd.descendantsOf(ent, &all);
-                const n = all.items.len;
-                for (0..n) |i| try dd.treeOf(all.items[i], &all);
+                if (dd.isPrefabTab()) {
+                    try dd.tabDeleteSet(ent, &all);
+                } else {
+                    try dd.descendantsOf(ent, &all);
+                    const n = all.items.len;
+                    for (0..n) |i| try dd.treeOf(all.items[i], &all);
+                }
                 for (all.items) |x| if (dd.world().isAlive(x)) dd.world().destroy(x);
                 return null;
             }
@@ -647,15 +832,33 @@ pub const Doc = struct {
     }
 
     /// A copy of the entity, with its prefab tree, next to it and with a fresh scene id. Returns the new id.
+    /// In a prefab tab the copy is a new node under the same parent; the root and nodes that come from a
+    /// nested prefab cannot be copied.
     pub fn duplicateEntity(d: *Doc, sid: u32) Error!u32 {
         const e = d.entity(sid) orelse return error.NoSuchEntity;
-        if (d.world().has(scene.PrefabChild, e)) return error.IsTreeChild;
+        if (d.isPrefabTab()) {
+            if (sid == prefab_root_id) {
+                console.warn("the root of a prefab file cannot be duplicated", .{});
+                return error.PrefabRoot;
+            }
+            try d.tabAddable();
+            if (!d.isOwnNode(e) or (d.world().has(scene.PrefabChild, e) and !d.isPlainNode(e))) {
+                console.warn("#{d} comes from a nested prefab and cannot be copied inside this file", .{sid});
+                return error.NotSavable;
+            }
+        } else if (d.world().has(scene.PrefabChild, e)) return error.IsTreeChild;
         const r = (try d.structural("Duplicate entity", sid, struct {
             fn run(id: u32, dd: *Doc) Error!?u32 {
                 return dd.duplicateInner(dd.entity(id).?);
             }
         }.run)).?;
         return r;
+    }
+
+    /// A node of a prefab tab that is only itself: no prefab below it.
+    fn isPlainNode(d: *Doc, e: Entity) bool {
+        const nr = (scene.nodeOf(d.world(), d.refs().prefabs, e) catch return false) orelse return false;
+        return nr.node.sources.len == 1;
     }
 
     const Pair = struct { old: Entity, new: Entity };
@@ -1177,7 +1380,7 @@ pub const Doc = struct {
         };
         const text: []u8 = switch (kind) {
             .scene => try d.gpa.dupe(u8, bytes),
-            .prefab => try std.fmt.allocPrint(d.gpa, ".{{\n    .version = 1,\n    .entities = .{{\n        .{{\n            .id = {d},\n            .prefab = \"{f}\",\n        }},\n    }},\n}}\n", .{ prefab_root_id, std.zig.fmtString(path) }),
+            .prefab => try prefabTabText(d.gpa, path),
         };
         errdefer d.gpa.free(text);
         const owned = try d.pool.allocator().dupe(u8, path);
@@ -1334,16 +1537,21 @@ pub const Doc = struct {
     /// Writes the prefab `root` was made from with the instance's values in it
     /// (`scene.applyToPrefab`), then marks the files changed so the next rebuild reads them again.
     /// Refuses with `error.StalePrefab` when the file changed on disk after the scene loaded it.
-    fn writePrefabFile(d: *Doc, root: Entity) Error!void {
+    fn writePrefabFile(d: *Doc, root: Entity, tab: bool) Error!void {
         const link = d.world().get(scene.PrefabLink, root) orelse return error.NotAnInstance;
         var out: std.Io.Writer.Allocating = .init(d.gpa);
         defer out.deinit();
         var diag: scene.Diag = .{};
-        scene.applyToPrefab(d.world(), d.refs().prefabs, root, &out.writer, .{ .diag = &diag }) catch |err| {
+        const written = if (tab)
+            scene.applyTabToPrefab(d.world(), d.refs().prefabs, root, &out.writer, .{ .diag = &diag })
+        else
+            scene.applyToPrefab(d.world(), d.refs().prefabs, root, &out.writer, .{ .diag = &diag });
+        written catch |err| {
             console.lines(.err, diag.message());
             return switch (err) {
                 error.StalePrefab => error.StalePrefab,
                 error.OutOfMemory => error.OutOfMemory,
+                error.Unsupported, error.UnsavedReference => if (tab) error.NotSavable else error.SceneError,
                 else => error.SceneError,
             };
         };
@@ -1364,7 +1572,7 @@ pub const Doc = struct {
         if (d.mode != .edit) return error.NotInEditMode;
         try d.closeEdit();
         const e = d.entity(sid) orelse return error.NoSuchEntity;
-        try d.writePrefabFile(e);
+        try d.writePrefabFile(e, false);
         d.dirty = true;
         try d.rebuild();
     }
@@ -1411,7 +1619,7 @@ pub const Doc = struct {
                 const has = w.hasId(ent, d.reg.ids[i]);
                 if (tn.find(i)) |tb| {
                     // The root keeps its place in the scene.
-                    if (j == 0 and d.reg.indexOf(transform.Transform2D) == i and has) continue;
+                    if (j == 0 and has and (d.reg.indexOf(transform.Transform2D) == i or d.reg.indexOf(transform.Transform3D) == i)) continue;
                     if (!has) en.add(w, ent);
                     const live = w.componentBytes(ent, d.reg.ids[i]) orelse continue;
                     @memcpy(live, tb);
@@ -1423,6 +1631,25 @@ pub const Doc = struct {
                 } else if (has) en.remove(w, ent);
             }
         }
+    }
+
+    /// Whether the prefab tab has nodes the file lacks, or lacks nodes the file has.
+    fn tabTreeEdited(d: *Doc) bool {
+        const w = d.world();
+        const root = d.entity(prefab_root_id) orelse return false;
+        const link = w.get(scene.PrefabLink, root) orelse return false;
+        var diag: scene.Diag = .{};
+        const t = d.refs().prefabs.get(link.path, &diag) catch return false;
+        var kids: usize = 0;
+        var other: usize = 0;
+        var q = w.query(.{scene.SceneId}).chunks();
+        while (q.next()) |ch| {
+            for (ch.entities()) |e| {
+                if (e.eql(root)) continue;
+                if (w.has(scene.PrefabChild, e)) kids += 1 else other += 1;
+            }
+        }
+        return other > 0 or kids + 1 != t.nodes.len;
     }
 
     /// Reads the prefab and scene files again (they changed on disk): the scene is built again from
@@ -1512,8 +1739,21 @@ pub const Doc = struct {
         try d.saveAllData();
         if (d.isPrefabTab()) {
             const root = d.entity(prefab_root_id) orelse return error.NoSuchEntity;
-            try d.writePrefabFile(root);
+            const edited_tree = d.tabTreeEdited();
+            try d.writePrefabFile(root, true);
             d.dirty = false;
+            if (edited_tree) {
+                // The nodes of the file changed: the new file is read again into a fresh instance, and
+                // the history (which names the old nodes) ends here.
+                const text = try prefabTabText(d.gpa, d.activePath());
+                defer d.gpa.free(text);
+                d.clearStack(&d.undo_stack);
+                d.clearStack(&d.redo_stack);
+                d.reloadTimed(text);
+                d.selected = prefab_root_id;
+                d.applyContext();
+                return;
+            }
             // The instance now equals the file: build it again, which reads the files again.
             try d.rebuild();
             return;
@@ -1672,6 +1912,7 @@ pub const Doc = struct {
         try checkScenePath(path);
         const e = d.entity(sid) orelse return error.NoSuchEntity;
         if (d.world().has(scene.PrefabChild, e)) return error.IsTreeChild;
+        if (d.isPrefabTab() and sid == prefab_root_id) return error.PrefabRoot;
         const r = (try d.structural("Save selection as scene", SelectionCtx{ .sid = sid, .path = path }, struct {
             fn run(c: SelectionCtx, dd: *Doc) Error!?u32 {
                 try dd.selectionToScene(c.sid, c.path);
@@ -1691,6 +1932,7 @@ pub const Doc = struct {
         // What stays outside and what the root hangs from.
         const old_parent: Entity = d.parentOf(root) orelse Entity.null_entity;
         const old_local: ?transform.Transform2D = if (w.get(transform.Transform2D, root)) |t| t.* else null;
+        const old_local3: ?transform.Transform3D = if (w.get(transform.Transform3D, root)) |t| t.* else null;
 
         // The file must stand on its own.
         var chk: RefCheck = .{ .set = set.items, .inside = true, .root = root, .parent_of_root = old_parent };
@@ -1755,8 +1997,10 @@ pub const Doc = struct {
         }
         const sroot = loaded.find(sid).?;
         if (d.reg.indexOf(transform.ChildOf)) |ci| if (scratch.hasId(sroot, d.reg.ids[ci])) d.reg.entries[ci].remove(&scratch, sroot);
-        if (d.reg.indexOf(transform.Transform2D)) |ti| {
-            if (scratch.componentBytes(sroot, d.reg.ids[ti])) |tb| d.reg.entries[ti].initDefault(tb);
+        inline for (.{ transform.Transform2D, transform.Transform3D }) |T| {
+            if (d.reg.indexOf(T)) |ti| {
+                if (scratch.componentBytes(sroot, d.reg.ids[ti])) |tb| d.reg.entries[ti].initDefault(tb);
+            }
         }
         var out: std.Io.Writer.Allocating = .init(d.gpa);
         defer out.deinit();
@@ -1791,6 +2035,9 @@ pub const Doc = struct {
         if (!old_parent.isNull()) w.add(inst, transform.ChildOf{ .parent = old_parent });
         if (old_local) |t| {
             if (w.get(transform.Transform2D, inst)) |nt| nt.* = t;
+        }
+        if (old_local3) |t| {
+            if (w.get(transform.Transform3D, inst)) |nt| nt.* = t;
         }
     }
 
