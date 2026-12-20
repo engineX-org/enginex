@@ -80,6 +80,8 @@ pub const Feature = enum {
     ssil,
     /// The `sdfgi` stage before the opaque pass.
     sdfgi,
+    /// The `glow` stage before the tonemap (after the temporal pass or FSR2), and the target the tonemap reads in place of the scene.
+    glow,
 };
 
 pub const Error = error{
@@ -190,6 +192,8 @@ const Scene = struct {
     tone_out: usize,
     taa: ?usize,
     fsr2: ?usize,
+    /// The `glow` stage between the scene (or the temporal pass) and the tonemap.
+    glow: ?usize,
     vel: ?usize,
 };
 
@@ -212,10 +216,12 @@ fn scene(h: *const Host) SceneResult {
     var cur: []const u8 = sp.color;
     var taa: ?usize = null;
     var fsr2: ?usize = null;
+    var glow_at: ?usize = null;
     var i = oi + 1;
     while (i < g.passes.len) : (i += 1) {
         const p = g.passes[i];
-        if (p.kind == .scene3d and p.kind.scene3d.stage == .ssr and p.kind.scene3d.reads.len > 0 and std.mem.eql(u8, p.kind.scene3d.reads[0], cur)) {
+        if (p.kind == .scene3d and (p.kind.scene3d.stage == .ssr or p.kind.scene3d.stage == .glow) and p.kind.scene3d.reads.len > 0 and std.mem.eql(u8, p.kind.scene3d.reads[0], cur)) {
+            if (p.kind.scene3d.stage == .glow) glow_at = i;
             cur = p.kind.scene3d.color;
             continue;
         }
@@ -241,7 +247,7 @@ fn scene(h: *const Host) SceneResult {
             vel = k;
             break;
         };
-        return .{ .ok = .{ .color = color, .depth = depth, .tone = i, .tone_slot = s, .tone_out = out, .taa = taa, .fsr2 = fsr2, .vel = vel } };
+        return .{ .ok = .{ .color = color, .depth = depth, .tone = i, .tone_slot = s, .tone_out = out, .taa = taa, .fsr2 = fsr2, .glow = glow_at, .vel = vel } };
     }
     return .{ .no = no_scene };
 }
@@ -268,6 +274,11 @@ fn findVolfog(h: *const Host) ?usize {
 
 fn findSsr(h: *const Host) ?usize {
     for (h.parsed.graph.passes, 0..) |p, i| if (p.kind == .scene3d and p.kind.scene3d.stage == .ssr) return i;
+    return null;
+}
+
+fn findGlow(h: *const Host) ?usize {
+    for (h.parsed.graph.passes, 0..) |p, i| if (p.kind == .scene3d and p.kind.scene3d.stage == .glow) return i;
     return null;
 }
 
@@ -310,6 +321,7 @@ pub fn has(h: *const Host, f: Feature) bool {
         .ssr => findSsr(h) != null,
         .ssil => findSsil(h) != null,
         .sdfgi => findSdfgi(h) != null,
+        .glow => findGlow(h) != null,
     };
 }
 
@@ -325,6 +337,7 @@ const sdfgi_needs_stage = "this graph has no sdfgi stage: add it to the graph fi
 const sdfgi_needs_opaque = "this graph has no 3D scene (a scene3d pass with stage .opaque_pass) to put the sdfgi stage before";
 const ssil_needs_stage = "this graph has no ssil stage: add it to the graph first";
 const volfog_needs_opaque_for_ssil = "this graph has no 3D scene (a scene3d pass with stage .opaque_pass) to put the ssil stage before";
+const glow_needs_stage = "this graph has no glow stage: add it to the graph first";
 const own_depth_name = "ssil_depth";
 const no_graph_scene = "this graph has no 3D scene (a scene3d pass with stage .opaque_pass)";
 const needs_velocity = "this graph has no velocity stage: add TAA/FSR2 to the graph first";
@@ -747,6 +760,31 @@ pub fn setSsil(h: *Host, on: bool) Error!void {
     _ = h.setEnabled(i, on);
 }
 
+// ------------------------------------------------------------------------------ glow
+
+/// Null when `setGlow(h, true)` works now, else why not. The stage needs no compute shaders.
+pub fn glowAvailability(h: *const Host) ?[]const u8 {
+    if (!profile.has3d) return only_3d;
+    if (findGlow(h) == null) return glow_needs_stage;
+    return null;
+}
+
+/// Whether the graph's `glow` stage is on. The `Environment` of the scene still has to ask for it.
+pub fn glow(h: *const Host) bool {
+    return passOn(h, findGlow(h));
+}
+
+/// Switches the `glow` stage. Turning it on is refused (`error.Unavailable`, the reason in `h.diag`) when the
+/// graph has no such stage; turning it off never is.
+pub fn setGlow(h: *Host, on: bool) Error!void {
+    const i = findGlow(h) orelse {
+        if (!on) return;
+        return fail(h, glowAvailability(h).?);
+    };
+    if (on) if (glowAvailability(h)) |why| return fail(h, why);
+    _ = h.setEnabled(i, on);
+}
+
 // ------------------------------------------------------------------------------ volumetric fog
 
 /// Null when `setVolumetricFog(h, true)` works now, else why not.
@@ -879,6 +917,11 @@ const Builder = struct {
     fn rewire(b: *Builder, i: usize, slot: usize, target: []const u8) !void {
         const p = &b.passes.items[i];
         switch (p.kind) {
+            .scene3d => |*sp| {
+                const list = try b.a.dupe([]const u8, sp.reads);
+                list[slot] = target;
+                sp.reads = list;
+            },
             .fullscreen => |*fp| {
                 const list = try b.a.dupe(schema.TextureInput, fp.inputs);
                 list[slot].target = target;
@@ -989,6 +1032,15 @@ pub fn canAdd(h: *Host, f: Feature) ?[]const u8 {
                 if (op.reads.len >= plan_mod.max_reads) return "the opaque pass already reads as many targets as a pass can";
                 return null;
             }
+            if (f == .glow) {
+                const s = switch (scene(h)) {
+                    .ok => |s| s,
+                    .no => |why| return why,
+                };
+                const feed = targetIdx(&h.parsed.graph, inputAt(h.parsed.graph.passes[s.tone], s.tone_slot)) orelse return no_graph_scene;
+                if (h.parsed.graph.targets[feed].format != .rgba16f) return "expected the tonemap to read an rgba16f target";
+                return null;
+            }
             if (f == .ssr) {
                 const s = switch (scene(h)) {
                     .ok => |s| s,
@@ -1059,6 +1111,7 @@ pub fn addToGraph(h: *Host, f: Feature) AddError!void {
         .ssr => try buildSsr(&b),
         .ssil => try buildSsil(&b),
         .sdfgi => try buildSdfgi(&b),
+        .glow => try buildGlow(&b),
     }
     try b.commit();
 }
@@ -1103,11 +1156,13 @@ fn buildTemporal(b: *Builder, f: Feature) AddError!void {
     const s = scene(h).ok;
     b.scaleSceneTargets(s.tone);
     // The pass goes before FSR2 (TAA) or the tonemap, the velocity stage right before it.
-    const consumer_name = b.passes.items[if (f == .taa) (s.fsr2 orelse s.tone) else s.tone].name;
+    const glow_color: ?[]const u8 = if (s.glow) |gi| b.passes.items[gi].kind.scene3d.color else null;
+    const after_fsr2 = s.glow orelse s.tone;
+    const consumer_name = b.passes.items[if (f == .taa) (s.fsr2 orelse after_fsr2) else after_fsr2].name;
     _ = try b.ensureVelocity(b.pIdx(consumer_name).?);
     const vel = b.velocityTargets();
     const consumer = b.pIdx(consumer_name).?;
-    const slot: usize = if (f == .taa and s.fsr2 != null) colorSlot(b.passes.items[consumer]) else s.tone_slot;
+    const slot: usize = if (f == .taa and s.fsr2 != null) colorSlot(b.passes.items[consumer]) else if (s.glow != null) 0 else s.tone_slot;
     const feed = inputAt(b.passes.items[consumer], slot);
     const color_fmt = b.targets.items[b.tIdx(feed).?].format;
     const inputs = try b.a.dupe(schema.TextureInput, &.{
@@ -1135,8 +1190,11 @@ fn buildTemporal(b: *Builder, f: Feature) AddError!void {
             .note = "FSR2: upscales the scene to the window's size with the velocity and depth, then sharpens. Off: a bilinear copy.",
             .kind = .{ .fullscreen = .{ .effect = "fsr2", .inputs = inputs, .target = out, .set = set } },
         });
-        // The tonemap now reads a window sized image, so it writes one.
+        // The tonemap now reads a window sized image, so it writes one, and so does the glow stage in between.
         b.targets.items[s.tone_out].scaled = false;
+        if (glow_color) |name| if (b.tIdx(name)) |ti| {
+            b.targets.items[ti].scaled = false;
+        };
     }
 }
 
@@ -1181,11 +1239,14 @@ fn buildSsr(b: *Builder) AddError!void {
         var first = s.tone;
         if (s.taa) |t| first = @min(first, t);
         if (s.fsr2) |f| first = @min(first, f);
+        if (s.glow) |gl| first = @min(first, gl);
         break :blk first;
     };
     const consumer_name = b.passes.items[consumer_i].name;
     const slot = blk: {
-        for (b.passes.items[consumer_i].kind.fullscreen.inputs, 0..) |inp, k| if (std.mem.eql(u8, inp.target, scene_name)) break :blk k;
+        if (b.passes.items[consumer_i].kind == .scene3d) {
+            if (std.mem.eql(u8, b.passes.items[consumer_i].kind.scene3d.reads[0], scene_name)) break :blk @as(usize, 0);
+        } else for (b.passes.items[consumer_i].kind.fullscreen.inputs, 0..) |inp, k| if (std.mem.eql(u8, inp.target, scene_name)) break :blk k;
         return refuse(h, "expected the pass '{s}' to read the scene colour '{s}'", .{ consumer_name, scene_name });
     };
     var reads: std.ArrayList([]const u8) = .empty;
@@ -1258,12 +1319,35 @@ fn buildSsil(b: *Builder) AddError!void {
     op_new.reads = list;
 }
 
+/// The `glow` stage in front of the tonemap, reading what the tonemap read (the scene, or the temporal pass's
+/// image) into a new `hdr_glow` target of the same size that the tonemap reads instead. Off until `setGlow`.
+fn buildGlow(b: *Builder) AddError!void {
+    const h = b.h;
+    const s = scene(h).ok;
+    const g = &h.parsed.graph;
+    const feed = inputAt(g.passes[s.tone], s.tone_slot);
+    const src = g.targets[targetIdx(g, feed).?];
+    const out = try b.addTarget(.{ .name = "hdr_glow", .format = .rgba16f, .scale = src.scale, .size = src.size, .scaled = src.scaled, .note = "The scene with the glow of the Environment added (a copy of its input while the glow is off)." });
+    const at = b.pIdx(g.passes[s.tone].name).?;
+    try b.rewire(at, s.tone_slot, out);
+    const reads = try b.a.dupe([]const u8, &.{feed});
+    try b.insertPass(at, .{
+        .name = "glow",
+        .enabled = false,
+        .note = "Glow (bloom) of the Environment (its glow switch), in HDR before the tonemap. Off: the pass copies the scene.",
+        .kind = .{ .scene3d = .{ .stage = .glow, .color = out, .reads = reads } },
+    });
+}
+
 fn colorSlot(p: schema.Pass) usize {
+    if (p.kind == .scene3d) return 0;
     for (p.kind.fullscreen.inputs, 0..) |inp, i| if (std.mem.eql(u8, inp.slot, "color")) return i;
     return 0;
 }
 
+/// What the input `slot` of a pass reads: for a fullscreen pass its texture input, for the glow stage `reads[0]`.
 fn inputAt(p: schema.Pass, slot: usize) []const u8 {
+    if (p.kind == .scene3d) return p.kind.scene3d.reads[slot];
     return p.kind.fullscreen.inputs[slot].target;
 }
 

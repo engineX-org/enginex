@@ -1096,6 +1096,25 @@ pub fn screenSpaceIndirectLightingAvailability() ?[]const u8 {
     return rg.quality.ssilAvailability(h);
 }
 
+/// Switches the `glow` stage of the running graph. `error.Unavailable` (the reason in `glowAvailability`) when
+/// the graph lacks the stage; the scene's `Environment` still has to set `glow`.
+pub fn setGlow(on: bool) QualityError!void {
+    const h = graphHost() orelse return error.NoGraph;
+    return rg.quality.setGlow(h, on);
+}
+
+/// Whether the glow stage is on.
+pub fn glow() bool {
+    const h = graphHost() orelse return false;
+    return rg.quality.glow(h);
+}
+
+/// Null when `setGlow(true)` works now, else the reason.
+pub fn glowAvailability() ?[]const u8 {
+    const h = graphHost() orelse return "no render graph is loaded";
+    return rg.quality.glowAvailability(h);
+}
+
 /// Whether the context has the compute shaders FSR2 needs.
 pub fn computeAvailable() bool {
     return fsr2_on;
@@ -2716,7 +2735,7 @@ pub fn endFrame() void {
                 .scene3d => |ss| {
                     // A stage that writes the picture the next pass reads copies it while it is off.
                     const on = graph_passes[st.pass].enabled;
-                    if (st.output == 0 and (on or ss.stage == .ssr)) r3d_render.runStep(plan, ss, step_i, .{ .w = r.fb_w, .h = r.fb_h }, on);
+                    if (st.output == 0 and (on or ss.stage == .ssr or ss.stage == .glow)) r3d_render.runStep(plan, ss, step_i, .{ .w = r.fb_w, .h = r.fb_h }, on);
                 },
                 .canvas => |cs| {
                     if (st.begin) beginOffscreen(cs.targets[0..cs.n_targets]);

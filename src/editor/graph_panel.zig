@@ -58,6 +58,8 @@ const Ui = struct {
     /// The Screen-space indirect lighting checkbox and its Add to graph button, zero w when not drawn.
     q_ssil: [4]f32 = @splat(0),
     q_ssil_add: [4]f32 = @splat(0),
+    q_glow: [4]f32 = @splat(0),
+    q_glow_add: [4]f32 = @splat(0),
     /// The SDFGI checkbox and its Add to graph button, zero w when not drawn.
     q_sdfgi: [4]f32 = @splat(0),
     q_sdfgi_add: [4]f32 = @splat(0),
@@ -330,6 +332,8 @@ pub fn quality(h: *rg.host.Host) void {
     ui.q_ssr_add = @splat(0);
     ui.q_ssil = @splat(0);
     ui.q_ssil_add = @splat(0);
+    ui.q_glow = @splat(0);
+    ui.q_glow_add = @splat(0);
     ui.q_sdfgi = @splat(0);
     ui.q_sdfgi_add = @splat(0);
     c.igSeparatorText("Quality");
@@ -399,6 +403,7 @@ pub fn quality(h: *rg.host.Host) void {
     if (is3d) ssrRow(h);
     if (is3d) ssilRow(h);
     if (is3d) sdfgiRow(h);
+    if (is3d) glowRow(h);
     for (h.plan.warnings) |w| ig.textColoredf(ig.v4(1, 0.82, 0.35, 1), "{s}", .{w});
     c.igSeparator();
 }
@@ -466,6 +471,27 @@ fn ssilRow(h: *rg.host.Host) void {
             ui.q_ssil_add = rectOf();
         }
     } else if (clicked) quality_api.setSsil(h, on) catch qualityError(h);
+}
+
+/// The Glow checkbox, like the reflections one.
+fn glowRow(h: *rg.host.Host) void {
+    const reason = quality_api.glowAvailability(h);
+    var on = quality_api.glow(h);
+    if (reason != null) c.igBeginDisabled(true);
+    const clicked = c.igCheckbox("Glow", &on);
+    ui.q_glow = rectOf();
+    if (reason != null) c.igEndDisabled();
+    if (reason) |why| {
+        if (c.igIsItemHovered(c.ImGuiHoveredFlags_AllowWhenDisabled)) {
+            var tb: [320]u8 = undefined;
+            c.igSetTooltip(ig.labelf(&tb, "{s}", .{why}).ptr);
+        }
+        if (!quality_api.has(h, .glow) and quality_api.canAdd(h, .glow) == null) {
+            c.igSameLine();
+            if (c.igSmallButton("Add to graph##glow")) addToGraph(h, .glow);
+            ui.q_glow_add = rectOf();
+        }
+    } else if (clicked) quality_api.setGlow(h, on) catch qualityError(h);
 }
 
 /// The SDFGI checkbox, like the reflections one.

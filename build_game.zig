@@ -307,6 +307,7 @@ const shaders = [_]Shader{
     .{ .name = "velocity", .three_d = true },
     .{ .name = "ssr", .three_d = true },
     .{ .name = "ssil", .three_d = true },
+    .{ .name = "glow", .three_d = true },
     .{ .name = "sky", .three_d = true },
     .{ .name = "envfilter", .three_d = true },
     .{ .name = "cluster", .three_d = true, .compute = true },

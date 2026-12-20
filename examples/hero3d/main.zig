@@ -24,6 +24,9 @@
 //! --report-startup --workers=<n> --msaa=1|2|4|8 (samples of the hdr and depth targets) --fxaa | --no-fxaa
 //! --taa (temporal antialiasing, no MSAA unless --msaa) --render-scale=<f> (0.25 to 4: below 1 renders smaller and scales
 //! up, above 1 supersamples) --debug=velocity, or --aa-graph for the graph alone: these load hero3d_aa.zon, which hero3d.zon does not have the passes for
+//! --glow (glow of the scene's Environment, in hero3d_glow.zon) --glow-off (the stage in the graph, the Environment off) --glow-no-stage
+//! (the default graph, the baseline of a benchmark) --glow-blend=additive|screen|softlight|replace|mix --glow-intensity=<f> --glow-levels=<n> (levels 1 to n at weight 0.5)
+//! --glow-check, with --glow-ref for its reference shot (the rendered check of the glow, window and GPU)
 //! --taa-sharpen-check (a cube that emits 5.0 on a floor that emits 0.1: the sharpening of the temporal pass stays within its bound)
 //! --fsr2 (FSR2 upscaling at --render-scale=<f>, 0.5 by default) --fsr2-quality=quality|balanced|performance|ultra (the scale of that mode)
 //! --no-fsr2 (the same graph with a plain bilinear resample): these load hero3d_fsr2.zon
@@ -63,6 +66,7 @@ const sky_check = @import("sky_check.zig");
 const fx_check = @import("fx_check.zig");
 const taa_check = @import("taa_check.zig");
 const taa_sharpen_check = @import("taa_sharpen_check.zig");
+const glow_check = @import("glow_check.zig");
 const fsr2_check = @import("fsr2_check.zig");
 const smaa_check = @import("smaa_check.zig");
 const quality_check = @import("quality_check.zig");
@@ -318,6 +322,7 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
     if (fx_checker) |*fc| if (fc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (taa_checker) |*tc| if (tc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (taa_sharpen_checker) |*tc| if (tc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
+    if (glow_checker) |*gc| if (gc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (fsr2_checker) |*fc| if (fc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (smaa_checker) |*sc| if (sc.step(frames, tick_count)) |code| e.app.requestQuit(code);
     if (smaa_ref_checker) |*sc| if (sc.step(frames, tick_count)) |code| e.app.requestQuit(code);
@@ -435,6 +440,14 @@ var opt_ssil_off = false;
 var opt_ssil_half = false;
 var opt_ssil_radius: ?f32 = null;
 var opt_ssil_intensity: ?f32 = null;
+/// `--glow`: hero3d_glow.zon, and the scene's Environment asks for glow.
+var glow_graph = false;
+var glow_checker: ?glow_check.Check = null;
+var glow_demo = false;
+var opt_glow_off = false;
+var opt_glow_blend: ?r3d.environment.GlowBlend = null;
+var opt_glow_intensity: ?f32 = null;
+var opt_glow_levels: ?u32 = null;
 /// `--sdfgi`: hero3d_sdfgi.zon and the room of `checks/sdfgi.scene`, whose Environment asks for SDFGI.
 var sdfgi_graph = false;
 /// The room and the view of `--sdfgi`, whether or not the graph has the stage.
@@ -459,6 +472,7 @@ fn applyEffectFlags() void {
     if (volumetric_graph and volfog_checker == null) volumetricDemo();
     if (ssr_demo and ssr_checker == null) ssrDemo();
     if (ssil_demo and ssil_checker == null) ssilDemo();
+    if (glow_demo) glowDemo();
     if (sdfgi_demo and sdfgi_checker == null) sdfgiDemo();
     if (opt_no_fog) if (game.byName(&sim.world, "environment")) |ent| {
         if (sim.world.get(r3d.Environment, ent)) |env| env.fog = false;
@@ -516,6 +530,40 @@ fn ssrDemo() void {
     _ = sim.world.spawn(.{
         tr.Transform3D{ .pos = Vec3.v(3.3, 0.015, -4.4), .scale = Vec3.v(6.5, 0.03, 7.6) },
         r3d.MeshRenderer{ .mesh = "builtin:cube", .material = "materials/pool_satin.material", .cast_shadows = false },
+    });
+}
+
+/// `--glow`: the scene's Environment turns glow on with the defaults of the Environment (`--glow-off` leaves it off).
+fn glowDemo() void {
+    if (game.byName(&sim.world, "environment")) |ent| {
+        if (sim.world.get(r3d.Environment, ent)) |env| {
+            env.glow = !opt_glow_off;
+            if (opt_glow_blend) |b| env.glow_blend_mode = b;
+            if (opt_glow_intensity) |k| env.glow_intensity = k;
+            if (opt_glow_levels) |n| {
+                const w = [_]*f32{ &env.glow_level_1, &env.glow_level_2, &env.glow_level_3, &env.glow_level_4, &env.glow_level_5, &env.glow_level_6, &env.glow_level_7 };
+                for (w, 0..) |p, i| p.* = if (i < n) 0.5 else 0;
+            }
+            // Dusk: the lamps, the crystals and the sun's reflections are what is above the threshold.
+            env.energy = 0.3;
+            env.ambient_energy = 0.3;
+            env.reflection_energy = 0.5;
+        }
+    }
+    if (game.byName(&sim.world, "sun")) |ent| {
+        if (sim.world.get(r3d.DirectionalLight, ent)) |l| l.intensity = 1.2;
+    }
+    // A few small lamps in front of the arch.
+    const lamps = [_]struct { pos: Vec3, size: f32, cool: bool }{
+        .{ .pos = Vec3.v(-2.6, 1.3, -3.2), .size = 0.22, .cool = false },
+        .{ .pos = Vec3.v(2.4, 2.2, -4.0), .size = 0.3, .cool = true },
+        .{ .pos = Vec3.v(0.6, 0.9, -1.0), .size = 0.12, .cool = false },
+        .{ .pos = Vec3.v(-0.9, 2.6, -5.5), .size = 0.4, .cool = true },
+        .{ .pos = Vec3.v(4.6, 0.6, -0.5), .size = 0.1, .cool = false },
+    };
+    for (lamps) |l| _ = sim.world.spawn(.{
+        tr.Transform3D{ .pos = l.pos, .scale = Vec3.v(l.size, l.size, l.size) },
+        r3d.MeshRenderer{ .mesh = "builtin:cube", .material = if (l.cool) "materials/glow_lamp_cool.material" else "materials/glow_lamp_warm.material", .cast_shadows = false },
     });
 }
 
@@ -999,6 +1047,24 @@ pub fn main(init_: std.process.Init) !void {
         ssr_checker = .{ .ref = true };
         scene_override = ssr_check.scene_text;
     }
+    opt_glow_off = hasFlag(args, "glow-off");
+    if (argValue(args, "glow-blend")) |b| opt_glow_blend = std.meta.stringToEnum(r3d.environment.GlowBlend, b) orelse blk: {
+        std.debug.print("hero3d: --glow-blend={s}: use additive, screen, softlight, replace or mix\n", .{b});
+        break :blk null;
+    };
+    opt_glow_intensity = argFloat(args, "glow-intensity");
+    if (argInt(args, "glow-levels", 0) > 0) opt_glow_levels = @intCast(argInt(args, "glow-levels", 0));
+    const glow_no_stage = hasFlag(args, "glow-no-stage");
+    glow_demo = hasFlag(args, "glow") or glow_no_stage or opt_glow_off or opt_glow_blend != null or opt_glow_intensity != null or opt_glow_levels != null;
+    for ([_][]const u8{ "glow-check", "glow-ref" }) |flag| if (hasFlag(args, flag)) {
+        if (headless) {
+            std.debug.print("hero3d: --{s} needs a window\n", .{flag});
+            std.process.exit(2);
+        }
+        glow_checker = .{ .ref = std.mem.eql(u8, flag, "glow-ref") };
+        scene_override = glow_check.scene_text;
+    };
+    glow_graph = (glow_demo and !glow_no_stage) or (glow_checker != null and !glow_checker.?.ref);
     opt_ssr_off = hasFlag(args, "ssr-off");
     opt_ssr_half = hasFlag(args, "ssr-half");
     if (argInt(args, "ssr-steps", 0) > 0) opt_ssr_steps = @intCast(argInt(args, "ssr-steps", 0));
@@ -1132,7 +1198,7 @@ pub fn main(init_: std.process.Init) !void {
         .headless = headless,
         .bench = bench,
         .lockstep = hasFlag(args, "lockstep"),
-        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "shadow-check") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "material-check") or hasFlag(args, "sky-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "taa-sharpen-check") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref") or hasFlag(args, "quality-check") or hasFlag(args, "volfog-check") or hasFlag(args, "volfog-ref") or hasFlag(args, "ssr-check") or hasFlag(args, "ssr-ref") or hasFlag(args, "ssil-check") or hasFlag(args, "ssil-ref") or hasFlag(args, "sdfgi-check") or hasFlag(args, "sdfgi-ref")))
+        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "shadow-check") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "material-check") or hasFlag(args, "sky-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "taa-sharpen-check") or hasFlag(args, "glow-check") or hasFlag(args, "glow-ref") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref") or hasFlag(args, "quality-check") or hasFlag(args, "volfog-check") or hasFlag(args, "volfog-ref") or hasFlag(args, "ssr-check") or hasFlag(args, "ssr-ref") or hasFlag(args, "ssil-check") or hasFlag(args, "ssil-ref") or hasFlag(args, "sdfgi-check") or hasFlag(args, "sdfgi-ref")))
             .{ width * @as(i32, @intCast(argInt(args, "scale", 1))), height * @as(i32, @intCast(argInt(args, "scale", 1))) }
         else
             null,
@@ -1144,12 +1210,18 @@ pub fn main(init_: std.process.Init) !void {
         .vsync = !hasFlag(args, "no-vsync"),
         .unthrottled = hasFlag(args, "unthrottled"),
         .render_graph = .{
-            .name = if (sky_graph) "hero3d_sky.zon" else if (sdfgi_graph) "hero3d_sdfgi.zon" else if (ssil_graph) "hero3d_ssil.zon" else if (ssr_graph) "hero3d_ssr.zon" else if (volumetric_graph) "hero3d_volumetric.zon" else if (smaa_graph) "hero3d_smaa.zon" else if (fsr2_graph) "hero3d_fsr2.zon" else if (aa_graph) "hero3d_aa.zon" else "hero3d.zon",
-            .embedded = if (sky_graph) @embedFile("hero3d_sky.zon") else if (sdfgi_graph) @embedFile("hero3d_sdfgi.zon") else if (ssil_graph) @embedFile("hero3d_ssil.zon") else if (ssr_graph) @embedFile("hero3d_ssr.zon") else if (volumetric_graph) @embedFile("hero3d_volumetric.zon") else if (smaa_graph) @embedFile("hero3d_smaa.zon") else if (fsr2_graph) @embedFile("hero3d_fsr2.zon") else if (aa_graph) @embedFile("hero3d_aa.zon") else @embedFile("hero3d.zon"),
+            .name = if (glow_graph) "hero3d_glow.zon" else if (sky_graph) "hero3d_sky.zon" else if (sdfgi_graph) "hero3d_sdfgi.zon" else if (ssil_graph) "hero3d_ssil.zon" else if (ssr_graph) "hero3d_ssr.zon" else if (volumetric_graph) "hero3d_volumetric.zon" else if (smaa_graph) "hero3d_smaa.zon" else if (fsr2_graph) "hero3d_fsr2.zon" else if (aa_graph) "hero3d_aa.zon" else "hero3d.zon",
+            .embedded = if (glow_graph) @embedFile("hero3d_glow.zon") else if (sky_graph) @embedFile("hero3d_sky.zon") else if (sdfgi_graph) @embedFile("hero3d_sdfgi.zon") else if (ssil_graph) @embedFile("hero3d_ssil.zon") else if (ssr_graph) @embedFile("hero3d_ssr.zon") else if (volumetric_graph) @embedFile("hero3d_volumetric.zon") else if (smaa_graph) @embedFile("hero3d_smaa.zon") else if (fsr2_graph) @embedFile("hero3d_fsr2.zon") else if (aa_graph) @embedFile("hero3d_aa.zon") else @embedFile("hero3d.zon"),
             .materials = &.{
                 .{ .name = "materials/taa.material", .text = @embedFile("materials/taa.material") },
                 .{ .name = "materials/taa_sharpen_floor.material", .text = @embedFile("materials/taa_sharpen_floor.material") },
                 .{ .name = "materials/taa_sharpen_lamp.material", .text = @embedFile("materials/taa_sharpen_lamp.material") },
+                .{ .name = "materials/glow_lamp_warm.material", .text = @embedFile("materials/glow_lamp_warm.material") },
+                .{ .name = "materials/glow_lamp_cool.material", .text = @embedFile("materials/glow_lamp_cool.material") },
+                .{ .name = "materials/glow_e20.material", .text = @embedFile("materials/glow_e20.material") },
+                .{ .name = "materials/glow_e300.material", .text = @embedFile("materials/glow_e300.material") },
+                .{ .name = "materials/glow_e4.material", .text = @embedFile("materials/glow_e4.material") },
+                .{ .name = "materials/glow_e098.material", .text = @embedFile("materials/glow_e098.material") },
                 .{ .name = "materials/resample.material", .text = @embedFile("materials/resample.material") },
                 .{ .name = "materials/velocity_view.material", .text = @embedFile("materials/velocity_view.material") },
                 .{ .name = "materials/pbr.material", .text = @embedFile("materials/pbr.material") },
@@ -1182,7 +1254,7 @@ pub fn main(init_: std.process.Init) !void {
                 .{ .name = "materials/sdfgi_box_wall.material", .text = @embedFile("materials/sdfgi_box_wall.material") },
                 .{ .name = "materials/sdfgi_box_lamp.material", .text = @embedFile("materials/sdfgi_box_lamp.material") },
             },
-            .path = if (argValue(args, "graph")) |g| g else if (sky_graph) e.fileio.project_dir ++ "/hero3d_sky.zon" else if (sdfgi_graph) e.fileio.project_dir ++ "/hero3d_sdfgi.zon" else if (ssil_graph) e.fileio.project_dir ++ "/hero3d_ssil.zon" else if (ssr_graph) e.fileio.project_dir ++ "/hero3d_ssr.zon" else if (volumetric_graph) e.fileio.project_dir ++ "/hero3d_volumetric.zon" else if (smaa_graph) e.fileio.project_dir ++ "/hero3d_smaa.zon" else if (fsr2_graph) e.fileio.project_dir ++ "/hero3d_fsr2.zon" else if (aa_graph) e.fileio.project_dir ++ "/hero3d_aa.zon" else e.fileio.project_dir ++ "/hero3d.zon",
+            .path = if (argValue(args, "graph")) |g| g else if (glow_graph) e.fileio.project_dir ++ "/hero3d_glow.zon" else if (sky_graph) e.fileio.project_dir ++ "/hero3d_sky.zon" else if (sdfgi_graph) e.fileio.project_dir ++ "/hero3d_sdfgi.zon" else if (ssil_graph) e.fileio.project_dir ++ "/hero3d_ssil.zon" else if (ssr_graph) e.fileio.project_dir ++ "/hero3d_ssr.zon" else if (volumetric_graph) e.fileio.project_dir ++ "/hero3d_volumetric.zon" else if (smaa_graph) e.fileio.project_dir ++ "/hero3d_smaa.zon" else if (fsr2_graph) e.fileio.project_dir ++ "/hero3d_fsr2.zon" else if (aa_graph) e.fileio.project_dir ++ "/hero3d_aa.zon" else e.fileio.project_dir ++ "/hero3d.zon",
         },
     };
     if (comptime e.build_options.editor) {

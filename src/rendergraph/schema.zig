@@ -171,6 +171,12 @@ pub const Stage3D = enum {
     /// jitter. The `taa` material reads it. Without an enabled temporal pass the
     /// motion is zero, and the stage still fills its depth.
     velocity,
+    /// Glow (bloom) of the `Environment` (`glow`, see `r3d/glow.zig`): filters `reads[0]` (the HDR scene, after the
+    /// temporal pass or FSR2 when the graph has one) down into up to 7 blurred levels, adds them with the
+    /// Environment's weights and writes the result to `color`, a single-sample `rgba16f` target of the size of
+    /// `reads[0]`, which the tonemap reads in place of it. The stage owns its images. Put it after the temporal pass
+    /// and before the tonemap. Off in the graph, or `Environment.glow` off, the pass copies `reads[0]`.
+    glow,
 };
 
 pub const Scene3DPass = struct {

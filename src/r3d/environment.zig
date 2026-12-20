@@ -30,6 +30,20 @@ pub const SkyKind = enum {
     panorama,
 };
 
+/// How the glow is combined with the image (`Environment.glow_blend_mode`).
+pub const GlowBlend = enum {
+    /// `colour + glow`.
+    additive,
+    /// `colour + glow - colour * glow`: brightens without passing the white point.
+    screen,
+    /// Soft light: the glow lifts the colours below 1 and leaves the brighter ones alone.
+    softlight,
+    /// The glow alone, for looking at it.
+    replace,
+    /// `colour * (1 - glow_mix) + glow * glow_mix`.
+    mix,
+};
+
 pub const AmbientMode = enum {
     /// Diffuse light from the sky (spherical harmonics).
     sky,
@@ -207,6 +221,46 @@ pub const Environment = struct {
     /// follow a change more slowly.
     sdfgi_probe_ray_count: u32 = 16,
 
+
+    /// Glow (bloom) in a graph with a `glow` stage (see `glow.zig`): bright parts of the HDR image bleed light into
+    /// their surroundings. The image is filtered down into 7 levels (each half the size of the last), each level
+    /// is blurred, and the levels are added with the weights below. The settings are the usual ones of a glow:
+    /// levels with their weights, intensity, strength, bloom, blend mode, threshold, scale and luminance cap.
+    glow: bool = false,
+    /// The weight of level 1 (half the size of the image), 2 (a quarter) and so on to 7. 0 skips a level; the
+    /// stage does not compute the levels above the last one with a weight.
+    glow_level_1: f32 = 0.0,
+    glow_level_2: f32 = 0.8,
+    glow_level_3: f32 = 0.4,
+    glow_level_4: f32 = 0.1,
+    glow_level_5: f32 = 0.0,
+    glow_level_6: f32 = 0.0,
+    glow_level_7: f32 = 0.0,
+    /// Divide the level weights by their sum, so that changing one does not change the total.
+    glow_normalized: bool = false,
+    /// Scales the glow before it is blended (the share of the image in `.mix` is `glow_mix` instead).
+    glow_intensity: f32 = 0.3,
+    /// Scales the glow at every level as it is blurred: it widens the glow and makes it stronger.
+    glow_strength: f32 = 1.0,
+    /// The share of the glow in `.mix`.
+    glow_mix: f32 = 0.05,
+    /// Glow that does not depend on the brightness: this share of every pixel bleeds. 0 glows only what is above
+    /// the threshold.
+    glow_bloom: f32 = 0.0,
+    glow_blend_mode: GlowBlend = .screen,
+    /// Linear brightness (the largest colour channel) from which a pixel glows. The glow fades in over
+    /// `glow_hdr_scale` above it.
+    glow_hdr_threshold: f32 = 1.0,
+    glow_hdr_scale: f32 = 2.0,
+    /// The most a pixel contributes, so that a very bright lamp or the sun does not wash the screen out. The
+    /// bright pixels are also compressed by it before the first blur (a firefly filter): a pixel moving across the
+    /// screen does not make the glow flicker.
+    glow_hdr_luminance_cap: f32 = 12.0,
+    /// Asset path of an image (a lens dirt texture) that the glow is multiplied with, stretched over the screen.
+    glow_map: []const u8 = "",
+    /// 0 to 1: how much of the glow takes the map's colour and brightness.
+    glow_map_strength: f32 = 0.8,
+
     pub const scene_hints = .{
         .energy = .{ .min = 0, .max = 8, .step = 0.02 },
         .zenith = .{ .when = .{ .sky = .{.procedural} } },
@@ -252,6 +306,24 @@ pub const Environment = struct {
         .sdfgi_normal_bias = .{ .min = 0, .max = 4, .step = 0.05, .when = .{ .sdfgi = .{true} } },
         .sdfgi_warmup_sweeps = .{ .min = 0, .max = 64, .step = 1, .when = .{ .sdfgi = .{true} } },
         .sdfgi_probe_ray_count = .{ .min = 1, .max = 64, .step = 1, .when = .{ .sdfgi = .{true} } },
+        .glow_level_1 = .{ .min = 0, .max = 16, .step = 0.01, .when = .{ .glow = .{true} } },
+        .glow_level_2 = .{ .min = 0, .max = 16, .step = 0.01, .when = .{ .glow = .{true} } },
+        .glow_level_3 = .{ .min = 0, .max = 16, .step = 0.01, .when = .{ .glow = .{true} } },
+        .glow_level_4 = .{ .min = 0, .max = 16, .step = 0.01, .when = .{ .glow = .{true} } },
+        .glow_level_5 = .{ .min = 0, .max = 16, .step = 0.01, .when = .{ .glow = .{true} } },
+        .glow_level_6 = .{ .min = 0, .max = 16, .step = 0.01, .when = .{ .glow = .{true} } },
+        .glow_level_7 = .{ .min = 0, .max = 16, .step = 0.01, .when = .{ .glow = .{true} } },
+        .glow_normalized = .{ .when = .{ .glow = .{true} } },
+        .glow_intensity = .{ .min = 0, .max = 8, .step = 0.01, .when = .{ .glow = .{true} } },
+        .glow_strength = .{ .min = 0, .max = 2, .step = 0.01, .when = .{ .glow = .{true} } },
+        .glow_mix = .{ .min = 0, .max = 1, .step = 0.01, .when = .{ .glow = .{true} } },
+        .glow_bloom = .{ .min = 0, .max = 1, .step = 0.005, .when = .{ .glow = .{true} } },
+        .glow_blend_mode = .{ .when = .{ .glow = .{true} } },
+        .glow_hdr_threshold = .{ .min = 0, .max = 4, .step = 0.01, .when = .{ .glow = .{true} } },
+        .glow_hdr_scale = .{ .min = 0, .max = 4, .step = 0.01, .when = .{ .glow = .{true} } },
+        .glow_hdr_luminance_cap = .{ .min = 0, .max = 256, .step = 0.5, .when = .{ .glow = .{true} } },
+        .glow_map = .{ .asset = .texture, .when = .{ .glow = .{true} } },
+        .glow_map_strength = .{ .min = 0, .max = 1, .step = 0.01, .when = .{ .glow = .{true} } },
         .volumetric_fog_density = .{ .min = 0, .max = 2, .step = 0.001, .when = .{ .volumetric_fog = .{true} } },
         .volumetric_fog_albedo = .{ .when = .{ .volumetric_fog = .{true} } },
         .volumetric_fog_emission = .{ .when = .{ .volumetric_fog = .{true} } },

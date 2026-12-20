@@ -671,6 +671,118 @@ test "rendergraph: quality: screen space reflections follow the render scale" {
     for (h.parsed.graph.targets) |t| if (std.mem.eql(u8, t.name, "hdr_ssr")) try std.testing.expect(t.scaled);
 }
 
+test "rendergraph: quality: glow is added before the tonemap, off, and switches with its check" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    for (graphs) |path| {
+        const r = try Rig.open(path);
+        defer r.close();
+        const h = r.h();
+        try std.testing.expect(!q.has(h, .glow));
+        try std.testing.expect(std.mem.indexOf(u8, q.glowAvailability(h).?, "no glow stage") != null);
+        try std.testing.expectError(error.Unavailable, q.setGlow(h, true));
+        try std.testing.expect(!q.glow(h));
+        try q.setGlow(h, false);
+
+        try q.addToGraph(h, .glow);
+        try std.testing.expect(q.has(h, .glow));
+        const stage = passIndex(h, "glow");
+        try std.testing.expect(stage > passIndex(h, "opaque"));
+        try std.testing.expect(stage < passIndex(h, "tonemap"));
+        const sp = h.parsed.graph.passes[stage].kind.scene3d;
+        try std.testing.expectEqual(schema.Stage3D.glow, sp.stage);
+        try std.testing.expectEqualStrings("hdr_glow", sp.color);
+        try std.testing.expectEqualStrings("hdr", sp.reads[0]);
+        try std.testing.expect(!h.parsed.graph.passes[stage].enabled);
+        const tone = h.parsed.graph.passes[passIndex(h, "tonemap")].kind.fullscreen;
+        try std.testing.expectEqualStrings("hdr_glow", tone.inputs[0].target);
+        try q.addToGraph(h, .glow);
+        try std.testing.expectEqual(stage, passIndex(h, "glow"));
+        try expectRoundTrip(h);
+        try expectNoWarnings(h);
+
+        try std.testing.expectEqual(@as(?[]const u8, null), q.glowAvailability(h));
+        try q.setGlow(h, true);
+        try std.testing.expect(q.glow(h));
+        try q.setGlow(h, false);
+        try std.testing.expect(!q.glow(h));
+    }
+}
+
+test "rendergraph: quality: glow goes after the temporal pass and the reflections, whichever was added first" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    const orders = [_][3]q.Feature{
+        .{ .glow, .taa, .ssr }, .{ .taa, .glow, .ssr }, .{ .ssr, .taa, .glow }, .{ .glow, .ssr, .taa },
+        .{ .glow, .fsr2, .ssr }, .{ .fsr2, .glow, .ssr }, .{ .ssr, .glow, .fsr2 },
+    };
+    for (orders) |order| {
+        const r = try Rig.open(hero3d_path);
+        defer r.close();
+        const h = r.h();
+        for (order) |f| try q.addToGraph(h, f);
+        try expectRoundTrip(h);
+        try expectNoWarnings(h);
+        const temporal = if (order[0] == .taa or order[1] == .taa or order[2] == .taa) "taa" else "fsr2";
+        try std.testing.expect(passIndex(h, "ssr") < passIndex(h, temporal));
+        try std.testing.expect(passIndex(h, temporal) < passIndex(h, "glow"));
+        try std.testing.expect(passIndex(h, "glow") < passIndex(h, "tonemap"));
+        // The glow reads what the temporal pass wrote and the tonemap what the glow wrote.
+        const sp = h.parsed.graph.passes[passIndex(h, "glow")].kind.scene3d;
+        const tp = h.parsed.graph.passes[passIndex(h, temporal)].kind.fullscreen;
+        try std.testing.expectEqualStrings(tp.target, sp.reads[0]);
+        try std.testing.expectEqualStrings(sp.color, inputOf(h, "tonemap", "hdr"));
+        try std.testing.expect(q.has(h, .glow));
+        try q.setGlow(h, true);
+        if (std.mem.eql(u8, temporal, "taa")) try q.setAntialiasing(h, .taa);
+        try expectNoWarnings(h);
+    }
+}
+
+test "rendergraph: quality: glow follows the render scale and an FSR2 output" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    {
+        const r = try Rig.open(hero3d_path);
+        defer r.close();
+        const h = r.h();
+        try q.addToGraph(h, .glow);
+        try q.addToGraph(h, .render_scale);
+        try q.setUpscaler(h, .{ .render_scale = 0.5 });
+        try expectNoWarnings(h);
+        for (h.parsed.graph.targets) |t| if (std.mem.eql(u8, t.name, "hdr_glow")) try std.testing.expect(t.scaled);
+    }
+    if (plan_mod.has_compute) {
+        const r = try Rig.open(hero3d_path);
+        defer r.close();
+        const h = r.h();
+        try q.addToGraph(h, .glow);
+        try q.addToGraph(h, .fsr2);
+        try q.setUpscaler(h, .{ .fsr2 = .balanced });
+        try expectNoWarnings(h);
+        for (h.parsed.graph.targets) |t| if (std.mem.eql(u8, t.name, "hdr_glow")) try std.testing.expect(!t.scaled);
+    }
+}
+
+test "rendergraph: a glow stage reads one target and draws no meshes" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    const r = try Rig.open(hero3d_path);
+    defer r.close();
+    const h = r.h();
+    try q.addToGraph(h, .glow);
+    const gi = passIndex(h, "glow");
+    const keep = h.parsed.graph.passes[gi].kind.scene3d;
+    h.passMut(gi).kind = .{ .scene3d = .{ .stage = .glow, .color = keep.color, .reads = &.{ "hdr", "ao" } } };
+    try std.testing.expect(!h.recompile(&.{}));
+    try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "stage glow reads the HDR scene colour") != null);
+    h.passMut(gi).kind = .{ .scene3d = .{ .stage = .glow, .color = keep.color, .reads = keep.reads, .depth = "depth" } };
+    try std.testing.expect(!h.recompile(&.{}));
+    try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "stage glow draws no depth") != null);
+    h.passMut(gi).kind = .{ .scene3d = keep };
+    try std.testing.expect(h.recompile(&.{}));
+}
+
 test "rendergraph: quality: screen space indirect lighting goes in before the opaque pass, off, and switches with its depth" {
     if (!profile.has3d) return error.SkipZigTest;
     defer clearWritten();
