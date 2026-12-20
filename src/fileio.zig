@@ -156,9 +156,44 @@ pub fn readFile(path: [:0]const u8) ?[]u8 {
     return mem;
 }
 
-pub fn readAsset(rel: []const u8) ?[]u8 {
+/// Where the bytes of an asset come from. The engine reads every model and texture of the asset root
+/// through `asset_io`, so a platform with its own file system (a console, a package, a network
+/// mount) replaces the two functions and nothing else changes. Both are called from worker threads
+/// while assets stream, so they must be thread safe. `read` returns bytes allocated with `alloc`.
+pub const AssetIo = struct {
+    ctx: ?*anyopaque = null,
+    read: *const fn (ctx: ?*anyopaque, rel: []const u8) ?[]u8,
+    /// The size of the file in bytes, without reading it.
+    size: *const fn (ctx: ?*anyopaque, rel: []const u8) ?u64,
+};
+
+fn fsRead(_: ?*anyopaque, rel: []const u8) ?[]u8 {
     var buf: [1024]u8 = undefined;
     return readFile(assetPath(&buf, rel));
+}
+
+fn fsSize(_: ?*anyopaque, rel: []const u8) ?u64 {
+    var buf: [1024]u8 = undefined;
+    const path = assetPath(&buf, rel);
+    const f = fopen(path.ptr, "rb") orelse return null;
+    defer _ = fclose(f);
+    _ = fseek(f, 0, 2);
+    return @intCast(ftell(f));
+}
+
+/// The default: files below the asset root, through libc.
+pub const fs_io: AssetIo = .{ .read = fsRead, .size = fsSize };
+
+/// The back end in use. Set it before the first asset loads.
+pub var asset_io: AssetIo = fs_io;
+
+pub fn readAsset(rel: []const u8) ?[]u8 {
+    return asset_io.read(asset_io.ctx, rel);
+}
+
+/// The size of an asset file in bytes, or null when it does not exist.
+pub fn assetSize(rel: []const u8) ?u64 {
+    return asset_io.size(asset_io.ctx, rel);
 }
 
 pub fn writeFile(path: [:0]const u8, data: []const u8) bool {
