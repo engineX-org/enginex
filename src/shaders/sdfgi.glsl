@@ -20,7 +20,7 @@ layout(binding=0) uniform gi_params {
     vec4 pdim;             // width of the probe image, rows of the tiles, first row of its irradiance tiles, rows with the visibility of the cells
     vec4 cas[8];           // xyz: first cell of the cascade (lattice), w: metres per cell
     vec4 casp[8];          // xyz: lattice of its first probe, w: 1 when its voxels are lit again this frame
-    vec4 casq[8];          // x: 1 when its probes are traced again, y: cells share a slice of the direct light and the bounce (1: all of them), z: 1 to fill every history slot of a probe that is new, w: the slice of this frame
+    vec4 casq[8];          // x: 1 when its probes are traced again, y: cells share a slice of the direct light and the bounce (1: all of them), z: 1 to fill every history slot of a probe that is new, w: the slice of this frame (in the rounds of a warm-up: 1 to trace the new probes only)
     vec4 box_lo[8];        // boxes of cells to clear and fill (lattice, inclusive)
     vec4 box_hi[8];        // (exclusive)
     vec4 job;              // x: cascade, y: triangles, z: first triangle, w: boxes
@@ -910,7 +910,8 @@ void main() {
         int pid = pslot;
         ivec2 cpos = ivec2(pid % per_row, c * rows_c + pid / per_row);
         vec4 pl = texelFetch(sampler2D(t_place, t_fetch), cpos, 0);
-        if (pid < np && casq[c].x > 0.5 && pl.a >= 0.5) {
+        bool skip = casq[c].w > 0.5 && texelFetch(sampler2D(t_ctl, t_fetch), cpos, 0).g < 0.5;
+        if (pid < np && casq[c].x > 0.5 && pl.a >= 0.5 && !skip) {
             ivec3 ti = ivec3(pid % pn.x, (pid / pn.x) % pn.y, pid / (pn.x * pn.y));
             ivec3 kp = ivec3(casp[c].xyz);
             ivec3 kk = kp + pmod3(ti - kp, pn);
@@ -953,7 +954,10 @@ void main() {
         int x = (pid % per_row) * 9 + coef;
         int y0 = pid / per_row;
         ivec2 cpos = ivec2(pid % per_row, c * rows_c + y0);
-        bool fill = texelFetch(sampler2D(t_ctl, t_fetch), cpos, 0).g > 0.5 && casq[c].z > 0.5;
+        bool fresh = texelFetch(sampler2D(t_ctl, t_fetch), cpos, 0).g > 0.5;
+        // A cascade that only has new probes to fill leaves the others as they are.
+        if (casq[c].w > 0.5 && !fresh) continue;
+        bool fill = fresh && casq[c].z > 0.5;
         if (fill) {
             for (int s = 0; s < slots; s++) imageStore(t_out, ivec2(x, (s * ncas + c) * rows_c + y0), v);
         } else {
