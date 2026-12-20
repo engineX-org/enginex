@@ -1079,7 +1079,7 @@ try scene.save(&world, &prefabs, &writer, .{});           // entities that carry
   new field in a struct does not touch old files and a diff shows only what changed.
 - Entities are spawned in file order, and the file order is the order of the world. Entities of a
   file share archetypes with entities made later by `instantiate` with an `.id`.
-- Field kinds: bool, ints, floats, enums, `Vec2`, `Color` (hex string or 3/4 numbers), `Rect`
+- Field kinds: bool, ints, floats, enums, `Vec2`, `Color` (hex string or 3/4 numbers, sRGB as written, see "Colours"), `Rect`
   (x, y, w, h), arrays, slices, optionals, strings (arena), structs, tagged unions, `Entity` (stored
   as the scene id, resolved after load; a dangling id is an error with file:line:col).
 - On a component type: `scene_name`, `scene_skip = .{ "rt" }` for runtime fields, `scene_hints`
@@ -1643,6 +1643,35 @@ game camera, such as a prefab, does not tick the simulation. The Game view
 draws from a camera at the origin and shows little. The Scene view draws the
 tab from the editor camera.
 
+### Colours
+
+Every `Color` is sRGB as written, in a scene file (`"6e8bb3"` or `.{ 0.43, 0.55, 0.7 }`) and in Zig
+(`Color.hex("6e8bb3")`, `Color.rgb(...)`, the fields of a component). `Color.hex` and the scene parser
+store the channel over 255 and do no conversion, so a colour is the same number whichever way it is
+written, and the inspector shows and saves what is stored.
+
+- 2D draws a colour as it is. The 2D pipeline does no sRGB conversion, so a sprite, text, UI and a 2D
+  light show the colour they were given.
+- 3D lights with the linear value. The renderer converts each colour it lights with exactly once, when
+  it uploads it, with `Color.toLinear()` (the sRGB transfer function on each channel, alpha unchanged;
+  a channel above 1 follows the same curve). `Color.fromLinear(r, g, b)` goes the other way, for a colour
+  whose linear value is known. The tonemap converts the lit image back to sRGB for the window.
+- What 3D converts: the `color` of `DirectionalLight`, `PointLight` and `SpotLight`; the `Environment`
+  colours `zenith`, `horizon`, `ground`, `ambient_color`, `fog_color`, `volumetric_fog_albedo` and
+  `volumetric_fog_emission`; the `albedo` and `emission` of a `FogVolume`; and `r3d.env.ambient_sky` and
+  `ambient_ground`, the two colour light of a graph without a `sky` stage. Everything after the upload
+  (the sky bake, the spherical harmonics, the fog, the clusters) is linear.
+- What it does not convert: the parameters of a `.material` file. They are numbers for the shader, linear
+  as always (`base_color`, `emissive`, a `// @color` parameter), and the glTF factors and textures keep
+  their own rules.
+
+A colour of 0.5 therefore lights with 0.21. To light with a known linear value `L`, write
+`Color.fromLinear(L, L, L)` or the number array of its sRGB form. A uniform sky of colour `C` lights a
+white matte floor with `C.toLinear()`, and a sun of colour `C` and intensity `I` lights a white matte
+surface with `C.toLinear() * I * N.L / pi` (`test-hero3d-sky` measures both from the HDR target, within
+5 %, which leaves room for the Fresnel term the diffuse light has). This is the model Godot uses, so the
+same hex gives the same light in both.
+
 ### Sky, ambient light and reflections
 
 Opt in per project: add a `sky` stage to the graph (after `opaque`, same `color` and `depth`) and an
@@ -1661,7 +1690,7 @@ renderer draws as before (the two-colour `r3d.env.ambient_*` light), pixel for p
 |---|---|
 | `sky` | `procedural` or `panorama` |
 | `energy` | Multiplies the sky seen directly, its ambient light and its reflections |
-| `zenith`, `horizon`, `ground`, `curve` | Procedural sky: three linear colours blended along `curve` |
+| `zenith`, `horizon`, `ground`, `curve` | Procedural sky: three sRGB colours (see "Colours") blended along `curve` |
 | `sun_size_deg`, `sun_energy` | The sun's disc, placed and coloured by the scene's first `DirectionalLight`. Size 0 draws none |
 | `panorama`, `rotation_deg` | An equirectangular `.hdr` (Radiance RGBE), `.png` or `.jpg` from the asset folder, turned about +Y |
 | `ambient` | `sky` (9 spherical harmonics coefficients of the sky), `color` (`ambient_color`) or `off`; `ambient_energy` scales it |
@@ -1785,8 +1814,8 @@ scene without an `Environment` render as before, pixel for pixel.
 |---|---|---|
 | `volumetric_fog` | off | Switches it on for the scene. While it runs it replaces the distance fog of `fog` |
 | `volumetric_fog_density` | 0.05 | Per metre at `fog_height`. `fog_height` and `fog_height_falloff` shape it: `density * exp(-falloff * (height - fog_height))` |
-| `volumetric_fog_albedo` | white | The colour of the light the fog scatters (linear) |
-| `volumetric_fog_emission` | black | Light the fog gives off per metre at density 1, lit or not |
+| `volumetric_fog_albedo` | white | The colour of the light the fog scatters (sRGB, see "Colours") |
+| `volumetric_fog_emission` | black | Light the fog gives off per metre at density 1, lit or not (sRGB) |
 | `volumetric_fog_anisotropy` | 0.2 | Henyey Greenstein g, -0.95 to 0.95: above 0 the fog scatters light on towards where it was going, so shafts show when you look at a light |
 | `volumetric_fog_length` | 64 | Metres the grid covers. Surfaces beyond it and the sky get the fog of its end |
 | `volumetric_fog_detail_spread` | 2 | The depth of z coordinate `t` of the grid is `length * t^spread`: 1 is even, higher puts more cells near the camera (Godot's detail spread) |
@@ -2340,6 +2369,7 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-hero3d-golden` | hero3d autopilot hashes against pinned values. |
 | `test-hero3d-render` | Point light shadows in screenshots. Needs a window and a GPU. |
 | `test-hero3d-shadow` | The sun's cascaded shadows and a spot light's shadow in screenshots: the ground in a plank's shadow is darker with shadows on than off, a patch beside it is not. Needs a window and a GPU. |
+| `test-hero3d-sky` | Colours are sRGB as written: a white floor under a uniform sky, a sun, a point light and a spot light has the radiance of the colour converted to linear, read from the HDR target (the graph copies it to the window with no tonemap). Needs a window and a GPU. |
 | `test-hero3d-material` | Materials on `builtin:cube` mean what they say: a smooth metal cube takes the colour of the sky and none of the sun, a matte cube shows the sun, a rough metal cube is blurred, an emissive colour glows, and a cube without a material looks as it always did. Needs a window and a GPU. |
 | `test-hero3d-fx` | Ambient occlusion darkens the foot of a wall and not open floor, and fog moves a far block to its colour and leaves a near one, in screenshots. Needs a window and a GPU. |
 | `test-hero3d-aa` | MSAA and FXAA soften the edges of a block in screenshots, and the editor's target preview follows the FXAA switch. Needs a window and a GPU. |
