@@ -8,6 +8,7 @@
 const std = @import("std");
 const sokol = @import("sokol");
 const build_jolt = @import("build_jolt.zig");
+const build_meshopt = @import("build_meshopt.zig");
 
 const Build = std.Build;
 
@@ -460,7 +461,7 @@ fn createEngineModule(b: *Build, eb: *Build, sh: *Flags, c: Config) *Build.Modul
     return mod;
 }
 
-/// Jolt with its C wrapper, and cgltf: what a 2D game leaves out.
+/// Jolt with its C wrapper, cgltf and meshoptimizer: what a 2D game leaves out.
 fn addThreeD(b: *Build, eb: *Build, sh: *Flags, c: Config, mod: *Build.Module) void {
     const key = joltKey(c);
     const jolt = sh.jolt.get(key) orelse blk: {
@@ -478,6 +479,7 @@ fn addThreeD(b: *Build, eb: *Build, sh: *Flags, c: Config, mod: *Build.Module) v
     gltf_c.addIncludePath(eb.path("third_party"));
     mod.addImport("cgltf", gltf_c.createModule());
     mod.addCSourceFile(.{ .file = eb.path("third_party/cgltf.c"), .flags = &.{ "-O2", "-fno-sanitize=undefined" } });
+    mod.linkLibrary(build_meshopt.add(b, eb, .{ .target = c.target, .optimize = c.optimize }));
     addFsr2(b, eb, sh, mod);
     addSmaa(b, eb, sh, mod, c);
 }
