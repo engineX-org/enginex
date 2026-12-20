@@ -1,12 +1,12 @@
 .{
     .shader = "pbr",
-    .note = "The white light of the closed box of the SDFGI energy check: gives off 30 of radiance.",
+    .note = "The white light of the closed box of the SDFGI energy check: gives off 5 of radiance.",
     .layout = .static_mesh,
     .textures = .{ .{ .slot = "emissive_tex", .path = "white.png" } },
     .params = .{
         .{ .name = "base_color", .value = .{ 0.045, 0.0435, 0.042, 1 } },
         .{ .name = "emissive", .value = .{ 1, 1, 1 } },
-        .{ .name = "emissive_strength", .value = .{30} },
+        .{ .name = "emissive_strength", .value = .{5} },
         .{ .name = "metallic", .value = .{0} },
         .{ .name = "roughness", .value = .{0.8} },
         .{ .name = "normal_scale", .value = .{1} },

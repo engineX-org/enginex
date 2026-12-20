@@ -40,7 +40,7 @@
 //! loads hero3d_ssil.zon; --ssil-no-stage has the same walls and view with hero3d.zon (the baseline of a benchmark)
 //! --ssil-check, with --ssil-ref for its reference shot (the rendered check of the indirect light, window and GPU)
 //! --sdfgi (a closed room lit through a window, with SDFGI on) with --sdfgi-off (the stage in the graph, the Environment off),
-//! --sdfgi-no-stage (the same room with hero3d.zon, the baseline of a benchmark), --sdfgi-cascades=<n>, --sdfgi-bounce=<f>, --sdfgi-updates=<n>, --sdfgi-warmup=<n>, --sdfgi-normal-bias=<f>
+//! --sdfgi-no-stage (the same room with hero3d.zon, the baseline of a benchmark), --sdfgi-cascades=<n>, --sdfgi-bounce=<f>, --sdfgi-rays=<n>, --sdfgi-moving-light, --sdfgi-teleport, --sdfgi-warmup=<n>, --sdfgi-normal-bias=<f>
 //! and --sdfgi-debug=<gi|cascades>: loads hero3d_sdfgi.zon
 //! --sdfgi-check, with --sdfgi-ref for its reference shot (the rendered check of SDFGI, window and GPU)
 //! --quality-check (gfx.setAntialiasing and gfx.setUpscaler through every mode on the default graph, window and GPU)
@@ -279,6 +279,7 @@ fn drawHud(cv: *gfx.Canvas) void {
 
 fn render(_: *anyopaque, alpha: f32, _: f32) void {
     frames += 1;
+    if (opt_sdfgi_moving_light or opt_sdfgi_teleport) sdfgiBenchStep();
     const view = c3.viewForRender(&sim.world, alpha);
     r3d.beginFrame(&sim.world, view, alpha);
     if (frames == 1) first_frame_stats = r3d.render.stats;
@@ -433,7 +434,12 @@ var sdfgi_demo = false;
 var opt_sdfgi_off = false;
 var opt_sdfgi_cascades: ?u32 = null;
 var opt_sdfgi_bounce: ?f32 = null;
-var opt_sdfgi_updates: ?u32 = null;
+var opt_sdfgi_rays: ?u32 = null;
+/// `--sdfgi-moving-light`: a point light that moves every frame. `--sdfgi-teleport`: the camera jumps 300 m into the closed box
+/// of the check in frame 40, before a benchmark starts counting.
+var opt_sdfgi_moving_light = false;
+var opt_sdfgi_teleport = false;
+var sdfgi_light: ?e.ecs.Entity = null;
 var opt_sdfgi_warmup: ?u32 = null;
 var opt_sdfgi_normal_bias: ?f32 = null;
 var opt_sdfgi_debug: ?r3d.render.Debug = null;
@@ -538,12 +544,33 @@ fn sdfgiDemo() void {
             env.sdfgi = !opt_sdfgi_off;
             if (opt_sdfgi_cascades) |n| env.sdfgi_cascades = n;
             if (opt_sdfgi_bounce) |b| env.sdfgi_bounce_feedback = b;
-            if (opt_sdfgi_updates) |n| env.sdfgi_probe_updates = n;
+            if (opt_sdfgi_rays) |n| env.sdfgi_probe_ray_count = n;
             if (opt_sdfgi_warmup) |n| env.sdfgi_warmup_sweeps = n;
             if (opt_sdfgi_normal_bias) |b| env.sdfgi_normal_bias = b;
         }
     }
     if (opt_sdfgi_debug) |d| r3d.env.debug = d;
+    if (opt_sdfgi_moving_light) sdfgi_light = sim.world.spawn(.{
+        tr.Transform3D{ .pos = Vec3.v(3, 1.2, -3) },
+        r3d.PointLight{ .intensity = 40, .range = 6, .cast_shadows = false },
+    });
+}
+
+/// The per-frame motion of `--sdfgi-moving-light` and `--sdfgi-teleport`.
+fn sdfgiBenchStep() void {
+    if (sdfgi_light) |ent| {
+        const t = @as(f32, @floatFromInt(frames)) * 0.05;
+        sim.world.get(tr.Transform3D, ent).?.pos = Vec3.v(3.0 * @cos(t), 1.2, -3.0 + 2.0 * @sin(t));
+    }
+    if (opt_sdfgi_teleport and frames == 40) {
+        const orbit = sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?;
+        orbit.damping = .{ .exp_per_second = 1.0e6 };
+        orbit.yaw = 0;
+        orbit.pitch = 0;
+        orbit.distance = 3.6;
+        sim.world.get(c3.Camera3D, sim.orbit_cam).?.fov_deg = 50;
+        if (game.byName(&sim.world, "focus")) |ent| sim.world.get(tr.Transform3D, ent).?.pos = Vec3.v(300.07, 0.43, 298.11);
+    }
 }
 
 fn aaSetter(msaa: u8, fxaa: bool) void {
@@ -973,12 +1000,14 @@ pub fn main(init_: std.process.Init) !void {
     opt_sdfgi_off = hasFlag(args, "sdfgi-off");
     if (argInt(args, "sdfgi-cascades", 0) > 0) opt_sdfgi_cascades = @intCast(argInt(args, "sdfgi-cascades", 0));
     opt_sdfgi_bounce = argFloat(args, "sdfgi-bounce");
-    opt_sdfgi_updates = if (argFloat(args, "sdfgi-updates")) |v| @intFromFloat(v) else null;
+    opt_sdfgi_rays = if (argFloat(args, "sdfgi-rays")) |v| @intFromFloat(v) else null;
+    opt_sdfgi_moving_light = hasFlag(args, "sdfgi-moving-light");
+    opt_sdfgi_teleport = hasFlag(args, "sdfgi-teleport");
     opt_sdfgi_warmup = if (argFloat(args, "sdfgi-warmup")) |v| @intFromFloat(v) else null;
     opt_sdfgi_normal_bias = argFloat(args, "sdfgi-normal-bias");
     if (argValue(args, "sdfgi-debug")) |d| opt_sdfgi_debug = if (std.mem.eql(u8, d, "gi")) .sdfgi else if (std.mem.eql(u8, d, "cascades")) .sdfgi_cascades else null;
     const sdfgi_no_stage = hasFlag(args, "sdfgi-no-stage");
-    sdfgi_demo = hasFlag(args, "sdfgi") or sdfgi_no_stage or opt_sdfgi_off or opt_sdfgi_cascades != null or opt_sdfgi_bounce != null or opt_sdfgi_updates != null or opt_sdfgi_warmup != null or opt_sdfgi_normal_bias != null or opt_sdfgi_debug != null;
+    sdfgi_demo = hasFlag(args, "sdfgi") or sdfgi_no_stage or opt_sdfgi_off or opt_sdfgi_cascades != null or opt_sdfgi_bounce != null or opt_sdfgi_rays != null or opt_sdfgi_moving_light or opt_sdfgi_teleport or opt_sdfgi_warmup != null or opt_sdfgi_normal_bias != null or opt_sdfgi_debug != null;
     if (sdfgi_demo and sdfgi_checker == null) scene_override = sdfgi_check.scene_text;
     sdfgi_graph = (sdfgi_demo and !sdfgi_no_stage) or (sdfgi_checker != null and !sdfgi_checker.?.ref);
     smaa_graph = hasFlag(args, "smaa") or opt_smaa_preset != null or opt_smaa_threshold != null or opt_no_smaa or smaa_checker != null;

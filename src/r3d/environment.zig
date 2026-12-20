@@ -184,12 +184,17 @@ pub const Environment = struct {
     sdfgi_energy: f32 = 1,
     /// Cells a lit point moves along its normal before the probes are read.
     sdfgi_normal_bias: f32 = 2.5,
-    /// Rounds of probe updates that run in the first frame of a cascade that starts from nothing (the first frame with SDFGI
+    /// Rounds of probe updates (each is a frame of rays, so a cascade fills its 24 history slots in the first 24 and the
+    /// light of the rest bounces on) that run in the first frame of a cascade that starts from nothing (the first frame with SDFGI
     /// on, a reset, a jump of the camera farther than the cascade is wide), so that the light is settled when it first shows.
     /// 0 spreads the work over the following frames instead; a game can pay for it behind a loading screen.
-    sdfgi_warmup_sweeps: u32 = 32,
-    /// Probes per cascade and frame whose light is traced again.
-    sdfgi_probe_updates: u32 = 4096,
+    sdfgi_warmup_sweeps: u32 = 48,
+    /// Rays per probe and frame of the finest cascade, 1 to 64 (rounded down to a power of two); the next cascade has a
+    /// quarter as many and the others 4. Every probe of every cascade is traced in every frame, so this is the cost of
+    /// SDFGI and does not depend on what changes: 28 rays per probe position a frame at the default (16, 4, 4, 4).
+    /// A probe shows the average of the last 24 frames of rays, so fewer rays are noisier; they do not make the light
+    /// follow a change more slowly.
+    sdfgi_probe_ray_count: u32 = 16,
 
     pub const scene_hints = .{
         .energy = .{ .min = 0, .max = 8, .step = 0.02 },
@@ -232,7 +237,7 @@ pub const Environment = struct {
         .sdfgi_energy = .{ .min = 0, .max = 8, .step = 0.02, .when = .{ .sdfgi = .{true} } },
         .sdfgi_normal_bias = .{ .min = 0, .max = 4, .step = 0.05, .when = .{ .sdfgi = .{true} } },
         .sdfgi_warmup_sweeps = .{ .min = 0, .max = 64, .step = 1, .when = .{ .sdfgi = .{true} } },
-        .sdfgi_probe_updates = .{ .min = 8, .max = 4096, .step = 8, .when = .{ .sdfgi = .{true} } },
+        .sdfgi_probe_ray_count = .{ .min = 1, .max = 64, .step = 1, .when = .{ .sdfgi = .{true} } },
         .volumetric_fog_density = .{ .min = 0, .max = 2, .step = 0.001, .when = .{ .volumetric_fog = .{true} } },
         .volumetric_fog_albedo = .{ .when = .{ .volumetric_fog = .{true} } },
         .volumetric_fog_emission = .{ .when = .{ .volumetric_fog = .{true} } },

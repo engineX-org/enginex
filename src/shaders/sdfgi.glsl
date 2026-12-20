@@ -20,7 +20,7 @@ layout(binding=0) uniform gi_params {
     vec4 pdim;             // width of the probe image, rows of the tiles, first row of its irradiance tiles, rows with the visibility of the cells
     vec4 cas[8];           // xyz: first cell of the cascade (lattice), w: metres per cell
     vec4 casp[8];          // xyz: lattice of its first probe, w: 1 when its voxels are lit again this frame
-    vec4 casq[8];          // x: 1 when its probes are traced again, y: share of a new trace, z: 1 to replace a probe that is new, w: which of the sets of ray offsets to use
+    vec4 casq[8];          // x: 1 when its probes are traced again, y: cells share a slice of the direct light and the bounce (1: all of them), z: 1 to fill every history slot of a probe that is new, w: the slice of this frame
     vec4 box_lo[8];        // boxes of cells to clear and fill (lattice, inclusive)
     vec4 box_hi[8];        // (exclusive)
     vec4 job;              // x: cascade, y: triangles, z: first triangle, w: boxes
@@ -31,8 +31,9 @@ layout(binding=0) uniform gi_params {
     vec4 env_col;          // flat colour
     vec4 amb_sky;
     vec4 amb_gnd;
-    vec4 cfg;              // bounce feedback, 0, frame number, 1 to read the sky
+    vec4 cfg;              // bounce feedback, slabs of cells of a cascade in a pass over the cells, share of the new light a probe shows, 1 to read the sky
     vec4 step_a;           // distance in cells of the jump of a flood step, 0, 0, 1 to test probes against surfaces
+    vec4 ring;             // rays traced per probe in this dispatch, 1 in the rounds of a warm-up, the slot to write, history slots
 };
 @end
 
@@ -88,6 +89,16 @@ vec2 oct_encode(vec3 d) {
     return e * 0.5 + 0.5;
 }
 
+// The slab of cells that thread z of a pass over the cells of every cascade handles. A cascade that takes a share of the
+// slabs (`casq.y` of them: the direct light and the bounce are computed for the slabs whose z leaves `casq.w`) is
+// `casq.y` times narrower in z, and `cfg.y` slabs of each cascade are in the dispatch.
+int slice_z(int tz, int c) {
+    int per = int(cfg.y + 0.5);
+    int slices = int(casq[c].y + 0.5);
+    int zi = tz % per;
+    return slices > 1 ? zi * slices + int(casq[c].w + 0.5) : zi;
+}
+
 bool in_boxes(ivec3 l) {
     vec3 f = vec3(l);
     for (int i = 0; i < 8; i++) {
@@ -112,6 +123,19 @@ float sdf_dist(int c, vec3 p) {
     vec3 fl = floor(q);
     vec3 f = q - fl;
     ivec3 i0 = ivec3(fl);
+    ivec3 dd = ivec3(dims.xyz + 0.5);
+    ivec3 m0 = pmod3(i0, dd);
+    if (m0.x + 1 < dd.x && m0.y + 1 < dd.y) {
+        // The 2 x 2 cells of a slice are neighbours in the image: one gather gives them. A cell at the far edge of the grid
+        // has its neighbour at the other end, which the gather would not find.
+        ivec3 m1 = pmod3(i0 + ivec3(0, 0, 1), dd);
+        vec2 inv = 1.0 / vec2(textureSize(sampler2D(sdf_tex, gi_fetch), 0));
+        vec4 a = textureGather(sampler2D(sdf_tex, gi_fetch), (vec2(vox_px(c, m0)) + 1.0) * inv, 0);
+        vec4 b = textureGather(sampler2D(sdf_tex, gi_fetch), (vec2(vox_px(c, m1)) + 1.0) * inv, 0);
+        // The order of a gather: (x, y + 1), (x + 1, y + 1), (x + 1, y), (x, y).
+        vec4 w = vec4((1.0 - f.x) * f.y, f.x * f.y, f.x * (1.0 - f.y), (1.0 - f.x) * (1.0 - f.y));
+        return dot(a, w) * (1.0 - f.z) + dot(b, w) * f.z;
+    }
     float d = 0.0;
     for (int i = 0; i < 8; i++) {
         ivec3 o = ivec3(i & 1, (i >> 1) & 1, i >> 2);
@@ -143,19 +167,30 @@ struct Hit {
 
 // Marches from `ro` along `rd` for at most `tmax` metres, starting in cascade `first` and moving to coarser
 // ones. Returns true at a solid cell (its lattice cell in `h.cell`); `h.vis` is how open the ray was,
-// 1 when nothing came close (for soft shadows with the factor `k`).
-bool sdf_march(vec3 ro, vec3 rd, float tmax, int first, float k, out Hit h) {
+// 1 when nothing came close (for soft shadows with the factor `k`). Returns false with `h.c` -1 where the ray left the
+// cascades, and -2 where it used up its `steps` close to a surface.
+bool sdf_march(vec3 ro, vec3 rd, float tmax, int first, float k, int steps, out Hit h) {
     h.t = tmax;
     h.c = -1;
     h.cell = ivec3(0);
     h.vis = 1.0;
     float t = 0.0;
     float vis = 1.0;
-    for (int i = 0; i < 112; i++) {
+    int i = 0;
+    for (; i < steps; i++) {
         vec3 p = ro + rd * t;
         int c = pick_cascade(p, first);
         if (c < 0) break;
         float cs = cas[c].w;
+        // Far from every surface the distance at the cell is enough: the point is within 0.87 cells of its centre,
+        // and a hit needs a solid cell centre within 0.55 cells, so a step of d0 - 0.87 - 0.85 cells skips nothing.
+        float d0 = sdf_fetch(c, ivec3(floor(p / cs))).r;
+        if (d0 > 4.0) {
+            if (t > 0.0 && k > 0.0) vis = min(vis, k * (d0 - 0.87) * cs / t);
+            t += (d0 - 1.75) * cs;
+            if (t >= tmax) break;
+            continue;
+        }
         float d = sdf_dist(c, p);
         if (d < 0.55) {
             ivec3 cell = ivec3(floor(p / cs));
@@ -170,6 +205,8 @@ bool sdf_march(vec3 ro, vec3 rd, float tmax, int first, float k, out Hit h) {
         t += max((d - 0.85) * cs, 0.35 * cs);
         if (t >= tmax) break;
     }
+    // A ray that creeps along a surface until its steps run out has not left: `h.c` says so (-2).
+    if (i >= steps) h.c = -2;
     h.vis = clamp(vis, 0.0, 1.0);
     return false;
 }
@@ -428,10 +465,11 @@ vec4 fetch_light(int i, int k) {
 void main() {
     ivec3 id = ivec3(gl_GlobalInvocationID);
     ivec3 d = ivec3(dims.xyz + 0.5);
-    int c = id.z / d.z;
-    ivec3 a = ivec3(id.xy, id.z % d.z);
+    int c = id.z / int(cfg.y + 0.5);
     if (id.x >= d.x || id.y >= d.y || c >= int(dims.w + 0.5)) return;
     if (casp[c].w < 0.5) return;
+    ivec3 a = ivec3(id.xy, slice_z(id.z, c));
+    if (a.z >= d.z) return;
     ivec2 px = vox_px(c, a);
     vec4 alb = texelFetch(sampler2D(d_albedo, d_fetch), px, 0);
     if (alb.a < 0.5) {
@@ -451,7 +489,7 @@ void main() {
     if (sun_dir.w > 0.5) {
         float ndl = dot(n, sun_dir.xyz);
         if (ndl > 0.0) {
-            sdf_march(start, sun_dir.xyz, lights_n.z, c, sun_col.w, h);
+            sdf_march(start, sun_dir.xyz, lights_n.z, c, sun_col.w, 112, h);
             e += sun_col.rgb * (ndl * h.vis);
         }
     }
@@ -478,7 +516,7 @@ void main() {
             if (spot <= 0.0) continue;
             radiance *= spot;
         }
-        sdf_march(start, L, max(dist - 0.5 * cs, 0.0), c, 8.0, h);
+        sdf_march(start, L, max(dist - 0.5 * cs, 0.0), c, 8.0, 112, h);
         e += radiance * (ndl * h.vis);
     }
     imageStore(d_out, px, vec4(alb.rgb * e / PI + emi, 1.0));
@@ -591,10 +629,11 @@ vec4 probe_irradiance(int c, vec3 p, vec3 n) {
 void main() {
     ivec3 id = ivec3(gl_GlobalInvocationID);
     ivec3 d = ivec3(dims.xyz + 0.5);
-    int c = id.z / d.z;
-    ivec3 a = ivec3(id.xy, id.z % d.z);
+    int c = id.z / int(cfg.y + 0.5);
     if (id.x >= d.x || id.y >= d.y || c >= int(dims.w + 0.5)) return;
     if (casq[c].x < 0.5) return;
+    ivec3 a = ivec3(id.xy, slice_z(id.z, c));
+    if (a.z >= d.z) return;
     ivec2 px = vox_px(c, a);
     vec4 alb = texelFetch(sampler2D(c_albedo, c_fetch), px, 0);
     if (alb.a < 0.5) {
@@ -789,26 +828,50 @@ void main() {
 }
 @end
 
-// Traces the texels of the probes' radiance tiles. A tile is `patlas.z` texels square: 8 x 8 directions of the
-// octahedral map inside a border of one texel that continues across the edge. A probe in `ctl` is traced
-// again and blended into its last result (or replaces it when it is new); the others keep theirs. The w of a
-// texel is negative where the ray hit the back of a surface.
+// Spherical harmonics of order 2 (9 coefficients): the radiance a probe sees is kept as `c_k = 4 pi / n * sum L Y_k`
+// over the rays, the irradiance (divided by pi) in the direction `n` is `sum l_k c_k Y_k(n)` with `l` = 1, 2/3 and 1/4
+// for the bands 0, 1 and 2, and the radiance in the direction `d` is `sum c_k Y_k(d)`.
+@block sh
+float sh_y(int k, vec3 d) {
+    if (k == 0) return 0.282095;
+    if (k == 1) return 0.488603 * d.y;
+    if (k == 2) return 0.488603 * d.z;
+    if (k == 3) return 0.488603 * d.x;
+    if (k == 4) return 1.092548 * d.x * d.y;
+    if (k == 5) return 1.092548 * d.y * d.z;
+    if (k == 6) return 0.315392 * (3.0 * d.z * d.z - 1.0);
+    if (k == 7) return 1.092548 * d.x * d.z;
+    return 0.546274 * (d.x * d.x - d.y * d.y);
+}
+
+// The `j`-th of `total` directions of a spiral that covers the sphere evenly, turned by `rot` about the y axis.
+vec3 sphere_dir(int j, int total, float rot) {
+    float z = 1.0 - 2.0 * (float(j) + 0.5) / float(total);
+    float r = sqrt(max(1.0 - z * z, 0.0));
+    float a = float(j) * 2.39996323 + rot;
+    return vec3(r * cos(a), z, r * sin(a));
+}
+@end
+
+// Traces rays for the probes of cascade `lights_n.y`. A probe keeps `ring.w` slots of spherical harmonics of the light its
+// rays found, and in every frame `ring.x` rays go into one slot: slot `s` has the rays `s`, `s + slots`, `s + 2 slots` ... of a
+// spiral of `ring.x * slots` directions that starts at an angle of its own for each probe. What a probe shows is the
+// average of its slots (`cs_irradiance`), so a changed light moves it in small steps, and when nothing changes the
+// same rays give the same slots: the picture does not move at all. A probe that is new fills every slot.
 @cs cs_trace
-layout(local_size_x=8, local_size_y=8, local_size_z=1) in;
+layout(local_size_x=64, local_size_y=1, local_size_z=1) in;
 @include_block params
 layout(binding=0) uniform texture2D t_sdf;
 layout(binding=1) uniform texture2D t_light;
-layout(binding=2) uniform texture2D t_hist;
-layout(binding=3) uniform texture2D t_ctl;
-layout(binding=4) uniform texture2D t_env;
-layout(binding=5) uniform texture2D t_normal;
-layout(binding=6) uniform texture2D t_place;
+layout(binding=2) uniform texture2D t_ctl;
+layout(binding=3) uniform texture2D t_env;
+layout(binding=4) uniform texture2D t_normal;
+layout(binding=5) uniform texture2D t_place;
 layout(binding=0) uniform sampler t_fetch;
 layout(binding=1) uniform sampler t_env_smp;
-layout(binding=7, rgba16f) uniform writeonly image2D t_out;
+layout(binding=6, rgba16f) uniform writeonly image2D t_out;
 @image_sample_type t_sdf unfilterable_float
 @image_sample_type t_light unfilterable_float
-@image_sample_type t_hist unfilterable_float
 @image_sample_type t_ctl unfilterable_float
 @image_sample_type t_normal unfilterable_float
 @image_sample_type t_place unfilterable_float
@@ -820,132 +883,181 @@ layout(binding=7, rgba16f) uniform writeonly image2D t_out;
 @include_block util
 @include_block trace
 @include_block sky
+@include_block sh
+
+shared vec4 s_rad[64];
+shared vec3 s_dir[64];
 
 void main() {
-    ivec2 id = ivec2(gl_GlobalInvocationID.xy);
     int per_row = int(patlas.x + 0.5);
-    int tsz = int(patlas.z + 0.5);
     int rows_c = int(patlas.y + 0.5);
-    int rad_rows = rows_c * tsz;
     int ncas = int(dims.w + 0.5);
     ivec3 pn = ivec3(probes.xyz + 0.5);
     int np = pn.x * pn.y * pn.z;
-    if (id.x >= per_row * tsz || id.y >= rad_rows * ncas) return;
-    int c = id.y / rad_rows;
-    int pid = ((id.y % rad_rows) / tsz) * per_row + id.x / tsz;
-    if (pid >= np) {
-        imageStore(t_out, id, vec4(0.0));
-        return;
-    }
-    vec4 ctl = texelFetch(sampler2D(t_ctl, t_fetch), ivec2(pid % per_row, c * rows_c + pid / per_row), 0);
-    if (ctl.r < 0.5 || casq[c].x < 0.5 || (casq[c].z < 0.5 && ctl.g < 0.5)) {
-        imageStore(t_out, id, texelFetch(sampler2D(t_hist, t_fetch), id, 0));
-        return;
-    }
-    ivec3 ti = ivec3(pid % pn.x, (pid / pn.x) % pn.y, pid / (pn.x * pn.y));
-    ivec3 kp = ivec3(casp[c].xyz);
-    ivec3 k = kp + pmod3(ti - kp, pn);
-    float cs = cas[c].w;
-    vec4 pl = texelFetch(sampler2D(t_place, t_fetch), ivec2(pid % per_row, c * rows_c + pid / per_row), 0);
-    if (pl.a < 0.5) {
-        imageStore(t_out, id, vec4(0.0));
-        return;
-    }
-    vec3 pos = (vec3(k) * probes.w + 0.5 * probes.w + 0.5) * cs + pl.xyz;
-    int ly = id.y % rad_rows;
-    // Where in its texel the ray goes changes with every trace, along a low discrepancy sequence, so that over several
-    // traces small bright things (a window, a lamp) are found from every probe.
-    float n = casq[c].w;
-    vec2 jitter = fract(vec2(0.7548777, 0.5698403) * (n + 1.0) + vec2(hash21(vec2(float(pid), float(c))), hash21(vec2(float(c), float(pid) * 1.7)))) - 0.5;
-    vec2 uv = (vec2(float(id.x % tsz), float(ly % tsz)) - 0.5 + jitter * 0.9) / float(tsz - 2);
-    float wgt;
-    vec3 rd = oct_decode(uv, wgt);
-    float vcap = 2.0 * probes.w * cs;
-    Hit h;
-    vec3 rad;
-    float dist;
-    if (sdf_march(pos, rd, lights_n.z, c, 0.0, h)) {
-        ivec3 dd = ivec3(dims.xyz + 0.5);
-        ivec2 vp = vox_px(h.c, pmod3(h.cell, dd));
-        vec3 nn = texelFetch(sampler2D(t_normal, t_fetch), vp, 0).xyz;
-        if (dot(nn, rd) > 0.1) {
-            rad = vec3(0.0);
-            dist = -clamp(h.t, 1e-3, vcap);
-        } else {
-            rad = texelFetch(sampler2D(t_light, t_fetch), vp, 0).rgb;
-            dist = min(h.t, vcap);
+    int rays = int(ring.x + 0.5);
+    int slots = int(ring.w + 0.5);
+    int slot = int(ring.z + 0.5) % slots;
+    int u = int(gl_LocalInvocationID.x);
+    int per_wg = 64 / rays;
+    int per_cas = per_row * rows_c;
+    int c = int(lights_n.y + 0.5);
+    int first = int(gl_WorkGroupID.x) * per_wg;
+    int k = u % rays;
+    int pslot = first + u / rays;
+    vec4 res = vec4(0.0);
+    vec3 rd = vec3(0.0, 1.0, 0.0);
+    if (u < per_wg * rays && pslot < per_cas) {
+        int pid = pslot;
+        ivec2 cpos = ivec2(pid % per_row, c * rows_c + pid / per_row);
+        vec4 pl = texelFetch(sampler2D(t_place, t_fetch), cpos, 0);
+        if (pid < np && casq[c].x > 0.5 && pl.a >= 0.5) {
+            ivec3 ti = ivec3(pid % pn.x, (pid / pn.x) % pn.y, pid / (pn.x * pn.y));
+            ivec3 kp = ivec3(casp[c].xyz);
+            ivec3 kk = kp + pmod3(ti - kp, pn);
+            float cs = cas[c].w;
+            vec3 pos = (vec3(kk) * probes.w + 0.5 * probes.w + 0.5) * cs + pl.xyz;
+            rd = sphere_dir(slot + k * slots, rays * slots, 6.2831853 * hash21(vec2(float(pid), float(c) + 7.0)));
+            Hit h;
+            vec3 rad;
+            if (sdf_march(pos, rd, lights_n.z, c, 0.0, 40, h)) {
+                ivec3 dd = ivec3(dims.xyz + 0.5);
+                ivec2 vp = vox_px(h.c, pmod3(h.cell, dd));
+                vec3 nn = texelFetch(sampler2D(t_normal, t_fetch), vp, 0).xyz;
+                // The back of a surface gives no light.
+                rad = dot(nn, rd) > 0.1 ? vec3(0.0) : texelFetch(sampler2D(t_light, t_fetch), vp, 0).rgb;
+            } else if (h.c == -2) {
+                // Grazing a surface for good: not the sky.
+                rad = vec3(0.0);
+            } else {
+                rad = sky_radiance(rd);
+            }
+            res = vec4(min(rad, vec3(200.0)), 1.0);
         }
-    } else {
-        rad = sky_radiance(rd);
-        dist = vcap;
     }
-    rad = min(rad, vec3(200.0));
-    vec4 fresh = vec4(rad, dist);
-    vec4 hist = texelFetch(sampler2D(t_hist, t_fetch), id, 0);
-    imageStore(t_out, id, (ctl.g > 0.5 && casq[c].z > 0.5) ? fresh : mix(hist, fresh, casq[c].y));
+    s_rad[u] = res;
+    s_dir[u] = rd;
+    barrier();
+    for (int t = u; t < per_wg * 9; t += 64) {
+        int pid = first + t / 9;
+        int coef = t % 9;
+        if (pid >= per_cas || pid >= np || casq[c].x < 0.5) continue;
+        int base = (t / 9) * rays;
+        vec3 acc = vec3(0.0);
+        float placed = 0.0;
+        for (int i = 0; i < rays; i++) {
+            vec4 r = s_rad[base + i];
+            acc += r.rgb * sh_y(coef, s_dir[base + i]);
+            placed = max(placed, r.a);
+        }
+        vec4 v = vec4(acc * (12.5663706 / float(rays)), placed);
+        int x = (pid % per_row) * 9 + coef;
+        int y0 = pid / per_row;
+        ivec2 cpos = ivec2(pid % per_row, c * rows_c + y0);
+        bool fill = texelFetch(sampler2D(t_ctl, t_fetch), cpos, 0).g > 0.5 && casq[c].z > 0.5;
+        if (fill) {
+            for (int s = 0; s < slots; s++) imageStore(t_out, ivec2(x, (s * ncas + c) * rows_c + y0), v);
+        } else {
+            imageStore(t_out, ivec2(x, (slot * ncas + c) * rows_c + y0), v);
+        }
+    }
 }
 @end
 
-// Fills the probe image: the radiance tiles as traced and the irradiance tiles of the probes that were traced again
-// (integrated from their radiance, the other probes keep theirs).
+// Writes what the probes show: for each probe the radiance map (8 x 8 directions with a border of one texel that
+// continues across the edge) and the irradiance map, both from the spherical harmonics of the probe. In a frame of
+// traces (`ring.y` is 0) those are the average of the history slots, blended into what the probe showed (`cfg.z` of
+// the new one, all of it for a probe that is new), so that a light that changes everywhere at once fades in
+// steps that shrink; in the rounds of a warm-up (`ring.y` is 1) they are the average itself. One workgroup of 64
+// threads is one probe and one thread a texel of the 8 x 8 maps.
 @cs cs_irradiance
-layout(local_size_x=8, local_size_y=8, local_size_z=1) in;
+layout(local_size_x=64, local_size_y=1, local_size_z=1) in;
 @include_block params
-layout(binding=0) uniform texture2D r_rad;
-layout(binding=1) uniform texture2D r_ctl;
+layout(binding=0) uniform texture2D r_ring;
+layout(binding=1) uniform texture2D r_prev;
+layout(binding=2) uniform texture2D r_ctl;
 layout(binding=0) uniform sampler r_fetch;
-layout(binding=2, rgba16f) uniform writeonly image2D r_out;
-@image_sample_type r_rad unfilterable_float
+layout(binding=3, rgba16f) uniform writeonly image2D r_out;
+layout(binding=4, rgba16f) uniform writeonly image2D r_shown;
+@image_sample_type r_ring unfilterable_float
+@image_sample_type r_prev unfilterable_float
 @image_sample_type r_ctl unfilterable_float
 @sampler_type r_fetch nonfiltering
 @include_block util
+@include_block sh
+
+shared vec3 s_sh[9];
+shared float s_placed;
 
 void main() {
-    ivec2 id = ivec2(gl_GlobalInvocationID.xy);
+    int u = int(gl_LocalInvocationID.x);
     int per_row = int(patlas.x + 0.5);
+    int rows_c = int(patlas.y + 0.5);
+    int ncas = int(dims.w + 0.5);
     int tr = int(patlas.z + 0.5);
     int ti = int(patlas.w + 0.5);
-    int ncas = int(dims.w + 0.5);
-    int rows_c = int(patlas.y + 0.5);
-    int rad_rows = rows_c * tr;
-    int first_irr = int(pdim.z + 0.5);
+    int c = int(gl_WorkGroupID.y) / rows_c;
+    int y0 = int(gl_WorkGroupID.y) % rows_c;
+    int pid = y0 * per_row + int(gl_WorkGroupID.x);
     ivec3 pn = ivec3(probes.xyz + 0.5);
     int np = pn.x * pn.y * pn.z;
-    if (id.x >= int(pdim.x + 0.5) || id.y >= int(pdim.y + 0.5)) return;
-    if (id.y < first_irr) {
-        imageStore(r_out, id, texelFetch(sampler2D(r_rad, r_fetch), id, 0));
-        return;
-    }
-    int ry = id.y - first_irr;
-    int c = ry / (rows_c * ti);
-    int ly = ry % (rows_c * ti);
-    int pid = (ly / ti) * per_row + id.x / ti;
-    if (id.x >= per_row * ti || c >= ncas || pid >= np) {
-        imageStore(r_out, id, vec4(0.0));
-        return;
-    }
-    vec4 ctl = texelFetch(sampler2D(r_ctl, r_fetch), ivec2(pid % per_row, c * rows_c + pid / per_row), 0);
-    if (ctl.r < 0.5 || casq[c].x < 0.5 || (casq[c].z < 0.5 && ctl.g < 0.5)) return;
-    ivec2 tile = ivec2((pid % per_row) * tr, c * rad_rows + (pid / per_row) * tr);
-    float wdummy;
-    vec2 uv = (vec2(float(id.x % ti), float(ly % ti)) - 0.5) / float(ti - 2);
-    vec3 n = oct_decode(uv, wdummy);
-    vec3 sum = vec3(0.0);
-    float wsum = 0.0;
-    for (int j = 0; j < 8; j++) {
-        for (int i = 0; i < 8; i++) {
-            float w;
-            vec3 dj = oct_decode((vec2(float(i), float(j)) + 0.5) / 8.0, w);
-            float cw = max(dot(n, dj), 0.0) * w;
-            if (cw <= 0.0) continue;
-            vec3 r = texelFetch(sampler2D(r_rad, r_fetch), tile + ivec2(i + 1, j + 1), 0).rgb;
-            sum += r * cw;
-            wsum += cw;
+    if (c >= ncas || pid >= np || casq[c].x < 0.5) return;
+    int slots = int(ring.w + 0.5);
+    ivec2 cpos = ivec2(pid % per_row, c * rows_c + y0);
+    if (u < 9) {
+        vec4 acc = vec4(0.0);
+        int x = (pid % per_row) * 9 + u;
+        bool fresh = texelFetch(sampler2D(r_ctl, r_fetch), cpos, 0).g > 0.5;
+        // In the rounds of a warm-up the rounds so far are the slots that hold the new light: the others hold the old.
+        int used = (ring.y > 0.5 && !fresh) ? min(int(ring.z + 0.5) + 1, slots) : slots;
+        for (int s = 0; s < used; s++) acc += texelFetch(sampler2D(r_ring, r_fetch), ivec2(x, (s * ncas + c) * rows_c + y0), 0);
+        acc /= float(used);
+        vec4 sh = acc;
+        if (ring.y < 0.5) {
+            vec4 prev = texelFetch(sampler2D(r_prev, r_fetch), ivec2(x, c * rows_c + y0), 0);
+            sh = fresh ? acc : mix(prev, acc, cfg.z);
+            imageStore(r_shown, ivec2(x, c * rows_c + y0), sh);
         }
+        s_sh[u] = sh.rgb;
+        if (u == 0) s_placed = sh.a > 0.5 ? 1.0 : 0.0;
     }
-    // The alpha says whether the probe has a place (the trace leaves the tile of one without a place empty).
-    bool placed = abs(texelFetch(sampler2D(r_rad, r_fetch), tile + ivec2(1, 1), 0).a) > 0.0;
-    imageStore(r_out, id, vec4(wsum > 0.0 ? sum / wsum : vec3(0.0), placed ? 1.0 : 0.0));
+    barrier();
+    float placed = s_placed;
+    int tx = u % 8;
+    int ty = u / 8;
+    ivec2 tile = ivec2((pid % per_row) * tr, c * rows_c * tr + y0 * tr);
+    float w;
+    vec3 d = oct_decode((vec2(float(tx), float(ty)) + 0.5) / 8.0, w);
+    vec3 rad = vec3(0.0);
+    for (int k = 0; k < 9; k++) rad += s_sh[k] * sh_y(k, d);
+    imageStore(r_out, tile + ivec2(tx + 1, ty + 1), vec4(placed > 0.5 ? max(rad, vec3(0.0)) : vec3(0.0), placed));
+    if (u < 36) {
+        // The border of the radiance map: the directions beyond the edge continue on the other side of the fold.
+        int bx;
+        int by;
+        if (u < 10) {
+            bx = u;
+            by = 0;
+        } else if (u < 20) {
+            bx = u - 10;
+            by = 9;
+        } else if (u < 28) {
+            bx = 0;
+            by = u - 19;
+        } else {
+            bx = 9;
+            by = u - 27;
+        }
+        vec3 db = oct_decode((vec2(float(bx), float(by)) - 0.5) / 8.0, w);
+        vec3 rb = vec3(0.0);
+        for (int k = 0; k < 9; k++) rb += s_sh[k] * sh_y(k, db);
+        imageStore(r_out, tile + ivec2(bx, by), vec4(placed > 0.5 ? max(rb, vec3(0.0)) : vec3(0.0), placed));
+    }
+    vec3 n = oct_decode((vec2(float(tx), float(ty)) - 0.5) / float(ti - 2), w);
+    vec3 irr = vec3(0.0);
+    for (int k = 0; k < 9; k++) irr += s_sh[k] * (sh_y(k, n) * (k == 0 ? 1.0 : (k < 4 ? 0.6666667 : 0.25)));
+    int first_irr = int(pdim.z + 0.5);
+    ivec2 at = ivec2((pid % per_row) * ti + tx, first_irr + (c * rows_c + y0) * ti + ty);
+    imageStore(r_out, at, vec4(placed > 0.5 ? max(irr, vec3(0.0)) : vec3(0.0), placed));
 }
 @end
 
