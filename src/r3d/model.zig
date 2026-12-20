@@ -14,6 +14,7 @@ const std = @import("std");
 const c = @import("cgltf");
 const fileio = @import("../fileio.zig");
 const m3 = @import("../math3d.zig");
+const lod = @import("lod.zig");
 
 pub const Vec3 = m3.Vec3;
 pub const Quat = m3.Quat;
@@ -37,11 +38,26 @@ pub const SkinVertex = extern struct {
     weights: [4]u8,
 };
 
+/// A range of a mesh's index buffer.
+pub const LodRange = struct {
+    first_index: u32,
+    index_count: u32,
+};
+
 /// A draw range of a mesh with one material.
 pub const Primitive = struct {
     first_index: u32,
     index_count: u32,
     material: u32,
+    /// Coarser versions of the range, finest first: `lods[0]` is level 1 (see `lod.zig`). Empty when the
+    /// mesh has no levels. A primitive with fewer ranges than the mesh has levels repeats its last one.
+    lods: []const LodRange = &.{},
+
+    /// The index range of level `level`.
+    pub fn range(p: *const Primitive, level: u8) LodRange {
+        if (level == 0 or p.lods.len == 0) return .{ .first_index = p.first_index, .index_count = p.index_count };
+        return p.lods[@min(level - 1, p.lods.len - 1)];
+    }
 };
 
 pub const Mesh = struct {
@@ -53,6 +69,10 @@ pub const Mesh = struct {
     primitives: []Primitive,
     /// Bounds of the bind pose, in mesh space.
     bounds: Aabb,
+    /// Levels of detail, level 0 included (1 is none), and the error of each in mesh units: how far
+    /// the level's surface strays from level 0. `lod.zig` makes them.
+    lod_levels: u8 = 1,
+    lod_error: [lod.max_levels]f32 = @splat(0),
 
     pub fn skinned(mesh: *const Mesh) bool {
         return mesh.skin_vertices.len != 0;
@@ -172,6 +192,10 @@ pub const Model = struct {
     bounds: Aabb,
     /// Joint index of the skeleton's root joint (the one whose parent is not a joint).
     root_joint: u32 = 0,
+    /// Levels of detail of the model's meshes (1 is none) and the largest error of each level over all
+    /// of them, in model units.
+    lod_levels: u8 = 1,
+    lod_error: [lod.max_levels]f32 = @splat(0),
 
     pub fn deinit(md: *Model) void {
         const gpa = fileio.alloc;
@@ -379,9 +403,12 @@ pub const Model = struct {
             const local = Mat4.compose(nd.t, nd.r, nd.s);
             world[ni] = if (nd.parent >= 0) world[@intCast(nd.parent)].mul(local) else local;
         }
+        const lod_node = try a.alloc(bool, md.nodes.len);
+        @memset(lod_node, false);
+        try attachNodeLods(a, md, g, world, lod_node);
         var insts: std.ArrayList(Instance) = .empty;
         for (md.nodes, 0..) |nd, ni| {
-            if (nd.mesh < 0) continue;
+            if (nd.mesh < 0 or lod_node[ni]) continue;
             const mesh = &md.meshes[@intCast(nd.mesh)];
             const skinned = mesh.skinned();
             if (skinned and md.skin == null) {
@@ -395,6 +422,16 @@ pub const Model = struct {
             md.bounds.grow(bb.max);
         }
         md.instances = insts.items;
+
+        // Levels of detail: the file's own, else made here (when `lod.settings.enabled`).
+        for (md.meshes) |*mesh| {
+            if (mesh.lod_levels == 1) try lod.generate(a, fileio.alloc, mesh);
+            md.lod_levels = @max(md.lod_levels, mesh.lod_levels);
+        }
+        for (1..md.lod_levels) |l| {
+            for (md.meshes) |mesh| md.lod_error[l] = @max(md.lod_error[l], mesh.lod_error[@min(l, mesh.lod_levels - 1)]);
+            md.lod_error[l] = @max(md.lod_error[l], md.lod_error[l - 1]);
+        }
 
         // Animations.
         md.clips = try a.alloc(Clip, g.animations_count);
@@ -707,6 +744,93 @@ fn buildMesh(a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: *c.cgltf_dat
     };
 }
 
+/// The nodes a node's `MSFT_lod` extension names as its coarser levels, or null without the extension.
+fn lodIds(a: std.mem.Allocator, src: *allowzero const c.cgltf_node) !?[]const u32 {
+    for (0..src.extensions_count) |i| {
+        const ext = src.extensions[i];
+        if (!std.mem.eql(u8, std.mem.span(ext.name), "MSFT_lod")) continue;
+        const parsed = std.json.parseFromSlice(struct { ids: []const u32 = &.{} }, a, std.mem.span(ext.data), .{ .ignore_unknown_fields = true }) catch return null;
+        return parsed.value.ids;
+    }
+    return null;
+}
+
+/// The screen coverage, as a fraction of the screen height, below which the file wants each level
+/// (`extras.MSFT_screencoverage` of the node); halves per level when it gives none.
+fn lodCoverage(a: std.mem.Allocator, src: *allowzero const c.cgltf_node, level: usize) f32 {
+    if (src.extras.data != null) {
+        const parsed = std.json.parseFromSlice(struct { MSFT_screencoverage: []const f32 = &.{} }, a, std.mem.span(src.extras.data), .{ .ignore_unknown_fields = true }) catch null;
+        if (parsed) |p| if (level - 1 < p.value.MSFT_screencoverage.len) return @max(p.value.MSFT_screencoverage[level - 1], 1e-4);
+    }
+    return std.math.pow(f32, 0.5, @floatFromInt(level));
+}
+
+/// Folds the levels of a file's `MSFT_lod` nodes into the meshes of the nodes that name them: the
+/// vertices of a level are appended to the mesh's and each primitive gets the range of the level's
+/// primitive with the same material. The level nodes are marked in `lod_node` so they are not drawn
+/// on their own. A skinned mesh keeps level 0 only.
+fn attachNodeLods(a: std.mem.Allocator, md: *Model, g: *c.cgltf_data, world: []const Mat4, lod_node: []bool) !void {
+    for (0..g.nodes_count) |ni| {
+        const src = &g.nodes[ni];
+        const ids = (try lodIds(a, src)) orelse continue;
+        for (ids) |id| if (id < lod_node.len) {
+            lod_node[id] = true;
+        };
+        const nd = md.nodes[ni];
+        if (nd.mesh < 0) continue;
+        const mesh = &md.meshes[@intCast(nd.mesh)];
+        if (mesh.skinned() or mesh.lod_levels > 1) continue;
+        const levels = @min(ids.len, lod.max_levels - 1);
+        var verts: std.ArrayList(Vertex) = .empty;
+        var idx: std.ArrayList(u32) = .empty;
+        try verts.appendSlice(a, mesh.vertices);
+        try idx.appendSlice(a, mesh.indices);
+        const lods = try a.alloc(LodRange, mesh.primitives.len * levels);
+        const radius = mesh.bounds.extents().length();
+        var used: usize = 0;
+        for (0..levels) |l| {
+            const other_node: usize = ids[l];
+            if (other_node >= md.nodes.len or md.nodes[other_node].mesh < 0) {
+                for (mesh.primitives, 0..) |p, pi| lods[pi * levels + l] = if (l > 0) lods[pi * levels + l - 1] else .{ .first_index = p.first_index, .index_count = p.index_count };
+                continue;
+            }
+            const lm = &md.meshes[@intCast(md.nodes[other_node].mesh)];
+            if (lm.skinned()) return error.Unsupported;
+            const rel = world[ni].inverseAffine().mul(world[other_node]);
+            const base: u32 = @intCast(verts.items.len);
+            for (lm.vertices) |v| {
+                var o = v;
+                const pp = rel.transformPoint(Vec3.v(v.pos[0], v.pos[1], v.pos[2]));
+                o.pos = .{ pp.x, pp.y, pp.z };
+                const nn = rel.transformDir(Vec3.v(v.normal[0], v.normal[1], v.normal[2])).normalized();
+                o.normal = .{ nn.x, nn.y, nn.z };
+                const tt = rel.transformDir(Vec3.v(v.tangent[0], v.tangent[1], v.tangent[2])).normalized();
+                o.tangent = .{ tt.x, tt.y, tt.z, v.tangent[3] };
+                try verts.append(a, o);
+            }
+            for (mesh.primitives, 0..) |p, pi| {
+                var out: LodRange = if (l > 0) lods[pi * levels + l - 1] else .{ .first_index = p.first_index, .index_count = p.index_count };
+                for (lm.primitives) |q| {
+                    if (q.material != p.material) continue;
+                    out = .{ .first_index = @intCast(idx.items.len), .index_count = q.index_count };
+                    for (lm.indices[q.first_index..][0..q.index_count]) |x| try idx.append(a, x + base);
+                    break;
+                }
+                lods[pi * levels + l] = out;
+            }
+            // The error that puts the switch where the file's coverage says: the level starts when the
+            // bounding sphere covers `cov` of a 1080 px screen and the threshold is 1 px.
+            mesh.lod_error[l + 1] = @max(radius / (540.0 * lodCoverage(a, src, l + 1)), mesh.lod_error[l]);
+            used = l + 1;
+        }
+        if (used == 0) continue;
+        mesh.vertices = verts.items;
+        mesh.indices = idx.items;
+        for (mesh.primitives, 0..) |*p, pi| p.lods = lods[pi * levels ..][0..levels];
+        mesh.lod_levels = @intCast(levels + 1);
+    }
+}
+
 fn computeNormals(vs: []Vertex, idx: []const u32, base: u32) void {
     for (vs) |*v| v.normal = .{ 0, 0, 0 };
     var i: usize = 0;
@@ -878,4 +1002,97 @@ test "gltf: the builtin ground and cube are valid meshes" {
         try testing.expect(!md.bounds.isEmpty());
     }
     try testing.expectError(error.NotFound, Model.load(testing.allocator, "builtin:nothing"));
+}
+
+/// A glTF text with one grid mesh per entry of `cells` (`n` x `n` quads in the z = 0 plane, normals +z), in
+/// nodes 0, 1, ... Node 0 names the others as its `MSFT_lod` levels when `msft` is set.
+fn gridGltf(alloc: std.mem.Allocator, cells: []const u32, msft: bool) ![]u8 {
+    var bin: std.ArrayList(u8) = .empty;
+    defer bin.deinit(alloc);
+    var json: std.ArrayList(u8) = .empty;
+    errdefer json.deinit(alloc);
+    var views: std.ArrayList(u8) = .empty;
+    defer views.deinit(alloc);
+    var accessors: std.ArrayList(u8) = .empty;
+    defer accessors.deinit(alloc);
+    var meshes: std.ArrayList(u8) = .empty;
+    defer meshes.deinit(alloc);
+    var nodes: std.ArrayList(u8) = .empty;
+    defer nodes.deinit(alloc);
+    for (cells, 0..) |n, mi| {
+        const nv = (n + 1) * (n + 1);
+        const pos_at = bin.items.len;
+        const s = 1.0 / @as(f32, @floatFromInt(n));
+        for (0..n + 1) |y| for (0..n + 1) |x| {
+            const f = [3]f32{ @as(f32, @floatFromInt(x)) * s, @as(f32, @floatFromInt(y)) * s, 0 };
+            for (f) |v| try bin.appendSlice(alloc, std.mem.asBytes(&v));
+        };
+        const nor_at = bin.items.len;
+        for (0..nv) |_| for ([3]f32{ 0, 0, 1 }) |v| try bin.appendSlice(alloc, std.mem.asBytes(&v));
+        const idx_at = bin.items.len;
+        for (0..n) |y| for (0..n) |x| {
+            const a: u32 = @intCast(y * (n + 1) + x);
+            const w: u32 = n + 1;
+            const q = [6]u32{ a, a + 1, a + w, a + 1, a + w + 1, a + w };
+            for (q) |v| try bin.appendSlice(alloc, std.mem.asBytes(&v));
+        };
+        const b0 = mi * 3;
+        const sep: []const u8 = if (mi > 0) "," else "";
+        try views.print(alloc, "{s}{{\"buffer\":0,\"byteOffset\":{d},\"byteLength\":{d}}},{{\"buffer\":0,\"byteOffset\":{d},\"byteLength\":{d}}},{{\"buffer\":0,\"byteOffset\":{d},\"byteLength\":{d}}}", .{ sep, pos_at, nv * 12, nor_at, nv * 12, idx_at, n * n * 24 });
+        try accessors.print(alloc, "{s}{{\"bufferView\":{d},\"componentType\":5126,\"count\":{d},\"type\":\"VEC3\",\"min\":[0,0,0],\"max\":[1,1,0]}},{{\"bufferView\":{d},\"componentType\":5126,\"count\":{d},\"type\":\"VEC3\"}},{{\"bufferView\":{d},\"componentType\":5125,\"count\":{d},\"type\":\"SCALAR\"}}", .{ sep, b0, nv, b0 + 1, nv, b0 + 2, n * n * 6 });
+        try meshes.print(alloc, "{s}{{\"primitives\":[{{\"attributes\":{{\"POSITION\":{d},\"NORMAL\":{d}}},\"indices\":{d},\"material\":0}}]}}", .{ sep, b0, b0 + 1, b0 + 2 });
+        if (mi == 0 and msft) {
+            try nodes.print(alloc, "{{\"mesh\":0,\"extensions\":{{\"MSFT_lod\":{{\"ids\":[", .{});
+            for (1..cells.len) |k| try nodes.print(alloc, "{s}{d}", .{ if (k > 1) "," else "", k });
+            try nodes.print(alloc, "]}}}},\"extras\":{{\"MSFT_screencoverage\":[0.5,0.2,0.05]}}}}", .{});
+        } else try nodes.print(alloc, "{s}{{\"mesh\":{d}}}", .{ sep, mi });
+    }
+    const enc = std.base64.standard.Encoder;
+    const b64 = try alloc.alloc(u8, enc.calcSize(bin.items.len));
+    defer alloc.free(b64);
+    _ = enc.encode(b64, bin.items);
+    try json.print(alloc, "{{\"asset\":{{\"version\":\"2.0\"}},\"scene\":0,\"scenes\":[{{\"nodes\":[0]}}],\"nodes\":[{s}],\"meshes\":[{s}],\"materials\":[{{}}],\"accessors\":[{s}],\"bufferViews\":[{s}],\"buffers\":[{{\"byteLength\":{d},\"uri\":\"data:application/octet-stream;base64,{s}\"}}]}}", .{ nodes.items, meshes.items, accessors.items, views.items, bin.items.len, b64 });
+    return json.toOwnedSlice(alloc);
+}
+
+test "lod: the MSFT_lod nodes of a file become the levels of the first node's mesh" {
+    const data = try gridGltf(fileio.alloc, &.{ 8, 4, 2 }, true);
+    var md = try Model.loadBytes(testing.allocator, "lod.gltf", data);
+    defer md.deinit();
+    try testing.expectEqual(@as(usize, 1), md.instances.len);
+    try testing.expectEqual(@as(u8, 3), md.lod_levels);
+    const p = &md.meshes[0].primitives[0];
+    try testing.expectEqual(@as(u32, 8 * 8 * 6), p.index_count);
+    try testing.expectEqual(@as(u32, 4 * 4 * 6), p.range(1).index_count);
+    try testing.expectEqual(@as(u32, 2 * 2 * 6), p.range(2).index_count);
+    try testing.expectEqual(@as(u32, 2 * 2 * 6), p.range(5).index_count);
+    for (md.meshes[0].indices) |i| try testing.expect(i < md.meshes[0].vertices.len);
+    try testing.expect(md.lod_error[1] > 0 and md.lod_error[2] > md.lod_error[1]);
+}
+
+test "lod: a file without levels is generated at import when asked, and left alone when not" {
+    const was = lod.settings;
+    defer lod.settings = was;
+    lod.settings.enabled = false;
+    {
+        const data = try gridGltf(fileio.alloc, &.{24}, false);
+        var md = try Model.loadBytes(testing.allocator, "grid.gltf", data);
+        defer md.deinit();
+        try testing.expectEqual(@as(u8, 1), md.lod_levels);
+    }
+    lod.settings.enabled = true;
+    const data = try gridGltf(fileio.alloc, &.{24}, false);
+    var md = try Model.loadBytes(testing.allocator, "grid.gltf", data);
+    defer md.deinit();
+    try testing.expect(md.lod_levels > 1);
+    const p = &md.meshes[0].primitives[0];
+    var prev: u32 = p.index_count;
+    for (1..md.lod_levels) |l| {
+        const r = p.range(@intCast(l));
+        try testing.expect(r.index_count < prev);
+        try testing.expect(r.index_count % 3 == 0);
+        for (md.meshes[0].indices[r.first_index..][0..r.index_count]) |i| try testing.expect(i < md.meshes[0].vertices.len);
+        prev = r.index_count;
+    }
+    try testing.expect(md.lod_error[md.lod_levels - 1] <= 1e-3);
 }

@@ -33,6 +33,7 @@ const cluster = @import("cluster.zig");
 const shadow = @import("shadow.zig");
 const comps = @import("components.zig");
 const distance = @import("distance.zig");
+const lod = @import("lod.zig");
 const envm = @import("environment.zig");
 const ibl = @import("ibl.zig");
 const volfog = @import("volfog.zig");
@@ -114,6 +115,9 @@ pub const Stats = struct {
     range_culled: u32 = 0,
     faded: u32 = 0,
     shadow_culled: u32 = 0,
+    /// Triangles submitted to the camera's lists and to the shadow maps' lists, after level of detail.
+    triangles: u64 = 0,
+    shadow_triangles: u64 = 0,
 };
 pub var stats: Stats = .{};
 /// The counters of the last finished frame (`stats` restarts when a frame is built).
@@ -144,6 +148,8 @@ const Item = struct {
     fade: f32 = 1,
     /// The mesh's `layers`, which a decal's `cull_mask` is tested against.
     layers: u32 = 1,
+    /// The level of detail the item draws (`lod.zig`).
+    lod: u8 = 0,
 };
 
 const Batch = struct {
@@ -183,6 +189,9 @@ const EntityDraw = struct {
     fade: f32 = 1,
     shadow_fade: f32 = 1,
     layers: u32 = 1,
+    /// The level of detail for the camera and for the shadow maps.
+    lod: u8 = 0,
+    shadow_lod: u8 = 0,
 };
 
 pub const Sun = struct {
@@ -338,6 +347,9 @@ const CullCtx = struct {
     world: *ecs.World,
     range_culled: *std.atomic.Value(u32),
     shadow_culled: *std.atomic.Value(u32),
+    /// Pixels a unit of length covers at one metre from the camera (everywhere for an orthographic view).
+    lod_px: f32,
+    lod_ortho: bool,
 };
 
 fn rangeOf(mr: *const MeshRenderer) distance.Range {
@@ -358,6 +370,22 @@ fn parentWeight(ctx: CullCtx, parent: ecs.Entity) f32 {
     const t = if (ctx.world.get(tr.PrevTransform3D, parent)) |p| tr.GlobalTransform3D.interpolate(p.*, g.*, ctx.alpha) else g.local();
     const b = assets.get(pm.rt.asset).model.bounds.transformed(Mat4.compose(t.pos, t.rot, t.scale));
     return distance.dependentWeight(rangeOf(pm), b.center().sub(ctx.eye).length());
+}
+
+/// The levels of detail a mesh draws at for the camera and for the shadow maps: the coarsest whose error,
+/// projected on the screen, stays within the threshold (`lod.zig`).
+fn pickLods(ctx: CullCtx, mr: *MeshRenderer, asset: *const assets.Asset, b: Aabb, dist2: f32, scale: Vec3) [2]u8 {
+    const md = &asset.model;
+    const errors = md.lod_error[0..md.lod_levels];
+    const size = @max(@abs(scale.x), @max(@abs(scale.y), @abs(scale.z)));
+    const px = if (ctx.lod_ortho) ctx.lod_px * size else ctx.lod_px * size / @max(@sqrt(dist2) - b.extents().length(), 0.1);
+    const limit = lod.settings.threshold_px / @max(lod.settings.bias * mr.lod_bias, 0.001);
+    const top: u8 = md.lod_levels - 1;
+    const cam = @min(@max(lod.choose(errors, px, limit, mr.rt.lod), asset.finest_lod), top);
+    const sh = @max(lod.choose(errors, px, limit * lod.settings.shadow_scale, mr.rt.shadow_lod), cam);
+    mr.rt.lod = cam;
+    mr.rt.shadow_lod = sh;
+    return .{ cam, sh };
 }
 
 fn cullOne(ctx: CullCtx, e: ecs.Entity, mr: *MeshRenderer, g: tr.GlobalTransform3D, prev: ?tr.PrevTransform3D, a: ?*const Animator) void {
@@ -390,6 +418,7 @@ fn cullOne(ctx: CullCtx, e: ecs.Entity, mr: *MeshRenderer, g: tr.GlobalTransform
     const vis = mr.visible and fade > 0 and ctx.fr.intersectsAabb(b);
     const cast = mr.cast_shadows and shadow_fade > 0;
     if (!vis and !cast) return;
+    const levels: [2]u8 = if (lod.settings.enabled and asset.model.lod_levels > 1) pickLods(ctx, mr, asset, b, dist2, t.scale) else .{ 0, 0 };
     const i = ctx.n.fetchAdd(1, .monotonic);
     if (i >= ctx.cap) return;
     ctx.out[i] = .{
@@ -407,6 +436,8 @@ fn cullOne(ctx: CullCtx, e: ecs.Entity, mr: *MeshRenderer, g: tr.GlobalTransform
         .fade = fade,
         .shadow_fade = shadow_fade,
         .layers = mr.layers,
+        .lod = levels[0],
+        .shadow_lod = levels[1],
     };
 }
 
@@ -437,6 +468,7 @@ const Pass = enum { camera, shadow };
 fn addEntity(list: *DrawList, e: *const EntityDraw, pass: Pass, transparent_list: ?*DrawList) void {
     const asset = assets.get(e.asset);
     const fade: f32 = if (pass == .camera) e.fade else e.shadow_fade;
+    const level: u8 = if (pass == .camera) e.lod else e.shadow_lod;
     for (asset.model.instances) |inst| {
         const mesh = &asset.meshes[inst.mesh];
         const mat = e.world.mul(inst.offset);
@@ -444,13 +476,15 @@ fn addEntity(list: *DrawList, e: *const EntityDraw, pass: Pass, transparent_list
         for (mesh.prims, 0..) |prim, pi| {
             if (pass == .shadow and (prim.blend or prim.alpha_cutoff >= 0)) continue;
             const target = if (prim.blend and pass == .camera) (transparent_list orelse continue) else list;
+            const tris: u64 = prim.range(level).index_count / 3;
+            if (pass == .camera) stats.triangles += tris else stats.shadow_triangles += tris;
             var prev: u32 = 0;
             if (frame.taa_on and pass == .camera and target == list) {
                 prev = @intCast(prev_pool.items.len);
                 prev_pool.append(alloc, if (skinned) rowsOf(e.prev_world) else rowsOf(e.prev_world.mul(inst.offset))) catch @panic("oom");
             }
             target.items.append(alloc, .{
-                .key = makeKey(e.material, skinned, e.asset, @intCast(inst.mesh), @intCast(pi)) | @intFromBool(e.gi_off) | (if (fade < 1) @as(u64, 2) else 0),
+                .key = makeKey(e.material, skinned, e.asset, @intCast(inst.mesh), @intCast(pi)) | @intFromBool(e.gi_off) | (if (fade < 1) @as(u64, 2) else 0) | (@as(u64, level) << 4),
                 .dist = e.dist2,
                 .id = e.id,
                 .asset = e.asset,
@@ -464,6 +498,7 @@ fn addEntity(list: *DrawList, e: *const EntityDraw, pass: Pass, transparent_list
                 .gi_off = e.gi_off,
                 .fade = fade,
                 .layers = e.layers,
+                .lod = level,
             }) catch @panic("oom");
         }
     }
@@ -819,7 +854,10 @@ fn extract(w: *ecs.World, buf: *[]EntityDraw, view: cam3d.View3D, alpha: f32) st
     ent_count.store(0, .monotonic);
     range_culled_count.store(0, .monotonic);
     shadow_culled_count.store(0, .monotonic);
-    q.parEachCtx(CullCtx{ .out = buf.ptr, .cap = @intCast(buf.len), .n = &ent_count, .fr = frame.frustum, .eye = view.pos, .alpha = alpha, .world = w, .range_culled = &range_culled_count, .shadow_culled = &shadow_culled_count }, cullOne);
+    const fb_h: f32 = @floatFromInt(@max(gfx.fbSize()[1], 1));
+    const lod_ortho = view.ortho;
+    const lod_px = if (lod_ortho) fb_h / (2 * view.ortho_half_h) else fb_h / (2 * @tan(view.fov * 0.5));
+    q.parEachCtx(CullCtx{ .lod_px = lod_px, .lod_ortho = lod_ortho, .out = buf.ptr, .cap = @intCast(buf.len), .n = &ent_count, .fr = frame.frustum, .eye = view.pos, .alpha = alpha, .world = w, .range_culled = &range_culled_count, .shadow_culled = &shadow_culled_count }, cullOne);
     const n: u32 = @min(ent_count.load(.monotonic), @as(u32, @intCast(buf.len)));
     stats.range_culled += range_culled_count.load(.monotonic);
     stats.shadow_culled += shadow_culled_count.load(.monotonic);
@@ -1680,7 +1718,8 @@ fn drawDepthList(list: *const DrawList, vp: Mat4, cull: fxm.Cull, shadow_pass: b
             if (it.anim) |an| sg.applyUniforms(shd_depth.UB_sys_vs_skin, sg.asRange(std.mem.sliceAsBytes(&an.palette)));
         }
         sg.applyBindings(bind);
-        sg.draw(@intCast(prim.first_index), @intCast(prim.index_count), @intCast(b.count));
+        const rg = prim.range(it.lod);
+        sg.draw(@intCast(rg.first_index), @intCast(rg.index_count), @intCast(b.count));
         stats.draws += 1;
     }
 }
@@ -1955,7 +1994,8 @@ fn drawOpaqueDepth(list: *const DrawList, vp: Mat4) void {
             if (it.anim) |an| sg.applyUniforms(shd_depth.UB_sys_vs_skin, sg.asRange(std.mem.sliceAsBytes(&an.palette)));
         }
         sg.applyBindings(bind);
-        sg.draw(@intCast(prim.first_index), @intCast(prim.index_count), @intCast(b.count));
+        const rg = prim.range(it.lod);
+        sg.draw(@intCast(rg.first_index), @intCast(rg.index_count), @intCast(b.count));
         stats.draws += 1;
     }
 }
@@ -2196,7 +2236,8 @@ fn runMeshPass(plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2]*const DrawLi
         draw_block.draw = .{ prim.alpha_cutoff, dim, if (it.gi_off) 0 else 1, if (it.fade < 1) it.fade else 0 };
         draw_block.draw_b = .{ @floatFromInt(it.layers & 0xfffff), 0, 0, 0 };
         sg.applyUniforms(shd_pbr.UB_sys_fs_draw, sg.asRange(&draw_block));
-        sg.draw(@intCast(prim.first_index), @intCast(prim.index_count), @intCast(b.count));
+        const rg = prim.range(it.lod);
+        sg.draw(@intCast(rg.first_index), @intCast(rg.index_count), @intCast(b.count));
         stats.draws += 1;
         stats.instances += b.count;
     };
@@ -2267,7 +2308,8 @@ fn runVelocityPass(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
             }
         }
         sg.applyBindings(bind);
-        sg.draw(@intCast(prim.first_index), @intCast(prim.index_count), @intCast(b.count));
+        const rg = prim.range(it.lod);
+        sg.draw(@intCast(rg.first_index), @intCast(rg.index_count), @intCast(b.count));
     }
 
     sg.applyPipeline(pipeFor(.{ .kind = .velocity_sky, .skinned = false, .cull = .none, .color = fmt }));
@@ -2368,7 +2410,8 @@ fn runSsrPass(plan: *const pl.Plan, ss: pl.Scene3DStep, enabled: bool) void {
         var draw_block = std.mem.zeroes(shd_ssr.SsrGDraw);
         draw_block.draw = .{ prim.alpha_cutoff, 0, 0, if (it.fade < 1) it.fade else 0 };
         sg.applyUniforms(shd_ssr.UB_ssr_g_draw, sg.asRange(&draw_block));
-        sg.draw(@intCast(prim.first_index), @intCast(prim.index_count), @intCast(b.count));
+        const rg = prim.range(it.lod);
+        sg.draw(@intCast(rg.first_index), @intCast(rg.index_count), @intCast(b.count));
     }
 
     const pm = frame.proj.m;

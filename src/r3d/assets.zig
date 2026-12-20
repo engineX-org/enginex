@@ -57,6 +57,14 @@ pub const Prim = struct {
     /// emissive texture (black without one), which SDFGI uses for the colour of a mesh.
     base_average: [3]f32 = .{ 1, 1, 1 },
     emissive_average: [3]f32 = .{ 0, 0, 0 },
+    /// Coarser index ranges of the same vertices (see `lod.zig`); `range` picks one.
+    lods: []const model_mod.LodRange = &.{},
+
+    /// The index range of level of detail `level`; level 0 is the full mesh.
+    pub fn range(p: *const Prim, level: u8) model_mod.LodRange {
+        if (level == 0 or p.lods.len == 0) return .{ .first_index = p.first_index, .index_count = p.index_count };
+        return p.lods[@min(level - 1, p.lods.len - 1)];
+    }
 };
 
 /// The surface of a `Prim` as a draw without a material of its own shows it.
@@ -91,6 +99,9 @@ pub const Asset = struct {
     streamed: bool = false,
     /// The longest side its textures were scaled down to; 0 is `max_texture_size`.
     tex_cap: u32 = 0,
+    /// The finest level of detail a draw may use (0 is every level). A streamer that has loaded only the
+    /// coarse data of a model raises it, and lowers it again when the rest arrives.
+    finest_lod: u8 = 0,
 
     pub fn skinned(a: *const Asset) bool {
         return a.model.skin != null;
@@ -319,6 +330,7 @@ fn buildPrims(a: *Asset) LoadError!void {
                     .roughness = bare.roughness,
                     .emissive_view = if (a.has_gpu) imageView(a, mt.emissive_image, true, 3) else .{},
                 },
+                .lods = p.lods,
                 .base_average = imageAverage(a, mt.base_color_image) orelse .{ 1, 1, 1 },
                 .emissive_average = imageAverage(a, mt.emissive_image) orelse .{ 0, 0, 0 },
             };
