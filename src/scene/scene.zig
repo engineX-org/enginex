@@ -58,6 +58,10 @@ pub const PrefabSaveError = prefab_save.SaveError;
 pub const FileKind = loader.FileKind;
 /// Whether file text is a scene or a prefab (`FileKind`); allocates only while parsing.
 pub const fileKind = @import("parse.zig").fileKind;
+/// See `source.editor_overlay`.
+pub fn setEditorOverlay(s: ?Source) void {
+    @import("source.zig").editor_overlay = s;
+}
 pub const load = loader.load;
 pub const Scenes = @import("scenes.zig").Scenes;
 pub const ScenesError = @import("scenes.zig").Error;
