@@ -190,7 +190,7 @@ pub const Canvas = struct {
     /// A drifting fog band between the plates drawn before and after this call.
     pub fn fog(cv: *Canvas, f: Fog) void {
         if (f.alpha <= 0.01) return;
-        cv.effect(@intFromEnum(fxm.Builtin.fog), &.{ f.color.r, f.color.g, f.color.b, f.color.a, f.depth, f.speed, f.alpha });
+        cv.effect(@backingInt(fxm.Builtin.fog), &.{ f.color.r, f.color.g, f.color.b, f.color.a, f.depth, f.speed, f.alpha });
     }
 
     fn push(cv: *Canvas, p: Vec2, uv: Vec2, col: Color, mode: f32, edge: f32, soft: f32) void {
@@ -1916,7 +1916,6 @@ fn growVbuf(need: usize) void {
     std.debug.print("gfx: vertex buffer grown to {d} vertices ({d} MiB)\n", .{ want, want * @sizeOf(Vertex) >> 20 });
 }
 
-
 fn flatten(cv: *Canvas, out: *std.ArrayList(Batch), all: *std.ArrayList(Batch)) void {
     out.clearRetainingCapacity();
     all.clearRetainingCapacity();
@@ -1934,7 +1933,7 @@ fn flatten(cv: *Canvas, out: *std.ArrayList(Batch), all: *std.ArrayList(Batch)) 
         if (cmd.count == 0) continue;
         const first: u32 = @intCast(frame_verts.items.len);
         frame_verts.appendSlice(alloc, cv.verts.items[cmd.first .. cmd.first + cmd.count]) catch @panic("oom");
-        const bidx = @intFromEnum(cmd.blend);
+        const bidx = @backingInt(cmd.blend);
         if (!cmd.context) addBatch(out, bidx, cmd, first);
         if (has_ctx) addBatch(all, bidx, cmd, first);
     }
@@ -2070,6 +2069,7 @@ fn fillBlock(buf: *align(16) [256]u8, ed: *const EffectDesc, b: fxm.Block, shado
         .enabled => putFloats(out, fl.offset, &.{if (f.enabled) 1 else 0}),
         .history_valid => putFloats(out, fl.offset, &.{if (f.history_valid) 1 else 0}),
         .time => putFloats(out, fl.offset, &.{time}),
+        .debug => putFloats(out, fl.offset, &.{r3d_render.debugMode()}),
         .eye => putFloats(out, fl.offset, &.{ f.eye.x, f.eye.y }),
         .xform => putFloats(out, fl.offset, &f.xform),
         .camera => putFloats(out, fl.offset, &r3d_render.cameraParams()),
@@ -2560,7 +2560,7 @@ fn peekCapture(src: Target) void {
     sg.beginPass(.{ .action = pa, .attachments = at });
     sg.applyPipeline(peek_pipe);
     sg.applyUniforms(shd_debugview.UB_vs_params, sg.asRange(&shd_debugview.VsParams{ .flip = .{ if (origin_top_left) 0 else 1, 0, 0, 0 } }));
-    sg.applyUniforms(shd_debugview.UB_fs_params, sg.asRange(&shd_debugview.FsParams{ .mode = .{ @floatFromInt(@intFromEnum(peek_ch)), @exp2(peek_ev), 0, 0 } }));
+    sg.applyUniforms(shd_debugview.UB_fs_params, sg.asRange(&shd_debugview.FsParams{ .mode = .{ @floatFromInt(@backingInt(peek_ch)), @exp2(peek_ev), 0, 0 } }));
     var bind = sg.Bindings{};
     bind.views[shd_debugview.VIEW_src] = src.tex;
     bind.samplers[shd_debugview.SMP_smp] = smp_nearest;

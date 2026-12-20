@@ -24,7 +24,8 @@
 //! on). A shader with `sys_enabled` copies its input when the pass is switched off, and the editor lets a pass
 //! of it be switched off without leaving a black target.
 //! A texture called `sys_history` (fullscreen layout) holds what the pass wrote into its second target last
-//! frame, and `sys_history_valid` is 0 on the first frame after it was lost (see `taa.glsl`).
+//! frame, and `sys_history_valid` is 0 on the first frame after it was lost (see `taa.glsl`). `sys_debug` is the
+//! number of the renderer's debug view (0 none, 6 ambient occlusion), for passes that must not touch it.
 //! A texture slot with no entry in `textures` is filled by a pass input (a render target).
 //!
 //! The vertex layout is a parameter of the material, not of the shader file: `fullscreen` is one
@@ -191,6 +192,7 @@ fn engineKind(ctx: *Ctx, prog: *const reflect.Program, m: reflect.Member) ?fx.Fi
     if (std.mem.eql(u8, n, "sys_flip") and m.ty == .float) return .flip;
     if (std.mem.eql(u8, n, "sys_enabled") and m.ty == .float) return .enabled;
     if (std.mem.eql(u8, n, "sys_history_valid") and m.ty == .float) return .history_valid;
+    if (std.mem.eql(u8, n, "sys_debug") and m.ty == .float) return .debug;
     if (std.mem.eql(u8, n, "sys_eye") and m.ty == .vec2) return .eye;
     if (std.mem.eql(u8, n, "sys_xform") and m.ty == .vec4) return .xform;
     if (std.mem.eql(u8, n, "sys_camera") and m.ty == .vec4) return .camera;
@@ -201,7 +203,7 @@ fn engineKind(ctx: *Ctx, prog: *const reflect.Program, m: reflect.Member) ?fx.Fi
         ctx.ok = false;
         return null;
     }
-    ctx.diag.print("{s}: shader member '{s}' is not an engine field (sys_time float, sys_flip float, sys_enabled float, sys_history_valid float, sys_eye vec2, sys_xform vec4, sys_camera vec4, sys_texel_<texture> vec2)\n", .{ ctx.name, n });
+    ctx.diag.print("{s}: shader member '{s}' is not an engine field (sys_time float, sys_flip float, sys_enabled float, sys_history_valid float, sys_debug float, sys_eye vec2, sys_xform vec4, sys_camera vec4, sys_texel_<texture> vec2)\n", .{ ctx.name, n });
     ctx.ok = false;
     return null;
 }

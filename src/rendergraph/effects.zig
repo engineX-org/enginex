@@ -52,6 +52,9 @@ pub const FieldKind = union(enum) {
     /// 1 when the history image holds the last frame of this pass, 0 for the first frame after the
     /// graph, the size or the camera changed (a material's `sys_history_valid`).
     history_valid,
+    /// The renderer's debug view as a number (`r3d.Debug`, 0 for none), so a pass can step aside while a
+    /// debug view draws into the scene colour (a material's `sys_debug`).
+    debug,
 };
 
 pub const Field = struct {
@@ -321,10 +324,15 @@ pub const builtin = [_]EffectDesc{
         .sampler_slot = shd_bloom.SMP_smp,
         .blocks = &.{
             flip_vs,
-            .{ .stage = .fs, .slot = shd_bloom.UB_final_params, .size = @sizeOf(shd_bloom.FinalParams), .fields = &.{
-                // The shader wants half of the glow intensity.
-                .{ .name = "intensity", .offset = 0, .count = 1, .default = .{ 0.75, 0, 0, 0 }, .scale = 0.5 },
-            } },
+            .{
+                .stage = .fs,
+                .slot = shd_bloom.UB_final_params,
+                .size = @sizeOf(shd_bloom.FinalParams),
+                .fields = &.{
+                    // The shader wants half of the glow intensity.
+                    .{ .name = "intensity", .offset = 0, .count = 1, .default = .{ 0.75, 0, 0, 0 }, .scale = 0.5 },
+                },
+            },
         },
         .shader = shd_bloom.bloomFinalShaderDesc,
     },
@@ -387,7 +395,7 @@ pub fn fsr2Ratio(q: Fsr2Quality) ?f32 {
 /// The mode a `quality` field value stands for; values off the list round to the nearest.
 pub fn fsr2QualityOf(v: f32) Fsr2Quality {
     const n: u8 = @intFromFloat(std.math.clamp(@round(v), 0, 4));
-    return @enumFromInt(n);
+    return @fromBackingInt(@intCast(n));
 }
 
 /// AMD FidelityFX Super Resolution 2 (3D projects). Inputs: `color` (the jittered HDR scene, float),
