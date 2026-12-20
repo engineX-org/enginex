@@ -30,6 +30,18 @@ const task_pending: u32 = 1;
 const task_claimed: u32 = 2;
 const task_done: u32 = 3;
 
+const bg_cap = 16;
+const bg_free: u32 = 0;
+const bg_preparing: u32 = 1;
+const bg_pending: u32 = 2;
+const bg_claimed: u32 = 3;
+
+const BgSlot = struct {
+    status: Atomic(u32) align(64) = .init(bg_free),
+    f: RunFn = undefined,
+    ctx: *anyopaque = undefined,
+};
+
 const TaskSlot = struct {
     status: Atomic(u32) align(64) = .init(task_free),
     f: RunFn = undefined,
@@ -59,6 +71,10 @@ pub const Pool = struct {
     tq_slots: [task_cap]TaskSlot align(64) = @splat(.{}),
     tq_tail: Atomic(u32) align(64) = .init(0),
     tq_pending: Atomic(u32) align(64) = .init(0),
+    /// Background tasks started with `spawnBackground`; only worker threads run them.
+    bg_slots: [bg_cap]BgSlot align(64) = @splat(.{}),
+    bg_waiting: Atomic(u32) align(64) = .init(0),
+    bg_running: Atomic(u32) = .init(0),
     stop: Atomic(bool) = .init(false),
     mutex: sync.Mutex = .{},
     cond: sync.Condition = .{},
@@ -115,7 +131,7 @@ pub const Pool = struct {
             }
             p.mutex.lock();
             _ = p.sleepers.fetchAdd(1, .seq_cst);
-            if (p.open_count.load(.seq_cst) == 0 and !p.stop.load(.seq_cst)) {
+            if (p.open_count.load(.seq_cst) == 0 and p.bg_waiting.load(.seq_cst) == 0 and !p.stop.load(.seq_cst)) {
                 p.cond.wait(&p.mutex);
             }
             _ = p.sleepers.fetchSub(1, .seq_cst);
@@ -127,6 +143,7 @@ pub const Pool = struct {
     /// Runs indices of any open job. Returns true when it ran at least one.
     fn helpOne(p: *Pool, thread: u32) bool {
         if (p.helpTask(thread)) return true;
+        if (thread != 0 and p.helpBackground(thread)) return true;
         if (p.open_count.load(.acquire) == 0) return false;
         var did = false;
         for (&p.slots) |*s| {
@@ -254,6 +271,45 @@ pub const Pool = struct {
         s.status.store(task_free, .release);
     }
 
+    /// Starts `f(ctx, 0, thread)` on a worker thread and returns at once; nobody joins it. The call
+    /// runs on a worker only, never on the thread that owns the pool, so a long task (reading and
+    /// decoding a file) cannot stall a frame. The task signals its own completion (an atomic in `ctx`).
+    /// Returns false when the pool has no workers or all slots are in use; the caller then runs the
+    /// work itself or tries again later. Only one thread may call this.
+    pub fn spawnBackground(p: *Pool, ctx: *anyopaque, f: RunFn) bool {
+        if (p.n_workers == 0) return false;
+        for (&p.bg_slots) |*s| {
+            if (s.status.cmpxchgStrong(bg_free, bg_preparing, .acq_rel, .monotonic) != null) continue;
+            s.f = f;
+            s.ctx = ctx;
+            _ = p.bg_waiting.fetchAdd(1, .seq_cst);
+            s.status.store(bg_pending, .release);
+            if (p.sleepers.load(.seq_cst) > 0) p.wake();
+            return true;
+        }
+        return false;
+    }
+
+    /// Background tasks that started and did not finish.
+    pub fn backgroundBusy(p: *Pool) u32 {
+        return p.bg_waiting.load(.acquire) + p.bg_running.load(.acquire);
+    }
+
+    fn helpBackground(p: *Pool, thread: u32) bool {
+        if (p.bg_waiting.load(.acquire) == 0) return false;
+        for (&p.bg_slots) |*s| {
+            if (s.status.load(.acquire) != bg_pending) continue;
+            if (s.status.cmpxchgStrong(bg_pending, bg_claimed, .acquire, .monotonic) != null) continue;
+            _ = p.bg_running.fetchAdd(1, .seq_cst);
+            _ = p.bg_waiting.fetchSub(1, .seq_cst);
+            s.f(s.ctx, 0, thread);
+            _ = p.bg_running.fetchSub(1, .seq_cst);
+            s.status.store(bg_free, .release);
+            return true;
+        }
+        return false;
+    }
+
     /// Wakes every sleeping worker and keeps them spinning until the matching `release`, so a burst of
     /// small tasks (a physics step) does not pay a wake-up per task. Costs a core per worker while
     /// held; hold it for a millisecond, not a frame.
@@ -271,3 +327,43 @@ pub const Pool = struct {
     /// Most tasks `spawn` can have open at once.
     pub const max_tasks = task_window;
 };
+
+extern "c" fn usleep(us: c_uint) c_int;
+
+test "pool: a background task runs on a worker, not on the caller, and a parallel job does not wait for it" {
+    const pool = try Pool.create(std.testing.allocator, 2);
+    defer pool.destroy();
+    const Slow = struct {
+        done: Atomic(u32) = .init(0),
+        thread: Atomic(u32) = .init(99),
+        fn run(ctx: *anyopaque, _: u32, thread: u32) void {
+            const s: *@This() = @ptrCast(@alignCast(ctx));
+            s.thread.store(thread, .monotonic);
+            _ = usleep(60_000);
+            s.done.store(1, .release);
+        }
+    };
+    var slow: Slow = .{};
+    try std.testing.expect(pool.spawnBackground(&slow, Slow.run));
+    const Count = struct {
+        n: Atomic(u32) = .init(0),
+        fn run(ctx: *anyopaque, _: u32, _: u32) void {
+            const c: *@This() = @ptrCast(@alignCast(ctx));
+            _ = c.n.fetchAdd(1, .monotonic);
+        }
+    };
+    var count: Count = .{};
+    pool.run(200, &count, Count.run);
+    try std.testing.expectEqual(@as(u32, 200), count.n.load(.monotonic));
+    // The parallel job finished while the task was still asleep.
+    try std.testing.expectEqual(@as(u32, 0), slow.done.load(.acquire));
+    var spins: u32 = 0;
+    while (slow.done.load(.acquire) == 0 and spins < 5000) : (spins += 1) _ = usleep(1000);
+    try std.testing.expectEqual(@as(u32, 1), slow.done.load(.acquire));
+    try std.testing.expect(slow.thread.load(.monotonic) != 0);
+    while (pool.backgroundBusy() != 0) _ = usleep(1000);
+
+    const none = try Pool.create(std.testing.allocator, 0);
+    defer none.destroy();
+    try std.testing.expect(!none.spawnBackground(&slow, Slow.run));
+}
