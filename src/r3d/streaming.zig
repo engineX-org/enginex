@@ -173,7 +173,7 @@ var cands: std.ArrayList(Cand) = .empty;
 
 const Cand = struct { e: *Entry, dist: f32 };
 
-const Scan = struct { focus: Vec3, view_scale: f32 };
+const Scan = struct { focus: Vec3, view_scale: f32, lead: f32 };
 
 fn isBuiltin(path: []const u8) bool {
     return std.mem.startsWith(u8, path, "builtin:");
@@ -210,8 +210,23 @@ fn scanOne(sc: *Scan, mr: *MeshRenderer, g: tr.GlobalTransform3D) void {
     const r = e.radius * sx;
     const dc = g.pos.sub(sc.focus).length();
     const ds = @max(dc - r, 0);
+    if (outOfRange(sc, mr, dc)) return finishScan(e, mr);
     e.dist = @min(e.dist, ds);
     if (r > 0) e.need_px = @max(e.need_px, 2 * r * sc.view_scale / @max(ds, 0.25));
+    finishScan(e, mr);
+}
+
+/// An entity that distance culling keeps out of the picture (past `visibility_range_end`, and past its shadow
+/// distance if it casts shadows) needs its model only once the camera comes within `lead` of the range, where
+/// `lead` is what `load_radius` has beyond the camera's far plane. Entities with no range are always in.
+fn outOfRange(sc: *const Scan, mr: *const MeshRenderer, dc: f32) bool {
+    if (mr.visibility_range_end <= 0) return false;
+    if (dc <= mr.visibility_range_end + mr.visibility_range_end_margin + sc.lead) return false;
+    if (!mr.cast_shadows) return true;
+    return mr.shadow_distance > 0 and dc > mr.shadow_distance + mr.shadow_distance_margin + sc.lead;
+}
+
+fn finishScan(e: *Entry, mr: *MeshRenderer) void {
     switch (e.phase) {
         .ready => {
             if (mr.rt.asset != e.handle) mr.rt.asset = e.handle;
@@ -562,7 +577,7 @@ pub fn update(w: *ecs.World) void {
     pump();
     const view = cam3d.current(w);
     const half_tan = @tan(@max(view.fov, 0.01) * 0.5);
-    var sc: Scan = .{ .focus = focus_override orelse view.pos, .view_scale = gfx.view_h / (2 * half_tan) };
+    var sc: Scan = .{ .focus = focus_override orelse view.pos, .view_scale = gfx.view_h / (2 * half_tan), .lead = @max(settings.load_radius - view.far, 0) };
     for (entries.items) |e| {
         e.dist = std.math.inf(f32);
         e.need_px = 0;
@@ -704,4 +719,47 @@ test "streaming: models load in the background, unload behind the camera and sta
     w.update(1.0 / 60.0);
     try testing.expectEqual(@as(u32, 0), stats.loaded);
     try testing.expectEqual(@as(usize, 0), stats.resident_bytes);
+}
+
+test "streaming: a mesh that distance culling keeps out of the picture is not loaded until the camera is near its range" {
+    sokol.time.setup();
+    const was_headless = gfx.headless;
+    gfx.headless = true;
+    defer gfx.headless = was_headless;
+    FakeIo.rig = fileio.readFile("src/testdata/models/rig.glb") orelse return error.SkipZigTest;
+    defer alloc.free(FakeIo.rig);
+    fileio.asset_io = .{ .read = FakeIo.read, .size = FakeIo.size };
+    defer fileio.asset_io = fileio.fs_io;
+
+    var w = try ecs.World.init(testing.allocator, .{ .threads = 3 });
+    defer w.deinit();
+    tr.install3D(&w);
+    cam3d.install(&w);
+    render.install(&w);
+    defer assets.unloadAll();
+    defer reset();
+    _ = w.spawn(.{ tr.Transform3D{}, comps.Camera3D{ .far = 100 } });
+    const culled = w.spawn(.{ tr.Transform3D{}, MeshRenderer{ .mesh = "m0.glb", .cast_shadows = false, .visibility_range_end = 40 } });
+    const plain = w.spawn(.{ tr.Transform3D{}, MeshRenderer{ .mesh = "m1.glb", .cast_shadows = false } });
+
+    // The lead is 150 - 100 m: the model of a mesh with a range of 40 m loads 90 m from it.
+    settings = .{ .enabled = true, .memory_budget_mb = 1, .load_radius = 150, .unload_radius = 200 };
+    setFocus(Vec3.v(120, 0, 0));
+    for (0..300) |_| {
+        w.update(1.0 / 60.0);
+        _ = usleep(1000);
+        if (stats.in_flight == 0 and stats.loaded >= 1) break;
+    }
+    for (0..3) |_| w.update(1.0 / 60.0);
+    try testing.expect(w.get(MeshRenderer, plain).?.rt.asset != assets.invalid);
+    try testing.expect(w.get(MeshRenderer, culled).?.rt.asset == assets.invalid);
+
+    setFocus(Vec3.v(80, 0, 0));
+    for (0..300) |_| {
+        w.update(1.0 / 60.0);
+        _ = usleep(1000);
+        if (stats.in_flight == 0 and stats.loaded >= 2) break;
+    }
+    for (0..3) |_| w.update(1.0 / 60.0);
+    try testing.expect(w.get(MeshRenderer, culled).?.rt.asset != assets.invalid);
 }
