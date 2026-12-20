@@ -1,0 +1,1162 @@
+//! Signed distance field global illumination, the `sdfgi` stage (`render.zig` calls `run` before the opaque
+//! pass), in the manner of Godot 4's SDFGI.
+//!
+//! Cascades. `Environment.sdfgi_cascades` grids of `cells` x (`cells` * `sdfgi_y_scale`) x `cells` cells follow
+//! the camera. The first has cells of `sdfgi_min_cell_size` metres and each next has cells twice as large,
+//! so it covers twice the extent. A grid moves in steps of one probe spacing when the camera has left its
+//! middle; the cell with lattice coordinates L (whole cells, anchored at the world origin) lives at L modulo
+//! the size of the grid, so only the cells the move uncovers are written again.
+//!
+//! Voxels. The meshes with `gi_mode == .static` are voxelised on the GPU: the CPU lists the world space
+//! triangles that touch the cells to write (a mesh whose transform, asset or visibility changed marks its old
+//! and new bounds dirty, a moved grid the slab it uncovered), and one compute thread per triangle writes its
+//! albedo (base colour times the average of the base colour texture, none for metal), normal and emission
+//! into every cell it overlaps. Skinned meshes, blended primitives and `.dynamic` or `.disabled` meshes
+//! never go in.
+//!
+//! Distance field. After the cells of a cascade changed, jump flooding finds the nearest solid cell of
+//! every cell; the field holds the distance to it in cells and the offset to it.
+//!
+//! Light. Each solid cell holds the radiance it leaves: albedo / pi times the sun and the lights that reach
+//! it (shadowed by marching the distance fields, so lights and shadows work off screen and beyond the shadow
+//! maps), plus its emission, plus `sdfgi_bounce_feedback` times the probes' irradiance times the albedo.
+//!
+//! Probes. Every cascade has a sparse lattice of probes, `probe_spacing` cells apart. A probe keeps an octahedral
+//! radiance map (8 x 8 directions in a tile with a border of one texel) of the voxel light seen along each direction
+//! and an irradiance map (6 x 6) integrated from it. Probes are traced `sdfgi_probe_updates` a frame per cascade in
+//! turn (new ones at once) and each result takes `blend` of the probe's value, so a changed light fades out in a few
+//! sweeps over the probes instead of lingering. A cascade whose voxels and lights have not changed for `settle_sweeps`
+//! sweeps is left alone, and so is the whole stage when all cascades are. A probe lives at its lattice index modulo
+//! the probe counts, so a moved grid keeps the probes it still covers.
+//!
+//! Occlusion. Probes are far apart, so every cell of a cascade also stores how much each of the 8 probes of the probe
+//! cube around it sees it (marched through the distance field when the field is built). The mesh passes
+//! (`pbr.glsl`) weight the 8 probes around a point by their trilinear share times that visibility, blended between
+//! the cells around the point, so light neither leaks through walls nor shows the lattice. Where none of them sees
+//! the point it keeps a small share of the light without the test. The finest cascade that has the point blends into
+//! the next at its edge, and rough reflections come from the radiance maps. Where no cascade reaches, the sky's
+//! ambient light stays.
+//!
+//! Needs compute shaders and storage images. Every volume is a 2D image of its slices side by side, as in
+//! `volfog.zig`, because sokol's Vulkan backend rejects 3D storage image views.
+const std = @import("std");
+const sokol = @import("sokol");
+const sg = sokol.gfx;
+const m3 = @import("../math3d.zig");
+const gfx = @import("../gfx.zig");
+const fileio = @import("../fileio.zig");
+const assets = @import("assets.zig");
+const envm = @import("environment.zig");
+const lights_mod = @import("lights.zig");
+
+const shd = @import("shd_sdfgi");
+
+const Vec3 = m3.Vec3;
+const Mat4 = m3.Mat4;
+const Aabb = m3.Aabb;
+const alloc = fileio.alloc;
+
+pub const GiParams = shd.GiParams;
+
+/// Cells of a cascade along x and z (and along y at `sdfgi_y_scale` 1). The finest cascade has to reach the farthest
+/// surface of a room, which at the default cell size is 9.6 m from the camera.
+pub const cells: i32 = 96;
+/// Cells between two probes.
+pub const probe_spacing: i32 = 6;
+pub const max_cascades = 8;
+/// Lights (point and spot) that light the voxels, nearest the camera first.
+pub const max_lights = 64;
+/// Triangles one frame voxelises.
+pub const max_tris: u32 = 1 << 20;
+
+const tile_rad = 10;
+const tile_irr = 8;
+const tiles_per_row = 128;
+const tri_w = 4096;
+/// The share of a probe's value that a new trace takes. Constant, so that what was lit and is not any more fades
+/// like `(1 - blend)^n` after n traces, also with the light that bounces back.
+const blend: f32 = 0.2;
+/// The warm-up converges fast: its first half takes this much of each round.
+const warm_blend: f32 = 0.5;
+/// A cascade that nothing changed in is traced again for this many sweeps over its probes, and then left alone. The
+/// first `settle_sweeps - anneal_sweeps` take `blend` of each trace; the last ones average, so that the picture the probes
+/// are left with is not the noise of one trace.
+const settle_sweeps: u32 = 200;
+const anneal_sweeps: u32 = 48;
+/// A light that changes within this many frames of a warm-up warms up again.
+const warm_grace: u32 = 6;
+/// Rounds a slab of new probes runs in the frame the grid moves.
+const scroll_warm_rounds: u32 = 8;
+/// Grids whose middle is no farther than this many cells from the camera stay put.
+const scroll_slack: i32 = probe_spacing / 2;
+
+/// What a mesh looks like to the light: colour that bounces and light it gives off.
+pub const Look = struct { albedo: [3]f32, emission: [3]f32 };
+
+/// A mesh the voxels are made of.
+pub const Static = struct {
+    id: u32,
+    asset: assets.Handle,
+    world: Mat4,
+    /// The material the mesh is drawn with: part of what its look depends on.
+    effect: u16,
+};
+
+pub const Sky = struct {
+    /// 0 two colours, 1 image, 2 flat colour, 3 none.
+    mode: u8 = 0,
+    scale: f32 = 1,
+    top_mip: f32 = 0,
+    color: [3]f32 = .{ 0, 0, 0 },
+    ambient_sky: [3]f32 = .{ 0, 0, 0 },
+    ambient_ground: [3]f32 = .{ 0, 0, 0 },
+    view: sg.View = .{},
+    sampler: sg.Sampler = .{},
+};
+
+pub const LookFn = *const fn (effect: u16, prim: *const assets.Prim) Look;
+
+pub const Run = struct {
+    set: usize,
+    env: *const envm.Environment,
+    cam_pos: Vec3,
+    statics: []const Static,
+    lights: []const lights_mod.Packed,
+    sun_dir: ?Vec3,
+    sun_color: [3]f32,
+    sky: Sky,
+    look: LookFn,
+    cuts: u32,
+    epoch: u32,
+};
+
+const Dims = struct {
+    x: i32,
+    y: i32,
+    z: i32,
+
+    fn of(y_scale: f32) Dims {
+        const want = @as(f32, @floatFromInt(cells)) * std.math.clamp(y_scale, 0.5, 1);
+        const q: i32 = @intFromFloat(@round(want / @as(f32, @floatFromInt(probe_spacing))));
+        return .{ .x = cells, .y = @max(2 * probe_spacing, q * probe_spacing), .z = cells };
+    }
+
+    fn cols(d: Dims) i32 {
+        return @intFromFloat(@ceil(@sqrt(@as(f32, @floatFromInt(d.z)))));
+    }
+
+    fn slabRows(d: Dims) i32 {
+        return @divTrunc(d.z + d.cols() - 1, d.cols());
+    }
+
+    /// Texels across one cascade's image, and down it.
+    fn width(d: Dims) i32 {
+        return d.x * d.cols();
+    }
+
+    fn height(d: Dims) i32 {
+        return d.y * d.slabRows();
+    }
+
+    fn probeCount(d: Dims) [3]i32 {
+        return .{ @divTrunc(d.x, probe_spacing), @divTrunc(d.y, probe_spacing), @divTrunc(d.z, probe_spacing) };
+    }
+
+    fn eql(a: Dims, b: Dims) bool {
+        return a.x == b.x and a.y == b.y and a.z == b.z;
+    }
+};
+
+/// What an allocation depends on; a change reallocates and starts over.
+const Key = struct {
+    cascades: u32 = 0,
+    dims: Dims = .{ .x = 0, .y = 0, .z = 0 },
+    cell_bits: u32 = 0,
+};
+
+const Img = struct {
+    img: sg.Image = .{},
+    tex: sg.View = .{},
+    store: sg.View = .{},
+    w: i32 = 0,
+    h: i32 = 0,
+    fmt: sg.PixelFormat = .RGBA16F,
+
+    fn make(w: i32, h: i32, format: sg.PixelFormat) Img {
+        const img = sg.makeImage(.{ .usage = .{ .storage_image = true }, .width = w, .height = h, .pixel_format = format });
+        return .{
+            .img = img,
+            .tex = sg.makeView(.{ .texture = .{ .image = img } }),
+            .store = sg.makeView(.{ .storage_image = .{ .image = img } }),
+            .w = w,
+            .h = h,
+            .fmt = format,
+        };
+    }
+
+    fn destroy(i: *Img) void {
+        if (i.img.id == 0) return;
+        sg.destroyView(i.store);
+        sg.destroyView(i.tex);
+        sg.destroyImage(i.img);
+        i.* = .{};
+    }
+
+    fn bytes(i: Img) usize {
+        return @as(usize, @intCast(i.w)) * @as(usize, @intCast(i.h)) * (if (i.fmt == .RGBA8) @as(usize, 4) else 8);
+    }
+};
+
+const Entry = struct {
+    asset: assets.Handle,
+    effect: u16,
+    rows: [12]f32,
+    bounds: Aabb,
+    seen: bool,
+};
+
+const Box = struct { lo: [3]i32, hi: [3]i32 };
+
+const Cascade = struct {
+    origin: [3]i32 = .{ 0, 0, 0 },
+    /// The voxels of the cascade exist (it was filled once since the last allocation).
+    valid: bool = false,
+    /// The lattice of the first probe the last frame the probes were chosen.
+    probe_origin: [3]i32 = .{ 0, 0, 0 },
+    valid_probes: bool = false,
+    probe_next: u32 = 0,
+    boxes: [8]Box = undefined,
+    n_boxes: u32 = 0,
+    tri_first: u32 = 0,
+    tri_count: u32 = 0,
+    relit: bool = false,
+    /// Sweeps over the probes since something in or below this cascade changed.
+    sweeps: u32 = 0,
+    /// Probes are traced this frame.
+    active: bool = false,
+    /// The probes start from nothing (a fresh start, a reset or a jump of the grid): warm them up in this frame.
+    warm: bool = false,
+    /// This frame's boxes: a slab the grid uncovered, and cells of a mesh that changed.
+    scrolled: bool = false,
+    changed: bool = false,
+};
+
+const Set = struct {
+    key: Key = .{},
+    allocated: bool = false,
+    vox_albedo: Img = .{},
+    vox_normal: Img = .{},
+    vox_emit: Img = .{},
+    sdf: Img = .{},
+    place: Img = .{},
+    direct: Img = .{},
+    light: Img = .{},
+    jfa: [2]Img = @splat(.{}),
+    rad: Img = .{},
+    probe: Img = .{},
+    tri_img: sg.Image = .{},
+    tri_view: sg.View = .{},
+    tri_rows: u32 = 0,
+    lights_img: sg.Image = .{},
+    lights_view: sg.View = .{},
+    ctl_img: sg.Image = .{},
+    ctl_view: sg.View = .{},
+    ctl_stride: i32 = 0,
+    ctl: std.ArrayList([4]u8) = .empty,
+    casc: [max_cascades]Cascade = @splat(.{}),
+    table: std.AutoHashMapUnmanaged(u32, Entry) = .empty,
+    dirty: std.ArrayList(Aabb) = .empty,
+    tri_data: std.ArrayList([16]f32) = .empty,
+    light_hash: u64 = 0,
+    have_history: bool = false,
+    ready: bool = false,
+    frame_no: u32 = 0,
+    prev_epoch: u32 = 0,
+    prev_cuts: u32 = 0,
+    reset_probes: bool = false,
+    /// Frames since a cascade last warmed up.
+    warm_age: u32 = 100,
+    warned_tris: bool = false,
+    /// What the lit passes read this frame.
+    look: Lookup = undefined,
+
+    fn bytes(s: *const Set) usize {
+        var n: usize = 0;
+        for ([_]Img{ s.vox_albedo, s.vox_normal, s.vox_emit, s.sdf, s.place, s.direct, s.light, s.jfa[0], s.jfa[1], s.rad, s.probe }) |i| n += i.bytes();
+        return n;
+    }
+};
+
+var sets: [gfx.max_views]Set = @splat(.{});
+var pipe_voxel_clear: sg.Pipeline = .{};
+var pipe_voxel: sg.Pipeline = .{};
+var pipe_jfa_init: sg.Pipeline = .{};
+var pipe_jfa_step: sg.Pipeline = .{};
+var pipe_jfa_final: sg.Pipeline = .{};
+var pipe_place: sg.Pipeline = .{};
+var pipe_occlusion: sg.Pipeline = .{};
+var pipe_direct: sg.Pipeline = .{};
+var pipe_combine: sg.Pipeline = .{};
+var pipe_trace: sg.Pipeline = .{};
+var pipe_irradiance: sg.Pipeline = .{};
+var pipe_clear: sg.Pipeline = .{};
+var smp_fetch: sg.Sampler = .{};
+var smp_linear: sg.Sampler = .{};
+var dummy: sg.Image = .{};
+var dummy_view: sg.View = .{};
+
+const clear_texel = [4]u16{ 0, 0, 0, 0 };
+
+/// Makes the pipelines and shared resources; call when the graph is activated on a device with compute shaders.
+pub fn prepare() void {
+    if (pipe_voxel.id == 0) {
+        pipe_voxel_clear = makePipe("sdfgi_voxel_clear", shd.sdfgiVoxelClearShaderDesc);
+        pipe_voxel = makePipe("sdfgi_voxel", shd.sdfgiVoxelShaderDesc);
+        pipe_jfa_init = makePipe("sdfgi_jfa_init", shd.sdfgiJfaInitShaderDesc);
+        pipe_jfa_step = makePipe("sdfgi_jfa_step", shd.sdfgiJfaStepShaderDesc);
+        pipe_jfa_final = makePipe("sdfgi_jfa_final", shd.sdfgiJfaFinalShaderDesc);
+        pipe_place = makePipe("sdfgi_place", shd.sdfgiPlaceShaderDesc);
+        pipe_occlusion = makePipe("sdfgi_occlusion", shd.sdfgiOcclusionShaderDesc);
+        pipe_direct = makePipe("sdfgi_direct", shd.sdfgiDirectShaderDesc);
+        pipe_combine = makePipe("sdfgi_combine", shd.sdfgiCombineShaderDesc);
+        pipe_trace = makePipe("sdfgi_trace", shd.sdfgiTraceShaderDesc);
+        pipe_irradiance = makePipe("sdfgi_irradiance", shd.sdfgiIrradianceShaderDesc);
+        pipe_clear = makePipe("sdfgi_clear", shd.sdfgiClearShaderDesc);
+    }
+    ensureResources();
+}
+
+fn makePipe(name: []const u8, desc: anytype) sg.Pipeline {
+    return sg.makePipeline(.{ .compute = true, .shader = gfx.programShader(name, desc) });
+}
+
+/// The samplers and the 1 x 1 image the lit passes bind whether SDFGI runs or not.
+pub fn ensureResources() void {
+    if (smp_fetch.id != 0) return;
+    smp_fetch = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .mipmap_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
+    smp_linear = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
+    dummy = sg.makeImage(.{ .width = 1, .height = 1, .pixel_format = .RGBA16F, .data = sg.asRange(&clear_texel) });
+    dummy_view = sg.makeView(.{ .texture = .{ .image = dummy } });
+}
+
+/// A 1 x 1 image for passes that bind the probe image without having one.
+pub fn dummyView() sg.View {
+    ensureResources();
+    return dummy_view;
+}
+
+pub fn lookupSampler() sg.Sampler {
+    ensureResources();
+    return smp_linear;
+}
+
+/// What the lit passes need to read the probes of view `set`: the probe image and the numbers `pbr.glsl`
+/// takes as `gi_a` (1, energy, normal bias in cells, 0), `gi_b` (cascades, occlusion, 0, 0),
+/// `gi_c` (probe tiles per row, tile rows per cascade, radiance tile size, irradiance tile size), `gi_d` (size
+/// of the image, first row of the irradiance tiles), `gi_e` (probes per cascade in x, y and z, spacing in
+/// cells), `gi_f` (cells of a cascade in x, y and z, cell columns of an image of slices) and `gi_g` (the first row of
+/// the cells' visibility in the probe image, rows of a cascade of it); `cas` holds each cascade's first probe lattice and cell size.
+pub const Lookup = struct {
+    view: sg.View,
+    f: [4]f32,
+    g: [4]f32,
+    a: [4]f32,
+    b: [4]f32,
+    c: [4]f32,
+    d: [4]f32,
+    e: [4]f32,
+    cas: [max_cascades][4]f32,
+};
+
+/// Null when the stage did not run for this view this frame.
+pub fn lookup(set: usize) ?Lookup {
+    const s = &sets[set];
+    if (!s.ready) return null;
+    return s.look;
+}
+
+/// Called when a view starts a frame: the probes of the last frame are not what the passes read, and a frame in
+/// which the stage did not run leaves no history for the next.
+pub fn beginView(set: usize) void {
+    const s = &sets[set];
+    if (!s.ready) s.have_history = false;
+    s.ready = false;
+}
+
+/// Bytes of the images of view `set`, for reports.
+pub fn memoryBytes(set: usize) usize {
+    return sets[set].bytes();
+}
+
+fn clearImg(i: Img, value: [4]f32) void {
+    clearRows(i, value, i.h);
+}
+
+/// Writes `value` into the first `rows` rows of an image.
+fn clearRows(i: Img, value: [4]f32, rows: i32) void {
+    sg.beginPass(.{ .compute = true });
+    sg.applyPipeline(pipe_clear);
+    var bind = sg.Bindings{};
+    bind.views[shd.VIEW_out_clear] = i.store;
+    sg.applyBindings(bind);
+    var p = std.mem.zeroes(shd.GiClearParams);
+    p.size = .{ @floatFromInt(i.w), @floatFromInt(rows), 0, 0 };
+    p.value = value;
+    sg.applyUniforms(shd.UB_gi_clear_params, sg.asRange(&p));
+    sg.dispatch(@intCast(@divTrunc(i.w + 7, 8)), @intCast(@divTrunc(rows + 7, 8)), 1);
+    sg.endPass();
+}
+
+fn makeCleared(w: i32, h: i32) Img {
+    const i = Img.make(w, h, .RGBA16F);
+    // A volume is sampled after it is written, in every backend: write them all once now.
+    clearImg(i, .{ 0, 0, 0, 0 });
+    return i;
+}
+
+fn destroyAll(s: *Set) void {
+    for ([_]*Img{ &s.vox_albedo, &s.vox_normal, &s.vox_emit, &s.sdf, &s.place, &s.direct, &s.light, &s.jfa[0], &s.jfa[1], &s.rad, &s.probe }) |i| i.destroy();
+    if (s.ctl_img.id != 0) {
+        sg.destroyView(s.ctl_view);
+        sg.destroyImage(s.ctl_img);
+        s.ctl_img = .{};
+        s.ctl_view = .{};
+    }
+    s.allocated = false;
+}
+
+const ProbeGeo = struct {
+    n: [3]i32,
+    count: i32,
+    rows: i32,
+    w: i32,
+    rad_h: i32,
+    irr_h: i32,
+    /// Rows for the visibility of the cells, below the irradiance tiles (see `cs_occlusion`): `height` of a cascade each.
+    occ_h: i32,
+
+    fn total(g: ProbeGeo) i32 {
+        return g.rad_h + g.irr_h;
+    }
+
+    fn full(g: ProbeGeo) i32 {
+        return g.total() + g.occ_h;
+    }
+
+    fn of(d: Dims, ncas: u32) ProbeGeo {
+        const n = d.probeCount();
+        const count = n[0] * n[1] * n[2];
+        const rows = @divTrunc(count + tiles_per_row - 1, tiles_per_row);
+        const nc: i32 = @intCast(ncas);
+        return .{ .n = n, .count = count, .rows = rows, .w = @max(tiles_per_row * tile_rad, d.width()), .rad_h = nc * rows * tile_rad, .irr_h = nc * rows * tile_irr, .occ_h = nc * d.height() };
+    }
+};
+
+fn allocate(s: *Set, key: Key) void {
+    destroyAll(s);
+    s.key = key;
+    const d = key.dims;
+    const nc: i32 = @intCast(key.cascades);
+    const w = d.width();
+    const h = d.height();
+    s.vox_albedo = makeCleared(w, h * nc);
+    s.vox_normal = makeCleared(w, h * nc);
+    s.vox_emit = makeCleared(w, h * nc);
+    s.sdf = makeCleared(w, h * nc);
+    s.direct = makeCleared(w, h * nc);
+    s.light = makeCleared(w, h * nc);
+    s.jfa[0] = makeCleared(w, h);
+    s.jfa[1] = makeCleared(w, h);
+    const pg = ProbeGeo.of(d, key.cascades);
+    s.rad = makeCleared(pg.w, pg.rad_h);
+    s.place = makeCleared(tiles_per_row, nc * pg.rows);
+    s.probe = makeCleared(pg.w, pg.full());
+    s.ctl_stride = pg.rows * tiles_per_row;
+    s.ctl_img = sg.makeImage(.{ .usage = .{ .write_transient = true }, .width = tiles_per_row, .height = nc * pg.rows, .pixel_format = .RGBA8 });
+    s.ctl_view = sg.makeView(.{ .texture = .{ .image = s.ctl_img } });
+    s.ctl.resize(alloc, @intCast(s.ctl_stride * nc)) catch @panic("oom");
+    @memset(s.ctl.items, .{ 0, 0, 0, 0 });
+    if (s.lights_img.id == 0) {
+        s.lights_img = sg.makeImage(.{ .usage = .{ .write_transient = true }, .width = max_lights * 4, .height = 1, .pixel_format = .RGBA32F });
+        s.lights_view = sg.makeView(.{ .texture = .{ .image = s.lights_img } });
+    }
+    s.casc = @splat(.{});
+    s.table.clearRetainingCapacity();
+    s.dirty.clearRetainingCapacity();
+    s.light_hash = 0;
+    s.have_history = false;
+    s.allocated = true;
+}
+
+fn floorDiv(a: i32, b: i32) i32 {
+    return @divFloor(a, b);
+}
+
+fn cellSize(cell0: f32, c: usize) f32 {
+    return cell0 * @as(f32, @floatFromInt(@as(u32, 1) << @intCast(c)));
+}
+
+// ------------------------------------------------------------------------------ the statics
+
+/// Compares the statics with what the last frame voxelised; what changed marks its bounds dirty.
+fn trackStatics(s: *Set, statics: []const Static) void {
+    var it = s.table.valueIterator();
+    while (it.next()) |e| e.seen = false;
+    for (statics) |st| {
+        const a = assets.get(st.asset);
+        if (a.skinned()) continue;
+        const rows = st.world.rows3x4();
+        const bounds = a.model.bounds.transformed(st.world);
+        if (s.table.getPtr(st.id)) |e| {
+            if (e.asset == st.asset and e.effect == st.effect and std.mem.eql(f32, &e.rows, &rows)) {
+                e.seen = true;
+                continue;
+            }
+            s.dirty.append(alloc, e.bounds) catch @panic("oom");
+            s.dirty.append(alloc, bounds) catch @panic("oom");
+            e.* = .{ .asset = st.asset, .effect = st.effect, .rows = rows, .bounds = bounds, .seen = true };
+        } else {
+            s.dirty.append(alloc, bounds) catch @panic("oom");
+            s.table.put(alloc, st.id, .{ .asset = st.asset, .effect = st.effect, .rows = rows, .bounds = bounds, .seen = true }) catch @panic("oom");
+        }
+    }
+    var gone: std.ArrayList(u32) = .empty;
+    defer gone.deinit(alloc);
+    var it2 = s.table.iterator();
+    while (it2.next()) |kv| if (!kv.value_ptr.seen) {
+        s.dirty.append(alloc, kv.value_ptr.bounds) catch @panic("oom");
+        gone.append(alloc, kv.key_ptr.*) catch @panic("oom");
+    };
+    for (gone.items) |k| _ = s.table.remove(k);
+    if (s.dirty.items.len > 64) {
+        var u = s.dirty.items[0];
+        for (s.dirty.items[1..]) |b| {
+            u.min = u.min.min(b.min);
+            u.max = u.max.max(b.max);
+        }
+        s.dirty.clearRetainingCapacity();
+        s.dirty.append(alloc, u) catch @panic("oom");
+    }
+}
+
+fn addBox(c: *Cascade, b: Box) void {
+    if (c.n_boxes < c.boxes.len) {
+        c.boxes[c.n_boxes] = b;
+        c.n_boxes += 1;
+        return;
+    }
+    const last = &c.boxes[c.boxes.len - 1];
+    for (0..3) |i| {
+        last.lo[i] = @min(last.lo[i], b.lo[i]);
+        last.hi[i] = @max(last.hi[i], b.hi[i]);
+    }
+}
+
+/// The cells of cascade `c` (cell size `cs`) the world box `b` touches, a cell more around it, within the grid.
+fn boxOf(c: *const Cascade, d: Dims, cs: f32, b: Aabb) ?Box {
+    const dd = [3]i32{ d.x, d.y, d.z };
+    const lo_w = [3]f32{ b.min.x, b.min.y, b.min.z };
+    const hi_w = [3]f32{ b.max.x, b.max.y, b.max.z };
+    var out: Box = undefined;
+    for (0..3) |i| {
+        const lo = @as(i32, @intFromFloat(@floor(lo_w[i] / cs))) - 1;
+        const hi = @as(i32, @intFromFloat(@floor(hi_w[i] / cs))) + 2;
+        out.lo[i] = @max(lo, c.origin[i]);
+        out.hi[i] = @min(hi, c.origin[i] + dd[i]);
+        if (out.hi[i] <= out.lo[i]) return null;
+    }
+    return out;
+}
+
+/// Moves the grid of cascade `ci` after the camera and lists the boxes of cells that need voxels.
+fn scroll(s: *Set, ci: usize, cam: Vec3, cs: f32, d: Dims, force_full: bool) void {
+    const c = &s.casc[ci];
+    c.n_boxes = 0;
+    c.scrolled = false;
+    c.changed = false;
+    const dd = [3]i32{ d.x, d.y, d.z };
+    const camc = [3]f32{ cam.x, cam.y, cam.z };
+    var target: [3]i32 = undefined;
+    for (0..3) |i| target[i] = @as(i32, @intFromFloat(@floor(camc[i] / cs))) - @divTrunc(dd[i], 2);
+    var full = force_full or !c.valid;
+    var next = c.origin;
+    if (!c.valid) {
+        for (0..3) |i| next[i] = floorDiv(target[i], probe_spacing) * probe_spacing;
+    } else {
+        for (0..3) |i| {
+            const diff = target[i] - c.origin[i];
+            if (@abs(diff) > scroll_slack) next[i] = c.origin[i] + floorDiv(diff + @divTrunc(probe_spacing, 2), probe_spacing) * probe_spacing;
+        }
+    }
+    const old = c.origin;
+    c.origin = next;
+    if (!full) {
+        for (0..3) |i| if (@abs(next[i] - old[i]) >= dd[i]) {
+            full = true;
+        };
+    }
+    if (full) {
+        c.valid = true;
+        c.warm = true;
+        c.scrolled = true;
+        c.changed = true;
+        c.valid_probes = false;
+        addBox(c, .{ .lo = next, .hi = .{ next[0] + d.x, next[1] + d.y, next[2] + d.z } });
+        return;
+    }
+    // The slab each moved axis uncovered.
+    for (0..3) |i| {
+        if (next[i] == old[i]) continue;
+        var b = Box{ .lo = next, .hi = .{ next[0] + d.x, next[1] + d.y, next[2] + d.z } };
+        if (next[i] > old[i]) {
+            b.lo[i] = old[i] + dd[i];
+            b.hi[i] = next[i] + dd[i];
+        } else {
+            b.lo[i] = next[i];
+            b.hi[i] = old[i];
+        }
+        addBox(c, b);
+        c.scrolled = true;
+    }
+    for (s.dirty.items) |bb| if (boxOf(c, d, cs, bb)) |b| {
+        addBox(c, b);
+        c.changed = true;
+    };
+}
+
+/// Appends the world space triangles of the statics that touch `region` to `s.tri_data`, in the layout the
+/// voxeliser reads (see `sdfgi.glsl`). Returns how many.
+fn gatherTriangles(s: *Set, statics: []const Static, region: Aabb, look: LookFn) u32 {
+    const first = s.tri_data.items.len;
+    for (statics) |st| {
+        const a = assets.get(st.asset);
+        if (a.skinned()) continue;
+        const wb = a.model.bounds.transformed(st.world);
+        if (wb.max.x < region.min.x or wb.min.x > region.max.x) continue;
+        if (wb.max.y < region.min.y or wb.min.y > region.max.y) continue;
+        if (wb.max.z < region.min.z or wb.min.z > region.max.z) continue;
+        for (a.model.instances) |inst| {
+            const mesh = &a.model.meshes[inst.mesh];
+            const gpu_mesh = &a.meshes[inst.mesh];
+            const mat = st.world.mul(inst.offset);
+            const flip = det3(mat) < 0;
+            for (mesh.primitives, 0..) |prim, pi| {
+                if (pi >= gpu_mesh.prims.len) continue;
+                const gp = &gpu_mesh.prims[pi];
+                if (gp.blend) continue;
+                const lk = look(st.effect, gp);
+                var t: u32 = 0;
+                while (t + 2 < prim.index_count) : (t += 3) {
+                    const ia = mesh.indices[prim.first_index + t];
+                    const ib = mesh.indices[prim.first_index + t + (if (flip) @as(u32, 2) else 1)];
+                    const ic = mesh.indices[prim.first_index + t + (if (flip) @as(u32, 1) else 2)];
+                    const p0 = mat.transformPoint(vecOf(mesh.vertices[ia].pos));
+                    const p1 = mat.transformPoint(vecOf(mesh.vertices[ib].pos));
+                    const p2 = mat.transformPoint(vecOf(mesh.vertices[ic].pos));
+                    const lo = p0.min(p1).min(p2);
+                    const hi = p0.max(p1).max(p2);
+                    if (hi.x < region.min.x or lo.x > region.max.x or hi.y < region.min.y or lo.y > region.max.y or hi.z < region.min.z or lo.z > region.max.z) continue;
+                    if (s.tri_data.items.len - first >= max_tris) {
+                        if (!s.warned_tris) {
+                            s.warned_tris = true;
+                            std.debug.print("sdfgi: more than {d} triangles in the cells to fill, the rest are left out\n", .{max_tris});
+                        }
+                        return @intCast(s.tri_data.items.len - first);
+                    }
+                    s.tri_data.append(alloc, .{
+                        p0.x,        p0.y,        p0.z,        lk.albedo[0],
+                        p1.x,        p1.y,        p1.z,        lk.albedo[1],
+                        p2.x,        p2.y,        p2.z,        lk.albedo[2],
+                        lk.emission[0], lk.emission[1], lk.emission[2], 0,
+                    }) catch @panic("oom");
+                }
+            }
+        }
+    }
+    return @intCast(s.tri_data.items.len - first);
+}
+
+fn vecOf(p: [3]f32) Vec3 {
+    return Vec3.v(p[0], p[1], p[2]);
+}
+
+fn det3(a: Mat4) f32 {
+    const x = a.axis(0);
+    const y = a.axis(1);
+    const z = a.axis(2);
+    return x.x * (y.y * z.z - y.z * z.y) - x.y * (y.x * z.z - y.z * z.x) + x.z * (y.x * z.y - y.y * z.x);
+}
+
+// ------------------------------------------------------------------------------ the frame
+
+fn fillBoxes(p: *GiParams, c: *const Cascade) void {
+    for (0..8) |i| {
+        if (i < c.n_boxes) {
+            p.box_lo[i] = .{ @floatFromInt(c.boxes[i].lo[0]), @floatFromInt(c.boxes[i].lo[1]), @floatFromInt(c.boxes[i].lo[2]), 0 };
+            p.box_hi[i] = .{ @floatFromInt(c.boxes[i].hi[0]), @floatFromInt(c.boxes[i].hi[1]), @floatFromInt(c.boxes[i].hi[2]), 0 };
+        } else {
+            p.box_lo[i] = @splat(0);
+            p.box_hi[i] = @splat(0);
+        }
+    }
+    p.job[3] = @floatFromInt(c.n_boxes);
+}
+
+fn passFor(pipe: sg.Pipeline, bind: sg.Bindings, p: *const GiParams, gx: i32, gy: i32, gz: i32) void {
+    sg.beginPass(.{ .compute = true });
+    sg.applyPipeline(pipe);
+    sg.applyBindings(bind);
+    sg.applyUniforms(shd.UB_gi_params, sg.asRange(p));
+    sg.dispatch(@intCast(gx), @intCast(gy), @intCast(gz));
+    sg.endPass();
+}
+
+fn groups(n: i32) i32 {
+    return @divTrunc(n + 7, 8);
+}
+
+fn passCombine(s: *Set, p: *const GiParams, d: Dims, nc: i32) void {
+    var bind = sg.Bindings{};
+    bind.views[shd.VIEW_c_albedo] = s.vox_albedo.tex;
+    bind.views[shd.VIEW_c_normal] = s.vox_normal.tex;
+    bind.views[shd.VIEW_c_direct] = s.direct.tex;
+    bind.views[shd.VIEW_c_probe] = s.probe.tex;
+    bind.views[shd.VIEW_c_out] = s.light.store;
+    bind.samplers[shd.SMP_c_fetch] = smp_fetch;
+    bind.samplers[shd.SMP_c_lin] = smp_linear;
+    passFor(pipe_combine, bind, p, groups(d.x), groups(d.y), d.z * nc);
+}
+
+fn passTrace(s: *Set, p: *const GiParams, pg: ProbeGeo, sky: Sky) void {
+    var bind = sg.Bindings{};
+    bind.views[shd.VIEW_t_sdf] = s.sdf.tex;
+    bind.views[shd.VIEW_t_light] = s.light.tex;
+    bind.views[shd.VIEW_t_hist] = s.probe.tex;
+    bind.views[shd.VIEW_t_ctl] = s.ctl_view;
+    bind.views[shd.VIEW_t_env] = if (sky.view.id != 0) sky.view else dummy_view;
+    bind.views[shd.VIEW_t_normal] = s.vox_normal.tex;
+    bind.views[shd.VIEW_t_place] = s.place.tex;
+    bind.views[shd.VIEW_t_out] = s.rad.store;
+    bind.samplers[shd.SMP_t_fetch] = smp_fetch;
+    bind.samplers[shd.SMP_t_env_smp] = if (sky.sampler.id != 0) sky.sampler else smp_linear;
+    passFor(pipe_trace, bind, p, groups(pg.w), groups(pg.rad_h), 1);
+}
+
+fn passIrradiance(s: *Set, p: *const GiParams, pg: ProbeGeo) void {
+    var bind = sg.Bindings{};
+    bind.views[shd.VIEW_r_rad] = s.rad.tex;
+    bind.views[shd.VIEW_r_ctl] = s.ctl_view;
+    bind.views[shd.VIEW_r_out] = s.probe.store;
+    bind.samplers[shd.SMP_r_fetch] = smp_fetch;
+    passFor(pipe_irradiance, bind, p, groups(pg.w), groups(pg.total()), 1);
+}
+
+/// Runs the passes for one view. Returns false (and leaves the view without SDFGI) for a camera or settings the
+/// grids cannot follow.
+pub fn run(r: Run) bool {
+    const e = r.env;
+    const s = &sets[r.set];
+    const ncas: u32 = std.math.clamp(e.sdfgi_cascades, 1, max_cascades);
+    const cell0 = std.math.clamp(e.sdfgi_min_cell_size, 0.02, 8);
+    const d = Dims.of(e.sdfgi_y_scale);
+    const key = Key{ .cascades = ncas, .dims = d, .cell_bits = @bitCast(cell0) };
+    if (!s.allocated or !std.meta.eql(s.key, key)) allocate(s, key);
+    const nc: i32 = @intCast(ncas);
+
+    const fresh_start = !s.have_history;
+    const reset = fresh_start or s.prev_epoch != r.epoch or s.prev_cuts != r.cuts;
+    s.prev_epoch = r.epoch;
+    s.prev_cuts = r.cuts;
+    s.frame_no +%= 1;
+
+    s.dirty.clearRetainingCapacity();
+    trackStatics(s, r.statics);
+    s.tri_data.clearRetainingCapacity();
+
+    var p = std.mem.zeroes(GiParams);
+    const pg = ProbeGeo.of(d, ncas);
+    p.dims = .{ @floatFromInt(d.x), @floatFromInt(d.y), @floatFromInt(d.z), @floatFromInt(ncas) };
+    p.atlas = .{ @floatFromInt(d.cols()), @floatFromInt(d.slabRows()), @floatFromInt(d.height()), 0 };
+    p.probes = .{ @floatFromInt(pg.n[0]), @floatFromInt(pg.n[1]), @floatFromInt(pg.n[2]), probe_spacing };
+    p.patlas = .{ tiles_per_row, @floatFromInt(pg.rows), tile_rad, tile_irr };
+    p.pdim = .{ @floatFromInt(pg.w), @floatFromInt(pg.total()), @floatFromInt(pg.rad_h), @floatFromInt(pg.full()) };
+
+    // Grids and the boxes of cells that need voxels.
+    var any_job = false;
+    var region: [max_cascades]Aabb = undefined;
+    for (0..ncas) |ci| {
+        const cs = cellSize(cell0, ci);
+        const c = &s.casc[ci];
+        if (fresh_start) {
+            c.valid = false;
+            c.valid_probes = false;
+        }
+        if (reset) c.warm = true;
+        scroll(s, ci, r.cam_pos, cs, d, false);
+        c.tri_count = 0;
+        if (c.n_boxes > 0) {
+            any_job = true;
+            var lo = c.boxes[0].lo;
+            var hi = c.boxes[0].hi;
+            for (c.boxes[1..c.n_boxes]) |b| for (0..3) |i| {
+                lo[i] = @min(lo[i], b.lo[i]);
+                hi[i] = @max(hi[i], b.hi[i]);
+            };
+            region[ci] = .{
+                .min = Vec3.v(@as(f32, @floatFromInt(lo[0])) * cs, @as(f32, @floatFromInt(lo[1])) * cs, @as(f32, @floatFromInt(lo[2])) * cs),
+                .max = Vec3.v(@as(f32, @floatFromInt(hi[0])) * cs, @as(f32, @floatFromInt(hi[1])) * cs, @as(f32, @floatFromInt(hi[2])) * cs),
+            };
+            c.tri_first = @intCast(s.tri_data.items.len);
+            c.tri_count = gatherTriangles(s, r.statics, region[ci], r.look);
+        }
+        c.relit = c.n_boxes > 0;
+    }
+
+    // The triangles go up in one piece.
+    if (s.tri_data.items.len > 0) {
+        const total: u32 = @intCast(s.tri_data.items.len);
+        const rows: u32 = (total * 4 + tri_w - 1) / tri_w;
+        if (rows > s.tri_rows) {
+            if (s.tri_img.id != 0) {
+                sg.destroyView(s.tri_view);
+                sg.destroyImage(s.tri_img);
+            }
+            var cap: u32 = 16;
+            while (cap < rows) cap *= 2;
+            s.tri_img = sg.makeImage(.{ .usage = .{ .write_transient = true }, .width = tri_w, .height = @intCast(cap), .pixel_format = .RGBA32F });
+            s.tri_view = sg.makeView(.{ .texture = .{ .image = s.tri_img } });
+            s.tri_rows = cap;
+        }
+        const pad: usize = @as(usize, rows) * (tri_w / 4) - s.tri_data.items.len;
+        s.tri_data.appendNTimes(alloc, @as([16]f32, @splat(0)), pad) catch @panic("oom");
+        sg.writeImageTransient(.{
+            .src = .{ .data = .{ .ptr = s.tri_data.items.ptr, .size = s.tri_data.items.len * 64 }, .bytes_per_row = tri_w * 16 },
+            .dst = .{ .image = s.tri_img },
+            .size = .{ .width = tri_w, .height = @intCast(rows), .num_slices = 1 },
+        });
+    }
+
+    // Cascade table for every pass.
+    for (0..ncas) |ci| {
+        const c = &s.casc[ci];
+        const cs = cellSize(cell0, ci);
+        p.cas[ci] = .{ @floatFromInt(c.origin[0]), @floatFromInt(c.origin[1]), @floatFromInt(c.origin[2]), cs };
+        const pk = [3]i32{ @divExact(c.origin[0], probe_spacing), @divExact(c.origin[1], probe_spacing), @divExact(c.origin[2], probe_spacing) };
+        p.casp[ci] = .{ @floatFromInt(pk[0]), @floatFromInt(pk[1]), @floatFromInt(pk[2]), 0 };
+    }
+
+    // A reset drops what the probes know, not the visibility of the cells; the next trace starts from the direct light alone.
+    if (reset) {
+        clearImg(s.rad, .{ 0, 0, 0, 0 });
+        clearRows(s.probe, .{ 0, 0, 0, 0 }, pg.total());
+    }
+
+    // Voxels and distance fields of the cascades that changed.
+    if (any_job) for (0..ncas) |ci| {
+        const c = &s.casc[ci];
+        if (c.n_boxes == 0) continue;
+        fillBoxes(&p, c);
+        p.job[0] = @floatFromInt(ci);
+        {
+            var bind = sg.Bindings{};
+            bind.views[shd.VIEW_vc_albedo] = s.vox_albedo.store;
+            bind.views[shd.VIEW_vc_normal] = s.vox_normal.store;
+            bind.views[shd.VIEW_vc_emit] = s.vox_emit.store;
+            passFor(pipe_voxel_clear, bind, &p, groups(d.x), groups(d.y), d.z);
+        }
+        if (c.tri_count > 0) {
+            p.job[1] = @floatFromInt(c.tri_count);
+            p.job[2] = @floatFromInt(c.tri_first);
+            const g = (c.tri_count + 63) / 64;
+            var bind = sg.Bindings{};
+            bind.views[shd.VIEW_tri_tex] = s.tri_view;
+            bind.views[shd.VIEW_vx_albedo] = s.vox_albedo.store;
+            bind.views[shd.VIEW_vx_normal] = s.vox_normal.store;
+            bind.views[shd.VIEW_vx_emit] = s.vox_emit.store;
+            bind.samplers[shd.SMP_vx_fetch] = smp_fetch;
+            passFor(pipe_voxel, bind, &p, @intCast(@min(g, 4096)), @intCast((g + 4095) / 4096), 1);
+        }
+        {
+            var bind = sg.Bindings{};
+            bind.views[shd.VIEW_ji_vox] = s.vox_albedo.tex;
+            bind.views[shd.VIEW_ji_seed] = s.jfa[0].store;
+            bind.samplers[shd.SMP_ji_fetch] = smp_fetch;
+            passFor(pipe_jfa_init, bind, &p, groups(d.x), groups(d.y), d.z);
+        }
+        var cur: u1 = 0;
+        var step: i32 = 1;
+        while (step * 2 < @max(d.x, @max(d.y, d.z))) step *= 2;
+        var extra = true;
+        while (step >= 1) {
+            p.step_a[0] = @floatFromInt(step);
+            var bind = sg.Bindings{};
+            bind.views[shd.VIEW_js_in] = s.jfa[cur].tex;
+            bind.views[shd.VIEW_js_out] = s.jfa[cur ^ 1].store;
+            bind.samplers[shd.SMP_js_fetch] = smp_fetch;
+            passFor(pipe_jfa_step, bind, &p, groups(d.x), groups(d.y), d.z);
+            cur ^= 1;
+            if (step == 1 and extra) {
+                extra = false;
+                continue;
+            }
+            step = @divTrunc(step, 2);
+        }
+        {
+            var bind = sg.Bindings{};
+            bind.views[shd.VIEW_jf_in] = s.jfa[cur].tex;
+            bind.views[shd.VIEW_jf_sdf] = s.sdf.store;
+            bind.samplers[shd.SMP_jf_fetch] = smp_fetch;
+            passFor(pipe_jfa_final, bind, &p, groups(d.x), groups(d.y), d.z);
+        }
+        {
+            var bind = sg.Bindings{};
+            bind.views[shd.VIEW_pl_sdf] = s.sdf.tex;
+            bind.views[shd.VIEW_pl_out] = s.place.store;
+            bind.samplers[shd.SMP_pl_fetch] = smp_fetch;
+            passFor(pipe_place, bind, &p, groups(tiles_per_row), groups(pg.rows), 1);
+        }
+        {
+            var bind = sg.Bindings{};
+            bind.views[shd.VIEW_o_sdf] = s.sdf.tex;
+            bind.views[shd.VIEW_o_place] = s.place.tex;
+            bind.views[shd.VIEW_o_out] = s.probe.store;
+            bind.samplers[shd.SMP_o_fetch] = smp_fetch;
+            passFor(pipe_occlusion, bind, &p, groups(d.x), groups(d.y), d.z);
+        }
+    };
+    p.job = @splat(0);
+    p.box_lo = @splat(@splat(0));
+    p.box_hi = @splat(@splat(0));
+    p.step_a = @splat(0);
+
+    // Which cascades are lit again: those that changed, and all of them when the lights did.
+    var lights_buf: [max_lights * 4][4]f32 = undefined;
+    @memset(std.mem.sliceAsBytes(&lights_buf), 0);
+    const n_lights = @min(r.lights.len, max_lights);
+    for (r.lights[0..n_lights], 0..) |l, i| {
+        lights_buf[i * 4] = l.pos_range;
+        lights_buf[i * 4 + 1] = l.color_kind;
+        lights_buf[i * 4 + 2] = l.dir_cos_outer;
+        lights_buf[i * 4 + 3] = l.cos_inner_shadow;
+    }
+    var hasher = std.hash.Wyhash.init(0);
+    hasher.update(std.mem.sliceAsBytes(lights_buf[0 .. n_lights * 4]));
+    const sun_on = r.sun_dir != null;
+    const sd = r.sun_dir orelse Vec3.v(0, 1, 0);
+    hasher.update(std.mem.asBytes(&[_]f32{ sd.x, sd.y, sd.z, r.sun_color[0], r.sun_color[1], r.sun_color[2], @floatFromInt(@intFromBool(sun_on)) }));
+    hasher.update(std.mem.asBytes(&[_]f32{ r.sky.scale, r.sky.top_mip, r.sky.color[0], r.sky.color[1], r.sky.color[2], @floatFromInt(r.sky.mode), e.sdfgi_bounce_feedback, @floatFromInt(@intFromBool(e.sdfgi_read_sky_light)) }));
+    const hash = hasher.final();
+    const lights_changed = hash != s.light_hash or reset;
+    s.light_hash = hash;
+    // The sun, the lights and the sky of the first frames of a scene are not final yet (a sun that has not got its
+    // direction, a sky still being filtered): a change in the frames right after a warm-up is part of the start.
+    s.warm_age +|= 1;
+    if (lights_changed and !reset and s.warm_age <= warm_grace) {
+        for (0..ncas) |ci| {
+            s.casc[ci].warm = true;
+            s.casc[ci].valid_probes = false;
+        }
+    }
+    // A box of cells to fill resets the probes of the cascades it is in, no others.
+    for (0..ncas) |ci| {
+        const c = &s.casc[ci];
+        if (lights_changed or c.changed) {
+            c.sweeps = 0;
+        }
+        // A slab of new cells only brings new probes, which the rounds below settle in this frame: the others stay.
+        c.active = c.sweeps < settle_sweeps or c.warm or c.scrolled;
+    }
+    var any_relit = false;
+    var any_active = false;
+    for (0..ncas) |ci| {
+        const c = &s.casc[ci];
+        if (lights_changed) c.relit = true;
+        p.casp[ci][3] = if (c.relit) 1 else 0;
+        const k = c.sweeps -| (settle_sweeps - anneal_sweeps);
+        p.casq[ci] = .{ if (c.active) 1 else 0, if (k == 0) blend else @max(1.0 / (@as(f32, @floatFromInt(k)) + 1.0 / blend), 0.02), 1, @floatFromInt(k) };
+        any_relit = any_relit or c.relit;
+        any_active = any_active or c.active;
+    }
+
+    const extent0 = cellSize(cell0, ncas - 1) * @as(f32, @floatFromInt(d.x));
+    p.sun_dir = .{ sd.x, sd.y, sd.z, if (sun_on) 1 else 0 };
+    p.sun_col = .{ r.sun_color[0], r.sun_color[1], r.sun_color[2], 12 };
+    p.lights_n = .{ @floatFromInt(n_lights), 0, extent0, 1.25 };
+    p.env_a = .{ @floatFromInt(r.sky.mode), r.sky.scale, r.sky.top_mip, r.sky.top_mip * 0.6 };
+    p.env_col = .{ r.sky.color[0], r.sky.color[1], r.sky.color[2], 0 };
+    p.amb_sky = .{ r.sky.ambient_sky[0], r.sky.ambient_sky[1], r.sky.ambient_sky[2], 0 };
+    p.amb_gnd = .{ r.sky.ambient_ground[0], r.sky.ambient_ground[1], r.sky.ambient_ground[2], 0 };
+    const feedback = std.math.clamp(e.sdfgi_bounce_feedback, 0, 4);
+    p.cfg = .{ feedback, 0, @floatFromInt(s.frame_no), if (e.sdfgi_read_sky_light) 1 else 0 };
+    p.step_a = .{ 0, 0, 0, if (e.sdfgi_use_occlusion) 1 else 0 };
+
+    if (any_active) {
+        if (any_relit) {
+            sg.writeImageTransient(.{
+                .src = .{ .data = .{ .ptr = &lights_buf, .size = @sizeOf(@TypeOf(lights_buf)) }, .bytes_per_row = max_lights * 4 * 16 },
+                .dst = .{ .image = s.lights_img },
+                .size = .{ .width = max_lights * 4, .height = 1, .num_slices = 1 },
+            });
+            var bind = sg.Bindings{};
+            bind.views[shd.VIEW_d_albedo] = s.vox_albedo.tex;
+            bind.views[shd.VIEW_d_normal] = s.vox_normal.tex;
+            bind.views[shd.VIEW_d_emit] = s.vox_emit.tex;
+            bind.views[shd.VIEW_d_sdf] = s.sdf.tex;
+            bind.views[shd.VIEW_d_lights] = s.lights_view;
+            bind.views[shd.VIEW_d_out] = s.direct.store;
+            bind.samplers[shd.SMP_d_fetch] = smp_fetch;
+            passFor(pipe_direct, bind, &p, groups(d.x), groups(d.y), d.z * nc);
+        }
+
+
+        if (any_relit or feedback > 0) passCombine(s, &p, d, nc);
+
+        // Which probes are traced this frame.
+        if (reset) s.reset_probes = true;
+        const budget: u32 = std.math.clamp(e.sdfgi_probe_updates, 8, @as(u32, @intCast(pg.count)));
+        const count: u32 = @intCast(pg.count);
+        for (0..ncas) |ci| {
+            const c = &s.casc[ci];
+            const first = ci * @as(usize, @intCast(s.ctl_stride));
+            const slot = s.ctl.items[first..][0..count];
+            @memset(slot, .{ 0, 0, 0, 0 });
+            const new_origin = [3]i32{ @divExact(c.origin[0], probe_spacing), @divExact(c.origin[1], probe_spacing), @divExact(c.origin[2], probe_spacing) };
+            if (!c.active) {
+                c.probe_origin = new_origin;
+                continue;
+            }
+            var picked: u32 = 0;
+            if (s.reset_probes or !c.valid_probes) {
+                for (slot) |*t| t.* = .{ 255, 255, 0, 0 };
+                picked = count;
+            } else {
+                for (slot, 0..) |*t, pid| {
+                    const ti = [3]i32{ @intCast(pid % @as(usize, @intCast(pg.n[0]))), @intCast((pid / @as(usize, @intCast(pg.n[0]))) % @as(usize, @intCast(pg.n[1]))), @intCast(pid / @as(usize, @intCast(pg.n[0] * pg.n[1]))) };
+                    var changed = false;
+                    for (0..3) |i| {
+                        const kn = new_origin[i] + @mod(ti[i] - new_origin[i], pg.n[i]);
+                        const ko = c.probe_origin[i] + @mod(ti[i] - c.probe_origin[i], pg.n[i]);
+                        if (kn != ko) changed = true;
+                    }
+                    if (changed) {
+                        t.* = .{ 255, 255, 0, 0 };
+                        picked += 1;
+                    }
+                }
+                var guard: u32 = 0;
+                while (picked < budget and guard < count and c.sweeps < settle_sweeps) : (guard += 1) {
+                    const pid = c.probe_next % count;
+                    c.probe_next = pid + 1;
+                    if (c.probe_next >= count) {
+                        c.probe_next = 0;
+                        c.sweeps +|= 1;
+                    }
+                    if (slot[pid][0] == 0) {
+                        slot[pid] = .{ 255, 0, 0, 0 };
+                        picked += 1;
+                    }
+                }
+            }
+            c.probe_origin = new_origin;
+            c.valid_probes = true;
+        }
+        s.reset_probes = false;
+        sg.writeImageTransient(.{
+            .src = .{ .data = .{ .ptr = s.ctl.items.ptr, .size = s.ctl.items.len * 4 }, .bytes_per_row = tiles_per_row * 4 },
+            .dst = .{ .image = s.ctl_img },
+            .size = .{ .width = tiles_per_row, .height = nc * pg.rows, .num_slices = 1 },
+        });
+        passTrace(s, &p, pg, r.sky);
+        passIrradiance(s, &p, pg);
+
+        // Cascades that start from nothing run more rounds of bounce, trace and integration right now, the first
+        // half taking half of each result and the rest averaging, so that what is shown from this frame is the
+        // settled light and not the climb to it.
+        var warm_n: u32 = 0;
+        // Only cascades that start from nothing need the bounce between the rounds: new probes of a slab take the light
+        // the voxels already have.
+        var any_warm = false;
+        for (0..ncas) |ci| any_warm = any_warm or s.casc[ci].warm;
+        for (0..ncas) |ci| if (s.casc[ci].warm or s.casc[ci].scrolled) {
+            warm_n = std.math.clamp(e.sdfgi_warmup_sweeps, 0, 64);
+        };
+        // New probes of a slab only average their own traces, which takes a few rounds.
+        if (!any_warm) warm_n = @min(warm_n, scroll_warm_rounds);
+        var it: u32 = 1;
+        while (it < warm_n) : (it += 1) {
+            const half = warm_n / 2;
+            const share: f32 = if (it < half) warm_blend else 1.0 / @as(f32, @floatFromInt(it - half + 2));
+            const jitter: f32 = if (it < half) 0 else @floatFromInt(it - half + 1);
+            for (0..ncas) |ci| p.casq[ci] = .{ if (s.casc[ci].warm or s.casc[ci].scrolled) 1 else 0, share, 0, jitter };
+            if (feedback > 0 and any_warm) passCombine(s, &p, d, nc);
+            passTrace(s, &p, pg, r.sky);
+            passIrradiance(s, &p, pg);
+        }
+        for (0..ncas) |ci| {
+            const c = &s.casc[ci];
+            if (c.warm) {
+                s.warm_age = 0;
+                c.warm = false;
+                // The warm-up averaged: nothing is left to settle.
+                if (warm_n > 0) c.sweeps = settle_sweeps;
+            }
+        }
+    }
+
+    s.look = .{
+        .view = s.probe.tex,
+        .f = .{ @floatFromInt(d.x), @floatFromInt(d.y), @floatFromInt(d.z), @floatFromInt(d.cols()) },
+        .g = .{ @floatFromInt(pg.total()), @floatFromInt(d.height()), 0, 0 },
+        .a = .{ 1, @max(e.sdfgi_energy, 0), @max(e.sdfgi_normal_bias, 0), 0 },
+        .b = .{ @floatFromInt(ncas), if (e.sdfgi_use_occlusion) 1 else 0, 0, 0 },
+        .c = .{ tiles_per_row, @floatFromInt(pg.rows), tile_rad, tile_irr },
+        .d = .{ @floatFromInt(pg.w), @floatFromInt(pg.full()), @floatFromInt(pg.rad_h), 0 },
+        .e = .{ @floatFromInt(pg.n[0]), @floatFromInt(pg.n[1]), @floatFromInt(pg.n[2]), probe_spacing },
+        .cas = @splat(@splat(0)),
+    };
+    for (0..ncas) |ci| {
+        const c = &s.casc[ci];
+        s.look.cas[ci] = .{ @floatFromInt(@divExact(c.origin[0], probe_spacing)), @floatFromInt(@divExact(c.origin[1], probe_spacing)), @floatFromInt(@divExact(c.origin[2], probe_spacing)), cellSize(cell0, ci) };
+    }
+    s.have_history = true;
+    s.ready = true;
+    return true;
+}
+
+/// Frees the pipelines (shutdown, tests). Pipelines also go when shaders reload.
+pub fn invalidatePipelines() void {
+    for ([_]*sg.Pipeline{ &pipe_voxel_clear, &pipe_voxel, &pipe_jfa_init, &pipe_jfa_step, &pipe_jfa_final, &pipe_place, &pipe_occlusion, &pipe_direct, &pipe_combine, &pipe_trace, &pipe_irradiance, &pipe_clear }) |p| {
+        if (p.id != 0) sg.destroyPipeline(p.*);
+        p.* = .{};
+    }
+}
+
+pub fn shutdown() void {
+    invalidatePipelines();
+    for (&sets) |*s| {
+        destroyAll(s);
+        if (s.tri_img.id != 0) {
+            sg.destroyView(s.tri_view);
+            sg.destroyImage(s.tri_img);
+        }
+        if (s.lights_img.id != 0) {
+            sg.destroyView(s.lights_view);
+            sg.destroyImage(s.lights_img);
+        }
+        s.ctl.deinit(alloc);
+        s.table.deinit(alloc);
+        s.dirty.deinit(alloc);
+        s.tri_data.deinit(alloc);
+        s.* = .{};
+    }
+    if (smp_fetch.id != 0) {
+        sg.destroySampler(smp_fetch);
+        sg.destroySampler(smp_linear);
+        sg.destroyView(dummy_view);
+        sg.destroyImage(dummy);
+    }
+    smp_fetch = .{};
+    smp_linear = .{};
+    dummy = .{};
+    dummy_view = .{};
+}

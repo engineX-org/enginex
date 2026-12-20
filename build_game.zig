@@ -311,6 +311,7 @@ const shaders = [_]Shader{
     .{ .name = "envfilter", .three_d = true },
     .{ .name = "cluster", .three_d = true, .compute = true },
     .{ .name = "volfog", .three_d = true, .compute = true },
+    .{ .name = "sdfgi", .three_d = true, .compute = true },
 };
 
 fn shdcDependency(sh: *Flags, sokol_dep: *Build.Dependency) *Build.Dependency {

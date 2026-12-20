@@ -597,6 +597,31 @@ pub fn build(b: *std.Build) !void {
         }
     }
 
+    // Needs a window and a GPU: with SDFGI off, or the stage off, the picture is the one of the graph without the
+    // stage to the byte; the far wall of a closed room gets bounce light and the colour of a red wall that is out
+    // of the picture; more bounce feedback gives more light; a lamp lights the floor and the partition keeps its
+    // light from the far side; a cyan lamp above the picture shows in a satin floor; the picture does not pop while
+    // the cascades scroll; a dynamic crate changes nothing, a static one does and moves its light with it; a crate
+    // that is disabled is lit as without SDFGI; resetHistory and a camera cut drop what the probes know; a still
+    // camera sees a still picture and the ssil stage works on top. The first run takes the reference shot with the
+    // default graph, the second compares against it. Without compute shaders (OpenGL 4.1) the second run checks
+    // that the stage warns and the ambient light stays.
+    const test_hero3d_sdfgi = b.step("test-hero3d-sdfgi", "Rendered check of SDFGI (window and GPU)");
+    {
+        var prev_sdfgi: ?*std.Build.Step = null;
+        for ([_][]const u8{ "--sdfgi-ref", "--sdfgi-check" }) |flag| {
+            const r = b.addRunArtifact(hero3d.exe);
+            r.setCwd(b.path("."));
+            r.addArgs(&.{ flag, "--lockstep" });
+            if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+            r.has_side_effects = true;
+            r.expectExitCode(0);
+            if (prev_sdfgi) |p| r.step.dependOn(p);
+            prev_sdfgi = &r.step;
+            test_hero3d_sdfgi.dependOn(&r.step);
+        }
+    }
+
     // The `enginex` command line: `zig build init -- --2d my_game`, or `zig build install` and put
     // zig-out/bin on the PATH for `enginex init --2d my_game`.
     const cli = b.addExecutable(.{ .name = "enginex", .root_module = b.createModule(.{

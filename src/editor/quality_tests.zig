@@ -255,6 +255,40 @@ test "editor: the Quality section's Screen-space indirect lighting checkbox is g
     try std.testing.expect(!q.ssil(h));
 }
 
+test "editor: the Quality section's SDFGI checkbox is greyed until the stage is added, then switches it" {
+    if (!profile.has3d) return error.SkipZigTest;
+    const r = try Rig.open(hero3d_path, null);
+    defer r.close();
+    const h = &r.host;
+    const ui = &graph_panel.ui;
+    try std.testing.expect(ui.q_sdfgi[2] > 0);
+    try std.testing.expect(ui.q_sdfgi_add[2] > 0);
+    r.click(ui.q_sdfgi);
+    try std.testing.expect(!q.has(h, .sdfgi));
+    r.click(ui.q_sdfgi_add);
+    try std.testing.expect(q.has(h, .sdfgi));
+    try std.testing.expect(ui.q_sdfgi_add[2] == 0);
+    try std.testing.expect(!q.sdfgi(h));
+    r.click(ui.q_sdfgi);
+    try std.testing.expect(q.sdfgi(h));
+    r.click(ui.q_sdfgi);
+    try std.testing.expect(!q.sdfgi(h));
+}
+
+test "editor: without compute shaders the SDFGI checkbox stays greyed and cannot be added" {
+    if (!profile.has3d) return error.SkipZigTest;
+    const had = rg.plan.has_compute;
+    defer rg.plan.has_compute = had;
+    rg.plan.has_compute = false;
+    const r = try Rig.open(hero3d_path, null);
+    defer r.close();
+    const ui = &graph_panel.ui;
+    try std.testing.expect(ui.q_sdfgi[2] > 0);
+    try std.testing.expect(ui.q_sdfgi_add[2] == 0);
+    r.click(ui.q_sdfgi);
+    try std.testing.expect(!q.sdfgi(&r.host));
+}
+
 test "editor: a 2D game's Quality section offers FXAA only" {
     const src: [:0]const u8 =
         \\.{

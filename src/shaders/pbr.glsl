@@ -99,6 +99,14 @@ layout(binding=2) uniform sys_fs_frame {
     vec4 vf_b;             // x: how much of the fog the sky takes (see sky.glsl)
     vec4 vf_c;             // size of a slice in texels, slices across and down the volume image
     vec4 ssil_params;      // 1 when the indirect light of the ssil stage is bound, its intensity, 0, 0
+    vec4 gi_a;             // SDFGI: 1 when the probe image is bound, energy, normal bias in cells, 0
+    vec4 gi_b;             // cascades, 1 to test probes against surfaces, roughness where probe reflections start, where they are complete
+    vec4 gi_c;             // probe tiles per row, tile rows per cascade, radiance tile size, irradiance tile size
+    vec4 gi_d;             // size of the probe image, first row of its irradiance tiles, 0
+    vec4 gi_e;             // probes per cascade in x, y and z, spacing in cells
+    vec4 gi_f;             // cells of a cascade in x, y and z, cell columns of its slice atlas
+    vec4 gi_g;             // first row of the visibility of the cells in the probe image, rows of a cascade of it
+    vec4 gi_cas[8];        // per cascade: lattice of its first probe, metres per cell
 };
 layout(binding=3) uniform fs_material {
     vec4 base_color;       // @color
@@ -110,7 +118,7 @@ layout(binding=3) uniform fs_material {
     float occlusion;       // @range 0 1
 };
 layout(binding=4) uniform sys_fs_draw {
-    vec4 draw;             // alpha cutoff (<0: opaque), dim (0 none, 1 grey and dark), 0, 0
+    vec4 draw;             // alpha cutoff (<0: opaque), dim (0 none, 1 grey and dark), 1 to take SDFGI light, 0
 };
 
 layout(binding=0) uniform texture2D base_tex;
@@ -128,6 +136,7 @@ layout(binding=11) uniform texture2D sys_brdf_tex;
 layout(binding=12) uniform texture2D sys_ao_tex;
 layout(binding=13) uniform texture2D sys_vf_tex;
 layout(binding=14) uniform texture2D sys_ssil_tex;
+layout(binding=15) uniform texture2D sys_gi_tex;
 layout(binding=0) uniform sampler smp;
 layout(binding=1) uniform sampler sys_fetch_smp;
 layout(binding=2) uniform sampler sys_shadow_smp;
@@ -331,6 +340,191 @@ vec4 vf_lookup(vec2 uv, float depth) {
     return vec4(v.rgb * f, mix(1.0, v.a, f));
 }
 
+// SDFGI (see r3d/sdfgi.zig and sdfgi.glsl): the light of the probe image. A probe has an octahedral radiance tile
+// (the light seen along each direction, and the distance to what was seen in w) and an irradiance tile, in
+// the bands of one image. `gi_oct` is the position of a direction in the tile.
+vec2 gi_oct(vec3 d) {
+    vec3 m = d / (abs(d.x) + abs(d.y) + abs(d.z));
+    vec2 e = m.xy;
+    if (m.z < 0.0) e = (1.0 - abs(m.yx)) * vec2(m.x >= 0.0 ? 1.0 : -1.0, m.y >= 0.0 ? 1.0 : -1.0);
+    return e * 0.5 + 0.5;
+}
+
+vec4 gi_tex(vec2 px) {
+    return textureLod(sampler2D(sys_gi_tex, sys_vf_smp), px / gi_d.xy, 0.0);
+}
+
+int gi_pmod(int a, int n) {
+    return ((a % n) + n) % n;
+}
+
+// How much each of the 8 probes around `pb` sees it, from the visibility the cells around it store (one value for each
+// probe of the cube of the cell: see `cs_occlusion` in sdfgi.glsl), blended trilinearly between the cells that have
+// any. `k0` is the lattice of the probe at the low corner of the cube of the point.
+float gi_pick(vec4 a, vec4 b, int ch) {
+    int k = ch & 3;
+    return ch < 4 ? a[k] : b[k];
+}
+
+void gi_visibility(int c, vec3 pb, ivec3 k0, out float vis[8]) {
+    float cs = gi_cas[c].w;
+    int S = int(gi_e.w + 0.5);
+    ivec3 d = ivec3(gi_f.xyz + 0.5);
+    int cols = int(gi_f.w + 0.5);
+    vec3 qc = pb / cs - 0.5;
+    ivec3 c0 = ivec3(floor(qc));
+    vec3 fc = qc - vec3(c0);
+    // The two cells along each axis: where they are in the image, and whether the second is in the next cube over (the
+    // first is in the cube of the point).
+    ivec3 a0 = ivec3(gi_pmod(c0.x, d.x), gi_pmod(c0.y, d.y), gi_pmod(c0.z, d.z));
+    ivec3 a1 = ivec3(a0.x + 1 == d.x ? 0 : a0.x + 1, a0.y + 1 == d.y ? 0 : a0.y + 1, a0.z + 1 == d.z ? 0 : a0.z + 1);
+    ivec3 h0 = c0 - S / 2;
+    ivec3 m0 = ivec3(gi_pmod(h0.x, S), gi_pmod(h0.y, S), gi_pmod(h0.z, S));
+    ivec3 nxt = ivec3(m0.x + 1 == S ? 1 : 0, m0.y + 1 == S ? 1 : 0, m0.z + 1 == S ? 1 : 0);
+    int rows_c = int(gi_g.x + 0.5) + int(gi_g.y + 0.5) * c;
+    float acc[8];
+    float wacc[8];
+    for (int i = 0; i < 8; i++) {
+        acc[i] = 0.0;
+        wacc[i] = 0.0;
+    }
+    for (int j = 0; j < 8; j++) {
+        bool hx = (j & 1) == 1;
+        bool hy = ((j >> 1) & 1) == 1;
+        bool hz = (j >> 2) == 1;
+        float cw = (hx ? fc.x : 1.0 - fc.x) * (hy ? fc.y : 1.0 - fc.y) * (hz ? fc.z : 1.0 - fc.z);
+        ivec3 a = ivec3(hx ? a1.x : a0.x, hy ? a1.y : a0.y, hz ? a1.z : a0.z);
+        ivec2 px = ivec2(a.x + (a.z % cols) * d.x, a.y + (a.z / cols) * d.y + rows_c);
+        vec4 t = texelFetch(sampler2D(sys_gi_tex, sys_vf_smp), px, 0);
+        vec4 oa = vec4(floor(t.x / 32.0), t.x - 32.0 * floor(t.x / 32.0), floor(t.y / 32.0), t.y - 32.0 * floor(t.y / 32.0)) / 31.0;
+        vec4 ob = vec4(floor(t.z / 32.0), t.z - 32.0 * floor(t.z / 32.0), floor(t.w / 32.0), t.w - 32.0 * floor(t.w / 32.0)) / 31.0;
+        if (dot(oa, vec4(1.0)) + dot(ob, vec4(1.0)) < 0.01) continue;
+        // The axes in which the cell is in the next cube: only the probes at the high end of those are shared, and
+        // the cell stores them at the low end.
+        int m = (hx ? nxt.x : 0) | ((hy ? nxt.y : 0) << 1) | ((hz ? nxt.z : 0) << 2);
+        for (int i = 0; i < 8; i++) {
+            if ((i & m) != m) continue;
+            acc[i] += cw * gi_pick(oa, ob, i & ~m);
+            wacc[i] += cw;
+        }
+    }
+    for (int i = 0; i < 8; i++) vis[i] = wacc[i] > 1e-4 ? acc[i] / wacc[i] : 0.0;
+}
+
+// What the probes of cascade `c` say about point `p` with normal `n` and reflection direction `rv`: the
+// irradiance, the radiance (when `want_rad`), and how far to rely on them (0 outside the cascade).
+void gi_cascade(int c, vec3 p, vec3 n, vec3 rv, bool want_rad, out vec3 irr, out vec3 rad, out float cover) {
+    irr = vec3(0.0);
+    rad = vec3(0.0);
+    cover = 0.0;
+    float cs = gi_cas[c].w;
+    float spacing = cs * gi_e.w;
+    vec3 pb = p + n * (gi_a.z * cs);
+    vec3 q = (pb / cs - 0.5 - 0.5 * gi_e.w) / gi_e.w - gi_cas[c].xyz;
+    vec3 pmax = gi_e.xyz - 1.0;
+    if (any(lessThan(q, vec3(0.0))) || any(greaterThan(q, pmax))) return;
+    // The cascade gives way to the next around the camera, not at the edge of its grid, which moves in steps: the
+    // blend does not jump when the grid does. The grid, which is never more than half a probe spacing off the camera,
+    // always holds the camera's surroundings out to a spacing short of its half size.
+    vec3 reach = (pmax * 0.5 - 1.0) * spacing;
+    vec3 away = abs(pb - cam_pos.xyz) / max(reach, vec3(1e-3));
+    float fade = 1.0 - smoothstep(0.85, 1.0, max(away.x, max(away.y, away.z)));
+    if (fade <= 0.0) return;
+    ivec3 base = ivec3(floor(min(q, pmax - 0.001)));
+    vec3 f = q - vec3(base);
+    f = f * f * (3.0 - 2.0 * f);
+    ivec3 pn = ivec3(gi_e.xyz + 0.5);
+    ivec3 kp = ivec3(gi_cas[c].xyz);
+    int per_row = int(gi_c.x + 0.5);
+    float tr = gi_c.z;
+    float ti = gi_c.w;
+    float rad_rows = gi_c.y * tr;
+    float y0 = gi_d.z + float(c) * gi_c.y * ti;
+    vec2 o_n = gi_oct(n);
+    vec2 o_r = gi_oct(rv);
+    float vis[8];
+    for (int i = 0; i < 8; i++) vis[i] = 1.0;
+    if (gi_b.y > 0.5) gi_visibility(c, pb, kp + base, vis);
+    vec3 irr_sum = vec3(0.0);
+    vec3 rad_sum = vec3(0.0);
+    float wsum = 0.0;
+    float wall = 0.0;
+    for (int i = 0; i < 8; i++) {
+        ivec3 off = ivec3(i & 1, (i >> 1) & 1, i >> 2);
+        vec3 w3 = mix(vec3(1.0) - f, f, vec3(off));
+        float w_open = w3.x * w3.y * w3.z;
+        if (w_open <= 1e-5) continue;
+        ivec3 k = base + off + kp;
+        int pid = gi_pmod(k.x, pn.x) + pn.x * (gi_pmod(k.y, pn.y) + pn.y * gi_pmod(k.z, pn.z));
+        int tx = pid % per_row;
+        int ty = pid / per_row;
+        vec4 pit = gi_tex(vec2(float(tx) * ti, y0 + float(ty) * ti) + 1.0 + o_n * (ti - 2.0));
+        // A probe that has no place (it is inside something) does not count at all.
+        if (pit.a < 0.5) continue;
+        vec3 pi = pit.rgb;
+        float w = w_open * vis[i];
+        wall += w_open;
+        irr_sum += w * pi;
+        wsum += w;
+        if (want_rad) {
+            vec2 rt = vec2(float(tx) * tr, float(c) * rad_rows + float(ty) * tr) + 1.0;
+            vec3 pr = gi_tex(rt + o_r * (tr - 2.0)).rgb;
+            rad_sum += w * pr;
+        }
+    }
+    if (wall < 1e-4) {
+        // None of the 8 probes has a place: the point is in a gap between thin surfaces. Take half the light of the
+        // placed probes around it, nearer ones counting more, rather than none.
+        vec3 near_sum = vec3(0.0);
+        float near_w = 0.0;
+        for (int i = 0; i < 64; i++) {
+            ivec3 k = base + ivec3(i & 3, (i >> 2) & 3, i >> 4) - 1 + kp;
+            int pid = gi_pmod(k.x, pn.x) + pn.x * (gi_pmod(k.y, pn.y) + pn.y * gi_pmod(k.z, pn.z));
+            vec4 pit = gi_tex(vec2(float(pid % per_row) * ti, y0 + float(pid / per_row) * ti) + 1.0 + o_n * (ti - 2.0));
+            if (pit.a < 0.5) continue;
+            float dd = length((vec3(k) * gi_e.w + 0.5 * gi_e.w + 0.5) * cs - pb) / spacing;
+            float wd = 1.0 / (dd * dd * dd * dd + 0.01);
+            near_sum += wd * pit.rgb;
+            near_w += wd;
+        }
+        if (near_w < 1e-6) return;
+        irr = 0.5 * near_sum / near_w;
+        rad = irr;
+        cover = fade;
+        return;
+    }
+    // Where the probes around a point are all hidden from it, it goes dark, not lit by the sky.
+    float norm = max(wsum, 0.08 * wall);
+    irr = irr_sum / norm;
+    rad = rad_sum / norm;
+    cover = fade * smoothstep(0.0, 0.002, wall);
+}
+
+// The probes' light at a point: the finest cascade that has it, blended into the next at its edge. `cover` is
+// the share of the light the probes give (the rest is the sky's), `first` the finest cascade that took part.
+void gi_eval(vec3 p, vec3 n, vec3 rv, bool want_rad, out vec3 irr, out vec3 rad, out float cover, out int first) {
+    irr = vec3(0.0);
+    rad = vec3(0.0);
+    cover = 0.0;
+    first = -1;
+    float remaining = 1.0;
+    int count = int(gi_b.x + 0.5);
+    for (int c = 0; c < 8; c++) {
+        if (c >= count || remaining <= 0.002) break;
+        vec3 ci;
+        vec3 cr;
+        float cw;
+        gi_cascade(c, p, n, rv, want_rad, ci, cr, cw);
+        if (cw <= 0.0) continue;
+        if (first < 0) first = c;
+        float a = cw * remaining;
+        irr += a * ci;
+        rad += a * cr;
+        cover += a;
+        remaining -= a;
+    }
+}
+
 void main() {
     vec4 bc = texture(sampler2D(base_tex, smp), v_uv) * base_color;
     if (draw.x >= 0.0 && bc.a < draw.x) discard;
@@ -404,6 +598,21 @@ void main() {
         color += brdf(N, V, L, albedo, metal, rough, f0, nv) * radiance;
     }
 
+    // SDFGI: the probes' light replaces the sky's ambient diffuse light and part of its reflection.
+    vec3 gi_irr = vec3(0.0);
+    vec3 gi_rad = vec3(0.0);
+    float gi_cover = 0.0;
+    int gi_first = -1;
+    bool gi_on = gi_a.x > 0.5 && draw.z > 0.5 && env_mode.x > 0.5;
+    if (gi_on) {
+        vec3 rv = reflect(-V, N);
+        gi_eval(v_pos, N, rv, rough > gi_b.z, gi_irr, gi_rad, gi_cover, gi_first);
+        gi_irr *= gi_a.y;
+        gi_rad *= gi_a.y;
+        gi_rad = mix(gi_rad, gi_irr, smoothstep(0.6, 1.0, rough));
+    }
+    float gi_spec_w = gi_on ? smoothstep(gi_b.z, gi_b.w, rough) : 0.0;
+
     if (ssil_params.x > 0.5) {
         // With the indirect light of the ssil stage: the ambient light as below, its diffuse part occluded by how
         // open the hemisphere is (an ambient occlusion map already occludes, so the smaller of the two counts),
@@ -412,6 +621,7 @@ void main() {
         float open_amb = ao_params.x > 0.5 ? min(ao, sv.a) : sv.a;
         vec3 amb_diffuse;
         vec3 amb_spec;
+        vec3 amb_gi = vec3(0.0);
         if (env_mode.x < 0.5) {
             float up = N.y * 0.5 + 0.5;
             vec3 amb = mix(ambient_ground.rgb, ambient_sky.rgb, up);
@@ -425,14 +635,23 @@ void main() {
             else if (env_mode.x < 2.5) diffuse = env_color.rgb;
             vec2 ab = textureLod(sampler2D(sys_brdf_tex, sys_lut_smp), vec2(nv, rough), 0.0).rg;
             vec3 spec_w = f0 * ab.x + ab.y;
-            amb_diffuse = diffuse * albedo * (1.0 - metal) * (1.0 - spec_w);
             amb_spec = vec3(0.0);
+            if (gi_on) {
+                // The probes' light has the occlusion in it already: only the sky's share is occluded by the openness.
+                amb_gi = gi_irr * albedo * (1.0 - metal) * (1.0 - spec_w);
+                amb_diffuse = (1.0 - gi_cover) * diffuse * albedo * (1.0 - metal) * (1.0 - spec_w);
+            } else {
+                amb_diffuse = diffuse * albedo * (1.0 - metal) * (1.0 - spec_w);
+            }
             if (env_mode.y > 0.0) {
                 vec3 pre = textureLod(sampler2D(sys_env_tex, sys_env_smp), sky_uv(reflect(-V, N)), rough * env_mode.z).rgb;
-                amb_spec = pre * spec_w * env_mode.y;
+                if (gi_on) amb_spec = mix(pre * env_mode.y, gi_rad + (1.0 - gi_cover) * pre * env_mode.y, gi_spec_w) * spec_w;
+                else amb_spec = pre * spec_w * env_mode.y;
             }
         }
-        color += (amb_diffuse * open_amb + amb_spec * ao + sv.rgb * ssil_params.y * albedo * (1.0 - metal)) * occl;
+
+        if (gi_on) color += (amb_diffuse * open_amb + amb_gi + amb_spec * ao + sv.rgb * ssil_params.y * albedo * (1.0 - metal)) * occl;
+        else color += (amb_diffuse * open_amb + amb_spec * ao + sv.rgb * ssil_params.y * albedo * (1.0 - metal)) * occl;
     } else if (env_mode.x < 0.5) {
         // Ambient: a sky / ground gradient, with a rough specular term.
         float up = N.y * 0.5 + 0.5;
@@ -446,14 +665,21 @@ void main() {
         vec3 diffuse = vec3(0.0);
         if (env_mode.x < 1.5) diffuse = sh_ambient(N);
         else if (env_mode.x < 2.5) diffuse = env_color.rgb;
+        if (gi_on) diffuse *= 1.0 - gi_cover;
         vec2 ab = textureLod(sampler2D(sys_brdf_tex, sys_lut_smp), vec2(nv, rough), 0.0).rg;
         vec3 spec_w = f0 * ab.x + ab.y;
         vec3 spec = vec3(0.0);
         if (env_mode.y > 0.0) {
             vec3 pre = textureLod(sampler2D(sys_env_tex, sys_env_smp), sky_uv(reflect(-V, N)), rough * env_mode.z).rgb;
             spec = pre * spec_w * env_mode.y;
+            if (gi_on) spec = mix(pre * env_mode.y, gi_rad + (1.0 - gi_cover) * pre * env_mode.y, gi_spec_w) * spec_w;
         }
-        color += (diffuse * albedo * (1.0 - metal) * (1.0 - spec_w) + spec) * occl * ao;
+        if (gi_on) {
+            // The probes' light has the occlusion in it already.
+            color += (diffuse * albedo * (1.0 - metal) * (1.0 - spec_w) + spec) * occl * ao + gi_irr * albedo * (1.0 - metal) * (1.0 - spec_w) * occl;
+        } else {
+            color += (diffuse * albedo * (1.0 - metal) * (1.0 - spec_w) + spec) * occl * ao;
+        }
     }
 
     vec3 em = texture(sampler2D(emissive_tex, smp), v_uv).rgb * emissive * emissive_strength;
@@ -490,6 +716,11 @@ void main() {
         color = vec3(lo);
     } else if (dbg == 6) {
         color = vec3(ao);
+    } else if (dbg == 7) {
+        color = gi_on ? gi_irr + (1.0 - gi_cover) * sh_ambient(N) : vec3(0.0);
+    } else if (dbg == 8) {
+        vec3 tints[8] = vec3[8](vec3(1.0, 0.2, 0.2), vec3(0.2, 1.0, 0.2), vec3(0.2, 0.4, 1.0), vec3(1.0, 1.0, 0.2), vec3(1.0, 0.2, 1.0), vec3(0.2, 1.0, 1.0), vec3(1.0, 0.6, 0.2), vec3(0.8));
+        color = mix(color, gi_first >= 0 ? tints[min(gi_first, 7)] : vec3(0.1), 0.5);
     } else if (dbg == 4) {
         int c = clamp(cascade, 0, 3);
         vec4 clip = cascade_vp[c] * vec4(v_pos, 1.0);

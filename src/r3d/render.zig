@@ -36,6 +36,7 @@ const ibl = @import("ibl.zig");
 const volfog = @import("volfog.zig");
 const ssr = @import("ssr.zig");
 const ssil = @import("ssil.zig");
+const sdfgi = @import("sdfgi.zig");
 
 const shd_pbr = @import("shd_pbr");
 const shd_depth = @import("shd_depth");
@@ -54,7 +55,7 @@ const alloc = fileio.alloc;
 
 // ------------------------------------------------------------------------------ settings
 
-pub const Debug = enum(u8) { none, cascades, clusters, normals, sun_shadow, sun_atlas, ao };
+pub const Debug = enum(u8) { none, cascades, clusters, normals, sun_shadow, sun_atlas, ao, sdfgi, sdfgi_cascades };
 pub const ClusterMode = enum { auto, cpu, gpu };
 
 /// Look of the scene that is not an entity.
@@ -111,6 +112,8 @@ const Item = struct {
     rows: [12]f32,
     /// Index into `prev_pool`: the rows of last frame's matrix (temporal antialiasing only).
     prev: u32 = 0,
+    /// The mesh's `gi_mode` is `.disabled`: it takes no SDFGI light.
+    gi_off: bool = false,
 };
 
 const Batch = struct {
@@ -145,6 +148,7 @@ const EntityDraw = struct {
     visible: bool,
     /// The world matrix of the last frame this entity was drawn (this frame's when it is new).
     prev_world: Mat4 = Mat4.identity,
+    gi_off: bool = false,
 };
 
 pub const Sun = struct {
@@ -316,6 +320,7 @@ fn cullOne(ctx: CullCtx, e: ecs.Entity, mr: *const MeshRenderer, g: tr.GlobalTra
         .cast = mr.cast_shadows,
         .visible = vis,
         .prev_world = wm,
+        .gi_off = mr.gi_mode == .disabled,
     };
 }
 
@@ -357,7 +362,7 @@ fn addEntity(list: *DrawList, e: *const EntityDraw, pass: Pass, transparent_list
                 prev_pool.append(alloc, if (skinned) rowsOf(e.prev_world) else rowsOf(e.prev_world.mul(inst.offset))) catch @panic("oom");
             }
             target.items.append(alloc, .{
-                .key = makeKey(e.material, skinned, e.asset, @intCast(inst.mesh), @intCast(pi)),
+                .key = makeKey(e.material, skinned, e.asset, @intCast(inst.mesh), @intCast(pi)) | @intFromBool(e.gi_off),
                 .dist = e.dist2,
                 .id = e.id,
                 .asset = e.asset,
@@ -368,6 +373,7 @@ fn addEntity(list: *DrawList, e: *const EntityDraw, pass: Pass, transparent_list
                 .anim = e.anim,
                 .rows = if (skinned) rowsOf(e.world) else rowsOf(mat),
                 .prev = prev,
+                .gi_off = e.gi_off,
             }) catch @panic("oom");
         }
     }
@@ -443,6 +449,74 @@ fn gatherEnvironment(w: *ecs.World) void {
             frame.n_fog_volumes += 1;
         }
     }
+}
+
+/// The static meshes and the lights the `sdfgi` stage works from. Nothing without the stage, or without an
+/// `Environment` that asks for it.
+fn gatherGi(w: *ecs.World, view: cam3d.View3D) void {
+    gi_statics.clearRetainingCapacity();
+    gi_lights.clearRetainingCapacity();
+    const e = frame.env orelse return;
+    if (!sdfgi_stage or !e.sdfgi) return;
+    var it = w.query(.{ MeshRenderer, tr.GlobalTransform3D }).chunks();
+    while (it.next()) |ch| {
+        for (ch.entities(), ch.slice(MeshRenderer), ch.slice(tr.GlobalTransform3D)) |ent, mr, g| {
+            if (mr.gi_mode != .static or !mr.visible or mr.rt.failed or mr.rt.asset == assets.invalid) continue;
+            const effect = if (mr.rt.material != no_effect) mr.rt.material else opaque_material;
+            gi_statics.append(alloc, .{ .id = ent.index, .asset = mr.rt.asset, .world = Mat4.compose(g.pos, g.rot, g.scale), .effect = effect }) catch @panic("oom");
+        }
+    }
+    const Near = struct { d2: f32, l: lights_mod.Packed };
+    var near: std.ArrayList(Near) = .empty;
+    defer near.deinit(alloc);
+    var pit = w.query(.{ comps.PointLight, tr.GlobalTransform3D }).chunks();
+    while (pit.next()) |ch| {
+        for (ch.slice(comps.PointLight), ch.slice(tr.GlobalTransform3D)) |l, g| {
+            if (!l.enabled) continue;
+            near.append(alloc, .{ .d2 = g.pos.sub(view.pos).lengthSq(), .l = lights_mod.packPoint(g.pos, l, -1) }) catch @panic("oom");
+        }
+    }
+    var sit = w.query(.{ comps.SpotLight, tr.GlobalTransform3D }).chunks();
+    while (sit.next()) |ch| {
+        for (ch.slice(comps.SpotLight), ch.slice(tr.GlobalTransform3D)) |l, g| {
+            if (!l.enabled) continue;
+            near.append(alloc, .{ .d2 = g.pos.sub(view.pos).lengthSq(), .l = lights_mod.packSpot(g.pos, g.rot.rotate(Vec3.forward).normalized(), l, -1) }) catch @panic("oom");
+        }
+    }
+    std.sort.pdq(Near, near.items, {}, struct {
+        fn less(_: void, a: Near, b: Near) bool {
+            return a.d2 < b.d2;
+        }
+    }.less);
+    for (near.items[0..@min(near.items.len, sdfgi.max_lights)]) |n| gi_lights.append(alloc, n.l) catch @panic("oom");
+}
+
+/// The colour and the emission of a primitive for SDFGI: what its pixel shader would give a surface with no
+/// textures but the averages of its images.
+fn giLook(effect: u16, prim: *const assets.Prim) sdfgi.Look {
+    if (effect == pl.none_effect or effect == no_effect) {
+        return .{
+            .albedo = .{ prim.bare.base_color[0] * prim.base_average[0], prim.bare.base_color[1] * prim.base_average[1], prim.bare.base_color[2] * prim.base_average[2] },
+            .emission = .{ 0, 0, 0 },
+        };
+    }
+    const ed = gfx.effectDesc(effect);
+    const mb = materialBlock(ed, prim.*, false);
+    var emissive_tex = prim.emissive_average;
+    var base_tex = prim.base_average;
+    for (ed.textures) |ts| if (ts.fixed.len > 0) {
+        if (ts.view == shd_pbr.VIEW_emissive_tex) emissive_tex = .{ 1, 1, 1 };
+        if (ts.view == shd_pbr.VIEW_base_tex) base_tex = .{ 1, 1, 1 };
+    };
+    const diffuse = 1 - std.math.clamp(mb.metallic, 0, 1);
+    return .{
+        .albedo = .{ mb.base_color[0] * base_tex[0] * diffuse, mb.base_color[1] * base_tex[1] * diffuse, mb.base_color[2] * base_tex[2] * diffuse },
+        .emission = .{
+            emissive_tex[0] * mb.emissive[0] * mb.emissive_strength,
+            emissive_tex[1] * mb.emissive[1] * mb.emissive_strength,
+            emissive_tex[2] * mb.emissive[2] * mb.emissive_strength,
+        },
+    };
 }
 
 /// A graph without a `point_shadows` pass gets none (a headless run keeps the choice, for checks).
@@ -681,6 +755,7 @@ fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32, ctx: ?*ecs.World, s
         gatherLights(&.{ w, cw }, view);
     } else gatherLights(&.{w}, view);
     gatherEnvironment(w);
+    gatherGi(w, view);
 
     // Entities, culled in parallel.
     const total = extract(w, &ents, view, alpha);
@@ -1060,6 +1135,7 @@ pub fn invalidatePipelines() void {
     volfog.invalidatePipelines();
     ssr.invalidatePipelines();
     ssil.invalidatePipelines();
+    sdfgi.invalidatePipelines();
     if (gpu.compute_pipe.id != 0) {
         sg.destroyPipeline(gpu.compute_pipe);
         gpu.compute_pipe = .{};
@@ -1198,6 +1274,12 @@ var point_slot: ?u16 = null;
 var sky_stage = false;
 /// True when the active graph has a `volumetric_fog` stage and the device can run it.
 var volfog_stage = false;
+/// The same for the `sdfgi` stage.
+var sdfgi_stage = false;
+/// What the stage voxelises and lights with this frame: the static meshes, and the lights of the world nearest the
+/// camera (not culled to the view).
+var gi_statics: std.ArrayList(sdfgi.Static) = .empty;
+var gi_lights: std.ArrayList(lights_mod.Packed) = .empty;
 /// The materials of the opaque pass: the `ssr` stage draws the same meshes with the same parameters.
 var opaque_material: u16 = pl.none_effect;
 var opaque_skinned_material: u16 = pl.none_effect;
@@ -1212,6 +1294,7 @@ pub fn beginPrepare() void {
     point_slot = null;
     sky_stage = false;
     volfog_stage = false;
+    sdfgi_stage = false;
     opaque_material = pl.none_effect;
     opaque_skinned_material = pl.none_effect;
 }
@@ -1279,6 +1362,11 @@ pub fn prepareStep(plan: *const pl.Plan, ss: pl.Scene3DStep, idx: usize) void {
         .ssil => {
             ssil.prepare();
         },
+        .sdfgi => if (pl.has_compute) {
+            sdfgi_stage = true;
+            ibl.ensureResources();
+            sdfgi.prepare();
+        },
         .opaque_pass, .transparent_pass => {
             if (ss.stage == .opaque_pass) {
                 opaque_material = ss.material;
@@ -1286,6 +1374,7 @@ pub fn prepareStep(plan: *const pl.Plan, ss: pl.Scene3DStep, idx: usize) void {
             }
             ibl.ensureResources();
             volfog.ensureResources();
+            sdfgi.ensureResources();
             const fmt = gfx.slotFormat(plan, ss.color.?.slot);
             color_slot_format = fmt;
             color_slot_samples = gfx.slotSamples(plan, ss.color.?.slot);
@@ -1315,6 +1404,7 @@ pub fn uploadFrame() void {
     defer z.end();
     volfog.beginView(view_set);
     ssil.beginView(view_set);
+    sdfgi.beginView(view_set);
     ibl.sync(if (sky_stage) (if (frame.env) |*e| e else null) else null);
     if (inst_rows.items.len > 0) {
         const bytes = inst_rows.items.len * 48;
@@ -1510,6 +1600,20 @@ fn frameBlock(plan: *const pl.Plan, ss: pl.Scene3DStep, color_size: [2]i32) shd_
         f.vf_b = l.b;
         f.vf_c = l.c;
     }
+    if (sdfgi.lookup(view_set)) |l| {
+        f.gi_a = l.a;
+        f.gi_b = l.b;
+        f.gi_c = l.c;
+        f.gi_d = l.d;
+        f.gi_e = l.e;
+        f.gi_f = l.f;
+        f.gi_g = l.g;
+        for (0..sdfgi.max_cascades) |i| f.gi_cas[i] = l.cas[i];
+        // Reflections from the probes take over where the screen space ones give out.
+        const cut: f32 = if (frame.env) |e| (if (e.ssr) std.math.clamp(e.ssr_roughness_cutoff, 0.05, 1) else 0.65) else 0.65;
+        f.gi_b[2] = cut * 0.7;
+        f.gi_b[3] = cut;
+    }
     f.sun_dir = .{ 0, 1, 0, 0 };
     f.sun_params = .{ 0.0005, 1.5, 4096, @floatFromInt(@intFromEnum(env.debug)) };
     if (frame.sun) |s| {
@@ -1646,6 +1750,40 @@ fn runBinning() void {
     sg.endPass();
 }
 
+/// The `sdfgi` stage (see `sdfgi.zig`): voxels, distance fields, light and probes of this view, which the mesh
+/// passes after it read. Without an `Environment` that asks for it, a sky stage to take the sky from, or with an
+/// orthographic camera, it does nothing and the meshes keep the sky's ambient light.
+fn runSdfgi() void {
+    if (!sdfgi_stage) return;
+    const e = frame.env orelse return;
+    if (!e.enabled or !e.sdfgi or !ibl.active or frame.view.ortho) return;
+    var sky = sdfgi.Sky{
+        .scale = e.energy * e.ambient_energy,
+        .top_mip = @floatFromInt(ibl.levels - 1),
+        .view = ibl.mapView(),
+        .sampler = ibl.mapSampler(),
+        .color = .{ e.ambient_color.r * e.ambient_energy, e.ambient_color.g * e.ambient_energy, e.ambient_color.b * e.ambient_energy },
+    };
+    sky.mode = switch (e.ambient) {
+        .sky => 1,
+        .color => 2,
+        .off => 3,
+    };
+    _ = sdfgi.run(.{
+        .set = view_set,
+        .env = &e,
+        .cam_pos = frame.view.pos,
+        .statics = gi_statics.items,
+        .lights = gi_lights.items,
+        .sun_dir = if (frame.sun) |s| s.to_sun else null,
+        .sun_color = if (frame.sun) |s| s.color else .{ 0, 0, 0 },
+        .sky = sky,
+        .look = giLook,
+        .cuts = if (game_world) |gw| cam3d.brain(gw).cuts else 0,
+        .epoch = reset_epoch,
+    });
+}
+
 /// The volumetric fog stage: fills the froxel volume of this view from the sun, the clustered lights,
 /// their shadow maps (the ones in the stage's `reads`), the ambient light and the fog volumes. The mesh
 /// and sky passes after it read the result. Without an environment that asks for it, nothing runs and
@@ -1751,6 +1889,7 @@ fn runMeshPass(plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2]*const DrawLi
     const ao_slot = aoSlotOf(plan, ss);
     const ssil_slot = ssilSlotOf(plan, ss);
     const vf_lookup = volfog.lookup(view_set);
+    const gi_lookup = sdfgi.lookup(view_set);
     var cur_pipe: u32 = 0;
     var cur_key: ?PipeKey = null;
     for (lists, 0..) |list, li| for (list.batches.items) |b| {
@@ -1804,6 +1943,7 @@ fn runMeshPass(plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2]*const DrawLi
         }
         bind.views[shd_pbr.VIEW_sys_ao_tex] = if (ao_slot) |sl| gfx.slotTexture(sl) else ibl.dummyView();
         bind.views[shd_pbr.VIEW_sys_vf_tex] = if (vf_lookup) |l| l.view else volfog.dummyView();
+        bind.views[shd_pbr.VIEW_sys_gi_tex] = if (gi_lookup) |l| l.view else sdfgi.dummyView();
         bind.views[shd_pbr.VIEW_sys_ssil_tex] = if (ssil_slot) |sl| gfx.slotTexture(sl) else ibl.dummyView();
         bind.views[shd_pbr.VIEW_sys_env_tex] = ibl.mapView();
         bind.views[shd_pbr.VIEW_sys_brdf_tex] = ibl.lutView();
@@ -1817,7 +1957,7 @@ fn runMeshPass(plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2]*const DrawLi
         const mb = materialBlock(ed, prim, it.effect == no_effect);
         sg.applyUniforms(shd_pbr.UB_fs_material, sg.asRange(&mb));
         var draw_block = std.mem.zeroes(shd_pbr.SysFsDraw);
-        draw_block.draw = .{ prim.alpha_cutoff, dim, 0, 0 };
+        draw_block.draw = .{ prim.alpha_cutoff, dim, if (it.gi_off) 0 else 1, 0 };
         sg.applyUniforms(shd_pbr.UB_sys_fs_draw, sg.asRange(&draw_block));
         sg.draw(@intCast(prim.first_index), @intCast(prim.index_count), @intCast(b.count));
         stats.draws += 1;
@@ -2117,6 +2257,7 @@ pub fn runStep(plan: *const pl.Plan, ss: pl.Scene3DStep, step_index: usize, g: G
         .velocity => runVelocityPass(plan, ss),
         .ssr => runSsrPass(plan, ss, enabled),
         .ssil => runSsilPass(ss),
+        .sdfgi => runSdfgi(),
     }
 }
 
@@ -2127,6 +2268,11 @@ pub fn shutdown() void {
     volfog.shutdown();
     ssr.shutdown();
     ssil.shutdown();
+    sdfgi.shutdown();
+    gi_statics.deinit(alloc);
+    gi_statics = .empty;
+    gi_lights.deinit(alloc);
+    gi_lights = .empty;
     camera_opaque.items.deinit(alloc);
     camera_opaque.batches.deinit(alloc);
     camera_transparent.items.deinit(alloc);

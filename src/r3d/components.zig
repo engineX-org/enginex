@@ -26,6 +26,19 @@ pub const FirstPerson = camera3d.FirstPerson;
 /// entity's `Animator`.
 pub const MeshRenderer = struct {
     pub const scene_dims = .@"3d";
+
+    /// How a mesh takes part in SDFGI (`Environment.sdfgi`, see `sdfgi.zig`). Without SDFGI it does nothing.
+    pub const GiMode = enum {
+        /// Baked into the signed distance field: the mesh bounces light, occludes it and receives it. Moving,
+        /// hiding or changing it re-bakes the region it touches. A skinned mesh is never baked.
+        static,
+        /// Receives SDFGI light but is not in the field: it neither occludes nor bounces light, so it is free
+        /// to move.
+        dynamic,
+        /// Not in the field and lit as if SDFGI were off: the sky's ambient light and no bounce.
+        disabled,
+    };
+
     /// The `.glb` or `.gltf` file, relative to the asset root.
     mesh: []const u8 = "",
     /// A `.material` file that replaces the material of the render graph pass for this entity
@@ -34,6 +47,7 @@ pub const MeshRenderer = struct {
     material: []const u8 = "",
     visible: bool = true,
     cast_shadows: bool = true,
+    gi_mode: GiMode = .static,
     rt: Runtime = .{},
 
     pub const scene_skip = .{"rt"};

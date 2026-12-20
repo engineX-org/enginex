@@ -508,6 +508,92 @@ fn inputOf(h: *host_mod.Host, pass: []const u8, slot: []const u8) []const u8 {
     unreachable;
 }
 
+test "rendergraph: quality: SDFGI is added before the opaque pass, off, and switches with its checks" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    for (graphs) |path| {
+        const r = try Rig.open(path);
+        defer r.close();
+        const h = r.h();
+        try std.testing.expect(!q.has(h, .sdfgi));
+        try std.testing.expect(std.mem.indexOf(u8, q.sdfgiAvailability(h).?, "no sdfgi stage") != null);
+        try std.testing.expectError(error.Unavailable, q.setSdfgi(h, true));
+        try std.testing.expect(!q.sdfgi(h));
+        try q.setSdfgi(h, false);
+
+        try q.addToGraph(h, .sdfgi);
+        try std.testing.expect(q.has(h, .sdfgi));
+        try std.testing.expect(h.dirty);
+        const gi = passIndex(h, "sdfgi");
+        try std.testing.expect(gi < passIndex(h, "opaque"));
+        const sp = h.parsed.graph.passes[gi].kind.scene3d;
+        try std.testing.expectEqual(schema.Stage3D.sdfgi, sp.stage);
+        try std.testing.expectEqual(@as(usize, 0), sp.reads.len);
+        try std.testing.expect(!h.parsed.graph.passes[gi].enabled);
+        // Adding it again changes nothing.
+        try q.addToGraph(h, .sdfgi);
+        try std.testing.expectEqual(gi, passIndex(h, "sdfgi"));
+        try expectRoundTrip(h);
+        try expectNoWarnings(h);
+
+        try std.testing.expectEqual(@as(?[]const u8, null), q.sdfgiAvailability(h));
+        try q.setSdfgi(h, true);
+        try std.testing.expect(q.sdfgi(h));
+        try expectNoWarnings(h);
+        try q.setSdfgi(h, false);
+        try std.testing.expect(!q.sdfgi(h));
+    }
+}
+
+test "rendergraph: quality: SDFGI needs compute shaders to be switched on or added, and warns when planned without them" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    const had = plan_mod.has_compute;
+    defer plan_mod.has_compute = had;
+    const r = try Rig.open(hero3d_path);
+    defer r.close();
+    const h = r.h();
+    plan_mod.has_compute = false;
+    try std.testing.expect(std.mem.indexOf(u8, q.canAdd(h, .sdfgi).?, "needs compute shaders") != null);
+    try std.testing.expectError(error.Refused, q.addToGraph(h, .sdfgi));
+    plan_mod.has_compute = true;
+    try q.addToGraph(h, .sdfgi);
+    try q.setSdfgi(h, true);
+    plan_mod.has_compute = false;
+    try std.testing.expect(h.recompile(&.{}));
+    try std.testing.expect(std.mem.indexOf(u8, q.sdfgiAvailability(h).?, "needs compute shaders") != null);
+    try std.testing.expectError(error.Unavailable, q.setSdfgi(h, true));
+    var warned = false;
+    for (h.plan.warnings) |w| if (std.mem.indexOf(u8, w, "SDFGI needs compute shaders") != null) {
+        warned = true;
+    };
+    try std.testing.expect(warned);
+    try q.setSdfgi(h, false);
+    try expectNoWarnings(h);
+}
+
+test "rendergraph: an sdfgi stage takes no targets and no material" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    const r = try Rig.open(hero3d_path);
+    defer r.close();
+    const h = r.h();
+    try q.addToGraph(h, .sdfgi);
+    const gi = passIndex(h, "sdfgi");
+    const keep = h.parsed.graph.passes[gi].kind.scene3d;
+    h.passMut(gi).kind = .{ .scene3d = .{ .stage = .sdfgi, .reads = &.{"sun_shadow"} } };
+    try std.testing.expect(!h.recompile(&.{}));
+    try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "stage sdfgi reads nothing") != null);
+    h.passMut(gi).kind = .{ .scene3d = .{ .stage = .sdfgi, .material = "materials/pbr.material" } };
+    try std.testing.expect(!h.recompile(&.{}));
+    try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "stage sdfgi draws no meshes") != null);
+    h.passMut(gi).kind = .{ .scene3d = .{ .stage = .sdfgi, .depth = "depth" } };
+    try std.testing.expect(!h.recompile(&.{}));
+    try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "stage sdfgi draws no depth") != null);
+    h.passMut(gi).kind = .{ .scene3d = keep };
+    try std.testing.expect(h.recompile(&.{}));
+}
+
 test "rendergraph: quality: screen space reflections are added after the meshes, off, and switch with their checks" {
     if (!profile.has3d) return error.SkipZigTest;
     defer clearWritten();
@@ -711,6 +797,9 @@ test "rendergraph: quality: a 2D graph refuses volumetric fog" {
     try std.testing.expect(std.mem.indexOf(u8, q.canAdd(&h, .volumetric_fog).?, "no 3D scene") != null);
     try std.testing.expectError(error.Refused, q.addToGraph(&h, .volumetric_fog));
     try std.testing.expectError(error.Unavailable, q.setVolumetricFog(&h, true));
+    try std.testing.expect(std.mem.indexOf(u8, q.canAdd(&h, .sdfgi).?, "no 3D scene") != null);
+    try std.testing.expectError(error.Refused, q.addToGraph(&h, .sdfgi));
+    try std.testing.expectError(error.Unavailable, q.setSdfgi(&h, true));
     try std.testing.expect(std.mem.indexOf(u8, q.canAdd(&h, .ssr).?, "opaque_pass") != null);
     try std.testing.expectError(error.Refused, q.addToGraph(&h, .ssr));
     try std.testing.expectError(error.Unavailable, q.setSsr(&h, true));

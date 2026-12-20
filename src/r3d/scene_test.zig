@@ -157,3 +157,63 @@ test "r3d: a 3D scene file loads every 3D component and round trips" {
     // Vec3 and Quat are written like Vec2: lists, not named fields.
     try std.testing.expect(std.mem.indexOf(u8, first, ".pos = .{ 1, 0, -3 }, .rot = .{ 0, 0.7071068, 0, 0.7071068 }") != null);
 }
+
+const gi_text =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "wall", .components = .{ .Transform3D = .{}, .MeshRenderer = .{ .mesh = "builtin:cube" } } },
+    \\        .{ .id = 2, .name = "crate", .components = .{ .Transform3D = .{}, .MeshRenderer = .{ .mesh = "builtin:cube", .gi_mode = .dynamic } } },
+    \\        .{ .id = 3, .name = "prop", .components = .{ .Transform3D = .{}, .MeshRenderer = .{ .mesh = "builtin:cube", .gi_mode = .disabled } } },
+    \\        .{ .id = 4, .name = "environment", .components = .{ .Environment = .{ .sdfgi = true, .sdfgi_cascades = 6, .sdfgi_min_cell_size = 0.1, .sdfgi_bounce_feedback = 1.5, .sdfgi_use_occlusion = false } } },
+    \\    },
+    \\}
+    \\
+;
+
+test "r3d: gi_mode and the SDFGI settings load, default to static and off, and round trip" {
+    stm.setup();
+    var w = try ecs.World.init(alloc, .{ .threads = 0 });
+    defer w.deinit();
+    var prefabs = scene.Prefabs.init(alloc, registry(), scene.Source.none);
+    defer prefabs.deinit();
+    var diag: scene.Diag = .{};
+    var loaded = scene.loadBytes(&w, &prefabs, "gi.scene", gi_text, .{ .diag = &diag }) catch |e| {
+        std.debug.print("{s}\n", .{diag.message()});
+        return e;
+    };
+    defer loaded.deinit();
+    try std.testing.expectEqual(comps.MeshRenderer.GiMode.static, w.get(comps.MeshRenderer, byName(&w, "wall").?).?.gi_mode);
+    try std.testing.expectEqual(comps.MeshRenderer.GiMode.dynamic, w.get(comps.MeshRenderer, byName(&w, "crate").?).?.gi_mode);
+    try std.testing.expectEqual(comps.MeshRenderer.GiMode.disabled, w.get(comps.MeshRenderer, byName(&w, "prop").?).?.gi_mode);
+    const e = w.get(comps.Environment, byName(&w, "environment").?).?;
+    try std.testing.expect(e.sdfgi);
+    try std.testing.expectEqual(@as(u32, 6), e.sdfgi_cascades);
+    try std.testing.expectEqual(@as(f32, 0.1), e.sdfgi_min_cell_size);
+    try std.testing.expect(!e.sdfgi_use_occlusion);
+    // The rest keep their defaults.
+    try std.testing.expectEqual(@as(f32, 0.75), e.sdfgi_y_scale);
+    try std.testing.expect(e.sdfgi_read_sky_light);
+
+    const first_raw = try saveToString(&w, &prefabs);
+    defer alloc.free(first_raw);
+    const first = try alloc.dupeSentinel(u8, first_raw, 0);
+    defer alloc.free(first);
+    // The default is not written, the other two are.
+    try std.testing.expect(std.mem.indexOf(u8, first, ".gi_mode = .dynamic") != null);
+    try std.testing.expect(std.mem.indexOf(u8, first, ".gi_mode = .disabled") != null);
+    try std.testing.expect(std.mem.indexOf(u8, first, ".gi_mode = .static") == null);
+    var w2 = try ecs.World.init(alloc, .{ .threads = 0 });
+    defer w2.deinit();
+    var prefabs2 = scene.Prefabs.init(alloc, registry(), scene.Source.none);
+    defer prefabs2.deinit();
+    var loaded2 = scene.loadBytes(&w2, &prefabs2, "gi.scene", first, .{ .diag = &diag }) catch |err| {
+        std.debug.print("{s}\n{s}\n", .{ diag.message(), first });
+        return err;
+    };
+    defer loaded2.deinit();
+    const second = try saveToString(&w2, &prefabs2);
+    defer alloc.free(second);
+    try std.testing.expectEqualStrings(first, second);
+    try std.testing.expectEqual(comps.MeshRenderer.GiMode.disabled, w2.get(comps.MeshRenderer, byName(&w2, "prop").?).?.gi_mode);
+}

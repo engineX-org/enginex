@@ -58,6 +58,9 @@ const Ui = struct {
     /// The Screen-space indirect lighting checkbox and its Add to graph button, zero w when not drawn.
     q_ssil: [4]f32 = @splat(0),
     q_ssil_add: [4]f32 = @splat(0),
+    /// The SDFGI checkbox and its Add to graph button, zero w when not drawn.
+    q_sdfgi: [4]f32 = @splat(0),
+    q_sdfgi_add: [4]f32 = @splat(0),
 };
 const max_options = 16;
 pub var ui: Ui = .{};
@@ -327,6 +330,8 @@ pub fn quality(h: *rg.host.Host) void {
     ui.q_ssr_add = @splat(0);
     ui.q_ssil = @splat(0);
     ui.q_ssil_add = @splat(0);
+    ui.q_sdfgi = @splat(0);
+    ui.q_sdfgi_add = @splat(0);
     c.igSeparatorText("Quality");
     const is3d = graphIs3d(h);
     const aa_options: []const AaOption = if (is3d) &aa_options_3d else &aa_options_2d;
@@ -393,6 +398,7 @@ pub fn quality(h: *rg.host.Host) void {
     if (is3d) volumetricFogRow(h);
     if (is3d) ssrRow(h);
     if (is3d) ssilRow(h);
+    if (is3d) sdfgiRow(h);
     for (h.plan.warnings) |w| ig.textColoredf(ig.v4(1, 0.82, 0.35, 1), "{s}", .{w});
     c.igSeparator();
 }
@@ -460,6 +466,27 @@ fn ssilRow(h: *rg.host.Host) void {
             ui.q_ssil_add = rectOf();
         }
     } else if (clicked) quality_api.setSsil(h, on) catch qualityError(h);
+}
+
+/// The SDFGI checkbox, like the reflections one.
+fn sdfgiRow(h: *rg.host.Host) void {
+    const reason = quality_api.sdfgiAvailability(h);
+    var on = quality_api.sdfgi(h);
+    if (reason != null) c.igBeginDisabled(true);
+    const clicked = c.igCheckbox("SDFGI", &on);
+    ui.q_sdfgi = rectOf();
+    if (reason != null) c.igEndDisabled();
+    if (reason) |why| {
+        if (c.igIsItemHovered(c.ImGuiHoveredFlags_AllowWhenDisabled)) {
+            var tb: [320]u8 = undefined;
+            c.igSetTooltip(ig.labelf(&tb, "{s}", .{why}).ptr);
+        }
+        if (!quality_api.has(h, .sdfgi) and quality_api.canAdd(h, .sdfgi) == null) {
+            c.igSameLine();
+            if (c.igSmallButton("Add to graph##sdfgi")) addToGraph(h, .sdfgi);
+            ui.q_sdfgi_add = rectOf();
+        }
+    } else if (clicked) quality_api.setSdfgi(h, on) catch qualityError(h);
 }
 
 const plan_min_scale = rg.plan.min_render_scale;

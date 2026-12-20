@@ -1037,6 +1037,26 @@ pub fn volumetricFogAvailability() ?[]const u8 {
     return rg.quality.volumetricFogAvailability(h);
 }
 
+/// Switches the `sdfgi` stage of the running graph. `error.Unavailable` (the reason in `sdfgiAvailability`)
+/// when the graph lacks it or the device has no compute shaders; the scene's `Environment` still has to set
+/// `sdfgi`.
+pub fn setSdfgi(on: bool) QualityError!void {
+    const h = graphHost() orelse return error.NoGraph;
+    return rg.quality.setSdfgi(h, on);
+}
+
+/// Whether the SDFGI stage is on.
+pub fn sdfgi() bool {
+    const h = graphHost() orelse return false;
+    return rg.quality.sdfgi(h);
+}
+
+/// Null when `setSdfgi(true)` works now, else the reason.
+pub fn sdfgiAvailability() ?[]const u8 {
+    const h = graphHost() orelse return "no render graph is loaded";
+    return rg.quality.sdfgiAvailability(h);
+}
+
 /// Switches the `ssr` stage of the running graph. `error.Unavailable` (the reason in
 /// `screenSpaceReflectionsAvailability`) when the graph lacks it; the scene's `Environment` still has to set `ssr`.
 pub fn setScreenSpaceReflections(on: bool) QualityError!void {
