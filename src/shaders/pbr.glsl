@@ -650,7 +650,7 @@ void main() {
             }
         }
 
-        if (gi_on) color += (amb_diffuse * open_amb + amb_gi + amb_spec * ao + sv.rgb * ssil_params.y * albedo * (1.0 - metal)) * occl;
+        if (gi_on) color += (amb_diffuse * open_amb + amb_gi * ao + amb_spec * ao + sv.rgb * ssil_params.y * albedo * (1.0 - metal)) * occl;
         else color += (amb_diffuse * open_amb + amb_spec * ao + sv.rgb * ssil_params.y * albedo * (1.0 - metal)) * occl;
     } else if (env_mode.x < 0.5) {
         // Ambient: a sky / ground gradient, with a rough specular term.
@@ -676,7 +676,7 @@ void main() {
         }
         if (gi_on) {
             // The probes' light has the occlusion in it already.
-            color += (diffuse * albedo * (1.0 - metal) * (1.0 - spec_w) + spec) * occl * ao + gi_irr * albedo * (1.0 - metal) * (1.0 - spec_w) * occl;
+            color += (diffuse * albedo * (1.0 - metal) * (1.0 - spec_w) + spec) * occl * ao + gi_irr * albedo * (1.0 - metal) * (1.0 - spec_w) * occl * ao;
         } else {
             color += (diffuse * albedo * (1.0 - metal) * (1.0 - spec_w) + spec) * occl * ao;
         }

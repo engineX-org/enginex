@@ -1,11 +1,12 @@
-// Screen space ambient occlusion from a single-sample depth image, in two passes. `ssao` rebuilds the
-// view space position and normal of each pixel from depth and counts how many points of a
-// hemisphere around it lie behind the depth buffer. `ssao_blur` smooths the result over a 5 x 5
-// window, weighting each tap by how close its depth is to the centre's, so edges stay sharp. The
-// hemisphere is turned by a 4 x 4 pattern; the blur window covers it.
+// Screen space ambient occlusion from a single-sample depth image, in two passes. `ssao` rebuilds the view space
+// position of the depth texels around each pixel and measures how much of the pixel's hemisphere the visible surface
+// there hides (after Intel's ASSAO, F. Strugar 2016: taps on a disk of screen space offsets, each one an
+// obscurance `max(0, cos - horizon) * falloff`, with a detail term from the four neighbours). Written for this engine.
+// `ssao_blur` smooths the result over a 5 x 5 window, weighting each tap by how close its depth is to the centre's, so
+// edges stay sharp. The disk is turned by a 4 x 4 pattern; the blur window covers it.
 //
-// `sys_camera` is filled from the 3D camera: tan of the half field of view (x, y), near, far.
-// Both passes may run at a smaller size than the depth image.
+// `sys_camera` is filled from the 3D camera: tan of the half field of view (x, y), near, far. Both passes may run at a
+// smaller size than the depth image.
 @vs vs
 layout(binding=0) uniform vs_params { float sys_flip; };
 out vec2 uv;
@@ -20,8 +21,13 @@ void main() {
 layout(binding=1) uniform ao_params {
     float radius;       // @range 0.05 3
     float intensity;    // @range 0 4
-    float bias;         // @range 0 0.3
-    float samples;      // @range 1 32
+    float power;        // @range 0.5 4
+    float bias;         // @range 0 0.1
+    float samples;      // @range 1 16
+    float horizon;      // @range 0 0.5
+    float detail;       // @range 0 2
+    float fade_from;    // @range 1 500
+    float fade_to;      // @range 2 1000
     vec4 sys_camera;
     vec2 sys_texel_depth;
     float sys_flip;
@@ -56,6 +62,15 @@ float bayer4(ivec2 p) {
     return float(((b & 1) << 3) | ((a & 1) << 2) | (b & 2) | ((a & 2) >> 1)) / 16.0;
 }
 
+// How much a visible point at `d` from the pixel (view space) hides of the hemisphere around the normal `n`:
+// the cosine of its elevation above the horizon cone, fading to nothing at the radius. `inv_r2` is -1 / radius^2.
+float obscurance(vec3 n, vec3 d, float inv_r2) {
+    float l2 = dot(d, d);
+    if (l2 < 1e-10) return 0.0;
+    float nd = dot(n, d) * inversesqrt(l2);
+    return max(0.0, nd - horizon) * max(0.0, l2 * inv_r2 + 1.0);
+}
+
 void main() {
     ivec2 size = ivec2(1.0 / sys_texel_depth + 0.5);
     ivec2 p = clamp(ivec2(uv * vec2(size)), ivec2(0), size - 1);
@@ -66,8 +81,7 @@ void main() {
     float t = view_dist(p);
     vec3 pos = position(p, t, size);
 
-    // The normal from the neighbour on each axis that is closer in depth, so it does not bend over
-    // an edge.
+    // The normal from the neighbour on each axis that is closer in depth, so it does not bend over an edge.
     ivec2 pl = clamp(p + ivec2(-1, 0), ivec2(0), size - 1);
     ivec2 pr = clamp(p + ivec2(1, 0), ivec2(0), size - 1);
     ivec2 pu = clamp(p + ivec2(0, -1), ivec2(0), size - 1);
@@ -76,45 +90,83 @@ void main() {
     float tr = view_dist(pr);
     float tu = view_dist(pu);
     float td = view_dist(pd);
-    vec3 dx = abs(tr - t) < abs(tl - t) ? position(pr, tr, size) - pos : pos - position(pl, tl, size);
-    vec3 dy = abs(td - t) < abs(tu - t) ? position(pd, td, size) - pos : pos - position(pu, tu, size);
+    vec3 pos_l = position(pl, tl, size);
+    vec3 pos_r = position(pr, tr, size);
+    vec3 pos_u = position(pu, tu, size);
+    vec3 pos_d = position(pd, td, size);
+    bool use_r = abs(tr - t) < abs(tl - t);
+    bool use_d = abs(td - t) < abs(tu - t);
+    // At the screen border the neighbour clamps to the pixel itself: use the one on the other side.
+    if (pl == p) use_r = true;
+    if (pr == p) use_r = false;
+    if (pu == p) use_d = true;
+    if (pd == p) use_d = false;
+    vec3 dx = use_r ? pos_r - pos : pos - pos_l;
+    vec3 dy = use_d ? pos_d - pos : pos - pos_u;
     vec3 n = normalize(cross(dx, dy));
     if (dot(n, -pos) < 0.0) n = -n;
 
-    // One pixel of position error along the view ray is a long way on a surface seen at a grazing
-    // angle: the bias grows with the depth change per pixel (the smaller side, so an edge does not
-    // switch the occlusion off around it).
-    float slope = max(min(abs(tr - t), abs(tl - t)), min(abs(td - t), abs(tu - t)));
-    float eff_bias = bias + slope;
+    // The pixel sits a little nearer the camera than its surface, so depth rounding does not shade a flat one.
+    vec3 cpos = pos * (1.0 - bias);
+    float inv_r2 = -1.0 / (radius * radius);
 
-    vec3 up = abs(n.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
-    vec3 tx = normalize(cross(up, n));
-    vec3 ty = cross(n, tx);
+    // The disk of taps, in depth texels: the radius in metres over the size of a texel here, shrunk when the
+    // camera is close (the disk would grow past the screen) and towards the screen border.
+    float tex_m = 2.0 * sys_camera.x * t / float(size.x);
+    float near_limit = clamp(length(pos) / (radius * 1.2), 0.0, 1.0) * 0.8 + 0.2;
+    vec2 qc = (vec2(p) + 0.5) / vec2(size);
+    float border = min(min(qc.x, 1.0 - qc.x), min(qc.y, 1.0 - qc.y));
+    border = clamp(10.0 * border + 0.6, 0.0, 1.0);
+    float reach = min(0.85 * radius * near_limit / tex_m, 0.35 * float(size.y)) * border;
 
-    float angle = bayer4(ivec2(gl_FragCoord.xy)) * 6.2831853;
-    float jitter = fract(bayer4(ivec2(gl_FragCoord.xy).yx) * 3.0 + 0.37);
-    int count = int(clamp(samples, 1.0, 32.0) + 0.5);
-    float occ = 0.0;
-    for (int i = 0; i < 32; i++) {
-        if (i >= count) break;
-        float f = (float(i) + 0.5) / float(count);
-        float r = sqrt(f);
-        float phi = float(i) * 2.3999632 + angle;
-        vec3 h = vec3(r * cos(phi), r * sin(phi), sqrt(max(1.0 - f, 0.0)));
-        float sc = 0.15 + 0.85 * fract(float(i) * 0.7548777 + jitter);
-        vec3 s = pos + (tx * h.x + ty * h.y + n * h.z) * (radius * sc);
-        float st = -s.z;
-        if (st <= sys_camera.z) continue;
-        vec2 ndc = vec2(s.x / (st * sys_camera.x), s.y / (st * sys_camera.y));
-        vec2 q = vec2(ndc.x * 0.5 + 0.5, sys_flip > 0.5 ? ndc.y * 0.5 + 0.5 : 0.5 - ndc.y * 0.5);
-        if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) continue;
-        ivec2 sp = clamp(ivec2(q * vec2(size)), ivec2(0), size - 1);
-        float scene_t = view_dist(sp);
-        if (raw_depth(sp) >= 1.0) continue;
-        float range = smoothstep(0.0, 1.0, radius / max(abs(t - scene_t), 1e-4));
-        occ += (scene_t < st - eff_bias ? 1.0 : 0.0) * range;
+    // Depth edges, so a silhouette does not darken what is behind it: 1 where the neighbour is on the same
+    // surface (a plane counts), 0 over a jump.
+    vec4 e = vec4(tl, tr, tu, td) - t;
+    vec4 es = e + e.yxwz;
+    e = min(abs(e), abs(es));
+    vec4 edges = clamp(1.3 - e / (t * 0.04), 0.0, 1.0);
+
+    float sum = 0.0;
+    float wsum = 0.0;
+    // The pixel's own neighbours at a quarter of the range: fine creases the disk is too coarse for.
+    if (detail > 0.0) {
+        float r2 = 4.0 * inv_r2;
+        vec4 o = vec4(obscurance(n, pos_l - cpos, r2), obscurance(n, pos_r - cpos, r2),
+                      obscurance(n, pos_u - cpos, r2), obscurance(n, pos_d - cpos, r2));
+        sum += detail * dot(o, edges);
     }
-    float ao = pow(clamp(1.0 - occ / float(count), 0.0, 1.0), intensity);
+
+    float rot = bayer4(ivec2(gl_FragCoord.xy)) * 6.2831853;
+    float jit = fract(bayer4(ivec2(gl_FragCoord.xy).yx) * 3.0 + 0.37);
+    int count = int(clamp(samples, 1.0, 16.0) + 0.5);
+    for (int i = 0; i < 16; i++) {
+        if (i >= count) break;
+        float u = (float(i) + jit) / float(count);
+        float ang = float(i) * 2.3999632 + rot;
+        vec2 off = vec2(cos(ang), sin(ang)) * (reach * (0.1 + 0.9 * u));
+        ivec2 o = ivec2(floor(off + 0.5));
+        float w0 = 0.6 + 0.9 * (1.0 - u);
+        for (int k = 0; k < 2; k++) {
+            ivec2 sp = clamp(p + (k == 0 ? o : -o), ivec2(0), size - 1);
+            float st = view_dist(sp);
+            if (raw_depth(sp) >= 1.0) st = sys_camera.w;
+            vec3 d = position(sp, st, size) - cpos;
+            // A tap far in front of the pixel is another object: it counts less (no halo on what is behind it).
+            float front = clamp(2.0 - max(0.0, -d.z) / radius, 0.0, 1.0);
+            float w = w0 * (0.6 * front + 0.4);
+            sum += obscurance(n, d, inv_r2) * w;
+            wsum += w;
+        }
+    }
+    float obs = sum / max(wsum, 1e-4);
+
+    float fade = clamp((fade_to - t) / max(fade_to - fade_from, 1e-3), 0.0, 1.0);
+    // Near a depth edge the estimate is less reliable: take it back.
+    float edge_fade = clamp((1.0 - edges.x - edges.y) * 0.35, 0.0, 1.0) + clamp((1.0 - edges.z - edges.w) * 0.35, 0.0, 1.0);
+    fade *= clamp(1.0 - edge_fade, 0.0, 1.0);
+
+    obs = min(intensity * obs, 0.98) * fade;
+    float ao = pow(clamp(1.0 - obs, 0.0, 1.0), power);
     frag_color = vec4(ao, ao, ao, 1.0);
 }
 @end
