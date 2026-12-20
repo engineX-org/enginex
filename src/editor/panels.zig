@@ -13,6 +13,7 @@ const fileio = @import("../fileio.zig");
 const inspector = @import("inspector.zig");
 const tabs = @import("tabs.zig");
 const transform = @import("../transform.zig");
+const profile = @import("../profile.zig");
 
 const Entity = ecs.Entity;
 const Editor = state.Editor;
@@ -23,7 +24,35 @@ const none: usize = std.math.maxInt(usize);
 
 // ---------------------------------------------------------------------------- hierarchy
 
+/// Where the last frame drew the Hierarchy's buttons and rows, as points inside them, for tests that
+/// click and drag them. Zero when not drawn.
+pub var ui: struct {
+    add_entity: c.ImVec2 = .{ .x = 0, .y = 0 },
+    duplicate: c.ImVec2 = .{ .x = 0, .y = 0 },
+    delete: c.ImVec2 = .{ .x = 0, .y = 0 },
+    rows: [96]Row = undefined,
+    rows_len: usize = 0,
+
+    pub const Row = struct { sid: u32, at: c.ImVec2 };
+
+    /// The point of the row of entity `sid`, or null when it is not drawn.
+    pub fn rowOf(u: @This(), sid: u32) ?c.ImVec2 {
+        for (u.rows[0..u.rows_len]) |r| if (r.sid == sid) return r.at;
+        return null;
+    }
+} = .{};
+
+fn centreOf() c.ImVec2 {
+    const lo = c.igGetItemRectMin();
+    const hi = c.igGetItemRectMax();
+    return .{ .x = 0.5 * (lo.x + hi.x), .y = 0.5 * (lo.y + hi.y) };
+}
+
 pub fn hierarchy(ed: *Editor) void {
+    ui.add_entity = .{ .x = 0, .y = 0 };
+    ui.duplicate = .{ .x = 0, .y = 0 };
+    ui.delete = .{ .x = 0, .y = 0 };
+    ui.rows_len = 0;
     if (!c.igBegin("Hierarchy", null, 0)) {
         c.igEnd();
         return;
@@ -31,9 +60,12 @@ pub fn hierarchy(ed: *Editor) void {
     defer c.igEnd();
     const doc = &ed.doc;
     const editable = doc.editable();
+    const reloads = doc.reloads;
 
     if (!editable) c.igBeginDisabled(true);
-    if (c.igButton("+ Entity")) {
+    const add_pressed = c.igButton("+ Entity");
+    ui.add_entity = centreOf();
+    if (add_pressed) {
         if (doc.createEntity("Entity")) |sid| {
             ed.scroll_hierarchy_to = sid;
             ed.renaming = sid;
@@ -44,17 +76,23 @@ pub fn hierarchy(ed: *Editor) void {
     c.igSameLine();
     const has_sel = doc.selected != null;
     if (!has_sel) c.igBeginDisabled(true);
-    if (c.igButton("Duplicate")) {
+    const dup_pressed = c.igButton("Duplicate");
+    ui.duplicate = centreOf();
+    if (dup_pressed) {
         if (doc.selected) |s| {
             if (doc.duplicateEntity(s)) |n| ed.scroll_hierarchy_to = n else |err| ed.report("duplicate", err);
         }
     }
     c.igSameLine();
-    if (c.igButton("Delete")) {
+    const del_pressed = c.igButton("Delete");
+    ui.delete = centreOf();
+    if (del_pressed) {
         if (doc.selected) |s| ed.report("delete", doc.deleteEntity(s));
     }
     if (!has_sel) c.igEndDisabled();
     if (!editable) c.igEndDisabled();
+    // A button rebuilt the game's world: the listed entities are the old world's.
+    if (doc.reloads != reloads) return;
 
     c.igSetNextItemWidth(-std.math.floatMin(f32));
     _ = c.igInputTextWithHint("##filter", "filter by name or id", &ed.filter_buf, ed.filter_buf.len, 0);
@@ -98,8 +136,12 @@ pub fn payloadPath(pl: *const c.ImGuiPayload) []const u8 {
 }
 
 pub fn addPrefab(ed: *Editor, path: []const u8, at: ?@import("../math.zig").Vec2) void {
-    const pos = at orelse ed.cam.center;
-    if (ed.doc.instantiatePrefab(path, pos)) |sid| {
+    // A 3D scene takes it where the Scene view's camera looks.
+    const added = if (profile.has3d and ed.is3d)
+        ed.doc.instantiatePrefab3(path, ed.cam3.pivot())
+    else
+        ed.doc.instantiatePrefab(path, at orelse ed.cam.center);
+    if (added) |sid| {
         ed.scroll_hierarchy_to = sid;
         console.info("added {s} as #{d}", .{ path, sid });
     } else |err| ed.report("add scene", err);
@@ -140,6 +182,9 @@ fn drawTree(ed: *Editor) void {
         }
     }
 
+    // An edit in a row (a drop, a menu entry) may make the game build its world again: the listed
+    // entities belong to the old one, so the rest of the tree waits for the next frame.
+    const reloads = doc.reloads;
     const filter = std.mem.sliceTo(&ed.filter_buf, 0);
     if (filter.len > 0) {
         for (items, 0..) |it, k| {
@@ -147,6 +192,7 @@ fn drawTree(ed: *Editor) void {
             const text = doc.labelOf(&lb, it.e);
             if (ig.indexOfIgnoreCase(text, filter) == null) continue;
             _ = row(ed, k, true, false);
+            if (doc.reloads != reloads) return;
         }
         return;
     }
@@ -154,7 +200,8 @@ fn drawTree(ed: *Editor) void {
     var any_cycle_guard: u32 = 0;
     for (0..n) |k| {
         if (parent[k] != none) continue;
-        drawNode(ed, k, first, next, &any_cycle_guard);
+        drawNode(ed, k, first, next, &any_cycle_guard, reloads);
+        if (doc.reloads != reloads) return;
     }
 }
 
@@ -166,14 +213,14 @@ pub fn beginRename(ed: *Editor, e: Entity, sid: u32) void {
     ed.rename_buf[l] = 0;
 }
 
-fn drawNode(ed: *Editor, k: usize, first: []const usize, next: []const usize, guard: *u32) void {
+fn drawNode(ed: *Editor, k: usize, first: []const usize, next: []const usize, guard: *u32, reloads: u32) void {
     guard.* += 1;
     if (guard.* > 100_000) return;
     const has_kids = first[k] != none;
     const open = row(ed, k, !has_kids, true);
-    if (open and has_kids) {
+    if (open and has_kids and ed.doc.reloads == reloads) {
         var ch = first[k];
-        while (ch != none) : (ch = next[ch]) drawNode(ed, ch, first, next, guard);
+        while (ch != none and ed.doc.reloads == reloads) : (ch = next[ch]) drawNode(ed, ch, first, next, guard, reloads);
     }
     if (open and has_kids) c.igTreePop();
 }
@@ -215,6 +262,12 @@ fn row(ed: *Editor, k: usize, leaf: bool, tree: bool) bool {
     if (is_prefab or is_node) c.igPushStyleColorImVec4(c.ImGuiCol_Text, prefab_col);
     const open = c.igTreeNodeEx(label.ptr, flags);
     if (is_prefab or is_node) c.igPopStyleColor();
+    if (ui.rows_len < ui.rows.len) {
+        const lo = c.igGetItemRectMin();
+        const hi = c.igGetItemRectMax();
+        ui.rows[ui.rows_len] = .{ .sid = it.sid, .at = .{ .x = lo.x + 70, .y = 0.5 * (lo.y + hi.y) } };
+        ui.rows_len += 1;
+    }
     // The row is the tree node plus its tag; a right click on either opens the row menu.
     var menu_clicked = c.igIsItemClickedEx(c.ImGuiMouseButton_Right);
     _ = tree;
@@ -263,16 +316,22 @@ fn row(ed: *Editor, k: usize, leaf: bool, tree: bool) bool {
         }
         doc.select(it.sid);
         const can = doc.editable();
+        // A node of a scene file's tree is edited in its file; in a prefab tab the file's nodes are
+        // the entities, and only the root is fixed.
+        const in_tab = doc.isPrefabTab();
+        const tab_root = in_tab and it.sid == doc_mod.prefab_root_id;
+        const node_ok = (!is_node or in_tab) and !tab_root;
         openSceneMenu(ed, it.sid);
         if (!can) c.igBeginDisabled(true);
         if (c.igMenuItemEx("Rename", "F2", false, true)) beginRename(ed, it.e, it.sid);
         if (c.igMenuItemEx("Frame", "F", false, true)) viewport.focusEntity(ed, it.sid, true);
-        if (c.igMenuItemEx("Save selection as scene...", null, false, !is_node)) ed.askPath(.save_selection, it.sid);
-        if (c.igMenuItemEx("Move to the top level", null, false, doc.parentOf(it.e) != null)) ed.report("unparent", doc.reparent(it.sid, null, .world));
-        if (c.igMenuItemEx("Duplicate", "Ctrl+D", false, !is_node)) {
+        if (c.igMenuItemEx("Save selection as scene...", null, false, !is_node and !tab_root)) ed.askPath(.save_selection, it.sid);
+        const unparent_label: [:0]const u8 = if (in_tab) "Move to the root" else "Move to the top level";
+        if (c.igMenuItemEx(unparent_label.ptr, null, false, !tab_root and doc.parentOf(it.e) != null and !(in_tab and doc.parentOf(it.e).?.eql(doc.entity(doc_mod.prefab_root_id).?)))) ed.report("unparent", doc.reparent(it.sid, null, .world));
+        if (c.igMenuItemEx("Duplicate", "Ctrl+D", false, node_ok)) {
             if (doc.duplicateEntity(it.sid)) |nn| ed.scroll_hierarchy_to = nn else |err| ed.report("duplicate", err);
         }
-        if (c.igMenuItemEx("Delete", "Del", false, !is_node)) ed.report("delete", doc.deleteEntity(it.sid));
+        if (c.igMenuItemEx("Delete", "Del", false, node_ok)) ed.report("delete", doc.deleteEntity(it.sid));
         if (!can) c.igEndDisabled();
         c.igEndPopup();
     }

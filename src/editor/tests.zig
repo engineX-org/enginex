@@ -1285,3 +1285,57 @@ test "editor: leaving an instance out of a context says where its file sits in t
     try std.testing.expectEqual(@as(f32, 470), off.y);
     try std.testing.expectEqual(before - 2, f.game.world.entityCount());
 }
+
+test "editor: a 2D prefab tab adds, moves and deletes nodes, and the scene that instances it follows" {
+    var f = try Fixture.initDisk();
+    defer f.deinit();
+    // The scene's desk, with an override on the shelf (local id 3) and the torch (local id 2).
+    const desk = try f.doc.instantiatePrefab("prefabs/desk.scene", .{ .x = 100, .y = 100 });
+    // desk tree: node 0 desk, 1 torch (a nested prefab), 2 shelf.
+    const shelf = nodeSid(&f, desk, 2);
+    try f.doc.setField(shelf, "Lamp", "energy", @as(f32, 9));
+    try f.doc.setField(nodeSid(&f, desk, 1), "Lamp", "energy", @as(f32, 8));
+
+    _ = try f.doc.openTab("prefabs/desk.scene");
+    try std.testing.expect(f.doc.isPrefabTab());
+    const tab_shelf = sidNamed(&f, "shelf");
+    // A node under the shelf, a copy of the shelf, and the torch taken out.
+    f.doc.select(tab_shelf);
+    const shade = try f.doc.createEntity("shade");
+    try std.testing.expect(f.doc.parentOf(f.doc.entity(shade).?).?.eql(f.doc.entity(tab_shelf).?));
+    try f.doc.setPos(shade, .{ .x = 1, .y = 2 }, false);
+    const copy = try f.doc.duplicateEntity(tab_shelf);
+    try std.testing.expectEqualStrings("shelf copy", f.game.world.get(scene.Name, f.doc.entity(copy).?).?.str);
+    f.doc.select(null);
+    const torch = nodeSid(&f, doc_mod.prefab_root_id, 1);
+    try f.doc.deleteEntity(torch);
+    // Nothing goes outside the root.
+    try std.testing.expectError(error.PrefabRoot, f.doc.reparent(doc_mod.prefab_root_id, tab_shelf, .world));
+    try f.doc.reparent(copy, null, .world);
+    try std.testing.expect(f.doc.parentOf(f.doc.entity(copy).?).?.eql(f.doc.entity(doc_mod.prefab_root_id).?));
+    try f.doc.save();
+
+    const file = try readDisk("prefabs/desk.scene");
+    defer fileio.alloc.free(file);
+    try std.testing.expect(std.mem.indexOf(u8, file, "torch.scene") == null);
+    try std.testing.expect(std.mem.indexOf(u8, file, ".local = 3") != null);
+    try std.testing.expect(std.mem.indexOf(u8, file, ".name = \"shade\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, file, ".name = \"shelf copy\"") != null);
+    // The shade hangs from the shelf (3), the copy from the root (1).
+    const shade_at = std.mem.indexOf(u8, file, ".name = \"shade\"").?;
+    try std.testing.expect(std.mem.indexOf(u8, file[shade_at..], ".ChildOf = .{ .parent = 3 }") != null);
+
+    // The scene: the shelf keeps its override, the shade is under it, the torch is gone.
+    try f.doc.switchTab(0);
+    const s2 = sidNamed(&f, "shelf");
+    try std.testing.expectEqual(@as(f32, 9), try f.doc.getField(f32, s2, "Lamp", "energy"));
+    const shade2 = sidNamed(&f, "shade");
+    try std.testing.expect(shade2 != 0);
+    try std.testing.expect(f.doc.parentOf(f.doc.entity(shade2).?).?.eql(f.doc.entity(s2).?));
+    try std.testing.expect(sidNamed(&f, "shelf copy") != 0);
+    var lamps: usize = 0;
+    var q = f.game.world.query(.{Lamp}).chunks();
+    while (q.next()) |ch| lamps += ch.entities().len;
+    // The scene's lamp (id 2), the torch (id 3), the desk's shelf and its copy; the desk's torch is gone.
+    try std.testing.expectEqual(@as(usize, 4), lamps);
+}

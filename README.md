@@ -1191,6 +1191,26 @@ file it came from with the instance's current values: what the instance changed 
 prefab, and variants of it still list only their own differences. An entity field that points outside
 the instance is `error.UnsavedReference`; a node with no entity is `error.MissingNode`.
 
+`applyTabToPrefab(&world, &prefabs, root, &writer, .{})` is what a prefab tab saves with: it writes the
+instance's values like `applyToPrefab`, and also the tree the tab changed.
+
+- An entity of the world that is not part of the instance (a scene id, no `PrefabChild`) is a new node. It
+  becomes a block of `.entities` with a `.local` id above every id the file has, and its parent is its
+  `ChildOf.parent`, written as the parent's local id like any entity field. A new prefab instance is a
+  block with `.prefab` and its changes.
+- A node whose entity is gone is deleted: a node of this file is left out with the nodes nested in it, a
+  node of a nested or base prefab goes into `.removed_children`.
+- Nodes keep their local ids, and scenes that instance the file address their overrides by those ids
+  (`.children`), so adding or deleting nodes never shifts the overrides of the others. A scene's entry
+  for a node that is gone is dropped on load with a warning. A new node takes an id above the highest the
+  file has, so it can reuse the id of a node deleted in an earlier save.
+- A file with one plain entity becomes a tree when it gets its first node: the old entity is
+  `.local = 1`, which is the key it had.
+- Refused with `error.Unsupported` or `error.UnsavedReference` and a message in the diag, with nothing
+  written: a new node in a variant of a prefab that has children (a tree would renumber its nodes), an
+  instance of a prefab that contains this file, a component that points outside the file, and a new node
+  below a node that a nested prefab brought.
+
 After a prefab file changed on disk, entities made from it keep the values they had. To see the new
 file, reload the scene:
 
@@ -1246,8 +1266,9 @@ scene (with `.id`) is written in prefab form (`.local`); the editor opens such f
 and writes them as scenes.
 
 `Prefabs.isStale(path)` is true when the file, or a prefab it is layered on, reads differently from
-the bytes the cache parsed (a hash taken at read time). `applyToPrefab` returns `error.StalePrefab`
-then, since instance nodes are matched with the file's nodes by index.
+the bytes the cache parsed (a hash taken at read time). `applyToPrefab` and `applyTabToPrefab` return
+`error.StalePrefab` then, since the nodes of an instance in memory are matched with the file's nodes by
+index (the files themselves match by local id).
 
 ### Loading and changing scenes at run time
 
@@ -1341,7 +1362,7 @@ goes back.
 |---|---|
 | Scene | In a 3D scene, the 3D view below. Otherwise a tab bar (below) over the world, seen through the game's render graph, with an editor camera (middle mouse or Space and left drag pans, the wheel zooms at the cursor, F frames the selection), a grid, outlines of colliders and triggers, click to select (click again on the same spot to cycle through what lies there), drag to move. Hold Ctrl (Cmd) to snap to the grid; the step is in the toolbar |
 | Game | What the game's camera shows, with its HUD, drawn for the size of the panel |
-| Hierarchy | Entities that have a scene id, as a tree by `ChildOf`; instances of scene files are marked `instance`, an instance nested in another file's tree shows its file name (`hero.scene`), other nodes `node`. Right click any row, Open scene: one entry per file behind it (the file that defines it, the files that hold or layer on it, then the tab's file), each opening in its own tab. Drag a row onto another to make it a child (it keeps its place in the world); hold Alt (Option) to keep its local transform, so it moves with the new parent; drop on the empty space to take it out of its parent. One undo step each. A click selects and pans the Scene view to the entity (about 0.15 s, zoom kept); a double click or F also zooms to fit its sprite, collider or area (an entity with no extent is centred on its `Transform2D`). Rename (F2 or the context menu), duplicate (Ctrl+D), delete (Del), create, drop a scene |
+| Hierarchy | Entities that have a scene id, as a tree by `ChildOf`; instances of scene files are marked `instance`, an instance nested in another file's tree shows its file name (`hero.scene`), other nodes `node`. Right click any row, Open scene: one entry per file behind it (the file that defines it, the files that hold or layer on it, then the tab's file), each opening in its own tab. Drag a row onto another to make it a child (it keeps its place in the world); hold Alt (Option) to keep its local transform, so it moves with the new parent; drop on the empty space to take it out of its parent. It works for `Transform2D` and `Transform3D` entities (both need the same kind), onto a prefab instance or any node of one, and a move that cannot be done says why in the Console. One undo step each. A click selects and pans the Scene view to the entity (about 0.15 s, zoom kept); a double click or F also zooms to fit its sprite, collider or area (an entity with no extent is centred on its `Transform2D`). Rename (F2 or the context menu), duplicate (Ctrl+D), delete (Del), create, drop a scene |
 | Inspector | Every registered component of the selection, from the registry's `Field` tree: ints, floats, bools, enums, `Vec2`, colours, rectangles, arrays, optionals, nested structs, strings, entity pickers. Hints (`min`, `max`, `step`) apply. A field that overrides its prefab is drawn bold with an R button that reverts it. Components the game derives are read-only. Add and remove components |
 | Assets | The `.scene` and style files below the source directory (listed through `fileio.listFiles`); drag a scene into the Scene view or the Hierarchy to instance it (at the drop position in the Scene view), double click to open it in a tab, double click a style to edit it in the Style panel |
 | Style | The style file chosen in the Assets panel: its fields, Save and Revert |
@@ -1385,7 +1406,7 @@ transforms, which are brought up to date every frame in edit mode. The same oper
 the document, so tests and scripts drive them without a window:
 
 ```zig
-try doc.reparent(sid, parent_sid, .world);           // .local keeps the local transform; null parent: top level
+try doc.reparent(sid, parent_sid, .world);           // 2D or 3D; .local keeps the local transform; null parent: top level (the root in a prefab tab)
 const tab = try doc.newScene();                       // File > New scene: scenes/new_scene.scene, in its own tab
 try doc.saveAs("scenes/hall.scene");                  // File > Save as...: writes the tab, keeps editing it under that name
 const inst = try doc.saveSelectionAsScene(sid, "prefabs/lamp_set.scene");  // File > Save selection as scene...
@@ -1406,13 +1427,18 @@ their scene as text, with their own undo history, selection and camera. Switchin
 from the other tab's text. A tab shows exactly its file: the editor adds nothing to it. Courier's systems and drawing skip the hero and camera work when the scene has none (a sub-scene like `mine.scene` opened alone), and the editor camera is used.
 
 - A scene file (entities with `.id`) opens as the scene: Ctrl+S writes it like the main scene.
-- A prefab file opens as one instance of itself in an empty scene (`prefab_root_id`, scene id 1).
-  Edits are overrides on that instance; Ctrl+S folds them into the file with
-  `scene.applyToPrefab`, then the game is built again from the files, so every instance in the
-  other tabs shows the new prefab when you switch to it. Nodes of a prefab cannot be added or
-  deleted this way (that needs the prefab text).
+- A prefab file opens as one instance of itself in an empty scene (`prefab_root_id`, scene id 1), and
+  edits the whole file as a tree. + Entity, Duplicate, a prefab dropped in the Hierarchy or the Scene
+  view, and the new entity's parent all go under the selected node, else under the root; the top level
+  is the root, so a move to the top level means the root and the root itself cannot be deleted, copied
+  or given a parent. Ctrl+S writes the file with `scene.applyTabToPrefab`: new nodes (with their
+  components and parent), deleted nodes and moved nodes, by local id, then the game is built again from
+  the files, so every instance in the other tabs shows the new prefab when you switch to it, with its
+  overrides on the other nodes. A save that changes the node list ends the tab's undo history. What the
+  file cannot hold is refused with a Console message and nothing is written: see `applyTabToPrefab`.
+  A file that is a variant of a prefab with children takes no new node (add it to the base).
 - The Inspector shows Apply to scene file and Revert to scene file on an instance (Revert keeps the
-  position and is one undo step). Both, and Ctrl+S in a prefab tab, refuse with a console error when
+  position, rotation and scale of a 3D root as it keeps a 2D root's position, and is one undo step). Both, and Ctrl+S in a prefab tab, refuse with a console error when
   the prefab file (or one it is layered on) changed on disk after the scene loaded it, because
   instances and files are matched by node index. File > Reload files from disk reads them again.
 - A string field with a texture hint shows a thumbnail and a `...` picker (png files below the asset
@@ -1550,7 +1576,7 @@ in `Options.script`: `.{ .ctx = &state, .step = step }`. The editor calls
 - Optionals, unions and sparse enums are edited through accessors the registry generates in `Field` (`opt`, `un`, `values`), not by layout.
 - Limits: slices cannot be resized, a node of a
   prefab tree cannot be
-  deleted on its own, a prefab tab edits values of the existing nodes, and the editor needs the working
+  deleted on its own in a scene tab (a prefab tab can delete it from the file), and the editor needs the working
   directory to be the repository root.
 
 ## Input and gamepads

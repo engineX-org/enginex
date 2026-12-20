@@ -52,6 +52,7 @@ pub const prefab_save = @import("prefab_save.zig");
 pub const savePrefab = prefab_save.savePrefab;
 pub const saveTemplate = prefab_save.saveTemplate;
 pub const applyToPrefab = prefab_save.applyToPrefab;
+pub const applyTabToPrefab = prefab_save.applyTabToPrefab;
 pub const PrefabSaveOptions = prefab_save.Options;
 pub const PrefabSaveError = prefab_save.SaveError;
 pub const FileKind = loader.FileKind;

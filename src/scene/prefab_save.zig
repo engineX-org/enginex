@@ -3,6 +3,7 @@
 //!
 //!     try scene.savePrefab(&prefabs, "prefabs/lantern.scene", &writer, .{});   // load -> save, same bytes
 //!     try scene.applyToPrefab(&world, &prefabs, lantern, &writer, .{});      // the instance's values
+//!     try scene.applyTabToPrefab(&world, &prefabs, lantern, &writer, .{});   // the values and the changed tree
 //!
 //! Both write only what the file itself says: a node written over a base prefab (a variant, or a node
 //! with `.prefab`) lists the fields that differ from that base, the components it adds, the ones it
@@ -35,7 +36,7 @@ const Prefabs = prefab.Prefabs;
 const Template = prefab.Template;
 const TemplateNode = prefab.TemplateNode;
 
-pub const SaveError = error{ WriteFailed, UnsavedReference, PrefabNotFound, MissingNode, StalePrefab, OutOfMemory };
+pub const SaveError = error{ WriteFailed, UnsavedReference, PrefabNotFound, MissingNode, StalePrefab, Unsupported, OutOfMemory };
 
 pub const Options = struct {
     diag: ?*Diag = null,
@@ -58,7 +59,7 @@ pub fn savePrefab(prefabs: *Prefabs, path: []const u8, w: *Writer, opts: Options
 /// The canonical text of a prefab that was read before (`Prefabs.get`).
 pub fn saveTemplate(prefabs: *Prefabs, t: *const Template, w: *Writer, opts: Options) SaveError!void {
     var scratch: Diag = .{};
-    return write(prefabs, t, null, w, opts.diag orelse &scratch);
+    return write(prefabs, t, null, false, w, opts.diag orelse &scratch);
 }
 
 /// The text of the prefab file `root` was made from, with the current values of the instance in it:
@@ -98,7 +99,181 @@ pub fn applyToPrefab(world: *ecs.World, prefabs: *Prefabs, root: Entity, w: *Wri
             if (pc.root.eql(root) and pc.node < ents.len) ents[pc.node] = ce;
         }
     }
-    return write(prefabs, t, .{ .world = world, .ents = ents }, w, diag);
+    return write(prefabs, t, .{ .world = world, .ents = ents }, false, w, diag);
+}
+
+/// The text of the prefab file that a prefab tab edits (`root` is its one instance). Like
+/// `applyToPrefab`, and the tab may also have changed the file's tree:
+///
+/// - An entity of the world that is not part of the instance (it has a `SceneId` and no `PrefabChild`,
+///   and is not `root`) becomes a new node, written as a block of `.entities` with a `.local` id above
+///   every id the file has. Its parent is its `ChildOf.parent`, written as that node's local id like any
+///   entity field. A new prefab instance becomes a block with `.prefab`, with its changes.
+/// - A node whose entity is gone is deleted: a node of this file is left out (with its nested nodes),
+///   a node of a nested or base prefab is listed in `.removed_children`.
+/// - Nodes keep their local ids, so scenes that instance the file still match their overrides by id
+///   (`.children`, see `prefab.zig`) after nodes were added or taken away. A new node never takes the id
+///   of one that is still in the file.
+///
+/// A one-entity file with a new node becomes a tree: the old entity is the node `.local = 1`, which is
+/// the key it already had. What cannot be written is refused with `error.Unsupported` or
+/// `error.UnsavedReference` and a message in `opts.diag`, and nothing is written: a new node in a
+/// variant of a prefab that has children (its nodes keep the base's keys, a tree would renumber
+/// them), a new instance of a prefab that contains this file, a component that points at an entity
+/// outside the file.
+pub fn applyTabToPrefab(world: *ecs.World, prefabs: *Prefabs, root: Entity, w: *Writer, opts: Options) SaveError!void {
+    var scratch: Diag = .{};
+    const diag = opts.diag orelse &scratch;
+    const link = world.get(comps.PrefabLink, root) orelse {
+        diag.print("error: the entity was not made from a prefab", .{});
+        return error.PrefabNotFound;
+    };
+    const t = prefabs.get(link.path, diag) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => {
+            diag.print("{s}: error: prefab cannot be read", .{link.path});
+            return error.PrefabNotFound;
+        },
+    };
+    if (prefabs.isStale(link.path)) {
+        diag.print("{s}: error: the prefab file changed on disk after this tab loaded it; reload the files before saving", .{link.path});
+        return error.StalePrefab;
+    }
+    var arena: std.heap.ArenaAllocator = .init(prefabs.gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const own = t.nodes.len;
+    var ents: std.ArrayList(Entity) = .empty;
+    try ents.appendNTimes(a, Entity.null_entity, own);
+    ents.items[0] = root;
+    var q = world.query(.{comps.PrefabChild}).chunks();
+    while (q.next()) |ch| {
+        for (ch.entities(), ch.slice(comps.PrefabChild)) |ce, pc| {
+            if (pc.root.eql(root) and pc.node < own) ents.items[pc.node] = ce;
+        }
+    }
+
+    // The entities that are not the instance: new nodes, by scene id.
+    const Extra = struct { id: u32, e: Entity };
+    var extras: std.ArrayList(Extra) = .empty;
+    var eq = world.query(.{ comps.SceneId, ecs.Without(comps.PrefabChild) }).chunks();
+    while (eq.next()) |ch| {
+        for (ch.entities(), ch.slice(comps.SceneId)) |ce, sid| {
+            if (!ce.eql(root)) try extras.append(a, .{ .id = sid.id, .e = ce });
+        }
+    }
+    std.mem.sort(Extra, extras.items, {}, struct {
+        fn lt(_: void, x: Extra, y: Extra) bool {
+            return x.id < y.id;
+        }
+    }.lt);
+    if (extras.items.len > 0 and !t.tree and own > 1) {
+        diag.print("{s}: error: this file is a variant of a prefab that has children, so it has no .entities list to add nodes to; add them to the base prefab instead", .{link.path});
+        return error.Unsupported;
+    }
+
+    var next_local: u32 = 1;
+    for (t.nodes) |n| next_local = @max(next_local, n.key[0] + 1);
+    for (t.removed) |r| next_local = @max(next_local, r.block + 1);
+    var nodes: std.ArrayList(TemplateNode) = .empty;
+    try nodes.appendSlice(a, t.nodes);
+    for (extras.items) |x| {
+        const local = next_local;
+        next_local += 1;
+        const nested = world.get(comps.PrefabLink, x.e);
+        const base: ?*const Template = if (nested) |nl| prefabs.get(nl.path, diag) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => {
+                diag.print("error: prefab \"{s}\" cannot be read", .{nl.path});
+                return error.PrefabNotFound;
+            },
+        } else null;
+        if (base) |bt| {
+            var cycle = std.mem.eql(u8, bt.path, t.path);
+            for (bt.nodes) |bn| {
+                for (bn.sources) |sp| cycle = cycle or std.mem.eql(u8, sp, t.path);
+            }
+            if (cycle) {
+                diag.print("error: {s} contains {s}, so {s} cannot hold an instance of it", .{ bt.path, t.path, t.path });
+                return error.Unsupported;
+            }
+            const first = nodes.items.len;
+            for (bt.nodes, 0..) |bn, j| {
+                const key = try a.alloc(u32, if (j == 0) 1 else bn.key.len + 1);
+                key[0] = local;
+                if (j > 0) @memcpy(key[1..], bn.key);
+                const sources = try a.alloc([]const u8, bn.sources.len + 1);
+                @memcpy(sources[0..bn.sources.len], bn.sources);
+                sources[bn.sources.len] = t.path;
+                try nodes.append(a, .{ .key = key, .name = bn.name, .comps = &.{}, .mask = .{}, .has = .{}, .fixups = &.{}, .layers = &.{}, .sources = sources });
+                try ents.append(a, if (j == 0) x.e else Entity.null_entity);
+            }
+            var cq = world.query(.{comps.PrefabChild}).chunks();
+            while (cq.next()) |ch| {
+                for (ch.entities(), ch.slice(comps.PrefabChild)) |ce, pc| {
+                    if (pc.root.eql(x.e) and pc.node < bt.nodes.len) ents.items[first + pc.node] = ce;
+                }
+            }
+        } else {
+            const key = try a.alloc(u32, 1);
+            key[0] = local;
+            const sources = try a.alloc([]const u8, 1);
+            sources[0] = t.path;
+            try nodes.append(a, .{ .key = key, .name = null, .comps = &.{}, .mask = .{}, .has = .{}, .fixups = &.{}, .layers = &.{}, .sources = sources });
+            try ents.append(a, x.e);
+        }
+    }
+
+    const tree = t.tree or extras.items.len > 0;
+    // Nodes that were deleted. A node of this file leaves with its nested nodes; a node of a prefab
+    // below goes into `.removed_children` unless the removal of another node already takes it along.
+    var removed: std.ArrayList(prefab.Removed) = .empty;
+    const gone = struct {
+        fn node(es: []const Entity, j: usize) bool {
+            return es[j].isNull();
+        }
+    };
+    for (t.removed) |r| {
+        var dead_block = false;
+        if (tree) {
+            for (t.nodes, 0..) |n, j| {
+                if (n.key.len == 1 and n.key[0] == r.block and gone.node(ents.items, j)) dead_block = true;
+            }
+        }
+        if (!dead_block) try removed.append(a, r);
+    }
+    for (nodes.items[1..], 1..) |n, j| {
+        if (!gone.node(ents.items, j)) continue;
+        if (tree and n.key.len == 1) continue;
+        var implied = false;
+        for (nodes.items[1..], 1..) |m, i| {
+            if (i != j and gone.node(ents.items, i) and prefab.keyIsPrefix(m.key, n.key)) implied = true;
+        }
+        for (n.fixups) |f| {
+            if (f.target != 0 and gone.node(ents.items, f.target) and prefab.isParentRef(prefabs.reg, f)) implied = true;
+        }
+        if (implied) continue;
+        const block: u32 = if (tree) n.key[0] else t.nodes[0].key[0];
+        const rel = if (tree) n.key[1..] else n.key;
+        try removed.append(a, .{ .block = block, .key = rel });
+    }
+    // A surviving node must not sit in a deleted block of this file.
+    if (tree) {
+        for (t.nodes, 0..) |n, j| {
+            if (gone.node(ents.items, j) or n.key.len < 2) continue;
+            for (t.nodes, 0..) |m, i| {
+                if (m.key.len == 1 and m.key[0] == n.key[0] and gone.node(ents.items, i)) {
+                    diag.print("error: node {d} of the prefab is still there, but the node it belongs to was deleted", .{j});
+                    return error.Unsupported;
+                }
+            }
+        }
+    }
+
+    const tx = try a.create(Template);
+    tx.* = .{ .path = t.path, .nodes = nodes.items, .tree = tree, .hash = t.hash, .removed = removed.items };
+    return write(prefabs, tx, .{ .world = world, .ents = ents.items }, true, w, diag);
 }
 
 const Instance = struct { world: *ecs.World, ents: []const Entity };
@@ -117,6 +292,13 @@ const State = struct {
     def_buf: []align(64) u8,
     /// Node being written, for messages.
     node: u32 = 0,
+    /// Writing a prefab tab (`applyTabToPrefab`): a node whose entity is gone was deleted.
+    tab: bool = false,
+
+    fn gone(s: *State, j: usize) bool {
+        if (!s.tab) return false;
+        return s.inst.?.ents[j].isNull();
+    }
 
     fn names(s: *State) reflect.EntityNames {
         return .{ .ctx = s, .idOf = idOf };
@@ -343,6 +525,7 @@ const State = struct {
         for (s.t.nodes, 0..) |n, j| {
             if (s.isBlock(j)) continue;
             if (s.t.tree and (n.key[0] != s.t.nodes[block].key[0])) continue;
+            if (s.gone(j)) continue;
             const base = try s.baseOf(j);
             entry.clearRetainingCapacity();
             if (!try s.writeBody(&entry.writer, j, base, inner.items, false, null)) continue;
@@ -363,7 +546,7 @@ const State = struct {
     }
 };
 
-fn write(prefabs: *Prefabs, t: *const Template, inst: ?Instance, w: *Writer, diag: *Diag) SaveError!void {
+fn write(prefabs: *Prefabs, t: *const Template, inst: ?Instance, tab: bool, w: *Writer, diag: *Diag) SaveError!void {
     const gpa = prefabs.gpa;
     const size = @max(prefabs.reg.max_size, 1);
     var st: State = .{
@@ -371,6 +554,7 @@ fn write(prefabs: *Prefabs, t: *const Template, inst: ?Instance, w: *Writer, dia
         .gpa = gpa,
         .t = t,
         .inst = inst,
+        .tab = tab,
         .diag = diag,
         .cur_buf = try gpa.alignedAlloc(u8, .@"64", size),
         .base_buf = try gpa.alignedAlloc(u8, .@"64", size),
@@ -421,6 +605,7 @@ fn write(prefabs: *Prefabs, t: *const Template, inst: ?Instance, w: *Writer, dia
     try w.writeAll(".{\n    .version = 1,\n    .entities = .{\n");
     for (t.nodes, 0..) |n, j| {
         if (!st.isBlock(j)) continue;
+        if (st.gone(j)) continue;
         const base = try st.baseOf(j);
         try w.print("        .{{\n            .local = {d},\n", .{n.key[0]});
         _ = try st.writeBody(w, j, base, "            ", true, null);

@@ -241,6 +241,11 @@ pub const Editor = struct {
         r catch |err| {
             switch (err) {
                 error.NotInEditMode => console.warn("{s}: stop the game first", .{what}),
+                error.NoTransform => console.err("{s}: both entities need a Transform2D, or both a Transform3D", .{what}),
+                error.Cycle => console.err("{s}: an entity cannot go under itself or its own children", .{what}),
+                error.PrefabRoot => console.err("{s}: not for the root of a prefab file", .{what}),
+                error.NotSavable => console.err("{s}: the prefab file cannot hold this (see the lines above)", .{what}),
+                error.NoHierarchy => console.err("{s}: the game does not register ChildOf", .{what}),
                 else => console.err("{s}: {s}", .{ what, @errorName(err) }),
             }
         };
