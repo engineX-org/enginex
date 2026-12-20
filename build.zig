@@ -28,6 +28,7 @@ const examples = struct {
     const physics3d: Example = .{ .name = "physics3d", .dir = "physics3d", .profile = .@"3d", .assets = false };
     const split_demo: Example = .{ .name = "split-demo", .dir = "split_demo", .profile = .@"2d", .assets = false };
     const lights2d: Example = .{ .name = "lights2d", .dir = "lights2d", .profile = .@"2d", .assets = false };
+    const mesh2d: Example = .{ .name = "mesh2d", .dir = "mesh2d", .profile = .@"2d", .assets = false };
 };
 
 /// One example through the same helper a user's game calls. The repository root is the working
@@ -122,7 +123,7 @@ pub fn build(b: *std.Build) !void {
         // compiles sokol's Vulkan C for Windows.
         if (flags.vulkan and t.result.os.tag == .windows) continue;
         const linux = t.result.os.tag == .linux;
-        const checked = [_]Example{ examples.courier, examples.boids, examples.hero3d, examples.physics3d, examples.lights2d };
+        const checked = [_]Example{ examples.courier, examples.boids, examples.hero3d, examples.physics3d, examples.lights2d, examples.mesh2d };
         for (checked) |ex| {
             const name = b.fmt("{s}_{s}", .{ ex.name, triple });
             const opts: game_build.GameOptions = .{
@@ -296,6 +297,22 @@ pub fn build(b: *std.Build) !void {
         r.has_side_effects = true;
         r.expectExitCode(0);
         test_lights2d.dependOn(&r.step);
+    }
+
+    // 2D meshes (examples/mesh2d): `test-mesh2d` needs a window and a GPU. It draws test sprites and a few of
+    // Courier's art files as quads, as meshes of the same rectangle, as trimmed meshes and as components, lit and
+    // unlit, and compares the screenshots byte for byte.
+    const mesh2d = addExample(b, examples.mesh2d, target, optimize, .{});
+    b.installArtifact(mesh2d.exe);
+    b.step("mesh2d", "Run the 2D mesh example (window)").dependOn(mesh2d.run_step);
+    const test_mesh2d = b.step("test-mesh2d", "Rendered check of 2D meshes (window and GPU)");
+    {
+        const r = b.addRunArtifact(mesh2d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--check", "--lockstep" });
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_mesh2d.dependOn(&r.step);
     }
 
     // Boids example (examples/boids): a large flocking sim on the ECS.

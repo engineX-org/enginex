@@ -1,0 +1,365 @@
+//! The scenes of the mesh2d example: a grid of test images drawn as quads, as meshes of the same
+//! rectangle, as trimmed meshes and as `Mesh2D` components, unlit and lit, plus a few of Courier's
+//! art files and a stack of layers for the fill bench. World units are logical pixels, the camera
+//! looks at the origin and everything stays within +-800 x +-450.
+const std = @import("std");
+const e = @import("enginex");
+
+const gfx = e.gfx;
+const l2d = e.lights2d;
+const mesh2d = e.mesh2d;
+const ecs = e.ecs;
+const tr = e.transform;
+const m = e.math;
+const Vec2 = m.Vec2;
+const Rect = m.Rect;
+const Color = m.Color;
+const v2 = m.v2;
+const alloc = e.fileio.alloc;
+
+pub const Scene = enum { quad, rect, trim, comp, lit_quad, lit_rect, lit_trim, lit_comp, real_quad, real_trim, odd_quad, odd_trim, odd_grid, bench };
+
+/// How a sprite is drawn.
+pub const Mode = enum { quad, rect, trim, comp, grid };
+
+pub const test_w = 128;
+pub const test_h = 96;
+/// Scales whose texel positions at pixel centres are whole multiples of 1/6, so a linear sampler's
+/// weights do not change when interpolation differs in the last bits; the `odd` scenes use scales
+/// that are not.
+pub const scales = [3]f32{ 1, 2, 1.5 };
+pub const odd_scales = [3]f32{ 1.37, 1.13, 1.71 };
+pub const names = [4][]const u8{ "blob", "ring", "islands", "thin" };
+
+pub const Img = struct {
+    name: []const u8,
+    w: u32,
+    h: u32,
+    rgba: []u8,
+    tex: gfx.Texture,
+    normal: gfx.Texture,
+    rect: mesh2d.Mesh,
+    /// The rectangle in 8 x 6 cells: the same area as the quad with other triangles.
+    grid: mesh2d.Mesh,
+    trimmed: mesh2d.Mesh,
+    /// The name the textures are registered under, for components.
+    art: []const u8,
+    art_normal: []const u8,
+};
+
+pub var tests: [4]Img = undefined;
+pub var real: std.ArrayList(Img) = .empty;
+pub var bench_img: ?Img = null;
+var world: ecs.World = undefined;
+var comp_ents: std.ArrayList(ecs.Entity) = .empty;
+pub var current: Scene = .quad;
+pub var bench_layers: u32 = 8;
+pub var bench_mode: Mode = .quad;
+
+pub const real_paths = [_][:0]const u8{
+    "examples/courier/assets/art/bg/outpost_mid.png",
+    "examples/courier/assets/art/bg/mine_mid.png",
+    "examples/courier/assets/art/fg/vines.png",
+    "examples/courier/assets/art/fg/stalactites.png",
+};
+
+/// Light of the lit scenes.
+pub const light_pos = v2(0, -120);
+pub const ambient: f32 = 0.25;
+
+fn feather(d: f32) u8 {
+    return @intFromFloat(std.math.clamp(d / 3 + 0.5, 0, 1) * 255);
+}
+
+fn distTo(kind: usize, x: f32, y: f32) f32 {
+    const cx = test_w / 2.0;
+    const cy = test_h / 2.0;
+    switch (kind) {
+        0 => {
+            const dx = (x - cx) / 56;
+            const dy = (y - cy) / 38;
+            return (1 - @sqrt(dx * dx + dy * dy)) * 38;
+        },
+        1 => {
+            const r = @sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy));
+            return @min(44 - r, r - 18);
+        },
+        2 => {
+            var best: f32 = -1000;
+            const cs = [3][3]f32{ .{ 24, 30, 16 }, .{ 70, 60, 14 }, .{ 106, 28, 12 } };
+            for (cs) |c| best = @max(best, c[2] - @sqrt((x - c[0]) * (x - c[0]) + (y - c[1]) * (y - c[1])));
+            return best;
+        },
+        else => {
+            // A diagonal line, 3 texels wide.
+            const ax: f32 = 10;
+            const ay: f32 = 10;
+            const bx: f32 = 118;
+            const by: f32 = 86;
+            const abx = bx - ax;
+            const aby = by - ay;
+            const t = std.math.clamp(((x - ax) * abx + (y - ay) * aby) / (abx * abx + aby * aby), 0, 1);
+            const dx = x - (ax + abx * t);
+            const dy = y - (ay + aby * t);
+            return 1.5 - @sqrt(dx * dx + dy * dy);
+        },
+    }
+}
+
+fn makeTest(kind: usize) !Img {
+    const px = try alloc.alloc(u8, test_w * test_h * 4);
+    const npx = try alloc.alloc(u8, test_w * test_h * 4);
+    for (0..test_h) |y| {
+        for (0..test_w) |x| {
+            const o = (y * test_w + x) * 4;
+            const fx: f32 = @floatFromInt(x);
+            const fy: f32 = @floatFromInt(y);
+            const a = feather(distTo(kind, fx + 0.5, fy + 0.5));
+            const chk: f32 = if (((x / 6) + (y / 6)) % 2 == 0) 30 else 0;
+            px[o..][0..4].* = .{
+                @intFromFloat(@min(255, 40 + 190 * fx / test_w + chk)),
+                @intFromFloat(@min(255, 60 + 150 * fy / test_h + chk)),
+                @intFromFloat(@min(255, 230 - 150 * fx / test_w)),
+                a,
+            };
+            // A normal that turns smoothly over the image.
+            const nx = @cos(fx * 0.11);
+            const ny = @sin(fy * 0.13);
+            const nz: f32 = 0.9;
+            const l = @sqrt(nx * nx + ny * ny + nz * nz);
+            npx[o..][0..4].* = .{ enc(nx / l), enc(ny / l), enc(nz / l), a };
+        }
+    }
+    return finish(names[kind], test_w, test_h, px, npx);
+}
+
+fn gridMesh(w: u32, h: u32, nx: u32, ny: u32) !mesh2d.Mesh {
+    const verts = try alloc.alloc(gfx.MeshVertex, (nx + 1) * (ny + 1));
+    const idx = try alloc.alloc(u32, nx * ny * 6);
+    for (0..ny + 1) |j| for (0..nx + 1) |i| {
+        const x: f32 = @as(f32, @floatFromInt(w)) * @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(nx));
+        const y: f32 = @as(f32, @floatFromInt(h)) * @as(f32, @floatFromInt(j)) / @as(f32, @floatFromInt(ny));
+        verts[j * (nx + 1) + i] = .{ .pos = v2(x, y), .uv = v2(x / @as(f32, @floatFromInt(w)), y / @as(f32, @floatFromInt(h))) };
+    };
+    var k: usize = 0;
+    for (0..ny) |j| for (0..nx) |i| {
+        const a: u32 = @intCast(j * (nx + 1) + i);
+        const b = a + 1;
+        const c = a + @as(u32, @intCast(nx)) + 1;
+        const d = c + 1;
+        idx[k..][0..6].* = .{ a, b, d, a, d, c };
+        k += 6;
+    };
+    return .{ .vertices = verts, .indices = idx };
+}
+
+fn enc(v: f32) u8 {
+    return @intFromFloat(@round((v * 0.5 + 0.5) * 255));
+}
+
+fn finish(name: []const u8, w: u32, h: u32, px: []u8, npx: []u8) !Img {
+    var buf: [128]u8 = undefined;
+    const art = try alloc.dupe(u8, try std.fmt.bufPrint(&buf, "mesh2d/{s}.png", .{name}));
+    const art_n = try alloc.dupe(u8, try std.fmt.bufPrint(&buf, "mesh2d/{s}_n.png", .{name}));
+    const img: Img = .{
+        .name = name,
+        .w = w,
+        .h = h,
+        .rgba = px,
+        .tex = gfx.textureFromPixels(@intCast(w), @intCast(h), px, .RGBA8),
+        .normal = gfx.textureFromPixels(@intCast(w), @intCast(h), npx, .RGBA8),
+        .rect = try mesh2d.rectMesh(alloc, w, h),
+        .grid = try gridMesh(w, h, 8, 6),
+        .trimmed = try mesh2d.trim(alloc, px, w, h, .{}),
+        .art = art,
+        .art_normal = art_n,
+    };
+    gfx.registerTexture(art, img.tex);
+    gfx.registerTexture(art_n, img.normal);
+    alloc.free(npx);
+    return img;
+}
+
+/// A file of Courier's art, with the normal map of a dome over its alpha (a lit scene needs one).
+fn loadReal(path: [:0]const u8) !?Img {
+    const rgba = gfx.readImageFile(path) orelse return null;
+    const npx = try alloc.alloc(u8, rgba.w * rgba.h * 4);
+    for (0..rgba.h) |y| for (0..rgba.w) |x| {
+        const o = (y * rgba.w + x) * 4;
+        const fx: f32 = @floatFromInt(x);
+        const fy: f32 = @floatFromInt(y);
+        const nx = @cos(fx * 0.05);
+        const ny = @sin(fy * 0.07);
+        const l = @sqrt(nx * nx + ny * ny + 0.81);
+        npx[o..][0..4].* = .{ enc(nx / l), enc(ny / l), enc(0.9 / l), rgba.px[o + 3] };
+    };
+    const base = std.fs.path.basename(path);
+    return try finish(try alloc.dupe(u8, base[0 .. base.len - 4]), @intCast(rgba.w), @intCast(rgba.h), rgba.px, npx);
+}
+
+pub fn init(want_real: bool, bench_path: ?[:0]const u8) !void {
+    world = try ecs.World.init(alloc, .{ .threads = 0 });
+    for (&tests, 0..) |*t, i| t.* = try makeTest(i);
+    if (want_real) for (real_paths) |p| {
+        if (try loadReal(p)) |img| try real.append(alloc, img) else std.debug.print("mesh2d: cannot read {s}\n", .{p});
+    };
+    if (bench_path) |p| bench_img = try loadReal(p);
+}
+
+pub fn deinit() void {
+    world.deinit();
+}
+
+fn setAmbient(a: f32) void {
+    gfx.setUniform("final.modulate", Color.rgba(a, a, a, 1)) catch {};
+}
+
+fn spawnComp(img: *const Img, pos: Vec2, scale: f32) void {
+    const ent = world.spawn(.{
+        tr.Transform2D{ .pos = pos, .scale = v2(scale, scale) },
+        tr.GlobalTransform2D{ .pos = pos, .scale = v2(scale, scale) },
+        mesh2d.Mesh2D{ .vertices = img.trimmed.vertices, .indices = img.trimmed.indices, .art = img.art, .normal_art = img.art_normal },
+    });
+    comp_ents.append(alloc, ent) catch @panic("oom");
+}
+
+pub const Cell = struct { img: *const Img, pos: Vec2, scale: f32 };
+
+pub fn testCells(out: *[12]Cell, odd: bool) []const Cell {
+    for (0..3) |r| for (0..4) |c| {
+        const s = if (odd) odd_scales[r] else scales[r];
+        const center = v2(-600 + 400 * @as(f32, @floatFromInt(c)), -300 + 300 * @as(f32, @floatFromInt(r)));
+        out[r * 4 + c] = .{ .img = &tests[c], .pos = center.sub(v2(test_w * s / 2, test_h * s / 2)), .scale = s };
+    };
+    return out[0..12];
+}
+
+/// The real art one texel per pixel (the plates run past the view), the plates one above the other and
+/// the rest on top of them.
+pub fn realCells(out: *[8]Cell) []const Cell {
+    var n: usize = 0;
+    var y: f32 = -450;
+    var fx: f32 = 160;
+    for (real.items) |*img| {
+        if (img.w > 1000) {
+            out[n] = .{ .img = img, .pos = v2(-800, y), .scale = 1 };
+            y += 560;
+        } else {
+            out[n] = .{ .img = img, .pos = v2(fx, -300), .scale = 1 };
+            fx += 320;
+        }
+        n += 1;
+    }
+    return out[0..n];
+}
+
+fn drawCell(w: *gfx.Canvas, n: ?*gfx.Canvas, c: Cell, mode: Mode, lit: bool) void {
+    const img = c.img;
+    w.xf = gfx.Xform.make(c.pos, 0, v2(c.scale, c.scale));
+    const r = Rect.r(0, 0, @floatFromInt(img.w), @floatFromInt(img.h));
+    if (lit) {
+        const cd: l2d.CanvasTexture = .{ .diffuse = &img.tex, .normal = &img.normal };
+        switch (mode) {
+            .quad => l2d.drawSprite(w, n.?, cd, r, .white, 0),
+            .rect => l2d.drawMesh(w, n.?, cd, .clamp, img.rect.vertices, img.rect.indices, 0),
+            .trim => l2d.drawMesh(w, n.?, cd, .clamp, img.trimmed.vertices, img.trimmed.indices, 0),
+            .comp, .grid => {},
+        }
+    } else switch (mode) {
+        .quad => w.texRect(&img.tex, r, false, .white, false),
+        .rect => w.mesh(&img.tex, .clamp, img.rect.vertices, img.rect.indices),
+        .trim => w.mesh(&img.tex, .clamp, img.trimmed.vertices, img.trimmed.indices),
+        .grid => w.mesh(&img.tex, .clamp, img.grid.vertices, img.grid.indices),
+        .comp => {},
+    }
+    w.xf = .{};
+}
+
+/// Empties the world and builds `s`. Call it between frames.
+pub fn setup(s: Scene) void {
+    for (comp_ents.items) |ent| world.destroy(ent);
+    comp_ents.clearRetainingCapacity();
+    current = s;
+    const lit = switch (s) {
+        .lit_quad, .lit_rect, .lit_trim, .lit_comp => true,
+        else => false,
+    };
+    setAmbient(if (lit) ambient else 1);
+    if (s == .comp or s == .lit_comp) {
+        var cells: [12]Cell = undefined;
+        for (testCells(&cells, false)) |c| spawnComp(c.img, c.pos, c.scale);
+    }
+    if (s == .bench) {}
+}
+
+fn scenePlaces(s: Scene) ?Mode {
+    return switch (s) {
+        .quad, .lit_quad, .real_quad, .odd_quad => .quad,
+        .odd_grid => .grid,
+        .rect, .lit_rect => .rect,
+        .trim, .lit_trim, .real_trim, .odd_trim => .trim,
+        .comp, .lit_comp => .comp,
+        .bench => null,
+    };
+}
+
+/// Records the frame.
+pub fn record(alpha: f32) void {
+    gfx.setView(v2(0, 0), 1);
+    const w = gfx.layer("world");
+    if (current == .bench) return recordBench(w);
+    const n = gfx.layer("normals");
+    const mode = scenePlaces(current).?;
+    const lit = switch (current) {
+        .lit_quad, .lit_rect, .lit_trim, .lit_comp => true,
+        else => false,
+    };
+    w.lit = lit;
+    w.light_mask = 0;
+    w.rect(Rect.r(-820, -470, 1640, 940), Color.rgb(0.42, 0.45, 0.5));
+    if (current == .real_quad or current == .real_trim) {
+        var cells: [8]Cell = undefined;
+        for (realCells(&cells)) |c| drawCell(w, n, c, mode, false);
+    } else if (mode == .comp) {
+        mesh2d.draw(&world, w, if (lit) n else null, alpha);
+    } else {
+        var cells: [12]Cell = undefined;
+        const odd = current == .odd_quad or current == .odd_trim or current == .odd_grid;
+        for (testCells(&cells, odd)) |c| drawCell(w, n, c, mode, lit);
+    }
+    w.lit = false;
+    if (lit) {
+        gfx.lights.append(alloc, .{
+            .pos = light_pos,
+            .color = .{ .r = 1, .g = 0.95, .b = 0.85, .a = 1 },
+            .energy = 1.3,
+            .radius = 1100,
+            .kind = .point,
+            .height = 120,
+        }) catch {};
+    }
+}
+
+/// The overdraw bench: `bench_layers` copies of one big image, each a little to the side, so every
+/// pixel of the view is covered many times. A quad shades the whole rectangle, a trimmed mesh only
+/// what is near an opaque texel.
+fn recordBench(w: *gfx.Canvas) void {
+    const img = &(bench_img orelse return);
+    const k: f32 = gfx.view_h / @as(f32, @floatFromInt(img.h));
+    const wd = @as(f32, @floatFromInt(img.w)) * k;
+    var i: u32 = 0;
+    while (i < bench_layers) : (i += 1) {
+        const fi: f32 = @floatFromInt(i);
+        const pos = v2(-wd * 0.5 + fi * 11 - 60, -gfx.view_h * 0.5);
+        w.xf = gfx.Xform.make(pos, 0, v2(k, k));
+        const tint = Color.rgb(1, 1, 1).withAlpha(0.9);
+        w.modulate = tint;
+        switch (bench_mode) {
+            .quad, .comp, .grid => w.texRect(&img.tex, Rect.r(0, 0, @floatFromInt(img.w), @floatFromInt(img.h)), false, .white, false),
+            .rect => w.mesh(&img.tex, .clamp, img.rect.vertices, img.rect.indices),
+            .trim => w.mesh(&img.tex, .clamp, img.trimmed.vertices, img.trimmed.indices),
+        }
+    }
+    w.xf = .{};
+    w.modulate = .white;
+}

@@ -1,0 +1,150 @@
+//! The rendered check of 2D meshes (`--check`, needs a window and a GPU that can save a screenshot).
+//! Each scene is shown for a few frames and saved as a PNG, then the pictures are compared byte for
+//! byte:
+//!
+//! - a mesh of the rectangle of a sprite draws the same pixels as the sprite's quad;
+//! - a trimmed mesh of the sprite draws the same pixels as the quad (no texel lost at the edge, none
+//!   added), for four shapes at three scales and for a few of Courier's art files;
+//! - a `Mesh2D` component draws the same pixels as the same mesh drawn by hand;
+//! - the same three, lit by a point light with normal maps (`lights2d.drawSprite` against
+//!   `lights2d.drawMesh` and a component with `normal_art`).
+//!
+//! It also measures every trimmed mesh against its image: the texels a bilinear sampler reads that
+//! the mesh does not cover (must be 0), the points two triangles cover (must be 0), and how much of
+//! the rectangle the mesh keeps.
+const std = @import("std");
+const e = @import("enginex");
+const scenes = @import("scenes.zig");
+
+const gfx = e.gfx;
+const mesh2d = e.mesh2d;
+const Scene = scenes.Scene;
+
+const dir = "zig-out/";
+const per_scene = 14;
+const shot_at = 8;
+
+const order = [_]Scene{ .quad, .rect, .trim, .comp, .lit_quad, .lit_rect, .lit_trim, .lit_comp, .real_quad, .real_trim, .odd_quad, .odd_trim, .odd_grid };
+
+fn scenePath(s: Scene) [:0]const u8 {
+    return switch (s) {
+        inline else => |t| dir ++ "mesh2d_" ++ @tagName(t) ++ ".png",
+    };
+}
+
+/// Called once per frame before the frame is recorded. Returns the exit code when the check is over.
+pub fn drive(frame: u32) ?u8 {
+    if (frame < order.len * per_scene) {
+        const k = frame / per_scene;
+        const f = frame % per_scene;
+        if (f == 0) scenes.setup(order[k]);
+        if (f == shot_at) gfx.requestScreenshot(scenePath(order[k]));
+        return null;
+    }
+    if (frame < order.len * per_scene + 4) return null;
+    return evaluate();
+}
+
+const Report = struct {
+    failed: bool = false,
+
+    fn is(r: *Report, what: []const u8, ok: bool, comptime fmt: []const u8, args: anytype) void {
+        std.debug.print("mesh2d: {s} {s}: " ++ fmt ++ "\n", .{ if (ok) "ok  " else "FAIL", what } ++ args);
+        if (!ok) r.failed = true;
+    }
+};
+
+const Diff = struct { px: u64 = 0, max: u8 = 0, band: [3]u64 = .{ 0, 0, 0 }, ink: u64 = 0 };
+
+/// The pixels that differ between two screenshots, in three bands of rows (the three scales of the
+/// grid), and how many pixels of the first one differ from its corner (the picture has content).
+fn compare(a: gfx.Rgba, b: gfx.Rgba) ?Diff {
+    if (a.w != b.w or a.h != b.h) return null;
+    var d = Diff{};
+    for (0..a.h) |y| {
+        const wy = (@as(f32, @floatFromInt(y)) + 0.5) / @as(f32, @floatFromInt(a.h)) * gfx.view_h - gfx.view_h / 2;
+        const band: usize = if (wy < -150) 0 else if (wy < 150) 1 else 2;
+        for (0..a.w) |x| {
+            const o = (y * a.w + x) * 4;
+            var differs = false;
+            for (0..4) |c| {
+                const df: u8 = if (a.px[o + c] > b.px[o + c]) a.px[o + c] - b.px[o + c] else b.px[o + c] - a.px[o + c];
+                if (df != 0) {
+                    differs = true;
+                    d.max = @max(d.max, df);
+                }
+            }
+            if (differs) {
+                d.px += 1;
+                d.band[band] += 1;
+            }
+            if (!std.mem.eql(u8, a.px[o .. o + 3], a.px[0..3])) d.ink += 1;
+        }
+    }
+    return d;
+}
+
+/// `first` and `second` are the same picture to within one step on at most this share of the pixels.
+fn pairNear(r: *Report, first: Scene, second: Scene, share: f64) void {
+    const a = gfx.readImageFile(scenePath(first)) orelse return r.is(@tagName(second), false, "cannot read {s}", .{scenePath(first)});
+    defer a.deinit();
+    const b = gfx.readImageFile(scenePath(second)) orelse return r.is(@tagName(second), false, "cannot read {s}", .{scenePath(second)});
+    defer b.deinit();
+    var name_buf: [64]u8 = undefined;
+    const name = std.fmt.bufPrint(&name_buf, "{s} ~ {s}", .{ @tagName(second), @tagName(first) }) catch "pair";
+    const d = compare(a, b) orelse return r.is(name, false, "the pictures differ in size", .{});
+    const frac = @as(f64, @floatFromInt(d.px)) / @as(f64, @floatFromInt(@as(u64, a.w) * a.h));
+    r.is(name, d.max <= 1 and frac <= share, "{d} pixels differ ({d:.3} % of the picture), largest step {d}", .{ d.px, frac * 100, d.max });
+}
+
+fn pair(r: *Report, first: Scene, second: Scene, bands: bool) void {
+    const a = gfx.readImageFile(scenePath(first)) orelse {
+        r.is(@tagName(second), false, "cannot read {s} (a screenshot needs Metal, or a GL build)", .{scenePath(first)});
+        return;
+    };
+    defer a.deinit();
+    const b = gfx.readImageFile(scenePath(second)) orelse {
+        r.is(@tagName(second), false, "cannot read {s}", .{scenePath(second)});
+        return;
+    };
+    defer b.deinit();
+    var name_buf: [64]u8 = undefined;
+    const name = std.fmt.bufPrint(&name_buf, "{s} == {s}", .{ @tagName(second), @tagName(first) }) catch "pair";
+    const d = compare(a, b) orelse {
+        r.is(name, false, "the pictures differ in size", .{});
+        return;
+    };
+    const pixels: u64 = @as(u64, a.w) * a.h;
+    r.is(name, d.px == 0 and d.ink * 20 > pixels, "{d} of {d} pixels differ (largest step {d}); {d:.1} % of the picture is not background", .{ d.px, pixels, d.max, @as(f64, @floatFromInt(d.ink)) * 100.0 / @as(f64, @floatFromInt(pixels)) });
+    if (bands and d.px != 0) std.debug.print("mesh2d:      by scale 1, 2, 1.37: {d}, {d}, {d}\n", .{ d.band[0], d.band[1], d.band[2] });
+}
+
+fn measure(r: *Report, img: *const scenes.Img, max_fraction: f64) void {
+    const gpa = e.fileio.alloc;
+    const cov = mesh2d.coverageGaps(gpa, img.trimmed, img.rgba, img.w, img.h, 0) catch return;
+    const frac = img.trimmed.area() / img.rect.area();
+    r.is(img.name, cov.missed == 0 and cov.doubled == 0 and frac <= max_fraction, "{d} vertices, {d} triangles, {d:.1} % of the rectangle kept, {d} sample points missed, {d} doubled", .{ img.trimmed.vertices.len, img.trimmed.triangleCount(), frac * 100, cov.missed, cov.doubled });
+}
+
+fn evaluate() u8 {
+    var r = Report{};
+    const fractions = [4]f64{ 0.85, 0.9, 0.6, 0.35 };
+    for (&scenes.tests, fractions) |*img, f| measure(&r, img, f);
+    for (scenes.real.items) |*img| measure(&r, img, 1.0);
+    pair(&r, .quad, .rect, true);
+    pair(&r, .quad, .trim, true);
+    pair(&r, .trim, .comp, true);
+    pair(&r, .lit_quad, .lit_rect, true);
+    pair(&r, .lit_quad, .lit_trim, true);
+    pair(&r, .lit_trim, .lit_comp, true);
+    // Courier's art is up to 1629 texels wide: the UVs of other triangles differ in the last bits and a linear
+    // sampler turns that into a step on a few pixels. The measure above (no texel missed) is the exact one.
+    pairNear(&r, .real_quad, .real_trim, 0.001);
+    // Scales a linear sampler does not map to the same weights: the interpolation of a different set of
+    // triangles differs in the last bits, so a few pixels are a step off, for a trim and for the
+    // rectangle cut along its other diagonal alike.
+    pairNear(&r, .odd_quad, .odd_trim, 0.002);
+    pairNear(&r, .odd_quad, .odd_grid, 0.005);
+    std.debug.print("mesh2d: {s}\n", .{if (r.failed) "FAILED" else "all ok"});
+    return if (r.failed) 1 else 0;
+}
