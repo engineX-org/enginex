@@ -789,6 +789,7 @@ does not change until a mode is set. Passes that need a material the project doe
 | `.volumetric_fog` | The `volumetric_fog` stage, off, before the opaque pass, reading the shadow maps the graph has. Needs compute shaders (see "Volumetric fog") |
 | `.ssr` | The `ssr` stage, off, in front of the first pass that reads the scene colour after the meshes (the temporal pass, or the tonemap), and an `hdr_ssr` target that pass reads in place of the scene. It follows the render scale and needs no compute shaders (see "Screen-space reflections") |
 | `.ssil` | The `ssil` stage, off, in front of the opaque pass, a new `ssil` target that the opaque pass reads, and a single-sample depth for the stage: the graph's own depth prepass of the ambient occlusion when it has one at the size of the scene, else a `depth_ssil` target with its own prepass (switched with the stage). It follows the render scale and needs no compute shaders (see "Screen-space indirect lighting") |
+| `.sdfgi` | The `sdfgi` stage, off, in front of the opaque pass. Needs compute shaders (see "SDFGI") |
 | `.smaa`, `.fxaa` | The other one's present pass (`fxaa` or `smaa`, with the HUD layers) becomes a fullscreen pass into a new `ldr_fxaa` target, and the new effect is the present pass |
 
 A graph is refused, with the reason in `host.diag` and the graph unchanged, when it lacks the shape the
@@ -2054,6 +2055,146 @@ upsample and the copy of the scene, which
 stay at full size. The cost does not depend on what is in view.
 
 A graph that does not add the stage pays nothing; the stage off in the graph, or `Environment.ssil` off, runs none of
+its passes.
+
+### SDFGI
+
+Opt in per project: add an `sdfgi` stage to the graph before the opaque pass and set `sdfgi` on the scene's
+`Environment`. The meshes marked `static` then bounce diffuse light off one another at any distance and off screen,
+and rough surfaces reflect it, the way Godot 4's SDFGI does: a lamp lights the floor it stands on, a red wall in the
+sun tints the room, and the light does not pass through a wall. It replaces the sky's ambient diffuse light where the
+cascades reach, and the sky's light still comes in wherever rays leave the room. A graph without the stage, a scene
+whose `Environment` has `sdfgi` off (the default) and a scene without an `Environment` render as before, pixel for
+pixel.
+
+SDFGI light is not multiplied by SSAO (its dither showed as a grid in the light); the contact shading that SSAO would add
+to it waits for issue 043.
+
+```zig
+.{ .name = "sdfgi", .kind = .{ .scene3d = .{ .stage = .sdfgi } } },   // before the opaque pass
+```
+
+```zig
+.Environment = .{ .sdfgi = true, .sdfgi_cascades = 4, .sdfgi_min_cell_size = 0.2, .sdfgi_bounce_feedback = 1 },
+.MeshRenderer = .{ .mesh = "room.glb", .gi_mode = .static },
+```
+
+`gfx.addToGraph(.sdfgi)` puts the stage in, off (see "Quality settings"); `gfx.setSdfgi(true)` or the SDFGI
+checkbox of the Render Graph panel switches it on.
+
+`MeshRenderer.gi_mode`:
+
+| Mode | Meaning |
+|---|---|
+| `.static` (default) | In the field: the mesh bounces light, occludes it and receives it. Moving, hiding or changing it bakes the cells it touches again |
+| `.dynamic` | Receives the light but is not in the field: it neither occludes nor bounces, so it is free to move |
+| `.disabled` | Not in the field and lit as if SDFGI were off |
+
+A skinned mesh and a blended primitive are never in the field.
+
+| `Environment` field | Default | Meaning |
+|---|---|---|
+| `sdfgi` | off | Switches it on for the scene |
+| `sdfgi_cascades` | 4 | Cascades, 1 to 8. Each has cells twice as large as the one before |
+| `sdfgi_min_cell_size` | 0.2 | Metres per cell of the finest cascade, which is 96 cells across: 19 m at the default |
+| `sdfgi_y_scale` | 0.75 | Height of a cascade relative to its width, 0.5 to 1 |
+| `sdfgi_use_occlusion` | on | Weighs a probe by whether it sees the cell of the point it lights. Off, light leaks through walls |
+| `sdfgi_read_sky_light` | on | The sky lights the probes where their rays leave the cascades. Off for an interior |
+| `sdfgi_bounce_feedback` | 0.5 | 0 to 4: how much of the light that reaches a surface bounces on. 1 is the physical value |
+| `sdfgi_energy` | 1 | Scales the light the probes give |
+| `sdfgi_normal_bias` | 2.5 | Cells a lit point moves along its normal before the probes are read. Voxels are up to a cell thicker than the mesh, so less than 2 lets light in from behind a wall |
+| `sdfgi_probe_updates` | 4096 | Probes per cascade and frame that are traced again, until the cascade settles. At or above the number of probes (3072) every probe moves a step each frame; less makes groups of them move in turn |
+| `sdfgi_warmup_sweeps` | 32 | Rounds of bounce, trace and integration that a cascade starting from nothing runs in its first frame. 0 spreads the work over later frames, and the light climbs and flickers while it does |
+
+**How it works.** All of it is compute shaders; every volume is a 2D image of its slices side by side, because
+sokol's Vulkan backend rejects 3D storage image views.
+
+1. The meshes with `gi_mode == .static` are voxelised on the GPU into each cascade (albedo, normal, emission), only
+   in the cells a moved grid or a changed mesh uncovers. The grids follow the camera in steps of one probe spacing
+   and are addressed modulo their size, so a move writes only the slab it uncovers.
+2. Jump flooding turns the cells into a distance field (the distance in cells and the offset to the nearest solid cell).
+3. Every solid cell gets the light it gives off: albedo / pi times the sun and the point and spot lights that reach it
+   (shadowed by marching the distance fields, so they work beyond the shadow maps), its emission, and
+   `sdfgi_bounce_feedback` times the probes' irradiance times the albedo.
+4. Probes sit 6 cells apart, 1.2 m at the finest cascade, half a spacing off the world's axes so that a floor or a
+   wall at a round number does not run through a row of them. A probe at or inside a surface is pushed out of it along
+   the gradient of the field, or along the nearest axis when it is inside a solid (by at most half a spacing), and left
+   out when that does not work. Each traces 8 x 8 directions through the fields and takes `blend` (a fifth) of the new result, every probe
+   in every frame, so light that goes away fades like 0.8 to the n after n frames, also with the light that bounces
+   back, and the whole room fades together. The directions keep the same offsets while the light fades, so the
+   estimates do not jump from frame to frame; once it has settled, new offsets are averaged in over 48 more frames. It integrates an irradiance map from the radiance it keeps.
+5. For every cell of a cascade, a pass marches through the distance field to each of the 8 probes of the cube the cell
+   is in and stores how much of the way is clear (8 values of 5 bits in one texel of the probe image). It runs when
+   the field changes.
+6. The opaque pass reads the 8 probes around a point, moved along its normal, each weighted by its trilinear share
+   (eased) and by the visibility the cells around the point store, and uses the result as the ambient diffuse light.
+   Probes that are inside a surface do not count; where every probe that is left is hidden from the point it goes
+   dark, and where none is left the point takes half the light of the probes around it. Rough reflections read the radiance
+   maps.
+
+**Warm-up.** A cascade that starts from nothing (the first frame with SDFGI on, `resetHistory`, a camera cut, a jump of
+the camera farther than the grid is wide) runs `sdfgi_warmup_sweeps` rounds in its first frame, the first half taking
+half of each result and the rest averaging, so the light is settled when it first shows: no climb from black and no
+flicker. A slab of new cells that a moving camera uncovers does the same for its new probes only. The first frame
+costs more (see below); a game can switch SDFGI on behind a loading screen. With 0 the cascades converge over the
+following frames.
+
+**Settling.** A cascade whose cells and lights have not changed for 200 sweeps over its probes (the last 48 of them
+averaged, so the picture it keeps is not the aliasing of one set of directions) is left alone: no tracing, no bounce pass, no
+irradiance pass, and with every cascade settled the stage runs nothing. A mesh that changed, was moved, or an
+uncovered slab resets the cascades whose cells it touches and no others; a changed light, sun or sky resets all of
+them. A static mesh that moves every frame therefore keeps its cascades busy: make it `.dynamic`. Skinned meshes are
+never static, so a character does not wake the probes.
+
+**Falls back.** OpenGL 4.1 on macOS has no compute shaders: `gfx.setSdfgi(true)` fails with `error.Unavailable`, the
+stage is skipped with a `gfx: warning:` that names the reason, and the meshes keep the sky's ambient light (and SSIL or
+SSAO where the graph has them). A graph the device cannot run is never half run.
+
+**Limits.**
+
+- Light comes from the meshes' base colour and emission, averaged over their textures, one colour per mesh; metals
+  bounce nothing.
+- Cells are 20 cm at the finest cascade, so a wall thinner than a cell is not in the field, and voxels grow up to a cell
+  past the surface. Contact shadows finer than that come from SSAO, not SDFGI.
+- The probes are 1.2 m apart at the finest cascade. The light a point gets is read from probes up to a spacing away,
+  so a small bright light close to a surface (a lamp 0.5 m from a wall) lights a wide, soft patch, not a sharp one, and
+  a surface lit only by something at its own height is lit less than it should be. Make a lamp that has to light its
+  surroundings sharply a real light.
+- A cascade has 3072 probes, so a sweep of them takes 1 frame at the default budget; a changed light fades within
+  about 60 frames, and a room settles in about 200, at a GPU cost of about 12 ms a frame while it does. With a budget of
+  256 a cascade needs 2400 frames to settle.
+- Between two frames no 16 x 16 pixel block of the picture changes by more than a third of the change a lamp makes (31
+  levels in the first frame of a lamp switching on, 10 switching off), and the changes only shrink. Godot gives a lamp as
+  a light at once and fades only its bounce, 0.1 to 0.4 levels a frame; a lamp here is a mesh, so all of its light fades in.
+- The finest cascade reaches 9.6 m from the camera, and its probes cover 8 m of it; what is farther is lit by the next
+  cascade, with cells twice the size.
+- Moving a static mesh each frame bakes its cells and resets its cascades each frame; make it `.dynamic`.
+
+**Cost and memory.** hero3d on the Mac (ReleaseFast, 1280 x 900, 4x MSAA; `--unthrottled --no-vsync`, 600 frames, mean of 3
+runs after 2 warm-ups), GPU time per frame, in the room of `--sdfgi` (the baseline is the same room with `hero3d.zon`):
+
+| Graph | GPU ms | Over the graph with the Environment off |
+|---|---|---|
+| stage in the graph, `Environment.sdfgi` off (`--sdfgi-off`) | 2.03 | 0 |
+| `sdfgi` on, 2048 probes per cascade and frame (`--sdfgi`) | 4.04 | +2.0 |
+| `sdfgi` on, 256 probes (`--sdfgi-updates=256`) | 5.43 | +3.4 (does not settle in 600 frames) |
+| `sdfgi` on, 64 probes (`--sdfgi-updates=64`) | 5.15 | +3.1 (does not settle in 600 frames) |
+| `sdfgi` on, 2048 probes, the camera turning (`--spin`) | 4.45 | +2.4 (noisy run) |
+
+The first frame with SDFGI on voxelises and builds everything, 65 ms of GPU time here, and the warm-up adds 30 ms at the
+default 32 rounds, measured over the first frames of `--sdfgi --sdfgi-warmup=<n> --warmup=0`. A camera that walks at 5 m/s
+(`--walk`, one grid step every 0.24 s) costs a median of 3.0 ms against 3.8 ms for a still camera; the frame that moves
+the grid costs up to 23 ms (31 ms with `--sdfgi-warmup=0`, which also leaves the new probes to settle over 200 frames at
++12 ms).
+
+The 600 frames include the first 100 or so in which the cascades settle; after that the stage costs the lookup in every
+mesh pixel alone.
+
+Memory at 4 cascades, 96 x 72 x 96 cells: 6 RGBA16F volumes of 5.5 MB per cascade (albedo, normal, emission, distance
+field, direct light, light) = 33 MB a cascade, 133 MB in all, the two jump flooding images 11 MB and the probe image 47 MB
+(radiance and irradiance tiles and the visibility of the cells) and the trace image 10 MB, 201 MB in all. `sdfgi_cascades` and the cell count (`cells` in `r3d/sdfgi.zig`) set it.
+
+A graph that does not add the stage pays nothing; the stage off in the graph, or `Environment.sdfgi` off, runs none of
 its passes.
 
 ## Deterministic math
