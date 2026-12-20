@@ -427,6 +427,19 @@ pub fn build(b: *std.Build) !void {
         test_hero3d_shadow.dependOn(&r.step);
     }
 
+    // Needs a window and a GPU, so it is not part of `test`: a cube and a pillar's shadow fade out over a draw distance and a shadow
+    // distance as the camera backs away, with no pop in a frame series, with and without temporal antialiasing.
+    const test_hero3d_distance = b.step("test-hero3d-distance", "Rendered check of draw and shadow distances (window and GPU)");
+    {
+        const r = b.addRunArtifact(hero3d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--distance-check", "--lockstep" });
+        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_hero3d_distance.dependOn(&r.step);
+    }
+
     // Needs a window and a GPU: the sky, the ambient light from it and the reflections of it show in
     // screenshots taken with the environment on and off.
     const test_hero3d_env = b.step("test-hero3d-env", "Rendered check of the sky, ambient light and reflections (window and GPU)");

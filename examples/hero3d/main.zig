@@ -6,6 +6,8 @@
 //!   zig build hero3d -- [--assets=<folder>] [--res=1600x900] [--scale=1] [--no-ssao] [--no-fog] [--shot=/abs/file.png] [--lockstep]
 //!   zig build hero3d -- --point-shadow-check             (window: shadows of two point lights darken the ground)
 //!   zig build hero3d -- --run-frames=120                 (window, real time, with the loading frame: quits after 120 frames)
+//!   zig build hero3d -- --distance-check                (window: a fade over a draw distance and a shadow distance has no pop)
+//!   zig build hero3d -- --distance-field=60 --draw-distance=80 --draw-fade=10 --shadow-distance=40   (a field of props to time it)
 //!   zig build hero3d -- --aa-check                       (window: MSAA and FXAA soften the edges of a block)
 //!   zig build hero3d -- --env-check                      (window: the sky, its ambient light and its reflections)
 //!   zig build hero3d -- --sky-check                      (window: colours are sRGB as written, the renderer lights with their linear value)
@@ -83,6 +85,7 @@ const ssil_check = @import("ssil_check.zig");
 const ssao_check = @import("ssao_check.zig");
 const sdfgi_check = @import("sdfgi_check.zig");
 const shadow_check = @import("shadow_check.zig");
+const distance_check = @import("distance_check.zig");
 const editor_aa_check = @import("editor_aa_check.zig");
 var editor_aa: editor_aa_check.Check = .{};
 const prof = e.profiler;
@@ -179,6 +182,9 @@ var ssil_checker: ?ssil_check.Check = null;
 var ssao_checker: ?ssao_check.Check = null;
 var sdfgi_checker: ?sdfgi_check.Check = null;
 var shadow_checker: ?shadow_check.Check = null;
+var distance_checker: ?distance_check.Check = null;
+/// `--distance-field=<n>`: a field of props with draw and shadow distances (see `distance_check.Field`).
+var distance_field: ?distance_check.Field = null;
 var self_failed = false;
 var scene_override: ?[:0]const u8 = null;
 var start_fp = false;
@@ -311,6 +317,8 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
         prof.counter("r3d.point_lights", s.point_lights);
         prof.counter("r3d.point_faces", s.point_faces);
         prof.counter("r3d.point_draws", s.point_draws);
+        prof.counter("r3d.range_culled", s.range_culled);
+        prof.counter("r3d.faded", s.faded);
         prof.counter("r3d.cluster_overflow", s.cluster_overflow);
     }
     if (!gfx.headless and font_ready) drawHud(gfx.layer("hud"));
@@ -343,6 +351,7 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
     if (ssao_checker) |*sc| if (sc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (sdfgi_checker) |*sc| if (sc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (shadow_checker) |*hc| if (hc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
+    if (distance_checker) |*dc| if (dc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (shot_path) |p| {
         // A shot waits for the simulation, not for a frame count: frames can outrun ticks at launch.
         if (shot_frame_at == 0 and tick_count >= shot_tick and frames > 2) {
@@ -494,6 +503,7 @@ fn applyEffectFlags() void {
     if (glow_demo) glowDemo();
     if (dof_demo) dofDemo();
     if (sdfgi_demo and sdfgi_checker == null) sdfgiDemo();
+    if (distance_field) |f| distance_check.spawnField(&sim.world, f);
     if (opt_no_fog) if (game.byName(&sim.world, "environment")) |ent| {
         if (sim.world.get(r3d.Environment, ent)) |env| env.fog = false;
     };
@@ -900,6 +910,20 @@ pub fn main(init_: std.process.Init) !void {
         shadow_checker = .{};
         scene_override = shadow_check.scene_text;
     }
+    if (hasFlag(args, "distance-check")) {
+        if (headless) {
+            std.debug.print("hero3d: --distance-check needs a window\n", .{});
+            std.process.exit(2);
+        }
+        distance_checker = .{};
+        scene_override = distance_check.scene_text;
+    }
+    if (argInt(args, "distance-field", 0) > 0) distance_field = .{
+        .n = @intCast(argInt(args, "distance-field", 0)),
+        .draw_end = argFloat(args, "draw-distance") orelse 0,
+        .fade = argFloat(args, "draw-fade") orelse 0,
+        .shadow = argFloat(args, "shadow-distance") orelse 0,
+    };
     run_frames = @intCast(argInt(args, "run-frames", 0));
     if (hasFlag(args, "aa-check")) {
         if (headless) {
@@ -1176,7 +1200,7 @@ pub fn main(init_: std.process.Init) !void {
     sdfgi_graph = (sdfgi_demo and !sdfgi_no_stage) or (sdfgi_checker != null and !sdfgi_checker.?.ref);
     smaa_graph = hasFlag(args, "smaa") or opt_smaa_preset != null or opt_smaa_threshold != null or opt_no_smaa or smaa_checker != null;
     fsr2_graph = !smaa_graph and (hasFlag(args, "fsr2") or opt_fsr2_quality != null or opt_no_fsr2 or fsr2_checker != null);
-    aa_graph = !smaa_graph and !fsr2_graph and (opt_taa or opt_render_scale != null or opt_velocity_view or taa_checker != null or taa_sharpen_checker != null or hasFlag(args, "aa-graph"));
+    aa_graph = !smaa_graph and !fsr2_graph and (opt_taa or opt_render_scale != null or opt_velocity_view or taa_checker != null or taa_sharpen_checker != null or distance_checker != null or hasFlag(args, "aa-graph"));
     if (argValue(args, "scene")) |p| {
         if (e.fileio.readFile(p)) |bytes| {
             defer e.fileio.alloc.free(bytes);
@@ -1272,7 +1296,7 @@ pub fn main(init_: std.process.Init) !void {
         .headless = headless,
         .bench = bench,
         .lockstep = hasFlag(args, "lockstep"),
-        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "shadow-check") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "material-check") or hasFlag(args, "roughness-check") or hasFlag(args, "sky-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "taa-sharpen-check") or hasFlag(args, "glow-check") or hasFlag(args, "glow-ref") or hasFlag(args, "dof-check") or hasFlag(args, "dof-ref") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref") or hasFlag(args, "quality-check") or hasFlag(args, "volfog-check") or hasFlag(args, "volfog-ref") or hasFlag(args, "ssr-check") or hasFlag(args, "ssr-ref") or hasFlag(args, "ssil-check") or hasFlag(args, "ssil-ref") or hasFlag(args, "sdfgi-check") or hasFlag(args, "sdfgi-ref")))
+        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "shadow-check") or hasFlag(args, "distance-check") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "material-check") or hasFlag(args, "roughness-check") or hasFlag(args, "sky-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "taa-sharpen-check") or hasFlag(args, "glow-check") or hasFlag(args, "glow-ref") or hasFlag(args, "dof-check") or hasFlag(args, "dof-ref") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref") or hasFlag(args, "quality-check") or hasFlag(args, "volfog-check") or hasFlag(args, "volfog-ref") or hasFlag(args, "ssr-check") or hasFlag(args, "ssr-ref") or hasFlag(args, "ssil-check") or hasFlag(args, "ssil-ref") or hasFlag(args, "sdfgi-check") or hasFlag(args, "sdfgi-ref")))
             .{ width * @as(i32, @intCast(argInt(args, "scale", 1))), height * @as(i32, @intCast(argInt(args, "scale", 1))) }
         else
             null,
