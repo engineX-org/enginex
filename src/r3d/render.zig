@@ -859,6 +859,9 @@ pub var taa: Taa = .{};
 const cut_distance: f32 = 5;
 const cut_angle: f32 = 0.9;
 
+/// Frames over which the light of the `ssil` stage fades in after the stage is switched on or added to the graph.
+pub const ssil_fade_frames = ssil.fade_frames;
+
 /// Asks the temporal pass to forget its history on the next frame: call it when the game moves the
 /// camera or the scene somewhere else at once. Cuts of the camera brain and big jumps of the view do it
 /// by themselves.

@@ -22,7 +22,9 @@
 //! The passes: `geo` (normals from the depth), `trace` (at the size of the scene, or half of it), a
 //! temporal blend with last frame's result that restarts at a camera cut or `resetHistory` (the frame
 //! after a reset has the occlusion but no bounce: there is no picture to take it from), two passes of an
-//! edge-aware filter and, at half size, a bilateral upsample into the target. Memory is 48 bytes per
+//! edge-aware filter and, at half size, a bilateral upsample into the target. A stage that was not
+//! running in the last frame (switched on, or added to the graph) has no history either, and its result
+//! fades in over `fade_frames` in the last pass, so the occlusion does not pop in before the bounce. Memory is 48 bytes per
 //! pixel of the scene at full size (six `rgba16f` images of its size; the trace and blend images are a
 //! quarter of that at half size).
 //!
@@ -43,6 +45,8 @@ pub const max_source: f32 = 16;
 /// The share of the last frame's result that stays, at most. The first frames after a reset
 /// average with `n / (n + 1)` instead.
 const history_share: f32 = 0.9;
+/// Frames over which the stage's result fades in when the stage appears (see `run`).
+pub const fade_frames: u32 = 8;
 
 const Img = struct {
     img: sg.Image = .{},
@@ -97,6 +101,10 @@ const Set = struct {
     ready: bool = false,
     /// Frames since the history started: the first ones average instead of keeping a fixed share.
     age: u32 = 0,
+    /// Frames since the stage appeared (see `fade_frames`); it saturates.
+    fade_age: u32 = 0,
+    /// The stage did not run in the frame before this one (`beginView`).
+    absent: bool = true,
     frame_no: u32 = 0,
     prev_view_m: m3.Mat4 = m3.Mat4.identity,
     prev_proj: [4]f32 = .{ 1, 1, 0, 0 },
@@ -154,6 +162,7 @@ fn fullscreen(name: []const u8, comptime f: fn (sg.Backend) sg.ShaderDesc) sg.Pi
 pub fn beginView(set: usize) void {
     const s = &sets[set];
     if (!s.ready) s.have_history = false;
+    s.absent = !s.ready;
     s.ready = false;
 }
 
@@ -218,6 +227,12 @@ fn tolerance(sharpness: f32) f32 {
     return 0.004 + 0.3 * std.math.pow(f32, 1 - std.math.clamp(sharpness, 0, 1), 1.2);
 }
 
+/// How much of the result shows `age` frames after the stage appeared: 0 in the first frame, 1 after `fade_frames`.
+fn fadeIn(age: u32) f32 {
+    if (age >= fade_frames) return 1;
+    return @as(f32, @floatFromInt(age)) / @as(f32, @floatFromInt(fade_frames));
+}
+
 /// Computes the light of view `r.set` for this frame into `r.out` (`rgb` light, `a` openness), and keeps
 /// the history for the next.
 pub fn run(r: Run) void {
@@ -227,7 +242,11 @@ pub fn run(r: Run) void {
     const ww: i32 = if (r.half) (w + 1) >> 1 else w;
     const wh: i32 = if (r.half) (h + 1) >> 1 else h;
     if (s.w != w or s.h != h or s.half != r.half or s.raw.img.id == 0) {
+        const absent = s.absent;
+        const fade_age = s.fade_age;
         s.destroy();
+        s.absent = absent;
+        s.fade_age = fade_age;
         s.w = w;
         s.h = h;
         s.half = r.half;
@@ -238,7 +257,12 @@ pub fn run(r: Run) void {
         for (&s.accum) |*a| a.* = Img.make(ww, wh);
     }
 
-    var reset = !s.have_history or !s.scene_valid or s.prev_epoch != r.epoch or s.prev_cuts != r.cuts or s.prev_scene != r.scene.id;
+    // The stage appears when it did not run in the last frame (it was switched on, or added to the graph): its first
+    // result is the occlusion alone, so it fades in (`fade_frames`) instead of popping in. A camera cut, `resetHistory`,
+    // a resize and a change of the picture the stage reads drop the history as well, but the stage was showing before:
+    // they start from the occlusion alone and do not fade.
+    const appeared = s.absent;
+    var reset = !s.have_history or !s.scene_valid or s.prev_scene != r.scene.id or s.prev_epoch != r.epoch or s.prev_cuts != r.cuts;
     if (!reset) {
         const angle = 2 * std.math.acos(std.math.clamp(@abs(s.prev_rot.dot(r.view.rot)), 0, 1));
         if (s.prev_pos.sub(r.view.pos).length() > cut_distance or angle > cut_angle) reset = true;
@@ -247,6 +271,7 @@ pub fn run(r: Run) void {
     s.prev_cuts = r.cuts;
     s.prev_scene = r.scene.id;
     if (reset) s.age = 0;
+    if (appeared) s.fade_age = 0;
     s.frame_no +%= 1;
 
     const fw: f32 = @floatFromInt(w);
@@ -328,10 +353,13 @@ pub fn run(r: Run) void {
         sg.draw(0, 3, 1);
         sg.endPass();
     }
-    const flt: [4]f32 = .{ tolerance(r.sharpness), std.math.clamp(r.normal_rejection, 0, 8) * 8, 0, 0 };
-    const blurs = [2]struct { src: *Img, dst: sg.View, dir: [4]f32 }{
-        .{ .src = accum, .dst = s.raw.att, .dir = .{ 1, 0, 0, 0 } },
-        .{ .src = &s.raw, .dst = if (r.half) s.tmp.att else r.out, .dir = .{ 0, 1, 0, 0 } },
+    const shown = fadeIn(s.fade_age);
+    const flt: [4]f32 = .{ tolerance(r.sharpness), std.math.clamp(r.normal_rejection, 0, 8) * 8, 1, 0 };
+    var flt_out = flt;
+    flt_out[2] = shown;
+    const blurs = [2]struct { src: *Img, dst: sg.View, dir: [4]f32, flt: [4]f32 }{
+        .{ .src = accum, .dst = s.raw.att, .dir = .{ 1, 0, 0, 0 }, .flt = flt },
+        .{ .src = &s.raw, .dst = if (r.half) s.tmp.att else r.out, .dir = .{ 0, 1, 0, 0 }, .flt = if (r.half) flt else flt_out },
     };
     for (blurs) |b| {
         var bind = sg.Bindings{};
@@ -345,7 +373,7 @@ pub fn run(r: Run) void {
         p.size = size;
         p.work = work;
         p.dir = b.dir;
-        p.flt = flt;
+        p.flt = b.flt;
         sg.applyUniforms(shd.UB_ssil_blur_params, sg.asRange(&p));
         sg.draw(0, 3, 1);
         sg.endPass();
@@ -361,7 +389,7 @@ pub fn run(r: Run) void {
         p.cam = cam;
         p.size = size;
         p.work = work;
-        p.flt = flt;
+        p.flt = flt_out;
         sg.applyUniforms(shd.UB_ssil_up_params, sg.asRange(&p));
         sg.draw(0, 3, 1);
         sg.endPass();
@@ -370,6 +398,7 @@ pub fn run(r: Run) void {
     s.cur ^= 1;
     s.have_history = true;
     s.age += 1;
+    s.fade_age +|= 1;
     s.prev_view_m = r.view_m;
     s.prev_proj = proj;
     s.prev_pos = r.view.pos;
