@@ -1576,3 +1576,59 @@ test "editor: a scene entity under a prefab node that the prefab deleted loads, 
     try expectWarning(h, "entity 6 was a child of node 3");
     try std.testing.expectEqual(@as(u32, 0), h.sid("arm"));
 }
+
+test "editor: one undo after a prefab tab's save undoes the edit before it, and the old file is served from memory to that tab only" {
+    var h = try Harness.initDisk(rig_scene);
+    defer h.deinit();
+    h.hierarchy = true;
+    tabs.request(h.ed, "prefabs/rig.scene");
+    h.settle();
+    const tab_index = h.ed.doc.active_tab;
+    try expectPoint(panels.ui.add_entity);
+    h.click(panels.ui.add_entity);
+    try std.testing.expect(h.sid("Entity") != 0);
+    try h.ed.doc.save();
+    try std.testing.expect(!h.ed.doc.dirty);
+    const saved = try readDisk("prefabs/rig.scene");
+    defer fileio.alloc.free(saved);
+    try expectHas(saved, ".name = \"Entity\"");
+    // A save is no step: the history is what the edits made, and saving again changes nothing.
+    const steps = h.ed.doc.undo_stack.items.len;
+    try h.ed.doc.save();
+    try std.testing.expectEqual(steps, h.ed.doc.undo_stack.items.len);
+
+    // One undo: the part is gone, the tab is unsaved, the disk still has the part.
+    try h.ed.doc.undo();
+    try std.testing.expectEqual(@as(u32, 0), h.sid("Entity"));
+    try std.testing.expect(h.ed.doc.dirty and h.ed.doc.tabDirty(tab_index));
+    const on_disk = try readDisk("prefabs/rig.scene");
+    defer fileio.alloc.free(on_disk);
+    try expectHas(on_disk, ".name = \"Entity\"");
+    // A scene tab still reads the disk: its instance has the part.
+    tabs.request(h.ed, "scenes/t3.scene");
+    h.settle();
+    try std.testing.expect(h.sid("Entity") != 0);
+    tabs.request(h.ed, "prefabs/rig.scene");
+    h.settle();
+    try std.testing.expectEqual(@as(u32, 0), h.sid("Entity"));
+    try std.testing.expect(h.ed.doc.tabDirty(h.ed.doc.active_tab));
+
+    // One redo: the part is back, as a node of the saved file, and the tab is clean.
+    try h.ed.doc.redo();
+    try std.testing.expect(h.sid("Entity") != 0);
+    try std.testing.expect(h.game.world.has(scene.PrefabChild, h.ed.doc.entity(h.sid("Entity")).?));
+    try std.testing.expect(!h.ed.doc.dirty);
+
+    // Undo and save: the disk loses the part, and a scene reloads without it.
+    try h.ed.doc.undo();
+    try std.testing.expect(h.ed.doc.dirty);
+    try h.ed.doc.save();
+    try std.testing.expect(!h.ed.doc.dirty);
+    const after = try readDisk("prefabs/rig.scene");
+    defer fileio.alloc.free(after);
+    try expectLacks(after, "Entity");
+    tabs.request(h.ed, "scenes/t3.scene");
+    h.settle();
+    try std.testing.expectEqual(@as(u32, 0), h.sid("Entity"));
+    try std.testing.expect(h.sid("lamp") != 0);
+}

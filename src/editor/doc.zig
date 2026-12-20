@@ -89,10 +89,23 @@ const NameCmd = struct { sid: u32, old: ?[]const u8, new: ?[]const u8 };
 const SnapCmd = struct { before: []u8, after: []u8, sel_before: ?u32, sel_after: ?u32 };
 /// An edit of a data file (a style): the file's path, and its value before and after.
 const DataCmd = struct { set: u16, path: []const u8, old: Bytes, new: Bytes };
+/// What a save of a prefab tab left on the undo step just before it, when the save changed the file's
+/// nodes: the file's text and the tab's own text (one instance and what was added to it) before and
+/// after. Undoing that step serves the old file from memory and builds the tab as it was at the save;
+/// redoing it serves the saved file again.
+const SaveCross = struct {
+    path: []const u8,
+    before_file: []u8,
+    after_file: []u8,
+    before_text: []u8,
+    after_text: []u8,
+};
 
 pub const Command = struct {
     label: []const u8,
     data: union(enum) { field: FieldCmd, name: NameCmd, snap: SnapCmd, data: DataCmd },
+    /// Set when a save of a prefab tab came right after this step.
+    cross: ?SaveCross = null,
 };
 
 pub const TabKind = enum {
@@ -116,6 +129,9 @@ pub const Tab = struct {
     redo: std.ArrayList(Command) = .empty,
     selected: ?u32 = null,
     dirty: bool = false,
+    /// The prefab file's text in memory, while the tab is not active and its undo went past a save
+    /// (`Doc.mem_file`).
+    mem_file: ?[]u8 = null,
     /// The scenes that instance this file, found when the tab opened (`context_candidates`), and the
     /// one drawn greyed out around it; null for none.
     candidates: FileList = .{},
@@ -173,6 +189,9 @@ pub const Doc = struct {
     /// The scene as it was when Play was pressed; Stop builds it again.
     snapshot: ?[]u8 = null,
     dirty: bool = false,
+    /// The active prefab tab's file is served from memory (`written`), not from disk: undo went back
+    /// past a save that changed its nodes. The disk keeps the saved file until the next save.
+    mem_file: bool = false,
     /// How long the game took to rebuild itself the last time, in ms.
     last_reload_ms: f64 = 0,
     /// Counts the times the game built its scene again. A rebuild may free the world and every
@@ -215,6 +234,7 @@ pub const Doc = struct {
         if (d.snapshot) |s| d.gpa.free(s);
         for (d.tabs.items) |*t| {
             if (t.text) |x| d.gpa.free(x);
+            if (t.mem_file) |x| d.gpa.free(x);
             d.clearStack(&t.undo);
             d.clearStack(&t.redo);
             t.undo.deinit(d.gpa);
@@ -1037,6 +1057,14 @@ pub const Doc = struct {
                 d.gpa.free(x.new);
             },
         }
+        if (c.cross) |x| d.freeCross(x);
+    }
+
+    fn freeCross(d: *Doc, x: SaveCross) void {
+        d.gpa.free(x.before_file);
+        d.gpa.free(x.after_file);
+        d.gpa.free(x.before_text);
+        d.gpa.free(x.after_text);
     }
 
     fn clearStack(d: *Doc, s: *std.ArrayList(Command)) void {
@@ -1057,7 +1085,14 @@ pub const Doc = struct {
         if (d.mode != .edit) return error.NotInEditMode;
         try d.closeEdit();
         const c = d.undo_stack.pop() orelse return;
+        if (c.cross) |x| {
+            // The edit came before a save: the file as it was is served from memory and the tab is
+            // built as it was at the save, then the edit is undone on that.
+            try d.serveFile(x.path, x.before_file);
+            d.reloadTimed(x.before_text);
+        }
         try d.apply(c, true);
+        if (c.cross != null) d.applyContext();
         d.redo_stack.append(d.gpa, c) catch return error.OutOfMemory;
         d.dirty = true;
     }
@@ -1067,8 +1102,15 @@ pub const Doc = struct {
         try d.closeEdit();
         const c = d.redo_stack.pop() orelse return;
         try d.apply(c, false);
+        if (c.cross) |x| {
+            // Back to the saved file; when that is what the disk has, the tab is clean again.
+            try d.serveFile(x.path, x.after_file);
+            d.reloadTimed(x.after_text);
+            d.selected = prefab_root_id;
+            d.applyContext();
+        }
         d.undo_stack.append(d.gpa, c) catch return error.OutOfMemory;
-        d.dirty = true;
+        d.dirty = c.cross == null or d.mem_file;
     }
 
     fn apply(d: *Doc, c: Command, backwards: bool) Error!void {
@@ -1097,6 +1139,44 @@ pub const Doc = struct {
                 d.touchData(x.set, x.path);
             },
         }
+    }
+
+    /// Makes the prefab file `path` read as `bytes` from now on without writing it: from memory when
+    /// that differs from the disk, from the disk when it does not. Only the active prefab tab sees the
+    /// memory copy (`switchTab` takes it away while another tab is active).
+    fn serveFile(d: *Doc, path: []const u8, bytes: []const u8) Error!void {
+        var buf: [1024]u8 = undefined;
+        const full = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ d.opts.source_dir, path }, 0) catch return error.SaveFailed;
+        const on_disk = fileio.readFile(full);
+        defer if (on_disk) |b| fileio.alloc.free(b);
+        if (on_disk != null and std.mem.eql(u8, on_disk.?, bytes)) {
+            d.unoverlay(path);
+            d.mem_file = false;
+        } else {
+            try d.overlay(path, bytes);
+            d.mem_file = true;
+        }
+    }
+
+    /// Stops serving `path` from memory.
+    fn unoverlay(d: *Doc, path: []const u8) void {
+        var i: usize = 0;
+        while (i < d.written.items.len) {
+            if (std.mem.eql(u8, d.written.items[i].path, path)) _ = d.written.orderedRemove(i) else i += 1;
+        }
+        d.written_source = .{ .files = d.written.items };
+        const prefabs = d.refs().prefabs;
+        if (d.original_source) |orig| {
+            d.layered_source = .{ .first = d.written_source.source(), .second = orig };
+            prefabs.source = d.layered_source.source();
+        }
+        d.files_changed = true;
+    }
+
+    /// The bytes served from memory for `path`, or null.
+    fn overlayBytes(d: *Doc, path: []const u8) ?[]const u8 {
+        for (d.written.items) |f| if (std.mem.eql(u8, f.path, path)) return f.bytes;
+        return null;
     }
 
     // ------------------------------------------------------------------ data files (styles)
@@ -1425,6 +1505,18 @@ pub const Doc = struct {
         d.dirty = next.dirty;
         const bytes = next.text.?;
         next.text = null;
+        // A prefab file served from memory is seen by its own tab only.
+        if (d.mem_file) {
+            if (d.overlayBytes(cur.path)) |mb| cur.mem_file = d.gpa.dupe(u8, mb) catch null;
+            d.unoverlay(cur.path);
+            d.mem_file = false;
+        }
+        if (next.mem_file) |mb| {
+            d.overlay(next.path, mb) catch {};
+            d.gpa.free(mb);
+            next.mem_file = null;
+            d.mem_file = true;
+        }
         d.active_tab = i;
         d.reloadTimed(bytes);
         d.gpa.free(bytes);
@@ -1525,6 +1617,7 @@ pub const Doc = struct {
         if (d.active_tab == i) try d.switchTab(0);
         var t = d.tabs.orderedRemove(i);
         if (t.text) |x| d.gpa.free(x);
+        if (t.mem_file) |x| d.gpa.free(x);
         d.clearStack(&t.undo);
         d.clearStack(&t.redo);
         t.undo.deinit(d.gpa);
@@ -1537,10 +1630,10 @@ pub const Doc = struct {
     /// Writes the prefab `root` was made from with the instance's values in it
     /// (`scene.applyToPrefab`), then marks the files changed so the next rebuild reads them again.
     /// Refuses with `error.StalePrefab` when the file changed on disk after the scene loaded it.
-    fn writePrefabFile(d: *Doc, root: Entity, tab: bool) Error!void {
+    fn writePrefabFile(d: *Doc, root: Entity, tab: bool) Error![]u8 {
         const link = d.world().get(scene.PrefabLink, root) orelse return error.NotAnInstance;
         var out: std.Io.Writer.Allocating = .init(d.gpa);
-        defer out.deinit();
+        errdefer out.deinit();
         var diag: scene.Diag = .{};
         const written = if (tab)
             scene.applyTabToPrefab(d.world(), d.refs().prefabs, root, &out.writer, .{ .diag = &diag })
@@ -1564,6 +1657,7 @@ pub const Doc = struct {
         }
         d.files_changed = true;
         console.info("saved prefab {s} ({d} bytes)", .{ full, out.written().len });
+        return out.toOwnedSlice() catch error.OutOfMemory;
     }
 
     /// Folds the values of the prefab instance `sid` (and of its tree) into its prefab file. Every
@@ -1572,7 +1666,7 @@ pub const Doc = struct {
         if (d.mode != .edit) return error.NotInEditMode;
         try d.closeEdit();
         const e = d.entity(sid) orelse return error.NoSuchEntity;
-        try d.writePrefabFile(e, false);
+        d.gpa.free(try d.writePrefabFile(e, false));
         d.dirty = true;
         try d.rebuild();
     }
@@ -1739,21 +1833,59 @@ pub const Doc = struct {
         try d.saveAllData();
         if (d.isPrefabTab()) {
             const root = d.entity(prefab_root_id) orelse return error.NoSuchEntity;
-            const edited_tree = d.tabTreeEdited();
-            try d.writePrefabFile(root, true);
+            // The nodes of the file changed, or the file was served from memory after an undo: the new
+            // file is read again into a fresh instance, and the edit just before the save remembers
+            // the file text from before and after, so undo can go back past the save.
+            const record = d.tabTreeEdited() or d.mem_file;
+            const path = d.activePath();
+            var before_file: []u8 = &.{};
+            var before_text: []u8 = &.{};
+            if (record) {
+                const raw = d.refs().prefabs.source.read(d.gpa, path) orelse return error.SaveFailed;
+                defer d.gpa.free(raw);
+                before_file = try d.gpa.dupe(u8, raw);
+                errdefer d.gpa.free(before_file);
+                before_text = try d.sceneBytes();
+            }
+            errdefer if (record) {
+                d.gpa.free(before_file);
+                d.gpa.free(before_text);
+            };
+            const after_file = try d.writePrefabFile(root, true);
             d.dirty = false;
-            if (edited_tree) {
-                // The nodes of the file changed: the new file is read again into a fresh instance, and
-                // the history (which names the old nodes) ends here.
-                const text = try prefabTabText(d.gpa, d.activePath());
-                defer d.gpa.free(text);
-                d.clearStack(&d.undo_stack);
-                d.clearStack(&d.redo_stack);
-                d.reloadTimed(text);
+            if (record) {
+                errdefer d.gpa.free(after_file);
+                if (d.mem_file) {
+                    d.unoverlay(path);
+                    d.mem_file = false;
+                }
+                const after_text = try prefabTabText(d.gpa, path);
+                errdefer d.gpa.free(after_text);
+                d.reloadTimed(after_text);
                 d.selected = prefab_root_id;
                 d.applyContext();
+                // No step of its own: the edit before the save remembers that it crossed it.
+                if (d.undo_stack.items.len > 0) {
+                    const top = &d.undo_stack.items[d.undo_stack.items.len - 1];
+                    if (top.cross) |*x| {
+                        d.gpa.free(x.after_file);
+                        d.gpa.free(x.after_text);
+                        x.after_file = after_file;
+                        x.after_text = after_text;
+                        d.gpa.free(before_file);
+                        d.gpa.free(before_text);
+                    } else {
+                        top.cross = .{ .path = path, .before_file = before_file, .after_file = after_file, .before_text = before_text, .after_text = after_text };
+                    }
+                } else {
+                    d.gpa.free(before_file);
+                    d.gpa.free(before_text);
+                    d.gpa.free(after_file);
+                    d.gpa.free(after_text);
+                }
                 return;
             }
+            d.gpa.free(after_file);
             // The instance now equals the file: build it again, which reads the files again.
             try d.rebuild();
             return;

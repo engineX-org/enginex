@@ -1436,7 +1436,11 @@ from the other tab's text. A tab shows exactly its file: the editor adds nothing
   or given a parent. Ctrl+S writes the file with `scene.applyTabToPrefab`: new nodes (with their
   components and parent), deleted nodes and moved nodes, by local id, then the game is built again from
   the files, so every instance in the other tabs shows the new prefab when you switch to it, with its
-  overrides on the other nodes. A save that changes the node list ends the tab's undo history. What the
+  overrides on the other nodes. A save is no undo step; the edit just before it
+  remembers the file text from before and after. Ctrl+Z on that edit puts the old file text back in
+  memory (only this tab reads it; other tabs keep the file on disk, and the tab shows as unsaved) and
+  undoes the edit; redo serves the saved text again, and the tab is clean once it equals the disk. The
+  disk changes at the next save. What the
   file cannot hold is refused with a Console message and nothing is written: see `applyTabToPrefab`.
   A file that is a variant of a prefab with children takes no new node (add it to the base).
 - The Inspector shows Apply to scene file and Revert to scene file on an instance (Revert keeps the
