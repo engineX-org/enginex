@@ -21,7 +21,7 @@ layout(binding=0) uniform ps_params {
     vec4 prev[3];   // the emitter's world matrix at the start of the step, three rows
     vec4 cur[3];    // and at its end
     vec4 dir;       // unit direction of the cone, its half angle in radians
-    vec4 vel;       // flatness, minimum and maximum initial speed
+    vec4 vel;       // flatness, minimum and maximum initial speed, 1 for a 2D emitter (everything stays in the x y plane)
     vec4 grav;      // gravity in the space of the particles
     vec4 acc0;      // linear acceleration min and max, radial acceleration min and max
     vec4 acc1;      // tangential acceleration min and max, damping min and max
@@ -105,6 +105,21 @@ vec3 xf_dir(vec4 r0, vec4 r1, vec4 r2, vec3 d) {
 vec3 sample_shape(float r0, float r1, float r2) {
     int kind = int(p3.x + 0.5);
     vec3 e = ext.xyz;
+    if (vel.w > 0.5) {
+        if (kind == 1 || kind == 2) {
+            float ang = 6.2831853 * r0;
+            float rad = e.x * (kind == 1 ? sqrt(r2) : 1.0);
+            return vec3(cos(ang) * rad, sin(ang) * rad, 0.0);
+        }
+        if (kind == 3) return vec3(r0 * 2.0 - 1.0, r1 * 2.0 - 1.0, 0.0) * vec3(e.xy, 0.0);
+        if (kind == 4) {
+            float ang = 6.2831853 * r0;
+            float inner = min(p3.y, e.x);
+            float rad = sqrt(mix(inner * inner, e.x * e.x, r1));
+            return vec3(cos(ang) * rad, sin(ang) * rad, 0.0);
+        }
+        return vec3(0.0);
+    }
     if (kind == 1 || kind == 2) {
         float z = 2.0 * r0 - 1.0;
         float phi = 6.2831853 * r1;
@@ -123,6 +138,10 @@ vec3 sample_shape(float r0, float r1, float r2) {
 }
 
 vec3 sample_cone(vec3 d, float spread, float flatness, float r1, float r2) {
+    if (vel.w > 0.5) {
+        float ang = atan(d.y, d.x) + (r1 * 2.0 - 1.0) * spread;
+        return vec3(cos(ang), sin(ang), 0.0);
+    }
     float cs = 1.0 - r1 * (1.0 - cos(spread));
     float sn = sqrt(max(0.0, 1.0 - cs * cs));
     float phi = 6.2831853 * r2;
@@ -146,13 +165,14 @@ bool integrate(inout vec3 pos, inout vec3 vlc, float h, uint seed, uint i, uint 
     if (dist > 1e-6) {
         vec3 r = away / dist;
         force += r * rad;
-        vec3 t = cross(r, vec3(0.0, 1.0, 0.0));
+        vec3 t = vel.w > 0.5 ? cross(vec3(0.0, 0.0, 1.0), r) : cross(r, vec3(0.0, 1.0, 0.0));
         float tl = length(t);
         if (tl > 1e-6) force += t / tl * tan_a;
     }
     if (turb.x != 0.0) {
         vec3 q = pos * turb.y + vec3(time * turb.z);
         vec3 n = vec3(noise3(q, seed), noise3(q + vec3(31.4, 17.3, 47.9), seed), noise3(q + vec3(-23.1, 61.7, 5.3), seed));
+        if (vel.w > 0.5) n.z = 0.0;
         force += n * (turb.x * turb.w);
     }
     vlc += force * h;

@@ -145,6 +145,9 @@ pub const Config = struct {
     local_coords: bool = false,
     emitting: bool = true,
     seed: u32 = 0,
+    /// A 2D emitter: particles live in the x y plane. Shapes are flat (a disc, a rectangle, an annulus), the cone
+    /// of velocities is a fan of angles, tangential acceleration turns around the z axis and nothing moves in z.
+    planar: bool = false,
     /// Texels across the state images.
     width: u32 = 1024,
 };
@@ -229,8 +232,8 @@ pub fn pack(proc: *const Process, cfg: Config, step: Step, colliders: []const Co
     const d = proc.direction.normalized();
     const dv = if (d.lengthSq() > 0.5) d else Vec3.up;
     p.dir = .{ dv.x, dv.y, dv.z, rad(std.math.clamp(proc.spread, 0, 180)) };
-    p.vel = .{ std.math.clamp(proc.flatness, 0, 1), proc.initial_velocity_min, proc.initial_velocity_max, 0 };
-    var g = [3]f32{ proc.gravity.x, proc.gravity.y, proc.gravity.z };
+    p.vel = .{ std.math.clamp(proc.flatness, 0, 1), proc.initial_velocity_min, proc.initial_velocity_max, if (cfg.planar) 1 else 0 };
+    var g = [3]f32{ proc.gravity.x, proc.gravity.y, if (cfg.planar) 0 else proc.gravity.z };
     if (cfg.local_coords) {
         const r = rotationOf(step.cur);
         var gl: [3]f32 = undefined;
