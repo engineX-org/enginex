@@ -61,6 +61,10 @@
 //! --sdfgi-check, with --sdfgi-ref for its reference shot (the rendered check of SDFGI, window and GPU)
 //! --no-roughness-limiter (the screen space roughness limiter off; it is on by default), --roughness-amount=<f> and --roughness-limit=<f>
 //! --roughness-check (the rendered check of the roughness limiter: shimmer of a normal-mapped floor, a flat plate, window and GPU)
+//! --streaming (asset streaming over a road of 10 stations of props, 900 m long, that holds more than the memory budget; the camera
+//! walks it) with --streaming-budget=<mb> and --streaming-off (the same world with every model loaded at the start, the baseline of
+//! a benchmark): the stats of the streamer print every 120 frames
+//! --streaming-check, with --streaming-ref for its reference run (the rendered check of the asset streaming, window and GPU)
 //! --quality-check (gfx.setAntialiasing and gfx.setUpscaler through every mode on the default graph, window and GPU)
 //! The assets are in `assets/` next to this file. `--assets=<folder>` or the HERO3D_ART environment variable
 //! points at another folder.
@@ -92,6 +96,7 @@ const ssr_check = @import("ssr_check.zig");
 const ssil_check = @import("ssil_check.zig");
 const ssao_check = @import("ssao_check.zig");
 const sdfgi_check = @import("sdfgi_check.zig");
+const streaming_check = @import("streaming_check.zig");
 const shadow_check = @import("shadow_check.zig");
 const distance_check = @import("distance_check.zig");
 const editor_aa_check = @import("editor_aa_check.zig");
@@ -147,6 +152,7 @@ var frames: u32 = 0;
 var opt_spin = false;
 /// `--walk`: the camera's focus moves along x at 5 m/s.
 var opt_walk = false;
+var opt_streaming_budget: ?f32 = null;
 var shot_path: ?[:0]const u8 = null;
 var shot_tick: u32 = 70;
 var selftest = false;
@@ -189,6 +195,9 @@ var ssr_checker: ?ssr_check.Check = null;
 var ssil_checker: ?ssil_check.Check = null;
 var ssao_checker: ?ssao_check.Check = null;
 var sdfgi_checker: ?sdfgi_check.Check = null;
+/// `--streaming`: the road of props with asset streaming on (`--streaming-off`: every model loaded, as before).
+var streaming_demo = false;
+var streaming_checker: ?streaming_check.Check = null;
 var shadow_checker: ?shadow_check.Check = null;
 var distance_checker: ?distance_check.Check = null;
 /// `--distance-field=<n>`: a field of props with draw and shadow distances (see `distance_check.Field`).
@@ -275,7 +284,10 @@ fn tick(_: *anyopaque, dt: f32, _: f32) void {
     if (ap) |*a| {
         a.step(sim);
         if (opt_spin) sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.yaw += dt * 0.35;
-    } else if (!selftest and point_check == null and aa_checker == null and env_checker == null and material_checker == null and roughness_checker == null and sky_checker == null and fx_checker == null and volfog_checker == null and ssr_checker == null and ssil_checker == null and ssao_checker == null and sdfgi_checker == null and shadow_checker == null) readControls();
+    } else if (!selftest and point_check == null and aa_checker == null and env_checker == null and material_checker == null and roughness_checker == null and sky_checker == null and fx_checker == null and volfog_checker == null and ssr_checker == null and ssil_checker == null and ssao_checker == null and sdfgi_checker == null and shadow_checker == null and streaming_checker == null) readControls();
+    if (streaming_demo and streaming_checker == null) if (game.byName(&sim.world, "focus")) |ent| {
+        sim.world.get(tr.Transform3D, ent).?.pos = Vec3.v(0, 1.6, streaming_check.demoFocusZ(tick_count));
+    };
     if (opt_walk) if (game.byName(&sim.world, "focus")) |ent| {
         sim.world.get(tr.Transform3D, ent).?.pos.x += 5.0 * dt;
     };
@@ -360,6 +372,11 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
     if (ssil_checker) |*sc| if (sc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (ssao_checker) |*sc| if (sc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (sdfgi_checker) |*sc| if (sc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
+    if (streaming_checker) |*sc| if (sc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
+    if (streaming_demo and streaming_checker == null and frames % 120 == 0) {
+        const st = r3d.streaming.stats;
+        std.debug.print("hero3d: streaming: {d} models loaded ({d:.1} MB), {d} in flight, {d} loads, {d} unloads, {d} texture upgrades, main thread {d:.2} ms (longest {d:.2})\n", .{ st.loaded, @as(f64, @floatFromInt(st.resident_bytes)) / 1048576.0, st.in_flight, st.loads, st.unloads, st.upgrades, st.update_ms, st.update_ms_max });
+    }
     if (shadow_checker) |*hc| if (hc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (distance_checker) |*dc| if (dc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (shot_path) |p| {
@@ -1317,6 +1334,21 @@ pub fn main(init_: std.process.Init) !void {
     sdfgi_demo = hasFlag(args, "sdfgi") or sdfgi_no_stage or opt_sdfgi_off or opt_sdfgi_cascades != null or opt_sdfgi_bounce != null or opt_sdfgi_rays != null or opt_sdfgi_moving_light or opt_sdfgi_teleport or opt_sdfgi_warmup != null or opt_sdfgi_normal_bias != null or opt_sdfgi_debug != null;
     if (sdfgi_demo and sdfgi_checker == null) scene_override = sdfgi_check.scene_text;
     sdfgi_graph = (sdfgi_demo and !sdfgi_no_stage) or (sdfgi_checker != null and !sdfgi_checker.?.ref);
+    opt_streaming_budget = argFloat(args, "streaming-budget");
+    const streaming_off = hasFlag(args, "streaming-off");
+    streaming_demo = hasFlag(args, "streaming") or streaming_off or opt_streaming_budget != null;
+    for ([_][]const u8{ "streaming-check", "streaming-ref" }) |flag| if (hasFlag(args, flag)) {
+        if (headless) {
+            std.debug.print("hero3d: --{s} needs a window\n", .{flag});
+            std.process.exit(2);
+        }
+        streaming_checker = .{ .ref = std.mem.eql(u8, flag, "streaming-ref") };
+    };
+    if (streaming_demo or streaming_checker != null) {
+        scene_override = streaming_check.scene_text;
+        const ref = streaming_checker != null and streaming_checker.?.ref;
+        if (!ref and !streaming_off) r3d.streaming.settings = streaming_check.settings(opt_streaming_budget orelse streaming_check.default_budget_mb);
+    }
     smaa_graph = hasFlag(args, "smaa") or opt_smaa_preset != null or opt_smaa_threshold != null or opt_no_smaa or smaa_checker != null;
     fsr2_graph = !smaa_graph and (hasFlag(args, "fsr2") or opt_fsr2_quality != null or opt_no_fsr2 or fsr2_checker != null);
     aa_graph = !smaa_graph and !fsr2_graph and (opt_taa or opt_render_scale != null or opt_velocity_view or taa_checker != null or taa_sharpen_checker != null or distance_checker != null or hasFlag(args, "aa-graph"));
@@ -1355,6 +1387,7 @@ pub fn main(init_: std.process.Init) !void {
     sim_workers = workers;
     sim = try game.Sim.create(e.fileio.alloc, .{ .workers = workers, .scene_text = scene_override, .editor = in_editor });
     defer sim.destroy(e.fileio.alloc);
+    if (streaming_demo or streaming_checker != null) streaming_check.populate(sim);
     if (ap != null and show_trace) {
         trace_buf = std.Io.Writer.Allocating.init(e.fileio.alloc);
         ap.?.trace = &trace_buf.writer;
@@ -1415,7 +1448,7 @@ pub fn main(init_: std.process.Init) !void {
         .headless = headless,
         .bench = bench,
         .lockstep = hasFlag(args, "lockstep"),
-        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "shadow-check") or hasFlag(args, "distance-check") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "material-check") or hasFlag(args, "roughness-check") or hasFlag(args, "sky-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "taa-sharpen-check") or hasFlag(args, "glow-check") or hasFlag(args, "glow-ref") or hasFlag(args, "dof-check") or hasFlag(args, "dof-ref") or hasFlag(args, "decal-check") or hasFlag(args, "exposure-check") or hasFlag(args, "exposure-ref") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref") or hasFlag(args, "quality-check") or hasFlag(args, "volfog-check") or hasFlag(args, "volfog-ref") or hasFlag(args, "ssr-check") or hasFlag(args, "ssr-ref") or hasFlag(args, "ssil-check") or hasFlag(args, "ssil-ref") or hasFlag(args, "sdfgi-check") or hasFlag(args, "sdfgi-ref")))
+        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "shadow-check") or hasFlag(args, "distance-check") or hasFlag(args, "streaming-check") or hasFlag(args, "streaming-ref") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "material-check") or hasFlag(args, "roughness-check") or hasFlag(args, "sky-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "taa-sharpen-check") or hasFlag(args, "glow-check") or hasFlag(args, "glow-ref") or hasFlag(args, "dof-check") or hasFlag(args, "dof-ref") or hasFlag(args, "decal-check") or hasFlag(args, "exposure-check") or hasFlag(args, "exposure-ref") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref") or hasFlag(args, "quality-check") or hasFlag(args, "volfog-check") or hasFlag(args, "volfog-ref") or hasFlag(args, "ssr-check") or hasFlag(args, "ssr-ref") or hasFlag(args, "ssil-check") or hasFlag(args, "ssil-ref") or hasFlag(args, "sdfgi-check") or hasFlag(args, "sdfgi-ref")))
             .{ width * @as(i32, @intCast(argInt(args, "scale", 1))), height * @as(i32, @intCast(argInt(args, "scale", 1))) }
         else
             null,
