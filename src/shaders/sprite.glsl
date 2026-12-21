@@ -1,5 +1,6 @@
 // One shader for every 2D draw: textured quads, flat shapes and SDF text.
-// params.x = mode (0 texture, 1 SDF text), params.y = SDF edge, params.z = SDF softness,
+// params.x = mode (0 texture, 1 SDF text, 2 normal map), params.y = SDF edge or 1 to mirror a normal's x,
+// params.z = SDF softness or 1 to mirror a normal's y,
 // params.w = lit flag (world pass only: 1 when scene lights may touch this pixel; above 1.5 the
 // light mask of the pixel is params.w - 1, bits 0 to 7, which soft lights read from the lit target).
 @vs vs
@@ -26,6 +27,11 @@ layout(binding=0) uniform texture2D tex;
 layout(binding=0) uniform sampler smp;
 vec4 shade(vec2 uv, vec4 color, vec4 params) {
     vec4 t = texture(sampler2D(tex, smp), uv);
+    if (params.x > 1.5) {
+        if (params.y > 0.5) t.r = 1.0 - t.r;
+        if (params.z > 0.5) t.g = 1.0 - t.g;
+        return t * color;
+    }
     if (params.x > 0.5) {
         float a = smoothstep(params.y - params.z, params.y + params.z, t.r);
         return vec4(color.rgb, color.a * a);

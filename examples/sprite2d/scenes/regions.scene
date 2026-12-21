@@ -1,0 +1,19 @@
+// Unlit sprites of one 8 x 8 sheet: four 4 x 4 regions, flipped and not, a pivot at a corner and the
+// whole texture. Every sprite is drawn at scale 8, so a texel is 8 world units, 10 pixels in the check.
+.{
+    .version = 1,
+    .entities = .{
+        .{ .id = 1, .components = .{ .CanvasModulate = .{ .color = "ffffff" } } },
+        .{ .id = 2, .name = "a", .components = .{ .Transform2D = .{ .pos = .{ -300, -100 }, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/sheet.png", .region = .{ 0, 0, 4, 4 }, .lit = false } } },
+        .{ .id = 3, .name = "a_flip_x", .components = .{ .Transform2D = .{ .pos = .{ -200, -100 }, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/sheet.png", .region = .{ 0, 0, 4, 4 }, .flip_x = true, .lit = false } } },
+        .{ .id = 4, .name = "a_flip_y", .components = .{ .Transform2D = .{ .pos = .{ -100, -100 }, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/sheet.png", .region = .{ 0, 0, 4, 4 }, .flip_y = true, .lit = false } } },
+        .{ .id = 5, .name = "a_flip_both", .components = .{ .Transform2D = .{ .pos = .{ 0, -100 }, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/sheet.png", .region = .{ 0, 0, 4, 4 }, .flip_x = true, .flip_y = true, .lit = false } } },
+        .{ .id = 6, .name = "b", .components = .{ .Transform2D = .{ .pos = .{ 100, -100 }, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/sheet.png", .region = .{ 4, 0, 4, 4 }, .lit = false } } },
+        .{ .id = 7, .name = "c_flip_x", .components = .{ .Transform2D = .{ .pos = .{ 200, -100 }, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/sheet.png", .region = .{ 0, 4, 4, 4 }, .flip_x = true, .lit = false } } },
+        .{ .id = 8, .name = "d_flip_y", .components = .{ .Transform2D = .{ .pos = .{ 300, -100 }, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/sheet.png", .region = .{ 4, 4, 4, 4 }, .flip_y = true, .lit = false } } },
+        .{ .id = 9, .name = "a_linear", .components = .{ .Transform2D = .{ .pos = .{ -300, 60 }, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/sheet.png", .region = .{ 0, 0, 4, 4 }, .filter = .linear, .lit = false } } },
+        .{ .id = 10, .name = "whole", .components = .{ .Transform2D = .{ .pos = .{ -200, 60 }, .scale = .{ 4, 4 } }, .Sprite2D = .{ .texture = "art/sheet.png", .lit = false } } },
+        .{ .id = 11, .name = "a_pivot_top_left", .components = .{ .Transform2D = .{ .pos = .{ 100, 44 }, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/sheet.png", .region = .{ 0, 0, 4, 4 }, .pivot = .{ 0, 0 }, .lit = false } } },
+        .{ .id = 12, .name = "a_pivot_bottom_right", .components = .{ .Transform2D = .{ .pos = .{ 200, 100 }, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/sheet.png", .region = .{ 0, 0, 4, 4 }, .pivot = .{ 1, 1 }, .lit = false } } },
+    },
+}

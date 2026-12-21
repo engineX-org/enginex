@@ -1,21 +1,24 @@
-// The frame of {{name}}: the world is drawn into colour and a lit mask, the lights into their own
-// target, and the composite puts them together. A light vignette follows, then FXAA smooths the
+// The frame of {{name}}: the world is drawn into colour and a lit mask, the normal maps of its sprites
+// into theirs, the soft lights into their own target, and the composite puts them together. A light vignette follows, then FXAA smooths the
 // edges and the window gets the HUD on top. Add `.enabled = false` to the fxaa pass to turn FXAA off.
 .{
     .layers = .{
         .{ .name = "world" },
+        .{ .name = "normals" },
         .{ .name = "hud" },
     },
     .targets = .{
         .{ .name = "scene", .clear = .{ 0.03, 0.04, 0.06, 1 } },
         .{ .name = "albedo", .format = .rgba16f, .clear = .{ 0, 0, 0, 0 } },
         .{ .name = "lit", .clear = .{ 0, 0, 0, 0 } },
+        .{ .name = "normal", .clear = .{ 0.5, 0.5, 1, 0 } },
         .{ .name = "light", .format = .rgba16f, .clear = .{ 0, 0, 0, 0 } },
         .{ .name = "look", .note = "The finished picture, which FXAA reads." },
     },
     .passes = .{
         .{ .name = "world", .kind = .{ .canvas = .{ .layer = "world", .targets = .{ "albedo", "lit" } } } },
-        .{ .name = "lights", .kind = .{ .lights = .{ .target = "light" } } },
+        .{ .name = "normals", .kind = .{ .canvas = .{ .layer = "normals", .targets = .{"normal"} } } },
+        .{ .name = "lights", .kind = .{ .lights = .{ .target = "light", .soft = true, .lit = "lit", .normal = "normal" } } },
         .{ .name = "composite", .note = "albedo * (modulate + lit * lights): the modulate is the ambient light.", .kind = .{ .fullscreen = .{
             .effect = "composite",
             .inputs = .{ .{ .slot = "albedo_tex", .target = "albedo" }, .{ .slot = "lit_tex", .target = "lit" }, .{ .slot = "light_tex", .target = "light" } },

@@ -1,0 +1,10 @@
+// Three overlapping sprites listed against their z: the one with the highest z is in front.
+.{
+    .version = 1,
+    .entities = .{
+        .{ .id = 1, .components = .{ .CanvasModulate = .{ .color = "ffffff" } } },
+        .{ .id = 2, .name = "middle", .components = .{ .Transform2D = .{ .pos = .{ 0, 0 }, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/sheet.png", .region = .{ 4, 0, 4, 4 }, .z = 1, .lit = false } } },
+        .{ .id = 3, .name = "back", .components = .{ .Transform2D = .{ .pos = .{ 16, 16 }, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/sheet.png", .region = .{ 4, 4, 4, 4 }, .z = -3, .lit = false } } },
+        .{ .id = 4, .name = "front", .components = .{ .Transform2D = .{ .pos = .{ -16, -16 }, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/sheet.png", .region = .{ 0, 0, 4, 4 }, .z = 5, .lit = false } } },
+    },
+}

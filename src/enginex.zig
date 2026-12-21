@@ -18,6 +18,7 @@ pub const rendergraph = @import("rendergraph/rendergraph.zig");
 pub const gfx = @import("gfx.zig");
 pub const lights2d = @import("lights2d.zig");
 pub const mesh2d = @import("mesh2d.zig");
+pub const sprite2d = @import("sprite2d.zig");
 pub const particles2d = @import("particles2d.zig");
 pub const text = @import("text.zig");
 pub const audio = @import("audio.zig");
@@ -45,6 +46,7 @@ test {
     _ = gfx;
     _ = lights2d;
     _ = mesh2d;
+    _ = sprite2d;
     _ = particles2d;
     _ = input;
     _ = text;

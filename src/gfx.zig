@@ -122,7 +122,8 @@ pub const Xform = struct {
 
 /// Texture wrap mode of a draw: which axes repeat. A strip that tiles along one axis must clamp
 /// the other, or bilinear sampling at its edge wraps to the opposite row/column of the texture.
-pub const Wrap = enum(u2) { clamp, repeat_xy, repeat_x, repeat_y };
+/// `clamp_nearest` clamps and reads the nearest texel, so a sub-rectangle of a sheet never mixes in a neighbour.
+pub const Wrap = enum(u3) { clamp, repeat_xy, repeat_x, repeat_y, clamp_nearest };
 
 const Cmd = struct {
     z: i32,
@@ -438,6 +439,16 @@ pub const Canvas = struct {
         const v0 = cv.verts.items.len;
         const idx = [6]usize{ 0, 1, 2, 0, 2, 3 };
         for (idx) |i| cv.push(p[i], uv[i], col[i], 0, 0, 0);
+        cv.endItem(v0, 0);
+    }
+
+    /// A quad of a normal map whose x and y are mirrored where `flip_x` and `flip_y` are set: the normal of
+    /// a sprite that is drawn mirrored. Red is +x and green is up the screen, so a mirror is `1 - value`.
+    pub fn normalQuad(cv: *Canvas, tex: *const Texture, wrap: Wrap, p: [4]Vec2, uv: [4]Vec2, flip_x: bool, flip_y: bool) void {
+        cv.begin(tex, wrap);
+        const v0 = cv.verts.items.len;
+        const idx = [6]usize{ 0, 1, 2, 0, 2, 3 };
+        for (idx) |i| cv.push(p[i], uv[i], .white, 2, @floatFromInt(@intFromBool(flip_x)), @floatFromInt(@intFromBool(flip_y)));
         cv.endItem(v0, 0);
     }
 
@@ -2687,6 +2698,7 @@ fn drawBatches(list: []const Batch, pipes_for: SpritePipes, xf: [4]f32, rt: ?*co
             .repeat_xy => smp_repeat,
             .repeat_x => smp_repeat_x,
             .repeat_y => smp_repeat_y,
+            .clamp_nearest => smp_nearest,
         };
         sg.applyBindings(bind);
         sg.draw(b.first, b.count, 1);

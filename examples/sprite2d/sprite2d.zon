@@ -1,0 +1,27 @@
+// A lit 2D world, as the built-in Sprite and lights draw it. The world canvas draws colour and a light mask
+// (two targets), the normals canvas the normal maps of the sprites, the lights pass every light with its
+// shadows, and the window shows albedo * (modulate + lit * lights). The modulate is the ambient light that
+// a `CanvasModulate` component sets.
+.{
+    .layers = .{
+        .{ .name = "world" },
+        .{ .name = "normals" },
+        .{ .name = "hud" },
+    },
+    .targets = .{
+        .{ .name = "albedo", .format = .rgba16f, .clear = .{ 0, 0, 0, 0 } },
+        .{ .name = "lit", .clear = .{ 0, 0, 0, 0 } },
+        .{ .name = "normal", .note = "Normals of the sprites: rgb the normal, alpha where there is one.", .clear = .{ 0.5, 0.5, 1, 0 } },
+        .{ .name = "light", .format = .rgba16f, .clear = .{ 0, 0, 0, 0 } },
+    },
+    .passes = .{
+        .{ .name = "world", .kind = .{ .canvas = .{ .layer = "world", .space = .world, .targets = .{ "albedo", "lit" } } } },
+        .{ .name = "normals", .kind = .{ .canvas = .{ .layer = "normals", .space = .world, .targets = .{"normal"} } } },
+        .{ .name = "lights", .kind = .{ .lights = .{ .target = "light", .soft = true, .lit = "lit", .normal = "normal" } } },
+        .{ .name = "composite", .note = "albedo * (modulate + lit * lights).", .kind = .{ .present = .{ .effect = "composite", .layers = .{"hud"}, .inputs = .{
+            .{ .slot = "albedo_tex", .target = "albedo" },
+            .{ .slot = "lit_tex", .target = "lit" },
+            .{ .slot = "light_tex", .target = "light" },
+        }, .set = .{.{ .name = "modulate", .value = .{ 1, 1, 1, 1 } }} } } },
+    },
+}

@@ -17,7 +17,7 @@ One command writes a game that builds against engineX. Build the tool from this 
 
 ```sh
 zig build install --prefix ~/.local     # puts `enginex` in ~/.local/bin
-enginex init --2d my_game               # a box on a lit 2D canvas
+enginex init --2d my_game               # a normal mapped crate sprite under a point light
 enginex init --3d my_game               # a cube on a ground, with a sun, a lamp and shadows
 ```
 
@@ -33,6 +33,7 @@ my_game/
   src/scenes/main.scene
   src/render.zon       the render graph (3D also has src/materials/)
   assets/fonts/        a font and its OFL license
+  assets/art/          the 2D crate and its normal map (CC0)
   README.md
   .gitignore
 ```
@@ -872,8 +873,8 @@ maps. Both are optional. `examples/lights2d` is a whole graph, and `zig build te
 (window and GPU) measures it.
 
 Components, each with `Transform2D` (and a `GlobalTransform2D`, which the transform systems add).
-`lights2d.gather(&world, alpha)` turns them into this frame's lights and occluders; a game that
-does not use ECS fills `gfx.lights`, `gfx.occluders` and `lights2d.addOccluder` itself.
+`lights2d.gather(&world, alpha)` turns them into this frame's lights and occluders, and
+`sprite2d.draw` calls it (see "2D sprites"); a game that does not use ECS fills `gfx.lights`, `gfx.occluders` and `lights2d.addOccluder` itself.
 
 | Component | Fields (default) |
 |---|---|
@@ -908,6 +909,81 @@ How a pixel is lit: `colour * energy * falloff * facing * shadow`.
 - `lights2d.shadow_bias` (1.5 px) keeps a surface from shadowing itself where it meets the
   polygon.
 - The editor's context preview lights are not shadowed by soft lights.
+
+## 2D sprites
+
+`enginex.sprite2d` draws sprites and 2D lights from scene files, with no drawing code in the game.
+A game opts in twice: it registers the engine's components, and it calls `sprite2d.draw` once in its
+render callback. A game that does neither is not affected.
+
+```zig
+const types = .{ Transform2D, Camera2D, Mover } ++ e.sprite2d.components;   // Sprite2D and the four lights
+...
+fn render(alpha: f32) void {
+    _ = camera.viewForRender(&world, alpha);
+    e.sprite2d.draw(&world, alpha);
+}
+```
+
+The scene file then holds the sprite and the light:
+
+```zig
+.{ .id = 2, .name = "crate", .components = .{
+    .Transform2D = .{ .pos = .{ -120, 40 }, .scale = .{ 3, 3 } },
+    .Sprite2D = .{ .texture = "art/crate.png", .normal_texture = "art/crate_n.png" },
+} },
+.{ .id = 3, .name = "lamp", .components = .{
+    .Transform2D = .{ .pos = .{ 140, -90 } },
+    .PointLight2D = .{ .range = 640, .height = 110 },
+} },
+```
+
+`sprite2d.components` is `Sprite`, `PointLight2D`, `DirectionalLight2D`, `LightOccluder2D` and
+`CanvasModulate`. The sprite is named `Sprite2D` in scene files, so a game that has its own `Sprite`
+component can register both. `sprite2d.draw` first calls `lights2d.gather` for the lights, occluders and
+canvas modulate, then records every `Sprite` into the canvas of its layer.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `texture` | empty | Image path under the asset root. An empty path draws nothing. |
+| `region` | `.{ 0, 0, 0, 0 }` | Part of the texture in texels (x, y, w, h). No area is the whole texture. A sprite animator sets it per frame. |
+| `pivot` | `.{ 0.5, 0.5 }` | Fractions of the region that sit at the entity's position. |
+| `flip_x`, `flip_y` | false | Mirror the texels inside the sprite's rectangle. |
+| `modulate` | white | Tint. |
+| `z` | 0 | Draw order inside the layer, higher in front. |
+| `layer` | `"world"` | The canvas layer that draws the sprite. |
+| `normal_layer` | `"normals"` | The layer that draws the normal map. |
+| `normal_texture` | empty | Normal map with the size of `texture`. It is read with the same region and flips as `texture`, with its x mirrored for `flip_x` and its y for `flip_y`. |
+| `light_mask` | 0 | Bits 0 to 7 tested against a light's `cull_mask`. 0 is every light. |
+| `lit` | true | Lights touch the sprite. Off, it shows its texture as it is. |
+| `filter` | `.nearest` | `.nearest` reads whole texels, so a region never shows its neighbours. `.linear` smooths a scaled sprite and keeps the region half a texel off its edge. |
+| `visible` | true | |
+
+At scale 1 a texel is one world unit. The entity's `Transform2D` scales and turns the sprite around
+its pivot, and a `PrevTransform2D` (derived) makes it move smoothly between ticks when the game saves
+it each tick (`transform.savePrev`).
+
+A lit sprite goes through `lights2d.drawQuad` when the graph has a soft `lights` pass and a layer
+named by `normal_layer`: the colour goes into the lit world canvas and the normal map into the normals
+canvas with the same quad, region and flips. Without them the sprite is a plain textured quad, lit by
+the classic lights of the canvas when `lit` is set. `lights2d.drawQuad(world, normals, tex, .{ .rect, .uv0,
+.uv1, .tint, .light_mask, .wrap })` is `drawSprite` for a part of a texture. `gfx.Wrap.clamp_nearest`
+clamps and reads the nearest texel.
+
+The graph needs a `normals` layer and pass, a `normal` target and a soft `lights` pass, as in "2D
+lights and soft shadows". The template made by `enginex init --2d` has them, and its crate and lamp are
+scene entities.
+
+The editor's context preview draws the texture of a `Sprite2D` (its region, flips and pivot, unlit and
+dimmed) in place of the marker.
+
+`examples/sprite2d` is the check. `zig build test-sprite2d` (window and GPU) loads six scene files and
+measures the screenshots: every pixel of sprites of one sheet against the texel of their region, flipped
+or not, with a pivot at a corner and for the whole texture; the edge pixels of each texel; a smooth sprite
+that shows no colour of the next region; the same sprites lit by a directional light through the sheet's
+normal map, against `albedo * (ambient + max(N.L, 0))` of the texel they came from; a dome under a
+point light that is brighter near the light than far from it, with and without its normal map; the draw
+order of overlapping sprites; and a floor in the shadow of an occluder.
 
 ## 2D meshes
 
@@ -1737,10 +1813,11 @@ pub fn editorShapesIn(g: *Game, world: *ecs.World, e: ecs.Entity, out: *editor.S
 
 `cv` is already set up (tint, shift, z bias); `style.alpha` dims lights. Courier's `editorContextDraw` runs
 the same `render.zig` code as the real world against the context world: terrain, props, enemies and
-NPCs in their first frame, lanterns, crystals, planks, and lights. A game with none of the hooks gets an
-outline view of what the editor knows of any game: the shapes `editorShapesIn` gives for every entity with
-a `GlobalTransform2D`, else a marker. The engine has no sprite, light or terrain component of its own, so
-a game that wants those drawn implements `editorContextDraw`.
+NPCs in their first frame, lanterns, crystals, planks, and lights. A game with none of the hooks gets a
+view of what the editor knows of any game. Every entity with a `GlobalTransform2D` shows the texture of its
+`Sprite2D` (see "2D sprites"), and the shapes `editorShapesIn` gives. An entity with neither shows a marker.
+The engine has no light or terrain drawing in the preview, so a game that wants those implements
+`editorContextDraw`.
 
 ### Opting in
 
@@ -3425,6 +3502,7 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-3d` | Math, transforms, glTF, animation, lighting and 3D cameras. |
 | `test-physics3d` | The Jolt tests. |
 | `test-det` | Golden tables of `math.det`. Run it on each machine. |
+| `test-sprite2d` | The built-in sprites and lights, measured in screenshots. Needs a window and a GPU. |
 | `test-editor` | The editor document and its commands, without a window. |
 | `test-boids` | The boids grid. |
 | `test-hero3d` | hero3d self check, scene check, editor ids and autopilot determinism. |
