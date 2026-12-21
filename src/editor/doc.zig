@@ -27,6 +27,7 @@ const context_mod = @import("context.zig");
 const sokol_time = @import("sokol").time;
 const transform = @import("../transform.zig");
 const sprite_anim = @import("../anim/sprite_anim.zig");
+const anim = @import("../anim/anim.zig");
 
 const Allocator = std.mem.Allocator;
 const Entity = ecs.Entity;
@@ -189,6 +190,7 @@ pub const Doc = struct {
     /// The field edit in progress (a drag or typing): later changes of the same component merge in.
     open: ?Command = null,
     rebuild_pending: bool = false,
+    data_buf: [16]scene.DataSet = undefined,
 
     selected: ?u32 = null,
     mode: Mode = .edit,
@@ -1180,14 +1182,29 @@ pub const Doc = struct {
 
     // ------------------------------------------------------------------ data files (styles)
 
-    /// The data files the game reads (`Host.data`), such as terrain styles.
-    pub fn dataSets(d: *const Doc) []const scene.DataSet {
-        const f = d.host.data orelse return &.{};
-        return f(d.host.ctx);
+    /// The data files the game reads (`Host.data`), such as terrain styles, and those of the animation
+    /// module when the game installed it. The slice is valid until the next call.
+    pub fn dataSets(d: *Doc) []const scene.DataSet {
+        var n: usize = 0;
+        if (d.host.data) |f| {
+            for (f(d.host.ctx)) |s| {
+                if (n == d.data_buf.len) break;
+                d.data_buf[n] = s;
+                n += 1;
+            }
+        }
+        if (d.host.world(d.host.ctx).resource(anim.Anim)) |an| {
+            for (an.dataSets()) |s| {
+                if (n == d.data_buf.len) break;
+                d.data_buf[n] = s;
+                n += 1;
+            }
+        }
+        return d.data_buf[0..n];
     }
 
     /// The set that owns `path` (by its extension), or null.
-    pub fn dataSetFor(d: *const Doc, path: []const u8) ?usize {
+    pub fn dataSetFor(d: *Doc, path: []const u8) ?usize {
         for (d.dataSets(), 0..) |s, i| {
             if (s.owns(path)) return i;
         }

@@ -44,6 +44,8 @@ pub const DataSet = struct {
     ext: []const u8,
     /// The struct's fields, for the inspector (`kind == .@"struct"`).
     fields: Field,
+    /// False for a file the editor accepts and lists as an asset but does not open for editing.
+    edit: bool = true,
     size: u32,
     ctx: *anyopaque,
     getFn: *const fn (ctx: *anyopaque, path: []const u8, diag: *Diag) Error![]u8,

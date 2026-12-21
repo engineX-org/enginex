@@ -53,6 +53,26 @@ pub const Pose = struct {
         }
     }
 
+    /// The joints of `mask` take `a` blended toward `b` by `w`; the others keep `a`. `out` may be `a`.
+    pub fn blendMasked(out: Pose, a: Pose, b: Pose, w: f32, mask: *const JointMask) void {
+        for (out.groups, a.groups, b.groups, mask.groups[0..out.groups.len]) |*o, *x, *y, m| {
+            var t: Group = undefined;
+            K.blendGroup(x, y, w, &t, 0);
+            selectGroup(o, m, &t, x);
+        }
+    }
+
+    /// The joints of `mask` get the difference between `add` and `rest` put on top of `base`, scaled by
+    /// `w`; the others keep `base`. Rotations compose as `base * nlerp(identity, rest^-1 * add, w)`.
+    /// `out` may be `base`.
+    pub fn addMasked(out: Pose, base: Pose, add: Pose, rest: Pose, w: f32, mask: *const JointMask) void {
+        for (out.groups, base.groups, add.groups, rest.groups, mask.groups[0..out.groups.len]) |*o, *x, *y, *r, m| {
+            var t: Group = undefined;
+            addGroup(&t, x, y, r, w);
+            selectGroup(o, m, &t, x);
+        }
+    }
+
     pub const JointTrs = struct { r: [4]f32, t: [3]f32, s: [3]f32 };
 
     pub fn joint(p: Pose, j: usize) JointTrs {
@@ -76,14 +96,57 @@ pub const Pose = struct {
     }
 };
 
+/// Which joints of a pose a layer touches: one lane per joint, four joints to a group.
+pub const JointMask = struct {
+    groups: [max_groups]kernel.Mask4 = @splat(@as(kernel.Mask4, @splat(false))),
+};
+
+fn selectGroup(o: *Group, m: kernel.Mask4, yes: *const Group, no: *const Group) void {
+    inline for (0..4) |k| o.r[k] = @select(f32, m, yes.r[k], no.r[k]);
+    inline for (0..3) |k| {
+        o.t[k] = @select(f32, m, yes.t[k], no.t[k]);
+        o.s[k] = @select(f32, m, yes.s[k], no.s[k]);
+    }
+}
+
+fn qmul(a: [4]Vec4, b: [4]Vec4) [4]Vec4 {
+    @setFloatMode(.optimized);
+    return .{
+        a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+        a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+        a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+        a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+    };
+}
+
+fn addGroup(o: *Group, base: *const Group, add: *const Group, rest: *const Group, w: f32) void {
+    @setFloatMode(.optimized);
+    const wv: Vec4 = @splat(w);
+    const zero: Vec4 = @splat(0);
+    const conj = [4]Vec4{ -rest.r[0], -rest.r[1], -rest.r[2], rest.r[3] };
+    var d = qmul(conj, add.r);
+    const neg = d[3] < zero;
+    inline for (0..4) |k| d[k] = @select(f32, neg, -d[k], d[k]);
+    var q = [4]Vec4{ d[0] * wv, d[1] * wv, d[2] * wv, (@as(Vec4, @splat(1)) - wv) + d[3] * wv };
+    const inv = @as(Vec4, @splat(1)) / @sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    inline for (0..4) |k| q[k] *= inv;
+    o.r = qmul(base.r, q);
+    inline for (0..3) |k| {
+        o.t[k] = base.t[k] + wv * (add.t[k] - rest.t[k]);
+        o.s[k] = base.s[k] + wv * (add.s[k] - rest.s[k]);
+    }
+}
+
 noinline fn blendLane(a: *const Group, b: *const Group, w: f32, out: *Group, lane: usize) void {
     KS.blendGroup(a, b, w, out, lane);
 }
 
 /// Scratch poses for one evaluation: a bump allocator over a fixed buffer, reset when the entity is done.
 pub const PoseArena = struct {
-    buf: [8 * max_groups]Group,
+    buf: [16 * max_groups]Group,
     used: usize,
+    /// The most `used` has been since the last `reset`, in groups.
+    peak: usize,
 
     /// A pose of `sk`, set to its rest pose.
     pub fn pose(ar: *PoseArena, sk: *const Skeleton) Pose {
@@ -92,11 +155,13 @@ pub const PoseArena = struct {
         const p: Pose = .{ .groups = ar.buf[ar.used..][0..n] };
         @memcpy(p.groups, sk.rest);
         ar.used += n;
+        ar.peak = @max(ar.peak, ar.used);
         return p;
     }
 
     pub fn reset(ar: *PoseArena) void {
         ar.used = 0;
+        ar.peak = 0;
     }
 };
 

@@ -35,9 +35,10 @@ fn valueName(f: *const Field, bytes: []const u8) ?[]const u8 {
     }
 }
 
-/// False when the field's `.when` hint hides it: its sibling in `parent` (a struct, with its bytes)
+/// False when the field's `.hidden` hint hides it, or its `.when` hint does: its sibling in `parent` (a struct, with its bytes)
 /// has a value the hint does not list. A field with no hint, or a hint whose sibling is not there, is shown.
 pub fn shown(parent: *const Field, parent_bytes: []const u8, f: *const Field) bool {
+    if (f.hint.hidden) return false;
     const w = f.hint.when orelse return true;
     for (parent.fields) |*sib| {
         if (!std.mem.eql(u8, sib.name, w.field)) continue;
