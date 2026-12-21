@@ -42,6 +42,7 @@
 //! --exposure-check, with --exposure-ref for its reference shot (the rendered check of exposure, auto exposure and the curves, window and GPU)
 //! --decals (paint on the ground: a target with a normal map and a glossy ORM texture, a glowing ring) --decals-n=<n> (n small decals on a grid over the
 //! ground in view, for benchmarks) --decal-check (the rendered check of decals: footprint, fades, normal fade, cull mask, orbiting without flicker, window and GPU)
+//! --taa-motion-check (a model that took the index of a destroyed one starts without motion)
 //! --taa-sharpen-check (a cube that emits 5.0 on a floor that emits 0.1: the sharpening of the temporal pass stays within its bound)
 //! --fsr2 (FSR2 upscaling at --render-scale=<f>, 0.5 by default) --fsr2-quality=quality|balanced|performance|ultra (the scale of that mode)
 //! --no-fsr2 (the same graph with a plain bilinear resample): these load hero3d_fsr2.zon
@@ -98,6 +99,7 @@ const sky_check = @import("sky_check.zig");
 const fx_check = @import("fx_check.zig");
 const taa_check = @import("taa_check.zig");
 const taa_sharpen_check = @import("taa_sharpen_check.zig");
+const taa_motion_check = @import("taa_motion_check.zig");
 const glow_check = @import("glow_check.zig");
 const dof_check = @import("dof_check.zig");
 const exposure_check = @import("exposure_check.zig");
@@ -195,6 +197,7 @@ var opt_velocity_view = false;
 var aa_graph = false;
 var taa_checker: ?taa_check.Check = null;
 var taa_sharpen_checker: ?taa_sharpen_check.Check = null;
+var taa_motion_checker: ?taa_motion_check.Check = null;
 /// `--fsr2`, `--fsr2-quality=<mode>`, `--no-fsr2` and `--fsr2-check` need the passes of hero3d_fsr2.zon.
 var fsr2_graph = false;
 var opt_fsr2_quality: ?f32 = null;
@@ -331,6 +334,7 @@ fn tick(_: *anyopaque, dt: f32, _: f32) void {
         sim.world.get(tr.Transform3D, ent).?.pos.x += 5.0 * dt;
     };
     if (trails_demo and trails_checker == null) trailsDemoStep();
+    if (taa_motion_checker) |*tc| tc.tick(sim, frames);
     sim.tick(dt);
     if (ap) |*a| {
         a.after(sim);
@@ -403,6 +407,7 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
     if (fx_checker) |*fc| if (fc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (taa_checker) |*tc| if (tc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (taa_sharpen_checker) |*tc| if (tc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
+    if (taa_motion_checker) |*tc| if (tc.step(frames, tick_count)) |code| e.app.requestQuit(code);
     if (glow_checker) |*gc| if (gc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (dof_checker) |*dc| if (dc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (exposure_checker) |*xc| if (xc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
@@ -1401,6 +1406,14 @@ pub fn main(init_: std.process.Init) !void {
         taa_sharpen_checker = .{};
         scene_override = taa_sharpen_check.scene_text;
     }
+    if (hasFlag(args, "taa-motion-check")) {
+        if (headless) {
+            std.debug.print("hero3d: --taa-motion-check needs a window\n", .{});
+            std.process.exit(2);
+        }
+        taa_motion_checker = .{};
+        scene_override = taa_motion_check.scene_text;
+    }
     if (argValue(args, "fsr2-quality")) |q| {
         opt_fsr2_quality = if (std.mem.eql(u8, q, "quality")) 1 else if (std.mem.eql(u8, q, "balanced")) 2 else if (std.mem.eql(u8, q, "performance")) 3 else if (std.mem.eql(u8, q, "ultra")) 4 else blk: {
             std.debug.print("hero3d: --fsr2-quality={s}: use quality, balanced, performance or ultra\n", .{q});
@@ -1677,7 +1690,7 @@ pub fn main(init_: std.process.Init) !void {
     }
     smaa_graph = hasFlag(args, "smaa") or opt_smaa_preset != null or opt_smaa_threshold != null or opt_no_smaa or smaa_checker != null;
     fsr2_graph = !smaa_graph and (hasFlag(args, "fsr2") or opt_fsr2_quality != null or opt_no_fsr2 or fsr2_checker != null);
-    aa_graph = !smaa_graph and !fsr2_graph and (opt_taa or opt_render_scale != null or opt_velocity_view or taa_checker != null or taa_sharpen_checker != null or distance_checker != null or lod_checker != null or hasFlag(args, "aa-graph"));
+    aa_graph = !smaa_graph and !fsr2_graph and (opt_taa or opt_render_scale != null or opt_velocity_view or taa_checker != null or taa_sharpen_checker != null or taa_motion_checker != null or distance_checker != null or lod_checker != null or hasFlag(args, "aa-graph"));
     if (argValue(args, "scene")) |p| {
         if (e.fileio.readFile(p)) |bytes| {
             defer e.fileio.alloc.free(bytes);
@@ -1774,7 +1787,7 @@ pub fn main(init_: std.process.Init) !void {
         .headless = headless,
         .bench = bench,
         .lockstep = hasFlag(args, "lockstep"),
-        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "shadow-check") or hasFlag(args, "occlusion-check") or hasFlag(args, "lod-check") or hasFlag(args, "distance-check") or hasFlag(args, "particles-check") or hasFlag(args, "particles-ref") or hasFlag(args, "particles-repeat") or hasFlag(args, "trails-check") or hasFlag(args, "trails-ref") or hasFlag(args, "trails-repeat") or hasFlag(args, "streaming-check") or hasFlag(args, "streaming-ref") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "material-check") or hasFlag(args, "roughness-check") or hasFlag(args, "sky-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "taa-sharpen-check") or hasFlag(args, "glow-check") or hasFlag(args, "glow-ref") or hasFlag(args, "dof-check") or hasFlag(args, "dof-ref") or hasFlag(args, "decal-check") or hasFlag(args, "exposure-check") or hasFlag(args, "exposure-ref") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref") or hasFlag(args, "quality-check") or hasFlag(args, "volfog-check") or hasFlag(args, "volfog-ref") or hasFlag(args, "ssr-check") or hasFlag(args, "ssr-ref") or hasFlag(args, "ssil-check") or hasFlag(args, "ssil-ref") or hasFlag(args, "sdfgi-check") or hasFlag(args, "sdfgi-ref")))
+        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "shadow-check") or hasFlag(args, "occlusion-check") or hasFlag(args, "lod-check") or hasFlag(args, "distance-check") or hasFlag(args, "particles-check") or hasFlag(args, "particles-ref") or hasFlag(args, "particles-repeat") or hasFlag(args, "trails-check") or hasFlag(args, "trails-ref") or hasFlag(args, "trails-repeat") or hasFlag(args, "streaming-check") or hasFlag(args, "streaming-ref") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "material-check") or hasFlag(args, "roughness-check") or hasFlag(args, "sky-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "taa-sharpen-check") or hasFlag(args, "taa-motion-check") or hasFlag(args, "glow-check") or hasFlag(args, "glow-ref") or hasFlag(args, "dof-check") or hasFlag(args, "dof-ref") or hasFlag(args, "decal-check") or hasFlag(args, "exposure-check") or hasFlag(args, "exposure-ref") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref") or hasFlag(args, "quality-check") or hasFlag(args, "volfog-check") or hasFlag(args, "volfog-ref") or hasFlag(args, "ssr-check") or hasFlag(args, "ssr-ref") or hasFlag(args, "ssil-check") or hasFlag(args, "ssil-ref") or hasFlag(args, "sdfgi-check") or hasFlag(args, "sdfgi-ref")))
             .{ width * @as(i32, @intCast(argInt(args, "scale", 1))), height * @as(i32, @intCast(argInt(args, "scale", 1))) }
         else
             null,
