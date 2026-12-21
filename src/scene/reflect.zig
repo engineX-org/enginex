@@ -17,6 +17,7 @@
 //!     pub const scene_hints = .{                       // inspector hints per field
 //!         .patrol_range = .{ .min = 0, .max = 2000, .step = 8 },
 //!         .art = .{ .asset = .texture },
+//!         .state = .{ .hidden = true },                // saved, never listed by the editor
 //!     };
 const std = @import("std");
 const m = @import("../math.zig");
@@ -44,6 +45,8 @@ pub const Hint = struct {
     asset: ?AssetKind = null,
     /// The inspector shows the field only while a sibling enum or bool field has one of these values.
     when: ?When = null,
+    /// The field is saved and loaded but not listed for editing: `.logic = .{ .hidden = true }`.
+    hidden: bool = false,
 };
 
 /// `.when = .{ .kind = .{ .rock, .plank } }` in `scene_hints`: show the field only while the sibling
@@ -851,6 +854,7 @@ fn hintOf(comptime Parent: type, comptime name: []const u8) Hint {
         if (@hasField(@TypeOf(h), "max")) out.max = h.max;
         if (@hasField(@TypeOf(h), "step")) out.step = h.step;
         if (@hasField(@TypeOf(h), "asset")) out.asset = h.asset;
+        if (@hasField(@TypeOf(h), "hidden")) out.hidden = h.hidden;
         if (@hasField(@TypeOf(h), "when")) {
             const wt = @typeInfo(@TypeOf(h.when)).@"struct";
             if (wt.field_names.len != 1) @compileError("scene: " ++ @typeName(Parent) ++ ".scene_hints." ++ name ++ ".when names exactly one sibling field");

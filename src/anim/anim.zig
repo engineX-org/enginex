@@ -427,6 +427,14 @@ pub const Anim = struct {
         return c;
     }
 
+    /// The data files of this resource that the editor treats as known asset kinds: `.animgraph`. They
+    /// are listed by the asset picker and accepted by it, and not opened for field editing.
+    pub fn dataSets(an: *Anim) [1]scene.DataSet {
+        var graphs = an.graph_store.dataSet("animgraph", ".animgraph");
+        graphs.edit = false;
+        return .{graphs};
+    }
+
     /// Loads, checks and keeps an `.animgraph` file (`graph.zig`). A file that is missing, does not parse
     /// or does not hold together is an error, with the message in `an.diag`. The result is the same
     /// pointer on every call for a path.

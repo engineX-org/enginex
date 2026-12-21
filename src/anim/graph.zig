@@ -890,7 +890,7 @@ pub const AnimGraph = struct {
     pub const scene_name = "AnimGraph";
     pub const scene_dims = .@"3d";
     pub const scene_skip = .{ "view", "rt" };
-    pub const scene_hints = .{ .asset = .{ .asset = .data } };
+    pub const scene_hints = .{ .asset = .{ .asset = .data }, .logic = .{ .hidden = true }, .sig = .{ .hidden = true } };
 
     /// Path of the `.animgraph` file, as the `source` of `anim.install` finds it.
     asset: []const u8 = "",

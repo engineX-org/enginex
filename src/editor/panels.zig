@@ -467,6 +467,8 @@ pub fn assets(ed: *Editor) void {
 
     if (ed.style_files.items.len > 0 and c.igTreeNodeEx("styles", c.ImGuiTreeNodeFlags_DefaultOpen)) {
         for (ed.style_files.items, 0..) |path, i| {
+            const set = ed.doc.dataSetFor(path) orelse continue;
+            if (!ed.doc.dataSets()[set].edit) continue;
             var lb: [256]u8 = undefined;
             const open_now = std.mem.eql(u8, std.mem.sliceTo(&ed.open_style, 0), path);
             c.igPushIDInt(@intCast(1000 + i));

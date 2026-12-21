@@ -1017,6 +1017,68 @@ test "editor: a field with a when hint is shown only while its sibling has one o
     try std.testing.expect(!vis(f, bytes, "hinge") and vis(f, bytes, "opacity"));
 }
 
+const Gauge = struct {
+    label: []const u8 = "",
+    scale: f32 = 1,
+    ticks: u32 = 0,
+    pub const scene_hints = .{ .ticks = .{ .hidden = true } };
+};
+
+fn visibleNames(fd: scene.Field, bytes: []const u8, out: *std.ArrayList([]const u8)) !void {
+    for (fd.fields) |*x| if (fields.shown(&fd, bytes, x)) try out.append(alloc, x.name);
+}
+
+test "editor: a hidden field is not listed in the Inspector and still round-trips through save" {
+    const reg = scene.Registry.init(.{ Gauge, anim.AnimGraph });
+    var names: std.ArrayList([]const u8) = .empty;
+    defer names.deinit(alloc);
+
+    const g = reg.entries[reg.find("Gauge").?].fields;
+    var gauge: Gauge = .{};
+    try visibleNames(g, std.mem.asBytes(&gauge), &names);
+    try std.testing.expectEqual(@as(usize, 2), names.items.len);
+    try std.testing.expectEqualStrings("label", names.items[0]);
+    try std.testing.expectEqualStrings("scale", names.items[1]);
+
+    names.clearRetainingCapacity();
+    const ag = reg.entries[reg.find("AnimGraph").?].fields;
+    var graph: anim.AnimGraph = .{};
+    try visibleNames(ag, std.mem.asBytes(&graph), &names);
+    try std.testing.expectEqual(@as(usize, 3), names.items.len);
+    try std.testing.expectEqualStrings("asset", names.items[0]);
+    try std.testing.expectEqualStrings("speed", names.items[1]);
+    try std.testing.expectEqualStrings("paused", names.items[2]);
+
+    const text: [:0]const u8 =
+        \\.{
+        \\    .version = 1,
+        \\    .entities = .{
+        \\        .{
+        \\            .id = 1,
+        \\            .name = "dial",
+        \\            .components = .{
+        \\                .Gauge = .{ .label = "fuel", .ticks = 42 },
+        \\            },
+        \\        },
+        \\    },
+        \\}
+        \\
+    ;
+    var w = try ecs.World.init(alloc, .{ .threads = 0 });
+    defer w.deinit();
+    var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
+    defer prefabs.deinit();
+    var diag: scene.Diag = .{};
+    var loaded = try scene.loadBytes(&w, &prefabs, "gauge.scene", text, .{ .diag = &diag });
+    defer loaded.deinit();
+    var q = w.query(.{Gauge}).chunks();
+    try std.testing.expectEqual(@as(u32, 42), q.next().?.slice(Gauge)[0].ticks);
+    var out: std.Io.Writer.Allocating = .init(alloc);
+    defer out.deinit();
+    try scene.save(&w, &prefabs, &out.writer, .{ .diag = &diag });
+    try std.testing.expectEqualStrings(text, out.written());
+}
+
 // ---------------------------------------------------------------------------- hierarchy, new scene, save as
 
 const transform = @import("../transform.zig");

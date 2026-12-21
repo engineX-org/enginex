@@ -604,6 +604,7 @@ fn styleSection(ctx: *Ctx, path_bytes: []u8) void {
     const ed = ctx.ed;
     const doc = &ed.doc;
     const set = doc.dataSetFor(path) orelse return;
+    if (!doc.dataSets()[set].edit) return;
     c.igTableNextRow();
     _ = c.igTableSetColumnIndex(0);
     var hb: [200]u8 = undefined;
