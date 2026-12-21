@@ -121,7 +121,7 @@ pub const Stats = struct {
     ticks: u32 = 0,
 };
 
-pub const scene_types = r3d.components.scene_components ++ .{ tr.ChildOf, p3.Body3D, p3.CharacterState3D, Collider, ModelCollider, Hero, Wolf, Crystal };
+pub const scene_types = r3d.components.scene_components ++ .{ tr.ChildOf, p3.Body3D, p3.CharacterState3D, Collider, ModelCollider, Hero, Wolf, Crystal } ++ e.anim.components;
 
 // ------------------------------------------------------------------------------ helpers
 
@@ -550,6 +550,10 @@ const embedded_files = [_]scene.EmbeddedFile{
     .{ .path = "prefabs/ruin_wall.scene", .bytes = @embedFile("prefabs/ruin_wall.scene") },
 };
 const embedded: scene.EmbeddedSource = .{ .files = &embedded_files };
+const anim_files = [_]scene.EmbeddedFile{
+    .{ .path = "anim/pulse.timeline", .bytes = @embedFile("anim/pulse.timeline") },
+};
+const anim_embedded: scene.EmbeddedSource = .{ .files = &anim_files };
 pub const scene_text: [:0]const u8 = @embedFile("hero3d.scene");
 
 pub const Sim = struct {
@@ -557,6 +561,7 @@ pub const Sim = struct {
     prefabs: scene.Prefabs,
     disk: scene.DiskSource,
     layered: scene.LayeredSource,
+    anim_layered: scene.LayeredSource,
     loaded: scene.LoadResult,
     hero: ecs.Entity,
     orbit_cam: ecs.Entity,
@@ -569,6 +574,7 @@ pub const Sim = struct {
         s.world = try ecs.World.init(gpa, .{ .threads = opt.workers });
         s.disk = .{ .root = e.fileio.project_dir };
         s.layered = .{ .first = s.disk.source(), .second = embedded.source() };
+        s.anim_layered = .{ .first = s.disk.source(), .second = anim_embedded.source() };
         s.prefabs = scene.Prefabs.init(gpa, sharedRegistry(), s.layered.source());
 
         var mx = L.Matrix.none();
@@ -581,6 +587,7 @@ pub const Sim = struct {
         p3.installCameraCollision(w);
         r3d.install(w);
         r3d.collider.install(w, Layer);
+        e.anim.install(w, .{ .registry = sharedRegistry(), .source = s.anim_layered.source() });
         w.insertResource(Controls{});
         w.insertResource(Stats{});
         w.addSystem(.update, heroSystem);

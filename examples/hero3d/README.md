@@ -74,6 +74,7 @@ zig build -Doptimize=ReleaseFast hero3d -- --bench=out.json --frames=600
 | `--autopilot --seed=N [--ticks=N]` | A deterministic route that prints a trace. |
 | `--autopilot-check` | Runs the route twice and with every worker count, and checks the traces agree. Takes `--tick-hash=<file>`, `--expect-hash=0x..` and `--expect-state=0x..`. |
 | `--selftest`, `--scene-check`, `--editor-ids` | The checks run by `test-hero3d`. |
+| `--anim-check` | Headless check of tweens and timelines: a door tween ends on tick 30, a light follows `anim/pulse.timeline` (peak on tick 60, end on tick 120), and 0 and all workers give the same numbers. The entities exist only in the check. `zig build test-hero3d-anim` runs it. |
 | `--point-shadow-check` | Window check that point light shadows darken the ground. |
 | `--shadow-check` | Window check that the sun's and a spot light's shadows darken the ground. |
 | `--distance-check` | Window check of the draw and shadow distances on `checks/distance.scene`: a camera backs away through a fade, every 16 x 16 block of the frame series follows the mix of the picture with and without the mesh, a hard cut shows the pop a fade avoids, with and without temporal antialiasing (`zig build test-hero3d-distance`). |

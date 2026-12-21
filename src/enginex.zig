@@ -29,6 +29,7 @@ pub const physics = @import("physics/physics.zig");
 pub const fx = @import("fx.zig");
 pub const profiler = @import("profiler.zig");
 pub const ecs = @import("ecs/ecs.zig");
+pub const anim = @import("anim/anim.zig");
 pub const transform = @import("transform.zig");
 pub const r3d = if (profile.has3d) @import("r3d/r3d.zig") else @compileError("enginex.r3d needs `.profile = .@\"3d\"` or `.both` in build.zig");
 pub const camera = @import("camera/camera.zig");
@@ -50,6 +51,8 @@ test {
     _ = text;
     _ = profiler;
     _ = ecs;
+    _ = anim;
+    _ = @import("anim/tests.zig");
     _ = transform;
     _ = physics;
     _ = camera;

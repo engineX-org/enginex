@@ -1,0 +1,561 @@
+//! Tweens and timelines: animate any registered component field by its path, in 2D and in 3D.
+//!
+//!     // Once, at startup, with the registry the game loads scenes with:
+//!     anim.install(&world, .{ .registry = &reg, .source = source });
+//!
+//!     // A tween: `Component.field`, a value of the field's kind, seconds, options.
+//!     const an = world.resource(anim.Anim).?;
+//!     var cmd = world.commands();
+//!     try an.tween(&cmd, door, "Transform3D.pos.y", 3.0, 0.5, .{ .ease = .out_quad });
+//!
+//!     // Steps one after another, or all at once, with one event at the end.
+//!     var seq = an.sequence(&cmd);
+//!     try seq.tween(door, "Transform3D.pos.y", 3.0, 0.5, .{});
+//!     try seq.tween(door, "Transform3D.rot", turn, 0.25, .{});
+//!
+//!     for (world.resource(anim.AnimEvents).?.all()) |ev| switch (ev.kind) { ... };
+//!
+//! Tweens are entities that carry a `Tween` component; a timeline plays from a `TimelinePlayer`
+//! component that names a `.timeline` file (`timeline.zig`). Both are saved in scene files by listing
+//! `anim.components` in the registry.
+//!
+//! Time. The step runs once per tick in `.update` and advances by the world's `dt`. A tween of
+//! `duration` seconds ends on the tick where the time it has seen reaches `duration` (to within a
+//! thousandth of a tick), so 0.5 s at 60 Hz ends on tick 30, and the field is then exactly `to`.
+//! A tween or player added during tick N (or through `Commands` before the first update) runs from
+//! tick N + 1 on; one added before `update` runs on tick 1.
+//!
+//! Events are polled, like collision events: `AnimEvents` is rebuilt every tick when the step runs,
+//! so systems registered after `install`, and `.post_update` and later, see this tick's events and
+//! earlier systems see the last tick's.
+//!
+//! Interruption. A tween that starts takes its field over: it begins at the field's current value
+//! (no jump), and a tween that was running on the same field is cancelled (`tween_cancelled`). A
+//! field is the same when the target entity, the component and the byte offset are; `pos` and
+//! `pos.y` are different fields.
+//!
+//! Determinism. Easing and curve evaluation use `enginex.math.det`, ordering depends only on creation
+//! order and entity ids, and the state of tweens and players is saved in scenes, so a reloaded scene
+//! continues bit for bit.
+const std = @import("std");
+const ecs = @import("../ecs/ecs.zig");
+const scene = @import("../scene/scene.zig");
+const value = @import("value.zig");
+const timeline = @import("timeline.zig");
+pub const curve = @import("curve.zig");
+pub const ease = @import("ease.zig");
+
+const gpa = std.heap.c_allocator;
+
+pub const Entity = ecs.Entity;
+pub const Ease = ease.Ease;
+pub const Curve = curve.Curve;
+pub const Value = value.Value;
+pub const Slot = value.Slot;
+pub const Timeline = timeline.Timeline;
+pub const Track = timeline.Track;
+pub const Key = timeline.Key;
+pub const EventKey = timeline.EventKey;
+pub const Compiled = timeline.Compiled;
+
+/// Why a tween, a group step or a timeline was refused. The message is in `Anim.diag`.
+pub const Error = value.ResolveError || error{ KindMismatch, InvalidTimeline, FileNotFound, OutOfMemory };
+
+/// One field animated from its value at the start to `to`. A tween is its own entity; it is removed
+/// when it ends. `target` is the entity whose component changes.
+pub const Tween = struct {
+    pub const scene_name = "Tween";
+    pub const scene_skip = .{"bound"};
+
+    pub const State = enum { waiting, running };
+
+    target: Entity = Entity.null_entity,
+    /// `Component.field`, the names scene files use (`Transform2D.pos`, `Light.color.a`).
+    path: []const u8 = "",
+    to: Value = .{ .float = 0 },
+    /// Seconds.
+    duration: f32 = 0,
+    /// Seconds from creation to the start.
+    delay: f32 = 0,
+    ease: Ease = .linear,
+    /// A number of the game's, handed back in the events.
+    tag: u32 = 0,
+    /// The sequence or parallel group this belongs to (0 for none).
+    group: u32 = 0,
+    seq: u32 = 0,
+    state: State = .waiting,
+    /// Seconds seen so far, from creation.
+    elapsed: f64 = 0,
+    from: Value = .{ .float = 0 },
+    bound: Bound = .{},
+};
+
+const Bound = struct { ok: bool = false, slot: Slot = .{} };
+
+/// Plays a `.timeline` file on its entity (or on `target`).
+pub const TimelinePlayer = struct {
+    pub const scene_name = "TimelinePlayer";
+    pub const scene_skip = .{"bound"};
+    pub const scene_hints = .{ .asset = .{ .asset = .data } };
+
+    /// Path of the `.timeline` file, as the `source` of `install` finds it.
+    asset: []const u8 = "",
+    /// The entity the tracks change; none means the entity the player is on.
+    target: Entity = Entity.null_entity,
+    playing: bool = true,
+    loop: bool = false,
+    /// 1 is real time. Below 0 counts as 0.
+    speed: f32 = 1,
+    /// Seconds into the timeline.
+    time: f64 = 0,
+    /// The first step has run, so keys at time 0 have fired.
+    begun: bool = false,
+    bound: u32 = 0,
+
+    pub fn play(p: *TimelinePlayer) void {
+        p.playing = true;
+    }
+
+    pub fn pause(p: *TimelinePlayer) void {
+        p.playing = false;
+    }
+
+    pub fn restart(p: *TimelinePlayer) void {
+        p.time = 0;
+        p.begun = false;
+        p.playing = true;
+    }
+
+    /// Moves to `seconds` without firing the events in between.
+    pub fn seek(p: *TimelinePlayer, seconds: f64) void {
+        p.time = seconds;
+        p.begun = true;
+    }
+};
+
+pub const EventKind = enum {
+    tween_done,
+    /// A tween ended early: another tween took its field, `Anim.cancel` stopped it, or its target is gone.
+    tween_cancelled,
+    /// A tween of a loaded scene names a field that does not exist, or of the wrong kind.
+    tween_failed,
+    /// The last tween of a sequence or parallel group ended.
+    group_done,
+    timeline_event,
+    /// A timeline that does not loop reached its end.
+    timeline_done,
+    /// A player's timeline could not be loaded. `name` is the message.
+    timeline_failed,
+};
+
+pub const Event = struct {
+    kind: EventKind,
+    /// The tween or the player.
+    entity: Entity,
+    /// The entity that was animated.
+    target: Entity,
+    /// Event keys: their name. `timeline_failed`: the message.
+    name: []const u8 = "",
+    /// Tweens: the `tag`.
+    tag: u32 = 0,
+    /// Tweens: the group.
+    group: u32 = 0,
+};
+
+/// Resource with the events of the last step. See the module header for who sees which tick's.
+pub const AnimEvents = struct {
+    list: std.ArrayList(Event) = .empty,
+
+    pub fn all(self: *const AnimEvents) []const Event {
+        return self.list.items;
+    }
+
+    pub fn deinit(self: *AnimEvents) void {
+        self.list.deinit(gpa);
+    }
+};
+
+pub const Opts = struct {
+    ease: Ease = .linear,
+    /// Seconds to wait before the tween starts.
+    delay: f32 = 0,
+    tag: u32 = 0,
+};
+
+/// Steps that run one after another (`Anim.sequence`) or all at once (`Anim.parallel`). The
+/// `group_done` event, with this `id` as its `group`, comes when the last of them ends.
+pub const Group = struct {
+    an: *Anim,
+    cmd: *ecs.Commands,
+    id: u32,
+    sequential: bool,
+    cursor: f64 = 0,
+
+    /// Adds a step. On an error the steps added before it stay.
+    pub fn tween(g: *Group, target: Entity, path: []const u8, to: anytype, seconds: f32, opts: Opts) Error!void {
+        var o = opts;
+        if (g.sequential) {
+            o.delay = opts.delay + @as(f32, @floatCast(g.cursor));
+            try g.an.spawnTween(g.cmd, target, path, Value.of(to), seconds, o, g.id);
+            g.cursor += @as(f64, opts.delay) + seconds;
+        } else {
+            try g.an.spawnTween(g.cmd, target, path, Value.of(to), seconds, o, g.id);
+        }
+    }
+
+    pub fn wait(g: *Group, seconds: f32) void {
+        g.cursor += seconds;
+    }
+};
+
+const CancelRequest = struct { target: Entity, slot: ?Slot };
+
+pub const Anim = struct {
+    reg: *const scene.Registry,
+    store: scene.Store(Timeline),
+    arena: std.heap.ArenaAllocator,
+    compiled: std.ArrayList(*const Compiled) = .empty,
+    by_path: std.StringHashMapUnmanaged(u32) = .empty,
+    interned: std.StringHashMapUnmanaged(void) = .empty,
+    cancels: std.ArrayList(CancelRequest) = .empty,
+    items: std.ArrayList(Item) = .empty,
+    players: std.ArrayList(PlayerItem) = .empty,
+    next_seq: u32 = 1,
+    next_group: u32 = 1,
+    /// The message of the last error a call of this resource returned.
+    diag: scene.Diag = .{},
+
+    const Item = struct { e: Entity, t: *Tween, ended: bool = false, fresh: bool = false };
+    const PlayerItem = struct { e: Entity, p: *TimelinePlayer };
+
+    fn init(reg: *const scene.Registry, source: scene.Source) Anim {
+        return .{ .reg = reg, .store = scene.Store(Timeline).init(gpa, source), .arena = .init(gpa) };
+    }
+
+    pub fn deinit(an: *Anim) void {
+        an.store.deinit();
+        an.arena.deinit();
+        an.compiled.deinit(gpa);
+        an.by_path.deinit(gpa);
+        an.interned.deinit(gpa);
+        an.cancels.deinit(gpa);
+        an.items.deinit(gpa);
+        an.players.deinit(gpa);
+    }
+
+    pub fn message(an: *const Anim) []const u8 {
+        return an.diag.message();
+    }
+
+    fn intern(an: *Anim, s: []const u8) []const u8 {
+        if (an.interned.getKey(s)) |k| return k;
+        const copy = an.arena.allocator().dupe(u8, s) catch @panic("oom");
+        an.interned.put(gpa, copy, {}) catch @panic("oom");
+        return copy;
+    }
+
+    fn buildTween(an: *Anim, target: Entity, path: []const u8, to: Value, seconds: f32, opts: Opts, group: u32) Error!Tween {
+        an.diag.reset();
+        const slot = try value.resolve(an.reg, path, &an.diag);
+        const v = to.coerce(slot.kind) orelse {
+            an.diag.print("anim: '{s}' is a {s} field, but the value is a {s}", .{ path, @tagName(slot.kind), @tagName(to.kind()) });
+            return error.KindMismatch;
+        };
+        const seq = an.next_seq;
+        an.next_seq += 1;
+        return .{
+            .target = target,
+            .path = an.intern(path),
+            .to = v,
+            .duration = seconds,
+            .delay = opts.delay,
+            .ease = opts.ease,
+            .tag = opts.tag,
+            .group = group,
+            .seq = seq,
+            .bound = .{ .ok = true, .slot = slot },
+        };
+    }
+
+    fn spawnTween(an: *Anim, cmd: *ecs.Commands, target: Entity, path: []const u8, to: Value, seconds: f32, opts: Opts, group: u32) Error!void {
+        const t = try an.buildTween(target, path, to, seconds, opts, group);
+        cmd.spawn(.{t});
+    }
+
+    /// Animates the field `path` (`Component.field`) of `target` to `to` over `seconds`. `to` is a
+    /// float, an integer, a bool, a `Vec2`, `Vec3`, `Quat` or `Color`, the field's kind (an integer
+    /// also fills a float field). A path that names nothing, or a value of the wrong kind, is an error
+    /// now, with the message in `an.diag`. The tween is spawned through `cmd`, so it exists after the
+    /// next sync point.
+    pub fn tween(an: *Anim, cmd: *ecs.Commands, target: Entity, path: []const u8, to: anytype, seconds: f32, opts: Opts) Error!void {
+        try an.spawnTween(cmd, target, path, Value.of(to), seconds, opts, 0);
+    }
+
+    /// Steps added to the result run one after another.
+    pub fn sequence(an: *Anim, cmd: *ecs.Commands) Group {
+        const id = an.next_group;
+        an.next_group += 1;
+        return .{ .an = an, .cmd = cmd, .id = id, .sequential = true };
+    }
+
+    /// Steps added to the result run at the same time.
+    pub fn parallel(an: *Anim, cmd: *ecs.Commands) Group {
+        const id = an.next_group;
+        an.next_group += 1;
+        return .{ .an = an, .cmd = cmd, .id = id, .sequential = false };
+    }
+
+    /// Stops the tweens on `target`'s field `path`, or on all its fields when `path` is null. They end
+    /// with `tween_cancelled` when the step next runs. The field keeps the value it has.
+    pub fn cancel(an: *Anim, target: Entity, path: ?[]const u8) Error!void {
+        var slot: ?Slot = null;
+        if (path) |p| {
+            an.diag.reset();
+            slot = try value.resolve(an.reg, p, &an.diag);
+        }
+        an.cancels.append(gpa, .{ .target = target, .slot = slot }) catch return error.OutOfMemory;
+    }
+
+    /// Loads, checks and keeps a `.timeline` file. A file that is missing, does not parse, names a
+    /// field that is not there or has a key of the wrong kind is an error, with the message in
+    /// `an.diag`.
+    pub fn load(an: *Anim, path: []const u8) Error!*const Compiled {
+        if (an.by_path.get(path)) |i| return an.compiled.items[i];
+        an.diag.reset();
+        const tl = an.store.get(path, &an.diag) catch |err| switch (err) {
+            error.FileNotFound => return error.FileNotFound,
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return error.InvalidTimeline,
+        };
+        const c = try timeline.compile(an.arena.allocator(), an.reg, path, tl, &an.diag);
+        try an.compiled.append(gpa, c);
+        try an.by_path.put(gpa, c.path, @intCast(an.compiled.items.len - 1));
+        return c;
+    }
+};
+
+pub const Config = struct {
+    /// The registry the game loads scenes with. It resolves every path and must outlive the world.
+    registry: *const scene.Registry,
+    source: scene.Source = scene.Source.none,
+};
+
+/// The component types to add to the game's registry so scenes can hold tweens and players.
+pub const components = .{ Tween, TimelinePlayer };
+
+/// Adds the `Anim` and `AnimEvents` resources and the step system. Call once, before the first update.
+pub fn install(w: *ecs.World, cfg: Config) void {
+    if (w.resource(Anim) != null) @panic("anim: install was called twice on one world");
+    w.insertResource(Anim.init(cfg.registry, cfg.source));
+    w.insertResource(AnimEvents{});
+    w.addSystemNamed(.update, "anim", step);
+}
+
+fn step(w: *ecs.World) void {
+    const an = w.resource(Anim) orelse return;
+    const events = w.resource(AnimEvents).?;
+    events.list.clearRetainingCapacity();
+    const dt: f64 = w.dt;
+    stepTweens(w, an, events, dt);
+    if (dt > 0) stepPlayers(w, an, events, dt);
+}
+
+fn lessItem(_: void, a: Anim.Item, b: Anim.Item) bool {
+    if (a.t.seq != b.t.seq) return a.t.seq < b.t.seq;
+    return a.e.toBits() < b.e.toBits();
+}
+
+fn push(events: *AnimEvents, ev: Event) void {
+    events.list.append(gpa, ev) catch @panic("oom");
+}
+
+fn end(w: *ecs.World, events: *AnimEvents, it: *Anim.Item, kind: EventKind) void {
+    it.ended = true;
+    push(events, .{ .kind = kind, .entity = it.e, .target = it.t.target, .tag = it.t.tag, .group = it.t.group });
+    var cmd = w.commands();
+    cmd.destroy(it.e);
+}
+
+fn sameField(a: *const Tween, b: *const Tween) bool {
+    return a.target.toBits() == b.target.toBits() and a.bound.slot.comp == b.bound.slot.comp and a.bound.slot.offset == b.bound.slot.offset;
+}
+
+fn bindTween(an: *Anim, t: *Tween) bool {
+    if (t.bound.ok) return true;
+    an.diag.reset();
+    const slot = value.resolve(an.reg, t.path, &an.diag) catch return false;
+    const to = t.to.coerce(slot.kind) orelse return false;
+    const from = t.from.coerce(slot.kind) orelse return false;
+    t.to = to;
+    t.from = from;
+    t.bound = .{ .ok = true, .slot = slot };
+    return true;
+}
+
+fn stepTweens(w: *ecs.World, an: *Anim, events: *AnimEvents, dt: f64) void {
+    an.items.clearRetainingCapacity();
+    var q = w.query(.{*Tween}).chunks();
+    while (q.next()) |ch| {
+        for (ch.entities(), ch.slice(Tween)) |e, *t| {
+            an.items.append(gpa, .{ .e = e, .t = t }) catch @panic("oom");
+            if (t.seq >= an.next_seq) an.next_seq = t.seq + 1;
+            if (t.group >= an.next_group) an.next_group = t.group + 1;
+        }
+    }
+    const items = an.items.items;
+    std.mem.sort(Anim.Item, items, {}, lessItem);
+
+    for (items) |*it| {
+        if (!bindTween(an, it.t)) end(w, events, it, .tween_failed);
+    }
+
+    for (an.cancels.items) |req| {
+        for (items) |*it| {
+            if (it.ended or it.t.target.toBits() != req.target.toBits()) continue;
+            if (req.slot) |s| if (it.t.bound.slot.comp != s.comp or it.t.bound.slot.offset != s.offset) continue;
+            end(w, events, it, .tween_cancelled);
+        }
+    }
+    an.cancels.clearRetainingCapacity();
+
+    if (dt <= 0) return;
+    const eps = dt * 1e-3;
+
+    for (items) |*it| {
+        if (it.ended or it.t.state != .running) continue;
+        it.t.elapsed += dt;
+        if (finishing(it.t, eps)) apply(w, events, it, eps);
+    }
+    for (items) |*it| {
+        if (it.ended or it.t.state != .waiting) continue;
+        const t = it.t;
+        t.elapsed += dt;
+        if (t.elapsed + eps < t.delay) continue;
+        const bytes = w.componentBytes(t.target, t.bound.slot.comp) orelse {
+            end(w, events, it, .tween_cancelled);
+            continue;
+        };
+        t.from = t.bound.slot.read(bytes);
+        for (items) |*other| {
+            if (other == it or other.ended or other.t.state != .running) continue;
+            if (sameField(other.t, t)) end(w, events, other, .tween_cancelled);
+        }
+        t.state = .running;
+        it.fresh = true;
+        apply(w, events, it, eps);
+    }
+    for (items) |*it| {
+        if (it.ended or it.fresh) continue;
+        if (it.t.state == .running) apply(w, events, it, eps);
+    }
+
+    for (items, 0..) |*it, i| {
+        if (!it.ended or it.t.group == 0) continue;
+        const g = it.t.group;
+        var again = false;
+        for (items[0..i]) |*o| if (o.ended and o.t.group == g) {
+            again = true;
+        };
+        if (again) continue;
+        var alive = false;
+        for (items) |*o| if (!o.ended and o.t.group == g) {
+            alive = true;
+        };
+        if (!alive) push(events, .{ .kind = .group_done, .entity = it.e, .target = it.t.target, .tag = it.t.tag, .group = g });
+    }
+}
+
+fn finishing(t: *const Tween, eps: f64) bool {
+    return t.duration <= 0 or t.elapsed - t.delay + eps >= t.duration;
+}
+
+fn apply(w: *ecs.World, events: *AnimEvents, it: *Anim.Item, eps: f64) void {
+    const t = it.t;
+    const bytes = w.componentBytes(t.target, t.bound.slot.comp) orelse {
+        end(w, events, it, .tween_cancelled);
+        return;
+    };
+    var run = t.elapsed - t.delay;
+    if (run < eps) run = 0;
+    const dur: f64 = t.duration;
+    if (dur <= 0 or run + eps >= dur) {
+        t.bound.slot.write(bytes, t.to);
+        end(w, events, it, .tween_done);
+        return;
+    }
+    const u: f32 = @floatCast(run / dur);
+    t.bound.slot.write(bytes, value.mix(t.from, t.to, t.ease.apply(u)));
+}
+
+fn stepPlayers(w: *ecs.World, an: *Anim, events: *AnimEvents, dt: f64) void {
+    an.players.clearRetainingCapacity();
+    var q = w.query(.{*TimelinePlayer}).chunks();
+    while (q.next()) |ch| {
+        for (ch.entities(), ch.slice(TimelinePlayer)) |e, *p| an.players.append(gpa, .{ .e = e, .p = p }) catch @panic("oom");
+    }
+    std.mem.sort(Anim.PlayerItem, an.players.items, {}, struct {
+        fn less(_: void, a: Anim.PlayerItem, b: Anim.PlayerItem) bool {
+            return a.e.toBits() < b.e.toBits();
+        }
+    }.less);
+    for (an.players.items) |pi| stepPlayer(w, an, events, pi.e, pi.p, dt);
+}
+
+fn fire(events: *AnimEvents, c: *const Compiled, e: Entity, target: Entity, lo: f64, hi: f64, eps: f64) void {
+    for (c.events) |ev| {
+        const t: f64 = ev.t;
+        if (t <= hi + eps and !(t <= lo + eps)) push(events, .{ .kind = .timeline_event, .entity = e, .target = target, .name = ev.name });
+    }
+}
+
+fn stepPlayer(w: *ecs.World, an: *Anim, events: *AnimEvents, e: Entity, p: *TimelinePlayer, dt: f64) void {
+    if (!p.playing) return;
+    const speed: f64 = @max(p.speed, 0);
+    if (speed == 0) return;
+    const c = playerTimeline(an, events, e, p) orelse return;
+    const eps = dt * 1e-3;
+    const target = if (p.target.isNull()) e else p.target;
+    const length: f64 = c.duration;
+    var lo: f64 = if (p.begun) p.time else -std.math.inf(f64);
+    var now = p.time + dt * speed;
+    var finished = false;
+    while (now + eps >= length) {
+        fire(events, c, e, target, lo, length, eps);
+        if (p.loop and length > 0) {
+            now = @max(now - length, 0);
+            lo = -std.math.inf(f64);
+        } else {
+            now = length;
+            finished = true;
+            break;
+        }
+    }
+    if (!finished) fire(events, c, e, target, lo, now, eps);
+    p.time = now;
+    p.begun = true;
+    if (w.isAlive(target)) {
+        const at: f32 = @floatCast(now);
+        for (c.tracks) |*tr| {
+            const bytes = w.componentBytes(target, tr.slot.comp) orelse continue;
+            tr.slot.write(bytes, timeline.sample(tr, at));
+        }
+    }
+    if (finished) {
+        p.playing = false;
+        push(events, .{ .kind = .timeline_done, .entity = e, .target = target });
+    }
+}
+
+fn playerTimeline(an: *Anim, events: *AnimEvents, e: Entity, p: *TimelinePlayer) ?*const Compiled {
+    if (p.bound != 0) {
+        const c = an.compiled.items[p.bound - 1];
+        if (std.mem.eql(u8, c.path, p.asset)) return c;
+    }
+    const c = an.load(p.asset) catch {
+        p.playing = false;
+        push(events, .{ .kind = .timeline_failed, .entity = e, .target = p.target, .name = an.intern(an.diag.message()) });
+        return null;
+    };
+    p.bound = an.by_path.get(c.path).? + 1;
+    return c;
+}

@@ -1,0 +1,212 @@
+const std = @import("std");
+const m = @import("../math.zig");
+const m3 = @import("../math3d.zig");
+const scene = @import("../scene/scene.zig");
+const curve = @import("curve.zig");
+
+const Vec2 = m.Vec2;
+const Vec3 = m3.Vec3;
+const Quat = m3.Quat;
+const Color = m.Color;
+
+/// A value a field can take. `.int` also fills a float field (`5` for `5.0`); the other kinds must
+/// match the field's.
+pub const Value = union(enum) {
+    float: f32,
+    int: i64,
+    bool: bool,
+    vec2: Vec2,
+    vec3: Vec3,
+    quat: Quat,
+    color: Color,
+
+    pub const Kind = std.meta.Tag(Value);
+
+    pub fn kind(v: Value) Kind {
+        return v;
+    }
+
+    pub fn of(x: anytype) Value {
+        const T = @TypeOf(x);
+        if (T == Value) return x;
+        if (T == Vec2) return .{ .vec2 = x };
+        if (T == Vec3) return .{ .vec3 = x };
+        if (T == Quat) return .{ .quat = x };
+        if (T == Color) return .{ .color = x };
+        return switch (@typeInfo(T)) {
+            .bool => .{ .bool = x },
+            .float, .comptime_float => .{ .float = @floatCast(x) },
+            .int, .comptime_int => .{ .int = @intCast(x) },
+            else => @compileError("anim: " ++ @typeName(T) ++ " is not an animatable value"),
+        };
+    }
+
+    /// The value of this kind that fills a field of kind `k`, or null when it cannot.
+    pub fn coerce(v: Value, k: Kind) ?Value {
+        if (v.kind() == k) return v;
+        if (k == .float and v.kind() == .int) return .{ .float = @floatFromInt(v.int) };
+        return null;
+    }
+};
+
+/// Linear blend of two values of one kind. A bool and an int step at the end.
+pub fn mix(a: Value, b: Value, u: f32) Value {
+    return switch (a) {
+        .float => |x| .{ .float = curve.lerp(x, b.float, u) },
+        .int => |x| .{ .int = if (u >= 1) b.int else if (u <= 0) x else blk: {
+            const xf: f64 = @floatFromInt(x);
+            const yf: f64 = @floatFromInt(b.int);
+            break :blk @intFromFloat(@round(xf + (yf - xf) * u));
+        } },
+        .bool => |x| .{ .bool = if (u >= 1) b.bool else x },
+        .vec2 => |x| .{ .vec2 = x.lerp(b.vec2, u) },
+        .vec3 => |x| .{ .vec3 = x.lerp(b.vec3, u) },
+        .quat => |x| .{ .quat = Quat.slerp(x, b.quat, u) },
+        .color => |x| .{ .color = x.lerp(b.color, u) },
+    };
+}
+
+pub const Slot = struct {
+    comp: u16 = 0,
+    offset: u32 = 0,
+    kind: Value.Kind = .float,
+    size: u32 = 0,
+    /// Integers: width in bits and sign, so a write stays in range.
+    bits: u16 = 0,
+    signed: bool = false,
+
+    pub fn read(s: Slot, bytes: []const u8) Value {
+        const p = bytes[s.offset..][0..s.size];
+        return switch (s.kind) {
+            .float => .{ .float = if (s.size == 8) @floatCast(std.mem.bytesAsValue(f64, p[0..8]).*) else std.mem.bytesAsValue(f32, p[0..4]).* },
+            .int => .{ .int = readInt(s, p) },
+            .bool => .{ .bool = p[0] != 0 },
+            .vec2 => .{ .vec2 = std.mem.bytesAsValue(Vec2, p[0..@sizeOf(Vec2)]).* },
+            .vec3 => .{ .vec3 = std.mem.bytesAsValue(Vec3, p[0..@sizeOf(Vec3)]).* },
+            .quat => .{ .quat = std.mem.bytesAsValue(Quat, p[0..@sizeOf(Quat)]).* },
+            .color => .{ .color = std.mem.bytesAsValue(Color, p[0..@sizeOf(Color)]).* },
+        };
+    }
+
+    /// Writes `v`, which has this slot's kind, into the component `bytes`.
+    pub fn write(s: Slot, bytes: []u8, v: Value) void {
+        const p = bytes[s.offset..][0..s.size];
+        switch (v) {
+            .float => |x| if (s.size == 8) {
+                const f: f64 = x;
+                @memcpy(p[0..8], std.mem.asBytes(&f));
+            } else @memcpy(p[0..4], std.mem.asBytes(&x)),
+            .int => |x| writeInt(s, p, x),
+            .bool => |x| p[0] = @intFromBool(x),
+            .vec2 => |x| @memcpy(p[0..@sizeOf(Vec2)], std.mem.asBytes(&x)),
+            .vec3 => |x| @memcpy(p[0..@sizeOf(Vec3)], std.mem.asBytes(&x)),
+            .quat => |x| @memcpy(p[0..@sizeOf(Quat)], std.mem.asBytes(&x)),
+            .color => |x| @memcpy(p[0..@sizeOf(Color)], std.mem.asBytes(&x)),
+        }
+    }
+};
+
+fn readInt(s: Slot, p: []const u8) i64 {
+    return switch (s.size) {
+        1 => if (s.signed) std.mem.readInt(i8, p[0..1], .little) else std.mem.readInt(u8, p[0..1], .little),
+        2 => if (s.signed) std.mem.readInt(i16, p[0..2], .little) else std.mem.readInt(u16, p[0..2], .little),
+        4 => if (s.signed) std.mem.readInt(i32, p[0..4], .little) else std.mem.readInt(u32, p[0..4], .little),
+        else => if (s.signed) std.mem.readInt(i64, p[0..8], .little) else @bitCast(std.mem.readInt(u64, p[0..8], .little)),
+    };
+}
+
+fn writeInt(s: Slot, p: []u8, x: i64) void {
+    const bits: u7 = @intCast(s.bits);
+    var v = x;
+    if (s.signed) {
+        const hi: i64 = if (bits >= 64) std.math.maxInt(i64) else (@as(i64, 1) << @intCast(bits - 1)) - 1;
+        const lo: i64 = if (bits >= 64) std.math.minInt(i64) else -(@as(i64, 1) << @intCast(bits - 1));
+        v = std.math.clamp(v, lo, hi);
+    } else {
+        const hi: i64 = if (bits >= 63) std.math.maxInt(i64) else (@as(i64, 1) << @intCast(bits)) - 1;
+        v = std.math.clamp(v, 0, hi);
+    }
+    switch (s.size) {
+        1 => std.mem.writeInt(u8, p[0..1], @truncate(@as(u64, @bitCast(v))), .little),
+        2 => std.mem.writeInt(u16, p[0..2], @truncate(@as(u64, @bitCast(v))), .little),
+        4 => std.mem.writeInt(u32, p[0..4], @truncate(@as(u64, @bitCast(v))), .little),
+        else => std.mem.writeInt(u64, p[0..8], @bitCast(v), .little),
+    }
+}
+
+pub const ResolveError = error{ UnknownComponent, UnknownField, NotAnimatable };
+
+fn swizzle(kind: scene.Kind, name: []const u8) ?u32 {
+    if (name.len != 1) return null;
+    const letters: []const u8 = switch (kind) {
+        .vec2 => "xy",
+        .vec3 => "xyz",
+        .quat => "xyzw",
+        .color => "rgba",
+        else => return null,
+    };
+    const at = std.mem.indexOfScalar(u8, letters, name[0]) orelse return null;
+    return @intCast(at * 4);
+}
+
+fn slotOf(f: *const scene.Field, comp: u16, offset: usize) ?Slot {
+    const k: Value.Kind = switch (f.kind) {
+        .bool => .bool,
+        .int => .int,
+        .float => .float,
+        .vec2 => .vec2,
+        .vec3 => .vec3,
+        .quat => .quat,
+        .color => .color,
+        else => return null,
+    };
+    if (k == .float and f.size != 4 and f.size != 8) return null;
+    if (k == .int and (f.bits == 0 or f.bits > 64 or f.size > 8)) return null;
+    return .{ .comp = comp, .offset = @intCast(offset), .kind = k, .size = f.size, .bits = f.bits, .signed = f.signed };
+}
+
+/// The slot of `Component.field.path`, as the registry names them. A vector, quaternion or colour
+/// field also opens its channels: `Transform3D.pos.y`, `Light.color.a`. Failures put a message that
+/// names the path and what exists in `diag`.
+pub fn resolve(reg: *const scene.Registry, path: []const u8, diag: *scene.Diag) ResolveError!Slot {
+    const dot = std.mem.indexOfScalar(u8, path, '.') orelse {
+        diag.print("anim: '{s}' needs a component and a field, like Transform2D.pos", .{path});
+        return error.UnknownField;
+    };
+    const cname = path[0..dot];
+    const fpath = path[dot + 1 ..];
+    const ei = reg.find(cname) orelse {
+        diag.print("anim: '{s}': no component is registered as '{s}'", .{ path, cname });
+        return error.UnknownComponent;
+    };
+    const entry = &reg.entries[ei];
+    const comp = entry.componentId();
+    if (scene.locate(&entry.fields, fpath)) |loc| {
+        return slotOf(loc.field, comp, loc.offset) orelse {
+            diag.print("anim: '{s}' is a {s} field, which cannot be animated (floats, ints, bools, vectors, quaternions and colours can)", .{ path, @tagName(loc.field.kind) });
+            return error.NotAnimatable;
+        };
+    }
+    if (std.mem.lastIndexOfScalar(u8, fpath, '.')) |d| {
+        if (scene.locate(&entry.fields, fpath[0..d])) |loc| {
+            if (swizzle(loc.field.kind, fpath[d + 1 ..])) |off| {
+                return .{ .comp = comp, .offset = @intCast(loc.offset + off), .kind = .float, .size = 4 };
+            }
+        }
+    }
+    var names: [256]u8 = undefined;
+    var n: usize = 0;
+    for (entry.fields.fields) |f| {
+        const need = f.name.len + 2;
+        if (n + need > names.len) break;
+        if (n > 0) {
+            names[n] = ',';
+            names[n + 1] = ' ';
+            n += 2;
+        }
+        @memcpy(names[n..][0..f.name.len], f.name);
+        n += f.name.len;
+    }
+    diag.print("anim: '{s}': {s} has no field '{s}' (fields: {s})", .{ path, cname, fpath, names[0..n] });
+    return error.UnknownField;
+}

@@ -27,6 +27,8 @@ pub const DataSet = data.DataSet;
 pub const Field = reflect.Field;
 pub const Kind = reflect.Kind;
 pub const Hint = reflect.Hint;
+pub const Located = reflect.Located;
+pub const locate = reflect.locate;
 pub const AssetKind = reflect.AssetKind;
 pub const Diag = reflect.Diag;
 

@@ -8,7 +8,7 @@ const Color = m.Color;
 const v2 = m.v2;
 const alloc = fileio.alloc;
 
-pub const Ease = enum { linear, quad_in, sine_in_out };
+pub const Ease = @import("anim/ease.zig").Ease;
 
 pub const Callback = struct {
     f: *const fn (ctx: *anyopaque, arg: u32) void,
@@ -86,11 +86,7 @@ pub const Tweens = struct {
             }
             it.t += step;
             const k = if (it.dur <= 0) 1.0 else m.clamp01(it.t / it.dur);
-            const e = switch (it.ease) {
-                .linear => k,
-                .quad_in => k * k,
-                .sine_in_out => -(@cos(m.PI * k) - 1.0) * 0.5,
-            };
+            const e = it.ease.apply(k);
             target.* = m.lerp(it.from, it.to, e);
             if (k >= 1.0) _ = tw.items.orderedRemove(i) else i += 1;
         }
