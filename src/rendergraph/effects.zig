@@ -16,7 +16,7 @@ const shd_tonemap = @import("shd_tonemap");
 const shd_ssao = @import("shd_ssao");
 const shd_taa = @import("shd_taa");
 const shd_resample = @import("shd_resample");
-const shd_smaa = @import("shd_smaa");
+const shd_smaa = if (profile.has_smaa) @import("shd_smaa") else struct {};
 const reflect = @import("../material/reflect.zig");
 const profile = @import("../profile.zig");
 
@@ -150,6 +150,9 @@ pub const EffectDesc = struct {
     /// a disabled pass still draws, with a field of kind `enabled` at 0 so the shader copies its
     /// input. The effect needs one input and a target of the same size.
     bypass: bool = false,
+    /// Not empty for an effect that stands in for one this build does not have: it copies its input,
+    /// and the plan warns with this text while a pass of it is on.
+    stand_in: []const u8 = "",
 
     /// A fullscreen effect with a `history` texture: the pass keeps its result for the next frame (temporal
     /// antialiasing). It draws into its target and into a second image of the same size and format that
@@ -419,10 +422,10 @@ pub const fsr2_effect = EffectDesc{
     } }},
 };
 
-/// SMAA 1x (3D projects), the third pass of the three. Inputs: `src`, a single-sample `rgba8` image of
+/// SMAA 1x (projects built with SMAA), the third pass of the three. Inputs: `src`, a single-sample `rgba8` image of
 /// the output's size that is already tonemapped; `weights` is the engine's. `preset` is 0 low, 1 medium,
 /// 2 high, 3 ultra; `edge_threshold` 0 takes the preset's (0.15, 0.1, 0.1, 0.05).
-pub const smaa_effect = if (profile.has3d) EffectDesc{
+pub const smaa_effect = if (profile.has_smaa) EffectDesc{
     .name = "smaa",
     .kind = .fullscreen,
     .smaa = true,
@@ -442,7 +445,25 @@ pub const smaa_effect = if (profile.has3d) EffectDesc{
         } },
     },
     .shader = shd_smaa.smaaBlendShaderDesc,
-} else undefined;
+} else EffectDesc{
+    .name = "smaa",
+    .kind = .fullscreen,
+    .bypass = true,
+    .stand_in = profile.no_smaa,
+    .program = "fxaa",
+    .textures = &.{.{ .name = "src", .view = shd_fxaa.VIEW_src }},
+    .sampler_slot = shd_fxaa.SMP_smp,
+    .blocks = &.{
+        flip_vs,
+        .{ .stage = .fs, .slot = shd_fxaa.UB_fs_params, .size = @sizeOf(shd_fxaa.FsParams), .fields = &.{
+            .{ .name = "preset", .offset = off(shd_fxaa.FsParams, "subpix"), .count = 1, .default = .{ 2, 0, 0, 0 }, .range = .{ 0, 3 }, .choices = &.{ "low", "medium", "high", "ultra" } },
+            .{ .name = "edge_threshold", .offset = off(shd_fxaa.FsParams, "edge_threshold"), .count = 1, .range = .{ 0, 0.5 } },
+            .{ .name = "copy", .offset = off(shd_fxaa.FsParams, "sys_enabled"), .count = 1, .default = .{ 0, 0, 0, 0 } },
+            .{ .name = "texel", .offset = off(shd_fxaa.FsParams, "sys_texel_src"), .count = 2, .kind = .{ .texel = 0 } },
+        } },
+    },
+    .shader = shd_fxaa.fxaaShaderDesc,
+};
 
 /// The effects a graph can name: the built-ins first, then the ones a game added.
 pub const Registry = struct {
@@ -460,8 +481,8 @@ pub const Registry = struct {
         for (builtin_programs) |p| r.addProgram(p) catch unreachable;
         if (profile.has3d) {
             r.add(fsr2_effect) catch unreachable;
-            r.add(smaa_effect) catch unreachable;
         }
+        r.add(smaa_effect) catch unreachable;
         return r;
     }
 

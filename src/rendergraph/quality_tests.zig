@@ -41,11 +41,16 @@ const Rig = struct {
     host: host_mod.Host,
 
     fn open(path: [:0]const u8) !*Rig {
+        return openSource(.{ .name = "render.zon", .path = path, .write = captureWrite });
+    }
+
+    fn openSource(src: host_mod.Source) !*Rig {
+        const path = src.path orelse "embedded graph";
         const r = try gpa.create(Rig);
         errdefer gpa.destroy(r);
         r.reg = fx.Registry.withBuiltins();
         var d: schema.Diag = .{};
-        r.host = host_mod.Host.init(gpa, &r.reg, .{ .name = "render.zon", .path = path, .write = captureWrite }, &one_output, &d) catch |err| {
+        r.host = host_mod.Host.init(gpa, &r.reg, src, &one_output, &d) catch |err| {
             std.debug.print("{s}: {s}\n", .{ path, d.message() });
             return err;
         };
@@ -299,11 +304,10 @@ test "rendergraph: quality: a graph with no 3D scene refuses what needs one" {
     const before = try h.graphText(gpa);
     defer gpa.free(before);
     for (std.enums.values(q.Feature)) |f| {
+        if (f == .fxaa or f == .smaa) continue;
         try std.testing.expectError(error.Refused, q.addToGraph(&h, f));
         try std.testing.expect(h.diag.len > 0);
     }
-    try std.testing.expectError(error.Refused, q.addToGraph(&h, .fxaa));
-    try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "present pass of the fxaa or smaa effect") != null);
     try std.testing.expectError(error.Refused, q.addToGraph(&h, .taa));
     try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "opaque_pass") != null);
     try std.testing.expect(q.antialiasingAvailability(&h, .{ .msaa = 4 }) != null);
@@ -1262,4 +1266,80 @@ test "rendergraph: a dof stage reads the scene and one single-sample depth and d
     try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "stage dof draws no depth") != null);
     h.passMut(di).kind = .{ .scene3d = keep };
     try std.testing.expect(h.recompile(&.{}));
+}
+
+const graph_2d_fxaa: [:0]const u8 =
+    \\.{
+    \\    .layers = .{ .{ .name = "world" }, .{ .name = "hud" } },
+    \\    .targets = .{ .{ .name = "scene", .clear = .{ 0, 0, 0, 1 } } },
+    \\    .passes = .{
+    \\        .{ .name = "bg", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
+    \\        .{ .name = "fxaa", .kind = .{ .present = .{ .effect = "fxaa", .inputs = .{.{ .slot = "src", .target = "scene" }}, .layers = .{"hud"} } } },
+    \\    },
+    \\}
+;
+
+fn expectSmaaWarning(h: *host_mod.Host, smaa_on: bool) !void {
+    if (profile.has_smaa or !smaa_on) return expectNoWarnings(h);
+    try std.testing.expectEqual(@as(usize, 1), h.plan.warnings.len);
+    try std.testing.expect(std.mem.indexOf(u8, h.plan.warnings[0], "SMAA is not in this build: rebuild to use it") != null);
+}
+
+test "rendergraph: quality: a 2D graph adds SMAA, sets its presets and reads them back; a build without SMAA warns" {
+    const r = try Rig.openSource(.{ .name = "render.zon", .embedded = graph_2d_fxaa });
+    defer r.close();
+    const h = r.h();
+    try std.testing.expect(q.antialiasingAvailability(h, .{ .smaa = .high }) != null);
+    try std.testing.expectEqual(@as(?q.Feature, .smaa), q.antialiasingNeeds(h, .{ .smaa = .high }));
+    try std.testing.expectEqual(@as(?[]const u8, null), q.canAdd(h, .smaa));
+    try q.addToGraph(h, .smaa);
+    try expectSmaaWarning(h, false);
+    for ([_]q.SmaaPreset{ .low, .medium, .high, .ultra }) |preset| {
+        try q.setAntialiasing(h, .{ .smaa = preset });
+        try std.testing.expectEqualDeep(q.Antialiasing{ .smaa = preset }, q.antialiasing(h));
+        try expectSmaaWarning(h, true);
+    }
+    try q.setAntialiasing(h, .fxaa);
+    try std.testing.expect(passOn(h, "fxaa") and !passOn(h, "smaa"));
+    try expectSmaaWarning(h, false);
+    try q.setAntialiasing(h, .none);
+    try std.testing.expect(!passOn(h, "fxaa") and !passOn(h, "smaa"));
+}
+
+test "rendergraph: quality: FXAA and SMAA go into Courier's graph, whose last pass is a bloom present pass with five inputs and the HUD layer" {
+    const r = try Rig.open("examples/courier/render.zon");
+    defer r.close();
+    const h = r.h();
+    const g = &h.parsed.graph;
+    try std.testing.expectEqual(q.Antialiasing.none, q.antialiasing(h));
+    try expectNoWarnings(h);
+    try q.addToGraph(h, .fxaa);
+    try std.testing.expectEqual(q.Antialiasing.none, q.antialiasing(h));
+    try expectNoWarnings(h);
+    const last = g.passes[g.passes.len - 1];
+    try std.testing.expectEqualStrings("fxaa", last.kind.present.effect);
+    try std.testing.expect(!last.enabled);
+    try std.testing.expectEqualSlices(u8, "hud", last.kind.present.layers[0]);
+    const fin = g.passes[g.passes.len - 2];
+    try std.testing.expectEqualStrings("final", fin.name);
+    try std.testing.expectEqualStrings("bloom_final", fin.kind.fullscreen.effect);
+    try std.testing.expectEqual(@as(usize, 5), fin.kind.fullscreen.inputs.len);
+    try std.testing.expectEqualStrings(fin.kind.fullscreen.target, last.kind.present.inputs[0].target);
+    const mid = g.targets[targetIndex(h, fin.kind.fullscreen.target).?];
+    try std.testing.expect(mid.format == .rgba8 and mid.samples == 1 and mid.size == null and !mid.scaled);
+    try q.addToGraph(h, .smaa);
+    try std.testing.expectEqual(q.Antialiasing.none, q.antialiasing(h));
+    try expectNoWarnings(h);
+    try q.setAntialiasing(h, .{ .smaa = .ultra });
+    try std.testing.expectEqualDeep(q.Antialiasing{ .smaa = .ultra }, q.antialiasing(h));
+    try expectSmaaWarning(h, true);
+    try q.setAntialiasing(h, .fxaa);
+    try expectNoWarnings(h);
+    try q.setAntialiasing(h, .none);
+    try std.testing.expect(!passOn(h, "fxaa") and !passOn(h, "smaa"));
+}
+
+fn targetIndex(h: *const host_mod.Host, name: []const u8) ?usize {
+    for (h.parsed.graph.targets, 0..) |t, i| if (std.mem.eql(u8, t.name, name)) return i;
+    return null;
 }

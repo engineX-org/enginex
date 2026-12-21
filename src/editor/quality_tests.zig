@@ -369,7 +369,7 @@ test "editor: without compute shaders the SDFGI checkbox stays greyed and cannot
     try std.testing.expect(!q.sdfgi(&r.host));
 }
 
-test "editor: a 2D game's Quality section offers FXAA only" {
+test "editor: a 2D game's Quality section adds SMAA and sets a preset; a build without SMAA shows the warning, and there are no 3D options" {
     const src: [:0]const u8 =
         \\.{
         \\    .layers = .{ .{ .name = "world" }, .{ .name = "hud" } },
@@ -383,12 +383,39 @@ test "editor: a 2D game's Quality section offers FXAA only" {
     const r = try Rig.open("", src);
     defer r.close();
     const ui = &graph_panel.ui;
-    try std.testing.expectEqual(q.Antialiasing.fxaa, q.antialiasing(&r.host));
     try r.openList(0);
-    try std.testing.expect(ui.q_option[0][1][2] > 0);
-    try std.testing.expect(ui.q_option[0][2][2] == 0);
-    // No upscaling list.
+    for (0..6) |i| try std.testing.expect(ui.q_option[0][i][2] > 0);
+    try std.testing.expect(ui.q_option[0][6][2] == 0);
     try std.testing.expect(ui.q_combo[1][2] == 0);
-    r.click(ui.q_option[0][0]);
+    try std.testing.expect(ui.q_add[0][4][2] > 0);
+    r.click(ui.q_add[0][4]);
+    try r.openList(0);
+    r.click(ui.q_option[0][4]);
+    try std.testing.expectEqual(q.Antialiasing{ .smaa = .high }, q.antialiasing(&r.host));
+    if (!profile.has_smaa) {
+        try std.testing.expectEqual(@as(usize, 1), r.host.plan.warnings.len);
+        try std.testing.expect(std.mem.indexOf(u8, r.host.plan.warnings[0], "SMAA is not in this build: rebuild to use it") != null);
+    } else try std.testing.expectEqual(@as(usize, 0), r.host.plan.warnings.len);
+}
+
+test "editor: the Quality section adds FXAA and SMAA to Courier's graph, which ends in a bloom present pass" {
+    const r = try Rig.open("examples/courier/render.zon", null);
+    defer r.close();
+    const ui = &graph_panel.ui;
     try std.testing.expectEqual(q.Antialiasing.none, q.antialiasing(&r.host));
+    try r.openList(0);
+    try std.testing.expect(ui.q_add[0][1][2] > 0);
+    try std.testing.expect(ui.q_add[0][4][2] > 0);
+    r.click(ui.q_add[0][1]);
+    try r.openList(0);
+    r.click(ui.q_option[0][1]);
+    try std.testing.expectEqual(q.Antialiasing.fxaa, q.antialiasing(&r.host));
+    try std.testing.expectEqual(@as(usize, 0), r.host.plan.warnings.len);
+    try r.openList(0);
+    try std.testing.expect(ui.q_add[0][4][2] > 0);
+    r.click(ui.q_add[0][4]);
+    try r.openList(0);
+    r.click(ui.q_option[0][4]);
+    try std.testing.expectEqual(q.Antialiasing{ .smaa = .high }, q.antialiasing(&r.host));
+    try std.testing.expectEqual(@as(usize, if (profile.has_smaa) 0 else 1), r.host.plan.warnings.len);
 }

@@ -63,7 +63,7 @@ pub fn build(b: *std.Build) !void {
     const opt_editor = flags.editor orelse (optimize == .debug);
 
     // The engine with everything in it: its unit tests run here.
-    const engine_opts: game_build.EngineOptions = .{ .target = target, .optimize = optimize, .profile = .both };
+    const engine_opts: game_build.EngineOptions = .{ .target = target, .optimize = optimize, .profile = .both, .smaa = true };
     const engine_mod = game_build.addEngine(b, b, engine_opts);
 
     const courier = addExample(b, examples.courier, target, optimize, .{});
@@ -98,6 +98,7 @@ pub fn build(b: *std.Build) !void {
         .target = target,
         .optimize = optimize,
         .profile = .@"2d",
+        .smaa = false,
         .standard_steps = false,
     });
     b.installArtifact(ecs_bench.exe);
@@ -136,6 +137,7 @@ pub fn build(b: *std.Build) !void {
                 .optimize = optimize,
                 .profile = ex.profile,
                 .standard_steps = false,
+                .project_dir = b.path(b.fmt("examples/{s}", .{ex.dir})),
             };
             if (linux) {
                 check_cross.dependOn(&game_build.addGameObject(b, b, opts).obj.step);
@@ -145,7 +147,7 @@ pub fn build(b: *std.Build) !void {
         }
         // The engine's unit tests, with every profile.
         for ([_]Profile{ .@"2d", .both }) |profile| {
-            const eo: game_build.EngineOptions = .{ .target = t, .optimize = optimize, .profile = profile, .link = !linux };
+            const eo: game_build.EngineOptions = .{ .target = t, .optimize = optimize, .profile = profile, .link = !linux, .smaa = profile == .both };
             const tst = b.addTest(.{
                 .root_module = game_build.addEngine(b, b, eo),
                 .name = b.fmt("enginex_test_{s}_{s}", .{ @tagName(profile), triple }),
@@ -194,6 +196,8 @@ pub fn build(b: *std.Build) !void {
     const other_width = game_build.addEngine(b, b, other_opts);
     const unit_other = b.addTest(.{ .root_module = other_width, .filters = &.{"ecs:"} });
     test_step.dependOn(&b.addRunArtifact(unit_other).step);
+    const unit_smaa_scan = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("build_smaa_scan.zig"), .target = target, .optimize = optimize }) });
+    test_step.dependOn(&b.addRunArtifact(unit_smaa_scan).step);
     const test_ecs = b.step("test-ecs", "Only the ECS tests, with both entity widths");
     test_ecs.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"ecs:"} })).step);
     test_ecs.dependOn(&b.addRunArtifact(unit_other).step);
@@ -201,10 +205,18 @@ pub fn build(b: *std.Build) !void {
     // The 2D profile leaves out the 3D renderer, 3D physics, Jolt and cgltf; its tests must pass without them.
     var two_d_opts = engine_opts;
     two_d_opts.profile = .@"2d";
+    two_d_opts.smaa = false;
     const unit_2d = b.addTest(.{ .root_module = game_build.addEngine(b, b, two_d_opts), .name = "enginex_test_2d" });
     const test_2d = b.step("test-2d", "The engine unit tests built with the 2D profile");
-    test_2d.dependOn(&b.addRunArtifact(unit_2d).step);
+    const run_2d = b.addRunArtifact(unit_2d);
+    test_2d.dependOn(&run_2d.step);
     test_step.dependOn(test_2d);
+    var two_d_smaa_opts = two_d_opts;
+    two_d_smaa_opts.smaa = true;
+    const unit_2d_smaa = b.addTest(.{ .root_module = game_build.addEngine(b, b, two_d_smaa_opts), .name = "enginex_test_2d_smaa" });
+    const run_2d_smaa = b.addRunArtifact(unit_2d_smaa);
+    run_2d_smaa.step.dependOn(&run_2d.step);
+    test_2d.dependOn(&run_2d_smaa.step);
 
     const test_gfx = b.step("test-render", "Only the render graph, material and shader reflection tests");
     const test_render_run = b.addTest(.{ .root_module = engine_mod, .filters = &.{ "reflect:", "material:", "writer:", "rendergraph", "hot:", "shdc:" } });
@@ -331,6 +343,26 @@ pub fn build(b: *std.Build) !void {
         r.has_side_effects = true;
         r.expectExitCode(0);
         test_sprite2d.dependOn(&r.step);
+    }
+
+    const test_mesh2d_smaa = b.step("test-mesh2d-smaa", "Rendered check of SMAA in a 2D game (window and GPU)");
+    {
+        const r = b.addRunArtifact(mesh2d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--smaa-check", "--lockstep" });
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_mesh2d_smaa.dependOn(&r.step);
+    }
+
+    const test_mesh2d_aa_add = b.step("test-mesh2d-aa-add", "Rendered check of Add to graph for FXAA and SMAA (window and GPU)");
+    {
+        const r = b.addRunArtifact(mesh2d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--aa-add-check", "--lockstep" });
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_mesh2d_aa_add.dependOn(&r.step);
     }
 
     // Canvas culling (examples/culling2d): `test-culling2d` needs a window and a GPU. It draws a big world through one
@@ -1026,6 +1058,18 @@ pub fn build(b: *std.Build) !void {
         prev = last;
     }
     test_init.dependOn(prev.?);
+
+    const test_smaa_detect = b.step("test-smaa-detect", "Generate a 2D game, check the build leaves SMAA out, add an smaa pass to its graph, check the build takes it in (needs the network)");
+    {
+        const r = b.addSystemCommand(&.{"sh"});
+        r.addFileArg(b.path("tools/smaa-detect-test.sh"));
+        r.addArg(b.graph.zig_exe);
+        r.addArtifactArg(cli);
+        r.addDirectoryArg(b.path("."));
+        r.addDirectoryArg(std.Build.LazyPath.cache_root.path(b, "test-smaa-detect/smaa_detect"));
+        r.has_side_effects = true;
+        test_smaa_detect.dependOn(&r.step);
+    }
 
     // The portable math against the builtins, in ns per call (use -Doptimize=ReleaseFast).
     const det_bench = b.addExecutable(.{ .name = "det-bench", .root_module = b.createModule(.{

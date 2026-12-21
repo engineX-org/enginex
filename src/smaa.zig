@@ -1,6 +1,6 @@
 //! SMAA 1x (Jimenez et al., MIT, the `smaa` package): the shared images and pipelines of the edge
 //! detection and blending weight passes. The effect itself (the blend pass, its fields and what it
-//! reads) is `rendergraph/effects.zig`; `gfx` records the passes. 3D projects only.
+//! reads) is `rendergraph/effects.zig`; `gfx` records the passes. Compiled only when the build has SMAA.
 const sokol = @import("sokol");
 const sg = sokol.gfx;
 const shd = @import("shd_smaa");

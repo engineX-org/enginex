@@ -32,7 +32,6 @@ pub const fsr2 = struct {
         return 1;
     }
 };
-/// SMAA does not exist without the 3D renderer; `gfx` never runs it.
 pub const smaa = struct {
     pub fn pipelines() void {}
     pub fn invalidate() void {}

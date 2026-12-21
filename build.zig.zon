@@ -84,6 +84,7 @@
         "build_game.zig",
         "build_jolt.zig",
         "build_meshopt.zig",
+        "build_smaa_scan.zig",
         "src",
         "third_party",
         "README.md",

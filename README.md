@@ -66,6 +66,7 @@ pub fn build(b: *std.Build) void {
         .profile = .@"2d",                 // .@"2d", .@"3d" or .both
         .assets = b.path("assets"),
         .project_dir = b.path("src"),      // where the editor reads and writes scenes
+        // .smaa = true,                   // force SMAA on or off; null (default) scans the graphs, see "SMAA"
         .target = b.standardTargetOptions(.{}),
         .optimize = b.standardOptimizeOption(.{}),
     });
@@ -417,7 +418,7 @@ registered for materials to name.
 
 ### Antialiasing
 
-Four options, each opt-in in the graph file. MSAA and FXAA work for 2D and 3D games, temporal antialiasing and SMAA for 3D.
+Four options, each opt-in in the graph file. MSAA and FXAA work for 2D and 3D games and temporal antialiasing for 3D. SMAA works for both. The build compiles it when a graph file of the game has an smaa present pass (see "SMAA").
 
 **MSAA.** A target with `.samples = 4` is multisampled. `canvas` and `scene3d` passes draw into it;
 `fullscreen` and `lights` passes cannot (a clear message names the pass and target). The graph has no
@@ -712,9 +713,27 @@ hero3d shows it in `hero3d_fsr2.zon` (`--fsr2`, `--fsr2-quality=<mode>`,
 SMAA 1x (Jimenez, Echevarria, Sousa, Masia and Gutierrez, "SMAA: Enhanced Subpixel
 Morphological Antialiasing") smooths edges from the shape of the aliased edges
 in the final LDR image. It keeps thin lines and texture detail that FXAA
-softens, and it costs three small passes. 3D projects only: the 2D profile does
-not fetch or build it. A game opts in with the `smaa` effect as its `present`
-pass, where FXAA sits; a graph without it is unchanged.
+softens, and it costs three small passes. It works in 2D and 3D games alike. A game opts in
+with the `smaa` effect as its `present` pass, where FXAA sits; a graph without it is
+unchanged. SMAA reads the final `rgba8` image of the graph, the same image FXAA reads, so a
+2D graph points `src` at the target its `canvas` passes draw into.
+
+**The build decides.** SMAA costs a package fetch (1.4 MB), a sokol-shdc run and a C array
+of 179 KB, so a game that does not use it builds none of it and never fetches the `smaa`
+package. With `GameOptions.smaa` left at null, `addGame` reads the `.zon` files under the
+game's `project_dir` and `assets` (every folder below, but not the ones that start with a dot,
+`zig-pkg`, `zig-out` or `node_modules`) and compiles SMAA when a render graph has a pass
+`.kind = .{ .present = .{ .effect = "smaa", ... } }`. A render graph is a `.zon` file with a
+`passes` list; the files are parsed, so an smaa in a comment, a name or a note does not count.
+The files and folders are registered with the build, so adding or removing the pass is seen on
+the next `zig build`. `.smaa = true` and `.smaa = false` override the scan, for a graph kept
+outside both folders.
+
+A build without SMAA still knows the `smaa` effect, as a stand-in that copies its `src` input.
+A graph with the pass loads, "Add to graph" and `gfx.setAntialiasing(.{ .smaa = .high })` work, and
+the plan warns "SMAA is not in this build: rebuild to use it" while the pass is on (the Render Graph
+panel shows it with the other notes). Saving the graph keeps the pass, so the next `zig build` finds
+it and compiles SMAA.
 
 ```zig
 .{ .name = "tonemap", .kind = .{ .fullscreen = .{ .material = "materials/tonemap.material", .inputs = .{.{ .slot = "hdr", .target = "hdr" }}, .target = "ldr" } } },
@@ -743,8 +762,8 @@ pass, where FXAA sits; a graph without it is unchanged.
   detection. They need a velocity, a multisampled image or another input.
 
 The shaders and the lookup textures are Jimenez et al.'s, from the `smaa` package: a
-lazy dependency on the `talhaHavadar/smaa` fork of `iryoku/smaa` (MIT), fetched by 3D and
-`both` projects only. The fork adds a sokol-shdc wrapper, `sokol/smaa.glsl`, that
+lazy dependency on the `talhaHavadar/smaa` fork of `iryoku/smaa` (MIT), fetched only
+by a game whose graph files use it (see above). The fork adds a sokol-shdc wrapper, `sokol/smaa.glsl`, that
 includes `SMAA.hlsl` unchanged, and a package manifest. The engine reads
 `AreaTex.h` and `SearchTex.h` from the package at build time and uploads them once
 as an `rg8` 160 x 560 and an `r8` 64 x 16 image. The wrapper compiles the three
@@ -752,7 +771,8 @@ programs for Metal, OpenGL 4.1, Vulkan and Direct3D 11; the last is checked to
 compile only (`check-cross`).
 
 hero3d shows it in `hero3d_smaa.zon` (`--smaa`, `--smaa-preset=<name>`,
-`--smaa-threshold=<f>`, `--no-smaa`, see its README).
+`--smaa-threshold=<f>`, `--no-smaa`, see its README). mesh2d is a 2D game whose
+`smaa.zon` makes its build take SMAA in: `zig build mesh2d -- --smaa` draws turned rectangles through it.
 
 ### Roughness limiter
 
@@ -838,13 +858,13 @@ does not change until a mode is set. Passes that need a material the project doe
 | `.exposure` | The `exposure` stage, off, in front of the glow stage (or the tonemap) and after the temporal pass or FSR2, the reflections and the depth of field (the temporal pass goes in front of it whichever was added first), and an `hdr_exposed` target that pass reads in place of the scene. It follows the size of what it reads and needs no compute shaders (see "Exposure and auto exposure") |
 | `.dof` | The `dof` stage, off, after the temporal pass or FSR2 and in front of the glow stage or the tonemap, an `hdr_dof` target that pass reads in place of the scene, and a single-sample depth for the stage: the graph's own depth prepass of the ambient occlusion when it has one at the size of the scene, else a `depth_dof` target with its own prepass (switched with the stage). It follows the size of what it reads and needs no compute shaders (see "Depth of field") |
 | `.particles` | The `particles` stage, off, after the last mesh pass that draws into the scene colour. Runs on the CPU without compute shaders (see "GPU particles") |
-| `.smaa`, `.fxaa` | The other one's present pass (`fxaa` or `smaa`, with the HUD layers) becomes a fullscreen pass into a new `ldr_fxaa` target, and the new effect is the present pass |
+| `.smaa`, `.fxaa` | The last pass, a present pass, becomes a fullscreen pass (same effect, inputs, settings and blend) into a new `rgba8` target of the output's size, and the new effect is the present pass reading it as `src`, with the old pass's layers (the HUD). The target starts black when the old pass blends. The other antialiasing effect's present pass is swapped the same way. The picture is the same bytes until a mode is set |
 
 A graph is refused, with the reason in `host.diag` and the graph unchanged, when it lacks the shape the
 patch needs: a `scene3d` pass with stage `opaque_pass` into a colour and a depth target followed by a
 fullscreen pass (the tonemap) that reads that colour and writes an `rgba8` target for `.taa`, `.fsr2`
-and `.render_scale`, or a last present pass of the fxaa or smaa effect with one `rgba8` input `src` for
-`.fxaa` and `.smaa`. A 2D project refuses everything but FXAA, which it has already.
+and `.render_scale`, or a last pass that is a present pass of an effect that can also run as a fullscreen pass
+(not SMAA, FSR2 or a temporal pass) for `.fxaa` and `.smaa`. A 2D project refuses everything but FXAA and SMAA.
 
 The Render Graph panel starts with a Quality section that calls the same functions. Its Antialiasing
 and Upscaling lists grey out what the graph or the device cannot do, with the reason as a tooltip, and
@@ -852,7 +872,7 @@ a mode that only needs passes has an Add to graph button. The render scale slide
 scale upscaler, sharpness for FSR2 or the resample pass, and the notes of the plan under them. The
 Volumetric fog, Screen-space reflections, Screen-space indirect lighting, SDFGI, Depth of field and Glow checkboxes switch those stages, greyed with the reason when the
 graph lacks the stage (with an Add to graph button) or the device cannot run it. A 2D
-game's list has None and FXAA. hero3d checks all of it at run time with `--quality-check`.
+game's list has None and FXAA, and the four SMAA presets, with an Add to graph button when the graph has no such pass. hero3d checks all of it at run time with `--quality-check`.
 
 ### Render graph file
 
@@ -3731,9 +3751,12 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-hero3d-exposure` | A camera with the default exposure, and the stage off, draw what the graph without the stage draws, byte for byte; a camera multiplier of 2 and 0.5 scales a wall by 2 and 0.5; each tonemap curve (and white point) reads within 2 levels of a reference at greys of 0.05 to 4; auto exposure starts settled, settles a 0.05 wall and a 0.8 wall to the same display value, falls back smoothly in about 90 frames after a turn from the dark wall to the bright one and rises smoothly on the way back (no reversal, no step beyond a bound, no 16 x 16 block that steps more than 14 levels), and a still camera, without and with TAA, changes no block; `addToGraph(.taa)` on a graph with the stage puts the temporal pass in front of it. Writes `zig-out/exposure_curve.csv`, the mean level and the largest block step of every frame. Needs a window and a GPU. |
 | `test-hero3d-streaming` | Asset streaming over a road of props that holds 2.6 times the memory budget: the streamed models stay under the budget, every prop within the far plane has its model, no update takes more than 20 ms of CPU time of the main thread (wall times are printed, not asserted), everything is freed with the camera far from the road, and a walk back shows no 16 x 16 block that differs from the run with everything loaded (the first run is that reference). Needs a window and a GPU. |
 | `test-hero3d-smaa` | SMAA softens the edges of a block, keeps more of a grille of thin rods and of a texture than FXAA, a higher edge threshold finds fewer edges, and with the pass off the image equals the one without it. Needs a window and a GPU. |
+| `test-mesh2d-aa-add` | Add to graph for FXAA and SMAA on a graph that ends in a present pass with three inputs (mesh2d's lit graph, with turned rectangles that have hard edges): adding both leaves the picture the same bytes, FXAA on and SMAA on each change at least half of the hard-edge pixels, and both off give the first bytes again. Needs a window and a GPU. |
+| `test-mesh2d-smaa` | SMAA in a 2D game (mesh2d, whose `smaa.zon` puts SMAA in its build): turned rectangles drawn with hard edges, with SMAA off and at each preset. At least 0.35 of the edge pixels take a value in between, flat areas stay within 1 level, and an edge threshold of 0.4 leaves a weak edge alone. Needs a window and a GPU. |
 | `check-cross` | Compile the engine and the examples for Windows and Linux. |
 | `check-cross-c` | Compile sokol's C sources for Linux. Needs a Linux sysroot. |
-| `test-2d` | The engine unit tests built with the 2D profile. |
+| `test-2d` | The engine unit tests built with the 2D profile, without and with `.smaa = true`. |
+| `test-smaa-detect` | Generate a 2D game, check its build leaves SMAA out and fetches no `smaa` package, add an smaa present pass to its graph, check the next build takes SMAA in. Needs the network. |
 | `test-init` | Generate a 2D and a 3D game with `enginex init`, build, test and run each headless, then open each in the editor with `ENGINEX_EDITOR_CHECK=1 ./zig-out/bin/<game> --editor`. The editor loads the game's scene, draws it in the Scene view (the view must change when every entity is deleted, then undone), saves an edit, undoes it and saves again, and loads the saved file again; the scene file ends byte-identical. Needs a window and a GPU. |
 | `init` | `zig build init -- --2d <dir>`: write a new game. |
 | `check-noprofile` | Compile Courier with `-Dprofiler=false`. |
@@ -3876,7 +3899,7 @@ Third-party code the engine builds or vendors keeps its own licence: sokol and
 Box2D (zlib, MIT), Dear ImGui and ImGuizmo (MIT), Jolt Physics and joltc (MIT),
 cgltf (MIT), meshoptimizer (MIT, copyright (c) 2016-2026 Arseny Kapoulkine, fetched
 into 3D builds as the `meshopt` package), AMD FidelityFX Super Resolution 2 (MIT) and SMAA (MIT), the last two fetched
-into 3D builds as the `fsr2` and `smaa` packages. FSR2's notice:
+into 3D builds as the `fsr2` and `smaa` packages (`smaa` only into builds of games that use it). FSR2's notice:
 
     Copyright (c) 2022-2023 Advanced Micro Devices, Inc. All rights reserved.
 
@@ -3898,7 +3921,7 @@ into 3D builds as the `fsr2` and `smaa` packages. FSR2's notice:
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
     THE SOFTWARE.
 
-Jimenez et al.'s SMAA (MIT) is fetched into 3D builds as the `smaa` package. Its notice:
+Jimenez et al.'s SMAA (MIT) is fetched, into builds of games that use it, as the `smaa` package. Its notice:
 
     Copyright (C) 2013 Jorge Jimenez (jorge@iryoku.com)
     Copyright (C) 2013 Jose I. Echevarria (joseignacioechevarria@gmail.com)
