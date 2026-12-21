@@ -18,7 +18,7 @@
 //! - Constant cost: the probes are traced in every frame, and a settled picture does not move at all. A static mesh moving
 //!   every frame 60 m away, in the coarsest cascade only, leaves the picture of the room unchanged; a lamp put out leaves
 //!   less than a tenth of its light on the far wall 60 frames later; a point light that moves in every frame moves the
-//!   picture by block steps no larger than Godot's.
+//!   picture by block steps within `max_block_move`.
 //! - Occlusion: the cells around a point say which probes see it, so a wall hides the light of a lamp behind it, the
 //!   lamp lights the wall in a smooth pool (no rectangle of probes) and a corner stays dark but not black.
 //! - Resets: `resetHistory` and a camera cut drop what the probes know, and it comes back.
@@ -905,10 +905,6 @@ pub const Check = struct {
         std.debug.print("hero3d: sdfgi check: corners: the darkest 3 x 3 pixels along the bottom edge of the far wall are {d:.1} bright, the wall {d:.1}\n", .{ corner_min, wall_mid });
         if (corner_min < min_corner_level or corner_min < min_corner_share * wall_mid) self.fail("a corner of the far wall is {d:.1} bright against {d:.1} for the wall: wanted at least {d:.0} and {d:.2} of it", .{ corner_min, wall_mid, min_corner_level, min_corner_share });
 
-        // The joints at the right end of the far wall (the green wall, the far wall and the floor meet), as a share of the
-        // nearby surface: the darkest 3 x 3 pixels on each joint. Godot 4.6.3 with the same camera: 0.92 and 0.83 on the
-        // two sides of the vertical joint, 0.68 below the far wall, 0.94 along the foot of the green wall (measured against the wall above it), 0.73 at
-        // the corner (tools/godot-sdfgi, `room=1 exposure=0.35`).
         const cpx = pixelOf(vp_w, Vec3.v(3.98, 0.0, -5.98), w, h);
         const jfar = regionLuma(w_img, cpx[0] - 140, cpx[0] - 90, cpx[1] - 182, cpx[1] - 42);
         const jgrn = regionLuma(w_img, cpx[0] + 60, cpx[0] + 160, cpx[1] - 182, cpx[1] - 42);
@@ -1130,22 +1126,11 @@ const max_still: f32 = 0.3;
 /// at most this share left.
 /// The picture of a settled room does not change at all (0.0000 measured; 0.0012 when a mover far away reset the probes).
 const max_far: f32 = 0.0005;
-/// Godot's shares times 0.9, for the five places of `joints` in the check.
 const min_joint = [_]f32{ 0.83, 0.75, 0.61, 0.85, 0.66 };
-/// The largest change of a 16 x 16 block between two frames. Godot 4.6.3 in the same room (tools/godot-sdfgi, `series=`):
-/// after the first frame 108 at start (this code: 1), 214 walking at 5 m/s (this code: 203, almost all of it the motion of
-/// the camera, bound at Godot's plus 20%). For a lamp Godot's numbers do not compare: its light is a real light that
-/// lights the room at once, and only its bounce fades (steps of 0.1 to 0.4); here the lamp is a mesh that gives off light
-/// and everything it does to the room fades in, from 30 levels in the first frame (a fifth of the change) down; switching
-/// off, 13. The bound is what this code measures plus a margin, and the steps may not grow (see `max_step_growth`).
 const max_block_start: f32 = 10;
 const max_block_lamp: f32 = 40;
 const max_block_walk: f32 = 257;
-/// A point light that moves in every frame (x = 3 sin(0.03 k) m, 3.6 m/s at most): Godot 4.6.3 in the same room with an omni
-/// light of the same colour and range gives at most 13.6 levels (`mode=moving`, almost all of it the light's own direct
-/// light on the surfaces it passes); this code is bound by the same number (it measures 3.7).
 const max_block_move: f32 = 13.6;
-/// What a point light gives in `moverAt`, as the intensity of Godot's omni light of energy 8 (divided by pi there).
 const mover_intensity: f32 = 8 * std.math.pi;
 const min_move_change: f32 = 1;
 const max_ssil_change: f32 = 1;

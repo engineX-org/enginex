@@ -8,7 +8,7 @@
 //!     const child = world.spawn(.{ Transform2D{ .pos = .{ .x = 10 } }, ChildOf{ .parent = parent } });
 //!     // after a tick: GlobalTransform2D of child = parent's world transform applied to (10, 0)
 //!
-//! Composition, like Unity's: `pos = parent.pos + rotate(parent.rot, local.pos * parent.scale)`,
+//! Composition: `pos = parent.pos + rotate(parent.rot, local.pos * parent.scale)`,
 //! `rot = parent.rot + local.rot`, `scale = parent.scale * local.scale`.
 //!
 //! Propagation (`propagate`, an exclusive system; `install` or `physics.install` register it):
@@ -324,7 +324,7 @@ pub const Quat = m3.Quat;
 pub const Mat4 = m3.Mat4;
 
 /// Where a 3D entity is, relative to its parent (`ChildOf`), or to the world when it has none. Metres,
-/// y up, -z forward, `rot` a unit quaternion. Composition follows Unity's (no shear): a child's
+/// y up, -z forward, `rot` a unit quaternion. Composition has no shear: a child's
 /// world position is `parent.pos + parent.rot * (local.pos * parent.scale)`, its rotation
 /// `parent.rot * local.rot` and its scale `parent.scale * local.scale`.
 pub const Transform3D = struct {

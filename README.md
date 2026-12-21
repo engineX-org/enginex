@@ -761,11 +761,11 @@ It is a setting of the renderer and not of a scene, so it is in `r3d.render.env`
 
 | Field | Default | Meaning |
 |---|---|---|
-| `roughness_limiter` | `true` | Switches it on, as Godot has it. Off draws exactly what a build without it draws. |
+| `roughness_limiter` | `true` | Switches it on. Off draws exactly what a build without it draws. |
 | `roughness_limiter_amount` | `0.25` | 0 to 4. How much the variance of the normal widens the highlight. |
 | `roughness_limiter_limit` | `0.18` | 0 to 1. The most the squared roughness grows by (a roughness of 0.04 rises to 0.43 at most). |
 
-It is on by default, as in Godot. Switch it off at start up
+It is on by default. Switch it off at start up
 (`r3d.render.env.roughness_limiter = false;`). It leaves a mirror-smooth flat surface alone, softens the
 sparkle of a rippled shiny floor, and also makes a rippled surface glossier (the widened highlight covers
 more pixels), so a floor made for sparkle looks different with it on. hero3d turns it off with `--no-roughness-limiter`
@@ -1040,7 +1040,7 @@ world.update(dt);
   `GlobalTransform2D.interpolate(prev, global, alpha)`. After a teleport call `physics.teleport` (world
   position) and, for an entity with children, `transform.settle(w)`.
 - `transform.setParent(w, e, parent, .world | .local)` reparents outside a system: `.world` keeps the
-  entity where it is (the local transform is recomputed, like Unity's default), `.local` keeps the
+  entity where it is (the local transform is recomputed; this is the default), `.local` keeps the
   numbers so it moves with its new parent. A cycle is `error.Cycle`.
 - A destroyed parent destroys its children, and theirs, in the tick that finds it dead.
 
@@ -1590,7 +1590,7 @@ floooh/dcimgui, pinned by commit in `build.zig.zon`, and drives sokol through
 `build.zig.zon` as a lazy dependency, so it is fetched and compiled as C++ (with the shim
 `editor/gizmo_shim.cpp`, a C interface for the Zig side) only when `-Deditor` is on.
 
-Panels, docked like Unity's: Hierarchy left, Scene (with a Game tab) in the
+Panels, docked: Hierarchy left, Scene (with a Game tab) in the
 middle, Inspector right,
 Assets, Console and Profiler below. The first run builds this layout in code;
 after that
@@ -1693,8 +1693,8 @@ from the other tab's text. A tab shows exactly its file: the editor adds nothing
 
 ### Context preview
 
-A scene or prefab tab can show the scene that instances its file, greyed out behind it, like Unity's prefab
-mode environment: `mine.scene` opens with `chapter1.scene` around it. The editor builds it for any game:
+A scene or prefab tab can show the scene that instances its file, greyed out behind it, as its
+environment: `mine.scene` opens with `chapter1.scene` around it. The editor builds it for any game:
 the context scene is loaded into a world of its own (the game's registry and prefab source), never
 ticked, with the instances of the edited file left out (`editor.context.leaveOut`) and placed so the file
 sits where it does in the parent (the instance's move, turn and scale are undone, 2D and 3D). It is not
@@ -2128,8 +2128,7 @@ A colour of 0.5 therefore lights with 0.21. To light with a known linear value `
 `Color.fromLinear(L, L, L)` or the number array of its sRGB form. A uniform sky of colour `C` lights a
 white matte floor with `C.toLinear()`, and a sun of colour `C` and intensity `I` lights a white matte
 surface with `C.toLinear() * I * N.L / pi` (`test-hero3d-sky` measures both from the HDR target, within
-5 %, which leaves room for the Fresnel term the diffuse light has). This is the model Godot uses, so the
-same hex gives the same light in both.
+5 %, which leaves room for the Fresnel term the diffuse light has).
 
 ### Sky, ambient light and reflections
 
@@ -2293,8 +2292,8 @@ Fog does not need ambient occlusion and the other way round.
 ### Volumetric fog
 
 Opt in per project: add a `volumetric_fog` stage to the graph before the opaque pass and set
-`volumetric_fog` on the scene's `Environment`. Light then scatters in the fog the way it does in
-Godot 4's and Frostbite's: shafts of the sun through gaps, lamps that glow in the air, fog that is
+`volumetric_fog` on the scene's `Environment`. Light then scatters in the fog:
+shafts of the sun through gaps, lamps that glow in the air, fog that is
 dark where a shadow falls. A graph without the stage, a scene whose `Environment` has it off, and a
 scene without an `Environment` render as before, pixel for pixel.
 
@@ -2318,7 +2317,7 @@ scene without an `Environment` render as before, pixel for pixel.
 | `volumetric_fog_emission` | black | Light the fog gives off per metre at density 1, lit or not (sRGB) |
 | `volumetric_fog_anisotropy` | 0.2 | Henyey Greenstein g, -0.95 to 0.95: above 0 the fog scatters light on towards where it was going, so shafts show when you look at a light |
 | `volumetric_fog_length` | 64 | Metres the grid covers. Surfaces beyond it and the sky get the fog of its end |
-| `volumetric_fog_detail_spread` | 2 | The depth of z coordinate `t` of the grid is `length * t^spread`: 1 is even, higher puts more cells near the camera (Godot's detail spread) |
+| `volumetric_fog_detail_spread` | 2 | The depth of z coordinate `t` of the grid is `length * t^spread`: 1 is even, higher puts more cells near the camera |
 | `volumetric_fog_ambient_inject` | 0 | Scales the ambient light (the sky's average, `ambient_color`, or the two colour gradient) that the fog scatters |
 | `volumetric_fog_sky_affect` | 1 | How much of the fog at the end of the grid the sky takes |
 | `volumetric_fog_temporal_reprojection` | on | Blends each frame's grid with the last one's at the same place in the world |
@@ -2385,7 +2384,7 @@ fog in an orthographic view.
 
 Opt in per project: add an `ssr` stage to the graph after the blended meshes, point the tonemap (or the
 temporal pass) at its target, and set `ssr` on the scene's `Environment`. Glossy surfaces then reflect what
-the camera sees, the way Godot 4's Environment SSR does. Where a ray misses or leaves the picture, the
+the camera sees. Where a ray misses or leaves the picture, the
 reflection of the sky (see "Sky, ambient light and reflections") stays, so there is no hole. A graph
 without the stage, a scene whose `Environment` has `ssr` off (the default) and a scene without an
 `Environment` render as before, pixel for pixel.
@@ -2492,7 +2491,7 @@ more, and a graph that does not add the stage pays nothing.
 
 Opt in per project: add an `ssil` stage to the graph before the opaque pass, list its target in the opaque pass's
 `reads`, and set `ssil` on the scene's `Environment`. Each surface then takes one bounce of diffuse light from what
-the camera sees, the way Godot 4's Environment SSIL does: a red wall in the sun tints the floor beside it, and a lit
+the camera sees: a red wall in the sun tints the floor beside it, and a lit
 panel brightens the shaded wall that faces it. It adds to the ambient diffuse light of the opaque meshes and does not
 touch direct lighting, emission, the sky or the reflections. A graph without the stage, a scene whose `Environment`
 has `ssil` off (the default) and a scene without an `Environment` render as before, pixel for pixel.
@@ -2539,14 +2538,14 @@ Graph panel switches it on.
    texels by the same weights.
 4. The opaque pass adds `albedo * light * intensity * (1 - metallic)` (times the material's occlusion) to its ambient
    diffuse light, and multiplies the diffuse part of the environment's ambient light (the harmonics of the sky, the
-   flat colour or the two colour gradient) with the openness `a`, as Godot does. With an ambient occlusion map in the
+   flat colour or the two colour gradient) with the openness `a`. With an ambient occlusion map in the
    graph the smaller of the openness and the map counts, so the same crevice is not darkened twice. The specular
    ambient light keeps the map alone, and a metal surface (no diffuse term) is untouched.
 
 **The source is last frame.** The light of this frame's colour would have to exist before the pass that applies it.
 A pass after the meshes would need the albedo and the occlusion of every pixel again (a second mesh pass), and could not
 occlude the harmonics in place. So the stage reads the lit scene as it was at the end of the last frame (`gfx` copies
-it once per frame), moved to where each surface is now, which is what Godot does. Consequences: the light a pixel
+it once per frame), moved to where each surface is now. Consequences: the light a pixel
 gets from a surface that moves lags by a frame (a moving surface gives none, as its depth does not match), light that
 the pixel receives is in the next frame's source and bounces again, and the first frame after a camera cut or
 `r3d.render.resetHistory()` has the occlusion but no bounce, and the next has about half of it. When the stage appears (the
@@ -2954,7 +2953,7 @@ Set it before the first update. The streamed things are the `MeshRenderer`s
 
 Opt in per project: add an `sdfgi` stage to the graph before the opaque pass and set `sdfgi` on the scene's
 `Environment`. The meshes marked `static` then bounce diffuse light off one another at any distance and off screen,
-and rough surfaces reflect it, the way Godot 4's SDFGI does: a lamp lights the floor it stands on, a red wall in the
+and rough surfaces reflect it: a lamp lights the floor it stands on, a red wall in the
 sun tints the room, and the light does not pass through a wall. It replaces the sky's ambient diffuse light where the
 cascades reach, and the sky's light still comes in wherever rays leave the room. A graph without the stage, a scene
 whose `Environment` has `sdfgi` off (the default) and a scene without an `Environment` render as before, pixel for
@@ -3065,9 +3064,8 @@ SSAO where the graph has them). A graph the device cannot run is never half run.
   different: it changes the voxels, the slots are filled at once and the light fades in about 20 frames.
 - Between two frames no 16 x 16 pixel block of the picture changes by more than a quarter of the change a lamp makes (29
   levels in the first frame of a lamp switching on, 12 switching off), and the changes only shrink. A point light that
-  moves in every frame gives at most 4 levels (Godot 4.6.3 with the same light: 13.6, almost all of it the light's own
-  direct light on the surfaces it passes). Godot gives a lamp as a light at once and fades only its bounce; a lamp here
-  is a mesh, so all of its light fades in.
+  moves in every frame gives at most 4 levels, under a bound of 13.6. A lamp here
+  is a mesh, so all of its light fades in, its direct light too.
 - A mesh that gives off light is a few cells of voxels, and a few cells of it are bigger than the mesh: a 0.4 m lamp
   at 0.2 m cells (two cells) gives about 49% more bounce than its surface should, the same lamp at 0.1 m cells (four
   cells) 23%; a lamp of 1 m at 0.2 m cells (five cells) is within 2%. A lamp that has to be exact is a real light, or has cells under it of at

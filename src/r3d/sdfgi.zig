@@ -1,5 +1,5 @@
 //! Signed distance field global illumination, the `sdfgi` stage (`render.zig` calls `run` before the opaque
-//! pass), in the manner of Godot 4's SDFGI.
+//! pass).
 //!
 //! Cascades. `Environment.sdfgi_cascades` grids of `cells` x (`cells` * `sdfgi_y_scale`) x `cells` cells follow
 //! the camera. The first has cells of `sdfgi_min_cell_size` metres and each next has cells twice as large,

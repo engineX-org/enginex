@@ -64,7 +64,7 @@ pub var bench_repeat: u32 = 1;
 
 // ------------------------------------------------------------------------------ components
 
-/// A point light (Godot's PointLight2D). Needs `Transform2D`; a `PrevTransform2D` next to it makes
+/// A point light. Needs `Transform2D`; a `PrevTransform2D` next to it makes
 /// it move smoothly between ticks.
 pub const PointLight2D = struct {
     pub const scene_dims = .@"2d";
@@ -103,7 +103,7 @@ pub const PointLight2D = struct {
     shadow_mask: u32 = 1,
 };
 
-/// A light that shines the whole view from one direction (Godot's DirectionalLight2D). Its direction
+/// A light that shines the whole view from one direction. Its direction
 /// is the entity's rotation: 0 shines towards +y (down the screen).
 pub const DirectionalLight2D = struct {
     pub const scene_dims = .@"2d";
@@ -130,7 +130,7 @@ pub const DirectionalLight2D = struct {
     shadow_mask: u32 = 1,
 };
 
-/// A polygon that blocks light (Godot's LightOccluder2D). The points are local to the entity.
+/// A polygon that blocks light. The points are local to the entity.
 pub const LightOccluder2D = struct {
     pub const scene_dims = .@"2d";
     polygon: []const Vec2 = &.{},
@@ -140,7 +140,7 @@ pub const LightOccluder2D = struct {
     light_mask: u32 = 1,
 };
 
-/// Tints the whole canvas: what the lit world shows where no light reaches (Godot's CanvasModulate).
+/// Tints the whole canvas: what the lit world shows where no light reaches.
 /// `gather` writes it into the `modulate` field of the graph's composite pass.
 pub const CanvasModulate = struct {
     pub const scene_dims = .@"2d";
@@ -250,7 +250,6 @@ pub fn gather(w: *ecs.World, alpha: f32) void {
     }
 }
 
-/// A sprite with a normal map (Godot's CanvasTexture).
 pub const CanvasTexture = struct {
     diffuse: *const gfx.Texture,
     /// The normal map: red is +x, green is up on the screen, blue is out of it, as most tools write it.

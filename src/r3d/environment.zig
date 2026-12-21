@@ -192,7 +192,7 @@ pub const Environment = struct {
 
     /// Screen space indirect lighting in a graph with an `ssil` stage (see `ssil.zig`): one bounce of
     /// diffuse light from what the camera sees, added to the ambient light of the opaque meshes. Nearby
-    /// geometry also occludes the environment's ambient light, as in Godot 4's SSIL.
+    /// geometry also occludes the environment's ambient light.
     ssil: bool = false,
     /// Metres around a pixel that bounce light reaches it from.
     ssil_radius: f32 = 5.0,

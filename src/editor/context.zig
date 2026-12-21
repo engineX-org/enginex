@@ -1,5 +1,5 @@
 //! The context preview of a tab: the scene that instances the file being edited, drawn greyed out
-//! around it, as Unity shows a prefab's environment, in the Scene view only.
+//! around it, in the Scene view only.
 //!
 //! The editor builds it itself, for any game: the context scene is loaded into a world of its own with
 //! the game's registry and prefab source, the instances of the edited file are left out (`leaveOut`),

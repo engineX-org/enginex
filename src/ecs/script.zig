@@ -1,4 +1,4 @@
-//! Unity-style scripts. A script is a component struct with optional hooks:
+//! Scripts. A script is a component struct with optional hooks:
 //!
 //!     pub fn start(self: *T, go: ecs.GameObject) void       // once, before the first update
 //!     pub fn update(self: *T, go: ecs.GameObject) void      // every `.update` phase

@@ -233,7 +233,7 @@ const decal_text =
     \\
 ;
 
-test "r3d: decals load with the defaults of a Godot decal, mesh layers load, and both round trip" {
+test "r3d: decals load with their defaults, mesh layers load, and both round trip" {
     stm.setup();
     var w = try ecs.World.init(alloc, .{ .threads = 0 });
     defer w.deinit();
