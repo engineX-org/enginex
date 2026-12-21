@@ -1,0 +1,476 @@
+//! The 2D sprite animator: a `SpriteAnimator` component plays named clips of a `.anim2d` sheet file on
+//! the `Sprite2D` next to it, by setting the sprite's `region` and flips every tick.
+//!
+//!     scene.Registry.init(.{ Transform2D } ++ sprite2d.components ++ anim.sprite_components)
+//!     anim.install(&world, .{ .registry = &reg, .source = source });
+//!
+//!     .{ .Transform2D = .{},
+//!        .Sprite2D = .{ .texture = "art/hero.png", .normal_texture = "art/hero_n.png" },
+//!        .SpriteAnimator = .{ .sheet = "anim/hero.anim2d", .clip = "walk", .variant = "left" } },
+//!
+//! The sheet file is read like a data file (`scene.Store`):
+//!
+//!     .{
+//!         .version = 1,
+//!         .fps = 12,
+//!         .grid = .{ .frame = .{ 16, 16 }, .columns = 4, .rows = 2, .margin = .{ 0, 0 }, .spacing = .{ 0, 0 } },
+//!         .clips = .{
+//!             .{ .name = "walk", .row = 0, .events = .{ .{ .frame = 1, .name = "step" }, .{ .frame = 3, .name = "step" } } },
+//!             .{ .name = "walk_left", .row = 0, .flip_x = true },
+//!             .{ .name = "hit", .row = 1, .count = 3, .mode = .once, .events = .{.{ .frame = 2, .name = "impact" }} },
+//!             .{ .name = "bob", .frames = .{ 4, 5, 6, 5 }, .fps = 6, .mode = .ping_pong },
+//!         },
+//!     }
+//!
+//! Frames are cells of the grid, numbered row by row, or `.regions` (a list of rects in texels) when the
+//! art is not a grid. A clip lists its frames (`.frames`, indices into that table) or takes a row of
+//! the grid (`.row`, with `.count` frames, default all columns). `fps` of a clip defaults to the sheet's.
+//! The mode is `.loop`, `.once` or `.ping_pong` (0 1 2 3 2 1 0 1 ...; the ends are shown once per pass).
+//!
+//! Time. The step is part of the `anim` step and runs once per tick after tweens and timelines. A clip
+//! plays from `time` seconds, which grows by `dt * speed` each tick; the frame shown is
+//! `floor(time * fps)` steps in, so 12 fps at 60 Hz changes frame on ticks 5, 10, 15 and so on. A new
+//! clip shows its first frame from the tick it is set and moves on after that.
+//!
+//! Variants. With `variant = "left"` the clip `walk` is played as `walk_left` when the sheet has one,
+//! else as `walk`. Changing `variant` while playing keeps `time`, so a turn does not restart the cycle.
+//! Flips. The sprite's `flip_x` is the clip's `flip_x` xor the animator's, and the same for y.
+//!
+//! Events. Every frame entered raises `sprite_frame_event` for each event key on that frame, with the
+//! key's name, once per frame entered and not once per tick: a frame that comes round again after a
+//! loop wrap or a ping-pong turn raises its events again. When a tick crosses several frames (a clip
+//! faster than the tick rate) the events of the frames in between are raised too, in order, all on that
+//! tick. A `once` clip raises `sprite_clip_done` on the tick its last frame has been shown for its whole
+//! time, and then stops with `playing` false, showing the last frame. The first events of a clip, those
+//! on its first frame, come on the first tick it plays.
+//!
+//! Scenes save the animator (sheet, clip, variant, `time`, `playing`), not the frames or the sprite's
+//! region, and a loaded scene continues bit for bit.
+const std = @import("std");
+const m = @import("../math.zig");
+const ecs = @import("../ecs/ecs.zig");
+const scene = @import("../scene/scene.zig");
+const sprite2d = @import("../sprite2d.zig");
+const anim = @import("anim.zig");
+
+const gpa = std.heap.c_allocator;
+const Allocator = std.mem.Allocator;
+const Entity = ecs.Entity;
+const Vec2 = m.Vec2;
+const Rect = m.Rect;
+const Sprite = sprite2d.Sprite;
+
+pub const Mode = enum { loop, once, ping_pong };
+
+/// Frames laid out in rows and columns on the sheet image, in texels.
+pub const Grid = struct {
+    /// Size of one frame. Columns of 0 means no grid.
+    frame: Vec2 = .{},
+    columns: u32 = 0,
+    rows: u32 = 0,
+    margin: Vec2 = .{},
+    spacing: Vec2 = .{},
+};
+
+pub const FrameEvent = struct {
+    /// Position in the clip's frame list, from 0.
+    frame: u32,
+    name: []const u8,
+};
+
+pub const Clip = struct {
+    name: []const u8,
+    /// Indices into the grid cells (row by row) or into `regions`.
+    frames: []const u32 = &.{},
+    /// All the columns of this grid row, or `count` of them, when `frames` is empty.
+    row: ?u32 = null,
+    count: u32 = 0,
+    /// 0 is the sheet's.
+    fps: f32 = 0,
+    mode: Mode = .loop,
+    flip_x: bool = false,
+    flip_y: bool = false,
+    events: []const FrameEvent = &.{},
+};
+
+pub const SpriteSheet = struct {
+    fps: f32 = 12,
+    grid: Grid = .{},
+    regions: []const Rect = &.{},
+    clips: []const Clip = &.{},
+};
+
+pub const CompiledEvent = struct { frame: u32, name: []const u8 };
+
+pub const CompiledClip = struct {
+    name: []const u8,
+    regions: []const Rect,
+    fps: f32,
+    mode: Mode,
+    flip_x: bool,
+    flip_y: bool,
+    events: []const CompiledEvent,
+};
+
+pub const Compiled = struct {
+    path: []const u8,
+    clips: []const CompiledClip,
+
+    pub fn find(c: *const Compiled, name: []const u8) ?*const CompiledClip {
+        for (c.clips) |*cl| if (std.mem.eql(u8, cl.name, name)) return cl;
+        return null;
+    }
+};
+
+pub const CompileError = error{ InvalidSheet, OutOfMemory };
+
+fn fail(diag: *scene.Diag, path: []const u8, comptime fmt: []const u8, args: anytype) error{InvalidSheet} {
+    var buf: [600]u8 = undefined;
+    const msg = std.fmt.bufPrint(&buf, fmt, args) catch "";
+    diag.reset();
+    diag.print("{s}: error: {s}", .{ path, msg });
+    return error.InvalidSheet;
+}
+
+/// Checks `sh` (read from `path`) and copies it into `arena`. The error message is in `diag`.
+pub fn compile(arena: Allocator, path: []const u8, sh: *const SpriteSheet, diag: *scene.Diag) CompileError!*const Compiled {
+    var table: []const Rect = sh.regions;
+    if (table.len == 0) {
+        const g = sh.grid;
+        if (g.columns == 0 or g.rows == 0) return fail(diag, path, "the sheet has neither .regions nor a .grid with columns and rows", .{});
+        if (!(g.frame.x > 0 and g.frame.y > 0)) return fail(diag, path, "the grid's .frame needs a width and a height above 0", .{});
+        const cells = try arena.alloc(Rect, @as(usize, g.columns) * g.rows);
+        for (cells, 0..) |*cell, i| {
+            const col: f32 = @floatFromInt(i % g.columns);
+            const row: f32 = @floatFromInt(i / g.columns);
+            cell.* = .{
+                .pos = .{ .x = g.margin.x + col * (g.frame.x + g.spacing.x), .y = g.margin.y + row * (g.frame.y + g.spacing.y) },
+                .size = g.frame,
+            };
+        }
+        table = cells;
+    }
+    if (!(sh.fps > 0)) return fail(diag, path, "the sheet's .fps must be above 0", .{});
+    const clips = try arena.alloc(CompiledClip, sh.clips.len);
+    for (sh.clips, clips, 0..) |cl, *out, ci| {
+        if (cl.name.len == 0) return fail(diag, path, "clip {d} has no name", .{ci});
+        for (sh.clips[0..ci]) |other| {
+            if (std.mem.eql(u8, other.name, cl.name)) return fail(diag, path, "clip {d} ('{s}') repeats the name of an earlier clip", .{ ci, cl.name });
+        }
+        const fps = if (cl.fps != 0) cl.fps else sh.fps;
+        if (!(fps > 0)) return fail(diag, path, "clip '{s}': fps must be above 0", .{cl.name});
+        var n: usize = cl.frames.len;
+        if (n == 0) {
+            const row = cl.row orelse return fail(diag, path, "clip '{s}' has no frames: give .frames or a grid .row", .{cl.name});
+            const g = sh.grid;
+            if (sh.regions.len != 0 or g.columns == 0) return fail(diag, path, "clip '{s}': .row needs a .grid and no .regions", .{cl.name});
+            if (row >= g.rows) return fail(diag, path, "clip '{s}': row {d} is outside the grid ({d} rows)", .{ cl.name, row, g.rows });
+            if (cl.count > g.columns) return fail(diag, path, "clip '{s}': count {d} is more than the {d} columns", .{ cl.name, cl.count, g.columns });
+            n = if (cl.count == 0) g.columns else cl.count;
+        }
+        const regions = try arena.alloc(Rect, n);
+        for (regions, 0..) |*r, i| {
+            const idx: usize = if (cl.frames.len != 0) cl.frames[i] else @as(usize, cl.row.?) * sh.grid.columns + i;
+            if (idx >= table.len) return fail(diag, path, "clip '{s}': frame {d} is outside the sheet, which has {d} frames", .{ cl.name, idx, table.len });
+            r.* = table[idx];
+        }
+        const events = try arena.alloc(CompiledEvent, cl.events.len);
+        for (cl.events, 0..) |ev, i| {
+            if (ev.frame >= n) return fail(diag, path, "clip '{s}': event '{s}' is on frame {d}, but the clip has {d} frames", .{ cl.name, ev.name, ev.frame, n });
+            var at = i;
+            while (at > 0 and events[at - 1].frame > ev.frame) : (at -= 1) events[at] = events[at - 1];
+            events[at] = .{ .frame = ev.frame, .name = try arena.dupe(u8, ev.name) };
+        }
+        out.* = .{
+            .name = try arena.dupe(u8, cl.name),
+            .regions = regions,
+            .fps = fps,
+            .mode = cl.mode,
+            .flip_x = cl.flip_x,
+            .flip_y = cl.flip_y,
+            .events = events,
+        };
+    }
+    const c = try arena.create(Compiled);
+    c.* = .{ .path = try arena.dupe(u8, path), .clips = clips };
+    return c;
+}
+
+pub const SpriteAnimator = struct {
+    pub const scene_name = "SpriteAnimator";
+    pub const scene_skip = .{"bound"};
+    pub const scene_hints = .{ .sheet = .{ .asset = .other } };
+
+    pub fn sceneNotes(a: *const SpriteAnimator, w: *ecs.World, e: Entity, out: *scene.Notes) void {
+        if (!w.has(Sprite, e)) out.add(false, "needs a Sprite2D on the same entity", .{});
+        const an = w.resource(anim.Anim) orelse return;
+        if (a.sheet.len == 0) return;
+        const c = an.loadSheet(a.sheet) catch {
+            out.add(false, "{s}", .{an.message()});
+            return;
+        };
+        const playing = resolve(c, a.clip, a.variant);
+        if (playing == null) out.add(false, "no clip '{s}' in this sheet", .{a.clip});
+        for (c.clips) |*cl| {
+            const mark: []const u8 = if (playing == cl) "> " else "  ";
+            out.add(true, "{s}{s}: {d} frames, {d} fps, {s}{s}", .{ mark, cl.name, cl.regions.len, cl.fps, @tagName(cl.mode), if (cl.flip_x or cl.flip_y) ", flipped" else "" });
+        }
+    }
+
+    /// Path of the `.anim2d` file, as the `source` of `anim.install` finds it.
+    sheet: []const u8 = "",
+    /// Empty is the first clip of the sheet.
+    clip: []const u8 = "",
+    /// Plays `<clip>_<variant>` when the sheet has it. Empty is none.
+    variant: []const u8 = "",
+    playing: bool = true,
+    /// 1 is real time. Below 0 counts as 0.
+    speed: f32 = 1,
+    /// Mirror the sprite on top of the clip's own flips.
+    flip_x: bool = false,
+    flip_y: bool = false,
+    /// Seconds into the clip.
+    time: f64 = 0,
+    /// The first tick has run, so the events of the first frame have fired.
+    begun: bool = false,
+    bound: u32 = 0,
+
+    /// Plays `name` from its start. Nothing changes when it is the clip that is playing. The string must
+    /// outlive the component (a literal, or one from a scene).
+    pub fn play(a: *SpriteAnimator, name: []const u8) void {
+        if (a.playing and std.mem.eql(u8, a.clip, name)) return;
+        a.clip = name;
+        a.restart();
+    }
+
+    pub fn restart(a: *SpriteAnimator) void {
+        a.time = 0;
+        a.begun = false;
+        a.playing = true;
+    }
+};
+
+/// The clip `clip` plays as with `variant`: `<clip>_<variant>`, else `clip`. An empty `clip` is the
+/// first clip of the sheet.
+pub fn resolve(c: *const Compiled, clip: []const u8, variant: []const u8) ?*const CompiledClip {
+    if (c.clips.len == 0) return null;
+    if (clip.len == 0) return &c.clips[0];
+    if (variant.len > 0) {
+        var buf: [160]u8 = undefined;
+        if (std.fmt.bufPrint(&buf, "{s}_{s}", .{ clip, variant })) |name| {
+            if (c.find(name)) |cl| return cl;
+        } else |_| {}
+    }
+    return c.find(clip);
+}
+
+fn stepOf(time: f64, fps: f64) u64 {
+    const v = time * fps + 1e-3;
+    return if (v <= 0) 0 else @intFromFloat(@floor(v));
+}
+
+fn positionOf(cl: *const CompiledClip, step: u64) u32 {
+    const n: u64 = cl.regions.len;
+    return @intCast(switch (cl.mode) {
+        .once => @min(step, n - 1),
+        .loop => step % n,
+        .ping_pong => blk: {
+            const period = @max(2 * n - 2, 1);
+            const k = step % period;
+            break :blk if (k < n) k else period - k;
+        },
+    });
+}
+
+const Silent = struct {
+    fn frameEvent(_: Silent, _: []const u8, _: u32) void {}
+    fn done(_: Silent) void {}
+};
+
+const Raise = struct {
+    events: *anim.AnimEvents,
+    e: Entity,
+    clip: []const u8,
+
+    fn frameEvent(r: Raise, name: []const u8, pos: u32) void {
+        anim.push(r.events, .{ .kind = .sprite_frame_event, .entity = r.e, .target = r.e, .name = name, .tag = pos });
+    }
+
+    fn done(r: Raise) void {
+        anim.push(r.events, .{ .kind = .sprite_clip_done, .entity = r.e, .target = r.e, .name = r.clip });
+    }
+};
+
+fn fireStep(cl: *const CompiledClip, step: u64, sink: anytype) void {
+    const pos = positionOf(cl, step);
+    for (cl.events) |ev| {
+        if (ev.frame == pos) sink.frameEvent(ev.name, pos);
+    }
+}
+
+fn advance(a: *SpriteAnimator, cl: *const CompiledClip, dt: f64, sink: anytype) void {
+    if (!a.playing) return;
+    const speed: f64 = @max(a.speed, 0);
+    if (speed == 0) return;
+    const fps: f64 = cl.fps;
+    if (!a.begun) {
+        a.begun = true;
+        fireStep(cl, 0, sink);
+    }
+    const prev = stepOf(a.time, fps);
+    a.time += dt * speed;
+    const now = stepOf(a.time, fps);
+    const n: u64 = cl.regions.len;
+    var s = prev + 1;
+    while (s <= now) : (s += 1) {
+        if (cl.mode == .once and s >= n) break;
+        fireStep(cl, s, sink);
+    }
+    if (cl.mode == .once and now >= n) {
+        a.time = @as(f64, @floatFromInt(n)) / fps;
+        a.playing = false;
+        sink.done();
+    }
+}
+
+fn show(a: *const SpriteAnimator, cl: *const CompiledClip, sp: *Sprite) void {
+    const fps: f64 = cl.fps;
+    const pos = positionOf(cl, stepOf(a.time, fps));
+    sp.region = cl.regions[pos];
+    sp.flip_x = a.flip_x != cl.flip_x;
+    sp.flip_y = a.flip_y != cl.flip_y;
+}
+
+pub const Item = struct { e: Entity, a: *SpriteAnimator, sp: *Sprite };
+
+fn bind(an: *anim.Anim, events: ?*anim.AnimEvents, e: Entity, a: *SpriteAnimator) ?*const Compiled {
+    if (a.sheet.len == 0) return null;
+    if (a.bound != 0) {
+        const c = an.sheets.items[a.bound - 1];
+        if (std.mem.eql(u8, c.path, a.sheet)) return c;
+    }
+    const c = an.loadSheet(a.sheet) catch {
+        if (a.playing) {
+            a.playing = false;
+            if (events) |ev| anim.push(ev, .{ .kind = .sprite_failed, .entity = e, .target = e, .name = an.intern(an.diag.message()) });
+        }
+        a.bound = 0;
+        return null;
+    };
+    a.bound = an.sheet_by_path.get(c.path).? + 1;
+    return c;
+}
+
+pub fn stepAnimators(w: *ecs.World, an: *anim.Anim, events: *anim.AnimEvents, dt: f64) void {
+    an.sprite_items.clearRetainingCapacity();
+    var q = w.query(.{ *SpriteAnimator, *Sprite }).chunks();
+    while (q.next()) |ch| {
+        for (ch.entities(), ch.slice(SpriteAnimator), ch.slice(Sprite)) |e, *a, *sp| {
+            an.sprite_items.append(gpa, .{ .e = e, .a = a, .sp = sp }) catch @panic("oom");
+        }
+    }
+    const items = an.sprite_items.items;
+    std.mem.sort(Item, items, {}, struct {
+        fn less(_: void, x: Item, y: Item) bool {
+            return x.e.toBits() < y.e.toBits();
+        }
+    }.less);
+    for (items) |it| {
+        const c = bind(an, events, it.e, it.a) orelse continue;
+        const cl = resolve(c, it.a.clip, it.a.variant) orelse continue;
+        if (dt > 0) advance(it.a, cl, dt, Raise{ .events = events, .e = it.e, .clip = cl.name });
+        show(it.a, cl, it.sp);
+    }
+}
+
+const tick_seconds: f64 = 1.0 / 60.0;
+
+pub const Preview = struct {
+    const Saved = struct { e: Entity, region: Rect, flip_x: bool, flip_y: bool };
+    const Sim = struct { e: Entity, src: SpriteAnimator, state: SpriteAnimator };
+
+    saved: std.ArrayList(Saved) = .empty,
+    sims: std.ArrayList(Sim) = .empty,
+    carry: f64 = 0,
+
+    pub fn deinit(p: *Preview) void {
+        p.saved.deinit(gpa);
+        p.sims.deinit(gpa);
+    }
+};
+
+fn sameAnimator(a: *const SpriteAnimator, b: *const SpriteAnimator) bool {
+    return std.mem.eql(u8, a.sheet, b.sheet) and std.mem.eql(u8, a.clip, b.clip) and std.mem.eql(u8, a.variant, b.variant) and
+        a.playing == b.playing and a.speed == b.speed and a.flip_x == b.flip_x and a.flip_y == b.flip_y and a.time == b.time and a.begun == b.begun;
+}
+
+/// Plays the animators of `w` for `seconds` more on copies of their state, and writes what they show
+/// into the sprites. Call `previewEnd` after the frame is drawn: it puts the sprites back as they were,
+/// so a save never holds a preview frame. A `once` clip starts again when it has ended. Does nothing
+/// without `anim.install`.
+pub fn previewBegin(w: *ecs.World, seconds: f64) void {
+    const an = w.resource(anim.Anim) orelse return;
+    const p = w.resource(Preview) orelse blk: {
+        w.insertResource(Preview{});
+        break :blk w.resource(Preview).?;
+    };
+    if (p.saved.items.len != 0) previewEnd(w);
+    p.carry += seconds;
+    var ticks: u32 = 0;
+    while (p.carry >= tick_seconds and ticks < 600) : (ticks += 1) p.carry -= tick_seconds;
+    if (ticks == 600) p.carry = 0;
+
+    var keep: usize = 0;
+    for (p.sims.items) |s| {
+        if (w.isAlive(s.e) and w.has(SpriteAnimator, s.e)) {
+            p.sims.items[keep] = s;
+            keep += 1;
+        }
+    }
+    p.sims.shrinkRetainingCapacity(keep);
+
+    var q = w.query(.{ *SpriteAnimator, *Sprite }).chunks();
+    while (q.next()) |ch| {
+        for (ch.entities(), ch.slice(SpriteAnimator), ch.slice(Sprite)) |e, *a, *sp| {
+            const c = bind(an, null, e, a) orelse continue;
+            var sim: *Preview.Sim = undefined;
+            var found = false;
+            for (p.sims.items) |*s| if (s.e.toBits() == e.toBits()) {
+                sim = s;
+                found = true;
+                break;
+            };
+            if (!found) {
+                p.sims.append(gpa, .{ .e = e, .src = a.*, .state = a.* }) catch @panic("oom");
+                sim = &p.sims.items[p.sims.items.len - 1];
+            }
+            if (!sameAnimator(&sim.src, a)) {
+                sim.src = a.*;
+                sim.state = a.*;
+            }
+            const cl = resolve(c, a.clip, a.variant) orelse continue;
+            for (0..ticks) |_| {
+                advance(&sim.state, cl, tick_seconds, Silent{});
+                if (sim.src.playing and !sim.state.playing) {
+                    sim.state = sim.src;
+                    sim.state.time = 0;
+                    sim.state.begun = false;
+                }
+            }
+            p.saved.append(gpa, .{ .e = e, .region = sp.region, .flip_x = sp.flip_x, .flip_y = sp.flip_y }) catch @panic("oom");
+            show(&sim.state, cl, sp);
+        }
+    }
+}
+
+pub fn previewEnd(w: *ecs.World) void {
+    const p = w.resource(Preview) orelse return;
+    for (p.saved.items) |s| {
+        if (!w.isAlive(s.e)) continue;
+        const sp = w.get(Sprite, s.e) orelse continue;
+        sp.region = s.region;
+        sp.flip_x = s.flip_x;
+        sp.flip_y = s.flip_y;
+    }
+    p.saved.clearRetainingCapacity();
+}

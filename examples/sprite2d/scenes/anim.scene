@@ -1,0 +1,17 @@
+// Animated, unlit sprites of one sheet of 4 x 2 frames of 16 x 16 texels, each a different colour band. Every sprite is
+// drawn at scale 8, so a texel is 8 world units, 10 pixels in the check. The check shows each frame of the cycle and
+// compares the pixels with the art: nearest, linear, flipped by a variant of the clip and by the animator, at double
+// speed, and a clip that plays once.
+.{
+    .version = 1,
+    .entities = .{
+        .{ .id = 1, .components = .{ .CanvasModulate = .{ .color = "ffffff" } } },
+        .{ .id = 2, .name = "nearest", .components = .{ .Transform2D = .{ .pos = .{ -480, -120 }, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/walk.png", .lit = false }, .SpriteAnimator = .{ .sheet = "anim/walk.anim2d", .clip = "cycle" } } },
+        .{ .id = 3, .name = "linear", .components = .{ .Transform2D = .{ .pos = .{ -240, -120 }, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/walk.png", .filter = .linear, .lit = false }, .SpriteAnimator = .{ .sheet = "anim/walk.anim2d", .clip = "cycle" } } },
+        .{ .id = 4, .name = "variant_left", .components = .{ .Transform2D = .{ .pos = .{ 0, -120 }, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/walk.png", .lit = false }, .SpriteAnimator = .{ .sheet = "anim/walk.anim2d", .clip = "cycle", .variant = "left" } } },
+        .{ .id = 5, .name = "flip_y", .components = .{ .Transform2D = .{ .pos = .{ 240, -120 }, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/walk.png", .lit = false }, .SpriteAnimator = .{ .sheet = "anim/walk.anim2d", .clip = "cycle", .flip_y = true } } },
+        .{ .id = 6, .name = "double_speed", .components = .{ .Transform2D = .{ .pos = .{ -480, 120 }, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/walk.png", .lit = false }, .SpriteAnimator = .{ .sheet = "anim/walk.anim2d", .clip = "cycle", .speed = 2 } } },
+        .{ .id = 7, .name = "hit_once", .components = .{ .Transform2D = .{ .pos = .{ -240, 120 }, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/walk.png", .lit = false }, .SpriteAnimator = .{ .sheet = "anim/walk.anim2d", .clip = "hit" } } },
+        .{ .id = 8, .name = "linear_left", .components = .{ .Transform2D = .{ .pos = .{ 0, 120 }, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/walk.png", .filter = .linear, .lit = false }, .SpriteAnimator = .{ .sheet = "anim/walk.anim2d", .clip = "cycle", .variant = "left" } } },
+    },
+}

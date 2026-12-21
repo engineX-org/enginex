@@ -25,6 +25,9 @@
 //! A tween or player added during tick N (or through `Commands` before the first update) runs from
 //! tick N + 1 on; one added before `update` runs on tick 1.
 //!
+//! Sprite animators (`sprite_anim.zig`) play clips of a `.anim2d` file on a `Sprite2D`; list
+//! `anim.sprite_components` in the registry too. They step after tweens and timelines.
+//!
 //! Events are polled, like collision events: `AnimEvents` is rebuilt every tick when the step runs,
 //! so systems registered after `install`, and `.post_update` and later, see this tick's events and
 //! earlier systems see the last tick's.
@@ -42,6 +45,7 @@ const ecs = @import("../ecs/ecs.zig");
 const scene = @import("../scene/scene.zig");
 const value = @import("value.zig");
 const timeline = @import("timeline.zig");
+pub const sprite_anim = @import("sprite_anim.zig");
 const tr = @import("../transform.zig");
 pub const curve = @import("curve.zig");
 pub const ease = @import("ease.zig");
@@ -58,9 +62,11 @@ pub const Track = timeline.Track;
 pub const Key = timeline.Key;
 pub const EventKey = timeline.EventKey;
 pub const Compiled = timeline.Compiled;
+pub const SpriteAnimator = sprite_anim.SpriteAnimator;
+pub const SpriteSheet = sprite_anim.SpriteSheet;
 
 /// Why a tween, a group step or a timeline was refused. The message is in `Anim.diag`.
-pub const Error = value.ResolveError || error{ KindMismatch, InvalidTimeline, FileNotFound, NotFound, Ambiguous, OutOfMemory };
+pub const Error = value.ResolveError || error{ KindMismatch, InvalidTimeline, InvalidSheet, FileNotFound, NotFound, Ambiguous, OutOfMemory };
 
 /// One field animated from its value at the start to `to`. A tween is its own entity; it is removed
 /// when it ends. `target` is the entity whose component changes.
@@ -170,6 +176,13 @@ pub const EventKind = enum {
     timeline_done,
     /// A player's timeline could not be loaded. `name` is the message.
     timeline_failed,
+    /// A sprite animator entered a frame that has an event key. `entity` and `target` are the animator's
+    /// entity, `name` the key's name and `tag` the frame's position in its clip.
+    sprite_frame_event,
+    /// A `once` clip of a sprite animator ended. `name` is the clip.
+    sprite_clip_done,
+    /// A sprite animator's sheet could not be loaded. `name` is the message.
+    sprite_failed,
 };
 
 pub const Event = struct {
@@ -238,6 +251,10 @@ pub const Anim = struct {
     world: *ecs.World,
     reg: *const scene.Registry,
     store: scene.Store(Timeline),
+    sheet_store: scene.Store(sprite_anim.SpriteSheet),
+    sheets: std.ArrayList(*const sprite_anim.Compiled) = .empty,
+    sheet_by_path: std.StringHashMapUnmanaged(u32) = .empty,
+    sprite_items: std.ArrayList(sprite_anim.Item) = .empty,
     arena: std.heap.ArenaAllocator,
     compiled: std.ArrayList(*const Compiled) = .empty,
     by_path: std.StringHashMapUnmanaged(u32) = .empty,
@@ -255,11 +272,15 @@ pub const Anim = struct {
     const PlayerItem = struct { e: Entity, p: *TimelinePlayer };
 
     fn init(world: *ecs.World, reg: *const scene.Registry, source: scene.Source) Anim {
-        return .{ .world = world, .reg = reg, .store = scene.Store(Timeline).init(gpa, source), .arena = .init(gpa) };
+        return .{ .world = world, .reg = reg, .store = scene.Store(Timeline).init(gpa, source), .sheet_store = scene.Store(sprite_anim.SpriteSheet).init(gpa, source), .arena = .init(gpa) };
     }
 
     pub fn deinit(an: *Anim) void {
         an.store.deinit();
+        an.sheet_store.deinit();
+        an.sheets.deinit(gpa);
+        an.sheet_by_path.deinit(gpa);
+        an.sprite_items.deinit(gpa);
         an.arena.deinit();
         an.compiled.deinit(gpa);
         an.by_path.deinit(gpa);
@@ -276,7 +297,7 @@ pub const Anim = struct {
         return an.diag.message();
     }
 
-    fn intern(an: *Anim, s: []const u8) []const u8 {
+    pub fn intern(an: *Anim, s: []const u8) []const u8 {
         if (an.interned.getKey(s)) |k| return k;
         const copy = an.arena.allocator().dupe(u8, s) catch @panic("oom");
         an.interned.put(gpa, copy, {}) catch @panic("oom");
@@ -389,6 +410,22 @@ pub const Anim = struct {
         try an.by_path.put(gpa, c.path, @intCast(an.compiled.items.len - 1));
         return c;
     }
+
+    /// Loads, checks and keeps a `.anim2d` file (`sprite_anim.zig`). A file that is missing, does not
+    /// parse or does not fit its frames is an error, with the message in `an.diag`.
+    pub fn loadSheet(an: *Anim, path: []const u8) Error!*const sprite_anim.Compiled {
+        if (an.sheet_by_path.get(path)) |i| return an.sheets.items[i];
+        an.diag.reset();
+        const sh = an.sheet_store.get(path, &an.diag) catch |err| switch (err) {
+            error.FileNotFound => return error.FileNotFound,
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return error.InvalidSheet,
+        };
+        const c = try sprite_anim.compile(an.arena.allocator(), path, sh, &an.diag);
+        try an.sheets.append(gpa, c);
+        try an.sheet_by_path.put(gpa, c.path, @intCast(an.sheets.items.len - 1));
+        return c;
+    }
 };
 
 pub const Config = struct {
@@ -399,6 +436,9 @@ pub const Config = struct {
 
 /// The component types to add to the game's registry so scenes can hold tweens and players.
 pub const components = .{ Tween, TimelinePlayer };
+
+/// The component to add as well, next to `sprite2d.components`, so scenes can hold sprite animators.
+pub const sprite_components = .{SpriteAnimator};
 
 /// Adds the `Anim` and `AnimEvents` resources and the step system. Call once, before the first update.
 pub fn install(w: *ecs.World, cfg: Config) void {
@@ -415,6 +455,7 @@ fn step(w: *ecs.World) void {
     const dt: f64 = w.dt;
     stepTweens(w, an, events, dt);
     if (dt > 0) stepPlayers(w, an, events, dt);
+    sprite_anim.stepAnimators(w, an, events, dt);
 }
 
 fn lessItem(_: void, a: Anim.Item, b: Anim.Item) bool {
@@ -422,7 +463,7 @@ fn lessItem(_: void, a: Anim.Item, b: Anim.Item) bool {
     return a.e.toBits() < b.e.toBits();
 }
 
-fn push(events: *AnimEvents, ev: Event) void {
+pub fn push(events: *AnimEvents, ev: Event) void {
     events.list.append(gpa, ev) catch @panic("oom");
 }
 

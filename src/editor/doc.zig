@@ -26,6 +26,7 @@ const host_mod = @import("host.zig");
 const context_mod = @import("context.zig");
 const sokol_time = @import("sokol").time;
 const transform = @import("../transform.zig");
+const sprite_anim = @import("../anim/sprite_anim.zig");
 
 const Allocator = std.mem.Allocator;
 const Entity = ecs.Entity;
@@ -1894,6 +1895,18 @@ pub const Doc = struct {
         d.reloadTimed(snap);
         d.mode = .playing;
         if (d.host.play) |f| f(d.host.ctx);
+    }
+
+    /// In edit mode, plays the sprite animators for `dt` more seconds on the sprites that the frame
+    /// being recorded draws. Pair it with `previewAnimatorsEnd` after the frame is recorded; the scene
+    /// and the saved file never hold a preview frame. Does nothing while the game runs.
+    pub fn previewAnimators(d: *Doc, dt: f64) void {
+        if (d.mode != .edit) return;
+        sprite_anim.previewBegin(d.world(), dt);
+    }
+
+    pub fn previewAnimatorsEnd(d: *Doc) void {
+        sprite_anim.previewEnd(d.world());
     }
 
     pub fn setPaused(d: *Doc, paused: bool) void {
