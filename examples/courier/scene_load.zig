@@ -306,7 +306,6 @@ pub fn format(path: []const u8) !void {
     const bytes0 = try scene.loader_dupeZ(alloc, text0);
     defer alloc.free(bytes0);
     if (scene.fileKind(alloc, bytes0) == .prefab) return formatPrefab(path, rel);
-    e.sokol.time.setup();
     var world = try ecs.World.init(alloc, .{ .threads = 0 });
     defer world.deinit();
     var disk: scene.DiskSource = .{ .root = e.fileio.project_dir };

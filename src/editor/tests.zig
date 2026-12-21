@@ -351,7 +351,6 @@ const Game = struct {
     }
 };
 
-var clock_ready = false;
 var disk_source: scene.DiskSource = .{ .root = "" };
 
 const Fixture = struct {
@@ -378,10 +377,6 @@ const Fixture = struct {
     }
 
     fn initWith(source: scene.Source) !Fixture {
-        if (!clock_ready) {
-            stm.setup();
-            clock_ready = true;
-        }
         const game = try alloc.create(Game);
         errdefer alloc.destroy(game);
         try game.init(source);

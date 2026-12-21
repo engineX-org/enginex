@@ -272,7 +272,6 @@ fn benchCharacters(alloc: std.mem.Allocator, comptime name: []const u8, threads:
 }
 
 pub fn main(init: std.process.Init) !void {
-    e.sokol.time.setup();
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     const out_path: []const u8 = if (args.len > 1) args[1] else "zig-out/bench/ecs.json";
     const alloc = fileio.alloc;

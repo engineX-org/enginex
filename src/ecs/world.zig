@@ -1,6 +1,7 @@
 //! The world: entities, archetypes, resources, systems and the worker pool.
 const std = @import("std");
 const cfg = @import("config.zig");
+const clock = @import("../clock.zig");
 const reg = @import("registry.zig");
 const prof = @import("prof.zig");
 const arch_mod = @import("archetype.zig");
@@ -79,6 +80,7 @@ pub const World = struct {
     iter_locks: std.atomic.Value(u32) = .init(0),
 
     pub fn init(alloc: std.mem.Allocator, config: Config) !World {
+        clock.ensure();
         const n_workers: u32 = config.threads orelse blk: {
             const cpus = std.Thread.getCpuCount() catch 1;
             break :blk @intCast(if (cpus > 1) cpus - 1 else 0);

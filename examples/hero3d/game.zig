@@ -683,7 +683,6 @@ pub fn canonical(gpa: std.mem.Allocator, rel: []const u8, bytes: [:0]const u8) !
             return err;
         };
     } else {
-        e.sokol.time.setup();
         var world = try ecs.World.init(gpa, .{ .threads = 0 });
         defer world.deinit();
         var loaded = scene.loadBytes(&world, &prefabs, rel, bytes, .{ .diag = &diag }) catch |err| {

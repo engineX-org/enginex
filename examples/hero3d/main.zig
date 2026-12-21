@@ -1228,7 +1228,6 @@ fn autopilotCheck(args: []const [:0]const u8) u8 {
 
 pub fn main(init_: std.process.Init) !void {
     const args = try init_.minimal.args.toSlice(init_.arena.allocator());
-    e.sokol.time.setup();
     const headless = hasFlag(args, "headless");
     gfx.headless = headless;
     selftest = hasFlag(args, "selftest");

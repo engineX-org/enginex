@@ -252,10 +252,6 @@ const Harness = struct {
     }
 
     fn initWith(text: []const u8, disk: bool) !*Harness {
-        if (!clock_ready) {
-            stm.setup();
-            clock_ready = true;
-        }
         const h = try alloc.create(Harness);
         errdefer alloc.destroy(h);
         ig.dpi_override = 1;
@@ -426,8 +422,6 @@ const Harness = struct {
         return null;
     }
 };
-
-var clock_ready = false;
 
 fn expectNear(want: f32, got: f32, eps: f32) !void {
     if (@abs(want - got) > eps) {
@@ -823,10 +817,6 @@ test "editor: the Game view asks for the same image whatever the Scene view over
 }
 
 test "editor: a 2D scene keeps the 2D Scene view" {
-    if (!clock_ready) {
-        stm.setup();
-        clock_ready = true;
-    }
     const reg2 = scene.Registry.init(.{ tr.Transform2D, tr.ChildOf });
     var stub: struct {
         world: ecs.World,

@@ -53,7 +53,6 @@ pub const Game = struct {
     loaded: scene.LoadResult,
 
     pub fn create(gpa: std.mem.Allocator, scene_text: ?[:0]const u8) !*Game {
-        e.sokol.time.setup();
         const g = try gpa.create(Game);
         errdefer gpa.destroy(g);
         g.gpa = gpa;

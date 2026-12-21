@@ -73,13 +73,7 @@ fn matrix(player_enemy: bool) L.Matrix {
     return mx;
 }
 
-var clock_ready = false;
-
 fn newWorld(threads: u32, mx: L.Matrix) !World {
-    if (!clock_ready) {
-        stm.setup();
-        clock_ready = true;
-    }
     var w = try World.init(alloc, .{ .threads = threads });
     physics.install(&w, .{ .layers = mx });
     return w;
