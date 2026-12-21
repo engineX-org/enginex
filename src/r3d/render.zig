@@ -344,11 +344,24 @@ var anim_dt: f32 = 1.0 / 60.0;
 
 fn animateFn(a: *Animator, mr: *const MeshRenderer, xf: ?*tr.Transform3D) void {
     if (mr.rt.asset == assets.invalid) return;
-    anim.update(a, &assets.get(mr.rt.asset).model, anim_dt, xf);
+    if (a.pal_tick != anim.palettes.epoch) return;
+    anim.update(a, &assets.get(mr.rt.asset).model, anim_dt, xf, anim.palettes.writable(a));
+}
+
+var assign_running: u32 = 0;
+
+fn assignFn(a: *Animator, mr: *const MeshRenderer) void {
+    if (mr.rt.asset == assets.invalid) return;
+    const sk = assets.get(mr.rt.asset).model.skeleton orelse return;
+    anim.palettes.assign(a, sk.joints, &assign_running);
 }
 
 fn animateSystem(w: *ecs.World) void {
     anim_dt = w.dt;
+    anim.palettes.begin();
+    assign_running = 0;
+    w.query(.{ *Animator, MeshRenderer }).each(assignFn);
+    anim.palettes.reserve(assign_running);
     w.query(.{ *Animator, MeshRenderer, ?*tr.Transform3D }).parEachMin(animateFn, 4);
 }
 
@@ -1255,15 +1268,14 @@ pub fn endTaa() void {
 
 const no_gen = std.math.maxInt(u32);
 const Pose = struct { cur: Mat4 = Mat4.identity, prev: Mat4 = Mat4.identity, stamp: u32 = 0, gen: u32 = no_gen };
-const PalPair = struct { cur: [anim.max_joints][12]f32, prev: [anim.max_joints][12]f32, stamp: u32, gen: u32 };
 var poses: std.ArrayList(Pose) = .empty;
-var palettes: std.AutoHashMapUnmanaged(u32, *PalPair) = .empty;
+var pal_last_frame: u32 = std.math.maxInt(u32);
+var pal_last_epoch: u32 = 0;
+var pal_prev_ok = false;
 
-/// Gives each entity drawn this frame the world matrix (and bone palette) it had the last frame it
-/// was drawn; an entity that was not drawn last frame gets its own. Another build of the same frame
-/// (an editor view) finds what the first one recorded.
 fn trackPoses(list: []EntityDraw) void {
     const now = taa.frame_no;
+    notePaletteFrame(now);
     for (list) |*e| {
         const id: usize = e.id;
         if (id >= poses.items.len) {
@@ -1279,38 +1291,24 @@ fn trackPoses(list: []EntityDraw) void {
             p.stamp = now;
         }
         e.prev_world = p.prev;
-        if (e.anim) |an| {
-            const gop = palettes.getOrPut(alloc, e.id) catch @panic("oom");
-            if (!gop.found_existing) gop.value_ptr.* = alloc.create(PalPair) catch @panic("oom");
-            const pp = gop.value_ptr.*;
-            if (!gop.found_existing or pp.gen != e.gen) pp.* = .{ .cur = an.palette, .prev = an.palette, .stamp = now -% 100, .gen = e.gen };
-            if (pp.stamp != now) {
-                pp.prev = if (pp.stamp +% 1 == now) pp.cur else an.palette;
-                pp.cur = an.palette;
-                pp.stamp = now;
-            }
-        }
-    }
-    if (now % 600 == 0) prunePalettes(now);
-}
-
-/// Drops the palettes of entities that have not been drawn for 600 frames.
-fn prunePalettes(now: u32) void {
-    var stale: [64]u32 = undefined;
-    var n: usize = 0;
-    var it = palettes.iterator();
-    while (it.next()) |kv| if (now -% kv.value_ptr.*.stamp > 600 and n < stale.len) {
-        stale[n] = kv.key_ptr.*;
-        n += 1;
-    };
-    for (stale[0..n]) |id| {
-        if (palettes.fetchRemove(id)) |kv| alloc.destroy(kv.value);
     }
 }
 
-fn prevPalette(id: u32, current: *const [anim.max_joints][12]f32) *const [anim.max_joints][12]f32 {
-    const pp = palettes.get(id) orelse return current;
-    return if (pp.stamp == taa.frame_no) &pp.prev else current;
+fn notePaletteFrame(now: u32) void {
+    if (pal_last_frame == now) return;
+    pal_prev_ok = pal_last_frame +% 1 == now and anim.palettes.epoch != pal_last_epoch;
+    pal_last_frame = now;
+    pal_last_epoch = anim.palettes.epoch;
+    anim.palettes.consume();
+}
+
+fn prevSkinUniform(an: *const Animator) sg.Range {
+    const rows = if (pal_prev_ok) anim.palettes.previous(an) else null;
+    return sg.asRange(std.mem.asBytes(anim.uniformRows(rows orelse anim.palettes.current(an))));
+}
+
+fn skinUniform(an: *const Animator) sg.Range {
+    return sg.asRange(std.mem.asBytes(anim.uniformRows(anim.palettes.current(an))));
 }
 
 // ------------------------------------------------------------------------------ GPU resources
@@ -1866,7 +1864,7 @@ fn drawDepthList(list: *const DrawList, vp: Mat4, cull: fxm.Cull, shadow_pass: b
         bind.index_buffer = mesh.ib;
         if (it.skinned) {
             bind.vertex_buffers[2] = mesh.skin_vb;
-            if (it.anim) |an| sg.applyUniforms(shd_depth.UB_sys_vs_skin, sg.asRange(std.mem.sliceAsBytes(&an.palette)));
+            if (it.anim) |an| sg.applyUniforms(shd_depth.UB_sys_vs_skin, skinUniform(an));
         }
         sg.applyBindings(bind);
         const rg = prim.range(it.lod);
@@ -2142,7 +2140,7 @@ fn drawOpaqueDepth(list: *const DrawList, vp: Mat4) void {
         bind.index_buffer = mesh.ib;
         if (it.skinned) {
             bind.vertex_buffers[2] = mesh.skin_vb;
-            if (it.anim) |an| sg.applyUniforms(shd_depth.UB_sys_vs_skin, sg.asRange(std.mem.sliceAsBytes(&an.palette)));
+            if (it.anim) |an| sg.applyUniforms(shd_depth.UB_sys_vs_skin, skinUniform(an));
         }
         sg.applyBindings(bind);
         const rg = prim.range(it.lod);
@@ -2347,7 +2345,7 @@ fn runMeshPass(plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2]*const DrawLi
         bind.index_buffer = mesh.ib;
         if (it.skinned) {
             bind.vertex_buffers[2] = mesh.skin_vb;
-            if (it.anim) |an| sg.applyUniforms(shd_pbr.UB_sys_vs_skin, sg.asRange(std.mem.sliceAsBytes(&an.palette)));
+            if (it.anim) |an| sg.applyUniforms(shd_pbr.UB_sys_vs_skin, skinUniform(an));
         }
         bind.views[shd_pbr.VIEW_base_tex] = prim.views[0];
         bind.views[shd_pbr.VIEW_normal_tex] = prim.views[1];
@@ -2448,9 +2446,8 @@ fn drawVelocity(list: *const DrawList, fmt: sg.PixelFormat, vsf: *const shd_velo
         if (it.skinned) {
             bind.vertex_buffers[2] = mesh.skin_vb;
             if (it.anim) |an| {
-                sg.applyUniforms(shd_velocity.UB_sys_vs_skin, sg.asRange(std.mem.sliceAsBytes(&an.palette)));
-                const prev_pal = if (prev) prevPalette(it.id, &an.palette) else &an.palette;
-                sg.applyUniforms(shd_velocity.UB_sys_vs_skin_prev, sg.asRange(std.mem.sliceAsBytes(prev_pal)));
+                sg.applyUniforms(shd_velocity.UB_sys_vs_skin, skinUniform(an));
+                sg.applyUniforms(shd_velocity.UB_sys_vs_skin_prev, if (prev) prevSkinUniform(an) else skinUniform(an));
             }
         }
         sg.applyBindings(bind);
@@ -2571,7 +2568,7 @@ fn runSsrPass(plan: *const pl.Plan, ss: pl.Scene3DStep, enabled: bool) void {
         bind.index_buffer = mesh.ib;
         if (it.skinned) {
             bind.vertex_buffers[2] = mesh.skin_vb;
-            if (it.anim) |an| sg.applyUniforms(shd_ssr.UB_sys_vs_skin, sg.asRange(std.mem.sliceAsBytes(&an.palette)));
+            if (it.anim) |an| sg.applyUniforms(shd_ssr.UB_sys_vs_skin, skinUniform(an));
         }
         bind.views[shd_ssr.VIEW_base_tex] = prim.views[0];
         bind.views[shd_ssr.VIEW_normal_tex] = prim.views[1];
@@ -2868,10 +2865,8 @@ pub fn shutdown() void {
     prev_inst_rows.deinit(alloc);
     prev_pool.deinit(alloc);
     poses.deinit(alloc);
-    var pit = palettes.valueIterator();
-    while (pit.next()) |pp| alloc.destroy(pp.*);
-    palettes.deinit(alloc);
-    palettes = .empty;
+    anim.palettes.deinit();
+    anim.palettes = .{};
     if (ents.len > 0) alloc.free(ents);
     ents = &.{};
     if (context_ents.len > 0) alloc.free(context_ents);

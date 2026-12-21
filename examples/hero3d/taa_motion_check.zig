@@ -10,6 +10,10 @@
 //!   each 16 x 16 block around the leaf is compared with the same block of the frame before. The largest step
 //!   of any block is printed for the walk and for the rest after it. The rest must not flicker: the largest
 //!   step stays within `rest_step_bound_levels` levels.
+//! - Ticks between frames: the swaying skinned leaf is photographed in the velocity view at the same point of its
+//!   cycle after one tick per frame and after two. The motion of its pixels, summed, must be about twice as long
+//!   with two ticks: the previous palette is the one the last frame drew, not the one of the tick before. The
+//!   ratio must stay within `ticks_ratio_bounds`.
 //! - Pose reuse: a skinned model and a cube are spawned, drawn for some frames and destroyed, and in the same
 //!   frame another one is spawned at another place. The world gives it the index of the one that went, so a
 //!   renderer that keys the last frame's pose by index takes the old model's pose for the new one. In that
@@ -36,6 +40,8 @@ const col_sk_png = "zig-out/taa_motion_skinned.png";
 const col_st_png = "zig-out/taa_motion_static.png";
 const vel_lf_png = "zig-out/taa_motion_vel_leaf_pose.png";
 const col_lf_png = "zig-out/taa_motion_leaf_pose.png";
+const sway1_png = "zig-out/taa_motion_sway_1tick.png";
+const sway2_png = "zig-out/taa_motion_sway_2ticks.png";
 
 const home = Vec3.v(3.5, 3.2, 0);
 const start = Vec3.v(-3.0, 3.2, 0);
@@ -54,6 +60,11 @@ const leaf_spot = Vec3.v(0.0, 1.5, 0);
 const cube_a = Vec3.v(-1.0, 1.0, 0);
 const cube_b = Vec3.v(1.2, 1.0, 0);
 
+const sway_k1: u32 = 28;
+const sway_k2: u32 = 36;
+const sway_time: f32 = 0.5;
+const sway_velocity_scale: f32 = 40;
+const ticks_ratio_bounds = [2]f32{ 1.6, 2.4 };
 const smear_channel_levels: i32 = 30;
 const rest_step_bound_levels: f32 = 2.5;
 const still_bound_screen_widths: f32 = 0.001;
@@ -70,7 +81,7 @@ pub const Check = struct {
 
     /// Call once per tick, before the game's own: the world the next frame draws. Edits made after the frame is
     /// built (in `step`) would show one frame late, and a destroyed model would still be in that frame's draw list.
-    pub fn tick(self: *Check, sim: *game.Sim, frames: u32) void {
+    pub fn tick(self: *Check, sim: *game.Sim, frames: u32, dt: f32) void {
         if (self.t0 == 0) return;
         const k = frames + 1 - self.t0;
         if (k >= walk_at and k < walk_at + frames_total) {
@@ -86,6 +97,7 @@ pub const Check = struct {
             else => {},
         }
         if (k >= pose_at) self.poseWorld(sim, k - pose_at);
+        swayTicks(sim, k, dt);
     }
 
     /// Call once per rendered frame. Returns the exit code when done.
@@ -110,6 +122,12 @@ pub const Check = struct {
             20 => taa.setPass("velocity_view", true),
             21 => gfx.requestScreenshot(vel_leaf_png),
             22 => taa.setPass("velocity_view", false),
+            sway_k1 - 2 => setParam("materials/velocity_view.material", "scale", sway_velocity_scale),
+            sway_k1 - 1, sway_k2 - 1 => taa.setPass("velocity_view", true),
+            sway_k2 + 2 => setParam("materials/velocity_view.material", "scale", velocity_scale),
+            sway_k1 => gfx.requestScreenshot(sway1_png),
+            sway_k2 => gfx.requestScreenshot(sway2_png),
+            sway_k1 + 1, sway_k2 + 1 => taa.setPass("velocity_view", false),
             40 => gfx.requestScreenshot(ref_png),
             else => {},
         }
@@ -244,6 +262,7 @@ pub const Check = struct {
         if (rest_step > rest_step_bound_levels) self.fail("a 16 x 16 block of the resting leaf's picture flickers by {d:.2} levels, wanted at most {d:.1}", .{ rest_step, rest_step_bound_levels });
 
         self.swaying(ref, vp);
+        self.ticksBetweenFrames(ref, vp);
         self.rising(ref, vp);
         self.pose(ref, vp, vel_sk_png, col_sk_png, spot_b.add(Vec3.v(0, 0.9, 0)), "skinned model");
         self.pose(ref, vp, vel_st_png, col_st_png, cube_b, "cube");
@@ -272,6 +291,39 @@ pub const Check = struct {
         }
         std.debug.print("hero3d: taa motion check: the masked skinned leaf swaying: {d} pixels of its region move in the velocity view (at least {d} wanted)\n", .{ moving, sway_pixels });
         if (moving < sway_pixels) self.fail("only {d} pixels of the swaying masked skinned leaf show motion in the velocity view, wanted at least {d}", .{ moving, sway_pixels });
+    }
+
+    fn ticksBetweenFrames(self: *Check, ref: gfx.Rgba, vp: m3.Mat4) void {
+        const one = self.swayMotion(ref, vp, sway1_png) orelse return;
+        const two = self.swayMotion(ref, vp, sway2_png) orelse return;
+        const ratio = if (one > 0) two / one else 0;
+        std.debug.print("hero3d: taa motion check: the swaying skinned leaf, summed motion in the velocity view: {d:.0} with one tick per frame, {d:.0} with two, ratio {d:.2} (wanted {d:.1} to {d:.1})\n", .{ one, two, ratio, ticks_ratio_bounds[0], ticks_ratio_bounds[1] });
+        if (one < 1) return self.fail("the swaying skinned leaf shows no motion with one tick per frame", .{});
+        if (ratio < ticks_ratio_bounds[0] or ratio > ticks_ratio_bounds[1]) self.fail("with two ticks per frame the motion of the swaying skinned leaf is {d:.2} times the motion with one, wanted {d:.1} to {d:.1}", .{ ratio, ticks_ratio_bounds[0], ticks_ratio_bounds[1] });
+    }
+
+    fn swayMotion(self: *Check, ref: gfx.Rgba, vp: m3.Mat4, path: [:0]const u8) ?f32 {
+        const vel = gfx.readImageFile(path) orelse {
+            self.fail("cannot read {s}", .{path});
+            return null;
+        };
+        defer vel.deinit();
+        const lo = taa.pixelOf(vp, skinned_leaf.add(Vec3.v(-1.2, 1.2, 0)), ref);
+        const hi = taa.pixelOf(vp, skinned_leaf.add(Vec3.v(1.2, -1.2, 0)), ref);
+        var sum: f32 = 0;
+        var y: i32 = lo[1];
+        while (y < hi[1]) : (y += 1) {
+            var x: i32 = lo[0];
+            while (x < hi[0]) : (x += 1) {
+                const ux: usize = @intCast(std.math.clamp(x, 0, @as(i32, @intCast(vel.w)) - 1));
+                const uy: usize = @intCast(std.math.clamp(y, 0, @as(i32, @intCast(vel.h)) - 1));
+                const o = (uy * vel.w + ux) * 4;
+                const dx = @abs(@as(i32, vel.px[o]) * 2 - 255);
+                const dy = @abs(@as(i32, vel.px[o + 1]) * 2 - 255);
+                sum += @floatFromInt(@max(dx, 1) - 1 + @max(dy, 1) - 1);
+            }
+        }
+        return sum;
     }
 
     fn rising(self: *Check, ref: gfx.Rgba, vp: m3.Mat4) void {
@@ -325,6 +377,19 @@ pub const Check = struct {
         return 1;
     }
 };
+
+fn swayTicks(sim: *game.Sim, k: u32, dt: f32) void {
+    const two = k + 3 >= sway_k2 and k <= sway_k2 + 1;
+    const one = k + 3 >= sway_k1 and k <= sway_k1 + 1;
+    if (!one and !two) return;
+    const ent = game.byName(&sim.world, "leaf skinned") orelse return;
+    const an = sim.world.get(r3d.Animator, ent) orelse return;
+    const n: f32 = if (two) 2 else 1;
+    const ks: f32 = @floatFromInt(if (two) sway_k2 else sway_k1);
+    const after = sway_time + (@as(f32, @floatFromInt(k)) - ks) * n * dt;
+    an.cur.time = after - n * dt;
+    if (two) sim.world.update(dt);
+}
 
 fn place(sim: *game.Sim, at: Vec3) void {
     const ent = game.byName(&sim.world, "leaf") orelse return;
