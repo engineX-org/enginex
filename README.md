@@ -2287,7 +2287,8 @@ props, 86 point and spot lights, a sun with cascaded shadows, spot shadows and p
   transform and loads their models, and `camera3d.viewForRender` places the cameras on the first call, so a
   frame that comes before the first tick is complete.
 - `r3d.collider` makes physics shapes from models: `ModelCollider` (hull, mesh or box, in scene files) and
-  `shapeFor`.
+  `shapeFor`. A scene saves the built `Collider3D` with a mesh id that only its own world knows, so every world
+  that loads the scene builds the collider again.
 - GPU time: on macOS the sum of `GPUEndTime - GPUStartTime` of the command buffers sokol commits (a hook on the queue class, no sokol patch), so display waiting is not counted; `GL_TIME_ELAPSED` queries on Linux GL; timestamp queries on Linux Vulkan (`gpu_ms` in bench reports). Apple GPUs change their clock with load, so repeat runs and compare medians.
 
 Limits: animation steps at the 60 Hz tick, only graph output 0 renders in 3D,
@@ -3968,7 +3969,8 @@ The API mirrors 2D physics: `Body3D` (static, kinematic, dynamic,
 character), `Collider3D` (box, sphere, capsule, cylinder, convex hull, mesh
 from `physics3d.addMesh`), layers through `physics3d.Layers(Layer)`, sensors
 and collision events with the same script hooks, and the queries `raycast`,
-`shapeCast`, `overlap`, `cameraProbe` and `teleport`. The character kind uses
+`shapeCast`, `overlap`, `cameraProbe` and `teleport`. `unbuiltShapes` counts the bodies whose
+shape Jolt could not build (each logs a warning); a healthy world has none. The character kind uses
 Jolt's CharacterVirtual: slopes up to `max_slope_deg`, stairs up to
 `step_height`, and ground state in `CharacterState3D`.
 

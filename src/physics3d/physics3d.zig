@@ -197,6 +197,17 @@ pub fn addMesh(w: *ecs.World, vertices: []const Vec3, indices: []const u32) Mesh
     return physics(w).addMesh(vertices, indices);
 }
 
+/// How many bodies Jolt could not build a shape for (the ones that logged the "cannot build" warning).
+/// Zero for a healthy world.
+pub fn unbuiltShapes(w: *ecs.World) u32 {
+    var n: u32 = 0;
+    var it = w.query(.{Body3D}).chunks();
+    while (it.next()) |ch| {
+        for (ch.slice(Body3D)) |b| n += @intFromBool(b.rt.failed);
+    }
+    return n;
+}
+
 /// The closest collider the segment `from -> to` crosses, among the layers in `mask`.
 pub fn raycast(w: *ecs.World, from: Vec3, to: Vec3, mask: LayerMask, opt: QueryOptions) ?Hit {
     return physics(w).raycast(from, to, mask, opt);

@@ -42,6 +42,8 @@ pub fn ModelCollider(comptime Layer: type) type {
     };
 }
 
+const Built = struct { done: bool = true };
+
 const Key = struct { source: []const u8, mode: Mode, sx: i32, sy: i32, sz: i32 };
 
 /// Meshes made so far, so ten boulders of one size share one physics mesh.
@@ -115,7 +117,7 @@ pub fn install(w: *ecs.World, comptime Layer: type) void {
         fn resolve(world: *ecs.World) void {
             var todo: std.ArrayList(ecs.Entity) = .empty;
             defer todo.deinit(alloc);
-            var it = world.query(.{ MC, ecs.Without(Collider) }).chunks();
+            var it = world.query(.{ MC, ecs.Without(Built) }).chunks();
             while (it.next()) |ch| {
                 for (ch.entities()) |e| todo.append(alloc, e) catch return;
             }
@@ -131,7 +133,9 @@ pub fn install(w: *ecs.World, comptime Layer: type) void {
                     cmd.remove(e, MC);
                     continue;
                 };
-                cmd.add(e, Collider{ .shape = made.shape, .offset = made.offset, .layer = mc.layer, .is_trigger = mc.is_trigger, .friction = mc.friction });
+                const col: Collider = .{ .shape = made.shape, .offset = made.offset, .layer = mc.layer, .is_trigger = mc.is_trigger, .friction = mc.friction };
+                if (world.get(Collider, e)) |old| old.* = col else cmd.add(e, col);
+                cmd.add(e, Built{});
                 if (!world.has(p3.Body3D, e)) cmd.add(e, p3.Body3D{ .kind = .static });
             }
         }
