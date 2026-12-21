@@ -1,13 +1,15 @@
 //! anim3d: a rigged character walking, running and jumping on a flat ground, moved by an animation graph.
-//! It is the example to read for how a game uses `enginex.anim.graph`: `game.zig` is the game, this file
-//! is the window, the camera view and the overlay.
+//! It is the example to read for how a game uses `enginex.anim.graph`: `game.zig` is the game and
+//! `scenes/main.scene` its world, this file is the window, the camera view, the overlay and the editor.
 //!
 //!   zig build anim3d -- [--assets=<folder>] [--shot=/abs/file.png] [--shot-tick=<n>] [--demo]
+//!   zig build anim3d -- --editor           open the scene editor (Debug builds)
+//!   zig build anim3d -- --scene-fmt=<file> rewrite a scene as the editor saves it
 //!
-//! Keys: WASD or arrows move (Shift runs), Space jumps, F waves, Q and E turn the camera, Tab captures
-//! the mouse to turn it, Esc quits. Gamepad: left stick moves (a half tilt walks, a full one runs), A
-//! jumps, X or Y waves, right stick turns the camera, RT or B runs.
-//! `--demo` plays a scripted walk, run, jump and wave instead of reading the controls.
+//! Keys: WASD or arrows move (Shift runs), Space jumps, F makes the gesture, Q and E turn the camera, Tab
+//! captures the mouse to turn it, Esc quits. Gamepad: left stick moves (a half tilt walks, a full one
+//! runs), A jumps, X or Y makes the gesture, right stick turns the camera, RT or B runs.
+//! `--demo` plays a scripted walk, run, jump and gesture instead of reading the controls.
 const std = @import("std");
 const e = @import("enginex");
 const game_mod = @import("game.zig");
@@ -25,8 +27,26 @@ var shot_path: ?[:0]const u8 = null;
 var shot_tick: u32 = 200;
 var shot_frame_at: u32 = 0;
 var demo = false;
+var in_editor = false;
 var ticks: u32 = 0;
 var frames: u32 = 0;
+
+const EditorHost = struct {
+    pub fn editorWorld(_: *EditorHost) *e.ecs.World {
+        return &game.world;
+    }
+
+    pub fn editorScene(_: *EditorHost) e.editor.SceneRefs {
+        return .{ .prefabs = &game.prefabs, .loaded = &game.loaded };
+    }
+
+    pub fn editorReload(_: *EditorHost, bytes: []const u8) void {
+        const copy = e.fileio.alloc.dupeSentinel(u8, bytes, 0) catch @panic("oom");
+        defer e.fileio.alloc.free(copy);
+        game.destroy();
+        game = Game.create(e.fileio.alloc, null, copy) catch @panic("the editor handed over a scene that does not load");
+    }
+};
 
 fn init(_: *anyopaque) void {
     font = .{ .font = text.loadFontUpTo("fonts/Cormorant.ttf", 126) };
@@ -39,20 +59,22 @@ fn shutdown(_: *anyopaque) void {
 
 fn demoControls(t: u32) game_mod.Controls {
     var ctl: game_mod.Controls = .{};
-    if (t >= 20 and t < 140) ctl.move = .{ .z = -0.5 };
-    if (t >= 140 and t < 330) ctl.move = .{ .z = -1 };
-    ctl.jump = t == 200;
-    ctl.wave = t == 290;
+    if (t >= 20 and t < 180) ctl.move = .{ .z = -game_mod.walk_speed / game_mod.run_speed };
+    if (t >= 180 and t < 420) ctl.move = .{ .z = -1 };
+    ctl.jump = t == 280;
+    ctl.gesture = t == 450;
     return ctl;
 }
 
 fn tick(_: *anyopaque, dt: f32, _: f32) void {
     ticks += 1;
+    if (!game.playable()) return;
     if (game.map.justPressed(.quit)) e.app.requestQuit(0);
-    if (game.map.justPressed(.lock_mouse) and !gfx.headless) {
+    if (game.map.justPressed(.lock_mouse) and !gfx.headless and !in_editor) {
         game.mouse_locked = !game.mouse_locked;
         e.input.lockMouse(game.mouse_locked);
     }
+    if (demo and ticks == 440) game.orbit().yaw = std.math.pi;
     game.tick(dt, if (demo) demoControls(ticks) else null);
 }
 
@@ -82,15 +104,16 @@ fn drawOverlay(cv: *gfx.Canvas) void {
         _ = text.drawLine(cv, small, m.v2(400, y), std.fmt.bufPrint(&buf, "{d:.2}", .{w}) catch "", null);
         y += 26;
     }
-    _ = text.drawLine(cv, small, m.v2(18, y + 6), std.fmt.bufPrint(&buf, "waves {d}", .{game.swings}) catch "", null);
-    _ = text.drawLine(cv, small, m.v2(18, gfx.view_h - 58), "WASD move  Shift run  Space jump  F wave  Q/E camera  Tab mouse", null);
-    _ = text.drawLine(cv, small, m.v2(18, gfx.view_h - 32), "Gamepad: left stick move (half walks, full runs)  RT/B run  A jump  X/Y wave  right stick camera", null);
+    _ = text.drawLine(cv, small, m.v2(18, y + 6), std.fmt.bufPrint(&buf, "gestures {d}", .{game.gestures}) catch "", null);
+    _ = text.drawLine(cv, small, m.v2(18, gfx.view_h - 58), "WASD move  Shift run  Space jump  F gesture  Q/E camera  Tab mouse", null);
+    _ = text.drawLine(cv, small, m.v2(18, gfx.view_h - 32), "Gamepad: left stick move (half walks, full runs)  RT/B run  A jump  X/Y gesture  right stick camera", null);
 }
 
 fn render(_: *anyopaque, alpha: f32, _: f32) void {
     frames += 1;
     const view = c3.viewForRender(&game.world, alpha);
     r3d.beginFrame(&game.world, view, alpha);
+    if (!game.playable()) return;
     drawOverlay(gfx.layer("hud"));
     if (shot_path) |p| {
         if (shot_frame_at == 0 and ticks >= shot_tick and frames > 2) {
@@ -119,13 +142,22 @@ pub fn main(init_: std.process.Init) !void {
         std.debug.print("anim3d: cannot find the assets (pass --assets=<dir>)\n", .{});
         std.process.exit(2);
     }
+    if (argValue(args, "scene-fmt")) |path| {
+        game_mod.format(e.fileio.alloc, path) catch |err| {
+            std.debug.print("anim3d: cannot format {s}: {s}\n", .{ path, @errorName(err) });
+            std.process.exit(1);
+        };
+        std.process.exit(0);
+    }
     shot_path = argValue(args, "shot");
     if (argValue(args, "shot-tick")) |v| shot_tick = std.fmt.parseInt(u32, v, 10) catch shot_tick;
     demo = hasFlag(args, "demo");
 
-    game = try Game.create(e.fileio.alloc, null);
+    in_editor = hasFlag(args, "editor");
+    game = try Game.create(e.fileio.alloc, null, null);
     var dummy: u8 = 0;
-    const code = e.app.run(.{ .ctx = &dummy, .init = init, .tick = tick, .render = render, .shutdown = shutdown }, .{
+    const app_game: e.app.Game = .{ .ctx = &dummy, .init = init, .tick = tick, .render = render, .shutdown = shutdown };
+    const config: e.app.Config = .{
         .title = "anim3d",
         .app_name = "Anim3D",
         .audio = false,
@@ -145,8 +177,24 @@ pub fn main(init_: std.process.Init) !void {
             },
             .path = e.fileio.project_dir ++ "/anim3d.zon",
         },
-    });
-    std.process.exit(code);
+    };
+    if (comptime e.build_options.editor) {
+        if (in_editor) {
+            var host: EditorHost = .{};
+            std.process.exit(e.editor.run(app_game, config, .{
+                .host = e.editor.Host.from(EditorHost, &host),
+                .scene_path = game_mod.scene_name,
+                .source_dir = e.fileio.project_dir,
+                .new_entity_components = &.{"Transform3D"},
+                .grid = 1,
+                .asset_exists = e.fileio.assetExists,
+            }));
+        }
+    } else if (in_editor) {
+        std.debug.print("anim3d: this build has no editor (build with -Deditor=true)\n", .{});
+        std.process.exit(2);
+    }
+    std.process.exit(e.app.run(app_game, config));
 }
 
 test {

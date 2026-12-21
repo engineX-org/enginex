@@ -2403,7 +2403,7 @@ for (world.resource(anim.AnimEvents).?.all()) |ev| if (ev.kind == .graph_event) 
 The file is ZON read like a `.timeline`. Every node has a stable `id`, a `pos`, an optional `comment` and `group`,
 and refers to other nodes by id, so a node editor can load and save it and a save keeps all of it. Node kinds:
 `clip` (with `events` at normalised times and a `sync` group), `blend1d`, `blend2d`, `state`, `machine`, `layer`,
-`output` and `pose_source`. `examples/hero3d/anim/hero.animgraph` and `examples/anim3d/anim/hero.animgraph` are
+`output` and `pose_source`. `examples/hero3d/anim/hero.animgraph` and `examples/anim3d/anim/character.animgraph` are
 examples; the format and the rules are in the header of `src/anim/graph.zig`.
 
 - State machines. A state's motion is any node, so a machine inside a state makes them hierarchical. A machine has
@@ -3893,6 +3893,7 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-hero3d-anim` | A door tween and a light timeline on a hero3d world: events on their ticks, the same numbers with 0 and all workers. |
 | `test-hero3d-animgraph` | An animation graph on hero3d's hero model: states and blend weights on given ticks, a trigger, an exit time, events, a masked layer, and the same state hashes with 0 and all workers and across a scene reload. |
 | `test-anim3d` | The anim3d example headless: scripted keyboard and gamepad input, then the states and blend weights of its graph on given ticks. No window or GPU. |
+| `test-anim3d-editor` | Opens anim3d in the editor with `ENGINEX_EDITOR_CHECK=1`: the scene loads with the character and its `AnimGraph`, the Scene view draws it (the view must change when every entity is deleted, then undone), a save round-trips and the scene file ends byte-identical. Needs a window and a GPU. |
 | `test-hero3d-golden` | hero3d autopilot hashes against pinned values. |
 | `test-hero3d-render` | Point light shadows in screenshots. Needs a window and a GPU. |
 | `test-hero3d-shadow` | The sun's cascaded shadows and a spot light's shadow in screenshots: the ground in a plank's shadow is darker with shadows on than off, a patch beside it is not. Needs a window and a GPU. |

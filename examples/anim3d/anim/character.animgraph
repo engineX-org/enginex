@@ -1,0 +1,42 @@
+.{
+    .version = 1,
+    .params = .{
+        .{ .name = "speed" },
+        .{ .name = "jump", .kind = .trigger },
+        .{ .name = "grounded", .kind = .bool, .default = 1 },
+        .{ .name = "upper" },
+    },
+    .masks = .{
+        .{ .name = "upper", .joints = .{"spine_01"} },
+    },
+    .nodes = .{
+        .{ .id = 1, .pos = .{ 0, 0 }, .kind = .{ .clip = .{ .clip = "Idle_Loop" } } },
+        .{ .id = 2, .pos = .{ 0, 70 }, .comment = "the clip covers 1.0 m/s", .kind = .{ .clip = .{ .clip = "Walk_Loop", .sync = "loco" } } },
+        .{ .id = 3, .pos = .{ 0, 140 }, .comment = "the clip covers 5.4 m/s", .kind = .{ .clip = .{ .clip = "Jog_Fwd_Loop", .sync = "loco" } } },
+        .{ .id = 4, .pos = .{ 200, 70 }, .group = "locomotion", .kind = .{ .blend1d = .{ .param = "speed", .entries = .{
+            .{ .node = 1, .at = 0 },
+            .{ .node = 2, .at = 1.0 },
+            .{ .node = 3, .at = 5.4 },
+        } } } },
+        .{ .id = 5, .pos = .{ 400, 70 }, .group = "locomotion", .kind = .{ .state = .{ .name = "ground", .motion = 4 } } },
+        .{ .id = 6, .pos = .{ 200, 220 }, .kind = .{ .clip = .{ .clip = "Jump_Start", .speed = 2.5, .loop = false } } },
+        .{ .id = 7, .pos = .{ 400, 220 }, .kind = .{ .state = .{ .name = "jump_start", .motion = 6 } } },
+        .{ .id = 8, .pos = .{ 200, 290 }, .kind = .{ .clip = .{ .clip = "Jump_Loop" } } },
+        .{ .id = 9, .pos = .{ 400, 290 }, .kind = .{ .state = .{ .name = "jump_air", .motion = 8 } } },
+        .{ .id = 10, .pos = .{ 200, 360 }, .kind = .{ .clip = .{ .clip = "Jump_Land", .speed = 1.5, .loop = false } } },
+        .{ .id = 11, .pos = .{ 400, 360 }, .kind = .{ .state = .{ .name = "jump_land", .motion = 10 } } },
+        .{ .id = 12, .pos = .{ 600, 200 }, .kind = .{ .machine = .{ .entry = 5, .states = .{ 5, 7, 9, 11 }, .transitions = .{
+            .{ .from = 5, .to = 7, .duration = 0.08, .conditions = .{.{ .param = "jump", .op = .fired }} },
+            .{ .from = 7, .to = 11, .duration = 0.1, .priority = 1, .conditions = .{.{ .param = "grounded", .op = .is_true }} },
+            .{ .from = 7, .to = 9, .duration = 0.1, .exit_time = 0.95 },
+            .{ .from = 9, .to = 11, .duration = 0.1, .conditions = .{.{ .param = "grounded", .op = .is_true }} },
+            .{ .from = 11, .to = 7, .duration = 0.08, .priority = 1, .conditions = .{.{ .param = "jump", .op = .fired }} },
+            .{ .from = 11, .to = 5, .duration = 0.2, .exit_time = 0.8 },
+        } } } },
+        .{ .id = 13, .pos = .{ 800, 200 }, .kind = .{ .layer = .{ .input = 12 } } },
+        .{ .id = 14, .pos = .{ 600, 400 }, .kind = .{ .clip = .{ .clip = "Interact", .loop = false, .events = .{.{ .t = 0.5, .name = "gesture" }} } } },
+        .{ .id = 15, .pos = .{ 800, 400 }, .kind = .{ .layer = .{ .input = 14, .weight_param = "upper", .mask = "upper" } } },
+        .{ .id = 16, .pos = .{ 1000, 300 }, .kind = .{ .output = .{ .layers = .{ 13, 15 } } } },
+    },
+    .output = 16,
+}

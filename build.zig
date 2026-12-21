@@ -26,7 +26,7 @@ const examples = struct {
     const courier: Example = .{ .name = "courier", .dir = "courier", .profile = .@"2d" };
     const boids: Example = .{ .name = "boids", .dir = "boids", .profile = .@"2d" };
     const hero3d: Example = .{ .name = "hero3d", .dir = "hero3d", .profile = .both };
-    const anim3d: Example = .{ .name = "anim3d", .dir = "anim3d", .profile = .@"3d", .assets_dir = "examples/hero3d/assets" };
+    const anim3d: Example = .{ .name = "anim3d", .dir = "anim3d", .profile = .@"3d" };
     const physics3d: Example = .{ .name = "physics3d", .dir = "physics3d", .profile = .@"3d", .assets = false };
     const split_demo: Example = .{ .name = "split-demo", .dir = "split_demo", .profile = .@"2d", .assets = false };
     const lights2d: Example = .{ .name = "lights2d", .dir = "lights2d", .profile = .@"2d", .assets = false };
@@ -524,14 +524,24 @@ pub fn build(b: *std.Build) !void {
         test_hero3d_animgraph.dependOn(&r.step);
     }
 
-    // anim3d (examples/anim3d): a rigged character driven by an animation graph. It uses the assets of hero3d.
-    //   zig build anim3d -- [--shot=/abs/file.png] [--shot-tick=<n>] [--demo]
+    // anim3d (examples/anim3d): a rigged character driven by an animation graph.
+    //   zig build anim3d -- [--shot=/abs/file.png] [--shot-tick=<n>] [--demo] [--editor]
     const anim3d = addExample(b, examples.anim3d, target, optimize, .{});
     b.installArtifact(anim3d.exe);
     b.step("anim3d", "Run the animation graph example (window)").dependOn(anim3d.run_step);
     const test_anim3d = b.step("test-anim3d", "Headless check of anim3d: scripted keyboard and gamepad input, graph states and blend weights (no window or GPU)");
     test_anim3d.dependOn(anim3d.test_step);
     test_step.dependOn(anim3d.test_step);
+    const test_anim3d_editor = b.step("test-anim3d-editor", "Open anim3d in the editor: the scene loads, the Scene view draws the character, a save round-trips (needs a window and a GPU)");
+    if (opt_editor) {
+        const r = b.addRunArtifact(anim3d.exe);
+        r.setCwd(b.path("."));
+        r.addArg("--editor");
+        r.setEnvironmentVariable("ENGINEX_EDITOR_CHECK", "1");
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_anim3d_editor.dependOn(&r.step);
+    }
 
     // Needs a window and a GPU, so it is not part of `test`: point light shadows darken the ground in
     // screenshots taken with them on and off.

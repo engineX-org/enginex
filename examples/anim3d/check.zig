@@ -79,27 +79,34 @@ fn script(g: *Game, hashes: *std.ArrayList(u64)) !void {
     g.tick(dt, null);
     input.endTick();
     key(.SPACE, false);
-    try near(1.0 / 60.0 / 0.08, g.clipWeight(game_mod.clip_jump));
+    try near(1.0 / 60.0 / 0.08, g.clipWeight(game_mod.clip_jump_start));
     try testing.expect(!g.animGraph().isSet(g.compiled().param("jump").?));
     run(g, 10);
-    try testing.expectEqualStrings("jump", path(g, &buf));
-    try near(1, g.clipWeight(game_mod.clip_jump));
+    try testing.expectEqualStrings("jump_start", path(g, &buf));
+    try near(1, g.clipWeight(game_mod.clip_jump_start));
     try testing.expect(g.walker().y > 0.3);
     try hashes.append(testing.allocator, hashOf(g));
+    run(g, 30);
+    try testing.expectEqualStrings("jump_air", path(g, &buf));
+    try near(1, g.clipWeight(game_mod.clip_jump_air));
+    run(g, 20);
+    try testing.expectEqualStrings("jump_land", path(g, &buf));
+    try testing.expectEqual(@as(f32, 0), g.walker().y);
+    run(g, 5);
+    try near(1, g.clipWeight(game_mod.clip_jump_land));
     run(g, 60);
     try testing.expectEqualStrings("ground", path(g, &buf));
-    try testing.expectEqual(@as(f32, 0), g.walker().y);
     try near(1, g.clipWeight(game_mod.clip_idle));
 
-    const swings = g.swings;
+    const gestures = g.gestures;
     key(.F, true);
     run(g, 1);
     key(.F, false);
     run(g, 15);
-    try near(1, g.clipWeight(game_mod.clip_wave));
-    run(g, 40);
-    try testing.expectEqual(swings + 1, g.swings);
-    try near(0, g.clipWeight(game_mod.clip_wave));
+    try near(1, g.clipWeight(game_mod.clip_gesture));
+    run(g, 120);
+    try testing.expectEqual(gestures + 1, g.gestures);
+    try near(0, g.clipWeight(game_mod.clip_gesture));
 
     pad(0, .{ 0.56, 0, 0, 0, 0, 0 });
     run(g, 40);
@@ -128,15 +135,16 @@ fn script(g: *Game, hashes: *std.ArrayList(u64)) !void {
     run(g, 1);
     pad(0, @splat(0));
     run(g, 10);
-    try testing.expectEqualStrings("jump", path(g, &buf));
-    run(g, 60);
+    try testing.expectEqualStrings("jump_start", path(g, &buf));
+    run(g, 120);
+    try testing.expectEqualStrings("ground", path(g, &buf));
 
     pad(Pad.x, @splat(0));
     run(g, 1);
     pad(0, @splat(0));
     run(g, 16);
-    try near(1, g.clipWeight(game_mod.clip_wave));
-    run(g, 40);
+    try near(1, g.clipWeight(game_mod.clip_gesture));
+    run(g, 120);
 
     pad(0, .{ 0.4, 0, 0, 0, 0, 0 });
     run(g, 30);
@@ -164,8 +172,8 @@ fn hashOf(g: *Game) u64 {
 }
 
 fn once(workers: ?u32, hashes: *std.ArrayList(u64)) !void {
-    const g = try Game.create(e.fileio.alloc, workers);
-    defer g.destroy(e.fileio.alloc);
+    const g = try Game.create(e.fileio.alloc, workers, null);
+    defer g.destroy();
     try script(g, hashes);
 }
 
@@ -178,4 +186,15 @@ test "anim3d: scripted keyboard and gamepad input gives the states and blend wei
     defer b.deinit(testing.allocator);
     try once(null, &b);
     try testing.expectEqualSlices(u64, a.items, b.items);
+}
+
+test "anim3d: the scene has the character and the camera and is in the form the editor saves" {
+    try setup();
+    const g = try Game.create(e.fileio.alloc, 0, null);
+    defer g.destroy();
+    try testing.expect(g.playable());
+    try testing.expectEqual(@as(usize, 5), g.loaded.entities.len);
+    const out = try game_mod.canonical(testing.allocator, game_mod.embedded_scene);
+    defer testing.allocator.free(out);
+    try testing.expectEqualStrings(game_mod.embedded_scene, out);
 }
