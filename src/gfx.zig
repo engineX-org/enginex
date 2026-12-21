@@ -36,8 +36,8 @@ const profile = @import("profile.zig");
 const r3d_render = if (profile.has3d) @import("r3d/render.zig") else @import("no3d.zig");
 const fsr2 = if (profile.has3d) @import("r3d/fsr2.zig") else @import("no3d.zig").fsr2;
 const shd_resample = if (profile.has3d) @import("shd_resample") else struct {};
-const shd_smaa = if (profile.has3d) @import("shd_smaa") else struct {};
-const smaa = if (profile.has3d) @import("smaa.zig") else @import("no3d.zig").smaa;
+const shd_smaa = if (profile.has_smaa) @import("shd_smaa") else struct {};
+const smaa = if (profile.has_smaa) @import("smaa.zig") else @import("no3d.zig").smaa;
 pub const View3D = if (profile.has3d) @import("r3d/camera3d.zig").View3D else struct {};
 const fxm = rg.effects;
 const pl = rg.plan;
@@ -1524,7 +1524,9 @@ fn loadGraph(src: GraphSource) bool {
 
 /// Loads and checks the graph without a GPU (headless runs). Returns false after printing why not.
 pub fn initHeadless(src: GraphSource) bool {
-    return loadGraph(src);
+    if (!loadGraph(src)) return false;
+    if (host) |*h| for (h.plan.warnings) |wmsg| std.debug.print("gfx: warning: {s}\n", .{wmsg});
+    return true;
 }
 
 // ----------------------------------------------------------------------------- frame state
@@ -2747,7 +2749,7 @@ fn drawEffectFullscreen(effect: u16, pass: *const pl.PassInfo, inputs: []const p
         .linear => if (ed.sampler.wrap == .repeat) smp_repeat else smp_clamp,
         .nearest => if (ed.sampler.wrap == .repeat) smp_nearest_repeat else smp_nearest,
     };
-    if (comptime profile.has3d) {
+    if (comptime profile.has_smaa) {
         if (ed.smaa) bind.samplers[shd_smaa.SMP_smp_pt] = smp_nearest;
     }
     sg.applyBindings(bind);
@@ -2757,7 +2759,7 @@ fn drawEffectFullscreen(effect: u16, pass: *const pl.PassInfo, inputs: []const p
 /// The first two passes of an SMAA step: the edges of its `src` input, then the blending weights from
 /// the edges and the lookup textures, into the images of `set`. Returns the weights for the blend pass.
 fn runSmaaPasses(ps: pl.PresentStep, set: *SmaaSet, pass: *const pl.PassInfo, g: *const OutGeo) sg.View {
-    if (comptime !profile.has3d) return .{};
+    if (comptime !profile.has_smaa) return .{};
     const ed = &registry.items[ps.effect];
     const inputs = ps.inputs[0..ps.n_inputs];
     var src = slot_imgs[ps.inputs[0].slot];

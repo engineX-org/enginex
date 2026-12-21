@@ -207,16 +207,22 @@ const quality_api = rg.quality;
 
 const AaOption = struct { label: [:0]const u8, mode: quality_api.Antialiasing };
 
-const aa_options_2d = [_]AaOption{
-    .{ .label = "None", .mode = .none },
-    .{ .label = "FXAA", .mode = .fxaa },
-};
-
-const aa_options_3d = aa_options_2d ++ [_]AaOption{
+const aa_smaa = [_]AaOption{
     .{ .label = "SMAA Low", .mode = .{ .smaa = .low } },
     .{ .label = "SMAA Medium", .mode = .{ .smaa = .medium } },
     .{ .label = "SMAA High", .mode = .{ .smaa = .high } },
     .{ .label = "SMAA Ultra", .mode = .{ .smaa = .ultra } },
+};
+
+const aa_options_2d = [_]AaOption{
+    .{ .label = "None", .mode = .none },
+    .{ .label = "FXAA", .mode = .fxaa },
+} ++ aa_smaa;
+
+const aa_options_3d = [_]AaOption{
+    .{ .label = "None", .mode = .none },
+    .{ .label = "FXAA", .mode = .fxaa },
+} ++ aa_smaa ++ [_]AaOption{
     .{ .label = "MSAA 2x", .mode = .{ .msaa = 2 } },
     .{ .label = "MSAA 4x", .mode = .{ .msaa = 4 } },
     .{ .label = "MSAA 8x", .mode = .{ .msaa = 8 } },

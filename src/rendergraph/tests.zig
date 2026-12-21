@@ -1599,3 +1599,46 @@ test "rendergraph: a particles stage on a device without compute shaders warns t
     defer b2.deinit();
     try std.testing.expectEqual(@as(usize, 0), b2.plan.warnings.len);
 }
+
+const graph_2d_smaa =
+    \\.{
+    \\    .layers = .{ .{ .name = "world" }, .{ .name = "hud" } },
+    \\    .targets = .{.{ .name = "scene", .clear = .{ 0, 0, 0, 1 } }},
+    \\    .passes = .{
+    \\        .{ .name = "bg", .kind = .{ .canvas = .{ .layer = "world", .targets = .{"scene"} } } },
+    \\        .{ .name = "smaa", .kind = .{ .present = .{ .effect = "smaa", .inputs = .{.{ .slot = "src", .target = "scene" }}, .layers = .{"hud"}, .set = .{ .{ .name = "preset", .value = .{3} }, .{ .name = "edge_threshold", .value = .{0.2} } } } } },
+    \\    },
+    \\}
+;
+
+test "rendergraph: a 2D graph with an SMAA present pass plans when the build has SMAA" {
+    if (!profile.has_smaa) return error.SkipZigTest;
+    var d: schema.Diag = .{};
+    var b = try build(graph_2d_smaa, &one_output, .{}, &d);
+    defer b.deinit();
+    try std.testing.expectEqual(@as(usize, 0), b.plan.warnings.len);
+    const present = b.plan.steps[b.plan.steps.len - 1].data.present;
+    try std.testing.expect(present.smaa);
+    var v: [4]f32 = undefined;
+    try std.testing.expectEqual(@as(?u8, 1), b.plan.getUniform(b.reg.slice(), "smaa.preset", &v));
+    try std.testing.expectEqual(@as(f32, 3), v[0]);
+    try std.testing.expectEqual(@as(?u8, 1), b.plan.getUniform(b.reg.slice(), "smaa.edge_threshold", &v));
+    try std.testing.expectEqual(@as(f32, 0.2), v[0]);
+    const half = try replaced(graph_2d_smaa, ".{ .name = \"scene\",", ".{ .name = \"scene\", .scale = 0.5,");
+    defer gpa.free(half);
+    try expectRejectedText(half, "is not the size of the output");
+}
+
+test "rendergraph: a 2D graph with an SMAA present pass loads in a build without SMAA and warns while the pass is on" {
+    if (profile.has_smaa) return error.SkipZigTest;
+    var d: schema.Diag = .{};
+    var b = try build(graph_2d_smaa, &one_output, .{}, &d);
+    defer b.deinit();
+    try std.testing.expectEqual(@as(usize, 1), b.plan.warnings.len);
+    try std.testing.expectEqualStrings("pass 'smaa': SMAA is not in this build: rebuild to use it", b.plan.warnings[0]);
+    const off = try replaced(graph_2d_smaa, ".{ .name = \"smaa\",", ".{ .name = \"smaa\", .enabled = false,");
+    defer gpa.free(off);
+    var b2 = try build(off, &one_output, .{}, &d);
+    defer b2.deinit();
+    try std.testing.expectEqual(@as(usize, 0), b2.plan.warnings.len);
+}

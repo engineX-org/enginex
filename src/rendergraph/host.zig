@@ -396,7 +396,7 @@ pub const Host = struct {
         for (h.parsed.graph.passes) |p| {
             if (p.kind != .present) continue;
             const e = h.reg.find(schema.effectRef(p.kind.present.effect, p.kind.present.material)) orelse continue;
-            if (h.reg.items[e].smaa) return true;
+            if (h.reg.items[e].smaa or h.reg.items[e].stand_in.len > 0) return true;
         }
         return false;
     }

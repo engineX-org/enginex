@@ -1242,6 +1242,16 @@ pub fn compile(
         }
     }
     for (graph.passes) |p| {
+        if (!p.enabled) continue;
+        const ref = switch (p.kind) {
+            .fullscreen => |fp| schema.effectRef(fp.effect, fp.material),
+            .present => |pp| schema.effectRef(pp.effect, pp.material),
+            else => continue,
+        };
+        const e = find(fx.EffectDesc, reg, ref) orelse continue;
+        if (reg[e].stand_in.len > 0) try warns.append(a, try std.fmt.allocPrint(a, "pass '{s}': {s}", .{ p.name, reg[e].stand_in }));
+    }
+    for (graph.passes) |p| {
         if (p.kind != .present or !p.enabled) continue;
         const pp = p.kind.present;
         const e = find(fx.EffectDesc, reg, schema.effectRef(pp.effect, pp.material)).?;

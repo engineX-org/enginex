@@ -9,6 +9,7 @@ const std = @import("std");
 const sokol = @import("sokol");
 const build_jolt = @import("build_jolt.zig");
 const build_meshopt = @import("build_meshopt.zig");
+const smaa_scan = @import("build_smaa_scan.zig");
 
 const Build = std.Build;
 
@@ -40,6 +41,7 @@ pub const EngineOptions = struct {
     profiler: ?bool = null,
     entity64: ?bool = null,
     editor: ?bool = null,
+    smaa: ?bool = null,
 };
 
 pub const GameOptions = struct {
@@ -61,6 +63,11 @@ pub const GameOptions = struct {
     profiler: ?bool = null,
     entity64: ?bool = null,
     editor: ?bool = null,
+    /// Compile SMAA (the `smaa` present effect, presets 0 to 3). null scans the `.zon` files under
+    /// `project_dir` and `assets` and compiles it when a render graph has a present pass of the
+    /// `smaa` effect; a game with none never fetches the `smaa` package or builds its shaders and
+    /// lookup textures. true and false override the scan, for a graph kept elsewhere.
+    smaa: ?bool = null,
 
     fn engineOptions(o: GameOptions) EngineOptions {
         return .{
@@ -72,6 +79,7 @@ pub const GameOptions = struct {
             .profiler = o.profiler,
             .entity64 = o.entity64,
             .editor = o.editor,
+            .smaa = o.smaa,
         };
     }
 };
@@ -190,6 +198,7 @@ pub const Flags = struct {
     /// Output of sokol-shdc per shader name.
     shader_out: std.StringHashMapUnmanaged(Build.LazyPath) = .empty,
     jolt: std.AutoHashMapUnmanaged(u64, build_jolt.Built) = .empty,
+    smaa_scan: std.StringHashMapUnmanaged(bool) = .empty,
 };
 
 var shared_state: ?*Flags = null;
@@ -241,6 +250,7 @@ const Config = struct {
     profiler: bool,
     entity64: bool,
     editor: bool,
+    smaa: bool,
     assets: ?Build.LazyPath,
     project_dir: Build.LazyPath,
 };
@@ -258,9 +268,28 @@ fn configure(b: *Build, sh: *Flags, o: EngineOptions) Config {
         .profiler = o.profiler orelse sh.profiler,
         .entity64 = o.entity64 orelse sh.entity64,
         .editor = o.editor orelse sh.editor orelse (o.optimize == .debug),
+        .smaa = o.smaa orelse scanForSmaa(b, sh, o.project_dir orelse b.path("."), o.assets),
         .assets = o.assets,
         .project_dir = o.project_dir orelse b.path("."),
     };
+}
+
+fn scanForSmaa(b: *Build, sh: *Flags, project_dir: Build.LazyPath, assets: ?Build.LazyPath) bool {
+    const project = absolute(b, project_dir);
+    var found = scanFolder(b, sh, project);
+    if (assets) |a| {
+        const dir = absolute(b, a);
+        const inside = std.mem.startsWith(u8, dir, project) and dir.len > project.len and dir[project.len] == std.fs.path.sep;
+        if (!inside) found = scanFolder(b, sh, dir) or found;
+    }
+    return found;
+}
+
+fn scanFolder(b: *Build, sh: *Flags, dir: []const u8) bool {
+    if (sh.smaa_scan.get(dir)) |known| return known;
+    const found = smaa_scan.dirUsesSmaa(b, dir);
+    sh.smaa_scan.put(b.allocator, dir, found) catch @panic("oom");
+    return found;
 }
 
 /// The absolute path of a source or dependency path: a run from another working directory (the
@@ -393,6 +422,7 @@ fn createEngineModule(b: *Build, eb: *Build, sh: *Flags, c: Config) *Build.Modul
     options.addOption(bool, "editor", c.editor);
     options.addOption(bool, "dim2d", c.profile != .@"3d");
     options.addOption(bool, "dim3d", has3d);
+    options.addOption(bool, "has_smaa", c.smaa);
     options.addOption([]const u8, "project_dir", absolute(b, c.project_dir));
     options.addOption([]const u8, "assets_dir", if (c.assets) |a| absolute(b, a) else "");
     if (c.editor) {
@@ -433,6 +463,7 @@ fn createEngineModule(b: *Build, eb: *Build, sh: *Flags, c: Config) *Build.Modul
     }
 
     if (has3d) addThreeD(b, eb, sh, c, mod);
+    if (c.smaa) addSmaa(b, eb, sh, mod, c);
     if (dep_cimgui) |ci| {
         mod.addImport("cimgui", ci.module("cimgui_docking"));
         if (has3d) addGizmo(b, eb, mod, ci);
@@ -482,7 +513,6 @@ fn addThreeD(b: *Build, eb: *Build, sh: *Flags, c: Config, mod: *Build.Module) v
     mod.addCSourceFile(.{ .file = eb.path("third_party/cgltf.c"), .flags = &.{ "-O2", "-fno-sanitize=undefined" } });
     mod.linkLibrary(build_meshopt.add(b, eb, .{ .target = c.target, .optimize = c.optimize }));
     addFsr2(b, eb, sh, mod);
-    addSmaa(b, eb, sh, mod, c);
 }
 
 const fsr2_passes = [_][]const u8{ "reconstruct_previous_depth", "depth_clip", "lock", "accumulate", "rcas", "compute_luminance_pyramid" };
@@ -513,9 +543,9 @@ fn addFsr2(b: *Build, eb: *Build, sh: *Flags, mod: *Build.Module) void {
 
 /// SMAA 1x (the `smaa` package, MIT): its shaders compiled with sokol-shdc from the wrapper in the
 /// package as `shd_smaa`, and the area and search textures as C arrays (`smaa_area`,
-/// `smaa_search`). Only 3D projects fetch the package.
+/// `smaa_search`).
 fn addSmaa(b: *Build, eb: *Build, sh: *Flags, mod: *Build.Module, c: Config) void {
-    const dep = eb.dependency("smaa", .{});
+    const dep = eb.lazyDependency("smaa", .{}) orelse return;
     const sokol_mod = mod.import_table.get("sokol").?;
     const run = eb.addRunFile(sh.shdc.?.path(shdcSubPath(eb)));
     run.addArgs(&.{ "-l", "glsl410:metal_macos:hlsl5:spirv_vk", "-f", "sokol_zig", "--reflection", "--no-log-cmdline", "--input" });

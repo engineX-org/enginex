@@ -1,0 +1,15 @@
+// The world canvas into a scene target, shown by the SMAA present pass: the antialiasing check.
+// "smaa.preset" is 0 to 3 (low to ultra) and "smaa.edge_threshold" the luma step that counts as an edge.
+.{
+    .layers = .{
+        .{ .name = "world" },
+        .{ .name = "hud" },
+    },
+    .targets = .{
+        .{ .name = "scene", .clear = .{ 0.02, 0.03, 0.05, 1 } },
+    },
+    .passes = .{
+        .{ .name = "world", .kind = .{ .canvas = .{ .layer = "world", .space = .world, .targets = .{"scene"} } } },
+        .{ .name = "smaa", .kind = .{ .present = .{ .effect = "smaa", .inputs = .{.{ .slot = "src", .target = "scene" }}, .layers = .{"hud"} } } },
+    },
+}

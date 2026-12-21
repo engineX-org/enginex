@@ -125,8 +125,7 @@ fn isFxaa(h: *const Host, p: schema.Pass) bool {
 }
 
 fn isSmaa(h: *const Host, p: schema.Pass) bool {
-    const e = effectOf(h, p) orelse return false;
-    return p.kind == .present and e.smaa;
+    return p.kind == .present and std.mem.eql(u8, refName(p), "smaa") and effectOf(h, p) != null;
 }
 
 fn isFsr2(h: *const Host, p: schema.Pass) bool {
@@ -386,7 +385,6 @@ pub fn antialiasingAvailability(h: *const Host, mode: Antialiasing) ?[]const u8 
         .none => return null,
         .fxaa => return if (has(h, .fxaa)) null else "this graph has no FXAA pass: add it to the graph first",
         .smaa => {
-            if (!profile.has3d) return "SMAA is for 3D projects (this project is 2D)";
             return if (has(h, .smaa)) null else "this graph has no SMAA pass: add it to the graph first";
         },
         .msaa => |n| {
@@ -442,7 +440,7 @@ pub fn antialiasingNeeds(h: *const Host, mode: Antialiasing) ?Feature {
     if (antialiasingAvailability(h, mode) == null) return null;
     return switch (mode) {
         .fxaa => .fxaa,
-        .smaa => if (profile.has3d) .smaa else null,
+        .smaa => .smaa,
         .taa => if (profile.has3d and scene(h) == .ok) .taa else null,
         else => null,
     };
@@ -1136,7 +1134,6 @@ pub fn canAdd(h: *Host, f: Feature) ?[]const u8 {
     if (has(h, f)) return null;
     switch (f) {
         .fxaa, .smaa => {
-            if (f == .smaa and (!profile.has3d or h.reg.find("smaa") == null)) return "SMAA is for 3D projects (this project is 2D)";
             return aaPresent(h, f).no;
         },
         else => {
@@ -1202,9 +1199,9 @@ pub fn canAdd(h: *Host, f: Feature) ?[]const u8 {
     }
 }
 
-const AaPresent = struct { no: ?[]const u8 = null, present: usize = 0, src: usize = 0 };
+const AaPresent = struct { no: ?[]const u8 = null, present: usize = 0, src: usize = 0, replaces_other_aa: bool = false };
 
-const no_aa_present = "expected the last pass to be a present pass of the fxaa or smaa effect that reads the tonemapped image in its input 'src' (an rgba8 target)";
+const no_aa_present = "expected the last pass to be a present pass of an effect that can also run as a fullscreen pass (not SMAA, FSR2 or a temporal pass)";
 
 fn aaPresent(h: *const Host, f: Feature) AaPresent {
     const g = &h.parsed.graph;
@@ -1212,20 +1209,25 @@ fn aaPresent(h: *const Host, f: Feature) AaPresent {
     const i = g.passes.len - 1;
     const p = g.passes[i];
     if (p.kind != .present) return .{ .no = no_aa_present };
-    const src = blk: {
-        for (p.kind.present.inputs, 0..) |inp, k| if (std.mem.eql(u8, inp.slot, "src")) break :blk k;
-        return .{ .no = no_aa_present };
-    };
-    if (p.kind.present.inputs.len != 1) return .{ .no = no_aa_present };
-    const ti = targetIdx(g, p.kind.present.inputs[src].target) orelse return .{ .no = no_aa_present };
-    if (g.targets[ti].format != .rgba8 or g.targets[ti].samples != 1 or g.targets[ti].size != null) return .{ .no = no_aa_present };
-    const other_ok = switch (f) {
+    if (swapShape(h, f, g, p)) |src| return .{ .present = i, .src = src, .replaces_other_aa = true };
+    const e = effectOf(h, p) orelse return .{ .no = no_aa_present };
+    if (isSmaa(h, p) or e.fsr2 or e.usesHistory()) return .{ .no = no_aa_present };
+    return .{ .present = i };
+}
+
+fn swapShape(h: *const Host, f: Feature, g: *const schema.Graph, p: schema.Pass) ?usize {
+    const other = switch (f) {
         .smaa => isFxaa(h, p),
         .fxaa => isSmaa(h, p),
         else => false,
     };
-    if (!other_ok) return .{ .no = no_aa_present };
-    return .{ .present = i, .src = src };
+    if (!other or p.kind.present.inputs.len != 1) return null;
+    const src = for (p.kind.present.inputs, 0..) |inp, k| {
+        if (std.mem.eql(u8, inp.slot, "src")) break k;
+    } else return null;
+    const ti = targetIdx(g, p.kind.present.inputs[src].target) orelse return null;
+    if (g.targets[ti].format != .rgba8 or g.targets[ti].samples != 1 or g.targets[ti].size != null) return null;
+    return src;
 }
 
 /// Puts into the graph what `f` needs, at the right place, plans it and marks the graph unsaved. The new
@@ -1238,9 +1240,11 @@ fn aaPresent(h: *const Host, f: Feature) AaPresent {
 ///   and FSR2 add the velocity stage with its targets, and a pass before the tonemap (TAA first, then
 ///   FSR2); render scale adds `resample` after the tonemap. Every target the scene writes before the
 ///   tonemap follows the render scale. FSR2 makes the tonemap write a window sized target.
-/// - `.fxaa` and `.smaa` need the last pass to be the present pass of the other one (the graph cannot
-///   have both as its last pass): it becomes a fullscreen pass into a new rgba8 target, and the new
-///   effect is the present pass, with the HUD layers.
+/// - `.fxaa` and `.smaa` need the last pass to be a present pass: the one of the other antialiasing effect
+///   (the graph cannot have both as its last pass), or of any effect that can also run as a fullscreen
+///   pass. It becomes a fullscreen pass into a new rgba8 target of the output's size, which starts
+///   black when the pass blends, and the new effect is the present pass, with the old pass's layers
+///   (the HUD).
 pub fn addToGraph(h: *Host, f: Feature) AddError!void {
     if (has(h, f)) return;
     if (canAdd(h, f)) |why| return refuse(h, "{s}", .{why});
@@ -1262,30 +1266,44 @@ pub fn addToGraph(h: *Host, f: Feature) AddError!void {
     try b.commit();
 }
 
+fn needsBlackClear(h: *const Host, pres: schema.PresentPass) bool {
+    const e = h.reg.find(schema.effectRef(pres.effect, pres.material)) orelse return false;
+    return (pres.blend orelse h.reg.items[e].blend) != .none;
+}
+
 fn buildAa(b: *Builder, f: Feature) AddError!void {
     const h = b.h;
     const ap = aaPresent(h, f);
     const i = ap.present;
     const pres = b.passes.items[i].kind.present;
-    const x = pres.inputs[ap.src].target;
-    const mid = try b.addTarget(.{ .name = "ldr_fxaa", .note = "The image between FXAA and SMAA." });
-    if (f == .smaa) {
+    if (!ap.replaces_other_aa or f == .smaa) {
+        const mid = if (ap.replaces_other_aa)
+            try b.addTarget(.{ .name = "ldr_fxaa", .note = "The image between FXAA and SMAA." })
+        else
+            try b.addTarget(.{ .name = "ldr_aa", .note = "The image the antialiasing pass reads.", .clear = if (needsBlackClear(h, pres)) .{ 0, 0, 0, 1 } else null });
         const old = b.passes.items[i];
         b.passes.items[i] = .{ .name = old.name, .note = old.note, .enabled = old.enabled, .kind = .{ .fullscreen = .{
             .effect = pres.effect,
             .material = pres.material,
             .inputs = pres.inputs,
             .target = mid,
+            .blend = pres.blend,
             .set = pres.set,
         } } };
         const inputs = try b.a.dupe(schema.TextureInput, &.{.{ .slot = "src", .target = mid }});
+        const name: []const u8 = if (f == .smaa) "smaa" else "fxaa";
         try b.passes.append(b.a, .{
-            .name = try b.unique("smaa", false),
+            .name = try b.unique(name, false),
             .enabled = false,
-            .note = "Off: the pass copies its input to the window. SMAA works on the tonemapped image and draws the HUD layers on top.",
-            .kind = .{ .present = .{ .effect = "smaa", .inputs = inputs, .layers = pres.layers } },
+            .note = if (f == .smaa)
+                "Off: the pass copies its input to the window. SMAA works on the final image and draws the HUD layers on top."
+            else
+                "Off: the pass copies its input to the window. FXAA works on the final image and draws the HUD layers on top.",
+            .kind = .{ .present = .{ .effect = name, .inputs = inputs, .layers = pres.layers } },
         });
     } else {
+        const x = pres.inputs[ap.src].target;
+        const mid = try b.addTarget(.{ .name = "ldr_fxaa", .note = "The image between FXAA and SMAA." });
         const inputs = try b.a.dupe(schema.TextureInput, &.{.{ .slot = "src", .target = x }});
         try b.rewire(i, ap.src, mid);
         try b.insertPass(i, .{

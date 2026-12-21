@@ -17,7 +17,7 @@ const Color = m.Color;
 const v2 = m.v2;
 const alloc = e.fileio.alloc;
 
-pub const Scene = enum { quad, rect, trim, comp, lit_quad, lit_rect, lit_trim, lit_comp, real_quad, real_trim, odd_quad, odd_trim, odd_grid, bench };
+pub const Scene = enum { quad, rect, trim, comp, lit_quad, lit_rect, lit_trim, lit_comp, real_quad, real_trim, odd_quad, odd_trim, odd_grid, bench, smaa, aa_add };
 
 /// How a sprite is drawn.
 pub const Mode = enum { quad, rect, trim, comp, grid };
@@ -299,7 +299,7 @@ fn scenePlaces(s: Scene) ?Mode {
         .rect, .lit_rect => .rect,
         .trim, .lit_trim, .real_trim, .odd_trim => .trim,
         .comp, .lit_comp => .comp,
-        .bench => null,
+        .bench, .smaa, .aa_add => null,
     };
 }
 
@@ -308,6 +308,7 @@ pub fn record(alpha: f32) void {
     gfx.setView(v2(0, 0), 1);
     const w = gfx.layer("world");
     if (current == .bench) return recordBench(w);
+    if (current == .smaa or current == .aa_add) return recordSmaa(w);
     const n = gfx.layer("normals");
     const mode = scenePlaces(current).?;
     const lit = switch (current) {
@@ -338,6 +339,20 @@ pub fn record(alpha: f32) void {
             .height = 120,
         }) catch {};
     }
+}
+
+fn recordSmaa(w: *gfx.Canvas) void {
+    w.rect(Rect.r(-820, -470, 1640, 940), Color.rgb(0.12, 0.13, 0.16));
+    const cells = [3]struct { pos: Vec2, rot: f32, col: Color }{
+        .{ .pos = v2(-420, -60), .rot = 0.30, .col = Color.rgb(0.92, 0.9, 0.85) },
+        .{ .pos = v2(60, -40), .rot = 0.61, .col = Color.rgb(0.95, 0.55, 0.2) },
+        .{ .pos = v2(430, 20), .rot = 1.09, .col = Color.rgb(0.33, 0.36, 0.42) },
+    };
+    for (cells) |c| {
+        w.xf = gfx.Xform.make(c.pos, c.rot, v2(1, 1));
+        w.rect(Rect.r(-130, -90, 260, 180), c.col);
+    }
+    w.xf = .{};
 }
 
 /// The overdraw bench: `bench_layers` copies of one big image, each a little to the side, so every
