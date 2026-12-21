@@ -194,6 +194,8 @@ pub const Editor = struct {
     last_load_id: usize = 0,
     ini_path: [512:0]u8 = @splat(0),
     reset_layout: bool = false,
+    /// The dock node of the Console, where windows without a saved place open; 0 when it floats.
+    bottom_dock: ig.c.ImGuiID = 0,
     quit_asked: bool = false,
     log_level_mask: u8 = 7,
     log_serial: u64 = 0,

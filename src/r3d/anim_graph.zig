@@ -45,18 +45,38 @@ fn makeBinding(c: *const graph.Compiled, md: *const Model, sk: *const pose_mod.S
     return b;
 }
 
-fn resolveOne(an: *anim_mod.Anim, g: *graph.AnimGraph, mr: *const MeshRenderer) void {
+var load_error: [160]u8 = undefined;
+var load_error_len: usize = 0;
+var load_error_asset: [160]u8 = undefined;
+var load_error_asset_len: usize = 0;
+
+/// What loading `asset` said when it failed; null when the last failure was another asset.
+pub fn loadErrorOf(asset: []const u8) ?[]const u8 {
+    if (!std.mem.eql(u8, load_error_asset[0..load_error_asset_len], asset)) return null;
+    return load_error[0..load_error_len];
+}
+
+fn resolveOne(an: *anim_mod.Anim, g: *graph.AnimGraph, mr: *const MeshRenderer, bind: bool) void {
     g.rt.binding = null;
     if (g.asset.len == 0 or mr.rt.asset == assets.invalid) return;
     if (g.rt.compiled == null or !std.mem.eql(u8, g.rt.compiled.?.path, g.asset)) {
         if (g.rt.failed_ptr == @intFromPtr(g.asset.ptr)) return;
         const c = an.loadGraph(g.asset) catch {
-            std.debug.print("{s}\n", .{an.message()});
+            const msg = an.message();
+            std.debug.print("{s}\n", .{msg});
+            load_error_len = @min(msg.len, load_error.len);
+            @memcpy(load_error[0..load_error_len], msg[0..load_error_len]);
+            load_error_asset_len = @min(g.asset.len, load_error_asset.len);
+            @memcpy(load_error_asset[0..load_error_asset_len], g.asset[0..load_error_asset_len]);
             g.rt.failed_ptr = @intFromPtr(g.asset.ptr);
             return;
         };
         g.rt.compiled = c;
-        graph.bindTo(g, c);
+        g.rt.bound = false;
+    }
+    if (bind and !g.rt.bound) {
+        graph.bindTo(g, g.rt.compiled.?);
+        g.rt.bound = true;
     }
     g.rt.binding = bindingFor(g.rt.compiled.?, mr.rt.asset, &assets.get(mr.rt.asset).model, an.pose_sources.items);
 }
@@ -67,8 +87,36 @@ pub fn resolve(w: *ecs.World) void {
     const an = w.resource(anim_mod.Anim) orelse return;
     var it = w.query(.{ *graph.AnimGraph, MeshRenderer }).chunks();
     while (it.next()) |ch| {
-        for (ch.slice(graph.AnimGraph), ch.slice(MeshRenderer)) |*g, *mr| resolveOne(an, g, mr);
+        for (ch.slice(graph.AnimGraph), ch.slice(MeshRenderer)) |*g, *mr| resolveOne(an, g, mr, true);
     }
+}
+
+pub const Lookup = union(enum) {
+    binding: *const graph.Binding,
+    no_anim,
+    no_graph,
+    no_mesh_renderer,
+    no_animator,
+    model_not_ready,
+    load_failed,
+    not_skinned,
+};
+
+/// The binding of one entity's graph to its model, loading both when they are not yet, outside a tick (the
+/// editor's preview). The saved fields of the component stay as they are: the graph is not tied to the
+/// saved state (`graph.bindTo`), the caller does that on a copy. Says why when there is no binding.
+pub fn lookupEntity(w: *ecs.World, e: ecs.Entity) Lookup {
+    const an = w.resource(anim_mod.Anim) orelse return .no_anim;
+    const g = w.get(graph.AnimGraph, e) orelse return .no_graph;
+    const mr = w.get(MeshRenderer, e) orelse return .no_mesh_renderer;
+    if (w.get(anim.Animator, e) == null) return .no_animator;
+    @import("render.zig").resolveOne(mr);
+    resolveOne(an, g, mr, false);
+    if (g.rt.binding) |b| return .{ .binding = b };
+    if (mr.rt.failed) return .load_failed;
+    if (mr.rt.asset == assets.invalid) return .model_not_ready;
+    if (g.rt.failed_ptr == @intFromPtr(g.asset.ptr)) return .load_failed;
+    return .not_skinned;
 }
 
 /// Worker part: one tick of the graph and the palette of its pose. False when the entity has no graph

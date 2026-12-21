@@ -1,0 +1,14 @@
+.{
+    .version = 1,
+    .params = .{
+        .{ .name = "jump", .kind = .trigger },
+    },
+    .nodes = .{
+        .{ .id = 1, .pos = .{ 0, 0 }, .kind = .{ .clip = .{ .clip = "Idle_Loop" } } },
+        .{ .id = 2, .pos = .{ 200, 0 }, .kind = .{ .state = .{ .name = "idle", .motion = 1 } } },
+        .{ .id = 3, .pos = .{ 400, 0 }, .kind = .{ .machine = .{ .entry = 2, .states = .{2}, .transitions = .{} } } },
+        .{ .id = 4, .pos = .{ 600, 0 }, .kind = .{ .layer = .{ .input = 3 } } },
+        .{ .id = 5, .pos = .{ 800, 0 }, .kind = .{ .output = .{ .layers = .{4} } } },
+    },
+    .output = 5,
+}

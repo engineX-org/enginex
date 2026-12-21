@@ -44,6 +44,7 @@ const view3d = @import("view3d.zig");
 const tabs = @import("tabs.zig");
 const check = @import("check.zig");
 const graph_panel = @import("graph_panel.zig");
+const anim_debug = @import("anim_debug.zig");
 
 pub const Host = host.Host;
 pub const SceneRefs = host.SceneRefs;
@@ -225,6 +226,7 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     panels.consolePanel(e);
     panels.profilerPanel(e);
     graph_panel.draw(e);
+    anim_debug.draw(e);
     e.doc.previewAnimators(dt);
 }
 
@@ -586,17 +588,21 @@ fn buildLayout(id: c.ImGuiID, size: ig.ImVec2) void {
     var right: c.ImGuiID = 0;
     var mid: c.ImGuiID = 0;
     _ = ig.igDockBuilderSplitNode(rest, c.ImGuiDir_Right, 0.26, &right, &mid);
+    var right_low: c.ImGuiID = 0;
+    var right_top: c.ImGuiID = 0;
+    _ = ig.igDockBuilderSplitNode(right, c.ImGuiDir_Down, 0.5, &right_low, &right_top);
     var bottom: c.ImGuiID = 0;
     var center: c.ImGuiID = 0;
     _ = ig.igDockBuilderSplitNode(mid, c.ImGuiDir_Down, 0.27, &bottom, &center);
     ig.igDockBuilderDockWindow("Hierarchy", left);
     ig.igDockBuilderDockWindow("Scene", center);
     ig.igDockBuilderDockWindow("Game", center);
-    ig.igDockBuilderDockWindow("Inspector", right);
+    ig.igDockBuilderDockWindow("Inspector", right_top);
     ig.igDockBuilderDockWindow("Assets", bottom);
     ig.igDockBuilderDockWindow("Console", bottom);
     ig.igDockBuilderDockWindow("Profiler", bottom);
     ig.igDockBuilderDockWindow("Render Graph", bottom);
+    ig.igDockBuilderDockWindow("Animation Graph", right_low);
     ig.igDockBuilderFinish(id);
 }
 
@@ -632,4 +638,5 @@ test {
     _ = @import("tests.zig");
     if (profile.has3d) _ = @import("tests3d.zig");
     _ = @import("quality_tests.zig");
+    _ = @import("anim_debug_tests.zig");
 }

@@ -82,7 +82,11 @@ editor saves.
 `zig build test-anim3d-editor` opens the editor on the scene with
 `ENGINEX_EDITOR_CHECK=1` (`src/editor/check.zig`): the scene loads, the Scene
 view draws the character, an edit saves, undoes and saves again to the same
-bytes.
+bytes. It then drives the Animation Graph panel on the character: the preview
+reads the saved state without changing the scene, a parameter and the time
+change it, a reset clears it, swapping the asset for `anim/idle_only.animgraph`
+(one parameter) shows that graph, and Play, Pause and Stop switch the panel
+between the live graph and the preview.
 
 `zig build anim3d -- --scene-fmt=examples/anim3d/scenes/main.scene` rewrites the
 scene as the editor would save it.
