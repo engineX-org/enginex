@@ -12,163 +12,54 @@
 //! Root motion is off by default: the horizontal translation of the root joint is locked to its
 //! value at the start of the clip, so a run cycle stays in place. `.extract` leaves the pose as
 //! authored and reports the root's horizontal movement of the last update in
-//! `Animator.root_delta` (model space), `.apply` also moves the entity's `Transform3D`.
+//! `Animator.root_delta` (model space), `.apply` also moves the entity's `Transform3D`. The delta is not
+//! bit-identical across CPUs, so a lockstep game should not drive gameplay from it.
+//!
+//! Poses and palettes. A model's clips are baked at load into uniformly sampled clips (`anim/clip.zig`);
+//! `update` samples them into scratch poses (`anim/pose.zig`) and writes the palette of the entity into
+//! `Animator.palette`. The sampler runs in optimized float mode: the palette, `root_delta` and sockets are
+//! deterministic on one machine and binary, and not bit-identical across CPUs.
 const std = @import("std");
 const ecs = @import("../ecs/ecs.zig");
 const m3 = @import("../math3d.zig");
 const det = @import("../det.zig");
 const model_mod = @import("model.zig");
 const tr = @import("../transform.zig");
-const curve = @import("../anim/curve.zig");
+const fileio = @import("../fileio.zig");
+const pose_mod = @import("../anim/pose.zig");
 
 const Vec3 = m3.Vec3;
-const Quat = m3.Quat;
-const Mat4 = m3.Mat4;
 const Model = model_mod.Model;
 const Clip = model_mod.Clip;
-const Channel = model_mod.Channel;
 
 pub const max_joints = model_mod.max_joints;
 pub const max_nodes = model_mod.max_nodes;
-
-pub const Trs = struct {
-    t: Vec3 = .{},
-    r: Quat = .{},
-    s: Vec3 = .one,
-};
+pub const skeleton_pose = pose_mod;
+pub const baked_clip = @import("../anim/clip.zig");
+pub const Rows = pose_mod.Rows;
 
 pub const RootMotion = enum { off, extract, apply };
 
-fn vec3At(vals: []const f32, i: usize) Vec3 {
-    return .{ .x = vals[i * 3], .y = vals[i * 3 + 1], .z = vals[i * 3 + 2] };
+fn laneRest(sk: *const pose_mod.Skeleton, j: usize) Vec3 {
+    const g = &sk.rest[j / 4];
+    const l = j % 4;
+    return .{ .x = pose_mod.kernel.laneGet(g.t[0], l), .y = pose_mod.kernel.laneGet(g.t[1], l), .z = pose_mod.kernel.laneGet(g.t[2], l) };
 }
 
-fn quatAt(vals: []const f32, i: usize) Quat {
-    return .{ .x = vals[i * 4], .y = vals[i * 4 + 1], .z = vals[i * 4 + 2], .w = vals[i * 4 + 3] };
-}
-
-/// A channel's value at `t` (3 floats for translation and scale, 4 for rotation).
-pub fn sampleChannel(ch: *const Channel, t: f32, out: *[4]f32) void {
-    const comps: usize = if (ch.path == .rotation) 4 else 3;
-    const n = ch.times.len;
-    if (n == 0) {
-        out.* = if (ch.path == .rotation) .{ 0, 0, 0, 1 } else if (ch.path == .scale) .{ 1, 1, 1, 0 } else .{ 0, 0, 0, 0 };
-        return;
-    }
-    const stride: usize = if (ch.interp == .cubic) comps * 3 else comps;
-    const val_off: usize = if (ch.interp == .cubic) comps else 0;
-    const at = struct {
-        fn key(c: *const Channel, i: usize, k: usize, stride_: usize, off: usize) f32 {
-            return c.values[i * stride_ + off + k];
-        }
-    };
-    if (n == 1 or t <= ch.times[0]) {
-        for (0..comps) |k| out[k] = at.key(ch, 0, k, stride, val_off);
-        return;
-    }
-    if (t >= ch.times[n - 1]) {
-        for (0..comps) |k| out[k] = at.key(ch, n - 1, k, stride, val_off);
-        return;
-    }
-    const sp = curve.span(ch.times, t);
-    const i = sp.i;
-    const dt = sp.dt;
-    const u = sp.u;
-    switch (ch.interp) {
-        .step => for (0..comps) |k| {
-            out[k] = at.key(ch, i, k, stride, val_off);
-        },
-        .linear => {
-            if (ch.path == .rotation) {
-                const q = Quat.slerp(quatAt(ch.values, i), quatAt(ch.values, i + 1), u);
-                out.* = .{ q.x, q.y, q.z, q.w };
-            } else for (0..comps) |k| {
-                const a = at.key(ch, i, k, stride, 0);
-                const b = at.key(ch, i + 1, k, stride, 0);
-                out[k] = curve.lerp(a, b, u);
-            }
-        },
-        .cubic => {
-            for (0..comps) |k| {
-                const p0 = at.key(ch, i, k, stride, comps);
-                const m0 = at.key(ch, i, k, stride, comps * 2);
-                const p1 = at.key(ch, i + 1, k, stride, comps);
-                const m1 = at.key(ch, i + 1, k, stride, 0);
-                out[k] = curve.hermite(p0, m0, p1, m1, dt, u);
-            }
-            if (ch.path == .rotation) {
-                const q = (Quat{ .x = out[0], .y = out[1], .z = out[2], .w = out[3] }).normalized();
-                out.* = .{ q.x, q.y, q.z, q.w };
-            }
-        },
-    }
-}
-
-/// The rest pose of the model's nodes.
-pub fn restPose(md: *const Model, pose: []Trs) void {
-    for (md.nodes, 0..) |n, i| pose[i] = .{ .t = n.t, .r = n.r, .s = n.s };
-}
-
-/// Samples `clip` at `time` over `pose` (nodes the clip does not animate keep their value).
-/// `lock_root`: the horizontal translation of node `root_node` stays at its value at time 0.
-pub fn sampleClip(clip: *const Clip, time: f32, pose: []Trs, lock_root: ?u32) void {
-    var v: [4]f32 = undefined;
-    for (clip.channels) |*ch| {
-        sampleChannel(ch, time, &v);
-        const p = &pose[ch.node];
-        switch (ch.path) {
-            .translation => {
-                p.t = .{ .x = v[0], .y = v[1], .z = v[2] };
-                if (lock_root) |rn| if (rn == ch.node) {
-                    var v0: [4]f32 = undefined;
-                    sampleChannel(ch, 0, &v0);
-                    p.t.x = v0[0];
-                    p.t.z = v0[2];
-                };
-            },
-            .rotation => p.r = (Quat{ .x = v[0], .y = v[1], .z = v[2], .w = v[3] }).normalized(),
-            .scale => p.s = .{ .x = v[0], .y = v[1], .z = v[2] },
-        }
-    }
-}
-
-/// The root joint's translation at `time` (x and z are what root motion moves).
 pub fn rootTranslation(md: *const Model, clip: *const Clip, time: f32) Vec3 {
-    const sk = md.skin orelse return .{};
-    const node = sk.joints[md.root_joint];
-    var out = md.nodes[node].t;
-    var v: [4]f32 = undefined;
-    for (clip.channels) |*ch| {
-        if (ch.node != node or ch.path != .translation) continue;
-        sampleChannel(ch, time, &v);
-        out = .{ .x = v[0], .y = v[1], .z = v[2] };
-    }
-    return out;
+    const sk = if (md.skeleton) |*s| s else return .{};
+    const j = clip.baked.sampleJoint(sk.root_joint, time) orelse return laneRest(sk, sk.root_joint);
+    return .{ .x = j.t[0], .y = j.t[1], .z = j.t[2] };
 }
 
-/// Blends pose `b` into `a` by `w` (0 keeps `a`).
-pub fn blendPose(a: []Trs, b: []const Trs, w: f32, n: usize) void {
-    for (a[0..n], b[0..n]) |*x, y| {
-        x.t = x.t.lerp(y.t, w);
-        x.r = Quat.slerp(x.r, y.r, w);
-        x.s = x.s.lerp(y.s, w);
-    }
-}
-
-/// Model-space matrices of every node from the local pose.
-pub fn nodeWorlds(md: *const Model, pose: []const Trs, world: []Mat4) void {
-    for (md.order) |ni| {
-        const nd = md.nodes[ni];
-        const p = pose[ni];
-        const local = Mat4.compose(p.t, p.r, p.s);
-        world[ni] = if (nd.parent >= 0) world[@intCast(nd.parent)].mul(local) else local;
-    }
-}
-
-/// The bone palette: joint world matrix times the inverse bind matrix, as 3x4 rows.
-pub fn palette(md: *const Model, world: []const Mat4, out: [][12]f32) void {
-    const sk = md.skin orelse return;
-    for (sk.joints, sk.inverse_bind, 0..) |jn, ibm, i| out[i] = world[jn].mul(ibm).rows3x4();
+fn sampleClip(clip: *const Clip, time: f32, pose: pose_mod.Pose, lock_root: ?usize) void {
+    clip.baked.sample(pose, time);
+    const rj = lock_root orelse return;
+    const j0 = clip.baked.sampleJoint(rj, 0) orelse return;
+    var j = pose.joint(rj);
+    j.t[0] = j0.t[0];
+    j.t[2] = j0.t[2];
+    pose.setJoint(rj, j);
 }
 
 /// One of the two clips being played.
@@ -204,7 +95,7 @@ pub const Animator = struct {
 
     pub const scene_skip = .{ "cur", "prev", "fade_t", "fade_dur", "request", "request_len", "request_fade", "request_loop", "started", "root_delta", "palette" };
 
-    pub const identity_rows: [12]f32 = .{ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 };
+    pub const identity_rows: [12]f32 = pose_mod.identity_rows;
 
     /// Crossfades to `name` over `fade` seconds. Loops when the name ends in "loop".
     pub fn play(a: *Animator, name: []const u8, fade: f32) void {
@@ -259,7 +150,7 @@ fn advance(t: *Track, md: *const Model, dt: f32) void {
 /// Steps one animator by `dt` seconds and writes its palette. Pure with respect to everything but
 /// `a` (and `xf` for `.apply`), so it runs in parallel over entities.
 pub fn update(a: *Animator, md: *const Model, dt: f32, xf: ?*tr.Transform3D) void {
-    const sk = md.skin orelse return;
+    const sk = if (md.skeleton) |*s| s else return;
     if (!a.started) {
         a.started = true;
         if (a.clip.len > 0 and a.request_len == 0) a.play(a.clip, 0);
@@ -289,25 +180,20 @@ pub fn update(a: *Animator, md: *const Model, dt: f32, xf: ?*tr.Transform3D) voi
         }
     }
 
-    var pose_a: [max_nodes]Trs = undefined;
-    const n = md.nodes.len;
-    restPose(md, pose_a[0..n]);
-    const root_node = sk.joints[md.root_joint];
-    const lock: ?u32 = if (a.root_motion == .off) root_node else null;
-    if (a.cur.clip >= 0) sampleClip(&md.clips[@intCast(a.cur.clip)], a.cur.time, pose_a[0..n], lock);
+    var arena: pose_mod.PoseArena = undefined;
+    arena.reset();
+    var pose = arena.pose(sk);
+    const lock: ?usize = if (a.root_motion == .off) sk.root_joint else null;
+    if (a.cur.clip >= 0) sampleClip(&md.clips[@intCast(a.cur.clip)], a.cur.time, pose, lock);
     if (a.fade_dur > 0 and a.prev.clip >= 0) {
-        var pose_b: [max_nodes]Trs = undefined;
-        restPose(md, pose_b[0..n]);
-        sampleClip(&md.clips[@intCast(a.prev.clip)], a.prev.time, pose_b[0..n], lock);
-        // `pose_b` is the old clip: it fades out.
+        const old = arena.pose(sk);
+        sampleClip(&md.clips[@intCast(a.prev.clip)], a.prev.time, old, lock);
         const w = std.math.clamp(a.fade_t / a.fade_dur, 0, 1);
         const smooth = w * w * (3 - 2 * w);
-        blendPose(pose_b[0..n], pose_a[0..n], smooth, n);
-        pose_a = pose_b;
+        pose_mod.Pose.blend(old, old, pose, smooth);
+        pose = old;
     }
-    var world: [max_nodes]Mat4 = undefined;
-    nodeWorlds(md, pose_a[0..n], &world);
-    palette(md, world[0..n], a.palette[0..sk.joints.len]);
+    sk.palette(pose, a.palette[0..sk.joints]);
 
     a.root_delta = .{};
     if (a.root_motion != .off and a.cur.clip >= 0 and step > 0) {
@@ -330,32 +216,18 @@ pub fn update(a: *Animator, md: *const Model, dt: f32, xf: ?*tr.Transform3D) voi
 
 const testing = std.testing;
 
-fn chan(path: model_mod.Path, interp: model_mod.Interp, times: []f32, values: []f32) Channel {
-    return .{ .node = 0, .path = path, .interp = interp, .times = times, .values = values };
+fn loadAsset(name: []const u8, keep_raw: bool) ?Model {
+    var buf: [256]u8 = undefined;
+    const p = std.fmt.bufPrintSentinel(&buf, "examples/hero3d/assets/{s}", .{name}, 0) catch return null;
+    const data = fileio.readFile(p) orelse return null;
+    return Model.loadBytesOpts(testing.allocator, name, data, .{ .keep_raw = keep_raw }) catch null;
 }
 
-test "anim: linear translation, step and loop wrap sample exactly" {
-    var times = [_]f32{ 0, 1, 3 };
-    var vals = [_]f32{ 0, 0, 0, 2, 4, 6, 2, 4, 6 };
-    const lin = chan(.translation, .linear, &times, &vals);
-    var out: [4]f32 = undefined;
-    sampleChannel(&lin, 0.5, &out);
-    try testing.expectEqual([3]f32{ 1, 2, 3 }, out[0..3].*);
-    sampleChannel(&lin, 2, &out);
-    try testing.expectEqual([3]f32{ 2, 4, 6 }, out[0..3].*);
-    sampleChannel(&lin, -1, &out);
-    try testing.expectEqual([3]f32{ 0, 0, 0 }, out[0..3].*);
-    sampleChannel(&lin, 99, &out);
-    try testing.expectEqual([3]f32{ 2, 4, 6 }, out[0..3].*);
-    const stp = chan(.translation, .step, &times, &vals);
-    sampleChannel(&stp, 0.99, &out);
-    try testing.expectEqual([3]f32{ 0, 0, 0 }, out[0..3].*);
-    sampleChannel(&stp, 1.0, &out);
-    try testing.expectEqual([3]f32{ 2, 4, 6 }, out[0..3].*);
-    var t = Track{ .clip = 0, .time = 2.5, .loop = true };
+test "anim: advance loops, holds the last pose of a one-shot and reports it finished" {
     var md: Model = undefined;
-    var clips = [_]Clip{.{ .name = "x", .duration = 3, .channels = &.{} }};
+    var clips = [_]Clip{.{ .name = "x", .duration = 3, .baked = baked_clip.empty }};
     md.clips = &clips;
+    var t = Track{ .clip = 0, .time = 2.5, .loop = true };
     advance(&t, &md, 1.0);
     try testing.expectApproxEqAbs(@as(f32, 0.5), t.time, 1e-6);
     t = .{ .clip = 0, .time = 2.5, .loop = false };
@@ -364,44 +236,16 @@ test "anim: linear translation, step and loop wrap sample exactly" {
     try testing.expect(t.finished);
 }
 
-test "anim: rotation slerps the short way and cubic spline hits the keys" {
-    const q1 = Quat.axisAngle(Vec3.up, 1.0);
-    const q2 = Quat.axisAngle(Vec3.up, -1.0);
-    var times = [_]f32{ 0, 1 };
-    var vals = [_]f32{ 0, 0, 0, 1, q1.x, q1.y, q1.z, q1.w };
-    _ = q2;
-    const rot = chan(.rotation, .linear, &times, &vals);
-    var out: [4]f32 = undefined;
-    sampleChannel(&rot, 0.5, &out);
-    const q = Quat{ .x = out[0], .y = out[1], .z = out[2], .w = out[3] };
-    try testing.expect(q.approx(Quat.axisAngle(Vec3.up, 0.5), 1e-5));
-    // Cubic: in-tangent, value, out-tangent per key; zero tangents give an ease between the values.
-    var ct = [_]f32{ 0, 1 };
-    var cv = [_]f32{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
-    cv[12] = 1;
-    cv[13] = 2;
-    cv[14] = 3;
-    const cub = chan(.translation, .cubic, &ct, &cv);
-    sampleChannel(&cub, 0, &out);
-    try testing.expectEqual([3]f32{ 0, 0, 0 }, out[0..3].*);
-    sampleChannel(&cub, 1, &out);
-    try testing.expectEqual([3]f32{ 1, 2, 3 }, out[0..3].*);
-    sampleChannel(&cub, 0.5, &out);
-    try testing.expectApproxEqAbs(@as(f32, 0.5), out[0], 1e-6);
-    try testing.expectApproxEqAbs(@as(f32, 1.5), out[2], 1e-6);
-}
-
 test "anim: the bind pose gives an identity palette on the rig fixture" {
     var md = model_mod.loadTestFile("rig.glb") orelse return error.SkipZigTest;
     defer md.deinit();
-    var pose: [max_nodes]Trs = undefined;
-    const n = md.nodes.len;
-    restPose(&md, pose[0..n]);
-    var world: [max_nodes]Mat4 = undefined;
-    nodeWorlds(&md, pose[0..n], &world);
-    var pal: [max_joints][12]f32 = undefined;
-    palette(&md, world[0..n], &pal);
-    for (pal[0..md.skin.?.joints.len]) |p| {
+    const sk = &md.skeleton.?;
+    var arena: pose_mod.PoseArena = undefined;
+    arena.reset();
+    const rest = arena.pose(sk);
+    var pal: [max_joints]Rows = undefined;
+    sk.palette(rest, pal[0..sk.joints]);
+    for (pal[0..sk.joints]) |p| {
         for (p, Animator.identity_rows) |x, y| try testing.expectApproxEqAbs(y, x, 2e-3);
     }
 }
@@ -433,7 +277,8 @@ test "anim: play crossfades between two clips and root motion stays off" {
     update(&only_idle, &md, 0.5, null);
     var between: usize = 0;
     var total: usize = 0;
-    for (b.palette[0..md.skin.?.joints.len], only_run.palette[0..md.skin.?.joints.len], only_idle.palette[0..md.skin.?.joints.len]) |bp, rp, ip| {
+    const nj = md.skeleton.?.joints;
+    for (b.palette[0..nj], only_run.palette[0..nj], only_idle.palette[0..nj]) |bp, rp, ip| {
         for (bp, rp, ip) |x, r, i| {
             total += 1;
             const lo = @min(r, i) - 0.05;
@@ -460,4 +305,164 @@ test "anim: play crossfades between two clips and root motion stays off" {
     try testing.expectEqual(@as(f32, 0), e.root_delta.length());
     // The art's cycles are authored in place: extracting reports no movement, never NaN.
     try testing.expect(moved == moved and moved >= 0);
+}
+
+fn rotationDistance(a: [4]f64, b: [4]f64) f64 {
+    var d: f64 = 0;
+    for (0..4) |k| d += a[k] * b[k];
+    const s: f64 = if (d < 0) -1 else 1;
+    var e: f64 = 0;
+    for (0..4) |k| e += (a[k] - s * b[k]) * (a[k] - s * b[k]);
+    return @sqrt(e);
+}
+
+fn referenceChannel(ch: model_mod.Channel, t: f64) [4]f64 {
+    const comps: usize = if (ch.path == .rotation) 4 else 3;
+    const n = ch.times.len;
+    const stride: usize = if (ch.interp == .cubic) comps * 3 else comps;
+    const voff: usize = if (ch.interp == .cubic) comps else 0;
+    var out: [4]f64 = .{ 0, 0, 0, 0 };
+    if (ch.path == .rotation) out[3] = 1;
+    if (ch.path == .scale) out = .{ 1, 1, 1, 0 };
+    if (n == 0) return out;
+    var i: usize = 0;
+    if (t >= ch.times[n - 1]) {
+        i = n - 1;
+    } else if (t > ch.times[0]) {
+        while (@as(f64, ch.times[i + 1]) <= t) i += 1;
+    }
+    if (n == 1 or t <= ch.times[0] or t >= ch.times[n - 1]) {
+        for (0..comps) |k| out[k] = ch.values[i * stride + voff + k];
+        return out;
+    }
+    const dt: f64 = @as(f64, ch.times[i + 1]) - ch.times[i];
+    const u = (t - ch.times[i]) / dt;
+    switch (ch.interp) {
+        .step => for (0..comps) |k| {
+            out[k] = ch.values[i * stride + voff + k];
+        },
+        .linear => if (ch.path == .rotation) {
+            var q0: [4]f64 = undefined;
+            var q1: [4]f64 = undefined;
+            for (0..4) |k| {
+                q0[k] = ch.values[i * 4 + k];
+                q1[k] = ch.values[(i + 1) * 4 + k];
+            }
+            var d: f64 = q0[0] * q1[0] + q0[1] * q1[1] + q0[2] * q1[2] + q0[3] * q1[3];
+            if (d < 0) {
+                for (&q1) |*x| x.* = -x.*;
+                d = -d;
+            }
+            var wa = 1 - u;
+            var wb = u;
+            if (d < 1 - 1e-12) {
+                const th = std.math.acos(d);
+                const sn = @sin(th);
+                wa = @sin((1 - u) * th) / sn;
+                wb = @sin(u * th) / sn;
+            }
+            for (0..4) |k| out[k] = q0[k] * wa + q1[k] * wb;
+        } else for (0..3) |k| {
+            const p0 = ch.values[i * 3 + k];
+            const p1 = ch.values[(i + 1) * 3 + k];
+            out[k] = p0 + (p1 - p0) * u;
+        },
+        .cubic => {
+            const uu = u * u;
+            const uuu = uu * u;
+            for (0..comps) |k| {
+                const p0 = ch.values[i * stride + comps + k];
+                const m0 = ch.values[i * stride + 2 * comps + k];
+                const p1 = ch.values[(i + 1) * stride + comps + k];
+                const m1 = ch.values[(i + 1) * stride + k];
+                out[k] = (2 * uuu - 3 * uu + 1) * p0 + (uuu - 2 * uu + u) * dt * m0 + (-2 * uuu + 3 * uu) * p1 + (uuu - uu) * dt * m1;
+            }
+            if (ch.path == .rotation) {
+                const l = @sqrt(out[0] * out[0] + out[1] * out[1] + out[2] * out[2] + out[3] * out[3]);
+                for (&out) |*x| x.* /= l;
+            }
+        },
+    }
+    return out;
+}
+
+const kept_error_vec: f64 = 1e-6;
+const kept_error_rot: f64 = 2e-6;
+
+test "anim: baked clips match the glTF keys in double precision on hero and wolf" {
+    for ([_][]const u8{ "hero.glb", "wolf.glb" }) |name| {
+        var md = loadAsset(name, true) orelse return error.SkipZigTest;
+        defer md.deinit();
+        var joint_of: [max_nodes]i32 = @splat(-1);
+        for (md.skin.?.joints, 0..) |nd, j| joint_of[nd] = @intCast(j);
+        var worst_vec: f64 = 0;
+        var worst_rot: f64 = 0;
+        for (md.clips) |*clip| {
+            try testing.expect(clip.baked.report.within_tolerance);
+            for (clip.raw) |ch| {
+                const j = joint_of[ch.node];
+                if (j < 0) continue;
+                var k: usize = 0;
+                while (k < 97) : (k += 1) {
+                    const t: f32 = clip.duration * @as(f32, @floatFromInt(k)) / 96.0;
+                    const want = referenceChannel(ch, t);
+                    const got = clip.baked.sampleJoint(@intCast(j), t) orelse return error.TestUnexpectedResult;
+                    switch (ch.path) {
+                        .rotation => {
+                            const dd = rotationDistance(want, .{ got.r[0], got.r[1], got.r[2], got.r[3] });
+                            worst_rot = @max(worst_rot, dd);
+                        },
+                        .translation => for (0..3) |c| {
+                            worst_vec = @max(worst_vec, @abs(want[c] - got.t[c]));
+                        },
+                        .scale => for (0..3) |c| {
+                            worst_vec = @max(worst_vec, @abs(want[c] - got.s[c]));
+                        },
+                    }
+                }
+            }
+        }
+        try testing.expect(worst_vec <= kept_error_vec);
+        try testing.expect(worst_rot <= kept_error_rot);
+    }
+}
+
+const simd_pose_tol: f32 = 1e-6;
+const simd_palette_tol: f32 = 1e-5;
+
+test "anim: scalar and SIMD poses and palettes agree within 1e-6 and 1e-5 on every clip of hero and wolf" {
+    for ([_][]const u8{ "hero.glb", "wolf.glb" }) |name| {
+        var md = loadAsset(name, false) orelse return error.SkipZigTest;
+        defer md.deinit();
+        const sk = &md.skeleton.?;
+        var arena: pose_mod.PoseArena = undefined;
+        arena.reset();
+        const simd = arena.pose(sk);
+        const scalar = arena.pose(sk);
+        var pal_a: [max_joints]Rows = undefined;
+        var pal_b: [max_joints]Rows = undefined;
+        var worst_pose: f32 = 0;
+        var worst_palette: f32 = 0;
+        for (md.clips) |*clip| {
+            var k: usize = 0;
+            while (k < 211) : (k += 1) {
+                const t = clip.duration * @as(f32, @floatFromInt(k)) / 210.0;
+                @memcpy(simd.groups, sk.rest);
+                @memcpy(scalar.groups, sk.rest);
+                clip.baked.sample(simd, t);
+                clip.baked.sampleScalar(scalar, t);
+                for (simd.groups, scalar.groups) |*x, *y| {
+                    for (x.toFloats(), y.toFloats()) |u, v| worst_pose = @max(worst_pose, @abs(u - v));
+                }
+                sk.palette(simd, pal_a[0..sk.joints]);
+                sk.paletteScalar(scalar, pal_b[0..sk.joints]);
+                for (pal_a[0..sk.joints], pal_b[0..sk.joints]) |ra, rb| {
+                    for (ra, rb) |u, v| worst_palette = @max(worst_palette, @abs(u - v));
+                }
+            }
+        }
+        std.debug.print("{s}: worst scalar vs SIMD pose {e}, palette {e}\n", .{ name, worst_pose, worst_palette });
+        try testing.expect(worst_pose <= simd_pose_tol);
+        try testing.expect(worst_palette <= simd_palette_tol);
+    }
 }

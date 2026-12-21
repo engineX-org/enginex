@@ -15,6 +15,8 @@ const c = @import("cgltf");
 const fileio = @import("../fileio.zig");
 const m3 = @import("../math3d.zig");
 const lod = @import("lod.zig");
+const anim_clip = @import("../anim/clip.zig");
+const anim_pose = @import("../anim/pose.zig");
 
 pub const Vec3 = m3.Vec3;
 pub const Quat = m3.Quat;
@@ -161,7 +163,13 @@ pub const Channel = struct {
 pub const Clip = struct {
     name: []const u8,
     duration: f32,
-    channels: []Channel,
+    /// The clip baked for the sampler (`anim/clip.zig`); joint groups follow the skin's joint order.
+    baked: anim_clip.Clip,
+    raw: []Channel = &.{},
+};
+
+pub const LoadOptions = struct {
+    keep_raw: bool = false,
 };
 
 /// A mesh node of the scene: draw `mesh` at `offset` (the node's world matrix in the rest pose;
@@ -187,6 +195,7 @@ pub const Model = struct {
     order: []u32,
     instances: []Instance,
     skin: ?Skin,
+    skeleton: ?anim_pose.Skeleton = null,
     clips: []Clip,
     /// Union of all instances in model space (bind pose).
     bounds: Aabb,
@@ -219,6 +228,10 @@ pub const Model = struct {
 
     /// Takes ownership of `data` (allocated with `fileio.alloc`).
     pub fn loadBytes(gpa: std.mem.Allocator, rel_path: []const u8, data: []u8) LoadError!Model {
+        return loadBytesOpts(gpa, rel_path, data, .{});
+    }
+
+    pub fn loadBytesOpts(gpa: std.mem.Allocator, rel_path: []const u8, data: []u8, opts_in: LoadOptions) LoadError!Model {
         errdefer fileio.alloc.free(data);
         var opts = std.mem.zeroes(c.cgltf_options);
         var gl: ?*c.cgltf_data = null;
@@ -255,12 +268,12 @@ pub const Model = struct {
             .clips = &.{},
             .bounds = .{},
         };
-        try md.build(a, g, rel_path);
+        try md.build(a, g, rel_path, opts_in);
         md.arena = arena;
         return md;
     }
 
-    fn build(md: *Model, a: std.mem.Allocator, g: *c.cgltf_data, rel: []const u8) LoadError!void {
+    fn build(md: *Model, a: std.mem.Allocator, g: *c.cgltf_data, rel: []const u8, load_opts: LoadOptions) LoadError!void {
         // Images.
         md.images = try a.alloc(Image, g.images_count);
         for (md.images, 0..) |*im, i| {
@@ -403,6 +416,7 @@ pub const Model = struct {
             const local = Mat4.compose(nd.t, nd.r, nd.s);
             world[ni] = if (nd.parent >= 0) world[@intCast(nd.parent)].mul(local) else local;
         }
+        try md.buildSkeleton(a, world);
         const lod_node = try a.alloc(bool, md.nodes.len);
         @memset(lod_node, false);
         try attachNodeLods(a, md, g, world, lod_node);
@@ -435,7 +449,69 @@ pub const Model = struct {
 
         // Animations.
         md.clips = try a.alloc(Clip, g.animations_count);
-        for (md.clips, 0..) |*clip, i| try buildClip(a, &g.animations[i], g, clip);
+        for (md.clips, 0..) |*clip, i| try buildClip(a, md, &g.animations[i], g, clip, load_opts.keep_raw);
+    }
+
+    fn buildSkeleton(md: *Model, a: std.mem.Allocator, world: []const Mat4) LoadError!void {
+        const sk = md.skin orelse return;
+        const nj = sk.joints.len;
+        const joint_of = try a.alloc(i32, md.nodes.len);
+        @memset(joint_of, -1);
+        for (sk.joints, 0..) |nd, j| joint_of[nd] = @intCast(j);
+        const rank = try a.alloc(u32, md.nodes.len);
+        for (md.order, 0..) |ni, r| rank[ni] = @intCast(r);
+        const parent = try a.alloc(i16, nj);
+        const base = try a.alloc(anim_pose.Rows, nj);
+        var has_base: u64 = 0;
+        for (sk.joints, 0..) |nd, j| {
+            base[j] = anim_pose.identity_rows;
+            var p = md.nodes[nd].parent;
+            const direct = p;
+            while (p >= 0 and joint_of[@intCast(p)] < 0) p = md.nodes[@intCast(p)].parent;
+            parent[j] = if (p >= 0) @intCast(joint_of[@intCast(p)]) else -1;
+            if (direct >= 0 and direct != p) {
+                const pw = world[@intCast(direct)];
+                const rel_m = if (p >= 0) world[@intCast(p)].inverseAffine().mul(pw) else pw;
+                base[j] = rel_m.rows3x4();
+                has_base |= @as(u64, 1) << @intCast(j);
+            }
+        }
+        const order = try a.alloc(u16, nj);
+        for (order, 0..) |*o, i| o.* = @intCast(i);
+        std.mem.sort(u16, order, RankCtx{ .rank = rank, .joints = sk.joints }, RankCtx.lt);
+        const ibm = try a.alloc(anim_pose.Rows, nj);
+        for (ibm, sk.inverse_bind) |*o, m| o.* = m.rows3x4();
+        const ng = anim_pose.groupsFor(nj);
+        const ibm_groups = try a.alloc([12]anim_pose.Vec4, ng);
+        for (ibm_groups, 0..) |*gr, gi| {
+            for (0..12) |k| {
+                var v: anim_pose.Vec4 = @splat(0);
+                for (0..4) |l| {
+                    const j = gi * 4 + l;
+                    const x: f32 = if (j < nj) ibm[j][k] else anim_pose.identity_rows[k];
+                    anim_pose.kernel.laneSet(&v, l, x);
+                }
+                gr[k] = v;
+            }
+        }
+        const rest = try a.alloc(anim_pose.Group, ng);
+        @memset(rest, anim_pose.Group.identity);
+        for (sk.joints, 0..) |nd, j| {
+            const n = md.nodes[nd];
+            const v = anim_pose.Pose.JointTrs{ .r = .{ n.r.x, n.r.y, n.r.z, n.r.w }, .t = .{ n.t.x, n.t.y, n.t.z }, .s = .{ n.s.x, n.s.y, n.s.z } };
+            (anim_pose.Pose{ .groups = rest }).setJoint(j, v);
+        }
+        md.skeleton = .{
+            .joints = @intCast(nj),
+            .parent = parent,
+            .order = order,
+            .has_base = has_base,
+            .base = base,
+            .inverse_bind = ibm,
+            .inverse_bind_groups = ibm_groups,
+            .rest = rest,
+            .root_joint = @intCast(md.root_joint),
+        };
     }
 };
 
@@ -900,7 +976,15 @@ fn computeTangents(vs: []Vertex, idx: []const u32, base: u32) void {
     }
 }
 
-fn buildClip(a: std.mem.Allocator, src: *allowzero c.cgltf_animation, g: *c.cgltf_data, out: *Clip) LoadError!void {
+const RankCtx = struct {
+    rank: []const u32,
+    joints: []const u32,
+    fn lt(c_: RankCtx, x: u16, y: u16) bool {
+        return c_.rank[c_.joints[x]] < c_.rank[c_.joints[y]];
+    }
+};
+
+fn buildClip(a: std.mem.Allocator, md: *const Model, src: *allowzero c.cgltf_animation, g: *c.cgltf_data, out: *Clip, keep_raw: bool) LoadError!void {
     var chans: std.ArrayList(Channel) = .empty;
     var duration: f32 = 0;
     for (0..src.channels_count) |ci| {
@@ -928,7 +1012,25 @@ fn buildClip(a: std.mem.Allocator, src: *allowzero c.cgltf_animation, g: *c.cglt
         if (nkeys > 0) duration = @max(duration, times[nkeys - 1]);
         try chans.append(a, .{ .node = @intCast(c.cgltf_node_index(g, node)), .path = path, .interp = interp, .times = times, .values = vals });
     }
-    out.* = .{ .name = try dupeZ(a, src.name), .duration = duration, .channels = chans.items };
+    out.* = .{ .name = try dupeZ(a, src.name), .duration = duration, .baked = anim_clip.empty, .raw = if (keep_raw) chans.items else &.{} };
+    const sk = md.skeleton orelse return;
+    const sks = md.skin.?;
+    var joint_of: [max_nodes]i16 = @splat(-1);
+    for (sks.joints, 0..) |nd, j| joint_of[nd] = @intCast(j);
+    var raw: std.ArrayList(anim_clip.RawChannel) = .empty;
+    defer raw.deinit(fileio.alloc);
+    for (chans.items) |ch| {
+        const j = joint_of[ch.node];
+        if (j < 0) continue;
+        try raw.append(fileio.alloc, .{
+            .joint = @intCast(j),
+            .path = @fromBackingInt(@intCast(@backingInt(ch.path))),
+            .interp = @fromBackingInt(@intCast(@backingInt(ch.interp))),
+            .times = ch.times,
+            .values = ch.values,
+        });
+    }
+    out.baked = try anim_clip.bake(a, sk.rest, sk.joints, duration, raw.items, .{});
 }
 
 // ------------------------------------------------------------------------------ tests
