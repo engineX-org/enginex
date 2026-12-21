@@ -1418,7 +1418,6 @@ test "editor: a node added to a prefab does not take the place of one that is go
     try std.testing.expectEqual(@as(usize, 2), lamps);
 }
 
-
 test "editor: a prefab tab refuses what the file cannot hold, and says why" {
     var h = try Harness.initDisk(rig_scene);
     defer h.deinit();

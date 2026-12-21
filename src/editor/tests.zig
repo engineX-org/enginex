@@ -737,7 +737,6 @@ test "editor: sparse enums, optional bools and enums, and unions go through the 
     try f.expectText(scene_text);
 }
 
-
 // ---------------------------------------------------------------------------- focus, styles, tabs, prefab files
 
 fn readDisk(path: []const u8) ![]u8 {

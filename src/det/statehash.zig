@@ -13,7 +13,7 @@ pub const StateHash = struct {
         const T = @TypeOf(v);
         switch (@typeInfo(T)) {
             .float, .int, .bool => s.inner.update(std.mem.asBytes(&v)),
-            .@"enum" => s.update(@intFromEnum(v)),
+            .@"enum" => s.update(@backingInt(v)),
             .@"struct" => |st| {
                 if (@hasDecl(T, "toBits")) return s.update(v.toBits());
                 inline for (st.field_names, st.field_types) |name, FT| {
@@ -29,7 +29,7 @@ pub const StateHash = struct {
             } else s.update(false),
             .@"union" => switch (v) {
                 inline else => |payload, tag| {
-                    s.update(@intFromEnum(tag));
+                    s.update(@backingInt(tag));
                     s.update(payload);
                 },
             },

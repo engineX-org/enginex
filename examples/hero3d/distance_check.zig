@@ -317,8 +317,7 @@ pub const Field = struct {
     shadow: f32 = 0,
 };
 
-const field_meshes = [_][]const u8{ "props/boulder_moss.glb",
-"props/pillar_broken.glb", "props/crystal_cluster.glb", "props/root_tree.glb" };
+const field_meshes = [_][]const u8{ "props/boulder_moss.glb", "props/pillar_broken.glb", "props/crystal_cluster.glb", "props/root_tree.glb" };
 
 pub fn spawnField(world: *e.ecs.World, o: Field) void {
     const tr = e.transform;
@@ -328,27 +327,24 @@ pub fn spawnField(world: *e.ecs.World, o: Field) void {
     for (0..o.n) |iz| for (0..o.n) |ix| {
         seed = seed *% 1664525 +% 1013904223;
         const pick = (seed >> 16) % field_meshes.len;
-	const yaw = @as(f32, @floatFromInt((seed >> 8) & 255)) / 255.0 *
-	6.2831853;
+        const yaw = @as(f32, @floatFromInt((seed >> 8) & 255)) / 255.0 *
+            6.2831853;
         const x = (@as(f32, @floatFromInt(ix)) - half) * spacing;
         const z = (@as(f32, @floatFromInt(iz)) - half) * spacing;
         if (@abs(x) < 8 and @abs(z) < 8) continue;
         _ = world.spawn(.{
-	    tr.Transform3D{ .pos = Vec3.v(x, 0, z), .rot =
-	    e.math3d.Quat.axisAngle(Vec3.up, yaw) },
+            tr.Transform3D{ .pos = Vec3.v(x, 0, z), .rot = e.math3d.Quat.axisAngle(Vec3.up, yaw) },
             r3d.MeshRenderer{
                 .mesh = field_meshes[pick],
                 .visibility_range_end = o.draw_end,
                 .visibility_range_end_margin = o.fade,
-		.visibility_range_fade_mode = if (o.fade > 0) .self else
-		.disabled,
+                .visibility_range_fade_mode = if (o.fade > 0) .self else .disabled,
                 .shadow_distance = o.shadow,
             },
         });
     };
     _ = world.spawn(.{
-	tr.Transform3D{ .pos = Vec3.v(0, 7, 0), .rot =
-	e.math3d.Quat.axisAngle(Vec3.right, -0.12) },
+        tr.Transform3D{ .pos = Vec3.v(0, 7, 0), .rot = e.math3d.Quat.axisAngle(Vec3.right, -0.12) },
         r3d.Camera3D{ .fov_deg = 60, .far = 200, .priority = 10 },
     });
 }

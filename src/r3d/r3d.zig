@@ -60,5 +60,3 @@ test {
     _ = hdr;
     _ = @import("scene_test.zig");
 }
-
-

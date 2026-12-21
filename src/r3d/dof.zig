@@ -217,7 +217,7 @@ pub fn run(r: Run) void {
     sg.draw(0, 3, 1);
     sg.endPass();
 
-    const q: usize = @intFromEnum(d.quality);
+    const q: usize = @backingInt(d.quality);
     const blur = gatherSize(d);
     const circle = d.shape == .circle;
     const half = circle or d.quality == .very_low or d.quality == .low;

@@ -92,10 +92,10 @@ pub fn fitCascade(cam: CameraFrustum, z_near: f32, z_far: f32, dir: Vec3, resolu
     const back = radius + caster_extension;
     const eye = right.scale(cx).add(up.scale(cy)).add(f.scale(cz - back));
     const view: Mat4 = .{ .m = .{
-        right.x,         up.x,         -f.x,         0,
-        right.y,         up.y,         -f.y,         0,
-        right.z,         up.z,         -f.z,         0,
-        -right.dot(eye), -up.dot(eye), f.dot(eye),   1,
+        right.x,         up.x,         -f.x,       0,
+        right.y,         up.y,         -f.y,       0,
+        right.z,         up.z,         -f.z,       0,
+        -right.dot(eye), -up.dot(eye), f.dot(eye), 1,
     } };
     const proj = Mat4.orthographic(-radius, radius, -radius, radius, 0, back + radius);
     return .{ .view_proj = proj.mul(view), .texel = texel, .radius = radius, .far_depth = z_far };

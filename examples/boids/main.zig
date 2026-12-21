@@ -56,7 +56,6 @@ fn tick(_: *anyopaque, dt: f32, _: f32) void {
     if (map.justPressed(.pause)) s.paused = !s.paused;
     if (map.justPressed(.reset)) s.reset = true;
 
-
     s.dt = dt;
     world.update(dt);
     if (prof.enabled) {

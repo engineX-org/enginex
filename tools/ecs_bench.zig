@@ -38,7 +38,7 @@ fn benchTransforms(alloc: std.mem.Allocator, comptime name: []const u8, threads:
     var roots: [trees]ecs.Entity = undefined;
     for (0..trees) |t| {
         const tf: f32 = @floatFromInt(t);
-        const r = w.spawn(.{ T{ .pos = .{ .x = tf, .y = 0 }, .rot = 0.1 } });
+        const r = w.spawn(.{T{ .pos = .{ .x = tf, .y = 0 }, .rot = 0.1 }});
         roots[t] = r;
         for (0..4) |c| {
             const cf: f32 = @floatFromInt(c);
@@ -167,7 +167,6 @@ const Q = ecs.Query(.{ *Position, Velocity });
 fn warm(n: usize, comptime body: anytype, args: anytype) void {
     for (0..n) |_| @call(.auto, body, args);
 }
-
 
 // ---------------------------------------------------------------------------------- physics
 

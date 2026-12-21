@@ -27,7 +27,7 @@ pub fn setViewport(drawlist: ?*anyopaque, x: f32, y: f32, w: f32, h: f32, orthog
 /// `matrix` changed this frame. `snap` is the step (units, degrees or scale factor) or null.
 pub fn manipulate(view: m3.Mat4, proj: m3.Mat4, op: Op, space: Space, matrix: *m3.Mat4, snap: ?f32) bool {
     const s = [3]f32{ snap orelse 0, snap orelse 0, snap orelse 0 };
-    return gz_manipulate(&view.m, &proj.m, @intFromEnum(op), @intFromEnum(space), &matrix.m, if (snap != null) &s else null) != 0;
+    return gz_manipulate(&view.m, &proj.m, @backingInt(op), @backingInt(space), &matrix.m, if (snap != null) &s else null) != 0;
 }
 
 pub fn isOver() bool {

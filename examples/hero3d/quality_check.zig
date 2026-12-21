@@ -18,13 +18,13 @@ pub const scene_text: [:0]const u8 = @embedFile("checks/taa.scene");
 
 const Shot = enum { native0, none, fxaa, smaa, msaa, taa, fsr2, scale, off };
 const shot_names = [_][:0]const u8{
-    "zig-out/quality_native0.png", "zig-out/quality_none.png", "zig-out/quality_fxaa.png",
-    "zig-out/quality_smaa.png",    "zig-out/quality_msaa.png", "zig-out/quality_taa.png",
+    "zig-out/quality_native0.png", "zig-out/quality_none.png",  "zig-out/quality_fxaa.png",
+    "zig-out/quality_smaa.png",    "zig-out/quality_msaa.png",  "zig-out/quality_taa.png",
     "zig-out/quality_fsr2.png",    "zig-out/quality_scale.png", "zig-out/quality_off.png",
 };
 
 fn path(s: Shot) [:0]const u8 {
-    return shot_names[@intFromEnum(s)];
+    return shot_names[@backingInt(s)];
 }
 
 pub const Check = struct {
@@ -114,27 +114,27 @@ pub const Check = struct {
         var shots: [shot_names.len]?gfx.Rgba = @splat(null);
         defer for (shots) |s| if (s) |img| img.deinit();
         for (0..shot_names.len) |i| {
-            const s: Shot = @enumFromInt(i);
+            const s: Shot = @fromBackingInt(@intCast(i));
             if (s == .fsr2 and !self.fsr2_ran) continue;
             shots[i] = gfx.readImageFile(path(s)) orelse return self.unreadable(s);
         }
-        const none = shots[@intFromEnum(Shot.none)].?;
+        const none = shots[@backingInt(Shot.none)].?;
         for (shots, 0..) |maybe, i| {
             const img = maybe orelse continue;
-            if (img.w != native0.w or img.h != native0.h) self.fail("shot {s} is {d}x{d}, the window is {d}x{d}", .{ @tagName(@as(Shot, @enumFromInt(i))), img.w, img.h, native0.w, native0.h });
+            if (img.w != native0.w or img.h != native0.h) self.fail("shot {s} is {d}x{d}, the window is {d}x{d}", .{ @tagName(@as(Shot, @fromBackingInt(@intCast(i)))), img.w, img.h, native0.w, native0.h });
             const mean = meanLuma(img);
-            std.debug.print("hero3d: quality check: {s}: {d}x{d}, mean luma {d:.1}\n", .{ @tagName(@as(Shot, @enumFromInt(i))), img.w, img.h, mean });
-            if (mean < 4) self.fail("shot {s} is black (mean luma {d:.1})", .{ @tagName(@as(Shot, @enumFromInt(i))), mean });
+            std.debug.print("hero3d: quality check: {s}: {d}x{d}, mean luma {d:.1}\n", .{ @tagName(@as(Shot, @fromBackingInt(@intCast(i)))), img.w, img.h, mean });
+            if (mean < 4) self.fail("shot {s} is black (mean luma {d:.1})", .{ @tagName(@as(Shot, @fromBackingInt(@intCast(i)))), mean });
         }
         for ([_]Shot{ .fxaa, .smaa, .msaa, .taa, .fsr2, .scale }) |s| {
-            const img = shots[@intFromEnum(s)] orelse continue;
+            const img = shots[@backingInt(s)] orelse continue;
             const n = differing(none, img);
             std.debug.print("hero3d: quality check: {s} differs from none in {d} pixels\n", .{ @tagName(s), n });
             if (n == 0) self.fail("{s} draws the same image as none", .{@tagName(s)});
         }
         // Adding passes to the graph changes nothing while they are off, and off is native.
         const added = differingOutsideHero(native0, none);
-        const off = differingOutsideHero(native0, shots[@intFromEnum(Shot.off)].?);
+        const off = differingOutsideHero(native0, shots[@backingInt(Shot.off)].?);
         std.debug.print("hero3d: quality check: against the graph as loaded: after add to graph {d} pixels differ, after fsr2, render scale and off {d}\n", .{ added, off });
         if (added != 0) self.fail("after Add to graph with everything off {d} pixels differ from the graph as loaded", .{added});
         if (off != 0) self.fail("after FSR2 and the render scale with the upscaler off {d} pixels differ from the native shot", .{off});

@@ -487,7 +487,7 @@ pub fn antialiasing(h: *const Host) Antialiasing {
     if (sc) |s| if (passOn(h, s.taa)) return .taa;
     if (findSmaa(h)) |i| if (h.parsed.graph.passes[i].enabled) {
         const p = uniform(h, h.parsed.graph.passes[i].name, "preset") orelse 2;
-        return .{ .smaa = @enumFromInt(@as(u8, @intFromFloat(std.math.clamp(@round(p), 0, 3)))) };
+        return .{ .smaa = @fromBackingInt(@intCast(@as(u8, @intFromFloat(std.math.clamp(@round(p), 0, 3))))) };
     };
     if (findFxaa(h)) |i| if (h.parsed.graph.passes[i].enabled) return .fxaa;
     if (sc) |s| {
@@ -675,7 +675,7 @@ pub fn setAntialiasing(h: *Host, mode: Antialiasing) Error!void {
     try apply(h, w);
     switch (mode) {
         .smaa => |preset| if (findSmaa(h)) |i| {
-            _ = h.setConstant(i, "preset", &.{@floatFromInt(@intFromEnum(preset))});
+            _ = h.setConstant(i, "preset", &.{@floatFromInt(@backingInt(preset))});
         },
         else => {},
     }

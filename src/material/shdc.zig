@@ -130,7 +130,7 @@ fn stage(s: []const u8) sg.ShaderStage {
 
 fn uniformType(s: []const u8) sg.UniformType {
     const names = [_][]const u8{ "invalid", "float", "vec2", "vec3", "vec4", "int", "ivec2", "ivec3", "ivec4", "mat4" };
-    for (names, 0..) |n, i| if (std.mem.eql(u8, n, s)) return @enumFromInt(i);
+    for (names, 0..) |n, i| if (std.mem.eql(u8, n, s)) return @fromBackingInt(@intCast(i));
     return .INVALID;
 }
 

@@ -81,7 +81,7 @@ fn fadePng(kind: Fade, i: usize) [:0]const u8 {
     const S = struct {
         var bufs: [4][fade_n][64:0]u8 = undefined;
     };
-    const buf = &S.bufs[@intFromEnum(kind)][i];
+    const buf = &S.bufs[@backingInt(kind)][i];
     const text = std.fmt.bufPrint(buf, dir ++ "ssil_fade_{s}_{d}.png", .{ @tagName(kind), i }) catch unreachable;
     buf[text.len] = 0;
     return buf[0..text.len :0];
@@ -494,14 +494,14 @@ pub const Check = struct {
         inline for (.{ Fade.env, Fade.stage, Fade.reset, Fade.half }, 0..) |kind, n| {
             st[n] = self.fadeSeries(kind, settled, off, near, base) orelse return null;
         }
-        const reset = st[@intFromEnum(Fade.reset)];
+        const reset = st[@backingInt(Fade.reset)];
         // The frames the history of a fresh start needs to come within the bound, and stay there.
         const n_hist = reset.converged(1, bound);
         const cut_step = reset.max_step;
         std.debug.print("hero3d: ssil check: fade in: a history that starts fresh (a reset) is within the bound {d} frames after it starts; its largest 16 x 16 block step between frames is {d:.2} levels\n", .{ n_hist, cut_step });
         if (n_hist > 24) self.fail("a fresh history needs {d} frames to come within {d:.4} of the settled picture", .{ n_hist, bound });
         for ([_]Fade{ .env, .stage }) |kind| {
-            const f = st[@intFromEnum(kind)];
+            const f = st[@backingInt(kind)];
             const n_fade = f.converged(f.first_on, bound);
             const limit = n_hist + ssil_fade_frames + 2;
             std.debug.print("hero3d: ssil check: fade in ({s}): the picture first differs from the one without light at frame {d}; the bounce is {d:.1} levels 2 frames on ({d:.1} settled), within the bound after {d} frames (limit {d}); largest block step {d:.2} levels (a cut: {d:.2})\n", .{ @tagName(kind), f.first_on, f.gain[f.first_on + 2], g_settled, n_fade, limit, f.max_step, cut_step });
@@ -513,7 +513,7 @@ pub const Check = struct {
             if (n_fade > limit) self.fail("switching the light on ({s}) needs {d} frames to come within {d:.4} of the settled picture, wanted at most {d}", .{ @tagName(kind), n_fade, bound, limit });
             if (f.max_step > cut_step) self.fail("switching the light on ({s}) changes a 16 x 16 block by {d:.2} levels between two frames, a camera cut by {d:.2}", .{ @tagName(kind), f.max_step, cut_step });
         }
-        const half = st[@intFromEnum(Fade.half)];
+        const half = st[@backingInt(Fade.half)];
         std.debug.print("hero3d: ssil check: fade in (half size switched on in a settled view): largest block step {d:.2} levels (a cut: {d:.2}), bounce {d:.1} levels 12 frames on\n", .{ half.max_step, cut_step, half.gain[14] });
         if (half.max_step > 1.25 * cut_step) self.fail("a resize changes a 16 x 16 block by {d:.2} levels between two frames, a camera cut by {d:.2}", .{ half.max_step, cut_step });
         if (half.gain[14] < 0.6 * g_settled) self.fail("12 frames after a resize the bounce is {d:.1} levels, wanted {d:.1}", .{ half.gain[14], 0.6 * g_settled });
