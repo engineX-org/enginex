@@ -42,6 +42,7 @@ const ecs = @import("../ecs/ecs.zig");
 const scene = @import("../scene/scene.zig");
 const value = @import("value.zig");
 const timeline = @import("timeline.zig");
+const tr = @import("../transform.zig");
 pub const curve = @import("curve.zig");
 pub const ease = @import("ease.zig");
 
@@ -98,6 +99,21 @@ pub const TimelinePlayer = struct {
     pub const scene_skip = .{"bound"};
     pub const scene_hints = .{ .asset = .{ .asset = .data } };
 
+    /// One line per track in the Inspector: the entity its path reaches, or what is missing.
+    pub fn sceneNotes(p: *const TimelinePlayer, w: *ecs.World, e: Entity, out: *scene.Notes) void {
+        const an = w.resource(Anim) orelse return;
+        if (p.asset.len == 0) return;
+        const c = an.load(p.asset) catch {
+            out.add(false, "{s}", .{an.message()});
+            return;
+        };
+        const root = if (p.target.isNull()) e else p.target;
+        for (c.tracks, 0..) |*track, i| switch (walk(w, root, track.path)) {
+            .found => |f| out.add(true, "track {d} {s}: {s}", .{ i, track.label, nameOf(w, f) }),
+            .missing => |m| out.add(false, "track {d} {s}: not found: {s}", .{ i, track.label, m.name }),
+        };
+    }
+
     /// Path of the `.timeline` file, as the `source` of `install` finds it.
     asset: []const u8 = "",
     /// The entity the tracks change; none means the entity the player is on.
@@ -120,7 +136,9 @@ pub const TimelinePlayer = struct {
         p.playing = false;
     }
 
+    /// The paths of the tracks are resolved again on the next step.
     pub fn restart(p: *TimelinePlayer) void {
+        p.bound = 0;
         p.time = 0;
         p.begun = false;
         p.playing = true;
@@ -216,6 +234,7 @@ pub const Anim = struct {
     arena: std.heap.ArenaAllocator,
     compiled: std.ArrayList(*const Compiled) = .empty,
     by_path: std.StringHashMapUnmanaged(u32) = .empty,
+    bindings: std.AutoHashMapUnmanaged(Entity.Bits, []Entity) = .empty,
     interned: std.StringHashMapUnmanaged(void) = .empty,
     cancels: std.ArrayList(CancelRequest) = .empty,
     items: std.ArrayList(Item) = .empty,
@@ -237,6 +256,9 @@ pub const Anim = struct {
         an.arena.deinit();
         an.compiled.deinit(gpa);
         an.by_path.deinit(gpa);
+        var bi = an.bindings.valueIterator();
+        while (bi.next()) |v| gpa.free(v.*);
+        an.bindings.deinit(gpa);
         an.interned.deinit(gpa);
         an.cancels.deinit(gpa);
         an.items.deinit(gpa);
@@ -512,7 +534,7 @@ fn stepPlayer(w: *ecs.World, an: *Anim, events: *AnimEvents, e: Entity, p: *Time
     if (!p.playing) return;
     const speed: f64 = @max(p.speed, 0);
     if (speed == 0) return;
-    const c = playerTimeline(an, events, e, p) orelse return;
+    const c = bindPlayer(w, an, events, e, p) orelse return;
     const eps = dt * 1e-3;
     const target = if (p.target.isNull()) e else p.target;
     const length: f64 = c.duration;
@@ -533,12 +555,10 @@ fn stepPlayer(w: *ecs.World, an: *Anim, events: *AnimEvents, e: Entity, p: *Time
     if (!finished) fire(events, c, e, target, lo, now, eps);
     p.time = now;
     p.begun = true;
-    if (w.isAlive(target)) {
-        const at: f32 = @floatCast(now);
-        for (c.tracks) |*tr| {
-            const bytes = w.componentBytes(target, tr.slot.comp) orelse continue;
-            tr.slot.write(bytes, timeline.sample(tr, at));
-        }
+    const at: f32 = @floatCast(now);
+    for (c.tracks, an.bindings.get(e.toBits()).?) |*track, te| {
+        const bytes = w.componentBytes(te, track.slot.comp) orelse continue;
+        track.slot.write(bytes, timeline.sample(track, at));
     }
     if (finished) {
         p.playing = false;
@@ -546,8 +566,46 @@ fn stepPlayer(w: *ecs.World, an: *Anim, events: *AnimEvents, e: Entity, p: *Time
     }
 }
 
-fn playerTimeline(an: *Anim, events: *AnimEvents, e: Entity, p: *TimelinePlayer) ?*const Compiled {
-    if (p.bound != 0) {
+const Walk = union(enum) {
+    found: Entity,
+    missing: struct { name: []const u8, parent: Entity },
+};
+
+fn nameOf(w: *ecs.World, e: Entity) []const u8 {
+    return if (w.get(scene.Name, e)) |n| n.str else "<unnamed>";
+}
+
+fn childNamed(w: *ecs.World, parent: Entity, name: []const u8) ?Entity {
+    var best: ?Entity = null;
+    var best_id: u32 = std.math.maxInt(u32);
+    var q = w.query(.{ tr.ChildOf, scene.Name, ?scene.SceneId }).chunks();
+    while (q.next()) |ch| {
+        const ids = ch.slice(scene.SceneId);
+        for (ch.entities(), ch.slice(tr.ChildOf), ch.slice(scene.Name), 0..) |ent, co, nm, i| {
+            if (co.parent.toBits() != parent.toBits() or !std.mem.eql(u8, nm.str, name)) continue;
+            const id: u32 = if (ids.len != 0) ids[i].id else std.math.maxInt(u32);
+            const better = if (best) |b| id < best_id or (id == best_id and ent.toBits() < b.toBits()) else true;
+            if (better) {
+                best = ent;
+                best_id = id;
+            }
+        }
+    }
+    return best;
+}
+
+fn walk(w: *ecs.World, root: Entity, path: []const u8) Walk {
+    var cur = root;
+    var it = std.mem.splitScalar(u8, path, '/');
+    while (it.next()) |seg| {
+        if (seg.len == 0) continue;
+        cur = childNamed(w, cur, seg) orelse return .{ .missing = .{ .name = seg, .parent = cur } };
+    }
+    return .{ .found = cur };
+}
+
+fn bindPlayer(w: *ecs.World, an: *Anim, events: *AnimEvents, e: Entity, p: *TimelinePlayer) ?*const Compiled {
+    if (p.bound != 0 and an.bindings.contains(e.toBits())) {
         const c = an.compiled.items[p.bound - 1];
         if (std.mem.eql(u8, c.path, p.asset)) return c;
     }
@@ -556,6 +614,20 @@ fn playerTimeline(an: *Anim, events: *AnimEvents, e: Entity, p: *TimelinePlayer)
         push(events, .{ .kind = .timeline_failed, .entity = e, .target = p.target, .name = an.intern(an.diag.message()) });
         return null;
     };
+    const root = if (p.target.isNull()) e else p.target;
+    const ents = gpa.alloc(Entity, c.tracks.len) catch @panic("oom");
+    for (c.tracks, ents, 0..) |*track, *out, i| switch (walk(w, root, track.path)) {
+        .found => |f| out.* = f,
+        .missing => |m| {
+            gpa.free(ents);
+            p.playing = false;
+            var buf: [400]u8 = undefined;
+            const msg = std.fmt.bufPrint(&buf, "{s}: track {d} ({s}): no child '{s}' under '{s}'", .{ c.path, i, track.label, m.name, nameOf(w, m.parent) }) catch buf[0..];
+            push(events, .{ .kind = .timeline_failed, .entity = e, .target = p.target, .name = an.intern(msg) });
+            return null;
+        },
+    };
+    if (an.bindings.fetchPut(gpa, e.toBits(), ents) catch @panic("oom")) |old| gpa.free(old.value);
     p.bound = an.by_path.get(c.path).? + 1;
     return c;
 }

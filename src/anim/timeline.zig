@@ -23,6 +23,9 @@ pub const Track = struct {
     component: []const u8,
     /// A field path below it: `pos`, `color.a`, `light.intensity`.
     field: []const u8,
+    /// The entity the track changes: names separated by `/`, each a child of the one before, below the
+    /// player's target (`Door/Hinge`). Empty means the target itself.
+    path: []const u8 = "",
     keys: []const Key,
 };
 
@@ -41,6 +44,10 @@ pub const EventKey = struct {
 ///                 .{ .t = 0, .value = .{ .vec3 = .{ 0, 0, 0 } } },
 ///                 .{ .t = 1, .value = .{ .vec3 = .{ 0, 2, 0 } }, .curve = .{ .ease = .out_quad } },
 ///             } },
+///             .{ .component = "PointLight", .field = "intensity", .path = "Door/Lamp", .keys = .{
+///                 .{ .t = 0, .value = .{ .float = 0 } },
+///                 .{ .t = 1, .value = .{ .float = 40 } },
+///             } },
 ///         },
 ///         .events = .{ .{ .t = 1, .name = "open" } },
 ///     }
@@ -52,6 +59,8 @@ pub const Timeline = struct {
 };
 
 pub const CompiledTrack = struct {
+    label: []const u8,
+    path: []const u8,
     slot: Slot,
     times: []const f32,
     values: []const Value,
@@ -95,7 +104,7 @@ pub fn compile(arena: Allocator, reg: *const scene.Registry, path: []const u8, t
             }
         }
         end = @max(end, prev);
-        out.* = .{ .slot = slot, .times = times, .values = values, .curves = curves };
+        out.* = .{ .label = full, .path = try arena.dupe(u8, tr.path), .slot = slot, .times = times, .values = values, .curves = curves };
     }
     const events = try arena.alloc(CompiledEvent, tl.events.len);
     var prev: f32 = -std.math.inf(f32);

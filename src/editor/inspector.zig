@@ -288,6 +288,11 @@ fn drawComponent(ed: *Editor, sid: u32, e: Entity, entry: usize, en: *const scen
     if (ctx.readonly) c.igBeginDisabled(true);
     drawFieldTable(&ctx, en, live);
     if (ctx.readonly) c.igEndDisabled();
+    var notes: scene.Notes = .{};
+    fields.notesOf(en, w, e, &notes);
+    for (notes.all()) |*row| {
+        ig.textColoredf(if (row.ok) dim else ig.v4(1, 0.3, 0.3, 1), "{s}", .{row.message()});
+    }
 
     if (ctx.changed and doc.reloads == reloads) {
         const active = c.igIsAnyItemActive();

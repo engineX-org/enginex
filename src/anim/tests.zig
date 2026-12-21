@@ -1,11 +1,11 @@
 const std = @import("std");
-const stm = @import("sokol").time;
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
 const ecs = @import("../ecs/ecs.zig");
 const scene = @import("../scene/scene.zig");
 const StateHash = @import("../det/statehash.zig").StateHash;
 const anim = @import("anim.zig");
+const tr = @import("../transform.zig");
 const curve = @import("curve.zig");
 
 const alloc = std.testing.allocator;
@@ -37,7 +37,7 @@ var reg_ready = false;
 
 fn registry() *const scene.Registry {
     if (!reg_ready) {
-        reg_storage = scene.Registry.init(.{Rig} ++ anim.components);
+        reg_storage = scene.Registry.init(.{ Rig, tr.ChildOf } ++ anim.components);
         reg_ready = true;
     }
     return &reg_storage;
@@ -123,11 +123,29 @@ const bad_order_timeline =
     \\} } } }
 ;
 
+const tree_timeline =
+    \\.{ .version = 1, .duration = 1, .tracks = .{
+    \\    .{ .component = "Rig", .field = "f", .keys = .{ .{ .t = 0, .value = .{ .float = 0 } }, .{ .t = 1, .value = .{ .float = 10 } } } },
+    \\    .{ .component = "Rig", .field = "f", .path = "Door", .keys = .{ .{ .t = 0, .value = .{ .float = 0 } }, .{ .t = 1, .value = .{ .float = 20 } } } },
+    \\    .{ .component = "Rig", .field = "p2", .path = "Door/Hinge", .keys = .{ .{ .t = 0, .value = .{ .vec2 = .{ 0, 0 } } }, .{ .t = 1, .value = .{ .vec2 = .{ 30, 40 } } } } },
+    \\    .{ .component = "Rig", .field = "n", .path = "Door/Hinge", .keys = .{ .{ .t = 0, .value = .{ .int = 0 } }, .{ .t = 1, .value = .{ .int = 7 } } } },
+    \\} }
+;
+
+const missing_child_timeline =
+    \\.{ .version = 1, .tracks = .{
+    \\    .{ .component = "Rig", .field = "f", .keys = .{ .{ .t = 0, .value = .{ .float = 0 } } } },
+    \\    .{ .component = "Rig", .field = "f", .path = "Door/Lamp", .keys = .{ .{ .t = 0, .value = .{ .float = 1 } } } },
+    \\} }
+;
+
 const files = [_]scene.EmbeddedFile{
     .{ .path = "anim/all.timeline", .bytes = all_timeline },
     .{ .path = "anim/bad_kind.timeline", .bytes = bad_kind_timeline },
     .{ .path = "anim/bad_field.timeline", .bytes = bad_field_timeline },
     .{ .path = "anim/bad_order.timeline", .bytes = bad_order_timeline },
+    .{ .path = "anim/tree.timeline", .bytes = tree_timeline },
+    .{ .path = "anim/missing_child.timeline", .bytes = missing_child_timeline },
 };
 const embedded: scene.EmbeddedSource = .{ .files = &files };
 
@@ -181,11 +199,15 @@ const Fx = struct {
     tick: u32 = 0,
 
     fn create(text: ?[:0]const u8) !*Fx {
-        stm.setup();
+        return createPadded(text, 0);
+    }
+
+    fn createPadded(text: ?[:0]const u8, pad: usize) !*Fx {
         const f = try alloc.create(Fx);
         errdefer alloc.destroy(f);
         f.* = .{ .world = try ecs.World.init(alloc, .{ .threads = 0 }), .prefabs = scene.Prefabs.init(alloc, registry(), scene.Source.none) };
         anim.install(&f.world, .{ .registry = registry(), .source = embedded.source() });
+        for (0..pad) |_| _ = f.world.spawn(.{Rig{}});
         if (text) |t| {
             var diag: scene.Diag = .{};
             f.loaded = scene.loadBytes(&f.world, &f.prefabs, "s.scene", t, .{ .diag = &diag }) catch |e| {
@@ -798,4 +820,134 @@ fn expectRoundTripText(text: [:0]const u8) !void {
     const again = try f.saved();
     defer alloc.free(again);
     try std.testing.expectEqualStrings(text, again);
+}
+
+fn tree_scene(comptime player: []const u8, comptime ids: [5]u32) [:0]const u8 {
+    return std.fmt.comptimePrint(
+        \\.{{
+        \\    .version = 1,
+        \\    .entities = .{{
+        \\        .{{ .id = {[a]d}, .name = "root", .components = .{{ .Rig = .{{}}, .TimelinePlayer = .{{ .asset = "{[player]s}" }} }} }},
+        \\        .{{ .id = {[b]d}, .name = "Door", .components = .{{ .Rig = .{{}}, .ChildOf = .{{ .parent = {[a]d} }} }} }},
+        \\        .{{ .id = {[c]d}, .name = "Hinge", .components = .{{ .Rig = .{{}}, .ChildOf = .{{ .parent = {[b]d} }} }} }},
+        \\        .{{ .id = {[d]d}, .name = "Door", .components = .{{ .Rig = .{{}}, .ChildOf = .{{ .parent = {[a]d} }} }} }},
+        \\        .{{ .id = {[e]d}, .name = "Hinge", .components = .{{ .Rig = .{{}}, .ChildOf = .{{ .parent = {[d]d} }} }} }},
+        \\    }},
+        \\}}
+        \\
+    , .{ .a = ids[0], .b = ids[1], .c = ids[2], .d = ids[3], .e = ids[4], .player = player });
+}
+
+const tree_a = tree_scene("anim/tree.timeline", .{ 1, 2, 3, 4, 5 });
+const tree_b = tree_scene("anim/tree.timeline", .{ 40, 10, 20, 30, 50 });
+
+fn expectTreeValues(f: *Fx, ids: [5]u32) !void {
+    const root = f.rig(f.entity(ids[0]));
+    const door = f.rig(f.entity(ids[1]));
+    const hinge = f.rig(f.entity(ids[2]));
+    try std.testing.expectEqual(@as(u32, 0x41200000), bits(root.f));
+    try std.testing.expectEqual(@as(u32, 0x41a00000), bits(door.f));
+    try std.testing.expectEqual(Vec2.v(30, 40), hinge.p2);
+    try std.testing.expectEqual(@as(i32, 7), hinge.n);
+    try std.testing.expectEqual(@as(f32, 0), root.p2.x);
+    try std.testing.expectEqual(@as(f32, 0), door.p2.x);
+    try std.testing.expectEqual(@as(f32, 0), hinge.f);
+}
+
+test "anim: a timeline drives the target, a child and a grandchild, and lands every value exactly" {
+    var f = try Fx.create(tree_a);
+    defer f.destroy();
+    for (0..30) |_| f.step();
+    const door = f.rig(f.entity(2));
+    try std.testing.expect(door.f > 9.9 and door.f < 10.1);
+    try std.testing.expect(f.rig(f.entity(3)).p2.y > 19.9 and f.rig(f.entity(3)).p2.y < 20.1);
+    for (0..40) |_| f.step();
+    try expectTreeValues(f, .{ 1, 2, 3, 4, 5 });
+    try std.testing.expectEqual(@as(f32, 0), f.rig(f.entity(4)).f);
+    try std.testing.expectEqual(@as(f32, 0), f.rig(f.entity(5)).p2.x);
+    try std.testing.expectEqual(@as(i32, 0), f.rig(f.entity(5)).n);
+}
+
+test "anim: a track whose path names no child fails the player with the track and the missing name" {
+    var f = try Fx.create(tree_scene("anim/missing_child.timeline", .{ 1, 2, 3, 4, 5 }));
+    defer f.destroy();
+    f.step();
+    try std.testing.expectEqual(@as(usize, 1), f.events().len);
+    const ev = f.events()[0];
+    try std.testing.expectEqual(anim.EventKind.timeline_failed, ev.kind);
+    try std.testing.expectEqualStrings("anim/missing_child.timeline: track 1 (Rig.f): no child 'Lamp' under 'Door'", ev.name);
+    try std.testing.expect(!f.world.get(anim.TimelinePlayer, f.entity(1)).?.playing);
+    try std.testing.expectEqual(@as(f32, 0), f.rig(f.entity(1)).f);
+    f.step();
+    try std.testing.expectEqual(@as(usize, 0), f.events().len);
+}
+
+test "anim: paths are names, so a scene with other ids and a saved and reloaded scene bind the same" {
+    var a = try Fx.create(tree_a);
+    defer a.destroy();
+    var b = try Fx.createPadded(tree_b, 9);
+    defer b.destroy();
+    var eh: StateHash = .{};
+    run(a, 25, &eh);
+    run(b, 25, &eh);
+    const mid = try a.saved();
+    defer alloc.free(mid);
+    const mid_z = try scene.loader_dupeZ(alloc, mid);
+    defer alloc.free(mid_z);
+    var c = try Fx.createPadded(mid_z, 3);
+    defer c.destroy();
+    run(a, 45, &eh);
+    run(b, 45, &eh);
+    run(c, 45, &eh);
+    try expectTreeValues(a, .{ 1, 2, 3, 4, 5 });
+    try expectTreeValues(b, .{ 40, 10, 20, 30, 50 });
+    try expectTreeValues(c, .{ 1, 2, 3, 4, 5 });
+}
+
+test "anim: a timeline over several entities replays byte for byte" {
+    var h: [2]u64 = undefined;
+    var e: [2]u64 = undefined;
+    for (&h, &e) |*hh, *ee| {
+        var eh: StateHash = .{};
+        const f = try Fx.create(tree_a);
+        defer f.destroy();
+        run(f, 80, &eh);
+        hh.* = worldHash(f);
+        ee.* = eh.final();
+    }
+    try std.testing.expectEqual(h[0], h[1]);
+    try std.testing.expectEqual(e[0], e[1]);
+}
+
+test "anim: restart resolves the paths again" {
+    var f = try Fx.create(tree_a);
+    defer f.destroy();
+    for (0..10) |_| f.step();
+    f.world.get(scene.Name, f.entity(2)).?.str = "Gate";
+    f.world.get(anim.TimelinePlayer, f.entity(1)).?.restart();
+    for (0..70) |_| f.step();
+    try std.testing.expectEqual(Vec2.v(30, 40), f.rig(f.entity(5)).p2);
+    try std.testing.expectEqual(@as(i32, 7), f.rig(f.entity(5)).n);
+}
+
+test "anim: the inspector notes of a player name the entity of each track or what is not found" {
+    var ok = try Fx.create(tree_a);
+    defer ok.destroy();
+    var notes: scene.Notes = .{};
+    const en = &registry().entries[registry().find("TimelinePlayer").?];
+    en.notes.?(&ok.world, ok.entity(1), &notes);
+    try std.testing.expectEqual(@as(usize, 4), notes.len);
+    try std.testing.expectEqualStrings("track 0 Rig.f: root", notes.all()[0].message());
+    try std.testing.expectEqualStrings("track 1 Rig.f: Door", notes.all()[1].message());
+    try std.testing.expectEqualStrings("track 3 Rig.n: Hinge", notes.all()[3].message());
+    for (notes.all()) |n| try std.testing.expect(n.ok);
+
+    var bad = try Fx.create(tree_scene("anim/missing_child.timeline", .{ 1, 2, 3, 4, 5 }));
+    defer bad.destroy();
+    var bn: scene.Notes = .{};
+    en.notes.?(&bad.world, bad.entity(1), &bn);
+    try std.testing.expectEqual(@as(usize, 2), bn.len);
+    try std.testing.expect(bn.all()[0].ok);
+    try std.testing.expect(!bn.all()[1].ok);
+    try std.testing.expectEqualStrings("track 1 Rig.f: not found: Lamp", bn.all()[1].message());
 }

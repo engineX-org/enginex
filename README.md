@@ -1358,10 +1358,31 @@ A `.timeline` file is a data file (see "Data files"), read through the same `Sou
             .{ .t = 0, .value = .{ .bool = false }, .curve = .step },
             .{ .t = 1, .value = .{ .bool = true } },
         } },
+        .{ .component = "PointLight", .field = "intensity", .path = "Hinge/Lamp", .keys = .{
+            .{ .t = 0, .value = .{ .float = 0 } },
+            .{ .t = 1, .value = .{ .float = 40 }, .curve = .{ .ease = .out_quad } },
+        } },
     },
     .events = .{ .{ .t = 1, .name = "opened" } },
 }
 ```
+
+Tracks change the player's entity unless they have a `.path`. A path is entity names separated by `/`,
+each a child (`ChildOf`) of the one before, starting below the player's `target`: `"Hinge/Lamp"` is the
+child `Lamp` of the child `Hinge`. The names are the ones scene files give entities (`.name`), so a
+cutscene on one entity can move a door, a lamp and a camera. The paths are resolved once, when the player
+first steps and again after `restart()`, not every tick. Reparenting or renaming entities during
+playback does not rebind. A name that matches several children takes the one with the lowest scene id
+(entities that were not loaded from a scene come after, by entity id), the same on every run and
+after a save and load. A path that does not resolve stops the player with `timeline_failed`:
+
+```text
+anim/door.timeline: track 2 (PointLight.intensity): no child 'Lamp' under 'Hinge'
+```
+
+The Inspector shows a `TimelinePlayer` with one row per track, the name of the entity its path reaches
+or a red `not found: <name>`. A component gets such rows by declaring
+`pub fn sceneNotes(self: *const T, world: *ecs.World, e: Entity, out: *scene.Notes) void`.
 
 - A key has a time `t`, a `value` and the `curve` that shapes the way to the next key: `.linear` (the
   default), `.step` (hold until the next key), `.{ .ease = .in_quad }` or `.{ .bezier = .{ x1, y1, x2, y2 } }`

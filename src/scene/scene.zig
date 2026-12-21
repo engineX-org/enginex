@@ -14,6 +14,8 @@ const origin = @import("origin.zig");
 
 pub const Registry = @import("registry.zig").Registry;
 pub const Entry = @import("registry.zig").Entry;
+pub const Note = @import("registry.zig").Note;
+pub const Notes = @import("registry.zig").Notes;
 pub const components = @import("components.zig");
 pub const SceneId = components.SceneId;
 pub const Name = components.Name;

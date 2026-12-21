@@ -15,6 +15,11 @@ const Entity = ecs.Entity;
 pub const Located = scene.Located;
 pub const locate = scene.locate;
 
+/// The lines the Inspector draws under component `en` of `e`, when its type has `sceneNotes`.
+pub fn notesOf(en: *const scene.Entry, w: *ecs.World, e: Entity, out: *scene.Notes) void {
+    if (en.notes) |f| f(w, e, out);
+}
+
 /// The name of the value of an enum or bool field, as `Hint.When` lists them; null for other kinds.
 fn valueName(f: *const Field, bytes: []const u8) ?[]const u8 {
     switch (f.kind) {

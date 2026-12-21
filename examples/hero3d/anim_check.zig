@@ -19,6 +19,7 @@ const Result = struct {
     light_at_60: u32 = 0,
     light_end: u32 = 0,
     color_end: [4]u32 = @splat(0),
+    door_x_end: u32 = 0,
 };
 
 fn bits(x: f32) u32 {
@@ -29,11 +30,16 @@ fn once(gpa: std.mem.Allocator, workers: ?u32) !Result {
     const sim = try game.Sim.create(gpa, .{ .workers = workers });
     defer sim.destroy(gpa);
     const w = &sim.world;
-    const door = w.spawn(.{tr.Transform3D{ .pos = Vec3.v(4, 0, 4) }});
+    const door = w.spawn(.{
+        e.scene.Name{ .str = "Door" },
+        tr.Transform3D{ .pos = Vec3.v(4, 0, 4) },
+        anim.TimelinePlayer{ .asset = "anim/pulse.timeline" },
+    });
     const lamp = w.spawn(.{
+        e.scene.Name{ .str = "Lamp" },
+        tr.ChildOf{ .parent = door },
         tr.Transform3D{ .pos = Vec3.v(0, 3, 0) },
         r3d.PointLight{ .intensity = 0 },
-        anim.TimelinePlayer{ .asset = "anim/pulse.timeline" },
     });
     const an = w.resource(anim.Anim).?;
     var cmd = w.commands();
@@ -61,6 +67,7 @@ fn once(gpa: std.mem.Allocator, workers: ?u32) !Result {
     }
     const light = w.get(r3d.PointLight, lamp).?;
     r.light_end = bits(light.intensity);
+    r.door_x_end = bits(w.get(tr.Transform3D, door).?.pos.x);
     r.color_end = .{ bits(light.color.r), bits(light.color.g), bits(light.color.b), bits(light.color.a) };
     return r;
 }
@@ -88,6 +95,7 @@ pub fn run(gpa: std.mem.Allocator) u8 {
             expect(&ok, @abs(@as(f32, @bitCast(r.light_at_60)) - 120.0) < 0.01, "the light was {d} on tick 60, not 120", .{@as(f32, @bitCast(r.light_at_60))});
             expect(&ok, r.finished == 120, "the timeline ended on tick {d}, not 120", .{r.finished});
             expect(&ok, r.light_end == bits(40), "the light ended at {d}, not 40", .{@as(f32, @bitCast(r.light_end))});
+            expect(&ok, r.door_x_end == bits(5), "the door slid to x = {d}, not 5", .{@as(f32, @bitCast(r.door_x_end))});
             expect(&ok, std.mem.eql(u32, &r.color_end, &.{ bits(1), bits(0.9), bits(0.7), bits(1) }), "the light colour did not end on the last key", .{});
             std.debug.print("hero3d: anim check: door done on tick {d}, peak on tick {d}, timeline done on tick {d}, light {d} at 30, {d} at 60, {d} at the end\n", .{
                 r.door_done,
