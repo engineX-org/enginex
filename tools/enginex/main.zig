@@ -44,12 +44,12 @@ const usage =
     \\  --2d            a box on a lit 2D canvas
     \\  --3d            a cube on a ground under a sun and a lamp, with shadows
     \\  --engine-path   depend on a local copy of engineX (a path dependency); the default is
-    \\                  git+https://github.com/talhaHavadar/engineX, added with `zig fetch --save`
+    \\                  git+https://github.com/engineX-org/enginex, added with `zig fetch --save`
     \\  --force         write into a folder that is not empty (files of the same name are replaced)
     \\
 ;
 
-const git_url = "git+https://github.com/talhaHavadar/engineX";
+const git_url = "git+https://github.com/engineX-org/enginex";
 
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
@@ -104,13 +104,13 @@ pub fn main(init: std.process.Init) !void {
     const ident = try identOf(arena, base);
 
     var engine_dep: []const u8 = "        // Run `zig fetch --save " ++ git_url ++ "` here to add engineX.";
-    var engine_note: []const u8 = "The engine is not in `build.zig.zon` yet. Run this once in this folder:\n\n```sh\nzig fetch --save " ++ git_url ++ "\n```\n\nThe URL works once the engineX repository is published. Until then, generate the game with\n`enginex init --engine-path <dir>`, which writes a path dependency on a local copy.";
+    var engine_note: []const u8 = "The engine is not in `build.zig.zon` yet. Run this once in this folder:\n\n```sh\nzig fetch --save " ++ git_url ++ "\n```\n\nTo work on a local copy of engineX instead, generate the game with\n`enginex init --engine-path <dir>`, which writes a path dependency on it.";
     if (engine_path) |p| {
         const abs_engine = cwd.realPathFileAlloc(io, p, arena) catch return fail("cannot find the engineX folder {s}\n", .{p});
         // A path dependency is relative to the folder of the game.
         const rel_engine = try std.fs.path.relativeAlloc(arena, "/", null, abs_dir, abs_engine);
         engine_dep = try std.fmt.allocPrint(arena, "        .enginex = .{{ .path = \"{s}\" }},", .{rel_engine});
-        engine_note = try std.fmt.allocPrint(arena, "`build.zig.zon` depends on the local copy of engineX at `{s}`.\nTo use the published package instead, replace that entry by running\n`zig fetch --save " ++ git_url ++ "`. The URL works once the engineX repository is published.", .{rel_engine});
+        engine_note = try std.fmt.allocPrint(arena, "`build.zig.zon` depends on the local copy of engineX at `{s}`.\nTo use the published package instead, replace that entry by running\n`zig fetch --save " ++ git_url ++ "`.", .{rel_engine});
     }
 
     var id_bytes: [4]u8 = undefined;

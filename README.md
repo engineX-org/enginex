@@ -9,7 +9,7 @@ A game is a Zig program that imports the `enginex` module. This repository
 holds the engine in `src/` and example games in `examples/`. Every example runs
 from a fresh clone: its assets are in the repository.
 
-The repository will be published at github.com/talhaHavadar/engineX.
+The repository is at github.com/engineX-org/enginex.
 
 ## Start a new game
 
@@ -41,15 +41,14 @@ my_game/
 
 ```sh
 cd my_game
-zig fetch --save git+https://github.com/talhaHavadar/engineX
+zig fetch --save git+https://github.com/engineX-org/enginex
 zig build run                # play
 zig build run -- --editor    # the scene editor (Debug builds)
 zig build test
 ```
 
-The repository is not published yet, so that URL works only once it is. Until then pass
-`--engine-path <dir>` to `init`. It writes a path dependency on a local copy of engineX and
-the `zig fetch` step is not needed.
+To work on a local copy of engineX instead, pass `--engine-path <dir>` to `init`. It writes a
+path dependency on that copy, and the `zig fetch` step is not needed.
 
 ### The build helper
 
@@ -100,7 +99,7 @@ default is both. The editor's Add component list, Render Graph panel and toolbar
 
 ## Use engineX in an existing game
 
-1. In the game folder, run `zig fetch --save git+https://github.com/talhaHavadar/engineX`, or add a
+1. In the game folder, run `zig fetch --save git+https://github.com/engineX-org/enginex`, or add a
    `.path` dependency named `enginex` to `build.zig.zon`.
 2. Call `enginex.addGame` in `build.zig`, as above.
 3. In `main.zig`, `const e = @import("enginex");` and start the app with `e.app.run`. The generated
