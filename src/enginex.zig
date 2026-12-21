@@ -50,6 +50,7 @@ test {
     _ = @import("det/tests.zig");
     _ = @import("det/statehash.zig");
     _ = @import("anim/tests.zig");
+    _ = @import("anim/sprite_tests.zig");
     _ = @import("platform/paths.zig");
     _ = @import("profile_tests.zig");
     if (build_options.editor) _ = @import("material/hot.zig");

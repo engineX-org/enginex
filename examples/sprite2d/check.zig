@@ -13,6 +13,14 @@
 //!   brighter near the light than far from it, and the normal map changes the shading.
 //! - order: where sprites overlap the highest `z` is in front, whatever the order of the file.
 //! - shadow: a floor is dark behind an occluder wall and lit beside it.
+//! - anim: sprites with a `SpriteAnimator` play a clip of 8 frames, 5 ticks each, and are shot in the middle of
+//!   every frame. Each sprite has the region and flips of the frame it should show on that tick; a nearest sprite
+//!   shows the texel of the frame at every pixel, edges included, and flipped by a variant of the clip or by the
+//!   animator it shows the mirrored texels; a linear sprite takes no colour from the frames beside it on the
+//!   sheet; from one frame to the next the pixels of the 16 x 16 texel block change as the art does and nothing
+//!   around the block changes.
+//! - anim_lit: the same animated sprites with the sheet's normal map under a directional light show
+//!   `albedo * (ambient + max(N.L, 0))` of the texels and normals of their own frame, mirrored where flipped.
 const std = @import("std");
 const e = @import("enginex");
 const scenes = @import("scenes.zig");
@@ -26,6 +34,74 @@ const per_scene = 14;
 const shot_at = 8;
 
 const order = [_]Scene{ .lit, .lit_flat, .regions, .regions_lit, .order, .shadow };
+const anim_scenes = [_]Scene{ .anim, .anim_lit };
+const anim_shots = 8;
+const anim_first = 2;
+const anim_every = 5;
+const anim_len = anim_first + anim_every * (anim_shots - 1) + 3;
+
+var region_checked: u32 = 0;
+var region_wrong: u32 = 0;
+
+fn animPath(buf: []u8, s: Scene, i: u32) [:0]const u8 {
+    return std.fmt.bufPrintSentinel(buf, dir ++ "sprite2d_{s}_{d}.png", .{ @tagName(s), i }, 0) catch unreachable;
+}
+
+const AnimSprite = struct {
+    id: u32,
+    name: []const u8,
+    x: f32,
+    y: f32,
+    linear: bool = false,
+    flip_x: bool = false,
+    flip_y: bool = false,
+};
+
+const unlit_anim = [_]AnimSprite{
+    .{ .id = 2, .name = "nearest", .x = -480, .y = -120 },
+    .{ .id = 3, .name = "linear", .x = -240, .y = -120, .linear = true },
+    .{ .id = 4, .name = "variant left", .x = 0, .y = -120, .flip_x = true },
+    .{ .id = 5, .name = "flipped in y", .x = 240, .y = -120, .flip_y = true },
+    .{ .id = 6, .name = "double speed", .x = -480, .y = 120 },
+    .{ .id = 7, .name = "plays once", .x = -240, .y = 120 },
+    .{ .id = 8, .name = "linear, variant left", .x = 0, .y = 120, .linear = true, .flip_x = true },
+};
+
+const lit_anim = [_]AnimSprite{
+    .{ .id = 3, .name = "plain", .x = -360, .y = 0 },
+    .{ .id = 4, .name = "variant left", .x = -120, .y = 0, .flip_x = true },
+    .{ .id = 5, .name = "flipped in y", .x = 120, .y = 0, .flip_y = true },
+    .{ .id = 6, .name = "left and flipped in y", .x = 360, .y = 0, .flip_x = true, .flip_y = true },
+};
+
+fn animSprites(s: Scene) []const AnimSprite {
+    return if (s == .anim) &unlit_anim else &lit_anim;
+}
+
+fn frameOf(s: Scene, id: u32, shot: u32) u32 {
+    if (s == .anim and id == 6) return (2 * shot) % 8;
+    if (s == .anim and id == 7) return 4 + @as(u32, @min(shot, 3));
+    return shot;
+}
+
+fn animItem(s: Scene, sp: AnimSprite, shot: u32) Item {
+    const f = frameOf(s, sp.id, shot);
+    return .{ .name = sp.name, .x = sp.x, .y = sp.y, .k = 8, .rx = 16 * (f % 4), .ry = 16 * (f / 4), .rw = 16, .rh = 16, .flip_x = sp.flip_x, .flip_y = sp.flip_y };
+}
+
+fn checkAnimRegions(s: Scene, shot: u32) void {
+    for (animSprites(s)) |a| {
+        const sp = scenes.spriteOf(a.id) orelse {
+            region_wrong += 1;
+            continue;
+        };
+        const it = animItem(s, a, shot);
+        region_checked += 1;
+        const same = sp.region.pos.x == @as(f32, @floatFromInt(it.rx)) and sp.region.pos.y == @as(f32, @floatFromInt(it.ry)) and
+            sp.region.size.x == 16 and sp.region.size.y == 16 and sp.flip_x == a.flip_x and sp.flip_y == a.flip_y;
+        if (!same) region_wrong += 1;
+    }
+}
 
 fn scenePath(s: Scene) [:0]const u8 {
     return switch (s) {
@@ -43,7 +119,20 @@ pub fn drive(frame: u32) ?u8 {
         if (f == shot_at) gfx.requestScreenshot(scenePath(order[k]));
         return null;
     }
-    if (frame < n + 4) return null;
+    const a = frame - n;
+    if (a < anim_scenes.len * anim_len) {
+        const k = a / anim_len;
+        const f = a % anim_len;
+        if (f == 0) scenes.setup(anim_scenes[k]);
+        if (f >= anim_first and (f - anim_first) % anim_every == 0 and (f - anim_first) / anim_every < anim_shots) {
+            const i = (f - anim_first) / anim_every;
+            var buf: [96]u8 = undefined;
+            gfx.requestScreenshot(animPath(&buf, anim_scenes[k], i));
+            checkAnimRegions(anim_scenes[k], i);
+        }
+        return null;
+    }
+    if (a < anim_scenes.len * anim_len + 4) return null;
     return evaluate();
 }
 
@@ -426,6 +515,157 @@ fn checkShadow(r: *Report) void {
     r.near("shadow: floor beside the wall is lit", s.at(-150, 100)[0], floor * (ambient + 1 - d / 1000), 0.03);
 }
 
+const AnimShots = struct {
+    shots: [anim_shots]Shot = undefined,
+    n: usize = 0,
+
+    fn load(s: Scene) ?AnimShots {
+        var a: AnimShots = .{};
+        for (0..anim_shots) |i| {
+            var buf: [96]u8 = undefined;
+            a.shots[i] = Shot.load(animPath(&buf, s, @intCast(i))) orelse {
+                a.deinit();
+                return null;
+            };
+            a.n += 1;
+        }
+        return a;
+    }
+
+    fn deinit(a: AnimShots) void {
+        for (a.shots[0..a.n]) |s| s.deinit();
+    }
+};
+
+fn texelDiffers(a: Art, b: Art, ax: u32, ay: u32, bx: u32, by: u32) bool {
+    const p = a.texel(ax, ay);
+    const q = b.texel(bx, by);
+    return maxDiff(.{ p[0], p[1], p[2] }, .{ q[0], q[1], q[2] }) > 2;
+}
+
+fn checkAnim(r: *Report, sheet: Art) void {
+    const shots = AnimShots.load(.anim) orelse {
+        r.failed = true;
+        return;
+    };
+    defer shots.deinit();
+    for (unlit_anim) |sp| {
+        var all: Measure = .{};
+        var outside: u32 = 0;
+        var edge_outside: u32 = 0;
+        for (shots.shots, 0..) |s, i| {
+            const it = animItem(.anim, sp, @intCast(i));
+            if (!sp.linear) {
+                measureItem(&all, s, it, sheet, sheetColour, 1);
+                continue;
+            }
+            var lo = [3]f32{ 255, 255, 255 };
+            var hi = [3]f32{ 0, 0, 0 };
+            for (0..16) |v| for (0..16) |u| {
+                const c = sheetColour(sheet, it.rx + @as(u32, @intCast(u)), it.ry + @as(u32, @intCast(v)));
+                for (0..3) |k| {
+                    lo[k] = @min(lo[k], c[k]);
+                    hi[k] = @max(hi[k], c[k]);
+                }
+            };
+            const side = 16 * it.cell(s);
+            const l = it.left(s);
+            const t = it.top(s);
+            var y: i32 = 0;
+            while (y < side) : (y += 1) {
+                var x: i32 = 0;
+                while (x < side) : (x += 1) {
+                    const p = s.px(l + x, t + y);
+                    for (0..3) |k| {
+                        if (@max(lo[k] - p[k], p[k] - hi[k]) > 1) {
+                            outside += 1;
+                            if (x == 0 or y == 0 or x == side - 1 or y == side - 1) edge_outside += 1;
+                            break;
+                        }
+                    }
+                }
+            }
+            var ring: u32 = 0;
+            var q: i32 = -1;
+            while (q <= side) : (q += 1) {
+                for ([_][2]i32{ .{ q, -1 }, .{ q, side }, .{ -1, q }, .{ side, q } }) |p| {
+                    if (maxDiff(s.px(l + p[0], t + p[1]), .{ 0, 0, 0 }) > 1) ring += 1;
+                }
+            }
+            all.ring += ring;
+        }
+        if (sp.linear) {
+            std.debug.print("sprite2d: anim {s}: {d} frames, pixels outside the colours of their own frame {d}, on the edge {d}, ring {d}\n", .{ sp.name, shots.n, outside, edge_outside, all.ring });
+            r.count("anim: pixels of a linear sprite with a colour of another frame", outside, 0);
+            r.count("anim: edge pixels of a linear sprite with a colour of another frame", edge_outside, 0);
+        } else {
+            std.debug.print("sprite2d: anim {s}: {d} pixels in 8 frames, worst {d:.1}, worst edge {d:.1}, off {d}, ring {d}\n", .{ sp.name, all.pixels, all.worst, all.worst_edge, all.off, all.ring });
+            r.count("anim: pixels more than 1 level from the texel of their frame", all.off, 0);
+        }
+        r.count("anim: pixels around a sprite that are not the clear colour", all.ring, 0);
+    }
+
+    const a = unlit_anim[0];
+    var block_changed: u32 = 0;
+    var block_expected: u32 = 0;
+    var block_pixels: u32 = 0;
+    var around_changed: u32 = 0;
+    for (0..anim_shots - 1) |i| {
+        const s0 = shots.shots[i];
+        const s1 = shots.shots[i + 1];
+        const f0 = animItem(.anim, a, @intCast(i));
+        const f1 = animItem(.anim, a, @intCast(i + 1));
+        const c = f0.cell(s0);
+        const l = f0.left(s0);
+        const t = f0.top(s0);
+        const side = 16 * c;
+        const margin: i32 = 8;
+        block_pixels += @intCast(side * side);
+        var y: i32 = -margin;
+        while (y < side + margin) : (y += 1) {
+            var x: i32 = -margin;
+            while (x < side + margin) : (x += 1) {
+                const changed = maxDiff(s0.px(l + x, t + y), s1.px(l + x, t + y)) > 2;
+                if (x < 0 or y < 0 or x >= side or y >= side) {
+                    if (changed) around_changed += 1;
+                    continue;
+                }
+                if (changed) block_changed += 1;
+                const u: u32 = @intCast(@divFloor(x, c));
+                const v: u32 = @intCast(@divFloor(y, c));
+                if (texelDiffers(sheet, sheet, f0.rx + u, f0.ry + v, f1.rx + u, f1.ry + v)) block_expected += 1;
+            }
+        }
+    }
+    std.debug.print("sprite2d: anim step between frames: {d} pixels of the block changed, the art changes {d}; {d} pixels around it changed\n", .{ block_changed, block_expected, around_changed });
+    r.near("anim: pixels of the 16 x 16 texel block that change from frame to frame, against the art", @floatFromInt(block_changed), @floatFromInt(block_expected), 0);
+    r.range("anim: pixels of the block that change are all of its pixels", @floatFromInt(block_changed), @floatFromInt(block_pixels), @floatFromInt(block_pixels));
+    r.count("anim: pixels around the block that change from frame to frame", around_changed, 0);
+    r.near("anim: sprites checked for their region and flips", @floatFromInt(region_checked), @floatFromInt(anim_shots * (unlit_anim.len + lit_anim.len)), 0);
+    r.count("anim: sprites whose region or flips are not those of their frame", region_wrong, 0);
+}
+
+fn checkAnimLit(r: *Report, sheet: Art, normals: Art) void {
+    const shots = AnimShots.load(.anim_lit) orelse {
+        r.failed = true;
+        return;
+    };
+    defer shots.deinit();
+    var all: Measure = .{};
+    for (lit_anim) |sp| {
+        var one: Measure = .{};
+        for (shots.shots, 0..) |s, i| {
+            const it = animItem(.anim_lit, sp, @intCast(i));
+            measureItem(&one, s, it, LitCtx{ .sheet = sheet, .normals = normals, .flip_x = sp.flip_x, .flip_y = sp.flip_y }, litColour, 1.5);
+        }
+        std.debug.print("sprite2d: anim_lit {s}: {d} pixels in 8 frames, worst {d:.1}, worst edge {d:.1}, off {d}, ring {d}\n", .{ sp.name, one.pixels, one.worst, one.worst_edge, one.off, one.ring });
+        all.off += one.off;
+        all.ring += one.ring;
+    }
+    r.count("anim_lit: pixels more than 1.5 levels from albedo * (ambient + N.L) of their frame", all.off, 0);
+    r.count("anim_lit: pixels outside a sprite that are not the clear colour", all.ring, 0);
+}
+
 fn evaluate() u8 {
     var r: Report = .{};
     const sheet = Art.load("sheet.png") orelse return 1;
@@ -437,6 +677,14 @@ fn evaluate() u8 {
     checkDome(&r);
     checkOrder(&r, sheet);
     checkShadow(&r);
+    {
+        const walk = Art.load("walk.png") orelse return 1;
+        defer walk.deinit();
+        const walk_n = Art.load("walk_n.png") orelse return 1;
+        defer walk_n.deinit();
+        checkAnim(&r, walk);
+        checkAnimLit(&r, walk, walk_n);
+    }
     std.debug.print("sprite2d: {s}\n", .{if (r.failed) "FAILED" else "all checks passed"});
     return if (r.failed) 1 else 0;
 }

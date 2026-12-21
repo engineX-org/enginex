@@ -2,11 +2,11 @@
 //! `Sprite2D` and light entities that `sprite2d.draw` puts on the screen, with no drawing code in this
 //! game. It is also their rendered check.
 //!
-//!   zig build sprite2d -- [--scene=lit|lit_flat|regions|regions_lit|order|shadow]
+//!   zig build sprite2d -- [--scene=lit|lit_flat|regions|regions_lit|order|shadow|anim|anim_lit]
 //!                         [--shot=/abs/file.png] [--lockstep]
 //!   zig build test-sprite2d                      (window and GPU: the rendered check, `--check`)
 //!
-//! Keys: 1 to 6 pick a scene, Esc quits.
+//! Keys: 1 to 8 pick a scene, Esc quits.
 const std = @import("std");
 const e = @import("enginex");
 const scenes = @import("scenes.zig");
@@ -19,7 +19,7 @@ var frame: u32 = 0;
 var checking = false;
 var shot_path: ?[:0]const u8 = null;
 var scene_arg: Scene = .lit;
-var map: e.input.ActionMap(enum { quit, s1, s2, s3, s4, s5, s6 }) = .{};
+var map: e.input.ActionMap(enum { quit, s1, s2, s3, s4, s5, s6, s7, s8 }) = .{};
 
 fn init(_: *anyopaque) void {
     map.bind(.quit, &.{.{ .key = .ESCAPE }});
@@ -29,16 +29,19 @@ fn init(_: *anyopaque) void {
     map.bind(.s4, &.{.{ .key = ._4 }});
     map.bind(.s5, &.{.{ .key = ._5 }});
     map.bind(.s6, &.{.{ .key = ._6 }});
+    map.bind(.s7, &.{.{ .key = ._7 }});
+    map.bind(.s8, &.{.{ .key = ._8 }});
 }
 
 fn shutdown(_: *anyopaque) void {
     scenes.deinit();
 }
 
-fn tick(_: *anyopaque, _: f32, _: f32) void {
+fn tick(_: *anyopaque, dt: f32, _: f32) void {
     map.update();
+    scenes.tick(dt);
     if (map.justPressed(.quit)) e.app.requestQuit(0);
-    inline for (.{ .s1, .s2, .s3, .s4, .s5, .s6 }, 0..) |a, i| {
+    inline for (.{ .s1, .s2, .s3, .s4, .s5, .s6, .s7, .s8 }, 0..) |a, i| {
         if (map.justPressed(a)) scenes.setup(@fromBackingInt(@intCast(i)));
     }
 }

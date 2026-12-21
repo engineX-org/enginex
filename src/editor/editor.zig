@@ -175,6 +175,7 @@ fn hookEvent(ctx: *anyopaque, ev: *const sapp.Event) bool {
 /// The context preview joins the world canvas the game just recorded; only the Scene view draws it.
 fn hookAfterRender(ctx: *anyopaque) void {
     const e = self(ctx);
+    e.doc.previewAnimatorsEnd();
     if (comptime profile.has3d) context.attach3D(e.doc.context);
     const cx = e.doc.context orelse return;
     cx.draw(e.opts.host, gfx.layer(e.opts.world_layer));
@@ -224,6 +225,7 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     panels.consolePanel(e);
     panels.profilerPanel(e);
     graph_panel.draw(e);
+    e.doc.previewAnimators(dt);
 }
 
 const script_start: u32 = 130;

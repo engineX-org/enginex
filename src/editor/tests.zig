@@ -102,7 +102,7 @@ fn registry() *const scene.Registry {
         return &plain_storage;
     }
     if (!reg_ready) {
-        reg_storage = scene.Registry.init(.{ Transform2D, ChildOf, Lamp, Wall, Switch, Gizmo, sprite2d.Sprite });
+        reg_storage = scene.Registry.init(.{ Transform2D, ChildOf, Lamp, Wall, Switch, Gizmo, sprite2d.Sprite, anim.SpriteAnimator });
         reg_ready = true;
     }
     return &reg_storage;
@@ -206,7 +206,12 @@ const rig_prefab: [:0]const u8 =
     \\
 ;
 
+const walk_sheet: [:0]const u8 =
+    \\.{ .version = 1, .fps = 12, .grid = .{ .frame = .{ 16, 16 }, .columns = 4, .rows = 1 }, .clips = .{ .{ .name = "walk", .row = 0 } } }
+;
+
 const prefab_files = [_]scene.EmbeddedFile{
+    .{ .path = "anim/walk.anim2d", .bytes = walk_sheet },
     .{ .path = "prefabs/desk.scene", .bytes = desk_prefab },
     .{ .path = "prefabs/rig.scene", .bytes = rig_prefab },
     .{ .path = "prefabs/torch.scene", .bytes = torch_prefab },
@@ -273,9 +278,11 @@ const Game = struct {
     finalized: u32 = 0,
     reloads: u32 = 0,
     played: u32 = 0,
+    source: scene.Source = scene.Source.none,
 
     fn create(g: *Game, text: []const u8) !void {
         g.world = try ecs.World.init(alloc, .{ .threads = 0 });
+        anim.install(&g.world, .{ .registry = registry(), .source = g.source });
         const z = try scene.loader_dupeZ(alloc, text);
         defer alloc.free(z);
         var diag: scene.Diag = .{};
@@ -287,6 +294,7 @@ const Game = struct {
     }
 
     fn init(g: *Game, source: scene.Source) !void {
+        g.source = source;
         g.looks = scene.Store(Look).init(alloc, source);
         g.data_sets = .{g.looks.dataSet("look", ".style")};
         g.prefabs = scene.Prefabs.init(alloc, registry(), source);
@@ -1700,4 +1708,40 @@ test "editor: the Inspector rows of a TimelinePlayer show #Name tracks as found,
     try std.testing.expect(again.all()[0].ok and again.all()[1].ok and again.all()[2].ok);
     try std.testing.expectEqualStrings("track 1 Lamp.energy: Bulb", again.all()[1].message());
     try std.testing.expectEqualStrings("track 2 Lamp.energy: Twin", again.all()[2].message());
+}
+
+test "editor: the Scene view plays a sprite animator without changing the scene or the saved file" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try f.doc.addComponent(4, "Sprite2D");
+    try f.doc.addComponent(4, "SpriteAnimator");
+    try f.doc.setField(4, "SpriteAnimator", "sheet", "anim/walk.anim2d");
+    try f.doc.setField(4, "SpriteAnimator", "clip", "walk");
+    try f.doc.save();
+    const saved = try readDisk("scenes/t.scene");
+    defer fileio.alloc.free(saved);
+    const before = try f.text();
+    defer alloc.free(before);
+
+    const w = f.doc.world();
+    const e = f.doc.entity(4).?;
+    var seen: [4]bool = @splat(false);
+    for (0..40) |_| {
+        f.doc.previewAnimators(1.0 / 60.0);
+        const x = w.get(sprite2d.Sprite, e).?.region.pos.x;
+        seen[@intFromFloat(x / 16)] = true;
+        f.doc.previewAnimatorsEnd();
+        try std.testing.expectEqual(@as(f32, 0), w.get(sprite2d.Sprite, e).?.region.size.x);
+    }
+    for (seen) |s| try std.testing.expect(s);
+    try std.testing.expectEqual(@as(f64, 0), w.get(anim.SpriteAnimator, e).?.time);
+    try f.expectText(before);
+    try f.doc.save();
+    const after = try readDisk("scenes/t.scene");
+    defer fileio.alloc.free(after);
+    try std.testing.expectEqualStrings(saved, after);
+
+    try f.doc.play();
+    f.doc.previewAnimators(1.0);
+    try std.testing.expectEqual(@as(f32, 0), f.doc.world().get(sprite2d.Sprite, f.doc.entity(4).?).?.region.size.x);
 }

@@ -1,5 +1,10 @@
 """Writes the CC0 art of examples/sprite2d and of the 2D template of `enginex init`.
 
+walk.png and walk_n.png are the sprite animator's sheet: 4 x 2 frames of 16 x 16 texels with no gap
+between them. A frame's red channel is in a band of its column and its green channel in a band of its
+row, so the colour of any texel names its frame and a pixel that mixes in a neighbour leaves the band.
+Every texel of a frame is different, so a flipped frame has one right answer.
+
     python3 tools/make_sprite2d_art.py [repository root]
 
 The root defaults to the folder above this file. The PNGs are the same bytes on every run.
@@ -100,3 +105,21 @@ for y in range(C):
         crate_n.append(normal_px(nx, ny, 1.0))
 png(os.path.join(tpl, 'crate.png'), C, C, crate)
 png(os.path.join(tpl, 'crate_n.png'), C, C, crate_n)
+
+FW = 16
+COLS, ROWS = 4, 2
+walk, walk_n = [], []
+for y in range(ROWS * FW):
+    for x in range(COLS * FW):
+        col, row = x // FW, y // FW
+        k = col + COLS * row
+        u, v = x % FW, y % FW
+        r = 20 + 60 * col + 2 * u
+        g = (20 if row == 0 else 150) + 5 * v
+        b = 30 + (u * 13 + v * 29 + k * 37) % 200
+        walk.append((r, g, b, 255))
+        ang = (u + 16 * v + 7 * k) * 2.399963
+        tilt = 0.25 + 0.5 * (((u * 3 + v * 5 + k) % 8) / 7.0)
+        walk_n.append(normal_px(math.cos(ang) * tilt, math.sin(ang) * tilt, math.sqrt(1 - tilt * tilt)))
+png(os.path.join(ex, 'walk.png'), COLS * FW, ROWS * FW, walk)
+png(os.path.join(ex, 'walk_n.png'), COLS * FW, ROWS * FW, walk_n)

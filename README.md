@@ -994,7 +994,10 @@ or not, with a pivot at a corner and for the whole texture; the edge pixels of e
 that shows no colour of the next region; the same sprites lit by a directional light through the sheet's
 normal map, against `albedo * (ambient + max(N.L, 0))` of the texel they came from; a dome under a
 point light that is brighter near the light than far from it, with and without its normal map; the draw
-order of overlapping sprites; and a floor in the shadow of an occluder.
+order of overlapping sprites; a floor in the shadow of an occluder; and animated sprites (see "Sprite
+animator"): the region and flips of each frame, every pixel of each frame against its texel, flipped by a
+clip variant and by the animator, no colour from the neighbouring frames of a linear sprite, the block step
+between frames against the art, and the same frames lit by their own normals.
 
 ## 2D meshes
 
@@ -1530,7 +1533,7 @@ for (world.resource(enginex.anim.AnimEvents).?.all()) |ev| switch (ev.kind) {
 ```
 
 The kinds are `tween_done`, `tween_cancelled`, `tween_failed`, `group_done`, `timeline_event`,
-`timeline_done` and `timeline_failed`. The step runs in `.update`, in the order of `install`, and rebuilds the
+`timeline_done`, `timeline_failed`, `sprite_frame_event`, `sprite_clip_done` and `sprite_failed`. The step runs in `.update`, in the order of `install`, and rebuilds the
 list each tick. Systems registered after `install`, and everything in `.post_update` and `.render_extract`, see
 this tick's events. Earlier systems see the last tick's.
 
@@ -1549,6 +1552,73 @@ glTF animation sampler of `r3d`, which gives the same results as before it was m
 
 Tweens made in code have no scene id, so a scene saves the tweens that came from a file and not the ones
 a game added while it ran. Paths in a loaded scene stay valid while its `LoadResult` lives.
+
+### Sprite animator
+
+A `SpriteAnimator` plays named clips of a `.anim2d` sheet file on the `Sprite2D` of its entity. It sets the
+sprite's `region` and flips every tick, so the normal map, the lights and the flips of "2D sprites" work
+on every frame with no extra code. Register `anim.sprite_components` next to `sprite2d.components`
+and call `anim.install` once:
+
+```zig
+const types = .{ Transform2D } ++ e.sprite2d.components ++ e.anim.sprite_components;
+```
+
+```zig
+// scene file
+.{ .id = 2, .name = "hero", .components = .{
+    .Transform2D = .{},
+    .Sprite2D = .{ .texture = "art/hero.png", .normal_texture = "art/hero_n.png" },
+    .SpriteAnimator = .{ .sheet = "anim/hero.anim2d", .clip = "walk", .variant = "left" },
+} },
+```
+
+```zig
+// anim/hero.anim2d
+.{
+    .version = 1,
+    .fps = 12,                                    // the default of every clip
+    .grid = .{ .frame = .{ 16, 16 }, .columns = 4, .rows = 2, .margin = .{ 0, 0 }, .spacing = .{ 0, 0 } },
+    .clips = .{
+        .{ .name = "walk", .row = 0, .events = .{ .{ .frame = 1, .name = "step" }, .{ .frame = 3, .name = "step" } } },
+        .{ .name = "walk_left", .row = 0, .flip_x = true },
+        .{ .name = "hit", .row = 1, .count = 3, .mode = .once, .events = .{.{ .frame = 2, .name = "impact" }} },
+        .{ .name = "bob", .frames = .{ 4, 5, 6, 5 }, .fps = 6, .mode = .ping_pong },
+    },
+}
+```
+
+- **Frames.** The sheet is a `.grid` (frames numbered row by row) or a `.regions` list of rects in texels.
+  A clip lists its frames with `.frames` (indices into that table) or takes a grid `.row`, `.count` of
+  them (default every column). `.fps` of a clip defaults to the sheet's.
+- **Modes.** `.loop`, `.once` and `.ping_pong` (0 1 2 1 0 1 2 for three frames: each end shows once per pass).
+  A `once` clip stops on its last frame, with `playing` false.
+- **Time.** `time` is seconds into the clip and grows by `dt * speed` each tick. The frame shown is
+  `floor(time * fps)` frames in, so 12 fps at 60 Hz changes frame on ticks 5, 10, 15 and so on, whatever the
+  frame rate of the window. The step runs inside the `anim` step, after tweens and timelines, so a timeline
+  can drive `speed` or `playing`.
+- **Variants.** With `variant = "left"` the clip `walk` plays as `walk_left` when the sheet has it, else as
+  `walk`. A variant can reuse the frames of its clip and set `flip_x`. Changing `variant` while playing keeps
+  `time`, so a turn does not restart the cycle.
+- **Flips.** The sprite's `flip_x` is the clip's `flip_x` xor the animator's own, and the same for y.
+- **Events.** Each frame entered raises `sprite_frame_event` for its event keys, with the key's name in
+  `name` and the frame's position in the clip in `tag`. It is once per frame entered, not once per tick,
+  and a frame that comes round again after a loop wrap or a ping-pong turn raises its events again. When a
+  tick crosses several frames (a clip faster than 60 fps), the events of the frames in between are raised
+  too, in order, all on that tick. The events of a clip's first frame come on the first tick it plays.
+  A `once` clip raises `sprite_clip_done` (`name` is the clip) on the tick its last frame has been shown for
+  its whole time. A sheet that fails to load stops the animator with `sprite_failed` and the message.
+- **Code.** `animator.play("hit")` restarts a clip and does nothing for the one that is playing. `restart()`
+  starts the current clip again. An empty `clip` plays the first clip of the sheet.
+- **Checks.** `anim.loadSheet(path)` reads and checks a file: no frames, a row outside the grid, a frame
+  index or an event past the end, a repeated name and a bad fps are errors with the file and the clip.
+- **Saving.** A scene saves the animator's `sheet`, `clip`, `variant`, `playing`, `speed`, flips, `time` and
+  `begun`, not the frames. The sprite's `region` is saved as it is on that tick and rewritten on the next one.
+  A scene saved in the middle of a run and loaded again continues with the same bits.
+- **Editor.** The Inspector lists the clips of the sheet under the component, the playing one marked with
+  `>`, or the reason the sheet or the clip is wrong. In edit mode the Scene and Game views play the
+  animators on a copy of their state, and the scene, its undo history and the saved file never hold a
+  preview frame. A `once` clip starts again when it ends. The game view runs the real animators while Play is on.
 
 ## Scenes
 

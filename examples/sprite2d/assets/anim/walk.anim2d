@@ -1,0 +1,10 @@
+.{
+    .version = 1,
+    .fps = 12,
+    .grid = .{ .frame = .{ 16, 16 }, .columns = 4, .rows = 2 },
+    .clips = .{
+        .{ .name = "cycle", .frames = .{ 0, 1, 2, 3, 4, 5, 6, 7 }, .events = .{ .{ .frame = 0, .name = "lap" }, .{ .frame = 4, .name = "half" } } },
+        .{ .name = "cycle_left", .frames = .{ 0, 1, 2, 3, 4, 5, 6, 7 }, .flip_x = true },
+        .{ .name = "hit", .row = 1, .mode = .once },
+    },
+}
