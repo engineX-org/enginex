@@ -1547,8 +1547,8 @@ again goes on with the same bits. `zig build test` replays a timeline with every
 world and in a saved and reloaded one and compares `StateHash`es; `zig build test-hero3d-anim` runs a door
 tween and a light timeline on a hero3d world.
 
-The curve sampler (`anim.curve`: `segment`, `span`, `shape`, `lerp`, `hermite`, `bezier`) is shared with the
-glTF animation sampler of `r3d`, which gives the same results as before it was moved there.
+The curve sampler (`anim.curve`: `segment`, `span`, `shape`, `lerp`, `hermite`, `bezier`) is for tweens and
+timelines. The skeletal sampler of `r3d` has its own (see "Skeletal animation" under the 3D renderer).
 
 Tweens made in code have no scene id, so a scene saves the tweens that came from a file and not the ones
 a game added while it ran. Paths in a loaded scene stay valid while its `LoadResult` lives.
@@ -2224,7 +2224,7 @@ props, 86 point and spot lights, a sun with cascaded shadows, spot shadows and p
   `builtin:ground` and `builtin:cube` need no file.
   Levels of detail from `MSFT_lod` or made with meshoptimizer (see "Mesh level of detail").
 - Animation: clips with crossfade, loop or once, and root motion
-  (off, extract or apply).
+  (off, extract or apply). See "Skeletal animation" below.
 - Lighting: clustered forward, 16x9x24 clusters, up to 64 lights per cluster and
   1024 lights. Compute shader binning where the backend has compute (Metal,
   D3D11, GL 4.3). Otherwise the CPU bins into the same data, with identical
@@ -2326,6 +2326,30 @@ Counters: `Stats.range_culled` (meshes kept out by the range), `Stats.faded` (me
 `--draw-fade=<m>` and `--shadow-distance=<m>`. `--distance-check` (build step `test-hero3d-distance`) backs a
 camera away through a fade and compares every 16 x 16 block of a frame series with the mix of the picture with and
 without the mesh.
+
+### Skeletal animation
+
+`r3d.Animator` plays the clips of a skinned model (`play`, `playLoop`, `playOnce`, crossfades, root motion). The
+sampler works on poses in structure-of-arrays form, four joints per group, and everything on its path is exact:
+no fused multiply-add, a fixed order of operations and `enginex.math.det` for trigonometry, so a pose, a root
+motion delta or a socket matrix has the same bits on every CPU and in every build mode.
+
+- At load each glTF clip is baked into a uniformly sampled clip (`src/anim/clip.zig`). The bake takes the lowest of
+  24, 30, 48, 60, 90, 120 and 240 samples per second at which the clip stays within 1e-4 of the keys (a translation or
+  scale component, or the distance between two unit quaternions) and every step key lies on a sample.
+  `Clip.report` says what it kept; on hero and wolf that is under 1e-7 for translation and scale and under 1e-6 for
+  rotations, at 30 and 24 samples per second. Rotations between two samples are a normalised lerp, except the pairs
+  more than about 3.6 degrees apart, which are marked at bake time and interpolated spherically. Cubic spline
+  channels keep their tangents.
+- The baked clip has a header with a `version` and a `codec` (`raw` for now). `clip.encode` and `clip.decode` write and
+  read it, and a decoder refuses a version or codec it does not know, so a compressed codec can take the place of the
+  raw samples without touching callers.
+- `src/anim/pose.zig` has the pose type (`Pose`, `PoseArena` for scratch poses on the stack), `Pose.blend`,
+  `Skeleton.palette` and `Skeleton.jointWorld` (a socket's model-space matrix, the same arithmetic as the palette).
+  The animation graph, IK and motion matching are meant to read and write these poses.
+- `Animator.palette` holds the bone palette of the last update, one 3x4 matrix per joint.
+- Models with more than one root joint, or non-joint nodes between joints, are supported (the transform between a
+  joint and its parent joint is kept at rest). Channels that target a node that is not a joint are dropped.
 
 ### Mesh level of detail
 

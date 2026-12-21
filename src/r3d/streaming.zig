@@ -717,7 +717,7 @@ test "streaming: models load in the background, unload behind the camera and sta
         en.* = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(@as(f32, @floatFromInt(i)) * 100, 0, 0) }, MeshRenderer{ .mesh = names[i] } });
     }
 
-    settings = .{ .enabled = true, .memory_budget_mb = 0.06, .load_radius = 150, .unload_radius = 200 };
+    settings = .{ .enabled = true, .memory_budget_mb = 0.12, .load_radius = 150, .unload_radius = 200 };
     var x: f32 = 0;
     var most: u32 = 0;
     while (x <= 900) : (x += 25) {
