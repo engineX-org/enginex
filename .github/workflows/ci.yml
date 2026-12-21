@@ -12,6 +12,9 @@ concurrency:
   cancel-in-progress: true
 permissions:
   contents: read
+env:
+  # Zig fetches the packages build.zig.zon names into p/ under this folder.
+  ZIG_GLOBAL_CACHE_DIR: /tmp/zig-global
 jobs:
   lint:
     name: Lint and cross-compile
@@ -22,6 +25,12 @@ jobs:
           # The no-comments and PR checks diff against the base branch.
           fetch-depth: 0
       - uses: cachix/install-nix-action@v31
+      - uses: actions/cache@v6
+        with:
+          path: /tmp/zig-global/p
+          key: zig-pkg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build.zig.zon') }}
+          restore-keys: |
+            zig-pkg-${{ runner.os }}-${{ runner.arch }}-
       - name: Lint (all prek hooks)
         run: nix develop -c just lint
       - name: Compile for Windows and Linux
@@ -32,5 +41,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: cachix/install-nix-action@v31
+      - uses: actions/cache@v6
+        with:
+          path: /tmp/zig-global/p
+          key: zig-pkg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build.zig.zon') }}
+          restore-keys: |
+            zig-pkg-${{ runner.os }}-${{ runner.arch }}-
       - name: Test
         run: nix develop -c just test
