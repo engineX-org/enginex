@@ -217,6 +217,8 @@ pub fn build(b: *std.Build) !void {
     if (opt_editor) test_editor.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"editor:"} })).step);
     const test_scene = b.step("test-scene", "Only the scene tests (add -Doptimize=ReleaseFast for the load benchmark)");
     test_scene.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"scene:"} })).step);
+    const test_gate = b.step("test-no-comments-gate", "Self-test of lint/scripts/no-comments-gate.sh (needs bash and git)");
+    test_gate.dependOn(&b.addSystemCommand(&.{"lint/scripts/no-comments-gate-test.sh"}).step);
     const test_p3d = b.step("test-physics3d", "Only the 3D physics tests (Jolt)");
     test_p3d.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"physics3d:"} })).step);
     // Courier's scene file and prefabs through the scene API.
