@@ -199,7 +199,7 @@ pub fn compile(arena: Allocator, path: []const u8, sh: *const SpriteSheet, diag:
 pub const SpriteAnimator = struct {
     pub const scene_name = "SpriteAnimator";
     pub const scene_skip = .{"bound"};
-    pub const scene_hints = .{ .sheet = .{ .asset = .other } };
+    pub const scene_hints = .{ .sheet = .{ .asset = .data } };
 
     pub fn sceneNotes(a: *const SpriteAnimator, w: *ecs.World, e: Entity, out: *scene.Notes) void {
         if (!w.has(Sprite, e)) out.add(false, "needs a Sprite2D on the same entity", .{});

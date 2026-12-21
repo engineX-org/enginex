@@ -2056,6 +2056,10 @@ from the other tab's text. A tab shows exactly its file: the editor adds nothing
   an expandable Style section with the style's fields (colours as pickers); editing it redraws the
   terrain at once, undoes, and is written by Ctrl+S next to the scene, in canonical form. Courier
   rebuilds the scene when the edit ends because outlines and tufts depend on the style.
+- The animation module registers `.timeline`, `.animgraph` and `.anim2d` files as data files, over the
+  stores the runtime loads them from. The picker lists them below the source folder and the Inspector
+  accepts them, whether or not the file sits in the asset root. They have no Style section, because
+  their tracks, states and clips are lists of structs.
 
 ### Context preview
 

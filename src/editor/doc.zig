@@ -1203,6 +1203,11 @@ pub const Doc = struct {
         return d.data_buf[0..n];
     }
 
+    /// Appends the paths below `source_dir` of every file a data set owns: what the asset picker lists.
+    pub fn listDataFiles(d: *Doc, out: *std.ArrayList([]u8)) void {
+        for (d.dataSets()) |ds| fileio.listFiles(d.gpa, d.opts.source_dir, ds.ext, out) catch {};
+    }
+
     /// The set that owns `path` (by its extension), or null.
     pub fn dataSetFor(d: *Doc, path: []const u8) ?usize {
         for (d.dataSets(), 0..) |s, i| {

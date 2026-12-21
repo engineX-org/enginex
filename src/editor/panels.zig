@@ -374,11 +374,7 @@ pub fn scanAssets(ed: *Editor) void {
     fileio.listFiles(ed.gpa, ed.opts.source_dir, ".scene", &ed.assets) catch {
         console.warn("cannot list {s}", .{ed.opts.source_dir});
     };
-    for (ed.doc.dataSets()) |ds| {
-        const first = ed.style_files.items.len;
-        fileio.listFiles(ed.gpa, ed.opts.source_dir, ds.ext, &ed.style_files) catch {};
-        _ = first;
-    }
+    ed.doc.listDataFiles(&ed.style_files);
     ed.textures_scanned = false;
     ed.panoramas_scanned = false;
 }

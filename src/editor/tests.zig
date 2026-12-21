@@ -102,7 +102,7 @@ fn registry() *const scene.Registry {
         return &plain_storage;
     }
     if (!reg_ready) {
-        reg_storage = scene.Registry.init(.{ Transform2D, ChildOf, Lamp, Wall, Switch, Gizmo, sprite2d.Sprite, anim.SpriteAnimator });
+        reg_storage = scene.Registry.init(.{ Transform2D, ChildOf, Lamp, Wall, Switch, Gizmo, sprite2d.Sprite, anim.SpriteAnimator, anim.TimelinePlayer });
         reg_ready = true;
     }
     return &reg_storage;
@@ -210,8 +210,15 @@ const walk_sheet: [:0]const u8 =
     \\.{ .version = 1, .fps = 12, .grid = .{ .frame = .{ 16, 16 }, .columns = 4, .rows = 1 }, .clips = .{ .{ .name = "walk", .row = 0 } } }
 ;
 
+const pulse_timeline: [:0]const u8 =
+    \\.{ .version = 1, .tracks = .{
+    \\    .{ .component = "Lamp", .field = "energy", .keys = .{ .{ .t = 0, .value = .{ .float = 0 } }, .{ .t = 1, .value = .{ .float = 1 } } } },
+    \\} }
+;
+
 const prefab_files = [_]scene.EmbeddedFile{
     .{ .path = "anim/walk.anim2d", .bytes = walk_sheet },
+    .{ .path = "anim/pulse.timeline", .bytes = pulse_timeline },
     .{ .path = "prefabs/desk.scene", .bytes = desk_prefab },
     .{ .path = "prefabs/rig.scene", .bytes = rig_prefab },
     .{ .path = "prefabs/torch.scene", .bytes = torch_prefab },
@@ -1770,6 +1777,50 @@ test "editor: the Inspector rows of a TimelinePlayer show #Name tracks as found,
     try std.testing.expect(again.all()[0].ok and again.all()[1].ok and again.all()[2].ok);
     try std.testing.expectEqualStrings("track 1 Lamp.energy: Bulb", again.all()[1].message());
     try std.testing.expectEqualStrings("track 2 Lamp.energy: Twin", again.all()[2].message());
+}
+
+test "editor: a timeline and a sprite sheet kept in the source folder are accepted, listed and have no error note" {
+    var f = try Fixture.initDisk();
+    defer f.deinit();
+    try f.doc.addComponent(4, "Lamp");
+    try f.doc.addComponent(4, "Sprite2D");
+    try f.doc.addComponent(4, "SpriteAnimator");
+    try f.doc.addComponent(4, "TimelinePlayer");
+    try f.doc.setField(4, "SpriteAnimator", "sheet", "anim/walk.anim2d");
+    try f.doc.setField(4, "TimelinePlayer", "asset", "anim/pulse.timeline");
+
+    const reg = registry();
+    const e = f.doc.entity(4).?;
+    const cases = [_]struct { comp: []const u8, field: []const u8, path: []const u8 }{
+        .{ .comp = "TimelinePlayer", .field = "asset", .path = "anim/pulse.timeline" },
+        .{ .comp = "SpriteAnimator", .field = "sheet", .path = "anim/walk.anim2d" },
+    };
+    var listed: std.ArrayList([]u8) = .empty;
+    defer {
+        for (listed.items) |p| alloc.free(p);
+        listed.deinit(alloc);
+    }
+    f.doc.listDataFiles(&listed);
+    for (cases) |c| {
+        const en = &reg.entries[reg.find(c.comp).?];
+        var notes: scene.Notes = .{};
+        fields.notesOf(en, f.doc.world(), e, &notes);
+        try std.testing.expect(notes.len > 0);
+        for (notes.all()) |n| try std.testing.expect(n.ok);
+
+        var kind: ?scene.AssetKind = null;
+        for (en.fields.fields) |fd| {
+            if (std.mem.eql(u8, fd.name, c.field)) kind = fd.hint.asset;
+        }
+        try std.testing.expectEqual(scene.AssetKind.data, kind.?);
+
+        const set = f.doc.dataSetFor(c.path) orelse return error.TestUnexpectedResult;
+        try std.testing.expect(!f.doc.dataSets()[set].edit);
+
+        var found = false;
+        for (listed.items) |p| found = found or std.mem.eql(u8, p, c.path);
+        try std.testing.expect(found);
+    }
 }
 
 test "editor: the Scene view plays a sprite animator without changing the scene or the saved file" {
