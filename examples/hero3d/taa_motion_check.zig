@@ -1,6 +1,15 @@
 //! Rendered check of the motion that temporal antialiasing reprojects with (`--taa-motion-check`, needs a window
-//! and a GPU), on the graph of `hero3d_aa.zon`. `checks/taa_motion.scene` is the TAA check's sky without the blocks.
+//! and a GPU), on the graph of `hero3d_aa.zon`. `checks/taa_motion.scene` is the TAA check's sky with a masked
+//! leaf (`props/leaf.glb`, an alpha cut-out) and a masked skinned leaf instead of the blocks.
 //!
+//! - Masked surfaces: the leaf rests, settles and is photographed (the reference). Then it starts at the left,
+//!   walks to the same place at 18 pixels a frame and is photographed in the frame it arrives. Pixels of that
+//!   shot that differ from the reference by more than `smear_channel_levels` count as smear: with no velocity on the
+//!   cut-out the history of the pixels around it comes from where it was not.
+//! - Flicker: every frame of the walk and of the frames after it is photographed, and the mean brightness of
+//!   each 16 x 16 block around the leaf is compared with the same block of the frame before. The largest step
+//!   of any block is printed for the walk and for the rest after it. The rest must not flicker: the largest
+//!   step stays within `rest_step_bound_levels` levels.
 //! - Pose reuse: a skinned model and a cube are spawned, drawn for some frames and destroyed, and in the same
 //!   frame another one is spawned at another place. The world gives it the index of the one that went, so a
 //!   renderer that keys the last frame's pose by index takes the old model's pose for the new one. In that
@@ -22,16 +31,33 @@ pub const scene_text: [:0]const u8 = @embedFile("checks/taa_motion.scene");
 const ref_png = "zig-out/taa_motion_ref.png";
 const vel_sk_png = "zig-out/taa_motion_vel_skinned.png";
 const vel_st_png = "zig-out/taa_motion_vel_static.png";
+const vel_leaf_png = "zig-out/taa_motion_vel_leaf.png";
 const col_sk_png = "zig-out/taa_motion_skinned.png";
 const col_st_png = "zig-out/taa_motion_static.png";
+const vel_lf_png = "zig-out/taa_motion_vel_leaf_pose.png";
+const col_lf_png = "zig-out/taa_motion_leaf_pose.png";
 
-const pose_at = 60;
+const home = Vec3.v(3.5, 3.2, 0);
+const start = Vec3.v(-3.0, 3.2, 0);
+const walk = 26;
+const rest = 18;
+const walk_at = 48;
+const frames_total = walk + 1 + rest;
+const pose_at = walk_at + frames_total + 10;
 const spot_a = Vec3.v(-1.0, 0, 0);
 const spot_b = Vec3.v(1.2, 0, 0);
+const blend_home = Vec3.v(-6.2, 1.0, 0);
+const skinned_leaf = Vec3.v(7.5, 3.2, 0);
+const rise_pixels: usize = 6000;
+const sway_pixels: usize = 800;
+const leaf_spot = Vec3.v(0.0, 1.5, 0);
 const cube_a = Vec3.v(-1.0, 1.0, 0);
 const cube_b = Vec3.v(1.2, 1.0, 0);
 
+const smear_channel_levels: i32 = 30;
+const rest_step_bound_levels: f32 = 2.5;
 const still_bound_screen_widths: f32 = 0.001;
+const smear_bound: usize = 2000;
 const velocity_scale: f32 = 10;
 
 pub const Check = struct {
@@ -47,6 +73,18 @@ pub const Check = struct {
     pub fn tick(self: *Check, sim: *game.Sim, frames: u32) void {
         if (self.t0 == 0) return;
         const k = frames + 1 - self.t0;
+        if (k >= walk_at and k < walk_at + frames_total) {
+            const j = k - walk_at;
+            place(sim, if (j <= walk) start.lerp(home, @as(f32, @floatFromInt(j)) / walk) else home);
+        }
+        if (game.byName(&sim.world, "leaf blend")) |ent| {
+            sim.world.get(tr.Transform3D, ent).?.pos = blend_home.add(Vec3.v(0, 0.2 * @as(f32, @floatFromInt(std.math.clamp(@as(i32, @intCast(k)) - 12, 0, 10))), 0));
+        }
+        switch (k) {
+            0 => place(sim, home),
+            walk_at - 4 => place(sim, start),
+            else => {},
+        }
         if (k >= pose_at) self.poseWorld(sim, k - pose_at);
     }
 
@@ -59,17 +97,24 @@ pub const Check = struct {
             return null;
         }
         const k = frames - self.t0;
+        if (k >= walk_at and k < walk_at + frames_total) {
+            var buf: [64]u8 = undefined;
+            gfx.requestScreenshot(framePath(&buf, k - walk_at));
+        }
         switch (k) {
             0 => {
                 taa.setPass("taa", true);
                 taa.setPass("velocity_view", false);
                 setParam("materials/velocity_view.material", "scale", velocity_scale);
             },
+            20 => taa.setPass("velocity_view", true),
+            21 => gfx.requestScreenshot(vel_leaf_png),
+            22 => taa.setPass("velocity_view", false),
             40 => gfx.requestScreenshot(ref_png),
             else => {},
         }
         if (k >= pose_at) self.poseShots(k - pose_at);
-        if (k == pose_at + 56) return self.evaluate();
+        if (k == pose_at + 80) return self.evaluate();
         return null;
     }
 
@@ -79,6 +124,8 @@ pub const Check = struct {
             15 => self.swap(sim, .skinned, spot_b),
             26 => self.swap(sim, .cube, cube_a),
             41 => self.swap(sim, .cube, cube_b),
+            52 => self.swap(sim, .leaf, leaf_spot),
+            67 => self.swap(sim, .leaf, leaf_spot),
             else => {},
         }
     }
@@ -93,11 +140,15 @@ pub const Check = struct {
             41 => gfx.requestScreenshot(vel_st_png),
             42 => taa.setPass("velocity_view", false),
             50 => gfx.requestScreenshot(col_st_png),
+            66 => taa.setPass("velocity_view", true),
+            67 => gfx.requestScreenshot(vel_lf_png),
+            68 => taa.setPass("velocity_view", false),
+            76 => gfx.requestScreenshot(col_lf_png),
             else => {},
         }
     }
 
-    const Kind = enum { skinned, cube };
+    const Kind = enum { skinned, cube, leaf };
 
     fn swap(self: *Check, sim: *game.Sim, kind: Kind, at: Vec3) void {
         const old_index = self.model_index;
@@ -108,6 +159,11 @@ pub const Check = struct {
                 tr.Transform3D{ .pos = at },
                 r3d.MeshRenderer{ .mesh = "hero.glb", .cast_shadows = false },
                 r3d.Animator{ .clip = "Idle-loop" },
+            }),
+            .leaf => sim.world.spawn(.{
+                tr.Transform3D{ .pos = at },
+                r3d.MeshRenderer{ .mesh = "props/leaf_skinned.glb", .cast_shadows = false },
+                r3d.Animator{ .clip = "Sway-loop" },
             }),
             .cube => sim.world.spawn(.{
                 tr.Transform3D{ .pos = at, .scale = Vec3.v(1.4, 1.4, 1.4) },
@@ -132,11 +188,110 @@ pub const Check = struct {
         const ref = gfx.readImageFile(ref_png) orelse return self.unreadable();
         defer ref.deinit();
         const vp = r3d.render.frame.vp_still;
+
+        const a = taa.pixelOf(vp, start.add(Vec3.v(-1.8, 1.8, 0)), ref);
+        const b = taa.pixelOf(vp, home.add(Vec3.v(1.8, -1.8, 0)), ref);
+        const x0: usize = @intCast(std.math.clamp(@divTrunc(a[0], 16) * 16, 0, @as(i32, @intCast(ref.w)) - 16));
+        const y0: usize = @intCast(std.math.clamp(@divTrunc(a[1], 16) * 16, 0, @as(i32, @intCast(ref.h)) - 16));
+        const x1: usize = @intCast(std.math.clamp(@divTrunc(b[0], 16) * 16, 0, @as(i32, @intCast(ref.w))));
+        const y1: usize = @intCast(std.math.clamp(@divTrunc(b[1], 16) * 16, 0, @as(i32, @intCast(ref.h))));
+        const bw = (x1 - x0) / 16;
+        const bh = (y1 - y0) / 16;
+        if (bw < 8 or bh < 4) {
+            self.fail("the leaf's path is only {d} x {d} blocks in the picture", .{ bw, bh });
+            return 1;
+        }
+
+        var prev_blocks: ?[]f32 = null;
+        defer if (prev_blocks) |p| std.heap.page_allocator.free(p);
+        var walk_step: f32 = 0;
+        var rest_step: f32 = 0;
+        var smear: usize = 0;
+        var leaf_px: usize = 0;
+        var j: u32 = 0;
+        while (j < frames_total) : (j += 1) {
+            var buf: [64]u8 = undefined;
+            const img = gfx.readImageFile(framePathZ(&buf, j)) orelse return self.unreadable();
+            defer img.deinit();
+            if (img.w != ref.w or img.h != ref.h) {
+                self.fail("the shots differ in size", .{});
+                return 1;
+            }
+            const blocks = std.heap.page_allocator.alloc(f32, bw * bh) catch @panic("oom");
+            blockLuma(img, x0, y0, bw, bh, blocks);
+            if (prev_blocks) |p| {
+                var s: f32 = 0;
+                for (blocks, p) |cur, last| s = @max(s, @abs(cur - last));
+                if (j <= walk) walk_step = @max(walk_step, s) else if (j > walk + 8) rest_step = @max(rest_step, s);
+                std.heap.page_allocator.free(p);
+            }
+            prev_blocks = blocks;
+            if (j == walk) {
+                var y = y0;
+                while (y < y1) : (y += 1) {
+                    var x = x0;
+                    while (x < x1) : (x += 1) {
+                        if (differs(img, ref, x, y, smear_channel_levels)) smear += 1;
+                        if (isLeaf(ref, x, y)) leaf_px += 1;
+                    }
+                }
+            }
+        }
+        std.debug.print("hero3d: taa motion check: masked leaf walking at 18 px a frame, arrived: {d} pixels differ from the settled picture by more than {d} levels (the leaf covers {d})\n", .{ smear, smear_channel_levels, leaf_px });
+        std.debug.print("hero3d: taa motion check: largest 16 x 16 block step between frames: {d:.2} levels during the walk, {d:.2} at rest (more than 8 frames after it stopped)\n", .{ walk_step, rest_step });
+        if (leaf_px < 8000) self.fail("only {d} pixels of the leaf in the reference, is it in view?", .{leaf_px});
+        if (smear > smear_bound) self.fail("{d} pixels of the walking leaf are off by more than {d} levels, wanted at most {d}", .{ smear, smear_channel_levels, smear_bound });
+        if (rest_step > rest_step_bound_levels) self.fail("a 16 x 16 block of the resting leaf's picture flickers by {d:.2} levels, wanted at most {d:.1}", .{ rest_step, rest_step_bound_levels });
+
+        self.swaying(ref, vp);
+        self.rising(ref, vp);
         self.pose(ref, vp, vel_sk_png, col_sk_png, spot_b.add(Vec3.v(0, 0.9, 0)), "skinned model");
         self.pose(ref, vp, vel_st_png, col_st_png, cube_b, "cube");
+        self.pose(ref, vp, vel_lf_png, col_lf_png, leaf_spot, "masked skinned leaf");
         if (!self.index_ok) self.fail("the world did not give the new model the index of the one it destroyed: the check proves nothing", .{});
         if (!self.failed) std.debug.print("hero3d: taa motion check ok\n", .{});
         return if (self.failed) 1 else 0;
+    }
+
+    fn swaying(self: *Check, ref: gfx.Rgba, vp: m3.Mat4) void {
+        const vel = gfx.readImageFile(vel_leaf_png) orelse return self.fail("cannot read {s}", .{vel_leaf_png});
+        defer vel.deinit();
+        const lo = taa.pixelOf(vp, skinned_leaf.add(Vec3.v(-1.2, 1.2, 0)), ref);
+        const hi = taa.pixelOf(vp, skinned_leaf.add(Vec3.v(1.2, -1.2, 0)), ref);
+        var moving: usize = 0;
+        var y: i32 = lo[1];
+        while (y < hi[1]) : (y += 1) {
+            var x: i32 = lo[0];
+            while (x < hi[0]) : (x += 1) {
+                const ux: usize = @intCast(std.math.clamp(x, 0, @as(i32, @intCast(vel.w)) - 1));
+                const uy: usize = @intCast(std.math.clamp(y, 0, @as(i32, @intCast(vel.h)) - 1));
+                const o = (uy * vel.w + ux) * 4;
+                const d = @max(@abs(@as(i32, vel.px[o]) * 2 - 255), @abs(@as(i32, vel.px[o + 1]) * 2 - 255));
+                if (d >= 4) moving += 1;
+            }
+        }
+        std.debug.print("hero3d: taa motion check: the masked skinned leaf swaying: {d} pixels of its region move in the velocity view (at least {d} wanted)\n", .{ moving, sway_pixels });
+        if (moving < sway_pixels) self.fail("only {d} pixels of the swaying masked skinned leaf show motion in the velocity view, wanted at least {d}", .{ moving, sway_pixels });
+    }
+
+    fn rising(self: *Check, ref: gfx.Rgba, vp: m3.Mat4) void {
+        const vel = gfx.readImageFile(vel_leaf_png) orelse return self.fail("cannot read {s}", .{vel_leaf_png});
+        defer vel.deinit();
+        const at = blend_home.add(Vec3.v(0, 0.2 * 9, 0));
+        const lo = taa.pixelOf(vp, at.add(Vec3.v(-1.2, 1.2, 0)), ref);
+        const hi = taa.pixelOf(vp, at.add(Vec3.v(1.2, -1.2, 0)), ref);
+        var up: usize = 0;
+        var y: i32 = lo[1];
+        while (y < hi[1]) : (y += 1) {
+            var x: i32 = lo[0];
+            while (x < hi[0]) : (x += 1) {
+                const ux: usize = @intCast(std.math.clamp(x, 0, @as(i32, @intCast(vel.w)) - 1));
+                const uy: usize = @intCast(std.math.clamp(y, 0, @as(i32, @intCast(vel.h)) - 1));
+                if (vel.px[(uy * vel.w + ux) * 4 + 1] >= 150) up += 1;
+            }
+        }
+        std.debug.print("hero3d: taa motion check: the blended leaf rising: {d} pixels of its region move up in the velocity view (at least {d} wanted)\n", .{ up, rise_pixels });
+        if (up < rise_pixels) self.fail("only {d} pixels of the rising blended leaf show motion in the velocity view, wanted at least {d}", .{ up, rise_pixels });
     }
 
     fn pose(self: *Check, ref: gfx.Rgba, vp: m3.Mat4, vel_path: [:0]const u8, col_path: [:0]const u8, center: Vec3, what: []const u8) void {
@@ -171,6 +326,36 @@ pub const Check = struct {
     }
 };
 
+fn place(sim: *game.Sim, at: Vec3) void {
+    const ent = game.byName(&sim.world, "leaf") orelse return;
+    sim.world.get(tr.Transform3D, ent).?.pos = at;
+}
+
+fn framePath(buf: []u8, j: u32) []const u8 {
+    return std.fmt.bufPrint(buf, "zig-out/taa_motion_{d:0>2}.png", .{j}) catch unreachable;
+}
+
+fn framePathZ(buf: []u8, j: u32) [:0]const u8 {
+    const s = framePath(buf[0 .. buf.len - 1], j);
+    buf[s.len] = 0;
+    return buf[0..s.len :0];
+}
+
+fn lumaAt(img: gfx.Rgba, x: usize, y: usize) f32 {
+    const o = (y * img.w + x) * 4;
+    return 0.2126 * @as(f32, @floatFromInt(img.px[o])) + 0.7152 * @as(f32, @floatFromInt(img.px[o + 1])) + 0.0722 * @as(f32, @floatFromInt(img.px[o + 2]));
+}
+
+fn blockLuma(img: gfx.Rgba, x0: usize, y0: usize, bw: usize, bh: usize, out: []f32) void {
+    for (0..bh) |by| for (0..bw) |bx| {
+        var sum: f32 = 0;
+        for (0..16) |dy| for (0..16) |dx| {
+            sum += lumaAt(img, x0 + bx * 16 + dx, y0 + by * 16 + dy);
+        };
+        out[by * bw + bx] = sum / 256.0;
+    };
+}
+
 fn differs(a: gfx.Rgba, b: gfx.Rgba, x: usize, y: usize, level: i32) bool {
     const o = (y * a.w + x) * 4;
     for (0..3) |c| {
@@ -178,6 +363,11 @@ fn differs(a: gfx.Rgba, b: gfx.Rgba, x: usize, y: usize, level: i32) bool {
         if (d > level or d < -level) return true;
     }
     return false;
+}
+
+fn isLeaf(img: gfx.Rgba, x: usize, y: usize) bool {
+    const o = (y * img.w + x) * 4;
+    return img.px[o + 1] > img.px[o + 2] + 20 and img.px[o + 1] > img.px[o] + 20;
 }
 
 fn setParam(material: []const u8, field: []const u8, v: f32) void {

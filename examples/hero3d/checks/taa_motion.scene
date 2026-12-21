@@ -38,6 +38,31 @@
             },
         },
         .{
+            .id = 5,
+            .name = "leaf",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 3.5, 3.2, 0 }, .scale = .{ 1.6, 1.6, 1.6 } },
+                .MeshRenderer = .{ .mesh = "props/leaf.glb", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 7,
+            .name = "leaf skinned",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 7.5, 3.2, 0 } },
+                .MeshRenderer = .{ .mesh = "props/leaf_skinned.glb", .cast_shadows = false },
+                .Animator = .{ .clip = "Sway-loop" },
+            },
+        },
+        .{
+            .id = 8,
+            .name = "leaf blend",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -6.2, 1.0, 0 } },
+                .MeshRenderer = .{ .mesh = "props/leaf_blend.glb", .cast_shadows = false },
+            },
+        },
+        .{
             .id = 6,
             .name = "sun",
             .components = .{
