@@ -69,7 +69,7 @@
           mkShell = if pkgs.stdenv.hostPlatform.isDarwin then pkgs.mkShellNoCC else pkgs.mkShell;
         in {
           default = mkShell {
-            packages = [ pkgs.zig_0_17 pkgs.pkg-config ]
+            packages = [ pkgs.zig_0_17 pkgs.pkg-config pkgs.prek pkgs.shellcheck pkgs.actionlint pkgs.just ]
               ++ pkgs.lib.optionals pkgs.stdenv.isLinux (sysrootPkgs pkgs ++ [ pkgs.vulkan-tools pkgs.vulkan-validation-layers ]);
             shellHook = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isDarwin ''
               unset NIX_CFLAGS_COMPILE NIX_LDFLAGS

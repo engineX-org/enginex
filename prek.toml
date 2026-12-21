@@ -1,0 +1,60 @@
+exclude = '^third_party/'
+default_install_hook_types = ["pre-commit", "commit-msg"]
+
+[[repos]]
+repo = "builtin"
+hooks = [
+  { id = "check-commit-trailers", stages = ["commit-msg"], args = ["--require=Signed-off-by", '--deny=Co-authored-by=(?i)claude|anthropic'] },
+  { id = "trailing-whitespace" },
+  { id = "end-of-file-fixer" },
+  { id = "mixed-line-ending" },
+  { id = "check-merge-conflict" },
+  { id = "check-added-large-files", exclude = '^examples/[^/]+/assets/' },
+  { id = "check-case-conflict" },
+  { id = "check-illegal-windows-names" },
+  { id = "check-json" },
+  { id = "check-yaml" },
+  { id = "check-toml" },
+  { id = "detect-private-key" },
+]
+
+[[repos]]
+repo = "local"
+
+[[repos.hooks]]
+id = "zig-fmt"
+name = "zig fmt"
+language = "system"
+entry = "zig fmt --check"
+files = '\.zig$'
+exclude = '^tools/enginex/templates/'
+
+[[repos.hooks]]
+id = "no-comments-gate-test"
+name = "no-comments-gate self-test"
+language = "system"
+entry = "lint/scripts/no-comments-gate-test.sh"
+files = '^lint/scripts/no-comments-gate'
+pass_filenames = false
+
+[[repos.hooks]]
+id = "check-pr-message-test"
+name = "check-pr-message self-test"
+language = "system"
+entry = "lint/scripts/check-pr-message-test.sh"
+files = '^lint/scripts/check-pr-message'
+pass_filenames = false
+
+[[repos.hooks]]
+id = "shellcheck"
+name = "shellcheck"
+language = "system"
+entry = "shellcheck"
+types = ["shell"]
+
+[[repos.hooks]]
+id = "actionlint"
+name = "actionlint"
+language = "system"
+entry = "actionlint"
+files = '^\.github/workflows/.*\.ya?ml$'

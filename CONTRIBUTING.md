@@ -1,0 +1,139 @@
+# Contributing to enginex
+
+## Setup
+
+Enter the dev shell with `nix develop`, then run `just hooks`. It installs a
+`pre-commit` hook that runs the linters on staged files. Run `just lint` before
+you push.
+
+## One pull request per change
+
+Pull requests land on `main` by squash merge. Each pull request becomes one
+commit, so a pull request holds one feature or one fix. Anyone can then
+cherry-pick that commit to another branch and get the whole change.
+
+The pull request carries everything the change needs:
+
+- **Code.**
+- **Tests.** Follow [the testing rules](.claude/rules/testing.md). A change
+  that reaches the screen also runs the example's rendered check.
+- **Docs.** Update the docs that the change makes wrong: `README.md`, the
+  README of each example, and `CLAUDE.md` or `.claude/` when the change affects
+  how agents work. No check enforces this. Review does.
+
+Keep unrelated changes out. A fix found while building a feature gets its own
+pull request.
+
+If a change needs a large refactor first, open the refactor as its own pull
+request and land it first. Then rebase the feature branch onto `main` and open
+the feature pull request. After the refactor is squashed, its original commits
+are still on your feature branch, so drop them while you rebase:
+
+```sh
+git fetch origin
+git rebase --onto origin/main refactor-branch feature-branch
+```
+
+## Pull request title
+
+The title becomes the subject of the commit on `main`. It uses the kernel
+style:
+
+```text
+area: summary
+area: subarea: summary
+```
+
+- The area is a directory or file name, without its extension, on the path of
+  a file the pull request changes. For a change to `src/r3d/occlusion.zig`,
+  `occlusion`, `r3d` and `src` all work. Pick the most specific one that still
+  names the whole change.
+- Three areas do not match a path. `ci` is for `.github/`, `nix` is for
+  `flake.nix` and `flake.lock`, and `treewide` is for a change across more than
+  one top-level directory.
+- Areas are lowercase. A directory with a leading dot drops the dot, so
+  `.claude/` is `claude`.
+- The summary is imperative and lowercase, with no period at the end: "cull
+  against each output", not "Culled against each output.".
+- The title has at most 64 characters, so it still fits in 72 when GitHub
+  appends ` (#123)`.
+
+Examples:
+
+```text
+r3d: add occlusion culling
+particles2d: take part in canvas culling
+hero3d: trails: fail on shots of different sizes
+```
+
+## Pull request description
+
+The description becomes the body of the commit on `main`. Someone reading
+`git log` or `git blame` in two years has only this text to learn why the
+change exists. The diff shows what changed, so spend the words on why.
+
+Use these sections. The template has them already.
+
+```markdown
+## Why
+
+The problem, how it showed up, and why this solution over the others
+you considered.
+
+## Docs
+
+The docs this pull request updates, or `None: <reason>`.
+
+## Verification
+
+The test tiers that ran and what they showed. For a rendered check, name
+the operating system and the backend (Metal, GL, Vulkan, D3D11).
+```
+
+- Give measured numbers for a change made for speed: the bench command, the
+  machine, and the times before and after.
+- Delete HTML comments. They would end up in the commit message.
+- End with trailers, one per line:
+  - `Fixes: <sha> ("<subject>")` names the commit that introduced the bug. Use
+    at least 12 characters of the sha. Whoever cherry-picks the fix can tell
+    from it which branches have the bug.
+  - `Closes: #<issue>` links an issue, and GitHub closes it when the pull
+    request merges.
+
+A trivial change may keep the sections short, but it still needs them.
+Examples of trivial changes: a typo, formatting, or a dependency bump with no
+code change. In that case "Why" can be one line.
+
+## Commits inside a pull request
+
+The squash merge discards your branch's commit messages, so write them for the
+reviewer.
+
+Sign off every commit with `git commit -s`. The `Signed-off-by: Name <email>`
+line certifies the
+[Developer Certificate of Origin](https://developercertificate.org/), which
+says you have the right to submit the code under the Apache 2.0 license. The
+pull request description does not need it.
+
+Do not credit AI tools in commits or pull requests. An agent commits as the
+person who runs it, and that person answers for the change.
+
+## What checks these rules
+
+| Rule                                                              | Checked by                                                           |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------- |
+| Title format, area and length                                     | `check-pr-message.sh` in the PR workflow, or `just check-pr` locally |
+| Why, Docs and Verification sections, trailer format, no AI credit | `check-pr-message.sh`                                                |
+| Zig code is formatted                                             | `zig fmt` hook in `just lint`                                        |
+| Engine and headless game tests pass                               | `just test` in CI                                                    |
+| Code compiles for Windows and Linux                               | `zig build check-cross` in CI                                        |
+| A comment says only what code cannot                              | `/no-comments` review, required on `git commit` in Claude Code       |
+| Changes come with tests                                           | Review                                                               |
+| Rendered checks pass                                              | Review: they need a window and a GPU, so CI does not run them        |
+| Docs updated with the change                                      | Review                                                               |
+| Every commit has `Signed-off-by` and no AI co-author              | `check-commit-trailers` hook at `commit-msg`, after `just hooks`     |
+
+## Agents
+
+Claude Code agents follow the same rules. The `open-pr` skill walks an agent
+through them, and the checks above apply to agents and people alike.
