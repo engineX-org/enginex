@@ -646,7 +646,6 @@ pub fn setParent(w: *ecs.World, e: Entity, parent: ?Entity, keep: Keep) ParentEr
 const testing = std.testing;
 
 fn testWorld() !ecs.World {
-    @import("sokol").time.setup();
     return ecs.World.init(testing.allocator, .{ .threads = 2 });
 }
 

@@ -23,7 +23,6 @@ fn byName(w: *ecs.World, name: []const u8) ?ecs.Entity {
 }
 
 fn newWorld() !ecs.World {
-    e.sokol.time.setup();
     return ecs.World.init(alloc, .{ .threads = 0 });
 }
 

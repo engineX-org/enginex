@@ -45,13 +45,7 @@ fn matrix() L.Matrix {
     return mx;
 }
 
-var clock_ready = false;
-
 fn newWorld(threads: u32) !World {
-    if (!clock_ready) {
-        stm.setup();
-        clock_ready = true;
-    }
     var w = try World.init(alloc, .{ .threads = threads });
     p3.install(&w, .{ .layers = matrix() });
     return w;

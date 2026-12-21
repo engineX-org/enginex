@@ -21,13 +21,7 @@ const Marker = struct { v: u32 };
 const Enemy = struct {};
 const Dead = struct {};
 
-var clock_ready = false;
-
 fn newWorld(threads: u32) !World {
-    if (!clock_ready) {
-        stm.setup();
-        clock_ready = true;
-    }
     return World.init(alloc, .{ .threads = threads });
 }
 
@@ -703,4 +697,13 @@ test "ecs: a component with an update method of another signature is not a scrip
     w.update(1.0 / 60.0);
     try std.testing.expectEqual(@as(u32, 0), w.get(Ticker, a).?.n);
     try std.testing.expectEqual(@as(u32, 1), w.get(Spin, b).?.n);
+}
+
+test "ecs: making a world does not send the clock back" {
+    var a = try newWorld(0);
+    defer a.deinit();
+    const before = stm.now();
+    var b = try newWorld(0);
+    defer b.deinit();
+    try std.testing.expect(stm.now() >= before);
 }

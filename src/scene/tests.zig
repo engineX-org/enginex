@@ -75,13 +75,7 @@ fn registry() *const scene.Registry {
     return &reg_storage;
 }
 
-var clock_ready = false;
-
 fn newWorld() !ecs.World {
-    if (!clock_ready) {
-        stm.setup();
-        clock_ready = true;
-    }
     return ecs.World.init(alloc, .{ .threads = 0 });
 }
 

@@ -344,7 +344,7 @@ fn runBench(args: []const [:0]const u8) !void {
 pub fn main(init_: std.process.Init) !void {
     const args = try init_.minimal.args.toSlice(init_.arena.allocator());
     io_ = init_.io;
-    stm.setup();
+    e.clock.ensure();
     if (hasFlag(args, "bench")) try runBench(args) else try runDemo(args);
     flush();
 }

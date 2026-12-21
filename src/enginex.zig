@@ -10,6 +10,7 @@ pub const c = @import("cdeps");
 pub const build_options = @import("build_options");
 pub const profile = @import("profile.zig");
 
+pub const clock = @import("clock.zig");
 pub const math = @import("math.zig");
 pub const math3d = @import("math3d.zig");
 pub const fileio = @import("fileio.zig");
@@ -55,6 +56,7 @@ test {
     _ = scene;
     _ = rendergraph;
     _ = app;
+    _ = clock;
     _ = @import("platform/paths.zig");
     _ = @import("profile_tests.zig");
     if (profile.has3d) {

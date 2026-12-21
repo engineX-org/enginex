@@ -29,6 +29,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const sokol = @import("sokol");
+const clock = @import("../clock.zig");
 const stm = sokol.time;
 const ecs = @import("../ecs/ecs.zig");
 const m3 = @import("../math3d.zig");
@@ -693,7 +694,7 @@ fn reset() void {
 }
 
 test "streaming: models load in the background, unload behind the camera and stay under the budget" {
-    sokol.time.setup();
+    clock.ensure();
     const was_headless = gfx.headless;
     gfx.headless = true;
     defer gfx.headless = was_headless;
@@ -750,7 +751,7 @@ test "streaming: models load in the background, unload behind the camera and sta
 }
 
 test "streaming: a mesh that distance culling keeps out of the picture is not loaded until the camera is near its range" {
-    sokol.time.setup();
+    clock.ensure();
     const was_headless = gfx.headless;
     gfx.headless = true;
     defer gfx.headless = was_headless;

@@ -2819,7 +2819,6 @@ test "r3d: sort keys group by material, skinning, asset, mesh and primitive" {
 }
 
 fn testWorld() !ecs.World {
-    sokol.time.setup();
     var w = try ecs.World.init(std.testing.allocator, .{ .threads = 2 });
     tr.install3D(&w);
     cam3d.install(&w);

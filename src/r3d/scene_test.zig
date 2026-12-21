@@ -101,7 +101,6 @@ fn saveToString(w: *ecs.World, prefabs: *scene.Prefabs) ![]u8 {
 }
 
 test "r3d: a 3D scene file loads every 3D component and round trips" {
-    stm.setup();
     var w = try ecs.World.init(alloc, .{ .threads = 0 });
     defer w.deinit();
     var prefabs = scene.Prefabs.init(alloc, registry(), scene.Source.none);
@@ -175,7 +174,6 @@ const gi_text =
 ;
 
 test "r3d: gi_mode and the SDFGI settings load, default to static and off, and round trip" {
-    stm.setup();
     var w = try ecs.World.init(alloc, .{ .threads = 0 });
     defer w.deinit();
     var prefabs = scene.Prefabs.init(alloc, registry(), scene.Source.none);
@@ -234,7 +232,6 @@ const decal_text =
 ;
 
 test "r3d: decals load with their defaults, mesh layers load, and both round trip" {
-    stm.setup();
     var w = try ecs.World.init(alloc, .{ .threads = 0 });
     defer w.deinit();
     var prefabs = scene.Prefabs.init(alloc, registry(), scene.Source.none);

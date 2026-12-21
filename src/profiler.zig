@@ -25,6 +25,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const build_options = @import("build_options");
 const stm = @import("sokol").time;
+const clock = @import("clock.zig");
 const sdtx = @import("sokol").debugtext;
 
 pub const enabled = build_options.profile;
@@ -43,7 +44,7 @@ pub const ReportInfo = struct {
     truncated: bool,
 };
 
-/// Monotonic nanoseconds from sokol_time (call `stm.setup()` first; app.zig does).
+/// Monotonic nanoseconds from sokol_time, started by `clock.ensure`.
 pub const SokolClock = struct {
     /// Lockstep runs (`app.Config.lockstep`) set this to a tick counter in nanoseconds, so the
     /// profiler reads the same times on every run.
@@ -51,6 +52,7 @@ pub const SokolClock = struct {
 
     pub fn now() u64 {
         if (fixed_ns) |t| return t;
+        clock.ensure();
         return @intFromFloat(stm.ns(stm.now()));
     }
 };

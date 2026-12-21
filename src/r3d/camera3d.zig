@@ -526,7 +526,6 @@ fn resolve(b: *CameraBrain3D, cand: ?Cand, dt: f32, snapping: bool) void {
 const testing = std.testing;
 
 fn testWorld() !ecs.World {
-    @import("sokol").time.setup();
     var w = try ecs.World.init(testing.allocator, .{ .threads = 1 });
     tr.install3D(&w);
     install(&w);

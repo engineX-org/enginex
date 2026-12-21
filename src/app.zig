@@ -6,6 +6,7 @@ const std = @import("std");
 const sokol = @import("sokol");
 const sapp = sokol.app;
 const stm = sokol.time;
+const clock = @import("clock.zig");
 const gfx = @import("gfx.zig");
 const audio = @import("audio.zig");
 const input = @import("input.zig");
@@ -306,11 +307,10 @@ fn cleanupCb() callconv(.c) void {
 pub fn run(g: Game, c: Config) u8 {
     game = g;
     cfg = c;
-    stm.setup();
+    clock.ensure();
     run_start = stm.now();
     fileio.setAppName(c.app_name);
     if (c.headless) {
-        stm.setup();
         gfx.headless = true;
         gfx.setHeadlessSize(1280, 720);
         if (!gfx.initHeadless(c.render_graph)) return 1;

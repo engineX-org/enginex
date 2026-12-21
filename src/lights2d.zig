@@ -624,7 +624,6 @@ pub fn run(a: Run) void {
 }
 
 test "lights2d: gather turns components into lights, occluder edges and a canvas tint" {
-    sokol.time.setup();
     var w = try ecs.World.init(std.testing.allocator, .{ .threads = 0 });
     defer w.deinit();
     defer {

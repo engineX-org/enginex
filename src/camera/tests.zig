@@ -18,13 +18,8 @@ const alloc = std.testing.allocator;
 const expectApprox = std.testing.expectApproxEqAbs;
 
 const dt: f32 = 1.0 / 60.0;
-var clock_ready = false;
 
 fn newWorld() !World {
-    if (!clock_ready) {
-        stm.setup();
-        clock_ready = true;
-    }
     var w = try World.init(alloc, .{ .threads = 0 });
     camera.install(&w, .{ .view_size = v2(1280, 720) });
     return w;
