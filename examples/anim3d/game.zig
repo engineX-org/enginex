@@ -152,6 +152,7 @@ fn walkerSystem(w: *ecs.World) void {
 
 const anim_files = [_]scene.EmbeddedFile{
     .{ .path = graph_path, .bytes = @embedFile("anim/character.animgraph") },
+    .{ .path = "anim/idle_only.animgraph", .bytes = @embedFile("anim/idle_only.animgraph") },
 };
 const anim_embedded: scene.EmbeddedSource = .{ .files = &anim_files };
 

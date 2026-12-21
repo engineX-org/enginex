@@ -523,7 +523,9 @@ pub fn stylePanel(ed: *Editor) void {
 // ---------------------------------------------------------------------------- console
 
 pub fn consolePanel(ed: *Editor) void {
-    if (!c.igBegin("Console", null, 0)) {
+    const open = c.igBegin("Console", null, 0);
+    ed.bottom_dock = c.igGetWindowDockID();
+    if (!open) {
         c.igEnd();
         return;
     }

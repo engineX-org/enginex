@@ -880,6 +880,7 @@ const Runtime = struct {
     compiled: ?*const Compiled = null,
     binding: ?*const Binding = null,
     failed_ptr: usize = 0,
+    bound: bool = false,
     fired: [max_fired]Fired = @splat(.{}),
     fired_n: u8 = 0,
 };
