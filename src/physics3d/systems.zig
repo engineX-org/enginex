@@ -76,7 +76,7 @@ pub fn Pipeline(comptime Layer: type) type {
                 .kind = b.kind,
                 .shape = c.shape,
                 .offset = c.offset,
-                .layer = @intCast(@intFromEnum(c.layer)),
+                .layer = @intCast(@backingInt(c.layer)),
                 .is_trigger = c.is_trigger and b.kind != .character,
                 .friction = c.friction,
                 .restitution = c.restitution,

@@ -273,7 +273,6 @@ fn k_tandf(x: f64, odd: bool) f32 {
     return @floatCast(if (odd) -1.0 / r0 else r0);
 }
 
-
 // ---- rem_pio2_large
 const init_jk = [_]i32{ 3, 4, 4, 6 }; // initial value for jk
 
@@ -771,7 +770,6 @@ pub fn rem_pio2_large(x: []const f64, y: []f64, e0: i32, nx: i32, prec: usize) i
     }
 }
 
-
 // ---- rem_pio2 (f64)
 const d_toint = 1.5 / math.floatEps(f64);
 // pi/4
@@ -959,7 +957,6 @@ pub fn rem_pio2(x: f64, y: *[2]f64) i32 {
     return n;
 }
 
-
 // ---- rem_pio2f
 const f_toint = 1.5 / math.floatEps(f64);
 // pi/4
@@ -1022,7 +1019,6 @@ pub fn rem_pio2f(x: f32, y: *f64) i32 {
     y.* = ty[0];
     return n;
 }
-
 
 // ---- sin cos tan
 pub fn sin32(x: f32) f32 {
@@ -1286,4 +1282,3 @@ pub fn tan64(x: f64) f64 {
     const n = rem_pio2(x, &y);
     return k_tan(y[0], y[1], n & 1 != 0);
 }
-

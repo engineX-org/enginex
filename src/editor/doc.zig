@@ -492,7 +492,6 @@ pub const Doc = struct {
         try d.commit(sid, entry, before, merge, "Move");
     }
 
-
     fn reloadTimed(d: *Doc, bytes: []const u8) void {
         const t0 = sokol_time.now();
         const refresh = d.files_changed;

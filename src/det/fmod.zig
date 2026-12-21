@@ -85,4 +85,3 @@ pub fn mod(x: anytype, y: @TypeOf(x)) @TypeOf(x) {
     if (x < 0) return fmod(a + y, y);
     return a;
 }
-

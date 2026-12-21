@@ -90,8 +90,8 @@ test "rendergraph: quality: every antialiasing mode can be set after adding what
         const h = r.h();
         try addAll(h);
         const modes = [_]q.Antialiasing{
-            .none,           .fxaa,         .{ .smaa = .low }, .{ .smaa = .medium }, .{ .smaa = .high }, .{ .smaa = .ultra },
-            .{ .msaa = 2 },  .{ .msaa = 4 }, .{ .msaa = 8 },    .taa,                  .none,
+            .none,          .fxaa,          .{ .smaa = .low }, .{ .smaa = .medium }, .{ .smaa = .high }, .{ .smaa = .ultra },
+            .{ .msaa = 2 }, .{ .msaa = 4 }, .{ .msaa = 8 },    .taa,                 .none,
         };
         for (modes) |mode| {
             q.setAntialiasing(h, mode) catch |err| {
@@ -123,8 +123,8 @@ test "rendergraph: quality: every upscaler can be set, off is the native resolut
         try addAll(h);
         const native = r.host.plan.slots[sceneSlot(h)].size.pixels(1000, 600);
         const modes = [_]q.Upscaler{
-            .{ .render_scale = 0.75 }, .{ .render_scale = 1.5 }, .{ .fsr2 = .quality }, .{ .fsr2 = .balanced },
-            .{ .fsr2 = .performance }, .{ .fsr2 = .ultra_performance },                  .off,
+            .{ .render_scale = 0.75 }, .{ .render_scale = 1.5 },        .{ .fsr2 = .quality }, .{ .fsr2 = .balanced },
+            .{ .fsr2 = .performance }, .{ .fsr2 = .ultra_performance }, .off,
         };
         for (modes) |mode| {
             q.setUpscaler(h, mode) catch |err| {
@@ -748,7 +748,7 @@ test "rendergraph: quality: glow goes after the temporal pass and the reflection
     if (!profile.has3d) return error.SkipZigTest;
     defer clearWritten();
     const orders = [_][3]q.Feature{
-        .{ .glow, .taa, .ssr }, .{ .taa, .glow, .ssr }, .{ .ssr, .taa, .glow }, .{ .glow, .ssr, .taa },
+        .{ .glow, .taa, .ssr },  .{ .taa, .glow, .ssr },  .{ .ssr, .taa, .glow },  .{ .glow, .ssr, .taa },
         .{ .glow, .fsr2, .ssr }, .{ .fsr2, .glow, .ssr }, .{ .ssr, .glow, .fsr2 },
     };
     for (orders) |order| {
@@ -859,8 +859,8 @@ test "rendergraph: quality: exposure goes after the temporal pass and the reflec
     if (!profile.has3d) return error.SkipZigTest;
     defer clearWritten();
     const orders = [_][4]q.Feature{
-        .{ .exposure, .glow, .taa, .ssr }, .{ .glow, .exposure, .taa, .ssr }, .{ .taa, .glow, .exposure, .ssr },
-        .{ .ssr, .taa, .exposure, .glow }, .{ .glow, .ssr, .taa, .exposure }, .{ .exposure, .fsr2, .glow, .ssr },
+        .{ .exposure, .glow, .taa, .ssr },  .{ .glow, .exposure, .taa, .ssr },  .{ .taa, .glow, .exposure, .ssr },
+        .{ .ssr, .taa, .exposure, .glow },  .{ .glow, .ssr, .taa, .exposure },  .{ .exposure, .fsr2, .glow, .ssr },
         .{ .glow, .fsr2, .ssr, .exposure }, .{ .fsr2, .exposure, .ssr, .glow },
     };
     for (orders) |order| {
@@ -1125,8 +1125,8 @@ test "rendergraph: quality: depth of field goes after the temporal pass and befo
     if (!profile.has3d) return error.SkipZigTest;
     defer clearWritten();
     const orders = [_][4]q.Feature{
-        .{ .dof, .taa, .glow, .ssr },  .{ .taa, .dof, .glow, .ssr },  .{ .glow, .dof, .taa, .ssr },  .{ .glow, .taa, .dof, .ssr },
-        .{ .ssr, .taa, .glow, .dof },  .{ .dof, .glow, .ssr, .taa },  .{ .dof, .fsr2, .glow, .ssr }, .{ .glow, .fsr2, .dof, .ssr },
+        .{ .dof, .taa, .glow, .ssr },  .{ .taa, .dof, .glow, .ssr }, .{ .glow, .dof, .taa, .ssr },  .{ .glow, .taa, .dof, .ssr },
+        .{ .ssr, .taa, .glow, .dof },  .{ .dof, .glow, .ssr, .taa }, .{ .dof, .fsr2, .glow, .ssr }, .{ .glow, .fsr2, .dof, .ssr },
         .{ .fsr2, .glow, .dof, .ssr },
     };
     for (orders) |order| {

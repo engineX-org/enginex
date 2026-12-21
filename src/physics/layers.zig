@@ -52,7 +52,7 @@ pub fn Layers(comptime E: type) type {
     comptime {
         if (n == 0) @compileError("physics.Layers needs at least one layer");
         for (std.enums.values(E)) |v| {
-            if (@intFromEnum(v) < 0 or @intFromEnum(v) >= max_layers)
+            if (@backingInt(v) < 0 or @backingInt(v) >= max_layers)
                 @compileError("layer " ++ @tagName(v) ++ " of " ++ @typeName(E) ++ " has a value outside 0.." ++ std.fmt.comptimePrint("{d}", .{max_layers - 1}) ++ " (at most " ++ std.fmt.comptimePrint("{d}", .{max_layers}) ++ " layers)");
         }
     }
@@ -61,7 +61,7 @@ pub fn Layers(comptime E: type) type {
         pub const Collider2D = components.Collider2D(E);
 
         pub inline fn bit(layer: E) u64 {
-            return @as(u64, 1) << @as(u6, @intCast(@intFromEnum(layer)));
+            return @as(u64, 1) << @as(u6, @intCast(@backingInt(layer)));
         }
 
         pub fn mask(layers: []const E) LayerMask {
@@ -81,22 +81,22 @@ pub fn Layers(comptime E: type) type {
 
             pub fn all() Matrix {
                 var m: Matrix = .{};
-                for (std.enums.values(E)) |a| m.rows[@intCast(@intFromEnum(a))] = LayerMask.everything.bits;
+                for (std.enums.values(E)) |a| m.rows[@intCast(@backingInt(a))] = LayerMask.everything.bits;
                 return m;
             }
 
             pub fn collide(m: *Matrix, a: E, b: E) void {
-                m.rows[@intCast(@intFromEnum(a))] |= bit(b);
-                m.rows[@intCast(@intFromEnum(b))] |= bit(a);
+                m.rows[@intCast(@backingInt(a))] |= bit(b);
+                m.rows[@intCast(@backingInt(b))] |= bit(a);
             }
 
             pub fn ignore(m: *Matrix, a: E, b: E) void {
-                m.rows[@intCast(@intFromEnum(a))] &= ~bit(b);
-                m.rows[@intCast(@intFromEnum(b))] &= ~bit(a);
+                m.rows[@intCast(@backingInt(a))] &= ~bit(b);
+                m.rows[@intCast(@backingInt(b))] &= ~bit(a);
             }
 
             pub fn collides(m: Matrix, a: E, b: E) bool {
-                return m.rows[@intCast(@intFromEnum(a))] & bit(b) != 0;
+                return m.rows[@intCast(@backingInt(a))] & bit(b) != 0;
             }
         };
     };

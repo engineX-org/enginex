@@ -141,7 +141,7 @@ const fill = m.Color.rgba(0.55, 0.6, 0.75, 0.35);
 
 /// What any game gets: the outlines of its entities, or a marker where an entity is.
 fn drawFallback(c: *Context, host: host_mod.Host, cv: *gfx.Canvas) void {
-    var q = c.world.query(.{ transform.GlobalTransform2D }).chunks();
+    var q = c.world.query(.{transform.GlobalTransform2D}).chunks();
     while (q.next()) |ch| {
         for (ch.entities(), ch.slice(transform.GlobalTransform2D)) |e, t| {
             var list: host_mod.ShapeList = .{};

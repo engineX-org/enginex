@@ -220,9 +220,9 @@ pub fn pack(proc: *const Process, cfg: Config, step: Step, colliders: []const Co
         if (cfg.emitting) 1 else 0,
         if (cfg.one_shot) 1 else 0,
         if (cfg.local_coords) 1 else 0,
-        @floatFromInt(@intFromEnum(proc.collision_mode)),
+        @floatFromInt(@backingInt(proc.collision_mode)),
     };
-    p.p3 = .{ @floatFromInt(@intFromEnum(proc.emission_shape)), proc.ring_inner_radius, std.math.clamp(proc.collision_bounce, 0, 1), std.math.clamp(proc.collision_friction, 0, 1) };
+    p.p3 = .{ @floatFromInt(@backingInt(proc.emission_shape)), proc.ring_inner_radius, std.math.clamp(proc.collision_bounce, 0, 1), std.math.clamp(proc.collision_friction, 0, 1) };
     const e = proc.emission_extents;
     p.ext = .{ e.x, e.y, e.z, @max(proc.collision_radius, 0) };
     const n = @min(colliders.len, max_colliders);
@@ -249,7 +249,7 @@ pub fn pack(proc: *const Process, cfg: Config, step: Step, colliders: []const Co
         p.col0[i] = c.to_local[0];
         p.col1[i] = c.to_local[1];
         p.col2[i] = c.to_local[2];
-        p.colp[i] = .{ @floatFromInt(@intFromEnum(c.kind)), c.half[0], c.half[1], c.half[2] };
+        p.colp[i] = .{ @floatFromInt(@backingInt(c.kind)), c.half[0], c.half[1], c.half[2] };
     }
     p.ip = .{ @bitCast(cfg.seed), @intCast(cfg.width), 0, 0 };
     return p;

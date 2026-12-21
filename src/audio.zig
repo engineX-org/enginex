@@ -64,7 +64,7 @@ pub fn shutdown() void {
 }
 
 pub fn setBusDb(bus: Bus, db: f32) void {
-    bus_db[@intFromEnum(bus)] = db;
+    bus_db[@backingInt(bus)] = db;
 }
 
 // ----------------------------------------------------------------------------- loading
@@ -235,7 +235,7 @@ fn streamCb(buffer: [*c]f32, num_frames: i32, num_channels: i32) callconv(.c) vo
     @memset(out, 0);
     acquire();
     defer release();
-    const g_sfx = m.dbToLinear(bus_db[@intFromEnum(Bus.sfx)]);
+    const g_sfx = m.dbToLinear(bus_db[@backingInt(Bus.sfx)]);
     var f: usize = 0;
     while (f < nf) : (f += 1) {
         var l: f32 = 0;
@@ -272,7 +272,7 @@ fn streamCb(buffer: [*c]f32, num_frames: i32, num_channels: i32) callconv(.c) vo
     }
     for (&streams) |*sv| {
         if (!sv.playing or sv.data == null) continue;
-        const g = m.dbToLinear(sv.volume_db + bus_db[@intFromEnum(sv.bus)]);
+        const g = m.dbToLinear(sv.volume_db + bus_db[@backingInt(sv.bus)]);
         // Silent players keep decoding so they stay in time.
         var done: usize = 0;
         const ch: usize = @max(sv.dec.channels, 1);

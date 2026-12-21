@@ -386,10 +386,10 @@ pub const Mat4 = extern struct {
         if (s.lengthSq() < 0.5) s = f.cross(Vec3.right).normalized();
         const u = s.cross(f);
         return .{ .m = .{
-            s.x,           u.x,           -f.x,         0,
-            s.y,           u.y,           -f.y,         0,
-            s.z,           u.z,           -f.z,         0,
-            -s.dot(eye),   -u.dot(eye),   f.dot(eye),   1,
+            s.x,         u.x,         -f.x,       0,
+            s.y,         u.y,         -f.y,       0,
+            s.z,         u.z,         -f.z,       0,
+            -s.dot(eye), -u.dot(eye), f.dot(eye), 1,
         } };
     }
 

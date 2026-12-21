@@ -58,7 +58,7 @@ pub const Pad = struct {
         return p.buttons & bit(b) == 0 and p.prev_buttons & bit(b) != 0;
     }
     pub fn axis(p: *const Pad, a: Axis) f32 {
-        return p.axes[@intFromEnum(a)];
+        return p.axes[@backingInt(a)];
     }
     pub fn nameSlice(p: *const Pad) []const u8 {
         return std.mem.sliceTo(&p.name, 0);
@@ -66,7 +66,7 @@ pub const Pad = struct {
 };
 
 fn bit(b: Button) u32 {
-    return @as(u32, 1) << @intFromEnum(b);
+    return @as(u32, 1) << @backingInt(b);
 }
 
 var pads: [MAX_PADS]Pad = @splat(.{});

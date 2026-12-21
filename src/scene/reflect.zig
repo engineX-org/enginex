@@ -668,7 +668,7 @@ fn colorHex(c: m.Color, buf: *[8]u8) ?[]const u8 {
         buf[i * 2] = "0123456789abcdef"[n >> 4];
         buf[i * 2 + 1] = "0123456789abcdef"[n & 15];
     }
-    return buf[0 .. if (c.a == 1.0) 6 else 8];
+    return buf[0..if (c.a == 1.0) 6 else 8];
 }
 
 /// Writes `v` as a ZON expression (the whole value, no comparison with a base).
@@ -722,7 +722,7 @@ pub fn writeValue(comptime T: type, w: *Writer, names: EntityNames, v: *const T)
             if (colorHex(v.*, &buf)) |hex| return w.print("\"{s}\"", .{hex});
             const chans = [4]f32{ v.r, v.g, v.b, v.a };
             try w.writeAll(".{ ");
-            for (chans[0 .. if (v.a == 1.0) 3 else 4], 0..) |ch, i| {
+            for (chans[0..if (v.a == 1.0) 3 else 4], 0..) |ch, i| {
                 if (i > 0) try w.writeAll(", ");
                 try writeFloat(w, ch);
             }

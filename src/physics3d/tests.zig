@@ -740,7 +740,7 @@ test "physics3d: a dynamic body under a static parent simulates in world space a
     var w = try newWorld(0);
     defer w.deinit();
     _ = spawnFloor(&w);
-    const anchor = w.spawn(.{ Transform3D{ .pos = .{ .x = 10, .y = 0, .z = 4 }, .rot = Quat.axisAngle(Vec3.up, 0.5) } });
+    const anchor = w.spawn(.{Transform3D{ .pos = .{ .x = 10, .y = 0, .z = 4 }, .rot = Quat.axisAngle(Vec3.up, 0.5) }});
     const box = w.spawn(.{
         Transform3D{ .pos = .{ .x = 0, .y = 3, .z = 0 } },
         PrevTransform3D{},
