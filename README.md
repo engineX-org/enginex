@@ -120,6 +120,9 @@ The editor needs a few methods on the game type. See "Editor".
 - Scenes and prefabs as text files, with variants and nesting.
 - Tweens and timelines that animate any component field by path, with
   deterministic easing and events.
+- An animation graph for skinned models: state machines, blend spaces, masked
+  and additive layers, sync groups and events, with a live debugger in the
+  editor.
 - A scene editor for 2D and 3D scenes with undo, prefab editing and a render
   graph panel.
 - A software audio mixer with buses, reverb and a compressor.
@@ -155,6 +158,7 @@ src/            the engine, root file src/enginex.zig
 examples/       example games, each with its own assets/ folder
   courier/      a 2D metroidvania
   hero3d/       a 3D action game
+  anim3d/       a rigged character walking, running and jumping through an animation graph
   boids/        a flocking simulation on the ECS
   lights2d/     soft 2D lights, shadows, normal maps and masks, with their rendered check
   mesh2d/       2D meshes and the sprite trim, with their rendered check and fill bench
@@ -2379,6 +2383,59 @@ socket. Scalar and SIMD results agree within 1e-6 for poses and 1e-5 for palette
 - Models with more than one root joint, or non-joint nodes between joints, are supported (the transform between a
   joint and its parent joint is kept at rest). Channels that target a node that is not a joint are dropped.
 
+### Animation graph
+
+An `AnimGraph` component runs an `.animgraph` file on a skinned model: parameters, hierarchical state machines, 1D
+and 2D blend spaces, layers with bone masks, additive layers, clip events and sync groups. The entity also has an
+`Animator` (empty, it holds the palette slot) and a `MeshRenderer`. List `anim.components` in the scene registry to
+save the component; a scene keeps its parameters and state and never the graph.
+
+```zig
+const c = try world.resource(anim.Anim).?.loadGraph("anim/hero.animgraph");
+const speed = c.param("speed").?;                  // names resolve once, here
+const jump = c.param("jump").?;
+const g = world.get(anim.AnimGraph, hero).?;
+g.setFloat(speed, 3.2);                            // every tick, no strings
+g.trigger(jump);                                   // stays set until a transition consumes it
+for (world.resource(anim.AnimEvents).?.all()) |ev| if (ev.kind == .graph_event) { ... };
+```
+
+The file is ZON read like a `.timeline`. Every node has a stable `id`, a `pos`, an optional `comment` and `group`,
+and refers to other nodes by id, so a node editor can load and save it and a save keeps all of it. Node kinds:
+`clip` (with `events` at normalised times and a `sync` group), `blend1d`, `blend2d`, `state`, `machine`, `layer`,
+`output` and `pose_source`. `examples/hero3d/anim/hero.animgraph` and `examples/anim3d/anim/hero.animgraph` are
+examples; the format and the rules are in the header of `src/anim/graph.zig`.
+
+- State machines. A state's motion is any node, so a machine inside a state makes them hierarchical. A machine has
+  an any state of its own that applies only while the machine is active and never to the state it is in.
+  Transitions have conditions (parameter comparisons, triggers), a duration, an exit time and a priority; entering a
+  state restarts what is below it. A transition that starts on a tick already has `dt / duration` of its weight.
+- Blend spaces. `blend1d` mixes the two clips around the parameter. `blend2d` triangulates its points once at load
+  (Delaunay) and mixes the three clips of the triangle that holds the point; a point outside is moved to the
+  nearest point of the triangulation.
+- Layers. A layer has a weight (and a parameter that scales it), a mask of joints (with or without their children)
+  and can be additive: it adds the difference between its pose and the rest pose. A layer whose weight goes from zero to
+  above zero starts from the beginning.
+- Events. A clip event fires on the tick the clip's phase passes it, once, also across loop wraps and in a sync
+  group, and arrives in `AnimEvents` as `graph_event` (`name` the event, `tag` the clip node's id).
+- Motion matching. A `pose_source` node takes its pose from code registered with `Anim.addPoseSource`
+  (`graph.PoseSource`): the slot a motion matching search fills. There is no search in the engine.
+- The compiled graph is a flat array of nodes with children ahead of their parents. A tick steps the logic, then
+  evaluates the pose bottom-up in `PoseArena` scratch poses and writes the palette; nothing allocates (the arena's
+  high water for the test graph is 3 poses of a 7 joint rig).
+
+Determinism. The pose is presentation, like every pose (see above). The logic is gameplay: parameters, active
+states, transition progress, clip phases and event firing are plain IEEE arithmetic in one fixed order, with no
+optimized float mode, so they are the same on every CPU and for any number of workers. `AnimGraph.hashInto` hashes
+exactly `AnimGraph.logic`: the parameter values and which of them were written, every machine's current and next
+state, transition and elapsed time, every clip's phase, which clips were active, the time in each state, which
+layers were on and the tick count. The weights, the transition history, the poses and the palettes are derived or
+presentation and are not hashed. A scene saved mid-run and loaded again continues with the same hash.
+
+`zig build test-hero3d-animgraph` runs the graph on hero3d's hero model headless (states, weights, a trigger, the
+exit time, events, a masked layer, the same hashes with 0 and all workers and across a scene reload). The graph's
+own tests are `zig build test-3d` (`src/anim/graph_tests.zig`).
+
 ### Mesh level of detail
 
 A model can carry coarser versions of its meshes. The renderer draws the coarsest one whose error, projected on the
@@ -3834,6 +3891,8 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-boids` | The boids grid. |
 | `test-hero3d` | hero3d self check, scene check, editor ids, the tween and timeline check and autopilot determinism. |
 | `test-hero3d-anim` | A door tween and a light timeline on a hero3d world: events on their ticks, the same numbers with 0 and all workers. |
+| `test-hero3d-animgraph` | An animation graph on hero3d's hero model: states and blend weights on given ticks, a trigger, an exit time, events, a masked layer, and the same state hashes with 0 and all workers and across a scene reload. |
+| `test-anim3d` | The anim3d example headless: scripted keyboard and gamepad input, then the states and blend weights of its graph on given ticks. No window or GPU. |
 | `test-hero3d-golden` | hero3d autopilot hashes against pinned values. |
 | `test-hero3d-render` | Point light shadows in screenshots. Needs a window and a GPU. |
 | `test-hero3d-shadow` | The sun's cascaded shadows and a spot light's shadow in screenshots: the ground in a plank's shadow is darker with shadows on than off, a patch beside it is not. Needs a window and a GPU. |

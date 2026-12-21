@@ -25,6 +25,9 @@
 //! A tween or player added during tick N (or through `Commands` before the first update) runs from
 //! tick N + 1 on; one added before `update` runs on tick 1.
 //!
+//! An `AnimGraph` component runs an `.animgraph` file on a skinned model (`graph.zig`); list
+//! `anim.components` in the registry to save it in scenes. Its events join the others, after the sprite ones.
+//!
 //! Sprite animators (`sprite_anim.zig`) play clips of a `.anim2d` file on a `Sprite2D`; list
 //! `anim.sprite_components` in the registry too. They step after tweens and timelines.
 //!
@@ -46,6 +49,7 @@ const scene = @import("../scene/scene.zig");
 const value = @import("value.zig");
 const timeline = @import("timeline.zig");
 pub const sprite_anim = @import("sprite_anim.zig");
+pub const graph = @import("graph.zig");
 const tr = @import("../transform.zig");
 pub const curve = @import("curve.zig");
 pub const ease = @import("ease.zig");
@@ -63,10 +67,11 @@ pub const Key = timeline.Key;
 pub const EventKey = timeline.EventKey;
 pub const Compiled = timeline.Compiled;
 pub const SpriteAnimator = sprite_anim.SpriteAnimator;
+pub const AnimGraph = graph.AnimGraph;
 pub const SpriteSheet = sprite_anim.SpriteSheet;
 
 /// Why a tween, a group step or a timeline was refused. The message is in `Anim.diag`.
-pub const Error = value.ResolveError || error{ KindMismatch, InvalidTimeline, InvalidSheet, FileNotFound, NotFound, Ambiguous, OutOfMemory };
+pub const Error = value.ResolveError || error{ KindMismatch, InvalidTimeline, InvalidSheet, InvalidGraph, FileNotFound, NotFound, Ambiguous, OutOfMemory };
 
 /// One field animated from its value at the start to `to`. A tween is its own entity; it is removed
 /// when it ends. `target` is the entity whose component changes.
@@ -183,6 +188,9 @@ pub const EventKind = enum {
     sprite_clip_done,
     /// A sprite animator's sheet could not be loaded. `name` is the message.
     sprite_failed,
+    /// A clip of an `AnimGraph` passed one of its events. `entity` and `target` are the entity, `name`
+    /// the event and `tag` the id of the clip node.
+    graph_event,
 };
 
 pub const Event = struct {
@@ -252,6 +260,10 @@ pub const Anim = struct {
     reg: *const scene.Registry,
     store: scene.Store(Timeline),
     sheet_store: scene.Store(sprite_anim.SpriteSheet),
+    graph_store: scene.Store(graph.Graph),
+    graphs: std.ArrayList(*const graph.Compiled) = .empty,
+    graph_by_path: std.StringHashMapUnmanaged(u32) = .empty,
+    pose_sources: std.ArrayList(graph.NamedSource) = .empty,
     sheets: std.ArrayList(*const sprite_anim.Compiled) = .empty,
     sheet_by_path: std.StringHashMapUnmanaged(u32) = .empty,
     sprite_items: std.ArrayList(sprite_anim.Item) = .empty,
@@ -272,12 +284,16 @@ pub const Anim = struct {
     const PlayerItem = struct { e: Entity, p: *TimelinePlayer };
 
     fn init(world: *ecs.World, reg: *const scene.Registry, source: scene.Source) Anim {
-        return .{ .world = world, .reg = reg, .store = scene.Store(Timeline).init(gpa, source), .sheet_store = scene.Store(sprite_anim.SpriteSheet).init(gpa, source), .arena = .init(gpa) };
+        return .{ .world = world, .reg = reg, .store = scene.Store(Timeline).init(gpa, source), .sheet_store = scene.Store(sprite_anim.SpriteSheet).init(gpa, source), .graph_store = scene.Store(graph.Graph).init(gpa, source), .arena = .init(gpa) };
     }
 
     pub fn deinit(an: *Anim) void {
         an.store.deinit();
         an.sheet_store.deinit();
+        an.graph_store.deinit();
+        an.graphs.deinit(gpa);
+        an.graph_by_path.deinit(gpa);
+        an.pose_sources.deinit(gpa);
         an.sheets.deinit(gpa);
         an.sheet_by_path.deinit(gpa);
         an.sprite_items.deinit(gpa);
@@ -411,6 +427,29 @@ pub const Anim = struct {
         return c;
     }
 
+    /// Loads, checks and keeps an `.animgraph` file (`graph.zig`). A file that is missing, does not parse
+    /// or does not hold together is an error, with the message in `an.diag`. The result is the same
+    /// pointer on every call for a path.
+    pub fn loadGraph(an: *Anim, path: []const u8) Error!*const graph.Compiled {
+        if (an.graph_by_path.get(path)) |i| return an.graphs.items[i];
+        an.diag.reset();
+        const g = an.graph_store.get(path, &an.diag) catch |err| switch (err) {
+            error.FileNotFound => return error.FileNotFound,
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return error.InvalidGraph,
+        };
+        const c = try graph.compile(an.arena.allocator(), path, g, &an.diag);
+        try an.graphs.append(gpa, c);
+        try an.graph_by_path.put(gpa, c.path, @intCast(an.graphs.items.len - 1));
+        return c;
+    }
+
+    /// Makes `source` the pose of the `pose_source` nodes that name `name`. Call before the graph is first
+    /// used on a model.
+    pub fn addPoseSource(an: *Anim, name: []const u8, source: graph.PoseSource) Error!void {
+        try an.pose_sources.append(gpa, .{ .name = an.intern(name), .source = source });
+    }
+
     /// Loads, checks and keeps a `.anim2d` file (`sprite_anim.zig`). A file that is missing, does not
     /// parse or does not fit its frames is an error, with the message in `an.diag`.
     pub fn loadSheet(an: *Anim, path: []const u8) Error!*const sprite_anim.Compiled {
@@ -435,7 +474,7 @@ pub const Config = struct {
 };
 
 /// The component types to add to the game's registry so scenes can hold tweens and players.
-pub const components = .{ Tween, TimelinePlayer };
+pub const components = .{ Tween, TimelinePlayer, AnimGraph };
 
 /// The component to add as well, next to `sprite2d.components`, so scenes can hold sprite animators.
 pub const sprite_components = .{SpriteAnimator};
@@ -456,6 +495,11 @@ fn step(w: *ecs.World) void {
     stepTweens(w, an, events, dt);
     if (dt > 0) stepPlayers(w, an, events, dt);
     sprite_anim.stepAnimators(w, an, events, dt);
+    graph.collectEvents(w, events, pushGraphEvent);
+}
+
+fn pushGraphEvent(events: *AnimEvents, ent: Entity, f: graph.Fired) void {
+    push(events, .{ .kind = .graph_event, .entity = ent, .target = ent, .name = f.name, .tag = f.clip_node });
 }
 
 fn lessItem(_: void, a: Anim.Item, b: Anim.Item) bool {

@@ -552,6 +552,7 @@ const embedded_files = [_]scene.EmbeddedFile{
 const embedded: scene.EmbeddedSource = .{ .files = &embedded_files };
 const anim_files = [_]scene.EmbeddedFile{
     .{ .path = "anim/pulse.timeline", .bytes = @embedFile("anim/pulse.timeline") },
+    .{ .path = "anim/hero.animgraph", .bytes = @embedFile("anim/hero.animgraph") },
 };
 const anim_embedded: scene.EmbeddedSource = .{ .files = &anim_files };
 pub const scene_text: [:0]const u8 = @embedFile("hero3d.scene");

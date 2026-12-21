@@ -19,6 +19,7 @@
 //!   zig build hero3d -- --editor --editor-aa-check [--editor-aa-focus=Game]   (window: the panel preview follows the FXAA switch)
 //!   zig build hero3d -- --headless --selftest            (extraction, animation, first-frame and scene save and reload checks)
 //!   zig build hero3d -- --headless --anim-check          (a door tween and a light timeline: events on their ticks, the same numbers with 0 and all workers)
+//!   zig build hero3d -- --headless --animgraph-check     (an animation graph on the hero's model: states, weights, events, masked layer, hash across workers and a reload)
 //!   zig build hero3d -- --headless --autopilot --seed=1 [--ticks=1800] [--workers=N]   (prints a trace)
 //!   zig build hero3d -- --headless --autopilot-check --seed=1 [--tick-hash=file] [--expect-hash=0x..] [--expect-state=0x..]   (two runs and 0 vs N workers give one trace; the file gets a line of subsystem hashes per tick)
 //!   zig build -Doptimize=ReleaseFast hero3d -- --bench=out.json --frames=600
@@ -1290,6 +1291,10 @@ pub fn main(init_: std.process.Init) !void {
     if (hasFlag(args, "anim-check")) {
         gfx.headless = true;
         std.process.exit(@import("anim_check.zig").run(e.fileio.alloc));
+    }
+    if (hasFlag(args, "animgraph-check")) {
+        gfx.headless = true;
+        std.process.exit(@import("animgraph_check.zig").run(e.fileio.alloc));
     }
     opt_spin = hasFlag(args, "spin");
     opt_walk = hasFlag(args, "walk");

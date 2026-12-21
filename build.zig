@@ -19,12 +19,14 @@ const Example = struct {
     dir: []const u8,
     profile: Profile,
     assets: bool = true,
+    assets_dir: ?[]const u8 = null,
 };
 
 const examples = struct {
     const courier: Example = .{ .name = "courier", .dir = "courier", .profile = .@"2d" };
     const boids: Example = .{ .name = "boids", .dir = "boids", .profile = .@"2d" };
     const hero3d: Example = .{ .name = "hero3d", .dir = "hero3d", .profile = .both };
+    const anim3d: Example = .{ .name = "anim3d", .dir = "anim3d", .profile = .@"3d", .assets_dir = "examples/hero3d/assets" };
     const physics3d: Example = .{ .name = "physics3d", .dir = "physics3d", .profile = .@"3d", .assets = false };
     const split_demo: Example = .{ .name = "split-demo", .dir = "split_demo", .profile = .@"2d", .assets = false };
     const lights2d: Example = .{ .name = "lights2d", .dir = "lights2d", .profile = .@"2d", .assets = false };
@@ -46,7 +48,7 @@ fn addExample(b: *std.Build, ex: Example, target: std.Build.ResolvedTarget, opti
         .target = target,
         .optimize = optimize,
         .profile = ex.profile,
-        .assets = if (ex.assets) b.path(b.fmt("examples/{s}/assets", .{ex.dir})) else null,
+        .assets = if (ex.assets) b.path(ex.assets_dir orelse b.fmt("examples/{s}/assets", .{ex.dir})) else null,
         .project_dir = b.path(b.fmt("examples/{s}", .{ex.dir})),
         .standard_steps = false,
         .profiler = over.profiler,
@@ -127,7 +129,7 @@ pub fn build(b: *std.Build) !void {
         // compiles sokol's Vulkan C for Windows.
         if (flags.vulkan and t.result.os.tag == .windows) continue;
         const linux = t.result.os.tag == .linux;
-        const checked = [_]Example{ examples.courier, examples.boids, examples.hero3d, examples.physics3d, examples.lights2d, examples.mesh2d, examples.culling2d, examples.particles2d, examples.sprite2d };
+        const checked = [_]Example{ examples.courier, examples.boids, examples.hero3d, examples.anim3d, examples.physics3d, examples.lights2d, examples.mesh2d, examples.culling2d, examples.particles2d, examples.sprite2d };
         for (checked) |ex| {
             const name = b.fmt("{s}_{s}", .{ ex.name, triple });
             const opts: game_build.GameOptions = .{
@@ -508,6 +510,28 @@ pub fn build(b: *std.Build) !void {
         test_hero3d.dependOn(&r.step);
         test_hero3d_anim.dependOn(&r.step);
     }
+
+    const test_hero3d_animgraph = b.step("test-hero3d-animgraph", "Headless check of an animation graph on a hero3d world");
+    {
+        const r = b.addRunArtifact(hero3d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--headless", "--animgraph-check" });
+        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_step.dependOn(&r.step);
+        test_hero3d.dependOn(&r.step);
+        test_hero3d_animgraph.dependOn(&r.step);
+    }
+
+    // anim3d (examples/anim3d): a rigged character driven by an animation graph. It uses the assets of hero3d.
+    //   zig build anim3d -- [--shot=/abs/file.png] [--shot-tick=<n>] [--demo]
+    const anim3d = addExample(b, examples.anim3d, target, optimize, .{});
+    b.installArtifact(anim3d.exe);
+    b.step("anim3d", "Run the animation graph example (window)").dependOn(anim3d.run_step);
+    const test_anim3d = b.step("test-anim3d", "Headless check of anim3d: scripted keyboard and gamepad input, graph states and blend weights (no window or GPU)");
+    test_anim3d.dependOn(anim3d.test_step);
+    test_step.dependOn(anim3d.test_step);
 
     // Needs a window and a GPU, so it is not part of `test`: point light shadows darken the ground in
     // screenshots taken with them on and off.

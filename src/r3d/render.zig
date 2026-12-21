@@ -27,6 +27,7 @@ const fxm = @import("../rendergraph/effects.zig");
 const assets = @import("assets.zig");
 const streaming = @import("streaming.zig");
 const anim = @import("anim.zig");
+const anim_graph = @import("anim_graph.zig");
 const cam3d = @import("camera3d.zig");
 const lights_mod = @import("lights.zig");
 const cluster = @import("cluster.zig");
@@ -342,9 +343,10 @@ pub fn resolveOne(mr: *MeshRenderer) void {
 /// Seconds of the tick being animated; set by the exclusive system before the workers read it.
 var anim_dt: f32 = 1.0 / 60.0;
 
-fn animateFn(a: *Animator, mr: *const MeshRenderer, xf: ?*tr.Transform3D) void {
+fn animateFn(a: *Animator, mr: *const MeshRenderer, xf: ?*tr.Transform3D, g: ?*anim_graph.graph.AnimGraph) void {
     if (mr.rt.asset == assets.invalid) return;
     if (a.pal_tick != anim.palettes.epoch) return;
+    if (g) |gr| if (anim_graph.update(gr, &assets.get(mr.rt.asset).model, anim_dt, anim.palettes.writable(a))) return;
     anim.update(a, &assets.get(mr.rt.asset).model, anim_dt, xf, anim.palettes.writable(a));
 }
 
@@ -362,7 +364,8 @@ fn animateSystem(w: *ecs.World) void {
     assign_running = 0;
     w.query(.{ *Animator, MeshRenderer }).each(assignFn);
     anim.palettes.reserve(assign_running);
-    w.query(.{ *Animator, MeshRenderer, ?*tr.Transform3D }).parEachMin(animateFn, 4);
+    anim_graph.resolve(w);
+    w.query(.{ *Animator, MeshRenderer, ?*tr.Transform3D, ?*anim_graph.graph.AnimGraph }).parEachMin(animateFn, 4);
 }
 
 // ------------------------------------------------------------------------------ frame build
