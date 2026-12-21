@@ -130,6 +130,19 @@ pub const Session = struct {
         return if (r[2] > 0 and r[3] > 0) r else null;
     }
 
+    /// Where the Scene view drew its picture last frame, in window pixels (x, y, w, h), or null when it is not shown.
+    pub fn sceneViewRect(s: Session) ?[4]f32 {
+        const p = s.ed.scene;
+        if (!p.visible) return null;
+        const k = ig.dpi();
+        return .{ p.pos.x * k, p.pos.y * k, p.size.x * k, p.size.y * k };
+    }
+
+    pub fn showSceneOverlays(s: Session, on: bool) void {
+        s.ed.show_grid = on;
+        s.ed.show_outlines = on;
+    }
+
     /// The Scene and Game views stop asking for a picture, as if they were tabs behind another panel.
     pub fn hideViews(_: Session, hidden: bool) void {
         gfx.views_hidden = hidden;

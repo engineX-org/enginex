@@ -582,9 +582,7 @@ the log and in the Render Graph panel).
 | MSAA 4x alone | hero3d's default. Sharp, no ghosting, leaves shader and alpha-test aliasing. |
 | Render scale above 1 | Supersampling without TAA. With TAA the jitter samples a finer grid. |
 
-Not done: TAA in the editor's Scene view
-(it shows the scene without TAA),
-motion blur. Temporal upscaling is FSR2 and the morphological filter is SMAA, below.
+Not done: motion blur. Temporal upscaling is FSR2 and the morphological filter is SMAA, below.
 
 ### Render scale
 
@@ -1813,6 +1811,13 @@ in `Options.script`: `.{ .ctx = &state, .step = step }`. The editor calls
   all commands and
   has no ImGui, so `editor/tests.zig` and `zig build courier -- --headless --editor-probe`
   drive them directly.
+- Temporal antialiasing. A graph with an enabled `taa` pass runs it in the 3D Scene view too. Each view keeps
+  its own jitter state, previous view matrices and history, so the Scene view's editor camera is jittered, reprojected
+  and cut like the game's: the history starts again at a jump of the editor camera (more than 5 m or about 50
+  degrees in a frame), when the view was not drawn the frame before (a hidden tab), and at
+  `r3d.render.resetHistory()`. A model's own motion comes from the poses the game view already recorded, so
+  moving a model in the Scene view is reprojected. The models of a tab's context are drawn still. FSR2 keeps
+  no history in the Scene view and does not jitter it.
 - Rendering. `gfx.requestView` asks for a view; with an editor the graph runs
   once per visible view into
   its own RGBA8 image (`gfx.viewImage`), and the interface is drawn into the

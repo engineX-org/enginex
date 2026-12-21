@@ -43,6 +43,7 @@
 //! --decals (paint on the ground: a target with a normal map and a glossy ORM texture, a glowing ring) --decals-n=<n> (n small decals on a grid over the
 //! ground in view, for benchmarks) --decal-check (the rendered check of decals: footprint, fades, normal fade, cull mask, orbiting without flicker, window and GPU)
 //! --taa-motion-check (masked leaves under temporal antialiasing: smear and flicker of a walking cut-out, and the first frame of a model that took the index of a destroyed one)
+//! --editor --editor-taa-check (the editor's Scene view softens an edge with the temporal pass on, and no ghost of a block that left and came back stays visible)
 //! --taa-sharpen-check (a cube that emits 5.0 on a floor that emits 0.1: the sharpening of the temporal pass stays within its bound)
 //! --fsr2 (FSR2 upscaling at --render-scale=<f>, 0.5 by default) --fsr2-quality=quality|balanced|performance|ultra (the scale of that mode)
 //! --no-fsr2 (the same graph with a plain bilinear resample): these load hero3d_fsr2.zon
@@ -121,6 +122,8 @@ const lod_check = @import("lod_check.zig");
 const occlusion_check = @import("occlusion_check.zig");
 const editor_aa_check = @import("editor_aa_check.zig");
 var editor_aa: editor_aa_check.Check = .{};
+const editor_taa_check = @import("editor_taa_check.zig");
+var editor_taa: editor_taa_check.Check = .{};
 const prof = e.profiler;
 const m = e.math;
 const r3d = e.r3d;
@@ -1385,7 +1388,7 @@ pub fn main(init_: std.process.Init) !void {
     opt_no_fog = hasFlag(args, "no-fog");
     if (hasFlag(args, "fxaa")) opt_fxaa = true;
     if (hasFlag(args, "no-fxaa")) opt_fxaa = false;
-    opt_taa = hasFlag(args, "taa");
+    opt_taa = hasFlag(args, "taa") or hasFlag(args, "editor-taa-check");
     opt_fsr2 = hasFlag(args, "fsr2");
     opt_render_scale = argFloat(args, "render-scale");
     opt_velocity_view = if (argValue(args, "debug")) |d| std.mem.eql(u8, d, "velocity") else false;
@@ -1397,6 +1400,7 @@ pub fn main(init_: std.process.Init) !void {
         taa_checker = .{};
         scene_override = taa_check.scene_text;
     }
+    if (hasFlag(args, "editor-taa-check")) scene_override = taa_check.scene_text;
     if (hasFlag(args, "taa-sharpen-check")) {
         if (headless) {
             std.debug.print("hero3d: --taa-sharpen-check needs a window\n", .{});
@@ -1689,7 +1693,7 @@ pub fn main(init_: std.process.Init) !void {
     }
     smaa_graph = hasFlag(args, "smaa") or opt_smaa_preset != null or opt_smaa_threshold != null or opt_no_smaa or smaa_checker != null;
     fsr2_graph = !smaa_graph and (hasFlag(args, "fsr2") or opt_fsr2_quality != null or opt_no_fsr2 or fsr2_checker != null);
-    aa_graph = !smaa_graph and !fsr2_graph and (opt_taa or opt_render_scale != null or opt_velocity_view or taa_checker != null or taa_sharpen_checker != null or taa_motion_checker != null or distance_checker != null or lod_checker != null or hasFlag(args, "aa-graph"));
+    aa_graph = !smaa_graph and !fsr2_graph and (opt_taa or opt_render_scale != null or opt_velocity_view or taa_checker != null or taa_sharpen_checker != null or taa_motion_checker != null or hasFlag(args, "editor-taa-check") or distance_checker != null or lod_checker != null or hasFlag(args, "aa-graph"));
     if (argValue(args, "scene")) |p| {
         if (e.fileio.readFile(p)) |bytes| {
             defer e.fileio.alloc.free(bytes);
@@ -1854,12 +1858,12 @@ pub fn main(init_: std.process.Init) !void {
             var host_ctx: EditorHost = .{};
             std.process.exit(e.editor.run(app_game, app_config, .{
                 .host = e.editor.Host.from(EditorHost, &host_ctx),
-                .scene_path = "hero3d.scene",
+                .scene_path = if (hasFlag(args, "editor-taa-check")) "checks/taa.scene" else "hero3d.scene",
                 .source_dir = e.fileio.project_dir,
                 .new_entity_components = &.{"Transform3D"},
                 .grid = 1,
                 .asset_exists = e.fileio.assetExists,
-                .script = if (hasFlag(args, "editor-aa-check")) blk: {
+                .script = if (hasFlag(args, "editor-taa-check")) editor_taa.hook() else if (hasFlag(args, "editor-aa-check")) blk: {
                     if (argValue(args, "editor-aa-focus")) |w| editor_aa.focus = if (std.mem.eql(u8, w, "Game")) "Game" else "Scene";
                     editor_aa.shot_dir = argValue(args, "editor-aa-shot");
                     break :blk editor_aa.hook();

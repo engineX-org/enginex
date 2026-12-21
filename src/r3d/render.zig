@@ -920,9 +920,10 @@ fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32, ctx: ?*ecs.World, s
     frame.vp_still = frame.vp;
     frame.taa_on = false;
     frame.jitter = .{ 0, 0 };
-    if (set == 0) {
-        if (gfx.taaConfig()) |cfg| beginTaa(w, view, cfg) else endTaa();
-    }
+    selectTaa(set);
+    if (gfx.taaConfig()) |cfg| {
+        if (set == 0 or !cfg.fsr2) beginTaa(w, view, cfg) else endTaa();
+    } else endTaa();
     frame.frustum = Frustum.fromViewProj(frame.vp_still);
     frame.ready = true;
     last_stats = stats;
@@ -1128,6 +1129,22 @@ pub const Taa = struct {
 };
 pub var taa: Taa = .{};
 
+var taa_saved: [view_sets]Taa = @splat(.{});
+var taa_set: usize = 0;
+
+fn selectTaa(set: usize) void {
+    if (set == taa_set) return;
+    const n = taa.frame_no;
+    taa_saved[taa_set] = taa;
+    taa = taa_saved[set];
+    taa.frame_no = n;
+    taa_set = set;
+}
+
+fn taaOf(set: usize) *Taa {
+    return if (set == taa_set) &taa else &taa_saved[set];
+}
+
 /// A camera that moves farther than this in one frame, or turns more than `cut_angle`, cuts.
 const cut_distance: f32 = 5;
 const cut_angle: f32 = 0.9;
@@ -1140,6 +1157,7 @@ pub const ssil_fade_frames = ssil.fade_frames;
 /// by themselves.
 pub fn resetHistory() void {
     taa.reset = true;
+    for (&taa_saved) |*t| t.reset = true;
     reset_epoch +%= 1;
 }
 
@@ -1147,10 +1165,11 @@ pub fn resetHistory() void {
 /// with the value it saw last.
 var reset_epoch: u32 = 0;
 
-/// For `gfx.endFrame`: whether the history has to be dropped now, and clears the request.
-pub fn takeHistoryReset() bool {
-    const r = taa.reset;
-    taa.reset = false;
+/// For `gfx.endFrame`: whether the history of view `set` has to be dropped now, and clears the request.
+pub fn takeHistoryReset(set: usize) bool {
+    const t = taaOf(set);
+    const r = t.reset;
+    t.reset = false;
     return r;
 }
 
@@ -1206,7 +1225,7 @@ fn beginTaa(w: *ecs.World, view: cam3d.View3D, cfg: gfx.TaaConfig) void {
     frame.vp = frame.proj.mul(frame.view_m);
     if (taa.stamp != taa.frame_no or !taa.was_on) {
         const cuts = cam3d.brain(w).cuts;
-        var cut = !taa.was_on or !taa.have_prev or cuts != taa.cuts;
+        var cut = !taa.was_on or !taa.have_prev or cuts != taa.cuts or taa.stamp +% 1 != taa.frame_no;
         if (!cut) {
             const a = taa.prev_view;
             const angle = 2 * std.math.acos(std.math.clamp(@abs(a.rot.dot(view.rot)), 0, 1));
