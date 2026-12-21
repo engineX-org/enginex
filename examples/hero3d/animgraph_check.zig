@@ -8,6 +8,7 @@ const graph = anim.graph;
 const tr = e.transform;
 const r3d = e.r3d;
 const scene = e.scene;
+const p3 = e.physics3d;
 const Vec3 = e.math3d.Vec3;
 const StateHash = e.math.det.StateHash;
 
@@ -294,6 +295,9 @@ fn runInner(gpa: std.mem.Allocator) !u8 {
     resumed.tick = 225;
     for (225..total_ticks) |_| resumed.step(script);
     f.check(std.mem.eql(u64, a.hashes[225..], resumed.hashes[225..]), "the graph state differs after a scene save and reload at tick 225", .{});
+
+    f.check(p3.unbuiltShapes(&a.sim.world) == 0, "{d} bodies of the first world have no shape", .{p3.unbuiltShapes(&a.sim.world)});
+    f.check(p3.unbuiltShapes(&resumed.sim.world) == 0, "{d} bodies of the reloaded world have no shape", .{p3.unbuiltShapes(&resumed.sim.world)});
 
     if (f.ok) std.debug.print("hero3d: animgraph check passed: weights, trigger, exit time on tick {d}, swings on {d} and {d}, masked layer, {d} tick hashes equal for 0 and all workers and across a reload\n", .{ jump_return_tick, a.swings[0], a.swings[1], total_ticks });
     return if (f.ok) 0 else 1;
