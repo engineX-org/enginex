@@ -139,6 +139,45 @@ const missing_child_timeline =
     \\} }
 ;
 
+const director_timeline =
+    \\.{ .version = 1, .tracks = .{
+    \\    .{ .component = "Rig", .field = "f", .path = "#Lamp", .keys = .{ .{ .t = 0, .value = .{ .float = 0 } }, .{ .t = 1, .value = .{ .float = 3 } } } },
+    \\    .{ .component = "Rig", .field = "n", .path = "#Lamp/Bulb", .keys = .{ .{ .t = 0, .value = .{ .int = 0 } }, .{ .t = 1, .value = .{ .int = 2 } } } },
+    \\} }
+;
+
+const director_missing_timeline =
+    \\.{ .version = 1, .tracks = .{
+    \\    .{ .component = "Rig", .field = "f", .path = "#Nope", .keys = .{ .{ .t = 0, .value = .{ .float = 1 } } } },
+    \\} }
+;
+
+const lamp_timeline =
+    \\.{ .version = 1, .tracks = .{
+    \\    .{ .component = "Rig", .field = "f", .path = "#Lamp", .keys = .{ .{ .t = 0, .value = .{ .float = 0 } }, .{ .t = 1, .value = .{ .float = 5 } } } },
+    \\    .{ .component = "Rig", .field = "n", .path = "#Lamp/Bulb", .keys = .{ .{ .t = 0, .value = .{ .int = 0 } }, .{ .t = 1, .value = .{ .int = 9 } } } },
+    \\    .{ .component = "Rig", .field = "p2", .keys = .{ .{ .t = 0, .value = .{ .vec2 = .{ 0, 0 } } }, .{ .t = 1, .value = .{ .vec2 = .{ 1, 2 } } } } },
+    \\} }
+;
+
+const lamp_missing_timeline =
+    \\.{ .version = 1, .tracks = .{
+    \\    .{ .component = "Rig", .field = "f", .path = "#Hall", .keys = .{ .{ .t = 0, .value = .{ .float = 1 } } } },
+    \\} }
+;
+
+const door_prefab =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .local = 1, .name = "Door", .components = .{ .Rig = .{}, .TimelinePlayer = .{ .asset = "anim/lamp.timeline" } } },
+    \\        .{ .local = 2, .name = "Lamp", .components = .{ .Rig = .{}, .ChildOf = .{ .parent = 1 } } },
+    \\        .{ .local = 3, .name = "Bulb", .components = .{ .Rig = .{}, .ChildOf = .{ .parent = 2 } } },
+    \\    },
+    \\}
+    \\
+;
+
 const files = [_]scene.EmbeddedFile{
     .{ .path = "anim/all.timeline", .bytes = all_timeline },
     .{ .path = "anim/bad_kind.timeline", .bytes = bad_kind_timeline },
@@ -146,6 +185,11 @@ const files = [_]scene.EmbeddedFile{
     .{ .path = "anim/bad_order.timeline", .bytes = bad_order_timeline },
     .{ .path = "anim/tree.timeline", .bytes = tree_timeline },
     .{ .path = "anim/missing_child.timeline", .bytes = missing_child_timeline },
+    .{ .path = "anim/director.timeline", .bytes = director_timeline },
+    .{ .path = "anim/director_missing.timeline", .bytes = director_missing_timeline },
+    .{ .path = "anim/lamp.timeline", .bytes = lamp_timeline },
+    .{ .path = "anim/lamp_missing.timeline", .bytes = lamp_missing_timeline },
+    .{ .path = "prefabs/door.scene", .bytes = door_prefab },
 };
 const embedded: scene.EmbeddedSource = .{ .files = &files };
 
@@ -205,7 +249,7 @@ const Fx = struct {
     fn createPadded(text: ?[:0]const u8, pad: usize) !*Fx {
         const f = try alloc.create(Fx);
         errdefer alloc.destroy(f);
-        f.* = .{ .world = try ecs.World.init(alloc, .{ .threads = 0 }), .prefabs = scene.Prefabs.init(alloc, registry(), scene.Source.none) };
+        f.* = .{ .world = try ecs.World.init(alloc, .{ .threads = 0 }), .prefabs = scene.Prefabs.init(alloc, registry(), embedded.source()) };
         anim.install(&f.world, .{ .registry = registry(), .source = embedded.source() });
         for (0..pad) |_| _ = f.world.spawn(.{Rig{}});
         if (text) |t| {
@@ -950,4 +994,153 @@ test "anim: the inspector notes of a player name the entity of each track or wha
     try std.testing.expect(bn.all()[0].ok);
     try std.testing.expect(!bn.all()[1].ok);
     try std.testing.expectEqualStrings("track 1 Rig.f: not found: Lamp", bn.all()[1].message());
+}
+
+const hall_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "Lamp", .components = .{ .Rig = .{} } },
+    \\        .{ .id = 2, .name = "Bulb", .components = .{ .Rig = .{}, .ChildOf = .{ .parent = 1 } } },
+    \\        .{ .id = 3, .name = "director", .components = .{ .Rig = .{}, .TimelinePlayer = .{ .asset = "anim/director.timeline" } } },
+    \\        .{ .id = 4, .name = "doorA", .prefab = "prefabs/door.scene" },
+    \\        .{ .id = 8, .name = "doorB", .prefab = "prefabs/door.scene", .components = .{ .TimelinePlayer = .{ .playing = false } } },
+    \\    },
+    \\}
+    \\
+;
+
+fn kid(f: *Fx, parent: Entity, name: []const u8) Entity {
+    var q = f.world.query(.{ tr.ChildOf, scene.Name }).chunks();
+    while (q.next()) |ch| {
+        for (ch.entities(), ch.slice(tr.ChildOf), ch.slice(scene.Name)) |e, co, nm| {
+            if (co.parent.toBits() == parent.toBits() and std.mem.eql(u8, nm.str, name)) return e;
+        }
+    }
+    unreachable;
+}
+
+test "anim: #Name finds the entity in the scene, and a prefab instance's entities do not clash with it" {
+    var f = try Fx.create(hall_scene);
+    defer f.destroy();
+    for (0..70) |_| f.step();
+    try std.testing.expectEqual(@as(u32, 0x40400000), bits(f.rig(f.entity(1)).f));
+    try std.testing.expectEqual(@as(i32, 2), f.rig(f.entity(2)).n);
+    const lamp_a = kid(f, f.entity(4), "Lamp");
+    try std.testing.expectEqual(@as(f32, 3), f.rig(f.entity(1)).f);
+    try std.testing.expect(lamp_a.toBits() != f.entity(1).toBits());
+}
+
+test "anim: one prefab instanced twice, each instance's timeline reaches its own entities" {
+    var f = try Fx.create(hall_scene);
+    defer f.destroy();
+    const lamp_a = kid(f, f.entity(4), "Lamp");
+    const lamp_b = kid(f, f.entity(8), "Lamp");
+    try std.testing.expect(lamp_a.toBits() != lamp_b.toBits());
+    for (0..70) |_| f.step();
+    try std.testing.expectEqual(@as(u32, 0x40a00000), bits(f.rig(lamp_a).f));
+    try std.testing.expectEqual(@as(i32, 9), f.rig(kid(f, lamp_a, "Bulb")).n);
+    try std.testing.expectEqual(Vec2.v(1, 2), f.rig(f.entity(4)).p2);
+    try std.testing.expectEqual(@as(f32, 0), f.rig(lamp_b).f);
+    try std.testing.expectEqual(@as(i32, 0), f.rig(kid(f, lamp_b, "Bulb")).n);
+    f.world.get(anim.TimelinePlayer, f.entity(8)).?.play();
+    for (0..70) |_| f.step();
+    try std.testing.expectEqual(@as(u32, 0x40a00000), bits(f.rig(lamp_b).f));
+    try std.testing.expectEqual(@as(i32, 9), f.rig(kid(f, lamp_b, "Bulb")).n);
+    try std.testing.expectEqual(Vec2.v(1, 2), f.rig(f.entity(8)).p2);
+    try std.testing.expectEqual(@as(f32, 3), f.rig(f.entity(1)).f);
+}
+
+test "anim: a scene with prefab instances saved and reloaded binds the same, and replays byte for byte" {
+    var h: [3]u64 = undefined;
+    for (0..2) |k| {
+        var f = try Fx.create(hall_scene);
+        defer f.destroy();
+        var eh: StateHash = .{};
+        run(f, 100, &eh);
+        h[k] = worldHash(f);
+    }
+    try std.testing.expectEqual(h[0], h[1]);
+
+    var a = try Fx.create(hall_scene);
+    defer a.destroy();
+    var eh: StateHash = .{};
+    run(a, 30, &eh);
+    const mid = try a.saved();
+    defer alloc.free(mid);
+    const mid_z = try scene.loader_dupeZ(alloc, mid);
+    defer alloc.free(mid_z);
+    var b = try Fx.createPadded(mid_z, 5);
+    defer b.destroy();
+    run(a, 70, &eh);
+    run(b, 70, &eh);
+    try std.testing.expectEqual(@as(u32, 0x40400000), bits(b.rig(b.entity(1)).f));
+    try std.testing.expectEqual(@as(u32, 0x40a00000), bits(b.rig(kid(b, b.entity(4), "Lamp")).f));
+    try std.testing.expectEqual(@as(f32, 0), b.rig(kid(b, b.entity(8), "Lamp")).f);
+    try std.testing.expectEqual(b.rig(kid(b, b.entity(4), "Lamp")).f, a.rig(kid(a, a.entity(4), "Lamp")).f);
+}
+
+fn failureOf(text: [:0]const u8) !?[]const u8 {
+    const f = try Fx.create(text);
+    defer f.destroy();
+    f.step();
+    for (f.events()) |ev| if (ev.kind == .timeline_failed) return try alloc.dupe(u8, ev.name);
+    return null;
+}
+
+test "anim: a missing name and a duplicate name fail the player with the track and both entities" {
+    const missing = (try failureOf(
+        \\.{ .version = 1, .entities = .{
+        \\    .{ .id = 3, .name = "director", .components = .{ .Rig = .{}, .TimelinePlayer = .{ .asset = "anim/director_missing.timeline" } } },
+        \\} }
+    )).?;
+    defer alloc.free(missing);
+    try std.testing.expectEqualStrings("anim/director_missing.timeline: track 0 (Rig.f): no entity called 'Nope' in this scene", missing);
+
+    const twin = (try failureOf(
+        \\.{ .version = 1, .entities = .{
+        \\    .{ .id = 1, .name = "Lamp", .components = .{ .Rig = .{} } },
+        \\    .{ .id = 2, .name = "Bulb", .components = .{ .Rig = .{}, .ChildOf = .{ .parent = 1 } } },
+        \\    .{ .id = 3, .name = "director", .components = .{ .Rig = .{}, .TimelinePlayer = .{ .asset = "anim/director.timeline" } } },
+        \\    .{ .id = 5, .name = "Lamp", .components = .{ .Rig = .{}, .ChildOf = .{ .parent = 3 } } },
+        \\} }
+    )).?;
+    defer alloc.free(twin);
+    try std.testing.expectEqualStrings("anim/director.timeline: track 0 (Rig.f): 'Lamp' is called by 2 entities in this scene: scene id 1 (no parent) and scene id 5 (parent 'director')", twin);
+
+    const inst = (try failureOf(
+        \\.{ .version = 1, .entities = .{
+        \\    .{ .id = 1, .name = "Hall", .components = .{ .Rig = .{} } },
+        \\    .{ .id = 4, .name = "doorA", .prefab = "prefabs/door.scene", .components = .{ .TimelinePlayer = .{ .asset = "anim/lamp_missing.timeline" } } },
+        \\} }
+    )).?;
+    defer alloc.free(inst);
+    try std.testing.expectEqualStrings("anim/lamp_missing.timeline: track 0 (Rig.f): no entity called 'Hall' in this prefab instance", inst);
+}
+
+test "anim: Anim.find and tween paths with #Name take the scope from the entity they are given" {
+    var f = try Fx.create(hall_scene);
+    defer f.destroy();
+    const an = f.an();
+    const director = f.entity(3);
+    try std.testing.expect((try an.find(director, "#Lamp")).toBits() == f.entity(1).toBits());
+    try std.testing.expect((try an.find(director, "#Lamp/Bulb")).toBits() == f.entity(2).toBits());
+    try std.testing.expect((try an.find(f.entity(1), "Bulb")).toBits() == f.entity(2).toBits());
+    const lamp_b = kid(f, f.entity(8), "Lamp");
+    try std.testing.expect((try an.find(kid(f, lamp_b, "Bulb"), "#Lamp")).toBits() == lamp_b.toBits());
+    try std.testing.expectError(error.NotFound, an.find(director, "#Nope"));
+    try std.testing.expectEqualStrings("anim: '#Nope': no entity called 'Nope' in this scene", an.message());
+    try std.testing.expectError(error.NotFound, an.find(director, "#Lamp/Wick"));
+    try std.testing.expectEqualStrings("anim: '#Lamp/Wick': no child 'Wick' under 'Lamp'", an.message());
+
+    var cmd = f.world.commands();
+    try an.tween(&cmd, director, "#Lamp.Rig.small", 7, 0.5, .{});
+    try an.tween(&cmd, kid(f, lamp_b, "Bulb"), "#Lamp/Bulb.Rig.n", 4, 0.5, .{});
+    try std.testing.expectError(error.NotFound, an.tween(&cmd, director, "#Nope.Rig.f", 7.0, 0.5, .{}));
+    try std.testing.expectError(error.UnknownField, an.tween(&cmd, director, "#Lamp", 7.0, 0.5, .{}));
+    try std.testing.expectError(error.UnknownField, an.tween(&cmd, director, "#Lamp.Rig.zzz", 7.0, 0.5, .{}));
+    for (0..30) |_| f.step();
+    try std.testing.expectEqual(@as(u8, 7), f.rig(f.entity(1)).small);
+    try std.testing.expectEqual(@as(i32, 4), f.rig(kid(f, lamp_b, "Bulb")).n);
+    try std.testing.expectEqual(@as(usize, 2), countOf(f.events(), .tween_done));
 }

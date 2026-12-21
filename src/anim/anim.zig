@@ -60,7 +60,7 @@ pub const EventKey = timeline.EventKey;
 pub const Compiled = timeline.Compiled;
 
 /// Why a tween, a group step or a timeline was refused. The message is in `Anim.diag`.
-pub const Error = value.ResolveError || error{ KindMismatch, InvalidTimeline, FileNotFound, OutOfMemory };
+pub const Error = value.ResolveError || error{ KindMismatch, InvalidTimeline, FileNotFound, NotFound, Ambiguous, OutOfMemory };
 
 /// One field animated from its value at the start to `to`. A tween is its own entity; it is removed
 /// when it ends. `target` is the entity whose component changes.
@@ -108,10 +108,16 @@ pub const TimelinePlayer = struct {
             return;
         };
         const root = if (p.target.isNull()) e else p.target;
-        for (c.tracks, 0..) |*track, i| switch (walk(w, root, track.path)) {
-            .found => |f| out.add(true, "track {d} {s}: {s}", .{ i, track.label, nameOf(w, f) }),
-            .missing => |m| out.add(false, "track {d} {s}: not found: {s}", .{ i, track.label, m.name }),
-        };
+        for (c.tracks, 0..) |*track, i| {
+            const r = walk(w, e, root, track.path);
+            var buf: [400]u8 = undefined;
+            switch (r) {
+                .found => |f| out.add(true, "track {d} {s}: {s}", .{ i, track.label, nameOf(w, f) }),
+                .no_child => |m| out.add(false, "track {d} {s}: not found: {s}", .{ i, track.label, m.name }),
+                .no_entity => |m| out.add(false, "track {d} {s}: not found: #{s}", .{ i, track.label, m.name }),
+                .ambiguous => out.add(false, "track {d} {s}: {s}", .{ i, track.label, describe(w, r, &buf) }),
+            }
+        }
     }
 
     /// Path of the `.timeline` file, as the `source` of `install` finds it.
@@ -229,6 +235,7 @@ pub const Group = struct {
 const CancelRequest = struct { target: Entity, slot: ?Slot };
 
 pub const Anim = struct {
+    world: *ecs.World,
     reg: *const scene.Registry,
     store: scene.Store(Timeline),
     arena: std.heap.ArenaAllocator,
@@ -247,8 +254,8 @@ pub const Anim = struct {
     const Item = struct { e: Entity, t: *Tween, ended: bool = false, fresh: bool = false };
     const PlayerItem = struct { e: Entity, p: *TimelinePlayer };
 
-    fn init(reg: *const scene.Registry, source: scene.Source) Anim {
-        return .{ .reg = reg, .store = scene.Store(Timeline).init(gpa, source), .arena = .init(gpa) };
+    fn init(world: *ecs.World, reg: *const scene.Registry, source: scene.Source) Anim {
+        return .{ .world = world, .reg = reg, .store = scene.Store(Timeline).init(gpa, source), .arena = .init(gpa) };
     }
 
     pub fn deinit(an: *Anim) void {
@@ -278,7 +285,17 @@ pub const Anim = struct {
 
     fn buildTween(an: *Anim, target: Entity, path: []const u8, to: Value, seconds: f32, opts: Opts, group: u32) Error!Tween {
         an.diag.reset();
-        const slot = try value.resolve(an.reg, path, &an.diag);
+        var target_e = target;
+        var fpath = path;
+        if (path.len > 0 and path[0] == '#') {
+            const dot = std.mem.indexOfScalar(u8, path, '.') orelse {
+                an.diag.print("anim: '{s}' needs a field after the entity, like #Lamp.PointLight.intensity", .{path});
+                return error.UnknownField;
+            };
+            target_e = try an.find(target, path[0..dot]);
+            fpath = path[dot + 1 ..];
+        }
+        const slot = try value.resolve(an.reg, fpath, &an.diag);
         const v = to.coerce(slot.kind) orelse {
             an.diag.print("anim: '{s}' is a {s} field, but the value is a {s}", .{ path, @tagName(slot.kind), @tagName(to.kind()) });
             return error.KindMismatch;
@@ -286,8 +303,8 @@ pub const Anim = struct {
         const seq = an.next_seq;
         an.next_seq += 1;
         return .{
-            .target = target,
-            .path = an.intern(path),
+            .target = target_e,
+            .path = an.intern(fpath),
             .to = v,
             .duration = seconds,
             .delay = opts.delay,
@@ -325,6 +342,24 @@ pub const Anim = struct {
         const id = an.next_group;
         an.next_group += 1;
         return .{ .an = an, .cmd = cmd, .id = id, .sequential = false };
+    }
+
+    /// The entity `path` names. `#Name` is the entity called `Name` in the scope of `scope_entity`, and
+    /// `#Name/child/grandchild` goes down through `ChildOf` from it; any other path goes down from
+    /// `scope_entity` itself. The scope is the prefab instance `scope_entity` belongs to, or, when it is
+    /// in none, the scene: every entity that is not inside a prefab instance. A name that nothing or two
+    /// entities have is `error.NotFound` or `error.Ambiguous`, with the message in `an.message()`.
+    pub fn find(an: *Anim, scope_entity: Entity, path: []const u8) Error!Entity {
+        an.diag.reset();
+        const r = walk(an.world, scope_entity, scope_entity, path);
+        switch (r) {
+            .found => |f| return f,
+            else => {
+                var buf: [400]u8 = undefined;
+                an.diag.print("anim: '{s}': {s}", .{ path, describe(an.world, r, &buf) });
+                return if (r == .ambiguous) error.Ambiguous else error.NotFound;
+            },
+        }
     }
 
     /// Stops the tweens on `target`'s field `path`, or on all its fields when `path` is null. They end
@@ -368,7 +403,7 @@ pub const components = .{ Tween, TimelinePlayer };
 /// Adds the `Anim` and `AnimEvents` resources and the step system. Call once, before the first update.
 pub fn install(w: *ecs.World, cfg: Config) void {
     if (w.resource(Anim) != null) @panic("anim: install was called twice on one world");
-    w.insertResource(Anim.init(cfg.registry, cfg.source));
+    w.insertResource(Anim.init(w, cfg.registry, cfg.source));
     w.insertResource(AnimEvents{});
     w.addSystemNamed(.update, "anim", step);
 }
@@ -568,7 +603,9 @@ fn stepPlayer(w: *ecs.World, an: *Anim, events: *AnimEvents, e: Entity, p: *Time
 
 const Walk = union(enum) {
     found: Entity,
-    missing: struct { name: []const u8, parent: Entity },
+    no_child: struct { name: []const u8, parent: Entity },
+    no_entity: struct { name: []const u8, scope: ?Entity },
+    ambiguous: struct { name: []const u8, scope: ?Entity, count: usize, first: [2]Entity },
 };
 
 fn nameOf(w: *ecs.World, e: Entity) []const u8 {
@@ -594,14 +631,90 @@ fn childNamed(w: *ecs.World, parent: Entity, name: []const u8) ?Entity {
     return best;
 }
 
-fn walk(w: *ecs.World, root: Entity, path: []const u8) Walk {
+fn scopeOf(w: *ecs.World, e: Entity) ?Entity {
+    if (w.get(scene.PrefabChild, e)) |pc| return pc.root;
+    if (w.has(scene.PrefabLink, e)) return e;
+    return null;
+}
+
+fn firstBy(id_a: u32, bits_a: Entity.Bits, id_b: u32, bits_b: Entity.Bits) bool {
+    return id_a < id_b or (id_a == id_b and bits_a < bits_b);
+}
+
+fn entityNamed(w: *ecs.World, scope: ?Entity, name: []const u8) Walk {
+    var count: usize = 0;
+    var best: [2]Entity = .{ Entity.null_entity, Entity.null_entity };
+    var best_id: [2]u32 = .{ std.math.maxInt(u32), std.math.maxInt(u32) };
+    var q = w.query(.{ scene.Name, ?scene.SceneId, ?scene.PrefabChild }).chunks();
+    while (q.next()) |ch| {
+        const ids = ch.slice(scene.SceneId);
+        const kids = ch.slice(scene.PrefabChild);
+        for (ch.entities(), ch.slice(scene.Name), 0..) |ent, nm, i| {
+            if (!std.mem.eql(u8, nm.str, name)) continue;
+            const inside = if (scope) |sc| ent.toBits() == sc.toBits() or (kids.len != 0 and kids[i].root.toBits() == sc.toBits()) else kids.len == 0;
+            if (!inside) continue;
+            count += 1;
+            const id: u32 = if (ids.len != 0) ids[i].id else std.math.maxInt(u32);
+            if (best[0].isNull() or firstBy(id, ent.toBits(), best_id[0], best[0].toBits())) {
+                best[1] = best[0];
+                best_id[1] = best_id[0];
+                best[0] = ent;
+                best_id[0] = id;
+            } else if (best[1].isNull() or firstBy(id, ent.toBits(), best_id[1], best[1].toBits())) {
+                best[1] = ent;
+                best_id[1] = id;
+            }
+        }
+    }
+    if (count == 0) return .{ .no_entity = .{ .name = name, .scope = scope } };
+    if (count > 1) return .{ .ambiguous = .{ .name = name, .scope = scope, .count = count, .first = best } };
+    return .{ .found = best[0] };
+}
+
+fn walk(w: *ecs.World, scope_entity: Entity, root: Entity, path: []const u8) Walk {
     var cur = root;
-    var it = std.mem.splitScalar(u8, path, '/');
+    var rest = path;
+    if (path.len > 0 and path[0] == '#') {
+        const slash = std.mem.indexOfScalar(u8, path, '/') orelse path.len;
+        const r = entityNamed(w, scopeOf(w, scope_entity), path[1..slash]);
+        if (r != .found) return r;
+        cur = r.found;
+        rest = if (slash < path.len) path[slash + 1 ..] else "";
+    }
+    var it = std.mem.splitScalar(u8, rest, '/');
     while (it.next()) |seg| {
         if (seg.len == 0) continue;
-        cur = childNamed(w, cur, seg) orelse return .{ .missing = .{ .name = seg, .parent = cur } };
+        cur = childNamed(w, cur, seg) orelse return .{ .no_child = .{ .name = seg, .parent = cur } };
     }
     return .{ .found = cur };
+}
+
+fn describeEntity(w: *ecs.World, out: *std.Io.Writer, e: Entity) void {
+    if (w.get(scene.SceneId, e)) |sid| out.print("scene id {d}", .{sid.id}) catch {} else out.print("no scene id", .{}) catch {};
+    if (w.get(tr.ChildOf, e)) |co| {
+        if (!co.parent.isNull()) {
+            out.print(" (parent '{s}')", .{nameOf(w, co.parent)}) catch {};
+            return;
+        }
+    }
+    out.print(" (no parent)", .{}) catch {};
+}
+
+fn describe(w: *ecs.World, r: Walk, buf: []u8) []const u8 {
+    var out = std.Io.Writer.fixed(buf);
+    switch (r) {
+        .found => {},
+        .no_child => |m| out.print("no child '{s}' under '{s}'", .{ m.name, nameOf(w, m.parent) }) catch {},
+        .no_entity => |m| out.print("no entity called '{s}' in this {s}", .{ m.name, if (m.scope == null) "scene" else "prefab instance" }) catch {},
+        .ambiguous => |m| {
+            out.print("'{s}' is called by {d} entities in this {s}: ", .{ m.name, m.count, if (m.scope == null) "scene" else "prefab instance" }) catch {};
+            describeEntity(w, &out, m.first[0]);
+            out.print(" and ", .{}) catch {};
+            describeEntity(w, &out, m.first[1]);
+            if (m.count > 2) out.print(" and {d} more", .{m.count - 2}) catch {};
+        },
+    }
+    return out.buffered();
 }
 
 fn bindPlayer(w: *ecs.World, an: *Anim, events: *AnimEvents, e: Entity, p: *TimelinePlayer) ?*const Compiled {
@@ -616,17 +729,20 @@ fn bindPlayer(w: *ecs.World, an: *Anim, events: *AnimEvents, e: Entity, p: *Time
     };
     const root = if (p.target.isNull()) e else p.target;
     const ents = gpa.alloc(Entity, c.tracks.len) catch @panic("oom");
-    for (c.tracks, ents, 0..) |*track, *out, i| switch (walk(w, root, track.path)) {
-        .found => |f| out.* = f,
-        .missing => |m| {
-            gpa.free(ents);
-            p.playing = false;
-            var buf: [400]u8 = undefined;
-            const msg = std.fmt.bufPrint(&buf, "{s}: track {d} ({s}): no child '{s}' under '{s}'", .{ c.path, i, track.label, m.name, nameOf(w, m.parent) }) catch buf[0..];
-            push(events, .{ .kind = .timeline_failed, .entity = e, .target = p.target, .name = an.intern(msg) });
-            return null;
-        },
-    };
+    for (c.tracks, ents, 0..) |*track, *out, i| {
+        const r = walk(w, e, root, track.path);
+        if (r == .found) {
+            out.* = r.found;
+            continue;
+        }
+        gpa.free(ents);
+        p.playing = false;
+        var why: [400]u8 = undefined;
+        var buf: [560]u8 = undefined;
+        const msg = std.fmt.bufPrint(&buf, "{s}: track {d} ({s}): {s}", .{ c.path, i, track.label, describe(w, r, &why) }) catch buf[0..];
+        push(events, .{ .kind = .timeline_failed, .entity = e, .target = p.target, .name = an.intern(msg) });
+        return null;
+    }
     if (an.bindings.fetchPut(gpa, e.toBits(), ents) catch @panic("oom")) |old| gpa.free(old.value);
     p.bound = an.by_path.get(c.path).? + 1;
     return c;

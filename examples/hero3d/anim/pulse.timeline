@@ -1,7 +1,7 @@
 .{
     .version = 1,
     .tracks = .{
-        .{ .component = "PointLight", .field = "intensity", .path = "Lamp", .keys = .{
+        .{ .component = "PointLight", .field = "intensity", .path = "#Lamp", .keys = .{
             .{ .t = 0, .value = .{ .float = 0 }, .curve = .{ .ease = .out_quad } },
             .{ .t = 1, .value = .{ .float = 120 } },
             .{ .t = 2, .value = .{ .float = 40 } },

@@ -1362,6 +1362,10 @@ A `.timeline` file is a data file (see "Data files"), read through the same `Sou
             .{ .t = 0, .value = .{ .float = 0 } },
             .{ .t = 1, .value = .{ .float = 40 }, .curve = .{ .ease = .out_quad } },
         } },
+        .{ .component = "Transform3D", .field = "rot", .path = "#Camera", .keys = .{
+            .{ .t = 0, .value = .{ .quat = .{ 0, 0, 0, 1 } } },
+            .{ .t = 2, .value = .{ .quat = .{ 0, 0.38268343, 0, 0.9238795 } } },
+        } },
     },
     .events = .{ .{ .t = 1, .name = "opened" } },
 }
@@ -1380,8 +1384,30 @@ after a save and load. A path that does not resolve stops the player with `timel
 anim/door.timeline: track 2 (PointLight.intensity): no child 'Lamp' under 'Hinge'
 ```
 
+A path that starts with `#` names an entity anywhere in the player's own scope, and may go on down
+through children: `"#Camera"`, `"#Lamp/Bulb"`. The scope is the prefab instance the player's entity
+belongs to (every entity the instance made, its root included), so a door prefab instanced twice finds
+its own `Lamp` in each. A player that is in no prefab instance has the scene as its scope: every
+entity that is not inside a prefab instance (the root of an instance is in the scene, its inner entities are
+not). Scenes loaded side by side with `scene.Scenes.load` share one scope, because entities do not
+record which load made them. Any name works, with no marker on the entity, but the name has to be
+unique in the scope: no entity with that name, or two, stops the player with `timeline_failed`, and for
+two the message gives both:
+
+```text
+anim/door.timeline: track 3 (Transform3D.rot): no entity called 'Camera' in this scene
+anim/door.timeline: track 3 (Transform3D.rot): 'Camera' is called by 2 entities in this scene: scene id 12 (no parent) and scene id 31 (parent 'Hall')
+```
+
+In code, `an.find(scope_entity, "#Lamp")` returns the entity, or `error.NotFound` or `error.Ambiguous`
+with the message in `an.message()`; a path without `#` goes down from `scope_entity`. A tween path may
+start with an entity too: `an.tween(&cmd, some_entity, "#Lamp.PointLight.intensity", 40, 0.5, .{})`. With
+`#`, the entity argument only picks the scope, and the tween animates the entity that is named. The entity
+part ends at the first `.`, so names in paths cannot contain one.
+
 The Inspector shows a `TimelinePlayer` with one row per track, the name of the entity its path reaches
-or a red `not found: <name>`. A component gets such rows by declaring
+or a red `not found: <name>` or the duplicate message. The rows are computed when drawn, so renaming an
+entity into a clash shows at once. A component gets such rows by declaring
 `pub fn sceneNotes(self: *const T, world: *ecs.World, e: Entity, out: *scene.Notes) void`.
 
 - A key has a time `t`, a `value` and the `curve` that shapes the way to the next key: `.linear` (the

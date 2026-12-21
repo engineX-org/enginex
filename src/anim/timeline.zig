@@ -24,7 +24,8 @@ pub const Track = struct {
     /// A field path below it: `pos`, `color.a`, `light.intensity`.
     field: []const u8,
     /// The entity the track changes: names separated by `/`, each a child of the one before, below the
-    /// player's target (`Door/Hinge`). Empty means the target itself.
+    /// player's target (`Door/Hinge`). Empty means the target itself. A leading `#Name` starts at the
+    /// entity of that name in the scope of the player's own scene or prefab instance (`#Lamp/Bulb`).
     path: []const u8 = "",
     keys: []const Key,
 };
