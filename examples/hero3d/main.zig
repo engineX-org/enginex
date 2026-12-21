@@ -17,7 +17,7 @@
 //!   zig build hero3d -- --sky-check                      (window: colours are sRGB as written, the renderer lights with their linear value)
 //!   zig build hero3d -- --material-check                 (window: materials on the builtin meshes)
 //!   zig build hero3d -- --editor --editor-aa-check [--editor-aa-focus=Game]   (window: the panel preview follows the FXAA switch)
-//!   zig build hero3d -- --headless --selftest            (extraction, animation and first-frame checks)
+//!   zig build hero3d -- --headless --selftest            (extraction, animation, first-frame and scene save and reload checks)
 //!   zig build hero3d -- --headless --anim-check          (a door tween and a light timeline: events on their ticks, the same numbers with 0 and all workers)
 //!   zig build hero3d -- --headless --autopilot --seed=1 [--ticks=1800] [--workers=N]   (prints a trace)
 //!   zig build hero3d -- --headless --autopilot-check --seed=1 [--tick-hash=file] [--expect-hash=0x..] [--expect-state=0x..]   (two runs and 0 vs N workers give one trace; the file gets a line of subsystem hashes per tick)
@@ -1105,6 +1105,7 @@ fn selfCheck() void {
         if (f.visible < lo or f.visible > s.visible + s.visible / 5) fail("the first frame showed {d} entities, a steady one {d}", .{ f.visible, s.visible });
         checkArt();
         checkHerolessTab();
+        checkSaveReload();
         if (!self_failed) std.debug.print("hero3d: selftest ok ({d} entities, {d} visible, {d} lights, first frame {d} visible)\n", .{ s.entities, s.visible, s.lights, f.visible });
         e.app.requestQuit(if (self_failed) 1 else 0);
     }
@@ -1132,6 +1133,27 @@ fn checkArt() void {
         if (md.images.len != 3 or mt.base_color_image == none or mt.orm_image == none or mt.normal_image == none) fail("{s} lacks its three textures", .{name});
         if (md.bounds.isEmpty()) fail("{s} has no bounds", .{name});
     }
+}
+
+fn checkSaveReload() void {
+    const p3 = e.physics3d;
+    const alloc = e.fileio.alloc;
+    if (p3.unbuiltShapes(&sim.world) != 0) return fail("{d} bodies of the loaded world have no shape", .{p3.unbuiltShapes(&sim.world)});
+    var out: std.Io.Writer.Allocating = .init(alloc);
+    defer out.deinit();
+    var diag: e.scene.Diag = .{};
+    e.scene.save(&sim.world, &sim.prefabs, &out.writer, .{ .diag = &diag }) catch |err| return fail("the world does not save: {s}", .{@errorName(err)});
+    const saved = e.scene.loader_dupeZ(alloc, out.written()) catch return fail("out of memory", .{});
+    defer alloc.free(saved);
+    const again = game.Sim.create(alloc, .{ .workers = sim_workers, .scene_text = saved }) catch |err| return fail("the saved scene does not load: {s}", .{@errorName(err)});
+    defer again.destroy(alloc);
+    for (0..3) |_| again.tick(1.0 / 60.0);
+    const unbuilt = p3.unbuiltShapes(&again.world);
+    if (unbuilt != 0) fail("{d} bodies of the reloaded world have no shape", .{unbuilt});
+    var bodies: u32 = 0;
+    var bit = again.world.query(.{p3.Body3D}).chunks();
+    while (bit.next()) |ch| bodies += @intCast(ch.entities().len);
+    if (bodies < 20) fail("only {d} physics bodies after a save and reload", .{bodies});
 }
 
 fn checkHerolessTab() void {
