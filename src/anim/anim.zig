@@ -427,12 +427,18 @@ pub const Anim = struct {
         return c;
     }
 
-    /// The data files of this resource that the editor treats as known asset kinds: `.animgraph`. They
-    /// are listed by the asset picker and accepted by it, and not opened for field editing.
-    pub fn dataSets(an: *Anim) [1]scene.DataSet {
+    /// The data files of this resource that the editor treats as known asset kinds: `.timeline`,
+    /// `.animgraph` and `.anim2d`. Each set reads through the store the runtime loads that kind from, so
+    /// the Inspector and the asset picker find what the runtime finds. They are listed by the picker and
+    /// accepted by it, and not opened for field editing.
+    pub fn dataSets(an: *Anim) [3]scene.DataSet {
+        var timelines = an.store.dataSet("timeline", ".timeline");
+        timelines.edit = false;
         var graphs = an.graph_store.dataSet("animgraph", ".animgraph");
         graphs.edit = false;
-        return .{graphs};
+        var sheets = an.sheet_store.dataSet("anim2d", ".anim2d");
+        sheets.edit = false;
+        return .{ timelines, graphs, sheets };
     }
 
     /// Loads, checks and keeps an `.animgraph` file (`graph.zig`). A file that is missing, does not parse
