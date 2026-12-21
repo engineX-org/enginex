@@ -89,6 +89,7 @@ zig build -Doptimize=ReleaseFast hero3d -- --bench=out.json --frames=600
 | `--fx-check` | Window check that ambient occlusion darkens a crease and fog tints a far block. |
 | `--aa-check` | Window check that MSAA and FXAA soften the edges of a block. |
 | `--taa-check` | Window check of temporal antialiasing, ghosting, the velocity view and the render scale. |
+| `--taa-motion-check` | Window check that a model that took the index of a destroyed one starts without motion in the velocity view (a skinned model and a cube). |
 | `--fsr2-check` | Window check of FSR2: sharper than a bilinear resample at the same render scale, no ghost, a camera cut starts again. |
 | `--editor --editor-aa-check` | Editor check that the Render Graph panel's preview follows the FXAA switch. Takes `--editor-aa-focus=Game` and `--editor-aa-shot=<dir>`. |
 | `--bench=<out.json>` | Writes a profiler report. Takes `--frames=N` and `--warmup=N`. |

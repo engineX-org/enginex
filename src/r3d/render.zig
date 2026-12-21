@@ -192,6 +192,7 @@ const EntityDraw = struct {
     asset: u32,
     material: u16,
     id: u32,
+    gen: u32 = 0,
     world: Mat4,
     bounds: Aabb,
     dist2: f32,
@@ -441,6 +442,7 @@ fn cullOne(ctx: CullCtx, e: ecs.Entity, mr: *MeshRenderer, g: tr.GlobalTransform
         .asset = mr.rt.asset,
         .material = mr.rt.material,
         .id = e.index,
+        .gen = e.generation,
         .world = wm,
         .bounds = b,
         .dist2 = dist2,
@@ -1232,8 +1234,9 @@ pub fn endTaa() void {
     taa.have_prev = false;
 }
 
-const Pose = struct { cur: Mat4 = Mat4.identity, prev: Mat4 = Mat4.identity, stamp: u32 = 0 };
-const PalPair = struct { cur: [anim.max_joints][12]f32, prev: [anim.max_joints][12]f32, stamp: u32 };
+const no_gen = std.math.maxInt(u32);
+const Pose = struct { cur: Mat4 = Mat4.identity, prev: Mat4 = Mat4.identity, stamp: u32 = 0, gen: u32 = no_gen };
+const PalPair = struct { cur: [anim.max_joints][12]f32, prev: [anim.max_joints][12]f32, stamp: u32, gen: u32 };
 var poses: std.ArrayList(Pose) = .empty;
 var palettes: std.AutoHashMapUnmanaged(u32, *PalPair) = .empty;
 
@@ -1250,6 +1253,7 @@ fn trackPoses(list: []EntityDraw) void {
             @memset(poses.items[old..], .{});
         }
         const p = &poses.items[id];
+        if (p.gen != e.gen) p.* = .{ .cur = e.world, .prev = e.world, .stamp = now -% 100, .gen = e.gen };
         if (p.stamp != now) {
             p.prev = if (p.stamp +% 1 == now) p.cur else e.world;
             p.cur = e.world;
@@ -1258,11 +1262,9 @@ fn trackPoses(list: []EntityDraw) void {
         e.prev_world = p.prev;
         if (e.anim) |an| {
             const gop = palettes.getOrPut(alloc, e.id) catch @panic("oom");
-            if (!gop.found_existing) {
-                gop.value_ptr.* = alloc.create(PalPair) catch @panic("oom");
-                gop.value_ptr.*.* = .{ .cur = an.palette, .prev = an.palette, .stamp = now -% 100 };
-            }
+            if (!gop.found_existing) gop.value_ptr.* = alloc.create(PalPair) catch @panic("oom");
             const pp = gop.value_ptr.*;
+            if (!gop.found_existing or pp.gen != e.gen) pp.* = .{ .cur = an.palette, .prev = an.palette, .stamp = now -% 100, .gen = e.gen };
             if (pp.stamp != now) {
                 pp.prev = if (pp.stamp +% 1 == now) pp.cur else an.palette;
                 pp.cur = an.palette;
@@ -3297,4 +3299,9 @@ test "r3d: an entity's previous matrix is the one of the frame before, and an en
     list[0].world = Mat4.translation(Vec3.v(5, 0, 0));
     trackPoses(&list);
     try std.testing.expectEqual(@as(f32, 5), list[0].prev_world.m[12]);
+    taa.frame_no = 14;
+    list[0].world = Mat4.translation(Vec3.v(9, 0, 0));
+    list[0].gen = 1;
+    trackPoses(&list);
+    try std.testing.expectEqual(@as(f32, 9), list[0].prev_world.m[12]);
 }
