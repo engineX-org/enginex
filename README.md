@@ -2370,7 +2370,11 @@ socket. Scalar and SIMD results agree within 1e-6 for poses and 1e-5 for palette
 - `src/anim/pose.zig` has the pose type (`Pose`, `PoseArena` for scratch poses on the stack), `Pose.blend`,
   `Skeleton.palette` and `Skeleton.jointWorld` (a socket's model-space matrix, the same arithmetic as the palette).
   The animation graph, IK and motion matching are meant to read and write these poses.
-- `Animator.palette` holds the bone palette of the last update, one 3x4 matrix per joint.
+- `Animator` does not hold a palette. `r3d.anim.palettes` holds the palette of the frame being built and the
+  one the last drawn frame had, one buffer each, `joints * 48` bytes per entity. `palettes.current(animator)` is
+  the palette of the last update and `palettes.previous(animator)` the one of the last drawn frame, which the
+  velocity pass uses for temporal antialiasing however many ticks ran between two frames. Entities are laid out
+  in query order, so the buffer does not depend on the number of workers.
 - Models with more than one root joint, or non-joint nodes between joints, are supported (the transform between a
   joint and its parent joint is kept at rest). Channels that target a node that is not a joint are dropped.
 

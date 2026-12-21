@@ -338,7 +338,7 @@ fn tick(_: *anyopaque, dt: f32, _: f32) void {
         sim.world.get(tr.Transform3D, ent).?.pos.x += 5.0 * dt;
     };
     if (trails_demo and trails_checker == null) trailsDemoStep();
-    if (taa_motion_checker) |*tc| tc.tick(sim, frames);
+    if (taa_motion_checker) |*tc| tc.tick(sim, frames, dt);
     sim.tick(dt);
     if (ap) |*a| {
         a.after(sim);
@@ -1068,7 +1068,8 @@ fn selfCheck() void {
         const a = r3d.assets.get(mr.rt.asset);
         if (a.model.meshes.len != 3 or a.model.skin == null or a.model.skin.?.joints.len != 45) fail("hero.glb is not what the art folder promises", .{});
         if (!std.mem.eql(u8, hero_anim.currentName(&a.model), "Idle-loop")) fail("the hero is not idling: '{s}'", .{hero_anim.currentName(&a.model)});
-        const palette_moved = !std.mem.eql(u8, std.mem.asBytes(&hero_anim.palette[3]), std.mem.asBytes(&r3d.anim.Animator.identity_rows));
+        const hero_rows = r3d.anim.palettes.current(hero_anim);
+        const palette_moved = hero_rows != null and !std.mem.eql(u8, std.mem.asBytes(&hero_rows.?[3]), std.mem.asBytes(&r3d.anim.identity_rows));
         if (!palette_moved) fail("the hero's pose never left the bind pose", .{});
         // The hero stands on the ground it was given, and props have bodies.
         if (!sim.world.get(e.physics3d.CharacterState3D, sim.hero).?.on_floor) fail("the hero is not on the floor", .{});

@@ -17,8 +17,13 @@
 //!
 //! Poses and palettes. A model's clips are baked at load into uniformly sampled clips (`anim/clip.zig`);
 //! `update` samples them into scratch poses (`anim/pose.zig`) and writes the palette of the entity into
-//! `Animator.palette`. The sampler runs in optimized float mode: the palette, `root_delta` and sockets are
-//! deterministic on one machine and binary, and not bit-identical across CPUs.
+//! the frame's palette buffer (`FramePalettes`). The `Animator` keeps only where its palette is. The
+//! buffer has two halves that swap on the first tick after a frame was drawn, so the palette of that
+//! frame is still there for the renderer's motion vectors however many ticks run between frames.
+//! The sampler runs in optimized float mode: the palette, `root_delta` and sockets are deterministic
+//! on one machine and binary, and not bit-identical across CPUs.
+//!
+//!     const rows = r3d.anim.palettes.current(animator);   // ?[]const [12]f32, one per joint
 const std = @import("std");
 const ecs = @import("../ecs/ecs.zig");
 const m3 = @import("../math3d.zig");
@@ -37,8 +42,96 @@ pub const max_nodes = model_mod.max_nodes;
 pub const skeleton_pose = pose_mod;
 pub const baked_clip = @import("../anim/clip.zig");
 pub const Rows = pose_mod.Rows;
+pub const identity_rows = pose_mod.identity_rows;
 
 pub const RootMotion = enum { off, extract, apply };
+
+/// The palettes of the entities in the frame being built and in the frame before, `joints` rows each.
+/// Entity offsets are handed out in query order, so they do not depend on which worker gets which
+/// entity. The halves swap on the first tick after `consume`, so any number of ticks between two
+/// frames rewrite the current half and the other one keeps the palette the last frame drew.
+pub const FramePalettes = struct {
+    bufs: [2][]Rows = .{ &.{}, &.{} },
+    cur: u1 = 0,
+    /// Counts the swaps; an `Animator` whose palette was assigned since the last swap has the same value.
+    epoch: u32 = 1,
+    consumed: bool = false,
+
+    pub const none = std.math.maxInt(u32);
+
+    /// Starts a tick; the halves swap when a frame was drawn since the last one.
+    pub fn begin(fp: *FramePalettes) void {
+        if (!fp.consumed) return;
+        fp.cur ^= 1;
+        fp.epoch +%= 1;
+        fp.consumed = false;
+    }
+
+    /// Marks the current half as drawn: it becomes the previous one at the next `begin`.
+    pub fn consume(fp: *FramePalettes) void {
+        fp.consumed = true;
+    }
+
+    /// Gives `a` room for `n` rows at `running` and remembers where its palette of the last drawn frame
+    /// is.
+    pub fn assign(fp: *const FramePalettes, a: *Animator, n: usize, running: *u32) void {
+        if (a.pal_tick == fp.epoch) {
+            if (a.pal_n != n) a.pal_prev = none;
+        } else {
+            const had = a.pal_n == n and a.pal_n > 0 and a.pal_tick == fp.epoch -% 1;
+            a.pal_prev = if (had) a.pal_off else none;
+        }
+        a.pal_off = running.*;
+        a.pal_n = @intCast(n);
+        a.pal_tick = fp.epoch;
+        running.* += @intCast(n);
+    }
+
+    /// Makes the current half hold `total` rows. Call after all `assign` calls of the tick.
+    pub fn reserve(fp: *FramePalettes, total: usize) void {
+        const half = &fp.bufs[fp.cur];
+        if (half.len >= total) return;
+        if (half.len > 0) fileio.alloc.free(half.*);
+        half.* = fileio.alloc.alloc(Rows, total + total / 4 + 64) catch @panic("oom (palettes)");
+    }
+
+    pub fn deinit(fp: *FramePalettes) void {
+        for (&fp.bufs) |*b| {
+            if (b.len > 0) fileio.alloc.free(b.*);
+            b.* = &.{};
+        }
+    }
+
+    pub fn writable(fp: *FramePalettes, a: *const Animator) []Rows {
+        return fp.bufs[fp.cur][a.pal_off..][0..a.pal_n];
+    }
+
+    /// The palette of `a` as of the last tick that updated it, or null when it has none yet.
+    pub fn current(fp: *const FramePalettes, a: *const Animator) ?[]const Rows {
+        if (a.pal_n == 0 or a.pal_tick != fp.epoch) return null;
+        return fp.bufs[fp.cur][a.pal_off..][0..a.pal_n];
+    }
+
+    /// The palette of the last drawn frame, or null for an entity that was not updated before it.
+    pub fn previous(fp: *const FramePalettes, a: *const Animator) ?[]const Rows {
+        if (a.pal_prev == none or a.pal_tick != fp.epoch) return null;
+        return fp.bufs[fp.cur ^ 1][a.pal_prev..][0..a.pal_n];
+    }
+};
+
+pub var palettes: FramePalettes = .{};
+
+var upload_buf: [max_joints]Rows = @splat(identity_rows);
+
+/// `rows` padded to the `max_joints` rows of the shader's uniform block. Valid until the next call.
+pub fn uniformRows(rows: ?[]const Rows) *const [max_joints]Rows {
+    const r = rows orelse {
+        upload_buf = @splat(identity_rows);
+        return &upload_buf;
+    };
+    @memcpy(upload_buf[0..r.len], r);
+    return &upload_buf;
+}
 
 fn laneRest(sk: *const pose_mod.Skeleton, j: usize) Vec3 {
     const g = &sk.rest[j / 4];
@@ -90,12 +183,12 @@ pub const Animator = struct {
     started: bool = false,
     /// Horizontal root movement in model space during the last update (`root_motion != .off`).
     root_delta: Vec3 = .{},
-    /// Joints of the pose the renderer skins with.
-    palette: [max_joints][12]f32 = @splat(identity_rows),
+    pal_off: u32 = 0,
+    pal_prev: u32 = FramePalettes.none,
+    pal_tick: u32 = 0,
+    pal_n: u16 = 0,
 
-    pub const scene_skip = .{ "cur", "prev", "fade_t", "fade_dur", "request", "request_len", "request_fade", "request_loop", "started", "root_delta", "palette" };
-
-    pub const identity_rows: [12]f32 = pose_mod.identity_rows;
+    pub const scene_skip = .{ "cur", "prev", "fade_t", "fade_dur", "request", "request_len", "request_fade", "request_loop", "started", "root_delta", "pal_off", "pal_prev", "pal_tick", "pal_n" };
 
     /// Crossfades to `name` over `fade` seconds. Loops when the name ends in "loop".
     pub fn play(a: *Animator, name: []const u8, fade: f32) void {
@@ -147,9 +240,10 @@ fn advance(t: *Track, md: *const Model, dt: f32) void {
     }
 }
 
-/// Steps one animator by `dt` seconds and writes its palette. Pure with respect to everything but
-/// `a` (and `xf` for `.apply`), so it runs in parallel over entities.
-pub fn update(a: *Animator, md: *const Model, dt: f32, xf: ?*tr.Transform3D) void {
+/// Steps one animator by `dt` seconds and writes its palette to `out` (`md.skin.?.joints.len` rows).
+/// Pure with respect to everything but `a`, `out` and `xf` (for `.apply`), so it runs in parallel
+/// over entities.
+pub fn update(a: *Animator, md: *const Model, dt: f32, xf: ?*tr.Transform3D, out: []Rows) void {
     const sk = if (md.skeleton) |*s| s else return;
     if (!a.started) {
         a.started = true;
@@ -193,7 +287,7 @@ pub fn update(a: *Animator, md: *const Model, dt: f32, xf: ?*tr.Transform3D) voi
         pose_mod.Pose.blend(old, old, pose, smooth);
         pose = old;
     }
-    sk.palette(pose, a.palette[0..sk.joints]);
+    sk.palette(pose, out[0..sk.joints]);
 
     a.root_delta = .{};
     if (a.root_motion != .off and a.cur.clip >= 0 and step > 0) {
@@ -246,39 +340,43 @@ test "anim: the bind pose gives an identity palette on the rig fixture" {
     var pal: [max_joints]Rows = undefined;
     sk.palette(rest, pal[0..sk.joints]);
     for (pal[0..sk.joints]) |p| {
-        for (p, Animator.identity_rows) |x, y| try testing.expectApproxEqAbs(y, x, 2e-3);
+        for (p, identity_rows) |x, y| try testing.expectApproxEqAbs(y, x, 2e-3);
     }
 }
 
 test "anim: play crossfades between two clips and root motion stays off" {
     var md = model_mod.loadTestFile("rig.glb") orelse return error.SkipZigTest;
     defer md.deinit();
+    const nj = md.skeleton.?.joints;
+    var pal: [max_joints]Rows = undefined;
     var a = Animator{ .clip = "Idle-loop" };
-    update(&a, &md, 1.0 / 60.0, null);
+    update(&a, &md, 1.0 / 60.0, null, pal[0..nj]);
     try testing.expectEqualStrings("Idle-loop", a.currentName(&md));
-    const idle0 = a.palette;
-    update(&a, &md, 0.4, null);
-    try testing.expect(!std.mem.eql(u8, std.mem.asBytes(&idle0), std.mem.asBytes(&a.palette)));
+    const idle0 = pal;
+    update(&a, &md, 0.4, null, pal[0..nj]);
+    try testing.expect(!std.mem.eql(u8, std.mem.asBytes(&idle0), std.mem.asBytes(&pal)));
     a.play("Run-loop", 0.2);
-    update(&a, &md, 0.1, null);
+    update(&a, &md, 0.1, null, pal[0..nj]);
     try testing.expectEqualStrings("Run-loop", a.currentName(&md));
     try testing.expect(a.fade_dur > 0 and a.prev.clip >= 0);
-    update(&a, &md, 0.15, null);
+    update(&a, &md, 0.15, null, pal[0..nj]);
     try testing.expectEqual(@as(f32, 0), a.fade_dur);
     try testing.expectEqual(@as(i32, -1), a.prev.clip);
     // Halfway through a fade the pose is strictly between the two clips' poses.
+    var pb: [max_joints]Rows = undefined;
+    var pr: [max_joints]Rows = undefined;
+    var pi: [max_joints]Rows = undefined;
     var b = Animator{ .clip = "Idle-loop" };
-    update(&b, &md, 0.0, null);
+    update(&b, &md, 0.0, null, pb[0..nj]);
     b.play("Run-loop", 1.0);
-    update(&b, &md, 0.5, null);
+    update(&b, &md, 0.5, null, pb[0..nj]);
     var only_run = Animator{ .clip = "Run-loop" };
-    update(&only_run, &md, 0.5, null);
+    update(&only_run, &md, 0.5, null, pr[0..nj]);
     var only_idle = Animator{ .clip = "Idle-loop" };
-    update(&only_idle, &md, 0.5, null);
+    update(&only_idle, &md, 0.5, null, pi[0..nj]);
     var between: usize = 0;
     var total: usize = 0;
-    const nj = md.skeleton.?.joints;
-    for (b.palette[0..nj], only_run.palette[0..nj], only_idle.palette[0..nj]) |bp, rp, ip| {
+    for (pb[0..nj], pr[0..nj], pi[0..nj]) |bp, rp, ip| {
         for (bp, rp, ip) |x, r, i| {
             total += 1;
             const lo = @min(r, i) - 0.05;
@@ -290,21 +388,55 @@ test "anim: play crossfades between two clips and root motion stays off" {
     // A one-shot holds its last pose and reports finished.
     var c = Animator{};
     c.playOnce("Land", 0);
-    for (0..200) |_| update(&c, &md, 0.05, null);
+    for (0..200) |_| update(&c, &md, 0.05, null, pal[0..nj]);
     try testing.expect(c.finished());
     // Root motion off: playing a clip never reports movement; extract reports some for Run-loop.
     var d = Animator{ .clip = "Run-loop", .root_motion = .extract };
-    update(&d, &md, 0.0, null);
+    update(&d, &md, 0.0, null, pal[0..nj]);
     var moved: f32 = 0;
     for (0..30) |_| {
-        update(&d, &md, 1.0 / 30.0, null);
+        update(&d, &md, 1.0 / 30.0, null, pal[0..nj]);
         moved += d.root_delta.length();
     }
     var e = Animator{ .clip = "Run-loop" };
-    for (0..30) |_| update(&e, &md, 1.0 / 30.0, null);
+    for (0..30) |_| update(&e, &md, 1.0 / 30.0, null, pal[0..nj]);
     try testing.expectEqual(@as(f32, 0), e.root_delta.length());
     // The art's cycles are authored in place: extracting reports no movement, never NaN.
     try testing.expect(moved == moved and moved >= 0);
+}
+
+fn writeTick(fp: *FramePalettes, a: *Animator, value: f32) void {
+    var running: u32 = 0;
+    fp.begin();
+    fp.assign(a, 45, &running);
+    fp.reserve(running);
+    for (fp.writable(a)) |*row| row.* = @splat(value);
+}
+
+test "anim: the previous palette is the one the last drawn frame had, however many ticks ran" {
+    var fp: FramePalettes = .{};
+    defer fp.deinit();
+    var a = Animator{};
+    writeTick(&fp, &a, 1);
+    try testing.expect(fp.previous(&a) == null);
+    writeTick(&fp, &a, 2);
+    try testing.expect(fp.previous(&a) == null);
+    try testing.expectEqual(@as(f32, 2), fp.current(&a).?[3][0]);
+    fp.consume();
+    writeTick(&fp, &a, 3);
+    try testing.expectEqual(@as(f32, 2), fp.previous(&a).?[3][0]);
+    writeTick(&fp, &a, 4);
+    writeTick(&fp, &a, 5);
+    try testing.expectEqual(@as(f32, 5), fp.current(&a).?[3][0]);
+    try testing.expectEqual(@as(f32, 2), fp.previous(&a).?[3][0]);
+    fp.consume();
+    writeTick(&fp, &a, 6);
+    try testing.expectEqual(@as(f32, 5), fp.previous(&a).?[3][0]);
+    var b = Animator{};
+    fp.consume();
+    writeTick(&fp, &b, 9);
+    try testing.expect(fp.previous(&b) == null);
+    try testing.expect(fp.current(&a) == null);
 }
 
 fn rotationDistance(a: [4]f64, b: [4]f64) f64 {
