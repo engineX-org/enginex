@@ -14,7 +14,8 @@
 //!     editorContextFree(g, state)
 //!
 //! Without `editorContextDraw` the editor draws what it can know about any game: for each entity with a
-//! `GlobalTransform2D`, the outlines `editorShapesIn(g, world, e, out)` gives, else a marker.
+//! `GlobalTransform2D`, the `sprite2d.Sprite` it has, and the outlines `editorShapesIn(g, world, e, out)`
+//! gives, else a marker.
 //!
 //! A 3D context (its entities carry `Transform3D`) needs no hooks: the world is placed so the edited
 //! file sits where the instance did (`Placement`), and `attach3D` hands it to the 3D renderer
@@ -24,6 +25,7 @@ const ecs = @import("../ecs/ecs.zig");
 const scene = @import("../scene/scene.zig");
 const transform = @import("../transform.zig");
 const gfx = @import("../gfx.zig");
+const sprite2d = @import("../sprite2d.zig");
 const m = @import("../math.zig");
 const r3d_render = @import("../r3d/render.zig");
 const host_mod = @import("host.zig");
@@ -146,7 +148,11 @@ fn drawFallback(c: *Context, host: host_mod.Host, cv: *gfx.Canvas) void {
         for (ch.entities(), ch.slice(transform.GlobalTransform2D)) |e, t| {
             var list: host_mod.ShapeList = .{};
             if (host.shapes_in) |f| f(host.ctx, &c.world, e, &list);
-            if (list.len == 0) list.add(.{ .kind = .marker, .geom = .{ .point = t.pos } });
+            if (c.world.get(sprite2d.Sprite, e)) |sp| {
+                var plain = sp.*;
+                plain.lit = false;
+                sprite2d.drawIn(cv, null, t.local(), plain);
+            } else if (list.len == 0) list.add(.{ .kind = .marker, .geom = .{ .point = t.pos } });
             for (list.slice()) |s| drawShape(cv, s);
         }
     }

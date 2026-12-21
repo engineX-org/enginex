@@ -24,6 +24,9 @@ const files_2d = [_]File{
     .{ .path = "src/main.zig", .text = @embedFile("templates/2d/src/main.zig") },
     .{ .path = "src/render.zon", .text = @embedFile("templates/2d/src/render.zon") },
     .{ .path = "src/scenes/main.scene", .text = @embedFile("templates/2d/src/scenes/main.scene") },
+    .{ .path = "assets/art/crate.png", .text = @embedFile("templates/2d/assets/art/crate.png"), .binary = true },
+    .{ .path = "assets/art/crate_n.png", .text = @embedFile("templates/2d/assets/art/crate_n.png"), .binary = true },
+    .{ .path = "assets/art/LICENSES.md", .text = @embedFile("templates/2d/assets/art/LICENSES.md"), .binary = true },
 };
 
 const files_3d = [_]File{
@@ -41,7 +44,7 @@ const usage =
     \\  enginex init (--2d | --3d) [--engine-path <dir>] [--force] <dir>
     \\
     \\Writes a new game that builds against engineX into <dir>:
-    \\  --2d            a box on a lit 2D canvas
+    \\  --2d            a lit, normal mapped crate you move, under a lamp
     \\  --3d            a cube on a ground under a sun and a lamp, with shadows
     \\  --engine-path   depend on a local copy of engineX (a path dependency); the default is
     \\                  git+https://github.com/engineX-org/enginex, added with `zig fetch --save`
@@ -127,8 +130,8 @@ pub fn main(init: std.process.Init) !void {
         .{ .key = "{{engine_dep}}", .value = engine_dep },
         .{ .key = "{{engine_note}}", .value = engine_note },
         .{ .key = "{{profile}}", .value = @tagName(d) },
-        .{ .key = "{{what}}", .value = if (d == .@"2d") "It draws a box on a lit 2D canvas." else "It draws a cube on a ground under a sun and a lamp, with shadows." },
-        .{ .key = "{{keys}}", .value = if (d == .@"2d") "arrow keys or WASD move the box, Esc quits." else "arrow keys or WASD move the cube, Esc quits." },
+        .{ .key = "{{what}}", .value = if (d == .@"2d") "It draws a normal mapped crate sprite under a point light, both from the scene file." else "It draws a cube on a ground under a sun and a lamp, with shadows." },
+        .{ .key = "{{keys}}", .value = if (d == .@"2d") "arrow keys or WASD move the crate, Esc quits." else "arrow keys or WASD move the cube, Esc quits." },
     };
 
     const specific: []const File = if (d == .@"2d") &files_2d else &files_3d;

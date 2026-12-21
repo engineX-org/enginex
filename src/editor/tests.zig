@@ -19,6 +19,7 @@ const focus = @import("focus.zig");
 const editor_ids = @import("id_check.zig");
 const context_mod = @import("context.zig");
 const gfx = @import("../gfx.zig");
+const sprite2d = @import("../sprite2d.zig");
 
 const alloc = std.testing.allocator;
 const Entity = ecs.Entity;
@@ -101,7 +102,7 @@ fn registry() *const scene.Registry {
         return &plain_storage;
     }
     if (!reg_ready) {
-        reg_storage = scene.Registry.init(.{ Transform2D, ChildOf, Lamp, Wall, Switch, Gizmo });
+        reg_storage = scene.Registry.init(.{ Transform2D, ChildOf, Lamp, Wall, Switch, Gizmo, sprite2d.Sprite });
         reg_ready = true;
     }
     return &reg_storage;
@@ -1301,6 +1302,54 @@ test "editor: a sub-scene's tab shows its parent scene as a context the editor b
     const after = try readDisk("scenes/t.scene");
     defer fileio.alloc.free(after);
     try std.testing.expectEqualStrings(parent_text, after);
+}
+
+test "editor: a Sprite2D has its fields in the inspector and the context preview draws its region of the texture" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    const entry = f.doc.reg.indexOf(sprite2d.Sprite).?;
+    const flds = &f.doc.reg.entries[entry].fields;
+    try std.testing.expectEqualStrings("Sprite2D", f.doc.reg.entries[entry].name);
+    for ([_][]const u8{ "texture", "region", "pivot", "flip_x", "flip_y", "modulate", "z", "layer", "normal_texture", "light_mask", "lit", "filter" }) |name| {
+        try std.testing.expect(fields.locate(flds, name) != null);
+    }
+    try std.testing.expectEqual(@as(?scene.AssetKind, .texture), fields.locate(flds, "texture").?.field.hint.asset);
+    try std.testing.expectEqual(@as(?scene.AssetKind, .texture), fields.locate(flds, "normal_texture").?.field.hint.asset);
+
+    try f.doc.addComponent(4, "Sprite2D");
+    try f.doc.setField(4, "Sprite2D", "texture", "test/sheet.png");
+    try f.doc.setField(4, "Sprite2D", "region", m.Rect.r(16, 0, 16, 16));
+    try f.doc.setField(4, "Sprite2D", "flip_x", true);
+    const text = try f.text();
+    defer alloc.free(text);
+    try std.testing.expect(std.mem.indexOf(u8, text, ".Sprite2D = .{ .texture = \"test/sheet.png\", .region = .{ 16, 0, 16, 16 }, .flip_x = true }") != null);
+
+    gfx.registerTexture("test/sheet.png", .{ .w = 64, .h = 32 });
+    const cx = try context_mod.Context.create(alloc, host_mod.Host.from(Game, f.game), .{ .bytes = text, .hide = "scenes/none.scene", .path = "scenes/t.scene" });
+    defer cx.destroy(host_mod.Host.from(Game, f.game));
+    var cv: gfx.Canvas = .{};
+    defer {
+        cv.verts.deinit(fileio.alloc);
+        cv.cmds.deinit(fileio.alloc);
+        cv.items.deinit(fileio.alloc);
+        cv.fx_params.deinit(fileio.alloc);
+    }
+    cx.draw(host_mod.Host.from(Game, f.game), &cv);
+
+    var sprites: usize = 0;
+    for (cv.cmds.items) |cmd| {
+        if (cmd.repeat != .clamp_nearest) continue;
+        sprites += 1;
+        try std.testing.expect(cmd.context and cmd.z <= context_mod.z_back);
+        try std.testing.expectEqual(@as(u32, 6), cmd.count);
+        const v = cv.verts.items[cmd.first..][0..4];
+        try std.testing.expectEqual(@as([2]f32, .{ 2, 2 }), .{ v[0].x, v[0].y });
+        try std.testing.expectEqual(@as([2]f32, .{ 18, 2 }), .{ v[1].x, v[1].y });
+        try std.testing.expectEqual(@as([2]f32, .{ 0.5, 0 }), .{ v[0].u, v[0].v });
+        try std.testing.expectEqual(@as([2]f32, .{ 0.25, 0 }), .{ v[1].u, v[1].v });
+        try std.testing.expectEqual(@as([2]f32, .{ 0.25, 0.5 }), .{ v[2].u, v[2].v });
+    }
+    try std.testing.expectEqual(@as(usize, 1), sprites);
 }
 
 test "editor: leaving an instance out of a context says where its file sits in the parent" {

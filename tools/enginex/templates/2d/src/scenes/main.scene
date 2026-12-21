@@ -11,10 +11,11 @@
         },
         .{
             .id = 2,
-            .name = "box",
+            .name = "crate",
             .components = .{
-                .Transform2D = .{ .pos = .{ -120, 40 } },
-                .Box = .{},
+                .Transform2D = .{ .pos = .{ -120, 40 }, .scale = .{ 3, 3 } },
+                .Mover = .{},
+                .Sprite2D = .{ .texture = "art/crate.png", .normal_texture = "art/crate_n.png" },
             },
         },
         .{
@@ -22,7 +23,7 @@
             .name = "lamp",
             .components = .{
                 .Transform2D = .{ .pos = .{ 140, -90 } },
-                .Lamp = .{},
+                .PointLight2D = .{ .color = "ffe3b0", .energy = 1.8, .range = 640, .height = 110 },
             },
         },
     },

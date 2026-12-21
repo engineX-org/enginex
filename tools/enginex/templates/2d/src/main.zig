@@ -1,4 +1,5 @@
-//! {{name}}: a box you move with the arrow keys or WASD, under a lamp.
+//! {{name}}: a crate you move with the arrow keys or WASD, under a lamp. The crate and the lamp are
+//! `Sprite2D` and `PointLight2D` entities of the scene: `sprite2d.draw` draws them, lit.
 //!
 //!   zig build run                          play
 //!   zig build run -- --editor              open the scene editor (Debug builds)
@@ -15,22 +16,12 @@ const text = e.text;
 const camera = e.camera;
 const Transform2D = e.transform.Transform2D;
 
-/// A box the player moves. Components named in `types` can be written in scene files and edited.
-pub const Box = struct {
-    size: m.Vec2 = .{ .x = 64, .y = 64 },
-    color: m.Color = .{ .r = 0.91, .g = 0.77, .b = 0.28, .a = 1 },
+pub const Mover = struct {
     /// World units per second.
     speed: f32 = 260,
 };
 
-/// A point light of the lit world.
-pub const Lamp = struct {
-    color: m.Color = .{ .r = 1, .g = 0.89, .b = 0.69, .a = 1 },
-    energy: f32 = 1.2,
-    radius: f32 = 380,
-};
-
-const types = .{ Transform2D, camera.Camera2D, Box, Lamp };
+const types = .{ Transform2D, camera.Camera2D, Mover } ++ e.sprite2d.components;
 
 const scene_name = "scenes/main.scene";
 const embedded_scene: [:0]const u8 = @embedFile("scenes/main.scene");
@@ -71,6 +62,8 @@ pub const Game = struct {
         g.layered = .{ .first = g.disk.source(), .second = g.embedded.source() };
         g.prefabs = scene.Prefabs.init(gpa, sharedRegistry(), g.layered.source());
         errdefer g.prefabs.deinit();
+        e.transform.install(&g.world);
+        g.world.addSystem(.pre_update, e.transform.savePrev);
         camera.install(&g.world, .{});
 
         const own: ?[:0]u8 = if (scene_text == null and builtin.mode == .debug) readSceneFile(gpa) else null;
@@ -80,6 +73,7 @@ pub const Game = struct {
             std.debug.print("{s}\n", .{diag.message()});
             return err;
         };
+        e.transform.settle(&g.world);
         camera.snap(&g.world);
         return g;
     }
@@ -91,11 +85,10 @@ pub const Game = struct {
         g.gpa.destroy(g);
     }
 
-    /// One tick of `dt` seconds: the player moves every box, then the world updates.
     pub fn step(g: *Game, dt: f32, move: Move) void {
-        var it = g.world.query(.{ *Transform2D, Box }).chunks();
+        var it = g.world.query(.{ *Transform2D, Mover }).chunks();
         while (it.next()) |ch| {
-            for (ch.slice(Transform2D), ch.slice(Box)) |*t, b| {
+            for (ch.slice(Transform2D), ch.slice(Mover)) |*t, b| {
                 const v = m.v2(move.x, move.y);
                 const len = v.length();
                 if (len == 0) continue;
@@ -105,23 +98,9 @@ pub const Game = struct {
         g.world.update(dt);
     }
 
-    /// Draws the world into the layers of the render graph.
     pub fn draw(g: *Game, alpha: f32) void {
         _ = camera.viewForRender(&g.world, alpha);
-        const cv = gfx.layer("world");
-        cv.lit = true;
-        var bq = g.world.query(.{ Transform2D, Box }).chunks();
-        while (bq.next()) |ch| {
-            for (ch.slice(Transform2D), ch.slice(Box)) |t, b| {
-                cv.rect(.{ .pos = t.pos.sub(b.size.scale(0.5)), .size = b.size }, b.color);
-            }
-        }
-        var lq = g.world.query(.{ Transform2D, Lamp }).chunks();
-        while (lq.next()) |ch| {
-            for (ch.slice(Transform2D), ch.slice(Lamp)) |t, l| {
-                gfx.lights.append(e.fileio.alloc, .{ .pos = t.pos, .color = l.color, .energy = l.energy, .radius = l.radius }) catch {};
-            }
-        }
+        e.sprite2d.draw(&g.world, alpha);
     }
 };
 
@@ -185,7 +164,7 @@ fn tick(_: *anyopaque, dt: f32, _: f32) void {
 fn render(_: *anyopaque, alpha: f32, _: f32) void {
     game.draw(alpha);
     const style: text.Style = .{ .font = &font, .size = 24, .color = m.Color.hex("d8d3c4"), .outline_size = 4, .outline_color = m.Color.rgba(0, 0, 0, 0.8) };
-    _ = text.drawLine(gfx.layer("hud"), style, m.v2(20, 16), "Arrow keys or WASD move the box", null);
+    _ = text.drawLine(gfx.layer("hud"), style, m.v2(20, 16), "Arrow keys or WASD move the crate", null);
 }
 
 fn argValue(args: []const [:0]const u8, name: []const u8) ?[:0]const u8 {
@@ -244,16 +223,17 @@ pub fn main(init_: std.process.Init) !void {
 
 // ---------------------------------------------------------------------------------- tests
 
-test "the box moves at its speed and the lamp and camera load with the scene" {
+test "the crate moves at its speed and the lamp, sprite and camera load with the scene" {
     var g = try Game.create(std.testing.allocator, embedded_scene);
     defer g.destroy();
-    var q = g.world.query(.{ Transform2D, Box }).chunks();
+    var q = g.world.query(.{ Transform2D, Mover }).chunks();
     const ch = q.next().?;
     const start = ch.slice(Transform2D)[0].pos;
     for (0..60) |_| g.step(1.0 / 60.0, .{ .x = 1 });
     const moved = ch.slice(Transform2D)[0].pos.sub(start);
-    try std.testing.expectApproxEqAbs(ch.slice(Box)[0].speed, moved.x, 1);
+    try std.testing.expectApproxEqAbs(ch.slice(Mover)[0].speed, moved.x, 1);
     try std.testing.expectEqual(@as(f32, 0), moved.y);
-    try std.testing.expectEqual(@as(usize, 1), g.world.query(.{Lamp}).count());
+    try std.testing.expectEqual(@as(usize, 1), g.world.query(.{e.sprite2d.Sprite}).count());
+    try std.testing.expectEqual(@as(usize, 1), g.world.query(.{e.lights2d.PointLight2D}).count());
     try std.testing.expectEqual(@as(usize, 1), g.world.query(.{camera.Camera2D}).count());
 }

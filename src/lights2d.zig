@@ -260,25 +260,49 @@ pub const CanvasTexture = struct {
 /// (the canvas of the pass that draws the graph's `normal` target) with the same transform and z. The
 /// sprite is lit by the lights whose `cull_mask` shares a bit with `light_mask` (0 is every light).
 pub fn drawSprite(world: *gfx.Canvas, normals: *gfx.Canvas, tex: CanvasTexture, r: Rect, tint: Color, light_mask: u8) void {
+    drawQuad(world, normals, tex, .{ .rect = r, .tint = tint, .light_mask = light_mask });
+}
+
+/// A textured rectangle for `drawQuad`. The UVs run over the corners: `uv0` is the top left of `rect`
+/// and `uv1` the bottom right, so swapping the two mirrors the texels.
+pub const Quad = struct {
+    rect: Rect,
+    uv0: Vec2 = .{},
+    uv1: Vec2 = .{ .x = 1, .y = 1 },
+    tint: Color = .white,
+    light_mask: u8 = 0,
+    wrap: gfx.Wrap = .clamp,
+};
+
+/// `drawSprite` for a part of the texture. The normal map is read with the same UVs and wrap as the
+/// diffuse texture, and its x is mirrored when the UVs run right to left and its y when they run
+/// bottom to top, so a mirrored sprite is lit from the right side. Without `normals`, the diffuse texture is still lit, as by a sprite without a normal map.
+pub fn drawQuad(world: *gfx.Canvas, normals: ?*gfx.Canvas, tex: CanvasTexture, q: Quad) void {
     const was_lit = world.lit;
     const was_mask = world.light_mask;
     world.lit = true;
-    world.light_mask = light_mask;
-    world.texRect(tex.diffuse, r, false, tint, false);
+    world.light_mask = q.light_mask;
+    quadOn(world, tex.diffuse, q, q.tint);
     world.lit = was_lit;
     world.light_mask = was_mask;
-    if (tex.normal) |n| {
-        const was_xf = normals.xf;
-        const was_z = normals.z;
-        const was_mod = normals.modulate;
-        normals.xf = world.xf;
-        normals.z = world.z;
-        normals.modulate = .white;
-        normals.texRect(n, r, false, .white, false);
-        normals.xf = was_xf;
-        normals.z = was_z;
-        normals.modulate = was_mod;
-    }
+    if (tex.normal) |n| if (normals) |nc| {
+        const was_xf = nc.xf;
+        const was_z = nc.z;
+        const was_mod = nc.modulate;
+        nc.xf = world.xf;
+        nc.z = world.z;
+        nc.modulate = .white;
+        const e = q.rect.end();
+        nc.normalQuad(n, q.wrap, .{ q.rect.pos, v2(e.x, q.rect.pos.y), e, v2(q.rect.pos.x, e.y) }, .{ q.uv0, v2(q.uv1.x, q.uv0.y), q.uv1, v2(q.uv0.x, q.uv1.y) }, q.uv1.x < q.uv0.x, q.uv1.y < q.uv0.y);
+        nc.xf = was_xf;
+        nc.z = was_z;
+        nc.modulate = was_mod;
+    };
+}
+
+fn quadOn(cv: *gfx.Canvas, tex: *const gfx.Texture, q: Quad, col: Color) void {
+    const e = q.rect.end();
+    cv.quadWrap(tex, q.wrap, .{ q.rect.pos, v2(e.x, q.rect.pos.y), e, v2(q.rect.pos.x, e.y) }, .{ q.uv0, v2(q.uv1.x, q.uv0.y), q.uv1, v2(q.uv0.x, q.uv1.y) }, .{ col, col, col, col });
 }
 
 var normal_scratch: std.ArrayList(gfx.MeshVertex) = .empty;
