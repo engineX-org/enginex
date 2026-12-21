@@ -2100,6 +2100,10 @@ pub fn requestScreenshot(path: []const u8) void {
     shot_count += 1;
 }
 
+pub fn screenshotPending() bool {
+    return shot_count > 0;
+}
+
 fn shotPeek() ?[]const u8 {
     if (shot_count == 0) return null;
     return shot_paths[shot_head][0..shot_lens[shot_head]];

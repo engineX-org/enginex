@@ -265,7 +265,7 @@ pub fn setAppName(name: []const u8) void {
     app_name_len = n;
 }
 
-fn appName() []const u8 {
+pub fn appName() []const u8 {
     return if (app_name_len == 0) "Game" else app_name_buf[0..app_name_len];
 }
 

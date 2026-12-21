@@ -42,6 +42,7 @@ pub const cam3 = @import("cam3.zig");
 const scene3 = @import("scene3.zig");
 const view3d = @import("view3d.zig");
 const tabs = @import("tabs.zig");
+const check = @import("check.zig");
 const graph_panel = @import("graph_panel.zig");
 
 pub const Host = host.Host;
@@ -201,6 +202,7 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
         }
     }
     tabs.applyRequests(e);
+    if (check.enabled()) check.step(e);
     runScript(e);
     runScript3(e);
     // An edit ends when no widget holds it any more.
