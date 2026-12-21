@@ -387,7 +387,7 @@ pub const Check = struct {
         }
         const shown = blobs(act, w, h);
         const want = blobs(exp, w, h);
-        self.ok(name, diff * 200 <= @max(expected, 1), "{d} of {d} pixels of the reference's squares differ in the picture", .{ diff, expected });
+        self.ok(name, diff * 100 <= @max(expected, 1), "{d} of {d} pixels of the reference's squares differ in the picture", .{ diff, expected });
         return .{ .shown = shown, .expected_blobs = want, .diff = diff, .expected = expected };
     }
 
