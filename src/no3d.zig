@@ -16,7 +16,7 @@ pub fn tonemapParams() [4]f32 {
 pub fn debugMode() f32 {
     return 0;
 }
-pub fn takeHistoryReset() bool {
+pub fn takeHistoryReset(_: usize) bool {
     return false;
 }
 pub fn jitterNdc() [2]f32 {

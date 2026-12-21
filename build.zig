@@ -670,6 +670,16 @@ pub fn build(b: *std.Build) !void {
         motion.expectExitCode(0);
         motion.step.dependOn(&sharpen.step);
         test_hero3d_taa.dependOn(&motion.step);
+        if (opt_editor) {
+            const scene_view = b.addRunArtifact(hero3d.exe);
+            scene_view.setCwd(b.path("."));
+            scene_view.addArgs(&.{ "--editor", "--editor-taa-check" });
+            if (opt_art) |dir| scene_view.addArg(b.fmt("--assets={s}", .{dir}));
+            scene_view.has_side_effects = true;
+            scene_view.expectExitCode(0);
+            scene_view.step.dependOn(&motion.step);
+            test_hero3d_taa.dependOn(&scene_view.step);
+        }
     }
 
     // Needs a window and a GPU: FSR2 at half the render scale is closer to the picture at full scale than

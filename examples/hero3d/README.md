@@ -92,6 +92,7 @@ zig build -Doptimize=ReleaseFast hero3d -- --bench=out.json --frames=600
 | `--taa-check` | Window check of temporal antialiasing, ghosting, the velocity view and the render scale. |
 | `--taa-motion-check` | Window check of the motion TAA reprojects with: a walking masked leaf (smear, block flicker), a swaying masked skinned leaf, a rising blended leaf, and the first frame of a model that took the index of a destroyed one. |
 | `--fsr2-check` | Window check of FSR2: sharper than a bilinear resample at the same render scale, no ghost, a camera cut starts again. |
+| `--editor --editor-taa-check` | Editor check that the Scene view softens an edge with the temporal pass on, and no ghost of a block that left and came back stays visible (not a test of the velocity). |
 | `--editor --editor-aa-check` | Editor check that the Render Graph panel's preview follows the FXAA switch. Takes `--editor-aa-focus=Game` and `--editor-aa-shot=<dir>`. |
 | `--bench=<out.json>` | Writes a profiler report. Takes `--frames=N` and `--warmup=N`. |
 | `--report-startup` | Prints where launch time goes. |

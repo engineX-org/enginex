@@ -2940,6 +2940,7 @@ pub const TaaConfig = struct {
     phases: u32,
     /// Size in pixels of the image the pass resolves, which the jitter is a fraction of.
     size: [2]i32,
+    fsr2: bool = false,
 };
 
 /// The temporal antialiasing of the running graph: null when it has no such pass or the pass is off.
@@ -2956,7 +2957,7 @@ pub fn taaConfig() ?TaaConfig {
             render = plan.slots[inp.slot].size.pixels(fb_w, fb_h);
         };
         const display = plan.slots[st.data.fullscreen.target.slot].size.pixels(fb_w, fb_h);
-        return .{ .phases = @intCast(@max(1, fsr2.jitterPhaseCount(render[0], display[0]))), .size = render };
+        return .{ .phases = @intCast(@max(1, fsr2.jitterPhaseCount(render[0], display[0]))), .size = render, .fsr2 = true };
     }
     var v: [4]f32 = undefined;
     var nm: [128]u8 = undefined;
@@ -3157,7 +3158,6 @@ pub fn endFrame() void {
     if (h.generation != active_gen) activate();
     const plan = &h.plan;
     const graph_passes = h.parsed.graph.passes;
-    const history_reset = r3d_render.takeHistoryReset();
 
     // What to run: the window, or in the editor each visible view panel.
     var runs: [max_views]Run = undefined;
@@ -3290,6 +3290,7 @@ pub fn endFrame() void {
     const saved = .{ fb_w, fb_h, view_w, view_h };
     for (runs[0..n_runs], 0..) |r, ri| {
         // Only an editor's Scene view (set 1) shows the context preview.
+        const history_reset = r3d_render.takeHistoryReset(r.set);
         cur_ctx = ctx_frame and editor_mode and r.set == 1;
         batches_cur = if (cur_ctx) &batches_all else &batches;
         // The helpers below read the size of the image they draw into from these.
@@ -3337,9 +3338,7 @@ pub fn endFrame() void {
                         const live = on and !(editor_mode and r.set != 0);
                         runFsr2(plan, fs, &fsr2_sets[r.set][step_i], &plan.passes[st.pass], live, history_reset);
                     } else if (fs.history) {
-                        // The editor's scene view has no temporal state: it shows the input.
-                        const live = on and !(editor_mode and r.set != 0);
-                        runHistory(plan, fs, &hist_sets[r.set][step_i], rt, g, &plan.passes[st.pass], live, history_reset);
+                        runHistory(plan, fs, &hist_sets[r.set][step_i], rt, g, &plan.passes[st.pass], on, history_reset);
                     } else {
                         if (st.begin) beginOffscreen(&.{fs.target});
                         if (on or registry.items[fs.effect].bypass) drawEffectFullscreen(fs.effect, &plan.passes[st.pass], fs.inputs[0..fs.n_inputs], rt.pipe, g, on);
