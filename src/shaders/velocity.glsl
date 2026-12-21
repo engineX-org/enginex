@@ -1,8 +1,10 @@
-// Screen space motion of the opaque meshes for temporal antialiasing. A mesh is drawn with the
+// Screen space motion of the meshes for temporal antialiasing. A mesh is drawn with the
 // jittered projection (so its edges fall where the colour pass drew them) and writes the clip space
 // position of the pixel this frame minus where the same point was last frame, from the unjittered
 // matrices, halved. The previous position comes from the instance's last world matrix and, for a
-// skinned mesh, from its last bone palette. The sky gets the motion of the camera turning alone.
+// skinned mesh, from its last bone palette. A masked mesh and a blended one go through the `_cut` shaders,
+// which sample the base colour and drop the pixels the colour pass drops (blended: those under half
+// opaque). The sky gets the motion of the camera turning alone.
 // Instances: rows of the 3x4 world matrix, as in depth.glsl, this frame in 1 to 3 and last frame in 4 to 6.
 @vs vs_static
 @glsl_options fixup_clipspace
@@ -81,13 +83,7 @@ void main() {
 }
 @end
 
-@fs fs_fade
-layout(binding=3) uniform sys_fs_fade {
-    vec4 fade;             // x: the share of the mesh that is drawn
-};
-in vec3 v_cur;
-in vec3 v_prev;
-out vec4 frag_color;
+@block fade_dither
 // The 8 x 8 ordered dither of a fade: a threshold in (0, 1) for the pixel at `p` (`distance.zig`).
 float fade_threshold(vec2 p) {
     ivec2 i = ivec2(p) & 7;
@@ -96,8 +92,110 @@ float fade_threshold(vec2 p) {
     int b = ((y & 1) << 5) | ((x & 1) << 4) | ((y & 2) << 2) | ((x & 2) << 1) | ((y & 4) >> 1) | ((x & 4) >> 2);
     return (float(b) + 0.5) / 64.0;
 }
+@end
+
+@fs fs_fade
+layout(binding=3) uniform sys_fs_fade {
+    vec4 fade;             // x: the share of the mesh that is drawn
+};
+in vec3 v_cur;
+in vec3 v_prev;
+out vec4 frag_color;
+@include_block fade_dither
 void main() {
     if (fade.x <= fade_threshold(gl_FragCoord.xy)) discard;
+    vec2 a = v_cur.xy / v_cur.z;
+    vec2 b = v_prev.z > 1e-5 ? v_prev.xy / v_prev.z : a;
+    frag_color = vec4((a - b) * 0.5, 0.0, 1.0);
+}
+@end
+
+@vs vs_static_cut
+@glsl_options fixup_clipspace
+layout(binding=0) uniform sys_vs_frame { mat4 view_proj; mat4 cur_vp; mat4 prev_vp; };
+layout(location=0) in vec3 pos;
+layout(location=1) in vec4 inst0;
+layout(location=2) in vec4 inst1;
+layout(location=3) in vec4 inst2;
+layout(location=4) in vec4 prev0;
+layout(location=5) in vec4 prev1;
+layout(location=6) in vec4 prev2;
+layout(location=7) in vec2 uv0;
+out vec3 v_cur;
+out vec3 v_prev;
+out vec2 v_uv;
+void main() {
+    vec4 p = vec4(pos, 1.0);
+    vec4 wc = vec4(dot(inst0, p), dot(inst1, p), dot(inst2, p), 1.0);
+    vec4 wp = vec4(dot(prev0, p), dot(prev1, p), dot(prev2, p), 1.0);
+    gl_Position = view_proj * wc;
+    vec4 c = cur_vp * wc;
+    vec4 q = prev_vp * wp;
+    v_uv = uv0;
+    v_cur = vec3(c.xy, c.w);
+    v_prev = vec3(q.xy, q.w);
+}
+@end
+
+@vs vs_skinned_cut
+@glsl_options fixup_clipspace
+layout(binding=0) uniform sys_vs_frame { mat4 view_proj; mat4 cur_vp; mat4 prev_vp; };
+layout(binding=1) uniform sys_vs_skin { vec4 bones[192]; };
+layout(binding=2) uniform sys_vs_skin_prev { vec4 prev_bones[192]; };
+layout(location=0) in vec3 pos;
+layout(location=1) in vec4 inst0;
+layout(location=2) in vec4 inst1;
+layout(location=3) in vec4 inst2;
+layout(location=4) in vec4 prev0;
+layout(location=5) in vec4 prev1;
+layout(location=6) in vec4 prev2;
+layout(location=7) in vec4 joints;
+layout(location=8) in vec4 weights;
+layout(location=9) in vec2 uv0;
+out vec3 v_cur;
+out vec3 v_prev;
+out vec2 v_uv;
+void main() {
+    vec4 p = vec4(pos, 1.0);
+    vec4 r0 = vec4(0.0), r1 = vec4(0.0), r2 = vec4(0.0);
+    vec4 s0 = vec4(0.0), s1 = vec4(0.0), s2 = vec4(0.0);
+    for (int k = 0; k < 4; k++) {
+        int j = int(joints[k] * 255.0 + 0.5) * 3;
+        float w = weights[k];
+        r0 += w * bones[j];
+        r1 += w * bones[j + 1];
+        r2 += w * bones[j + 2];
+        s0 += w * prev_bones[j];
+        s1 += w * prev_bones[j + 1];
+        s2 += w * prev_bones[j + 2];
+    }
+    vec4 q = vec4(dot(r0, p), dot(r1, p), dot(r2, p), 1.0);
+    vec4 qp = vec4(dot(s0, p), dot(s1, p), dot(s2, p), 1.0);
+    vec4 wc = vec4(dot(inst0, q), dot(inst1, q), dot(inst2, q), 1.0);
+    vec4 wp = vec4(dot(prev0, qp), dot(prev1, qp), dot(prev2, qp), 1.0);
+    gl_Position = view_proj * wc;
+    vec4 c = cur_vp * wc;
+    vec4 pc = prev_vp * wp;
+    v_uv = uv0;
+    v_cur = vec3(c.xy, c.w);
+    v_prev = vec3(pc.xy, pc.w);
+}
+@end
+
+@fs fs_cut
+layout(binding=3) uniform sys_fs_cut {
+    vec4 cut;              // alpha cutoff, the share of the mesh that is drawn (1: all of it), alpha factor of the material, 0
+};
+layout(binding=0) uniform texture2D base_tex;
+layout(binding=0) uniform sampler smp;
+@include_block fade_dither
+in vec3 v_cur;
+in vec3 v_prev;
+in vec2 v_uv;
+out vec4 frag_color;
+void main() {
+    if (cut.y < 1.0 && cut.y <= fade_threshold(gl_FragCoord.xy)) discard;
+    if (texture(sampler2D(base_tex, smp), v_uv).a * cut.z < cut.x) discard;
     vec2 a = v_cur.xy / v_cur.z;
     vec2 b = v_prev.z > 1e-5 ? v_prev.xy / v_prev.z : a;
     frag_color = vec4((a - b) * 0.5, 0.0, 1.0);
@@ -133,3 +231,5 @@ void main() {
 @program velocity_static_fade vs_static fs_fade
 @program velocity_skinned_fade vs_skinned fs_fade
 @program velocity_sky vs_sky fs_sky
+@program velocity_static_cut vs_static_cut fs_cut
+@program velocity_skinned_cut vs_skinned_cut fs_cut

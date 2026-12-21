@@ -42,7 +42,7 @@
 //! --exposure-check, with --exposure-ref for its reference shot (the rendered check of exposure, auto exposure and the curves, window and GPU)
 //! --decals (paint on the ground: a target with a normal map and a glossy ORM texture, a glowing ring) --decals-n=<n> (n small decals on a grid over the
 //! ground in view, for benchmarks) --decal-check (the rendered check of decals: footprint, fades, normal fade, cull mask, orbiting without flicker, window and GPU)
-//! --taa-motion-check (a model that took the index of a destroyed one starts without motion)
+//! --taa-motion-check (masked leaves under temporal antialiasing: smear and flicker of a walking cut-out, and the first frame of a model that took the index of a destroyed one)
 //! --taa-sharpen-check (a cube that emits 5.0 on a floor that emits 0.1: the sharpening of the temporal pass stays within its bound)
 //! --fsr2 (FSR2 upscaling at --render-scale=<f>, 0.5 by default) --fsr2-quality=quality|balanced|performance|ultra (the scale of that mode)
 //! --no-fsr2 (the same graph with a plain bilinear resample): these load hero3d_fsr2.zon

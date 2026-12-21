@@ -469,7 +469,7 @@ A graph that leaves them out
 renders as before, pixel for pixel: nothing is jittered, no velocity is drawn
 and no history is kept.
 
-1. A `velocity` stage (`scene3d`) draws the opaque meshes of the camera into an
+1. A `velocity` stage (`scene3d`) draws the meshes of the camera into an
 `rg16f` target, and clears and fills its
    own single-sample depth. A pixel holds its clip space position this frame
    minus the position of the same surface point
@@ -479,8 +479,19 @@ and no history is kept.
    `PrevTransform3D` interpolates the pose
    that is drawn, and the velocity is between two drawn frames. The sky gets the
    motion of the camera turning.
-   Masked (alpha cut-out) and blended meshes get the velocity of what is behind
-   them. The stage can double as the depth
+   Masked (alpha cut-out) meshes write it too: the stage samples the base colour
+   and drops the pixels the colour pass drops, static and skinned alike. A blended
+   mesh writes its own velocity where its alpha is above one half and leaves the
+   velocity of what is behind it elsewhere (particles and trails weight theirs by
+   alpha instead; a mesh cannot, because the temporal pass reads one velocity per
+   pixel, and a mostly clear surface is better reprojected with what shows through
+   it). A blended mesh writes velocity only, no depth, so the stage's depth stays
+   opaque and masked meshes; it is drawn only while the temporal pass is on.
+   Masked meshes write depth and velocity (zero without the pass) whether or not
+   the pass is on, so a graph whose ambient occlusion reads that depth sees leaves
+   as solid either way. The alpha is the base colour
+   texture times the material's factor; a custom effect that changes the alpha
+   in its own shader is not followed. The stage can double as the depth
    prepass of ambient occlusion.
 2. While an enabled pass with a history effect exists, the 3D renderer jitters
 the projection of everything drawn into
@@ -571,7 +582,7 @@ the log and in the Render Graph panel).
 | MSAA 4x alone | hero3d's default. Sharp, no ghosting, leaves shader and alpha-test aliasing. |
 | Render scale above 1 | Supersampling without TAA. With TAA the jitter samples a finer grid. |
 
-Not done: motion of masked and blended surfaces, TAA in the editor's Scene view
+Not done: TAA in the editor's Scene view
 (it shows the scene without TAA),
 motion blur. Temporal upscaling is FSR2 and the morphological filter is SMAA, below.
 
