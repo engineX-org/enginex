@@ -8,6 +8,8 @@
 //!     var loaded = try scene.load(&world, &prefabs, "scenes/level.scene", .{ .diag = &diag });
 //!     try scene.save(&world, &prefabs, &writer, .{});
 //!     const e = try scene.instantiate(&world, &prefabs, "prefabs/rock.scene", .{});
+const std = @import("std");
+
 const loader = @import("loader.zig");
 const reflect = @import("reflect.zig");
 const origin = @import("origin.zig");
@@ -85,5 +87,6 @@ pub const chainOf = origin.chainOf;
 pub const removedOf = origin.removedOf;
 
 test {
+    std.testing.refAllDecls(@This());
     _ = @import("tests.zig");
 }
