@@ -1,4 +1,6 @@
 //! The 3D renderer and its parts, exported as `enginex.r3d`.
+const std = @import("std");
+
 pub const model = @import("model.zig");
 pub const anim = @import("anim.zig");
 pub const Animator = anim.Animator;
@@ -39,24 +41,9 @@ pub const beginFrame = render.beginFrame;
 pub const env = &render.env;
 
 test {
-    _ = model;
-    _ = anim;
-    _ = lights;
-    _ = cluster;
-    _ = shadow;
-    _ = camera3d;
-    _ = collider;
-    _ = assets;
-    _ = lod;
-    _ = streaming;
-    _ = render;
-    _ = environment;
-    _ = volfog;
-    _ = decal;
-    _ = particles;
-    _ = trail;
+    std.testing.refAllDecls(@This());
+    _ = @import("fsr2.zig");
     _ = @import("../particles/process.zig");
     _ = @import("../particles/cpu.zig");
-    _ = hdr;
     _ = @import("scene_test.zig");
 }

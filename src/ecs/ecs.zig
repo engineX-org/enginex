@@ -39,9 +39,9 @@ pub const GameObject = script.GameObject;
 pub const jobs = @import("jobs.zig");
 
 test {
+    std.testing.refAllDecls(@This());
     _ = @import("entity.zig");
     _ = @import("archetype.zig");
     _ = @import("tests.zig");
-    _ = @import("jobs.zig");
     _ = @import("../platform/sync.zig");
 }

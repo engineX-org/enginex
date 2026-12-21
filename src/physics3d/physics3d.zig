@@ -229,5 +229,6 @@ pub fn cameraProbe(w: *ecs.World, from: Vec3, to: Vec3, radius: f32) f32 {
 }
 
 test {
+    std.testing.refAllDecls(@This());
     _ = @import("tests.zig");
 }

@@ -58,3 +58,19 @@ name = "actionlint"
 language = "system"
 entry = "actionlint"
 files = '^\.github/workflows/.*\.ya?ml$'
+
+[[repos.hooks]]
+id = "check-test-reach"
+name = "every test block under src is reached"
+language = "system"
+entry = "lint/scripts/check-test-reach.sh"
+files = '^(src/.*\.zig|lint/scripts/check-test-reach\.sh)$'
+pass_filenames = false
+
+[[repos.hooks]]
+id = "check-test-reach-test"
+name = "check-test-reach self-test"
+language = "system"
+entry = "lint/scripts/check-test-reach-test.sh"
+files = '^lint/scripts/check-test-reach'
+pass_filenames = false

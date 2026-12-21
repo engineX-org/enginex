@@ -137,6 +137,6 @@ pub fn teleport(w: *ecs.World, e: ecs.Entity, pos: m.Vec2) void {
 }
 
 test {
-    _ = layers;
+    std.testing.refAllDecls(@This());
     _ = @import("tests.zig");
 }

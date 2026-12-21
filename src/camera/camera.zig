@@ -165,5 +165,6 @@ pub fn viewForRender(w: *ecs.World, alpha: f32) View {
 }
 
 test {
+    std.testing.refAllDecls(@This());
     _ = @import("tests.zig");
 }

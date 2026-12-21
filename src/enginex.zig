@@ -4,6 +4,8 @@
 //!
 //! The project profile (`GameOptions.profile` in build.zig) decides which half is compiled:
 //! `physics3d` and `r3d` exist in `3d` and `both` projects only.
+const std = @import("std");
+
 pub const sokol = @import("sokol");
 pub const b2 = @import("box2d");
 pub const c = @import("cdeps");
@@ -41,34 +43,15 @@ pub const startup = @import("startup.zig");
 pub const editor = if (build_options.editor) @import("editor/editor.zig") else struct {};
 
 test {
-    _ = math3d;
+    inline for (comptime std.meta.declarations(@This())) |decl| {
+        const needs3d = comptime std.mem.eql(u8, decl, "physics3d") or std.mem.eql(u8, decl, "r3d");
+        if (comptime profile.has3d or !needs3d) _ = &@field(@This(), decl);
+    }
     _ = @import("det/tests.zig");
     _ = @import("det/statehash.zig");
-    _ = gfx;
-    _ = lights2d;
-    _ = mesh2d;
-    _ = sprite2d;
-    _ = particles2d;
-    _ = input;
-    _ = text;
-    _ = profiler;
-    _ = ecs;
-    _ = anim;
     _ = @import("anim/tests.zig");
-    _ = transform;
-    _ = physics;
-    _ = camera;
-    _ = scene;
-    _ = rendergraph;
-    _ = app;
-    _ = clock;
     _ = @import("platform/paths.zig");
     _ = @import("profile_tests.zig");
-    if (profile.has3d) {
-        _ = physics3d;
-        _ = r3d;
-    }
-    if (build_options.editor) _ = editor;
     if (build_options.editor) _ = @import("material/hot.zig");
     if (build_options.editor) _ = @import("material/shdc.zig");
 }
