@@ -954,7 +954,7 @@ pub fn build(b: *std.Build) !void {
 
     // Generates a 2D and a 3D game into .zig-cache/test-init, builds, tests and runs each of them for
     // a few frames, from `zig build run` and from zig-out/bin. The games go with the cache.
-    const test_init = b.step("test-init", "Generate a 2D and a 3D game, build, test and run them headless");
+    const test_init = b.step("test-init", "Generate a 2D and a 3D game, build, test, run them headless and check them in the editor (needs a window and a GPU)");
     var prev: ?*std.Build.Step = null;
     for ([_][]const u8{ "2d", "3d" }) |dim| {
         const name = b.fmt("init_{s}", .{dim});
@@ -979,6 +979,13 @@ pub fn build(b: *std.Build) !void {
             r.step.dependOn(last);
             last = &r.step;
         }
+        const editor_check = b.addSystemCommand(&.{ b.fmt("./zig-out/bin/{s}", .{name}), "--editor" });
+        editor_check.setCwd(dir);
+        editor_check.setEnvironmentVariable("ENGINEX_EDITOR_CHECK", "1");
+        editor_check.has_side_effects = true;
+        editor_check.expectExitCode(0);
+        editor_check.step.dependOn(last);
+        last = &editor_check.step;
         prev = last;
     }
     test_init.dependOn(prev.?);

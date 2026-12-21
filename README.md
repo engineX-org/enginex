@@ -3451,7 +3451,7 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `check-cross` | Compile the engine and the examples for Windows and Linux. |
 | `check-cross-c` | Compile sokol's C sources for Linux. Needs a Linux sysroot. |
 | `test-2d` | The engine unit tests built with the 2D profile. |
-| `test-init` | Generate a 2D and a 3D game with `enginex init`, build, test and run each. |
+| `test-init` | Generate a 2D and a 3D game with `enginex init`, build, test and run each headless, then open each in the editor with `ENGINEX_EDITOR_CHECK=1 ./zig-out/bin/<game> --editor`. The editor loads the game's scene, draws it in the Scene view (the view must change when every entity is deleted, then undone), saves an edit, undoes it and saves again, and loads the saved file again; the scene file ends byte-identical. Needs a window and a GPU. |
 | `init` | `zig build init -- --2d <dir>`: write a new game. |
 | `check-noprofile` | Compile Courier with `-Dprofiler=false`. |
 | `linux-link` | Link for Linux, with `-Dtarget` and `-Dlinux-sysroot`. |
