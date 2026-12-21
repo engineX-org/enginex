@@ -767,11 +767,11 @@ pub const Doc = struct {
 
     /// The entities whose `ChildOf.parent` is `e`, below it, in the order found.
     fn descendantsOf(d: *Doc, e: Entity, out: *std.ArrayList(Entity)) Error!void {
+        try out.append(d.gpa, e);
         const entry = d.reg.indexOf(transform.ChildOf) orelse return;
         const loc = fields.locate(&d.reg.entries[entry].fields, "parent") orelse return;
         const w = d.world();
         var i: usize = 0;
-        try out.append(d.gpa, e);
         while (i < out.items.len) : (i += 1) {
             const parent = out.items[i];
             var q = w.query(.{scene.SceneId}).chunks();

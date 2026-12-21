@@ -87,14 +87,48 @@ const Deep = struct {
 
 var reg_storage: scene.Registry = undefined;
 var reg_ready = false;
+var plain_storage: scene.Registry = undefined;
+var plain_ready = false;
+var plain_game = false;
 
 fn registry() *const scene.Registry {
+    if (plain_game) {
+        if (!plain_ready) {
+            plain_storage = scene.Registry.init(.{ Transform2D, Lamp });
+            plain_ready = true;
+        }
+        return &plain_storage;
+    }
     if (!reg_ready) {
         reg_storage = scene.Registry.init(.{ Transform2D, ChildOf, Lamp, Wall, Switch, Gizmo });
         reg_ready = true;
     }
     return &reg_storage;
 }
+
+const plain_scene: [:0]const u8 =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{
+    \\            .id = 1,
+    \\            .name = "hub",
+    \\            .components = .{
+    \\                .Transform2D = .{},
+    \\            },
+    \\        },
+    \\        .{
+    \\            .id = 2,
+    \\            .name = "lamp",
+    \\            .components = .{
+    \\                .Transform2D = .{ .pos = .{ 30, 10 } },
+    \\                .Lamp = .{ .energy = 7 },
+    \\            },
+    \\        },
+    \\    },
+    \\}
+    \\
+;
 
 const torch_prefab: [:0]const u8 =
     \\.{ .version = 1, .components = .{
@@ -257,7 +291,7 @@ const Game = struct {
         g.finalized = 0;
         g.reloads = 0;
         g.played = 0;
-        try g.create(scene_text);
+        try g.create(if (plain_game) plain_scene else scene_text);
     }
 
     fn deinit(g: *Game) void {
@@ -1510,4 +1544,17 @@ test "editor: a 2D prefab tab adds, moves and deletes nodes, and the scene that 
     while (q.next()) |ch| lamps += ch.entities().len;
     // The scene's lamp (id 2), the torch (id 3), the desk's shelf and its copy; the desk's torch is gone.
     try std.testing.expectEqual(@as(usize, 4), lamps);
+}
+
+test "editor: a game without ChildOf deletes the entity itself and undo brings it back" {
+    plain_game = true;
+    defer plain_game = false;
+    var f = try Fixture.init();
+    defer f.deinit();
+    try f.doc.deleteEntity(2);
+    try std.testing.expect(f.doc.entity(2) == null);
+    try std.testing.expect(f.doc.entity(1) != null);
+    try f.doc.undo();
+    try std.testing.expect(f.doc.entity(2) != null);
+    try f.expectText(plain_scene);
 }
