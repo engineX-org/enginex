@@ -70,7 +70,6 @@ pub fn propagateAfter(w: *ecs.World) void {
     tr.propagate(w);
 }
 
-
 /// True when an ancestor of `e` is a dynamic or character body.
 fn hasSimulatedAncestor(w: *ecs.World, e: Entity) bool {
     var cur = e;
@@ -146,7 +145,7 @@ fn createBody(p: *Physics2D, e: Entity, t: Transform2D, b: *Body2D, c: anytype) 
     }
     const body = b2.b2CreateBody(p.id, &bd);
 
-    const layer: u8 = @intCast(@intFromEnum(c.layer));
+    const layer: u8 = @intCast(@backingInt(c.layer));
     const class: u64 = if (c.is_trigger) Class.all else if (c.one_way) Class.all | Class.solid else Class.all | Class.solid | Class.no_one_way;
     var sd = b2.b2DefaultShapeDef();
     sd.userData = userData(e);

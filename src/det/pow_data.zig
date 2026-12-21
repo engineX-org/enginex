@@ -161,7 +161,7 @@ pub const exp_poly = [4]f64{
 
 /// 2^(k/N) ~= H[k]*(1 + T[k]) for int k in [0,N): tab[2*k] = bits(T[k]), tab[2*k+1] = bits(H[k]) - (k << 52)/N.
 pub const exp_tab = [256]u64{
-    0x0, 0x3ff0000000000000,
+    0x0,                0x3ff0000000000000,
     0x3c9b3b4f1a88bf6e, 0x3feff63da9fb3335,
     0xbc7160139cd8dc5d, 0x3fefec9a3e778061,
     0xbc905e7a108766d1, 0x3fefe315e86e7f85,

@@ -242,7 +242,7 @@ pub fn run(r: Run) void {
         src_w = @floatFromInt(sz[0]);
         src_h = @floatFromInt(sz[1]);
     }
-    apply(r, s, @floatFromInt(@intFromEnum(r.p.blend)));
+    apply(r, s, @floatFromInt(@backingInt(r.p.blend)));
 }
 
 /// The scene as it is: what the stage writes while it is off.

@@ -131,7 +131,7 @@ pub const Autopilot = struct {
     pub fn after(ap: *Autopilot, sim: *game.Sim) void {
         const p = sim.heroPos();
         const h = sim.heroState();
-        const hv = [_]u32{ @bitCast(p.x), @bitCast(p.y), @bitCast(p.z), @intFromEnum(h.state), h.crystals, h.hp };
+        const hv = [_]u32{ @bitCast(p.x), @bitCast(p.y), @bitCast(p.z), @backingInt(h.state), h.crystals, h.hp };
         ap.hash.update(std.mem.sliceAsBytes(&hv));
         var wolf_state: []const u8 = "-";
         var wolf_dist: f32 = 0;
@@ -140,7 +140,7 @@ pub const Autopilot = struct {
             for (ch.slice(game.Wolf), ch.slice(tr.Transform3D)) |wf, wt| {
                 wolf_state = @tagName(wf.state);
                 wolf_dist = Vec3.v(wt.pos.x - p.x, 0, wt.pos.z - p.z).length();
-                const wv = [_]u32{ @bitCast(wt.pos.x), @bitCast(wt.pos.z), @intFromEnum(wf.state) };
+                const wv = [_]u32{ @bitCast(wt.pos.x), @bitCast(wt.pos.z), @backingInt(wf.state) };
                 ap.hash.update(std.mem.sliceAsBytes(&wv));
             }
         }

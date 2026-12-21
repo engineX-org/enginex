@@ -842,14 +842,14 @@ fn viewer(h: *rg.host.Host) void {
 
     c.igSameLine();
     c.igSetNextItemWidth(90);
-    var ch_i: c_int = @intFromEnum(ui.channel);
+    var ch_i: c_int = @backingInt(ui.channel);
     if (c.igBeginCombo("channel", channel_names[@intCast(ch_i)].ptr, 0)) {
         for (channel_names, 0..) |nme, i| {
             if (c.igSelectableEx(nme.ptr, @as(c_int, @intCast(i)) == ch_i, 0, ig.v2(0, 0))) ch_i = @intCast(i);
         }
         c.igEndCombo();
     }
-    ui.channel = @enumFromInt(@as(u8, @intCast(ch_i)));
+    ui.channel = @fromBackingInt(@intCast(@as(u8, @intCast(ch_i))));
 
     const float = isFloatFormat(t.format);
     if (!float) c.igBeginDisabled(true);

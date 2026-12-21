@@ -41,7 +41,7 @@ var key_released: [KEYS]bool = @splat(false);
 var key_repeat: [KEYS]bool = @splat(false);
 
 fn keyIndex(k: Key) ?usize {
-    const i = @intFromEnum(k);
+    const i = @backingInt(k);
     if (i < 0 or i >= KEYS) return null;
     return @intCast(i);
 }
@@ -74,10 +74,10 @@ pub fn onEvent(ev: *const sapp.Event) void {
         },
         .MOUSE_SCROLL => mouse_scroll_acc += ev.scroll_y,
         .MOUSE_DOWN => if (ev.mouse_button != .INVALID) {
-            mouse_buttons |= @as(u8, 1) << @intCast(@intFromEnum(ev.mouse_button));
+            mouse_buttons |= @as(u8, 1) << @intCast(@backingInt(ev.mouse_button));
         },
         .MOUSE_UP => if (ev.mouse_button != .INVALID) {
-            mouse_buttons &= ~(@as(u8, 1) << @intCast(@intFromEnum(ev.mouse_button)));
+            mouse_buttons &= ~(@as(u8, 1) << @intCast(@backingInt(ev.mouse_button)));
         },
         .UNFOCUSED => {
             for (0..KEYS) |i| {
@@ -180,7 +180,7 @@ pub fn ActionMap(comptime A: type) type {
 
         /// Adds sources to an action.
         pub fn bind(self: *Self, a: A, srcs: []const Source) void {
-            const i = @intFromEnum(a);
+            const i = @backingInt(a);
             for (srcs) |s| {
                 if (self.counts[i] >= MAX_SOURCES) return;
                 self.sources[i][self.counts[i]] = s;
@@ -189,11 +189,11 @@ pub fn ActionMap(comptime A: type) type {
         }
 
         pub fn setDeadzone(self: *Self, a: A, dz: f32) void {
-            self.deadzone[@intFromEnum(a)] = dz;
+            self.deadzone[@backingInt(a)] = dz;
         }
 
         pub fn clear(self: *Self, a: A) void {
-            self.counts[@intFromEnum(a)] = 0;
+            self.counts[@backingInt(a)] = 0;
         }
 
         /// Recomputes held state and edges from the keyboard and every connected pad.
@@ -235,17 +235,17 @@ pub fn ActionMap(comptime A: type) type {
         }
 
         pub fn pressed(self: *const Self, a: A) bool {
-            return self.held[@intFromEnum(a)];
+            return self.held[@backingInt(a)];
         }
         pub fn justPressed(self: *const Self, a: A) bool {
-            return self.pressed_edge[@intFromEnum(a)];
+            return self.pressed_edge[@backingInt(a)];
         }
         pub fn justReleased(self: *const Self, a: A) bool {
-            return self.released_edge[@intFromEnum(a)];
+            return self.released_edge[@backingInt(a)];
         }
         /// Press or OS key repeat (menus step values while a key is held).
         pub fn justPressedOrRepeat(self: *const Self, a: A) bool {
-            const i = @intFromEnum(a);
+            const i = @backingInt(a);
             return self.pressed_edge[i] or self.repeat_edge[i];
         }
         /// Treats several actions as one input: true on the tick the first of them goes down.
@@ -256,7 +256,7 @@ pub fn ActionMap(comptime A: type) type {
             var before = false;
             var key = false;
             for (actions) |a| {
-                const i = @intFromEnum(a);
+                const i = @backingInt(a);
                 now = now or self.held[i];
                 before = before or self.prev_held[i];
                 key = key or self.key_press_edge[i];
@@ -265,12 +265,12 @@ pub fn ActionMap(comptime A: type) type {
         }
         /// justPressedAny, plus OS key repeat on any of the actions.
         pub fn justPressedAnyOrRepeat(self: *const Self, actions: []const A) bool {
-            for (actions) |a| if (self.repeat_edge[@intFromEnum(a)]) return true;
+            for (actions) |a| if (self.repeat_edge[@backingInt(a)]) return true;
             return self.justPressedAny(actions);
         }
         /// 0..1; analog for sticks and triggers, 1 for keys and buttons.
         pub fn strength(self: *const Self, a: A) f32 {
-            return self.strength_now[@intFromEnum(a)];
+            return self.strength_now[@backingInt(a)];
         }
         /// Input.get_axis(neg, pos).
         pub fn axis(self: *const Self, neg: A, pos: A) f32 {
@@ -287,22 +287,22 @@ test "action map: keys, buttons and stick directions with deadzone" {
     map.bind(.jump, &.{ .{ .key = .SPACE }, .{ .button = .a } });
     map.setDeadzone(.left, 0.3);
 
-    keys_down[@intCast(@intFromEnum(Key.SPACE))] = true;
-    key_pressed[@intCast(@intFromEnum(Key.SPACE))] = true;
+    keys_down[@intCast(@backingInt(Key.SPACE))] = true;
+    key_pressed[@intCast(@backingInt(Key.SPACE))] = true;
     map.update();
     try std.testing.expect(map.justPressed(.jump) and map.pressed(.jump));
     endTick();
     map.update();
     try std.testing.expect(!map.justPressed(.jump) and map.pressed(.jump));
-    keys_down[@intCast(@intFromEnum(Key.SPACE))] = false;
-    key_released[@intCast(@intFromEnum(Key.SPACE))] = true;
+    keys_down[@intCast(@backingInt(Key.SPACE))] = false;
+    key_released[@intCast(@backingInt(Key.SPACE))] = true;
     map.update();
     try std.testing.expect(map.justReleased(.jump) and !map.pressed(.jump));
     endTick();
 
     // A tap shorter than a tick still produces a press edge.
-    key_pressed[@intCast(@intFromEnum(Key.D))] = true;
-    key_released[@intCast(@intFromEnum(Key.D))] = true;
+    key_pressed[@intCast(@backingInt(Key.D))] = true;
+    key_released[@intCast(@backingInt(Key.D))] = true;
     map.update();
     try std.testing.expect(map.justPressed(.right));
     try std.testing.expectEqual(@as(f32, 0), map.axis(.left, .right));

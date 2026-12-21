@@ -614,4 +614,3 @@ pub fn log64(x: f64) f64 {
     const y = lo + r2 * poly[0] + r * r2 * (poly[1] + r * poly[2] + r2 * (poly[3] + r * poly[4])) + hi;
     return @bitCast(y);
 }
-

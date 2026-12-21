@@ -477,7 +477,7 @@ pub const World = struct {
     /// Level of the system registered `index`-th in `phase` (0 = runs first). Systems with equal
     /// levels may run in parallel.
     pub fn systemLevel(w: *World, phase: Phase, index: usize) u32 {
-        const pi = @intFromEnum(phase);
+        const pi = @backingInt(phase);
         const sched = &w.schedules[pi];
         if (sched.dirty) sched.build(w.alloc, w.systems[pi].items);
         var start: u32 = 0;
@@ -532,7 +532,7 @@ pub const World = struct {
     pub fn addSystem(w: *World, comptime phase: Phase, comptime f: anytype) void {
         std.debug.assert(!w.sys_running);
         const s = system.create(w, f);
-        const pi = @intFromEnum(phase);
+        const pi = @backingInt(phase);
         w.systems[pi].append(w.alloc, s) catch @panic("ecs: out of memory (systems)");
         w.schedules[pi].dirty = true;
     }
@@ -544,7 +544,7 @@ pub const World = struct {
         std.debug.assert(!w.sys_running);
         var s = system.create(w, f);
         if (prof.enabled) s.zone_id = prof.zoneIdFor("sys." ++ name);
-        const pi = @intFromEnum(phase);
+        const pi = @backingInt(phase);
         w.systems[pi].append(w.alloc, s) catch @panic("ecs: out of memory (systems)");
         w.schedules[pi].dirty = true;
     }
@@ -573,7 +573,7 @@ pub const World = struct {
         const z = prof.zone("ecs.phase." ++ @tagName(phase));
         defer z.end();
         w.dt = dt;
-        const pi = @intFromEnum(phase);
+        const pi = @backingInt(phase);
         const sched = &w.schedules[pi];
         if (sched.dirty) {
             const zb = prof.zone("ecs.schedule_build");

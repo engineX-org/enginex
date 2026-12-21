@@ -239,7 +239,6 @@ pub const Environment = struct {
     /// follow a change more slowly.
     sdfgi_probe_ray_count: u32 = 16,
 
-
     /// Glow (bloom) in a graph with a `glow` stage (see `glow.zig`): bright parts of the HDR image bleed light into
     /// their surroundings. The image is filtered down into 7 levels (each half the size of the last), each level
     /// is blurred, and the levels are added with the weights below. The settings are the usual ones of a glow:

@@ -226,7 +226,7 @@ fn eventFns(comptime T: type) [event_hook_count]?*const fn (*World, Entity, Enti
 
 /// Calls the `kind` hook of every script component on `e`, in script registration order.
 pub fn runEventHooks(w: *World, kind: EventKind, e: Entity, other: Entity) void {
-    const k = @intFromEnum(kind);
+    const k = @backingInt(kind);
     for (w.scripts.items) |entry| {
         const f = entry.event_fns[k] orelse continue;
         f(w, e, other);

@@ -14,7 +14,7 @@ pub const Event = struct {
     b: Entity,
 
     pub fn lessThan(_: void, x: Event, y: Event) bool {
-        if (x.kind != y.kind) return @intFromEnum(x.kind) < @intFromEnum(y.kind);
+        if (x.kind != y.kind) return @backingInt(x.kind) < @backingInt(y.kind);
         if (x.a.toBits() != y.a.toBits()) return x.a.toBits() < y.a.toBits();
         return x.b.toBits() < y.b.toBits();
     }

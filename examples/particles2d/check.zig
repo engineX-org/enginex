@@ -108,7 +108,6 @@ pub const Check = struct {
         if (!good) self.failed = true;
     }
 
-
     /// Asks for a shot of this frame when the first emitter has taken `steps` steps, and keeps what the picture must show.
     fn takeShot(self: *Check, s: *Shot, ent: e.ecs.Entity, steps: u32, path: []const u8, pos: Vec2) void {
         _ = self;

@@ -984,7 +984,7 @@ test "scene: errors in children entries name the line and column" {
 test "scene: a variant of a tree overrides its nodes and a nested prefab is reached by a path" {
     const files = embedded(&.{
         .{ .path = "prefabs/lamp.scene", .bytes = lamp_prefab },
-        .{ .path = "prefabs/street.scene", .bytes = 
+        .{ .path = "prefabs/street.scene", .bytes =
         \\.{ .version = 1, .entities = .{
         \\    .{ .local = 1, .components = .{ .Transform2D = .{} } },
         \\    .{ .local = 7, .name = "lamp a", .prefab = "prefabs/lamp.scene", .components = .{
@@ -995,7 +995,7 @@ test "scene: a variant of a tree overrides its nodes and a nested prefab is reac
         \\    } },
         \\} }
         },
-        .{ .path = "prefabs/street2.scene", .bytes = 
+        .{ .path = "prefabs/street2.scene", .bytes =
         \\.{ .version = 1, .prefab = "prefabs/street.scene", .children = .{
         \\    .{ .local = .{ 7, 3 }, .components = .{ .Kitchen = .{ .label = "deep" } } },
         \\} }
@@ -1275,7 +1275,7 @@ test "scene: loading 10000 entities, with the time printed" {
 
 test "scene: loading 2000 instances of a five-entity prefab tree with a two-level variant chain" {
     const files = embedded(&.{
-        .{ .path = "prefabs/lamp_base.scene", .bytes = 
+        .{ .path = "prefabs/lamp_base.scene", .bytes =
         \\.{ .version = 1, .entities = .{
         \\    .{ .local = 1, .components = .{ .Transform2D = .{}, .Kitchen = .{ .words = .{ "x" } }, .Car = .{} } },
         \\    .{ .local = 2, .name = "a", .components = .{ .ChildOf = .{ .parent = 1 }, .Transform2D = .{ .pos = .{ 1, 0 } }, .Kitchen = .{ .count = 2, .target = 1 }, .Tag = .{} } },
@@ -1339,7 +1339,7 @@ test "scene: .remove takes enum literals and says so when it gets a string" {
 
 const post_files = [_]scene.EmbeddedFile{
     .{ .path = "prefabs/lamp.scene", .bytes = lamp_prefab },
-    .{ .path = "prefabs/post.scene", .bytes = 
+    .{ .path = "prefabs/post.scene", .bytes =
     \\.{ .version = 1, .entities = .{
     \\    .{ .local = 1, .components = .{ .Transform2D = .{}, .Kitchen = .{ .count = 1 } } },
     \\    .{ .local = 2, .name = "lamp", .prefab = "prefabs/lamp.scene", .components = .{ .ChildOf = .{ .parent = 1 } } },

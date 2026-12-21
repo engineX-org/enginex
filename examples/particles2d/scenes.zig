@@ -57,7 +57,7 @@ pub const sheet_cols = 4;
 pub const sheet_rows = 2;
 /// Colours of the frames, in the order the sheet plays.
 pub const sheet_colors = [8][3]u8{
-    .{ 255, 0, 0 },     .{ 0, 255, 0 }, .{ 0, 0, 255 },     .{ 255, 255, 0 },
+    .{ 255, 0, 0 },   .{ 0, 255, 0 },   .{ 0, 0, 255 },     .{ 255, 255, 0 },
     .{ 0, 255, 255 }, .{ 255, 0, 255 }, .{ 255, 255, 255 }, .{ 255, 128, 0 },
 };
 pub const sheet_art = "particles2d/sheet.png";

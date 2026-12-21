@@ -673,9 +673,9 @@ fn gatherTriangles(s: *Set, statics: []const Static, region: Aabb, look: LookFn)
                         return @intCast(s.tri_data.items.len - first);
                     }
                     s.tri_data.append(alloc, .{
-                        p0.x,        p0.y,        p0.z,        lk.albedo[0],
-                        p1.x,        p1.y,        p1.z,        lk.albedo[1],
-                        p2.x,        p2.y,        p2.z,        lk.albedo[2],
+                        p0.x,           p0.y,           p0.z,           lk.albedo[0],
+                        p1.x,           p1.y,           p1.z,           lk.albedo[1],
+                        p2.x,           p2.y,           p2.z,           lk.albedo[2],
                         lk.emission[0], lk.emission[1], lk.emission[2], 0,
                     }) catch @panic("oom");
                 }

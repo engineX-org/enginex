@@ -237,7 +237,7 @@ fn edgeItems(w: *gfx.Canvas, n: *gfx.Canvas, v: View, seed: u32) void {
                 2 => v2(v.center.x + t * h.x, v.center.y - h.y - d),
                 else => v2(v.center.x + t * h.x, v.center.y + h.y + d),
             };
-            const kind: Kind = @enumFromInt(k % 5);
+            const kind: Kind = @fromBackingInt(@intCast(k % 5));
             const s = 0.5 + rng(&st) * 1.3;
             item(w, n, kind, pos, rng(&st) * m.TAU, v2(s, s * (0.7 + rng(&st) * 0.6)), z0(k), palette(k));
         }
@@ -251,7 +251,7 @@ fn field(w: *gfx.Canvas, n: *gfx.Canvas, count: u32, seed: u32) void {
     var i: u32 = 0;
     while (i < count) : (i += 1) {
         const pos = v2((rng(&st) * 2 - 1) * field_half.x, (rng(&st) * 2 - 1) * field_half.y);
-        const kind: Kind = @enumFromInt(i % 5);
+        const kind: Kind = @fromBackingInt(@intCast(i % 5));
         const s = 0.4 + rng(&st) * 1.4;
         item(w, n, kind, pos, rng(&st) * m.TAU, v2(s, s * (0.7 + rng(&st) * 0.6)), z0(i), palette(i));
     }

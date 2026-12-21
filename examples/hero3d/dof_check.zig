@@ -260,11 +260,11 @@ pub const Check = struct {
         _ = self;
         if (i < series_n) {
             const f: f32 = @floatFromInt(i + 1);
-            if (s == @intFromEnum(Series.firefly)) {
+            if (s == @backingInt(Series.firefly)) {
                 place(sim, "firefly", fire_at.add(Vec3.v(px_world20 * fire_px * @as(f32, @floatFromInt(i)), 0, 0)));
             } else {
                 place(sim, "focus", Vec3.v(cam_dx * f, 0.8, 0));
-                if (s != @intFromEnum(Series.plain_off) and s != @intFromEnum(Series.taa_off)) setFar(sim, far_start - far_step * f);
+                if (s != @backingInt(Series.plain_off) and s != @backingInt(Series.taa_off)) setFar(sim, far_start - far_step * f);
             }
         }
         if (i >= 2 and i - 2 < series_n) gfx.requestScreenshot(seriesPng(s, i - 2));
@@ -367,7 +367,7 @@ pub const Check = struct {
             std.debug.print("hero3d: dof check: series, {s}: second difference of what the blur adds to the motion {d:.4}\n", .{ labels[p[0]], added });
             if (added > max_added) self.fail("{s}: what the blur adds to the motion changes by {d:.4} between frames in a 16 x 16 block, wanted at most {d:.2}", .{ labels[p[0]], added, max_added });
         }
-        const fire = st[@intFromEnum(Series.firefly)];
+        const fire = st[@backingInt(Series.firefly)];
         std.debug.print("hero3d: dof check: firefly (3 px, 20.0, 20 m, 0.37 px a frame): blurred peak {d:.4} to {d:.4} (x{d:.3}), energy {d:.3} to {d:.3} (x{d:.3})\n", .{ fire.peak_min, fire.peak_max, fire.peak_max / @max(fire.peak_min, 1e-9), fire.energy_min, fire.energy_max, fire.energy_max / @max(fire.energy_min, 1e-9) });
         if (fire.peak_max / @max(fire.peak_min, 1e-9) > 1.25) self.fail("the blurred peak of the firefly varies by x{d:.2} between frames, wanted at most x1.25", .{fire.peak_max / @max(fire.peak_min, 1e-9)});
         if (fire.energy_max / @max(fire.energy_min, 1e-9) > 1.25) self.fail("the blurred energy of the firefly varies by x{d:.2} between frames, wanted at most x1.25", .{fire.energy_max / @max(fire.energy_min, 1e-9)});
@@ -393,7 +393,7 @@ pub const Check = struct {
             r.second = @max(r.second, blockSecond(imgs[i - 1], imgs[i], imgs[i + 1]));
             r.step = @max(r.step, blockStep(imgs[i], imgs[i + 1]));
         }
-        if (s == @intFromEnum(Series.firefly)) {
+        if (s == @backingInt(Series.firefly)) {
             for (imgs[1 .. series_n - 1]) |im| {
                 const f = fireStats(im);
                 r.peak_min = @min(r.peak_min, f.peak);

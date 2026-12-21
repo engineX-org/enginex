@@ -577,4 +577,3 @@ pub fn atan2_64(y: f64, x: f64) f64 {
         else => unreachable,
     }
 }
-

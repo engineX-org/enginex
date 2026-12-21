@@ -277,7 +277,7 @@ pub fn propagate(w: *ecs.World) void {
     w.query(.{ *GlobalTransform2D, Transform2D }).parEach(copyLocal);
 
     var pass: Pass = .{};
-    const qc = w.query(.{ *ChildOf });
+    const qc = w.query(.{*ChildOf});
     const n_children = qc.count();
     stats.children = @intCast(n_children);
     if (n_children == 0) {
@@ -286,7 +286,7 @@ pub fn propagate(w: *ecs.World) void {
     }
     w.query(.{ChildOf}).parEachCtx(&pass, checkParent);
     if (pass.dirty.load(.monotonic)) {
-        w.query(.{ *ChildOf }).parEachCtx(&pass, resolveDepth);
+        w.query(.{*ChildOf}).parEachCtx(&pass, resolveDepth);
         stats.max_depth = pass.max.load(.monotonic);
     }
     var level: u32 = 1;
