@@ -12,30 +12,12 @@ const Allocator = std.mem.Allocator;
 const Field = scene.Field;
 const Entity = ecs.Entity;
 
-pub const Located = struct { field: *const Field, offset: usize };
+pub const Located = scene.Located;
+pub const locate = scene.locate;
 
-/// The field at dotted `path` below `root` ("" is `root` itself). Only structs are entered.
-pub fn locate(root: *const Field, path: []const u8) ?Located {
-    var f = root;
-    var offset: usize = 0;
-    var rest = path;
-    while (rest.len > 0) {
-        const dot = std.mem.indexOfScalar(u8, rest, '.') orelse rest.len;
-        const head = rest[0..dot];
-        rest = if (dot < rest.len) rest[dot + 1 ..] else "";
-        if (f.kind != .@"struct") return null;
-        var found: ?*const Field = null;
-        for (f.fields) |*sf| {
-            if (std.mem.eql(u8, sf.name, head)) {
-                found = sf;
-                break;
-            }
-        }
-        const sf = found orelse return null;
-        offset += sf.offset;
-        f = sf;
-    }
-    return .{ .field = f, .offset = offset };
+/// The lines the Inspector draws under component `en` of `e`, when its type has `sceneNotes`.
+pub fn notesOf(en: *const scene.Entry, w: *ecs.World, e: Entity, out: *scene.Notes) void {
+    if (en.notes) |f| f(w, e, out);
 }
 
 /// The name of the value of an enum or bool field, as `Hint.When` lists them; null for other kinds.

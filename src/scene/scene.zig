@@ -14,6 +14,8 @@ const origin = @import("origin.zig");
 
 pub const Registry = @import("registry.zig").Registry;
 pub const Entry = @import("registry.zig").Entry;
+pub const Note = @import("registry.zig").Note;
+pub const Notes = @import("registry.zig").Notes;
 pub const components = @import("components.zig");
 pub const SceneId = components.SceneId;
 pub const Name = components.Name;
@@ -27,6 +29,8 @@ pub const DataSet = data.DataSet;
 pub const Field = reflect.Field;
 pub const Kind = reflect.Kind;
 pub const Hint = reflect.Hint;
+pub const Located = reflect.Located;
+pub const locate = reflect.locate;
 pub const AssetKind = reflect.AssetKind;
 pub const Diag = reflect.Diag;
 

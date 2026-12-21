@@ -1,0 +1,1146 @@
+const std = @import("std");
+const m = @import("../math.zig");
+const m3 = @import("../math3d.zig");
+const ecs = @import("../ecs/ecs.zig");
+const scene = @import("../scene/scene.zig");
+const StateHash = @import("../det/statehash.zig").StateHash;
+const anim = @import("anim.zig");
+const tr = @import("../transform.zig");
+const curve = @import("curve.zig");
+
+const alloc = std.testing.allocator;
+const Entity = ecs.Entity;
+const Vec2 = m.Vec2;
+const Vec3 = m3.Vec3;
+const Quat = m3.Quat;
+const Color = m.Color;
+
+const dt: f32 = 1.0 / 60.0;
+
+const Inner = struct { a: f32 = 0 };
+
+const Rig = struct {
+    f: f32 = 0,
+    n: i32 = 0,
+    small: u8 = 0,
+    flag: bool = false,
+    p2: Vec2 = .{},
+    p3: Vec3 = .{},
+    rot: Quat = .{},
+    tint: Color = .white,
+    nest: Inner = .{},
+    label: []const u8 = "",
+};
+
+var reg_storage: scene.Registry = undefined;
+var reg_ready = false;
+
+fn registry() *const scene.Registry {
+    if (!reg_ready) {
+        reg_storage = scene.Registry.init(.{ Rig, tr.ChildOf } ++ anim.components);
+        reg_ready = true;
+    }
+    return &reg_storage;
+}
+
+const all_timeline =
+    \\.{
+    \\    .version = 1,
+    \\    .duration = 1,
+    \\    .tracks = .{
+    \\        .{ .component = "Rig", .field = "f", .keys = .{
+    \\            .{ .t = 0, .value = .{ .float = 0 } },
+    \\            .{ .t = 0.5, .value = .{ .float = 4 }, .curve = .{ .ease = .in_quad } },
+    \\            .{ .t = 1, .value = .{ .float = 10 } },
+    \\        } },
+    \\        .{ .component = "Rig", .field = "n", .keys = .{
+    \\            .{ .t = 0, .value = .{ .int = 0 } },
+    \\            .{ .t = 1, .value = .{ .int = 100 } },
+    \\        } },
+    \\        .{ .component = "Rig", .field = "small", .keys = .{
+    \\            .{ .t = 0, .value = .{ .int = 1 }, .curve = .step },
+    \\            .{ .t = 0.5, .value = .{ .int = 200 }, .curve = .step },
+    \\            .{ .t = 1, .value = .{ .int = 3 } },
+    \\        } },
+    \\        .{ .component = "Rig", .field = "flag", .keys = .{
+    \\            .{ .t = 0, .value = .{ .bool = false } },
+    \\            .{ .t = 0.5, .value = .{ .bool = true } },
+    \\            .{ .t = 1, .value = .{ .bool = false } },
+    \\        } },
+    \\        .{ .component = "Rig", .field = "p2", .keys = .{
+    \\            .{ .t = 0, .value = .{ .vec2 = .{ 0, 0 } }, .curve = .{ .ease = .out_back } },
+    \\            .{ .t = 1, .value = .{ .vec2 = .{ 4, 8 } } },
+    \\        } },
+    \\        .{ .component = "Rig", .field = "p3", .keys = .{
+    \\            .{ .t = 0, .value = .{ .vec3 = .{ 0, 0, 0 } }, .curve = .{ .bezier = .{ 0.42, 0, 0.58, 1 } } },
+    \\            .{ .t = 1, .value = .{ .vec3 = .{ 1, 2, 3 } } },
+    \\        } },
+    \\        .{ .component = "Rig", .field = "rot", .keys = .{
+    \\            .{ .t = 0, .value = .{ .quat = .{ 0, 0, 0, 1 } } },
+    \\            .{ .t = 1, .value = .{ .quat = .{ 0, 0.70710677, 0, 0.70710677 } } },
+    \\        } },
+    \\        .{ .component = "Rig", .field = "tint", .keys = .{
+    \\            .{ .t = 0, .value = .{ .color = .{ 1, 0, 0, 1 } } },
+    \\            .{ .t = 1, .value = .{ .color = .{ 0, 0.5, 1, 0.25 } } },
+    \\        } },
+    \\        .{ .component = "Rig", .field = "nest.a", .keys = .{
+    \\            .{ .t = 0, .value = .{ .float = 1 } },
+    \\            .{ .t = 1, .value = .{ .int = 5 } },
+    \\        } },
+    \\        .{ .component = "Rig", .field = "p3.y", .keys = .{
+    \\            .{ .t = 0, .value = .{ .float = 7 } },
+    \\            .{ .t = 1, .value = .{ .float = 9 } },
+    \\        } },
+    \\    },
+    \\    .events = .{
+    \\        .{ .t = 0, .name = "start" },
+    \\        .{ .t = 0.25, .name = "quarter" },
+    \\        .{ .t = 0.5, .name = "half" },
+    \\        .{ .t = 0.5, .name = "half2" },
+    \\        .{ .t = 1, .name = "end" },
+    \\    },
+    \\}
+    \\
+;
+
+const bad_kind_timeline =
+    \\.{ .version = 1, .tracks = .{ .{ .component = "Rig", .field = "f", .keys = .{
+    \\    .{ .t = 0, .value = .{ .float = 0 } },
+    \\    .{ .t = 1, .value = .{ .vec2 = .{ 1, 1 } } },
+    \\} } } }
+;
+
+const bad_field_timeline =
+    \\.{ .version = 1, .tracks = .{ .{ .component = "Rig", .field = "speed", .keys = .{
+    \\    .{ .t = 0, .value = .{ .float = 0 } },
+    \\} } } }
+;
+
+const bad_order_timeline =
+    \\.{ .version = 1, .tracks = .{ .{ .component = "Rig", .field = "f", .keys = .{
+    \\    .{ .t = 1, .value = .{ .float = 0 } },
+    \\    .{ .t = 0.5, .value = .{ .float = 1 } },
+    \\} } } }
+;
+
+const tree_timeline =
+    \\.{ .version = 1, .duration = 1, .tracks = .{
+    \\    .{ .component = "Rig", .field = "f", .keys = .{ .{ .t = 0, .value = .{ .float = 0 } }, .{ .t = 1, .value = .{ .float = 10 } } } },
+    \\    .{ .component = "Rig", .field = "f", .path = "Door", .keys = .{ .{ .t = 0, .value = .{ .float = 0 } }, .{ .t = 1, .value = .{ .float = 20 } } } },
+    \\    .{ .component = "Rig", .field = "p2", .path = "Door/Hinge", .keys = .{ .{ .t = 0, .value = .{ .vec2 = .{ 0, 0 } } }, .{ .t = 1, .value = .{ .vec2 = .{ 30, 40 } } } } },
+    \\    .{ .component = "Rig", .field = "n", .path = "Door/Hinge", .keys = .{ .{ .t = 0, .value = .{ .int = 0 } }, .{ .t = 1, .value = .{ .int = 7 } } } },
+    \\} }
+;
+
+const missing_child_timeline =
+    \\.{ .version = 1, .tracks = .{
+    \\    .{ .component = "Rig", .field = "f", .keys = .{ .{ .t = 0, .value = .{ .float = 0 } } } },
+    \\    .{ .component = "Rig", .field = "f", .path = "Door/Lamp", .keys = .{ .{ .t = 0, .value = .{ .float = 1 } } } },
+    \\} }
+;
+
+const director_timeline =
+    \\.{ .version = 1, .tracks = .{
+    \\    .{ .component = "Rig", .field = "f", .path = "#Lamp", .keys = .{ .{ .t = 0, .value = .{ .float = 0 } }, .{ .t = 1, .value = .{ .float = 3 } } } },
+    \\    .{ .component = "Rig", .field = "n", .path = "#Lamp/Bulb", .keys = .{ .{ .t = 0, .value = .{ .int = 0 } }, .{ .t = 1, .value = .{ .int = 2 } } } },
+    \\} }
+;
+
+const director_missing_timeline =
+    \\.{ .version = 1, .tracks = .{
+    \\    .{ .component = "Rig", .field = "f", .path = "#Nope", .keys = .{ .{ .t = 0, .value = .{ .float = 1 } } } },
+    \\} }
+;
+
+const lamp_timeline =
+    \\.{ .version = 1, .tracks = .{
+    \\    .{ .component = "Rig", .field = "f", .path = "#Lamp", .keys = .{ .{ .t = 0, .value = .{ .float = 0 } }, .{ .t = 1, .value = .{ .float = 5 } } } },
+    \\    .{ .component = "Rig", .field = "n", .path = "#Lamp/Bulb", .keys = .{ .{ .t = 0, .value = .{ .int = 0 } }, .{ .t = 1, .value = .{ .int = 9 } } } },
+    \\    .{ .component = "Rig", .field = "p2", .keys = .{ .{ .t = 0, .value = .{ .vec2 = .{ 0, 0 } } }, .{ .t = 1, .value = .{ .vec2 = .{ 1, 2 } } } } },
+    \\} }
+;
+
+const lamp_missing_timeline =
+    \\.{ .version = 1, .tracks = .{
+    \\    .{ .component = "Rig", .field = "f", .path = "#Hall", .keys = .{ .{ .t = 0, .value = .{ .float = 1 } } } },
+    \\} }
+;
+
+const door_prefab =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .local = 1, .name = "Door", .components = .{ .Rig = .{}, .TimelinePlayer = .{ .asset = "anim/lamp.timeline" } } },
+    \\        .{ .local = 2, .name = "Lamp", .components = .{ .Rig = .{}, .ChildOf = .{ .parent = 1 } } },
+    \\        .{ .local = 3, .name = "Bulb", .components = .{ .Rig = .{}, .ChildOf = .{ .parent = 2 } } },
+    \\    },
+    \\}
+    \\
+;
+
+const files = [_]scene.EmbeddedFile{
+    .{ .path = "anim/all.timeline", .bytes = all_timeline },
+    .{ .path = "anim/bad_kind.timeline", .bytes = bad_kind_timeline },
+    .{ .path = "anim/bad_field.timeline", .bytes = bad_field_timeline },
+    .{ .path = "anim/bad_order.timeline", .bytes = bad_order_timeline },
+    .{ .path = "anim/tree.timeline", .bytes = tree_timeline },
+    .{ .path = "anim/missing_child.timeline", .bytes = missing_child_timeline },
+    .{ .path = "anim/director.timeline", .bytes = director_timeline },
+    .{ .path = "anim/director_missing.timeline", .bytes = director_missing_timeline },
+    .{ .path = "anim/lamp.timeline", .bytes = lamp_timeline },
+    .{ .path = "anim/lamp_missing.timeline", .bytes = lamp_missing_timeline },
+    .{ .path = "prefabs/door.scene", .bytes = door_prefab },
+};
+const embedded: scene.EmbeddedSource = .{ .files = &files };
+
+const rig_only =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .components = .{ .Rig = .{} } },
+    \\    },
+    \\}
+    \\
+;
+
+const rig_looping =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{
+    \\            .id = 1,
+    \\            .name = "rig",
+    \\            .components = .{
+    \\                .Rig = .{},
+    \\                .TimelinePlayer = .{ .asset = "anim/all.timeline", .loop = true },
+    \\            },
+    \\        },
+    \\    },
+    \\}
+    \\
+;
+
+const rig_once =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{
+    \\            .id = 1,
+    \\            .components = .{
+    \\                .Rig = .{},
+    \\                .TimelinePlayer = .{ .asset = "anim/all.timeline" },
+    \\            },
+    \\        },
+    \\    },
+    \\}
+    \\
+;
+
+const Fx = struct {
+    world: ecs.World,
+    prefabs: scene.Prefabs,
+    loaded: ?scene.LoadResult = null,
+    tick: u32 = 0,
+
+    fn create(text: ?[:0]const u8) !*Fx {
+        return createPadded(text, 0);
+    }
+
+    fn createPadded(text: ?[:0]const u8, pad: usize) !*Fx {
+        const f = try alloc.create(Fx);
+        errdefer alloc.destroy(f);
+        f.* = .{ .world = try ecs.World.init(alloc, .{ .threads = 0 }), .prefabs = scene.Prefabs.init(alloc, registry(), embedded.source()) };
+        anim.install(&f.world, .{ .registry = registry(), .source = embedded.source() });
+        for (0..pad) |_| _ = f.world.spawn(.{Rig{}});
+        if (text) |t| {
+            var diag: scene.Diag = .{};
+            f.loaded = scene.loadBytes(&f.world, &f.prefabs, "s.scene", t, .{ .diag = &diag }) catch |e| {
+                std.debug.print("{s}\n", .{diag.message()});
+                return e;
+            };
+        }
+        return f;
+    }
+
+    fn destroy(f: *Fx) void {
+        if (f.loaded) |*l| l.deinit();
+        f.prefabs.deinit();
+        f.world.deinit();
+        alloc.destroy(f);
+    }
+
+    fn an(f: *Fx) *anim.Anim {
+        return f.world.resource(anim.Anim).?;
+    }
+
+    fn events(f: *Fx) []const anim.Event {
+        return f.world.resource(anim.AnimEvents).?.all();
+    }
+
+    fn step(f: *Fx) void {
+        f.world.update(dt);
+        f.tick += 1;
+    }
+
+    fn entity(f: *Fx, id: u32) Entity {
+        return f.loaded.?.find(id).?;
+    }
+
+    fn rig(f: *Fx, e: Entity) *Rig {
+        return f.world.get(Rig, e).?;
+    }
+
+    fn saved(f: *Fx) ![]u8 {
+        var out: std.Io.Writer.Allocating = .init(alloc);
+        errdefer out.deinit();
+        try scene.save(&f.world, &f.prefabs, &out.writer, .{});
+        return out.toOwnedSlice();
+    }
+};
+
+fn bits(x: f32) u32 {
+    return @bitCast(x);
+}
+
+fn countOf(evs: []const anim.Event, kind: anim.EventKind) usize {
+    var n: usize = 0;
+    for (evs) |ev| {
+        if (ev.kind == kind) n += 1;
+    }
+    return n;
+}
+
+fn tweenCount(f: *Fx) usize {
+    return f.world.query(.{anim.Tween}).count();
+}
+
+const EaseRow = struct { ease: anim.Ease, ref: [5]f64 };
+const BezRow = struct { p: [4]f32, ref: [5]f64 };
+const table_us = [5]f32{ 0.1, 0.25, 0.5, 0.75, 0.9 };
+
+fn withinUlp(got: f32, ref: f64, n: usize) bool {
+    const r: f32 = @floatCast(ref);
+    var lo = r;
+    var hi = r;
+    for (0..n) |_| {
+        lo = std.math.nextAfter(f32, lo, -std.math.inf(f32));
+        hi = std.math.nextAfter(f32, hi, std.math.inf(f32));
+    }
+    return got >= lo and got <= hi;
+}
+
+const ease_table = [_]EaseRow{
+    .{ .ease = .linear, .ref = .{ 0.10000000149011612, 0.25, 0.5, 0.75, 0.8999999761581421 } },
+    .{ .ease = .in_quad, .ref = .{ 0.010000000298023226, 0.0625, 0.25, 0.5625, 0.8099999570846563 } },
+    .{ .ease = .out_quad, .ref = .{ 0.19000000268220907, 0.4375, 0.75, 0.9375, 0.9899999952316278 } },
+    .{ .ease = .in_out_quad, .ref = .{ 0.020000000596046452, 0.125, 0.5, 0.875, 0.9799999904632557 } },
+    .{ .ease = .smooth, .ref = .{ 0.02800000080466271, 0.15625, 0.5, 0.84375, 0.9719999871253954 } },
+    .{ .ease = .smoother, .ref = .{ 0.008560000362098223, 0.103515625, 0.5, 0.896484375, 0.9914399942064274 } },
+    .{ .ease = .in_cubic, .ref = .{ 0.0010000000447034842, 0.015625, 0.125, 0.421875, 0.7289999420642869 } },
+    .{ .ease = .out_cubic, .ref = .{ 0.2710000036209822, 0.578125, 0.875, 0.984375, 0.9989999992847441 } },
+    .{ .ease = .in_out_cubic, .ref = .{ 0.004000000178813937, 0.0625, 0.5, 0.9375, 0.9959999971389764 } },
+    .{ .ease = .in_quart, .ref = .{ 0.00010000000596046462, 0.00390625, 0.0625, 0.31640625, 0.6560999304771451 } },
+    .{ .ease = .out_quart, .ref = .{ 0.34390000434517864, 0.68359375, 0.9375, 0.99609375, 0.9998999999046325 } },
+    .{ .ease = .in_out_quart, .ref = .{ 0.0008000000476837169, 0.03125, 0.5, 0.96875, 0.9991999992370603 } },
+    .{ .ease = .in_quint, .ref = .{ 1.0000000745058082e-05, 0.0009765625, 0.03125, 0.2373046875, 0.5904899217867893 } },
+    .{ .ease = .out_quint, .ref = .{ 0.4095100048883259, 0.7626953125, 0.96875, 0.9990234375, 0.999989999988079 } },
+    .{ .ease = .in_out_quint, .ref = .{ 0.00016000001192092932, 0.015625, 0.5, 0.984375, 0.9998399998092651 } },
+    .{ .ease = .in_sine, .ref = .{ 0.012311659771023553, 0.07612046748871326, 0.2928932188134524, 0.6173165676349102, 0.8435654979701467 } },
+    .{ .ease = .out_sine, .ref = .{ 0.15643446735208227, 0.3826834323650898, 0.7071067811865475, 0.9238795325112867, 0.9876883347365564 } },
+    .{ .ease = .in_out_sine, .ref = .{ 0.024471742575729705, 0.1464466094067262, 0.49999999999999994, 0.8535533905932737, 0.9755282465746719 } },
+    .{ .ease = .in_expo, .ref = .{ 0.001953125020173238, 0.005524271728019903, 0.03125, 0.1767766952966369, 0.4999999173704239 } },
+    .{ .ease = .out_expo, .ref = .{ 0.500000005164349, 0.8232233047033631, 0.96875, 0.99447572827198, 0.9980468746772282 } },
+    .{ .ease = .in_out_expo, .ref = .{ 0.0019531250403464766, 0.015625, 0.5, 0.984375, 0.9980468743544563 } },
+    .{ .ease = .in_circ, .ref = .{ 0.0050125630431423485, 0.031754163448145745, 0.1339745962155614, 0.3385621722338523, 0.5641100564186601 } },
+    .{ .ease = .out_circ, .ref = .{ 0.43588989743077217, 0.6614378277661477, 0.8660254037844386, 0.9682458365518543, 0.9949874347104228 } },
+    .{ .ease = .in_out_circ, .ref = .{ 0.010102051747533036, 0.0669872981077807, 0.5, 0.9330127018922193, 0.9898979436899362 } },
+    .{ .ease = .in_back, .ref = .{ -0.014314220386340323, -0.06413656250000001, -0.08769750000000004, 0.1825903124999998, 0.5911719365059265 } },
+    .{ .ease = .out_back, .ref = .{ 0.40882798521838004, 0.8174096875000002, 1.0876975, 1.0641365625, 1.0143142261814457 } },
+    .{ .ease = .in_out_back, .ref = .{ -0.03751855290386668, -0.09968184375, 0.5, 1.09968184375, 1.0375185664618674 } },
+    .{ .ease = .in_elastic, .ref = .{ 0.001953125020173237, -0.005524271728019903, -0.015625000000000045, 0.08838834764831832, -0.25000017490687837 } },
+    .{ .ease = .out_elastic, .ref = .{ 1.2500000109316836, 0.9116116523516816, 1.015625, 1.00552427172802, 0.9980468746772284 } },
+    .{ .ease = .in_out_elastic, .ref = .{ 0.0003391565239733074, 0.011969444423734044, 0.5, 0.988030555576266, 0.9996608445715134 } },
+    .{ .ease = .in_bounce, .ref = .{ 0.011875001844018795, 0.02734375, 0.234375, 0.52734375, 0.9243749639391856 } },
+    .{ .ease = .out_bounce, .ref = .{ 0.07562500225380064, 0.47265625, 0.765625, 0.97265625, 0.9881249704957051 } },
+    .{ .ease = .in_out_bounce, .ref = .{ 0.02999999959021804, 0.1171875, 0.5, 0.8828125, 0.9700000065565195 } },
+};
+const bezier_table = [_]BezRow{
+    .{ .p = .{ 0.42, 0.0, 0.58, 1.0 }, .ref = .{ 0.019722454147701792, 0.1291619310473198, 0.5, 0.8708380689526802, 0.980277536861438 } },
+    .{ .p = .{ 0.25, 0.1, 0.25, 1.0 }, .ref = .{ 0.09479630801046122, 0.40851059135539586, 0.802403387584857, 0.9604589783489741, 0.9943164746843993 } },
+    .{ .p = .{ 0.0, 0.0, 1.0, 1.0 }, .ref = .{ 0.10000000149011609, 0.25000000000000006, 0.5, 0.75, 0.8999999761581419 } },
+    .{ .p = .{ 0.3, 1.5, 0.7, -0.5 }, .ref = .{ 0.37118741860330734, 0.5828829429446232, 0.5, 0.4171170570553766, 0.6288125234006319 } },
+};
+
+test "anim: every easing matches the f64 reference table within 1 ulp (table test: the curves are too many to reach through a timeline)" {
+    for (ease_table) |row| {
+        try std.testing.expectEqual(@as(f32, 0), row.ease.apply(0));
+        try std.testing.expectEqual(@as(f32, 1), row.ease.apply(1));
+        try std.testing.expectEqual(@as(f32, 0), row.ease.apply(-3));
+        try std.testing.expectEqual(@as(f32, 1), row.ease.apply(7));
+        for (table_us, row.ref) |u, ref| {
+            const got = row.ease.apply(u);
+            if (!withinUlp(got, ref, 1)) {
+                std.debug.print("{s}({d}) = {d}, reference {d}\n", .{ @tagName(row.ease), u, got, ref });
+                return error.TestUnexpectedResult;
+            }
+        }
+    }
+}
+
+test "anim: every easing is listed in the reference table" {
+    const names = @typeInfo(anim.Ease).@"enum".field_names;
+    try std.testing.expectEqual(names.len, ease_table.len);
+}
+
+test "anim: a bezier curve matches the reference table within 1 ulp (table test: the control points are a continuous input)" {
+    for (bezier_table) |row| {
+        for (table_us, row.ref) |u, ref| {
+            const got = curve.bezier(row.p[0], row.p[1], row.p[2], row.p[3], u);
+            if (!withinUlp(got, ref, 1)) {
+                std.debug.print("bezier {any}({d}) = {d}, reference {d}\n", .{ row.p, u, got, ref });
+                return error.TestUnexpectedResult;
+            }
+        }
+        try std.testing.expectEqual(@as(f32, 0), curve.bezier(row.p[0], row.p[1], row.p[2], row.p[3], 0));
+        try std.testing.expectEqual(@as(f32, 1), curve.bezier(row.p[0], row.p[1], row.p[2], row.p[3], 1));
+    }
+}
+
+test "anim: a 0.5 s tween at 60 Hz ends on tick 30, with the value exactly `to`, and says so on that tick" {
+    var f = try Fx.create(rig_only);
+    defer f.destroy();
+    const e = f.entity(1);
+    var cmd = f.world.commands();
+    try f.an().tween(&cmd, e, "Rig.f", 10.0, 0.5, .{ .tag = 42 });
+
+    var done_tick: u32 = 0;
+    while (f.tick < 40) {
+        f.step();
+        if (countOf(f.events(), .tween_done) > 0) {
+            try std.testing.expectEqual(@as(u32, 0), done_tick);
+            done_tick = f.tick;
+            try std.testing.expectEqual(@as(u32, 0x41200000), bits(f.rig(e).f));
+            try std.testing.expectEqual(@as(u32, 42), f.events()[0].tag);
+            try std.testing.expect(f.events()[0].target.toBits() == e.toBits());
+        } else if (f.tick < 30) {
+            try std.testing.expect(f.rig(e).f < 10.0);
+            try std.testing.expect(f.rig(e).f > 0.0 or f.tick == 0);
+        }
+    }
+    try std.testing.expectEqual(@as(u32, 30), done_tick);
+    try std.testing.expectEqual(@as(usize, 0), tweenCount(f));
+    try std.testing.expectEqual(@as(u32, 0x41200000), bits(f.rig(e).f));
+}
+
+test "anim: every field kind reaches its target exactly on the tick it ends" {
+    var f = try Fx.create(rig_only);
+    defer f.destroy();
+    const e = f.entity(1);
+    var cmd = f.world.commands();
+    const an = f.an();
+    const q = Quat.axisAngle(Vec3.v(0, 1, 0), 1.0);
+    try an.tween(&cmd, e, "Rig.f", 2.5, 0.25, .{ .ease = .out_back });
+    try an.tween(&cmd, e, "Rig.n", -40, 0.25, .{});
+    try an.tween(&cmd, e, "Rig.small", 300, 0.25, .{});
+    try an.tween(&cmd, e, "Rig.flag", true, 0.25, .{});
+    try an.tween(&cmd, e, "Rig.p2", Vec2.v(3, 4), 0.25, .{ .ease = .in_out_cubic });
+    try an.tween(&cmd, e, "Rig.p3", Vec3.v(1, 2, 3), 0.25, .{});
+    try an.tween(&cmd, e, "Rig.rot", q, 0.25, .{ .ease = .smooth });
+    try an.tween(&cmd, e, "Rig.tint", Color.rgba(0, 1, 0, 0.5), 0.25, .{});
+    try an.tween(&cmd, e, "Rig.nest.a", 3, 0.25, .{});
+
+    for (0..14) |_| f.step();
+    try std.testing.expectEqual(@as(usize, 0), f.events().len);
+    const mid = f.rig(e).*;
+    try std.testing.expect(mid.f > 0 and mid.f != 2.5);
+    try std.testing.expect(mid.n < 0 and mid.n > -40);
+    try std.testing.expect(!mid.flag);
+    try std.testing.expect(mid.p2.x > 0 and mid.p2.x < 3);
+    try std.testing.expect(mid.p3.z > 0 and mid.p3.z < 3);
+    try std.testing.expect(mid.rot.y > 0 and mid.rot.y < q.y);
+    try std.testing.expect(mid.tint.r < 1 and mid.tint.g > 0);
+    try std.testing.expect(mid.nest.a > 0 and mid.nest.a < 3);
+
+    f.step();
+    try std.testing.expectEqual(@as(usize, 9), countOf(f.events(), .tween_done));
+    const r = f.rig(e).*;
+    try std.testing.expectEqual(@as(f32, 2.5), r.f);
+    try std.testing.expectEqual(@as(i32, -40), r.n);
+    try std.testing.expectEqual(@as(u8, 255), r.small);
+    try std.testing.expect(r.flag);
+    try std.testing.expectEqual(Vec2.v(3, 4), r.p2);
+    try std.testing.expectEqual(Vec3.v(1, 2, 3), r.p3);
+    try std.testing.expectEqual(q, r.rot);
+    try std.testing.expectEqual(Color.rgba(0, 1, 0, 0.5), r.tint);
+    try std.testing.expectEqual(@as(f32, 3), r.nest.a);
+}
+
+test "anim: a sequence of three tweens ends on the sum of their durations and a parallel group on the longest" {
+    var f = try Fx.create(rig_only);
+    defer f.destroy();
+    const e = f.entity(1);
+    var cmd = f.world.commands();
+    var seq = f.an().sequence(&cmd);
+    try seq.tween(e, "Rig.f", 10.0, 0.5, .{});
+    try seq.tween(e, "Rig.f", 20.0, 0.25, .{});
+    try seq.tween(e, "Rig.f", 5.0, 0.25, .{ .ease = .in_quad });
+    var par = f.an().parallel(&cmd);
+    try par.tween(e, "Rig.n", 7, 0.2, .{});
+    try par.tween(e, "Rig.small", 9, 0.5, .{});
+    try par.tween(e, "Rig.p2", Vec2.v(1, 1), 0.35, .{});
+
+    var seq_done: [3]u32 = undefined;
+    var seq_n: usize = 0;
+    var par_done: [3]u32 = undefined;
+    var par_n: usize = 0;
+    var seq_group: u32 = 0;
+    var par_group: u32 = 0;
+    while (f.tick < 70) {
+        f.step();
+        for (f.events()) |ev| {
+            try std.testing.expect(ev.kind != .tween_cancelled and ev.kind != .tween_failed);
+            switch (ev.kind) {
+                .tween_done => if (ev.group == seq.id) {
+                    seq_done[seq_n] = f.tick;
+                    seq_n += 1;
+                } else {
+                    par_done[par_n] = f.tick;
+                    par_n += 1;
+                },
+                .group_done => if (ev.group == seq.id) {
+                    seq_group = f.tick;
+                } else {
+                    par_group = f.tick;
+                },
+                else => {},
+            }
+        }
+        if (f.tick == 30) try std.testing.expectEqual(@as(f32, 10), f.rig(e).f);
+        if (f.tick == 45) try std.testing.expectEqual(@as(f32, 20), f.rig(e).f);
+    }
+    try std.testing.expectEqual(@as(usize, 3), seq_n);
+    try std.testing.expectEqualSlices(u32, &.{ 30, 45, 60 }, &seq_done);
+    try std.testing.expectEqual(@as(u32, 60), seq_group);
+    try std.testing.expectEqual(@as(f32, 5), f.rig(e).f);
+    try std.testing.expectEqual(@as(usize, 3), par_n);
+    try std.testing.expectEqualSlices(u32, &.{ 12, 21, 30 }, &par_done);
+    try std.testing.expectEqual(@as(u32, 30), par_group);
+    try std.testing.expectEqual(@as(usize, 0), tweenCount(f));
+}
+
+fn series(ticks: usize, interrupt: bool, at: usize, out: []f32) !void {
+    var f = try Fx.create(rig_only);
+    defer f.destroy();
+    const e = f.entity(1);
+    var cmd = f.world.commands();
+    try f.an().tween(&cmd, e, "Rig.f", 100.0, 1.0, .{});
+    out[0] = 0;
+    for (1..ticks + 1) |i| {
+        f.step();
+        out[i] = f.rig(e).f;
+        if (interrupt and i == at) {
+            var c2 = f.world.commands();
+            try f.an().tween(&c2, e, "Rig.f", 0.0, 1.0, .{});
+        }
+        if (interrupt and i == at + 1) {
+            try std.testing.expectEqual(@as(usize, 1), countOf(f.events(), .tween_cancelled));
+        }
+    }
+}
+
+fn largestStep(v: []const f32) f32 {
+    var big: f32 = 0;
+    for (v[1..], v[0 .. v.len - 1]) |b, a| big = @max(big, @abs(b - a));
+    return big;
+}
+
+test "anim: an interrupted tween hands off from the current value, with no step larger than the uninterrupted one" {
+    var plain: [101]f32 = undefined;
+    var cut: [101]f32 = undefined;
+    try series(100, false, 0, &plain);
+    try series(100, true, 20, &cut);
+    const biggest = largestStep(&plain);
+    try std.testing.expect(@abs(biggest - 100.0 / 60.0) < 1e-5);
+    try std.testing.expectEqualSlices(f32, plain[0..21], cut[0..21]);
+    try std.testing.expect(largestStep(&cut) <= biggest);
+    try std.testing.expect(@abs(largestStep(cut[20..]) - cut[20] / 60.0) < 1e-4);
+    try std.testing.expect(cut[21] < cut[20] and cut[20] - cut[21] <= biggest);
+    try std.testing.expectEqual(@as(f32, 0), cut[80]);
+    try std.testing.expectEqual(@as(f32, 0), cut[100]);
+    try std.testing.expect(@abs(cut[20] - 100.0 * 20.0 / 60.0) < 1e-3);
+}
+
+test "anim: a cancelled tween and one whose target is gone end with an event and leave the field alone" {
+    var f = try Fx.create(rig_only);
+    defer f.destroy();
+    const e = f.entity(1);
+    var cmd = f.world.commands();
+    try f.an().tween(&cmd, e, "Rig.f", 10.0, 1.0, .{});
+    try f.an().tween(&cmd, e, "Rig.n", 10, 1.0, .{});
+    for (0..10) |_| f.step();
+    const held = f.rig(e).f;
+    try f.an().cancel(e, "Rig.f");
+    f.step();
+    try std.testing.expectEqual(@as(usize, 1), countOf(f.events(), .tween_cancelled));
+    try std.testing.expectEqual(held, f.rig(e).f);
+    try std.testing.expectEqual(@as(usize, 1), tweenCount(f));
+    f.step();
+    try std.testing.expectEqual(held, f.rig(e).f);
+    f.world.destroy(e);
+    f.step();
+    try std.testing.expectEqual(@as(usize, 1), countOf(f.events(), .tween_cancelled));
+    f.step();
+    try std.testing.expectEqual(@as(usize, 0), tweenCount(f));
+}
+
+test "anim: a bad path and a kind mismatch are errors with a clear message when the tween is added" {
+    var f = try Fx.create(rig_only);
+    defer f.destroy();
+    const e = f.entity(1);
+    const an = f.an();
+    var cmd = f.world.commands();
+
+    try std.testing.expectError(error.UnknownComponent, an.tween(&cmd, e, "Nope.f", 1.0, 1, .{}));
+    try std.testing.expect(std.mem.indexOf(u8, an.message(), "no component is registered as 'Nope'") != null);
+
+    try std.testing.expectError(error.UnknownField, an.tween(&cmd, e, "Rig.zzz", 1.0, 1, .{}));
+    try std.testing.expect(std.mem.indexOf(u8, an.message(), "Rig has no field 'zzz' (fields: f, n, small") != null);
+
+    try std.testing.expectError(error.UnknownField, an.tween(&cmd, e, "Rig", 1.0, 1, .{}));
+    try std.testing.expect(std.mem.indexOf(u8, an.message(), "needs a component and a field") != null);
+
+    try std.testing.expectError(error.KindMismatch, an.tween(&cmd, e, "Rig.f", Vec2.v(1, 2), 1, .{}));
+    try std.testing.expect(std.mem.indexOf(u8, an.message(), "'Rig.f' is a float field, but the value is a vec2") != null);
+
+    try std.testing.expectError(error.KindMismatch, an.tween(&cmd, e, "Rig.n", 1.5, 1, .{}));
+    try std.testing.expectError(error.KindMismatch, an.tween(&cmd, e, "Rig.p3.y", true, 1, .{}));
+
+    try std.testing.expectError(error.NotAnimatable, an.tween(&cmd, e, "Rig.label", 1.0, 1, .{}));
+    try std.testing.expect(std.mem.indexOf(u8, an.message(), "cannot be animated") != null);
+
+    var seq = an.sequence(&cmd);
+    try seq.tween(e, "Rig.f", 1.0, 0.1, .{});
+    try std.testing.expectError(error.UnknownField, seq.tween(e, "Rig.zzz", 1.0, 0.1, .{}));
+
+    f.step();
+    try std.testing.expectEqual(@as(usize, 0), f.events().len);
+    try std.testing.expectEqual(@as(usize, 1), tweenCount(f));
+}
+
+fn expectEvents(f: *Fx, want: []const struct { u32, []const u8 }, ticks: u32) !void {
+    var got: std.ArrayList(u8) = .empty;
+    defer got.deinit(alloc);
+    var exp: std.ArrayList(u8) = .empty;
+    defer exp.deinit(alloc);
+    for (want) |w| try exp.print(alloc, "{d}:{s} ", .{ w[0], w[1] });
+    while (f.tick < ticks) {
+        f.step();
+        for (f.events()) |ev| switch (ev.kind) {
+            .timeline_event => try got.print(alloc, "{d}:{s} ", .{ f.tick, ev.name }),
+            .timeline_done => try got.print(alloc, "{d}:<done> ", .{f.tick}),
+            else => try std.testing.expect(false),
+        };
+    }
+    try std.testing.expectEqualStrings(exp.items, got.items);
+}
+
+test "anim: a timeline that plays once fires its event keys on the right ticks and ends on the last key" {
+    var f = try Fx.create(rig_once);
+    defer f.destroy();
+    const e = f.entity(1);
+    try expectEvents(f, &.{ .{ 1, "start" }, .{ 15, "quarter" }, .{ 30, "half" }, .{ 30, "half2" }, .{ 60, "end" }, .{ 60, "<done>" } }, 80);
+    const r = f.rig(e).*;
+    try std.testing.expectEqual(@as(u32, 0x41200000), bits(r.f));
+    try std.testing.expectEqual(@as(i32, 100), r.n);
+    try std.testing.expectEqual(@as(u8, 3), r.small);
+    try std.testing.expect(!r.flag);
+    try std.testing.expectEqual(Vec2.v(4, 8), r.p2);
+    try std.testing.expectEqual(Vec3.v(1, 9, 3), r.p3);
+    try std.testing.expectEqual(Quat{ .x = 0, .y = 0.70710677, .z = 0, .w = 0.70710677 }, r.rot);
+    try std.testing.expectEqual(Color.rgba(0, 0.5, 1, 0.25), r.tint);
+    try std.testing.expectEqual(@as(f32, 5), r.nest.a);
+    const p = f.world.get(anim.TimelinePlayer, e).?;
+    try std.testing.expect(!p.playing);
+    try std.testing.expectEqual(@as(f64, 1), p.time);
+}
+
+test "anim: a timeline samples step, linear, ease and bezier keys of every kind" {
+    var f = try Fx.create(rig_once);
+    defer f.destroy();
+    const e = f.entity(1);
+    for (0..15) |_| f.step();
+    var r = f.rig(e).*;
+    try std.testing.expect(@abs(r.f - 2.0) < 1e-3);
+    try std.testing.expect(@abs(r.n - 25) <= 1);
+    try std.testing.expectEqual(@as(u8, 1), r.small);
+    try std.testing.expect(!r.flag);
+    try std.testing.expect(r.p3.z > 0 and r.p3.z < 0.75);
+    try std.testing.expect(@abs(r.p3.y - 7.5) < 0.05);
+    for (0..15) |_| f.step();
+    r = f.rig(e).*;
+    try std.testing.expectEqual(@as(u8, 200), r.small);
+    try std.testing.expect(r.flag);
+    try std.testing.expect(@abs(r.f - 4.0) < 1e-3);
+    try std.testing.expect(@abs(r.p3.y - 8.0) < 0.05);
+}
+
+test "anim: a looping timeline fires its keys again each loop, and a faster player ends sooner" {
+    var f = try Fx.create(rig_looping);
+    defer f.destroy();
+    try expectEvents(f, &.{
+        .{ 1, "start" },   .{ 15, "quarter" },  .{ 30, "half" },  .{ 30, "half2" },  .{ 60, "end" },
+        .{ 60, "start" },  .{ 75, "quarter" },  .{ 90, "half" },  .{ 90, "half2" },  .{ 120, "end" },
+        .{ 120, "start" }, .{ 135, "quarter" }, .{ 150, "half" }, .{ 150, "half2" },
+    }, 150);
+
+    var g = try Fx.create(rig_once);
+    defer g.destroy();
+    g.world.get(anim.TimelinePlayer, g.entity(1)).?.speed = 2;
+    try expectEvents(g, &.{ .{ 1, "start" }, .{ 8, "quarter" }, .{ 15, "half" }, .{ 15, "half2" }, .{ 30, "end" }, .{ 30, "<done>" } }, 40);
+
+    var h = try Fx.create(rig_once);
+    defer h.destroy();
+    h.world.get(anim.TimelinePlayer, h.entity(1)).?.pause();
+    for (0..20) |_| h.step();
+    try std.testing.expectEqual(@as(f32, 0), h.rig(h.entity(1)).f);
+    try std.testing.expectEqual(@as(usize, 0), h.events().len);
+    h.world.get(anim.TimelinePlayer, h.entity(1)).?.play();
+    h.step();
+    try std.testing.expectEqual(@as(usize, 1), h.events().len);
+}
+
+fn worldHash(f: *Fx) u64 {
+    var h: StateHash = .{};
+    var qr = f.world.query(.{Rig}).chunks();
+    while (qr.next()) |ch| for (ch.slice(Rig)) |r| h.update(r);
+    var qp = f.world.query(.{anim.TimelinePlayer}).chunks();
+    while (qp.next()) |ch| for (ch.slice(anim.TimelinePlayer)) |p| h.update(p);
+    var qt = f.world.query(.{anim.Tween}).chunks();
+    while (qt.next()) |ch| for (ch.slice(anim.Tween)) |t| h.update(t);
+    return h.final();
+}
+
+fn run(f: *Fx, n: u32, eh: *StateHash) void {
+    for (0..n) |_| {
+        f.step();
+        for (f.events()) |ev| {
+            eh.update(f.tick);
+            eh.update(ev.kind);
+            eh.update(ev.tag);
+            for (ev.name) |c| eh.update(c);
+        }
+    }
+}
+
+test "anim: a timeline with every track kind replays byte for byte, also from a saved and reloaded scene" {
+    var eh_a: StateHash = .{};
+    var a = try Fx.create(rig_looping);
+    defer a.destroy();
+    const start_text = try a.saved();
+    defer alloc.free(start_text);
+    run(a, 150, &eh_a);
+
+    var eh_a2: StateHash = .{};
+    var a2 = try Fx.create(rig_looping);
+    defer a2.destroy();
+    run(a2, 150, &eh_a2);
+    try std.testing.expectEqual(worldHash(a), worldHash(a2));
+    try std.testing.expectEqual(eh_a.final(), eh_a2.final());
+
+    const start_z = try scene.loader_dupeZ(alloc, start_text);
+    defer alloc.free(start_z);
+    var eh_b: StateHash = .{};
+    var b = try Fx.create(start_z);
+    defer b.destroy();
+    run(b, 150, &eh_b);
+    try std.testing.expectEqual(worldHash(a), worldHash(b));
+    try std.testing.expectEqual(eh_a.final(), eh_b.final());
+
+    var scratch: StateHash = .{};
+    var eh_tail_a: StateHash = .{};
+    var c1 = try Fx.create(rig_looping);
+    defer c1.destroy();
+    run(c1, 70, &scratch);
+    const mid_text = try c1.saved();
+    defer alloc.free(mid_text);
+    run(c1, 80, &eh_tail_a);
+
+    const mid_z = try scene.loader_dupeZ(alloc, mid_text);
+    defer alloc.free(mid_z);
+    var c2 = try Fx.create(mid_z);
+    defer c2.destroy();
+    c2.tick = 70;
+    var eh_tail_c: StateHash = .{};
+    run(c2, 80, &eh_tail_c);
+    try std.testing.expectEqual(worldHash(c1), worldHash(c2));
+    try std.testing.expectEqual(worldHash(a), worldHash(c2));
+    try std.testing.expectEqual(eh_tail_a.final(), eh_tail_c.final());
+}
+
+test "anim: a timeline file that does not fit the registry says which track and why" {
+    var f = try Fx.create(rig_only);
+    defer f.destroy();
+    const an = f.an();
+    try std.testing.expectError(error.InvalidTimeline, an.load("anim/bad_kind.timeline"));
+    try std.testing.expectEqualStrings("anim/bad_kind.timeline: error: track 0 (Rig.f): key 1 is a vec2, but the field is a float", an.message());
+    try std.testing.expectError(error.InvalidTimeline, an.load("anim/bad_field.timeline"));
+    try std.testing.expect(std.mem.indexOf(u8, an.message(), "anim/bad_field.timeline: error: track 0 (Rig.speed): anim: 'Rig.speed': Rig has no field 'speed'") != null);
+    try std.testing.expectError(error.InvalidTimeline, an.load("anim/bad_order.timeline"));
+    try std.testing.expect(std.mem.indexOf(u8, an.message(), "key 1 is at 0.5, before the key ahead of it") != null);
+    try std.testing.expectError(error.FileNotFound, an.load("anim/missing.timeline"));
+    try std.testing.expect(std.mem.indexOf(u8, an.message(), "file not found") != null);
+}
+
+test "anim: a player whose timeline cannot be loaded stops and raises timeline_failed" {
+    var f = try Fx.create(
+        \\.{ .version = 1, .entities = .{ .{ .id = 1, .components = .{ .Rig = .{}, .TimelinePlayer = .{ .asset = "anim/bad_field.timeline" } } } } }
+    );
+    defer f.destroy();
+    f.step();
+    try std.testing.expectEqual(@as(usize, 1), countOf(f.events(), .timeline_failed));
+    try std.testing.expect(!f.world.get(anim.TimelinePlayer, f.entity(1)).?.playing);
+    f.step();
+    try std.testing.expectEqual(@as(usize, 0), f.events().len);
+}
+
+const tween_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{
+    \\            .id = 1,
+    \\            .name = "rig",
+    \\            .components = .{
+    \\                .Rig = .{},
+    \\            },
+    \\        },
+    \\        .{
+    \\            .id = 2,
+    \\            .components = .{
+    \\                .Tween = .{ .target = 1, .path = "Rig.f", .to = .{ .float = 4 }, .duration = 0.5, .ease = .out_cubic, .tag = 9 },
+    \\            },
+    \\        },
+    \\    },
+    \\}
+    \\
+;
+
+test "anim: tweens and players in a scene round trip, with their state, and keep running after a reload" {
+    try expectRoundTripText(tween_scene);
+
+    var whole = try Fx.create(tween_scene);
+    defer whole.destroy();
+    var scratch: StateHash = .{};
+    run(whole, 10, &scratch);
+    const mid = try whole.saved();
+    defer alloc.free(mid);
+    const mid_z = try scene.loader_dupeZ(alloc, mid);
+    defer alloc.free(mid_z);
+    try std.testing.expect(std.mem.indexOf(u8, mid, ".state = .running") != null);
+    try std.testing.expect(std.mem.indexOf(u8, mid, ".elapsed") != null);
+    try expectRoundTripText(mid_z);
+
+    var reloaded = try Fx.create(mid_z);
+    defer reloaded.destroy();
+    var done_a: u32 = 0;
+    var done_b: u32 = 0;
+    for (11..40) |i| {
+        whole.step();
+        if (countOf(whole.events(), .tween_done) > 0) done_a = @intCast(i);
+        reloaded.step();
+        if (countOf(reloaded.events(), .tween_done) > 0) done_b = @intCast(i);
+        try std.testing.expectEqual(bits(whole.rig(whole.entity(1)).f), bits(reloaded.rig(reloaded.entity(1)).f));
+    }
+    try std.testing.expectEqual(@as(u32, 30), done_a);
+    try std.testing.expectEqual(@as(u32, 30), done_b);
+    try std.testing.expectEqual(@as(f32, 4), reloaded.rig(reloaded.entity(1)).f);
+
+    try expectRoundTripText(rig_looping);
+}
+
+fn expectRoundTripText(text: [:0]const u8) !void {
+    var f = try Fx.create(text);
+    defer f.destroy();
+    const again = try f.saved();
+    defer alloc.free(again);
+    try std.testing.expectEqualStrings(text, again);
+}
+
+fn tree_scene(comptime player: []const u8, comptime ids: [5]u32) [:0]const u8 {
+    return std.fmt.comptimePrint(
+        \\.{{
+        \\    .version = 1,
+        \\    .entities = .{{
+        \\        .{{ .id = {[a]d}, .name = "root", .components = .{{ .Rig = .{{}}, .TimelinePlayer = .{{ .asset = "{[player]s}" }} }} }},
+        \\        .{{ .id = {[b]d}, .name = "Door", .components = .{{ .Rig = .{{}}, .ChildOf = .{{ .parent = {[a]d} }} }} }},
+        \\        .{{ .id = {[c]d}, .name = "Hinge", .components = .{{ .Rig = .{{}}, .ChildOf = .{{ .parent = {[b]d} }} }} }},
+        \\        .{{ .id = {[d]d}, .name = "Door", .components = .{{ .Rig = .{{}}, .ChildOf = .{{ .parent = {[a]d} }} }} }},
+        \\        .{{ .id = {[e]d}, .name = "Hinge", .components = .{{ .Rig = .{{}}, .ChildOf = .{{ .parent = {[d]d} }} }} }},
+        \\    }},
+        \\}}
+        \\
+    , .{ .a = ids[0], .b = ids[1], .c = ids[2], .d = ids[3], .e = ids[4], .player = player });
+}
+
+const tree_a = tree_scene("anim/tree.timeline", .{ 1, 2, 3, 4, 5 });
+const tree_b = tree_scene("anim/tree.timeline", .{ 40, 10, 20, 30, 50 });
+
+fn expectTreeValues(f: *Fx, ids: [5]u32) !void {
+    const root = f.rig(f.entity(ids[0]));
+    const door = f.rig(f.entity(ids[1]));
+    const hinge = f.rig(f.entity(ids[2]));
+    try std.testing.expectEqual(@as(u32, 0x41200000), bits(root.f));
+    try std.testing.expectEqual(@as(u32, 0x41a00000), bits(door.f));
+    try std.testing.expectEqual(Vec2.v(30, 40), hinge.p2);
+    try std.testing.expectEqual(@as(i32, 7), hinge.n);
+    try std.testing.expectEqual(@as(f32, 0), root.p2.x);
+    try std.testing.expectEqual(@as(f32, 0), door.p2.x);
+    try std.testing.expectEqual(@as(f32, 0), hinge.f);
+}
+
+test "anim: a timeline drives the target, a child and a grandchild, and lands every value exactly" {
+    var f = try Fx.create(tree_a);
+    defer f.destroy();
+    for (0..30) |_| f.step();
+    const door = f.rig(f.entity(2));
+    try std.testing.expect(door.f > 9.9 and door.f < 10.1);
+    try std.testing.expect(f.rig(f.entity(3)).p2.y > 19.9 and f.rig(f.entity(3)).p2.y < 20.1);
+    for (0..40) |_| f.step();
+    try expectTreeValues(f, .{ 1, 2, 3, 4, 5 });
+    try std.testing.expectEqual(@as(f32, 0), f.rig(f.entity(4)).f);
+    try std.testing.expectEqual(@as(f32, 0), f.rig(f.entity(5)).p2.x);
+    try std.testing.expectEqual(@as(i32, 0), f.rig(f.entity(5)).n);
+}
+
+test "anim: a track whose path names no child fails the player with the track and the missing name" {
+    var f = try Fx.create(tree_scene("anim/missing_child.timeline", .{ 1, 2, 3, 4, 5 }));
+    defer f.destroy();
+    f.step();
+    try std.testing.expectEqual(@as(usize, 1), f.events().len);
+    const ev = f.events()[0];
+    try std.testing.expectEqual(anim.EventKind.timeline_failed, ev.kind);
+    try std.testing.expectEqualStrings("anim/missing_child.timeline: track 1 (Rig.f): no child 'Lamp' under 'Door'", ev.name);
+    try std.testing.expect(!f.world.get(anim.TimelinePlayer, f.entity(1)).?.playing);
+    try std.testing.expectEqual(@as(f32, 0), f.rig(f.entity(1)).f);
+    f.step();
+    try std.testing.expectEqual(@as(usize, 0), f.events().len);
+}
+
+test "anim: paths are names, so a scene with other ids and a saved and reloaded scene bind the same" {
+    var a = try Fx.create(tree_a);
+    defer a.destroy();
+    var b = try Fx.createPadded(tree_b, 9);
+    defer b.destroy();
+    var eh: StateHash = .{};
+    run(a, 25, &eh);
+    run(b, 25, &eh);
+    const mid = try a.saved();
+    defer alloc.free(mid);
+    const mid_z = try scene.loader_dupeZ(alloc, mid);
+    defer alloc.free(mid_z);
+    var c = try Fx.createPadded(mid_z, 3);
+    defer c.destroy();
+    run(a, 45, &eh);
+    run(b, 45, &eh);
+    run(c, 45, &eh);
+    try expectTreeValues(a, .{ 1, 2, 3, 4, 5 });
+    try expectTreeValues(b, .{ 40, 10, 20, 30, 50 });
+    try expectTreeValues(c, .{ 1, 2, 3, 4, 5 });
+}
+
+test "anim: a timeline over several entities replays byte for byte" {
+    var h: [2]u64 = undefined;
+    var e: [2]u64 = undefined;
+    for (&h, &e) |*hh, *ee| {
+        var eh: StateHash = .{};
+        const f = try Fx.create(tree_a);
+        defer f.destroy();
+        run(f, 80, &eh);
+        hh.* = worldHash(f);
+        ee.* = eh.final();
+    }
+    try std.testing.expectEqual(h[0], h[1]);
+    try std.testing.expectEqual(e[0], e[1]);
+}
+
+test "anim: restart resolves the paths again" {
+    var f = try Fx.create(tree_a);
+    defer f.destroy();
+    for (0..10) |_| f.step();
+    f.world.get(scene.Name, f.entity(2)).?.str = "Gate";
+    f.world.get(anim.TimelinePlayer, f.entity(1)).?.restart();
+    for (0..70) |_| f.step();
+    try std.testing.expectEqual(Vec2.v(30, 40), f.rig(f.entity(5)).p2);
+    try std.testing.expectEqual(@as(i32, 7), f.rig(f.entity(5)).n);
+}
+
+test "anim: the inspector notes of a player name the entity of each track or what is not found" {
+    var ok = try Fx.create(tree_a);
+    defer ok.destroy();
+    var notes: scene.Notes = .{};
+    const en = &registry().entries[registry().find("TimelinePlayer").?];
+    en.notes.?(&ok.world, ok.entity(1), &notes);
+    try std.testing.expectEqual(@as(usize, 4), notes.len);
+    try std.testing.expectEqualStrings("track 0 Rig.f: root", notes.all()[0].message());
+    try std.testing.expectEqualStrings("track 1 Rig.f: Door", notes.all()[1].message());
+    try std.testing.expectEqualStrings("track 3 Rig.n: Hinge", notes.all()[3].message());
+    for (notes.all()) |n| try std.testing.expect(n.ok);
+
+    var bad = try Fx.create(tree_scene("anim/missing_child.timeline", .{ 1, 2, 3, 4, 5 }));
+    defer bad.destroy();
+    var bn: scene.Notes = .{};
+    en.notes.?(&bad.world, bad.entity(1), &bn);
+    try std.testing.expectEqual(@as(usize, 2), bn.len);
+    try std.testing.expect(bn.all()[0].ok);
+    try std.testing.expect(!bn.all()[1].ok);
+    try std.testing.expectEqualStrings("track 1 Rig.f: not found: Lamp", bn.all()[1].message());
+}
+
+const hall_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "Lamp", .components = .{ .Rig = .{} } },
+    \\        .{ .id = 2, .name = "Bulb", .components = .{ .Rig = .{}, .ChildOf = .{ .parent = 1 } } },
+    \\        .{ .id = 3, .name = "director", .components = .{ .Rig = .{}, .TimelinePlayer = .{ .asset = "anim/director.timeline" } } },
+    \\        .{ .id = 4, .name = "doorA", .prefab = "prefabs/door.scene" },
+    \\        .{ .id = 8, .name = "doorB", .prefab = "prefabs/door.scene", .components = .{ .TimelinePlayer = .{ .playing = false } } },
+    \\    },
+    \\}
+    \\
+;
+
+fn kid(f: *Fx, parent: Entity, name: []const u8) Entity {
+    var q = f.world.query(.{ tr.ChildOf, scene.Name }).chunks();
+    while (q.next()) |ch| {
+        for (ch.entities(), ch.slice(tr.ChildOf), ch.slice(scene.Name)) |e, co, nm| {
+            if (co.parent.toBits() == parent.toBits() and std.mem.eql(u8, nm.str, name)) return e;
+        }
+    }
+    unreachable;
+}
+
+test "anim: #Name finds the entity in the scene, and a prefab instance's entities do not clash with it" {
+    var f = try Fx.create(hall_scene);
+    defer f.destroy();
+    for (0..70) |_| f.step();
+    try std.testing.expectEqual(@as(u32, 0x40400000), bits(f.rig(f.entity(1)).f));
+    try std.testing.expectEqual(@as(i32, 2), f.rig(f.entity(2)).n);
+    const lamp_a = kid(f, f.entity(4), "Lamp");
+    try std.testing.expectEqual(@as(f32, 3), f.rig(f.entity(1)).f);
+    try std.testing.expect(lamp_a.toBits() != f.entity(1).toBits());
+}
+
+test "anim: one prefab instanced twice, each instance's timeline reaches its own entities" {
+    var f = try Fx.create(hall_scene);
+    defer f.destroy();
+    const lamp_a = kid(f, f.entity(4), "Lamp");
+    const lamp_b = kid(f, f.entity(8), "Lamp");
+    try std.testing.expect(lamp_a.toBits() != lamp_b.toBits());
+    for (0..70) |_| f.step();
+    try std.testing.expectEqual(@as(u32, 0x40a00000), bits(f.rig(lamp_a).f));
+    try std.testing.expectEqual(@as(i32, 9), f.rig(kid(f, lamp_a, "Bulb")).n);
+    try std.testing.expectEqual(Vec2.v(1, 2), f.rig(f.entity(4)).p2);
+    try std.testing.expectEqual(@as(f32, 0), f.rig(lamp_b).f);
+    try std.testing.expectEqual(@as(i32, 0), f.rig(kid(f, lamp_b, "Bulb")).n);
+    f.world.get(anim.TimelinePlayer, f.entity(8)).?.play();
+    for (0..70) |_| f.step();
+    try std.testing.expectEqual(@as(u32, 0x40a00000), bits(f.rig(lamp_b).f));
+    try std.testing.expectEqual(@as(i32, 9), f.rig(kid(f, lamp_b, "Bulb")).n);
+    try std.testing.expectEqual(Vec2.v(1, 2), f.rig(f.entity(8)).p2);
+    try std.testing.expectEqual(@as(f32, 3), f.rig(f.entity(1)).f);
+}
+
+test "anim: a scene with prefab instances saved and reloaded binds the same, and replays byte for byte" {
+    var h: [3]u64 = undefined;
+    for (0..2) |k| {
+        var f = try Fx.create(hall_scene);
+        defer f.destroy();
+        var eh: StateHash = .{};
+        run(f, 100, &eh);
+        h[k] = worldHash(f);
+    }
+    try std.testing.expectEqual(h[0], h[1]);
+
+    var a = try Fx.create(hall_scene);
+    defer a.destroy();
+    var eh: StateHash = .{};
+    run(a, 30, &eh);
+    const mid = try a.saved();
+    defer alloc.free(mid);
+    const mid_z = try scene.loader_dupeZ(alloc, mid);
+    defer alloc.free(mid_z);
+    var b = try Fx.createPadded(mid_z, 5);
+    defer b.destroy();
+    run(a, 70, &eh);
+    run(b, 70, &eh);
+    try std.testing.expectEqual(@as(u32, 0x40400000), bits(b.rig(b.entity(1)).f));
+    try std.testing.expectEqual(@as(u32, 0x40a00000), bits(b.rig(kid(b, b.entity(4), "Lamp")).f));
+    try std.testing.expectEqual(@as(f32, 0), b.rig(kid(b, b.entity(8), "Lamp")).f);
+    try std.testing.expectEqual(b.rig(kid(b, b.entity(4), "Lamp")).f, a.rig(kid(a, a.entity(4), "Lamp")).f);
+}
+
+fn failureOf(text: [:0]const u8) !?[]const u8 {
+    const f = try Fx.create(text);
+    defer f.destroy();
+    f.step();
+    for (f.events()) |ev| if (ev.kind == .timeline_failed) return try alloc.dupe(u8, ev.name);
+    return null;
+}
+
+test "anim: a missing name and a duplicate name fail the player with the track and both entities" {
+    const missing = (try failureOf(
+        \\.{ .version = 1, .entities = .{
+        \\    .{ .id = 3, .name = "director", .components = .{ .Rig = .{}, .TimelinePlayer = .{ .asset = "anim/director_missing.timeline" } } },
+        \\} }
+    )).?;
+    defer alloc.free(missing);
+    try std.testing.expectEqualStrings("anim/director_missing.timeline: track 0 (Rig.f): no entity called 'Nope' in this scene", missing);
+
+    const twin = (try failureOf(
+        \\.{ .version = 1, .entities = .{
+        \\    .{ .id = 1, .name = "Lamp", .components = .{ .Rig = .{} } },
+        \\    .{ .id = 2, .name = "Bulb", .components = .{ .Rig = .{}, .ChildOf = .{ .parent = 1 } } },
+        \\    .{ .id = 3, .name = "director", .components = .{ .Rig = .{}, .TimelinePlayer = .{ .asset = "anim/director.timeline" } } },
+        \\    .{ .id = 5, .name = "Lamp", .components = .{ .Rig = .{}, .ChildOf = .{ .parent = 3 } } },
+        \\} }
+    )).?;
+    defer alloc.free(twin);
+    try std.testing.expectEqualStrings("anim/director.timeline: track 0 (Rig.f): 'Lamp' is called by 2 entities in this scene: scene id 1 (no parent) and scene id 5 (parent 'director')", twin);
+
+    const inst = (try failureOf(
+        \\.{ .version = 1, .entities = .{
+        \\    .{ .id = 1, .name = "Hall", .components = .{ .Rig = .{} } },
+        \\    .{ .id = 4, .name = "doorA", .prefab = "prefabs/door.scene", .components = .{ .TimelinePlayer = .{ .asset = "anim/lamp_missing.timeline" } } },
+        \\} }
+    )).?;
+    defer alloc.free(inst);
+    try std.testing.expectEqualStrings("anim/lamp_missing.timeline: track 0 (Rig.f): no entity called 'Hall' in this prefab instance", inst);
+}
+
+test "anim: Anim.find and tween paths with #Name take the scope from the entity they are given" {
+    var f = try Fx.create(hall_scene);
+    defer f.destroy();
+    const an = f.an();
+    const director = f.entity(3);
+    try std.testing.expect((try an.find(director, "#Lamp")).toBits() == f.entity(1).toBits());
+    try std.testing.expect((try an.find(director, "#Lamp/Bulb")).toBits() == f.entity(2).toBits());
+    try std.testing.expect((try an.find(f.entity(1), "Bulb")).toBits() == f.entity(2).toBits());
+    const lamp_b = kid(f, f.entity(8), "Lamp");
+    try std.testing.expect((try an.find(kid(f, lamp_b, "Bulb"), "#Lamp")).toBits() == lamp_b.toBits());
+    try std.testing.expectError(error.NotFound, an.find(director, "#Nope"));
+    try std.testing.expectEqualStrings("anim: '#Nope': no entity called 'Nope' in this scene", an.message());
+    try std.testing.expectError(error.NotFound, an.find(director, "#Lamp/Wick"));
+    try std.testing.expectEqualStrings("anim: '#Lamp/Wick': no child 'Wick' under 'Lamp'", an.message());
+
+    var cmd = f.world.commands();
+    try an.tween(&cmd, director, "#Lamp.Rig.small", 7, 0.5, .{});
+    try an.tween(&cmd, kid(f, lamp_b, "Bulb"), "#Lamp/Bulb.Rig.n", 4, 0.5, .{});
+    try std.testing.expectError(error.NotFound, an.tween(&cmd, director, "#Nope.Rig.f", 7.0, 0.5, .{}));
+    try std.testing.expectError(error.UnknownField, an.tween(&cmd, director, "#Lamp", 7.0, 0.5, .{}));
+    try std.testing.expectError(error.UnknownField, an.tween(&cmd, director, "#Lamp.Rig.zzz", 7.0, 0.5, .{}));
+    for (0..30) |_| f.step();
+    try std.testing.expectEqual(@as(u8, 7), f.rig(f.entity(1)).small);
+    try std.testing.expectEqual(@as(i32, 4), f.rig(kid(f, lamp_b, "Bulb")).n);
+    try std.testing.expectEqual(@as(usize, 2), countOf(f.events(), .tween_done));
+}

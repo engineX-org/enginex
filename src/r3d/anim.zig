@@ -19,6 +19,7 @@ const m3 = @import("../math3d.zig");
 const det = @import("../det.zig");
 const model_mod = @import("model.zig");
 const tr = @import("../transform.zig");
+const curve = @import("../anim/curve.zig");
 
 const Vec3 = m3.Vec3;
 const Quat = m3.Quat;
@@ -38,32 +39,12 @@ pub const Trs = struct {
 
 pub const RootMotion = enum { off, extract, apply };
 
-/// Index of the segment of `times` that holds `t`: the last key at or before `t`, clamped so that
-/// `i + 1` is valid when there are two or more keys.
-fn segment(times: []const f32, t: f32) usize {
-    if (times.len < 2) return 0;
-    var lo: usize = 0;
-    var hi: usize = times.len - 1;
-    while (hi - lo > 1) {
-        const mid = (lo + hi) / 2;
-        if (times[mid] <= t) lo = mid else hi = mid;
-    }
-    return lo;
-}
-
 fn vec3At(vals: []const f32, i: usize) Vec3 {
     return .{ .x = vals[i * 3], .y = vals[i * 3 + 1], .z = vals[i * 3 + 2] };
 }
 
 fn quatAt(vals: []const f32, i: usize) Quat {
     return .{ .x = vals[i * 4], .y = vals[i * 4 + 1], .z = vals[i * 4 + 2], .w = vals[i * 4 + 3] };
-}
-
-/// glTF cubic Hermite spline between key `i` and `i + 1`, `dt` the key distance, `u` in 0..1.
-fn hermite(p0: f32, m0: f32, p1: f32, m1: f32, dt: f32, u: f32) f32 {
-    const uu = u * u;
-    const uuu = uu * u;
-    return (2 * uuu - 3 * uu + 1) * p0 + (uuu - 2 * uu + u) * dt * m0 + (-2 * uuu + 3 * uu) * p1 + (uuu - uu) * dt * m1;
 }
 
 /// A channel's value at `t` (3 floats for translation and scale, 4 for rotation).
@@ -89,9 +70,10 @@ pub fn sampleChannel(ch: *const Channel, t: f32, out: *[4]f32) void {
         for (0..comps) |k| out[k] = at.key(ch, n - 1, k, stride, val_off);
         return;
     }
-    const i = segment(ch.times, t);
-    const dt = ch.times[i + 1] - ch.times[i];
-    const u = if (dt > 1e-9) (t - ch.times[i]) / dt else 0;
+    const sp = curve.span(ch.times, t);
+    const i = sp.i;
+    const dt = sp.dt;
+    const u = sp.u;
     switch (ch.interp) {
         .step => for (0..comps) |k| {
             out[k] = at.key(ch, i, k, stride, val_off);
@@ -103,7 +85,7 @@ pub fn sampleChannel(ch: *const Channel, t: f32, out: *[4]f32) void {
             } else for (0..comps) |k| {
                 const a = at.key(ch, i, k, stride, 0);
                 const b = at.key(ch, i + 1, k, stride, 0);
-                out[k] = a + (b - a) * u;
+                out[k] = curve.lerp(a, b, u);
             }
         },
         .cubic => {
@@ -112,7 +94,7 @@ pub fn sampleChannel(ch: *const Channel, t: f32, out: *[4]f32) void {
                 const m0 = at.key(ch, i, k, stride, comps * 2);
                 const p1 = at.key(ch, i + 1, k, stride, comps);
                 const m1 = at.key(ch, i + 1, k, stride, 0);
-                out[k] = hermite(p0, m0, p1, m1, dt, u);
+                out[k] = curve.hermite(p0, m0, p1, m1, dt, u);
             }
             if (ch.path == .rotation) {
                 const q = (Quat{ .x = out[0], .y = out[1], .z = out[2], .w = out[3] }).normalized();

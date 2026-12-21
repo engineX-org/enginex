@@ -450,6 +450,19 @@ pub fn build(b: *std.Build) !void {
         test_hero3d.dependOn(&r.step);
     }
 
+    const test_hero3d_anim = b.step("test-hero3d-anim", "Headless check of tweens and timelines on a hero3d world");
+    {
+        const r = b.addRunArtifact(hero3d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--headless", "--anim-check" });
+        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_step.dependOn(&r.step);
+        test_hero3d.dependOn(&r.step);
+        test_hero3d_anim.dependOn(&r.step);
+    }
+
     // Needs a window and a GPU, so it is not part of `test`: point light shadows darken the ground in
     // screenshots taken with them on and off.
     const test_hero3d_render = b.step("test-hero3d-render", "Rendered check of point light shadows (window and GPU)");

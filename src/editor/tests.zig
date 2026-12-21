@@ -7,6 +7,7 @@ const m3 = @import("../math3d.zig");
 const ecs = @import("../ecs/ecs.zig");
 const physics = @import("../physics/physics.zig");
 const scene = @import("../scene/scene.zig");
+const anim = @import("../anim/anim.zig");
 const fileio = @import("../fileio.zig");
 
 /// The test binaries of the 3D and the 2D profile run side by side, so each writes to its own folder.
@@ -1552,4 +1553,102 @@ test "editor: a game without ChildOf deletes the entity itself and undo brings i
     try f.doc.undo();
     try std.testing.expect(f.doc.entity(2) != null);
     try f.expectText(plain_scene);
+}
+
+const door_timeline: [:0]const u8 =
+    \\.{ .version = 1, .tracks = .{
+    \\    .{ .component = "Lamp", .field = "energy", .keys = .{ .{ .t = 0, .value = .{ .float = 0 } } } },
+    \\    .{ .component = "Lamp", .field = "energy", .path = "Door/Lamp", .keys = .{ .{ .t = 0, .value = .{ .float = 1 } } } },
+    \\    .{ .component = "Lamp", .field = "energy", .path = "Door/Bulb", .keys = .{ .{ .t = 0, .value = .{ .float = 1 } } } },
+    \\} }
+;
+
+const cutscene_scene: [:0]const u8 =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "cutscene", .components = .{ .Lamp = .{}, .TimelinePlayer = .{ .asset = "anim/door.timeline" } } },
+    \\        .{ .id = 2, .name = "Door", .components = .{ .Lamp = .{}, .ChildOf = .{ .parent = 1 } } },
+    \\        .{ .id = 3, .name = "Lamp", .components = .{ .Lamp = .{}, .ChildOf = .{ .parent = 2 } } },
+    \\    },
+    \\}
+    \\
+;
+
+test "editor: the Inspector rows of a TimelinePlayer name the entity of each track, or what is not found" {
+    const reg = scene.Registry.init(.{ ChildOf, Lamp } ++ anim.components);
+    const files = [_]scene.EmbeddedFile{.{ .path = "anim/door.timeline", .bytes = door_timeline }};
+    const source: scene.EmbeddedSource = .{ .files = &files };
+    var world = try ecs.World.init(alloc, .{ .threads = 0 });
+    defer world.deinit();
+    anim.install(&world, .{ .registry = &reg, .source = source.source() });
+    var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
+    defer prefabs.deinit();
+    var diag: scene.Diag = .{};
+    var loaded = try scene.loadBytes(&world, &prefabs, "s.scene", cutscene_scene, .{ .diag = &diag });
+    defer loaded.deinit();
+
+    var notes: scene.Notes = .{};
+    const en = &reg.entries[reg.find("TimelinePlayer").?];
+    fields.notesOf(en, &world, loaded.find(1).?, &notes);
+    try std.testing.expectEqual(@as(usize, 3), notes.len);
+    try std.testing.expect(notes.all()[0].ok and notes.all()[1].ok and !notes.all()[2].ok);
+    try std.testing.expectEqualStrings("track 0 Lamp.energy: cutscene", notes.all()[0].message());
+    try std.testing.expectEqualStrings("track 1 Lamp.energy: Lamp", notes.all()[1].message());
+    try std.testing.expectEqualStrings("track 2 Lamp.energy: not found: Bulb", notes.all()[2].message());
+
+    var none: scene.Notes = .{};
+    fields.notesOf(&reg.entries[reg.find("Lamp").?], &world, loaded.find(1).?, &none);
+    try std.testing.expectEqual(@as(usize, 0), none.len);
+}
+
+const names_timeline: [:0]const u8 =
+    \\.{ .version = 1, .tracks = .{
+    \\    .{ .component = "Lamp", .field = "energy", .path = "#Lamp", .keys = .{ .{ .t = 0, .value = .{ .float = 0 } } } },
+    \\    .{ .component = "Lamp", .field = "energy", .path = "#Bulb", .keys = .{ .{ .t = 0, .value = .{ .float = 1 } } } },
+    \\    .{ .component = "Lamp", .field = "energy", .path = "#Twin", .keys = .{ .{ .t = 0, .value = .{ .float = 1 } } } },
+    \\} }
+;
+
+const names_scene: [:0]const u8 =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "cutscene", .components = .{ .Lamp = .{}, .TimelinePlayer = .{ .asset = "anim/names.timeline" } } },
+    \\        .{ .id = 2, .name = "Lamp", .components = .{ .Lamp = .{} } },
+    \\        .{ .id = 3, .name = "Twin", .components = .{ .Lamp = .{} } },
+    \\        .{ .id = 4, .name = "Twin", .components = .{ .Lamp = .{}, .ChildOf = .{ .parent = 2 } } },
+    \\    },
+    \\}
+    \\
+;
+
+test "editor: the Inspector rows of a TimelinePlayer show #Name tracks as found, missing and duplicate, live" {
+    const reg = scene.Registry.init(.{ ChildOf, Lamp } ++ anim.components);
+    const files = [_]scene.EmbeddedFile{.{ .path = "anim/names.timeline", .bytes = names_timeline }};
+    const source: scene.EmbeddedSource = .{ .files = &files };
+    var world = try ecs.World.init(alloc, .{ .threads = 0 });
+    defer world.deinit();
+    anim.install(&world, .{ .registry = &reg, .source = source.source() });
+    var prefabs = scene.Prefabs.init(alloc, &reg, scene.Source.none);
+    defer prefabs.deinit();
+    var diag: scene.Diag = .{};
+    var loaded = try scene.loadBytes(&world, &prefabs, "s.scene", names_scene, .{ .diag = &diag });
+    defer loaded.deinit();
+
+    const en = &reg.entries[reg.find("TimelinePlayer").?];
+    var notes: scene.Notes = .{};
+    fields.notesOf(en, &world, loaded.find(1).?, &notes);
+    try std.testing.expectEqual(@as(usize, 3), notes.len);
+    try std.testing.expect(notes.all()[0].ok and !notes.all()[1].ok and !notes.all()[2].ok);
+    try std.testing.expectEqualStrings("track 0 Lamp.energy: Lamp", notes.all()[0].message());
+    try std.testing.expectEqualStrings("track 1 Lamp.energy: not found: #Bulb", notes.all()[1].message());
+    try std.testing.expectEqualStrings("track 2 Lamp.energy: 'Twin' is called by 2 entities in this scene: scene id 3 (no parent) and scene id 4 (parent 'Lamp')", notes.all()[2].message());
+
+    world.get(scene.Name, loaded.find(4).?).?.str = "Bulb";
+    var again: scene.Notes = .{};
+    fields.notesOf(en, &world, loaded.find(1).?, &again);
+    try std.testing.expect(again.all()[0].ok and again.all()[1].ok and again.all()[2].ok);
+    try std.testing.expectEqualStrings("track 1 Lamp.energy: Bulb", again.all()[1].message());
+    try std.testing.expectEqualStrings("track 2 Lamp.energy: Twin", again.all()[2].message());
 }

@@ -116,6 +116,8 @@ The editor needs a few methods on the game type. See "Editor".
 - An archetype ECS with a worker pool and deterministic command order.
 - Box2D and Jolt behind ECS components, with character movers.
 - Scenes and prefabs as text files, with variants and nesting.
+- Tweens and timelines that animate any component field by path, with
+  deterministic easing and events.
 - A scene editor for 2D and 3D scenes with undo, prefab editing and a render
   graph panel.
 - A software audio mixer with buses, reverb and a compressor.
@@ -162,7 +164,7 @@ tools/          the `enginex` command line with its templates, the ECS benchmark
 third_party/    single-header C libraries
 ```
 
-The engine folders under `src/` are `ecs`, `rendergraph`, `scene`, `editor`,
+The engine folders under `src/` are `ecs`, `anim`, `rendergraph`, `scene`, `editor`,
 `r3d`, `physics`, `physics3d`, `camera`, `det`, `profiler`, `platform`,
 `gamepad`, `material` and `shaders`. The files `app.zig`, `gfx.zig`, `text.zig`,
 `audio.zig`, `input.zig`, `fx.zig`, `fileio.zig` and `physics2d.zig` are the app
@@ -1287,6 +1289,192 @@ const view = camera.viewForRender(&world, alpha);  // per frame; calls gfx.setVi
   field of view, and
   priority, blends and the brain carry over.
 
+
+## Tweens and timelines
+
+`src/anim/` (exported as `enginex.anim`) animates any field of a registered component by its path, in
+2D and in 3D: floats, ints, bools, `Vec2`, `Vec3`, `Quat` and `Color`. A tween is one field moving to a
+value. A timeline is a `.timeline` file with tracks of keys and event keys, played by a component.
+
+Install it once with the registry the game loads scenes with, and list `anim.components` in that
+registry so scenes can hold tweens and players:
+
+```zig
+const scene_types = .{ Transform2D, Door, Light } ++ enginex.anim.components;
+enginex.anim.install(&world, .{ .registry = &reg, .source = source });
+```
+
+### Tweens
+
+```zig
+const an = world.resource(enginex.anim.Anim).?;
+var cmd = world.commands();
+try an.tween(&cmd, door, "Transform3D.pos.y", 3.0, 0.5, .{ .ease = .out_quad });
+```
+
+The path is `Component.field`, with the names scene files use. A vector, quaternion or colour field opens
+its channels (`Transform3D.pos.y`, `PointLight.color.a`). The value is the field's kind; an integer also
+fills a float field. `ease` defaults to `.linear`, `delay` to 0, and `tag` is a number of yours that comes
+back in the events. A path that names nothing, or a value of the wrong kind, is an error when you call
+`tween`, with the reason in `an.message()`:
+
+```text
+anim: 'Door.speed': Door has no field 'speed' (fields: open, height)
+anim: 'Door.open' is a bool field, but the value is a float
+```
+
+A tween is an entity with a `Tween` component, removed when it ends. It goes through `Commands`, so it
+exists after the next sync point and first runs on the next tick (a tween added before the first
+`update` runs on tick 1).
+
+- **Ends exactly.** A tween of 0.5 s at 60 Hz ends on tick 30, with the field set to `to` bit for bit, and
+  raises `tween_done` on that tick.
+- **Interruption.** A tween that starts takes its field over. It begins at the field's current value, so
+  nothing jumps, and a tween running on that field (same entity, component and offset) ends with
+  `tween_cancelled`. `an.cancel(entity, path)` stops tweens by hand and leaves the field where it is.
+  A tween whose entity is destroyed ends with `tween_cancelled` too.
+- **Sequences and groups.** `an.sequence(&cmd)` runs its steps one after another and `an.parallel(&cmd)` all at
+  once. `group.tween(...)` takes the same arguments as `an.tween`, and `group_done` comes on the tick the
+  last step ends: the sum of the durations of a sequence, the longest step of a parallel group.
+  `sequence.wait(seconds)` adds a pause.
+
+```zig
+var seq = an.sequence(&cmd);
+try seq.tween(door, "Transform3D.pos.y", 3.0, 0.5, .{});
+try seq.tween(door, "Transform3D.rot", turned, 0.25, .{ .ease = .smooth });
+// seq.id is the `group` of the events
+```
+
+`Ease` has `linear`, `smooth` and `smoother`, and `in_`, `out_` and `in_out_` forms of `quad`, `cubic`,
+`quart`, `quint`, `sine`, `expo`, `circ`, `back`, `elastic` and `bounce`. Every curve is 0 at 0 and 1 at 1.
+The camera blends and `fx.Tweens` use the same enum.
+
+### Timelines
+
+A `.timeline` file is a data file (see "Data files"), read through the same `Source` as scenes. A
+`TimelinePlayer` component names it and plays it on its entity, or on `target`:
+
+```zig
+// anim/door.timeline
+.{
+    .version = 1,
+    .duration = 2.0,                       // seconds; 0 means the last key or event
+    .tracks = .{
+        .{ .component = "Transform3D", .field = "pos", .keys = .{
+            .{ .t = 0, .value = .{ .vec3 = .{ 0, 0, 0 } } },
+            .{ .t = 1, .value = .{ .vec3 = .{ 0, 2, 0 } }, .curve = .{ .ease = .out_quad } },
+            .{ .t = 2, .value = .{ .vec3 = .{ 0, 0, 0 } }, .curve = .{ .bezier = .{ 0.4, 0, 0.2, 1 } } },
+        } },
+        .{ .component = "Door", .field = "open", .keys = .{
+            .{ .t = 0, .value = .{ .bool = false }, .curve = .step },
+            .{ .t = 1, .value = .{ .bool = true } },
+        } },
+        .{ .component = "PointLight", .field = "intensity", .path = "Hinge/Lamp", .keys = .{
+            .{ .t = 0, .value = .{ .float = 0 } },
+            .{ .t = 1, .value = .{ .float = 40 }, .curve = .{ .ease = .out_quad } },
+        } },
+        .{ .component = "Transform3D", .field = "rot", .path = "#Camera", .keys = .{
+            .{ .t = 0, .value = .{ .quat = .{ 0, 0, 0, 1 } } },
+            .{ .t = 2, .value = .{ .quat = .{ 0, 0.38268343, 0, 0.9238795 } } },
+        } },
+    },
+    .events = .{ .{ .t = 1, .name = "opened" } },
+}
+```
+
+Tracks change the player's entity unless they have a `.path`. A path is entity names separated by `/`,
+each a child (`ChildOf`) of the one before, starting below the player's `target`: `"Hinge/Lamp"` is the
+child `Lamp` of the child `Hinge`. The names are the ones scene files give entities (`.name`), so a
+cutscene on one entity can move a door, a lamp and a camera. The paths are resolved once, when the player
+first steps and again after `restart()`, not every tick. Reparenting or renaming entities during
+playback does not rebind. A name that matches several children takes the one with the lowest scene id
+(entities that were not loaded from a scene come after, by entity id), the same on every run and
+after a save and load. A path that does not resolve stops the player with `timeline_failed`:
+
+```text
+anim/door.timeline: track 2 (PointLight.intensity): no child 'Lamp' under 'Hinge'
+```
+
+A path that starts with `#` names an entity anywhere in the player's own scope, and may go on down
+through children: `"#Camera"`, `"#Lamp/Bulb"`. The scope is the prefab instance the player's entity
+belongs to (every entity the instance made, its root included), so a door prefab instanced twice finds
+its own `Lamp` in each. A player that is in no prefab instance has the scene as its scope: every
+entity that is not inside a prefab instance (the root of an instance is in the scene, its inner entities are
+not). Scenes loaded side by side with `scene.Scenes.load` share one scope, because entities do not
+record which load made them. Any name works, with no marker on the entity, but the name has to be
+unique in the scope: no entity with that name, or two, stops the player with `timeline_failed`, and for
+two the message gives both:
+
+```text
+anim/door.timeline: track 3 (Transform3D.rot): no entity called 'Camera' in this scene
+anim/door.timeline: track 3 (Transform3D.rot): 'Camera' is called by 2 entities in this scene: scene id 12 (no parent) and scene id 31 (parent 'Hall')
+```
+
+In code, `an.find(scope_entity, "#Lamp")` returns the entity, or `error.NotFound` or `error.Ambiguous`
+with the message in `an.message()`; a path without `#` goes down from `scope_entity`. A tween path may
+start with an entity too: `an.tween(&cmd, some_entity, "#Lamp.PointLight.intensity", 40, 0.5, .{})`. With
+`#`, the entity argument only picks the scope, and the tween animates the entity that is named. The entity
+part ends at the first `.`, so names in paths cannot contain one.
+
+The Inspector shows a `TimelinePlayer` with one row per track, the name of the entity its path reaches
+or a red `not found: <name>` or the duplicate message. The rows are computed when drawn, so renaming an
+entity into a clash shows at once. A component gets such rows by declaring
+`pub fn sceneNotes(self: *const T, world: *ecs.World, e: Entity, out: *scene.Notes) void`.
+
+- A key has a time `t`, a `value` and the `curve` that shapes the way to the next key: `.linear` (the
+  default), `.step` (hold until the next key), `.{ .ease = .in_quad }` or `.{ .bezier = .{ x1, y1, x2, y2 } }`
+  (a cubic Bezier through (0,0) and (1,1), with x1 and x2 in 0..1). Before the first key the track holds
+  the first value, after the last one the last value. Keys go in time order.
+- The value is a tagged value: `.float`, `.int`, `.bool`, `.vec2`, `.vec3`, `.quat` or `.color`. It has
+  the field's kind, and an `.int` also fills a float. Quaternions blend by slerp, ints round, bools hold
+  until the next key.
+- Events have a time and a name. A file that names a field that is not there, has a key of the wrong
+  kind or keys out of order is an error with the file, the track and the reason: `an.load(path)` checks a
+  file, and a player whose file fails stops and raises `timeline_failed` with the message.
+
+`TimelinePlayer` has `asset` (the file), `playing`, `loop`, `speed` and `time`, and the methods `play`,
+`pause`, `restart` and `seek`. Scenes save the player and the path, not the tracks:
+
+```zig
+.TimelinePlayer = .{ .asset = "anim/door.timeline", .loop = true },
+```
+
+A player that does not loop stops on the last key with `timeline_done`, the tracks at their last values.
+A looping one fires the keys of each lap, the ones at time 0 included.
+
+### Events
+
+`AnimEvents` is a resource that lists what happened in the last step, read by polling like
+`CollisionEvents`:
+
+```zig
+for (world.resource(enginex.anim.AnimEvents).?.all()) |ev| switch (ev.kind) {
+    .tween_done => if (ev.tag == door_tag) openSound(),
+    .timeline_event => if (std.mem.eql(u8, ev.name, "footstep")) step(ev.target),
+    else => {},
+};
+```
+
+The kinds are `tween_done`, `tween_cancelled`, `tween_failed`, `group_done`, `timeline_event`,
+`timeline_done` and `timeline_failed`. The step runs in `.update`, in the order of `install`, and rebuilds the
+list each tick. Systems registered after `install`, and everything in `.post_update` and `.render_extract`, see
+this tick's events. Earlier systems see the last tick's.
+
+### Determinism
+
+Time is the world's `dt` added once per tick, so a tween ends on a tick that depends only on the
+duration and the tick length, never on a clock. Easing and curves use `enginex.math.det`. Tweens run in
+the order they were made and players in entity order, whatever the worker count. The state of tweens and
+players is saved in scenes (a tween's target by scene id), so a scene saved in the middle of a run and loaded
+again goes on with the same bits. `zig build test` replays a timeline with every track kind in a built
+world and in a saved and reloaded one and compares `StateHash`es; `zig build test-hero3d-anim` runs a door
+tween and a light timeline on a hero3d world.
+
+The curve sampler (`anim.curve`: `segment`, `span`, `shape`, `lerp`, `hermite`, `bezier`) is shared with the
+glTF animation sampler of `r3d`, which gives the same results as before it was moved there.
+
+Tweens made in code have no scene id, so a scene saves the tweens that came from a file and not the ones
+a game added while it ran. Paths in a loaded scene stay valid while its `LoadResult` lives.
 
 ## Scenes
 
@@ -3438,7 +3626,8 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-det` | Golden tables of `math.det`. Run it on each machine. |
 | `test-editor` | The editor document and its commands, without a window. |
 | `test-boids` | The boids grid. |
-| `test-hero3d` | hero3d self check, scene check, editor ids and autopilot determinism. |
+| `test-hero3d` | hero3d self check, scene check, editor ids, the tween and timeline check and autopilot determinism. |
+| `test-hero3d-anim` | A door tween and a light timeline on a hero3d world: events on their ticks, the same numbers with 0 and all workers. |
 | `test-hero3d-golden` | hero3d autopilot hashes against pinned values. |
 | `test-hero3d-render` | Point light shadows in screenshots. Needs a window and a GPU. |
 | `test-hero3d-shadow` | The sun's cascaded shadows and a spot light's shadow in screenshots: the ground in a plank's shadow is darker with shadows on than off, a patch beside it is not. Needs a window and a GPU. |

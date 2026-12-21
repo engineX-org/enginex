@@ -20,6 +20,36 @@ pub const DeriveInfo = struct {
     initDefault: *const fn ([]u8) void,
 };
 
+/// One line a component adds under its fields in the Inspector: `ok` false draws it as a problem.
+pub const Note = struct {
+    ok: bool = true,
+    len: u8 = 0,
+    text: [159]u8 = undefined,
+
+    pub fn message(n: *const Note) []const u8 {
+        return n.text[0..n.len];
+    }
+};
+
+/// The lines of `sceneNotes` of one component. Fixed size; lines past the end are dropped.
+pub const Notes = struct {
+    rows: [32]Note = undefined,
+    len: usize = 0,
+
+    pub fn all(n: *const Notes) []const Note {
+        return n.rows[0..n.len];
+    }
+
+    pub fn add(n: *Notes, ok: bool, comptime fmt: []const u8, args: anytype) void {
+        if (n.len == n.rows.len) return;
+        const row = &n.rows[n.len];
+        const s = std.fmt.bufPrint(&row.text, fmt, args) catch row.text[0..row.text.len];
+        row.ok = ok;
+        row.len = @intCast(s.len);
+        n.len += 1;
+    }
+};
+
 /// What the engine knows about one registered type. All function pointers are generated.
 pub const Entry = struct {
     name: []const u8,
@@ -44,6 +74,9 @@ pub const Entry = struct {
     /// Compares one field (see `reflect.eqlPath`); null when `path` names no field.
     eqlField: *const fn (a: []const u8, b: []const u8, path: []const u8) ?bool,
     noteSpawned: *const fn (world: *ecs.World, e: ecs.Entity) void,
+    /// From `pub fn sceneNotes(self: *const T, world: *ecs.World, e: ecs.Entity, out: *Notes) void`: lines the
+    /// Inspector shows under the component's fields, from state the fields do not hold. Null without it.
+    notes: ?*const fn (world: *ecs.World, e: ecs.Entity, out: *Notes) void,
     add: *const fn (world: *ecs.World, e: ecs.Entity) void,
     remove: *const fn (world: *ecs.World, e: ecs.Entity) void,
 };
@@ -96,6 +129,10 @@ fn thunks(comptime T: type) type {
             if (@sizeOf(T) == 0) return path.len == 0;
             return reflect.eqlPath(T, @ptrCast(@alignCast(a.ptr)), @ptrCast(@alignCast(b.ptr)), path);
         }
+        fn notes(world: *ecs.World, e: ecs.Entity, out: *Notes) void {
+            const v = world.get(T, e) orelse return;
+            T.sceneNotes(v, world, e, out);
+        }
         fn noteSpawned(world: *ecs.World, e: ecs.Entity) void {
             world.noteSpawned(T, e);
         }
@@ -147,6 +184,7 @@ fn makeEntry(comptime T: type) Entry {
             .eql = th.eql,
             .eqlField = th.eqlField,
             .noteSpawned = th.noteSpawned,
+            .notes = if (@hasDecl(T, "sceneNotes")) th.notes else null,
             .add = th.add,
             .remove = th.remove,
         };
