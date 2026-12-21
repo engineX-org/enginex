@@ -7,7 +7,7 @@
 //!
 //!     const clip = try bake(arena, skeleton.rest, joints, duration, channels, .{});
 //!     clip.sample(pose, 0.4);                       // all animated joints
-//!     const root = clip.sampleJoint(0, 0.4);         // one joint, the same bits
+//!     const root = clip.sampleJoint(0, 0.4);         // one joint
 //!
 //! The bake picks the lowest rate of `bake_rates` at which the clip stays within `Tolerance` of the source
 //! keys and every step key is on a sample, and reports what it kept in `Clip.report`. The clip holds one
@@ -91,7 +91,6 @@ pub const Clip = struct {
     const Loc = struct { i: usize, u: f32 };
 
     fn locate(c: *const Clip, t: f32) Loc {
-        @setFloatMode(.strict);
         const tt = if (t >= 0) @min(t, c.header.duration) else 0;
         const f = tt * c.header.rate;
         const last: usize = c.header.samples - 2;
@@ -114,7 +113,7 @@ pub const Clip = struct {
 
     /// Writes the animated joints of the clip at `t` seconds (clamped to the clip) into `pose`.
     pub fn sample(c: *const Clip, pose: Pose, t: f32) void {
-        const K = kernel.Kern(Vec4, true);
+        const K = kernel.Kern(Vec4);
         const loc = c.locate(t);
         for (c.meta, 0..) |*m, k| {
             const p = c.pair(loc, k);
@@ -122,7 +121,7 @@ pub const Clip = struct {
         }
     }
 
-    /// The same as `sample` one joint at a time; it gives the same bits.
+    /// The same as `sample` one joint at a time; the two agree within rounding error.
     pub fn sampleScalar(c: *const Clip, pose: Pose, t: f32) void {
         const loc = c.locate(t);
         for (c.meta, 0..) |*m, k| {
@@ -132,7 +131,7 @@ pub const Clip = struct {
     }
 
     /// One joint at `t`, or null when the clip does not animate it. Root motion and sockets read this;
-    /// it is the same arithmetic as `sample`, lane by lane.
+    /// it is the arithmetic of `sample`, lane by lane.
     pub fn sampleJoint(c: *const Clip, joint: usize, t: f32) ?Pose.JointTrs {
         const k = c.lookup[joint / lanes];
         if (k == 255) return null;
@@ -156,7 +155,7 @@ pub const empty: Clip = .{
 };
 
 noinline fn groupLane(m: *const GroupMeta, a: *const Group, b: *const Group, ta: ?*const Group, tb: ?*const Group, mask: u8, u: f32, out: *Group, lane: usize) void {
-    kernel.Kern(f32, true).sampleGroup(m, a, b, ta, tb, mask, u, out, lane);
+    kernel.Kern(f32).sampleGroup(m, a, b, ta, tb, mask, u, out, lane);
 }
 
 fn rawDefault(path: Path) [4]f64 {

@@ -1,12 +1,8 @@
 //! The arithmetic of the skeletal sampler, written once for a whole group of four joints
-//! (`T = Vec4`) and for a single joint of a group (`T = f32`). Both give the same bits: every
-//! operation is an IEEE add, subtract, multiply, divide or square root in a fixed order, the
-//! trigonometry is `enginex.math.det`, and nothing is fused or reassociated.
-//!
-//! `exact = false` selects a faster variant (fused multiply-add and a tree-ordered dot product).
-//! The engine uses `exact = true` everywhere.
+//! (`T = Vec4`) and for a single joint of a group (`T = f32`). It runs in optimized float mode, so the
+//! compiler fuses multiply-adds where the target has them and may reorder sums. The two give results
+//! within rounding error of each other, not the same bits, and a result differs between CPUs.
 const std = @import("std");
-const det = @import("../det.zig");
 
 pub const lanes = 4;
 pub const Vec4 = @Vector(lanes, f32);
@@ -70,9 +66,9 @@ pub const GroupMeta = struct {
 };
 
 pub fn slerpLane(a: [4]f32, b: [4]f32, u: f32) [4]f32 {
-    @setFloatMode(.strict);
+    @setFloatMode(.optimized);
     var bb = b;
-    var d = ((a[0] * bb[0] + a[1] * bb[1]) + a[2] * bb[2]) + a[3] * bb[3];
+    var d = a[0] * bb[0] + a[1] * bb[1] + a[2] * bb[2] + a[3] * bb[3];
     if (d < 0) {
         for (&bb) |*x| x.* = -x.*;
         d = -d;
@@ -83,20 +79,20 @@ pub fn slerpLane(a: [4]f32, b: [4]f32, u: f32) [4]f32 {
             const m = (bb[k] - a[k]) * u;
             q[k] = m + a[k];
         }
-        const l2 = ((q[0] * q[0] + q[1] * q[1]) + q[2] * q[2]) + q[3] * q[3];
+        const l2 = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
         const inv = 1.0 / @sqrt(l2);
         return .{ q[0] * inv, q[1] * inv, q[2] * inv, q[3] * inv };
     }
-    const th = det.acos(@min(d, 1.0));
-    const sn = det.sin(th);
-    const wa = det.sin((1 - u) * th) / sn;
-    const wb = det.sin(u * th) / sn;
+    const th = std.math.acos(@min(d, 1.0));
+    const sn = @sin(th);
+    const wa = @sin((1 - u) * th) / sn;
+    const wb = @sin(u * th) / sn;
     var q: [4]f32 = undefined;
     for (0..4) |k| q[k] = a[k] * wa + bb[k] * wb;
     return q;
 }
 
-pub fn Kern(comptime T: type, comptime exact: bool) type {
+pub fn Kern(comptime T: type) type {
     const is_vec = T != f32;
     return struct {
         pub inline fn at(v: Vec4, lane: usize) T {
@@ -108,45 +104,28 @@ pub fn Kern(comptime T: type, comptime exact: bool) type {
         pub inline fn splat(x: f32) T {
             return if (is_vec) @splat(x) else x;
         }
-        inline fn mad(a: T, b: T, c: T) T {
-            if (exact) {
-                @setFloatMode(.strict);
-                const m = a * b;
-                return m + c;
-            }
-            return @mulAdd(T, a, b, c);
-        }
         inline fn dot4(a: [4]T, b: [4]T) T {
-            if (exact) {
-                @setFloatMode(.strict);
-                return ((a[0] * b[0] + a[1] * b[1]) + a[2] * b[2]) + a[3] * b[3];
-            }
-            return mad(a[1], b[1], a[0] * b[0]) + mad(a[3], b[3], a[2] * b[2]);
+            @setFloatMode(.optimized);
+            return a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
         }
         inline fn normalize(q: [4]T) [4]T {
+            @setFloatMode(.optimized);
             const inv = splat(1) / @sqrt(dot4(q, q));
             return .{ q[0] * inv, q[1] * inv, q[2] * inv, q[3] * inv };
         }
         inline fn lerp(a: T, b: T, u: T) T {
-            return mad(b - a, u, a);
+            @setFloatMode(.optimized);
+            return (b - a) * u + a;
         }
         inline fn hermCoef(u: T) [4]T {
-            if (exact) {
-                @setFloatMode(.strict);
-                const uu = u * u;
-                const uuu = uu * u;
-                return .{ splat(2) * uuu - splat(3) * uu + splat(1), uuu - splat(2) * uu + u, splat(-2) * uuu + splat(3) * uu, uuu - uu };
-            }
+            @setFloatMode(.optimized);
             const uu = u * u;
             const uuu = uu * u;
-            return .{ mad(splat(2), uuu, mad(splat(-3), uu, splat(1))), mad(splat(-2), uu, uuu) + u, mad(splat(-2), uuu, splat(3) * uu), uuu - uu };
+            return .{ splat(2) * uuu - splat(3) * uu + splat(1), uuu - splat(2) * uu + u, splat(-2) * uuu + splat(3) * uu, uuu - uu };
         }
         inline fn herm(p0: T, m0: T, p1: T, m1: T, h: [4]T) T {
-            if (exact) {
-                @setFloatMode(.strict);
-                return ((p0 * h[0] + m0 * h[1]) + p1 * h[2]) + m1 * h[3];
-            }
-            return mad(m1, h[3], mad(p1, h[2], mad(m0, h[1], p0 * h[0])));
+            @setFloatMode(.optimized);
+            return p0 * h[0] + m0 * h[1] + p1 * h[2] + m1 * h[3];
         }
         inline fn load4(g: [4]Vec4, lane: usize) [4]T {
             return .{ at(g[0], lane), at(g[1], lane), at(g[2], lane), at(g[3], lane) };

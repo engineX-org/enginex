@@ -2330,9 +2330,12 @@ without the mesh.
 ### Skeletal animation
 
 `r3d.Animator` plays the clips of a skinned model (`play`, `playLoop`, `playOnce`, crossfades, root motion). The
-sampler works on poses in structure-of-arrays form, four joints per group, and everything on its path is exact:
-no fused multiply-add, a fixed order of operations and `enginex.math.det` for trigonometry, so a pose, a root
-motion delta or a socket matrix has the same bits on every CPU and in every build mode.
+sampler works on poses in structure-of-arrays form, four joints per group, and runs one fast path: the kernels
+use optimized float mode, so the compiler fuses multiply-adds where the CPU has them and may reorder sums, and the
+trigonometry is `std.math`. A pose, a palette, a root motion delta or a socket matrix is deterministic on one machine
+and one binary, and is not bit-identical across CPUs. The pose and palette are presentation and stay out of the
+hero3d state hash. A lockstep game that runs on different CPUs should not drive gameplay from root motion or a
+socket. Scalar and SIMD results agree within 1e-6 for poses and 1e-5 for palettes on hero and wolf.
 
 - At load each glTF clip is baked into a uniformly sampled clip (`src/anim/clip.zig`). The bake takes the lowest of
   24, 30, 48, 60, 90, 120 and 240 samples per second at which the clip stays within 1e-4 of the keys (a translation or
@@ -3734,8 +3737,9 @@ Compare the columns of the first differing line to see which subsystem went firs
 `hero3d --autopilot-check` prints `hash=` (hero and wolf positions) and `state=` (every subsystem on every tick). It
 checks that two runs and every worker count agree. `--expect-hash=0x..` and `--expect-state=0x..` fail the run when
 this machine gives other values. For the assets in `examples/hero3d/assets`, seed 1, 1500 ticks, the values are
-`hash=0x6b55618dbef1825c state=0x91918a71770a9147`. For seed 7 they are `hash=0x8b36d04b361fef18
-state=0x4a70c740de8d8b1e`. `zig build hero3d-hash` prints both lines. Run it on each machine and compare.
+`hash=0x6b55618dbef1825c state=0x3040bf9e75abf61c`. For seed 7 they are `hash=0x8b36d04b361fef18
+state=0x04baf698e0015825`. The animation column of the state hash covers the playback state of each animator and
+leaves out its palette and root delta. `zig build hero3d-hash` prints both lines. Run it on each machine and compare.
 `zig build test-hero3d-golden` checks the pinned values. Debug and ReleaseFast builds give the same values.
 
 ### Determinism tests

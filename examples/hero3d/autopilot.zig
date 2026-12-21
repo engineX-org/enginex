@@ -172,10 +172,10 @@ pub const Autopilot = struct {
                 hw.update(wt);
                 hw.update(wb.velocity);
                 hw.update(wcs);
-                ha.update(wan);
+                hashAnimator(&ha, wan);
             }
         }
-        ha.update(wd.get(e.r3d.Animator, sim.hero).?.*);
+        hashAnimator(&ha, wd.get(e.r3d.Animator, sim.hero).?.*);
         var hcam: StateHash = .{};
         hcam.update(wd.get(tr.Transform3D, sim.orbit_cam).?.*);
         hcam.update(wd.get(e.r3d.camera3d.ThirdPersonOrbit, sim.orbit_cam).?.*);
@@ -190,6 +190,21 @@ pub const Autopilot = struct {
         const parts = [_]u64{ hc.final(), hh.final(), hw.final(), hcam.final(), ha.final(), hcr.final() };
         ap.state_hash.update(parts);
         if (w_opt) |w| w.print("{d} {x:0>16} {x:0>16} {x:0>16} {x:0>16} {x:0>16} {x:0>16}\n", .{ ap.ticks, parts[0], parts[1], parts[2], parts[3], parts[4], parts[5] }) catch {};
+    }
+
+    fn hashAnimator(h: *StateHash, an: e.r3d.Animator) void {
+        h.update(an.speed);
+        h.update(an.paused);
+        h.update(an.root_motion);
+        h.update(an.cur);
+        h.update(an.prev);
+        h.update(an.fade_t);
+        h.update(an.fade_dur);
+        h.update(an.request);
+        h.update(an.request_len);
+        h.update(an.request_fade);
+        h.update(an.request_loop);
+        h.update(an.started);
     }
 
     pub fn digest(ap: *Autopilot) u64 {

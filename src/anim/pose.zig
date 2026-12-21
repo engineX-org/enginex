@@ -12,8 +12,8 @@
 //!     skeleton.palette(a, &palette_rows);              // one 3x4 matrix per joint
 //!
 //! A scratch pose lives in a `PoseArena` on the stack of the code that evaluates one entity; only the
-//! palette that comes out is kept, in the frame's palette buffer. All arithmetic is exact: the same
-//! bits on every CPU, with no fused multiply-add.
+//! palette that comes out is kept, in the frame's palette buffer. The arithmetic runs in optimized float
+//! mode: it is deterministic on one machine and binary, and not bit-identical across CPUs.
 const std = @import("std");
 pub const kernel = @import("kernel.zig");
 
@@ -31,8 +31,8 @@ pub fn groupsFor(joints: usize) usize {
     return (joints + lanes - 1) / lanes;
 }
 
-const K = kernel.Kern(Vec4, true);
-const KS = kernel.Kern(f32, true);
+const K = kernel.Kern(Vec4);
+const KS = kernel.Kern(f32);
 
 pub const Pose = struct {
     groups: []Group,
@@ -46,7 +46,7 @@ pub const Pose = struct {
         for (out.groups, a.groups, b.groups) |*o, *x, *y| K.blendGroup(x, y, w, o, 0);
     }
 
-    /// The same as `blend` one joint at a time; it gives the same bits.
+    /// The same as `blend` one joint at a time; the two agree within rounding error.
     pub fn blendScalar(out: Pose, a: Pose, b: Pose, w: f32) void {
         for (out.groups, a.groups, b.groups) |*o, *x, *y| {
             for (0..lanes) |l| blendLane(x, y, w, o, l);
@@ -123,7 +123,7 @@ pub const Skeleton = struct {
     };
 
     /// The world matrix of `joint` in model space, from the local poses of the joint and its ancestors.
-    /// It is the same arithmetic as `palette`, so a socket reads the bits the skin does.
+    /// It is the arithmetic of `palette`, so a socket matches the skin within rounding error.
     pub fn jointWorld(sk: *const Skeleton, pose: Pose, joint: usize) Rows {
         var chain: [max_joints]u16 = undefined;
         var n: usize = 0;
@@ -149,7 +149,7 @@ pub const Skeleton = struct {
         sk.paletteImpl(true, pose, out);
     }
 
-    /// The same as `palette` one joint at a time; it gives the same bits.
+    /// The same as `palette` one joint at a time; the two agree within rounding error.
     pub fn paletteScalar(sk: *const Skeleton, pose: Pose, out: []Rows) void {
         sk.paletteImpl(false, pose, out);
     }
@@ -214,7 +214,7 @@ inline fn laneArr3(v: [3]Vec4, l: usize) [3]f32 {
 
 /// The 3x4 matrix of translate * rotate * scale, rows of four, for one joint (`T = f32`) or four (`T = Vec4`).
 pub fn composeRows(comptime T: type, r: [4]T, t: [3]T, s: [3]T) [12]T {
-    @setFloatMode(.strict);
+    @setFloatMode(.optimized);
     const one: T = if (T == f32) 1 else @splat(1);
     const two: T = if (T == f32) 2 else @splat(2);
     const xx = r[0] * r[0];
@@ -233,13 +233,13 @@ pub fn composeRows(comptime T: type, r: [4]T, t: [3]T, s: [3]T) [12]T {
     };
 }
 
-/// `a * b` for 3x4 affine matrices; the rounding order is fixed, so one joint and four joints at a time agree.
+/// `a * b` for 3x4 affine matrices.
 pub fn mulRows(comptime T: type, a: [12]T, b: [12]T) [12]T {
-    @setFloatMode(.strict);
+    @setFloatMode(.optimized);
     var c: [12]T = undefined;
     inline for (0..3) |i| {
         inline for (0..4) |j| {
-            const v = (a[i * 4] * b[j] + a[i * 4 + 1] * b[4 + j]) + a[i * 4 + 2] * b[8 + j];
+            const v = a[i * 4] * b[j] + a[i * 4 + 1] * b[4 + j] + a[i * 4 + 2] * b[8 + j];
             c[i * 4 + j] = if (j == 3) v + a[i * 4 + 3] else v;
         }
     }

@@ -15,6 +15,14 @@ fn rawCh(joint: u16, path: clip_mod.Path, interp: clip_mod.Interp, times: []cons
     return .{ .joint = joint, .path = path, .interp = interp, .times = times, .values = values };
 }
 
+pub const pose_tol: f32 = 1e-5;
+pub const palette_tol: f32 = 1e-4;
+
+pub fn expectClose(want: []const f32, got: []const f32, tol: f32) !void {
+    try testing.expectEqual(want.len, got.len);
+    for (want, got) |w, g| try testing.expectApproxEqAbs(w, g, tol);
+}
+
 fn expectJoint(want: [4]f64, got: []const f32, tol: f64) !void {
     for (got, 0..) |g, k| try testing.expectApproxEqAbs(want[k], @as(f64, g), tol);
 }
@@ -102,7 +110,7 @@ test "anim: keys off the sample grid raise the rate, and a duration off the grid
     try testing.expect(bad.report.max_vec > 1e-4);
 }
 
-test "anim: scalar and SIMD sampling and palettes give the same bits" {
+test "anim: scalar and SIMD sampling and palettes agree within 1e-5 (poses) and 1e-4 (palettes)" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
     const a = arena_state.allocator();
@@ -163,13 +171,13 @@ test "anim: scalar and SIMD sampling and palettes give the same bits" {
         @memcpy(p2.groups, sk.rest);
         clip.sample(p1, t);
         clip.sampleScalar(p2, t);
-        for (p1.groups, p2.groups) |*x, *y| try testing.expectEqualSlices(f32, &x.toFloats(), &y.toFloats());
+        for (p1.groups, p2.groups) |*x, *y| try expectClose(&x.toFloats(), &y.toFloats(), pose_tol);
         sk.palette(p1, &pa);
         sk.paletteScalar(p2, &pb);
-        try testing.expectEqualSlices(u8, std.mem.sliceAsBytes(&pa), std.mem.sliceAsBytes(&pb));
+        try expectClose(std.mem.bytesAsSlice(f32, std.mem.sliceAsBytes(&pa)), std.mem.bytesAsSlice(f32, std.mem.sliceAsBytes(&pb)), palette_tol);
         const w = sk.jointWorld(p1, 9);
         const viaworld = pose_mod.mulRows(f32, w, ibm[9]);
-        try testing.expectEqualSlices(u8, std.mem.sliceAsBytes(&viaworld), std.mem.sliceAsBytes(&pa[9]));
+        try expectClose(&viaworld, &pa[9], palette_tol);
     }
 }
 
@@ -192,7 +200,7 @@ test "anim: blending two poses is the short way round and exact at the ends" {
     b.setJoint(1, jb);
     Pose.blend(o, a, b, 0.5);
     Pose.blendScalar(o2, a, b, 0.5);
-    try testing.expectEqualSlices(f32, &o.groups[0].toFloats(), &o2.groups[0].toFloats());
+    try expectClose(&o.groups[0].toFloats(), &o2.groups[0].toFloats(), pose_tol);
     const half = o.joint(0);
     const want_th: f32 = th / 2.0;
     try testing.expectApproxEqAbs(@sin(want_th), half.r[1], 1e-6);
@@ -249,30 +257,6 @@ test "anim: the clip format is versioned and decoders refuse what they do not kn
     junk[0] = 'X';
     try testing.expectError(error.BadMagic, clip_mod.decode(a, junk));
     try testing.expectError(error.Truncated, clip_mod.decode(a, bytes[0 .. bytes.len - 5]));
-}
-
-test "anim: the fast kernel variant stays within 1e-5 of the exact one" {
-    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena_state.deinit();
-    const a = arena_state.allocator();
-    const rest = restGroups(1);
-    const times = [_]f32{ 0, 0.5, 1 };
-    const vals = [_]f32{ 0, 0, 0, 1, 0, 0.3, 0, 0.95, 0, 0.6, 0, 0.8 };
-    const tv = [_]f32{ 0, 0, 0, 1, 2, 3, 2, 1, 0 };
-    const chans = [_]clip_mod.RawChannel{
-        rawCh(0, .rotation, .linear, &times, &vals),
-        rawCh(1, .translation, .linear, &times, &tv),
-    };
-    const clip = try clip_mod.bake(a, &rest, 2, 1, &chans, .{});
-    const Fast = kernel.Kern(kernel.Vec4, false);
-    const Exact = kernel.Kern(kernel.Vec4, true);
-    var out_f: Group = undefined;
-    var out_e: Group = undefined;
-    for ([_]f32{ 0.1, 0.45, 0.77 }) |u| {
-        Fast.sampleGroup(&clip.meta[0], &clip.samples[0], &clip.samples[1], null, null, 0, u, &out_f, 0);
-        Exact.sampleGroup(&clip.meta[0], &clip.samples[0], &clip.samples[1], null, null, 0, u, &out_e, 0);
-        for (out_f.toFloats(), out_e.toFloats()) |x, y| try testing.expectApproxEqAbs(y, x, 1e-5);
-    }
 }
 
 test "anim: palette of a chain of translated joints, with a transform between two joints" {

@@ -12,11 +12,13 @@
 //! Root motion is off by default: the horizontal translation of the root joint is locked to its
 //! value at the start of the clip, so a run cycle stays in place. `.extract` leaves the pose as
 //! authored and reports the root's horizontal movement of the last update in
-//! `Animator.root_delta` (model space), `.apply` also moves the entity's `Transform3D`.
+//! `Animator.root_delta` (model space), `.apply` also moves the entity's `Transform3D`. The delta is not
+//! bit-identical across CPUs, so a lockstep game should not drive gameplay from it.
 //!
 //! Poses and palettes. A model's clips are baked at load into uniformly sampled clips (`anim/clip.zig`);
 //! `update` samples them into scratch poses (`anim/pose.zig`) and writes the palette of the entity into
-//! `Animator.palette`. Everything on this path is exact arithmetic, the same bits on every CPU.
+//! `Animator.palette`. The sampler runs in optimized float mode: the palette, `root_delta` and sockets are
+//! deterministic on one machine and binary, and not bit-identical across CPUs.
 const std = @import("std");
 const ecs = @import("../ecs/ecs.zig");
 const m3 = @import("../math3d.zig");
@@ -425,13 +427,12 @@ test "anim: baked clips match the glTF keys in double precision on hero and wolf
     }
 }
 
-test "anim: scalar and SIMD poses and palettes have the same bits on every clip, pinned by hash" {
-    const pinned = [_]struct { name: []const u8, hash: u64 }{
-        .{ .name = "hero.glb", .hash = 0x72184c8ad057481b },
-        .{ .name = "wolf.glb", .hash = 0x19fdcf3708ffd335 },
-    };
-    for (pinned) |pin| {
-        var md = loadAsset(pin.name, false) orelse return error.SkipZigTest;
+const simd_pose_tol: f32 = 1e-6;
+const simd_palette_tol: f32 = 1e-5;
+
+test "anim: scalar and SIMD poses and palettes agree within 1e-6 and 1e-5 on every clip of hero and wolf" {
+    for ([_][]const u8{ "hero.glb", "wolf.glb" }) |name| {
+        var md = loadAsset(name, false) orelse return error.SkipZigTest;
         defer md.deinit();
         const sk = &md.skeleton.?;
         var arena: pose_mod.PoseArena = undefined;
@@ -440,7 +441,8 @@ test "anim: scalar and SIMD poses and palettes have the same bits on every clip,
         const scalar = arena.pose(sk);
         var pal_a: [max_joints]Rows = undefined;
         var pal_b: [max_joints]Rows = undefined;
-        var hasher = std.hash.Wyhash.init(0);
+        var worst_pose: f32 = 0;
+        var worst_palette: f32 = 0;
         for (md.clips) |*clip| {
             var k: usize = 0;
             while (k < 211) : (k += 1) {
@@ -449,14 +451,18 @@ test "anim: scalar and SIMD poses and palettes have the same bits on every clip,
                 @memcpy(scalar.groups, sk.rest);
                 clip.baked.sample(simd, t);
                 clip.baked.sampleScalar(scalar, t);
-                for (simd.groups, scalar.groups) |*x, *y| try testing.expectEqualSlices(f32, &x.toFloats(), &y.toFloats());
+                for (simd.groups, scalar.groups) |*x, *y| {
+                    for (x.toFloats(), y.toFloats()) |u, v| worst_pose = @max(worst_pose, @abs(u - v));
+                }
                 sk.palette(simd, pal_a[0..sk.joints]);
                 sk.paletteScalar(scalar, pal_b[0..sk.joints]);
-                try testing.expectEqualSlices(u8, std.mem.sliceAsBytes(pal_a[0..sk.joints]), std.mem.sliceAsBytes(pal_b[0..sk.joints]));
-                for (simd.groups) |*g| hasher.update(std.mem.sliceAsBytes(&g.toFloats()));
-                hasher.update(std.mem.sliceAsBytes(pal_a[0..sk.joints]));
+                for (pal_a[0..sk.joints], pal_b[0..sk.joints]) |ra, rb| {
+                    for (ra, rb) |u, v| worst_palette = @max(worst_palette, @abs(u - v));
+                }
             }
         }
-        try testing.expectEqual(pin.hash, hasher.final());
+        std.debug.print("{s}: worst scalar vs SIMD pose {e}, palette {e}\n", .{ name, worst_pose, worst_palette });
+        try testing.expect(worst_pose <= simd_pose_tol);
+        try testing.expect(worst_palette <= simd_palette_tol);
     }
 }
