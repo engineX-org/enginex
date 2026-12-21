@@ -60,11 +60,20 @@
       });
       # `nix develop`: the pinned Zig (0.17.1) and pkg-config on every host. On Linux hosts it also
       # brings the X11, GL and PulseAudio development files sokol needs, so native builds link.
+      # On macOS the shell has no C compiler wrapper and unsets NIX_CFLAGS_COMPILE and NIX_LDFLAGS:
+      # Zig skips its macOS SDK lookup when either is set, and then cannot find Metal, AppKit and the
+      # other frameworks sokol links.
       devShells = forHosts (host:
-        let pkgs = nixpkgs.legacyPackages.${host}; in {
-          default = pkgs.mkShell {
+        let
+          pkgs = nixpkgs.legacyPackages.${host};
+          mkShell = if pkgs.stdenv.hostPlatform.isDarwin then pkgs.mkShellNoCC else pkgs.mkShell;
+        in {
+          default = mkShell {
             packages = [ pkgs.zig_0_17 pkgs.pkg-config ]
               ++ pkgs.lib.optionals pkgs.stdenv.isLinux (sysrootPkgs pkgs ++ [ pkgs.vulkan-tools pkgs.vulkan-validation-layers ]);
+            shellHook = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isDarwin ''
+              unset NIX_CFLAGS_COMPILE NIX_LDFLAGS
+            '';
           };
         });
     };
