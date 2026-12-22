@@ -22,6 +22,8 @@
 //!   zig build hero3d -- --headless --selftest            (extraction, animation, first-frame and scene save and reload checks)
 //!   zig build hero3d -- --headless --anim-check          (a door tween and a light timeline: events on their ticks, the same numbers with 0 and all workers)
 //!   zig build hero3d -- --headless --animgraph-check     (an animation graph on the hero's model: states, weights, events, masked layer, hash across workers and a reload)
+//!   zig build hero3d -- --headless --nav-check           (the committed hero3d.navmesh is what a fresh bake of the level makes; the wolf reaches a hero behind a wall by its path where a straight chase cannot)
+//!   zig build hero3d-nav-bake                            (bakes the level to examples/hero3d/assets/hero3d.navmesh; `--headless --nav-bake[=<file>]` does the same)
 //!   zig build hero3d -- [--anim-lod-off] [--no-anim-rate] [--no-anim-share] [--no-anim-skip-hidden] [--anim-lod-hold] [--anim-budget=<n>]   (animation level of detail is on; these turn parts of it off or add a budget. The autopilot hashes do not change. The headless autopilot builds no frames, so skipping hidden entities skips nothing there)
 //!   zig build hero3d -- --headless --animlod-check        (a crowd of the hero: update rate LOD, budget, shared poses, hidden entities; no pop, same hashes with the features on)
 //!   zig build -Doptimize=ReleaseFast hero3d -- --animlod-bench=5000 [--animlod-only=<name>] [--animlod-workers=<n|all>]   (animation time of 5000 characters with the features off and on, for 0, 1, 2, 4, 8 and all workers)
@@ -1325,6 +1327,14 @@ pub fn main(init_: std.process.Init) !void {
     if (hasFlag(args, "animgraph-check")) {
         gfx.headless = true;
         std.process.exit(@import("animgraph_check.zig").run(e.fileio.alloc));
+    }
+    if (hasFlag(args, "nav-check")) {
+        gfx.headless = true;
+        std.process.exit(@import("nav_check.zig").run(e.fileio.alloc));
+    }
+    if (hasFlag(args, "nav-bake") or argValue(args, "nav-bake") != null) {
+        gfx.headless = true;
+        std.process.exit(@import("nav_check.zig").bake(e.fileio.alloc, argValue(args, "nav-bake")));
     }
     opt_spin = hasFlag(args, "spin");
     opt_walk = hasFlag(args, "walk");

@@ -121,7 +121,11 @@ pub const Stats = struct {
     ticks: u32 = 0,
 };
 
-pub const scene_types = r3d.components.scene_components ++ .{ tr.ChildOf, p3.Body3D, p3.CharacterState3D, Collider, ModelCollider, Hero, Wolf, Crystal } ++ e.anim.components;
+pub const Tuning = struct {
+    wolf_nav: bool = true,
+};
+
+pub const scene_types = r3d.components.scene_components ++ .{ tr.ChildOf, p3.Body3D, p3.CharacterState3D, Collider, ModelCollider, Hero, Wolf, Crystal } ++ e.nav.components ++ e.anim.components;
 
 // ------------------------------------------------------------------------------ helpers
 
@@ -347,6 +351,15 @@ fn enterWolf(wf: *Wolf, st: WolfState) void {
     wf.dealt = false;
 }
 
+fn chaseDir(use_nav: bool, na: *const e.nav.NavAgent, straight: Vec3) Vec3 {
+    if (!use_nav) return straight;
+    return switch (na.state) {
+        .moving => flat(na.desired_velocity).normalized(),
+        .idle => straight,
+        .arrived, .blocked => Vec3.zero,
+    };
+}
+
 fn wolfSystem(w: *ecs.World) void {
     const dt = w.dt;
     const hero = heroOf(w) orelse return;
@@ -355,15 +368,17 @@ fn wolfSystem(w: *ecs.World) void {
     // The hero's sword swing of this tick, in front of the hero.
     const swing = hh.hit_pending;
     const hfwd = forwardOf(hh.heading);
-    var it = w.query(.{ *Wolf, *tr.Transform3D, *p3.Body3D, *p3.CharacterState3D, *r3d.Animator, *r3d.MeshRenderer }).chunks();
+    const use_nav = w.resource(Tuning).?.wolf_nav and e.nav.ready(w);
+    var it = w.query(.{ *Wolf, *tr.Transform3D, *p3.Body3D, *p3.CharacterState3D, *r3d.Animator, *r3d.MeshRenderer, *e.nav.NavAgent }).chunks();
     while (it.next()) |ch| {
-        for (ch.entities(), ch.slice(Wolf), ch.slice(tr.Transform3D), ch.slice(p3.Body3D), ch.slice(p3.CharacterState3D), ch.slice(r3d.Animator), ch.slice(r3d.MeshRenderer)) |ent, *wf, *t, *b, *cs, *an, *mr| {
+        for (ch.entities(), ch.slice(Wolf), ch.slice(tr.Transform3D), ch.slice(p3.Body3D), ch.slice(p3.CharacterState3D), ch.slice(r3d.Animator), ch.slice(r3d.MeshRenderer), ch.slice(e.nav.NavAgent)) |ent, *wf, *t, *b, *cs, *an, *mr, *na| {
             if (!wf.homed) {
                 wf.homed = true;
                 wf.home = t.pos;
                 wf.hp = wf.max_hp;
                 wf.heading = 2 * m.det.atan2(t.rot.y, t.rot.w);
             }
+            if (wf.state != .chase and na.active) na.stop();
             wf.state_t += dt;
             wf.cooldown = @max(0, wf.cooldown - dt);
             const to_hero = flat(hp.sub(t.pos));
@@ -412,7 +427,8 @@ fn wolfSystem(w: *ecs.World) void {
                     if (dist < wf.sight and hh.hp > 0) enterWolf(wf, .chase);
                 },
                 .chase => {
-                    want = if (dist > 0.9) dir else Vec3.zero;
+                    na.setTargetEntity(hero.e);
+                    want = if (dist > 0.9) chaseDir(use_nav, na, dir) else Vec3.zero;
                     speed_cap = wf.chase_speed;
                     if (dist > wf.lose or hh.hp == 0) enterWolf(wf, .patrol);
                     if (wf.cooldown == 0) {
@@ -522,6 +538,7 @@ pub const Options = struct {
     scene_text: ?[:0]const u8 = null,
     /// The editor builds the scene from any text, so a scene without the hero or the cameras loads.
     editor: bool = false,
+    wolf_nav: bool = true,
 };
 
 /// The registry outlives every `Sim`: the editor keeps a pointer to it across scene rebuilds.
@@ -591,6 +608,8 @@ pub const Sim = struct {
         e.anim.install(w, .{ .registry = sharedRegistry(), .source = s.anim_layered.source() });
         w.insertResource(Controls{});
         w.insertResource(Stats{});
+        w.insertResource(Tuning{ .wolf_nav = opt.wolf_nav });
+        e.nav.install(w);
         w.addSystem(.update, heroSystem);
         w.addSystem(.update, wolfSystem);
         w.addSystem(.update, crystalSystem);

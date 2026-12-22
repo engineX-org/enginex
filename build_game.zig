@@ -9,6 +9,7 @@ const std = @import("std");
 const sokol = @import("sokol");
 const build_jolt = @import("build_jolt.zig");
 const build_meshopt = @import("build_meshopt.zig");
+const build_recast = @import("build_recast.zig");
 const smaa_scan = @import("build_smaa_scan.zig");
 
 const Build = std.Build;
@@ -537,7 +538,23 @@ fn addThreeD(b: *Build, eb: *Build, sh: *Flags, c: Config, mod: *Build.Module) v
     mod.addImport("cgltf", gltf_c.createModule());
     mod.addCSourceFile(.{ .file = eb.path("third_party/cgltf.c"), .flags = &.{ "-O2", "-fno-sanitize=undefined" } });
     mod.linkLibrary(build_meshopt.add(b, eb, .{ .target = c.target, .optimize = c.optimize }));
+    addNav(b, eb, mod, c);
     addFsr2(b, eb, sh, mod);
+}
+
+fn addNav(b: *Build, eb: *Build, mod: *Build.Module, c: Config) void {
+    const recast = build_recast.add(b, eb, .{ .target = c.target, .optimize = c.optimize });
+    mod.linkLibrary(recast.lib);
+    mod.link_libcpp = true;
+    for (recast.include) |inc| mod.addIncludePath(inc);
+    mod.addCSourceFile(.{ .file = eb.path("src/nav/shim.cpp"), .flags = build_recast.compile_flags });
+    mod.addIncludePath(eb.path("src/nav"));
+    const shim_c = b.addTranslateC(.{
+        .root_source_file = eb.path("src/nav/shim.h"),
+        .target = c.target,
+        .optimize = c.optimize,
+    });
+    mod.addImport("nav_shim", shim_c.createModule());
 }
 
 const fsr2_passes = [_][]const u8{ "reconstruct_previous_depth", "depth_clip", "lock", "accumulate", "rcas", "compute_luminance_pyramid" };
