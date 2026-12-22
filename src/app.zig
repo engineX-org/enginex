@@ -2,6 +2,7 @@
 //! Engine.time_scale scales the tick delta but not the tick rate.
 //!
 //! Headless mode runs the same ticks with no window, audio or GPU, as fast as possible.
+//! Offscreen mode runs lockstep frames on the GPU with no window and no display server.
 const std = @import("std");
 const sokol = @import("sokol");
 const sapp = sokol.app;
@@ -15,6 +16,7 @@ const prof = @import("profiler.zig");
 const builtin = @import("builtin");
 const startup = @import("startup.zig");
 const debug = @import("debug.zig");
+const paths = @import("platform/paths.zig");
 
 pub const TICK: f64 = 1.0 / 60.0;
 
@@ -45,6 +47,12 @@ pub const Config = struct {
     /// pixels. false asks for one pixel per point (a 3D app that sizes its own framebuffer).
     high_dpi: bool = true,
     headless: bool = false,
+    /// Render on the GPU with no window and no display server: the engine makes the device itself
+    /// (Metal on macOS, Vulkan on Linux), draws every frame into an image of `shot_size` (default
+    /// `width` x `height`), and screenshots read that image. The run is lockstep, takes no input and
+    /// plays no sound. Also on when the environment variable ENGINEX_OFFSCREEN is 1. A build or a game
+    /// that cannot do it (OpenGL, Direct3D 11, an editor) prints why and opens a window instead.
+    offscreen: bool = false,
     audio: bool = true,
     bench: ?Bench = null,
     /// Deterministic frames for screenshot runs: every rendered frame runs exactly one tick, the
@@ -158,11 +166,11 @@ fn benchFrameDone() bool {
 pub fn requestQuit(code: u8) void {
     exit_code = code;
     quit_requested = true;
-    if (!cfg.headless) sapp.requestQuit();
+    if (!cfg.headless and !cfg.offscreen) sapp.requestQuit();
 }
 
 pub fn setFullscreen(on: bool) void {
-    if (cfg.headless or on == sapp.isFullscreen()) return;
+    if (cfg.headless or cfg.offscreen or on == sapp.isFullscreen()) return;
     sapp.toggleFullscreen();
 }
 
@@ -174,7 +182,7 @@ extern "c" fn XFlush(display: ?*const anyopaque) c_int;
 /// request on a 2x desktop is a 3200 x 1800 framebuffer (four times the pixels, and a benchmark at a
 /// resolution nobody asked for). An app that asked for one pixel per point gets its size back here.
 fn undoX11Scale() void {
-    if (builtin.os.tag != .linux or cfg.high_dpi or sapp.dpiScale() < 1.01) return;
+    if (builtin.os.tag != .linux or cfg.offscreen or cfg.high_dpi or sapp.dpiScale() < 1.01) return;
     const display = sapp.x11GetDisplay() orelse return;
     const window: usize = @intFromPtr(sapp.x11GetWindow() orelse return);
     _ = XResizeWindow(display, window, @intCast(cfg.width), @intCast(cfg.height));
@@ -198,7 +206,7 @@ extern fn gpu_frame_driver_start(window: ?*const anyopaque) void;
 
 fn initCb() callconv(.c) void {
     undoX11Scale();
-    if (builtin.os.tag == .macos and cfg.unthrottled and !cfg.vsync) gpu_frame_driver_start(sapp.macosGetWindow());
+    if (builtin.os.tag == .macos and !cfg.offscreen and cfg.unthrottled and !cfg.vsync) gpu_frame_driver_start(sapp.macosGetWindow());
     gfx.hot_reload = gfx.hot_reload and !cfg.lockstep;
     input.live = cfg.live_input orelse !cfg.lockstep;
     startup.begin("window to init_cb").endAt(run_start);
@@ -206,8 +214,8 @@ fn initCb() callconv(.c) void {
     gfx.init(cfg.render_graph);
     if (cfg.shot_size) |sz| gfx.setFixedSize(sz[0], sz[1]);
     m_gfx.end();
-    audio.init(cfg.audio);
-    input.gamepad.init(true);
+    audio.init(cfg.audio and !cfg.offscreen);
+    input.gamepad.init(!cfg.offscreen);
     const m_game = startup.begin("game.init");
     game.init(game.ctx);
     m_game.end();
@@ -280,7 +288,10 @@ fn frameCb() callconv(.c) void {
     zf.end();
     sampleMem();
     prof.frameEnd();
-    if (benchFrameDone()) sapp.requestQuit();
+    if (benchFrameDone()) {
+        quit_requested = true;
+        if (!cfg.offscreen) sapp.requestQuit();
+    }
 }
 
 fn eventCb(ev: [*c]const sapp.Event) callconv(.c) void {
@@ -305,6 +316,49 @@ fn cleanupCb() callconv(.c) void {
     sokol.gfx.shutdown();
     // sokol_app does not return from `sapp.run` on macOS, so a failing exit code has to leave here.
     if (exit_code != 0) std.process.exit(exit_code);
+}
+
+extern fn objc_autoreleasePoolPush() ?*anyopaque;
+extern fn objc_autoreleasePoolPop(pool: ?*anyopaque) void;
+
+fn offscreenWanted(c: Config) bool {
+    const penv: paths.ProcessEnv = .{};
+    const env = penv.get("ENGINEX_OFFSCREEN");
+    if (!c.offscreen and !(env != null and std.mem.eql(u8, env.?, "1"))) return false;
+    if (c.headless) return false;
+    const why: ?[]const u8 = if (!gfx.offscreenSupported())
+        "this build's graphics backend needs a window (offscreen runs support Metal and Vulkan)"
+    else if (editor_hooks != null)
+        "the editor draws into a window"
+    else
+        null;
+    if (why) |w| {
+        std.debug.print("app: not rendering offscreen, {s}; opening a window\n", .{w});
+        return false;
+    }
+    return true;
+}
+
+/// The frames of an offscreen run: the callbacks sokol_app would call, driven in a loop with no
+/// window. Every frame runs in an autorelease pool on macOS, which sokol_app provides in a window.
+fn runOffscreen() u8 {
+    cfg.offscreen = true;
+    cfg.lockstep = true;
+    const size = cfg.shot_size orelse .{ cfg.width, cfg.height };
+    cfg.shot_size = size;
+    gfx.offscreen = true;
+    const pool = if (builtin.os.tag == .macos) objc_autoreleasePoolPush() else null;
+    if (!gfx.createOffscreenDevice(size[0], size[1])) return 1;
+    initCb();
+    if (builtin.os.tag == .macos) objc_autoreleasePoolPop(pool);
+    while (!quit_requested) {
+        const frame_pool = if (builtin.os.tag == .macos) objc_autoreleasePoolPush() else null;
+        frameCb();
+        if (builtin.os.tag == .macos) objc_autoreleasePoolPop(frame_pool);
+    }
+    cleanupCb();
+    gfx.destroyOffscreenDevice();
+    return exit_code;
 }
 
 pub fn run(g: Game, c: Config) u8 {
@@ -344,6 +398,7 @@ pub fn run(g: Game, c: Config) u8 {
         game.shutdown(game.ctx);
         return exit_code;
     }
+    if (offscreenWanted(c)) return runOffscreen();
     // sokol_app cannot ask GLX for swap interval 0; Mesa honours this variable when the context is made.
     if (builtin.os.tag == .linux and !c.vsync) _ = setenv("vblank_mode", "0", 1);
     sapp.run(.{

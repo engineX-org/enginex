@@ -568,7 +568,11 @@ fn createEngineModule(b: *Build, eb: *Build, sh: *Flags, c: Config) *Build.Modul
         // headers, so cross checks without a sysroot use the stub.
         const linux = tos == .linux;
         const timer_file = if (linux and c.vulkan and vk_native) "gpu_timer_vk.c" else if (linux and !c.vulkan) "gpu_timer_gl.c" else "gpu_timer_none.c";
-        if (std.mem.eql(u8, timer_file, "gpu_timer_vk.c")) mod.linkSystemLibrary("vulkan", .{});
+        if (std.mem.eql(u8, timer_file, "gpu_timer_vk.c")) {
+            mod.linkSystemLibrary("vulkan", .{});
+            mod.addIncludePath(eb.path("src/platform"));
+            mod.addCSourceFile(.{ .file = eb.path("src/platform/offscreen_vk.c"), .flags = &.{} });
+        }
         mod.addCSourceFile(.{ .file = eb.path(eb.fmt("src/profiler/{s}", .{timer_file})), .flags = &.{} });
     }
     if (c.gl and tos == .macos) mod.linkFramework("OpenGL", .{});

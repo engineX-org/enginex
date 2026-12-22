@@ -58,6 +58,30 @@ fn addExample(b: *std.Build, ex: Example, target: std.Build.ResolvedTarget, opti
     });
 }
 
+/// With `-Doffscreen`, every lockstep run of a check draws with no window. Runs of the editor
+/// (`--editor`) and real-time runs (no `--lockstep`) keep their window.
+fn offscreenChecks(b: *std.Build) void {
+    var seen: std.AutoHashMapUnmanaged(*std.Build.Step, void) = .empty;
+    for (b.top_level_steps.values()) |tls| offscreenVisit(b, &tls.step, &seen);
+}
+
+fn offscreenVisit(b: *std.Build, step: *std.Build.Step, seen: *std.AutoHashMapUnmanaged(*std.Build.Step, void)) void {
+    if ((seen.getOrPut(b.allocator, step) catch @panic("oom")).found_existing) return;
+    if (step.cast(std.Build.Step.Run)) |r| {
+        var lockstep = false;
+        var editor = false;
+        for (r.argv.items) |a| switch (a) {
+            .bytes => |s| {
+                if (std.mem.eql(u8, s, "--lockstep")) lockstep = true;
+                if (std.mem.eql(u8, s, "--editor")) editor = true;
+            },
+            else => {},
+        };
+        if (lockstep and !editor) r.setEnvironmentVariable("ENGINEX_OFFSCREEN", "1");
+    }
+    for (step.dependencies.items) |d| offscreenVisit(b, d, seen);
+}
+
 fn forbiddenPaths(b: *std.Build) []const []const u8 {
     var list: std.ArrayList([]const u8) = .empty;
     for ([_][]const u8{ "/Users/", "/home/", "/nix/store/", ".zig-cache" }) |text| {
@@ -90,6 +114,8 @@ pub fn build(b: *std.Build) !void {
     const optimize = b.standardOptimizeOption(.{});
     const flags = game_build.readFlags(b);
     const opt_editor = flags.editor orelse (optimize == .debug);
+    const offscreen_backend = (target.result.os.tag == .macos and !flags.gl) or (target.result.os.tag == .linux and flags.vulkan);
+    const opt_offscreen = b.option(bool, "offscreen", "Run the lockstep rendered checks with no window or display (default: on with Metal and Vulkan, off with OpenGL and Direct3D 11)") orelse offscreen_backend;
 
     // The engine with everything in it: its unit tests run here.
     const engine_opts: game_build.EngineOptions = .{ .target = target, .optimize = optimize, .profile = .both, .smaa = true };
@@ -710,7 +736,6 @@ pub fn build(b: *std.Build) !void {
         r.expectExitCode(0);
         test_hero3d_render.dependOn(&r.step);
 
-        // A run in real time starts with the loading frame, which lockstep runs skip.
         const live = b.addRunArtifact(hero3d.exe);
         live.setCwd(b.path("."));
         live.addArgs(&.{ "--run-frames=120", "--no-vsync" });
@@ -718,7 +743,8 @@ pub fn build(b: *std.Build) !void {
         live.has_side_effects = true;
         live.expectExitCode(0);
         live.step.dependOn(&r.step);
-        test_hero3d_render.dependOn(&live.step);
+        if (!opt_offscreen) test_hero3d_render.dependOn(&live.step);
+        b.step("test-hero3d-live", "Check of the loading frame and a real-time run of hero3d (window and GPU)").dependOn(&live.step);
     }
 
     // Needs a window and a GPU, so it is not part of `test`: the sun's cascaded shadows and a spot light's shadow
@@ -1400,4 +1426,5 @@ pub fn build(b: *std.Build) !void {
             (if (pinned) test_hero3d_pinned else hero3d_hash).dependOn(&r.step);
         }
     }
+    if (opt_offscreen) offscreenChecks(b);
 }
