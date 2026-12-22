@@ -114,17 +114,17 @@ pub fn resize(q: ecs.Query(.{*Position}), sim: ecs.ResMut(Sim), cmd: *ecs.Comman
     s.alive = s.target;
     s.reset = false;
     s.world_changed = true;
-    s.grid.configure(s.alloc, size.x, size.y, s.params.radius, max_boids) catch @panic("boids: out of memory (grid)");
+    grid_mod.configure(&s.grid, s.alloc, size.x, size.y, s.params.radius, max_boids) catch @panic("boids: out of memory (grid)");
 }
 
 // ------------------------------------------------------------------------------ grid
 
 fn countOne(g: *Grid, p: Position, _: Velocity) void {
-    g.countAtomic(p.p.x, p.p.y);
+    g.countAtomic(.{ p.p.x, p.p.y });
 }
 
 fn placeOne(g: *Grid, p: Position, v: Velocity) void {
-    g.placeAtomic(.{ .px = p.p.x, .py = p.p.y, .vx = v.v.x, .vy = v.v.y });
+    g.placeAtomic(.{ p.p.x, p.p.y }, .{ .px = p.p.x, .py = p.p.y, .vx = v.v.x, .vy = v.v.y });
 }
 
 pub fn buildGrid(q: ecs.Query(.{ Position, Velocity }), sim: ecs.ResMut(Sim)) void {
@@ -139,12 +139,12 @@ pub fn buildGrid(q: ecs.Query(.{ Position, Velocity }), sim: ecs.ResMut(Sim)) vo
     } else {
         var it = q.chunks();
         while (it.next()) |ch| {
-            for (ch.slice(Position)) |p| g.count(p.p.x, p.p.y);
+            for (ch.slice(Position)) |p| g.count(.{ p.p.x, p.p.y });
         }
         g.finishCount();
         it = q.chunks();
         while (it.next()) |ch| {
-            for (ch.slice(Position), ch.slice(Velocity)) |p, v| g.place(.{ .px = p.p.x, .py = p.p.y, .vx = v.v.x, .vy = v.v.y });
+            for (ch.slice(Position), ch.slice(Velocity)) |p, v| g.place(.{ p.p.x, p.p.y }, .{ .px = p.p.x, .py = p.p.y, .vx = v.v.x, .vy = v.v.y });
         }
     }
 }
@@ -175,8 +175,8 @@ fn steerOne(sh: *const Shared, p: Position, v: *Velocity) void {
     var cnt: f32 = 0;
     var sepx: f32 = 0;
     var sepy: f32 = 0;
-    for (g.ranges(px, py)) |r| {
-        for (g.bodies[r.lo..r.hi]) |b| {
+    for (g.ranges(.{ px, py })) |r| {
+        for (g.items[r.lo..r.hi]) |b| {
             const rel = V4{ b.px, b.py, b.vx, b.vy } - origin;
             const d2 = rel[0] * rel[0] + rel[1] * rel[1];
             if (d2 < r2 and d2 > 1e-6) {

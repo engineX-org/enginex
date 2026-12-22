@@ -25,6 +25,7 @@ const Example = struct {
 const examples = struct {
     const courier: Example = .{ .name = "courier", .dir = "courier", .profile = .@"2d" };
     const boids: Example = .{ .name = "boids", .dir = "boids", .profile = .@"2d" };
+    const steering2d: Example = .{ .name = "steering2d", .dir = "steering2d", .profile = .@"2d", .assets = false };
     const hero3d: Example = .{ .name = "hero3d", .dir = "hero3d", .profile = .both };
     const anim3d: Example = .{ .name = "anim3d", .dir = "anim3d", .profile = .@"3d" };
     const physics3d: Example = .{ .name = "physics3d", .dir = "physics3d", .profile = .@"3d", .assets = false };
@@ -163,7 +164,7 @@ pub fn build(b: *std.Build) !void {
         // compiles sokol's Vulkan C for Windows.
         if (flags.vulkan and t.result.os.tag == .windows) continue;
         const linux = t.result.os.tag == .linux;
-        const checked = [_]Example{ examples.courier, examples.boids, examples.hero3d, examples.anim3d, examples.physics3d, examples.lights2d, examples.mesh2d, examples.culling2d, examples.particles2d, examples.sprite2d };
+        const checked = [_]Example{ examples.courier, examples.boids, examples.steering2d, examples.hero3d, examples.anim3d, examples.physics3d, examples.lights2d, examples.mesh2d, examples.culling2d, examples.particles2d, examples.sprite2d };
         for (checked) |ex| {
             const name = b.fmt("{s}_{s}", .{ ex.name, triple });
             const opts: game_build.GameOptions = .{
@@ -266,6 +267,8 @@ pub fn build(b: *std.Build) !void {
     test_3d.dependOn(&b.addRunArtifact(test_3d_run).step);
     const test_nav = b.step("test-nav", "Only the navigation tests (Recast and Detour: bake, paths, agents)");
     test_nav.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"nav:"} })).step);
+    const test_steering = b.step("test-steering", "Only the steering tests (neighbour grid, ORCA avoidance, goals, a door with nav paths)");
+    test_steering.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"steering:"} })).step);
     const test_det = b.step("test-det", "Only the deterministic math tests (golden tables of enginex.math.det; run on every machine you want to compare)");
     test_det.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"det:"} })).step);
     const test_editor = b.step("test-editor", "Only the editor tests (the document and its commands, no window)");
@@ -481,15 +484,50 @@ pub fn build(b: *std.Build) !void {
     boids_table.step.dependOn(boids_prev.?);
     boids_bench.dependOn(&boids_table.step);
 
-    // The grid has its own module and a test that needs no engine.
     const boids_grid_test = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("examples/boids/grid.zig"),
         .target = target,
         .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "enginex", .module = boids.engine }},
     }) });
     const boids_grid_run = b.addRunArtifact(boids_grid_test);
     test_step.dependOn(&boids_grid_run.step);
     b.step("test-boids", "Boids grid tests").dependOn(&boids_grid_run.step);
+
+    //   zig build steering2d -- [--count=N] [--workers=N] [--debug-draw] [--shot=/abs/file.png]
+    //   zig build test-steering2d                         headless check, 0 and 4 workers must print the same state
+    const steer_demo = addExample(b, examples.steering2d, target, optimize, .{});
+    b.installArtifact(steer_demo.exe);
+    b.step("steering2d", "Run the steering example (window)").dependOn(steer_demo.run_step);
+    const test_steer2d = b.step("test-steering2d", "Headless check of the steering example with 0 and 4 workers");
+    var steer_prev: ?*std.Build.Step = null;
+    for ([_][]const u8{ "--workers=0", "--workers=4" }) |workers| {
+        const r = b.addRunArtifact(steer_demo.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--headless", "--check", workers, "--expect-state=0x23d9d93cae7f4cce" });
+        r.expectExitCode(0);
+        r.has_side_effects = true;
+        if (steer_prev) |prev| r.step.dependOn(prev);
+        steer_prev = &r.step;
+        test_steer2d.dependOn(&r.step);
+    }
+    test_step.dependOn(test_steer2d);
+    const steer_bench = b.step("steering-bench", "Steering benchmark: agents per millisecond at 1000 and 10000 agents, 0 workers and all workers");
+    var steer_bench_prev: ?*std.Build.Step = null;
+    for ([_]u32{ 1000, 10000 }) |count| {
+        for ([_]?u32{ 0, null }) |workers| {
+            const r = b.addRunArtifact(steer_demo.exe);
+            r.setCwd(b.path("."));
+            r.addArg(b.fmt("--bench-agents={d}", .{count}));
+            if (workers) |wk| r.addArg(b.fmt("--workers={d}", .{wk}));
+            r.has_side_effects = true;
+            r.expectExitCode(0);
+            if (steer_bench_prev) |prev| r.step.dependOn(prev);
+            steer_bench_prev = &r.step;
+            steer_bench.dependOn(&r.step);
+        }
+    }
 
     // 3D physics example (examples/physics3d): headless trace of Jolt bodies and characters.
     //   zig build physics3d -- [--ticks=1500] [--every=60] [--workers=N]

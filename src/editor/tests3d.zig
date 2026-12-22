@@ -33,6 +33,7 @@ const console_mod = @import("console.zig");
 const tabs = @import("tabs.zig");
 const inspector = @import("inspector.zig");
 const navigation = @import("navigation.zig");
+const steering = @import("../steering/steering.zig");
 const nav = @import("../nav/nav.zig");
 const r3d_collider = @import("../r3d/collider.zig");
 
@@ -2199,4 +2200,47 @@ test "editor: pick a joint of the target's model, save and reload: the scene kee
     try expectHas(note, "rig.glb has no joint 'Elbow'");
     try std.testing.expectEqual(@as(usize, 1), bad);
     try std.testing.expectEqual(@as(usize, 0), sceneLines(h).len);
+}
+
+test "editor: the selected entity's steering agent shows its radius, range and both velocities in the Scene view only" {
+    if (!debug.compiled) return error.SkipZigTest;
+    var h = try Harness.init(scene_text);
+    defer h.deinit();
+    const w = h.ed.doc.world();
+    const e = h.ed.doc.entity(h.sid("box a")).?;
+    w.add(e, steering.Agent{ .radius = 0.5, .rt = .{ .active = true, .preferred = .{ .x = 2, .y = 0 }, .out = .{ .x = 1, .y = 1 } } });
+    const circle = 32;
+    const arrow = 5;
+
+    h.ed.doc.select(h.sid("lamp"));
+    debug.frameDone();
+    h.frame();
+    var f = debug.collect();
+    try std.testing.expectEqual(@as(usize, 0), f.of(.d3, false).len);
+    const others = f.of(.d3, true).len;
+
+    h.ed.doc.select(h.sid("box a"));
+    debug.frameDone();
+    h.frame();
+    f = debug.collect();
+    try std.testing.expectEqual(@as(usize, 0), f.of(.d3, false).len);
+    const shown = f.of(.d3, true);
+    try std.testing.expectEqual(others + 2 * circle + 2 * arrow, shown.len);
+    var colors: [8][4]u8 = undefined;
+    var distinct: usize = 0;
+    for (shown[others..]) |l| {
+        try std.testing.expectEqual(@as(u8, 1), l.scene_only);
+        var seen = false;
+        for (colors[0..distinct]) |k| seen = seen or std.mem.eql(u8, &k, &l.color);
+        if (!seen) {
+            colors[distinct] = l.color;
+            distinct += 1;
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 4), distinct);
+
+    h.ed.doc.select(h.sid("lamp"));
+    debug.frameDone();
+    h.frame();
+    try std.testing.expectEqual(others, debug.collect().of(.d3, true).len);
 }

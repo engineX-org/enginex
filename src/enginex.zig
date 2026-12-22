@@ -30,6 +30,7 @@ pub const physics2d = @import("physics2d.zig");
 pub const physics3d = if (profile.has3d) @import("physics3d/physics3d.zig") else @compileError("enginex.physics3d needs `.profile = .@\"3d\"` or `.both` in build.zig");
 pub const nav = if (profile.has3d) @import("nav/nav.zig") else @compileError("enginex.nav needs `.profile = .@\"3d\"` or `.both` in build.zig");
 pub const physics = @import("physics/physics.zig");
+pub const steering = @import("steering/steering.zig");
 pub const fx = @import("fx.zig");
 pub const profiler = @import("profiler.zig");
 pub const ecs = @import("ecs/ecs.zig");

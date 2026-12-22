@@ -4496,7 +4496,7 @@ the mesh, and `mesh.polygon(i)` the corners of polygon `i` below
 
 Limits: one mesh per world, for one kind of agent, baked offline as one tile (no
 rebuild at run time, no tile cache); no off-mesh links, no area costs, no dynamic
-obstacles; agents do not avoid each other (that is steering's job); a level more than
+obstacles; agents do not avoid each other (see Steering); a level more than
 4096 cells across at the chosen cell size does not bake; a path has at most 32
 corners, so a very winding route is walked in pieces. The position of an agent is its
 `Transform3D` (a character's feet), so give agents no parent.
@@ -4505,6 +4505,132 @@ corners, so a very winding route is walked in pieces. The position of an agent i
     zig build test-hero3d-nav
     zig build test-hero3d-editor-nav
     zig build hero3d-nav-bake
+
+## Steering
+
+`enginex.steering` moves agents toward goals and keeps them from running into
+each other. It works in 2D and
+3D projects and in `both`. In a 2D project it compiles without 3D physics or
+navigation.
+
+```zig
+const steering = e.steering;
+nav.install(&world);                 // 3D only, before steering
+steering.install(&world, .{ .seed = 1, .debug_draw = false });
+
+const hero = world.spawn(.{ Transform2D{ .pos = .{ .x = 0, .y = 0 } }, Body2D{ .kind = .kinematic },
+    steering.Agent{ .radius = 12, .max_speed = 90 },
+    steering.SteerGoal{ .kind = .arrive, .point = .{ .x = 400, .y = 200 }, .slowing_radius = 80, .stopping_distance = 6 } });
+```
+
+Every tick, in `.update`, the system does four things for all agents:
+
+1. It takes the preferred velocity. The first match wins: the `desired_velocity`
+of an active `NavAgent` (3D), a
+   `SteerGoal` that is not `.idle`, else `Agent.desired`, which game code may
+   set every tick. The result is
+   limited to `max_speed`.
+2. It copies position, velocity, radius, priority and layers of every agent into
+a neighbour grid.
+3. Each agent solves avoidance against its nearest neighbours.
+4. It writes the result. With a `Body2D` or `Body3D` the safe velocity goes to
+`Body.velocity` (3D writes x and z
+   and keeps the body's y). Without a body the system moves `Transform2D.pos`,
+   or x and z of
+   `Transform3D.pos`. `max_acceleration` limits the change per second.
+
+Physics reads the velocity in `.post_update`, so the agent moves in the same
+tick.
+
+| Goal | Behaviour |
+|---|---|
+| `idle` | No preferred velocity. The agent still gives way. |
+| `seek` | Full speed at the target. It overshoots a point. |
+| `arrive` | Slows inside `slowing_radius`, stops inside `stopping_distance`, and leaves again when the target moves away. `SteerGoal.arrived()` tells. |
+| `flee` | Full speed away. With `flee_distance` above 0 it stops running once the target is farther. |
+| `wander` | Turns by up to `wander_turn` radians per second. The turn each tick is a hash of the steering seed, the entity index and the tick, so every run and every worker count wanders the same way. |
+
+The target is `target` while that entity is alive and has a `Transform2D` or
+`Transform3D`, else `point`. The
+point is on the ground plane: x and y in 2D, x and z in 3D.
+
+### Avoidance
+
+Agents are discs. 3D agents live on the ground plane (x and z); `Agent.height`
+stops agents on other floors from
+seeing each other. Avoidance is optimal reciprocal collision avoidance (RVO2):
+each neighbour gives one half
+plane of forbidden velocities for `time_horizon` seconds, and a small linear
+program picks the allowed
+velocity nearest to the preferred one. `max_neighbors` (at most 32) nearest
+neighbours within `neighbor_distance`
+count. `priority` splits the effort: an agent takes `other / (own + other)` of
+every avoidance, so an agent with
+a high priority barely moves aside. `layers` and `mask` choose who avoids whom,
+and `avoid = false` makes an agent
+that never gives way (the others then take all the effort).
+
+Head-on agents on one exact line have no side to pass on, and plain ORCA only
+slows them. The system gives each
+agent a sideways push of its share of half its speed, along the orthogonal of
+its heading, when a neighbour sits
+nearly dead ahead and closing. Two agents then pass on opposite sides. The push
+is a function of the geometry, not
+a random number.
+
+Agents avoid each other, not walls. Steering knows no level geometry. The velocity it
+writes can push an agent into a wall, for example when a crowd squeezes through a door. Keep
+agents off walls with navigation paths (a `NavAgent` path stays on the mesh, which is
+baked away from walls by the agent radius) or with physics bodies and colliders (the body
+stops at the wall, and the agent then avoids the others from where it stands). An agent
+without a body is moved by the transform alone and nothing stops it at a wall.
+
+`neighbor_distance` is how far an agent looks for neighbours, and the neighbour grid has
+cells of the largest value among the agents. The cost of a tick grows with the number of
+agents in the 3x3 cells around each agent, so a large range in a dense crowd is slow:
+10000 agents spaced four radii apart take 4.5 ms with a range of 100 units at radius 9
+(about 11 radii) and 11.5 ms with 200 (22 radii). The default, 0, uses
+`2 * radius + 2 * max_speed * time_horizon` but at most 12 radii, which keeps the cells
+near the size of the agents. Set `neighbor_distance` yourself when agents are fast and must
+see far ahead, or when the crowd is sparse and large. Rule of thumb for a dense crowd: about
+2.5 times the typical spacing between agents, enough to find `max_neighbors` neighbours.
+
+### Neighbour grid
+
+`steering.Grid(D, T)` is the counting-sort grid of the boids example, promoted
+into the engine and generic over 2 or
+3 dimensions. `fit(lo, hi, cell)` covers the box of the agents each tick, so the
+world needs no fixed size and may
+hold negative coordinates. When the box needs more cells than `configure` made
+room for, the cell edge grows. A
+point outside the box counts as in its nearest edge cell. The serial build is
+the same on every run. The
+atomic `countAtomic` and `placeAtomic` calls (boids `--grid=parallel`) order the
+items inside a cell by thread timing,
+and steering never uses them. Nothing allocates after `configure`.
+
+### Determinism
+
+An agent reads the snapshot, writes only its own row, takes neighbours in grid
+order and breaks distance ties by
+slot. The solve uses add, subtract, multiply, divide and square root, and
+`math.det` does the trig. The state is
+the same for 0 and N workers and for two runs, and the hash is pinned in the
+tests across macOS and Linux.
+
+### Debug drawing
+
+With `debug_draw = true` (or `steering.Steering.debug_draw` at run
+time) every agent draws its radius,
+its neighbour range, an arrow of the preferred velocity and an arrow of the safe
+velocity. In the editor the
+Scene view draws the same for the selected entity. The arrows show while the
+game runs.
+
+    zig build test-steering
+    zig build test-steering2d
+    zig build steering2d -- --debug-draw
+    zig build -Doptimize=ReleaseFast steering-bench
 
 ## License
 
