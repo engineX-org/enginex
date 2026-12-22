@@ -230,6 +230,14 @@ pub const MeshVertex = struct {
     color: Color = .white,
 };
 
+/// A vertex of a normal map mesh (`Canvas.normalMesh`): `turn` is the 2 x 2 matrix, row by row, that
+/// turns the normal read from the map at `uv` before it is written.
+pub const NormalVertex = struct {
+    pos: Vec2,
+    uv: Vec2 = .{},
+    turn: [4]f32 = .{ 1, 0, 0, 1 },
+};
+
 pub const Canvas = struct {
     verts: std.ArrayList(Vertex) = .empty,
     /// Triangle indices of the indexed (mesh) commands, into `verts`.
@@ -368,6 +376,40 @@ pub const Canvas = struct {
         const base: u32 = @intCast(cv.verts.items.len);
         const ix0 = cv.indices.items.len;
         for (verts) |v| cv.emit(v.pos, v.uv, v.color, 0, 0, 0);
+        cv.indices.ensureUnusedCapacity(alloc, n) catch @panic("oom");
+        for (indices[0..n]) |i| cv.indices.appendAssumeCapacity(base + i);
+        const cmd = &cv.cmds.items[cv.cmds.items.len - 1];
+        cmd.vcount += @intCast(verts.len);
+        cmd.count += @intCast(n);
+        cv.endItem(base, ix0);
+    }
+
+    /// A triangle mesh of a normal map, for the normal pass of the soft lights (`lights2d`). Each
+    /// vertex carries the matrix that turns the normal of the map, in the space of the mesh's
+    /// vertices; the canvas transform is applied to the normals as well, as its inverse transpose, so
+    /// a turned or mirrored mesh is lit from the right side. The map's x is +x, its y is up the
+    /// screen, and the result is normalised per pixel. Batches with `mesh` calls of the same texture.
+    pub fn normalMesh(cv: *Canvas, tex: *const Texture, wrap: Wrap, verts: []const NormalVertex, indices: []const u32) void {
+        const n = indices.len / 3 * 3;
+        if (n == 0 or verts.len == 0) return;
+        for (indices[0..n]) |i| if (i >= verts.len) {
+            std.debug.print("gfx: mesh index {d} is outside its {d} vertices\n", .{ i, verts.len });
+            return;
+        };
+        const det = cv.xf.ax * cv.xf.by - cv.xf.bx * cv.xf.ay;
+        const inv = if (det != 0) 1 / det else 1;
+        const k = [4]f32{ cv.xf.by * inv, -cv.xf.ay * inv, -cv.xf.bx * inv, cv.xf.ax * inv };
+        cv.beginMesh(tex, wrap);
+        const base: u32 = @intCast(cv.verts.items.len);
+        const ix0 = cv.indices.items.len;
+        const was = cv.modulate;
+        cv.modulate = .white;
+        for (verts) |v| {
+            const t = v.turn;
+            const mt = Color{ .r = k[0] * t[0] + k[1] * t[2], .g = k[0] * t[1] + k[1] * t[3], .b = k[2] * t[0] + k[3] * t[2], .a = k[2] * t[1] + k[3] * t[3] };
+            cv.emit(v.pos, v.uv, mt, 3, 0, 0);
+        }
+        cv.modulate = was;
         cv.indices.ensureUnusedCapacity(alloc, n) catch @panic("oom");
         for (indices[0..n]) |i| cv.indices.appendAssumeCapacity(base + i);
         const cmd = &cv.cmds.items[cv.cmds.items.len - 1];

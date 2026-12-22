@@ -20,6 +20,7 @@ pub const gfx = @import("gfx.zig");
 pub const debug = @import("debug.zig");
 pub const lights2d = @import("lights2d.zig");
 pub const mesh2d = @import("mesh2d.zig");
+pub const skel2d = @import("skel2d.zig");
 pub const sprite2d = @import("sprite2d.zig");
 pub const particles2d = @import("particles2d.zig");
 pub const text = @import("text.zig");
@@ -57,6 +58,7 @@ test {
     _ = @import("anim/skeleton_tests.zig");
     _ = @import("anim/graph_tests.zig");
     _ = @import("anim/ik_tests.zig");
+    _ = @import("skel2d_tests.zig");
     _ = @import("platform/paths.zig");
     _ = @import("profile_tests.zig");
     if (build_options.editor) _ = @import("material/hot.zig");

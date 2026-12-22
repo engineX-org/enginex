@@ -182,6 +182,7 @@ examples/       example games, each with its own assets/ folder
   nav2d/        2D navigation on a top down map with a door, its headless check, bench and fuzz
   particles2d/  2D GPU particles with their rendered check and fill bench
   physics3d/    a headless trace of Jolt bodies and characters
+  skel2d/       a jointed 2D character played by an animation graph under a normal mapped light, with its rendered check
   split_demo/   one world drawn through two render graph outputs
 tools/          the `enginex` command line with its templates, the ECS benchmark and
                 the benchmark report comparer
@@ -1077,6 +1078,38 @@ a linear sampler's weights are not whole multiples of 1/6, and on textures over 
 different triangles interpolate in different last bits and a few pixels (0.04 %) move by one step.
 Fill bench: `zig build -Doptimize=ReleaseFast mesh2d -- --bench=out.json --mode=quad|trim --layers=16
 --no-vsync --unthrottled --res=1600x900`. `--trim-report [file.png]` prints the vertices and kept area.
+
+## 2D skeletal animation
+
+`enginex.skel2d` deforms 2D meshes with bones. A `Skeleton2D` component names a rig (`.skel2d`: bones and the
+parts of the mesh, up to 4 weighted bones per vertex) and clips (`.clips2d`: rotate, translate and scale keys per
+bone, by bone name). The clips are baked by the sampler of the 3D skeletons and played by it, or by the same
+animation graph (`AnimGraph` on the same entity, `anim.components` in the registry): states, blends, layers and
+bone masks work as in 3D, and mask joints are bone names. A bone is data in the rig, not an entity: a character is
+one component, saves as one component, and steps in the same order for any number of workers. Read a bone with
+`boneLocal` to attach something to it.
+
+```zig
+reg = scene.Registry.init(.{ Transform2D } ++ skel2d.components ++ anim.components);
+anim.install(&world, .{ .registry = &reg, .source = source });
+skel2d.install(&world, .{ .source = source });
+// .Skeleton2D = .{ .rig = "rig/hero.skel2d", .clips = "rig/hero.clips2d", .art = "art/hero.png",
+//                  .normal_art = "art/hero_n.png", .clip = "idle" }
+world.get(skel2d.Skeleton2D, hero).?.play("walk");    // without a graph
+skel2d.draw(&world, gfx.layer("world"), gfx.layer("normals"), alpha);
+```
+
+Weights are normalised to sum to 1 when a rig loads; a vertex with no bone, a missing bone, a negative weight or a
+sum of 0 is an error that names the part and the vertex. Each frame the palettes of the last two ticks are blended
+by the render alpha and the vertices are skinned on the CPU (linear blend skinning); a character of a few hundred
+vertices costs far less than its draw, so there is no GPU path. The normal of each vertex turns with the weighted
+inverse transpose of its bones, and with a negative scale of the entity, so a normal map keeps its lit side while a
+bone turns half way round (`Canvas.normalMesh`). The step reads only the world's `dt`; poses and skinning are
+presentation: the same on every run on one machine and binary, not bit-identical across CPUs (`skel2d.vertexHash`).
+Draw order and slot switches are not clip data, and 2D has no animation level of detail. A rotation between two keys
+takes the shorter way, so a turn of 180 degrees or more needs a key in between. `zig build test-skel2d` runs the API
+tests and `zig build test-skel2d-render` the rendered check of `examples/skel2d` (golden frame, seams, flicker, normals).
+The art and the files of the example are written by `tools/make_skel2d_art.py`.
 
 ## 2D culling
 

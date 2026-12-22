@@ -36,6 +36,7 @@ const examples = struct {
     const culling2d: Example = .{ .name = "culling2d", .dir = "culling2d", .profile = .@"2d", .assets = false };
     const particles2d: Example = .{ .name = "particles2d", .dir = "particles2d", .profile = .@"2d", .assets = false };
     const sprite2d: Example = .{ .name = "sprite2d", .dir = "sprite2d", .profile = .@"2d" };
+    const skel2d: Example = .{ .name = "skel2d", .dir = "skel2d", .profile = .@"2d" };
 };
 
 /// One example through the same helper a user's game calls. The repository root is the working
@@ -191,7 +192,7 @@ pub fn build(b: *std.Build) !void {
         // compiles sokol's Vulkan C for Windows.
         if (flags.vulkan and t.result.os.tag == .windows) continue;
         const linux = t.result.os.tag == .linux;
-        const checked = [_]Example{ examples.courier, examples.boids, examples.steering2d, examples.nav2d, examples.hero3d, examples.anim3d, examples.physics3d, examples.lights2d, examples.mesh2d, examples.culling2d, examples.particles2d, examples.sprite2d };
+        const checked = [_]Example{ examples.courier, examples.boids, examples.steering2d, examples.nav2d, examples.hero3d, examples.anim3d, examples.physics3d, examples.lights2d, examples.mesh2d, examples.culling2d, examples.particles2d, examples.sprite2d, examples.skel2d };
         for (checked) |ex| {
             const name = b.fmt("{s}_{s}", .{ ex.name, triple });
             const opts: game_build.GameOptions = .{
@@ -419,6 +420,21 @@ pub fn build(b: *std.Build) !void {
         r.has_side_effects = true;
         r.expectExitCode(0);
         test_sprite2d.dependOn(&r.step);
+    }
+
+    const skel2d = addExample(b, examples.skel2d, target, optimize, .{});
+    b.installArtifact(skel2d.exe);
+    b.step("skel2d", "Run the 2D skeletal animation example (window)").dependOn(skel2d.run_step);
+    const test_skel2d = b.step("test-skel2d", "Only the 2D skeletal animation tests (skinning, weights, normals, graph, replay)");
+    test_skel2d.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"skel2d:"} })).step);
+    const test_skel2d_render = b.step("test-skel2d-render", "Rendered check of 2D skeletal animation: golden frame, seams, flicker, normals under bones (offscreen)");
+    {
+        const r = b.addRunArtifact(skel2d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--check", "--lockstep" });
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_skel2d_render.dependOn(&r.step);
     }
 
     const test_mesh2d_smaa = b.step("test-mesh2d-smaa", "Rendered check of SMAA in a 2D game (window and GPU)");

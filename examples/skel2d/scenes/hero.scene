@@ -1,0 +1,12 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{ .id = 1, .components = .{ .CanvasModulate = .{ .color = "404040" } } },
+        .{ .id = 2, .name = "lamp", .components = .{ .Transform2D = .{ .pos = .{ -260, -60 } }, .PointLight2D = .{ .range = 900, .height = 140, .energy = 1.2 } } },
+        .{ .id = 3, .name = "hero", .components = .{
+            .Transform2D = .{ .pos = .{ 0, 40 }, .scale = .{ 3, 3 } },
+            .Skeleton2D = .{ .rig = "rig/hero.skel2d", .clips = "rig/hero.clips2d", .art = "art/hero.png", .normal_art = "art/hero_n.png" },
+            .AnimGraph = .{ .asset = "rig/hero.animgraph" },
+        } },
+    },
+}

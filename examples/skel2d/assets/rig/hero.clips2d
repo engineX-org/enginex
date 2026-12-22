@@ -1,0 +1,27 @@
+.{
+    .version = 1,
+    .clips = .{
+        .{ .name = "walk", .duration = 0.8, .tracks = .{
+            .{ .bone = "hip", .translate = .{ .{ .t = 0, .v = .{ 0, 0 } }, .{ .t = 0.2, .v = .{ 0, -2 } }, .{ .t = 0.4, .v = .{ 0, 0 } }, .{ .t = 0.6, .v = .{ 0, -2 } }, .{ .t = 0.8, .v = .{ 0, 0 } } } },
+            .{ .bone = "spine", .rotate = .{ .{ .t = 0, .angle = 0.03 }, .{ .t = 0.2, .angle = 0 }, .{ .t = 0.4, .angle = -0.03 }, .{ .t = 0.6, .angle = 0 }, .{ .t = 0.8, .angle = 0.03 } } },
+            .{ .bone = "leg_l_up", .rotate = .{ .{ .t = 0, .angle = 0.5 }, .{ .t = 0.2, .angle = 0 }, .{ .t = 0.4, .angle = -0.5 }, .{ .t = 0.6, .angle = 0 }, .{ .t = 0.8, .angle = 0.5 } } },
+            .{ .bone = "leg_r_up", .rotate = .{ .{ .t = 0, .angle = -0.5 }, .{ .t = 0.2, .angle = 0 }, .{ .t = 0.4, .angle = 0.5 }, .{ .t = 0.6, .angle = 0 }, .{ .t = 0.8, .angle = -0.5 } } },
+            .{ .bone = "leg_l_lo", .rotate = .{ .{ .t = 0, .angle = 0.1 }, .{ .t = 0.2, .angle = 0.7 }, .{ .t = 0.4, .angle = 0 }, .{ .t = 0.6, .angle = 0 }, .{ .t = 0.8, .angle = 0.1 } } },
+            .{ .bone = "leg_r_lo", .rotate = .{ .{ .t = 0, .angle = 0 }, .{ .t = 0.2, .angle = 0 }, .{ .t = 0.4, .angle = 0.1 }, .{ .t = 0.6, .angle = 0.7 }, .{ .t = 0.8, .angle = 0 } } },
+            .{ .bone = "arm_l_up", .rotate = .{ .{ .t = 0, .angle = -0.5 }, .{ .t = 0.2, .angle = 0 }, .{ .t = 0.4, .angle = 0.5 }, .{ .t = 0.6, .angle = 0 }, .{ .t = 0.8, .angle = -0.5 } } },
+            .{ .bone = "arm_r_up", .rotate = .{ .{ .t = 0, .angle = 0.5 }, .{ .t = 0.2, .angle = 0 }, .{ .t = 0.4, .angle = -0.5 }, .{ .t = 0.6, .angle = 0 }, .{ .t = 0.8, .angle = 0.5 } } },
+            .{ .bone = "arm_l_lo", .rotate = .{ .{ .t = 0, .angle = -0.3 }, .{ .t = 0.2, .angle = -0.3 }, .{ .t = 0.4, .angle = -0.3 }, .{ .t = 0.6, .angle = -0.3 }, .{ .t = 0.8, .angle = -0.3 } } },
+            .{ .bone = "arm_r_lo", .rotate = .{ .{ .t = 0, .angle = -0.3 }, .{ .t = 0.2, .angle = -0.3 }, .{ .t = 0.4, .angle = -0.3 }, .{ .t = 0.6, .angle = -0.3 }, .{ .t = 0.8, .angle = -0.3 } } },
+        } },
+        .{ .name = "idle", .duration = 2, .tracks = .{
+            .{ .bone = "spine", .scale = .{ .{ .t = 0, .v = .{ 1, 1 } }, .{ .t = 1, .v = .{ 1, 1.03 } }, .{ .t = 2, .v = .{ 1, 1 } } } },
+            .{ .bone = "arm_l_up", .rotate = .{ .{ .t = 0, .angle = 0.06 }, .{ .t = 1, .angle = 0 }, .{ .t = 2, .angle = 0.06 } } },
+            .{ .bone = "arm_r_up", .rotate = .{ .{ .t = 0, .angle = -0.06 }, .{ .t = 1, .angle = 0 }, .{ .t = 2, .angle = -0.06 } } },
+            .{ .bone = "head", .rotate = .{ .{ .t = 0, .angle = 0 }, .{ .t = 1, .angle = 0.04 }, .{ .t = 2, .angle = 0 } } },
+        } },
+        .{ .name = "wave", .duration = 1, .tracks = .{
+            .{ .bone = "arm_r_up", .rotate = .{ .{ .t = 0, .angle = 2.6 }, .{ .t = 1, .angle = 2.6 } } },
+            .{ .bone = "arm_r_lo", .rotate = .{ .{ .t = 0, .angle = -0.6 }, .{ .t = 0.5, .angle = 0.4 }, .{ .t = 1, .angle = -0.6 } } },
+        } },
+    },
+}
