@@ -117,5 +117,9 @@ between the live graph and the preview.
 `zig build anim3d -- --scene-fmt=examples/anim3d/scenes/main.scene` rewrites the
 scene as the editor would save it.
 
-The models are `assets/character.glb` and `assets/human.glb`, which `tools/make_human/` builds. The font is the one of hero3d, a copy in
+The character is two files: `assets/character.glb` is the mesh and the skeleton, with no clips, and
+`assets/character_clips.glb` is the library of its ten clips. The scene names the library in
+`Animator.libraries`, and the graph binds its clip nodes to the library by name (see "Clips from other
+files" in the engine README). Another mesh with the same joint names could take the same file. The
+human is `assets/human.glb`, which `tools/make_human/` builds. The font is the one of hero3d, a copy in
 `assets/fonts`.

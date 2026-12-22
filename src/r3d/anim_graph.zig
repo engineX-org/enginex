@@ -7,36 +7,43 @@ const fileio = @import("../fileio.zig");
 const assets = @import("assets.zig");
 const model_mod = @import("model.zig");
 const anim = @import("anim.zig");
+const clip_library = @import("clip_library.zig");
 const MeshRenderer = @import("components.zig").MeshRenderer;
 
 const Model = model_mod.Model;
 
 const Bound = struct { compiled: *const graph.Compiled, asset: assets.Handle, clips: [*]const model_mod.Clip, binding: *graph.Binding };
 
+fn clipsFor(an: ?*const anim.Animator, md: *const Model) []const model_mod.Clip {
+    return if (an) |a| anim.clipsOf(a, md) else md.clips;
+}
+
 var bound: std.ArrayList(Bound) = .empty;
 
-fn bindingFor(c: *const graph.Compiled, h: assets.Handle, md: *const Model, sources: []const graph.NamedSource) ?*const graph.Binding {
+fn bindingFor(c: *const graph.Compiled, h: assets.Handle, md: *const Model, clips: []const model_mod.Clip, sources: []const graph.NamedSource) ?*const graph.Binding {
     const sk = if (md.skeleton) |*s| s else return null;
     const skin = md.skin orelse return null;
     for (bound.items) |*b| {
+        if (b.compiled == c and b.asset == h and b.clips == clips.ptr) return b.binding;
+    }
+    const nb = makeBinding(c, md, clips, sk, skin, sources) orelse return null;
+    for (bound.items) |*b| {
         if (b.compiled == c and b.asset == h) {
-            if (b.clips == md.clips.ptr) return b.binding;
             b.binding.deinit(fileio.alloc);
-            b.binding = makeBinding(c, md, sk, skin, sources) orelse return null;
-            b.clips = md.clips.ptr;
-            return b.binding;
+            b.binding = nb;
+            b.clips = clips.ptr;
+            return nb;
         }
     }
-    const nb = makeBinding(c, md, sk, skin, sources) orelse return null;
-    bound.append(fileio.alloc, .{ .compiled = c, .asset = h, .clips = md.clips.ptr, .binding = nb }) catch return null;
+    bound.append(fileio.alloc, .{ .compiled = c, .asset = h, .clips = clips.ptr, .binding = nb }) catch return null;
     return nb;
 }
 
-fn makeBinding(c: *const graph.Compiled, md: *const Model, sk: *const pose_mod.Skeleton, skin: model_mod.Skin, sources: []const graph.NamedSource) ?*graph.Binding {
+fn makeBinding(c: *const graph.Compiled, md: *const Model, mclips: []const model_mod.Clip, sk: *const pose_mod.Skeleton, skin: model_mod.Skin, sources: []const graph.NamedSource) ?*graph.Binding {
     const gpa = fileio.alloc;
-    const clips = gpa.alloc(graph.RigClip, md.clips.len) catch return null;
+    const clips = gpa.alloc(graph.RigClip, mclips.len) catch return null;
     defer gpa.free(clips);
-    for (md.clips, clips) |*cl, *o| o.* = .{ .name = cl.name, .duration = cl.duration, .baked = &cl.baked };
+    for (mclips, clips) |*cl, *o| o.* = .{ .name = cl.name, .duration = cl.duration, .baked = &cl.baked };
     const names = gpa.alloc([]const u8, skin.joints.len) catch return null;
     defer gpa.free(names);
     for (skin.joints, names) |nd, *o| o.* = md.nodes[nd].name;
@@ -56,7 +63,7 @@ pub fn loadErrorOf(asset: []const u8) ?[]const u8 {
     return load_error[0..load_error_len];
 }
 
-fn resolveOne(an: *anim_mod.Anim, g: *graph.AnimGraph, mr: *const MeshRenderer, bind: bool) void {
+fn resolveOne(an: *anim_mod.Anim, g: *graph.AnimGraph, mr: *const MeshRenderer, animator: ?*const anim.Animator, bind: bool) void {
     g.rt.binding = null;
     if (g.asset.len == 0 or mr.rt.asset == assets.invalid) return;
     if (g.rt.compiled == null or !std.mem.eql(u8, g.rt.compiled.?.path, g.asset)) {
@@ -78,16 +85,18 @@ fn resolveOne(an: *anim_mod.Anim, g: *graph.AnimGraph, mr: *const MeshRenderer, 
         graph.bindTo(g, g.rt.compiled.?);
         g.rt.bound = true;
     }
-    g.rt.binding = bindingFor(g.rt.compiled.?, mr.rt.asset, &assets.get(mr.rt.asset).model, an.pose_sources.items);
+    const md = &assets.get(mr.rt.asset).model;
+    g.rt.binding = bindingFor(g.rt.compiled.?, mr.rt.asset, md, clipsFor(animator, md), an.pose_sources.items);
 }
 
 /// Serial part of a tick: loads the graph of each entity and binds it to the entity's model. An entity
 /// whose graph or model is not ready keeps no binding and its palette stays the rest pose.
 pub fn resolve(w: *ecs.World) void {
     const an = w.resource(anim_mod.Anim) orelse return;
-    var it = w.query(.{ *graph.AnimGraph, MeshRenderer }).chunks();
+    var it = w.query(.{ *graph.AnimGraph, MeshRenderer, ?*const anim.Animator }).chunks();
     while (it.next()) |ch| {
-        for (ch.slice(graph.AnimGraph), ch.slice(MeshRenderer)) |*g, *mr| resolveOne(an, g, mr, true);
+        const animators = ch.slice(anim.Animator);
+        for (ch.slice(graph.AnimGraph), ch.slice(MeshRenderer), 0..) |*g, *mr, i| resolveOne(an, g, mr, if (i < animators.len) &animators[i] else null, true);
     }
 }
 
@@ -111,7 +120,8 @@ pub fn lookupEntity(w: *ecs.World, e: ecs.Entity) Lookup {
     const mr = w.get(MeshRenderer, e) orelse return .no_mesh_renderer;
     if (w.get(anim.Animator, e) == null) return .no_animator;
     @import("render.zig").resolveOne(mr);
-    resolveOne(an, g, mr, false);
+    if (w.get(anim.Animator, e)) |animator| if (mr.rt.asset != assets.invalid) anim.resolveClips(animator, &assets.get(mr.rt.asset).model);
+    resolveOne(an, g, mr, w.get(anim.Animator, e), false);
     if (g.rt.binding) |b| return .{ .binding = b };
     if (mr.rt.failed) return .load_failed;
     if (mr.rt.asset == assets.invalid) return .model_not_ready;

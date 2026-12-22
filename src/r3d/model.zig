@@ -259,6 +259,8 @@ pub const Model = struct {
     /// For each morph target, the longest delta of it over the model's meshes (the weights are one set for the entity).
     morph_reach: []const f32 = &.{},
     morph_clips: bool = false,
+    /// The names of the morph targets, in order, when the file gives them (glTF `extras.targetNames`), else empty.
+    morph_names: []const []const u8 = &.{},
 
     pub fn deinit(md: *Model) void {
         const gpa = fileio.alloc;
@@ -510,6 +512,14 @@ pub const Model = struct {
             if (md.morph_reach.len == 0) md.morph_reach = try a.alloc(f32, m.targets);
         };
         if (md.morph_reach.len > 0) {
+            for (0..g.meshes_count) |mi| {
+                const gm = &g.meshes[mi];
+                if (gm.primitives_count == 0 or gm.primitives[0].targets_count != md.morph_reach.len or gm.target_names_count != md.morph_reach.len) continue;
+                const names = try a.alloc([]const u8, gm.target_names_count);
+                for (names, 0..) |*n, i| n.* = try a.dupe(u8, std.mem.span(gm.target_names[i]));
+                md.morph_names = names;
+                break;
+            }
             const reach: []f32 = @constCast(md.morph_reach);
             @memset(reach, 0);
             for (md.meshes) |mesh| if (mesh.morph) |m| for (reach, m.target_reach) |*r, x| {
@@ -1268,7 +1278,14 @@ const RankCtx = struct {
     }
 };
 
-fn buildClip(a: std.mem.Allocator, md: *const Model, src: *allowzero c.cgltf_animation, g: *c.cgltf_data, out: *Clip, keep_raw: bool) LoadError!void {
+pub const ClipSource = struct {
+    name: []const u8,
+    duration: f32,
+    channels: []Channel,
+    morph: ?MorphTrack,
+};
+
+pub fn readClip(a: std.mem.Allocator, src: *allowzero c.cgltf_animation, g: *c.cgltf_data) LoadError!ClipSource {
     var chans: std.ArrayList(Channel) = .empty;
     var duration: f32 = 0;
     var track: ?MorphTrack = null;
@@ -1312,14 +1329,14 @@ fn buildClip(a: std.mem.Allocator, md: *const Model, src: *allowzero c.cgltf_ani
         if (nkeys > 0) duration = @max(duration, times[nkeys - 1]);
         try chans.append(a, .{ .node = @intCast(c.cgltf_node_index(g, node)), .path = path, .interp = interp, .times = times, .values = vals });
     }
-    out.* = .{ .name = try dupeZ(a, src.name), .duration = duration, .baked = anim_clip.empty, .raw = if (keep_raw) chans.items else &.{}, .morph = track };
-    const sk = md.skeleton orelse return;
-    const sks = md.skin.?;
-    var joint_of: [max_nodes]i16 = @splat(-1);
-    for (sks.joints, 0..) |nd, j| joint_of[nd] = @intCast(j);
+    return .{ .name = try dupeZ(a, src.name), .duration = duration, .channels = chans.items, .morph = track };
+}
+
+/// Bakes the channels of `src` against `sk`. `joint_of[node]` is the joint of a node, -1 when it has none.
+pub fn bakeClip(a: std.mem.Allocator, sk: *const anim_pose.Skeleton, joint_of: []const i16, src: ClipSource) LoadError!anim_clip.Clip {
     var raw: std.ArrayList(anim_clip.RawChannel) = .empty;
     defer raw.deinit(fileio.alloc);
-    for (chans.items) |ch| {
+    for (src.channels) |ch| {
         const j = joint_of[ch.node];
         if (j < 0) continue;
         try raw.append(fileio.alloc, .{
@@ -1330,7 +1347,17 @@ fn buildClip(a: std.mem.Allocator, md: *const Model, src: *allowzero c.cgltf_ani
             .values = ch.values,
         });
     }
-    out.baked = try anim_clip.bake(a, sk.rest, sk.joints, duration, raw.items, .{});
+    return anim_clip.bake(a, sk.rest, sk.joints, src.duration, raw.items, .{});
+}
+
+fn buildClip(a: std.mem.Allocator, md: *const Model, src: *allowzero c.cgltf_animation, g: *c.cgltf_data, out: *Clip, keep_raw: bool) LoadError!void {
+    const cs = try readClip(a, src, g);
+    out.* = .{ .name = cs.name, .duration = cs.duration, .baked = anim_clip.empty, .raw = if (keep_raw) cs.channels else &.{}, .morph = cs.morph };
+    const sk = md.skeleton orelse return;
+    const sks = md.skin.?;
+    var joint_of: [max_nodes]i16 = @splat(-1);
+    for (sks.joints, 0..) |nd, j| joint_of[nd] = @intCast(j);
+    out.baked = try bakeClip(a, &sk, joint_of[0..md.nodes.len], cs);
 }
 
 // ------------------------------------------------------------------------------ tests

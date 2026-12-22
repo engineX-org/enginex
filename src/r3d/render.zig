@@ -27,6 +27,7 @@ const fxm = @import("../rendergraph/effects.zig");
 const assets = @import("assets.zig");
 const streaming = @import("streaming.zig");
 const anim = @import("anim.zig");
+const clip_library = @import("clip_library.zig");
 const anim_graph = @import("anim_graph.zig");
 const anim_lod = @import("anim_lod.zig");
 const attach = @import("attach.zig");
@@ -388,10 +389,12 @@ fn animateFn(a: *Animator, mr: *const MeshRenderer, xf: ?*tr.Transform3D, g: ?*a
 }
 
 var assign_running: u32 = 0;
+var reload_ticks: u32 = 0;
 
 fn assignFn(a: *Animator, mr: *const MeshRenderer) void {
     if (mr.rt.asset == assets.invalid) return;
     const md = &assets.get(mr.rt.asset).model;
+    anim.resolveClips(a, md);
     if (md.skeleton == null and !md.morph_clips) return;
     const joints: usize = if (md.skeleton) |sk| sk.joints else 0;
     anim.palettes.assign(a, joints, &assign_running);
@@ -401,6 +404,10 @@ fn animateSystem(w: *ecs.World) void {
     const t0 = anim_lod.nowNs();
     defer anim_lod.last_ns = anim_lod.nowNs() - t0;
     anim_dt = w.dt;
+    if (gfx.hot_reload) {
+        reload_ticks +%= 1;
+        if (reload_ticks % 60 == 0) _ = clip_library.reloadChanged();
+    }
     anim.palettes.begin();
     assign_running = 0;
     w.query(.{ *Animator, MeshRenderer }).each(assignFn);

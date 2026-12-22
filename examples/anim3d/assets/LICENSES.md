@@ -2,11 +2,11 @@
 
 | Files | License |
 |---|---|
-| `character.glb` | CC0 1.0 (public domain dedication), https://creativecommons.org/publicdomain/zero/1.0/ |
+| `character.glb`, `character_clips.glb` | CC0 1.0 (public domain dedication), https://creativecommons.org/publicdomain/zero/1.0/ |
 | `human.glb` | CC0 1.0 (public domain dedication), https://creativecommons.org/publicdomain/zero/1.0/ |
 | `fonts/Cormorant.ttf` | SIL Open Font License 1.1, copyright 2015 The Cormorant Project Authors. The license text in `fonts/OFL.txt` applies. |
 
-## character.glb
+## character.glb and character_clips.glb
 
 - Author: Quaternius.
 - Work: Universal Animation Library [Standard], `Unreal-Godot/UAL1_Standard.glb`
@@ -21,11 +21,15 @@
   (`Idle_Loop`, `Walk_Loop`,
   `Jog_Fwd_Loop`, `Sprint_Loop`, `Jump_Start`, `Jump_Loop`, `Jump_Land`,
   `Interact`, `Spell_Simple_Shoot`,
-  `Punch_Jab`). The skin keeps all 65 joints:
+  `Punch_Jab`) and split it in two. The skin keeps all 65 joints. `character.glb` is the mesh, the skin
+  and the skeleton without clips, `character_clips.glb` the clips and the skeleton without the mesh, the
+  materials and the images:
 
   ```sh
-  python3 tools/trim_glb.py UAL1_Standard.glb examples/anim3d/assets/character.glb \
-    --clips Idle_Loop,Walk_Loop,Jog_Fwd_Loop,Sprint_Loop,Jump_Start,Jump_Loop,Jump_Land,Interact,Spell_Simple_Shoot,Punch_Jab
+  C=Idle_Loop,Walk_Loop,Jog_Fwd_Loop,Sprint_Loop,Jump_Start,Jump_Loop,Jump_Land,Interact,Spell_Simple_Shoot,Punch_Jab
+  python3 tools/trim_glb.py UAL1_Standard.glb /tmp/character_all.glb --clips $C
+  python3 tools/trim_glb.py /tmp/character_all.glb examples/anim3d/assets/character.glb --mesh-only
+  python3 tools/trim_glb.py /tmp/character_all.glb examples/anim3d/assets/character_clips.glb --clips $C --clips-only
   ```
 
 ## human.glb

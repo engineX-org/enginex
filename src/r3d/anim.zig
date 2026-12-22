@@ -24,6 +24,11 @@
 //! on one machine and binary, and not bit-identical across CPUs.
 //!
 //!     const rows = r3d.anim.palettes.current(animator);   // ?[]const [12]f32, one per joint
+//!
+//! Clips of other files. `Animator.libraries` names `.glb` files whose clips play on this model when it has
+//! the same skeleton (`clip_library.zig`): `.libraries = &.{"anim/ual.glb"}` and `play("Walk_Loop", 0.2)`. The
+//! model's own clips come first, then the libraries in list order. The names an entity can play show in the
+//! Inspector's list for `clip`.
 const std = @import("std");
 const ecs = @import("../ecs/ecs.zig");
 const m3 = @import("../math3d.zig");
@@ -33,6 +38,8 @@ const tr = @import("../transform.zig");
 const fileio = @import("../fileio.zig");
 const pose_mod = @import("../anim/pose.zig");
 const morph = @import("morph.zig");
+const clip_library = @import("clip_library.zig");
+const scene = @import("../scene/scene.zig");
 
 const Vec3 = m3.Vec3;
 const Model = model_mod.Model;
@@ -138,6 +145,77 @@ pub fn rootTranslation(md: *const Model, clip: *const Clip, time: f32) Vec3 {
     return .{ .x = j.t[0], .y = j.t[1], .z = j.t[2] };
 }
 
+pub fn clipsOf(a: *const Animator, md: *const Model) []const Clip {
+    if (setOf(a, md)) |set| return set.clips;
+    return md.clips;
+}
+
+pub fn clipIndexOf(a: *const Animator, md: *const Model, name: []const u8) ?u32 {
+    for (clipsOf(a, md), 0..) |cl, i| if (std.mem.eql(u8, cl.name, name)) return @intCast(i);
+    return null;
+}
+
+pub fn setOf(a: *const Animator, md: *const Model) ?*const clip_library.Set {
+    if (a.rt.gen != clip_library.generation) return null;
+    if (a.rt.set) |set| if (!set.dead and set.serial == a.rt.set_serial and set.model == md) return set;
+    return null;
+}
+
+fn rebase(t: *Track, from: []const Clip, to: []const Clip) void {
+    if (t.clip < 0) return;
+    const i: usize = @intCast(t.clip);
+    if (i < from.len) {
+        for (to, 0..) |cl, k| if (std.mem.eql(u8, cl.name, from[i].name)) {
+            t.clip = @intCast(k);
+            return;
+        };
+    }
+    t.* = .{};
+}
+
+/// Finds the clips of `a` on `md`: binds its `libraries` to the model, again when the list, the model or a library
+/// file changed. Serial: call it before the animators are stepped. A clip being played that the new set has under
+/// its name keeps its place; one it lacks stops.
+pub fn resolveClips(a: *Animator, md: *const Model) void {
+    const rt = &a.rt;
+    if (rt.gen != clip_library.generation) {
+        const had = rt.set != null;
+        rt.* = .{ .gen = clip_library.generation };
+        if (had) {
+            a.cur = .{};
+            a.prev = .{};
+            a.fade_dur = 0;
+        }
+    }
+    if (a.libraries.len == 0) {
+        if (rt.set) |old| {
+            if (!old.freed and old.serial == rt.set_serial and old.model == md) {
+                rebase(&a.cur, old.clips, md.clips);
+                rebase(&a.prev, old.clips, md.clips);
+            }
+            rt.set = null;
+        }
+        return;
+    }
+    const key = clip_library.keyOf(a.libraries);
+    if (rt.tried_model == md and rt.tried_key == key and rt.tried_epoch == clip_library.epoch) return;
+    const old = rt.set;
+    const old_clips: ?[]const Clip = if (old) |o| (if (!o.freed and o.serial == rt.set_serial and o.model == md) o.clips else null) else null;
+    const fresh = clip_library.resolve(md, a.libraries);
+    rt.tried_model = md;
+    rt.tried_key = key;
+    rt.tried_epoch = clip_library.epoch;
+    rt.set = fresh;
+    rt.set_serial = if (fresh) |f| f.serial else 0;
+    const to: []const Clip = if (fresh) |f| f.clips else md.clips;
+    const from = old_clips orelse md.clips;
+    if (old != null or fresh != null) {
+        rebase(&a.cur, from, to);
+        rebase(&a.prev, from, to);
+        if (a.fade_dur > 0 and a.prev.clip < 0) a.fade_dur = 0;
+    }
+}
+
 fn sampleClip(clip: *const Clip, time: f32, pose: pose_mod.Pose, lock_root: ?usize) void {
     clip.baked.sample(pose, time);
     const rj = lock_root orelse return;
@@ -185,6 +263,9 @@ pub const Animator = struct {
     pub const scene_dims = .@"3d";
     /// The clip played when the entity first appears; empty plays nothing (the rest pose).
     clip: []const u8 = "",
+    /// `.glb` files whose clips play on this entity's model when its skeleton has the joints they animate
+    /// (`clip_library.zig`). Empty plays the model's own clips only.
+    libraries: []const []const u8 = &.{},
     speed: f32 = 1,
     paused: bool = false,
     root_motion: RootMotion = .off,
@@ -212,8 +293,23 @@ pub const Animator = struct {
     pal_tick: u32 = 0,
     pal_n: u16 = 0,
     lod: LodState = .{},
+    rt: Runtime = .{},
 
-    pub const scene_skip = .{ "lod", "cur", "prev", "fade_t", "fade_dur", "request", "request_len", "request_fade", "request_loop", "started", "morph_snap", "root_delta", "pal_off", "pal_prev", "pal_tick", "pal_n" };
+    pub const Runtime = struct {
+        set: ?*const clip_library.Set = null,
+        tried_model: ?*const Model = null,
+        tried_key: u64 = 0,
+        tried_epoch: u32 = 0,
+        set_serial: u32 = 0,
+        gen: u32 = 0,
+    };
+
+    pub const scene_hints = .{
+        .clip = .{ .choices = true },
+        .libraries = .{ .asset = .other, .ext = ".glb" },
+    };
+
+    pub const scene_skip = .{ "rt", "lod", "cur", "prev", "fade_t", "fade_dur", "request", "request_len", "request_fade", "request_loop", "started", "morph_snap", "root_delta", "pal_off", "pal_prev", "pal_tick", "pal_n" };
 
     /// Crossfades to `name` over `fade` seconds. Loops when the name ends in "loop".
     pub fn play(a: *Animator, name: []const u8, fade: f32) void {
@@ -245,13 +341,29 @@ pub const Animator = struct {
 
     /// The name of the clip being played, or empty. Needs the entity's model.
     pub fn currentName(a: *const Animator, md: *const Model) []const u8 {
-        return if (a.cur.clip >= 0) md.clips[@intCast(a.cur.clip)].name else "";
+        const clips = clipsOf(a, md);
+        return if (a.cur.clip >= 0 and a.cur.clip < clips.len) clips[@intCast(a.cur.clip)].name else "";
+    }
+
+    pub fn sceneChoices(a: *const Animator, w: *ecs.World, e: ecs.Entity, field: []const u8, out: scene.ChoiceSink) void {
+        if (!std.mem.eql(u8, field, "clip")) return;
+        const mr = w.get(@import("components.zig").MeshRenderer, e) orelse return;
+        const assets = @import("assets.zig");
+        if (mr.rt.asset == assets.invalid) return;
+        const md = &assets.get(mr.rt.asset).model;
+        const set = if (a.libraries.len > 0) clip_library.resolve(md, a.libraries) else null;
+        const clips = if (set) |s| s.clips else md.clips;
+        for (clips) |cl| out.add(out.ctx, cl.name);
     }
 };
 
-fn advance(t: *Track, md: *const Model, dt: f32) void {
+fn advance(t: *Track, clips: []const Clip, dt: f32) void {
     if (t.clip < 0 or t.finished) return;
-    const dur = md.clips[@intCast(t.clip)].duration;
+    if (t.clip >= clips.len) {
+        t.* = .{};
+        return;
+    }
+    const dur = clips[@intCast(t.clip)].duration;
     t.time += dt;
     if (dur <= 0) {
         t.time = 0;
@@ -276,7 +388,7 @@ pub fn step(a: *Animator, md: *const Model, dt: f32, xf: ?*tr.Transform3D) void 
     if (a.request_len > 0) {
         const name = a.request[0..a.request_len];
         a.request_len = 0;
-        if (md.clipIndex(name)) |ci| {
+        if (clipIndexOf(a, md, name)) |ci| {
             const ci_i: i32 = @intCast(ci);
             if (a.cur.clip != ci_i or (a.cur.finished and !a.request_loop)) {
                 a.prev = a.cur;
@@ -289,9 +401,10 @@ pub fn step(a: *Animator, md: *const Model, dt: f32, xf: ?*tr.Transform3D) void 
     }
     const step_dt = if (a.paused) 0 else dt * a.speed;
     const before = a.cur.time;
-    advance(&a.cur, md, step_dt);
+    const clips = clipsOf(a, md);
+    advance(&a.cur, clips, step_dt);
     if (a.fade_dur > 0) {
-        advance(&a.prev, md, step_dt);
+        advance(&a.prev, clips, step_dt);
         a.fade_t += dt;
         if (a.fade_t >= a.fade_dur) {
             a.fade_dur = 0;
@@ -301,7 +414,7 @@ pub fn step(a: *Animator, md: *const Model, dt: f32, xf: ?*tr.Transform3D) void 
 
     a.root_delta = .{};
     if (a.root_motion != .off and a.cur.clip >= 0 and step_dt > 0) {
-        const clip = &md.clips[@intCast(a.cur.clip)];
+        const clip = &clips[@intCast(a.cur.clip)];
         const now = rootTranslation(md, clip, a.cur.time);
         var d = now.sub(rootTranslation(md, clip, before));
         if (a.cur.loop and a.cur.time < before) {
@@ -319,10 +432,11 @@ fn posedBy(a: *const Animator, md: *const Model, arena: *pose_mod.PoseArena) ?po
     const sk = if (md.skeleton) |*s| s else return null;
     var pose = arena.pose(sk);
     const lock: ?usize = if (a.root_motion == .off) sk.root_joint else null;
-    if (a.cur.clip >= 0) sampleClip(&md.clips[@intCast(a.cur.clip)], a.cur.time, pose, lock);
-    if (a.fade_dur > 0 and a.prev.clip >= 0) {
+    const clips = clipsOf(a, md);
+    if (a.cur.clip >= 0 and a.cur.clip < clips.len) sampleClip(&clips[@intCast(a.cur.clip)], a.cur.time, pose, lock);
+    if (a.fade_dur > 0 and a.prev.clip >= 0 and a.prev.clip < clips.len) {
         const old = arena.pose(sk);
-        sampleClip(&md.clips[@intCast(a.prev.clip)], a.prev.time, old, lock);
+        sampleClip(&clips[@intCast(a.prev.clip)], a.prev.time, old, lock);
         const w = std.math.clamp(a.fade_t / a.fade_dur, 0, 1);
         const smooth = w * w * (3 - 2 * w);
         pose_mod.Pose.blend(old, old, pose, smooth);
@@ -371,14 +485,15 @@ pub fn updateMorph(a: *Animator, md: *const Model, mw: *morph.MorphWeights) void
         a.morph_snap = false;
         mw.fade_from = mw.weights;
     }
-    if (a.cur.clip < 0) return;
-    const track = md.clips[@intCast(a.cur.clip)].morph orelse return;
+    const clips = clipsOf(a, md);
+    if (a.cur.clip < 0 or a.cur.clip >= clips.len) return;
+    const track = clips[@intCast(a.cur.clip)].morph orelse return;
     var w: [morph.max_weights]f32 = undefined;
     morph.sampleTrack(track, a.cur.time, &w);
     const n = @min(track.targets, morph.max_weights);
     if (a.fade_dur > 0) {
         var from = mw.fade_from;
-        if (a.prev.clip >= 0) if (md.clips[@intCast(a.prev.clip)].morph) |pt| {
+        if (a.prev.clip >= 0 and a.prev.clip < clips.len) if (clips[@intCast(a.prev.clip)].morph) |pt| {
             var old: [morph.max_weights]f32 = undefined;
             morph.sampleTrack(pt, a.prev.time, &old);
             for (0..@min(pt.targets, morph.max_weights)) |i| from[i] = old[i];
@@ -402,14 +517,12 @@ fn loadAsset(name: []const u8, keep_raw: bool) ?Model {
 }
 
 test "anim: advance loops, holds the last pose of a one-shot and reports it finished" {
-    var md: Model = undefined;
-    var clips = [_]Clip{.{ .name = "x", .duration = 3, .baked = baked_clip.empty }};
-    md.clips = &clips;
+    const clips = [_]Clip{.{ .name = "x", .duration = 3, .baked = baked_clip.empty }};
     var t = Track{ .clip = 0, .time = 2.5, .loop = true };
-    advance(&t, &md, 1.0);
+    advance(&t, &clips, 1.0);
     try testing.expectApproxEqAbs(@as(f32, 0.5), t.time, 1e-6);
     t = .{ .clip = 0, .time = 2.5, .loop = false };
-    advance(&t, &md, 1.0);
+    advance(&t, &clips, 1.0);
     try testing.expectEqual(@as(f32, 3), t.time);
     try testing.expect(t.finished);
 }

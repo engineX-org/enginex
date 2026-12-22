@@ -208,6 +208,23 @@ test "anim3d: the scene has the character and the camera and is in the form the 
     try testing.expectEqualStrings(game_mod.embedded_scene, out);
 }
 
+test "anim3d: the character has no clips of its own, plays the ten of its library file, and the graph binds them by name" {
+    try setup();
+    const g = try Game.create(e.fileio.alloc, 0, null);
+    defer g.destroy();
+    run(g, 5);
+    const mr = g.world.get(e.r3d.MeshRenderer, g.hero).?;
+    const md = &e.r3d.assets.get(mr.rt.asset).model;
+    try testing.expectEqual(@as(usize, 0), md.clips.len);
+    const set = e.r3d.anim.setOf(g.world.get(e.r3d.Animator, g.hero).?, md).?;
+    try testing.expectEqual(@as(usize, 10), set.clips.len);
+    try testing.expectEqualStrings("character_clips.glb", set.origin[set.indexOf("Idle_Loop").?]);
+    const binding = g.animGraph().rt.binding.?;
+    try testing.expectEqual(@as(usize, 0), binding.missing.len);
+    for (binding.clips) |cb| try testing.expect(cb.baked != null);
+    try near(1, g.clipWeight(game_mod.clip_idle));
+}
+
 test "anim3d: the human character has 163 joints, 8 influences and 52 face targets, finite palettes and bounds that hold the posed vertices" {
     try setup();
     const g = try Game.create(e.fileio.alloc, 0, null);
