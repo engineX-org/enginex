@@ -47,6 +47,7 @@ const MeshRenderer = @import("components.zig").MeshRenderer;
 
 const graph = anim_graph.graph;
 const Animator = anim.Animator;
+const clip_library = @import("clip_library.zig");
 const Rows = anim.Rows;
 const prof = @import("../profiler.zig");
 const Plan = anim.LodState.Plan;
@@ -223,6 +224,7 @@ const Cand = struct {
     a: *Animator,
     g: ?*const graph.AnimGraph,
     asset: u32,
+    set: usize = 0,
     id: u32,
     key: u64,
     score: f32,
@@ -400,16 +402,18 @@ fn planRow(acc: *JobOut, base: u32, row: u32, e: ecs.Entity, a: *Animator, mr: *
         .a = a,
         .g = if (use_graph) g else null,
         .asset = mr.rt.asset,
+        .set = @intFromPtr(anim.setOf(a, md)),
         .id = e.index,
-        .key = if (st.share_poses) keyOf(a, g, use_graph, mr.rt.asset, a.lod.base_only) else 0,
+        .key = if (st.share_poses) keyOf(a, g, use_graph, mr.rt.asset, anim.setOf(a, md), a.lod.base_only) else 0,
         .score = size * @as(f32, @floatFromInt(a.lod.age)),
         .forced = forced,
         .base_only = a.lod.base_only,
     };
 }
 
-fn keyOf(a: *const Animator, g: ?*const graph.AnimGraph, use_graph: bool, asset: u32, base: bool) u64 {
+fn keyOf(a: *const Animator, g: ?*const graph.AnimGraph, use_graph: bool, asset: u32, set: ?*const clip_library.Set, base: bool) u64 {
     var h = std.hash.Wyhash.init(asset);
+    h.update(std.mem.asBytes(&@intFromPtr(set)));
     h.update(&.{@intFromBool(base)});
     if (use_graph) {
         h.update(std.mem.asBytes(&graph.poseHash(g.?)));
@@ -434,7 +438,7 @@ fn bits(x: f32) u32 {
 }
 
 fn sameKey(x: *const Cand, y: *const Cand) bool {
-    if (x.asset != y.asset or x.base_only != y.base_only) return false;
+    if (x.asset != y.asset or x.set != y.set or x.base_only != y.base_only) return false;
     if (x.g != null and y.g != null) return graph.samePose(x.g.?, y.g.?);
     if (x.g != null or y.g != null) return false;
     const p = x.a;

@@ -30,7 +30,7 @@
             .components = .{
                 .Transform3D = .{},
                 .MeshRenderer = .{ .mesh = "character.glb" },
-                .Animator = .{},
+                .Animator = .{ .libraries = .{ "character_clips.glb" } },
                 .AnimGraph = .{ .asset = "anim/character.animgraph" },
                 .Walker = .{},
             },

@@ -3,6 +3,7 @@ const std = @import("std");
 
 pub const model = @import("model.zig");
 pub const anim = @import("anim.zig");
+pub const clip_library = @import("clip_library.zig");
 pub const anim_lod = @import("anim_lod.zig");
 pub const attach = @import("attach.zig");
 pub const JointAttachment = attach.JointAttachment;
@@ -52,4 +53,5 @@ test {
     _ = @import("../particles/cpu.zig");
     _ = @import("scene_test.zig");
     _ = @import("attach_test.zig");
+    _ = @import("clip_library_test.zig");
 }

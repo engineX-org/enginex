@@ -13,6 +13,7 @@ const c = @import("cdeps");
 const fileio = @import("../fileio.zig");
 const gfx = @import("../gfx.zig");
 const model_mod = @import("model.zig");
+const clip_library = @import("clip_library.zig");
 const startup = @import("../startup.zig");
 const jobs = @import("../ecs/jobs.zig");
 
@@ -233,6 +234,7 @@ fn measure(a: *Asset) void {
 }
 
 fn freeAsset(a: *Asset) void {
+    clip_library.forgetModel(&a.model);
     if (a.has_gpu) {
         for (a.meshes) |m| {
             if (m.morph) |mg| {
@@ -262,6 +264,7 @@ fn freeAsset(a: *Asset) void {
 
 /// Frees every model and texture (shutdown, tests).
 pub fn unloadAll() void {
+    defer clip_library.deinit();
     for (file_textures.items) |f| {
         destroyTex(f.tex);
         alloc.free(f.path);

@@ -205,6 +205,16 @@ pub fn assetSize(rel: []const u8) ?u64 {
     return asset_io.size(asset_io.ctx, rel);
 }
 
+/// The modification time of an asset file in nanoseconds since the epoch, or 0 when the file is not on the
+/// file system (another back end, a packaged asset) or the platform does not say.
+pub fn assetModified(rel: []const u8) i96 {
+    var buf: [1024]u8 = undefined;
+    const full = assetPath(&buf, rel);
+    const io = std.Io.Threaded.global_single_threaded.io();
+    const info = std.Io.Dir.cwd().statFile(io, full, .{}) catch return 0;
+    return info.mtime.nanoseconds;
+}
+
 pub fn writeFile(path: [:0]const u8, data: []const u8) bool {
     const f = fopen(path.ptr, "wb") orelse return false;
     defer _ = fclose(f);

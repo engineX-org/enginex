@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Cut a glTF binary (.glb) down to the clips a game uses.
 
-usage: trim_glb.py IN.glb OUT.glb --clips Idle_Loop,Walk_Loop,... [--max-joints N]
+usage: trim_glb.py IN.glb OUT.glb --clips Idle_Loop,Walk_Loop,... [--max-joints N] [--mesh-only | --clips-only]
 
 Clips not listed are dropped, together with the accessors and buffer data only they used. The skin keeps all its
 joints (the engine takes 256). With --max-joints, while the skin has more joints than N its last joint is dropped
-if no vertex is weighted to it, along with the channels that animate it. Python standard library only.
+if no vertex is weighted to it, along with the channels that animate it. With --mesh-only the file keeps no clips
+(a model that takes its clips from a library). With --clips-only it keeps no meshes, materials or images: a clip
+library for the model of the same skeleton (see `src/r3d/clip_library.zig`). Python standard library only.
 """
 import argparse
 import json
@@ -81,21 +83,35 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("src")
     ap.add_argument("dst")
-    ap.add_argument("--clips", required=True)
+    ap.add_argument("--clips", default="")
+    group = ap.add_mutually_exclusive_group()
+    group.add_argument("--mesh-only", action="store_true")
+    group.add_argument("--clips-only", action="store_true")
     ap.add_argument("--max-joints", type=int, default=256)
     args = ap.parse_args()
-    keep = args.clips.split(",")
+    keep = args.clips.split(",") if args.clips else []
 
     doc, blob = read_glb(args.src)
-    names = [a["name"] for a in doc["animations"]]
-    missing = [c for c in keep if c not in names]
-    if missing:
-        raise SystemExit("no such clip: " + ", ".join(missing))
-    doc["animations"] = [a for a in doc["animations"] if a["name"] in keep]
+    if args.mesh_only:
+        doc["animations"] = []
+    else:
+        if not keep:
+            raise SystemExit("--clips is required unless --mesh-only")
+        names = [a["name"] for a in doc["animations"]]
+        missing = [c for c in keep if c not in names]
+        if missing:
+            raise SystemExit("no such clip: " + ", ".join(missing))
+        doc["animations"] = [a for a in doc["animations"] if a["name"] in keep]
     drop_extra_joints(doc, blob, args.max_joints)
+    if args.clips_only:
+        for key in ("meshes", "materials", "textures", "images", "samplers"):
+            doc.pop(key, None)
+        for node in doc["nodes"]:
+            node.pop("mesh", None)
+            node.pop("skin", None)
 
     used = set()
-    for mesh in doc["meshes"]:
+    for mesh in doc.get("meshes", []):
         for prim in mesh["primitives"]:
             used.update(prim["attributes"].values())
             if "indices" in prim:
@@ -144,7 +160,7 @@ def main():
             views.append(nv)
         a["bufferView"] = view_map[v]
 
-    for mesh in doc["meshes"]:
+    for mesh in doc.get("meshes", []):
         for prim in mesh["primitives"]:
             prim["attributes"] = {k: acc_map[v] for k, v in prim["attributes"].items()}
             if "indices" in prim:
@@ -159,8 +175,10 @@ def main():
     doc["accessors"] = accessors
     doc["bufferViews"] = views
     doc["buffers"] = [{"byteLength": len(new_blob)}]
+    if not doc["animations"]:
+        del doc["animations"]
     write_glb(args.dst, doc, bytes(new_blob))
-    print(f"{args.dst}: {len(doc['animations'])} clips, {len(doc['skins'][0]['joints'])} joints, {len(new_blob)} bytes of data")
+    print(f"{args.dst}: {len(doc.get('animations', []))} clips, {len(doc['skins'][0]['joints'])} joints, {len(new_blob)} bytes of data")
 
 
 if __name__ == "__main__":

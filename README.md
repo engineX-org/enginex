@@ -2513,6 +2513,50 @@ socket. Scalar and SIMD results agree within 1e-6 for poses and 1e-5 for palette
   finds every ring where the CPU palette with all 8 weights puts it; `--influence8-mutation=four` draws the first 4 and
   fails it.
 
+### Clips from other files
+
+A character does not have to carry its clips. `Animator.libraries` lists `.glb` files whose clips play on the
+entity's model when it has the same skeleton, and the animation graph of the entity binds its clip nodes through the
+same list (`src/r3d/clip_library.zig`).
+
+```zig
+world.add(hero, r3d.Animator{ .libraries = &.{"anim/ual.glb"}, .clip = "Walk_Loop" });
+world.get(r3d.Animator, hero).?.play("Jump_Start", 0.1);
+```
+
+In a scene file: `.Animator = .{ .libraries = .{ "character_clips.glb" }, .clip = "Idle_Loop" }`.
+
+- A library is a glTF file with animations. Its channels bind to the skeleton of the model by the name of the node,
+  so the order of the joints or of the nodes in either file does not matter, and a library may keep a mesh, a skin and
+  other joints of its own. A joint the skeleton has and the clip does not animate keeps its rest pose, as in a clip of
+  the model's own file. Different skeletons are not retargeted.
+- A channel that animates a joint the skeleton lacks (a prop bone in the library, a renamed joint) is dropped and the rest
+  of the clip plays. One warning per library and model names the dropped joints, the first 8 and the number of the others
+  (`clip library: lib.glb: the channels of the joints 'Prop' are dropped, model.glb has no joint of that name`). A joint
+  the clip does not animate keeps its rest pose. When the library has a skin, only the joints of that skin count; without
+  one every animated node does.
+- A library is refused for a model when the rig clearly differs: no clip of it animates the model's root joint by name and
+  fewer than half of the joints it animates exist in the model. The message names both files and says why, and the
+  model keeps its own clips.
+- A clip is baked once per library file and skeleton (joint names, parents and rest pose) and shared by every model
+  with that skeleton, whatever file the mesh is in. Two characters of one rig cost one set of baked clips.
+- A name is looked up in the model's own clips first, then in the libraries in list order. A clip a name hides is not
+  played, and the first time it is hidden a message says which source won.
+- A `weights` channel of a library clip moves the morph targets of the mesh when the target count is the same and,
+  where both files name the targets, so are the names in order. Else the channel is dropped with a message: weights are
+  positional and would move the wrong shapes. A model without a skeleton takes no libraries.
+- The Inspector lists the clips the entity can play, library clips included, in the picker of `clip`. `libraries` is a
+  list of `.glb` file names.
+- While `gfx.hot_reload` is on (Debug builds, not lockstep runs) the renderer checks the size and the modification time
+  of the library files once a second, reads the ones that differ and bakes those whose bytes changed. The entities that
+  play a clip of it keep their place by name.
+- The clips of a model go when its asset unloads, and a baked library clip goes with the last model that uses it.
+- A file with more than one skin still fails to load: the clips of a library bind to one skeleton at a time, and no
+  asset in the repository needs two in one file.
+
+`tools/trim_glb.py --mesh-only` and `--clips-only` split a file into a mesh and a library;
+`tools/make_clip_library.py` writes the small models of the tests.
+
 ### Joint attachments
 
 `r3d.JointAttachment` makes an entity follow a joint of a skinned model: a sword in a hand, a hat on a head, a light on

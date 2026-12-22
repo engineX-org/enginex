@@ -2244,3 +2244,77 @@ test "editor: the selected entity's steering agent shows its radius, range and b
     h.frame();
     try std.testing.expectEqual(others, debug.collect().of(.d3, true).len);
 }
+
+const library_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "walker", .components = .{ .Transform3D = .{}, .MeshRenderer = .{ .mesh = "lib_mesh.glb" }, .Animator = .{ .libraries = .{ "lib_clips.glb" }, .clip = "Walk-loop" } } },
+    \\        .{ .id = 2, .name = "plain", .components = .{ .Transform3D = .{}, .MeshRenderer = .{ .mesh = "lib_mesh.glb" }, .Animator = .{} } },
+    \\    },
+    \\}
+    \\
+;
+
+const ClipNames = struct {
+    all: [8][16]u8 = undefined,
+    lens: [8]u8 = undefined,
+    n: usize = 0,
+
+    fn add(ctx: *anyopaque, name: []const u8) void {
+        const s: *ClipNames = @ptrCast(@alignCast(ctx));
+        if (s.n < 8) {
+            @memcpy(s.all[s.n][0..name.len], name);
+            s.lens[s.n] = @intCast(name.len);
+        }
+        s.n += 1;
+    }
+
+    fn has(s: *const ClipNames, name: []const u8) bool {
+        for (0..@min(s.n, 8)) |i| if (std.mem.eql(u8, s.all[i][0..s.lens[i]], name)) return true;
+        return false;
+    }
+};
+
+test "editor: the Inspector lists the clips an entity can play with its libraries, and the libraries are a list of .glb files that a save keeps" {
+    if (!debug.compiled) return error.SkipZigTest;
+    var rb: [512]u8 = undefined;
+    const old_root = try std.fmt.bufPrint(&rb, "{s}", .{fileio.assetRoot()});
+    fileio.setAssetRoot("src/testdata/models");
+    defer fileio.setAssetRoot(old_root);
+    var h = try Harness.initDisk(library_scene);
+    defer h.deinit();
+    h.inspector = true;
+    const doc = &h.ed.doc;
+    const w = doc.world();
+    h.ed.doc.select(1);
+    for (0..3) |_| h.frame();
+    const entry = doc.reg.indexOf(r3d_comps.Animator).?;
+    const en = &doc.reg.entries[entry];
+
+    var with_lib: ClipNames = .{};
+    en.choices.?(w, doc.entity(1).?, "clip", .{ .ctx = &with_lib, .add = ClipNames.add });
+    try std.testing.expectEqual(@as(usize, 3), with_lib.n);
+    try std.testing.expect(with_lib.has("Sway") and with_lib.has("Walk-loop") and with_lib.has("Wave"));
+    var plain: ClipNames = .{};
+    en.choices.?(w, doc.entity(2).?, "clip", .{ .ctx = &plain, .add = ClipNames.add });
+    try std.testing.expectEqual(@as(usize, 1), plain.n);
+    try std.testing.expect(plain.has("Sway"));
+
+    const field = fields_mod.locate(&en.fields, "libraries").?;
+    try std.testing.expectEqual(scene.AssetKind.other, field.field.hint.asset.?);
+    try std.testing.expectEqualStrings(".glb", field.field.hint.ext.?);
+
+    try doc.save();
+    const file = try readDisk("scenes/t3.scene");
+    defer fileio.alloc.free(file);
+    try expectHas(file, ".libraries = .{ \"lib_clips.glb\" }");
+    var again = try Harness.initDisk(file);
+    defer again.deinit();
+    again.ed.doc.select(1);
+    for (0..3) |_| again.frame();
+    var reloaded: ClipNames = .{};
+    const en2 = &again.ed.doc.reg.entries[again.ed.doc.reg.indexOf(r3d_comps.Animator).?];
+    en2.choices.?(again.ed.doc.world(), again.ed.doc.entity(1).?, "clip", .{ .ctx = &reloaded, .add = ClipNames.add });
+    try std.testing.expectEqual(@as(usize, 3), reloaded.n);
+}
