@@ -158,7 +158,7 @@ src/            the engine, root file src/enginex.zig
 examples/       example games, each with its own assets/ folder
   courier/      a 2D metroidvania
   hero3d/       a 3D action game
-  anim3d/       a rigged character walking, running and jumping through an animation graph
+  anim3d/       a rigged character walking, running and jumping through an animation graph, and a second one with 163 joints and 52 face targets
   boids/        a flocking simulation on the ECS
   lights2d/     soft 2D lights, shadows, normal maps and masks, with their rendered check
   mesh2d/       2D meshes and the sprite trim, with their rendered check and fill bench
@@ -4087,7 +4087,8 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-hero3d-anim` | A door tween and a light timeline on a hero3d world: events on their ticks, the same numbers with 0 and all workers. |
 | `test-hero3d-animgraph` | An animation graph on hero3d's hero model: states and blend weights on given ticks, a trigger, an exit time, events, a masked layer, and the same state hashes with 0 and all workers and across a scene reload. |
 | `test-hero3d-animlod` | The animation level of detail on a crowd of the hero, headless: palettes unchanged while nothing throttles, rate, budget and longest wait, shared poses, the joint step across rate changes, graph hashes with the features off and on and with 0 and all workers, a skinned mesh's levels, a crowd behind a wall not evaluated and right when it shows. |
-| `test-anim3d` | The anim3d example headless: scripted keyboard and gamepad input, then the states and blend weights of its graph on given ticks. No window or GPU. |
+| `test-anim3d` | The anim3d example headless: scripted keyboard and gamepad input, then the states and blend weights of its graph on given ticks; the human character has 163 joints, 8 influences and 52 face targets, finite palettes and bounds that hold its posed vertices. No window or GPU. |
+| `test-anim3d-face` | Rendered check of anim3d's human character: a shot with a face target on differs from the shot with it off around the vertices the target moves and nowhere else, with the morph blend on the GPU and on the CPU (`--face-mutation=ignore` must fail it). Needs a window and a GPU. |
 | `test-anim3d-editor` | Opens anim3d in the editor with `ENGINEX_EDITOR_CHECK=1`: the scene loads with the character and its `AnimGraph`, the Scene view draws it (the view must change when every entity is deleted, then undone), a save round-trips and the scene file ends byte-identical. Needs a window and a GPU. |
 | `test-hero3d-nav` | Navigation on hero3d: the committed `hero3d.navmesh` equals a fresh bake of the level, the wolf reaches a hero shut in a room by following its path (a straight chase stays outside), and the same ending with 0, 4 and all workers. |
 | `test-hero3d-golden` | hero3d autopilot hashes against pinned values. |

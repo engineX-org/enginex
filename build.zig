@@ -581,6 +581,22 @@ pub fn build(b: *std.Build) !void {
         test_anim3d_editor.dependOn(&r.step);
     }
 
+    // Needs a window and a GPU.
+    const test_anim3d_face = b.step("test-anim3d-face", "Rendered check of the face targets of anim3d's human character (window and GPU)");
+    {
+        var prev_face: ?*std.Build.Step = null;
+        for ([_][]const u8{ "--morph=auto", "--morph=cpu" }) |mode| {
+            const r = b.addRunArtifact(anim3d.exe);
+            r.setCwd(b.path("."));
+            r.addArgs(&.{ "--face-check", "--lockstep", mode });
+            r.has_side_effects = true;
+            r.expectExitCode(0);
+            if (prev_face) |pf| r.step.dependOn(pf);
+            prev_face = &r.step;
+            test_anim3d_face.dependOn(&r.step);
+        }
+    }
+
     // Needs a window and a GPU, so it is not part of `test`: point light shadows darken the ground in
     // screenshots taken with them on and off.
     const test_hero3d_render = b.step("test-hero3d-render", "Rendered check of point light shadows (window and GPU)");

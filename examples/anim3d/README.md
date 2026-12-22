@@ -5,13 +5,22 @@ making a gesture with its upper body, all through an animation graph. It is the
 example to read to learn `enginex.anim.graph`. The character is Quaternius'
 Universal Animation Library mannequin (CC0, see `assets/LICENSES.md`).
 
+Beside it stands a second character, a MakeHuman figure (CC0) with a rich rig:
+163 joints with fingers and a face, up to eight joint influences per vertex and
+52 ARKit face targets. Its `Animator` plays `Talk_Loop`, a talk clip that drives
+the jaw bone and a dozen targets (jaw, mouth, brows, eyes) together, or
+`Idle_Loop` (breath, head turn, finger curls, blinks, a smile). The clips of the
+mannequin use another rig and cannot play on it.
+
 ```sh
 zig build anim3d                      # a window
 zig build anim3d -- --demo            # a scripted walk, run, jump and gesture
 zig build anim3d -- --demo --shot=/abs/file.png --shot-tick=490
 zig build anim3d -- --editor          # the scene editor (Debug builds)
+zig build anim3d -- --face-cam        # the camera on the face of the human character
 zig build test-anim3d                 # the headless check, no window or GPU
 zig build test-anim3d-editor          # the editor loads the scene and saves it back (window and GPU)
+zig build test-anim3d-face            # a face target changes the picture around the face only (window and GPU)
 ```
 
 ## Controls
@@ -22,6 +31,7 @@ zig build test-anim3d-editor          # the editor loads the scene and saves it 
 | Run | Shift with the move keys | RT or B |
 | Jump | Space | A |
 | Gesture (upper body) | F | X or Y |
+| Human: talk or idle | T | LB |
 | Turn the camera | Q and E, or the mouse after Tab | Right stick |
 | Quit | Esc | |
 
@@ -79,6 +89,22 @@ with all workers and the state hashes of the graph must be equal. A second case
 checks that the scene has the character and the camera and is in the form the
 editor saves.
 
+`check.zig` also loads the human character and asserts its 163 joints, the 8
+influences of its skin, the 52 targets on every mesh that has any (the clothes
+have none), finite palettes for both clips, and that the bounds of the model hold
+every posed vertex.
+
+`zig build test-anim3d-face` (`face_check.zig`, a window and a GPU, run with the
+blend on the GPU and with `--morph=cpu`) poses the human at the start of
+`Idle_Loop`, takes a shot with every target off, shots with `jawOpen`,
+`browInnerUp` and `mouthFunnel` at weight 1, and a second shot with all off. The
+two shots with everything off must be identical. Each shot with a target on must
+differ from the first in at least 40 pixels (at 1080 lines; fewer on a smaller picture) inside the screen box of the vertices
+that target moves, and in at most 16 pixels outside it (the shadow of the moved
+face on the collar). `--face-mutation=ignore` leaves the weights at 0 and must
+fail it. Build with `-Dgl=true` to run it on OpenGL, where the targets blend on
+the CPU.
+
 `zig build test-anim3d-editor` opens the editor on the scene with
 `ENGINEX_EDITOR_CHECK=1` (`src/editor/check.zig`): the scene loads, the Scene
 view draws the character, an edit saves, undoes and saves again to the same
@@ -91,5 +117,5 @@ between the live graph and the preview.
 `zig build anim3d -- --scene-fmt=examples/anim3d/scenes/main.scene` rewrites the
 scene as the editor would save it.
 
-The model is `assets/character.glb`. The font is the one of hero3d, a copy in
+The models are `assets/character.glb` and `assets/human.glb`, which `tools/make_human/` builds. The font is the one of hero3d, a copy in
 `assets/fonts`.
