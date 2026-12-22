@@ -22,7 +22,7 @@ const common = [_]File{
 
 const files_2d = [_]File{
     .{ .path = "src/main.zig", .text = @embedFile("templates/2d/src/main.zig") },
-    .{ .path = "src/render.zon", .text = @embedFile("templates/2d/src/render.zon") },
+    .{ .path = "src/{{graph}}", .text = @embedFile("templates/2d/src/render.zon") },
     .{ .path = "src/scenes/main.scene", .text = @embedFile("templates/2d/src/scenes/main.scene") },
     .{ .path = "assets/art/crate.png", .text = @embedFile("templates/2d/assets/art/crate.png"), .binary = true },
     .{ .path = "assets/art/crate_n.png", .text = @embedFile("templates/2d/assets/art/crate_n.png"), .binary = true },
@@ -31,7 +31,7 @@ const files_2d = [_]File{
 
 const files_3d = [_]File{
     .{ .path = "src/main.zig", .text = @embedFile("templates/3d/src/main.zig") },
-    .{ .path = "src/render.zon", .text = @embedFile("templates/3d/src/render.zon") },
+    .{ .path = "src/{{graph}}", .text = @embedFile("templates/3d/src/render.zon") },
     .{ .path = "src/scenes/main.scene", .text = @embedFile("templates/3d/src/scenes/main.scene") },
     .{ .path = "src/materials/pbr.material", .text = @embedFile("templates/3d/src/materials/pbr.material") },
     .{ .path = "src/materials/tonemap.material", .text = @embedFile("templates/3d/src/materials/tonemap.material") },
@@ -48,6 +48,8 @@ const usage =
     \\  --3d            a cube on a ground under a sun and a lamp, with shadows
     \\  --engine-path   depend on a local copy of engineX (a path dependency); the default is
     \\                  git+https://github.com/engineX-org/enginex, added with `zig fetch --save`
+    \\  The render graph is written to src/<name>.zon, <name> being the folder name in lowercase
+    \\  letters, digits and underscores (at most 32; `g_` first if it starts with a digit).
     \\  --force         write into a folder that is not empty (files of the same name are replaced)
     \\
 ;
@@ -122,10 +124,13 @@ pub fn main(init: std.process.Init) !void {
     if (id == 0 or id == 0xffff_ffff) id = 0x1234_5678;
     const fingerprint = try std.fmt.allocPrint(arena, "0x{x}", .{(@as(u64, std.hash.Crc32.hash(ident)) << 32) | id});
 
+    const graph = try std.fmt.allocPrint(arena, "{s}.zon", .{ident});
+
     const Fill = struct { key: []const u8, value: []const u8 };
     const fills = [_]Fill{
         .{ .key = "{{name}}", .value = base },
         .{ .key = "{{ident}}", .value = ident },
+        .{ .key = "{{graph}}", .value = graph },
         .{ .key = "{{fingerprint}}", .value = fingerprint },
         .{ .key = "{{engine_dep}}", .value = engine_dep },
         .{ .key = "{{engine_note}}", .value = engine_note },
@@ -141,7 +146,9 @@ pub fn main(init: std.process.Init) !void {
             if (!f.binary) {
                 for (fills) |fill| text = try std.mem.replaceOwned(u8, arena, text, fill.key, fill.value);
             }
-            const path = try std.fs.path.join(arena, &.{ dir_arg, f.path });
+            var rel: []const u8 = f.path;
+            for (fills) |fill| rel = try std.mem.replaceOwned(u8, arena, rel, fill.key, fill.value);
+            const path = try std.fs.path.join(arena, &.{ dir_arg, rel });
             if (std.fs.path.dirname(path)) |parent| try cwd.createDirPath(io, parent);
             try cwd.writeFile(io, .{ .sub_path = path, .data = text });
         }

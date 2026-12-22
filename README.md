@@ -31,7 +31,7 @@ my_game/
   build.zig.zon        depends on engineX
   src/main.zig         components, the world, input, the frame, one test
   src/scenes/main.scene
-  src/render.zon       the render graph (3D also has src/materials/)
+  src/my_game.zon      the render graph, named after the folder (3D also has src/materials/)
   assets/fonts/        a font and its OFL license
   assets/art/          the 2D crate and its normal map (CC0)
   README.md
@@ -85,7 +85,7 @@ source tree when it exists, else `assets` next to the executable, else `assets` 
 `enginex.fileio.project_dir` is the folder the editor reads and writes.
 
 A build with `-Doptimize=ReleaseSafe`, `ReleaseFast` or `ReleaseSmall` and no editor is a shipping build.
-It has no path of the build machine: `project_dir` is empty (`enginex.fileio.projectFile("/render.zon")`
+It has no path of the build machine: `project_dir` is empty (`enginex.fileio.projectFile("/my_game.zon")`
 is null, so the game reads the render graph it embeds), the asset folder is `assets` next to the
 executable, and the debug information is stripped, so a panic prints addresses without file names. Ship
 the executable with its `assets` folder. Debug builds, and release builds with `-Deditor=true`, keep the
