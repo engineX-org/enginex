@@ -21,6 +21,7 @@ pub const Transform3D = tr.Transform3D;
 pub const Animator = anim.Animator;
 pub const MorphWeights = morph.MorphWeights;
 pub const JointAttachment = attach.JointAttachment;
+pub const IkRig = @import("ik.zig").IkRig;
 pub const DirectionalLight = lights.DirectionalLight;
 pub const PointLight = lights.PointLight;
 pub const SpotLight = lights.SpotLight;
@@ -117,6 +118,7 @@ pub const scene_components = .{
     Animator,
     MorphWeights,
     JointAttachment,
+    IkRig,
     DirectionalLight,
     PointLight,
     SpotLight,

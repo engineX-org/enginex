@@ -39,6 +39,7 @@ const fileio = @import("../fileio.zig");
 const pose_mod = @import("../anim/pose.zig");
 const morph = @import("morph.zig");
 const clip_library = @import("clip_library.zig");
+const ikm = @import("../anim/ik.zig");
 const scene = @import("../scene/scene.zig");
 
 const Vec3 = m3.Vec3;
@@ -448,11 +449,23 @@ fn posedBy(a: *const Animator, md: *const Model, arena: *pose_mod.PoseArena) ?po
 /// Writes the palette (`md.skin.?.joints.len` rows) of the state `step` left in `a`. Reads nothing but `a`
 /// and `md`, so two animators in the same state and model make the same palette.
 pub fn evaluate(a: *const Animator, md: *const Model, out: []Rows) void {
+    evaluateIk(a, md, out, null);
+}
+
+/// `evaluate` with the steps of `plan` (IK, `ik.zig`) applied to the pose before the palette is built. Reads `a`, `md` and
+/// `plan` only.
+pub fn evaluateIk(a: *const Animator, md: *const Model, out: []Rows, plan: ?*const ikm.Plan) void {
     const sk = if (md.skeleton) |*s| s else return;
     var arena: pose_mod.PoseArena = undefined;
     arena.reset();
     const pose = posedBy(a, md, &arena) orelse return;
+    if (plan) |p| ikm.apply(sk, pose, p);
     sk.palette(pose, out[0..sk.joints]);
+}
+
+/// The pose the clips and the crossfade of `a` make, in `arena`, without IK. Null without a skeleton.
+pub fn logicPose(a: *const Animator, md: *const Model, arena: *pose_mod.PoseArena) ?pose_mod.Pose {
+    return posedBy(a, md, arena);
 }
 
 /// The model-space matrix of joint `joint` in the pose the state of `a` makes: the clips, their times and the
@@ -472,8 +485,12 @@ pub fn jointWorldLogic(a: *const Animator, md: *const Model, joint: usize) ?Rows
 }
 
 pub fn update(a: *Animator, md: *const Model, dt: f32, xf: ?*tr.Transform3D, out: []Rows) void {
+    updateIk(a, md, dt, xf, out, null);
+}
+
+pub fn updateIk(a: *Animator, md: *const Model, dt: f32, xf: ?*tr.Transform3D, out: []Rows, plan: ?*const ikm.Plan) void {
     step(a, md, dt, xf);
-    evaluate(a, md, out);
+    evaluateIk(a, md, out, plan);
 }
 
 /// Writes the weights of the clip being played into `mw`, for the targets its `weights` channel animates and no others: the

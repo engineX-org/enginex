@@ -289,8 +289,10 @@ pub fn build(b: *std.Build) !void {
     const test_render_run = b.addTest(.{ .root_module = engine_mod, .filters = &.{ "reflect:", "material:", "writer:", "rendergraph", "hot:", "shdc:" } });
     test_gfx.dependOn(&b.addRunArtifact(test_render_run).step);
     const test_3d = b.step("test-3d", "Only the 3D tests (math, transforms, glTF, animation, lighting, cameras, scene)");
-    const test_3d_run = b.addTest(.{ .root_module = engine_mod, .filters = &.{ "math3d", "transform3d", "gltf:", "anim:", "morph:", "cluster:", "decal:", "shadow:", "camera3d:", "r3d:", "particles:", "process:" } });
+    const test_3d_run = b.addTest(.{ .root_module = engine_mod, .filters = &.{ "math3d", "transform3d", "gltf:", "anim:", "morph:", "cluster:", "decal:", "shadow:", "camera3d:", "r3d:", "particles:", "process:", "ik:" } });
     test_3d.dependOn(&b.addRunArtifact(test_3d_run).step);
+    const test_ik = b.step("test-ik", "Only the IK tests (solvers on a skeleton, constraints on animated entities, foot placement on physics ground)");
+    test_ik.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"ik:"} })).step);
     const test_nav = b.step("test-nav", "Only the navigation tests (Recast and Detour: bake, paths, agents)");
     test_nav.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"nav:"} })).step);
     const test_steering = b.step("test-steering", "Only the steering tests (neighbour grid, ORCA avoidance, goals, a door with nav paths)");

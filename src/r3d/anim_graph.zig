@@ -3,6 +3,7 @@ const ecs = @import("../ecs/ecs.zig");
 pub const graph = @import("../anim/graph.zig");
 const anim_mod = @import("../anim/anim.zig");
 const pose_mod = @import("../anim/pose.zig");
+const ikm = @import("../anim/ik.zig");
 const fileio = @import("../fileio.zig");
 const assets = @import("assets.zig");
 const model_mod = @import("model.zig");
@@ -131,13 +132,21 @@ pub fn lookupEntity(w: *ecs.World, e: ecs.Entity) Lookup {
 
 /// Worker part: one tick of the graph and the palette of its pose. False when the entity has no graph
 /// to run.
-pub fn update(g: *graph.AnimGraph, md: *const Model, dt: f32, out: []anim.Rows) bool {
+pub fn update(g: *graph.AnimGraph, md: *const Model, dt: f32, out: []anim.Rows, plan: ?*const ikm.Plan) bool {
     const b = g.rt.binding orelse return false;
     const c = g.rt.compiled orelse return false;
     const sk = if (md.skeleton) |*s| s else return false;
     graph.step(g, c, b, dt);
-    graph.evaluate(g, c, b, sk, dt, out);
+    evaluateIk(g, c, b, sk, dt, out, .full, plan);
     return true;
+}
+
+pub fn evaluateIk(g: *const graph.AnimGraph, c: *const graph.Compiled, b: *const graph.Binding, sk: *const pose_mod.Skeleton, dt: f32, out: []anim.Rows, detail: graph.Detail, plan: ?*const ikm.Plan) void {
+    var arena: pose_mod.PoseArena = undefined;
+    arena.reset();
+    const p = graph.evaluatePoseDetail(g, c, b, sk, dt, &arena, detail);
+    if (plan) |pl| ikm.apply(sk, p, pl);
+    sk.palette(p, out[0..sk.joints]);
 }
 
 /// The model-space matrix of joint `joint` in the pose the graph's logic state makes, as `anim.jointWorldLogic` does for
