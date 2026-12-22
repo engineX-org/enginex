@@ -9,6 +9,7 @@
 | `props/leaf.glb`, `props/leaf_skinned.glb`, `props/leaf_blend.glb` | CC0 1.0 (public domain dedication), made by `tools/make_leaf.py` for the temporal antialiasing check of masked and blended surfaces |
 | `decals/*.png` | CC0 1.0 (public domain dedication), made by `tools/make_decal_textures.py` for the decals check and demo |
 | `checks/chain256.glb` | CC0 1.0 (public domain dedication), made by `tools/make_chain.py` for the 256 joint check: a ribbon on a chain of 256 joints, no outside art (no licensed model in reach has more than 65 joints) |
+| `checks/double_sided_quad.gltf` | CC0 1.0 (public domain dedication), made by `tools/make_double_sided_quad.py` for the shadow bias check: a 1 m quad with a double-sided material |
 | `checks/morph_sparse.glb`, `checks/morph_skinned.glb` | CC0 1.0 (public domain dedication), made by `tools/make_morph.py` for the morph target check: a grid with sparse targets and a ribbon on 9 joints |
 | `checks/AnimatedMorphCube.glb` | CC0 1.0, see below |
 

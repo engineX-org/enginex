@@ -34,7 +34,7 @@ layout(binding=0) uniform vf_params {
     vec4 sun_color;        // linear colour times the light's fog energy, w = number of cascades (0: no shadow map)
     vec4 cascade_far;
     vec4 cascade_texel;
-    vec4 sun_params;       // depth bias, 0, atlas size in texels, 0
+    vec4 sun_params;       // depth bias in metres along the light, 0, atlas size in texels, 0
     vec4 spot_params;      // atlas size in texels
     vec4 spot_bias;
     vec4 point_params;     // tile size, atlas width, atlas height, tan of the half angle of a tile (0 tile: no map)
@@ -106,16 +106,22 @@ float sun_shadow(vec3 wpos, float view_depth) {
         if (c < count && view_depth < pick(cascade_far, c)) { cascade = c; break; }
     }
     if (cascade >= count) return 1.0;
-    vec4 clip = cascade_vp[cascade] * vec4(wpos, 1.0);
+    mat4 vp = cascade_vp[cascade];
+    vec4 clip = vp * vec4(wpos, 1.0);
     vec3 ndc = clip.xyz / clip.w;
-    return shadow_pcf(sun_shadow_tex, cascade, to_shadow_uv(ndc), ndc.z - sun_params.x, sun_params.z);
+    float ndc_per_metre = length(vec3(vp[0][2], vp[1][2], vp[2][2]));
+    return shadow_pcf(sun_shadow_tex, cascade, to_shadow_uv(ndc), ndc.z - sun_params.x * ndc_per_metre, sun_params.z);
 }
 
 float spot_shadow(int slot, vec3 wpos) {
-    vec4 clip = spot_vp[slot] * vec4(wpos, 1.0);
+    mat4 vp = spot_vp[slot];
+    vec4 clip = vp * vec4(wpos, 1.0);
     vec3 ndc = clip.xyz / clip.w;
     if (clip.w <= 0.0 || abs(ndc.x) > 1.0 || abs(ndc.y) > 1.0) return 1.0;
-    return shadow_pcf(spot_shadow_tex, slot, to_shadow_uv(ndc), ndc.z - pick(spot_bias, slot), spot_params.x);
+    vec3 axis = vec3(vp[0][3], vp[1][3], vp[2][3]);
+    vec4 nearer = vp * vec4(wpos - axis * pick(spot_bias, slot), 1.0);
+    float ref = nearer.w > 1e-4 ? nearer.z / nearer.w : 0.0;
+    return shadow_pcf(spot_shadow_tex, slot, to_shadow_uv(ndc), ref, spot_params.x);
 }
 
 // As `point_shadow` of pbr.glsl, without the normal offset.

@@ -24,8 +24,13 @@ pub const DirectionalLight = struct {
     shadow_distance: f32 = 60,
     /// 0 splits the range evenly, 1 logarithmically (more detail near the camera).
     split_lambda: f32 = 0.8,
-    /// Depth bias in world units along the light, and normal offset in texels of a cascade.
-    depth_bias: f32 = 0.002,
+    /// Depth bias in metres along the light, the same in every cascade: a surface only shadows a point that is
+    /// at least this much nearer the sun. Too little makes a lit surface shadow itself; too much lifts a
+    /// shadow off its caster.
+    depth_bias: f32 = 0.02,
+    /// Normal offset in texels of the cascade a point falls in, scaled by `1 - N.L`. A texel is a few millimetres
+    /// across in the first cascade and grows with the cascade; the offset is in texels because what a flat
+    /// surface needs follows the texel, not a fixed length.
     normal_bias: f32 = 1.5,
     /// Scales the light the volumetric fog scatters from this light; 0 leaves it out.
     volumetric_fog_energy: f32 = 1,
@@ -57,7 +62,9 @@ pub const SpotLight = struct {
     outer_deg: f32 = 32,
     enabled: bool = true,
     cast_shadows: bool = true,
-    depth_bias: f32 = 0.004,
+    /// Depth bias in metres along the axis of the cone, at any distance. A point is also looked up 2 cm along its
+    /// surface normal, scaled by `1 - N.L`.
+    depth_bias: f32 = 0.02,
     /// Scales the light the volumetric fog scatters from this light; 0 leaves it out.
     volumetric_fog_energy: f32 = 1,
 };

@@ -10,8 +10,10 @@
 //!   beside it is lit, so the left of the picture is much darker than the right; with the wall taken away
 //!   the two halves match.
 //! - Fog volume: a lamp inside a fog volume lights the air around it; without the lamp the volume is dark.
-//! - Temporal: with reprojection on, the pictures of a still camera change less from one frame to the next
-//!   than without it.
+//! - Temporal: the sun is turned so that the edge of the wall's shadow slants across the view rays. Where a
+//!   ray crosses that edge, the jitter of the sample positions moves the edge along the ray and makes the
+//!   picture noisy; with reprojection on, the pictures of a still camera change less from one frame to the
+//!   next than without it.
 //! - Cuts: after a change of the fog, the next frame still shows most of the old fog (the history), unless
 //!   the camera cut or the game reset the history.
 //!
@@ -48,6 +50,8 @@ const t_noise = t_shafts + 220;
 const t_lamp = t_noise + 100;
 const t_hist = t_lamp + 261;
 
+const noise_yaw = 0.5;
+
 /// Fog density that leaves the volume in place but with next to nothing in it.
 const thin = 0.0005;
 const thick = 0.03;
@@ -68,6 +72,7 @@ pub const Check = struct {
     failed: bool = false,
     /// The reference run: the default graph, no stage.
     ref: bool = false,
+    sun_rot: ?m3.Quat = null,
 
     /// Call once per rendered frame after `r3d.beginFrame`. Returns the exit code when done.
     pub fn step(self: *Check, sim: *game.Sim, frames: u32, tick_count: u32) ?u8 {
@@ -104,11 +109,15 @@ pub const Check = struct {
             t_shafts + 1 => place(sim, "wall", Vec3.v(-20, -200, -4)),
             t_shafts + 100 => gfx.requestScreenshot(nowall_png),
             t_shafts + 101 => place(sim, "wall", Vec3.v(-20, -5, -4)),
+            t_shafts + 110 => self.turnSun(sim, true),
             // Noise of a still camera, with the history and without it.
             t_noise...t_noise + frames_n - 1 => gfx.requestScreenshot(framePng(true, k - t_noise)),
             t_noise + frames_n => setTemporal(sim, false),
             t_noise + 40...t_noise + 40 + frames_n - 1 => gfx.requestScreenshot(framePng(false, k - t_noise - 40)),
-            t_noise + 40 + frames_n => setTemporal(sim, true),
+            t_noise + 40 + frames_n => {
+                setTemporal(sim, true);
+                self.turnSun(sim, false);
+            },
             // A lamp in a fog volume, with nothing else in the air.
             t_lamp => {
                 setEnv(sim, true, false, thin);
@@ -145,6 +154,14 @@ pub const Check = struct {
             else => {},
         }
         return null;
+    }
+
+    fn turnSun(self: *Check, sim: *game.Sim, turned: bool) void {
+        const ent = game.byName(&sim.world, "sun") orelse return;
+        const t = sim.world.get(tr.Transform3D, ent) orelse return;
+        if (self.sun_rot == null) self.sun_rot = t.rot;
+        const rot = self.sun_rot.?;
+        t.rot = if (turned) m3.Quat.axisAngle(Vec3.up, noise_yaw).mul(rot) else rot;
     }
 
     /// The plan on a device without compute shaders: the stage is on in the graph and does nothing.
@@ -245,8 +262,7 @@ pub const Check = struct {
         if (near_lamp < 40) self.fail("the air around the lamp shows only {d:.1} levels", .{near_lamp});
         if (dark_lamp > 0.25 * near_lamp) self.fail("the fog volume is {d:.1} levels without the lamp, wanted less than 0.25 of {d:.1}", .{ dark_lamp, near_lamp });
 
-        // Noise of a still camera in the region where the shadow's edge is.
-        const roi = Roi{ .x0 = on.w * 2 / 5, .x1 = on.w * 3 / 5, .y0 = on.h / 4, .y1 = on.h * 3 / 4 };
+        const roi = Roi{ .x0 = on.w / 2, .x1 = on.w * 3 / 4, .y0 = on.h / 4, .y1 = on.h * 3 / 4 };
         var with_hist: f32 = 0;
         var without: f32 = 0;
         var i: usize = 0;

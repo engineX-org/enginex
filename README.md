@@ -2444,6 +2444,14 @@ props, 86 point and spot lights, a sun with cascaded shadows, spot shadows and p
   the texel size at the fragment's distance. `--no-point-shadows` (`r3d.env.point_shadows`) turns them off
   to compare. Counters: `r3d.point_lights`, `r3d.point_faces`, `r3d.point_draws`. Not done: caching the
   faces of lights that do not move, soft edges beyond the 3 x 3 PCF.
+- Shadow bias is in metres for every light: `SpotLight.depth_bias` (0.02) along the axis of the cone and
+  `DirectionalLight.depth_bias` (0.02) along the light, in every cascade. A shadow starts that far from its caster
+  and no farther, at 2 m or 12 m from a spot light and in any cascade. The shader converts the length to depth for
+  each cascade and each distance. `DirectionalLight.normal_bias` (1.5) is in texels of the cascade, because the
+  offset a flat surface needs follows the texel; a spot light's normal offset is 2 cm. A back face of a double-sided
+  mesh is offset along the side the light reaches. The sun's cascades are fitted to the `sun_shadow` target the
+  graph has: a cascade is a quarter of it. `--shadow-bias-check` (build step `test-hero3d-shadow-bias`) measures the
+  gap at the foot of a cube, acne on a grazing floor and on the back of a double-sided quad, and the cascade fit.
 - Draw distance: a range of distances per `MeshRenderer`, with a dither fade, and a per-mesh shadow distance (see
   "Draw distance").
 - Occlusion culling: meshes hidden behind large opaque meshes are not drawn (see "Occlusion culling").
@@ -4578,6 +4586,7 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-hero3d-render` | Point light shadows in screenshots. Needs a window and a GPU. |
 | `test-hero3d-debugdraw` | Debug drawing in screenshots: a line in front of a wall shows, a depth tested box behind the wall does not, the same box with the depth test off does, a 2D circle is where the 2D view puts it, and with `debug.enabled` false the picture is the one without shapes, byte for byte. Needs a window and a GPU. |
 | `test-hero3d-shadow` | The sun's cascaded shadows and a spot light's shadow in screenshots: the ground in a plank's shadow is darker with shadows on than off, a patch beside it is not. Needs a window and a GPU. |
+| `test-hero3d-shadow-bias` | Shadow bias in metres in screenshots, offscreen by default: the lit gap at the foot of a 0.3 m cube 10 m below a spot light, of a 0.5 m cube and of a 0.1 m slab under the sun at 45 degrees is under 3 cm, a grazing floor and the back of a double-sided quad have no acne, and the cascades match the sun atlas of two graphs (4096 and 2048 texels). |
 | `test-hero3d-sky` | Colours are sRGB as written: a white floor under a uniform sky, a sun, a point light and a spot light has the radiance of the colour converted to linear, read from the HDR target (the graph copies it to the window with no tonemap). Needs a window and a GPU. |
 | `test-hero3d-material` | Materials on `builtin:cube` mean what they say: a smooth metal cube takes the colour of the sky and none of the sun, a matte cube shows the sun, a rough metal cube is blurred, an emissive colour glows, and a cube without a material looks as it always did. Needs a window and a GPU. |
 | `test-hero3d-roughness` | The roughness limiter, on a rippled shiny metal floor seen from above with a camera that moves a millimetre a frame and no TAA: with it on, the share of floor pixels that jump 24 levels between two frames (sparkles) falls at least 10 times and the largest change of a 16 x 16 block between two frames at least 1.3 times; a flat plate of the same metal is not changed by it while the floor is; amount 0 draws what it draws off. Needs a window and a GPU. |
