@@ -6,6 +6,8 @@ pub const anim = @import("anim.zig");
 pub const clip_library = @import("clip_library.zig");
 pub const anim_lod = @import("anim_lod.zig");
 pub const attach = @import("attach.zig");
+pub const ik = @import("ik.zig");
+pub const IkRig = ik.IkRig;
 pub const JointAttachment = attach.JointAttachment;
 pub const Animator = anim.Animator;
 pub const morph = @import("morph.zig");
@@ -53,5 +55,6 @@ test {
     _ = @import("../particles/cpu.zig");
     _ = @import("scene_test.zig");
     _ = @import("attach_test.zig");
+    _ = @import("ik_test.zig");
     _ = @import("clip_library_test.zig");
 }

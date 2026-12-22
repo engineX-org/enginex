@@ -39,6 +39,7 @@ const clock = @import("../clock.zig");
 const stm = @import("sokol").time;
 const anim = @import("anim.zig");
 const anim_graph = @import("anim_graph.zig");
+const ik = @import("ik.zig");
 const assets = @import("assets.zig");
 const camera3d = @import("camera3d.zig");
 const model_mod = @import("model.zig");
@@ -232,11 +233,12 @@ const Cand = struct {
     plan: Plan = .pending,
     forced: bool,
     base_only: bool,
+    plan_ik: ?*const ik.Plan,
 };
 
 const TableEntry = struct { key: u64 = 0, pos1: u32 = 0 };
 
-const plan_terms = .{ *Animator, MeshRenderer, ?*tr.Transform3D, ?*graph.AnimGraph, ?*const tr.GlobalTransform3D, ?*morph.MorphWeights };
+const plan_terms = .{ *Animator, MeshRenderer, ?*tr.Transform3D, ?*graph.AnimGraph, ?*const tr.GlobalTransform3D, ?*morph.MorphWeights, ?*const ik.IkRig };
 const PlanQuery = ecs.Query(plan_terms);
 
 const max_job_rows = 128;
@@ -330,7 +332,7 @@ fn rateFor(st: Settings, size: f32, prev: u8) u8 {
     return @as(u8, 1) << lvl;
 }
 
-fn planRow(acc: *JobOut, base: u32, row: u32, e: ecs.Entity, a: *Animator, mr: *const MeshRenderer, xf: ?*tr.Transform3D, g: ?*graph.AnimGraph, gt: ?*const tr.GlobalTransform3D, mw: ?*morph.MorphWeights) void {
+fn planRow(acc: *JobOut, base: u32, row: u32, e: ecs.Entity, a: *Animator, mr: *const MeshRenderer, xf: ?*tr.Transform3D, g: ?*graph.AnimGraph, gt: ?*const tr.GlobalTransform3D, mw: ?*morph.MorphWeights, rig: ?*const ik.IkRig) void {
     a.lod.plan = .none;
     if (mr.rt.asset == assets.invalid) return;
     const md = &assets.get(mr.rt.asset).model;
@@ -398,23 +400,32 @@ fn planRow(acc: *JobOut, base: u32, row: u32, e: ecs.Entity, a: *Animator, mr: *
     const pos = base + acc.n;
     acc.n += 1;
     a.lod.cand = pos;
+    const plan_ik = ikPlan(a, rig);
     cands.items[pos] = .{
         .a = a,
         .g = if (use_graph) g else null,
         .asset = mr.rt.asset,
         .set = @intFromPtr(anim.setOf(a, md)),
         .id = e.index,
-        .key = if (st.share_poses) keyOf(a, g, use_graph, mr.rt.asset, anim.setOf(a, md), a.lod.base_only) else 0,
+        .key = if (st.share_poses) keyOf(a, g, use_graph, mr.rt.asset, anim.setOf(a, md), a.lod.base_only, plan_ik) else 0,
         .score = size * @as(f32, @floatFromInt(a.lod.age)),
         .forced = forced,
         .base_only = a.lod.base_only,
+        .plan_ik = plan_ik,
     };
 }
 
-fn keyOf(a: *const Animator, g: ?*const graph.AnimGraph, use_graph: bool, asset: u32, set: ?*const clip_library.Set, base: bool) u64 {
+fn ikPlan(a: *const Animator, rig: ?*const ik.IkRig) ?*const ik.Plan {
+    if (a.lod.base_only) return null;
+    return if (rig) |r| ik.planOf(r) else null;
+}
+
+fn keyOf(a: *const Animator, g: ?*const graph.AnimGraph, use_graph: bool, asset: u32, set: ?*const clip_library.Set, base: bool, plan: ?*const ik.Plan) u64 {
     var h = std.hash.Wyhash.init(asset);
     h.update(std.mem.asBytes(&@intFromPtr(set)));
     h.update(&.{@intFromBool(base)});
+    if (plan) |p| h.update(p.bytes());
+    h.update(&.{@intFromBool(plan != null)});
     if (use_graph) {
         h.update(std.mem.asBytes(&graph.poseHash(g.?)));
     } else {
@@ -439,6 +450,8 @@ fn bits(x: f32) u32 {
 
 fn sameKey(x: *const Cand, y: *const Cand) bool {
     if (x.asset != y.asset or x.set != y.set or x.base_only != y.base_only) return false;
+    if ((x.plan_ik == null) != (y.plan_ik == null)) return false;
+    if (x.plan_ik) |px| if (!px.same(y.plan_ik.?)) return false;
     if (x.g != null and y.g != null) return graph.samePose(x.g.?, y.g.?);
     if (x.g != null or y.g != null) return false;
     const p = x.a;
@@ -555,7 +568,7 @@ fn mixRows(dst: []Rows, from: []const Rows, to: []const Rows, f: f32) void {
     }
 }
 
-fn leadFn(a: *Animator, mr: *const MeshRenderer, g: ?*graph.AnimGraph) void {
+fn leadFn(a: *Animator, mr: *const MeshRenderer, g: ?*graph.AnimGraph, rig: ?*const ik.IkRig) void {
     if (a.lod.plan != .leader) return;
     const md = &assets.get(mr.rt.asset).model;
     const sk = &md.skeleton.?;
@@ -563,10 +576,11 @@ fn leadFn(a: *Animator, mr: *const MeshRenderer, g: ?*graph.AnimGraph) void {
     const first = beginEval(a, n);
     const out = target(a, n);
     const detail: Detail = if (a.lod.base_only) .base else .full;
+    const plan = ikPlan(a, rig);
     if (useGraph(g)) {
-        graph.evaluateDetail(g.?, g.?.rt.compiled.?, g.?.rt.binding.?, sk, a.lod.acc_dt, out, detail);
+        anim_graph.evaluateIk(g.?, g.?.rt.compiled.?, g.?.rt.binding.?, sk, a.lod.acc_dt, out, detail, plan);
     } else {
-        anim.evaluate(a, md, out);
+        anim.evaluateIk(a, md, out, plan);
     }
     a.lod.acc_dt = 0;
     if (first and a.lod.slot != anim.FramePalettes.none) @memcpy(fromRows(a, n), toRows(a, n));
@@ -640,10 +654,11 @@ fn planJob(j: *const Job, ji: usize) void {
     const gs = ch.slice(graph.AnimGraph);
     const gts = ch.slice(tr.GlobalTransform3D);
     const mws = ch.slice(morph.MorphWeights);
+    const rgs = ch.slice(ik.IkRig);
     var acc: JobOut = .{};
     var i: usize = j.lo;
     while (i < j.hi) : (i += 1) {
-        planRow(&acc, j.base, @intCast(i - j.lo), ents[i], &as[i], &mrs[i], if (xfs.len > 0) &xfs[i] else null, if (gs.len > 0) &gs[i] else null, if (gts.len > 0) &gts[i] else null, if (mws.len > 0) &mws[i] else null);
+        planRow(&acc, j.base, @intCast(i - j.lo), ents[i], &as[i], &mrs[i], if (xfs.len > 0) &xfs[i] else null, if (gs.len > 0) &gs[i] else null, if (gts.len > 0) &gts[i] else null, if (mws.len > 0) &mws[i] else null, if (rgs.len > 0) &rgs[i] else null);
     }
     outs.items[ji] = acc;
 }
@@ -660,12 +675,13 @@ fn evalJob(j: *const Job, _: usize) void {
     const as = ch.slice(Animator);
     const mrs = ch.slice(MeshRenderer);
     const gs = ch.slice(graph.AnimGraph);
+    const rgs = ch.slice(ik.IkRig);
     var i: usize = j.lo;
     while (i < j.hi) : (i += 1) {
         const a = &as[i];
         resolve(a);
         if (a.lod.plan == .member) continue;
-        leadFn(a, &mrs[i], if (gs.len > 0) &gs[i] else null);
+        leadFn(a, &mrs[i], if (gs.len > 0) &gs[i] else null, if (rgs.len > 0) &rgs[i] else null);
         showFn(a, &mrs[i]);
     }
 }
@@ -675,13 +691,14 @@ fn memberJob(j: *const Job, _: usize) void {
     const mrs = j.ch.slice(MeshRenderer);
     var i: usize = j.lo;
     const gs = j.ch.slice(graph.AnimGraph);
+    const rgs = j.ch.slice(ik.IkRig);
     while (i < j.hi) : (i += 1) {
         const a = &as[i];
         if (a.lod.plan != .member) continue;
         const c = &cands.items[a.lod.cand];
         if (!sameKey(&cands.items[c.leader], c)) {
             a.lod.plan = .leader;
-            leadFn(a, &mrs[i], if (gs.len > 0) &gs[i] else null);
+            leadFn(a, &mrs[i], if (gs.len > 0) &gs[i] else null, if (rgs.len > 0) &rgs[i] else null);
         }
         showFn(a, &mrs[i]);
     }
@@ -764,17 +781,18 @@ pub fn tick(w: *ecs.World, dt: f32) void {
 
 var caught = std.atomic.Value(u32).init(0);
 
-fn catchFn(a: *Animator, mr: *const MeshRenderer, g: ?*graph.AnimGraph) void {
+fn catchFn(a: *Animator, mr: *const MeshRenderer, g: ?*graph.AnimGraph, rig: ?*const ik.IkRig) void {
     if (!a.lod.stale or a.lod.drawn != tc.frame) return;
     if (mr.rt.asset == assets.invalid or a.pal_tick != anim.palettes.epoch) return;
     const md = &assets.get(mr.rt.asset).model;
     const sk = if (md.skeleton) |*s| s else return;
     const n: usize = sk.joints;
     const out = target(a, n);
+    const plan = if (rig) |r| ik.planOf(r) else null;
     if (useGraph(g)) {
-        graph.evaluateDetail(g.?, g.?.rt.compiled.?, g.?.rt.binding.?, sk, a.lod.acc_dt, out, .full);
+        anim_graph.evaluateIk(g.?, g.?.rt.compiled.?, g.?.rt.binding.?, sk, a.lod.acc_dt, out, .full, plan);
     } else {
-        anim.evaluate(a, md, out);
+        anim.evaluateIk(a, md, out, plan);
     }
     if (a.lod.slot != anim.FramePalettes.none) {
         @memcpy(fromRows(a, n), out);
@@ -802,7 +820,8 @@ pub fn catchUp(w: *ecs.World) void {
     }
     tc.frame = frameOf(w).n;
     caught.store(0, .monotonic);
-    w.query(.{ *Animator, MeshRenderer, ?*graph.AnimGraph }).parEachMin(catchFn, 4);
+    ik.gatherDrawn(w, tc.frame);
+    w.query(.{ *Animator, MeshRenderer, ?*graph.AnimGraph, ?*const ik.IkRig }).parEachMin(catchFn, 4);
     stats.caught_up = caught.load(.monotonic);
 }
 
@@ -815,7 +834,8 @@ pub fn wake(w: *ecs.World, e: ecs.Entity) void {
     const mr = w.get(MeshRenderer, e) orelse return;
     tc.frame = frameOf(w).n;
     markDrawn(w, a);
-    catchFn(a, mr, w.get(graph.AnimGraph, e));
+    ik.gatherEntity(w, e);
+    catchFn(a, mr, w.get(graph.AnimGraph, e), w.get(ik.IkRig, e));
 }
 
 fn releaseFn(a: *Animator) void {

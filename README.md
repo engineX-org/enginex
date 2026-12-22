@@ -2580,7 +2580,7 @@ const hand = r3d.attach.jointWorldLogic(&world, hero, "ArmRLo");   // gameplay: 
   The joint is resolved when the target's model is loaded and again when the model, its file or the name changes. A name
   the model lacks prints `r3d: JointAttachment: 'hero.glb' has no joint 'Elbow'` once, leaves the entity at the target's
   origin (with the offset) and shows in the Inspector under the component; nothing crashes.
-- It follows the pose the skin is drawn with: the palette of the frame. Rate LOD interpolation, a held pose under a
+- It follows the pose the skin is drawn with: the palette of the frame, with IK applied. Rate LOD interpolation, a held pose under a
   budget, a shared pose and the catch-up of a mesh that was hidden are all in it, so the entity is never a frame
   behind the skin. A target that is skipped as hidden keeps its last joint and moves with its entity; a frame that shows
   the target again evaluates its pose first, and the attachment is where the skin is in that frame. An `Animator` with
@@ -2732,7 +2732,7 @@ world.get(r3d.Animator, boss).?.lod_bias = 2;        // keeps its full rate twic
 | `hysteresis` | 0.15 | A rate changes only once the size is this far past its threshold. |
 | `bias` | 1 | Multiplies every size; `Animator.lod_bias` multiplies one. |
 | `interpolate` | true | Between evaluations the palette moves on from the old pose to the new one; false holds the new pose. |
-| `base_rate` | 4 | From this rate on, a graph evaluation leaves out its layers (IK will follow). |
+| `base_rate` | 4 | From this rate on, a graph evaluation leaves out its layers and IK is skipped. |
 | `catch_up` | 3 | After a switch to a finer rate the shown pose closes its gap over at least gap / `catch_up` ticks. |
 | `budget` | 0 | Most evaluations in a tick, 0 for no limit. |
 | `max_defer` | 16 | Ticks after which an entity is evaluated whatever the budget. |
@@ -2760,7 +2760,7 @@ The pose cache of an entity is freed when it despawns or changes model.
   the rule. The decisions use the tick history, the entity index and the positions of the camera and the entity, never
   wall time, thread order or the worker count.
 - Shared poses. An evaluation is a function of the model, the detail and, for a graph, its parameters, machines and
-  clip phases (`graph.samePose`), or, for a plain `Animator`, its clips, their times, the crossfade and the root lock.
+  clip phases (`graph.samePose`), or, for a plain `Animator`, its clips, their times, the crossfade and the root lock, and the steps of its `IkRig` when it has any (see Inverse kinematics).
   Entities whose values match bit for bit make one evaluation and the others copy its rows, so the palettes equal
   what each would have made. A 64 bit hash only picks the candidate; the match is decided on the full values, and an
   entity whose values differ from its candidate's makes its own evaluation. The first entity in query order is the
@@ -2788,6 +2788,148 @@ The pose cache of an entity is freed when it despawns or changes model.
 `r3d.anim_lod.stats` has the counts of the last tick: `animated`, `evaluated`, `shared`, `deferred`, `forced`,
 `hidden`, `base_only` and `caught_up`. `hero3d` takes `--anim-lod-off` (every switch off), `--no-anim-rate`,
 `--no-anim-share`, `--no-anim-skip-hidden`, `--anim-lod-hold` and `--anim-budget=<n>`.
+
+### Inverse kinematics and constraints
+
+An `r3d.IkRig` runs constraints on the pose of an `Animator` (with or without an
+`AnimGraph`) after the clip or the graph
+made it and before the bone palette is built. The skin, the motion vectors and
+every `JointAttachment` see the result.
+
+```zig
+world.add(hero, r3d.IkRig{ .hips = "pelvis", .constraints = &.{
+    .{ .kind = .foot, .root = "thigh_l", .mid = "calf_l", .tip = "foot_l" },
+    .{ .kind = .foot, .root = "thigh_r", .mid = "calf_r", .tip = "foot_r" },
+    .{ .kind = .look_at, .joints = &.{ "spine_03", "neck_01", "Head" }, .target = camera, .max_angle_deg = 70, .smooth = 0.15 },
+    .{ .kind = .two_bone, .root = "upperarm_r", .mid = "lowerarm_r", .tip = "hand_r", .target = rail, .target_pos = .{ .y = 0.1 }, .match_rotation = true },
+} });
+r3d.ik.install(&world, ground_mask);          // the physics layers the foot rays hit; all layers without the call
+world.get(r3d.IkRig, hero).?.weight = 0.5;    // the whole rig; each constraint has its own `weight` too
+```
+
+One component holds a list of constraints (at most 8 run) instead of one
+component per kind, because a character has two legs and two
+arms and an entity has one component of a type. The scene file saves the list and
+scene reflection gives the Inspector its fields; the fields a kind does not use are hidden.
+
+| `kind` | Joints | What it does |
+| --- | --- | --- |
+| `two_bone` | `root`, `mid`, `tip` | The tip reaches the target. The mid joint bends towards the pole (`use_pole`, `pole`, `pole_pos`), or keeps the plane the animation had. `soft` eases the limb into full extension. A target out of reach leaves the limb straight and pointing at it. `match_rotation` turns the tip to the target entity's rotation. |
+| `look_at` | `joints`, parent first | The `aim_axis` of the last joint turns to the target. Later joints take more of the turn. `max_angle_deg` limits the whole turn and `limit_deg` each joint. |
+| `chain` | `joints`, parent first | Cyclic coordinate descent moves the last joint to the target. Every joint but the last stays within `limit_deg` of the animation. |
+| `twist` | `tip` is the source, `joints` the twist joints | The twist of the source about its bone is spread over the twist joints, the last of them taking all of it. The bone axis is the direction from the source's parent to the source at rest. |
+| `foot` | `root`, `mid`, `tip` | A ray goes down from the animated foot. The foot is raised or lowered by the height of the ground over the entity's origin, tilts to the normal while it is planted (`max_tilt_deg`, `plant_height`), and the rig's `hips` joint drops by the largest drop of its feet, at most `max_drop`, so both feet reach. |
+
+- Targets. `target` is an entity or null. `target_pos` is a point in that
+  entity's space, or in the world when there is no entity.
+  `smooth` is a time in seconds: the target the solver sees follows the real one
+  with that lag (a damped follow), so a target that
+  jumps does not snap the limb. A target entity that is gone disables the
+  constraint.
+- Joints are named by their glTF node name like `JointAttachment`, resolved when
+  the model loads and again when a name or the model
+  changes. A name the model lacks, or joints that are not parent and child in
+  order, show in the Inspector and disable that
+  constraint. The Inspector also says when the entity has no `Animator` or foot
+  placement has no physics world.
+- Solvers (`src/anim/ik.zig`). Two-bone IK is closed form: the law of cosines
+  for the mid joint and a shortest arc for each bone, so
+  the tip lands on a reachable target exactly. CCD turns joints, so a limit is a
+  clamp on one rotation, where FABRIK solves
+  positions and has to find rotations after, which makes limits awkward. For the
+  short chains of a tail, a spine or an arm both
+  converge in a few passes; CCD converges slowly only near full extension. A `two_bone` limb keeps the world rotation of its tip as the animation had it, unless `match_rotation` or the foot tilt sets it. A `chain` tip follows its parent.
+- Weights. A weight of 0 skips the step, so the pose is bit-equal to the entity
+  without IK. In between, each joint rotation is a
+  slerp from the animation's to the solved one, so ramping a weight moves joints
+  smoothly.
+- Where it runs. `animateSystem` calls `r3d.ik.gather` first, in one serial pass
+  in query order: it resolves names, reads
+  target entities, casts the foot rays, smooths and writes the plan
+  (`IkRig.rt.plan`, steps in model space) of every rig. The
+  evaluation (`anim_lod.tick`, or the plain path with every switch off) then
+  applies each entity's own plan to its pose in
+  parallel, so nothing about a result depends on a thread. The foot rays start
+  from the pose the animation made in the tick before
+  (the logic state of the last tick), because the pose of this tick is made in
+  parallel. The pose a foot ray reads and the plan are the same for 0 and N
+  workers.
+- Level of detail. An entity whose rate level of detail reaches `base_rate`
+  skips IK like a graph skips its layers
+  (`Detail.base`). The plan is part of the key that shared poses use, in hash
+  and in the full comparison, so an entity with IK never
+  shares a pose with one without, or with a different plan; two entities with
+  equal plans do share. A hidden entity is not gathered; the
+  frame that draws it again gathers it (`anim_lod.catchUp`, `anim_lod.wake`) and
+  evaluates its pose with IK, with smoothed
+  values starting from the target.
+- Logic side. `jointWorldLogic` (`attach` and `anim`) stays the pose of the clip
+  or graph without IK. It is what gameplay reads, the same
+  for 0 and N workers and every level of detail, and IK depends on the physics
+  world and the tick history. A game that needs the
+  displayed joint reads the palette (`r3d.anim.palettes.current`) or attaches an
+  entity to it.
+- Not covered here: Scene view drawing of targets, poles and limits (a later editor item).
+- Not covered: IK on a model with no `Animator`, spring bones, retargeting, and
+  a pole for `look_at`. Foot placement assumes the entity's
+  origin is on the floor the animation was authored for, as a character
+  controller has it, and has no foot lock: a planted foot
+  follows the animation's own motion.
+- `zig build test-ik` runs the solver tests on a synthetic skeleton
+  (`src/anim/ik_tests.zig`) and the tests of constraints on the
+  character of `examples/anim3d` with physics ground (`src/r3d/ik_test.zig`):
+  reaching, full extension, the pole, joint limits, weights,
+  ramps, a slope walked up by 0 and 4 workers, a ledge, shared poses, far
+  entities and hidden ones.
+
+The per-entity work of a tick runs in parallel. Planning (the logic step, the
+rate, the key of a shared pose and the
+slot of the pose cache), the evaluations and the display of the palettes each
+run over the same list of ranges of
+rows, and a range writes only its own rows. The serial steps in between are the
+choice of the leaders and, with a
+budget, the sort of the due entities; both read what the ranges left in the
+order of the rows, so the result does not
+depend on the worker count or on which thread ran a range. The renderer calls
+`catchUp` only when the last tick
+skipped an entity. `zig build -Doptimize=ReleaseFast hero3d --
+--animlod-bench=5000` prints, for 0, 1, 2, 4, 8 and all
+workers, the animation time of a tick with each switch and, in a build with the
+profiler, the time of each pass
+(`anim_lod.plan`, `anim_lod.select`, `anim_lod.evaluate`, `anim_lod.members`).
+The median time of a tick for 5000
+heroes on an Apple M4 Pro (10 performance and 4 efficiency cores), in
+milliseconds:
+
+| Workers | 0 | 1 | 2 | 4 | 8 | all (13) |
+| --- | --- | --- | --- | --- | --- | --- |
+| all switches off | 2.56 | 1.32 | 0.93 | 0.58 | 0.36 | 0.52 |
+| defaults | 1.10 | 0.68 | 0.47 | 0.36 | 0.28 | 0.48 |
+| defaults and a budget of 1000 | 1.10 | 0.62 | 0.47 | 0.38 | 0.30 | 0.49 |
+
+With 500 characters the defaults take 0.11 ms with no workers and 0.03 ms with
+8, against 0.26 and 0.04 with every
+switch off. With 50 they take 0.014 and 0.012 against 0.027 and 0.020.
+
+`zig build test-hero3d-animlod` runs a crowd of the hero with its graph
+headless. It asserts that every palette equals
+the old path's when the entities are too big to throttle or share, the
+evaluations of a tick against the rates the
+distances give, the budget and the longest wait, that shared palettes are the
+unshared ones and that two groups at
+different phases do not merge, the largest joint step in a tick across rate
+changes and under a budget (at most 3.2
+times the full-rate series' step in the 8 ticks before, where holding the pose
+gives 7.7), the same graph state
+hashes with the features off and on and for 0 and all workers, the same palettes
+and evaluations a tick for 0, 1, 2
+and 8 workers with the default settings and with a budget over a crowd whose
+entities all rank alike, a skinned mesh with fewer triangles far away, and that
+a
+crowd behind an occluding wall is not evaluated and shows the pose it would have
+had when the wall moves away.
+`test-hero3d-golden` pins the autopilot hashes with every switch off, with the
+defaults and with a budget.
 
 The per-entity work of a tick runs in parallel. Planning (the logic step, the rate, the key of a shared pose and the
 slot of the pose cache), the evaluations and the display of the palettes each run over the same list of ranges of

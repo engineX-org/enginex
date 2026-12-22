@@ -112,7 +112,7 @@ pub fn jointIndex(md: *const Model, name: []const u8) ?usize {
     return null;
 }
 
-fn invertRows(m: Rows) Rows {
+pub fn invertRows(m: Rows) Rows {
     const a = m[0];
     const b = m[1];
     const c = m[2];

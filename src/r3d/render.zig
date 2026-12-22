@@ -30,6 +30,7 @@ const anim = @import("anim.zig");
 const clip_library = @import("clip_library.zig");
 const anim_graph = @import("anim_graph.zig");
 const anim_lod = @import("anim_lod.zig");
+const ik = @import("ik.zig");
 const attach = @import("attach.zig");
 const cam3d = @import("camera3d.zig");
 const lights_mod = @import("lights.zig");
@@ -379,12 +380,13 @@ pub fn resolveOne(mr: *MeshRenderer) void {
 /// Seconds of the tick being animated; set by the exclusive system before the workers read it.
 var anim_dt: f32 = 1.0 / 60.0;
 
-fn animateFn(a: *Animator, mr: *const MeshRenderer, xf: ?*tr.Transform3D, g: ?*anim_graph.graph.AnimGraph, mw: ?*morph.MorphWeights) void {
+fn animateFn(a: *Animator, mr: *const MeshRenderer, xf: ?*tr.Transform3D, g: ?*anim_graph.graph.AnimGraph, mw: ?*morph.MorphWeights, rig: ?*const ik.IkRig) void {
     if (mr.rt.asset == assets.invalid) return;
     if (a.pal_tick != anim.palettes.epoch) return;
     const md = &assets.get(mr.rt.asset).model;
-    if (g) |gr| if (anim_graph.update(gr, md, anim_dt, anim.palettes.writable(a))) return;
-    anim.update(a, md, anim_dt, xf, anim.palettes.writable(a));
+    const plan = if (rig) |r| ik.planOf(r) else null;
+    if (g) |gr| if (anim_graph.update(gr, md, anim_dt, anim.palettes.writable(a), plan)) return;
+    anim.updateIk(a, md, anim_dt, xf, anim.palettes.writable(a), plan);
     if (mw) |wts| anim.updateMorph(a, md, wts);
 }
 
@@ -413,13 +415,14 @@ fn animateSystem(w: *ecs.World) void {
     w.query(.{ *Animator, MeshRenderer }).each(assignFn);
     anim.palettes.reserve(assign_running);
     anim_graph.resolve(w);
+    ik.gather(w, w.dt);
     if (anim_lod.of(w).active()) {
         anim_lod.tick(w, w.dt);
         return;
     }
     if (anim_lod.live()) anim_lod.release(w);
     anim_lod.stats = .{};
-    w.query(.{ *Animator, MeshRenderer, ?*tr.Transform3D, ?*anim_graph.graph.AnimGraph, ?*morph.MorphWeights }).parEachMin(animateFn, 4);
+    w.query(.{ *Animator, MeshRenderer, ?*tr.Transform3D, ?*anim_graph.graph.AnimGraph, ?*morph.MorphWeights, ?*const ik.IkRig }).parEachMin(animateFn, 4);
 }
 
 // ------------------------------------------------------------------------------ frame build
