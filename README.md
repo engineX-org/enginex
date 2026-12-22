@@ -2869,7 +2869,17 @@ scene reflection gives the Inspector its fields; the fields a kind does not use 
   world and the tick history. A game that needs the
   displayed joint reads the palette (`r3d.anim.palettes.current`) or attaches an
   entity to it.
-- Not covered here: Scene view drawing of targets, poles and limits (a later editor item).
+- In the editor the Scene view draws the rig of the selected entity with
+  debug lines, on top of the meshes. Each constraint gets its chain where the
+  skin shows it, a sphere at its target and a box at its pole. A `look_at` gets
+  a cone of `max_angle_deg` about the animation's aim. A `chain` gets a cone of
+  `limit_deg` at each joint but the last. A `foot` gets its ray, and where the
+  ray hits a cross and an arrow along the normal. A constraint with weight 0 is
+  drawn dim. In edit mode the targets are where they are now. While the game
+  runs they are the smoothed ones the solver uses. A foot ray hits only in a
+  world with physics. `r3d.ik.probe(world, entity, index, smoothed)` returns
+  the same points in world space and writes nothing. A build without the editor
+  or without debug drawing draws none of it.
 - Not covered: IK on a model with no `Animator`, spring bones, retargeting, and
   a pole for `look_at`. Foot placement assumes the entity's
   origin is on the floor the animation was authored for, as a character
@@ -4421,7 +4431,7 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-hero3d-animlod` | The animation level of detail on a crowd of the hero, headless: palettes unchanged while nothing throttles, rate, budget and longest wait, shared poses, the joint step across rate changes, graph hashes with the features off and on and with 0 and all workers, a skinned mesh's levels, a crowd behind a wall not evaluated and right when it shows. |
 | `test-anim3d` | The anim3d example headless: scripted keyboard and gamepad input, then the states and blend weights of its graph on given ticks; the human character has 163 joints, 8 influences and 52 face targets, finite palettes and bounds that hold its posed vertices. No window or GPU. |
 | `test-anim3d-face` | Rendered check of anim3d's human character: a shot with a face target on differs from the shot with it off around the vertices the target moves and nowhere else, with the morph blend on the GPU and on the CPU (`--face-mutation=ignore` must fail it). Needs a window and a GPU. |
-| `test-anim3d-editor` | Opens anim3d in the editor with `ENGINEX_EDITOR_CHECK=1`: the scene loads with the character and its `AnimGraph`, the Scene view draws it (the view must change when every entity is deleted, then undone), a save round-trips and the scene file ends byte-identical. Needs a window and a GPU. |
+| `test-anim3d-editor` | Opens anim3d in the editor with `ENGINEX_EDITOR_CHECK=1`: the scene loads with the character and its `AnimGraph`, the Scene view draws it (the view must change when every entity is deleted, then undone), a save round-trips and the scene file ends byte-identical. It then gives the character an `IkRig` and finds the overlay's colours in a screenshot at the projected targets, the pole and the start of each foot ray, and none of them with nothing selected. Needs a window and a GPU. |
 | `test-hero3d-editor-nav` | Navigation in hero3d's editor (window and GPU): Bake navigation, sent to a folder under `zig-out`, writes the bytes of the committed `hero3d.navmesh` and of its stamp and leaves the mesh up to date, the Scene view draws the mesh and the wolf's path, and the Game view draws neither. |
 | `test-hero3d-nav` | Navigation on hero3d: the committed `hero3d.navmesh` equals a fresh bake of the level, the wolf reaches a hero shut in a room by following its path (a straight chase stays outside), and the same ending with 0, 4 and all workers. |
 | `test-hero3d-golden` | hero3d autopilot hashes against pinned values. |

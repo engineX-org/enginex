@@ -11,6 +11,15 @@ const scene3 = @import("scene3.zig");
 const ig = @import("ig.zig");
 const anim_debug = @import("anim_debug.zig");
 const graph = @import("../anim/graph.zig");
+const debug = @import("../debug.zig");
+const m = @import("../math.zig");
+const m3 = @import("../math3d.zig");
+const transform = @import("../transform.zig");
+const view3d = @import("view3d.zig");
+const ik_overlay = @import("ik_overlay.zig");
+const ik = if (profile.has3d) @import("../r3d/ik.zig") else struct {};
+const r3d_anim = if (profile.has3d) @import("../r3d/anim.zig") else struct {};
+const attach = if (profile.has3d) @import("../r3d/attach.zig") else struct {};
 
 const Editor = state.Editor;
 
@@ -22,7 +31,7 @@ const give_up_frames: u32 = 1500;
 const min_changed_percent: f64 = 0.5;
 const renamed = "editor_check_renamed";
 
-const Phase = enum { ready, picture, emptied_edit, emptied_picture, saved, reloaded, graph_open, graph_idle, graph_still, graph_scrub, graph_reset, graph_swap, graph_bad, graph_back, graph_play, graph_pause, graph_stop };
+const Phase = enum { ready, picture, emptied_edit, emptied_picture, saved, reloaded, graph_open, graph_idle, graph_still, graph_scrub, graph_reset, graph_swap, graph_bad, graph_back, graph_play, graph_pause, graph_stop, ik_open, ik_off, ik_off_picture, ik_on, ik_on_picture };
 
 var phase: Phase = .ready;
 var frames: u32 = 0;
@@ -96,6 +105,11 @@ pub fn step(e: *Editor) void {
         .graph_play => graphPlay(e),
         .graph_pause => graphPause(e),
         .graph_stop => graphStop(e),
+        .ik_open => ikOpen(e),
+        .ik_off => ikOff(e),
+        .ik_off_picture => ikOffPicture(e),
+        .ik_on => ikOn(e),
+        .ik_on_picture => ikOnPicture(e),
     }
 }
 
@@ -214,11 +228,11 @@ fn reloaded(e: *Editor) void {
         phase = .graph_open;
         return;
     }
-    finish();
+    afterGraph(e);
 }
 
 fn finish() void {
-    std.debug.print("editor check: {s} ok: {d} entities, {d:.1} percent of the Scene view changes without them (want at least {d:.1}), edit saved and undone, loaded again{s}\n", .{ fileio.appName(), file_entities, changed_percent, min_changed_percent, if (graph_checked) ", animation graph panel driven in edit, Play, Pause and Stop" else "" });
+    std.debug.print("editor check: {s} ok: {d} entities, {d:.1} percent of the Scene view changes without them (want at least {d:.1}), edit saved and undone, loaded again{s}{s}\n", .{ fileio.appName(), file_entities, changed_percent, min_changed_percent, if (graph_checked) ", animation graph panel driven in edit, Play, Pause and Stop" else "", if (ik_checked) ", IK overlay drawn at its targets, pole and foot rays for the selected character only" else "" });
     app.requestQuit(0);
 }
 
@@ -431,5 +445,158 @@ fn graphStop(e: *Editor) void {
     if (sh.snap.ticks > 1) return fail("the preview shows tick {d} after Stop, want the saved state", .{sh.snap.ticks});
     sameAsFile(e, "the scene after Play and Stop") orelse return;
     graph_checked = true;
+    afterGraph(e);
+}
+
+const ik_off_png = shot_dir ++ "/ik_off.png";
+const ik_on_png = shot_dir ++ "/ik_on.png";
+const ik_joints = [_][]const u8{ "thigh_l", "calf_l", "foot_l", "thigh_r", "calf_r", "foot_r", "spine_03", "neck_01", "Head", "upperarm_r", "lowerarm_r", "hand_r" };
+const ik_look_at = m3.Vec3{ .x = 0.5, .y = 1.75, .z = 1.0 };
+const ik_reach = m3.Vec3{ .x = -0.75, .y = 1.3, .z = 0.5 };
+const ik_pole = m3.Vec3{ .x = -1.1, .y = 0.7, .z = -0.3 };
+const ik_ray_up: f32 = 0.4;
+const ik_settle_frames: u32 = 4;
+const ik_radius_points: f32 = 3;
+const ik_min_pixels: usize = 4;
+const ik_tolerance: i32 = 60;
+
+const IkMark = struct { name: []const u8, color: m.Color, at: ig.ImVec2 = .{ .x = 0, .y = 0 } };
+
+var isid: u32 = 0;
+var iundo_base: usize = 0;
+var iwait: u32 = 0;
+var ik_checked = false;
+var ioff: ?gfx.Rgba = null;
+var iconstraints: if (profile.has3d) [4]ik.Constraint else void = undefined;
+var imarks = [_]IkMark{
+    .{ .name = "the look-at target", .color = ik_overlay.col_target },
+    .{ .name = "the arm's target", .color = ik_overlay.col_target },
+    .{ .name = "the arm's pole", .color = ik_overlay.col_pole },
+    .{ .name = "the start of the left foot's ray", .color = ik_overlay.col_ray },
+    .{ .name = "the start of the right foot's ray", .color = ik_overlay.col_ray },
+};
+
+fn ikEntity(e: *Editor) ?u32 {
+    if (comptime !profile.has3d or !debug.compiled) return null;
+    const w = e.doc.world();
+    next: for (e.items.items) |it| {
+        if (w.get(r3d_anim.Animator, it.e) == null or w.get(ik.IkRig, it.e) != null) continue;
+        const asset = scene3.modelOf(w, it.e) orelse continue;
+        for (ik_joints) |name| if (ik.jointIndex(&asset.model, name) == null) continue :next;
+        return it.sid;
+    }
+    return null;
+}
+
+fn afterGraph(e: *Editor) void {
+    if (ikEntity(e)) |sid| {
+        isid = sid;
+        phase = .ik_open;
+        return;
+    }
+    finish();
+}
+
+fn ikOpen(e: *Editor) void {
+    if (comptime !profile.has3d or !debug.compiled) return finish();
+    const d = &e.doc;
+    const ent = d.entity(isid) orelse return fail("the character is gone", .{});
+    iundo_base = d.undo_stack.items.len;
+    d.setTransform3D(isid, .{ .pos = .{ .x = 0.7, .y = 0, .z = -0.5 }, .rot = m3.Quat.axisAngle(m3.Vec3.up, 0.6) }, false, "Move") catch |err| return fail("cannot move the character: {s}", .{@errorName(err)});
+    d.addComponent(isid, "IkRig") catch |err| return fail("cannot add an IkRig: {s}", .{@errorName(err)});
+    iconstraints = .{
+        .{ .kind = .foot, .root = "thigh_l", .mid = "calf_l", .tip = "foot_l", .ray_up = ik_ray_up },
+        .{ .kind = .foot, .root = "thigh_r", .mid = "calf_r", .tip = "foot_r", .ray_up = ik_ray_up },
+        .{ .kind = .look_at, .joints = &.{ "spine_03", "neck_01", "Head" }, .target = ent, .target_pos = ik_look_at },
+        .{ .kind = .two_bone, .root = "upperarm_r", .mid = "lowerarm_r", .tip = "hand_r", .target = ent, .target_pos = ik_reach, .use_pole = true, .pole = ent, .pole_pos = ik_pole },
+    };
+    d.setField(isid, "IkRig", "", ik.IkRig{ .constraints = &iconstraints }) catch |err| return fail("cannot set the IkRig: {s}", .{@errorName(err)});
+    d.select(null);
+    e.cam3_move.cancel();
+    e.cam3 = .{ .eye = .{ .x = 0.7, .y = 1.3, .z = 3.3 }, .yaw = 0, .pitch = -0.08, .dist = 3.8 };
+    ig.c.igSetWindowFocusStr("Scene");
+    iwait = frames;
+    phase = .ik_off;
+}
+
+fn ikOff(e: *Editor) void {
+    if (frames < iwait + ik_settle_frames) return;
+    if (!e.scene.visible) return fail("the Scene view is hidden", .{});
+    gfx.requestScreenshot(ik_off_png);
+    phase = .ik_off_picture;
+}
+
+fn ikOffPicture(e: *Editor) void {
+    if (gfx.screenshotPending()) return;
+    ioff = gfx.readImageFile(ik_off_png) orelse return fail("the picture {s} was not written", .{ik_off_png});
+    e.doc.select(isid);
+    iwait = frames;
+    phase = .ik_on;
+}
+
+fn ikOn(e: *Editor) void {
+    if (comptime !profile.has3d or !debug.compiled) return finish();
+    if (frames < iwait + ik_settle_frames) return;
+    const w = e.doc.world();
+    const ent = e.doc.entity(isid) orelse return fail("the character is gone", .{});
+    const g = transform.computeWorld3(w, ent) orelse return fail("the character has no transform", .{});
+    const foot_l = attach.jointWorldLogic(w, ent, "foot_l") orelse return fail("the left foot has no pose", .{});
+    const foot_r = attach.jointWorldLogic(w, ent, "foot_r") orelse return fail("the right foot has no pose", .{});
+    const points = [imarks.len]m3.Vec3{
+        (transform.Transform3D{ .pos = ik_look_at }).under(g).pos,
+        (transform.Transform3D{ .pos = ik_reach }).under(g).pos,
+        (transform.Transform3D{ .pos = ik_pole }).under(g).pos,
+        foot_l.pos.add(m3.Vec3.up.scale(ik_ray_up)),
+        foot_r.pos.add(m3.Vec3.up.scale(ik_ray_up)),
+    };
+    for (&imarks, points) |*mk, p| {
+        mk.at = view3d.screenPos(e, p) orelse return fail("{s} is behind the camera", .{mk.name});
+        const s = e.scene;
+        if (mk.at.x < s.pos.x + 8 or mk.at.y < s.pos.y + 8 or mk.at.x > s.pos.x + s.size.x - 8 or mk.at.y > s.pos.y + s.size.y - 8) return fail("{s} is outside the Scene view", .{mk.name});
+    }
+    gfx.requestScreenshot(ik_on_png);
+    phase = .ik_on_picture;
+}
+
+fn pixelsLike(img: gfx.Rgba, at: ig.ImVec2, color: m.Color) usize {
+    const k = ig.dpi();
+    const r: i64 = @intFromFloat(@ceil(ik_radius_points * k));
+    const cx: i64 = @intFromFloat(at.x * k);
+    const cy: i64 = @intFromFloat(at.y * k);
+    const want = [3]i32{ @intFromFloat(color.r * 255), @intFromFloat(color.g * 255), @intFromFloat(color.b * 255) };
+    var n: usize = 0;
+    var y = cy - r;
+    while (y <= cy + r) : (y += 1) {
+        var x = cx - r;
+        while (x <= cx + r) : (x += 1) {
+            if (x < 0 or y < 0 or x >= img.w or y >= img.h) continue;
+            const i = (@as(usize, @intCast(y)) * img.w + @as(usize, @intCast(x))) * 4;
+            var near = true;
+            for (0..3) |ch| near = near and @abs(@as(i32, img.px[i + ch]) - want[ch]) <= ik_tolerance;
+            if (near) n += 1;
+        }
+    }
+    return n;
+}
+
+fn ikOnPicture(e: *Editor) void {
+    if (gfx.screenshotPending()) return;
+    const off = ioff orelse return;
+    defer {
+        off.deinit();
+        ioff = null;
+    }
+    const on = gfx.readImageFile(ik_on_png) orelse return fail("the picture {s} was not written", .{ik_on_png});
+    defer on.deinit();
+    for (imarks) |mk| {
+        const with = pixelsLike(on, mk.at, mk.color);
+        const without = pixelsLike(off, mk.at, mk.color);
+        if (with < ik_min_pixels) return fail("{d} pixels of the overlay's colour at {s} ({d:.0}, {d:.0}) with the character selected, want at least {d}", .{ with, mk.name, mk.at.x, mk.at.y, ik_min_pixels });
+        if (without != 0) return fail("{d} pixels of the overlay's colour at {s} with nothing selected, want none", .{ without, mk.name });
+    }
+    while (e.doc.undo_stack.items.len > iundo_base) e.doc.undo() catch return fail("cannot undo the IkRig", .{});
+    e.doc.list(&e.items) catch {};
+    sameAsFile(e, "the scene after undoing the IkRig") orelse return;
+    ik_checked = true;
     finish();
 }
