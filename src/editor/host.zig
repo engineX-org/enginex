@@ -16,6 +16,7 @@
 //!     pub fn editorContextPrepare(g: *Game, world: *ecs.World, loaded: *const scene.LoadResult) ?*anyopaque
 //!     pub fn editorContextDraw(g: *Game, state: ?*anyopaque, world: *ecs.World, cv: *gfx.Canvas, style: editor.DrawStyle) void
 //!     pub fn editorContextFree(g: *Game, state: ?*anyopaque) void   // the last four draw the context preview (context.zig)
+//!     pub fn editorOverlay(g: *Game, world: *ecs.World) void        // debug shapes of the edited world, for the Scene view
 //!
 //! The editor places, moves and parents entities through the engine's `transform.Transform2D`,
 //! `Transform3D` and `ChildOf` (found in the registry by type, so an alias is fine). A game that
@@ -133,6 +134,9 @@ pub const Host = struct {
     context_prepare: ?*const fn (ctx: *anyopaque, world: *ecs.World, loaded: *const scene.LoadResult) ?*anyopaque = null,
     context_draw: ?*const fn (ctx: *anyopaque, state: ?*anyopaque, world: *ecs.World, cv: *gfx.Canvas, style: context_mod.DrawStyle) void = null,
     context_free: ?*const fn (ctx: *anyopaque, state: ?*anyopaque) void = null,
+    /// Called once per frame while the Scene view is visible, in edit mode and while the game runs. What
+    /// it draws with `debug.of(world)` shows in the Scene view only, in 2D and in 3D.
+    overlay: ?*const fn (ctx: *anyopaque, world: *ecs.World) void = null,
 
     /// Wires the methods of `G` (see the top of this file) to a host.
     pub fn from(comptime G: type, game: *G) Host {
@@ -176,6 +180,9 @@ pub const Host = struct {
             fn contextFree(ctx: *anyopaque, state: ?*anyopaque) void {
                 G.editorContextFree(cast(ctx), state);
             }
+            fn overlay(ctx: *anyopaque, w: *ecs.World) void {
+                G.editorOverlay(cast(ctx), w);
+            }
         };
         return .{
             .ctx = game,
@@ -191,6 +198,7 @@ pub const Host = struct {
             .context_prepare = if (@hasDecl(G, "editorContextPrepare")) T.contextPrepare else null,
             .context_draw = if (@hasDecl(G, "editorContextDraw")) T.contextDraw else null,
             .context_free = if (@hasDecl(G, "editorContextFree")) T.contextFree else null,
+            .overlay = if (@hasDecl(G, "editorOverlay")) T.overlay else null,
         };
     }
 };

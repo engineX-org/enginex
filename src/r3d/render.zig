@@ -3193,6 +3193,28 @@ pub fn runStep(plan: *const pl.Plan, ss: pl.Scene3DStep, step_index: usize, g: G
     }
 }
 
+/// The hook of the debug line pass (`debug_pass.zig`): the projection of the view being drawn, without
+/// the jitter. With `depth`, the depth of the view's opaque meshes is drawn into that attachment
+/// (`w` x `h` pixels) first, with the same projection. Null before the first frame. Not inside a pass.
+pub fn debugView(depth: ?sg.View, w: i32, h: i32) ?Mat4 {
+    if (!frame.ready) return null;
+    if (depth) |att| {
+        var at = sg.Attachments{};
+        at.depth_stencil = att;
+        var pa = sg.PassAction{};
+        pa.depth = .{ .load_action = .CLEAR, .store_action = .STORE, .clear_value = 1 };
+        const draws = stats.draws;
+        depth_pass_samples = 1;
+        sg.beginPass(.{ .action = pa, .attachments = at });
+        sg.applyViewport(0, 0, w, h, gfx.originTopLeft());
+        drawOpaqueDepth(&camera_opaque, frame.vp_still);
+        drawOpaqueDepth(&context_opaque, frame.vp_still);
+        sg.endPass();
+        stats.draws = draws;
+    }
+    return frame.vp_still;
+}
+
 /// What the particles take of the view. `cur` and `prev` are the unjittered projections of this frame and the last.
 fn particleView(cur: [16]f32, prev: [16]f32) particles.View {
     return .{

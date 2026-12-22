@@ -43,6 +43,7 @@ pub const EngineOptions = struct {
     entity64: ?bool = null,
     editor: ?bool = null,
     smaa: ?bool = null,
+    debug_draw: ?bool = null,
 };
 
 pub const GameOptions = struct {
@@ -69,6 +70,8 @@ pub const GameOptions = struct {
     /// `smaa` effect; a game with none never fetches the `smaa` package or builds its shaders and
     /// lookup textures. true and false override the scan, for a graph kept elsewhere.
     smaa: ?bool = null,
+    /// Compile `enginex.debug` drawing. null follows `-Ddebug-draw`, which is on for Debug builds.
+    debug_draw: ?bool = null,
 
     fn engineOptions(o: GameOptions) EngineOptions {
         return .{
@@ -81,6 +84,7 @@ pub const GameOptions = struct {
             .entity64 = o.entity64,
             .editor = o.editor,
             .smaa = o.smaa,
+            .debug_draw = o.debug_draw,
         };
     }
 };
@@ -192,6 +196,7 @@ pub const Flags = struct {
     jolt_determinism: bool,
     profiler: bool,
     editor: ?bool,
+    debug_draw: ?bool,
     entity64: bool,
     chunk_kib: u32,
     det_math: bool,
@@ -225,6 +230,7 @@ pub fn readFlags(b: *Build) *Flags {
         .jolt_determinism = b.option(bool, "jolt-determinism", "Build Jolt for cross-platform determinism: no FMA, strict floats (default true)") orelse true,
         .profiler = b.option(bool, "profiler", "Compile the profiler, F3 overlay and --bench (default true)") orelse true,
         .editor = b.option(bool, "editor", "Compile the scene editor and Dear ImGui (default: true for Debug builds)"),
+        .debug_draw = b.option(bool, "debug-draw", "Compile enginex.debug drawing (default: true for Debug builds)"),
         .entity64 = b.option(bool, "entity64", "ECS entity handles are 64-bit (32+32) instead of 32-bit (20+12)") orelse false,
         .chunk_kib = chunk_kib,
         .det_math = b.option(bool, "det-math", "enginex.math.det computes sin, cos, exp, atan2 and friends in portable Zig, bit-identical on every target (default true); false uses the builtins and libm") orelse true,
@@ -251,6 +257,7 @@ const Config = struct {
     profiler: bool,
     entity64: bool,
     editor: bool,
+    debug_draw: bool,
     smaa: bool,
     assets: ?Build.LazyPath,
     project_dir: Build.LazyPath,
@@ -269,6 +276,7 @@ fn configure(b: *Build, sh: *Flags, o: EngineOptions) Config {
         .profiler = o.profiler orelse sh.profiler,
         .entity64 = o.entity64 orelse sh.entity64,
         .editor = o.editor orelse sh.editor orelse (o.optimize == .debug),
+        .debug_draw = o.debug_draw orelse sh.debug_draw orelse (o.optimize == .debug),
         .smaa = o.smaa orelse scanForSmaa(b, sh, o.project_dir orelse b.path("."), o.assets),
         .assets = o.assets,
         .project_dir = o.project_dir orelse b.path("."),
@@ -330,6 +338,7 @@ const shaders = [_]Shader{
     .{ .name = "bloom" },
     .{ .name = "fxaa" },
     .{ .name = "debugview" },
+    .{ .name = "debugline" },
     .{ .name = "depth", .three_d = true, .skin = true },
     .{ .name = "pbr", .three_d = true, .skin = true },
     .{ .name = "tonemap", .three_d = true },
@@ -446,6 +455,7 @@ fn createEngineModule(b: *Build, eb: *Build, sh: *Flags, c: Config) *Build.Modul
     options.addOption(u32, "chunk_kib", sh.chunk_kib);
     options.addOption(bool, "det_math", sh.det_math);
     options.addOption(bool, "editor", c.editor);
+    options.addOption(bool, "debug_draw", c.debug_draw);
     options.addOption(bool, "dim2d", c.profile != .@"3d");
     options.addOption(bool, "dim3d", has3d);
     options.addOption(bool, "has_smaa", c.smaa);

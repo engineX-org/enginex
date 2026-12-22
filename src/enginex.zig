@@ -17,6 +17,7 @@ pub const math3d = @import("math3d.zig");
 pub const fileio = @import("fileio.zig");
 pub const rendergraph = @import("rendergraph/rendergraph.zig");
 pub const gfx = @import("gfx.zig");
+pub const debug = @import("debug.zig");
 pub const lights2d = @import("lights2d.zig");
 pub const mesh2d = @import("mesh2d.zig");
 pub const sprite2d = @import("sprite2d.zig");

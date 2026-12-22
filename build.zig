@@ -1103,6 +1103,17 @@ pub fn build(b: *std.Build) !void {
     // and stop never change a 16 x 16 block more than their steady motion does, and leave no ghost under TAA. The first run
     // takes the reference shot with the default graph, the second runs the checks and the third takes the circle and the
     // burst again and compares them with the second's, byte for byte.
+    const test_hero3d_debugdraw = b.step("test-hero3d-debugdraw", "Rendered check of debug drawing (window and GPU)");
+    {
+        const r = b.addRunArtifact(hero3d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--debugdraw-check", "--lockstep" });
+        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_hero3d_debugdraw.dependOn(&r.step);
+    }
+
     const test_hero3d_trails = b.step("test-hero3d-trails", "Rendered check of trails (window and GPU)");
     {
         var prev_trails: ?*std.Build.Step = null;

@@ -14,6 +14,7 @@ const fileio = @import("fileio.zig");
 const prof = @import("profiler.zig");
 const builtin = @import("builtin");
 const startup = @import("startup.zig");
+const debug = @import("debug.zig");
 
 pub const TICK: f64 = 1.0 / 60.0;
 
@@ -252,7 +253,9 @@ fn frameCb() callconv(.c) void {
         acc -= TICK;
         const zt = prof.zone("tick");
         input.beginTick();
+        debug.beginTick();
         game.tick(game.ctx, @floatCast(TICK * time_scale), @floatCast(TICK));
+        debug.endTick();
         input.endTick();
         zt.end();
         if (quit_requested) break;
@@ -321,7 +324,9 @@ pub fn run(g: Game, c: Config) u8 {
             const zf = prof.zone("frame");
             const zt = prof.zone("tick");
             input.beginTick();
+            debug.beginTick();
             game.tick(game.ctx, @floatCast(TICK * time_scale), @floatCast(TICK));
+            debug.endTick();
             input.endTick();
             zt.end();
             // Headless still records frames so render-side state machines advance.

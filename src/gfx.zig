@@ -30,6 +30,8 @@ const shd_light = @import("shd_light");
 const shd_light2d = @import("shd_light2d");
 const lights2d = @import("lights2d.zig");
 const particles2d = @import("particles2d.zig");
+const debug = @import("debug.zig");
+const debug_pass = @import("debug_pass.zig");
 const shd_debugview = @import("shd_debugview");
 const rg = @import("rendergraph/rendergraph.zig");
 const profile = @import("profile.zig");
@@ -1058,6 +1060,7 @@ fn invalidatePipelines() void {
     smaa.invalidate();
     lights2d.invalidate();
     particles2d.invalidate();
+    if (debug.compiled) debug_pass.invalidate();
     if (fsr2_resample_pipe.id != 0) {
         sg.destroyPipeline(fsr2_resample_pipe);
         fsr2_resample_pipe = .{};
@@ -2254,7 +2257,7 @@ pub fn beginFrame() void {
         fb_w = if (fixed_size) |f| f[0] else sapp.width();
         fb_h = if (fixed_size) |f| f[1] else sapp.height();
         if (editor_mode) applyViewSizes();
-    }
+    } else debug.frameDone();
     const scale = @min(@as(f32, @floatFromInt(fb_w)) / 1280.0, @as(f32, @floatFromInt(fb_h)) / 720.0);
     view_w = @as(f32, @floatFromInt(fb_w)) / scale;
     view_h = @as(f32, @floatFromInt(fb_h)) / scale;
@@ -3042,6 +3045,7 @@ fn runPresent(plan: *const pl.Plan, ps: pl.PresentStep, rt: *const RtStep, g: *c
         sg.beginPass(.{ .action = pa, .attachments = att });
         setViewport(g);
         drawEffectFullscreen(ps.effect, pass, inputs, rt.pipe_off, g, enabled);
+        drawDebug(g, false, g.px[2], g.px[3]);
         if (r.overlays) for (ps.overlay[0..ps.n_overlay]) |cid| drawBatches(batches_cur[cid][g.slot].items, rt.sprite, g.xf_screen, null, g, &canvases[cid], false);
         sg.endPass();
         if (fixed_size != null and ps.last) {
@@ -3051,6 +3055,7 @@ fn runPresent(plan: *const pl.Plan, ps: pl.PresentStep, rt: *const RtStep, g: *c
             sg.beginPass(.{ .action = wa, .swapchain = frameSwapchain() });
             sg.applyViewport(0, 0, sapp.width(), sapp.height(), true);
             drawEffectFullscreen(ps.effect, pass, inputs, rt.pipe, g, enabled);
+            drawDebug(g, true, sapp.width(), sapp.height());
             for (ps.overlay[0..ps.n_overlay]) |cid| drawBatches(batches_cur[cid][g.slot].items, rt.sprite_swap, g.xf_screen, null, g, &canvases[cid], false);
             sg.endPass();
         }
@@ -3064,6 +3069,7 @@ fn runPresent(plan: *const pl.Plan, ps: pl.PresentStep, rt: *const RtStep, g: *c
         sg.beginPass(.{ .action = pa, .attachments = att });
         setViewport(g);
         drawEffectFullscreen(ps.effect, pass, inputs, rt.pipe_off, g, enabled);
+        drawDebug(g, false, g.px[2], g.px[3]);
         for (ps.overlay[0..ps.n_overlay]) |cid| drawBatches(batches_cur[cid][g.slot].items, rt.sprite, g.xf_screen, null, g, &canvases[cid], false);
         sg.endPass();
     }
@@ -3072,6 +3078,7 @@ fn runPresent(plan: *const pl.Plan, ps: pl.PresentStep, rt: *const RtStep, g: *c
     sg.beginPass(.{ .action = pa, .swapchain = frameSwapchain() });
     setViewport(g);
     drawEffectFullscreen(ps.effect, pass, inputs, rt.pipe, g, enabled);
+    drawDebug(g, true, g.px[2], g.px[3]);
     for (ps.overlay[0..ps.n_overlay]) |cid| drawBatches(batches_cur[cid][g.slot].items, rt.sprite_swap, g.xf_screen, null, g, &canvases[cid], false);
     _ = plan;
     if (ps.last) {
@@ -3082,6 +3089,39 @@ fn runPresent(plan: *const pl.Plan, ps: pl.PresentStep, rt: *const RtStep, g: *c
         prof.drawOverlay(fb_w, fb_h);
     }
     sg.endPass();
+}
+
+var debug_frame: debug.Frame = .{};
+var debug_scene_view = false;
+var debug_vp: ?[16]f32 = null;
+var debug_depth: ?usize = null;
+
+fn prepareDebug(r: Run, g: *const OutGeo, output: u8) void {
+    debug_scene_view = editor_mode and r.set == 1;
+    debug_vp = null;
+    debug_depth = null;
+    if (comptime !profile.has3d) return;
+    if (output != 0 or debug_frame.of(.d3, debug_scene_view).len == 0) return;
+    const depth = debug_frame.depth[@intFromBool(debug_scene_view)];
+    const att: ?sg.View = if (depth) debug_pass.depthTarget(r.set, g.px[2], g.px[3]) else null;
+    const vp = r3d_render.debugView(att, g.px[2], g.px[3]) orelse return;
+    debug_vp = vp.m;
+    if (depth) debug_depth = r.set;
+}
+
+fn drawDebug(g: *const OutGeo, window: bool, w: i32, h: i32) void {
+    if (comptime !debug.compiled) return;
+    if (debug_frame.lines.len == 0) return;
+    const fw: f32 = @floatFromInt(w);
+    const fh: f32 = @floatFromInt(h);
+    const line_px = @max(1, debug.line_width * fh / g.vh);
+    if (debug_vp) |vp| {
+        const n: u32 = @intCast(debug_frame.of(.d3, debug_scene_view).len);
+        debug_pass.draw(debug_frame.first[0], n, .{ .mvp = vp, .width = fw, .height = fh, .line_px = line_px, .depth_set = debug_depth, .window = window });
+    }
+    const n2: u32 = @intCast(debug_frame.of(.d2, debug_scene_view).len);
+    const x = g.xf_world;
+    debug_pass.draw(debug_frame.first[1], n2, .{ .mvp = .{ x[0], 0, 0, 0, 0, x[1], 0, 0, 0, 0, 1, 0, x[2], x[3], 0, 1 }, .width = fw, .height = fh, .line_px = line_px, .window = window });
 }
 
 // ----------------------------------------------------------------------------- target viewer
@@ -3267,6 +3307,11 @@ pub fn endFrame() void {
         for (canvases[i].customs.items) |cu| if (cu.prepare) |f| f(cu.data);
     }
 
+    if (comptime debug.compiled) {
+        debug_frame = debug.collect();
+        debug_pass.upload(debug_frame.lines);
+    }
+
     const shot = shotPeek();
     const metal_shot = shot != null and is_metal and !editor_mode and fixed_size == null;
     if (metal_shot) rt_shot.make(fb_w, fb_h, .RGBA8);
@@ -3360,6 +3405,7 @@ pub fn endFrame() void {
                     // The last frame's picture for the stages that read it: before the window's pass, which
                     // a screenshot reads back from the bound framebuffer on OpenGL.
                     r3d_render.endView();
+                    if (comptime debug.compiled) if (debug_frame.lines.len > 0) prepareDebug(r, g, st.output);
                     runPresent(plan, ps, rt, g, &plan.passes[st.pass], shot, metal_shot, r, graph_passes[st.pass].enabled, &smaa_sets[r.set][step_i]);
                 },
             }
@@ -3373,6 +3419,7 @@ pub fn endFrame() void {
     view_w = saved[2];
     view_h = saved[3];
     slot_imgs = slot_sets[0];
+    debug.frameDone();
 
     // The editor draws its interface over the views, into the window.
     var editor_shot = false;

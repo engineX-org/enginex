@@ -25,6 +25,7 @@ const m = @import("../math.zig");
 const ig = @import("ig.zig");
 const c = ig.c;
 const transform = @import("../transform.zig");
+const debug = @import("../debug.zig");
 
 pub const host = @import("host.zig");
 pub const doc = @import("doc.zig");
@@ -472,6 +473,11 @@ fn toolbar(e: *Editor) void {
     _ = c.igCheckbox("Snap", &e.snap_always);
     c.igSameLine();
     _ = c.igCheckbox("Outlines", &e.show_outlines);
+    if (comptime debug.compiled) {
+        c.igSameLine();
+        _ = c.igCheckbox("Debug", &debug.enabled);
+        if (c.igIsItemHovered(0)) c.igSetTooltip("Debug shapes of the game and its modules (enginex.debug), in the Scene and Game views.");
+    }
     contextControls(e);
     c.igSameLine();
     c.igTextUnformatted("|");
