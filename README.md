@@ -233,6 +233,7 @@ can edit them and restart. Release builds use copies embedded in the binary.
 | `-Dchunk-kib=<n>` | ECS chunk size in KiB, a power of two from 16. Default 256. |
 | `-Dlinux-sysroot=<dir>` | Prefix with the Linux libraries, for cross-linking. |
 | `-Dart=<dir>` | Asset folder for the hero3d test steps. Default `examples/hero3d/assets`. |
+| `-Doffscreen=<bool>` | Run the lockstep rendered checks with no window (see "Offscreen rendering"). Default: true with Metal and Vulkan, false with OpenGL and Direct3D 11. |
 
 ## Render graph
 
@@ -4204,8 +4205,9 @@ the window or the monitor. The window shows that image scaled to fit. The size i
 `--res` in points times `--scale` in pixels per point: Courier defaults to
 1600x900 at scale 2 (3200x1800, `--lowdpi` is scale 1), hero3d to 1600x900 at
 scale 1. It is the image a window of that size would give, byte for byte. Only
-Metal does this today. Elsewhere the frame is drawn into the window and a shot
-has the size of the window (a message says so). The editor ignores it.
+Metal does this in a window today. Elsewhere the frame is drawn into the window and a shot
+has the size of the window (a message says so), unless the run is offscreen (see
+"Offscreen rendering"), whose frames have this size on Metal and Vulkan. The editor ignores it.
 
 ## Testing
 
@@ -4357,6 +4359,35 @@ What the Vulkan backend (sokol's, documented upstream as experimental) does here
 - sokol stages all transient buffer writes of a frame in one buffer. The engine sets it to 128 MiB
   (`gfx.vulkan_desc`; sokol's default 16 MB drops sprites past ~80k per frame, with an error log).
 - Windows: the Zig code compiles, nothing links or runs yet. There is no GPU timer or readback there.
+
+### Offscreen rendering
+
+`--offscreen` (`app.Config.offscreen`, or `ENGINEX_OFFSCREEN=1` in the
+environment) renders with no window and no display server. sokol_app makes
+the window, and with it the GPU device, so an offscreen run makes the device
+itself and passes it to sokol_gfx through `sg_environment`. Nothing in sokol
+changes.
+
+| Backend | Device | The final image |
+|---|---|---|
+| Metal | `MTLCreateSystemDefaultDevice` | The fixed-size image of `shot_size` (`gfx.setFixedSize`); the window pass is skipped. |
+| Vulkan (Linux) | `platform/offscreen_vk.c`: an instance with no surface extension, a device with the features sokol_gfx needs, no swapchain | A colour and a depth image of `shot_size`, passed to sokol_gfx as the swapchain of its passes. The readback copies the colour image. |
+| OpenGL, Direct3D 11 | none | The run opens a window, with a message. GL needs a context, which needs a window or an EGL setup the engine does not have. |
+
+An offscreen run is lockstep (one tick per frame, no wall clock), takes no
+keyboard, mouse or gamepad input, plays no sound and has no editor. Frames are
+`shot_size` pixels, `width` x `height` when it is not set. Screenshots
+(`gfx.requestScreenshot`) read that image back, so a check reads the frame
+where it does in a window and gets the same pixels. Every rendered check
+step that runs lockstep (`test-sprite2d`, `test-lights2d`, `test-mesh2d*`,
+`test-culling2d`, `test-particles2d`, `test-anim3d-face` and the `test-hero3d-*`
+steps) runs offscreen by default on Metal and Vulkan, and `-Doffscreen=false`
+runs them in a window. They run on a locked screen and over ssh with `DISPLAY`
+unset. The editor runs (`test-hero3d-editor-nav`, `test-anim3d-editor`,
+`test-init`, the editor cases of `test-hero3d-aa`) and the real-time run of
+`test-hero3d-live` keep their window. CI does not run them: the macOS
+runner is a virtual machine, GitHub documents no GPU for it, and users report
+that it has no Metal device.
 
 `zig build check-cross -Dvulkan=true` (run on Linux; the macOS host refuses the option) compiles the Vulkan
 variants and stops at objects on Windows too; `check-cross-c -Dvulkan=true` compiles sokol's C for

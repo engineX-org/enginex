@@ -3,7 +3,7 @@
 //! game. It is also their rendered check.
 //!
 //!   zig build sprite2d -- [--scene=lit|lit_flat|regions|regions_lit|order|shadow|anim|anim_lit]
-//!                         [--shot=/abs/file.png] [--lockstep]
+//!                         [--shot=/abs/file.png] [--lockstep] [--offscreen]
 //!   zig build test-sprite2d                      (window and GPU: the rendered check, `--check`)
 //!
 //! Keys: 1 to 8 pick a scene, Esc quits.
@@ -95,6 +95,7 @@ pub fn main(init_: std.process.Init) !void {
         .height = 900,
         .app_name = "Sprite2D",
         .audio = false,
+        .offscreen = hasFlag(args, "offscreen"),
         .lockstep = hasFlag(args, "lockstep") or checking,
         .shot_size = if (checking) .{ 1600, 900 } else null,
         .render_graph = .{

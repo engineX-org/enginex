@@ -5,6 +5,7 @@
 //!   zig build courier -- --headless --probe=mech_probe  mechanics probe (also jump_probe)
 //!   zig build courier -- --autopilot=full --shots=/abs/dir   windowed run with screenshots
 //!   add --lockstep for frame-exact, repeatable screenshots, drawn offscreen at res x scale pixels
+//!   add --offscreen to draw with no window and no display (Metal, Vulkan on Linux)
 //!   --res=WxH --scale=N  size of lockstep shots in points and pixels per point (default 1600x900, 2)
 //!   zig build courier -- --editor                        the scene editor (Debug builds or -Deditor=true)
 //!   zig build courier -- --scene-fmt=examples/courier/scenes/chapter1.scene   rewrite a scene, prefab or style file in canonical form
@@ -289,6 +290,7 @@ pub fn main(init_: std.process.Init) !void {
         .title = "Courier — Chapter I: The Seal of Veyra",
         .app_name = "CourierZig",
         .headless = headless,
+        .offscreen = hasFlag(args, "offscreen"),
         .audio = !headless,
         .bench = bench,
         .lockstep = lockstep,

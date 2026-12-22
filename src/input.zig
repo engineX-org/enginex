@@ -121,9 +121,10 @@ pub fn mouseDown(i: u3) bool {
     return mouse_buttons & (@as(u8, 1) << i) != 0;
 }
 
-/// Hides the pointer and reports raw movement (mouse look). Does nothing in headless runs.
+/// Hides the pointer and reports raw movement (mouse look). Does nothing in headless and offscreen runs.
 pub fn lockMouse(on: bool) void {
-    if (!@import("gfx.zig").headless) sapp.lockMouse(on);
+    const g = @import("gfx.zig");
+    if (!g.headless and !g.offscreen) sapp.lockMouse(on);
 }
 
 pub fn keyDown(k: Key) bool {

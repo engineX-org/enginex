@@ -1514,6 +1514,10 @@ var active_gen: u32 = 0;
 
 pub var headless = false;
 
+/// No window: the engine made the device itself (`createOffscreenDevice`) and the final image is the
+/// fixed-size image of `setFixedSize`, which a screenshot reads back. Set by `app.run`.
+pub var offscreen = false;
+
 /// Check the graph file once a second and reload it when it changes. On by default in Debug
 /// builds with a `path` in the graph source. The app turns it off in lockstep runs.
 pub var hot_reload = @import("builtin").mode == .debug;
@@ -1702,9 +1706,111 @@ var out_views: [pl.max_outputs]OutputView = @splat(.{});
 /// (allocated twice) covers 400k. Ignored by the other backends.
 const vulkan_desc: sg.VulkanDesc = .{ .transient_staging_buffer_size = 128 * 1024 * 1024 };
 
+/// The device of an offscreen run (`offscreen`): sokol_app makes it for a window, so without one
+/// the engine makes its own and hands it to sokol_gfx through `sg.Environment`.
+var off_env: sg.Environment = .{};
+
+fn environment() sg.Environment {
+    return if (offscreen) off_env else sglue.environment();
+}
+
+extern "c" fn MTLCreateSystemDefaultDevice() ?*anyopaque;
+
+const offscreen_vk = struct {
+    const Info = extern struct {
+        instance: ?*const anyopaque,
+        physical_device: ?*const anyopaque,
+        device: ?*const anyopaque,
+        queue: ?*const anyopaque,
+        queue_family_index: u32,
+        color_image: ?*const anyopaque,
+        color_view: ?*const anyopaque,
+        depth_image: ?*const anyopaque,
+        depth_view: ?*const anyopaque,
+        render_finished: ?*const anyopaque,
+        present_complete: ?*const anyopaque,
+        device_name: [256]u8,
+    };
+    extern fn offscreen_vk_create(w: c_int, h: c_int, out: *Info) c_int;
+    extern fn offscreen_vk_acquire() void;
+    extern fn offscreen_vk_release() void;
+    extern fn offscreen_vk_destroy() void;
+
+    var info: Info = undefined;
+
+    fn acquire() void {
+        if (build_options.vk_native) offscreen_vk_acquire();
+    }
+
+    fn release() void {
+        if (build_options.vk_native) offscreen_vk_release();
+    }
+
+    fn swapchain(w: i32, h: i32) sg.Swapchain {
+        return .{
+            .width = w,
+            .height = h,
+            .sample_count = 1,
+            .color_format = .BGRA8,
+            .depth_format = .DEPTH,
+            .vulkan = .{
+                .render_image = info.color_image,
+                .render_view = info.color_view,
+                .depth_stencil_image = info.depth_image,
+                .depth_stencil_view = info.depth_view,
+                .render_finished_semaphore = info.render_finished,
+                .present_complete_semaphore = info.present_complete,
+            },
+        };
+    }
+};
+
+/// Whether this build can render without a window: Metal on macOS, and Vulkan on Linux. OpenGL and
+/// Direct3D 11 need a window for their context (or, for GL, an EGL setup this engine does not have).
+pub fn offscreenSupported() bool {
+    const os = @import("builtin").os.tag;
+    return (os == .macos and !build_options.gl) or build_options.vk_native;
+}
+
+/// Creates the device of an offscreen run for frames of `w` x `h` pixels. Call before `init`.
+/// Prints why and returns false when there is none.
+pub fn createOffscreenDevice(w: i32, h: i32) bool {
+    const defaults: sg.EnvironmentDefaults = .{ .color_format = .BGRA8, .depth_format = .DEPTH, .sample_count = 1 };
+    if (comptime build_options.vk_native) {
+        if (offscreen_vk.offscreen_vk_create(w, h, &offscreen_vk.info) != 1) {
+            std.debug.print("gfx: no Vulkan 1.3 device with descriptor buffers for an offscreen run\n", .{});
+            return false;
+        }
+        const i = offscreen_vk.info;
+        off_env = .{ .defaults = defaults, .vulkan = .{ .instance = i.instance, .physical_device = i.physical_device, .device = i.device, .queue = i.queue, .queue_family_index = i.queue_family_index } };
+        std.debug.print("gfx: offscreen Vulkan device {s}\n", .{std.mem.sliceTo(&i.device_name, 0)});
+        return true;
+    }
+    if (comptime offscreenSupported()) {
+        const dev = MTLCreateSystemDefaultDevice() orelse {
+            std.debug.print("gfx: no Metal device for an offscreen run\n", .{});
+            return false;
+        };
+        off_env = .{ .defaults = defaults, .metal = .{ .device = dev } };
+        return true;
+    }
+    return false;
+}
+
+/// Frees the device of an offscreen run. Call after `sg.shutdown`.
+pub fn destroyOffscreenDevice() void {
+    if (comptime build_options.vk_native) offscreen_vk.offscreen_vk_destroy();
+}
+
+/// Whether the final image is drawn into `rt_shot`: Metal draws it there (and an offscreen run
+/// stops there); Vulkan uses the image of the offscreen device as its swapchain.
+fn shotImage() bool {
+    return fixed_size != null and !(offscreen and is_vk);
+}
+
 pub fn init(src: GraphSource) void {
     if (headless) return;
-    sg.setup(.{ .environment = sglue.environment(), .logger = .{ .func = sokol.log.func }, .uniform_buffer_size = 4 * 1024 * 1024, .view_pool_size = 2048, .image_pool_size = 1024, .shader_pool_size = 256, .pipeline_pool_size = 256, .vulkan = vulkan_desc });
+    sg.setup(.{ .environment = environment(), .logger = .{ .func = sokol.log.func }, .uniform_buffer_size = 4 * 1024 * 1024, .view_pool_size = 2048, .image_pool_size = 1024, .shader_pool_size = 256, .pipeline_pool_size = 256, .vulkan = vulkan_desc });
     const white = [4]u8{ 255, 255, 255, 255 };
     white_tex = textureFromPixels(1, 1, &white, .RGBA8);
     smp_clamp = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
@@ -1724,7 +1830,7 @@ pub fn init(src: GraphSource) void {
     is_gl_timer = sg.queryBackend() == .GLCORE and @import("builtin").os.tag == .linux;
     // Vulkan timestamps and swapchain readback (gpu_timer_vk.c) need the handles of the device.
     if (build_options.vk_native and sg.queryBackend() == .VULKAN) {
-        const env = sglue.environment().vulkan;
+        const env = environment().vulkan;
         gpu_vk_init(env.instance, env.physical_device, env.device, env.queue, env.queue_family_index);
         is_vk = true;
     }
@@ -1996,7 +2102,7 @@ fn ensureShotDepth(w: i32, h: i32) sg.View {
         sg.destroyView(shot_depth.view);
         sg.destroyImage(shot_depth.img);
     }
-    shot_depth.img = sg.makeImage(.{ .usage = .{ .depth_stencil_attachment = true }, .width = w, .height = h, .pixel_format = sglue.environment().defaults.depth_format, .sample_count = 1 });
+    shot_depth.img = sg.makeImage(.{ .usage = .{ .depth_stencil_attachment = true }, .width = w, .height = h, .pixel_format = environment().defaults.depth_format, .sample_count = 1 });
     shot_depth.view = sg.makeView(.{ .depth_stencil_attachment = .{ .image = shot_depth.img } });
     shot_depth.w = w;
     shot_depth.h = h;
@@ -2093,6 +2199,10 @@ var fixed_size: ?[2]i32 = null;
 /// the frame is drawn into the window as before and a screenshot is the size of the window.
 pub fn setFixedSize(w: i32, h: i32) void {
     if (headless or editor_mode) return;
+    if (offscreen) {
+        fixed_size = .{ w, h };
+        return;
+    }
     if (!is_metal) {
         std.debug.print("gfx: a fixed frame size needs Metal, drawing at the size of the window\n", .{});
         return;
@@ -2200,6 +2310,11 @@ var vk_swapchain: sg.Swapchain = .{};
 
 /// The swapchain of the window for `sg.beginPass`. Every pass on the window takes it from here.
 pub fn frameSwapchain() sg.Swapchain {
+    if (offscreen) {
+        offscreen_vk.acquire();
+        vk_swapchain = offscreen_vk.swapchain(fixed_size.?[0], fixed_size.?[1]);
+        return vk_swapchain;
+    }
     const sc = sglue.swapchain();
     if (is_vk) vk_swapchain = sc;
     return sc;
@@ -3048,7 +3163,7 @@ fn runPresent(plan: *const pl.Plan, ps: pl.PresentStep, rt: *const RtStep, g: *c
         drawDebug(g, false, g.px[2], g.px[3]);
         if (r.overlays) for (ps.overlay[0..ps.n_overlay]) |cid| drawBatches(batches_cur[cid][g.slot].items, rt.sprite, g.xf_screen, null, g, &canvases[cid], false);
         sg.endPass();
-        if (fixed_size != null and ps.last) {
+        if (fixed_size != null and ps.last and !offscreen) {
             // The window shows the fixed size image, scaled to fit.
             var wa = sg.PassAction{};
             wa.colors[0] = .{ .load_action = .CLEAR, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 1 } };
@@ -3258,7 +3373,7 @@ pub fn endFrame() void {
         }
     } else {
         runs[0] = .{ .fb_w = fb_w, .fb_h = fb_h, .view_w = view_w, .view_h = view_h };
-        if (fixed_size != null) {
+        if (shotImage()) {
             rt_shot.make(fb_w, fb_h, .RGBA8);
             runs[0].target = &rt_shot;
         }
@@ -3474,6 +3589,7 @@ pub fn endFrame() void {
         shotPop();
         zshot.end();
     }
+    if (offscreen and is_vk) offscreen_vk.release();
 }
 
 /// Logical -> framebuffer pixel scale, for code that needs device pixels (screenshots).
