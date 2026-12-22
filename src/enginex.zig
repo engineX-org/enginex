@@ -3,7 +3,6 @@
 //! `enginex`.
 //!
 //! The project profile (`GameOptions.profile` in build.zig) decides which half is compiled:
-//! `physics3d` and `r3d` exist in `3d` and `both` projects only.
 const std = @import("std");
 
 pub const sokol = @import("sokol");
@@ -28,6 +27,7 @@ pub const input = @import("input.zig");
 pub const gamepad = @import("gamepad.zig");
 pub const physics2d = @import("physics2d.zig");
 pub const physics3d = if (profile.has3d) @import("physics3d/physics3d.zig") else @compileError("enginex.physics3d needs `.profile = .@\"3d\"` or `.both` in build.zig");
+pub const nav = if (profile.has3d) @import("nav/nav.zig") else @compileError("enginex.nav needs `.profile = .@\"3d\"` or `.both` in build.zig");
 pub const physics = @import("physics/physics.zig");
 pub const fx = @import("fx.zig");
 pub const profiler = @import("profiler.zig");
@@ -44,7 +44,7 @@ pub const editor = if (build_options.editor) @import("editor/editor.zig") else s
 
 test {
     inline for (comptime std.meta.declarations(@This())) |decl| {
-        const needs3d = comptime std.mem.eql(u8, decl, "physics3d") or std.mem.eql(u8, decl, "r3d");
+        const needs3d = comptime std.mem.eql(u8, decl, "physics3d") or std.mem.eql(u8, decl, "r3d") or std.mem.eql(u8, decl, "nav");
         if (comptime profile.has3d or !needs3d) _ = &@field(@This(), decl);
     }
     _ = @import("det/tests.zig");

@@ -75,6 +75,11 @@
             .hash = "N-V-__8AAKUbeACQBpRhNJ_YGOwUNWzQqdfHyjkGiM-YVaeF",
             .lazy = true,
         },
+        .recast = .{
+            .url = "https://github.com/recastnavigation/recastnavigation/archive/9f4ce64458dfae86e1239c525ddc219c4e9e06f1.tar.gz",
+            .hash = "N-V-__8AAEpviQDKG5xxQ618O8h8DjPI-bDJLrckL53zL_we",
+            .lazy = true,
+        },
     },
     // What a game that depends on engineX downloads: the build helper, the engine and the vendored
     // C libraries. The examples, the tools and the generator of the test model stay in the repository.
@@ -84,6 +89,7 @@
         "build_game.zig",
         "build_jolt.zig",
         "build_meshopt.zig",
+        "build_recast.zig",
         "build_smaa_scan.zig",
         "src",
         "third_party",

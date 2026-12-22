@@ -226,6 +226,8 @@ pub fn build(b: *std.Build) !void {
     const test_3d = b.step("test-3d", "Only the 3D tests (math, transforms, glTF, animation, lighting, cameras, scene)");
     const test_3d_run = b.addTest(.{ .root_module = engine_mod, .filters = &.{ "math3d", "transform3d", "gltf:", "anim:", "morph:", "cluster:", "decal:", "shadow:", "camera3d:", "r3d:", "particles:", "process:" } });
     test_3d.dependOn(&b.addRunArtifact(test_3d_run).step);
+    const test_nav = b.step("test-nav", "Only the navigation tests (Recast and Detour: bake, paths, agents)");
+    test_nav.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"nav:"} })).step);
     const test_det = b.step("test-det", "Only the deterministic math tests (golden tables of enginex.math.det; run on every machine you want to compare)");
     test_det.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"det:"} })).step);
     const test_editor = b.step("test-editor", "Only the editor tests (the document and its commands, no window)");
@@ -535,6 +537,29 @@ pub fn build(b: *std.Build) !void {
         test_step.dependOn(&r.step);
         test_hero3d.dependOn(&r.step);
         test_hero3d_animlod.dependOn(&r.step);
+    }
+
+    const test_hero3d_nav = b.step("test-hero3d-nav", "Headless check of navigation on hero3d: the committed mesh is a fresh bake, the wolf reaches the hero around walls");
+    {
+        const r = b.addRunArtifact(hero3d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--headless", "--nav-check" });
+        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_step.dependOn(&r.step);
+        test_hero3d.dependOn(&r.step);
+        test_hero3d_nav.dependOn(&r.step);
+    }
+    const hero3d_nav_bake = b.step("hero3d-nav-bake", "Bake hero3d's level to examples/hero3d/assets/hero3d.navmesh");
+    {
+        const r = b.addRunArtifact(hero3d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--headless", "--nav-bake" });
+        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        hero3d_nav_bake.dependOn(&r.step);
     }
 
     // anim3d (examples/anim3d): a rigged character driven by an animation graph.

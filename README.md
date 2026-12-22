@@ -90,7 +90,7 @@ source tree when it exists, else `assets` next to the executable, else `assets` 
 
 | Profile | What is built |
 |---|---|
-| `.@"2d"` | The 2D canvas, Box2D, the editor's 2D Scene view. No `r3d`, `physics3d`, Jolt or glTF reader. |
+| `.@"2d"` | The 2D canvas, Box2D, the editor's 2D Scene view. No `r3d`, `physics3d`, `nav`, Jolt, Recast or glTF reader. |
 | `.@"3d"` | Everything. The editor hides components, pass kinds and tools that are 2D-only. |
 | `.both` | Everything, with nothing hidden. Use it for a 3D world with a 2D HUD. |
 
@@ -171,7 +171,7 @@ third_party/    single-header C libraries
 ```
 
 The engine folders under `src/` are `ecs`, `anim`, `rendergraph`, `scene`, `editor`,
-`r3d`, `physics`, `physics3d`, `camera`, `det`, `profiler`, `platform`,
+`r3d`, `physics`, `physics3d`, `nav`, `camera`, `det`, `profiler`, `platform`,
 `gamepad`, `material` and `shaders`. The files `app.zig`, `gfx.zig`, `text.zig`,
 `audio.zig`, `input.zig`, `fx.zig`, `fileio.zig` and `physics2d.zig` are the app
 loop and the 2D layer.
@@ -4067,6 +4067,7 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-render` | Render graph, material and shader reflection tests. |
 | `test-3d` | Math, transforms, glTF, animation, lighting and 3D cameras. |
 | `test-physics3d` | The Jolt tests. |
+| `test-nav` | The navigation tests: a baked room, a path around a pillar, a place no path leads to, the agent radius, the same bytes from two bakes, a damaged file, agents with 0 and 4 workers. |
 | `test-det` | Golden tables of `math.det`. Run it on each machine. |
 | `test-sprite2d` | The built-in sprites and lights, measured in screenshots. Needs a window and a GPU. |
 | `test-editor` | The editor document and its commands, without a window. |
@@ -4077,6 +4078,7 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-hero3d-animlod` | The animation level of detail on a crowd of the hero, headless: palettes unchanged while nothing throttles, rate, budget and longest wait, shared poses, the joint step across rate changes, graph hashes with the features off and on and with 0 and all workers, a skinned mesh's levels, a crowd behind a wall not evaluated and right when it shows. |
 | `test-anim3d` | The anim3d example headless: scripted keyboard and gamepad input, then the states and blend weights of its graph on given ticks. No window or GPU. |
 | `test-anim3d-editor` | Opens anim3d in the editor with `ENGINEX_EDITOR_CHECK=1`: the scene loads with the character and its `AnimGraph`, the Scene view draws it (the view must change when every entity is deleted, then undone), a save round-trips and the scene file ends byte-identical. Needs a window and a GPU. |
+| `test-hero3d-nav` | Navigation on hero3d: the committed `hero3d.navmesh` equals a fresh bake of the level, the wolf reaches a hero shut in a room by following its path (a straight chase stays outside), and the same ending with 0, 4 and all workers. |
 | `test-hero3d-golden` | hero3d autopilot hashes against pinned values. |
 | `test-hero3d-render` | Point light shadows in screenshots. Needs a window and a GPU. |
 | `test-hero3d-shadow` | The sun's cascaded shadows and a spot light's shadow in screenshots: the ground in a plank's shadow is darker with shadows on than off, a patch beside it is not. Needs a window and a GPU. |
@@ -4233,6 +4235,64 @@ it uses `enginex.math.det` (see "Deterministic math").
     zig build physics3d
     zig build -Doptimize=ReleaseFast physics3d-bench
 
+## Navigation
+
+`enginex.nav` gives 3D games paths over a baked navigation mesh. It is built on
+Recast and Detour (zlib; recastnavigation commit 9f4ce64, pinned in `build.zig.zon`
+and built unmodified by `build_recast.zig`). 3D and `both` projects fetch and build
+it; a 2D project never does, and `enginex.nav` is a compile error there.
+
+What a game does:
+
+1. Put a `NavMesh` component on an entity of the scene. It holds the agent the mesh
+   is made for (`agent_radius`, `agent_height`, `max_slope_deg`, `max_climb`,
+   `cell_size`, `cell_height`) and `asset`, the name of the baked file in the asset
+   folder (an `.other` asset field in the editor).
+2. Bake the level once, offline: load the scene, run one `update` (so `ModelCollider`s
+   become colliders), call `nav.bakeWorld(&world, Layer, gpa, null)` and write the
+   result with `nav.save(path, result.blob)`. The bake reads every static `Body3D`
+   with a `Collider3D` that is not a trigger: box, sphere, capsule, cylinder, convex
+   hull and mesh, so model colliders count. A hull adds its model's triangles,
+   hollows included. To choose the shapes yourself, fill a `nav.Geometry`
+   (`addBox`, `addCapsule`, `addMesh` and so on) and call `nav.bake`. Commit the
+   file: it is what ships. hero3d bakes with `zig build hero3d-nav-bake`.
+3. Call `nav.install(&world)` before the systems that read agents. The first agent
+   update loads the file the `NavMesh` component names (`nav.load` and `nav.setBlob`
+   load one by hand).
+4. Give an entity a `NavAgent` (speed, stopping distance) and call
+   `agent.setTarget(point)` or `agent.setTargetEntity(entity)`. Every tick, in
+   `.update`, the nav system finds a new path when there is none, when the target
+   moved more than `repath_distance` from where the last path ends, and every
+   `repath_ticks` ticks. It writes `desired_velocity` (horizontal, `speed` long,
+   zero once arrived) and `next_corner`. `state` is `idle`, `moving`, `arrived` or
+   `blocked` (no mesh, a point off the mesh, or the agent stands at the nearest point
+   it can reach to a target no path leads to). The game turns the velocity into
+   `Body3D.velocity`, or hands it to steering. `agent.stop()` clears the target.
+
+Direct queries, safe from jobs of the world's pool: `nav.findPath(&world, from, to, &path)`
+gives the corners (pulled straight, at most 32) and a status of `found`, `partial`
+(the path ends at the reachable point nearest to `to`) or `none` (a point has no mesh
+within 1 m across and 2 m up). `nav.nearestPoint` and `nav.raycast` (a walk along the
+mesh until it meets a wall or a drop) are the others. The paths of all agents are found
+in parallel on the world's workers, one Detour query object per thread, and each
+result depends only on its own inputs, so any worker count gives the same paths.
+
+The bake is deterministic: the same level and settings give the same bytes (the
+geometry uses `math.det`, and Recast is built with `-ffp-contract=off`). The file
+has a header with a size and a checksum, so a truncated or damaged file is
+`error.BadBlob`, not a crash.
+
+Limits: one mesh per world, for one kind of agent, baked offline as one tile (no
+rebuild at run time, no tile cache); no off-mesh links, no area costs, no dynamic
+obstacles; agents do not avoid each other (that is steering's job); a level more than
+4096 cells across at the chosen cell size does not bake; a path has at most 32
+corners, so a very winding route is walked in pieces. The position of an agent is its
+`Transform3D` (a character's feet), so give agents no parent.
+
+    zig build test-nav
+    zig build test-hero3d-nav
+    zig build hero3d-nav-bake
+
 ## License
 
 engineX and the example code are licensed under the Apache License 2.0; see
@@ -4244,7 +4304,7 @@ Apache License 2.0 with the code.
 
 Third-party code the engine builds or vendors keeps its own licence: sokol and
 Box2D (zlib, MIT), Dear ImGui and ImGuizmo (MIT), Jolt Physics and joltc (MIT),
-cgltf (MIT), meshoptimizer (MIT, copyright (c) 2016-2026 Arseny Kapoulkine, fetched
+cgltf (MIT), Recast and Detour (zlib, the `recast` package, 3D builds only), meshoptimizer (MIT, copyright (c) 2016-2026 Arseny Kapoulkine, fetched
 into 3D builds as the `meshopt` package), AMD FidelityFX Super Resolution 2 (MIT) and SMAA (MIT), the last two fetched
 into 3D builds as the `fsr2` and `smaa` packages (`smaa` only into builds of games that use it). FSR2's notice:
 
@@ -4294,6 +4354,27 @@ Jimenez et al.'s SMAA (MIT) is fetched, into builds of games that use it, as the
     COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
     IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
     CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Mikko Mononen's Recast and Detour (zlib) are fetched into 3D builds as the `recast` package and built into
+the engine for navigation. Their notice:
+
+    Copyright (c) 2009 Mikko Mononen memon@inside.org
+
+    This software is provided 'as-is', without any express or implied
+    warranty.  In no event will the authors be held liable for any damages
+    arising from the use of this software.
+
+    Permission is granted to anyone to use this software for any purpose,
+    including commercial applications, and to alter it and redistribute it
+    freely, subject to the following restrictions:
+
+    1. The origin of this software must not be misrepresented; you must not
+       claim that you wrote the original software. If you use this software
+       in a product, an acknowledgment in the product documentation would be
+       appreciated but is not required.
+    2. Altered source versions must be plainly marked as such, and must not be
+       misrepresented as being the original software.
+    3. This notice may not be removed or altered from any source distribution.
 
 Zeux's meshoptimizer (MIT) is fetched into 3D builds as the `meshopt` package, and its simplifier is built
 into the engine. Its notice:
