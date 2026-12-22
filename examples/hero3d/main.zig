@@ -20,6 +20,9 @@
 //!   zig build hero3d -- --headless --selftest            (extraction, animation, first-frame and scene save and reload checks)
 //!   zig build hero3d -- --headless --anim-check          (a door tween and a light timeline: events on their ticks, the same numbers with 0 and all workers)
 //!   zig build hero3d -- --headless --animgraph-check     (an animation graph on the hero's model: states, weights, events, masked layer, hash across workers and a reload)
+//!   zig build hero3d -- [--anim-lod-off] [--no-anim-rate] [--no-anim-share] [--no-anim-skip-hidden] [--anim-lod-hold] [--anim-budget=<n>]   (animation level of detail is on; these turn parts of it off or add a budget. The autopilot hashes do not change. The headless autopilot builds no frames, so skipping hidden entities skips nothing there)
+//!   zig build hero3d -- --headless --animlod-check        (a crowd of the hero: update rate LOD, budget, shared poses, hidden entities; no pop, same hashes with the features on)
+//!   zig build -Doptimize=ReleaseFast hero3d -- --animlod-bench=5000 [--animlod-only=<name>] [--animlod-workers=<n|all>]   (animation time of 5000 characters with the features off and on, for 0, 1, 2, 4, 8 and all workers)
 //!   zig build hero3d -- --headless --autopilot --seed=1 [--ticks=1800] [--workers=N]   (prints a trace)
 //!   zig build hero3d -- --headless --autopilot-check --seed=1 [--tick-hash=file] [--expect-hash=0x..] [--expect-state=0x..]   (two runs and 0 vs N workers give one trace; the file gets a line of subsystem hashes per tick)
 //!   zig build -Doptimize=ReleaseFast hero3d -- --bench=out.json --frames=600
@@ -1287,10 +1290,29 @@ pub fn main(init_: std.process.Init) !void {
         std.debug.print("hero3d: the asset folder needs hero.glb and fonts/Cormorant.ttf\n", .{});
         std.process.exit(2);
     }
+    if (hasFlag(args, "anim-lod-off")) {
+        r3d.anim_lod.defaults = r3d.anim_lod.off;
+    } else {
+        r3d.anim_lod.defaults = .{
+            .rate_lod = !hasFlag(args, "no-anim-rate"),
+            .interpolate = !hasFlag(args, "anim-lod-hold"),
+            .budget = argInt(args, "anim-budget", 0),
+            .share_poses = !hasFlag(args, "no-anim-share"),
+            .skip_hidden = !hasFlag(args, "no-anim-skip-hidden"),
+        };
+    }
     if (hasFlag(args, "autopilot-check")) std.process.exit(autopilotCheck(args));
     if (hasFlag(args, "anim-check")) {
         gfx.headless = true;
         std.process.exit(@import("anim_check.zig").run(e.fileio.alloc));
+    }
+    if (hasFlag(args, "animlod-check")) {
+        gfx.headless = true;
+        std.process.exit(@import("animlod_check.zig").run(e.fileio.alloc));
+    }
+    if (argInt(args, "animlod-bench", 0) > 0) {
+        gfx.headless = true;
+        std.process.exit(@import("animlod_check.zig").bench(e.fileio.alloc, @intCast(argInt(args, "animlod-bench", 0)), argValue(args, "animlod-only"), argValue(args, "animlod-workers")));
     }
     if (hasFlag(args, "animgraph-check")) {
         gfx.headless = true;

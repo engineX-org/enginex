@@ -26,6 +26,8 @@ pub const Aabb = m3.Aabb;
 pub const max_joints = 64;
 pub const max_nodes = 128;
 
+pub const anim_margin: f32 = 0.1;
+
 /// Static mesh vertex, 48 bytes. `tangent.w` is the bitangent sign.
 pub const Vertex = extern struct {
     pos: [3]f32,
@@ -199,6 +201,9 @@ pub const Model = struct {
     clips: []Clip,
     /// Union of all instances in model space (bind pose).
     bounds: Aabb,
+    /// For a skinned model: a box around every pose any of its clips makes, bind pose included (see
+    /// `buildAnimBounds`). The bind-pose `bounds` when the model has no clips.
+    anim_bounds: Aabb = .{},
     /// Joint index of the skeleton's root joint (the one whose parent is not a joint).
     root_joint: u32 = 0,
     /// Levels of detail of the model's meshes (1 is none) and the largest error of each level over all
@@ -450,6 +455,66 @@ pub const Model = struct {
         // Animations.
         md.clips = try a.alloc(Clip, g.animations_count);
         for (md.clips, 0..) |*clip, i| try buildClip(a, md, &g.animations[i], g, clip, load_opts.keep_raw);
+        try md.buildAnimBounds();
+    }
+
+    fn buildAnimBounds(md: *Model) LoadError!void {
+        md.anim_bounds = md.bounds;
+        const sk = if (md.skeleton) |*s| s else return;
+        const gpa = fileio.alloc;
+        const nj: usize = sk.joints;
+        const boxes = try gpa.alloc(Aabb, nj);
+        defer gpa.free(boxes);
+        @memset(boxes, .{});
+        var any = false;
+        for (md.meshes) |*mesh| {
+            if (!mesh.skinned()) continue;
+            for (mesh.vertices, mesh.skin_vertices) |v, sv| {
+                for (sv.joints, sv.weights) |j, wt| {
+                    if (wt == 0 or j >= nj) continue;
+                    boxes[j].grow(.{ .x = v.pos[0], .y = v.pos[1], .z = v.pos[2] });
+                    any = true;
+                }
+            }
+        }
+        if (!any) return;
+        const rows = try gpa.alloc(anim_pose.Rows, nj);
+        defer gpa.free(rows);
+        var arena: anim_pose.PoseArena = undefined;
+        var out = Aabb{};
+        for (md.clips) |*clip| {
+            const n: usize = @max(2, @as(usize, @intFromFloat(@ceil(clip.duration * 30))) + 1);
+            for ([_]bool{ true, false }) |lock| {
+                const j0 = clip.baked.sampleJoint(sk.root_joint, 0);
+                for (0..n) |k| {
+                    arena.reset();
+                    const pose = arena.pose(sk);
+                    clip.baked.sample(pose, clip.duration * @as(f32, @floatFromInt(k)) / @as(f32, @floatFromInt(n - 1)));
+                    if (lock) if (j0) |r0| {
+                        var j = pose.joint(sk.root_joint);
+                        j.t[0] = r0.t[0];
+                        j.t[2] = r0.t[2];
+                        pose.setJoint(sk.root_joint, j);
+                    };
+                    sk.palette(pose, rows);
+                    for (boxes, rows) |b, r| {
+                        if (b.isEmpty()) continue;
+                        for (0..8) |ci| {
+                            const x = if (ci & 1 != 0) b.max.x else b.min.x;
+                            const y = if (ci & 2 != 0) b.max.y else b.min.y;
+                            const z = if (ci & 4 != 0) b.max.z else b.min.z;
+                            out.grow(.{
+                                .x = r[0] * x + r[1] * y + r[2] * z + r[3],
+                                .y = r[4] * x + r[5] * y + r[6] * z + r[7],
+                                .z = r[8] * x + r[9] * y + r[10] * z + r[11],
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        md.anim_bounds.grow(out.min);
+        md.anim_bounds.grow(out.max);
     }
 
     fn buildSkeleton(md: *Model, a: std.mem.Allocator, world: []const Mat4) LoadError!void {

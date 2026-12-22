@@ -124,6 +124,7 @@ fn spawnHero(sim: *game.Sim) ecs.Entity {
 fn start(gpa: std.mem.Allocator, workers: ?u32, text: ?[:0]const u8, use_upper: bool) !*Run {
     const sim = try game.Sim.create(gpa, .{ .workers = workers, .scene_text = text });
     errdefer sim.destroy(gpa);
+    r3d.anim_lod.of(&sim.world).* = r3d.anim_lod.off;
     const r = try gpa.create(Run);
     r.* = .{ .sim = sim, .ent = if (text == null) spawnHero(sim) else game.byName(&sim.world, entity_name) orelse return error.NoHero, .h = undefined, .use_upper = use_upper };
     const c = try sim.world.resource(anim.Anim).?.loadGraph(asset);

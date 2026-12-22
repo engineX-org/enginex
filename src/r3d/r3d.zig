@@ -3,6 +3,7 @@ const std = @import("std");
 
 pub const model = @import("model.zig");
 pub const anim = @import("anim.zig");
+pub const anim_lod = @import("anim_lod.zig");
 pub const Animator = anim.Animator;
 pub const lights = @import("lights.zig");
 pub const cluster = @import("cluster.zig");
