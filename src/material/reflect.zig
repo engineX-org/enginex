@@ -36,7 +36,7 @@ const schema = @import("../rendergraph/schema.zig");
 
 pub const Diag = schema.Diag;
 
-pub const max_programs = 4;
+pub const max_programs = 8;
 pub const max_blocks = 3;
 pub const max_members = 16;
 pub const max_images = 8;

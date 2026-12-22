@@ -2408,6 +2408,17 @@ socket. Scalar and SIMD results agree within 1e-6 for poses and 1e-5 for palette
   which the rendered goldens would see. `--skin256-check` (build step `test-hero3d-skin256`) draws a ribbon on a chain
   of 256 joints (`tools/make_chain.py` makes the model) and finds every ring where the palette puts it, then finds that a
   palette cut at 64 joints would put the rings of the joints above somewhere else.
+- A vertex has up to 8 joint influences. The loader reads `JOINTS_0`/`WEIGHTS_0` and, when present, `JOINTS_1`/`WEIGHTS_1`,
+  and rescales the weights of all of them to sum to 255. A file with more sets keeps the 8 largest weights of each vertex and
+  prints one message for the file. A mesh with 4 influences keeps its 8-byte vertex stream and its shaders. A mesh with 8
+  has a second 8-byte stream (`Mesh.skin_vertices1`), and the depth, shadow, colour, velocity and SSR passes draw it with
+  `*_skinned8` programs that blend 8 rows; the choice is per mesh, so a scene of hero and wolf pays nothing. Both layouts, a
+  second stream and one 16-byte stream, ran the same on a Mac (24 x 60000 vertices, 8 influences: 7.2 to 7.9 ms of GPU
+  time for the second stream and 7.3 to 8.1 ms for one stream, against 7.0 ms with 4 influences), and the second stream
+  leaves the 4-influence streams as they are. A custom material on a skinned mesh reads the first 4 influences.
+  `--influence8-check` (build step `test-hero3d-influence8`) draws a ribbon on 8 joints (`tools/make_influence8.py`) and
+  finds every ring where the CPU palette with all 8 weights puts it; `--influence8-mutation=four` draws the first 4 and
+  fails it.
 
 ### Morph targets
 

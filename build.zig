@@ -642,6 +642,17 @@ pub fn build(b: *std.Build) !void {
         test_hero3d_skin256.dependOn(&r.step);
     }
 
+    const test_hero3d_influence8 = b.step("test-hero3d-influence8", "Rendered check of vertices weighted to 8 joints (window and GPU)");
+    {
+        const r = b.addRunArtifact(hero3d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--influence8-check", "--lockstep" });
+        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_hero3d_influence8.dependOn(&r.step);
+    }
+
     // Needs a window and a GPU.
     const test_hero3d_morph = b.step("test-hero3d-morph", "Rendered check of morph targets (window and GPU)");
     {

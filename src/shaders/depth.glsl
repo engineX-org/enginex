@@ -35,6 +35,27 @@ void main() {
 }
 @end
 
+@vs vs_skinned8
+@glsl_options fixup_clipspace
+layout(binding=0) uniform sys_vs_frame { mat4 view_proj; };
+@include_block skin
+layout(location=0) in vec3 pos;
+layout(location=1) in vec4 inst0;
+layout(location=2) in vec4 inst1;
+layout(location=3) in vec4 inst2;
+layout(location=4) in vec4 joints;
+layout(location=5) in vec4 weights;
+layout(location=6) in vec4 joints1;
+layout(location=7) in vec4 weights1;
+void main() {
+    vec4 p = vec4(pos, 1.0);
+    vec4 r0, r1, r2;
+    skin_blend8(sys_pal_base.x, joints, weights, joints1, weights1, r0, r1, r2);
+    vec4 q = vec4(dot(r0, p), dot(r1, p), dot(r2, p), 1.0);
+    gl_Position = view_proj * vec4(dot(inst0, q), dot(inst1, q), dot(inst2, q), 1.0);
+}
+@end
+
 @fs fs
 void main() {
 }
@@ -62,3 +83,5 @@ void main() {
 @program depth_skinned vs_skinned fs
 @program depth_static_fade vs_static fs_fade
 @program depth_skinned_fade vs_skinned fs_fade
+@program depth_skinned8 vs_skinned8 fs
+@program depth_skinned8_fade vs_skinned8 fs_fade
