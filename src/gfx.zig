@@ -49,6 +49,9 @@ const shdc = if (editor_build) @import("material/shdc.zig") else struct {
 const hot = if (editor_build) @import("material/hot.zig") else struct {
     pub fn addDir(_: []const u8) void {}
     pub fn poll(_: u64) void {}
+    pub fn reloadEngineFile(_: []const u8) bool {
+        return false;
+    }
 };
 
 const alloc = fileio.alloc;
@@ -1103,6 +1106,12 @@ fn fixedProgramFits(d: *const shdc.Dyn, diag: *rg.schema.Diag) ?bool {
         }
     }
     return true;
+}
+
+/// Editor builds: recompiles the engine's shader file `name` (`pbr.glsl`) and swaps its programs in, as the watcher does when
+/// the file changes (the watcher is off in lockstep runs). True when the programs were swapped in; elsewhere it does nothing.
+pub fn reloadEngineShader(name: []const u8) bool {
+    return hot.reloadEngineFile(name);
 }
 
 /// Editor builds. Replaces shader programs by freshly compiled ones (`material/hot.zig`) and

@@ -11,6 +11,8 @@
 //             `scene + weight * (reflection - confidence * prefiltered sky)`.
 // ssr_copy    The scene as it is.
 
+@include skin_palette.glsl
+
 @vs vs_g_static
 @glsl_options fixup_clipspace
 layout(binding=0) uniform sys_vs_frame { mat4 view_proj; };
@@ -39,7 +41,7 @@ void main() {
 @vs vs_g_skinned
 @glsl_options fixup_clipspace
 layout(binding=0) uniform sys_vs_frame { mat4 view_proj; };
-layout(binding=1) uniform sys_vs_skin { vec4 bones[192]; };
+@include_block skin
 layout(location=0) in vec3 pos;
 layout(location=1) in vec3 normal;
 layout(location=2) in vec4 tangent;
@@ -55,14 +57,8 @@ out vec4 v_tan;
 out vec2 v_uv;
 void main() {
     vec4 p = vec4(pos, 1.0);
-    vec4 r0 = vec4(0.0), r1 = vec4(0.0), r2 = vec4(0.0);
-    for (int k = 0; k < 4; k++) {
-        int j = int(joints[k] * 255.0 + 0.5) * 3;
-        float w = weights[k];
-        r0 += w * bones[j];
-        r1 += w * bones[j + 1];
-        r2 += w * bones[j + 2];
-    }
+    vec4 r0, r1, r2;
+    skin_blend(sys_pal_base.x, joints, weights, r0, r1, r2);
     vec4 q = vec4(dot(r0, p), dot(r1, p), dot(r2, p), 1.0);
     vec3 n = vec3(dot(r0.xyz, normal), dot(r1.xyz, normal), dot(r2.xyz, normal));
     vec3 t = vec3(dot(r0.xyz, tangent.xyz), dot(r1.xyz, tangent.xyz), dot(r2.xyz, tangent.xyz));

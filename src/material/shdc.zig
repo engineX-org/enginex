@@ -294,6 +294,19 @@ fn buildOne(gpa: std.mem.Allocator, file: []const u8, info: *const reflect.Progr
         v.msl_texture_n = u8of(t, "msl_texture_n");
         v.spirv_set1_binding_n = u8of(t, "spirv_set1_binding_n");
     }
+    for (pn.items("views")) |vw| {
+        const t = vw.get("storage_buffer") orelse continue;
+        const slot = u8of(t, "slot");
+        if (slot >= desc.views.len) continue;
+        const v = &desc.views[slot].storage_buffer;
+        v.stage = stage(t.str("stage") orelse "");
+        v.readonly = std.mem.eql(u8, t.str("readonly") orelse "false", "true");
+        v.hlsl_register_t_n = u8of(t, "hlsl_register_t_n");
+        v.hlsl_register_u_n = u8of(t, "hlsl_register_u_n");
+        v.msl_buffer_n = u8of(t, "msl_buffer_n");
+        v.spirv_set1_binding_n = u8of(t, "spirv_set1_binding_n");
+        v.glsl_binding_n = u8of(t, "glsl_binding_n");
+    }
     for (pn.items("samplers")) |sm| {
         const slot = u8of(&sm, "slot");
         if (slot >= desc.samplers.len) continue;

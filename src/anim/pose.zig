@@ -20,7 +20,8 @@ pub const kernel = @import("kernel.zig");
 pub const Group = kernel.Group;
 pub const Vec4 = kernel.Vec4;
 pub const lanes = kernel.lanes;
-pub const max_joints = 64;
+pub const max_joints = 256;
+pub const JointBits = @Int(.unsigned, max_joints);
 pub const max_groups = max_joints / lanes;
 
 /// A 3x4 affine matrix as three rows of four floats.
@@ -173,7 +174,7 @@ pub const Skeleton = struct {
     order: []const u16,
     /// Bit j is set when joint j has a transform of its own between it and its parent joint (a node
     /// that is not a joint, or a root's parents). `base[j]` is that transform at rest.
-    has_base: u64,
+    has_base: JointBits,
     base: []const Rows,
     inverse_bind: []const Rows,
     /// `inverse_bind` of four joints at a time, element-major: `inverse_bind_groups[g][k][l]` is

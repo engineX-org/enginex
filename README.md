@@ -2252,6 +2252,7 @@ props, 86 point and spot lights, a sun with cascaded shadows, spot shadows and p
   metal-rough PBR with ORM packing and embedded or external textures.
   `builtin:ground` and `builtin:cube` need no file.
   Levels of detail from `MSFT_lod` or made with meshoptimizer (see "Mesh level of detail").
+  A skin may have up to 256 joints (see "Skeletal animation").
 - Animation: clips with crossfade, loop or once, and root motion
   (off, extract or apply). See "Skeletal animation" below.
 - Lighting: clustered forward, 16x9x24 clusters, up to 64 lights per cluster and
@@ -2387,6 +2388,20 @@ socket. Scalar and SIMD results agree within 1e-6 for poses and 1e-5 for palette
   in query order, so the buffer does not depend on the number of workers.
 - Models with more than one root joint, or non-joint nodes between joints, are supported (the transform between a
   joint and its parent joint is kept at rest). Channels that target a node that is not a joint are dropped.
+- A skin has at most 256 joints (a vertex names its joints with one byte) and a skinned file at most 1024 nodes; a
+  model over either limit fails to load with an error that names the file. The palettes of a frame reach the GPU as
+  one list of 3x4 matrices, three vec4 to a joint, that the vertex shaders index. A draw sends two integers, where its
+  palette starts now and where it started a frame ago, and no matrices, so a skinned draw costs the same at 8 joints and
+  at 256. On Metal, Vulkan and D3D11 the list is a storage buffer. A vertex shader of OpenGL 4.1 has no storage buffers,
+  so the OpenGL backend reads the same list from an RGBA32F texture, 1024 joints to a line and three texels to a joint,
+  with `texelFetch`: no backend is capped. sokol-shdc compiles one source for all backends, so the palette block
+  (`src/shaders/skin_palette.glsl`, which the four skinning shaders `@include`) is built with `SKIN_TEXTURE` for OpenGL
+  and without it for the others (`build_game.zig`, which also makes the block an input of the shdc runs, so editing it
+  rebuilds them). The editor's shader hot reload passes the same define. Matrices stay
+  3x4 float32, 48 bytes a joint. Half floats would halve that, and on hero and wolf they move a vertex by up to 0.5 mm,
+  which the rendered goldens would see. `--skin256-check` (build step `test-hero3d-skin256`) draws a ribbon on a chain
+  of 256 joints (`tools/make_chain.py` makes the model) and finds every ring where the palette puts it, then finds that a
+  palette cut at 64 joints would put the rings of the joints above somewhere else.
 
 ### Animation graph
 

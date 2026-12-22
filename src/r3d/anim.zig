@@ -53,6 +53,7 @@ pub const RootMotion = enum { off, extract, apply };
 pub const FramePalettes = struct {
     bufs: [2][]Rows = .{ &.{}, &.{} },
     cur: u1 = 0,
+    used: [2]u32 = .{ 0, 0 },
     /// Counts the swaps; an `Animator` whose palette was assigned since the last swap has the same value.
     epoch: u32 = 1,
     consumed: bool = false,
@@ -90,6 +91,7 @@ pub const FramePalettes = struct {
     /// Makes the current half hold `total` rows. Call after all `assign` calls of the tick.
     pub fn reserve(fp: *FramePalettes, total: usize) void {
         const half = &fp.bufs[fp.cur];
+        fp.used[fp.cur] = @intCast(total);
         if (half.len >= total) return;
         if (half.len > 0) fileio.alloc.free(half.*);
         half.* = fileio.alloc.alloc(Rows, total + total / 4 + 64) catch @panic("oom (palettes)");
@@ -106,32 +108,22 @@ pub const FramePalettes = struct {
         return fp.bufs[fp.cur][a.pal_off..][0..a.pal_n];
     }
 
-    /// The palette of `a` as of the last tick that updated it, or null when it has none yet.
+    /// The palette of `a` as of the last tick that updated it, or null when it has none yet. An animator that was
+    /// assigned a place earlier in the epoch and then left out of the assign pass (its model went away) can point past
+    /// the rows in use: it has no palette either.
     pub fn current(fp: *const FramePalettes, a: *const Animator) ?[]const Rows {
-        if (a.pal_n == 0 or a.pal_tick != fp.epoch or a.lod.stale) return null;
+        if (a.pal_n == 0 or a.pal_tick != fp.epoch or a.lod.stale or a.pal_off + a.pal_n > fp.used[fp.cur]) return null;
         return fp.bufs[fp.cur][a.pal_off..][0..a.pal_n];
     }
 
     /// The palette of the last drawn frame, or null for an entity that was not updated before it.
     pub fn previous(fp: *const FramePalettes, a: *const Animator) ?[]const Rows {
-        if (a.pal_prev == none or a.pal_tick != fp.epoch or a.lod.stale) return null;
+        if (a.pal_prev == none or a.pal_tick != fp.epoch or a.lod.stale or a.pal_prev + a.pal_n > fp.used[fp.cur ^ 1]) return null;
         return fp.bufs[fp.cur ^ 1][a.pal_prev..][0..a.pal_n];
     }
 };
 
 pub var palettes: FramePalettes = .{};
-
-var upload_buf: [max_joints]Rows = @splat(identity_rows);
-
-/// `rows` padded to the `max_joints` rows of the shader's uniform block. Valid until the next call.
-pub fn uniformRows(rows: ?[]const Rows) *const [max_joints]Rows {
-    const r = rows orelse {
-        upload_buf = @splat(identity_rows);
-        return &upload_buf;
-    };
-    @memcpy(upload_buf[0..r.len], r);
-    return &upload_buf;
-}
 
 fn laneRest(sk: *const pose_mod.Skeleton, j: usize) Vec3 {
     const g = &sk.rest[j / 4];
@@ -452,6 +444,23 @@ fn writeTick(fp: *FramePalettes, a: *Animator, value: f32) void {
     fp.assign(a, 45, &running);
     fp.reserve(running);
     for (fp.writable(a)) |*row| row.* = @splat(value);
+}
+
+test "anim: an animator that the assign pass left out has no palette, whatever place it kept" {
+    var fp: FramePalettes = .{};
+    defer fp.deinit();
+    var kept: Animator = .{};
+    var dropped: Animator = .{};
+    var running: u32 = 0;
+    fp.assign(&kept, 10, &running);
+    fp.assign(&dropped, 10, &running);
+    fp.reserve(running);
+    try testing.expect(fp.current(&dropped) != null);
+    running = 0;
+    fp.assign(&kept, 10, &running);
+    fp.reserve(running);
+    try testing.expect(fp.current(&kept) != null);
+    try testing.expect(fp.current(&dropped) == null);
 }
 
 test "anim: the previous palette is the one the last drawn frame had, however many ticks ran" {

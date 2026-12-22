@@ -8,7 +8,7 @@
 //!     model.meshes.len, model.skin.?.joints.len, model.clips[0].duration
 //!
 //! Limits, all checked at load with an error that names the file: triangle lists only, one skin
-//! per file, at most `max_joints` joints (the bone palette is a uniform block), at most
+//! per file, at most `max_joints` joints (a vertex names its joints with one byte), at most
 //! `max_nodes` nodes in a skinned file.
 const std = @import("std");
 const c = @import("cgltf");
@@ -23,8 +23,8 @@ pub const Quat = m3.Quat;
 pub const Mat4 = m3.Mat4;
 pub const Aabb = m3.Aabb;
 
-pub const max_joints = 64;
-pub const max_nodes = 128;
+pub const max_joints = anim_pose.max_joints;
+pub const max_nodes = 1024;
 
 pub const anim_margin: f32 = 0.1;
 
@@ -527,7 +527,7 @@ pub const Model = struct {
         for (md.order, 0..) |ni, r| rank[ni] = @intCast(r);
         const parent = try a.alloc(i16, nj);
         const base = try a.alloc(anim_pose.Rows, nj);
-        var has_base: u64 = 0;
+        var has_base: anim_pose.JointBits = 0;
         for (sk.joints, 0..) |nd, j| {
             base[j] = anim_pose.identity_rows;
             var p = md.nodes[nd].parent;
@@ -538,7 +538,7 @@ pub const Model = struct {
                 const pw = world[@intCast(direct)];
                 const rel_m = if (p >= 0) world[@intCast(p)].inverseAffine().mul(pw) else pw;
                 base[j] = rel_m.rows3x4();
-                has_base |= @as(u64, 1) << @intCast(j);
+                has_base |= @as(anim_pose.JointBits, 1) << @intCast(j);
             }
         }
         const order = try a.alloc(u16, nj);
@@ -839,6 +839,7 @@ fn buildMesh(a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: *c.cgltf_dat
 
         if (joint_acc != null and weight_acc != null) {
             any_skin = true;
+            const njoints: u32 = if (g.skins_count > 0) @intCast(g.skins[0].joints_count) else 0;
             try skin_verts.resize(a, base + n);
             const sv = skin_verts.items[base..];
             const wtmp = try a.alloc(f32, n * 4);
@@ -863,7 +864,16 @@ fn buildMesh(a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: *c.cgltf_dat
                 // Weights sum to exactly 255 so the blend is a convex combination.
                 const fix = @as(i32, q[big]) + 255 - acc;
                 q[big] = @intCast(std.math.clamp(fix, 0, 255));
-                s.* = .{ .joints = .{ @intCast(@min(ju[0], max_joints - 1)), @intCast(@min(ju[1], max_joints - 1)), @intCast(@min(ju[2], max_joints - 1)), @intCast(@min(ju[3], max_joints - 1)) }, .weights = q };
+                var jq: [4]u8 = undefined;
+                for (0..4) |k| {
+                    if (ju[k] < njoints) {
+                        jq[k] = @intCast(ju[k]);
+                    } else if (q[k] > 0) {
+                        std.debug.print("model: {s}: vertex {d} is weighted to joint {d}, the skin has {d} joints\n", .{ rel, i, ju[k], njoints });
+                        return error.Invalid;
+                    } else jq[k] = 0;
+                }
+                s.* = .{ .joints = jq, .weights = q };
             }
         } else {
             all_skin = false;
@@ -1113,6 +1123,13 @@ pub fn loadTestFile(name: []const u8) ?Model {
         std.debug.print("gltf: {s}: {s}\n", .{ name, @errorName(e) });
         return null;
     };
+}
+
+test "gltf: a vertex weighted to a joint the skin does not have is refused (malformed input that a game cannot make through the API)" {
+    var buf: [512]u8 = undefined;
+    const p = std.fmt.bufPrintSentinel(&buf, "{s}bad_joint_index.glb", .{test_art}, 0) catch unreachable;
+    const data = fileio.readFile(p) orelse return error.TestUnexpectedResult;
+    try testing.expectError(error.Invalid, Model.loadBytes(testing.allocator, "bad_joint_index.glb", data));
 }
 
 fn expectCounts(name: []const u8, meshes: usize, skin_joints: usize, clip_names: []const []const u8, images: usize) !void {

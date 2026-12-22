@@ -224,6 +224,12 @@ pub const ParseError = error{InvalidShader};
 
 /// Parses `src`. `file` names it in messages ("file:line: ..."). Fills `out`.
 pub fn parse(out: *File, file: []const u8, src: []const u8, d: *Diag) ParseError!void {
+    return parseWith(out, file, "", src, d);
+}
+
+/// `parse` of `src`, with the text of the files it `@include`s read before it, so that their `@block`s are known to its
+/// programs. Line numbers in messages count from the start of the part they are in.
+pub fn parseWith(out: *File, file: []const u8, included: []const u8, src: []const u8, d: *Diag) ParseError!void {
     out.* = .{};
     var secs: [max_sections]Section = @splat(.{});
     var n_secs: usize = 0;
@@ -231,13 +237,21 @@ pub fn parse(out: *File, file: []const u8, src: []const u8, d: *Diag) ParseError
     var ok = true;
 
     var line_no: u32 = 0;
-    var lines = std.mem.splitScalar(u8, src, '\n');
+    var in_included = included.len > 0;
+    var lines = std.mem.splitScalar(u8, if (in_included) included else src, '\n');
     // A block spans lines; `open` is set while inside its braces.
     var open: ?*Block = null;
     var cursor: u16 = 0;
     // Inside the braces of an engine block (`sys_*`): nothing to read until the closing brace.
     var skip_block = false;
-    while (lines.next()) |raw| {
+    while (true) {
+        const raw = lines.next() orelse {
+            if (!in_included) break;
+            in_included = false;
+            lines = std.mem.splitScalar(u8, src, '\n');
+            line_no = 0;
+            continue;
+        };
         line_no += 1;
         var line = raw;
         if (line.len > 0 and line[line.len - 1] == '\r') line = line[0 .. line.len - 1];
@@ -548,11 +562,15 @@ fn hints(m: *Member, comment: []const u8, file: []const u8, line: u32, d: *Diag)
 
 /// Reflection of a shader file at comptime; a mistake in the file is a compile error.
 pub fn comptimeFile(comptime file: []const u8, comptime src: []const u8) File {
+    return comptimeFileWith(file, "", src);
+}
+
+pub fn comptimeFileWith(comptime file: []const u8, comptime included: []const u8, comptime src: []const u8) File {
     return comptime blk: {
         @setEvalBranchQuota(2_000_000);
         var f: File = .{};
         var d: Diag = .{};
-        parse(&f, file, src, &d) catch @compileError(d.message());
+        parseWith(&f, file, included, src, &d) catch @compileError(d.message());
         break :blk f;
     };
 }
