@@ -143,7 +143,7 @@ pub fn main(init_: std.process.Init) !void {
         .render_graph = .{
             .name = if (lit_graph) "particles2d.zon" else "plain.zon",
             .embedded = if (lit_graph) @embedFile("particles2d.zon") else @embedFile("plain.zon"),
-            .path = if (argValue(args, "graph")) |g| g else if (lit_graph) e.fileio.project_dir ++ "/particles2d.zon" else e.fileio.project_dir ++ "/plain.zon",
+            .path = if (argValue(args, "graph")) |g| g else if (lit_graph) e.fileio.projectFile("/particles2d.zon") else e.fileio.projectFile("/plain.zon"),
         },
     });
     std.process.exit(code);

@@ -34,7 +34,8 @@ pub const EngineOptions = struct {
     /// The folder with the game's runtime assets. The engine finds it from the executable
     /// (`fileio.useDefaultAssetRoot`).
     assets: ?Build.LazyPath = null,
-    /// The folder the editor reads and writes scenes in. Default: the build root.
+    /// The folder the editor reads and writes scenes in. Default: the build root. A shipping
+    /// build does not know it (see `isShipping`).
     project_dir: ?Build.LazyPath = null,
     /// false uses the sokol Zig bindings alone, without its C library and the system libraries.
     link: bool = true,
@@ -44,6 +45,10 @@ pub const EngineOptions = struct {
     editor: ?bool = null,
     smaa: ?bool = null,
     debug_draw: ?bool = null,
+    /// null makes an optimized build without the editor a shipping build (see `isShipping`). false
+    /// keeps the paths of the build machine in an optimized build, for runs from the source tree
+    /// such as benchmarks; true leaves them out in any build.
+    shipping: ?bool = null,
 };
 
 pub const GameOptions = struct {
@@ -72,6 +77,8 @@ pub const GameOptions = struct {
     smaa: ?bool = null,
     /// Compile `enginex.debug` drawing. null follows `-Ddebug-draw`, which is on for Debug builds.
     debug_draw: ?bool = null,
+    /// As `EngineOptions.shipping`.
+    shipping: ?bool = null,
 
     fn engineOptions(o: GameOptions) EngineOptions {
         return .{
@@ -85,6 +92,7 @@ pub const GameOptions = struct {
             .editor = o.editor,
             .smaa = o.smaa,
             .debug_draw = o.debug_draw,
+            .shipping = o.shipping,
         };
     }
 };
@@ -171,11 +179,14 @@ pub fn addGameObject(b: *Build, engine_build: *Build, o: GameOptions) GameObject
 }
 
 fn gameModule(b: *Build, engine: *Build.Module, o: GameOptions) *Build.Module {
+    const sh = readFlags(b);
+    const editor = o.editor orelse sh.editor orelse (o.optimize == .debug);
     return b.createModule(.{
         .root_source_file = o.root_source_file,
-        .target = o.target,
+        .target = shippingTarget(b, o.target, o.optimize, editor, o.shipping),
         .optimize = o.optimize,
         .link_libc = true,
+        .strip = if (isShipping(o.optimize, editor, o.shipping)) true else null,
         .imports = &.{.{ .name = "enginex", .module = engine }},
     });
 }
@@ -200,6 +211,7 @@ pub const Flags = struct {
     entity64: bool,
     chunk_kib: u32,
     det_math: bool,
+    sysroot: bool = false,
     shdc: ?*Build.Dependency = null,
     /// Output of sokol-shdc per shader name.
     shader_out: std.StringHashMapUnmanaged(Build.LazyPath) = .empty,
@@ -241,6 +253,7 @@ pub fn readFlags(b: *Build) *Flags {
     // because Zig runs the host pkg-config and the build script cannot change its environment.
     if (b.option([]const u8, "linux-sysroot", "Prefix with the Linux X11, GL and PulseAudio libraries, for cross-linking")) |root| {
         b.addSearchPrefix(root);
+        s.sysroot = true;
     }
     shared_state = s;
     return s;
@@ -261,13 +274,44 @@ const Config = struct {
     smaa: bool,
     assets: ?Build.LazyPath,
     project_dir: Build.LazyPath,
+    shipping: bool,
 };
+
+/// A shipping build is optimized and has no editor. It carries no path of the build machine: the
+/// project and asset folders and the shader tools are left out of `build_options`, its debug
+/// information is stripped (it names the object files in the build cache), and the game finds its
+/// assets next to the executable. Debug builds and builds with the editor keep the paths, which hot
+/// reload and the editor need.
+fn isShipping(optimize: std.builtin.OptimizeMode, editor: bool, over: ?bool) bool {
+    return over orelse (optimize != .debug and !editor);
+}
+
+/// The oldest glibc a shipping Linux build runs on: 2.31 is Debian 11 and Ubuntu 20.04.
+const shipping_glibc: std.SemanticVersion = .{ .major = 2, .minor = 31, .patch = 0 };
+
+/// The target of a shipping build. A native Linux target takes its dynamic linker from the host and
+/// the library folders of a Nix shell (`NIX_LDFLAGS`) as RUNPATH, and a binary with those does not
+/// start on another machine. With a `-Dlinux-sysroot` the target is the same CPU architecture written
+/// out with a pinned glibc, which gets the standard dynamic linker (`/lib64/ld-linux-x86-64.so.2`) and
+/// no RUNPATH; the X11, GL and PulseAudio libraries come from the sysroot, with a pkg-config limited
+/// to it (`nix run .#check-linux` does both). Without a sysroot the build stays native, so that a
+/// plain release build in a Nix shell links as before.
+fn shippingTarget(b: *Build, t: Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, editor: bool, over: ?bool) Build.ResolvedTarget {
+    if (!readFlags(b).sysroot or !isShipping(optimize, editor, over) or !t.query.isNative() or t.result.os.tag != .linux or !t.result.abi.isGnu()) return t;
+    return b.resolveTargetQuery(.{
+        .cpu_arch = t.result.cpu.arch,
+        .os_tag = .linux,
+        .abi = .gnu,
+        .glibc_version = shipping_glibc,
+    });
+}
 
 fn configure(b: *Build, sh: *Flags, o: EngineOptions) Config {
     if (sh.vulkan and o.target.result.os.tag == .macos)
         std.process.fatal("the Vulkan backend is not available on macOS (Metal is the macOS backend; -Dbackend=gl is the opt-in alternative)", .{});
+    const editor = o.editor orelse sh.editor orelse (o.optimize == .debug);
     return .{
-        .target = o.target,
+        .target = shippingTarget(b, o.target, o.optimize, editor, o.shipping),
         .optimize = o.optimize,
         .profile = o.profile,
         .gl = sh.gl and o.link,
@@ -275,7 +319,8 @@ fn configure(b: *Build, sh: *Flags, o: EngineOptions) Config {
         .link = o.link,
         .profiler = o.profiler orelse sh.profiler,
         .entity64 = o.entity64 orelse sh.entity64,
-        .editor = o.editor orelse sh.editor orelse (o.optimize == .debug),
+        .editor = editor,
+        .shipping = isShipping(o.optimize, editor, o.shipping),
         .debug_draw = o.debug_draw orelse sh.debug_draw orelse (o.optimize == .debug),
         .smaa = o.smaa orelse scanForSmaa(b, sh, o.project_dir orelse b.path("."), o.assets),
         .assets = o.assets,
@@ -459,8 +504,8 @@ fn createEngineModule(b: *Build, eb: *Build, sh: *Flags, c: Config) *Build.Modul
     options.addOption(bool, "dim2d", c.profile != .@"3d");
     options.addOption(bool, "dim3d", has3d);
     options.addOption(bool, "has_smaa", c.smaa);
-    options.addOption([]const u8, "project_dir", absolute(b, c.project_dir));
-    options.addOption([]const u8, "assets_dir", if (c.assets) |a| absolute(b, a) else "");
+    options.addOption([]const u8, "project_dir", if (c.shipping) "" else absolute(b, c.project_dir));
+    options.addOption([]const u8, "assets_dir", if (c.assets) |a| (if (c.shipping) "" else absolute(b, a)) else "");
     if (c.editor) {
         options.addOption([]const u8, "shdc_path", absolute(b, shdc_dep.path(shdcSubPath(b))));
         options.addOption([]const u8, "shader_dir", absolute(b, eb.path("src/shaders")));
@@ -481,6 +526,7 @@ fn createEngineModule(b: *Build, eb: *Build, sh: *Flags, c: Config) *Build.Modul
         .target = target,
         .optimize = optimize,
         .link_libc = true,
+        .strip = if (c.shipping) true else null,
         .imports = &.{
             .{ .name = "sokol", .module = sokol_mod },
             .{ .name = "box2d", .module = eb.dependency("box2d", .{ .target = target, .optimize = optimize }).module("box2d") },
