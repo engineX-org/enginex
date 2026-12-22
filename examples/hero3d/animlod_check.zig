@@ -765,8 +765,9 @@ fn benchInner(gpa: std.mem.Allocator, n: u32, only_config: ?[]const u8, only_wor
         .{ .name = "all", .st = only(.{ .rate_lod = true, .share_poses = true, .budget = 1000, .skip_hidden = true }) },
     };
     var wbuf: [8]u8 = undefined;
-    for ([_]?u32{ 0, 1, 2, 4, 8, null }) |workers| {
-        if (only_workers) |ow| if (!std.mem.eql(u8, ow, workerLabel(workers, &wbuf))) continue;
+    const picked: [1]?u32 = .{if (only_workers) |ow| (std.fmt.parseInt(u32, ow, 10) catch null) else null};
+    const worker_list: []const ?u32 = if (only_workers != null) &picked else &.{ 0, 1, 2, 4, 8, null };
+    for (worker_list) |workers| {
         for (configs) |c| {
             if (only_config) |oc| if (!std.mem.eql(u8, oc, c.name)) continue;
             lodm.defaults = c.st;

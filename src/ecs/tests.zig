@@ -707,3 +707,14 @@ test "ecs: making a world does not send the clock back" {
     defer b.deinit();
     try std.testing.expect(stm.now() >= before);
 }
+
+test "ecs: a world takes the default worker count unless the game sets one" {
+    var auto = try World.init(alloc, .{});
+    defer auto.deinit();
+    const cpus: u32 = @intCast(try std.Thread.getCpuCount());
+    try std.testing.expectEqual(ecs.defaultWorkers(), auto.workerCount());
+    try std.testing.expect(auto.workerCount() < cpus or cpus == 1);
+    var fixed = try newWorld(2);
+    defer fixed.deinit();
+    try std.testing.expectEqual(@as(u32, 2), fixed.workerCount());
+}

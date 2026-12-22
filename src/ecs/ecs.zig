@@ -19,6 +19,7 @@ pub const componentId = @import("registry.zig").componentId;
 const world_mod = @import("world.zig");
 pub const World = world_mod.World;
 pub const WorldConfig = world_mod.Config;
+pub const defaultWorkers = world_mod.defaultWorkers;
 
 const query_mod = @import("query.zig");
 pub const Query = query_mod.Query;
@@ -44,4 +45,5 @@ test {
     _ = @import("archetype.zig");
     _ = @import("tests.zig");
     _ = @import("../platform/sync.zig");
+    _ = @import("../platform/cpu.zig");
 }

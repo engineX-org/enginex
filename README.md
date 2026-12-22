@@ -1104,13 +1104,18 @@ also asserts that culling left draws out in every view of the split scene. Bench
 `enginex.ecs`.
 
 ```zig
-var world = try ecs.World.init(alloc, .{ .threads = null }); // null = cpu count - 1 workers
+var world = try ecs.World.init(alloc, .{ .threads = null }); // null = ecs.defaultWorkers()
 defer world.deinit();
 const e = world.spawn(.{ Position{ ... }, Velocity{ ... } });
 world.addSystem(.update, move); // fn move(q: ecs.Query(.{ *Position, Velocity }), time: ecs.Res(Time)) void
 world.update(dt);
 ```
 
+- With `.threads = null` the world uses `ecs.defaultWorkers()` and prints `ecs: N worker threads (reason)`
+  once. On a CPU with performance and efficiency cores that is the performance cores minus one
+  (macOS `hw.perflevel0`, Linux `cpu_capacity`, Windows `EfficiencyClass`), because a parallel job
+  waits for its slowest piece. Elsewhere it is the logical cpus minus one. A game sets `.threads`
+  to override it, and the examples take `--workers=N`.
 - Components are plain structs. Zero-sized structs are tags and take no storage.
 - Rows live in 16 KiB chunks with one column per component. Chunks are the unit
   of parallel work.

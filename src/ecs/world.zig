@@ -10,6 +10,7 @@ const cmds = @import("commands.zig");
 const system = @import("system.zig");
 const script = @import("script.zig");
 const query_mod = @import("query.zig");
+const cpu = @import("../platform/cpu.zig");
 
 pub const Entity = cfg.Entity;
 const Mask = cfg.Mask;
@@ -18,11 +19,22 @@ const none_arch = arch_mod.none_arch;
 const none_col = arch_mod.none_col;
 
 pub const Config = struct {
-    /// Worker threads. `null` = cpu count - 1. 0 runs everything on the calling thread.
+    /// Worker threads. `null` = `defaultWorkers()`. 0 runs everything on the calling thread.
     threads: ?u32 = null,
 };
 
 pub const Phase = system.Phase;
+
+var default_logged: std.atomic.Value(bool) = .init(false);
+
+/// The worker count of a world with `Config.threads == null`: the performance cores - 1 on a CPU
+/// with performance and efficiency cores (the calling thread works too), else the logical cpus - 1.
+/// The first call prints the count and the reason.
+pub fn defaultWorkers() u32 {
+    const d = cpu.defaultWorkers();
+    if (!default_logged.swap(true, .monotonic)) std.debug.print("ecs: {d} worker threads ({s})\n", .{ d.workers, d.reason });
+    return d.workers;
+}
 
 const QueryCache = struct { ptr: *anyopaque, free: *const fn (*anyopaque, std.mem.Allocator) void };
 
@@ -81,10 +93,7 @@ pub const World = struct {
 
     pub fn init(alloc: std.mem.Allocator, config: Config) !World {
         clock.ensure();
-        const n_workers: u32 = config.threads orelse blk: {
-            const cpus = std.Thread.getCpuCount() catch 1;
-            break :blk @intCast(if (cpus > 1) cpus - 1 else 0);
-        };
+        const n_workers: u32 = config.threads orelse defaultWorkers();
         const pool = try jobs.Pool.create(alloc, n_workers);
         errdefer pool.destroy();
         const bufs = try alloc.alloc(cmds.CmdBuf, n_workers + 1);
