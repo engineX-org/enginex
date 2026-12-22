@@ -1,6 +1,8 @@
 // The sky behind the meshes: a fullscreen triangle at the far plane, drawn after the opaque pass
 // with the depth test on, so it fills only the pixels no mesh covers. It reads the baked equirect
 // image of the environment (mip chain, see `r3d/environment.zig`) and adds the sun's disc, darker towards its limb.
+@include fog_amount.glsl
+
 @vs vs
 layout(binding=0) uniform sky_vs {
     vec4 cam_right;    // xyz right axis of the camera, w = tan of half the horizontal field of view
@@ -40,14 +42,7 @@ out vec4 frag_color;
 
 const float PI = 3.14159265;
 
-float fog_amount(float cam_y, float dir_y, float dist) {
-    float d = max(dist - fog_a.y, 0.0);
-    float k = fog_a.w;
-    float dens = fog_a.x * exp(clamp(-k * (cam_y - fog_a.z), -20.0, 20.0));
-    float x = clamp(k * dir_y * d, -30.0, 30.0);
-    float integral = abs(x) < 1e-3 ? d * (1.0 - 0.5 * x) : d * (1.0 - exp(-x)) / x;
-    return 1.0 - exp(-dens * integral);
-}
+@include_block fog
 
 vec3 fog_colour(vec3 dir) {
     float lobe = pow(max(dot(dir, fog_c.xyz), 0.0), 8.0) * fog_c.w * fog_b.w;
