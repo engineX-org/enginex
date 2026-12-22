@@ -84,6 +84,23 @@ In the game, `enginex.fileio.useDefaultAssetRoot()` sets the asset folder: the `
 source tree when it exists, else `assets` next to the executable, else `assets` in the working directory.
 `enginex.fileio.project_dir` is the folder the editor reads and writes.
 
+A build with `-Doptimize=ReleaseSafe`, `ReleaseFast` or `ReleaseSmall` and no editor is a shipping build.
+It has no path of the build machine: `project_dir` is empty (`enginex.fileio.projectFile("/render.zon")`
+is null, so the game reads the render graph it embeds), the asset folder is `assets` next to the
+executable, and the debug information is stripped, so a panic prints addresses without file names. Ship
+the executable with its `assets` folder. Debug builds, and release builds with `-Deditor=true`, keep the
+paths for hot reload and the editor. `.shipping = false` in `GameOptions` keeps them in an optimized build too
+(the examples of this repository do, so that benchmarks run from the source tree find their assets).
+`zig build check-release-paths` builds shipping games and fails on
+a path of the machine in them.
+
+On Linux a shipping build made with `-Dlinux-sysroot` is not native: it targets glibc 2.31 (Debian 11,
+Ubuntu 20.04), so it has the standard dynamic linker and no RUNPATH, and runs on a distribution without
+Nix. Without the option a release build is native, as before, and inside a Nix shell it gets the Nix
+loader and RUNPATH. Link the libraries of a sysroot the way `nix run .#check-linux` does: build the sysroot with `nix build .#linux-sysroot-x86_64`,
+then `PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR=<sysroot>/lib/pkgconfig:<sysroot>/share/pkgconfig zig build
+-Doptimize=ReleaseSafe -Dlinux-sysroot=<sysroot>`.
+
 ### Profiles
 
 `.profile` is decided at build time.
@@ -4242,7 +4259,8 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-hero3d-smaa` | SMAA softens the edges of a block, keeps more of a grille of thin rods and of a texture than FXAA, a higher edge threshold finds fewer edges, and with the pass off the image equals the one without it. Needs a window and a GPU. |
 | `test-mesh2d-aa-add` | Add to graph for FXAA and SMAA on a graph that ends in a present pass with three inputs (mesh2d's lit graph, with turned rectangles that have hard edges): adding both leaves the picture the same bytes, FXAA on and SMAA on each change at least half of the hard-edge pixels, and both off give the first bytes again. Needs a window and a GPU. |
 | `test-mesh2d-smaa` | SMAA in a 2D game (mesh2d, whose `smaa.zon` puts SMAA in its build): turned rectangles drawn with hard edges, with SMAA off and at each preset. At least 0.35 of the edge pixels take a value in between, flat areas stay within 1 level, and an edge threshold of 0.4 leaves a weak edge alone. Needs a window and a GPU. |
-| `check-cross` | Compile the engine and the examples for Windows and Linux. |
+| `check-cross` | Compile the engine and the examples for Windows and Linux. With `-Doptimize=ReleaseSafe` it also scans the outputs for paths of the build machine. |
+| `check-release-paths` | Build shipping games (Courier, hero3d, the 2D and 3D `enginex init` games, and Courier for Windows and Linux), scan them for `/Users/`, `/home/`, `/nix/store/`, `.zig-cache`, the home folder and the checkout path, and run Courier and the `init` games from a copy of their folder in another working directory. |
 | `check-cross-c` | Compile sokol's C sources for Linux. Needs a Linux sysroot. |
 | `test-2d` | The engine unit tests built with the 2D profile, without and with `.smaa = true`. |
 | `test-smaa-detect` | Generate a 2D game, check its build leaves SMAA out and fetches no `smaa` package, add an smaa present pass to its graph, check the next build takes SMAA in. Needs the network. |

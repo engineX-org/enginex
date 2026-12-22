@@ -226,7 +226,7 @@ pub fn main(init_: std.process.Init) !void {
                 .{ .name = "materials/ssao.material", .text = @embedFile("materials/ssao.material") },
                 .{ .name = "materials/ssao_blur.material", .text = @embedFile("materials/ssao_blur.material") },
             },
-            .path = argValue(args, "graph") orelse e.fileio.project_dir ++ "/render.zon",
+            .path = argValue(args, "graph") orelse e.fileio.projectFile("/render.zon"),
         },
     };
     if (comptime e.build_options.editor) {

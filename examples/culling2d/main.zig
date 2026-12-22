@@ -124,7 +124,7 @@ pub fn main(init_: std.process.Init) !void {
         .render_graph = .{
             .name = "culling2d.zon",
             .embedded = @embedFile("culling2d.zon"),
-            .path = argValue(args, "graph") orelse e.fileio.project_dir ++ "/culling2d.zon",
+            .path = argValue(args, "graph") orelse e.fileio.projectFile("/culling2d.zon"),
         },
     });
     std.process.exit(code);

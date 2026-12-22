@@ -189,7 +189,7 @@ pub fn main(init_: std.process.Init) !void {
         .render_graph = .{
             .name = if (smaa_graph) "smaa.zon" else if (lit_graph) "mesh2d.zon" else "plain.zon",
             .embedded = if (smaa_graph) @embedFile("smaa.zon") else if (lit_graph) @embedFile("mesh2d.zon") else @embedFile("plain.zon"),
-            .path = if (argValue(args, "graph")) |g| g else if (smaa_graph) e.fileio.project_dir ++ "/smaa.zon" else if (lit_graph) e.fileio.project_dir ++ "/mesh2d.zon" else e.fileio.project_dir ++ "/plain.zon",
+            .path = if (argValue(args, "graph")) |g| g else if (smaa_graph) e.fileio.projectFile("/smaa.zon") else if (lit_graph) e.fileio.projectFile("/mesh2d.zon") else e.fileio.projectFile("/plain.zon"),
         },
     });
     std.process.exit(code);

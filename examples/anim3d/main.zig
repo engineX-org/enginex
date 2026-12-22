@@ -206,7 +206,7 @@ pub fn main(init_: std.process.Init) !void {
                 .{ .name = "materials/ssao.material", .text = @embedFile("materials/ssao.material") },
                 .{ .name = "materials/ssao_blur.material", .text = @embedFile("materials/ssao_blur.material") },
             },
-            .path = e.fileio.project_dir ++ "/anim3d.zon",
+            .path = e.fileio.projectFile("/anim3d.zon"),
         },
     };
     if (comptime e.build_options.editor) {

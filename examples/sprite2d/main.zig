@@ -100,7 +100,7 @@ pub fn main(init_: std.process.Init) !void {
         .render_graph = .{
             .name = "sprite2d.zon",
             .embedded = @embedFile("sprite2d.zon"),
-            .path = argValue(args, "graph") orelse e.fileio.project_dir ++ "/sprite2d.zon",
+            .path = argValue(args, "graph") orelse e.fileio.projectFile("/sprite2d.zon"),
         },
     });
     std.process.exit(code);

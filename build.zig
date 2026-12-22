@@ -41,6 +41,7 @@ const examples = struct {
 fn addExample(b: *std.Build, ex: Example, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, over: struct {
     name: ?[]const u8 = null,
     profiler: ?bool = null,
+    shipping: bool = false,
 }) Game {
     return game_build.addGame(b, b, .{
         .name = over.name orelse ex.name,
@@ -52,7 +53,32 @@ fn addExample(b: *std.Build, ex: Example, target: std.Build.ResolvedTarget, opti
         .project_dir = b.path(b.fmt("examples/{s}", .{ex.dir})),
         .standard_steps = false,
         .profiler = over.profiler,
+        .shipping = over.shipping,
     });
+}
+
+fn forbiddenPaths(b: *std.Build) []const []const u8 {
+    var list: std.ArrayList([]const u8) = .empty;
+    for ([_][]const u8{ "/Users/", "/home/", "/nix/store/", ".zig-cache" }) |text| {
+        list.append(b.allocator, b.fmt("--forbid={s}", .{text})) catch @panic("oom");
+    }
+    if (b.root.root_dir.path) |root| list.append(b.allocator, b.fmt("--forbid={s}", .{root})) catch @panic("oom");
+    if (b.graph.environ_map.get("HOME")) |home| {
+        if (home.len > 3) list.append(b.allocator, b.fmt("--forbid={s}", .{home})) catch @panic("oom");
+    }
+    return list.items;
+}
+
+/// A run of the path scanner over a build output; the step fails and prints the paths it found. An
+/// object file is scanned without its debug information: the C code of the dependencies carries it
+/// even in a stripped module, and the linker that makes the executable drops it.
+fn addPathScan(b: *std.Build, scan: *std.Build.Step.Compile, artifact: *std.Build.Step.Compile) *std.Build.Step {
+    const run = b.addRunArtifact(scan);
+    run.addArgs(forbiddenPaths(b));
+    if (artifact.kind == .obj) run.addArg("--ignore-debug");
+    run.addArtifactArg(artifact);
+    run.expectExitCode(0);
+    return &run.step;
 }
 
 pub fn build(b: *std.Build) !void {
@@ -116,6 +142,14 @@ pub fn build(b: *std.Build) !void {
     b.installArtifact(split_demo.exe);
     b.step("split-demo", "Open a window with two render graph outputs").dependOn(split_demo.run_step);
 
+    const path_scan = b.addExecutable(.{ .name = "release-paths-scan", .root_module = b.createModule(.{
+        .root_source_file = b.path("tools/release_paths_scan.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseSafe,
+        .link_libc = true,
+    }) });
+    const scan_cross = optimize != .debug and !(flags.editor orelse false);
+
     // Compile the whole engine, the games and the engine unit tests for other operating systems
     // and CPUs, without running them. Windows links fully. Linux stops at objects because
     // linking needs the X11, GL, Xcursor and ALSA libraries of a Linux sysroot.
@@ -142,9 +176,13 @@ pub fn build(b: *std.Build) !void {
                 .project_dir = b.path(b.fmt("examples/{s}", .{ex.dir})),
             };
             if (linux) {
-                check_cross.dependOn(&game_build.addGameObject(b, b, opts).obj.step);
+                const obj = game_build.addGameObject(b, b, opts).obj;
+                check_cross.dependOn(&obj.step);
+                if (scan_cross) check_cross.dependOn(addPathScan(b, path_scan, obj));
             } else {
-                check_cross.dependOn(&game_build.addGame(b, b, opts).exe.step);
+                const win = game_build.addGame(b, b, opts).exe;
+                check_cross.dependOn(&win.step);
+                if (scan_cross) check_cross.dependOn(addPathScan(b, path_scan, win));
             }
         }
         // The engine's unit tests, with every profile.
@@ -1221,6 +1259,60 @@ pub fn build(b: *std.Build) !void {
         prev = last;
     }
     test_init.dependOn(prev.?);
+
+    const check_release = b.step("check-release-paths", "Build shipping games, scan them for paths of this machine and run copies of them from another folder");
+    release: {
+        if (target.query.isNative() and target.result.os.tag == .linux and target.result.abi.isGnu() and !flags.sysroot) {
+            check_release.dependOn(&b.addFail("check-release-paths on Linux needs a sysroot: without one the games link natively and keep the loader and RUNPATH of the build shell. Build the sysroot with `nix build .#linux-sysroot-<arch>` and pass -Dlinux-sysroot=<dir>, with PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR=<dir>/lib/pkgconfig:<dir>/share/pkgconfig (see `nix run .#check-linux`).").step);
+            break :release;
+        }
+        const release_games = [_]Example{ examples.courier, examples.hero3d };
+        for (release_games) |ex| {
+            const name = b.fmt("{s}_release", .{ex.name});
+            const g = addExample(b, ex, target, .ReleaseSafe, .{ .name = name, .shipping = true });
+            const scan = addPathScan(b, path_scan, g.exe);
+            check_release.dependOn(scan);
+            if (std.mem.eql(u8, ex.name, "courier")) {
+                const run = b.addSystemCommand(&.{"sh"});
+                run.addFileArg(b.path("tools/release-run.sh"));
+                run.addArtifactArg(g.exe);
+                run.addDirectoryArg(b.path(b.fmt("examples/{s}/assets", .{ex.dir})));
+                run.addArgs(&.{ "--headless", "--autopilot=full", "--seed=1" });
+                run.has_side_effects = true;
+                run.expectExitCode(0);
+                run.step.dependOn(scan);
+                check_release.dependOn(&run.step);
+            }
+        }
+        for ([_][]const u8{ "x86_64-windows-gnu", "x86_64-linux-gnu", "aarch64-linux-gnu" }) |triple| {
+            const t = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = triple }) catch unreachable);
+            const opts: game_build.GameOptions = .{
+                .name = b.fmt("courier_{s}_release", .{triple}),
+                .root_source_file = b.path("examples/courier/main.zig"),
+                .target = t,
+                .optimize = .ReleaseSafe,
+                .profile = examples.courier.profile,
+                .standard_steps = false,
+                .project_dir = b.path("examples/courier"),
+            };
+            if (t.result.os.tag == .linux) {
+                check_release.dependOn(addPathScan(b, path_scan, game_build.addGameObject(b, b, opts).obj));
+            } else {
+                check_release.dependOn(addPathScan(b, path_scan, game_build.addGame(b, b, opts).exe));
+            }
+        }
+        const init_games = b.addSystemCommand(&.{"sh"});
+        init_games.addFileArg(b.path("tools/release-paths-test.sh"));
+        init_games.addArg(b.graph.zig_exe);
+        init_games.addArtifactArg(cli);
+        init_games.addDirectoryArg(b.path("."));
+        init_games.addDirectoryArg(std.Build.LazyPath.cache_root.path(b, "check-release-paths"));
+        init_games.addArtifactArg(path_scan);
+        init_games.addFileArg(b.path("tools/release-run.sh"));
+        init_games.addArgs(forbiddenPaths(b));
+        init_games.has_side_effects = true;
+        check_release.dependOn(&init_games.step);
+    }
 
     const test_smaa_detect = b.step("test-smaa-detect", "Generate a 2D game, check the build leaves SMAA out, add an smaa pass to its graph, check the build takes it in (needs the network)");
     {

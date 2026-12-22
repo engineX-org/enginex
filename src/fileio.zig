@@ -59,7 +59,7 @@ fn grew(old: usize, new: usize) void {
     if (new > old) mem_stats.bytes += new - old;
 }
 
-var root_buf: [512]u8 = undefined;
+var root_buf: [1024]u8 = undefined;
 var root_len: usize = 0;
 
 /// Sets the folder `assetPath` resolves against.
@@ -84,11 +84,19 @@ pub fn findAssetRoot(candidates: []const []const u8, marker: []const u8) bool {
 }
 
 /// The folder of the game's source files (scenes, render graph, styles), as the build saw it. Debug
-/// and editor builds read and write files there; a shipped build does not rely on it.
+/// and editor builds read and write files there. A shipping build (an optimized build without the
+/// editor) leaves it empty so that no path of the build machine ends up in the binary.
 pub const project_dir: []const u8 = blk: {
     const d = build_options.project_dir;
     break :blk if (std.mem.endsWith(u8, d, "/.")) d[0 .. d.len - 2] else d;
 };
+
+/// The file `rel` (written with a leading slash, such as "/render.zon") below `project_dir`, or null in
+/// a shipping build, where the game reads its embedded copy.
+pub fn projectFile(comptime rel: [:0]const u8) ?[:0]const u8 {
+    if (project_dir.len == 0) return null;
+    return project_dir ++ rel;
+}
 
 fn dirExists(path: []const u8) bool {
     const io = std.Io.Threaded.global_single_threaded.io();
@@ -98,17 +106,18 @@ fn dirExists(path: []const u8) bool {
 }
 
 /// Sets the asset root the build gave the game (`GameOptions.assets`): that folder in the source
-/// tree when it exists, else `assets` next to the executable (where the build installs a copy), else
-/// `assets` in the working directory. False, with the root unchanged, when none exists.
+/// tree when it exists (a shipping build does not know it), else `assets` next to the executable
+/// (where the build installs a copy), else `assets` in the working directory. False, with the root
+/// unchanged, when none exists.
 pub fn useDefaultAssetRoot() bool {
     if (build_options.assets_dir.len > 0 and dirExists(build_options.assets_dir)) {
         setAssetRoot(build_options.assets_dir);
         return true;
     }
     const io = std.Io.Threaded.global_single_threaded.io();
-    var exe_buf: [400]u8 = undefined;
+    var exe_buf: [std.fs.max_path_bytes]u8 = undefined;
     if (std.process.executableDirPath(io, &exe_buf)) |n| {
-        var buf: [512]u8 = undefined;
+        var buf: [1024]u8 = undefined;
         const next_to_exe = std.fmt.bufPrint(&buf, "{s}/assets", .{exe_buf[0..n]}) catch "";
         if (next_to_exe.len > 0 and dirExists(next_to_exe)) {
             setAssetRoot(next_to_exe);

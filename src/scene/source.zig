@@ -56,7 +56,8 @@ pub const EmbeddedSource = struct {
     }
 };
 
-/// Files below a directory on disk. Debug builds use it so an edit shows up without a rebuild.
+/// Files below a directory on disk. Debug builds use it so an edit shows up without a rebuild. An
+/// empty `root` (a shipping build has no project folder) finds nothing.
 pub const DiskSource = struct {
     root: []const u8,
 
@@ -66,6 +67,7 @@ pub const DiskSource = struct {
 
     fn read(ctx: ?*const anyopaque, gpa: Allocator, path: []const u8) ?[:0]u8 {
         const s: *const DiskSource = @ptrCast(@alignCast(ctx.?));
+        if (s.root.len == 0) return null;
         const fileio = @import("../fileio.zig");
         var buf: [1024]u8 = undefined;
         const full = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ s.root, path }, 0) catch return null;

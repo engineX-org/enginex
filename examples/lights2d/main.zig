@@ -150,7 +150,7 @@ pub fn main(init_: std.process.Init) !void {
         .render_graph = .{
             .name = "lights2d.zon",
             .embedded = @embedFile("lights2d.zon"),
-            .path = if (argValue(args, "graph")) |g| g else e.fileio.project_dir ++ "/lights2d.zon",
+            .path = if (argValue(args, "graph")) |g| g else e.fileio.projectFile("/lights2d.zon"),
         },
     });
     std.process.exit(code);

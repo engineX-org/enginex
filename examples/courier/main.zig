@@ -303,7 +303,7 @@ pub fn main(init_: std.process.Init) !void {
             .name = "render.zon",
             .embedded = @embedFile("render.zon"),
             .materials = &.{.{ .name = "materials/post.material", .text = @embedFile("materials/post.material") }},
-            .path = argValue(args, "graph") orelse e.fileio.project_dir ++ "/render.zon",
+            .path = argValue(args, "graph") orelse e.fileio.projectFile("/render.zon"),
         },
     };
     // `--editor` opens the scene editor around the game (Debug builds, or -Deditor=true).

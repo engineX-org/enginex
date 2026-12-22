@@ -197,7 +197,7 @@ pub fn main(init_: std.process.Init) !void {
         .render_graph = .{
             .name = "boids.zon",
             .embedded = @embedFile("boids.zon"),
-            .path = if (argValue(args, "graph")) |g| g else e.fileio.project_dir ++ "/boids.zon",
+            .path = if (argValue(args, "graph")) |g| g else e.fileio.projectFile("/boids.zon"),
         },
     });
     std.process.exit(code);

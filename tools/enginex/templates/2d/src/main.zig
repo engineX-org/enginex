@@ -201,7 +201,7 @@ pub fn main(init_: std.process.Init) !void {
         .render_graph = .{
             .name = "render.zon",
             .embedded = @embedFile("render.zon"),
-            .path = argValue(args, "graph") orelse e.fileio.project_dir ++ "/render.zon",
+            .path = argValue(args, "graph") orelse e.fileio.projectFile("/render.zon"),
         },
     };
     if (comptime e.build_options.editor) {
