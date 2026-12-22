@@ -19,6 +19,7 @@
 //!   zig build hero3d -- --aa-check                       (window: MSAA and FXAA soften the edges of a block)
 //!   zig build hero3d -- --env-check                      (window: the sky, its ambient light and its reflections)
 //!   zig build hero3d -- --sky-check                      (window: colours are sRGB as written, the renderer lights with their linear value)
+//!   zig build hero3d -- --sky-shape-check                (the sun disc has a gradient at the default exposure, and the sky does not pinch at the zenith)
 //!   zig build hero3d -- --material-check                 (window: materials on the builtin meshes)
 //!   zig build hero3d -- --editor --editor-aa-check [--editor-aa-focus=Game]   (window: the panel preview follows the FXAA switch)
 //!   zig build hero3d -- --headless --selftest            (extraction, animation, first-frame and scene save and reload checks)
@@ -112,6 +113,7 @@ const env_check = @import("env_check.zig");
 const material_check = @import("material_check.zig");
 const roughness_check = @import("roughness_check.zig");
 const sky_check = @import("sky_check.zig");
+const sky_shape_check = @import("sky_shape_check.zig");
 const fx_check = @import("fx_check.zig");
 const taa_check = @import("taa_check.zig");
 const taa_sharpen_check = @import("taa_sharpen_check.zig");
@@ -232,6 +234,7 @@ var env_checker: ?env_check.Check = null;
 var material_checker: ?material_check.Check = null;
 var roughness_checker: ?roughness_check.Check = null;
 var sky_checker: ?sky_check.Check = null;
+var sky_shape_checker: ?sky_shape_check.Check = null;
 /// `--sky-check` loads hero3d_sky.zon, which copies the HDR target to the window.
 var sky_graph = false;
 var fx_checker: ?fx_check.Check = null;
@@ -380,7 +383,7 @@ fn tick(_: *anyopaque, dt: f32, _: f32) void {
     if (ap) |*a| {
         a.step(sim);
         if (opt_spin) sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.yaw += dt * 0.35;
-    } else if (!selftest and point_check == null and aa_checker == null and env_checker == null and material_checker == null and roughness_checker == null and sky_checker == null and fx_checker == null and volfog_checker == null and ssr_checker == null and ssil_checker == null and ssao_checker == null and sdfgi_checker == null and shadow_checker == null and streaming_checker == null and particles_checker == null and trails_checker == null) readControls();
+    } else if (!selftest and point_check == null and aa_checker == null and env_checker == null and material_checker == null and roughness_checker == null and sky_checker == null and sky_shape_checker == null and fx_checker == null and volfog_checker == null and ssr_checker == null and ssil_checker == null and ssao_checker == null and sdfgi_checker == null and shadow_checker == null and streaming_checker == null and particles_checker == null and trails_checker == null) readControls();
     if (streaming_demo and streaming_checker == null) if (game.byName(&sim.world, "focus")) |ent| {
         sim.world.get(tr.Transform3D, ent).?.pos = Vec3.v(0, 1.6, streaming_check.demoFocusZ(tick_count));
     };
@@ -459,6 +462,7 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
     if (material_checker) |*mc| if (mc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (roughness_checker) |*rc| if (rc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (sky_checker) |*kc| if (kc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
+    if (sky_shape_checker) |*kc| if (kc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (fx_checker) |*fc| if (fc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (taa_checker) |*tc| if (tc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (taa_sharpen_checker) |*tc| if (tc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
@@ -1545,6 +1549,14 @@ pub fn main(init_: std.process.Init) !void {
         sky_graph = true;
         scene_override = sky_check.scene_text;
     }
+    if (hasFlag(args, "sky-shape-check")) {
+        if (headless) {
+            std.debug.print("hero3d: --sky-shape-check needs a window\n", .{});
+            std.process.exit(2);
+        }
+        sky_shape_checker = .{};
+        scene_override = sky_shape_check.scene_text;
+    }
     if (hasFlag(args, "fx-check")) {
         if (headless) {
             std.debug.print("hero3d: --fx-check needs a window\n", .{});
@@ -1961,7 +1973,7 @@ pub fn main(init_: std.process.Init) !void {
         .offscreen = hasFlag(args, "offscreen"),
         .bench = bench,
         .lockstep = hasFlag(args, "lockstep"),
-        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "shadow-check") or hasFlag(args, "occlusion-check") or hasFlag(args, "lod-check") or hasFlag(args, "debugdraw-check") or hasFlag(args, "skin256-check") or hasFlag(args, "influence8-check") or hasFlag(args, "morph-check") or hasFlag(args, "distance-check") or hasFlag(args, "particles-check") or hasFlag(args, "particles-ref") or hasFlag(args, "particles-repeat") or hasFlag(args, "trails-check") or hasFlag(args, "trails-ref") or hasFlag(args, "trails-repeat") or hasFlag(args, "streaming-check") or hasFlag(args, "streaming-ref") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "material-check") or hasFlag(args, "roughness-check") or hasFlag(args, "sky-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "taa-sharpen-check") or hasFlag(args, "taa-motion-check") or hasFlag(args, "glow-check") or hasFlag(args, "glow-ref") or hasFlag(args, "dof-check") or hasFlag(args, "dof-ref") or hasFlag(args, "decal-check") or hasFlag(args, "exposure-check") or hasFlag(args, "exposure-ref") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref") or hasFlag(args, "quality-check") or hasFlag(args, "volfog-check") or hasFlag(args, "volfog-ref") or hasFlag(args, "ssr-check") or hasFlag(args, "ssr-ref") or hasFlag(args, "ssil-check") or hasFlag(args, "ssil-ref") or hasFlag(args, "sdfgi-check") or hasFlag(args, "sdfgi-ref")))
+        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "shadow-check") or hasFlag(args, "occlusion-check") or hasFlag(args, "lod-check") or hasFlag(args, "debugdraw-check") or hasFlag(args, "skin256-check") or hasFlag(args, "influence8-check") or hasFlag(args, "morph-check") or hasFlag(args, "distance-check") or hasFlag(args, "particles-check") or hasFlag(args, "particles-ref") or hasFlag(args, "particles-repeat") or hasFlag(args, "trails-check") or hasFlag(args, "trails-ref") or hasFlag(args, "trails-repeat") or hasFlag(args, "streaming-check") or hasFlag(args, "streaming-ref") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "material-check") or hasFlag(args, "roughness-check") or hasFlag(args, "sky-check") or hasFlag(args, "sky-shape-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "taa-sharpen-check") or hasFlag(args, "taa-motion-check") or hasFlag(args, "glow-check") or hasFlag(args, "glow-ref") or hasFlag(args, "dof-check") or hasFlag(args, "dof-ref") or hasFlag(args, "decal-check") or hasFlag(args, "exposure-check") or hasFlag(args, "exposure-ref") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref") or hasFlag(args, "quality-check") or hasFlag(args, "volfog-check") or hasFlag(args, "volfog-ref") or hasFlag(args, "ssr-check") or hasFlag(args, "ssr-ref") or hasFlag(args, "ssil-check") or hasFlag(args, "ssil-ref") or hasFlag(args, "sdfgi-check") or hasFlag(args, "sdfgi-ref")))
             .{ width * @as(i32, @intCast(argInt(args, "scale", 1))), height * @as(i32, @intCast(argInt(args, "scale", 1))) }
         else
             null,

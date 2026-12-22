@@ -1,6 +1,6 @@
 // The sky behind the meshes: a fullscreen triangle at the far plane, drawn after the opaque pass
 // with the depth test on, so it fills only the pixels no mesh covers. It reads the baked equirect
-// image of the environment (mip chain, see `r3d/environment.zig`) and adds the sun's disc.
+// image of the environment (mip chain, see `r3d/environment.zig`) and adds the sun's disc, darker towards its limb.
 @vs vs
 layout(binding=0) uniform sky_vs {
     vec4 cam_right;    // xyz right axis of the camera, w = tan of half the horizontal field of view
@@ -20,8 +20,8 @@ void main() {
 @fs fs
 layout(binding=1) uniform sky_fs {
     vec4 sun_dir;      // xyz unit vector toward the sun, w = cos of the disc's angular radius (1 or more: no disc)
-    vec4 sun_color;    // radiance of the disc
-    vec4 params;       // sky energy, rotation in radians, mip level to read, cos of the disc's soft edge
+    vec4 sun_color;    // mean radiance of the disc
+    vec4 params;       // sky energy, rotation in radians, unused, cos of the disc's soft edge
     vec4 fog_a;        // as in pbr.glsl: density (0: no fog), start, reference height, height falloff
     vec4 fog_b;        // fog colour, sun scatter
     vec4 fog_c;        // unit vector toward the sun, 1 when there is a sun
@@ -67,10 +67,24 @@ void main() {
     vec3 d = normalize(v_dir);
     float lon = atan(d.x, -d.z) - params.y;
     vec2 uv = vec2(lon / (2.0 * PI) + 0.5, acos(clamp(d.y, -1.0, 1.0)) / PI);
-    vec3 c = textureLod(sampler2D(sky_tex, sky_smp), uv, params.z).rgb * params.x;
+    // The footprint of the pixel in the equirect image, from its direction derivatives: near the poles a pixel spans
+    // many texels along u, and the anisotropic sampler averages them instead of aliasing.
+    float rxz = max(d.x * d.x + d.z * d.z, 1e-12);
+    float sin_t = max(sqrt(max(1.0 - d.y * d.y, 0.0)), 1e-6);
+    vec3 ddx = (dFdx(v_dir) - d * dot(d, dFdx(v_dir))) / length(v_dir);
+    vec3 ddy = (dFdy(v_dir) - d * dot(d, dFdy(v_dir))) / length(v_dir);
+    vec2 gx = vec2((-d.z * ddx.x + d.x * ddx.z) / (2.0 * PI * rxz), -ddx.y / (PI * sin_t));
+    vec2 gy = vec2((-d.z * ddy.x + d.x * ddy.z) / (2.0 * PI * rxz), -ddy.y / (PI * sin_t));
+    vec3 c = textureGrad(sampler2D(sky_tex, sky_smp), uv, gx, gy).rgb * params.x;
     if (sun_dir.w < 1.0) {
-        float disc = smoothstep(params.w, sun_dir.w, dot(d, sun_dir.xyz));
-        c += sun_color.rgb * disc * smoothstep(-0.02, 0.02, d.y);
+        float cos_t = dot(d, sun_dir.xyz);
+        float disc = smoothstep(params.w, sun_dir.w, cos_t);
+        // Limb darkening, I(mu) = I0 (1 - u (1 - mu)), with I0 scaled so the disc's mean radiance is sun_color.
+        const float limb_u = 0.6;
+        float r2 = (1.0 - cos_t * cos_t) / max(1.0 - sun_dir.w * sun_dir.w, 1e-9);
+        float mu = sqrt(max(1.0 - r2, 0.0));
+        float limb = (1.0 - limb_u * (1.0 - mu)) / (1.0 - limb_u / 3.0);
+        c += sun_color.rgb * limb * disc * smoothstep(-0.02, 0.02, d.y);
     }
     if (vf_a.x > 0.5) {
         // The sky lies beyond the grid: it gets the fog of the grid's end.
