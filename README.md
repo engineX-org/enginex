@@ -4165,6 +4165,7 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-hero3d-animlod` | The animation level of detail on a crowd of the hero, headless: palettes unchanged while nothing throttles, rate, budget and longest wait, shared poses, the joint step across rate changes, graph hashes with the features off and on and with 0 and all workers, a skinned mesh's levels, a crowd behind a wall not evaluated and right when it shows. |
 | `test-anim3d` | The anim3d example headless: scripted keyboard and gamepad input, then the states and blend weights of its graph on given ticks. No window or GPU. |
 | `test-anim3d-editor` | Opens anim3d in the editor with `ENGINEX_EDITOR_CHECK=1`: the scene loads with the character and its `AnimGraph`, the Scene view draws it (the view must change when every entity is deleted, then undone), a save round-trips and the scene file ends byte-identical. Needs a window and a GPU. |
+| `test-hero3d-editor-nav` | Navigation in hero3d's editor (window and GPU): Bake navigation, sent to a folder under `zig-out`, writes the bytes of the committed `hero3d.navmesh` and of its stamp and leaves the mesh up to date, the Scene view draws the mesh and the wolf's path, and the Game view draws neither. |
 | `test-hero3d-nav` | Navigation on hero3d: the committed `hero3d.navmesh` equals a fresh bake of the level, the wolf reaches a hero shut in a room by following its path (a straight chase stays outside), and the same ending with 0, 4 and all workers. |
 | `test-hero3d-golden` | hero3d autopilot hashes against pinned values. |
 | `test-hero3d-render` | Point light shadows in screenshots. Needs a window and a GPU. |
@@ -4335,7 +4336,7 @@ What a game does:
 1. Put a `NavMesh` component on an entity of the scene. It holds the agent the mesh
    is made for (`agent_radius`, `agent_height`, `max_slope_deg`, `max_climb`,
    `cell_size`, `cell_height`) and `asset`, the name of the baked file in the asset
-   folder (an `.other` asset field in the editor).
+   folder. The editor's file picker lists the `.navmesh` files there.
 2. Bake the level once, offline: load the scene, run one `update` (so `ModelCollider`s
    become colliders), call `nav.bakeWorld(&world, Layer, gpa, null)` and write the
    result with `nav.save(path, result.blob)`. The bake reads every static `Body3D`
@@ -4343,7 +4344,10 @@ What a game does:
    hull and mesh, so model colliders count. A hull adds its model's triangles,
    hollows included. To choose the shapes yourself, fill a `nav.Geometry`
    (`addBox`, `addCapsule`, `addMesh` and so on) and call `nav.bake`. Commit the
-   file: it is what ships. hero3d bakes with `zig build hero3d-nav-bake`.
+   file: it is what ships. hero3d bakes with `zig build hero3d-nav-bake`. A game
+   that calls `nav.bakeFrom(&world, Layer)` after `nav.install` can bake with
+   `nav.bakeLevel(&world, gpa)`, which needs no layer type, and can bake from the
+   editor (below).
 3. Call `nav.install(&world)` before the systems that read agents. The first agent
    update loads the file the `NavMesh` component names (`nav.load` and `nav.setBlob`
    load one by hand).
@@ -4370,6 +4374,56 @@ geometry uses `math.det`, and Recast is built with `-ffp-contract=off`). The fil
 has a header with a size and a checksum, so a truncated or damaged file is
 `error.BadBlob`, not a crash.
 
+### Baking and looking at the mesh in the editor
+
+The editor needs one call from the game: `nav.bakeFrom(&world, Layer)` after
+`nav.install`. It tells the module which collider type a bake of that world reads,
+so the editor never names the game's layer enum.
+
+- Bake navigation is a button under the `NavMesh` component in the Inspector and
+  an item of the Edit menu. It runs one zero-length update of the edited world, so
+  colliders the game derives from models exist. It then collects the static
+  colliders, bakes them with the component's settings and writes the file `asset`
+  names into the asset folder. Then it builds the scene again from its text and
+  loads the new mesh. The console shows the polygons, the bytes and the time, or
+  why the bake failed. The scene and the undo history do not change. Undo does
+  not take a bake back, because the file is derived from the scene. A bake needs
+  edit mode.
+- Under the component the Inspector shows the polygon count and the size of the
+  loaded mesh, and "stale" in red when the static colliders or the bake settings
+  changed since the bake.
+- The Nav mesh checkbox of the toolbar, also in the View menu, draws the outline
+  of every polygon in the Scene view. Selecting an entity with a `NavAgent` draws
+  its path with the next corner marked. In edit mode that is the path from the
+  entity to `target_entity`, or to `target` when the scene sets one. An agent the
+  game aims at run time has neither: the view draws no path for it and the
+  Inspector says so under the `NavAgent`. While the game runs the view draws the
+  path the agent follows. Both are `enginex.debug` shapes of the
+  Scene view, so the Game view never shows them and a build without debug drawing
+  has no overlay.
+
+The stale check compares two numbers. `nav.sourceHash(&world)` is a hash of what a
+bake would read now: the place, turn and shape of each static collider and the
+bake settings. It does not depend on the order of the entities. A `ModelCollider`
+counts by its model name, mode, place and scale, so the number is the same before
+and after the collider system built it, and new content in a model file of the
+same name does not change it. The other number is the stamp, a one-line text file
+beside the mesh (`level.navmesh.stamp`) that `nav.saveStamp` writes with the hash
+at bake time. `nav.load` reads it. The stamp is a file of its own so that the
+mesh stays the same bytes whoever baked it; commit both. A mesh without a stamp
+loads and works, and the Inspector says that it cannot tell whether it is stale.
+
+The Inspector's note reads `nav.levelHash(&world)`, which keeps the hash until
+`nav.levelChanged(&world)`. The editor calls that after an edit, an undo, a redo
+or a rebuild of the scene, so the level is hashed once per change and not once
+per frame. While the game runs the note keeps the hash of the level as Play
+started it.
+
+A game can draw the same shapes itself: `nav.drawMesh(&world, e.debug.of(&world), .{})`
+and `nav.drawAgentPath(&world, draw, entity, false)`. `nav.loadedMesh(&world)` gives
+the mesh, and `mesh.polygon(i)` the corners of polygon `i` below
+`mesh.polygonCount()`, at most six, in order around it.
+
 Limits: one mesh per world, for one kind of agent, baked offline as one tile (no
 rebuild at run time, no tile cache); no off-mesh links, no area costs, no dynamic
 obstacles; agents do not avoid each other (that is steering's job); a level more than
@@ -4379,6 +4433,7 @@ corners, so a very winding route is walked in pieces. The position of an agent i
 
     zig build test-nav
     zig build test-hero3d-nav
+    zig build test-hero3d-editor-nav
     zig build hero3d-nav-bake
 
 ## License

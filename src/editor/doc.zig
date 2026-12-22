@@ -28,6 +28,8 @@ const sokol_time = @import("sokol").time;
 const transform = @import("../transform.zig");
 const sprite_anim = @import("../anim/sprite_anim.zig");
 const anim = @import("../anim/anim.zig");
+const profile = @import("../profile.zig");
+const nav = if (profile.has3d) @import("../nav/nav.zig") else struct {};
 
 const Allocator = std.mem.Allocator;
 const Entity = ecs.Entity;
@@ -205,6 +207,9 @@ pub const Doc = struct {
     /// Counts the times the game built its scene again. A rebuild may free the world and every
     /// entity handle taken from it: a panel that started drawing with them stops when this changes.
     reloads: u32 = 0,
+    /// Counts the changes of the edited world: a committed edit, an undo or redo, a rebuild of the
+    /// scene. Panels that cache something derived from the world compare it.
+    revision: u32 = 0,
     /// Open files. Empty until a second one opens; then `tabs[0]` is the scene in `Options`.
     tabs: std.ArrayList(Tab) = .empty,
     active_tab: usize = 0,
@@ -366,6 +371,7 @@ pub const Doc = struct {
             d.open = .{ .label = try d.pool.allocator().dupe(u8, label), .data = .{ .field = .{ .sid = sid, .entry = @intCast(entry), .old = old, .new = new } } };
         }
         d.dirty = true;
+        d.revision +%= 1;
         if (d.host.finalize) |f| {
             if (f(d.host.ctx, e) == .scene) d.rebuild_pending = true;
         }
@@ -495,13 +501,14 @@ pub const Doc = struct {
         try d.commit(sid, entry, before, merge, "Move");
     }
 
-    fn reloadTimed(d: *Doc, bytes: []const u8) void {
+    pub fn reloadTimed(d: *Doc, bytes: []const u8) void {
         const t0 = sokol_time.now();
         const refresh = d.files_changed;
         const prefabs = d.refs().prefabs;
         if (refresh) prefabs.refresh() catch {};
         d.host.reload(d.host.ctx, bytes);
         d.reloads +%= 1;
+        d.revision +%= 1;
         if (refresh) {
             d.refs().prefabs.releaseRetired();
             d.files_changed = false;
@@ -1120,6 +1127,7 @@ pub const Doc = struct {
     }
 
     fn apply(d: *Doc, c: Command, backwards: bool) Error!void {
+        d.revision +%= 1;
         switch (c.data) {
             .field => |f| {
                 const e = d.entity(f.sid) orelse return error.NoSuchEntity;
@@ -1183,7 +1191,7 @@ pub const Doc = struct {
     // ------------------------------------------------------------------ data files (styles)
 
     /// The data files the game reads (`Host.data`), such as terrain styles, and those of the animation
-    /// module when the game installed it. The slice is valid until the next call.
+    /// and navigation modules when the game installed them. The slice is valid until the next call.
     pub fn dataSets(d: *Doc) []const scene.DataSet {
         var n: usize = 0;
         if (d.host.data) |f| {
@@ -1200,12 +1208,25 @@ pub const Doc = struct {
                 n += 1;
             }
         }
+        if (comptime profile.has3d) {
+            if (d.host.world(d.host.ctx).resource(nav.world.Nav) != null) {
+                for (nav.dataSets()) |s| {
+                    if (n == d.data_buf.len) break;
+                    d.data_buf[n] = s;
+                    n += 1;
+                }
+            }
+        }
         return d.data_buf[0..n];
     }
 
-    /// Appends the paths below `source_dir` of every file a data set owns: what the asset picker lists.
+    /// Appends the paths of every file a data set owns, relative to the set's root (`source_dir` or the
+    /// asset folder): what the asset picker lists.
     pub fn listDataFiles(d: *Doc, out: *std.ArrayList([]u8)) void {
-        for (d.dataSets()) |ds| fileio.listFiles(d.gpa, d.opts.source_dir, ds.ext, out) catch {};
+        for (d.dataSets()) |ds| {
+            const root = if (ds.root == .assets) fileio.assetRoot() else d.opts.source_dir;
+            fileio.listFiles(d.gpa, root, ds.ext, out) catch {};
+        }
     }
 
     /// The set that owns `path` (by its extension), or null.

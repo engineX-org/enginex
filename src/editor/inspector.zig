@@ -16,6 +16,7 @@ const console = @import("console.zig");
 const gfx = @import("../gfx.zig");
 const tabs = @import("tabs.zig");
 const panels = @import("panels.zig");
+const navigation = @import("navigation.zig");
 
 const Entity = ecs.Entity;
 const Field = scene.Field;
@@ -289,10 +290,12 @@ fn drawComponent(ed: *Editor, sid: u32, e: Entity, entry: usize, en: *const scen
     drawFieldTable(&ctx, en, live);
     if (ctx.readonly) c.igEndDisabled();
     var notes: scene.Notes = .{};
+    navigation.sync(ed);
     fields.notesOf(en, w, e, &notes);
     for (notes.all()) |*row| {
         ig.textColoredf(if (row.ok) dim else ig.v4(1, 0.3, 0.3, 1), "{s}", .{row.message()});
     }
+    navigation.inspectorControls(ed, entry);
 
     if (ctx.changed and doc.reloads == reloads) {
         const active = c.igIsAnyItemActive();
@@ -484,7 +487,7 @@ fn assetControls(ctx: *Ctx, f: *const Field, bytes: []u8, kind: scene.AssetKind)
     const sl = fields.sliceOf(bytes);
     const current: []const u8 = sl.ptr[0..sl.len];
     if (c.igBeginPopup("pick_asset", 0)) {
-        if (pickAsset(ed, kind, current)) |chosen| {
+        if (pickAsset(ed, kind, f.hint.ext, current)) |chosen| {
             const dup = ed.doc.pool.allocator().dupe(u8, chosen) catch null;
             if (dup) |d| {
                 fields.setSlice(bytes, d.ptr, d.len);
@@ -494,7 +497,6 @@ fn assetControls(ctx: *Ctx, f: *const Field, bytes: []u8, kind: scene.AssetKind)
         }
         c.igEndPopup();
     }
-    _ = f;
     if (current.len == 0) return changed;
     const check = ed.opts.asset_exists orelse defaultAssetExists;
     switch (kind) {
@@ -504,7 +506,12 @@ fn assetControls(ctx: *Ctx, f: *const Field, bytes: []u8, kind: scene.AssetKind)
             } else thumbnail(current, 120, 56);
         },
         .data => {
-            if (ed.doc.dataSetFor(current) == null) ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "not a file of this kind", .{});
+            const wrong_ext = if (f.hint.ext) |x| !std.mem.endsWith(u8, current, x) else false;
+            if (wrong_ext) {
+                ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "not a {s} file", .{f.hint.ext.?});
+            } else if (ed.doc.dataSetFor(current)) |set| {
+                if (ed.doc.dataSets()[set].root == .assets and !check(current)) ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "missing", .{});
+            } else ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "not a file of this kind", .{});
         },
         else => {
             if (check(current)) ig.textColoredf(ig.v4(0.4, 0.85, 0.5, 1), "{s}", .{@tagName(kind)}) else ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "missing", .{});
@@ -533,7 +540,7 @@ fn thumbnail(path: []const u8, max_w: f32, max_h: f32) void {
 }
 
 /// The picker popup: the files of `kind`, filtered by folder and text. Returns the chosen path.
-fn pickAsset(ed: *Editor, kind: scene.AssetKind, current: []const u8) ?[]const u8 {
+fn pickAsset(ed: *Editor, kind: scene.AssetKind, ext: ?[]const u8, current: []const u8) ?[]const u8 {
     var chosen: ?[]const u8 = null;
     const list: []const []u8 = switch (kind) {
         .texture => blk: {
@@ -577,6 +584,7 @@ fn pickAsset(ed: *Editor, kind: scene.AssetKind, current: []const u8) ?[]const u
     if (c.igBeginChild("##picker_list", ig.v2(380, 260), 0, 0)) {
         var shown: usize = 0;
         for (list) |p| {
+            if (ext) |x| if (!std.mem.endsWith(u8, p, x)) continue;
             if (want_folder.len > 0 and !std.mem.startsWith(u8, p, want_folder)) continue;
             if (filter.len > 0 and ig.indexOfIgnoreCase(p, filter) == null) continue;
             shown += 1;

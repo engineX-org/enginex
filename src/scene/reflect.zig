@@ -43,6 +43,9 @@ pub const Hint = struct {
     step: ?f32 = null,
     /// A string field that names a file of this kind.
     asset: ?AssetKind = null,
+    /// With `asset`: the file name ends in this (".navmesh"). The picker lists only such files and
+    /// the inspector marks another name.
+    ext: ?[]const u8 = null,
     /// The inspector shows the field only while a sibling enum or bool field has one of these values.
     when: ?When = null,
     /// The field is saved and loaded but not listed for editing: `.logic = .{ .hidden = true }`.
@@ -854,6 +857,7 @@ fn hintOf(comptime Parent: type, comptime name: []const u8) Hint {
         if (@hasField(@TypeOf(h), "max")) out.max = h.max;
         if (@hasField(@TypeOf(h), "step")) out.step = h.step;
         if (@hasField(@TypeOf(h), "asset")) out.asset = h.asset;
+        if (@hasField(@TypeOf(h), "ext")) out.ext = h.ext;
         if (@hasField(@TypeOf(h), "hidden")) out.hidden = h.hidden;
         if (@hasField(@TypeOf(h), "when")) {
             const wt = @typeInfo(@TypeOf(h.when)).@"struct";

@@ -610,6 +610,7 @@ pub const Sim = struct {
         w.insertResource(Stats{});
         w.insertResource(Tuning{ .wolf_nav = opt.wolf_nav });
         e.nav.install(w);
+        e.nav.bakeFrom(w, Layer);
         w.addSystem(.update, heroSystem);
         w.addSystem(.update, wolfSystem);
         w.addSystem(.update, crystalSystem);

@@ -279,6 +279,24 @@ extern "C" int nav_mesh_poly_count(const NavMesh *m) {
     return n;
 }
 
+extern "C" int nav_mesh_poly_verts(const NavMesh *m, int index, float *verts, int max_verts) {
+    const dtNavMesh *mesh = m->mesh;
+    if (index < 0) return 0;
+    for (int i = 0; i < mesh->getMaxTiles(); i++) {
+        const dtMeshTile *t = mesh->getTile(i);
+        if (!t || !t->header) continue;
+        if (index >= t->header->polyCount) {
+            index -= t->header->polyCount;
+            continue;
+        }
+        const dtPoly *p = &t->polys[index];
+        int n = p->vertCount < max_verts ? p->vertCount : max_verts;
+        for (int k = 0; k < n; k++) memcpy(verts + k * 3, &t->verts[p->verts[k] * 3], 3 * sizeof(float));
+        return n;
+    }
+    return 0;
+}
+
 extern "C" NavQuery *nav_query_new(const NavMesh *m) {
     dtNavMeshQuery *q = dtAllocNavMeshQuery();
     NavQuery *out = (NavQuery *)dtAlloc(sizeof(NavQuery), DT_ALLOC_PERM);
