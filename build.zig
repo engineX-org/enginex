@@ -551,6 +551,18 @@ pub fn build(b: *std.Build) !void {
         test_hero3d.dependOn(&r.step);
         test_hero3d_nav.dependOn(&r.step);
     }
+    // Needs a window and a GPU.
+    const test_hero3d_editor_nav = b.step("test-hero3d-editor-nav", "Editor check of navigation on hero3d: bake, overlay, agent path (window and GPU)");
+    if (opt_editor) {
+        const r = b.addRunArtifact(hero3d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--editor", "--editor-nav-check" });
+        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_hero3d_editor_nav.dependOn(&r.step);
+    }
+
     const hero3d_nav_bake = b.step("hero3d-nav-bake", "Bake hero3d's level to examples/hero3d/assets/hero3d.navmesh");
     {
         const r = b.addRunArtifact(hero3d.exe);

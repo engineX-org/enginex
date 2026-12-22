@@ -25,6 +25,8 @@ const tabs = @import("tabs.zig");
 const viewport = @import("viewport.zig");
 const focus = @import("focus.zig");
 const graph_panel = @import("graph_panel.zig");
+const navigation = @import("navigation.zig");
+const cam3 = @import("cam3.zig");
 
 pub const Hook = struct {
     ctx: ?*anyopaque = null,
@@ -136,6 +138,20 @@ pub const Session = struct {
         if (!p.visible) return null;
         const k = ig.dpi();
         return .{ p.pos.x * k, p.pos.y * k, p.size.x * k, p.size.y * k };
+    }
+
+    pub fn setCamera3(s: Session, cam: cam3.Cam) void {
+        s.ed.cam3_move.finish(&s.ed.cam3);
+        s.ed.cam3 = cam;
+    }
+
+    /// With `out_dir` the file and its stamp go to `<out_dir>/<asset>` and the asset folder is not written.
+    pub fn bakeNavigation(s: Session, out_dir: ?[]const u8) void {
+        navigation.bakeAndReport(s.ed, .{ .out_dir = out_dir });
+    }
+
+    pub fn showNavigation(s: Session, on: bool) void {
+        s.ed.show_nav = on;
     }
 
     pub fn showSceneOverlays(s: Session, on: bool) void {

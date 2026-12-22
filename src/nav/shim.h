@@ -48,6 +48,11 @@ NavMesh *nav_mesh_load(const unsigned char *blob, int size, int *err);
 void nav_mesh_free(NavMesh *mesh);
 int nav_mesh_poly_count(const NavMesh *mesh);
 
+/* The outline of polygon `index` (0 to nav_mesh_poly_count - 1): its corners in order around the polygon,
+ * 3 floats each, up to `max_verts` (a polygon has at most 6). Returns how many were written; 0 for an
+ * index out of range. */
+int nav_mesh_poly_verts(const NavMesh *mesh, int index, float *verts, int max_verts);
+
 /* The mesh must outlive its queries. */
 NavQuery *nav_query_new(const NavMesh *mesh);
 void nav_query_free(NavQuery *query);

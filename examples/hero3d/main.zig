@@ -24,6 +24,7 @@
 //!   zig build hero3d -- --headless --anim-check          (a door tween and a light timeline: events on their ticks, the same numbers with 0 and all workers)
 //!   zig build hero3d -- --headless --animgraph-check     (an animation graph on the hero's model: states, weights, events, masked layer, hash across workers and a reload)
 //!   zig build hero3d -- --headless --nav-check           (the committed hero3d.navmesh is what a fresh bake of the level makes; the wolf reaches a hero behind a wall by its path where a straight chase cannot)
+//!   zig build hero3d -- --editor --editor-nav-check     (window and GPU: Bake navigation in the editor, sent to zig-out/nav_bake, writes the bytes of the committed hero3d.navmesh; the Scene view shows the mesh and the wolf's path, the Game view neither; `--editor-nav-shots=<dir>` keeps the pictures)
 //!   zig build hero3d-nav-bake                            (bakes the level to examples/hero3d/assets/hero3d.navmesh; `--headless --nav-bake[=<file>]` does the same)
 //!   zig build hero3d -- [--anim-lod-off] [--no-anim-rate] [--no-anim-share] [--no-anim-skip-hidden] [--anim-lod-hold] [--anim-budget=<n>]   (animation level of detail is on; these turn parts of it off or add a budget. The autopilot hashes do not change. The headless autopilot builds no frames, so skipping hidden entities skips nothing there)
 //!   zig build hero3d -- --headless --animlod-check        (a crowd of the hero: update rate LOD, budget, shared poses, hidden entities; no pop, same hashes with the features on)
@@ -140,6 +141,8 @@ const editor_aa_check = @import("editor_aa_check.zig");
 var editor_aa: editor_aa_check.Check = .{};
 const editor_taa_check = @import("editor_taa_check.zig");
 var editor_taa: editor_taa_check.Check = .{};
+const editor_nav_check = @import("editor_nav_check.zig");
+var editor_nav: editor_nav_check.Check = .{};
 const prof = e.profiler;
 const m = e.math;
 const r3d = e.r3d;
@@ -2024,7 +2027,10 @@ pub fn main(init_: std.process.Init) !void {
                 .new_entity_components = &.{"Transform3D"},
                 .grid = 1,
                 .asset_exists = e.fileio.assetExists,
-                .script = if (hasFlag(args, "editor-taa-check")) editor_taa.hook() else if (hasFlag(args, "editor-aa-check")) blk: {
+                .script = if (hasFlag(args, "editor-nav-check")) blk: {
+                    if (argValue(args, "editor-nav-shots")) |dir| editor_nav.dir = dir;
+                    break :blk editor_nav.hook();
+                } else if (hasFlag(args, "editor-taa-check")) editor_taa.hook() else if (hasFlag(args, "editor-aa-check")) blk: {
                     if (argValue(args, "editor-aa-focus")) |w| editor_aa.focus = if (std.mem.eql(u8, w, "Game")) "Game" else "Scene";
                     editor_aa.shot_dir = argValue(args, "editor-aa-shot");
                     break :blk editor_aa.hook();

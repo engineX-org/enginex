@@ -20,10 +20,11 @@ fn ms(from: u64) f64 {
     return stm.ms(stm.since(from));
 }
 
-fn bakeLevel(gpa: std.mem.Allocator, bake_ms: *f64) !nav.BakeResult {
+fn bakeLevel(gpa: std.mem.Allocator, bake_ms: *f64, stamp: *u64) !nav.BakeResult {
     const sim = try game.Sim.create(gpa, .{ .workers = 0, .wolf_nav = false });
     defer sim.destroy(gpa);
     sim.world.update(0);
+    stamp.* = nav.sourceHash(&sim.world).?;
     const t0 = stm.now();
     defer bake_ms.* = ms(t0);
     return nav.bakeWorld(&sim.world, game.Layer, gpa, null);
@@ -32,7 +33,8 @@ fn bakeLevel(gpa: std.mem.Allocator, bake_ms: *f64) !nav.BakeResult {
 pub fn bake(gpa: std.mem.Allocator, file: ?[]const u8) u8 {
     e.clock.ensure();
     var took: f64 = 0;
-    const baked = bakeLevel(gpa, &took) catch |err| {
+    var stamp: u64 = 0;
+    const baked = bakeLevel(gpa, &took, &stamp) catch |err| {
         std.debug.print("hero3d: cannot bake the level: {s}\n", .{@errorName(err)});
         return 1;
     };
@@ -41,6 +43,10 @@ pub fn bake(gpa: std.mem.Allocator, file: ?[]const u8) u8 {
     const path = if (file) |f| std.fmt.bufPrintSentinel(&buf, "{s}", .{f}, 0) catch return 1 else e.fileio.assetPath(&buf, asset);
     nav.save(path, baked.blob) catch |err| {
         std.debug.print("hero3d: cannot write {s}: {s}\n", .{ path, @errorName(err) });
+        return 1;
+    };
+    nav.saveStamp(path, stamp) catch |err| {
+        std.debug.print("hero3d: cannot write {s}{s}: {s}\n", .{ path, nav.stamp_ext, @errorName(err) });
         return 1;
     };
     std.debug.print("hero3d: baked {d} polygons, {d} bytes in {d:.1} ms to {s}\n", .{ baked.polygons, baked.blob.len, took, path });
@@ -120,7 +126,8 @@ pub fn run(gpa: std.mem.Allocator) u8 {
     var ok = true;
 
     var took: f64 = 0;
-    const fresh = bakeLevel(gpa, &took) catch |err| {
+    var stamp: u64 = 0;
+    const fresh = bakeLevel(gpa, &took, &stamp) catch |err| {
         std.debug.print("hero3d: nav check FAIL: cannot bake the level: {s}\n", .{@errorName(err)});
         return 1;
     };
@@ -131,6 +138,7 @@ pub fn run(gpa: std.mem.Allocator) u8 {
         failf(&ok, std.mem.eql(u8, committed, fresh.blob), "{s} is not what a fresh bake makes ({d} bytes against {d}); run `zig build hero3d-nav-bake`", .{ asset, committed.len, fresh.blob.len });
     } else failf(&ok, false, "{s} is missing; run `zig build hero3d-nav-bake`", .{asset});
     failf(&ok, fresh.polygons > 50, "the level has {d} polygons", .{fresh.polygons});
+    failf(&ok, nav.readStamp(asset) == stamp, "{s}{s} holds {?x}, the level's static colliders and bake settings give {x}; run `zig build hero3d-nav-bake`", .{ asset, nav.stamp_ext, nav.readStamp(asset), stamp });
 
     {
         const sim = game.Sim.create(gpa, .{ .workers = 0 }) catch |err| {
@@ -141,6 +149,7 @@ pub fn run(gpa: std.mem.Allocator) u8 {
         sim.world.update(0);
         sim.world.update(dt);
         failf(&ok, nav.ready(&sim.world), "the scene's NavMesh did not load {s}", .{asset});
+        failf(&ok, nav.loadedStamp(&sim.world) == nav.sourceHash(&sim.world), "the loaded mesh counts as stale in a freshly loaded level", .{});
         if (nav.ready(&sim.world)) {
             const wolf = game.byName(&sim.world, "wolf").?;
             const route = sim.world.get(game.Wolf, wolf).?.route;

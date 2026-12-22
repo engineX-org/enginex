@@ -46,6 +46,7 @@ const tabs = @import("tabs.zig");
 const check = @import("check.zig");
 const graph_panel = @import("graph_panel.zig");
 const anim_debug = @import("anim_debug.zig");
+const navigation = @import("navigation.zig");
 
 pub const Host = host.Host;
 pub const SceneRefs = host.SceneRefs;
@@ -205,6 +206,7 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
         }
     }
     tabs.applyRequests(e);
+    navigation.applyRequests(e);
     if (check.enabled()) check.step(e);
     runScript(e);
     runScript3(e);
@@ -393,11 +395,13 @@ fn mainMenu(e: *Editor) void {
             if (d.duplicateEntity(d.selected.?)) |n| e.scroll_hierarchy_to = n else |err| e.report("duplicate", err);
         }
         if (c.igMenuItemEx("Delete", "Del", false, d.editable() and d.selected != null)) e.report("delete", d.deleteEntity(d.selected.?));
+        navigation.menuItem(e);
         c.igEndMenu();
     }
     if (c.igBeginMenu("View")) {
         _ = c.igMenuItemBoolPtr("Grid", null, &e.show_grid, true);
         _ = c.igMenuItemBoolPtr("Outlines", null, &e.show_outlines, true);
+        if (debug.compiled and navigation.present(e)) _ = c.igMenuItemBoolPtr("Navigation mesh", null, &e.show_nav, true);
         if (c.igMenuItemEx("Frame selection", "F", false, d.selected != null)) viewport.frameSelected(e);
         c.igSeparator();
         if (c.igMenuItemEx("Reset layout", null, false, true)) e.reset_layout = true;
@@ -477,6 +481,11 @@ fn toolbar(e: *Editor) void {
         c.igSameLine();
         _ = c.igCheckbox("Debug", &debug.enabled);
         if (c.igIsItemHovered(0)) c.igSetTooltip("Debug shapes of the game and its modules (enginex.debug), in the Scene and Game views.");
+        if (navigation.present(e)) {
+            c.igSameLine();
+            _ = c.igCheckbox("Nav mesh", &e.show_nav);
+            if (c.igIsItemHovered(0)) c.igSetTooltip("The polygons of the navigation mesh, in the Scene view only. A selected NavAgent shows its path with or without it.");
+        }
     }
     contextControls(e);
     c.igSameLine();

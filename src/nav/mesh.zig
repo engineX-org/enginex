@@ -97,6 +97,16 @@ pub const Path = struct {
     }
 };
 
+pub const Polygon = struct {
+    pub const max_corners = 6;
+    corners: [max_corners]Vec3 = undefined,
+    len: u32 = 0,
+
+    pub fn slice(p: *const Polygon) []const Vec3 {
+        return p.corners[0..p.len];
+    }
+};
+
 /// A loaded navigation mesh, shared read-only by any number of threads. Make a `Query` per thread.
 pub const Mesh = struct {
     handle: *c.NavMesh,
@@ -114,6 +124,16 @@ pub const Mesh = struct {
 
     pub fn polygonCount(m: Mesh) u32 {
         return @intCast(c.nav_mesh_poly_count(m.handle));
+    }
+
+    /// Polygon `index` (below `polygonCount`), or null past the end.
+    pub fn polygon(m: Mesh, index: u32) ?Polygon {
+        var buf: [Polygon.max_corners * 3]f32 = undefined;
+        const n = c.nav_mesh_poly_verts(m.handle, @intCast(index), &buf, Polygon.max_corners);
+        if (n <= 0) return null;
+        var out: Polygon = .{ .len = @intCast(n) };
+        for (0..out.len) |i| out.corners[i] = Vec3.v(buf[i * 3], buf[i * 3 + 1], buf[i * 3 + 2]);
+        return out;
     }
 
     /// A query object for one thread. Free it before the mesh.

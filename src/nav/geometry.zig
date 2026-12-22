@@ -4,6 +4,9 @@ const m3 = @import("../math3d.zig");
 const tr = @import("../transform.zig");
 const p3 = @import("../physics3d/physics3d.zig");
 const det = @import("../math.zig").det;
+const model_collider = @import("../r3d/collider.zig");
+const r3d_comps = @import("../r3d/components.zig");
+const BakeSettings = @import("mesh.zig").BakeSettings;
 
 const Vec3 = m3.Vec3;
 const Quat = m3.Quat;
@@ -144,4 +147,97 @@ pub fn collectStatic(w: *ecs.World, comptime Layer: type, g: *Geometry) Geometry
             }
         }
     }
+}
+
+const Fnv = struct {
+    h: u64 = 0xcbf29ce484222325,
+
+    fn bytes(f: *Fnv, b: []const u8) void {
+        for (b) |x| {
+            f.h ^= x;
+            f.h *%= 0x100000001b3;
+        }
+    }
+
+    fn floats(f: *Fnv, v: []const f32) void {
+        f.bytes(std.mem.sliceAsBytes(v));
+    }
+
+    fn int(f: *Fnv, v: u32) void {
+        f.bytes(std.mem.asBytes(&v));
+    }
+
+    fn mixed(f: Fnv) u64 {
+        var x = f.h;
+        x ^= x >> 33;
+        x *%= 0xff51afd7ed558ccd;
+        x ^= x >> 33;
+        return x;
+    }
+};
+
+/// A number that changes when what a bake of `w` would read changes: the place, turn and shape of a
+/// static collider `collectStatic` takes, one added or removed, or a value of `settings`. It does not
+/// depend on the order of the entities, and a `ModelCollider(Layer)` counts by what it asks for (its
+/// model, mode, place and scale), so the number is the same before and after the collider system built
+/// it. Other components (a name, a renderer of an entity with its own collider, a trigger) do not
+/// change it; neither does new content in a model file of the same name.
+pub fn sourceHash(w: *ecs.World, comptime Layer: type, settings: BakeSettings) u64 {
+    const Collider = p3.Layers(Layer).Collider3D;
+    const Model = model_collider.ModelCollider(Layer);
+    const phys = w.resource(p3.Physics3D);
+    var sum: u64 = 0;
+
+    var mit = w.query(.{Model}).chunks();
+    while (mit.next()) |ch| {
+        for (ch.entities(), ch.slice(Model)) |ent, mc| {
+            if (mc.is_trigger) continue;
+            if (w.get(p3.Body3D, ent)) |b| {
+                if (b.kind != .static) continue;
+            }
+            const gt = tr.computeWorld3(w, ent) orelse continue;
+            const source = if (mc.source.len > 0) mc.source else if (w.get(r3d_comps.MeshRenderer, ent)) |mr| mr.mesh else "";
+            var f: Fnv = .{};
+            f.int(1);
+            f.floats(&.{ gt.pos.x, gt.pos.y, gt.pos.z, gt.rot.x, gt.rot.y, gt.rot.z, gt.rot.w, gt.scale.x, gt.scale.y, gt.scale.z });
+            f.int(@backingInt(mc.mode));
+            f.bytes(source);
+            sum +%= f.mixed();
+        }
+    }
+
+    var it = w.query(.{ p3.Body3D, Collider, ecs.Without(Model) }).chunks();
+    while (it.next()) |ch| {
+        for (ch.entities(), ch.slice(p3.Body3D), ch.slice(Collider)) |ent, body, col| {
+            if (body.kind != .static or col.is_trigger) continue;
+            const gt = tr.computeWorld3(w, ent) orelse continue;
+            const pos = gt.pos.add(gt.rot.rotate(col.offset));
+            var f: Fnv = .{};
+            f.int(2);
+            f.floats(&.{ pos.x, pos.y, pos.z, gt.rot.x, gt.rot.y, gt.rot.z, gt.rot.w });
+            f.int(@backingInt(std.meta.activeTag(col.shape)));
+            switch (col.shape) {
+                .box => |h| f.floats(&.{ h.x, h.y, h.z }),
+                .sphere => |r| f.floats(&.{r}),
+                .capsule => |c| f.floats(&.{ c.half_height, c.radius }),
+                .cylinder => |c| f.floats(&.{ c.half_height, c.radius }),
+                .convex_hull, .mesh => |id| {
+                    const p = phys orelse continue;
+                    if (id >= p.meshes.items.len) continue;
+                    const mesh = p.meshes.items[id];
+                    for (mesh.vertices) |v| f.floats(&.{ v.x, v.y, v.z });
+                    f.bytes(std.mem.sliceAsBytes(mesh.indices));
+                },
+            }
+            sum +%= f.mixed();
+        }
+    }
+
+    var f: Fnv = .{ .h = sum };
+    f.floats(&.{
+        settings.cell_size,    settings.cell_height,    settings.agent_radius,       settings.agent_height,
+        settings.max_climb,    settings.max_slope_deg,  settings.min_region_size,    settings.merge_region_size,
+        settings.edge_max_len, settings.edge_max_error, settings.detail_sample_dist, settings.detail_sample_error,
+    });
+    return f.mixed();
 }

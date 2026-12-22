@@ -35,6 +35,8 @@ const Field = reflect.Field;
 
 pub const Error = error{ InvalidData, FileNotFound, WriteFailed, OutOfMemory };
 
+pub const Root = enum { source, assets };
+
 /// A `Store` seen without its type, for the editor: the description of the struct, the live bytes of
 /// a file, and its canonical text.
 pub const DataSet = struct {
@@ -46,6 +48,9 @@ pub const DataSet = struct {
     fields: Field,
     /// False for a file the editor accepts and lists as an asset but does not open for editing.
     edit: bool = true,
+    /// Where the files are and what their paths are relative to: the game's source folder, or the
+    /// asset folder (`fileio.assetRoot`) for files the game reads with `fileio.readAsset`.
+    root: Root = .source,
     size: u32,
     ctx: *anyopaque,
     getFn: *const fn (ctx: *anyopaque, path: []const u8, diag: *Diag) Error![]u8,

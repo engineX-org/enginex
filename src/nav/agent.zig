@@ -4,6 +4,8 @@ const tr = @import("../transform.zig");
 const m3 = @import("../math3d.zig");
 const mesh = @import("mesh.zig");
 const world = @import("world.zig");
+const scene = @import("../scene/scene.zig");
+const draw = @import("draw.zig");
 
 const Vec3 = m3.Vec3;
 const gpa = std.heap.c_allocator;
@@ -41,6 +43,12 @@ pub const NavAgent = struct {
     rt: Runtime = .{},
 
     pub const scene_skip = .{ "active", "desired_velocity", "next_corner", "state", "rt" };
+
+    pub fn sceneNotes(a: *const NavAgent, w: *ecs.World, e: ecs.Entity, out: *scene.Notes) void {
+        _ = e;
+        if (a.active or draw.hasAuthoredTarget(w, a)) return;
+        out.add(true, "no target set, so no path preview", .{});
+    }
 
     pub const Runtime = struct {
         path: mesh.Path = .{},

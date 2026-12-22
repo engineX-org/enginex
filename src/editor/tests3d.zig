@@ -31,6 +31,9 @@ const context_mod = @import("context.zig");
 const console_mod = @import("console.zig");
 const tabs = @import("tabs.zig");
 const inspector = @import("inspector.zig");
+const navigation = @import("navigation.zig");
+const nav = @import("../nav/nav.zig");
+const r3d_collider = @import("../r3d/collider.zig");
 
 const alloc = std.testing.allocator;
 const Vec3 = m3.Vec3;
@@ -43,7 +46,18 @@ const Collider = p3.Layers(Layer).Collider3D;
 var reg_storage: scene.Registry = undefined;
 var reg_ready = false;
 
+var nav_game = false;
+var nav_reg_storage: scene.Registry = undefined;
+var nav_reg_ready = false;
+
 fn registry() *const scene.Registry {
+    if (nav_game) {
+        if (!nav_reg_ready) {
+            nav_reg_storage = scene.Registry.init(r3d_comps.scene_components ++ .{ tr.ChildOf, Collider, p3.Body3D, r3d_collider.ModelCollider(Layer) } ++ nav.components);
+            nav_reg_ready = true;
+        }
+        return &nav_reg_storage;
+    }
     if (!reg_ready) {
         reg_storage = scene.Registry.init(r3d_comps.scene_components ++ .{ tr.ChildOf, Collider });
         reg_ready = true;
@@ -190,6 +204,11 @@ const Game3 = struct {
         g.world = w;
         tr.install3D(g.world);
         r3d_render.install(g.world);
+        if (nav_game) {
+            r3d_collider.install(g.world, Layer);
+            nav.install(g.world);
+            nav.bakeFrom(g.world, Layer);
+        }
         const z = try scene.loader_dupeZ(alloc, text);
         defer alloc.free(z);
         var diag: scene.Diag = .{};
@@ -198,7 +217,7 @@ const Game3 = struct {
             return err;
         };
         // Models are resolved and world transforms computed by a tick, as the game's frames do.
-        g.world.update(0);
+        if (!nav_game) g.world.update(0);
     }
 
     fn destroy(g: *Game3) void {
@@ -1829,4 +1848,253 @@ test "editor: the Inspector lists the animation level of detail fields of an Ani
         try std.testing.expect(!std.mem.eql(u8, x.name, "lod"));
     }
     try std.testing.expect(seen_bias and seen_pin);
+}
+
+const nav_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "floor", .components = .{ .Transform3D = .{ .pos = .{ 0, -0.5, 0 } }, .Body3D = .{ .kind = .static }, .Collider3D = .{ .shape = .{ .box = .{ 10, 0.5, 10 } }, .layer = .world } } },
+    \\        .{ .id = 2, .name = "wall", .components = .{ .Transform3D = .{ .pos = .{ 0, 1, 0 } }, .Body3D = .{ .kind = .static }, .Collider3D = .{ .shape = .{ .box = .{ 0.3, 1, 4 } }, .layer = .world } } },
+    \\        .{ .id = 3, .name = "crate", .components = .{ .Transform3D = .{ .pos = .{ 5, 1, 6 }, .scale = .{ 2, 2, 2 } }, .MeshRenderer = .{ .mesh = "builtin:cube" }, .ModelCollider = .{ .mode = .box, .layer = .world } } },
+    \\        .{ .id = 4, .name = "walker", .components = .{ .Transform3D = .{ .pos = .{ -6, 0, 0 } }, .NavAgent = .{ .target = .{ 6, 0, 0 } } } },
+    \\        .{ .id = 5, .name = "lamp", .components = .{ .Transform3D = .{ .pos = .{ -5, 3, 0 } }, .PointLight = .{ .range = 5 } } },
+    \\        .{ .id = 6, .name = "navigation", .components = .{ .NavMesh = .{ .asset = "level.navmesh" } } },
+    \\        .{ .id = 7, .name = "idler", .components = .{ .Transform3D = .{ .pos = .{ -6, 0, 3 } }, .NavAgent = .{} } },
+    \\    },
+    \\}
+    \\
+;
+
+const nav_assets = ".zig-cache/editor_test3d_nav";
+
+fn navNotes(h: *Harness, buf: []u8, bad: *usize) []const u8 {
+    return notesOf(h, nav.NavMesh, 6, buf, bad);
+}
+
+fn notesOf(h: *Harness, comptime T: type, sid: u32, buf: []u8, bad: *usize) []const u8 {
+    const w = h.ed.doc.world();
+    const entry = h.ed.doc.reg.indexOf(T).?;
+    var notes: scene.Notes = .{};
+    navigation.sync(h.ed);
+    fields_mod.notesOf(&h.ed.doc.reg.entries[entry], w, h.ed.doc.entity(sid).?, &notes);
+    var n: usize = 0;
+    bad.* = 0;
+    for (notes.all()) |*row| {
+        const line = std.fmt.bufPrint(buf[n..], "{s}\n", .{row.message()}) catch break;
+        n += line.len;
+        if (!row.ok) bad.* += 1;
+    }
+    return buf[0..n];
+}
+
+fn navFrame(h: *Harness) [2]usize {
+    debug.frameDone();
+    h.frame();
+    const f = debug.collect();
+    return .{ f.of(.d3, true).len, f.of(.d3, false).len };
+}
+
+test "editor: Bake navigation writes the mesh a fresh bake of the scene makes and loads it; the Scene view shows it and the selected agent's path, and a moved wall marks it stale" {
+    if (!debug.compiled) return error.SkipZigTest;
+    nav_game = true;
+    defer nav_game = false;
+    var rb: [512]u8 = undefined;
+    const old_root = try std.fmt.bufPrint(&rb, "{s}", .{fileio.assetRoot()});
+    fileio.setAssetRoot(nav_assets);
+    defer fileio.setAssetRoot(old_root);
+    var pb: [256]u8 = undefined;
+    const file = fileio.assetPath(&pb, "level.navmesh");
+    fileio.makeParentDirs(file);
+    try std.testing.expect(fileio.writeFile(file, "not a mesh"));
+    try std.testing.expect(fileio.writeFile(nav_assets ++ "/level.navmesh.stamp", "old"));
+
+    var h = try Harness.init(nav_scene);
+    defer h.deinit();
+    const doc = &h.ed.doc;
+    var nb: [1024]u8 = undefined;
+    var bad: usize = 0;
+    try expectHas(navNotes(h, &nb, &bad), "missing or does not load");
+    try std.testing.expectEqual(@as(usize, 1), bad);
+    try std.testing.expect(!nav.ready(doc.world()));
+    try std.testing.expectEqual([2]usize{ 0, 0 }, navFrame(h));
+
+    const text_before = try doc.sceneBytes();
+    defer alloc.free(text_before);
+    const report = try navigation.bake(doc, .{});
+    const text_after = try doc.sceneBytes();
+    defer alloc.free(text_after);
+    try std.testing.expectEqualStrings(text_before, text_after);
+    try std.testing.expect(!doc.dirty and !doc.canUndo());
+    try std.testing.expectEqualStrings(file, report.path());
+
+    var fresh: Game3 = .{ .world = undefined, .prefabs = scene.Prefabs.init(alloc, registry(), h.game.ownSource()), .loaded = undefined };
+    try fresh.create(nav_scene);
+    defer {
+        fresh.destroy();
+        fresh.prefabs.deinit();
+    }
+    fresh.world.update(0);
+    const want = try nav.bakeWorld(fresh.world, Layer, alloc, null);
+    defer alloc.free(want.blob);
+    const written = fileio.readFile(file).?;
+    defer fileio.alloc.free(written);
+    try std.testing.expectEqualSlices(u8, want.blob, written);
+    try std.testing.expectEqual(want.polygons, report.polygons);
+    try std.testing.expectEqual(want.blob.len, report.bytes);
+    try std.testing.expectEqual(nav.sourceHash(fresh.world), nav.readStamp("level.navmesh"));
+    try std.testing.expectEqual(nav.sourceHash(fresh.world).?, report.stamp);
+
+    const mesh = nav.loadedMesh(doc.world()).?;
+    try std.testing.expectEqual(want.polygons, mesh.polygonCount());
+    var lb: [64]u8 = undefined;
+    const notes = navNotes(h, &nb, &bad);
+    try expectHas(notes, try std.fmt.bufPrint(&lb, "{d} polygons, {d} bytes", .{ want.polygons, want.blob.len }));
+    try expectHas(notes, "up to date");
+    try std.testing.expectEqual(@as(usize, 0), bad);
+
+    var edges: usize = 0;
+    for (0..mesh.polygonCount()) |i| edges += mesh.polygon(@intCast(i)).?.len;
+    try std.testing.expectEqual([2]usize{ 0, 0 }, navFrame(h));
+    h.ed.show_nav = true;
+    try std.testing.expectEqual([2]usize{ edges, 0 }, navFrame(h));
+
+    doc.select(4);
+    var path: nav.Path = .{};
+    try std.testing.expect(nav.previewPath(doc.world(), doc.entity(4).?, &path));
+    try std.testing.expect(path.len >= 3 and @abs(path.corners[1].z) > 4);
+    try std.testing.expectEqual([2]usize{ edges + path.len - 1 + 3 + 32, 0 }, navFrame(h));
+    h.ed.show_nav = false;
+    try std.testing.expectEqual([2]usize{ path.len - 1 + 3 + 32, 0 }, navFrame(h));
+    debug.frameDone();
+    h.frame();
+    const first = debug.collect().of(.d3, true)[0];
+    try expectVec(Vec3.v(-6, nav.draw.lift * 2, 0), Vec3.v(first.a[0], first.a[1], first.a[2]), 1e-5);
+    try std.testing.expectEqual(@as(u8, 1), first.scene_only);
+    doc.select(5);
+    try std.testing.expectEqual([2]usize{ 0, 0 }, navFrame(h));
+    doc.select(7);
+    try std.testing.expectEqual([2]usize{ 0, 0 }, navFrame(h));
+    try expectHas(notesOf(h, nav.NavAgent, 7, &nb, &bad), "no target set, so no path preview");
+    try std.testing.expectEqualStrings("", notesOf(h, nav.NavAgent, 4, &nb, &bad));
+
+    var t = h.local(5);
+    t.pos = Vec3.v(3, 3, 3);
+    try doc.setTransform3D(5, t, false, "move");
+    try doc.rename(2, "north wall");
+    try expectHas(navNotes(h, &nb, &bad), "up to date");
+    t = h.local(2);
+    t.pos = Vec3.v(0, 1, 1.5);
+    try doc.setTransform3D(2, t, false, "move");
+    try doc.closeEdit();
+    try expectHas(navNotes(h, &nb, &bad), "stale");
+    try std.testing.expectEqual(@as(usize, 1), bad);
+    try doc.undo();
+    try expectHas(navNotes(h, &nb, &bad), "up to date");
+    try doc.redo();
+    try expectHas(navNotes(h, &nb, &bad), "stale");
+
+    const again = try navigation.bake(doc, .{});
+    try expectHas(navNotes(h, &nb, &bad), "up to date");
+    const rewritten = fileio.readFile(file).?;
+    defer fileio.alloc.free(rewritten);
+    try std.testing.expect(!std.mem.eql(u8, written, rewritten));
+    try std.testing.expectEqual(rewritten.len, again.bytes);
+    try std.testing.expect(doc.canUndo());
+
+    try doc.play();
+    try std.testing.expectError(error.NotInEditMode, navigation.bake(doc, .{}));
+    const walker = doc.entity(4).?;
+    doc.world().get(nav.NavAgent, walker).?.setTarget(Vec3.v(6, 0, 0));
+    doc.world().update(1.0 / 60.0);
+    const agent = doc.world().get(nav.NavAgent, walker).?;
+    try std.testing.expect(agent.path().len >= 3);
+    doc.select(4);
+    try std.testing.expectEqual([2]usize{ agent.path().len - 1 + 3 + 32, 0 }, navFrame(h));
+    doc.stop();
+}
+
+test "editor: a bake says why it cannot run: no NavMesh, no file name, a game that never named its layers" {
+    nav_game = true;
+    defer nav_game = false;
+    var h = try Harness.init(scene_text);
+    defer h.deinit();
+    try std.testing.expectError(error.NoNavMesh, navigation.bake(&h.ed.doc, .{}));
+    const sid = try h.ed.doc.createEntity("navigation");
+    try h.ed.doc.addComponent(sid, "NavMesh");
+    try std.testing.expectError(error.NoAsset, navigation.bake(&h.ed.doc, .{}));
+    navigation.bakeAndReport(h.ed, .{});
+    try expectHas(console_mod.at(console_mod.len() - 1).slice(), "names no file");
+}
+
+test "editor: a .navmesh is a known file kind in the asset folder, listed for the picker and not opened for editing" {
+    nav_game = true;
+    defer nav_game = false;
+    var rb: [512]u8 = undefined;
+    const old_root = try std.fmt.bufPrint(&rb, "{s}", .{fileio.assetRoot()});
+    fileio.setAssetRoot(nav_assets);
+    defer fileio.setAssetRoot(old_root);
+    fileio.makeParentDirs(nav_assets ++ "/sub/x");
+    try std.testing.expect(fileio.writeFile(nav_assets ++ "/sub/cave.navmesh", "x"));
+    var h = try Harness.init(nav_scene);
+    defer h.deinit();
+    const set = h.ed.doc.dataSetFor("sub/cave.navmesh").?;
+    try std.testing.expect(!h.ed.doc.dataSets()[set].edit);
+    var listed: std.ArrayList([]u8) = .empty;
+    defer {
+        for (listed.items) |p| alloc.free(p);
+        listed.deinit(alloc);
+    }
+    h.ed.doc.listDataFiles(&listed);
+    var found = false;
+    for (listed.items) |p| found = found or std.mem.eql(u8, p, "sub/cave.navmesh");
+    try std.testing.expect(found);
+    const entry = h.ed.doc.reg.indexOf(nav.NavMesh).?;
+    const field = fields_mod.locate(&h.ed.doc.reg.entries[entry].fields, "asset").?;
+    try std.testing.expectEqual(scene.AssetKind.data, field.field.hint.asset.?);
+    try std.testing.expectEqualStrings(".navmesh", field.field.hint.ext.?);
+}
+
+test "editor: the stale note hashes the level once per change of the scene, not once per frame, and once for a whole Play" {
+    nav_game = true;
+    defer nav_game = false;
+    var rb: [512]u8 = undefined;
+    const old_root = try std.fmt.bufPrint(&rb, "{s}", .{fileio.assetRoot()});
+    fileio.setAssetRoot(nav_assets);
+    defer fileio.setAssetRoot(old_root);
+    var h = try Harness.init(nav_scene);
+    defer h.deinit();
+    const doc = &h.ed.doc;
+    _ = try navigation.bake(doc, .{});
+    h.inspector = true;
+    h.ed.show_nav = true;
+    doc.select(6);
+    h.frame();
+    var nb: [1024]u8 = undefined;
+    var bad: usize = 0;
+    try expectHas(navNotes(h, &nb, &bad), "up to date");
+    const runs = nav.sourceHashRuns(doc.world());
+    try std.testing.expect(runs >= 1);
+    for (0..30) |_| h.frame();
+    try std.testing.expectEqual(runs, nav.sourceHashRuns(doc.world()));
+
+    var t = h.local(2);
+    t.pos = Vec3.v(0, 1, 1.5);
+    try doc.setTransform3D(2, t, false, "move");
+    for (0..30) |_| h.frame();
+    try std.testing.expectEqual(runs + 1, nav.sourceHashRuns(doc.world()));
+    try expectHas(navNotes(h, &nb, &bad), "stale");
+    try doc.undo();
+    doc.select(6);
+    for (0..30) |_| h.frame();
+    try std.testing.expectEqual(runs + 2, nav.sourceHashRuns(doc.world()));
+    try expectHas(navNotes(h, &nb, &bad), "up to date");
+
+    try doc.play();
+    for (0..30) |_| {
+        doc.world().update(1.0 / 60.0);
+        h.frame();
+    }
+    try std.testing.expectEqual(@as(u32, 1), nav.sourceHashRuns(doc.world()));
+    doc.stop();
 }

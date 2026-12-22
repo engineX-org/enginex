@@ -155,6 +155,9 @@ pub const Editor = struct {
     grid: f32,
     show_grid: bool = true,
     show_outlines: bool = true,
+    show_nav: bool = false,
+    nav_bake_request: bool = false,
+    nav_revision: ?u32 = null,
     snap_always: bool = false,
 
     drag: ?Drag = null,

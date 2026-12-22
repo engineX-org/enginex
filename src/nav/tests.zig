@@ -4,6 +4,7 @@ const m3 = @import("../math3d.zig");
 const tr = @import("../transform.zig");
 const p3 = @import("../physics3d/physics3d.zig");
 const nav = @import("nav.zig");
+const debug = @import("../debug.zig");
 
 const Vec3 = m3.Vec3;
 const alloc = std.testing.allocator;
@@ -223,6 +224,165 @@ test "nav: baking a world takes its static colliders and nothing else" {
     try std.testing.expectEqual(nav.PathStatus.found, path.status);
     try std.testing.expect(path.len >= 3);
     try std.testing.expect(nav.nearestPoint(&w, Vec3.v(0, 3, 0.5)) != null);
+}
+
+test "nav: the polygons of a baked room are outlines on its floor that cover what an agent can reach" {
+    var g = nav.Geometry.init(alloc);
+    defer g.deinit();
+    try g.addBox(Vec3.v(0, -0.5, 0), no_rot, Vec3.v(10, 0.5, 10));
+    for ([_]Vec3{ Vec3.v(0, 2, -10.3), Vec3.v(0, 2, 10.3) }) |at| try g.addBox(at, no_rot, Vec3.v(10.6, 2, 0.3));
+    for ([_]Vec3{ Vec3.v(-10.3, 2, 0), Vec3.v(10.3, 2, 0) }) |at| try g.addBox(at, no_rot, Vec3.v(0.3, 2, 10.6));
+    const baked = try nav.bake(alloc, &g, settings);
+    defer alloc.free(baked.blob);
+    var mesh = try nav.Mesh.load(baked.blob);
+    defer mesh.deinit();
+
+    try std.testing.expect(baked.polygons > 0);
+    try std.testing.expectEqual(baked.polygons, mesh.polygonCount());
+    try std.testing.expect(mesh.polygon(mesh.polygonCount()) == null);
+    var area: f32 = 0;
+    for (0..mesh.polygonCount()) |i| {
+        const poly = mesh.polygon(@intCast(i)).?;
+        const cs = poly.slice();
+        try std.testing.expect(cs.len >= 3 and cs.len <= nav.Polygon.max_corners);
+        for (cs, 0..) |c, k| {
+            try std.testing.expect(c.y > -1e-3 and c.y < 2 * settings.cell_height + 1e-3);
+            try std.testing.expect(@abs(c.x) <= 10 - settings.agent_radius + settings.cell_size);
+            try std.testing.expect(@abs(c.z) <= 10 - settings.agent_radius + settings.cell_size);
+            const n = cs[(k + 1) % cs.len];
+            area += (c.z * n.x - c.x * n.z) * 0.5;
+        }
+    }
+    const reach = 20 - 2 * settings.agent_radius;
+    try std.testing.expectApproxEqRel(reach * reach, area, 0.03);
+}
+
+fn levelWorld(order: [3]u8, wall_x: f32) !ecs.World {
+    var w = try physicsWorld();
+    nav.install(&w);
+    nav.bakeFrom(&w, Layer);
+    for (order) |which| switch (which) {
+        0 => _ = staticBox(&w, Vec3.v(0, -0.5, 0), Vec3.v(10, 0.5, 10), .world),
+        1 => _ = staticBox(&w, Vec3.v(wall_x, 1, 0), Vec3.v(0.3, 1, 4), .world),
+        else => _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(4, 0.5, 4), .rot = m3.Quat.axisAngle(Vec3.up, 0.5) }, p3.Body3D{ .kind = .static }, Collider{ .shape = .{ .cylinder = .{ .half_height = 0.5, .radius = 1 } }, .layer = .world } }),
+    };
+    _ = w.spawn(.{nav.NavMesh{ .cell_size = 0.2 }});
+    return w;
+}
+
+test "nav: the source hash follows the static colliders and the bake settings, and nothing else" {
+    var w = try levelWorld(.{ 0, 1, 2 }, 0);
+    defer w.deinit();
+    const h0 = nav.sourceHash(&w).?;
+
+    var other_order = try levelWorld(.{ 2, 1, 0 }, 0);
+    defer other_order.deinit();
+    try std.testing.expectEqual(h0, nav.sourceHash(&other_order).?);
+    var moved_wall = try levelWorld(.{ 0, 1, 2 }, 0.5);
+    defer moved_wall.deinit();
+    try std.testing.expect(nav.sourceHash(&moved_wall).? != h0);
+
+    const zone = staticBox(&w, Vec3.v(5, 1, 5), Vec3.v(2, 1, 2), .trigger);
+    const crate = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(-5, 1, -5) }, p3.Body3D{}, Collider{ .shape = .{ .box = Vec3.v(1, 1, 1) }, .layer = .world } });
+    const walker = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(-6, 0, 0) }, nav.NavAgent{} });
+    try std.testing.expectEqual(h0, nav.sourceHash(&w).?);
+    w.get(tr.Transform3D, zone).?.pos = Vec3.v(1, 1, 1);
+    w.get(tr.Transform3D, crate).?.pos = Vec3.v(2, 1, 2);
+    w.get(tr.Transform3D, walker).?.pos = Vec3.v(3, 0, 3);
+    w.get(nav.NavAgent, walker).?.speed = 9;
+    try std.testing.expectEqual(h0, nav.sourceHash(&w).?);
+
+    const wall = staticBox(&w, Vec3.v(-3, 1, 6), Vec3.v(2, 1, 0.3), .world);
+    const with_wall = nav.sourceHash(&w).?;
+    try std.testing.expect(with_wall != h0);
+    w.get(tr.Transform3D, wall).?.pos = Vec3.v(-3, 1, 6.25);
+    const wall_moved = nav.sourceHash(&w).?;
+    try std.testing.expect(wall_moved != with_wall and wall_moved != h0);
+    w.get(tr.Transform3D, wall).?.pos = Vec3.v(-3, 1, 6);
+    w.get(Collider, wall).?.shape = .{ .box = Vec3.v(2, 1, 0.4) };
+    try std.testing.expect(nav.sourceHash(&w).? != with_wall);
+    w.destroy(wall);
+    try std.testing.expectEqual(h0, nav.sourceHash(&w).?);
+
+    nav.firstNavMesh(&w).?.agent_radius = 0.6;
+    try std.testing.expect(nav.sourceHash(&w).? != h0);
+}
+
+test "nav: the kept level hash is computed once, and again after the level is said to have changed" {
+    var w = try levelWorld(.{ 0, 1, 2 }, 0);
+    defer w.deinit();
+    const wall = staticBox(&w, Vec3.v(-3, 1, 6), Vec3.v(2, 1, 0.3), .world);
+    const first = nav.levelHash(&w).?;
+    for (0..10) |_| try std.testing.expectEqual(first, nav.levelHash(&w).?);
+    try std.testing.expectEqual(@as(u32, 1), nav.sourceHashRuns(&w));
+    w.get(tr.Transform3D, wall).?.pos = Vec3.v(-3, 1, 7);
+    try std.testing.expectEqual(first, nav.levelHash(&w).?);
+    nav.levelChanged(&w);
+    try std.testing.expect(nav.levelHash(&w).? != first);
+    try std.testing.expectEqual(nav.sourceHash(&w).?, nav.levelHash(&w).?);
+    try std.testing.expectEqual(@as(u32, 3), nav.sourceHashRuns(&w));
+}
+
+test "nav: a world told its layer type bakes what bakeWorld bakes, and one that was not says so" {
+    var w = try levelWorld(.{ 0, 1, 2 }, 0);
+    defer w.deinit();
+    const by_layer = try nav.bakeWorld(&w, Layer, alloc, null);
+    defer alloc.free(by_layer.blob);
+    const level = try nav.bakeLevel(&w, alloc);
+    defer alloc.free(level.blob);
+    try std.testing.expectEqualSlices(u8, by_layer.blob, level.blob);
+
+    var plain = try physicsWorld();
+    defer plain.deinit();
+    nav.install(&plain);
+    try std.testing.expectError(error.NoBakeSource, nav.bakeLevel(&plain, alloc));
+    try std.testing.expect(nav.sourceHash(&plain) == null);
+}
+
+test "nav: the mesh and an agent's path are drawn as debug shapes, the next corner marked" {
+    if (!debug.compiled) return error.SkipZigTest;
+    var w = try levelWorld(.{ 0, 1, 2 }, 0);
+    defer w.deinit();
+    const baked = try nav.bakeLevel(&w, alloc);
+    defer alloc.free(baked.blob);
+    try nav.setBlob(&w, baked.blob);
+    const mesh = nav.loadedMesh(&w).?;
+    var edges: usize = 0;
+    for (0..mesh.polygonCount()) |i| edges += mesh.polygon(@intCast(i)).?.len;
+
+    const d = debug.of(&w);
+    try std.testing.expectEqual(baked.polygons, nav.drawMesh(&w, d, .{}));
+    try std.testing.expectEqual(edges, debug.lines(&w, .d3).len);
+    debug.clear(&w);
+
+    const walker = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(-6, 0, 0) }, nav.NavAgent{ .target = Vec3.v(6, 0, 0) } });
+    var preview: nav.Path = .{};
+    try std.testing.expect(nav.previewPath(&w, walker, &preview));
+    try std.testing.expectEqual(nav.PathStatus.found, preview.status);
+    try std.testing.expect(preview.len >= 3);
+    try std.testing.expect(!w.get(nav.NavAgent, walker).?.active);
+    try std.testing.expect(nav.drawAgentPath(&w, d, walker, false) == null);
+    const marked = nav.drawAgentPath(&w, d, walker, true).?;
+    try std.testing.expectEqual(preview.corners[1], marked);
+    try std.testing.expect(@abs(marked.z) > 4);
+    try std.testing.expectEqual(@as(usize, preview.len - 1 + 3 + 32), debug.lines(&w, .d3).len);
+    debug.clear(&w);
+
+    w.get(nav.NavAgent, walker).?.setTarget(Vec3.v(6, 0, 0));
+    w.update(1.0 / 60.0);
+    const live = w.get(nav.NavAgent, walker).?;
+    try std.testing.expectEqual(live.next_corner, nav.drawAgentPath(&w, d, walker, false).?);
+    debug.clear(&w);
+    try std.testing.expect(nav.drawAgentPath(&w, d, w.spawn(.{tr.Transform3D{}}), true) == null);
+
+    const idler = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(-6, 0, 2) }, nav.NavAgent{} });
+    try std.testing.expect(!nav.hasAuthoredTarget(&w, w.get(nav.NavAgent, idler).?));
+    try std.testing.expect(!nav.previewPath(&w, idler, &preview));
+    try std.testing.expect(nav.drawAgentPath(&w, d, idler, true) == null);
+    try std.testing.expectEqual(@as(usize, 0), debug.lines(&w, .d3).len);
+    w.get(nav.NavAgent, idler).?.target_entity = walker;
+    try std.testing.expect(nav.previewPath(&w, idler, &preview));
+    try std.testing.expect(nav.drawAgentPath(&w, d, idler, true) != null);
 }
 
 const Sample = struct { pos: Vec3, vel: Vec3, corner: Vec3, state: nav.AgentState };

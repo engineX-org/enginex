@@ -1,0 +1,164 @@
+//! Editor check of navigation (`--editor --editor-nav-check`, needs a window and a GPU). Bake
+//! navigation in the editor, sent to a folder below the shots, writes the bytes of the committed
+//! hero3d.navmesh and of its stamp and leaves the mesh up to date; the Scene view draws the mesh and
+//! the selected wolf's path, in edit mode once the wolf has a target and while the game runs, and the
+//! Game view draws neither. No file that git tracks is written. `--editor-nav-shots=<dir>` keeps
+//! the pictures there.
+const std = @import("std");
+const e = @import("enginex");
+
+const nav = e.nav;
+const asset = "hero3d.navmesh";
+const navigation_id = 62;
+const wolf_id = 7;
+
+pub const Check = struct {
+    dir: []const u8 = "zig-out",
+    ok: bool = true,
+    rect: ?[4]f32 = null,
+
+    pub fn hook(self: *Check) e.editor.ScriptHook {
+        return .{ .ctx = self, .step = step };
+    }
+
+    fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
+        std.debug.print("hero3d: editor nav check FAIL: " ++ fmt ++ "\n", args);
+        self.ok = false;
+    }
+
+    fn shot(self: *Check, s: *e.editor.Session, comptime name: []const u8) void {
+        var buf: [600]u8 = undefined;
+        s.screenshot(std.fmt.bufPrint(&buf, "{s}/" ++ name, .{self.dir}) catch return);
+    }
+};
+
+fn step(ctx: ?*anyopaque, s: *e.editor.Session, frame: u32) void {
+    const self: *Check = @ptrCast(@alignCast(ctx.?));
+    switch (frame) {
+        20 => {
+            s.hideGraphPanel();
+            s.focusWindow("Scene");
+            s.showSceneOverlays(false);
+        },
+        60 => bake(self, s),
+        70 => {
+            s.select(navigation_id);
+            s.scrollInspectorTo("NavMesh");
+            s.setCamera3(.{ .eye = e.math3d.Vec3.v(0, 30, 26), .yaw = 0, .pitch = -0.86, .dist = 38 });
+        },
+        100 => self.shot(s, "editor_nav_mesh_off.png"),
+        105 => s.showNavigation(true),
+        135 => {
+            self.rect = s.sceneViewRect();
+            self.shot(s, "editor_nav_mesh.png");
+        },
+        140 => {
+            s.select(wolf_id);
+            s.scrollInspectorTo("NavAgent");
+            s.setCamera3(.{ .eye = e.math3d.Vec3.v(-1.5, 9, 7.5), .yaw = 0, .pitch = -0.9, .dist = 11 });
+        },
+        170 => self.shot(s, "editor_nav_no_target.png"),
+        172 => {
+            const w = s.doc().world();
+            if (s.doc().entity(wolf_id)) |wolf| {
+                if (w.get(nav.NavAgent, wolf)) |agent| agent.target = e.math3d.Vec3.v(2.5, 0, -6);
+            }
+        },
+        200 => self.shot(s, "editor_nav_path_edit.png"),
+        205 => s.focusWindow("Game"),
+        235 => self.shot(s, "editor_nav_game.png"),
+        237 => s.showNavigation(false),
+        267 => self.shot(s, "editor_nav_game_off.png"),
+        270 => {
+            s.focusWindow("Scene");
+            s.showNavigation(true);
+            s.report("play", s.doc().play());
+        },
+        330 => {
+            const w = s.doc().world();
+            const agent = if (s.doc().entity(wolf_id)) |wolf| w.get(nav.NavAgent, wolf) else null;
+            if (agent == null or agent.?.path().len < 2) self.fail("the wolf follows no path a second after Play", .{});
+            self.shot(s, "editor_nav_path_play.png");
+        },
+        335 => s.doc().stop(),
+        345 => e.app.requestQuit(evaluate(self)),
+        else => {},
+    }
+}
+
+fn bake(self: *Check, s: *e.editor.Session) void {
+    const w = s.doc().world();
+    const committed = e.fileio.readAsset(asset) orelse return self.fail("{s} is missing", .{asset});
+    defer e.fileio.alloc.free(committed);
+    const stamp = nav.readStamp(asset);
+    const text_before = s.doc().sceneBytes() catch return self.fail("no scene text", .{});
+    defer e.fileio.alloc.free(text_before);
+    if (nav.sourceHash(w) != stamp) self.fail("the editor's level hashes to {?x}, the committed stamp is {?x}", .{ nav.sourceHash(w), stamp });
+
+    var db: [600]u8 = undefined;
+    const out_dir = std.fmt.bufPrint(&db, "{s}/nav_bake", .{self.dir}) catch return;
+    s.bakeNavigation(out_dir);
+
+    var pb: [700]u8 = undefined;
+    const out_file = std.fmt.bufPrintSentinel(&pb, "{s}/{s}", .{ out_dir, asset }, 0) catch return;
+    const written = e.fileio.readFile(out_file) orelse return self.fail("the bake left no {s}", .{out_file});
+    defer e.fileio.alloc.free(written);
+    if (!std.mem.eql(u8, committed, written)) self.fail("the editor baked {d} bytes that are not the committed {d} bytes of {s}", .{ written.len, committed.len, asset });
+    var sb: [700]u8 = undefined;
+    const out_stamp = std.fmt.bufPrintSentinel(&sb, "{s}/{s}{s}", .{ out_dir, asset, nav.stamp_ext }, 0) catch return;
+    const stamp_text = e.fileio.readFile(out_stamp) orelse return self.fail("the bake left no {s}", .{out_stamp});
+    defer e.fileio.alloc.free(stamp_text);
+    const committed_stamp = e.fileio.readAsset(asset ++ nav.stamp_ext) orelse return self.fail("{s}{s} is missing", .{ asset, nav.stamp_ext });
+    defer e.fileio.alloc.free(committed_stamp);
+    if (!std.mem.eql(u8, committed_stamp, stamp_text)) self.fail("the editor's stamp is not the committed one: {s}", .{stamp_text});
+    const now = s.doc().world();
+    if (!nav.ready(now)) self.fail("no mesh is loaded after the bake", .{});
+    if (nav.loadedStamp(now) != nav.sourceHash(now)) self.fail("the mesh counts as stale right after the bake", .{});
+    const text_after = s.doc().sceneBytes() catch return self.fail("no scene text", .{});
+    defer e.fileio.alloc.free(text_after);
+    if (!std.mem.eql(u8, text_before, text_after)) self.fail("the bake changed the scene", .{});
+    if (s.doc().dirty) self.fail("the bake marked the scene as edited", .{});
+}
+
+fn compare(self: *Check, comptime a_name: []const u8, comptime b_name: []const u8) ?[2]usize {
+    var ab: [600]u8 = undefined;
+    var bb: [600]u8 = undefined;
+    const a = e.gfx.readImageFile(std.fmt.bufPrintSentinel(&ab, "{s}/" ++ a_name, .{self.dir}, 0) catch return null) orelse return null;
+    defer a.deinit();
+    const b = e.gfx.readImageFile(std.fmt.bufPrintSentinel(&bb, "{s}/" ++ b_name, .{self.dir}, 0) catch return null) orelse return null;
+    defer b.deinit();
+    const rect = self.rect orelse return null;
+    if (a.w != b.w or a.h != b.h) return null;
+    const x0: usize = @intFromFloat(@max(rect[0], 0));
+    const y0: usize = @intFromFloat(@max(rect[1], 0));
+    const x1: usize = @min(@as(usize, @intFromFloat(rect[0] + rect[2])), a.w);
+    const y1: usize = @min(@as(usize, @intFromFloat(rect[1] + rect[3])), a.h);
+    var changed: usize = 0;
+    var blue: usize = 0;
+    var y = y0;
+    while (y < y1) : (y += 1) {
+        var x = x0;
+        while (x < x1) : (x += 1) {
+            const o = (y * a.w + x) * 4;
+            var d: u8 = 0;
+            for (0..3) |k| d = @max(d, @as(u8, @intCast(@abs(@as(i16, a.px[o + k]) - @as(i16, b.px[o + k])))));
+            if (d <= 8) continue;
+            changed += 1;
+            if (b.px[o + 2] > 200 and b.px[o + 1] > 150 and b.px[o] < 120) blue += 1;
+        }
+    }
+    return .{ changed, blue };
+}
+
+fn evaluate(self: *Check) u8 {
+    const scene = compare(self, "editor_nav_mesh_off.png", "editor_nav_mesh.png") orelse {
+        std.debug.print("hero3d: editor nav check FAIL: cannot read the shots in {s} (a screenshot needs Metal, or a GL build)\n", .{self.dir});
+        return 1;
+    };
+    const game = compare(self, "editor_nav_game_off.png", "editor_nav_game.png") orelse return 1;
+    std.debug.print("hero3d: editor nav check: the mesh changed {d} pixels of the Scene view ({d} in its colour) and {d} of the Game view\n", .{ scene[0], scene[1], game[0] });
+    if (scene[1] < 2000) self.fail("the Scene view shows only {d} pixels of the mesh", .{scene[1]});
+    if (game[1] > 0 or game[0] * 20 > scene[0]) self.fail("the Game view changed with the navigation overlay ({d} pixels)", .{game[0]});
+    if (self.ok) std.debug.print("hero3d: editor nav check ok\n", .{});
+    return if (self.ok) 0 else 1;
+}
