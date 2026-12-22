@@ -55,6 +55,7 @@ const p3 = @import("../physics3d/physics3d.zig");
 const anim = @import("anim.zig");
 const anim_graph = @import("anim_graph.zig");
 const anim_lod = @import("anim_lod.zig");
+const attach = @import("attach.zig");
 const assets = @import("assets.zig");
 const model_mod = @import("model.zig");
 const MeshRenderer = @import("components.zig").MeshRenderer;
@@ -437,6 +438,21 @@ fn physicsReady(w: *ecs.World) bool {
     return w.resource(p3.Physics3D) != null;
 }
 
+fn footRay(c: Constraint, foot_w: Vec3) [2]Vec3 {
+    return .{ foot_w.add(Vec3.up.scale(c.ray_up)), foot_w.sub(Vec3.up.scale(@max(c.ray_down, 0.01))) };
+}
+
+fn groundHit(w: *ecs.World, e: Entity, ray: [2]Vec3) ?p3.Hit {
+    if (!physicsReady(w)) return null;
+    const mask = if (w.resource(Ground)) |g| g.mask else p3.LayerMask.everything;
+    const hit = p3.raycast(w, ray[0], ray[1], mask, .{ .ignore = e }) orelse return null;
+    return if (hit.fraction > 1e-4) hit else null;
+}
+
+fn groundDelta(gt: GlobalTransform3D, up_m: Vec3, point: Vec3) f32 {
+    return std.math.clamp(toModel(gt, point).dot(up_m), -0.6, 0.6);
+}
+
 /// Fills the plan of every entity that has an `IkRig`, in query order, in one serial pass. Call it once per tick before the poses are
 /// evaluated.
 pub fn gather(w: *ecs.World, dt: f32) void {
@@ -590,16 +606,9 @@ fn footStep(s: *Walk, c: Constraint, slot: *Slot, cw: f32, drop: *f32, drop_weig
     const height = foot_m.dot(up_m);
     var want_delta: f32 = 0;
     var want_normal = Vec3.up;
-    const from = foot_w.add(Vec3.up.scale(c.ray_up));
-    const to = foot_w.sub(Vec3.up.scale(@max(c.ray_down, 0.01)));
-    if (physicsReady(s.w)) {
-        const mask = if (s.w.resource(Ground)) |g| g.mask else p3.LayerMask.everything;
-        if (p3.raycast(s.w, from, to, mask, .{ .ignore = s.e })) |hit| {
-            if (hit.fraction > 1e-4) {
-                want_delta = std.math.clamp(toModel(gt, hit.point).dot(up_m), -0.6, 0.6);
-                want_normal = hit.normal.normalized();
-            }
-        }
+    if (groundHit(s.w, s.e, footRay(c, foot_w))) |hit| {
+        want_delta = groundDelta(gt, up_m, hit.point);
+        want_normal = hit.normal.normalized();
     }
     const tau = s.rig.ground_smooth;
     if (!slot.has_ground or s.snap) {
@@ -633,4 +642,125 @@ fn footStep(s: *Walk, c: Constraint, slot: *Slot, cw: f32, drop: *f32, drop_weig
         step = step.withTip(.target, tilt.mul(world_rot).normalized());
     }
     return step;
+}
+
+/// One constraint of an `IkRig` in world space, for code that draws it.
+pub const Probe = struct {
+    kind: Kind,
+    /// The rig's weight times the constraint's. 0 when the constraint does not run.
+    weight: f32,
+    n: u8,
+    /// The first `n` are the chain where the skin shows it, parent first: the palette of the frame, or the bind pose
+    /// before the entity has one. A `twist` lists its twist joints.
+    joints: [ikm.max_chain]Vec3 = @splat(.{}),
+    /// The point the solver reaches for. A `foot` has one only while its ray hits.
+    target: ?Vec3 = null,
+    /// `two_bone` and `chain`, when the constraint uses a pole.
+    pole: ?Vec3 = null,
+    /// `look_at`: the unit direction of the aim axis in the animation's pose. The aim stays within `max_angle` radians of it.
+    aim: Vec3 = .{ .z = 1 },
+    max_angle: f32 = 0,
+    /// `chain`: the unit direction of the bone from joint i to joint i + 1 with joint i as the animation had it. The bone stays
+    /// within `limit` radians of it. One entry for each joint but the last.
+    limit_axes: [ikm.max_chain]Vec3 = @splat(.{ .y = 1 }),
+    limit: f32 = 0,
+    /// `foot`: the ends of the ray, and where it hits with the unit normal there.
+    ray: ?[2]Vec3 = null,
+    hit: ?Vec3 = null,
+    normal: Vec3 = Vec3.up,
+};
+
+fn chainOf(md: *const Model, sk: *const pose_mod.Skeleton, c: Constraint, buf: *[max_names]u16) ?[]u16 {
+    var names: [max_names][]const u8 = undefined;
+    const list = namesOf(c, &names);
+    if (list.len == 0 or (c.kind == .chain and list.len < 2)) return null;
+    var prev: ?usize = null;
+    for (list, 0..) |name, k| {
+        const j = jointIndex(md, name) orelse return null;
+        if (prev) |p| if (needsChain(c.kind) and sk.parent[j] != @as(i16, @intCast(p))) return null;
+        prev = j;
+        buf[k] = @intCast(j);
+    }
+    return buf[0..list.len];
+}
+
+fn parentRot(sk: *const pose_mod.Skeleton, pose: pose_mod.Pose, joint: u16) Quat {
+    const p = sk.parent[joint];
+    return if (p < 0) Quat.identity else ikm.rotationOf(sk.jointWorld(pose, @intCast(p)));
+}
+
+/// Constraint `index` of the `IkRig` of `e` as it stands now. It casts the foot ray again and writes nothing, so it works
+/// on a world that does not tick. `smoothed` gives the target, the pole and the ground height with the lag the last
+/// `gather` left them with (`smooth`, `ground_smooth`). Pass it for a world that ticks. Without it they are where they
+/// are now. Null when the constraint does not resolve: the entity has no `Animator` or no loaded skinned model, or the
+/// model lacks a joint or has the joints out of order.
+pub fn probe(w: *ecs.World, e: Entity, index: usize, smoothed: bool) ?Probe {
+    const rig = w.get(IkRig, e) orelse return null;
+    if (index >= @min(rig.constraints.len, max_constraints)) return null;
+    const c = rig.constraints[index];
+    const mr = w.get(MeshRenderer, e) orelse return null;
+    const an = w.get(Animator, e) orelse return null;
+    if (mr.rt.asset == assets.invalid) return null;
+    const md = &assets.get(mr.rt.asset).model;
+    const sk = if (md.skeleton) |*s| s else return null;
+    var buf: [max_names]u16 = undefined;
+    const all = chainOf(md, sk, c, &buf) orelse return null;
+    const chain = if (c.kind == .twist) all[1..] else all;
+    if (chain.len == 0) return null;
+    const gt = globalOf(w, e) orelse GlobalTransform3D.of(.{});
+    var arena: pose_mod.PoseArena = undefined;
+    arena.reset();
+    const pose = animatedPose(w, e, an, md, &arena) orelse return null;
+    const slot: ?*const Slot = if (smoothed and rig.rt.state == .ok and rig.rt.slots[index].ok) &rig.rt.slots[index] else null;
+    var out: Probe = .{
+        .kind = c.kind,
+        .weight = std.math.clamp(c.weight, 0, 1) * std.math.clamp(rig.weight, 0, 1),
+        .n = @intCast(chain.len),
+        .max_angle = rad(c.max_angle_deg),
+        .limit = rad(c.limit_deg),
+    };
+    const last = chain[chain.len - 1];
+    switch (c.kind) {
+        .two_bone, .look_at, .chain => {
+            out.target = if (slot != null and slot.?.has_target) v3(slot.?.target) else pointOf(w, c.target, c.target_pos);
+            if (c.kind != .look_at and (c.use_pole or !c.pole.isNull())) {
+                out.pole = if (slot != null and slot.?.has_pole) v3(slot.?.pole) else pointOf(w, c.pole, c.pole_pos);
+            }
+        },
+        .foot => {
+            const foot_m = ikm.positionOf(sk.jointWorld(pose, last));
+            const up_m = gt.rot.conjugate().rotate(Vec3.up).normalized();
+            const ray = footRay(c, toWorld(gt, foot_m));
+            out.ray = ray;
+            if (groundHit(w, e, ray)) |hit| {
+                out.hit = hit.point;
+                out.normal = hit.normal.normalized();
+                const delta = if (slot != null and slot.?.has_ground) slot.?.delta else groundDelta(gt, up_m, hit.point);
+                out.target = toWorld(gt, foot_m.add(up_m.scale(delta)));
+            }
+        },
+        .twist => {},
+    }
+    if (c.kind == .look_at) {
+        const axis = c.aim_axis.normalized();
+        out.aim = gt.rot.rotate(ikm.rotationOf(sk.jointWorld(pose, last)).rotate(axis)).normalized();
+    }
+    var local: [ikm.max_chain]Vec3 = undefined;
+    const bones = if (c.kind == .chain) chain.len - 1 else 0;
+    for (0..bones) |i| {
+        const d = ikm.positionOf(sk.jointWorld(pose, chain[i + 1])).sub(ikm.positionOf(sk.jointWorld(pose, chain[i])));
+        local[i] = parentRot(sk, pose, chain[i]).conjugate().rotate(d);
+    }
+    if (planOf(rig)) |plan| ikm.apply(sk, pose, plan);
+    const palette = anim.palettes.current(an);
+    for (chain, 0..) |j, i| {
+        const bind = attach.invertRows(sk.inverse_bind[j]);
+        const shown = if (palette) |rows| (if (j < rows.len) pose_mod.mulRows(f32, rows[j], bind) else bind) else bind;
+        out.joints[i] = toWorld(gt, ikm.positionOf(shown));
+    }
+    for (0..bones) |i| {
+        const d = gt.rot.rotate(parentRot(sk, pose, chain[i]).rotate(local[i])).normalized();
+        if (d.lengthSq() > 0.5) out.limit_axes[i] = d;
+    }
+    return out;
 }

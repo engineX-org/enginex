@@ -477,3 +477,71 @@ test "ik: look-at and chain constraints on a character keep every joint inside i
         try std.testing.expect(localTurn(&w, hero, plain, n) <= std.math.degreesToRadians(30) + 0.01);
     }
 }
+
+test "ik: probe gives a constraint's chain, target, pole and foot ray in world space and leaves the rig as it was" {
+    var env = Env.begin();
+    defer env.end();
+    var w = try newWorld(0, true);
+    defer w.deinit();
+    defer anim_lod.deinit();
+    floor(&w);
+    const at = Vec3.v(3, 0.1, -2);
+    const plain = spawnChar(&w, at.add(Vec3.v(8, 0, 0)), facing_x, "Idle_Loop", null);
+    const hand0 = reachTarget(&w, plain, "hand_r").sub(Vec3.v(8, 0, 0));
+    const anchor = w.spawn(.{ tr.Transform3D{ .pos = hand0.add(Vec3.v(0.05, 0.1, 0.05)), .rot = facing_x, .scale = .{ .x = 2, .y = 2, .z = 2 } }, tr.PrevTransform3D{} });
+    const cs = [_]ik.Constraint{
+        .{ .kind = .foot, .root = "thigh_l", .mid = "calf_l", .tip = "foot_l" },
+        .{ .kind = .two_bone, .root = "upperarm_r", .mid = "lowerarm_r", .tip = "hand_r", .soft = 0, .target = anchor, .target_pos = .{ .x = 0.02 }, .use_pole = true, .pole = anchor, .pole_pos = .{ .y = -0.3 } },
+        .{ .kind = .look_at, .joints = &.{ "spine_03", "neck_01", "Head" }, .target_pos = .{ .x = 4, .y = 1.6, .z = 3 }, .max_angle_deg = 50, .weight = 0 },
+        .{ .kind = .chain, .joints = &.{ "clavicle_l", "upperarm_l", "lowerarm_l", "hand_l" }, .target_pos = .{ .x = 3, .y = 1.2, .z = -2.6 }, .limit_deg = 30 },
+        .{ .kind = .two_bone, .root = "upperarm_r", .mid = "lowerarm_r", .tip = "no_such_joint" },
+    };
+    const hero = spawnChar(&w, at, facing_x, "Idle_Loop", .{ .hips = "pelvis", .constraints = &cs });
+    run(&w, 10);
+    const rig = w.get(ik.IkRig, hero).?;
+    const plan_before = rig.rt.plan;
+    const slots_before = rig.rt.slots;
+
+    const foot = ik.probe(&w, hero, 0, true).?;
+    const foot_logic = attach.jointWorldLogic(&w, hero, "foot_l").?.pos;
+    try std.testing.expect(foot.ray.?[0].sub(foot_logic.add(Vec3.v(0, 0.4, 0))).length() < 1e-3);
+    try std.testing.expect(foot.ray.?[1].sub(foot_logic.sub(Vec3.v(0, 0.8, 0))).length() < 1e-3);
+    try std.testing.expect(@abs(foot.hit.?.y) < 1e-3);
+    try std.testing.expect(foot.hit.?.sub(Vec3.v(foot_logic.x, 0, foot_logic.z)).length() < 1e-3);
+    try std.testing.expect(foot.normal.sub(Vec3.up).length() < 1e-3);
+    try std.testing.expect(foot.target.?.y < foot_logic.y - 0.05);
+    try std.testing.expect(foot.joints[2].sub(jointWorld(&w, hero, "foot_l")).length() < 2e-3);
+
+    const arm = ik.probe(&w, hero, 1, true).?;
+    const g = w.get(tr.GlobalTransform3D, anchor).?.*;
+    const want_target = g.pos.add(g.rot.rotate(Vec3.v(0.04, 0, 0)));
+    try std.testing.expect(arm.target.?.sub(want_target).length() < 1e-4);
+    try std.testing.expect(ik.probe(&w, hero, 1, false).?.target.?.sub(want_target).length() < 1e-4);
+    try std.testing.expect(arm.pole.?.sub(g.pos.add(Vec3.v(0, -0.6, 0))).length() < 1e-4);
+    try std.testing.expectEqual(@as(u8, 3), arm.n);
+    try std.testing.expect(arm.joints[2].sub(want_target).length() < 0.01);
+    try std.testing.expect(arm.joints[2].sub(jointWorld(&w, hero, "hand_r")).length() < 2e-3);
+    try std.testing.expectEqual(@as(f32, 1), arm.weight);
+
+    const look = ik.probe(&w, hero, 2, false).?;
+    try std.testing.expectEqual(@as(f32, 0), look.weight);
+    try std.testing.expect(look.target.?.sub(Vec3.v(4, 1.6, 3)).length() < 1e-5);
+    try std.testing.expect(look.pole == null);
+    const head = attach.jointWorldLogic(&w, hero, "Head").?;
+    try std.testing.expect(look.aim.sub(head.rot.rotate(.{ .z = 1 })).length() < 1e-3);
+    try std.testing.expect(@abs(look.max_angle - std.math.degreesToRadians(50.0)) < 1e-5);
+
+    const chain = ik.probe(&w, hero, 3, false).?;
+    try std.testing.expectEqual(@as(u8, 4), chain.n);
+    for (0..3) |i| {
+        const bone = chain.joints[i + 1].sub(chain.joints[i]).normalized();
+        const turn = std.math.acos(std.math.clamp(bone.dot(chain.limit_axes[i]), -1, 1));
+        try std.testing.expect(turn <= chain.limit + 0.01);
+    }
+
+    try std.testing.expect(ik.probe(&w, hero, 4, false) == null);
+    try std.testing.expect(ik.probe(&w, hero, 5, false) == null);
+    try std.testing.expect(ik.probe(&w, plain, 0, false) == null);
+    try std.testing.expect(rig.rt.plan.same(&plan_before));
+    try std.testing.expectEqualSlices(u8, std.mem.asBytes(&slots_before), std.mem.asBytes(&rig.rt.slots));
+}

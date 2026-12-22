@@ -21,6 +21,7 @@ const view3d = @import("view3d.zig");
 const navigation = @import("navigation.zig");
 const joint_view = @import("joint_view.zig");
 const steering_overlay = @import("steering_overlay.zig");
+const ik_overlay = @import("ik_overlay.zig");
 
 const Vec2 = m.Vec2;
 const Editor = state.Editor;
@@ -59,6 +60,7 @@ pub fn sceneView(ed: *Editor) void {
     navigation.overlay(ed);
     joint_view.overlay(ed);
     steering_overlay.overlay(ed);
+    ik_overlay.overlay(ed);
     if (profile.has3d and ed.is3d) return view3d.draw(ed, pos, avail);
     if (!ed.cam_placed) {
         ed.cam_placed = true;

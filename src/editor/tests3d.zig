@@ -33,6 +33,7 @@ const console_mod = @import("console.zig");
 const tabs = @import("tabs.zig");
 const inspector = @import("inspector.zig");
 const navigation = @import("navigation.zig");
+const ik_overlay = @import("ik_overlay.zig");
 const steering = @import("../steering/steering.zig");
 const nav = @import("../nav/nav.zig");
 const r3d_collider = @import("../r3d/collider.zig");
@@ -2317,4 +2318,119 @@ test "editor: the Inspector lists the clips an entity can play with its librarie
     const en2 = &again.ed.doc.reg.entries[again.ed.doc.reg.indexOf(r3d_comps.Animator).?];
     en2.choices.?(again.ed.doc.world(), again.ed.doc.entity(1).?, "clip", .{ .ctx = &reloaded, .add = ClipNames.add });
     try std.testing.expectEqual(@as(usize, 3), reloaded.n);
+}
+
+const ik_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "hero", .components = .{
+    \\            .Transform3D = .{ .pos = .{ 2, 0.5, -1 }, .rot = .{ 0, 0.70710677, 0, 0.70710677 }, .scale = .{ 1.5, 1.5, 1.5 } },
+    \\            .MeshRenderer = .{ .mesh = "character.glb" },
+    \\            .Animator = .{ .clip = "Idle_Loop", .libraries = .{"character_clips.glb"} },
+    \\            .IkRig = .{ .hips = "pelvis", .constraints = .{
+    \\                .{ .kind = .foot, .root = "thigh_l", .mid = "calf_l", .tip = "foot_l" },
+    \\                .{ .kind = .foot, .weight = 0, .root = "thigh_r", .mid = "calf_r", .tip = "foot_r" },
+    \\                .{ .kind = .look_at, .joints = .{ "spine_03", "neck_01", "Head" }, .target = 2, .target_pos = .{ 0.5, 0.2, 0 }, .max_angle_deg = 60 },
+    \\                .{ .kind = .two_bone, .root = "upperarm_r", .mid = "lowerarm_r", .tip = "hand_r", .target_pos = .{ 2.4, 1.9, -1.6 }, .use_pole = true, .pole = 2, .pole_pos = .{ 0, -0.6, 0.4 } },
+    \\            } },
+    \\        } },
+    \\        .{ .id = 2, .name = "gaze", .components = .{ .Transform3D = .{ .pos = .{ 4, 2.6, -1.5 }, .rot = .{ 0, 0, 0.38268343, 0.92387953 }, .scale = .{ 2, 2, 2 } } } },
+    \\        .{ .id = 3, .name = "other", .components = .{ .Transform3D = .{ .pos = .{ -3, 0, 0 } }, .MeshRenderer = .{ .mesh = "builtin:cube" } } },
+    \\    },
+    \\}
+    \\
+;
+
+fn lineColor(col: @import("../math.zig").Color, k: f32) [4]u8 {
+    const v = [4]f32{ col.r * k, col.g * k, col.b * k, k };
+    var out: [4]u8 = undefined;
+    for (v, &out) |x, *o| o.* = @intFromFloat(@round(x * 255));
+    return out;
+}
+
+fn ends(ln: debug.Line) [2]Vec3 {
+    return .{ Vec3.v(ln.a[0], ln.a[1], ln.a[2]), Vec3.v(ln.b[0], ln.b[1], ln.b[2]) };
+}
+
+fn crossedAt(lines: []const debug.Line, p: Vec3, col: [4]u8) usize {
+    var n: usize = 0;
+    for (lines) |ln| {
+        const e = ends(ln);
+        if (std.mem.eql(u8, &ln.color, &col) and e[0].add(e[1]).scale(0.5).approx(p, 1e-3)) n += 1;
+    }
+    return n;
+}
+
+fn startsAt(lines: []const debug.Line, p: Vec3, col: [4]u8) ?debug.Line {
+    for (lines) |ln| if (std.mem.eql(u8, &ln.color, &col) and ends(ln)[0].approx(p, 1e-3)) return ln;
+    return null;
+}
+
+test "editor: the selected entity's IkRig shows each target, pole, chain, the look-at cone and the foot rays in the Scene view, dimmed at weight 0, and nothing when another entity is selected" {
+    if (!debug.compiled) return error.SkipZigTest;
+    var rb: [512]u8 = undefined;
+    const old_root = try std.fmt.bufPrint(&rb, "{s}", .{fileio.assetRoot()});
+    fileio.setAssetRoot("examples/anim3d/assets");
+    defer fileio.setAssetRoot(old_root);
+    var h = try Harness.init(ik_scene);
+    defer h.deinit();
+    const doc = &h.ed.doc;
+    const w = doc.world();
+    const hero = doc.entity(1).?;
+
+    try std.testing.expectEqual(@as(usize, 0), sceneLines(h).len);
+    doc.select(1);
+    for (0..3) |_| h.frame();
+    const drawn = sceneLines(h);
+    try std.testing.expect(drawn.len > 100);
+    for (drawn) |ln| {
+        try std.testing.expectEqual(@as(u8, 1), ln.scene_only);
+        try std.testing.expectEqual(@as(u8, 0), ln.depth);
+    }
+
+    const gaze = tr.computeWorld3(w, doc.entity(2).?).?;
+    const target = (tr.Transform3D{ .pos = Vec3.v(0.5, 0.2, 0) }).under(gaze).pos;
+    try std.testing.expect(target.sub(Vec3.v(4, 2.6, -1.5)).length() > 0.5);
+    try std.testing.expectEqual(@as(usize, 3), crossedAt(drawn, target, lineColor(ik_overlay.col_target, 1)));
+    try std.testing.expectEqual(@as(usize, 3), crossedAt(drawn, Vec3.v(2.4, 1.9, -1.6), lineColor(ik_overlay.col_target, 1)));
+    const pole = (tr.Transform3D{ .pos = Vec3.v(0, -0.6, 0.4) }).under(gaze).pos;
+    try std.testing.expectEqual(@as(usize, 3), crossedAt(drawn, pole, lineColor(ik_overlay.col_pole, 1)));
+
+    const foot_l = r3d_attach.jointWorldLogic(w, hero, "foot_l").?.pos;
+    const foot_r = r3d_attach.jointWorldLogic(w, hero, "foot_r").?.pos;
+    try std.testing.expect(foot_l.sub(Vec3.v(2, 0.5, -1)).length() < 1.0);
+    const ray = startsAt(drawn, foot_l.add(Vec3.v(0, 0.4, 0)), lineColor(ik_overlay.col_ray, 1)) orelse return error.TestExpectedEqual;
+    try std.testing.expect(ends(ray)[1].approx(foot_l.sub(Vec3.v(0, 0.8, 0)), 1e-3));
+    try std.testing.expectEqual(@as(usize, 3), crossedAt(drawn, foot_l, lineColor(ik_overlay.col_chain, 1)));
+    try std.testing.expect(startsAt(drawn, foot_r.add(Vec3.v(0, 0.4, 0)), lineColor(ik_overlay.col_ray, ik_overlay.weight0_tint)) != null);
+    try std.testing.expect(startsAt(drawn, foot_r.add(Vec3.v(0, 0.4, 0)), lineColor(ik_overlay.col_ray, 1)) == null);
+    try std.testing.expectEqual(@as(usize, 3), crossedAt(drawn, foot_r, lineColor(ik_overlay.col_chain, ik_overlay.weight0_tint)));
+
+    const head = r3d_attach.jointWorldLogic(w, hero, "Head").?;
+    const aim = head.rot.rotate(.{ .z = 1 });
+    var cone_lines: usize = 0;
+    var sides: usize = 0;
+    var apex: ?Vec3 = null;
+    for (drawn) |ln| {
+        if (!std.mem.eql(u8, &ln.color, &lineColor(ik_overlay.col_limit, 1))) continue;
+        cone_lines += 1;
+        const e = ends(ln);
+        const side = e[1].sub(e[0]);
+        if (@abs(side.length() - ik_overlay.cone_length) > 1e-3) continue;
+        if (apex) |a| try std.testing.expect(a.approx(e[0], 1e-4));
+        apex = e[0];
+        sides += 1;
+        try expectNear(std.math.degreesToRadians(60.0), std.math.acos(side.normalized().dot(aim)), 0.01);
+    }
+    try std.testing.expectEqual(@as(usize, 4), sides);
+    try std.testing.expect(cone_lines > 4 + 16);
+    try std.testing.expect(apex.?.sub(head.pos).length() < 0.4);
+
+    doc.select(3);
+    for (0..3) |_| h.frame();
+    try std.testing.expectEqual(@as(usize, 0), sceneLines(h).len);
+    doc.select(null);
+    for (0..3) |_| h.frame();
+    try std.testing.expectEqual(@as(usize, 0), sceneLines(h).len);
 }

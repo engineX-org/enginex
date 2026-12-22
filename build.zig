@@ -699,7 +699,7 @@ pub fn build(b: *std.Build) !void {
     const test_anim3d = b.step("test-anim3d", "Headless check of anim3d: scripted keyboard and gamepad input, graph states and blend weights (no window or GPU)");
     test_anim3d.dependOn(anim3d.test_step);
     test_step.dependOn(anim3d.test_step);
-    const test_anim3d_editor = b.step("test-anim3d-editor", "Open anim3d in the editor: the scene loads, the Scene view draws the character, a save round-trips (needs a window and a GPU)");
+    const test_anim3d_editor = b.step("test-anim3d-editor", "Open anim3d in the editor: the scene loads, the Scene view draws the character and the IK overlay of the selection, a save round-trips (needs a window and a GPU)");
     if (opt_editor) {
         const r = b.addRunArtifact(anim3d.exe);
         r.setCwd(b.path("."));
