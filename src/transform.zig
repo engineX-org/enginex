@@ -427,6 +427,10 @@ pub fn propagate3DSystem(w: *ecs.World) void {
     propagate3D(w);
 }
 
+/// Called with the world at the end of every `propagate3D`. The 3D renderer sets it to place the entities that
+/// follow a joint (`r3d.JointAttachment`) and their descendants; no other code should.
+pub var after_propagate3D: ?*const fn (w: *ecs.World) void = null;
+
 fn copyLocal3(g: *GlobalTransform3D, t: Transform3D) void {
     g.* = GlobalTransform3D.of(t);
 }
@@ -482,6 +486,7 @@ pub fn propagate3D(w: *ecs.World) void {
         break :blk w.resource(Stats).?;
     };
     w.query(.{ *GlobalTransform3D, Transform3D }).parEach(copyLocal3);
+    defer if (after_propagate3D) |hook| hook(w);
     if (w.query(.{*ChildOf}).count() == 0) return;
     var pass: Pass = .{};
     w.query(.{ChildOf}).parEachCtx(&pass, checkParent);

@@ -767,8 +767,65 @@ fn enumWidget(f: *const Field, bytes: []u8) bool {
     return changed;
 }
 
+const Pick = struct {
+    filter: []const u8,
+    current: []const u8,
+    chosen: [128]u8 = undefined,
+    chosen_len: usize = 0,
+    picked: bool = false,
+    shown: usize = 0,
+    exact: bool = false,
+    n: usize = 0,
+
+    fn visit(ctx: *anyopaque, name: []const u8) void {
+        const p: *Pick = @ptrCast(@alignCast(ctx));
+        p.n += 1;
+        if (std.mem.eql(u8, name, p.filter)) p.exact = true;
+        if (p.filter.len > 0 and ig.indexOfIgnoreCase(name, p.filter) == null) return;
+        p.shown += 1;
+        if (p.shown > 400) return;
+        var sb: [160]u8 = undefined;
+        c.igPushIDInt(@intCast(p.n));
+        defer c.igPopID();
+        if (c.igSelectableEx(ig.labelf(&sb, "{s}", .{name}).ptr, std.mem.eql(u8, name, p.current), 0, ig.v2(0, 0))) {
+            const k = @min(name.len, p.chosen.len);
+            @memcpy(p.chosen[0..k], name[0..k]);
+            p.chosen_len = k;
+            p.picked = true;
+        }
+    }
+};
+
+fn choiceWidget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
+    const ed = ctx.ed;
+    const en = &ed.doc.reg.entries[ctx.entry];
+    const sl = fields.sliceOf(bytes);
+    const current = sl.ptr[0..sl.len];
+    var pb: [160]u8 = undefined;
+    const preview = ig.labelf(&pb, "{s}", .{if (current.len == 0) "(none)" else current});
+    if (!c.igBeginCombo(lbl("##v"), preview.ptr, 0)) return false;
+    defer c.igEndCombo();
+    c.igSetNextItemWidth(-std.math.floatMin(f32));
+    _ = c.igInputTextWithHint("##filter", "filter", &ed.entity_filter, ed.entity_filter.len, 0);
+    var p: Pick = .{ .filter = std.mem.sliceTo(&ed.entity_filter, 0), .current = current };
+    if (en.choices) |list| if (!ctx.e.isNull()) list(ed.doc.world(), ctx.e, f.name, .{ .ctx = &p, .add = Pick.visit });
+    if (p.filter.len > 0 and !p.exact) {
+        var ub: [160]u8 = undefined;
+        if (c.igSelectableEx(ig.labelf(&ub, "Use '{s}'", .{p.filter}).ptr, false, 0, ig.v2(0, 0))) {
+            const k = @min(p.filter.len, p.chosen.len);
+            @memcpy(p.chosen[0..k], p.filter[0..k]);
+            p.chosen_len = k;
+            p.picked = true;
+        }
+    }
+    if (!p.picked) return false;
+    const dup = ed.doc.pool.allocator().dupe(u8, p.chosen[0..p.chosen_len]) catch return false;
+    fields.setSlice(bytes, dup.ptr, dup.len);
+    return true;
+}
+
 fn stringWidget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
-    _ = f;
+    if (f.hint.choices) return choiceWidget(ctx, f, bytes);
     var buf: [256:0]u8 = @splat(0);
     const sl = fields.sliceOf(bytes);
     const n = @min(sl.len, buf.len - 1);

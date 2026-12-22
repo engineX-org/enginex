@@ -4,6 +4,8 @@ const std = @import("std");
 pub const model = @import("model.zig");
 pub const anim = @import("anim.zig");
 pub const anim_lod = @import("anim_lod.zig");
+pub const attach = @import("attach.zig");
+pub const JointAttachment = attach.JointAttachment;
 pub const Animator = anim.Animator;
 pub const morph = @import("morph.zig");
 pub const MorphWeights = morph.MorphWeights;
@@ -49,4 +51,5 @@ test {
     _ = @import("../particles/process.zig");
     _ = @import("../particles/cpu.zig");
     _ = @import("scene_test.zig");
+    _ = @import("attach_test.zig");
 }

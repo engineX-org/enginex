@@ -539,6 +539,19 @@ pub fn build(b: *std.Build) !void {
         test_hero3d_animlod.dependOn(&r.step);
     }
 
+    const test_hero3d_attach = b.step("test-hero3d-attach", "Headless check of entities attached to joints on a hero3d world");
+    {
+        const r = b.addRunArtifact(hero3d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--headless", "--attach-check" });
+        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_step.dependOn(&r.step);
+        test_hero3d.dependOn(&r.step);
+        test_hero3d_attach.dependOn(&r.step);
+    }
+
     const test_hero3d_nav = b.step("test-hero3d-nav", "Headless check of navigation on hero3d: the committed mesh is a fresh bake, the wolf reaches the hero around walls");
     {
         const r = b.addRunArtifact(hero3d.exe);

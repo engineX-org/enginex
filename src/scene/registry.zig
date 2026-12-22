@@ -50,6 +50,11 @@ pub const Notes = struct {
     }
 };
 
+pub const ChoiceSink = struct {
+    ctx: *anyopaque,
+    add: *const fn (ctx: *anyopaque, name: []const u8) void,
+};
+
 /// What the engine knows about one registered type. All function pointers are generated.
 pub const Entry = struct {
     name: []const u8,
@@ -77,6 +82,9 @@ pub const Entry = struct {
     /// From `pub fn sceneNotes(self: *const T, world: *ecs.World, e: ecs.Entity, out: *Notes) void`: lines the
     /// Inspector shows under the component's fields, from state the fields do not hold. Null without it.
     notes: ?*const fn (world: *ecs.World, e: ecs.Entity, out: *Notes) void,
+    /// From `pub fn sceneChoices(self: *const T, world: *ecs.World, e: ecs.Entity, field: []const u8, out: ChoiceSink) void`:
+    /// the values a string field with the `.choices` hint can take now, in the order the Inspector lists them.
+    choices: ?*const fn (world: *ecs.World, e: ecs.Entity, field: []const u8, out: ChoiceSink) void,
     add: *const fn (world: *ecs.World, e: ecs.Entity) void,
     remove: *const fn (world: *ecs.World, e: ecs.Entity) void,
 };
@@ -133,6 +141,10 @@ fn thunks(comptime T: type) type {
             const v = world.get(T, e) orelse return;
             T.sceneNotes(v, world, e, out);
         }
+        fn choices(world: *ecs.World, e: ecs.Entity, field: []const u8, out: ChoiceSink) void {
+            const v = world.get(T, e) orelse return;
+            T.sceneChoices(v, world, e, field, out);
+        }
         fn noteSpawned(world: *ecs.World, e: ecs.Entity) void {
             world.noteSpawned(T, e);
         }
@@ -185,6 +197,7 @@ fn makeEntry(comptime T: type) Entry {
             .eqlField = th.eqlField,
             .noteSpawned = th.noteSpawned,
             .notes = if (@hasDecl(T, "sceneNotes")) th.notes else null,
+            .choices = if (@hasDecl(T, "sceneChoices")) th.choices else null,
             .add = th.add,
             .remove = th.remove,
         };

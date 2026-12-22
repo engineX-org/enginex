@@ -315,12 +315,8 @@ pub fn step(a: *Animator, md: *const Model, dt: f32, xf: ?*tr.Transform3D) void 
     }
 }
 
-/// Writes the palette (`md.skin.?.joints.len` rows) of the state `step` left in `a`. Reads nothing but `a`
-/// and `md`, so two animators in the same state and model make the same palette.
-pub fn evaluate(a: *const Animator, md: *const Model, out: []Rows) void {
-    const sk = if (md.skeleton) |*s| s else return;
-    var arena: pose_mod.PoseArena = undefined;
-    arena.reset();
+fn posedBy(a: *const Animator, md: *const Model, arena: *pose_mod.PoseArena) ?pose_mod.Pose {
+    const sk = if (md.skeleton) |*s| s else return null;
     var pose = arena.pose(sk);
     const lock: ?usize = if (a.root_motion == .off) sk.root_joint else null;
     if (a.cur.clip >= 0) sampleClip(&md.clips[@intCast(a.cur.clip)], a.cur.time, pose, lock);
@@ -332,7 +328,33 @@ pub fn evaluate(a: *const Animator, md: *const Model, out: []Rows) void {
         pose_mod.Pose.blend(old, old, pose, smooth);
         pose = old;
     }
+    return pose;
+}
+
+/// Writes the palette (`md.skin.?.joints.len` rows) of the state `step` left in `a`. Reads nothing but `a`
+/// and `md`, so two animators in the same state and model make the same palette.
+pub fn evaluate(a: *const Animator, md: *const Model, out: []Rows) void {
+    const sk = if (md.skeleton) |*s| s else return;
+    var arena: pose_mod.PoseArena = undefined;
+    arena.reset();
+    const pose = posedBy(a, md, &arena) orelse return;
     sk.palette(pose, out[0..sk.joints]);
+}
+
+/// The model-space matrix of joint `joint` in the pose the state of `a` makes: the clips, their times and the
+/// crossfade that `step` left, and nothing that level of detail, a budget, a shared pose or hiding changes. For
+/// gameplay that needs where a joint is on the logic side (a hit box at a hand, a muzzle for a shot). It reads
+/// only `a` and `md`, so a tick gives the same matrix for 0 and for N workers; like every pose it is
+/// deterministic on one machine and binary and is not bit-identical across CPUs, so lockstep across machines
+/// must not drive state from it. An animator that an `AnimGraph` drives has its pose in `anim_graph.jointWorldLogic`.
+/// Null when the model has no skeleton or the index is out of range.
+pub fn jointWorldLogic(a: *const Animator, md: *const Model, joint: usize) ?Rows {
+    const sk = if (md.skeleton) |*s| s else return null;
+    if (joint >= sk.joints) return null;
+    var arena: pose_mod.PoseArena = undefined;
+    arena.reset();
+    const pose = posedBy(a, md, &arena) orelse return null;
+    return sk.jointWorld(pose, joint);
 }
 
 pub fn update(a: *Animator, md: *const Model, dt: f32, xf: ?*tr.Transform3D, out: []Rows) void {
