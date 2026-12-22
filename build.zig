@@ -224,7 +224,7 @@ pub fn build(b: *std.Build) !void {
     const test_render_run = b.addTest(.{ .root_module = engine_mod, .filters = &.{ "reflect:", "material:", "writer:", "rendergraph", "hot:", "shdc:" } });
     test_gfx.dependOn(&b.addRunArtifact(test_render_run).step);
     const test_3d = b.step("test-3d", "Only the 3D tests (math, transforms, glTF, animation, lighting, cameras, scene)");
-    const test_3d_run = b.addTest(.{ .root_module = engine_mod, .filters = &.{ "math3d", "transform3d", "gltf:", "anim:", "cluster:", "decal:", "shadow:", "camera3d:", "r3d:", "particles:", "process:" } });
+    const test_3d_run = b.addTest(.{ .root_module = engine_mod, .filters = &.{ "math3d", "transform3d", "gltf:", "anim:", "morph:", "cluster:", "decal:", "shadow:", "camera3d:", "r3d:", "particles:", "process:" } });
     test_3d.dependOn(&b.addRunArtifact(test_3d_run).step);
     const test_det = b.step("test-det", "Only the deterministic math tests (golden tables of enginex.math.det; run on every machine you want to compare)");
     test_det.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"det:"} })).step);
@@ -640,6 +640,23 @@ pub fn build(b: *std.Build) !void {
         r.has_side_effects = true;
         r.expectExitCode(0);
         test_hero3d_skin256.dependOn(&r.step);
+    }
+
+    // Needs a window and a GPU.
+    const test_hero3d_morph = b.step("test-hero3d-morph", "Rendered check of morph targets (window and GPU)");
+    {
+        var prev_morph: ?*std.Build.Step = null;
+        for ([_][]const u8{ "--morph=auto", "--morph=cpu" }) |mode| {
+            const r = b.addRunArtifact(hero3d.exe);
+            r.setCwd(b.path("."));
+            r.addArgs(&.{ "--morph-check", "--lockstep", mode });
+            if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+            r.has_side_effects = true;
+            r.expectExitCode(0);
+            if (prev_morph) |pm| r.step.dependOn(pm);
+            prev_morph = &r.step;
+            test_hero3d_morph.dependOn(&r.step);
+        }
     }
 
     // Needs a window and a GPU: the sky, the ambient light from it and the reflections of it show in

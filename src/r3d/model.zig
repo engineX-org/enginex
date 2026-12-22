@@ -64,6 +64,29 @@ pub const Primitive = struct {
     }
 };
 
+pub const MorphEntry = extern struct {
+    dpos: [3]f32,
+    target: u32,
+    dnor: [3]f32,
+    pad: f32 = 0,
+};
+
+comptime {
+    std.debug.assert(@sizeOf(MorphEntry) == 32);
+}
+
+/// The morph targets of a mesh, per vertex: `entries[offsets[v]..offsets[v + 1]]` are the targets that move
+/// vertex `v`, in target order. A vertex a target leaves alone has no entry for it, so a sparse target costs
+/// what it moves, and any number of targets blends in one pass over the vertices.
+pub const Morph = struct {
+    targets: u32,
+    defaults: []const f32,
+    offsets: []const u32,
+    entries: []const MorphEntry,
+    /// The longest position delta of each target: at weight w the target moves a vertex by at most `|w|` times it.
+    target_reach: []const f32,
+};
+
 pub const Mesh = struct {
     name: []const u8,
     vertices: []Vertex,
@@ -77,6 +100,7 @@ pub const Mesh = struct {
     /// the level's surface strays from level 0. `lod.zig` makes them.
     lod_levels: u8 = 1,
     lod_error: [lod.max_levels]f32 = @splat(0),
+    morph: ?Morph = null,
 
     pub fn skinned(mesh: *const Mesh) bool {
         return mesh.skin_vertices.len != 0;
@@ -162,12 +186,22 @@ pub const Channel = struct {
     values: []f32,
 };
 
+pub const MorphTrack = struct {
+    interp: Interp,
+    times: []const f32,
+    /// `targets` floats per key; a cubic spline stores in-tangent, value and out-tangent per key.
+    values: []const f32,
+    targets: u32,
+};
+
 pub const Clip = struct {
     name: []const u8,
     duration: f32,
     /// The clip baked for the sampler (`anim/clip.zig`); joint groups follow the skin's joint order.
     baked: anim_clip.Clip,
     raw: []Channel = &.{},
+    /// The first `weights` channel of the clip, or null. The weights apply to every morph mesh of the model.
+    morph: ?MorphTrack = null,
 };
 
 pub const LoadOptions = struct {
@@ -210,6 +244,9 @@ pub const Model = struct {
     /// of them, in model units.
     lod_levels: u8 = 1,
     lod_error: [lod.max_levels]f32 = @splat(0),
+    /// For each morph target, the longest delta of it over the model's meshes (the weights are one set for the entity).
+    morph_reach: []const f32 = &.{},
+    morph_clips: bool = false,
 
     pub fn deinit(md: *Model) void {
         const gpa = fileio.alloc;
@@ -444,7 +481,7 @@ pub const Model = struct {
 
         // Levels of detail: the file's own, else made here (when `lod.settings.enabled`).
         for (md.meshes) |*mesh| {
-            if (mesh.lod_levels == 1) try lod.generate(a, fileio.alloc, mesh);
+            if (mesh.lod_levels == 1 and mesh.morph == null) try lod.generate(a, fileio.alloc, mesh);
             md.lod_levels = @max(md.lod_levels, mesh.lod_levels);
         }
         for (1..md.lod_levels) |l| {
@@ -452,9 +489,25 @@ pub const Model = struct {
             md.lod_error[l] = @max(md.lod_error[l], md.lod_error[l - 1]);
         }
 
+        for (md.meshes) |mesh| if (mesh.morph) |m| {
+            if (md.morph_reach.len != 0 and md.morph_reach.len != m.targets) {
+                std.debug.print("model: {s}: its meshes have {d} and {d} morph targets, and an entity has one set of weights\n", .{ rel, md.morph_reach.len, m.targets });
+                return error.Unsupported;
+            }
+            if (md.morph_reach.len == 0) md.morph_reach = try a.alloc(f32, m.targets);
+        };
+        if (md.morph_reach.len > 0) {
+            const reach: []f32 = @constCast(md.morph_reach);
+            @memset(reach, 0);
+            for (md.meshes) |mesh| if (mesh.morph) |m| for (reach, m.target_reach) |*r, x| {
+                r.* = @max(r.*, x);
+            };
+        }
+
         // Animations.
         md.clips = try a.alloc(Clip, g.animations_count);
         for (md.clips, 0..) |*clip, i| try buildClip(a, md, &g.animations[i], g, clip, load_opts.keep_raw);
+        for (md.clips) |clip| md.morph_clips = md.morph_clips or clip.morph != null;
         try md.buildAnimBounds();
     }
 
@@ -769,6 +822,9 @@ fn buildMesh(a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: *c.cgltf_dat
     var any_skin = false;
     var all_skin = true;
     var bounds = Aabb{};
+    var targets: u32 = 0;
+    var deltas: std.ArrayList(MorphDelta) = .empty;
+    defer deltas.deinit(fileio.alloc);
     for (0..src.primitives_count) |pi| {
         const p = &src.primitives[pi];
         if (p.type != c.cgltf_primitive_type_triangles) {
@@ -836,6 +892,14 @@ fn buildMesh(a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: *c.cgltf_dat
         }
         if (nor_acc == null) computeNormals(vs, is, base);
         if (tan_acc == null) computeTangents(vs, is, base);
+        if (p.targets_count > 0) {
+            if (targets != 0 and targets != p.targets_count) {
+                std.debug.print("model: {s}: the primitives of mesh '{s}' have different numbers of morph targets\n", .{ rel, if (src.name != null) std.mem.span(src.name) else "?" });
+                return error.Invalid;
+            }
+            targets = @intCast(p.targets_count);
+            try readTargets(p, base, n, &deltas);
+        }
 
         if (joint_acc != null and weight_acc != null) {
             any_skin = true;
@@ -885,6 +949,10 @@ fn buildMesh(a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: *c.cgltf_dat
         std.debug.print("model: {s}: mesh mixes skinned and unskinned primitives\n", .{rel});
         return error.Unsupported;
     }
+    var morph: ?Morph = null;
+    if (targets > 0 and verts.items.len > 0) {
+        morph = try buildMorph(a, src, targets, verts.items.len, deltas.items);
+    }
     out.* = .{
         .name = try dupeZ(a, src.name),
         .vertices = verts.items,
@@ -892,7 +960,69 @@ fn buildMesh(a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: *c.cgltf_dat
         .indices = indices.items,
         .primitives = prims.items,
         .bounds = if (verts.items.len > 0) bounds else .{ .min = .{}, .max = .{} },
+        .morph = morph,
     };
+}
+
+const MorphDelta = struct { vertex: u32, target: u32, dpos: [3]f32, dnor: [3]f32 };
+
+// cgltf_accessor_unpack_floats applies a sparse accessor, so sparse and dense targets read the same way.
+fn readTargets(p: *allowzero const c.cgltf_primitive, base: u32, n: usize, out: *std.ArrayList(MorphDelta)) LoadError!void {
+    const gpa = fileio.alloc;
+    const dp = try gpa.alloc(f32, n * 3);
+    defer gpa.free(dp);
+    const dn = try gpa.alloc(f32, n * 3);
+    defer gpa.free(dn);
+    for (0..p.targets_count) |ti| {
+        const tg = &p.targets[ti];
+        @memset(dp, 0);
+        @memset(dn, 0);
+        for (0..tg.attributes_count) |ai| {
+            const at = &tg.attributes[ai];
+            if (at.index != 0) continue;
+            const dst = switch (at.type) {
+                c.cgltf_attribute_type_position => dp,
+                c.cgltf_attribute_type_normal => dn,
+                else => continue,
+            };
+            if (at.data.*.count != n or c.cgltf_accessor_unpack_floats(at.data, dst.ptr, n * 3) != n * 3) {
+                std.debug.print("model: a morph target accessor does not hold {d} vectors that can be read (a sparse accessor with an index past its count?)\n", .{n});
+                return error.Invalid;
+            }
+        }
+        for (0..n) |i| {
+            const a3 = dp[i * 3 ..][0..3];
+            const b3 = dn[i * 3 ..][0..3];
+            if (a3[0] == 0 and a3[1] == 0 and a3[2] == 0 and b3[0] == 0 and b3[1] == 0 and b3[2] == 0) continue;
+            try out.append(gpa, .{ .vertex = base + @as(u32, @intCast(i)), .target = @intCast(ti), .dpos = a3.*, .dnor = b3.* });
+        }
+    }
+}
+
+fn buildMorph(a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, targets: u32, nverts: usize, deltas: []const MorphDelta) LoadError!Morph {
+    const offsets = try a.alloc(u32, nverts + 1);
+    @memset(offsets, 0);
+    for (deltas) |d| offsets[d.vertex + 1] += 1;
+    for (1..offsets.len) |i| offsets[i] += offsets[i - 1];
+    const entries = try a.alloc(MorphEntry, deltas.len);
+    const fill = try fileio.alloc.alloc(u32, nverts);
+    defer fileio.alloc.free(fill);
+    @memcpy(fill, offsets[0..nverts]);
+    for (deltas) |d| {
+        entries[fill[d.vertex]] = .{ .dpos = d.dpos, .target = d.target, .dnor = d.dnor };
+        fill[d.vertex] += 1;
+    }
+    const defaults = try a.alloc(f32, targets);
+    @memset(defaults, 0);
+    for (0..@min(src.weights_count, targets)) |i| defaults[i] = src.weights[i];
+    const longest = try fileio.alloc.alloc(f32, targets);
+    defer fileio.alloc.free(longest);
+    @memset(longest, 0);
+    for (deltas) |d| {
+        const len = @sqrt(d.dpos[0] * d.dpos[0] + d.dpos[1] * d.dpos[1] + d.dpos[2] * d.dpos[2]);
+        longest[d.target] = @max(longest[d.target], len);
+    }
+    return .{ .targets = targets, .defaults = defaults, .offsets = offsets, .entries = entries, .target_reach = try a.dupe(f32, longest) };
 }
 
 /// The nodes a node's `MSFT_lod` extension names as its coarser levels, or null without the extension.
@@ -930,7 +1060,7 @@ fn attachNodeLods(a: std.mem.Allocator, md: *Model, g: *c.cgltf_data, world: []c
         const nd = md.nodes[ni];
         if (nd.mesh < 0) continue;
         const mesh = &md.meshes[@intCast(nd.mesh)];
-        if (mesh.skinned() or mesh.lod_levels > 1) continue;
+        if (mesh.skinned() or mesh.morph != null or mesh.lod_levels > 1) continue;
         const levels = @min(ids.len, lod.max_levels - 1);
         var verts: std.ArrayList(Vertex) = .empty;
         var idx: std.ArrayList(u32) = .empty;
@@ -1062,20 +1192,36 @@ const RankCtx = struct {
 fn buildClip(a: std.mem.Allocator, md: *const Model, src: *allowzero c.cgltf_animation, g: *c.cgltf_data, out: *Clip, keep_raw: bool) LoadError!void {
     var chans: std.ArrayList(Channel) = .empty;
     var duration: f32 = 0;
+    var track: ?MorphTrack = null;
     for (0..src.channels_count) |ci| {
         const ch = &src.channels[ci];
         const node = ch.target_node orelse continue;
-        const path: Path = switch (ch.target_path) {
-            c.cgltf_animation_path_type_translation => .translation,
-            c.cgltf_animation_path_type_rotation => .rotation,
-            c.cgltf_animation_path_type_scale => .scale,
-            else => continue,
-        };
         const sm = ch.sampler;
         const interp: Interp = switch (sm.*.interpolation) {
             c.cgltf_interpolation_type_step => .step,
             c.cgltf_interpolation_type_cubic_spline => .cubic,
             else => .linear,
+        };
+        if (ch.target_path == c.cgltf_animation_path_type_weights) {
+            const mesh = node.*.mesh orelse continue;
+            if (track != null) continue;
+            const targets: usize = if (mesh.*.primitives_count > 0) mesh.*.primitives[0].targets_count else 0;
+            const nk = sm.*.input.*.count;
+            const per_key: usize = if (interp == .cubic) 3 else 1;
+            if (targets == 0 or nk == 0 or sm.*.output.*.count != nk * targets * per_key) continue;
+            const times = try a.alloc(f32, nk);
+            _ = c.cgltf_accessor_unpack_floats(sm.*.input, times.ptr, nk);
+            const vals = try a.alloc(f32, nk * targets * per_key);
+            _ = c.cgltf_accessor_unpack_floats(sm.*.output, vals.ptr, vals.len);
+            duration = @max(duration, times[nk - 1]);
+            track = .{ .interp = interp, .times = times, .values = vals, .targets = @intCast(targets) };
+            continue;
+        }
+        const path: Path = switch (ch.target_path) {
+            c.cgltf_animation_path_type_translation => .translation,
+            c.cgltf_animation_path_type_rotation => .rotation,
+            c.cgltf_animation_path_type_scale => .scale,
+            else => continue,
         };
         const nkeys = sm.*.input.*.count;
         const comps: usize = if (path == .rotation) 4 else 3;
@@ -1087,7 +1233,7 @@ fn buildClip(a: std.mem.Allocator, md: *const Model, src: *allowzero c.cgltf_ani
         if (nkeys > 0) duration = @max(duration, times[nkeys - 1]);
         try chans.append(a, .{ .node = @intCast(c.cgltf_node_index(g, node)), .path = path, .interp = interp, .times = times, .values = vals });
     }
-    out.* = .{ .name = try dupeZ(a, src.name), .duration = duration, .baked = anim_clip.empty, .raw = if (keep_raw) chans.items else &.{} };
+    out.* = .{ .name = try dupeZ(a, src.name), .duration = duration, .baked = anim_clip.empty, .raw = if (keep_raw) chans.items else &.{}, .morph = track };
     const sk = md.skeleton orelse return;
     const sks = md.skin.?;
     var joint_of: [max_nodes]i16 = @splat(-1);
@@ -1130,6 +1276,18 @@ test "gltf: a vertex weighted to a joint the skin does not have is refused (malf
     const p = std.fmt.bufPrintSentinel(&buf, "{s}bad_joint_index.glb", .{test_art}, 0) catch unreachable;
     const data = fileio.readFile(p) orelse return error.TestUnexpectedResult;
     try testing.expectError(error.Invalid, Model.loadBytes(testing.allocator, "bad_joint_index.glb", data));
+}
+
+test "gltf: a sparse morph target with an index past the vertices, and meshes with different numbers of targets, are refused (malformed input that a game cannot make through the API)" {
+    for ([_]struct { file: []const u8, err: anyerror }{
+        .{ .file = "bad_sparse_index.glb", .err = error.Invalid },
+        .{ .file = "two_morph_meshes.glb", .err = error.Unsupported },
+    }) |case| {
+        var buf: [512]u8 = undefined;
+        const p = std.fmt.bufPrintSentinel(&buf, "{s}{s}", .{ test_art, case.file }, 0) catch unreachable;
+        const data = fileio.readFile(p) orelse return error.TestUnexpectedResult;
+        try testing.expectError(case.err, Model.loadBytes(testing.allocator, case.file, data));
+    }
 }
 
 fn expectCounts(name: []const u8, meshes: usize, skin_joints: usize, clip_names: []const []const u8, images: usize) !void {

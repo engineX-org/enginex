@@ -50,6 +50,7 @@ const ssil = @import("ssil.zig");
 const sdfgi = @import("sdfgi.zig");
 const particles = @import("particles.zig");
 const trail = @import("trail.zig");
+const morph = @import("morph.zig");
 
 const build_options = @import("build_options");
 const shd_pbr = @import("shd_pbr");
@@ -57,6 +58,7 @@ const shd_depth = @import("shd_depth");
 const shd_cluster = @import("shd_cluster");
 const shd_velocity = @import("shd_velocity");
 const shd_ssr = @import("shd_ssr");
+const shd_morph = @import("shd_morph");
 
 const Vec3 = m3.Vec3;
 const Quat = m3.Quat;
@@ -71,6 +73,7 @@ const alloc = fileio.alloc;
 
 pub const Debug = enum(u8) { none, cascades, clusters, normals, sun_shadow, sun_atlas, ao, sdfgi, sdfgi_cascades };
 pub const ClusterMode = enum { auto, cpu, gpu };
+pub const BlendMode = enum { auto, cpu, gpu };
 
 /// Look of the scene that is not an entity.
 pub const Environment = struct {
@@ -81,6 +84,8 @@ pub const Environment = struct {
     debug: Debug = .none,
     /// `auto` bins lights with the compute shader when the backend has one, else on the CPU.
     cluster_mode: ClusterMode = .auto,
+    /// `auto` blends morph targets with the compute shader when the backend has one, else on the CPU.
+    morph_mode: BlendMode = .auto,
     /// Cascades and spot shadow maps can be turned off for comparison and benchmarks.
     shadows: bool = true,
     /// Point light shadows alone, for the same.
@@ -171,7 +176,24 @@ const Item = struct {
     layers: u32 = 1,
     /// The level of detail the item draws (`lod.zig`).
     lod: u8 = 0,
+    morph: u32 = no_morph,
 };
+
+const no_morph = std.math.maxInt(u32);
+
+const MorphJob = struct {
+    asset: u32,
+    mesh: u16,
+    first: u32,
+    count: u32,
+    weights: [morph.max_weights]f32,
+    prev_first: u32,
+    key: [2]u64,
+};
+var morph_jobs: std.ArrayList(MorphJob) = .empty;
+var morph_index: std.AutoHashMapUnmanaged([2]usize, u32) = .empty;
+var morph_vertices: u32 = 0;
+var morph_set: usize = 0;
 
 const Batch = struct {
     /// First item of the batch: carries the mesh, primitive, material and bone palette.
@@ -215,6 +237,7 @@ const EntityDraw = struct {
     /// The level of detail for the camera and for the shadow maps.
     lod: u8 = 0,
     shadow_lod: u8 = 0,
+    morph: ?*const morph.MorphWeights = null,
 };
 
 pub const Sun = struct {
@@ -348,19 +371,23 @@ pub fn resolveOne(mr: *MeshRenderer) void {
 /// Seconds of the tick being animated; set by the exclusive system before the workers read it.
 var anim_dt: f32 = 1.0 / 60.0;
 
-fn animateFn(a: *Animator, mr: *const MeshRenderer, xf: ?*tr.Transform3D, g: ?*anim_graph.graph.AnimGraph) void {
+fn animateFn(a: *Animator, mr: *const MeshRenderer, xf: ?*tr.Transform3D, g: ?*anim_graph.graph.AnimGraph, mw: ?*morph.MorphWeights) void {
     if (mr.rt.asset == assets.invalid) return;
     if (a.pal_tick != anim.palettes.epoch) return;
-    if (g) |gr| if (anim_graph.update(gr, &assets.get(mr.rt.asset).model, anim_dt, anim.palettes.writable(a))) return;
-    anim.update(a, &assets.get(mr.rt.asset).model, anim_dt, xf, anim.palettes.writable(a));
+    const md = &assets.get(mr.rt.asset).model;
+    if (g) |gr| if (anim_graph.update(gr, md, anim_dt, anim.palettes.writable(a))) return;
+    anim.update(a, md, anim_dt, xf, anim.palettes.writable(a));
+    if (mw) |wts| anim.updateMorph(a, md, wts);
 }
 
 var assign_running: u32 = 0;
 
 fn assignFn(a: *Animator, mr: *const MeshRenderer) void {
     if (mr.rt.asset == assets.invalid) return;
-    const sk = assets.get(mr.rt.asset).model.skeleton orelse return;
-    anim.palettes.assign(a, sk.joints, &assign_running);
+    const md = &assets.get(mr.rt.asset).model;
+    if (md.skeleton == null and !md.morph_clips) return;
+    const joints: usize = if (md.skeleton) |sk| sk.joints else 0;
+    anim.palettes.assign(a, joints, &assign_running);
 }
 
 fn animateSystem(w: *ecs.World) void {
@@ -378,7 +405,7 @@ fn animateSystem(w: *ecs.World) void {
     }
     if (anim_lod.live()) anim_lod.release(w);
     anim_lod.stats = .{};
-    w.query(.{ *Animator, MeshRenderer, ?*tr.Transform3D, ?*anim_graph.graph.AnimGraph }).parEachMin(animateFn, 4);
+    w.query(.{ *Animator, MeshRenderer, ?*tr.Transform3D, ?*anim_graph.graph.AnimGraph, ?*morph.MorphWeights }).parEachMin(animateFn, 4);
 }
 
 // ------------------------------------------------------------------------------ frame build
@@ -435,7 +462,7 @@ fn pickLods(ctx: CullCtx, mr: *MeshRenderer, asset: *const assets.Asset, b: Aabb
     return .{ cam, sh };
 }
 
-fn cullOne(ctx: CullCtx, e: ecs.Entity, mr: *MeshRenderer, g: tr.GlobalTransform3D, prev: ?tr.PrevTransform3D, a: ?*Animator) void {
+fn cullOne(ctx: CullCtx, e: ecs.Entity, mr: *MeshRenderer, g: tr.GlobalTransform3D, prev: ?tr.PrevTransform3D, a: ?*Animator, mw: ?*const morph.MorphWeights) void {
     if (mr.rt.asset == assets.invalid or (!mr.visible and !mr.cast_shadows)) return;
     const asset = assets.get(mr.rt.asset);
     const t = if (prev) |p| tr.GlobalTransform3D.interpolate(p, g, ctx.alpha) else g.local();
@@ -454,6 +481,16 @@ fn cullOne(ctx: CullCtx, e: ecs.Entity, mr: *MeshRenderer, g: tr.GlobalTransform
                 b.max = b.max.max(tb.max);
             }
         }
+    }
+    if (asset.model.morph_reach.len > 0) {
+        var w: [morph.max_weights]f32 = undefined;
+        for (asset.model.meshes) |*mesh| if (mesh.morph != null) {
+            morph.weightsOf(mw, mesh, &w);
+            break;
+        };
+        const r = morph.reachOf(&asset.model, &w) * @max(@abs(t.scale.x), @max(@abs(t.scale.y), @abs(t.scale.z)));
+        b.min = b.min.sub(Vec3.v(r, r, r));
+        b.max = b.max.add(Vec3.v(r, r, r));
     }
     const dist2 = b.center().sub(ctx.eye).lengthSq();
     // The draw distance. A mesh without limits takes none of these branches.
@@ -495,6 +532,7 @@ fn cullOne(ctx: CullCtx, e: ecs.Entity, mr: *MeshRenderer, g: tr.GlobalTransform
         .layers = mr.layers,
         .lod = levels[0],
         .shadow_lod = levels[1],
+        .morph = mw,
     };
 }
 
@@ -521,6 +559,24 @@ fn rowsOf(mat: Mat4) [12]f32 {
 
 const Pass = enum { camera, shadow };
 
+fn morphJob(e: *const EntityDraw, mesh_i: u16) u32 {
+    const key = [2]usize{ @intFromPtr(e), mesh_i };
+    if (morph_index.get(key)) |j| return j;
+    const asset = assets.get(e.asset);
+    const mesh = &asset.model.meshes[mesh_i];
+    const ms = &morph_sets[morph_set];
+    const slot_key = [2]u64{ @as(u64, e.id) | (@as(u64, e.gen) << 32), mesh_i };
+    const prev: u32 = if (ms.prev_ok) ms.slots[ms.slot_cur ^ 1].get(slot_key) orelse no_morph else no_morph;
+    var job: MorphJob = .{ .asset = e.asset, .mesh = mesh_i, .first = morph_vertices, .count = @intCast(mesh.vertices.len), .weights = undefined, .prev_first = prev, .key = slot_key };
+    morph.weightsOf(e.morph, mesh, &job.weights);
+    ms.slots[ms.slot_cur].put(alloc, slot_key, job.first) catch @panic("oom");
+    morph_vertices += job.count;
+    const idx: u32 = @intCast(morph_jobs.items.len);
+    morph_jobs.append(alloc, job) catch @panic("oom");
+    morph_index.put(alloc, key, idx) catch @panic("oom");
+    return idx;
+}
+
 /// Expands one entity into the items of `list`: one per primitive of every mesh instance.
 fn addEntity(list: *DrawList, e: *const EntityDraw, pass: Pass, transparent_list: ?*DrawList) void {
     const asset = assets.get(e.asset);
@@ -530,6 +586,7 @@ fn addEntity(list: *DrawList, e: *const EntityDraw, pass: Pass, transparent_list
         const mesh = &asset.meshes[inst.mesh];
         const mat = e.world.mul(inst.offset);
         const skinned = asset.model.meshes[inst.mesh].skinned();
+        const job: u32 = if (asset.model.meshes[inst.mesh].morph != null) morphJob(e, @intCast(inst.mesh)) else no_morph;
         for (mesh.prims, 0..) |prim, pi| {
             if (pass == .shadow and (prim.blend or prim.alpha_cutoff >= 0)) continue;
             const target = if (prim.blend and pass == .camera) (transparent_list orelse continue) else list;
@@ -556,6 +613,7 @@ fn addEntity(list: *DrawList, e: *const EntityDraw, pass: Pass, transparent_list
                 .fade = fade,
                 .layers = e.layers,
                 .lod = level,
+                .morph = job,
             }) catch @panic("oom");
         }
     }
@@ -571,7 +629,7 @@ fn finishList(list: *DrawList, transparent: bool, with_prev: bool) void {
     while (i < n) {
         const it = &list.items.items[i];
         var j = i + 1;
-        if (!it.skinned and !transparent and it.fade >= 1) {
+        if (!it.skinned and !transparent and it.fade >= 1 and it.morph == no_morph) {
             while (j < n and list.items.items[j].key == it.key and list.items.items[j].layers == it.layers) j += 1;
         }
         if (inst_rows.items.len + (j - i) > max_instances) {
@@ -903,7 +961,7 @@ pub fn prepareView(set: usize, view: ?cam3d.View3D) void {
 /// Culls the models of `w` against the frame's view into `buf` (grown as needed), in a stable order
 /// whatever the thread timing was. `all` counts every model, `drawn` those that made it into `buf`.
 fn extract(w: *ecs.World, buf: *[]EntityDraw, view: cam3d.View3D, alpha: f32) struct { all: usize, drawn: u32 } {
-    const q = w.query(.{ *MeshRenderer, tr.GlobalTransform3D, ?tr.PrevTransform3D, ?*Animator });
+    const q = w.query(.{ *MeshRenderer, tr.GlobalTransform3D, ?tr.PrevTransform3D, ?*Animator, ?morph.MorphWeights });
     const total: usize = q.count();
     if (buf.len < total) {
         if (buf.len > 0) alloc.free(buf.*);
@@ -995,6 +1053,7 @@ fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32, ctx: ?*ecs.World, s
     inst_rows.clearRetainingCapacity();
     prev_inst_rows.clearRetainingCapacity();
     prev_pool.clearRetainingCapacity();
+    morphBegin(set);
     dropped_instances = false;
     camera_opaque.reset();
     camera_transparent.reset();
@@ -1077,6 +1136,7 @@ fn occluderTriangles(e: *const EntityDraw) u32 {
     if (!e.visible or e.fade < 1 or e.material != no_effect) return 0;
     const asset = assets.get(e.asset);
     if (asset.skinned()) return 0;
+    for (asset.model.meshes) |mesh| if (mesh.morph != null) return 0;
     var n: u32 = 0;
     for (asset.model.instances) |inst| for (asset.meshes[inst.mesh].prims) |prim| {
         if (prim.blend or prim.alpha_cutoff >= 0) continue;
@@ -1420,6 +1480,173 @@ fn bindSkin(comptime M: type, bind: *sg.Bindings, an: ?*const Animator, use_prev
     sg.applyUniforms(M.UB_sys_vs_skin, sg.asRange(&u));
 }
 
+const MorphSet = struct {
+    buf: [2]sg.Buffer = .{ .{}, .{} },
+    view: [2]sg.View = .{ .{}, .{} },
+    cap: u32 = 0,
+    gpu: bool = false,
+    cur: u1 = 0,
+    built: u32 = std.math.maxInt(u32),
+    ran: u32 = std.math.maxInt(u32),
+    prev_ok: bool = false,
+    slots: [2]std.AutoHashMapUnmanaged([2]u64, u32) = .{ .empty, .empty },
+    slot_cur: u1 = 0,
+    stage: [2]std.ArrayList(Vertex) = .{ .empty, .empty },
+};
+var morph_sets: [view_sets]MorphSet = @splat(.{});
+const BlendCache = struct { frame: u32, weights: [morph.max_weights]f32, verts: []Vertex };
+var blend_cache: std.AutoHashMapUnmanaged([2]u64, BlendCache) = .empty;
+var morph_warned = false;
+/// Off, the velocity pass takes a morphed vertex to have stayed where it is.
+pub var morph_prev_enabled = true;
+/// Off, the blend leaves the normal deltas out.
+pub var morph_normals_enabled = true;
+
+pub var morph_last: struct { gpu: bool = false, meshes: u32 = 0, vertices: u32 = 0 } = .{};
+
+const Vertex = assets.Vertex;
+
+fn morphBegin(set: usize) void {
+    morph_jobs.clearRetainingCapacity();
+    morph_index.clearRetainingCapacity();
+    morph_vertices = 0;
+    morph_set = set;
+    const ms = &morph_sets[set];
+    if (ms.built != taa.frame_no) {
+        ms.built = taa.frame_no;
+        ms.slot_cur ^= 1;
+        ms.slots[ms.slot_cur].clearRetainingCapacity();
+        ms.prev_ok = ms.ran +% 1 == taa.frame_no;
+    }
+}
+
+fn morphOnGpu() bool {
+    const compute = sg.queryFeatures().compute;
+    return switch (env.morph_mode) {
+        .cpu => false,
+        .gpu, .auto => compute,
+    };
+}
+
+fn bindVb(bind: *sg.Bindings, vb: sg.Buffer, it: *const Item) void {
+    if (it.morph == no_morph) {
+        bind.vertex_buffers[0] = vb;
+        return;
+    }
+    const ms = &morph_sets[view_set];
+    bind.vertex_buffers[0] = ms.buf[ms.cur];
+    bind.vertex_buffer_offsets[0] = @intCast(morph_jobs.items[it.morph].first * @sizeOf(Vertex));
+}
+
+fn bindPrevVb(bind: *sg.Bindings, vb: sg.Buffer, it: *const Item) void {
+    if (it.morph == no_morph) {
+        bind.vertex_buffers[4] = vb;
+        return;
+    }
+    const ms = &morph_sets[view_set];
+    const job = &morph_jobs.items[it.morph];
+    if (morph_prev_enabled and frame.taa_on and ms.prev_ok and job.prev_first != no_morph) {
+        bind.vertex_buffers[4] = ms.buf[ms.cur ^ 1];
+        bind.vertex_buffer_offsets[4] = @intCast(job.prev_first * @sizeOf(Vertex));
+    } else {
+        bind.vertex_buffers[4] = ms.buf[ms.cur];
+        bind.vertex_buffer_offsets[4] = @intCast(job.first * @sizeOf(Vertex));
+    }
+}
+
+fn runMorph() void {
+    if (morph_jobs.items.len == 0) return;
+    const z = prof.zone("r3d.morph");
+    defer z.end();
+    const on_gpu = morphOnGpu();
+    morph_last = .{ .gpu = on_gpu, .meshes = @intCast(morph_jobs.items.len), .vertices = morph_vertices };
+    if (!on_gpu and !morph_warned and env.morph_mode == .auto) {
+        morph_warned = true;
+        std.debug.print("gfx: warning: morph targets are blended on the CPU, this backend has no compute shaders\n", .{});
+    }
+    const v = view_set;
+    const ms = &morph_sets[v];
+    if (ms.ran != taa.frame_no) {
+        ms.cur ^= 1;
+        ms.ran = taa.frame_no;
+    }
+    if (ms.cap < morph_vertices or ms.gpu != on_gpu) {
+        for (0..2) |i| if (ms.buf[i].id != 0) {
+            if (ms.view[i].id != 0) sg.destroyView(ms.view[i]);
+            sg.destroyBuffer(ms.buf[i]);
+        };
+        const cap = @max(morph_vertices, ms.cap * 2, 1024);
+        const size: usize = @as(usize, cap) * @sizeOf(Vertex);
+        for (0..2) |i| {
+            ms.buf[i] = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .storage_buffer = on_gpu, .write_transient = !on_gpu }, .size = size });
+            ms.view[i] = if (on_gpu) sg.makeView(.{ .storage_buffer = .{ .buffer = ms.buf[i] } }) else .{};
+        }
+        ms.cap = cap;
+        ms.gpu = on_gpu;
+        ms.prev_ok = false;
+    }
+    if (on_gpu) {
+        if (gpu.morph_pipe.id == 0) {
+            const sh = gfx.programShader("morph", shd_morph.morphShaderDesc);
+            gpu.morph_pipe = sg.makePipeline(.{ .compute = true, .shader = sh });
+        }
+        sg.beginPass(.{ .compute = true });
+        sg.applyPipeline(gpu.morph_pipe);
+        for (morph_jobs.items) |job| {
+            const mg = assets.get(job.asset).meshes[job.mesh].morph orelse continue;
+            var bind = sg.Bindings{};
+            bind.views[shd_morph.VIEW_mp_base_t] = mg.base_view;
+            bind.views[shd_morph.VIEW_mp_offs_t] = mg.offsets_view;
+            bind.views[shd_morph.VIEW_mp_ents_t] = mg.entries_view;
+            bind.views[shd_morph.VIEW_mp_out_t] = ms.view[ms.cur];
+            sg.applyBindings(bind);
+            var p = std.mem.zeroes(shd_morph.MpParams);
+            p.info = .{ @intCast(job.count), @intCast(job.first), if (morph_normals_enabled) 0 else 1, 0 };
+            for (0..16) |i| p.wt[i] = job.weights[i * 4 ..][0..4].*;
+            sg.applyUniforms(shd_morph.UB_mp_params, sg.asRange(&p));
+            sg.dispatch(@intCast((job.count + 63) / 64), 1, 1);
+        }
+        sg.endPass();
+    } else {
+        const st = &ms.stage[0];
+        st.resize(alloc, morph_vertices) catch @panic("oom");
+        for (morph_jobs.items) |job| {
+            const out = st.items[job.first..][0..job.count];
+            const mesh = &assets.get(job.asset).model.meshes[job.mesh];
+            const nt = @min(mesh.morph.?.targets, morph.max_weights);
+            const entry = blend_cache.getOrPut(alloc, job.key) catch @panic("oom");
+            if (!entry.found_existing) entry.value_ptr.* = .{ .frame = std.math.maxInt(u32), .weights = undefined, .verts = &.{} };
+            const c = entry.value_ptr;
+            if (c.frame != taa.frame_no or c.verts.len != job.count or !std.mem.eql(f32, &c.weights, &job.weights)) {
+                if (c.verts.len != job.count) {
+                    if (c.verts.len > 0) alloc.free(c.verts);
+                    c.verts = alloc.alloc(Vertex, job.count) catch @panic("oom");
+                }
+                morph.blend(mesh, job.weights[0..nt], c.verts, morph_normals_enabled);
+                c.weights = job.weights;
+            }
+            c.frame = taa.frame_no;
+            @memcpy(out, c.verts);
+        }
+        if (blend_cache.count() > 4 * morph_jobs.items.len + 16) {
+            var it = blend_cache.iterator();
+            while (it.next()) |kv| if (kv.value_ptr.frame +% 2 < taa.frame_no) {
+                alloc.free(kv.value_ptr.verts);
+                blend_cache.removeByPtr(kv.key_ptr);
+                it = blend_cache.iterator();
+            };
+        }
+        const bytes = @as(usize, morph_vertices) * @sizeOf(Vertex);
+        sg.writeBufferTransient(.{ .src = .{ .data = .{ .ptr = st.items.ptr, .size = bytes } }, .dst = .{ .buffer = ms.buf[ms.cur] }, .size = bytes });
+        const old = &ms.stage[1];
+        if (frame.taa_on and ms.prev_ok and old.items.len > 0) {
+            const old_bytes = old.items.len * @sizeOf(Vertex);
+            sg.writeBufferTransient(.{ .src = .{ .data = .{ .ptr = old.items.ptr, .size = old_bytes } }, .dst = .{ .buffer = ms.buf[ms.cur ^ 1] }, .size = old_bytes });
+        }
+        std.mem.swap(std.ArrayList(Vertex), &ms.stage[0], &ms.stage[1]);
+    }
+}
+
 // ------------------------------------------------------------------------------ GPU resources
 
 const Geo = struct { w: i32, h: i32 };
@@ -1449,6 +1676,7 @@ const Gpu = struct {
     dummy_depth_view: sg.View = .{},
     use_gpu_bins: bool = false,
     compute_pipe: sg.Pipeline = .{},
+    morph_pipe: sg.Pipeline = .{},
 };
 var gpu: Gpu = .{};
 /// The set of GPU resources the current view reads and writes.
@@ -1617,6 +1845,7 @@ fn velocityLayout(skinned: bool, cut: bool) sg.VertexLayoutState {
     l.buffers[0].stride = @sizeOf(assets.Vertex);
     l.buffers[1] = .{ .stride = 48, .step_func = .PER_INSTANCE };
     l.buffers[3] = .{ .stride = 48, .step_func = .PER_INSTANCE };
+    l.buffers[4].stride = @sizeOf(assets.Vertex);
     l.attrs[0] = .{ .format = .FLOAT3, .offset = @offsetOf(assets.Vertex, "pos"), .buffer_index = 0 };
     inline for (0..3) |k| {
         l.attrs[1 + k] = .{ .format = .FLOAT4, .offset = @intCast(16 * k), .buffer_index = 1 };
@@ -1628,6 +1857,7 @@ fn velocityLayout(skinned: bool, cut: bool) sg.VertexLayoutState {
         l.attrs[8] = .{ .format = .UBYTE4N, .offset = @offsetOf(assets.SkinVertex, "weights"), .buffer_index = 2 };
     }
     if (cut) l.attrs[if (skinned) 9 else 7] = .{ .format = .FLOAT2, .offset = @offsetOf(assets.Vertex, "uv"), .buffer_index = 0 };
+    l.attrs[(if (skinned) @as(usize, 9) else 7) + @intFromBool(cut)] = .{ .format = .FLOAT3, .offset = @offsetOf(assets.Vertex, "pos"), .buffer_index = 4 };
     return l;
 }
 
@@ -1889,6 +2119,7 @@ pub fn uploadFrame() void {
         sg.writeBufferTransient(.{ .src = .{ .data = .{ .ptr = inst_rows.items.ptr, .size = bytes } }, .dst = .{ .buffer = gpu.inst_buf[view_set] }, .size = bytes });
     }
     uploadPalettes();
+    runMorph();
     if (frame.taa_on and prev_inst_rows.items.len > 0) {
         if (gpu.prev_buf[view_set].id == 0) gpu.prev_buf[view_set] = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .write_transient = true }, .size = max_instances * 48 });
         const bytes = prev_inst_rows.items.len * 48;
@@ -1968,7 +2199,7 @@ fn drawDepthList(list: *const DrawList, vp: Mat4, cull: fxm.Cull, shadow_pass: b
         }
         if (fading) applyDepthFade(it.fade);
         var bind = sg.Bindings{};
-        bind.vertex_buffers[0] = mesh.vb;
+        bindVb(&bind, mesh.vb, it);
         bind.vertex_buffers[1] = gpu.inst_buf[view_set];
         bind.vertex_buffer_offsets[1] = @intCast(b.first_inst * 48);
         bind.index_buffer = mesh.ib;
@@ -2244,7 +2475,7 @@ fn drawOpaqueDepth(list: *const DrawList, vp: Mat4) void {
         }
         if (fading) applyDepthFade(it.fade);
         var bind = sg.Bindings{};
-        bind.vertex_buffers[0] = mesh.vb;
+        bindVb(&bind, mesh.vb, it);
         bind.vertex_buffers[1] = gpu.inst_buf[view_set];
         bind.vertex_buffer_offsets[1] = @intCast(b.first_inst * 48);
         bind.index_buffer = mesh.ib;
@@ -2449,7 +2680,7 @@ fn runMeshPass(plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2]*const DrawLi
             sg.applyUniforms(shd_pbr.UB_sys_fs_frame, sg.asRange(&fsf));
         }
         var bind = sg.Bindings{};
-        bind.vertex_buffers[0] = mesh.vb;
+        bindVb(&bind, mesh.vb, it);
         bind.vertex_buffers[1] = gpu.inst_buf[view_set];
         bind.vertex_buffer_offsets[1] = @intCast(b.first_inst * 48);
         bind.index_buffer = mesh.ib;
@@ -2535,7 +2766,8 @@ fn drawVelocity(list: *const DrawList, fmt: sg.PixelFormat, vsf: *const shd_velo
             sg.applyUniforms(shd_velocity.UB_sys_fs_fade, sg.asRange(&fb));
         }
         var bind = sg.Bindings{};
-        bind.vertex_buffers[0] = mesh.vb;
+        bindVb(&bind, mesh.vb, it);
+        bindPrevVb(&bind, mesh.vb, it);
         bind.vertex_buffers[1] = gpu.inst_buf[view_set];
         bind.vertex_buffer_offsets[1] = @intCast(b.first_inst * 48);
         bind.vertex_buffers[3] = if (prev) gpu.prev_buf[view_set] else gpu.inst_buf[view_set];
@@ -2669,7 +2901,7 @@ fn runSsrPass(plan: *const pl.Plan, ss: pl.Scene3DStep, enabled: bool) void {
             sg.applyUniforms(shd_ssr.UB_ssr_g_frame, sg.asRange(&fsf));
         }
         var bind = sg.Bindings{};
-        bind.vertex_buffers[0] = mesh.vb;
+        bindVb(&bind, mesh.vb, it);
         bind.vertex_buffers[1] = gpu.inst_buf[view_set];
         bind.vertex_buffer_offsets[1] = @intCast(b.first_inst * 48);
         bind.index_buffer = mesh.ib;

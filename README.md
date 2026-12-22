@@ -2247,12 +2247,13 @@ or Bluetooth. Another platform needs one C function, `gp_native_poll` in
 props, 86 point and spot lights, a sun with cascaded shadows, spot shadows and point shadows.
 
 - Components: `Transform3D` (same hierarchy rules as 2D, `setParent3`),
-  `MeshRenderer`, `Animator`, `Light`, `Camera3D`, `Decal`, `FogVolume`.
+  `MeshRenderer`, `Animator`, `MorphWeights`, `Light`, `Camera3D`, `Decal`, `FogVolume`.
 - Models: glTF 2.0 and `.glb` through vendored cgltf. Meshes, skins, clips,
   metal-rough PBR with ORM packing and embedded or external textures.
   `builtin:ground` and `builtin:cube` need no file.
   Levels of detail from `MSFT_lod` or made with meshoptimizer (see "Mesh level of detail").
   A skin may have up to 256 joints (see "Skeletal animation").
+  Morph targets are blended (see "Morph targets").
 - Animation: clips with crossfade, loop or once, and root motion
   (off, extract or apply). See "Skeletal animation" below.
 - Lighting: clustered forward, 16x9x24 clusters, up to 64 lights per cluster and
@@ -2402,6 +2403,52 @@ socket. Scalar and SIMD results agree within 1e-6 for poses and 1e-5 for palette
   which the rendered goldens would see. `--skin256-check` (build step `test-hero3d-skin256`) draws a ribbon on a chain
   of 256 joints (`tools/make_chain.py` makes the model) and finds every ring where the palette puts it, then finds that a
   palette cut at 64 joints would put the rings of the joints above somewhere else.
+
+### Morph targets
+
+A glTF mesh with morph targets (blend shapes) draws with the weights of its entity's `MorphWeights` component, or with the
+file's default weights when the entity has none:
+
+```zig
+world.add(face, r3d.MorphWeights{});                                       // every target off
+world.get(r3d.MorphWeights, face).?.weights[2] = 0.5;                       // target 2 half on
+try anim.tween(&cmd, face, "MorphWeights.weights.2", 1.0, 0.3, .{});        // or a tween or a timeline track
+```
+
+- The loader reads the POSITION and NORMAL deltas of every target, sparse accessors included, and the mesh's default
+  weights. TANGENT deltas are not read. The deltas are kept per vertex (`model.Morph`): the targets that move a vertex, in
+  order, each with its two deltas. A sparse target costs what it moves, and the number of targets does not limit the blend.
+  A file whose target accessor cannot be read (a sparse index past its count), or whose meshes have different numbers of
+  targets (an entity has one set of weights), fails to load with a message.
+- A vertex is blended as `position + sum(weight * delta)` and `normalize(normal + sum(weight * normal delta))`. The tangent
+  and the texture coordinates stay the mesh's. A skinned mesh is morphed first and skinned after, so a target moves with
+  the joints. The bounds of an entity for culling grow by the sum over the targets of `|weight|` times the longest delta of
+  the target, so a weight of 2 or -1 does not lose the mesh at the edge of the view.
+- Where the blend runs. With compute shaders (Metal, Vulkan, D3D11) `morph.glsl` blends one mesh of one entity per
+  dispatch, a thread to a vertex, into a per-frame vertex buffer that the draws of the frame read, in the camera's
+  and the shadow maps' passes alike. Without them (OpenGL 4.1) `morph.blend` does the same sums on the CPU and writes
+  the same buffer, once per entity and frame however many views draw it, and the first use prints
+  `gfx: warning: morph targets are blended on the CPU`. `--morph=cpu|gpu` (hero3d) or `r3d.env.morph_mode` forces one. An
+  entity whose mesh has targets is one draw of its own, not an instance of a batch. Each view keeps the last frame's
+  blended vertices too, and the velocity pass of temporal antialiasing reads where a vertex was from them, so a morph shows
+  its own motion in the velocity target like any other movement.
+- `MorphWeights.weights` holds 64 weights; a target after the 64th is blended at weight 0. The inspector shows the
+  component and a tween or a `.timeline` track addresses an element as `MorphWeights.weights.3`.
+- The `weights` channel of a glTF clip (step, linear or cubic spline keys) plays through the `Animator`. The baked clip of
+  the animation runtime holds joint transforms in groups of four joints, which a list of weights does not fit, so a clip
+  keeps its weights keys as they are (`Clip.morph`) and `Animator` samples them. While such a clip plays it writes the
+  targets it animates and no others, so a tween or the game can drive the rest. Crossfading into it starts from what the
+  weights were (or from the weights of the clip it fades from, when that one animates them), and a clip without a weights
+  channel leaves the weights as they are. The animation graph evaluates poses only and does not drive weights. The
+  `Animator` of a model without joints runs only when the model has such a clip.
+- Not covered: a mesh with morph targets has no levels of detail and is never an occluder, and SDFGI bakes its shape at
+  rest.
+- `--morph-check` (build step `test-hero3d-morph`, run with the compute shader and again with `--morph=cpu`) shows models with
+  targets in a window. The expected vertices come from reading the glTF file again, not from the loader: the shot's
+  box and every vertex must be where the weights put them, at weights 0, 0.5 and 1, in series of frames with weights moved
+  by hand and by a clip, for a skinned ribbon where blend before skin puts them, for two entities that share a model, for a
+  grid that only a weight brings into view, in the lighting of the normal deltas, in the shadows, and in the velocity
+  target with temporal antialiasing (`tools/make_morph.py` makes the models with sparse targets and the ribbon).
 
 ### Animation graph
 

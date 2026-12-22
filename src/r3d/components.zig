@@ -5,6 +5,7 @@
 const std = @import("std");
 const tr = @import("../transform.zig");
 const anim = @import("anim.zig");
+const morph = @import("morph.zig");
 const lights = @import("lights.zig");
 const camera3d = @import("camera3d.zig");
 const environment = @import("environment.zig");
@@ -17,6 +18,7 @@ const distance = @import("distance.zig");
 
 pub const Transform3D = tr.Transform3D;
 pub const Animator = anim.Animator;
+pub const MorphWeights = morph.MorphWeights;
 pub const DirectionalLight = lights.DirectionalLight;
 pub const PointLight = lights.PointLight;
 pub const SpotLight = lights.SpotLight;
@@ -111,6 +113,7 @@ pub const scene_components = .{
     Transform3D,
     MeshRenderer,
     Animator,
+    MorphWeights,
     DirectionalLight,
     PointLight,
     SpotLight,

@@ -166,7 +166,8 @@ fn slotOf(f: *const scene.Field, comp: u16, offset: usize) ?Slot {
 }
 
 /// The slot of `Component.field.path`, as the registry names them. A vector, quaternion or colour
-/// field also opens its channels: `Transform3D.pos.y`, `Light.color.a`. Failures put a message that
+/// field also opens its channels: `Transform3D.pos.y`, `Light.color.a`, and an array opens its elements:
+/// `MorphWeights.weights.3`. Failures put a message that
 /// names the path and what exists in `diag`.
 pub fn resolve(reg: *const scene.Registry, path: []const u8, diag: *scene.Diag) ResolveError!Slot {
     const dot = std.mem.indexOfScalar(u8, path, '.') orelse {
@@ -192,6 +193,10 @@ pub fn resolve(reg: *const scene.Registry, path: []const u8, diag: *scene.Diag) 
             if (swizzle(loc.field.kind, fpath[d + 1 ..])) |off| {
                 return .{ .comp = comp, .offset = @intCast(loc.offset + off), .kind = .float, .size = 4 };
             }
+            if (loc.field.kind == .array) if (loc.field.elem) |el| {
+                const idx = std.fmt.parseInt(u32, fpath[d + 1 ..], 10) catch null;
+                if (idx) |i| if (i < loc.field.len) if (slotOf(el, comp, loc.offset + @as(usize, i) * el.size)) |sl| return sl;
+            };
         }
     }
     var names: [256]u8 = undefined;

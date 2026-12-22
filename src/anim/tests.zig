@@ -30,6 +30,7 @@ const Rig = struct {
     tint: Color = .white,
     nest: Inner = .{},
     label: []const u8 = "",
+    weights: [4]f32 = @splat(0),
 };
 
 var reg_storage: scene.Registry = undefined;
@@ -90,6 +91,10 @@ const all_timeline =
     \\        .{ .component = "Rig", .field = "p3.y", .keys = .{
     \\            .{ .t = 0, .value = .{ .float = 7 } },
     \\            .{ .t = 1, .value = .{ .float = 9 } },
+    \\        } },
+    \\        .{ .component = "Rig", .field = "weights.1", .keys = .{
+    \\            .{ .t = 0, .value = .{ .float = 0 } },
+    \\            .{ .t = 1, .value = .{ .float = 4 } },
     \\        } },
     \\    },
     \\    .events = .{
@@ -448,6 +453,7 @@ test "anim: every field kind reaches its target exactly on the tick it ends" {
     try an.tween(&cmd, e, "Rig.rot", q, 0.25, .{ .ease = .smooth });
     try an.tween(&cmd, e, "Rig.tint", Color.rgba(0, 1, 0, 0.5), 0.25, .{});
     try an.tween(&cmd, e, "Rig.nest.a", 3, 0.25, .{});
+    try an.tween(&cmd, e, "Rig.weights.2", 0.75, 0.25, .{});
 
     for (0..14) |_| f.step();
     try std.testing.expectEqual(@as(usize, 0), f.events().len);
@@ -460,9 +466,10 @@ test "anim: every field kind reaches its target exactly on the tick it ends" {
     try std.testing.expect(mid.rot.y > 0 and mid.rot.y < q.y);
     try std.testing.expect(mid.tint.r < 1 and mid.tint.g > 0);
     try std.testing.expect(mid.nest.a > 0 and mid.nest.a < 3);
+    try std.testing.expect(mid.weights[2] > 0 and mid.weights[2] < 0.75);
 
     f.step();
-    try std.testing.expectEqual(@as(usize, 9), countOf(f.events(), .tween_done));
+    try std.testing.expectEqual(@as(usize, 10), countOf(f.events(), .tween_done));
     const r = f.rig(e).*;
     try std.testing.expectEqual(@as(f32, 2.5), r.f);
     try std.testing.expectEqual(@as(i32, -40), r.n);
@@ -473,6 +480,7 @@ test "anim: every field kind reaches its target exactly on the tick it ends" {
     try std.testing.expectEqual(q, r.rot);
     try std.testing.expectEqual(Color.rgba(0, 1, 0, 0.5), r.tint);
     try std.testing.expectEqual(@as(f32, 3), r.nest.a);
+    try std.testing.expectEqual([4]f32{ 0, 0, 0.75, 0 }, r.weights);
 }
 
 test "anim: a sequence of three tweens ends on the sum of their durations and a parallel group on the longest" {
@@ -659,6 +667,7 @@ test "anim: a timeline that plays once fires its event keys on the right ticks a
     try std.testing.expectEqual(Quat{ .x = 0, .y = 0.70710677, .z = 0, .w = 0.70710677 }, r.rot);
     try std.testing.expectEqual(Color.rgba(0, 0.5, 1, 0.25), r.tint);
     try std.testing.expectEqual(@as(f32, 5), r.nest.a);
+    try std.testing.expectEqual([4]f32{ 0, 4, 0, 0 }, r.weights);
     const p = f.world.get(anim.TimelinePlayer, e).?;
     try std.testing.expect(!p.playing);
     try std.testing.expectEqual(@as(f64, 1), p.time);
