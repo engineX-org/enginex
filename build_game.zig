@@ -317,7 +317,7 @@ fn shdcSubPath(b: *Build) []const u8 {
     return b.fmt("bin/{s}/sokol-shdc{s}", .{ dir, if (h.os.tag == .windows) ".exe" else "" });
 }
 
-const Shader = struct { name: []const u8, three_d: bool = false, compute: bool = false };
+const Shader = struct { name: []const u8, three_d: bool = false, compute: bool = false, skin: bool = false };
 
 const shaders = [_]Shader{
     .{ .name = "sprite" },
@@ -329,14 +329,14 @@ const shaders = [_]Shader{
     .{ .name = "bloom" },
     .{ .name = "fxaa" },
     .{ .name = "debugview" },
-    .{ .name = "depth", .three_d = true },
-    .{ .name = "pbr", .three_d = true },
+    .{ .name = "depth", .three_d = true, .skin = true },
+    .{ .name = "pbr", .three_d = true, .skin = true },
     .{ .name = "tonemap", .three_d = true },
     .{ .name = "ssao", .three_d = true },
     .{ .name = "taa", .three_d = true },
     .{ .name = "resample", .three_d = true },
-    .{ .name = "velocity", .three_d = true },
-    .{ .name = "ssr", .three_d = true },
+    .{ .name = "velocity", .three_d = true, .skin = true },
+    .{ .name = "ssr", .three_d = true, .skin = true },
     .{ .name = "ssil", .three_d = true },
     .{ .name = "glow", .three_d = true },
     .{ .name = "dof", .three_d = true },
@@ -360,8 +360,10 @@ fn shdcDependency(sh: *Flags, sokol_dep: *Build.Dependency) *Build.Dependency {
     };
 }
 
-fn shaderOutput(eb: *Build, sh: *Flags, sokol_dep: *Build.Dependency, sh_def: Shader) Build.LazyPath {
-    if (sh.shader_out.get(sh_def.name)) |p| return p;
+fn shaderOutput(eb: *Build, sh: *Flags, sokol_dep: *Build.Dependency, sh_def: Shader, skin_texture: bool) Build.LazyPath {
+    const key = if (sh_def.skin and skin_texture) eb.fmt("{s}:texture", .{sh_def.name}) else sh_def.name;
+    if (sh.shader_out.get(key)) |p| return p;
+    const defines: ?[][]const u8 = if (sh_def.skin and skin_texture) eb.allocator.dupe([]const u8, &.{"SKIN_TEXTURE"}) catch @panic("oom") else null;
     const shdc_dep = shdcDependency(sh, sokol_dep);
     // The 3D shaders target the desktop backends. The light binning compute shader needs GL 4.3
     // (glsl430); on a GL context without compute the renderer bins on the CPU instead.
@@ -372,15 +374,35 @@ fn shaderOutput(eb: *Build, sh: *Flags, sokol_dep: *Build.Dependency, sh_def: Sh
         .{ .glsl410 = true, .metal_macos = true, .hlsl5 = true, .spirv_vk = true }
     else
         .{ .glsl410 = true, .glsl300es = true, .metal_macos = true, .hlsl5 = true, .wgsl = true, .spirv_vk = true };
-    const out = sokol.shdc.compile(eb, .{
-        .shdc_dep = shdc_dep,
+    const includes: []const []const u8 = if (sh_def.skin) &.{"src/shaders/skin_palette.glsl"} else &.{};
+    const out = compileShader(eb, shdc_dep, .{
         .input = eb.fmt("src/shaders/{s}.glsl", .{sh_def.name}),
         .output = eb.fmt("{s}.glsl.zig", .{sh_def.name}),
         .slang = slang,
+        .defines = defines,
         .reflection = true,
-    }) catch |err| std.debug.panic("sokol-shdc: {s}", .{@errorName(err)});
-    sh.shader_out.put(eb.allocator, sh_def.name, out) catch @panic("oom");
+    }, includes) catch |err| std.debug.panic("sokol-shdc: {s}", .{@errorName(err)});
+    sh.shader_out.put(eb.allocator, key, out) catch @panic("oom");
     return out;
+}
+
+/// `sokol.shdc.compile` with the files that the shader `@include`s as inputs of the step: sokol-shdc reads them, and without
+/// this a change to one of them would not rebuild the shaders that include it.
+fn compileShader(eb: *Build, shdc_dep: *Build.Dependency, o: sokol.shdc.Options, includes: []const []const u8) !Build.LazyPath {
+    const run = eb.addRunFile(shdc_dep.path(try sokol.shdc.getShdcSubPath()));
+    var names: std.ArrayList([]const u8) = .empty;
+    inline for (comptime std.meta.fieldNames(sokol.shdc.Slang)) |n| {
+        if (@field(o.slang, n)) try names.append(eb.allocator, n);
+    }
+    run.addArgs(&.{ "-l", try std.mem.join(eb.allocator, ":", names.items), "-f", "sokol_zig" });
+    if (o.defines) |d| run.addArgs(&.{ "--defines", try std.mem.join(eb.allocator, ":", d) });
+    if (o.reflection) run.addArg("--reflection");
+    run.addArg("--no-log-cmdline");
+    run.addArg("--input");
+    run.addFileArg(eb.path(o.input));
+    for (includes) |inc| run.addFileInput(eb.path(inc));
+    run.addArg("--output");
+    return run.addOutputFileArg(o.output);
 }
 
 fn createEngineModule(b: *Build, eb: *Build, sh: *Flags, c: Config) *Build.Module {
@@ -413,6 +435,8 @@ fn createEngineModule(b: *Build, eb: *Build, sh: *Flags, c: Config) *Build.Modul
 
     const options = b.addOptions();
     options.addOption(bool, "gl", c.gl);
+    const skin_texture = c.gl or (tos == .linux and !c.vulkan);
+    options.addOption(bool, "skin_texture", skin_texture);
     options.addOption(bool, "vulkan", c.vulkan);
     options.addOption(bool, "vk_native", vk_native);
     options.addOption(bool, "profile", c.profiler);
@@ -456,7 +480,7 @@ fn createEngineModule(b: *Build, eb: *Build, sh: *Flags, c: Config) *Build.Modul
     for (shaders) |s| {
         if (s.three_d and !has3d) continue;
         const sm = b.createModule(.{
-            .root_source_file = shaderOutput(eb, sh, dep_sokol, s),
+            .root_source_file = shaderOutput(eb, sh, dep_sokol, s, skin_texture),
             .imports = &.{.{ .name = "sokol", .module = sokol_mod }},
         });
         mod.addImport(b.fmt("shd_{s}", .{s.name}), sm);

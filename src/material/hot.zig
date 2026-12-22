@@ -88,6 +88,25 @@ pub fn nextEvent(out: *Event) bool {
 
 pub const CompileError = error{ NoCompiler, CompilerFailed, InvalidShader, OutOfMemory };
 
+fn includedText(gpa: std.mem.Allocator, glsl_path: []const u8, src: []const u8) std.mem.Allocator.Error![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(gpa);
+    const dir = std.fs.path.dirname(glsl_path) orelse "";
+    var lines = std.mem.splitScalar(u8, src, '\n');
+    while (lines.next()) |raw| {
+        const line = std.mem.trim(u8, raw, " \t\r");
+        if (!std.mem.startsWith(u8, line, "@include ")) continue;
+        const name = std.mem.trim(u8, line["@include ".len..], " \t");
+        var pb: [1024]u8 = undefined;
+        const path = std.fmt.bufPrintSentinel(&pb, "{s}{s}{s}", .{ dir, if (dir.len > 0) "/" else "", name }, 0) catch continue;
+        const text = fileio.readFile(path) orelse continue;
+        defer fileio.alloc.free(text);
+        try out.appendSlice(gpa, text);
+        try out.append(gpa, '\n');
+    }
+    return out.toOwnedSlice(gpa);
+}
+
 /// Compiles the `.glsl` file for `backend` with sokol-shdc into `out_dir` and returns its
 /// programs. `diag` has the reason on failure, starting with `file:line`.
 pub fn compileFile(gpa: std.mem.Allocator, backend: sg.Backend, glsl_path: []const u8, out_dir: []const u8, diag: *shdc.Diag) CompileError!std.ArrayList(shdc.Dyn) {
@@ -113,22 +132,25 @@ pub fn compileFile(gpa: std.mem.Allocator, backend: sg.Backend, glsl_path: []con
     };
     defer fileio.alloc.free(src);
 
-    // The names of the uniform members come from the file itself.
+    const included = try includedText(gpa, glsl_path, src);
+    defer gpa.free(included);
     var refl: reflect.File = undefined;
-    reflect.parse(&refl, glsl_path, src, diag) catch return error.InvalidShader;
+    reflect.parseWith(&refl, glsl_path, included, src, diag) catch return error.InvalidShader;
 
     const base = std.fs.path.stem(glsl_path);
+    const defines: []const u8 = if (build_options.skin_texture) " --defines=SKIN_TEXTURE" else "";
     var mb: [1100]u8 = undefined;
     fileio.makeParentDirs(std.fmt.bufPrint(&mb, "{s}/x", .{out_dir}) catch return error.OutOfMemory);
     var cb: [2048]u8 = undefined;
     const log_path = std.fmt.bufPrint(&cb, "{s}/{s}.log", .{ out_dir, base }) catch return error.OutOfMemory;
-    const cmd = try std.fmt.allocPrintSentinel(gpa, "{s}\"{s}\" -i \"{s}\" -o \"{s}/{s}\" -l {s} -f bare_yaml --errfmt=gcc --no-log-cmdline > \"{s}\" 2>&1{s}", .{
+    const cmd = try std.fmt.allocPrintSentinel(gpa, "{s}\"{s}\" -i \"{s}\" -o \"{s}/{s}\" -l {s} -f bare_yaml --errfmt=gcc --no-log-cmdline{s} > \"{s}\" 2>&1{s}", .{
         if (builtin.os.tag == .windows) "\"" else "",
         tool,
         glsl_path,
         out_dir,
         base,
         slang,
+        defines,
         log_path,
         if (builtin.os.tag == .windows) "\"" else "",
     }, 0);
@@ -210,18 +232,28 @@ fn scan() void {
     }
 }
 
+fn start() void {
+    started = true;
+    addDir(build_options.shader_dir);
+    var pb: [512]u8 = undefined;
+    const p = fileio.userPath(&pb, "shader_cache/x");
+    const dir = std.fs.path.dirname(p) orelse ".";
+    @memcpy(out_dir_buf[0..dir.len], dir);
+    out_dir_len = dir.len;
+    scan();
+}
+
+pub fn reloadEngineFile(name: []const u8) bool {
+    if (!started) start();
+    var pb: [1024]u8 = undefined;
+    return reload(std.fmt.bufPrint(&pb, "{s}/{s}", .{ build_options.shader_dir, name }) catch return false);
+}
+
 /// Call once per frame from `gfx.beginFrame` with a millisecond clock. Compiles a watched file
 /// that changed and hands the result to the renderer.
 pub fn poll(now_ms: u64) void {
     if (!started) {
-        started = true;
-        addDir(build_options.shader_dir);
-        var pb: [512]u8 = undefined;
-        const p = fileio.userPath(&pb, "shader_cache/x");
-        const dir = std.fs.path.dirname(p) orelse ".";
-        @memcpy(out_dir_buf[0..dir.len], dir);
-        out_dir_len = dir.len;
-        scan();
+        start();
         last_scan_ms = now_ms;
         last_poll_ms = now_ms;
         return;
@@ -238,16 +270,16 @@ pub fn poll(now_ms: u64) void {
         const hash = std.hash.Wyhash.hash(0, data);
         if (hash == f.hash) continue;
         f.hash = hash;
-        reload(f.path);
+        _ = reload(f.path);
     }
 }
 
 /// Compiles `path` and swaps the programs in. Used by the watcher and by tests.
-pub fn reload(path: []const u8) void {
+pub fn reload(path: []const u8) bool {
     var d: shdc.Diag = .{};
     var progs = compileFile(alloc, sg.queryBackend(), path, out_dir_buf[0..out_dir_len], &d) catch {
         emit(false, std.mem.trim(u8, d.message(), "\n"));
-        return;
+        return false;
     };
     defer {
         for (progs.items) |*p| p.deinit();
@@ -261,9 +293,10 @@ pub fn reload(path: []const u8) void {
         progs.clearRetainingCapacity();
         var buf: [256]u8 = undefined;
         emit(true, std.fmt.bufPrint(&buf, "reloaded {s}", .{std.fs.path.basename(path)}) catch "reloaded");
-    } else {
-        emit(false, std.mem.trim(u8, d2.message(), "\n"));
+        return true;
     }
+    emit(false, std.mem.trim(u8, d2.message(), "\n"));
+    return false;
 }
 
 // ------------------------------------------------------------------------------ tests

@@ -51,6 +51,7 @@ const sdfgi = @import("sdfgi.zig");
 const particles = @import("particles.zig");
 const trail = @import("trail.zig");
 
+const build_options = @import("build_options");
 const shd_pbr = @import("shd_pbr");
 const shd_depth = @import("shd_depth");
 const shd_cluster = @import("shd_cluster");
@@ -137,6 +138,7 @@ pub const Stats = struct {
     occlusion_culled: u32 = 0,
     occluders: u32 = 0,
     occluder_triangles: u32 = 0,
+    palette_slots: u32 = 0,
 };
 pub var stats: Stats = .{};
 /// The counters of the last finished frame (`stats` restarts when a frame is built).
@@ -1343,13 +1345,79 @@ fn notePaletteFrame(now: u32) void {
     anim.palettes.consume();
 }
 
-fn prevSkinUniform(an: *const Animator) sg.Range {
-    const rows = if (pal_prev_ok) anim.palettes.previous(an) else null;
-    return sg.asRange(std.mem.asBytes(anim.uniformRows(rows orelse anim.palettes.current(an))));
+const pal_line_joints = 1024;
+const pal_ident_slots: i32 = anim.max_joints;
+/// The OpenGL backend reads the palettes from an RGBA32F texture: a vertex shader of GL 4.1 has no storage buffers.
+const pal_texture = build_options.skin_texture;
+
+var pal_img: [view_sets]sg.Image = @splat(.{});
+var pal_buf: [view_sets]sg.Buffer = @splat(.{});
+var pal_view: [view_sets]sg.View = @splat(.{});
+var pal_cap: [view_sets]u32 = @splat(0);
+var pal_stage: std.ArrayList(anim.Rows) = .empty;
+var pal_base_cur: i32 = pal_ident_slots;
+var pal_base_prev: i32 = pal_ident_slots;
+
+fn uploadPalettes() void {
+    const fp = &anim.palettes;
+    const ncur: usize = fp.used[fp.cur];
+    const nprev: usize = if (frame.taa_on and pal_prev_ok) fp.used[fp.cur ^ 1] else 0;
+    const ident: usize = @intCast(pal_ident_slots);
+    const total = ident + ncur + nprev;
+    const slots = if (pal_texture) (total + pal_line_joints - 1) / pal_line_joints * pal_line_joints else total;
+    pal_stage.resize(alloc, slots) catch @panic("oom");
+    const st = pal_stage.items;
+    @memset(st[0..ident], anim.identity_rows);
+    @memcpy(st[ident..][0..ncur], fp.bufs[fp.cur][0..ncur]);
+    if (nprev > 0) @memcpy(st[ident + ncur ..][0..nprev], fp.bufs[fp.cur ^ 1][0..nprev]);
+    stats.palette_slots = @intCast(total);
+    pal_base_cur = pal_ident_slots;
+    pal_base_prev = pal_ident_slots + @as(i32, @intCast(ncur));
+    const v = view_set;
+    if (pal_texture) {
+        const lines = slots / pal_line_joints;
+        if (pal_cap[v] < lines) {
+            if (pal_img[v].id != 0) {
+                sg.destroyView(pal_view[v]);
+                sg.destroyImage(pal_img[v]);
+            }
+            const cap: u32 = @intCast(@max(lines, 2 * pal_cap[v], 4));
+            pal_img[v] = sg.makeImage(.{ .usage = .{ .write_transient = true }, .width = pal_line_joints * 3, .height = @intCast(cap), .pixel_format = .RGBA32F });
+            pal_view[v] = sg.makeView(.{ .texture = .{ .image = pal_img[v] } });
+            pal_cap[v] = cap;
+        }
+        sg.writeImageTransient(.{
+            .src = .{ .data = .{ .ptr = st.ptr, .size = slots * 48 }, .bytes_per_row = pal_line_joints * 48 },
+            .dst = .{ .image = pal_img[v] },
+            .size = .{ .width = pal_line_joints * 3, .height = @intCast(lines), .num_slices = 1 },
+        });
+    } else {
+        if (pal_cap[v] < slots) {
+            if (pal_buf[v].id != 0) {
+                sg.destroyView(pal_view[v]);
+                sg.destroyBuffer(pal_buf[v]);
+            }
+            const cap: u32 = @intCast(@max(slots, 2 * pal_cap[v], 1024));
+            pal_buf[v] = sg.makeBuffer(.{ .usage = .{ .storage_buffer = true, .write_transient = true }, .size = @as(usize, cap) * 48 });
+            pal_view[v] = sg.makeView(.{ .storage_buffer = .{ .buffer = pal_buf[v] } });
+            pal_cap[v] = cap;
+        }
+        sg.writeBufferTransient(.{ .src = .{ .data = .{ .ptr = st.ptr, .size = slots * 48 } }, .dst = .{ .buffer = pal_buf[v] }, .size = slots * 48 });
+    }
 }
 
-fn skinUniform(an: *const Animator) sg.Range {
-    return sg.asRange(std.mem.asBytes(anim.uniformRows(anim.palettes.current(an))));
+fn bindSkin(comptime M: type, bind: *sg.Bindings, an: ?*const Animator, use_prev: bool) void {
+    bind.views[M.VIEW_sys_pal] = pal_view[view_set];
+    if (pal_texture) bind.samplers[M.SMP_sys_pal_smp] = gpu.smp_fetch;
+    var cur: i32 = 0;
+    var prev: i32 = 0;
+    if (an) |a| {
+        if (anim.palettes.current(a) != null) cur = pal_base_cur + @as(i32, @intCast(a.pal_off));
+        prev = cur;
+        if (use_prev and frame.taa_on and pal_prev_ok and anim.palettes.previous(a) != null) prev = pal_base_prev + @as(i32, @intCast(a.pal_prev));
+    }
+    const u = M.SysVsSkin{ .sys_pal_base = .{ cur, prev, 0, 0 } };
+    sg.applyUniforms(M.UB_sys_vs_skin, sg.asRange(&u));
 }
 
 // ------------------------------------------------------------------------------ GPU resources
@@ -1820,6 +1888,7 @@ pub fn uploadFrame() void {
         const bytes = inst_rows.items.len * 48;
         sg.writeBufferTransient(.{ .src = .{ .data = .{ .ptr = inst_rows.items.ptr, .size = bytes } }, .dst = .{ .buffer = gpu.inst_buf[view_set] }, .size = bytes });
     }
+    uploadPalettes();
     if (frame.taa_on and prev_inst_rows.items.len > 0) {
         if (gpu.prev_buf[view_set].id == 0) gpu.prev_buf[view_set] = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .write_transient = true }, .size = max_instances * 48 });
         const bytes = prev_inst_rows.items.len * 48;
@@ -1905,7 +1974,7 @@ fn drawDepthList(list: *const DrawList, vp: Mat4, cull: fxm.Cull, shadow_pass: b
         bind.index_buffer = mesh.ib;
         if (it.skinned) {
             bind.vertex_buffers[2] = mesh.skin_vb;
-            if (it.anim) |an| sg.applyUniforms(shd_depth.UB_sys_vs_skin, skinUniform(an));
+            bindSkin(shd_depth, &bind, it.anim, false);
         }
         sg.applyBindings(bind);
         const rg = prim.range(it.lod);
@@ -2181,7 +2250,7 @@ fn drawOpaqueDepth(list: *const DrawList, vp: Mat4) void {
         bind.index_buffer = mesh.ib;
         if (it.skinned) {
             bind.vertex_buffers[2] = mesh.skin_vb;
-            if (it.anim) |an| sg.applyUniforms(shd_depth.UB_sys_vs_skin, skinUniform(an));
+            bindSkin(shd_depth, &bind, it.anim, false);
         }
         sg.applyBindings(bind);
         const rg = prim.range(it.lod);
@@ -2386,7 +2455,7 @@ fn runMeshPass(plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2]*const DrawLi
         bind.index_buffer = mesh.ib;
         if (it.skinned) {
             bind.vertex_buffers[2] = mesh.skin_vb;
-            if (it.anim) |an| sg.applyUniforms(shd_pbr.UB_sys_vs_skin, skinUniform(an));
+            bindSkin(shd_pbr, &bind, it.anim, false);
         }
         bind.views[shd_pbr.VIEW_base_tex] = prim.views[0];
         bind.views[shd_pbr.VIEW_normal_tex] = prim.views[1];
@@ -2486,10 +2555,7 @@ fn drawVelocity(list: *const DrawList, fmt: sg.PixelFormat, vsf: *const shd_velo
         }
         if (it.skinned) {
             bind.vertex_buffers[2] = mesh.skin_vb;
-            if (it.anim) |an| {
-                sg.applyUniforms(shd_velocity.UB_sys_vs_skin, skinUniform(an));
-                sg.applyUniforms(shd_velocity.UB_sys_vs_skin_prev, if (prev) prevSkinUniform(an) else skinUniform(an));
-            }
+            bindSkin(shd_velocity, &bind, it.anim, prev);
         }
         sg.applyBindings(bind);
         const rg = prim.range(it.lod);
@@ -2609,7 +2675,7 @@ fn runSsrPass(plan: *const pl.Plan, ss: pl.Scene3DStep, enabled: bool) void {
         bind.index_buffer = mesh.ib;
         if (it.skinned) {
             bind.vertex_buffers[2] = mesh.skin_vb;
-            if (it.anim) |an| sg.applyUniforms(shd_ssr.UB_sys_vs_skin, skinUniform(an));
+            bindSkin(shd_ssr, &bind, it.anim, false);
         }
         bind.views[shd_ssr.VIEW_base_tex] = prim.views[0];
         bind.views[shd_ssr.VIEW_normal_tex] = prim.views[1];

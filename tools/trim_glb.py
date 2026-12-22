@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Cut a glTF binary (.glb) down to the clips a game uses and to the engine's joint limit.
+"""Cut a glTF binary (.glb) down to the clips a game uses.
 
-usage: trim_glb.py IN.glb OUT.glb --clips Idle_Loop,Walk_Loop,... [--max-joints 64]
+usage: trim_glb.py IN.glb OUT.glb --clips Idle_Loop,Walk_Loop,... [--max-joints N]
 
-Clips not listed are dropped, together with the accessors and buffer data only they used. While the skin has
-more joints than the limit, its last joint is dropped if no vertex is weighted to it, along with the channels
-that animate it. Python standard library only.
+Clips not listed are dropped, together with the accessors and buffer data only they used. The skin keeps all its
+joints (the engine takes 256). With --max-joints, while the skin has more joints than N its last joint is dropped
+if no vertex is weighted to it, along with the channels that animate it. Python standard library only.
 """
 import argparse
 import json
@@ -82,7 +82,7 @@ def main():
     ap.add_argument("src")
     ap.add_argument("dst")
     ap.add_argument("--clips", required=True)
-    ap.add_argument("--max-joints", type=int, default=64)
+    ap.add_argument("--max-joints", type=int, default=256)
     args = ap.parse_args()
     keep = args.clips.split(",")
 

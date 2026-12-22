@@ -6,6 +6,8 @@
 // which sample the base colour and drop the pixels the colour pass drops (blended: those under half
 // opaque). The sky gets the motion of the camera turning alone.
 // Instances: rows of the 3x4 world matrix, as in depth.glsl, this frame in 1 to 3 and last frame in 4 to 6.
+@include skin_palette.glsl
+
 @vs vs_static
 @glsl_options fixup_clipspace
 layout(binding=0) uniform sys_vs_frame { mat4 view_proj; mat4 cur_vp; mat4 prev_vp; };
@@ -33,8 +35,7 @@ void main() {
 @vs vs_skinned
 @glsl_options fixup_clipspace
 layout(binding=0) uniform sys_vs_frame { mat4 view_proj; mat4 cur_vp; mat4 prev_vp; };
-layout(binding=1) uniform sys_vs_skin { vec4 bones[192]; };
-layout(binding=2) uniform sys_vs_skin_prev { vec4 prev_bones[192]; };
+@include_block skin
 layout(location=0) in vec3 pos;
 layout(location=1) in vec4 inst0;
 layout(location=2) in vec4 inst1;
@@ -48,18 +49,9 @@ out vec3 v_cur;
 out vec3 v_prev;
 void main() {
     vec4 p = vec4(pos, 1.0);
-    vec4 r0 = vec4(0.0), r1 = vec4(0.0), r2 = vec4(0.0);
-    vec4 s0 = vec4(0.0), s1 = vec4(0.0), s2 = vec4(0.0);
-    for (int k = 0; k < 4; k++) {
-        int j = int(joints[k] * 255.0 + 0.5) * 3;
-        float w = weights[k];
-        r0 += w * bones[j];
-        r1 += w * bones[j + 1];
-        r2 += w * bones[j + 2];
-        s0 += w * prev_bones[j];
-        s1 += w * prev_bones[j + 1];
-        s2 += w * prev_bones[j + 2];
-    }
+    vec4 r0, r1, r2, s0, s1, s2;
+    skin_blend(sys_pal_base.x, joints, weights, r0, r1, r2);
+    skin_blend(sys_pal_base.y, joints, weights, s0, s1, s2);
     vec4 q = vec4(dot(r0, p), dot(r1, p), dot(r2, p), 1.0);
     vec4 qp = vec4(dot(s0, p), dot(s1, p), dot(s2, p), 1.0);
     vec4 wc = vec4(dot(inst0, q), dot(inst1, q), dot(inst2, q), 1.0);
@@ -140,8 +132,7 @@ void main() {
 @vs vs_skinned_cut
 @glsl_options fixup_clipspace
 layout(binding=0) uniform sys_vs_frame { mat4 view_proj; mat4 cur_vp; mat4 prev_vp; };
-layout(binding=1) uniform sys_vs_skin { vec4 bones[192]; };
-layout(binding=2) uniform sys_vs_skin_prev { vec4 prev_bones[192]; };
+@include_block skin
 layout(location=0) in vec3 pos;
 layout(location=1) in vec4 inst0;
 layout(location=2) in vec4 inst1;
@@ -157,18 +148,9 @@ out vec3 v_prev;
 out vec2 v_uv;
 void main() {
     vec4 p = vec4(pos, 1.0);
-    vec4 r0 = vec4(0.0), r1 = vec4(0.0), r2 = vec4(0.0);
-    vec4 s0 = vec4(0.0), s1 = vec4(0.0), s2 = vec4(0.0);
-    for (int k = 0; k < 4; k++) {
-        int j = int(joints[k] * 255.0 + 0.5) * 3;
-        float w = weights[k];
-        r0 += w * bones[j];
-        r1 += w * bones[j + 1];
-        r2 += w * bones[j + 2];
-        s0 += w * prev_bones[j];
-        s1 += w * prev_bones[j + 1];
-        s2 += w * prev_bones[j + 2];
-    }
+    vec4 r0, r1, r2, s0, s1, s2;
+    skin_blend(sys_pal_base.x, joints, weights, r0, r1, r2);
+    skin_blend(sys_pal_base.y, joints, weights, s0, s1, s2);
     vec4 q = vec4(dot(r0, p), dot(r1, p), dot(r2, p), 1.0);
     vec4 qp = vec4(dot(s0, p), dot(s1, p), dot(s2, p), 1.0);
     vec4 wc = vec4(dot(inst0, q), dot(inst1, q), dot(inst2, q), 1.0);

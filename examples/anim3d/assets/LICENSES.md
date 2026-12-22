@@ -20,9 +20,7 @@
   (`Idle_Loop`, `Walk_Loop`,
   `Jog_Fwd_Loop`, `Sprint_Loop`, `Jump_Start`, `Jump_Loop`, `Jump_Land`,
   `Interact`, `Spell_Simple_Shoot`,
-  `Punch_Jab`) and dropped the last joint of the skin (`ball_r`'s leaf joint,
-  `ball_leaf_r`, which no
-  vertex uses) to fit the engine's 64 joints:
+  `Punch_Jab`). The skin keeps all 65 joints:
 
   ```sh
   python3 tools/trim_glb.py UAL1_Standard.glb examples/anim3d/assets/character.glb \

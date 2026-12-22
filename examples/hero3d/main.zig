@@ -10,6 +10,7 @@
 //!   zig build hero3d -- --distance-field=60 --draw-distance=80 --draw-fade=10 --shadow-distance=40   (a field of props to time it)
 //!   zig build hero3d -- --lod-check                     (window: a camera backing away from a prop crosses its levels of detail with no pop)
 //!   zig build hero3d -- --lod --distance-field=60 [--lod-bias=<f>] [--lod-threshold=<px>]   (levels on, the field of props; prints triangle counts)
+//!   zig build hero3d -- --skin256-check                 (window: a skin of 256 joints is drawn where its palette puts every ring)
 //!   zig build hero3d -- --occlusion-check               (window: a frame path with occlusion culling on equals the same path with it off)
 //!   zig build hero3d -- --occlusion-wall=40 --occlusion-culling   (a wall in front of a field of props to time it)
 //!   zig build hero3d -- --aa-check                       (window: MSAA and FXAA soften the edges of a block)
@@ -124,6 +125,7 @@ const streaming_check = @import("streaming_check.zig");
 const shadow_check = @import("shadow_check.zig");
 const distance_check = @import("distance_check.zig");
 const lod_check = @import("lod_check.zig");
+const skin256_check = @import("skin256_check.zig");
 const occlusion_check = @import("occlusion_check.zig");
 const editor_aa_check = @import("editor_aa_check.zig");
 var editor_aa: editor_aa_check.Check = .{};
@@ -245,6 +247,7 @@ var opt_particles_off = false;
 var shadow_checker: ?shadow_check.Check = null;
 var distance_checker: ?distance_check.Check = null;
 var lod_checker: ?lod_check.Check = null;
+var skin256_checker: ?skin256_check.Check = null;
 /// `--lod`: levels of detail are made and used; every 120 frames the triangle counts print.
 var lod_demo = false;
 /// `--distance-field=<n>`: a field of props with draw and shadow distances (see `distance_check.Field`).
@@ -439,6 +442,7 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
     if (shadow_checker) |*hc| if (hc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (distance_checker) |*dc| if (dc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (lod_checker) |*lc| if (lc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
+    if (skin256_checker) |*sc| if (sc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (lod_demo and lod_checker == null and frames % 120 == 0) {
         const st = r3d.render.stats;
         std.debug.print("hero3d: lod: {d} triangles in the camera lists, {d} in the shadow lists, {d} draws\n", .{ st.triangles, st.shadow_triangles, st.draws });
@@ -1367,6 +1371,20 @@ pub fn main(init_: std.process.Init) !void {
             };
         }
     }
+    if (hasFlag(args, "skin256-check")) {
+        if (headless) {
+            std.debug.print("hero3d: --skin256-check needs a window\n", .{});
+            std.process.exit(2);
+        }
+        skin256_checker = .{};
+        scene_override = skin256_check.scene_text;
+        if (argValue(args, "skin256-mutation")) |mut_name| {
+            skin256_check.mutation = std.meta.stringToEnum(skin256_check.Mutation, mut_name) orelse {
+                std.debug.print("hero3d: --skin256-mutation=clamp\n", .{});
+                std.process.exit(2);
+            };
+        }
+    }
     if (hasFlag(args, "occlusion-check")) {
         if (headless) {
             std.debug.print("hero3d: --occlusion-check needs a window\n", .{});
@@ -1748,7 +1766,7 @@ pub fn main(init_: std.process.Init) !void {
     }
     smaa_graph = hasFlag(args, "smaa") or opt_smaa_preset != null or opt_smaa_threshold != null or opt_no_smaa or smaa_checker != null;
     fsr2_graph = !smaa_graph and (hasFlag(args, "fsr2") or opt_fsr2_quality != null or opt_no_fsr2 or fsr2_checker != null);
-    aa_graph = !smaa_graph and !fsr2_graph and (opt_taa or opt_render_scale != null or opt_velocity_view or taa_checker != null or taa_sharpen_checker != null or taa_motion_checker != null or hasFlag(args, "editor-taa-check") or distance_checker != null or lod_checker != null or hasFlag(args, "aa-graph"));
+    aa_graph = !smaa_graph and !fsr2_graph and (opt_taa or opt_render_scale != null or opt_velocity_view or taa_checker != null or taa_sharpen_checker != null or taa_motion_checker != null or hasFlag(args, "editor-taa-check") or distance_checker != null or lod_checker != null or skin256_checker != null or hasFlag(args, "aa-graph"));
     if (argValue(args, "scene")) |p| {
         if (e.fileio.readFile(p)) |bytes| {
             defer e.fileio.alloc.free(bytes);
@@ -1845,7 +1863,7 @@ pub fn main(init_: std.process.Init) !void {
         .headless = headless,
         .bench = bench,
         .lockstep = hasFlag(args, "lockstep"),
-        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "shadow-check") or hasFlag(args, "occlusion-check") or hasFlag(args, "lod-check") or hasFlag(args, "distance-check") or hasFlag(args, "particles-check") or hasFlag(args, "particles-ref") or hasFlag(args, "particles-repeat") or hasFlag(args, "trails-check") or hasFlag(args, "trails-ref") or hasFlag(args, "trails-repeat") or hasFlag(args, "streaming-check") or hasFlag(args, "streaming-ref") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "material-check") or hasFlag(args, "roughness-check") or hasFlag(args, "sky-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "taa-sharpen-check") or hasFlag(args, "taa-motion-check") or hasFlag(args, "glow-check") or hasFlag(args, "glow-ref") or hasFlag(args, "dof-check") or hasFlag(args, "dof-ref") or hasFlag(args, "decal-check") or hasFlag(args, "exposure-check") or hasFlag(args, "exposure-ref") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref") or hasFlag(args, "quality-check") or hasFlag(args, "volfog-check") or hasFlag(args, "volfog-ref") or hasFlag(args, "ssr-check") or hasFlag(args, "ssr-ref") or hasFlag(args, "ssil-check") or hasFlag(args, "ssil-ref") or hasFlag(args, "sdfgi-check") or hasFlag(args, "sdfgi-ref")))
+        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "shadow-check") or hasFlag(args, "occlusion-check") or hasFlag(args, "lod-check") or hasFlag(args, "skin256-check") or hasFlag(args, "distance-check") or hasFlag(args, "particles-check") or hasFlag(args, "particles-ref") or hasFlag(args, "particles-repeat") or hasFlag(args, "trails-check") or hasFlag(args, "trails-ref") or hasFlag(args, "trails-repeat") or hasFlag(args, "streaming-check") or hasFlag(args, "streaming-ref") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "material-check") or hasFlag(args, "roughness-check") or hasFlag(args, "sky-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "taa-sharpen-check") or hasFlag(args, "taa-motion-check") or hasFlag(args, "glow-check") or hasFlag(args, "glow-ref") or hasFlag(args, "dof-check") or hasFlag(args, "dof-ref") or hasFlag(args, "decal-check") or hasFlag(args, "exposure-check") or hasFlag(args, "exposure-ref") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref") or hasFlag(args, "quality-check") or hasFlag(args, "volfog-check") or hasFlag(args, "volfog-ref") or hasFlag(args, "ssr-check") or hasFlag(args, "ssr-ref") or hasFlag(args, "ssil-check") or hasFlag(args, "ssil-ref") or hasFlag(args, "sdfgi-check") or hasFlag(args, "sdfgi-ref")))
             .{ width * @as(i32, @intCast(argInt(args, "scale", 1))), height * @as(i32, @intCast(argInt(args, "scale", 1))) }
         else
             null,

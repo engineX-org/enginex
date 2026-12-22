@@ -631,6 +631,17 @@ pub fn build(b: *std.Build) !void {
         test_hero3d_lod.dependOn(&r.step);
     }
 
+    const test_hero3d_skin256 = b.step("test-hero3d-skin256", "Rendered check of a skin with 256 joints (window and GPU)");
+    {
+        const r = b.addRunArtifact(hero3d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--skin256-check", "--lockstep" });
+        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_hero3d_skin256.dependOn(&r.step);
+    }
+
     // Needs a window and a GPU: the sky, the ambient light from it and the reflections of it show in
     // screenshots taken with the environment on and off.
     const test_hero3d_env = b.step("test-hero3d-env", "Rendered check of the sky, ambient light and reflections (window and GPU)");
