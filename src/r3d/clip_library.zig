@@ -36,6 +36,9 @@ const fileio = @import("../fileio.zig");
 const model_mod = @import("model.zig");
 const anim_clip = @import("../anim/clip.zig");
 const anim_pose = @import("../anim/pose.zig");
+const hum = @import("../anim/humanoid.zig");
+const rt = @import("../anim/retarget.zig");
+const glue = @import("retarget.zig");
 
 const Model = model_mod.Model;
 const Clip = model_mod.Clip;
@@ -49,6 +52,8 @@ pub const Stats = struct {
     source_bytes: usize = 0,
     sets: u32 = 0,
     notes: u32 = 0,
+    retargets: u32 = 0,
+    retargeted_clips: u32 = 0,
 };
 
 pub var stats: Stats = .{};
@@ -74,8 +79,29 @@ pub var epoch: u32 = 1;
 /// Counts `deinit`s, which free every set: an animator whose set belongs to an earlier one has none.
 pub var generation: u32 = 1;
 
+pub const Retargeted = struct {
+    library: []const u8,
+    forced: bool,
+    src_scheme: hum.Scheme,
+    tgt_scheme: hum.Scheme,
+    shared: u32,
+    src_mapped: u32,
+    tgt_mapped: u32,
+    ratio: f32,
+    /// Roles the model has a joint for and the library has not: those joints keep their rest pose.
+    missing_source: []const hum.Role,
+    /// Roles the library has a joint for and the model has not: those joints are ignored.
+    missing_target: []const hum.Role,
+    src_issues: []const hum.Issue,
+    tgt_issues: []const hum.Issue,
+};
+
+const Dep = struct { path: []const u8, stamp: Stamp };
+
 const Bake = struct {
     key: u64,
+    info: ?*Retargeted = null,
+    deps: []const Dep = &.{},
     arena: std.heap.ArenaAllocator,
     clips: []Clip,
     failed: bool,
@@ -101,6 +127,10 @@ const Library = struct {
     morph_names: []const []const u8,
     bakes: std.ArrayList(*Bake),
     retired: bool = false,
+    node_parent: []const i32 = &.{},
+    node_rest: []const rt.Trs = &.{},
+    map_file: ?hum.File = null,
+    map_stamp: Stamp = .{},
 };
 
 var libraries: std.ArrayList(*Library) = .empty;
@@ -133,6 +163,16 @@ pub const Set = struct {
     dead: bool = false,
     freed: bool = false,
 
+    pub fn retargeted(s: *const Set, out: []*const Retargeted) usize {
+        var n: usize = 0;
+        for (s.bakes) |b| if (b.info) |i| {
+            if (n == out.len) break;
+            out[n] = i;
+            n += 1;
+        };
+        return n;
+    }
+
     pub fn indexOf(s: *const Set, name: []const u8) ?u32 {
         for (s.clips, 0..) |cl, i| if (std.mem.eql(u8, cl.name, name)) return @intCast(i);
         return null;
@@ -159,6 +199,11 @@ fn skeletonKey(md: *const Model) u64 {
     h.update(std.mem.sliceAsBytes(sk.parent));
     h.update(std.mem.asBytes(&sk.root_joint));
     h.update(std.mem.sliceAsBytes(sk.rest));
+    var pb: [1024]u8 = undefined;
+    if (fileio.readAsset(glue.pathOf(&pb, md.path))) |map| {
+        defer fileio.alloc.free(map);
+        h.update(map);
+    }
     return h.final();
 }
 
@@ -204,6 +249,23 @@ fn build(a: std.mem.Allocator, g: *c.cgltf_data, into: *Library) !void {
         const sk = &g.skins[si];
         for (0..sk.joints_count) |ji| bone[@intCast(c.cgltf_node_index(g, sk.joints[ji]))] = true;
     }
+    const parents = try a.alloc(i32, g.nodes_count);
+    const rests = try a.alloc(rt.Trs, g.nodes_count);
+    for (0..g.nodes_count) |i| {
+        const n = &g.nodes[i];
+        parents[i] = if (n.parent) |p| @intCast(c.cgltf_node_index(g, p)) else -1;
+        if (n.has_matrix != 0) {
+            rests[i] = rt.trsOfMatrix(n.matrix);
+        } else {
+            rests[i] = .{
+                .r = if (n.has_rotation != 0) n.rotation else .{ 0, 0, 0, 1 },
+                .t = if (n.has_translation != 0) n.translation else .{ 0, 0, 0 },
+                .s = if (n.has_scale != 0) n.scale else .{ 1, 1, 1 },
+            };
+        }
+    }
+    into.node_parent = parents;
+    into.node_rest = rests;
     into.node_names = names;
     into.node_bone = bone;
     const srcs = try a.alloc(model_mod.ClipSource, g.animations_count);
@@ -255,6 +317,12 @@ fn fill(l: *Library) void {
     };
     l.hash = hashBytes(data);
     l.stamp = stampOf(l.path);
+    var mp: [1024]u8 = undefined;
+    const map_path = glue.pathOf(&mp, l.path);
+    l.map_stamp = stampOf(map_path);
+    const loaded = glue.load(l.arena.allocator(), l.path);
+    l.map_file = loaded.file;
+    if (loaded.broken) note("{s}: {s}\n", .{ map_path, loaded.text() });
     l.failed = !parseLibrary(l.path, data, l);
     if (!l.failed) {
         stats.parsed += 1;
@@ -311,8 +379,15 @@ fn bakeInto(l: *Library, md: *const Model, b: *Bake) model_mod.LoadError!void {
             if (dropped.items.len < max_listed) try dropped.append(a, if (l.node_names[ni].len == 0) "(unnamed)" else l.node_names[ni]);
         }
     }
-    if (!root_animated and matched * 2 < total) {
-        note("{s} does not fit {s}: no clip animates its root joint '{s}' and only {d} of the {d} joints the library animates exist in the model\n", .{ l.path, md.path, root_name, matched, total });
+    const poor = matched * 2 < total;
+    const fits = root_animated or !poor;
+    const forced = if (l.map_file) |f| f.retarget == .always else false;
+    var why: []const u8 = "";
+    if (poor or forced) {
+        why = try retargetInto(l, md, b, forced) orelse return;
+    }
+    if (!fits) {
+        note("{s} does not fit {s}: no clip animates its root joint '{s}' and only {d} of the {d} joints the library animates exist in the model{s}{s}\n", .{ l.path, md.path, root_name, matched, total, if (why.len > 0) "; it cannot be retargeted: " else "", why });
         return error.Invalid;
     }
     b.dropped = dropped.items;
@@ -326,6 +401,153 @@ fn bakeInto(l: *Library, md: *const Model, b: *Bake) model_mod.LoadError!void {
     stats.bakes += 1;
     b.clips = out;
     b.failed = false;
+}
+
+const LibRig = struct { rig: rt.Rig, joint_of: []i16 };
+
+fn libraryRig(a: std.mem.Allocator, l: *const Library) !?LibRig {
+    const nn = l.node_names.len;
+    const joint_of = try a.alloc(i16, nn);
+    @memset(joint_of, -1);
+    var nj: usize = 0;
+    for (0..nn) |i| if (l.node_bone[i]) {
+        if (nj == anim_pose.max_joints) return null;
+        joint_of[i] = @intCast(nj);
+        nj += 1;
+    };
+    if (nj < 2) return null;
+    const names = try a.alloc([]const u8, nj);
+    const parent = try a.alloc(i16, nj);
+    const base = try a.alloc(anim_pose.Rows, nj);
+    const rest = try a.alloc(rt.Trs, nj);
+    for (0..nn) |i| {
+        const j = joint_of[i];
+        if (j < 0) continue;
+        const ju: usize = @intCast(j);
+        names[ju] = l.node_names[i];
+        rest[ju] = l.node_rest[i];
+        var m = anim_pose.identity_rows;
+        var cur = l.node_parent[i];
+        while (cur >= 0 and joint_of[@intCast(cur)] < 0) : (cur = l.node_parent[@intCast(cur)]) {
+            const t = l.node_rest[@intCast(cur)];
+            m = anim_pose.mulRows(f32, anim_pose.composeRows(f32, t.r, t.t, t.s), m);
+        }
+        parent[ju] = if (cur >= 0) joint_of[@intCast(cur)] else -1;
+        base[ju] = m;
+    }
+    return .{ .rig = try rt.Rig.init(a, names, parent, base, rest), .joint_of = joint_of };
+}
+
+var reason_buf: [240]u8 = undefined;
+
+fn reasonFmt(comptime fmt: []const u8, args: anytype) []const u8 {
+    return std.fmt.bufPrint(&reason_buf, fmt, args) catch reason_buf[0..];
+}
+
+pub fn roleNames(buf: []u8, roles: []const hum.Role) []const u8 {
+    var n: usize = 0;
+    for (roles, 0..) |r, i| {
+        if (i == 4) {
+            const more = std.fmt.bufPrint(buf[n..], " and {d} more", .{roles.len - 4}) catch "";
+            n += more.len;
+            break;
+        }
+        const piece = std.fmt.bufPrint(buf[n..], "{s}{s}", .{ if (i == 0) "" else ", ", r.name() }) catch break;
+        n += piece.len;
+    }
+    return buf[0..n];
+}
+
+fn retargetInto(l: *Library, md: *const Model, b: *Bake, forced: bool) model_mod.LoadError!?[]const u8 {
+    var tmp = std.heap.ArenaAllocator.init(gpa);
+    defer tmp.deinit();
+    const t = tmp.allocator();
+    const a = b.arena.allocator();
+    const lib = (try libraryRig(t, l)) orelse return "the library has no usable skeleton";
+    const tgt = try glue.rigOfModel(t, md);
+    const tgt_loaded = glue.load(a, md.path);
+    var pb: [1024]u8 = undefined;
+    const tgt_map_path = glue.pathOf(&pb, md.path);
+    const deps = try a.alloc(Dep, 1);
+    deps[0] = .{ .path = try a.dupe(u8, tgt_map_path), .stamp = stampOf(tgt_map_path) };
+    b.deps = deps;
+    if (tgt_loaded.broken) note("{s}: {s}\n", .{ tgt_map_path, tgt_loaded.text() });
+    var sres = hum.resolve(lib.rig.names, lib.rig.parent, l.map_file);
+    var tres = hum.resolve(tgt.names, tgt.parent, tgt_loaded.file);
+    glue.sideIssues(&lib.rig, &sres);
+    glue.sideIssues(&tgt, &tres);
+    var miss: [hum.Role.count]hum.Role = undefined;
+    var mb: [160]u8 = undefined;
+    const sm = sres.map.missingRequired(&miss);
+    if (sm > 0) return reasonFmt("{s} has no joint for {s}", .{ l.path, roleNames(&mb, miss[0..sm]) });
+    const tm = tres.map.missingRequired(&miss);
+    if (tm > 0) return reasonFmt("{s} has no joint for {s}", .{ md.path, roleNames(&mb, miss[0..tm]) });
+
+    var keep: std.ArrayList(hum.Role) = .empty;
+    for ([_]?hum.File{ tgt_loaded.file, l.map_file }) |f| if (f) |ff| try keep.appendSlice(t, ff.keep_translation);
+    const ratio: ?f32 = if (tgt_loaded.file) |f| f.hips_scale orelse (if (l.map_file) |lf| lf.hips_scale else null) else (if (l.map_file) |lf| lf.hips_scale else null);
+    const p = rt.plan(t, &lib.rig, sres.map, &tgt, tres.map, .{ .ratio = ratio, .keep = keep.items }) catch |e| return switch (e) {
+        error.OutOfMemory => error.OutOfMemory,
+        error.NoHips => "a rig has no hips joint",
+        error.NoSharedRoles => "the rigs share no bone role",
+    };
+
+    const out = try a.alloc(Clip, l.sources.len);
+    for (l.sources, out) |src, *o| {
+        var raw: std.ArrayList(anim_clip.RawChannel) = .empty;
+        for (src.channels) |ch| {
+            const j = lib.joint_of[ch.node];
+            if (j < 0) continue;
+            try raw.append(t, .{
+                .joint = @intCast(j),
+                .path = @fromBackingInt(@intCast(@backingInt(ch.path))),
+                .interp = @fromBackingInt(@intCast(@backingInt(ch.interp))),
+                .times = ch.times,
+                .values = ch.values,
+            });
+        }
+        const sclip = try anim_clip.bake(t, lib.rig.rest_groups, lib.rig.joints(), src.duration, raw.items, .{});
+        const baked = try p.bake(a, &sclip, src.duration);
+        o.* = .{ .name = src.name, .duration = src.duration, .baked = baked, .morph = null };
+        stats.baked_clips += 1;
+        stats.retargeted_clips += 1;
+        stats.baked_bytes += bakedBytes(&baked);
+    }
+
+    var ms: std.ArrayList(hum.Role) = .empty;
+    var mt: std.ArrayList(hum.Role) = .empty;
+    for (hum.Role.all) |r| {
+        const sj = sres.map.joint(r) != null;
+        const tj = tres.map.joint(r) != null;
+        if (tj and !sj) try ms.append(a, r);
+        if (sj and !tj) try mt.append(a, r);
+    }
+    const info = try a.create(Retargeted);
+    info.* = .{
+        .library = l.path,
+        .forced = forced,
+        .src_scheme = sres.scheme,
+        .tgt_scheme = tres.scheme,
+        .shared = p.shared,
+        .src_mapped = @intCast(sres.map.mapped()),
+        .tgt_mapped = @intCast(tres.map.mapped()),
+        .ratio = @floatCast(p.ratio),
+        .missing_source = ms.items,
+        .missing_target = mt.items,
+        .src_issues = try a.dupe(hum.Issue, sres.issues()),
+        .tgt_issues = try a.dupe(hum.Issue, tres.issues()),
+    };
+    b.info = info;
+    b.dropped_total = 0;
+    stats.bakes += 1;
+    stats.retargets += 1;
+    b.clips = out;
+    b.failed = false;
+    std.debug.print("clip library: {s} retargeted for {s}: {d} bone roles shared ({s} to {s}), hips scale {d:.3}\n", .{ l.path, md.path, p.shared, @tagName(sres.scheme), @tagName(tres.scheme), p.ratio });
+    for ([_]struct { []const hum.Issue, []const u8 }{ .{ info.src_issues, l.path }, .{ info.tgt_issues, md.path } }) |set| for (set[0]) |is| {
+        note("{s}: bone map: {s} '{s}' for {s}\n", .{ set[1], @tagName(is.kind), is.joint(), is.role.name() });
+    };
+    return null;
 }
 
 fn bakedBytes(cl: *const anim_clip.Clip) usize {
@@ -482,6 +704,11 @@ pub fn reloadChanged() bool {
     while (i < libraries.items.len) : (i += 1) {
         const l = libraries.items[i];
         if (fileio.assetSize(l.path) == null) continue;
+        if (mapsChanged(l)) {
+            reloadOne(l);
+            any = true;
+            continue;
+        }
         const stamp = stampOf(l.path);
         if (std.meta.eql(stamp, l.stamp)) continue;
         const data = fileio.readAsset(l.path) orelse continue;
@@ -495,6 +722,13 @@ pub fn reloadChanged() bool {
         any = true;
     }
     return any;
+}
+
+fn mapsChanged(l: *const Library) bool {
+    var pb: [1024]u8 = undefined;
+    if (!std.meta.eql(stampOf(glue.pathOf(&pb, l.path)), l.map_stamp)) return true;
+    for (l.bakes.items) |b| for (b.deps) |d| if (!std.meta.eql(stampOf(d.path), d.stamp)) return true;
+    return false;
 }
 
 pub fn reload(path: []const u8) bool {

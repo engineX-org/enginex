@@ -346,6 +346,29 @@ pub const Animator = struct {
         return if (a.cur.clip >= 0 and a.cur.clip < clips.len) clips[@intCast(a.cur.clip)].name else "";
     }
 
+    pub fn sceneNotes(a: *const Animator, w: *ecs.World, e: ecs.Entity, out: *scene.Notes) void {
+        if (a.libraries.len == 0) return;
+        const mr = w.get(@import("components.zig").MeshRenderer, e) orelse return;
+        const assets = @import("assets.zig");
+        if (mr.rt.asset == assets.invalid) return;
+        const md = &assets.get(mr.rt.asset).model;
+        if (md.skeleton == null) return;
+        const set = clip_library.resolve(md, a.libraries) orelse {
+            out.add(false, "no library fits {s}: {s}", .{ mr.mesh, clip_library.lastMessage() });
+            return;
+        };
+        var infos: [8]*const clip_library.Retargeted = undefined;
+        for (infos[0..set.retargeted(&infos)]) |info| {
+            out.add(true, "{s}: retargeted from {s} to {s} names, {d} roles shared, hips scale {d:.2}", .{ info.library, @tagName(info.src_scheme), @tagName(info.tgt_scheme), info.shared, info.ratio });
+            var buf: [150]u8 = undefined;
+            if (info.missing_source.len > 0) out.add(true, "{s}: no joint for {s}: the joints of {s} keep their rest pose", .{ info.library, clip_library.roleNames(&buf, info.missing_source), mr.mesh });
+            if (info.missing_target.len > 0) out.add(true, "{s}: {s} has no joint for {s}: ignored", .{ info.library, mr.mesh, clip_library.roleNames(&buf, info.missing_target) });
+            for ([_][]const @import("../anim/humanoid.zig").Issue{ info.src_issues, info.tgt_issues }, 0..) |list, k| for (list) |is| {
+                out.add(false, "{s}.bonemap: {s} '{s}' for {s}", .{ if (k == 0) info.library else mr.mesh, @tagName(is.kind), is.joint(), is.role.name() });
+            };
+        }
+    }
+
     pub fn sceneChoices(a: *const Animator, w: *ecs.World, e: ecs.Entity, field: []const u8, out: scene.ChoiceSink) void {
         if (!std.mem.eql(u8, field, "clip")) return;
         const mr = w.get(@import("components.zig").MeshRenderer, e) orelse return;

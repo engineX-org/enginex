@@ -53,6 +53,8 @@ pub const graph = @import("graph.zig");
 const tr = @import("../transform.zig");
 pub const curve = @import("curve.zig");
 pub const ease = @import("ease.zig");
+pub const humanoid = @import("humanoid.zig");
+pub const retarget = @import("retarget.zig");
 
 const gpa = std.heap.c_allocator;
 

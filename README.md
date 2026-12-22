@@ -2530,7 +2530,7 @@ In a scene file: `.Animator = .{ .libraries = .{ "character_clips.glb" }, .clip 
 - A library is a glTF file with animations. Its channels bind to the skeleton of the model by the name of the node,
   so the order of the joints or of the nodes in either file does not matter, and a library may keep a mesh, a skin and
   other joints of its own. A joint the skeleton has and the clip does not animate keeps its rest pose, as in a clip of
-  the model's own file. Different skeletons are not retargeted.
+  the model's own file. A library whose joint names do not fit is retargeted when both rigs are humanoid (next section).
 - A channel that animates a joint the skeleton lacks (a prop bone in the library, a renamed joint) is dropped and the rest
   of the clip plays. One warning per library and model names the dropped joints, the first 8 and the number of the others
   (`clip library: lib.glb: the channels of the joints 'Prop' are dropped, model.glb has no joint of that name`). A joint
@@ -2557,6 +2557,68 @@ In a scene file: `.Animator = .{ .libraries = .{ "character_clips.glb" }, .clip 
 
 `tools/trim_glb.py --mesh-only` and `--clips-only` split a file into a mesh and a library;
 `tools/make_clip_library.py` writes the small models of the tests.
+
+### Retargeting
+
+A clip made for one humanoid rig plays on another with different joint names, proportions and rest pose. The engine
+bakes the clip for the target skeleton once, when the library loads, so playback, animation level of detail, IK and
+joint attachments see an ordinary clip (`src/anim/humanoid.zig`, `src/anim/retarget.zig`, `src/r3d/retarget.zig`).
+
+```zig
+world.add(human, r3d.Animator{ .libraries = &.{"character_clips.glb"}, .clip = "Walk_Loop" });
+```
+
+No new field: a library whose joint names fit fewer than half of the joints it animates is retargeted, and the
+`.bonemap` of the library can force it with `.retarget = .always`. A library that cannot be retargeted is refused as
+before, and the message says which roles are missing.
+
+- Roles. A rig plays 56 roles: `root`, `hips`, `spine`, `chest`, `upper_chest`, `neck`, `head`, `jaw`, `eye_l`,
+  `eye_r`, and per side `shoulder`, `upper_arm`, `lower_arm`, `hand`, fifteen finger bones (`thumb_metacarpal`,
+  `thumb_proximal`, `thumb_distal`, `index_proximal`, `index_intermediate`, `index_distal`, and the same for `middle`,
+  `ring` and `little`), `upper_leg`, `lower_leg`, `foot` and `toes`, written `upper_arm_l`. Left is the +x side of the
+  model (glTF, facing +z). Retargeting needs the hips, a spine, both arms and both legs on both rigs.
+- The bone map. A `.bonemap` file beside the model (`human.glb` has `human.bonemap`) maps roles to joint names. A
+  library has its own beside it (`ual.glb` has `ual.bonemap`). Both are optional. Without one the map is a guess from
+  the joint names. The guess knows Mixamo, Blender Rigify (`DEF-` bones), MakeHuman and MPFB, the Unreal mannequin and
+  a generic set, picks the scheme that explains the most joints, and `File.guess = false` turns it off.
+  The file is ZON like scenes, materials and render graphs, so the editor writes it with the code that writes them and
+  a diff reads line by line. It is a text file, not a field of the scene, because the map belongs to a rig and every
+  entity and library that uses the rig shares it.
+
+```zig
+.{
+    .guess = true,
+    .retarget = .auto,
+    .map = .{
+        .{ .role = .hips, .joint = "root" },
+        .{ .role = .upper_arm_l, .joint = "upperarm01.L" },
+    },
+    .keep_translation = .{ .jaw },
+    .hips_scale = null,
+}
+```
+
+- How a clip is carried over. For each role both rigs fill, the engine turns the bone of the target onto the bone of the
+  source at rest (an A-pose onto a T-pose), then gives it the source joint's rotation away from its rest rotation in
+  model space. The bones point where the source bones point, whatever the local axes of either rig are, and a
+  clip that leaves a bone at rest leaves it in the aligned pose. The translation of `root` and `hips` is the source's
+  displacement from its rest position times the ratio of the hips heights above the feet, or `hips_scale`. Roles in
+  `keep_translation` carry their local displacement the same way. Every other translation and every scale track is
+  dropped.
+- Unmapped target joints keep their rest pose. Unmapped source joints are ignored. The Inspector of an `Animator` lists
+  the library that was retargeted, the scheme of each rig, the roles one rig lacks, and each entry of a `.bonemap` that
+  names no joint, names a joint twice, sits on the other side of the model, or breaks a limb chain.
+- The bake runs again when the library, the model or either `.bonemap` changes while `gfx.hot_reload` is on. A clip
+  is baked once per library, skeleton and `.bonemap`, and shared by every entity of that skeleton.
+- An editor reads and writes the same data: `r3d.retarget.mappingOf(arena, model)` gives the joints, the map in
+  use, the guess and the issues, `humanoid.Role.all` lists the roles, and `r3d.retarget.save(path, file)` writes the file.
+- Retargeting at runtime is not done. A baked clip costs nothing per tick, shares poses between entities and works with
+  every consumer of a clip. Runtime retargeting would add a per-entity pass for no case this engine has.
+- Limits. Both rigs must use +y up and +z forward. The rest alignment uses the direction between joints, so a rig whose
+  bone roles are not at the places their names say (a hips joint with no bone below it) needs an explicit map.
+
+The two rigs in `examples/anim3d` are the test pair: the UE-style character (65 joints, T-pose) and the MakeHuman
+character (163 joints, A-pose, `human.bonemap` is its explicit map).
 
 ### Joint attachments
 
@@ -4432,6 +4494,8 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-anim3d` | The anim3d example headless: scripted keyboard and gamepad input, then the states and blend weights of its graph on given ticks; the human character has 163 joints, 8 influences and 52 face targets, finite palettes and bounds that hold its posed vertices. No window or GPU. |
 | `test-anim3d-face` | Rendered check of anim3d's human character: a shot with a face target on differs from the shot with it off around the vertices the target moves and nowhere else, with the morph blend on the GPU and on the CPU (`--face-mutation=ignore` must fail it). Needs a window and a GPU. |
 | `test-anim3d-editor` | Opens anim3d in the editor with `ENGINEX_EDITOR_CHECK=1`: the scene loads with the character and its `AnimGraph`, a screenshot has the size of the window and shows a marker where the editor drew it, the Scene view draws the character (the view must change when every entity is deleted, then undone), a save round-trips and the scene file ends byte-identical. It then gives the character an `IkRig` and finds the overlay's colours in a screenshot at the projected targets, the pole and the start of each foot ray, and none of them with nothing selected. Needs a window and a GPU. |
+| `test-retarget` | The retargeting tests: the name guess for each rig and for Mixamo, Rigify, MakeHuman and Unreal names, bone map files, end effectors of a walk and arm clips between the two example rigs, arms out of the body, a round trip, hips scaling, a swapped map, level of detail with IK and attachments for 0 and 4 workers, and the Inspector notes with a hot reload. |
+| `test-anim3d-retarget` | Rendered check of a walk retargeted from the UE character to the MakeHuman character, side by side: end effectors in pixels, coverage and silhouettes against a shot of the empty ground (`--retarget-mutation=own` must fail it). Runs offscreen. |
 | `test-hero3d-editor-nav` | Navigation in hero3d's editor (window and GPU): Bake navigation, sent to a folder under `zig-out`, writes the bytes of the committed `hero3d.navmesh` and of its stamp and leaves the mesh up to date, the Scene view draws the mesh and the wolf's path, and the Game view draws neither. |
 | `test-hero3d-nav` | Navigation on hero3d: the committed `hero3d.navmesh` equals a fresh bake of the level, the wolf reaches a hero shut in a room by following its path (a straight chase stays outside), and the same ending with 0, 4 and all workers. |
 | `test-hero3d-golden` | hero3d autopilot hashes against pinned values. |
