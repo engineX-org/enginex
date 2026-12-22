@@ -7,6 +7,7 @@ pub const clip_library = @import("clip_library.zig");
 pub const anim_lod = @import("anim_lod.zig");
 pub const attach = @import("attach.zig");
 pub const ik = @import("ik.zig");
+pub const retarget = @import("retarget.zig");
 pub const IkRig = ik.IkRig;
 pub const JointAttachment = attach.JointAttachment;
 pub const Animator = anim.Animator;
@@ -57,4 +58,5 @@ test {
     _ = @import("attach_test.zig");
     _ = @import("ik_test.zig");
     _ = @import("clip_library_test.zig");
+    _ = @import("retarget_test.zig");
 }

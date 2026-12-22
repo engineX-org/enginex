@@ -289,10 +289,12 @@ pub fn build(b: *std.Build) !void {
     const test_render_run = b.addTest(.{ .root_module = engine_mod, .filters = &.{ "reflect:", "material:", "writer:", "rendergraph", "hot:", "shdc:" } });
     test_gfx.dependOn(&b.addRunArtifact(test_render_run).step);
     const test_3d = b.step("test-3d", "Only the 3D tests (math, transforms, glTF, animation, lighting, cameras, scene)");
-    const test_3d_run = b.addTest(.{ .root_module = engine_mod, .filters = &.{ "math3d", "transform3d", "gltf:", "anim:", "morph:", "cluster:", "decal:", "shadow:", "camera3d:", "r3d:", "particles:", "process:", "ik:" } });
+    const test_3d_run = b.addTest(.{ .root_module = engine_mod, .filters = &.{ "math3d", "transform3d", "gltf:", "anim:", "morph:", "cluster:", "decal:", "shadow:", "camera3d:", "r3d:", "particles:", "process:", "ik:", "retarget:" } });
     test_3d.dependOn(&b.addRunArtifact(test_3d_run).step);
     const test_ik = b.step("test-ik", "Only the IK tests (solvers on a skeleton, constraints on animated entities, foot placement on physics ground)");
     test_ik.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"ik:"} })).step);
+    const test_retarget = b.step("test-retarget", "Only the retargeting tests (bone maps, name guesses, rest-pose correction, clip libraries across rigs)");
+    test_retarget.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"retarget:"} })).step);
     const test_nav = b.step("test-nav", "Only the navigation tests (Recast and Detour: bake, paths, agents)");
     test_nav.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"nav:"} })).step);
     const test_steering = b.step("test-steering", "Only the steering tests (neighbour grid, ORCA avoidance, goals, a door with nav paths)");
@@ -724,6 +726,16 @@ pub fn build(b: *std.Build) !void {
             prev_face = &r.step;
             test_anim3d_face.dependOn(&r.step);
         }
+    }
+
+    const test_anim3d_retarget = b.step("test-anim3d-retarget", "Rendered check of a walk retargeted from the UE character to the MakeHuman character (offscreen or window)");
+    {
+        const r = b.addRunArtifact(anim3d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--retarget-check", "--lockstep" });
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_anim3d_retarget.dependOn(&r.step);
     }
 
     // Needs a window and a GPU, so it is not part of `test`: point light shadows darken the ground in

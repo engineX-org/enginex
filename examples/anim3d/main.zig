@@ -5,6 +5,7 @@
 //!   zig build anim3d -- [--assets=<folder>] [--shot=/abs/file.png] [--shot-tick=<n>] [--demo]
 //!   zig build anim3d -- --face-cam         frame the face of the human character (for a shot)
 //!   zig build anim3d -- --face-check [--face-mutation=ignore] [--morph=cpu|gpu]  (window, with --lockstep: face targets change the shot around the face only)
+//!   zig build anim3d -- --retarget-check [--retarget-mutation=own]  (the two characters side by side play one walk, retargeted; compared in pixels)
 //!   zig build anim3d -- --editor           open the scene editor (Debug builds)
 //!   zig build anim3d -- --scene-fmt=<file> rewrite a scene as the editor saves it
 //!
@@ -16,6 +17,7 @@ const std = @import("std");
 const e = @import("enginex");
 const game_mod = @import("game.zig");
 const face_check = @import("face_check.zig");
+const retarget_check = @import("retarget_check.zig");
 
 const gfx = e.gfx;
 const text = e.text;
@@ -32,6 +34,7 @@ var shot_frame_at: u32 = 0;
 var demo = false;
 var face_cam = false;
 var face_checker: ?face_check.Check = null;
+var retarget_checker: ?retarget_check.Check = null;
 var in_editor = false;
 var ticks: u32 = 0;
 var frames: u32 = 0;
@@ -91,6 +94,7 @@ fn tick(_: *anyopaque, dt: f32, _: f32) void {
         orbit.yaw = -0.3;
     }
     if (face_checker) |*fc| if (fc.step(game, frames, ticks)) |code| e.app.requestQuit(code);
+    if (retarget_checker) |*rc| if (rc.step(game, frames, ticks)) |code| e.app.requestQuit(code);
 }
 
 const bar_color = m.Color.hex("e8b04a");
@@ -129,7 +133,7 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
     const view = c3.viewForRender(&game.world, alpha);
     r3d.beginFrame(&game.world, view, alpha);
     if (!game.playable()) return;
-    drawOverlay(gfx.layer("hud"));
+    if (retarget_checker == null) drawOverlay(gfx.layer("hud"));
     if (shot_path) |p| {
         if (shot_frame_at == 0 and ticks >= shot_tick and frames > 2) {
             shot_frame_at = frames;
@@ -183,6 +187,20 @@ pub fn main(init_: std.process.Init) !void {
         }
     }
 
+    if (hasFlag(args, "retarget-check")) {
+        if (gfx.headless) {
+            std.debug.print("anim3d: --retarget-check needs a window or an offscreen target\n", .{});
+            std.process.exit(2);
+        }
+        retarget_checker = .{};
+        if (argValue(args, "retarget-mutation")) |name| {
+            retarget_check.mutation = std.meta.stringToEnum(retarget_check.Mutation, name) orelse {
+                std.debug.print("anim3d: --retarget-mutation=own\n", .{});
+                std.process.exit(2);
+            };
+        }
+    }
+
     in_editor = hasFlag(args, "editor");
     game = try Game.create(e.fileio.alloc, null, null);
     var dummy: u8 = 0;
@@ -195,7 +213,7 @@ pub fn main(init_: std.process.Init) !void {
         .height = 720,
         .high_dpi = false,
         .lockstep = hasFlag(args, "lockstep"),
-        .shot_size = if (hasFlag(args, "lockstep") and face_checker != null) face_check.shot_size else null,
+        .shot_size = if (!hasFlag(args, "lockstep")) null else if (face_checker != null) face_check.shot_size else if (retarget_checker != null) retarget_check.shot_size else null,
         .render_graph = .{
             .name = "anim3d.zon",
             .embedded = @embedFile("anim3d.zon"),
