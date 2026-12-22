@@ -240,11 +240,11 @@ fn advance(t: *Track, md: *const Model, dt: f32) void {
     }
 }
 
-/// Steps one animator by `dt` seconds and writes its palette to `out` (`md.skin.?.joints.len` rows).
-/// Pure with respect to everything but `a`, `out` and `xf` (for `.apply`), so it runs in parallel
-/// over entities.
-pub fn update(a: *Animator, md: *const Model, dt: f32, xf: ?*tr.Transform3D, out: []Rows) void {
-    const sk = if (md.skeleton) |*s| s else return;
+/// Steps one animator by `dt` seconds: the request, the clips' times, the crossfade and the root motion.
+/// Cheap, and the part of an update that gameplay can see; `evaluate` makes the pose of the state it leaves.
+/// Pure with respect to everything but `a` and `xf` (for `.apply`), so it runs in parallel over entities.
+pub fn step(a: *Animator, md: *const Model, dt: f32, xf: ?*tr.Transform3D) void {
+    if (md.skeleton == null) return;
     if (!a.started) {
         a.started = true;
         if (a.clip.len > 0 and a.request_len == 0) a.play(a.clip, 0);
@@ -262,11 +262,11 @@ pub fn update(a: *Animator, md: *const Model, dt: f32, xf: ?*tr.Transform3D, out
             }
         }
     }
-    const step = if (a.paused) 0 else dt * a.speed;
+    const step_dt = if (a.paused) 0 else dt * a.speed;
     const before = a.cur.time;
-    advance(&a.cur, md, step);
+    advance(&a.cur, md, step_dt);
     if (a.fade_dur > 0) {
-        advance(&a.prev, md, step);
+        advance(&a.prev, md, step_dt);
         a.fade_t += dt;
         if (a.fade_t >= a.fade_dur) {
             a.fade_dur = 0;
@@ -274,6 +274,26 @@ pub fn update(a: *Animator, md: *const Model, dt: f32, xf: ?*tr.Transform3D, out
         }
     }
 
+    a.root_delta = .{};
+    if (a.root_motion != .off and a.cur.clip >= 0 and step_dt > 0) {
+        const clip = &md.clips[@intCast(a.cur.clip)];
+        const now = rootTranslation(md, clip, a.cur.time);
+        var d = now.sub(rootTranslation(md, clip, before));
+        if (a.cur.loop and a.cur.time < before) {
+            d = rootTranslation(md, clip, clip.duration).sub(rootTranslation(md, clip, before)).add(now.sub(rootTranslation(md, clip, 0)));
+        }
+        d.y = 0;
+        a.root_delta = d;
+        if (a.root_motion == .apply) if (xf) |t| {
+            t.pos = t.pos.add(t.rot.rotate(d.mul(t.scale)));
+        };
+    }
+}
+
+/// Writes the palette (`md.skin.?.joints.len` rows) of the state `step` left in `a`. Reads nothing but `a`
+/// and `md`, so two animators in the same state and model make the same palette.
+pub fn evaluate(a: *const Animator, md: *const Model, out: []Rows) void {
+    const sk = if (md.skeleton) |*s| s else return;
     var arena: pose_mod.PoseArena = undefined;
     arena.reset();
     var pose = arena.pose(sk);
@@ -288,22 +308,12 @@ pub fn update(a: *Animator, md: *const Model, dt: f32, xf: ?*tr.Transform3D, out
         pose = old;
     }
     sk.palette(pose, out[0..sk.joints]);
+}
 
-    a.root_delta = .{};
-    if (a.root_motion != .off and a.cur.clip >= 0 and step > 0) {
-        const clip = &md.clips[@intCast(a.cur.clip)];
-        const now = rootTranslation(md, clip, a.cur.time);
-        var d = now.sub(rootTranslation(md, clip, before));
-        if (a.cur.loop and a.cur.time < before) {
-            // The clip wrapped: the movement is the rest of the old cycle plus the start of the new one.
-            d = rootTranslation(md, clip, clip.duration).sub(rootTranslation(md, clip, before)).add(now.sub(rootTranslation(md, clip, 0)));
-        }
-        d.y = 0;
-        a.root_delta = d;
-        if (a.root_motion == .apply) if (xf) |t| {
-            t.pos = t.pos.add(t.rot.rotate(d.mul(t.scale)));
-        };
-    }
+pub fn update(a: *Animator, md: *const Model, dt: f32, xf: ?*tr.Transform3D, out: []Rows) void {
+    if (md.skeleton == null) return;
+    step(a, md, dt, xf);
+    evaluate(a, md, out);
 }
 
 // ------------------------------------------------------------------------------ tests
