@@ -8,6 +8,7 @@ const m = @import("../math.zig");
 const gfx = @import("../gfx.zig");
 const transform = @import("../transform.zig");
 const profile = @import("../profile.zig");
+const debug = @import("../debug.zig");
 const ig = @import("ig.zig");
 const c = ig.c;
 const state = @import("state.zig");
@@ -51,6 +52,7 @@ pub fn sceneView(ed: *Editor) void {
     ed.scene.pos = pos;
     ed.scene.size = avail;
     ed.scene.visible = true;
+    hostOverlay(ed);
     if (profile.has3d and ed.is3d) return view3d.draw(ed, pos, avail);
     if (!ed.cam_placed) {
         ed.cam_placed = true;
@@ -145,6 +147,14 @@ pub fn sceneView(ed: *Editor) void {
     else
         ig.labelf(&tb, "zoom {d:.0}%{s}", .{ ed.cam.zoom * 100, running });
     c.ImDrawList_AddText(dl, ig.v2(pos.x + 8, pos.y + 6), ig.col32(255, 255, 255, 190), info.ptr);
+}
+
+fn hostOverlay(ed: *Editor) void {
+    if (comptime !debug.compiled) return;
+    const f = ed.opts.host.overlay orelse return;
+    debug.scene_view_only = true;
+    defer debug.scene_view_only = false;
+    f(ed.opts.host.ctx, ed.doc.world());
 }
 
 pub fn gameView(ed: *Editor) void {

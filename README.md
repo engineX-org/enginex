@@ -209,6 +209,7 @@ can edit them and restart. Release builds use copies embedded in the binary.
 | `-Dbackend=default\|gl\|vulkan` | Graphics backend. `-Dgl=true` and `-Dvulkan=true` are shorthands. |
 | `-Deditor=<bool>` | Compile the scene editor and Dear ImGui. Default: true for Debug builds. |
 | `-Dprofiler=<bool>` | Compile the profiler, the F3 overlay and `--bench`. Default: true. |
+| `-Ddebug-draw=<bool>` | Compile `enginex.debug` drawing. Default: true for Debug builds. |
 | `-Ddet-math=<bool>` | `math.det` in portable Zig (true, default) or the builtins. |
 | `-Djolt-determinism=<bool>` | Build Jolt for cross-platform determinism. Default: true. |
 | `-Dentity64=<bool>` | 64-bit entity handles instead of 32-bit. |
@@ -2134,6 +2135,7 @@ pub fn editorPlay(g: *Game) void                              // after Play rebu
 pub fn editorShapes(g: *Game, ent: ecs.Entity, out: *e.editor.ShapeList) void  // outlines to draw and pick by
 pub fn editorData(g: *Game) []const e.scene.DataSet                               // data files (styles) the Inspector edits
 pub fn editorDataChanged(g: *Game, set: usize, path: []const u8) e.editor.Rebuild
+pub fn editorOverlay(g: *Game, world: *ecs.World) void        // debug shapes for the Scene view, see "Debug drawing"
 ```
 
 ```zig
@@ -2215,6 +2217,80 @@ in `Options.script`: `.{ .ctx = &state, .step = step }`. The editor calls
   prefab tree cannot be
   deleted on its own in a scene tab (a prefab tab can delete it from the file), and the editor needs the working
   directory to be the repository root.
+
+## Debug drawing
+
+`enginex.debug` draws lines, arrows, boxes, spheres, circles and crosses over
+the game. A game or an engine module appends shapes during a tick or while it
+records a frame. It writes no render code and the render graph needs no pass.
+
+```zig
+const dbg = e.debug.of(&world);
+dbg.line(a, b, .{ .color = .rgb(1, 0, 0) });
+dbg.arrow(pos, pos.add(velocity), .{});
+dbg.box(bounds, .{ .depth_test = false });          // drawn on top of the scene
+dbg.orientedBox(center, half, rot, .{ .ticks = 60 }); // stays for 60 ticks
+dbg.sphere(center, radius, .{});
+dbg.circle2d(pos, 24, .{});                           // 2D world coordinates
+```
+
+| Call | Shape |
+|---|---|
+| `line`, `polyline` | Segments between 3D points. `polyline` takes `closed`. |
+| `arrow` | A line with a head at its end. |
+| `box`, `orientedBox` | The edges of an `Aabb`, or of a box with half sizes and a rotation. |
+| `sphere`, `circle` | Three circles about the axes, or one circle in the plane of a normal. |
+| `cross` | Three axis lines through a point. |
+| `line2d`, `arrow2d`, `rect2d`, `orientedRect2d`, `circle2d`, `cross2d`, `polyline2d` | The same in 2D world coordinates. |
+
+`Style` has `color` (sRGB as written), `depth_test` (3D only, default true) and
+`ticks`. With `ticks = 0` a shape appended during a tick stays until the next
+tick starts, so a frame between two ticks still shows it and two ticks in one
+frame do not draw it twice. A shape appended while the frame is recorded is
+drawn in that frame only.
+
+Each world has its own list, a resource that `debug.of` creates on first use.
+Call `debug.install(&world)` once when the first shape comes from a system. A
+system that runs beside others takes `ecs.Res(debug.List)` and draws through
+`debug.from(list.get())`. Every thread of the world's pool appends to its own
+buffer. The frame joins the buffers in thread order and, when a parallel job
+appended, sorts the joined segments by their bytes, so the list is the same for
+0 and for N workers.
+
+The engine draws every list inside the present pass, after the last effect of
+the graph and under the screen-space layers of that pass. The colours are the
+ones given: tonemap, glow, depth of field and the temporal passes never see the
+lines, so TAA and FSR2 do not smear them. A line is a quad 1.5 points wide
+(`debug.line_width`) with a soft edge, on every backend. 3D lines use the
+view's projection without the TAA jitter. A view with a depth tested line gets
+one more depth pass of its opaque meshes, at the size of the output, and the
+pixel shader compares against it. That pass works with a multisampled or a
+scaled scene depth, and it is skipped in a frame without depth tested lines.
+Masked and blended meshes do not hide a line. 2D lines use the world transform
+of the output's 2D view.
+
+`-Ddebug-draw=<bool>` compiles it. The default is true for Debug builds and
+false otherwise, and `GameOptions.debug_draw` overrides it. Without it every
+call is an empty function and `debug.compiled` is false. `debug.enabled = false`
+turns it off at run time: nothing is appended and nothing is drawn. The editor
+has a Debug checkbox for it.
+
+In the editor the Scene view and the Game view draw the list of the game's
+world. A game can also draw for the edited world, where no system runs:
+
+```zig
+pub fn editorOverlay(g: *Game, world: *ecs.World) void {
+    nav.debugDraw(world); // any code that calls e.debug.of(world)
+}
+```
+
+The editor calls it once per frame while the Scene view is visible. Its shapes
+show in the Scene view only, 2D or 3D, depth tested against the scene.
+`zig build hero3d -- --editor --debug-draw` shows the wolf's route and ranges.
+
+`zig build test-hero3d-debugdraw` checks a line in front of a wall, a depth
+tested box behind it, the same box with the depth test off and a 2D circle in
+screenshots.
 
 ## Input and gamepads
 
@@ -4092,6 +4168,7 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-hero3d-nav` | Navigation on hero3d: the committed `hero3d.navmesh` equals a fresh bake of the level, the wolf reaches a hero shut in a room by following its path (a straight chase stays outside), and the same ending with 0, 4 and all workers. |
 | `test-hero3d-golden` | hero3d autopilot hashes against pinned values. |
 | `test-hero3d-render` | Point light shadows in screenshots. Needs a window and a GPU. |
+| `test-hero3d-debugdraw` | Debug drawing in screenshots: a line in front of a wall shows, a depth tested box behind the wall does not, the same box with the depth test off does, a 2D circle is where the 2D view puts it, and with `debug.enabled` false the picture is the one without shapes, byte for byte. Needs a window and a GPU. |
 | `test-hero3d-shadow` | The sun's cascaded shadows and a spot light's shadow in screenshots: the ground in a plank's shadow is darker with shadows on than off, a patch beside it is not. Needs a window and a GPU. |
 | `test-hero3d-sky` | Colours are sRGB as written: a white floor under a uniform sky, a sun, a point light and a spot light has the radiance of the colour converted to linear, read from the HDR target (the graph copies it to the window with no tonemap). Needs a window and a GPU. |
 | `test-hero3d-material` | Materials on `builtin:cube` mean what they say: a smooth metal cube takes the colour of the sky and none of the sun, a matte cube shows the sun, a rough metal cube is blurred, an emissive colour glows, and a cube without a material looks as it always did. Needs a window and a GPU. |

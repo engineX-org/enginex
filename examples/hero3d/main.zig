@@ -52,6 +52,8 @@
 //! --exposure-check, with --exposure-ref for its reference shot (the rendered check of exposure, auto exposure and the curves, window and GPU)
 //! --decals (paint on the ground: a target with a normal map and a glossy ORM texture, a glowing ring) --decals-n=<n> (n small decals on a grid over the
 //! ground in view, for benchmarks) --decal-check (the rendered check of decals: footprint, fades, normal fade, cull mask, orbiting without flicker, window and GPU)
+//! --debug-draw (debug shapes: the wolf's route and its sight and lose ranges, a sphere on every crystal; in the game and, with --editor, in the Scene view)
+//! --debugdraw-check (the rendered check of debug drawing: a line in front of a wall, a depth tested box behind it, the same box on top, a 2D circle, window and GPU)
 //! --taa-motion-check (masked leaves under temporal antialiasing: smear and flicker of a walking cut-out, and the first frame of a model that took the index of a destroyed one)
 //! --editor --editor-taa-check (the editor's Scene view softens an edge with the temporal pass on, and no ghost of a block that left and came back stays visible)
 //! --taa-sharpen-check (a cube that emits 5.0 on a floor that emits 0.1: the sharpening of the temporal pass stays within its bound)
@@ -127,6 +129,7 @@ const trails_check = @import("trails_check.zig");
 const sdfgi_check = @import("sdfgi_check.zig");
 const streaming_check = @import("streaming_check.zig");
 const shadow_check = @import("shadow_check.zig");
+const debugdraw_check = @import("debugdraw_check.zig");
 const distance_check = @import("distance_check.zig");
 const lod_check = @import("lod_check.zig");
 const skin256_check = @import("skin256_check.zig");
@@ -167,7 +170,33 @@ const EditorHost = struct {
         if (sim_text) |old| e.fileio.alloc.free(old);
         sim_text = scene_copy;
     }
+
+    pub fn editorOverlay(_: *EditorHost, world: *ecs.World) void {
+        if (opt_debug_draw) debugShapes(world);
+    }
 };
+
+var opt_debug_draw = false;
+
+fn debugShapes(world: *ecs.World) void {
+    const d = e.debug.of(world);
+    const lift = Vec3.v(0, 0.05, 0);
+    var wolves = world.query(.{ game.Wolf, tr.Transform3D }).chunks();
+    while (wolves.next()) |ch| {
+        for (ch.slice(game.Wolf), ch.slice(tr.Transform3D)) |wf, t| {
+            const route = [3]Vec3{ wf.route[0].add(lift), wf.route[1].add(lift), wf.route[2].add(lift) };
+            d.polyline(&route, true, .{ .color = m.Color.hex("ffa630") });
+            for (route) |p| d.cross(p, 0.5, .{ .color = m.Color.hex("ffa630"), .depth_test = false });
+            d.circle(t.pos.add(lift), Vec3.up, wf.sight, .{ .color = m.Color.hex("ffe14d") });
+            d.circle(t.pos.add(lift), Vec3.up, wf.lose, .{ .color = m.Color.hex("ff5a4d") });
+            d.arrow(t.pos.add(Vec3.v(0, 1, 0)), t.pos.add(Vec3.v(-m.det.sin(wf.heading), 1, -m.det.cos(wf.heading))), .{ .color = m.Color.hex("ffffff"), .depth_test = false });
+        }
+    }
+    var crystals = world.query(.{ game.Crystal, tr.Transform3D }).chunks();
+    while (crystals.next()) |ch| {
+        for (ch.slice(tr.Transform3D)) |t| d.sphere(t.pos, 0.45, .{ .color = m.Color.hex("4de1ff") });
+    }
+}
 
 const Act = enum { fwd, back, left, right, jump, dash, attack, cam, debug, mouse, quit };
 
@@ -251,6 +280,7 @@ var opt_particles_amount: u32 = 2000;
 var opt_particles_cpu = false;
 var opt_particles_off = false;
 var shadow_checker: ?shadow_check.Check = null;
+var debugdraw_checker: ?debugdraw_check.Check = null;
 var distance_checker: ?distance_check.Check = null;
 var lod_checker: ?lod_check.Check = null;
 var skin256_checker: ?skin256_check.Check = null;
@@ -389,6 +419,7 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
     if (opt_sdfgi_moving_light or opt_sdfgi_teleport) sdfgiBenchStep();
     const view = c3.viewForRender(&sim.world, alpha);
     r3d.beginFrame(&sim.world, view, alpha);
+    if (opt_debug_draw and !in_editor) debugShapes(&sim.world);
     if (frames == 1) first_frame_stats = r3d.render.stats;
     if (prof.enabled) {
         const s = r3d.render.stats;
@@ -448,6 +479,7 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
     if (particles_checker) |*pc| if (pc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (trails_checker) |*tc| if (tc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (shadow_checker) |*hc| if (hc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
+    if (debugdraw_checker) |*dc| if (dc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (distance_checker) |*dc| if (dc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (lod_checker) |*lc| if (lc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (skin256_checker) |*sc| if (sc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
@@ -1360,6 +1392,15 @@ pub fn main(init_: std.process.Init) !void {
         shadow_checker = .{};
         scene_override = shadow_check.scene_text;
     }
+    opt_debug_draw = hasFlag(args, "debug-draw");
+    if (hasFlag(args, "debugdraw-check")) {
+        if (headless) {
+            std.debug.print("hero3d: --debugdraw-check needs a window\n", .{});
+            std.process.exit(2);
+        }
+        debugdraw_checker = .{};
+        scene_override = debugdraw_check.scene_text;
+    }
     if (hasFlag(args, "distance-check")) {
         if (headless) {
             std.debug.print("hero3d: --distance-check needs a window\n", .{});
@@ -1910,7 +1951,7 @@ pub fn main(init_: std.process.Init) !void {
         .headless = headless,
         .bench = bench,
         .lockstep = hasFlag(args, "lockstep"),
-        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "shadow-check") or hasFlag(args, "occlusion-check") or hasFlag(args, "lod-check") or hasFlag(args, "skin256-check") or hasFlag(args, "influence8-check") or hasFlag(args, "morph-check") or hasFlag(args, "distance-check") or hasFlag(args, "particles-check") or hasFlag(args, "particles-ref") or hasFlag(args, "particles-repeat") or hasFlag(args, "trails-check") or hasFlag(args, "trails-ref") or hasFlag(args, "trails-repeat") or hasFlag(args, "streaming-check") or hasFlag(args, "streaming-ref") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "material-check") or hasFlag(args, "roughness-check") or hasFlag(args, "sky-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "taa-sharpen-check") or hasFlag(args, "taa-motion-check") or hasFlag(args, "glow-check") or hasFlag(args, "glow-ref") or hasFlag(args, "dof-check") or hasFlag(args, "dof-ref") or hasFlag(args, "decal-check") or hasFlag(args, "exposure-check") or hasFlag(args, "exposure-ref") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref") or hasFlag(args, "quality-check") or hasFlag(args, "volfog-check") or hasFlag(args, "volfog-ref") or hasFlag(args, "ssr-check") or hasFlag(args, "ssr-ref") or hasFlag(args, "ssil-check") or hasFlag(args, "ssil-ref") or hasFlag(args, "sdfgi-check") or hasFlag(args, "sdfgi-ref")))
+        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "shadow-check") or hasFlag(args, "occlusion-check") or hasFlag(args, "lod-check") or hasFlag(args, "debugdraw-check") or hasFlag(args, "skin256-check") or hasFlag(args, "influence8-check") or hasFlag(args, "morph-check") or hasFlag(args, "distance-check") or hasFlag(args, "particles-check") or hasFlag(args, "particles-ref") or hasFlag(args, "particles-repeat") or hasFlag(args, "trails-check") or hasFlag(args, "trails-ref") or hasFlag(args, "trails-repeat") or hasFlag(args, "streaming-check") or hasFlag(args, "streaming-ref") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "material-check") or hasFlag(args, "roughness-check") or hasFlag(args, "sky-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "taa-sharpen-check") or hasFlag(args, "taa-motion-check") or hasFlag(args, "glow-check") or hasFlag(args, "glow-ref") or hasFlag(args, "dof-check") or hasFlag(args, "dof-ref") or hasFlag(args, "decal-check") or hasFlag(args, "exposure-check") or hasFlag(args, "exposure-ref") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref") or hasFlag(args, "quality-check") or hasFlag(args, "volfog-check") or hasFlag(args, "volfog-ref") or hasFlag(args, "ssr-check") or hasFlag(args, "ssr-ref") or hasFlag(args, "ssil-check") or hasFlag(args, "ssil-ref") or hasFlag(args, "sdfgi-check") or hasFlag(args, "sdfgi-ref")))
             .{ width * @as(i32, @intCast(argInt(args, "scale", 1))), height * @as(i32, @intCast(argInt(args, "scale", 1))) }
         else
             null,

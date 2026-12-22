@@ -62,6 +62,8 @@ zig build -Doptimize=ReleaseFast hero3d -- --bench=out.json --frames=600
 | `--decals` | A target of paint on the ground left of the hero (albedo, normal and glossy ORM texture) and a glowing ring on the right. |
 | `--decals-n=<n>` | `n` small decals on a grid over the ground in view, each with its own turn (for benchmarks). |
 | `--decal-check` | Window check of decals (`zig build test-hero3d-decal`). |
+| `--debug-draw` | Debug shapes: the wolf's route, its sight and lose ranges, a sphere on every crystal. With `--editor` they show in the Scene view only. |
+| `--debugdraw-check` | Window check of debug drawing (`zig build test-hero3d-debugdraw`). |
 | `--sdfgi`, `--sdfgi-off`, `--sdfgi-no-stage`, `--sdfgi-cascades=<n>`, `--sdfgi-bounce=<f>`, `--sdfgi-debug=gi\|cascades` | Load `hero3d_sdfgi.zon` (hero3d.zon plus the `sdfgi` stage) and the room of `checks/sdfgi.scene`: a closed room with a red wall, a green wall, a skylight the sun shines through onto the red wall and the floor, a lamp on the floor and a partition that shuts a second lamp in a corner. The Environment asks for SDFGI. `--sdfgi-off` keeps the stage with the Environment's switch off, `--sdfgi-no-stage` has the same room with the default graph (the baseline for timing), `--sdfgi-debug=gi` shows the light of the probes alone and `cascades` tints each pixel by the cascade that lights it. |
 | `--sdfgi-check` | Window check of SDFGI; run `--sdfgi-ref` first for its reference shot (`zig build test-hero3d-sdfgi` does both). |
 | `--quality-check` | Default graph: adds what it lacks, switches through none, FXAA, SMAA, MSAA, TAA, FSR2, a render scale and off with `gfx.setAntialiasing` and `gfx.setUpscaler`, and checks the shots. |

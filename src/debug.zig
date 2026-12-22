@@ -1,0 +1,505 @@
+//! Debug drawing: lines, arrows, boxes, spheres, circles and crosses in 3D and in 2D world
+//! coordinates, drawn over the game by the engine. A module or a game appends shapes during a tick
+//! or a frame and writes no render code:
+//!
+//!     const dbg = e.debug.of(&world);
+//!     dbg.line(a, b, .{ .color = .rgb(1, 0, 0) });
+//!     dbg.box(bounds, .{ .depth_test = false, .ticks = 60 });
+//!     dbg.circle2d(pos, 24, .{});
+//!
+//! Each world has its own list (a resource). The engine draws every list after the render graph's
+//! last effect and before the screen-space layers of the present pass, so the colours are the ones
+//! given: no tonemap, no glow, no temporal history.
+//!
+//! `-Ddebug-draw=false` (the default outside Debug builds) compiles every call to nothing.
+//! `enabled = false` turns it off at run time.
+const std = @import("std");
+const build_options = @import("build_options");
+const ecs = @import("ecs/ecs.zig");
+const prof = @import("ecs/prof.zig");
+const m = @import("math.zig");
+const m3 = @import("math3d.zig");
+
+const Vec2 = m.Vec2;
+const Vec3 = m3.Vec3;
+const Quat = m3.Quat;
+const Aabb = m3.Aabb;
+const gpa = std.heap.c_allocator;
+
+/// False in a build without debug drawing: `of` returns a handle whose calls are empty.
+pub const compiled = build_options.debug_draw;
+
+/// The run-time switch. While false nothing is appended and nothing is drawn.
+pub var enabled: bool = true;
+
+/// Width of a line in points of the 1280 x 720 base canvas.
+pub var line_width: f32 = 1.5;
+
+/// Shapes appended while this is true are drawn by an editor's Scene view only. The editor sets it
+/// around `Host.overlay`.
+pub var scene_view_only: bool = false;
+
+pub const Style = struct {
+    color: m.Color = .{ .r = 0.2, .g = 1, .b = 0.3 },
+    /// 3D only: hidden behind the opaque meshes of the scene. False draws on top of them.
+    depth_test: bool = true,
+    /// How many ticks the shape stays. 0 is one frame: a shape appended during a tick stays until
+    /// the next tick starts, a shape appended while recording a frame is drawn in that frame only.
+    ticks: u32 = 0,
+};
+
+pub const Dim = enum(u1) { d3, d2 };
+
+/// One segment as the list stores it. 2D segments have z = 0.
+pub const Line = extern struct {
+    a: [3]f32,
+    b: [3]f32,
+    color: [4]u8,
+    /// 255 when the segment is depth tested.
+    depth: u8,
+    scene_only: u8,
+    frame_only: u8,
+    pad: u8 = 0,
+    born: u32,
+    ticks: u32,
+
+    fn less(_: void, x: Line, y: Line) bool {
+        return std.mem.order(u8, std.mem.asBytes(&x), std.mem.asBytes(&y)) == .lt;
+    }
+};
+
+comptime {
+    std.debug.assert(@offsetOf(Line, "born") == 32);
+}
+
+const circle_segments = 32;
+
+const Buf = struct {
+    pending: [2]std.ArrayList(Line) align(64) = .{ .empty, .empty },
+    unordered: bool = false,
+};
+
+/// The list of a world. One buffer per thread of the world's pool takes the appends, so parallel
+/// systems need no lock. `lines` and the frame merge them: buffers are joined in thread order and,
+/// when a parallel job appended, the joined segments are sorted by their bytes, so the result is
+/// the same for any worker count and any thread timing.
+pub const List = struct {
+    bufs: []Buf = &.{},
+    kept: [2]std.ArrayList(Line) = .{ .empty, .empty },
+
+    pub fn deinit(l: *List) void {
+        for (lists.items, 0..) |p, i| if (p == l) {
+            _ = lists.swapRemove(i);
+            break;
+        };
+        for (l.bufs) |*b| for (&b.pending) |*p| p.deinit(gpa);
+        if (l.bufs.len > 0) gpa.free(l.bufs);
+        for (&l.kept) |*k| k.deinit(gpa);
+        l.* = .{};
+    }
+
+    fn merge(l: *List) void {
+        var unordered = false;
+        for (l.bufs) |b| unordered = unordered or b.unordered;
+        for (0..2) |d| {
+            const start = l.kept[d].items.len;
+            for (l.bufs) |*b| {
+                l.kept[d].appendSlice(gpa, b.pending[d].items) catch @panic("debug: out of memory");
+                b.pending[d].clearRetainingCapacity();
+            }
+            if (unordered) std.sort.pdq(Line, l.kept[d].items[start..], {}, Line.less);
+        }
+        for (l.bufs) |*b| b.unordered = false;
+    }
+
+    fn prune(l: *List, frame_over: bool) void {
+        for (&l.kept) |*k| {
+            var n: usize = 0;
+            for (k.items) |ln| {
+                const alive = if (ln.frame_only != 0) !frame_over else tick_no -% ln.born < @max(ln.ticks, 1);
+                if (!alive) continue;
+                k.items[n] = ln;
+                n += 1;
+            }
+            k.shrinkRetainingCapacity(n);
+        }
+    }
+};
+
+var lists: std.ArrayList(*List) = .empty;
+var tick_no: u32 = 0;
+var in_tick = false;
+var warned = false;
+
+/// Gives `w` its list. `of` does this on first use outside systems, so a call is needed only when
+/// the first shape is drawn from a system.
+pub fn install(w: *ecs.World) void {
+    if (!compiled or w.resource(List) != null) return;
+    const bufs = gpa.alloc(Buf, w.workerCount() + 1) catch @panic("debug: out of memory");
+    for (bufs) |*b| b.* = .{};
+    w.insertResource(List{ .bufs = bufs });
+    lists.append(gpa, w.resource(List).?) catch @panic("debug: out of memory");
+}
+
+/// The handle to draw into the list of `w`. Cheap: make one where you draw.
+pub fn of(w: *ecs.World) Draw {
+    if (!compiled) return .{};
+    if (!enabled) return .{ .list = null };
+    const unordered = prof.thread_index != 0 or !w.structuralChangeAllowed();
+    if (w.resource(List)) |l| return .{ .list = l, .unordered = unordered };
+    if (unordered) {
+        if (!warned) std.debug.print("debug: a system drew into a world without a debug list; call debug.install(&world) once before the systems run\n", .{});
+        warned = true;
+        return .{ .list = null };
+    }
+    install(w);
+    return .{ .list = w.resource(List).?, .unordered = false };
+}
+
+/// The handle for a system that takes `ecs.Res(debug.List)`, which lets it run beside other systems.
+pub fn from(l: *const List) Draw {
+    if (!compiled) return .{};
+    return .{ .list = if (enabled) @constCast(l) else null, .unordered = true };
+}
+
+/// The segments `w` holds now, merged. Valid until the next append.
+pub fn lines(w: *ecs.World, dim: Dim) []const Line {
+    if (!compiled) return &.{};
+    const l = w.resource(List) orelse return &.{};
+    l.merge();
+    l.prune(false);
+    return l.kept[@backingInt(dim)].items;
+}
+
+pub fn clear(w: *ecs.World) void {
+    if (!compiled) return;
+    const l = w.resource(List) orelse return;
+    l.merge();
+    for (&l.kept) |*k| k.clearRetainingCapacity();
+}
+
+/// The app loop calls these around every tick: lifetimes count them.
+pub fn beginTick() void {
+    tick_no +%= 1;
+    in_tick = true;
+}
+
+pub fn endTick() void {
+    in_tick = false;
+}
+
+/// What a frame draws, for the line pass and for tests. `lines` holds the 3D segments, then the 2D
+/// ones; in each, the segments every view draws come before the ones of the Scene view.
+pub const Frame = struct {
+    lines: []const Line = &.{},
+    first: [2]u32 = .{ 0, 0 },
+    game: [2]u32 = .{ 0, 0 },
+    all: [2]u32 = .{ 0, 0 },
+    /// A depth tested 3D segment is among the game's, and among all.
+    depth: [2]bool = .{ false, false },
+
+    /// The segments of `dim` a view draws. `scene_view` adds the ones only an editor's Scene view shows.
+    pub fn of(f: Frame, dim: Dim, scene_view: bool) []const Line {
+        const d = @backingInt(dim);
+        return f.lines[f.first[d]..][0..if (scene_view) f.all[d] else f.game[d]];
+    }
+};
+
+var frame_lines: std.ArrayList(Line) = .empty;
+
+/// Merges every list and lays out what this frame draws. `gfx.endFrame` calls it; the slices are
+/// valid until the next call.
+pub fn collect() Frame {
+    var f: Frame = .{};
+    if (!compiled) return f;
+    frame_lines.clearRetainingCapacity();
+    if (!enabled) return f;
+    for (lists.items) |l| {
+        l.merge();
+        l.prune(false);
+    }
+    for (0..2) |d| {
+        f.first[d] = @intCast(frame_lines.items.len);
+        for ([2]u8{ 0, 1 }) |scene| {
+            for (lists.items) |l| for (l.kept[d].items) |ln| {
+                if ((ln.scene_only != 0) != (scene != 0)) continue;
+                frame_lines.append(gpa, ln) catch @panic("debug: out of memory");
+                if (d == 0 and ln.depth != 0) {
+                    f.depth[1] = true;
+                    if (scene == 0) f.depth[0] = true;
+                }
+            };
+            const n: u32 = @as(u32, @intCast(frame_lines.items.len)) - f.first[d];
+            if (scene == 0) f.game[d] = n else f.all[d] = n;
+        }
+    }
+    f.lines = frame_lines.items;
+    return f;
+}
+
+/// Ends a frame: drops the shapes that lived for it and the ones whose ticks are over.
+pub fn frameDone() void {
+    if (!compiled) return;
+    for (lists.items) |l| {
+        l.merge();
+        l.prune(true);
+    }
+}
+
+fn rgba8(c: m.Color) [4]u8 {
+    const v = [4]f32{ c.r, c.g, c.b, c.a };
+    var out: [4]u8 = undefined;
+    for (v, &out) |x, *o| o.* = @intFromFloat(@round(std.math.clamp(x, 0, 1) * 255));
+    return out;
+}
+
+fn perpendicular(d: Vec3) Vec3 {
+    const other: Vec3 = if (@abs(d.y) < 0.9) Vec3.up else Vec3.right;
+    return d.cross(other).normalized();
+}
+
+/// Appends shapes to one world's list. Safe from parallel systems.
+pub const Draw = struct {
+    list: if (compiled) ?*List else void = if (compiled) null else {},
+    unordered: if (compiled) bool else void = if (compiled) false else {},
+
+    inline fn active(d: Draw) bool {
+        return compiled and d.list != null;
+    }
+
+    fn push(d: Draw, dim: Dim, a: Vec3, b: Vec3, s: Style) void {
+        if (!compiled) return;
+        const l = d.list orelse return;
+        const t = prof.thread_index;
+        if (t >= l.bufs.len) return;
+        const buf = &l.bufs[t];
+        if (d.unordered or t != 0) buf.unordered = true;
+        buf.pending[@backingInt(dim)].append(gpa, .{
+            .a = .{ a.x, a.y, a.z },
+            .b = .{ b.x, b.y, b.z },
+            .color = rgba8(s.color),
+            .depth = if (dim == .d3 and s.depth_test) 255 else 0,
+            .scene_only = @intFromBool(scene_view_only),
+            .frame_only = @intFromBool(!in_tick and s.ticks == 0),
+            .born = tick_no,
+            .ticks = s.ticks,
+        }) catch @panic("debug: out of memory");
+    }
+
+    pub fn line(d: Draw, a: Vec3, b: Vec3, s: Style) void {
+        d.push(.d3, a, b, s);
+    }
+
+    /// A line with a head at `to`, a fifth of its length.
+    pub fn arrow(d: Draw, from_: Vec3, to: Vec3, s: Style) void {
+        if (!d.active()) return;
+        d.push(.d3, from_, to, s);
+        const v = to.sub(from_);
+        const len = v.length();
+        if (len < 1e-6) return;
+        const dir = v.scale(1 / len);
+        const u = perpendicular(dir);
+        const w = dir.cross(u);
+        const back = to.sub(dir.scale(len * 0.2));
+        const r = len * 0.07;
+        for ([4]Vec3{ u, u.neg(), w, w.neg() }) |side| d.push(.d3, to, back.add(side.scale(r)), s);
+    }
+
+    pub fn box(d: Draw, b: Aabb, s: Style) void {
+        d.orientedBox(b.center(), b.extents(), Quat.identity, s);
+    }
+
+    pub fn orientedBox(d: Draw, center: Vec3, half: Vec3, rot: Quat, s: Style) void {
+        if (!d.active()) return;
+        var cs: [8]Vec3 = undefined;
+        for (0..8) |i| {
+            const q = Vec3.v(if (i & 1 == 0) -half.x else half.x, if (i & 2 == 0) -half.y else half.y, if (i & 4 == 0) -half.z else half.z);
+            cs[i] = center.add(rot.rotate(q));
+        }
+        const edges = [12][2]u3{ .{ 0, 1 }, .{ 2, 3 }, .{ 4, 5 }, .{ 6, 7 }, .{ 0, 2 }, .{ 1, 3 }, .{ 4, 6 }, .{ 5, 7 }, .{ 0, 4 }, .{ 1, 5 }, .{ 2, 6 }, .{ 3, 7 } };
+        for (edges) |e| d.push(.d3, cs[e[0]], cs[e[1]], s);
+    }
+
+    /// A circle of radius `r` around `center`, in the plane `normal` stands on.
+    pub fn circle(d: Draw, center: Vec3, normal: Vec3, r: f32, s: Style) void {
+        if (!d.active()) return;
+        const n = normal.normalized();
+        const u = perpendicular(n);
+        d.ring(center, u, n.cross(u), r, s);
+    }
+
+    fn ring(d: Draw, center: Vec3, u: Vec3, v: Vec3, r: f32, s: Style) void {
+        var prev = center.add(u.scale(r));
+        for (1..circle_segments + 1) |i| {
+            const a = std.math.tau * @as(f32, @floatFromInt(i)) / circle_segments;
+            const q = center.add(u.scale(@cos(a) * r)).add(v.scale(@sin(a) * r));
+            d.push(.d3, prev, q, s);
+            prev = q;
+        }
+    }
+
+    pub fn sphere(d: Draw, center: Vec3, r: f32, s: Style) void {
+        if (!d.active()) return;
+        d.ring(center, Vec3.right, Vec3.up, r, s);
+        d.ring(center, Vec3.up, .{ .z = 1 }, r, s);
+        d.ring(center, Vec3.right, .{ .z = 1 }, r, s);
+    }
+
+    pub fn cross(d: Draw, p: Vec3, size: f32, s: Style) void {
+        if (!d.active()) return;
+        const h = size * 0.5;
+        d.push(.d3, p.sub(Vec3.v(h, 0, 0)), p.add(Vec3.v(h, 0, 0)), s);
+        d.push(.d3, p.sub(Vec3.v(0, h, 0)), p.add(Vec3.v(0, h, 0)), s);
+        d.push(.d3, p.sub(Vec3.v(0, 0, h)), p.add(Vec3.v(0, 0, h)), s);
+    }
+
+    /// The points joined in order. `closed` joins the last to the first.
+    pub fn polyline(d: Draw, pts: []const Vec3, closed: bool, s: Style) void {
+        if (!d.active() or pts.len < 2) return;
+        for (pts[0 .. pts.len - 1], pts[1..]) |a, b| d.push(.d3, a, b, s);
+        if (closed) d.push(.d3, pts[pts.len - 1], pts[0], s);
+    }
+
+    fn push2(d: Draw, a: Vec2, b: Vec2, s: Style) void {
+        d.push(.d2, .{ .x = a.x, .y = a.y }, .{ .x = b.x, .y = b.y }, s);
+    }
+
+    pub fn line2d(d: Draw, a: Vec2, b: Vec2, s: Style) void {
+        d.push2(a, b, s);
+    }
+
+    pub fn arrow2d(d: Draw, from_: Vec2, to: Vec2, s: Style) void {
+        if (!d.active()) return;
+        d.push2(from_, to, s);
+        const v = to.sub(from_);
+        const len = v.length();
+        if (len < 1e-6) return;
+        const dir = v.scale(1 / len);
+        const back = to.sub(dir.scale(len * 0.2));
+        const side = dir.orthogonal().scale(len * 0.07);
+        d.push2(to, back.add(side), s);
+        d.push2(to, back.sub(side), s);
+    }
+
+    pub fn rect2d(d: Draw, r: m.Rect, s: Style) void {
+        d.orientedRect2d(r.center(), r.size.scale(0.5), 0, s);
+    }
+
+    /// A rectangle with half sizes `half`, turned by `angle` radians about `center`.
+    pub fn orientedRect2d(d: Draw, center: Vec2, half: Vec2, angle: f32, s: Style) void {
+        if (!d.active()) return;
+        const ax = Vec2.fromAngle(angle);
+        const ay = ax.orthogonal();
+        const x = ax.scale(half.x);
+        const y = ay.scale(half.y);
+        const cs = [4]Vec2{ center.sub(x).sub(y), center.add(x).sub(y), center.add(x).add(y), center.sub(x).add(y) };
+        for (0..4) |i| d.push2(cs[i], cs[(i + 1) % 4], s);
+    }
+
+    pub fn circle2d(d: Draw, center: Vec2, r: f32, s: Style) void {
+        if (!d.active()) return;
+        var prev = center.add(m.v2(r, 0));
+        for (1..circle_segments + 1) |i| {
+            const a = std.math.tau * @as(f32, @floatFromInt(i)) / circle_segments;
+            const q = center.add(m.v2(@cos(a) * r, @sin(a) * r));
+            d.push2(prev, q, s);
+            prev = q;
+        }
+    }
+
+    pub fn cross2d(d: Draw, p: Vec2, size: f32, s: Style) void {
+        if (!d.active()) return;
+        const h = size * 0.5;
+        d.push2(p.sub(m.v2(h, 0)), p.add(m.v2(h, 0)), s);
+        d.push2(p.sub(m.v2(0, h)), p.add(m.v2(0, h)), s);
+    }
+
+    pub fn polyline2d(d: Draw, pts: []const Vec2, closed: bool, s: Style) void {
+        if (!d.active() or pts.len < 2) return;
+        for (pts[0 .. pts.len - 1], pts[1..]) |a, b| d.push2(a, b, s);
+        if (closed) d.push2(pts[pts.len - 1], pts[0], s);
+    }
+};
+
+const TestPos = struct { p: Vec3 };
+
+fn testDrawOne(d: Draw, pos: *const TestPos) void {
+    d.sphere(pos.p, 0.5, .{});
+    d.arrow(pos.p, pos.p.add(Vec3.v(0, 1, 0)), .{ .depth_test = false });
+    d.circle2d(m.v2(pos.p.x, pos.p.z), 3, .{ .ticks = 4 });
+}
+
+fn testSystem(q: ecs.Query(.{TestPos}), list: ecs.Res(List)) void {
+    q.parEachCtx(from(list.get()), testDrawOne);
+}
+
+fn testFill(alloc: std.mem.Allocator, threads: u32, out: *[2]std.ArrayList(Line)) !void {
+    var w = try ecs.World.init(alloc, .{ .threads = threads });
+    defer w.deinit();
+    install(&w);
+    for (0..6000) |i| {
+        const f: f32 = @floatFromInt(i);
+        _ = w.spawn(.{TestPos{ .p = Vec3.v(f, @mod(f, 7), -f * 0.5) }});
+    }
+    w.addSystem(.update, testSystem);
+    of(&w).box(.{ .min = Vec3.v(0, 0, 0), .max = Vec3.v(1, 2, 3) }, .{});
+    w.update(1.0 / 60.0);
+    of(&w).cross(Vec3.v(1, 1, 1), 2, .{});
+    for (0..2) |d| try out[d].appendSlice(alloc, lines(&w, @fromBackingInt(@intCast(d))));
+}
+
+test "debug: shapes appended from 0 and from 4 workers give the same list" {
+    if (!compiled) return error.SkipZigTest;
+    const alloc = std.testing.allocator;
+    var one: [2]std.ArrayList(Line) = .{ .empty, .empty };
+    var many: [2]std.ArrayList(Line) = .{ .empty, .empty };
+    defer for (0..2) |d| {
+        one[d].deinit(alloc);
+        many[d].deinit(alloc);
+    };
+    try testFill(alloc, 0, &one);
+    try testFill(alloc, 4, &many);
+    try std.testing.expectEqual(@as(usize, 12 + 6000 * (96 + 5) + 3), one[0].items.len);
+    try std.testing.expectEqual(@as(usize, 6000 * 32), one[1].items.len);
+    for (0..2) |d| try std.testing.expectEqualSlices(u8, std.mem.sliceAsBytes(one[d].items), std.mem.sliceAsBytes(many[d].items));
+}
+
+test "debug: a shape lives for a frame or for its ticks, and the Scene view's shapes stay out of the game's" {
+    if (!compiled) return error.SkipZigTest;
+    var w = try ecs.World.init(std.testing.allocator, .{ .threads = 0 });
+    defer w.deinit();
+    const d = of(&w);
+    d.line(Vec3.v(0, 0, 0), Vec3.v(1, 0, 0), .{});
+    d.line(Vec3.v(0, 0, 0), Vec3.v(0, 1, 0), .{ .ticks = 2, .depth_test = false });
+    scene_view_only = true;
+    d.line(Vec3.v(0, 0, 0), Vec3.v(0, 0, 1), .{});
+    d.line2d(m.v2(0, 0), m.v2(4, 4), .{});
+    scene_view_only = false;
+
+    var f = collect();
+    try std.testing.expectEqual(@as(usize, 2), f.of(.d3, false).len);
+    try std.testing.expectEqual(@as(usize, 3), f.of(.d3, true).len);
+    try std.testing.expectEqual(@as(usize, 0), f.of(.d2, false).len);
+    try std.testing.expectEqual(@as(usize, 1), f.of(.d2, true).len);
+    try std.testing.expectEqual([2]bool{ true, true }, f.depth);
+    frameDone();
+    try std.testing.expectEqual(@as(usize, 1), lines(&w, .d3).len);
+
+    beginTick();
+    d.line(Vec3.v(0, 0, 0), Vec3.v(2, 0, 0), .{});
+    endTick();
+    frameDone();
+    try std.testing.expectEqual(@as(usize, 2), lines(&w, .d3).len);
+    frameDone();
+    try std.testing.expectEqual(@as(usize, 2), lines(&w, .d3).len);
+    beginTick();
+    endTick();
+    f = collect();
+    try std.testing.expectEqual(@as(usize, 0), f.of(.d3, true).len);
+    try std.testing.expectEqual([2]bool{ false, false }, f.depth);
+
+    enabled = false;
+    of(&w).line(Vec3.v(0, 0, 0), Vec3.v(3, 0, 0), .{});
+    enabled = true;
+    try std.testing.expectEqual(@as(usize, 0), lines(&w, .d3).len);
+}

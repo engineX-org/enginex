@@ -10,6 +10,7 @@ const fileio = @import("../fileio.zig");
 const m3 = @import("../math3d.zig");
 const tr = @import("../transform.zig");
 const gfx = @import("../gfx.zig");
+const debug = @import("../debug.zig");
 const p3 = @import("../physics3d/physics3d.zig");
 const r3d_comps = @import("../r3d/components.zig");
 const r3d_render = @import("../r3d/render.zig");
@@ -208,6 +209,16 @@ const Game3 = struct {
 
     pub fn editorWorld(g: *Game3) *ecs.World {
         return g.world;
+    }
+    pub fn editorOverlay(_: *Game3, world: *ecs.World) void {
+        var q = world.query(.{ scene.Name, tr.GlobalTransform3D }).chunks();
+        while (q.next()) |ch| {
+            for (ch.slice(scene.Name), ch.slice(tr.GlobalTransform3D)) |n, g| {
+                if (!std.mem.eql(u8, n.str, "box a")) continue;
+                debug.of(world).box(.{ .min = g.pos.sub(Vec3.v(1, 1, 1)), .max = g.pos.add(Vec3.v(1, 1, 1)) }, .{});
+            }
+        }
+        debug.of(world).line2d(.{ .x = 0, .y = 0 }, .{ .x = 8, .y = 0 }, .{});
     }
     pub fn editorScene(g: *Game3) host_mod.SceneRefs {
         return .{ .prefabs = &g.prefabs, .loaded = &g.loaded };
@@ -815,6 +826,40 @@ test "editor: the Game view asks for the same image whatever the Scene view over
         try std.testing.expectEqual(@as(f32, 0), game.zoom_px);
         try std.testing.expect(gfx.viewRequest(1).view3d != null);
     }
+}
+
+test "editor: the Scene view draws a module's debug shapes for the edited world, the Game view does not" {
+    if (!debug.compiled) return error.SkipZigTest;
+    var h = try Harness.init(scene_text);
+    defer h.deinit();
+    debug.frameDone();
+    h.frame();
+    var f = debug.collect();
+    try std.testing.expectEqual(@as(usize, 0), f.of(.d3, false).len);
+    try std.testing.expectEqual(@as(usize, 0), f.of(.d2, false).len);
+    try std.testing.expectEqual(@as(usize, 12), f.of(.d3, true).len);
+    try std.testing.expectEqual(@as(usize, 1), f.of(.d2, true).len);
+    try std.testing.expectEqual([3]f32{ -1, -1, -1 }, f.of(.d3, true)[0].a);
+    debug.frameDone();
+
+    var t = h.local(h.sid("box a"));
+    t.pos = Vec3.v(4, 0, 0);
+    try h.ed.doc.setTransform3D(h.sid("box a"), t, false, "move");
+    h.frame();
+    h.frame();
+    debug.frameDone();
+    h.frame();
+    f = debug.collect();
+    try std.testing.expectEqual(@as(usize, 12), f.of(.d3, true).len);
+    try std.testing.expectEqual([3]f32{ 3, -1, -1 }, f.of(.d3, true)[0].a);
+    debug.frameDone();
+
+    debug.enabled = false;
+    defer debug.enabled = true;
+    h.frame();
+    f = debug.collect();
+    try std.testing.expectEqual(@as(usize, 0), f.of(.d3, true).len);
+    try std.testing.expectEqual(@as(usize, 0), f.of(.d2, true).len);
 }
 
 test "editor: a 2D scene keeps the 2D Scene view" {

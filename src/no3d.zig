@@ -19,6 +19,9 @@ pub fn debugMode() f32 {
 pub fn takeHistoryReset(_: usize) bool {
     return false;
 }
+pub fn debugView(_: anytype, _: i32, _: i32) ?@import("math3d.zig").Mat4 {
+    return null;
+}
 pub fn jitterNdc() [2]f32 {
     return .{ 0, 0 };
 }
