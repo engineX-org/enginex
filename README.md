@@ -3205,7 +3205,7 @@ renderer draws as before (the two-colour `r3d.env.ambient_*` light), pixel for p
 | `energy` | Multiplies the sky seen directly, its ambient light and its reflections |
 | `zenith`, `horizon`, `ground`, `curve` | Procedural sky: three sRGB colours (see "Colours") blended along `curve` |
 | `ground_follow_horizon`, `ground_horizon`, `ground_curve` | The ground half of the gradient: `ground_horizon` (sRGB) is the ground's colour at the horizon, used once `ground_follow_horizon` is off (it is on, so the ground meets the horizon in `horizon`); `ground_curve` shapes the ground like `curve` shapes the sky, 0 (the default) uses `curve` |
-| `sun_size_deg`, `sun_energy` | The sun's disc, placed and coloured by the scene's first `DirectionalLight`. Size 0 draws none |
+| `sun_size_deg`, `sun_energy` | The sun's disc, placed and coloured by the scene's first `DirectionalLight`. Size 0 draws none. `sun_energy` (0.2) is the disc's mean radiance as a share of the light's colour times intensity; the disc is darker towards its limb (linear law, 0.6) and fades over the outer third of its radius. At the default exposure and tonemap the disc is a bright gradient, not a white block: a value near 10 puts all of it past the tonemap's shoulder |
 | `panorama`, `rotation_deg` | An equirectangular `.hdr` (Radiance RGBE), `.png` or `.jpg` from the asset folder, turned about +Y |
 | `ambient` | `sky` (9 spherical harmonics coefficients of the sky), `color` (`ambient_color`) or `off`; `ambient_energy` scales it |
 | `reflections`, `reflection_energy` | Specular light from the prefiltered sky, with the split-sum BRDF table; the material's metallic, roughness and occlusion apply |
@@ -3231,7 +3231,10 @@ uniforms and bake nothing. The BRDF table (64 x 64, RG16F) is computed once on t
 Storage is equirect 2D images with mips, not cube maps. The source is equirect already, one draw per
 level replaces six per face and level, lookups use an explicit mip so the longitude seam needs no
 care, and a render target has no per-backend face orientation to get wrong. Texels stretch near the
-poles. The sun is not in the prefiltered sky or the harmonics: the directional light supplies it.
+poles, so the sky pass gives the sampler the footprint of each pixel (`textureGrad`, from the derivatives of
+the view direction, 16x anisotropic): a pixel near the zenith spans many texels along the longitude and
+is averaged, so the pole shows the mean of the row and does not alias. `test-hero3d-skyshape` checks both the disc and the zenith.
+The sun is not in the prefiltered sky or the harmonics: the directional light supplies it.
 
 The tonemap curve is `Environment.tonemap` (see "Tonemap curves"), the camera's exposure is on `Camera3D` (see
 "Exposure and auto exposure"), and the exposure, saturation and vignette of the whole picture stay in the tonemap

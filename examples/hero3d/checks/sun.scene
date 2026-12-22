@@ -1,0 +1,61 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "hero",
+            .prefab = "prefabs/hero.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 200, 0, 200 } },
+            },
+        },
+        .{
+            .id = 2,
+            .name = "orbit camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 4, 9 } },
+                .Camera3D = .{ .fov_deg = 55, .far = 160, .priority = 1 },
+                .ThirdPersonOrbit = .{ .target = 3, .pivot_offset = .{ 0, 0, 0 }, .pitch = 0.5, .distance = 10, .collision_radius = 0.2 },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "focus",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 0.7, 0 } },
+            },
+        },
+        .{
+            .id = 7,
+            .name = "first person camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 1.6, 3 } },
+                .Camera3D = .{ .fov_deg = 55, .far = 160, .priority = 2, .enabled = false },
+                .FirstPerson = .{ .target = 3, .eye_offset = .{ 0, 2.7, 9 } },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "sky camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 2, 0 }, .rot = .{ 0.1736482, 0, 0, 0.9848078 } },
+                .Camera3D = .{ .fov_deg = 15, .far = 160, .priority = 3 },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "environment",
+            .components = .{
+                .Environment = .{ .ambient = .sky },
+            },
+        },
+        .{
+            .id = 6,
+            .name = "sun",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot = .{ -0.9848078, 0, 0, 0.1736482 } },
+                .DirectionalLight = .{ .color = .{ 1, 0.93139815, 0.8316242 }, .intensity = 3.6, .cast_shadows = false },
+            },
+        },
+    },
+}

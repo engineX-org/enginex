@@ -39,6 +39,7 @@ const Gpu = struct {
     dummy: sg.Image = .{},
     dummy_view: sg.View = .{},
     smp_map: sg.Sampler = .{},
+    smp_sky: sg.Sampler = .{},
     smp_lut: sg.Sampler = .{},
     lut: sg.Image = .{},
     lut_view: sg.View = .{},
@@ -67,6 +68,7 @@ fn ensureBase() void {
     g.dummy = sg.makeImage(.{ .width = 1, .height = 1, .pixel_format = .RGBA8, .data = .{ .ptr = &white, .size = 4 } });
     g.dummy_view = sg.makeView(.{ .texture = .{ .image = g.dummy } });
     g.smp_map = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .mipmap_filter = .LINEAR, .wrap_u = .REPEAT, .wrap_v = .CLAMP_TO_EDGE });
+    g.smp_sky = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .mipmap_filter = .LINEAR, .wrap_u = .REPEAT, .wrap_v = .CLAMP_TO_EDGE, .max_anisotropy = 16 });
     g.smp_lut = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
 }
 
@@ -283,16 +285,12 @@ pub fn drawSky(e: *const Environment, v: SkyView, sun: ?Sun, fog: ?SkyFog, vf: S
         fs.sun_color = .{ s.color[0] * e.sun_energy, s.color[1] * e.sun_energy, s.color[2] * e.sun_energy, 0 };
         fs.params[3] = @cos(r * 1.35);
     };
-    // The mip that matches one pixel: the angle a pixel covers over the angle a texel covers.
-    const pixel_angle = 2 * v.tan_y / @max(v.height, 1);
-    const texel_angle = 2 * std.math.pi / @as(f32, @floatFromInt(@max(g.src_w, 1)));
-    fs.params[2] = std.math.clamp(@log2(@max(pixel_angle / texel_angle, 1)), 0, @as(f32, @floatFromInt(g.src_mips)) - 1);
     sg.applyUniforms(shd_sky.UB_sky_vs, sg.asRange(&vs));
     sg.applyUniforms(shd_sky.UB_sky_fs, sg.asRange(&fs));
     var bind = sg.Bindings{};
     bind.views[shd_sky.VIEW_sky_tex] = g.src_view;
     bind.views[shd_sky.VIEW_vf_tex] = vf.view;
-    bind.samplers[shd_sky.SMP_sky_smp] = g.smp_map;
+    bind.samplers[shd_sky.SMP_sky_smp] = g.smp_sky;
     bind.samplers[shd_sky.SMP_vf_smp] = vf.sampler;
     sg.applyBindings(bind);
     sg.draw(0, 3, 1);

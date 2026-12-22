@@ -102,8 +102,9 @@ pub const Environment = struct {
     /// Angular radius of the sun's disc in degrees. The first `DirectionalLight` gives its direction
     /// and colour; 0 draws no disc.
     sun_size_deg: f32 = 1.2,
-    /// Radiance of the disc: the light's colour times its intensity, times this.
-    sun_energy: f32 = 10,
+    /// Mean radiance of the disc: the light's colour times its intensity, times this. The disc is darker towards its
+    /// limb, and the default keeps its centre inside the tonemap's shoulder so it shows a gradient.
+    sun_energy: f32 = 0.2,
 
     /// Asset path of the panorama.
     panorama: []const u8 = "",

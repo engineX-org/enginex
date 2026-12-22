@@ -905,6 +905,17 @@ pub fn build(b: *std.Build) !void {
         test_hero3d_sky.dependOn(&r.step);
     }
 
+    const test_hero3d_skyshape = b.step("test-hero3d-skyshape", "Rendered check of the sun disc and the zenith of the sky (GPU)");
+    {
+        const r = b.addRunArtifact(hero3d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--sky-shape-check", "--lockstep" });
+        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_hero3d_skyshape.dependOn(&r.step);
+    }
+
     // Needs a window and a GPU: ambient occlusion darkens the foot of a wall and not open floor, and
     // fog moves a far block towards its colour and leaves a near one.
     const test_hero3d_fx = b.step("test-hero3d-fx", "Rendered check of ambient occlusion and fog (window and GPU)");
