@@ -445,6 +445,10 @@ pub fn Query(comptime terms: anytype) type {
             self.parEachImpl(ctx, f, 1024, true);
         }
 
+        pub fn parEachCtxMin(self: Self, ctx: anytype, comptime f: anytype, min_rows: u32) void {
+            self.parEachImpl(ctx, f, min_rows, true);
+        }
+
         /// `parEach` for rows that cost a lot: a job gets at least `min_rows` rows (when the
         /// pieces are that small) instead of 1024, so a few hundred heavy rows still spread over
         /// the workers.
