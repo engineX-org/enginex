@@ -1,0 +1,23 @@
+.{
+    .version = 1,
+    .params = .{
+        .{ .name = "speed" },
+        .{ .name = "wave" },
+    },
+    .masks = .{.{ .name = "right_arm", .joints = .{"arm_r_up"} }},
+    .nodes = .{
+        .{ .id = 1, .pos = .{ 0, 0 }, .kind = .{ .clip = .{ .clip = "idle" } } },
+        .{ .id = 2, .pos = .{ 0, 80 }, .kind = .{ .clip = .{ .clip = "walk" } } },
+        .{ .id = 3, .pos = .{ 160, 0 }, .kind = .{ .state = .{ .name = "idle", .motion = 1 } } },
+        .{ .id = 4, .pos = .{ 160, 80 }, .kind = .{ .state = .{ .name = "walk", .motion = 2 } } },
+        .{ .id = 5, .pos = .{ 320, 40 }, .kind = .{ .machine = .{ .entry = 3, .states = .{ 3, 4 }, .transitions = .{
+            .{ .from = 3, .to = 4, .duration = 0.25, .conditions = .{.{ .param = "speed", .op = .gt, .value = 0.1 }} },
+            .{ .from = 4, .to = 3, .duration = 0.25, .conditions = .{.{ .param = "speed", .op = .le, .value = 0.1 }} },
+        } } } },
+        .{ .id = 6, .pos = .{ 480, 40 }, .kind = .{ .layer = .{ .input = 5 } } },
+        .{ .id = 7, .pos = .{ 0, 200 }, .kind = .{ .clip = .{ .clip = "wave" } } },
+        .{ .id = 8, .pos = .{ 480, 200 }, .kind = .{ .layer = .{ .input = 7, .weight_param = "wave", .mask = "right_arm" } } },
+        .{ .id = 9, .pos = .{ 640, 120 }, .kind = .{ .output = .{ .layers = .{ 6, 8 } } } },
+    },
+    .output = 9,
+}
