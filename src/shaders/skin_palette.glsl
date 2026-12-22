@@ -6,6 +6,7 @@
 // palette, `.y` its slot in the frame before. The list is a storage buffer, and a build for OpenGL (`SKIN_TEXTURE`),
 // which has no storage buffer in the vertex stage of 4.1, reads it from an RGBA32F texture of 1024 joints to a
 // line, three texels to a joint, so that a joint never straddles two lines.
+// `skin_blend8` blends the influences 5 to 8 of a vertex that has a second set of joints and weights.
 @block skin
 #ifdef SKIN_TEXTURE
 layout(binding=16) uniform texture2D sys_pal;
@@ -36,5 +37,14 @@ void skin_blend(int base, vec4 joints, vec4 weights, out vec4 r0, out vec4 r1, o
         r1 += w * pal_row(slot, 1);
         r2 += w * pal_row(slot, 2);
     }
+}
+
+void skin_blend8(int base, vec4 joints0, vec4 weights0, vec4 joints1, vec4 weights1, out vec4 r0, out vec4 r1, out vec4 r2) {
+    vec4 a0, a1, a2, b0, b1, b2;
+    skin_blend(base, joints0, weights0, a0, a1, a2);
+    skin_blend(base, joints1, weights1, b0, b1, b2);
+    r0 = a0 + b0;
+    r1 = a1 + b1;
+    r2 = a2 + b2;
 }
 @end

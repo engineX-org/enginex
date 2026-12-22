@@ -9,7 +9,8 @@
 //!
 //! Limits, all checked at load with an error that names the file: triangle lists only, one skin
 //! per file, at most `max_joints` joints (a vertex names its joints with one byte), at most
-//! `max_nodes` nodes in a skinned file.
+//! `max_nodes` nodes in a skinned file. A vertex has up to `max_influences` joint weights: `JOINTS_0` and `JOINTS_1`; a file
+//! with more sets keeps the 8 largest weights of each vertex.
 const std = @import("std");
 const c = @import("cgltf");
 const fileio = @import("../fileio.zig");
@@ -41,6 +42,9 @@ pub const SkinVertex = extern struct {
     joints: [4]u8,
     weights: [4]u8,
 };
+
+/// Influences a vertex can have: two sets of four (`JOINTS_0`/`WEIGHTS_0` and `JOINTS_1`/`WEIGHTS_1`).
+pub const max_influences = 8;
 
 /// A range of a mesh's index buffer.
 pub const LodRange = struct {
@@ -92,6 +96,9 @@ pub const Mesh = struct {
     vertices: []Vertex,
     /// Same length as `vertices` for a skinned mesh, else empty.
     skin_vertices: []SkinVertex,
+    /// The influences 5 to 8 of each vertex: the length of `vertices` for a mesh that has a `JOINTS_1`, else empty.
+    /// The weights of both sets together sum to 255.
+    skin_vertices1: []SkinVertex = &.{},
     indices: []u32,
     primitives: []Primitive,
     /// Bounds of the bind pose, in mesh space.
@@ -104,6 +111,11 @@ pub const Mesh = struct {
 
     pub fn skinned(mesh: *const Mesh) bool {
         return mesh.skin_vertices.len != 0;
+    }
+
+    /// Joints a vertex of a skinned mesh can be weighted to: 4, or 8 when the mesh has a second set.
+    pub fn influences(mesh: *const Mesh) u8 {
+        return if (mesh.skin_vertices1.len != 0) 8 else 4;
     }
 };
 
@@ -449,7 +461,8 @@ pub const Model = struct {
 
         // Meshes.
         md.meshes = try a.alloc(Mesh, g.meshes_count);
-        for (md.meshes, 0..) |*mesh, i| try buildMesh(a, &g.meshes[i], g, rel, mesh);
+        var warned_influences = false;
+        for (md.meshes, 0..) |*mesh, i| try buildMesh(a, &g.meshes[i], g, rel, mesh, &warned_influences);
 
         // Rest-pose world matrices, then the instances of the scene.
         const world = try a.alloc(Mat4, md.nodes.len);
@@ -522,11 +535,14 @@ pub const Model = struct {
         var any = false;
         for (md.meshes) |*mesh| {
             if (!mesh.skinned()) continue;
-            for (mesh.vertices, mesh.skin_vertices) |v, sv| {
-                for (sv.joints, sv.weights) |j, wt| {
-                    if (wt == 0 or j >= nj) continue;
-                    boxes[j].grow(.{ .x = v.pos[0], .y = v.pos[1], .z = v.pos[2] });
-                    any = true;
+            for (mesh.vertices, 0..) |v, vi| {
+                for ([_][]const SkinVertex{ mesh.skin_vertices, mesh.skin_vertices1 }) |set| {
+                    if (set.len == 0) continue;
+                    for (set[vi].joints, set[vi].weights) |j, wt| {
+                        if (wt == 0 or j >= nj) continue;
+                        boxes[j].grow(.{ .x = v.pos[0], .y = v.pos[1], .z = v.pos[2] });
+                        any = true;
+                    }
                 }
             }
         }
@@ -814,9 +830,31 @@ fn decompose(mat: [16]f32, t: *Vec3, r: *Quat, s: *Vec3) void {
     r.* = Quat.fromBasis(nx, ny, nz);
 }
 
-fn buildMesh(a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: *c.cgltf_data, rel: []const u8, out: *Mesh) LoadError!void {
+const max_sets = 8;
+
+fn quantiseWeights(w: []const f32) [8]u8 {
+    var wn: [8]f32 = @splat(0);
+    var sum: f32 = 0;
+    for (w) |x| sum += x;
+    if (sum > 1e-6) {
+        for (w, 0..) |x, k| wn[k] = x / sum;
+    } else wn[0] = 1;
+    var q: [8]u8 = @splat(0);
+    var acc: i32 = 0;
+    var big: usize = 0;
+    for (0..w.len) |k| {
+        q[k] = @intFromFloat(@round(std.math.clamp(wn[k], 0, 1) * 255));
+        acc += q[k];
+        if (wn[k] > wn[big]) big = k;
+    }
+    q[big] = @intCast(std.math.clamp(@as(i32, q[big]) + 255 - acc, 0, 255));
+    return q;
+}
+
+fn buildMesh(a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: *c.cgltf_data, rel: []const u8, out: *Mesh, warned_influences: *bool) LoadError!void {
     var verts: std.ArrayList(Vertex) = .empty;
     var skin_verts: std.ArrayList(SkinVertex) = .empty;
+    var skin_verts1: std.ArrayList(SkinVertex) = .empty;
     var indices: std.ArrayList(u32) = .empty;
     var prims: std.ArrayList(Primitive) = .empty;
     var any_skin = false;
@@ -835,18 +873,18 @@ fn buildMesh(a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: *c.cgltf_dat
         var nor_acc: ?*c.cgltf_accessor = null;
         var tan_acc: ?*c.cgltf_accessor = null;
         var uv_acc: ?*c.cgltf_accessor = null;
-        var joint_acc: ?*c.cgltf_accessor = null;
-        var weight_acc: ?*c.cgltf_accessor = null;
+        var joint_accs: [max_sets]?*c.cgltf_accessor = @splat(null);
+        var weight_accs: [max_sets]?*c.cgltf_accessor = @splat(null);
         for (0..p.attributes_count) |ai| {
             const at = &p.attributes[ai];
+            if (at.type == c.cgltf_attribute_type_joints and at.index < max_sets) joint_accs[@intCast(at.index)] = at.data;
+            if (at.type == c.cgltf_attribute_type_weights and at.index < max_sets) weight_accs[@intCast(at.index)] = at.data;
             if (at.index != 0) continue;
             switch (at.type) {
                 c.cgltf_attribute_type_position => pos_acc = at.data,
                 c.cgltf_attribute_type_normal => nor_acc = at.data,
                 c.cgltf_attribute_type_tangent => tan_acc = at.data,
                 c.cgltf_attribute_type_texcoord => uv_acc = at.data,
-                c.cgltf_attribute_type_joints => joint_acc = at.data,
-                c.cgltf_attribute_type_weights => weight_acc = at.data,
                 else => {},
             }
         }
@@ -901,49 +939,89 @@ fn buildMesh(a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: *c.cgltf_dat
             try readTargets(p, base, n, &deltas);
         }
 
-        if (joint_acc != null and weight_acc != null) {
+        var sets: usize = 0;
+        while (sets < max_sets and joint_accs[sets] != null and weight_accs[sets] != null) sets += 1;
+        if (sets > 0) {
             any_skin = true;
             const njoints: u32 = if (g.skins_count > 0) @intCast(g.skins[0].joints_count) else 0;
             try skin_verts.resize(a, base + n);
             const sv = skin_verts.items[base..];
+            const wide = sets > 1;
+            if (wide) {
+                const old = skin_verts1.items.len;
+                try skin_verts1.resize(a, base + n);
+                @memset(skin_verts1.items[old..], std.mem.zeroes(SkinVertex));
+            }
+            const sv1 = if (wide) skin_verts1.items[base..] else sv[0..0];
             const wtmp = try a.alloc(f32, n * 4);
             defer a.free(wtmp);
-            _ = c.cgltf_accessor_unpack_floats(weight_acc.?, wtmp.ptr, n * 4);
+            const wsets = try a.alloc(f32, n * sets * 4);
+            defer a.free(wsets);
+            for (0..sets) |si| {
+                _ = c.cgltf_accessor_unpack_floats(weight_accs[si].?, wtmp.ptr, n * 4);
+                for (0..n) |i| @memcpy(wsets[(i * sets + si) * 4 ..][0..4], wtmp[i * 4 ..][0..4]);
+            }
             for (sv, 0..) |*s, i| {
-                var ju: [4]c.cgltf_uint = .{ 0, 0, 0, 0 };
-                _ = c.cgltf_accessor_read_uint(joint_acc.?, i, &ju, 4);
-                var w: [4]f32 = .{ wtmp[i * 4], wtmp[i * 4 + 1], wtmp[i * 4 + 2], wtmp[i * 4 + 3] };
-                const sum = w[0] + w[1] + w[2] + w[3];
-                if (sum > 1e-6) {
-                    for (&w) |*x| x.* /= sum;
-                } else w = .{ 1, 0, 0, 0 };
-                var q: [4]u8 = undefined;
-                var acc: i32 = 0;
-                var big: usize = 0;
-                for (0..4) |k| {
-                    q[k] = @intFromFloat(@round(std.math.clamp(w[k], 0, 1) * 255));
-                    acc += q[k];
-                    if (w[k] > w[big]) big = k;
+                var jall: [max_sets * 4]u32 = undefined;
+                var wall: [max_sets * 4]f32 = undefined;
+                for (0..sets) |si| {
+                    var ju: [4]c.cgltf_uint = .{ 0, 0, 0, 0 };
+                    _ = c.cgltf_accessor_read_uint(joint_accs[si].?, i, &ju, 4);
+                    for (0..4) |k| {
+                        jall[si * 4 + k] = ju[k];
+                        wall[si * 4 + k] = wsets[(i * sets + si) * 4 + k];
+                    }
                 }
-                // Weights sum to exactly 255 so the blend is a convex combination.
-                const fix = @as(i32, q[big]) + 255 - acc;
-                q[big] = @intCast(std.math.clamp(fix, 0, 255));
-                var jq: [4]u8 = undefined;
-                for (0..4) |k| {
-                    if (ju[k] < njoints) {
-                        jq[k] = @intCast(ju[k]);
+                var total = sets * 4;
+                if (sets > 2) {
+                    var nonzero: usize = 0;
+                    for (wall[0..total]) |x| nonzero += @intFromBool(x > 0);
+                    if (nonzero > max_influences and !warned_influences.*) {
+                        warned_influences.* = true;
+                        std.debug.print("model: {s}: a vertex has {d} joint weights, the engine keeps the {d} largest of each vertex\n", .{ rel, nonzero, max_influences });
+                    }
+                    var order: [max_sets * 4]u8 = undefined;
+                    for (0..total) |k| order[k] = @intCast(k);
+                    const Ctx = struct {
+                        w: []const f32,
+                        fn gt(cx: @This(), x: u8, y: u8) bool {
+                            return cx.w[x] > cx.w[y];
+                        }
+                    };
+                    std.mem.sort(u8, order[0..total], Ctx{ .w = wall[0..total] }, Ctx.gt);
+                    var j8: [8]u32 = undefined;
+                    var w8: [8]f32 = undefined;
+                    for (0..8) |k| {
+                        j8[k] = jall[order[k]];
+                        w8[k] = wall[order[k]];
+                    }
+                    @memcpy(jall[0..8], &j8);
+                    @memcpy(wall[0..8], &w8);
+                    total = 8;
+                }
+                const q = quantiseWeights(wall[0..total]);
+                var jq: [8]u8 = @splat(0);
+                for (0..total) |k| {
+                    if (jall[k] < njoints) {
+                        jq[k] = @intCast(jall[k]);
                     } else if (q[k] > 0) {
-                        std.debug.print("model: {s}: vertex {d} is weighted to joint {d}, the skin has {d} joints\n", .{ rel, i, ju[k], njoints });
+                        std.debug.print("model: {s}: vertex {d} is weighted to joint {d}, the skin has {d} joints\n", .{ rel, i, jall[k], njoints });
                         return error.Invalid;
-                    } else jq[k] = 0;
+                    }
                 }
-                s.* = .{ .joints = jq, .weights = q };
+                s.* = .{ .joints = jq[0..4].*, .weights = q[0..4].* };
+                if (wide) sv1[i] = .{ .joints = jq[4..8].*, .weights = q[4..8].* };
             }
         } else {
             all_skin = false;
         }
         const mat_idx: u32 = if (p.material != null) @intCast(c.cgltf_material_index(g, p.material)) else 0;
         try prims.append(a, .{ .first_index = first_index, .index_count = @intCast(idx_count), .material = mat_idx });
+    }
+    if (skin_verts1.items.len != 0 and skin_verts1.items.len < verts.items.len) {
+        const old = skin_verts1.items.len;
+        try skin_verts1.resize(a, verts.items.len);
+        @memset(skin_verts1.items[old..], std.mem.zeroes(SkinVertex));
     }
     if (any_skin and !all_skin) {
         std.debug.print("model: {s}: mesh mixes skinned and unskinned primitives\n", .{rel});
@@ -957,6 +1035,7 @@ fn buildMesh(a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: *c.cgltf_dat
         .name = try dupeZ(a, src.name),
         .vertices = verts.items,
         .skin_vertices = skin_verts.items,
+        .skin_vertices1 = skin_verts1.items,
         .indices = indices.items,
         .primitives = prims.items,
         .bounds = if (verts.items.len > 0) bounds else .{ .min = .{}, .max = .{} },
@@ -1276,6 +1355,93 @@ test "gltf: a vertex weighted to a joint the skin does not have is refused (malf
     const p = std.fmt.bufPrintSentinel(&buf, "{s}bad_joint_index.glb", .{test_art}, 0) catch unreachable;
     const data = fileio.readFile(p) orelse return error.TestUnexpectedResult;
     try testing.expectError(error.Invalid, Model.loadBytes(testing.allocator, "bad_joint_index.glb", data));
+}
+
+test "gltf: a vertex weighted to a joint that only JOINTS_1 names is refused when the skin lacks it (malformed input that a game cannot make through the API)" {
+    var buf: [512]u8 = undefined;
+    const p = std.fmt.bufPrintSentinel(&buf, "{s}bad_joint_index1.glb", .{test_art}, 0) catch unreachable;
+    const data = fileio.readFile(p) orelse return error.TestUnexpectedResult;
+    try testing.expectError(error.Invalid, Model.loadBytes(testing.allocator, "bad_joint_index1.glb", data));
+}
+
+fn loadCheckModel(name: []const u8) !Model {
+    var buf: [512]u8 = undefined;
+    const p = std.fmt.bufPrintSentinel(&buf, "examples/hero3d/assets/checks/{s}", .{name}, 0) catch unreachable;
+    const data = fileio.readFile(p) orelse return error.SkipZigTest;
+    return Model.loadBytes(testing.allocator, name, data);
+}
+
+test "gltf: a file with JOINTS_1 loads with 8 influences per vertex, weights summing to 255, and the animation bounds follow all 8" {
+    var md = try loadCheckModel("influence8.glb");
+    defer md.deinit();
+    const mesh = &md.meshes[0];
+    try testing.expectEqual(@as(u8, 8), mesh.influences());
+    try testing.expectEqual(mesh.vertices.len, mesh.skin_vertices1.len);
+    const nj = md.skin.?.joints.len;
+    for (mesh.skin_vertices, mesh.skin_vertices1) |s0, s1| {
+        var sum: u32 = 0;
+        var smallest0: u8 = 255;
+        var largest1: u8 = 0;
+        for (s0.weights, s0.joints) |w, j| {
+            sum += w;
+            smallest0 = @min(smallest0, w);
+            try testing.expect(j < nj);
+        }
+        for (s1.weights, s1.joints) |w, j| {
+            sum += w;
+            largest1 = @max(largest1, w);
+            try testing.expect(j < nj);
+            try testing.expect(w > 0);
+        }
+        try testing.expectEqual(@as(u32, 255), sum);
+        try testing.expect(smallest0 >= largest1);
+    }
+
+    const sk = &md.skeleton.?;
+    const clip = &md.clips[md.clipIndex("Spread").?];
+    var arena: anim_pose.PoseArena = undefined;
+    arena.reset();
+    const pose = arena.pose(sk);
+    clip.baked.sample(pose, clip.duration);
+    var rows: [8]anim_pose.Rows = undefined;
+    sk.palette(pose, &rows);
+    var beyond: f32 = 0;
+    for (mesh.vertices, mesh.skin_vertices, mesh.skin_vertices1) |v, s0, s1| {
+        var x: f32 = 0;
+        var y: f32 = 0;
+        for ([_]SkinVertex{ s0, s1 }) |s| for (s.joints, s.weights) |j, wt| {
+            const w = @as(f32, @floatFromInt(wt)) / 255.0;
+            const r = rows[j];
+            x += w * (r[0] * v.pos[0] + r[1] * v.pos[1] + r[2] * v.pos[2] + r[3]);
+            y += w * (r[4] * v.pos[0] + r[5] * v.pos[1] + r[6] * v.pos[2] + r[7]);
+        };
+        beyond = @max(beyond, md.anim_bounds.min.x - x, x - md.anim_bounds.max.x, md.anim_bounds.min.y - y, y - md.anim_bounds.max.y);
+    }
+    try testing.expect(beyond <= 1e-3);
+    try testing.expect(md.anim_bounds.max.x - md.anim_bounds.min.x > 1.5);
+}
+
+test "gltf: a file with three sets of joints keeps the 8 largest weights of a vertex, and a file with one set keeps 4 influences" {
+    var md = loadTestFile("three_sets.glb") orelse return error.SkipZigTest;
+    defer md.deinit();
+    const mesh = &md.meshes[0];
+    try testing.expectEqual(@as(u8, 8), mesh.influences());
+    for (mesh.skin_vertices, mesh.skin_vertices1) |s0, s1| {
+        var kept: u16 = 0;
+        var sum: u32 = 0;
+        for ([_]SkinVertex{ s0, s1 }) |s| for (s.joints, s.weights) |j, w| {
+            try testing.expect(w > 0);
+            kept |= @as(u16, 1) << @intCast(j);
+            sum += w;
+        };
+        try testing.expectEqual(@as(u16, 0xff0), kept);
+        try testing.expectEqual(@as(u32, 255), sum);
+    }
+
+    var rig = loadTestFile("rig.glb") orelse return error.SkipZigTest;
+    defer rig.deinit();
+    try testing.expectEqual(@as(u8, 4), rig.meshes[0].influences());
+    try testing.expectEqual(@as(usize, 0), rig.meshes[0].skin_vertices1.len);
 }
 
 test "gltf: a sparse morph target with an index past the vertices, and meshes with different numbers of targets, are refused (malformed input that a game cannot make through the API)" {

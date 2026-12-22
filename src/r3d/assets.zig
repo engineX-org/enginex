@@ -78,6 +78,7 @@ pub const Bare = struct {
 pub const MeshGpu = struct {
     vb: sg.Buffer = .{},
     skin_vb: sg.Buffer = .{},
+    skin_vb1: sg.Buffer = .{},
     ib: sg.Buffer = .{},
     prims: []Prim = &.{},
     morph: ?MorphGpu = null,
@@ -227,7 +228,7 @@ fn parseCpu(path: []const u8, timed: bool) LoadError!*Asset {
 /// Counts the bytes a model holds, once its textures are made (`Asset.bytes`).
 fn measure(a: *Asset) void {
     var geo: usize = 0;
-    for (a.model.meshes) |mesh| geo += mesh.vertices.len * @sizeOf(Vertex) + mesh.skin_vertices.len * @sizeOf(SkinVertex) + mesh.indices.len * 4;
+    for (a.model.meshes) |mesh| geo += mesh.vertices.len * @sizeOf(Vertex) + (mesh.skin_vertices.len + mesh.skin_vertices1.len) * @sizeOf(SkinVertex) + mesh.indices.len * 4;
     a.bytes += a.model.arena.queryCapacity() + a.model.file.len + if (a.has_gpu) geo else 0;
 }
 
@@ -243,6 +244,7 @@ fn freeAsset(a: *Asset) void {
             }
             if (m.vb.id != 0) sg.destroyBuffer(m.vb);
             if (m.skin_vb.id != 0) sg.destroyBuffer(m.skin_vb);
+            if (m.skin_vb1.id != 0) sg.destroyBuffer(m.skin_vb1);
             if (m.ib.id != 0) sg.destroyBuffer(m.ib);
         }
         for (a.tex_srgb) |t| destroyTex(t);
@@ -326,6 +328,7 @@ fn uploadModel(a: *Asset) LoadError!void {
             };
         }
         if (mesh.skinned()) g.skin_vb = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true }, .data = .{ .ptr = mesh.skin_vertices.ptr, .size = mesh.skin_vertices.len * @sizeOf(SkinVertex) } });
+        if (mesh.influences() == 8) g.skin_vb1 = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true }, .data = .{ .ptr = mesh.skin_vertices1.ptr, .size = mesh.skin_vertices1.len * @sizeOf(SkinVertex) } });
         g.ib = sg.makeBuffer(.{ .usage = .{ .index_buffer = true }, .data = .{ .ptr = mesh.indices.ptr, .size = mesh.indices.len * 4 } });
     }
 }
@@ -608,7 +611,7 @@ pub fn stage(path: []const u8, cap: u32) ?*Asset {
 /// the decoded images.
 pub fn stagedBytes(a: *const Asset) usize {
     var geo: usize = 0;
-    for (a.model.meshes) |mesh| geo += mesh.vertices.len * @sizeOf(Vertex) + mesh.skin_vertices.len * @sizeOf(SkinVertex) + mesh.indices.len * 4;
+    for (a.model.meshes) |mesh| geo += mesh.vertices.len * @sizeOf(Vertex) + (mesh.skin_vertices.len + mesh.skin_vertices1.len) * @sizeOf(SkinVertex) + mesh.indices.len * 4;
     var n: usize = a.model.arena.queryCapacity() + a.model.file.len + if (a.has_gpu) geo else 0;
     for (a.pre) |m| if (m) |mm| {
         n += mm.data.len;

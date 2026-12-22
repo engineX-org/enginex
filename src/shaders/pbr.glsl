@@ -65,6 +65,41 @@ void main() {
 }
 @end
 
+@vs vs_skinned8
+@glsl_options fixup_clipspace
+layout(binding=0) uniform sys_vs_frame { mat4 view_proj; };
+@include_block skin
+layout(location=0) in vec3 pos;
+layout(location=1) in vec3 normal;
+layout(location=2) in vec4 tangent;
+layout(location=3) in vec2 uv0;
+layout(location=4) in vec4 inst0;
+layout(location=5) in vec4 inst1;
+layout(location=6) in vec4 inst2;
+layout(location=7) in vec4 joints;
+layout(location=8) in vec4 weights;
+layout(location=9) in vec4 joints1;
+layout(location=10) in vec4 weights1;
+out vec3 v_pos;
+out vec3 v_nor;
+out vec4 v_tan;
+out vec2 v_uv;
+void main() {
+    vec4 p = vec4(pos, 1.0);
+    vec4 r0, r1, r2;
+    skin_blend8(sys_pal_base.x, joints, weights, joints1, weights1, r0, r1, r2);
+    vec4 q = vec4(dot(r0, p), dot(r1, p), dot(r2, p), 1.0);
+    vec3 n = vec3(dot(r0.xyz, normal), dot(r1.xyz, normal), dot(r2.xyz, normal));
+    vec3 t = vec3(dot(r0.xyz, tangent.xyz), dot(r1.xyz, tangent.xyz), dot(r2.xyz, tangent.xyz));
+    vec3 wp = vec3(dot(inst0, q), dot(inst1, q), dot(inst2, q));
+    v_pos = wp;
+    v_nor = vec3(dot(inst0.xyz, n), dot(inst1.xyz, n), dot(inst2.xyz, n));
+    v_tan = vec4(dot(inst0.xyz, t), dot(inst1.xyz, t), dot(inst2.xyz, t), tangent.w);
+    v_uv = uv0;
+    gl_Position = view_proj * vec4(wp, 1.0);
+}
+@end
+
 // The fragment shader is a block so that the program with the roughness limiter is a separate compile of it: the
 // program without it holds no trace of it.
 @block fs_body
@@ -848,3 +883,5 @@ void main() {
 @program pbr_skinned vs_skinned fs
 @program pbr_limiter vs_static fs_limiter
 @program pbr_skinned_limiter vs_skinned fs_limiter
+@program pbr_skinned8 vs_skinned8 fs
+@program pbr_skinned8_limiter vs_skinned8 fs_limiter
