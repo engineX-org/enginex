@@ -3,16 +3,19 @@
 //! `scenes/main.scene` its world, this file is the window, the camera view, the overlay and the editor.
 //!
 //!   zig build anim3d -- [--assets=<folder>] [--shot=/abs/file.png] [--shot-tick=<n>] [--demo]
+//!   zig build anim3d -- --face-cam         frame the face of the human character (for a shot)
+//!   zig build anim3d -- --face-check [--face-mutation=ignore] [--morph=cpu|gpu]  (window, with --lockstep: face targets change the shot around the face only)
 //!   zig build anim3d -- --editor           open the scene editor (Debug builds)
 //!   zig build anim3d -- --scene-fmt=<file> rewrite a scene as the editor saves it
 //!
-//! Keys: WASD or arrows move (Shift runs), Space jumps, F makes the gesture, Q and E turn the camera, Tab
+//! Keys: T makes the human character talk or idle, WASD or arrows move (Shift runs), Space jumps, F makes the gesture, Q and E turn the camera, Tab
 //! captures the mouse to turn it, Esc quits. Gamepad: left stick moves (a half tilt walks, a full one
 //! runs), A jumps, X or Y makes the gesture, right stick turns the camera, RT or B runs.
 //! `--demo` plays a scripted walk, run, jump and gesture instead of reading the controls.
 const std = @import("std");
 const e = @import("enginex");
 const game_mod = @import("game.zig");
+const face_check = @import("face_check.zig");
 
 const gfx = e.gfx;
 const text = e.text;
@@ -27,6 +30,8 @@ var shot_path: ?[:0]const u8 = null;
 var shot_tick: u32 = 200;
 var shot_frame_at: u32 = 0;
 var demo = false;
+var face_cam = false;
+var face_checker: ?face_check.Check = null;
 var in_editor = false;
 var ticks: u32 = 0;
 var frames: u32 = 0;
@@ -76,6 +81,16 @@ fn tick(_: *anyopaque, dt: f32, _: f32) void {
     }
     if (demo and ticks == 440) game.orbit().yaw = std.math.pi;
     game.tick(dt, if (demo) demoControls(ticks) else null);
+    if (face_cam and ticks == 1) {
+        const orbit = game.orbit();
+        orbit.target = game.human;
+        orbit.pivot_offset = .{ .y = 1.56 };
+        orbit.min_distance = 0.5;
+        orbit.distance = 0.55;
+        orbit.pitch = 0.05;
+        orbit.yaw = -0.3;
+    }
+    if (face_checker) |*fc| if (fc.step(game, frames, ticks)) |code| e.app.requestQuit(code);
 }
 
 const bar_color = m.Color.hex("e8b04a");
@@ -152,6 +167,21 @@ pub fn main(init_: std.process.Init) !void {
     shot_path = argValue(args, "shot");
     if (argValue(args, "shot-tick")) |v| shot_tick = std.fmt.parseInt(u32, v, 10) catch shot_tick;
     demo = hasFlag(args, "demo");
+    face_cam = hasFlag(args, "face-cam");
+    if (argValue(args, "morph")) |mm| r3d.env.morph_mode = std.meta.stringToEnum(r3d.render.BlendMode, mm) orelse .auto;
+    if (hasFlag(args, "face-check")) {
+        if (gfx.headless) {
+            std.debug.print("anim3d: --face-check needs a window\n", .{});
+            std.process.exit(2);
+        }
+        face_checker = .{};
+        if (argValue(args, "face-mutation")) |name| {
+            face_check.mutation = std.meta.stringToEnum(face_check.Mutation, name) orelse {
+                std.debug.print("anim3d: --face-mutation=ignore\n", .{});
+                std.process.exit(2);
+            };
+        }
+    }
 
     in_editor = hasFlag(args, "editor");
     game = try Game.create(e.fileio.alloc, null, null);
@@ -165,6 +195,7 @@ pub fn main(init_: std.process.Init) !void {
         .height = 720,
         .high_dpi = false,
         .lockstep = hasFlag(args, "lockstep"),
+        .shot_size = if (hasFlag(args, "lockstep") and face_checker != null) face_check.shot_size else null,
         .render_graph = .{
             .name = "anim3d.zon",
             .embedded = @embedFile("anim3d.zon"),

@@ -33,6 +33,7 @@ pub const Act = enum {
     run,
     jump,
     gesture,
+    talk,
     cam_left,
     cam_right,
     cam_up,
@@ -42,6 +43,9 @@ pub const Act = enum {
 };
 
 pub const Device = enum { none, keyboard, gamepad };
+
+pub const human_idle_clip = "Idle_Loop";
+pub const human_talk_clip = "Talk_Loop";
 
 pub const walk_speed: f32 = 1.0;
 pub const run_speed: f32 = 5.4;
@@ -178,6 +182,8 @@ pub const Game = struct {
     loaded: scene.LoadResult,
     hero: ecs.Entity,
     cam: ecs.Entity,
+    human: ecs.Entity = ecs.Entity.null_entity,
+    talking: bool = true,
     map: input.ActionMap(Act) = .{},
     ctl: Controls = .{},
     device: Device = .none,
@@ -220,6 +226,8 @@ pub const Game = struct {
         };
         g.hero = byName(w, "character") orelse ecs.Entity.null_entity;
         g.cam = byName(w, "camera") orelse ecs.Entity.null_entity;
+        g.human = byName(w, "human") orelse ecs.Entity.null_entity;
+        g.talking = true;
         g.bindInput();
         return g;
     }
@@ -250,6 +258,7 @@ pub const Game = struct {
         map.bind(.run, &.{ .{ .key = .LEFT_SHIFT }, .{ .key = .RIGHT_SHIFT }, .{ .axis = .{ .axis = .rt, .dir = 1 } }, .{ .button = .b } });
         map.bind(.jump, &.{ .{ .key = .SPACE }, .{ .button = .a } });
         map.bind(.gesture, &.{ .{ .key = .F }, .{ .button = .x }, .{ .button = .y } });
+        map.bind(.talk, &.{ .{ .key = .T }, .{ .button = .lb } });
         map.bind(.cam_left, &.{ .{ .key = .Q }, .{ .axis = .{ .axis = .right_x, .dir = -1 } } });
         map.bind(.cam_right, &.{ .{ .key = .E }, .{ .axis = .{ .axis = .right_x, .dir = 1 } } });
         map.bind(.cam_up, &.{.{ .axis = .{ .axis = .right_y, .dir = -1 } }});
@@ -265,6 +274,13 @@ pub const Game = struct {
             for (ch.entities(), ch.slice(scene.Name)) |ent, n| if (std.mem.eql(u8, n.str, name)) return ent;
         }
         return null;
+    }
+
+    pub fn setTalking(g: *Game, on: bool) void {
+        g.talking = on;
+        if (g.human.isNull()) return;
+        const an = g.world.get(r3d.Animator, g.human) orelse return;
+        an.playLoop(if (on) human_talk_clip else human_idle_clip, 0.3);
     }
 
     pub fn orbit(g: *Game) *c3.ThirdPersonOrbit {
@@ -311,6 +327,7 @@ pub const Game = struct {
         var ctl: Controls = .{ .move = move };
         ctl.jump = map.justPressed(.jump);
         ctl.gesture = map.justPressed(.gesture);
+        if (map.justPressed(.talk)) g.setTalking(!g.talking);
         if (ctl.jump or ctl.gesture) g.device = if (input.keyJustPressed(.SPACE) or input.keyJustPressed(.F)) .keyboard else .gamepad;
         g.ctl = ctl;
         g.world.resource(Controls).?.* = ctl;
