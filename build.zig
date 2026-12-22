@@ -26,6 +26,7 @@ const examples = struct {
     const courier: Example = .{ .name = "courier", .dir = "courier", .profile = .@"2d" };
     const boids: Example = .{ .name = "boids", .dir = "boids", .profile = .@"2d" };
     const steering2d: Example = .{ .name = "steering2d", .dir = "steering2d", .profile = .@"2d", .assets = false };
+    const nav2d: Example = .{ .name = "nav2d", .dir = "nav2d", .profile = .@"2d", .assets = false };
     const hero3d: Example = .{ .name = "hero3d", .dir = "hero3d", .profile = .both };
     const anim3d: Example = .{ .name = "anim3d", .dir = "anim3d", .profile = .@"3d" };
     const physics3d: Example = .{ .name = "physics3d", .dir = "physics3d", .profile = .@"3d", .assets = false };
@@ -190,7 +191,7 @@ pub fn build(b: *std.Build) !void {
         // compiles sokol's Vulkan C for Windows.
         if (flags.vulkan and t.result.os.tag == .windows) continue;
         const linux = t.result.os.tag == .linux;
-        const checked = [_]Example{ examples.courier, examples.boids, examples.steering2d, examples.hero3d, examples.anim3d, examples.physics3d, examples.lights2d, examples.mesh2d, examples.culling2d, examples.particles2d, examples.sprite2d };
+        const checked = [_]Example{ examples.courier, examples.boids, examples.steering2d, examples.nav2d, examples.hero3d, examples.anim3d, examples.physics3d, examples.lights2d, examples.mesh2d, examples.culling2d, examples.particles2d, examples.sprite2d };
         for (checked) |ex| {
             const name = b.fmt("{s}_{s}", .{ ex.name, triple });
             const opts: game_build.GameOptions = .{
@@ -524,6 +525,35 @@ pub fn build(b: *std.Build) !void {
     const boids_grid_run = b.addRunArtifact(boids_grid_test);
     test_step.dependOn(&boids_grid_run.step);
     b.step("test-boids", "Boids grid tests").dependOn(&boids_grid_run.step);
+
+    const nav2d_demo = addExample(b, examples.nav2d, target, optimize, .{});
+    b.installArtifact(nav2d_demo.exe);
+    b.step("nav2d", "Run the 2D navigation example (window)").dependOn(nav2d_demo.run_step);
+    const test_nav2d = b.step("test-nav2d", "Headless check of nav2d: every agent reaches the target around the walls with the door open, closed and cycling, 0 and 4 workers give one state");
+    var nav2d_prev: ?*std.Build.Step = null;
+    const nav2d_runs = [_]struct { door: []const u8, state: []const u8 }{
+        .{ .door = "open", .state = "0x6a77ad0cb9371940" },
+        .{ .door = "closed", .state = "0xb8ae378280c20fa5" },
+        .{ .door = "cycle", .state = "0xfffee207a15826a5" },
+    };
+    for (nav2d_runs) |run| {
+        for ([_][]const u8{ "--workers=0", "--workers=4" }) |workers| {
+            const r = b.addRunArtifact(nav2d_demo.exe);
+            r.setCwd(b.path("."));
+            r.addArgs(&.{ "--headless", "--check", b.fmt("--door={s}", .{run.door}), workers, b.fmt("--expect-state={s}", .{run.state}) });
+            r.expectExitCode(0);
+            r.has_side_effects = true;
+            if (nav2d_prev) |prev| r.step.dependOn(prev);
+            nav2d_prev = &r.step;
+            test_nav2d.dependOn(&r.step);
+        }
+    }
+    const nav2d_bench = b.step("nav2d-bench", "nav2d benchmark: bake, queries, memory and path length on two maps (use -Doptimize=ReleaseFast)");
+    const nav2d_bench_run = b.addRunArtifact(nav2d_demo.exe);
+    nav2d_bench_run.setCwd(b.path("."));
+    nav2d_bench_run.addArg("--bench");
+    nav2d_bench_run.has_side_effects = true;
+    nav2d_bench.dependOn(&nav2d_bench_run.step);
 
     //   zig build steering2d -- [--count=N] [--workers=N] [--debug-draw] [--shot=/abs/file.png]
     //   zig build test-steering2d                         headless check, 0 and 4 workers must print the same state

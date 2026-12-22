@@ -10,8 +10,8 @@ pub const auto_range_radii: f32 = 12;
 /// are in the units of the transform (pixels in 2D, meters in 3D) and speeds in units per second.
 /// Give agents no parent: the position is the local `Transform2D` or `Transform3D`.
 ///
-/// Where the preferred velocity comes from, first match: the `NavAgent` of the entity while it is
-/// active (3D), a `SteerGoal` that is not `.idle`, else `desired`.
+/// Where the preferred velocity comes from, first match: the `NavAgent` (3D) or `NavAgent2D` of the
+/// entity while it is active, a `SteerGoal` that is not `.idle`, else `desired`.
 pub const Agent = struct {
     radius: f32 = 0.5,
     max_speed: f32 = 3,
