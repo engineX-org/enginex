@@ -1290,8 +1290,15 @@ pub fn build(b: *std.Build) !void {
     // a few frames, from `zig build run` and from zig-out/bin. The games go with the cache.
     const test_init = b.step("test-init", "Generate a 2D and a 3D game, build, test, run them headless and check them in the editor (needs a window and a GPU)");
     var prev: ?*std.Build.Step = null;
-    for ([_][]const u8{ "2d", "3d" }) |dim| {
-        const name = b.fmt("init_{s}", .{dim});
+    const InitCase = struct { dim: []const u8, name: []const u8, graph: []const u8 };
+    const init_cases = [_]InitCase{
+        .{ .dim = "2d", .name = "init_2d", .graph = "init_2d" },
+        .{ .dim = "3d", .name = "init_3d", .graph = "init_3d" },
+        .{ .dim = "2d", .name = "My-Game 2", .graph = "my_game_2" },
+    };
+    for (init_cases) |c| {
+        const dim = c.dim;
+        const name = c.name;
         const dir = std.Build.LazyPath.cache_root.path(b, b.fmt("test-init/{s}", .{name}));
         const gen = b.addRunArtifact(cli);
         gen.addArgs(&.{ "init", b.fmt("--{s}", .{dim}), "--force", "--engine-path" });
@@ -1313,6 +1320,13 @@ pub fn build(b: *std.Build) !void {
             r.step.dependOn(last);
             last = &r.step;
         }
+        const file_check = b.addSystemCommand(&.{"sh"});
+        file_check.addFileArg(b.path("tools/init-graph-test.sh"));
+        file_check.addArgs(&.{ b.fmt("./zig-out/bin/{s}", .{name}), c.graph });
+        file_check.setCwd(dir);
+        file_check.has_side_effects = true;
+        file_check.step.dependOn(last);
+        last = &file_check.step;
         const editor_check = b.addSystemCommand(&.{ b.fmt("./zig-out/bin/{s}", .{name}), "--editor" });
         editor_check.setCwd(dir);
         editor_check.setEnvironmentVariable("ENGINEX_EDITOR_CHECK", "1");

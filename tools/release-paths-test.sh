@@ -20,6 +20,7 @@ for dim in 2d 3d; do
     dir=$work/$name
     rm -rf "$dir"
     "$cli" init "--$dim" --force --engine-path "$engine" "$dir"
+    [ -f "$dir/src/$name.zon" ] && [ ! -e "$dir/src/render.zon" ] || { echo "release-paths: $name has the wrong render graph file" >&2; exit 1; }
     # shellcheck disable=SC2086
     (cd "$dir" && "$zig" build -Doptimize=ReleaseSafe ${ENGINEX_ZIG_ARGS:-})
     "$scan" "$@" "--forbid=$dir" "$dir/zig-out/bin/$name"

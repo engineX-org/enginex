@@ -218,15 +218,15 @@ pub fn main(init_: std.process.Init) !void {
         .loading_frame = true,
         .high_dpi = false,
         .render_graph = .{
-            .name = "render.zon",
-            .embedded = @embedFile("render.zon"),
+            .name = "{{graph}}",
+            .embedded = @embedFile("{{graph}}"),
             .materials = &.{
                 .{ .name = "materials/pbr.material", .text = @embedFile("materials/pbr.material") },
                 .{ .name = "materials/tonemap.material", .text = @embedFile("materials/tonemap.material") },
                 .{ .name = "materials/ssao.material", .text = @embedFile("materials/ssao.material") },
                 .{ .name = "materials/ssao_blur.material", .text = @embedFile("materials/ssao_blur.material") },
             },
-            .path = argValue(args, "graph") orelse e.fileio.projectFile("/render.zon"),
+            .path = argValue(args, "graph") orelse e.fileio.projectFile("/{{graph}}"),
         },
     };
     if (comptime e.build_options.editor) {

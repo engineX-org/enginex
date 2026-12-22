@@ -199,9 +199,9 @@ pub fn main(init_: std.process.Init) !void {
         .headless = headless,
         .lockstep = hasFlag(args, "lockstep"),
         .render_graph = .{
-            .name = "render.zon",
-            .embedded = @embedFile("render.zon"),
-            .path = argValue(args, "graph") orelse e.fileio.projectFile("/render.zon"),
+            .name = "{{graph}}",
+            .embedded = @embedFile("{{graph}}"),
+            .path = argValue(args, "graph") orelse e.fileio.projectFile("/{{graph}}"),
         },
     };
     if (comptime e.build_options.editor) {
