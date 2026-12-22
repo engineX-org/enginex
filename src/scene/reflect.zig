@@ -18,6 +18,7 @@
 //!         .patrol_range = .{ .min = 0, .max = 2000, .step = 8 },
 //!         .art = .{ .asset = .texture },
 //!         .state = .{ .hidden = true },                // saved, never listed by the editor
+//!         .joint = .{ .choices = true },               // string picked from `sceneChoices`
 //!     };
 const std = @import("std");
 const m = @import("../math.zig");
@@ -50,6 +51,9 @@ pub const Hint = struct {
     when: ?When = null,
     /// The field is saved and loaded but not listed for editing: `.logic = .{ .hidden = true }`.
     hidden: bool = false,
+    /// A string field whose values the component lists (`sceneChoices`): the inspector shows a searchable list
+    /// of them and still takes a name that is not in it.
+    choices: bool = false,
 };
 
 /// `.when = .{ .kind = .{ .rock, .plank } }` in `scene_hints`: show the field only while the sibling
@@ -859,6 +863,7 @@ fn hintOf(comptime Parent: type, comptime name: []const u8) Hint {
         if (@hasField(@TypeOf(h), "asset")) out.asset = h.asset;
         if (@hasField(@TypeOf(h), "ext")) out.ext = h.ext;
         if (@hasField(@TypeOf(h), "hidden")) out.hidden = h.hidden;
+        if (@hasField(@TypeOf(h), "choices")) out.choices = h.choices;
         if (@hasField(@TypeOf(h), "when")) {
             const wt = @typeInfo(@TypeOf(h.when)).@"struct";
             if (wt.field_names.len != 1) @compileError("scene: " ++ @typeName(Parent) ++ ".scene_hints." ++ name ++ ".when names exactly one sibling field");

@@ -28,6 +28,7 @@
 //!   zig build hero3d-nav-bake                            (bakes the level to examples/hero3d/assets/hero3d.navmesh; `--headless --nav-bake[=<file>]` does the same)
 //!   zig build hero3d -- [--anim-lod-off] [--no-anim-rate] [--no-anim-share] [--no-anim-skip-hidden] [--anim-lod-hold] [--anim-budget=<n>]   (animation level of detail is on; these turn parts of it off or add a budget. The autopilot hashes do not change. The headless autopilot builds no frames, so skipping hidden entities skips nothing there)
 //!   zig build hero3d -- --headless --animlod-check        (a crowd of the hero: update rate LOD, budget, shared poses, hidden entities; no pop, same hashes with the features on)
+//!   zig build hero3d -- --headless --attach-check        (a prop on a joint of the hero: within 1 mm of the skin with rate LOD, a budget, a pin, after a hidden period; same for 0 and N workers)
 //!   zig build -Doptimize=ReleaseFast hero3d -- --animlod-bench=5000 [--animlod-only=<name>] [--animlod-workers=<n|all>]   (animation time of 5000 characters with the features off and on, for 0, 1, 2, 4, 8 and all workers)
 //!   zig build hero3d -- --headless --autopilot --seed=1 [--ticks=1800] [--workers=N]   (prints a trace)
 //!   zig build hero3d -- --headless --autopilot-check --seed=1 [--tick-hash=file] [--expect-hash=0x..] [--expect-state=0x..]   (two runs and 0 vs N workers give one trace; the file gets a line of subsystem hashes per tick)
@@ -1358,6 +1359,10 @@ pub fn main(init_: std.process.Init) !void {
     if (hasFlag(args, "animlod-check")) {
         gfx.headless = true;
         std.process.exit(@import("animlod_check.zig").run(e.fileio.alloc));
+    }
+    if (hasFlag(args, "attach-check")) {
+        gfx.headless = true;
+        std.process.exit(@import("attach_check.zig").run(e.fileio.alloc));
     }
     if (argInt(args, "animlod-bench", 0) > 0) {
         gfx.headless = true;

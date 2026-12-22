@@ -15,6 +15,7 @@ const p3 = @import("../physics3d/physics3d.zig");
 const r3d_comps = @import("../r3d/components.zig");
 const r3d_render = @import("../r3d/render.zig");
 const r3d_assets = @import("../r3d/assets.zig");
+const r3d_attach = @import("../r3d/attach.zig");
 const host_mod = @import("host.zig");
 const fields_mod = @import("fields.zig");
 const doc_mod = @import("doc.zig");
@@ -2097,4 +2098,105 @@ test "editor: the stale note hashes the level once per change of the scene, not 
     }
     try std.testing.expectEqual(@as(u32, 1), nav.sourceHashRuns(doc.world()));
     doc.stop();
+}
+
+const attach_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "rig", .components = .{ .Transform3D = .{ .pos = .{ 1, 0, -2 } }, .MeshRenderer = .{ .mesh = "rig.glb" }, .Animator = .{} } },
+    \\        .{ .id = 2, .name = "sword", .components = .{ .Transform3D = .{}, .JointAttachment = .{ .target = 1, .joint = "Bone1", .offset = .{ .pos = .{ 0, 0.1, 0 } } } } },
+    \\        .{ .id = 3, .name = "typo", .components = .{ .Transform3D = .{}, .JointAttachment = .{ .target = 1, .joint = "Elbow" } } },
+    \\    },
+    \\}
+    \\
+;
+
+fn sceneLines(h: *Harness) []const debug.Line {
+    debug.frameDone();
+    h.frame();
+    const f = debug.collect();
+    return f.of(.d3, true)[f.of(.d3, false).len..];
+}
+
+const Listed = struct {
+    names: [4][8]u8 = undefined,
+    lens: [4]u8 = undefined,
+    n: usize = 0,
+
+    fn add(ctx: *anyopaque, name: []const u8) void {
+        const s: *Listed = @ptrCast(@alignCast(ctx));
+        if (s.n < 4) {
+            @memcpy(s.names[s.n][0..name.len], name);
+            s.lens[s.n] = @intCast(name.len);
+        }
+        s.n += 1;
+    }
+
+    fn at(s: *const Listed, i: usize) []const u8 {
+        return s.names[i][0..s.lens[i]];
+    }
+};
+
+test "editor: pick a joint of the target's model, save and reload: the scene keeps the joint's name, the Scene view draws the joint and the Inspector says why a typo fails" {
+    if (!debug.compiled) return error.SkipZigTest;
+    var rb: [512]u8 = undefined;
+    const old_root = try std.fmt.bufPrint(&rb, "{s}", .{fileio.assetRoot()});
+    fileio.setAssetRoot("src/testdata/models");
+    defer fileio.setAssetRoot(old_root);
+    var h = try Harness.initDisk(attach_scene);
+    defer h.deinit();
+    h.inspector = true;
+    const doc = &h.ed.doc;
+    const w = doc.world();
+    const entry = doc.reg.indexOf(r3d_comps.JointAttachment).?;
+    const en = &doc.reg.entries[entry];
+
+    var listed: Listed = .{};
+    en.choices.?(w, doc.entity(2).?, "joint", .{ .ctx = &listed, .add = Listed.add });
+    try std.testing.expectEqual(@as(usize, 3), listed.n);
+    try std.testing.expectEqualStrings("Bone0", listed.at(0));
+    try std.testing.expectEqualStrings("Bone2", listed.at(2));
+
+    var nb: [1024]u8 = undefined;
+    var bad: usize = 0;
+    doc.select(2);
+    for (0..3) |_| h.frame();
+    try expectHas(notesOf(h, r3d_comps.JointAttachment, 2, &nb, &bad), "follows joint 1 of rig.glb");
+    try std.testing.expectEqual(@as(usize, 0), bad);
+    const drawn = sceneLines(h);
+    try std.testing.expect(drawn.len > 4);
+    const jw = r3d_attach.jointWorld(w, doc.entity(2).?).?;
+    var at_joint: usize = 0;
+    for (drawn) |ln| {
+        try std.testing.expectEqual(@as(u8, 1), ln.scene_only);
+        if (Vec3.v(ln.a[0], ln.a[1], ln.a[2]).approx(jw.pos, 1e-5)) at_joint += 1;
+    }
+    try std.testing.expect(at_joint >= 4);
+
+    try doc.setField(2, "JointAttachment", "joint", @as([]const u8, "Bone2"));
+    for (0..3) |_| h.frame();
+    try expectHas(notesOf(h, r3d_comps.JointAttachment, 2, &nb, &bad), "follows joint 2 of rig.glb");
+    const moved = r3d_attach.jointWorld(w, doc.entity(2).?).?;
+    try std.testing.expect(moved.pos.sub(jw.pos).length() > 1e-3);
+
+    try doc.save();
+    const file = try readDisk("scenes/t3.scene");
+    defer fileio.alloc.free(file);
+    try expectHas(file, ".joint = \"Bone2\"");
+    try expectLacks(file, "joint = 2");
+
+    var again = try Harness.initDisk(file);
+    defer again.deinit();
+    try std.testing.expectEqualStrings("Bone2", try again.ed.doc.getString(2, "JointAttachment", "joint"));
+    again.ed.doc.select(2);
+    for (0..3) |_| again.frame();
+    try expectHas(notesOf(again, r3d_comps.JointAttachment, 2, &nb, &bad), "follows joint 2 of rig.glb");
+
+    doc.select(3);
+    for (0..3) |_| h.frame();
+    const note = notesOf(h, r3d_comps.JointAttachment, 3, &nb, &bad);
+    try expectHas(note, "rig.glb has no joint 'Elbow'");
+    try std.testing.expectEqual(@as(usize, 1), bad);
+    try std.testing.expectEqual(@as(usize, 0), sceneLines(h).len);
 }

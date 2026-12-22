@@ -29,6 +29,7 @@ const streaming = @import("streaming.zig");
 const anim = @import("anim.zig");
 const anim_graph = @import("anim_graph.zig");
 const anim_lod = @import("anim_lod.zig");
+const attach = @import("attach.zig");
 const cam3d = @import("camera3d.zig");
 const lights_mod = @import("lights.zig");
 const cluster = @import("cluster.zig");
@@ -332,6 +333,7 @@ var dropped_instances: bool = false;
 pub fn install(w: *ecs.World) void {
     assets.pool = w.pool;
     w.addSystem(.pre_update, resolveSystem);
+    attach.install(w);
     w.addSystem(.update, animateSystem);
     w.addSystem(.update, particles.system);
     w.addSystem(.post_update, trail.system);
@@ -924,10 +926,21 @@ pub fn beginFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32) void {
     game_world = w;
     game_view = view;
     game_alpha = alpha;
+    placeAttachments(w, view, alpha);
     particles.beginFrame(w, alpha);
     taa.frame_no +%= 1;
     anim_lod.beginFrame(w);
     buildFrame(w, view, alpha, null, 0);
+}
+
+fn placeAttachments(w: *ecs.World, view: cam3d.View3D, alpha: f32) void {
+    if (w.query(.{attach.JointAttachment}).count() == 0) return;
+    tr.ensureGlobals3D(w);
+    resolveSystem(w);
+    const fb = gfx.fbSize();
+    const aspect = @as(f32, @floatFromInt(@max(fb[0], 1))) / @as(f32, @floatFromInt(@max(fb[1], 1)));
+    const fr = Frustum.fromViewProj(view.projection(aspect).mul(view.viewMatrix()));
+    attach.apply(w, alpha, &fr);
 }
 
 /// A world that an editor's Scene view draws around the game's: its models dimmed by `context_dim`,
@@ -959,6 +972,7 @@ pub fn cameraDraws() usize {
 pub fn prepareView(set: usize, view: ?cam3d.View3D) void {
     const w = game_world orelse return;
     view_set = set;
+    placeAttachments(w, view orelse game_view, game_alpha);
     // Only an editor's Scene view (set 1) shows the context.
     buildFrame(w, view orelse game_view, game_alpha, if (set == 1) context_world else null, set);
     uploadFrame();

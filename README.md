@@ -2496,6 +2496,57 @@ socket. Scalar and SIMD results agree within 1e-6 for poses and 1e-5 for palette
   finds every ring where the CPU palette with all 8 weights puts it; `--influence8-mutation=four` draws the first 4 and
   fails it.
 
+### Joint attachments
+
+`r3d.JointAttachment` makes an entity follow a joint of a skinned model: a sword in a hand, a hat on a head, a light on
+a lantern.
+
+```zig
+world.add(sword, r3d.JointAttachment{
+    .target = hero,                                   // the entity with the skinned MeshRenderer
+    .joint = "ArmRLo",                                // the joint's glTF node name
+    .offset = .{ .pos = .{ .y = 0.3 } },              // placement relative to the joint
+});
+const hand = r3d.attach.jointWorldLogic(&world, hero, "ArmRLo");   // gameplay: where the logic puts the joint
+```
+
+- The entity's world transform is the target's world transform, times the joint's matrix (position and rotation; the
+  joint's scale is dropped), times `offset`. The entity needs a `Transform3D`; its own transform and `ChildOf` are
+  ignored while the attachment resolves. Its children follow it through the hierarchy, so a particle emitter, a light or a
+  collider under the sword moves with it.
+- The scene file saves the joint's name (`.JointAttachment = .{ .target = 1, .joint = "ArmRLo" }`), never an index.
+  The joint is resolved when the target's model is loaded and again when the model, its file or the name changes. A name
+  the model lacks prints `r3d: JointAttachment: 'hero.glb' has no joint 'Elbow'` once, leaves the entity at the target's
+  origin (with the offset) and shows in the Inspector under the component; nothing crashes.
+- It follows the pose the skin is drawn with: the palette of the frame. Rate LOD interpolation, a held pose under a
+  budget, a shared pose and the catch-up of a mesh that was hidden are all in it, so the entity is never a frame
+  behind the skin. A target that is skipped as hidden keeps its last joint and moves with its entity; a frame that shows
+  the target again evaluates its pose first, and the attachment is where the skin is in that frame. An `Animator` with
+  `lod_pin` is never hidden or slowed.
+- Order. The tick's pose is written by `animateSystem` (`.update`). The attachment is placed after every
+  `transform.propagate3D` (a hook at its end, so the physics pipeline's two propagations are covered), from the tick's
+  palette and world transform: gameplay, cameras, trails and physics read it in the same tick. A frame
+  (`render.beginFrame`, and `render.prepareView` for an editor view) places it again before anything is extracted, from the
+  target's world transform at the frame's `alpha` and the palette the draw uses, and sets `PrevTransform3D` to the same
+  value so it is not interpolated a second time. The frame's values are taken back at the start of the next tick
+  (`.pre_update`), so a render never changes what the simulation reads. Register `r3d.install` after the systems that move
+  the target, as always.
+- The Inspector lists the target's joints in a searchable combo (a name that is not in the list can be typed too) and the
+  Scene view draws the joint, its axes and a line to the entity while the attachment is selected.
+- Gameplay that needs a joint where the logic puts it (a hit box, a muzzle) reads `r3d.attach.jointWorldLogic(world, target,
+  name)`, or `r3d.anim.jointWorldLogic(animator, model, index)` / `r3d.anim_graph.jointWorldLogic(graph, model, index)` for
+  a model-space matrix. They evaluate the animator's or the graph's logic state, which `step` advances every tick, with no
+  level of detail, budget, sharing or hiding in between, and read nothing a worker count can change, so 0 and N workers give
+  the same bytes. Like every pose they are deterministic on one machine and one binary and are not bit-identical across
+  CPUs (see Skeletal animation), so a lockstep game across machines should not drive state from them. To read one joint of
+  one clip, `Clip.sampleJoint(joint, time)` gives its local transform.
+- Cost: with no `JointAttachment` in the world a tick and a frame pay one component count. With attachments each pass walks
+  the entities with `ChildOf` once per level of children that follows an attached entity.
+- `zig build test-hero3d-attach` (`hero3d --headless --attach-check`) puts a prop on the hero's forearm and compares it with
+  the vertex the skin puts at the joint: 1e-4 m with every switch of `anim_lod` off and against `jointWorldLogic`, 1 mm with
+  rate 2 to 8 interpolation, a budget, a pinned animator, an alpha of 0.5, and after a hidden period, for 0, 2 and all
+  workers with equal hashes. The editor test pins the Inspector list, the saved name and the Scene view's joint.
+
 ### Morph targets
 
 A glTF mesh with morph targets (blend shapes) draws with the weights of its entity's `MorphWeights` component, or with the

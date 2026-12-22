@@ -802,6 +802,18 @@ pub fn catchUp(w: *ecs.World) void {
     stats.caught_up = caught.load(.monotonic);
 }
 
+/// Gives the entity the pose a draw would give it if it was skipped as hidden, now: for code that needs the displayed pose of
+/// an entity before the frame's draw lists are known (a `JointAttachment` whose target comes back into view). Nothing
+/// happens for an entity that is not skipped.
+pub fn wake(w: *ecs.World, e: ecs.Entity) void {
+    const a = w.get(Animator, e) orelse return;
+    if (!a.lod.stale) return;
+    const mr = w.get(MeshRenderer, e) orelse return;
+    tc.frame = frameOf(w).n;
+    markDrawn(w, a);
+    catchFn(a, mr, w.get(graph.AnimGraph, e));
+}
+
 fn releaseFn(a: *Animator) void {
     if (a.lod.slot != anim.FramePalettes.none and a.lod.slot < slots.items.len) releaseSlot(a.lod.slot);
     a.lod = .{ .drawn = a.lod.drawn };

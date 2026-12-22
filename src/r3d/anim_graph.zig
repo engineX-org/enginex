@@ -129,3 +129,16 @@ pub fn update(g: *graph.AnimGraph, md: *const Model, dt: f32, out: []anim.Rows) 
     graph.evaluate(g, c, b, sk, dt, out);
     return true;
 }
+
+/// The model-space matrix of joint `joint` in the pose the graph's logic state makes, as `anim.jointWorldLogic` does for
+/// an `Animator` without a graph. A graph with a pose source includes the source's pose. Null without a binding.
+pub fn jointWorldLogic(g: *const graph.AnimGraph, md: *const Model, joint: usize) ?anim.Rows {
+    const b = g.rt.binding orelse return null;
+    const c = g.rt.compiled orelse return null;
+    const sk = if (md.skeleton) |*s| s else return null;
+    if (joint >= sk.joints) return null;
+    var arena: pose_mod.PoseArena = undefined;
+    arena.reset();
+    const p = graph.evaluatePoseDetail(g, c, b, sk, 0, &arena, .full);
+    return sk.jointWorld(p, joint);
+}

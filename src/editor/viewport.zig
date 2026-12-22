@@ -19,6 +19,7 @@ const console = @import("console.zig");
 const focus = @import("focus.zig");
 const view3d = @import("view3d.zig");
 const navigation = @import("navigation.zig");
+const joint_view = @import("joint_view.zig");
 
 const Vec2 = m.Vec2;
 const Editor = state.Editor;
@@ -55,6 +56,7 @@ pub fn sceneView(ed: *Editor) void {
     ed.scene.visible = true;
     hostOverlay(ed);
     navigation.overlay(ed);
+    joint_view.overlay(ed);
     if (profile.has3d and ed.is3d) return view3d.draw(ed, pos, avail);
     if (!ed.cam_placed) {
         ed.cam_placed = true;
