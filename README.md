@@ -179,6 +179,7 @@ examples/       example games, each with its own assets/ folder
   boids/        a flocking simulation on the ECS
   lights2d/     soft 2D lights, shadows, normal maps and masks, with their rendered check
   mesh2d/       2D meshes and the sprite trim, with their rendered check and fill bench
+  nav2d/        2D navigation on a top down map with a door, its headless check, bench and fuzz
   particles2d/  2D GPU particles with their rendered check and fill bench
   physics3d/    a headless trace of Jolt bodies and characters
   split_demo/   one world drawn through two render graph outputs
@@ -188,7 +189,7 @@ third_party/    single-header C libraries
 ```
 
 The engine folders under `src/` are `ecs`, `anim`, `rendergraph`, `scene`, `editor`,
-`r3d`, `physics`, `physics3d`, `nav`, `camera`, `det`, `profiler`, `platform`,
+`r3d`, `physics`, `physics3d`, `nav`, `nav2d`, `camera`, `det`, `profiler`, `platform`,
 `gamepad`, `material` and `shaders`. The files `app.zig`, `gfx.zig`, `text.zig`,
 `audio.zig`, `input.zig`, `fx.zig`, `fileio.zig` and `physics2d.zig` are the app
 loop and the 2D layer.
@@ -4800,6 +4801,71 @@ corners, so a very winding route is walked in pieces. The position of an agent i
     zig build test-hero3d-editor-nav
     zig build hero3d-nav-bake
 
+## 2D navigation
+
+`enginex.nav2d` gives top down 2D games paths around the static colliders of a level.
+It has no C++ and no 3D import, so it works in every profile. It has the API of the
+3D `nav` module: a target in, a desired velocity out.
+
+```zig
+const nav2d = e.nav2d;
+nav2d.install(&world, .{});         // before steering and before the systems that read agents
+nav2d.bakeFrom(&world, Layer);      // the module reads the static Body2D colliders of this layer enum
+_ = world.spawn(.{ nav2d.NavMesh2D{ .agent_radius = 9 } });
+
+var agent: nav2d.NavAgent2D = .{ .speed = 110, .stopping_distance = 12 };
+agent.setTargetEntity(hero);        // or agent.setTarget(.{ .x = 400, .y = 200 })
+_ = world.spawn(.{ Transform2D{ .pos = start }, agent, steering.Agent{ .radius = 9 } });
+```
+
+- The mesh is a polygon mesh. Every static, non trigger `Body2D` collider (box, circle,
+  capsule, with its offset and rotation) is grown by `agent_radius`. The grown outlines
+  go into a constrained Delaunay triangulation, and the triangles outside the level or
+  inside an outline are dropped. A path is the shortest any-angle path over the triangles,
+  found by Polyanya (an exact search on the mesh), so it bends where the agent's disc touches a corner and passes any gap
+  wider than the agent (a gap narrower than the agent plus 0.02 px counts as closed). Circles are polygons that lie outside the true circle by at
+  most `arc_error` (0.25 px by default), so a path never comes closer than the radius.
+- The level is the bounds of the shapes, so walls that close the level are colliders too.
+- `NavMesh2D.asset` names a baked file. With a file the mesh is loaded as it is and never
+  baked at run time. Without one, and after `bakeFrom`, the module bakes the colliders when
+  the first agent needs the mesh and again whenever a static collider is added, removed or
+  moved or a setting changes (a door that closes, a crate that moves). A bake takes about a
+  millisecond for 43 shapes and about 5 ms for 200 shapes on a 4096 px map, so the
+  run time bake is the default. To ship a file, call `nav2d.bakeWorld(&world, Layer, gpa, null)`,
+  write `mesh.save(gpa)` with `nav2d.save(path, blob)`, and set `asset`. The file has a
+  header with a size and a checksum, so a damaged file is `error.BadBlob` and not a crash.
+  `nav2d.rebake(&world)` bakes again at once.
+- `NavAgent2D` has the fields and calls of `nav.NavAgent`, in pixels: `speed`,
+  `stopping_distance`, `corner_reach`, `repath_distance`, `repath_ticks`, `setTarget`,
+  `setTargetEntity`, `stop` and `path`. The system runs in `.update`, finds paths in
+  parallel with one query object per worker thread, and writes `desired_velocity`,
+  `next_corner` and `state` (`idle`, `moving`, `arrived` or `blocked`). An agent with a
+  `steering.Agent` hands the velocity to avoidance by itself. Without one, copy
+  `desired_velocity` to `Body2D.velocity`. The position is the `Transform2D` of the entity,
+  so give agents no parent.
+- Direct queries, safe from jobs of the world's pool: `nav2d.findPath(&world, from, to, &path)`
+  (corners, at most 128, and a status of `found`, `partial` or `none`), `nav2d.nearestPoint`
+  and `nav2d.raycast` (the point where a straight walk meets a wall, or null).
+- `nav2d.install(&world, .{ .debug_draw = true })` draws the triangles and the path of every
+  agent each tick. `nav2d.drawMesh` and `nav2d.drawAgentPath` draw them by hand.
+
+Searches use arithmetic and square roots only, and each path depends on its own inputs,
+so every worker count gives the same paths. The bake puts every outline point on a grid of
+1/256 px and cuts the outlines at their crossings by snap rounding (`nav2d.arrange`), so the
+triangulation gets segments that meet only at their ends and its tests are exact. A random
+layout test (`nav2d.fuzz`) checks the bake against the exact distance to the shapes.
+
+Limits: top down games only. A side scroller such as Courier needs a platform graph with
+jump and drop links, which is a separate feature. One mesh per world for one agent radius,
+rebaked in full (no tiles). No areas or costs, no off mesh links, and no agent avoidance of
+walls: steering avoids other agents only, so a crowd can push an agent into the grown area
+of a wall. The bounds are the bounds of the colliders. A path has at most 128 corners.
+
+    zig build nav2d -- --overlay
+    zig build test-nav2d
+    zig build -Doptimize=ReleaseFast nav2d-bench
+    zig build nav2d -- --fuzz=100000
+
 ## Steering
 
 `enginex.steering` moves agents toward goals and keeps them from running into
@@ -4820,7 +4886,7 @@ const hero = world.spawn(.{ Transform2D{ .pos = .{ .x = 0, .y = 0 } }, Body2D{ .
 Every tick, in `.update`, the system does four things for all agents:
 
 1. It takes the preferred velocity. The first match wins: the `desired_velocity`
-of an active `NavAgent` (3D), a
+of an active `NavAgent` (3D) or `NavAgent2D`, a
    `SteerGoal` that is not `.idle`, else `Agent.desired`, which game code may
    set every tick. The result is
    limited to `max_speed`.

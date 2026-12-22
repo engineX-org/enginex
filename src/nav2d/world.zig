@@ -1,0 +1,241 @@
+const std = @import("std");
+const ecs = @import("../ecs/ecs.zig");
+const prof = @import("../ecs/prof.zig");
+const fileio = @import("../fileio.zig");
+const m = @import("../math.zig");
+const geometry = @import("geometry.zig");
+const mesh = @import("mesh.zig");
+
+const Vec2 = m.Vec2;
+const gpa = std.heap.c_allocator;
+
+pub const Error = mesh.Error || error{
+    FileNotFound,
+    WriteFailed,
+    /// `bakeLevel` or `rebake` on a world that `bakeFrom` was not called for.
+    NoBakeSource,
+};
+
+/// The navigation mesh of a level: how to bake it and where a baked file is. Put one on an entity of
+/// the scene; a scene has one, the first. The system makes the mesh when the first agent needs it:
+///
+/// - `asset` names a baked file (`.navmesh2d`) in the asset folder: it is loaded and used as it is.
+///   That is the shipping path, the same bytes on every machine.
+/// - Without a file, and after `bakeFrom`, the mesh is baked from the static colliders at run
+///   time, and baked again whenever a static collider is added, removed or moved (`rebake`).
+///   A 2D level bakes in milliseconds, so this is the easy path and the one for levels that change.
+pub const NavMesh2D = struct {
+    pub const scene_dims = .@"2d";
+    asset: []const u8 = "",
+    /// The agent is a disc of this radius, in pixels.
+    agent_radius: f32 = 8,
+    /// Largest gap, in pixels, between a round shape and the polygon that stands for it.
+    arc_error: f32 = 0.25,
+    /// Bake again when the static colliders change (only without a baked file).
+    rebake: bool = true,
+
+    pub fn bakeSettings(n: NavMesh2D) mesh.BakeSettings {
+        return .{ .agent_radius = n.agent_radius, .arc_error = n.arc_error };
+    }
+};
+
+pub const Source = struct {
+    collect: *const fn (w: *ecs.World, alloc: std.mem.Allocator, out: *std.ArrayList(geometry.Obstacle)) anyerror!void,
+};
+
+pub const Nav = struct {
+    mesh: ?mesh.Mesh = null,
+    queries: []mesh.Query = &.{},
+    failed: bool = false,
+    from_file: bool = false,
+    source: ?Source = null,
+    baked_hash: ?u64 = null,
+    rebakes: u32 = 0,
+    bytes: usize = 0,
+    debug_draw: bool = false,
+
+    pub fn deinit(n: *Nav) void {
+        n.release();
+    }
+
+    fn release(n: *Nav) void {
+        for (n.queries) |*q| q.deinit();
+        if (n.queries.len > 0) gpa.free(n.queries);
+        n.queries = &.{};
+        if (n.mesh) |*mm| mm.deinit();
+        n.mesh = null;
+    }
+
+    fn adopt(n: *Nav, w: *ecs.World, new: mesh.Mesh) mesh.Error!void {
+        const count = w.pool.n_workers + 1;
+        n.release();
+        n.mesh = new;
+        const qs = gpa.alloc(mesh.Query, count) catch return error.OutOfMemory;
+        var made: usize = 0;
+        errdefer {
+            for (qs[0..made]) |*q| q.deinit();
+            gpa.free(qs);
+        }
+        while (made < count) : (made += 1) qs[made] = mesh.Query.init(gpa, &n.mesh.?) catch return error.OutOfMemory;
+        n.queries = qs;
+        n.failed = false;
+        n.bytes = n.mesh.?.bytes();
+    }
+
+    pub fn query(n: *Nav) ?*mesh.Query {
+        if (n.mesh == null or n.queries.len == 0) return null;
+        return &n.queries[@min(prof.thread_index, n.queries.len - 1)];
+    }
+};
+
+pub fn insert(w: *ecs.World) void {
+    if (w.resource(Nav) == null) w.insertResource(Nav{});
+}
+
+fn navOf(w: *ecs.World) *Nav {
+    return w.resource(Nav) orelse @panic("nav2d: not installed (call nav2d.install)");
+}
+
+pub fn setBlob(w: *ecs.World, blob: []const u8) mesh.Error!void {
+    const loaded = try mesh.Mesh.load(gpa, blob);
+    try navOf(w).adopt(w, loaded);
+    navOf(w).from_file = false;
+}
+
+/// Uses `new`, which the world owns from now on.
+pub fn setMesh(w: *ecs.World, new: mesh.Mesh) mesh.Error!void {
+    try navOf(w).adopt(w, new);
+}
+
+pub fn load(w: *ecs.World, asset: []const u8) Error!void {
+    const bytes = fileio.readAsset(asset) orelse return error.FileNotFound;
+    defer fileio.alloc.free(bytes);
+    try setBlob(w, bytes);
+    navOf(w).from_file = true;
+}
+
+/// Writes `blob` (from `Mesh.save`) to `path`, a file path and not an asset name.
+pub fn save(path: [:0]const u8, blob: []const u8) Error!void {
+    fileio.makeParentDirs(path);
+    if (!fileio.writeFile(path, blob)) return error.WriteFailed;
+}
+
+/// Lets the module read the static colliders of the world: `Layer` is the game's collider layer
+/// enum. Call it after `install`.
+pub fn bakeFrom(w: *ecs.World, comptime Layer: type) void {
+    const T = struct {
+        fn collect(world: *ecs.World, alloc: std.mem.Allocator, out: *std.ArrayList(geometry.Obstacle)) anyerror!void {
+            return geometry.collectStatic(world, Layer, alloc, out);
+        }
+    };
+    navOf(w).source = .{ .collect = T.collect };
+}
+
+pub fn firstNavMesh(w: *ecs.World) ?*NavMesh2D {
+    var it = w.query(.{*NavMesh2D}).chunks();
+    while (it.next()) |ch| {
+        for (ch.slice(NavMesh2D)) |*n| return n;
+    }
+    return null;
+}
+
+fn levelSettings(w: *ecs.World) mesh.BakeSettings {
+    return if (firstNavMesh(w)) |n| n.bakeSettings() else .{};
+}
+
+/// Bakes the static colliders of the world (see `geometry.collectStatic`). With `settings` null the
+/// first `NavMesh2D` gives them, else the defaults. The caller owns the mesh: `Mesh.save` makes the
+/// bytes of the file, `setMesh` hands it to the world.
+pub fn bakeWorld(w: *ecs.World, comptime Layer: type, alloc: std.mem.Allocator, settings: ?mesh.BakeSettings) Error!mesh.Mesh {
+    var obstacles: std.ArrayList(geometry.Obstacle) = .empty;
+    defer obstacles.deinit(alloc);
+    geometry.collectStatic(w, Layer, alloc, &obstacles) catch return error.OutOfMemory;
+    return mesh.bake(alloc, obstacles.items, null, settings orelse levelSettings(w), null);
+}
+
+pub fn bakeLevel(w: *ecs.World, alloc: std.mem.Allocator) Error!mesh.Mesh {
+    const src = navOf(w).source orelse return error.NoBakeSource;
+    var obstacles: std.ArrayList(geometry.Obstacle) = .empty;
+    defer obstacles.deinit(alloc);
+    src.collect(w, alloc, &obstacles) catch return error.OutOfMemory;
+    return mesh.bake(alloc, obstacles.items, null, levelSettings(w), null);
+}
+
+fn bakeFromSource(w: *ecs.World, force: bool) Error!void {
+    const n = navOf(w);
+    const src = n.source orelse return error.NoBakeSource;
+    var obstacles: std.ArrayList(geometry.Obstacle) = .empty;
+    defer obstacles.deinit(gpa);
+    src.collect(w, gpa, &obstacles) catch return error.OutOfMemory;
+    const s = levelSettings(w);
+    const h = geometry.sourceHash(obstacles.items, s.agent_radius, s.arc_error);
+    if (!force and n.baked_hash != null and n.baked_hash.? == h) return;
+    n.baked_hash = h;
+    const baked = try mesh.bake(gpa, obstacles.items, null, s, null);
+    try n.adopt(w, baked);
+    n.from_file = false;
+    n.rebakes += 1;
+}
+
+/// Bakes the level again now (after `bakeFrom`), even when no collider changed.
+pub fn rebake(w: *ecs.World) Error!void {
+    return bakeFromSource(w, true);
+}
+
+pub fn rebakeCount(w: *ecs.World) u32 {
+    return navOf(w).rebakes;
+}
+
+/// Makes the mesh the first agent needs: loads the file of the `NavMesh2D`, or bakes the colliders and bakes
+/// again when they changed. Cheap when nothing changed (one pass over the static colliders).
+pub fn resolve(w: *ecs.World) void {
+    const n = navOf(w);
+    const comp = firstNavMesh(w) orelse return;
+    if (n.mesh == null and !n.failed and comp.asset.len > 0) {
+        load(w, comp.asset) catch |err| {
+            n.failed = true;
+            std.debug.print("nav2d: warning: cannot load '{s}': {s}\n", .{ comp.asset, @errorName(err) });
+        };
+    }
+    if (n.from_file or n.source == null) return;
+    if (n.mesh != null and !comp.rebake) return;
+    bakeFromSource(w, false) catch |err| {
+        if (err != error.OutOfMemory) return;
+        @panic("nav2d: out of memory");
+    };
+}
+
+pub fn ready(w: *ecs.World) bool {
+    return navOf(w).mesh != null;
+}
+
+/// The mesh the world's queries run on, or null. Valid until the next load or bake.
+pub fn loadedMesh(w: *ecs.World) ?*const mesh.Mesh {
+    const n = navOf(w);
+    return if (n.mesh != null) &n.mesh.? else null;
+}
+
+pub fn debugDraw(w: *ecs.World) bool {
+    return navOf(w).debug_draw;
+}
+
+/// The corners of the shortest path from `start` to `end`. Safe to call from jobs of the world's
+/// pool: each thread has its own query object. False when the world has no mesh.
+pub fn findPath(w: *ecs.World, start: Vec2, end: Vec2, out: *mesh.Path) bool {
+    const q = navOf(w).query() orelse return false;
+    q.findPath(start, end, out);
+    return true;
+}
+
+/// The point of the mesh nearest to `p`, or null when there is no mesh.
+pub fn nearestPoint(w: *ecs.World, p: Vec2) ?Vec2 {
+    const q = navOf(w).query() orelse return null;
+    return q.nearestPoint(p);
+}
+
+/// Where a straight walk from `from` to `to` over the mesh meets a wall; null when the way is clear
+/// (or the world has no mesh).
+pub fn raycast(w: *ecs.World, from: Vec2, to: Vec2) ?Vec2 {
+    const q = navOf(w).query() orelse return null;
+    return q.raycast(from, to);
+}

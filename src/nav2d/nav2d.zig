@@ -1,0 +1,82 @@
+//! 2D navigation for top down games: paths around the static colliders of a level.
+//!
+//!     const nav2d = enginex.nav2d;
+//!     nav2d.install(&world, .{});          // before the systems that read `NavAgent2D`
+//!     nav2d.bakeFrom(&world, Layer);       // lets the module read the static colliders
+//!     _ = world.spawn(.{ nav2d.NavMesh2D{ .agent_radius = 9 } });
+//!
+//!     var agent: nav2d.NavAgent2D = .{};
+//!     agent.setTargetEntity(hero);
+//!     _ = world.spawn(.{ Transform2D{}, agent, steering.Agent{ .radius = 9 } });
+//!     // after `world.update`, `agent.desired_velocity` is what steering (or `Body2D.velocity`) uses
+//!
+//! The mesh is a polygon mesh: every static `Body2D` collider (box, circle, capsule) is grown by the
+//! agent radius, the grown outlines are triangulated, and a path is the shortest any-angle path over the
+//! triangles (Polyanya), so it bends exactly where an agent's disc touches a corner. It is baked in a few
+//! milliseconds at run time (and again when a collider changes), or baked once to a file that ships.
+//! Searches use arithmetic and square roots only, so paths do not depend on the machine or on the
+//! number of worker threads.
+const ecs = @import("../ecs/ecs.zig");
+const debug = @import("../debug.zig");
+
+pub const geometry = @import("geometry.zig");
+pub const mesh = @import("mesh.zig");
+pub const world = @import("world.zig");
+pub const agent = @import("agent.zig");
+pub const draw = @import("draw.zig");
+pub const cdt = @import("cdt.zig");
+pub const arrange = @import("arrange.zig");
+pub const reference = @import("reference.zig");
+pub const fuzz = @import("fuzz.zig");
+
+pub const Obstacle = geometry.Obstacle;
+pub const Rect = geometry.Rect;
+pub const BakeSettings = mesh.BakeSettings;
+pub const BakeStats = mesh.BakeStats;
+pub const Mesh = mesh.Mesh;
+pub const Query = mesh.Query;
+pub const Path = mesh.Path;
+pub const PathStatus = @import("path.zig").Status;
+pub const bake = mesh.bake;
+pub const Error = world.Error;
+pub const NavMesh2D = world.NavMesh2D;
+pub const NavAgent2D = agent.NavAgent2D;
+pub const AgentState = agent.AgentState;
+pub const bakeWorld = world.bakeWorld;
+pub const bakeLevel = world.bakeLevel;
+pub const bakeFrom = world.bakeFrom;
+pub const rebake = world.rebake;
+pub const rebakeCount = world.rebakeCount;
+pub const setBlob = world.setBlob;
+pub const setMesh = world.setMesh;
+pub const load = world.load;
+pub const save = world.save;
+pub const ready = world.ready;
+pub const resolve = world.resolve;
+pub const loadedMesh = world.loadedMesh;
+pub const firstNavMesh = world.firstNavMesh;
+pub const findPath = world.findPath;
+pub const nearestPoint = world.nearestPoint;
+pub const raycast = world.raycast;
+pub const drawMesh = draw.drawMesh;
+pub const drawAgentPath = draw.drawAgentPath;
+
+/// The components a scene file can hold; add them to the game's scene registry.
+pub const components = .{ NavMesh2D, NavAgent2D };
+
+pub const Config = struct {
+    debug_draw: bool = false,
+};
+
+/// Adds the navigation resource and the agent system (`.update`). Call it before the systems that
+/// read `NavAgent2D`, steering included: systems that touch the same data run in the order they were added.
+pub fn install(w: *ecs.World, cfg: Config) void {
+    world.insert(w);
+    w.resource(world.Nav).?.debug_draw = cfg.debug_draw;
+    debug.install(w);
+    w.addSystem(.update, agent.system);
+}
+
+test {
+    _ = @import("tests.zig");
+}

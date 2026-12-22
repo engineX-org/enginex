@@ -9,6 +9,7 @@ const phys2 = @import("../physics/components.zig");
 const grid_mod = @import("grid.zig");
 const orca = @import("orca.zig");
 const comps = @import("components.zig");
+const NavAgent2D = @import("../nav2d/agent.zig").NavAgent2D;
 
 const Vec2 = m.Vec2;
 const Vec3 = m3.Vec3;
@@ -143,6 +144,7 @@ fn prepareOne(
     b2: ?*const Body2D,
     b3: ?*const Body3D,
     nav: ?*const NavAgent,
+    nav2: ?*const NavAgent2D,
 ) void {
     const r = &a.rt;
     r.active = false;
@@ -160,10 +162,20 @@ fn prepareOne(
     r.vel = if (b2) |b| b.velocity else if (b3) |b| .{ .x = b.velocity.x, .y = b.velocity.z } else r.out;
 
     var pref: Vec2 = a.desired;
+    var navigated = false;
     if (nav) |n| {
-        if (n.active) pref = .{ .x = n.desired_velocity.x, .y = n.desired_velocity.z };
+        if (n.active) {
+            pref = .{ .x = n.desired_velocity.x, .y = n.desired_velocity.z };
+            navigated = true;
+        }
     }
-    if (nav == null or !nav.?.active) {
+    if (nav2) |n| {
+        if (n.active) {
+            pref = n.desired_velocity;
+            navigated = true;
+        }
+    }
+    if (!navigated) {
         if (goal) |g| {
             if (g.kind != .idle) pref = goalVelocity(c, e, a, g, r.pos);
         }
@@ -391,7 +403,7 @@ pub fn system(w: *ecs.World) void {
     s.tick +%= 1;
 
     const prep: Prepare = .{ .w = w, .seed = s.seed, .tick = s.tick, .dt = dt };
-    w.query(.{ *Agent, ?*SteerGoal, ?*const Transform2D, ?*const Transform3D, ?*const Body2D, ?*const Body3D, ?*const NavAgent }).parEachCtxMin(&prep, prepareOne, work_rows);
+    w.query(.{ *Agent, ?*SteerGoal, ?*const Transform2D, ?*const Transform3D, ?*const Body2D, ?*const Body3D, ?*const NavAgent, ?*const NavAgent2D }).parEachCtxMin(&prep, prepareOne, work_rows);
 
     buildGrid(w, s);
 
