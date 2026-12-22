@@ -344,6 +344,7 @@ const shaders = [_]Shader{
     .{ .name = "sky", .three_d = true },
     .{ .name = "envfilter", .three_d = true },
     .{ .name = "cluster", .three_d = true, .compute = true },
+    .{ .name = "morph", .three_d = true, .compute = true },
     .{ .name = "volfog", .three_d = true, .compute = true },
     .{ .name = "sdfgi", .three_d = true, .compute = true },
     .{ .name = "particles", .three_d = true },

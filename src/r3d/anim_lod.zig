@@ -20,6 +20,10 @@
 //!    occluded and out of every shadow map) is not evaluated. When the next frame draws it, `catchUp` makes its
 //!    pose first.
 //!
+//! Morph weights are not part of the pose: every tick `planRow` writes the weights of the clip's `weights` channel into
+//! the entity's own `MorphWeights` (`anim.updateMorph`), whatever the rate, the budget, a shared pose or hiding, since they
+//! come from the clip time `step` has just advanced and cost a few samples.
+//!
 //! Every decision depends on the tick history, the entity's index and the positions of the entity and the camera,
 //! and on nothing else: no wall time, no worker count, no thread order. The poses are presentation like all poses
 //! (the state hash does not see them), but the same inputs give the same palettes on one machine.
@@ -38,6 +42,7 @@ const anim_graph = @import("anim_graph.zig");
 const assets = @import("assets.zig");
 const camera3d = @import("camera3d.zig");
 const model_mod = @import("model.zig");
+const morph = @import("morph.zig");
 const MeshRenderer = @import("components.zig").MeshRenderer;
 
 const graph = anim_graph.graph;
@@ -229,7 +234,7 @@ const Cand = struct {
 
 const TableEntry = struct { key: u64 = 0, pos1: u32 = 0 };
 
-const plan_terms = .{ *Animator, MeshRenderer, ?*tr.Transform3D, ?*graph.AnimGraph, ?*const tr.GlobalTransform3D };
+const plan_terms = .{ *Animator, MeshRenderer, ?*tr.Transform3D, ?*graph.AnimGraph, ?*const tr.GlobalTransform3D, ?*morph.MorphWeights };
 const PlanQuery = ecs.Query(plan_terms);
 
 const max_job_rows = 128;
@@ -323,11 +328,16 @@ fn rateFor(st: Settings, size: f32, prev: u8) u8 {
     return @as(u8, 1) << lvl;
 }
 
-fn planRow(acc: *JobOut, base: u32, row: u32, e: ecs.Entity, a: *Animator, mr: *const MeshRenderer, xf: ?*tr.Transform3D, g: ?*graph.AnimGraph, gt: ?*const tr.GlobalTransform3D) void {
+fn planRow(acc: *JobOut, base: u32, row: u32, e: ecs.Entity, a: *Animator, mr: *const MeshRenderer, xf: ?*tr.Transform3D, g: ?*graph.AnimGraph, gt: ?*const tr.GlobalTransform3D, mw: ?*morph.MorphWeights) void {
     a.lod.plan = .none;
     if (mr.rt.asset == assets.invalid) return;
     const md = &assets.get(mr.rt.asset).model;
-    const sk = if (md.skeleton) |*s| s else return;
+    const sk = if (md.skeleton) |*s| s else {
+        if (!md.morph_clips or a.pal_tick != anim.palettes.epoch) return;
+        anim.step(a, md, tc.dt, xf);
+        if (mw) |wts| anim.updateMorph(a, md, wts);
+        return;
+    };
     const st = tc.st;
     if (st.needsCache()) {
         slotCheck(acc, row, e, a, sk.joints);
@@ -341,6 +351,7 @@ fn planRow(acc: *JobOut, base: u32, row: u32, e: ecs.Entity, a: *Animator, mr: *
         graph.step(g.?, g.?.rt.compiled.?, g.?.rt.binding.?, tc.dt);
     } else {
         anim.step(a, md, tc.dt, xf);
+        if (mw) |wts| anim.updateMorph(a, md, wts);
     }
     acc.animated += 1;
     a.lod.acc_dt += tc.dt;
@@ -624,10 +635,11 @@ fn planJob(j: *const Job, ji: usize) void {
     const xfs = ch.slice(tr.Transform3D);
     const gs = ch.slice(graph.AnimGraph);
     const gts = ch.slice(tr.GlobalTransform3D);
+    const mws = ch.slice(morph.MorphWeights);
     var acc: JobOut = .{};
     var i: usize = j.lo;
     while (i < j.hi) : (i += 1) {
-        planRow(&acc, j.base, @intCast(i - j.lo), ents[i], &as[i], &mrs[i], if (xfs.len > 0) &xfs[i] else null, if (gs.len > 0) &gs[i] else null, if (gts.len > 0) &gts[i] else null);
+        planRow(&acc, j.base, @intCast(i - j.lo), ents[i], &as[i], &mrs[i], if (xfs.len > 0) &xfs[i] else null, if (gs.len > 0) &gs[i] else null, if (gts.len > 0) &gts[i] else null, if (mws.len > 0) &mws[i] else null);
     }
     outs.items[ji] = acc;
 }

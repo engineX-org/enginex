@@ -32,6 +32,7 @@ const model_mod = @import("model.zig");
 const tr = @import("../transform.zig");
 const fileio = @import("../fileio.zig");
 const pose_mod = @import("../anim/pose.zig");
+const morph = @import("morph.zig");
 
 const Vec3 = m3.Vec3;
 const Model = model_mod.Model;
@@ -203,6 +204,7 @@ pub const Animator = struct {
     request_fade: f32 = 0,
     request_loop: bool = true,
     started: bool = false,
+    morph_snap: bool = false,
     /// Horizontal root movement in model space during the last update (`root_motion != .off`).
     root_delta: Vec3 = .{},
     pal_off: u32 = 0,
@@ -211,7 +213,7 @@ pub const Animator = struct {
     pal_n: u16 = 0,
     lod: LodState = .{},
 
-    pub const scene_skip = .{ "lod", "cur", "prev", "fade_t", "fade_dur", "request", "request_len", "request_fade", "request_loop", "started", "root_delta", "pal_off", "pal_prev", "pal_tick", "pal_n" };
+    pub const scene_skip = .{ "lod", "cur", "prev", "fade_t", "fade_dur", "request", "request_len", "request_fade", "request_loop", "started", "morph_snap", "root_delta", "pal_off", "pal_prev", "pal_tick", "pal_n" };
 
     /// Crossfades to `name` over `fade` seconds. Loops when the name ends in "loop".
     pub fn play(a: *Animator, name: []const u8, fade: f32) void {
@@ -267,7 +269,6 @@ fn advance(t: *Track, md: *const Model, dt: f32) void {
 /// Cheap, and the part of an update that gameplay can see; `evaluate` makes the pose of the state it leaves.
 /// Pure with respect to everything but `a` and `xf` (for `.apply`), so it runs in parallel over entities.
 pub fn step(a: *Animator, md: *const Model, dt: f32, xf: ?*tr.Transform3D) void {
-    if (md.skeleton == null) return;
     if (!a.started) {
         a.started = true;
         if (a.clip.len > 0 and a.request_len == 0) a.play(a.clip, 0);
@@ -282,6 +283,7 @@ pub fn step(a: *Animator, md: *const Model, dt: f32, xf: ?*tr.Transform3D) void 
                 a.cur = .{ .clip = ci_i, .time = 0, .loop = a.request_loop };
                 a.fade_t = 0;
                 a.fade_dur = if (a.prev.clip >= 0) @max(a.request_fade, 0) else 0;
+                a.morph_snap = true;
             }
         }
     }
@@ -334,9 +336,36 @@ pub fn evaluate(a: *const Animator, md: *const Model, out: []Rows) void {
 }
 
 pub fn update(a: *Animator, md: *const Model, dt: f32, xf: ?*tr.Transform3D, out: []Rows) void {
-    if (md.skeleton == null) return;
     step(a, md, dt, xf);
     evaluate(a, md, out);
+}
+
+/// Writes the weights of the clip being played into `mw`, for the targets its `weights` channel animates and no others: the
+/// rest belong to the game, a tween or another clip. While the clip fades in, the weights come from what they were when the
+/// fade began (`mw.fade_from`), or from the clip it fades from when that one animates them too. A clip without a `weights`
+/// channel leaves `mw` as it is.
+pub fn updateMorph(a: *Animator, md: *const Model, mw: *morph.MorphWeights) void {
+    if (a.morph_snap) {
+        a.morph_snap = false;
+        mw.fade_from = mw.weights;
+    }
+    if (a.cur.clip < 0) return;
+    const track = md.clips[@intCast(a.cur.clip)].morph orelse return;
+    var w: [morph.max_weights]f32 = undefined;
+    morph.sampleTrack(track, a.cur.time, &w);
+    const n = @min(track.targets, morph.max_weights);
+    if (a.fade_dur > 0) {
+        var from = mw.fade_from;
+        if (a.prev.clip >= 0) if (md.clips[@intCast(a.prev.clip)].morph) |pt| {
+            var old: [morph.max_weights]f32 = undefined;
+            morph.sampleTrack(pt, a.prev.time, &old);
+            for (0..@min(pt.targets, morph.max_weights)) |i| from[i] = old[i];
+        };
+        const f = std.math.clamp(a.fade_t / a.fade_dur, 0, 1);
+        const smooth = f * f * (3 - 2 * f);
+        for (0..n) |i| w[i] = from[i] + (w[i] - from[i]) * smooth;
+    }
+    for (0..n) |i| mw.weights[i] = w[i];
 }
 
 // ------------------------------------------------------------------------------ tests
@@ -647,4 +676,45 @@ test "anim: scalar and SIMD poses and palettes agree within 1e-6 and 1e-5 on eve
         try testing.expect(worst_pose <= simd_pose_tol);
         try testing.expect(worst_palette <= simd_palette_tol);
     }
+}
+
+test "anim: a clip writes only the targets its weights channel animates, and fades in from what the weights were" {
+    var md = model_mod.loadTestFile("morph_skinned.glb") orelse return error.TestUnexpectedResult;
+    defer md.deinit();
+    var an: Animator = .{};
+    var mw: morph.MorphWeights = .{};
+    var pal: [max_joints]Rows = undefined;
+    const dt: f32 = 1.0 / 60.0;
+    mw.weights[2] = 0.7;
+    an.playOnce("Curl", 0);
+    for (0..30) |_| {
+        update(&an, &md, dt, null, pal[0..md.skeleton.?.joints]);
+        updateMorph(&an, &md, &mw);
+    }
+    try testing.expectApproxEqAbs(@as(f32, 0.5), mw.weights[0], 0.02);
+    try testing.expectEqual(@as(f32, 0.7), mw.weights[2]);
+    an.playOnce("Sway", 0.2);
+    for (0..6) |_| {
+        update(&an, &md, dt, null, pal[0..md.skeleton.?.joints]);
+        updateMorph(&an, &md, &mw);
+    }
+    const held = mw.weights[0];
+    try testing.expectApproxEqAbs(@as(f32, 0.5), held, 0.03);
+    mw.weights[0] = 0.25;
+    update(&an, &md, dt, null, pal[0..md.skeleton.?.joints]);
+    updateMorph(&an, &md, &mw);
+    try testing.expectEqual(@as(f32, 0.25), mw.weights[0]);
+    an.playOnce("Curl", 0.5);
+    update(&an, &md, dt, null, pal[0..md.skeleton.?.joints]);
+    updateMorph(&an, &md, &mw);
+    try testing.expectApproxEqAbs(@as(f32, 0.25), mw.weights[0], 0.01);
+    var last = mw.weights[0];
+    for (0..30) |_| {
+        update(&an, &md, dt, null, pal[0..md.skeleton.?.joints]);
+        updateMorph(&an, &md, &mw);
+        try testing.expect(@abs(mw.weights[0] - last) < 0.05);
+        last = mw.weights[0];
+    }
+    try testing.expectApproxEqAbs(an.cur.time, last, 0.01);
+    try testing.expectEqual(@as(f32, 0.7), mw.weights[2]);
 }
