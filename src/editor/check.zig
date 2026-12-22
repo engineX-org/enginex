@@ -20,6 +20,7 @@ const ik_overlay = @import("ik_overlay.zig");
 const ik = if (profile.has3d) @import("../r3d/ik.zig") else struct {};
 const r3d_anim = if (profile.has3d) @import("../r3d/anim.zig") else struct {};
 const attach = if (profile.has3d) @import("../r3d/attach.zig") else struct {};
+const sapp = @import("sokol").app;
 
 const Editor = state.Editor;
 
@@ -30,6 +31,9 @@ const empty_png = shot_dir ++ "/empty.png";
 const give_up_frames: u32 = 1500;
 const min_changed_percent: f64 = 0.5;
 const renamed = "editor_check_renamed";
+const marker_at = [2]f32{ 0.8, 0.7 };
+const marker_half: f32 = 4;
+const marker_tolerance: f32 = 1.5;
 
 const Phase = enum { ready, picture, emptied_edit, emptied_picture, saved, reloaded, graph_open, graph_idle, graph_still, graph_scrub, graph_reset, graph_swap, graph_bad, graph_back, graph_play, graph_pause, graph_stop, ik_open, ik_off, ik_off_picture, ik_on, ik_on_picture };
 
@@ -88,6 +92,10 @@ pub fn step(e: *Editor) void {
     frames += 1;
     if (frames > give_up_frames) return fail("still waiting after {d} frames", .{give_up_frames});
     switch (phase) {
+        .ready, .picture, .emptied_edit, .emptied_picture => drawMarker(),
+        else => {},
+    }
+    switch (phase) {
         .ready => ready(e),
         .picture => picture(e),
         .emptied_edit => emptiedEdit(e),
@@ -110,6 +118,48 @@ pub fn step(e: *Editor) void {
         .ik_off_picture => ikOffPicture(e),
         .ik_on => ikOn(e),
         .ik_on_picture => ikOnPicture(e),
+    }
+}
+
+fn markerCentre() [2]f32 {
+    const size = ig.c.igGetIO().*.DisplaySize;
+    return .{ @floor(size.x * marker_at[0]) + 0.5, @floor(size.y * marker_at[1]) + 0.5 };
+}
+
+fn drawMarker() void {
+    const at = markerCentre();
+    const lo = ig.v2(at[0] - 0.5 - marker_half, at[1] - 0.5 - marker_half);
+    const hi = ig.v2(at[0] + 0.5 + marker_half, at[1] + 0.5 + marker_half);
+    ig.c.ImDrawList_AddRectFilled(ig.c.igGetForegroundDrawList(), lo, hi, ig.col32(255, 0, 255, 255));
+}
+
+fn wholeWindow(img: gfx.Rgba) ?void {
+    const ww: u32 = @intCast(sapp.width());
+    const wh: u32 = @intCast(sapp.height());
+    if (img.w != ww or img.h != wh) {
+        fail("the picture is {d} x {d}, the window is {d} x {d}", .{ img.w, img.h, ww, wh });
+        return null;
+    }
+    var lo = [2]u32{ img.w, img.h };
+    var hi = [2]u32{ 0, 0 };
+    for (0..img.h) |y| {
+        for (0..img.w) |x| {
+            const i = (y * img.w + x) * 4;
+            if (img.px[i] < 250 or img.px[i + 1] > 5 or img.px[i + 2] < 250) continue;
+            lo = .{ @min(lo[0], @as(u32, @intCast(x))), @min(lo[1], @as(u32, @intCast(y))) };
+            hi = .{ @max(hi[0], @as(u32, @intCast(x)) + 1), @max(hi[1], @as(u32, @intCast(y)) + 1) };
+        }
+    }
+    if (hi[0] <= lo[0]) {
+        fail("the picture does not show the marker", .{});
+        return null;
+    }
+    const k = ig.dpi();
+    const want = markerCentre();
+    const got = [2]f32{ @as(f32, @floatFromInt(lo[0] + hi[0])) / 2, @as(f32, @floatFromInt(lo[1] + hi[1])) / 2 };
+    if (@abs(got[0] - want[0] * k) > marker_tolerance or @abs(got[1] - want[1] * k) > marker_tolerance) {
+        fail("the marker is at {d:.1}, {d:.1} in the picture, want {d:.1}, {d:.1}", .{ got[0], got[1], want[0] * k, want[1] * k });
+        return null;
     }
 }
 
@@ -148,6 +198,7 @@ fn picture(e: *Editor) void {
     _ = e;
     if (gfx.screenshotPending()) return;
     full = gfx.readImageFile(full_png) orelse return fail("the picture {s} was not written", .{full_png});
+    wholeWindow(full.?) orelse return;
     phase = .emptied_edit;
 }
 
