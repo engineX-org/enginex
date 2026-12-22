@@ -945,6 +945,16 @@ pub fn build(b: *std.Build) !void {
         r.expectExitCode(0);
         test_hero3d_skyshape.dependOn(&r.step);
     }
+    const test_hero3d_fogstart = b.step("test-hero3d-fogstart", "Rendered check of the height of the fog density (window and GPU)");
+    {
+        const r = b.addRunArtifact(hero3d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--fogstart-check", "--lockstep" });
+        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_hero3d_fogstart.dependOn(&r.step);
+    }
 
     // Needs a window and a GPU: ambient occlusion darkens the foot of a wall and not open floor, and
     // fog moves a far block towards its colour and leaves a near one.

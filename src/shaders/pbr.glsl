@@ -6,6 +6,7 @@
 // textures (base_tex is sRGB, the others are linear: normal_tex in OpenGL convention, orm_tex has
 // occlusion in R, roughness in G, metalness in B).
 @include skin_palette.glsl
+@include fog_amount.glsl
 
 @vs vs_static
 @glsl_options fixup_clipspace
@@ -335,17 +336,7 @@ vec2 sky_uv(vec3 d) {
     return vec2(atan(d.x, -d.z) / (2.0 * PI) + 0.5, acos(clamp(d.y, -1.0, 1.0)) / PI);
 }
 
-// Share of the colour that the fog replaces along a ray of length `dist` from a point at height
-// `cam_y` going up by `dir_y` per unit: 1 - exp(-optical depth). The density is
-// density * exp(-falloff * (height - reference height)), integrated along the ray.
-float fog_amount(float cam_y, float dir_y, float dist) {
-    float d = max(dist - fog_a.y, 0.0);
-    float k = fog_a.w;
-    float dens = fog_a.x * exp(clamp(-k * (cam_y - fog_a.z), -20.0, 20.0));
-    float x = clamp(k * dir_y * d, -30.0, 30.0);
-    float integral = abs(x) < 1e-3 ? d * (1.0 - 0.5 * x) : d * (1.0 - exp(-x)) / x;
-    return 1.0 - exp(-dens * integral);
-}
+@include_block fog
 
 vec3 fog_colour(vec3 dir) {
     float lobe = pow(max(dot(dir, fog_c.xyz), 0.0), 8.0) * fog_c.w * fog_b.w;

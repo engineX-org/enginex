@@ -371,7 +371,7 @@ fn shdcSubPath(b: *Build) []const u8 {
     return b.fmt("bin/{s}/sokol-shdc{s}", .{ dir, if (h.os.tag == .windows) ".exe" else "" });
 }
 
-const Shader = struct { name: []const u8, three_d: bool = false, compute: bool = false, skin: bool = false };
+const Shader = struct { name: []const u8, three_d: bool = false, compute: bool = false, skin: bool = false, fog: bool = false };
 
 const shaders = [_]Shader{
     .{ .name = "sprite" },
@@ -385,18 +385,18 @@ const shaders = [_]Shader{
     .{ .name = "debugview" },
     .{ .name = "debugline" },
     .{ .name = "depth", .three_d = true, .skin = true },
-    .{ .name = "pbr", .three_d = true, .skin = true },
+    .{ .name = "pbr", .three_d = true, .skin = true, .fog = true },
     .{ .name = "tonemap", .three_d = true },
     .{ .name = "ssao", .three_d = true },
     .{ .name = "taa", .three_d = true },
     .{ .name = "resample", .three_d = true },
     .{ .name = "velocity", .three_d = true, .skin = true },
-    .{ .name = "ssr", .three_d = true, .skin = true },
+    .{ .name = "ssr", .three_d = true, .skin = true, .fog = true },
     .{ .name = "ssil", .three_d = true },
     .{ .name = "glow", .three_d = true },
     .{ .name = "dof", .three_d = true },
     .{ .name = "exposure", .three_d = true },
-    .{ .name = "sky", .three_d = true },
+    .{ .name = "sky", .three_d = true, .fog = true },
     .{ .name = "envfilter", .three_d = true },
     .{ .name = "cluster", .three_d = true, .compute = true },
     .{ .name = "morph", .three_d = true, .compute = true },
@@ -430,7 +430,17 @@ fn shaderOutput(eb: *Build, sh: *Flags, sokol_dep: *Build.Dependency, sh_def: Sh
         .{ .glsl410 = true, .metal_macos = true, .hlsl5 = true, .spirv_vk = true }
     else
         .{ .glsl410 = true, .glsl300es = true, .metal_macos = true, .hlsl5 = true, .wgsl = true, .spirv_vk = true };
-    const includes: []const []const u8 = if (sh_def.skin) &.{"src/shaders/skin_palette.glsl"} else &.{};
+    var includes_buf: [2][]const u8 = undefined;
+    var n_includes: usize = 0;
+    if (sh_def.skin) {
+        includes_buf[n_includes] = "src/shaders/skin_palette.glsl";
+        n_includes += 1;
+    }
+    if (sh_def.fog) {
+        includes_buf[n_includes] = "src/shaders/fog_amount.glsl";
+        n_includes += 1;
+    }
+    const includes = includes_buf[0..n_includes];
     const out = compileShader(eb, shdc_dep, .{
         .input = eb.fmt("src/shaders/{s}.glsl", .{sh_def.name}),
         .output = eb.fmt("{s}.glsl.zig", .{sh_def.name}),

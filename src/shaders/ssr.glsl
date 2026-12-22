@@ -12,6 +12,7 @@
 // ssr_copy    The scene as it is.
 
 @include skin_palette.glsl
+@include fog_amount.glsl
 
 @vs vs_g_static
 @glsl_options fixup_clipspace
@@ -153,14 +154,7 @@ vec2 oct_encode(vec3 n) {
     return e;
 }
 
-float fog_amount(float cam_y, float dir_y, float dist) {
-    float d = max(dist - fog_a.y, 0.0);
-    float k = fog_a.w;
-    float dens = fog_a.x * exp(clamp(-k * (cam_y - fog_a.z), -20.0, 20.0));
-    float x = clamp(k * dir_y * d, -30.0, 30.0);
-    float integral = abs(x) < 1e-3 ? d * (1.0 - 0.5 * x) : d * (1.0 - exp(-x)) / x;
-    return 1.0 - exp(-dens * integral);
-}
+@include_block fog
 
 vec4 vf_tap(float z, vec2 px) {
     vec2 tile = vec2(mod(z, vf_c.z), floor(z / vf_c.z));
