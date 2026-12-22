@@ -28,6 +28,7 @@ const assets = @import("assets.zig");
 const streaming = @import("streaming.zig");
 const anim = @import("anim.zig");
 const anim_graph = @import("anim_graph.zig");
+const anim_lod = @import("anim_lod.zig");
 const cam3d = @import("camera3d.zig");
 const lights_mod = @import("lights.zig");
 const cluster = @import("cluster.zig");
@@ -36,6 +37,7 @@ const comps = @import("components.zig");
 const distance = @import("distance.zig");
 const lod = @import("lod.zig");
 const occlusion = @import("occlusion.zig");
+const model_mod = @import("model.zig");
 const envm = @import("environment.zig");
 const ibl = @import("ibl.zig");
 const volfog = @import("volfog.zig");
@@ -198,6 +200,7 @@ const EntityDraw = struct {
     bounds: Aabb,
     dist2: f32,
     anim: ?*const Animator,
+    anim_mut: ?*Animator = null,
     cast: bool,
     visible: bool,
     /// The world matrix of the last frame this entity was drawn (this frame's when it is new).
@@ -359,12 +362,20 @@ fn assignFn(a: *Animator, mr: *const MeshRenderer) void {
 }
 
 fn animateSystem(w: *ecs.World) void {
+    const t0 = anim_lod.nowNs();
+    defer anim_lod.last_ns = anim_lod.nowNs() - t0;
     anim_dt = w.dt;
     anim.palettes.begin();
     assign_running = 0;
     w.query(.{ *Animator, MeshRenderer }).each(assignFn);
     anim.palettes.reserve(assign_running);
     anim_graph.resolve(w);
+    if (anim_lod.of(w).active()) {
+        anim_lod.tick(w, w.dt);
+        return;
+    }
+    if (anim_lod.live()) anim_lod.release(w);
+    anim_lod.stats = .{};
     w.query(.{ *Animator, MeshRenderer, ?*tr.Transform3D, ?*anim_graph.graph.AnimGraph }).parEachMin(animateFn, 4);
 }
 
@@ -383,6 +394,7 @@ const CullCtx = struct {
     /// Pixels a unit of length covers at one metre from the camera (everywhere for an orthographic view).
     lod_px: f32,
     lod_ortho: bool,
+    tight_bounds: bool,
 };
 
 fn rangeOf(mr: *const MeshRenderer) distance.Range {
@@ -421,7 +433,7 @@ fn pickLods(ctx: CullCtx, mr: *MeshRenderer, asset: *const assets.Asset, b: Aabb
     return .{ cam, sh };
 }
 
-fn cullOne(ctx: CullCtx, e: ecs.Entity, mr: *MeshRenderer, g: tr.GlobalTransform3D, prev: ?tr.PrevTransform3D, a: ?*const Animator) void {
+fn cullOne(ctx: CullCtx, e: ecs.Entity, mr: *MeshRenderer, g: tr.GlobalTransform3D, prev: ?tr.PrevTransform3D, a: ?*Animator) void {
     if (mr.rt.asset == assets.invalid or (!mr.visible and !mr.cast_shadows)) return;
     const asset = assets.get(mr.rt.asset);
     const t = if (prev) |p| tr.GlobalTransform3D.interpolate(p, g, ctx.alpha) else g.local();
@@ -432,6 +444,14 @@ fn cullOne(ctx: CullCtx, e: ecs.Entity, mr: *MeshRenderer, g: tr.GlobalTransform
         const ex = b.extents().scale(0.3);
         b.min = b.min.sub(ex);
         b.max = b.max.add(ex);
+        if (ctx.tight_bounds) {
+            const ab = anim_lod.animBox(&asset.model);
+            if (!ab.isEmpty()) {
+                const tb = ab.transformed(wm);
+                b.min = b.min.min(tb.min);
+                b.max = b.max.max(tb.max);
+            }
+        }
     }
     const dist2 = b.center().sub(ctx.eye).lengthSq();
     // The draw distance. A mesh without limits takes none of these branches.
@@ -463,6 +483,7 @@ fn cullOne(ctx: CullCtx, e: ecs.Entity, mr: *MeshRenderer, g: tr.GlobalTransform
         .bounds = b,
         .dist2 = dist2,
         .anim = if (asset.skinned()) a else null,
+        .anim_mut = if (asset.skinned()) a else null,
         .cast = cast,
         .visible = vis,
         .prev_world = wm,
@@ -839,6 +860,7 @@ pub fn beginFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32) void {
     game_alpha = alpha;
     particles.beginFrame(w, alpha);
     taa.frame_no +%= 1;
+    anim_lod.beginFrame(w);
     buildFrame(w, view, alpha, null, 0);
 }
 
@@ -879,7 +901,7 @@ pub fn prepareView(set: usize, view: ?cam3d.View3D) void {
 /// Culls the models of `w` against the frame's view into `buf` (grown as needed), in a stable order
 /// whatever the thread timing was. `all` counts every model, `drawn` those that made it into `buf`.
 fn extract(w: *ecs.World, buf: *[]EntityDraw, view: cam3d.View3D, alpha: f32) struct { all: usize, drawn: u32 } {
-    const q = w.query(.{ *MeshRenderer, tr.GlobalTransform3D, ?tr.PrevTransform3D, ?Animator });
+    const q = w.query(.{ *MeshRenderer, tr.GlobalTransform3D, ?tr.PrevTransform3D, ?*Animator });
     const total: usize = q.count();
     if (buf.len < total) {
         if (buf.len > 0) alloc.free(buf.*);
@@ -891,7 +913,7 @@ fn extract(w: *ecs.World, buf: *[]EntityDraw, view: cam3d.View3D, alpha: f32) st
     const fb_h: f32 = @floatFromInt(@max(gfx.fbSize()[1], 1));
     const lod_ortho = view.ortho;
     const lod_px = if (lod_ortho) fb_h / (2 * view.ortho_half_h) else fb_h / (2 * @tan(view.fov * 0.5));
-    q.parEachCtx(CullCtx{ .lod_px = lod_px, .lod_ortho = lod_ortho, .out = buf.ptr, .cap = @intCast(buf.len), .n = &ent_count, .fr = frame.frustum, .eye = view.pos, .alpha = alpha, .world = w, .range_culled = &range_culled_count, .shadow_culled = &shadow_culled_count }, cullOne);
+    q.parEachCtx(CullCtx{ .tight_bounds = anim_lod.of(w).skip_hidden, .lod_px = lod_px, .lod_ortho = lod_ortho, .out = buf.ptr, .cap = @intCast(buf.len), .n = &ent_count, .fr = frame.frustum, .eye = view.pos, .alpha = alpha, .world = w, .range_culled = &range_culled_count, .shadow_culled = &shadow_culled_count }, cullOne);
     const n: u32 = @min(ent_count.load(.monotonic), @as(u32, @intCast(buf.len)));
     stats.range_culled += range_culled_count.load(.monotonic);
     stats.shadow_culled += shadow_culled_count.load(.monotonic);
@@ -904,14 +926,19 @@ fn extract(w: *ecs.World, buf: *[]EntityDraw, view: cam3d.View3D, alpha: f32) st
 }
 
 /// Adds a shadow caster to the face lists of the point lights whose face it reaches.
-fn addPointCasters(e: *const EntityDraw, frusta: *const [max_point_faces]Frustum) void {
+fn addPointCasters(e: *const EntityDraw, frusta: *const [max_point_faces]Frustum) bool {
+    var used = false;
     for (0..frame.n_point_shadows) |s| {
         if (!sphereReaches(frame.point_pos[s], frame.point_range[s], e.bounds)) continue;
         for (0..shadow.faces_per_light) |f| {
             const i = s * shadow.faces_per_light + f;
-            if (frame.point_face_on[s][f] and frusta[i].intersectsAabb(e.bounds)) addEntity(&point_lists[i], e, .shadow, null);
+            if (frame.point_face_on[s][f] and frusta[i].intersectsAabb(e.bounds)) {
+                addEntity(&point_lists[i], e, .shadow, null);
+                used = true;
+            }
         }
     }
+    return used;
 }
 
 fn sphereReaches(c: Vec3, r: f32, b: Aabb) bool {
@@ -986,23 +1013,34 @@ fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32, ctx: ?*ecs.World, s
     };
 
     for (ents[0..n_ents]) |*e| {
+        var used = false;
         if (e.visible) {
             addEntity(&camera_opaque, e, .camera, &camera_transparent);
             stats.visible += 1;
             if (e.fade < 1) stats.faded += 1;
+            used = true;
         }
-        if (!e.cast) continue;
-        for (0..n_casc) |i| if (sun_frusta[i].intersectsAabb(e.bounds)) addEntity(&sun_lists[i], e, .shadow, null);
-        for (0..frame.n_spot_shadows) |i| if (spot_frusta[i].intersectsAabb(e.bounds)) addEntity(&spot_lists[i], e, .shadow, null);
-        addPointCasters(e, &point_frusta);
+        if (e.cast) {
+            for (0..n_casc) |i| if (sun_frusta[i].intersectsAabb(e.bounds)) {
+                addEntity(&sun_lists[i], e, .shadow, null);
+                used = true;
+            };
+            for (0..frame.n_spot_shadows) |i| if (spot_frusta[i].intersectsAabb(e.bounds)) {
+                addEntity(&spot_lists[i], e, .shadow, null);
+                used = true;
+            };
+            if (addPointCasters(e, &point_frusta)) used = true;
+        }
+        if (used) if (e.anim_mut) |am| anim_lod.markDrawn(w, am);
     }
+    anim_lod.catchUp(w);
     // The context is dimmed and casts shadows like the rest, but is not counted as the game's own.
     for (context_ents[0..ctx_drawn]) |*e| {
         if (e.visible) addEntity(&context_opaque, e, .camera, &context_transparent);
         if (!e.cast) continue;
         for (0..n_casc) |i| if (sun_frusta[i].intersectsAabb(e.bounds)) addEntity(&sun_lists[i], e, .shadow, null);
         for (0..frame.n_spot_shadows) |i| if (spot_frusta[i].intersectsAabb(e.bounds)) addEntity(&spot_lists[i], e, .shadow, null);
-        addPointCasters(e, &point_frusta);
+        _ = addPointCasters(e, &point_frusta);
     }
     finishList(&camera_opaque, false, frame.taa_on);
     finishList(&camera_transparent, true, frame.taa_on);
@@ -2836,6 +2874,7 @@ pub fn shutdown() void {
     streaming.shutdown();
     particles.shutdown();
     occlusion.shutdown();
+    anim_lod.deinit();
     occ_clip.deinit(alloc);
     occ_clip = .empty;
     occ_list.deinit(alloc);

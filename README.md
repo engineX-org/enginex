@@ -2441,6 +2441,116 @@ presentation and are not hashed. A scene saved mid-run and loaded again continue
 exit time, events, a masked layer, the same hashes with 0 and all workers and across a scene reload). The graph's
 own tests are `zig build test-3d` (`src/anim/graph_tests.zig`).
 
+### Animation level of detail
+
+A crowd costs the pose, not the logic. Every animated entity steps its logic every tick (clip times, graph
+parameters, state machines, events, root motion, the state hash of `AnimGraph`). Only the pose (sampling,
+blending, the palette) is cut, by four switches in the world's `r3d.anim_lod.Settings`. Update rate, shared poses and
+skipping hidden entities are on by default; the budget is off. With all four off (`r3d.anim_lod.off`) the animation
+system takes the path it always had, so palettes and hashes are byte for byte as before. The graph and autopilot hashes
+are the same either way, because the logic does not depend on the pose.
+
+```zig
+r3d.anim_lod.of(&world).* = .{ .budget = 400 };       // the defaults and a cap of 400 evaluations a tick
+r3d.anim_lod.of(&world).* = r3d.anim_lod.off;         // the old path
+// r3d.anim_lod.defaults is what a world starts with, for a game that sets it before the world runs
+world.get(r3d.Animator, player).?.lod_pin = true;   // always full rate, never deferred or skipped
+world.get(r3d.Animator, boss).?.lod_bias = 2;        // keeps its full rate twice as long as the others
+```
+
+| Setting (`r3d.anim_lod.of(&world)`) | Default | Meaning |
+| --- | --- | --- |
+| `rate_lod` | true | Evaluate small entities every 2nd, 4th or 8th tick. |
+| `half_below`, `quarter_below`, `eighth_below` | 0.30, 0.12, 0.05 | Size on the screen (share of the screen height) below which the rate is 2, 4, 8. |
+| `hysteresis` | 0.15 | A rate changes only once the size is this far past its threshold. |
+| `bias` | 1 | Multiplies every size; `Animator.lod_bias` multiplies one. |
+| `interpolate` | true | Between evaluations the palette moves on from the old pose to the new one; false holds the new pose. |
+| `base_rate` | 4 | From this rate on, a graph evaluation leaves out its layers (IK will follow). |
+| `catch_up` | 3 | After a switch to a finer rate the shown pose closes its gap over at least gap / `catch_up` ticks. |
+| `budget` | 0 | Most evaluations in a tick, 0 for no limit. |
+| `max_defer` | 16 | Ticks after which an entity is evaluated whatever the budget. |
+| `share_poses` | true | Entities in the same state of the same model make one evaluation. |
+| `skip_hidden` | true | Entities that no draw list of the last frame held are not evaluated. |
+
+The settings are a resource of the world, so an editor's world and a game's can differ. `Animator.lod_bias` and
+`Animator.lod_pin` are saved with the scene and show in the Inspector with the rest of the `Animator`; an editor
+test pins that. Nothing else of the feature is saved. Turning every switch off at run time frees the pose cache,
+clears the state of the animators and takes the old path from the next tick, with the palettes the old path makes.
+The pose cache of an entity is freed when it despawns or changes model.
+
+- Rate. The size is the bounding sphere's diameter over the view's height at its distance, from the camera that
+  `CameraBrain3D` has (without a camera, every entity runs at full rate). The first evaluation of an entity falls on
+  a tick that depends on its index, so a crowd that spawned together does not evaluate on the same tick.
+- Interpolation. An entity keeps the palette before its last evaluation and the palette of it (`2 * joints * 48`
+  bytes, 21 MB for 5000 heroes) and shows a blend, so it moves every tick, a few ticks behind its state (up to 7 at
+  rate 8). The blend is of the 3 x 4 matrices, which shortens a bone that swings far in one interval by a few
+  percent (60 degrees: 3.4 % at the middle); that is hidden at the sizes that get rate 8. When a rate gets finer the
+  gap closes at at most `catch_up` times the normal speed, never in one step. A held pose (`interpolate = false`)
+  costs the same cache and pops by a whole interval.
+- Budget. The rank of a due entity is its size times the ticks since its last evaluation, ties by entity index. The
+  ones over the budget keep and blend toward their last pose. An entity that has waited `max_defer` ticks, a
+  pinned one and a new one is evaluated beyond the budget, so the budget is a target and the starvation bound is
+  the rule. The decisions use the tick history, the entity index and the positions of the camera and the entity, never
+  wall time, thread order or the worker count.
+- Shared poses. An evaluation is a function of the model, the detail and, for a graph, its parameters, machines and
+  clip phases (`graph.samePose`), or, for a plain `Animator`, its clips, their times, the crossfade and the root lock.
+  Entities whose values match bit for bit make one evaluation and the others copy its rows, so the palettes equal
+  what each would have made. A 64 bit hash only picks the candidate; the match is decided on the full values, and an
+  entity whose values differ from its candidate's makes its own evaluation. The first entity in query order is the
+  leader of its group. A graph
+  with a pose source never matches. Sharing works out its gain when many entities stand in the same state at the same
+  phase, which a crowd that starts together does.
+- Hidden. The renderer stamps an entity when one of its draw lists holds it (the camera's after occlusion, a sun
+  cascade, a spot or point shadow face). A skinned mesh that the frustum, the draw distance or occlusion keeps out, and
+  that casts into no shadow map that reaches it, is not evaluated, and its logic ticks as always. A mesh that the
+  next frame draws gets its pose first (`anim_lod.catchUp`, `Stats.caught_up`), and its motion vectors start fresh.
+  A frame is one `render.beginFrame`, however many views the editor builds from it, so an entity that only a second
+  view shows is not skipped. A pose source gets the time since its entity's last evaluation as its `dt`.
+  An entity spawned after the first frame is not drawn until a frame holds it, so its first pose comes with that frame.
+- Bounds. A skinned model's frustum box is the box around the skinned vertices in every pose its clips make, with the
+  root locked and free, sampled 30 times a second at load (`Model.anim_bounds`: per joint, the box of the bind pose
+  vertices it moves, carried by the palette), plus 10 % on each side. With `skip_hidden` on the culling box is the
+  old bind box padded by 30 % joined with that box, so it is never smaller than before; with it off the box is the old
+  one, and the draw is as before. `skip_hidden` is the only switch that needs it: the others never skip a draw. The
+  check poses a graph with an additive layer, blends and a jump, and a crossfading animator, and holds every skinned
+  vertex inside the box. A pose source can leave any box; it is the same risk as before.
+- Levels of detail. A skinned model takes the generated mesh levels (`r3d.lod`) like a static one: a level is another
+  range of the same index buffer, so the second vertex stream and the palette are the same for every level. The
+  `MSFT_lod` nodes of a file are still read for static meshes only.
+
+`r3d.anim_lod.stats` has the counts of the last tick: `animated`, `evaluated`, `shared`, `deferred`, `forced`,
+`hidden`, `base_only` and `caught_up`. `hero3d` takes `--anim-lod-off` (every switch off), `--no-anim-rate`,
+`--no-anim-share`, `--no-anim-skip-hidden`, `--anim-lod-hold` and `--anim-budget=<n>`.
+
+The per-entity work of a tick runs in parallel. Planning (the logic step, the rate, the key of a shared pose and the
+slot of the pose cache), the evaluations and the display of the palettes each run over the same list of ranges of
+rows, and a range writes only its own rows. The serial steps in between are the choice of the leaders and, with a
+budget, the sort of the due entities; both read what the ranges left in the order of the rows, so the result does not
+depend on the worker count or on which thread ran a range. The renderer calls `catchUp` only when the last tick
+skipped an entity. `zig build -Doptimize=ReleaseFast hero3d -- --animlod-bench=5000` prints, for 0, 1, 2, 4, 8 and all
+workers, the animation time of a tick with each switch and, in a build with the profiler, the time of each pass
+(`anim_lod.plan`, `anim_lod.select`, `anim_lod.evaluate`, `anim_lod.members`). The median time of a tick for 5000
+heroes on an Apple M4 Pro (10 performance and 4 efficiency cores), in milliseconds:
+
+| Workers | 0 | 1 | 2 | 4 | 8 | all (13) |
+| --- | --- | --- | --- | --- | --- | --- |
+| all switches off | 2.56 | 1.32 | 0.93 | 0.58 | 0.36 | 0.52 |
+| defaults | 1.10 | 0.68 | 0.47 | 0.36 | 0.28 | 0.48 |
+| defaults and a budget of 1000 | 1.10 | 0.62 | 0.47 | 0.38 | 0.30 | 0.49 |
+
+With 500 characters the defaults take 0.11 ms with no workers and 0.03 ms with 8, against 0.26 and 0.04 with every
+switch off. With 50 they take 0.014 and 0.012 against 0.027 and 0.020.
+
+`zig build test-hero3d-animlod` runs a crowd of the hero with its graph headless. It asserts that every palette equals
+the old path's when the entities are too big to throttle or share, the evaluations of a tick against the rates the
+distances give, the budget and the longest wait, that shared palettes are the unshared ones and that two groups at
+different phases do not merge, the largest joint step in a tick across rate changes and under a budget (at most 3.2
+times the full-rate series' step in the 8 ticks before, where holding the pose gives 7.7), the same graph state
+hashes with the features off and on and for 0 and all workers, the same palettes and evaluations a tick for 0, 1, 2
+and 8 workers with the default settings and with a budget over a crowd whose entities all rank alike, a skinned mesh with fewer triangles far away, and that a
+crowd behind an occluding wall is not evaluated and shows the pose it would have had when the wall moves away.
+`test-hero3d-golden` pins the autopilot hashes with every switch off, with the defaults and with a budget.
+
 ### Mesh level of detail
 
 A model can carry coarser versions of its meshes. The renderer draws the coarsest one whose error, projected on the
@@ -2461,7 +2571,7 @@ Where the levels come from, in this order:
 - The file's own: glTF `MSFT_lod`. A node that names other nodes in `ids` gets their meshes as its levels (a
   primitive takes the range of the level's primitive with the same material); the level nodes are not drawn on their
   own. The node's `extras.MSFT_screencoverage` says where each level starts (a fraction of the screen height); without
-  it a level starts at half the coverage of the one before. A skinned mesh keeps level 0 only.
+  it a level starts at half the coverage of the one before. A skinned mesh takes no `MSFT_lod` levels; the ones made at import apply to it.
 - Generated at import, when the file has none: meshoptimizer's simplifier (MIT) makes up to `levels` coarser
   index lists of every primitive from the full one. It never moves or adds a vertex, so a level is another range of
   the same index buffer and a switch changes one draw range. The normal, the texture coordinates and, on a skinned
@@ -2530,7 +2640,7 @@ How it works:
 - Nothing is read back from the GPU and there is no history, so it works the same on Metal, Vulkan and GL.
   A camera cut, a fast turn or a moving occluder needs no special case: the first frame after a cut is tested like
   any other, because the buffer is made from that frame's own view.
-- Only static, opaque meshes with the default material occlude. A skinned mesh, a mesh with a blended or alpha
+- Only static, opaque meshes with the default material occlude. A skinned mesh is occluded (and with the `skip_hidden` switch of `anim_lod` is not evaluated while it is) but occludes nothing, and neither does a mesh with a blended or alpha
   tested primitive (those primitives are skipped), a mesh with its own material effect and a mesh in a fade do not.
   A one-sided mesh occludes only from its front, as it is drawn.
 - Shadows keep their own culling: a hidden mesh still casts into the cascades and the shadow maps. SDFGI,
@@ -3897,6 +4007,7 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-hero3d` | hero3d self check, scene check, editor ids, the tween and timeline check and autopilot determinism. |
 | `test-hero3d-anim` | A door tween and a light timeline on a hero3d world: events on their ticks, the same numbers with 0 and all workers. |
 | `test-hero3d-animgraph` | An animation graph on hero3d's hero model: states and blend weights on given ticks, a trigger, an exit time, events, a masked layer, and the same state hashes with 0 and all workers and across a scene reload. |
+| `test-hero3d-animlod` | The animation level of detail on a crowd of the hero, headless: palettes unchanged while nothing throttles, rate, budget and longest wait, shared poses, the joint step across rate changes, graph hashes with the features off and on and with 0 and all workers, a skinned mesh's levels, a crowd behind a wall not evaluated and right when it shows. |
 | `test-anim3d` | The anim3d example headless: scripted keyboard and gamepad input, then the states and blend weights of its graph on given ticks. No window or GPU. |
 | `test-anim3d-editor` | Opens anim3d in the editor with `ENGINEX_EDITOR_CHECK=1`: the scene loads with the character and its `AnimGraph`, the Scene view draws it (the view must change when every entity is deleted, then undone), a save round-trips and the scene file ends byte-identical. Needs a window and a GPU. |
 | `test-hero3d-golden` | hero3d autopilot hashes against pinned values. |

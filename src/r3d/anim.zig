@@ -108,13 +108,13 @@ pub const FramePalettes = struct {
 
     /// The palette of `a` as of the last tick that updated it, or null when it has none yet.
     pub fn current(fp: *const FramePalettes, a: *const Animator) ?[]const Rows {
-        if (a.pal_n == 0 or a.pal_tick != fp.epoch) return null;
+        if (a.pal_n == 0 or a.pal_tick != fp.epoch or a.lod.stale) return null;
         return fp.bufs[fp.cur][a.pal_off..][0..a.pal_n];
     }
 
     /// The palette of the last drawn frame, or null for an entity that was not updated before it.
     pub fn previous(fp: *const FramePalettes, a: *const Animator) ?[]const Rows {
-        if (a.pal_prev == none or a.pal_tick != fp.epoch) return null;
+        if (a.pal_prev == none or a.pal_tick != fp.epoch or a.lod.stale) return null;
         return fp.bufs[fp.cur ^ 1][a.pal_prev..][0..a.pal_n];
     }
 };
@@ -163,6 +163,31 @@ pub const Track = struct {
     finished: bool = false,
 };
 
+pub const LodState = struct {
+    pub const Plan = enum(u8) { none, hidden, hold, pending, leader, member, deferred };
+
+    slot: u32 = FramePalettes.none,
+    /// The rate 1, 2, 4 or 8 of the last tick: the entity is evaluated every `rate` ticks.
+    rate: u8 = 1,
+    /// Ticks the displayed pose takes to go from the one before the last evaluation to the one of it.
+    span: u8 = 1,
+    /// Ticks since the last evaluation: 0 on the tick of it.
+    age: u16 = 0,
+    has: bool = false,
+    stale: bool = false,
+    base_only: bool = false,
+    plan: Plan = .none,
+    /// How far behind the state the displayed pose is, in ticks, and how far it was when the last evaluation came.
+    lag: f32 = 0,
+    gap: f32 = 0,
+    cand: u32 = 0,
+    leader: ?*Animator = null,
+    /// The number of the last frame in which a draw list held the entity.
+    drawn: u32 = 0,
+    /// Seconds since the last evaluation, for the code of a pose source.
+    acc_dt: f32 = 0,
+};
+
 pub const Animator = struct {
     pub const scene_dims = .@"3d";
     /// The clip played when the entity first appears; empty plays nothing (the rest pose).
@@ -170,6 +195,11 @@ pub const Animator = struct {
     speed: f32 = 1,
     paused: bool = false,
     root_motion: RootMotion = .off,
+    /// How long the entity keeps its full animation rate as it gets smaller on the screen (`anim_lod.of`): 2
+    /// holds the rate twice as long, 0.5 drops it twice as soon. Only has an effect when update rate LOD is on.
+    lod_bias: f32 = 1,
+    /// Evaluates the pose every tick at full detail, whatever the distance, the budget or what the camera sees.
+    lod_pin: bool = false,
 
     /// Engine state below.
     cur: Track = .{},
@@ -187,8 +217,9 @@ pub const Animator = struct {
     pal_prev: u32 = FramePalettes.none,
     pal_tick: u32 = 0,
     pal_n: u16 = 0,
+    lod: LodState = .{},
 
-    pub const scene_skip = .{ "cur", "prev", "fade_t", "fade_dur", "request", "request_len", "request_fade", "request_loop", "started", "root_delta", "pal_off", "pal_prev", "pal_tick", "pal_n" };
+    pub const scene_skip = .{ "lod", "cur", "prev", "fade_t", "fade_dur", "request", "request_len", "request_fade", "request_loop", "started", "root_delta", "pal_off", "pal_prev", "pal_tick", "pal_n" };
 
     /// Crossfades to `name` over `fade` seconds. Loops when the name ends in "loop".
     pub fn play(a: *Animator, name: []const u8, fade: f32) void {

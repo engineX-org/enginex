@@ -1327,6 +1327,7 @@ const Eval = struct {
     arena: *pose_mod.PoseArena,
     wt: Weights,
     dt: f32,
+    base_only: bool = false,
 
     fn eval(e: *Eval, node: u16) Pose {
         const n = e.c.nodes[node];
@@ -1383,6 +1384,7 @@ const Eval = struct {
         const base = e.eval(c.layers[0].input);
         const mark = e.arena.used;
         const rest: Pose = .{ .groups = @constCast(e.sk.rest) };
+        if (e.base_only) return base;
         for (c.layers[1..]) |ly| {
             const w = e.wt.ew[ly.node];
             if (w <= 0) continue;
@@ -1400,19 +1402,59 @@ const Eval = struct {
     }
 };
 
+pub const Detail = enum { full, base };
+
 /// The pose of `g` from its last `step`, in scratch poses of `arena`.
 pub fn evaluatePose(g: *const AnimGraph, c: *const Compiled, b: *const Binding, sk: *const Skeleton, dt: f32, arena: *pose_mod.PoseArena) Pose {
-    var e: Eval = .{ .c = c, .b = b, .g = g, .sk = sk, .arena = arena, .wt = undefined, .dt = dt };
+    return evaluatePoseDetail(g, c, b, sk, dt, arena, .full);
+}
+
+pub fn evaluatePoseDetail(g: *const AnimGraph, c: *const Compiled, b: *const Binding, sk: *const Skeleton, dt: f32, arena: *pose_mod.PoseArena, detail: Detail) Pose {
+    var e: Eval = .{ .c = c, .b = b, .g = g, .sk = sk, .arena = arena, .wt = undefined, .dt = dt, .base_only = detail == .base };
     computeWeights(c, &g.logic, &e.wt);
     return e.evalLayers();
 }
 
 /// Evaluates the pose of `g` from its last `step` and writes the palette (`sk.joints` rows).
 pub fn evaluate(g: *const AnimGraph, c: *const Compiled, b: *const Binding, sk: *const Skeleton, dt: f32, out: []pose_mod.Rows) void {
+    evaluateDetail(g, c, b, sk, dt, out, .full);
+}
+
+pub fn evaluateDetail(g: *const AnimGraph, c: *const Compiled, b: *const Binding, sk: *const Skeleton, dt: f32, out: []pose_mod.Rows, detail: Detail) void {
     var arena: pose_mod.PoseArena = undefined;
     arena.reset();
-    const p = evaluatePose(g, c, b, sk, dt, &arena);
+    const p = evaluatePoseDetail(g, c, b, sk, dt, &arena, detail);
     sk.palette(p, out[0..sk.joints]);
+}
+
+/// True when two graphs of one compiled asset and binding make the same pose from their last `step`: the
+/// pose is a function of the parameters, the machines and the clips' phases, and of nothing else, so equal values there give equal poses. A graph with a pose source is never the same as
+/// another: the source's code is not part of the logic.
+pub fn samePose(a: *const AnimGraph, b: *const AnimGraph) bool {
+    const c = a.rt.compiled orelse return false;
+    if (c.sources.len > 0 or a.rt.compiled != b.rt.compiled or a.rt.binding != b.rt.binding) return false;
+    const x = &a.logic;
+    const y = &b.logic;
+    if (!std.mem.eql(u8, std.mem.asBytes(&x.phase), std.mem.asBytes(&y.phase))) return false;
+    if (!std.mem.eql(u8, std.mem.asBytes(&x.params), std.mem.asBytes(&y.params))) return false;
+    for (x.machines, y.machines) |p, q| {
+        if (p.cur != q.cur or p.next != q.next or p.trans != q.trans) return false;
+        if (@as(u32, @bitCast(p.elapsed)) != @as(u32, @bitCast(q.elapsed)) or @as(u32, @bitCast(p.duration)) != @as(u32, @bitCast(q.duration))) return false;
+    }
+    return true;
+}
+
+pub fn poseHash(g: *const AnimGraph) u64 {
+    const x = &g.logic;
+    var h = std.hash.Wyhash.init(@intFromPtr(g.rt.binding));
+    h.update(std.mem.asBytes(&x.phase));
+    h.update(std.mem.asBytes(&x.params));
+    for (x.machines) |m| {
+        h.update(&.{ m.cur, m.next, m.trans });
+        h.update(std.mem.asBytes(&m.elapsed));
+        h.update(std.mem.asBytes(&m.duration));
+    }
+    return h.final();
 }
 
 /// Moves the events that graphs fired into `list` through `push`, in query order, and clears them.

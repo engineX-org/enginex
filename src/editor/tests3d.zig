@@ -15,6 +15,7 @@ const r3d_comps = @import("../r3d/components.zig");
 const r3d_render = @import("../r3d/render.zig");
 const r3d_assets = @import("../r3d/assets.zig");
 const host_mod = @import("host.zig");
+const fields_mod = @import("fields.zig");
 const doc_mod = @import("doc.zig");
 const state = @import("state.zig");
 const ig = @import("ig.zig");
@@ -1768,4 +1769,19 @@ test "editor: one undo after a prefab tab's save undoes the edit before it, and 
     h.settle();
     try std.testing.expectEqual(@as(u32, 0), h.sid("Entity"));
     try std.testing.expect(h.sid("lamp") != 0);
+}
+
+test "editor: the Inspector lists the animation level of detail fields of an Animator and not its state" {
+    const reg = scene.Registry.init(.{r3d_comps.Animator});
+    const fd = reg.entries[reg.find("Animator").?].fields;
+    var a: r3d_comps.Animator = .{};
+    var seen_bias = false;
+    var seen_pin = false;
+    for (fd.fields) |*x| {
+        if (!fields_mod.shown(&fd, std.mem.asBytes(&a), x)) continue;
+        if (std.mem.eql(u8, x.name, "lod_bias")) seen_bias = true;
+        if (std.mem.eql(u8, x.name, "lod_pin")) seen_pin = true;
+        try std.testing.expect(!std.mem.eql(u8, x.name, "lod"));
+    }
+    try std.testing.expect(seen_bias and seen_pin);
 }

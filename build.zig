@@ -524,6 +524,19 @@ pub fn build(b: *std.Build) !void {
         test_hero3d_animgraph.dependOn(&r.step);
     }
 
+    const test_hero3d_animlod = b.step("test-hero3d-animlod", "Headless check of the animation level of detail on a crowd of the hero");
+    {
+        const r = b.addRunArtifact(hero3d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--headless", "--animlod-check" });
+        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_step.dependOn(&r.step);
+        test_hero3d.dependOn(&r.step);
+        test_hero3d_animlod.dependOn(&r.step);
+    }
+
     // anim3d (examples/anim3d): a rigged character driven by an animation graph.
     //   zig build anim3d -- [--shot=/abs/file.png] [--shot-tick=<n>] [--demo] [--editor]
     const anim3d = addExample(b, examples.anim3d, target, optimize, .{});
@@ -1123,10 +1136,17 @@ pub fn build(b: *std.Build) !void {
         .{ .seed = "1", .ticks = "1500", .hash = "0x6b55618dbef1825c", .state = "0x3040bf9e75abf61c" },
         .{ .seed = "7", .ticks = "1500", .hash = "0x8b36d04b361fef18", .state = "0x04baf698e0015825" },
     }) |pin| {
-        for ([_]bool{ false, true }) |pinned| {
+        for ([_]struct { pinned: bool, extra: []const []const u8 }{
+            .{ .pinned = false, .extra = &.{} },
+            .{ .pinned = true, .extra = &.{"--anim-lod-off"} },
+            .{ .pinned = true, .extra = &.{} },
+            .{ .pinned = true, .extra = &.{"--anim-budget=2"} },
+        }) |mode| {
+            const pinned = mode.pinned;
             const r = b.addRunArtifact(hero3d.exe);
             r.setCwd(b.path("."));
             r.addArgs(&.{ "--headless", "--autopilot-check", b.fmt("--seed={s}", .{pin.seed}), b.fmt("--ticks={s}", .{pin.ticks}) });
+            r.addArgs(mode.extra);
             if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
             if (pinned) r.addArgs(&.{ b.fmt("--expect-hash={s}", .{pin.hash}), b.fmt("--expect-state={s}", .{pin.state}) });
             r.has_side_effects = true;
