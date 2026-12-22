@@ -122,7 +122,7 @@ pub const Stats = struct {
 };
 
 pub const Tuning = struct {
-    wolf_nav: bool = false,
+    wolf_nav: bool = true,
 };
 
 pub const scene_types = r3d.components.scene_components ++ .{ tr.ChildOf, p3.Body3D, p3.CharacterState3D, Collider, ModelCollider, Hero, Wolf, Crystal } ++ e.nav.components ++ e.anim.components;
@@ -538,7 +538,7 @@ pub const Options = struct {
     scene_text: ?[:0]const u8 = null,
     /// The editor builds the scene from any text, so a scene without the hero or the cameras loads.
     editor: bool = false,
-    wolf_nav: bool = false,
+    wolf_nav: bool = true,
 };
 
 /// The registry outlives every `Sim`: the editor keeps a pointer to it across scene rebuilds.
