@@ -27,6 +27,7 @@ rules=(
     'threads-zero|\.threads = 0\b|leave the worker count to the engine'
     'getenv|std\.c\.getenv|\bgetenv\(|take a runner flag, not an environment variable'
     'deferred-font|\bfont_ready\b|\btext\.finish\(|call text.loadFont in init: the atlas uploads itself before the first draw'
+    'audio-slot|\b(audio|e\.audio)\.(streamStart|streamStop|streamPlaying|streamSetDb)\(|\b(audio|e\.audio)\.(stop|setVolumeDb|fadeTo|fadeOut|isPlaying)\([0-9]|keep the Handle that audio.play or audio.stream returns, not a slot number'
     'manual-draw|\b(sprite2d|particles2d|skel2d)\.draw\(|\brender3d\.beginFrame\(|install the module: its render hook draws'
 )
 

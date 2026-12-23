@@ -31,6 +31,7 @@ const build_options = @import("build_options");
 const app = @import("app.zig");
 const loop = @import("loop.zig");
 const gfx = @import("gfx.zig");
+const audio = @import("audio.zig");
 const fileio = @import("fileio.zig");
 const ecs = @import("ecs/ecs.zig");
 const scene = @import("scene/scene.zig");
@@ -367,6 +368,7 @@ fn Runner(comptime G: type) type {
             r.prefabs = scene.Prefabs.init(r.gpa, &r.registry, r.ctx.source);
             errdefer r.prefabs.deinit();
             r.diag.reset();
+            audio.install(&r.world);
             if (@hasDecl(G, "install")) tryCall(G.install, .{&r.ctx}) catch |err| {
                 r.diag.print("{s}: install failed: {s}", .{ r.opts.name, @errorName(err) });
                 return err;

@@ -6,6 +6,7 @@
             .name = "mine",
             .components = .{
                 .Transform2D = .{},
+                .AudioSource = .{ .asset = "audio/music/amb_mine.mp3", .volume_db = -80, .loop = true, .play_on_start = false, .bus = .ambience },
             },
         },
         .{

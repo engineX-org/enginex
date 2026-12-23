@@ -377,6 +377,7 @@ pub fn scanAssets(ed: *Editor) void {
     ed.doc.listDataFiles(&ed.style_files);
     ed.textures_scanned = false;
     ed.panoramas_scanned = false;
+    ed.sounds_scanned = false;
 }
 
 /// Lists the panorama images below the asset root, once, for the sky picker.
@@ -387,6 +388,20 @@ pub fn scanPanoramas(ed: *Editor) void {
     ed.panoramas.clearRetainingCapacity();
     for ([_][]const u8{ ".hdr", ".png", ".jpg" }) |ext| {
         fileio.listFiles(ed.gpa, fileio.assetRoot(), ext, &ed.panoramas) catch {
+            console.warn("cannot list {s}", .{fileio.assetRoot()});
+            return;
+        };
+    }
+}
+
+/// Lists the sound files below the asset root, once, for the picker of `AudioSource`.
+pub fn scanSounds(ed: *Editor) void {
+    if (ed.sounds_scanned) return;
+    ed.sounds_scanned = true;
+    for (ed.sounds.items) |s| ed.gpa.free(s);
+    ed.sounds.clearRetainingCapacity();
+    for ([_][]const u8{ ".wav", ".mp3" }) |ext| {
+        fileio.listFiles(ed.gpa, fileio.assetRoot(), ext, &ed.sounds) catch {
             console.warn("cannot list {s}", .{fileio.assetRoot()});
             return;
         };

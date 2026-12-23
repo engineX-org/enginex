@@ -18,6 +18,7 @@ const mesh2d = @import("../mesh2d.zig");
 const particles2d = @import("../particles2d.zig");
 const skel2d = @import("../skel2d.zig");
 const anim = @import("../anim/anim.zig");
+const audio = @import("../audio.zig");
 const nav2d = @import("../nav2d/nav2d.zig");
 const steering = @import("../steering/steering.zig");
 const render3d = if (profile.has3d) @import("../render3d/render3d.zig") else struct {};
@@ -29,7 +30,7 @@ pub const builtin_components = if (profile.has3d) three_d ++ shared else shared;
 
 const shared = transform.components ++ camera2d.components ++ physics2d.components ++ sprite2d.components ++
     lights2d.components ++ mesh2d.components ++ particles2d.components ++ skel2d.components ++
-    anim.components ++ nav2d.components ++ steering.components;
+    anim.components ++ nav2d.components ++ steering.components ++ audio.components;
 
 const three_d = if (profile.has3d) render3d.components ++ physics3d.components ++ nav3d.components else .{};
 
@@ -57,6 +58,7 @@ const shared_groups = [_]Group{
     .{ .module = "anim", .names = namesOf(anim.components) },
     .{ .module = "nav2d", .names = namesOf(nav2d.components) },
     .{ .module = "steering", .names = namesOf(steering.components) },
+    .{ .module = "audio", .names = namesOf(audio.components) },
 };
 
 const three_d_groups = [_]Group{
