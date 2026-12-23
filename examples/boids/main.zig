@@ -69,7 +69,6 @@ const Game = struct {
         map.bind(.reset, &.{ .{ .key = .R }, .{ .button = .y } });
         map.bind(.quit, &.{.{ .key = .ESCAPE }});
         font = .{ .font = text.loadFont("fonts/Cormorant.ttf") };
-        text.finish();
     }
 
     pub fn deinit(_: *Game) void {

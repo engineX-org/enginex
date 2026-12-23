@@ -338,19 +338,9 @@ fn readControls() void {
     prev_mouse_attack = mouse_attack;
 }
 
-/// The HUD font is baked a few ticks in, once the first real frame is on screen (about 100 ms of work). ASCII is all the HUD says.
-fn loadFont() void {
-    font = .{ .font = text.loadFontUpTo("fonts/Cormorant.ttf", 126) };
-    text.finish();
-    font_ready = true;
-}
-
-var font_ready = false;
-
 fn tickGame(dt: f32) void {
     tick_count += 1;
     if (in_editor and !sim.playable()) return;
-    if (!font_ready and tick_count == 4) loadFont();
     map.update();
     if (map.justPressed(.quit)) e.app.requestQuit(0);
     if (map.justPressed(.cam)) sim.setFirstPerson(!sim.firstPerson());
@@ -426,7 +416,7 @@ fn renderGame(alpha: f32) void {
         prof.counter("render3d.occlusion_culled", s.occlusion_culled);
         prof.counter("render3d.occluder_triangles", s.occluder_triangles);
     }
-    if (!gfx.headless and font_ready) drawHud(gfx.layer("hud"));
+    if (!gfx.headless) drawHud(gfx.layer("hud"));
     if (frames == 1) {
         setAntialiasing(opt_msaa, opt_fxaa);
         applyEffectFlags();
@@ -1643,6 +1633,7 @@ const Game = struct {
     pub fn init(_: *Game, ctx: *e.app.Ctx, f: Flags) !void {
         const headless = ctx.flags.headless;
         useAssets(ctx);
+        font = .{ .font = text.loadFontUpTo("fonts/Cormorant.ttf", 126) };
         applyAnimLod(f);
         selftest = f.selftest;
         if (selftest and !headless) {

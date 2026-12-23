@@ -25,7 +25,7 @@ pub const Game = struct {
     pub const components = .{Mover};
 
     map: e.input.ActionMap(Act) = .{},
-    font: ?text.FontVar = null,
+    font: text.FontVar,
 
     pub fn install(ctx: *e.app.Ctx) void {
         e.transform.install2D(ctx.world);
@@ -34,12 +34,8 @@ pub const Game = struct {
         e.sprite2d.install(ctx.world);
     }
 
-    pub fn init(g: *Game, ctx: *e.app.Ctx) !void {
-        g.* = .{};
-        if (ctx.mode != .headless) {
-            g.font = .{ .font = text.loadFont("fonts/Cinzel.ttf") };
-            text.finish();
-        }
+    pub fn init(g: *Game, _: *e.app.Ctx) !void {
+        g.* = .{ .font = .{ .font = text.loadFont("fonts/Cinzel.ttf") } };
         g.map.bind(.left, &.{ .{ .key = .LEFT }, .{ .key = .A }, .{ .axis = .{ .axis = .left_x, .dir = -1 } } });
         g.map.bind(.right, &.{ .{ .key = .RIGHT }, .{ .key = .D }, .{ .axis = .{ .axis = .left_x, .dir = 1 } } });
         g.map.bind(.up, &.{ .{ .key = .UP }, .{ .key = .W }, .{ .axis = .{ .axis = .left_y, .dir = -1 } } });
@@ -59,8 +55,7 @@ pub const Game = struct {
     }
 
     pub fn render(g: *Game, _: *e.app.Ctx, _: f32) void {
-        const font = if (g.font) |*f| f else return;
-        const style: text.Style = .{ .font = font, .size = 24, .color = m.Color.hex("d8d3c4"), .outline_size = 4, .outline_color = m.Color.rgba(0, 0, 0, 0.8) };
+        const style: text.Style = .{ .font = &g.font, .size = 24, .color = m.Color.hex("d8d3c4"), .outline_size = 4, .outline_color = m.Color.rgba(0, 0, 0, 0.8) };
         _ = text.drawLine(e.gfx.layer("hud"), style, m.v2(20, 16), "Arrow keys or WASD move the crate", null);
     }
 };

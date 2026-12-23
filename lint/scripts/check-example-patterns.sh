@@ -26,6 +26,7 @@ rules=(
     'scene-order|\bOrdered\(|\bkeyAt\(|sort what you draw with e.sprite2d.DrawList and orderKey, the order Sprite2D draws in'
     'threads-zero|\.threads = 0\b|leave the worker count to the engine'
     'getenv|std\.c\.getenv|\bgetenv\(|take a runner flag, not an environment variable'
+    'deferred-font|\bfont_ready\b|\btext\.finish\(|call text.loadFont in init: the atlas uploads itself before the first draw'
     'manual-draw|\b(sprite2d|particles2d|skel2d)\.draw\(|\brender3d\.beginFrame\(|install the module: its render hook draws'
 )
 

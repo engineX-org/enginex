@@ -26,8 +26,7 @@ pub const Game = struct {
     pub const components = .{Mover};
 
     map: e.input.ActionMap(Act) = .{},
-    font: ?text.FontVar = null,
-    ticks: u32 = 0,
+    font: text.FontVar,
 
     pub fn install(ctx: *e.app.Ctx) void {
         e.transform.install3D(ctx.world);
@@ -36,7 +35,7 @@ pub const Game = struct {
     }
 
     pub fn init(g: *Game, _: *e.app.Ctx) !void {
-        g.* = .{};
+        g.* = .{ .font = .{ .font = text.loadFontUpTo("fonts/Cinzel.ttf", 126) } };
         g.map.bind(.left, &.{ .{ .key = .LEFT }, .{ .key = .A }, .{ .axis = .{ .axis = .left_x, .dir = -1 } } });
         g.map.bind(.right, &.{ .{ .key = .RIGHT }, .{ .key = .D }, .{ .axis = .{ .axis = .left_x, .dir = 1 } } });
         g.map.bind(.forward, &.{ .{ .key = .UP }, .{ .key = .W }, .{ .axis = .{ .axis = .left_y, .dir = -1 } } });
@@ -55,19 +54,13 @@ pub const Game = struct {
     }
 
     pub fn tick(g: *Game, ctx: *e.app.Ctx, dt: f32) void {
-        g.ticks += 1;
-        if (g.font == null and g.ticks == 4 and ctx.mode != .headless) {
-            g.font = .{ .font = text.loadFontUpTo("fonts/Cinzel.ttf", 126) };
-            text.finish();
-        }
         g.map.update();
         if (g.map.justPressed(.quit)) ctx.quit(0);
         push(ctx.world, dt, .{ .x = g.map.axis(.left, .right), .z = g.map.axis(.forward, .back) });
     }
 
     pub fn render(g: *Game, _: *e.app.Ctx, _: f32) void {
-        const font = if (g.font) |*f| f else return;
-        const style: text.Style = .{ .font = font, .size = 24, .color = m.Color.hex("d8d3c4"), .outline_size = 4, .outline_color = m.Color.rgba(0, 0, 0, 0.8) };
+        const style: text.Style = .{ .font = &g.font, .size = 24, .color = m.Color.hex("d8d3c4"), .outline_size = 4, .outline_color = m.Color.rgba(0, 0, 0, 0.8) };
         _ = text.drawLine(e.gfx.layer("hud"), style, m.v2(20, 16), "Arrow keys or WASD move the cube", null);
     }
 };

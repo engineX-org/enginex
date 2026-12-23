@@ -1,9 +1,9 @@
 //! Checks that a screenshot of a generated game shows what its scene holds.
 //!
-//!   pixel-probe 2d <shot.png>    the lit crate of the 2D template: brown, bright against a black world, and
-//!                                lighter on the side that faces the lamp
-//!   pixel-probe 3d <shot.png>    the cube of the 3D template: a near white block above the lit floor and
-//!                                under a sky that is bluer than the floor
+//!   pixel-probe 2d <shot.png>    the hint text in the top left corner, and the lit crate of the 2D template:
+//!                                brown, bright against a black world, and lighter on the side that faces the lamp
+//!   pixel-probe 3d <shot.png>    the hint text, and the cube of the 3D template: a near white block above the
+//!                                lit floor and under a sky that is bluer than the floor
 //!   pixel-probe stats <shot.png> prints the measures and exits 0
 //!
 //! Exits 0 when the picture is right, 1 when not and 2 when the file cannot be read or the command line is wrong.
@@ -81,6 +81,18 @@ fn expect(ok: bool, comptime what: []const u8, args: anytype) void {
     if (!ok) failed = true;
 }
 
+fn inkish(im: Image, x: usize, y: usize) bool {
+    const p = im.at(x, y);
+    return p[0] >= 180 and p[0] >= p[2] + 10;
+}
+
+fn checkText(im: Image) void {
+    const line = region(im, 0.02, 0.03, 0.45, 0.12);
+    const ink = sum(im, line, inkish);
+    say("pixel-probe: text {d} ink pixels\n", .{ink.n});
+    expect(ink.n >= 150, "the hint text shows on the first frame: {d} ink pixels", .{ink.n});
+}
+
 fn check2d(im: Image, print_only: bool) void {
     const world = region(im, 0, 0.2, 1, 1);
     const bright = sum(im, world, lit);
@@ -89,6 +101,7 @@ fn check2d(im: Image, print_only: bool) void {
     const crate_b = mean(bright.b, bright.n);
     say("pixel-probe: crate {d} lit pixels of {d} (red {d:.0}, blue {d:.0})\n", .{ bright.n, area, crate_r, crate_b });
     if (print_only) return;
+    checkText(im);
     expect(bright.n > area / 200 and bright.n < area / 6, "the crate shows: {d} lit pixels of {d}", .{ bright.n, area });
     expect(crate_r > crate_b * 1.3, "the crate is brown: red {d:.0}, blue {d:.0}", .{ crate_r, crate_b });
     var lo_x: usize = im.w;
@@ -128,6 +141,7 @@ fn check3d(im: Image, print_only: bool) void {
     const floor_blue = mean(floor.b, floor.n) - mean(floor.r, floor.n);
     say("pixel-probe: cube {d} white pixels of {d}; sky blue minus red {d:.1}, floor {d:.1}\n", .{ white.n, area, sky_blue, floor_blue });
     if (print_only) return;
+    checkText(im);
     expect(white.n * 100 >= area * 40, "the cube shows in the middle: {d} white pixels of {d}", .{ white.n, area });
     expect(sky_blue > 8 and sky_blue > floor_blue + 10, "the sky is bluer than the floor: {d:.1} against {d:.1}", .{ sky_blue, floor_blue });
 }
@@ -153,6 +167,8 @@ pub fn main(init: std.process.Init) u8 {
     } else if (std.mem.eql(u8, args[1], "stats")) {
         check2d(im, true);
         check3d(im, true);
+        const ink = sum(im, region(im, 0.02, 0.03, 0.45, 0.12), inkish);
+        say("pixel-probe: text {d} ink pixels\n", .{ink.n});
     } else {
         say("usage: pixel-probe 2d|3d|stats <shot.png>\n", .{});
         return 2;

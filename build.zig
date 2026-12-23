@@ -1557,14 +1557,14 @@ pub fn build(b: *std.Build) !void {
         runner_check.has_side_effects = true;
         runner_check.step.dependOn(last);
         last = &runner_check.step;
-        const shot = b.addSystemCommand(&.{ b.fmt("./zig-out/bin/{s}", .{name}), "--lockstep", "--offscreen", "--shots=shots", "--shot-frames=3", "--res=640x360", "--scale=1" });
+        const shot = b.addSystemCommand(&.{ b.fmt("./zig-out/bin/{s}", .{name}), "--lockstep", "--offscreen", "--shots=shots", "--shot-frames=1", "--res=640x360", "--scale=1" });
         shot.setCwd(dir);
         shot.has_side_effects = true;
         shot.expectExitCode(0);
         shot.step.dependOn(last);
         last = &shot.step;
         const probe = b.addRunArtifact(pixel_probe);
-        probe.addArgs(&.{ dim, "shots/frame_00003.png" });
+        probe.addArgs(&.{ dim, "shots/frame_00001.png" });
         probe.setCwd(dir);
         probe.has_side_effects = true;
         probe.expectExitCode(0);

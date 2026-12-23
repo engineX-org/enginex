@@ -59,13 +59,15 @@ pub var atlas: gfx.Texture = .{};
 var pen_x: c_int = 1;
 var pen_y: c_int = 1;
 var row_h: c_int = 0;
-var ready = false;
-/// Fonts live for the whole process. The atlas uploads once, so a font loaded a second time
-/// (for example after a scene reload) must reuse its glyphs, not bake new ones.
+var dirty = false;
+/// Fonts live for the whole process. A font loaded a second time (for example after a scene reload)
+/// reuses its glyphs, not bakes new ones.
 var fonts: std.StringHashMapUnmanaged(*Font) = .empty;
 
 const extra_cps = [_]u21{ 0x2014, 0x2013, 0x2039, 0x203A, 0x2026, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022 };
 
+/// Bakes a font's glyphs. Works at any time, `init` included: the atlas reaches the GPU by itself
+/// before the first line that draws.
 pub fn loadFont(rel: []const u8) *Font {
     return loadFontUpTo(rel, 255);
 }
@@ -100,6 +102,7 @@ pub fn loadFontUpTo(rel: []const u8, last: u21) *Font {
         bake(f, cp);
     }
     if (last >= 255) for (extra_cps) |e| bake(f, e);
+    dirty = true;
     return f;
 }
 
@@ -139,11 +142,10 @@ fn bake(f: *Font, cp: u21) void {
     f.glyphs.put(alloc, cp, g) catch @panic("oom");
 }
 
-/// Upload the atlas once all fonts are loaded.
-pub fn finish() void {
-    if (gfx.headless or ready) return;
+fn upload() void {
+    if (atlas.img.id != 0) gfx.destroyTexture(&atlas);
     atlas = gfx.textureFromPixels(ATLAS, ATLAS, atlas_px, .R8);
-    ready = true;
+    dirty = false;
 }
 
 fn glyphOf(f: *const Font, cp: u21) ?Glyph {
@@ -175,7 +177,8 @@ pub fn measure(fv: *const FontVar, size: f32, s: []const u8) f32 {
 /// Draws one line with its box top-left at `pos` (line box: ascent + descent).
 /// `max_chars` limits the drawn codepoints (typewriter); returns the pen advance.
 pub fn drawLine(cv: *gfx.Canvas, st: Style, pos: Vec2, s: []const u8, max_chars: ?usize) f32 {
-    if (gfx.headless or !ready) return 0;
+    if (gfx.headless or atlas_px.len == 0) return 0;
+    if (dirty) upload();
     const pass_count: usize = 3;
     var w: f32 = 0;
     for (0..pass_count) |pass| {
