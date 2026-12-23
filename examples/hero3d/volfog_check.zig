@@ -12,8 +12,8 @@
 //! - Fog volume: a lamp inside a fog volume lights the air around it; without the lamp the volume is dark.
 //! - Temporal: the sun is turned so that the edge of the wall's shadow slants across the view rays. Where a
 //!   ray crosses that edge, the jitter of the sample positions moves the edge along the ray and makes the
-//!   picture noisy; with reprojection on, the pictures of a still camera change less from one frame to the
-//!   next than without it.
+//!   picture noisy. Without reprojection the samples stay put and a still camera's pictures are identical; with
+//!   it a frame holds less noise and the wall's shadowed air stays at its level, steady.
 //! - Cuts: after a change of the fog, the next frame still shows most of the old fog (the history), unless
 //!   the camera cut or the game reset the history.
 const std = @import("std");
@@ -44,22 +44,25 @@ const reset_png = dir ++ "volfog_reset.png";
 const frames_n = 8;
 const t_shafts = 60;
 const t_noise = t_shafts + 220;
+const t_pan = t_noise + 70;
 const t_lamp = t_noise + 100;
 const t_hist = t_lamp + 261;
 
 const noise_yaw = 0.5;
+const pan_step = 0.02;
 
 /// Fog density that leaves the volume in place but with next to nothing in it.
 const thin = 0.0005;
 const thick = 0.03;
 
-/// The file of frame `i` of the series with the history (`on`) or without it.
-fn framePng(on: bool, i: usize) [:0]const u8 {
+const Series = enum { off, on, pan };
+
+fn framePng(series: Series, i: usize) [:0]const u8 {
     const S = struct {
-        var bufs: [2][frames_n][64:0]u8 = undefined;
+        var bufs: [3][frames_n][64:0]u8 = undefined;
     };
-    const buf = &S.bufs[@intFromBool(on)][i];
-    const text = std.fmt.bufPrint(buf, dir ++ "volfog_t_{s}_{d}.png", .{ if (on) "on" else "off", i }) catch unreachable;
+    const buf = &S.bufs[@backingInt(series)][i];
+    const text = std.fmt.bufPrint(buf, dir ++ "volfog_t_{s}_{d}.png", .{ @tagName(series), i }) catch unreachable;
     buf[text.len] = 0;
     return buf[0..text.len :0];
 }
@@ -107,11 +110,16 @@ pub const Check = struct {
             t_shafts + 101 => place(sim, "wall", Vec3.v(-20, -5, -4)),
             t_shafts + 110 => self.turnSun(sim, true),
             // Noise of a still camera, with the history and without it.
-            t_noise...t_noise + frames_n - 1 => gfx.requestScreenshot(framePng(true, k - t_noise)),
+            t_noise...t_noise + frames_n - 1 => gfx.requestScreenshot(framePng(.on, k - t_noise)),
             t_noise + frames_n => setTemporal(sim, false),
-            t_noise + 40...t_noise + 40 + frames_n - 1 => gfx.requestScreenshot(framePng(false, k - t_noise - 40)),
-            t_noise + 40 + frames_n => {
-                setTemporal(sim, true);
+            t_noise + 40...t_noise + 40 + frames_n - 1 => gfx.requestScreenshot(framePng(.off, k - t_noise - 40)),
+            t_noise + 40 + frames_n => setTemporal(sim, true),
+            t_pan...t_pan + frames_n - 1 => {
+                gfx.requestScreenshot(framePng(.pan, k - t_pan));
+                moveFocus(sim, pan_step * @as(f32, @floatFromInt(k - t_pan + 1)));
+            },
+            t_pan + frames_n => {
+                moveFocus(sim, 0);
                 self.turnSun(sim, false);
             },
             // A lamp in a fog volume, with nothing else in the air.
@@ -227,26 +235,17 @@ pub const Check = struct {
         if (dark_lamp > 0.25 * near_lamp) self.fail("the fog volume is {d:.1} levels without the lamp, wanted less than 0.25 of {d:.1}", .{ dark_lamp, near_lamp });
 
         const roi = Roi{ .x0 = on.w / 2, .x1 = on.w * 3 / 4, .y0 = on.h / 4, .y1 = on.h * 3 / 4 };
-        var with_hist: f32 = 0;
-        var without: f32 = 0;
-        var i: usize = 0;
-        while (i + 1 < frames_n) : (i += 1) {
-            const a = gfx.readImageFile(framePng(true, i)) orelse return self.unreadable();
-            defer a.deinit();
-            const b = gfx.readImageFile(framePng(true, i + 1)) orelse return self.unreadable();
-            defer b.deinit();
-            with_hist += meanAbsIn(a, b, roi);
-            const c = gfx.readImageFile(framePng(false, i)) orelse return self.unreadable();
-            defer c.deinit();
-            const d = gfx.readImageFile(framePng(false, i + 1)) orelse return self.unreadable();
-            defer d.deinit();
-            without += meanAbsIn(c, d, roi);
-        }
-        with_hist /= frames_n - 1;
-        without /= frames_n - 1;
-        std.debug.print("hero3d: volfog check: temporal: change from one frame to the next of a still camera {d:.3} levels with reprojection, {d:.3} without\n", .{ with_hist, without });
-        if (without < 0.05) self.fail("without reprojection the still pictures change by only {d:.3} levels: nothing to remove", .{without});
-        if (with_hist > 0.6 * without) self.fail("reprojection leaves {d:.3} levels of frame to frame change against {d:.3} without it, wanted under 0.6", .{ with_hist, without });
+        const still_on = self.seriesStats(.on, roi) orelse return self.unreadable();
+        const still_off = self.seriesStats(.off, roi) orelse return self.unreadable();
+        const panning = self.seriesStats(.pan, roi) orelse return self.unreadable();
+        std.debug.print("hero3d: volfog check: temporal: still camera, frame to frame change in the fog: {d:.3} levels with reprojection, {d:.3} without; largest 16 x 16 block step {d:.3} with, {d:.3} without; panning with reprojection: change {d:.3}, block step {d:.3}\n", .{ still_on.change, still_off.change, still_on.block, still_off.block, panning.change, panning.block });
+        std.debug.print("hero3d: volfog check: shadowed air: level {d:.4} with reprojection, {d:.4} without; frame to frame change {d:.4} with, {d:.4} without\n", .{ still_on.shade_level, still_off.shade_level, still_on.shade_change, still_off.shade_change });
+        std.debug.print("hero3d: volfog check: temporal: noise of a frame (its distance from its 3 x 3 mean) {d:.3} levels with reprojection, {d:.3} without\n", .{ still_on.noise, still_off.noise });
+        if (still_off.change != 0 or still_off.block != 0) self.fail("without reprojection a still camera's fog changes from frame to frame ({d:.3} levels, block step {d:.3}): the samples move", .{ still_off.change, still_off.block });
+        if (still_on.noise > 0.8 * still_off.noise) self.fail("reprojection leaves {d:.3} levels of noise in a frame against {d:.3} without it, wanted under 0.8", .{ still_on.noise, still_off.noise });
+        if (still_on.block > 0.5) self.fail("with reprojection a 16 x 16 block of a still camera steps by {d:.3} levels between frames, wanted under 0.5", .{still_on.block});
+        if (still_on.shade_change != 0) self.fail("with reprojection the air in the wall's shadow changes by {d:.4} levels from frame to frame, wanted 0", .{still_on.shade_change});
+        if (@abs(still_on.shade_level - still_off.shade_level) > 1) self.fail("with reprojection the air in the wall's shadow is {d:.3} levels against {d:.3} without it, wanted within 1", .{ still_on.shade_level, still_off.shade_level });
 
         // The history: one frame after the fog thinned out, most of the old picture is still there; after a
         // camera cut or a reset it is gone.
@@ -262,6 +261,32 @@ pub const Check = struct {
 
         if (!self.failed) std.debug.print("hero3d: volfog check ok\n", .{});
         return if (self.failed) 1 else 0;
+    }
+
+    const SeriesStats = struct { change: f32, block: f32, noise: f32, shade_change: f32, shade_level: f32 };
+
+    fn seriesStats(self: *Check, series: Series, roi: Roi) ?SeriesStats {
+        _ = self;
+        var st = SeriesStats{ .change = 0, .block = 0, .noise = 0, .shade_change = 0, .shade_level = 0 };
+        const shade = Roi{ .x0 = 100, .x1 = 700, .y0 = 150, .y1 = 800 };
+        var i: usize = 0;
+        while (i < frames_n) : (i += 1) {
+            const a = gfx.readImageFile(framePng(series, i)) orelse return null;
+            defer a.deinit();
+            st.noise += noiseIn(a, roi);
+            st.shade_level += meanLevelIn(a, shade);
+            if (i + 1 == frames_n) break;
+            const b = gfx.readImageFile(framePng(series, i + 1)) orelse return null;
+            defer b.deinit();
+            st.change += meanAbsIn(a, b, roi);
+            st.shade_change += meanAbsIn(a, b, shade);
+            st.block = @max(st.block, blockStep(a, b));
+        }
+        st.change /= frames_n - 1;
+        st.noise /= frames_n;
+        st.shade_level /= frames_n;
+        st.shade_change /= frames_n - 1;
+        return st;
     }
 
     fn unreadable(self: *Check) u8 {
@@ -283,6 +308,11 @@ fn setEnv(sim: *game.Sim, volumetric: bool, analytic: bool, density: f32) void {
     if (gfx.stageEnabled(.volumetric_fog) != volumetric) gfx.setStage(.volumetric_fog, volumetric) catch {};
     env.fog = analytic;
     env.volumetric_fog_density = density;
+}
+
+fn moveFocus(sim: *game.Sim, x: f32) void {
+    const ent = game.byName(&sim.world, "focus") orelse return;
+    sim.world.get(tr.Transform3D, ent).?.pos = Vec3.v(x, 2, 0);
 }
 
 fn setTemporal(sim: *game.Sim, on: bool) void {
@@ -339,6 +369,53 @@ fn luma(img: gfx.Rgba, at: [2]i32) f32 {
 /// The mean absolute difference of two whole images, in levels.
 fn meanAbs(a: gfx.Rgba, b: gfx.Rgba) f32 {
     return meanAbsIn(a, b, .{ .x0 = 0, .x1 = a.w, .y0 = 0, .y1 = a.h });
+}
+
+fn blockStep(a: gfx.Rgba, b: gfx.Rgba) f32 {
+    var worst: f32 = 0;
+    var by: usize = 0;
+    while (by + 16 <= a.h) : (by += 16) {
+        var bx: usize = 0;
+        while (bx + 16 <= a.w) : (bx += 16) {
+            var sum: f32 = 0;
+            for (0..16) |y| for (0..16) |x| {
+                const o = ((by + y) * a.w + bx + x) * 4;
+                for (0..3) |c| sum += @abs(@as(f32, @floatFromInt(a.px[o + c])) - @as(f32, @floatFromInt(b.px[o + c])));
+            };
+            worst = @max(worst, sum / (256 * 3));
+        }
+    }
+    return worst;
+}
+
+fn meanLevelIn(a: gfx.Rgba, r: Roi) f32 {
+    var sum: f64 = 0;
+    var y = r.y0;
+    while (y < r.y1) : (y += 1) {
+        var x = r.x0;
+        while (x < r.x1) : (x += 1) {
+            for (0..3) |ch| sum += @floatFromInt(a.px[(y * a.w + x) * 4 + ch]);
+        }
+    }
+    return @floatCast(sum / @as(f64, @floatFromInt((r.x1 - r.x0) * (r.y1 - r.y0) * 3)));
+}
+
+fn noiseIn(a: gfx.Rgba, r: Roi) f32 {
+    var sum: f64 = 0;
+    var y = r.y0 + 1;
+    while (y + 1 < r.y1) : (y += 1) {
+        var x = r.x0 + 1;
+        while (x + 1 < r.x1) : (x += 1) {
+            for (0..3) |ch| {
+                var mean: f64 = 0;
+                for (0..3) |dy| for (0..3) |dx| {
+                    mean += @floatFromInt(a.px[((y + dy - 1) * a.w + x + dx - 1) * 4 + ch]);
+                };
+                sum += @abs(@as(f64, @floatFromInt(a.px[(y * a.w + x) * 4 + ch])) - mean / 9);
+            }
+        }
+    }
+    return @floatCast(sum / @as(f64, @floatFromInt((r.x1 - r.x0 - 2) * (r.y1 - r.y0 - 2) * 3)));
 }
 
 fn meanAbsIn(a: gfx.Rgba, b: gfx.Rgba, r: Roi) f32 {

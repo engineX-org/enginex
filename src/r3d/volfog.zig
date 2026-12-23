@@ -315,7 +315,8 @@ pub fn run(r: Run) bool {
     const p = r.params;
     p.view_inv = r.view_m.inverseAffine().m;
     p.prev_view = s.prev_view_m.m;
-    p.grid = .{ @floatFromInt(g.w), @floatFromInt(g.h), @floatFromInt(g.d), @mod(@as(f32, @floatFromInt(s.frame_no)) * 0.6180339887, 1.0) };
+    const jitter: f32 = if (e.volumetric_fog_temporal_reprojection) @mod(@as(f32, @floatFromInt(s.frame_no)) * 0.6180339887, 1.0) else 0;
+    p.grid = .{ @floatFromInt(g.w), @floatFromInt(g.h), @floatFromInt(g.d), jitter };
     p.geom = geom;
     p.atlas = .{ @floatFromInt(g.columns()), @floatFromInt(g.rows()), 0, 0 };
     p.prev_geom = s.prev_geom;
