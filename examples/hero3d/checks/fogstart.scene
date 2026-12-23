@@ -15,7 +15,7 @@
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 4, 9 } },
                 .Camera3D = .{ .fov_deg = 55, .far = 160, .priority = 1 },
-                .ThirdPersonOrbit = .{ .target = 3, .pivot_offset = .{ 0, 0, 0 }, .pitch = 0.5, .distance = 10, .collision_radius = 0.2 },
+                .ThirdPersonOrbit = .{ .target = 3, .pivot_offset = .{ 0, 0, 0 }, .pitch_deg = 28.64789, .distance = 10, .collision_radius = 0.2 },
             },
         },
         .{
@@ -38,7 +38,7 @@
             .id = 5,
             .name = "top camera",
             .components = .{
-                .Transform3D = .{ .pos = .{ 0, 10, 0 }, .rot = .{ -0.70710678, 0, 0, 0.70710678 } },
+                .Transform3D = .{ .pos = .{ 0, 10, 0 }, .rot_deg = .{ -90, 0, 0 } },
                 .Camera3D = .{ .fov_deg = 40, .far = 100.5, .priority = 3 },
             },
         },

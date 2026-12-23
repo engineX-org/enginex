@@ -58,7 +58,7 @@ const room_scene: [:0]const u8 =
     \\    .version = 1,
     \\    .entities = .{
     \\        .{ .id = 1, .name = "ground", .components = .{ .Transform3D = .{}, .Body3D = .{ .kind = .static }, .Collider3D = .{ .shape = .{ .box = .{ 20, 0.5, 20 } }, .offset = .{ 0, -0.5, 0 }, .layer = .world } } },
-    \\        .{ .id = 2, .name = "hero", .prefab = "prefabs/hero.scene", .components = .{ .Transform3D = .{ .pos = .{ 0, 0, -3 }, .rot = .{ 0, 1, 0, 0 } } } },
+    \\        .{ .id = 2, .name = "hero", .prefab = "prefabs/hero.scene", .components = .{ .Transform3D = .{ .pos = .{ 0, 0, -3 }, .rot_deg = .{ 0, 180, 0 } } } },
     \\        .{ .id = 3, .name = "wolf", .prefab = "prefabs/wolf.scene", .components = .{
     \\            .Transform3D = .{ .pos = .{ 0, 0, 3 } },
     \\            .Wolf = .{ .route = .{ .{ 0, 0, 3 }, .{ 0.5, 0, 3 }, .{ -0.5, 0, 3 } } },
@@ -71,7 +71,7 @@ const room_scene: [:0]const u8 =
     \\        .{ .id = 9, .name = "orbit camera", .components = .{
     \\            .Transform3D = .{ .pos = .{ 0, 3, 9 } },
     \\            .Camera3D = .{ .fov_deg = 55, .far = 160, .priority = 1 },
-    \\            .ThirdPersonOrbit = .{ .target = 2, .pivot_offset = .{ 0, 0.7, 0 }, .pitch = 0.32, .distance = 4.2, .collision_radius = 0.2 },
+    \\            .ThirdPersonOrbit = .{ .target = 2, .pivot_offset = .{ 0, 0.7, 0 }, .pitch_deg = 18.335, .distance = 4.2, .collision_radius = 0.2 },
     \\        } },
     \\        .{ .id = 10, .name = "first person camera", .components = .{
     \\            .Transform3D = .{ .pos = .{ 0, 1.6, 3 } },

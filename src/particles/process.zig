@@ -45,7 +45,7 @@ pub const Process = struct {
     /// The axis of the cone of initial velocities, in the emitter's space.
     direction: Vec3 = .{ .x = 1, .y = 0, .z = 0 },
     /// Half angle of the cone, in degrees: 180 is every direction.
-    spread: f32 = 45,
+    spread_deg: f32 = 45,
     /// 0 to 1: squashes the cone along one axis, towards a fan.
     flatness: f32 = 0,
     /// Metres per second along the cone.
@@ -79,11 +79,11 @@ pub const Process = struct {
     /// Radius of a particle for collisions, in metres.
     collision_radius: f32 = 0.01,
     /// Degrees of spin at birth, between the two.
-    angle_min: f32 = 0,
-    angle_max: f32 = 0,
+    angle_min_deg: f32 = 0,
+    angle_max_deg: f32 = 0,
     /// Degrees per second.
-    angular_velocity_min: f32 = 0,
-    angular_velocity_max: f32 = 0,
+    angular_velocity_min_deg: f32 = 0,
+    angular_velocity_max_deg: f32 = 0,
     /// Multiplies the size a particle draws with, picked per particle between the two.
     scale_min: f32 = 1,
     scale_max: f32 = 1,
@@ -95,7 +95,7 @@ pub const Process = struct {
     pub const scene_hints = .{
         .emission_extents = .{ .min = 0, .max = 1000, .step = 0.05 },
         .ring_inner_radius = .{ .min = 0, .max = 1000, .step = 0.05 },
-        .spread = .{ .min = 0, .max = 180, .step = 1 },
+        .spread_deg = .{ .min = 0, .max = 180, .step = 1 },
         .flatness = .{ .min = 0, .max = 1, .step = 0.01 },
         .collision_bounce = .{ .min = 0, .max = 1, .step = 0.01 },
         .collision_friction = .{ .min = 0, .max = 1, .step = 0.01 },
@@ -231,7 +231,7 @@ pub fn pack(proc: *const Process, cfg: Config, step: Step, colliders: []const Co
     p.cur = step.cur;
     const d = proc.direction.normalized();
     const dv = if (d.lengthSq() > 0.5) d else Vec3.up;
-    p.dir = .{ dv.x, dv.y, dv.z, rad(std.math.clamp(proc.spread, 0, 180)) };
+    p.dir = .{ dv.x, dv.y, dv.z, rad(std.math.clamp(proc.spread_deg, 0, 180)) };
     p.vel = .{ std.math.clamp(proc.flatness, 0, 1), proc.initial_velocity_min, proc.initial_velocity_max, if (cfg.planar) 1 else 0 };
     var g = [3]f32{ proc.gravity.x, proc.gravity.y, if (cfg.planar) 0 else proc.gravity.z };
     if (cfg.local_coords) {

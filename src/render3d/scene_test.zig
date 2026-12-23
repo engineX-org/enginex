@@ -31,7 +31,7 @@ const text =
     \\            .id = 1,
     \\            .name = "hero",
     \\            .components = .{
-    \\                .Transform3D = .{ .pos = .{ 1, 0, -3 }, .rot = .{ 0, 0.7071068, 0, 0.7071068 } },
+    \\                .Transform3D = .{ .pos = .{ 1, 0, -3 }, .rot_deg = .{ 0, 90, 0 } },
     \\                .Mesh3D = .{ .mesh = "art/hero.glb" },
     \\                .Animator3D = .{ .clip = "Idle-loop", .speed = 1.5 },
     \\            },
@@ -49,7 +49,7 @@ const text =
     \\            .id = 3,
     \\            .name = "sun",
     \\            .components = .{
-    \\                .Transform3D = .{ .rot = .{ -0.5, 0.2, 0, 0.84 } },
+    \\                .Transform3D = .{ .rot_deg = .{ -57.534, 38.954, -21.977 } },
     \\                .DirectionalLight3D = .{ .cascades = 3 },
     \\            },
     \\        },
@@ -157,7 +157,7 @@ test "render3d: a 3D scene file loads every 3D component and round trips" {
     try std.testing.expect(std.mem.indexOf(u8, first, "\"art/hero.glb\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, first, ".FirstPerson") != null);
     // Vec3 and Quat are written like Vec2: lists, not named fields.
-    try std.testing.expect(std.mem.indexOf(u8, first, ".pos = .{ 1, 0, -3 }, .rot = .{ 0, 0.7071068, 0, 0.7071068 }") != null);
+    try std.testing.expect(std.mem.indexOf(u8, first, ".pos = .{ 1, 0, -3 }, .rot_deg = .{ 0, 90, 0 }") != null);
 }
 
 const gi_text =

@@ -179,8 +179,9 @@ pub const Camera3D = struct {
 };
 
 /// A camera that circles a target entity. `yaw` turns about +y (0 looks along -z), `pitch` is the
-/// elevation of the camera above the pivot (positive looks down on the target). Feed it with
-/// `look` and `zoom`; the system damps the pivot's follow and the distance.
+/// elevation of the camera above the pivot (positive looks down on the target), both in radians. Files
+/// hold them as `yaw_deg` and `pitch_deg`. Feed it with `look` and `zoom`; the system damps the pivot's
+/// follow and the distance.
 pub const ThirdPersonOrbit = struct {
     pub const scene_dims = .@"3d";
     pub const scene_hints = .{ .target = .{ .pick = .{ .entity_with = .{ .component = tr.Transform3D } } } };
@@ -190,7 +191,9 @@ pub const ThirdPersonOrbit = struct {
     /// Shifts the camera sideways in its own frame (over the shoulder).
     shoulder: f32 = 0,
     yaw: f32 = 0,
+    yaw_deg: f32 = 0,
     pitch: f32 = 0.35,
+    pitch_deg: f32 = std.math.radiansToDegrees(@as(f32, 0.35)),
     distance: f32 = 4,
     min_distance: f32 = 1,
     max_distance: f32 = 12,
@@ -205,6 +208,7 @@ pub const ThirdPersonOrbit = struct {
     rt: Runtime = .{},
 
     pub const scene_skip = .{"rt"};
+    pub const scene_runtime = .{ "yaw", "pitch" };
     pub const Runtime = struct {
         pivot: Vec3 = .{},
         have_pivot: bool = false,
@@ -229,7 +233,7 @@ pub const ThirdPersonOrbit = struct {
     }
 };
 
-/// Mouse-look at the eye of the target.
+/// Mouse-look at the eye of the target. `yaw` and `pitch` are in radians; files hold `yaw_deg` and `pitch_deg`.
 pub const FirstPerson = struct {
     pub const scene_dims = .@"3d";
     pub const scene_hints = .{ .target = .{ .pick = .{ .entity_with = .{ .component = tr.Transform3D } } } };
@@ -237,10 +241,14 @@ pub const FirstPerson = struct {
     /// Added to the target's world position: the eye.
     eye_offset: Vec3 = .{ .y = 1.6 },
     yaw: f32 = 0,
+    yaw_deg: f32 = 0,
     /// Positive looks up.
     pitch: f32 = 0,
+    pitch_deg: f32 = 0,
     min_pitch_deg: f32 = -88,
     max_pitch_deg: f32 = 88,
+
+    pub const scene_runtime = .{ "yaw", "pitch" };
 
     /// Turns the view. `d.x` is yaw (positive turns right), `d.y` pitch (positive looks up), in radians.
     pub fn look(f: *FirstPerson, d: m.Vec2) void {

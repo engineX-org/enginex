@@ -636,7 +636,7 @@ fn drawEmitter(key: u64, env: *const gfx.CustomEnv) void {
         const c = pr.color_ramp[k];
         vs.ramp[k] = .{ c.r, c.g, c.b, c.a };
     }
-    vs.spin = .{ rad(pr.angle_min), rad(pr.angle_max), rad(pr.angular_velocity_min), rad(pr.angular_velocity_max) };
+    vs.spin = .{ rad(pr.angle_min_deg), rad(pr.angle_max_deg), rad(pr.angular_velocity_min_deg), rad(pr.angular_velocity_max_deg) };
     const textured = p.texture.len > 0;
     vs.sheet = .{ @floatFromInt(@max(p.h_frames, 1)), @floatFromInt(@max(p.v_frames, 1)), p.anim_speed, p.anim_offset };
     vs.flags = .{ if (textured) 1 else 0, p.energy, if (p.align_to_velocity) 1 else 0, 0 };

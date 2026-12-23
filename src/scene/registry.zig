@@ -74,6 +74,11 @@ pub const Entry = struct {
     /// Compares one field (see `reflect.eqlPath`); null when `path` names no field.
     eqlField: *const fn (a: []const u8, b: []const u8, path: []const u8) ?bool,
     noteSpawned: *const fn (world: *ecs.World, e: ecs.Entity) void,
+    /// For a component with `scene_runtime` fields (`reflect.zig`), else null. `toFile` makes the `_deg` fields
+    /// agree with the runtime fields, as a save sees them; `fromFile` sets the runtime fields from the `_deg`
+    /// fields, after the editor changed one. Both take the component's bytes.
+    toFile: ?*const fn (bytes: []u8) void,
+    fromFile: ?*const fn (bytes: []u8) void,
     /// From `pub fn sceneNotes(self: *const T, world: *ecs.World, e: ecs.Entity, out: *Notes) void`: lines the
     /// Inspector shows under the component's fields, from state the fields do not hold. Null without it.
     notes: ?*const fn (world: *ecs.World, e: ecs.Entity, out: *Notes) void,
@@ -128,6 +133,12 @@ fn thunks(comptime T: type) type {
         fn eqlField(a: []const u8, b: []const u8, path: []const u8) ?bool {
             if (@sizeOf(T) == 0) return path.len == 0;
             return reflect.eqlPath(T, @ptrCast(@alignCast(a.ptr)), @ptrCast(@alignCast(b.ptr)), path);
+        }
+        fn toFile(bytes: []u8) void {
+            reflect.toFile(T, @ptrCast(@alignCast(bytes.ptr)));
+        }
+        fn fromFile(bytes: []u8) void {
+            reflect.fromFile(T, @ptrCast(@alignCast(bytes.ptr)));
         }
         fn notes(world: *ecs.World, e: ecs.Entity, out: *Notes) void {
             const v = world.get(T, e) orelse return;
@@ -184,6 +195,8 @@ fn makeEntry(comptime T: type) Entry {
             .eql = th.eql,
             .eqlField = th.eqlField,
             .noteSpawned = th.noteSpawned,
+            .toFile = if (reflect.hasRuntime(T)) th.toFile else null,
+            .fromFile = if (reflect.hasRuntime(T)) th.fromFile else null,
             .notes = if (@hasDecl(T, "sceneNotes")) th.notes else null,
             .add = th.add,
             .remove = th.remove,

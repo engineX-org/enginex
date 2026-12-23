@@ -28,10 +28,13 @@ const Rig = struct {
     p2: Vec2 = .{},
     p3: Vec3 = .{},
     rot: Quat = .{},
+    rot_deg: Vec3 = .{},
     tint: Color = .white,
     nest: Inner = .{},
     label: []const u8 = "",
     weights: [4]f32 = @splat(0),
+
+    pub const scene_runtime = .{"rot"};
 };
 
 var reg_storage: scene.Registry = undefined;
@@ -78,8 +81,8 @@ const all_timeline =
     \\            .{ .t = 1, .value = .{ .vec3 = .{ 1, 2, 3 } } },
     \\        } },
     \\        .{ .component = "Rig", .field = "rot", .keys = .{
-    \\            .{ .t = 0, .value = .{ .quat = .{ 0, 0, 0, 1 } } },
-    \\            .{ .t = 1, .value = .{ .quat = .{ 0, 0.70710677, 0, 0.70710677 } } },
+    \\            .{ .t = 0, .value = .{ .quat_deg = .{ 0, 0, 0 } } },
+    \\            .{ .t = 1, .value = .{ .quat_deg = .{ 0, 90, 0 } } },
     \\        } },
     \\        .{ .component = "Rig", .field = "tint", .keys = .{
     \\            .{ .t = 0, .value = .{ .color = .{ 1, 0, 0, 1 } } },
@@ -665,7 +668,7 @@ test "anim: a timeline that plays once fires its event keys on the right ticks a
     try std.testing.expect(!r.flag);
     try std.testing.expectEqual(Vec2.v(4, 8), r.p2);
     try std.testing.expectEqual(Vec3.v(1, 9, 3), r.p3);
-    try std.testing.expectEqual(Quat{ .x = 0, .y = 0.70710677, .z = 0, .w = 0.70710677 }, r.rot);
+    try std.testing.expectEqual(Quat.fromEuler(0, std.math.degreesToRadians(@as(f32, 90)), 0), r.rot);
     try std.testing.expectEqual(Color.rgba(0, 0.5, 1, 0.25), r.tint);
     try std.testing.expectEqual(@as(f32, 5), r.nest.a);
     try std.testing.expectEqual([4]f32{ 0, 4, 0, 0 }, r.weights);
@@ -722,7 +725,11 @@ test "anim: a looping timeline fires its keys again each loop, and a faster play
 fn worldHash(f: *Fx) u64 {
     var h: StateHash = .{};
     var qr = f.world.query(.{Rig}).chunks();
-    while (qr.next()) |ch| for (ch.slice(Rig)) |r| h.update(r);
+    while (qr.next()) |ch| for (ch.slice(Rig)) |r| {
+        var animated = r;
+        registry().entries[registry().find("Rig").?].toFile.?(std.mem.asBytes(&animated));
+        h.update(animated);
+    };
     var qp = f.world.query(.{anim.TimelinePlayer}).chunks();
     while (qp.next()) |ch| for (ch.slice(anim.TimelinePlayer)) |p| h.update(p);
     var qt = f.world.query(.{anim.Tween}).chunks();

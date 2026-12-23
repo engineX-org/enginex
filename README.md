@@ -931,7 +931,7 @@ Components, each with `Transform2D` (and a `GlobalTransform2D`, which the transf
 | Component | Fields (default) |
 |---|---|
 | `PointLight2D` | `color` (white), `intensity` (1), `range` (128 px), `height` (0), `falloff` (1, linear), `offset`, `enabled`, `cast_shadows` (false), `shadow_color` (black, alpha = darkness), `shadow_filter` (`.pcf13`; `.none`, `.pcf5`), `shadow_filter_smooth` (0 px), `size` (0 px), `light_mask` (255), `shadow_mask` (1) |
-| `DirectionalLight2D` | `color`, `intensity`, `height`, `enabled`, `max_distance` (2000 px), the shadow fields above, `size` (0, degrees), `light_mask`, `shadow_mask`. The entity's rotation is the direction: 0 shines towards +y. |
+| `DirectionalLight2D` | `color`, `intensity`, `height`, `enabled`, `max_distance` (2000 px), the shadow fields above, `size_deg` (0), `light_mask`, `shadow_mask`. The entity's rotation is the direction: 0 shines towards +y. |
 | `LightOccluder2D` | `polygon` (local points), `closed` (true), `shadow_layers` (1) |
 | `CanvasModulate` | `color`, `pass` ("composite"): the ambient tint, written into `<pass>.modulate` |
 
@@ -1269,7 +1269,7 @@ Register `particles2d.GpuParticles2D` in the scene registry for scene files and 
 Units are the canvas's: velocities are units per second, and the default gravity is 98 down (y grows downwards).
 
 The 2D differences from the 3D emitter: a shape is flat (`point`, `sphere` is a disc, `sphere_surface` a circle, `box` a rectangle
-of `emission_extents.x` and `.y`, `ring` an annulus), `spread` is a fan of angles around `direction` (180 is a full circle),
+of `emission_extents.x` and `.y`, `ring` an annulus), `spread_deg` is a fan of angles around `direction` (180 is a full circle),
 tangential acceleration turns around the z axis, nothing moves in z, and there is no collision. The `Process` fields are the
 3D ones, and only their x and y parts count.
 
@@ -1580,8 +1580,8 @@ A `.timeline` file is a data file (see "Data files"), read through the same `Sou
             .{ .t = 1, .value = .{ .float = 40 }, .curve = .{ .ease = .out_quad } },
         } },
         .{ .component = "Transform3D", .field = "rot", .path = "#Camera", .keys = .{
-            .{ .t = 0, .value = .{ .quat = .{ 0, 0, 0, 1 } } },
-            .{ .t = 2, .value = .{ .quat = .{ 0, 0.38268343, 0, 0.9238795 } } },
+            .{ .t = 0, .value = .{ .quat_deg = .{ 0, 0, 0 } } },
+            .{ .t = 2, .value = .{ .quat_deg = .{ 0, 45, 0 } } },
         } },
     },
     .events = .{ .{ .t = 1, .name = "opened" } },
@@ -1631,7 +1631,7 @@ entity into a clash shows at once. A component gets such rows by declaring
   default), `.step` (hold until the next key), `.{ .ease = .in_quad }` or `.{ .bezier = .{ x1, y1, x2, y2 } }`
   (a cubic Bezier through (0,0) and (1,1), with x1 and x2 in 0..1). Before the first key the track holds
   the first value, after the last one the last value. Keys go in time order.
-- The value is a tagged value: `.float`, `.int`, `.bool`, `.vec2`, `.vec3`, `.quat` or `.color`. It has
+- The value is a tagged value: `.float`, `.int`, `.bool`, `.vec2`, `.vec3`, `.quat_deg` (pitch, yaw and roll in degrees) or `.color`. It has
   the field's kind, and an `.int` also fills a float. Quaternions blend by slerp, ints round, bools hold
   until the next key.
 - Events have a time and a name. A file that names a field that is not there, has a key of the wrong
@@ -1828,6 +1828,18 @@ try scene.save(&world, &prefabs, &writer, .{});           // entities that carry
 - Field kinds: bool, ints, floats, enums, `Vec2`, `Color` (hex string or 3/4 numbers, sRGB as written, see "Colours"), `Rect`
   (x, y, w, h), arrays, slices, optionals, strings (arena), structs, tagged unions, `Entity` (stored
   as the scene id, resolved after load; a dangling id is an error with file:line:col).
+- Rotations in files are degrees, one form only. `Transform2D` has `.rot_deg = 90`. `Transform3D` has
+  `.rot_deg = .{ pitch, yaw, roll }`: roll about +z, then pitch about +x (positive looks up), then yaw about +y
+  (positive turns left, seen from above), the angles of `Quat.fromEuler`. Other angles are `_deg` fields too
+  (`yaw_deg` and `pitch_deg` of `ThirdPersonOrbit` and `FirstPerson`, `angular_velocity_deg` of the bodies,
+  `wander_turn_deg` of `SteerGoal`). A file keeps the numbers it was written with: 270, -90 and 450 load and save as
+  written. A quaternion or a radian value in a file is an error that names the `_deg` field to write. At pitch 90 or
+  -90 the yaw of a quaternion is 0 and the roll holds the whole turn.
+- A component keeps an angle the code uses in radians, or a `Quat`, in a field listed in `scene_runtime = .{ "rot" }` and
+  gives the file its twin `rot_deg` (an `f32`, or a `Vec3` for a `Quat`). Loading sets the runtime field from the twin.
+  Saving writes the twin as it is while it still describes the runtime field, and derives it (to 1e-4 degrees) once
+  code changed the runtime field. Animations and code address the runtime field; the file and the Inspector the twin.
+  A `Quat` field with no twin is a compile error.
 - On a component type: `scene_name`, `scene_skip = .{ "rt" }` for runtime fields, `scene_hints`
   (min, max, step, asset kind and `ext`, `when`, `pick`, `bits`) for the inspector, `scene_derives = .{ A, B }` for components the
   loader adds next to it and does not save (the game fills them in after load). A field of any other
@@ -2576,9 +2588,9 @@ props, 86 point and spot lights, a sun with cascaded shadows, spot shadows and p
 - Render graph: a `scene3d` pass kind, a `depth` image format, `.static_mesh`
   material layout and a `cull` field.
 
-- Vec3 and Quat are scene field kinds: files write `.pos = .{ x, y, z }` and `.rot = .{ x, y, z, w }` (the named
-  form `.{ .x = 1 }` also loads, as for `Vec2`). The inspector edits a Vec3 with three drag fields and a Quat as
-  pitch, yaw and roll in degrees; the stored value stays a quaternion.
+- Vec3 is a scene field kind: files write `.pos = .{ x, y, z }` (the named form `.{ .x = 1 }` also loads, as for
+  `Vec2`). Rotations are degrees: `.rot_deg = .{ pitch, yaw, roll }` for a `Transform3D`. The inspector edits both with
+  drag fields.
 - Textures get a full mip chain at load (sampled trilinear, 8x anisotropy), images decode on the worker pool
   and a model's images upload together, so a launch shows a loading frame within ~100 ms and the first real
   frame within ~300 ms (ReleaseFast, M4). `--report-startup` prints where launch time goes.
@@ -4363,7 +4375,7 @@ stage, or a scene without emitters, draws no particles. A 2D project has neither
 
 ```zig
 .GpuParticles3D = .{ .amount = 400, .lifetime = 3, .blend = .additive, .size = .{ 0.1, 0.1 },
-    .process = .{ .direction = .{ 0, 1, 0 }, .spread = 20, .initial_velocity_min = 3, .initial_velocity_max = 5 } },
+    .process = .{ .direction = .{ 0, 1, 0 }, .spread_deg = 20, .initial_velocity_min = 3, .initial_velocity_max = 5 } },
 ```
 
 `gfx.addToGraph(.particles)` puts the stage in, off (see "Quality settings"); `gfx.setStage(.particles, true)` switches it on and
@@ -4401,10 +4413,10 @@ with a flat emission shape and draws the three textures itself.
 | `texture`, `h_frames`, `v_frames`, `anim_speed`, `anim_offset` | none | A PNG (its alpha shapes the particle) played as a sheet over a life |
 
 `process` (`Process`): `emission_shape` (`point`, `sphere`, `sphere_surface`, `box`, `ring`), `emission_extents`,
-`ring_inner_radius`, `emission_offset`, `direction` (1, 0, 0), `spread` 45 degrees, `flatness`, `initial_velocity_min` and
+`ring_inner_radius`, `emission_offset`, `direction` (1, 0, 0), `spread_deg` 45 degrees, `flatness`, `initial_velocity_min` and
 `_max` (0), `gravity` (0, -9.8, 0), `linear_accel`, `radial_accel`, `tangential_accel` and `damping` (each a `_min` and `_max`),
 `turbulence_strength` (0, off), `_scale` and `_speed`, `collision_mode` (`disabled`, `rigid`, `hide_on_contact`),
-`collision_bounce`, `collision_friction`, `collision_radius`, `angle_min` and `_max`, `angular_velocity_min` and `_max`,
+`collision_bounce`, `collision_friction`, `collision_radius`, `angle_min_deg` and `_max_deg`, `angular_velocity_min_deg` and `_max_deg`,
 `scale_min` and `_max`, `scale_curve` and `color_ramp` (four values at 0, 1/3, 2/3 and 1 of a life). A `ParticleCollider`
 component (plane, box or ball; the first eight in the world count) is what `collision_mode` collides with. Not there yet:
 sub-emitters, particles drawn as meshes, emission from the points of a mesh, attractors and depth sorting. Particles are not lit
@@ -5125,7 +5137,7 @@ tick.
 | `seek` | Full speed at the target. It overshoots a point. |
 | `arrive` | Slows inside `slowing_radius`, stops inside `stopping_distance`, and leaves again when the target moves away. `SteerGoal.arrived()` tells. |
 | `flee` | Full speed away. With `flee_distance` above 0 it stops running once the target is farther. |
-| `wander` | Turns by up to `wander_turn` radians per second. The turn each tick is a hash of the steering seed, the entity index and the tick, so every run and every worker count wanders the same way. |
+| `wander` | Turns by up to `wander_turn_deg` degrees per second. The turn each tick is a hash of the steering seed, the entity index and the tick, so every run and every worker count wanders the same way. |
 
 The target is `target` while that entity is alive and has a `Transform2D` or
 `Transform3D`, else `point`. The

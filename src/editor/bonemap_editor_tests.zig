@@ -57,7 +57,7 @@ const human_scene =
     \\    .version = 1,
     \\    .entities = .{
     \\        .{ .id = 1, .name = "human", .components = .{
-    \\            .Transform3D = .{ .pos = .{ 1, 0.5, -2 }, .rot = .{ 0, 0.70710677, 0, 0.70710677 }, .scale = .{ 1.5, 1.5, 1.5 } },
+    \\            .Transform3D = .{ .pos = .{ 1, 0.5, -2 }, .rot_deg = .{ 0, 90, 0 }, .scale = .{ 1.5, 1.5, 1.5 } },
     \\            .Mesh3D = .{ .mesh = "human.glb" },
     \\            .Animator3D = .{ .clip = "Walk_Loop", .libraries = .{"character_clips.glb"} },
     \\        } },

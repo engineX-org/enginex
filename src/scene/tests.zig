@@ -28,6 +28,7 @@ const Kitchen = struct {
     pos: Vec2 = .{},
     pos3: m3.Vec3 = .{},
     turn: m3.Quat = .{},
+    turn_deg: m3.Vec3 = .{},
     tint: m.Color = .white,
     area: m.Rect = .{},
     arr: [3]u8 = .{ 1, 2, 3 },
@@ -42,6 +43,7 @@ const Kitchen = struct {
     cache: u32 = 7,
 
     pub const scene_skip = .{"cache"};
+    pub const scene_runtime = .{"turn"};
     pub const scene_hints = .{
         .ratio = .{ .min = 0, .max = 1, .step = 0.01 },
         .art = .{ .asset = .texture },
@@ -106,8 +108,8 @@ test "scene: every field kind round trips and the saved text is canonical" {
         \\            .id = 1,
         \\            .name = "a \"quoted\" name",
         \\            .components = .{
-        \\                .Transform2D = .{ .pos = .{ 2256, 480.5 }, .rot = 0.25 },
-        \\                .Kitchen = .{ .flag = true, .count = 200, .big = -9000000000, .ratio = 0.25, .mode = .alert, .pos = .{ 1, 2 }, .pos3 = .{ 1, -2.5, 3 }, .turn = .{ 0, 0.5, 0, 0.5 }, .tint = "ffb36b", .area = .{ 1, 2, 3, 4 }, .arr = .{ 9, 8, 7 }, .maybe = 1.5, .inner = .{ .x = -4 }, .label = "hi\nthere", .words = .{ "one", "two" }, .shape = .{ .box = .{ 3, 4 } }, .target = 2, .friends = .{ 2, 1 }, .art = "art/x.png" },
+        \\                .Transform2D = .{ .pos = .{ 2256, 480.5 }, .rot_deg = 450 },
+        \\                .Kitchen = .{ .flag = true, .count = 200, .big = -9000000000, .ratio = 0.25, .mode = .alert, .pos = .{ 1, 2 }, .pos3 = .{ 1, -2.5, 3 }, .turn_deg = .{ 12, -270, 450 }, .tint = "ffb36b", .area = .{ 1, 2, 3, 4 }, .arr = .{ 9, 8, 7 }, .maybe = 1.5, .inner = .{ .x = -4 }, .label = "hi\nthere", .words = .{ "one", "two" }, .shape = .{ .box = .{ 3, 4 } }, .target = 2, .friends = .{ 2, 1 }, .art = "art/x.png" },
         \\                .Tag = .{},
         \\            },
         \\        },
@@ -155,7 +157,7 @@ test "scene: every field kind round trips and the saved text is canonical" {
     try std.testing.expect(k.target.eql(b));
     try std.testing.expect(k.friends[1].eql(a));
     try std.testing.expectEqual(@as(f32, -2.5), k.pos3.y);
-    try std.testing.expectEqual(@as(f32, 0.5), k.turn.w);
+    try std.testing.expect(k.turn.approx(m3.Quat.fromEuler(std.math.degreesToRadians(12), std.math.degreesToRadians(-270), std.math.degreesToRadians(450)), 1e-5));
     try std.testing.expectEqual(@as(f32, 255.0 / 255.0), k.tint.a);
     try std.testing.expectEqual(m.Color.hex("ffb36b"), k.tint);
     try std.testing.expectEqual(@as(u32, 7), k.cache); // skipped: default
@@ -177,7 +179,7 @@ test "scene: every field kind round trips and the saved text is canonical" {
 test "scene: a Vec3 and a Quat load from the named form and save as lists" {
     const text =
         \\.{ .version = 1, .entities = .{
-        \\  .{ .id = 1, .components = .{ .Kitchen = .{ .pos3 = .{ .x = 1, .z = 2 }, .turn = .{ .y = 1, .w = 0 } } } },
+        \\  .{ .id = 1, .components = .{ .Kitchen = .{ .pos3 = .{ .x = 1, .z = 2 }, .turn_deg = .{ .y = 180 } } } },
         \\} }
     ;
     var w = try newWorld();
@@ -188,10 +190,10 @@ test "scene: a Vec3 and a Quat load from the named form and save as lists" {
     defer loaded.deinit();
     const k = w.get(Kitchen, loaded.find(1).?).?;
     try std.testing.expectEqual(@as(f32, 2), k.pos3.z);
-    try std.testing.expectEqual(@as(f32, 1), k.turn.y);
+    try std.testing.expectApproxEqAbs(@as(f32, 1), k.turn.y, 1e-6);
     const saved = try saveToString(&w, &prefabs);
     defer alloc.free(saved);
-    try std.testing.expect(std.mem.indexOf(u8, saved, ".pos3 = .{ 1, 0, 2 }, .turn = .{ 0, 1, 0, 0 }") != null);
+    try std.testing.expect(std.mem.indexOf(u8, saved, ".pos3 = .{ 1, 0, 2 }, .turn_deg = .{ 0, 180, 0 }") != null);
 }
 
 test "scene: load, save, load gives the same world" {
@@ -499,7 +501,7 @@ test "scene: the registry describes fields for an inspector" {
         if (std.mem.eql(u8, fld.name, "turn")) try std.testing.expectEqual(scene.Kind.quat, fld.kind);
         if (std.mem.eql(u8, fld.name, "shape")) try std.testing.expectEqual(@as(usize, 3), fld.names.len);
     }
-    try std.testing.expectEqual(@as(usize, 19), names);
+    try std.testing.expectEqual(@as(usize, 20), names);
     const n = registry().find("Needs").?;
     try std.testing.expect(registry().entries[n].fields.fields[0].required);
     try std.testing.expect(!registry().entries[n].fields.fields[1].required);

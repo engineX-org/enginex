@@ -6,7 +6,7 @@
         .{ .id = 3, .name = "orbit camera", .components = .{
             .Transform3D = .{ .pos = .{ 0, 2, 5 } },
             .Camera3D = .{ .fov_deg = 55, .far = 160, .priority = 1 },
-            .ThirdPersonOrbit = .{ .target = 9, .pivot_offset = .{ 0, 0, 0 }, .pitch = 0.3, .distance = 8, .collision_radius = 0.05 },
+            .ThirdPersonOrbit = .{ .target = 9, .pivot_offset = .{ 0, 0, 0 }, .pitch_deg = 17.188734, .distance = 8, .collision_radius = 0.05 },
         } },
         .{ .id = 4, .name = "first person camera", .components = .{
             .Transform3D = .{ .pos = .{ 0, 1.6, 3 } },
@@ -14,7 +14,7 @@
             .FirstPerson = .{ .target = 9, .eye_offset = .{ 0, 2, 8 } },
         } },
         .{ .id = 5, .name = "check camera", .components = .{
-            .Transform3D = .{ .pos = .{ 0, 1, 9 }, .rot = .{ 0, 0, 0, 1 } },
+            .Transform3D = .{ .pos = .{ 0, 1, 9 } },
             .Camera3D = .{ .fov_deg = 55, .far = 60, .priority = 10 },
         } },
         .{ .id = 6, .name = "environment", .components = .{ .Environment = .{
@@ -22,7 +22,7 @@
             .ambient = .off, .reflections = false, .fog = false,
         } } },
         .{ .id = 8, .name = "sun", .components = .{
-            .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot = .{ -0.3379, 0.3097, 0, 0.8888 } },
+            .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot_deg = .{ -36.914, 43.513, -15.174 } },
             .DirectionalLight3D = .{ .color = "fff1dc", .intensity = 3, .cast_shadows = false, .shadow_distance = 40 },
         } },
         .{ .id = 9, .name = "focus", .components = .{ .Transform3D = .{ .pos = .{ 0, 0.8, -4 } } } },

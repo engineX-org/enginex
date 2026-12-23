@@ -1,3 +1,4 @@
+const std = @import("std");
 const ecs = @import("../ecs/ecs.zig");
 const m = @import("../math.zig");
 
@@ -107,21 +108,23 @@ pub const SteerGoal = struct {
     stopping_distance: f32 = 0.2,
     /// `flee`: the agent runs only while the target is closer than this. 0 means always.
     flee_distance: f32 = 0,
-    /// `wander`: the fastest turn, radians per second.
+    /// `wander`: the fastest turn, radians per second. Files hold `wander_turn_deg`, degrees per second.
     wander_turn: f32 = 2,
+    wander_turn_deg: f32 = std.math.radiansToDegrees(@as(f32, 2)),
     /// `wander`: the speed as a fraction of the agent's maximum.
     wander_speed: f32 = 0.5,
 
     rt: Runtime = .{},
 
     pub const scene_skip = .{"rt"};
+    pub const scene_runtime = .{"wander_turn"};
     pub const scene_hints = .{
         .point = .{ .min = -100000, .max = 100000, .step = 0.1, .when = .{ .kind = .{ .seek, .arrive, .flee } } },
         .target = .{ .pick = .{ .entity_with = .{} }, .when = .{ .kind = .{ .seek, .arrive, .flee } } },
         .slowing_radius = .{ .min = 0, .max = 1000, .step = 0.1, .when = .{ .kind = .{.arrive} } },
         .stopping_distance = .{ .min = 0, .max = 1000, .step = 0.05, .when = .{ .kind = .{.arrive} } },
         .flee_distance = .{ .min = 0, .max = 100000, .step = 0.5, .when = .{ .kind = .{.flee} } },
-        .wander_turn = .{ .min = 0, .max = 20, .step = 0.1, .when = .{ .kind = .{.wander} } },
+        .wander_turn_deg = .{ .min = 0, .max = 1146, .step = 5, .when = .{ .kind = .{.wander} } },
         .wander_speed = .{ .min = 0, .max = 1, .step = 0.05, .when = .{ .kind = .{.wander} } },
     };
 

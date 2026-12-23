@@ -708,3 +708,55 @@ test "editor: a light mask is a checkbox per bit, with the names the game gave t
     const shadow_field = fields.locate(&registry().entries[registry().find("LightOccluder2D").?].fields, "shadow_layers").?.field;
     try expectEqualStrings(lights2d.shadow_bits, shadow_field.hint.bits.?);
 }
+
+test "editor: an angle typed into the Inspector is saved in degrees as typed, and undo takes it back" {
+    const r = try Rig.open();
+    defer r.close();
+    const doc = &r.ed.doc;
+    r.select(1);
+    try expect(Rig.has("num:Transform2D.rot_deg"));
+    try expect(!Rig.has("num:Transform2D.rot"));
+
+    r.frame();
+    const q = inspector.marks.rect("num:Transform2D.rot_deg").?;
+    c.ImGuiIO_AddMousePosEvent(ig.io(), q[0] + 12, q[1] + q[3] * 0.5);
+    r.settle();
+    c.ImGuiIO_AddKeyEvent(ig.io(), c.ImGuiMod_Ctrl, true);
+    c.ImGuiIO_AddMouseButtonEvent(ig.io(), 0, true);
+    r.settle();
+    c.ImGuiIO_AddMouseButtonEvent(ig.io(), 0, false);
+    c.ImGuiIO_AddKeyEvent(ig.io(), c.ImGuiMod_Ctrl, false);
+    r.settle();
+    r.typeText("450");
+    r.press(c.ImGuiKey_Enter);
+
+    try expectEqual(@as(f32, 450), try doc.getField(f32, 1, "Transform2D", "rot_deg"));
+    try std.testing.expectApproxEqAbs(std.math.degreesToRadians(@as(f32, 450)), r.world().get(Transform2D, r.entity(1)).?.rot, 1e-5);
+    {
+        const text = try doc.sceneBytes();
+        defer alloc.free(text);
+        try expect(std.mem.indexOf(u8, text, ".Transform2D = .{ .rot_deg = 450 }") != null);
+        try expect(std.mem.indexOf(u8, text, ".rot = ") == null);
+    }
+    try doc.undo();
+    {
+        const text = try doc.sceneBytes();
+        defer alloc.free(text);
+        try expect(std.mem.indexOf(u8, text, "rot_deg") == null);
+    }
+    try std.testing.expectApproxEqAbs(@as(f32, 0), r.world().get(Transform2D, r.entity(1)).?.rot, 1e-6);
+}
+
+test "editor: code that turned an entity shows its angle in the Inspector and saves it in degrees" {
+    const r = try Rig.open();
+    defer r.close();
+    const doc = &r.ed.doc;
+    r.world().get(Transform2D, r.entity(2)).?.rot = std.math.degreesToRadians(@as(f32, 30));
+    r.select(2);
+    r.settle();
+    try expectEqual(@as(f32, 30), r.world().get(Transform2D, r.entity(2)).?.rot_deg);
+    try doc.setField(2, "Lamp", "energy", @as(f32, 3));
+    const text = try doc.sceneBytes();
+    defer alloc.free(text);
+    try expect(std.mem.indexOf(u8, text, ".pos = .{ 30, 10 }, .rot_deg = 30") != null);
+}

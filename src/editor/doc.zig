@@ -391,6 +391,7 @@ pub const Doc = struct {
         const e = d.entity(sid) orelse return error.NoSuchEntity;
         const now = d.world().componentBytes(e, d.reg.ids[entry]) orelse return error.LacksComponent;
         const en = &d.reg.entries[entry];
+        if (en.toFile) |f| f(now);
         if (en.size > 0 and en.eql(before, now)) return;
         const joins = merge and if (d.open) |c| c.data == .field and c.data.field.sid == sid and c.data.field.entry == entry else false;
         if (!joins) try d.closeEdit();
@@ -457,6 +458,8 @@ pub const Doc = struct {
         const entry = d.entryIndex(comp) orelse return error.NoSuchComponent;
         const live = d.world().componentBytes(e, d.reg.ids[entry]) orelse return error.LacksComponent;
         const loc = fields.locate(&d.reg.entries[entry].fields, path) orelse return error.NoSuchField;
+        const en = &d.reg.entries[entry];
+        if (en.toFile) |f| f(live);
         const before = try d.takeBefore(e, entry);
         defer d.freeBytes(before);
         const T = @TypeOf(value);
@@ -468,6 +471,9 @@ pub const Doc = struct {
         } else {
             if (@sizeOf(T) != loc.field.size) return error.WrongValueSize;
             @memcpy(live[loc.offset..][0..loc.field.size], std.mem.asBytes(&value));
+        }
+        if (!loc.field.hint.runtime) {
+            if (en.fromFile) |f| f(live);
         }
         try d.commit(sid, entry, before, false, "Edit");
         try d.closeEdit();

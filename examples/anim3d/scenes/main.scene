@@ -13,7 +13,7 @@
             .id = 2,
             .name = "sun",
             .components = .{
-                .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot = .{ -0.3046, -0.38145, -0.13475, 0.8623 } },
+                .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot_deg = .{ -38.911, -47.725, 0 } },
                 .DirectionalLight3D = .{ .color = .{ 1, 0.93, 0.83 }, .intensity = 3.6, .shadow_distance = 30 },
             },
         },
@@ -39,16 +39,16 @@
             .id = 5,
             .name = "camera",
             .components = .{
-                .Transform3D = .{ .pos = .{ 0, 2.1411848, 4.012413 }, .rot = .{ -0.14943814, 0, 0, 0.9887711 } },
+                .Transform3D = .{ .pos = .{ 0, 2.1411848, 4.012413 }, .rot_deg = .{ -17.1887, 0, 0 } },
                 .Camera3D = .{ .fov_deg = 55, .far = 160 },
-                .ThirdPersonOrbit = .{ .target = 4, .pivot_offset = .{ 0, 0.9, 0 }, .pitch = 0.3, .distance = 4.2, .collision_radius = 0.2 },
+                .ThirdPersonOrbit = .{ .target = 4, .pivot_offset = .{ 0, 0.9, 0 }, .pitch_deg = 17.188734, .distance = 4.2, .collision_radius = 0.2 },
             },
         },
         .{
             .id = 6,
             .name = "human",
             .components = .{
-                .Transform3D = .{ .pos = .{ 1.3, 0, 0.3 }, .rot = .{ 0, -0.14943814, 0, 0.9887711 } },
+                .Transform3D = .{ .pos = .{ 1.3, 0, 0.3 }, .rot_deg = .{ 0, -17.1887, 0 } },
                 .Mesh3D = .{ .mesh = "human.glb" },
                 .Animator3D = .{ .clip = "Talk_Loop" },
                 .MorphWeights = .{},

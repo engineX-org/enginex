@@ -1624,8 +1624,8 @@ pub fn build(b: *std.Build) !void {
     const hero3d_hash = b.step("hero3d-hash", "Print the hero3d autopilot hash and state hash (seeds 1 and 7) to compare machines");
     const test_hero3d_pinned = b.step("test-hero3d-golden", "hero3d autopilot hashes against the values pinned in build.zig (examples/hero3d/assets)");
     for ([_]struct { seed: []const u8, ticks: []const u8, hash: []const u8, state: []const u8 }{
-        .{ .seed = "1", .ticks = "1500", .hash = "0x3d385bbacf0aae9b", .state = "0x9917f247b61ce698" },
-        .{ .seed = "7", .ticks = "1500", .hash = "0xabbfa3a2334b3acb", .state = "0x7e0a47c003371c1d" },
+        .{ .seed = "1", .ticks = "1500", .hash = "0x232e59c3bbb0c215", .state = "0x7d37b504f9f5cc10" },
+        .{ .seed = "7", .ticks = "1500", .hash = "0x1c5b69452a0ad331", .state = "0xc583b1ed3e297450" },
     }) |pin| {
         for ([_]struct { pinned: bool, extra: []const []const u8 }{
             .{ .pinned = false, .extra = &.{} },
