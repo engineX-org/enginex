@@ -19,7 +19,7 @@ const m = @import("../math.zig");
 const ecs = @import("../ecs/ecs.zig");
 const prof = @import("../ecs/prof.zig");
 const script = @import("../ecs/script.zig");
-const phys2d = @import("../physics2d.zig");
+const Mover = @import("mover.zig").Mover;
 const comps = @import("components.zig");
 const tr = @import("../transform.zig");
 const layers = @import("layers.zig");
@@ -319,7 +319,7 @@ fn oneWayCb(shape: b2.b2ShapeId, ctx: ?*anyopaque) callconv(.c) bool {
 /// if only ones to be passed are around, none does. (Box2D movers filter by category, so the
 /// decision is made for the whole class. Platforms stacked closer than a
 /// character is tall can therefore interfere with each other.)
-fn passesOneWay(p: *const Physics2D, mv: *const phys2d.Mover, layer: u8, dt: f32) bool {
+fn passesOneWay(p: *const Physics2D, mv: *const Mover, layer: u8, dt: f32) bool {
     const feet = mv.pos.y + @max(mv.c1.y, mv.c2.y) + mv.radius;
     const head = mv.pos.y + @min(mv.c1.y, mv.c2.y) - mv.radius;
     const hw = @max(@abs(mv.c1.x), @abs(mv.c2.x)) + mv.radius;
@@ -341,7 +341,7 @@ fn moveOne(e: Entity, t: *Transform2D, b: *Body2D, cs: *CharacterState2D, cmd: *
     const dt = w.dt;
     const rt = &b.rt;
     const start = if (w.get(Global, e)) |g| g.pos else t.pos;
-    var mv: phys2d.Mover = .{
+    var mv: Mover = .{
         .pos = start,
         .velocity = b.velocity,
         .c1 = rt.c1,
@@ -355,7 +355,7 @@ fn moveOne(e: Entity, t: *Transform2D, b: *Body2D, cs: *CharacterState2D, cmd: *
     };
     var filter: b2.b2QueryFilter = .{ .categoryBits = Class.solid, .maskBits = p.masks[rt.layer] };
     if (p.one_way_count > 0 and passesOneWay(p, &mv, rt.layer, dt)) filter.categoryBits = Class.no_one_way;
-    var touched: phys2d.Mover.Touched = .{};
+    var touched: Mover.Touched = .{};
     mv.slide(p.id, .{ .filter = filter, .skip = rt.shape, .touched = &touched }, dt);
     setWorldPos(w, e, t, mv.pos);
     b.velocity = mv.velocity;
