@@ -79,7 +79,7 @@ fn offscreenVisit(b: *std.Build, step: *std.Build.Step, seen: *std.AutoHashMapUn
             },
             else => {},
         };
-        if (lockstep and !editor) r.setEnvironmentVariable("ENGINEX_OFFSCREEN", "1");
+        if (lockstep and !editor) r.addArg("--offscreen");
     }
     for (step.dependencies.items) |d| offscreenVisit(b, d, seen);
 }
@@ -236,7 +236,7 @@ pub fn build(b: *std.Build) !void {
     // The C half of the Linux check: sokol's C sources need the X11, Xi, Xcursor, GL and
     // PulseAudio headers of a Linux sysroot, so this step only passes on a host that has them.
     const check_cross_c = b.step("check-cross-c", "Compile sokol's C sources for Linux (needs X11, GL, PulseAudio headers)");
-    // With -Dvulkan=true the sources are built for SOKOL_VULKAN, and the Windows one is checked
+    // With -Dbackend=vulkan the sources are built for SOKOL_VULKAN, and the Windows one is checked
     // too when the Vulkan headers are on the search path (they are plain C headers).
     const cross_c_triples = if (flags.vulkan)
         &[_][]const u8{ "x86_64-linux-gnu", "aarch64-linux-gnu", "x86_64-windows-gnu" }
@@ -645,7 +645,6 @@ pub fn build(b: *std.Build) !void {
     const p3_demo = addExample(b, examples.physics3d, target, optimize, .{});
     b.installArtifact(p3_demo.exe);
     b.step("physics3d", "Run the 3D physics example (headless trace)").dependOn(p3_demo.run_step);
-    b.step("physics3d-demo", "Same as `physics3d`").dependOn(p3_demo.run_step);
     const p3_bench = b.addRunArtifact(p3_demo.exe);
     p3_bench.setCwd(b.path("."));
     p3_bench.addArg("--bench");

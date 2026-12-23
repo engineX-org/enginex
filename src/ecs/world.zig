@@ -168,10 +168,6 @@ pub const World = struct {
 
     // ------------------------------------------------------------------ archetypes
 
-    pub fn archetypeCount(w: *const World) usize {
-        return w.archetypes.items.len;
-    }
-
     pub fn workerCount(w: *const World) u32 {
         return w.pool.n_workers;
     }

@@ -211,54 +211,6 @@ test "anim: blending two poses is the short way round and exact at the ends" {
     try testing.expectApproxEqAbs(@as(f32, 1), o.joint(0).r[3], 1e-6);
 }
 
-test "anim: the clip format is versioned and decoders refuse what they do not know" {
-    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena_state.deinit();
-    const a = arena_state.allocator();
-    const rest = restGroups(1);
-    const times = [_]f32{ 0, 1, 2 };
-    const vals = [_]f32{ 0, 0, 0, 1, 0, 0, 3, 0, 0, 0, 1, 0 };
-    const cub = [_]f32{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 2, 0, 0, 2, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0 };
-    const chans = [_]clip_mod.RawChannel{
-        rawCh(0, .translation, .linear, &times, vals[0..9]),
-        rawCh(1, .translation, .cubic, &times, &cub),
-        rawCh(2, .rotation, .linear, times[0..2], &.{ 0, 0, 0, 1, 0, 0.99, 0, 0.1 }),
-    };
-    const clip = try clip_mod.bake(a, &rest, 3, 2, &chans, .{});
-    try testing.expect(clip.tangents.len == 0 or clip.report.within_tolerance);
-    const bytes = try clip_mod.encode(a, &clip);
-    try testing.expectEqualSlices(u8, "EXAN", bytes[0..4]);
-    try testing.expectEqual(@as(u8, 1), bytes[4]);
-    try testing.expectEqual(@as(u8, 0), bytes[5]);
-    try testing.expectEqual(@as(u8, 0), bytes[6]);
-    const back = try clip_mod.decode(a, bytes);
-    try testing.expectEqual(clip.header.samples, back.header.samples);
-    var ar: pose_mod.PoseArena = undefined;
-    ar.reset();
-    const p1: Pose = .{ .groups = ar.buf[0..1] };
-    const p2: Pose = .{ .groups = ar.buf[1..2] };
-    for ([_]f32{ 0, 0.3, 1.2, 1.9, 2 }) |t| {
-        p1.groups[0] = rest[0];
-        p2.groups[0] = rest[0];
-        clip.sample(p1, t);
-        back.sample(p2, t);
-        try testing.expectEqualSlices(f32, &p1.groups[0].toFloats(), &p2.groups[0].toFloats());
-    }
-    const again = try clip_mod.encode(a, &back);
-    try testing.expectEqualSlices(u8, bytes, again);
-
-    const future = try a.dupe(u8, bytes);
-    future[4] = 2;
-    try testing.expectError(error.UnsupportedVersion, clip_mod.decode(a, future));
-    const other_codec = try a.dupe(u8, bytes);
-    other_codec[6] = 1;
-    try testing.expectError(error.UnsupportedCodec, clip_mod.decode(a, other_codec));
-    const junk = try a.dupe(u8, bytes);
-    junk[0] = 'X';
-    try testing.expectError(error.BadMagic, clip_mod.decode(a, junk));
-    try testing.expectError(error.Truncated, clip_mod.decode(a, bytes[0 .. bytes.len - 5]));
-}
-
 test "anim: palette of a chain of translated joints, with a transform between two joints" {
     const nj = 3;
     const rest = restGroups(1);

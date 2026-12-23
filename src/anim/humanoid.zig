@@ -570,12 +570,3 @@ pub fn write(w: *std.Io.Writer, file: File) std.Io.Writer.Error!void {
     if (file.hips_scale) |s| try w.print("    .hips_scale = {d},\n", .{s}) else try w.writeAll("    .hips_scale = null,\n");
     try w.writeAll("}\n");
 }
-
-pub fn fileOf(arena: std.mem.Allocator, names: []const []const u8, m: BoneMap, base: File) std.mem.Allocator.Error!File {
-    var list: std.ArrayList(Entry) = .empty;
-    for (Role.all) |r| if (m.joint(r)) |j| try list.append(arena, .{ .role = r, .joint = names[j] });
-    var f = base;
-    f.guess = false;
-    f.map = list.items;
-    return f;
-}

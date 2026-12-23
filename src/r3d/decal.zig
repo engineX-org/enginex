@@ -290,11 +290,6 @@ pub fn sampler() sg.Sampler {
     return smp;
 }
 
-/// Layers the array has.
-pub fn layerCount() usize {
-    return layers.items.len;
-}
-
 fn mipCount(s: usize) usize {
     return std.math.log2_int(usize, s) + 1;
 }

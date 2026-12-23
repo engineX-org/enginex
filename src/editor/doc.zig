@@ -1335,16 +1335,6 @@ pub const Doc = struct {
         return out;
     }
 
-    /// Reads a string field of a data file.
-    pub fn getDataString(d: *Doc, path: []const u8, field: []const u8) Error![]const u8 {
-        const set = d.dataSetFor(path) orelse return error.NoSuchData;
-        const live = try d.dataBytes(set, path);
-        const loc = fields.locate(&d.dataSets()[set].fields, field) orelse return error.NoSuchField;
-        if (loc.field.kind != .string) return error.WrongValueSize;
-        const sl = fields.sliceOf(live[loc.offset..][0..loc.field.size]);
-        return sl.ptr[0..sl.len];
-    }
-
     /// True while a data file has edits that are not on disk.
     pub fn isDataDirty(d: *Doc, path: []const u8) bool {
         const set = d.dataSetFor(path) orelse return false;

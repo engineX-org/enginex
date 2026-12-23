@@ -701,11 +701,6 @@ pub fn swapTexture(a: *Asset, image: u32, mp: Mipped) void {
     }
 }
 
-/// The bytes the texture upload of `mp` copies.
-pub fn mippedBytes(mp: Mipped) usize {
-    return mp.data.len;
-}
-
 fn retarget(a: *Asset, from: sg.View, to: sg.View) void {
     for (a.meshes) |g| for (g.prims) |*p| {
         for (&p.views) |*v| if (v.id == from.id) {

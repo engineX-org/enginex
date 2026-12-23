@@ -256,13 +256,6 @@ pub fn labelHeight(st: Style, s: []const u8) f32 {
     return lineHeight(st.font, st.size) * n;
 }
 
-pub fn labelWidth(st: Style, s: []const u8) f32 {
-    var w: f32 = 0;
-    var lines = std.mem.splitScalar(u8, s, '\n');
-    while (lines.next()) |ln| w = @max(w, measure(st.font, st.size, ln));
-    return w;
-}
-
 // ----------------------------------------------------------------------------- rich text
 
 pub const RichStyles = struct {

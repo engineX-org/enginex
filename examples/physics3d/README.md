@@ -22,5 +22,3 @@ zig build test-physics3d      # the Jolt tests of the engine
 ```
 
 `zig build test` runs the trace with `--ticks=900 --every=300`.
-
-`physics3d-demo` is the old name of the `physics3d` step and still works.

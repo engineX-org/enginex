@@ -245,7 +245,7 @@ var editor_script: @import("editor_script.zig").Script = undefined;
 
 pub fn main(init: std.process.Init) !void {
     e.app.runGame(App, init, .{
-        .name = "CourierZig",
+        .name = "courier",
         .graph = "render.zon",
         .files = @import("game_files").files,
     });

@@ -157,6 +157,11 @@ test "steering: arrive leaves again when the target moves away, and a seek overs
     w.get(Transform2D, target).?.pos = .{ .x = 10, .y = 8 };
     for (0..600) |_| w.update(dt);
     try std.testing.expect(w.get(Transform2D, e).?.pos.dist(.{ .x = 10, .y = 8 }) <= 0.3 + 1e-3);
+    w.get(SteerGoal, e).?.goTo(.{ .x = -4, .y = 2 });
+    try std.testing.expect(!w.get(SteerGoal, e).?.arrived());
+    for (0..600) |_| w.update(dt);
+    try std.testing.expect(w.get(SteerGoal, e).?.arrived());
+    try std.testing.expect(w.get(Transform2D, e).?.pos.dist(.{ .x = -4, .y = 2 }) <= 0.3 + 1e-3);
 
     var w2 = try newWorld(0);
     defer w2.deinit();

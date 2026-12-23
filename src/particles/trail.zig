@@ -161,9 +161,4 @@ pub const History = struct {
             .size = .{ .width = @intCast(width), .height = @intCast(h.height), .num_slices = 1 },
         });
     }
-
-    /// The CPU's copy, for a check. Null on the GPU.
-    pub fn hostPoints(h: *const History) ?[]const [4]f32 {
-        return h.host;
-    }
 };

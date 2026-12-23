@@ -225,7 +225,7 @@ can edit them and restart. Release builds use copies embedded in the binary.
 |---|---|
 | `-Doptimize=<mode>` | `Debug` (default), `ReleaseSafe`, `ReleaseFast` or `ReleaseSmall`. |
 | `-Dtarget=<triple>` | Cross-compile, for example `x86_64-windows-gnu`. |
-| `-Dbackend=default\|gl\|vulkan` | Graphics backend. `-Dgl=true` and `-Dvulkan=true` are shorthands. |
+| `-Dbackend=default\|gl\|vulkan` | Graphics backend. |
 | `-Deditor=<bool>` | Compile the scene editor and Dear ImGui. Default: true for Debug builds. |
 | `-Dprofiler=<bool>` | Compile the profiler, the F3 overlay and `--bench`. Default: true. |
 | `-Ddebug-draw=<bool>` | Compile `enginex.debug` drawing. Default: true for Debug builds. |
@@ -1724,7 +1724,7 @@ pub fn main(init: std.process.Init) !void {
 
 Every callback is optional. `sceneLoaded(g, ctx)` runs after the first load and after each editor reload
 (entity handles do not survive a reload, so refresh them there). `ctx.mode` is `.play`, `.headless`,
-`.offscreen` or `.editor`; a game never sets `gfx.headless`. `ctx.world` keeps its address across reloads.
+`.offscreen` or `.editor` (`--offscreen` on a backend that needs a window is `.play`); a game never sets `gfx.headless`. `ctx.world` keeps its address across reloads.
 A scene that does not load prints `file:line:column: error: ...` and exits 1; in the editor it goes to the
 console and the scene that was open comes back.
 
@@ -2556,9 +2556,6 @@ socket. Scalar and SIMD results agree within 1e-6 for poses and 1e-5 for palette
   rotations, at 30 and 24 samples per second. Rotations between two samples are a normalised lerp, except the pairs
   more than about 3.6 degrees apart, which are marked at bake time and interpolated spherically. Cubic spline
   channels keep their tangents.
-- The baked clip has a header with a `version` and a `codec` (`raw` for now). `clip.encode` and `clip.decode` write and
-  read it, and a decoder refuses a version or codec it does not know, so a compressed codec can take the place of the
-  raw samples without touching callers.
 - `src/anim/pose.zig` has the pose type (`Pose`, `PoseArena` for scratch poses on the stack), `Pose.blend`,
   `Skeleton.palette` and `Skeleton.jointWorld` (a socket's model-space matrix, the same arithmetic as the palette).
   The animation graph, IK and motion matching are meant to read and write these poses.
@@ -4628,7 +4625,7 @@ models are in `zig build test-hero3d`.
 | Platform | State |
 |---|---|
 | macOS | Full: Metal, GameController pads, GPU timer, screenshots |
-| Windows | Builds and runs on D3D11 with XInput pads. No GPU timer or screenshots yet. `-Dvulkan=true` is a compile check only (no Vulkan loader or headers in the cross setup) |
+| Windows | Builds and runs on D3D11 with XInput pads. No GPU timer or screenshots yet. `-Dbackend=vulkan` is a compile check only (no Vulkan loader or headers in the cross setup) |
 | Linux | Runs on X11 or Xwayland with GL 4.3: GPU time from GL timer queries, screenshots. Linking needs the X11, Xi, Xcursor, GL and PulseAudio dev packages. No gamepads until an evdev backend exists. sokol_app multiplies the window by Xft.dpi / 96; an app with `high_dpi = false` is resized back at start. `vsync = false` sets Mesa's `vblank_mode=0`. A 30 Hz display (a capture dongle) caps vsynced runs at 33.3 ms |
 | Consoles | Need sokol backends (under NDA) plus platform files |
 
@@ -4680,16 +4677,15 @@ can pick host libraries of the wrong format. `check-cross` does not need Nix.
 
 | Platform | Default | Opt-in |
 |---|---|---|
-| macOS | Metal | `-Dbackend=gl` (legacy OpenGL). Vulkan is not a target: `-Dvulkan=true` stops the build with an error |
+| macOS | Metal | `-Dbackend=gl` (legacy OpenGL). Vulkan is not a target: `-Dbackend=vulkan` stops the build with an error |
 | Windows | Direct3D 11 | `-Dbackend=gl`, `-Dbackend=vulkan` |
 | Linux | OpenGL 4.x | `-Dbackend=vulkan` |
 
-`-Dbackend=default|gl|vulkan` picks the backend; `-Dgl=true` and `-Dvulkan=true` are
-shorthands (naming two different ones is an error). GL stays selectable everywhere it
+`-Dbackend=default|gl|vulkan` picks the backend. GL stays selectable everywhere it
 exists. All shaders are always compiled for every language, SPIR-V (`spirv_vk`) included,
 so one shader build serves every backend. Vulkan links `libvulkan` instead of `libGL`;
 `flake.nix` adds `vulkan-loader` and `vulkan-headers` to the dev shell and the sysroots, and
-`nix run .#check-linux -- -Dvulkan=true` cross-links the Vulkan variant.
+`nix run .#check-linux -- -Dbackend=vulkan` cross-links the Vulkan variant.
 
 What the Vulkan backend (sokol's, documented upstream as experimental) does here:
 
@@ -4709,8 +4705,7 @@ What the Vulkan backend (sokol's, documented upstream as experimental) does here
 
 ### Offscreen rendering
 
-`--offscreen` (`app.Config.offscreen`, or `ENGINEX_OFFSCREEN=1` in the
-environment) renders with no window and no display server. sokol_app makes
+`--offscreen` (`app.Config.offscreen`) renders with no window and no display server. sokol_app makes
 the window, and with it the GPU device, so an offscreen run makes the device
 itself and passes it to sokol_gfx through `sg_environment`. Nothing in sokol
 changes.
@@ -4736,8 +4731,8 @@ unset. The editor runs (`test-hero3d-editor-nav`, `test-anim3d-editor`,
 runner is a virtual machine, GitHub documents no GPU for it, and users report
 that it has no Metal device.
 
-`zig build check-cross -Dvulkan=true` (run on Linux; the macOS host refuses the option) compiles the Vulkan
-variants and stops at objects on Windows too; `check-cross-c -Dvulkan=true` compiles sokol's C for
+`zig build check-cross -Dbackend=vulkan` (run on Linux; the macOS host refuses the option) compiles the Vulkan
+variants and stops at objects on Windows too; `check-cross-c -Dbackend=vulkan` compiles sokol's C for
 `SOKOL_VULKAN` and needs the Vulkan headers.
 
 ## 3D physics (Jolt)

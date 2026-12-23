@@ -38,8 +38,8 @@ pub const Config = struct {
     /// Render on the GPU with no window and no display server: the engine makes the device itself
     /// (Metal on macOS, Vulkan on Linux), draws every frame into an image of `shot_size` (default
     /// `width` x `height`), and screenshots read that image. The run is lockstep, takes no input and
-    /// plays no sound. Also on when the environment variable ENGINEX_OFFSCREEN is 1. A build or a game
-    /// that cannot do it (OpenGL, Direct3D 11, an editor) prints why and opens a window instead.
+    /// plays no sound. A build or a game that cannot do it (OpenGL, Direct3D 11, an editor) prints why
+    /// and opens a window instead.
     offscreen: bool = false,
     audio: bool = true,
     bench: ?Bench = null,
@@ -97,4 +97,13 @@ test "a game cannot start the frame loop itself" {
         std.debug.assert(!@hasDecl(@This(), "embeddedFile"));
         std.debug.assert(!@hasDecl(@This(), "embeddedMaterials"));
     }
+}
+
+test "the mode is the one the run has: --offscreen on a backend that needs a window is play" {
+    const on: StdFlags = .{ .offscreen = true, .lockstep = true };
+    try @import("std").testing.expectEqual(Mode.offscreen, on.mode(true));
+    try @import("std").testing.expectEqual(Mode.play, on.mode(false));
+    try @import("std").testing.expectEqual(Mode.play, (StdFlags{}).mode(true));
+    try @import("std").testing.expectEqual(Mode.headless, (StdFlags{ .offscreen = true, .headless = true }).mode(true));
+    try @import("std").testing.expectEqual(Mode.editor, (StdFlags{ .offscreen = true, .editor = true }).mode(true));
 }

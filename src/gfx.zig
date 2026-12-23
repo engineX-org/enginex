@@ -957,10 +957,6 @@ pub fn effectDesc(idx: u16) *const fxm.EffectDesc {
     return &registry.items[idx];
 }
 
-pub fn effectCount() usize {
-    return registry.len;
-}
-
 /// The shader of effect `idx` (the precompiled program, or the recompiled one after a hot reload).
 pub fn effectShaderOf(idx: u16) sg.Shader {
     return effectShader(idx);
@@ -1564,13 +1560,6 @@ pub var offscreen = false;
 /// builds with a `path` in the graph source. The app turns it off in lockstep runs.
 pub var hot_reload = @import("builtin").mode == .debug;
 
-/// Pending result of the last failed reload, for the overlay and tests.
-pub fn reloadError() ?[]const u8 {
-    const h = &(host orelse return null);
-    if (h.diag.len == 0) return null;
-    return h.diag.message();
-}
-
 fn loadGraph(src: GraphSource) bool {
     var d: rg.schema.Diag = .{};
     host = rg.host.Host.init(alloc, &registry, src, &.{Rect.r(0, 0, 1, 1)}, &d) catch |err| {
@@ -2071,11 +2060,6 @@ pub fn setOutputs(viewports: []const Rect) void {
     if (!h.setOutputs(viewports)) std.debug.print("gfx: cannot compile the render graph for {d} outputs:\n{s}", .{ viewports.len, h.diag.message() });
 }
 
-pub fn outputCount() u8 {
-    const h = &(host orelse return 1);
-    return h.plan.outputs;
-}
-
 pub fn setOutputView(output: u8, v: OutputView) void {
     if (output < pl.max_outputs) out_views[output] = v;
 }
@@ -2326,8 +2310,8 @@ fn writePng(path: []const u8, px: []u8, w: i32, h: i32, flip: bool) void {
     if (c.stbi_write_png(z.ptr, w, h, 4, px.ptr, w * 4) == 0) std.debug.print("gfx: cannot write {s}\n", .{path});
 }
 
-/// GL is the default backend on Linux and opt-in elsewhere (-Dgl=true); glReadPixels is only
-/// linked in those builds. A Vulkan build (-Dvulkan=true) links no GL.
+/// GL is the default backend on Linux and opt-in elsewhere (-Dbackend=gl); glReadPixels is only
+/// linked in those builds. A Vulkan build (-Dbackend=vulkan) links no GL.
 const gl_capture = build_options.gl or (@import("builtin").os.tag == .linux and !build_options.vulkan);
 
 extern "c" fn glReadPixels(x: c_int, y: c_int, w: c_int, h: c_int, format: c_uint, typ: c_uint, data: ?*anyopaque) void;
