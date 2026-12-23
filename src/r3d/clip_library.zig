@@ -458,42 +458,42 @@ pub fn roleNames(buf: []u8, roles: []const hum.Role) []const u8 {
     return buf[0..n];
 }
 
-fn retargetInto(l: *Library, md: *const Model, b: *Bake, forced: bool) model_mod.LoadError!?[]const u8 {
-    var tmp = std.heap.ArenaAllocator.init(gpa);
-    defer tmp.deinit();
-    const t = tmp.allocator();
-    const a = b.arena.allocator();
-    const lib = (try libraryRig(t, l)) orelse return "the library has no usable skeleton";
+const Job = struct {
+    library_map: ?hum.File,
+    model_map: ?hum.File,
+    forced: bool,
+    only: ?[]const u8 = null,
+};
+
+const Carried = union(enum) {
+    refused: []const u8,
+    done: struct { clips: []Clip, info: *Retargeted },
+};
+
+fn carry(t: std.mem.Allocator, a: std.mem.Allocator, l: *const Library, md: *const Model, job: Job) model_mod.LoadError!Carried {
+    const lib = (try libraryRig(t, l)) orelse return .{ .refused = "the library has no usable skeleton" };
     const tgt = try glue.rigOfModel(t, md);
-    const tgt_loaded = glue.load(a, md.path);
-    var pb: [1024]u8 = undefined;
-    const tgt_map_path = glue.pathOf(&pb, md.path);
-    const deps = try a.alloc(Dep, 1);
-    deps[0] = .{ .path = try a.dupe(u8, tgt_map_path), .stamp = stampOf(tgt_map_path) };
-    b.deps = deps;
-    if (tgt_loaded.broken) note("{s}: {s}\n", .{ tgt_map_path, tgt_loaded.text() });
-    var sres = hum.resolve(lib.rig.names, lib.rig.parent, l.map_file);
-    var tres = hum.resolve(tgt.names, tgt.parent, tgt_loaded.file);
+    var sres = hum.resolve(lib.rig.names, lib.rig.parent, job.library_map);
+    var tres = hum.resolve(tgt.names, tgt.parent, job.model_map);
     glue.sideIssues(&lib.rig, &sres);
     glue.sideIssues(&tgt, &tres);
     var miss: [hum.Role.count]hum.Role = undefined;
     var mb: [160]u8 = undefined;
     const sm = sres.map.missingRequired(&miss);
-    if (sm > 0) return reasonFmt("{s} has no joint for {s}", .{ l.path, roleNames(&mb, miss[0..sm]) });
+    if (sm > 0) return .{ .refused = reasonFmt("{s} has no joint for {s}", .{ l.path, roleNames(&mb, miss[0..sm]) }) };
     const tm = tres.map.missingRequired(&miss);
-    if (tm > 0) return reasonFmt("{s} has no joint for {s}", .{ md.path, roleNames(&mb, miss[0..tm]) });
-
+    if (tm > 0) return .{ .refused = reasonFmt("{s} has no joint for {s}", .{ md.path, roleNames(&mb, miss[0..tm]) }) };
     var keep: std.ArrayList(hum.Role) = .empty;
-    for ([_]?hum.File{ tgt_loaded.file, l.map_file }) |f| if (f) |ff| try keep.appendSlice(t, ff.keep_translation);
-    const ratio: ?f32 = if (tgt_loaded.file) |f| f.hips_scale orelse (if (l.map_file) |lf| lf.hips_scale else null) else (if (l.map_file) |lf| lf.hips_scale else null);
+    for ([_]?hum.File{ job.model_map, job.library_map }) |f| if (f) |ff| try keep.appendSlice(t, ff.keep_translation);
+    const ratio: ?f32 = if (job.model_map) |f| f.hips_scale orelse (if (job.library_map) |lf| lf.hips_scale else null) else (if (job.library_map) |lf| lf.hips_scale else null);
     const p = rt.plan(t, &lib.rig, sres.map, &tgt, tres.map, .{ .ratio = ratio, .keep = keep.items }) catch |e| return switch (e) {
         error.OutOfMemory => error.OutOfMemory,
-        error.NoHips => "a rig has no hips joint",
-        error.NoSharedRoles => "the rigs share no bone role",
+        error.NoHips => .{ .refused = "a rig has no hips joint" },
+        error.NoSharedRoles => .{ .refused = "the rigs share no bone role" },
     };
-
-    const out = try a.alloc(Clip, l.sources.len);
-    for (l.sources, out) |src, *o| {
+    var out: std.ArrayList(Clip) = .empty;
+    for (l.sources) |src| {
+        if (job.only) |name| if (!std.mem.eql(u8, src.name, name)) continue;
         var raw: std.ArrayList(anim_clip.RawChannel) = .empty;
         for (src.channels) |ch| {
             const j = lib.joint_of[ch.node];
@@ -508,12 +508,8 @@ fn retargetInto(l: *Library, md: *const Model, b: *Bake, forced: bool) model_mod
         }
         const sclip = try anim_clip.bake(t, lib.rig.rest_groups, lib.rig.joints(), src.duration, raw.items, .{});
         const baked = try p.bake(a, &sclip, src.duration);
-        o.* = .{ .name = src.name, .duration = src.duration, .baked = baked, .morph = null };
-        stats.baked_clips += 1;
-        stats.retargeted_clips += 1;
-        stats.baked_bytes += bakedBytes(&baked);
+        try out.append(a, .{ .name = src.name, .duration = src.duration, .baked = baked, .morph = null });
     }
-
     var ms: std.ArrayList(hum.Role) = .empty;
     var mt: std.ArrayList(hum.Role) = .empty;
     for (hum.Role.all) |r| {
@@ -525,7 +521,7 @@ fn retargetInto(l: *Library, md: *const Model, b: *Bake, forced: bool) model_mod
     const info = try a.create(Retargeted);
     info.* = .{
         .library = l.path,
-        .forced = forced,
+        .forced = job.forced,
         .src_scheme = sres.scheme,
         .tgt_scheme = tres.scheme,
         .shared = p.shared,
@@ -537,17 +533,119 @@ fn retargetInto(l: *Library, md: *const Model, b: *Bake, forced: bool) model_mod
         .src_issues = try a.dupe(hum.Issue, sres.issues()),
         .tgt_issues = try a.dupe(hum.Issue, tres.issues()),
     };
+    return .{ .done = .{ .clips = out.items, .info = info } };
+}
+
+fn retargetInto(l: *Library, md: *const Model, b: *Bake, forced: bool) model_mod.LoadError!?[]const u8 {
+    var tmp = std.heap.ArenaAllocator.init(gpa);
+    defer tmp.deinit();
+    const a = b.arena.allocator();
+    const tgt_loaded = glue.load(a, md.path);
+    var pb: [1024]u8 = undefined;
+    const tgt_map_path = glue.pathOf(&pb, md.path);
+    const deps = try a.alloc(Dep, 1);
+    deps[0] = .{ .path = try a.dupe(u8, tgt_map_path), .stamp = stampOf(tgt_map_path) };
+    b.deps = deps;
+    if (tgt_loaded.broken) note("{s}: {s}\n", .{ tgt_map_path, tgt_loaded.text() });
+    const done = switch (try carry(tmp.allocator(), a, l, md, .{ .library_map = l.map_file, .model_map = tgt_loaded.file, .forced = forced })) {
+        .refused => |why| return why,
+        .done => |d| d,
+    };
+    for (done.clips) |cl| {
+        stats.baked_clips += 1;
+        stats.retargeted_clips += 1;
+        stats.baked_bytes += bakedBytes(&cl.baked);
+    }
+    const info = done.info;
     b.info = info;
     b.dropped_total = 0;
     stats.bakes += 1;
     stats.retargets += 1;
-    b.clips = out;
+    b.clips = done.clips;
     b.failed = false;
-    std.debug.print("clip library: {s} retargeted for {s}: {d} bone roles shared ({s} to {s}), hips scale {d:.3}\n", .{ l.path, md.path, p.shared, @tagName(sres.scheme), @tagName(tres.scheme), p.ratio });
+    std.debug.print("clip library: {s} retargeted for {s}: {d} bone roles shared ({s} to {s}), hips scale {d:.3}\n", .{ l.path, md.path, info.shared, @tagName(info.src_scheme), @tagName(info.tgt_scheme), info.ratio });
     for ([_]struct { []const hum.Issue, []const u8 }{ .{ info.src_issues, l.path }, .{ info.tgt_issues, md.path } }) |set| for (set[0]) |is| {
         note("{s}: bone map: {s} '{s}' for {s}\n", .{ set[1], @tagName(is.kind), is.joint(), is.role.name() });
     };
     return null;
+}
+
+/// Where a preview takes a bone map from: the `.bonemap` on disk, or a value an editor holds (null is no file).
+pub const MapSource = union(enum) { disk, file: ?hum.File };
+
+pub const Preview = struct {
+    arena: std.heap.ArenaAllocator,
+    clip: ?Clip = null,
+    info: ?*const Retargeted = null,
+    reason: []const u8 = "",
+
+    pub fn deinit(p: *Preview) void {
+        p.arena.deinit();
+        p.* = undefined;
+    }
+};
+
+/// Clip `clip` of the library `path` retargeted to `md` with the given bone maps, whether or not a game would
+/// retarget the library. The result stands alone: no set, no bake that an `Animator` plays and no counter of
+/// `stats` changes, so a game keeps running the maps on disk. Free it with `deinit`.
+pub fn preview(path: []const u8, clip: []const u8, md: *const Model, library_map: MapSource, model_map: MapSource) Preview {
+    var out: Preview = .{ .arena = .init(gpa) };
+    const a = out.arena.allocator();
+    if (md.skeleton == null) {
+        out.reason = "the model has no skeleton";
+        return out;
+    }
+    const l = load(path);
+    if (l.failed) {
+        out.reason = "the library does not load";
+        return out;
+    }
+    var tmp = std.heap.ArenaAllocator.init(gpa);
+    defer tmp.deinit();
+    const lib_file: ?hum.File = switch (library_map) {
+        .disk => l.map_file,
+        .file => |f| f,
+    };
+    const model_file: ?hum.File = switch (model_map) {
+        .disk => glue.load(a, md.path).file,
+        .file => |f| f,
+    };
+    const res = carry(tmp.allocator(), a, l, md, .{ .library_map = lib_file, .model_map = model_file, .forced = true, .only = clip }) catch {
+        out.reason = "out of memory";
+        return out;
+    };
+    switch (res) {
+        .refused => |why| out.reason = a.dupe(u8, why) catch "",
+        .done => |d| {
+            out.info = d.info;
+            if (d.clips.len == 0) {
+                out.reason = "the library has no clip of that name";
+                return out;
+            }
+            out.clip = d.clips[0];
+            out.clip.?.name = a.dupe(u8, d.clips[0].name) catch "";
+        },
+    }
+    return out;
+}
+
+/// The names of the clips of the library `path`, in file order. `a` owns the result. Empty when it does not load.
+pub fn clipNames(a: std.mem.Allocator, path: []const u8) []const []const u8 {
+    const l = load(path);
+    if (l.failed) return &.{};
+    const out = a.alloc([]const u8, l.sources.len) catch return &.{};
+    for (out, l.sources) |*o, src| o.* = a.dupe(u8, src.name) catch "";
+    return out;
+}
+
+/// The skeleton retargeting reads from the library `path`: its bones, their parents and their rest pose. `a` owns
+/// the result. Null when the library does not load or has fewer than two bones.
+pub fn rigOf(a: std.mem.Allocator, path: []const u8) ?rt.Rig {
+    const l = load(path);
+    if (l.failed) return null;
+    const lib = (libraryRig(a, l) catch return null) orelse return null;
+    for (@constCast(lib.rig.names)) |*n| n.* = a.dupe(u8, n.*) catch return null;
+    return lib.rig;
 }
 
 fn bakedBytes(cl: *const anim_clip.Clip) usize {
