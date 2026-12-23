@@ -458,8 +458,8 @@ fn Runner(comptime G: type) type {
             var out: std.Io.Writer.Allocating = .init(r.gpa);
             defer out.deinit();
             if (prefab) {
-                const dir = fileio.project_dir;
-                const rel = if (dir.len > 0 and std.mem.startsWith(u8, path, dir) and path.len > dir.len + 1) path[dir.len + 1 ..] else path;
+                var abs_buf: [std.fs.max_path_bytes]u8 = undefined;
+                const rel = fileio.below(fileio.project_dir, fileio.absolute(&abs_buf, path) orelse path) orelse path;
                 scene.savePrefab(&r.prefabs, rel, &out.writer, .{ .diag = &r.diag }) catch |err| {
                     std.debug.print("{s}\n", .{if (r.diag.len > 0) r.diag.message() else @errorName(err)});
                     return 1;
@@ -560,7 +560,8 @@ fn Runner(comptime G: type) type {
             const graph = r.graphFile(flags);
             const embedded = embeddedFile(o.files, graph) orelse "";
             r.materials = embeddedMaterials(r.gpa, o.files);
-            const path: ?[:0]const u8 = flags.graph orelse if (fileio.project_dir.len == 0) null else std.fmt.allocPrintSentinel(r.gpa, "{s}/{s}", .{ fileio.project_dir, graph }, 0) catch @panic("oom");
+            var graph_buf: [std.fs.max_path_bytes]u8 = undefined;
+            const path: ?[:0]const u8 = flags.graph orelse if (fileio.projectPath(&graph_buf, graph)) |p| r.gpa.dupeSentinel(u8, p, 0) catch @panic("oom") else null;
             if (embedded.len == 0 and path == null) {
                 std.debug.print("{s}: the render graph {s} is not in the embedded project files\n", .{ name, graph });
                 std.process.exit(1);

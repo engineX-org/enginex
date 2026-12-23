@@ -84,11 +84,14 @@ steps `run` and `test`. It returns `exe`, `module`, `engine` (the engine module 
 sokol-shdc and lets the game import it as `shd_mine`.
 
 In the game, `enginex.fileio.useDefaultAssetRoot()` sets the asset folder: the `assets` folder of the
-source tree when it exists, else `assets` next to the executable, else `assets` in the working directory.
-`enginex.fileio.project_dir` is the folder the editor reads and writes.
+source tree when it exists, else `assets` next to the executable. A shipping build also tries `assets` in
+the working directory. `enginex.fileio.project_dir` is the folder the editor reads and writes, as an
+absolute path, and `enginex.fileio.projectPath(&buf, "scenes/main.scene")` is the path of a file in it.
+A build that knows its project folder reads, lists and saves below that folder and the asset folder, so
+the game and the editor run the same from `zig-out/bin`, from an IDE or from any other folder.
 
 A build with `-Doptimize=ReleaseSafe`, `ReleaseFast` or `ReleaseSmall` and no editor is a shipping build.
-It has no path of the build machine: `project_dir` is empty (`enginex.fileio.projectFile("/my_game.zon")`
+It has no path of the build machine: `project_dir` is empty (`enginex.fileio.projectPath(&buf, "my_game.zon")`
 is null, so the game reads the render graph it embeds), the asset folder is `assets` next to the
 executable, and the debug information is stripped, so a panic prints addresses without file names. Ship
 the executable with its `assets` folder. Debug builds, and release builds with `-Deditor=true`, keep the
@@ -2202,7 +2205,10 @@ Assets, Console and Profiler below. The first run builds this layout in code;
 after that
 `imgui.ini` in the app's user data folder (`platform/paths.zig`) keeps the
 user's. View, Reset layout
-goes back.
+goes back. The file is per user and per game, named by the game's app name. It is not in the project
+folder, because a layout fits one person's screen and would show up as a change in version control, and
+it is not in the working directory, because the editor runs from any folder. The editor check
+(`ENGINEX_EDITOR_CHECK`) reads the file and never writes it.
 
 | Panel | What it does |
 |---|---|
@@ -2453,8 +2459,12 @@ in `Options.script`: `.{ .ctx = &state, .step = step }`. The editor calls
 - Optionals, unions and sparse enums are edited through accessors the registry generates in `Field` (`opt`, `un`, `values`), not by layout.
 - Limits: slices cannot be resized, a node of a
   prefab tree cannot be
-  deleted on its own in a scene tab (a prefab tab can delete it from the file), and the editor needs the working
-  directory to be the repository root.
+  deleted on its own in a scene tab (a prefab tab can delete it from the file).
+- Paths. The editor builds the path of every file it reads, lists or saves from `source_dir`
+  (`Doc.sourcePath`) or from the folder of a data set (`Doc.dataPath`), never from the working directory.
+  `source_dir` defaults to `fileio.project_dir`. A path typed in Save as or Save selection as scene is a
+  name below the source folder. An absolute path below that folder is accepted and stored as that name
+  (`Doc.sourceName`); an absolute path outside it is refused.
 
 ## Debug drawing
 
@@ -4702,7 +4712,7 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-nav2d-editor` | 2D navigation in nav2d's editor (window and GPU): Bake navigation, sent to a folder under `zig-out`, writes the bytes of the committed `nav2d.navmesh2d` and of its stamp, which are the bytes of a fresh bake of the scene. The Inspector says the mesh is up to date. A moved wall makes it say stale, a second bake clears that, and a bake after Undo writes the first bytes again. The Scene view draws the mesh and the selected agent's path, and the Game view draws neither. |
 | `test-det` | Golden tables of `math.det`. Run it on each machine. |
 | `test-sprite2d` | The built-in sprites and lights, measured in screenshots. Needs a window and a GPU. |
-| `test-editor` | The editor document and its commands, without a window. |
+| `test-editor` | The editor document and its commands, without a window. Courier's `--editor-probe` runs in an empty temporary folder (`tools/editor-cwd-test.sh`): the scene, a prefab, the render graph and an asset load from the project, the save lands in `.enginex/editor-probe/` of the project and the working directory stays empty. |
 | `test-anim-editor` | The Animation Graph Editor, drawn without a window and driven through its widgets: a graph built from nothing (parameters, states, a 1D blend, transitions with conditions) saves to the bytes of a hand-written file and steps like it tick for tick; a state and a 2D blend sample move by dragging; every kind of edit undoes and redoes to the same file bytes, also after Play and Stop; a crafted file shows each kind of problem; the example graphs have none and save to their own bytes; the graph of a 2D rig previews with the rig's clip lengths and its mask picks from the rig's bones. |
 | `test-skel2d-panel` | The Skeleton 2D panel, drawn without a window and driven through its widgets and the Scene view's tools: a two-bone rig built from nothing on a new mesh (bones, binding, automatic weights, a weight typed in) saves, loads again and bends as the engine's arm test expects; a brush stroke changes the weights inside the brush only and leaves every vertex normalised; every kind of edit is one undo step and undoes and redoes to the same file bytes; a bone that changes its parent or is deleted leaves the mesh bound and the other bones in place; the rigs of the example save to their own bytes; the overlay draws the bones, the picked bone and its weight colours for the selected entity only. |
 | `test-skel2d-editor` | Opens skel2d in the editor with `ENGINEX_EDITOR_CHECK=1`: the hero scene loads, saves and loads again, and the Animation Graph Editor previews the hero's graph: its active state and transition equal the entity's own graph stepped the same ticks with the rig's clip lengths, at rest and three ticks after the speed is set, and the canvas is live in Play. It then selects the hero: the Skeleton 2D panel opens the rig to the bytes of its file, and a screenshot shows the picked bone and the weight colours of two vertices where the overlay draws them, and none of them with nothing selected. A run with `ENGINEX_EDITOR_CHECK` reads the saved panel layout and never writes it. Needs a window and a GPU. |
@@ -4750,7 +4760,7 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-2d` | The engine unit tests built with the 2D profile, without and with `.smaa = true`. The build also fails when that engine, or Courier's, reaches Jolt, Recast, meshoptimizer, cgltf or an FSR2 shader. |
 | `test-profile-required` | Generate a 2D game, remove its `.profile` line and build it: the build must fail with the message that names `.@"2d"` and `.@"3d"`. Part of `test`. |
 | `test-smaa-detect` | Generate a 2D game, check its build leaves SMAA out and fetches no `smaa` package, add an smaa present pass to its graph, check the next build takes SMAA in. Needs the network. |
-| `test-init` | Generate a 2D and a 3D game with `enginex init`, build, test and run each headless, then open each in the editor with `ENGINEX_EDITOR_CHECK=1 ./zig-out/bin/<game> --editor`. The editor loads the game's scene, draws it in the Scene view (the view must change when every entity is deleted, then undone), saves an edit, undoes it and saves again, and loads the saved file again; the scene file ends byte-identical. Needs a window and a GPU. |
+| `test-init` | Generate a 2D and a 3D game with `enginex init`, build, test and run each headless, then open each in the editor with `ENGINEX_EDITOR_CHECK=1 ./<game> --editor` run in `zig-out/bin`, which must hold the same files afterwards. The editor lists the project's scene files, reads the render graph from the project and an asset from the asset folder, loads the game's scene, draws it in the Scene view (the view must change when every entity is deleted, then undone), saves an edit, undoes it and saves again, and loads the saved file again; the scene file ends byte-identical. Needs a window and a GPU. |
 | `init` | `zig build init -- --2d <dir>`: write a new game. |
 | `check-noprofile` | Compile Courier with `-Dprofiler=false`. |
 | `linux-link` | Link for Linux, with `-Dtarget` and `-Dlinux-sysroot`. |

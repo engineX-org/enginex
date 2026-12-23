@@ -245,9 +245,8 @@ fn finite(p: Pose) bool {
 
 fn fullPath(doc: *Doc, path: []const u8, buf: *[1024]u8) Error![:0]const u8 {
     if (!std.mem.endsWith(u8, path, ".skel2d") or std.mem.indexOf(u8, path, "..") != null or path.len < 8) return error.BadPath;
-    const sets = doc.dataSets();
     const set = doc.rig_set orelse return error.NoRigs;
-    return std.fmt.bufPrintSentinel(buf, "{s}/{s}", .{ doc.dataRoot(sets[set]), path }, 0) catch error.BadPath;
+    return doc.dataPath(buf, set, path) catch error.BadPath;
 }
 
 /// A new rig file with one bone, `root`, and no parts, in the folder the game's rigs are in

@@ -49,7 +49,7 @@ pogoes off an enemy.
 | `--log=<file>` | Writes the autopilot trace. |
 | `--tick-hash=<file>` | One line of subsystem hashes per tick, to compare two machines. |
 | `--bench=<out.json>` | Writes a profiler report. Takes `--frames=N` and `--warmup=N`. |
-| `--editor`, `--editor-probe` | The scene editor, and its headless check. |
+| `--editor`, `--editor-probe` | The scene editor, and its headless check. Both run from any working directory. |
 | `--scene-fmt=<file>` | Rewrites a scene, prefab or style file in canonical form. |
 | `--graph-fmt=<file>`, `--graph-check=<file>` | Rewrites the render graph in canonical form, or checks that it is. |
 | `--graph=<file>` | Loads another render graph file. |

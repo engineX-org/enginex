@@ -110,8 +110,7 @@ pub fn markSubtree(g: *const Graph, id: u32, in: []bool) void {
 pub fn create(doc: *Doc, path: []const u8) Error!void {
     if (!std.mem.endsWith(u8, path, ".animgraph") or std.mem.indexOf(u8, path, "..") != null or path.len < 11) return error.BadPath;
     var buf: [1024]u8 = undefined;
-    const sets = doc.dataSets();
-    const full = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ doc.dataRoot(sets[doc.graph_set]), path }, 0) catch return error.BadPath;
+    const full = doc.dataPath(&buf, doc.graph_set, path) catch return error.BadPath;
     if (fileio.readFile(full)) |old| {
         fileio.alloc.free(old);
         return error.NotAllowed;
