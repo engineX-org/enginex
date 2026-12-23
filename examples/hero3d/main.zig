@@ -98,8 +98,7 @@
 //! --trails-check, with --trails-ref for its reference shot and --trails-repeat for the second run (the rendered check of the
 //! trails, window and GPU)
 //! --quality-check (gfx.setAntialiasing and gfx.setUpscaler through every mode on the default graph, window and GPU)
-//! The assets are in `assets/` next to this file. `--assets=<folder>` or the HERO3D_ART environment variable
-//! points at another folder.
+//! The assets are in `assets/` next to this file. `--assets=<folder>` points at another folder.
 const std = @import("std");
 const e = @import("enginex");
 const game = @import("game.zig");
@@ -157,33 +156,6 @@ const c3 = r3d.camera3d;
 const Vec3 = e.math3d.Vec3;
 const Quat = e.math3d.Quat;
 
-/// What the scene editor needs from this game (`enginex.editor.Host.from`): the world, the scene it was
-/// loaded from and how to build it again from edited text.
-const EditorHost = struct {
-    pub fn editorWorld(_: *EditorHost) *ecs.World {
-        return &sim.world;
-    }
-
-    pub fn editorScene(_: *EditorHost) e.editor.SceneRefs {
-        return .{ .prefabs = &sim.prefabs, .loaded = &sim.loaded };
-    }
-
-    pub fn editorReload(_: *EditorHost, bytes: []const u8) void {
-        const scene_copy = e.fileio.alloc.dupeSentinel(u8, bytes, 0) catch @panic("oom");
-        sim.destroy(e.fileio.alloc);
-        sim = game.Sim.create(e.fileio.alloc, .{ .workers = sim_workers, .scene_text = scene_copy, .editor = true }) catch |err| {
-            std.debug.print("hero3d: the editor handed over a scene that does not load: {s}\n", .{@errorName(err)});
-            @panic("scene");
-        };
-        if (sim_text) |old| e.fileio.alloc.free(old);
-        sim_text = scene_copy;
-    }
-
-    pub fn editorOverlay(_: *EditorHost, world: *ecs.World) void {
-        if (opt_debug_draw) debugShapes(world);
-    }
-};
-
 var opt_debug_draw = false;
 
 fn debugShapes(world: *ecs.World) void {
@@ -210,7 +182,6 @@ const Act = enum { fwd, back, left, right, jump, dash, attack, cam, debug, mouse
 
 var map: e.input.ActionMap(Act) = .{};
 var sim: *game.Sim = undefined;
-/// `--editor`: the scene editor hosts the game (see `EditorHost`).
 var in_editor = false;
 var sim_workers: ?u32 = null;
 /// The text the current `sim` was built from (the editor rebuilds from edited scene text).
@@ -315,7 +286,7 @@ fn fail(comptime fmt: []const u8, args: anytype) void {
     self_failed = true;
 }
 
-fn init(_: *anyopaque) void {
+fn bindControls() void {
     map.bind(.fwd, &.{ .{ .key = .W }, .{ .key = .UP }, .{ .axis = .{ .axis = .left_y, .dir = -1 } } });
     map.bind(.back, &.{ .{ .key = .S }, .{ .key = .DOWN }, .{ .axis = .{ .axis = .left_y, .dir = 1 } } });
     map.bind(.left, &.{ .{ .key = .A }, .{ .key = .LEFT }, .{ .axis = .{ .axis = .left_x, .dir = -1 } } });
@@ -336,7 +307,7 @@ fn setMouse(on: bool) void {
     e.input.lockMouse(on);
 }
 
-fn shutdown(_: *anyopaque) void {
+fn shutdownGame() void {
     r3d.render.shutdown();
 }
 
@@ -370,7 +341,7 @@ fn loadFont() void {
 
 var font_ready = false;
 
-fn tick(_: *anyopaque, dt: f32, _: f32) void {
+fn tickGame(dt: f32) void {
     tick_count += 1;
     if (in_editor and !sim.playable()) return;
     if (!font_ready and tick_count == 4) loadFont();
@@ -424,7 +395,7 @@ fn drawHud(cv: *gfx.Canvas) void {
     _ = text.drawLine(cv, small, m.v2(24, gfx.view_h - 34), "WASD move  Space jump  Shift dash  click attack  F first person", null);
 }
 
-fn render(_: *anyopaque, alpha: f32, _: f32) void {
+fn renderGame(alpha: f32) void {
     frames += 1;
     if (opt_sdfgi_moving_light or opt_sdfgi_teleport) sdfgiBenchStep();
     const view = c3.viewForRender(&sim.world, alpha);
@@ -1227,55 +1198,141 @@ fn checkHerolessTab() void {
         sim = keep;
     }
     if (sim.playable()) return fail("a tab without the hero is playable", .{});
-    var ctx: u8 = 0;
-    for (0..3) |_| render(&ctx, 1, 0);
+    for (0..3) |_| renderGame(1);
     drawHud(undefined);
     if (r3d.render.stats.entities == 0) fail("the hero-less tab drew nothing", .{});
 }
 
-fn argValue(args: []const [:0]const u8, name: []const u8) ?[:0]const u8 {
-    for (args[1..]) |a| {
-        if (a.len > name.len + 3 and std.mem.startsWith(u8, a, "--") and std.mem.startsWith(u8, a[2..], name) and a[2 + name.len] == '=') return a[3 + name.len ..];
+fn needWindow(headless: bool, name: []const u8) void {
+    if (!headless) return;
+    std.debug.print("hero3d: --{s} needs a window\n", .{name});
+    std.process.exit(2);
+}
+
+fn wantSsil(f: Game.Flags) bool {
+    return f.ssil or f.ssil_no_stage or f.ssil_off or f.ssil_half or f.ssil_radius != null or f.ssil_intensity != null;
+}
+
+fn wantDof(f: Game.Flags) bool {
+    return f.dof or f.dof_no_stage or f.dof_off or f.dof_near or f.dof_amount != null or f.dof_shape != null or f.dof_quality != null;
+}
+
+fn wantGlow(f: Game.Flags) bool {
+    return f.glow or f.glow_no_stage or f.glow_off or f.glow_blend != null or f.glow_intensity != null or f.glow_levels > 0;
+}
+
+fn wantExposure(f: Game.Flags) bool {
+    return f.exposure or f.exposure_no_stage or f.exposure_off or f.exposure_multiplier != null or f.exposure_speed != null or f.exposure_scale != null;
+}
+
+fn wantSsr(f: Game.Flags) bool {
+    return f.ssr or f.ssr_no_stage or f.ssr_off or f.ssr_half or f.ssr_steps > 0;
+}
+
+fn wantParticles(f: Game.Flags) bool {
+    return f.particles or f.particles_no_stage or f.particles_off or f.particles_cpu;
+}
+
+fn wantSdfgi(f: Game.Flags) bool {
+    return f.sdfgi or f.sdfgi_no_stage or f.sdfgi_off or f.sdfgi_cascades > 0 or f.sdfgi_bounce != null or f.sdfgi_rays != null or f.sdfgi_moving_light or f.sdfgi_teleport or f.sdfgi_warmup != null or f.sdfgi_normal_bias != null or f.sdfgi_debug != null;
+}
+
+const Graphs = struct {
+    particles: bool = false,
+    exposure: bool = false,
+    dof: bool = false,
+    glow: bool = false,
+    sky: bool = false,
+    sdfgi: bool = false,
+    ssil: bool = false,
+    ssr: bool = false,
+    volumetric: bool = false,
+    smaa: bool = false,
+    fsr2: bool = false,
+    aa: bool = false,
+};
+
+fn graphsOf(f: Game.Flags) Graphs {
+    var g: Graphs = .{};
+    const trails_on = f.trails_check or f.trails_ref or f.trails_repeat;
+    const particles_on = f.particles_check or f.particles_ref or f.particles_repeat;
+    const trails_wanted = f.trails or f.trails_no_stage or f.trails_off;
+    g.particles = (wantParticles(f) and !f.particles_no_stage) or (particles_on and !f.particles_ref);
+    if (trails_on) g.particles = !f.trails_ref;
+    if (trails_wanted and !f.trails_no_stage) g.particles = true;
+    g.exposure = (wantExposure(f) and !f.exposure_no_stage) or (f.exposure_check and !f.exposure_ref);
+    g.dof = (wantDof(f) and !f.dof_no_stage) or (f.dof_check and !f.dof_ref);
+    g.glow = (wantGlow(f) and !f.glow_no_stage) or (f.glow_check and !f.glow_ref);
+    g.sky = f.sky_check or f.fogstart_check;
+    g.sdfgi = (wantSdfgi(f) and !f.sdfgi_no_stage) or (f.sdfgi_check and !f.sdfgi_ref);
+    g.ssil = (wantSsil(f) and !f.ssil_no_stage) or (f.ssil_check and !f.ssil_ref);
+    g.ssr = (wantSsr(f) and !f.ssr_no_stage) or (f.ssr_check and !f.ssr_ref);
+    g.volumetric = f.volumetric or (f.volfog_check and !f.volfog_ref);
+    g.smaa = f.smaa or f.smaa_preset != null or f.smaa_threshold != null or f.no_smaa or f.smaa_check;
+    g.fsr2 = !g.smaa and (f.fsr2 or f.fsr2_quality != null or f.no_fsr2 or f.fsr2_check);
+    const velocity = if (f.debug) |d| std.mem.eql(u8, d, "velocity") else false;
+    g.aa = !g.smaa and !g.fsr2 and (f.taa or f.editor_taa_check or f.render_scale != null or velocity or f.taa_check or f.taa_sharpen_check or f.taa_motion_check or f.distance_check or f.lod_check or f.skin256_check or f.influence8_check or f.morph_check or f.aa_graph);
+    return g;
+}
+
+fn graphFile(f: Game.Flags) []const u8 {
+    const g = graphsOf(f);
+    if (g.particles) return "hero3d_particles.zon";
+    if (g.exposure) return "hero3d_exposure.zon";
+    if (g.dof) return "hero3d_dof.zon";
+    if (g.glow) return "hero3d_glow.zon";
+    if (g.sky) return "hero3d_sky.zon";
+    if (g.sdfgi) return "hero3d_sdfgi.zon";
+    if (g.ssil) return "hero3d_ssil.zon";
+    if (g.ssr) return "hero3d_ssr.zon";
+    if (g.volumetric) return "hero3d_volumetric.zon";
+    if (g.smaa) return "hero3d_smaa.zon";
+    if (g.fsr2) return "hero3d_fsr2.zon";
+    if (g.aa) return "hero3d_aa.zon";
+    return "hero3d.zon";
+}
+
+fn useAssets(ctx: *e.app.Ctx) void {
+    if (ctx.flags.assets) |dir| {
+        e.fileio.setAssetRoot(dir);
+    } else if (!e.fileio.useDefaultAssetRoot()) {
+        std.debug.print("hero3d: cannot find the assets (run from the repository root or pass --assets=<dir>)\n", .{});
+        std.process.exit(2);
     }
-    return null;
+    if (!e.fileio.assetExists("hero.glb") or !e.fileio.assetExists("fonts/Cormorant.ttf")) {
+        std.debug.print("hero3d: the asset folder needs hero.glb and fonts/Cormorant.ttf\n", .{});
+        std.process.exit(2);
+    }
 }
 
-fn argInt(args: []const [:0]const u8, name: []const u8, default: u32) u32 {
-    const v = argValue(args, name) orelse return default;
-    return std.fmt.parseInt(u32, v, 10) catch default;
-}
-
-fn argFloat(args: []const [:0]const u8, name: []const u8) ?f32 {
-    const v = argValue(args, name) orelse return null;
-    return std.fmt.parseFloat(f32, v) catch null;
-}
-
-fn hasFlag(args: []const [:0]const u8, name: []const u8) bool {
-    for (args[1..]) |a| if (a.len == name.len + 2 and std.mem.startsWith(u8, a, "--") and std.mem.eql(u8, a[2..], name)) return true;
-    return false;
-}
-
-/// HERO3D_ART, where the platform has an environment to read.
-fn artFromEnv() ?[]const u8 {
-    if (@import("builtin").os.tag == .windows) return null;
-    const p = std.c.getenv("HERO3D_ART") orelse return null;
-    return std.mem.span(p);
+fn applyAnimLod(f: Game.Flags) void {
+    if (f.anim_lod_off) {
+        r3d.anim_lod.defaults = r3d.anim_lod.off;
+    } else {
+        r3d.anim_lod.defaults = .{
+            .rate_lod = !f.no_anim_rate,
+            .interpolate = !f.anim_lod_hold,
+            .budget = f.anim_budget,
+            .share_poses = !f.no_anim_share,
+            .skip_hidden = !f.no_anim_skip_hidden,
+        };
+    }
 }
 
 /// `--autopilot-check`: the same seed twice, then with every worker count, must give one trace.
-fn autopilotCheck(args: []const [:0]const u8) u8 {
-    const seed: u64 = argInt(args, "seed", 1);
-    const ticks = argInt(args, "ticks", 1500);
+fn autopilotCheck(f: Game.Flags) u8 {
+    const seed: u64 = f.seed;
+    const ticks = f.ticks orelse 1500;
     gfx.headless = true;
     const gpa = e.fileio.alloc;
     const runs = [_]?u32{ 0, 0, null };
     var first: ?autopilot.Result = null;
-    defer if (first) |f| gpa.free(f.trace);
+    defer if (first) |r| gpa.free(r.trace);
     var ok = true;
     for (runs, 0..) |workers, i| {
         var tick_log: std.Io.Writer.Allocating = .init(gpa);
         defer tick_log.deinit();
-        const want_log = i == 0 and argValue(args, "tick-hash") != null;
+        const want_log = i == 0 and f.tick_hash != null;
         const r = autopilot.run(gpa, seed, ticks, workers, null, if (want_log) &tick_log.writer else null) catch |err| {
             std.debug.print("hero3d: autopilot failed: {s}\n", .{@errorName(err)});
             return 1;
@@ -1283,7 +1340,7 @@ fn autopilotCheck(args: []const [:0]const u8) u8 {
         defer if (i != 0) gpa.free(r.trace);
         if (want_log) {
             var pbuf: [512]u8 = undefined;
-            const zp = std.fmt.bufPrintSentinel(&pbuf, "{s}", .{argValue(args, "tick-hash").?}, 0) catch return 1;
+            const zp = std.fmt.bufPrintSentinel(&pbuf, "{s}", .{f.tick_hash.?}, 0) catch return 1;
             if (!e.fileio.writeFile(zp, tick_log.written())) {
                 std.debug.print("hero3d: cannot write {s}\n", .{zp});
                 return 1;
@@ -1302,8 +1359,11 @@ fn autopilotCheck(args: []const [:0]const u8) u8 {
         } else std.debug.print("hero3d: {s}: same trace\n", .{label});
     }
     // Pinned values (`--expect-hash=0x..`, `--expect-state=0x..`): the same on every machine and build mode.
-    for ([_]struct { flag: []const u8, got: u64 }{ .{ .flag = "expect-hash", .got = first.?.hash }, .{ .flag = "expect-state", .got = first.?.state } }) |pin| {
-        const v = argValue(args, pin.flag) orelse continue;
+    for ([_]struct { flag: []const u8, value: ?[:0]const u8, got: u64 }{
+        .{ .flag = "expect-hash", .value = f.expect_hash, .got = first.?.hash },
+        .{ .flag = "expect-state", .value = f.expect_state, .got = first.?.state },
+    }) |pin| {
+        const v = pin.value orelse continue;
         const want = std.fmt.parseInt(u64, std.mem.trimStart(u8, v, "0x"), 16) catch {
             std.debug.print("hero3d: bad --{s}={s}\n", .{ pin.flag, v });
             return 2;
@@ -1320,767 +1380,732 @@ fn autopilotCheck(args: []const [:0]const u8) u8 {
     return if (ok) 0 else 1;
 }
 
-pub fn main(init_: std.process.Init) !void {
-    const args = try init_.minimal.args.toSlice(init_.arena.allocator());
-    const headless = hasFlag(args, "headless");
-    gfx.headless = headless;
-    selftest = hasFlag(args, "selftest");
-    if (argValue(args, "scene-fmt")) |path| {
-        game.format(e.fileio.alloc, path) catch |err| {
-            std.debug.print("hero3d: cannot format {s}: {s}\n", .{ path, @errorName(err) });
-            std.process.exit(1);
-        };
-        std.process.exit(0);
-    }
-    if (hasFlag(args, "editor-ids")) std.process.exit(@import("ids_check.zig").run());
-    if (hasFlag(args, "scene-check")) {
-        const bad = game.check(e.fileio.alloc);
-        if (bad == 0) std.debug.print("hero3d: scene and prefabs are canonical\n", .{});
-        std.process.exit(if (bad == 0) 0 else 1);
-    }
-    if (argValue(args, "assets") orelse artFromEnv()) |art| {
-        e.fileio.setAssetRoot(art);
-    } else if (!e.fileio.useDefaultAssetRoot()) {
-        std.debug.print("hero3d: cannot find the assets (run from the repository root, pass --assets=<dir> or set HERO3D_ART)\n", .{});
-        std.process.exit(2);
-    }
-    if (!e.fileio.assetExists("hero.glb") or !e.fileio.assetExists("fonts/Cormorant.ttf")) {
-        std.debug.print("hero3d: the asset folder needs hero.glb and fonts/Cormorant.ttf\n", .{});
-        std.process.exit(2);
-    }
-    if (hasFlag(args, "anim-lod-off")) {
-        r3d.anim_lod.defaults = r3d.anim_lod.off;
-    } else {
-        r3d.anim_lod.defaults = .{
-            .rate_lod = !hasFlag(args, "no-anim-rate"),
-            .interpolate = !hasFlag(args, "anim-lod-hold"),
-            .budget = argInt(args, "anim-budget", 0),
-            .share_poses = !hasFlag(args, "no-anim-share"),
-            .skip_hidden = !hasFlag(args, "no-anim-skip-hidden"),
-        };
-    }
-    if (hasFlag(args, "autopilot-check")) std.process.exit(autopilotCheck(args));
-    if (hasFlag(args, "anim-check")) {
-        gfx.headless = true;
-        std.process.exit(@import("anim_check.zig").run(e.fileio.alloc));
-    }
-    if (hasFlag(args, "animlod-check")) {
-        gfx.headless = true;
-        std.process.exit(@import("animlod_check.zig").run(e.fileio.alloc));
-    }
-    if (hasFlag(args, "attach-check")) {
-        gfx.headless = true;
-        std.process.exit(@import("attach_check.zig").run(e.fileio.alloc));
-    }
-    if (argInt(args, "animlod-bench", 0) > 0) {
-        gfx.headless = true;
-        std.process.exit(@import("animlod_check.zig").bench(e.fileio.alloc, @intCast(argInt(args, "animlod-bench", 0)), argValue(args, "animlod-only"), argValue(args, "animlod-workers")));
-    }
-    if (hasFlag(args, "animgraph-check")) {
-        gfx.headless = true;
-        std.process.exit(@import("animgraph_check.zig").run(e.fileio.alloc));
-    }
-    if (hasFlag(args, "nav-check")) {
-        gfx.headless = true;
-        std.process.exit(@import("nav_check.zig").run(e.fileio.alloc));
-    }
-    if (hasFlag(args, "nav-bake") or argValue(args, "nav-bake") != null) {
-        gfx.headless = true;
-        std.process.exit(@import("nav_check.zig").bake(e.fileio.alloc, argValue(args, "nav-bake")));
-    }
-    opt_spin = hasFlag(args, "spin");
-    opt_walk = hasFlag(args, "walk");
-    shot_path = argValue(args, "shot");
-    shot_tick = argInt(args, "shot-tick", 70);
-    if (hasFlag(args, "point-shadow-check")) {
-        if (headless) {
-            std.debug.print("hero3d: --point-shadow-check needs a window\n", .{});
-            std.process.exit(2);
-        }
-        point_check = .{};
-        scene_override = point_shadow_check.scene_text;
-    }
-    if (hasFlag(args, "shadow-check")) {
-        if (headless) {
-            std.debug.print("hero3d: --shadow-check needs a window\n", .{});
-            std.process.exit(2);
-        }
-        shadow_checker = .{};
-        scene_override = shadow_check.scene_text;
-    }
-    opt_debug_draw = hasFlag(args, "debug-draw");
-    if (hasFlag(args, "debugdraw-check")) {
-        if (headless) {
-            std.debug.print("hero3d: --debugdraw-check needs a window\n", .{});
-            std.process.exit(2);
-        }
-        debugdraw_checker = .{};
-        scene_override = debugdraw_check.scene_text;
-    }
-    if (hasFlag(args, "distance-check")) {
-        if (headless) {
-            std.debug.print("hero3d: --distance-check needs a window\n", .{});
-            std.process.exit(2);
-        }
-        distance_checker = .{};
-        scene_override = distance_check.scene_text;
-    }
-    if (hasFlag(args, "lod") or hasFlag(args, "lod-check")) {
-        r3d.lod.settings.enabled = true;
-        lod_demo = true;
-    }
-    if (argFloat(args, "lod-bias")) |v| r3d.lod.settings.bias = v;
-    if (argFloat(args, "lod-threshold")) |v| r3d.lod.settings.threshold_px = v;
-    if (argFloat(args, "lod-shadow-scale")) |v| r3d.lod.settings.shadow_scale = v;
-    if (hasFlag(args, "lod-check")) {
-        if (headless) {
-            std.debug.print("hero3d: --lod-check needs a window\n", .{});
-            std.process.exit(2);
-        }
-        lod_checker = .{};
-        scene_override = lod_check.scene_text;
-        if (argValue(args, "lod-mutation")) |mut_name| {
-            lod_check.mutation = std.meta.stringToEnum(lod_check.Mutation, mut_name) orelse {
-                std.debug.print("hero3d: --lod-mutation=coarse|hysteresis\n", .{});
-                std.process.exit(2);
+const Game = struct {
+    pub const Flags = struct {
+        scene_check: bool = false,
+        editor_ids: bool = false,
+        selftest: bool = false,
+        anim_check: bool = false,
+        animgraph_check: bool = false,
+        animlod_check: bool = false,
+        attach_check: bool = false,
+        nav_check: bool = false,
+        nav_bake: ?[:0]const u8 = null,
+        animlod_bench: u32 = 0,
+        animlod_only: ?[:0]const u8 = null,
+        animlod_workers: ?[:0]const u8 = null,
+
+        autopilot: bool = false,
+        autopilot_check: bool = false,
+        seed: u32 = 1,
+        ticks: ?u32 = null,
+        trace: bool = false,
+        tick_hash: ?[:0]const u8 = null,
+        expect_hash: ?[:0]const u8 = null,
+        expect_state: ?[:0]const u8 = null,
+
+        anim_lod_off: bool = false,
+        no_anim_rate: bool = false,
+        anim_lod_hold: bool = false,
+        anim_budget: u32 = 0,
+        no_anim_share: bool = false,
+        no_anim_skip_hidden: bool = false,
+
+        scene: ?[:0]const u8 = null,
+        workers: ?u32 = null,
+        spin: bool = false,
+        walk: bool = false,
+        shot: ?[:0]const u8 = null,
+        shot_tick: u32 = 70,
+        run_frames: u32 = 0,
+        view: enum { orbit, fp } = .orbit,
+        yaw: ?f32 = null,
+        pitch: ?f32 = null,
+        distance: ?f32 = null,
+        hero_at: ?[:0]const u8 = null,
+        debug: ?[:0]const u8 = null,
+        debug_draw: bool = false,
+        cluster: ?r3d.render.ClusterMode = null,
+        no_shadows: bool = false,
+        no_point_shadows: bool = false,
+        no_ssao: bool = false,
+        no_fog: bool = false,
+        texture_size: u32 = 0,
+
+        msaa: u8 = 0,
+        fxaa: bool = false,
+        no_fxaa: bool = false,
+        taa: bool = false,
+        aa_graph: bool = false,
+        render_scale: ?f32 = null,
+        fsr2: bool = false,
+        fsr2_quality: ?enum { quality, balanced, performance, ultra } = null,
+        no_fsr2: bool = false,
+        smaa: bool = false,
+        smaa_preset: ?enum { low, medium, high, ultra } = null,
+        smaa_threshold: ?f32 = null,
+        no_smaa: bool = false,
+
+        distance_field: u32 = 0,
+        draw_distance: ?f32 = null,
+        draw_fade: ?f32 = null,
+        shadow_distance: ?f32 = null,
+        lod: bool = false,
+        lod_bias: ?f32 = null,
+        lod_threshold: ?f32 = null,
+        lod_shadow_scale: ?f32 = null,
+        morph: ?r3d.render.BlendMode = null,
+        occlusion_wall: u32 = 0,
+        occlusion_culling: bool = false,
+        occlusion_width: u32 = 0,
+        occlusion_triangles: u32 = 0,
+        no_roughness_limiter: bool = false,
+        roughness_amount: ?f32 = null,
+        roughness_limit: ?f32 = null,
+
+        glow: bool = false,
+        glow_off: bool = false,
+        glow_no_stage: bool = false,
+        glow_blend: ?r3d.environment.GlowBlend = null,
+        glow_intensity: ?f32 = null,
+        glow_levels: u32 = 0,
+        dof: bool = false,
+        dof_off: bool = false,
+        dof_no_stage: bool = false,
+        dof_near: bool = false,
+        dof_shape: ?r3d.camera3d.BokehShape = null,
+        dof_quality: ?r3d.camera3d.BokehQuality = null,
+        dof_amount: ?f32 = null,
+        exposure: bool = false,
+        exposure_off: bool = false,
+        exposure_no_stage: bool = false,
+        exposure_multiplier: ?f32 = null,
+        exposure_speed: ?f32 = null,
+        exposure_scale: ?f32 = null,
+        tonemap: ?r3d.environment.Tonemap = null,
+        tonemap_white: ?f32 = null,
+        volumetric: bool = false,
+        no_volfog_temporal: bool = false,
+        volfog_density: ?f32 = null,
+        volfog_grid: ?[:0]const u8 = null,
+        ssr: bool = false,
+        ssr_off: bool = false,
+        ssr_half: bool = false,
+        ssr_no_stage: bool = false,
+        ssr_steps: u32 = 0,
+        ssil: bool = false,
+        ssil_off: bool = false,
+        ssil_half: bool = false,
+        ssil_no_stage: bool = false,
+        ssil_radius: ?f32 = null,
+        ssil_intensity: ?f32 = null,
+        sdfgi: bool = false,
+        sdfgi_off: bool = false,
+        sdfgi_no_stage: bool = false,
+        sdfgi_cascades: u32 = 0,
+        sdfgi_bounce: ?f32 = null,
+        sdfgi_rays: ?u32 = null,
+        sdfgi_moving_light: bool = false,
+        sdfgi_teleport: bool = false,
+        sdfgi_warmup: ?u32 = null,
+        sdfgi_normal_bias: ?f32 = null,
+        sdfgi_debug: ?enum { gi, cascades } = null,
+        particles: bool = false,
+        particles_off: bool = false,
+        particles_cpu: bool = false,
+        particles_no_stage: bool = false,
+        particles_amount: u32 = 0,
+        trails: bool = false,
+        trails_off: bool = false,
+        trails_no_stage: bool = false,
+        trails_amount: u32 = 0,
+        decals: bool = false,
+        decals_n: u32 = 0,
+        streaming: bool = false,
+        streaming_off: bool = false,
+        streaming_budget: ?f32 = null,
+
+        point_shadow_check: bool = false,
+        shadow_check: bool = false,
+        debugdraw_check: bool = false,
+        distance_check: bool = false,
+        lod_check: bool = false,
+        lod_mutation: ?lod_check.Mutation = null,
+        skin256_check: bool = false,
+        skin256_mutation: ?skin256_check.Mutation = null,
+        influence8_check: bool = false,
+        influence8_mutation: ?influence8_check.Mutation = null,
+        morph_check: bool = false,
+        morph_mutation: ?morph_check.Mutation = null,
+        occlusion_check: bool = false,
+        aa_check: bool = false,
+        env_check: bool = false,
+        roughness_check: bool = false,
+        material_check: bool = false,
+        sky_check: bool = false,
+        sky_shape_check: bool = false,
+        fogstart_check: bool = false,
+        fx_check: bool = false,
+        taa_check: bool = false,
+        taa_sharpen_check: bool = false,
+        taa_motion_check: bool = false,
+        fsr2_check: bool = false,
+        smaa_check: bool = false,
+        smaa_ref: bool = false,
+        quality_check: bool = false,
+        volfog_check: bool = false,
+        volfog_ref: bool = false,
+        ssr_check: bool = false,
+        ssr_ref: bool = false,
+        ssao_check: bool = false,
+        ssil_check: bool = false,
+        ssil_ref: bool = false,
+        decal_check: bool = false,
+        dof_check: bool = false,
+        dof_ref: bool = false,
+        glow_check: bool = false,
+        glow_ref: bool = false,
+        exposure_check: bool = false,
+        exposure_ref: bool = false,
+        particles_check: bool = false,
+        particles_ref: bool = false,
+        particles_repeat: bool = false,
+        trails_check: bool = false,
+        trails_ref: bool = false,
+        trails_repeat: bool = false,
+        sdfgi_check: bool = false,
+        sdfgi_ref: bool = false,
+        streaming_check: bool = false,
+        streaming_ref: bool = false,
+
+        editor_taa_check: bool = false,
+        editor_aa_check: bool = false,
+        editor_aa_focus: ?[:0]const u8 = null,
+        editor_aa_shot: ?[:0]const u8 = null,
+        editor_nav_check: bool = false,
+        editor_nav_shots: ?[:0]const u8 = null,
+        editor_shots: ?[:0]const u8 = null,
+        editor_select: u32 = 9,
+        editor_light: u32 = 25,
+        editor_context: ?[:0]const u8 = null,
+    };
+
+    pub fn tool(ctx: *e.app.Ctx, f: Flags) ?u8 {
+        if (ctx.flags.scene_fmt) |path| {
+            game.format(e.fileio.alloc, path) catch |err| {
+                std.debug.print("hero3d: cannot format {s}: {s}\n", .{ path, @errorName(err) });
+                return 1;
             };
+            return 0;
         }
-    }
-    if (hasFlag(args, "skin256-check")) {
-        if (headless) {
-            std.debug.print("hero3d: --skin256-check needs a window\n", .{});
-            std.process.exit(2);
+        if (f.editor_ids) return @import("ids_check.zig").run();
+        if (f.scene_check) {
+            const bad = game.check(e.fileio.alloc);
+            if (bad == 0) std.debug.print("hero3d: scene and prefabs are canonical\n", .{});
+            return if (bad == 0) 0 else 1;
         }
-        skin256_checker = .{};
-        scene_override = skin256_check.scene_text;
-        if (argValue(args, "skin256-mutation")) |mut_name| {
-            skin256_check.mutation = std.meta.stringToEnum(skin256_check.Mutation, mut_name) orelse {
-                std.debug.print("hero3d: --skin256-mutation=clamp\n", .{});
-                std.process.exit(2);
-            };
-        }
-    }
-    if (hasFlag(args, "influence8-check")) {
-        if (headless) {
-            std.debug.print("hero3d: --influence8-check needs a window\n", .{});
-            std.process.exit(2);
-        }
-        influence8_checker = .{};
-        scene_override = influence8_check.scene_text;
-        if (argValue(args, "influence8-mutation")) |mut_name| {
-            influence8_check.mutation = std.meta.stringToEnum(influence8_check.Mutation, mut_name) orelse {
-                std.debug.print("hero3d: --influence8-mutation=four\n", .{});
-                std.process.exit(2);
-            };
-        }
-    }
-    if (argValue(args, "morph")) |mm| r3d.env.morph_mode = std.meta.stringToEnum(r3d.render.BlendMode, mm) orelse .auto;
-    if (hasFlag(args, "morph-check")) {
-        if (headless) {
-            std.debug.print("hero3d: --morph-check needs a window\n", .{});
-            std.process.exit(2);
-        }
-        morph_checker = .{};
-        scene_override = morph_check.scene_text;
-        if (argValue(args, "morph-mutation")) |mut_name| {
-            morph_check.mutation = std.meta.stringToEnum(morph_check.Mutation, mut_name) orelse {
-                std.debug.print("hero3d: --morph-mutation=ignore|double|order|noprev|nonormals\n", .{});
-                std.process.exit(2);
-            };
-        }
-    }
-    if (hasFlag(args, "occlusion-check")) {
-        if (headless) {
-            std.debug.print("hero3d: --occlusion-check needs a window\n", .{});
-            std.process.exit(2);
-        }
-        occlusion_checker = .{};
-        scene_override = occlusion_check.scene_text;
-    }
-    occlusion_wall = @intCast(argInt(args, "occlusion-wall", 0));
-    if (hasFlag(args, "occlusion-culling")) r3d.env.occlusion_culling = true;
-    if (argInt(args, "occlusion-width", 0) > 0) r3d.env.occlusion_width = @intCast(argInt(args, "occlusion-width", 256));
-    if (argInt(args, "occlusion-triangles", 0) > 0) r3d.env.occlusion_triangles = @intCast(argInt(args, "occlusion-triangles", 30000));
-    if (argInt(args, "distance-field", 0) > 0) distance_field = .{
-        .n = @intCast(argInt(args, "distance-field", 0)),
-        .draw_end = argFloat(args, "draw-distance") orelse 0,
-        .fade = argFloat(args, "draw-fade") orelse 0,
-        .shadow = argFloat(args, "shadow-distance") orelse 0,
-    };
-    run_frames = @intCast(argInt(args, "run-frames", 0));
-    if (hasFlag(args, "aa-check")) {
-        if (headless) {
-            std.debug.print("hero3d: --aa-check needs a window\n", .{});
-            std.process.exit(2);
-        }
-        aa_checker = .{ .set = aaSetter };
-        scene_override = aa_check.scene_text;
-    }
-    if (hasFlag(args, "env-check")) {
-        if (headless) {
-            std.debug.print("hero3d: --env-check needs a window\n", .{});
-            std.process.exit(2);
-        }
-        env_checker = .{};
-        scene_override = env_check.scene_text;
-    }
-    if (hasFlag(args, "no-roughness-limiter")) r3d.render.env.roughness_limiter = false;
-    if (argFloat(args, "roughness-amount")) |a| r3d.render.env.roughness_limiter_amount = a;
-    if (argFloat(args, "roughness-limit")) |l| r3d.render.env.roughness_limiter_limit = l;
-    if (hasFlag(args, "roughness-check")) {
-        if (headless) {
-            std.debug.print("hero3d: --roughness-check needs a window\n", .{});
-            std.process.exit(2);
-        }
-        roughness_checker = .{};
-        scene_override = roughness_check.scene_text;
-    }
-    if (hasFlag(args, "material-check")) {
-        if (headless) {
-            std.debug.print("hero3d: --material-check needs a window\n", .{});
-            std.process.exit(2);
-        }
-        material_checker = .{};
-        scene_override = material_check.scene_text;
-    }
-    if (hasFlag(args, "sky-check")) {
-        if (headless) {
-            std.debug.print("hero3d: --sky-check needs a window\n", .{});
-            std.process.exit(2);
-        }
-        sky_checker = .{};
-        sky_graph = true;
-        scene_override = sky_check.scene_text;
-    }
-    if (hasFlag(args, "sky-shape-check")) {
-        if (headless) {
-            std.debug.print("hero3d: --sky-shape-check needs a window\n", .{});
-            std.process.exit(2);
-        }
-        sky_shape_checker = .{};
-        scene_override = sky_shape_check.scene_text;
-    }
-    if (hasFlag(args, "fogstart-check")) {
-        if (headless) {
-            std.debug.print("hero3d: --fogstart-check needs a window\n", .{});
-            std.process.exit(2);
-        }
-        fogstart_checker = .{};
-        sky_graph = true;
-        scene_override = fogstart_check.scene_text;
-    }
-    if (hasFlag(args, "fx-check")) {
-        if (headless) {
-            std.debug.print("hero3d: --fx-check needs a window\n", .{});
-            std.process.exit(2);
-        }
-        fx_checker = .{};
-        scene_override = fx_check.scene_text;
-    }
-    if (argInt(args, "msaa", 0) != 0) opt_msaa = @intCast(argInt(args, "msaa", 1));
-    opt_no_ssao = hasFlag(args, "no-ssao");
-    opt_no_fog = hasFlag(args, "no-fog");
-    if (hasFlag(args, "fxaa")) opt_fxaa = true;
-    if (hasFlag(args, "no-fxaa")) opt_fxaa = false;
-    opt_taa = hasFlag(args, "taa") or hasFlag(args, "editor-taa-check");
-    opt_fsr2 = hasFlag(args, "fsr2");
-    opt_render_scale = argFloat(args, "render-scale");
-    opt_velocity_view = if (argValue(args, "debug")) |d| std.mem.eql(u8, d, "velocity") else false;
-    if (hasFlag(args, "taa-check")) {
-        if (headless) {
-            std.debug.print("hero3d: --taa-check needs a window\n", .{});
-            std.process.exit(2);
-        }
-        taa_checker = .{};
-        scene_override = taa_check.scene_text;
-    }
-    if (hasFlag(args, "editor-taa-check")) scene_override = taa_check.scene_text;
-    if (hasFlag(args, "taa-sharpen-check")) {
-        if (headless) {
-            std.debug.print("hero3d: --taa-sharpen-check needs a window\n", .{});
-            std.process.exit(2);
-        }
-        taa_sharpen_checker = .{};
-        scene_override = taa_sharpen_check.scene_text;
-    }
-    if (hasFlag(args, "taa-motion-check")) {
-        if (headless) {
-            std.debug.print("hero3d: --taa-motion-check needs a window\n", .{});
-            std.process.exit(2);
-        }
-        taa_motion_checker = .{};
-        scene_override = taa_motion_check.scene_text;
-    }
-    if (argValue(args, "fsr2-quality")) |q| {
-        opt_fsr2_quality = if (std.mem.eql(u8, q, "quality")) 1 else if (std.mem.eql(u8, q, "balanced")) 2 else if (std.mem.eql(u8, q, "performance")) 3 else if (std.mem.eql(u8, q, "ultra")) 4 else blk: {
-            std.debug.print("hero3d: --fsr2-quality={s}: use quality, balanced, performance or ultra\n", .{q});
-            break :blk null;
-        };
-    }
-    opt_no_fsr2 = hasFlag(args, "no-fsr2");
-    if (hasFlag(args, "fsr2-check")) {
-        if (headless) {
-            std.debug.print("hero3d: --fsr2-check needs a window\n", .{});
-            std.process.exit(2);
-        }
-        fsr2_checker = .{};
-        scene_override = taa_check.scene_text;
-    }
-    if (argValue(args, "smaa-preset")) |p| {
-        opt_smaa_preset = if (std.mem.eql(u8, p, "low")) 0 else if (std.mem.eql(u8, p, "medium")) 1 else if (std.mem.eql(u8, p, "high")) 2 else if (std.mem.eql(u8, p, "ultra")) 3 else blk: {
-            std.debug.print("hero3d: --smaa-preset={s}: use low, medium, high or ultra\n", .{p});
-            break :blk null;
-        };
-    }
-    opt_smaa_threshold = argFloat(args, "smaa-threshold");
-    opt_no_smaa = hasFlag(args, "no-smaa");
-    if (hasFlag(args, "smaa-check")) {
-        if (headless) {
-            std.debug.print("hero3d: --smaa-check needs a window\n", .{});
-            std.process.exit(2);
-        }
-        smaa_checker = .{ .set = smaaSetter };
-        scene_override = smaa_check.scene_text;
-    }
-    if (hasFlag(args, "smaa-ref")) {
-        if (headless) {
-            std.debug.print("hero3d: --smaa-ref needs a window\n", .{});
-            std.process.exit(2);
-        }
-        smaa_ref_checker = .{ .set = aaSetter };
-        scene_override = smaa_check.scene_text;
-    }
-    if (hasFlag(args, "volfog-check")) {
-        if (headless) {
-            std.debug.print("hero3d: --volfog-check needs a window\n", .{});
-            std.process.exit(2);
-        }
-        volfog_checker = .{};
-        scene_override = volfog_check.scene_text;
-    }
-    if (hasFlag(args, "volfog-ref")) {
-        if (headless) {
-            std.debug.print("hero3d: --volfog-ref needs a window\n", .{});
-            std.process.exit(2);
-        }
-        volfog_checker = .{ .ref = true };
-        scene_override = volfog_check.scene_text;
-    }
-    if (hasFlag(args, "quality-check")) {
-        if (headless) {
-            std.debug.print("hero3d: --quality-check needs a window\n", .{});
-            std.process.exit(2);
-        }
-        quality_checker = .{};
-        scene_override = quality_check.scene_text;
-    }
-    volumetric_graph = hasFlag(args, "volumetric") or (volfog_checker != null and !volfog_checker.?.ref);
-    opt_no_volfog_temporal = hasFlag(args, "no-volfog-temporal");
-    opt_volfog_density = argFloat(args, "volfog-density");
-    if (argValue(args, "volfog-grid")) |g| {
-        var it = std.mem.splitScalar(u8, g, 'x');
-        const d = r3d.render.env.volfog_grid;
-        r3d.render.env.volfog_grid = .{
-            .w = std.fmt.parseInt(u32, it.next() orelse "", 10) catch d.w,
-            .h = std.fmt.parseInt(u32, it.next() orelse "", 10) catch d.h,
-            .d = std.fmt.parseInt(u32, it.next() orelse "", 10) catch d.d,
-        };
-    }
-    if (hasFlag(args, "ssr-check")) {
-        if (headless) {
-            std.debug.print("hero3d: --ssr-check needs a window\n", .{});
-            std.process.exit(2);
-        }
-        ssr_checker = .{};
-        scene_override = ssr_check.scene_text;
-    }
-    if (hasFlag(args, "ssao-check")) {
-        if (headless) {
-            std.debug.print("hero3d: --ssao-check needs a window\n", .{});
-            std.process.exit(2);
-        }
-        ssao_checker = .{};
-        scene_override = ssao_check.scene_text;
-    }
-    if (hasFlag(args, "ssil-check")) {
-        if (headless) {
-            std.debug.print("hero3d: --ssil-check needs a window\n", .{});
-            std.process.exit(2);
-        }
-        ssil_checker = .{};
-        scene_override = ssil_check.scene_text;
-    }
-    if (hasFlag(args, "ssil-ref")) {
-        if (headless) {
-            std.debug.print("hero3d: --ssil-ref needs a window\n", .{});
-            std.process.exit(2);
-        }
-        ssil_checker = .{ .ref = true };
-        scene_override = ssil_check.scene_text;
-    }
-    opt_ssil_off = hasFlag(args, "ssil-off");
-    opt_ssil_half = hasFlag(args, "ssil-half");
-    opt_ssil_radius = argFloat(args, "ssil-radius");
-    opt_ssil_intensity = argFloat(args, "ssil-intensity");
-    const ssil_no_stage = hasFlag(args, "ssil-no-stage");
-    ssil_demo = hasFlag(args, "ssil") or ssil_no_stage or opt_ssil_off or opt_ssil_half or opt_ssil_radius != null or opt_ssil_intensity != null;
-    ssil_graph = (ssil_demo and !ssil_no_stage) or (ssil_checker != null and !ssil_checker.?.ref);
-    if (hasFlag(args, "ssr-ref")) {
-        if (headless) {
-            std.debug.print("hero3d: --ssr-ref needs a window\n", .{});
-            std.process.exit(2);
-        }
-        ssr_checker = .{ .ref = true };
-        scene_override = ssr_check.scene_text;
-    }
-    opt_dof_off = hasFlag(args, "dof-off");
-    opt_dof_near = hasFlag(args, "dof-near");
-    opt_dof_amount = argFloat(args, "dof-amount");
-    if (argValue(args, "dof-shape")) |v| opt_dof_shape = std.meta.stringToEnum(r3d.camera3d.BokehShape, v) orelse blk: {
-        std.debug.print("hero3d: --dof-shape={s}: use box, hexagon or circle\n", .{v});
-        break :blk null;
-    };
-    if (argValue(args, "dof-quality")) |v| opt_dof_quality = std.meta.stringToEnum(r3d.camera3d.BokehQuality, v) orelse blk: {
-        std.debug.print("hero3d: --dof-quality={s}: use very_low, low, medium or high\n", .{v});
-        break :blk null;
-    };
-    opt_decals_hero = hasFlag(args, "decals");
-    opt_decals_n = argInt(args, "decals-n", 0);
-    decals_demo = opt_decals_hero or opt_decals_n > 0;
-    if (hasFlag(args, "decal-check")) {
-        if (headless) {
-            std.debug.print("hero3d: --decal-check needs a window\n", .{});
-            std.process.exit(2);
-        }
-        decal_checker = .{};
-        scene_override = decal_check.scene_text;
-    }
-    const dof_no_stage = hasFlag(args, "dof-no-stage");
-    dof_demo = hasFlag(args, "dof") or dof_no_stage or opt_dof_off or opt_dof_near or opt_dof_amount != null or opt_dof_shape != null or opt_dof_quality != null;
-    for ([_][]const u8{ "dof-check", "dof-ref" }) |flag| if (hasFlag(args, flag)) {
-        if (headless) {
-            std.debug.print("hero3d: --{s} needs a window\n", .{flag});
-            std.process.exit(2);
-        }
-        dof_checker = .{ .ref = std.mem.eql(u8, flag, "dof-ref") };
-        scene_override = dof_check.scene_text;
-    };
-    dof_graph = (dof_demo and !dof_no_stage) or (dof_checker != null and !dof_checker.?.ref);
-    opt_glow_off = hasFlag(args, "glow-off");
-    if (argValue(args, "glow-blend")) |b| opt_glow_blend = std.meta.stringToEnum(r3d.environment.GlowBlend, b) orelse blk: {
-        std.debug.print("hero3d: --glow-blend={s}: use additive, screen, softlight, replace or mix\n", .{b});
-        break :blk null;
-    };
-    opt_glow_intensity = argFloat(args, "glow-intensity");
-    if (argInt(args, "glow-levels", 0) > 0) opt_glow_levels = @intCast(argInt(args, "glow-levels", 0));
-    const glow_no_stage = hasFlag(args, "glow-no-stage");
-    glow_demo = hasFlag(args, "glow") or glow_no_stage or opt_glow_off or opt_glow_blend != null or opt_glow_intensity != null or opt_glow_levels != null;
-    for ([_][]const u8{ "glow-check", "glow-ref" }) |flag| if (hasFlag(args, flag)) {
-        if (headless) {
-            std.debug.print("hero3d: --{s} needs a window\n", .{flag});
-            std.process.exit(2);
-        }
-        glow_checker = .{ .ref = std.mem.eql(u8, flag, "glow-ref") };
-        scene_override = glow_check.scene_text;
-    };
-    glow_graph = (glow_demo and !glow_no_stage) or (glow_checker != null and !glow_checker.?.ref);
-    opt_exposure_off = hasFlag(args, "exposure-off");
-    opt_exposure_multiplier = argFloat(args, "exposure-multiplier");
-    opt_exposure_speed = argFloat(args, "exposure-speed");
-    opt_exposure_scale = argFloat(args, "exposure-scale");
-    opt_tonemap_white = argFloat(args, "tonemap-white");
-    if (argValue(args, "tonemap")) |t| {
-        opt_tonemap = std.meta.stringToEnum(r3d.environment.Tonemap, t) orelse blk: {
-            std.debug.print("hero3d: --tonemap={s}: use aces_fit, linear, reinhard, filmic, aces or agx\n", .{t});
-            break :blk null;
-        };
-    }
-    const exposure_no_stage = hasFlag(args, "exposure-no-stage");
-    exposure_demo = hasFlag(args, "exposure") or exposure_no_stage or opt_exposure_off or opt_exposure_multiplier != null or opt_exposure_speed != null or opt_exposure_scale != null;
-    for ([_][]const u8{ "exposure-check", "exposure-ref" }) |flag| if (hasFlag(args, flag)) {
-        if (headless) {
-            std.debug.print("hero3d: --{s} needs a window\n", .{flag});
-            std.process.exit(2);
-        }
-        exposure_checker = .{ .ref = std.mem.eql(u8, flag, "exposure-ref") };
-        scene_override = exposure_check.scene_text;
-    };
-    exposure_graph = (exposure_demo and !exposure_no_stage) or (exposure_checker != null and !exposure_checker.?.ref);
-    opt_ssr_off = hasFlag(args, "ssr-off");
-    opt_ssr_half = hasFlag(args, "ssr-half");
-    if (argInt(args, "ssr-steps", 0) > 0) opt_ssr_steps = @intCast(argInt(args, "ssr-steps", 0));
-    const ssr_no_stage = hasFlag(args, "ssr-no-stage");
-    ssr_demo = hasFlag(args, "ssr") or ssr_no_stage or opt_ssr_off or opt_ssr_half or opt_ssr_steps != null;
-    ssr_graph = (ssr_demo and !ssr_no_stage) or (ssr_checker != null and !ssr_checker.?.ref);
-    if (hasFlag(args, "particles-check") or hasFlag(args, "particles-ref") or hasFlag(args, "particles-repeat")) {
-        if (headless) {
-            std.debug.print("hero3d: --particles-check needs a window\n", .{});
-            std.process.exit(2);
-        }
-        particles_checker = .{ .ref = hasFlag(args, "particles-ref"), .repeat = hasFlag(args, "particles-repeat") };
-        scene_override = particles_check.scene_text;
-    }
-    opt_particles_cpu = hasFlag(args, "particles-cpu");
-    opt_particles_off = hasFlag(args, "particles-off");
-    if (argInt(args, "particles-amount", 0) > 0) opt_particles_amount = @intCast(argInt(args, "particles-amount", 0));
-    const particles_no_stage = hasFlag(args, "particles-no-stage");
-    particles_demo = hasFlag(args, "particles") or particles_no_stage or opt_particles_off or opt_particles_cpu or hasFlag(args, "particles-amount");
-    particles_graph = (particles_demo and !particles_no_stage) or (particles_checker != null and !particles_checker.?.ref);
-    if (opt_particles_cpu) r3d.particles.force_cpu = true;
-    if (hasFlag(args, "trails-check") or hasFlag(args, "trails-ref") or hasFlag(args, "trails-repeat")) {
-        if (headless) {
-            std.debug.print("hero3d: --trails-check needs a window\n", .{});
-            std.process.exit(2);
-        }
-        trails_checker = .{ .ref = hasFlag(args, "trails-ref"), .repeat = hasFlag(args, "trails-repeat") };
-        scene_override = trails_check.scene_text;
-        particles_graph = !trails_checker.?.ref;
-    }
-    opt_trails_off = hasFlag(args, "trails-off");
-    if (argInt(args, "trails-amount", 0) > 0) opt_trails_amount = @intCast(argInt(args, "trails-amount", 0));
-    const trails_no_stage = hasFlag(args, "trails-no-stage");
-    trails_demo = hasFlag(args, "trails") or trails_no_stage or opt_trails_off;
-    if (trails_demo and !trails_no_stage) particles_graph = true;
-    if (hasFlag(args, "sdfgi-check")) {
-        if (headless) {
-            std.debug.print("hero3d: --sdfgi-check needs a window\n", .{});
-            std.process.exit(2);
-        }
-        sdfgi_checker = .{};
-        scene_override = sdfgi_check.scene_text;
-    }
-    if (hasFlag(args, "sdfgi-ref")) {
-        if (headless) {
-            std.debug.print("hero3d: --sdfgi-ref needs a window\n", .{});
-            std.process.exit(2);
-        }
-        sdfgi_checker = .{ .ref = true };
-        scene_override = sdfgi_check.scene_text;
-    }
-    opt_sdfgi_off = hasFlag(args, "sdfgi-off");
-    if (argInt(args, "sdfgi-cascades", 0) > 0) opt_sdfgi_cascades = @intCast(argInt(args, "sdfgi-cascades", 0));
-    opt_sdfgi_bounce = argFloat(args, "sdfgi-bounce");
-    opt_sdfgi_rays = if (argFloat(args, "sdfgi-rays")) |v| @intFromFloat(v) else null;
-    opt_sdfgi_moving_light = hasFlag(args, "sdfgi-moving-light");
-    opt_sdfgi_teleport = hasFlag(args, "sdfgi-teleport");
-    opt_sdfgi_warmup = if (argFloat(args, "sdfgi-warmup")) |v| @intFromFloat(v) else null;
-    opt_sdfgi_normal_bias = argFloat(args, "sdfgi-normal-bias");
-    if (argValue(args, "sdfgi-debug")) |d| opt_sdfgi_debug = if (std.mem.eql(u8, d, "gi")) .sdfgi else if (std.mem.eql(u8, d, "cascades")) .sdfgi_cascades else null;
-    const sdfgi_no_stage = hasFlag(args, "sdfgi-no-stage");
-    sdfgi_demo = hasFlag(args, "sdfgi") or sdfgi_no_stage or opt_sdfgi_off or opt_sdfgi_cascades != null or opt_sdfgi_bounce != null or opt_sdfgi_rays != null or opt_sdfgi_moving_light or opt_sdfgi_teleport or opt_sdfgi_warmup != null or opt_sdfgi_normal_bias != null or opt_sdfgi_debug != null;
-    if (sdfgi_demo and sdfgi_checker == null) scene_override = sdfgi_check.scene_text;
-    sdfgi_graph = (sdfgi_demo and !sdfgi_no_stage) or (sdfgi_checker != null and !sdfgi_checker.?.ref);
-    opt_streaming_budget = argFloat(args, "streaming-budget");
-    const streaming_off = hasFlag(args, "streaming-off");
-    streaming_demo = hasFlag(args, "streaming") or streaming_off or opt_streaming_budget != null;
-    for ([_][]const u8{ "streaming-check", "streaming-ref" }) |flag| if (hasFlag(args, flag)) {
-        if (headless) {
-            std.debug.print("hero3d: --{s} needs a window\n", .{flag});
-            std.process.exit(2);
-        }
-        streaming_checker = .{ .ref = std.mem.eql(u8, flag, "streaming-ref") };
-    };
-    if (streaming_demo or streaming_checker != null) {
-        scene_override = streaming_check.scene_text;
-        const ref = streaming_checker != null and streaming_checker.?.ref;
-        if (!ref and !streaming_off) r3d.streaming.settings = streaming_check.settings(opt_streaming_budget orelse streaming_check.default_budget_mb);
-    }
-    smaa_graph = hasFlag(args, "smaa") or opt_smaa_preset != null or opt_smaa_threshold != null or opt_no_smaa or smaa_checker != null;
-    fsr2_graph = !smaa_graph and (hasFlag(args, "fsr2") or opt_fsr2_quality != null or opt_no_fsr2 or fsr2_checker != null);
-    aa_graph = !smaa_graph and !fsr2_graph and (opt_taa or opt_render_scale != null or opt_velocity_view or taa_checker != null or taa_sharpen_checker != null or taa_motion_checker != null or hasFlag(args, "editor-taa-check") or distance_checker != null or lod_checker != null or skin256_checker != null or influence8_checker != null or morph_checker != null or hasFlag(args, "aa-graph"));
-    if (argValue(args, "scene")) |p| {
-        if (e.fileio.readFile(p)) |bytes| {
-            defer e.fileio.alloc.free(bytes);
-            scene_override = e.fileio.alloc.dupeSentinel(u8, bytes, 0) catch @panic("oom");
-        } else std.debug.print("hero3d: cannot read {s}, using the built-in scene\n", .{p});
-    }
-    start_fp = if (argValue(args, "view")) |v| std.mem.eql(u8, v, "fp") else false;
-    if (argValue(args, "debug")) |d| r3d.env.debug = std.meta.stringToEnum(r3d.render.Debug, d) orelse .none;
-    if (argValue(args, "cluster")) |cm| r3d.env.cluster_mode = std.meta.stringToEnum(r3d.render.ClusterMode, cm) orelse .auto;
-    if (hasFlag(args, "no-shadows")) r3d.env.shadows = false;
-    if (hasFlag(args, "no-point-shadows")) r3d.env.point_shadows = false;
-    if (argInt(args, "texture-size", 0) != 0) r3d.assets.max_texture_size = argInt(args, "texture-size", 2048);
-    var width: i32 = 1600;
-    var height: i32 = 900;
-    if (argValue(args, "res")) |r| {
-        var it = std.mem.splitScalar(u8, r, 'x');
-        width = std.fmt.parseInt(i32, it.next() orelse "1600", 10) catch 1600;
-        height = std.fmt.parseInt(i32, it.next() orelse "900", 10) catch 900;
-    }
-    if (hasFlag(args, "autopilot")) {
-        ap = autopilot.Autopilot.init(argInt(args, "seed", 1));
-        opt_ticks = argInt(args, "ticks", 0);
-        if (headless and opt_ticks == 0) opt_ticks = 1800;
-        if (hasFlag(args, "trace") or headless) {
-            var wbuf: [256]u8 = undefined;
-            _ = &wbuf;
-            show_trace = true;
-        }
+        const headless_check = f.autopilot_check or f.anim_check or f.animlod_check or f.attach_check or f.animlod_bench > 0 or f.animgraph_check or f.nav_check or f.nav_bake != null;
+        if (!headless_check) return null;
+        useAssets(ctx);
+        applyAnimLod(f);
+        if (f.autopilot_check) return autopilotCheck(f);
+        gfx.headless = true;
+        if (f.anim_check) return @import("anim_check.zig").run(e.fileio.alloc);
+        if (f.animlod_check) return @import("animlod_check.zig").run(e.fileio.alloc);
+        if (f.attach_check) return @import("attach_check.zig").run(e.fileio.alloc);
+        if (f.animlod_bench > 0) return @import("animlod_check.zig").bench(e.fileio.alloc, @intCast(f.animlod_bench), f.animlod_only, f.animlod_workers);
+        if (f.animgraph_check) return @import("animgraph_check.zig").run(e.fileio.alloc);
+        if (f.nav_check) return @import("nav_check.zig").run(e.fileio.alloc);
+        const bake = f.nav_bake.?;
+        return @import("nav_check.zig").bake(e.fileio.alloc, if (bake.len == 0) null else bake);
     }
 
-    const workers: ?u32 = if (argValue(args, "workers")) |_| argInt(args, "workers", 0) else null;
-    in_editor = hasFlag(args, "editor");
-    sim_workers = workers;
-    sim = try game.Sim.create(e.fileio.alloc, .{ .workers = workers, .scene_text = scene_override, .editor = in_editor });
-    defer sim.destroy(e.fileio.alloc);
-    if (streaming_demo or streaming_checker != null) streaming_check.populate(sim);
-    if (ap != null and show_trace) {
-        trace_buf = std.Io.Writer.Allocating.init(e.fileio.alloc);
-        ap.?.trace = &trace_buf.writer;
-    }
-    if (argFloat(args, "yaw")) |y| sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.yaw = y;
-    if (argFloat(args, "pitch")) |p| sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.pitch = p;
-    if (argFloat(args, "distance")) |d| sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.distance = d;
-    if (argValue(args, "hero-at")) |at| {
-        var it = std.mem.splitScalar(u8, at, ',');
-        const x = std.fmt.parseFloat(f32, it.next() orelse "0") catch 0;
-        const z = std.fmt.parseFloat(f32, it.next() orelse "0") catch 0;
-        const t = sim.world.get(tr.Transform3D, sim.hero).?;
-        t.pos = Vec3.v(x, 0, z);
-    }
-    if (ssr_demo and ssr_checker == null) {
-        // The demo's view: the hero stands in a pool and the camera looks across them at the arch.
-        const orbit = sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?;
-        if (argFloat(args, "pitch") == null) orbit.pitch = 0.16;
-        if (argFloat(args, "distance") == null) orbit.distance = 5.2;
-        if (argValue(args, "hero-at") == null) sim.world.get(tr.Transform3D, sim.hero).?.pos = Vec3.v(-1.2, 0, -1.8);
-    }
-    if (sdfgi_demo and sdfgi_checker == null) {
-        // The demo's view: inside the room, looking at the far wall and the red wall.
-        const orbit = sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?;
-        orbit.yaw = argFloat(args, "yaw") orelse 0;
-        orbit.pitch = argFloat(args, "pitch") orelse 0.1;
-        orbit.distance = argFloat(args, "distance") orelse 3.4;
-        sim.world.get(c3.Camera3D, sim.orbit_cam).?.fov_deg = 62;
-        if (game.byName(&sim.world, "focus")) |ent| sim.world.get(tr.Transform3D, ent).?.pos = Vec3.v(0.6, 1.5, -3.3);
-    }
-    if (ssil_demo and ssil_checker == null) {
-        // The demo's view: the hero stands before the red wall and the camera looks at it and the shaded wall.
-        const orbit = sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?;
-        if (argFloat(args, "pitch") == null) orbit.pitch = 0.26;
-        if (argFloat(args, "distance") == null) orbit.distance = 6.5;
-        if (argValue(args, "hero-at") == null) sim.world.get(tr.Transform3D, sim.hero).?.pos = Vec3.v(-2.8, 0, -2.2);
-    }
-    // In a headless run models load and the first view exists before anything is drawn; a windowed run
-    // has no GPU yet here, so its models load in the first tick (after a loading frame).
-    if (headless) {
-        sim.world.update(0);
-        c3.snap(&sim.world);
+    pub fn wantsShots(f: Flags) bool {
+        return f.shot != null or f.point_shadow_check or f.shadow_check or f.occlusion_check or f.lod_check or f.debugdraw_check or f.skin256_check or f.influence8_check or f.morph_check or f.distance_check or f.particles_check or f.particles_ref or f.particles_repeat or f.trails_check or f.trails_ref or f.trails_repeat or f.streaming_check or f.streaming_ref or f.aa_check or f.env_check or f.material_check or f.roughness_check or f.sky_check or f.sky_shape_check or f.fogstart_check or f.fx_check or f.taa_check or f.taa_sharpen_check or f.taa_motion_check or f.glow_check or f.glow_ref or f.dof_check or f.dof_ref or f.decal_check or f.exposure_check or f.exposure_ref or f.fsr2_check or f.smaa_check or f.smaa_ref or f.quality_check or f.volfog_check or f.volfog_ref or f.ssr_check or f.ssr_ref or f.ssil_check or f.ssil_ref or f.sdfgi_check or f.sdfgi_ref;
     }
 
-    var bench: ?e.app.Bench = null;
-    if (argValue(args, "bench")) |out| bench = .{ .frames = argInt(args, "frames", 600), .warmup = argInt(args, "warmup", 120), .out_path = out };
-    if (selftest and !headless) {
-        std.debug.print("hero3d: --selftest needs --headless\n", .{});
-        std.process.exit(2);
+    pub fn graphName(_: *e.app.Ctx, f: Flags) []const u8 {
+        return graphFile(f);
     }
 
-    var dummy: u8 = 0;
-    const app_game: e.app.Game = .{ .ctx = &dummy, .init = init, .tick = tick, .render = render, .shutdown = shutdown };
-    const app_config: e.app.Config = .{
-        .title = "hero3d",
-        .app_name = "Hero3D",
+    pub fn configure(cfg: *e.app.Config, _: Flags) void {
+        cfg.title = "hero3d";
+    }
+
+    pub fn init(_: *Game, ctx: *e.app.Ctx, f: Flags) !void {
+        const headless = ctx.flags.headless;
+        useAssets(ctx);
+        applyAnimLod(f);
+        selftest = f.selftest;
+        if (selftest and !headless) {
+            std.debug.print("hero3d: --selftest needs --headless\n", .{});
+            std.process.exit(2);
+        }
+        opt_spin = f.spin;
+        opt_walk = f.walk;
+        shot_path = f.shot;
+        shot_tick = f.shot_tick;
+        if (f.point_shadow_check) {
+            needWindow(headless, "point-shadow-check");
+            point_check = .{};
+            scene_override = point_shadow_check.scene_text;
+        }
+        if (f.shadow_check) {
+            needWindow(headless, "shadow-check");
+            shadow_checker = .{};
+            scene_override = shadow_check.scene_text;
+        }
+        opt_debug_draw = f.debug_draw;
+        if (f.debugdraw_check) {
+            needWindow(headless, "debugdraw-check");
+            debugdraw_checker = .{};
+            scene_override = debugdraw_check.scene_text;
+        }
+        if (f.distance_check) {
+            needWindow(headless, "distance-check");
+            distance_checker = .{};
+            scene_override = distance_check.scene_text;
+        }
+        if (f.lod or f.lod_check) {
+            r3d.lod.settings.enabled = true;
+            lod_demo = true;
+        }
+        if (f.lod_bias) |v| r3d.lod.settings.bias = v;
+        if (f.lod_threshold) |v| r3d.lod.settings.threshold_px = v;
+        if (f.lod_shadow_scale) |v| r3d.lod.settings.shadow_scale = v;
+        if (f.lod_check) {
+            needWindow(headless, "lod-check");
+            lod_checker = .{};
+            scene_override = lod_check.scene_text;
+            if (f.lod_mutation) |mu| lod_check.mutation = mu;
+        }
+        if (f.skin256_check) {
+            needWindow(headless, "skin256-check");
+            skin256_checker = .{};
+            scene_override = skin256_check.scene_text;
+            if (f.skin256_mutation) |mu| skin256_check.mutation = mu;
+        }
+        if (f.influence8_check) {
+            needWindow(headless, "influence8-check");
+            influence8_checker = .{};
+            scene_override = influence8_check.scene_text;
+            if (f.influence8_mutation) |mu| influence8_check.mutation = mu;
+        }
+        if (f.morph) |mode| r3d.env.morph_mode = mode;
+        if (f.morph_check) {
+            needWindow(headless, "morph-check");
+            morph_checker = .{};
+            scene_override = morph_check.scene_text;
+            if (f.morph_mutation) |mu| morph_check.mutation = mu;
+        }
+        if (f.occlusion_check) {
+            needWindow(headless, "occlusion-check");
+            occlusion_checker = .{};
+            scene_override = occlusion_check.scene_text;
+        }
+        occlusion_wall = @intCast(f.occlusion_wall);
+        if (f.occlusion_culling) r3d.env.occlusion_culling = true;
+        if (f.occlusion_width > 0) r3d.env.occlusion_width = @intCast(f.occlusion_width);
+        if (f.occlusion_triangles > 0) r3d.env.occlusion_triangles = @intCast(f.occlusion_triangles);
+        if (f.distance_field > 0) distance_field = .{
+            .n = @intCast(f.distance_field),
+            .draw_end = f.draw_distance orelse 0,
+            .fade = f.draw_fade orelse 0,
+            .shadow = f.shadow_distance orelse 0,
+        };
+        run_frames = @intCast(f.run_frames);
+        if (f.aa_check) {
+            needWindow(headless, "aa-check");
+            aa_checker = .{ .set = aaSetter };
+            scene_override = aa_check.scene_text;
+        }
+        if (f.env_check) {
+            needWindow(headless, "env-check");
+            env_checker = .{};
+            scene_override = env_check.scene_text;
+        }
+        if (f.no_roughness_limiter) r3d.render.env.roughness_limiter = false;
+        if (f.roughness_amount) |a| r3d.render.env.roughness_limiter_amount = a;
+        if (f.roughness_limit) |l| r3d.render.env.roughness_limiter_limit = l;
+        if (f.roughness_check) {
+            needWindow(headless, "roughness-check");
+            roughness_checker = .{};
+            scene_override = roughness_check.scene_text;
+        }
+        if (f.material_check) {
+            needWindow(headless, "material-check");
+            material_checker = .{};
+            scene_override = material_check.scene_text;
+        }
+        if (f.sky_check) {
+            needWindow(headless, "sky-check");
+            sky_checker = .{};
+            scene_override = sky_check.scene_text;
+        }
+        if (f.sky_shape_check) {
+            needWindow(headless, "sky-shape-check");
+            sky_shape_checker = .{};
+            scene_override = sky_shape_check.scene_text;
+        }
+        if (f.fogstart_check) {
+            needWindow(headless, "fogstart-check");
+            fogstart_checker = .{};
+            scene_override = fogstart_check.scene_text;
+        }
+        if (f.fx_check) {
+            needWindow(headless, "fx-check");
+            fx_checker = .{};
+            scene_override = fx_check.scene_text;
+        }
+        if (f.msaa != 0) opt_msaa = @intCast(f.msaa);
+        opt_no_ssao = f.no_ssao;
+        opt_no_fog = f.no_fog;
+        if (f.fxaa) opt_fxaa = true;
+        if (f.no_fxaa) opt_fxaa = false;
+        opt_taa = f.taa or f.editor_taa_check;
+        opt_fsr2 = f.fsr2;
+        opt_render_scale = f.render_scale;
+        opt_velocity_view = if (f.debug) |d| std.mem.eql(u8, d, "velocity") else false;
+        if (f.taa_check) {
+            needWindow(headless, "taa-check");
+            taa_checker = .{};
+            scene_override = taa_check.scene_text;
+        }
+        if (f.editor_taa_check) scene_override = taa_check.scene_text;
+        if (f.taa_sharpen_check) {
+            needWindow(headless, "taa-sharpen-check");
+            taa_sharpen_checker = .{};
+            scene_override = taa_sharpen_check.scene_text;
+        }
+        if (f.taa_motion_check) {
+            needWindow(headless, "taa-motion-check");
+            taa_motion_checker = .{};
+            scene_override = taa_motion_check.scene_text;
+        }
+        if (f.fsr2_quality) |q| opt_fsr2_quality = @as(f32, @floatFromInt(@backingInt(q) + 1));
+        opt_no_fsr2 = f.no_fsr2;
+        if (f.fsr2_check) {
+            needWindow(headless, "fsr2-check");
+            fsr2_checker = .{};
+            scene_override = taa_check.scene_text;
+        }
+        if (f.smaa_preset) |p| opt_smaa_preset = @as(f32, @floatFromInt(@backingInt(p)));
+        opt_smaa_threshold = f.smaa_threshold;
+        opt_no_smaa = f.no_smaa;
+        if (f.smaa_check) {
+            needWindow(headless, "smaa-check");
+            smaa_checker = .{ .set = smaaSetter };
+            scene_override = smaa_check.scene_text;
+        }
+        if (f.smaa_ref) {
+            needWindow(headless, "smaa-ref");
+            smaa_ref_checker = .{ .set = aaSetter };
+            scene_override = smaa_check.scene_text;
+        }
+        if (f.volfog_check) {
+            needWindow(headless, "volfog-check");
+            volfog_checker = .{};
+            scene_override = volfog_check.scene_text;
+        }
+        if (f.volfog_ref) {
+            needWindow(headless, "volfog-ref");
+            volfog_checker = .{ .ref = true };
+            scene_override = volfog_check.scene_text;
+        }
+        if (f.quality_check) {
+            needWindow(headless, "quality-check");
+            quality_checker = .{};
+            scene_override = quality_check.scene_text;
+        }
+        opt_no_volfog_temporal = f.no_volfog_temporal;
+        opt_volfog_density = f.volfog_density;
+        if (f.volfog_grid) |g| {
+            var it = std.mem.splitScalar(u8, g, 'x');
+            const d = r3d.render.env.volfog_grid;
+            r3d.render.env.volfog_grid = .{
+                .w = std.fmt.parseInt(u32, it.next() orelse "", 10) catch d.w,
+                .h = std.fmt.parseInt(u32, it.next() orelse "", 10) catch d.h,
+                .d = std.fmt.parseInt(u32, it.next() orelse "", 10) catch d.d,
+            };
+        }
+        if (f.ssr_check) {
+            needWindow(headless, "ssr-check");
+            ssr_checker = .{};
+            scene_override = ssr_check.scene_text;
+        }
+        if (f.ssao_check) {
+            needWindow(headless, "ssao-check");
+            ssao_checker = .{};
+            scene_override = ssao_check.scene_text;
+        }
+        if (f.ssil_check) {
+            needWindow(headless, "ssil-check");
+            ssil_checker = .{};
+            scene_override = ssil_check.scene_text;
+        }
+        if (f.ssil_ref) {
+            needWindow(headless, "ssil-ref");
+            ssil_checker = .{ .ref = true };
+            scene_override = ssil_check.scene_text;
+        }
+        opt_ssil_off = f.ssil_off;
+        opt_ssil_half = f.ssil_half;
+        opt_ssil_radius = f.ssil_radius;
+        opt_ssil_intensity = f.ssil_intensity;
+        ssil_demo = wantSsil(f);
+        if (f.ssr_ref) {
+            needWindow(headless, "ssr-ref");
+            ssr_checker = .{ .ref = true };
+            scene_override = ssr_check.scene_text;
+        }
+        opt_dof_off = f.dof_off;
+        opt_dof_near = f.dof_near;
+        opt_dof_amount = f.dof_amount;
+        opt_dof_shape = f.dof_shape;
+        opt_dof_quality = f.dof_quality;
+        opt_decals_hero = f.decals;
+        opt_decals_n = f.decals_n;
+        decals_demo = opt_decals_hero or opt_decals_n > 0;
+        if (f.decal_check) {
+            needWindow(headless, "decal-check");
+            decal_checker = .{};
+            scene_override = decal_check.scene_text;
+        }
+        dof_demo = wantDof(f);
+        if (f.dof_check or f.dof_ref) {
+            needWindow(headless, if (f.dof_ref) "dof-ref" else "dof-check");
+            dof_checker = .{ .ref = f.dof_ref };
+            scene_override = dof_check.scene_text;
+        }
+        opt_glow_off = f.glow_off;
+        opt_glow_blend = f.glow_blend;
+        opt_glow_intensity = f.glow_intensity;
+        if (f.glow_levels > 0) opt_glow_levels = @intCast(f.glow_levels);
+        glow_demo = wantGlow(f);
+        if (f.glow_check or f.glow_ref) {
+            needWindow(headless, if (f.glow_ref) "glow-ref" else "glow-check");
+            glow_checker = .{ .ref = f.glow_ref };
+            scene_override = glow_check.scene_text;
+        }
+        opt_exposure_off = f.exposure_off;
+        opt_exposure_multiplier = f.exposure_multiplier;
+        opt_exposure_speed = f.exposure_speed;
+        opt_exposure_scale = f.exposure_scale;
+        opt_tonemap_white = f.tonemap_white;
+        opt_tonemap = f.tonemap;
+        exposure_demo = wantExposure(f);
+        if (f.exposure_check or f.exposure_ref) {
+            needWindow(headless, if (f.exposure_ref) "exposure-ref" else "exposure-check");
+            exposure_checker = .{ .ref = f.exposure_ref };
+            scene_override = exposure_check.scene_text;
+        }
+        opt_ssr_off = f.ssr_off;
+        opt_ssr_half = f.ssr_half;
+        if (f.ssr_steps > 0) opt_ssr_steps = @intCast(f.ssr_steps);
+        ssr_demo = wantSsr(f);
+        if (f.particles_check or f.particles_ref or f.particles_repeat) {
+            needWindow(headless, "particles-check");
+            particles_checker = .{ .ref = f.particles_ref, .repeat = f.particles_repeat };
+            scene_override = particles_check.scene_text;
+        }
+        opt_particles_cpu = f.particles_cpu;
+        opt_particles_off = f.particles_off;
+        if (f.particles_amount > 0) opt_particles_amount = @intCast(f.particles_amount);
+        particles_demo = wantParticles(f);
+        if (opt_particles_cpu) r3d.particles.force_cpu = true;
+        if (f.trails_check or f.trails_ref or f.trails_repeat) {
+            needWindow(headless, "trails-check");
+            trails_checker = .{ .ref = f.trails_ref, .repeat = f.trails_repeat };
+            scene_override = trails_check.scene_text;
+        }
+        opt_trails_off = f.trails_off;
+        if (f.trails_amount > 0) opt_trails_amount = @intCast(f.trails_amount);
+        trails_demo = f.trails or f.trails_no_stage or opt_trails_off;
+        if (f.sdfgi_check) {
+            needWindow(headless, "sdfgi-check");
+            sdfgi_checker = .{};
+            scene_override = sdfgi_check.scene_text;
+        }
+        if (f.sdfgi_ref) {
+            needWindow(headless, "sdfgi-ref");
+            sdfgi_checker = .{ .ref = true };
+            scene_override = sdfgi_check.scene_text;
+        }
+        opt_sdfgi_off = f.sdfgi_off;
+        if (f.sdfgi_cascades > 0) opt_sdfgi_cascades = @intCast(f.sdfgi_cascades);
+        opt_sdfgi_bounce = f.sdfgi_bounce;
+        opt_sdfgi_rays = f.sdfgi_rays;
+        opt_sdfgi_moving_light = f.sdfgi_moving_light;
+        opt_sdfgi_teleport = f.sdfgi_teleport;
+        opt_sdfgi_warmup = f.sdfgi_warmup;
+        opt_sdfgi_normal_bias = f.sdfgi_normal_bias;
+        if (f.sdfgi_debug) |d| opt_sdfgi_debug = switch (d) {
+            .gi => .sdfgi,
+            .cascades => .sdfgi_cascades,
+        };
+        sdfgi_demo = wantSdfgi(f);
+        if (sdfgi_demo and sdfgi_checker == null) scene_override = sdfgi_check.scene_text;
+        opt_streaming_budget = f.streaming_budget;
+        const streaming_off = f.streaming_off;
+        streaming_demo = f.streaming or streaming_off or opt_streaming_budget != null;
+        if (f.streaming_check or f.streaming_ref) {
+            needWindow(headless, if (f.streaming_ref) "streaming-ref" else "streaming-check");
+            streaming_checker = .{ .ref = f.streaming_ref };
+        }
+        if (streaming_demo or streaming_checker != null) {
+            scene_override = streaming_check.scene_text;
+            const ref = streaming_checker != null and streaming_checker.?.ref;
+            if (!ref and !streaming_off) r3d.streaming.settings = streaming_check.settings(opt_streaming_budget orelse streaming_check.default_budget_mb);
+        }
+        if (f.scene) |p| {
+            if (e.fileio.readFile(p)) |bytes| {
+                defer e.fileio.alloc.free(bytes);
+                scene_override = e.fileio.alloc.dupeSentinel(u8, bytes, 0) catch @panic("oom");
+            } else std.debug.print("hero3d: cannot read {s}, using the built-in scene\n", .{p});
+        }
+        start_fp = f.view == .fp;
+        if (f.debug) |d| r3d.env.debug = std.meta.stringToEnum(r3d.render.Debug, d) orelse .none;
+        if (f.cluster) |cm| r3d.env.cluster_mode = cm;
+        if (f.no_shadows) r3d.env.shadows = false;
+        if (f.no_point_shadows) r3d.env.point_shadows = false;
+        if (f.texture_size != 0) r3d.assets.max_texture_size = f.texture_size;
+        if (f.autopilot) {
+            ap = autopilot.Autopilot.init(f.seed);
+            opt_ticks = f.ticks orelse 0;
+            if (headless and opt_ticks == 0) opt_ticks = 1800;
+            if (f.trace or headless) {
+                var wbuf: [256]u8 = undefined;
+                _ = &wbuf;
+                show_trace = true;
+            }
+        }
+
+        in_editor = ctx.mode == .editor;
+        sim_workers = f.workers;
+        sim = try game.Sim.create(e.fileio.alloc, .{ .workers = f.workers, .scene_text = scene_override, .editor = in_editor });
+        if (streaming_demo or streaming_checker != null) streaming_check.populate(sim);
+        if (ap != null and show_trace) {
+            trace_buf = std.Io.Writer.Allocating.init(e.fileio.alloc);
+            ap.?.trace = &trace_buf.writer;
+        }
+        if (f.yaw) |y| sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.yaw = y;
+        if (f.pitch) |p| sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.pitch = p;
+        if (f.distance) |d| sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.distance = d;
+        if (f.hero_at) |at| {
+            var it = std.mem.splitScalar(u8, at, ',');
+            const x = std.fmt.parseFloat(f32, it.next() orelse "0") catch 0;
+            const z = std.fmt.parseFloat(f32, it.next() orelse "0") catch 0;
+            const t = sim.world.get(tr.Transform3D, sim.hero).?;
+            t.pos = Vec3.v(x, 0, z);
+        }
+        if (ssr_demo and ssr_checker == null) {
+            const orbit = sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?;
+            if (f.pitch == null) orbit.pitch = 0.16;
+            if (f.distance == null) orbit.distance = 5.2;
+            if (f.hero_at == null) sim.world.get(tr.Transform3D, sim.hero).?.pos = Vec3.v(-1.2, 0, -1.8);
+        }
+        if (sdfgi_demo and sdfgi_checker == null) {
+            const orbit = sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?;
+            orbit.yaw = f.yaw orelse 0;
+            orbit.pitch = f.pitch orelse 0.1;
+            orbit.distance = f.distance orelse 3.4;
+            sim.world.get(c3.Camera3D, sim.orbit_cam).?.fov_deg = 62;
+            if (game.byName(&sim.world, "focus")) |ent| sim.world.get(tr.Transform3D, ent).?.pos = Vec3.v(0.6, 1.5, -3.3);
+        }
+        if (ssil_demo and ssil_checker == null) {
+            const orbit = sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?;
+            if (f.pitch == null) orbit.pitch = 0.26;
+            if (f.distance == null) orbit.distance = 6.5;
+            if (f.hero_at == null) sim.world.get(tr.Transform3D, sim.hero).?.pos = Vec3.v(-2.8, 0, -2.2);
+        }
+        if (headless) {
+            sim.world.update(0);
+            c3.snap(&sim.world);
+        }
+
+        const gr = graphsOf(f);
+        particles_graph = gr.particles;
+        exposure_graph = gr.exposure;
+        dof_graph = gr.dof;
+        glow_graph = gr.glow;
+        sky_graph = gr.sky;
+        sdfgi_graph = gr.sdfgi;
+        ssil_graph = gr.ssil;
+        ssr_graph = gr.ssr;
+        volumetric_graph = gr.volumetric;
+        smaa_graph = gr.smaa;
+        fsr2_graph = gr.fsr2;
+        aa_graph = gr.aa;
+        bindControls();
+    }
+
+    pub fn deinit(_: *Game) void {
+        shutdownGame();
+        if (show_trace) std.debug.print("{s}", .{trace_buf.written()});
+    }
+
+    pub fn tick(_: *Game, _: *e.app.Ctx, dt: f32) void {
+        tickGame(dt);
+    }
+
+    pub fn render(_: *Game, _: *e.app.Ctx, alpha: f32) void {
+        renderGame(alpha);
+    }
+
+    pub fn configureEditor(_: *Game, o: *e.editor.Options, f: Flags) void {
+        o.scene_path = if (f.editor_taa_check) "checks/taa.scene" else "hero3d.scene";
+        o.new_entity_components = &.{"Transform3D"};
+        o.grid = 1;
+        o.script = if (f.editor_nav_check) blk: {
+            if (f.editor_nav_shots) |dir| editor_nav.dir = dir;
+            break :blk editor_nav.hook();
+        } else if (f.editor_taa_check) editor_taa.hook() else if (f.editor_aa_check) blk: {
+            if (f.editor_aa_focus) |w| editor_aa.focus = if (std.mem.eql(u8, w, "Game")) "Game" else "Scene";
+            editor_aa.shot_dir = f.editor_aa_shot;
+            break :blk editor_aa.hook();
+        } else null;
+        o.script3 = if (f.editor_shots) |dir| .{
+            .dir = dir,
+            .select = f.editor_select,
+            .light = f.editor_light,
+            .context_file = f.editor_context,
+        } else null;
+    }
+
+    pub fn editorWorld(_: *Game) *ecs.World {
+        return &sim.world;
+    }
+
+    pub fn editorScene(_: *Game) e.editor.SceneRefs {
+        return .{ .prefabs = &sim.prefabs, .loaded = &sim.loaded };
+    }
+
+    pub fn editorReload(_: *Game, bytes: []const u8) void {
+        const scene_copy = e.fileio.alloc.dupeSentinel(u8, bytes, 0) catch @panic("oom");
+        sim.destroy(e.fileio.alloc);
+        sim = game.Sim.create(e.fileio.alloc, .{ .workers = sim_workers, .scene_text = scene_copy, .editor = true }) catch |err| {
+            std.debug.print("hero3d: the editor handed over a scene that does not load: {s}\n", .{@errorName(err)});
+            @panic("scene");
+        };
+        if (sim_text) |old| e.fileio.alloc.free(old);
+        sim_text = scene_copy;
+    }
+
+    pub fn editorOverlay(_: *Game, world: *ecs.World) void {
+        if (opt_debug_draw) debugShapes(world);
+    }
+};
+
+pub fn main(init: std.process.Init) void {
+    e.app.runGame(Game, init, .{
+        .name = "hero3d",
+        .graph = "hero3d.zon",
+        .files = @import("game_files").files,
         .audio = false,
-        .headless = headless,
-        .offscreen = hasFlag(args, "offscreen"),
-        .bench = bench,
-        .lockstep = hasFlag(args, "lockstep"),
-        .shot_size = if (hasFlag(args, "lockstep") and !headless and (shot_path != null or hasFlag(args, "point-shadow-check") or hasFlag(args, "shadow-check") or hasFlag(args, "occlusion-check") or hasFlag(args, "lod-check") or hasFlag(args, "debugdraw-check") or hasFlag(args, "skin256-check") or hasFlag(args, "influence8-check") or hasFlag(args, "morph-check") or hasFlag(args, "distance-check") or hasFlag(args, "particles-check") or hasFlag(args, "particles-ref") or hasFlag(args, "particles-repeat") or hasFlag(args, "trails-check") or hasFlag(args, "trails-ref") or hasFlag(args, "trails-repeat") or hasFlag(args, "streaming-check") or hasFlag(args, "streaming-ref") or hasFlag(args, "aa-check") or hasFlag(args, "env-check") or hasFlag(args, "material-check") or hasFlag(args, "roughness-check") or hasFlag(args, "sky-check") or hasFlag(args, "sky-shape-check") or hasFlag(args, "fogstart-check") or hasFlag(args, "fx-check") or hasFlag(args, "taa-check") or hasFlag(args, "taa-sharpen-check") or hasFlag(args, "taa-motion-check") or hasFlag(args, "glow-check") or hasFlag(args, "glow-ref") or hasFlag(args, "dof-check") or hasFlag(args, "dof-ref") or hasFlag(args, "decal-check") or hasFlag(args, "exposure-check") or hasFlag(args, "exposure-ref") or hasFlag(args, "fsr2-check") or hasFlag(args, "smaa-check") or hasFlag(args, "smaa-ref") or hasFlag(args, "quality-check") or hasFlag(args, "volfog-check") or hasFlag(args, "volfog-ref") or hasFlag(args, "ssr-check") or hasFlag(args, "ssr-ref") or hasFlag(args, "ssil-check") or hasFlag(args, "ssil-ref") or hasFlag(args, "sdfgi-check") or hasFlag(args, "sdfgi-ref")))
-            .{ width * @as(i32, @intCast(argInt(args, "scale", 1))), height * @as(i32, @intCast(argInt(args, "scale", 1))) }
-        else
-            null,
-        .report_startup = hasFlag(args, "report-startup"),
         .loading_frame = true,
-        .width = width,
-        .height = height,
         .high_dpi = false,
-        .vsync = !hasFlag(args, "no-vsync"),
-        .unthrottled = hasFlag(args, "unthrottled"),
-        .render_graph = .{
-            .name = if (particles_graph) "hero3d_particles.zon" else if (exposure_graph) "hero3d_exposure.zon" else if (dof_graph) "hero3d_dof.zon" else if (glow_graph) "hero3d_glow.zon" else if (sky_graph) "hero3d_sky.zon" else if (sdfgi_graph) "hero3d_sdfgi.zon" else if (ssil_graph) "hero3d_ssil.zon" else if (ssr_graph) "hero3d_ssr.zon" else if (volumetric_graph) "hero3d_volumetric.zon" else if (smaa_graph) "hero3d_smaa.zon" else if (fsr2_graph) "hero3d_fsr2.zon" else if (aa_graph) "hero3d_aa.zon" else "hero3d.zon",
-            .embedded = if (particles_graph) @embedFile("hero3d_particles.zon") else if (exposure_graph) @embedFile("hero3d_exposure.zon") else if (dof_graph) @embedFile("hero3d_dof.zon") else if (glow_graph) @embedFile("hero3d_glow.zon") else if (sky_graph) @embedFile("hero3d_sky.zon") else if (sdfgi_graph) @embedFile("hero3d_sdfgi.zon") else if (ssil_graph) @embedFile("hero3d_ssil.zon") else if (ssr_graph) @embedFile("hero3d_ssr.zon") else if (volumetric_graph) @embedFile("hero3d_volumetric.zon") else if (smaa_graph) @embedFile("hero3d_smaa.zon") else if (fsr2_graph) @embedFile("hero3d_fsr2.zon") else if (aa_graph) @embedFile("hero3d_aa.zon") else @embedFile("hero3d.zon"),
-            .materials = &.{
-                .{ .name = "materials/taa.material", .text = @embedFile("materials/taa.material") },
-                .{ .name = "materials/taa_sharpen_floor.material", .text = @embedFile("materials/taa_sharpen_floor.material") },
-                .{ .name = "materials/taa_sharpen_lamp.material", .text = @embedFile("materials/taa_sharpen_lamp.material") },
-                .{ .name = "materials/exposure_dark.material", .text = @embedFile("materials/exposure_dark.material") },
-                .{ .name = "materials/exposure_bright.material", .text = @embedFile("materials/exposure_bright.material") },
-                .{ .name = "materials/glow_lamp_warm.material", .text = @embedFile("materials/glow_lamp_warm.material") },
-                .{ .name = "materials/glow_lamp_cool.material", .text = @embedFile("materials/glow_lamp_cool.material") },
-                .{ .name = "materials/glow_e20.material", .text = @embedFile("materials/glow_e20.material") },
-                .{ .name = "materials/glow_e300.material", .text = @embedFile("materials/glow_e300.material") },
-                .{ .name = "materials/dof_e100.material", .text = @embedFile("materials/dof_e100.material") },
-                .{ .name = "materials/dof_e010.material", .text = @embedFile("materials/dof_e010.material") },
-                .{ .name = "materials/glow_e4.material", .text = @embedFile("materials/glow_e4.material") },
-                .{ .name = "materials/glow_e098.material", .text = @embedFile("materials/glow_e098.material") },
-                .{ .name = "materials/resample.material", .text = @embedFile("materials/resample.material") },
-                .{ .name = "materials/velocity_view.material", .text = @embedFile("materials/velocity_view.material") },
-                .{ .name = "materials/pbr.material", .text = @embedFile("materials/pbr.material") },
-                .{ .name = "materials/pbr_skinned.material", .text = @embedFile("materials/pbr_skinned.material") },
-                .{ .name = "materials/tonemap.material", .text = @embedFile("materials/tonemap.material") },
-                .{ .name = "materials/ssao.material", .text = @embedFile("materials/ssao.material") },
-                .{ .name = "materials/ssao_blur.material", .text = @embedFile("materials/ssao_blur.material") },
-                .{ .name = "materials/ssao_white.material", .text = @embedFile("materials/ssao_white.material") },
-                .{ .name = "materials/pool.material", .text = @embedFile("materials/pool.material") },
-                .{ .name = "materials/pool_satin.material", .text = @embedFile("materials/pool_satin.material") },
-                .{ .name = "materials/ssr_mirror.material", .text = @embedFile("materials/ssr_mirror.material") },
-                .{ .name = "materials/ssr_rough.material", .text = @embedFile("materials/ssr_rough.material") },
-                .{ .name = "materials/ssr_glow.material", .text = @embedFile("materials/ssr_glow.material") },
-                .{ .name = "materials/ssr_white.material", .text = @embedFile("materials/ssr_white.material") },
-                .{ .name = "materials/ssil_red.material", .text = @embedFile("materials/ssil_red.material") },
-                .{ .name = "materials/ssil_white.material", .text = @embedFile("materials/ssil_white.material") },
-                .{ .name = "materials/ssil_glow.material", .text = @embedFile("materials/ssil_glow.material") },
-                .{ .name = "materials/material_metal.material", .text = @embedFile("materials/material_metal.material") },
-                .{ .name = "materials/material_metal_rough.material", .text = @embedFile("materials/material_metal_rough.material") },
-                .{ .name = "materials/material_matte.material", .text = @embedFile("materials/material_matte.material") },
-                .{ .name = "materials/material_glow.material", .text = @embedFile("materials/material_glow.material") },
-                .{ .name = "materials/material_grey.material", .text = @embedFile("materials/material_grey.material") },
-                .{ .name = "materials/sdfgi_white.material", .text = @embedFile("materials/sdfgi_white.material") },
-                .{ .name = "materials/sdfgi_red.material", .text = @embedFile("materials/sdfgi_red.material") },
-                .{ .name = "materials/sdfgi_green.material", .text = @embedFile("materials/sdfgi_green.material") },
-                .{ .name = "materials/sdfgi_floor.material", .text = @embedFile("materials/sdfgi_floor.material") },
-                .{ .name = "materials/sdfgi_ground.material", .text = @embedFile("materials/sdfgi_ground.material") },
-                .{ .name = "materials/sdfgi_glow.material", .text = @embedFile("materials/sdfgi_glow.material") },
-                .{ .name = "materials/sdfgi_beacon.material", .text = @embedFile("materials/sdfgi_beacon.material") },
-                .{ .name = "materials/sdfgi_box_wall.material", .text = @embedFile("materials/sdfgi_box_wall.material") },
-                .{ .name = "materials/sdfgi_box_lamp.material", .text = @embedFile("materials/sdfgi_box_lamp.material") },
-            },
-            .path = if (argValue(args, "graph")) |g| g else if (particles_graph) e.fileio.projectFile("/hero3d_particles.zon") else if (exposure_graph) e.fileio.projectFile("/hero3d_exposure.zon") else if (dof_graph) e.fileio.projectFile("/hero3d_dof.zon") else if (glow_graph) e.fileio.projectFile("/hero3d_glow.zon") else if (sky_graph) e.fileio.projectFile("/hero3d_sky.zon") else if (sdfgi_graph) e.fileio.projectFile("/hero3d_sdfgi.zon") else if (ssil_graph) e.fileio.projectFile("/hero3d_ssil.zon") else if (ssr_graph) e.fileio.projectFile("/hero3d_ssr.zon") else if (volumetric_graph) e.fileio.projectFile("/hero3d_volumetric.zon") else if (smaa_graph) e.fileio.projectFile("/hero3d_smaa.zon") else if (fsr2_graph) e.fileio.projectFile("/hero3d_fsr2.zon") else if (aa_graph) e.fileio.projectFile("/hero3d_aa.zon") else e.fileio.projectFile("/hero3d.zon"),
-        },
-    };
-    if (comptime e.build_options.editor) {
-        if (in_editor) {
-            var host_ctx: EditorHost = .{};
-            std.process.exit(e.editor.run(app_game, app_config, .{
-                .host = e.editor.Host.from(EditorHost, &host_ctx),
-                .scene_path = if (hasFlag(args, "editor-taa-check")) "checks/taa.scene" else "hero3d.scene",
-                .source_dir = e.fileio.project_dir,
-                .new_entity_components = &.{"Transform3D"},
-                .grid = 1,
-                .asset_exists = e.fileio.assetExists,
-                .script = if (hasFlag(args, "editor-nav-check")) blk: {
-                    if (argValue(args, "editor-nav-shots")) |dir| editor_nav.dir = dir;
-                    break :blk editor_nav.hook();
-                } else if (hasFlag(args, "editor-taa-check")) editor_taa.hook() else if (hasFlag(args, "editor-aa-check")) blk: {
-                    if (argValue(args, "editor-aa-focus")) |w| editor_aa.focus = if (std.mem.eql(u8, w, "Game")) "Game" else "Scene";
-                    editor_aa.shot_dir = argValue(args, "editor-aa-shot");
-                    break :blk editor_aa.hook();
-                } else null,
-                .script3 = if (argValue(args, "editor-shots")) |dir| .{
-                    .dir = dir,
-                    .select = @intCast(argInt(args, "editor-select", 9)),
-                    .light = @intCast(argInt(args, "editor-light", 25)),
-                    .context_file = argValue(args, "editor-context"),
-                } else null,
-            }));
-        }
-    } else if (in_editor) {
-        std.debug.print("hero3d: this build has no editor (build with -Deditor=true)\n", .{});
-        std.process.exit(2);
-    }
-    const code = e.app.run(app_game, app_config);
-    if (show_trace) std.debug.print("{s}", .{trace_buf.written()});
-    std.process.exit(code);
+        .shot_scale = 1,
+    });
 }
 
 var trace_buf: std.Io.Writer.Allocating = undefined;

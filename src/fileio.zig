@@ -277,7 +277,7 @@ pub fn makeDir(path: [:0]const u8) void {
 var app_name_buf: [64]u8 = undefined;
 var app_name_len: usize = 0;
 
-/// Names the per-user folder. Set by `app.run` from `Config.app_name`.
+/// Names the per-user folder.
 pub fn setAppName(name: []const u8) void {
     const n = @min(name.len, app_name_buf.len);
     @memcpy(app_name_buf[0..n], name[0..n]);

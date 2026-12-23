@@ -1543,7 +1543,7 @@ pub const GraphSource = rg.host.Source;
 pub const reload_events = if (editor_build) hot else struct {};
 pub const EffectDesc = fxm.EffectDesc;
 
-/// Adds a shader effect to the registry so a graph can name it. Call it before `app.run`
+/// Adds a shader effect to the registry so a graph can name it. Call it before `app.runGame`
 /// (before the graph loads). The slices of `desc` must be comptime constants. See README,
 /// "Render graph", for the steps that produce `shader` and the slots.
 pub fn registerEffect(desc: EffectDesc) fxm.Registry.AddError!void {
@@ -1557,7 +1557,7 @@ var active_gen: u32 = 0;
 pub var headless = false;
 
 /// No window: the engine made the device itself (`createOffscreenDevice`) and the final image is the
-/// fixed-size image of `setFixedSize`, which a screenshot reads back. Set by `app.run`.
+/// fixed-size image of `setFixedSize`, which a screenshot reads back.
 pub var offscreen = false;
 
 /// Check the graph file once a second and reload it when it changes. On by default in Debug

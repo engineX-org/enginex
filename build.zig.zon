@@ -86,6 +86,7 @@
     .paths = .{
         "build.zig",
         "build.zig.zon",
+        "build_files.zig",
         "build_game.zig",
         "build_jolt.zig",
         "build_meshopt.zig",

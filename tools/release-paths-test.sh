@@ -21,8 +21,11 @@ for dim in 2d 3d; do
     rm -rf "$dir"
     "$cli" init "--$dim" --force --engine-path "$engine" "$dir"
     [ -f "$dir/src/$name.zon" ] && [ ! -e "$dir/src/render.zon" ] || { echo "release-paths: $name has the wrong render graph file" >&2; exit 1; }
+    mkdir -p "$dir/src/materials"
+    echo "embed-probe-7c1f2e9a" >"$dir/src/materials/embed_probe.material"
     # shellcheck disable=SC2086
     (cd "$dir" && "$zig" build -Doptimize=ReleaseSafe ${ENGINEX_ZIG_ARGS:-})
+    grep -q "embed-probe-7c1f2e9a" "$dir/zig-out/bin/$name" || { echo "release-paths: $name does not embed a material added under src/materials" >&2; exit 1; }
     "$scan" "$@" "--forbid=$dir" "$dir/zig-out/bin/$name"
     [ -d "$dir/zig-out/bin/assets" ] || { echo "release-paths: $name installed no assets" >&2; exit 1; }
     sh "$runner" "$dir/zig-out/bin/$name" "$dir/zig-out/bin/assets" --headless --frames=5

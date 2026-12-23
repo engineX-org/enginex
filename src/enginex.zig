@@ -44,13 +44,14 @@ pub const scene = @import("scene/scene.zig");
 pub const app = @import("app.zig");
 pub const startup = @import("startup.zig");
 /// The scene editor, built with `-Deditor` (default for Debug builds). `struct {}` without it.
-pub const editor = if (build_options.editor) @import("editor/editor.zig") else struct {};
+pub const editor = if (build_options.editor) @import("editor/api.zig") else struct {};
 
 test {
     inline for (comptime std.meta.declarations(@This())) |decl| {
         const needs3d = comptime std.mem.eql(u8, decl, "physics3d") or std.mem.eql(u8, decl, "r3d") or std.mem.eql(u8, decl, "nav");
         if (comptime profile.has3d or !needs3d) _ = &@field(@This(), decl);
     }
+    _ = @import("loop.zig");
     _ = @import("det/tests.zig");
     _ = @import("det/statehash.zig");
     _ = @import("anim/tests.zig");
@@ -61,6 +62,7 @@ test {
     _ = @import("skel2d_tests.zig");
     _ = @import("platform/paths.zig");
     _ = @import("profile_tests.zig");
+    if (build_options.editor) _ = @import("editor/editor.zig");
     if (build_options.editor) _ = @import("material/hot.zig");
     if (build_options.editor) _ = @import("material/shdc.zig");
 }

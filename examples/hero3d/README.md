@@ -41,7 +41,7 @@ zig build -Doptimize=ReleaseFast hero3d -- --bench=out.json --frames=600
 
 | Argument | Effect |
 |---|---|
-| `--assets=<dir>` | Another asset folder. The `HERO3D_ART` environment variable does the same. |
+| `--assets=<dir>` | Another asset folder. |
 | `--res=WxH`, `--no-vsync`, `--lockstep` | Window size, pacing and frame-exact runs. |
 | `--scale=N` | With `--lockstep` and a shot or a rendered check: pixels per point of the offscreen image (default 1). |
 | `--unthrottled` | With `--no-vsync` on macOS: render as fast as the GPU allows (for GPU timing). |

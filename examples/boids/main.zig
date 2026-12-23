@@ -35,35 +35,69 @@ fn simOf() *Sim {
     return world.resource(Sim).?;
 }
 
-fn init(_: *anyopaque) void {
-    map.bind(.more, &.{ .{ .key = .UP }, .{ .key = .EQUAL }, .{ .key = .KP_ADD }, .{ .button = .dpad_up } });
-    map.bind(.fewer, &.{ .{ .key = .DOWN }, .{ .key = .MINUS }, .{ .key = .KP_SUBTRACT }, .{ .button = .dpad_down } });
-    map.bind(.pause, &.{ .{ .key = .SPACE }, .{ .button = .a } });
-    map.bind(.reset, &.{ .{ .key = .R }, .{ .button = .y } });
-    map.bind(.quit, &.{.{ .key = .ESCAPE }});
-    font = .{ .font = text.loadFont("fonts/Cormorant.ttf") };
-    text.finish();
-}
+const Game = struct {
+    pub const Flags = struct {
+        count: u32 = 10_000,
+        workers: ?u32 = null,
+        grid: enum { serial, parallel } = .serial,
+        seed: u32 = 1,
+        shot: ?[:0]const u8 = null,
+        shot_frame: u32 = 240,
+    };
 
-fn shutdown(_: *anyopaque) void {}
-
-fn tick(_: *anyopaque, dt: f32, _: f32) void {
-    map.update();
-    const s = simOf();
-    if (map.justPressed(.quit)) e.app.requestQuit(0);
-    if (map.justPressed(.more)) s.target = @min(sim_mod.max_boids, s.target * 2);
-    if (map.justPressed(.fewer)) s.target = @max(sim_mod.min_boids, s.target / 2);
-    if (map.justPressed(.pause)) s.paused = !s.paused;
-    if (map.justPressed(.reset)) s.reset = true;
-
-    s.dt = dt;
-    world.update(dt);
-    if (prof.enabled) {
-        prof.counter("boids", s.alive);
-        prof.counter("boids.workers", world.workerCount() + 1);
-        if (frames % 30 == 0) prof.counter("boids.candidates_per_boid", @as(f64, @floatFromInt(s.grid.candidatePairs())) / @as(f64, @floatFromInt(@max(s.alive, 1))));
+    pub fn configure(cfg: *e.app.Config, _: Flags) void {
+        cfg.title = "Boids on the ECS";
+        cfg.max_ticks_per_frame = 2;
     }
-}
+
+    pub fn init(_: *Game, _: *e.app.Ctx, flags: Flags) !void {
+        shot_path = flags.shot;
+        shot_frame = flags.shot_frame;
+        world = try ecs.World.init(e.fileio.alloc, .{ .threads = flags.workers });
+        sim_mod.install(&world, .{
+            .alloc = e.fileio.alloc,
+            .target = std.math.clamp(flags.count, sim_mod.min_boids, sim_mod.max_boids),
+            .parallel_grid = flags.grid == .parallel,
+            .rng = m.Rng.init(flags.seed),
+            .seed = flags.seed,
+        });
+        camera.install(&world, .{});
+        cam = world.spawn(.{ e.physics.Transform2D{}, camera.Camera2D{} });
+        map.bind(.more, &.{ .{ .key = .UP }, .{ .key = .EQUAL }, .{ .key = .KP_ADD }, .{ .button = .dpad_up } });
+        map.bind(.fewer, &.{ .{ .key = .DOWN }, .{ .key = .MINUS }, .{ .key = .KP_SUBTRACT }, .{ .button = .dpad_down } });
+        map.bind(.pause, &.{ .{ .key = .SPACE }, .{ .button = .a } });
+        map.bind(.reset, &.{ .{ .key = .R }, .{ .button = .y } });
+        map.bind(.quit, &.{.{ .key = .ESCAPE }});
+        font = .{ .font = text.loadFont("fonts/Cormorant.ttf") };
+        text.finish();
+    }
+
+    pub fn deinit(_: *Game) void {
+        world.deinit();
+    }
+
+    pub fn tick(_: *Game, ctx: *e.app.Ctx, dt: f32) void {
+        map.update();
+        const s = simOf();
+        if (map.justPressed(.quit)) ctx.quit(0);
+        if (map.justPressed(.more)) s.target = @min(sim_mod.max_boids, s.target * 2);
+        if (map.justPressed(.fewer)) s.target = @max(sim_mod.min_boids, s.target / 2);
+        if (map.justPressed(.pause)) s.paused = !s.paused;
+        if (map.justPressed(.reset)) s.reset = true;
+
+        s.dt = dt;
+        world.update(dt);
+        if (prof.enabled) {
+            prof.counter("boids", s.alive);
+            prof.counter("boids.workers", world.workerCount() + 1);
+            if (frames % 30 == 0) prof.counter("boids.candidates_per_boid", @as(f64, @floatFromInt(s.grid.candidatePairs())) / @as(f64, @floatFromInt(@max(s.alive, 1))));
+        }
+    }
+
+    pub fn render(_: *Game, ctx: *e.app.Ctx, alpha: f32) void {
+        draw(ctx, alpha);
+    }
+};
 
 fn fmtCount(buf: []u8, n: u32) []const u8 {
     var tmp: [16]u8 = undefined;
@@ -105,7 +139,7 @@ fn drawHud(cv: *gfx.Canvas, s: *const Sim) void {
     _ = text.drawLine(cv, small, m.v2(18, 66), l3, null);
 }
 
-fn render_(_: *anyopaque, alpha: f32, _: f32) void {
+fn draw(ctx: *e.app.Ctx, alpha: f32) void {
     const s = simOf();
     frames += 1;
     if (s.w <= 0) return;
@@ -129,76 +163,19 @@ fn render_(_: *anyopaque, alpha: f32, _: f32) void {
 
     if (shot_path) |p| {
         if (frames == shot_frame) gfx.requestScreenshot(p);
-        if (frames == shot_frame + 8) e.app.requestQuit(0);
+        if (frames == shot_frame + 8) ctx.quit(0);
     }
 }
 
-fn argValue(args: []const [:0]const u8, name: []const u8) ?[:0]const u8 {
-    for (args[1..]) |a| {
-        if (a.len > name.len + 3 and std.mem.startsWith(u8, a, "--") and std.mem.startsWith(u8, a[2..], name) and a[2 + name.len] == '=') return a[3 + name.len ..];
-    }
-    return null;
-}
-
-fn argInt(args: []const [:0]const u8, name: []const u8, default: u32) u32 {
-    const v = argValue(args, name) orelse return default;
-    return std.fmt.parseInt(u32, v, 10) catch default;
-}
-
-fn hasFlag(args: []const [:0]const u8, name: []const u8) bool {
-    for (args[1..]) |a| if (a.len == name.len + 2 and std.mem.startsWith(u8, a, "--") and std.mem.eql(u8, a[2..], name)) return true;
-    return false;
-}
-
-pub fn main(init_: std.process.Init) !void {
-    const args = try init_.minimal.args.toSlice(init_.arena.allocator());
-    if (hasFlag(args, "table")) return table.print(args[1..]);
-
-    if (argValue(args, "assets")) |a| e.fileio.setAssetRoot(a) else if (!e.fileio.useDefaultAssetRoot()) {
-        std.debug.print("boids: cannot find the assets (pass --assets=<dir>)\n", .{});
-        std.process.exit(2);
-    }
-    const headless = hasFlag(args, "headless");
-    const count = std.math.clamp(argInt(args, "count", 10_000), sim_mod.min_boids, sim_mod.max_boids);
-    const threads: ?u32 = if (argValue(args, "workers")) |w| (std.fmt.parseInt(u32, w, 10) catch null) else null;
-    const seed = argInt(args, "seed", 1);
-    shot_path = argValue(args, "shot");
-    shot_frame = argInt(args, "shot-frame", 240);
-
-    world = try ecs.World.init(e.fileio.alloc, .{ .threads = threads });
-    defer world.deinit();
-    const parallel_grid = if (argValue(args, "grid")) |g| std.mem.startsWith(u8, g, "par") else false;
-    sim_mod.install(&world, .{
-        .alloc = e.fileio.alloc,
-        .target = count,
-        .parallel_grid = parallel_grid,
-        .rng = m.Rng.init(seed),
-        .seed = seed,
-    });
-    camera.install(&world, .{});
-    cam = world.spawn(.{ e.physics.Transform2D{}, camera.Camera2D{} });
-
-    var bench: ?e.app.Bench = null;
-    if (argValue(args, "bench")) |out| bench = .{ .frames = argInt(args, "frames", 300), .warmup = argInt(args, "warmup", 60), .out_path = out };
-
-    var dummy: u8 = 0;
-    const code = e.app.run(.{ .ctx = &dummy, .init = init, .tick = tick, .render = render_, .shutdown = shutdown }, .{
-        .title = "Boids on the ECS",
-        .app_name = "BoidsDemo",
+pub fn main(init: std.process.Init) !void {
+    const args = try init.minimal.args.toSlice(init.arena.allocator());
+    for (args[1..]) |a| if (std.mem.eql(u8, a, "--table")) return table.print(args[1..]);
+    e.app.runGame(Game, init, .{
+        .name = "boids",
+        .graph = "boids.zon",
+        .files = @import("game_files").files,
         .audio = false,
-        .headless = headless,
-        .bench = bench,
-        .lockstep = hasFlag(args, "lockstep"),
-        .vsync = !hasFlag(args, "no-vsync"),
-        .report_startup = hasFlag(args, "report-startup"),
-        // Two ticks keep full speed on a 30 Hz display; past that the sim slows instead of
-        // falling further behind when a tick costs more than a frame (500k+ boids).
-        .max_ticks_per_frame = 2,
-        .render_graph = .{
-            .name = "boids.zon",
-            .embedded = @embedFile("boids.zon"),
-            .path = if (argValue(args, "graph")) |g| g else e.fileio.projectFile("/boids.zon"),
-        },
+        .width = 1600,
+        .height = 900,
     });
-    std.process.exit(code);
 }

@@ -4,7 +4,7 @@
 //! drawn as quads and as trimmed meshes.
 //!
 //!   zig build mesh2d -- [--scene=quad|rect|trim|comp|lit_quad|lit_rect|lit_trim|lit_comp|real_quad|real_trim]
-//!                       [--shot=/abs/file.png] [--res=1600x900] [--lockstep]
+//!                       [--shot=/abs/file.png] [--res=1600x900] [--lockstep] [--check]
 //!   zig build test-mesh2d                          (window and GPU: the rendered check, `--check`)
 //!   zig build mesh2d -- --smaa                     (slanted edges through the SMAA present pass)
 //!   zig build test-mesh2d-aa-add                   (window and GPU: Add to graph for FXAA and SMAA, `--aa-add-check`)
@@ -26,82 +26,108 @@ const gfx = e.gfx;
 const Scene = scenes.Scene;
 
 var frame: u32 = 0;
-var mode: enum { view, check, bench, smaa_check, aa_add_check } = .view;
-var smaa_graph = false;
-var shot_path: ?[:0]const u8 = null;
-var shot_frame: u32 = 12;
-var scene_arg: Scene = .trim;
-var bench_image: [:0]const u8 = "examples/courier/assets/art/bg/outpost_mid.png";
 var map: e.input.ActionMap(enum { quit }) = .{};
 
-fn init(_: *anyopaque) void {
-    scenes.init(mode != .bench, if (mode == .bench) bench_image else null) catch @panic("mesh2d: cannot start");
-    map.bind(.quit, &.{.{ .key = .ESCAPE }});
-}
+const Mode = enum { view, check, bench, smaa_check, aa_add_check };
 
-fn shutdown(_: *anyopaque) void {
-    scenes.deinit();
-}
+const Game = struct {
+    pub const Flags = struct {
+        scene: Scene = .trim,
+        shot: ?[:0]const u8 = null,
+        shot_frame: u32 = 12,
+        image: [:0]const u8 = "examples/courier/assets/art/bg/outpost_mid.png",
+        layers: u32 = 8,
+        mode: scenes.Mode = .quad,
+        check: bool = false,
+        smaa: bool = false,
+        smaa_check: bool = false,
+        aa_add_check: bool = false,
+    };
 
-fn tick(_: *anyopaque, _: f32, _: f32) void {
-    map.update();
-    if (map.justPressed(.quit)) e.app.requestQuit(0);
-}
+    flags: Flags,
+    mode: Mode,
 
-fn render(_: *anyopaque, alpha: f32, _: f32) void {
-    defer frame += 1;
-    switch (mode) {
-        .view => {
-            if (frame == 0) scenes.setup(scene_arg);
-            scenes.record(alpha);
-            if (shot_path) |p| {
-                if (frame == shot_frame) gfx.requestScreenshot(p);
-                if (frame == shot_frame + 6) e.app.requestQuit(0);
-            }
-        },
-        .bench => {
-            if (frame == 0) scenes.setup(.bench);
-            scenes.record(alpha);
-        },
-        .aa_add_check => {
-            if (aa_add_check.drive(frame)) |code| {
-                e.app.requestQuit(code);
-                return;
-            }
-            scenes.record(alpha);
-        },
-        .smaa_check => {
-            if (smaa_check.drive(frame)) |code| {
-                e.app.requestQuit(code);
-                return;
-            }
-            scenes.record(alpha);
-        },
-        .check => {
-            if (check.drive(frame)) |code| {
-                e.app.requestQuit(code);
-                return;
-            }
-            scenes.record(alpha);
-        },
+    fn modeOf(bench: bool, flags: Flags) Mode {
+        if (flags.aa_add_check) return .aa_add_check;
+        if (flags.smaa_check) return .smaa_check;
+        if (flags.check) return .check;
+        return if (bench) .bench else .view;
     }
-}
 
-fn argValue(args: []const [:0]const u8, name: []const u8) ?[:0]const u8 {
-    for (args[1..]) |a| {
-        if (a.len > name.len + 3 and std.mem.startsWith(u8, a, "--") and std.mem.startsWith(u8, a[2..], name) and a[2 + name.len] == '=') return a[3 + name.len ..];
+    pub fn graphName(ctx: *e.app.Ctx, flags: Flags) []const u8 {
+        if (flags.smaa or flags.smaa_check) return "smaa.zon";
+        return if (modeOf(ctx.flags.bench != null, flags) == .bench) "plain.zon" else "mesh2d.zon";
     }
-    return null;
-}
+
+    pub fn configure(cfg: *e.app.Config, flags: Flags) void {
+        cfg.title = "mesh2d";
+        if (flags.check or flags.smaa_check or flags.aa_add_check) {
+            cfg.lockstep = true;
+            if (cfg.shot_size == null) cfg.shot_size = .{ 1600, 900 };
+        }
+    }
+
+    pub fn init(g: *Game, ctx: *e.app.Ctx, flags: Flags) !void {
+        g.* = .{ .flags = flags, .mode = modeOf(ctx.flags.bench != null, flags) };
+        if (flags.smaa or flags.smaa_check) g.flags.scene = .smaa;
+        scenes.bench_layers = flags.layers;
+        scenes.bench_mode = flags.mode;
+        try scenes.init(g.mode != .bench, if (g.mode == .bench) flags.image else null);
+        map.bind(.quit, &.{.{ .key = .ESCAPE }});
+    }
+
+    pub fn deinit(_: *Game) void {
+        scenes.deinit();
+    }
+
+    pub fn tick(_: *Game, ctx: *e.app.Ctx, _: f32) void {
+        map.update();
+        if (map.justPressed(.quit)) ctx.quit(0);
+    }
+
+    pub fn render(g: *Game, ctx: *e.app.Ctx, alpha: f32) void {
+        defer frame += 1;
+        switch (g.mode) {
+            .view => {
+                if (frame == 0) scenes.setup(g.flags.scene);
+                scenes.record(alpha);
+                if (g.flags.shot) |p| {
+                    if (frame == g.flags.shot_frame) gfx.requestScreenshot(p);
+                    if (frame == g.flags.shot_frame + 6) ctx.quit(0);
+                }
+            },
+            .bench => {
+                if (frame == 0) scenes.setup(.bench);
+                scenes.record(alpha);
+            },
+            .aa_add_check => {
+                if (aa_add_check.drive(frame)) |code| {
+                    ctx.quit(code);
+                    return;
+                }
+                scenes.record(alpha);
+            },
+            .smaa_check => {
+                if (smaa_check.drive(frame)) |code| {
+                    ctx.quit(code);
+                    return;
+                }
+                scenes.record(alpha);
+            },
+            .check => {
+                if (check.drive(frame)) |code| {
+                    ctx.quit(code);
+                    return;
+                }
+                scenes.record(alpha);
+            },
+        }
+    }
+};
 
 fn hasFlag(args: []const [:0]const u8, name: []const u8) bool {
     for (args[1..]) |a| if (a.len == name.len + 2 and std.mem.startsWith(u8, a, "--") and std.mem.eql(u8, a[2..], name)) return true;
     return false;
-}
-
-fn argInt(args: []const [:0]const u8, name: []const u8, default: u32) u32 {
-    const v = argValue(args, name) orelse return default;
-    return std.fmt.parseInt(u32, v, 10) catch default;
 }
 
 /// Trims the art files named on the command line (or Courier's) and prints what is left, with no window.
@@ -130,67 +156,16 @@ fn reportOne(gpa: std.mem.Allocator, path: [:0]const u8) void {
     std.debug.print("{s}: {d} x {d}, {d} vertices, {d} triangles, {d:.1} % of the rectangle, missed {d}, doubled {d}\n", .{ path, img.w, img.h, mesh.vertices.len, mesh.triangleCount(), mesh.area() / quad.area() * 100, cov.missed, cov.doubled });
 }
 
-pub fn main(init_: std.process.Init) !void {
-    const args = try init_.minimal.args.toSlice(init_.arena.allocator());
+pub fn main(init: std.process.Init) !void {
+    const args = try init.minimal.args.toSlice(init.arena.allocator());
     if (hasFlag(args, "trim-report")) return trimReport(args);
-    shot_path = argValue(args, "shot");
-    shot_frame = argInt(args, "shot-frame", 12);
-    if (argValue(args, "scene")) |s| scene_arg = std.meta.stringToEnum(Scene, s) orelse {
-        std.debug.print("mesh2d: unknown scene '{s}'\n", .{s});
-        std.process.exit(2);
-    };
-    if (argValue(args, "image")) |p| bench_image = p;
-    scenes.bench_layers = argInt(args, "layers", 8);
-    if (argValue(args, "mode")) |s| scenes.bench_mode = std.meta.stringToEnum(scenes.Mode, s) orelse {
-        std.debug.print("mesh2d: unknown mode '{s}'\n", .{s});
-        std.process.exit(2);
-    };
-    var bench: ?e.app.Bench = null;
-    if (argValue(args, "bench")) |out| {
-        mode = .bench;
-        bench = .{ .frames = argInt(args, "frames", 600), .warmup = argInt(args, "warmup", 120), .out_path = out };
-    }
-    if (hasFlag(args, "check")) mode = .check;
-    if (hasFlag(args, "smaa") or hasFlag(args, "smaa-check")) {
-        smaa_graph = true;
-        scene_arg = .smaa;
-    }
-    if (hasFlag(args, "smaa-check")) mode = .smaa_check;
-    if (hasFlag(args, "aa-add-check")) mode = .aa_add_check;
-    var shot_size: ?[2]i32 = null;
-    if (argValue(args, "res")) |r| {
-        var it = std.mem.splitScalar(u8, r, 'x');
-        const w = std.fmt.parseInt(i32, it.next() orelse "", 10) catch 0;
-        const h = std.fmt.parseInt(i32, it.next() orelse "", 10) catch 0;
-        if (w > 0 and h > 0) shot_size = .{ w, h };
-    }
-    if ((mode == .check or mode == .smaa_check or mode == .aa_add_check) and shot_size == null) shot_size = .{ 1600, 900 };
-    var win: [2]i32 = .{ 1600, 900 };
-    const exact = argValue(args, "res") != null and mode != .check and mode != .smaa_check and mode != .aa_add_check;
-    if (exact) {
-        win = shot_size.?;
-        shot_size = null;
-    }
-
-    var dummy: u8 = 0;
-    const lit_graph = mode != .bench;
-    const code = e.app.run(.{ .ctx = &dummy, .init = init, .tick = tick, .render = render, .shutdown = shutdown }, .{
-        .title = "mesh2d",
-        .width = win[0],
-        .height = win[1],
-        .high_dpi = !exact,
-        .app_name = "Mesh2D",
+    e.app.runGame(Game, init, .{
+        .name = "mesh2d",
+        .graph = "mesh2d.zon",
+        .files = @import("game_files").files,
+        .assets = false,
         .audio = false,
-        .bench = bench,
-        .lockstep = hasFlag(args, "lockstep") or mode == .check or mode == .smaa_check or mode == .aa_add_check,
-        .shot_size = shot_size,
-        .vsync = !hasFlag(args, "no-vsync"),
-        .unthrottled = hasFlag(args, "unthrottled"),
-        .render_graph = .{
-            .name = if (smaa_graph) "smaa.zon" else if (lit_graph) "mesh2d.zon" else "plain.zon",
-            .embedded = if (smaa_graph) @embedFile("smaa.zon") else if (lit_graph) @embedFile("mesh2d.zon") else @embedFile("plain.zon"),
-            .path = if (argValue(args, "graph")) |g| g else if (smaa_graph) e.fileio.projectFile("/smaa.zon") else if (lit_graph) e.fileio.projectFile("/mesh2d.zon") else e.fileio.projectFile("/plain.zon"),
-        },
+        .width = 1600,
+        .height = 900,
     });
-    std.process.exit(code);
 }

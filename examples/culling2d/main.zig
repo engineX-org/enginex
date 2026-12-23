@@ -3,7 +3,7 @@
 //! scaled sprites, meshes and soft lights at the edge of the view. It is also the stress bench.
 //!
 //!   zig build culling2d -- [--scene=single|zoom|split] [--no-cull] [--shot=/abs/file.png]
-//!                          [--res=1600x900] [--lockstep]
+//!                          [--res=1600x900] [--lockstep] [--check]
 //!   zig build test-culling2d                       (window and GPU: the rendered check, `--check`)
 //!   zig build -Doptimize=ReleaseFast culling2d -- --bench=out.json --sprites=20000 [--no-cull]
 //!                          --frames=600 --warmup=120 --no-vsync --unthrottled --res=1600x900
@@ -18,114 +18,76 @@ const gfx = e.gfx;
 const Scene = scenes.Scene;
 
 var frame: u32 = 0;
-var mode: enum { view, check, bench } = .view;
-var shot_path: ?[:0]const u8 = null;
-var shot_frame: u32 = 12;
-var scene_arg: Scene = .single;
 var map: e.input.ActionMap(enum { quit }) = .{};
 
-fn init(_: *anyopaque) void {
-    scenes.init() catch @panic("culling2d: cannot start");
-    map.bind(.quit, &.{.{ .key = .ESCAPE }});
-}
+const Game = struct {
+    pub const Flags = struct {
+        scene: Scene = .single,
+        shot: ?[:0]const u8 = null,
+        shot_frame: u32 = 12,
+        sprites: u32 = 20000,
+        lights: u32 = 8,
+        no_cull: bool = false,
+        check: bool = false,
+    };
 
-fn shutdown(_: *anyopaque) void {}
+    flags: Flags,
+    bench: bool,
 
-fn tick(_: *anyopaque, dt: f32, _: f32) void {
-    scenes.tick(dt);
-    map.update();
-    if (map.justPressed(.quit)) e.app.requestQuit(0);
-}
+    pub fn configure(cfg: *e.app.Config, flags: Flags) void {
+        cfg.title = "culling2d";
+        if (flags.check) {
+            cfg.lockstep = true;
+            cfg.shot_size = .{ 1600, 900 };
+        }
+    }
 
-fn render(_: *anyopaque, _: f32, _: f32) void {
-    defer frame += 1;
-    switch (mode) {
-        .view => {
-            if (frame == 0) scenes.setup(scene_arg);
-            scenes.record(frame);
-            if (shot_path) |p| {
-                if (frame == shot_frame) gfx.requestScreenshot(p);
-                if (frame == shot_frame + 6) e.app.requestQuit(0);
-            }
-        },
-        .bench => {
-            scenes.setup(.bench);
-            scenes.record(frame);
-        },
-        .check => {
+    pub fn init(g: *Game, ctx: *e.app.Ctx, flags: Flags) !void {
+        g.* = .{ .flags = flags, .bench = ctx.flags.bench != null };
+        scenes.bench_sprites = flags.sprites;
+        scenes.bench_lights = flags.lights;
+        if (flags.no_cull) gfx.culling = false;
+        try scenes.init();
+        map.bind(.quit, &.{.{ .key = .ESCAPE }});
+    }
+
+    pub fn tick(_: *Game, ctx: *e.app.Ctx, dt: f32) void {
+        scenes.tick(dt);
+        map.update();
+        if (map.justPressed(.quit)) ctx.quit(0);
+    }
+
+    pub fn render(g: *Game, ctx: *e.app.Ctx, _: f32) void {
+        defer frame += 1;
+        if (g.flags.check) {
             const r = check.drive(frame);
             if (r.done) |code| {
-                e.app.requestQuit(code);
+                ctx.quit(code);
                 return;
             }
             scenes.record(r.frame);
-        },
+        } else if (g.bench) {
+            scenes.setup(.bench);
+            scenes.record(frame);
+        } else {
+            if (frame == 0) scenes.setup(g.flags.scene);
+            scenes.record(frame);
+            if (g.flags.shot) |p| {
+                if (frame == g.flags.shot_frame) gfx.requestScreenshot(p);
+                if (frame == g.flags.shot_frame + 6) ctx.quit(0);
+            }
+        }
     }
-}
+};
 
-fn argValue(args: []const [:0]const u8, name: []const u8) ?[:0]const u8 {
-    for (args[1..]) |a| {
-        if (a.len > name.len + 3 and std.mem.startsWith(u8, a, "--") and std.mem.startsWith(u8, a[2..], name) and a[2 + name.len] == '=') return a[3 + name.len ..];
-    }
-    return null;
-}
-
-fn hasFlag(args: []const [:0]const u8, name: []const u8) bool {
-    for (args[1..]) |a| if (a.len == name.len + 2 and std.mem.startsWith(u8, a, "--") and std.mem.eql(u8, a[2..], name)) return true;
-    return false;
-}
-
-fn argInt(args: []const [:0]const u8, name: []const u8, default: u32) u32 {
-    const v = argValue(args, name) orelse return default;
-    return std.fmt.parseInt(u32, v, 10) catch default;
-}
-
-pub fn main(init_: std.process.Init) !void {
-    const args = try init_.minimal.args.toSlice(init_.arena.allocator());
-    shot_path = argValue(args, "shot");
-    shot_frame = argInt(args, "shot-frame", 12);
-    if (argValue(args, "scene")) |s| scene_arg = std.meta.stringToEnum(Scene, s) orelse {
-        std.debug.print("culling2d: unknown scene '{s}'\n", .{s});
-        std.process.exit(2);
-    };
-    scenes.bench_sprites = argInt(args, "sprites", 20000);
-    scenes.bench_lights = argInt(args, "lights", 8);
-    if (hasFlag(args, "no-cull")) gfx.culling = false;
-    var bench: ?e.app.Bench = null;
-    if (argValue(args, "bench")) |out| {
-        mode = .bench;
-        bench = .{ .frames = argInt(args, "frames", 600), .warmup = argInt(args, "warmup", 120), .out_path = out };
-    }
-    if (hasFlag(args, "check")) mode = .check;
-    var shot_size: ?[2]i32 = null;
-    if (mode == .check) shot_size = .{ 1600, 900 };
-    var win: [2]i32 = .{ 1600, 900 };
-    if (argValue(args, "res")) |r| {
-        var it = std.mem.splitScalar(u8, r, 'x');
-        const w = std.fmt.parseInt(i32, it.next() orelse "", 10) catch 0;
-        const h = std.fmt.parseInt(i32, it.next() orelse "", 10) catch 0;
-        if (w > 0 and h > 0 and mode != .check) win = .{ w, h };
-    }
-    const exact = argValue(args, "res") != null and mode != .check;
-
-    var dummy: u8 = 0;
-    const code = e.app.run(.{ .ctx = &dummy, .init = init, .tick = tick, .render = render, .shutdown = shutdown }, .{
-        .title = "culling2d",
-        .width = win[0],
-        .height = win[1],
-        .high_dpi = !exact,
-        .app_name = "Culling2D",
+pub fn main(init: std.process.Init) void {
+    e.app.runGame(Game, init, .{
+        .name = "culling2d",
+        .graph = "culling2d.zon",
+        .files = @import("game_files").files,
+        .assets = false,
         .audio = false,
-        .bench = bench,
-        .lockstep = hasFlag(args, "lockstep") or mode == .check,
-        .shot_size = shot_size,
-        .vsync = !hasFlag(args, "no-vsync"),
-        .unthrottled = hasFlag(args, "unthrottled"),
-        .render_graph = .{
-            .name = "culling2d.zon",
-            .embedded = @embedFile("culling2d.zon"),
-            .path = argValue(args, "graph") orelse e.fileio.projectFile("/culling2d.zon"),
-        },
+        .width = 1600,
+        .height = 900,
     });
-    std.process.exit(code);
 }

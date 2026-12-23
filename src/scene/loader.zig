@@ -100,6 +100,8 @@ pub const LoadOptions = struct {
     /// Drop `.remove` entries of components, and `.removed_children` entries of nodes, that the prefab
     /// no longer has, instead of failing. `reload` sets it: a prefab file changed under the scene.
     stale_ok: bool = false,
+    /// With no `diag`, a failed load prints its diagnostic (file, line and column) to stderr. true keeps it quiet.
+    quiet: bool = false,
 };
 
 /// The result of `load`. Owns the strings and slices of the loaded components, so keep it for as long
@@ -144,6 +146,7 @@ pub fn load(world: *ecs.World, prefabs: *Prefabs, path: []const u8, opts: LoadOp
     const diag = opts.diag orelse &scratch;
     const bytes = prefabs.source.read(prefabs.gpa, path) orelse {
         diag.print("{s}: error: scene file not found", .{path});
+        if (opts.diag == null and !opts.quiet) std.debug.print("{s}\n", .{diag.message()});
         return error.FileNotFound;
     };
     defer prefabs.gpa.free(bytes);
@@ -227,6 +230,17 @@ fn prepareNode(gpa: Allocator, reg: *const Registry, ctx: *reflect.ReadCtx, tn: 
 
 /// Loads a scene from text. `name` is what error messages call the file.
 pub fn loadBytes(world: *ecs.World, prefabs: *Prefabs, name: []const u8, bytes: [:0]const u8, opts: LoadOptions) LoadError!LoadResult {
+    if (opts.diag != null or opts.quiet) return loadBytesWith(world, prefabs, name, bytes, opts);
+    var scratch: Diag = .{};
+    var own = opts;
+    own.diag = &scratch;
+    return loadBytesWith(world, prefabs, name, bytes, own) catch |err| {
+        if (scratch.len > 0) std.debug.print("{s}\n", .{scratch.message()});
+        return err;
+    };
+}
+
+fn loadBytesWith(world: *ecs.World, prefabs: *Prefabs, name: []const u8, bytes: [:0]const u8, opts: LoadOptions) LoadError!LoadResult {
     var scratch: Diag = .{};
     const diag = opts.diag orelse &scratch;
     diag.reset();

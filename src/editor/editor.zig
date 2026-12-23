@@ -17,6 +17,7 @@ const sg = sokol.gfx;
 const sapp = sokol.app;
 const sglue = sokol.glue;
 const app = @import("../app.zig");
+const loop = @import("../loop.zig");
 const gfx = @import("../gfx.zig");
 const profile = @import("../profile.zig");
 const fileio = @import("../fileio.zig");
@@ -66,11 +67,11 @@ const Editor = state.Editor;
 var ed: Editor = undefined;
 var ed_ready = false;
 
-/// Runs the game inside the editor window. Returns the exit code like `app.run`.
-pub fn run(g: app.Game, config: app.Config, opts: Options) u8 {
+/// Runs the game inside the editor window. Returns the exit code like `app.runGame`.
+pub fn run(g: loop.Game, config: app.Config, opts: Options) u8 {
     ed = .{ .gpa = fileio.alloc, .doc = undefined, .opts = opts, .grid = opts.grid };
     ed_ready = true;
-    app.editor_hooks = .{
+    loop.editor_hooks = .{
         .ctx = &ed,
         .init = hookInit,
         .shutdown = hookShutdown,
@@ -85,7 +86,7 @@ pub fn run(g: app.Game, config: app.Config, opts: Options) u8 {
     cfg.lockstep = false;
     cfg.shot_size = null;
     cfg.loading_frame = false;
-    return app.run(g, cfg);
+    return loop.run(g, cfg);
 }
 
 fn self(ctx: *anyopaque) *Editor {

@@ -1,0 +1,736 @@
+//! The game runner: `runGame(Game, init, options)` parses the standard flags, makes the world, the scene
+//! registry and the scene sources, loads the scene, hosts the editor and runs the app loop, calling typed
+//! callbacks of the game type. It is the only way to run a game.
+//!
+//! The game type `G` is any struct. Everything below is optional unless said:
+//!
+//!     pub const components = .{ ... };                     // component types a scene file can name (tier 1)
+//!     pub const Flags = struct { demo: bool = false };     // the game's own flags: `--demo`, `--shot-tick=3`
+//!     pub fn install(ctx: *Ctx) void                       // tier 1: world made, scene not loaded yet
+//!     pub fn init(g: *G, ctx: *Ctx[, flags: Flags]) !void  // `g` is undefined; the scene is loaded
+//!     pub fn sceneLoaded(g: *G, ctx: *Ctx) void            // after the first load and every editor reload
+//!     pub fn tick(g: *G, ctx: *Ctx, dt: f32) void          // fixed tick; the world updates after it
+//!     pub fn render(g: *G, ctx: *Ctx, alpha: f32) void     // after the engine drew the world
+//!     pub fn deinit(g: *G) void
+//!     pub fn tool(ctx: *Ctx[, flags: Flags]) ?u8           // before any window; a code ends the run
+//!     pub fn configure(cfg: *app.Config[, flags: Flags]) void // last word on the app config
+//!     pub fn wantsShots(flags: Flags) bool                 // the run takes screenshots without `--shots`
+//!     pub fn graphName(ctx: *Ctx[, flags: Flags]) []const u8 // the render graph, when a flag picks it
+//!     pub fn configureEditor(g: *G, o: *editor.Options[, flags: Flags]) void // scripts, tier 2 host and scene path
+//!     pub fn editorFinalize(g: *G, ctx: *Ctx, e: ecs.Entity) editor.Rebuild   // and the other `editor*`
+//!                                                                              // methods of `editor/host.zig`,
+//!                                                                              // each with `ctx` after `g`
+//!
+//! Tier 1 (`Options.scene` set): the runner owns the world and rebuilds it on an editor reload; entity handles
+//! do not survive that, so a game refreshes them in `sceneLoaded`. Tier 2 (`scene` null): the game owns its
+//! world; the runner gives flags, config, embedded files, modes and editor wiring (`configureEditor` sets
+//! `host` and `scene_path`).
+const std = @import("std");
+const build_options = @import("build_options");
+const app = @import("app.zig");
+const loop = @import("loop.zig");
+const gfx = @import("gfx.zig");
+const fileio = @import("fileio.zig");
+const ecs = @import("ecs/ecs.zig");
+const scene = @import("scene/scene.zig");
+const profile = @import("profile.zig");
+const profiler = @import("profiler.zig");
+const camera = @import("camera/camera.zig");
+const sprite2d = @import("sprite2d.zig");
+const editor = if (build_options.editor) @import("editor/editor.zig") else struct {};
+const runner_editor = if (build_options.editor) @import("runner_editor.zig") else struct {};
+const r3d = if (profile.has3d) @import("r3d/r3d.zig") else struct {};
+
+pub const Mode = enum { play, headless, offscreen, editor };
+
+/// The flags every game takes. `--name=value` or `--name`; `-` and `_` are the same in a field name.
+pub const StdFlags = struct {
+    help: bool = false,
+    assets: ?[:0]const u8 = null,
+    headless: bool = false,
+    /// Quit after this many ticks; with `--bench` the number of measured frames.
+    frames: ?u32 = null,
+    lockstep: bool = false,
+    offscreen: bool = false,
+    editor: bool = false,
+    graph: ?[:0]const u8 = null,
+    shots: ?[:0]const u8 = null,
+    /// Render frames (1 is the first) to screenshot into `shots`, as `1,30,60`; the run quits after the last.
+    shot_frames: ?[:0]const u8 = null,
+    res: ?[:0]const u8 = null,
+    scale: ?u32 = null,
+    lowdpi: bool = false,
+    bench: ?[:0]const u8 = null,
+    warmup: ?u32 = null,
+    no_vsync: bool = false,
+    unthrottled: bool = false,
+    report_startup: bool = false,
+    scene_fmt: ?[:0]const u8 = null,
+    graph_fmt: ?[:0]const u8 = null,
+    graph_check: ?[:0]const u8 = null,
+};
+
+pub const EditorTweaks = struct {
+    new_entity_components: []const []const u8 = &.{"Transform2D"},
+    grid: f32 = 16,
+    world_layer: []const u8 = "world",
+};
+
+pub const Options = struct {
+    /// The window title and the name of the per-user data folder.
+    name: [:0]const u8,
+    /// The scene to load, relative to the project folder. null: the game owns its world (tier 2).
+    scene: ?[]const u8 = null,
+    /// The render graph file, found in `files` and, in a build with a project folder, on disk.
+    graph: []const u8 = "render.zon",
+    /// The project files compiled in: `@import("game_files").files`, made by `addGame`.
+    files: []const scene.EmbeddedFile = &.{},
+    /// false: the game has no assets folder, so a run without `--assets` does not look for one.
+    assets: bool = true,
+    audio: bool = true,
+    high_dpi: bool = true,
+    loading_frame: bool = false,
+    width: i32 = 1600,
+    height: i32 = 900,
+    /// Worker threads of the world. null: the engine default.
+    workers: ?u32 = null,
+    /// `.game`: the game's `tick` calls `world.update` itself.
+    world_update: enum { after_tick, game } = .after_tick,
+    /// Pixels per point of a lockstep screenshot run (`--scale` overrides, `--lowdpi` makes it 1).
+    shot_scale: i32 = 2,
+    editor: EditorTweaks = .{},
+};
+
+pub const Ctx = struct {
+    gpa: std.mem.Allocator,
+    /// Tier 1 only. Its address does not change when the editor reloads the scene.
+    world: *ecs.World,
+    registry: *scene.Registry,
+    prefabs: *scene.Prefabs,
+    /// Disk (in a build with a project folder) over the embedded files.
+    source: scene.Source,
+    loaded: *scene.LoadResult,
+    mode: Mode,
+    lockstep: bool,
+    flags: StdFlags,
+    args: []const [:0]const u8,
+
+    pub fn quit(_: *Ctx, code: u8) void {
+        app.requestQuit(code);
+    }
+
+    /// An error line: in the editor console while the editor runs, else on stderr.
+    pub fn report(ctx: *Ctx, comptime fmt: []const u8, args: anytype) void {
+        var buf: [4096]u8 = undefined;
+        const msg = std.fmt.bufPrint(&buf, fmt, args) catch buf[0..];
+        if (comptime build_options.editor) {
+            if (ctx.mode == .editor) return editor.console.lines(.err, msg);
+        }
+        std.debug.print("{s}\n", .{msg});
+    }
+
+    /// Saves the next frame as `<shots folder>/<name>.png`. Does nothing without `--shots`.
+    pub fn shot(ctx: *Ctx, name: []const u8) void {
+        const dir = ctx.flags.shots orelse return;
+        var buf: [1024]u8 = undefined;
+        const path = std.fmt.bufPrint(&buf, "{s}/{s}.png", .{ dir, name }) catch return;
+        gfx.requestScreenshot(path);
+    }
+};
+
+/// What the runner calls once per rendered frame, in order, before the game's `render`, picked from the game's `components`.
+pub const RenderHook = *const fn (w: *ecs.World, alpha: f32) void;
+
+fn hookCamera2D(w: *ecs.World, alpha: f32) void {
+    _ = camera.viewForRender(w, alpha);
+}
+
+fn hookSprites(w: *ecs.World, alpha: f32) void {
+    sprite2d.draw(w, alpha);
+}
+
+fn hookR3d(w: *ecs.World, alpha: f32) void {
+    const view = r3d.camera3d.viewForRender(w, alpha);
+    r3d.beginFrame(w, view, alpha);
+}
+
+fn tryCall(f: anytype, args: anytype) !void {
+    const result = @call(.auto, f, args);
+    if (@typeInfo(@TypeOf(result)) == .error_union) try result;
+}
+
+fn hasComponent(comptime G: type, comptime T: type) bool {
+    if (!@hasDecl(G, "components")) return false;
+    inline for (G.components) |C| if (C == T) return true;
+    return false;
+}
+
+fn renderHooks(comptime G: type) []const RenderHook {
+    comptime {
+        var list: [3]RenderHook = undefined;
+        var n: usize = 0;
+        if (hasComponent(G, camera.Camera2D)) {
+            list[n] = hookCamera2D;
+            n += 1;
+        }
+        if (hasComponent(G, sprite2d.Sprite)) {
+            list[n] = hookSprites;
+            n += 1;
+        }
+        if (profile.has3d and hasComponent(G, r3d.Camera3D)) {
+            list[n] = hookR3d;
+            n += 1;
+        }
+        const out = list[0..n].*;
+        return &out;
+    }
+}
+
+fn dashed(comptime s: []const u8) *const [s.len:0]u8 {
+    const out = comptime blk: {
+        var b: [s.len:0]u8 = undefined;
+        for (s, 0..) |c, i| b[i] = if (c == '_') '-' else c;
+        b[s.len] = 0;
+        break :blk b;
+    };
+    return &out;
+}
+
+fn parseValue(comptime T: type, out: *T, val: ?[]const u8) bool {
+    switch (@typeInfo(T)) {
+        .bool => {
+            const v = val orelse {
+                out.* = true;
+                return true;
+            };
+            if (std.mem.eql(u8, v, "true") or std.mem.eql(u8, v, "1")) out.* = true else if (std.mem.eql(u8, v, "false") or std.mem.eql(u8, v, "0")) out.* = false else return false;
+            return true;
+        },
+        .int => {
+            out.* = std.fmt.parseInt(T, val orelse return false, 10) catch return false;
+            return true;
+        },
+        .float => {
+            out.* = std.fmt.parseFloat(T, val orelse return false) catch return false;
+            return true;
+        },
+        .@"enum" => {
+            out.* = std.meta.stringToEnum(T, val orelse return false) orelse return false;
+            return true;
+        },
+        .optional => |o| {
+            var inner: o.child = undefined;
+            if (!parseValue(o.child, &inner, val)) return false;
+            out.* = inner;
+            return true;
+        },
+        .pointer => {
+            const v = val orelse "";
+            out.* = @ptrCast(v);
+            return true;
+        },
+        else => @compileError("runner: a flag field of type " ++ @typeName(T) ++ " is not supported"),
+    }
+}
+
+fn setFlag(comptime S: type, out: *S, who: []const u8, name: []const u8, val: ?[]const u8) bool {
+    const info = @typeInfo(S).@"struct";
+    inline for (info.field_names, info.field_types) |fname, ft| {
+        if (std.mem.eql(u8, dashed(fname), name)) {
+            if (!parseValue(ft, &@field(out, fname), val)) {
+                std.debug.print("{s}: --{s} does not take the value '{s}'\n", .{ who, name, val orelse "" });
+                std.process.exit(2);
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+fn printNames(comptime S: type) void {
+    inline for (@typeInfo(S).@"struct".field_names) |fname| std.debug.print(" --{s}", .{dashed(fname)});
+}
+
+fn checkClash(comptime G: type) void {
+    if (!@hasDecl(G, "Flags")) return;
+    @setEvalBranchQuota(1_000_000);
+    inline for (@typeInfo(G.Flags).@"struct".field_names) |gn| {
+        inline for (@typeInfo(StdFlags).@"struct".field_names) |sn| {
+            if (comptime std.mem.eql(u8, gn, sn)) @compileError("runner: the flag --" ++ dashed(gn) ++ " is a standard flag");
+        }
+    }
+}
+
+fn GameFlags(comptime G: type) type {
+    return if (@hasDecl(G, "Flags")) G.Flags else struct {};
+}
+
+fn parseArgs(comptime G: type, who: []const u8, args: []const [:0]const u8, std_flags: *StdFlags, game_flags: *GameFlags(G)) void {
+    for (args[1..]) |a| {
+        const bad = !std.mem.startsWith(u8, a, "--") or a.len < 3;
+        const body = if (bad) a else a[2..];
+        const eq = std.mem.indexOfScalar(u8, body, '=');
+        const name = if (eq) |i| body[0..i] else body;
+        const val: ?[]const u8 = if (eq) |i| body[i + 1 ..] else null;
+        if (!bad and (setFlag(StdFlags, std_flags, who, name, val) or setFlag(GameFlags(G), game_flags, who, name, val))) continue;
+        std.debug.print("{s}: unknown flag {s}\nflags:", .{ who, a });
+        printNames(StdFlags);
+        printNames(GameFlags(G));
+        std.debug.print("\n", .{});
+        std.process.exit(2);
+    }
+}
+
+fn splitRes(who: []const u8, r: []const u8) [2]i32 {
+    var it = std.mem.splitScalar(u8, r, 'x');
+    const w = std.fmt.parseInt(i32, it.next() orelse "", 10) catch 0;
+    const h = std.fmt.parseInt(i32, it.next() orelse "", 10) catch 0;
+    if (w <= 0 or h <= 0) {
+        std.debug.print("{s}: --res needs WxH, such as --res=1600x900\n", .{who});
+        std.process.exit(2);
+    }
+    return .{ w, h };
+}
+
+fn embeddedFile(files: []const scene.EmbeddedFile, name: []const u8) ?[:0]const u8 {
+    for (files) |f| if (std.mem.eql(u8, f.path, name)) return f.bytes;
+    return null;
+}
+
+const GraphMaterial = std.meta.Child(@FieldType(gfx.GraphSource, "materials"));
+
+fn embeddedMaterials(gpa: std.mem.Allocator, files: []const scene.EmbeddedFile) []const GraphMaterial {
+    var list: std.ArrayList(GraphMaterial) = .empty;
+    for (files) |f| if (std.mem.endsWith(u8, f.path, ".material")) list.append(gpa, .{ .name = f.path, .text = f.bytes }) catch @panic("oom");
+    return list.toOwnedSlice(gpa) catch @panic("oom");
+}
+
+fn Runner(comptime G: type) type {
+    return struct {
+        const R = @This();
+        const Flags = GameFlags(G);
+        const tier1 = true;
+        const hooks = renderHooks(G);
+
+        gpa: std.mem.Allocator,
+        opts: Options,
+        ctx: Ctx,
+        game_flags: Flags,
+        game: G,
+        world: ecs.World,
+        registry: scene.Registry,
+        prefabs: scene.Prefabs,
+        disk: scene.DiskSource,
+        embedded: scene.EmbeddedSource,
+        layered: scene.LayeredSource,
+        loaded: scene.LoadResult,
+        diag: scene.Diag,
+        built: bool,
+        game_ready: bool,
+        cur_text: ?[:0]u8,
+        ticks: u32,
+        frames: u32,
+        max_ticks: ?u32,
+        shot_list: [64]u32,
+        shot_n: usize,
+        materials: []const GraphMaterial,
+
+        fn hasScene(r: *const R) bool {
+            return r.opts.scene != null;
+        }
+
+        fn setup(r: *R, gpa: std.mem.Allocator, opts: Options, mode: Mode, flags: StdFlags, game_flags: Flags, args: []const [:0]const u8) void {
+            r.* = .{
+                .gpa = gpa,
+                .opts = opts,
+                .ctx = undefined,
+                .game_flags = game_flags,
+                .game = undefined,
+                .world = undefined,
+                .registry = if (@hasDecl(G, "components")) scene.Registry.init(G.components) else undefined,
+                .prefabs = undefined,
+                .disk = .{ .root = fileio.project_dir },
+                .embedded = .{ .files = opts.files },
+                .layered = undefined,
+                .loaded = undefined,
+                .diag = .{},
+                .built = false,
+                .game_ready = false,
+                .cur_text = null,
+                .ticks = 0,
+                .frames = 0,
+                .max_ticks = if (flags.bench == null) flags.frames else null,
+                .shot_list = undefined,
+                .shot_n = 0,
+                .materials = &.{},
+            };
+            r.layered = .{ .first = r.disk.source(), .second = r.embedded.source() };
+            r.ctx = .{
+                .gpa = gpa,
+                .world = &r.world,
+                .registry = &r.registry,
+                .prefabs = &r.prefabs,
+                .source = r.layered.source(),
+                .loaded = &r.loaded,
+                .mode = mode,
+                .lockstep = flags.lockstep,
+                .flags = flags,
+                .args = args,
+            };
+            if (flags.shot_frames) |list| {
+                var it = std.mem.tokenizeScalar(u8, list, ',');
+                while (it.next()) |n| {
+                    if (r.shot_n == r.shot_list.len) break;
+                    r.shot_list[r.shot_n] = std.fmt.parseInt(u32, n, 10) catch {
+                        std.debug.print("{s}: --shot-frames needs numbers like 1,30,60\n", .{opts.name});
+                        std.process.exit(2);
+                    };
+                    r.shot_n += 1;
+                }
+            }
+        }
+
+        fn teardownScene(r: *R) void {
+            if (!r.built) return;
+            r.loaded.deinit();
+            r.prefabs.deinit();
+            r.world.deinit();
+            r.built = false;
+        }
+
+        fn buildScene(r: *R, text: ?[:0]const u8) !void {
+            r.teardownScene();
+            r.world = try ecs.World.init(r.gpa, .{ .threads = r.opts.workers });
+            errdefer r.world.deinit();
+            r.prefabs = scene.Prefabs.init(r.gpa, &r.registry, r.ctx.source);
+            errdefer r.prefabs.deinit();
+            r.diag.reset();
+            if (@hasDecl(G, "install")) tryCall(G.install, .{&r.ctx}) catch |err| {
+                r.diag.print("{s}: install failed: {s}", .{ r.opts.name, @errorName(err) });
+                return err;
+            };
+            const name = r.opts.scene.?;
+            r.loaded = (if (text) |t|
+                scene.loadBytes(&r.world, &r.prefabs, name, t, .{ .diag = &r.diag })
+            else
+                scene.load(&r.world, &r.prefabs, name, .{ .diag = &r.diag })) catch |err| {
+                if (r.diag.len == 0) r.diag.print("{s}: error: {s}", .{ name, @errorName(err) });
+                return err;
+            };
+            r.built = true;
+        }
+
+        fn sceneLoaded(r: *R) void {
+            if (@hasDecl(G, "sceneLoaded")) G.sceneLoaded(&r.game, &r.ctx);
+        }
+
+        fn fail(r: *R) noreturn {
+            std.debug.print("{s}\n", .{r.diag.message()});
+            std.process.exit(1);
+        }
+
+        fn start(r: *R) !void {
+            if (r.hasScene()) r.buildScene(null) catch r.fail();
+            if (@hasDecl(G, "init")) {
+                r.game = undefined;
+                if (@hasDecl(G, "Flags")) try G.init(&r.game, &r.ctx, r.game_flags) else try G.init(&r.game, &r.ctx);
+            } else r.game = .{};
+            r.game_ready = true;
+            if (r.hasScene()) r.sceneLoaded();
+        }
+
+        fn stop(r: *R) void {
+            if (r.game_ready and @hasDecl(G, "deinit")) G.deinit(&r.game);
+            r.game_ready = false;
+            r.teardownScene();
+            if (r.cur_text) |t| r.gpa.free(t);
+            r.cur_text = null;
+        }
+
+        pub fn reload(r: *R, bytes: []const u8) void {
+            const copy = scene.loader_dupeZ(r.gpa, bytes) catch @panic("oom");
+            r.buildScene(copy) catch {
+                r.gpa.free(copy);
+                r.ctx.report("{s}", .{r.diag.message()});
+                r.buildScene(r.cur_text) catch {
+                    r.ctx.report("the scene that was open does not load either; leaving", .{});
+                    std.process.exit(1);
+                };
+                r.sceneLoaded();
+                return;
+            };
+            if (r.cur_text) |t| r.gpa.free(t);
+            r.cur_text = copy;
+            r.sceneLoaded();
+        }
+
+        pub fn saveText(r: *R, gpa: std.mem.Allocator) ![]u8 {
+            var out: std.Io.Writer.Allocating = .init(gpa);
+            errdefer out.deinit();
+            try scene.save(&r.world, &r.prefabs, &out.writer, .{ .diag = &r.diag });
+            return out.toOwnedSlice();
+        }
+
+        fn formatFile(r: *R, path: []const u8) u8 {
+            const who = r.opts.name;
+            if (!r.hasScene()) {
+                std.debug.print("{s}: --scene-fmt needs a game that owns its scene\n", .{who});
+                return 2;
+            }
+            gfx.headless = true;
+            const zpath = scene.loader_dupeZ(r.gpa, path) catch return 1;
+            defer r.gpa.free(zpath);
+            const raw = fileio.readFile(zpath) orelse {
+                std.debug.print("{s}: cannot read {s}\n", .{ who, path });
+                return 1;
+            };
+            defer fileio.alloc.free(raw);
+            const bytes = scene.loader_dupeZ(r.gpa, raw) catch return 1;
+            defer r.gpa.free(bytes);
+            const prefab = scene.fileKind(r.gpa, bytes) == .prefab;
+            r.buildScene(if (prefab) null else bytes) catch |err| {
+                std.debug.print("{s}\n", .{if (r.diag.len > 0) r.diag.message() else @errorName(err)});
+                return 1;
+            };
+            defer r.teardownScene();
+            var out: std.Io.Writer.Allocating = .init(r.gpa);
+            defer out.deinit();
+            if (prefab) {
+                const dir = fileio.project_dir;
+                const rel = if (dir.len > 0 and std.mem.startsWith(u8, path, dir) and path.len > dir.len + 1) path[dir.len + 1 ..] else path;
+                scene.savePrefab(&r.prefabs, rel, &out.writer, .{ .diag = &r.diag }) catch |err| {
+                    std.debug.print("{s}\n", .{if (r.diag.len > 0) r.diag.message() else @errorName(err)});
+                    return 1;
+                };
+            } else {
+                scene.save(&r.world, &r.prefabs, &out.writer, .{ .diag = &r.diag }) catch |err| {
+                    std.debug.print("{s}\n", .{if (r.diag.len > 0) r.diag.message() else @errorName(err)});
+                    return 1;
+                };
+            }
+            if (!fileio.writeFile(zpath, out.written())) {
+                std.debug.print("{s}: cannot write {s}\n", .{ who, path });
+                return 1;
+            }
+            return 0;
+        }
+
+        fn cast(p: *anyopaque) *R {
+            return @ptrCast(@alignCast(p));
+        }
+
+        fn appInit(p: *anyopaque) void {
+            const r = cast(p);
+            r.start() catch |err| {
+                std.debug.print("{s}: init failed: {s}\n", .{ r.opts.name, @errorName(err) });
+                std.process.exit(1);
+            };
+        }
+
+        fn appTick(p: *anyopaque, dt: f32, _: f32) void {
+            const r = cast(p);
+            r.step(dt);
+        }
+
+        fn step(r: *R, dt: f32) void {
+            r.ticks += 1;
+            if (@hasDecl(G, "tick")) G.tick(&r.game, &r.ctx, dt);
+            if (r.hasScene() and r.opts.world_update == .after_tick) r.world.update(dt);
+            if (r.max_ticks) |n| if (r.ticks >= n) app.requestQuit(0);
+        }
+
+        fn appRender(p: *anyopaque, alpha: f32, _: f32) void {
+            const r = cast(p);
+            r.frames += 1;
+            if (r.hasScene()) inline for (hooks) |h| h(&r.world, alpha);
+            if (@hasDecl(G, "render")) G.render(&r.game, &r.ctx, alpha);
+            r.shots();
+        }
+
+        fn shots(r: *R) void {
+            if (r.ctx.flags.shots == null or r.shot_n == 0 or gfx.headless) return;
+            for (r.shot_list[0..r.shot_n]) |f| if (f == r.frames) {
+                var name: [32]u8 = undefined;
+                r.ctx.shot(std.fmt.bufPrint(&name, "frame_{d:0>5}", .{f}) catch return);
+            };
+            var last: u32 = 0;
+            for (r.shot_list[0..r.shot_n]) |f| last = @max(last, f);
+            if (r.frames == last + 8) app.requestQuit(0);
+        }
+
+        fn appShutdown(p: *anyopaque) void {
+            cast(p).stop();
+        }
+
+        fn appGame(r: *R) loop.Game {
+            return .{ .ctx = r, .init = appInit, .tick = appTick, .render = appRender, .shutdown = appShutdown };
+        }
+
+        fn wantsShots(r: *R) bool {
+            return @hasDecl(G, "wantsShots") and G.wantsShots(r.game_flags);
+        }
+
+        fn graphFile(r: *R, flags: StdFlags) []const u8 {
+            if (@hasDecl(G, "graphName")) return if (@hasDecl(G, "Flags")) G.graphName(&r.ctx, r.game_flags) else G.graphName(&r.ctx);
+            _ = flags;
+            return r.opts.graph;
+        }
+
+        fn config(r: *R, flags: StdFlags) app.Config {
+            const o = r.opts;
+            const name = o.name;
+            const headless = flags.headless;
+            var width = o.width;
+            var height = o.height;
+            if (flags.res) |res| {
+                const wh = splitRes(name, res);
+                width = wh[0];
+                height = wh[1];
+            }
+            const shot_scale: i32 = if (flags.lowdpi) 1 else if (flags.scale) |s| @intCast(s) else o.shot_scale;
+            var bench: ?app.Bench = null;
+            if (flags.bench) |out| {
+                if (!profiler.enabled) {
+                    std.debug.print("{s}: --bench needs the profiler (build without -Dprofiler=false)\n", .{name});
+                    std.process.exit(2);
+                }
+                bench = .{ .frames = flags.frames orelse 600, .warmup = flags.warmup orelse 60, .out_path = out };
+            }
+            const graph = r.graphFile(flags);
+            const embedded = embeddedFile(o.files, graph) orelse "";
+            r.materials = embeddedMaterials(r.gpa, o.files);
+            const path: ?[:0]const u8 = flags.graph orelse if (fileio.project_dir.len == 0) null else std.fmt.allocPrintSentinel(r.gpa, "{s}/{s}", .{ fileio.project_dir, graph }, 0) catch @panic("oom");
+            if (embedded.len == 0 and path == null) {
+                std.debug.print("{s}: the render graph {s} is not in the embedded project files\n", .{ name, graph });
+                std.process.exit(1);
+            }
+            var cfg: app.Config = .{
+                .title = name,
+                .app_name = name,
+                .width = width,
+                .height = height,
+                .high_dpi = o.high_dpi and flags.res == null and !flags.lowdpi,
+                .headless = headless,
+                .offscreen = flags.offscreen,
+                .audio = o.audio and !headless,
+                .bench = bench,
+                .lockstep = flags.lockstep,
+                .shot_size = if (flags.lockstep and !headless and (flags.shots != null or r.wantsShots())) .{ width * shot_scale, height * shot_scale } else null,
+                .vsync = !flags.no_vsync,
+                .unthrottled = flags.unthrottled,
+                .report_startup = flags.report_startup,
+                .loading_frame = o.loading_frame,
+                .render_graph = .{ .name = graph, .embedded = embedded, .materials = r.materials, .path = path },
+            };
+            if (@hasDecl(G, "configure")) {
+                if (@hasDecl(G, "Flags")) G.configure(&cfg, r.game_flags) else G.configure(&cfg);
+            }
+            return cfg;
+        }
+    };
+}
+
+pub fn runGame(comptime G: type, init: std.process.Init, opts: Options) noreturn {
+    comptime checkClash(G);
+    const R = Runner(G);
+    const gpa = fileio.alloc;
+    const args = init.minimal.args.toSlice(init.arena.allocator()) catch @panic("oom");
+    var flags: StdFlags = .{};
+    var game_flags: GameFlags(G) = .{};
+    parseArgs(G, opts.name, args, &flags, &game_flags);
+    if (flags.help) {
+        std.debug.print("{s} flags:", .{opts.name});
+        printNames(StdFlags);
+        printNames(GameFlags(G));
+        std.debug.print("\n", .{});
+        std.process.exit(0);
+    }
+    const mode: Mode = if (flags.editor) .editor else if (flags.headless) .headless else if (flags.offscreen) .offscreen else .play;
+    const r = gpa.create(R) catch @panic("oom");
+    r.setup(gpa, opts, mode, flags, game_flags, args);
+
+    if (@hasDecl(G, "tool")) {
+        const code = if (@hasDecl(G, "Flags")) G.tool(&r.ctx, game_flags) else G.tool(&r.ctx);
+        if (code) |c| std.process.exit(c);
+    }
+    if (flags.scene_fmt != null and flags.assets == null) _ = fileio.useDefaultAssetRoot();
+    if (flags.scene_fmt) |path| {
+        if (flags.assets) |a| fileio.setAssetRoot(a);
+        std.process.exit(r.formatFile(path));
+    }
+    for ([_]struct { ?[:0]const u8, bool }{ .{ flags.graph_fmt, false }, .{ flags.graph_check, true } }) |c| {
+        if (c[0]) |path| std.process.exit(@import("rendergraph/host.zig").formatFile(path, c[1]));
+    }
+    if (flags.assets) |a| fileio.setAssetRoot(a) else if (opts.assets and !fileio.useDefaultAssetRoot()) {
+        std.debug.print("{s}: cannot find the assets folder (pass --assets=<dir>)\n", .{opts.name});
+        std.process.exit(2);
+    }
+    if (flags.shots) |dir| fileio.makeDir(std.fmt.allocPrintSentinel(gpa, "{s}", .{dir}, 0) catch @panic("oom"));
+    gfx.headless = flags.headless;
+    const cfg = r.config(flags);
+    const game = r.appGame();
+    if (flags.editor) {
+        if (comptime build_options.editor) {
+            var eo = runner_editor.options(R, G, r);
+            if (@hasDecl(G, "configureEditor")) {
+                if (@hasDecl(G, "Flags")) G.configureEditor(&r.game, &eo, game_flags) else G.configureEditor(&r.game, &eo);
+            }
+            std.process.exit(editor.run(game, cfg, eo));
+        } else {
+            std.debug.print("{s}: this build has no editor (build with -Deditor=true)\n", .{opts.name});
+            std.process.exit(2);
+        }
+    }
+    std.process.exit(loop.run(game, cfg));
+}
+
+/// The runner with no loop and no window, for tests of a game: the same world, scene and callbacks in
+/// headless mode.
+pub fn Harness(comptime G: type) type {
+    return struct {
+        const Self = @This();
+        const R = Runner(G);
+
+        r: *R,
+        ctx: *Ctx,
+        game: *G,
+        was_headless: bool,
+
+        /// The world runs its systems on the calling thread.
+        pub fn init(gpa: std.mem.Allocator, opts: Options) !Self {
+            return initWorkers(gpa, opts, 0);
+        }
+
+        /// As `init`, with `workers` threads in the world (null: the engine default).
+        pub fn initWorkers(gpa: std.mem.Allocator, opts: Options, workers: ?u32) !Self {
+            var o = opts;
+            o.workers = workers;
+            const r = try gpa.create(R);
+            errdefer gpa.destroy(r);
+            r.setup(gpa, o, .headless, .{ .headless = true }, .{}, &.{});
+            const was = gfx.headless;
+            gfx.headless = true;
+            errdefer gfx.headless = was;
+            try r.start();
+            return .{ .r = r, .ctx = &r.ctx, .game = &r.game, .was_headless = was };
+        }
+
+        pub fn deinit(h: *Self) void {
+            h.r.stop();
+            gfx.headless = h.was_headless;
+            h.r.gpa.destroy(h.r);
+        }
+
+        pub fn tick(h: *Self, n: u32) void {
+            for (0..n) |_| h.r.step(@floatCast(app.TICK));
+        }
+
+        pub fn saveScene(h: *Self, gpa: std.mem.Allocator) ![]u8 {
+            return h.r.saveText(gpa);
+        }
+
+        pub fn reload(h: *Self, bytes: []const u8) void {
+            h.r.reload(bytes);
+        }
+    };
+}

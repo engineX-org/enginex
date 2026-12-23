@@ -11,6 +11,7 @@ const build_jolt = @import("build_jolt.zig");
 const build_meshopt = @import("build_meshopt.zig");
 const build_recast = @import("build_recast.zig");
 const smaa_scan = @import("build_smaa_scan.zig");
+const game_files = @import("build_files.zig");
 
 const Build = std.Build;
 
@@ -187,7 +188,10 @@ fn gameModule(b: *Build, engine: *Build.Module, o: GameOptions) *Build.Module {
         .optimize = o.optimize,
         .link_libc = true,
         .strip = if (isShipping(o.optimize, editor, o.shipping)) true else null,
-        .imports = &.{.{ .name = "enginex", .module = engine }},
+        .imports = &.{
+            .{ .name = "enginex", .module = engine },
+            .{ .name = "game_files", .module = game_files.addGameFiles(b, engine, absolute(b, o.project_dir orelse b.path("."))) },
+        },
     });
 }
 

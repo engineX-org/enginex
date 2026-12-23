@@ -29,7 +29,7 @@ fn pad(buttons: u32, axes: [6]f32) void {
 
 fn run(g: *Game, n: usize) void {
     for (0..n) |_| {
-        g.tick(dt, null);
+        g.step(dt, null);
         input.endTick();
     }
 }
@@ -77,7 +77,7 @@ fn script(g: *Game, hashes: *std.ArrayList(u64)) !void {
     try hashes.append(testing.allocator, hashOf(g));
 
     key(.SPACE, true);
-    g.tick(dt, null);
+    g.step(dt, null);
     input.endTick();
     key(.SPACE, false);
     try near(1.0 / 60.0 / 0.08, g.clipWeight(game_mod.clip_jump_start));
@@ -173,8 +173,9 @@ fn hashOf(g: *Game) u64 {
 }
 
 fn once(workers: ?u32, hashes: *std.ArrayList(u64)) !void {
-    const g = try Game.create(e.fileio.alloc, workers, null);
-    defer g.destroy();
+    var h = try e.app.Harness(Game).initWorkers(e.fileio.alloc, game_mod.options, workers);
+    defer h.deinit();
+    const g = h.game;
     try script(g, hashes);
 }
 
@@ -199,19 +200,21 @@ test "anim3d: scripted keyboard and gamepad input gives the states and blend wei
 
 test "anim3d: the scene has the character and the camera and is in the form the editor saves" {
     try setup();
-    const g = try Game.create(e.fileio.alloc, 0, null);
-    defer g.destroy();
+    var h = try e.app.Harness(Game).initWorkers(e.fileio.alloc, game_mod.options, 0);
+    defer h.deinit();
+    const g = h.game;
     try testing.expect(g.playable());
-    try testing.expectEqual(@as(usize, 6), g.loaded.entities.len);
-    const out = try game_mod.canonical(testing.allocator, game_mod.embedded_scene);
+    try testing.expectEqual(@as(usize, 6), h.ctx.loaded.entities.len);
+    const out = try h.saveScene(testing.allocator);
     defer testing.allocator.free(out);
     try testing.expectEqualStrings(game_mod.embedded_scene, out);
 }
 
 test "anim3d: the character has no clips of its own, plays the ten of its library file, and the graph binds them by name" {
     try setup();
-    const g = try Game.create(e.fileio.alloc, 0, null);
-    defer g.destroy();
+    var h = try e.app.Harness(Game).initWorkers(e.fileio.alloc, game_mod.options, 0);
+    defer h.deinit();
+    const g = h.game;
     run(g, 5);
     const mr = g.world.get(e.r3d.MeshRenderer, g.hero).?;
     const md = &e.r3d.assets.get(mr.rt.asset).model;
@@ -227,8 +230,9 @@ test "anim3d: the character has no clips of its own, plays the ten of its librar
 
 test "anim3d: the human character has 163 joints, 8 influences and 52 face targets, finite palettes and bounds that hold the posed vertices" {
     try setup();
-    const g = try Game.create(e.fileio.alloc, 0, null);
-    defer g.destroy();
+    var h = try e.app.Harness(Game).initWorkers(e.fileio.alloc, game_mod.options, 0);
+    defer h.deinit();
+    const g = h.game;
     run(g, 5);
     try testing.expect(!g.human.isNull());
     const mr = g.world.get(e.r3d.MeshRenderer, g.human).?;
