@@ -618,8 +618,8 @@ void main() {
     // pixel's neighbours in other clusters.
     vec3 decal_em = vec3(0.0);
     if (decal_a.x > 0.5) {
-        vec3 dpdx = dFdx(v_pos);
-        vec3 dpdy = dFdy(v_pos);
+        vec3 dpdx = dFdxFine(v_pos);
+        vec3 dpdy = dFdyFine(v_pos);
         vec3 ng = normalize(v_nor);
         if (!gl_FrontFacing) ng = -ng;
         int layers = int(draw_b.x + 0.5);
@@ -670,8 +670,9 @@ void main() {
     {
         // Specular antialiasing: the more the normal changes across a pixel, the wider the highlight the pixel must
         // show. Adds the variance of the normal to the squared roughness (Tokuyoshi and Kaplanyan 2019).
-        vec3 dndx = dFdx(N);
-        vec3 dndy = dFdy(N);
+        // Fine: dFdx is coarse on RADV, which holds the widening constant over each 2 x 2 quad.
+        vec3 dndx = dFdxFine(N);
+        vec3 dndy = dFdyFine(N);
         float variance = rough_limit.y * (dot(dndx, dndx) + dot(dndy, dndy));
         float widen = min(2.0 * variance, rough_limit.z);
         rough = sqrt(min(1.0, rough * rough + widen));

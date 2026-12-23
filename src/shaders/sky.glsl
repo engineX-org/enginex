@@ -66,8 +66,8 @@ void main() {
     // many texels along u, and the anisotropic sampler averages them instead of aliasing.
     float rxz = max(d.x * d.x + d.z * d.z, 1e-12);
     float sin_t = max(sqrt(max(1.0 - d.y * d.y, 0.0)), 1e-6);
-    vec3 ddx = (dFdx(v_dir) - d * dot(d, dFdx(v_dir))) / length(v_dir);
-    vec3 ddy = (dFdy(v_dir) - d * dot(d, dFdy(v_dir))) / length(v_dir);
+    vec3 ddx = (dFdxFine(v_dir) - d * dot(d, dFdxFine(v_dir))) / length(v_dir);
+    vec3 ddy = (dFdyFine(v_dir) - d * dot(d, dFdyFine(v_dir))) / length(v_dir);
     vec2 gx = vec2((-d.z * ddx.x + d.x * ddx.z) / (2.0 * PI * rxz), -ddx.y / (PI * sin_t));
     vec2 gy = vec2((-d.z * ddy.x + d.x * ddy.z) / (2.0 * PI * rxz), -ddy.y / (PI * sin_t));
     vec3 c = textureGrad(sampler2D(sky_tex, sky_smp), uv, gx, gy).rgb * params.x;
