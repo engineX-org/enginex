@@ -195,8 +195,8 @@ fn moveBox(sim: *game.Sim, at: Vec3) void {
 }
 
 fn setSsr(sim: *game.Sim, on: bool) void {
-    const ent = game.byName(&sim.world, "environment") orelse return;
-    if (sim.world.get(e.r3d.Environment, ent)) |env| env.ssr = on;
+    _ = sim;
+    if (gfx.stageEnabled(.ssr) != on) gfx.setStage(.ssr, on) catch {};
 }
 
 fn linear(v: u8) f64 {

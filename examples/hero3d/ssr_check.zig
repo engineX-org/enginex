@@ -3,7 +3,7 @@
 //! is bright orange, in front of a grey sky, with no light but the sky's. The cube's colour is not in the
 //! environment, so the orange in the floor can only come from the picture.
 //!
-//! - Off: with `Environment.ssr` off, or the stage off in the graph, the shot equals the one the default graph
+//! - Off: with the stage off in the graph, the shot equals the one the default graph
 //!   (no stage) takes in the `--ssr-ref` run, to the byte.
 //! - Position: with the reflections on, the floor under the cube is orange where the cube's image lies, and is
 //!   not at a place where it does not.
@@ -269,7 +269,7 @@ pub const Check = struct {
         const same_env = std.mem.eql(u8, off.px, ref.px);
         const same_stage = std.mem.eql(u8, stage_off.px, ref.px);
         std.debug.print("hero3d: ssr check: off equals the graph without the stage: environment off {}, stage off {}\n", .{ same_env, same_stage });
-        if (!same_env) self.fail("with Environment.ssr off the picture differs from the graph without the stage ({d:.3} levels)", .{meanAbs(off, ref)});
+        if (!same_env) self.fail("with the stage switched off the picture differs from the graph without the stage ({d:.3} levels)", .{meanAbs(off, ref)});
         if (!same_stage) self.fail("with the stage off the picture differs from the graph without the stage ({d:.3} levels)", .{meanAbs(stage_off, ref)});
 
         // Position: orange under the cube's image, not beside it.
@@ -377,8 +377,8 @@ fn setHalf(sim: *game.Sim, on: bool) void {
 }
 
 fn setSsr(sim: *game.Sim, on: bool) void {
-    const ent = game.byName(&sim.world, "environment") orelse return;
-    if (sim.world.get(r3d.Environment, ent)) |env| env.ssr = on;
+    _ = sim;
+    if (gfx.stageEnabled(.ssr) != on) gfx.setStage(.ssr, on) catch {};
 }
 
 /// A sky of one colour (given in linear light, stored as sRGB), or the scene's own.

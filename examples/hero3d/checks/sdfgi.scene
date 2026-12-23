@@ -45,7 +45,6 @@
                     .ambient = .sky,
                     .reflections = true,
                     .sdfgi_bounce_feedback = 1,
-                    .sdfgi = true,
                 },
             },
         },

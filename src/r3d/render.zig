@@ -76,12 +76,7 @@ const alloc = fileio.alloc;
 
 pub const Debug = enum(u8) { none, cascades, clusters, normals, sun_shadow, sun_atlas, ao, sdfgi, sdfgi_cascades };
 
-/// Look of the scene that is not an entity.
-pub const Environment = struct {
-    /// The hemisphere ambient light of a graph without a `sky` stage. sRGB as written, like every
-    /// colour; the defaults are the sRGB form of linear (0.32, 0.38, 0.5) and (0.09, 0.08, 0.07).
-    ambient_sky: m.Color = .{ .r = 0.6012434, .g = 0.64995646, .b = 0.7353569, .a = 1 },
-    ambient_ground: m.Color = .{ .r = 0.33183002, .g = 0.31330416, .b = 0.29337206, .a = 1 },
+pub const Settings = struct {
     debug: Debug = .none,
     /// Cascades and spot shadow maps can be turned off for comparison and benchmarks.
     shadows: bool = true,
@@ -111,7 +106,10 @@ pub const Environment = struct {
     /// A mesh is an occluder when its bounds cover this share of the screen (0 to 1) or more.
     occlusion_min_screen_share: f32 = 0.004,
 };
-pub var env: Environment = .{};
+pub var settings: Settings = .{};
+
+const ambient_sky: m.Color = .{ .r = 0.6012434, .g = 0.64995646, .b = 0.7353569, .a = 1 };
+const ambient_ground: m.Color = .{ .r = 0.33183002, .g = 0.31330416, .b = 0.29337206, .a = 1 };
 
 pub const Stats = struct {
     entities: u32 = 0,
@@ -706,8 +704,7 @@ fn gatherEnvironment(w: *ecs.World) void {
         }
     }
     frame.n_fog_volumes = 0;
-    const e = frame.env orelse return;
-    if (!e.volumetric_fog) return;
+    if (frame.env == null) return;
     var vit = w.query(.{ volfog.FogVolume, tr.GlobalTransform3D }).chunks();
     while (vit.next()) |ch| {
         for (ch.slice(volfog.FogVolume), ch.slice(tr.GlobalTransform3D)) |v, g| {
@@ -718,13 +715,13 @@ fn gatherEnvironment(w: *ecs.World) void {
     }
 }
 
-/// The static meshes and the lights the `sdfgi` stage works from. Nothing without the stage, or without an
-/// `Environment` that asks for it.
 fn gatherGi(w: *ecs.World, view: cam3d.View3D) void {
     gi_statics.clearRetainingCapacity();
     gi_lights.clearRetainingCapacity();
+    gi_gathered = false;
     const e = frame.env orelse return;
-    if (!sdfgi_stage or !e.sdfgi) return;
+    if (!sdfgi_stage or !e.enabled) return;
+    gi_gathered = true;
     var it = w.query(.{ MeshRenderer, tr.GlobalTransform3D }).chunks();
     while (it.next()) |ch| {
         for (ch.entities(), ch.slice(MeshRenderer), ch.slice(tr.GlobalTransform3D)) |ent, mr, g| {
@@ -788,7 +785,7 @@ fn giLook(effect: u16, prim: *const assets.Prim) sdfgi.Look {
 
 /// A graph without a `point_shadows` pass gets none (a headless run keeps the choice, for checks).
 fn pointShadowsWanted() bool {
-    return env.shadows and env.point_shadows and (point_slot != null or gfx.headless);
+    return settings.shadows and settings.point_shadows and (point_slot != null or gfx.headless);
 }
 
 const SpotPick = struct { idx: u32, d2: f32, bias: f32, outer: f32, range: f32 };
@@ -809,7 +806,7 @@ fn gatherFrom(w: *ecs.World, view: cam3d.View3D, count: *u32, spot_ent: *[lights
             frame.sun = .{
                 .to_sun = to_sun,
                 .color = .{ lin.r * l.intensity, lin.g * l.intensity, lin.b * l.intensity },
-                .cascades = if (l.cast_shadows and env.shadows) std.math.clamp(@as(u32, l.cascades), 1, max_cascades) else 0,
+                .cascades = if (l.cast_shadows and settings.shadows) std.math.clamp(@as(u32, l.cascades), 1, max_cascades) else 0,
                 .depth_bias = l.depth_bias,
                 .normal_bias = l.normal_bias,
                 .fog_energy = l.volumetric_fog_energy,
@@ -844,7 +841,7 @@ fn gatherFrom(w: *ecs.World, view: cam3d.View3D, count: *u32, spot_ent: *[lights
             const bs = lights_mod.boundingSphere(packed_l);
             if (!frame.frustum.intersectsSphere(bs.center, bs.radius)) continue;
             light_data[n] = packed_l;
-            if (l.cast_shadows and env.shadows) {
+            if (l.cast_shadows and settings.shadows) {
                 const d2 = g.pos.sub(view.pos).lengthSq();
                 // The nearest shadowing spots get the maps.
                 if (n_spot < lights_mod.max_spot_shadows) {
@@ -1057,7 +1054,7 @@ fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32, ctx: ?*ecs.World, s
     const n_ents = total.drawn;
     stats.entities = @intCast(total.all);
     if (frame.taa_on) trackPoses(ents[0..n_ents]);
-    if (env.occlusion_culling) cullOccluded(ents[0..n_ents]);
+    if (settings.occlusion_culling) cullOccluded(ents[0..n_ents]);
     const ctx_drawn: u32 = if (ctx) |cw| extract(cw, &context_ents, view, alpha).drawn else 0;
 
     inst_rows.clearRetainingCapacity();
@@ -1195,7 +1192,7 @@ fn rasteriseOccluder(e: *const EntityDraw, vp: Mat4) void {
 fn cullOccluded(list: []EntityDraw) void {
     const z = prof.zone("r3d.occlusion");
     defer z.end();
-    const w: u32 = std.math.clamp(env.occlusion_width, 32, 2048);
+    const w: u32 = std.math.clamp(settings.occlusion_width, 32, 2048);
     const h: u32 = @max(@as(u32, @intFromFloat(@ceil(@as(f32, @floatFromInt(w)) / frame.aspect))), 1);
     occlusion.begin(w, h, frame.view.ortho);
     const vp = frame.vp_still;
@@ -1204,11 +1201,11 @@ fn cullOccluded(list: []EntityDraw) void {
         const tris = occluderTriangles(e);
         if (tris == 0) continue;
         const share = occlusion.screenShare(occlusion.project_box(vp, e.bounds));
-        if (share < env.occlusion_min_screen_share) continue;
+        if (share < settings.occlusion_min_screen_share) continue;
         occ_list.append(alloc, .{ .share = share, .idx = @intCast(i), .tris = tris }) catch @panic("oom");
     }
     std.sort.pdq(Occluder, occ_list.items, {}, occluderLess);
-    var left = env.occlusion_triangles;
+    var left = settings.occlusion_triangles;
     for (occ_list.items) |o| {
         if (o.tris > left) continue;
         left -= o.tris;
@@ -1934,14 +1931,14 @@ var spot_slot: ?u16 = null;
 var point_slot: ?u16 = null;
 /// True when the active graph has a `sky` stage: only then does an `Environment` light the meshes.
 var sky_stage = false;
-/// True when the active graph has a `volumetric_fog` stage and the device can run it.
 var volfog_stage = false;
-/// The same for the `sdfgi` stage.
 var sdfgi_stage = false;
+var ssr_stage = false;
 /// What the stage voxelises and lights with this frame: the static meshes, and the lights of the world nearest the
 /// camera (not culled to the view).
 var gi_statics: std.ArrayList(sdfgi.Static) = .empty;
 var gi_lights: std.ArrayList(lights_mod.Packed) = .empty;
+var gi_gathered = false;
 /// The materials of the opaque pass: the `ssr` stage draws the same meshes with the same parameters.
 var opaque_material: u16 = pl.none_effect;
 var opaque_skinned_material: u16 = pl.none_effect;
@@ -1961,6 +1958,7 @@ pub fn beginPrepare() void {
     volfog_stage = false;
     particles.beginPrepare();
     sdfgi_stage = false;
+    ssr_stage = false;
     opaque_material = pl.none_effect;
     opaque_skinned_material = pl.none_effect;
     transparent_material = pl.none_effect;
@@ -1968,8 +1966,7 @@ pub fn beginPrepare() void {
 }
 
 /// Builds the pipelines of one `scene3d` step when the graph is activated.
-pub fn prepareStep(plan: *const pl.Plan, ss: pl.Scene3DStep, idx: usize) void {
-    _ = idx;
+pub fn prepareStep(plan: *const pl.Plan, ss: pl.Scene3DStep, on: bool) void {
     if (gfx.headless) return;
     ensureGpu();
     switch (ss.stage) {
@@ -2018,7 +2015,7 @@ pub fn prepareStep(plan: *const pl.Plan, ss: pl.Scene3DStep, idx: usize) void {
             _ = pipeFor(.{ .kind = .velocity_sky, .skinned = false, .cull = .none, .color = fmt });
         },
         .volumetric_fog => {
-            volfog_stage = true;
+            volfog_stage = on;
             volfog.prepare();
         },
         .light_binning => {
@@ -2034,6 +2031,7 @@ pub fn prepareStep(plan: *const pl.Plan, ss: pl.Scene3DStep, idx: usize) void {
             _ = ibl.skyPipeline(gfx.slotFormat(plan, ss.color.?.slot), gfx.slotSamples(plan, ss.color.?.slot));
         },
         .ssr => {
+            ssr_stage = on;
             ibl.ensureResources();
             volfog.ensureResources();
             ssr.prepare();
@@ -2049,7 +2047,7 @@ pub fn prepareStep(plan: *const pl.Plan, ss: pl.Scene3DStep, idx: usize) void {
         .exposure => exposure.prepare(),
         .particles => particles.prepare(plan, ss),
         .sdfgi => {
-            sdfgi_stage = true;
+            sdfgi_stage = on;
             ibl.ensureResources();
             sdfgi.prepare();
         },
@@ -2072,7 +2070,7 @@ pub fn prepareStep(plan: *const pl.Plan, ss: pl.Scene3DStep, idx: usize) void {
                 if (e == pl.none_effect) continue;
                 const ed = gfx.effectDesc(e);
                 const skinned = ed.kind == .mesh_skinned;
-                for ([_]fxm.Cull{ ed.cull, .none }) |c| _ = pipeFor(.{ .kind = .pbr, .effect = e, .skinned = skinned, .cull = c, .blend = blend, .color = fmt, .samples = color_slot_samples, .limiter = env.roughness_limiter });
+                for ([_]fxm.Cull{ ed.cull, .none }) |c| _ = pipeFor(.{ .kind = .pbr, .effect = e, .skinned = skinned, .cull = c, .blend = blend, .color = fmt, .samples = color_slot_samples, .limiter = settings.roughness_limiter });
             }
         },
     }
@@ -2240,15 +2238,14 @@ pub fn tonemapParams() [4]f32 {
     return .{ @floatFromInt(@backingInt(e.tonemap)), e.tonemap_white, 0, 0 };
 }
 
-/// The number of the debug view in `env.debug`, for a pass's `sys_debug`.
 pub fn debugMode() f32 {
-    return @floatFromInt(@backingInt(env.debug));
+    return @floatFromInt(@backingInt(settings.debug));
 }
 
 /// The colour a pass clears its target to: white while the occlusion view draws, so the picture holds
 /// nothing but the occlusion (1 where there is no mesh).
 fn clearColor(cc: [4]f32) [4]f32 {
-    return if (env.debug == .ao) .{ 1, 1, 1, 1 } else cc;
+    return if (settings.debug == .ao) .{ 1, 1, 1, 1 } else cc;
 }
 
 /// The slot of the ambient occlusion map a mesh pass reads: an `r8` target among its reads.
@@ -2276,8 +2273,8 @@ fn frameBlock(plan: *const pl.Plan, ss: pl.Scene3DStep, color_size: [2]i32) shd_
     f.view_z = .{ vm[2], vm[6], vm[10], vm[14] };
     f.cluster = .{ v.near, v.far, @log(v.far / v.near), @floatFromInt(frame.n_lights) };
     f.decal_a = .{ @floatFromInt(frame.n_decals), decal.texels_per_decal, decal.decals_per_row, 0 };
-    const amb_sky = env.ambient_sky.toLinear();
-    const amb_ground = env.ambient_ground.toLinear();
+    const amb_sky = ambient_sky.toLinear();
+    const amb_ground = ambient_ground.toLinear();
     f.ambient_sky = .{ amb_sky.r, amb_sky.g, amb_sky.b, 1 };
     f.ambient_ground = .{ amb_ground.r, amb_ground.g, amb_ground.b, 1 };
     if (ibl.active) if (frame.env) |e| {
@@ -2316,13 +2313,13 @@ fn frameBlock(plan: *const pl.Plan, ss: pl.Scene3DStep, color_size: [2]i32) shd_
         f.gi_g = l.g;
         for (0..sdfgi.max_cascades) |i| f.gi_cas[i] = l.cas[i];
         // Reflections from the probes take over where the screen space ones give out.
-        const cut: f32 = if (frame.env) |e| (if (e.ssr) std.math.clamp(e.ssr_roughness_cutoff, 0.05, 1) else 0.65) else 0.65;
+        const cut: f32 = if (frame.env) |e| (if (ssr_stage) std.math.clamp(e.ssr_roughness_cutoff, 0.05, 1) else 0.65) else 0.65;
         f.gi_b[2] = cut * 0.7;
         f.gi_b[3] = cut;
     }
-    if (env.roughness_limiter) f.rough_limit = .{ 1, std.math.clamp(env.roughness_limiter_amount, 0, 4), std.math.clamp(env.roughness_limiter_limit, 0, 1), 0 };
+    if (settings.roughness_limiter) f.rough_limit = .{ 1, std.math.clamp(settings.roughness_limiter_amount, 0, 4), std.math.clamp(settings.roughness_limiter_limit, 0, 1), 0 };
     f.sun_dir = .{ 0, 1, 0, 0 };
-    f.sun_params = .{ 0.0005, 1.5, 4096, @floatFromInt(@backingInt(env.debug)) };
+    f.sun_params = .{ 0.0005, 1.5, 4096, @floatFromInt(@backingInt(settings.debug)) };
     if (frame.sun) |s| {
         f.sun_dir = .{ s.to_sun.x, s.to_sun.y, s.to_sun.z, 1 };
         const have_map = sun_slot != null and blk: {
@@ -2471,13 +2468,10 @@ pub fn sdfgiMemoryBytes() usize {
     return sdfgi.memoryBytes(view_set);
 }
 
-/// The `sdfgi` stage (see `sdfgi.zig`): voxels, distance fields, light and probes of this view, which the mesh
-/// passes after it read. Without an `Environment` that asks for it, a sky stage to take the sky from, or with an
-/// orthographic camera, it does nothing and the meshes keep the sky's ambient light.
 fn runSdfgi() void {
-    if (!sdfgi_stage) return;
+    if (!sdfgi_stage or !gi_gathered) return;
     const e = frame.env orelse return;
-    if (!e.enabled or !e.sdfgi or !ibl.active or frame.view.ortho) return;
+    if (!e.enabled or !ibl.active or frame.view.ortho) return;
     var sky = sdfgi.Sky{
         .scale = e.energy * e.ambient_energy,
         .top_mip = @floatFromInt(ibl.levels - 1),
@@ -2505,15 +2499,11 @@ fn runSdfgi() void {
     });
 }
 
-/// The volumetric fog stage: fills the froxel volume of this view from the sun, the clustered lights,
-/// their shadow maps (the ones in the stage's `reads`), the ambient light and the fog volumes. The mesh
-/// and sky passes after it read the result. Without an environment that asks for it, nothing runs and
-/// they use the distance fog.
 fn runVolfog(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
     _ = plan;
     if (!volfog_stage) return;
     const e = frame.env orelse return;
-    if (!e.volumetric_fog or (e.volumetric_fog_density <= 0 and frame.n_fog_volumes == 0)) return;
+    if (e.volumetric_fog_density <= 0 and frame.n_fog_volumes == 0) return;
     var p = std.mem.zeroes(volfog.VfParams);
     p.cam_pos = .{ frame.view.pos.x, frame.view.pos.y, frame.view.pos.z, 0 };
     p.cluster = .{ cluster_view.near, cluster_view.far, @log(cluster_view.far / cluster_view.near), @floatFromInt(frame.n_lights) };
@@ -2546,8 +2536,8 @@ fn runVolfog(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
         const k = e.volumetric_fog_ambient_inject;
         var amb = [3]f32{ 0, 0, 0 };
         if (!ibl.active) {
-            const sky_lin = env.ambient_sky.toLinear();
-            const ground_lin = env.ambient_ground.toLinear();
+            const sky_lin = ambient_sky.toLinear();
+            const ground_lin = ambient_ground.toLinear();
             amb = .{
                 (sky_lin.r + ground_lin.r) * 0.5,
                 (sky_lin.g + ground_lin.g) * 0.5,
@@ -2569,7 +2559,7 @@ fn runVolfog(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
         .view = frame.view,
         .view_m = frame.view_m,
         .tan = .{ 1.0 / frame.proj.m[0], 1.0 / frame.proj.m[5] },
-        .grid = env.volfog_grid,
+        .grid = settings.volfog_grid,
         .cuts = cuts,
         .epoch = reset_epoch,
         .params = &p,
@@ -2625,7 +2615,7 @@ fn runMeshPass(plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2]*const DrawLi
         if (effect == pl.none_effect) continue;
         const ed = gfx.effectDesc(effect);
         const cull: fxm.Cull = if (prim.double_sided) .none else ed.cull;
-        const key = PipeKey{ .kind = .pbr, .effect = effect, .skinned = it.skinned, .wide = pbrWide(it, effect), .cull = cull, .blend = blend, .color = color_slot_format, .samples = samples, .limiter = env.roughness_limiter };
+        const key = PipeKey{ .kind = .pbr, .effect = effect, .skinned = it.skinned, .wide = pbrWide(it, effect), .cull = cull, .blend = blend, .color = color_slot_format, .samples = samples, .limiter = settings.roughness_limiter };
         if (cur_key == null or !std.meta.eql(cur_key.?, key)) {
             const p = pipeFor(key);
             sg.applyPipeline(p);
@@ -2806,9 +2796,6 @@ fn runVelocityPass(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
     sg.endPass();
 }
 
-/// The `ssr` stage (see `ssr.zig`): the opaque meshes again into the images the reflection march reads,
-/// then the march and the composite into the stage's colour target. While the stage is off, the scene
-/// has no environment light or `Environment.ssr` is off, the target gets a copy of the scene.
 fn runSsrPass(plan: *const pl.Plan, ss: pl.Scene3DStep, enabled: bool) void {
     _ = plan;
     const cu = ss.color.?;
@@ -2818,7 +2805,7 @@ fn runSsrPass(plan: *const pl.Plan, ss: pl.Scene3DStep, enabled: bool) void {
         ssr.copy(scene, out);
         return;
     };
-    if (!enabled or !e.enabled or !e.ssr or !ibl.active or frame.view.ortho) {
+    if (!enabled or !e.enabled or !ibl.active or frame.view.ortho) {
         ssr.copy(scene, out);
         return;
     }
@@ -2920,12 +2907,9 @@ pub fn endView() void {
     ssil_scene_slot = null;
 }
 
-/// The `ssil` stage (see `ssil.zig`): the light the surfaces on the screen bounce, into the stage's colour
-/// target, which the opaque pass reads. Without an `Environment` that asks for it, or with an orthographic
-/// camera, it does nothing and the opaque pass lights as before.
 fn runSsilPass(ss: pl.Scene3DStep) void {
     const e = frame.env orelse return;
-    if (!e.enabled or !e.ssil or frame.view.ortho) return;
+    if (!e.enabled or frame.view.ortho) return;
     const cu = ss.color.?;
     const size = gfx.slotSize(cu.slot);
     const pm = frame.proj.m;
@@ -2952,8 +2936,6 @@ fn runSsilPass(ss: pl.Scene3DStep) void {
     });
 }
 
-/// The `glow` stage (see `glow.zig`): the HDR scene with the `Environment`'s glow added, into the stage's colour
-/// target. While the stage is off, or the scene has no environment with `glow` on, the target gets a copy.
 fn runGlowPass(ss: pl.Scene3DStep, enabled: bool) void {
     const cu = ss.color.?;
     const scene = gfx.slotTexture(ss.reads[0]);
@@ -2963,7 +2945,7 @@ fn runGlowPass(ss: pl.Scene3DStep, enabled: bool) void {
         glow.copy(scene, out, size[0], size[1]);
         return;
     };
-    if (!enabled or !e.enabled or !e.glow) {
+    if (!enabled or !e.enabled) {
         glow.copy(scene, out, size[0], size[1]);
         return;
     }
@@ -3029,7 +3011,7 @@ fn runDofPass(ss: pl.Scene3DStep, enabled: bool) void {
 fn runSkyPass(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
     const cu = ss.color.?;
     const du = ss.depth.?;
-    const env_ptr: ?*const envm.Environment = if (ibl.active and frame.env != null and env.debug != .ao) &frame.env.? else null;
+    const env_ptr: ?*const envm.Environment = if (ibl.active and frame.env != null and settings.debug != .ao) &frame.env.? else null;
     if (env_ptr == null and cu.clear == null and du.clear == null and !cu.resolve) return;
     const size = gfx.slotSize(cu.slot);
     const samples = gfx.slotSamples(plan, cu.slot);
@@ -3313,7 +3295,7 @@ test "r3d: occlusion culling leaves out what a wall hides and nothing else, and 
     const was_headless = gfx.headless;
     gfx.headless = true;
     defer gfx.headless = was_headless;
-    defer env.occlusion_culling = false;
+    defer settings.occlusion_culling = false;
     var w = try testWorld();
     defer w.deinit();
     defer assets.unloadAll();
@@ -3337,7 +3319,7 @@ test "r3d: occlusion culling leaves out what a wall hides and nothing else, and 
     const drawn_off = camera_opaque.items.items.len;
     var casters_off: usize = 0;
     for (sun_lists[0..2]) |l| casters_off += l.items.items.len;
-    env.occlusion_culling = true;
+    settings.occlusion_culling = true;
     beginFrame(&w, cam3d.current(&w), 1);
     try std.testing.expectEqual(@as(u32, 3), stats.occlusion_culled);
     try std.testing.expectEqual(@as(u32, 5), stats.visible);
@@ -3353,8 +3335,8 @@ test "r3d: a one-sided surface occludes from its front only" {
     const was_headless = gfx.headless;
     gfx.headless = true;
     defer gfx.headless = was_headless;
-    defer env.occlusion_culling = false;
-    env.occlusion_culling = true;
+    defer settings.occlusion_culling = false;
+    settings.occlusion_culling = true;
     var w = try testWorld();
     defer w.deinit();
     defer assets.unloadAll();
@@ -3373,8 +3355,8 @@ test "r3d: a one-sided ground hides a cube below it from above" {
     const was_headless = gfx.headless;
     gfx.headless = true;
     defer gfx.headless = was_headless;
-    defer env.occlusion_culling = false;
-    env.occlusion_culling = true;
+    defer settings.occlusion_culling = false;
+    settings.occlusion_culling = true;
     var w = try testWorld();
     defer w.deinit();
     defer assets.unloadAll();
@@ -3416,10 +3398,10 @@ test "r3d: occlusion culling never leaves out a box that has a point in view, at
     const was_headless = gfx.headless;
     gfx.headless = true;
     defer gfx.headless = was_headless;
-    defer env.occlusion_culling = false;
+    defer settings.occlusion_culling = false;
     gfx.setHeadlessSize(1600, 900);
     defer gfx.setHeadlessSize(1280, 720);
-    env.occlusion_culling = true;
+    settings.occlusion_culling = true;
     var w = try testWorld();
     defer w.deinit();
     defer assets.unloadAll();
@@ -3607,8 +3589,8 @@ test "r3d: point shadows go to the nearest shadowed lights, at most the budget, 
         try std.testing.expectEqual(@as(usize, 0), point_lists[2].items.items.len);
     }
     // Switched off, no light gets a slot.
-    env.point_shadows = false;
-    defer env.point_shadows = true;
+    settings.point_shadows = false;
+    defer settings.point_shadows = true;
     beginFrame(&w, cam3d.current(&w), 1);
     try std.testing.expectEqual(@as(u32, 0), frame.n_point_shadows);
     for (light_data[0..frame.n_lights]) |l| try std.testing.expect(l.cos_inner_shadow[1] < 0);

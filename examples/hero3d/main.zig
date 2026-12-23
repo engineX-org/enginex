@@ -44,7 +44,7 @@
 //! --report-startup --workers=<n> --msaa=1|2|4|8 (samples of the hdr and depth targets) --fxaa | --no-fxaa
 //! --taa (temporal antialiasing, no MSAA unless --msaa) --render-scale=<f> (0.25 to 4: below 1 renders smaller and scales
 //! up, above 1 supersamples) --debug=velocity, or --aa-graph for the graph alone: these load hero3d_aa.zon, which hero3d.zon does not have the passes for
-//! --glow (glow of the scene's Environment, in hero3d_glow.zon) --glow-off (the stage in the graph, the Environment off) --glow-no-stage
+//! --glow (glow of the scene's Environment, in hero3d_glow.zon) --glow-off (the stage in the graph, switched off) --glow-no-stage
 //! (the default graph, the baseline of a benchmark) --glow-blend=additive|screen|softlight|replace|mix --glow-intensity=<f> --glow-levels=<n> (levels 1 to n at weight 0.5)
 //! --glow-check, with --glow-ref for its reference shot (the rendered check of the glow, window and GPU)
 //! --dof (depth of field of the live camera, in hero3d_dof.zon) --dof-off (the stage in the graph, the camera off) --dof-no-stage (the default graph,
@@ -69,15 +69,15 @@
 //! --no-volfog-temporal for no history, --volfog-density=<f>): loads hero3d_volumetric.zon, which hero3d.zon does not have the stage for
 //! --volfog-check (the rendered check of the volumetric fog, window and GPU)
 //! --ssr (screen space reflections: a polished and a satin pool in front of the arch, and the scene's Environment asks for them)
-//! with --ssr-steps=<n>, --ssr-half (half resolution) and --ssr-off (the stage in the graph, the Environment off): loads hero3d_ssr.zon;
+//! with --ssr-steps=<n>, --ssr-half (half resolution) and --ssr-off (the stage in the graph, switched off): loads hero3d_ssr.zon;
 //! --ssr-no-stage has the same pools and view with hero3d.zon (the baseline of a benchmark)
 //! --ssr-check, with --ssr-ref for its reference shot (the rendered check of the reflections, window and GPU)
-//! --ssil (screen space indirect lighting: a red wall and a shaded return wall beside the arch, and the scene's Environment asks for it)
-//! with --ssil-radius=<m>, --ssil-intensity=<f>, --ssil-half (half resolution) and --ssil-off (the stage in the graph, the Environment off):
+//! --ssil (screen space indirect lighting: a red wall and a shaded return wall beside the arch)
+//! with --ssil-radius=<m>, --ssil-intensity=<f>, --ssil-half (half resolution) and --ssil-off (the stage in the graph, switched off):
 //! loads hero3d_ssil.zon; --ssil-no-stage has the same walls and view with hero3d.zon (the baseline of a benchmark)
 //! --ssil-check, with --ssil-ref for its reference shot (the rendered check of the indirect light, window and GPU)
 //! --ssao-check (the rendered check of the ambient occlusion: thin occluders, creases, the debug view, a moving camera; window and GPU)
-//! --sdfgi (a closed room lit through a window, with SDFGI on) with --sdfgi-off (the stage in the graph, the Environment off),
+//! --sdfgi (a closed room lit through a window, with SDFGI on) with --sdfgi-off (the stage in the graph, switched off),
 //! --sdfgi-no-stage (the same room with hero3d.zon, the baseline of a benchmark), --sdfgi-cascades=<n>, --sdfgi-bounce=<f>, --sdfgi-rays=<n>, --sdfgi-moving-light, --sdfgi-teleport, --sdfgi-warmup=<n>, --sdfgi-normal-bias=<f>
 //! and --sdfgi-debug=<gi|cascades>: loads hero3d_sdfgi.zon
 //! --sdfgi-check, with --sdfgi-ref for its reference shot (the rendered check of SDFGI, window and GPU)
@@ -354,7 +354,7 @@ fn tickGame(dt: f32) void {
     if (map.justPressed(.mouse) and !gfx.headless) setMouse(!mouse_captured);
     if (map.justPressed(.debug)) {
         const n = @typeInfo(r3d.render.Debug).@"enum".field_names.len;
-        r3d.env.debug = @fromBackingInt(@intCast((@backingInt(r3d.env.debug) + 1) % n));
+        r3d.settings.debug = @fromBackingInt(@intCast((@backingInt(r3d.settings.debug) + 1) % n));
     }
     if (ap) |*a| {
         a.step(sim);
@@ -565,7 +565,6 @@ fn smaaSetter(on: bool, preset: f32, threshold: f32) void {
 /// `--no-ssao` and `--no-fog`: the passes of ambient occlusion off in the graph, fog off in the scene.
 var opt_no_ssao = false;
 var opt_no_fog = false;
-/// `--volumetric`: hero3d_volumetric.zon, and the scene's Environment asks for volumetric fog.
 var volumetric_graph = false;
 var opt_no_volfog_temporal = false;
 var opt_volfog_density: ?f32 = null;
@@ -652,7 +651,11 @@ fn applyEffectFlags() void {
     if (particles_graph and particles_checker == null and trails_checker == null) particlesAntialiasing();
     if (particles_demo and particles_checker == null) particlesDemo();
     if (trails_demo and trails_checker == null) trailsDemo();
-    if (opt_particles_off or opt_trails_off) _ = gfx.setParticles(false) catch {};
+    if (opt_particles_off or opt_trails_off) _ = gfx.setStage(.particles, false) catch {};
+    if (opt_ssr_off) gfx.setStage(.ssr, false) catch {};
+    if (opt_glow_off) gfx.setStage(.glow, false) catch {};
+    if (opt_ssil_off) gfx.setStage(.ssil, false) catch {};
+    if (opt_sdfgi_off) gfx.setStage(.sdfgi, false) catch {};
     if (opt_no_fog) if (game.byName(&sim.world, "environment")) |ent| {
         if (sim.world.get(r3d.Environment, ent)) |env| env.fog = false;
     };
@@ -664,7 +667,6 @@ fn applyEffectFlags() void {
 fn volumetricDemo() void {
     if (game.byName(&sim.world, "environment")) |ent| {
         if (sim.world.get(r3d.Environment, ent)) |env| {
-            env.volumetric_fog = true;
             env.volumetric_fog_density = opt_volfog_density orelse 0.03;
             env.volumetric_fog_anisotropy = 0.8;
             env.volumetric_fog_ambient_inject = 0;
@@ -697,7 +699,6 @@ fn volumetricDemo() void {
 fn ssrDemo() void {
     if (game.byName(&sim.world, "environment")) |ent| {
         if (sim.world.get(r3d.Environment, ent)) |env| {
-            env.ssr = !opt_ssr_off;
             env.ssr_half_resolution = opt_ssr_half;
             if (opt_ssr_steps) |n| env.ssr_max_steps = n;
         }
@@ -790,11 +791,9 @@ fn decalsDemo() void {
     }
 }
 
-/// `--glow`: the scene's Environment turns glow on with the defaults of the Environment (`--glow-off` leaves it off).
 fn glowDemo() void {
     if (game.byName(&sim.world, "environment")) |ent| {
         if (sim.world.get(r3d.Environment, ent)) |env| {
-            env.glow = !opt_glow_off;
             if (opt_glow_blend) |b| env.glow_blend_mode = b;
             if (opt_glow_intensity) |k| env.glow_intensity = k;
             if (opt_glow_levels) |n| {
@@ -829,7 +828,6 @@ fn glowDemo() void {
 fn ssilDemo() void {
     if (game.byName(&sim.world, "environment")) |ent| {
         if (sim.world.get(r3d.Environment, ent)) |env| {
-            env.ssil = !opt_ssil_off;
             env.ssil_half_resolution = opt_ssil_half;
             if (opt_ssil_radius) |r| env.ssil_radius = r;
             if (opt_ssil_intensity) |k| env.ssil_intensity = k;
@@ -1060,7 +1058,6 @@ fn particlesDemo() void {
 fn sdfgiDemo() void {
     if (game.byName(&sim.world, "environment")) |ent| {
         if (sim.world.get(r3d.Environment, ent)) |env| {
-            env.sdfgi = !opt_sdfgi_off;
             if (opt_sdfgi_cascades) |n| env.sdfgi_cascades = n;
             if (opt_sdfgi_bounce) |b| env.sdfgi_bounce_feedback = b;
             if (opt_sdfgi_rays) |n| env.sdfgi_probe_ray_count = n;
@@ -1068,7 +1065,7 @@ fn sdfgiDemo() void {
             if (opt_sdfgi_normal_bias) |b| env.sdfgi_normal_bias = b;
         }
     }
-    if (opt_sdfgi_debug) |d| r3d.env.debug = d;
+    if (opt_sdfgi_debug) |d| r3d.settings.debug = d;
     if (opt_sdfgi_moving_light) sdfgi_light = sim.world.spawn(.{
         tr.Transform3D{ .pos = Vec3.v(3, 1.2, -3) },
         r3d.PointLight{ .intensity = 40, .range = 6, .cast_shadows = false },
@@ -1707,9 +1704,9 @@ const Game = struct {
             scene_override = occlusion_check.scene_text;
         }
         occlusion_wall = @intCast(f.occlusion_wall);
-        if (f.occlusion_culling) r3d.env.occlusion_culling = true;
-        if (f.occlusion_width > 0) r3d.env.occlusion_width = @intCast(f.occlusion_width);
-        if (f.occlusion_triangles > 0) r3d.env.occlusion_triangles = @intCast(f.occlusion_triangles);
+        if (f.occlusion_culling) r3d.settings.occlusion_culling = true;
+        if (f.occlusion_width > 0) r3d.settings.occlusion_width = @intCast(f.occlusion_width);
+        if (f.occlusion_triangles > 0) r3d.settings.occlusion_triangles = @intCast(f.occlusion_triangles);
         if (f.distance_field > 0) distance_field = .{
             .n = @intCast(f.distance_field),
             .draw_end = f.draw_distance orelse 0,
@@ -1727,9 +1724,9 @@ const Game = struct {
             env_checker = .{};
             scene_override = env_check.scene_text;
         }
-        if (f.no_roughness_limiter) r3d.render.env.roughness_limiter = false;
-        if (f.roughness_amount) |a| r3d.render.env.roughness_limiter_amount = a;
-        if (f.roughness_limit) |l| r3d.render.env.roughness_limiter_limit = l;
+        if (f.no_roughness_limiter) r3d.settings.roughness_limiter = false;
+        if (f.roughness_amount) |a| r3d.settings.roughness_limiter_amount = a;
+        if (f.roughness_limit) |l| r3d.settings.roughness_limiter_limit = l;
         if (f.roughness_check) {
             needWindow(headless, "roughness-check");
             roughness_checker = .{};
@@ -1829,8 +1826,8 @@ const Game = struct {
         opt_volfog_density = f.volfog_density;
         if (f.volfog_grid) |g| {
             var it = std.mem.splitScalar(u8, g, 'x');
-            const d = r3d.render.env.volfog_grid;
-            r3d.render.env.volfog_grid = .{
+            const d = r3d.settings.volfog_grid;
+            r3d.settings.volfog_grid = .{
                 .w = std.fmt.parseInt(u32, it.next() orelse "", 10) catch d.w,
                 .h = std.fmt.parseInt(u32, it.next() orelse "", 10) catch d.h,
                 .d = std.fmt.parseInt(u32, it.next() orelse "", 10) catch d.d,
@@ -1975,9 +1972,9 @@ const Game = struct {
             } else std.debug.print("hero3d: cannot read {s}, using the built-in scene\n", .{p});
         }
         start_fp = f.view == .fp;
-        if (f.debug) |d| r3d.env.debug = std.meta.stringToEnum(r3d.render.Debug, d) orelse .none;
-        if (f.no_shadows) r3d.env.shadows = false;
-        if (f.no_point_shadows) r3d.env.point_shadows = false;
+        if (f.debug) |d| r3d.settings.debug = std.meta.stringToEnum(r3d.render.Debug, d) orelse .none;
+        if (f.no_shadows) r3d.settings.shadows = false;
+        if (f.no_point_shadows) r3d.settings.point_shadows = false;
         if (f.texture_size != 0) r3d.assets.max_texture_size = f.texture_size;
         if (f.autopilot) {
             ap = autopilot.Autopilot.init(f.seed);

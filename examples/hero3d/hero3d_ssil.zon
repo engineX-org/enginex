@@ -1,7 +1,7 @@
 // hero3d.zon with screen space indirect lighting (`--ssil`): the `ssil` stage before the opaque pass reads
 // the single-sample depth of the ambient occlusion and the HDR scene as the last frame left it, and writes
-// `ssil`, which the opaque pass reads. A scene whose Environment has `ssil` off, or a stage that is off in
-// the editor, lights as hero3d.zon does.
+// `ssil`, which the opaque pass reads. A stage that is off in
+// the editor lights as hero3d.zon does.
 .{
     .layers = .{.{ .name = "hud" }},
     .targets = .{

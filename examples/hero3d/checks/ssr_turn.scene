@@ -46,7 +46,7 @@
             .id = 6,
             .name = "environment",
             .components = .{
-                .Environment = .{ .zenith = "000000", .horizon = "000000", .ground = "000000", .sun_size_deg = 0, .ambient = .sky, .reflections = true, .ssr = true },
+                .Environment = .{ .zenith = "000000", .horizon = "000000", .ground = "000000", .sun_size_deg = 0, .ambient = .sky, .reflections = true },
             },
         },
         .{

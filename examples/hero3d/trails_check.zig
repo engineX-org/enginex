@@ -967,7 +967,7 @@ fn start(sim: *game.Sim, name: []const u8) void {
 }
 
 fn setStage(on: bool) void {
-    _ = gfx.setParticles(on) catch {};
+    _ = gfx.setStage(.particles, on) catch {};
 }
 
 fn place(sim: *game.Sim, name: []const u8, at: Vec3) void {

@@ -54,7 +54,6 @@
                     .sun_size_deg = 0,
                     .ambient = .sky,
                     .reflections = true,
-                    .ssil = true,
                     .ssil_radius = 2.5,
                 },
             },

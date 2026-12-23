@@ -1236,6 +1236,7 @@ pub const Upscaler = rg.quality.Upscaler;
 pub const SmaaPreset = rg.quality.SmaaPreset;
 pub const Fsr2Mode = rg.quality.Fsr2Mode;
 pub const QualityFeature = rg.quality.Feature;
+pub const Stage = rg.quality.Stage;
 pub const QualityError = rg.quality.Error || error{NoGraph};
 
 /// Turns the pass called `name` of the running graph on or off, as the Render Graph panel's switch does.
@@ -1301,159 +1302,23 @@ pub fn setUpscalerSharpness(value: f32) bool {
     return rg.quality.setSharpness(h, value);
 }
 
-/// Switches the `volumetric_fog` stage of the running graph. `error.Unavailable` (the reason in
-/// `volumetricFogAvailability`) when the graph lacks it; the scene's `Environment` still has to set
-/// `volumetric_fog`.
-pub fn setVolumetricFog(on: bool) QualityError!void {
+/// Switches the stage of a 3D effect in the running graph. The scene's
+/// `Environment` and the cameras hold its parameters. `error.Unavailable` (the reason in `stageAvailability`)
+/// when the graph lacks the stage; `addToGraph` puts it in.
+pub fn setStage(s: Stage, on: bool) QualityError!void {
     const h = graphHost() orelse return error.NoGraph;
-    return rg.quality.setVolumetricFog(h, on);
+    return rg.quality.setStage(h, s, on);
 }
 
-/// Whether the volumetric fog stage is on.
-pub fn volumetricFog() bool {
+pub fn stageEnabled(s: Stage) bool {
     const h = graphHost() orelse return false;
-    return rg.quality.volumetricFog(h);
+    return rg.quality.stageEnabled(h, s);
 }
 
-/// Null when `setVolumetricFog(true)` works now, else the reason.
-pub fn volumetricFogAvailability() ?[]const u8 {
+/// Null when `setStage(s, true)` works now, else the reason.
+pub fn stageAvailability(s: Stage) ?[]const u8 {
     const h = graphHost() orelse return "no render graph is loaded";
-    return rg.quality.volumetricFogAvailability(h);
-}
-
-/// Switches the `sdfgi` stage of the running graph. `error.Unavailable` (the reason in `sdfgiAvailability`)
-/// when the graph lacks it; the scene's `Environment` still has to set `sdfgi`.
-pub fn setSdfgi(on: bool) QualityError!void {
-    const h = graphHost() orelse return error.NoGraph;
-    return rg.quality.setSdfgi(h, on);
-}
-
-/// Whether the SDFGI stage is on.
-pub fn sdfgi() bool {
-    const h = graphHost() orelse return false;
-    return rg.quality.sdfgi(h);
-}
-
-/// Null when `setSdfgi(true)` works now, else the reason.
-pub fn sdfgiAvailability() ?[]const u8 {
-    const h = graphHost() orelse return "no render graph is loaded";
-    return rg.quality.sdfgiAvailability(h);
-}
-
-/// Switches the `particles` stage of the running graph. `error.Unavailable` (the reason in `particlesAvailability`)
-/// when the graph lacks it.
-pub fn setParticles(on: bool) QualityError!void {
-    const h = graphHost() orelse return error.NoGraph;
-    return rg.quality.setParticles(h, on);
-}
-
-/// Whether the particles stage is on.
-pub fn particles() bool {
-    const h = graphHost() orelse return false;
-    return rg.quality.particles(h);
-}
-
-/// Null when `setParticles(true)` works now, else the reason.
-pub fn particlesAvailability() ?[]const u8 {
-    const h = graphHost() orelse return "no render graph is loaded";
-    return rg.quality.particlesAvailability(h);
-}
-
-/// Switches the `ssr` stage of the running graph. `error.Unavailable` (the reason in
-/// `screenSpaceReflectionsAvailability`) when the graph lacks it; the scene's `Environment` still has to set `ssr`.
-pub fn setScreenSpaceReflections(on: bool) QualityError!void {
-    const h = graphHost() orelse return error.NoGraph;
-    return rg.quality.setSsr(h, on);
-}
-
-/// Whether the screen space reflections stage is on.
-pub fn screenSpaceReflections() bool {
-    const h = graphHost() orelse return false;
-    return rg.quality.ssr(h);
-}
-
-/// Null when `setScreenSpaceReflections(true)` works now, else the reason.
-pub fn screenSpaceReflectionsAvailability() ?[]const u8 {
-    const h = graphHost() orelse return "no render graph is loaded";
-    return rg.quality.ssrAvailability(h);
-}
-
-/// Switches the `ssil` stage of the running graph, and the depth prepass `addToGraph` made for it.
-/// `error.Unavailable` (the reason in `screenSpaceIndirectLightingAvailability`) when the graph lacks the stage;
-/// the scene's `Environment` still has to set `ssil`.
-pub fn setScreenSpaceIndirectLighting(on: bool) QualityError!void {
-    const h = graphHost() orelse return error.NoGraph;
-    return rg.quality.setSsil(h, on);
-}
-
-/// Whether the screen space indirect lighting stage is on.
-pub fn screenSpaceIndirectLighting() bool {
-    const h = graphHost() orelse return false;
-    return rg.quality.ssil(h);
-}
-
-/// Null when `setScreenSpaceIndirectLighting(true)` works now, else the reason.
-pub fn screenSpaceIndirectLightingAvailability() ?[]const u8 {
-    const h = graphHost() orelse return "no render graph is loaded";
-    return rg.quality.ssilAvailability(h);
-}
-
-/// Switches the `glow` stage of the running graph. `error.Unavailable` (the reason in `glowAvailability`) when
-/// the graph lacks the stage; the scene's `Environment` still has to set `glow`.
-pub fn setGlow(on: bool) QualityError!void {
-    const h = graphHost() orelse return error.NoGraph;
-    return rg.quality.setGlow(h, on);
-}
-
-/// Whether the glow stage is on.
-pub fn glow() bool {
-    const h = graphHost() orelse return false;
-    return rg.quality.glow(h);
-}
-
-/// Null when `setGlow(true)` works now, else the reason.
-pub fn glowAvailability() ?[]const u8 {
-    const h = graphHost() orelse return "no render graph is loaded";
-    return rg.quality.glowAvailability(h);
-}
-
-/// Switches the `dof` stage of the running graph. `error.Unavailable` (the reason in `depthOfFieldAvailability`) when
-/// the graph lacks the stage; the live camera's `Camera3D.dof` still has to ask for blur.
-pub fn setDepthOfField(on: bool) QualityError!void {
-    const h = graphHost() orelse return error.NoGraph;
-    return rg.quality.setDof(h, on);
-}
-
-/// Whether the depth of field stage is on.
-pub fn depthOfField() bool {
-    const h = graphHost() orelse return false;
-    return rg.quality.dof(h);
-}
-
-/// Null when `setDepthOfField(true)` works now, else the reason.
-pub fn depthOfFieldAvailability() ?[]const u8 {
-    const h = graphHost() orelse return "no render graph is loaded";
-    return rg.quality.dofAvailability(h);
-}
-
-/// Switches the `exposure` stage of the running graph (auto exposure and the camera's exposure; `Camera3D.exposure`).
-/// `error.Unavailable` (the reason in `autoExposureAvailability`) when the graph lacks the stage; the camera still
-/// has to ask for auto exposure.
-pub fn setAutoExposure(on: bool) QualityError!void {
-    const h = graphHost() orelse return error.NoGraph;
-    return rg.quality.setAutoExposure(h, on);
-}
-
-/// Whether the exposure stage is on.
-pub fn autoExposure() bool {
-    const h = graphHost() orelse return false;
-    return rg.quality.autoExposure(h);
-}
-
-/// Null when `setAutoExposure(true)` works now, else the reason.
-pub fn autoExposureAvailability() ?[]const u8 {
-    const h = graphHost() orelse return "no render graph is loaded";
-    return rg.quality.exposureAvailability(h);
+    return rg.quality.stageAvailability(h, s);
 }
 
 /// Adds the passes `feature` needs to the running graph (see `rendergraph/quality.zig`). Error.Refused
@@ -1985,7 +1850,7 @@ fn activate() void {
     rt_steps = alloc.alloc(RtStep, plan.steps.len) catch @panic("oom");
     r3d_render.beginPrepare();
     lights2d.soft_used = false;
-    for (plan.steps, rt_steps, 0..) |st, *rt, si_index| {
+    for (plan.steps, rt_steps) |st, *rt| {
         rt.* = .{};
         switch (st.data) {
             .canvas => |cs| {
@@ -2002,7 +1867,7 @@ fn activate() void {
                     rt.n_fx += 1;
                 }
             },
-            .scene3d => |ss| r3d_render.prepareStep(plan, ss, si_index),
+            .scene3d => |ss| r3d_render.prepareStep(plan, ss, h.parsed.graph.passes[st.pass].enabled),
             .lights => |ls| {
                 rt.pipe = pipeFor(.{ .kind = if (ls.soft) .light2d else .light, .dest = Dest.of(&.{dest(plan, ls.target)}) });
                 if (ls.soft) lights2d.soft_used = true;

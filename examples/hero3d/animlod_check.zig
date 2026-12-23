@@ -257,8 +257,8 @@ const Hidden = struct { palettes: u32 = 0, evaluated_hidden_run: u32 = 0, hidden
 fn hiddenRun(gpa: std.mem.Allocator, features: bool, wall_at_start: bool) !struct { h: Hidden, pal: u64 } {
     lodm.defaults = if (features) only(.{ .skip_hidden = true }) else lodm.off;
     defer lodm.defaults = lodm.off;
-    r3d.env.occlusion_culling = true;
-    defer r3d.env.occlusion_culling = false;
+    r3d.settings.occlusion_culling = true;
+    defer r3d.settings.occlusion_culling = false;
     const sim = try newSim(gpa, 0);
     defer sim.destroy(gpa);
     sim.tick(dt);

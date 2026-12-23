@@ -3,7 +3,7 @@
 //! on the floor, and parts that are moved in and out of the picture: two white walls facing each other (the sun
 //! lights one and not the other) and a narrow red pillar.
 //!
-//! - Off: with `Environment.ssil` off, or the stage off in the graph, the shot equals the one the default graph (no
+//! - Off: with the stage off in the graph, the shot equals the one the default graph (no
 //!   stage) takes in the `--ssil-ref` run, to the byte.
 //! - Bleed: the floor near the red wall is redder with the light on, the floor beyond the radius is not, and in
 //!   between it falls off.
@@ -15,7 +15,7 @@
 //! - Moving: a camera that moves keeps the bounce (the picture of the last frame is moved to where it is now).
 //! - Resets: `resetHistory` and a camera cut drop what the stage kept, and it comes back.
 //! - Modes: half size, TAA, a render scale below 1 and FSR2 show the bounce too.
-//! - Fade in: with the light switched on in a settled still view (`Environment.ssil`, the stage enabled in the graph),
+//! - Fade in: with the light switched on in a settled still view (the stage enabled in the graph),
 //!   the picture adds light from the first frames on, is within a bound of the picture of a history that started
 //!   fresh (a reset, what a camera cut does) after the frames that history needs to converge plus the fade, and no
 //!   16 x 16 block changes by more between two frames than it does in a camera cut. A resize (half size) starts
@@ -73,11 +73,9 @@ const frames_n = 8;
 
 /// The frames of a fade series: the shot of every frame from the one in which the light is switched on (or its history reset).
 const fade_n = 41;
-/// How the light starts in a fade series: `Environment.ssil` switched on, the stage enabled in the graph, or a reset of
-/// the history (what a camera cut does).
-const Fade = enum { env, stage, reset, half };
+const FadeStart = enum { stage_switched_on, pass_switched_on, history_reset, half_size };
 
-fn fadePng(kind: Fade, i: usize) [:0]const u8 {
+fn fadePng(kind: FadeStart, i: usize) [:0]const u8 {
     const S = struct {
         var bufs: [4][fade_n][64:0]u8 = undefined;
     };
@@ -286,10 +284,10 @@ pub const Check = struct {
             },
             else => {},
         }
-        if (k + 1 >= T.fade_env and k + 1 < T.fade_env + fade_n) gfx.requestScreenshot(fadePng(.env, k + 1 - T.fade_env));
-        if (k + 1 >= T.fade_stage and k + 1 < T.fade_stage + fade_n) gfx.requestScreenshot(fadePng(.stage, k + 1 - T.fade_stage));
-        if (k + 1 >= T.fade_reset and k + 1 < T.fade_reset + fade_n) gfx.requestScreenshot(fadePng(.reset, k + 1 - T.fade_reset));
-        if (k + 1 >= T.fade_half and k + 1 < T.fade_half + fade_n) gfx.requestScreenshot(fadePng(.half, k + 1 - T.fade_half));
+        if (k + 1 >= T.fade_env and k + 1 < T.fade_env + fade_n) gfx.requestScreenshot(fadePng(.stage_switched_on, k + 1 - T.fade_env));
+        if (k + 1 >= T.fade_stage and k + 1 < T.fade_stage + fade_n) gfx.requestScreenshot(fadePng(.pass_switched_on, k + 1 - T.fade_stage));
+        if (k + 1 >= T.fade_reset and k + 1 < T.fade_reset + fade_n) gfx.requestScreenshot(fadePng(.history_reset, k + 1 - T.fade_reset));
+        if (k + 1 >= T.fade_half and k + 1 < T.fade_half + fade_n) gfx.requestScreenshot(fadePng(.half_size, k + 1 - T.fade_half));
         return self.stepModes(sim, k);
     }
 
@@ -362,7 +360,7 @@ pub const Check = struct {
         const same_env = std.mem.eql(u8, a_off.px, ref.px);
         const same_stage = std.mem.eql(u8, stage_off.px, ref.px);
         std.debug.print("hero3d: ssil check: off equals the graph without the stage: environment off {}, stage off {}\n", .{ same_env, same_stage });
-        if (!same_env) self.fail("with Environment.ssil off the picture differs from the graph without the stage ({d:.3} levels)", .{meanAbs(a_off, ref)});
+        if (!same_env) self.fail("with the stage switched off the picture differs from the graph without the stage ({d:.3} levels)", .{meanAbs(a_off, ref)});
         if (!same_stage) self.fail("with the stage off the picture differs from the graph without the stage ({d:.3} levels)", .{meanAbs(stage_off, ref)});
 
         // Bleed: red near the wall, less farther, nothing beyond the radius.
@@ -484,16 +482,16 @@ pub const Check = struct {
         const bound = 3 * floor;
         std.debug.print("hero3d: ssil check: fade in: the light changes the picture by {d:.3} levels; two settled pictures differ by {d:.4}, the bound is {d:.4}\n", .{ effect, floor, bound });
         var st: [4]FadeStats = undefined;
-        inline for (.{ Fade.env, Fade.stage, Fade.reset, Fade.half }, 0..) |kind, n| {
+        inline for (.{ FadeStart.stage_switched_on, FadeStart.pass_switched_on, FadeStart.history_reset, FadeStart.half_size }, 0..) |kind, n| {
             st[n] = self.fadeSeries(kind, settled, off, near, base) orelse return null;
         }
-        const reset = st[@backingInt(Fade.reset)];
+        const reset = st[@backingInt(FadeStart.history_reset)];
         // The frames the history of a fresh start needs to come within the bound, and stay there.
         const n_hist = reset.converged(1, bound);
         const cut_step = reset.max_step;
         std.debug.print("hero3d: ssil check: fade in: a history that starts fresh (a reset) is within the bound {d} frames after it starts; its largest 16 x 16 block step between frames is {d:.2} levels\n", .{ n_hist, cut_step });
         if (n_hist > 24) self.fail("a fresh history needs {d} frames to come within {d:.4} of the settled picture", .{ n_hist, bound });
-        for ([_]Fade{ .env, .stage }) |kind| {
+        for ([_]FadeStart{ .stage_switched_on, .pass_switched_on }) |kind| {
             const f = st[@backingInt(kind)];
             const n_fade = f.converged(f.first_on, bound);
             const limit = n_hist + ssil_fade_frames + 2;
@@ -506,13 +504,13 @@ pub const Check = struct {
             if (n_fade > limit) self.fail("switching the light on ({s}) needs {d} frames to come within {d:.4} of the settled picture, wanted at most {d}", .{ @tagName(kind), n_fade, bound, limit });
             if (f.max_step > cut_step) self.fail("switching the light on ({s}) changes a 16 x 16 block by {d:.2} levels between two frames, a camera cut by {d:.2}", .{ @tagName(kind), f.max_step, cut_step });
         }
-        const half = st[@backingInt(Fade.half)];
+        const half = st[@backingInt(FadeStart.half_size)];
         std.debug.print("hero3d: ssil check: fade in (half size switched on in a settled view): largest block step {d:.2} levels (a cut: {d:.2}), bounce {d:.1} levels 12 frames on\n", .{ half.max_step, cut_step, half.gain[14] });
         if (half.max_step > 1.25 * cut_step) self.fail("a resize changes a 16 x 16 block by {d:.2} levels between two frames, a camera cut by {d:.2}", .{ half.max_step, cut_step });
         if (half.gain[14] < 0.6 * g_settled) self.fail("12 frames after a resize the bounce is {d:.1} levels, wanted {d:.1}", .{ half.gain[14], 0.6 * g_settled });
     }
 
-    fn fadeSeries(self: *Check, comptime kind: Fade, settled: gfx.Rgba, off: gfx.Rgba, near: [2]i32, base: f32) ?FadeStats {
+    fn fadeSeries(self: *Check, comptime kind: FadeStart, settled: gfx.Rgba, off: gfx.Rgba, near: [2]i32, base: f32) ?FadeStats {
         _ = self;
         var st: FadeStats = .{};
         var prev: ?gfx.Rgba = null;
@@ -635,8 +633,8 @@ fn setRadius(sim: *game.Sim, metres: f32) void {
 }
 
 fn setSsil(sim: *game.Sim, on: bool) void {
-    const ent = game.byName(&sim.world, "environment") orelse return;
-    if (sim.world.get(r3d.Environment, ent)) |env| env.ssil = on;
+    _ = sim;
+    if (gfx.stageEnabled(.ssil) != on) gfx.setStage(.ssil, on) catch {};
 }
 
 /// A sky of one colour (given in linear light, stored as sRGB), or the scene's own.

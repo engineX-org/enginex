@@ -27,7 +27,7 @@ const examples = struct {
     const boids: Example = .{ .name = "boids", .dir = "boids", .profile = .@"2d" };
     const steering2d: Example = .{ .name = "steering2d", .dir = "steering2d", .profile = .@"2d", .assets = false };
     const nav2d: Example = .{ .name = "nav2d", .dir = "nav2d", .profile = .@"2d" };
-    const hero3d: Example = .{ .name = "hero3d", .dir = "hero3d", .profile = .both };
+    const hero3d: Example = .{ .name = "hero3d", .dir = "hero3d", .profile = .@"3d" };
     const anim3d: Example = .{ .name = "anim3d", .dir = "anim3d", .profile = .@"3d" };
     const physics3d: Example = .{ .name = "physics3d", .dir = "physics3d", .profile = .@"3d", .assets = false };
     const split_demo: Example = .{ .name = "split-demo", .dir = "split_demo", .profile = .@"2d", .assets = false };
@@ -120,7 +120,7 @@ pub fn build(b: *std.Build) !void {
     const opt_offscreen = b.option(bool, "offscreen", "Run the lockstep rendered checks with no window or display (default: on with Metal and Vulkan, off with OpenGL and Direct3D 11)") orelse offscreen_backend;
 
     // The engine with everything in it: its unit tests run here.
-    const engine_opts: game_build.EngineOptions = .{ .target = target, .optimize = optimize, .profile = .both, .smaa = true };
+    const engine_opts: game_build.EngineOptions = .{ .target = target, .optimize = optimize, .profile = .@"3d", .smaa = true };
     const engine_mod = game_build.addEngine(b, b, engine_opts);
 
     const courier = addExample(b, examples.courier, target, optimize, .{});
@@ -215,8 +215,8 @@ pub fn build(b: *std.Build) !void {
             }
         }
         // The engine's unit tests, with every profile.
-        for ([_]Profile{ .@"2d", .both }) |profile| {
-            const eo: game_build.EngineOptions = .{ .target = t, .optimize = optimize, .profile = profile, .link = !linux, .smaa = profile == .both };
+        for ([_]Profile{ .@"2d", .@"3d" }) |profile| {
+            const eo: game_build.EngineOptions = .{ .target = t, .optimize = optimize, .profile = profile, .link = !linux, .smaa = profile == .@"3d" };
             const tst = b.addTest(.{
                 .root_module = game_build.addEngine(b, b, eo),
                 .name = b.fmt("enginex_test_{s}_{s}", .{ @tagName(profile), triple }),

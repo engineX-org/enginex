@@ -281,43 +281,13 @@ fn findResample(h: *const Host) ?usize {
     return null;
 }
 
-fn findVolfog(h: *const Host) ?usize {
-    for (h.parsed.graph.passes, 0..) |p, i| if (p.kind == .scene3d and p.kind.scene3d.stage == .volumetric_fog) return i;
-    return null;
-}
+pub const Stage = enum { volumetric_fog, sdfgi, particles, ssr, ssil, glow, dof, exposure };
 
-fn findSsr(h: *const Host) ?usize {
-    for (h.parsed.graph.passes, 0..) |p, i| if (p.kind == .scene3d and p.kind.scene3d.stage == .ssr) return i;
-    return null;
-}
-
-fn findGlow(h: *const Host) ?usize {
-    for (h.parsed.graph.passes, 0..) |p, i| if (p.kind == .scene3d and p.kind.scene3d.stage == .glow) return i;
-    return null;
-}
-
-fn findDof(h: *const Host) ?usize {
-    for (h.parsed.graph.passes, 0..) |p, i| if (p.kind == .scene3d and p.kind.scene3d.stage == .dof) return i;
-    return null;
-}
-
-fn findExposure(h: *const Host) ?usize {
-    for (h.parsed.graph.passes, 0..) |p, i| if (p.kind == .scene3d and p.kind.scene3d.stage == .exposure) return i;
-    return null;
-}
-
-fn findSdfgi(h: *const Host) ?usize {
-    for (h.parsed.graph.passes, 0..) |p, i| if (p.kind == .scene3d and p.kind.scene3d.stage == .sdfgi) return i;
-    return null;
-}
-
-fn findParticles(h: *const Host) ?usize {
-    for (h.parsed.graph.passes, 0..) |p, i| if (p.kind == .scene3d and p.kind.scene3d.stage == .particles) return i;
-    return null;
-}
-
-fn findSsil(h: *const Host) ?usize {
-    for (h.parsed.graph.passes, 0..) |p, i| if (p.kind == .scene3d and p.kind.scene3d.stage == .ssil) return i;
+fn findStage(h: *const Host, s: Stage) ?usize {
+    const want: schema.Stage3D = switch (s) {
+        inline else => |t| @field(schema.Stage3D, @tagName(t)),
+    };
+    for (h.parsed.graph.passes, 0..) |p, i| if (p.kind == .scene3d and p.kind.scene3d.stage == want) return i;
     return null;
 }
 
@@ -346,32 +316,24 @@ pub fn has(h: *const Host, f: Feature) bool {
             .no => false,
         },
         .render_scale => findResample(h) != null and anyScaled(h),
-        .volumetric_fog => findVolfog(h) != null,
-        .ssr => findSsr(h) != null,
-        .ssil => findSsil(h) != null,
-        .sdfgi => findSdfgi(h) != null,
-        .glow => findGlow(h) != null,
-        .dof => findDof(h) != null,
-        .exposure => findExposure(h) != null,
-        .particles => findParticles(h) != null,
+        .volumetric_fog => findStage(h, .volumetric_fog) != null,
+        .ssr => findStage(h, .ssr) != null,
+        .ssil => findStage(h, .ssil) != null,
+        .sdfgi => findStage(h, .sdfgi) != null,
+        .glow => findStage(h, .glow) != null,
+        .dof => findStage(h, .dof) != null,
+        .exposure => findStage(h, .exposure) != null,
+        .particles => findStage(h, .particles) != null,
     };
 }
 
 // ------------------------------------------------------------------------------ availability
 
 const only_3d = "this project has no 3D renderer (2D profile)";
-const volfog_needs_stage = "this graph has no volumetric_fog stage: add it to the graph first";
 const volfog_needs_opaque = "this graph has no 3D scene (a scene3d pass with stage .opaque_pass) to put the volumetric_fog stage before";
-const ssr_needs_stage = "this graph has no ssr stage: add it to the graph first";
-const sdfgi_needs_stage = "this graph has no sdfgi stage: add it to the graph first";
 const sdfgi_needs_opaque = "this graph has no 3D scene (a scene3d pass with stage .opaque_pass) to put the sdfgi stage before";
-const particles_needs_stage = "this graph has no particles stage: add it to the graph first";
 const particles_needs_opaque = "this graph has no 3D scene (a scene3d pass with stage .opaque_pass) to put the particles stage after";
-const ssil_needs_stage = "this graph has no ssil stage: add it to the graph first";
 const volfog_needs_opaque_for_ssil = "this graph has no 3D scene (a scene3d pass with stage .opaque_pass) to put the ssil stage before";
-const glow_needs_stage = "this graph has no glow stage: add it to the graph first";
-const dof_needs_stage = "this graph has no dof stage: add it to the graph first";
-const exposure_needs_stage = "this graph has no exposure stage: add it to the graph first";
 const own_depth_name = "ssil_depth";
 const dof_depth_name = "dof_depth";
 const no_graph_scene = "this graph has no 3D scene (a scene3d pass with stage .opaque_pass)";
@@ -730,43 +692,17 @@ pub fn setSharpness(h: *Host, value: f32) bool {
 
 // ------------------------------------------------------------------------------ adding to the graph
 
-// ------------------------------------------------------------------------------ screen space reflections
-
-/// Null when `setSsr(h, true)` works now, else why not.
-pub fn ssrAvailability(h: *const Host) ?[]const u8 {
+/// Null when `setStage(h, s, true)` works now, else why not.
+pub fn stageAvailability(h: *const Host, s: Stage) ?[]const u8 {
     if (!profile.has3d) return only_3d;
-    if (findSsr(h) == null) return ssr_needs_stage;
-    return null;
-}
-
-/// Whether the graph's `ssr` stage is on. The `Environment` of the scene still has to ask for it.
-pub fn ssr(h: *const Host) bool {
-    return passOn(h, findSsr(h));
-}
-
-/// Switches the `ssr` stage. Turning it on is refused (`error.Unavailable`, the reason in `h.diag`) when the
-/// graph has no such stage; turning it off never is.
-pub fn setSsr(h: *Host, on: bool) Error!void {
-    const i = findSsr(h) orelse {
-        if (!on) return;
-        return fail(h, ssrAvailability(h).?);
+    if (findStage(h, s) == null) return switch (s) {
+        inline else => |t| "this graph has no " ++ @tagName(t) ++ " stage: add it to the graph first",
     };
-    if (on) if (ssrAvailability(h)) |why| return fail(h, why);
-    _ = h.setEnabled(i, on);
-}
-
-// ------------------------------------------------------------------------------ screen space indirect lighting
-
-/// Null when `setSsil(h, true)` works now, else why not.
-pub fn ssilAvailability(h: *const Host) ?[]const u8 {
-    if (!profile.has3d) return only_3d;
-    if (findSsil(h) == null) return ssil_needs_stage;
     return null;
 }
 
-/// Whether the graph's `ssil` stage is on. The `Environment` of the scene still has to ask for it.
-pub fn ssil(h: *const Host) bool {
-    return passOn(h, findSsil(h));
+pub fn stageEnabled(h: *const Host, s: Stage) bool {
+    return passOn(h, findStage(h, s));
 }
 
 /// The depth prepass `addToGraph` put in for the stage, if the stage has one of its own: it runs only while
@@ -781,57 +717,6 @@ fn ssilOwnDepth(h: *const Host, stage: usize) ?usize {
     return null;
 }
 
-/// Switches the `ssil` stage (and the depth prepass `addToGraph` made for it). Turning it on is refused
-/// (`error.Unavailable`, the reason in `h.diag`) when the graph has no such stage; turning it off never is.
-pub fn setSsil(h: *Host, on: bool) Error!void {
-    const i = findSsil(h) orelse {
-        if (!on) return;
-        return fail(h, ssilAvailability(h).?);
-    };
-    if (on) if (ssilAvailability(h)) |why| return fail(h, why);
-    if (ssilOwnDepth(h, i)) |d| _ = h.setEnabled(d, on);
-    _ = h.setEnabled(i, on);
-}
-
-// ------------------------------------------------------------------------------ glow
-
-/// Null when `setGlow(h, true)` works now, else why not.
-pub fn glowAvailability(h: *const Host) ?[]const u8 {
-    if (!profile.has3d) return only_3d;
-    if (findGlow(h) == null) return glow_needs_stage;
-    return null;
-}
-
-/// Whether the graph's `glow` stage is on. The `Environment` of the scene still has to ask for it.
-pub fn glow(h: *const Host) bool {
-    return passOn(h, findGlow(h));
-}
-
-/// Switches the `glow` stage. Turning it on is refused (`error.Unavailable`, the reason in `h.diag`) when the
-/// graph has no such stage; turning it off never is.
-pub fn setGlow(h: *Host, on: bool) Error!void {
-    const i = findGlow(h) orelse {
-        if (!on) return;
-        return fail(h, glowAvailability(h).?);
-    };
-    if (on) if (glowAvailability(h)) |why| return fail(h, why);
-    _ = h.setEnabled(i, on);
-}
-
-// ------------------------------------------------------------------------------ depth of field
-
-/// Null when `setDof(h, true)` works now, else why not.
-pub fn dofAvailability(h: *const Host) ?[]const u8 {
-    if (!profile.has3d) return only_3d;
-    if (findDof(h) == null) return dof_needs_stage;
-    return null;
-}
-
-/// Whether the graph's `dof` stage is on. The live camera still has to ask for blur (`Camera3D.dof`).
-pub fn dof(h: *const Host) bool {
-    return passOn(h, findDof(h));
-}
-
 /// The depth prepass that writes the depth the stage reads: the one `addToGraph` put in for the stage (`own`, it runs
 /// only while the stage does) or one the graph had.
 fn dofDepthPass(h: *const Host, stage: usize) ?struct { i: usize, own: bool } {
@@ -844,117 +729,24 @@ fn dofDepthPass(h: *const Host, stage: usize) ?struct { i: usize, own: bool } {
     return null;
 }
 
-/// Switches the `dof` stage (and the depth prepass `addToGraph` made for it). Turning it on is refused
-/// (`error.Unavailable`, the reason in `h.diag`) when the graph has no such stage; turning it off never is.
-pub fn setDof(h: *Host, on: bool) Error!void {
-    const i = findDof(h) orelse {
+/// Switches the stage of `s`, with the depth prepass `addToGraph` made for an `ssil` or `dof` stage. Turning it
+/// on is refused (`error.Unavailable`, the reason in `h.diag`) when the graph has no such stage; turning it off
+/// never is.
+pub fn setStage(h: *Host, s: Stage, on: bool) Error!void {
+    const i = findStage(h, s) orelse {
         if (!on) return;
-        return fail(h, dofAvailability(h).?);
+        return fail(h, stageAvailability(h, s).?);
     };
-    if (on) if (dofAvailability(h)) |why| return fail(h, why);
-    if (dofDepthPass(h, i)) |d| if (on or d.own) {
-        _ = h.setEnabled(d.i, on);
-    };
-    _ = h.setEnabled(i, on);
-}
-
-// ------------------------------------------------------------------------------ auto exposure
-
-/// Null when `setAutoExposure(h, true)` works now, else why not.
-pub fn exposureAvailability(h: *const Host) ?[]const u8 {
-    if (!profile.has3d) return only_3d;
-    if (findExposure(h) == null) return exposure_needs_stage;
-    return null;
-}
-
-/// Whether the graph's `exposure` stage is on. The camera still has to ask for auto exposure (`Camera3D.exposure`).
-pub fn autoExposure(h: *const Host) bool {
-    return passOn(h, findExposure(h));
-}
-
-/// Switches the `exposure` stage. Turning it on is refused (`error.Unavailable`, the reason in `h.diag`) when the
-/// graph has no such stage; turning it off never is.
-pub fn setAutoExposure(h: *Host, on: bool) Error!void {
-    const i = findExposure(h) orelse {
-        if (!on) return;
-        return fail(h, exposureAvailability(h).?);
-    };
-    if (on) if (exposureAvailability(h)) |why| return fail(h, why);
-    _ = h.setEnabled(i, on);
-}
-
-// ------------------------------------------------------------------------------ volumetric fog
-
-/// Null when `setVolumetricFog(h, true)` works now, else why not.
-pub fn volumetricFogAvailability(h: *const Host) ?[]const u8 {
-    if (!profile.has3d) return only_3d;
-    if (findVolfog(h) == null) return volfog_needs_stage;
-    return null;
-}
-
-/// Whether the graph's `volumetric_fog` stage is on. The `Environment` of the scene still has to ask for it.
-pub fn volumetricFog(h: *const Host) bool {
-    return passOn(h, findVolfog(h));
-}
-
-/// Switches the `volumetric_fog` stage. Turning it on is refused (`error.Unavailable`, the reason in
-/// `h.diag`) when the graph has no such stage; turning it off never is.
-pub fn setVolumetricFog(h: *Host, on: bool) Error!void {
-    const i = findVolfog(h) orelse {
-        if (!on) return;
-        return fail(h, volumetricFogAvailability(h).?);
-    };
-    if (on) if (volumetricFogAvailability(h)) |why| return fail(h, why);
-    _ = h.setEnabled(i, on);
-}
-
-// ------------------------------------------------------------------------------ particles
-
-/// Null when `setParticles(h, true)` works now, else why not.
-pub fn particlesAvailability(h: *const Host) ?[]const u8 {
-    if (!profile.has3d) return only_3d;
-    if (findParticles(h) == null) return particles_needs_stage;
-    return null;
-}
-
-/// Whether the graph's `particles` stage is on.
-pub fn particles(h: *const Host) bool {
-    return passOn(h, findParticles(h));
-}
-
-/// Switches the `particles` stage. Turning it on is refused (`error.Unavailable`, the reason in `h.diag`) when the
-/// graph has no such stage; turning it off never is.
-pub fn setParticles(h: *Host, on: bool) Error!void {
-    const i = findParticles(h) orelse {
-        if (!on) return;
-        return fail(h, particlesAvailability(h).?);
-    };
-    if (on) if (particlesAvailability(h)) |why| return fail(h, why);
-    _ = h.setEnabled(i, on);
-}
-
-// ------------------------------------------------------------------------------ sdfgi
-
-/// Null when `setSdfgi(h, true)` works now, else why not.
-pub fn sdfgiAvailability(h: *const Host) ?[]const u8 {
-    if (!profile.has3d) return only_3d;
-    if (findSdfgi(h) == null) return sdfgi_needs_stage;
-    return null;
-}
-
-/// Whether the graph's `sdfgi` stage is on. The `Environment` of the scene still has to ask for it.
-pub fn sdfgi(h: *const Host) bool {
-    return passOn(h, findSdfgi(h));
-}
-
-/// Switches the `sdfgi` stage. Turning it on is refused (`error.Unavailable`, the reason in `h.diag`) when
-/// the graph has no such stage; turning it off never is.
-pub fn setSdfgi(h: *Host, on: bool) Error!void {
-    const i = findSdfgi(h) orelse {
-        if (!on) return;
-        return fail(h, sdfgiAvailability(h).?);
-    };
-    if (on) if (sdfgiAvailability(h)) |why| return fail(h, why);
+    if (on) if (stageAvailability(h, s)) |why| return fail(h, why);
+    switch (s) {
+        .ssil => if (ssilOwnDepth(h, i)) |d| {
+            _ = h.setEnabled(d, on);
+        },
+        .dof => if (dofDepthPass(h, i)) |d| if (on or d.own) {
+            _ = h.setEnabled(d.i, on);
+        },
+        else => {},
+    }
     _ = h.setEnabled(i, on);
 }
 
@@ -1356,8 +1148,6 @@ fn buildTemporal(b: *Builder, f: Feature) AddError!void {
     }
 }
 
-/// The `volumetric_fog` stage in front of the opaque pass, reading the shadow maps the graph has (the first
-/// sun, spot and point stage), off until `setVolumetricFog`.
 fn buildVolfog(b: *Builder) AddError!void {
     const oi = findOpaque(b.h).?;
     var reads: std.ArrayList([]const u8) = .empty;
@@ -1375,19 +1165,16 @@ fn buildVolfog(b: *Builder) AddError!void {
     });
 }
 
-/// The `sdfgi` stage in front of the opaque pass, off until `setSdfgi`.
 fn buildSdfgi(b: *Builder) AddError!void {
     const oi = findOpaque(b.h).?;
     try b.insertPass(oi, .{
         .name = "sdfgi",
         .enabled = false,
-        .note = "Signed distance field global illumination of the Environment (its sdfgi switch): bounce light and rough reflections from the static meshes, at any distance and off screen. Off: the sky's ambient light.",
+        .note = "Signed distance field global illumination: bounce light and rough reflections from the static meshes, at any distance and off screen. Off: the sky's ambient light.",
         .kind = .{ .scene3d = .{ .stage = .sdfgi } },
     });
 }
 
-/// The `particles` stage after the last mesh pass that draws into the colour and depth of the opaque pass,
-/// off until `setParticles`.
 fn buildParticles(b: *Builder) AddError!void {
     const oi = findOpaque(b.h).?;
     const op = b.passes.items[oi].kind.scene3d;
@@ -1416,8 +1203,6 @@ fn buildParticles(b: *Builder) AddError!void {
     });
 }
 
-/// The `ssr` stage in front of the first pass that reads the scene colour after the meshes (the temporal pass,
-/// or the tonemap), reading the colour and the ambient occlusion map of the opaque pass, off until `setSsr`.
 fn buildSsr(b: *Builder) AddError!void {
     const h = b.h;
     const s = scene(h).ok;
@@ -1459,10 +1244,6 @@ fn buildSsr(b: *Builder) AddError!void {
     });
 }
 
-/// The `ssil` stage in front of the first opaque pass, reading a single-sample depth written before it (the
-/// depth prepass of the ambient occlusion if the graph has one at the size of the scene, else a new one; never the
-/// scene's own depth, which MSAA makes multisampled) and the
-/// scene colour, into a new `ssil` target that the opaque pass reads. Off until `setSsil`.
 fn buildSsil(b: *Builder) AddError!void {
     const h = b.h;
     const g = &h.parsed.graph;
@@ -1509,8 +1290,6 @@ fn buildSsil(b: *Builder) AddError!void {
     op_new.reads = list;
 }
 
-/// The `glow` stage in front of the tonemap, reading what the tonemap read (the scene, or the temporal pass's
-/// image) into a new `hdr_glow` target of the same size that the tonemap reads instead. Off until `setGlow`.
 fn buildGlow(b: *Builder) AddError!void {
     const h = b.h;
     const s = scene(h).ok;
@@ -1557,10 +1336,6 @@ fn sharedDepth(g: *const schema.Graph, oi: usize) ?[]const u8 {
     return null;
 }
 
-/// The `dof` stage in front of the glow stage or the tonemap, reading what that pass read (the scene, or the temporal
-/// pass's image) and a single-sample depth (the one of a depth prepass the graph has, else a new prepass of its own
-/// that runs with the stage) into a new `hdr_dof` target of the size of the picture, which that pass reads instead. Off
-/// until `setDof`.
 fn buildDof(b: *Builder) AddError!void {
     const h = b.h;
     const s = scene(h).ok;
@@ -1593,9 +1368,6 @@ fn buildDof(b: *Builder) AddError!void {
     });
 }
 
-/// The `exposure` stage in front of the glow stage (or the tonemap), reading what that pass read (the scene, or the
-/// temporal pass's image) into a new `hdr_exposed` target of the same size that the pass reads instead. Off until
-/// `setAutoExposure`.
 fn buildExposure(b: *Builder) AddError!void {
     const h = b.h;
     const s = scene(h).ok;

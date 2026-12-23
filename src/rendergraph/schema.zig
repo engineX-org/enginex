@@ -140,8 +140,8 @@ pub const Stage3D = enum {
     /// name but the shadow maps in `reads`, at most one of each: sun, spot and point) with the light the
     /// `Environment`'s fog and its `FogVolume`s scatter, lit by the sun, the clustered lights and the
     /// ambient light. The opaque, sky and transparent passes after it apply it instead of the distance
-    /// fog. Put it after `light_binning` and the shadow stages and before `opaque_pass`. A scene whose
-    /// `Environment` has `volumetric_fog` off renders as before.
+    /// fog. Put it after `light_binning` and the shadow stages and before `opaque_pass`. Off in the graph, or in a
+    /// scene with no fog density and no `FogVolume`, the distance fog stays.
     volumetric_fog,
     /// Screen space reflections of the `Environment` (`ssr`): draws the opaque meshes again into engine
     /// owned images (normal, roughness, how much of the pixel's light is reflection), marches the
@@ -150,8 +150,8 @@ pub const Stage3D = enum {
     /// roughness, and writes the scene to `color` with the reflection in place of the environment's
     /// specular light where the ray hit. `reads[1]`, optional, is the ambient occlusion map of the opaque
     /// pass. Put it after `transparent_pass`; `color` is a single-sample `rgba16f` target of the size of
-    /// `reads[0]`, which later passes read in place of it. Off in the graph, or `Environment.ssr` off,
-    /// the pass copies `reads[0]`.
+    /// `reads[0]`, which later passes read in place of it. Off in the graph, the pass
+    /// copies `reads[0]`.
     ssr,
     /// Screen space indirect lighting of the `Environment` (`ssil`): one bounce of diffuse light from what
     /// is on the screen. `reads[0]` is a single-sample `depth` target that a `depth_prepass` wrote before the
@@ -160,15 +160,15 @@ pub const Stage3D = enum {
     /// other target shares its image. `color` is a single-sample `rgba16f` target of the size of both: the
     /// light that the surfaces around each pixel bounce to it (rgb) and how open the hemisphere above it is
     /// (a). Put it before `opaque_pass`, which lists `color` in its `reads` to add the light to its ambient
-    /// light and occlude the environment's ambient light with the openness. Off in the graph, or with
-    /// `Environment.ssil` off, the stage draws nothing and the opaque pass lights as before.
+    /// light and occlude the environment's ambient light with the openness. Off in the graph, the stage
+    /// draws nothing and the opaque pass lights without it.
     ssil,
     /// Signed distance field global illumination of the `Environment` (`sdfgi`, see `r3d/sdfgi.zig`): voxelises
     /// the meshes whose `gi_mode` is `.static` into nested camera centred grids, builds a distance field of
     /// each, lights the voxels with the sun and the lights and traces probes through the field. The opaque
     /// and transparent passes after it read the probes for their ambient diffuse light and part of their
     /// ambient reflections. The stage has no `color`, `depth`, `reads` or `material`; put it before
-    /// `opaque_pass`. A graph without it, or with `Environment.sdfgi` off, renders without it.
+    /// `opaque_pass`. Off in the graph, the meshes keep the sky's ambient light.
     sdfgi,
     /// GPU particles (`GpuParticles3D`, see `r3d/particles.zig`): simulates every emitter in compute shaders and
     /// draws the particles as camera facing quads, alpha blended or added, into `color` against `depth`
@@ -187,7 +187,7 @@ pub const Stage3D = enum {
     /// temporal pass or FSR2 when the graph has one) down into up to 7 blurred levels, adds them with the
     /// Environment's weights and writes the result to `color`, a single-sample `rgba16f` target of the size of
     /// `reads[0]`, which the tonemap reads in place of it. The stage owns its images. Put it after the temporal pass
-    /// and before the tonemap. Off in the graph, or `Environment.glow` off, the pass copies `reads[0]`.
+    /// and before the tonemap. Off in the graph, the pass copies `reads[0]`.
     glow,
     /// Depth of field of the live camera (`Camera3D.dof`, see `r3d/dof.zig`): blurs `reads[0]` (the HDR scene, after the
     /// temporal pass or FSR2 when the graph has one) by the distance of each pixel, read from `reads[1]` (a

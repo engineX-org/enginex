@@ -128,7 +128,7 @@ pub const Dof = struct {
 };
 
 /// How a camera exposes the picture. It takes effect in a render graph that has the `exposure` stage
-/// (`gfx.setAutoExposure`, `addToGraph(.exposure)`); the exposure of the tonemap material comes on top.
+/// (`gfx.setStage(.exposure, true)`, `addToGraph(.exposure)`).
 pub const Exposure = struct {
     /// The scene's brightness is multiplied by this. 1 leaves it as it is.
     multiplier: f32 = 1,

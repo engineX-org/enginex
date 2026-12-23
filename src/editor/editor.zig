@@ -472,7 +472,7 @@ fn toolbar(e: *Editor) void {
     c.igSameLine();
     if (profile.has3d and e.is3d) {
         gizmoControls(e);
-    } else if (profile.has2d) {
+    } else {
         _ = c.igCheckbox("Grid", &e.show_grid);
         c.igSameLine();
         c.igSetNextItemWidth(70);

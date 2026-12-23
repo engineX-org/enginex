@@ -16,11 +16,10 @@ const game_files = @import("build_files.zig");
 const Build = std.Build;
 
 /// What the project is made of. `2d` leaves out the 3D renderer, 3D physics, Jolt and cgltf.
-/// `3d` and `both` have them; `both` is for a 3D world with a 2D HUD or a mix.
+/// `3d` has everything, the 2D half included (a 3D world with a 2D HUD, or a mix).
 pub const Profile = enum {
     @"2d",
     @"3d",
-    both,
 
     pub fn has3d(p: Profile) bool {
         return p != .@"2d";
@@ -31,7 +30,7 @@ pub const Profile = enum {
 pub const EngineOptions = struct {
     target: Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
-    profile: Profile = .both,
+    profile: Profile = .@"3d",
     /// The folder with the game's runtime assets. The engine finds it from the executable
     /// (`fileio.useDefaultAssetRoot`).
     assets: ?Build.LazyPath = null,
@@ -57,7 +56,7 @@ pub const GameOptions = struct {
     root_source_file: Build.LazyPath,
     target: Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
-    profile: Profile = .both,
+    profile: Profile = .@"3d",
     /// The folder with the game's runtime assets. The build installs a copy next to the
     /// executable and tells the engine where the source folder is.
     assets: ?Build.LazyPath = null,
@@ -503,7 +502,6 @@ fn createEngineModule(b: *Build, eb: *Build, sh: *Flags, c: Config) *Build.Modul
     options.addOption(bool, "det_math", sh.det_math);
     options.addOption(bool, "editor", c.editor);
     options.addOption(bool, "debug_draw", c.debug_draw);
-    options.addOption(bool, "dim2d", c.profile != .@"3d");
     options.addOption(bool, "dim3d", has3d);
     options.addOption(bool, "has_smaa", c.smaa);
     options.addOption([]const u8, "project_dir", if (c.shipping) "" else absolute(b, c.project_dir));

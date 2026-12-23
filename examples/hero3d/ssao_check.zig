@@ -140,20 +140,20 @@ pub const Check = struct {
         switch (k) {
             0 => {
                 setPitch(sim, pitches[0]);
-                r3d.env.debug = .ao;
+                r3d.settings.debug = .ao;
             },
             T.a_ao => self.shot(.a_ao),
-            T.a_on_set => r3d.env.debug = .none,
+            T.a_on_set => r3d.settings.debug = .none,
             T.a_on => self.shot(.a_on),
             T.a_off_set => setPasses(false),
             T.a_off => self.shot(.a_off),
             T.b_set => {
                 setPasses(true);
                 setPitch(sim, pitches[1]);
-                r3d.env.debug = .ao;
+                r3d.settings.debug = .ao;
             },
             T.b_ao => self.shot(.b_ao),
-            T.b_on_set => r3d.env.debug = .none,
+            T.b_on_set => r3d.settings.debug = .none,
             T.b_on => self.shot(.b_on),
             T.b_off_set => setPasses(false),
             T.b_off => self.shot(.b_off),

@@ -1,6 +1,6 @@
 // hero3d.zon with glow (`--glow`): the `glow` stage after the scene reads the resolved HDR scene and writes
-// `hdr_glow`, which the tonemap reads. A scene whose Environment has `glow` off, or a stage that is off in the
-// editor, passes the scene through.
+// `hdr_glow`, which the tonemap reads. A stage that is off in the
+// editor passes the scene through.
 .{
     .layers = .{.{ .name = "hud" }},
     .targets = .{

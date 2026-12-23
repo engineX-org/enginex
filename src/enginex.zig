@@ -28,8 +28,8 @@ pub const audio = @import("audio.zig");
 pub const input = @import("input.zig");
 pub const gamepad = @import("gamepad.zig");
 pub const physics2d = @import("physics2d.zig");
-pub const physics3d = if (profile.has3d) @import("physics3d/physics3d.zig") else @compileError("enginex.physics3d needs `.profile = .@\"3d\"` or `.both` in build.zig");
-pub const nav = if (profile.has3d) @import("nav/nav.zig") else @compileError("enginex.nav needs `.profile = .@\"3d\"` or `.both` in build.zig");
+pub const physics3d = if (profile.has3d) @import("physics3d/physics3d.zig") else @compileError("enginex.physics3d needs `.profile = .@\"3d\"` in build.zig");
+pub const nav = if (profile.has3d) @import("nav/nav.zig") else @compileError("enginex.nav needs `.profile = .@\"3d\"` in build.zig");
 pub const nav2d = @import("nav2d/nav2d.zig");
 pub const physics = @import("physics/physics.zig");
 pub const steering = @import("steering/steering.zig");
@@ -38,11 +38,10 @@ pub const profiler = @import("profiler.zig");
 pub const ecs = @import("ecs/ecs.zig");
 pub const anim = @import("anim/anim.zig");
 pub const transform = @import("transform.zig");
-pub const r3d = if (profile.has3d) @import("r3d/r3d.zig") else @compileError("enginex.r3d needs `.profile = .@\"3d\"` or `.both` in build.zig");
+pub const r3d = if (profile.has3d) @import("r3d/r3d.zig") else @compileError("enginex.r3d needs `.profile = .@\"3d\"` in build.zig");
 pub const camera = @import("camera/camera.zig");
 pub const scene = @import("scene/scene.zig");
 pub const app = @import("app.zig");
-pub const startup = @import("startup.zig");
 /// The scene editor, built with `-Deditor` (default for Debug builds). `struct {}` without it.
 pub const editor = if (build_options.editor) @import("editor/api.zig") else struct {};
 

@@ -433,8 +433,8 @@ pub fn quality(h: *rg.host.Host) void {
 /// The Volumetric fog checkbox: the graph's stage, greyed with the reason as the tooltip when the graph has
 /// none or the device cannot run it, with an Add to graph button for the first case.
 fn volumetricFogRow(h: *rg.host.Host) void {
-    const reason = quality_api.volumetricFogAvailability(h);
-    var on = quality_api.volumetricFog(h);
+    const reason = quality_api.stageAvailability(h, .volumetric_fog);
+    var on = quality_api.stageEnabled(h, .volumetric_fog);
     if (reason != null) c.igBeginDisabled(true);
     const clicked = c.igCheckbox("Volumetric fog", &on);
     ui.q_volfog = rectOf();
@@ -449,14 +449,14 @@ fn volumetricFogRow(h: *rg.host.Host) void {
             if (c.igSmallButton("Add to graph")) addToGraph(h, .volumetric_fog);
             ui.q_volfog_add = rectOf();
         }
-    } else if (clicked) quality_api.setVolumetricFog(h, on) catch qualityError(h);
+    } else if (clicked) quality_api.setStage(h, .volumetric_fog, on) catch qualityError(h);
 }
 
 /// The Screen-space reflections checkbox, like the volumetric fog one: the graph's stage, greyed with the reason as
 /// the tooltip when the graph has none, with an Add to graph button for that case.
 fn ssrRow(h: *rg.host.Host) void {
-    const reason = quality_api.ssrAvailability(h);
-    var on = quality_api.ssr(h);
+    const reason = quality_api.stageAvailability(h, .ssr);
+    var on = quality_api.stageEnabled(h, .ssr);
     if (reason != null) c.igBeginDisabled(true);
     const clicked = c.igCheckbox("Screen-space reflections", &on);
     ui.q_ssr = rectOf();
@@ -471,13 +471,13 @@ fn ssrRow(h: *rg.host.Host) void {
             if (c.igSmallButton("Add to graph##ssr")) addToGraph(h, .ssr);
             ui.q_ssr_add = rectOf();
         }
-    } else if (clicked) quality_api.setSsr(h, on) catch qualityError(h);
+    } else if (clicked) quality_api.setStage(h, .ssr, on) catch qualityError(h);
 }
 
 /// The Screen-space indirect lighting checkbox, like the reflections one.
 fn ssilRow(h: *rg.host.Host) void {
-    const reason = quality_api.ssilAvailability(h);
-    var on = quality_api.ssil(h);
+    const reason = quality_api.stageAvailability(h, .ssil);
+    var on = quality_api.stageEnabled(h, .ssil);
     if (reason != null) c.igBeginDisabled(true);
     const clicked = c.igCheckbox("Screen-space indirect lighting", &on);
     ui.q_ssil = rectOf();
@@ -492,13 +492,13 @@ fn ssilRow(h: *rg.host.Host) void {
             if (c.igSmallButton("Add to graph##ssil")) addToGraph(h, .ssil);
             ui.q_ssil_add = rectOf();
         }
-    } else if (clicked) quality_api.setSsil(h, on) catch qualityError(h);
+    } else if (clicked) quality_api.setStage(h, .ssil, on) catch qualityError(h);
 }
 
 /// The Auto exposure checkbox, like the reflections one.
 fn exposureRow(h: *rg.host.Host) void {
-    const reason = quality_api.exposureAvailability(h);
-    var on = quality_api.autoExposure(h);
+    const reason = quality_api.stageAvailability(h, .exposure);
+    var on = quality_api.stageEnabled(h, .exposure);
     if (reason != null) c.igBeginDisabled(true);
     const clicked = c.igCheckbox("Auto exposure", &on);
     ui.q_exposure = rectOf();
@@ -513,13 +513,13 @@ fn exposureRow(h: *rg.host.Host) void {
             if (c.igSmallButton("Add to graph##exposure")) addToGraph(h, .exposure);
             ui.q_exposure_add = rectOf();
         }
-    } else if (clicked) quality_api.setAutoExposure(h, on) catch qualityError(h);
+    } else if (clicked) quality_api.setStage(h, .exposure, on) catch qualityError(h);
 }
 
 /// The Depth of field checkbox, like the reflections one. The blur itself is set on the camera (`Camera3D.dof`).
 fn dofRow(h: *rg.host.Host) void {
-    const reason = quality_api.dofAvailability(h);
-    var on = quality_api.dof(h);
+    const reason = quality_api.stageAvailability(h, .dof);
+    var on = quality_api.stageEnabled(h, .dof);
     if (reason != null) c.igBeginDisabled(true);
     const clicked = c.igCheckbox("Depth of field", &on);
     ui.q_dof = rectOf();
@@ -534,13 +534,13 @@ fn dofRow(h: *rg.host.Host) void {
             if (c.igSmallButton("Add to graph##dof")) addToGraph(h, .dof);
             ui.q_dof_add = rectOf();
         }
-    } else if (clicked) quality_api.setDof(h, on) catch qualityError(h);
+    } else if (clicked) quality_api.setStage(h, .dof, on) catch qualityError(h);
 }
 
 /// The Glow checkbox, like the reflections one.
 fn glowRow(h: *rg.host.Host) void {
-    const reason = quality_api.glowAvailability(h);
-    var on = quality_api.glow(h);
+    const reason = quality_api.stageAvailability(h, .glow);
+    var on = quality_api.stageEnabled(h, .glow);
     if (reason != null) c.igBeginDisabled(true);
     const clicked = c.igCheckbox("Glow", &on);
     ui.q_glow = rectOf();
@@ -555,13 +555,13 @@ fn glowRow(h: *rg.host.Host) void {
             if (c.igSmallButton("Add to graph##glow")) addToGraph(h, .glow);
             ui.q_glow_add = rectOf();
         }
-    } else if (clicked) quality_api.setGlow(h, on) catch qualityError(h);
+    } else if (clicked) quality_api.setStage(h, .glow, on) catch qualityError(h);
 }
 
 /// The SDFGI checkbox, like the reflections one.
 fn sdfgiRow(h: *rg.host.Host) void {
-    const reason = quality_api.sdfgiAvailability(h);
-    var on = quality_api.sdfgi(h);
+    const reason = quality_api.stageAvailability(h, .sdfgi);
+    var on = quality_api.stageEnabled(h, .sdfgi);
     if (reason != null) c.igBeginDisabled(true);
     const clicked = c.igCheckbox("SDFGI", &on);
     ui.q_sdfgi = rectOf();
@@ -576,13 +576,13 @@ fn sdfgiRow(h: *rg.host.Host) void {
             if (c.igSmallButton("Add to graph##sdfgi")) addToGraph(h, .sdfgi);
             ui.q_sdfgi_add = rectOf();
         }
-    } else if (clicked) quality_api.setSdfgi(h, on) catch qualityError(h);
+    } else if (clicked) quality_api.setStage(h, .sdfgi, on) catch qualityError(h);
 }
 
 /// The GPU particles checkbox, like the reflections one.
 fn particlesRow(h: *rg.host.Host) void {
-    const reason = quality_api.particlesAvailability(h);
-    var on = quality_api.particles(h);
+    const reason = quality_api.stageAvailability(h, .particles);
+    var on = quality_api.stageEnabled(h, .particles);
     if (reason != null) c.igBeginDisabled(true);
     const clicked = c.igCheckbox("GPU particles", &on);
     ui.q_particles = rectOf();
@@ -597,7 +597,7 @@ fn particlesRow(h: *rg.host.Host) void {
             if (c.igSmallButton("Add to graph##particles")) addToGraph(h, .particles);
             ui.q_particles_add = rectOf();
         }
-    } else if (clicked) quality_api.setParticles(h, on) catch qualityError(h);
+    } else if (clicked) quality_api.setStage(h, .particles, on) catch qualityError(h);
 }
 
 const plan_min_scale = rg.plan.min_render_scale;

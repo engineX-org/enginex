@@ -54,7 +54,6 @@
                     .sun_size_deg = 0,
                     .ambient = .off,
                     .reflections = false,
-                    .glow = true,
                 },
             },
         },
