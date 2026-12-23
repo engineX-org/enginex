@@ -1,0 +1,28 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 4,
+            .name = "sky camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 2, 0 }, .rot_deg = .{ 20, 0, 0 } },
+                .Camera3D = .{ .fov_deg = 15, .far = 160, .priority = 3 },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "environment",
+            .components = .{
+                .Environment = .{},
+            },
+        },
+        .{
+            .id = 6,
+            .name = "sun",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot_deg = .{ -20, 180, -180 } },
+                .DirectionalLight3D = .{ .color = .{ 1, 0.93139815, 0.8316242 }, .intensity = 3.6, .cast_shadows = false },
+            },
+        },
+    },
+}

@@ -12,7 +12,7 @@ const context_mod = @import("editor/context.zig");
 pub fn options(comptime R: type, comptime G: type, r: *R) editor.Options {
     const o: editor.Options = .{
         .host = if (comptime @hasDecl(G, "editorWorld")) host_mod.Host.from(G, &r.game) else host(R, G, r),
-        .scene_path = r.opts.scene orelse "",
+        .scene_path = if (r.opts.scene != null) r.sceneFile() else "",
         .new_entity_components = r.opts.editor.new_entity_components,
         .grid = r.opts.editor.grid,
         .world_layer = r.opts.editor.world_layer,

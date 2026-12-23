@@ -19,8 +19,6 @@
 //!   zig build hero3d -- --occlusion-wall=40 --occlusion-culling   (a wall in front of a field of props to time it)
 //!   zig build hero3d -- --aa-check                       (window: MSAA and FXAA soften the edges of a block)
 //!   zig build hero3d -- --env-check                      (window: the sky, its ambient light and its reflections)
-//!   zig build hero3d -- --sky-check                      (window: colours are sRGB as written, the renderer lights with their linear value)
-//!   zig build hero3d -- --sky-shape-check                (the sun disc has a gradient at the default exposure, and the sky does not pinch at the zenith)
 //!   zig build hero3d -- --material-check                 (window: materials on the builtin meshes)
 //!   zig build hero3d -- --editor --editor-aa-check [--editor-aa-focus=Game]   (window: the panel preview follows the FXAA switch)
 //!   zig build hero3d -- --headless --anim-check          (a door tween and a light timeline: events on their ticks, the same numbers with 0 and all workers)
@@ -110,9 +108,6 @@ const aa_check = @import("aa_check.zig");
 const env_check = @import("env_check.zig");
 const material_check = @import("material_check.zig");
 const roughness_check = @import("roughness_check.zig");
-const sky_check = @import("sky_check.zig");
-const sky_shape_check = @import("sky_shape_check.zig");
-const fogstart_check = @import("fogstart_check.zig");
 const shadow_bias_check = @import("shadow_bias_check.zig");
 const fx_check = @import("fx_check.zig");
 const taa_check = @import("taa_check.zig");
@@ -206,12 +201,7 @@ var aa_checker: ?aa_check.Check = null;
 var env_checker: ?env_check.Check = null;
 var material_checker: ?material_check.Check = null;
 var roughness_checker: ?roughness_check.Check = null;
-var sky_checker: ?sky_check.Check = null;
-var sky_shape_checker: ?sky_shape_check.Check = null;
-var fogstart_checker: ?fogstart_check.Check = null;
 var shadow_bias_checker: ?shadow_bias_check.Check = null;
-/// `--sky-check` loads hero3d_sky.zon, which copies the HDR target to the window.
-var sky_graph = false;
 var fx_checker: ?fx_check.Check = null;
 var run_frames: u32 = 0;
 /// `--msaa` and `--fxaa` / `--no-fxaa`, applied to the render graph once it is running.
@@ -342,7 +332,7 @@ fn tickGame(dt: f32) void {
     if (ap) |*a| {
         a.step(sim);
         if (opt_spin) sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.yaw += dt * 0.35;
-    } else if (point_check == null and aa_checker == null and env_checker == null and material_checker == null and roughness_checker == null and sky_checker == null and sky_shape_checker == null and fogstart_checker == null and shadow_bias_checker == null and fx_checker == null and volfog_checker == null and ssr_checker == null and ssr_turn_checker == null and ssil_checker == null and ssao_checker == null and sdfgi_checker == null and shadow_checker == null and streaming_checker == null and particles_checker == null and trails_checker == null) readControls();
+    } else if (point_check == null and aa_checker == null and env_checker == null and material_checker == null and roughness_checker == null and shadow_bias_checker == null and fx_checker == null and volfog_checker == null and ssr_checker == null and ssr_turn_checker == null and ssil_checker == null and ssao_checker == null and sdfgi_checker == null and shadow_checker == null and streaming_checker == null and particles_checker == null and trails_checker == null) readControls();
     if (streaming_demo and streaming_checker == null) if (game.byName(&sim.world, "focus")) |ent| {
         sim.world.get(tr.Transform3D, ent).?.pos = Vec3.v(0, 1.6, streaming_check.demoFocusZ(tick_count));
     };
@@ -418,9 +408,6 @@ fn renderGame(alpha: f32) void {
     if (env_checker) |*ec| if (ec.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (material_checker) |*mc| if (mc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (roughness_checker) |*rc| if (rc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
-    if (sky_checker) |*kc| if (kc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
-    if (sky_shape_checker) |*kc| if (kc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
-    if (fogstart_checker) |*fc| if (fc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (shadow_bias_checker) |*hc| if (hc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (fx_checker) |*fc| if (fc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (taa_checker) |*tc| if (tc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
@@ -1116,7 +1103,6 @@ const Graphs = struct {
     exposure: bool = false,
     dof: bool = false,
     glow: bool = false,
-    sky: bool = false,
     sdfgi: bool = false,
     ssil: bool = false,
     ssr: bool = false,
@@ -1137,7 +1123,6 @@ fn graphsOf(f: Game.Flags) Graphs {
     g.exposure = (wantExposure(f) and !f.exposure_no_stage) or (f.exposure_check and !f.exposure_ref);
     g.dof = (wantDof(f) and !f.dof_no_stage) or (f.dof_check and !f.dof_ref);
     g.glow = (wantGlow(f) and !f.glow_no_stage) or (f.glow_check and !f.glow_ref);
-    g.sky = f.sky_check or f.fogstart_check;
     g.sdfgi = (wantSdfgi(f) and !f.sdfgi_no_stage) or (f.sdfgi_check and !f.sdfgi_ref);
     g.ssil = (wantSsil(f) and !f.ssil_no_stage) or (f.ssil_check and !f.ssil_ref);
     g.ssr = (wantSsr(f) and !f.ssr_no_stage) or (f.ssr_check and !f.ssr_ref) or f.ssr_turn_check;
@@ -1155,7 +1140,6 @@ fn graphFile(f: Game.Flags) []const u8 {
     if (g.exposure) return "hero3d_exposure.zon";
     if (g.dof) return "hero3d_dof.zon";
     if (g.glow) return "hero3d_glow.zon";
-    if (g.sky) return "hero3d_sky.zon";
     if (g.sdfgi) return "hero3d_sdfgi.zon";
     if (g.ssil) return "hero3d_ssil.zon";
     if (g.ssr) return "hero3d_ssr.zon";
@@ -1346,9 +1330,6 @@ const Game = struct {
         env_check: bool = false,
         roughness_check: bool = false,
         material_check: bool = false,
-        sky_check: bool = false,
-        sky_shape_check: bool = false,
-        fogstart_check: bool = false,
         shadow_bias_check: bool = false,
         sun_atlas: u32 = 4096,
         fx_check: bool = false,
@@ -1420,7 +1401,7 @@ const Game = struct {
     }
 
     pub fn wantsShots(f: Flags) bool {
-        return f.shot != null or f.point_shadow_check or f.shadow_check or f.occlusion_check or f.lod_check or f.debugdraw_check or f.skin256_check or f.influence8_check or f.morph_check or f.distance_check or f.particles_check or f.particles_ref or f.particles_repeat or f.trails_check or f.trails_ref or f.trails_repeat or f.streaming_check or f.streaming_ref or f.aa_check or f.env_check or f.material_check or f.roughness_check or f.sky_check or f.sky_shape_check or f.fogstart_check or f.shadow_bias_check or f.fx_check or f.taa_check or f.taa_sharpen_check or f.taa_motion_check or f.glow_check or f.glow_ref or f.dof_check or f.dof_ref or f.decal_check or f.exposure_check or f.exposure_ref or f.fsr2_check or f.smaa_check or f.smaa_ref or f.quality_check or f.volfog_check or f.volfog_ref or f.ssr_check or f.ssr_turn_check or f.ssr_ref or f.ssil_check or f.ssil_ref or f.sdfgi_check or f.sdfgi_ref;
+        return f.shot != null or f.point_shadow_check or f.shadow_check or f.occlusion_check or f.lod_check or f.debugdraw_check or f.skin256_check or f.influence8_check or f.morph_check or f.distance_check or f.particles_check or f.particles_ref or f.particles_repeat or f.trails_check or f.trails_ref or f.trails_repeat or f.streaming_check or f.streaming_ref or f.aa_check or f.env_check or f.material_check or f.roughness_check or f.shadow_bias_check or f.fx_check or f.taa_check or f.taa_sharpen_check or f.taa_motion_check or f.glow_check or f.glow_ref or f.dof_check or f.dof_ref or f.decal_check or f.exposure_check or f.exposure_ref or f.fsr2_check or f.smaa_check or f.smaa_ref or f.quality_check or f.volfog_check or f.volfog_ref or f.ssr_check or f.ssr_turn_check or f.ssr_ref or f.ssil_check or f.ssil_ref or f.sdfgi_check or f.sdfgi_ref;
     }
 
     pub fn graphName(_: *e.app.Ctx, f: Flags) []const u8 {
@@ -1531,21 +1512,6 @@ const Game = struct {
             needWindow(headless, "material-check");
             material_checker = .{};
             scene_override = material_check.scene_text;
-        }
-        if (f.sky_check) {
-            needWindow(headless, "sky-check");
-            sky_checker = .{};
-            scene_override = sky_check.scene_text;
-        }
-        if (f.sky_shape_check) {
-            needWindow(headless, "sky-shape-check");
-            sky_shape_checker = .{};
-            scene_override = sky_shape_check.scene_text;
-        }
-        if (f.fogstart_check) {
-            needWindow(headless, "fogstart-check");
-            fogstart_checker = .{};
-            scene_override = fogstart_check.scene_text;
         }
         if (f.shadow_bias_check) {
             needWindow(headless, "shadow-bias-check");
@@ -1836,7 +1802,6 @@ const Game = struct {
         exposure_graph = gr.exposure;
         dof_graph = gr.dof;
         glow_graph = gr.glow;
-        sky_graph = gr.sky;
         sdfgi_graph = gr.sdfgi;
         ssil_graph = gr.ssil;
         ssr_graph = gr.ssr;

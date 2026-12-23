@@ -3,6 +3,7 @@
 const std = @import("std");
 const game_build = @import("build_game.zig");
 const hero3d_pins = @import("examples/hero3d/pins.zig");
+const checks3d_manifest = @import("checks/3d/manifest.zig");
 
 pub const Profile = game_build.Profile;
 pub const GameOptions = game_build.GameOptions;
@@ -21,6 +22,7 @@ const Example = struct {
     profile: Profile,
     assets: bool = true,
     assets_dir: ?[]const u8 = null,
+    root: ?[]const u8 = null,
     sheets: []const game_build.SheetSource = &.{},
 };
 
@@ -35,6 +37,7 @@ const examples = struct {
     const steering2d: Example = .{ .name = "steering2d", .dir = "steering2d", .profile = .@"2d", .assets = false };
     const nav2d: Example = .{ .name = "nav2d", .dir = "nav2d", .profile = .@"2d" };
     const hero3d: Example = .{ .name = "hero3d", .dir = "hero3d", .profile = .@"3d" };
+    const checks3d: Example = .{ .name = "checks3d", .dir = "checks3d", .root = "checks/3d", .assets_dir = "examples/hero3d/assets", .profile = .@"3d" };
     const anim3d: Example = .{ .name = "anim3d", .dir = "anim3d", .profile = .@"3d" };
     const physics3d: Example = .{ .name = "physics3d", .dir = "physics3d", .profile = .@"3d", .assets = false };
     const split_demo: Example = .{ .name = "split-demo", .dir = "split_demo", .profile = .@"2d", .assets = false };
@@ -81,12 +84,12 @@ fn addExample(b: *std.Build, ex: Example, target: std.Build.ResolvedTarget, opti
 }) Game {
     return game_build.addGame(b, b, .{
         .name = over.name orelse ex.name,
-        .root_source_file = b.path(b.fmt("examples/{s}/main.zig", .{ex.dir})),
+        .root_source_file = b.path(b.fmt("{s}/main.zig", .{ex.root orelse b.fmt("examples/{s}", .{ex.dir})})),
         .target = target,
         .optimize = optimize,
         .profile = ex.profile,
         .assets = if (ex.assets) b.path(ex.assets_dir orelse b.fmt("examples/{s}/assets", .{ex.dir})) else null,
-        .project_dir = b.path(b.fmt("examples/{s}", .{ex.dir})),
+        .project_dir = b.path(ex.root orelse b.fmt("examples/{s}", .{ex.dir})),
         .standard_steps = false,
         .profiler = over.profiler,
         .shipping = over.shipping,
@@ -235,17 +238,17 @@ pub fn build(b: *std.Build) !void {
         // compiles sokol's Vulkan C for Windows.
         if (flags.vulkan and t.result.os.tag == .windows) continue;
         const linux = t.result.os.tag == .linux;
-        const checked = [_]Example{ examples.courier, examples.boids, examples.steering2d, examples.nav2d, examples.hero3d, examples.anim3d, examples.physics3d, examples.lights2d, examples.mesh2d, examples.culling2d, examples.particles2d, examples.sprite2d, examples.skel2d };
+        const checked = [_]Example{ examples.courier, examples.boids, examples.steering2d, examples.nav2d, examples.hero3d, examples.checks3d, examples.anim3d, examples.physics3d, examples.lights2d, examples.mesh2d, examples.culling2d, examples.particles2d, examples.sprite2d, examples.skel2d };
         for (checked) |ex| {
             const name = b.fmt("{s}_{s}", .{ ex.name, triple });
             const opts: game_build.GameOptions = .{
                 .name = name,
-                .root_source_file = b.path(b.fmt("examples/{s}/main.zig", .{ex.dir})),
+                .root_source_file = b.path(b.fmt("{s}/main.zig", .{ex.root orelse b.fmt("examples/{s}", .{ex.dir})})),
                 .target = t,
                 .optimize = optimize,
                 .profile = ex.profile,
                 .standard_steps = false,
-                .project_dir = b.path(b.fmt("examples/{s}", .{ex.dir})),
+                .project_dir = b.path(ex.root orelse b.fmt("examples/{s}", .{ex.dir})),
                 .sheets = ex.sheets,
             };
             if (linux) {
@@ -840,6 +843,48 @@ pub fn build(b: *std.Build) !void {
         hero3d_nav_bake.dependOn(&r.step);
     }
 
+    const checks3d = addExample(b, examples.checks3d, target, optimize, .{});
+    b.installArtifact(checks3d.exe);
+    b.step("checks3d", "Run one rendered 3D check: zig build checks3d -- --check=<name> (window and GPU)").dependOn(checks3d.run_step);
+    const test_checks3d = b.step("test-checks3d", "Every rendered check of checks/3d (window and GPU)");
+    const test_checks3d_editor = b.step("test-checks3d-editor", "The editor checks of checks/3d (window and GPU)");
+    for (checks3d_manifest.checks) |c| {
+        const step = b.step(b.fmt("test-checks3d-{s}", .{c.name}), c.about);
+        const r = b.addRunArtifact(checks3d.exe);
+        r.setCwd(b.path("."));
+        r.addArg(b.fmt("--check={s}", .{c.name}));
+        r.addArg(if (c.kind == .editor) "--editor" else "--lockstep");
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        step.dependOn(&r.step);
+        (if (c.kind == .editor) test_checks3d_editor else test_checks3d).dependOn(&r.step);
+    }
+    const opt_check = b.option([]const u8, "check", "The checks3d entry that bench-checks3d runs");
+    const bench_checks3d = b.step("bench-checks3d", "Benchmark one checks3d entry: -Dcheck=<name>, an entry of checks/3d/manifest.zig with .bench = true");
+    var bench_found = false;
+    for (checks3d_manifest.checks) |c| {
+        if (!c.bench or opt_check == null or !std.mem.eql(u8, c.name, opt_check.?)) continue;
+        const r = b.addRunArtifact(checks3d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ b.fmt("--check={s}", .{c.name}), b.fmt("--bench=zig-out/bench/{s}.json", .{c.name}) });
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        bench_checks3d.dependOn(&r.step);
+        bench_found = true;
+    }
+    if (!bench_found) bench_checks3d.dependOn(&b.addFail(if (opt_check) |name| b.fmt("checks/3d/manifest.zig has no bench entry named {s}", .{name}) else "pass -Dcheck=<name>").step);
+    const checks3d_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("checks/3d/test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "enginex", .module = checks3d.engine }},
+    }) });
+    const checks3d_tests_run = b.addRunArtifact(checks3d_tests);
+    checks3d_tests_run.setCwd(b.path("."));
+    test_step.dependOn(&checks3d_tests_run.step);
+    b.step("test-checks3d-scenes", "Every checks3d scene loads and is in canonical form").dependOn(&checks3d_tests_run.step);
+
     // anim3d (examples/anim3d): a rigged character driven by an animation graph.
     //   zig build anim3d -- [--shot=/abs/file.png] [--shot-tick=<n>] [--demo] [--editor]
     const anim3d = addExample(b, examples.anim3d, target, optimize, .{});
@@ -886,7 +931,7 @@ pub fn build(b: *std.Build) !void {
     }
 
     const test_flags = b.step("test-flags", "Every example rejects an unknown flag with exit code 2");
-    for ([_]*std.Build.Step.Compile{ split_demo.exe, lights2d.exe, mesh2d.exe, sprite2d.exe, culling2d.exe, particles2d.exe, boids.exe, steer_demo.exe, nav2d_demo.exe, skel2d.exe, hero3d.exe, anim3d.exe }) |example_exe| {
+    for ([_]*std.Build.Step.Compile{ split_demo.exe, lights2d.exe, mesh2d.exe, sprite2d.exe, culling2d.exe, particles2d.exe, boids.exe, steer_demo.exe, nav2d_demo.exe, skel2d.exe, hero3d.exe, checks3d.exe, anim3d.exe }) |example_exe| {
         const r = b.addRunArtifact(example_exe);
         r.setCwd(b.path("."));
         r.addArgs(&.{ "--headless", "--no-such-flag" });
@@ -1083,40 +1128,6 @@ pub fn build(b: *std.Build) !void {
         r.has_side_effects = true;
         r.expectExitCode(0);
         test_hero3d_roughness.dependOn(&r.step);
-    }
-
-    // Needs a window and a GPU: a colour is sRGB as written and the renderer lights with its linear value: a white
-    // floor under a uniform sky or a light has the radiance of the converted colour, read from the HDR target.
-    const test_hero3d_sky = b.step("test-hero3d-sky", "Rendered check of the colour model: sRGB colours, linear lighting (window and GPU)");
-    {
-        const r = b.addRunArtifact(hero3d.exe);
-        r.setCwd(b.path("."));
-        r.addArgs(&.{ "--sky-check", "--lockstep" });
-        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
-        r.has_side_effects = true;
-        r.expectExitCode(0);
-        test_hero3d_sky.dependOn(&r.step);
-    }
-
-    const test_hero3d_skyshape = b.step("test-hero3d-skyshape", "Rendered check of the sun disc and the zenith of the sky (GPU)");
-    {
-        const r = b.addRunArtifact(hero3d.exe);
-        r.setCwd(b.path("."));
-        r.addArgs(&.{ "--sky-shape-check", "--lockstep" });
-        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
-        r.has_side_effects = true;
-        r.expectExitCode(0);
-        test_hero3d_skyshape.dependOn(&r.step);
-    }
-    const test_hero3d_fogstart = b.step("test-hero3d-fogstart", "Rendered check of the height of the fog density (window and GPU)");
-    {
-        const r = b.addRunArtifact(hero3d.exe);
-        r.setCwd(b.path("."));
-        r.addArgs(&.{ "--fogstart-check", "--lockstep" });
-        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
-        r.has_side_effects = true;
-        r.expectExitCode(0);
-        test_hero3d_fogstart.dependOn(&r.step);
     }
 
     // Needs a window and a GPU: ambient occlusion darkens the foot of a wall and not open floor, and

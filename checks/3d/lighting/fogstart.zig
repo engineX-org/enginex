@@ -1,20 +1,19 @@
-//! Rendered check of the height of the fog density (`--fogstart-check`, needs a window and a GPU). Fog with a start
+//! Rendered check of the height of the fog density (`checks3d --check=fogstart`, needs a window and a GPU). Fog with a start
 //! distance takes its height density where the fogged part of the ray begins, `start` metres along it. Like
-//! `--sky-check` the shot holds linear radiance, `checks/fogstart.scene` is a flat wall seen face on 100 m from a camera
+//! `checks3d --check=sky` the shot holds linear radiance, `scenes/fogstart.scene` is a flat wall seen face on 100 m from a camera
 //! at the fog's reference height, and the fog colour is black, so the radiance with the fog over the radiance without
 //! it is `1 - amount`. The amount at the middle of the picture must match the optical depth integrated here from the
 //! formula, within 2 %, for a ray 30 degrees up and one 30 degrees down, on the wall and on the sky behind it.
 const std = @import("std");
 const e = @import("enginex");
-const game = @import("game.zig");
+const common = @import("../common.zig");
 
+const ecs = e.ecs;
 const gfx = e.gfx;
 const render3d = e.render3d;
 const m3 = e.math3d;
 const Vec3 = m3.Vec3;
 const Color = e.math.Color;
-
-pub const scene_text: [:0]const u8 = @embedFile("checks/fogstart.scene");
 
 const dir = "zig-out/";
 const tolerance = 0.02;
@@ -47,31 +46,31 @@ pub const Check = struct {
     t0: u32 = 0,
     failed: bool = false,
 
-    pub fn step(self: *Check, sim: *game.Sim, frames: u32, tick_count: u32) ?u8 {
+    pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
         if (tick_count < 40 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         const n = frames - self.t0;
         const phase = n / 12;
-        if (n % 12 == 0) self.setup(sim, phase);
+        if (n % 12 == 0) self.setup(world, phase);
         if (n % 12 == 10 and phase < 10) gfx.requestScreenshot(path(@fromBackingInt(@intCast(phase))));
         if (n == 12 * 10 + 4) return self.evaluate();
         return null;
     }
 
-    fn setup(_: *Check, sim: *game.Sim, phase: u32) void {
+    fn setup(_: *Check, world: *ecs.World, phase: u32) void {
         const up = phase == 0 or phase == 1 or phase == 4 or phase == 5 or phase == 8;
         const dir_y: f32 = if (up) slope else -slope;
         const fwd = Vec3.v(0, dir_y, -@sqrt(1 - dir_y * dir_y));
         const on_wall = phase < 4 or phase >= 8;
-        const cam = game.byName(&sim.world, "top camera") orelse return;
-        const ct = sim.world.get(e.transform.Transform3D, cam).?;
+        const cam = common.byName(world, "top camera") orelse return;
+        const ct = world.get(e.transform.Transform3D, cam).?;
         ct.pos = Vec3.zero;
         ct.rot = m3.Quat.lookRotation(fwd, Vec3.up);
-        const wall = game.byName(&sim.world, "wall") orelse return;
-        const wt = sim.world.get(e.transform.Transform3D, wall).?;
+        const wall = common.byName(world, "wall") orelse return;
+        const wt = world.get(e.transform.Transform3D, wall).?;
         wt.pos = if (on_wall) Vec3.v(fwd.x * 100, fwd.y * 100, fwd.z * 100) else Vec3.v(0, -5000, 0);
         wt.rot = ct.rot;
-        const env = sim.world.get(render3d.Environment, game.byName(&sim.world, "environment") orelse return) orelse return;
+        const env = world.get(render3d.Environment, common.byName(world, "environment") orelse return) orelse return;
         const fog_on = phase == 1 or phase == 3 or phase == 5 or phase == 7 or phase >= 8;
         env.fog = fog_on;
         env.fog_color = Color.black;
@@ -85,7 +84,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
+        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -94,7 +93,7 @@ pub const Check = struct {
         self.compare("wall, ray down", .wall_down_base, .wall_down_fog, -slope, wall_dist);
         self.compare("sky, ray up", .sky_up_base, .sky_up_fog, slope, far);
         self.compare("sky, ray down", .sky_down_base, .sky_down_fog, -slope, far);
-        if (!self.failed) std.debug.print("hero3d: fogstart check ok\n", .{});
+        if (!self.failed) std.debug.print("checks3d: fogstart check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 
@@ -108,7 +107,7 @@ pub const Check = struct {
         const depth = densityFor(dir_y) * integral(dir_y, fog_start, dist);
         const want = 1 - @exp(-depth);
         const got = 1 - seen / clear;
-        std.debug.print("hero3d: fogstart check: {s}: fog amount {d:.4}, wanted {d:.4} (radiance {d:.3} -> {d:.3})\n", .{ what, got, want, clear, seen });
+        std.debug.print("checks3d: fogstart check: {s}: fog amount {d:.4}, wanted {d:.4} (radiance {d:.3} -> {d:.3})\n", .{ what, got, want, clear, seen });
         if (@abs(got / want - 1) > tolerance) self.fail("{s}: fog amount {d:.4}, wanted {d:.4} within {d:.0} %", .{ what, got, want, tolerance * 100 });
     }
 

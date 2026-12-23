@@ -1,0 +1,147 @@
+//! checks3d: the engine's rendered 3D checks, one program. `zig build test-checks3d-<name>` runs one check;
+//! the list is `manifest.zig`.
+//!
+//!   zig build checks3d -- --check=<name> [--lockstep] [--offscreen]
+const std = @import("std");
+const e = @import("enginex");
+const manifest = @import("manifest.zig");
+const modules = @import("modules.zig");
+
+const ecs = e.ecs;
+const render3d = e.render3d;
+
+const checks = manifest.checks;
+
+fn Module(comptime i: usize) type {
+    return @field(modules, checks[i].name);
+}
+
+const storage_size = blk: {
+    var n: usize = 0;
+    for (0..checks.len) |i| n = @max(n, @sizeOf(Module(i).Check));
+    break :blk n;
+};
+
+const storage_align = blk: {
+    var n: usize = 1;
+    for (0..checks.len) |i| n = @max(n, @alignOf(Module(i).Check));
+    break :blk n;
+};
+
+var storage: [storage_size]u8 align(storage_align) = undefined;
+
+const Stepper = struct {
+    ptr: *anyopaque,
+    stepFn: *const fn (*anyopaque, *ecs.World, u32, u32) ?u8,
+};
+
+fn entry(name: []const u8) ?manifest.Check {
+    for (checks) |c| if (std.mem.eql(u8, c.name, name)) return c;
+    return null;
+}
+
+fn begin(name: []const u8) ?Stepper {
+    inline for (0..checks.len) |i| {
+        if (std.mem.eql(u8, checks[i].name, name)) {
+            const M = Module(i);
+            const c: *M.Check = @ptrCast(@alignCast(&storage));
+            c.* = .{};
+            const run = struct {
+                fn step(p: *anyopaque, world: *ecs.World, frames: u32, ticks: u32) ?u8 {
+                    const self: *M.Check = @ptrCast(@alignCast(p));
+                    return self.step(world, frames, ticks);
+                }
+            };
+            return .{ .ptr = c, .stepFn = run.step };
+        }
+    }
+    return null;
+}
+
+fn listChecks() void {
+    std.debug.print("checks3d: --check=<name>, one of:", .{});
+    for (checks) |c| std.debug.print(" {s}", .{c.name});
+    std.debug.print("\n", .{});
+}
+
+pub const Game = struct {
+    pub const Flags = struct {
+        check: ?[:0]const u8 = null,
+    };
+
+    stepper: ?Stepper,
+    ticks: u32,
+    frames: u32,
+
+    pub fn install(ctx: *e.app.Ctx) !void {
+        const w = ctx.world;
+        e.transform.install3D(w);
+        e.camera3d.install(w);
+        render3d.install(w);
+    }
+
+    pub fn init(g: *Game, _: *e.app.Ctx, f: Flags) !void {
+        g.* = .{ .stepper = if (f.check) |name| begin(name) else null, .ticks = 0, .frames = 0 };
+    }
+
+    pub fn deinit(g: *Game) void {
+        if (g.frames > 0) render3d.render.shutdown();
+    }
+
+    pub fn tool(ctx: *e.app.Ctx, f: Flags) ?u8 {
+        const name = f.check orelse {
+            if (ctx.flags.scene_fmt != null or ctx.flags.graph_fmt != null or ctx.flags.graph_check != null) return null;
+            listChecks();
+            return 2;
+        };
+        if (entry(name) == null) {
+            std.debug.print("checks3d: no check named {s}\n", .{name});
+            listChecks();
+            return 2;
+        }
+        if (ctx.mode == .headless) {
+            std.debug.print("checks3d: --check={s} needs a window or an offscreen target\n", .{name});
+            return 2;
+        }
+        return null;
+    }
+
+    pub fn wantsShots(f: Flags) bool {
+        return f.check != null;
+    }
+
+    pub fn sceneName(_: *e.app.Ctx, f: Flags) ?[]const u8 {
+        const c = entry(f.check orelse return null) orelse return null;
+        return c.scene;
+    }
+
+    pub fn graphName(_: *e.app.Ctx, f: Flags) []const u8 {
+        const c = entry(f.check orelse return options.graph) orelse return options.graph;
+        return c.graph;
+    }
+
+    pub fn tick(g: *Game, _: *e.app.Ctx, _: f32) void {
+        g.ticks += 1;
+    }
+
+    pub fn render(g: *Game, ctx: *e.app.Ctx, _: f32) void {
+        g.frames += 1;
+        if (g.stepper) |s| if (s.stepFn(s.ptr, ctx.world, g.frames, g.ticks)) |code| ctx.quit(code);
+    }
+};
+
+pub const options: e.app.Options = .{
+    .name = "checks3d",
+    .scene = checks[0].scene,
+    .graph = "checks3d.zon",
+    .audio = false,
+    .loading_frame = true,
+    .high_dpi = false,
+    .shot_scale = 1,
+};
+
+pub fn main(init: std.process.Init) void {
+    var o = options;
+    o.files = @import("game_files").files;
+    e.app.runGame(Game, init, o);
+}

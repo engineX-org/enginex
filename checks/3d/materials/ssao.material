@@ -1,0 +1,16 @@
+.{
+    .shader = "ssao",
+    .sampler = .{ .filter = .nearest },
+    .note = "Ambient occlusion: how much the visible surfaces around each pixel hide of its hemisphere. Radius is in metres, bias a fraction of the distance, fade_from and fade_to distances in metres.",
+    .params = .{
+        .{ .name = "radius", .value = .{1.0} },
+        .{ .name = "intensity", .value = .{1.75} },
+        .{ .name = "power", .value = .{1.5} },
+        .{ .name = "bias", .value = .{0.01} },
+        .{ .name = "samples", .value = .{6} },
+        .{ .name = "horizon", .value = .{0.06} },
+        .{ .name = "detail", .value = .{0.5} },
+        .{ .name = "fade_from", .value = .{50} },
+        .{ .name = "fade_to", .value = .{300} },
+    },
+}

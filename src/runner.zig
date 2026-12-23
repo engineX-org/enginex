@@ -17,6 +17,7 @@
 //!     pub fn configure(cfg: *app.Config[, flags: Flags]) void // last word on the app config
 //!     pub fn wantsShots(flags: Flags) bool                 // the run takes screenshots without `--shots`
 //!     pub fn graphName(ctx: *Ctx[, flags: Flags]) []const u8 // the render graph, when a flag picks it
+//!     pub fn sceneName(ctx: *Ctx[, flags: Flags]) ?[]const u8 // the scene, when a flag picks it; null keeps `Options.scene`
 //!     pub fn configureEditor(g: *G, o: *editor.Options[, flags: Flags]) void // scripts, tier 2 host and scene path
 //!     pub fn editorFinalize(g: *G, ctx: *Ctx, e: ecs.Entity) editor.Rebuild   // and the other `editor*`
 //!                                                                              // methods of `editor/host.zig`,
@@ -302,6 +303,14 @@ fn Runner(comptime G: type) type {
             return r.opts.scene != null;
         }
 
+        pub fn sceneFile(r: *R) []const u8 {
+            if (@hasDecl(G, "sceneName")) {
+                const name = if (@hasDecl(G, "Flags")) G.sceneName(&r.ctx, r.game_flags) else G.sceneName(&r.ctx);
+                if (name) |n| return n;
+            }
+            return r.opts.scene.?;
+        }
+
         fn setup(r: *R, gpa: std.mem.Allocator, opts: Options, mode: Mode, flags: StdFlags, game_flags: Flags, args: []const [:0]const u8) void {
             r.* = .{
                 .gpa = gpa,
@@ -373,7 +382,7 @@ fn Runner(comptime G: type) type {
                 r.diag.print("{s}: install failed: {s}", .{ r.opts.name, @errorName(err) });
                 return err;
             };
-            const name = r.opts.scene.?;
+            const name = r.sceneFile();
             r.loaded = (if (text) |t|
                 scene.loadBytes(&r.world, &r.prefabs, name, t, .{ .diag = &r.diag })
             else
@@ -667,11 +676,16 @@ pub fn Harness(comptime G: type) type {
 
         /// As `init`, with `workers` threads in the world (null: the engine default).
         pub fn initWorkers(gpa: std.mem.Allocator, opts: Options, workers: ?u32) !Self {
+            return initFlags(gpa, opts, workers, .{});
+        }
+
+        /// As `initWorkers`, with the game's own flags as if they were on the command line.
+        pub fn initFlags(gpa: std.mem.Allocator, opts: Options, workers: ?u32, game_flags: GameFlags(G)) !Self {
             var o = opts;
             o.workers = workers;
             const r = try gpa.create(R);
             errdefer gpa.destroy(r);
-            r.setup(gpa, o, .headless, .{ .headless = true }, .{}, &.{});
+            r.setup(gpa, o, .headless, .{ .headless = true }, game_flags, &.{});
             const was = gfx.headless;
             gfx.headless = true;
             errdefer gfx.headless = was;
