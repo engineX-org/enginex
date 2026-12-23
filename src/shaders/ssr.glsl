@@ -373,7 +373,7 @@ void main() {
     vec3 R = reflect(normalize(P0), Nv);
 
     // Rays that go back towards the camera can only hit what lies between, which the pixel does not show.
-    float facing = smoothstep(0.0, 0.25, -R.z);
+    float facing = 1.0 - smoothstep(0.0, 0.2, R.z);
     if (facing <= 0.0) return;
 
     float len = cam.y;

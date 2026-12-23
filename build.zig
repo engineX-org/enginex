@@ -1181,6 +1181,17 @@ pub fn build(b: *std.Build) !void {
         }
     }
 
+    const test_hero3d_ssr_turn = b.step("test-hero3d-ssr-turn", "Rendered check of reflections that travel across the screen (window and GPU)");
+    {
+        const r = b.addRunArtifact(hero3d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--ssr-turn-check", "--lockstep" });
+        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_hero3d_ssr_turn.dependOn(&r.step);
+    }
+
     // Needs a window and a GPU: with the indirect light off, or the stage off, the picture is the one of the graph
     // without the stage to the byte; a white floor takes the red of a lit wall beside it, and not beyond the radius;
     // a white wall in the shade takes the light of the lit one opposite; the picture does not grow over 120 frames; an

@@ -128,6 +128,7 @@ const smaa_check = @import("smaa_check.zig");
 const quality_check = @import("quality_check.zig");
 const volfog_check = @import("volfog_check.zig");
 const ssr_check = @import("ssr_check.zig");
+const ssr_turn_check = @import("ssr_turn_check.zig");
 const ssil_check = @import("ssil_check.zig");
 const ssao_check = @import("ssao_check.zig");
 const particles_check = @import("particles_check.zig");
@@ -242,6 +243,7 @@ var smaa_ref_checker: ?smaa_check.Reference = null;
 var quality_checker: ?quality_check.Check = null;
 var volfog_checker: ?volfog_check.Check = null;
 var ssr_checker: ?ssr_check.Check = null;
+var ssr_turn_checker: ?ssr_turn_check.Check = null;
 var ssil_checker: ?ssil_check.Check = null;
 var ssao_checker: ?ssao_check.Check = null;
 var sdfgi_checker: ?sdfgi_check.Check = null;
@@ -358,7 +360,7 @@ fn tickGame(dt: f32) void {
     if (ap) |*a| {
         a.step(sim);
         if (opt_spin) sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.yaw += dt * 0.35;
-    } else if (!selftest and point_check == null and aa_checker == null and env_checker == null and material_checker == null and roughness_checker == null and sky_checker == null and sky_shape_checker == null and fogstart_checker == null and shadow_bias_checker == null and fx_checker == null and volfog_checker == null and ssr_checker == null and ssil_checker == null and ssao_checker == null and sdfgi_checker == null and shadow_checker == null and streaming_checker == null and particles_checker == null and trails_checker == null) readControls();
+    } else if (!selftest and point_check == null and aa_checker == null and env_checker == null and material_checker == null and roughness_checker == null and sky_checker == null and sky_shape_checker == null and fogstart_checker == null and shadow_bias_checker == null and fx_checker == null and volfog_checker == null and ssr_checker == null and ssr_turn_checker == null and ssil_checker == null and ssao_checker == null and sdfgi_checker == null and shadow_checker == null and streaming_checker == null and particles_checker == null and trails_checker == null) readControls();
     if (streaming_demo and streaming_checker == null) if (game.byName(&sim.world, "focus")) |ent| {
         sim.world.get(tr.Transform3D, ent).?.pos = Vec3.v(0, 1.6, streaming_check.demoFocusZ(tick_count));
     };
@@ -454,6 +456,7 @@ fn renderGame(alpha: f32) void {
     if (quality_checker) |*qc| if (qc.step(frames, tick_count)) |code| e.app.requestQuit(code);
     if (volfog_checker) |*vc| if (vc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (ssr_checker) |*sc| if (sc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
+    if (ssr_turn_checker) |*sc| if (sc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (ssil_checker) |*sc| if (sc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (ssao_checker) |*sc| if (sc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (sdfgi_checker) |*sc| if (sc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
@@ -1269,7 +1272,7 @@ fn graphsOf(f: Game.Flags) Graphs {
     g.sky = f.sky_check or f.fogstart_check;
     g.sdfgi = (wantSdfgi(f) and !f.sdfgi_no_stage) or (f.sdfgi_check and !f.sdfgi_ref);
     g.ssil = (wantSsil(f) and !f.ssil_no_stage) or (f.ssil_check and !f.ssil_ref);
-    g.ssr = (wantSsr(f) and !f.ssr_no_stage) or (f.ssr_check and !f.ssr_ref);
+    g.ssr = (wantSsr(f) and !f.ssr_no_stage) or (f.ssr_check and !f.ssr_ref) or f.ssr_turn_check;
     g.volumetric = f.volumetric or (f.volfog_check and !f.volfog_ref);
     g.smaa = f.smaa or f.smaa_preset != null or f.smaa_threshold != null or f.no_smaa or f.smaa_check;
     g.fsr2 = !g.smaa and (f.fsr2 or f.fsr2_quality != null or f.no_fsr2 or f.fsr2_check);
@@ -1562,6 +1565,7 @@ const Game = struct {
         volfog_ref: bool = false,
         ssr_check: bool = false,
         ssr_ref: bool = false,
+        ssr_turn_check: bool = false,
         ssao_check: bool = false,
         ssil_check: bool = false,
         ssil_ref: bool = false,
@@ -1626,7 +1630,7 @@ const Game = struct {
     }
 
     pub fn wantsShots(f: Flags) bool {
-        return f.shot != null or f.point_shadow_check or f.shadow_check or f.occlusion_check or f.lod_check or f.debugdraw_check or f.skin256_check or f.influence8_check or f.morph_check or f.distance_check or f.particles_check or f.particles_ref or f.particles_repeat or f.trails_check or f.trails_ref or f.trails_repeat or f.streaming_check or f.streaming_ref or f.aa_check or f.env_check or f.material_check or f.roughness_check or f.sky_check or f.sky_shape_check or f.fogstart_check or f.shadow_bias_check or f.fx_check or f.taa_check or f.taa_sharpen_check or f.taa_motion_check or f.glow_check or f.glow_ref or f.dof_check or f.dof_ref or f.decal_check or f.exposure_check or f.exposure_ref or f.fsr2_check or f.smaa_check or f.smaa_ref or f.quality_check or f.volfog_check or f.volfog_ref or f.ssr_check or f.ssr_ref or f.ssil_check or f.ssil_ref or f.sdfgi_check or f.sdfgi_ref;
+        return f.shot != null or f.point_shadow_check or f.shadow_check or f.occlusion_check or f.lod_check or f.debugdraw_check or f.skin256_check or f.influence8_check or f.morph_check or f.distance_check or f.particles_check or f.particles_ref or f.particles_repeat or f.trails_check or f.trails_ref or f.trails_repeat or f.streaming_check or f.streaming_ref or f.aa_check or f.env_check or f.material_check or f.roughness_check or f.sky_check or f.sky_shape_check or f.fogstart_check or f.shadow_bias_check or f.fx_check or f.taa_check or f.taa_sharpen_check or f.taa_motion_check or f.glow_check or f.glow_ref or f.dof_check or f.dof_ref or f.decal_check or f.exposure_check or f.exposure_ref or f.fsr2_check or f.smaa_check or f.smaa_ref or f.quality_check or f.volfog_check or f.volfog_ref or f.ssr_check or f.ssr_turn_check or f.ssr_ref or f.ssil_check or f.ssil_ref or f.sdfgi_check or f.sdfgi_ref;
     }
 
     pub fn graphName(_: *e.app.Ctx, f: Flags) []const u8 {
@@ -1842,6 +1846,11 @@ const Game = struct {
             needWindow(headless, "ssr-check");
             ssr_checker = .{};
             scene_override = ssr_check.scene_text;
+        }
+        if (f.ssr_turn_check) {
+            needWindow(headless, "ssr-turn-check");
+            ssr_turn_checker = .{};
+            scene_override = ssr_turn_check.scene_text;
         }
         if (f.ssao_check) {
             needWindow(headless, "ssao-check");
