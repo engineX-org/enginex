@@ -276,7 +276,9 @@ void main() {
 
     // Keep the share of the last frame's value at the same place in the world.
     if (temporal.x > 0.0) {
-        vec4 pv = prev_view * vec4(wpos, 1.0);
+        float tc = (float(id.z) + 0.5) / float(D);
+        vec3 cpos = (view_inv * vec4(vec3(nx * geom.x, ny * geom.y, -1.0) * (geom.z * pow(tc, geom.w)), 1.0)).xyz;
+        vec4 pv = prev_view * vec4(cpos, 1.0);
         float pd = -pv.z;
         if (pd > 1e-3) {
             vec2 puv = vec2(pv.x / (pd * prev_geom.x), pv.y / (pd * prev_geom.y)) * 0.5 + 0.5;
