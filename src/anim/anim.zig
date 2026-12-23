@@ -50,6 +50,7 @@ const value = @import("value.zig");
 const timeline = @import("timeline.zig");
 pub const sprite_anim = @import("sprite_anim.zig");
 pub const graph = @import("graph.zig");
+pub const graph_text = @import("graph_text.zig");
 const tr = @import("../transform.zig");
 pub const curve = @import("curve.zig");
 pub const ease = @import("ease.zig");

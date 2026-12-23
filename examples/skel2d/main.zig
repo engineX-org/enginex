@@ -5,6 +5,7 @@
 //!   zig build skel2d -- [--scene=hero|still|seam|plate_rest|plate_turned|plate_ref|plate_mirror]
 //!                       [--shot=/abs/file.png] [--lockstep] [--offscreen]
 //!   zig build test-skel2d-render                 (rendered check, `--check`, runs offscreen)
+//!   zig build skel2d -- --editor                 open the hero scene in the editor (Debug builds)
 //!
 //! Keys: hold D or Right to walk, W to wave, Esc quits.
 const std = @import("std");
@@ -26,6 +27,7 @@ const Game = struct {
     };
 
     flags: Flags,
+    in_editor: bool,
 
     pub fn configure(cfg: *e.app.Config, flags: Flags) void {
         cfg.title = "skel2d";
@@ -33,8 +35,16 @@ const Game = struct {
         if (flags.check) cfg.shot_size = .{ 1600, 900 };
     }
 
-    pub fn init(g: *Game, _: *e.app.Ctx, flags: Flags) !void {
-        g.* = .{ .flags = flags };
+    pub fn init(g: *Game, ctx: *e.app.Ctx, flags: Flags) !void {
+        g.* = .{ .flags = flags, .in_editor = ctx.mode == .editor };
+        if (g.in_editor) {
+            const bytes = ctx.source.read(ctx.gpa, scenes.scene_path) orelse {
+                std.debug.print("skel2d: cannot read {s}\n", .{scenes.scene_path});
+                std.process.exit(1);
+            };
+            defer ctx.gpa.free(bytes);
+            scenes.reload(bytes);
+        }
         map.bind(.quit, &.{.{ .key = .ESCAPE }});
         map.bind(.walk, &.{ .{ .key = .D }, .{ .key = .RIGHT } });
         map.bind(.wave, &.{.{ .key = .W }});
@@ -63,13 +73,31 @@ const Game = struct {
                 return;
             }
         } else {
-            if (frame == 0) scenes.setup(g.flags.scene);
+            if (frame == 0 and !g.in_editor) scenes.setup(g.flags.scene);
             if (g.flags.shot) |p| {
                 if (frame == 60) gfx.requestScreenshot(p);
                 if (frame == 66) ctx.quit(0);
             }
         }
         scenes.record(alpha);
+    }
+
+    pub fn configureEditor(_: *Game, o: *e.editor.Options, _: Flags) void {
+        o.scene_path = scenes.scene_path;
+    }
+
+    pub fn editorWorld(_: *Game) *e.ecs.World {
+        return scenes.heroWorld();
+    }
+
+    pub fn editorScene(_: *Game) e.editor.SceneRefs {
+        return scenes.refs();
+    }
+
+    pub fn editorReload(_: *Game, bytes: []const u8) void {
+        const copy = e.fileio.alloc.dupeSentinel(u8, bytes, 0) catch @panic("oom");
+        defer e.fileio.alloc.free(copy);
+        scenes.reload(copy);
     }
 };
 

@@ -4,7 +4,9 @@
         .{ .name = "speed" },
         .{ .name = "wave" },
     },
-    .masks = .{.{ .name = "right_arm", .joints = .{"arm_r_up"} }},
+    .masks = .{
+        .{ .name = "right_arm", .joints = .{"arm_r_up"} },
+    },
     .nodes = .{
         .{ .id = 1, .pos = .{ 0, 0 }, .kind = .{ .clip = .{ .clip = "idle" } } },
         .{ .id = 2, .pos = .{ 0, 80 }, .kind = .{ .clip = .{ .clip = "walk" } } },

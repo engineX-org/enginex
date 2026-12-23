@@ -15,7 +15,7 @@
         .{ .id = 3, .pos = .{ 0, 140 }, .comment = "the clip covers 5.4 m/s", .kind = .{ .clip = .{ .clip = "Jog_Fwd_Loop", .sync = "loco" } } },
         .{ .id = 4, .pos = .{ 200, 70 }, .group = "locomotion", .kind = .{ .blend1d = .{ .param = "speed", .entries = .{
             .{ .node = 1, .at = 0 },
-            .{ .node = 2, .at = 1.0 },
+            .{ .node = 2, .at = 1 },
             .{ .node = 3, .at = 5.4 },
         } } } },
         .{ .id = 5, .pos = .{ 400, 70 }, .group = "locomotion", .kind = .{ .state = .{ .name = "ground", .motion = 4 } } },
