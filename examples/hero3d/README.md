@@ -97,7 +97,6 @@ zig build -Doptimize=ReleaseFast hero3d -- --bench=out.json --frames=600
 | `--material-check` | Window check of materials on `builtin:cube`: metal, matte, rough metal, an emissive colour and a cube without a material. |
 | `--no-roughness-limiter` | The roughness limiter off (it is on by default). `--roughness-amount=<f>` (0.25) and `--roughness-limit=<f>` (0.18) tune it. |
 | `--roughness-check` | Window check of the roughness limiter on `checks/roughness.scene`: a rippled shiny floor under a slow camera sparkles less with it on, a flat plate does not change, amount 0 changes nothing (`zig build test-hero3d-roughness`). |
-| `--sky-check` | Window check of the colour model: sRGB colours, linear lighting, and a gradient sky with a sky curve and a ground curve lighting a white floor and a white wall, read from the HDR target through `hero3d_sky.zon`. |
 | `--ssao-check` | Window check of the ambient occlusion on `checks/ssao.scene`: the occlusion view (`--debug=ao`) reads 255 where nothing occludes, a thin pole, a small box on a big one, creases and the foot of a box darken within a factor of the reference values from two camera pitches, flat surfaces stay at 1, and a slow camera move adds no flicker (`zig build test-hero3d-ssao`). |
 | `--fx-check` | Window check that ambient occlusion darkens a crease and fog tints a far block. |
 | `--aa-check` | Window check that MSAA and FXAA soften the edges of a block. |
@@ -120,7 +119,6 @@ zig build test-hero3d-shadow   # window and GPU: sun and spot light shadows in s
 zig build test-hero3d-shadow-bias # offscreen by default: shadow bias in metres, contact gaps, acne and the cascade fit in screenshots
 zig build test-hero3d-material # window and GPU: metal, matte and emissive materials on builtin cubes in screenshots
 zig build test-hero3d-roughness # window and GPU: the roughness limiter cuts the sparkle of a rippled shiny floor and leaves a flat plate alone
-zig build test-hero3d-sky      # window and GPU: a sky and lights of known sRGB colours light a white floor with their linear value, and a gradient sky lights a floor and a wall as its integral says
 zig build test-hero3d-fx       # window and GPU: ambient occlusion and fog in screenshots
 zig build test-hero3d-ssao     # window and GPU: ambient occlusion on thin occluders and creases, the debug view, a moving camera
 zig build test-hero3d-aa       # window and GPU: MSAA and FXAA in screenshots, and the editor preview

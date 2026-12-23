@@ -104,3 +104,26 @@ test "the mode is the one the run has: --offscreen on a backend that needs a win
     try @import("std").testing.expectEqual(Mode.headless, (StdFlags{ .offscreen = true, .headless = true }).mode(true));
     try @import("std").testing.expectEqual(Mode.editor, (StdFlags{ .offscreen = true, .editor = true }).mode(true));
 }
+
+test "a game whose flag picks the scene loads the one it asks for" {
+    const std = @import("std");
+    const Pick = struct {
+        pub const Flags = struct { which: ?[:0]const u8 = null };
+        pub fn sceneName(_: *Ctx, f: Flags) ?[]const u8 {
+            const which = f.which orelse return null;
+            return if (std.mem.eql(u8, which, "b")) "scenes/b.scene" else "scenes/a.scene";
+        }
+    };
+    const files = [_]@import("scene/scene.zig").EmbeddedFile{
+        .{ .path = "scenes/a.scene", .bytes = ".{ .version = 1, .entities = .{ .{ .id = 1, .name = \"one\", .components = .{} } } }" },
+        .{ .path = "scenes/b.scene", .bytes = ".{ .version = 1, .entities = .{ .{ .id = 1, .name = \"one\", .components = .{} }, .{ .id = 2, .name = \"two\", .components = .{} } } }" },
+    };
+    const opts: Options = .{ .name = "pick-test", .scene = "scenes/a.scene", .files = &files, .assets = false, .audio = false };
+    const gpa = std.testing.allocator;
+    const cases = [_]struct { which: ?[:0]const u8, entities: usize }{ .{ .which = null, .entities = 1 }, .{ .which = "a", .entities = 1 }, .{ .which = "b", .entities = 2 } };
+    for (cases) |c| {
+        var h = try Harness(Pick).initFlags(gpa, opts, 0, .{ .which = c.which });
+        defer h.deinit();
+        try std.testing.expectEqual(c.entities, h.ctx.world.entityCount());
+    }
+}

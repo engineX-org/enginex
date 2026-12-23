@@ -2,39 +2,6 @@
     .version = 1,
     .entities = .{
         .{
-            .id = 1,
-            .name = "hero",
-            .prefab = "prefabs/hero.scene",
-            .components = .{
-                .Transform3D = .{ .pos = .{ 200, 0, 200 } },
-            },
-        },
-        .{
-            .id = 2,
-            .name = "orbit camera",
-            .components = .{
-                .Transform3D = .{ .pos = .{ 0, 4, 9 } },
-                .Camera3D = .{ .fov_deg = 55, .far = 160, .priority = 1 },
-                .ThirdPersonOrbit = .{ .target = 3, .pivot_offset = .{ 0, 0, 0 }, .pitch_deg = 28.64789, .distance = 10, .collision_radius = 0.2 },
-            },
-        },
-        .{
-            .id = 3,
-            .name = "focus",
-            .components = .{
-                .Transform3D = .{ .pos = .{ 0, 0.7, 0 } },
-            },
-        },
-        .{
-            .id = 4,
-            .name = "first person camera",
-            .components = .{
-                .Transform3D = .{ .pos = .{ 0, 1.6, 3 } },
-                .Camera3D = .{ .fov_deg = 55, .far = 160, .priority = 2, .enabled = false },
-                .FirstPerson = .{ .target = 3, .eye_offset = .{ 0, 2.7, 9 } },
-            },
-        },
-        .{
             .id = 5,
             .name = "top camera",
             .components = .{
@@ -46,7 +13,7 @@
             .id = 6,
             .name = "environment",
             .components = .{
-                .Environment = .{ .zenith = "6e8bb3", .horizon = "6e8bb3", .ground = "6e8bb3", .sun_size_deg = 0, .ambient = .sky, .reflections = true },
+                .Environment = .{ .zenith = "6e8bb3", .horizon = "6e8bb3", .ground = "6e8bb3", .sun_size_deg = 0 },
             },
         },
         .{
@@ -62,7 +29,7 @@
             .name = "point",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 2, 0 } },
-                .PointLight3D = .{ .intensity = 10.0530965, .range = 100, .enabled = false, .cast_shadows = false },
+                .PointLight3D = .{ .intensity = 10.053097, .range = 100, .enabled = false, .cast_shadows = false },
             },
         },
         .{
@@ -70,7 +37,7 @@
             .name = "spot",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 2, 0 }, .rot_deg = .{ -90, 0, 0 } },
-                .SpotLight3D = .{ .intensity = 10.0530965, .range = 100, .enabled = false, .cast_shadows = false },
+                .SpotLight3D = .{ .intensity = 10.053097, .range = 100, .enabled = false, .cast_shadows = false },
             },
         },
         .{

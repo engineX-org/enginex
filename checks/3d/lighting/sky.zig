@@ -1,7 +1,7 @@
-//! Rendered check of the colour model (`--sky-check`, needs a window and a GPU). Every `Color` is sRGB
-//! as written; the renderer lights with `toLinear()` of it. `hero3d_sky.zon` copies the HDR target to
+//! Rendered check of the colour model (`checks3d --check=sky`, needs a window and a GPU). Every `Color` is sRGB
+//! as written; the renderer lights with `toLinear()` of it. `radiance.zon` copies the HDR target to
 //! the window with no tonemap and no sRGB encode, so a shot holds the radiance the shaders wrote, in
-//! 8 bits, and `checks/sky.scene` is a white matte floor (albedo 1, roughness 1, metallic 0) seen from
+//! 8 bits, and `scenes/sky.scene` is a white matte floor (albedo 1, roughness 1, metallic 0) seen from
 //! straight above.
 //!
 //! - Sky: under a sky of one colour C and nothing else, the floor's radiance is toLinear(C) in every
@@ -22,15 +22,14 @@
 //! about 1 %.
 const std = @import("std");
 const e = @import("enginex");
-const game = @import("game.zig");
+const common = @import("../common.zig");
 
+const ecs = e.ecs;
 const gfx = e.gfx;
 const render3d = e.render3d;
 const m3 = e.math3d;
 const Vec3 = m3.Vec3;
 const Color = e.math.Color;
-
-pub const scene_text: [:0]const u8 = @embedFile("checks/sky.scene");
 
 const dir = "zig-out/";
 const tolerance = 0.05;
@@ -74,38 +73,38 @@ pub const Check = struct {
     vp_wall: m3.Mat4 = m3.Mat4.identity,
 
     /// Call once per rendered frame after the frame is built. Returns the exit code when done.
-    pub fn step(self: *Check, sim: *game.Sim, frames: u32, tick_count: u32) ?u8 {
+    pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
         if (tick_count < 40 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         switch (frames - self.t0) {
             0 => {
-                setSky(sim, sky_a);
+                setSky(world, sky_a);
                 self.vp_floor = render3d.render.frame.vp;
             },
             10 => gfx.requestScreenshot(path(.sky_a)),
-            12 => setSky(sim, sky_b),
+            12 => setSky(world, sky_b),
             22 => gfx.requestScreenshot(path(.sky_b)),
             24 => {
-                setSky(sim, Color.black);
-                light(sim, "sun", true);
+                setSky(world, Color.black);
+                light(world, "sun", true);
             },
             34 => gfx.requestScreenshot(path(.sun)),
             36 => {
-                light(sim, "sun", false);
-                light(sim, "point", true);
+                light(world, "sun", false);
+                light(world, "point", true);
             },
             46 => gfx.requestScreenshot(path(.point)),
             48 => {
-                light(sim, "point", false);
-                light(sim, "spot", true);
+                light(world, "point", false);
+                light(world, "spot", true);
             },
             58 => gfx.requestScreenshot(path(.spot)),
             60 => {
-                light(sim, "spot", false);
-                setGradient(sim);
+                light(world, "spot", false);
+                setGradient(world);
             },
             70 => gfx.requestScreenshot(path(.grad_floor)),
-            72 => setWallCamera(sim),
+            72 => setWallCamera(world),
             132 => {
                 self.vp_wall = render3d.render.frame.vp;
                 gfx.requestScreenshot(path(.grad_wall));
@@ -117,7 +116,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
+        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -135,7 +134,7 @@ pub const Check = struct {
         for (lights) |l| self.compare(l.name, l.shot, .{ lin_l.r * l.k, lin_l.g * l.k, lin_l.b * l.k });
         self.compare("gradient floor", .grad_floor, gradientIrradiance(.{ 0, 1, 0 }));
         self.compareAt("gradient wall", .grad_wall, self.vp_wall, Vec3.v(0, 2, -19.9), gradientIrradiance(.{ 0, 0, 1 }));
-        if (!self.failed) std.debug.print("hero3d: sky check ok\n", .{});
+        if (!self.failed) std.debug.print("checks3d: sky check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 
@@ -151,7 +150,7 @@ pub const Check = struct {
         defer img.deinit();
         const at = pixelOf(vp, point, img);
         const got = radiance(img, at);
-        std.debug.print("hero3d: sky check: {s}: floor radiance {d:.3} {d:.3} {d:.3}, wanted {d:.3} {d:.3} {d:.3} (ratio {d:.3} {d:.3} {d:.3})\n", .{
+        std.debug.print("checks3d: sky check: {s}: floor radiance {d:.3} {d:.3} {d:.3}, wanted {d:.3} {d:.3} {d:.3} (ratio {d:.3} {d:.3} {d:.3})\n", .{
             what,             got[0],           got[1],  got[2],
             want[0],          want[1],          want[2], got[0] / want[0],
             got[1] / want[1], got[2] / want[2],
@@ -162,9 +161,9 @@ pub const Check = struct {
     }
 };
 
-fn setSky(sim: *game.Sim, col: Color) void {
-    const ent = game.byName(&sim.world, "environment") orelse return;
-    const env = sim.world.get(render3d.Environment, ent) orelse return;
+fn setSky(world: *ecs.World, col: Color) void {
+    const ent = common.byName(world, "environment") orelse return;
+    const env = world.get(render3d.Environment, ent) orelse return;
     env.zenith = col;
     env.horizon = col;
     env.ground = col;
@@ -172,28 +171,28 @@ fn setSky(sim: *game.Sim, col: Color) void {
 
 /// Turns the light `name` on or off. A lit one gets the check's colour and, for the sun, a direction that
 /// makes N.L on the floor `sun_n_l`.
-fn light(sim: *game.Sim, name: []const u8, on: bool) void {
-    const ent = game.byName(&sim.world, name) orelse return;
-    if (sim.world.get(render3d.DirectionalLight3D, ent)) |l| {
+fn light(world: *ecs.World, name: []const u8, on: bool) void {
+    const ent = common.byName(world, name) orelse return;
+    if (world.get(render3d.DirectionalLight3D, ent)) |l| {
         l.enabled = on;
         l.color = light_colour;
-        const t = sim.world.get(e.transform.Transform3D, ent).?;
+        const t = world.get(e.transform.Transform3D, ent).?;
         const shine = Vec3.v(@sqrt(1 - sun_n_l * sun_n_l), -sun_n_l, 0);
         t.rot = m3.Quat.lookRotation(shine, Vec3.up);
     }
-    if (sim.world.get(render3d.PointLight3D, ent)) |l| {
+    if (world.get(render3d.PointLight3D, ent)) |l| {
         l.enabled = on;
         l.color = light_colour;
     }
-    if (sim.world.get(render3d.SpotLight3D, ent)) |l| {
+    if (world.get(render3d.SpotLight3D, ent)) |l| {
         l.enabled = on;
         l.color = light_colour;
     }
 }
 
-fn setGradient(sim: *game.Sim) void {
-    const ent = game.byName(&sim.world, "environment") orelse return;
-    const env = sim.world.get(render3d.Environment, ent) orelse return;
+fn setGradient(world: *ecs.World) void {
+    const ent = common.byName(world, "environment") orelse return;
+    const env = world.get(render3d.Environment, ent) orelse return;
     env.zenith = grad_zenith;
     env.horizon = grad_horizon;
     env.ground = grad_ground;
@@ -204,9 +203,9 @@ fn setGradient(sim: *game.Sim) void {
 }
 
 /// Moves the top camera to face the wall from 10 m away.
-fn setWallCamera(sim: *game.Sim) void {
-    const ent = game.byName(&sim.world, "top camera") orelse return;
-    const t = sim.world.get(e.transform.Transform3D, ent) orelse return;
+fn setWallCamera(world: *ecs.World) void {
+    const ent = common.byName(world, "top camera") orelse return;
+    const t = world.get(e.transform.Transform3D, ent) orelse return;
     t.pos = Vec3.v(0, 2, -10);
     t.rot = m3.Quat.identity;
 }

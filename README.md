@@ -1796,6 +1796,9 @@ Every callback is optional. `sceneLoaded(g, ctx)` runs after the first load and 
 `.offscreen` or `.editor` (`--offscreen` on a backend that needs a window is `.play`); a game never sets `gfx.headless`. `ctx.world` keeps its address across reloads.
 A scene that does not load prints `file:line:column: error: ...` and exits 1; in the editor it goes to the
 console and the scene that was open comes back.
+A game whose own flag picks the scene declares `pub fn sceneName(ctx: *e.app.Ctx, flags: Flags) ?[]const u8`: the runner calls it
+after parsing the flags and loads that scene in place of `Options.scene`; null keeps `Options.scene`. `graphName` does the same for
+the render graph.
 
 `addGame` compiles every `.scene`, `.material`, `.zon` and `.animgraph` file under `project_dir` into the
 module `game_files`, so a new material ships with no `@embedFile` line.
@@ -3473,7 +3476,7 @@ written, and the inspector shows and saves what is stored.
 A colour of 0.5 therefore lights with 0.21. To light with a known linear value `L`, write
 `Color.fromLinear(L, L, L)` or the number array of its sRGB form. A uniform sky of colour `C` lights a
 white matte floor with `C.toLinear()`, and a sun of colour `C` and intensity `I` lights a white matte
-surface with `C.toLinear() * I * N.L / pi` (`test-hero3d-sky` measures both from the HDR target, within
+surface with `C.toLinear() * I * N.L / pi` (`test-checks3d-sky` measures both from the HDR target, within
 5 %, which leaves room for the Fresnel term the diffuse light has).
 
 ### Sky, ambient light and reflections
@@ -3507,7 +3510,7 @@ and `(1 - |y|)^(1 / ground_curve)` below it (`ground_horizon` towards `ground`).
 keeps the ground's horizon colour to a thin band, so a surface that faces sideways sees mostly the ground colour in
 its lower half. With the defaults the ground half
 uses `curve` and `horizon`. The sky you see
-and the light it casts come from the same baked image, so one gradient serves both. `test-hero3d-sky` measures a
+and the light it casts come from the same baked image, so one gradient serves both. `test-checks3d-sky` measures a
 white floor and a white wall under a gradient with both curves against the numerical integral of the gradient,
 within 5 %. The ambient light is 9 spherical harmonics coefficients, which blur a bright horizon band by a few
 per cent.
@@ -3524,7 +3527,7 @@ level replaces six per face and level, lookups use an explicit mip so the longit
 care, and a render target has no per-backend face orientation to get wrong. Texels stretch near the
 poles, so the sky pass gives the sampler the footprint of each pixel (`textureGrad`, from the derivatives of
 the view direction, 16x anisotropic): a pixel near the zenith spans many texels along the longitude and
-is averaged, so the pole shows the mean of the row and does not alias. `test-hero3d-skyshape` checks both the disc and the zenith.
+is averaged, so the pole shows the mean of the row and does not alias. `test-checks3d-skyshape` checks both the disc and the zenith.
 The sun is not in the prefiltered sky or the harmonics: the directional light supplies it.
 
 The tonemap curve is `Environment.tonemap` (see "Tonemap curves"), the camera's exposure is on `Camera3D` (see
@@ -4777,7 +4780,8 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-hero3d-debugdraw` | Debug drawing in screenshots: a line in front of a wall shows, a depth tested box behind the wall does not, the same box with the depth test off does, a 2D circle is where the 2D view puts it, and with `debug.enabled` false the picture is the one without shapes, byte for byte. Needs a window and a GPU. |
 | `test-hero3d-shadow` | The sun's cascaded shadows and a spot light's shadow in screenshots: the ground in a plank's shadow is darker with shadows on than off, a patch beside it is not. Needs a window and a GPU. |
 | `test-hero3d-shadow-bias` | Shadow bias in metres in screenshots, offscreen by default: the lit gap at the foot of a 0.3 m cube 10 m below a spot light, of a 0.5 m cube and of a 0.1 m slab under the sun at 45 degrees is under 3 cm, a grazing floor and the back of a double-sided quad have no acne, and the cascades match the sun atlas of two graphs (4096 and 2048 texels). |
-| `test-hero3d-sky` | Colours are sRGB as written: a white floor under a uniform sky, a sun, a point light and a spot light has the radiance of the colour converted to linear, read from the HDR target (the graph copies it to the window with no tonemap). Needs a window and a GPU. |
+| `test-checks3d-sky` | Colours are sRGB as written: a white floor under a uniform sky, a sun, a point light and a spot light has the radiance of the colour converted to linear, read from the HDR target (the graph copies it to the window with no tonemap). Needs a window and a GPU. |
+| `test-checks3d` | Every rendered check of `checks/3d` (`checks3d --check=<name>`; the list is `checks/3d/manifest.zig`): sky, skyshape and fogstart so far. `test-checks3d-<name>` runs one. Needs a window and a GPU. |
 | `test-hero3d-material` | Materials on `builtin:cube` mean what they say: a smooth metal cube takes the colour of the sky and none of the sun, a matte cube shows the sun, a rough metal cube is blurred, an emissive colour glows, and a cube without a material looks as it always did. Needs a window and a GPU. |
 | `test-hero3d-roughness` | The roughness limiter, on a rippled shiny metal floor seen from above with a camera that moves a millimetre a frame and no TAA: with it on, the share of floor pixels that jump 24 levels between two frames (sparkles) falls at least 10 times and the largest change of a 16 x 16 block between two frames at least 1.3 times; a flat plate of the same metal is not changed by it while the floor is; amount 0 draws what it draws off. Needs a window and a GPU. |
 | `test-hero3d-fx` | Ambient occlusion darkens the foot of a wall and not open floor, and fog moves a far block to its colour and leaves a near one, in screenshots. Needs a window and a GPU. |
