@@ -7,7 +7,7 @@
 //! while that error, projected on the screen, stays under `Settings.threshold_px` pixels.
 //!
 //! LOD is off until `settings.enabled` is set; with it off no level is generated and every mesh draws
-//! level 0, exactly as before.
+//! level 0.
 const std = @import("std");
 const model = @import("model.zig");
 

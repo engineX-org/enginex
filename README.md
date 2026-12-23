@@ -96,7 +96,7 @@ a path of the machine in them.
 
 On Linux a shipping build made with `-Dlinux-sysroot` is not native: it targets glibc 2.31 (Debian 11,
 Ubuntu 20.04), so it has the standard dynamic linker and no RUNPATH, and runs on a distribution without
-Nix. Without the option a release build is native, as before, and inside a Nix shell it gets the Nix
+Nix. Without the option a release build is native, and inside a Nix shell it gets the Nix
 loader and RUNPATH. Link the libraries of a sysroot the way `nix run .#check-linux` does: build the sysroot with `nix build .#linux-sysroot-x86_64`,
 then `PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR=<sysroot>/lib/pkgconfig:<sysroot>/share/pkgconfig zig build
 -Doptimize=ReleaseSafe -Dlinux-sysroot=<sysroot>`.
@@ -228,9 +228,6 @@ can edit them and restart. Release builds use copies embedded in the binary.
 | `-Deditor=<bool>` | Compile the scene editor and Dear ImGui. Default: true for Debug builds. |
 | `-Dprofiler=<bool>` | Compile the profiler, the F3 overlay and `--bench`. Default: true. |
 | `-Ddebug-draw=<bool>` | Compile `enginex.debug` drawing. Default: true for Debug builds. |
-| `-Ddet-math=<bool>` | `math.det` in portable Zig (true, default) or the builtins. |
-| `-Djolt-determinism=<bool>` | Build Jolt for cross-platform determinism. Default: true. |
-| `-Dentity64=<bool>` | 64-bit entity handles instead of 32-bit. |
 | `-Dchunk-kib=<n>` | ECS chunk size in KiB, a power of two from 16. Default 256. |
 | `-Dlinux-sysroot=<dir>` | Prefix with the Linux libraries, for cross-linking. |
 | `-Dart=<dir>` | Asset folder for the hero3d test steps. Default `examples/hero3d/assets`. |
@@ -400,7 +397,7 @@ today has `fullscreen` and `quad`; a mesh renderer adds its layouts there, and
 depth and cull state become more fields of the file with defaults (the file
 format and the pipeline key already come from the material). A material becomes
 an effect in the registry under its path, so `gfx.setUniform("post.danger", x)`,
-`set`, targets and inputs work as before. Pipelines are keyed by effect, blend and
+`set`, targets and inputs work on it. Pipelines are keyed by effect, blend and
 destination, built when the graph loads; a material's values are one uniform
 block per draw.
 
@@ -494,7 +491,7 @@ switch with `EffectDesc.bypass = true` and a uniform field of kind `enabled`.
 
 **Temporal antialiasing (TAA), 3D.** It has three parts, all in the graph file.
 A graph that leaves them out
-renders as before, pixel for pixel: nothing is jittered, no velocity is drawn
+renders without them: nothing is jittered, no velocity is drawn
 and no history is kept.
 
 1. A `velocity` stage (`scene3d`) draws the meshes of the camera into an
@@ -880,9 +877,8 @@ does not change until a mode is set. Passes that need a material the project doe
 | `.ssil` | The `ssil` stage, off, in front of the opaque pass, a new `ssil` target that the opaque pass reads, and a single-sample depth for the stage: the graph's own depth prepass of the ambient occlusion when it has one at the size of the scene, else a `depth_ssil` target with its own prepass (switched with the stage). It follows the render scale (see "Screen-space indirect lighting") |
 | `.sdfgi` | The `sdfgi` stage, off, in front of the opaque pass (see "SDFGI") |
 | `.glow` | The `glow` stage, off, in front of the tonemap and after the temporal pass or FSR2 and the reflections (the temporal pass goes in front of it whichever was added first), and an `hdr_glow` target the tonemap reads in place of the scene. It follows the size of what it reads and needs no compute shaders (see "Glow") |
-| `.dof` | The `dof` stage, off, after the temporal pass or FSR2 and in front of the exposure stage, the glow stage or the tonemap, an `hdr_dof` target that pass reads in place of the scene, and a single-sample depth for the stage: the graph's own depth prepass of the ambient occlusion when it has one at the size of the scene, else a `depth_dof` target with its own prepass (switched with the stage). It follows the size of what it reads and needs no compute shaders (see "Depth of field") |
+| `.dof` | The `dof` stage, off, after the temporal pass or FSR2 and in front of the exposure stage, the glow stage or the tonemap, an `hdr_dof` target that pass reads in place of the scene, and a single-sample depth for the stage: the graph's own depth prepass of the ambient occlusion when it has one at the size of the scene, else a `depth_dof` target with its own prepass (switched with the stage). It follows the size of what it reads (see "Depth of field") |
 | `.exposure` | The `exposure` stage, off, in front of the glow stage (or the tonemap) and after the temporal pass or FSR2, the reflections and the depth of field (the temporal pass goes in front of it whichever was added first), and an `hdr_exposed` target that pass reads in place of the scene. It follows the size of what it reads and needs no compute shaders (see "Exposure and auto exposure") |
-| `.dof` | The `dof` stage, off, after the temporal pass or FSR2 and in front of the glow stage or the tonemap, an `hdr_dof` target that pass reads in place of the scene, and a single-sample depth for the stage: the graph's own depth prepass of the ambient occlusion when it has one at the size of the scene, else a `depth_dof` target with its own prepass (switched with the stage). It follows the size of what it reads and needs no compute shaders (see "Depth of field") |
 | `.particles` | The `particles` stage, off, after the last mesh pass that draws into the scene colour (see "GPU particles") |
 | `.smaa`, `.fxaa` | The last pass, a present pass, becomes a fullscreen pass (same effect, inputs, settings and blend) into a new `rgba8` target of the output's size, and the new effect is the present pass reading it as `src`, with the old pass's layers (the HUD). The target starts black when the old pass blends. The other antialiasing effect's present pass is swapped the same way. The picture is the same bytes until a mode is set |
 
@@ -915,8 +911,7 @@ layout, `--graph-check=<file>` fails when it is not (`zig build test` checks
 `enginex.lights2d` lights any 2D game: point and directional lights, shadows from occluder
 polygons that soften with the size of the light, normal mapped sprites and light masks. A game
 opts in with `soft = true` on its `lights` pass. Without it the pass draws the classic lights
-(a linear falloff, hard shadows from `gfx.occluders` rects) and nothing below runs, so existing
-games draw as before. A 3D-only game has no `lights` pass and pays nothing.
+(a linear falloff, hard shadows from `gfx.occluders` rects) and nothing below runs. A 3D-only game has no `lights` pass and pays nothing.
 
 ```zig
 .{ .name = "world", .kind = .{ .canvas = .{ .layer = "world", .targets = .{ "albedo", "lit" } } } },
@@ -1199,8 +1194,8 @@ world.update(dt);
   `install` (`camera`, `sprite2d`, `lights2d`, `skel2d`, `particles2d`, `r3d`), so a game that installs a module
   needs no per-frame draw call and `render` keeps its HUD. A hook records what the world shows and writes
   nothing a tick reads: a run with every frame drawn has the same hashes as a headless one.
-- `-Dentity64=true` widens entity handles from 20+12 bits (u32) to 32+32 bits
-  (u64).
+- An entity handle is 20 bits of index and 12 of generation in a u32, so a world holds
+  1048574 entities at once.
 - Zones `ecs.*` appear in profiler reports. Call `sokol.time.setup()` first when
   no app loop does.
 
@@ -1962,7 +1957,7 @@ either key, so any scene file can be named by `.prefab` in another one: its firs
 of the instance and its other entities are nodes, with their own `.prefab` instances, `.children`
 changes and `.removed_children` inside them. Nesting has no depth limit (a cycle is an error). The
 outer scene overrides nodes by path, `.removed_children = .{ .{ 2, 2 } }` deletes a node of a nested
-instance, and `save` writes the outer scene as before (a test saves and loads a two-level nesting and
+instance, and `save` writes the outer scene back unchanged (a test saves and loads a two-level nesting and
 compares bytes). `scene.fileKind(gpa, text)` tells the two apart. Entities of an instanced scene keep
 the positions they have in their own file: only the root moves with the instance, children follow
 only through `ChildOf`.
@@ -2496,7 +2491,7 @@ tab from the editor camera.
 ### Draw distance
 
 A `MeshRenderer` can be drawn only within a range of distances from the camera, and can stop casting shadows at a
-distance. Without these fields set nothing changes: a frame is drawn as before, byte for byte.
+distance. Without these fields set a mesh is drawn and casts shadows at every distance.
 
 ```zig
 .MeshRenderer = .{
@@ -2867,12 +2862,12 @@ A crowd costs the pose, not the logic. Every animated entity steps its logic eve
 parameters, state machines, events, root motion, the state hash of `AnimGraph`). Only the pose (sampling,
 blending, the palette) is cut, by four switches in the world's `r3d.anim_lod.Settings`. Update rate, shared poses and
 skipping hidden entities are on by default; the budget is off. With all four off (`r3d.anim_lod.off`) the animation
-system takes the path it always had, so palettes and hashes are byte for byte as before. The graph and autopilot hashes
+system evaluates every animator in full every tick. The graph and autopilot hashes
 are the same either way, because the logic does not depend on the pose.
 
 ```zig
 r3d.anim_lod.of(&world).* = .{ .budget = 400 };       // the defaults and a cap of 400 evaluations a tick
-r3d.anim_lod.of(&world).* = r3d.anim_lod.off;         // the old path
+r3d.anim_lod.of(&world).* = r3d.anim_lod.off;         // full evaluation
 // r3d.anim_lod.defaults is what a world starts with, for a game that sets it before the world runs
 world.get(r3d.Animator, player).?.lod_pin = true;   // always full rate, never deferred or skipped
 world.get(r3d.Animator, boss).?.lod_bias = 2;        // keeps its full rate twice as long as the others
@@ -2895,7 +2890,7 @@ world.get(r3d.Animator, boss).?.lod_bias = 2;        // keeps its full rate twic
 The settings are a resource of the world, so an editor's world and a game's can differ. `Animator.lod_bias` and
 `Animator.lod_pin` are saved with the scene and show in the Inspector with the rest of the `Animator`; an editor
 test pins that. Nothing else of the feature is saved. Turning every switch off at run time frees the pose cache,
-clears the state of the animators and takes the old path from the next tick, with the palettes the old path makes.
+clears the state of the animators and evaluates in full from the next tick.
 The pose cache of an entity is freed when it despawns or changes model.
 
 - Rate. The size is the bounding sphere's diameter over the view's height at its distance, from the camera that
@@ -2930,10 +2925,10 @@ The pose cache of an entity is freed when it despawns or changes model.
 - Bounds. A skinned model's frustum box is the box around the skinned vertices in every pose its clips make, with the
   root locked and free, sampled 30 times a second at load (`Model.anim_bounds`: per joint, the box of the bind pose
   vertices it moves, carried by the palette), plus 10 % on each side. With `skip_hidden` on the culling box is the
-  old bind box padded by 30 % joined with that box, so it is never smaller than before; with it off the box is the old
-  one, and the draw is as before. `skip_hidden` is the only switch that needs it: the others never skip a draw. The
+  bind box padded by 30 % joined with that box, so it is never smaller than the padded bind box; with it off the box is
+  the padded bind box. `skip_hidden` is the only switch that needs it: the others never skip a draw. The
   check poses a graph with an additive layer, blends and a jump, and a crossfading animator, and holds every skinned
-  vertex inside the box. A pose source can leave any box; it is the same risk as before.
+  vertex inside the box. A pose source can leave any box.
 - Levels of detail. A skinned model takes the generated mesh levels (`r3d.lod`) like a static one: a level is another
   range of the same index buffer, so the second vertex stream and the palette are the same for every level. The
   `MSFT_lod` nodes of a file are still read for static meshes only.
@@ -3076,7 +3071,7 @@ switch off. With 50 they take 0.014 and 0.012 against 0.027 and 0.020.
 
 `zig build test-hero3d-animlod` runs a crowd of the hero with its graph
 headless. It asserts that every palette equals
-the old path's when the entities are too big to throttle or share, the
+the full evaluation's when the entities are too big to throttle or share, the
 evaluations of a tick against the rates the
 distances give, the budget and the longest wait, that shared palettes are the
 unshared ones and that two groups at
@@ -3114,7 +3109,7 @@ With 500 characters the defaults take 0.11 ms with no workers and 0.03 ms with 8
 switch off. With 50 they take 0.014 and 0.012 against 0.027 and 0.020.
 
 `zig build test-hero3d-animlod` runs a crowd of the hero with its graph headless. It asserts that every palette equals
-the old path's when the entities are too big to throttle or share, the evaluations of a tick against the rates the
+the full evaluation's when the entities are too big to throttle or share, the evaluations of a tick against the rates the
 distances give, the budget and the longest wait, that shared palettes are the unshared ones and that two groups at
 different phases do not merge, the largest joint step in a tick across rate changes and under a budget (at most 3.2
 times the full-rate series' step in the 8 ticks before, where holding the pose gives 7.7), the same graph state
@@ -3127,8 +3122,8 @@ crowd behind an occluding wall is not evaluated and shows the pose it would have
 
 A model can carry coarser versions of its meshes. The renderer draws the coarsest one whose error, projected on the
 screen, stays under a threshold, so a far prop costs a fraction of the triangles. Level of detail is off until
-`r3d.lod.settings.enabled` is set: with it off no level is made and every mesh draws level 0, so a frame is
-drawn as before, byte for byte. Set it before the first model loads (a model that loaded without it keeps level 0
+`r3d.lod.settings.enabled` is set: with it off no level is made and every mesh draws level 0.
+Set it before the first model loads (a model that loaded without it keeps level 0
 only).
 
 ```zig
@@ -3188,8 +3183,7 @@ frames where a level changes, and a camera swaying over a threshold may change t
 
 ### Occlusion culling
 
-A mesh that the meshes in front of it hide completely is left out of the draw lists. It is off by default; a frame
-built without it is the same as before, byte for byte.
+A mesh that the meshes in front of it hide completely is left out of the draw lists. It is off by default.
 
 ```zig
 r3d.settings.occlusion_culling = true;
@@ -3246,7 +3240,7 @@ Not done:
 - A Hi-Z from last frame's depth, reprojected. It needs a GPU read-back, which sokol has no call for on Vulkan, and
   it pops on a cut, so the buffer is made on the CPU from the current view instead. SSR keeps marching without a pyramid.
 - An occluder proxy: a low-poly stand-in for a detailed building. A mesh over the triangle budget is not an occluder.
-- The editor's context world is drawn as before: it neither occludes nor is culled.
+- The editor's context world neither occludes nor is culled.
 
 ### Colours
 
@@ -3304,8 +3298,8 @@ The procedural gradient has a sky half and a ground half. With `y` the height of
 elevation), the share of the near colour is `(1 - |y|)^(1 / curve)` above the horizon (`horizon` towards `zenith`)
 and `(1 - |y|)^(1 / ground_curve)` below it (`ground_horizon` towards `ground`). A small `ground_curve` such as 0.03
 keeps the ground's horizon colour to a thin band, so a surface that faces sideways sees mostly the ground colour in
-its lower half. The defaults leave the gradient as it was before the ground fields existed (the ground half
-used `curve` and `horizon`), so a scene that sets none of them renders pixel for pixel as before. The sky you see
+its lower half. With the defaults the ground half
+uses `curve` and `horizon`. The sky you see
 and the light it casts come from the same baked image, so one gradient serves both. `test-hero3d-sky` measures a
 white floor and a white wall under a gradient with both curves against the numerical integral of the gradient,
 within 5 %. The ambient light is 9 spherical harmonics coefficients, which blur a bright horizon band by a few
@@ -3335,8 +3329,7 @@ does not offer it. Not done: reflection probes placed in the scene. Screen space
 ### Ambient occlusion and fog
 
 Both are opt-in, like the sky. A graph without the ambient occlusion passes, or a scene whose
-`Environment` has `fog = false` (the default) or that has no `Environment`, renders as before, pixel
-for pixel.
+`Environment` has `fog = false` (the default) or that has no `Environment`, draws neither.
 
 **Ambient occlusion (SSAO).** Three passes and one extra target read:
 
@@ -3402,7 +3395,7 @@ number of the debug view, to step aside; FSR2 and the render scale filters still
 
 Combined with the other ambient terms: the map multiplies the ambient and image based light, the light of SDFGI too, and
 the specular ambient. With the `ssil` stage on, the diffuse ambient takes the smaller of the map and the stage's
-openness (the stage's own occlusion), as before.
+openness (the stage's own occlusion).
 
 With MSAA the depth cannot be read, so the passes read their own single-sample `depth_ao`, written
 by a second `depth_prepass` (`ssao_depth`). That is the cost: the scene's vertices are drawn once
@@ -3808,7 +3801,7 @@ image.
 Opt in per project and per camera: add a `dof` stage to the graph after the temporal pass (or after the scene, in a graph
 without one) and before the glow and the tonemap, and set `dof` on the `Camera3D` that is live. What is farther than
 `far_distance`, or nearer than `near_distance`, is then blurred, by as much as `amount` allows. A graph without the
-stage, a camera whose `dof` asks for no blur (the default) and a scene without a camera render as before, byte for byte.
+stage, a camera whose `dof` asks for no blur (the default) and a scene without a camera render with no blur.
 
 ```zig
 .{ .name = "hdr_dof", .format = .rgba16f },       // target: the scene with the blur applied
@@ -3866,7 +3859,7 @@ Opt in per project: add an `exposure` stage to the graph after the temporal pass
 one) (and after the `dof` stage, when it has one) and before the glow stage and the tonemap, and set `exposure` on the `Camera3D` that is live. The stage multiplies the
 HDR image by the camera's exposure: a fixed `multiplier`, and with `auto` a factor that follows how bright the image is, so
 that a dark room and a sunlit field both come out at about the same brightness once the eye has adapted. A graph without
-the stage, and a camera whose exposure is the default (`multiplier` 1, `auto` off), render as before, pixel for pixel.
+the stage, and a camera whose exposure is the default (`multiplier` 1, `auto` off), render with a multiplier of 1.
 
 ```zig
 .{ .name = "hdr_exposed", .format = .rgba16f },     // target: the scene times the exposure
@@ -3913,14 +3906,13 @@ the stage, and a camera whose exposure is the default (`multiplier` 1, `auto` of
 ### Tonemap curves
 
 `Environment.tonemap` selects the curve the tonemap pass applies after the exposure, saturation and vignette of its
-material, and `tonemap_white` the scene value that maps to white. A scene without an `Environment` and the default
-(`.aces_fit`) draw the curve every graph had before, pixel for pixel. The tonemap material reads the choice through the
-engine field `sys_tonemap` (a `vec4`: curve number, white point), so a material file written before the curves needs no
-change.
+material, and `tonemap_white` the scene value that maps to white. A scene without an `Environment` draws the default
+(`.aces_fit`). The tonemap material reads the choice through the
+engine field `sys_tonemap` (a `vec4`: curve number, white point).
 
 | `tonemap` | Curve | White point |
 |---|---|---|
-| `.aces_fit` | The fit of the ACES curve by Narkowicz, as before | none |
+| `.aces_fit` | The fit of the ACES curve by Narkowicz | none |
 | `.linear` | No curve, clamped at 1 | none |
 | `.reinhard` | Reinhard's extended formula `c * (1 + c / w^2) / (1 + c)` | `tonemap_white`, at least 1 (with 1 it clips like `.linear`) |
 | `.filmic` | The filmic curve of Hable (Uncharted 2), input scaled by 2, divided by its value at the white point | `tonemap_white`, at least 1 |
@@ -3935,8 +3927,7 @@ reference implementation and with an independent renderer's levels (see `test-he
 ### Decals
 
 A `Decal` entity projects a picture onto the surfaces inside its box: colour, a normal map, occlusion, roughness and
-metalness, and emission. There is nothing to add to the render graph: the lit passes apply decals as they shade. A scene
-without a decal renders as before, byte for byte.
+metalness, and emission. There is nothing to add to the render graph: the lit passes apply decals as they shade.
 
 ```zig
 _ = world.spawn(.{
@@ -4029,7 +4020,7 @@ Set it before the first update. The streamed things are the `MeshRenderer`s
 
 | Setting | Default | |
 | --- | --- | --- |
-| `enabled` | false | Off: the renderer loads models as before. |
+| `enabled` | false | Off: no model is streamed. |
 | `memory_budget_mb` | 512 | What the streamed models hold: CPU data, buffers, textures and what waits for its upload. |
 | `load_radius` | 150 | Metres. A model loads when the nearest entity is this close. |
 | `unload_radius` | 200 | Metres. A model is freed when the nearest entity is farther. The gap is the hysteresis. |
@@ -4226,12 +4217,10 @@ mean tells more:
 | on, the camera jumped 300 m into the closed box (`--sdfgi-teleport`; off in the same view: 1.64 / 1.93) | 5.51 | 5.31 | +3.9 / +3.4 |
 
 The cost does not depend on the light. About 2.1 ms of the +3.9 are the lookups that every lit pixel makes in the probes
-(8 probes with the visibility of the cells around the point, in 1 or 2 cascades), which are the whole cost of a room
-that settled in the build before this one (3.9 ms against 1.8 for the same room, measured the same way). The rest, about
-1.9 ms, is the work that used to stop: 28 rays for each probe position (16, 4, 4 and 4 for the four cascades) with their
+(8 probes with the visibility of the cells around the point, in 1 or 2 cascades). The rest, about
+1.9 ms, is 28 rays for each probe position (16, 4, 4 and 4 for the four cascades) with their
 history, the integration of the 12 288 probes, and the direct light and the bounce of a quarter of the voxels (a few
-tenths of a millisecond for the last two). That build cost about 12 ms more than a room at rest for as long as any light
-changed. On a machine that is busy with other work the GPU time of the lines without SDFGI grows (3.6 to 3.9 ms measured
+tenths of a millisecond for the last two). On a machine that is busy with other work the GPU time of the lines without SDFGI grows (3.6 to 3.9 ms measured
 while other builds ran) and the difference shrinks to about +2.0 ms, because the timer then also counts waiting.
 
 The first frame with SDFGI on voxelises and builds everything and runs the warm-up, 113 ms of GPU time here. A camera
@@ -4252,7 +4241,7 @@ its passes.
 Opt in per project: add a `particles` stage to the graph after the transparent pass, with the colour and depth of the
 mesh passes, and put `GpuParticles3D` components on entities. The stage simulates every emitter in a compute shader and
 draws the particles as camera facing quads (alpha blended or added) against the depth of the scene. A graph without the
-stage, or a scene without emitters, renders as before, byte for byte. A 2D project has neither the component nor the stage.
+stage, or a scene without emitters, draws no particles. A 2D project has neither the component nor the stage.
 
 ```zig
 .{ .name = "particles", .kind = .{ .scene3d = .{ .stage = .particles, .color = "hdr", .depth = "depth" } } },   // after the transparent pass
@@ -4466,9 +4455,7 @@ does not matter there. Games follow the same split. Steering, AI, timers, camera
 
 Do not compute one quantity with `det` on one machine and a builtin on another.
 
-`-Ddet-math=false` makes every `det` function the builtin, for a game that wants libm speed and does not need
-cross-machine determinism. The names stay the same. `det.impl` always has the portable code. `fmod`, `mod`,
-`angleDifference` and `lerpAngle` stay portable in both modes, because their result must not depend on the backend.
+`det.impl` has the portable code by width (`sin32`, `sin64`).
 
 `zig build det-bench` (use `-Doptimize=ReleaseFast`) prints ns per call against the builtins. On an Apple M-series
 laptop, f32: `sin` 2.2 (builtin 2.2), `cos` 2.4 (2.4), `tan` 2.0 (2.4), `exp` 1.9 (1.2), `log` 1.7 (1.5),
@@ -4531,7 +4518,6 @@ GPU allows). hero3d takes `--res`, `--no-vsync`, `--unthrottled`, `--msaa=1|2|4|
 clock, so screenshot runs repeat byte for byte. `--seed=N` fixes the random
 seed. Courier, hero3d and boids take both. A lockstep run ignores the keyboard,
 mouse and gamepads, so touching them does not change the frames.
-`app.Config.live_input = true` turns them back on.
 
 Screenshots of a lockstep run do not depend on the display. With `--lockstep`
 and `--shots=<dir>` (Courier) or `--shot=<file>` and the rendered checks
@@ -4555,7 +4541,7 @@ physics3d trace, the render graph file check and the benchmark report check.
 | Step | What it runs |
 |---|---|
 | `test` | Everything above. |
-| `test-ecs` | The ECS tests with both entity widths. |
+| `test-ecs` | The ECS tests alone. |
 | `test-scene` | Scene tests and Courier's scene file. |
 | `test-render` | Render graph, material and shader reflection tests. |
 | `test-3d` | Math, transforms, glTF, animation, lighting and 3D cameras. |

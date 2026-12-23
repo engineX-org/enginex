@@ -134,7 +134,7 @@ pub const Stage3D = enum {
     /// at the far plane of `depth`: put it after `opaque_pass`, with the same `color` and `depth`. It
     /// replaces the target's clear colour there. A graph with this stage also lights its meshes from
     /// the environment (ambient and reflections); a graph without it, or a scene without an
-    /// `Environment`, renders as before.
+    /// `Environment`, gets a fixed sky and ground ambient light.
     sky,
     /// Volumetric fog on a grid of cells along the view: fills a 3D volume (engine owned, nothing to
     /// name but the shadow maps in `reads`, at most one of each: sun, spot and point) with the light the

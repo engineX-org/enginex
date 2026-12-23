@@ -47,9 +47,6 @@ pub const Config = struct {
     /// wall clock is ignored, the render alpha is 1 and the profiler clock advances by one tick
     /// per frame. Two runs with the same seed and inputs draw the same images.
     lockstep: bool = false,
-    /// Whether the keyboard, mouse and gamepads reach `input`. null: yes, except in a lockstep run,
-    /// whose frames must not depend on someone touching the mouse while it runs.
-    live_input: ?bool = null,
     /// Draw every frame offscreen at this many pixels instead of into the window (`gfx.setFixedSize`),
     /// so screenshots do not depend on the display. For screenshot runs; the window shows that image scaled to fit.
     shot_size: ?[2]i32 = null,

@@ -2,52 +2,42 @@
 //! time the slot is recycled. The width is picked here and nowhere else.
 const std = @import("std");
 
-/// `wide == false`: 20-bit index and 12-bit generation in a u32.
-/// `wide == true`: 32-bit index and 32-bit generation in a u64.
-pub fn EntityType(comptime wide: bool) type {
-    return packed struct {
-        const Self = @This();
+/// A 20-bit index and a 12-bit generation in a u32.
+pub const Entity = packed struct {
+    pub const Index = u20;
+    pub const Gen = u12;
+    pub const Bits = u32;
 
-        pub const Index = if (wide) u32 else u20;
-        pub const Gen = if (wide) u32 else u12;
-        /// The integer the handle packs into.
-        pub const Bits = if (wide) u64 else u32;
+    index: Index,
+    generation: Gen,
 
-        index: Index,
-        generation: Gen,
+    /// The all-ones index is reserved for the null handle.
+    pub const max_index: Index = std.math.maxInt(Index) - 1;
+    pub const null_entity: Entity = .{ .index = std.math.maxInt(Index), .generation = 0 };
 
-        /// The all-ones index is reserved for the null handle.
-        pub const max_index: Index = std.math.maxInt(Index) - 1;
-        pub const null_entity: Self = .{ .index = std.math.maxInt(Index), .generation = 0 };
-
-        pub inline fn isNull(self: Self) bool {
-            return self.index == std.math.maxInt(Index);
-        }
-
-        pub inline fn eql(a: Self, b: Self) bool {
-            return a.toBits() == b.toBits();
-        }
-
-        pub inline fn toBits(self: Self) Bits {
-            return @bitCast(self);
-        }
-
-        pub inline fn fromBits(bits: Bits) Self {
-            return @bitCast(bits);
-        }
-    };
-}
-
-test "ecs: entity packs into the configured width" {
-    inline for (.{ false, true }) |wide| {
-        const E = EntityType(wide);
-        try std.testing.expectEqual(if (wide) @as(usize, 8) else 4, @sizeOf(E));
-        const e: E = .{ .index = 12345, .generation = 7 };
-        try std.testing.expect(E.fromBits(e.toBits()).eql(e));
-        try std.testing.expect(!e.isNull());
-        try std.testing.expect(E.null_entity.isNull());
-        try std.testing.expect(!e.eql(.{ .index = 12345, .generation = 8 }));
-        try std.testing.expect(E.max_index < std.math.maxInt(E.Index));
+    pub inline fn isNull(self: Entity) bool {
+        return self.index == std.math.maxInt(Index);
     }
-    try std.testing.expectEqual(@as(u32, 1 << 20) - 2, EntityType(false).max_index);
+
+    pub inline fn eql(a: Entity, b: Entity) bool {
+        return a.toBits() == b.toBits();
+    }
+
+    pub inline fn toBits(self: Entity) Bits {
+        return @bitCast(self);
+    }
+
+    pub inline fn fromBits(bits: Bits) Entity {
+        return @bitCast(bits);
+    }
+};
+
+test "ecs: an entity packs into 32 bits" {
+    try std.testing.expectEqual(@as(usize, 4), @sizeOf(Entity));
+    const e: Entity = .{ .index = 12345, .generation = 7 };
+    try std.testing.expect(Entity.fromBits(e.toBits()).eql(e));
+    try std.testing.expect(!e.isNull());
+    try std.testing.expect(Entity.null_entity.isNull());
+    try std.testing.expect(!e.eql(.{ .index = 12345, .generation = 8 }));
+    try std.testing.expectEqual(@as(u32, 1 << 20) - 2, Entity.max_index);
 }

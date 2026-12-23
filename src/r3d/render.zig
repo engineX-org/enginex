@@ -95,8 +95,7 @@ pub const Settings = struct {
     /// The most the squared roughness grows by, 0 to 1.
     roughness_limiter_limit: f32 = 0.18,
     /// Occlusion culling (see `occlusion.zig`): the large opaque meshes of the view are rasterised into a small depth
-    /// buffer on the CPU, and a mesh that they hide completely is not drawn. Off by default; a frame without it is
-    /// built as before, byte for byte. Shadows keep their own culling: a hidden mesh still casts.
+    /// buffer on the CPU, and a mesh that they hide completely is not drawn. Off by default. Shadows keep their own culling: a hidden mesh still casts.
     occlusion_culling: bool = false,
     /// Texels across the depth buffer; the height follows the aspect. Smaller is faster and culls less.
     occlusion_width: u32 = 256,

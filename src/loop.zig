@@ -129,7 +129,7 @@ fn initCb() callconv(.c) void {
     undoX11Scale();
     if (builtin.os.tag == .macos and !cfg.offscreen and cfg.unthrottled and !cfg.vsync) gpu_frame_driver_start(sapp.macosGetWindow());
     gfx.hot_reload = gfx.hot_reload and !cfg.lockstep;
-    input.live = cfg.live_input orelse !cfg.lockstep;
+    input.live = !cfg.lockstep;
     startup.begin("window to init_cb").endAt(run_start);
     const m_gfx = startup.begin("gfx.init");
     gfx.init(cfg.render_graph);

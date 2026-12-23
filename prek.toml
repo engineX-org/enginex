@@ -60,6 +60,22 @@ entry = "actionlint"
 files = '^\.github/workflows/.*\.ya?ml$'
 
 [[repos.hooks]]
+id = "check-example-patterns"
+name = "examples and templates use the engine's way"
+language = "system"
+entry = "lint/scripts/check-example-patterns.sh"
+files = '^(examples/.*\.zig|tools/enginex/templates/.*\.zig|lint/example-patterns\.allow|lint/scripts/check-example-patterns\.sh)$'
+pass_filenames = false
+
+[[repos.hooks]]
+id = "check-example-patterns-test"
+name = "check-example-patterns self-test"
+language = "system"
+entry = "lint/scripts/check-example-patterns-test.sh"
+files = '^lint/scripts/check-example-patterns'
+pass_filenames = false
+
+[[repos.hooks]]
 id = "check-test-reach"
 name = "every test block under src is reached"
 language = "system"

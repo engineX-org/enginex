@@ -1,5 +1,4 @@
-//! ECS tests, all through the public API. Names start with "ecs:" so the build can re-run just
-//! these with the other entity width.
+//! ECS tests, all through the public API. Names start with "ecs:" so `zig build test-ecs` runs just these.
 const std = @import("std");
 const stm = @import("sokol").time;
 const ecs = @import("ecs.zig");
@@ -664,9 +663,7 @@ test "ecs: GameObject add and destroy are deferred to the sync" {
     try std.testing.expectEqual(@as(usize, 1), w.entityCount());
 }
 
-// ---------------------------------------------------------------------------------- entity width
-
-test "ecs: configured entity width is what the world hands out" {
+test "ecs: an entity handle survives a round trip through its bits" {
     var w = try newWorld(0);
     defer w.deinit();
     const e = w.spawn(.{Counter{ .n = 5 }});

@@ -39,9 +39,8 @@ pub const EngineOptions = struct {
     project_dir: ?Build.LazyPath = null,
     /// false uses the sokol Zig bindings alone, without its C library and the system libraries.
     link: bool = true,
-    /// Overrides of `-Dprofiler`, `-Dentity64` and `-Deditor`.
+    /// Overrides of `-Dprofiler` and `-Deditor`.
     profiler: ?bool = null,
-    entity64: ?bool = null,
     editor: ?bool = null,
     smaa: ?bool = null,
     debug_draw: ?bool = null,
@@ -65,10 +64,8 @@ pub const GameOptions = struct {
     /// Adds the `run` and `test` steps and installs the executable and the assets. Turn it off
     /// when one build.zig has several games and names its own steps.
     standard_steps: bool = true,
-    install_assets: bool = true,
-    /// Overrides of `-Dprofiler`, `-Dentity64` and `-Deditor`.
+    /// Overrides of `-Dprofiler` and `-Deditor`.
     profiler: ?bool = null,
-    entity64: ?bool = null,
     editor: ?bool = null,
     /// Compile SMAA (the `smaa` present effect, presets 0 to 3). null scans the `.zon` files under
     /// `project_dir` and `assets` and compiles it when a render graph has a present pass of the
@@ -88,7 +85,6 @@ pub const GameOptions = struct {
             .assets = o.assets,
             .project_dir = o.project_dir,
             .profiler = o.profiler,
-            .entity64 = o.entity64,
             .editor = o.editor,
             .smaa = o.smaa,
             .debug_draw = o.debug_draw,
@@ -153,9 +149,9 @@ pub fn addGame(b: *Build, engine_build: *Build, o: GameOptions) Game {
 
     if (o.standard_steps) {
         b.installArtifact(exe);
-        if (o.assets) |dir| if (o.install_assets) {
+        if (o.assets) |dir| {
             b.getInstallStep().dependOn(&b.addInstallDirectory(.{ .source_dir = dir, .install_dir = .bin, .install_subdir = "assets" }).step);
-        };
+        }
         b.step("run", "Run the game; arguments after -- go to it").dependOn(&run.step);
         b.step("test", "Run the game's tests").dependOn(&test_run.step);
     }
@@ -206,13 +202,10 @@ const Backend = enum { default, vulkan };
 pub const Flags = struct {
     b: *Build,
     vulkan: bool,
-    jolt_determinism: bool,
     profiler: bool,
     editor: ?bool,
     debug_draw: ?bool,
-    entity64: bool,
     chunk_kib: u32,
-    det_math: bool,
     sysroot: bool = false,
     shdc: ?*Build.Dependency = null,
     /// Output of sokol-shdc per shader name.
@@ -235,13 +228,10 @@ pub fn readFlags(b: *Build) *Flags {
     s.* = .{
         .b = b,
         .vulkan = backend == .vulkan,
-        .jolt_determinism = b.option(bool, "jolt-determinism", "Build Jolt for cross-platform determinism: no FMA, strict floats (default true)") orelse true,
         .profiler = b.option(bool, "profiler", "Compile the profiler, F3 overlay and --bench (default true)") orelse true,
         .editor = b.option(bool, "editor", "Compile the scene editor and Dear ImGui (default: true for Debug builds)"),
         .debug_draw = b.option(bool, "debug-draw", "Compile enginex.debug drawing (default: true for Debug builds)"),
-        .entity64 = b.option(bool, "entity64", "ECS entity handles are 64-bit (32+32) instead of 32-bit (20+12)") orelse false,
         .chunk_kib = chunk_kib,
-        .det_math = b.option(bool, "det-math", "enginex.math.det computes sin, cos, exp, atan2 and friends in portable Zig, bit-identical on every target (default true); false uses the builtins and libm") orelse true,
     };
     // Cross-linking for Linux from another host: the prefix holds lib/ and include/ of the X11,
     // GL and PulseAudio packages (see flake.nix). The caller must also restrict pkg-config to it
@@ -263,7 +253,6 @@ const Config = struct {
     vulkan: bool,
     link: bool,
     profiler: bool,
-    entity64: bool,
     editor: bool,
     debug_draw: bool,
     smaa: bool,
@@ -312,7 +301,6 @@ fn configure(b: *Build, sh: *Flags, o: EngineOptions) Config {
         .vulkan = sh.vulkan,
         .link = o.link,
         .profiler = o.profiler orelse sh.profiler,
-        .entity64 = o.entity64 orelse sh.entity64,
         .editor = editor,
         .shipping = isShipping(o.optimize, editor, o.shipping),
         .debug_draw = o.debug_draw orelse sh.debug_draw orelse (o.optimize == .debug),
@@ -497,9 +485,7 @@ fn createEngineModule(b: *Build, eb: *Build, sh: *Flags, c: Config) *Build.Modul
     options.addOption(bool, "vulkan", c.vulkan);
     options.addOption(bool, "vk_native", vk_native);
     options.addOption(bool, "profile", c.profiler);
-    options.addOption(bool, "entity64", c.entity64);
     options.addOption(u32, "chunk_kib", sh.chunk_kib);
-    options.addOption(bool, "det_math", sh.det_math);
     options.addOption(bool, "editor", c.editor);
     options.addOption(bool, "debug_draw", c.debug_draw);
     options.addOption(bool, "dim3d", has3d);
@@ -582,7 +568,7 @@ fn createEngineModule(b: *Build, eb: *Build, sh: *Flags, c: Config) *Build.Modul
 fn addThreeD(b: *Build, eb: *Build, sh: *Flags, c: Config, mod: *Build.Module) void {
     const key = joltKey(c);
     const jolt = sh.jolt.get(key) orelse blk: {
-        const built = build_jolt.add(b, eb, .{ .target = c.target, .optimize = c.optimize, .cross_platform_determinism = sh.jolt_determinism });
+        const built = build_jolt.add(b, eb, .{ .target = c.target, .optimize = c.optimize });
         sh.jolt.put(eb.allocator, key, built) catch @panic("oom");
         break :blk built;
     };

@@ -20,6 +20,12 @@ The pull request carries everything the change needs:
 - **Docs.** Update the docs that the change makes wrong: `README.md`, the
   README of each example, and `CLAUDE.md` or `.claude/` when the change affects
   how agents work. No check enforces this. Review does.
+- **Examples.** A change that adds or replaces an engine feature updates the
+  reference example of that feature (the table below) and every example and
+  init template that does the same job by hand. A change that adds a new way to
+  do something removes the old way in the same pull request: the engine has no
+  users yet, so nothing is kept for compatibility. Name the examples under
+  `## Docs`, as "Examples updated: ..." or "Examples updated: none (why)".
 
 Keep unrelated changes out. A fix found while building a feature gets its own
 pull request.
@@ -33,6 +39,32 @@ are still on your feature branch, so drop them while you rebase:
 git fetch origin
 git rebase --onto origin/main refactor-branch feature-branch
 ```
+
+## Reference examples
+
+Each feature has one example that shows the current way to use it.
+
+| Feature                                                              | Reference example                     |
+| -------------------------------------------------------------------- | ------------------------------------- |
+| Game runner, flags, `game_files`, editor host                        | The 2D and 3D `enginex init` templates |
+| `Sprite2D`, `SpriteAnimator`                                         | sprite2d                              |
+| 2D lights                                                            | lights2d                              |
+| `GpuParticles2D`                                                     | particles2d                           |
+| 2D meshes, SMAA in 2D                                                | mesh2d                                |
+| 2D culling                                                           | culling2d                             |
+| 2D skeletal animation                                                | skel2d                                |
+| Box2D physics, the character mover, scene changes                    | courier                               |
+| Steering and the neighbour grid                                      | steering2d, boids                     |
+| 2D navigation                                                        | nav2d                                 |
+| 3D render stages, quality settings, 3D navigation, debug draw, particles, trails | hero3d                    |
+| Skeletal animation, animation graph, IK, retargeting, clip libraries, morph targets | anim3d                 |
+| Jolt                                                                 | physics3d                             |
+| Several outputs                                                      | split_demo                            |
+
+`lint/scripts/check-example-patterns.sh` fails on a way the engine has
+retired, in `examples/` and in the templates. When a pull request retires a way,
+it adds a rule to that script. An exception is a line in
+`lint/example-patterns.allow` with its reason.
 
 ## Pull request title
 
@@ -82,7 +114,8 @@ you considered.
 
 ## Docs
 
-The docs this pull request updates, or `None: <reason>`.
+The docs this pull request updates, or `None: <reason>`. Then one line for
+the examples: `Examples updated: <names>` or `Examples updated: none (<why>)`.
 
 ## Verification
 
@@ -131,6 +164,8 @@ person who runs it, and that person answers for the change.
 | Changes come with tests                                           | Review                                                               |
 | Rendered checks pass                                              | Review: they need a window and a GPU, so CI does not run them        |
 | Docs updated with the change                                      | Review                                                               |
+| Examples and templates use the engine's current way               | `check-example-patterns` hook in `just lint`                         |
+| An init template's `main.zig` stays within 120 lines              | `zig build test-init`                                                |
 | Every commit has `Signed-off-by` and no AI co-author              | `check-commit-trailers` hook at `commit-msg`, after `just hooks`     |
 
 ## Agents

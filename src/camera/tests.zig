@@ -1,5 +1,5 @@
 //! Tests of the camera system through its public API: components in, `world.update`, views out.
-//! Names start with "ecs:" so `zig build test` also runs them with the other entity width.
+//! Names start with "ecs:" so `zig build test-ecs` runs them too.
 const std = @import("std");
 const stm = @import("sokol").time;
 const ecs = @import("../ecs/ecs.zig");
