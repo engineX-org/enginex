@@ -179,7 +179,7 @@ examples/       example games, each with its own assets/ folder
   boids/        a flocking simulation on the ECS
   lights2d/     soft 2D lights, shadows, normal maps and masks, with their rendered check
   mesh2d/       2D meshes and the sprite trim, with their rendered check and fill bench
-  nav2d/        2D navigation on a top down map with a door, its headless check, bench and fuzz
+  nav2d/        2D navigation on a top down map with a door, its headless check, editor check, bench and fuzz
   particles2d/  2D GPU particles with their rendered check and fill bench
   physics3d/    a headless trace of Jolt bodies and characters
   skel2d/       a jointed 2D character played by an animation graph under a normal mapped light, with its rendered check
@@ -4567,6 +4567,7 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-3d` | Math, transforms, glTF, animation, lighting and 3D cameras. |
 | `test-physics3d` | The Jolt tests. |
 | `test-nav` | The navigation tests: a baked room, a path around a pillar, a place no path leads to, the agent radius, the same bytes from two bakes, a damaged file, agents with 0 and 4 workers. |
+| `test-nav2d-editor` | 2D navigation in nav2d's editor (window and GPU): Bake navigation, sent to a folder under `zig-out`, writes the bytes of the committed `nav2d.navmesh2d` and of its stamp, which are the bytes of a fresh bake of the scene. The Inspector says the mesh is up to date. A moved wall makes it say stale, a second bake clears that, and a bake after Undo writes the first bytes again. The Scene view draws the mesh and the selected agent's path, and the Game view draws neither. |
 | `test-det` | Golden tables of `math.det`. Run it on each machine. |
 | `test-sprite2d` | The built-in sprites and lights, measured in screenshots. Needs a window and a GPU. |
 | `test-editor` | The editor document and its commands, without a window. |
@@ -4915,7 +4916,8 @@ _ = world.spawn(.{ Transform2D{ .pos = start }, agent, steering.Agent{ .radius =
   run time bake is the default. To ship a file, call `nav2d.bakeWorld(&world, Layer, gpa, null)`,
   write `mesh.save(gpa)` with `nav2d.save(path, blob)`, and set `asset`. The file has a
   header with a size and a checksum, so a damaged file is `error.BadBlob` and not a crash.
-  `nav2d.rebake(&world)` bakes again at once.
+  `nav2d.rebake(&world)` bakes again at once. On a world that uses a baked file it also
+  ends the use of the file: from then on the mesh follows the colliders.
 - `NavAgent2D` has the fields and calls of `nav.NavAgent`, in pixels: `speed`,
   `stopping_distance`, `corner_reach`, `repath_distance`, `repath_ticks`, `setTarget`,
   `setTargetEntity`, `stop` and `path`. The system runs in `.update`, finds paths in
@@ -4928,7 +4930,41 @@ _ = world.spawn(.{ Transform2D{ .pos = start }, agent, steering.Agent{ .radius =
   (corners, at most 128, and a status of `found`, `partial` or `none`), `nav2d.nearestPoint`
   and `nav2d.raycast` (the point where a straight walk meets a wall, or null).
 - `nav2d.install(&world, .{ .debug_draw = true })` draws the triangles and the path of every
-  agent each tick. `nav2d.drawMesh` and `nav2d.drawAgentPath` draw them by hand.
+  agent each tick. `nav2d.drawMesh(&world, draw, style)` and
+  `nav2d.drawAgentPath(&world, draw, entity, false)` draw them by hand.
+
+### Baking and looking at the 2D mesh in the editor
+
+The 2D editor has the commands of the 3D one, and needs the same call from the game:
+`nav2d.bakeFrom(&world, Layer)` after `nav2d.install`.
+
+- Bake navigation is a button under the `NavMesh2D` component in the Inspector and an
+  item of the Edit menu. It bakes the static colliders of the edited scene with the
+  component's settings and writes the file `asset` names into the asset folder, with a
+  stamp file next to it (`level.navmesh2d.stamp`). The edited world then uses the baked
+  mesh. The console shows the triangles, the bytes and the time, or why the bake failed.
+  The scene and the undo history do not change, and a bake needs edit mode.
+- Under the component the Inspector shows the triangle count. It shows "stale" in red
+  when a static collider or a bake setting changed since the bake. The stamp holds
+  `nav2d.sourceHash(&world)` as it was at the bake: a hash of the place, turn and shape
+  of each static collider and of `agent_radius` and `arc_error`. Commit the stamp with
+  the mesh.
+- A `NavMesh2D` with a baked file is never baked again at run time, so a stale file stays
+  in use until the next bake. A `NavMesh2D` without `asset` follows the colliders at run
+  time, in the editor too, and the Inspector says so.
+- The Nav mesh checkbox of the toolbar, also in the View menu, draws the triangles in the
+  Scene view. Selecting an entity with a `NavAgent2D` draws its path with the next corner
+  marked. In edit mode that is the path from the entity to `target_entity`, or to `target`
+  when the scene sets one (`nav2d.previewPath`). While the game runs the view draws the
+  path the agent follows. Both are `enginex.debug` shapes of the Scene view, so the Game
+  view never shows them and a build without the editor has no overlay.
+
+The nav2d example keeps its level in `examples/nav2d/scenes/nav2d.scene`, and
+`zig build nav2d -- --editor` opens it. Its `NavMesh2D` names
+`examples/nav2d/assets/nav2d.navmesh2d`, which is committed with its stamp, so the game
+starts on the baked file. The door is not part of the scene. When it closes or opens the
+game calls `nav2d.rebake`. `zig build nav2d-nav-bake` writes the two files again after the
+scene changed, and `zig build test-nav2d` fails while they are not a fresh bake of the scene.
 
 Searches use arithmetic and square roots only, and each path depends on its own inputs,
 so every worker count gives the same paths. The bake puts every outline point on a grid of
@@ -4944,6 +4980,7 @@ of a wall. The bounds are the bounds of the colliders. A path has at most 128 co
 
     zig build nav2d -- --overlay
     zig build test-nav2d
+    zig build test-nav2d-editor
     zig build -Doptimize=ReleaseFast nav2d-bench
     zig build nav2d -- --fuzz=100000
 

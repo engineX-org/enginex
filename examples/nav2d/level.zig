@@ -2,6 +2,7 @@ const std = @import("std");
 const e = @import("enginex");
 
 const ecs = e.ecs;
+const scene = e.scene;
 const m = e.math;
 const Vec2 = m.Vec2;
 const Transform2D = e.physics.Transform2D;
@@ -41,54 +42,69 @@ pub const Level = struct {
 
 pub const door = wall(450, 120, 470, 160);
 
-pub const test_w: f32 = 1280;
-pub const test_h: f32 = 720;
+pub const scene_path = "scenes/nav2d.scene";
+pub const mesh_asset = "nav2d.navmesh2d";
 
-pub fn testMap(gpa: std.mem.Allocator) Level {
-    var l: Level = .{ .width = test_w, .height = test_h };
-    l.add(gpa, wall(0, 0, test_w, 20));
-    l.add(gpa, wall(0, test_h - 20, test_w, test_h));
-    l.add(gpa, wall(0, 0, 20, test_h));
-    l.add(gpa, wall(test_w - 20, 0, test_w, test_h));
-    l.add(gpa, wall(20, 290, 190, 310));
-    l.add(gpa, wall(230, 290, 600, 310));
-    l.add(gpa, wall(700, 290, 1000, 310));
-    l.add(gpa, wall(1060, 290, test_w - 20, 310));
-    l.add(gpa, wall(20, 410, 120, 430));
-    l.add(gpa, wall(150, 410, 400, 430));
-    l.add(gpa, wall(421, 410, 800, 430));
-    l.add(gpa, wall(920, 410, test_w - 20, 430));
-    l.add(gpa, wall(450, 20, 470, 120));
-    l.add(gpa, wall(450, 160, 470, 290));
-    l.add(gpa, wall(450, 430, 470, 560));
-    l.add(gpa, wall(450, 620, 470, test_h - 20));
-    l.add(gpa, circle(110, 100, 14));
-    l.add(gpa, circle(300, 200, 14));
-    l.add(gpa, capsule(150, 240, 260, 240, 10));
-    l.add(gpa, box(330, 90, 20, 12, 0.5));
-    l.add(gpa, circle(700, 150, 22));
-    l.add(gpa, capsule(560, 100, 560, 200, 12));
-    l.add(gpa, box(1000, 160, 30, 15, -0.4));
-    l.add(gpa, circle(800, 230, 10));
-    l.add(gpa, circle(850, 60, 10));
-    l.add(gpa, circle(1100, 80, 10));
-    l.add(gpa, capsule(1000, 250, 1150, 250, 8));
-    l.add(gpa, circle(350, 360, 12));
-    l.add(gpa, box(700, 350, 18, 18, 0.3));
-    l.add(gpa, capsule(950, 340, 1010, 380, 9));
-    l.add(gpa, circle(1180, 360, 16));
-    l.add(gpa, circle(230, 560, 20));
-    l.add(gpa, capsule(100, 500, 100, 640, 14));
-    l.add(gpa, box(330, 600, 40, 10, 0.7));
-    l.add(gpa, circle(600, 520, 30));
-    l.add(gpa, circle(760, 600, 18));
-    l.add(gpa, circle(900, 490, 24));
-    l.add(gpa, circle(1050, 620, 36));
-    l.add(gpa, circle(1180, 520, 14));
-    l.add(gpa, capsule(850, 560, 950, 600, 12));
-    l.add(gpa, capsule(550, 640, 640, 660, 10));
-    l.add(gpa, box(1100, 500, 35, 20, 0.8));
-    l.add(gpa, box(950, 650, 25, 25, 0.2));
+pub const Look = struct { index: u8 = 0 };
+
+const scene_types = .{ Transform2D, Body2D, Collider2D, Look } ++ nav2d.components ++ e.steering.components;
+var registry: scene.Registry = undefined;
+var registry_ready = false;
+
+pub const Loaded = struct {
+    prefabs: scene.Prefabs,
+    result: scene.LoadResult,
+
+    pub fn init(l: *Loaded, w: *ecs.World, source: scene.Source, text: ?[:0]const u8) !void {
+        if (!registry_ready) {
+            registry = scene.Registry.init(scene_types);
+            registry_ready = true;
+        }
+        l.prefabs = scene.Prefabs.init(e.fileio.alloc, &registry, source);
+        errdefer l.prefabs.deinit();
+        var diag: scene.Diag = .{};
+        l.result = (if (text) |t|
+            scene.loadBytes(w, &l.prefabs, scene_path, t, .{ .diag = &diag })
+        else
+            scene.load(w, &l.prefabs, scene_path, .{ .diag = &diag })) catch |err| {
+            std.debug.print("nav2d: cannot load the scene:\n{s}\n", .{diag.message()});
+            return err;
+        };
+    }
+
+    pub fn deinit(l: *Loaded) void {
+        l.result.deinit();
+        l.prefabs.deinit();
+    }
+};
+
+/// `nav2d.sourceHash` work on `world`.
+pub const Fresh = struct {
+    world: ecs.World,
+    loaded: Loaded,
+
+    pub fn init(f: *Fresh, source: scene.Source, text: ?[:0]const u8) !void {
+        f.world = try ecs.World.init(e.fileio.alloc, .{ .threads = 0 });
+        errdefer f.world.deinit();
+        nav2d.install(&f.world, .{});
+        nav2d.bakeFrom(&f.world, Layer);
+        try f.loaded.init(&f.world, source, text);
+    }
+
+    pub fn deinit(f: *Fresh) void {
+        f.loaded.deinit();
+        f.world.deinit();
+    }
+};
+
+pub fn fromWorld(w: *ecs.World, gpa: std.mem.Allocator) !Level {
+    var l: Level = .{ .width = 0, .height = 0 };
+    errdefer l.deinit(gpa);
+    try nav2d.geometry.collectStatic(w, Layer, gpa, &l.obstacles);
+    if (nav2d.geometry.boundsOf(l.obstacles.items)) |r| {
+        l.width = r.max.x;
+        l.height = r.max.y;
+    }
     return l;
 }
 
@@ -147,8 +163,4 @@ pub fn freePoint(l: *const Level, rng: *Rng, clearance: f32) Vec2 {
 
 pub fn spawnObstacle(w: *ecs.World, o: Obstacle) ecs.Entity {
     return w.spawn(.{ Transform2D{ .pos = o.pos, .rot = o.rot }, Body2D{ .kind = .static }, Collider2D{ .shape = o.shape, .layer = .world } });
-}
-
-pub fn spawnAll(w: *ecs.World, l: *const Level) void {
-    for (l.obstacles.items) |o| _ = spawnObstacle(w, o);
 }

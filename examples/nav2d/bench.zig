@@ -193,11 +193,14 @@ fn scenario(gpa: std.mem.Allocator, name: []const u8, l: *level.Level, n_pairs: 
     out("; paths of all pairs, 0 workers 0x{x:0>16}, 4 workers 0x{x:0>16}, again 0x{x:0>16}; same as the serial run: {}\n", .{ a0, a4, a4b, a0 == serial and a4 == serial and a4b == serial });
 }
 
-pub fn run(gpa: std.mem.Allocator) !void {
+pub fn run(gpa: std.mem.Allocator, source: e.scene.Source) !void {
     time.setup();
-    var tm = level.testMap(gpa);
+    var fresh: level.Fresh = undefined;
+    try fresh.init(source, null);
+    defer fresh.deinit();
+    var tm = try level.fromWorld(&fresh.world, gpa);
     defer tm.deinit(gpa);
-    try scenario(gpa, "test map", &tm, 1000, 300);
+    try scenario(gpa, "the scene", &tm, 1000, 300);
     var big = level.bigMap(gpa, 4096, 200, 4242);
     defer big.deinit(gpa);
     try scenario(gpa, "large generated map", &big, 1000, 40);

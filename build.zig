@@ -26,7 +26,7 @@ const examples = struct {
     const courier: Example = .{ .name = "courier", .dir = "courier", .profile = .@"2d" };
     const boids: Example = .{ .name = "boids", .dir = "boids", .profile = .@"2d" };
     const steering2d: Example = .{ .name = "steering2d", .dir = "steering2d", .profile = .@"2d", .assets = false };
-    const nav2d: Example = .{ .name = "nav2d", .dir = "nav2d", .profile = .@"2d", .assets = false };
+    const nav2d: Example = .{ .name = "nav2d", .dir = "nav2d", .profile = .@"2d" };
     const hero3d: Example = .{ .name = "hero3d", .dir = "hero3d", .profile = .both };
     const anim3d: Example = .{ .name = "anim3d", .dir = "anim3d", .profile = .@"3d" };
     const physics3d: Example = .{ .name = "physics3d", .dir = "physics3d", .profile = .@"3d", .assets = false };
@@ -552,7 +552,7 @@ pub fn build(b: *std.Build) !void {
     const nav2d_demo = addExample(b, examples.nav2d, target, optimize, .{});
     b.installArtifact(nav2d_demo.exe);
     b.step("nav2d", "Run the 2D navigation example (window)").dependOn(nav2d_demo.run_step);
-    const test_nav2d = b.step("test-nav2d", "Headless check of nav2d: every agent reaches the target around the walls with the door open, closed and cycling, 0 and 4 workers give one state");
+    const test_nav2d = b.step("test-nav2d", "Headless check of nav2d: every agent reaches the target around the walls with the door open, closed and cycling, 0 and 4 workers give one state, and the committed mesh is a fresh bake of the scene");
     var nav2d_prev: ?*std.Build.Step = null;
     const nav2d_runs = [_]struct { door: []const u8, state: []const u8 }{
         .{ .door = "open", .state = "0x6a77ad0cb9371940" },
@@ -571,12 +571,39 @@ pub fn build(b: *std.Build) !void {
             test_nav2d.dependOn(&r.step);
         }
     }
+    {
+        const r = b.addRunArtifact(nav2d_demo.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--headless", "--nav-check" });
+        r.expectExitCode(0);
+        r.has_side_effects = true;
+        test_nav2d.dependOn(&r.step);
+        test_step.dependOn(&r.step);
+    }
+    const nav2d_nav_bake = b.step("nav2d-nav-bake", "Bake nav2d's scene to examples/nav2d/assets/nav2d.navmesh2d");
+    {
+        const r = b.addRunArtifact(nav2d_demo.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--headless", "--nav-bake" });
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        nav2d_nav_bake.dependOn(&r.step);
+    }
     const nav2d_bench = b.step("nav2d-bench", "nav2d benchmark: bake, queries, memory and path length on two maps (use -Doptimize=ReleaseFast)");
     const nav2d_bench_run = b.addRunArtifact(nav2d_demo.exe);
     nav2d_bench_run.setCwd(b.path("."));
     nav2d_bench_run.addArg("--bench");
     nav2d_bench_run.has_side_effects = true;
     nav2d_bench.dependOn(&nav2d_bench_run.step);
+    const test_nav2d_editor = b.step("test-nav2d-editor", "Editor check of 2D navigation on nav2d: bake, stale note, overlay, agent path (window and GPU)");
+    if (opt_editor) {
+        const r = b.addRunArtifact(nav2d_demo.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--editor", "--editor-nav-check" });
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_nav2d_editor.dependOn(&r.step);
+    }
 
     //   zig build steering2d -- [--count=N] [--workers=N] [--debug-draw] [--shot=/abs/file.png]
     //   zig build test-steering2d                         headless check, 0 and 4 workers must print the same state

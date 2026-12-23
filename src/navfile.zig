@@ -1,0 +1,79 @@
+const std = @import("std");
+const fileio = @import("fileio.zig");
+const scene = @import("scene/scene.zig");
+const scene_data = @import("scene/data.zig");
+
+pub const stamp_ext = ".stamp";
+const stamp_prefix = "navmesh source ";
+
+/// Writes baked bytes to `path`, a file path and not an asset name.
+pub fn save(path: [:0]const u8, blob: []const u8) error{WriteFailed}!void {
+    fileio.makeParentDirs(path);
+    if (!fileio.writeFile(path, blob)) return error.WriteFailed;
+}
+
+/// Writes the stamp of a baked file to `path` plus `stamp_ext`: one line of text with the hash of the
+/// level the mesh was baked from.
+pub fn saveStamp(path: []const u8, hash: u64) error{WriteFailed}!void {
+    var pb: [600]u8 = undefined;
+    var tb: [64]u8 = undefined;
+    const full = std.fmt.bufPrintSentinel(&pb, "{s}{s}", .{ path, stamp_ext }, 0) catch return error.WriteFailed;
+    const text = std.fmt.bufPrint(&tb, "{s}{x:0>16}\n", .{ stamp_prefix, hash }) catch unreachable;
+    if (!fileio.writeFile(full, text)) return error.WriteFailed;
+}
+
+pub fn readStamp(asset: []const u8) ?u64 {
+    var pb: [600]u8 = undefined;
+    const name = std.fmt.bufPrint(&pb, "{s}{s}", .{ asset, stamp_ext }) catch return null;
+    const text = fileio.readAsset(name) orelse return null;
+    defer fileio.alloc.free(text);
+    const line = std.mem.trim(u8, text, " \r\n");
+    if (!std.mem.startsWith(u8, line, stamp_prefix)) return null;
+    return std.fmt.parseInt(u64, line[stamp_prefix.len..], 16) catch null;
+}
+
+/// Adds the Inspector note of a mesh loaded from `asset`. `level` is the hash of the level now, null
+/// when the game did not call `bakeFrom` of `module`. `baked` is the stamp of the loaded file.
+pub fn staleNote(out: *scene.Notes, comptime module: []const u8, asset: []const u8, level: ?u64, baked: ?u64) void {
+    const now = level orelse return out.add(true, module ++ ".bakeFrom was not called: cannot tell whether the mesh is stale", .{});
+    const then = baked orelse return out.add(true, "no {s}{s}: cannot tell whether the mesh is stale", .{ asset, stamp_ext });
+    if (now == then) out.add(true, "up to date with the level", .{}) else out.add(false, "stale: the static colliders or these settings changed since the bake", .{});
+}
+
+pub fn dataSet(comptime name: []const u8, comptime ext: []const u8) scene.DataSet {
+    const T = struct {
+        const fields: scene.Field = .{ .name = name, .kind = .@"struct", .type_name = name };
+        var unused: u8 = 0;
+        fn get(_: *anyopaque, _: []const u8, _: *scene.Diag) scene_data.Error![]u8 {
+            return error.FileNotFound;
+        }
+        fn reload(_: *anyopaque, _: []const u8, _: *scene.Diag) scene_data.Error!void {}
+        fn text(_: *anyopaque, _: []const u8, _: *std.Io.Writer) scene_data.Error!void {
+            return error.FileNotFound;
+        }
+        fn dirty(_: *anyopaque, _: []const u8) bool {
+            return false;
+        }
+        fn setDirty(_: *anyopaque, _: []const u8, _: bool) void {}
+        fn eql(a: []const u8, b: []const u8) bool {
+            return std.mem.eql(u8, a, b);
+        }
+        fn paths(_: *anyopaque, _: std.mem.Allocator, _: *std.ArrayList([]const u8)) scene_data.Error!void {}
+    };
+    return .{
+        .name = name,
+        .ext = ext,
+        .fields = T.fields,
+        .edit = false,
+        .root = .assets,
+        .size = 0,
+        .ctx = &T.unused,
+        .getFn = T.get,
+        .reloadFn = T.reload,
+        .textFn = T.text,
+        .dirtyFn = T.dirty,
+        .setDirtyFn = T.setDirty,
+        .eqlFn = T.eql,
+        .paths = T.paths,
+    };
+}

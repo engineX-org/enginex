@@ -1,0 +1,467 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "wall top",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 640, 10 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .box = .{ 640, 10 } }, .layer = .world },
+            },
+        },
+        .{
+            .id = 2,
+            .name = "wall bottom",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 640, 710 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .box = .{ 640, 10 } }, .layer = .world },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "wall left",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 10, 360 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .box = .{ 10, 360 } }, .layer = .world },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "wall right",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 1270, 360 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .box = .{ 10, 360 } }, .layer = .world },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "wall 5",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 105, 300 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .box = .{ 85, 10 } }, .layer = .world },
+            },
+        },
+        .{
+            .id = 6,
+            .name = "wall 6",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 415, 300 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .box = .{ 185, 10 } }, .layer = .world },
+            },
+        },
+        .{
+            .id = 7,
+            .name = "wall 7",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 850, 300 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .box = .{ 150, 10 } }, .layer = .world },
+            },
+        },
+        .{
+            .id = 8,
+            .name = "wall 8",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 1160, 300 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .box = .{ 100, 10 } }, .layer = .world },
+            },
+        },
+        .{
+            .id = 9,
+            .name = "wall 9",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 70, 420 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .box = .{ 50, 10 } }, .layer = .world },
+            },
+        },
+        .{
+            .id = 10,
+            .name = "wall 10",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 275, 420 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .box = .{ 125, 10 } }, .layer = .world },
+            },
+        },
+        .{
+            .id = 11,
+            .name = "wall 11",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 610.5, 420 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .box = .{ 189.5, 10 } }, .layer = .world },
+            },
+        },
+        .{
+            .id = 12,
+            .name = "wall 12",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 1090, 420 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .box = .{ 170, 10 } }, .layer = .world },
+            },
+        },
+        .{
+            .id = 13,
+            .name = "wall 13",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 460, 70 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .box = .{ 10, 50 } }, .layer = .world },
+            },
+        },
+        .{
+            .id = 14,
+            .name = "wall 14",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 460, 225 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .box = .{ 10, 65 } }, .layer = .world },
+            },
+        },
+        .{
+            .id = 15,
+            .name = "wall 15",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 460, 495 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .box = .{ 10, 65 } }, .layer = .world },
+            },
+        },
+        .{
+            .id = 16,
+            .name = "wall 16",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 460, 660 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .box = .{ 10, 40 } }, .layer = .world },
+            },
+        },
+        .{
+            .id = 17,
+            .name = "obstacle 1",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 110, 100 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .circle = 14 }, .layer = .world },
+            },
+        },
+        .{
+            .id = 18,
+            .name = "obstacle 2",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 300, 200 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .circle = 14 }, .layer = .world },
+            },
+        },
+        .{
+            .id = 19,
+            .name = "obstacle 3",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 205, 240 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .capsule = .{ .a = .{ -55, 0 }, .b = .{ 55, 0 }, .radius = 10 } }, .layer = .world },
+            },
+        },
+        .{
+            .id = 20,
+            .name = "obstacle 4",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 330, 90 }, .rot = 0.5 },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .box = .{ 20, 12 } }, .layer = .world },
+            },
+        },
+        .{
+            .id = 21,
+            .name = "obstacle 5",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 700, 150 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .circle = 22 }, .layer = .world },
+            },
+        },
+        .{
+            .id = 22,
+            .name = "obstacle 6",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 560, 150 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .capsule = .{ .a = .{ 0, -50 }, .b = .{ 0, 50 }, .radius = 12 } }, .layer = .world },
+            },
+        },
+        .{
+            .id = 23,
+            .name = "obstacle 7",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 1000, 160 }, .rot = -0.4 },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .box = .{ 30, 15 } }, .layer = .world },
+            },
+        },
+        .{
+            .id = 24,
+            .name = "obstacle 8",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 800, 230 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .circle = 10 }, .layer = .world },
+            },
+        },
+        .{
+            .id = 25,
+            .name = "obstacle 9",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 850, 60 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .circle = 10 }, .layer = .world },
+            },
+        },
+        .{
+            .id = 26,
+            .name = "obstacle 10",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 1100, 80 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .circle = 10 }, .layer = .world },
+            },
+        },
+        .{
+            .id = 27,
+            .name = "obstacle 11",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 1075, 250 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .capsule = .{ .a = .{ -75, 0 }, .b = .{ 75, 0 }, .radius = 8 } }, .layer = .world },
+            },
+        },
+        .{
+            .id = 28,
+            .name = "obstacle 12",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 350, 360 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .circle = 12 }, .layer = .world },
+            },
+        },
+        .{
+            .id = 29,
+            .name = "obstacle 13",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 700, 350 }, .rot = 0.3 },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .box = .{ 18, 18 } }, .layer = .world },
+            },
+        },
+        .{
+            .id = 30,
+            .name = "obstacle 14",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 980, 360 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .capsule = .{ .a = .{ -30, -20 }, .b = .{ 30, 20 }, .radius = 9 } }, .layer = .world },
+            },
+        },
+        .{
+            .id = 31,
+            .name = "obstacle 15",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 1180, 360 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .circle = 16 }, .layer = .world },
+            },
+        },
+        .{
+            .id = 32,
+            .name = "obstacle 16",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 230, 560 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .circle = 20 }, .layer = .world },
+            },
+        },
+        .{
+            .id = 33,
+            .name = "obstacle 17",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 100, 570 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .capsule = .{ .a = .{ 0, -70 }, .b = .{ 0, 70 }, .radius = 14 } }, .layer = .world },
+            },
+        },
+        .{
+            .id = 34,
+            .name = "obstacle 18",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 330, 600 }, .rot = 0.7 },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .box = .{ 40, 10 } }, .layer = .world },
+            },
+        },
+        .{
+            .id = 35,
+            .name = "obstacle 19",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 600, 520 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .circle = 30 }, .layer = .world },
+            },
+        },
+        .{
+            .id = 36,
+            .name = "obstacle 20",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 760, 600 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .circle = 18 }, .layer = .world },
+            },
+        },
+        .{
+            .id = 37,
+            .name = "obstacle 21",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 900, 490 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .circle = 24 }, .layer = .world },
+            },
+        },
+        .{
+            .id = 38,
+            .name = "obstacle 22",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 1050, 620 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .circle = 36 }, .layer = .world },
+            },
+        },
+        .{
+            .id = 39,
+            .name = "obstacle 23",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 1180, 520 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .circle = 14 }, .layer = .world },
+            },
+        },
+        .{
+            .id = 40,
+            .name = "obstacle 24",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 900, 580 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .capsule = .{ .a = .{ -50, -20 }, .b = .{ 50, 20 }, .radius = 12 } }, .layer = .world },
+            },
+        },
+        .{
+            .id = 41,
+            .name = "obstacle 25",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 595, 650 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .capsule = .{ .a = .{ -45, -10 }, .b = .{ 45, 10 }, .radius = 10 } }, .layer = .world },
+            },
+        },
+        .{
+            .id = 42,
+            .name = "obstacle 26",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 1100, 500 }, .rot = 0.8 },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .box = .{ 35, 20 } }, .layer = .world },
+            },
+        },
+        .{
+            .id = 43,
+            .name = "obstacle 27",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 950, 650 }, .rot = 0.2 },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .box = .{ 25, 25 } }, .layer = .world },
+            },
+        },
+        .{
+            .id = 50,
+            .name = "target",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 1180, 590 } },
+                .Look = .{ .index = 255 },
+            },
+        },
+        .{
+            .id = 51,
+            .name = "agent 1",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 60, 60 } },
+                .Look = .{},
+                .NavAgent2D = .{ .speed = 110, .stopping_distance = 28, .corner_reach = 1, .target_entity = 50 },
+                .Agent = .{ .radius = 9, .max_speed = 110, .max_acceleration = 600, .time_horizon = 1.5, .max_neighbors = 8 },
+            },
+        },
+        .{
+            .id = 52,
+            .name = "agent 2",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 60, 360 } },
+                .Look = .{ .index = 1 },
+                .NavAgent2D = .{ .speed = 110, .stopping_distance = 28, .corner_reach = 1, .target_entity = 50 },
+                .Agent = .{ .radius = 9, .max_speed = 110, .max_acceleration = 600, .time_horizon = 1.5, .max_neighbors = 8 },
+            },
+        },
+        .{
+            .id = 53,
+            .name = "agent 3",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 1200, 60 } },
+                .Look = .{ .index = 2 },
+                .NavAgent2D = .{ .speed = 110, .stopping_distance = 28, .corner_reach = 1, .target_entity = 50 },
+                .Agent = .{ .radius = 9, .max_speed = 110, .max_acceleration = 600, .time_horizon = 1.5, .max_neighbors = 8 },
+            },
+        },
+        .{
+            .id = 54,
+            .name = "agent 4",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 60, 660 } },
+                .Look = .{ .index = 3 },
+                .NavAgent2D = .{ .speed = 110, .stopping_distance = 28, .corner_reach = 1, .target_entity = 50 },
+                .Agent = .{ .radius = 9, .max_speed = 110, .max_acceleration = 600, .time_horizon = 1.5, .max_neighbors = 8 },
+            },
+        },
+        .{
+            .id = 55,
+            .name = "agent 5",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 700, 60 } },
+                .Look = .{ .index = 4 },
+                .NavAgent2D = .{ .speed = 110, .stopping_distance = 28, .corner_reach = 1, .target_entity = 50 },
+                .Agent = .{ .radius = 9, .max_speed = 110, .max_acceleration = 600, .time_horizon = 1.5, .max_neighbors = 8 },
+            },
+        },
+        .{
+            .id = 56,
+            .name = "agent 6",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 300, 360 } },
+                .Look = .{ .index = 5 },
+                .NavAgent2D = .{ .speed = 110, .stopping_distance = 28, .corner_reach = 1, .target_entity = 50 },
+                .Agent = .{ .radius = 9, .max_speed = 110, .max_acceleration = 600, .time_horizon = 1.5, .max_neighbors = 8 },
+            },
+        },
+        .{
+            .id = 60,
+            .name = "navigation",
+            .components = .{
+                .NavMesh2D = .{ .asset = "nav2d.navmesh2d", .agent_radius = 9 },
+            },
+        },
+    },
+}
