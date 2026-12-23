@@ -1,7 +1,8 @@
 //! Headless check of the scene editor on Courier's real scene (`courier --headless --editor-probe`).
 //! It drives the editor's document the way the panels do and asserts on the scene text and the
 //! world: saving without edits reproduces the file, edits and structural changes undo, Play runs
-//! the game and Stop brings the scene back. Writes only to `.zig-cache/editor_probe/`.
+//! the game and Stop brings the scene back. It runs from any working directory and writes only to
+//! `.enginex/editor-probe/` in the project folder.
 const std = @import("std");
 const e = @import("enginex");
 const editor = e.editor;
@@ -44,18 +45,50 @@ fn idOf(g: *Game, name: []const u8) u32 {
     return 0;
 }
 
+const out_name = e.fileio.generated_dir ++ "/editor-probe";
+
+fn readSaved(d: *editor.Doc, rel: []const u8) ?[]u8 {
+    var buf: [1024]u8 = undefined;
+    return e.fileio.readFile(d.sourcePath(&buf, rel) catch return null);
+}
+
+fn checkProjectFiles() void {
+    const alloc = e.fileio.alloc;
+    var buf: [1024]u8 = undefined;
+    const graph_file = e.fileio.projectPath(&buf, "render.zon").?;
+    if (e.fileio.readFile(graph_file)) |raw| {
+        defer alloc.free(raw);
+        const text = alloc.dupeSentinel(u8, raw, 0) catch return check(false, "out of memory");
+        defer alloc.free(text);
+        var diag: e.rendergraph.schema.Diag = .{};
+        if (e.rendergraph.schema.parse(alloc, graph_file, text, &diag)) |parsed| {
+            var p = parsed;
+            p.deinit();
+        } else |_| check(false, "the render graph of the project parses");
+    } else check(false, "the render graph is read from the project folder");
+    if (e.fileio.readAsset("art/rock_outpost.png")) |bytes| {
+        alloc.free(bytes);
+    } else check(false, "an asset is read from the asset folder");
+}
+
 /// Returns the exit code: 0 when every check passed.
 pub fn run(g: *Game) u8 {
     const alloc = e.fileio.alloc;
-    var scene_buf: [512]u8 = undefined;
-    const scene_file = std.fmt.bufPrintSentinel(&scene_buf, "{s}/scenes/chapter1.scene", .{e.fileio.project_dir}, 0) catch unreachable;
+    var scene_buf: [1024]u8 = undefined;
+    const scene_file = e.fileio.projectPath(&scene_buf, types.scene_path) orelse {
+        std.debug.print("editor probe: a shipping build has no project folder\n", .{});
+        return 1;
+    };
     const file = e.fileio.readFile(scene_file) orelse {
-        std.debug.print("editor probe: cannot read the scene file (run from the engine directory)\n", .{});
+        std.debug.print("editor probe: cannot read the scene file {s}\n", .{scene_file});
         return 1;
     };
     defer alloc.free(file);
-    var d = editor.Doc.init(alloc, editor.Host.from(Game, g), .{ .scene_path = types.scene_path, .source_dir = ".zig-cache/editor_probe" });
+    var out_buf: [1024]u8 = undefined;
+    const out_dir = e.fileio.projectPath(&out_buf, out_name).?;
+    var d = editor.Doc.init(alloc, editor.Host.from(Game, g), .{ .scene_path = types.scene_path, .source_dir = out_dir });
     defer d.deinit();
+    checkProjectFiles();
 
     same(&d, file, "the scene saved without edits is the file");
     const rebel = idOf(g, "rebel 1");
@@ -126,7 +159,7 @@ pub fn run(g: *Game) u8 {
 
     // Save writes the canonical file.
     d.save() catch check(false, "save");
-    if (e.fileio.readFile(".zig-cache/editor_probe/scenes/chapter1.scene")) |saved| {
+    if (readSaved(&d, types.scene_path)) |saved| {
         defer alloc.free(saved);
         check(std.mem.eql(u8, saved, file), "the saved file has the same bytes as the original");
     } else check(false, "the saved file exists");
@@ -139,7 +172,7 @@ pub fn run(g: *Game) u8 {
     check((d.getDataField(f32, st, "roughness") catch 0) == 5, "a style edit undoes");
     d.setDataField(st, "roughness", @as(f32, 9)) catch {};
     d.saveData(st) catch check(false, "save a style");
-    if (e.fileio.readFile(".zig-cache/editor_probe/styles/rock_outpost.style")) |saved| {
+    if (readSaved(&d, st)) |saved| {
         defer alloc.free(saved);
         check(std.mem.indexOf(u8, saved, ".roughness = 9,") != null and !d.isDataDirty(st), "the saved style has the edit");
     } else check(false, "the saved style exists");
@@ -198,9 +231,8 @@ fn checkSubScenes(g: *Game, d: *editor.Doc, chapter: []const u8) void {
             check(false, "open a sub-scene in a tab");
             continue;
         };
-        var buf: [512]u8 = undefined;
-        const full = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ e.fileio.project_dir, path }, 0) catch unreachable;
-        const on_disk = e.fileio.readFile(full);
+        var buf: [1024]u8 = undefined;
+        const on_disk = e.fileio.readFile(e.fileio.projectPath(&buf, path).?);
         if (on_disk) |bytes| {
             defer e.fileio.alloc.free(bytes);
             same(d, bytes, "a sub-scene's tab is exactly its file");

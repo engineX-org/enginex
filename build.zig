@@ -424,9 +424,12 @@ pub fn build(b: *std.Build) !void {
 
     // The editor's document on Courier's real scene: saving reproduces the file, edits undo, Play and Stop.
     if (opt_editor) {
-        const probe = b.addRunArtifact(exe);
-        probe.setCwd(b.path("."));
-        probe.addArgs(&.{ "--headless", "--editor-probe" });
+        const probe = b.addSystemCommand(&.{"sh"});
+        probe.addFileArg(b.path("tools/editor-cwd-test.sh"));
+        probe.addArtifactArg(exe);
+        probe.addArg("-");
+        probe.addDirectoryArg(b.path("examples/courier"));
+        probe.addArgs(&.{ ".enginex/editor-probe/scenes/chapter1.scene", "--headless", "--editor-probe" });
         probe.has_side_effects = true;
         probe.expectExitCode(0);
         test_step.dependOn(&probe.step);
@@ -1601,7 +1604,9 @@ pub fn build(b: *std.Build) !void {
         probe.expectExitCode(0);
         probe.step.dependOn(last);
         last = &probe.step;
-        const editor_check = b.addSystemCommand(&.{ b.fmt("./zig-out/bin/{s}", .{name}), "--editor" });
+        const editor_check = b.addSystemCommand(&.{"sh"});
+        editor_check.addFileArg(b.path("tools/editor-cwd-test.sh"));
+        editor_check.addArgs(&.{ b.fmt("./zig-out/bin/{s}", .{name}), "zig-out/bin", "src", ".enginex/editor-check/scene.png", "--editor" });
         editor_check.setCwd(dir);
         editor_check.setEnvironmentVariable("ENGINEX_EDITOR_CHECK", "1");
         editor_check.has_side_effects = true;

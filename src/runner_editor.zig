@@ -10,16 +10,14 @@ const context_mod = @import("editor/context.zig");
 /// A tier 1 game's host reads the runner's world and scene and forwards the optional `editor*` methods;
 /// a tier 2 game is its own host and sets `scene_path` in `configureEditor`.
 pub fn options(comptime R: type, comptime G: type, r: *R) editor.Options {
-    var o: editor.Options = .{
+    const o: editor.Options = .{
         .host = if (comptime @hasDecl(G, "editorWorld")) host_mod.Host.from(G, &r.game) else host(R, G, r),
         .scene_path = r.opts.scene orelse "",
-        .source_dir = fileio.project_dir,
         .new_entity_components = r.opts.editor.new_entity_components,
         .grid = r.opts.editor.grid,
         .world_layer = r.opts.editor.world_layer,
         .asset_exists = fileio.assetExists,
     };
-    o.source_dir = if (o.source_dir.len == 0) "." else o.source_dir;
     return o;
 }
 

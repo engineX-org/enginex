@@ -2,6 +2,7 @@
 //! panels share. One instance lives for the run (`editor.run`).
 const std = @import("std");
 const m = @import("../math.zig");
+const fileio = @import("../fileio.zig");
 const ecs = @import("../ecs/ecs.zig");
 const doc_mod = @import("doc.zig");
 const host_mod = @import("host.zig");
@@ -21,8 +22,8 @@ pub const Options = struct {
     host: host_mod.Host,
     /// The scene file, relative to the game's source ("scenes/chapter1.scene").
     scene_path: []const u8,
-    /// Where the scene and prefab files are on disk, relative to the working directory.
-    source_dir: []const u8 = ".",
+    /// The folder the scene and prefab files are in: the project folder the build recorded.
+    source_dir: []const u8 = fileio.project_dir,
     /// Components (by name) a new empty entity starts with.
     new_entity_components: []const []const u8 = &.{"Transform2D"},
     /// World units between grid lines of the scene view, and the step of snapping.

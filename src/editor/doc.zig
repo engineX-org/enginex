@@ -92,7 +92,8 @@ pub const Error = error{
 pub const Options = struct {
     /// The scene file, relative to the game's source (`"scenes/chapter1.scene"`).
     scene_path: []const u8,
-    /// Where `save` writes it: `<source_dir>/<scene_path>`. Debug builds read from the same place.
+    /// The game's source folder: `save` writes `<source_dir>/<scene_path>`, and debug builds read from
+    /// the same place. The runner passes `fileio.project_dir`, an absolute path.
     source_dir: []const u8,
     /// Components (by name) a new empty entity starts with, when the game registered them.
     new_entity_components: []const []const u8 = &.{"Transform2D"},
@@ -1199,7 +1200,7 @@ pub const Doc = struct {
     /// memory copy (`switchTab` takes it away while another tab is active).
     fn serveFile(d: *Doc, path: []const u8, bytes: []const u8) Error!void {
         var buf: [1024]u8 = undefined;
-        const full = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ d.opts.source_dir, path }, 0) catch return error.SaveFailed;
+        const full = try d.sourcePath(&buf, path);
         const on_disk = fileio.readFile(full);
         defer if (on_disk) |b| fileio.alloc.free(b);
         if (on_disk != null and std.mem.eql(u8, on_disk.?, bytes)) {
@@ -1443,6 +1444,25 @@ pub const Doc = struct {
         return if (ds.root == .assets) fileio.assetRoot() else d.opts.source_dir;
     }
 
+    /// The path on disk of the file `rel` of the game's source folder (a scene, a prefab). The editor reads
+    /// and writes source files at this path only, so the working directory never decides where a file goes.
+    pub fn sourcePath(d: *const Doc, buf: []u8, rel: []const u8) Error![:0]const u8 {
+        return fileio.pathIn(buf, d.opts.source_dir, rel) orelse error.SaveFailed;
+    }
+
+    /// The path on disk of the file `rel` of the data set `set`, in the folder the game reads the set from.
+    pub fn dataPath(d: *Doc, buf: []u8, set: usize, rel: []const u8) Error![:0]const u8 {
+        return fileio.pathIn(buf, d.dataRoot(d.dataSets()[set]), rel) orelse error.SaveFailed;
+    }
+
+    /// The name the project knows a file by, from a path the user typed or picked: a path below the
+    /// source folder loses the folder, a relative path is that name already. `error.BadPath` for an
+    /// absolute path outside the source folder.
+    pub fn sourceName(d: *const Doc, path: []const u8) Error![]const u8 {
+        if (!std.fs.path.isAbsolute(path)) return path;
+        return fileio.below(d.opts.source_dir, path) orelse error.BadPath;
+    }
+
     /// Writes the canonical text of one data file to `<root>/<path>`, where `root` is the folder of
     /// its set (`dataRoot`), so the file is saved where the game reads it.
     pub fn saveData(d: *Doc, path: []const u8) Error!void {
@@ -1452,7 +1472,7 @@ pub const Doc = struct {
         defer out.deinit();
         d.dataSets()[set].text(path, &out.writer) catch return error.SceneError;
         var buf: [1024]u8 = undefined;
-        const full = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ d.dataRoot(d.dataSets()[set]), path }, 0) catch return error.SaveFailed;
+        const full = try d.dataPath(&buf, set, path);
         fileio.makeParentDirs(full);
         if (!fileio.writeFile(full, out.written())) {
             console.err("cannot write {s}", .{full});
@@ -1575,8 +1595,9 @@ pub const Doc = struct {
     /// is edited as the scene; a prefab file as one instance of it, in an empty scene. Each tab has its
     /// own undo history and selection and shares the game's world: only the active tab's entities exist,
     /// the other tabs keep their scene as text. Returns the tab's index.
-    pub fn openTab(d: *Doc, path: []const u8) Error!usize {
+    pub fn openTab(d: *Doc, typed: []const u8) Error!usize {
         if (d.mode != .edit) return error.NotInEditMode;
+        const path = try d.sourceName(typed);
         try d.ensureTabs();
         for (d.tabs.items, 0..) |t, i| {
             if (std.mem.eql(u8, t.path, path)) {
@@ -1877,7 +1898,7 @@ pub const Doc = struct {
             };
         };
         var buf: [1024]u8 = undefined;
-        const full = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ d.opts.source_dir, link.path }, 0) catch return error.SaveFailed;
+        const full = try d.sourcePath(&buf, link.path);
         fileio.makeParentDirs(full);
         if (!fileio.writeFile(full, out.written())) {
             console.err("cannot write {s}", .{full});
@@ -2133,7 +2154,7 @@ pub const Doc = struct {
         const bytes = try d.sceneBytes();
         defer d.gpa.free(bytes);
         var buf: [1024]u8 = undefined;
-        const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ d.opts.source_dir, d.activePath() }, 0) catch return error.SaveFailed;
+        const path = try d.sourcePath(&buf, d.activePath());
         fileio.makeParentDirs(path);
         if (!fileio.writeFile(path, bytes)) {
             console.err("cannot write {s}", .{path});
@@ -2185,7 +2206,7 @@ pub const Doc = struct {
 
     fn writeSceneFile(d: *Doc, path: []const u8, bytes: []const u8) Error!void {
         var buf: [1024]u8 = undefined;
-        const full = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ d.opts.source_dir, path }, 0) catch return error.SaveFailed;
+        const full = try d.sourcePath(&buf, path);
         fileio.makeParentDirs(full);
         if (!fileio.writeFile(full, bytes)) {
             console.err("cannot write {s}", .{full});
@@ -2219,8 +2240,9 @@ pub const Doc = struct {
 
     /// Writes the active scene tab under `path` (relative to the source directory, ending in `.scene`)
     /// and keeps editing it under that name. The scene is written as it is now; the old file stays.
-    pub fn saveAs(d: *Doc, path: []const u8) Error!void {
+    pub fn saveAs(d: *Doc, typed: []const u8) Error!void {
         if (d.mode != .edit) return error.NotInEditMode;
+        const path = try d.sourceName(typed);
         try checkScenePath(path);
         if (d.isPrefabTab()) return error.NotAScene;
         try d.closeEdit();
@@ -2281,8 +2303,9 @@ pub const Doc = struct {
     /// own transform starts at the origin and the instance carries the entity's. References from the
     /// selection to the rest of the scene, and from the rest to anything but the root, are refused
     /// (`error.ReferencesOutside`). One undo step. Returns the scene id of the instance.
-    pub fn saveSelectionAsScene(d: *Doc, sid: u32, path: []const u8) Error!u32 {
+    pub fn saveSelectionAsScene(d: *Doc, sid: u32, typed: []const u8) Error!u32 {
         if (d.mode != .edit) return error.NotInEditMode;
+        const path = try d.sourceName(typed);
         try checkScenePath(path);
         const e = d.entity(sid) orelse return error.NoSuchEntity;
         if (d.world().has(scene.PrefabChild, e)) return error.IsTreeChild;

@@ -33,9 +33,9 @@ const sapp = @import("sokol").app;
 const Editor = state.Editor;
 
 const env_name: [:0]const u8 = "ENGINEX_EDITOR_CHECK";
-const shot_dir = ".zig-cache/editor-check";
-const full_png = shot_dir ++ "/scene.png";
-const empty_png = shot_dir ++ "/empty.png";
+const shot_dir = fileio.generated_dir ++ "/editor-check";
+const full_png = "scene.png";
+const empty_png = "empty.png";
 const give_up_frames: u32 = 1500;
 const min_changed_percent: f64 = 0.5;
 const renamed = "editor_check_renamed";
@@ -67,6 +67,16 @@ fn fail(comptime what: []const u8, args: anytype) void {
     std.debug.print("editor check: FAILED {s} in state {s}: " ++ what ++ "\n", .{ fileio.appName(), @tagName(phase) } ++ args);
     if (original) |o| _ = fileio.writeFile(scenePath(), o);
     app.requestQuit(1);
+}
+
+var shot_dir_buf: [1024]u8 = undefined;
+var shot_dir_len: usize = 0;
+
+fn shotPath(comptime name: []const u8) [:0]const u8 {
+    const S = struct {
+        var buf: [1100]u8 = undefined;
+    };
+    return fileio.pathIn(&S.buf, shot_dir_buf[0..shot_dir_len], name) orelse unreachable;
 }
 
 fn scenePath() [:0]const u8 {
@@ -190,8 +200,9 @@ fn wholeWindow(img: gfx.Rgba) ?void {
 fn ready(e: *Editor) void {
     if (!e.scene.visible or gfx.viewImage(1) == null or e.items.items.len == 0) return;
     if (profile.has3d and scene3.modelsPending(e)) return;
-    const path = std.fmt.bufPrint(&scene_file, "{s}/{s}", .{ e.opts.source_dir, e.opts.scene_path }) catch return fail("the scene path is too long", .{});
+    const path = e.doc.sourcePath(&scene_file, e.opts.scene_path) catch return fail("the scene path is too long", .{});
     scene_len = path.len;
+    shot_dir_len = (fileio.pathIn(&shot_dir_buf, e.opts.source_dir, shot_dir) orelse return fail("the source folder path is too long", .{})).len;
     original = fileio.readFile(scenePath()) orelse return fail("cannot read the scene file {s}", .{scenePath()});
     const p = parse(e, original.?, 0, "") orelse return fail("the scene file {s} does not parse", .{scenePath()});
     file_entities = p.entities;
@@ -199,11 +210,65 @@ fn ready(e: *Editor) void {
     if (file_entities == 0) return fail("the scene file {s} holds no entities", .{scenePath()});
     if (loaded != file_entities or e.items.items.len != file_entities) return fail("the scene file holds {d} entities, the editor loaded {d} and lists {d}", .{ file_entities, loaded, e.items.items.len });
     sameAsFile(e, "the loaded scene written back") orelse return;
-    fileio.makeDir(shot_dir);
+    projectFiles(e) orelse return;
+    fileio.makeParentDirs(shotPath(full_png));
     e.show_grid = false;
     e.show_outlines = false;
-    gfx.requestScreenshot(full_png);
+    gfx.requestScreenshot(shotPath(full_png));
     phase = .picture;
+}
+
+fn projectFiles(e: *Editor) ?void {
+    if (!std.fs.path.isAbsolute(e.opts.source_dir)) {
+        fail("the source folder '{s}' is relative: the editor would read and save in the working directory", .{e.opts.source_dir});
+        return null;
+    }
+    var listed = false;
+    for (e.assets.items) |rel| {
+        listed = listed or std.mem.eql(u8, rel, e.opts.scene_path);
+        const bytes = e.doc.refs().prefabs.source.read(e.gpa, rel) orelse {
+            fail("the Assets panel lists {s}, which the game cannot read", .{rel});
+            return null;
+        };
+        e.gpa.free(bytes);
+    }
+    if (!listed) {
+        fail("the Assets panel lists {d} scene files of {s}, and {s} is not one of them", .{ e.assets.items.len, e.opts.source_dir, e.opts.scene_path });
+        return null;
+    }
+    const h = gfx.graphHost() orelse {
+        fail("the game has no render graph", .{});
+        return null;
+    };
+    const graph_file = h.source.path orelse {
+        fail("the render graph {s} has no file in the project", .{h.source.name});
+        return null;
+    };
+    const graph_bytes = fileio.readFile(graph_file) orelse {
+        fail("the render graph file {s} cannot be read: the game draws its embedded copy", .{graph_file});
+        return null;
+    };
+    defer fileio.alloc.free(graph_bytes);
+    if (std.hash.Wyhash.hash(0, graph_bytes) != h.last_hash) {
+        fail("the render graph in use is not the file {s}", .{graph_file});
+        return null;
+    }
+    if (fileio.assetRoot().len == 0) return;
+    var files: std.ArrayList([]u8) = .empty;
+    defer {
+        for (files.items) |f| e.gpa.free(f);
+        files.deinit(e.gpa);
+    }
+    fileio.listFiles(e.gpa, fileio.assetRoot(), "", &files) catch {
+        fail("cannot list the asset folder {s}", .{fileio.assetRoot()});
+        return null;
+    };
+    if (files.items.len == 0) return;
+    const asset = fileio.readAsset(files.items[0]) orelse {
+        fail("the asset {s} of {s} cannot be read", .{ files.items[0], fileio.assetRoot() });
+        return null;
+    };
+    fileio.alloc.free(asset);
 }
 
 fn sameAsFile(e: *Editor, comptime what: []const u8) ?void {
@@ -221,7 +286,7 @@ fn sameAsFile(e: *Editor, comptime what: []const u8) ?void {
 fn picture(e: *Editor) void {
     _ = e;
     if (gfx.screenshotPending()) return;
-    full = gfx.readImageFile(full_png) orelse return fail("the picture {s} was not written", .{full_png});
+    full = gfx.readImageFile(shotPath(full_png)) orelse return fail("the picture {s} was not written", .{full_png});
     wholeWindow(full.?) orelse return;
     phase = .emptied_edit;
 }
@@ -236,7 +301,7 @@ fn emptiedEdit(e: *Editor) void {
     for (sids.items) |sid| d.deleteEntity(sid) catch {};
     d.list(&e.items) catch {};
     if (e.items.items.len != 0) return fail("{d} entities are left after deleting them all", .{e.items.items.len});
-    gfx.requestScreenshot(empty_png);
+    gfx.requestScreenshot(shotPath(empty_png));
     phase = .emptied_picture;
 }
 
@@ -247,7 +312,7 @@ fn emptiedPicture(e: *Editor) void {
         a.deinit();
         full = null;
     }
-    const b = gfx.readImageFile(empty_png) orelse return fail("the picture {s} was not written", .{empty_png});
+    const b = gfx.readImageFile(shotPath(empty_png)) orelse return fail("the picture {s} was not written", .{empty_png});
     defer b.deinit();
     if (a.w != b.w or a.h != b.h) return fail("the pictures differ in size", .{});
     const k = ig.dpi();
@@ -528,7 +593,7 @@ fn graphStop(e: *Editor) void {
     phase = .node_open;
 }
 
-const node_png = shot_dir ++ "/animgraph.png";
+const node_png = "animgraph.png";
 const node_rest_seconds: f32 = 0.5;
 const node_jump_ticks: u32 = 3;
 
@@ -663,13 +728,13 @@ fn nodeJump(e: *Editor) void {
         nmark = anim_editor.ui.shown.draws;
         return;
     }
-    gfx.requestScreenshot(node_png);
+    gfx.requestScreenshot(shotPath(node_png));
     phase = .node_picture;
 }
 
 fn nodePicture(e: *Editor) void {
     if (gfx.screenshotPending()) return;
-    const img = gfx.readImageFile(node_png) orelse return fail("the picture {s} was not written", .{node_png});
+    const img = gfx.readImageFile(shotPath(node_png)) orelse return fail("the picture {s} was not written", .{node_png});
     defer img.deinit();
     anim_editor.clearPreviewParams();
     anim_editor.setPreviewTime(0);
@@ -711,8 +776,8 @@ fn models(e: *Editor) void {
     models_then(e);
 }
 
-const ik_off_png = shot_dir ++ "/ik_off.png";
-const ik_on_png = shot_dir ++ "/ik_on.png";
+const ik_off_png = "ik_off.png";
+const ik_on_png = "ik_on.png";
 const ik_joints = [_][]const u8{ "thigh_l", "calf_l", "foot_l", "thigh_r", "calf_r", "foot_r", "spine_03", "neck_01", "Head", "upperarm_r", "lowerarm_r", "hand_r" };
 const ik_look_at = m3.Vec3{ .x = 0.5, .y = 1.75, .z = 1.0 };
 const ik_reach = m3.Vec3{ .x = -0.75, .y = 1.3, .z = 0.5 };
@@ -785,13 +850,13 @@ fn ikOpen(e: *Editor) void {
 fn ikOff(e: *Editor) void {
     if (frames < iwait + ik_settle_frames) return;
     if (!e.scene.visible) return fail("the Scene view is hidden", .{});
-    gfx.requestScreenshot(ik_off_png);
+    gfx.requestScreenshot(shotPath(ik_off_png));
     phase = .ik_off_picture;
 }
 
 fn ikOffPicture(e: *Editor) void {
     if (gfx.screenshotPending()) return;
-    ioff = gfx.readImageFile(ik_off_png) orelse return fail("the picture {s} was not written", .{ik_off_png});
+    ioff = gfx.readImageFile(shotPath(ik_off_png)) orelse return fail("the picture {s} was not written", .{ik_off_png});
     e.doc.select(isid);
     iwait = frames;
     phase = .ik_on;
@@ -817,7 +882,7 @@ fn ikOn(e: *Editor) void {
         const s = e.scene;
         if (mk.at.x < s.pos.x + 8 or mk.at.y < s.pos.y + 8 or mk.at.x > s.pos.x + s.size.x - 8 or mk.at.y > s.pos.y + s.size.y - 8) return fail("{s} is outside the Scene view", .{mk.name});
     }
-    gfx.requestScreenshot(ik_on_png);
+    gfx.requestScreenshot(shotPath(ik_on_png));
     phase = .ik_on_picture;
 }
 
@@ -849,7 +914,7 @@ fn ikOnPicture(e: *Editor) void {
         off.deinit();
         ioff = null;
     }
-    const on = gfx.readImageFile(ik_on_png) orelse return fail("the picture {s} was not written", .{ik_on_png});
+    const on = gfx.readImageFile(shotPath(ik_on_png)) orelse return fail("the picture {s} was not written", .{ik_on_png});
     defer on.deinit();
     for (imarks) |mk| {
         const with = pixelsLike(on, mk.at, mk.color);
@@ -864,8 +929,8 @@ fn ikOnPicture(e: *Editor) void {
     afterModels(afterIk);
 }
 
-const skel_off_png = shot_dir ++ "/skel2d_off.png";
-const skel_on_png = shot_dir ++ "/skel2d_on.png";
+const skel_off_png = "skel2d_off.png";
+const skel_on_png = "skel2d_on.png";
 const skel_settle_frames: u32 = 6;
 const skel_clear_points: f32 = 9;
 const skel_tolerance: i32 = 40;
@@ -892,8 +957,8 @@ fn skelEntity(e: *Editor) ?u32 {
     return null;
 }
 
-const bone_off_png = shot_dir ++ "/bonemap_off.png";
-const bone_on_png = shot_dir ++ "/bonemap_on.png";
+const bone_off_png = "bonemap_off.png";
+const bone_on_png = "bonemap_on.png";
 const bone_settle_frames: u32 = 6;
 
 var bsid: u32 = 0;
@@ -947,14 +1012,14 @@ fn boneOff(e: *Editor) void {
     if (!e.scene.visible) return fail("the Scene view is hidden", .{});
     if (bonemap_editor.ui.shown.draws == 0) return fail("the Bone Map panel is not drawn", .{});
     if (bonemap_editor.ui.shown.markers != 0) return fail("the bone map overlay drew {d} markers with nothing selected", .{bonemap_editor.ui.shown.markers});
-    gfx.requestScreenshot(bone_off_png);
+    gfx.requestScreenshot(shotPath(bone_off_png));
     phase = .bone_off_picture;
 }
 
 fn boneOffPicture(e: *Editor) void {
     if (comptime !profile.has3d or !debug.compiled) return finish();
     if (gfx.screenshotPending()) return;
-    boff = gfx.readImageFile(bone_off_png) orelse return fail("the picture {s} was not written", .{bone_off_png});
+    boff = gfx.readImageFile(shotPath(bone_off_png)) orelse return fail("the picture {s} was not written", .{bone_off_png});
     e.doc.select(bsid);
     bonemap_editor.selectRole(bmarks[0].role);
     bonemap_editor.setShowAll(true);
@@ -986,7 +1051,7 @@ fn boneOn(e: *Editor) void {
         const s = e.scene;
         if (mk.at.x < s.pos.x + 8 or mk.at.y < s.pos.y + 8 or mk.at.x > s.pos.x + s.size.x - 8 or mk.at.y > s.pos.y + s.size.y - 8) return fail("{s} is outside the Scene view", .{mk.name});
     }
-    gfx.requestScreenshot(bone_on_png);
+    gfx.requestScreenshot(shotPath(bone_on_png));
     phase = .bone_on_picture;
 }
 
@@ -998,7 +1063,7 @@ fn boneOnPicture(e: *Editor) void {
         off.deinit();
         boff = null;
     }
-    const on = gfx.readImageFile(bone_on_png) orelse return fail("the picture {s} was not written", .{bone_on_png});
+    const on = gfx.readImageFile(shotPath(bone_on_png)) orelse return fail("the picture {s} was not written", .{bone_on_png});
     defer on.deinit();
     for (bmarks) |mk| {
         const with = pixelsLike(on, mk.at, mk.color);
@@ -1034,13 +1099,13 @@ fn skelOff(e: *Editor) void {
     if (frames < swait + skel_settle_frames) return;
     if (!e.scene.visible) return fail("the Scene view is hidden", .{});
     if (skel2d_editor.ui.shown.segments != 0) return fail("the skeleton overlay drew {d} segments with nothing selected", .{skel2d_editor.ui.shown.segments});
-    gfx.requestScreenshot(skel_off_png);
+    gfx.requestScreenshot(shotPath(skel_off_png));
     phase = .skel_off_picture;
 }
 
 fn skelOffPicture(e: *Editor) void {
     if (gfx.screenshotPending()) return;
-    soff = gfx.readImageFile(skel_off_png) orelse return fail("the picture {s} was not written", .{skel_off_png});
+    soff = gfx.readImageFile(shotPath(skel_off_png)) orelse return fail("the picture {s} was not written", .{skel_off_png});
     e.doc.select(ssid);
     swait = frames;
     phase = .skel_on;
@@ -1072,7 +1137,7 @@ fn skelOn(e: *Editor) void {
 
     var pb: [1024]u8 = undefined;
     const rig_set = d.dataSetFor(s.rig) orelse return fail("no data set owns {s}", .{s.rig});
-    const file = std.fmt.bufPrintSentinel(&pb, "{s}/{s}", .{ d.dataRoot(d.dataSets()[rig_set]), s.rig }, 0) catch return fail("the rig path is too long", .{});
+    const file = d.dataPath(&pb, rig_set, s.rig) catch return fail("the rig path is too long", .{});
     const on_disk = fileio.readFile(file) orelse return fail("the rig is not at {s}: the editor would save it somewhere the game does not read", .{file});
     defer fileio.alloc.free(on_disk);
     const text = ed.text() catch return fail("the editor cannot write the rig", .{});
@@ -1112,7 +1177,7 @@ fn skelOn(e: *Editor) void {
     for (found, smarks[1..]) |clear, mk| if (clear < skel_clear_points) return fail("no place for {s} is {d} points clear of the bones and of the other dots", .{ mk.name, skel_clear_points });
     for (smarks) |mk| if (!skelInView(e, mk.at)) return fail("{s} is outside the Scene view", .{mk.name});
     if (skel2d_editor.ui.shown.segments == 0) return fail("the skeleton overlay drew nothing for the selected entity", .{});
-    gfx.requestScreenshot(skel_on_png);
+    gfx.requestScreenshot(shotPath(skel_on_png));
     phase = .skel_on_picture;
 }
 
@@ -1144,7 +1209,7 @@ fn skelOnPicture(e: *Editor) void {
         off.deinit();
         soff = null;
     }
-    const on = gfx.readImageFile(skel_on_png) orelse return fail("the picture {s} was not written", .{skel_on_png});
+    const on = gfx.readImageFile(shotPath(skel_on_png)) orelse return fail("the picture {s} was not written", .{skel_on_png});
     defer on.deinit();
     const k = ig.dpi();
     const dot: usize = @intFromFloat(skel2d_editor.dot_points * k * skel2d_editor.dot_points * k);

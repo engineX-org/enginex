@@ -1176,6 +1176,23 @@ test "editor: a new scene opens in its own tab and Save as writes it under a nam
     try f.expectText(scene_text);
 }
 
+test "editor: Save as takes an absolute path below the source folder as its name there, and refuses one outside" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    var abs_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const abs_dir = fileio.absolute(&abs_buf, test_dir) orelse return error.TestUnexpectedResult;
+    f.doc.opts.source_dir = abs_dir;
+    _ = try f.doc.newScene();
+    var pb: [std.fs.max_path_bytes]u8 = undefined;
+    const typed = try std.fmt.bufPrint(&pb, "{s}/scenes/typed.scene", .{abs_dir});
+    try f.doc.saveAs(typed);
+    try std.testing.expectEqualStrings("scenes/typed.scene", f.doc.activePath());
+    const on_disk = fileio.readFile(test_dir ++ "/scenes/typed.scene") orelse return error.TestUnexpectedResult;
+    fileio.alloc.free(on_disk);
+    const outside = try std.fmt.bufPrint(&pb, "{s}_elsewhere/scenes/typed.scene", .{abs_dir});
+    try std.testing.expectError(error.BadPath, f.doc.saveAs(outside));
+}
+
 test "editor: saving a selection as a scene replaces it with an instance, and undo brings it back" {
     var f = try Fixture.init();
     defer f.deinit();

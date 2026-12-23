@@ -121,11 +121,36 @@ pub const project_dir: []const u8 = blk: {
     break :blk if (std.mem.endsWith(u8, d, "/.")) d[0 .. d.len - 2] else d;
 };
 
-/// The file `rel` (written with a leading slash, such as "/render.zon") below `project_dir`, or null in
-/// a shipping build, where the game reads its embedded copy.
-pub fn projectFile(comptime rel: [:0]const u8) ?[:0]const u8 {
+/// The path of the file `rel` in the folder `root`, zero-terminated in `buf`, or null when it does not fit. Every file
+/// of the project and of the asset folder gets its path here, from a root that does not depend on the working
+/// directory: `project_dir`, `assetRoot()` or the folder an editor document was opened on.
+pub fn pathIn(buf: []u8, root: []const u8, rel: []const u8) ?[:0]const u8 {
+    return std.fmt.bufPrintSentinel(buf, "{s}/{s}", .{ root, rel }, 0) catch null;
+}
+
+/// The path of the file `rel` in the project folder (`"scenes/main.scene"`, `"render.zon"`), or null in a
+/// shipping build, where the game reads its embedded copy.
+pub fn projectPath(buf: []u8, rel: []const u8) ?[:0]const u8 {
     if (project_dir.len == 0) return null;
-    return project_dir ++ rel;
+    return pathIn(buf, project_dir, rel);
+}
+
+/// The part of the absolute path `path` below the folder `root`, or null when `path` is not below it. This is
+/// how a path the user gives turns into the name the project knows the file by.
+pub fn below(root: []const u8, path: []const u8) ?[]const u8 {
+    if (root.len == 0 or path.len <= root.len + 1 or !std.mem.startsWith(u8, path, root)) return null;
+    if (std.mem.indexOfScalar(u8, paths.separators, path[root.len]) == null) return null;
+    return path[root.len + 1 ..];
+}
+
+/// `path` as an absolute path in `buf`: a relative one is taken from the working directory, the way a shell
+/// reads an argument. Only a path from the command line goes through here. Null when it does not fit.
+pub fn absolute(buf: []u8, path: []const u8) ?[]const u8 {
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var cwd_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const n = std.process.currentPath(io, &cwd_buf) catch return null;
+    var fba: std.heap.FixedBufferAllocator = .init(buf);
+    return std.fs.path.resolve(fba.allocator(), &.{ cwd_buf[0..n], path }) catch null;
 }
 
 fn dirExists(path: []const u8) bool {
@@ -137,8 +162,9 @@ fn dirExists(path: []const u8) bool {
 
 /// Sets the asset root the build gave the game (`GameOptions.assets`): that folder in the source
 /// tree when it exists (a shipping build does not know it), else `assets` next to the executable
-/// (where the build installs a copy), else `assets` in the working directory. False, with the root
-/// unchanged, when none exists.
+/// (where the build installs a copy). A shipping build also tries `assets` in the working directory;
+/// a build that knows its project folder never looks there. False, with the root unchanged, when none
+/// exists.
 pub fn useDefaultAssetRoot() bool {
     if (build_options.assets_dir.len > 0 and dirExists(build_options.assets_dir)) {
         setAssetRoot(build_options.assets_dir);
@@ -154,7 +180,7 @@ pub fn useDefaultAssetRoot() bool {
             return true;
         }
     } else |_| {}
-    if (dirExists("assets")) {
+    if (project_dir.len == 0 and dirExists("assets")) {
         setAssetRoot("assets");
         return true;
     }
@@ -172,9 +198,9 @@ pub fn assetRoot() []const u8 {
 pub const generated_dir = ".enginex";
 
 pub fn assetPath(buf: []u8, rel: []const u8) [:0]const u8 {
-    const path = std.fmt.bufPrintSentinel(buf, "{s}/{s}", .{ root_buf[0..root_len], rel }, 0) catch unreachable;
+    const path = pathIn(buf, root_buf[0..root_len], rel) orelse unreachable;
     if (project_dir.len > 0 and std.mem.startsWith(u8, rel, generated_dir ++ "/") and !exists(path)) {
-        return std.fmt.bufPrintSentinel(buf, "{s}/{s}", .{ project_dir, rel }, 0) catch unreachable;
+        return projectPath(buf, rel) orelse unreachable;
     }
     return path;
 }
@@ -260,7 +286,7 @@ pub fn writeFile(path: [:0]const u8, data: []const u8) bool {
     return fwrite(data.ptr, 1, data.len, f) == data.len;
 }
 
-/// Appends the files below `dir_path` (relative to the working directory) whose names end in `ext` to
+/// Appends the files below the folder `dir_path` whose names end in `ext` to
 /// `out`, as paths relative to `dir_path` with `/` separators, sorted. Folders that start with a dot
 /// are skipped. The strings belong to `gpa`. This is how the editor lists scenes, styles and textures,
 /// on every platform the engine builds for.

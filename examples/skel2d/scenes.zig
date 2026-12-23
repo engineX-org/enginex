@@ -33,6 +33,8 @@ var files = [_]scene.EmbeddedFile{
 var source: scene.EmbeddedSource = .{ .files = &files };
 var disk: scene.DiskSource = .{ .root = "" };
 var disk_first: scene.LayeredSource = undefined;
+var project: scene.DiskSource = .{ .root = e.fileio.project_dir };
+var project_first: scene.LayeredSource = undefined;
 var reg_storage: scene.Registry = undefined;
 var reg_ready = false;
 
@@ -197,7 +199,8 @@ pub fn reload(bytes: [:0]const u8) void {
     disk = .{ .root = e.fileio.assetRoot() };
     disk_first = .{ .first = disk.source(), .second = source.source() };
     const edited = disk_first.source();
-    l.prefabs = scene.Prefabs.init(gpa, reg(), source.source());
+    project_first = .{ .first = project.source(), .second = source.source() };
+    l.prefabs = scene.Prefabs.init(gpa, reg(), project_first.source());
     anim.install(&l.world, .{ .registry = reg(), .source = edited, .root = .assets });
     skel2d.install(&l.world, .{ .source = edited, .root = .assets });
     var diag: scene.Diag = .{};
