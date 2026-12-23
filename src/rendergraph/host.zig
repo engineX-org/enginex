@@ -154,13 +154,12 @@ pub const Host = struct {
     fn loadMaterials(h: *Host, graph: *const schema.Graph, diag: *schema.Diag) InitError!void {
         var ok = true;
         for (graph.passes) |p| {
-            var names: [2][]const u8 = .{ "", "" };
+            var names: [1][]const u8 = .{""};
             switch (p.kind) {
                 .fullscreen => |fp| names[0] = fp.material,
                 .present => |pp| names[0] = pp.material,
                 .scene3d => |sp| {
                     names[0] = sp.material;
-                    names[1] = sp.skinned_material;
                 },
                 else => continue,
             }

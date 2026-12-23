@@ -2,11 +2,10 @@
 // jittered projection (so its edges fall where the colour pass drew them) and writes the clip space
 // position of the pixel this frame minus where the same point was last frame, from the unjittered
 // matrices, halved. The previous position comes from the instance's last world matrix and, for a
-// skinned mesh, from its last bone palette. A masked mesh and a blended one go through the `_cut` shaders,
+// skinned mesh, from the skin cache's positions of the last frame. A masked mesh and a blended one go through the `_cut` shaders,
 // which sample the base colour and drop the pixels the colour pass drops (blended: those under half
 // opaque). The sky gets the motion of the camera turning alone.
 // Instances: rows of the 3x4 world matrix, as in depth.glsl, this frame in 1 to 3 and last frame in 4 to 6.
-@include skin_palette.glsl
 
 @vs vs_static
 @glsl_options fixup_clipspace
@@ -31,76 +30,6 @@ void main() {
     vec4 q = prev_vp * wp;
     v_cur = vec3(c.xy, c.w);
     v_prev = vec3(q.xy, q.w);
-}
-@end
-
-@vs vs_skinned
-@glsl_options fixup_clipspace
-layout(binding=0) uniform sys_vs_frame { mat4 view_proj; mat4 cur_vp; mat4 prev_vp; };
-@include_block skin
-layout(location=0) in vec3 pos;
-layout(location=1) in vec4 inst0;
-layout(location=2) in vec4 inst1;
-layout(location=3) in vec4 inst2;
-layout(location=4) in vec4 prev0;
-layout(location=5) in vec4 prev1;
-layout(location=6) in vec4 prev2;
-layout(location=9) in vec3 ppos;
-layout(location=7) in vec4 joints;
-layout(location=8) in vec4 weights;
-out vec3 v_cur;
-out vec3 v_prev;
-void main() {
-    vec4 p = vec4(pos, 1.0);
-    vec4 pp = vec4(ppos, 1.0);
-    vec4 r0, r1, r2, s0, s1, s2;
-    skin_blend(sys_pal_base.x, joints, weights, r0, r1, r2);
-    skin_blend(sys_pal_base.y, joints, weights, s0, s1, s2);
-    vec4 q = vec4(dot(r0, p), dot(r1, p), dot(r2, p), 1.0);
-    vec4 qp = vec4(dot(s0, pp), dot(s1, pp), dot(s2, pp), 1.0);
-    vec4 wc = vec4(dot(inst0, q), dot(inst1, q), dot(inst2, q), 1.0);
-    vec4 wp = vec4(dot(prev0, qp), dot(prev1, qp), dot(prev2, qp), 1.0);
-    gl_Position = view_proj * wc;
-    vec4 c = cur_vp * wc;
-    vec4 pc = prev_vp * wp;
-    v_cur = vec3(c.xy, c.w);
-    v_prev = vec3(pc.xy, pc.w);
-}
-@end
-
-@vs vs_skinned8
-@glsl_options fixup_clipspace
-layout(binding=0) uniform sys_vs_frame { mat4 view_proj; mat4 cur_vp; mat4 prev_vp; };
-@include_block skin
-layout(location=0) in vec3 pos;
-layout(location=1) in vec4 inst0;
-layout(location=2) in vec4 inst1;
-layout(location=3) in vec4 inst2;
-layout(location=4) in vec4 prev0;
-layout(location=5) in vec4 prev1;
-layout(location=6) in vec4 prev2;
-layout(location=9) in vec3 ppos;
-layout(location=7) in vec4 joints;
-layout(location=8) in vec4 weights;
-layout(location=10) in vec4 joints1;
-layout(location=11) in vec4 weights1;
-out vec3 v_cur;
-out vec3 v_prev;
-void main() {
-    vec4 p = vec4(pos, 1.0);
-    vec4 pp = vec4(ppos, 1.0);
-    vec4 r0, r1, r2, s0, s1, s2;
-    skin_blend8(sys_pal_base.x, joints, weights, joints1, weights1, r0, r1, r2);
-    skin_blend8(sys_pal_base.y, joints, weights, joints1, weights1, s0, s1, s2);
-    vec4 q = vec4(dot(r0, p), dot(r1, p), dot(r2, p), 1.0);
-    vec4 qp = vec4(dot(s0, pp), dot(s1, pp), dot(s2, pp), 1.0);
-    vec4 wc = vec4(dot(inst0, q), dot(inst1, q), dot(inst2, q), 1.0);
-    vec4 wp = vec4(dot(prev0, qp), dot(prev1, qp), dot(prev2, qp), 1.0);
-    gl_Position = view_proj * wc;
-    vec4 c = cur_vp * wc;
-    vec4 pc = prev_vp * wp;
-    v_cur = vec3(c.xy, c.w);
-    v_prev = vec3(pc.xy, pc.w);
 }
 @end
 
@@ -171,82 +100,6 @@ void main() {
 }
 @end
 
-@vs vs_skinned_cut
-@glsl_options fixup_clipspace
-layout(binding=0) uniform sys_vs_frame { mat4 view_proj; mat4 cur_vp; mat4 prev_vp; };
-@include_block skin
-layout(location=0) in vec3 pos;
-layout(location=1) in vec4 inst0;
-layout(location=2) in vec4 inst1;
-layout(location=3) in vec4 inst2;
-layout(location=4) in vec4 prev0;
-layout(location=5) in vec4 prev1;
-layout(location=6) in vec4 prev2;
-layout(location=10) in vec3 ppos;
-layout(location=7) in vec4 joints;
-layout(location=8) in vec4 weights;
-layout(location=9) in vec2 uv0;
-out vec3 v_cur;
-out vec3 v_prev;
-out vec2 v_uv;
-void main() {
-    vec4 p = vec4(pos, 1.0);
-    vec4 pp = vec4(ppos, 1.0);
-    vec4 r0, r1, r2, s0, s1, s2;
-    skin_blend(sys_pal_base.x, joints, weights, r0, r1, r2);
-    skin_blend(sys_pal_base.y, joints, weights, s0, s1, s2);
-    vec4 q = vec4(dot(r0, p), dot(r1, p), dot(r2, p), 1.0);
-    vec4 qp = vec4(dot(s0, pp), dot(s1, pp), dot(s2, pp), 1.0);
-    vec4 wc = vec4(dot(inst0, q), dot(inst1, q), dot(inst2, q), 1.0);
-    vec4 wp = vec4(dot(prev0, qp), dot(prev1, qp), dot(prev2, qp), 1.0);
-    gl_Position = view_proj * wc;
-    vec4 c = cur_vp * wc;
-    vec4 pc = prev_vp * wp;
-    v_uv = uv0;
-    v_cur = vec3(c.xy, c.w);
-    v_prev = vec3(pc.xy, pc.w);
-}
-@end
-
-@vs vs_skinned8_cut
-@glsl_options fixup_clipspace
-layout(binding=0) uniform sys_vs_frame { mat4 view_proj; mat4 cur_vp; mat4 prev_vp; };
-@include_block skin
-layout(location=0) in vec3 pos;
-layout(location=1) in vec4 inst0;
-layout(location=2) in vec4 inst1;
-layout(location=3) in vec4 inst2;
-layout(location=4) in vec4 prev0;
-layout(location=5) in vec4 prev1;
-layout(location=6) in vec4 prev2;
-layout(location=10) in vec3 ppos;
-layout(location=7) in vec4 joints;
-layout(location=8) in vec4 weights;
-layout(location=11) in vec4 joints1;
-layout(location=12) in vec4 weights1;
-layout(location=9) in vec2 uv0;
-out vec3 v_cur;
-out vec3 v_prev;
-out vec2 v_uv;
-void main() {
-    vec4 p = vec4(pos, 1.0);
-    vec4 pp = vec4(ppos, 1.0);
-    vec4 r0, r1, r2, s0, s1, s2;
-    skin_blend8(sys_pal_base.x, joints, weights, joints1, weights1, r0, r1, r2);
-    skin_blend8(sys_pal_base.y, joints, weights, joints1, weights1, s0, s1, s2);
-    vec4 q = vec4(dot(r0, p), dot(r1, p), dot(r2, p), 1.0);
-    vec4 qp = vec4(dot(s0, pp), dot(s1, pp), dot(s2, pp), 1.0);
-    vec4 wc = vec4(dot(inst0, q), dot(inst1, q), dot(inst2, q), 1.0);
-    vec4 wp = vec4(dot(prev0, qp), dot(prev1, qp), dot(prev2, qp), 1.0);
-    gl_Position = view_proj * wc;
-    vec4 c = cur_vp * wc;
-    vec4 pc = prev_vp * wp;
-    v_uv = uv0;
-    v_cur = vec3(c.xy, c.w);
-    v_prev = vec3(pc.xy, pc.w);
-}
-@end
-
 @fs fs_cut
 layout(binding=3) uniform sys_fs_cut {
     vec4 cut;              // alpha cutoff, the share of the mesh that is drawn (1: all of it), alpha factor of the material, 0
@@ -292,12 +145,6 @@ void main() {
 @end
 
 @program velocity_static vs_static fs
-@program velocity_skinned vs_skinned fs
 @program velocity_static_fade vs_static fs_fade
-@program velocity_skinned_fade vs_skinned fs_fade
 @program velocity_sky vs_sky fs_sky
 @program velocity_static_cut vs_static_cut fs_cut
-@program velocity_skinned_cut vs_skinned_cut fs_cut
-@program velocity_skinned8 vs_skinned8 fs
-@program velocity_skinned8_fade vs_skinned8 fs_fade
-@program velocity_skinned8_cut vs_skinned8_cut fs_cut

@@ -115,8 +115,6 @@ pub const Kind = enum {
     inline_quad,
     /// Meshes of the 3D renderer: a static mesh with per-instance matrices.
     mesh_static,
-    /// Meshes with a skin: the bone palette of the entity's `Animator`.
-    mesh_skinned,
 };
 
 pub const EffectDesc = struct {
@@ -175,7 +173,7 @@ const refl_post = reflect.comptimeFile("post.glsl", @embedFile("../shaders/post.
 const refl_bloom = reflect.comptimeFile("bloom.glsl", @embedFile("../shaders/bloom.glsl"));
 const refl_fxaa = reflect.comptimeFile("fxaa.glsl", @embedFile("../shaders/fxaa.glsl"));
 const refl_fog = reflect.comptimeFile("fog.glsl", @embedFile("../shaders/fog.glsl"));
-const refl_pbr = reflect.comptimeFileWith("pbr.glsl", @embedFile("../shaders/skin_palette.glsl") ++ "\n" ++ @embedFile("../shaders/fog_amount.glsl"), @embedFile("../shaders/pbr.glsl"));
+const refl_pbr = reflect.comptimeFileWith("pbr.glsl", @embedFile("../shaders/fog_amount.glsl"), @embedFile("../shaders/pbr.glsl"));
 const refl_ssao = reflect.comptimeFile("ssao.glsl", @embedFile("../shaders/ssao.glsl"));
 const refl_tonemap = reflect.comptimeFile("tonemap.glsl", @embedFile("../shaders/tonemap.glsl"));
 const refl_taa = reflect.comptimeFile("taa.glsl", @embedFile("../shaders/taa.glsl"));
@@ -210,7 +208,6 @@ const programs_3d: []const ProgramEntry = if (profile.has3d) &.{
     .{ .name = "velocity_view", .info = refl_taa.find("velocity_view").?, .shader = shd_taa.velocityViewShaderDesc, .file = "taa.glsl" },
     .{ .name = "resample", .info = refl_resample.find("resample").?, .shader = shd_resample.resampleShaderDesc, .file = "resample.glsl" },
     .{ .name = "pbr", .info = refl_pbr.find("pbr").?, .shader = shd_pbr.pbrShaderDesc, .file = "pbr.glsl" },
-    .{ .name = "pbr_skinned", .info = refl_pbr.find("pbr_skinned").?, .shader = shd_pbr.pbrSkinnedShaderDesc, .file = "pbr.glsl" },
 } else &.{};
 
 pub const builtin_programs = programs_2d ++ programs_3d;

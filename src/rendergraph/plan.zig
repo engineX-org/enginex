@@ -130,9 +130,8 @@ pub const Scene3DStep = struct {
     n_reads: u8 = 0,
     /// Image slots of the targets the pass samples (shadow maps, the ambient occlusion map, the indirect light).
     reads: [max_reads]u16 = @splat(0),
-    /// Registry index of the material for static and for skinned meshes, or `none_effect`.
+    /// Registry index of the material of the meshes, skinned ones included, or `none_effect`.
     material: u16 = none_effect,
-    skinned_material: u16 = none_effect,
 };
 
 pub const PresentStep = struct {
@@ -473,13 +472,8 @@ pub fn compile(
                 return null;
             }
             for (reg_, 0..) |e, i| if (std.mem.eql(u8, e.name, name)) {
-                if (e.kind != .mesh_static and e.kind != .mesh_skinned) {
-                    c.bad("{s} '{s}' is not a mesh material (its layout must be .static_mesh or .skinned_mesh)", .{ what, name });
-                    return null;
-                }
-                const want_skinned = std.mem.eql(u8, what, "skinned_material");
-                if ((e.kind == .mesh_skinned) != want_skinned) {
-                    c.bad("{s} '{s}' has the wrong layout (use {s})", .{ what, name, if (want_skinned) ".skinned_mesh" else ".static_mesh" });
+                if (e.kind != .mesh_static) {
+                    c.bad("{s} '{s}' is not a mesh material (its layout must be .static_mesh)", .{ what, name });
                     return null;
                 }
                 return @intCast(i);
@@ -793,21 +787,20 @@ pub fn compile(
                 }
                 if (colour_reads > 1) c.bad("at most one ambient occlusion map (an r8 target) in 'reads'", .{});
                 if (ssil_reads > 1) c.bad("at most one indirect light map (an rgba16f target an ssil stage wrote) in 'reads'", .{});
-                if ((sp.stage == .sky or sp.stage == .velocity) and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage {s} draws with its own shader: remove 'material'", .{@tagName(sp.stage)});
-                if (sp.stage == .volumetric_fog and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage volumetric_fog draws no meshes: remove 'material'", .{});
-                if (sp.stage == .dof and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage dof draws with its own shader: remove 'material'", .{});
-                if (sp.stage == .glow and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage glow draws with its own shader: remove 'material'", .{});
-                if (sp.stage == .exposure and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage exposure draws with its own shader: remove 'material'", .{});
-                if (sp.stage == .ssr and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage ssr draws with its own shader: remove 'material'", .{});
-                if (sp.stage == .ssil and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage ssil draws no meshes: remove 'material'", .{});
-                if (sp.stage == .sdfgi and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage sdfgi draws no meshes: remove 'material'", .{});
+                if ((sp.stage == .sky or sp.stage == .velocity) and (sp.material.len > 0)) c.bad("stage {s} draws with its own shader: remove 'material'", .{@tagName(sp.stage)});
+                if (sp.stage == .volumetric_fog and (sp.material.len > 0)) c.bad("stage volumetric_fog draws no meshes: remove 'material'", .{});
+                if (sp.stage == .dof and (sp.material.len > 0)) c.bad("stage dof draws with its own shader: remove 'material'", .{});
+                if (sp.stage == .glow and (sp.material.len > 0)) c.bad("stage glow draws with its own shader: remove 'material'", .{});
+                if (sp.stage == .exposure and (sp.material.len > 0)) c.bad("stage exposure draws with its own shader: remove 'material'", .{});
+                if (sp.stage == .ssr and (sp.material.len > 0)) c.bad("stage ssr draws with its own shader: remove 'material'", .{});
+                if (sp.stage == .ssil and (sp.material.len > 0)) c.bad("stage ssil draws no meshes: remove 'material'", .{});
+                if (sp.stage == .sdfgi and (sp.material.len > 0)) c.bad("stage sdfgi draws no meshes: remove 'material'", .{});
                 if (sp.stage == .sdfgi and sp.reads.len > 0) c.bad("stage sdfgi reads nothing: remove 'reads'", .{});
-                if (sp.stage == .particles and (sp.material.len > 0 or sp.skinned_material.len > 0)) c.bad("stage particles draws with its own shader: remove 'material'", .{});
+                if (sp.stage == .particles and (sp.material.len > 0)) c.bad("stage particles draws with its own shader: remove 'material'", .{});
                 if (sp.stage == .particles and sp.reads.len > 1) c.bad("stage particles reads at most one target: a single-sample depth for the soft edges", .{});
                 if (sp.stage == .velocity and sp.reads.len > 0) c.bad("stage velocity reads nothing: remove 'reads'", .{});
                 if (needs_material) {
                     _ = c.meshMaterial(reg, "material", sp.material);
-                    if (sp.skinned_material.len > 0) _ = c.meshMaterial(reg, "skinned_material", sp.skinned_material);
                 }
                 const color_t: ?usize = if (needs_color) c.colorTarget(sp.color) else null;
                 const depth_t: ?usize = if (needs_depth) c.depthTarget("depth", sp.depth) else null;
@@ -957,7 +950,6 @@ pub fn compile(
                     }
                     ss.n_reads = @intCast(sp.reads.len);
                     if (sp.material.len > 0) ss.material = @intCast(find(fx.EffectDesc, reg, sp.material).?);
-                    if (sp.skinned_material.len > 0) ss.skinned_material = @intCast(find(fx.EffectDesc, reg, sp.skinned_material).?);
                     st.data = .{ .scene3d = ss };
                 },
                 .canvas => |cp| {

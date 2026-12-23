@@ -29,9 +29,9 @@
         .{ .name = "ssao", .kind = .{ .fullscreen = .{ .material = "materials/ssao.material", .inputs = .{.{ .slot = "depth", .target = "depth_vel" }}, .target = "ao_raw" } } },
         .{ .name = "ssao_blur", .kind = .{ .fullscreen = .{ .material = "materials/ssao_blur.material", .inputs = .{ .{ .slot = "ao", .target = "ao_raw" }, .{ .slot = "scene_depth", .target = "depth_vel" } }, .target = "ao" } } },
         .{ .name = "light_binning", .kind = .{ .scene3d = .{ .stage = .light_binning } } },
-        .{ .name = "opaque", .kind = .{ .scene3d = .{ .stage = .opaque_pass, .color = "hdr", .depth = "depth", .reads = .{ "sun_shadow", "spot_shadow", "point_shadow", "ao" }, .material = "materials/pbr.material", .skinned_material = "materials/pbr_skinned.material" } } },
+        .{ .name = "opaque", .kind = .{ .scene3d = .{ .stage = .opaque_pass, .color = "hdr", .depth = "depth", .reads = .{ "sun_shadow", "spot_shadow", "point_shadow", "ao" }, .material = "materials/pbr.material" } } },
         .{ .name = "sky", .note = "The Environment's sky where no mesh is, and its ambient light and reflections for the meshes.", .kind = .{ .scene3d = .{ .stage = .sky, .color = "hdr", .depth = "depth" } } },
-        .{ .name = "transparent", .kind = .{ .scene3d = .{ .stage = .transparent_pass, .color = "hdr", .depth = "depth", .reads = .{ "sun_shadow", "spot_shadow", "point_shadow" }, .material = "materials/pbr.material", .skinned_material = "materials/pbr_skinned.material" } } },
+        .{ .name = "transparent", .kind = .{ .scene3d = .{ .stage = .transparent_pass, .color = "hdr", .depth = "depth", .reads = .{ "sun_shadow", "spot_shadow", "point_shadow" }, .material = "materials/pbr.material" } } },
         .{
             .name = "fsr2",
             .note = "FSR2: upscales hdr to the window's size with the velocity and depth, then sharpens (RCAS). quality 0 uses render_scale; 1 Quality (1.5x), 2 Balanced (1.7x), 3 Performance (2x), 4 Ultra Performance (3x) set it. Off: a bilinear copy.",

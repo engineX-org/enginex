@@ -18,7 +18,7 @@
         .{ .name = "spot_shadows", .kind = .{ .scene3d = .{ .stage = .spot_shadows, .depth = "spot_shadow" } } },
         .{ .name = "point_shadows", .kind = .{ .scene3d = .{ .stage = .point_shadows, .depth = "point_shadow" } } },
         .{ .name = "light_binning", .kind = .{ .scene3d = .{ .stage = .light_binning } } },
-        .{ .name = "opaque", .kind = .{ .scene3d = .{ .stage = .opaque_pass, .color = "hdr", .depth = "depth", .reads = .{ "sun_shadow", "spot_shadow", "point_shadow" }, .material = "materials/pbr.material", .skinned_material = "materials/pbr_skinned.material" } } },
+        .{ .name = "opaque", .kind = .{ .scene3d = .{ .stage = .opaque_pass, .color = "hdr", .depth = "depth", .reads = .{ "sun_shadow", "spot_shadow", "point_shadow" }, .material = "materials/pbr.material" } } },
         .{ .name = "sky", .kind = .{ .scene3d = .{ .stage = .sky, .color = "hdr", .depth = "depth" } } },
         .{ .name = "probe", .enabled = false, .note = "Off: copies hdr to ldr without any change of the values.", .kind = .{ .fullscreen = .{ .material = "materials/resample.material", .inputs = .{.{ .slot = "src", .target = "hdr" }}, .target = "ldr" } } },
         .{ .name = "fxaa", .enabled = false, .note = "Off: the pass copies ldr to the window.", .kind = .{ .present = .{ .effect = "fxaa", .inputs = .{.{ .slot = "src", .target = "ldr" }}, .layers = .{"hud"} } } },

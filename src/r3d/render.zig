@@ -62,6 +62,7 @@ const shd_cluster = @import("shd_cluster");
 const shd_velocity = @import("shd_velocity");
 const shd_ssr = @import("shd_ssr");
 const shd_morph = @import("shd_morph");
+const shd_skin = @import("shd_skin");
 
 const Vec3 = m3.Vec3;
 const Quat = m3.Quat;
@@ -134,6 +135,10 @@ pub const Stats = struct {
     occluders: u32 = 0,
     occluder_triangles: u32 = 0,
     palette_slots: u32 = 0,
+    /// Skinned meshes the skin cache holds, the vertices it holds, and the meshes that shared another's skinned output.
+    skin_meshes: u32 = 0,
+    skin_vertices: u32 = 0,
+    skin_shared: u32 = 0,
 };
 pub var stats: Stats = .{};
 /// The counters of the last finished frame (`stats` restarts when a frame is built).
@@ -154,8 +159,6 @@ const Item = struct {
     prim: u16,
     effect: u16,
     skinned: bool,
-    wide: bool = false,
-    anim: ?*const Animator,
     rows: [12]f32,
     /// Index into `prev_pool`: the rows of last frame's matrix (temporal antialiasing only).
     prev: u32 = 0,
@@ -168,6 +171,7 @@ const Item = struct {
     /// The level of detail the item draws (`lod.zig`).
     lod: u8 = 0,
     morph: u32 = no_morph,
+    skin: u32 = no_morph,
 };
 
 const no_morph = std.math.maxInt(u32);
@@ -189,6 +193,28 @@ var morph_jobs: std.ArrayList(MorphJob) = .empty;
 var morph_index: std.AutoHashMapUnmanaged([2]usize, u32) = .empty;
 var morph_vertices: u32 = 0;
 var morph_set: usize = 0;
+
+const SkinJob = struct {
+    asset: u32,
+    mesh: u16,
+    first: u32,
+    count: u32,
+    morph: u32,
+    wide: bool,
+    cur_off: u32,
+    prev_off: u32,
+    cur_rows: []const anim.Rows,
+    prev_rows: []const anim.Rows,
+    moved: bool,
+    want_prev: bool,
+    next: u32,
+};
+const no_palette = std.math.maxInt(u32);
+var skin_jobs: std.ArrayList(SkinJob) = .empty;
+var skin_index: std.AutoHashMapUnmanaged([2]usize, u32) = .empty;
+var skin_shared: std.AutoHashMapUnmanaged(u64, u32) = .empty;
+var skin_vertices: u32 = 0;
+var adding_context = false;
 
 const Batch = struct {
     /// First item of the batch: carries the mesh, primitive, material and bone palette.
@@ -562,6 +588,81 @@ fn rowsOf(mat: Mat4) [12]f32 {
 
 const Pass = enum { camera, shadow };
 
+fn rowsHash(h: *std.hash.Wyhash, rows: []const anim.Rows) void {
+    h.update(std.mem.sliceAsBytes(rows));
+}
+
+fn skinJob(e: *const EntityDraw, mesh_i: u16, morph_job: u32, want_prev: bool) u32 {
+    const key = [2]usize{ @intFromPtr(e), mesh_i };
+    if (skin_index.get(key)) |j| {
+        if (want_prev) skin_jobs.items[j].want_prev = true;
+        return j;
+    }
+    const asset = assets.get(e.asset);
+    const mesh = &asset.model.meshes[mesh_i];
+    var cur_off: u32 = no_palette;
+    var cur_rows: []const anim.Rows = &.{};
+    var prev_off: u32 = no_palette;
+    var prev_rows: []const anim.Rows = &.{};
+    var moved = false;
+    if (e.anim) |a| {
+        if (anim.palettes.current(a)) |rows| {
+            cur_off = a.pal_off;
+            cur_rows = rows;
+        }
+        prev_rows = cur_rows;
+        if (frame.taa_on and pal_prev_ok) if (anim.palettes.previous(a)) |rows| {
+            if (!std.mem.eql(u8, std.mem.sliceAsBytes(rows), std.mem.sliceAsBytes(cur_rows))) {
+                prev_off = a.pal_prev;
+                prev_rows = rows;
+                moved = true;
+            }
+        };
+    }
+    const wide = skin_influence_cap > 4 and mesh.influences() == 8;
+    var h = std.hash.Wyhash.init(0x5c1);
+    h.update(std.mem.asBytes(&[_]u32{ e.asset, mesh_i, morph_job, @intFromBool(wide) }));
+    rowsHash(&h, cur_rows);
+    rowsHash(&h, prev_rows);
+    const hash = h.final();
+    var head: u32 = no_morph;
+    if (morph_job == no_morph) {
+        if (skin_shared.get(hash)) |first| {
+            head = first;
+            var j = first;
+            while (j != no_morph) : (j = skin_jobs.items[j].next) {
+                const c = &skin_jobs.items[j];
+                if (c.asset == e.asset and c.mesh == mesh_i and c.morph == morph_job and c.wide == wide and std.mem.eql(u8, std.mem.sliceAsBytes(c.cur_rows), std.mem.sliceAsBytes(cur_rows)) and std.mem.eql(u8, std.mem.sliceAsBytes(c.prev_rows), std.mem.sliceAsBytes(prev_rows))) {
+                    if (want_prev) c.want_prev = true;
+                    skin_index.put(alloc, key, j) catch @panic("oom");
+                    stats.skin_shared += 1;
+                    return j;
+                }
+            }
+        }
+    }
+    const idx: u32 = @intCast(skin_jobs.items.len);
+    skin_jobs.append(alloc, .{
+        .asset = e.asset,
+        .mesh = mesh_i,
+        .first = skin_vertices,
+        .count = @intCast(mesh.vertices.len),
+        .morph = morph_job,
+        .wide = wide,
+        .cur_off = cur_off,
+        .prev_off = prev_off,
+        .cur_rows = cur_rows,
+        .prev_rows = prev_rows,
+        .moved = moved,
+        .want_prev = want_prev,
+        .next = head,
+    }) catch @panic("oom");
+    skin_vertices += @intCast(mesh.vertices.len);
+    if (morph_job == no_morph) skin_shared.put(alloc, hash, idx) catch @panic("oom");
+    skin_index.put(alloc, key, idx) catch @panic("oom");
+    return idx;
+}
+
 fn morphJob(e: *const EntityDraw, mesh_i: u16) u32 {
     const key = [2]usize{ @intFromPtr(e), mesh_i };
     if (morph_index.get(key)) |j| return j;
@@ -590,6 +691,7 @@ fn addEntity(list: *DrawList, e: *const EntityDraw, pass: Pass, transparent_list
         const mat = e.world.mul(inst.offset);
         const skinned = asset.model.meshes[inst.mesh].skinned();
         const job: u32 = if (asset.model.meshes[inst.mesh].morph != null) morphJob(e, @intCast(inst.mesh)) else no_morph;
+        const skin: u32 = if (skinned) skinJob(e, @intCast(inst.mesh), job, pass == .camera and !adding_context) else no_morph;
         for (mesh.prims, 0..) |prim, pi| {
             if (pass == .shadow and (prim.blend or prim.alpha_cutoff >= 0)) continue;
             const target = if (prim.blend and pass == .camera) (transparent_list orelse continue) else list;
@@ -609,8 +711,6 @@ fn addEntity(list: *DrawList, e: *const EntityDraw, pass: Pass, transparent_list
                 .prim = @intCast(pi),
                 .effect = e.material,
                 .skinned = skinned,
-                .wide = skinned and skin_influence_cap > 4 and asset.model.meshes[inst.mesh].influences() == 8,
-                .anim = e.anim,
                 .rows = if (skinned) rowsOf(e.world) else rowsOf(mat),
                 .prev = prev,
                 .gi_off = e.gi_off,
@@ -618,6 +718,7 @@ fn addEntity(list: *DrawList, e: *const EntityDraw, pass: Pass, transparent_list
                 .layers = e.layers,
                 .lod = level,
                 .morph = job,
+                .skin = skin,
             }) catch @panic("oom");
         }
     }
@@ -1068,6 +1169,7 @@ fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32, ctx: ?*ecs.World, s
     prev_inst_rows.clearRetainingCapacity();
     prev_pool.clearRetainingCapacity();
     morphBegin(set);
+    skinBegin();
     dropped_instances = false;
     camera_opaque.reset();
     camera_transparent.reset();
@@ -1110,6 +1212,8 @@ fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32, ctx: ?*ecs.World, s
     }
     anim_lod.catchUp(w);
     // The context is dimmed and casts shadows like the rest, but is not counted as the game's own.
+    adding_context = true;
+    defer adding_context = false;
     for (context_ents[0..ctx_drawn]) |*e| {
         if (e.visible) addEntity(&context_opaque, e, .camera, &context_transparent);
         if (!e.cast) continue;
@@ -1130,6 +1234,8 @@ fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32, ctx: ?*ecs.World, s
     }
     if (dropped_instances) std.debug.print("r3d: more than {d} instances in a frame, the rest are not drawn\n", .{max_instances});
     stats.lights = frame.n_lights;
+    stats.skin_meshes = @intCast(skin_jobs.items.len);
+    stats.skin_vertices = skin_vertices;
 
     // The cluster grid of this view; the CPU binning (when used) runs in `uploadFrame`.
     const half_y: f32 = if (view.ortho) view.ortho_half_h else @tan(view.fov * 0.5);
@@ -1419,13 +1525,8 @@ fn notePaletteFrame(now: u32) void {
     anim.palettes.consume();
 }
 
-const pal_line_joints = 1024;
 const pal_ident_slots: i32 = anim.max_joints;
-// The OpenGL backend reads the palettes from an RGBA32F texture: its vertex shaders are GLSL 4.10, which has no
-// storage buffers.
-const pal_texture = build_options.skin_texture;
 
-var pal_img: [view_sets]sg.Image = @splat(.{});
 var pal_buf: [view_sets]sg.Buffer = @splat(.{});
 var pal_view: [view_sets]sg.View = @splat(.{});
 var pal_cap: [view_sets]u32 = @splat(0);
@@ -1438,61 +1539,27 @@ fn uploadPalettes() void {
     const ncur: usize = fp.used[fp.cur];
     const nprev: usize = if (frame.taa_on and pal_prev_ok) fp.used[fp.cur ^ 1] else 0;
     const ident: usize = @intCast(pal_ident_slots);
-    const total = ident + ncur + nprev;
-    const slots = if (pal_texture) (total + pal_line_joints - 1) / pal_line_joints * pal_line_joints else total;
+    const slots = ident + ncur + nprev;
     pal_stage.resize(alloc, slots) catch @panic("oom");
     const st = pal_stage.items;
     @memset(st[0..ident], anim.identity_rows);
     @memcpy(st[ident..][0..ncur], fp.bufs[fp.cur][0..ncur]);
     if (nprev > 0) @memcpy(st[ident + ncur ..][0..nprev], fp.bufs[fp.cur ^ 1][0..nprev]);
-    stats.palette_slots = @intCast(total);
+    stats.palette_slots = @intCast(slots);
     pal_base_cur = pal_ident_slots;
     pal_base_prev = pal_ident_slots + @as(i32, @intCast(ncur));
     const v = view_set;
-    if (pal_texture) {
-        const lines = slots / pal_line_joints;
-        if (pal_cap[v] < lines) {
-            if (pal_img[v].id != 0) {
-                sg.destroyView(pal_view[v]);
-                sg.destroyImage(pal_img[v]);
-            }
-            const cap: u32 = @intCast(@max(lines, 2 * pal_cap[v], 4));
-            pal_img[v] = sg.makeImage(.{ .usage = .{ .write_transient = true }, .width = pal_line_joints * 3, .height = @intCast(cap), .pixel_format = .RGBA32F });
-            pal_view[v] = sg.makeView(.{ .texture = .{ .image = pal_img[v] } });
-            pal_cap[v] = cap;
+    if (pal_cap[v] < slots) {
+        if (pal_buf[v].id != 0) {
+            sg.destroyView(pal_view[v]);
+            sg.destroyBuffer(pal_buf[v]);
         }
-        sg.writeImageTransient(.{
-            .src = .{ .data = .{ .ptr = st.ptr, .size = slots * 48 }, .bytes_per_row = pal_line_joints * 48 },
-            .dst = .{ .image = pal_img[v] },
-            .size = .{ .width = pal_line_joints * 3, .height = @intCast(lines), .num_slices = 1 },
-        });
-    } else {
-        if (pal_cap[v] < slots) {
-            if (pal_buf[v].id != 0) {
-                sg.destroyView(pal_view[v]);
-                sg.destroyBuffer(pal_buf[v]);
-            }
-            const cap: u32 = @intCast(@max(slots, 2 * pal_cap[v], 1024));
-            pal_buf[v] = sg.makeBuffer(.{ .usage = .{ .storage_buffer = true, .write_transient = true }, .size = @as(usize, cap) * 48 });
-            pal_view[v] = sg.makeView(.{ .storage_buffer = .{ .buffer = pal_buf[v] } });
-            pal_cap[v] = cap;
-        }
-        sg.writeBufferTransient(.{ .src = .{ .data = .{ .ptr = st.ptr, .size = slots * 48 } }, .dst = .{ .buffer = pal_buf[v] }, .size = slots * 48 });
+        const cap: u32 = @intCast(@max(slots, 2 * pal_cap[v], 1024));
+        pal_buf[v] = sg.makeBuffer(.{ .usage = .{ .storage_buffer = true, .write_transient = true }, .size = @as(usize, cap) * 48 });
+        pal_view[v] = sg.makeView(.{ .storage_buffer = .{ .buffer = pal_buf[v] } });
+        pal_cap[v] = cap;
     }
-}
-
-fn bindSkin(comptime M: type, bind: *sg.Bindings, an: ?*const Animator, use_prev: bool) void {
-    bind.views[M.VIEW_sys_pal] = pal_view[view_set];
-    if (pal_texture) bind.samplers[M.SMP_sys_pal_smp] = gpu.smp_fetch;
-    var cur: i32 = 0;
-    var prev: i32 = 0;
-    if (an) |a| {
-        if (anim.palettes.current(a) != null) cur = pal_base_cur + @as(i32, @intCast(a.pal_off));
-        prev = cur;
-        if (use_prev and frame.taa_on and pal_prev_ok and anim.palettes.previous(a) != null) prev = pal_base_prev + @as(i32, @intCast(a.pal_prev));
-    }
-    const u = M.SysVsSkin{ .sys_pal_base = .{ cur, prev, 0, 0 } };
-    sg.applyUniforms(M.UB_sys_vs_skin, sg.asRange(&u));
+    sg.writeBufferTransient(.{ .src = .{ .data = .{ .ptr = st.ptr, .size = slots * 48 } }, .dst = .{ .buffer = pal_buf[v] }, .size = slots * 48 });
 }
 
 const MorphSet = struct {
@@ -1531,6 +1598,13 @@ fn morphBegin(set: usize) void {
 }
 
 fn bindVb(bind: *sg.Bindings, vb: sg.Buffer, it: *const Item) void {
+    if (it.skin != no_morph) {
+        const ss = &skin_sets[view_set];
+        bind.vertex_buffers[0] = ss.buf;
+        bind.vertex_buffer_offsets[0] = @intCast(skin_jobs.items[it.skin].first * skin_vertex_stride);
+        bind.vertex_buffers[2] = vb;
+        return;
+    }
     if (it.morph == no_morph) {
         bind.vertex_buffers[0] = vb;
         return;
@@ -1541,6 +1615,12 @@ fn bindVb(bind: *sg.Bindings, vb: sg.Buffer, it: *const Item) void {
 }
 
 fn bindPrevVb(bind: *sg.Bindings, vb: sg.Buffer, it: *const Item) void {
+    if (it.skin != no_morph) {
+        const ss = &skin_sets[view_set];
+        bind.vertex_buffers[4] = ss.prev;
+        bind.vertex_buffer_offsets[4] = @intCast(skin_jobs.items[it.skin].first * skin_prev_stride);
+        return;
+    }
     if (it.morph == no_morph) {
         bind.vertex_buffers[4] = vb;
         return;
@@ -1554,6 +1634,148 @@ fn bindPrevVb(bind: *sg.Bindings, vb: sg.Buffer, it: *const Item) void {
         bind.vertex_buffers[4] = ms.buf[ms.cur];
         bind.vertex_buffer_offsets[4] = @intCast(job.first * @sizeOf(Vertex));
     }
+}
+
+const skin_vertex_stride = 40;
+const skin_prev_stride = 12;
+
+const SkinSet = struct {
+    buf: sg.Buffer = .{},
+    prev: sg.Buffer = .{},
+    view: sg.View = .{},
+    prev_view: sg.View = .{},
+    cap: u32 = 0,
+    prev_cap: u32 = 0,
+};
+var skin_prev_none: sg.Buffer = .{};
+var skin_prev_none_view: sg.View = .{};
+var skin_sets: [view_sets]SkinSet = @splat(.{});
+
+pub var skin_last: struct { meshes: u32 = 0, vertices: u32 = 0 } = .{};
+
+fn skinBegin() void {
+    skin_jobs.clearRetainingCapacity();
+    skin_index.clearRetainingCapacity();
+    skin_shared.clearRetainingCapacity();
+    skin_vertices = 0;
+}
+
+fn runSkin() void {
+    if (skin_jobs.items.len == 0) return;
+    const z = prof.zone("r3d.skin");
+    defer z.end();
+    skin_last = .{ .meshes = @intCast(skin_jobs.items.len), .vertices = skin_vertices };
+    const v = view_set;
+    const ss = &skin_sets[v];
+    if (ss.cap < skin_vertices) {
+        if (ss.buf.id != 0) {
+            sg.destroyView(ss.view);
+            sg.destroyBuffer(ss.buf);
+        }
+        const cap = @max(skin_vertices, ss.cap * 2, 1024);
+        ss.buf = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .storage_buffer = true }, .size = @as(usize, cap) * skin_vertex_stride });
+        ss.view = sg.makeView(.{ .storage_buffer = .{ .buffer = ss.buf } });
+        ss.cap = cap;
+    }
+    if (!velocity_stage and ss.prev.id != 0) {
+        sg.destroyView(ss.prev_view);
+        sg.destroyBuffer(ss.prev);
+        ss.prev = .{};
+        ss.prev_view = .{};
+        ss.prev_cap = 0;
+    }
+    if (velocity_stage and ss.prev_cap < skin_vertices) {
+        if (ss.prev.id != 0) {
+            sg.destroyView(ss.prev_view);
+            sg.destroyBuffer(ss.prev);
+        }
+        const cap = @max(skin_vertices, ss.prev_cap * 2, 1024);
+        ss.prev = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .storage_buffer = true }, .size = @as(usize, cap) * skin_prev_stride });
+        ss.prev_view = sg.makeView(.{ .storage_buffer = .{ .buffer = ss.prev } });
+        ss.prev_cap = cap;
+    }
+    if (skin_prev_none.id == 0) {
+        skin_prev_none = sg.makeBuffer(.{ .usage = .{ .storage_buffer = true }, .size = 256 });
+        skin_prev_none_view = sg.makeView(.{ .storage_buffer = .{ .buffer = skin_prev_none } });
+    }
+    if (gpu.skin_pipe.id == 0) {
+        const sh = gfx.programShader("skin", shd_skin.skinShaderDesc);
+        gpu.skin_pipe = sg.makePipeline(.{ .compute = true, .shader = sh });
+    }
+    const ms = &morph_sets[v];
+    skin_order.clearRetainingCapacity();
+    for (skin_jobs.items, 0..) |job, i| if (job.morph == no_morph) skin_order.append(alloc, @intCast(i)) catch @panic("oom");
+    std.sort.pdq(u32, skin_order.items, {}, skinJobLess);
+    sg.beginPass(.{ .compute = true });
+    sg.applyPipeline(gpu.skin_pipe);
+    var p = std.mem.zeroes(shd_skin.SkParams);
+    var at: usize = 0;
+    while (at < skin_order.items.len) {
+        const head = skin_jobs.items[skin_order.items[at]];
+        const sk = assets.get(head.asset).meshes[head.mesh].skin orelse {
+            at += 1;
+            continue;
+        };
+        var n: usize = 0;
+        while (at + n < skin_order.items.len and n < skin_pose_chunk) {
+            const job = &skin_jobs.items[skin_order.items[at + n]];
+            if (job.asset != head.asset or job.mesh != head.mesh or job.wide != head.wide) break;
+            skinPose(&p, n, job, sk.vb_view, sk.vb_view, 0, 0);
+            n += 1;
+        }
+        at += n;
+        dispatchSkin(&p, ss, sk, head, n, sk.vb_view, sk.vb_view);
+    }
+    for (skin_jobs.items) |*job| {
+        if (job.morph == no_morph) continue;
+        const sk = assets.get(job.asset).meshes[job.mesh].skin orelse continue;
+        const mj = &morph_jobs.items[job.morph];
+        var src_prev = ms.view[ms.cur];
+        var first_prev = mj.first;
+        if (morph_prev_enabled and frame.taa_on and ms.prev_ok and mj.prev_first != no_morph) {
+            src_prev = ms.view[ms.cur ^ 1];
+            first_prev = mj.prev_first;
+        }
+        skinPose(&p, 0, job, ms.view[ms.cur], src_prev, mj.first, first_prev);
+        dispatchSkin(&p, ss, sk, job.*, 1, ms.view[ms.cur], src_prev);
+    }
+    sg.endPass();
+}
+
+const skin_pose_chunk = 128;
+var skin_order: std.ArrayList(u32) = .empty;
+
+fn skinJobLess(_: void, a: u32, b: u32) bool {
+    const x = &skin_jobs.items[a];
+    const y = &skin_jobs.items[b];
+    if (x.asset != y.asset) return x.asset < y.asset;
+    if (x.mesh != y.mesh) return x.mesh < y.mesh;
+    if (x.wide != y.wide) return !x.wide;
+    return x.first < y.first;
+}
+
+fn skinPose(p: *shd_skin.SkParams, k: usize, job: *const SkinJob, src_cur: sg.View, src_prev: sg.View, first_cur: u32, first_prev: u32) void {
+    const base_cur: i32 = if (job.cur_off == no_palette) 0 else pal_base_cur + @as(i32, @intCast(job.cur_off));
+    const base_prev: i32 = if (job.moved) pal_base_prev + @as(i32, @intCast(job.prev_off)) else base_cur;
+    const same = base_prev == base_cur and src_prev.id == src_cur.id and first_prev == first_cur;
+    const prev_mode: i32 = if (!velocity_stage) 0 else if (job.want_prev and frame.taa_on and !same) 1 else 2;
+    p.pose[2 * k] = .{ @intCast(job.first), @intCast(first_cur), @intCast(first_prev), prev_mode };
+    p.pose[2 * k + 1] = .{ base_cur, base_prev, 0, 0 };
+}
+
+fn dispatchSkin(p: *shd_skin.SkParams, ss: *const SkinSet, sk: assets.SkinGpu, job: SkinJob, n: usize, src_cur: sg.View, src_prev: sg.View) void {
+    var bind = sg.Bindings{};
+    bind.views[shd_skin.VIEW_sk_src_t] = src_cur;
+    bind.views[shd_skin.VIEW_sk_src_prev_t] = src_prev;
+    bind.views[shd_skin.VIEW_sk_pal_t] = pal_view[view_set];
+    bind.views[shd_skin.VIEW_sk_inf0_t] = sk.inf_view;
+    bind.views[shd_skin.VIEW_sk_inf1_t] = sk.inf1_view;
+    bind.views[shd_skin.VIEW_sk_out_t] = ss.view;
+    bind.views[shd_skin.VIEW_sk_out_prev_t] = if (velocity_stage) ss.prev_view else skin_prev_none_view;
+    sg.applyBindings(bind);
+    p.info = .{ @intCast(job.count), if (job.wide) 8 else 4, @intCast(n), 0 };
+    sg.applyUniforms(shd_skin.UB_sk_params, sg.asRange(p));
+    sg.dispatch(@intCast((job.count + 63) / 64), @intCast(n), 1);
 }
 
 fn runMorph() void {
@@ -1631,6 +1853,7 @@ const Gpu = struct {
     dummy_depth_view: sg.View = .{},
     compute_pipe: sg.Pipeline = .{},
     morph_pipe: sg.Pipeline = .{},
+    skin_pipe: sg.Pipeline = .{},
 };
 var gpu: Gpu = .{};
 /// The set of GPU resources the current view reads and writes.
@@ -1667,77 +1890,33 @@ fn ensureGpu() void {
 const PipeKey = struct {
     kind: enum { depth, pbr, velocity, velocity_sky, ssr_gbuf },
     effect: u16 = 0,
-    skinned: bool,
-    wide: bool = false,
+    skinned: bool = false,
     cull: fxm.Cull,
     blend: bool = false,
     shadow: bool = false,
-    /// The pixel shader dithers the mesh away by a fade weight (`distance.zig`); depth and velocity only.
     fade: bool = false,
     cut: bool = false,
     color: sg.PixelFormat = .NONE,
-    /// Samples of the attachments the pipeline draws into.
     samples: u8 = 1,
-    /// The roughness limiter's variant of the built-in `pbr` program.
     limiter: bool = false,
 };
 const PipeEntry = struct { key: PipeKey, pipe: sg.Pipeline };
 var pipes: std.ArrayList(PipeEntry) = .empty;
 var shader_depth_static: sg.Shader = .{};
-var shader_depth_skinned: sg.Shader = .{};
 var shader_depth_static_fade: sg.Shader = .{};
-var shader_depth_skinned_fade: sg.Shader = .{};
 var shader_vel_static_fade: sg.Shader = .{};
-var shader_vel_skinned_fade: sg.Shader = .{};
 var shader_vel_static: sg.Shader = .{};
-var shader_vel_skinned: sg.Shader = .{};
 var shader_vel_static_cut: sg.Shader = .{};
-var shader_vel_skinned_cut: sg.Shader = .{};
 var shader_vel_sky: sg.Shader = .{};
 var shader_ssr_static: sg.Shader = .{};
-var shader_ssr_skinned: sg.Shader = .{};
 var shader_pbr_limiter: sg.Shader = .{};
-var shader_pbr_limiter_skinned: sg.Shader = .{};
-const WideShader = enum { depth, depth_fade, vel, vel_fade, vel_cut, ssr, pbr, pbr_limiter };
-var shader_wide: [std.enums.values(WideShader).len]sg.Shader = @splat(.{});
 
-fn wideShader(w: WideShader) sg.Shader {
-    const sh = &shader_wide[@backingInt(w)];
-    if (sh.id == 0) sh.* = switch (w) {
-        .depth => gfx.programShader("depth_skinned8", shd_depth.depthSkinned8ShaderDesc),
-        .depth_fade => gfx.programShader("depth_skinned8_fade", shd_depth.depthSkinned8FadeShaderDesc),
-        .vel => gfx.programShader("velocity_skinned8", shd_velocity.velocitySkinned8ShaderDesc),
-        .vel_fade => gfx.programShader("velocity_skinned8_fade", shd_velocity.velocitySkinned8FadeShaderDesc),
-        .vel_cut => gfx.programShader("velocity_skinned8_cut", shd_velocity.velocitySkinned8CutShaderDesc),
-        .ssr => gfx.programShader("ssr_gbuf_skinned8", shd_ssr.ssrGbufSkinned8ShaderDesc),
-        .pbr => gfx.programShader("pbr_skinned8", shd_pbr.pbrSkinned8ShaderDesc),
-        .pbr_limiter => gfx.programShader("pbr_skinned8_limiter", shd_pbr.pbrSkinned8LimiterShaderDesc),
-    };
-    return sh.*;
-}
-
-fn pbrWide(it: *const Item, effect: u16) bool {
-    return it.wide and std.mem.eql(u8, gfx.effectDesc(effect).programName(), "pbr_skinned");
-}
-
-fn bindSkinStreams(bind: *sg.Bindings, mesh: *const assets.MeshGpu, wide: bool, second: usize) void {
-    bind.vertex_buffers[2] = mesh.skin_vb;
-    if (wide) bind.vertex_buffers[second] = mesh.skin_vb1;
-}
-
-/// The shader of a mesh pass pipeline: the effect's own, or for the built-in `pbr` programs with the roughness
-/// limiter on their variant of it (a separate compile, so that off is the program of a build without the limiter).
 fn pbrShader(key: PipeKey) sg.Shader {
-    if (key.wide) return wideShader(if (key.limiter) .pbr_limiter else .pbr);
     if (key.limiter) {
         const program = gfx.effectDesc(key.effect).programName();
         if (std.mem.eql(u8, program, "pbr")) {
             if (shader_pbr_limiter.id == 0) shader_pbr_limiter = gfx.programShader("pbr_limiter", shd_pbr.pbrLimiterShaderDesc);
             return shader_pbr_limiter;
-        }
-        if (std.mem.eql(u8, program, "pbr_skinned")) {
-            if (shader_pbr_limiter_skinned.id == 0) shader_pbr_limiter_skinned = gfx.programShader("pbr_skinned_limiter", shd_pbr.pbrSkinnedLimiterShaderDesc);
-            return shader_pbr_limiter_skinned;
         }
     }
     return gfx.effectShaderOf(key.effect);
@@ -1746,15 +1925,7 @@ fn pbrShader(key: PipeKey) sg.Shader {
 pub fn invalidatePipelines() void {
     for (pipes.items) |e| sg.destroyPipeline(e.pipe);
     pipes.clearRetainingCapacity();
-    if (shader_depth_static.id != 0) sg.destroyShader(shader_depth_static);
-    if (shader_depth_skinned.id != 0) sg.destroyShader(shader_depth_skinned);
-    shader_depth_static = .{};
-    shader_depth_skinned = .{};
-    for ([_]*sg.Shader{ &shader_depth_static_fade, &shader_depth_skinned_fade, &shader_vel_static_fade, &shader_vel_skinned_fade, &shader_vel_static, &shader_vel_skinned, &shader_vel_sky, &shader_ssr_static, &shader_ssr_skinned, &shader_pbr_limiter, &shader_pbr_limiter_skinned }) |sh| {
-        if (sh.id != 0) sg.destroyShader(sh.*);
-        sh.* = .{};
-    }
-    for (&shader_wide) |*sh| {
+    for ([_]*sg.Shader{ &shader_depth_static, &shader_depth_static_fade, &shader_vel_static_fade, &shader_vel_static, &shader_vel_static_cut, &shader_vel_sky, &shader_ssr_static, &shader_pbr_limiter }) |sh| {
         if (sh.id != 0) sg.destroyShader(sh.*);
         sh.* = .{};
     }
@@ -1781,60 +1952,39 @@ fn cullMode(c: fxm.Cull) sg.CullMode {
     };
 }
 
-fn addSecondSet(l: *sg.VertexLayoutState, attr: usize, buffer: u8) void {
-    l.buffers[buffer].stride = @sizeOf(assets.SkinVertex);
-    l.attrs[attr] = .{ .format = .UBYTE4N, .offset = @offsetOf(assets.SkinVertex, "joints"), .buffer_index = buffer };
-    l.attrs[attr + 1] = .{ .format = .UBYTE4N, .offset = @offsetOf(assets.SkinVertex, "weights"), .buffer_index = buffer };
-}
-
-/// Vertex streams of a mesh: 0 the vertices, 1 the per-instance matrix rows, 2 joints and weights.
-/// The depth shaders read only the position, so their attributes are numbered without gaps:
-/// 0 position, 1 to 3 the instance rows, 4 and 5 joints and weights.
-fn meshLayout(skinned: bool, wide: bool, full: bool) sg.VertexLayoutState {
+fn meshLayout(skinned: bool, full: bool) sg.VertexLayoutState {
     var l = sg.VertexLayoutState{};
-    l.buffers[0].stride = @sizeOf(assets.Vertex);
+    l.buffers[0].stride = if (skinned) skin_vertex_stride else @sizeOf(assets.Vertex);
     l.buffers[1] = .{ .stride = 48, .step_func = .PER_INSTANCE };
     l.attrs[0] = .{ .format = .FLOAT3, .offset = @offsetOf(assets.Vertex, "pos"), .buffer_index = 0 };
     var inst: usize = 1;
     if (full) {
         l.attrs[1] = .{ .format = .FLOAT3, .offset = @offsetOf(assets.Vertex, "normal"), .buffer_index = 0 };
         l.attrs[2] = .{ .format = .FLOAT4, .offset = @offsetOf(assets.Vertex, "tangent"), .buffer_index = 0 };
-        l.attrs[3] = .{ .format = .FLOAT2, .offset = @offsetOf(assets.Vertex, "uv"), .buffer_index = 0 };
+        l.attrs[3] = .{ .format = .FLOAT2, .offset = @offsetOf(assets.Vertex, "uv"), .buffer_index = if (skinned) 2 else 0 };
+        if (skinned) l.buffers[2].stride = @sizeOf(assets.Vertex);
         inst = 4;
     }
     l.attrs[inst] = .{ .format = .FLOAT4, .offset = 0, .buffer_index = 1 };
     l.attrs[inst + 1] = .{ .format = .FLOAT4, .offset = 16, .buffer_index = 1 };
     l.attrs[inst + 2] = .{ .format = .FLOAT4, .offset = 32, .buffer_index = 1 };
-    if (skinned) {
-        l.buffers[2].stride = @sizeOf(assets.SkinVertex);
-        l.attrs[inst + 3] = .{ .format = .UBYTE4N, .offset = @offsetOf(assets.SkinVertex, "joints"), .buffer_index = 2 };
-        l.attrs[inst + 4] = .{ .format = .UBYTE4N, .offset = @offsetOf(assets.SkinVertex, "weights"), .buffer_index = 2 };
-        if (wide) addSecondSet(&l, inst + 5, 3);
-    }
     return l;
 }
 
-/// Vertex streams of the velocity shaders: 0 the vertices (position only is read), 1 and 3 the
-/// per-instance rows of this and of the last frame, 2 joints and weights.
-fn velocityLayout(skinned: bool, wide: bool, cut: bool) sg.VertexLayoutState {
+fn velocityLayout(skinned: bool, cut: bool) sg.VertexLayoutState {
     var l = sg.VertexLayoutState{};
-    l.buffers[0].stride = @sizeOf(assets.Vertex);
+    l.buffers[0].stride = if (skinned) skin_vertex_stride else @sizeOf(assets.Vertex);
     l.buffers[1] = .{ .stride = 48, .step_func = .PER_INSTANCE };
     l.buffers[3] = .{ .stride = 48, .step_func = .PER_INSTANCE };
-    l.buffers[4].stride = @sizeOf(assets.Vertex);
+    l.buffers[4].stride = if (skinned) skin_prev_stride else @sizeOf(assets.Vertex);
     l.attrs[0] = .{ .format = .FLOAT3, .offset = @offsetOf(assets.Vertex, "pos"), .buffer_index = 0 };
     inline for (0..3) |k| {
         l.attrs[1 + k] = .{ .format = .FLOAT4, .offset = @intCast(16 * k), .buffer_index = 1 };
         l.attrs[4 + k] = .{ .format = .FLOAT4, .offset = @intCast(16 * k), .buffer_index = 3 };
     }
-    if (skinned) {
-        l.buffers[2].stride = @sizeOf(assets.SkinVertex);
-        l.attrs[7] = .{ .format = .UBYTE4N, .offset = @offsetOf(assets.SkinVertex, "joints"), .buffer_index = 2 };
-        l.attrs[8] = .{ .format = .UBYTE4N, .offset = @offsetOf(assets.SkinVertex, "weights"), .buffer_index = 2 };
-    }
-    if (cut) l.attrs[if (skinned) 9 else 7] = .{ .format = .FLOAT2, .offset = @offsetOf(assets.Vertex, "uv"), .buffer_index = 0 };
-    l.attrs[(if (skinned) @as(usize, 9) else 7) + @intFromBool(cut)] = .{ .format = .FLOAT3, .offset = @offsetOf(assets.Vertex, "pos"), .buffer_index = 4 };
-    if (skinned and wide) addSecondSet(&l, 10 + @as(usize, @intFromBool(cut)), 5);
+    if (cut) l.attrs[7] = .{ .format = .FLOAT2, .offset = @offsetOf(assets.Vertex, "uv"), .buffer_index = if (skinned) 2 else 0 };
+    if (cut and skinned) l.buffers[2].stride = @sizeOf(assets.Vertex);
+    l.attrs[@as(usize, 7) + @intFromBool(cut)] = .{ .format = .FLOAT3, .offset = 0, .buffer_index = 4 };
     return l;
 }
 
@@ -1843,21 +1993,10 @@ fn pipeFor(key: PipeKey) sg.Pipeline {
     var d: sg.PipelineDesc = .{ .index_type = .UINT32, .cull_mode = cullMode(key.cull), .face_winding = .CCW, .sample_count = key.samples };
     switch (key.kind) {
         .depth => {
-            if (shader_depth_static.id == 0) {
-                shader_depth_static = gfx.programShader("depth_static", shd_depth.depthStaticShaderDesc);
-                shader_depth_skinned = gfx.programShader("depth_skinned", shd_depth.depthSkinnedShaderDesc);
-            }
-            if (key.fade and shader_depth_static_fade.id == 0) {
-                shader_depth_static_fade = gfx.programShader("depth_static_fade", shd_depth.depthStaticFadeShaderDesc);
-                shader_depth_skinned_fade = gfx.programShader("depth_skinned_fade", shd_depth.depthSkinnedFadeShaderDesc);
-            }
-            d.shader = if (key.wide)
-                wideShader(if (key.fade) .depth_fade else .depth)
-            else if (key.fade)
-                (if (key.skinned) shader_depth_skinned_fade else shader_depth_static_fade)
-            else
-                (if (key.skinned) shader_depth_skinned else shader_depth_static);
-            d.layout = meshLayout(key.skinned, key.wide, false);
+            if (shader_depth_static.id == 0) shader_depth_static = gfx.programShader("depth_static", shd_depth.depthStaticShaderDesc);
+            if (key.fade and shader_depth_static_fade.id == 0) shader_depth_static_fade = gfx.programShader("depth_static_fade", shd_depth.depthStaticFadeShaderDesc);
+            d.shader = if (key.fade) shader_depth_static_fade else shader_depth_static;
+            d.layout = meshLayout(key.skinned, false);
             d.color_count = 0;
             d.colors[0].pixel_format = .NONE;
             d.depth = .{ .pixel_format = .DEPTH, .compare = .LESS_EQUAL, .write_enabled = true };
@@ -1867,27 +2006,11 @@ fn pipeFor(key: PipeKey) sg.Pipeline {
             }
         },
         .velocity => {
-            if (shader_vel_static.id == 0) {
-                shader_vel_static = gfx.programShader("velocity_static", shd_velocity.velocityStaticShaderDesc);
-                shader_vel_skinned = gfx.programShader("velocity_skinned", shd_velocity.velocitySkinnedShaderDesc);
-            }
-            if (key.fade and shader_vel_static_fade.id == 0) {
-                shader_vel_static_fade = gfx.programShader("velocity_static_fade", shd_velocity.velocityStaticFadeShaderDesc);
-                shader_vel_skinned_fade = gfx.programShader("velocity_skinned_fade", shd_velocity.velocitySkinnedFadeShaderDesc);
-            }
-            if (key.cut and shader_vel_static_cut.id == 0) {
-                shader_vel_static_cut = gfx.programShader("velocity_static_cut", shd_velocity.velocityStaticCutShaderDesc);
-                shader_vel_skinned_cut = gfx.programShader("velocity_skinned_cut", shd_velocity.velocitySkinnedCutShaderDesc);
-            }
-            d.shader = if (key.wide)
-                wideShader(if (key.cut) .vel_cut else if (key.fade) .vel_fade else .vel)
-            else if (key.cut)
-                (if (key.skinned) shader_vel_skinned_cut else shader_vel_static_cut)
-            else if (key.fade)
-                (if (key.skinned) shader_vel_skinned_fade else shader_vel_static_fade)
-            else
-                (if (key.skinned) shader_vel_skinned else shader_vel_static);
-            d.layout = velocityLayout(key.skinned, key.wide, key.cut);
+            if (shader_vel_static.id == 0) shader_vel_static = gfx.programShader("velocity_static", shd_velocity.velocityStaticShaderDesc);
+            if (key.fade and shader_vel_static_fade.id == 0) shader_vel_static_fade = gfx.programShader("velocity_static_fade", shd_velocity.velocityStaticFadeShaderDesc);
+            if (key.cut and shader_vel_static_cut.id == 0) shader_vel_static_cut = gfx.programShader("velocity_static_cut", shd_velocity.velocityStaticCutShaderDesc);
+            d.shader = if (key.cut) shader_vel_static_cut else if (key.fade) shader_vel_static_fade else shader_vel_static;
+            d.layout = velocityLayout(key.skinned, key.cut);
             d.color_count = 1;
             d.colors[0].pixel_format = key.color;
             d.depth = .{ .pixel_format = .DEPTH, .compare = .LESS_EQUAL, .write_enabled = !key.blend };
@@ -1902,12 +2025,9 @@ fn pipeFor(key: PipeKey) sg.Pipeline {
             d.depth = .{ .pixel_format = .DEPTH, .compare = .LESS_EQUAL, .write_enabled = false };
         },
         .ssr_gbuf => {
-            if (shader_ssr_static.id == 0) {
-                shader_ssr_static = gfx.programShader("ssr_gbuf_static", shd_ssr.ssrGbufStaticShaderDesc);
-                shader_ssr_skinned = gfx.programShader("ssr_gbuf_skinned", shd_ssr.ssrGbufSkinnedShaderDesc);
-            }
-            d.shader = if (key.wide) wideShader(.ssr) else if (key.skinned) shader_ssr_skinned else shader_ssr_static;
-            d.layout = meshLayout(key.skinned, key.wide, true);
+            if (shader_ssr_static.id == 0) shader_ssr_static = gfx.programShader("ssr_gbuf_static", shd_ssr.ssrGbufStaticShaderDesc);
+            d.shader = shader_ssr_static;
+            d.layout = meshLayout(key.skinned, true);
             d.color_count = 2;
             d.colors[0].pixel_format = .RGBA16F;
             d.colors[1].pixel_format = .RGBA16F;
@@ -1915,7 +2035,7 @@ fn pipeFor(key: PipeKey) sg.Pipeline {
         },
         .pbr => {
             d.shader = pbrShader(key);
-            d.layout = meshLayout(key.skinned, key.wide, true);
+            d.layout = meshLayout(key.skinned, true);
             d.color_count = 1;
             d.colors[0].pixel_format = key.color;
             if (key.blend) d.colors[0].blend = .{
@@ -1941,6 +2061,7 @@ var sky_stage = false;
 var volfog_stage = false;
 var sdfgi_stage = false;
 var ssr_stage = false;
+var velocity_stage = false;
 /// What the stage voxelises and lights with this frame: the static meshes, and the lights of the world nearest the
 /// camera (not culled to the view).
 var gi_statics: std.ArrayList(sdfgi.Static) = .empty;
@@ -1948,9 +2069,7 @@ var gi_lights: std.ArrayList(lights_mod.Packed) = .empty;
 var gi_gathered = false;
 /// The materials of the opaque pass: the `ssr` stage draws the same meshes with the same parameters.
 var opaque_material: u16 = pl.none_effect;
-var opaque_skinned_material: u16 = pl.none_effect;
 var transparent_material: u16 = pl.none_effect;
-var transparent_skinned_material: u16 = pl.none_effect;
 var color_slot_format: sg.PixelFormat = .RGBA16F;
 var color_slot_samples: u8 = 1;
 /// Samples of the depth image the running depth pass draws into.
@@ -1966,10 +2085,9 @@ pub fn beginPrepare() void {
     particles.beginPrepare();
     sdfgi_stage = false;
     ssr_stage = false;
+    velocity_stage = false;
     opaque_material = pl.none_effect;
-    opaque_skinned_material = pl.none_effect;
     transparent_material = pl.none_effect;
-    transparent_skinned_material = pl.none_effect;
 }
 
 /// Builds the pipelines of one `scene3d` step when the graph is activated.
@@ -2006,12 +2124,13 @@ pub fn prepareStep(plan: *const pl.Plan, ss: pl.Scene3DStep, on: bool) void {
         },
         .depth_prepass => {
             const n = gfx.slotSamples(plan, ss.depth.?.slot);
-            _ = pipeFor(.{ .kind = .depth, .skinned = false, .cull = .back, .samples = n });
-            _ = pipeFor(.{ .kind = .depth, .skinned = false, .cull = .back, .samples = n, .fade = true });
-            _ = pipeFor(.{ .kind = .depth, .skinned = true, .cull = .back, .samples = n });
-            _ = pipeFor(.{ .kind = .depth, .skinned = true, .cull = .back, .samples = n, .fade = true });
+            for ([_]bool{ false, true }) |skinned| {
+                _ = pipeFor(.{ .kind = .depth, .skinned = skinned, .cull = .back, .samples = n });
+                _ = pipeFor(.{ .kind = .depth, .skinned = skinned, .cull = .back, .samples = n, .fade = true });
+            }
         },
         .velocity => {
+            velocity_stage = on;
             const fmt = gfx.slotFormat(plan, ss.color.?.slot);
             for ([_]fxm.Cull{ .back, .none }) |c| for ([_]bool{ false, true }) |skinned| {
                 _ = pipeFor(.{ .kind = .velocity, .skinned = skinned, .cull = c, .color = fmt });
@@ -2019,7 +2138,7 @@ pub fn prepareStep(plan: *const pl.Plan, ss: pl.Scene3DStep, on: bool) void {
                 _ = pipeFor(.{ .kind = .velocity, .skinned = skinned, .cull = c, .color = fmt, .cut = true });
                 _ = pipeFor(.{ .kind = .velocity, .skinned = skinned, .cull = c, .color = fmt, .cut = true, .blend = true });
             };
-            _ = pipeFor(.{ .kind = .velocity_sky, .skinned = false, .cull = .none, .color = fmt });
+            _ = pipeFor(.{ .kind = .velocity_sky, .cull = .none, .color = fmt });
         },
         .volumetric_fog => {
             volfog_stage = on;
@@ -2061,10 +2180,8 @@ pub fn prepareStep(plan: *const pl.Plan, ss: pl.Scene3DStep, on: bool) void {
         .opaque_pass, .transparent_pass => {
             if (ss.stage == .opaque_pass) {
                 opaque_material = ss.material;
-                opaque_skinned_material = ss.skinned_material;
             } else {
                 transparent_material = ss.material;
-                transparent_skinned_material = ss.skinned_material;
             }
             ibl.ensureResources();
             volfog.ensureResources();
@@ -2073,11 +2190,11 @@ pub fn prepareStep(plan: *const pl.Plan, ss: pl.Scene3DStep, on: bool) void {
             color_slot_format = fmt;
             color_slot_samples = gfx.slotSamples(plan, ss.color.?.slot);
             const blend = ss.stage == .transparent_pass;
-            for ([_]u16{ ss.material, ss.skinned_material }) |e| {
-                if (e == pl.none_effect) continue;
-                const ed = gfx.effectDesc(e);
-                const skinned = ed.kind == .mesh_skinned;
-                for ([_]fxm.Cull{ ed.cull, .none }) |c| _ = pipeFor(.{ .kind = .pbr, .effect = e, .skinned = skinned, .cull = c, .blend = blend, .color = fmt, .samples = color_slot_samples, .limiter = settings.roughness_limiter });
+            if (ss.material != pl.none_effect) {
+                const ed = gfx.effectDesc(ss.material);
+                for ([_]bool{ false, true }) |skinned| for ([_]fxm.Cull{ ed.cull, .none }) |c| {
+                    _ = pipeFor(.{ .kind = .pbr, .effect = ss.material, .skinned = skinned, .cull = c, .blend = blend, .color = fmt, .samples = color_slot_samples, .limiter = settings.roughness_limiter });
+                };
             }
         },
     }
@@ -2105,6 +2222,7 @@ pub fn uploadFrame() void {
     }
     uploadPalettes();
     runMorph();
+    runSkin();
     if (frame.taa_on and prev_inst_rows.items.len > 0) {
         if (gpu.prev_buf[view_set].id == 0) gpu.prev_buf[view_set] = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .write_transient = true }, .size = max_instances * 48 });
         const bytes = prev_inst_rows.items.len * 48;
@@ -2143,8 +2261,7 @@ fn applyViewportTile(x: i32, y: i32, w: i32, h: i32) void {
 }
 
 fn drawDepthList(list: *const DrawList, vp: Mat4, cull: fxm.Cull, shadow_pass: bool) void {
-    var cur_skinned: i8 = -1;
-    var cur_fade = false;
+    var cur_key: ?PipeKey = null;
     var vsf: shd_depth.SysVsFrame = undefined;
     vsf.view_proj = vp.m;
     for (list.batches.items) |b| {
@@ -2152,13 +2269,12 @@ fn drawDepthList(list: *const DrawList, vp: Mat4, cull: fxm.Cull, shadow_pass: b
         const a = assets.get(it.asset);
         const mesh = &a.meshes[it.mesh];
         const prim = mesh.prims[it.prim];
-        const skinned: i8 = @as(i8, @intFromBool(it.skinned)) + 2 * @as(i8, @intFromBool(it.wide));
         const fading = it.fade < 1;
-        if (cur_skinned != skinned or cur_fade != fading) {
-            sg.applyPipeline(pipeFor(.{ .kind = .depth, .skinned = it.skinned, .wide = it.wide, .cull = cull, .shadow = shadow_pass, .fade = fading }));
+        const key = PipeKey{ .kind = .depth, .skinned = it.skinned, .cull = cull, .shadow = shadow_pass, .fade = fading };
+        if (cur_key == null or !std.meta.eql(cur_key.?, key)) {
+            sg.applyPipeline(pipeFor(key));
             sg.applyUniforms(shd_depth.UB_sys_vs_frame, sg.asRange(&vsf));
-            cur_skinned = skinned;
-            cur_fade = fading;
+            cur_key = key;
         }
         if (fading) applyDepthFade(it.fade);
         var bind = sg.Bindings{};
@@ -2166,10 +2282,6 @@ fn drawDepthList(list: *const DrawList, vp: Mat4, cull: fxm.Cull, shadow_pass: b
         bind.vertex_buffers[1] = gpu.inst_buf[view_set];
         bind.vertex_buffer_offsets[1] = @intCast(b.first_inst * 48);
         bind.index_buffer = mesh.ib;
-        if (it.skinned) {
-            bindSkinStreams(&bind, mesh, it.wide, 3);
-            bindSkin(shd_depth, &bind, it.anim, false);
-        }
         sg.applyBindings(bind);
         const rg = prim.range(it.lod);
         sg.draw(@intCast(rg.first_index), @intCast(rg.index_count), @intCast(b.count));
@@ -2417,8 +2529,7 @@ fn applyDepthFade(fade: f32) void {
 
 /// The prepass skips masked primitives (they discard in the pixel shader).
 fn drawOpaqueDepth(list: *const DrawList, vp: Mat4) void {
-    var cur_skinned: i8 = -1;
-    var cur_fade = false;
+    var cur_key: ?PipeKey = null;
     var vsf: shd_depth.SysVsFrame = undefined;
     vsf.view_proj = vp.m;
     for (list.batches.items) |b| {
@@ -2427,13 +2538,12 @@ fn drawOpaqueDepth(list: *const DrawList, vp: Mat4) void {
         const mesh = &a.meshes[it.mesh];
         const prim = mesh.prims[it.prim];
         if (prim.alpha_cutoff >= 0) continue;
-        const skinned: i8 = @as(i8, @intFromBool(it.skinned)) + 2 * @as(i8, @intFromBool(it.wide));
         const fading = it.fade < 1;
-        if (cur_skinned != skinned or cur_fade != fading) {
-            sg.applyPipeline(pipeFor(.{ .kind = .depth, .skinned = it.skinned, .wide = it.wide, .cull = .back, .samples = depth_pass_samples, .fade = fading }));
+        const key = PipeKey{ .kind = .depth, .skinned = it.skinned, .cull = .back, .samples = depth_pass_samples, .fade = fading };
+        if (cur_key == null or !std.meta.eql(cur_key.?, key)) {
+            sg.applyPipeline(pipeFor(key));
             sg.applyUniforms(shd_depth.UB_sys_vs_frame, sg.asRange(&vsf));
-            cur_skinned = skinned;
-            cur_fade = fading;
+            cur_key = key;
         }
         if (fading) applyDepthFade(it.fade);
         var bind = sg.Bindings{};
@@ -2441,10 +2551,6 @@ fn drawOpaqueDepth(list: *const DrawList, vp: Mat4) void {
         bind.vertex_buffers[1] = gpu.inst_buf[view_set];
         bind.vertex_buffer_offsets[1] = @intCast(b.first_inst * 48);
         bind.index_buffer = mesh.ib;
-        if (it.skinned) {
-            bindSkinStreams(&bind, mesh, it.wide, 3);
-            bindSkin(shd_depth, &bind, it.anim, false);
-        }
         sg.applyBindings(bind);
         const rg = prim.range(it.lod);
         sg.draw(@intCast(rg.first_index), @intCast(rg.index_count), @intCast(b.count));
@@ -2618,11 +2724,11 @@ fn runMeshPass(plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2]*const DrawLi
         const a = assets.get(it.asset);
         const mesh = &a.meshes[it.mesh];
         const prim = mesh.prims[it.prim];
-        const effect: u16 = if (it.effect != no_effect) it.effect else if (it.skinned) ss.skinned_material else ss.material;
+        const effect: u16 = if (it.effect != no_effect) it.effect else ss.material;
         if (effect == pl.none_effect) continue;
         const ed = gfx.effectDesc(effect);
         const cull: fxm.Cull = if (prim.double_sided) .none else ed.cull;
-        const key = PipeKey{ .kind = .pbr, .effect = effect, .skinned = it.skinned, .wide = pbrWide(it, effect), .cull = cull, .blend = blend, .color = color_slot_format, .samples = samples, .limiter = settings.roughness_limiter };
+        const key = PipeKey{ .kind = .pbr, .effect = effect, .skinned = it.skinned, .cull = cull, .blend = blend, .color = color_slot_format, .samples = samples, .limiter = settings.roughness_limiter };
         if (cur_key == null or !std.meta.eql(cur_key.?, key)) {
             const p = pipeFor(key);
             sg.applyPipeline(p);
@@ -2638,10 +2744,6 @@ fn runMeshPass(plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2]*const DrawLi
         bind.vertex_buffers[1] = gpu.inst_buf[view_set];
         bind.vertex_buffer_offsets[1] = @intCast(b.first_inst * 48);
         bind.index_buffer = mesh.ib;
-        if (it.skinned) {
-            bindSkinStreams(&bind, mesh, key.wide, 3);
-            bindSkin(shd_pbr, &bind, it.anim, false);
-        }
         bind.views[shd_pbr.VIEW_base_tex] = prim.views[0];
         bind.views[shd_pbr.VIEW_normal_tex] = prim.views[1];
         bind.views[shd_pbr.VIEW_orm_tex] = prim.views[2];
@@ -2709,7 +2811,7 @@ fn drawVelocity(list: *const DrawList, fmt: sg.PixelFormat, vsf: *const shd_velo
         const this: VelocityKind = if (prim.blend) .blended else if (prim.alpha_cutoff >= 0) .masked else .opaque_;
         if (this != kind) continue;
         const cut = kind != .opaque_;
-        const key = PipeKey{ .kind = .velocity, .skinned = it.skinned, .wide = it.wide, .cull = if (prim.double_sided) .none else .back, .color = fmt, .fade = !cut and it.fade < 1, .cut = cut, .blend = kind == .blended };
+        const key = PipeKey{ .kind = .velocity, .skinned = it.skinned, .cull = if (prim.double_sided) .none else .back, .color = fmt, .fade = !cut and it.fade < 1, .cut = cut, .blend = kind == .blended };
         if (cur_key == null or !std.meta.eql(cur_key.?, key)) {
             sg.applyPipeline(pipeFor(key));
             sg.applyUniforms(shd_velocity.UB_sys_vs_frame, sg.asRange(vsf));
@@ -2728,20 +2830,13 @@ fn drawVelocity(list: *const DrawList, fmt: sg.PixelFormat, vsf: *const shd_velo
         bind.vertex_buffer_offsets[3] = @intCast((if (prev) b.first_prev else b.first_inst) * 48);
         bind.index_buffer = mesh.ib;
         if (cut) {
-            const effect: u16 = if (it.effect != no_effect) it.effect else if (kind == .blended)
-                (if (it.skinned) transparent_skinned_material else transparent_material)
-            else
-                (if (it.skinned) opaque_skinned_material else opaque_material);
+            const effect: u16 = if (it.effect != no_effect) it.effect else if (kind == .blended) transparent_material else opaque_material;
             if (effect == pl.none_effect) continue;
             const alpha = materialBlock(gfx.effectDesc(effect), prim, it.effect == no_effect).base_color[3];
             const fc = shd_velocity.SysFsCut{ .cut = .{ if (kind == .blended) blend_velocity_alpha else prim.alpha_cutoff, if (it.fade < 1) it.fade else 1, alpha, 0 } };
             sg.applyUniforms(shd_velocity.UB_sys_fs_cut, sg.asRange(&fc));
             bind.views[shd_velocity.VIEW_base_tex] = prim.views[0];
             bind.samplers[shd_velocity.SMP_smp] = gpu.smp_material;
-        }
-        if (it.skinned) {
-            bindSkinStreams(&bind, mesh, it.wide, 5);
-            bindSkin(shd_velocity, &bind, it.anim, prev);
         }
         sg.applyBindings(bind);
         const rg = prim.range(it.lod);
@@ -2780,7 +2875,7 @@ fn runVelocityPass(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
         drawVelocity(&context_opaque, fmt, &vsf, false, .masked);
     }
 
-    sg.applyPipeline(pipeFor(.{ .kind = .velocity_sky, .skinned = false, .cull = .none, .color = fmt }));
+    sg.applyPipeline(pipeFor(.{ .kind = .velocity_sky, .cull = .none, .color = fmt }));
     var sm = std.mem.zeroes(shd_velocity.SkyMotion);
     if (!frame.taa_on or taa.ortho) {
         sm.turn = Mat4.identity.m;
@@ -2841,10 +2936,10 @@ fn runSsrPass(plan: *const pl.Plan, ss: pl.Scene3DStep, enabled: bool) void {
         const it = &camera_opaque.items.items[b.item];
         const mesh = &assets.get(it.asset).meshes[it.mesh];
         const prim = mesh.prims[it.prim];
-        const effect: u16 = if (it.effect != no_effect) it.effect else if (it.skinned) opaque_skinned_material else opaque_material;
+        const effect: u16 = if (it.effect != no_effect) it.effect else opaque_material;
         if (effect == pl.none_effect) continue;
         const ed = gfx.effectDesc(effect);
-        const key = PipeKey{ .kind = .ssr_gbuf, .skinned = it.skinned, .wide = it.wide, .cull = if (prim.double_sided) .none else ed.cull };
+        const key = PipeKey{ .kind = .ssr_gbuf, .skinned = it.skinned, .cull = if (prim.double_sided) .none else ed.cull };
         if (cur_key == null or !std.meta.eql(cur_key.?, key)) {
             sg.applyPipeline(pipeFor(key));
             cur_key = key;
@@ -2856,10 +2951,6 @@ fn runSsrPass(plan: *const pl.Plan, ss: pl.Scene3DStep, enabled: bool) void {
         bind.vertex_buffers[1] = gpu.inst_buf[view_set];
         bind.vertex_buffer_offsets[1] = @intCast(b.first_inst * 48);
         bind.index_buffer = mesh.ib;
-        if (it.skinned) {
-            bindSkinStreams(&bind, mesh, it.wide, 3);
-            bindSkin(shd_ssr, &bind, it.anim, false);
-        }
         bind.views[shd_ssr.VIEW_base_tex] = prim.views[0];
         bind.views[shd_ssr.VIEW_normal_tex] = prim.views[1];
         bind.views[shd_ssr.VIEW_orm_tex] = prim.views[2];
