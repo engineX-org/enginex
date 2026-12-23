@@ -125,9 +125,8 @@ pub const Game = struct {
     run_step: *Build.Step,
     /// Runs the tests of the game's root module.
     test_step: *Build.Step,
-    /// Writes the packed atlases (`GameOptions.sheets`) into the project folder; anything that compiles the game's files
-    /// without `exe` depends on it. Null without sheets.
-    sheets_step: ?*Build.Step,
+    /// The `sheetpack` runs of `GameOptions.sheets`. The game's compile depends on them through `game_files`.
+    sheet_runs: []const *Build.Step,
     b: *Build,
 
     pub const ShaderOptions = struct {
@@ -162,7 +161,7 @@ pub fn addGame(b: *Build, engine_build: *Build, o: GameOptions) Game {
     const eo = o.engineOptions();
     if (engine_build != b) std.debug.print("enginex: {s} profile ({s})\n", .{ @tagName(eo.profile), if (eo.profile.has3d()) "3D renderer, Jolt, Recast, meshoptimizer, FSR2" else "no 3D code" });
     const engine = addEngine(b, engine_build, eo);
-    const mod = gameModule(b, engine, o);
+    const mod = gameModule(b, engine_build, engine, o);
     const exe = b.addExecutable(.{ .name = o.name, .root_module = mod });
     const sheets = addSheets(b, engine_build, o);
     if (sheets) |s| exe.step.dependOn(s.update);
@@ -184,10 +183,10 @@ pub fn addGame(b: *Build, engine_build: *Build, o: GameOptions) Game {
         b.step("run", "Run the game; arguments after -- go to it").dependOn(&run.step);
         b.step("test", "Run the game's tests").dependOn(&test_run.step);
     }
-    return .{ .exe = exe, .module = mod, .engine = engine, .run = run, .run_step = &run.step, .test_step = &test_run.step, .sheets_step = if (sheets) |s| s.update else null, .b = b };
+    return .{ .exe = exe, .module = mod, .engine = engine, .run = run, .run_step = &run.step, .test_step = &test_run.step, .sheet_runs = if (sheets) |s| s.run_steps else &.{}, .b = b };
 }
 
-const Sheets = struct { update: *Build.Step, install: *Build.Step };
+const Sheets = struct { update: *Build.Step, install: *Build.Step, run_steps: []const *Build.Step, outputs: []const game_files.Generated };
 
 fn addSheets(b: *Build, engine_build: *Build, o: GameOptions) ?Sheets {
     if (o.sheets.len == 0) return null;
@@ -206,6 +205,8 @@ fn addSheets(b: *Build, engine_build: *Build, o: GameOptions) ?Sheets {
     const tool = engine_build.addExecutable(.{ .name = "sheetpack", .root_module = tool_mod });
     const update = b.addUpdateSourceFiles();
     const install = &b.addWriteFiles().step;
+    var run_steps: std.ArrayList(*Build.Step) = .empty;
+    var outputs: std.ArrayList(game_files.Generated) = .empty;
     for (o.sheets) |sh| {
         const run = b.addRunArtifact(tool);
         const out = run.addOutputDirectoryArg(sh.name);
@@ -217,8 +218,10 @@ fn addSheets(b: *Build, engine_build: *Build, o: GameOptions) ?Sheets {
             update.addCopyFileToSource(out.path(b, file), std.fs.path.join(b.allocator, &.{ rel, ".enginex", file }) catch @panic("oom"));
         }
         install.dependOn(&b.addInstallDirectory(.{ .source_dir = out, .install_dir = .bin, .install_subdir = "assets/.enginex" }).step);
+        run_steps.append(b.allocator, &run.step) catch @panic("oom");
+        outputs.append(b.allocator, .{ .name = sh.name, .dir = out }) catch @panic("oom");
     }
-    const made: Sheets = .{ .update = &update.step, .install = install };
+    const made: Sheets = .{ .update = &update.step, .install = install, .run_steps = run_steps.items, .outputs = outputs.items };
     sheet_cache.append(b.allocator, .{ .b = b, .project = project, .sheets = made }) catch @panic("oom");
     return made;
 }
@@ -227,6 +230,7 @@ var sheet_cache: std.ArrayList(struct { b: *Build, project: []const u8, sheets: 
 
 pub const GameObject = struct {
     obj: *Build.Step.Compile,
+    sheet_runs: []const *Build.Step,
     module: *Build.Module,
     engine: *Build.Module,
 };
@@ -237,12 +241,14 @@ pub fn addGameObject(b: *Build, engine_build: *Build, o: GameOptions) GameObject
     var eo = o.engineOptions();
     eo.link = false;
     const engine = addEngine(b, engine_build, eo);
-    const mod = gameModule(b, engine, o);
-    return .{ .obj = b.addObject(.{ .name = o.name, .root_module = mod }), .module = mod, .engine = engine };
+    const mod = gameModule(b, engine_build, engine, o);
+    const sheets = addSheets(b, engine_build, o);
+    return .{ .obj = b.addObject(.{ .name = o.name, .root_module = mod }), .sheet_runs = if (sheets) |s| s.run_steps else &.{}, .module = mod, .engine = engine };
 }
 
-fn gameModule(b: *Build, engine: *Build.Module, o: GameOptions) *Build.Module {
+fn gameModule(b: *Build, engine_build: *Build, engine: *Build.Module, o: GameOptions) *Build.Module {
     const sh = readFlags(b);
+    const generated: []const game_files.Generated = if (addSheets(b, engine_build, o)) |s| s.outputs else &.{};
     const editor = o.editor orelse sh.editor orelse (o.optimize == .debug);
     return b.createModule(.{
         .root_source_file = o.root_source_file,
@@ -252,7 +258,7 @@ fn gameModule(b: *Build, engine: *Build.Module, o: GameOptions) *Build.Module {
         .strip = if (isShipping(o.optimize, editor, o.shipping)) true else null,
         .imports = &.{
             .{ .name = "enginex", .module = engine },
-            .{ .name = "game_files", .module = game_files.addGameFiles(b, engine, absolute(b, o.project_dir orelse b.path("."))) },
+            .{ .name = "game_files", .module = game_files.addGameFiles(b, engine, absolute(b, o.project_dir orelse b.path(".")), generated) },
         },
     });
 }

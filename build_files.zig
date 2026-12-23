@@ -42,8 +42,16 @@ fn lessThan(_: void, a: []const u8, b: []const u8) bool {
     return std.mem.lessThan(u8, a, b);
 }
 
-/// The module `game_files`, with `pub const files: []const enginex.scene.EmbeddedFile`.
-pub fn addGameFiles(b: *Build, engine: *Build.Module, project_dir: []const u8) *Build.Module {
+/// A packed sheet: `<name>.png` and `<name>.atlas` in `dir`, made by a build step.
+pub const Generated = struct {
+    name: []const u8,
+    dir: Build.LazyPath,
+};
+
+/// The module `game_files`, with `pub const files: []const enginex.scene.EmbeddedFile`. The atlas of each generated
+/// sheet is in it as `.enginex/<name>.atlas`, read from the step that makes it, so a compile that imports the module
+/// waits for the step.
+pub fn addGameFiles(b: *Build, engine: *Build.Module, project_dir: []const u8, generated: []const Generated) *Build.Module {
     const arena = b.allocator;
     var list: std.ArrayList([]const u8) = .empty;
     collect(b, project_dir, "", &list);
@@ -53,6 +61,11 @@ pub fn addGameFiles(b: *Build, engine: *Build.Module, project_dir: []const u8) *
     src.writer.writeAll("const enginex = @import(\"enginex\");\n\npub const files: []const enginex.scene.EmbeddedFile = &.{\n") catch @panic("oom");
     for (list.items) |rel| {
         _ = wf.addCopyFile(.{ .cwd_relative = std.fs.path.join(arena, &.{ project_dir, rel }) catch @panic("oom") }, rel);
+        src.writer.print("    .{{ .path = \"{s}\", .bytes = @embedFile(\"{s}\") }},\n", .{ rel, rel }) catch @panic("oom");
+    }
+    for (generated) |g| {
+        const rel = b.fmt(".enginex/{s}.atlas", .{g.name});
+        _ = wf.addCopyFile(g.dir.path(b, b.fmt("{s}.atlas", .{g.name})), rel);
         src.writer.print("    .{{ .path = \"{s}\", .bytes = @embedFile(\"{s}\") }},\n", .{ rel, rel }) catch @panic("oom");
     }
     src.writer.writeAll("};\n") catch @panic("oom");

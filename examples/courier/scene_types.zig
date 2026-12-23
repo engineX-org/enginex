@@ -9,6 +9,7 @@ const e = @import("enginex");
 const scene = e.scene;
 const comps = @import("components.zig");
 const enemy = @import("enemy.zig");
+const game_files = @import("game_files");
 
 pub const types = .{
     comps.Collider,
@@ -58,10 +59,6 @@ pub const file_names = [_][]const u8{
     "anim/rebel.anim2d",
     "anim/trooper.anim2d",
     "anim/mite.anim2d",
-    ".enginex/hero.atlas",
-    ".enginex/rebel.atlas",
-    ".enginex/trooper.atlas",
-    ".enginex/mite.atlas",
     "prefabs/hero.scene",
     "prefabs/prop_lamp.scene",
     "prefabs/prop_support.scene",
@@ -97,9 +94,26 @@ pub const file_names = [_][]const u8{
     "styles/timber.style",
 };
 
+const generated_files = blk: {
+    var n = 0;
+    for (game_files.files) |f| {
+        if (std.mem.startsWith(u8, f.path, e.fileio.generated_dir ++ "/")) n += 1;
+    }
+    var out: [n]scene.EmbeddedFile = undefined;
+    var i = 0;
+    for (game_files.files) |f| {
+        if (std.mem.startsWith(u8, f.path, e.fileio.generated_dir ++ "/")) {
+            out[i] = f;
+            i += 1;
+        }
+    }
+    break :blk out;
+};
+
 const embedded_files = blk: {
-    var files: [file_names.len]scene.EmbeddedFile = undefined;
+    var files: [file_names.len + generated_files.len]scene.EmbeddedFile = undefined;
     for (file_names, 0..) |name, i| files[i] = .{ .path = name, .bytes = @embedFile(name) };
+    for (generated_files, 0..) |f, i| files[file_names.len + i] = f;
     break :blk files;
 };
 

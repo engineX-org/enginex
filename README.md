@@ -1736,7 +1736,9 @@ on every frame with no extra code. Call `anim.install` once:
   on the same point, and writes `.enginex/hero.png` and `.enginex/hero.atlas` in the project folder. The atlas's `pivot`
   is that point, so one pivot lines up every frame. The files are generated: a project lists `.enginex/` in its
   `.gitignore` (the templates do). A run from the source tree reads them from the project folder (`fileio.generated_dir`),
-  and the install step copies them to `assets/.enginex` for a run from `zig-out`.
+  and the install step copies them to `assets/.enginex` for a run from `zig-out`. Each atlas is also in `@import("game_files").files`
+  as `.enginex/<name>.atlas`, read from the step that makes it, so a compile never needs the project folder to have it. A game
+  embeds it from there and never names a `.enginex/` path in `@embedFile`.
 - **Modes.** `.loop`, `.once` and `.ping_pong` (0 1 2 1 0 1 2 for three frames: each end shows once per pass).
   A `once` clip stops on its last frame, with `playing` false.
 - **Time.** `time` is seconds into the clip and grows by `dt * speed` each tick. The frame shown is

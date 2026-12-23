@@ -45,6 +45,32 @@ const examples = struct {
     const skel2d: Example = .{ .name = "skel2d", .dir = "skel2d", .profile = .@"2d" };
 };
 
+fn addGeneratedCheck(b: *std.Build, compile: *std.Build.Step.Compile, runs: []const *std.Build.Step) *std.Build.Step {
+    const check = &b.addWriteFiles().step;
+    const files = &b.addWriteFiles().step;
+    for (compile.root_module.getGraph().modules) |mod| {
+        if (mod.root_source_file) |lp| lp.addStepDependencies(files);
+    }
+    for (runs) |run| {
+        if (!reaches(b.allocator, &.{ &compile.step, files }, run)) {
+            check.dependOn(&b.addFail(b.fmt("{s} does not wait for {s}, which makes a file it embeds", .{ compile.step.name, run.name })).step);
+        }
+    }
+    return check;
+}
+
+fn reaches(a: std.mem.Allocator, from: []const *std.Build.Step, to: *std.Build.Step) bool {
+    var seen: std.AutoHashMapUnmanaged(*std.Build.Step, void) = .empty;
+    var todo: std.ArrayList(*std.Build.Step) = .empty;
+    todo.appendSlice(a, from) catch @panic("oom");
+    while (todo.pop()) |s| {
+        if (s == to) return true;
+        if ((seen.getOrPut(a, s) catch @panic("oom")).found_existing) continue;
+        todo.appendSlice(a, s.dependencies.items) catch @panic("oom");
+    }
+    return false;
+}
+
 /// One example through the same helper a user's game calls. The repository root is the working
 /// directory of every run, and the source folder of the example is its project folder.
 fn addExample(b: *std.Build, ex: Example, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, over: struct {
@@ -219,14 +245,19 @@ pub fn build(b: *std.Build) !void {
                 .profile = ex.profile,
                 .standard_steps = false,
                 .project_dir = b.path(b.fmt("examples/{s}", .{ex.dir})),
+                .sheets = ex.sheets,
             };
             if (linux) {
-                const obj = game_build.addGameObject(b, b, opts).obj;
+                const made = game_build.addGameObject(b, b, opts);
+                const obj = made.obj;
                 check_cross.dependOn(&obj.step);
+                check_cross.dependOn(addGeneratedCheck(b, obj, made.sheet_runs));
                 if (scan_cross) check_cross.dependOn(addPathScan(b, path_scan, obj));
             } else {
-                const win = game_build.addGame(b, b, opts).exe;
+                const made = game_build.addGame(b, b, opts);
+                const win = made.exe;
                 check_cross.dependOn(&win.step);
+                check_cross.dependOn(addGeneratedCheck(b, win, made.sheet_runs));
                 if (scan_cross) check_cross.dependOn(addPathScan(b, path_scan, win));
             }
         }
@@ -356,9 +387,9 @@ pub fn build(b: *std.Build) !void {
         .target = target,
         .optimize = optimize,
         .link_libc = true,
-        .imports = &.{.{ .name = "enginex", .module = courier.engine }},
+        .imports = &.{ .{ .name = "enginex", .module = courier.engine }, .{ .name = "game_files", .module = courier.module.import_table.get("game_files").? } },
     }) });
-    if (courier.sheets_step) |sheets| game_scene_test.step.dependOn(sheets);
+    test_step.dependOn(addGeneratedCheck(b, game_scene_test, courier.sheet_runs));
     const game_scene_run = b.addRunArtifact(game_scene_test);
     game_scene_run.setCwd(b.path("."));
     test_scene.dependOn(&game_scene_run.step);
