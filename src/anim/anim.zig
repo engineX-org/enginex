@@ -40,8 +40,8 @@
 //! Time. The step runs once per tick in `.update` and advances by the world's `dt`. A tween of
 //! `duration` seconds ends on the tick where the time it has seen reaches `duration` (to within a
 //! thousandth of a tick), so 0.5 s at 60 Hz ends on tick 30, and the field is then exactly `to`.
-//! A tween or player added during tick N (or through `Commands` before the first update) runs from
-//! tick N + 1 on; one added before `update` runs on tick 1.
+//! A tween or call made during tick N counts from tick N, whether a system before the step, one after it or the
+//! game before `update` made it; a timeline player added during tick N runs from tick N + 1 on.
 //!
 //! An `AnimGraph` component runs an `.animgraph` file on a skinned model (`graph.zig`).
 //! Its events join the others, after the sprite ones.
@@ -98,7 +98,7 @@ pub const Error = value.ResolveError || error{ KindMismatch, InvalidTimeline, In
 /// when it ends. `target` is the entity whose component changes.
 pub const Tween = struct {
     pub const scene_name = "Tween";
-    pub const scene_skip = .{"bound"};
+    pub const scene_skip = .{ "bound", "born" };
     pub const scene_hints = .{
         .target = .{ .pick = .{ .entity_with = .{ .named_by = "path" } } },
         .path = .{ .pick = .{ .field_path = .{ .target = "target", .value = "to" } }, .reported = true },
@@ -148,6 +148,7 @@ pub const Tween = struct {
     elapsed: f64 = 0,
     from: Value = .{ .float = 0 },
     bound: Bound = .{},
+    born: u32 = 0,
 };
 
 const Bound = struct { ok: bool = false, slot: Slot = .{} };
@@ -217,7 +218,7 @@ pub const Callback = struct {
 /// is its own entity; `Anim.after` makes one. The callback is not saved: a call loaded from a scene sends the event only.
 pub const DelayedCall = struct {
     pub const scene_name = "DelayedCall";
-    pub const scene_skip = .{"callback"};
+    pub const scene_skip = .{ "callback", "born" };
 
     delay: f32 = 0,
     /// A number of the game's, handed back in the event and to the callback.
@@ -229,6 +230,7 @@ pub const DelayedCall = struct {
     id: u32 = 0,
     elapsed: f64 = 0,
     callback: ?Callback = null,
+    born: u32 = 0,
 };
 
 pub const CallOpts = struct {
@@ -420,6 +422,12 @@ pub const Anim = struct {
     call_cancels: std.ArrayList(CallCancel) = .empty,
     call_items: std.ArrayList(CallItem) = .empty,
     next_call: u32 = 1,
+    steps: u32 = 0,
+    stepped: bool = false,
+    step_dt: f32 = 0,
+    step_real: f32 = 0,
+    prev_dt: f32 = 0,
+    prev_real: f32 = 0,
     items: std.ArrayList(Item) = .empty,
     players: std.ArrayList(PlayerItem) = .empty,
     next_seq: u32 = 1,
@@ -495,6 +503,7 @@ pub const Anim = struct {
             .ease = opts.ease,
             .tag = opts.tag,
             .unscaled = opts.unscaled,
+            .born = an.born(),
             .group = group,
             .seq = seq,
             .bound = .{ .ok = true, .slot = slot },
@@ -516,12 +525,16 @@ pub const Anim = struct {
     }
 
     /// Sends `call_done` with `opts.tag` after `seconds`, and runs `opts.callback` if there is one. The call
-    /// is spawned through `cmd`, so its time counts from the next sync point. The result is what `cancelCall` takes.
+    /// is spawned through `cmd`, and its time counts from the tick it was made in. The result is what `cancelCall` takes.
     pub fn after(an: *Anim, cmd: *ecs.Commands, seconds: f32, opts: CallOpts) u32 {
         const id = an.next_call;
         an.next_call += 1;
-        cmd.spawn(.{DelayedCall{ .delay = seconds, .tag = opts.tag, .unscaled = opts.unscaled, .id = id, .callback = opts.callback }});
+        cmd.spawn(.{DelayedCall{ .delay = seconds, .tag = opts.tag, .unscaled = opts.unscaled, .id = id, .born = an.born(), .callback = opts.callback }});
         return id;
+    }
+
+    fn born(an: *const Anim) u32 {
+        return an.steps - @intFromBool(an.stepped) + 1;
     }
 
     /// Stops the delayed call `id` (what `after` returned): it does not run, and ends with `call_cancelled` when the step
@@ -669,10 +682,22 @@ pub fn install(w: *ecs.World, cfg: Config) void {
     scene.pick.register(.field_path, "", listFieldPaths);
     sprite_anim.registerPicks();
     w.addSystemNamed(.update, "anim", step);
+    w.addSystemNamed(.render_extract, "anim_tick_end", endTick);
+}
+
+fn endTick(w: *ecs.World) void {
+    const an = w.resource(Anim) orelse return;
+    an.stepped = false;
 }
 
 fn step(w: *ecs.World) void {
     const an = w.resource(Anim) orelse return;
+    an.stepped = true;
+    an.steps += 1;
+    an.prev_dt = an.step_dt;
+    an.prev_real = an.step_real;
+    an.step_dt = w.dt;
+    an.step_real = w.real_dt;
     const events = w.resource(AnimEvents).?;
     events.list.clearRetainingCapacity();
     const dt: f64 = w.dt;
@@ -732,6 +757,10 @@ fn stepTweens(w: *ecs.World, an: *Anim, events: *AnimEvents, dt: f64, real: f64)
     var q = w.query(.{*Tween}).chunks();
     while (q.next()) |ch| {
         for (ch.entities(), ch.slice(Tween)) |e, *t| {
+            if (t.born != 0) {
+                if (an.steps > t.born) t.elapsed += if (t.unscaled) an.prev_real else an.prev_dt;
+                t.born = 0;
+            }
             an.items.append(gpa, .{ .e = e, .t = t }) catch @panic("oom");
             if (t.seq >= an.next_seq) an.next_seq = t.seq + 1;
             if (t.group >= an.next_group) an.next_group = t.group + 1;
@@ -831,6 +860,10 @@ fn stepCalls(w: *ecs.World, an: *Anim, events: *AnimEvents, dt: f64, real: f64) 
     var q = w.query(.{*DelayedCall}).chunks();
     while (q.next()) |ch| {
         for (ch.entities(), ch.slice(DelayedCall)) |e, *c| {
+            if (c.born != 0) {
+                if (an.steps > c.born) c.elapsed += if (c.unscaled) an.prev_real else an.prev_dt;
+                c.born = 0;
+            }
             an.call_items.append(gpa, .{ .e = e, .c = c }) catch @panic("oom");
             if (c.id >= an.next_call) an.next_call = c.id + 1;
         }

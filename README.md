@@ -191,7 +191,7 @@ third_party/    single-header C libraries
 The engine folders under `src/` are `ecs`, `anim`, `rendergraph`, `scene`, `editor`,
 `render3d`, `physics2d`, `physics3d`, `nav3d`, `nav2d`, `camera2d`, `det`, `profiler`, `platform`,
 `gamepad`, `material` and `shaders`. The files `app.zig`, `gfx.zig`, `text.zig`,
-`audio.zig`, `input.zig`, `fx.zig` and `fileio.zig` are the app
+`audio.zig`, `input.zig` and `fileio.zig` are the app
 loop and the 2D layer.
 
 ## Quick start
@@ -1301,7 +1301,7 @@ An emitter that is left out still simulates, so panning to it shows the right pa
 between two ticks draws the particles moved back along their velocity. The same scene and seed give the same particles in every
 run, and under `--lockstep` the same bytes. `particles2d.global_seed` is mixed into every seed.
 
-Courier keeps its own CPU effects (`fx.zig`); nothing here changes them.
+Courier's bursts, motes and menu embers are `GpuParticles2D` entities. A burst sets `despawn_when_done`, so it goes with its last particle.
 
 `zig build particles2d -- --scene=burst|sheet|blend|cull|fountain|lit|demo|bench` shows the example's scenes (`demo`: fire, smoke,
 sparks, a portal ring, confetti from a sheet). `zig build test-particles2d` is the rendered check (window and GPU). Burst
@@ -1493,8 +1493,8 @@ anim: 'Door.open' is a bool field, but the value is a float
 ```
 
 A tween is an entity with a `Tween` component, removed when it ends. It goes through `Commands`, so it
-exists after the next sync point and first runs on the next tick (a tween added before the first
-`update` runs on tick 1).
+exists after the next sync point, and its time counts from the tick it was made in, by whatever system or
+code made it, so it ends on the tick its duration says.
 
 - **Ends exactly.** A tween of 0.5 s at 60 Hz ends on tick 30, with the field set to `to` bit for bit, and
   raises `tween_done` on that tick.
@@ -1516,7 +1516,7 @@ try seq.tween(door, "Transform3D.rot", turned, 0.25, .{ .ease = .smooth });
 
 `Ease` has `linear`, `smooth` and `smoother`, and `in_`, `out_` and `in_out_` forms of `quad`, `cubic`,
 `quart`, `quint`, `sine`, `expo`, `circ`, `back`, `elastic` and `bounce`. Every curve is 0 at 0 and 1 at 1.
-The camera blends and `fx.Tweens` use the same enum.
+The camera blends use the same enum.
 
 **A value that is not a component field.** A tween reaches a value by `Component.field`, so a game keeps
 the values it animates (a screen fade, a HUD alpha, a music volume) as fields of a component of its own on
@@ -1536,7 +1536,7 @@ const alpha = world.get(Fade, screen).?.alpha;               // read it where yo
 `.callback` is set, runs it. The result is an id: `an.cancelCall(id)` stops the call before it fires (it ends
 with `call_cancelled`). A call loaded from a scene without an `id` gets the next free one, in the order the calls
 were made, when the step first sees it; read it from the `DelayedCall` component. A call is an entity with a `DelayedCall` component, spawned through `Commands`, so its
-time counts from the next sync point, and it fires once, on the tick its time ends, as a tween does. A callback
+time counts from the tick it was made in, and it fires once, on the tick its time ends, as a tween does. A callback
 is `.{ .f = fn (ctx: *anyopaque, tag: u32) void, .ctx = ptr }`; it runs inside the anim step, so it changes the
 world through `Commands`. The callback is not saved: a call loaded from a scene sends its event only.
 
@@ -1551,7 +1551,9 @@ A game that slows or stops time (a hit-stop, a pause) calls `world.updateScaled(
 runner does this with `app.TICK * app.time_scale` and `app.TICK`; `world.update(dt)` passes `dt` twice. Systems
 read the second as `World.real_dt`. A tween or a delayed call made with `.unscaled = true` (`Opts.unscaled`,
 `CallOpts.unscaled`) advances by `real_dt` and keeps running under a time scale of 0, while the others wait.
-`unscaled` is saved with the tween or the call.
+`unscaled` is saved with the tween or the call. A game that pauses by not calling `world.update` stops anim too,
+the unscaled tweens and calls included: they go on when the world updates again. To keep unscaled time running in
+a pause, call `world.updateScaled(0, real_dt)`.
 
 ### Timelines
 
@@ -4385,6 +4387,7 @@ with a flat emission shape and draws the three textures itself.
 | `emitting` | true | A change from false to true starts the emitter again (`render3d.particles.restart(entity)` too) |
 | `amount`, `lifetime` | 8, 1 s | |
 | `one_shot` | off | One cycle, then nothing |
+| `despawn_when_done` | off | With `one_shot`: the entity is removed when the last particle is dead, `lifetime * (2 - explosiveness)` seconds in |
 | `preprocess` | 0 | Seconds simulated before the first frame, at 60 steps a second, up to 10 |
 | `speed_scale` | 1 | The emitter's clock, 0 pauses |
 | `explosiveness`, `randomness`, `lifetime_randomness` | 0 | 1 makes every birth at once; scatter of the birth times; shorter lives |

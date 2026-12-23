@@ -1,8 +1,5 @@
 # Exceptions to lint/scripts/check-example-patterns.sh: <rule> <path or glob> <reason>
 
-fx examples/courier/components.zig backlog 153: Courier's emitters move to GpuParticles2D
-fx examples/courier/game.zig backlog 153: Courier's tweens and delayed calls move to anim
-fx examples/courier/ui.zig backlog 153: the menu embers move to GpuParticles2D
 scene-source examples/courier/scene_types.zig backlog 153: Courier builds its own scene sources until it is ported
 embed-file examples/courier/scene_test.zig the test loads the chapter from the binary, with no asset root
 
@@ -18,9 +15,6 @@ scene-source examples/sprite2d/scenes.zig backlog 135: the scene browser owns it
 flag-parser examples/mesh2d/main.zig the trim report runs before the runner starts and takes file names
 flag-parser examples/physics3d/main.zig a headless trace and bench with no runner: it reads its own arguments
 
-plain-tween examples/courier/game.zig backlog 153: Courier's tweens and delayed calls move to anim
-real-time-clock examples/courier/game.zig backlog 153: Courier's hit-stop moves to unscaled anim time
-real-time-clock examples/courier/main.zig backlog 153: Courier's hit-stop moves to unscaled anim time
 parallax-layer examples/courier/components.zig backlog 153: Courier's background layers move to Parallax2D
 parallax-layer examples/courier/render.zig backlog 153: Courier's background layers move to Parallax2D
 parallax-layer examples/courier/scene_test.zig backlog 153: Courier's background layers move to Parallax2D

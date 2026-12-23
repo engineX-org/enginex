@@ -11,7 +11,7 @@
 //!                  holdDead                   a dead hero is not moved
 //!   .post_update   physics (sync, move characters, step, write back, events, hierarchy)
 //!                  heroPost, scarfStep, enemyPost   what the hero and enemies do with the move
-//!                  planks, bob, camera (engine), followCamera, emitters
+//!                  planks, bob, camera (engine), followCamera; the engine runs particles and tweens
 const std = @import("std");
 const e = @import("enginex");
 const m = e.math;
@@ -22,6 +22,7 @@ const Vec2 = m.Vec2;
 const v2 = m.v2;
 const level = @import("level.zig");
 const comps = @import("components.zig");
+const scene_types = @import("scene_types.zig");
 const game_mod = @import("game.zig");
 const GameRef = game_mod.GameRef;
 const player_mod = @import("player.zig");
@@ -50,7 +51,8 @@ pub fn install(w: *ecs.World) void {
     // The camera runs after everything that moves its targets; what reads its view follows.
     camera2d.install(w, .{});
     w.addSystem(.post_update, followCamera);
-    w.addSystem(.post_update, emitters);
+    e.particles2d.install(w);
+    e.anim.install(w, .{ .registry = scene_types.registry(), .source = scene_types.source() });
 }
 
 /// Lanterns light up when the hero comes near; a lit lantern becomes the respawn point.
@@ -194,22 +196,10 @@ fn bob(q: ecs.Query(.{*comps.Bob})) void {
 }
 
 /// The drifting motes cover whatever the camera looks at.
-fn followCamera(q: ecs.Query(.{ *comps.Emitter, comps.FollowCamera }), brain: ecs.Res(camera2d.CameraBrain2D)) void {
+fn followCamera(q: ecs.Query(.{ *Transform2D, comps.FollowCamera }), brain: ecs.Res(camera2d.CameraBrain2D)) void {
     const eye = brain.get().outputs[0].cur.eye();
     var it = q.chunks();
     while (it.next()) |ch| {
-        for (ch.slice(comps.Emitter)) |*em| em.em.pos = eye;
-    }
-}
-
-/// Steps every particle emitter; a one-shot burst is destroyed when its last particle is gone.
-fn emitters(q: ecs.Query(.{*comps.Emitter}), cmd: *ecs.Commands) void {
-    const dt = q.world.dt;
-    var it = q.chunks();
-    while (it.next()) |ch| {
-        for (ch.entities(), ch.slice(comps.Emitter)) |ee, *em| {
-            em.em.update(dt);
-            if (!em.em.alive()) cmd.destroy(ee);
-        }
+        for (ch.slice(Transform2D)) |*t| t.pos = eye;
     }
 }

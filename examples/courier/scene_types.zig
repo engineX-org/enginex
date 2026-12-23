@@ -33,6 +33,7 @@ pub const types = .{
     comps.Player,
     comps.ParallaxLayer,
     comps.FogLayer,
+    comps.ScreenFx,
 };
 
 var storage: scene.Registry = undefined;

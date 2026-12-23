@@ -1462,3 +1462,94 @@ test "anim: delayed calls loaded from a scene get distinct ids, so one can be ca
     try std.testing.expectEqual(@as(usize, 1), n);
     try std.testing.expectEqual(@as(u32, 2), tags[0]);
 }
+
+var maker_ran = false;
+var maker_target: Entity = Entity.null_entity;
+
+fn makeCallFromSystem(w: *ecs.World) void {
+    if (maker_ran) return;
+    maker_ran = true;
+    var cmd = w.commands();
+    _ = w.resource(anim.Anim).?.after(&cmd, 0.5, .{ .tag = 3 });
+}
+
+fn makeTweenFromSystem(w: *ecs.World) void {
+    if (maker_ran) return;
+    maker_ran = true;
+    var cmd = w.commands();
+    w.resource(anim.Anim).?.tween(&cmd, maker_target, "Rig.f", 10.0, 0.5, .{}) catch unreachable;
+}
+
+test "anim: a call made by a system after the step fires on the tick its delay says" {
+    var f = try Fx.create(rig_only);
+    defer f.destroy();
+    maker_ran = false;
+    f.world.addSystem(.update, makeCallFromSystem);
+    var fired: u32 = 0;
+    while (f.tick < 60) {
+        f.step();
+        if (countOf(f.events(), .call_done) > 0) fired = f.tick;
+    }
+    try std.testing.expectEqual(@as(u32, 30), fired);
+}
+
+test "anim: a tween made by a system after the step ends on the tick its duration says, exactly on its target" {
+    var f = try Fx.create(rig_only);
+    defer f.destroy();
+    maker_ran = false;
+    maker_target = f.entity(1);
+    f.world.addSystem(.update, makeTweenFromSystem);
+    var done: u32 = 0;
+    while (f.tick < 60) {
+        f.step();
+        if (countOf(f.events(), .tween_done) > 0) done = f.tick;
+    }
+    try std.testing.expectEqual(@as(u32, 30), done);
+    try std.testing.expectEqual(@as(u32, 0x41200000), bits(f.rig(maker_target).f));
+}
+
+test "anim: a call made by the game between ticks counts from the next tick, after earlier ticks have run" {
+    var f = try Fx.create(rig_only);
+    defer f.destroy();
+    for (0..5) |_| f.step();
+    var cmd = f.world.commands();
+    _ = f.an().after(&cmd, 0.5, .{ .tag = 4 });
+    const made = f.tick;
+    var fired: u32 = 0;
+    while (f.tick < made + 60) {
+        f.step();
+        if (countOf(f.events(), .call_done) > 0) fired = f.tick - made;
+    }
+    try std.testing.expectEqual(@as(u32, 30), fired);
+}
+
+test "anim: a call and a tween made by a system before the step in the same phase also count from that tick" {
+    var w = try ecs.World.init(alloc, .{ .threads = 0 });
+    defer w.deinit();
+    maker_ran = false;
+    w.addSystem(.update, makeCallFromSystem);
+    anim.install(&w, .{ .registry = registry(), .source = embedded.source() });
+    var fired: u32 = 0;
+    for (1..61) |tick| {
+        w.update(dt);
+        for (w.resource(anim.AnimEvents).?.all()) |ev| if (ev.kind == .call_done) {
+            fired = @intCast(tick);
+        };
+    }
+    try std.testing.expectEqual(@as(u32, 30), fired);
+
+    var w2 = try ecs.World.init(alloc, .{ .threads = 0 });
+    defer w2.deinit();
+    maker_ran = false;
+    maker_target = w2.spawn(.{Rig{}});
+    w2.addSystem(.update, makeTweenFromSystem);
+    anim.install(&w2, .{ .registry = registry(), .source = embedded.source() });
+    var done: u32 = 0;
+    for (1..61) |tick| {
+        w2.update(dt);
+        for (w2.resource(anim.AnimEvents).?.all()) |ev| if (ev.kind == .tween_done) {
+            done = @intCast(tick);
+        };
+    }
+    try std.testing.expectEqual(@as(u32, 30), done);
+}

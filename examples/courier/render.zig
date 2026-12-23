@@ -21,6 +21,7 @@ const Hero = @import("player.zig").Hero;
 const Enemy = @import("enemy.zig").Enemy;
 const Scarf = @import("scarf.zig").Scarf;
 const Transform2D = comps.Transform2D;
+const GpuParticles2D = e.particles2d.GpuParticles2D;
 const PrevTransform2D = comps.PrevTransform2D;
 const T = level.T;
 
@@ -47,7 +48,6 @@ var sprite_list: order.Ordered(SpriteItem) = .{};
 var ring_list: order.Ordered(Vec2) = .{};
 var bridge_ring_list: order.Ordered(Vec2) = .{};
 var enemy_list: order.Ordered(EnemyItem) = .{};
-var emitter_list: order.Ordered(*comps.Emitter) = .{};
 var rock_list: order.Ordered(RockItem) = .{};
 var occluder_list: order.Ordered(Rect) = .{};
 
@@ -241,12 +241,12 @@ fn drawWorld(g: *Game, w: *ecs.World, facts: *const scene_load.Facts, cv: *gfx.C
     }
 
     // Hidden hollow veil (z 3).
-    if (g.veil_a > 0.001) {
+    if (g.screen().veil_a > 0.001) {
         cv.z = 3;
         const r = facts.hollow;
         const pts = [_]Vec2{ r.pos, v2(r.end().x, r.pos.y), r.end(), v2(r.pos.x, r.end().y) };
-        cv.polygon(&pts, Color.rgb(0.78, 0.82, 0.9).withAlpha(g.veil_a), gfx.texture("art/rock_mine.png"), 1.0 / 512.0);
-        cv.rect(r, Color.rgba(0.035, 0.04, 0.055, 0.55 * g.veil_a));
+        cv.polygon(&pts, Color.rgb(0.78, 0.82, 0.9).withAlpha(g.screen().veil_a), gfx.texture("art/rock_mine.png"), 1.0 / 512.0);
+        cv.rect(r, Color.rgba(0.035, 0.04, 0.055, 0.55 * g.screen().veil_a));
     }
 
     // z 0: the hook rope (drawn by the root node, so first), rings, then bodies.
@@ -294,18 +294,10 @@ fn drawWorld(g: *Game, w: *ecs.World, facts: *const scene_load.Facts, cv: *gfx.C
 
     // Particles and falling rocks.
     const mote_color = Color.rgba(0.95, 0.92, 0.85, 0.35).lerp(Color.rgba(0.6, 0.95, 1.0, 0.4), mine_k);
-    var mit = w.query(.{ *comps.Emitter, comps.FollowCamera }).chunks();
+    var mit = w.query(.{ *GpuParticles2D, comps.FollowCamera }).chunks();
     while (mit.next()) |ch| {
-        for (ch.slice(comps.Emitter)) |*em| em.em.p.color = mote_color;
+        for (ch.slice(GpuParticles2D)) |*em| em.modulate = mote_color;
     }
-    emitter_list.clear();
-    var emit = w.query(.{ *comps.Emitter, ?SceneId, ?comps.Spawned }).chunks();
-    while (emit.next()) |ch| {
-        const sids = ch.slice(SceneId);
-        const sps = ch.slice(comps.Spawned);
-        for (ch.slice(comps.Emitter), 0..) |*em, i| emitter_list.add(order.keyAt(sids, sps, i), em);
-    }
-    for (emitter_list.sorted()) |it| it.p.em.draw(cv);
     cv.z = 3;
     rock_list.clear();
     var rkit = w.query(.{ Global, comps.Rock, ?SceneId, ?comps.Spawned }).chunks();

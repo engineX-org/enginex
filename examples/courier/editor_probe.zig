@@ -116,7 +116,7 @@ pub fn run(g: *Game) u8 {
     const edited = d.sceneBytes() catch return 1;
     defer alloc.free(edited);
     d.play() catch check(false, "play");
-    for (0..120) |_| g.physicsTick(1.0 / 60.0, 1.0 / 60.0);
+    for (0..120) |_| g.physicsTick(1.0 / 60.0);
     check(g.state == .play, "Play starts the game");
     check(if (d.setField(rebel, "Enemy", "patrol_range", @as(f32, 1))) |_| false else |err| err == error.NotInEditMode, "no edits while playing");
     d.stop();
@@ -210,7 +210,7 @@ fn checkSubScenes(g: *Game, d: *editor.Doc, chapter: []const u8) void {
         check(g.world.query(.{comps.Player}).count() == 0, "no hero entity is added to a sub-scene");
         check(g.world.query(.{e.camera2d.Camera2D}).count() == 0, "no camera entity is added to a sub-scene");
         d.play() catch check(false, "play a sub-scene");
-        for (0..120) |_| g.physicsTick(1.0 / 60.0, 1.0 / 60.0);
+        for (0..120) |_| g.physicsTick(1.0 / 60.0);
         for (0..3) |_| {
             e.gfx.beginFrame();
             g.render(0.5);

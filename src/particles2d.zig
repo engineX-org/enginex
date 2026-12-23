@@ -70,6 +70,9 @@ pub const GpuParticles2D = struct {
     lifetime: f32 = 1,
     /// Emit one cycle, then no more until `emitting` goes false and true again.
     one_shot: bool = false,
+    /// With `one_shot`: the entity is removed once the last particle of the burst is dead, `lifetime * (2 - explosiveness)`
+    /// seconds into the emitter's clock.
+    despawn_when_done: bool = false,
     /// Seconds of simulation to run before the first frame, as 60 steps per second, at most 10.
     preprocess: f32 = 0,
     /// The emitter's clock runs at this speed: 0 pauses it.
@@ -357,10 +360,15 @@ fn boundsOf(e: *const Emitter) Rect {
     return .{ .pos = v2(lo[0] - r, lo[1] - r), .size = v2(hi[0] - lo[0] + 2 * r, hi[1] - lo[1] + 2 * r) };
 }
 
+fn burstEnd(p: GpuParticles2D) f32 {
+    return @max(p.lifetime, 1e-4) * (2.0 - std.math.clamp(p.explosiveness, 0, 1));
+}
+
 /// Moves every emitter of `w` on by `dt` seconds: its clock, its place, and a step for the render to replay.
 /// No device calls here, so a headless run does it too.
 pub fn advance(w: *ecs.World, dt: f32) void {
     ticks += 1;
+    var cmd = w.commands();
     for (emitters.values()) |e| e.seen = false;
     const G = transform.GlobalTransform2D;
     var it = w.query(.{ G, GpuParticles2D }).chunks();
@@ -395,6 +403,7 @@ pub fn advance(w: *ecs.World, dt: f32) void {
             e.last_dt = h;
             e.steps_total += 1;
             noteHistory(e, e.t, cur[0][3], cur[1][3]);
+            if (p.despawn_when_done and p.one_shot and p.emitting and e.t >= burstEnd(p.*)) cmd.destroy(ent);
         }
     }
     var i: usize = 0;
