@@ -5,8 +5,8 @@
             .local = 1,
             .name = "lantern",
             .components = .{
-                .Transform2D = .{},
-                .Sprite = .{ .art = "art/props/lantern.png", .scale = 1.3, .z = -2, .pivot = .{ 0.5, 1 }, .pivot_px = .{ 0, -4 } },
+                .Transform2D = .{ .scale = .{ 1.04, 1.04 } },
+                .Sprite2D = .{ .texture = "art/props/lantern.png", .pivot = .{ 0, 39.6538 }, .z = -2, .filter = .linear },
                 .Checkpoint = .{ .id = .yard, .light = 2 },
             },
         },
@@ -15,7 +15,7 @@
             .name = "lantern light",
             .prefab = "prefabs/light_warm.scene",
             .components = .{
-                .Transform2D = .{ .pos = .{ 18, -78 } },
+                .Transform2D = .{ .pos = .{ 17.3077, -75 } },
                 .ChildOf = .{ .parent = 1 },
             },
         },

@@ -20,9 +20,11 @@
             .id = 3,
             .name = "outpost far",
             .components = .{
-                .Transform2D = .{ .pos = .{ 0, 432 } },
+                .Transform2D = .{ .pos = .{ -640, -444.16 }, .scale = .{ 1.5838, 1.5838 } },
                 .ChildOf = .{ .parent = 2 },
-                .ParallaxLayer = .{ .art = "art/bg/outpost_far.png", .frac = 0.72 },
+                .Sprite2D = .{ .texture = "art/bg/outpost_far.png", .pivot = .{ -814.5, -271.5 }, .layer = "plates", .lit = false, .filter = .linear },
+                .Parallax2D = .{ .factor = .{ 0.12, 0.12 }, .repeat = .{ 2580, 0 }, .cover_y = .low },
+                .Plate = .{},
             },
         },
         .{
@@ -38,9 +40,11 @@
             .id = 5,
             .name = "outpost mid",
             .components = .{
-                .Transform2D = .{ .pos = .{ 0, 480 } },
+                .Transform2D = .{ .pos = .{ -640, -212.8 }, .scale = .{ 1.105, 1.105 } },
                 .ChildOf = .{ .parent = 2 },
-                .ParallaxLayer = .{ .art = "art/bg/outpost_mid.png", .scroll = .{ 0.48, 0.48 }, .height = 600, .frac = 0.86, .tint = .{ 0.78, 0.82, 0.9 }, .z = 2 },
+                .Sprite2D = .{ .texture = "art/bg/outpost_mid.png", .pivot = .{ -814.5, -271.5 }, .z = 2, .layer = "plates", .lit = false, .filter = .linear },
+                .Parallax2D = .{ .factor = .{ 0.48, 0.48 }, .repeat = .{ 1800, 0 } },
+                .Plate = .{ .tint = .{ 0.78, 0.82, 0.9 } },
             },
         },
         .{
@@ -56,9 +60,11 @@
             .id = 7,
             .name = "mine far",
             .components = .{
-                .Transform2D = .{ .pos = .{ 0, 1632 } },
+                .Transform2D = .{ .pos = .{ -640, -368.96 }, .scale = .{ 1.5838, 1.5838 } },
                 .ChildOf = .{ .parent = 2 },
-                .ParallaxLayer = .{ .art = "art/bg/mine_far.png", .tint = .{ 0.72, 0.78, 0.9 }, .realm = .mine, .z = 4 },
+                .Sprite2D = .{ .texture = "art/bg/mine_far.png", .pivot = .{ -814.5, -271.5 }, .z = 4, .layer = "plates", .lit = false, .filter = .linear },
+                .Parallax2D = .{ .factor = .{ 0.12, 0.12 }, .repeat = .{ 2580, 0 }, .cover_y = .low },
+                .Plate = .{ .tint = .{ 0.72, 0.78, 0.9 }, .realm = .mine },
             },
         },
         .{
@@ -74,9 +80,11 @@
             .id = 9,
             .name = "mine mid",
             .components = .{
-                .Transform2D = .{ .pos = .{ 0, 1632 } },
+                .Transform2D = .{ .pos = .{ -640, 260.96 }, .scale = .{ 1.1786, 1.1786 } },
                 .ChildOf = .{ .parent = 2 },
-                .ParallaxLayer = .{ .art = "art/bg/mine_mid.png", .scroll = .{ 0.48, 0.48 }, .height = 640, .frac = 0.93, .tint = .{ 0.6, 0.66, 0.78 }, .realm = .mine, .z = 6 },
+                .Sprite2D = .{ .texture = "art/bg/mine_mid.png", .pivot = .{ -814.5, -271.5 }, .z = 6, .layer = "plates", .lit = false, .filter = .linear },
+                .Parallax2D = .{ .factor = .{ 0.48, 0.48 }, .repeat = .{ 1920, 0 } },
+                .Plate = .{ .tint = .{ 0.6, 0.66, 0.78 }, .realm = .mine },
             },
         },
         .{

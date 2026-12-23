@@ -1,0 +1,14 @@
+.{
+    .version = 1,
+    .atlas = ".enginex/rebel.atlas",
+    .clips = .{
+        .{ .name = "walk", .fps = 9, .names = .{ "walk_0", "walk_1", "walk_2", "walk_3", "walk_4", "walk_5" } },
+        .{ .name = "idle", .names = .{"attack_0"} },
+        .{ .name = "windup_a", .names = .{"attack_0"} },
+        .{ .name = "windup_b", .names = .{"attack_1"} },
+        .{ .name = "strike_a", .names = .{"attack_2"} },
+        .{ .name = "strike_b", .names = .{"attack_3"} },
+        .{ .name = "recover", .names = .{"attack_4"} },
+        .{ .name = "down", .names = .{"down"} },
+    },
+}

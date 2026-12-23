@@ -37,7 +37,48 @@ const free_sheet =
     \\
 ;
 
+const pack_sheet =
+    \\.{
+    \\    .version = 1,
+    \\    .fps = 10,
+    \\    .atlas = ".enginex/pack.atlas",
+    \\    .clips = .{
+    \\        .{ .name = "walk", .names = .{ "w0", "w1" } },
+    \\    },
+    \\}
+    \\
+;
+
+const pack_atlas =
+    \\.{
+    \\    .version = 1,
+    \\    .image = ".enginex/pack.png",
+    \\    .pivot = .{ 3, 20 },
+    \\    .frames = .{
+    \\        .{ .name = "w0", .rect = .{ 0, 0, 20, 40 } },
+    \\        .{ .name = "w1", .rect = .{ 20, 0, 20, 40 } },
+    \\    },
+    \\}
+    \\
+;
+
+const pack_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "hero", .components = .{
+    \\            .Transform2D = .{},
+    \\            .Sprite2D = .{ .texture = "stale.png", .lit = false },
+    \\            .SpriteAnimator2D = .{ .sheet = "anim/pack.anim2d", .clip = "walk" },
+    \\        } },
+    \\    },
+    \\}
+    \\
+;
+
 const bad_sheets = [_]struct { path: []const u8, text: [:0]const u8, message: []const u8 }{
+    .{ .path = "anim/b_name.anim2d", .text = ".{ .version = 1, .atlas = \".enginex/pack.atlas\", .clips = .{ .{ .name = \"a\", .names = .{\"nope\"} } } }", .message = "the atlas has no frame 'nope'" },
+    .{ .path = "anim/b_noatlas.anim2d", .text = ".{ .version = 1, .regions = .{.{ 0, 0, 4, 4 }}, .clips = .{ .{ .name = \"a\", .names = .{\"x\"} } } }", .message = "names frames, but the sheet has no .atlas" },
     .{ .path = "anim/b_none.anim2d", .text = ".{ .version = 1, .clips = .{ .{ .name = \"a\", .frames = .{0} } } }", .message = "neither .regions nor a .grid" },
     .{ .path = "anim/b_row.anim2d", .text = ".{ .version = 1, .grid = .{ .frame = .{ 8, 8 }, .columns = 2, .rows = 2 }, .clips = .{ .{ .name = \"a\", .row = 2 } } }", .message = "row 2 is outside the grid (2 rows)" },
     .{ .path = "anim/b_frame.anim2d", .text = ".{ .version = 1, .grid = .{ .frame = .{ 8, 8 }, .columns = 2, .rows = 2 }, .clips = .{ .{ .name = \"a\", .frames = .{ 0, 4 } } } }", .message = "frame 4 is outside the sheet, which has 4 frames" },
@@ -47,7 +88,7 @@ const bad_sheets = [_]struct { path: []const u8, text: [:0]const u8, message: []
     .{ .path = "anim/b_fps.anim2d", .text = ".{ .version = 1, .fps = 0, .grid = .{ .frame = .{ 8, 8 }, .columns = 2, .rows = 2 } }", .message = ".fps must be above 0" },
 };
 
-var files_storage: [2 + bad_sheets.len]scene.EmbeddedFile = undefined;
+var files_storage: [4 + bad_sheets.len]scene.EmbeddedFile = undefined;
 var embedded_storage: scene.EmbeddedSource = undefined;
 var ready = false;
 
@@ -55,7 +96,9 @@ fn embedded() *const scene.EmbeddedSource {
     if (!ready) {
         files_storage[0] = .{ .path = "anim/hero.anim2d", .bytes = hero_sheet };
         files_storage[1] = .{ .path = "anim/free.anim2d", .bytes = free_sheet };
-        for (bad_sheets, 0..) |b, i| files_storage[2 + i] = .{ .path = b.path, .bytes = b.text };
+        files_storage[2] = .{ .path = "anim/pack.anim2d", .bytes = pack_sheet };
+        files_storage[3] = .{ .path = ".enginex/pack.atlas", .bytes = pack_atlas };
+        for (bad_sheets, 0..) |b, i| files_storage[4 + i] = .{ .path = b.path, .bytes = b.text };
         embedded_storage = .{ .files = &files_storage };
         ready = true;
     }
@@ -542,4 +585,30 @@ test "anim: the editor preview plays the clip on the sprite, leaves the saved sc
     }
     try std.testing.expect(restarts >= 1);
     for (frames.items) |x| try std.testing.expect(x == cellX(0) or x == cellX(1) or x == cellX(2));
+}
+
+test "anim: a sheet that names the frames of an atlas sets the texture, the region and the pivot of the sprite" {
+    var f = try Fx.create(pack_scene);
+    defer f.destroy();
+    f.step();
+    try std.testing.expectEqualStrings(".enginex/pack.png", f.sprite().texture);
+    try std.testing.expectEqual(@as(f32, 3), f.sprite().pivot.x);
+    try std.testing.expectEqual(@as(f32, 20), f.sprite().pivot.y);
+    try std.testing.expectEqual(@as(f32, 0), f.sprite().region.pos.x);
+    for (0..6) |_| f.step();
+    try std.testing.expectEqual(@as(f32, 20), f.sprite().region.pos.x);
+    try std.testing.expectEqual(@as(f32, 40), f.sprite().region.size.y);
+}
+
+test "anim: pose shows the frame an animator holds at its time, without stepping or events" {
+    var f = try Fx.create(pack_scene);
+    defer f.destroy();
+    const a = f.world.get(Animator3D, f.hero()).?;
+    a.time = 0.1;
+    try std.testing.expect(sprite_anim.pose(f.world.resource(anim.Anim).?, a, f.sprite()));
+    try std.testing.expectEqualStrings(".enginex/pack.png", f.sprite().texture);
+    try std.testing.expectEqual(@as(f32, 20), f.sprite().region.pos.x);
+    try std.testing.expectEqual(@as(f64, 0.1), a.time);
+    a.clip = "nope";
+    try std.testing.expect(!sprite_anim.pose(f.world.resource(anim.Anim).?, a, f.sprite()));
 }

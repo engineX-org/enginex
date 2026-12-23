@@ -20,10 +20,16 @@ const Example = struct {
     profile: Profile,
     assets: bool = true,
     assets_dir: ?[]const u8 = null,
+    sheets: []const game_build.SheetSource = &.{},
 };
 
 const examples = struct {
-    const courier: Example = .{ .name = "courier", .dir = "courier", .profile = .@"2d" };
+    const courier: Example = .{ .name = "courier", .dir = "courier", .profile = .@"2d", .sheets = &.{
+        .{ .name = "hero", .frames = "assets/art/hero/anim", .anchors = "assets/art/hero/anim/anchors.json" },
+        .{ .name = "rebel", .frames = "assets/art/enemy/rebel", .anchors = "assets/art/enemy/rebel/anchors.json" },
+        .{ .name = "trooper", .frames = "assets/art/enemy/trooper", .anchors = "assets/art/enemy/trooper/anchors.json" },
+        .{ .name = "mite", .frames = "assets/art/enemy/mite", .anchors = "assets/art/enemy/mite/anchors.json" },
+    } };
     const boids: Example = .{ .name = "boids", .dir = "boids", .profile = .@"2d" };
     const steering2d: Example = .{ .name = "steering2d", .dir = "steering2d", .profile = .@"2d", .assets = false };
     const nav2d: Example = .{ .name = "nav2d", .dir = "nav2d", .profile = .@"2d" };
@@ -57,6 +63,7 @@ fn addExample(b: *std.Build, ex: Example, target: std.Build.ResolvedTarget, opti
         .standard_steps = false,
         .profiler = over.profiler,
         .shipping = over.shipping,
+        .sheets = ex.sheets,
     });
 }
 
@@ -268,6 +275,11 @@ pub fn build(b: *std.Build) !void {
     const unit = b.addTest(.{ .root_module = engine_mod });
     test_step.dependOn(&b.addRunArtifact(unit).step);
 
+    const sheetpack_test_mod = b.createModule(.{ .root_source_file = b.path("tools/sheetpack.zig"), .target = b.graph.host, .optimize = .ReleaseSafe, .link_libc = true });
+    sheetpack_test_mod.addIncludePath(b.path("third_party"));
+    sheetpack_test_mod.addCSourceFile(.{ .file = b.path("third_party/third_party.c"), .flags = &.{ "-O2", "-fno-sanitize=undefined" } });
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = sheetpack_test_mod })).step);
+
     const unit_smaa_scan = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("build_smaa_scan.zig"), .target = target, .optimize = optimize }) });
     test_step.dependOn(&b.addRunArtifact(unit_smaa_scan).step);
     const test_ecs = b.step("test-ecs", "Only the ECS tests");
@@ -346,6 +358,7 @@ pub fn build(b: *std.Build) !void {
         .link_libc = true,
         .imports = &.{.{ .name = "enginex", .module = courier.engine }},
     }) });
+    if (courier.sheets_step) |sheets| game_scene_test.step.dependOn(sheets);
     const game_scene_run = b.addRunArtifact(game_scene_test);
     game_scene_run.setCwd(b.path("."));
     test_scene.dependOn(&game_scene_run.step);
@@ -1602,6 +1615,7 @@ pub fn build(b: *std.Build) !void {
                 .profile = examples.courier.profile,
                 .standard_steps = false,
                 .project_dir = b.path("examples/courier"),
+                .sheets = examples.courier.sheets,
             };
             if (t.result.os.tag == .linux) {
                 check_release.dependOn(addPathScan(b, path_scan, game_build.addGameObject(b, b, opts).obj));

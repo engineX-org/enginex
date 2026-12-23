@@ -14,13 +14,3 @@ scene-source examples/sprite2d/scenes.zig backlog 135: the scene browser owns it
 
 flag-parser examples/mesh2d/main.zig the trim report runs before the runner starts and takes file names
 flag-parser examples/physics3d/main.zig a headless trace and bench with no runner: it reads its own arguments
-
-parallax-layer examples/courier/components.zig backlog 153: Courier's background layers move to Parallax2D
-parallax-layer examples/courier/render.zig backlog 153: Courier's background layers move to Parallax2D
-parallax-layer examples/courier/scene_test.zig backlog 153: Courier's background layers move to Parallax2D
-parallax-layer examples/courier/scene_types.zig backlog 153: Courier's background layers move to Parallax2D
-pixel-pivot examples/courier/components.zig backlog 153: Courier's sprites move to Sprite2D
-pixel-pivot examples/courier/scene_load.zig backlog 153: Courier's sprites move to Sprite2D
-scene-order examples/courier/draw_order.zig backlog 153: Courier's sprites move to Sprite2D, which orders by scene
-scene-order examples/courier/render.zig backlog 153: Courier's sprites move to Sprite2D, which orders by scene
-scene-order examples/courier/scene_test.zig backlog 153: Courier's sprites move to Sprite2D, which orders by scene

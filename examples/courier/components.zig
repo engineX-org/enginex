@@ -141,38 +141,13 @@ pub const Breakable = struct {
 
 // ---------------------------------------------------------------------------- visuals
 
-/// A textured sprite (scene). `Transform2D.pos` is the anchor, `pivot` (a fraction of the drawn size)
-/// plus `pivot_px` is where the anchor sits on the image, so (0.5, 1) is "standing on this point".
-/// The drawn size is the image size times `unit * scale`; `unit` is the art scale (0.8). `finalize` loads the texture and fills `tex`, `k` and `origin`.
-pub const Sprite = struct {
-    art: []const u8 = "",
-    scale: f32 = 1,
-    unit: f32 = 0.8,
-    z: i32 = 0,
-    flip: bool = false,
-    modulate: Color = .white,
-    pivot: Vec2 = .{},
-    pivot_px: Vec2 = .{},
-    tex: *gfx.Texture,
-    k: f32 = 1,
-    origin: Vec2 = .{},
-
-    pub const scene_skip = .{ "tex", "k", "origin" };
-    pub const scene_hints = .{
-        .art = .{ .asset = .texture },
-        .scale = .{ .min = 0.1, .max = 4, .step = 0.05 },
-    };
-
-    /// Where the image's top-left corner is drawn for an anchor at `at`.
-    pub inline fn topLeft(sp: *const Sprite, at: Vec2) Vec2 {
-        return at.sub(sp.origin);
-    }
-};
-/// Bobbing of the relic: its sprite is drawn lifted by `bob(t)` (scene).
+/// Bobbing of the relic: its sprite is lifted by `offset()`, by moving the pivot of its `Sprite2D` from `base` (scene).
 pub const Bob = struct {
     t: f32 = 0,
+    base: f32 = 0,
+    based: bool = false,
 
-    pub const scene_skip = .{"t"};
+    pub const scene_skip = .{ "t", "base", "based" };
 
     pub fn offset(b: Bob) f32 {
         const ph = @mod(b.t, 1.8);
@@ -203,9 +178,6 @@ pub const LightFade = struct {
     t: f32 = 0,
     from: ?f32 = null,
 };
-/// Spawn sequence of a runtime entity that has no scene id. Draw order uses it after the scene ids
-/// (draw_order.zig), so entities made during play keep a stable place in a draw list.
-pub const Spawned = struct { seq: u32 };
 /// Makes a particle emitter follow the screen centre (the drifting motes).
 pub const FollowCamera = struct {};
 /// The values the game fades and tweens, as fields of one entity (`Game.fx_e`): the title card, the HUD, the
@@ -258,25 +230,11 @@ pub const Player = struct {
 };
 /// Which half of the level a background layer belongs to: it fades in with the camera's depth.
 pub const Realm = enum { always, outpost, mine };
-/// One background plate (scene): a texture that scrolls at `scroll` times the camera, tiled
-/// `tiles` times across, with its baseline at the entity's world y. `height` is the drawn height in
-/// pixels and `frac` how much of it sits above the view's middle. Layers and fog bands are drawn
-/// back to front by `z`, then by their place in the file.
-pub const ParallaxLayer = struct {
-    art: []const u8 = "",
-    scroll: Vec2 = .{ .x = 0.12, .y = 0.12 },
-    height: f32 = 860,
-    frac: f32 = 0.8,
-    tiles: u32 = 3,
+/// What a background plate adds to its `Sprite2D` and `Parallax2D`: a tint, and the half of the level it belongs to, which
+/// fades it in with the camera's depth.
+pub const Plate = struct {
     tint: Color = .white,
     realm: Realm = .outpost,
-    z: i32 = 0,
-
-    pub const scene_hints = .{
-        .art = .{ .asset = .texture },
-        .scroll = .{ .min = 0, .max = 1, .step = 0.01 },
-        .z = .{ .min = -100, .max = 100, .step = 1 },
-    };
 };
 /// A band of drifting fog between background layers (scene), drawn at its `z` among them.
 pub const FogLayer = struct {
@@ -302,3 +260,26 @@ pub const SpawnPoint = struct {
     kind: SpawnKind,
     range: f32 = 0,
 };
+
+/// The lights of the world as the renderer takes them, in the order of the engine's sprites. Appends to `out`.
+pub fn lightsInOrder(w: *ecs.World, alpha: f32, out: *std.ArrayList(gfx.Light)) void {
+    const Src = struct { t: GlobalTransform2D, prev: ?PrevTransform2D, l: Light };
+    const S = struct {
+        var buf: e.sprite2d.DrawList(Src) = .{};
+    };
+    S.buf.clear();
+    var it = w.query(.{ GlobalTransform2D, ?PrevTransform2D, Light, ?e.scene.SceneId }).chunks();
+    while (it.next()) |ch| {
+        const prevs = ch.slice(PrevTransform2D);
+        const sids = ch.slice(e.scene.SceneId);
+        for (ch.entities(), ch.slice(GlobalTransform2D), ch.slice(Light), 0..) |ent, lt, l, i| {
+            if (l.energy <= 0.001) continue;
+            S.buf.add(e.sprite2d.orderKey(w, ent, if (sids.len > 0) sids[i].id else null), .{ .t = lt, .prev = if (prevs.len > 0) prevs[i] else null, .l = l });
+        }
+    }
+    for (S.buf.sorted()) |it2| {
+        const s = it2.p;
+        const p = if (s.prev) |pv| GlobalTransform2D.interpolate(pv, s.t, alpha).pos else s.t.pos;
+        out.append(e.fileio.alloc, .{ .pos = p, .color = s.l.color, .intensity = s.l.energy, .radius = 128.0 * s.l.size, .shadow = s.l.shadow }) catch {};
+    }
+}

@@ -103,12 +103,14 @@ depends on the game). The game does not build entities, it finds them by compone
 | `scenes/chapter1.scene` | four instances: `backdrop`, `outpost`, `mine` and `stage` (the hero's start is an override on `stage`) |
 | `scenes/stage.scene` | the hero (`prefabs/hero.scene`) and the camera rig (`Camera` group: `title anchor`, `title camera`, `main camera`) |
 | `scenes/outpost.scene`, `scenes/mine.scene` | a root and the groups `Terrain`, `Props`, `Lights`, `Enemies`, `NPCs`, `Story` (zones, spawn markers) below it; every entity has a name |
-| `scenes/backdrop.scene` | the background: `ParallaxLayer` plates and `FogLayer` bands under `Layers` |
+| `scenes/backdrop.scene` | the background: `Sprite2D` plates with `Parallax2D` and `Plate`, and `FogLayer` bands, under `Layers` |
 
 - The hero is `prefabs/hero.scene`: a `character` body, a collider, the `Player` marker (the loader adds
   the hero's state, scarf and facing next to it, `finalize` fills them in) and three child lights
-  (`eye glint`, `halo`, `heal glow`). The animated body is drawn by the `Hero` component, so the prefab
-  has no `Sprite`. A respawn moves the entity (`physics2d.teleport` and `transform.settle2D`); nothing is
+  (`eye glint`, `halo`, `heal glow`). The game adds the body when it builds the hero: a child entity with a
+  `Sprite2D` and a `SpriteAnimator2D` on `anim/hero.anim2d`, whose clips are the `Anim` states and whose frames the
+  build packs from `assets/art/hero/anim` (`sheetpack`, see "Tweens and timelines" of the main README). Enemies do the same
+  with `anim/rebel.anim2d`, `anim/trooper.anim2d` and `anim/mite.anim2d`. A respawn moves the entity (`physics2d.teleport` and `transform.settle2D`); nothing is
   made again.
 - The camera rig is entities: `Camera2D`, `CameraFollow2D` (the target is an entity reference to the hero),
   `CameraLookAhead2D`, `CameraConfiner2D` with its `regions` and `limits` as data in pixels (they replace the old
@@ -119,10 +121,10 @@ depends on the game). The game does not build entities, it finds them by compone
 - Lanterns, lamps, crystals and the vessel are prefab trees that own their lights (`prefabs/lantern.scene`,
   `prop_lamp`, `prop_support`, `prop_glow`, `crystal`, `vessel`); the lantern's `Checkpoint.light` is its
   child node.
-- `ParallaxLayer { art, scroll, height, frac, tiles, tint, realm, z }` draws a plate at `scroll` times
-  the camera with its baseline at the entity's world y; `FogLayer { color, depth, realm, z }` a fog band.
-  `realm` (`outpost`, `mine`, `always`) says which half of the level they fade in with. Layers and bands
-  draw back to front by `z`, then by file order.
+- A background plate is a `Sprite2D` on the `plates` layer (a world-space pass of `render.zon`) with a `Parallax2D`
+  (`factor`, `repeat` the width of the picture, `cover_y = .low` for the tall ones) and a `Plate { tint, realm }`;
+  `FogLayer { color, depth, realm, z }` is a fog band, drawn between the plates by `z` into the same layer. `realm`
+  (`outpost`, `mine`, `always`) says which half of the level they fade in with.
 
 `Game` keeps
 the plain state
@@ -155,10 +157,10 @@ story record changes through `ecs.Commands`. While the game is paused (Esc) the 
 Draw order does not depend on the ECS. A query visits archetypes in the order they were made, which
 shifts when a component gets its id or an entity changes shape, and draws at equal z keep
 submission order. So every Courier draw loop whose result depends on order (lights, terrain shapes,
-hazards, planks, the cracked wall, sprites, rings, enemies, falling rocks, occluders)
-collects its items and sorts them by a key that belongs to the entity (`draw_order.zig`):
-the scene id (file order), then the `Spawned` sequence that `Game.spawn` gives entities made during play. Tests
-build the chapter twice with different archetypes and compare the emitted lights.
+hazards, planks, the cracked wall, rings, enemies, falling rocks, occluders) collects its items in an
+`e.sprite2d.DrawList` under `e.sprite2d.orderKey`, the key the engine draws its own sprites by: the scene id
+(file order), then the order entities made during play were made in. Tests build the chapter twice with
+different archetypes and compare the emitted lights and the order of the sprites.
 
 
 ## Terrain styles

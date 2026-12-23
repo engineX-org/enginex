@@ -1,0 +1,7 @@
+.{
+    .version = 1,
+    .atlas = ".enginex/mite.atlas",
+    .clips = .{
+        .{ .name = "walk", .fps = 10, .names = .{ "walk_0", "walk_1", "walk_2", "walk_3" } },
+    },
+}

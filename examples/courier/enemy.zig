@@ -11,7 +11,6 @@ const level = @import("level.zig");
 const ecs = e.ecs;
 const game_mod = @import("game.zig");
 const Game = game_mod.Game;
-const assets = @import("assets.zig");
 const player_mod = @import("player.zig");
 const comps = @import("components.zig");
 const Kin = comps.Kin;
@@ -45,41 +44,11 @@ pub fn data(k: Kind) KindData {
 
 pub const State = enum { patrol, chase, windup, attack, recover, stagger, down };
 
-const CycleFrame = struct { tex: *gfx.Texture, anchor: Vec2 };
-const Art = struct {
-    walk: std.ArrayList(CycleFrame) = .empty,
-    attack: std.ArrayList(CycleFrame) = .empty,
-    loaded: bool = false,
-};
-var art: std.EnumArray(Kind, Art) = .initFill(.{});
-
-fn loadArt(k: Kind) *Art {
-    const a = art.getPtr(k);
-    if (a.loaded) return a;
-    a.loaded = true;
-    var dbuf: [64]u8 = undefined;
-    const dir = std.fmt.bufPrint(&dbuf, "art/enemy/{s}/", .{@tagName(k)}) catch unreachable;
-    var abuf: [96]u8 = undefined;
-    const anchors = assets.loadJsonMap(std.fmt.bufPrint(&abuf, "{s}anchors.json", .{dir}) catch unreachable);
-    inline for (.{ "walk", "attack" }) |name| {
-        var i: usize = 0;
-        while (true) : (i += 1) {
-            var buf: [128]u8 = undefined;
-            const rel = std.fmt.bufPrint(&buf, "{s}{s}_{d}.png", .{ dir, name, i }) catch unreachable;
-            if (!e.fileio.assetExists(rel)) break;
-            const tex = gfx.texture(rel);
-            var kb: [64]u8 = undefined;
-            const key = std.fmt.bufPrint(&kb, "{s}_{d}", .{ name, i }) catch unreachable;
-            const an = assets.anchor(anchors, key) orelse v2(tex.w * 0.5, tex.h);
-            @field(a, name).append(e.fileio.alloc, .{ .tex = tex, .anchor = an }) catch @panic("oom");
-        }
-    }
-    return a;
-}
-
-fn staticTex(k: Kind, name: []const u8) *gfx.Texture {
-    var buf: [128]u8 = undefined;
-    return gfx.texture(std.fmt.bufPrint(&buf, "art/{s}/{s}.png", .{ data(k).dir, name }) catch unreachable);
+/// The sheet of a kind: one `.anim2d` file, packed from `assets/art/enemy/<kind>` by the build.
+pub fn sheetOf(k: Kind) []const u8 {
+    return switch (k) {
+        inline else => |kk| "anim/" ++ @tagName(kk) ++ ".anim2d",
+    };
 }
 
 /// An enemy's state machine and look. The body lives in `Transform2D`, `Body2D` and `CharacterState2D`.
@@ -109,25 +78,21 @@ pub const Enemy = struct {
     freed: bool = false,
     alpha: f32 = 1,
     shadow_h: ?f32 = null,
-    // Frame chosen this tick.
-    frame_tex: ?*gfx.Texture = null,
-    frame_off: Vec2 = .{},
+    /// The entity with the `Sprite2D` and the `SpriteAnimator2D` that show the enemy.
+    visual: ecs.Entity = ecs.Entity.null_entity,
     flip: bool = false,
     self_mod: Color = .white,
     scale: Vec2 = v2(0.8, 0.8),
 
     /// Scene files give the kind, the patrol range, whether it is hostile and its barks; the rest is
     /// state that `scene_load.finalize` builds with `Enemy.create`.
-    pub const scene_skip = .{ "id", "hp", "facing", "state", "state_t", "home_x", "dealt", "anim_t", "flash", "bark_text", "bark_t", "barked_aggro", "hit_streak", "last_hit_t", "armored_t", "squash", "in_group", "freed", "alpha", "shadow_h", "frame_tex", "frame_off", "flip", "self_mod", "scale" };
+    pub const scene_skip = .{ "id", "hp", "facing", "state", "state_t", "home_x", "dealt", "anim_t", "flash", "bark_text", "bark_t", "barked_aggro", "hit_streak", "last_hit_t", "armored_t", "squash", "in_group", "freed", "alpha", "shadow_h", "visual", "flip", "self_mod", "scale" };
     pub const scene_derives = .{ comps.PrevTransform2D, comps.Body2D, comps.CharacterState2D, comps.Collider };
     pub const scene_hints = .{ .patrol_range = .{ .min = 0, .max = 1000, .step = 8 } };
 
     pub fn create(id: u32, k: Kind, at: Vec2) Enemy {
         const d = data(k);
-        _ = loadArt(k);
-        var en = Enemy{ .id = id, .kind = k, .hp = d.hp, .home_x = at.x };
-        en.frame(d.frames[0]);
-        return en;
+        return .{ .id = id, .kind = k, .hp = d.hp, .home_x = at.x };
     }
 
     /// The capsule collider of a kind, origin at the feet: a tall capsule, or a wide one for the mite.
@@ -147,44 +112,26 @@ pub const Enemy = struct {
         en.bark_t = time;
     }
 
-    fn pickCycle(en: *const Enemy, n: []const u8) ?CycleFrame {
-        const a = art.getPtr(en.kind);
-        if (a.walk.items.len == 0) return null;
-        const fps: f32 = switch (en.kind) {
-            .rebel => 9,
-            .trooper => 7,
-            .mite => 10,
-        };
-        const d = data(en.kind);
+    fn clipOf(en: *const Enemy, n: []const u8) []const u8 {
         const eq = std.mem.eql;
-        if (eq(u8, n, "walk1") or eq(u8, n, "walk2") or eq(u8, n, "mite1") or eq(u8, n, "mite2")) {
-            const i: usize = @intCast(@mod(@as(i64, @intFromFloat(en.anim_t * fps)), @as(i64, @intCast(a.walk.items.len))));
-            return a.walk.items[i];
-        }
-        if (eq(u8, n, "idle")) return if (a.attack.items.len > 0) a.attack.items[0] else a.walk.items[0];
-        if (a.attack.items.len < 5) return null;
-        if (eq(u8, n, "windup")) return if (en.state_t < d.windup * 0.3) a.attack.items[0] else a.attack.items[1];
+        if (eq(u8, n, "walk1") or eq(u8, n, "walk2") or eq(u8, n, "mite1") or eq(u8, n, "mite2")) return "walk";
+        if (eq(u8, n, "windup")) return if (en.state_t < data(en.kind).windup * 0.3) "windup_a" else "windup_b";
         if (eq(u8, n, "attack")) {
-            if (en.state == .recover) return a.attack.items[4];
-            return if (en.state_t < 0.05) a.attack.items[2] else a.attack.items[3];
+            if (en.state == .recover) return "recover";
+            return if (en.state_t < 0.05) "strike_a" else "strike_b";
         }
-        return null;
+        return n;
     }
 
-    fn frame(en: *Enemy, n: []const u8) void {
-        const d = data(en.kind);
-        en.flip = en.facing != d.art_faces;
-        if (en.pickCycle(n)) |cf| {
-            en.frame_tex = cf.tex;
-            var an = cf.anchor;
-            if (en.flip) an.x = cf.tex.w - an.x;
-            en.frame_off = an.mul(en.scale).neg().add(v2(0, 4));
-            return;
-        }
-        const t = staticTex(en.kind, n);
-        en.frame_tex = t;
-        const sz = t.size().scale(0.8);
-        en.frame_off = v2(-sz.x * 0.5, -sz.y + 4);
+    /// Shows frame `n` on the enemy's sprite: the clip, the time of the walk cycle and the facing.
+    pub fn frame(en: *Enemy, g: *Game, n: []const u8) void {
+        en.flip = en.facing != data(en.kind).art_faces;
+        const an = g.world.get(e.anim.SpriteAnimator2D, en.visual) orelse return;
+        an.clip = en.clipOf(n);
+        an.time = en.anim_t;
+        an.flip_x = en.flip;
+        const sp = g.world.get(e.sprite2d.Sprite2D, en.visual) orelse return;
+        _ = e.anim.sprite_anim.pose(g.world.resource(e.anim.Anim).?, an, sp);
     }
 
     fn setState(en: *Enemy, s: State) void {
@@ -296,7 +243,7 @@ pub const Enemy = struct {
             },
         }
 
-        en.frame(fr);
+        en.frame(g, fr);
         var base = Color.white;
         if (en.state == .windup) {
             // Telegraph: a warm pulse that builds toward the strike.
@@ -305,6 +252,8 @@ pub const Enemy = struct {
         }
         en.self_mod = base.lerp(Color.rgb(3, 3, 3), en.flash);
         en.scale = v2(0.8 * (1.0 + 0.14 * en.squash), 0.8 * (1.0 - 0.12 * en.squash));
+        if (g.world.get(Transform2D, en.visual)) |vt| vt.scale = en.scale;
+        if (g.world.get(e.sprite2d.Sprite2D, en.visual)) |sp| sp.modulate = en.self_mod.withAlpha(en.alpha);
     }
 
     /// `.post_update`, after the move: the contact shadow follows the new place.
@@ -370,10 +319,6 @@ pub const Enemy = struct {
         cv.z = z - 1;
         player_mod.drawShadow(cv, at, data(en.kind).size.x * 1.4, en.shadow_h);
         cv.z = z;
-        if (en.frame_tex) |tex| {
-            const r = Rect{ .pos = at.add(en.frame_off), .size = tex.size().mul(en.scale) };
-            cv.texRect(tex, r, false, en.self_mod.withAlpha(en.alpha), en.flip);
-        }
         if (en.bark_t > 0) {
             const d = data(en.kind);
             const st = e.text.Style{ .font = &g.ui.font_text, .size = 15, .color = Color.hex("e8e3d6"), .outline_size = 6, .outline_color = Color.hex("101218") };
@@ -407,6 +352,7 @@ pub fn enemyPost(q: ecs.Query(.{ *Enemy, *Transform2D, *comps.GlobalTransform2D,
     while (it.next()) |ch| {
         for (ch.entities(), ch.slice(Enemy), ch.slice(Transform2D), ch.slice(comps.GlobalTransform2D), ch.slice(Body2D), ch.slice(CharacterState2D)) |ent, *en, *t, *gt, *b, *cs| {
             if (en.freed) {
+                cmd.destroy(en.visual);
                 cmd.destroy(ent);
                 continue;
             }

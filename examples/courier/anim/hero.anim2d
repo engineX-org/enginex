@@ -1,0 +1,17 @@
+.{
+    .version = 1,
+    .atlas = ".enginex/hero.atlas",
+    .clips = .{
+        .{ .name = "idle", .fps = 7, .names = .{ "idle_0", "idle_1", "idle_2", "idle_3", "idle_4", "idle_5" } },
+        .{ .name = "run", .fps = 17, .names = .{ "run_0", "run_1", "run_2", "run_3", "run_4", "run_5", "run_6", "run_7" } },
+        .{ .name = "rise", .fps = 12, .mode = .once, .names = .{ "rise_0", "rise_1", "rise_2" } },
+        .{ .name = "apex", .fps = 10, .mode = .once, .names = .{ "apex_0", "apex_1" } },
+        .{ .name = "fall", .fps = 10, .names = .{ "fall_0", "fall_1" } },
+        .{ .name = "land", .fps = 18, .mode = .once, .names = .{ "land_0", "land_1" } },
+        .{ .name = "slash", .fps = 26, .mode = .once, .names = .{ "slash_0", "slash_1", "slash_2" } },
+        .{ .name = "slash_up", .fps = 26, .mode = .once, .names = .{ "slash_up_0", "slash_up_1", "slash_up_2" } },
+        .{ .name = "slash_down", .fps = 26, .mode = .once, .names = .{ "slash_down_0", "slash_down_1", "slash_down_2" } },
+        .{ .name = "hurt", .fps = 12, .mode = .once, .names = .{ "hurt_0", "hurt_1" } },
+        .{ .name = "hang", .fps = 6, .names = .{ "hang_0", "hang_1" } },
+    },
+}

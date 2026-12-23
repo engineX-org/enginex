@@ -23,7 +23,7 @@ rules=(
     'real-time-clock|\breal_dt\b|use .unscaled on an anim tween or delayed call, or World.real_dt'
     'parallax-layer|\bParallax[A-Za-z]+\b|\bparallax_[a-z]+|put Parallax2D on a Sprite2D'
     'pixel-pivot|\bpivot_px\b|Sprite2D.pivot is in texels'
-    'scene-order|\bOrdered\(|\bkeyAt\(|Sprite2D with the same z draw in scene order'
+    'scene-order|\bOrdered\(|\bkeyAt\(|sort what you draw with e.sprite2d.DrawList and orderKey, the order Sprite2D draws in'
     'threads-zero|\.threads = 0\b|leave the worker count to the engine'
     'getenv|std\.c\.getenv|\bgetenv\(|take a runner flag, not an environment variable'
     'manual-draw|\b(sprite2d|particles2d|skel2d)\.draw\(|\brender3d\.beginFrame\(|install the module: its render hook draws'

@@ -57,7 +57,7 @@ var mem_prev: fileio.MemStats = .{};
 
 fn sampleMem() void {
     if (!prof.enabled) return;
-    const m = fileio.mem_stats;
+    const m = fileio.memStats();
     prof.counter("mem.allocs", m.allocs - mem_prev.allocs);
     prof.counter("mem.bytes", m.bytes - mem_prev.bytes);
     prof.counter("mem.live_kb", m.live / 1024);

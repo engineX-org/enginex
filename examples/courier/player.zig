@@ -14,7 +14,6 @@ const ecs = e.ecs;
 const game_mod = @import("game.zig");
 const Game = game_mod.Game;
 const Scarf = @import("scarf.zig").Scarf;
-const assets = @import("assets.zig");
 const comps = @import("components.zig");
 const Kin = comps.Kin;
 const Transform2D = comps.Transform2D;
@@ -46,25 +45,6 @@ pub const EMBER_PER_HIT: f32 = 0.17;
 pub const HEAL_COST: f32 = 0.33;
 
 pub const Anim = enum { idle, run, rise, apex, fall, land, slash, slash_up, slash_down, hurt, hang };
-const AnimInfo = struct { fps: f32, loop: bool };
-const ANIMS = std.EnumArray(Anim, AnimInfo).init(.{
-    .idle = .{ .fps = 7, .loop = true },
-    .run = .{ .fps = 17, .loop = true },
-    .rise = .{ .fps = 12, .loop = false },
-    .apex = .{ .fps = 10, .loop = false },
-    .fall = .{ .fps = 10, .loop = true },
-    .land = .{ .fps = 18, .loop = false },
-    .slash = .{ .fps = 26, .loop = false },
-    .slash_up = .{ .fps = 26, .loop = false },
-    .slash_down = .{ .fps = 26, .loop = false },
-    .hurt = .{ .fps = 12, .loop = false },
-    .hang = .{ .fps = 6, .loop = true },
-});
-
-const Frame = struct { tex: *gfx.Texture, anchor: Vec2 };
-var frames: std.EnumArray(Anim, std.ArrayList(Frame)) = .initFill(.empty);
-var frames_loaded = false;
-
 /// What a strike has already hit this swing.
 pub const HitSet = struct {
     enemies: [32]u32 = undefined,
@@ -130,11 +110,9 @@ pub const Hero = struct {
     shadow_h: ?f32 = null,
 
     anim: Anim = .idle,
-    anim_t: f32 = 0,
     last_idx: i32 = -1,
-    /// Sprite frame chosen this tick (offsets snap with the texture, not interpolated).
-    frame_tex: ?*gfx.Texture = null,
-    frame_off: Vec2 = .{},
+    /// The entity with the `Sprite2D` and the `SpriteAnimator2D` that show the hero.
+    sprite_e: ecs.Entity = ecs.Entity.null_entity,
     alpha: f32 = 1,
 
     in_axis: f32 = 0,
@@ -159,31 +137,7 @@ pub const Hero = struct {
     pub const shape = e.physics2d.Shape{ .capsule = .{ .a = v2(0, -55), .b = v2(0, -15), .radius = 15 } };
 
     pub fn create(at: Vec2) Hero {
-        loadFrames();
-        var p = Hero{ .last_safe = at };
-        p.showFrame(null);
-        return p;
-    }
-
-    fn loadFrames() void {
-        if (frames_loaded) return;
-        frames_loaded = true;
-        const anchors = assets.loadJsonMap("art/hero/anim/anchors.json");
-        for (std.enums.values(Anim)) |a| {
-            var list: std.ArrayList(Frame) = .empty;
-            var i: usize = 0;
-            while (true) : (i += 1) {
-                var buf: [128]u8 = undefined;
-                const rel = std.fmt.bufPrint(&buf, "art/hero/anim/{s}_{d}.png", .{ @tagName(a), i }) catch unreachable;
-                if (!e.fileio.assetExists(rel)) break;
-                const tex = gfx.texture(rel);
-                var kb: [64]u8 = undefined;
-                const key = std.fmt.bufPrint(&kb, "{s}_{d}", .{ @tagName(a), i }) catch unreachable;
-                const an = assets.anchor(anchors, key) orelse v2(tex.w * 0.5, tex.h);
-                list.append(e.fileio.alloc, .{ .tex = tex, .anchor = an }) catch @panic("oom");
-            }
-            frames.set(a, list);
-        }
+        return .{ .last_safe = at };
     }
 
     pub fn readInput(p: *Hero, g: *Game) void {
@@ -282,7 +236,7 @@ pub const Hero = struct {
         }
         p.was_on_floor = k.onFloor();
 
-        p.animate(k, g, delta);
+        p.animate(k, g);
         if (p.slash_t < SLASH_LIFE) p.slash_t += delta;
         p.shadow_h = g.heightAbove(k.pos());
         p.in_jump_pressed = false;
@@ -353,7 +307,7 @@ pub const Hero = struct {
         p.slash_face = p.facing;
         p.slash_flip = p.swing_flip;
         p.slash_t = 0;
-        p.anim_t = 0;
+        if (g.world.get(e.anim.SpriteAnimator2D, p.sprite_e)) |an| an.restart();
         g.sfx("slash", 0);
     }
 
@@ -486,13 +440,11 @@ pub const Hero = struct {
         return .idle;
     }
 
-    fn animate(p: *Hero, k: Kin, g: *Game, delta: f32) void {
+    fn animate(p: *Hero, k: Kin, g: *Game) void {
         const want = p.pickAnim(k);
         if (want != p.anim) {
             p.anim = want;
-            p.anim_t = 0;
-        } else {
-            p.anim_t += delta;
+            if (g.world.get(e.anim.SpriteAnimator2D, p.sprite_e)) |an| an.play(@tagName(want));
         }
         p.showFrame(g);
         const flicker = p.invuln > 0 and @mod(@as(i32, @intFromFloat(p.invuln *
@@ -500,26 +452,22 @@ pub const Hero = struct {
         p.alpha = if (flicker) 0.35 else 1.0;
     }
 
-    fn showFrame(p: *Hero, g: ?*Game) void {
-        const list = frames.get(p.anim).items;
-        if (list.len == 0) return;
-        const info = ANIMS.get(p.anim);
-        var idx: i32 = @intFromFloat(p.anim_t * info.fps);
-        const n: i32 = @intCast(list.len);
-        idx = if (info.loop) @mod(idx, n) else @min(idx, n - 1);
+    fn showFrame(p: *Hero, g: *Game) void {
+        const an = g.world.get(e.anim.SpriteAnimator2D, p.sprite_e) orelse return;
+        const name = @tagName(p.anim);
+        an.flip_x = p.facing < 0;
+        const sp = g.world.get(e.sprite2d.Sprite2D, p.sprite_e) orelse return;
+        _ = e.anim.sprite_anim.pose(g.world.resource(e.anim.Anim).?, an, sp);
+        const sheet = g.world.resource(e.anim.Anim).?.loadSheet(an.sheet) catch return;
+        const clip = sheet.find(name) orelse return;
+        const n: i32 = @intCast(clip.regions.len);
+        var idx: i32 = @intFromFloat(@as(f32, @floatCast(an.time)) * clip.fps);
+        idx = if (clip.mode == .loop) @mod(idx, n) else @min(idx, n - 1);
         if (p.anim == .run and idx != p.last_idx and (idx == 1 or idx == 5)) {
-            if (g) |gg| {
-                gg.sfx("step", -2.0);
-                if (idx == 1) gg.sfx("cloth", -8.0);
-            }
+            g.sfx("step", -2.0);
+            if (idx == 1) g.sfx("cloth", -8.0);
         }
         p.last_idx = idx;
-        const fr = list[@intCast(idx)];
-        p.frame_tex = fr.tex;
-        const k: f32 = 0.8;
-        var an = fr.anchor;
-        if (p.facing < 0) an.x = fr.tex.w - an.x;
-        p.frame_off = an.scale(-k).add(v2(0, 3));
     }
 
     pub fn hurt(p: *Hero, k: Kin, g: *Game, amount: i32, from_x: f32) void {
@@ -573,18 +521,10 @@ pub const Hero = struct {
             cv.z = z;
             cv.lit = lit;
         }
-        // Contact shadow (z -1, behind the body).
         cv.z = z - 1;
         drawShadow(cv, at, 46.0, p.shadow_h);
-        // Scarf and sprite keep their true colour: scene lights do not touch them.
         cv.lit = false;
         scarf.draw(cv, at, lift);
-        cv.z = z;
-        if (p.frame_tex) |tex| {
-            const k: f32 = 0.8;
-            const r = Rect{ .pos = at.add(p.frame_off), .size = tex.size().scale(k) };
-            cv.texRect(tex, r, false, lift.withAlpha(p.alpha), p.facing < 0);
-        }
         cv.lit = lit;
         cv.z = z + 2;
         drawSlash(p, cv, at);

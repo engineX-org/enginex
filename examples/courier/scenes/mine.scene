@@ -324,9 +324,9 @@
             .name = "crystal 2",
             .prefab = "prefabs/crystal.scene",
             .components = .{
-                .Transform2D = .{ .pos = .{ 4838.4004, 1824 } },
+                .Transform2D = .{ .pos = .{ 4838.4004, 1824 }, .scale = .{ 0.72, 0.72 } },
                 .ChildOf = .{ .parent = 3 },
-                .Sprite = .{ .scale = 0.9 },
+                .Sprite2D = .{ .pivot = .{ 0, 37.9444 } },
             },
             .children = .{
                 .{ .local = 2, .id = 85 },
@@ -337,9 +337,9 @@
             .name = "crystal 3",
             .prefab = "prefabs/crystal.scene",
             .components = .{
-                .Transform2D = .{ .pos = .{ 4924.8, 1824 } },
+                .Transform2D = .{ .pos = .{ 4924.8, 1824 }, .scale = .{ 0.72, 0.72 } },
                 .ChildOf = .{ .parent = 3 },
-                .Sprite = .{ .scale = 0.9 },
+                .Sprite2D = .{ .pivot = .{ 0, 37.9444 } },
             },
             .children = .{
                 .{ .local = 2, .id = 86 },
@@ -350,9 +350,9 @@
             .name = "crystal 4",
             .prefab = "prefabs/crystal.scene",
             .components = .{
-                .Transform2D = .{ .pos = .{ 5020.8, 1824 } },
+                .Transform2D = .{ .pos = .{ 5020.8, 1824 }, .scale = .{ 0.72, 0.72 } },
                 .ChildOf = .{ .parent = 3 },
-                .Sprite = .{ .scale = 0.9 },
+                .Sprite2D = .{ .pivot = .{ 0, 37.9444 } },
             },
             .children = .{
                 .{ .local = 2, .id = 87 },
@@ -407,7 +407,7 @@
             .components = .{
                 .Transform2D = .{ .pos = .{ 4492.8, 1632 } },
                 .ChildOf = .{ .parent = 3 },
-                .Sprite = .{ .art = "art/props/mine/ore.png" },
+                .Sprite2D = .{ .texture = "art/props/mine/ore.png", .pivot = .{ 0, 35 } },
             },
         },
         .{
@@ -417,7 +417,7 @@
             .components = .{
                 .Transform2D = .{ .pos = .{ 4684.8, 1632 } },
                 .ChildOf = .{ .parent = 3 },
-                .Sprite = .{ .art = "art/props/mine/crystal_big.png" },
+                .Sprite2D = .{ .texture = "art/props/mine/crystal_big.png", .pivot = .{ 0, 57 } },
             },
             .children = .{
                 .{ .local = 2, .id = 90 },
@@ -430,7 +430,7 @@
             .components = .{
                 .Transform2D = .{ .pos = .{ 5164.8, 1632 } },
                 .ChildOf = .{ .parent = 3 },
-                .Sprite = .{ .art = "art/props/mine/cage.png" },
+                .Sprite2D = .{ .texture = "art/props/mine/cage.png", .pivot = .{ 0, 58.5 } },
             },
         },
         .{
@@ -440,7 +440,7 @@
             .components = .{
                 .Transform2D = .{ .pos = .{ 5390.4004, 1512 } },
                 .ChildOf = .{ .parent = 3 },
-                .Sprite = .{ .art = "art/props/mine/crates_imp.png" },
+                .Sprite2D = .{ .texture = "art/props/mine/crates_imp.png", .pivot = .{ 0, 33.5 } },
             },
         },
         .{
@@ -450,7 +450,7 @@
             .components = .{
                 .Transform2D = .{ .pos = .{ 5616, 1632 } },
                 .ChildOf = .{ .parent = 3 },
-                .Sprite = .{ .art = "art/props/mine/drill_bit.png", .flip = true },
+                .Sprite2D = .{ .texture = "art/props/mine/drill_bit.png", .pivot = .{ 0, 40 }, .flip_x = true },
             },
         },
         .{
@@ -478,7 +478,7 @@
             .components = .{
                 .Transform2D = .{ .pos = .{ 6412.8003, 1632 } },
                 .ChildOf = .{ .parent = 3 },
-                .Sprite = .{ .art = "art/props/mine/rope_bucket.png" },
+                .Sprite2D = .{ .texture = "art/props/mine/rope_bucket.png", .pivot = .{ 0, 19 } },
             },
         },
         .{
@@ -488,7 +488,7 @@
             .components = .{
                 .Transform2D = .{ .pos = .{ 6576, 1296 } },
                 .ChildOf = .{ .parent = 3 },
-                .Sprite = .{ .art = "art/props/mine/curtain.png" },
+                .Sprite2D = .{ .texture = "art/props/mine/curtain.png", .pivot = .{ 0, -42 } },
             },
         },
         .{
@@ -498,7 +498,7 @@
             .components = .{
                 .Transform2D = .{ .pos = .{ 6864, 1632 } },
                 .ChildOf = .{ .parent = 3 },
-                .Sprite = .{ .art = "art/props/mine/bedroll.png" },
+                .Sprite2D = .{ .texture = "art/props/mine/bedroll.png", .pivot = .{ 0, 16.5 } },
             },
         },
         .{
@@ -508,7 +508,7 @@
             .components = .{
                 .Transform2D = .{ .pos = .{ 7017.5996, 1632 } },
                 .ChildOf = .{ .parent = 3 },
-                .Sprite = .{ .art = "art/props/outpost/pots.png" },
+                .Sprite2D = .{ .texture = "art/props/outpost/pots.png", .pivot = .{ 0, 28.5 } },
             },
         },
         .{
@@ -518,7 +518,7 @@
             .components = .{
                 .Transform2D = .{ .pos = .{ 7224, 1632 } },
                 .ChildOf = .{ .parent = 3 },
-                .Sprite = .{ .art = "art/props/mine/crystal_small.png" },
+                .Sprite2D = .{ .texture = "art/props/mine/crystal_small.png", .pivot = .{ 0, 12.5 } },
             },
             .children = .{
                 .{ .local = 2, .id = 91 },
@@ -531,7 +531,7 @@
             .components = .{
                 .Transform2D = .{ .pos = .{ 7353.5996, 1632 } },
                 .ChildOf = .{ .parent = 3 },
-                .Sprite = .{ .art = "art/props/mine/crystal_big.png" },
+                .Sprite2D = .{ .texture = "art/props/mine/crystal_big.png", .pivot = .{ 0, 57 } },
             },
             .children = .{
                 .{ .local = 2, .id = 92 },
@@ -544,7 +544,7 @@
             .components = .{
                 .Transform2D = .{ .pos = .{ 3273.5999, 1632 } },
                 .ChildOf = .{ .parent = 3 },
-                .Sprite = .{ .art = "art/props/mine/crystal_small.png" },
+                .Sprite2D = .{ .texture = "art/props/mine/crystal_small.png", .pivot = .{ 0, 12.5 } },
             },
             .children = .{
                 .{ .local = 2, .id = 93 },
@@ -705,9 +705,9 @@
             .name = "Old Ama",
             .prefab = "prefabs/npc.scene",
             .components = .{
-                .Transform2D = .{ .pos = .{ 6768, 1632 } },
+                .Transform2D = .{ .pos = .{ 6768, 1632 }, .scale = .{ 0.736, 0.736 } },
                 .ChildOf = .{ .parent = 6 },
-                .Sprite = .{ .art = "art/npc/elder.png", .scale = 0.92 },
+                .Sprite2D = .{ .texture = "art/npc/elder.png", .pivot = .{ 0, 115.5652 } },
                 .Npc = .{ .id = .elder, .name = "Old Ama" },
             },
         },
@@ -716,9 +716,9 @@
             .name = "Pip",
             .prefab = "prefabs/npc.scene",
             .components = .{
-                .Transform2D = .{ .pos = .{ 6912, 1632 } },
+                .Transform2D = .{ .pos = .{ 6912, 1632 }, .scale = .{ 0.528, 0.528 } },
                 .ChildOf = .{ .parent = 6 },
-                .Sprite = .{ .art = "art/npc/child.png", .scale = 0.66 },
+                .Sprite2D = .{ .texture = "art/npc/child.png", .pivot = .{ 0, 113.4242 } },
                 .Npc = .{ .id = .child, .name = "Pip" },
             },
         },

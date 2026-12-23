@@ -273,3 +273,107 @@ test "sprite2d: two outputs each show a parallax layer at the offset of their ow
     try expectQuad(left, 0, m.v2(98, -2), m.v2(102, 2));
     try expectQuad(right, 0, m.v2(198, -2), m.v2(202, 2));
 }
+
+const flip_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .components = .{ .Transform2D = .{}, .Camera2D = .{} } },
+    \\        .{ .id = 2, .components = .{ .Transform2D = .{ .pos = .{ 100, 50 } }, .Sprite2D = .{ .texture = "a.png", .region = .{ 0, 0, 8, 16 }, .pivot = .{ 3, 8 }, .lit = false } } },
+    \\        .{ .id = 3, .components = .{ .Transform2D = .{ .pos = .{ 100, 50 } }, .Sprite2D = .{ .texture = "a.png", .region = .{ 0, 0, 8, 16 }, .pivot = .{ 3, 8 }, .flip_x = true, .lit = false } } },
+    \\        .{ .id = 4, .components = .{ .Transform2D = .{ .pos = .{ 100, 50 } }, .Sprite2D = .{ .texture = "a.png", .region = .{ 0, 0, 8, 16 }, .pivot = .{ 3, 8 }, .flip_y = true, .lit = false } } },
+    \\    },
+    \\}
+    \\
+;
+
+test "sprite2d: a flip mirrors the pivot with the texels, so the same point of the image stays at the entity" {
+    var f = try Fx.create(flip_scene);
+    defer f.destroy();
+    const verts = f.draw();
+    try std.testing.expectEqual(@as(usize, 18), verts.len);
+    try expectQuad(verts, 0, m.v2(93, 34), m.v2(101, 50));
+    try expectQuad(verts, 1, m.v2(99, 34), m.v2(107, 50));
+    try expectQuad(verts, 2, m.v2(93, 50), m.v2(101, 66));
+}
+
+const cover_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .components = .{ .Transform2D = .{}, .Camera2D = .{} } },
+    \\        .{ .id = 2, .components = .{ .Transform2D = .{}, .Sprite2D = .{ .texture = "a.png", .region = .{ 0, 0, 100, 800 }, .lit = false }, .Parallax2D = .{ .factor = .{ 1, 0.5 }, .cover_y = .low } } },
+    \\        .{ .id = 3, .components = .{ .Transform2D = .{}, .Sprite2D = .{ .texture = "a.png", .region = .{ 0, 0, 100, 600 }, .lit = false }, .Parallax2D = .{ .factor = .{ 1, 0.5 }, .cover_y = .low } } },
+    \\        .{ .id = 4, .components = .{ .Transform2D = .{}, .Sprite2D = .{ .texture = "a.png", .region = .{ 0, 0, 100, 800 }, .lit = false }, .Parallax2D = .{ .factor = .{ 1, 0.5 }, .cover_y = .high } } },
+    \\    },
+    \\}
+    \\
+;
+
+test "sprite2d: a covering parallax layer never leaves a gap at the view's edge, and a smaller sprite is left alone" {
+    var f = try Fx.create(cover_scene);
+    defer f.destroy();
+    f.moveCamera(m.v2(0, -300));
+    const up = f.draw();
+    try expectQuad(up, 0, m.v2(-50, -660), m.v2(50, 140));
+    try expectQuad(up, 1, m.v2(-50, -450), m.v2(50, 150));
+    try expectQuad(up, 2, m.v2(-50, -550), m.v2(50, 250));
+    f.moveCamera(m.v2(0, 300));
+    const down = f.draw();
+    try expectQuad(down, 0, m.v2(-50, -250), m.v2(50, 550));
+    try expectQuad(down, 1, m.v2(-50, -150), m.v2(50, 450));
+    try expectQuad(down, 2, m.v2(-50, -140), m.v2(50, 660));
+}
+
+test "sprite2d: a game's own draw list sorted by orderKey is in the order the engine draws sprites of one z" {
+    var f = try Fx.create(order_scene);
+    defer f.destroy();
+    const first = spawnSprite(f, 60);
+    _ = spawnSprite(f, 70);
+    f.world.destroy(first);
+    _ = spawnSprite(f, 80);
+    var list: sprite2d.DrawList(f32) = .{};
+    defer list.list.deinit(std.heap.c_allocator);
+    var it = f.world.query(.{ tr.Transform2D, sprite2d.Sprite2D, ?scene.SceneId }).chunks();
+    while (it.next()) |ch| {
+        const ids = ch.slice(scene.SceneId);
+        for (ch.entities(), ch.slice(tr.Transform2D), 0..) |ent, t, i| {
+            list.add(sprite2d.orderKey(&f.world, ent, if (ids.len > 0) ids[i].id else null), t.pos.x);
+        }
+    }
+    const items = list.sorted();
+    const verts = f.draw();
+    try std.testing.expectEqual(@as(usize, 7), items.len);
+    try std.testing.expectEqual(@as(usize, 42), verts.len);
+    for (items, 0..) |item, i| try std.testing.expectApproxEqAbs(item.p - 2, corners(verts, i).lo.x, 1e-4);
+}
+
+fn tileResidues(f: *Fx, view_w: f32, cam_x: f32) !struct { lo: f32, hi: f32, off: f32 } {
+    const was = gfx.view_w;
+    gfx.view_w = view_w;
+    defer gfx.view_w = was;
+    f.moveCamera(m.v2(cam_x, 0));
+    const verts = f.draw();
+    const n = verts.len / 6;
+    var lo: f32 = std.math.inf(f32);
+    var hi: f32 = -std.math.inf(f32);
+    var off: f32 = 0;
+    for (0..n) |i| {
+        const x = corners(verts, i).lo.x;
+        lo = @min(lo, x);
+        hi = @max(hi, x + 100);
+        off = @mod(x, 100);
+    }
+    return .{ .lo = lo, .hi = hi, .off = off };
+}
+
+test "sprite2d: a tiled parallax layer has the same tiling relative to the world at any aspect ratio" {
+    var f = try Fx.create(repeat_scene);
+    defer f.destroy();
+    const narrow = try tileResidues(f, 1280, 137.5);
+    const wide = try tileResidues(f, 2200, 137.5);
+    try std.testing.expectApproxEqAbs(narrow.off, wide.off, 0.05);
+    try std.testing.expect(narrow.lo <= 137.5 - 640 and narrow.hi >= 137.5 + 640);
+    try std.testing.expect(wide.lo <= 137.5 - 1100 and wide.hi >= 137.5 + 1100);
+    try std.testing.expect(wide.hi - wide.lo > narrow.hi - narrow.lo);
+}

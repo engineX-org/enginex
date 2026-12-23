@@ -406,6 +406,7 @@ pub const Anim = struct {
     root: scene.data.Root = .source,
     store: scene.Store(Timeline),
     sheet_store: scene.Store(sprite_anim.SpriteSheet),
+    atlas_store: scene.Store(sprite_anim.Atlas),
     graph_store: scene.Store(graph.Graph),
     graphs: std.ArrayList(*const graph.Compiled) = .empty,
     graph_by_path: std.StringHashMapUnmanaged(u32) = .empty,
@@ -440,12 +441,13 @@ pub const Anim = struct {
     const CallItem = struct { e: Entity, c: *DelayedCall, ended: bool = false };
 
     fn init(world: *ecs.World, reg: *const scene.Registry, source: scene.Source) Anim {
-        return .{ .world = world, .reg = reg, .store = scene.Store(Timeline).init(gpa, source), .sheet_store = scene.Store(sprite_anim.SpriteSheet).init(gpa, source), .graph_store = scene.Store(graph.Graph).init(gpa, source), .arena = .init(gpa) };
+        return .{ .world = world, .reg = reg, .store = scene.Store(Timeline).init(gpa, source), .sheet_store = scene.Store(sprite_anim.SpriteSheet).init(gpa, source), .atlas_store = scene.Store(sprite_anim.Atlas).init(gpa, source), .graph_store = scene.Store(graph.Graph).init(gpa, source), .arena = .init(gpa) };
     }
 
     pub fn deinit(an: *Anim) void {
         an.store.deinit();
         an.sheet_store.deinit();
+        an.atlas_store.deinit();
         an.graph_store.deinit();
         an.graphs.deinit(gpa);
         an.graph_by_path.deinit(gpa);
@@ -653,7 +655,18 @@ pub const Anim = struct {
             error.OutOfMemory => return error.OutOfMemory,
             else => return error.InvalidSheet,
         };
-        const c = try sprite_anim.compile(an.arena.allocator(), path, sh, &an.diag);
+        var atlas: ?*const sprite_anim.Atlas = null;
+        if (sh.atlas.len != 0) {
+            atlas = an.atlas_store.get(sh.atlas, &an.diag) catch |err| switch (err) {
+                error.FileNotFound => {
+                    an.diag.print("{s}: error: the atlas '{s}' is not there (a build step makes it)", .{ path, sh.atlas });
+                    return error.FileNotFound;
+                },
+                error.OutOfMemory => return error.OutOfMemory,
+                else => return error.InvalidSheet,
+            };
+        }
+        const c = try sprite_anim.compile(an.arena.allocator(), path, sh, atlas, &an.diag);
         try an.sheets.append(gpa, c);
         try an.sheet_by_path.put(gpa, c.path, @intCast(an.sheets.items.len - 1));
         return c;

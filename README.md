@@ -1001,7 +1001,7 @@ occluders and canvas modulate, and records every `Sprite2D` into the canvas of i
 |---|---|---|
 | `texture` | empty | Image path under the asset root. An empty path draws nothing. |
 | `region` | `.{ 0, 0, 0, 0 }` | Part of the texture in texels (x, y, w, h). No area is the whole texture. A sprite animator sets it per frame. |
-| `pivot` | `.{ 0, 0 }` | The texel of the region that sits at the entity's position, in texels from the centre of the region, y down: `.{ 0, h / 2 }` is the middle of the bottom edge of a region h texels high, `.{ -w / 2, -h / 2 }` the top left corner. It scales with the entity. |
+| `pivot` | `.{ 0, 0 }` | The texel of the region that sits at the entity's position, in texels from the centre of the region, y down: `.{ 0, h / 2 }` is the middle of the bottom edge of a region h texels high, `.{ -w / 2, -h / 2 }` the top left corner. It scales with the entity. A flip mirrors it with the texels (`flip_x` negates `pivot.x`, `flip_y` negates `pivot.y`), so the same point of the image stays at the entity. |
 | `flip_x`, `flip_y` | false | Mirror the texels inside the sprite's rectangle. |
 | `modulate` | white | Tint. |
 | `z` | 0 | Draw order inside the layer, higher in front. Sprites with the same `z` draw in the order of the scene: by scene id, then the entities without one in the order they were made. |
@@ -1025,7 +1025,10 @@ between makes a far layer. The transform of the entity is not changed. `repeat` 
 tiles the sprite with copies at multiples of the period, enough to cover the view at any camera position. The
 views are those the camera system gives `gfx` in its render hook, so install `camera2d` before `sprite2d`. On a
 layer with `per_output` in the graph every output draws the sprite from its own view (split screen); on any other
-layer it is drawn once, from output 0.
+layer it is drawn once, from output 0. `cover_x` and `cover_y` (`.none`, `.low`, `.high`, `.both`) keep a sprite that is
+at least as big as the view on that axis from leaving a gap at the view's edge, however the factor moves it: `.low` moves
+it up (left) while its top (left) edge would be inside the view, `.high` moves it down (right) while its bottom (right)
+edge would. A sprite smaller than the view is left where the factor puts it.
 
 A lit sprite goes through `lights2d.drawQuad` when the graph has a soft `lights` pass and a layer
 named by `normal_layer`: the colour goes into the lit world canvas and the normal map into the normals
@@ -1717,9 +1720,23 @@ on every frame with no extra code. Call `anim.install` once:
 }
 ```
 
-- **Frames.** The sheet is a `.grid` (frames numbered row by row) or a `.regions` list of rects in texels.
-  A clip lists its frames with `.frames` (indices into that table) or takes a grid `.row`, `.count` of
-  them (default every column). `.fps` of a clip defaults to the sheet's.
+- **Frames.** The sheet is a `.grid` (frames numbered row by row), a `.regions` list of rects in texels, or an
+  `.atlas`. A clip lists its frames with `.frames` (indices into that table), takes a grid `.row`, `.count` of
+  them (default every column), or lists atlas frames by `.names`. `.fps` of a clip defaults to the sheet's.
+- **Atlas.** `.atlas = ".enginex/hero.atlas"` names a data file with the packed image, a pivot and the frames by name,
+  `.{ .version = 1, .image = ".enginex/hero.png", .pivot = .{ 0, 40 }, .frames = .{ .{ .name = "idle_0", .rect = .{ 0, 0, 64, 96 } } } }`.
+  The animator sets the sprite's `texture` to the image, the region to the frame and the `pivot` to the clip's `.pivot`
+  (texels from the centre of the frame, like `Sprite2D.pivot`), else the atlas's, else leaves the sprite's own.
+  `sprite_anim.pose(an, animator, sprite)` sets a sprite to what an animator shows at its `time` without stepping it,
+  for a world that is only drawn and for a game that picks the time itself (`speed = 0`).
+- **Packing frames.** A folder of trimmed frame images becomes an atlas at build time: list it in
+  `GameOptions.sheets` (`.{ .name = "hero", .frames = "assets/art/hero", .anchors = "assets/art/hero/anchors.json" }`)
+  and the build runs `sheetpack` (`tools/sheetpack.zig`), which puts every frame in a cell of one size with its anchor
+  (`anchors.json` maps a frame name to `[x, y]` pixels from its top left; the middle of the bottom edge when missing)
+  on the same point, and writes `.enginex/hero.png` and `.enginex/hero.atlas` in the project folder. The atlas's `pivot`
+  is that point, so one pivot lines up every frame. The files are generated: a project lists `.enginex/` in its
+  `.gitignore` (the templates do). A run from the source tree reads them from the project folder (`fileio.generated_dir`),
+  and the install step copies them to `assets/.enginex` for a run from `zig-out`.
 - **Modes.** `.loop`, `.once` and `.ping_pong` (0 1 2 1 0 1 2 for three frames: each end shows once per pass).
   A `once` clip stops on its last frame, with `playing` false.
 - **Time.** `time` is seconds into the clip and grows by `dt * speed` each tick. The frame shown is

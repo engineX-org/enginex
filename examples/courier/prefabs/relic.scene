@@ -1,6 +1,6 @@
 .{ .version = 1, .components = .{
-    .Transform2D = .{},
-    .Sprite = .{ .art = "art/props/relic.png", .scale = 0.85, .z = 1, .pivot = .{ 0.5, 1 }, .pivot_px = .{ 0, -4 } },
+    .Transform2D = .{ .scale = .{ 0.68, 0.68 } },
+    .Sprite2D = .{ .texture = "art/props/relic.png", .pivot = .{ 0, 37.6176 }, .z = 1, .filter = .linear },
     .Bob = .{},
     .Pickup = .{ .kind = .relic },
 } }
