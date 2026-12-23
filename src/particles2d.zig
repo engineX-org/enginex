@@ -24,6 +24,7 @@
 //! `lit`: then an alpha blended particle takes the diffuse light of the scene lights like a sprite
 //! without a normal map. Additive particles are never lit.
 const std = @import("std");
+const lights2d = @import("lights2d.zig");
 const sokol = @import("sokol");
 const sg = sokol.gfx;
 const ecs = @import("ecs/ecs.zig");
@@ -119,6 +120,8 @@ pub const GpuParticles2D = struct {
     light_mask: u8 = 0,
 
     pub const scene_hints = .{
+        .layer = .{ .pick = .layer },
+        .light_mask = .{ .bits = lights2d.light_bits },
         .amount = .{ .min = 1, .max = 4194304, .step = 1 },
         .lifetime = .{ .min = 0.01, .max = 600, .step = 0.05 },
         .preprocess = .{ .min = 0, .max = 10, .step = 0.1 },
@@ -132,7 +135,6 @@ pub const GpuParticles2D = struct {
         .h_frames = .{ .min = 1, .max = 16, .step = 1 },
         .v_frames = .{ .min = 1, .max = 16, .step = 1 },
         .energy = .{ .min = 0, .max = 100, .step = 0.05 },
-        .light_mask = .{ .min = 0, .max = 255, .step = 1 },
     };
 };
 
@@ -413,6 +415,7 @@ pub fn system(w: *ecs.World) void {
 }
 
 pub fn install(w: *ecs.World) void {
+    @import("render_picks.zig").register();
     w.addSystem(.update, system);
     w.addRenderHook(drawHook);
 }

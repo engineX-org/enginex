@@ -1433,6 +1433,11 @@ pub fn initHeadless(src: GraphSource) bool {
     return true;
 }
 
+pub fn deinitHeadless() void {
+    if (host) |*h| h.deinit();
+    host = null;
+}
+
 // ----------------------------------------------------------------------------- frame state
 
 /// Logical canvas size (a 1280x720 base, expanded to the window aspect).

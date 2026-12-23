@@ -3,6 +3,8 @@ const m = @import("../math.zig");
 
 const Vec2 = m.Vec2;
 
+pub const agent_bits = "steering";
+
 pub const auto_range_radii: f32 = 12;
 
 /// An entity that steers and avoids others. It lives on the ground plane: the x and y of a
@@ -43,6 +45,8 @@ pub const Agent = struct {
 
     pub const scene_skip = .{"rt"};
     pub const scene_hints = .{
+        .layers = .{ .bits = agent_bits },
+        .mask = .{ .bits = agent_bits },
         .radius = .{ .min = 0.001, .max = 1000, .step = 0.05 },
         .max_speed = .{ .min = 0, .max = 10000, .step = 0.1 },
         .max_acceleration = .{ .min = 0, .max = 100000, .step = 0.5 },
@@ -113,7 +117,7 @@ pub const SteerGoal = struct {
     pub const scene_skip = .{"rt"};
     pub const scene_hints = .{
         .point = .{ .min = -100000, .max = 100000, .step = 0.1, .when = .{ .kind = .{ .seek, .arrive, .flee } } },
-        .target = .{ .when = .{ .kind = .{ .seek, .arrive, .flee } } },
+        .target = .{ .pick = .{ .entity_with = .{} }, .when = .{ .kind = .{ .seek, .arrive, .flee } } },
         .slowing_radius = .{ .min = 0, .max = 1000, .step = 0.1, .when = .{ .kind = .{.arrive} } },
         .stopping_distance = .{ .min = 0, .max = 1000, .step = 0.05, .when = .{ .kind = .{.arrive} } },
         .flee_distance = .{ .min = 0, .max = 100000, .step = 0.5, .when = .{ .kind = .{.flee} } },

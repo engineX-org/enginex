@@ -77,6 +77,7 @@ pub const Decal = struct {
     cull_mask: u32 = 0xfffff,
 
     pub const scene_hints = .{
+        .cull_mask = .{ .bits = @import("components.zig").mesh_bits },
         .size = .{ .min = 0.01, .max = 500, .step = 0.05 },
         .texture_albedo = .{ .asset = .texture },
         .texture_normal = .{ .asset = .texture },

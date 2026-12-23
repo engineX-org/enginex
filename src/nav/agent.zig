@@ -43,6 +43,7 @@ pub const NavAgent = struct {
     rt: Runtime = .{},
 
     pub const scene_skip = .{ "active", "desired_velocity", "next_corner", "state", "rt" };
+    pub const scene_hints = .{ .target_entity = .{ .pick = .{ .entity_with = .{ .component = tr.Transform3D } } } };
 
     pub fn sceneNotes(a: *const NavAgent, w: *ecs.World, e: ecs.Entity, out: *scene.Notes) void {
         _ = e;

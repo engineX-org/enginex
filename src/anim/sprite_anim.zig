@@ -199,7 +199,11 @@ pub fn compile(arena: Allocator, path: []const u8, sh: *const SpriteSheet, diag:
 pub const SpriteAnimator = struct {
     pub const scene_name = "SpriteAnimator";
     pub const scene_skip = .{"bound"};
-    pub const scene_hints = .{ .sheet = .{ .asset = .data } };
+    pub const scene_hints = .{
+        .sheet = .{ .asset = .data, .ext = ".anim2d" },
+        .clip = .{ .pick = .{ .clip = .{ .set = "sheet", .from = .{"sheet"} } }, .reported = true },
+        .variant = .{ .pick = .{ .clip = .{ .set = "sheet", .from = .{"sheet"}, .variant_of = "clip" } } },
+    };
 
     pub fn sceneNotes(a: *const SpriteAnimator, w: *ecs.World, e: Entity, out: *scene.Notes) void {
         if (!w.has(Sprite, e)) out.add(false, "needs a Sprite2D on the same entity", .{});
@@ -249,6 +253,30 @@ pub const SpriteAnimator = struct {
         a.playing = true;
     }
 };
+
+fn listSheetClips(req: *const scene.pick.Request, out: scene.ChoiceSink) scene.pick.Answer {
+    const a = req.pick.clip;
+    const an = req.world.resource(anim.Anim) orelse return .unknown;
+    if (a.from.len == 0) return .unknown;
+    const sheet = req.text(a.from[0]);
+    if (sheet.len == 0) return .unknown;
+    const c = an.loadSheet(sheet) catch return .unknown;
+    if (a.variant_of.len == 0) {
+        for (c.clips) |*cl| out.name(cl.name);
+        return .listed;
+    }
+    if (c.clips.len == 0) return .listed;
+    const named = req.text(a.variant_of);
+    const base = if (named.len == 0) c.clips[0].name else named;
+    for (c.clips) |*cl| {
+        if (cl.name.len > base.len + 1 and std.mem.startsWith(u8, cl.name, base) and cl.name[base.len] == '_') out.name(cl.name[base.len + 1 ..]);
+    }
+    return .listed;
+}
+
+pub fn registerPicks() void {
+    scene.pick.register(.clip, "sheet", listSheetClips);
+}
 
 /// The clip `clip` plays as with `variant`: `<clip>_<variant>`, else `clip`. An empty `clip` is the
 /// first clip of the sheet.

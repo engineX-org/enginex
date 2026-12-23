@@ -183,6 +183,7 @@ pub const Camera3D = struct {
 /// `look` and `zoom`; the system damps the pivot's follow and the distance.
 pub const ThirdPersonOrbit = struct {
     pub const scene_dims = .@"3d";
+    pub const scene_hints = .{ .target = .{ .pick = .{ .entity_with = .{ .component = tr.Transform3D } } } };
     target: Entity = Entity.null_entity,
     /// Added to the target's world position: the point the camera orbits (head height).
     pivot_offset: Vec3 = .{ .y = 1.4 },
@@ -231,6 +232,7 @@ pub const ThirdPersonOrbit = struct {
 /// Mouse-look at the eye of the target.
 pub const FirstPerson = struct {
     pub const scene_dims = .@"3d";
+    pub const scene_hints = .{ .target = .{ .pick = .{ .entity_with = .{ .component = tr.Transform3D } } } };
     target: Entity = Entity.null_entity,
     /// Added to the target's world position: the eye.
     eye_offset: Vec3 = .{ .y = 1.6 },

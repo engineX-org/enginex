@@ -65,6 +65,9 @@ pub var bench_repeat: u32 = 1;
 
 // ------------------------------------------------------------------------------ components
 
+pub const light_bits = "light2d";
+pub const shadow_bits = "shadow2d";
+
 /// A point light. Needs `Transform2D`; a `PrevTransform2D` next to it makes
 /// it move smoothly between ticks.
 pub const PointLight2D = struct {
@@ -77,6 +80,8 @@ pub const PointLight2D = struct {
         .falloff = .{ .min = 0.1, .max = 8, .step = 0.05 },
         .size = .{ .min = 0, .max = 200, .step = 0.5 },
         .shadow_filter_smooth = .{ .min = 0, .max = 64, .step = 0.5 },
+        .cull_mask = .{ .bits = light_bits },
+        .shadow_mask = .{ .bits = shadow_bits },
     };
     color: Color = .white,
     energy: f32 = 1,
@@ -114,6 +119,8 @@ pub const DirectionalLight2D = struct {
         .max_distance = .{ .min = 16, .max = 20000, .step = 16 },
         .size = .{ .min = 0, .max = 30, .step = 0.1 },
         .shadow_filter_smooth = .{ .min = 0, .max = 64, .step = 0.5 },
+        .cull_mask = .{ .bits = light_bits },
+        .shadow_mask = .{ .bits = shadow_bits },
     };
     color: Color = .white,
     energy: f32 = 1,
@@ -139,6 +146,8 @@ pub const LightOccluder2D = struct {
     closed: bool = true,
     /// Lights whose `shadow_mask` shares a bit with this are blocked.
     light_mask: u32 = 1,
+
+    pub const scene_hints = .{ .light_mask = .{ .bits = shadow_bits } };
 };
 
 /// Tints the whole canvas: what the lit world shows where no light reaches.
@@ -148,6 +157,8 @@ pub const CanvasModulate = struct {
     color: Color = .white,
     /// The name of the pass with the `composite` effect.
     pass: []const u8 = "composite",
+
+    pub const scene_hints = .{ .pass = .{ .pick = .{ .render_pass = .{ .effect = "composite" } } } };
 };
 
 comptime {
@@ -170,6 +181,7 @@ pub fn addOccluder(points: []const Vec2, closed: bool, light_mask: u32) void {
 /// and occluder segments and sets the canvas modulate. It runs before the hooks that draw lit things,
 /// so call it before them (`sprite2d.install` and `skel2d.install` call it). Calling it again does nothing.
 pub fn install(w: *ecs.World) void {
+    @import("render_picks.zig").register();
     w.addRenderHook(gather);
 }
 

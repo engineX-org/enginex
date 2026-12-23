@@ -160,7 +160,8 @@ const Names = struct {
     first: [8][16]u8 = undefined,
     lens: [8]u8 = undefined,
 
-    fn add(ctx: *anyopaque, name: []const u8) void {
+    fn add(ctx: *anyopaque, choice: scene.Choice) void {
+        const name = choice.name;
         const s: *Names = @ptrCast(@alignCast(ctx));
         if (s.n < 8) {
             @memcpy(s.first[s.n][0..name.len], name);
@@ -181,7 +182,9 @@ test "r3d: a reloaded or swapped model re-resolves the joint, and the picker lis
     const att = w.get(JointAttachment, r.sword).?;
     try std.testing.expectEqual(attach.State.ok, att.rt.state);
     var names: Names = .{};
-    JointAttachment.sceneChoices(att, &w, r.sword, "joint", .{ .ctx = &names, .add = Names.add });
+    const reg = scene.Registry.init(.{JointAttachment});
+    const req = scene.pick.requestFor(&reg, &w, r.sword, "JointAttachment", "joint").?;
+    try std.testing.expectEqual(scene.pick.Answer.listed, scene.pick.choices(&req, .{ .ctx = &names, .add = Names.add }));
     try std.testing.expectEqual(@as(usize, 3), names.n);
     try std.testing.expectEqualStrings("Bone0", names.first[0][0..names.lens[0]]);
 
@@ -268,7 +271,8 @@ const Counter = struct {
     n: usize = 0,
     has_wrist: bool = false,
 
-    fn add(ctx: *anyopaque, name: []const u8) void {
+    fn add(ctx: *anyopaque, choice: scene.Choice) void {
+        const name = choice.name;
         const s: *Counter = @ptrCast(@alignCast(ctx));
         s.n += 1;
         if (std.mem.eql(u8, name, "wrist.R")) s.has_wrist = true;
@@ -295,8 +299,9 @@ test "r3d: a joint of a rig with 163 joints is listed and followed" {
     try std.testing.expect(worst < 1e-4);
     try std.testing.expect(moved > 1e-3);
     var counter: Counter = .{};
-    const att = w.get(JointAttachment, r.sword).?;
-    JointAttachment.sceneChoices(att, &w, r.sword, "joint", .{ .ctx = &counter, .add = Counter.add });
+    const reg = scene.Registry.init(.{JointAttachment});
+    const req = scene.pick.requestFor(&reg, &w, r.sword, "JointAttachment", "joint").?;
+    _ = scene.pick.choices(&req, .{ .ctx = &counter, .add = Counter.add });
     try std.testing.expectEqual(@as(usize, 163), counter.n);
     try std.testing.expect(counter.has_wrist);
 }

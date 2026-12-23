@@ -13,6 +13,8 @@ const trail = @import("trail.zig");
 const ecs = @import("../ecs/ecs.zig");
 const distance = @import("distance.zig");
 
+pub const mesh_bits = "mesh3d";
+
 pub const Transform3D = tr.Transform3D;
 pub const Animator = anim.Animator;
 pub const MorphWeights = morph.MorphWeights;
@@ -86,8 +88,10 @@ pub const MeshRenderer = struct {
 
     pub const scene_skip = .{"rt"};
     pub const scene_hints = .{
-        .mesh = .{ .asset = .other },
-        .material = .{ .asset = .other },
+        .mesh = .{ .asset = .other, .ext = .{ ".glb", ".gltf" } },
+        .material = .{ .asset = .other, .ext = ".material" },
+        .layers = .{ .bits = mesh_bits },
+        .visibility_parent = .{ .pick = .{ .entity_with = .{ .component = "MeshRenderer" } } },
     };
 
     pub const Runtime = struct {

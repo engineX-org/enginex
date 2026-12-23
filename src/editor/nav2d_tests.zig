@@ -347,5 +347,5 @@ test "editor: a 2D bake says why it cannot run, and a .navmesh2d is a file kind 
     const entry = doc.reg.indexOf(nav2d.NavMesh2D).?;
     const field = fields_mod.locate(&doc.reg.entries[entry].fields, "asset").?;
     try std.testing.expectEqual(scene.AssetKind.data, field.field.hint.asset.?);
-    try std.testing.expectEqualStrings(".navmesh2d", field.field.hint.ext.?);
+    try std.testing.expectEqualStrings(".navmesh2d", field.field.hint.exts[0]);
 }

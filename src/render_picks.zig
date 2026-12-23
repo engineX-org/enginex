@@ -1,0 +1,47 @@
+//! The names of the render graph the Inspector picks from: the layers a 2D component draws into
+//! (`.pick = .layer`), the passes that run an effect (`.pick = .{ .render_pass = .{ .effect = "composite" } }`)
+//! and the layers as the bits of a camera's mask (`.bits = render_picks.layer_bits`). The 2D modules
+//! call `register` in their `install`.
+const std = @import("std");
+const ecs = @import("ecs/ecs.zig");
+const scene = @import("scene/scene.zig");
+const gfx = @import("gfx.zig");
+
+const Answer = scene.pick.Answer;
+
+pub const layer_bits = "render_layers";
+
+fn listLayers(req: *const scene.pick.Request, out: scene.ChoiceSink) Answer {
+    _ = req;
+    const h = gfx.graphHost() orelse return .unknown;
+    for (h.plan.layers) |l| out.name(l.name);
+    return .listed;
+}
+
+fn listPasses(req: *const scene.pick.Request, out: scene.ChoiceSink) Answer {
+    const h = gfx.graphHost() orelse return .unknown;
+    const want = req.pick.render_pass.effect;
+    for (h.parsed.graph.passes) |p| {
+        const effect: []const u8 = switch (p.kind) {
+            .fullscreen => |f| f.effect,
+            .present => |f| f.effect,
+            else => "",
+        };
+        if (want.len == 0 or std.mem.eql(u8, effect, want)) out.name(p.name);
+    }
+    return .listed;
+}
+
+fn listLayerBits(world: *ecs.World, out: scene.ChoiceSink) Answer {
+    _ = world;
+    const h = gfx.graphHost() orelse return .unknown;
+    for (h.plan.layers) |l| out.name(l.name);
+    return .listed;
+}
+
+/// Registers the lists. Calling it again changes nothing.
+pub fn register() void {
+    scene.pick.register(.layer, "", listLayers);
+    scene.pick.register(.render_pass, "", listPasses);
+    scene.pick.registerBits(layer_bits, listLayerBits);
+}

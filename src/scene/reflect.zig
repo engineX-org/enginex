@@ -18,7 +18,9 @@
 //!         .patrol_range = .{ .min = 0, .max = 2000, .step = 8 },
 //!         .art = .{ .asset = .texture },
 //!         .state = .{ .hidden = true },                // saved, never listed by the editor
-//!         .joint = .{ .choices = true },               // string picked from `sceneChoices`
+//!         .joint = .{ .pick = .{ .joint = .{ .model_of = "target" } } }, // picked from a list (`Pick`)
+//!         .mesh = .{ .asset = .other, .ext = .{ ".glb", ".gltf" } },
+//!         .mask = .{ .bits = "light2d" },              // a checkbox per named bit (`pick.nameBits`)
 //!     };
 const std = @import("std");
 const m = @import("../math.zig");
@@ -44,16 +46,90 @@ pub const Hint = struct {
     step: ?f32 = null,
     /// A string field that names a file of this kind.
     asset: ?AssetKind = null,
-    /// With `asset`: the file name ends in this (".navmesh"). The picker lists only such files and
-    /// the inspector marks another name.
-    ext: ?[]const u8 = null,
+    /// With `asset`: the file name ends in one of these (".navmesh"). The picker lists only such files and
+    /// the inspector marks another name. `.ext = ".navmesh"` or `.ext = .{ ".glb", ".gltf" }`.
+    exts: []const []const u8 = &.{},
     /// The inspector shows the field only while a sibling enum or bool field has one of these values.
     when: ?When = null,
     /// The field is saved and loaded but not listed for editing: `.logic = .{ .hidden = true }`.
     hidden: bool = false,
-    /// A string field whose values the component lists (`sceneChoices`): the inspector shows a searchable list
-    /// of them and still takes a name that is not in it.
-    choices: bool = false,
+    /// A field whose values the editor can list: the inspector shows a searchable list of them and
+    /// notes a value that is not in it. On an array or slice the hint is the elements'.
+    pick: ?Pick = null,
+    /// With `pick`: the component's `sceneNotes` says when the value is wrong, so the inspector adds
+    /// no line of its own.
+    reported: bool = false,
+    /// An integer field that is a set of bits: the name of the group whose names the inspector puts
+    /// on a checkbox per bit (`pick.nameBits`). Bits without a name show their number.
+    bits: ?[]const u8 = null,
+
+    pub fn extFits(h: *const Hint, name: []const u8) bool {
+        if (h.exts.len == 0) return true;
+        for (h.exts) |x| if (std.mem.endsWith(u8, name, x)) return true;
+        return false;
+    }
+};
+
+/// What a field with the `pick` hint is picked from. Each variant names the sibling fields (fields of
+/// the same struct) its list is built from; the module that owns the values registers the function
+/// that lists them (`pick.register`).
+///
+///     .joint = .{ .pick = .{ .joint = .{ .model_of = "target" } } },
+///     .clip = .{ .pick = .{ .clip = .{ .set = "sheet", .from = .{"sheet"} } } },
+///     .layer = .{ .pick = .layer },
+pub const Pick = union(enum) {
+    field_path: FieldPath,
+    joint: Joint,
+    clip: Clip,
+    layer,
+    render_pass: RenderPass,
+    entity_with: EntityWith,
+    /// An integer field: an output of the camera brain.
+    output,
+
+    pub const Kind = std.meta.Tag(Pick);
+
+    /// On a string field: `Component.field` of an animatable field of the entity the sibling `target`
+    /// holds (of any registered component while it holds none). Picking one writes the field's value
+    /// into the sibling union `value`. On a union field: the variants the field named by the sibling
+    /// string `path` takes.
+    pub const FieldPath = struct { target: []const u8 = "", value: []const u8 = "", path: []const u8 = "" };
+    /// A joint of the model of the entity the sibling `model_of` holds; empty is the entity itself.
+    pub const Joint = struct { model_of: []const u8 = "" };
+    /// A clip of the clip set `set` (the name its module registered), which reads the siblings `from`.
+    /// With `variant_of` the values are the variants of the clip that sibling names.
+    pub const Clip = struct { set: []const u8, from: []const []const u8 = &.{}, variant_of: []const u8 = "" };
+    pub const RenderPass = struct { effect: []const u8 = "" };
+    /// An entity field: entities that have the component registered as `component`, or the one the
+    /// text of the sibling string `named_by` starts with (`Transform2D.pos`). With neither, or while
+    /// `named_by` names none, entities that have a registered component.
+    pub const EntityWith = struct { component: []const u8 = "", named_by: []const u8 = "" };
+
+    pub fn siblings(p: Pick, buf: *[8][]const u8) []const []const u8 {
+        var n: usize = 0;
+        const add = struct {
+            fn f(b: *[8][]const u8, k: *usize, name: []const u8) void {
+                if (name.len == 0 or k.* == b.len) return;
+                b[k.*] = name;
+                k.* += 1;
+            }
+        }.f;
+        switch (p) {
+            .field_path => |a| {
+                add(buf, &n, a.target);
+                add(buf, &n, a.value);
+                add(buf, &n, a.path);
+            },
+            .joint => |a| add(buf, &n, a.model_of),
+            .clip => |a| {
+                for (a.from) |s| add(buf, &n, s);
+                add(buf, &n, a.variant_of);
+            },
+            .entity_with => |a| add(buf, &n, a.named_by),
+            .layer, .render_pass, .output => {},
+        }
+        return buf[0..n];
+    }
 };
 
 /// `.when = .{ .kind = .{ .rock, .plank } }` in `scene_hints`: show the field only while the sibling
@@ -113,11 +189,13 @@ pub const UnionOps = struct {
 
 pub const Located = struct { field: *const Field, offset: usize };
 
-/// The field at dotted `path` below `root` ("" is `root` itself). Only structs are entered.
+/// The field at dotted `path` below `root` ("" is `root` itself). Only structs are entered. A path
+/// with an empty name in it (`a.`, `a..b`) names nothing.
 pub fn locate(root: *const Field, path: []const u8) ?Located {
     var f = root;
     var offset: usize = 0;
     var rest = path;
+    if (std.mem.endsWith(u8, path, ".")) return null;
     while (rest.len > 0) {
         const dot = std.mem.indexOfScalar(u8, rest, '.') orelse rest.len;
         const head = rest[0..dot];
@@ -861,9 +939,18 @@ fn hintOf(comptime Parent: type, comptime name: []const u8) Hint {
         if (@hasField(@TypeOf(h), "max")) out.max = h.max;
         if (@hasField(@TypeOf(h), "step")) out.step = h.step;
         if (@hasField(@TypeOf(h), "asset")) out.asset = h.asset;
-        if (@hasField(@TypeOf(h), "ext")) out.ext = h.ext;
+        if (@hasField(@TypeOf(h), "ext")) out.exts = strings(h.ext);
         if (@hasField(@TypeOf(h), "hidden")) out.hidden = h.hidden;
-        if (@hasField(@TypeOf(h), "choices")) out.choices = h.choices;
+        if (@hasField(@TypeOf(h), "reported")) out.reported = h.reported;
+        if (@hasField(@TypeOf(h), "bits")) out.bits = h.bits;
+        if (@hasField(@TypeOf(h), "pick")) {
+            const p: Pick = fromLiteral(Pick, h.pick);
+            var sibs: [8][]const u8 = undefined;
+            for (p.siblings(&sibs)) |sib| {
+                if (!@hasField(Parent, sib)) @compileError("scene: " ++ @typeName(Parent) ++ ".scene_hints." ++ name ++ ".pick names a field that does not exist: " ++ sib);
+            }
+            out.pick = p;
+        }
         if (@hasField(@TypeOf(h), "when")) {
             const wt = @typeInfo(@TypeOf(h.when)).@"struct";
             if (wt.field_names.len != 1) @compileError("scene: " ++ @typeName(Parent) ++ ".scene_hints." ++ name ++ ".when names exactly one sibling field");
@@ -883,6 +970,59 @@ fn hintOf(comptime Parent: type, comptime name: []const u8) Hint {
         }
         return out;
     }
+}
+
+fn strings(comptime v: anytype) []const []const u8 {
+    comptime {
+        const info = @typeInfo(@TypeOf(v));
+        if (info != .@"struct" or !info.@"struct".is_tuple) {
+            const one: []const u8 = v;
+            return &.{one};
+        }
+        var out: [info.@"struct".field_names.len][]const u8 = undefined;
+        for (0..out.len) |i| out[i] = v[i];
+        const fin = out;
+        return &fin;
+    }
+}
+
+fn fromLiteral(comptime T: type, comptime v: anytype) T {
+    comptime {
+        const V = @TypeOf(v);
+        if (V == T) return v;
+        if (T == []const u8) return if (V == type) nameOfType(v) else v;
+        if (T == []const []const u8) return strings(v);
+        switch (@typeInfo(T)) {
+            .@"union" => |u| {
+                if (@typeInfo(V) == .enum_literal) return @unionInit(T, @tagName(v), {});
+                const names = @typeInfo(V).@"struct".field_names;
+                if (names.len != 1) @compileError("scene: a " ++ @typeName(T) ++ " hint has exactly one variant");
+                for (u.field_names, u.field_types) |n, ft| {
+                    if (std.mem.eql(u8, n, names[0])) return @unionInit(T, n, fromLiteral(ft, @field(v, n)));
+                }
+                @compileError("scene: " ++ @typeName(T) ++ " has no variant " ++ names[0]);
+            },
+            .@"struct" => |st| {
+                var out: T = undefined;
+                for (st.field_names, st.field_types, st.field_attrs) |n, ft, attrs| {
+                    if (@hasField(V, n)) {
+                        @field(out, n) = fromLiteral(ft, @field(v, n));
+                    } else if (attrs.defaultValue(ft)) |d| {
+                        @field(out, n) = d;
+                    } else @compileError("scene: a " ++ @typeName(T) ++ " hint needs ." ++ n);
+                }
+                for (@typeInfo(V).@"struct".field_names) |n| {
+                    if (!@hasField(T, n)) @compileError("scene: " ++ @typeName(T) ++ " has no field " ++ n);
+                }
+                return out;
+            },
+            else => return v,
+        }
+    }
+}
+
+fn nameOfType(comptime C: type) []const u8 {
+    return if (@hasDecl(C, "scene_name")) C.scene_name else shortTypeName(C);
 }
 
 /// A value of `T` with every field at its declared default, and zero for the rest.

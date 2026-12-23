@@ -80,6 +80,31 @@ pub const Error = value.ResolveError || error{ KindMismatch, InvalidTimeline, In
 pub const Tween = struct {
     pub const scene_name = "Tween";
     pub const scene_skip = .{"bound"};
+    pub const scene_hints = .{
+        .target = .{ .pick = .{ .entity_with = .{ .named_by = "path" } } },
+        .path = .{ .pick = .{ .field_path = .{ .target = "target", .value = "to" } }, .reported = true },
+        .to = .{ .pick = .{ .field_path = .{ .path = "path" } }, .reported = true },
+    };
+
+    pub fn sceneNotes(t: *const Tween, w: *ecs.World, e: Entity, out: *scene.Notes) void {
+        _ = e;
+        const an = w.resource(Anim) orelse {
+            out.add(false, "anim.install was not called: tweens do not run", .{});
+            return;
+        };
+        if (t.path.len == 0) {
+            out.add(false, "no path: pick the field to animate", .{});
+            return;
+        }
+        var diag: scene.Diag = .{};
+        const slot = value.resolve(an.reg, t.path, &diag) catch {
+            out.add(false, "{s}", .{diag.message()});
+            return;
+        };
+        out.add(true, "{s} is a {s} field", .{ t.path, @tagName(slot.kind) });
+        _ = fit(slot, t.path, t.to, &diag) catch out.add(false, "{s}", .{diag.message()});
+        if (t.target.isNull() or !w.isAlive(t.target)) out.add(false, "no target: the tween is cancelled when it starts", .{});
+    }
 
     pub const State = enum { waiting, running };
 
@@ -106,11 +131,68 @@ pub const Tween = struct {
 
 const Bound = struct { ok: bool = false, slot: Slot = .{} };
 
+fn fit(slot: Slot, path: []const u8, to: Value, diag: *scene.Diag) error{KindMismatch}!Value {
+    return to.coerce(slot.kind) orelse {
+        diag.print("anim: '{s}' is a {s} field, but the value is a {s}", .{ path, @tagName(slot.kind), @tagName(to.kind()) });
+        return error.KindMismatch;
+    };
+}
+
+const PathLister = struct {
+    out: scene.ChoiceSink,
+    value_field: []const u8,
+    group: []const u8 = "",
+    bytes: ?[]const u8 = null,
+
+    fn add(ctx: *anyopaque, path: []const u8, slot: Slot) void {
+        const l: *PathLister = @ptrCast(@alignCast(ctx));
+        const v: Value = if (l.bytes) |b| slot.read(b) else Value.zero(slot.kind);
+        l.out.put(.{
+            .name = path,
+            .detail = @tagName(slot.kind),
+            .group = l.group,
+            .set = if (l.value_field.len > 0) .{ .field = l.value_field, .bytes = std.mem.asBytes(&v) } else null,
+        });
+    }
+};
+
+fn listFieldPaths(req: *const scene.pick.Request, out: scene.ChoiceSink) scene.pick.Answer {
+    const a = req.pick.field_path;
+    if (req.field.kind == .@"union") {
+        var diag: scene.Diag = .{};
+        const slot = value.resolve(req.reg, req.text(a.path), &diag) catch return .unknown;
+        out.name(@tagName(slot.kind));
+        if (slot.kind == .float) out.name(@tagName(Value.Kind.int));
+        return .listed;
+    }
+    var l: PathLister = .{ .out = out, .value_field = a.value };
+    const target = req.entityOf(a.target);
+    var on_target = false;
+    if (!target.isNull() and req.world.isAlive(target)) {
+        for (req.reg.entries, 0..) |*en, i| {
+            l.bytes = req.world.componentBytes(target, req.reg.ids[i]) orelse continue;
+            l.group = en.name;
+            on_target = true;
+            value.animatableFields(req.reg, i, .{ .ctx = &l, .add = PathLister.add });
+        }
+    }
+    if (on_target) return .listed;
+    l.bytes = null;
+    for (req.reg.entries, 0..) |*en, i| {
+        l.group = en.name;
+        value.animatableFields(req.reg, i, .{ .ctx = &l, .add = PathLister.add });
+    }
+    return .listed;
+}
+
 /// Plays a `.timeline` file on its entity (or on `target`).
 pub const TimelinePlayer = struct {
     pub const scene_name = "TimelinePlayer";
     pub const scene_skip = .{"bound"};
-    pub const scene_hints = .{ .asset = .{ .asset = .data } };
+    pub const scene_hints = .{
+        .asset = .{ .asset = .data, .ext = ".timeline" },
+        .target = .{ .pick = .{ .entity_with = .{} } },
+    };
 
     /// One line per track in the Inspector: the entity its path reaches, or what is missing.
     pub fn sceneNotes(p: *const TimelinePlayer, w: *ecs.World, e: Entity, out: *scene.Notes) void {
@@ -201,7 +283,7 @@ pub const Event = struct {
     entity: Entity,
     /// The entity that was animated.
     target: Entity,
-    /// Event keys: their name. `timeline_failed`: the message.
+    /// Event keys: their name. `tween_failed` and `timeline_failed`: the message.
     name: []const u8 = "",
     /// Tweens: the `tag`.
     tag: u32 = 0,
@@ -336,10 +418,7 @@ pub const Anim = struct {
             fpath = path[dot + 1 ..];
         }
         const slot = try value.resolve(an.reg, fpath, &an.diag);
-        const v = to.coerce(slot.kind) orelse {
-            an.diag.print("anim: '{s}' is a {s} field, but the value is a {s}", .{ path, @tagName(slot.kind), @tagName(to.kind()) });
-            return error.KindMismatch;
-        };
+        const v = try fit(slot, path, to, &an.diag);
         const seq = an.next_seq;
         an.next_seq += 1;
         return .{
@@ -506,6 +585,8 @@ pub fn install(w: *ecs.World, cfg: Config) void {
     w.insertResource(Anim.init(w, cfg.registry, cfg.source));
     w.resource(Anim).?.root = cfg.root;
     w.insertResource(AnimEvents{});
+    scene.pick.register(.field_path, "", listFieldPaths);
+    sprite_anim.registerPicks();
     w.addSystemNamed(.update, "anim", step);
 }
 
@@ -548,8 +629,11 @@ fn bindTween(an: *Anim, t: *Tween) bool {
     if (t.bound.ok) return true;
     an.diag.reset();
     const slot = value.resolve(an.reg, t.path, &an.diag) catch return false;
-    const to = t.to.coerce(slot.kind) orelse return false;
-    const from = t.from.coerce(slot.kind) orelse return false;
+    const to = fit(slot, t.path, t.to, &an.diag) catch return false;
+    const from = t.from.coerce(slot.kind) orelse if (t.state == .waiting) Value.zero(slot.kind) else {
+        an.diag.print("anim: '{s}' is a {s} field, but the tween runs from a {s}", .{ t.path, @tagName(slot.kind), @tagName(t.from.kind()) });
+        return false;
+    };
     t.to = to;
     t.from = from;
     t.bound = .{ .ok = true, .slot = slot };
@@ -570,7 +654,10 @@ fn stepTweens(w: *ecs.World, an: *Anim, events: *AnimEvents, dt: f64) void {
     std.mem.sort(Anim.Item, items, {}, lessItem);
 
     for (items) |*it| {
-        if (!bindTween(an, it.t)) end(w, events, it, .tween_failed);
+        if (!bindTween(an, it.t)) {
+            end(w, events, it, .tween_failed);
+            events.list.items[events.list.items.len - 1].name = an.intern(an.diag.message());
+        }
     }
 
     for (an.cancels.items) |req| {

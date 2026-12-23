@@ -679,12 +679,23 @@ pub const Config = struct {
     root: scene.data.Root = .source,
 };
 
+fn listClips(req: *const scene.pick.Request, out: scene.ChoiceSink) scene.pick.Answer {
+    const a = req.pick.clip;
+    const as = req.world.resource(Assets) orelse return .unknown;
+    if (a.from.len != 2 or req.text(a.from[0]).len == 0) return .unknown;
+    const l = as.load(req.text(a.from[0]), req.text(a.from[1])) catch return .unknown;
+    const set = l.clips orelse return .listed;
+    for (set.clips) |cl| out.name(cl.name);
+    return .listed;
+}
+
 /// Adds the `Assets` resource, the step system and the render hook that draws the skeletons (with the
 /// lights of the world, see `lights2d.install`). Call once, after `anim.install` and before the first
 /// update. Graph events of the tick are in `AnimEvents` after this system, as for 3D graphs.
 pub fn install(w: *ecs.World, cfg: Config) void {
     if (w.resource(Assets) != null) @panic("skel2d: install was called twice on one world");
     if (w.resource(anim.Anim) == null) @panic("skel2d: call anim.install before skel2d.install");
+    scene.pick.register(.clip, "skel2d", listClips);
     w.insertResource(Assets.init(cfg));
     w.addSystemNamed(.update, "skel2d", stepSystem);
     lights2d.install(w);
@@ -719,8 +730,10 @@ pub const Skeleton2D = struct {
         .clips = .{ .asset = .data, .ext = ".clips2d" },
         .art = .{ .asset = .texture },
         .normal_art = .{ .asset = .texture },
-        .clip = .{ .choices = true },
-        .light_mask = .{ .min = 0, .max = 255, .step = 1 },
+        .layer = .{ .pick = .layer },
+        .normal_layer = .{ .pick = .layer },
+        .clip = .{ .pick = .{ .clip = .{ .set = "skel2d", .from = .{ "rig", "clips" } } }, .reported = true },
+        .light_mask = .{ .bits = lights2d.light_bits },
     };
 
     pub fn sceneNotes(s: *const Skeleton2D, w: *ecs.World, e: Entity, out: *scene.Notes) void {
@@ -741,15 +754,6 @@ pub const Skeleton2D = struct {
             out.add(true, "{s}{s}: {d:.2} s", .{ mark, cl.name, cl.duration });
         }
         if (s.clip.len > 0 and set.find(s.clip) == null) out.add(false, "no clip '{s}' in these clips", .{s.clip});
-    }
-
-    pub fn sceneChoices(s: *const Skeleton2D, w: *ecs.World, e: Entity, field: []const u8, out: scene.ChoiceSink) void {
-        _ = e;
-        if (!std.mem.eql(u8, field, "clip")) return;
-        const as = w.resource(Assets) orelse return;
-        const l = as.load(s.rig, s.clips) catch return;
-        const set = l.clips orelse return;
-        for (set.clips) |cl| out.add(out.ctx, cl.name);
     }
 
     rig: []const u8 = "",

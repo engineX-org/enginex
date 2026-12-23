@@ -1,0 +1,235 @@
+//! The lists behind fields with the `pick` hint (`reflect.Pick`) and the names of bit sets (`Hint.bits`).
+//!
+//! The scene core knows the kinds, not the values: the module that owns them registers a function
+//! that lists them, once, in its `install`:
+//!
+//!     scene.pick.register(.joint, "", listJoints);
+//!     scene.pick.register(.clip, "sheet", listSheetClips);
+//!
+//!     fn listJoints(req: *const scene.pick.Request, out: scene.ChoiceSink) scene.pick.Answer {
+//!         const md = modelOf(req.world, req.entityOf(req.pick.joint.model_of)) orelse return .unknown;
+//!         for (md.joints) |j| out.name(j.name);
+//!         return .listed;
+//!     }
+//!
+//! The function gets the struct that holds the field and its bytes, so it reads sibling fields of a
+//! component and of a struct nested in one (an element of a list) alike. The list is what the runtime
+//! accepts: the Inspector notes a value that is not in it.
+//!
+//! A game names the bits of a mask, for the checkboxes of the fields that carry the group:
+//!
+//!     scene.pick.nameBits("light2d", &.{ "world", "player", "ui" });
+const std = @import("std");
+const ecs = @import("../ecs/ecs.zig");
+const reflect = @import("reflect.zig");
+const Registry = @import("registry.zig").Registry;
+
+const Field = reflect.Field;
+const Entity = ecs.Entity;
+
+pub const Pick = reflect.Pick;
+
+pub const Choice = struct {
+    name: []const u8,
+    detail: []const u8 = "",
+    group: []const u8 = "",
+    /// Picking the choice also writes `bytes` over the sibling field `field`, in the same edit. The
+    /// bytes are a whole value of the sibling's type without pointers, valid during the call.
+    set: ?Set = null,
+
+    pub const Set = struct { field: []const u8, bytes: []const u8 };
+};
+
+pub const ChoiceSink = struct {
+    ctx: *anyopaque,
+    add: *const fn (ctx: *anyopaque, choice: Choice) void,
+
+    pub fn name(s: ChoiceSink, n: []const u8) void {
+        s.add(s.ctx, .{ .name = n });
+    }
+
+    pub fn put(s: ChoiceSink, choice: Choice) void {
+        s.add(s.ctx, choice);
+    }
+};
+
+/// `listed`: the choices are every value the runtime accepts now. `unknown`: what the list comes
+/// from is not there (no model loaded, no render graph), so a value cannot be judged.
+pub const Answer = enum { listed, unknown };
+
+pub const Sibling = struct { field: *const Field, bytes: []const u8 };
+
+pub const Request = struct {
+    world: *ecs.World,
+    reg: *const Registry,
+    entity: Entity,
+    pick: Pick,
+    field: *const Field,
+    /// The struct that holds the field, and its bytes: the component, or a struct inside it.
+    parent: *const Field,
+    bytes: []const u8,
+
+    pub fn sibling(req: *const Request, name: []const u8) ?Sibling {
+        if (req.parent.kind != .@"struct") return null;
+        for (req.parent.fields) |*f| {
+            if (std.mem.eql(u8, f.name, name)) return .{ .field = f, .bytes = req.bytes[f.offset..][0..f.size] };
+        }
+        return null;
+    }
+
+    /// The text of the sibling string field `name`; empty without one.
+    pub fn text(req: *const Request, name: []const u8) []const u8 {
+        const s = req.sibling(name) orelse return "";
+        if (s.field.kind != .string) return "";
+        return stringOf(s.bytes);
+    }
+
+    /// The entity the sibling field `name` holds; the entity of the request for an empty name.
+    pub fn entityOf(req: *const Request, name: []const u8) Entity {
+        if (name.len == 0) return req.entity;
+        const s = req.sibling(name) orelse return Entity.null_entity;
+        if (s.field.kind != .entity) return Entity.null_entity;
+        return std.mem.bytesToValue(Entity, s.bytes[0..@sizeOf(Entity)]);
+    }
+
+    pub fn parentAs(req: *const Request, comptime T: type) ?*const T {
+        if (req.parent.size != @sizeOf(T) or !std.mem.eql(u8, req.parent.type_name, comptime reflect.shortTypeName(T))) return null;
+        return @ptrCast(@alignCast(req.bytes.ptr));
+    }
+};
+
+/// The request for field `path` (dotted names of struct fields) of component `comp` of `e`, as the
+/// Inspector makes it. Null when the entity has no such component, the path names no field or the
+/// field has no `pick` hint.
+pub fn requestFor(reg: *const Registry, world: *ecs.World, e: Entity, comp: []const u8, path: []const u8) ?Request {
+    const i = reg.find(comp) orelse return null;
+    const bytes = world.componentBytes(e, reg.ids[i]) orelse return null;
+    const root = &reg.entries[i].fields;
+    const cut = std.mem.lastIndexOfScalar(u8, path, '.');
+    const parent = reflect.locate(root, if (cut) |d| path[0..d] else "") orelse return null;
+    const own = reflect.locate(parent.field, if (cut) |d| path[d + 1 ..] else path) orelse return null;
+    const p = own.field.hint.pick orelse return null;
+    return .{ .world = world, .reg = reg, .entity = e, .pick = p, .field = own.field, .parent = parent.field, .bytes = bytes[parent.offset..][0..parent.field.size] };
+}
+
+/// The text of a string field's bytes (pointer, then length).
+pub fn stringOf(bytes: []const u8) []const u8 {
+    const len = std.mem.readInt(usize, bytes[@sizeOf(usize)..][0..@sizeOf(usize)], .little);
+    if (len == 0) return "";
+    const ptr: [*]const u8 = @ptrFromInt(std.mem.readInt(usize, bytes[0..@sizeOf(usize)], .little));
+    return ptr[0..len];
+}
+
+pub const Resolver = *const fn (req: *const Request, out: ChoiceSink) Answer;
+
+const Slot = struct { kind: Pick.Kind, set: []const u8, run: Resolver };
+
+var slots: [32]Slot = undefined;
+var slot_n: usize = 0;
+
+/// Makes `run` the list of picks of `kind`. `set` is the clip set it lists (`Pick.Clip.set`) and
+/// empty for the other kinds. Registering a kind and set again replaces the function. `set` must
+/// outlive the program's use of the table (a literal).
+pub fn register(kind: Pick.Kind, set: []const u8, run: Resolver) void {
+    for (slots[0..slot_n]) |*s| {
+        if (s.kind == kind and std.mem.eql(u8, s.set, set)) {
+            s.run = run;
+            return;
+        }
+    }
+    if (slot_n == slots.len) @panic("scene: too many pick lists");
+    slots[slot_n] = .{ .kind = kind, .set = set, .run = run };
+    slot_n += 1;
+}
+
+fn setOf(p: Pick) []const u8 {
+    return switch (p) {
+        .clip => |c| c.set,
+        else => "",
+    };
+}
+
+/// Lists the values of the field of `req`. `unknown` too when no module registered the kind.
+/// An `entity_with` pick has no list: see `entityAccepted`.
+pub fn choices(req: *const Request, out: ChoiceSink) Answer {
+    const kind: Pick.Kind = req.pick;
+    if (kind == .entity_with) return .unknown;
+    const set = setOf(req.pick);
+    for (slots[0..slot_n]) |s| {
+        if (s.kind == kind and std.mem.eql(u8, s.set, set)) return s.run(req, out);
+    }
+    return .unknown;
+}
+
+const Finder = struct {
+    want: []const u8,
+    found: bool = false,
+
+    fn add(ctx: *anyopaque, choice: Choice) void {
+        const f: *Finder = @ptrCast(@alignCast(ctx));
+        if (std.mem.eql(u8, choice.name, f.want)) f.found = true;
+    }
+};
+
+/// Whether `value` is in the list of `req`; null while the list is `unknown`.
+pub fn accepts(req: *const Request, value: []const u8) ?bool {
+    var f: Finder = .{ .want = value };
+    if (choices(req, .{ .ctx = &f, .add = Finder.add }) == .unknown) return null;
+    return f.found;
+}
+
+/// The registry entry an entity must have for the `entity_with` pick of `req`; null when it only
+/// needs some registered component.
+pub fn entityComponent(req: *const Request) ?usize {
+    const a = req.pick.entity_with;
+    if (a.component.len > 0) return req.reg.find(a.component);
+    if (a.named_by.len == 0) return null;
+    const t = req.text(a.named_by);
+    const dot = std.mem.indexOfScalar(u8, t, '.') orelse t.len;
+    return req.reg.find(t[0..dot]);
+}
+
+pub fn entityAccepted(req: *const Request, candidate: Entity) bool {
+    if (candidate.isNull() or !req.world.isAlive(candidate)) return false;
+    if (entityComponent(req)) |i| return req.world.hasId(candidate, req.reg.ids[i]);
+    for (req.reg.ids[0..req.reg.entries.len]) |id| if (req.world.hasId(candidate, id)) return true;
+    return false;
+}
+
+pub const BitLister = *const fn (world: *ecs.World, out: ChoiceSink) Answer;
+
+const Group = struct { name: []const u8, names: []const []const u8 = &.{}, list: ?BitLister = null };
+
+var groups: [32]Group = undefined;
+var group_n: usize = 0;
+
+fn groupOf(name: []const u8) *Group {
+    for (groups[0..group_n]) |*g| if (std.mem.eql(u8, g.name, name)) return g;
+    if (group_n == groups.len) @panic("scene: too many bit groups");
+    groups[group_n] = .{ .name = name };
+    group_n += 1;
+    return &groups[group_n - 1];
+}
+
+/// Names bit 0, 1, ... of the masks of `group` (`Hint.bits`); an empty name leaves a bit with its
+/// number. The slices must outlive the program's use of them (literals).
+pub fn nameBits(group: []const u8, names: []const []const u8) void {
+    groupOf(group).* = .{ .name = group, .names = names };
+}
+
+/// Makes `list` the names of the bits of `group`, asked every time they are shown: for names that
+/// change while the game runs (the layers of the render graph).
+pub fn registerBits(group: []const u8, list: BitLister) void {
+    groupOf(group).* = .{ .name = group, .list = list };
+}
+
+/// The names of the bits of `group`, bit 0 first. `unknown` when nothing names them.
+pub fn bitNames(world: *ecs.World, group: []const u8, out: ChoiceSink) Answer {
+    for (groups[0..group_n]) |g| {
+        if (!std.mem.eql(u8, g.name, group)) continue;
+        if (g.list) |f| return f(world, out);
+        for (g.names) |n| out.name(n);
+        return .listed;
+    }
+    return .unknown;
+}

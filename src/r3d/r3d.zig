@@ -24,6 +24,7 @@ pub const collider = @import("collider.zig");
 const comps = @import("components.zig");
 /// The components a scene file can hold; `scene.builtin_components` registers them for every game.
 pub const components = comps.all;
+pub const mesh_bits = comps.mesh_bits;
 pub const occlusion = @import("occlusion.zig");
 pub const render = @import("render.zig");
 pub const environment = @import("environment.zig");

@@ -33,6 +33,7 @@ pub const noise = system_impl.noise;
 
 /// The components a scene file can hold; `scene.builtin_components` registers them for every game.
 pub const components = .{ Agent, SteerGoal };
+pub const agent_bits = comps.agent_bits;
 
 pub const Config = struct {
     seed: u64 = 0,
