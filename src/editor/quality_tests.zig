@@ -177,11 +177,11 @@ test "editor: the Quality section's Volumetric fog checkbox is greyed until the 
     r.click(ui.q_volfog_add);
     try std.testing.expect(q.has(h, .volumetric_fog));
     try std.testing.expect(ui.q_volfog_add[2] == 0);
-    try std.testing.expect(!q.volumetricFog(h));
+    try std.testing.expect(!q.stageEnabled(h, .volumetric_fog));
     r.click(ui.q_volfog);
-    try std.testing.expect(q.volumetricFog(h));
+    try std.testing.expect(q.stageEnabled(h, .volumetric_fog));
     r.click(ui.q_volfog);
-    try std.testing.expect(!q.volumetricFog(h));
+    try std.testing.expect(!q.stageEnabled(h, .volumetric_fog));
 }
 
 test "editor: the Quality section's Screen-space reflections checkbox is greyed until the stage is added, then switches it" {
@@ -198,11 +198,11 @@ test "editor: the Quality section's Screen-space reflections checkbox is greyed 
     r.click(ui.q_ssr_add);
     try std.testing.expect(q.has(h, .ssr));
     try std.testing.expect(ui.q_ssr_add[2] == 0);
-    try std.testing.expect(!q.ssr(h));
+    try std.testing.expect(!q.stageEnabled(h, .ssr));
     r.click(ui.q_ssr);
-    try std.testing.expect(q.ssr(h));
+    try std.testing.expect(q.stageEnabled(h, .ssr));
     r.click(ui.q_ssr);
-    try std.testing.expect(!q.ssr(h));
+    try std.testing.expect(!q.stageEnabled(h, .ssr));
 }
 
 test "editor: the Quality section's Screen-space indirect lighting checkbox is greyed until the stage is added, then switches it" {
@@ -219,11 +219,11 @@ test "editor: the Quality section's Screen-space indirect lighting checkbox is g
     r.click(ui.q_ssil_add);
     try std.testing.expect(q.has(h, .ssil));
     try std.testing.expect(ui.q_ssil_add[2] == 0);
-    try std.testing.expect(!q.ssil(h));
+    try std.testing.expect(!q.stageEnabled(h, .ssil));
     r.click(ui.q_ssil);
-    try std.testing.expect(q.ssil(h));
+    try std.testing.expect(q.stageEnabled(h, .ssil));
     r.click(ui.q_ssil);
-    try std.testing.expect(!q.ssil(h));
+    try std.testing.expect(!q.stageEnabled(h, .ssil));
 }
 
 test "editor: the Quality section's Glow checkbox is greyed until the stage is added, then switches it" {
@@ -239,11 +239,11 @@ test "editor: the Quality section's Glow checkbox is greyed until the stage is a
     r.click(ui.q_glow_add);
     try std.testing.expect(q.has(h, .glow));
     try std.testing.expect(ui.q_glow_add[2] == 0);
-    try std.testing.expect(!q.glow(h));
+    try std.testing.expect(!q.stageEnabled(h, .glow));
     r.click(ui.q_glow);
-    try std.testing.expect(q.glow(h));
+    try std.testing.expect(q.stageEnabled(h, .glow));
     r.click(ui.q_glow);
-    try std.testing.expect(!q.glow(h));
+    try std.testing.expect(!q.stageEnabled(h, .glow));
 }
 
 test "editor: the Quality section's Auto exposure checkbox is greyed until the stage is added, then switches it" {
@@ -259,11 +259,11 @@ test "editor: the Quality section's Auto exposure checkbox is greyed until the s
     r.click(ui.q_exposure_add);
     try std.testing.expect(q.has(h, .exposure));
     try std.testing.expect(ui.q_exposure_add[2] == 0);
-    try std.testing.expect(!q.autoExposure(h));
+    try std.testing.expect(!q.stageEnabled(h, .exposure));
     r.click(ui.q_exposure);
-    try std.testing.expect(q.autoExposure(h));
+    try std.testing.expect(q.stageEnabled(h, .exposure));
     r.click(ui.q_exposure);
-    try std.testing.expect(!q.autoExposure(h));
+    try std.testing.expect(!q.stageEnabled(h, .exposure));
 }
 
 test "editor: the Quality section's Depth of field checkbox is greyed until the stage is added, then switches it" {
@@ -279,11 +279,11 @@ test "editor: the Quality section's Depth of field checkbox is greyed until the 
     r.click(ui.q_dof_add);
     try std.testing.expect(q.has(h, .dof));
     try std.testing.expect(ui.q_dof_add[2] == 0);
-    try std.testing.expect(!q.dof(h));
+    try std.testing.expect(!q.stageEnabled(h, .dof));
     r.click(ui.q_dof);
-    try std.testing.expect(q.dof(h));
+    try std.testing.expect(q.stageEnabled(h, .dof));
     r.click(ui.q_dof);
-    try std.testing.expect(!q.dof(h));
+    try std.testing.expect(!q.stageEnabled(h, .dof));
 }
 
 test "editor: the Quality section's SDFGI checkbox is greyed until the stage is added, then switches it" {
@@ -299,11 +299,11 @@ test "editor: the Quality section's SDFGI checkbox is greyed until the stage is 
     r.click(ui.q_sdfgi_add);
     try std.testing.expect(q.has(h, .sdfgi));
     try std.testing.expect(ui.q_sdfgi_add[2] == 0);
-    try std.testing.expect(!q.sdfgi(h));
+    try std.testing.expect(!q.stageEnabled(h, .sdfgi));
     r.click(ui.q_sdfgi);
-    try std.testing.expect(q.sdfgi(h));
+    try std.testing.expect(q.stageEnabled(h, .sdfgi));
     r.click(ui.q_sdfgi);
-    try std.testing.expect(!q.sdfgi(h));
+    try std.testing.expect(!q.stageEnabled(h, .sdfgi));
 }
 
 test "editor: the Quality section's GPU particles checkbox is greyed until the stage is added, then switches it" {
@@ -319,11 +319,11 @@ test "editor: the Quality section's GPU particles checkbox is greyed until the s
     r.click(ui.q_particles_add);
     try std.testing.expect(q.has(h, .particles));
     try std.testing.expect(ui.q_particles_add[2] == 0);
-    try std.testing.expect(!q.particles(h));
+    try std.testing.expect(!q.stageEnabled(h, .particles));
     r.click(ui.q_particles);
-    try std.testing.expect(q.particles(h));
+    try std.testing.expect(q.stageEnabled(h, .particles));
     r.click(ui.q_particles);
-    try std.testing.expect(!q.particles(h));
+    try std.testing.expect(!q.stageEnabled(h, .particles));
 }
 
 test "editor: a 2D game's Quality section adds SMAA and sets a preset; a build without SMAA shows the warning, and there are no 3D options" {

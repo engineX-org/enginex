@@ -1,6 +1,6 @@
 // hero3d.zon with screen space reflections (`--ssr`): the `ssr` stage after the blended meshes reads
-// the resolved HDR scene and writes `hdr_ssr`, which the tonemap reads. A scene whose Environment has
-// `ssr` off, or a stage that is off in the editor, passes the scene through.
+// the resolved HDR scene and writes `hdr_ssr`, which the tonemap reads. A stage that is off in
+// the editor passes the scene through.
 .{
     .layers = .{.{ .name = "hud" }},
     .targets = .{

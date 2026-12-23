@@ -1,5 +1,4 @@
-//! The project profile through the places that read it: Add component, render graph files and
-//! materials. `profile.visibleIn` takes the halves as arguments, so one build checks all three profiles.
+//! The project profile through the places that read it: Add component, render graph files and materials.
 const std = @import("std");
 const profile = @import("profile.zig");
 const scene = @import("scene/scene.zig");
@@ -12,18 +11,11 @@ const gpa = std.testing.allocator;
 
 const Plain = struct { v: f32 = 0 };
 
-test "profile: each profile offers its own half and what both halves share" {
+test "profile: the 2d profile offers what is 2D or shared, the 3d profile everything" {
     const D = profile.Dims;
-    // The halves of the profiles 2d, 3d and both, and what each offers of any, 2d and 3d.
-    const halves = [3][2]bool{ .{ true, false }, .{ false, true }, .{ true, true } };
-    const offered = [3][3]bool{
-        .{ true, true, false },
-        .{ true, false, true },
-        .{ true, true, true },
-    };
-    for (halves, offered) |h, want| {
+    for ([_]bool{ false, true }, [2][3]bool{ .{ true, true, false }, .{ true, true, true } }) |with3d, want| {
         for ([_]D{ .any, .@"2d", .@"3d" }, want) |d, w| {
-            try std.testing.expectEqual(w, profile.visibleIn(d, h[0], h[1]));
+            try std.testing.expectEqual(w, profile.visibleIn(d, with3d));
         }
     }
 }
@@ -37,7 +29,7 @@ test "profile: the engine's transforms are tagged and a game's own components ar
     var names: [3][]const u8 = undefined;
     var n: usize = 0;
     for (reg.entries) |en| {
-        if (!profile.visibleIn(en.dims, true, false)) continue;
+        if (!profile.visibleIn(en.dims, false)) continue;
         names[n] = en.name;
         n += 1;
     }

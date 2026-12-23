@@ -1,7 +1,7 @@
 // hero3d.zon with volumetric fog (`--volumetric`): the `volumetric_fog` stage after the light binning
 // fills a froxel volume from the sun, the lights and their shadow maps, and the opaque, sky and
-// transparent passes apply it. A scene whose Environment has `volumetric_fog` off, or a device without
-// compute shaders, draws the distance fog as hero3d.zon does.
+// transparent passes apply it. A stage that is off in the editor
+// draws the distance fog as hero3d.zon does.
 .{
     .layers = .{.{ .name = "hud" }},
     .targets = .{

@@ -4,7 +4,7 @@
 //! switched off, and an `Environment` with volumetric fog. The fog is the only thing that makes light in
 //! the picture, so a pixel is a measure of the fog along its ray.
 //!
-//! - Off: with `volumetric_fog` off, or the stage off, the shot equals the one the default graph (no stage)
+//! - Off: with the stage off, the shot equals the one the default graph (no stage)
 //!   takes in the `--volfog-ref` run, to the byte.
 //! - Light shafts: the sun is behind the wall. The air in front of the wall is in its shadow and the air
 //!   beside it is lit, so the left of the picture is much darker than the right; with the wall taken away
@@ -280,7 +280,7 @@ fn envOf(sim: *game.Sim) ?*r3d.Environment {
 /// `volumetric` and `analytic` switch the two kinds of fog, `density` is the volumetric one's.
 fn setEnv(sim: *game.Sim, volumetric: bool, analytic: bool, density: f32) void {
     const env = envOf(sim) orelse return;
-    env.volumetric_fog = volumetric;
+    if (gfx.stageEnabled(.volumetric_fog) != volumetric) gfx.setStage(.volumetric_fog, volumetric) catch {};
     env.fog = analytic;
     env.volumetric_fog_density = density;
 }

@@ -143,11 +143,7 @@ pub const Environment = struct {
     /// falloff the horizon fogs and the zenith stays clear.
     fog_sky_affect: f32 = 1,
 
-    /// Fog that lights scatter in, on a grid of cells along the view (see `volfog.zig`), in a graph
-    /// with a `volumetric_fog` stage. It replaces the distance fog above while it runs. `fog_height` and `fog_height_falloff` shape its
-    /// global density; `FogVolume` entities add local fog.
-    volumetric_fog: bool = false,
-    /// Per metre, at `fog_height`.
+    /// Per metre, at `fog_height`; at 0 with no `FogVolume` the distance fog stays.
     volumetric_fog_density: f32 = 0.05,
     /// sRGB: the colour of the light the fog scatters.
     volumetric_fog_albedo: Color = .{ .r = 1, .g = 1, .b = 1, .a = 1 },
@@ -172,11 +168,7 @@ pub const Environment = struct {
     /// 0 to 0.99: the share of the history that stays.
     volumetric_fog_temporal_amount: f32 = 0.9,
 
-    /// Screen space reflections in a graph with an `ssr` stage (see `ssr.zig`): glossy surfaces reflect
-    /// what the camera sees, and where the ray leaves the screen or misses the environment's reflection
-    /// stays. Needs the `sky` stage, which gives the meshes their environment light.
-    ssr: bool = false,
-    /// Steps of the ray march through the depth; the stride grows with the length of the ray on screen.
+    /// Ray march steps. Needs the `sky` stage.
     ssr_max_steps: u32 = 64,
     /// Metres of ray from the surface over which the reflection fades in, which hides the contact.
     ssr_fade_in: f32 = 0.15,
@@ -190,10 +182,6 @@ pub const Environment = struct {
     /// Traces at half the size of the picture and upsamples the result.
     ssr_half_resolution: bool = false,
 
-    /// Screen space indirect lighting in a graph with an `ssil` stage (see `ssil.zig`): one bounce of
-    /// diffuse light from what the camera sees, added to the ambient light of the opaque meshes. Nearby
-    /// geometry also occludes the environment's ambient light.
-    ssil: bool = false,
     /// Metres around a pixel that bounce light reaches it from.
     ssil_radius: f32 = 5.0,
     /// Scales the bounced light. Above 1 the bounce can feed on itself in an enclosed room, which the
@@ -206,11 +194,7 @@ pub const Environment = struct {
     /// Computes the light at half the size of the picture and upsamples it.
     ssil_half_resolution: bool = false,
 
-    /// Signed distance field global illumination in a graph with an `sdfgi` stage (see `sdfgi.zig`):
-    /// light bounces between the meshes whose `gi_mode` is `.static`, at any distance and off screen, and
-    /// replaces the ambient diffuse light and part of the ambient reflections. Needs the `sky` stage.
-    sdfgi: bool = false,
-    /// Nested grids around the camera, 1 to 8; each covers twice the extent of the one before.
+    /// Nested grids around the camera, 1 to 8; each covers twice the extent of the one before. Needs the `sky` stage.
     sdfgi_cascades: u32 = 4,
     /// Metres per cell of the finest cascade.
     sdfgi_min_cell_size: f32 = 0.2,
@@ -238,13 +222,7 @@ pub const Environment = struct {
     /// follow a change more slowly.
     sdfgi_probe_ray_count: u32 = 16,
 
-    /// Glow (bloom) in a graph with a `glow` stage (see `glow.zig`): bright parts of the HDR image bleed light into
-    /// their surroundings. The image is filtered down into 7 levels (each half the size of the last), each level
-    /// is blurred, and the levels are added with the weights below. The settings are the usual ones of a glow:
-    /// levels with their weights, intensity, strength, bloom, blend mode, threshold, scale and luminance cap.
-    glow: bool = false,
-    /// The weight of level 1 (half the size of the image), 2 (a quarter) and so on to 7. 0 skips a level; the
-    /// stage does not compute the levels above the last one with a weight.
+    /// Weight of level 1 (half the size of the image), 2 (a quarter) and so on to 7. 0 skips a level.
     glow_level_1: f32 = 0.0,
     glow_level_2: f32 = 0.8,
     glow_level_3: f32 = 0.4,
@@ -309,55 +287,46 @@ pub const Environment = struct {
         .fog_height_falloff = .{ .min = 0, .max = 2, .step = 0.005, .when = .{ .fog = .{true} } },
         .fog_sun_scatter = .{ .min = 0, .max = 1, .step = 0.01, .when = .{ .fog = .{true} } },
         .fog_sky_affect = .{ .min = 0, .max = 1, .step = 0.01, .when = .{ .fog = .{true} } },
-        .ssr_max_steps = .{ .min = 8, .max = 256, .step = 1, .when = .{ .ssr = .{true} } },
-        .ssr_fade_in = .{ .min = 0, .max = 5, .step = 0.01, .when = .{ .ssr = .{true} } },
-        .ssr_fade_out = .{ .min = 0, .max = 8, .step = 0.05, .when = .{ .ssr = .{true} } },
-        .ssr_depth_tolerance = .{ .min = 0.01, .max = 5, .step = 0.01, .when = .{ .ssr = .{true} } },
-        .ssr_roughness_cutoff = .{ .min = 0.05, .max = 1, .step = 0.01, .when = .{ .ssr = .{true} } },
-        .ssr_half_resolution = .{ .when = .{ .ssr = .{true} } },
-        .ssil_radius = .{ .min = 0.1, .max = 50, .step = 0.05, .when = .{ .ssil = .{true} } },
-        .ssil_intensity = .{ .min = 0, .max = 8, .step = 0.01, .when = .{ .ssil = .{true} } },
-        .ssil_sharpness = .{ .min = 0, .max = 1, .step = 0.005, .when = .{ .ssil = .{true} } },
-        .ssil_normal_rejection = .{ .min = 0, .max = 8, .step = 0.05, .when = .{ .ssil = .{true} } },
-        .ssil_half_resolution = .{ .when = .{ .ssil = .{true} } },
-        .sdfgi_cascades = .{ .min = 1, .max = 8, .step = 1, .when = .{ .sdfgi = .{true} } },
-        .sdfgi_min_cell_size = .{ .min = 0.02, .max = 4, .step = 0.01, .when = .{ .sdfgi = .{true} } },
-        .sdfgi_y_scale = .{ .min = 0.5, .max = 1, .step = 0.05, .when = .{ .sdfgi = .{true} } },
-        .sdfgi_use_occlusion = .{ .when = .{ .sdfgi = .{true} } },
-        .sdfgi_read_sky_light = .{ .when = .{ .sdfgi = .{true} } },
-        .sdfgi_bounce_feedback = .{ .min = 0, .max = 4, .step = 0.01, .when = .{ .sdfgi = .{true} } },
-        .sdfgi_energy = .{ .min = 0, .max = 8, .step = 0.02, .when = .{ .sdfgi = .{true} } },
-        .sdfgi_normal_bias = .{ .min = 0, .max = 4, .step = 0.05, .when = .{ .sdfgi = .{true} } },
-        .sdfgi_warmup_sweeps = .{ .min = 0, .max = 64, .step = 1, .when = .{ .sdfgi = .{true} } },
-        .sdfgi_probe_ray_count = .{ .min = 1, .max = 64, .step = 1, .when = .{ .sdfgi = .{true} } },
-        .glow_level_1 = .{ .min = 0, .max = 16, .step = 0.01, .when = .{ .glow = .{true} } },
-        .glow_level_2 = .{ .min = 0, .max = 16, .step = 0.01, .when = .{ .glow = .{true} } },
-        .glow_level_3 = .{ .min = 0, .max = 16, .step = 0.01, .when = .{ .glow = .{true} } },
-        .glow_level_4 = .{ .min = 0, .max = 16, .step = 0.01, .when = .{ .glow = .{true} } },
-        .glow_level_5 = .{ .min = 0, .max = 16, .step = 0.01, .when = .{ .glow = .{true} } },
-        .glow_level_6 = .{ .min = 0, .max = 16, .step = 0.01, .when = .{ .glow = .{true} } },
-        .glow_level_7 = .{ .min = 0, .max = 16, .step = 0.01, .when = .{ .glow = .{true} } },
-        .glow_normalized = .{ .when = .{ .glow = .{true} } },
-        .glow_intensity = .{ .min = 0, .max = 8, .step = 0.01, .when = .{ .glow = .{true} } },
-        .glow_strength = .{ .min = 0, .max = 2, .step = 0.01, .when = .{ .glow = .{true} } },
-        .glow_mix = .{ .min = 0, .max = 1, .step = 0.01, .when = .{ .glow = .{true} } },
-        .glow_bloom = .{ .min = 0, .max = 1, .step = 0.005, .when = .{ .glow = .{true} } },
-        .glow_blend_mode = .{ .when = .{ .glow = .{true} } },
-        .glow_hdr_threshold = .{ .min = 0, .max = 4, .step = 0.01, .when = .{ .glow = .{true} } },
-        .glow_hdr_scale = .{ .min = 0, .max = 4, .step = 0.01, .when = .{ .glow = .{true} } },
-        .glow_hdr_luminance_cap = .{ .min = 0, .max = 256, .step = 0.5, .when = .{ .glow = .{true} } },
-        .glow_map = .{ .asset = .texture, .when = .{ .glow = .{true} } },
-        .glow_map_strength = .{ .min = 0, .max = 1, .step = 0.01, .when = .{ .glow = .{true} } },
-        .volumetric_fog_density = .{ .min = 0, .max = 2, .step = 0.001, .when = .{ .volumetric_fog = .{true} } },
-        .volumetric_fog_albedo = .{ .when = .{ .volumetric_fog = .{true} } },
-        .volumetric_fog_emission = .{ .when = .{ .volumetric_fog = .{true} } },
-        .volumetric_fog_anisotropy = .{ .min = -0.95, .max = 0.95, .step = 0.01, .when = .{ .volumetric_fog = .{true} } },
-        .volumetric_fog_length = .{ .min = 4, .max = 1000, .step = 0.5, .when = .{ .volumetric_fog = .{true} } },
-        .volumetric_fog_detail_spread = .{ .min = 0.25, .max = 8, .step = 0.01, .when = .{ .volumetric_fog = .{true} } },
-        .volumetric_fog_ambient_inject = .{ .min = 0, .max = 4, .step = 0.01, .when = .{ .volumetric_fog = .{true} } },
-        .volumetric_fog_sky_affect = .{ .min = 0, .max = 1, .step = 0.01, .when = .{ .volumetric_fog = .{true} } },
-        .volumetric_fog_temporal_reprojection = .{ .when = .{ .volumetric_fog = .{true} } },
-        .volumetric_fog_temporal_amount = .{ .min = 0, .max = 0.99, .step = 0.01, .when = .{ .volumetric_fog = .{true} } },
+        .ssr_max_steps = .{ .min = 8, .max = 256, .step = 1 },
+        .ssr_fade_in = .{ .min = 0, .max = 5, .step = 0.01 },
+        .ssr_fade_out = .{ .min = 0, .max = 8, .step = 0.05 },
+        .ssr_depth_tolerance = .{ .min = 0.01, .max = 5, .step = 0.01 },
+        .ssr_roughness_cutoff = .{ .min = 0.05, .max = 1, .step = 0.01 },
+        .ssil_radius = .{ .min = 0.1, .max = 50, .step = 0.05 },
+        .ssil_intensity = .{ .min = 0, .max = 8, .step = 0.01 },
+        .ssil_sharpness = .{ .min = 0, .max = 1, .step = 0.005 },
+        .ssil_normal_rejection = .{ .min = 0, .max = 8, .step = 0.05 },
+        .sdfgi_cascades = .{ .min = 1, .max = 8, .step = 1 },
+        .sdfgi_min_cell_size = .{ .min = 0.02, .max = 4, .step = 0.01 },
+        .sdfgi_y_scale = .{ .min = 0.5, .max = 1, .step = 0.05 },
+        .sdfgi_bounce_feedback = .{ .min = 0, .max = 4, .step = 0.01 },
+        .sdfgi_energy = .{ .min = 0, .max = 8, .step = 0.02 },
+        .sdfgi_normal_bias = .{ .min = 0, .max = 4, .step = 0.05 },
+        .sdfgi_warmup_sweeps = .{ .min = 0, .max = 64, .step = 1 },
+        .sdfgi_probe_ray_count = .{ .min = 1, .max = 64, .step = 1 },
+        .glow_level_1 = .{ .min = 0, .max = 16, .step = 0.01 },
+        .glow_level_2 = .{ .min = 0, .max = 16, .step = 0.01 },
+        .glow_level_3 = .{ .min = 0, .max = 16, .step = 0.01 },
+        .glow_level_4 = .{ .min = 0, .max = 16, .step = 0.01 },
+        .glow_level_5 = .{ .min = 0, .max = 16, .step = 0.01 },
+        .glow_level_6 = .{ .min = 0, .max = 16, .step = 0.01 },
+        .glow_level_7 = .{ .min = 0, .max = 16, .step = 0.01 },
+        .glow_intensity = .{ .min = 0, .max = 8, .step = 0.01 },
+        .glow_strength = .{ .min = 0, .max = 2, .step = 0.01 },
+        .glow_mix = .{ .min = 0, .max = 1, .step = 0.01 },
+        .glow_bloom = .{ .min = 0, .max = 1, .step = 0.005 },
+        .glow_hdr_threshold = .{ .min = 0, .max = 4, .step = 0.01 },
+        .glow_hdr_scale = .{ .min = 0, .max = 4, .step = 0.01 },
+        .glow_hdr_luminance_cap = .{ .min = 0, .max = 256, .step = 0.5 },
+        .glow_map = .{ .asset = .texture },
+        .glow_map_strength = .{ .min = 0, .max = 1, .step = 0.01 },
+        .volumetric_fog_density = .{ .min = 0, .max = 2, .step = 0.001 },
+        .volumetric_fog_anisotropy = .{ .min = -0.95, .max = 0.95, .step = 0.01 },
+        .volumetric_fog_length = .{ .min = 4, .max = 1000, .step = 0.5 },
+        .volumetric_fog_detail_spread = .{ .min = 0.25, .max = 8, .step = 0.01 },
+        .volumetric_fog_ambient_inject = .{ .min = 0, .max = 4, .step = 0.01 },
+        .volumetric_fog_sky_affect = .{ .min = 0, .max = 1, .step = 0.01 },
+        .volumetric_fog_temporal_amount = .{ .min = 0, .max = 0.99, .step = 0.01 },
     };
 
     /// The environment as the renderer lights with it: every colour field converted from sRGB to

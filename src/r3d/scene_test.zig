@@ -167,13 +167,13 @@ const gi_text =
     \\        .{ .id = 1, .name = "wall", .components = .{ .Transform3D = .{}, .MeshRenderer = .{ .mesh = "builtin:cube" } } },
     \\        .{ .id = 2, .name = "crate", .components = .{ .Transform3D = .{}, .MeshRenderer = .{ .mesh = "builtin:cube", .gi_mode = .dynamic } } },
     \\        .{ .id = 3, .name = "prop", .components = .{ .Transform3D = .{}, .MeshRenderer = .{ .mesh = "builtin:cube", .gi_mode = .disabled } } },
-    \\        .{ .id = 4, .name = "environment", .components = .{ .Environment = .{ .sdfgi = true, .sdfgi_cascades = 6, .sdfgi_min_cell_size = 0.1, .sdfgi_bounce_feedback = 1.5, .sdfgi_use_occlusion = false } } },
+    \\        .{ .id = 4, .name = "environment", .components = .{ .Environment = .{ .sdfgi_cascades = 6, .sdfgi_min_cell_size = 0.1, .sdfgi_bounce_feedback = 1.5, .sdfgi_use_occlusion = false } } },
     \\    },
     \\}
     \\
 ;
 
-test "r3d: gi_mode and the SDFGI settings load, default to static and off, and round trip" {
+test "r3d: gi_mode and the SDFGI settings load, gi_mode defaults to static, and they round trip" {
     var w = try ecs.World.init(alloc, .{ .threads = 0 });
     defer w.deinit();
     var prefabs = scene.Prefabs.init(alloc, registry(), scene.Source.none);
@@ -188,7 +188,6 @@ test "r3d: gi_mode and the SDFGI settings load, default to static and off, and r
     try std.testing.expectEqual(comps.MeshRenderer.GiMode.dynamic, w.get(comps.MeshRenderer, byName(&w, "crate").?).?.gi_mode);
     try std.testing.expectEqual(comps.MeshRenderer.GiMode.disabled, w.get(comps.MeshRenderer, byName(&w, "prop").?).?.gi_mode);
     const e = w.get(comps.Environment, byName(&w, "environment").?).?;
-    try std.testing.expect(e.sdfgi);
     try std.testing.expectEqual(@as(u32, 6), e.sdfgi_cascades);
     try std.testing.expectEqual(@as(f32, 0.1), e.sdfgi_min_cell_size);
     try std.testing.expect(!e.sdfgi_use_occlusion);
@@ -265,4 +264,17 @@ test "r3d: decals load with their defaults, mesh layers load, and both round tri
     const second = try saveToString(&w2, &prefabs2);
     defer alloc.free(second);
     try std.testing.expectEqualStrings(first, second);
+}
+
+test "r3d: the Environment has no switch of its own for an effect, so a scene that sets one does not load" {
+    inline for (.{ "ssr", "ssil", "sdfgi", "glow", "volumetric_fog" }) |field| {
+        var w = try ecs.World.init(alloc, .{ .threads = 0 });
+        defer w.deinit();
+        var prefabs = scene.Prefabs.init(alloc, registry(), scene.Source.none);
+        defer prefabs.deinit();
+        var diag: scene.Diag = .{};
+        const old_scene = ".{ .version = 1, .entities = .{ .{ .id = 1, .name = \"environment\", .components = .{ .Environment = .{ ." ++ field ++ " = true } } } } }";
+        try std.testing.expectError(error.InvalidScene, scene.loadBytes(&w, &prefabs, "old.scene", old_scene, .{ .diag = &diag }));
+        try std.testing.expect(std.mem.indexOf(u8, diag.message(), "unknown field ." ++ field ++ " of Environment") != null);
+    }
 }

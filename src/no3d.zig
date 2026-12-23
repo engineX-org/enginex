@@ -2,7 +2,7 @@
 //! graph with a `scene3d` pass never gets this far: the render graph loader refuses it.
 pub fn invalidatePipelines() void {}
 pub fn beginPrepare() void {}
-pub fn prepareStep(_: anytype, _: anytype, _: usize) void {}
+pub fn prepareStep(_: anytype, _: anytype, _: bool) void {}
 pub fn prepareView(_: usize, _: anytype) void {}
 pub fn uploadFrame() void {}
 pub fn endView() void {}

@@ -270,11 +270,11 @@ fn blockStep(a: gfx.Rgba, b: gfx.Rgba, r: Roi) f32 {
     return worst;
 }
 
-const default_amount = (r3d.render.Environment{}).roughness_limiter_amount;
+const default_amount = (r3d.render.Settings{}).roughness_limiter_amount;
 
 fn setLimiter(on: bool, amount: f32) void {
-    r3d.render.env.roughness_limiter = on;
-    r3d.render.env.roughness_limiter_amount = amount;
+    r3d.settings.roughness_limiter = on;
+    r3d.settings.roughness_limiter_amount = amount;
 }
 
 /// The camera follows the focus entity: `dx` is how far the focus is from where the series start.

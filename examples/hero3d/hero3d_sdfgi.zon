@@ -1,6 +1,6 @@
 // hero3d.zon with SDFGI (`--sdfgi`): the `sdfgi` stage before the opaque pass voxelises the static meshes and traces
 // probes through their distance fields, and the opaque and transparent passes read the probes for their ambient light.
-// A scene whose Environment has `sdfgi` off, or a stage that is off in the editor, lights as hero3d.zon does.
+// A stage that is off in the editor lights as hero3d.zon does.
 // The 3D pipeline of the hero3d example: shadow atlases, depth prepass, light binning, lit opaque
 // and blended meshes into a 4x multisampled HDR target, then the tonemap into an LDR target and
 // FXAA (off) onto the window.

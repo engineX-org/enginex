@@ -63,7 +63,7 @@ pub fn build(b: *std.Build) void {
     const game = enginex.addGame(b, .{
         .name = "my_game",
         .root_source_file = b.path("src/main.zig"),
-        .profile = .@"2d",                 // .@"2d", .@"3d" or .both
+        .profile = .@"2d",                 // .@"2d" or .@"3d"
         .assets = b.path("assets"),
         .project_dir = b.path("src"),      // where the editor reads and writes scenes
         // .smaa = true,                   // force SMAA on or off; null (default) scans the graphs, see "SMAA"
@@ -108,13 +108,12 @@ then `PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR=<sysroot>/lib/pkgconfig:<sysroot>/share
 | Profile | What is built |
 |---|---|
 | `.@"2d"` | The 2D canvas, Box2D, the editor's 2D Scene view. No `r3d`, `physics3d`, `nav`, Jolt, Recast or glTF reader. |
-| `.@"3d"` | Everything. The editor hides components, pass kinds and tools that are 2D-only. |
-| `.both` | Everything, with nothing hidden. Use it for a 3D world with a 2D HUD. |
+| `.@"3d"` | Everything, the 2D half included: a 3D world, a 3D world with a 2D HUD, or a mix. The default. |
 
 A 2D project that names `enginex.r3d` or `enginex.physics3d` gets a compile error that says so. Its
 render graph loader refuses a `scene3d` pass and names the pass and the file. Components, pass kinds and
-material layouts carry a dims tag: a component sets `pub const scene_dims = .@"2d"` or `.@"3d"`, and the
-default is both. The editor's Add component list, Render Graph panel and toolbar follow the profile.
+material layouts carry a dims tag: a component sets `pub const scene_dims = .@"2d"` or `.@"3d"`, and one
+without a tag is offered in every profile. The editor's Add component list, Render Graph panel and toolbar follow the profile.
 
 ## Use engineX in an existing game
 
@@ -808,7 +807,7 @@ with the limiter in it (`pbr_limiter`, from the same source), which the mesh pas
 with it off they use the program a build without the limiter has, so nothing changes. A shader of your own does
 not get it, and neither does the G-buffer that reflections read the roughness cutoff from.
 
-It is a setting of the renderer and not of a scene, so it is in `r3d.render.env` (the same struct as
+It is a setting of the renderer and not of a scene, so it is in `r3d.settings` (the same struct as
 `volfog_grid`), not in the `Environment` component, and a scene without an `Environment` has it too:
 
 | Field | Default | Meaning |
@@ -818,7 +817,7 @@ It is a setting of the renderer and not of a scene, so it is in `r3d.render.env`
 | `roughness_limiter_limit` | `0.18` | 0 to 1. The most the squared roughness grows by (a roughness of 0.04 rises to 0.43 at most). |
 
 It is on by default. Switch it off at start up
-(`r3d.render.env.roughness_limiter = false;`). It leaves a mirror-smooth flat surface alone, softens the
+(`r3d.settings.roughness_limiter = false;`). It leaves a mirror-smooth flat surface alone, softens the
 sparkle of a rippled shiny floor, and also makes a rippled surface glossier (the widened highlight covers
 more pixels), so a floor made for sparkle looks different with it on. hero3d turns it off with `--no-roughness-limiter`
 and tunes it with `--roughness-amount=<f>` and `--roughness-limit=<f>`.
@@ -836,7 +835,14 @@ if (gfx.antialiasingAvailability(.taa)) |why| log(why); // null when the mode ca
 const now = gfx.antialiasing();                     // what the graph does
 _ = gfx.setUpscalerSharpness(0.4);                  // FSR2's sharpness, or the render scale's sharpen
 _ = gfx.setPassEnabled("fxaa", true);               // any pass by name; gfx.passEnabled(name) reads it
+try gfx.setStage(.ssr, true);                       // a 3D effect: volumetric_fog, sdfgi, particles, ssr, ssil, glow, dof, exposure
+if (gfx.stageAvailability(.ssr)) |why| log(why);    // null when the stage is in the graph
+const reflects = gfx.stageEnabled(.ssr);
 ```
+
+A 3D effect has one switch, its stage in the graph: `gfx.setStage`, or the effect's checkbox in the Render
+Graph panel's Quality section. The scene's `Environment` and the cameras hold the effect's parameters and
+no switch of their own, so a stage that is on shows the effect in every scene with an `Environment`.
 
 A mode the graph cannot express (the passes are missing) or the device cannot run (MSAA above what
 the device multisamples) fails with `error.Unavailable`. The reason is in
@@ -2432,7 +2438,7 @@ props, 86 point and spot lights, a sun with cascaded shadows, spot shadows and p
   graph without it has none and the lights stay unshadowed. At most 4 lights per frame get faces: the
   lowest distance to the camera over range, ties by entity. A face with no casters, or that the view cannot
   reach, is not drawn. `PointLight.depth_bias` is in metres along the face axis; the normal offset follows
-  the texel size at the fragment's distance. `--no-point-shadows` (`r3d.env.point_shadows`) turns them off
+  the texel size at the fragment's distance. `--no-point-shadows` (`r3d.settings.point_shadows`) turns them off
   to compare. Counters: `r3d.point_lights`, `r3d.point_faces`, `r3d.point_draws`. Not done: caching the
   faces of lights that do not move, soft edges beyond the 3 x 3 PCF.
 - Shadow bias is in metres for every light: `SpotLight.depth_bias` (0.02) along the axis of the cone and
@@ -3175,10 +3181,10 @@ A mesh that the meshes in front of it hide completely is left out of the draw li
 built without it is the same as before, byte for byte.
 
 ```zig
-r3d.env.occlusion_culling = true;
+r3d.settings.occlusion_culling = true;
 ```
 
-| Setting (`r3d.env`) | Default | Meaning |
+| Setting (`r3d.settings`) | Default | Meaning |
 | --- | --- | --- |
 | `occlusion_culling` | `false` | Turns it on. |
 | `occlusion_width` | 256 | Texels across the depth buffer; the height follows the aspect. Fewer is faster and culls less. |
@@ -3246,8 +3252,7 @@ written, and the inspector shows and saves what is stored.
   whose linear value is known. The tonemap converts the lit image back to sRGB for the window.
 - What 3D converts: the `color` of `DirectionalLight`, `PointLight` and `SpotLight`; the `Environment`
   colours `zenith`, `horizon`, `ground`, `ambient_color`, `fog_color`, `volumetric_fog_albedo` and
-  `volumetric_fog_emission`; the `albedo` and `emission` of a `FogVolume`; and `r3d.env.ambient_sky` and
-  `ambient_ground`, the two colour light of a graph without a `sky` stage. Everything after the upload
+  `volumetric_fog_emission`; and the `albedo` and `emission` of a `FogVolume`. Everything after the upload
   (the sky bake, the spherical harmonics, the fog, the clusters) is linear.
 - What it does not convert: the parameters of a `.material` file. They are numbers for the shader, linear
   as always (`base_color`, `emissive`, a `// @color` parameter), and the glTF factors and textures keep
@@ -3263,7 +3268,7 @@ surface with `C.toLinear() * I * N.L / pi` (`test-hero3d-sky` measures both from
 
 Opt in per project: add a `sky` stage to the graph (after `opaque`, same `color` and `depth`) and an
 `Environment` component to one entity of the scene. Without the stage, or without the component, the
-renderer draws as before (the two-colour `r3d.env.ambient_*` light), pixel for pixel.
+meshes get a fixed sky and ground ambient light.
 
 ```zig
 .{ .name = "sky", .kind = .{ .scene3d = .{ .stage = .sky, .color = "hdr", .depth = "depth" } } },
@@ -3423,23 +3428,24 @@ Fog does not need ambient occlusion and the other way round.
 
 ### Volumetric fog
 
-Opt in per project: add a `volumetric_fog` stage to the graph before the opaque pass and set
-`volumetric_fog` on the scene's `Environment`. Light then scatters in the fog:
+Opt in per project: add a `volumetric_fog` stage to the graph before the opaque pass. Light then
+scatters in the fog of the scene's `Environment`:
 shafts of the sun through gaps, lamps that glow in the air, fog that is
-dark where a shadow falls. A graph without the stage, a scene whose `Environment` has it off, and a
-scene without an `Environment` render as before, pixel for pixel.
+dark where a shadow falls. A graph without the stage or with the stage off, a scene whose `Environment`
+has a `volumetric_fog_density` of 0 and no `FogVolume`, and a scene without an `Environment` draw the
+distance fog.
 
 ```zig
 .{ .name = "volumetric_fog", .kind = .{ .scene3d = .{ .stage = .volumetric_fog, .reads = .{ "sun_shadow", "spot_shadow", "point_shadow" } } } },
 ```
 
 ```zig
-.Environment = .{ .volumetric_fog = true, .volumetric_fog_density = 0.03, .volumetric_fog_anisotropy = 0.6, .volumetric_fog_length = 64 },
+.Environment = .{ .volumetric_fog_density = 0.03, .volumetric_fog_anisotropy = 0.6, .volumetric_fog_length = 64 },
 .FogVolume = .{ .shape = .ellipsoid, .size = .{ 6, 4, 6 }, .density = 0.2, .albedo = "ffd9a8" },
 ```
 
 `gfx.addToGraph(.volumetric_fog)` puts the stage in, switched off (see "Quality settings"), and
-`gfx.setVolumetricFog(true)` or the Volumetric fog checkbox of the Render Graph panel switches it on.
+`gfx.setStage(.volumetric_fog, true)` or the Volumetric fog checkbox of the Render Graph panel switches it on.
 
 | `Environment` field | Default | Meaning |
 |---|---|---|
@@ -3460,7 +3466,7 @@ light the fog scatters, 0 leaves a light out of the fog. A `FogVolume` entity ad
 (`box` or `ellipsoid`), `size` in metres times the entity's scale, `density` (negative takes fog
 away), `albedo`, `emission` and `edge_fade` (the share of the half extent over which the density
 falls to zero). Up to 32 volumes per frame. The editor draws a volume as its box or ellipses.
-`r3d.env.volfog_grid` is the grid, 160 x 90 x 64 cells by default (`--volfog-grid=WxHxD` in hero3d).
+`r3d.settings.volfog_grid` is the grid, 160 x 90 x 64 cells by default (`--volfog-grid=WxHxD` in hero3d).
 
 **How it works.** The grid is aligned to the camera frustum: x and y across the screen, z along the
 view depth. It is stored in `rgba16f` images as a 2D atlas, the depth slices side by side (8 x 8
@@ -3488,7 +3494,7 @@ FSR2 take too), a change of the grid and a frame without the stage drop the hist
 (the editor draws two) has its own volumes. An orthographic camera has no volumetric fog.
 
 **Backends.** Metal and Vulkan run the stage (tested), Direct3D 11 and OpenGL 4.3 compile it.
-`gfx.volumetricFogAvailability()` says why the stage cannot be switched on, and the panel's checkbox
+`gfx.stageAvailability(.volumetric_fog)` says why the stage cannot be switched on, and the panel's checkbox
 is greyed with that reason.
 
 **Cost.** hero3d on an M4 (ReleaseFast, 1512 x 900, 4x MSAA, the sun with spot and point shadows,
@@ -3512,11 +3518,11 @@ fog in an orthographic view.
 ### Screen-space reflections
 
 Opt in per project: add an `ssr` stage to the graph after the blended meshes, point the tonemap (or the
-temporal pass) at its target, and set `ssr` on the scene's `Environment`. Glossy surfaces then reflect what
+temporal pass) at its target. Glossy surfaces then reflect what
 the camera sees. Where a ray misses or leaves the picture, the
 reflection of the sky (see "Sky, ambient light and reflections") stays, so there is no hole. A graph
-without the stage, a scene whose `Environment` has `ssr` off (the default) and a scene without an
-`Environment` render as before, pixel for pixel.
+without the stage or with the stage off, and a scene without an `Environment`, draw no screen-space
+reflections.
 
 ```zig
 .{ .name = "hdr_ssr", .format = .rgba16f },       // target: the scene with the reflections
@@ -3525,7 +3531,7 @@ without the stage, a scene whose `Environment` has `ssr` off (the default) and a
 ```
 
 ```zig
-.Environment = .{ .ssr = true, .ssr_max_steps = 64, .ssr_fade_in = 0.15, .ssr_fade_out = 2.0, .ssr_depth_tolerance = 0.2 },
+.Environment = .{ .ssr_max_steps = 64, .ssr_fade_in = 0.15, .ssr_fade_out = 2.0, .ssr_depth_tolerance = 0.2 },
 ```
 
 `reads` is the lit scene colour (a multisampled target is read through its resolve) and, optionally, the
@@ -3533,7 +3539,7 @@ ambient occlusion map of the opaque pass. `color` is a single-sample `rgba16f` t
 `sky` stage has to be in the graph: the environment's reflection is what the stage replaces, so without it
 the plan warns (`gfx: warning: pass 'ssr': screen space reflections replace the environment's specular
 light, and the graph has no sky stage ... the pass copies the scene`) and the stage copies its input.
-`gfx.addToGraph(.ssr)` puts the stage in, off (see "Quality settings"); `gfx.setScreenSpaceReflections(true)`
+`gfx.addToGraph(.ssr)` puts the stage in, off (see "Quality settings"); `gfx.setStage(.ssr, true)`
 or the Screen-space reflections checkbox of the Render Graph panel switches it on.
 
 | `Environment` field | Default | Meaning |
@@ -3618,11 +3624,11 @@ more, and a graph that does not add the stage pays nothing.
 ### Screen-space indirect lighting
 
 Opt in per project: add an `ssil` stage to the graph before the opaque pass, list its target in the opaque pass's
-`reads`, and set `ssil` on the scene's `Environment`. Each surface then takes one bounce of diffuse light from what
+`reads`. Each surface then takes one bounce of diffuse light from what
 the camera sees: a red wall in the sun tints the floor beside it, and a lit
 panel brightens the shaded wall that faces it. It adds to the ambient diffuse light of the opaque meshes and does not
-touch direct lighting, emission, the sky or the reflections. A graph without the stage, a scene whose `Environment`
-has `ssil` off (the default) and a scene without an `Environment` render as before, pixel for pixel.
+touch direct lighting, emission, the sky or the reflections. A graph without the stage or with the stage off, and a
+scene without an `Environment`, draw without it.
 
 ```zig
 .{ .name = "ssil", .format = .rgba16f },          // target: light (rgb) and openness (a)
@@ -3631,14 +3637,14 @@ has `ssil` off (the default) and a scene without an `Environment` render as befo
 ```
 
 ```zig
-.Environment = .{ .ssil = true, .ssil_radius = 5, .ssil_intensity = 1, .ssil_sharpness = 0.98, .ssil_normal_rejection = 1 },
+.Environment = .{ .ssil_radius = 5, .ssil_intensity = 1, .ssil_sharpness = 0.98, .ssil_normal_rejection = 1 },
 ```
 
 `reads[0]` is a single-sample depth that a `depth_prepass` wrote before the stage (the `depth_ao` of the ambient
 occlusion, or a prepass of its own: with MSAA the scene's depth cannot be read). `reads[1]` is the lit scene colour,
 the target the opaque and sky passes draw into. `color` is a single-sample `rgba16f` target of the same size. The
 graph keeps the lit scene's image for the stage alone. `gfx.addToGraph(.ssil)` puts all of it in, off (see "Quality
-settings"); `gfx.setScreenSpaceIndirectLighting(true)` or the Screen-space indirect lighting checkbox of the Render
+settings"); `gfx.setStage(.ssil, true)` or the Screen-space indirect lighting checkbox of the Render
 Graph panel switches it on.
 
 | `Environment` field | Default | Meaning |
@@ -3676,8 +3682,8 @@ occlude the harmonics in place. So the stage reads the lit scene as it was at th
 it once per frame), moved to where each surface is now. Consequences: the light a pixel
 gets from a surface that moves lags by a frame (a moving surface gives none, as its depth does not match), light that
 the pixel receives is in the next frame's source and bounces again, and the first frame after a camera cut or
-`r3d.render.resetHistory()` has the occlusion but no bounce, and the next has about half of it. When the stage appears (the
-Environment's `ssil` is switched on, or the stage is enabled or added to the graph) the light fades in over 8 frames
+`r3d.render.resetHistory()` has the occlusion but no bounce, and the next has about half of it. When the stage appears (it is
+switched on or added to the graph) the light fades in over 8 frames
 instead of popping in: the first frame shows nothing, then each frame shows an eighth more of the occlusion and the
 bounce (a cut or a resize does not fade: the stage was showing). The bounce does not grow without
 bound: the brightness taken from the picture is capped at 16 (linear), which bounds the sum however high the intensity is
@@ -3719,10 +3725,10 @@ its passes.
 ### Glow
 
 Opt in per project: add a `glow` stage to the graph after the temporal pass (or after the scene, in a graph without one) and
-before the tonemap, and set `glow` on the scene's `Environment`. The bright parts of the HDR image then bleed light into
+before the tonemap. The bright parts of the HDR image then bleed light into
 their surroundings: a lamp gets a halo, a polished crystal or a specular glint spreads a little, a wall under the
-threshold does not. A graph without the stage, a scene whose `Environment` has `glow` off (the default) and a scene
-without an `Environment` render as before, pixel for pixel.
+threshold does not. A graph without the stage or with the stage off, and a scene without an `Environment`, draw no
+glow.
 
 ```zig
 .{ .name = "hdr_glow", .format = .rgba16f },       // target: the scene with the glow added
@@ -3731,12 +3737,12 @@ without an `Environment` render as before, pixel for pixel.
 ```
 
 ```zig
-.Environment = .{ .glow = true, .glow_intensity = 0.3, .glow_hdr_threshold = 1.0, .glow_blend_mode = .screen },
+.Environment = .{ .glow_intensity = 0.3, .glow_hdr_threshold = 1.0, .glow_blend_mode = .screen },
 ```
 
 `gfx.addToGraph(.glow)` puts the stage in, off, in the right place whatever the graph has (see "Quality settings");
-`gfx.setGlow(true)` or the Glow checkbox of the Render Graph panel's Quality section switches it, and
-`gfx.glowAvailability()` says why it cannot.
+`gfx.setStage(.glow, true)` or the Glow checkbox of the Render Graph panel's Quality section switches it, and
+`gfx.stageAvailability(.glow)` says why it cannot.
 
 The stage filters the HDR image down into up to seven levels, the first half the size of the image and each next one half
 the size of the last. A level is a 13 tap downsample of the one above and a 9 tap gaussian along x and y at its own size. On
@@ -3804,8 +3810,8 @@ stage, a camera whose `dof` asks for no blur (the default) and a scene without a
 ```
 
 `gfx.addToGraph(.dof)` puts the stage in, off, in the right place whatever the graph has (see "Quality settings");
-`gfx.setDepthOfField(true)` or the Depth of field checkbox of the Render Graph panel's Quality section switches it, and
-`gfx.depthOfFieldAvailability()` says why it cannot.
+`gfx.setStage(.dof, true)` or the Depth of field checkbox of the Render Graph panel's Quality section switches it, and
+`gfx.stageAvailability(.dof)` says why it cannot.
 
 | `Camera3D.dof` | Default | |
 | --- | --- | --- |
@@ -3862,8 +3868,8 @@ the stage, and a camera whose exposure is the default (`multiplier` 1, `auto` of
 ```
 
 `gfx.addToGraph(.exposure)` puts the stage in, off, in the right place whatever the graph has (see "Quality settings");
-`gfx.setAutoExposure(true)` or the Auto exposure checkbox of the Render Graph panel's Quality section switches it, and
-`gfx.autoExposureAvailability()` says why it cannot.
+`gfx.setStage(.exposure, true)` or the Auto exposure checkbox of the Render Graph panel's Quality section switches it, and
+`gfx.stageAvailability(.exposure)` says why it cannot.
 
 | Field of `Camera3D.exposure` | Default | Meaning |
 |---|---|---|
@@ -4079,13 +4085,11 @@ Set it before the first update. The streamed things are the `MeshRenderer`s
 
 ### SDFGI
 
-Opt in per project: add an `sdfgi` stage to the graph before the opaque pass and set `sdfgi` on the scene's
-`Environment`. The meshes marked `static` then bounce diffuse light off one another at any distance and off screen,
+Opt in per project: add an `sdfgi` stage to the graph before the opaque pass. The meshes marked `static` then bounce diffuse light off one another at any distance and off screen,
 and rough surfaces reflect it: a lamp lights the floor it stands on, a red wall in the
 sun tints the room, and the light does not pass through a wall. It replaces the sky's ambient diffuse light where the
-cascades reach, and the sky's light still comes in wherever rays leave the room. A graph without the stage, a scene
-whose `Environment` has `sdfgi` off (the default) and a scene without an `Environment` render as before, pixel for
-pixel.
+cascades reach, and the sky's light still comes in wherever rays leave the room. A graph without the stage or with the
+stage off, and a scene without an `Environment`, keep the sky's ambient light.
 
 SDFGI's diffuse light is multiplied by the ambient occlusion map like the sky's ambient light: the contact shading at
 joints and under objects that the probes are too coarse for. The map has no grid in it (a flat surface is exactly 1 and
@@ -4096,11 +4100,11 @@ the 4 x 4 pattern is blurred away), so it does not show in the light.
 ```
 
 ```zig
-.Environment = .{ .sdfgi = true, .sdfgi_cascades = 4, .sdfgi_min_cell_size = 0.2, .sdfgi_bounce_feedback = 1 },
+.Environment = .{ .sdfgi_cascades = 4, .sdfgi_min_cell_size = 0.2, .sdfgi_bounce_feedback = 1 },
 .MeshRenderer = .{ .mesh = "room.glb", .gi_mode = .static },
 ```
 
-`gfx.addToGraph(.sdfgi)` puts the stage in, off (see "Quality settings"); `gfx.setSdfgi(true)` or the SDFGI
+`gfx.addToGraph(.sdfgi)` puts the stage in, off (see "Quality settings"); `gfx.setStage(.sdfgi, true)` or the SDFGI
 checkbox of the Render Graph panel switches it on.
 
 `MeshRenderer.gi_mode`:
@@ -4203,9 +4207,9 @@ frames after 120, 5 runs of each line taken in turn, the first 2 dropped, mean o
 the room of `--sdfgi`, on a quiet machine. The timer counts in steps of 0.26 ms, so a median is one of those, and the
 mean tells more:
 
-| Graph | Median ms | Mean ms | Over the same view with `Environment.sdfgi` off (median / mean) |
+| Graph | Median ms | Mean ms | Over the same view with the stage off (median / mean) |
 |---|---|---|---|
-| stage in the graph, `sdfgi` off (`--sdfgi-off`) | 1.77 | 1.96 | 0 |
+| stage in the graph, switched off (`--sdfgi-off`) | 1.77 | 1.96 | 0 |
 | on, lights still (`--sdfgi`) | 6.03 | 5.88 | +4.3 / +3.9 |
 | on, a point light moving in every frame (`--sdfgi-moving-light`) | 6.55 | 6.01 | +4.8 / +4.1 (+0.5 / +0.1 over still) |
 | on, the camera jumped 300 m into the closed box (`--sdfgi-teleport`; off in the same view: 1.64 / 1.93) | 5.51 | 5.31 | +3.9 / +3.4 |
@@ -4248,8 +4252,8 @@ stage, or a scene without emitters, renders as before, byte for byte. A 2D proje
     .process = .{ .direction = .{ 0, 1, 0 }, .spread = 20, .initial_velocity_min = 3, .initial_velocity_max = 5 } },
 ```
 
-`gfx.addToGraph(.particles)` puts the stage in, off (see "Quality settings"); `gfx.setParticles(true)` switches it on and
-`gfx.particlesAvailability()` says why not. `zig build hero3d -- --particles` shows embers, smoke and a spark fountain.
+`gfx.addToGraph(.particles)` puts the stage in, off (see "Quality settings"); `gfx.setStage(.particles, true)` switches it on and
+`gfx.stageAvailability(.particles)` says why not. `zig build hero3d -- --particles` shows embers, smoke and a spark fountain.
 
 **The simulation.** Particle `i` of an emitter is born `i / amount` of the way through every `lifetime` (squeezed by
 `explosiveness`) and dies after its own life. Everything it does at birth is a hash of the seed, its index and its cycle, so
@@ -4578,12 +4582,12 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-hero3d-fsr2` | FSR2 at half the render scale is closer to the full resolution picture than a bilinear resample, leaves no ghost of a block that moved, and starts again at a camera cut. Needs a window and a GPU. |
 | `test-hero3d-volfog` | Volumetric fog off draws what the graph without the stage draws, byte for byte; a wall's shadow darkens the air; a lamp lights a fog volume; reprojection calms a still picture; a camera cut or a reset drops the history. Needs a window and a GPU. |
 | `test-hero3d-quality` | The antialiasing and upscaling settings: `gfx.setAntialiasing` and `gfx.setUpscaler` through every mode on the default graph, after Add to graph. Needs a window and a GPU. |
-| `test-hero3d-ssr` | Screen-space reflections off (the Environment's switch, or the stage) draw what the graph without the stage draws, byte for byte; a smooth floor shows the colour of a cube where the cube's image lies and not beside it; a rough floor, a cube out of view and a sky of the cube's colour leave the floor as the environment alone draws it, with no dark pixels at the edge of the picture; a still camera gives a still picture, with and without TAA, and the first frame after a camera cut equals the settled one; the silhouette of the reflection of a leaning pillar stays within 0.5 pixels RMS of a straight line (0.6 at half size). Needs a window and a GPU. |
+| `test-hero3d-ssr` | Screen-space reflections off (the stage) draw what the graph without the stage draws, byte for byte; a smooth floor shows the colour of a cube where the cube's image lies and not beside it; a rough floor, a cube out of view and a sky of the cube's colour leave the floor as the environment alone draws it, with no dark pixels at the edge of the picture; a still camera gives a still picture, with and without TAA, and the first frame after a camera cut equals the settled one; the silhouette of the reflection of a leaning pillar stays within 0.5 pixels RMS of a straight line (0.6 at half size). Needs a window and a GPU. |
 | `test-hero3d-ssr-turn` | A mirror wall under a black sky turns from 0 (its plane holds the view direction) to 90 degrees (it faces the camera) with a glowing box at the place its reflection shows at the wall's middle: the light the reflections add at 45 degrees, where the ray leaves sideways across the picture, is 0.5 to 2 times the value at 0, past 45 it only falls, by at most 0.35 of its largest value per degree, and at 90 nothing is left; while the wall turns half a degree a frame the largest 16 x 16 block step between frames stays at or below the 0.3008 that Godot gives for the same motion. Offscreen with `-Doffscreen` (the default on Metal and Vulkan), or in a window. |
-| `test-hero3d-ssil` | Screen-space indirect lighting off (the Environment's switch, or the stage) draws what the graph without the stage draws, byte for byte; a white floor beside a lit red wall is redder near it, less farther and not beyond the radius; a white wall in the shade is brighter with a lit one opposite; the picture does not grow over 120 still frames; an open floor under a bright coloured sky and a metal slab do not change; a still camera gives a still picture; a camera on the move keeps the bounce; `resetHistory` and a camera cut drop the history and it comes back; half size, TAA, a render scale and FSR2 show the bounce; switching the light on in a settled still view adds light from the first frames, comes within a measured bound of the settled picture and changes no 16 x 16 block between two frames by more than a camera cut does. Needs a window and a GPU. |
+| `test-hero3d-ssil` | Screen-space indirect lighting off (the stage) draws what the graph without the stage draws, byte for byte; a white floor beside a lit red wall is redder near it, less farther and not beyond the radius; a white wall in the shade is brighter with a lit one opposite; the picture does not grow over 120 still frames; an open floor under a bright coloured sky and a metal slab do not change; a still camera gives a still picture; a camera on the move keeps the bounce; `resetHistory` and a camera cut drop the history and it comes back; half size, TAA, a render scale and FSR2 show the bounce; switching the light on in a settled still view adds light from the first frames, comes within a measured bound of the settled picture and changes no 16 x 16 block between two frames by more than a camera cut does. Needs a window and a GPU. |
 | `test-hero3d-dof` | Depth of field off (the camera's, or the stage) draws what the graph without the stage draws, byte for byte; a slab beyond the far distance has a blurred edge, one in focus is as sharp as without the stage, one in the transition is in between; a slab at 1 m has a smooth edge with no ring over a sharp wall; a sharp slab and a blurred wall do not bleed over each other either way; the shapes and qualities blur alike; the blur holds with TAA, with a render scale of 0.5 and with FSR2; a camera that slides while the focus distance falls, without and with TAA, and a point that moves a pixel a frame, do not flicker. Needs a window and a GPU. |
 | `test-hero3d-decal` | No decal in view, an inert decal, a cull mask that shares no layer and a decal past its distance fade all draw the scene without decals, byte for byte, and giving the meshes the layer brings the decal back to the byte; a decal changes its box and not one pixel outside it; the albedo mix, the upper and lower fades give their numbers; a normal fade of 0.5 keeps a wall at a right angle free of paint while the floor keeps it; a normal map tilted towards the sun, a metal ORM texture and an emission texture change what they should; a one texel checker on a floor and a wall does not flicker in any 16 x 16 or 4 x 4 block as the camera orbits, and a target does not swim on its surface, without and with TAA. Needs a window and a GPU. |
-| `test-hero3d-glow` | Glow off (the Environment's switch, or the stage) draws what the graph without the stage draws, byte for byte; a surface under the threshold adds no glow and is not changed by the blend, one over it glows; a 7 pixel dot at 20.0 has a glow within a band of the measured one (peak 0.10 to 0.22, a tenth at 12 to 35 px); a 2 pixel glint at 300.0 splashes under 0.05; a dot that moves a pixel a frame keeps its glow's peak and energy within x1.2; the dot and a slab sliding 1.5 pixels a frame, without and with TAA, change no 16 x 16 block by more than a bound and keep its step steady; a still camera with TAA gives a still glow; `addToGraph(.taa)` on a graph with the stage puts the temporal pass in front of it. Needs a window and a GPU. |
+| `test-hero3d-glow` | Glow off (the stage) draws what the graph without the stage draws, byte for byte; a surface under the threshold adds no glow and is not changed by the blend, one over it glows; a 7 pixel dot at 20.0 has a glow within a band of the measured one (peak 0.10 to 0.22, a tenth at 12 to 35 px); a 2 pixel glint at 300.0 splashes under 0.05; a dot that moves a pixel a frame keeps its glow's peak and energy within x1.2; the dot and a slab sliding 1.5 pixels a frame, without and with TAA, change no 16 x 16 block by more than a bound and keep its step steady; a still camera with TAA gives a still glow; `addToGraph(.taa)` on a graph with the stage puts the temporal pass in front of it. Needs a window and a GPU. |
 | `test-hero3d-exposure` | A camera with the default exposure, and the stage off, draw what the graph without the stage draws, byte for byte; a camera multiplier of 2 and 0.5 scales a wall by 2 and 0.5; each tonemap curve (and white point) reads within 2 levels of a reference at greys of 0.05 to 4; auto exposure starts settled, settles a 0.05 wall and a 0.8 wall to the same display value, falls back smoothly in about 90 frames after a turn from the dark wall to the bright one and rises smoothly on the way back (no reversal, no step beyond a bound, no 16 x 16 block that steps more than 14 levels), and a still camera, without and with TAA, changes no block; `addToGraph(.taa)` on a graph with the stage puts the temporal pass in front of it. Writes `zig-out/exposure_curve.csv`, the mean level and the largest block step of every frame. Needs a window and a GPU. |
 | `test-hero3d-streaming` | Asset streaming over a road of props that holds 2.6 times the memory budget: the streamed models stay under the budget, every prop within the far plane has its model, no update takes more than 20 ms of CPU time of the main thread (wall times are printed, not asserted), everything is freed with the camera far from the road, and a walk back shows no 16 x 16 block that differs from the run with everything loaded (the first run is that reference). Needs a window and a GPU. |
 | `test-hero3d-smaa` | SMAA softens the edges of a block, keeps more of a grille of thin rods and of a texture than FXAA, a higher edge threshold finds fewer edges, and with the pass off the image equals the one without it. Needs a window and a GPU. |

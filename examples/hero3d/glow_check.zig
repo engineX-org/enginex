@@ -4,7 +4,7 @@
 //! the picture is the glow alone, through a tonemap with an exposure of 1 and no vignette, so that a shot level maps
 //! back to a linear value.
 //!
-//! - Off: with `Environment.glow` off, or the stage off in the graph, the shot equals the one the default graph (no stage)
+//! - Off: with the stage off in the graph, the shot equals the one the default graph (no stage)
 //!   takes in the `--glow-ref` run, to the byte.
 //! - Threshold: the slab under the threshold adds nothing around it or to itself in the default (screen) blend, the one
 //!   over it glows.
@@ -161,7 +161,7 @@ pub const Check = struct {
         const d_env = differing(ref, env_off);
         const d_stage = differing(ref, stage_off);
         std.debug.print("hero3d: glow check: off: {d} bytes differ from the default graph with the Environment off, {d} with the stage off\n", .{ d_env, d_stage });
-        if (d_env != 0) self.fail("with Environment.glow off the picture differs from the graph without the stage ({d} bytes)", .{d_env});
+        if (d_env != 0) self.fail("with the stage switched off the picture differs from the graph without the stage ({d} bytes)", .{d_env});
         if (d_stage != 0) self.fail("with the stage off the picture differs from the graph without the stage ({d} bytes)", .{d_stage});
 
         // Threshold and replace.
@@ -411,10 +411,8 @@ fn orderProblem() ?[]const u8 {
 
 fn setGlow(sim: *game.Sim, on: bool, mode: r3d.environment.GlowBlend) void {
     const ent = game.byName(&sim.world, "environment") orelse return;
-    if (sim.world.get(r3d.Environment, ent)) |env| {
-        env.glow = on;
-        env.glow_blend_mode = mode;
-    }
+    if (sim.world.get(r3d.Environment, ent)) |env| env.glow_blend_mode = mode;
+    if (gfx.stageEnabled(.glow) != on) gfx.setStage(.glow, on) catch {};
 }
 
 fn setSsao(on: bool) void {

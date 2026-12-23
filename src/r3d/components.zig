@@ -42,7 +42,7 @@ pub const FirstPerson = camera3d.FirstPerson;
 pub const MeshRenderer = struct {
     pub const scene_dims = .@"3d";
 
-    /// How a mesh takes part in SDFGI (`Environment.sdfgi`, see `sdfgi.zig`). Without SDFGI it does nothing.
+    /// How a mesh takes part in SDFGI (the `sdfgi` stage, see `sdfgi.zig`). Without SDFGI it does nothing.
     pub const GiMode = enum {
         /// Baked into the signed distance field: the mesh bounces light, occludes it and receives it. Moving,
         /// hiding or changing it re-bakes the region it touches. A skinned mesh is never baked.

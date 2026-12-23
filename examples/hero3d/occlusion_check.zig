@@ -98,7 +98,7 @@ pub const Check = struct {
             const next = k + 1;
             const run = next / per_run;
             const j = next % per_run;
-            if (j == 0) r3d.env.occlusion_culling = runs[run] == .on;
+            if (j == 0) r3d.settings.occlusion_culling = runs[run] == .on;
             const shot: usize = if (j < settle) 0 else j - settle;
             place(sim, poseAt(shot));
             if (j >= settle) {
@@ -117,7 +117,7 @@ pub const Check = struct {
     }
 
     fn evaluate(self: *Check) u8 {
-        r3d.env.occlusion_culling = false;
+        r3d.settings.occlusion_culling = false;
         const alloc = e.fileio.alloc;
         var lum: [runs.len][n_shots][]f32 = undefined;
         var have: usize = 0;

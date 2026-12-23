@@ -3,7 +3,7 @@
 //! right (the sun shines in through it and lights the red wall low down and the floor), a lamp that gives off light in
 //! the far left corner behind a partition, a crate, and a cyan lamp (the beacon) that the check moves in and out.
 //!
-//! - Off: with `Environment.sdfgi` off, or the stage off in the graph, the shot equals the one the default graph (no
+//! - Off: with the stage off in the graph, the shot equals the one the default graph (no
 //!   stage) takes in the `--sdfgi-ref` run, to the byte.
 //! - Bounce: the far wall is brighter with SDFGI than with the sky's ambient light alone, and redder where the red wall
 //!   (out of the picture) is nearest.
@@ -637,7 +637,7 @@ pub const Check = struct {
             },
             T.j_off => self.shot(.j_off),
             T.j_on_set => {
-                gfx.setScreenSpaceIndirectLighting(true) catch |err| {
+                gfx.setStage(.ssil, true) catch |err| {
                     self.can_ssil = false;
                     self.fail("setScreenSpaceIndirectLighting: {s}", .{@errorName(err)});
                 };
@@ -680,7 +680,7 @@ pub const Check = struct {
         const ref_late = imgs[@backingInt(Shot.ref_late)].?;
         const same_stage = std.mem.eql(u8, stage_off.px, ref_late.px);
         std.debug.print("hero3d: sdfgi check: off equals the graph without the stage: environment off {}, stage off {}\n", .{ same_env, same_stage });
-        if (!same_env) self.fail("with Environment.sdfgi off the picture differs from the graph without the stage ({d:.3} levels)", .{meanAbs(a_off, ref)});
+        if (!same_env) self.fail("with the stage switched off the picture differs from the graph without the stage ({d:.3} levels)", .{meanAbs(a_off, ref)});
         if (!same_stage) self.fail("with the stage off the picture differs from the graph without the stage ({d:.3} levels)", .{meanAbs(stage_off, ref_late)});
 
         // Bounce: more light on the floor than the sky's ambient light gives, and redder near the red wall.
@@ -1129,7 +1129,8 @@ fn setEnergy(sim: *game.Sim, k: f32) void {
 }
 
 fn setSdfgi(sim: *game.Sim, on: bool) void {
-    if (envOf(sim)) |env| env.sdfgi = on;
+    _ = sim;
+    if (gfx.stageEnabled(.sdfgi) != on) gfx.setStage(.sdfgi, on) catch {};
 }
 
 fn setFeedback(sim: *game.Sim, k: f32) void {
@@ -1141,7 +1142,8 @@ fn setOcclusion(sim: *game.Sim, on: bool) void {
 }
 
 fn setSsil(sim: *game.Sim, on: bool) void {
-    if (envOf(sim)) |env| env.ssil = on;
+    _ = sim;
+    if (gfx.stageEnabled(.ssil) != on) gfx.setStage(.ssil, on) catch {};
 }
 
 fn setGi(sim: *game.Sim, name: []const u8, mode: r3d.MeshRenderer.GiMode) void {

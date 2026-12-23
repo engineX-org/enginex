@@ -57,7 +57,6 @@
                     .fog = false,
                     .fog_color = .{ 0.7977377, 0.83600694, 0.9063317 },
                     .fog_density = 0.03,
-                    .volumetric_fog = true,
                     .volumetric_fog_density = 0.03,
                     .volumetric_fog_anisotropy = 0.5,
                     .volumetric_fog_length = 40,
