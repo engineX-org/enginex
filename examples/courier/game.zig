@@ -98,8 +98,6 @@ pub const Game = struct {
     halo_e: ecs.Entity = ecs.Entity.null_entity,
     heal_e: ecs.Entity = ecs.Entity.null_entity,
     next_enemy_id: u32 = 1,
-    /// Last `Spawned.seq` handed out.
-    spawn_seq: u32 = 0,
     ally_ids: [2]u32 = .{ 0, 0 },
     ally_n: usize = 0,
     /// The scene file: its prefabs, the loaded entities, and what the game keeps from it.
@@ -313,6 +311,36 @@ pub const Game = struct {
         }
     }
 
+    /// The canvas tint of the world at camera depth `mine_k`: the outpost's cool light, the mine's dark, the alarm's red pulse.
+    pub fn worldTint(g: *const Game, mine_k: f32) Color {
+        var tint = Color.rgb(0.86, 0.88, 0.96).lerp(Color.rgb(0.44, 0.48, 0.6), mine_k);
+        if (g.alarm) {
+            const pulse = 0.5 + 0.5 * @sin(g.alarm_t * 5.0);
+            tint = tint.lerp(Color.rgb(0.95, 0.45, 0.42), 0.25 + 0.2 * pulse);
+        }
+        return tint;
+    }
+
+    /// What keeps the hero readable in the dark: most of the world tint cancelled on them (brightness only).
+    pub fn liftOf(tint: Color) Color {
+        const lum = tint.r * 0.3 + tint.g * 0.59 + tint.b * 0.11;
+        const lk = m.lerp(1.0 / lum, 1.0, 0.12);
+        return Color.rgb(lk, lk, lk);
+    }
+
+    /// An entity that shows a character: a `Sprite2D` and a `SpriteAnimator2D` on `sheet`, a child of `parent`, with the
+    /// sprite's pivot from the sheet. `speed` 1 lets the animator play the clip; 0 leaves the time to the game, which
+    /// sets it every tick.
+    pub fn spawnVisual(g: *Game, parent: ecs.Entity, sheet: []const u8, clip: []const u8, offset: Vec2, lit: bool, speed: f32) ecs.Entity {
+        return g.spawn(.{
+            Transform2D{ .pos = offset, .scale = v2(0.8, 0.8) },
+            comps.ChildOf{ .parent = parent },
+            comps.PrevTransform2D{},
+            e.sprite2d.Sprite2D{ .filter = .linear, .lit = lit },
+            e.anim.SpriteAnimator2D{ .sheet = sheet, .clip = clip, .speed = speed },
+        });
+    }
+
     pub fn spawnLight(g: *Game, at: Vec2, color: Color, energy: f32, size: f32) ecs.Entity {
         return g.spawn(.{ Transform2D{ .pos = at }, comps.Light{ .color = color, .energy = energy, .size = size } });
     }
@@ -369,27 +397,18 @@ pub const Game = struct {
 
     pub fn spawnLater(g: *Game, bundle: anytype) void {
         var c = g.world.commands();
-        const tag = g.spawnTag();
         inline for (@typeInfo(@TypeOf(bundle)).@"struct".field_types, 0..) |FT, i| {
-            if (FT == Transform2D) return c.spawn(bundle ++ .{ comps.GlobalTransform2D.of(bundle[i]), tag });
+            if (FT == Transform2D) return c.spawn(bundle ++ .{comps.GlobalTransform2D.of(bundle[i])});
         }
-        c.spawn(bundle ++ .{tag});
+        c.spawn(bundle);
     }
 
-    /// Spawns an entity with the next `Spawned` sequence number, which gives it a stable place in
-    /// the draw lists (draw_order.zig).
+    /// Spawns an entity; one with a `Transform2D` has its `GlobalTransform2D` from the moment it exists.
     pub fn spawn(g: *Game, bundle: anytype) ecs.Entity {
-        const tag = g.spawnTag();
-        // An entity with a `Transform2D` has its `GlobalTransform2D` from the moment it exists.
         inline for (@typeInfo(@TypeOf(bundle)).@"struct".field_types, 0..) |FT, i| {
-            if (FT == Transform2D) return g.world.spawn(bundle ++ .{ comps.GlobalTransform2D.of(bundle[i]), tag });
+            if (FT == Transform2D) return g.world.spawn(bundle ++ .{comps.GlobalTransform2D.of(bundle[i])});
         }
-        return g.world.spawn(bundle ++ .{tag});
-    }
-
-    fn spawnTag(g: *Game) comps.Spawned {
-        g.spawn_seq += 1;
-        return .{ .seq = g.spawn_seq };
+        return g.world.spawn(bundle);
     }
 
     /// Whether the scene has a hero. A scene opened on its own in the editor (a mine, an outpost)

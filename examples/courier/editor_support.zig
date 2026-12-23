@@ -37,7 +37,6 @@ pub fn reload(g: *Game, bytes: []const u8) void {
 /// change to anything the other objects depend on (rectangles, colliders, terrain art, zones, spawn points, enemies) asks for the scene to be built again once the edit ends.
 pub fn finalize(g: *Game, ent: ecs.Entity) editor.Rebuild {
     const w = &g.world;
-    if (w.get(comps.Sprite, ent)) |sp| scene_load.finalizeSprite(sp);
     inline for (.{ comps.Solid, comps.Hazard, comps.Terrain, comps.Breakable, comps.Zone, comps.Backdrop, comps.Hollow, comps.SpawnPoint, Enemy }) |T| {
         if (w.has(T, ent)) return .scene;
     }
@@ -86,10 +85,11 @@ pub fn shapesIn(g: *Game, w: *ecs.World, ent: ecs.Entity, out: *editor.ShapeList
     _ = g;
     const at: Vec2 = if (e.transform.computeWorld2D(w, ent)) |t| t.pos else .{};
     var drawn = false;
-    if (w.get(comps.Sprite, ent)) |sp| {
-        if (sp.k > 0) {
-            const sz = sp.tex.size().scale(sp.k);
-            out.add(.{ .kind = .sprite, .geom = .{ .rect = .{ .pos = sp.topLeft(at), .size = sz } }, .z = sp.z });
+    if (w.get(e.sprite2d.Sprite2D, ent)) |sp| {
+        if (sp.texture.len > 0) {
+            const quad = e.sprite2d.quadOf(sp.*, e.gfx.texture(sp.texture)).rect;
+            const k = if (e.transform.computeWorld2D(w, ent)) |t| t.scale else Vec2.one;
+            out.add(.{ .kind = .sprite, .geom = .{ .rect = .{ .pos = at.add(quad.pos.mul(k)), .size = quad.size.mul(k) } }, .z = sp.z });
             drawn = true;
         }
     }

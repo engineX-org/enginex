@@ -49,7 +49,7 @@ Each feature has one example that shows the current way to use it.
 | Game runner, flags, `game_files`, editor host                        | The 2D and 3D `enginex init` templates |
 | `Sprite2D`, `SpriteAnimator2D`                                         | sprite2d                              |
 | `Sprite2D` texel pivot, scene order of equal `z`                     | sprite2d                              |
-| `Parallax2D`, tweens, delayed calls, unscaled time                   | `src/anim/tests.zig`, `src/sprite2d_tests.zig` (courier after its port) |
+| `Parallax2D`, `SpriteAnimator2D` on a packed atlas, tweens, delayed calls, unscaled time | courier                  |
 | 2D lights                                                            | lights2d                              |
 | `GpuParticles2D`                                                     | particles2d                           |
 | 2D meshes, SMAA in 2D                                                | mesh2d                                |

@@ -5,8 +5,8 @@
             .local = 1,
             .name = "crystal",
             .components = .{
-                .Transform2D = .{},
-                .Sprite = .{ .art = "art/props/crystal.png", .scale = 1.1, .z = -1, .pivot = .{ 0.5, 1 }, .pivot_px = .{ 0, -4 } },
+                .Transform2D = .{ .scale = .{ 0.88, 0.88 } },
+                .Sprite2D = .{ .texture = "art/props/crystal.png", .pivot = .{ 0, 38.9545 }, .z = -1, .filter = .linear },
             },
         },
         .{
@@ -14,7 +14,7 @@
             .name = "crystal light",
             .prefab = "prefabs/light_cyan.scene",
             .components = .{
-                .Transform2D = .{ .pos = .{ 0, -28.8 } },
+                .Transform2D = .{ .pos = .{ 0, -32.7273 } },
                 .ChildOf = .{ .parent = 1 },
             },
         },

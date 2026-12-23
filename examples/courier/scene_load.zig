@@ -7,7 +7,7 @@
 //!
 //! Spawn order is the order of the file, which is the order the old `level.zig` tables were walked in,
 //! so enemy ids and the sequence of random numbers are unchanged. Draw order at equal z follows the
-//! scene ids, which ascend in file order (draw_order.zig).
+//! scene ids, which ascend in file order (`sprite2d.orderKey`).
 const std = @import("std");
 const e = @import("enginex");
 const m = e.math;
@@ -25,7 +25,8 @@ const terrain_mod = @import("terrain.zig");
 const Terrain = terrain_mod.Terrain;
 const Foreground = @import("foreground.zig").Foreground;
 const Game = @import("game.zig").Game;
-const Enemy = @import("enemy.zig").Enemy;
+const enemy_mod = @import("enemy.zig");
+const Enemy = enemy_mod.Enemy;
 const Hero = @import("player.zig").Hero;
 const Scarf = @import("scarf.zig").Scarf;
 const CharacterState2D = comps.CharacterState2D;
@@ -121,7 +122,6 @@ fn finalize(g: *Game, res: *const scene.LoadResult) void {
             c.layer = .hazard;
             c.is_trigger = true;
         }
-        if (w.get(comps.Sprite, ent)) |sp| finalizeSprite(sp);
         if (w.get(Enemy, ent)) |en| finalizeEnemy(g, ent, en);
         if (w.has(comps.Player, ent)) finalizePlayer(g, ent);
         if (w.get(comps.Zone, ent)) |z| f.zones[@backingInt(z.id)] = level.rpx(z.rect);
@@ -152,7 +152,7 @@ fn finalize(g: *Game, res: *const scene.LoadResult) void {
 /// (loaded as `res`), as the game builds its own: solids' and hazards' rectangles, sprites, enemies in
 /// their spawn pose, terrain shapes, backdrops, the hollow and the bridge's planks. What the game
 /// itself keeps (zones, spawn points, the hero) is not touched; the facts that drawing reads go to `f`.
-pub fn finalizeContext(w: *ecs.World, res: *const scene.LoadResult, f: *Facts) void {
+pub fn finalizeContext(g: *Game, w: *ecs.World, res: *const scene.LoadResult, f: *Facts) void {
     var specs: std.ArrayList(@import("terrain.zig").Spec) = .empty;
     defer specs.deinit(alloc);
     var terrain_ents: std.ArrayList(ecs.Entity) = .empty;
@@ -169,8 +169,7 @@ pub fn finalizeContext(w: *ecs.World, res: *const scene.LoadResult, f: *Facts) v
             if (w.has(comps.Bridge, ent)) f.bridge = r;
         }
         if (w.get(comps.Hazard, ent)) |h| h.rect = level.rpx(h.tiles);
-        if (w.get(comps.Sprite, ent)) |sp| finalizeSprite(sp);
-        if (w.get(Enemy, ent)) |en| makeEnemy(w, ent, en, 0);
+        if (w.get(Enemy, ent)) |en| makeEnemy(g, w, ent, en, 0);
         if (w.get(comps.Backdrop, ent)) |b| {
             if (f.backdrop_n < f.backdrops.len) {
                 f.backdrops[f.backdrop_n] = level.rpx(b.rect);
@@ -220,24 +219,15 @@ fn finalizePlayer(g: *Game, ent: ecs.Entity) void {
     g.hero_e = ent;
     g.facts.start = at;
     w.get(Hero, ent).?.* = Hero.create(at);
+    w.get(Hero, ent).?.sprite_e = g.spawnVisual(ent, "anim/hero.anim2d", "idle", v2(0, 3), false, 1);
     w.get(CharacterState2D, ent).?.* = Hero.state;
     w.get(Scarf, ent).?.reset(at.add(v2(-6, -50)));
-}
-
-/// Loads the texture and works out where the image's corner is for the sprite's anchor.
-pub fn finalizeSprite(sp: *comps.Sprite) void {
-    const tex = gfx.texture(sp.art);
-    const k = sp.unit * sp.scale;
-    const sz = tex.size().scale(k);
-    sp.tex = tex;
-    sp.k = k;
-    sp.origin = v2(sz.x * sp.pivot.x + sp.pivot_px.x, sz.y * sp.pivot.y + sp.pivot_px.y);
 }
 
 pub fn finalizeEnemy(g: *Game, ent: ecs.Entity, en: *Enemy) void {
     const w = &g.world;
     const authored = en.*;
-    makeEnemy(w, ent, en, g.next_enemy_id);
+    makeEnemy(g, w, ent, en, g.next_enemy_id);
     g.next_enemy_id += 1;
     if (!authored.hostile and g.ally_n < g.ally_ids.len) {
         g.ally_ids[g.ally_n] = en.id;
@@ -246,7 +236,7 @@ pub fn finalizeEnemy(g: *Game, ent: ecs.Entity, en: *Enemy) void {
 }
 
 /// The authored enemy of the scene becomes the game's: its state, first animation frame and body.
-fn makeEnemy(w: *ecs.World, ent: ecs.Entity, en: *Enemy, id: u32) void {
+fn makeEnemy(g: *Game, w: *ecs.World, ent: ecs.Entity, en: *Enemy, id: u32) void {
     const authored = en.*;
     const at = worldPos(w, ent);
     var made = Enemy.create(id, authored.kind, at);
@@ -259,6 +249,17 @@ fn makeEnemy(w: *ecs.World, ent: ecs.Entity, en: *Enemy, id: u32) void {
     const c = w.get(comps.Collider, ent).?;
     c.shape = Enemy.shape(authored.kind);
     c.layer = .enemy;
+    const first = enemy_mod.data(authored.kind).frames[0];
+    if (w == &g.world) {
+        en.visual = g.spawnVisual(ent, enemy_mod.sheetOf(authored.kind), "idle", v2(0, 4), true, 0);
+        en.frame(g, first);
+    } else {
+        var sp = e.sprite2d.Sprite2D{ .filter = .linear };
+        const probe = e.anim.SpriteAnimator2D{ .sheet = enemy_mod.sheetOf(authored.kind), .clip = if (authored.kind == .mite) "walk" else "idle", .flip_x = en.facing != enemy_mod.data(authored.kind).art_faces };
+        _ = e.anim.sprite_anim.pose(g.world.resource(e.anim.Anim).?, &probe, &sp);
+        const t = Transform2D{ .pos = at.add(v2(0, 4)), .scale = v2(0.8, 0.8) };
+        _ = w.spawn(.{ t, comps.GlobalTransform2D.of(t), sp });
+    }
 }
 
 /// The rope bridge's planks: one per 22 px, alternating colours. They follow the bridge's rectangle.
@@ -281,7 +282,7 @@ fn spawnPlanks(g: *Game) void {
 /// Makes the entity of a prefab during play (the relic, its light, the escape troopers) and finalizes
 /// it. It gets a scene id and a prefab link like the entities of the file. The id is a fresh one, which
 /// means a `save` during play would write the entity; the editor does not play. Draw order follows
-/// the id (draw_order.zig), not the archetype.
+/// the id (`sprite2d.orderKey`), not the archetype.
 pub fn spawnPrefab(g: *Game, path: []const u8, at: Vec2) ecs.Entity {
     var diag: scene.Diag = .{};
     const res = &g.scene_loaded.?;
@@ -290,7 +291,6 @@ pub fn spawnPrefab(g: *Game, path: []const u8, at: Vec2) ecs.Entity {
     const ent = scene.instantiate(&g.world, &g.prefabs, path, .{ .id = id, .diag = &diag }) catch |err|
         std.debug.panic("cannot instantiate {s}: {s}\n{s}", .{ path, @errorName(err), diag.message() });
     if (g.world.get(Transform2D, ent)) |t| t.pos = at;
-    if (g.world.get(comps.Sprite, ent)) |sp| finalizeSprite(sp);
     return ent;
 }
 

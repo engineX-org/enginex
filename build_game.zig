@@ -55,6 +55,19 @@ pub const EngineOptions = struct {
     shipping: ?bool = null,
 };
 
+/// A folder of frame images that the build packs into one atlas: `sheetpack` (`tools/sheetpack.zig`) writes
+/// `.enginex/<name>.png` and `.enginex/<name>.atlas` in the project folder, which a `.anim2d` sheet names as its
+/// `.atlas` (`sprite_anim.zig`). The files are generated, so a project lists `.enginex/` in its `.gitignore`.
+/// The build installs them with the assets for runs from `zig-out`.
+pub const SheetSource = struct {
+    name: []const u8,
+    /// The folder of `.png` frames, relative to the project folder.
+    frames: []const u8,
+    /// A JSON file of anchors (frame name to `[x, y]` pixels from the frame's top left), relative to the project
+    /// folder. A frame without an anchor is anchored at the middle of its bottom edge.
+    anchors: ?[]const u8 = null,
+};
+
 pub const GameOptions = struct {
     name: []const u8,
     root_source_file: Build.LazyPath,
@@ -83,6 +96,7 @@ pub const GameOptions = struct {
     debug_draw: ?bool = null,
     /// As `EngineOptions.shipping`.
     shipping: ?bool = null,
+    sheets: []const SheetSource = &.{},
 
     fn engineOptions(o: GameOptions) EngineOptions {
         return .{
@@ -111,6 +125,9 @@ pub const Game = struct {
     run_step: *Build.Step,
     /// Runs the tests of the game's root module.
     test_step: *Build.Step,
+    /// Writes the packed atlases (`GameOptions.sheets`) into the project folder; anything that compiles the game's files
+    /// without `exe` depends on it. Null without sheets.
+    sheets_step: ?*Build.Step,
     b: *Build,
 
     pub const ShaderOptions = struct {
@@ -147,6 +164,8 @@ pub fn addGame(b: *Build, engine_build: *Build, o: GameOptions) Game {
     const engine = addEngine(b, engine_build, eo);
     const mod = gameModule(b, engine, o);
     const exe = b.addExecutable(.{ .name = o.name, .root_module = mod });
+    const sheets = addSheets(b, engine_build, o);
+    if (sheets) |s| exe.step.dependOn(s.update);
 
     const run = b.addRunArtifact(exe);
     run.setCwd(b.path("."));
@@ -161,11 +180,50 @@ pub fn addGame(b: *Build, engine_build: *Build, o: GameOptions) Game {
         if (o.assets) |dir| {
             b.getInstallStep().dependOn(&b.addInstallDirectory(.{ .source_dir = dir, .install_dir = .bin, .install_subdir = "assets" }).step);
         }
+        if (sheets) |s| b.getInstallStep().dependOn(s.install);
         b.step("run", "Run the game; arguments after -- go to it").dependOn(&run.step);
         b.step("test", "Run the game's tests").dependOn(&test_run.step);
     }
-    return .{ .exe = exe, .module = mod, .engine = engine, .run = run, .run_step = &run.step, .test_step = &test_run.step, .b = b };
+    return .{ .exe = exe, .module = mod, .engine = engine, .run = run, .run_step = &run.step, .test_step = &test_run.step, .sheets_step = if (sheets) |s| s.update else null, .b = b };
 }
+
+const Sheets = struct { update: *Build.Step, install: *Build.Step };
+
+fn addSheets(b: *Build, engine_build: *Build, o: GameOptions) ?Sheets {
+    if (o.sheets.len == 0) return null;
+    const project = absolute(b, o.project_dir orelse b.path("."));
+    for (sheet_cache.items) |c| if (c.b == b and std.mem.eql(u8, c.project, project)) return c.sheets;
+    const root = absolute(b, b.path("."));
+    const rel = if (std.mem.startsWith(u8, project, root) and project.len > root.len) project[root.len + 1 ..] else "";
+    const tool_mod = engine_build.createModule(.{
+        .root_source_file = engine_build.path("tools/sheetpack.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseSafe,
+        .link_libc = true,
+    });
+    tool_mod.addIncludePath(engine_build.path("third_party"));
+    tool_mod.addCSourceFile(.{ .file = engine_build.path("third_party/third_party.c"), .flags = &.{ "-O2", "-fno-sanitize=undefined" } });
+    const tool = engine_build.addExecutable(.{ .name = "sheetpack", .root_module = tool_mod });
+    const update = b.addUpdateSourceFiles();
+    const install = &b.addWriteFiles().step;
+    for (o.sheets) |sh| {
+        const run = b.addRunArtifact(tool);
+        const out = run.addOutputDirectoryArg(sh.name);
+        run.addArg(sh.name);
+        run.addDirectoryArg(.{ .cwd_relative = std.fs.path.join(b.allocator, &.{ project, sh.frames }) catch @panic("oom") });
+        if (sh.anchors) |a| run.addFileArg(.{ .cwd_relative = std.fs.path.join(b.allocator, &.{ project, a }) catch @panic("oom") });
+        for ([_][]const u8{ "png", "atlas" }) |ext| {
+            const file = b.fmt("{s}.{s}", .{ sh.name, ext });
+            update.addCopyFileToSource(out.path(b, file), std.fs.path.join(b.allocator, &.{ rel, ".enginex", file }) catch @panic("oom"));
+        }
+        install.dependOn(&b.addInstallDirectory(.{ .source_dir = out, .install_dir = .bin, .install_subdir = "assets/.enginex" }).step);
+    }
+    const made: Sheets = .{ .update = &update.step, .install = install };
+    sheet_cache.append(b.allocator, .{ .b = b, .project = project, .sheets = made }) catch @panic("oom");
+    return made;
+}
+
+var sheet_cache: std.ArrayList(struct { b: *Build, project: []const u8, sheets: Sheets }) = .empty;
 
 pub const GameObject = struct {
     obj: *Build.Step.Compile,

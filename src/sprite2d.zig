@@ -60,7 +60,9 @@ pub const Sprite2D = struct {
     region: Rect = .{},
     /// The point of the sprite that sits at the entity's position, in texels from the centre of the region, y down:
     /// (0, 0) is the centre, (0, h / 2) the middle of the bottom edge of a region h texels high, (-w / 2, -h / 2)
-    /// the top left corner. A texel is one world unit at scale 1, so the pivot scales with the entity.
+    /// the top left corner. A texel is one world unit at scale 1, so the pivot scales with the entity. A flip
+    /// mirrors the pivot with the texels: `flip_x` negates `pivot.x` and `flip_y` negates `pivot.y`, so the same
+    /// point of the image stays at the entity's position.
     pivot: Vec2 = .{},
     /// Mirror the texels inside the region's rectangle.
     flip_x: bool = false,
@@ -87,9 +89,21 @@ pub const Sprite2D = struct {
 /// pins the sprite to the world, 0 pins it to the screen, and a factor between them makes it a far layer.
 /// It moves the sprite it is on only; the entity's transform is not changed.
 ///
+/// `cover_x` and `cover_y` keep a sprite that is at least as big as the view on that axis from leaving a gap at the
+/// view's edge, however the factor moves it (a tall backdrop whose top must not sink below the top of the screen).
+///
 /// `repeat` tiles the sprite: a period above 0 on an axis draws copies at multiples of it, enough to cover the view
 /// at any camera position. On a layer with `per_output` in the graph, each output draws the sprite from its own view
 /// (split screen); on any other layer the sprite is drawn once, from output 0.
+pub const Cover = enum {
+    none,
+    /// The sprite's top (left) edge is not drawn inside the view: it is moved up (left) until it is at the view's edge.
+    low,
+    /// The sprite's bottom (right) edge is not drawn inside the view: it is moved down (right) until it is at the view's edge.
+    high,
+    both,
+};
+
 pub const Parallax2D = struct {
     pub const scene_dims = .@"2d";
     pub const scene_hints = .{
@@ -99,6 +113,8 @@ pub const Parallax2D = struct {
     origin: Vec2 = .{},
     /// The distance in world units between copies on each axis; 0 draws one copy on that axis.
     repeat: Vec2 = .{},
+    cover_x: Cover = .none,
+    cover_y: Cover = .none,
 };
 
 comptime {
@@ -120,8 +136,9 @@ pub fn quadOf(sp: Sprite2D, tex: *const gfx.Texture) lights2d.Quad {
     }
     if (sp.flip_x) std.mem.swap(f32, &a.x, &b.x);
     if (sp.flip_y) std.mem.swap(f32, &a.y, &b.y);
+    const pivot = v2(if (sp.flip_x) -sp.pivot.x else sp.pivot.x, if (sp.flip_y) -sp.pivot.y else sp.pivot.y);
     return .{
-        .rect = .{ .pos = reg.size.scale(0.5).add(sp.pivot).scale(-1), .size = reg.size },
+        .rect = .{ .pos = reg.size.scale(0.5).add(pivot).scale(-1), .size = reg.size },
         .uv0 = a,
         .uv1 = b,
         .tint = sp.modulate,
@@ -158,6 +175,41 @@ pub fn install(w: *ecs.World) void {
     w.addRenderHook(drawHook);
 }
 
+/// The key that orders what is drawn at one `z`: the entity's scene id, else, after every scene id, the order it was made
+/// in. The sprites of a world draw in this order, and a game that draws its own things in the same canvas sorts them by it
+/// to get the same order (`DrawList`). `scene_id` is the entity's `scene.SceneId.id`, null for an entity without one.
+pub fn orderKey(w: *const ecs.World, ent: ecs.Entity, scene_id: ?u32) u64 {
+    return if (scene_id) |id| id else (@as(u64, 1) << 32) + w.spawnOrder(ent);
+}
+
+/// Things to draw, collected with their `orderKey` and read back in that order. Keep one between frames: it reuses its memory.
+pub fn DrawList(comptime P: type) type {
+    return struct {
+        const Self = @This();
+        pub const ListItem = struct { key: u64, p: P };
+
+        list: std.ArrayList(ListItem) = .empty,
+
+        pub fn clear(s: *Self) void {
+            s.list.clearRetainingCapacity();
+        }
+
+        pub fn add(s: *Self, key: u64, p: P) void {
+            s.list.append(std.heap.c_allocator, .{ .key = key, .p = p }) catch @panic("oom");
+        }
+
+        /// The items by key, equal keys in the order they were added.
+        pub fn sorted(s: *Self) []const ListItem {
+            std.mem.sort(ListItem, s.list.items, {}, lessKey);
+            return s.list.items;
+        }
+
+        fn lessKey(_: void, a: ListItem, b: ListItem) bool {
+            return a.key < b.key;
+        }
+    };
+}
+
 const Item = struct { key: u64, t: transform.Transform2D, sp: *const Sprite2D, plx: ?Parallax2D };
 var ordered: std.ArrayList(Item) = .empty;
 
@@ -176,7 +228,7 @@ fn drawHook(w: *ecs.World, alpha: f32) void {
         const ids = ch.slice(scene_components.SceneId);
         for (ch.entities(), ch.slice(G), ch.slice(Sprite2D), 0..) |ent, g, *sp, i| {
             const t = if (prevs.len > 0) G.interpolate(prevs[i], g, alpha) else g.local();
-            const key: u64 = if (ids.len > 0) ids[i].id else (@as(u64, 1) << 32) + w.spawnOrder(ent);
+            const key = orderKey(w, ent, if (ids.len > 0) ids[i].id else null);
             ordered.append(std.heap.c_allocator, .{ .key = key, .t = t, .sp = sp, .plx = if (parallax.len > 0) parallax[i] else null }) catch @panic("oom");
         }
     }
@@ -196,13 +248,17 @@ fn drawParallax(item: Item, px: Parallax2D) void {
     const sp = item.sp.*;
     if (!sp.visible or sp.texture.len == 0) return;
     const outputs: u8 = if (gfx.layerIsPerOutput(sp.layer)) gfx.outputCount() else 1;
-    const size = quadOf(sp, gfx.texture(sp.texture)).rect.size.mul(.{ .x = @abs(item.t.scale.x), .y = @abs(item.t.scale.y) });
+    const quad = quadOf(sp, gfx.texture(sp.texture)).rect;
+    const size = quad.size.mul(.{ .x = @abs(item.t.scale.x), .y = @abs(item.t.scale.y) });
     const reach = size.scale(0.5).length();
     for (0..outputs) |o| {
         const out: u8 = @intCast(o);
         const view = gfx.outputView(out);
-        const base = item.t.pos.add(view.center.sub(px.origin).mul(Vec2.one.sub(px.factor)));
+        var base = item.t.pos.add(view.center.sub(px.origin).mul(Vec2.one.sub(px.factor)));
         const half = m.v2(gfx.view_w, gfx.view_h).scale(0.5 / @max(view.zoom, 1e-6));
+        const lo = quad.pos.mul(item.t.scale);
+        base.x = covered(base.x, lo.x, size.x, view.center.x - half.x, view.center.x + half.x, px.cover_x);
+        base.y = covered(base.y, lo.y, size.y, view.center.y - half.y, view.center.y + half.y, px.cover_y);
         const first_x, const count_x = tiles(base.x, view.center.x, px.repeat.x, half.x + reach);
         const first_y, const count_y = tiles(base.y, view.center.y, px.repeat.y, half.y + reach);
         const cv = gfx.layerFor(sp.layer, out);
@@ -217,6 +273,20 @@ fn drawParallax(item: Item, px: Parallax2D) void {
             }
         }
     }
+}
+
+fn covered(base: f32, low_offset: f32, extent: f32, view_lo: f32, view_hi: f32, mode: Cover) f32 {
+    if (mode == .none or extent < view_hi - view_lo) return base;
+    var b = base;
+    if (mode == .low or mode == .both) {
+        const lo = b + low_offset;
+        if (lo > view_lo) b -= lo - view_lo;
+    }
+    if (mode == .high or mode == .both) {
+        const hi = b + low_offset + extent;
+        if (hi < view_hi) b += view_hi - hi;
+    }
+    return b;
 }
 
 const max_tiles: f32 = 64;

@@ -6,6 +6,7 @@
     ,
     .layers = .{
         .{ .name = "bg" },
+        .{ .name = "plates" },
         .{ .name = "world" },
         .{ .name = "fg" },
         .{ .name = "hud" },
@@ -26,7 +27,8 @@
         .{ .name = "glow4_tmp", .format = .rgba16f, .scale = 0.0625 },
     },
     .passes = .{
-        .{ .name = "bg", .note = "Sky, plates and fog bands.", .kind = .{ .canvas = .{ .layer = "bg", .space = .screen, .targets = .{"scene"} } } },
+        .{ .name = "bg", .note = "Sky.", .kind = .{ .canvas = .{ .layer = "bg", .space = .screen, .targets = .{"scene"} } } },
+        .{ .name = "plates", .note = "Background plates (Parallax2D sprites) and the fog bands between them, in world space.", .kind = .{ .canvas = .{ .layer = "plates", .targets = .{"scene"} } } },
         .{ .name = "world", .note = "The world draws colour and a lit mask in one pass (two targets).", .kind = .{ .canvas = .{ .layer = "world", .targets = .{ "albedo", "lit" } } } },
         .{ .name = "lights", .kind = .{ .lights = .{ .target = "light" } } },
         .{ .name = "composite", .note = "albedo * (modulate + lit * lights). \"composite.modulate\" is the canvas tint.", .kind = .{ .fullscreen = .{ .effect = "composite", .inputs = .{ .{ .slot = "albedo_tex", .target = "albedo" }, .{ .slot = "lit_tex", .target = "lit" }, .{ .slot = "light_tex", .target = "light" } }, .target = "scene" } } },

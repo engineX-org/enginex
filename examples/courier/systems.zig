@@ -23,6 +23,8 @@ const v2 = m.v2;
 const level = @import("level.zig");
 const comps = @import("components.zig");
 const scene_types = @import("scene_types.zig");
+const render = @import("render.zig");
+const Game = game_mod.Game;
 const game_mod = @import("game.zig");
 const GameRef = game_mod.GameRef;
 const player_mod = @import("player.zig");
@@ -51,6 +53,8 @@ pub fn install(w: *ecs.World) void {
     // The camera runs after everything that moves its targets; what reads its view follows.
     camera2d.install(w, .{});
     w.addSystem(.post_update, followCamera);
+    w.addSystem(.post_update, visuals);
+    e.sprite2d.install(w);
     e.particles2d.install(w);
     e.anim.install(w, .{ .registry = scene_types.registry(), .source = scene_types.source() });
 }
@@ -93,17 +97,16 @@ fn hazards(gr: GameRes, phys: ecs.Res(physics2d.Physics2D)) void {
 }
 
 /// The relic and the ember vessel are taken by walking up to them.
-fn pickups(q: ecs.Query(.{ comps.Pickup, comps.GlobalTransform2D, comps.Sprite, ?comps.Bob }), gr: GameRes) void {
+fn pickups(q: ecs.Query(.{ comps.Pickup, comps.GlobalTransform2D, e.sprite2d.Sprite2D }), gr: GameRes) void {
     const g = gr.get().g;
     if (!g.in_play or !g.hasHero()) return;
     const at = g.heroPos();
     var it = q.chunks();
     while (it.next()) |ch| {
-        for (ch.entities(), ch.slice(comps.Pickup), ch.slice(comps.GlobalTransform2D), ch.slice(comps.Sprite), 0..) |pe, pk, t, sp, i| {
+        for (ch.entities(), ch.slice(comps.Pickup), ch.slice(comps.GlobalTransform2D), ch.slice(e.sprite2d.Sprite2D)) |pe, pk, t, sp| {
             switch (pk.kind) {
                 .relic => {
-                    const lift: f32 = if (ch.slice(comps.Bob).len > 0) ch.slice(comps.Bob)[i].offset() else 0;
-                    const rp = sp.topLeft(t.pos).add(v2(0, lift));
+                    const rp = t.pos.add(e.sprite2d.quadOf(sp, e.gfx.texture(sp.texture)).rect.pos.mul(t.scale));
                     if (at.dist(rp.add(v2(60, 60))) < 90.0) g.takeRelic(pe);
                 },
                 .vessel => if (at.dist(t.pos) < 60.0) g.takeVessel(pe),
@@ -187,12 +190,35 @@ fn planks(q: ecs.Query(.{*comps.Plank}), gr: GameRes) void {
     }
 }
 
-fn bob(q: ecs.Query(.{*comps.Bob})) void {
+fn bob(q: ecs.Query(.{ *comps.Bob, *e.sprite2d.Sprite2D, Transform2D })) void {
     const dt = q.world.dt;
     var it = q.chunks();
     while (it.next()) |ch| {
-        for (ch.slice(comps.Bob)) |*b| b.t += dt;
+        for (ch.slice(comps.Bob), ch.slice(e.sprite2d.Sprite2D), ch.slice(Transform2D)) |*b, *sp, t| {
+            if (!b.based) {
+                b.base = sp.pivot.y;
+                b.based = true;
+            }
+            b.t += dt;
+            sp.pivot.y = b.base - b.offset() / t.scale.y;
+        }
     }
+}
+
+fn visuals(q: ecs.Query(.{ *e.sprite2d.Sprite2D, comps.Plate }), gr: GameRes) void {
+    const g = gr.get().g;
+    const cam = camera2d.current(&g.world).eye();
+    const mine_k = m.clamp01((cam.y - level.MINE_TOP_Y * T) / (4.0 * T) + 0.5);
+    var it = q.chunks();
+    while (it.next()) |ch| {
+        for (ch.slice(e.sprite2d.Sprite2D), ch.slice(comps.Plate)) |*sp, pl| {
+            const a = render.realmAlpha(pl.realm, mine_k);
+            sp.visible = a > 0.01;
+            sp.modulate = pl.tint.withAlpha(a);
+        }
+    }
+    const hr = g.heroOpt() orelse return;
+    if (g.world.get(e.sprite2d.Sprite2D, hr.h.sprite_e)) |sp| sp.modulate = Game.liftOf(g.worldTint(mine_k)).withAlpha(hr.h.alpha);
 }
 
 /// The drifting motes cover whatever the camera looks at.

@@ -7,7 +7,7 @@
             .prefab = "prefabs/prop.scene",
             .components = .{
                 .Transform2D = .{},
-                .Sprite = .{ .art = "art/props/outpost/lamp.png" },
+                .Sprite2D = .{ .texture = "art/props/outpost/lamp.png", .pivot = .{ 0, 73.5 } },
             },
         },
         .{

@@ -23,7 +23,14 @@
 //!     }
 //!
 //! Frames are cells of the grid, numbered row by row, or `.regions` (a list of rects in texels) when the
-//! art is not a grid. A clip lists its frames (`.frames`, indices into that table) or takes a row of
+//! art is not a grid, or the named frames of an atlas: `.atlas = ".enginex/hero.atlas"` names a data file
+//!
+//!     .{ .version = 1, .image = ".enginex/hero.png", .pivot = .{ 0, 40 }, .frames = .{ .{ .name = "idle_0", .rect = .{ 0, 0, 64, 96 } } } }
+//!
+//! and a clip lists `.names = .{ "idle_0", "idle_1" }`. The animator then sets the sprite's `texture` to the atlas's
+//! `image` too. `sheetpack` (`GameOptions.sheets` in `build_game.zig`) makes such an atlas from a folder of frames.
+//! A clip's `.pivot` (texels from the centre of the frame, like `Sprite2D.pivot`) is set on the sprite with the frame,
+//! else the atlas's `pivot`, else the sprite keeps its own. A clip lists its frames (`.frames`, indices into that table) or takes a row of
 //! the grid (`.row`, with `.count` frames, default all columns). `fps` of a clip defaults to the sheet's.
 //! The mode is `.loop`, `.once` or `.ping_pong` (0 1 2 3 2 1 0 1 ...; the ends are shown once per pass).
 //!
@@ -91,6 +98,17 @@ pub const Clip = struct {
     flip_x: bool = false,
     flip_y: bool = false,
     events: []const FrameEvent = &.{},
+    /// Frames by name in the sheet's `.atlas`, in place of `.frames` and `.row`.
+    names: []const []const u8 = &.{},
+    pivot: ?Vec2 = null,
+};
+
+pub const AtlasFrame = struct { name: []const u8, rect: Rect };
+
+pub const Atlas = struct {
+    image: []const u8 = "",
+    pivot: ?Vec2 = null,
+    frames: []const AtlasFrame = &.{},
 };
 
 pub const SpriteSheet = struct {
@@ -98,6 +116,7 @@ pub const SpriteSheet = struct {
     grid: Grid = .{},
     regions: []const Rect = &.{},
     clips: []const Clip = &.{},
+    atlas: []const u8 = "",
 };
 
 pub const CompiledEvent = struct { frame: u32, name: []const u8 };
@@ -110,6 +129,8 @@ pub const CompiledClip = struct {
     flip_x: bool,
     flip_y: bool,
     events: []const CompiledEvent,
+    pivot: ?Vec2,
+    image: []const u8,
 };
 
 pub const Compiled = struct {
@@ -133,9 +154,11 @@ fn fail(diag: *scene.Diag, path: []const u8, comptime fmt: []const u8, args: any
 }
 
 /// Checks `sh` (read from `path`) and copies it into `arena`. The error message is in `diag`.
-pub fn compile(arena: Allocator, path: []const u8, sh: *const SpriteSheet, diag: *scene.Diag) CompileError!*const Compiled {
+pub fn compile(arena: Allocator, path: []const u8, sh: *const SpriteSheet, atlas: ?*const Atlas, diag: *scene.Diag) CompileError!*const Compiled {
     var table: []const Rect = sh.regions;
-    if (table.len == 0) {
+    if (atlas != null) {
+        if (sh.regions.len != 0 or sh.grid.columns != 0) return fail(diag, path, "a sheet with an .atlas takes its frames from it: drop .regions and .grid", .{});
+    } else if (table.len == 0) {
         const g = sh.grid;
         if (g.columns == 0 or g.rows == 0) return fail(diag, path, "the sheet has neither .regions nor a .grid with columns and rows", .{});
         if (!(g.frame.x > 0 and g.frame.y > 0)) return fail(diag, path, "the grid's .frame needs a width and a height above 0", .{});
@@ -159,7 +182,8 @@ pub fn compile(arena: Allocator, path: []const u8, sh: *const SpriteSheet, diag:
         }
         const fps = if (cl.fps != 0) cl.fps else sh.fps;
         if (!(fps > 0)) return fail(diag, path, "clip '{s}': fps must be above 0", .{cl.name});
-        var n: usize = cl.frames.len;
+        var n: usize = if (cl.names.len != 0) cl.names.len else cl.frames.len;
+        if (cl.names.len != 0 and atlas == null) return fail(diag, path, "clip '{s}' names frames, but the sheet has no .atlas", .{cl.name});
         if (n == 0) {
             const row = cl.row orelse return fail(diag, path, "clip '{s}' has no frames: give .frames or a grid .row", .{cl.name});
             const g = sh.grid;
@@ -170,6 +194,10 @@ pub fn compile(arena: Allocator, path: []const u8, sh: *const SpriteSheet, diag:
         }
         const regions = try arena.alloc(Rect, n);
         for (regions, 0..) |*r, i| {
+            if (cl.names.len != 0) {
+                r.* = atlasRect(atlas.?, cl.names[i]) orelse return fail(diag, path, "clip '{s}': the atlas has no frame '{s}'", .{ cl.name, cl.names[i] });
+                continue;
+            }
             const idx: usize = if (cl.frames.len != 0) cl.frames[i] else @as(usize, cl.row.?) * sh.grid.columns + i;
             if (idx >= table.len) return fail(diag, path, "clip '{s}': frame {d} is outside the sheet, which has {d} frames", .{ cl.name, idx, table.len });
             r.* = table[idx];
@@ -189,11 +217,18 @@ pub fn compile(arena: Allocator, path: []const u8, sh: *const SpriteSheet, diag:
             .flip_x = cl.flip_x,
             .flip_y = cl.flip_y,
             .events = events,
+            .pivot = cl.pivot orelse if (atlas) |at| at.pivot else null,
+            .image = if (atlas) |at| try arena.dupe(u8, at.image) else "",
         };
     }
     const c = try arena.create(Compiled);
     c.* = .{ .path = try arena.dupe(u8, path), .clips = clips };
     return c;
+}
+
+fn atlasRect(at: *const Atlas, name: []const u8) ?Rect {
+    for (at.frames) |f| if (std.mem.eql(u8, f.name, name)) return f.rect;
+    return null;
 }
 
 pub const SpriteAnimator2D = struct {
@@ -366,6 +401,18 @@ fn show(a: *const SpriteAnimator2D, cl: *const CompiledClip, sp: *Sprite2D) void
     sp.region = cl.regions[pos];
     sp.flip_x = a.flip_x != cl.flip_x;
     sp.flip_y = a.flip_y != cl.flip_y;
+    if (cl.pivot) |pv| sp.pivot = pv;
+    if (cl.image.len != 0 and !std.mem.eql(u8, sp.texture, cl.image)) sp.texture = cl.image;
+}
+
+/// Sets `sp` to what the animator `a` shows at its `time` (the sheet's texture, the frame's region, the clip's pivot and the
+/// flips), without stepping it or raising events: for a world that is only drawn, like the editor's context preview, and
+/// for a game that picks the time itself. False when the sheet or the clip cannot be found.
+pub fn pose(an: *anim.Anim, a: *const SpriteAnimator2D, sp: *Sprite2D) bool {
+    const c = an.loadSheet(a.sheet) catch return false;
+    const cl = resolve(c, a.clip, a.variant) orelse return false;
+    show(a, cl, sp);
+    return true;
 }
 
 pub const Item = struct { e: Entity, a: *SpriteAnimator2D, sp: *Sprite2D };
@@ -413,7 +460,7 @@ pub fn stepAnimators(w: *ecs.World, an: *anim.Anim, events: *anim.AnimEvents, dt
 const tick_seconds: f64 = 1.0 / 60.0;
 
 pub const Preview = struct {
-    const Saved = struct { e: Entity, region: Rect, flip_x: bool, flip_y: bool };
+    const Saved = struct { e: Entity, region: Rect, flip_x: bool, flip_y: bool, pivot: Vec2, texture: []const u8 };
     const Sim = struct { e: Entity, src: SpriteAnimator2D, state: SpriteAnimator2D };
 
     saved: std.ArrayList(Saved) = .empty,
@@ -484,7 +531,7 @@ pub fn previewBegin(w: *ecs.World, seconds: f64) void {
                     sim.state.begun = false;
                 }
             }
-            p.saved.append(gpa, .{ .e = e, .region = sp.region, .flip_x = sp.flip_x, .flip_y = sp.flip_y }) catch @panic("oom");
+            p.saved.append(gpa, .{ .e = e, .region = sp.region, .flip_x = sp.flip_x, .flip_y = sp.flip_y, .pivot = sp.pivot, .texture = sp.texture }) catch @panic("oom");
             show(&sim.state, cl, sp);
         }
     }
@@ -498,6 +545,8 @@ pub fn previewEnd(w: *ecs.World) void {
         sp.region = s.region;
         sp.flip_x = s.flip_x;
         sp.flip_y = s.flip_y;
+        sp.pivot = s.pivot;
+        sp.texture = s.texture;
     }
     p.saved.clearRetainingCapacity();
 }

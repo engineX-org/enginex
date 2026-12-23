@@ -260,7 +260,7 @@
             .components = .{
                 .Transform2D = .{ .pos = .{ 566.4, 220.79999 } },
                 .ChildOf = .{ .parent = 3 },
-                .Sprite = .{ .art = "art/props/outpost/banner.png" },
+                .Sprite2D = .{ .texture = "art/props/outpost/banner.png", .pivot = .{ 0, -82 } },
             },
         },
         .{
@@ -270,7 +270,7 @@
             .components = .{
                 .Transform2D = .{ .pos = .{ 984, 480 } },
                 .ChildOf = .{ .parent = 3 },
-                .Sprite = .{ .art = "art/props/outpost/crates.png" },
+                .Sprite2D = .{ .texture = "art/props/outpost/crates.png", .pivot = .{ 0, 39 } },
             },
         },
         .{
@@ -280,7 +280,7 @@
             .components = .{
                 .Transform2D = .{ .pos = .{ 1176, 480 } },
                 .ChildOf = .{ .parent = 3 },
-                .Sprite = .{ .art = "art/props/outpost/rack.png" },
+                .Sprite2D = .{ .texture = "art/props/outpost/rack.png", .pivot = .{ 0, 71.5 } },
             },
         },
         .{
@@ -290,7 +290,7 @@
             .components = .{
                 .Transform2D = .{ .pos = .{ 1372.8, 480 } },
                 .ChildOf = .{ .parent = 3 },
-                .Sprite = .{ .art = "art/props/outpost/signpost.png" },
+                .Sprite2D = .{ .texture = "art/props/outpost/signpost.png", .pivot = .{ 0, 61 } },
             },
         },
         .{
@@ -300,7 +300,7 @@
             .components = .{
                 .Transform2D = .{ .pos = .{ 1737.6001, 480 } },
                 .ChildOf = .{ .parent = 3 },
-                .Sprite = .{ .art = "art/props/outpost/sacks.png", .flip = true },
+                .Sprite2D = .{ .texture = "art/props/outpost/sacks.png", .pivot = .{ 0, 41.5 }, .flip_x = true },
             },
         },
         .{
@@ -328,7 +328,7 @@
             .components = .{
                 .Transform2D = .{ .pos = .{ 2328, 480 } },
                 .ChildOf = .{ .parent = 3 },
-                .Sprite = .{ .art = "art/props/outpost/pots.png" },
+                .Sprite2D = .{ .texture = "art/props/outpost/pots.png", .pivot = .{ 0, 28.5 } },
             },
         },
         .{
@@ -338,7 +338,7 @@
             .components = .{
                 .Transform2D = .{ .pos = .{ 2668.7998, 480 } },
                 .ChildOf = .{ .parent = 3 },
-                .Sprite = .{ .art = "art/props/outpost/barrels.png" },
+                .Sprite2D = .{ .texture = "art/props/outpost/barrels.png", .pivot = .{ 0, 29.5 } },
             },
         },
         .{
@@ -348,7 +348,7 @@
             .components = .{
                 .Transform2D = .{ .pos = .{ 3096, 480 } },
                 .ChildOf = .{ .parent = 3 },
-                .Sprite = .{ .art = "art/props/outpost/cart.png" },
+                .Sprite2D = .{ .texture = "art/props/outpost/cart.png", .pivot = .{ 0, 39.5 } },
             },
         },
         .{
@@ -358,7 +358,7 @@
             .components = .{
                 .Transform2D = .{ .pos = .{ 3312, 211.20001 } },
                 .ChildOf = .{ .parent = 3 },
-                .Sprite = .{ .art = "art/props/outpost/banner.png" },
+                .Sprite2D = .{ .texture = "art/props/outpost/banner.png", .pivot = .{ 0, -82 } },
             },
         },
         .{
@@ -368,7 +368,7 @@
             .components = .{
                 .Transform2D = .{ .pos = .{ 3513.5999, 480 } },
                 .ChildOf = .{ .parent = 3 },
-                .Sprite = .{ .art = "art/props/outpost/wheel.png" },
+                .Sprite2D = .{ .texture = "art/props/outpost/wheel.png", .pivot = .{ 0, 38.5 } },
             },
         },
         .{
@@ -378,7 +378,7 @@
             .components = .{
                 .Transform2D = .{ .pos = .{ 3676.7998, 480 } },
                 .ChildOf = .{ .parent = 3 },
-                .Sprite = .{ .flip = true },
+                .Sprite2D = .{ .flip_x = true },
             },
             .children = .{
                 .{
@@ -398,7 +398,7 @@
             .components = .{
                 .Transform2D = .{ .pos = .{ 4128, 96 } },
                 .ChildOf = .{ .parent = 3 },
-                .Sprite = .{ .art = "art/props/outpost/signpost.png", .flip = true },
+                .Sprite2D = .{ .texture = "art/props/outpost/signpost.png", .pivot = .{ 0, 61 }, .flip_x = true },
             },
         },
         .{
@@ -408,7 +408,7 @@
             .components = .{
                 .Transform2D = .{ .pos = .{ 4905.5996, 96 } },
                 .ChildOf = .{ .parent = 3 },
-                .Sprite = .{ .art = "art/props/outpost/pots.png" },
+                .Sprite2D = .{ .texture = "art/props/outpost/pots.png", .pivot = .{ 0, 28.5 } },
             },
         },
         .{
@@ -418,7 +418,7 @@
             .components = .{
                 .Transform2D = .{ .pos = .{ 5164.8, 96 } },
                 .ChildOf = .{ .parent = 3 },
-                .Sprite = .{ .flip = true },
+                .Sprite2D = .{ .flip_x = true },
             },
             .children = .{
                 .{
@@ -458,7 +458,7 @@
             .components = .{
                 .Transform2D = .{ .pos = .{ 432, 480 } },
                 .ChildOf = .{ .parent = 6 },
-                .Sprite = .{ .art = "art/npc/officer.png" },
+                .Sprite2D = .{ .texture = "art/npc/officer.png", .pivot = .{ 0, 116 } },
                 .Npc = .{ .id = .officer, .name = "Prefect Vael" },
             },
         },
@@ -467,9 +467,9 @@
             .name = "Kesh",
             .prefab = "prefabs/npc.scene",
             .components = .{
-                .Transform2D = .{ .pos = .{ 5088, 96 } },
+                .Transform2D = .{ .pos = .{ 5088, 96 }, .scale = .{ 0.72, 0.72 } },
                 .ChildOf = .{ .parent = 6 },
-                .Sprite = .{ .art = "art/npc/scout.png", .scale = 0.9 },
+                .Sprite2D = .{ .texture = "art/npc/scout.png", .pivot = .{ 0, 115.4444 } },
                 .Npc = .{ .id = .scout, .name = "Kesh" },
             },
         },

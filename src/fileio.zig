@@ -12,11 +12,29 @@ extern "c" fn fseek(f: *FILE, off: c_long, whence: c_int) c_int;
 extern "c" fn ftell(f: *FILE) c_long;
 
 /// Global allocator. With `-Dprofile=true` it wraps the C allocator and counts calls and bytes
-/// (single-threaded counters, read per frame by the profiler); otherwise it is the C allocator.
+/// (atomic counters, read per frame by the profiler); otherwise it is the C allocator.
 pub const alloc: std.mem.Allocator = if (build_options.profiler) .{ .ptr = undefined, .vtable = &counting_vtable } else std.heap.c_allocator;
 
 pub const MemStats = struct { allocs: u64 = 0, frees: u64 = 0, bytes: u64 = 0, live: u64 = 0 };
-pub var mem_stats: MemStats = .{};
+
+const Counters = struct {
+    allocs: std.atomic.Value(u64) = .init(0),
+    frees: std.atomic.Value(u64) = .init(0),
+    bytes: std.atomic.Value(u64) = .init(0),
+    live: std.atomic.Value(u64) = .init(0),
+};
+var counters: Counters = .{};
+
+/// What the counting allocator has counted so far. The counters are atomic, so threads may allocate and free while it reads;
+/// the four values are read one after another, not as one snapshot.
+pub fn memStats() MemStats {
+    return .{
+        .allocs = counters.allocs.load(.monotonic),
+        .frees = counters.frees.load(.monotonic),
+        .bytes = counters.bytes.load(.monotonic),
+        .live = counters.live.load(.monotonic),
+    };
+}
 
 const base = std.heap.c_allocator;
 const counting_vtable: std.mem.Allocator.VTable = .{
@@ -29,9 +47,9 @@ const counting_vtable: std.mem.Allocator.VTable = .{
 fn countAlloc(_: *anyopaque, len: usize, al: std.mem.Alignment, ra: usize) ?[*]u8 {
     const p = base.vtable.alloc(base.ptr, len, al, ra);
     if (p != null) {
-        mem_stats.allocs += 1;
-        mem_stats.bytes += len;
-        mem_stats.live += len;
+        _ = counters.allocs.fetchAdd(1, .monotonic);
+        _ = counters.bytes.fetchAdd(len, .monotonic);
+        _ = counters.live.fetchAdd(len, .monotonic);
     }
     return p;
 }
@@ -50,13 +68,40 @@ fn countRemap(_: *anyopaque, buf: []u8, al: std.mem.Alignment, new_len: usize, r
 
 fn countFree(_: *anyopaque, buf: []u8, al: std.mem.Alignment, ra: usize) void {
     base.vtable.free(base.ptr, buf, al, ra);
-    mem_stats.frees += 1;
-    mem_stats.live -%= buf.len;
+    _ = counters.frees.fetchAdd(1, .monotonic);
+    _ = counters.live.fetchSub(buf.len, .monotonic);
 }
 
 fn grew(old: usize, new: usize) void {
-    mem_stats.live = mem_stats.live -% old +% new;
-    if (new > old) mem_stats.bytes += new - old;
+    if (new >= old) {
+        _ = counters.live.fetchAdd(new - old, .monotonic);
+        _ = counters.bytes.fetchAdd(new - old, .monotonic);
+    } else {
+        _ = counters.live.fetchSub(old - new, .monotonic);
+    }
+}
+
+test "fileio: the counting allocator keeps exact counts while several threads allocate and free (a plain counter loses updates)" {
+    const counting: std.mem.Allocator = .{ .ptr = undefined, .vtable = &counting_vtable };
+    const before = memStats();
+    const Worker = struct {
+        fn run(a: std.mem.Allocator) void {
+            var kept: [8][]u8 = undefined;
+            for (0..40000) |i| {
+                const slot = i % kept.len;
+                if (i >= kept.len) a.free(kept[slot]);
+                kept[slot] = a.alloc(u8, 16 + i % 48) catch return;
+            }
+            for (kept) |k| a.free(k);
+        }
+    };
+    var threads: [8]std.Thread = undefined;
+    for (&threads) |*t| t.* = std.Thread.spawn(.{}, Worker.run, .{counting}) catch return error.SkipZigTest;
+    for (threads) |t| t.join();
+    const after = memStats();
+    try std.testing.expectEqual(before.live, after.live);
+    try std.testing.expectEqual(@as(u64, 8 * 40000), after.allocs - before.allocs);
+    try std.testing.expectEqual(@as(u64, 8 * 40000), after.frees - before.frees);
 }
 
 var root_buf: [1024]u8 = undefined;
@@ -121,8 +166,17 @@ pub fn assetRoot() []const u8 {
     return root_buf[0..root_len];
 }
 
+/// The folder of the project that the build writes generated files in (`build_game.SheetSource`). An asset below it
+/// that is not in the asset root is read from the project folder, so a run from the source tree finds it; the
+/// installed assets hold a copy.
+pub const generated_dir = ".enginex";
+
 pub fn assetPath(buf: []u8, rel: []const u8) [:0]const u8 {
-    return std.fmt.bufPrintSentinel(buf, "{s}/{s}", .{ root_buf[0..root_len], rel }, 0) catch unreachable;
+    const path = std.fmt.bufPrintSentinel(buf, "{s}/{s}", .{ root_buf[0..root_len], rel }, 0) catch unreachable;
+    if (project_dir.len > 0 and std.mem.startsWith(u8, rel, generated_dir ++ "/") and !exists(path)) {
+        return std.fmt.bufPrintSentinel(buf, "{s}/{s}", .{ project_dir, rel }, 0) catch unreachable;
+    }
+    return path;
 }
 
 pub fn exists(path: [:0]const u8) bool {

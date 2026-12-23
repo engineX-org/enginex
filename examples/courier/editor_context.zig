@@ -13,10 +13,9 @@ const alloc = e.fileio.alloc;
 const State = struct { facts: scene_load.Facts = .{} };
 
 pub fn prepare(g: *Game, world: *ecs.World, loaded: *const e.scene.LoadResult) ?*anyopaque {
-    _ = g;
     const st = alloc.create(State) catch return null;
     st.* = .{};
-    scene_load.finalizeContext(world, loaded, &st.facts);
+    scene_load.finalizeContext(g, world, loaded, &st.facts);
     return st;
 }
 

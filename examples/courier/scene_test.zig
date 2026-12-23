@@ -136,7 +136,6 @@ test "scene: every prefab file of the game saves back to the same bytes" {
 
 // ---------------------------------------------------------------------------- draw order
 
-const order = @import("draw_order.zig");
 const Dummy = struct { x: u8 = 0 };
 
 /// A world with the chapter, three runtime lights (spawn sequences 1 to 3) and, with `shaken`, other
@@ -152,11 +151,11 @@ fn orderWorld(shaken: bool, l: *?scene.LoadResult, prefabs: *scene.Prefabs) !ecs
     transform.settle2D(&w);
     for (1..4) |k| {
         const x: f32 = @floatFromInt(k * 100);
-        const ent = w.spawn(.{ comps.Transform2D{ .pos = .{ .x = x, .y = 5 } }, comps.GlobalTransform2D{ .pos = .{ .x = x, .y = 5 } }, comps.PrevTransform2D{}, comps.Light{ .energy = 1 }, comps.Spawned{ .seq = @intCast(k) } });
+        const ent = w.spawn(.{ comps.Transform2D{ .pos = .{ .x = x, .y = 5 } }, comps.GlobalTransform2D{ .pos = .{ .x = x, .y = 5 } }, comps.PrevTransform2D{}, comps.Light{ .energy = 1 } });
         if (shaken and k == 2) w.add(ent, Dummy{});
     }
     if (shaken) {
-        inline for (.{ comps.Light, comps.Sprite }) |T| {
+        inline for (.{ comps.Light, e.sprite2d.Sprite2D }) |T| {
             var n: usize = 0;
             var it = w.query(.{T}).chunks();
             var picked: [256]ecs.Entity = undefined;
@@ -210,8 +209,8 @@ test "draw order: lights are emitted in scene-id order, then spawn order, whatev
     defer out_a.deinit(e.fileio.alloc);
     var out_b: std.ArrayList(e.gfx.Light) = .empty;
     defer out_b.deinit(e.fileio.alloc);
-    order.lights(&wa, 1.0, &out_a);
-    order.lights(&wb, 1.0, &out_b);
+    comps.lightsInOrder(&wa, 1.0, &out_a);
+    comps.lightsInOrder(&wb, 1.0, &out_b);
     try std.testing.expect(out_a.items.len >= 5);
     try std.testing.expectEqual(out_a.items.len, out_b.items.len);
     for (out_a.items, out_b.items) |a, b| {
@@ -248,18 +247,17 @@ test "draw order: the sorted list of a draw loop does not depend on the archetyp
     var wb = try orderWorld(true, &lb, &prefabs);
     defer wb.deinit();
     defer lb.?.deinit();
-    var pa: order.Ordered(f32) = .{};
+    var pa: e.sprite2d.DrawList(f32) = .{};
     defer pa.list.deinit(e.fileio.alloc);
-    var pb: order.Ordered(f32) = .{};
+    var pb: e.sprite2d.DrawList(f32) = .{};
     defer pb.list.deinit(e.fileio.alloc);
-    for ([_]struct { w: *ecs.World, p: *order.Ordered(f32) }{ .{ .w = &wa, .p = &pa }, .{ .w = &wb, .p = &pb } }) |c| {
-        var it = c.w.query(.{ comps.Transform2D, comps.Sprite, ?e.scene.SceneId, ?comps.Spawned }).chunks();
+    for ([_]struct { w: *ecs.World, p: *e.sprite2d.DrawList(f32) }{ .{ .w = &wa, .p = &pa }, .{ .w = &wb, .p = &pb } }) |c| {
+        var it = c.w.query(.{ comps.Transform2D, e.sprite2d.Sprite2D, ?e.scene.SceneId }).chunks();
         while (it.next()) |ch| {
             const sids = ch.slice(e.scene.SceneId);
-            const sps = ch.slice(comps.Spawned);
-            for (ch.slice(comps.Transform2D), ch.slice(comps.Sprite), 0..) |t, sp, i| {
-                if (sp.art.len == 0) continue;
-                c.p.add(order.keyAt(sids, sps, i), t.pos.x * 1000 + t.pos.y);
+            for (ch.entities(), ch.slice(comps.Transform2D), ch.slice(e.sprite2d.Sprite2D), 0..) |ent, t, sp, i| {
+                if (sp.texture.len == 0) continue;
+                c.p.add(e.sprite2d.orderKey(c.w, ent, if (sids.len > 0) sids[i].id else null), t.pos.x * 1000 + t.pos.y);
             }
         }
     }
@@ -340,14 +338,14 @@ test "scene: the background plates and fog bands are entities of backdrop.scene"
     defer prefabs.deinit();
     var l = try scene.loadBytes(&w, &prefabs, types.scene_path, text, .{});
     defer l.deinit();
-    try std.testing.expectEqual(@as(usize, 4), count(&w, comps.ParallaxLayer));
+    try std.testing.expectEqual(@as(usize, 4), count(&w, comps.Plate));
+    try std.testing.expectEqual(@as(usize, 4), count(&w, e.sprite2d.Parallax2D));
     try std.testing.expectEqual(@as(usize, 4), count(&w, comps.FogLayer));
-    const far = w.get(comps.ParallaxLayer, byName(&w, "mine far").?).?;
-    try std.testing.expectEqual(comps.Realm.mine, far.realm);
-    try std.testing.expectEqual(@as(f32, 0.12), far.scroll.x);
-    try std.testing.expectEqualStrings("art/bg/mine_far.png", far.art);
-    // The baseline of a plate is the entity's world position.
-    try std.testing.expectEqual(@as(f32, 1632), transform.computeWorld2D(&w, byName(&w, "mine far").?).?.pos.y);
+    const far = byName(&w, "mine far").?;
+    try std.testing.expectEqual(comps.Realm.mine, w.get(comps.Plate, far).?.realm);
+    try std.testing.expectEqual(@as(f32, 0.12), w.get(e.sprite2d.Parallax2D, far).?.factor.x);
+    try std.testing.expectEqualStrings("art/bg/mine_far.png", w.get(e.sprite2d.Sprite2D, far).?.texture);
+    try std.testing.expectEqualStrings("plates", w.get(e.sprite2d.Sprite2D, far).?.layer);
 }
 
 test "scene: the inspector shows only the style fields that belong to the style's kind" {

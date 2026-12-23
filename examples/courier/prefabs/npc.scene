@@ -1,3 +1,4 @@
 .{ .version = 1, .components = .{
-    .Sprite = .{ .z = -1, .pivot = .{ 0.5, 1 }, .pivot_px = .{ 0, -4 } },
+    .Transform2D = .{ .scale = .{ 0.8, 0.8 } },
+    .Sprite2D = .{ .z = -1, .filter = .linear },
 } }
