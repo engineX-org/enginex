@@ -18,7 +18,7 @@
 //! the one of the render size and the colour the one of the window, and the sharpening of FSR2 would sharpen the
 //! bokeh. It runs before the glow, so that the bright points of the bokeh bloom.
 //!
-//! Everything runs in fragment shaders, so OpenGL 4.1 has it too. Memory is 8 bytes per pixel for the picture with
+//! Everything runs in fragment shaders. Memory is 8 bytes per pixel for the picture with
 //! its radius, and for the box and the hexagon at full size another 8, otherwise 2 * 8 / 4 for the half size images.
 const std = @import("std");
 const sokol = @import("sokol");

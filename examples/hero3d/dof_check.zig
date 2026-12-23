@@ -242,12 +242,10 @@ pub const Check = struct {
         }
         if (k == t_scale + gap + 6) gfx.requestScreenshot(shotPng(n_shots));
         if (k == t_fsr2) {
-            if (gfx.computeAvailable()) {
-                gfx.addToGraph(.fsr2) catch |err| self.fail("addToGraph(.fsr2): {s}", .{@errorName(err)});
-                gfx.setUpscaler(.{ .fsr2 = .balanced }) catch |err| self.fail("setUpscaler(fsr2): {s}", .{@errorName(err)});
-            }
+            gfx.addToGraph(.fsr2) catch |err| self.fail("addToGraph(.fsr2): {s}", .{@errorName(err)});
+            gfx.setUpscaler(.{ .fsr2 = .balanced }) catch |err| self.fail("setUpscaler(fsr2): {s}", .{@errorName(err)});
         }
-        if (k == t_fsr2 + 40 and gfx.computeAvailable()) {
+        if (k == t_fsr2 + 40) {
             if (orderProblem("fsr2")) |why| self.fail("{s}", .{why}) else std.debug.print("hero3d: dof check: order: after addToGraph(.fsr2) FSR2 comes before the dof stage, which reads what it wrote\n", .{});
         }
         if (k == t_fsr2 + 42) gfx.requestScreenshot(shotPng(n_shots + 1));
@@ -345,7 +343,7 @@ pub const Check = struct {
         const sc = measure(imgs[n_shots]);
         std.debug.print("hero3d: dof check: render scale 0.5 (with TAA): far {d:.2} focus {d:.2} px\n", .{ sc.far.w, sc.focus.w });
         if (sc.far.w < 6) self.fail("with a render scale of 0.5 the slab at 20 m has an edge {d:.2} px wide, wanted at least 6", .{sc.far.w});
-        if (gfx.computeAvailable()) {
+        {
             const fs = measure(imgs[n_shots + 1]);
             std.debug.print("hero3d: dof check: FSR2 (balanced): far {d:.2} focus {d:.2} px\n", .{ fs.far.w, fs.focus.w });
             if (fs.far.w < 6) self.fail("with FSR2 the slab at 20 m has an edge {d:.2} px wide, wanted at least 6", .{fs.far.w});

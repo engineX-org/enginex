@@ -16,7 +16,7 @@
 //! one row per light, one column per ray (an angle for a point light, a step across the view for a
 //! directional one). A texel holds the distance to the first occluder segment on that ray. A fragment
 //! shader finds it by looping over the occluder segments of the light, so the cost is columns times
-//! the segments within the range of each light, and it needs no compute shader (GL 4.1 works). A second
+//! the segments within the range of each light. A second
 //! pass keeps the smallest and largest depth of 1 to 32 columns from every texel.
 //! Then each light is one additive quad. A pixel looks up the levels around its own angle: no blocker
 //! in the window is full light. Otherwise the nearest blocker gives the penumbra,

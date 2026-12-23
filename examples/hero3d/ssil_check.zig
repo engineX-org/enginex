@@ -181,7 +181,6 @@ pub const Check = struct {
     ref: bool = false,
     /// The view and projection of the frame a shot was asked in, for finding points in it.
     vps: [n_shots]m3.Mat4 = @splat(m3.Mat4.identity),
-    can_fsr2: bool = true,
     can_taa: bool = true,
 
     fn shot(self: *Check, comptime s: Shot) void {
@@ -321,12 +320,8 @@ pub const Check = struct {
             T.rs_off => self.shot(.rs_off),
             T.fsr_set => {
                 setSsil(sim, true);
-                if (!gfx.computeAvailable()) {
-                    self.can_fsr2 = false;
-                } else {
-                    gfx.addToGraph(.fsr2) catch |err| self.fail("addToGraph(.fsr2): {s}", .{@errorName(err)});
-                    gfx.setUpscaler(.{ .fsr2 = .balanced }) catch |err| self.fail("setUpscaler(fsr2): {s}", .{@errorName(err)});
-                }
+                gfx.addToGraph(.fsr2) catch |err| self.fail("addToGraph(.fsr2): {s}", .{@errorName(err)});
+                gfx.setUpscaler(.{ .fsr2 = .balanced }) catch |err| self.fail("setUpscaler(fsr2): {s}", .{@errorName(err)});
             },
             T.fsr_on => self.shot(.fsr_on),
             T.fsr_off_set => setSsil(sim, false),
@@ -346,10 +341,8 @@ pub const Check = struct {
         var imgs: [n_shots]?gfx.Rgba = @splat(null);
         defer for (imgs) |maybe| if (maybe) |img| img.deinit();
         inline for (comptime std.enums.values(Shot)) |s| {
-            if (!(s == .fsr_on or s == .fsr_off) or self.can_fsr2) {
-                if (!(s == .taa_on or s == .taa_off) or self.can_taa) {
-                    imgs[@backingInt(s)] = gfx.readImageFile(path(s)) orelse return self.unreadable();
-                }
+            if (!(s == .taa_on or s == .taa_off) or self.can_taa) {
+                imgs[@backingInt(s)] = gfx.readImageFile(path(s)) orelse return self.unreadable();
             }
         }
         const ref = imgs[@backingInt(Shot.ref)].?;
@@ -472,7 +465,7 @@ pub const Check = struct {
         if (g_half < 0.6 * g_settled) self.fail("at half size the bounce is {d:.1} levels, wanted at least {d:.1}", .{ g_half, 0.6 * g_settled });
         self.mode("TAA", self.can_taa, imgs[@backingInt(Shot.taa_on)], imgs[@backingInt(Shot.taa_off)], .taa_on, .taa_off, g_settled);
         self.mode("a render scale of 0.6", true, imgs[@backingInt(Shot.rs_on)], imgs[@backingInt(Shot.rs_off)], .rs_on, .rs_off, g_settled);
-        self.mode("FSR2", self.can_fsr2, imgs[@backingInt(Shot.fsr_on)], imgs[@backingInt(Shot.fsr_off)], .fsr_on, .fsr_off, g_settled);
+        self.mode("FSR2", true, imgs[@backingInt(Shot.fsr_on)], imgs[@backingInt(Shot.fsr_off)], .fsr_on, .fsr_off, g_settled);
 
         self.evalFade(imgs[@backingInt(Shot.fade_ref)].?, a_on, a_off, near, g_settled) orelse return self.unreadable();
 

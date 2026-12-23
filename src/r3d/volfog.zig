@@ -10,9 +10,6 @@
 //! last frame's froxel at the same place in the world), `integrate` sums each column front to back
 //! into the light and transmittance up to each depth, and the lit passes and the sky read that
 //! volume with one filtered lookup per pixel (`vf_lookup` in `pbr.glsl` and `sky.glsl`).
-//!
-//! Needs compute shaders and storage images. Without them the stage never runs and
-//! `lookup` stays null, so the analytic fog of the `Environment` is used.
 const std = @import("std");
 const sokol = @import("sokol");
 const sg = sokol.gfx;
@@ -173,8 +170,7 @@ var dummy_view: sg.View = .{};
 /// The bytes of one RGBA16F texel (0, 0, 0, 1): no light, full transmittance.
 const clear_texel = [4]u16{ 0, 0, 0, 0x3c00 };
 
-/// Makes the pipelines and shared resources; call when the graph is activated on a device with
-/// compute shaders.
+/// Makes the pipelines and shared resources; call when the graph is activated.
 pub fn prepare() void {
     if (pipe_inject.id == 0) {
         pipe_inject = sg.makePipeline(.{ .compute = true, .shader = gfx.programShader("volfog_inject", shd.volfogInjectShaderDesc) });

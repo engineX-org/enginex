@@ -3,7 +3,7 @@
 //!
 //!   zig build anim3d -- [--assets=<folder>] [--shot=/abs/file.png] [--shot-tick=<n>] [--demo]
 //!   zig build anim3d -- --face-cam         frame the face of the human character (for a shot)
-//!   zig build anim3d -- --face-check [--face-mutation=ignore] [--morph=cpu|gpu]  (window, with --lockstep: face targets change the shot around the face only)
+//!   zig build anim3d -- --face-check [--face-mutation=ignore]  (window, with --lockstep: face targets change the shot around the face only)
 //!   zig build anim3d -- --retarget-check [--retarget-mutation=own]  (the two characters side by side play one walk, retargeted; compared in pixels)
 //!   zig build anim3d -- --editor           open the scene editor (Debug builds)
 //!   zig build anim3d -- --scene-fmt=<file> rewrite a scene as the editor saves it
@@ -36,7 +36,6 @@ const App = struct {
         face_mutation: ?face_check.Mutation = null,
         retarget_check: bool = false,
         retarget_mutation: ?retarget_check.Mutation = null,
-        morph: ?r3d.render.BlendMode = null,
     };
 
     game: Game,
@@ -56,7 +55,6 @@ const App = struct {
         a.* = .{ .game = undefined, .flags = flags, .font = .{ .font = text.loadFontUpTo("fonts/Cormorant.ttf", 126) }, .face_checker = null, .retarget_checker = null, .shot_frame_at = 0, .ticks = 0, .frames = 0 };
         text.finish();
         try Game.init(&a.game, ctx);
-        if (flags.morph) |mm| r3d.env.morph_mode = mm;
         if (flags.face_check) {
             if (ctx.mode == .headless) {
                 std.debug.print("anim3d: --face-check needs a window\n", .{});

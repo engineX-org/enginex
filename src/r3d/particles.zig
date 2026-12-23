@@ -8,8 +8,6 @@
 //! same particles as the frame before, moved along their velocity (`back`: the last tick's state is the
 //! newest one, so a frame between two ticks shows the state a fraction of a step earlier).
 //!
-//! The simulation runs in compute shaders (`particles_sim.glsl`). A device without them (OpenGL 4.1) runs
-//! the same arithmetic on the CPU, for at most `sim.cpu_max_amount` particles per emitter.
 //!
 //! Particles are drawn as camera facing quads, alpha blended or added, after the meshes, against the
 //! depth of the scene. They are not lit and take no fog. With `trail_enabled` every particle also draws a ribbon
@@ -64,7 +62,7 @@ pub const GpuParticles3D = struct {
 
     /// Starting it again from nothing (a change from false to true restarts it). With `one_shot`, a burst.
     emitting: bool = true,
-    /// Particles alive at once, at most 4194304 (100000 without compute shaders).
+    /// Particles alive at once, at most 4194304.
     amount: u32 = 8,
     /// Seconds a particle lives.
     lifetime: f32 = 1,
@@ -164,9 +162,6 @@ pub const ParticleCollider = struct {
 
 // ------------------------------------------------------------------------------ settings
 
-/// Simulate on the CPU even where compute shaders exist (checks, and a way to compare the two).
-pub var force_cpu = false;
-
 /// Mixed into every emitter's seed. A game sets it from its own seed to make a run repeatable.
 pub var global_seed: u32 = 0;
 
@@ -183,7 +178,6 @@ const Emitter = struct {
     seen: bool = false,
     created: bool = false,
     sim: ?simm.Sim = null,
-    backend: simm.Backend = .gpu,
     amount: u32 = 0,
     local: bool = false,
     t: f32 = 0,
@@ -217,10 +211,6 @@ var ticks_at_frame: u64 = 0;
 var frame_alpha: f32 = 1;
 var flushed = true;
 
-fn wantBackend() simm.Backend {
-    return if (pl.has_compute and !force_cpu) .gpu else .cpu;
-}
-
 fn getEmitter(key: u64) *Emitter {
     const gop = emitters.getOrPut(alloc, key) catch @panic("oom");
     if (!gop.found_existing) {
@@ -232,8 +222,8 @@ fn getEmitter(key: u64) *Emitter {
 }
 
 fn destroyEmitter(e: *Emitter) void {
-    if (e.hist) |*h| h.destroy(alloc);
-    if (e.sim) |*s| s.destroy(alloc);
+    if (e.hist) |*h| h.destroy();
+    if (e.sim) |*s| s.destroy();
     alloc.destroy(e);
 }
 
@@ -337,19 +327,17 @@ pub fn advance(w: *ecs.World, dt: f32) void {
         for (ch.entities(), ch.slice(GpuParticles3D), ch.slice(tr.GlobalTransform3D)) |ent, *p, g| {
             const e = getEmitter(ent.toBits());
             e.seen = true;
-            const backend = wantBackend();
-            const cap: u32 = if (backend == .gpu) simm.max_amount else simm.cpu_max_amount;
+            const cap = simm.max_amount;
             if (p.amount > cap and !e.warned) {
                 e.warned = true;
-                std.debug.print("gfx: warning: a particle emitter asks for {d} particles and gets {d}{s}\n", .{ p.amount, cap, if (backend == .cpu) " (the simulation runs on the CPU without compute shaders)" else "" });
+                std.debug.print("gfx: warning: a particle emitter asks for {d} particles and gets {d}\n", .{ p.amount, cap });
             }
             const amount = std.math.clamp(p.amount, 1, cap);
             e.comp = p.*;
             e.cfg = configOf(p.*, ent.index, amount);
-            if (!e.created or e.amount != amount or e.backend != backend or e.local != p.local_coords or (p.emitting and !e.was_emitting)) {
-                if (e.amount != amount or e.backend != backend) e.n_pending = 0;
+            if (!e.created or e.amount != amount or e.local != p.local_coords or (p.emitting and !e.was_emitting)) {
+                if (e.amount != amount) e.n_pending = 0;
                 e.amount = amount;
-                e.backend = backend;
                 e.local = p.local_coords;
                 e.created = true;
                 restartEmitter(e, p);
@@ -409,19 +397,18 @@ pub const Info = struct {
     steps: u32,
     /// Particles the simulation holds (the amount, cut to what the device takes).
     amount: u32,
-    on_gpu: bool,
 };
 
 pub fn info(entity: ecs.Entity) ?Info {
     const e = emitters.get(entity.toBits()) orelse return null;
-    return .{ .time = e.t, .steps = e.steps_total, .amount = e.amount, .on_gpu = e.backend == .gpu };
+    return .{ .time = e.t, .steps = e.steps_total, .amount = e.amount };
 }
 
 /// The state the CPU reference makes of `p` after the preprocess steps and `steps` steps of `dt` with the emitter
 /// standing at `xf` all the time, as the render would after that many ticks of an emitter that does not move.
 /// The caller frees it. `colliders_in` are the colliders of the world.
 pub fn replay(a: std.mem.Allocator, p: GpuParticles3D, entity_index: u32, xf: process.Xf, steps: u32, dt: f32, colliders_in: []const process.Collider) !cpu.State {
-    const amount = std.math.clamp(p.amount, 1, simm.cpu_max_amount);
+    const amount = std.math.clamp(p.amount, 1, simm.max_amount);
     const cfg = configOf(p, entity_index, amount);
     var st = try cpu.State.init(a, amount, simm.state_width);
     errdefer st.deinit(a);
@@ -448,18 +435,15 @@ fn flush() void {
     flushed = true;
     for (emitters.values()) |e| {
         if (e.sim) |*s| {
-            if (s.backend != e.backend or s.amount != e.amount) {
-                s.destroy(alloc);
+            if (s.amount != e.amount) {
+                s.destroy();
                 e.sim = null;
                 e.restart = true;
             }
         }
         var fresh = false;
         if (e.sim == null) {
-            e.sim = simm.Sim.create(alloc, e.backend, e.amount) catch {
-                std.debug.print("gfx: warning: cannot allocate particles\n", .{});
-                continue;
-            };
+            e.sim = simm.Sim.create(e.amount);
             e.restart = false;
             fresh = true;
         } else if (e.restart) {
@@ -484,8 +468,6 @@ fn flush() void {
             record(e, s, st.t1);
         }
         e.n_pending = 0;
-        s.upload();
-        if (e.hist) |*h| h.upload();
     }
 }
 
@@ -500,16 +482,13 @@ fn syncHistory(e: *Emitter, fresh: bool) void {
         std.debug.print("gfx: warning: a particle emitter with {d} particles keeps {d} points per trail, not {d}\n", .{ e.amount, want, e.comp.trail_points });
     }
     if (e.hist) |*h| {
-        if (want == 0 or h.points != want or h.amount != e.amount or h.backend != e.backend) {
-            h.destroy(alloc);
+        if (want == 0 or h.points != want or h.amount != e.amount) {
+            h.destroy();
             e.hist = null;
         }
     }
     if (e.hist == null and want != 0) {
-        e.hist = ptrail.History.create(alloc, e.backend, e.amount, want) catch {
-            std.debug.print("gfx: warning: cannot allocate particle trails\n", .{});
-            return;
-        };
+        e.hist = ptrail.History.create(e.amount, want);
         e.rec_t = -1.0e30;
     } else if (fresh) {
         if (e.hist) |*h| h.clear();

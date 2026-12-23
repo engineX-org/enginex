@@ -8,8 +8,7 @@
 //! glow threshold applies to what the camera exposes. The exposure of the tonemap material comes on top of it.
 //!
 //! The brightness of a frame is the mean over all pixels of the largest colour channel. It is measured in a chain of
-//! passes, each reading 4 x 4 texels of the level above and writing one, in fragment shaders, so OpenGL 4.1 (no
-//! compute shaders) has it too; every level is an image of its own, as Vulkan wants a mip chain that is read and
+//! passes, each reading 4 x 4 texels of the level above and writing one, in fragment shaders; every level is an image of its own, as Vulkan wants a mip chain that is read and
 //! written to be. The chain ends in one texel, which is kept between the lowest and the highest brightness the camera
 //! allows (its sensitivities). The state, one `rgba32f` texel, moves toward it by `1 - exp(-speed * dt)` of the way
 //! each frame, `dt` the time of the frame, measured in stops (the log of the brightness) so that a jump of 16 x

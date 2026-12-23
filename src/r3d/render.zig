@@ -75,8 +75,6 @@ const alloc = fileio.alloc;
 // ------------------------------------------------------------------------------ settings
 
 pub const Debug = enum(u8) { none, cascades, clusters, normals, sun_shadow, sun_atlas, ao, sdfgi, sdfgi_cascades };
-pub const ClusterMode = enum { auto, cpu, gpu };
-pub const BlendMode = enum { auto, cpu, gpu };
 
 /// Look of the scene that is not an entity.
 pub const Environment = struct {
@@ -85,10 +83,6 @@ pub const Environment = struct {
     ambient_sky: m.Color = .{ .r = 0.6012434, .g = 0.64995646, .b = 0.7353569, .a = 1 },
     ambient_ground: m.Color = .{ .r = 0.33183002, .g = 0.31330416, .b = 0.29337206, .a = 1 },
     debug: Debug = .none,
-    /// `auto` bins lights with the compute shader when the backend has one, else on the CPU.
-    cluster_mode: ClusterMode = .auto,
-    /// `auto` blends morph targets with the compute shader when the backend has one, else on the CPU.
-    morph_mode: BlendMode = .auto,
     /// Cascades and spot shadow maps can be turned off for comparison and benchmarks.
     shadows: bool = true,
     /// Point light shadows alone, for the same.
@@ -125,11 +119,7 @@ pub const Stats = struct {
     draws: u32 = 0,
     instances: u32 = 0,
     lights: u32 = 0,
-    cluster_overflow: u32 = 0,
-    /// Decals drawn this frame, and the ones a full cluster dropped (summed over clusters).
     decals: u32 = 0,
-    decal_overflow: u32 = 0,
-    cluster_gpu: bool = false,
     shadow_draws: u32 = 0,
     /// Point lights with a shadow slot, the faces of them that have casters, and the draws of those.
     point_lights: u32 = 0,
@@ -285,7 +275,6 @@ pub const Frame = struct {
     fog_volumes: [volfog.max_volumes]volfog.Packed = undefined,
     n_fog_volumes: u32 = 0,
     decals: [decal.max_decals]decal.Packed = undefined,
-    decal_boxes: [decal.max_decals]cluster.DecalBox = undefined,
     n_decals: u32 = 0,
     n_spot_shadows: u32 = 0,
     spot_vp: [lights_mod.max_spot_shadows]Mat4 = @splat(Mat4.identity),
@@ -323,9 +312,6 @@ var inst_rows: std.ArrayList([12]f32) = .empty;
 /// order of `inst_rows` for that list, and the pool the items point into while the frame is built.
 var prev_inst_rows: std.ArrayList([12]f32) = .empty;
 var prev_pool: std.ArrayList([12]f32) = .empty;
-var bins: ?cluster.Bins = null;
-var decal_bins: ?cluster.Bins = null;
-var boxes: ?*cluster.Boxes = null;
 var cluster_view: cluster.View = undefined;
 var dropped_instances: bool = false;
 
@@ -704,12 +690,6 @@ fn gatherDecals(worlds: []const *ecs.World, view: cam3d.View3D) void {
                 const pk = decal.pack(d, Mat4.compose(g.pos, g.rot, g.scale), view.pos, texs) orelse continue;
                 if (!frame.frustum.intersectsSphere(Vec3.v(pk.center[0], pk.center[1], pk.center[2]), pk.center[3])) continue;
                 frame.decals[frame.n_decals] = pk;
-                frame.decal_boxes[frame.n_decals] = .{
-                    .center = Vec3.v(pk.center[0], pk.center[1], pk.center[2]),
-                    .ax = Vec3.v(pk.half_x[0], pk.half_x[1], pk.half_x[2]),
-                    .ay = Vec3.v(pk.half_y[0], pk.half_y[1], pk.half_y[2]),
-                    .az = Vec3.v(pk.half_z[0], pk.half_z[1], pk.half_z[2]),
-                };
                 frame.n_decals += 1;
             }
         }
@@ -1062,7 +1042,6 @@ fn buildFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32, ctx: ?*ecs.World, s
     frame.ready = true;
     last_stats = stats;
     stats = .{};
-    stats.cluster_gpu = gpu.use_gpu_bins;
 
     if (ctx) |cw| {
         tr.ensureGlobals3D(cw);
@@ -1438,7 +1417,8 @@ fn notePaletteFrame(now: u32) void {
 
 const pal_line_joints = 1024;
 const pal_ident_slots: i32 = anim.max_joints;
-/// The OpenGL backend reads the palettes from an RGBA32F texture: a vertex shader of GL 4.1 has no storage buffers.
+// The OpenGL backend reads the palettes from an RGBA32F texture: its vertex shaders are GLSL 4.10, which has no
+// storage buffers.
 const pal_texture = build_options.skin_texture;
 
 var pal_img: [view_sets]sg.Image = @splat(.{});
@@ -1515,25 +1495,20 @@ const MorphSet = struct {
     buf: [2]sg.Buffer = .{ .{}, .{} },
     view: [2]sg.View = .{ .{}, .{} },
     cap: u32 = 0,
-    gpu: bool = false,
     cur: u1 = 0,
     built: u32 = std.math.maxInt(u32),
     ran: u32 = std.math.maxInt(u32),
     prev_ok: bool = false,
     slots: [2]std.AutoHashMapUnmanaged([2]u64, u32) = .{ .empty, .empty },
     slot_cur: u1 = 0,
-    stage: [2]std.ArrayList(Vertex) = .{ .empty, .empty },
 };
 var morph_sets: [view_sets]MorphSet = @splat(.{});
-const BlendCache = struct { frame: u32, weights: [morph.max_weights]f32, verts: []Vertex };
-var blend_cache: std.AutoHashMapUnmanaged([2]u64, BlendCache) = .empty;
-var morph_warned = false;
 /// Off, the velocity pass takes a morphed vertex to have stayed where it is.
 pub var morph_prev_enabled = true;
 /// Off, the blend leaves the normal deltas out.
 pub var morph_normals_enabled = true;
 
-pub var morph_last: struct { gpu: bool = false, meshes: u32 = 0, vertices: u32 = 0 } = .{};
+pub var morph_last: struct { meshes: u32 = 0, vertices: u32 = 0 } = .{};
 
 const Vertex = assets.Vertex;
 
@@ -1549,14 +1524,6 @@ fn morphBegin(set: usize) void {
         ms.slots[ms.slot_cur].clearRetainingCapacity();
         ms.prev_ok = ms.ran +% 1 == taa.frame_no;
     }
-}
-
-fn morphOnGpu() bool {
-    const compute = sg.queryFeatures().compute;
-    return switch (env.morph_mode) {
-        .cpu => false,
-        .gpu, .auto => compute,
-    };
 }
 
 fn bindVb(bind: *sg.Bindings, vb: sg.Buffer, it: *const Item) void {
@@ -1589,19 +1556,14 @@ fn runMorph() void {
     if (morph_jobs.items.len == 0) return;
     const z = prof.zone("r3d.morph");
     defer z.end();
-    const on_gpu = morphOnGpu();
-    morph_last = .{ .gpu = on_gpu, .meshes = @intCast(morph_jobs.items.len), .vertices = morph_vertices };
-    if (!on_gpu and !morph_warned and env.morph_mode == .auto) {
-        morph_warned = true;
-        std.debug.print("gfx: warning: morph targets are blended on the CPU, this backend has no compute shaders\n", .{});
-    }
+    morph_last = .{ .meshes = @intCast(morph_jobs.items.len), .vertices = morph_vertices };
     const v = view_set;
     const ms = &morph_sets[v];
     if (ms.ran != taa.frame_no) {
         ms.cur ^= 1;
         ms.ran = taa.frame_no;
     }
-    if (ms.cap < morph_vertices or ms.gpu != on_gpu) {
+    if (ms.cap < morph_vertices) {
         for (0..2) |i| if (ms.buf[i].id != 0) {
             if (ms.view[i].id != 0) sg.destroyView(ms.view[i]);
             sg.destroyBuffer(ms.buf[i]);
@@ -1609,73 +1571,33 @@ fn runMorph() void {
         const cap = @max(morph_vertices, ms.cap * 2, 1024);
         const size: usize = @as(usize, cap) * @sizeOf(Vertex);
         for (0..2) |i| {
-            ms.buf[i] = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .storage_buffer = on_gpu, .write_transient = !on_gpu }, .size = size });
-            ms.view[i] = if (on_gpu) sg.makeView(.{ .storage_buffer = .{ .buffer = ms.buf[i] } }) else .{};
+            ms.buf[i] = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .storage_buffer = true }, .size = size });
+            ms.view[i] = sg.makeView(.{ .storage_buffer = .{ .buffer = ms.buf[i] } });
         }
         ms.cap = cap;
-        ms.gpu = on_gpu;
         ms.prev_ok = false;
     }
-    if (on_gpu) {
-        if (gpu.morph_pipe.id == 0) {
-            const sh = gfx.programShader("morph", shd_morph.morphShaderDesc);
-            gpu.morph_pipe = sg.makePipeline(.{ .compute = true, .shader = sh });
-        }
-        sg.beginPass(.{ .compute = true });
-        sg.applyPipeline(gpu.morph_pipe);
-        for (morph_jobs.items) |job| {
-            const mg = assets.get(job.asset).meshes[job.mesh].morph orelse continue;
-            var bind = sg.Bindings{};
-            bind.views[shd_morph.VIEW_mp_base_t] = mg.base_view;
-            bind.views[shd_morph.VIEW_mp_offs_t] = mg.offsets_view;
-            bind.views[shd_morph.VIEW_mp_ents_t] = mg.entries_view;
-            bind.views[shd_morph.VIEW_mp_out_t] = ms.view[ms.cur];
-            sg.applyBindings(bind);
-            var p = std.mem.zeroes(shd_morph.MpParams);
-            p.info = .{ @intCast(job.count), @intCast(job.first), if (morph_normals_enabled) 0 else 1, 0 };
-            for (0..16) |i| p.wt[i] = job.weights[i * 4 ..][0..4].*;
-            sg.applyUniforms(shd_morph.UB_mp_params, sg.asRange(&p));
-            sg.dispatch(@intCast((job.count + 63) / 64), 1, 1);
-        }
-        sg.endPass();
-    } else {
-        const st = &ms.stage[0];
-        st.resize(alloc, morph_vertices) catch @panic("oom");
-        for (morph_jobs.items) |job| {
-            const out = st.items[job.first..][0..job.count];
-            const mesh = &assets.get(job.asset).model.meshes[job.mesh];
-            const nt = @min(mesh.morph.?.targets, morph.max_weights);
-            const entry = blend_cache.getOrPut(alloc, job.key) catch @panic("oom");
-            if (!entry.found_existing) entry.value_ptr.* = .{ .frame = std.math.maxInt(u32), .weights = undefined, .verts = &.{} };
-            const c = entry.value_ptr;
-            if (c.frame != taa.frame_no or c.verts.len != job.count or !std.mem.eql(f32, &c.weights, &job.weights)) {
-                if (c.verts.len != job.count) {
-                    if (c.verts.len > 0) alloc.free(c.verts);
-                    c.verts = alloc.alloc(Vertex, job.count) catch @panic("oom");
-                }
-                morph.blend(mesh, job.weights[0..nt], c.verts, morph_normals_enabled);
-                c.weights = job.weights;
-            }
-            c.frame = taa.frame_no;
-            @memcpy(out, c.verts);
-        }
-        if (blend_cache.count() > 4 * morph_jobs.items.len + 16) {
-            var it = blend_cache.iterator();
-            while (it.next()) |kv| if (kv.value_ptr.frame +% 2 < taa.frame_no) {
-                alloc.free(kv.value_ptr.verts);
-                blend_cache.removeByPtr(kv.key_ptr);
-                it = blend_cache.iterator();
-            };
-        }
-        const bytes = @as(usize, morph_vertices) * @sizeOf(Vertex);
-        sg.writeBufferTransient(.{ .src = .{ .data = .{ .ptr = st.items.ptr, .size = bytes } }, .dst = .{ .buffer = ms.buf[ms.cur] }, .size = bytes });
-        const old = &ms.stage[1];
-        if (frame.taa_on and ms.prev_ok and old.items.len > 0) {
-            const old_bytes = old.items.len * @sizeOf(Vertex);
-            sg.writeBufferTransient(.{ .src = .{ .data = .{ .ptr = old.items.ptr, .size = old_bytes } }, .dst = .{ .buffer = ms.buf[ms.cur ^ 1] }, .size = old_bytes });
-        }
-        std.mem.swap(std.ArrayList(Vertex), &ms.stage[0], &ms.stage[1]);
+    if (gpu.morph_pipe.id == 0) {
+        const sh = gfx.programShader("morph", shd_morph.morphShaderDesc);
+        gpu.morph_pipe = sg.makePipeline(.{ .compute = true, .shader = sh });
     }
+    sg.beginPass(.{ .compute = true });
+    sg.applyPipeline(gpu.morph_pipe);
+    for (morph_jobs.items) |job| {
+        const mg = assets.get(job.asset).meshes[job.mesh].morph orelse continue;
+        var bind = sg.Bindings{};
+        bind.views[shd_morph.VIEW_mp_base_t] = mg.base_view;
+        bind.views[shd_morph.VIEW_mp_offs_t] = mg.offsets_view;
+        bind.views[shd_morph.VIEW_mp_ents_t] = mg.entries_view;
+        bind.views[shd_morph.VIEW_mp_out_t] = ms.view[ms.cur];
+        sg.applyBindings(bind);
+        var p = std.mem.zeroes(shd_morph.MpParams);
+        p.info = .{ @intCast(job.count), @intCast(job.first), if (morph_normals_enabled) 0 else 1, 0 };
+        for (0..16) |i| p.wt[i] = job.weights[i * 4 ..][0..4].*;
+        sg.applyUniforms(shd_morph.UB_mp_params, sg.asRange(&p));
+        sg.dispatch(@intCast((job.count + 63) / 64), 1, 1);
+    }
+    sg.endPass();
 }
 
 // ------------------------------------------------------------------------------ GPU resources
@@ -1692,8 +1614,6 @@ const Gpu = struct {
     light_img: [view_sets]sg.Image = @splat(.{}),
     light_view: [view_sets]sg.View = @splat(.{}),
     // Light and decal lists (`cluster.list_width` by twice the clusters) as written by the CPU...
-    cpu_list_img: [view_sets]sg.Image = @splat(.{}),
-    cpu_list_view: [view_sets]sg.View = @splat(.{}),
     // ...and as written by the compute shader.
     gpu_list_img: sg.Image = .{},
     gpu_list_tex: sg.View = .{},
@@ -1705,7 +1625,6 @@ const Gpu = struct {
     smp_shadow: sg.Sampler = .{},
     dummy_depth: sg.Image = .{},
     dummy_depth_view: sg.View = .{},
-    use_gpu_bins: bool = false,
     compute_pipe: sg.Pipeline = .{},
     morph_pipe: sg.Pipeline = .{},
 };
@@ -1727,26 +1646,9 @@ fn ensureGpu() void {
         gpu.light_img[i] = sg.makeImage(.{ .usage = .{ .write_transient = true }, .width = light_tex_w, .height = 1 + decal.max_rows, .pixel_format = .RGBA32F });
         gpu.light_view[i] = sg.makeView(.{ .texture = .{ .image = gpu.light_img[i] } });
     }
-    const feats = sg.queryFeatures();
-    gpu.use_gpu_bins = switch (env.cluster_mode) {
-        .cpu => false,
-        .gpu => feats.compute,
-        .auto => feats.compute,
-    };
-    if (gpu.use_gpu_bins) {
-        gpu.gpu_list_img = sg.makeImage(.{ .usage = .{ .storage_image = true }, .width = cluster.list_width, .height = 2 * cluster.clusters, .pixel_format = .R32UI });
-        gpu.gpu_list_tex = sg.makeView(.{ .texture = .{ .image = gpu.gpu_list_img } });
-        gpu.gpu_list_store = sg.makeView(.{ .storage_image = .{ .image = gpu.gpu_list_img } });
-    } else {
-        for (0..view_sets) |i| {
-            gpu.cpu_list_img[i] = sg.makeImage(.{ .usage = .{ .write_transient = true }, .width = cluster.list_width, .height = 2 * cluster.clusters, .pixel_format = .R32UI });
-            gpu.cpu_list_view[i] = sg.makeView(.{ .texture = .{ .image = gpu.cpu_list_img[i] } });
-        }
-        bins = cluster.Bins.alloc(alloc) catch @panic("oom");
-        decal_bins = cluster.Bins.alloc(alloc) catch @panic("oom");
-        boxes = alloc.create(cluster.Boxes) catch @panic("oom");
-    }
-    stats.cluster_gpu = gpu.use_gpu_bins;
+    gpu.gpu_list_img = sg.makeImage(.{ .usage = .{ .storage_image = true }, .width = cluster.list_width, .height = 2 * cluster.clusters, .pixel_format = .R32UI });
+    gpu.gpu_list_tex = sg.makeView(.{ .texture = .{ .image = gpu.gpu_list_img } });
+    gpu.gpu_list_store = sg.makeView(.{ .storage_image = .{ .image = gpu.gpu_list_img } });
     const tri = [_]f32{ -1, -1, 3, -1, -1, 3 };
     gpu.tri_buf = sg.makeBuffer(.{ .data = sg.asRange(&tri) });
     gpu.smp_material = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .mipmap_filter = .LINEAR, .wrap_u = .REPEAT, .wrap_v = .REPEAT, .max_anisotropy = 8 });
@@ -2115,12 +2017,12 @@ pub fn prepareStep(plan: *const pl.Plan, ss: pl.Scene3DStep, idx: usize) void {
             };
             _ = pipeFor(.{ .kind = .velocity_sky, .skinned = false, .cull = .none, .color = fmt });
         },
-        .volumetric_fog => if (pl.has_compute) {
+        .volumetric_fog => {
             volfog_stage = true;
             volfog.prepare();
         },
         .light_binning => {
-            if (gpu.use_gpu_bins and gpu.compute_pipe.id == 0) {
+            if (gpu.compute_pipe.id == 0) {
                 const sh = gfx.programShader("cluster_bin", shd_cluster.clusterBinShaderDesc);
                 gpu.compute_pipe = sg.makePipeline(.{ .compute = true, .shader = sh });
             }
@@ -2146,7 +2048,7 @@ pub fn prepareStep(plan: *const pl.Plan, ss: pl.Scene3DStep, idx: usize) void {
         .dof => dof.prepare(),
         .exposure => exposure.prepare(),
         .particles => particles.prepare(plan, ss),
-        .sdfgi => if (pl.has_compute) {
+        .sdfgi => {
             sdfgi_stage = true;
             ibl.ensureResources();
             sdfgi.prepare();
@@ -2182,7 +2084,6 @@ fn spotLightData(i: u32) *const lights_mod.Packed {
     return &light_data[i];
 }
 
-/// Writes the frame's instances, lights and (without compute shaders) cluster lists to the GPU.
 /// Called by `gfx.endFrame` before the passes run.
 pub fn uploadFrame() void {
     if (!frame.ready or gfx.headless) return;
@@ -2207,7 +2108,6 @@ pub fn uploadFrame() void {
     // Lights: always the whole first row, so stale lights never show; the decals' rows follow when there are decals.
     const S = struct {
         var texels: [light_tex_w * (1 + decal.max_rows)][4]f32 = undefined;
-        var lists: [2 * cluster.clusters * cluster.list_width]u32 = undefined;
     };
     const decal_rows: usize = if (frame.n_decals == 0) 0 else (frame.n_decals + decal.decals_per_row - 1) / decal.decals_per_row;
     const rows = 1 + decal_rows;
@@ -2228,27 +2128,6 @@ pub fn uploadFrame() void {
         .dst = .{ .image = gpu.light_img[view_set] },
         .size = .{ .width = light_tex_w, .height = @intCast(rows), .num_slices = 1 },
     });
-    if (!gpu.use_gpu_bins) {
-        const z2 = prof.zone("r3d.bin_cpu");
-        defer z2.end();
-        const bn = &bins.?;
-        boxes.?.* = cluster.Boxes.init(cluster_view);
-        cluster.binCpu(cluster_view, boxes.?, light_data[0..frame.n_lights], bn);
-        stats.cluster_overflow = bn.overflow;
-        var dn: ?*const cluster.Bins = null;
-        if (frame.n_decals > 0) {
-            cluster.binDecalsCpu(cluster_view, boxes.?, frame.decal_boxes[0..frame.n_decals], &decal_bins.?);
-            stats.decal_overflow = decal_bins.?.overflow;
-            dn = &decal_bins.?;
-        }
-        cluster.packLists(bn, dn, &S.lists);
-        const lines: usize = if (dn != null) 2 * cluster.clusters else cluster.clusters;
-        sg.writeImageTransient(.{
-            .src = .{ .data = .{ .ptr = &S.lists, .size = lines * cluster.list_width * 4 }, .bytes_per_row = cluster.list_width * 4 },
-            .dst = .{ .image = gpu.cpu_list_img[view_set] },
-            .size = .{ .width = cluster.list_width, .height = @intCast(lines), .num_slices = 1 },
-        });
-    }
 }
 
 // ------------------------------------------------------------------------------ running passes
@@ -2570,7 +2449,6 @@ fn drawOpaqueDepth(list: *const DrawList, vp: Mat4) void {
 }
 
 fn runBinning() void {
-    if (!gpu.use_gpu_bins) return;
     sg.beginPass(.{ .compute = true });
     sg.applyPipeline(gpu.compute_pipe);
     var bind = sg.Bindings{};
@@ -2697,7 +2575,7 @@ fn runVolfog(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
         .params = &p,
         .bindings = .{
             .light = gpu.light_view[view_set],
-            .clusters = if (gpu.use_gpu_bins) gpu.gpu_list_tex else gpu.cpu_list_view[view_set],
+            .clusters = gpu.gpu_list_tex,
             .sun_shadow = sun_view,
             .spot_shadow = spot_view,
             .point_shadow = point_view,
@@ -2775,7 +2653,7 @@ fn runMeshPass(plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2]*const DrawLi
             bind.views[ts.view] = assets.fileTexture(ts.fixed, ts.view == shd_pbr.VIEW_base_tex or ts.view == shd_pbr.VIEW_emissive_tex);
         };
         bind.views[shd_pbr.VIEW_sys_light_tex] = gpu.light_view[view_set];
-        bind.views[shd_pbr.VIEW_sys_cl_tex] = if (gpu.use_gpu_bins) gpu.gpu_list_tex else gpu.cpu_list_view[view_set];
+        bind.views[shd_pbr.VIEW_sys_cl_tex] = gpu.gpu_list_tex;
         bind.views[shd_pbr.VIEW_sys_decal_tex] = decal.view();
         bind.samplers[shd_pbr.SMP_sys_decal_smp] = decal.sampler();
         bind.views[shd_pbr.VIEW_sys_sun_shadow] = gpu.dummy_depth_view;

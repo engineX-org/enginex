@@ -94,16 +94,14 @@ influences of its skin, the 52 targets on every mesh that has any (the clothes
 have none), finite palettes for both clips, and that the bounds of the model hold
 every posed vertex.
 
-`zig build test-anim3d-face` (`face_check.zig`, a window and a GPU, run with the
-blend on the GPU and with `--morph=cpu`) poses the human at the start of
+`zig build test-anim3d-face` (`face_check.zig`, a window and a GPU) poses the human at the start of
 `Idle_Loop`, takes a shot with every target off, shots with `jawOpen`,
 `browInnerUp` and `mouthFunnel` at weight 1, and a second shot with all off. The
 two shots with everything off must be identical. Each shot with a target on must
 differ from the first in at least 40 pixels (at 1080 lines; fewer on a smaller picture) inside the screen box of the vertices
 that target moves, and in at most 16 pixels outside it (the shadow of the moved
 face on the collar). `--face-mutation=ignore` leaves the weights at 0 and must
-fail it. Build with `-Dbackend=gl` to run it on OpenGL, where the targets blend on
-the CPU.
+fail it.
 
 `zig build test-anim3d-editor` opens the editor on the scene with
 `ENGINEX_EDITOR_CHECK=1` (`src/editor/check.zig`): the scene loads, the Scene

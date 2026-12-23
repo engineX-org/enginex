@@ -45,7 +45,7 @@
 //! the next at its edge, and rough reflections come from the radiance maps. Where no cascade reaches, the sky's
 //! ambient light stays.
 //!
-//! Needs compute shaders and storage images. Every volume is a 2D image of its slices side by side, as in
+//! Every volume is a 2D image of its slices side by side, as in
 //! `volfog.zig`, because sokol's Vulkan backend rejects 3D storage image views.
 const std = @import("std");
 const sokol = @import("sokol");
@@ -314,7 +314,7 @@ var dummy_view: sg.View = .{};
 
 const clear_texel = [4]u16{ 0, 0, 0, 0 };
 
-/// Makes the pipelines and shared resources; call when the graph is activated on a device with compute shaders.
+/// Makes the pipelines and shared resources; call when the graph is activated.
 pub fn prepare() void {
     if (pipe_voxel.id == 0) {
         pipe_voxel_clear = makePipe("sdfgi_voxel_clear", shd.sdfgiVoxelClearShaderDesc);

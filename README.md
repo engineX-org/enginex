@@ -225,7 +225,7 @@ can edit them and restart. Release builds use copies embedded in the binary.
 |---|---|
 | `-Doptimize=<mode>` | `Debug` (default), `ReleaseSafe`, `ReleaseFast` or `ReleaseSmall`. |
 | `-Dtarget=<triple>` | Cross-compile, for example `x86_64-windows-gnu`. |
-| `-Dbackend=default\|gl\|vulkan` | Graphics backend. |
+| `-Dbackend=default\|vulkan` | Graphics backend. |
 | `-Deditor=<bool>` | Compile the scene editor and Dear ImGui. Default: true for Debug builds. |
 | `-Dprofiler=<bool>` | Compile the profiler, the F3 overlay and `--bench`. Default: true. |
 | `-Ddebug-draw=<bool>` | Compile `enginex.debug` drawing. Default: true for Debug builds. |
@@ -714,11 +714,7 @@ velocity stage like TAA, and a perspective camera.
   dynamic resolution, orthographic cameras (the pass copies).
 
 FSR2 runs as six compute passes (luminance pyramid, reconstruction and dilation,
-depth clip, lock, accumulation and RCAS), so it needs a context with compute
-shaders: Metal, Vulkan, Direct3D 11 and OpenGL 4.3. On a context without them
-(OpenGL 4.1 on macOS, GLES, WebGL) the pass resamples `color` instead, the scene
-is not jittered, and the log says `gfx: warning: pass 'fsr2': FSR2 needs compute
-shaders ...` (also in the Render Graph panel). Direct3D 11 is checked to compile
+depth clip, lock, accumulation and RCAS). Direct3D 11 is checked to compile
 only (`check-cross`).
 
 The shaders are AMD's, from the `fsr2` package: a lazy dependency on the
@@ -792,7 +788,7 @@ by a game whose graph files use it (see above). The fork adds a sokol-shdc wrapp
 includes `SMAA.hlsl` unchanged, and a package manifest. The engine reads
 `AreaTex.h` and `SearchTex.h` from the package at build time and uploads them once
 as an `rg8` 160 x 560 and an `r8` 64 x 16 image. The wrapper compiles the three
-programs for Metal, OpenGL 4.1, Vulkan and Direct3D 11; the last is checked to
+programs for Metal, OpenGL, Vulkan and Direct3D 11; the last is checked to
 compile only (`check-cross`).
 
 hero3d shows it in `hero3d_smaa.zon` (`--smaa`, `--smaa-preset=<name>`,
@@ -842,11 +838,10 @@ _ = gfx.setUpscalerSharpness(0.4);                  // FSR2's sharpness, or the 
 _ = gfx.setPassEnabled("fxaa", true);               // any pass by name; gfx.passEnabled(name) reads it
 ```
 
-A mode the graph cannot express (the passes are missing) or the device cannot run (FSR2 without
-compute shaders, MSAA above what the device multisamples) fails with `error.Unavailable`. The reason
-is in `gfx.antialiasingAvailability(mode)` or `gfx.upscalerAvailability(mode)`, for example "this
-graph has no velocity stage: add TAA/FSR2 to the graph first" or "FSR2 needs compute shaders (OpenGL
-4.1 has none)". Nothing falls back to another mode. The last call wins when two modes do not go together:
+A mode the graph cannot express (the passes are missing) or the device cannot run (MSAA above what
+the device multisamples) fails with `error.Unavailable`. The reason is in
+`gfx.antialiasingAvailability(mode)` or `gfx.upscalerAvailability(mode)`, for example "this
+graph has no velocity stage: add TAA/FSR2 to the graph first". Nothing falls back to another mode. The last call wins when two modes do not go together:
 
 | Call | Switches off |
 |---|---|
@@ -874,15 +869,15 @@ does not change until a mode is set. Passes that need a material the project doe
 | `.taa` | The `velocity` stage with its depth and `rg16f` targets, a `taa` pass and its `hdr_taa` target before the tonemap (before FSR2 when the graph has it), `scaled` on every scene target written before the tonemap |
 | `.fsr2` | The same velocity stage and scaling, an `fsr2` pass and a window sized `hdr_up` before the tonemap. The tonemap then writes a window sized target |
 | `.render_scale` | `scaled` on the scene targets, a `resample` pass after the tonemap, and the tonemap writes a scaled `ldr_scene` (window sized when the graph has FSR2) |
-| `.volumetric_fog` | The `volumetric_fog` stage, off, before the opaque pass, reading the shadow maps the graph has. Needs compute shaders (see "Volumetric fog") |
-| `.ssr` | The `ssr` stage, off, in front of the first pass that reads the scene colour after the meshes (the temporal pass, or the tonemap), and an `hdr_ssr` target that pass reads in place of the scene. It follows the render scale and needs no compute shaders (see "Screen-space reflections") |
-| `.ssil` | The `ssil` stage, off, in front of the opaque pass, a new `ssil` target that the opaque pass reads, and a single-sample depth for the stage: the graph's own depth prepass of the ambient occlusion when it has one at the size of the scene, else a `depth_ssil` target with its own prepass (switched with the stage). It follows the render scale and needs no compute shaders (see "Screen-space indirect lighting") |
-| `.sdfgi` | The `sdfgi` stage, off, in front of the opaque pass. Needs compute shaders (see "SDFGI") |
+| `.volumetric_fog` | The `volumetric_fog` stage, off, before the opaque pass, reading the shadow maps the graph has (see "Volumetric fog") |
+| `.ssr` | The `ssr` stage, off, in front of the first pass that reads the scene colour after the meshes (the temporal pass, or the tonemap), and an `hdr_ssr` target that pass reads in place of the scene. It follows the render scale (see "Screen-space reflections") |
+| `.ssil` | The `ssil` stage, off, in front of the opaque pass, a new `ssil` target that the opaque pass reads, and a single-sample depth for the stage: the graph's own depth prepass of the ambient occlusion when it has one at the size of the scene, else a `depth_ssil` target with its own prepass (switched with the stage). It follows the render scale (see "Screen-space indirect lighting") |
+| `.sdfgi` | The `sdfgi` stage, off, in front of the opaque pass (see "SDFGI") |
 | `.glow` | The `glow` stage, off, in front of the tonemap and after the temporal pass or FSR2 and the reflections (the temporal pass goes in front of it whichever was added first), and an `hdr_glow` target the tonemap reads in place of the scene. It follows the size of what it reads and needs no compute shaders (see "Glow") |
 | `.dof` | The `dof` stage, off, after the temporal pass or FSR2 and in front of the exposure stage, the glow stage or the tonemap, an `hdr_dof` target that pass reads in place of the scene, and a single-sample depth for the stage: the graph's own depth prepass of the ambient occlusion when it has one at the size of the scene, else a `depth_dof` target with its own prepass (switched with the stage). It follows the size of what it reads and needs no compute shaders (see "Depth of field") |
 | `.exposure` | The `exposure` stage, off, in front of the glow stage (or the tonemap) and after the temporal pass or FSR2, the reflections and the depth of field (the temporal pass goes in front of it whichever was added first), and an `hdr_exposed` target that pass reads in place of the scene. It follows the size of what it reads and needs no compute shaders (see "Exposure and auto exposure") |
 | `.dof` | The `dof` stage, off, after the temporal pass or FSR2 and in front of the glow stage or the tonemap, an `hdr_dof` target that pass reads in place of the scene, and a single-sample depth for the stage: the graph's own depth prepass of the ambient occlusion when it has one at the size of the scene, else a `depth_dof` target with its own prepass (switched with the stage). It follows the size of what it reads and needs no compute shaders (see "Depth of field") |
-| `.particles` | The `particles` stage, off, after the last mesh pass that draws into the scene colour. Runs on the CPU without compute shaders (see "GPU particles") |
+| `.particles` | The `particles` stage, off, after the last mesh pass that draws into the scene colour (see "GPU particles") |
 | `.smaa`, `.fxaa` | The last pass, a present pass, becomes a fullscreen pass (same effect, inputs, settings and blend) into a new `rgba8` target of the output's size, and the new effect is the present pass reading it as `src`, with the old pass's layers (the HUD). The target starts black when the old pass blends. The other antialiasing effect's present pass is swapped the same way. The picture is the same bytes until a mode is set |
 
 A graph is refused, with the reason in `host.diag` and the graph unchanged, when it lacks the shape the
@@ -1286,9 +1281,6 @@ An emitter that is left out still simulates, so panning to it shows the right pa
 (`prepare`: compute passes cannot run inside a canvas pass), so a run depends on the ticks and not on the frame rate; a frame
 between two ticks draws the particles moved back along their velocity. The same scene and seed give the same particles in every
 run, and under `--lockstep` the same bytes. `particles2d.global_seed` is mixed into every seed.
-
-**Without compute shaders** (OpenGL 4.1) the steps run on the CPU for at most 100000 particles an emitter, with a
-`gfx: warning:` once. `particles2d.force_cpu` does it on any device. The CPU path is the reference of the check.
 
 Courier keeps its own CPU effects (`fx.zig`); nothing here changes them.
 
@@ -2430,9 +2422,7 @@ props, 86 point and spot lights, a sun with cascaded shadows, spot shadows and p
 - Animation: clips with crossfade, loop or once, and root motion
   (off, extract or apply). See "Skeletal animation" below.
 - Lighting: clustered forward, 16x9x24 clusters, up to 64 lights per cluster and
-  1024 lights. Compute shader binning where the backend has compute (Metal,
-  D3D11, GL 4.3). Otherwise the CPU bins into the same data, with identical
-  output. `--cluster=cpu|gpu` forces one.
+  1024 lights. A compute shader bins the lights.
 - Shadows: sun cascades, spot lights and point lights. Every light casts shadows by default
   (`cast_shadows = true`); set it to false for small fill lights so they leave the budget to the lights
   that matter. A shadowed point light gets six
@@ -2571,8 +2561,8 @@ socket. Scalar and SIMD results agree within 1e-6 for poses and 1e-5 for palette
   model over either limit fails to load with an error that names the file. The palettes of a frame reach the GPU as
   one list of 3x4 matrices, three vec4 to a joint, that the vertex shaders index. A draw sends two integers, where its
   palette starts now and where it started a frame ago, and no matrices, so a skinned draw costs the same at 8 joints and
-  at 256. On Metal, Vulkan and D3D11 the list is a storage buffer. A vertex shader of OpenGL 4.1 has no storage buffers,
-  so the OpenGL backend reads the same list from an RGBA32F texture, 1024 joints to a line and three texels to a joint,
+  at 256. On Metal, Vulkan and D3D11 the list is a storage buffer. The vertex shaders of the OpenGL backend are GLSL 4.10,
+  which has no storage buffers, so it reads the same list from an RGBA32F texture, 1024 joints to a line and three texels to a joint,
   with `texelFetch`: no backend is capped. sokol-shdc compiles one source for all backends, so the palette block
   (`src/shaders/skin_palette.glsl`, which the four skinning shaders `@include`) is built with `SKIN_TEXTURE` for OpenGL
   and without it for the others (`build_game.zig`, which also makes the block an input of the shdc runs, so editing it
@@ -2770,11 +2760,9 @@ try anim.tween(&cmd, face, "MorphWeights.weights.2", 1.0, 0.3, .{});        // o
   and the texture coordinates stay the mesh's. A skinned mesh is morphed first and skinned after, so a target moves with
   the joints. The bounds of an entity for culling grow by the sum over the targets of `|weight|` times the longest delta of
   the target, so a weight of 2 or -1 does not lose the mesh at the edge of the view.
-- Where the blend runs. With compute shaders (Metal, Vulkan, D3D11) `morph.glsl` blends one mesh of one entity per
+- Where the blend runs. The compute shader `morph.glsl` blends one mesh of one entity per
   dispatch, a thread to a vertex, into a per-frame vertex buffer that the draws of the frame read, in the camera's
-  and the shadow maps' passes alike. Without them (OpenGL 4.1) `morph.blend` does the same sums on the CPU and writes
-  the same buffer, once per entity and frame however many views draw it, and the first use prints
-  `gfx: warning: morph targets are blended on the CPU`. `--morph=cpu|gpu` (hero3d) or `r3d.env.morph_mode` forces one. An
+  and the shadow maps' passes alike. An
   entity whose mesh has targets is one draw of its own, not an instance of a batch. Each view keeps the last frame's
   blended vertices too, and the velocity pass of temporal antialiasing reads where a vertex was from them, so a morph shows
   its own motion in the velocity target like any other movement.
@@ -2789,7 +2777,7 @@ try anim.tween(&cmd, face, "MorphWeights.weights.2", 1.0, 0.3, .{});        // o
   `Animator` of a model without joints runs only when the model has such a clip.
 - Not covered: a mesh with morph targets has no levels of detail and is never an occluder, and SDFGI bakes its shape at
   rest.
-- `--morph-check` (build step `test-hero3d-morph`, run with the compute shader and again with `--morph=cpu`) shows models with
+- `--morph-check` (build step `test-hero3d-morph`) shows models with
   targets in a window. The expected vertices come from reading the glTF file again, not from the loader: the shot's
   box and every vertex must be where the weights put them, at weights 0, 0.5 and 1, in series of frames with weights moved
   by hand and by a clip, for a skinned ribbon where blend before skin puts them, for two entities that share a model, for a
@@ -3499,10 +3487,7 @@ at most one of each kind). Put it after `light_binning` and the shadow stages an
 FSR2 take too), a change of the grid and a frame without the stage drop the history. Each view
 (the editor draws two) has its own volumes. An orthographic camera has no volumetric fog.
 
-**Fallback.** The stage needs compute shaders and storage images: Metal and Vulkan run it (tested),
-Direct3D 11 and OpenGL 4.3 compile it. Without them (OpenGL 4.1 on macOS, GLES, WebGL) the plan warns, for example
-`gfx: warning: pass 'volumetric_fog': volumetric fog needs compute shaders ... the Environment's
-distance fog is used instead`, the stage does nothing, and the analytic fog of `fog` is drawn.
+**Backends.** Metal and Vulkan run the stage (tested), Direct3D 11 and OpenGL 4.3 compile it.
 `gfx.volumetricFogAvailability()` says why the stage cannot be switched on, and the panel's checkbox
 is greyed with that reason.
 
@@ -3561,7 +3546,7 @@ or the Screen-space reflections checkbox of the Render Graph panel switches it o
 | `ssr_roughness_cutoff` | 0.5 | Surfaces rougher than this get no reflection; it fades out over the last 30% |
 | `ssr_half_resolution` | off | Traces at half the size of the picture and upsamples the result |
 
-**How it works.** All five steps are fragment shaders, so OpenGL 4.1 on macOS has it too:
+**How it works.** All five steps are fragment shaders:
 
 1. The opaque meshes of the camera are drawn again into engine owned single-sample images: the world normal
    (octahedral) and roughness, the weight of the environment's specular light, and a depth. The weight is
@@ -3609,8 +3594,7 @@ object is behind the camera or off the screen. The stride can skip an object thi
 64 steps and a long ray. Reflected silhouettes are soft: the filter costs the sharpness of a mirror, about 3 pixels. Blended surfaces draw before the stage, so they show in reflections but get none, and a blended
 surface in front of a glossy one gets its reflection added to the whole pixel. The sky behind opaque
 surfaces gets none. An orthographic camera and a graph without the `sky` stage get none. There are no
-backend limits: Metal, OpenGL 4.1 and Vulkan run it, so no fallback warning exists beyond the one for a
-missing `sky` stage.
+backend limits: the only warning is the one for a missing `sky` stage.
 
 **Cost.** hero3d on an M4 (ReleaseFast, 1512 x 900, 4x MSAA; `--unthrottled --no-vsync`, 600 frames, mean
 of 3 runs after 2 warm-ups), GPU time per frame, with `--ssr` (two pools in view) and the default graph for
@@ -3666,7 +3650,7 @@ Graph panel switches it on.
 | `ssil_normal_rejection` | 1.0 | 0 to 8: how much the filter rejects neighbours that face another way (their normals' cosine to the power `8 * value`); 0 ignores normals |
 | `ssil_half_resolution` | off | Computes the light at half the size of the picture and upsamples it |
 
-**How it works.** All of it is fragment shaders, so OpenGL 4.1 on macOS has it too, and no mesh is drawn again:
+**How it works.** All of it is fragment shaders, and no mesh is drawn again:
 
 1. The normal of each pixel is rebuilt from the depth, as the ambient occlusion does (the neighbour that is closer in
    depth on each axis, so a normal does not bend over an edge), with the distance and the depth slope.
@@ -3847,7 +3831,7 @@ cameras moves the distances, transitions and amount between theirs, and a side t
   and no FSR2 it works at the render size, and the blur is scaled up with the picture.
 - The depth is read by position, so it may have the size of the render while the picture has the one of the window (FSR2).
   With MSAA it is the single-sample depth the graph draws for the ambient occlusion, or a prepass of its own.
-- Everything runs in fragment shaders, so OpenGL 4.1 has it too. Memory is 8 bytes per pixel for the picture with its radius, 8
+- Everything runs in fragment shaders. Memory is 8 bytes per pixel for the picture with its radius, 8
   more at full size for the box and the hexagon at medium and high, and 2 * 8 / 4 for the half size images.
 - The box and the hexagon at the two lowest qualities blur the transition zone as wide as at the two highest.
 
@@ -3879,7 +3863,7 @@ the stage, and a camera whose exposure is the default (`multiplier` 1, `auto` of
 
 `gfx.addToGraph(.exposure)` puts the stage in, off, in the right place whatever the graph has (see "Quality settings");
 `gfx.setAutoExposure(true)` or the Auto exposure checkbox of the Render Graph panel's Quality section switches it, and
-`gfx.autoExposureAvailability()` says why it cannot. The stage needs no compute shaders.
+`gfx.autoExposureAvailability()` says why it cannot.
 
 | Field of `Camera3D.exposure` | Default | Meaning |
 |---|---|---|
@@ -3892,7 +3876,7 @@ the stage, and a camera whose exposure is the default (`multiplier` 1, `auto` of
 - The brightness of a frame is the mean over all pixels of the largest colour channel, taken on the image as it is before
   the stage's own factor, so there is no loop that could ring: the same image always gives the same target.
 - It is measured in a chain of fragment passes, each reading 4 x 4 texels of the level above (every level is an image of its
-  own, which Vulkan wants), so OpenGL 4.1 has it too. The chain ends in one `rgba32f` texel, the target, which a second pass
+  own, which Vulkan wants). The chain ends in one `rgba32f` texel, the target, which a second pass
   moves the state toward. A device that cannot render to `rgba32f` prints `gfx: warning:` once and keeps the multiplier.
 - The state moves in stops (the log of the brightness): a change of 16 x moves the exposure by the same number of stops in
   every frame instead of by most of it in the first, so there is no jump at the start of a fall in brightness. A frame
@@ -3972,8 +3956,8 @@ and the Inspector edits its fields (the textures with the asset picker). `Decal`
 - Binning. A decal is binned into the clusters of the view next to the lights: the list image has `2 * 3456` rows of 65
   texels, the lights' indices and count first and the decals' after them. A cluster takes a decal when its box and the
   decal's box overlap (a separating axis test on the oriented box, not a sphere, so a flat decal reaches few clusters;
-  `cluster.binDecalsCpu`, and the same test in `cluster.glsl` where there is compute). At most 64 decals per cluster, 512 in
-  a frame (`r3d.render.stats.decal_overflow` counts the ones a full cluster dropped). A decal that the camera cannot see is
+  in `cluster.glsl`). At most 64 decals per cluster, 512 in
+  a frame. A decal that the camera cannot see is
   dropped before it is binned.
 - Data. The light texture has a row of decals under the row of lights: 12 texels each (three rows of the world to box
   matrix, the layers of its four textures, modulate, the parameters, and its box for the binning).
@@ -3985,12 +3969,12 @@ and the Inspector edits its fields (the textures with the asset picker). `Decal`
   pixels in another cluster. The sides of the box are one pixel wide ramps, so an opaque edge does not crawl.
 - Textures. Every texture of every enabled decal (in view or not, so that the camera turning never rebuilds anything) is a
   layer of one RGBA8 `texture2DArray` with a full mip chain, made when the set changes. An array and not an atlas: Metal, Vulkan,
-  GL 4.1 and Direct3D 11 all have them, a layer wraps, mips and filters in hardware, and a low mip cannot bleed into the next
+  OpenGL and Direct3D 11 all have them, a layer wraps, mips and filters in hardware, and a low mip cannot bleed into the next
   picture of an atlas. The cost is that all layers have one size, `r3d.decal.layer_size` (512 by default, `setLayerSize`):
   a picture is scaled to it, so a small one is stored larger than it is. 256 layers at most. Albedo and emission are decoded
   from sRGB in the shader, filtered in sRGB space as the mips of the model textures are.
 - The light texture and the cluster lists share images so that the lit shader still has 16 texture and sampler pairs, the
-  limit of OpenGL 4.1 on macOS (the first 15 were the lights', shadows', sky, fog and indirect light, and the lists in two
+  fewest an OpenGL context must give a fragment shader (the first 15 were the lights', shadows', sky, fog and indirect light, and the lists in two
   images). Decals work on every backend; the OpenGL context needs array textures, and without them decals are off with a
   `gfx: warning:`.
 
@@ -4189,10 +4173,6 @@ sun costs what a still room costs (see the table below). Only a change of the vo
 goes) and a moved grid cost more in their frame: they voxelise, flood and run the rounds of the warm-up for the cascades
 they touch.
 
-**Falls back.** OpenGL 4.1 on macOS has no compute shaders: `gfx.setSdfgi(true)` fails with `error.Unavailable`, the
-stage is skipped with a `gfx: warning:` that names the reason, and the meshes keep the sky's ambient light (and SSIL or
-SSAO where the graph has them). A graph the device cannot run is never half run.
-
 **Limits.**
 
 - Light comes from the meshes' base colour and emission, averaged over their textures, one colour per mesh; metals
@@ -4281,11 +4261,8 @@ even trail. The state is three RGBA32F images (position and age, velocity and cy
 a particle on top of the swap copy. At most 4194304 particles an emitter.
 
 The simulation is in `src/particles/` and does not depend on the 3D renderer: `Process` (the parameters), `cpu.zig` (the same
-arithmetic on the CPU), `sim.zig` (the device state) and `src/shaders/particles_sim.glsl`. A 2D emitter uses them the same way
+arithmetic on the CPU, the reference of the checks), `sim.zig` (the device state) and `src/shaders/particles_sim.glsl`. A 2D emitter uses them the same way
 with a flat emission shape and draws the three textures itself.
-
-**Without compute shaders** (OpenGL 4.1) the steps run on the CPU, for at most 100000 particles an emitter, and the plan says so
-with a `gfx: warning:`. The draw is the same. `r3d.particles.force_cpu` does it on any device.
 
 | Field | Default | |
 |---|---|---|
@@ -4328,8 +4305,7 @@ pixel, which keeps a particle on a dark background from leaving a trail whatever
 behaviour as for any moving object stays (10% of a particle's energy ten frames after, in the check).
 
 `zig build test-hero3d-particles` checks the picture of a black room: no emitters and the stage off draw the graph without the
-stage to the byte; one particle is where its fall puts it, within a pixel; a burst is where the CPU reference puts it and the
-CPU simulation draws the same picture as the GPU's; particles rest on a plane, hide on contact or fall out of the picture
+stage to the byte; one particle is where its fall puts it, within a pixel; a burst is where the CPU reference puts it; particles rest on a plane, hide on contact or fall out of the picture
 without it; local coordinates follow the emitter; a fountain that starts, moves and stops changes no 16 x 16 block more than
 its steady motion does; and a second process draws the same burst byte for byte.
 
@@ -4392,8 +4368,7 @@ stopped shrinks and fades as one.
 s), `trail_points` (16, 2 to 64) and `trail`
 (a `Look`). The device keeps a ring of the last `trail_points` positions of
 every particle, written after the simulation
-steps by a compute shader (`particles_trail.glsl`) or by the CPU without compute
-shaders, and the draw reads it
+steps by a compute shader (`particles_trail.glsl`), and the draw reads it
 (`trails.glsl`, one instance a particle, two vertices a point). A point is taken
 when `trail_lifetime / (trail_points - 1)`
 seconds have passed on the emitter's clock, so a trail is at most `trail_points`
@@ -4423,8 +4398,7 @@ degrees a tick draws one picture with a frame every
 tick and with a frame every fourth tick. A pause does not leave a ribbon across
 the gap. A ribbon fades out towards the ground.
 A particle's trail follows the CPU reference positions of its last
-`trail_lifetime`, and the CPU simulation draws the same
-burst as the device. A trail that starts, moves and stops changes no 16 x 16
+`trail_lifetime`. A trail that starts, moves and stops changes no 16 x 16
 block more than its steady motion does, with and
 without TAA, and leaves a ghost of at most 30% of its energy under TAA. A second
 process draws the same circle and burst byte
@@ -4584,7 +4558,7 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-hero3d-animgraph` | An animation graph on hero3d's hero model: states and blend weights on given ticks, a trigger, an exit time, events, a masked layer, and the same state hashes with 0 and all workers and across a scene reload. |
 | `test-hero3d-animlod` | The animation level of detail on a crowd of the hero, headless: palettes unchanged while nothing throttles, rate, budget and longest wait, shared poses, the joint step across rate changes, graph hashes with the features off and on and with 0 and all workers, a skinned mesh's levels, a crowd behind a wall not evaluated and right when it shows. |
 | `test-anim3d` | The anim3d example headless: scripted keyboard and gamepad input, then the states and blend weights of its graph on given ticks; the human character has 163 joints, 8 influences and 52 face targets, finite palettes and bounds that hold its posed vertices. No window or GPU. |
-| `test-anim3d-face` | Rendered check of anim3d's human character: a shot with a face target on differs from the shot with it off around the vertices the target moves and nowhere else, with the morph blend on the GPU and on the CPU (`--face-mutation=ignore` must fail it). Needs a window and a GPU. |
+| `test-anim3d-face` | Rendered check of anim3d's human character: a shot with a face target on differs from the shot with it off around the vertices the target moves and nowhere else (`--face-mutation=ignore` must fail it). Needs a window and a GPU. |
 | `test-anim3d-editor` | Opens anim3d in the editor with `ENGINEX_EDITOR_CHECK=1`: the scene loads with the character and its `AnimGraph`, a screenshot has the size of the window and shows a marker where the editor drew it, the Scene view draws the character (the view must change when every entity is deleted, then undone), a save round-trips and the scene file ends byte-identical. It then gives the character an `IkRig` and finds the overlay's colours in a screenshot at the projected targets, the pole and the start of each foot ray, and none of them with nothing selected. Needs a window and a GPU. The Animation Graph Editor then previews the character's graph: its active state and transition equal the entity's own graph stepped the same ticks, at rest and three ticks after a jump, and the canvas is live in Play. |
 | `test-retarget` | The retargeting tests: the name guess for each rig and for Mixamo, Rigify, MakeHuman and Unreal names, bone map files, end effectors of a walk and arm clips between the two example rigs, arms out of the body, a round trip, hips scaling, a swapped map, level of detail with IK and attachments for 0 and 4 workers, and the Inspector notes with a hot reload. |
 | `test-anim3d-retarget` | Rendered check of a walk retargeted from the UE character to the MakeHuman character, side by side: end effectors in pixels, coverage and silhouettes against a shot of the empty ground (`--retarget-mutation=own` must fail it). Runs offscreen. |
@@ -4601,8 +4575,8 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-hero3d-fx` | Ambient occlusion darkens the foot of a wall and not open floor, and fog moves a far block to its colour and leaves a near one, in screenshots. Needs a window and a GPU. |
 | `test-hero3d-aa` | MSAA and FXAA soften the edges of a block in screenshots, and the editor's target preview follows the FXAA switch. Needs a window and a GPU. |
 | `test-hero3d-taa` | Temporal antialiasing softens the edges of a block and leaves no ghost of a block that moved, the velocity view shows its motion, and the render scale keeps the window size and softens at 1.5. Needs a window and a GPU. |
-| `test-hero3d-fsr2` | FSR2 at half the render scale is closer to the full resolution picture than a bilinear resample, leaves no ghost of a block that moved, and starts again at a camera cut; without compute shaders it resamples and warns. Needs a window and a GPU. |
-| `test-hero3d-volfog` | Volumetric fog off draws what the graph without the stage draws, byte for byte; a wall's shadow darkens the air; a lamp lights a fog volume; reprojection calms a still picture; a camera cut or a reset drops the history. Without compute shaders it checks the warning and the distance fog. Needs a window and a GPU. |
+| `test-hero3d-fsr2` | FSR2 at half the render scale is closer to the full resolution picture than a bilinear resample, leaves no ghost of a block that moved, and starts again at a camera cut. Needs a window and a GPU. |
+| `test-hero3d-volfog` | Volumetric fog off draws what the graph without the stage draws, byte for byte; a wall's shadow darkens the air; a lamp lights a fog volume; reprojection calms a still picture; a camera cut or a reset drops the history. Needs a window and a GPU. |
 | `test-hero3d-quality` | The antialiasing and upscaling settings: `gfx.setAntialiasing` and `gfx.setUpscaler` through every mode on the default graph, after Add to graph. Needs a window and a GPU. |
 | `test-hero3d-ssr` | Screen-space reflections off (the Environment's switch, or the stage) draw what the graph without the stage draws, byte for byte; a smooth floor shows the colour of a cube where the cube's image lies and not beside it; a rough floor, a cube out of view and a sky of the cube's colour leave the floor as the environment alone draws it, with no dark pixels at the edge of the picture; a still camera gives a still picture, with and without TAA, and the first frame after a camera cut equals the settled one; the silhouette of the reflection of a leaning pillar stays within 0.5 pixels RMS of a straight line (0.6 at half size). Needs a window and a GPU. |
 | `test-hero3d-ssr-turn` | A mirror wall under a black sky turns from 0 (its plane holds the view direction) to 90 degrees (it faces the camera) with a glowing box at the place its reflection shows at the wall's middle: the light the reflections add at 45 degrees, where the ray leaves sideways across the picture, is 0.5 to 2 times the value at 0, past 45 it only falls, by at most 0.35 of its largest value per degree, and at 90 nothing is left; while the wall turns half a degree a frame the largest 16 x 16 block step between frames stays at or below the 0.3008 that Godot gives for the same motion. Offscreen with `-Doffscreen` (the default on Metal and Vulkan), or in a window. |
@@ -4687,12 +4661,13 @@ can pick host libraries of the wrong format. `check-cross` does not need Nix.
 
 | Platform | Default | Opt-in |
 |---|---|---|
-| macOS | Metal | `-Dbackend=gl` (legacy OpenGL). Vulkan is not a target: `-Dbackend=vulkan` stops the build with an error |
-| Windows | Direct3D 11 | `-Dbackend=gl`, `-Dbackend=vulkan` |
-| Linux | OpenGL 4.x | `-Dbackend=vulkan` |
+| macOS | Metal | None. `-Dbackend=vulkan` stops the build with an error |
+| Windows | Direct3D 11 | `-Dbackend=vulkan` |
+| Linux | OpenGL 4.3 | `-Dbackend=vulkan` |
 
-`-Dbackend=default|gl|vulkan` picks the backend. GL stays selectable everywhere it
-exists. All shaders are always compiled for every language, SPIR-V (`spirv_vk`) included,
+`-Dbackend=default|vulkan` picks the backend. The engine needs compute shaders with four storage
+images per stage, which every backend above has (Direct3D 11 from feature level 11.0); a device
+without them prints the reason and exits at start. All shaders are always compiled for every language, SPIR-V (`spirv_vk`) included,
 so one shader build serves every backend. Vulkan links `libvulkan` instead of `libGL`;
 `flake.nix` adds `vulkan-loader` and `vulkan-headers` to the dev shell and the sysroots, and
 `nix run .#check-linux -- -Dbackend=vulkan` cross-links the Vulkan variant.

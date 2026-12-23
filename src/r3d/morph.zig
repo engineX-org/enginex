@@ -10,9 +10,8 @@
 //!
 //! The blended vertices are `position + sum(weight * delta)` and `normalize(normal + sum(weight * normal delta))`;
 //! the tangent and the texture coordinates are the mesh's own. A skinned mesh is morphed first and skinned after,
-//! so a target moves with the joints. The renderer blends into a per-frame vertex buffer, with a compute shader
-//! (`morph.glsl`, any number of targets, one thread per vertex) where the backend has compute shaders and on the
-//! CPU (`blend`) where it has none. A component holds `max_weights` weights; targets after those blend at weight 0.
+//! so a target moves with the joints. The renderer blends into a per-frame vertex buffer with a compute shader
+//! (`morph.glsl`, any number of targets, one thread per vertex). A component holds `max_weights` weights; targets after those blend at weight 0.
 const std = @import("std");
 const model = @import("model.zig");
 
@@ -102,9 +101,7 @@ pub fn sampleTrack(tr: model.MorphTrack, time: f32, out: []f32) void {
     }
 }
 
-/// The vertices of `mesh` blended with `weights` (one per target), into `out` (one per vertex). The compute
-/// shader `morph.glsl` does the same arithmetic.
-pub fn blend(mesh: *const model.Mesh, weights: []const f32, out: []model.Vertex, normals: bool) void {
+fn blend(mesh: *const model.Mesh, weights: []const f32, out: []model.Vertex, normals: bool) void {
     const m = mesh.morph.?;
     for (mesh.vertices, out, 0..) |v, *o, i| {
         o.* = v;

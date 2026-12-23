@@ -1,5 +1,5 @@
 // GPU particle simulation: one thread per particle. The same arithmetic as src/particles/cpu.zig, which
-// is both the fallback on a device without compute shaders and the reference the check compares with.
+// is the reference the check compares with.
 //
 // A particle's state lives in three RGBA32F images that the step reads (as textures) and writes (as storage
 // images), swapped every step:

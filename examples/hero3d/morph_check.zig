@@ -1,4 +1,4 @@
-//! Rendered check of morph targets (`--morph-check`, needs a window and a GPU). `--morph-mutation=ignore|double|order|noprev|nonormals` each must make it fail; `--morph=cpu|gpu` picks the blend path.
+//! Rendered check of morph targets (`--morph-check`, needs a window and a GPU). `--morph-mutation=ignore|double|order|noprev|nonormals` each must make it fail.
 const std = @import("std");
 const e = @import("enginex");
 const game = @import("game.zig");
@@ -614,7 +614,7 @@ pub const Check = struct {
             return 1;
         };
         defer bg.deinit();
-        std.debug.print("hero3d: morph check: {s} blend, {d} meshes and {d} vertices in the last frame with morph targets\n", .{ if (r3d.render.morph_last.gpu) "compute shader" else "CPU", r3d.render.morph_last.meshes, r3d.render.morph_last.vertices });
+        std.debug.print("hero3d: morph check: {d} meshes and {d} vertices in the last frame with morph targets\n", .{ r3d.render.morph_last.meshes, r3d.render.morph_last.vertices });
 
         var boxes: [cases.len]Box = undefined;
         for (cases, 0..) |c, i| {

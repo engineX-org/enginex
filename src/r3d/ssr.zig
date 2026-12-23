@@ -18,7 +18,6 @@
 //! filtered along x and then y over the surface the pixel is on (weighted by the distance from its tangent
 //! plane and the angle between normals) before the composite.
 //!
-//! Everything runs in fragment shaders, so OpenGL 4.1 has it too.
 const std = @import("std");
 const sokol = @import("sokol");
 const sg = sokol.gfx;

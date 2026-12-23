@@ -17,7 +17,7 @@
 //! The textures. Every decal texture in the scene is a layer of one RGBA8 texture array (`layer_size` squared, a full mip
 //! chain, 256 layers at most), made when the set of textures changes. An array rather than an atlas, because a layer is
 //! sampled with hardware wrapping, mipmaps and anisotropic filtering and cannot bleed into its neighbours at a low mip,
-//! and every backend (Metal, Vulkan, GL 4.1, Direct3D 11) has them. A picture that is not `layer_size` square is scaled
+//! and every backend (Metal, Vulkan, OpenGL, Direct3D 11) has them. A picture that is not `layer_size` square is scaled
 //! to it. Albedo and emission are sRGB, decoded in the shader; normals and the ORM texture are linear.
 //!
 //! Colours (`modulate`) are sRGB as written, like everywhere else.

@@ -16,8 +16,7 @@
 //! A tick (`advance`, from the `.update` phase) only records what the emitter did: its clock, where it stood, how long
 //! the step was. The next frame replays those steps on the device before its passes begin (`gfx` calls `prepare` of every
 //! draw it holds), so a run depends on the ticks and not on the frame rate, and a frame between two ticks draws the
-//! particles moved back along their velocity. Compute shaders run the steps; a device without them (OpenGL 4.1) runs the
-//! same arithmetic on the CPU, for at most `sim.cpu_max_amount` particles per emitter.
+//! particles moved back along their velocity. Compute shaders run the steps.
 //!
 //! The draw is one instanced call per emitter, at the emitter's `z` in the canvas's draw order, textured quads (a sprite
 //! sheet plays over a life), alpha blended or added. Each emitter hands the canvas the rectangle its particles can reach
@@ -31,7 +30,6 @@ const ecs = @import("ecs/ecs.zig");
 const m = @import("math.zig");
 const fileio = @import("fileio.zig");
 const gfx = @import("gfx.zig");
-const pl = @import("rendergraph/plan.zig");
 const transform = @import("transform.zig");
 const reflect = @import("scene/reflect.zig");
 const process = @import("particles/process.zig");
@@ -65,7 +63,7 @@ pub const GpuParticles2D = struct {
 
     /// Starting it again from nothing (a change from false to true restarts it). With `one_shot`, a burst.
     emitting: bool = true,
-    /// Particles alive at once, at most 4194304 (100000 without compute shaders).
+    /// Particles alive at once, at most 4194304.
     amount: u32 = 8,
     /// Seconds a particle lives.
     lifetime: f32 = 1,
@@ -143,9 +141,6 @@ comptime {
 
 // ------------------------------------------------------------------------------ settings
 
-/// Simulate on the CPU even where compute shaders exist (checks, and a way to compare the two).
-pub var force_cpu = false;
-
 /// Mixed into every emitter's seed. A game sets it from its own seed to make a run repeatable.
 pub var global_seed: u32 = 0;
 
@@ -172,7 +167,6 @@ const Emitter = struct {
     seen: bool = false,
     created: bool = false,
     sim: ?simm.Sim = null,
-    backend: simm.Backend = .gpu,
     amount: u32 = 0,
     local: bool = false,
     t: f32 = 0,
@@ -208,11 +202,6 @@ var ticks: u64 = 0;
 var ticks_at_frame: u64 = 0;
 var frame_stamp: u64 = std.math.maxInt(u64);
 var frame_alpha: f32 = 1;
-var warned_cpu = false;
-
-fn wantBackend() simm.Backend {
-    return if (pl.has_compute and !force_cpu) .gpu else .cpu;
-}
 
 fn getEmitter(key: u64) *Emitter {
     const gop = emitters.getOrPut(alloc, key) catch @panic("oom");
@@ -225,7 +214,7 @@ fn getEmitter(key: u64) *Emitter {
 }
 
 fn destroyEmitter(e: *Emitter) void {
-    if (e.sim) |*s| s.destroy(alloc);
+    if (e.sim) |*s| s.destroy();
     alloc.destroy(e);
 }
 
@@ -375,23 +364,17 @@ pub fn advance(w: *ecs.World, dt: f32) void {
         for (ch.entities(), ch.slice(G), ch.slice(GpuParticles2D)) |ent, g, *p| {
             const e = getEmitter(ent.toBits());
             e.seen = true;
-            const backend = wantBackend();
-            if (backend == .cpu and !force_cpu and !warned_cpu) {
-                warned_cpu = true;
-                std.debug.print("gfx: warning: GPU particles need compute shaders, which this graphics backend or context does not have: the particles are simulated on the CPU, at most {d} per emitter\n", .{simm.cpu_max_amount});
-            }
-            const cap: u32 = if (backend == .gpu) simm.max_amount else simm.cpu_max_amount;
+            const cap = simm.max_amount;
             if (p.amount > cap and !e.warned) {
                 e.warned = true;
-                std.debug.print("gfx: warning: a particle emitter asks for {d} particles and gets {d}{s}\n", .{ p.amount, cap, if (backend == .cpu) " (the simulation runs on the CPU without compute shaders)" else "" });
+                std.debug.print("gfx: warning: a particle emitter asks for {d} particles and gets {d}\n", .{ p.amount, cap });
             }
             const amount = std.math.clamp(p.amount, 1, cap);
             e.comp = p.*;
             e.cfg = configOf(p.*, ent.index, amount);
-            if (!e.created or e.amount != amount or e.backend != backend or e.local != p.local_coords or (p.emitting and !e.was_emitting)) {
-                if (e.amount != amount or e.backend != backend) e.n_pending = 0;
+            if (!e.created or e.amount != amount or e.local != p.local_coords or (p.emitting and !e.was_emitting)) {
+                if (e.amount != amount) e.n_pending = 0;
                 e.amount = amount;
-                e.backend = backend;
                 e.local = p.local_coords;
                 e.created = true;
                 restartEmitter(e, p);
@@ -446,21 +429,20 @@ pub const Info = struct {
     steps: u32,
     /// Particles the simulation holds (the amount, cut to what the device takes).
     amount: u32,
-    on_gpu: bool,
     /// The rectangle its particles can be in, as the last draw handed it to the canvas (after the canvas transform).
     bounds: Rect,
 };
 
 pub fn info(entity: ecs.Entity) ?Info {
     const e = emitters.get(entity.toBits()) orelse return null;
-    return .{ .time = e.t, .steps = e.steps_total, .amount = e.amount, .on_gpu = e.backend == .gpu, .bounds = e.canvas_bounds };
+    return .{ .time = e.t, .steps = e.steps_total, .amount = e.amount, .bounds = e.canvas_bounds };
 }
 
 /// The state the CPU reference makes of `p` after the preprocess steps and `steps` steps of `dt` with the emitter
 /// standing at `xf` all the time, as the render would after that many ticks of an emitter that does not move.
 /// The caller frees it.
 pub fn replay(a: std.mem.Allocator, p: GpuParticles2D, entity_index: u32, xf: process.Xf, steps: u32, dt: f32) !cpu.State {
-    const amount = std.math.clamp(p.amount, 1, simm.cpu_max_amount);
+    const amount = std.math.clamp(p.amount, 1, simm.max_amount);
     const cfg = configOf(p, entity_index, amount);
     const pr = processOf(p);
     var st = try cpu.State.init(a, amount, simm.state_width);
@@ -487,17 +469,14 @@ pub fn replay(a: std.mem.Allocator, p: GpuParticles2D, entity_index: u32, xf: pr
 fn prepare(key: u64) void {
     const e = emitters.get(key) orelse return;
     if (e.sim) |*s| {
-        if (s.backend != e.backend or s.amount != e.amount) {
-            s.destroy(alloc);
+        if (s.amount != e.amount) {
+            s.destroy();
             e.sim = null;
             e.restart = true;
         }
     }
     if (e.sim == null) {
-        e.sim = simm.Sim.create(alloc, e.backend, e.amount) catch {
-            std.debug.print("gfx: warning: cannot allocate particles\n", .{});
-            return;
-        };
+        e.sim = simm.Sim.create(e.amount);
         e.restart = false;
     } else if (e.restart) {
         e.sim.?.clear();
@@ -518,7 +497,6 @@ fn prepare(key: u64) void {
         s.step(&sp);
     }
     e.n_pending = 0;
-    s.upload();
 }
 
 const PipeKey = struct { target: gfx.CustomTarget, additive: bool };

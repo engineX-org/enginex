@@ -3,8 +3,7 @@
 //!
 //! - Positions: a burst of 64 squares is where the CPU reference puts it after a second (the squares the picture shows
 //!   and the squares the reference has are one set, pixel by pixel), they are 64 and a second later none is left; every
-//!   particle lies inside the bounds the emitter handed the canvas. The same burst simulated on the CPU (the fallback)
-//!   draws the same picture as the one on the GPU.
+//!   particle lies inside the bounds the emitter handed the canvas.
 //! - Sprite sheet: six squares that play a 4 x 2 sheet of flat colours show, at four ages, the frame the age and their
 //!   own offset say.
 //! - Blending and order: alpha and additive give the colour the blend equations give, a rect drawn at a z between two
@@ -30,7 +29,6 @@ const Scene = scenes.Scene;
 const dir = "zig-out/";
 const burst_png = dir ++ "p2d_burst.png";
 const burst_repeat_png = dir ++ "p2d_burst_repeat.png";
-const burst_cpu_png = dir ++ "p2d_burst_cpu.png";
 const burst_gone_png = dir ++ "p2d_burst_gone.png";
 const blend_png = dir ++ "p2d_blend.png";
 const cull_near_png = dir ++ "p2d_cull_near.png";
@@ -43,7 +41,7 @@ const series_frames = 40;
 const block = 16;
 const cull_far_steps = 90;
 
-const Phase = enum { burst, burst_cpu, burst_gone, sheet, blend, cull_near, cull_far, lit, series_start, series_steady_wait, series_steady, series_move, series_stop, evaluate };
+const Phase = enum { burst, burst_gone, sheet, blend, cull_near, cull_far, lit, series_start, series_steady_wait, series_steady, series_move, series_stop, evaluate };
 
 /// What a series of frames measured.
 const Series = struct {
@@ -72,7 +70,6 @@ const Shot = struct {
     bounds: m.Rect = .{},
     drawn: u32 = 0,
     culled: u32 = 0,
-    on_gpu: bool = true,
 };
 
 pub const Check = struct {
@@ -83,7 +80,6 @@ pub const Check = struct {
     pk: u32 = 0,
     started: bool = false,
     burst: Shot = .{},
-    burst_cpu: Shot = .{},
     gone: Shot = .{},
     sheet: [4]Shot = @splat(.{}),
     cull_near: Shot = .{},
@@ -121,7 +117,6 @@ pub const Check = struct {
         s.index = ent.index;
         s.pos = pos;
         s.bounds = info.bounds;
-        s.on_gpu = info.on_gpu;
         s.state = p2d.replay(alloc, s.comp, ent.index, p2d.xfOf(.{ .pos = pos }), steps, scenes.tick_dt) catch null;
     }
 
@@ -151,20 +146,6 @@ pub const Check = struct {
                 self.takeShot(&self.burst, ent, scenes.burst_steps, if (self.repeat) burst_repeat_png else burst_png, scenes.burst_pos);
                 if (self.burst.taken and self.pk > scenes.burst_steps + 4) {
                     if (self.repeat) return self.evaluateRepeat();
-                    self.go(.burst_cpu);
-                    if (!self.burst.on_gpu) return null;
-                    p2d.force_cpu = true;
-                }
-            },
-            .burst_cpu => {
-                const ent = scenes.emitters()[0];
-                if (!self.burst.on_gpu) {
-                    self.go(.burst_gone);
-                    return null;
-                }
-                self.takeShot(&self.burst_cpu, ent, scenes.burst_steps, burst_cpu_png, scenes.burst_pos);
-                if (self.burst_cpu.taken and self.pk > scenes.burst_steps + 4) {
-                    p2d.force_cpu = false;
                     scenes.setup(.burst);
                     self.go(.burst_gone);
                 }
@@ -344,13 +325,6 @@ pub const Check = struct {
         const cmp = self.compareSquares("burst", img, &self.burst);
         self.ok("burst count", cmp.shown == cmp.expected_blobs and cmp.expected_blobs >= 40, "{d} squares in the picture, {d} in the reference", .{ cmp.shown, cmp.expected_blobs });
         self.insideBounds("burst", &self.burst);
-        if (self.burst_cpu.state) |_| {
-            const cpu_img = gfx.readImageFile(burst_cpu_png) orelse return self.unreadable(burst_cpu_png);
-            defer cpu_img.deinit();
-            const d = maskDiff(img, cpu_img);
-            self.ok("burst cpu == gpu", d.px * 100 <= @max(d.lit, 1), "the simulation on the CPU draws the same picture: {d} of {d} lit pixels differ", .{ d.px, d.lit });
-            _ = self.compareSquares("burst on the CPU", cpu_img, &self.burst_cpu);
-        } else std.debug.print("particles2d: the device simulates on the CPU already: the GPU and CPU pictures are one\n", .{});
         const gone = gfx.readImageFile(burst_gone_png) orelse return self.unreadable(burst_gone_png);
         defer gone.deinit();
         const lit_px = countLit(gone);

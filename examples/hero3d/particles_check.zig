@@ -6,8 +6,7 @@
 //! - No particles: with no emitter running, or the stage switched off, the shot equals the one the default graph (no
 //!   stage) takes in the `--particles-ref` run, to the byte; and again after the last particle of a fountain has died.
 //! - A probe: one particle shot straight up with gravity is where the discrete fall says it is after 30 steps, in pixels.
-//! - A burst: 400 particles in every direction are where the CPU reference puts them (centroid and extent), and the
-//!   simulation on the CPU, the fallback, draws the same picture as the one on the GPU.
+//! - A burst: 400 particles in every direction are where the CPU reference puts them (centroid and extent).
 //! - Collisions: particles dropped on a plane collider come to rest on it, particles that hide on contact are gone, and
 //!   without the collider they fall out of the picture.
 //! - Local coordinates: an emitter with them takes its particles along when it moves, one without leaves them.
@@ -38,7 +37,6 @@ const empty_png = dir ++ "particles_empty.png";
 const stage_off_png = dir ++ "particles_stage_off.png";
 const probe_png = dir ++ "particles_probe.png";
 const cloud_gpu_png = dir ++ "particles_cloud_gpu.png";
-const cloud_cpu_png = dir ++ "particles_cloud_cpu.png";
 const cloud_repeat_png = dir ++ "particles_cloud_repeat.png";
 const floor_off_png = dir ++ "particles_floor_off.png";
 const floor_on_png = dir ++ "particles_floor_on.png";
@@ -71,7 +69,6 @@ const Phase = enum {
     stage_off,
     probe,
     cloud_gpu,
-    cloud_cpu,
     floor_off,
     floor_on,
     local_a,
@@ -120,8 +117,6 @@ pub const Check = struct {
     probe_vp: m3.Mat4 = m3.Mat4.identity,
     cloud_n: u32 = 0,
     cloud_vp: m3.Mat4 = m3.Mat4.identity,
-    cloud_n_cpu: u32 = 0,
-    cloud_cpu_same: bool = false,
     floor_vp: m3.Mat4 = m3.Mat4.identity,
     local_vp: m3.Mat4 = m3.Mat4.identity,
     floor_n: u32 = 0,
@@ -195,25 +190,6 @@ pub const Check = struct {
                 }
                 if (self.cloud_n != 0 and self.pk > 10 + cloud_steps) {
                     if (self.repeat) return self.evaluateRepeat();
-                    if (!info.on_gpu) {
-                        // The device simulates on the CPU already: the two pictures are one.
-                        self.cloud_cpu_same = true;
-                        self.cloud_n_cpu = self.cloud_n;
-                        self.afterCloud(sim);
-                        return null;
-                    }
-                    particles.force_cpu = true;
-                    self.go(.cloud_cpu);
-                }
-            },
-            .cloud_cpu => {
-                const info = particles.info(entity(sim, "cloud") orelse return null) orelse return null;
-                if (info.steps == cloud_steps and self.cloud_n_cpu == 0 and !info.on_gpu) {
-                    self.cloud_n_cpu = info.steps;
-                    gfx.requestScreenshot(cloud_cpu_png);
-                }
-                if (self.cloud_n_cpu != 0 and self.pk > 10 + cloud_steps) {
-                    particles.force_cpu = false;
                     self.afterCloud(sim);
                 }
             },
@@ -396,7 +372,7 @@ pub const Check = struct {
                 if (self.ghost_n == 4 and self.pk == self.ghost_pk + 48) {
                     enable(sim, "noise", false);
                     hide(sim, "noise", true);
-                    if (self.aa == 2 or (self.aa == 1 and !gfx.computeAvailable())) {
+                    if (self.aa == 2) {
                         self.go(.evaluate);
                     } else {
                         self.aa += 1;
@@ -512,8 +488,6 @@ pub const Check = struct {
         defer probe.deinit();
         const cloud_gpu = gfx.readImageFile(cloud_gpu_png) orelse return self.unreadable();
         defer cloud_gpu.deinit();
-        const cloud_cpu = gfx.readImageFile(if (self.cloud_cpu_same) cloud_gpu_png else cloud_cpu_png) orelse return self.unreadable();
-        defer cloud_cpu.deinit();
         const floor_off = gfx.readImageFile(floor_off_png) orelse return self.unreadable();
         defer floor_off.deinit();
         const floor_on = gfx.readImageFile(floor_on_png) orelse return self.unreadable();
@@ -524,14 +498,12 @@ pub const Check = struct {
         defer local_b.deinit();
         const end = gfx.readImageFile(end_png) orelse return self.unreadable();
         defer end.deinit();
-        for ([_]gfx.Rgba{ empty, stage_off, probe, cloud_gpu, cloud_cpu, floor_off, floor_on, local_a, local_b, end }) |img| {
+        for ([_]gfx.Rgba{ empty, stage_off, probe, cloud_gpu, floor_off, floor_on, local_a, local_b, end }) |img| {
             if (img.w != ref.w or img.h != ref.h) {
                 self.fail("the shots differ in size: {d} x {d} against {d} x {d}", .{ img.w, img.h, ref.w, ref.h });
                 return 1;
             }
         }
-        const backend = if (gfx.computeAvailable()) "gpu" else "cpu";
-        std.debug.print("hero3d: particles check: simulation on the {s}\n", .{backend});
 
         // No particles: byte for byte what the graph without the stage draws.
         const same_empty = std.mem.eql(u8, empty.px, ref.px);
@@ -592,10 +564,6 @@ pub const Check = struct {
                 self.fail("the burst is not in the picture", .{});
                 return 1;
             };
-            const cpu_ = blob(cloud_cpu, empty, .{ .x0 = 0, .x1 = cloud_cpu.w, .y0 = 0, .y1 = cloud_cpu.h - 40 }, 12) orelse {
-                self.fail("the burst of the CPU simulation is not in the picture", .{});
-                return 1;
-            };
             x0 = std.math.clamp(x0, 0, @as(f32, @floatFromInt(cloud_gpu.w - 1)));
             x1 = std.math.clamp(x1, 0, @as(f32, @floatFromInt(cloud_gpu.w - 1)));
             y0 = std.math.clamp(y0, 0, @as(f32, @floatFromInt(cloud_gpu.h - 1)));
@@ -610,10 +578,6 @@ pub const Check = struct {
             const slack = 2 * r + 4;
             if (@as(f32, @floatFromInt(gpu.x0)) < x0 - slack or @as(f32, @floatFromInt(gpu.x1)) > x1 + slack or @as(f32, @floatFromInt(gpu.y0)) < y0 - slack or @as(f32, @floatFromInt(gpu.y1)) > y1 + slack) self.fail("the burst reaches outside the reference's extent", .{});
             if (@as(f32, @floatFromInt(gpu.x0)) > x0 + slack or @as(f32, @floatFromInt(gpu.x1)) < x1 - slack or @as(f32, @floatFromInt(gpu.y0)) > y0 + slack or @as(f32, @floatFromInt(gpu.y1)) < y1 - slack) self.fail("the burst falls short of the reference's extent", .{});
-            const diff = meanAbs(cloud_gpu, cloud_cpu);
-            std.debug.print("hero3d: particles check: the CPU simulation draws the burst at ({d:.2}, {d:.2}), the GPU's at ({d:.2}, {d:.2}); mean difference {d:.4} levels\n", .{ cpu_.cx, cpu_.cy, gpu.cx, gpu.cy, diff });
-            if (@abs(cpu_.cx - gpu.cx) > 0.3 or @abs(cpu_.cy - gpu.cy) > 0.3) self.fail("the CPU and GPU simulations draw the burst at different places", .{});
-            if (diff > 0.25) self.fail("the CPU and GPU simulations draw different pictures ({d:.4} levels)", .{diff});
         }
 
         // Collisions.
@@ -708,7 +672,7 @@ pub const Check = struct {
         // Ghosts: what a moving particle leaves ten frames after.
         {
             var ghosts: [3]f32 = undefined;
-            for (0..(if (gfx.computeAvailable()) @as(usize, 3) else 2)) |k| {
+            for (0..3) |k| {
                 const a = gfx.readImageFile(ghost_pngs[k][0]) orelse return self.unreadable();
                 defer a.deinit();
                 const b = gfx.readImageFile(ghost_pngs[k][1]) orelse return self.unreadable();

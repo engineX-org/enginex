@@ -16,7 +16,7 @@
 //! - Soft edges: a wide ribbon that cuts into the ground fades out towards it, so the largest step of brightness along the
 //!   line where it meets the ground stays below a bound; with the fade off it is a hard edge.
 //! - Particle trails: one particle's ribbon follows the positions the CPU reference gives for the last `trail_lifetime`
-//!   and not those from before, and a burst's picture is the same on the CPU simulation as on the device.
+//!   and not those from before, and a burst's trails are in the picture.
 //! - Smoothness: a trail that starts, moves, and stops never changes a 16 x 16 block of the picture by more than its
 //!   steady motion does from one frame to the next, without and with TAA.
 //! - Temporal antialiasing and FSR2: the energy that a moving ribbon leaves where it was ten frames later (a ghost) is a
@@ -52,7 +52,6 @@ const soft_on_png = dir ++ "trails_soft_on.png";
 const soft_off_png = dir ++ "trails_soft_off.png";
 const probe_png = dir ++ "trails_probe.png";
 const cloud_gpu_png = dir ++ "trails_cloud_gpu.png";
-const cloud_cpu_png = dir ++ "trails_cloud_cpu.png";
 const cloud_repeat_png = dir ++ "trails_cloud_repeat.png";
 const end_png = dir ++ "trails_end.png";
 const ghost_pngs = [3][3][:0]const u8{
@@ -88,7 +87,6 @@ const Phase = enum {
     soft_off,
     probe,
     cloud_gpu,
-    cloud_cpu,
     series_start,
     series_steady,
     series_stop,
@@ -158,8 +156,6 @@ pub const Check = struct {
     probe_dt: f32 = 0,
     probe_vp: m3.Mat4 = m3.Mat4.identity,
     cloud_n: u32 = 0,
-    cloud_n_cpu: u32 = 0,
-    cloud_cpu_same: bool = false,
     serie: [8]Series = undefined,
     fx: f32 = 0,
     aa: usize = 0,
@@ -358,24 +354,6 @@ pub const Check = struct {
                 }
                 if (self.cloud_n != 0 and self.pk > 10 + cloud_steps) {
                     if (self.repeat) return self.evaluateRepeat();
-                    if (!info.on_gpu) {
-                        self.cloud_cpu_same = true;
-                        self.cloud_n_cpu = self.cloud_n;
-                        self.afterCloud(sim);
-                        return null;
-                    }
-                    particles.force_cpu = true;
-                    self.go(.cloud_cpu);
-                }
-            },
-            .cloud_cpu => {
-                const info = particles.info(entity(sim, "cloud") orelse return null) orelse return null;
-                if (info.steps == cloud_steps and self.cloud_n_cpu == 0 and !info.on_gpu) {
-                    self.cloud_n_cpu = info.steps;
-                    gfx.requestScreenshot(cloud_cpu_png);
-                }
-                if (self.cloud_n_cpu != 0 and self.pk > 10 + cloud_steps) {
-                    particles.force_cpu = false;
                     self.afterCloud(sim);
                 }
             },
@@ -470,7 +448,7 @@ pub const Check = struct {
                 }
                 if (self.ghost_n == 4 and self.pk == self.ghost_pk + 48) {
                     enableParticles(sim, "noise", false);
-                    if (self.aa == 2 or (self.aa == 1 and !gfx.computeAvailable())) {
+                    if (self.aa == 2) {
                         self.go(.evaluate);
                     } else {
                         self.aa += 1;
@@ -598,8 +576,6 @@ pub const Check = struct {
             self.fail("the shots differ in size: {d} x {d} against {d} x {d}", .{ empty.w, empty.h, ref.w, ref.h });
             return 1;
         }
-        const backend = if (gfx.computeAvailable()) "gpu" else "cpu";
-        std.debug.print("hero3d: trails check: particle simulation on the {s}\n", .{backend});
 
         // No trail: byte for byte what the graph without the stage draws.
         {
@@ -826,17 +802,12 @@ pub const Check = struct {
             if (old_lit != 0) self.fail("{d} places the particle was at more than 0.4 s before are lit", .{old_lit});
         }
 
-        // The burst on the device against the burst on the CPU.
         {
             const gpu = gfx.readImageFile(cloud_gpu_png) orelse return self.unreadable();
             defer gpu.deinit();
-            const cpu_img = gfx.readImageFile(if (self.cloud_cpu_same) cloud_gpu_png else cloud_cpu_png) orelse return self.unreadable();
-            defer cpu_img.deinit();
             const energy = energyIn(gpu, empty, whole(gpu));
-            const diff = meanAbs(gpu, cpu_img);
-            std.debug.print("hero3d: trails check: burst with trails: {d:.0} of energy; the simulation on the CPU differs from the one on the device by {d:.4} levels{s}\n", .{ energy, diff, if (self.cloud_cpu_same) " (one simulation only)" else "" });
+            std.debug.print("hero3d: trails check: burst with trails: {d:.0} of energy\n", .{energy});
             if (energy < 20000) self.fail("the burst's trails are barely in the picture ({d:.0})", .{energy});
-            if (diff > 0.05) self.fail("the picture of the burst on the CPU simulation differs from the device's by {d:.4} levels", .{diff});
         }
 
         // Smoothness.
@@ -865,7 +836,7 @@ pub const Check = struct {
 
         // Ghosts: what a moving ribbon leaves ten frames after.
         {
-            for (0..(if (gfx.computeAvailable()) @as(usize, 3) else 2)) |k| {
+            for (0..3) |k| {
                 const a = gfx.readImageFile(ghost_pngs[k][0]) orelse return self.unreadable();
                 defer a.deinit();
                 const b = gfx.readImageFile(ghost_pngs[k][1]) orelse return self.unreadable();

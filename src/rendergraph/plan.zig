@@ -112,8 +112,7 @@ pub const FullscreenStep = struct {
     /// The effect keeps an image of its result for the next frame (`EffectDesc.usesHistory`). Such a step is
     /// its own GPU pass.
     history: bool = false,
-    /// The effect is FSR2 (`EffectDesc.fsr2`): a chain of compute passes, or a resample of `color` when
-    /// `Plan.fsr2_fallback` is set. Not a draw, so it is its own GPU pass.
+    /// The effect is FSR2 (`EffectDesc.fsr2`): a chain of compute passes. Not a draw, so it is its own GPU pass.
     fsr2: bool = false,
     blend: fx.BlendMode,
     target: AttachUse,
@@ -221,9 +220,6 @@ pub const Plan = struct {
     /// The factor the `scaled` targets were sized with: the graph's `render_scale`, or the one of the
     /// `quality` of an enabled `fsr2` pass.
     render_scale: f32 = 1,
-    /// An enabled `fsr2` pass could not run because the context has no compute shaders: it resamples
-    /// its `color` input instead, and the scene is not jittered.
-    fsr2_fallback: bool = false,
 
     pub fn deinit(p: *Plan) void {
         p.arena.deinit();
@@ -293,13 +289,7 @@ pub const Options = struct {
     alias: bool = true,
     /// Merge consecutive steps with the same attachments into one GPU pass.
     merge: bool = true,
-    /// The context has compute shaders, which `fsr2` needs. Null takes `has_compute`.
-    compute: ?bool = null,
 };
-
-/// What the graphics context can do, set by `gfx` once the device exists: whether compute shaders and
-/// enough storage images are there. Plans are made for it unless `Options.compute` says otherwise.
-pub var has_compute: bool = true;
 
 /// The largest sample count the graphics device multisamples, set by `gfx` once the device exists.
 pub var max_samples: u8 = 8;
@@ -384,7 +374,6 @@ pub fn compile(
         ok = false;
     }
     const rscale = fsr2Scale(graph, reg) orelse graph.render_scale;
-    const compute = opt.compute orelse has_compute;
     for (graph.targets, 0..) |t, i| {
         if (t.scaled and t.size != null) {
             diag.print("{s}: targets[{d}] '{s}': 'scaled' follows the output's size, not a fixed 'size'\n", .{ file, i, t.name });
@@ -1179,23 +1168,7 @@ pub fn compile(
     }
     var history_step: ?u32 = null;
     var first_history: ?u32 = null;
-    var fsr2_fallback = false;
     var warns: std.ArrayList([]const u8) = .empty;
-    for (steps) |st| {
-        if (st.output != 0 or st.data != .scene3d or st.data.scene3d.stage != .volumetric_fog or compute) continue;
-        const vp = graph.passes[st.pass];
-        if (vp.enabled) try warns.append(a, try std.fmt.allocPrint(a, "pass '{s}': volumetric fog needs compute shaders, which this graphics backend or context does not have: the stage is skipped and the Environment's distance fog is used instead", .{vp.name}));
-    }
-    for (steps) |st| {
-        if (st.output != 0 or st.data != .scene3d or st.data.scene3d.stage != .sdfgi or compute) continue;
-        const gp = graph.passes[st.pass];
-        if (gp.enabled) try warns.append(a, try std.fmt.allocPrint(a, "pass '{s}': SDFGI needs compute shaders, which this graphics backend or context does not have: the stage is skipped and the meshes keep the sky's ambient light", .{gp.name}));
-    }
-    for (steps) |st| {
-        if (st.output != 0 or st.data != .scene3d or st.data.scene3d.stage != .particles or compute) continue;
-        const pp = graph.passes[st.pass];
-        if (pp.enabled) try warns.append(a, try std.fmt.allocPrint(a, "pass '{s}': GPU particles need compute shaders, which this graphics backend or context does not have: the particles are simulated on the CPU, at most 100000 per emitter", .{pp.name}));
-    }
     var has_sky = false;
     for (steps) |st| if (st.output == 0 and st.data == .scene3d and st.data.scene3d.stage == .sky) {
         has_sky = true;
@@ -1208,14 +1181,6 @@ pub fn compile(
     for (steps, 0..) |st, k| {
         if (st.output != 0 or st.data != .fullscreen) continue;
         const fs = st.data.fullscreen;
-        if (fs.fsr2 and !compute) {
-            const fp = graph.passes[st.pass];
-            if (fp.enabled) {
-                fsr2_fallback = true;
-                try warns.append(a, try std.fmt.allocPrint(a, "pass '{s}': FSR2 needs compute shaders, which this graphics backend or context does not have: the pass resamples the scene to the output's size instead, without jitter or history", .{fp.name}));
-            }
-            continue;
-        }
         if (fs.history or fs.fsr2) {
             if (first_history == null) first_history = @intCast(k);
             if (graph.passes[st.pass].enabled) {
@@ -1261,7 +1226,7 @@ pub fn compile(
             const fs = st.data.fullscreen;
             const other = graph.passes[st.pass];
             if (!other.enabled) continue;
-            if ((fs.fsr2 and compute) or fs.history) {
+            if (fs.fsr2 or fs.history) {
                 const what: []const u8 = if (fs.fsr2) "FSR2" else "temporal antialiasing";
                 try warns.append(a, try std.fmt.allocPrint(a, "pass '{s}': SMAA after {s} (pass '{s}') softens what the pass resolved; use one of them", .{ p.name, what, other.name }));
             } else if (std.mem.eql(u8, schema.effectRef(other.kind.fullscreen.effect, other.kind.fullscreen.material), "fxaa")) {
@@ -1284,7 +1249,6 @@ pub fn compile(
         .history_step = history_step,
         .warnings = warns.items,
         .render_scale = rscale,
-        .fsr2_fallback = fsr2_fallback,
     };
     for (viewports, 0..) |v, i| plan.viewports[i] = v;
     // Graph constants.

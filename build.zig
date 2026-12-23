@@ -116,7 +116,7 @@ pub fn build(b: *std.Build) !void {
     const optimize = b.standardOptimizeOption(.{});
     const flags = game_build.readFlags(b);
     const opt_editor = flags.editor orelse (optimize == .debug);
-    const offscreen_backend = (target.result.os.tag == .macos and !flags.gl) or (target.result.os.tag == .linux and flags.vulkan);
+    const offscreen_backend = target.result.os.tag == .macos or (target.result.os.tag == .linux and flags.vulkan);
     const opt_offscreen = b.option(bool, "offscreen", "Run the lockstep rendered checks with no window or display (default: on with Metal and Vulkan, off with OpenGL and Direct3D 11)") orelse offscreen_backend;
 
     // The engine with everything in it: its unit tests run here.
@@ -244,7 +244,7 @@ pub fn build(b: *std.Build) !void {
         &[_][]const u8{ "x86_64-linux-gnu", "aarch64-linux-gnu" };
     for (cross_c_triples) |triple| {
         const t = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = triple }) catch unreachable);
-        const dep = b.dependency("sokol", .{ .target = t, .optimize = optimize, .gl = false, .vulkan = flags.vulkan, .dont_link_system_libs = true, .with_sokol_imgui = opt_editor });
+        const dep = b.dependency("sokol", .{ .target = t, .optimize = optimize, .vulkan = flags.vulkan, .dont_link_system_libs = true, .with_sokol_imgui = opt_editor });
         if (opt_editor) dep.artifact("sokol_clib").root_module.addIncludePath(b.dependency("cimgui", .{ .target = t, .optimize = optimize }).path("src-docking"));
         check_cross_c.dependOn(&dep.artifact("sokol_clib").step);
     }
@@ -811,17 +811,12 @@ pub fn build(b: *std.Build) !void {
     // Needs a window and a GPU.
     const test_anim3d_face = b.step("test-anim3d-face", "Rendered check of the face targets of anim3d's human character (window and GPU)");
     {
-        var prev_face: ?*std.Build.Step = null;
-        for ([_][]const u8{ "--morph=auto", "--morph=cpu" }) |mode| {
-            const r = b.addRunArtifact(anim3d.exe);
-            r.setCwd(b.path("."));
-            r.addArgs(&.{ "--face-check", "--lockstep", mode });
-            r.has_side_effects = true;
-            r.expectExitCode(0);
-            if (prev_face) |pf| r.step.dependOn(pf);
-            prev_face = &r.step;
-            test_anim3d_face.dependOn(&r.step);
-        }
+        const r = b.addRunArtifact(anim3d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--face-check", "--lockstep" });
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_anim3d_face.dependOn(&r.step);
     }
 
     const test_anim3d_retarget = b.step("test-anim3d-retarget", "Rendered check of a walk retargeted from the UE character to the MakeHuman character (offscreen or window)");
@@ -965,18 +960,13 @@ pub fn build(b: *std.Build) !void {
     // Needs a window and a GPU.
     const test_hero3d_morph = b.step("test-hero3d-morph", "Rendered check of morph targets (window and GPU)");
     {
-        var prev_morph: ?*std.Build.Step = null;
-        for ([_][]const u8{ "--morph=auto", "--morph=cpu" }) |mode| {
-            const r = b.addRunArtifact(hero3d.exe);
-            r.setCwd(b.path("."));
-            r.addArgs(&.{ "--morph-check", "--lockstep", mode });
-            if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
-            r.has_side_effects = true;
-            r.expectExitCode(0);
-            if (prev_morph) |pm| r.step.dependOn(pm);
-            prev_morph = &r.step;
-            test_hero3d_morph.dependOn(&r.step);
-        }
+        const r = b.addRunArtifact(hero3d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--morph-check", "--lockstep" });
+        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_hero3d_morph.dependOn(&r.step);
     }
 
     // Needs a window and a GPU: the sky, the ambient light from it and the reflections of it show in
@@ -1130,9 +1120,6 @@ pub fn build(b: *std.Build) !void {
         }
     }
 
-    // Needs a window and a GPU: FSR2 at half the render scale is closer to the picture at full scale than
-    // a bilinear resample, leaves no ghost, and starts again at a camera cut. Without compute shaders
-    // (OpenGL 4.1) it checks that the pass resamples and warns.
     const test_hero3d_fsr2 = b.step("test-hero3d-fsr2", "Rendered check of FSR2 upscaling (window and GPU)");
     {
         const r = b.addRunArtifact(hero3d.exe);
@@ -1176,11 +1163,6 @@ pub fn build(b: *std.Build) !void {
         test_hero3d_quality.dependOn(&r.step);
     }
 
-    // Needs a window and a GPU: volumetric fog draws what the graph without its stage draws while it is off, the
-    // sun's shafts stop at the shadow of a wall, a lamp lights a fog volume, reprojection calms a still
-    // picture and a camera cut starts the history again. The first run takes the reference shots with the
-    // default graph, the second compares them. Without compute shaders (OpenGL 4.1) the second run checks that
-    // the stage warns and the distance fog stays.
     const test_hero3d_volfog = b.step("test-hero3d-volfog", "Rendered check of volumetric fog (window and GPU)");
     {
         var prev_volfog: ?*std.Build.Step = null;
@@ -1369,11 +1351,6 @@ pub fn build(b: *std.Build) !void {
     // stage to the byte; the far wall of a closed room gets bounce light and the colour of a red wall that is out
     // of the picture; more bounce feedback gives more light; a lamp lights the floor and the partition keeps its
     // light from the far side; a cyan lamp above the picture shows in a satin floor; the picture does not pop while
-    // the cascades scroll; a dynamic crate changes nothing, a static one does and moves its light with it; a crate
-    // that is disabled is lit as without SDFGI; resetHistory and a camera cut drop what the probes know; a still
-    // camera sees a still picture and the ssil stage works on top. The first run takes the reference shot with the
-    // default graph, the second compares against it. Without compute shaders (OpenGL 4.1) the second run checks
-    // that the stage warns and the ambient light stays.
     const test_hero3d_sdfgi = b.step("test-hero3d-sdfgi", "Rendered check of SDFGI (window and GPU)");
     {
         var prev_sdfgi: ?*std.Build.Step = null;
@@ -1390,11 +1367,6 @@ pub fn build(b: *std.Build) !void {
         }
     }
 
-    // Needs a window and a GPU: with no emitter running, or the stage off, the picture is the one of the graph without the
-    // stage to the byte; one particle is where the fall puts it; a burst is where the CPU reference puts it, and the
-    // simulation on the CPU draws the same picture; particles rest on a plane collider, hide on contact and fall out of
-    // the picture without it; local coordinates move with the emitter; and a fountain that starts, moves and stops never
-    // changes a 16 x 16 block more than its steady motion does. The first run takes the reference shot with the default
     // graph, the second runs the checks and the third takes the burst again and compares it with the second's, byte for byte.
     const test_hero3d_particles = b.step("test-hero3d-particles", "Rendered check of GPU particles (window and GPU)");
     {

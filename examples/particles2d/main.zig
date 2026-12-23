@@ -1,12 +1,12 @@
 //! particles2d: GPU particles in 2D (`enginex.particles2d`) and their rendered check.
 //!
 //!   zig build particles2d -- [--scene=burst|sheet|blend|cull|fountain|lit|demo|bench]
-//!                            [--shot=/abs/file.png] [--shot-frame=N] [--res=1280x720] [--lockstep] [--cpu] [--check [--repeat]]
+//!                            [--shot=/abs/file.png] [--shot-frame=N] [--res=1280x720] [--lockstep] [--check [--repeat]]
 //!   zig build test-particles2d                    (window and GPU: the rendered check, `--check` then `--check --repeat`)
 //!   zig build -Doptimize=ReleaseFast particles2d -- --bench=out.json --amount=100000 [--additive]
 //!         --frames=600 --warmup=120 --no-vsync --unthrottled --res=1280x720
 //!
-//! `--cpu` simulates on the CPU where compute shaders exist. Keys: 1 to 7 pick a scene, Esc quits.
+//! Keys: 1 to 7 pick a scene, Esc quits.
 const std = @import("std");
 const e = @import("enginex");
 const scenes = @import("scenes.zig");
@@ -26,7 +26,6 @@ const Game = struct {
         shot_frame: u32 = 200,
         amount: u32 = 10_000,
         additive: bool = false,
-        cpu: bool = false,
         check: bool = false,
         repeat: bool = false,
     };
@@ -50,7 +49,6 @@ const Game = struct {
         g.* = .{ .flags = flags, .bench = ctx.flags.bench != null };
         scenes.bench_amount = flags.amount;
         scenes.bench_additive = flags.additive;
-        e.particles2d.force_cpu = flags.cpu;
         check_state.repeat = flags.repeat;
         try scenes.init();
         map.bind(.quit, &.{.{ .key = .ESCAPE }});

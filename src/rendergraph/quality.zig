@@ -360,11 +360,9 @@ pub fn has(h: *const Host, f: Feature) bool {
 // ------------------------------------------------------------------------------ availability
 
 const only_3d = "this project has no 3D renderer (2D profile)";
-const volfog_needs_compute = "volumetric fog needs compute shaders (OpenGL 4.1 has none)";
 const volfog_needs_stage = "this graph has no volumetric_fog stage: add it to the graph first";
 const volfog_needs_opaque = "this graph has no 3D scene (a scene3d pass with stage .opaque_pass) to put the volumetric_fog stage before";
 const ssr_needs_stage = "this graph has no ssr stage: add it to the graph first";
-const sdfgi_needs_compute = "SDFGI needs compute shaders (OpenGL 4.1 has none)";
 const sdfgi_needs_stage = "this graph has no sdfgi stage: add it to the graph first";
 const sdfgi_needs_opaque = "this graph has no 3D scene (a scene3d pass with stage .opaque_pass) to put the sdfgi stage before";
 const particles_needs_stage = "this graph has no particles stage: add it to the graph first";
@@ -422,7 +420,6 @@ pub fn upscalerAvailability(h: *const Host, mode: Upscaler) ?[]const u8 {
         },
         .fsr2 => {
             if (!profile.has3d) return only_3d;
-            if (!plan_mod.has_compute) return "FSR2 needs compute shaders (OpenGL 4.1 has none)";
             const s = switch (scene(h)) {
                 .ok => |s| s,
                 .no => return no_graph_scene,
@@ -450,7 +447,7 @@ pub fn upscalerNeeds(h: *const Host, mode: Upscaler) ?Feature {
     if (upscalerAvailability(h, mode) == null) return null;
     return switch (mode) {
         .render_scale => if (profile.has3d and scene(h) == .ok) .render_scale else null,
-        .fsr2 => if (profile.has3d and plan_mod.has_compute and scene(h) == .ok) .fsr2 else null,
+        .fsr2 => if (profile.has3d and scene(h) == .ok) .fsr2 else null,
         .off => null,
     };
 }
@@ -735,7 +732,7 @@ pub fn setSharpness(h: *Host, value: f32) bool {
 
 // ------------------------------------------------------------------------------ screen space reflections
 
-/// Null when `setSsr(h, true)` works now, else why not. The stage needs no compute shaders.
+/// Null when `setSsr(h, true)` works now, else why not.
 pub fn ssrAvailability(h: *const Host) ?[]const u8 {
     if (!profile.has3d) return only_3d;
     if (findSsr(h) == null) return ssr_needs_stage;
@@ -760,7 +757,7 @@ pub fn setSsr(h: *Host, on: bool) Error!void {
 
 // ------------------------------------------------------------------------------ screen space indirect lighting
 
-/// Null when `setSsil(h, true)` works now, else why not. The stage needs no compute shaders.
+/// Null when `setSsil(h, true)` works now, else why not.
 pub fn ssilAvailability(h: *const Host) ?[]const u8 {
     if (!profile.has3d) return only_3d;
     if (findSsil(h) == null) return ssil_needs_stage;
@@ -798,7 +795,7 @@ pub fn setSsil(h: *Host, on: bool) Error!void {
 
 // ------------------------------------------------------------------------------ glow
 
-/// Null when `setGlow(h, true)` works now, else why not. The stage needs no compute shaders.
+/// Null when `setGlow(h, true)` works now, else why not.
 pub fn glowAvailability(h: *const Host) ?[]const u8 {
     if (!profile.has3d) return only_3d;
     if (findGlow(h) == null) return glow_needs_stage;
@@ -823,7 +820,7 @@ pub fn setGlow(h: *Host, on: bool) Error!void {
 
 // ------------------------------------------------------------------------------ depth of field
 
-/// Null when `setDof(h, true)` works now, else why not. The stage needs no compute shaders.
+/// Null when `setDof(h, true)` works now, else why not.
 pub fn dofAvailability(h: *const Host) ?[]const u8 {
     if (!profile.has3d) return only_3d;
     if (findDof(h) == null) return dof_needs_stage;
@@ -863,7 +860,7 @@ pub fn setDof(h: *Host, on: bool) Error!void {
 
 // ------------------------------------------------------------------------------ auto exposure
 
-/// Null when `setAutoExposure(h, true)` works now, else why not. The stage needs no compute shaders.
+/// Null when `setAutoExposure(h, true)` works now, else why not.
 pub fn exposureAvailability(h: *const Host) ?[]const u8 {
     if (!profile.has3d) return only_3d;
     if (findExposure(h) == null) return exposure_needs_stage;
@@ -892,7 +889,6 @@ pub fn setAutoExposure(h: *Host, on: bool) Error!void {
 pub fn volumetricFogAvailability(h: *const Host) ?[]const u8 {
     if (!profile.has3d) return only_3d;
     if (findVolfog(h) == null) return volfog_needs_stage;
-    if (!plan_mod.has_compute) return volfog_needs_compute;
     return null;
 }
 
@@ -902,7 +898,7 @@ pub fn volumetricFog(h: *const Host) bool {
 }
 
 /// Switches the `volumetric_fog` stage. Turning it on is refused (`error.Unavailable`, the reason in
-/// `h.diag`) when the graph has no such stage or the device has no compute shaders; turning it off never is.
+/// `h.diag`) when the graph has no such stage; turning it off never is.
 pub fn setVolumetricFog(h: *Host, on: bool) Error!void {
     const i = findVolfog(h) orelse {
         if (!on) return;
@@ -914,7 +910,7 @@ pub fn setVolumetricFog(h: *Host, on: bool) Error!void {
 
 // ------------------------------------------------------------------------------ particles
 
-/// Null when `setParticles(h, true)` works now, else why not. Without compute shaders the particles run on the CPU.
+/// Null when `setParticles(h, true)` works now, else why not.
 pub fn particlesAvailability(h: *const Host) ?[]const u8 {
     if (!profile.has3d) return only_3d;
     if (findParticles(h) == null) return particles_needs_stage;
@@ -943,7 +939,6 @@ pub fn setParticles(h: *Host, on: bool) Error!void {
 pub fn sdfgiAvailability(h: *const Host) ?[]const u8 {
     if (!profile.has3d) return only_3d;
     if (findSdfgi(h) == null) return sdfgi_needs_stage;
-    if (!plan_mod.has_compute) return sdfgi_needs_compute;
     return null;
 }
 
@@ -953,7 +948,7 @@ pub fn sdfgi(h: *const Host) bool {
 }
 
 /// Switches the `sdfgi` stage. Turning it on is refused (`error.Unavailable`, the reason in `h.diag`) when
-/// the graph has no such stage or the device has no compute shaders; turning it off never is.
+/// the graph has no such stage; turning it off never is.
 pub fn setSdfgi(h: *Host, on: bool) Error!void {
     const i = findSdfgi(h) orelse {
         if (!on) return;
@@ -1138,9 +1133,7 @@ pub fn canAdd(h: *Host, f: Feature) ?[]const u8 {
         },
         else => {
             if (!profile.has3d) return only_3d;
-            if (f == .fsr2 and !plan_mod.has_compute) return "FSR2 needs compute shaders (OpenGL 4.1 has none)";
             if (f == .volumetric_fog) {
-                if (!plan_mod.has_compute) return volfog_needs_compute;
                 if (findOpaque(h) == null) return volfog_needs_opaque;
                 return null;
             }
@@ -1149,7 +1142,6 @@ pub fn canAdd(h: *Host, f: Feature) ?[]const u8 {
                 return null;
             }
             if (f == .sdfgi) {
-                if (!plan_mod.has_compute) return sdfgi_needs_compute;
                 if (findOpaque(h) == null) return sdfgi_needs_opaque;
                 return null;
             }
@@ -1378,7 +1370,7 @@ fn buildVolfog(b: *Builder) AddError!void {
     try b.insertPass(oi, .{
         .name = "volumetric_fog",
         .enabled = false,
-        .note = "Light scattered by the Environment's volumetric fog and the FogVolumes, on a grid of cells along the view. Off: the distance fog. Needs compute shaders.",
+        .note = "Light scattered by the Environment's volumetric fog and the FogVolumes, on a grid of cells along the view. Off: the distance fog.",
         .kind = .{ .scene3d = .{ .stage = .volumetric_fog, .reads = reads.items } },
     });
 }
@@ -1389,7 +1381,7 @@ fn buildSdfgi(b: *Builder) AddError!void {
     try b.insertPass(oi, .{
         .name = "sdfgi",
         .enabled = false,
-        .note = "Signed distance field global illumination of the Environment (its sdfgi switch): bounce light and rough reflections from the static meshes, at any distance and off screen. Off: the sky's ambient light. Needs compute shaders.",
+        .note = "Signed distance field global illumination of the Environment (its sdfgi switch): bounce light and rough reflections from the static meshes, at any distance and off screen. Off: the sky's ambient light.",
         .kind = .{ .scene3d = .{ .stage = .sdfgi } },
     });
 }
