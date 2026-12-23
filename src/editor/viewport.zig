@@ -23,6 +23,7 @@ const joint_view = @import("joint_view.zig");
 const steering_overlay = @import("steering_overlay.zig");
 const ik_overlay = @import("ik_overlay.zig");
 const skel2d_editor = @import("skel2d_editor.zig");
+const bonemap_editor = if (profile.has3d) @import("bonemap_editor.zig") else struct {};
 
 const Vec2 = m.Vec2;
 const Editor = state.Editor;
@@ -63,6 +64,7 @@ pub fn sceneView(ed: *Editor) void {
     steering_overlay.overlay(ed);
     ik_overlay.overlay(ed);
     skel2d_editor.overlay(ed);
+    if (comptime profile.has3d) bonemap_editor.overlay(ed);
     if (profile.has3d and ed.is3d) return view3d.draw(ed, pos, avail);
     if (!ed.cam_placed) {
         ed.cam_placed = true;

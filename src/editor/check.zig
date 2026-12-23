@@ -22,6 +22,8 @@ const view3d = @import("view3d.zig");
 const ik_overlay = @import("ik_overlay.zig");
 const skel2d_editor = @import("skel2d_editor.zig");
 const skel2d_edit = @import("skel2d_edit.zig");
+const bonemap_editor = if (profile.has3d) @import("bonemap_editor.zig") else struct {};
+const r3d_retarget = if (profile.has3d) @import("../r3d/retarget.zig") else struct {};
 const ik = if (profile.has3d) @import("../r3d/ik.zig") else struct {};
 const r3d_anim = if (profile.has3d) @import("../r3d/anim.zig") else struct {};
 const r3d_graph = if (profile.has3d) @import("../r3d/anim_graph.zig") else struct {};
@@ -41,7 +43,7 @@ const marker_at = [2]f32{ 0.8, 0.7 };
 const marker_half: f32 = 4;
 const marker_tolerance: f32 = 1.5;
 
-const Phase = enum { ready, picture, emptied_edit, emptied_picture, saved, reloaded, graph_open, graph_idle, graph_still, graph_scrub, graph_reset, graph_swap, graph_bad, graph_back, graph_play, graph_pause, graph_stop, node_open, node_rest, node_jump, node_picture, node_live, ik_open, ik_off, ik_off_picture, ik_on, ik_on_picture, skel_open, skel_off, skel_off_picture, skel_on, skel_on_picture };
+const Phase = enum { ready, picture, emptied_edit, emptied_picture, saved, reloaded, graph_open, graph_idle, graph_still, graph_scrub, graph_reset, graph_swap, graph_bad, graph_back, graph_play, graph_pause, graph_stop, node_open, node_rest, node_jump, node_picture, node_live, models, ik_open, ik_off, ik_off_picture, ik_on, ik_on_picture, bone_open, bone_off, bone_off_picture, bone_on, bone_on_picture, skel_open, skel_off, skel_off_picture, skel_on, skel_on_picture };
 
 var phase: Phase = .ready;
 var frames: u32 = 0;
@@ -124,11 +126,17 @@ pub fn step(e: *Editor) void {
         .node_jump => nodeJump(e),
         .node_picture => nodePicture(e),
         .node_live => nodeLive(e),
+        .models => models(e),
         .ik_open => ikOpen(e),
         .ik_off => ikOff(e),
         .ik_off_picture => ikOffPicture(e),
         .ik_on => ikOn(e),
         .ik_on_picture => ikOnPicture(e),
+        .bone_open => boneOpen(e),
+        .bone_off => boneOff(e),
+        .bone_off_picture => boneOffPicture(e),
+        .bone_on => boneOn(e),
+        .bone_on_picture => boneOnPicture(e),
         .skel_open => skelOpen(e),
         .skel_off => skelOff(e),
         .skel_off_picture => skelOffPicture(e),
@@ -304,7 +312,7 @@ fn reloaded(e: *Editor) void {
 }
 
 fn finish() void {
-    std.debug.print("editor check: {s} ok: {d} entities, {d:.1} percent of the Scene view changes without them (want at least {d:.1}), edit saved and undone, loaded again{s}{s}{s}{s}\n", .{ fileio.appName(), file_entities, changed_percent, min_changed_percent, if (graph_checked) ", animation graph panel driven in edit, Play, Pause and Stop" else "", if (node_checked) ", graph editor preview equal to the entity's graph at rest and in a transition, live in Play" else "", if (ik_checked) ", IK overlay drawn at its targets, pole and foot rays for the selected character only" else "", if (skel_checked) ", 2D rig opened to its own bytes, its bones and the selected bone's weight colours drawn for the selected entity only" else "" });
+    std.debug.print("editor check: {s} ok: {d} entities, {d:.1} percent of the Scene view changes without them (want at least {d:.1}), edit saved and undone, loaded again{s}{s}{s}{s}{s}\n", .{ fileio.appName(), file_entities, changed_percent, min_changed_percent, if (graph_checked) ", animation graph panel driven in edit, Play, Pause and Stop" else "", if (node_checked) ", graph editor preview equal to the entity's graph at rest and in a transition, live in Play" else "", if (ik_checked) ", IK overlay drawn at its targets, pole and foot rays for the selected character only" else "", if (bone_checked) ", bone map opened to its own bytes, the picked role's joint and the mapped joints of each side marked for the selected character only" else "", if (skel_checked) ", 2D rig opened to its own bytes, its bones and the selected bone's weight colours drawn for the selected entity only" else "" });
     app.requestQuit(0);
 }
 
@@ -683,7 +691,24 @@ fn nodeLive(e: *Editor) void {
     e.doc.stop();
     sameAsFile(e, "the scene after the graph editor's Play and Stop") orelse return;
     node_checked = true;
-    afterGraph(e);
+    afterModels(afterGraph);
+}
+
+var models_since: u32 = 0;
+var models_then: *const fn (e: *Editor) void = afterGraph;
+
+fn afterModels(then: *const fn (e: *Editor) void) void {
+    models_since = frames;
+    models_then = then;
+    phase = .models;
+}
+
+fn models(e: *Editor) void {
+    if (frames < models_since + 2) return;
+    if (comptime profile.has3d) {
+        if (scene3.modelsPending(e)) return;
+    }
+    models_then(e);
 }
 
 const ik_off_png = shot_dir ++ "/ik_off.png";
@@ -836,7 +861,7 @@ fn ikOnPicture(e: *Editor) void {
     e.doc.list(&e.items) catch {};
     sameAsFile(e, "the scene after undoing the IkRig") orelse return;
     ik_checked = true;
-    afterIk(e);
+    afterModels(afterIk);
 }
 
 const skel_off_png = shot_dir ++ "/skel2d_off.png";
@@ -867,7 +892,129 @@ fn skelEntity(e: *Editor) ?u32 {
     return null;
 }
 
+const bone_off_png = shot_dir ++ "/bonemap_off.png";
+const bone_on_png = shot_dir ++ "/bonemap_on.png";
+const bone_settle_frames: u32 = 6;
+
+var bsid: u32 = 0;
+var bwait: u32 = 0;
+var bone_checked = false;
+var boff: ?gfx.Rgba = null;
+var bmarks = if (profile.has3d) [_]struct { name: []const u8, role: bonemap_editor.Role, color: m.Color, at: ig.ImVec2 = .{ .x = 0, .y = 0 } }{
+    .{ .name = "the joint of the picked role", .role = .hand_l, .color = bonemap_editor.col_selected },
+    .{ .name = "a mapped joint of the right side", .role = .lower_leg_r, .color = bonemap_editor.col_right },
+    .{ .name = "a mapped joint of the left side", .role = .lower_leg_l, .color = bonemap_editor.col_left },
+    .{ .name = "a mapped joint of the centre", .role = .hips, .color = bonemap_editor.col_centre },
+} else {};
+
+fn boneEntity(e: *Editor) ?u32 {
+    if (comptime !profile.has3d or !debug.compiled) return null;
+    const w = e.doc.world();
+    for (e.items.items) |it| {
+        const asset = scene3.modelOf(w, it.e) orelse continue;
+        if (asset.model.skeleton == null) continue;
+        var pb: [1024]u8 = undefined;
+        if (fileio.assetSize(r3d_retarget.pathOf(&pb, asset.model.path)) != null) return it.sid;
+    }
+    return null;
+}
+
 fn afterIk(e: *Editor) void {
+    if (boneEntity(e)) |sid| {
+        bsid = sid;
+        phase = .bone_open;
+        return;
+    }
+    afterBone(e);
+}
+
+fn boneOpen(e: *Editor) void {
+    if (comptime !profile.has3d or !debug.compiled) return finish();
+    const d = &e.doc;
+    const ent = d.entity(bsid) orelse return fail("the character with the bone map is gone", .{});
+    const g = transform.computeWorld3(d.world(), ent) orelse return fail("the character has no transform", .{});
+    d.select(null);
+    e.cam3_move.cancel();
+    e.cam3 = .{ .eye = g.pos.add(.{ .x = 0, .y = 1.0, .z = 3.4 }), .yaw = 0, .pitch = -0.04, .dist = 3.4 };
+    ig.c.igSetWindowFocusStr("Bone Map");
+    bwait = frames;
+    phase = .bone_off;
+}
+
+fn boneOff(e: *Editor) void {
+    if (comptime !profile.has3d or !debug.compiled) return finish();
+    if (frames < bwait + bone_settle_frames) return;
+    if (!e.scene.visible) return fail("the Scene view is hidden", .{});
+    if (bonemap_editor.ui.shown.draws == 0) return fail("the Bone Map panel is not drawn", .{});
+    if (bonemap_editor.ui.shown.markers != 0) return fail("the bone map overlay drew {d} markers with nothing selected", .{bonemap_editor.ui.shown.markers});
+    gfx.requestScreenshot(bone_off_png);
+    phase = .bone_off_picture;
+}
+
+fn boneOffPicture(e: *Editor) void {
+    if (comptime !profile.has3d or !debug.compiled) return finish();
+    if (gfx.screenshotPending()) return;
+    boff = gfx.readImageFile(bone_off_png) orelse return fail("the picture {s} was not written", .{bone_off_png});
+    e.doc.select(bsid);
+    bonemap_editor.selectRole(bmarks[0].role);
+    bonemap_editor.setShowAll(true);
+    bwait = frames;
+    phase = .bone_on;
+}
+
+fn boneOn(e: *Editor) void {
+    if (comptime !profile.has3d or !debug.compiled) return finish();
+    if (frames < bwait + bone_settle_frames) return;
+    const d = &e.doc;
+    const ent = d.entity(bsid) orelse return fail("the character with the bone map is gone", .{});
+    const asset = scene3.modelOf(d.world(), ent) orelse return fail("the character lost its model", .{});
+    var pb: [1024]u8 = undefined;
+    const path = r3d_retarget.pathOf(&pb, asset.model.path);
+    if (!std.mem.eql(u8, bonemap_editor.openPath(), path)) return fail("the Bone Map panel shows '{s}', the selected model's map is '{s}'", .{ bonemap_editor.openPath(), path });
+    const ed = bonemap_editor.Edit.open(d, path) catch return fail("the bone map {s} does not open in the editor", .{path});
+    const on_disk = fileio.readAsset(path) orelse return fail("the bone map {s} is not in the asset folder", .{path});
+    defer fileio.alloc.free(on_disk);
+    const text = ed.text() catch return fail("the editor cannot write the bone map", .{});
+    defer e.gpa.free(text);
+    if (!std.mem.eql(u8, text, on_disk)) return fail("the bone map as the editor would save it differs from {s} ({d} bytes, want {d})", .{ path, text.len, on_disk.len });
+    if (ed.dirty()) return fail("the bone map is marked unsaved though nothing was edited", .{});
+    if (bonemap_editor.problems().len != 0) return fail("the panel lists {d} issues for {s}", .{ bonemap_editor.problems().len, path });
+    if (bonemap_editor.ui.shown.markers != bonemap_editor.ui.shown.mapped or bonemap_editor.ui.shown.mapped == 0) return fail("the overlay drew {d} markers for {d} mapped roles", .{ bonemap_editor.ui.shown.markers, bonemap_editor.ui.shown.mapped });
+    for (&bmarks) |*mk| {
+        const p = bonemap_editor.jointWorld(d, mk.role) orelse return fail("{s} has no place in the world", .{mk.name});
+        mk.at = view3d.screenPos(e, p) orelse return fail("{s} is behind the camera", .{mk.name});
+        const s = e.scene;
+        if (mk.at.x < s.pos.x + 8 or mk.at.y < s.pos.y + 8 or mk.at.x > s.pos.x + s.size.x - 8 or mk.at.y > s.pos.y + s.size.y - 8) return fail("{s} is outside the Scene view", .{mk.name});
+    }
+    gfx.requestScreenshot(bone_on_png);
+    phase = .bone_on_picture;
+}
+
+fn boneOnPicture(e: *Editor) void {
+    if (comptime !profile.has3d or !debug.compiled) return finish();
+    if (gfx.screenshotPending()) return;
+    const off = boff orelse return;
+    defer {
+        off.deinit();
+        boff = null;
+    }
+    const on = gfx.readImageFile(bone_on_png) orelse return fail("the picture {s} was not written", .{bone_on_png});
+    defer on.deinit();
+    for (bmarks) |mk| {
+        const with = pixelsLike(on, mk.at, mk.color);
+        const without = pixelsLike(off, mk.at, mk.color);
+        if (with < ik_min_pixels) return fail("{d} pixels of the marker's colour at {s} ({d:.0}, {d:.0}) with the character selected, want at least {d}", .{ with, mk.name, mk.at.x, mk.at.y, ik_min_pixels });
+        if (without != 0) return fail("{d} pixels of the marker's colour at {s} with nothing selected, want none", .{ without, mk.name });
+    }
+    bonemap_editor.selectRole(null);
+    bonemap_editor.setShowAll(false);
+    if (e.doc.anyDataDirty()) return fail("a data file is marked unsaved after looking at the bone map", .{});
+    sameAsFile(e, "the scene after the bone map overlay") orelse return;
+    bone_checked = true;
+    afterBone(e);
+}
+
+fn afterBone(e: *Editor) void {
     if (skelEntity(e)) |sid| {
         ssid = sid;
         phase = .skel_open;

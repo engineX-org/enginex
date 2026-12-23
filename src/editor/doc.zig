@@ -32,6 +32,16 @@ const profile = @import("../profile.zig");
 const nav = if (profile.has3d) @import("../nav/nav.zig") else struct {};
 const nav2d = @import("../nav2d/nav2d.zig");
 const skel2d = @import("../skel2d.zig");
+const bonemap_store = if (profile.has3d) @import("bonemap_store.zig") else struct {
+    pub const Store = struct {
+        pub fn init(_: Allocator) Store {
+            return .{};
+        }
+        pub fn deinit(_: *Store) void {}
+    };
+};
+const r3d_comps = if (profile.has3d) @import("../r3d/components.zig") else struct {};
+const clip_library = if (profile.has3d) @import("../r3d/clip_library.zig") else struct {};
 
 const Allocator = std.mem.Allocator;
 const Entity = ecs.Entity;
@@ -204,6 +214,8 @@ pub const Doc = struct {
     rig_layers: scene.LayeredSource = undefined,
     /// The set of the `.skel2d` files, or null in a game without `skel2d`.
     rig_set: ?usize = null,
+    bonemaps: bonemap_store.Store,
+    bonemap_set: ?usize = null,
 
     selected: ?u32 = null,
     mode: Mode = .edit,
@@ -241,6 +253,7 @@ pub const Doc = struct {
             .pool = .init(gpa),
             .graphs = .init(gpa, scene.Source.none),
             .rigs = .init(gpa, scene.Source.none),
+            .bonemaps = .init(gpa),
             .host = host,
             .reg = host.scene(host.ctx).prefabs.reg,
             .opts = opts,
@@ -268,6 +281,7 @@ pub const Doc = struct {
         d.tabs.deinit(d.gpa);
         d.graphs.deinit();
         d.rigs.deinit();
+        d.bonemaps.deinit();
         d.pool.deinit();
     }
 
@@ -1207,7 +1221,8 @@ pub const Doc = struct {
 
     /// The data files the game reads (`Host.data`), such as terrain styles, and those of the animation
     /// and navigation modules and of skel2d when the game installed them. Animation graphs and 2D rigs
-    /// are the editor's own copies (`graphs`, `rigs`). The slice is valid until the next call.
+    /// are the editor's own copies (`graphs`, `rigs`), and so are the bone maps of a 3D game (`bonemaps`).
+    /// The slice is valid until the next call.
     pub fn dataSets(d: *Doc) []const scene.DataSet {
         var n: usize = 0;
         if (d.host.data) |f| {
@@ -1271,6 +1286,14 @@ pub const Doc = struct {
                     continue;
                 }
                 d.data_buf[n] = s;
+                n += 1;
+            }
+        }
+        d.bonemap_set = null;
+        if (comptime profile.has3d) {
+            if (d.reg.indexOf(r3d_comps.MeshRenderer) != null and n < d.data_buf.len) {
+                d.data_buf[n] = d.bonemaps.dataSet();
+                d.bonemap_set = n;
                 n += 1;
             }
         }
@@ -1427,7 +1450,10 @@ pub const Doc = struct {
         }
         d.dataSets()[set].setDirty(path, false);
         console.info("saved {s} ({d} bytes)", .{ full, out.written().len });
-        if ((set == d.graph_set or set == d.rig_set) and d.mode == .edit) {
+        if (comptime profile.has3d) {
+            if (set == d.bonemap_set) _ = clip_library.reloadChanged();
+        }
+        if ((set == d.graph_set or set == d.rig_set or set == d.bonemap_set) and d.mode == .edit) {
             d.files_changed = true;
             try d.rebuild();
         }

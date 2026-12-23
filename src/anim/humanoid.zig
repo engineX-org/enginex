@@ -492,8 +492,9 @@ fn isBelow(parent: []const i16, j: usize, ancestor: usize) bool {
 }
 
 /// The bone map of a rig: the guess, then the entries of `file`. `parents` is the nearest joint ancestor of each
-/// joint (-1 for a root). Entries that name no joint, repeat a joint or a role, sit on the wrong side of the
-/// name, or break a limb chain are reported in `issues`; a repeated or unknown entry does not change the map.
+/// joint (-1 for a root). An entry with an empty joint leaves its role without one, whatever the guess says.
+/// Entries that name no joint, repeat a joint or a role, sit on the wrong side of the name, or break a limb
+/// chain are reported in `issues`; a repeated or unknown entry does not change the map.
 pub fn resolve(names: []const []const u8, parents: []const i16, file: ?File) Resolved {
     var res: Resolved = .{};
     const use_guess = if (file) |f| f.guess else true;
@@ -506,6 +507,15 @@ pub fn resolve(names: []const []const u8, parents: []const i16, file: ?File) Res
     if (file) |f| {
         var seen: [Role.count]bool = @splat(false);
         for (f.map) |en| {
+            if (en.joint.len == 0) {
+                if (seen[@backingInt(en.role)]) {
+                    res.add(.repeated, en.role, en.joint);
+                    continue;
+                }
+                seen[@backingInt(en.role)] = true;
+                res.map.set(en.role, null);
+                continue;
+            }
             const j = jointByName(names, en.joint) orelse {
                 res.add(.unknown_joint, en.role, en.joint);
                 continue;

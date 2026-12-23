@@ -318,6 +318,8 @@ pub fn build(b: *std.Build) !void {
     if (opt_editor) test_anim_editor.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"editor: the graph editor"} })).step);
     const test_skel2d_panel = b.step("test-skel2d-panel", "Only the Skeleton 2D panel tests (bones, binding and weights edited through the panel and the Scene view's tools, no window)");
     if (opt_editor) test_skel2d_panel.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"skel2d editor:"} })).step);
+    const test_bonemap_editor = b.step("test-bonemap-editor", "Only the Bone Map panel tests (roles mapped through the panel, saved, baked again and previewed, no window)");
+    if (opt_editor) test_bonemap_editor.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"bonemap editor:"} })).step);
     const test_scene = b.step("test-scene", "Only the scene tests (add -Doptimize=ReleaseFast for the load benchmark)");
     test_scene.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"scene:"} })).step);
     const test_gate = b.step("test-no-comments-gate", "Self-test of lint/scripts/no-comments-gate.sh (needs bash and git)");
@@ -808,7 +810,7 @@ pub fn build(b: *std.Build) !void {
     anim3d_flags.addArgs(&.{ "--headless", "--demo", "--frames=30" });
     anim3d_flags.expectExitCode(0);
     test_anim3d.dependOn(&anim3d_flags.step);
-    const test_anim3d_editor = b.step("test-anim3d-editor", "Open anim3d in the editor: the scene loads, the Scene view draws the character and the IK overlay of the selection, a save round-trips (needs a window and a GPU)");
+    const test_anim3d_editor = b.step("test-anim3d-editor", "Open anim3d in the editor: the scene loads, the Scene view draws the character, the IK overlay of the selection and the bone map markers of the human, a save round-trips (needs a window and a GPU)");
     if (opt_editor) {
         const r = b.addRunArtifact(anim3d.exe);
         r.setCwd(b.path("."));
