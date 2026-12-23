@@ -8,6 +8,7 @@ const ecs = @import("../ecs/ecs.zig");
 const physics2d = @import("../physics2d/physics2d.zig");
 const scene = @import("../scene/scene.zig");
 const anim = @import("../anim/anim.zig");
+const audio = @import("../audio.zig");
 const fileio = @import("../fileio.zig");
 const profile = @import("../profile.zig");
 
@@ -1730,13 +1731,33 @@ test "editor: Add component offers the built-ins of the profile to a game that l
             return false;
         }
     }.name;
-    for ([_][]const u8{ "Tween", "TimelinePlayer", "Sprite2D", "PointLight2D", "Camera2D", "Body2D", "Lamp" }) |want| {
+    for ([_][]const u8{ "Tween", "TimelinePlayer", "Sprite2D", "PointLight2D", "Camera2D", "Body2D", "AudioSource", "Lamp" }) |want| {
         try std.testing.expect(has(offered.items, want));
     }
     try std.testing.expectEqual(profile.has3d, has(offered.items, "Mesh3D"));
     try std.testing.expect(!has(offered.items, "Transform2D"));
     try f.doc.addComponent(1, "Tween");
     try std.testing.expect(f.game.world.has(anim.Tween, e));
+}
+
+test "editor: an AudioSource offers sound files in the picker and takes the field values of the scene file" {
+    plain_game = true;
+    builtin_game = true;
+    defer plain_game = false;
+    defer builtin_game = false;
+    var f = try Fixture.init();
+    defer f.deinit();
+    const entry = f.doc.reg.indexOf(audio.AudioSource).?;
+    const flds = &f.doc.reg.entries[entry].fields;
+    const hint = fields.locate(flds, "asset").?.field.hint;
+    try std.testing.expectEqual(@as(?scene.AssetKind, .sound), hint.asset);
+    try std.testing.expect(hint.extFits("sfx/hit_0.wav") and hint.extFits("music/title.mp3") and !hint.extFits("art/sky.png"));
+    for ([_][]const u8{ "volume_db", "loop", "play_on_start", "bus" }) |name| try std.testing.expect(fields.locate(flds, name) != null);
+    for ([_][]const u8{ "playing", "voice", "started" }) |name| try std.testing.expect(fields.locate(flds, name) == null);
+    try f.doc.addComponent(1, "AudioSource");
+    try f.doc.setField(1, "AudioSource", "asset", "sfx/hit_0.wav");
+    try f.doc.setField(1, "AudioSource", "loop", true);
+    try std.testing.expect(f.game.world.get(audio.AudioSource, f.doc.entity(1).?).?.loop);
 }
 
 const door_timeline: [:0]const u8 =

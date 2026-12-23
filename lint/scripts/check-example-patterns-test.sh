@@ -107,6 +107,18 @@ new_tree example-threads
 printf '    var world = try ecs.World.init(gpa, .{ .threads = 0 });\n' >>"$tree/examples/demo/main.zig"
 expect pass "an example that owns a world may set .threads = 0"
 
+new_tree audio-slot-call
+printf '    audio.streamStart(2, song, .ambience);\n' >>"$tree/examples/demo/main.zig"
+expect fail "an example that starts a stream in a slot"
+
+new_tree audio-slot-number
+printf '    e.audio.setVolumeDb(1, -6);\n' >>"$tree/examples/demo/main.zig"
+expect fail "an example that sets the volume of a voice by number"
+
+new_tree audio-handle
+printf '    e.audio.setVolumeDb(g.music, -6);\n    _ = e.audio.stream(song, .{});\n' >>"$tree/examples/demo/main.zig"
+expect pass "an example that keeps the handle of a voice"
+
 new_tree allowed
 printf 'const tweens: e.fx.Tweens = .{};\n' >>"$tree/examples/demo/main.zig"
 printf 'fx examples/demo/main.zig the port is tracked elsewhere\n' >"$tree/lint/example-patterns.allow"

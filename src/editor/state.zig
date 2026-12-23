@@ -190,6 +190,9 @@ pub const Editor = struct {
     /// Sky panoramas (`.hdr`, `.png`, `.jpg`) below the asset root, for the picker of `Environment`.
     panoramas: std.ArrayList([]u8) = .empty,
     panoramas_scanned: bool = false,
+    /// Sound files (`.wav`, `.mp3`) below the asset root, for the picker of `AudioSource`.
+    sounds: std.ArrayList([]u8) = .empty,
+    sounds_scanned: bool = false,
     texture_filter: [64:0]u8 = @splat(0),
     texture_folder: [64:0]u8 = @splat(0),
     /// The style file the Style panel shows (opened from the Assets panel), or none.

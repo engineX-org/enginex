@@ -184,6 +184,7 @@ fn frameCb() callconv(.c) void {
         input.beginTick();
         debug.beginTick();
         game.tick(game.ctx, @floatCast(app.TICK * app.time_scale), @floatCast(app.TICK));
+        audio.advance(@floatCast(app.TICK));
         debug.endTick();
         input.endTick();
         zt.end();
@@ -298,6 +299,7 @@ pub fn run(g: Game, c: app.Config) u8 {
             input.beginTick();
             debug.beginTick();
             game.tick(game.ctx, @floatCast(app.TICK * app.time_scale), @floatCast(app.TICK));
+            audio.advance(@floatCast(app.TICK));
             debug.endTick();
             input.endTick();
             zt.end();

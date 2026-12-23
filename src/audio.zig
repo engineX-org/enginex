@@ -1,10 +1,19 @@
-//! Software mixer on sokol_audio: one-shot WAV effects, looping MP3 streams (dr_mp3),
-//! three buses (Music, Ambience, SFX) and a reverb + compressor on SFX.
+//! Software mixer on sokol_audio: WAV effects, MP3 streams (dr_mp3), three buses (Music, Ambience,
+//! SFX) and a reverb + compressor on SFX.
+//!
+//! `play` and `stream` return a `Handle`. Stopping, volume and fades take it; a handle whose voice
+//! ended does nothing. Two callers that both stream get two voices.
+//!
+//!     const h = audio.stream(music, .{ .bus = .music, .volume_db = -6 }) orelse return;
+//!     audio.fadeOut(h, 2.0);
+//!
+//! A scene starts a sound from an `AudioSource` component; `install` adds its system to a world.
 const std = @import("std");
 const sokol = @import("sokol");
 const saudio = sokol.audio;
 const c = @import("cdeps");
 const m = @import("math.zig");
+const ecs = @import("ecs/ecs.zig");
 const fileio = @import("fileio.zig");
 const alloc = fileio.alloc;
 
@@ -22,28 +31,73 @@ pub const StreamData = struct {
     bytes: []u8 = &.{},
 };
 
+/// A running sound or stream. It is valid until the voice ends or is stopped; after that every call
+/// that takes it does nothing, even when the voice slot has been reused for another sound.
+pub const Handle = struct {
+    slot: u8 = 0,
+    generation: u32 = 0,
+
+    pub const none: Handle = .{};
+
+    pub fn isNone(h: Handle) bool {
+        return h.generation == 0;
+    }
+};
+
+/// What `play` takes. The sound plays on `bus`; only `.sfx` goes through the reverb and the compressor.
+pub const PlayOptions = struct {
+    volume_db: f32 = 0,
+    pitch: f32 = 1,
+    loop: bool = false,
+    bus: Bus = .sfx,
+};
+
+/// What `stream` takes. A stream that does not loop ends at the end of the file.
+pub const StreamOptions = struct {
+    volume_db: f32 = 0,
+    loop: bool = true,
+    bus: Bus = .music,
+};
+
+const Fade = struct {
+    from: f32 = 0,
+    to: f32 = 0,
+    t: f32 = 0,
+    dur: f32 = 0,
+    stop: bool = false,
+};
+
 const Voice = struct {
     snd: ?*const Sound = null,
     pos: f64 = 0,
     pitch: f64 = 1,
     gain: f32 = 1,
+    volume_db: f32 = 0,
+    loop: bool = false,
+    bus: Bus = .sfx,
+    generation: u32 = 0,
+    fade: Fade = .{},
 };
 
 const StreamVoice = struct {
     data: ?*const StreamData = null,
     dec: c.drmp3 = undefined,
-    playing: bool = false,
+    active: bool = false,
+    loop: bool = true,
     bus: Bus = .music,
     volume_db: f32 = -80,
+    generation: u32 = 0,
+    fade: Fade = .{},
 };
 
-const MAX_VOICES = 12;
+pub const MAX_VOICES = 12;
 var voices: [MAX_VOICES]Voice = @splat(.{});
-pub const MAX_STREAMS = 4;
+pub const MAX_STREAMS = 8;
 var streams: [MAX_STREAMS]StreamVoice = @splat(.{});
 var bus_db: [3]f32 = .{ 0, 0, 0 };
 var lock = std.atomic.Value(bool).init(false);
 var enabled = false;
+var effects_ready = false;
 
 fn acquire() void {
     while (lock.cmpxchgWeak(false, true, .acquire, .monotonic) != null) std.atomic.spinLoopHint();
@@ -52,9 +106,26 @@ fn release() void {
     lock.store(false, .release);
 }
 
+/// Starts the mixer. `on` false keeps it silent: voices still start, end and report, with no audio device.
+/// Every voice ends and every handle goes stale.
 pub fn init(on: bool) void {
+    acquire();
+    for (&streams) |*sv| {
+        if (enabled and sv.data != null) c.drmp3_uninit(&sv.dec);
+        sv.active = false;
+        sv.data = null;
+        sv.generation +%= 1;
+    }
+    for (&voices) |*vc| {
+        vc.snd = null;
+        vc.generation +%= 1;
+    }
+    release();
     enabled = on;
-    reverb.setup();
+    if (!effects_ready) {
+        effects_ready = true;
+        reverb.setup();
+    }
     if (!on) return;
     saudio.setup(.{ .stream_cb = streamCb, .num_channels = 2, .sample_rate = RATE, .buffer_frames = 1024, .logger = .{ .func = sokol.log.func } });
 }
@@ -106,52 +177,153 @@ pub fn loadStream(rel: []const u8) ?*StreamData {
 
 // ----------------------------------------------------------------------------- control
 
-/// Plays on the first free SFX player; false when all 12 are busy.
-pub fn play(snd: *const Sound, vol_db: f32, pitch: f32) bool {
-    if (!enabled) return true;
+fn voiceAt(h: Handle) ?*Voice {
+    if (h.isNone() or h.slot >= MAX_VOICES) return null;
+    const vc = &voices[h.slot];
+    if (vc.snd == null or vc.generation != h.generation) return null;
+    return vc;
+}
+
+fn streamAt(h: Handle) ?*StreamVoice {
+    if (h.isNone() or h.slot < MAX_VOICES or h.slot >= MAX_VOICES + MAX_STREAMS) return null;
+    const sv = &streams[h.slot - MAX_VOICES];
+    if (!sv.active or sv.generation != h.generation) return null;
+    return sv;
+}
+
+/// Plays `snd` on the first free voice. Null when all `MAX_VOICES` are busy.
+pub fn play(snd: *const Sound, o: PlayOptions) ?Handle {
+    acquire();
+    defer release();
+    for (&voices, 0..) |*vc, i| {
+        if (vc.snd == null) {
+            vc.* = .{ .snd = snd, .pitch = o.pitch, .gain = m.dbToLinear(o.volume_db), .volume_db = o.volume_db, .loop = o.loop, .bus = o.bus, .generation = vc.generation +% 1 };
+            if (vc.generation == 0) vc.generation = 1;
+            return .{ .slot = @intCast(i), .generation = vc.generation };
+        }
+    }
+    return null;
+}
+
+/// Starts `data` on a free stream voice. Two streams get two voices. Null when all `MAX_STREAMS` are busy or the
+/// file does not decode.
+pub fn stream(data: *const StreamData, o: StreamOptions) ?Handle {
+    acquire();
+    defer release();
+    for (&streams, 0..) |*sv, i| {
+        if (sv.active) continue;
+        if (enabled) {
+            if (sv.data != null) c.drmp3_uninit(&sv.dec);
+            sv.data = null;
+            if (c.drmp3_init_memory(&sv.dec, data.bytes.ptr, data.bytes.len, null) == 0) return null;
+        }
+        sv.data = data;
+        sv.active = true;
+        sv.loop = o.loop;
+        sv.bus = o.bus;
+        sv.volume_db = o.volume_db;
+        sv.fade = .{};
+        sv.generation +%= 1;
+        if (sv.generation == 0) sv.generation = 1;
+        return .{ .slot = @intCast(MAX_VOICES + i), .generation = sv.generation };
+    }
+    return null;
+}
+
+/// Ends the voice. Does nothing for a handle whose voice already ended.
+pub fn stop(h: Handle) void {
+    acquire();
+    defer release();
+    if (voiceAt(h)) |vc| vc.snd = null;
+    if (streamAt(h)) |sv| sv.active = false;
+}
+
+/// True while the voice the handle names is still running.
+pub fn isPlaying(h: Handle) bool {
+    acquire();
+    defer release();
+    return voiceAt(h) != null or streamAt(h) != null;
+}
+
+/// Sets the voice's own volume at once and ends a fade that was running.
+pub fn setVolumeDb(h: Handle, db: f32) void {
+    acquire();
+    defer release();
+    if (voiceAt(h)) |vc| {
+        vc.volume_db = db;
+        vc.gain = m.dbToLinear(db);
+        vc.fade = .{};
+    }
+    if (streamAt(h)) |sv| {
+        sv.volume_db = db;
+        sv.fade = .{};
+    }
+}
+
+/// Moves the voice's volume to `db` over `seconds` of `advance`.
+pub fn fadeTo(h: Handle, db: f32, seconds: f32) void {
+    startFade(h, db, seconds, false);
+}
+
+/// Fades the voice to silence over `seconds`, then ends it.
+pub fn fadeOut(h: Handle, seconds: f32) void {
+    startFade(h, -80, seconds, true);
+}
+
+fn startFade(h: Handle, db: f32, seconds: f32, stop_when_done: bool) void {
+    acquire();
+    defer release();
+    if (voiceAt(h)) |vc| vc.fade = .{ .from = vc.volume_db, .to = db, .dur = @max(seconds, 0.0001), .stop = stop_when_done };
+    if (streamAt(h)) |sv| sv.fade = .{ .from = sv.volume_db, .to = db, .dur = @max(seconds, 0.0001), .stop = stop_when_done };
+}
+
+/// How many sounds and streams are running.
+pub fn activeVoices() usize {
+    acquire();
+    defer release();
+    var n: usize = 0;
+    for (&voices) |*vc| n += @intFromBool(vc.snd != null);
+    for (&streams) |*sv| n += @intFromBool(sv.active);
+    return n;
+}
+
+pub fn activeStreams() usize {
+    acquire();
+    defer release();
+    var n: usize = 0;
+    for (&streams) |*sv| n += @intFromBool(sv.active);
+    return n;
+}
+
+/// Moves the fades by `dt` seconds. Without an audio device it also plays the sounds forward, so they end.
+/// The app loop calls it once per tick.
+pub fn advance(dt: f32) void {
     acquire();
     defer release();
     for (&voices) |*vc| {
-        if (vc.snd == null) {
-            vc.* = .{ .snd = snd, .pos = 0, .pitch = pitch, .gain = m.dbToLinear(vol_db) };
-            return true;
+        const s = vc.snd orelse continue;
+        if (stepFade(&vc.fade, &vc.volume_db, dt)) vc.snd = null else vc.gain = m.dbToLinear(vc.volume_db);
+        if (enabled or vc.snd == null) continue;
+        vc.pos += vc.pitch * RATE * dt;
+        if (@as(usize, @intFromFloat(vc.pos)) + 1 >= s.frames) {
+            if (vc.loop and s.frames > 1) vc.pos = 0 else vc.snd = null;
         }
     }
-    return false;
-}
-
-pub fn streamStart(slot: usize, data: *const StreamData, bus: Bus) void {
-    if (!enabled) {
-        streams[slot].playing = true;
-        streams[slot].data = data;
-        return;
+    for (&streams) |*sv| {
+        if (!sv.active) continue;
+        if (stepFade(&sv.fade, &sv.volume_db, dt)) sv.active = false;
     }
-    acquire();
-    defer release();
-    const sv = &streams[slot];
-    if (sv.data != null) c.drmp3_uninit(&sv.dec);
-    sv.data = data;
-    sv.bus = bus;
-    if (c.drmp3_init_memory(&sv.dec, data.bytes.ptr, data.bytes.len, null) == 0) {
-        sv.data = null;
-        sv.playing = false;
-        return;
-    }
-    sv.playing = true;
 }
 
-pub fn streamStop(slot: usize) void {
-    acquire();
-    defer release();
-    streams[slot].playing = false;
-}
-
-pub fn streamPlaying(slot: usize) bool {
-    return streams[slot].playing;
-}
-
-pub fn streamSetDb(slot: usize, db: f32) void {
-    streams[slot].volume_db = db;
+fn stepFade(f: *Fade, db: *f32, dt: f32) bool {
+    if (f.dur <= 0) return false;
+    f.t += dt;
+    const k = std.math.clamp(f.t / f.dur, 0, 1);
+    db.* = f.from + (f.to - f.from) * k;
+    if (k < 1) return false;
+    const stop_now = f.stop;
+    f.* = .{};
+    return stop_now;
 }
 
 // ----------------------------------------------------------------------------- effects
@@ -236,29 +408,42 @@ fn streamCb(buffer: [*c]f32, num_frames: i32, num_channels: i32) callconv(.c) vo
     acquire();
     defer release();
     const g_sfx = m.dbToLinear(bus_db[@backingInt(Bus.sfx)]);
+    var bus_g: [3]f32 = undefined;
+    for (&bus_g, bus_db) |*g, db| g.* = m.dbToLinear(db);
     var f: usize = 0;
     while (f < nf) : (f += 1) {
         var l: f32 = 0;
         var r: f32 = 0;
+        var dl: f32 = 0;
+        var dr: f32 = 0;
         for (&voices) |*vc| {
             const s = vc.snd orelse continue;
-            const ip: usize = @intFromFloat(vc.pos);
-            if (ip + 1 >= s.frames) {
-                vc.snd = null;
-                continue;
+            if (@as(usize, @intFromFloat(vc.pos)) + 1 >= s.frames) {
+                if (vc.loop and s.frames > 1) vc.pos = 0 else {
+                    vc.snd = null;
+                    continue;
+                }
             }
+            const ip: usize = @intFromFloat(vc.pos);
             const t: f32 = @floatCast(vc.pos - @as(f64, @floatFromInt(ip)));
+            var sl: f32 = undefined;
+            var sr: f32 = undefined;
             if (s.channels == 1) {
                 const a = @as(f32, @floatFromInt(s.pcm[ip])) / 32768.0;
                 const b = @as(f32, @floatFromInt(s.pcm[ip + 1])) / 32768.0;
-                const smp = (a + (b - a) * t) * vc.gain;
-                l += smp;
-                r += smp;
+                sl = (a + (b - a) * t) * vc.gain;
+                sr = sl;
             } else {
-                const a0 = @as(f32, @floatFromInt(s.pcm[ip * 2])) / 32768.0;
-                const a1 = @as(f32, @floatFromInt(s.pcm[ip * 2 + 1])) / 32768.0;
-                l += a0 * vc.gain;
-                r += a1 * vc.gain;
+                sl = @as(f32, @floatFromInt(s.pcm[ip * 2])) / 32768.0 * vc.gain;
+                sr = @as(f32, @floatFromInt(s.pcm[ip * 2 + 1])) / 32768.0 * vc.gain;
+            }
+            if (vc.bus == .sfx) {
+                l += sl;
+                r += sr;
+            } else {
+                const g = bus_g[@backingInt(vc.bus)];
+                dl += sl * g;
+                dr += sr * g;
             }
             vc.pos += vc.pitch;
         }
@@ -267,11 +452,11 @@ fn streamCb(buffer: [*c]f32, num_frames: i32, num_channels: i32) callconv(.c) vo
         l = reverb.process(0, l);
         r = reverb.process(1, r);
         compress(&l, &r);
-        out[f * nc] = l;
-        if (nc > 1) out[f * nc + 1] = r;
+        out[f * nc] = l + dl;
+        if (nc > 1) out[f * nc + 1] = r + dr;
     }
     for (&streams) |*sv| {
-        if (!sv.playing or sv.data == null) continue;
+        if (!sv.active or sv.data == null) continue;
         const g = m.dbToLinear(sv.volume_db + bus_db[@backingInt(sv.bus)]);
         // Silent players keep decoding so they stay in time.
         var done: usize = 0;
@@ -287,8 +472,121 @@ fn streamCb(buffer: [*c]f32, num_frames: i32, num_channels: i32) callconv(.c) vo
             }
             done += got;
             if (got < want) {
+                if (!sv.loop) {
+                    sv.active = false;
+                    break;
+                }
                 if (c.drmp3_seek_to_pcm_frame(&sv.dec, 0) == 0) break;
             }
         }
     }
 }
+
+const SourceCache = struct {
+    sounds: std.StringHashMapUnmanaged(?*Sound) = .empty,
+    streams: std.StringHashMapUnmanaged(?*StreamData) = .empty,
+};
+var source_cache: SourceCache = .{};
+
+fn cachedSound(path: []const u8) ?*Sound {
+    if (source_cache.sounds.get(path)) |hit| return hit;
+    const found = loadWav(path);
+    if (found == null) std.debug.print("audio: cannot load the sound {s}\n", .{path});
+    source_cache.sounds.put(alloc, alloc.dupe(u8, path) catch return found, found) catch {};
+    return found;
+}
+
+fn cachedStream(path: []const u8) ?*StreamData {
+    if (source_cache.streams.get(path)) |hit| return hit;
+    const found = loadStream(path);
+    if (found == null) std.debug.print("audio: cannot load the stream {s}\n", .{path});
+    source_cache.streams.put(alloc, alloc.dupe(u8, path) catch return found, found) catch {};
+    return found;
+}
+
+/// A sound or a stream that a scene file starts. The file name decides which: `.mp3` streams, `.wav` plays as a
+/// sound. It has no position: the sound is heard the same everywhere.
+///
+/// A game starts and stops it through `playing`: set it to true to play (a sound that ended plays again),
+/// to false to stop. It starts as `play_on_start` (or true, when the game set it before the first tick), and goes false by itself when a sound that does not loop
+/// ends. The system that applies it runs in the `.update` phase of a world that called `install`.
+/// Changing `volume_db` while it plays takes effect on the next tick; `asset`, `loop` and `bus` apply when the voice
+/// starts. Destroying the entity or removing the component stops the voice.
+pub const AudioSource = struct {
+    /// A `.wav` or `.mp3` file below the asset root.
+    asset: []const u8 = "",
+    volume_db: f32 = 0,
+    loop: bool = false,
+    play_on_start: bool = true,
+    bus: Bus = .sfx,
+    /// The control: see above. Not saved.
+    playing: bool = false,
+    started: bool = false,
+    voice: Handle = .none,
+    applied_db: f32 = 0,
+
+    pub const scene_skip = .{ "playing", "started", "voice", "applied_db" };
+    pub const scene_hints = .{
+        .asset = .{ .asset = .sound, .ext = .{ ".wav", ".mp3" } },
+        .volume_db = .{ .min = -80, .max = 12, .step = 0.5 },
+    };
+
+    pub fn deinit(self: *AudioSource) void {
+        stop(self.voice);
+        self.voice = .none;
+    }
+
+    fn startVoice(self: *AudioSource) ?Handle {
+        if (self.asset.len == 0) return null;
+        self.applied_db = self.volume_db;
+        if (std.mem.endsWith(u8, self.asset, ".mp3")) {
+            const data = cachedStream(self.asset) orelse return null;
+            return stream(data, .{ .volume_db = self.volume_db, .loop = self.loop, .bus = self.bus });
+        }
+        const snd = cachedSound(self.asset) orelse return null;
+        return play(snd, .{ .volume_db = self.volume_db, .loop = self.loop, .bus = self.bus });
+    }
+
+    fn tick(self: *AudioSource) void {
+        if (!self.started) {
+            self.started = true;
+            self.playing = self.play_on_start or self.playing;
+        }
+        if (!self.voice.isNone() and !isPlaying(self.voice)) {
+            self.voice = .none;
+            self.playing = false;
+        }
+        if (self.playing and self.voice.isNone()) {
+            self.voice = self.startVoice() orelse blk: {
+                self.playing = false;
+                break :blk .none;
+            };
+        } else if (!self.playing and !self.voice.isNone()) {
+            stop(self.voice);
+            self.voice = .none;
+        } else if (!self.voice.isNone() and self.volume_db != self.applied_db) {
+            self.applied_db = self.volume_db;
+            setVolumeDb(self.voice, self.volume_db);
+        }
+    }
+};
+
+fn sourceSystem(w: *ecs.World) void {
+    var it = w.query(.{*AudioSource}).chunks();
+    while (it.next()) |ch| {
+        for (ch.slice(AudioSource)) |*src| src.tick();
+    }
+}
+
+/// Adds the system that plays `AudioSource` components (`.update`). The game runner does it for a game that
+/// owns no world; a game that makes its own world calls it. Calling it twice adds one system.
+pub fn install(w: *ecs.World) void {
+    if (w.resource(Installed) != null) return;
+    w.insertResource(Installed{});
+    w.addSystem(.update, sourceSystem);
+}
+
+const Installed = struct { marker: u8 = 0 };
+
+/// The components a scene file can hold; `scene.builtin_components` registers them for every game.
+pub const components = .{AudioSource};

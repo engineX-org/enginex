@@ -2540,6 +2540,52 @@ show in the Scene view only, 2D or 3D, depth tested against the scene.
 tested box behind it, the same box with the depth test off and a 2D circle in
 screenshots.
 
+## Audio
+
+`enginex.audio` mixes WAV sounds and MP3 streams on three buses (`music`,
+`ambience`, `sfx`). A call that starts one returns a `Handle`. A game keeps the
+handle and passes it to everything else. Two systems that both stream get two
+voices, and a handle whose voice ended does nothing, even when another sound
+has taken the voice since.
+
+```zig
+const e = @import("enginex");
+const hit = e.audio.loadWav("audio/sfx/hit_0.wav").?;
+_ = e.audio.play(hit, .{ .volume_db = -3, .pitch = 1.05 });
+
+const song = e.audio.loadStream("audio/music/title.mp3").?;
+const music = e.audio.stream(song, .{ .bus = .music }) orelse .none;
+e.audio.fadeOut(music, 2.0);
+```
+
+`stop`, `isPlaying`, `setVolumeDb`, `fadeTo` and `fadeOut` take the handle.
+`play` and `stream` return null when every voice is busy. A mixer without an
+audio device (`--headless`, or `.audio = false`) still starts and ends voices;
+`activeVoices()` and `activeStreams()` report them.
+
+`AudioSource` plays a sound or stream from a scene file. It has no position:
+positional audio is a later item.
+
+```zig
+.AudioSource = .{ .asset = "audio/music/amb_mine.mp3", .loop = true, .bus = .ambience, .play_on_start = false },
+```
+
+| Field | Meaning |
+| --- | --- |
+| `asset` | A `.wav` (a sound) or `.mp3` (a stream) below the asset root. The editor lists such files. |
+| `volume_db` | The voice's volume; a change applies while it plays. |
+| `loop` | Repeat until stopped. A sound that does not loop ends and sets `playing` to false. |
+| `play_on_start` | Whether the entity starts playing on its first tick. |
+| `bus` | `music`, `ambience` or `sfx`. Only `sfx` goes through the reverb and the compressor. |
+
+A game starts or stops a source with its `playing` field, which is not saved:
+`source.playing = true` plays (again), `false` stops. The field works from
+code, from a tween and from the editor alike, and the voice handle stays inside
+the component. Destroying the entity or removing the component stops the voice.
+The game runner installs the system; a game that makes its own world calls
+`audio.install(&world)`. Courier's ambient loops are `AudioSource` components
+on the `outpost` and `mine` prefabs; its music crossfades in code, with handles.
+
 ## Input and gamepads
 
 `src/input.zig` has a generic action map. A game declares its own action
