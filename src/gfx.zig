@@ -1904,8 +1904,8 @@ fn realizeSlots() void {
 
 // ----------------------------------------------------------------------------- outputs
 
-/// Sets the part of the window each output fills (fractions, 1 to 4 outputs). `camera.viewForRender`
-/// calls this every frame; a change recompiles the graph for the new output count.
+/// Sets the part of the window each output fills (fractions, 1 to 4 outputs). A change of the output
+/// count recompiles the graph.
 pub fn setOutputs(viewports: []const Rect) void {
     const h = &(host orelse return);
     if (viewports.len == 0 or viewports.len > pl.max_outputs) return;

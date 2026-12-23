@@ -153,7 +153,6 @@ fn draw(ctx: *e.app.Ctx, alpha: f32) void {
         camera.snap(&world);
         s.world_changed = false;
     }
-    _ = camera.viewForRender(&world, alpha);
 
     const cv = gfx.layer("world");
     cv.rect(m.Rect.r(0, 0, s.w, s.h), m.Color.hex("0b0f1a"));

@@ -400,9 +400,7 @@ fn drawHud(cv: *gfx.Canvas) void {
 
 fn renderGame(alpha: f32) void {
     frames += 1;
-    if (opt_sdfgi_moving_light or opt_sdfgi_teleport) sdfgiBenchStep();
-    const view = c3.viewForRender(&sim.world, alpha);
-    r3d.beginFrame(&sim.world, view, alpha);
+    const view = c3.viewAt(&sim.world, alpha);
     if (opt_debug_draw and !in_editor) debugShapes(&sim.world);
     if (frames == 1) first_frame_stats = r3d.render.stats;
     if (prof.enabled) {
@@ -488,6 +486,7 @@ fn renderGame(alpha: f32) void {
         }
         if (shot_frame_at != 0 and frames == shot_frame_at + 8) e.app.requestQuit(0);
     }
+    if (opt_sdfgi_moving_light or opt_sdfgi_teleport) sdfgiBenchStep();
 }
 
 var shot_frame_at: u32 = 0;
@@ -1118,7 +1117,7 @@ fn selfCheck() void {
         const a = r3d.assets.get(mr.rt.asset);
         if (!std.mem.eql(u8, hero_anim.currentName(&a.model), "Run-loop")) fail("running did not switch the clip: '{s}'", .{hero_anim.currentName(&a.model)});
         const view = c3.current(&sim.world);
-        r3d.beginFrame(&sim.world, view, 1);
+        r3d.render.beginFrame(&sim.world, view, 1);
         const s = r3d.render.stats;
         if (s.visible < 10) fail("only {d} entities visible", .{s.visible});
         if (s.lights < 15) fail("only {d} lights in view", .{s.lights});

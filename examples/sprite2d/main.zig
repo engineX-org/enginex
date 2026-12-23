@@ -1,5 +1,5 @@
 //! sprite2d: the built-in 2D drawing of the engine (`enginex.sprite2d`). Every scene is a scene file of
-//! `Sprite2D` and light entities that `sprite2d.draw` puts on the screen, with no drawing code in this
+//! `Sprite2D` and light entities that the engine puts on the screen, with no drawing code in this
 //! game. It is also their rendered check.
 //!
 //!   zig build sprite2d -- [--scene=lit|lit_flat|regions|regions_lit|order|shadow|anim|anim_lit]
@@ -59,7 +59,7 @@ const Game = struct {
         }
     }
 
-    pub fn render(g: *Game, ctx: *e.app.Ctx, alpha: f32) void {
+    pub fn render(g: *Game, ctx: *e.app.Ctx, _: f32) void {
         defer frame += 1;
         if (g.flags.check) {
             if (check.drive(frame)) |code| {
@@ -73,7 +73,7 @@ const Game = struct {
                 if (frame == 18) ctx.quit(0);
             }
         }
-        scenes.record(alpha);
+        scenes.record();
     }
 };
 

@@ -8,9 +8,10 @@
 //!         .lit = "lit", .normal = "normal" } } },
 //!
 //! The game puts its lights and occluders into the frame, either by calling `gfx.lights.append` and
-//! `addOccluder` itself or from components with `gather`:
+//! `addOccluder` itself or from components, by installing the module on the world (`sprite2d.install`
+//! and `skel2d.install` do it):
 //!
-//!     lights2d.gather(&world, alpha);            // once per frame, before gfx.endFrame
+//!     lights2d.install(&world);                  // a render hook gathers the components every frame
 //!
 //! How it draws, in two steps. First a shadow map per shadow casting light: a 2048 x 32 `r32f` image,
 //! one row per light, one column per ray (an angle for a point light, a step across the view for a
@@ -165,9 +166,14 @@ pub fn addOccluder(points: []const Vec2, closed: bool, light_mask: u32) void {
     if (closed and points.len > 2) gfx.occluder_segments.append(alloc, .{ .a = points[points.len - 1], .b = points[0], .mask = light_mask }) catch return;
 }
 
-/// Adds the lights and occluders of the world to this frame's `gfx.lights` and occluder segments, and
-/// sets the canvas modulate. Call it once per frame while recording, with the render alpha.
-pub fn gather(w: *ecs.World, alpha: f32) void {
+/// Registers the render hook that adds the lights and occluders of the world to the frame's `gfx.lights`
+/// and occluder segments and sets the canvas modulate. It runs before the hooks that draw lit things,
+/// so call it before them (`sprite2d.install` and `skel2d.install` call it). Calling it again does nothing.
+pub fn install(w: *ecs.World) void {
+    w.addRenderHook(gather);
+}
+
+fn gather(w: *ecs.World, alpha: f32) void {
     const G = transform.GlobalTransform2D;
     const P = transform.PrevTransform2D;
     {

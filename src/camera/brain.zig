@@ -42,8 +42,7 @@ pub const Output = struct {
     /// The part of the window this output fills, as a fraction of it (0..1). The renderer of a
     /// split-screen game draws the world once per output into this rectangle.
     viewport: Rect = Rect.r(0, 0, 1, 1),
-    /// The size in logical pixels of the view this output draws. `viewForRender` keeps it in sync
-    /// with the canvas; cameras use it to confine the view.
+    /// The size in logical pixels of the view this output draws; cameras use it to confine the view.
     view_size: Vec2 = Vec2.v(1280, 720),
     /// The camera shown now (null before the first tick, and when no camera is enabled).
     live: Entity = Entity.null_entity,

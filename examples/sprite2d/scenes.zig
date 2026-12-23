@@ -45,6 +45,7 @@ pub fn setup(s: Scene) void {
     l.world = ecs.World.init(gpa, .{ .threads = 0 }) catch @panic("oom");
     l.prefabs = scene.Prefabs.init(gpa, reg(), sheet_source.source());
     e.anim.install(&l.world, .{ .registry = reg(), .source = sheet_source.source() });
+    e.sprite2d.install(&l.world);
     var diag: scene.Diag = .{};
     l.result = scene.loadBytes(&l.world, &l.prefabs, @tagName(s), text(s), .{ .diag = &diag }) catch {
         std.debug.print("sprite2d: {s}\n", .{diag.message()});
@@ -79,7 +80,6 @@ pub fn spriteOf(id: u32) ?e.sprite2d.Sprite {
     return sp.*;
 }
 
-pub fn record(alpha: f32) void {
+pub fn record() void {
     gfx.setView(m.v2(0, 0), 1);
-    if (current) |l| e.sprite2d.draw(&l.world, alpha);
 }

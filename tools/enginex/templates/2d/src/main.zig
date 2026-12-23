@@ -31,6 +31,7 @@ pub const Game = struct {
         e.transform.install(ctx.world);
         ctx.world.addSystem(.pre_update, e.transform.savePrev);
         e.camera.install(ctx.world, .{});
+        e.sprite2d.install(ctx.world);
     }
 
     pub fn init(g: *Game, ctx: *e.app.Ctx) !void {

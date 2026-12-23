@@ -40,12 +40,11 @@ const Env = struct {
     }
 };
 
-fn newWorld() !ecs.World {
-    var w = try ecs.World.init(std.testing.allocator, .{ .threads = 0 });
-    tr.install3D(&w);
-    camera3d.install(&w);
-    render.install(&w);
-    return w;
+fn newWorld(w: *ecs.World) !void {
+    w.* = try ecs.World.init(std.testing.allocator, .{ .threads = 0 });
+    tr.install3D(w);
+    camera3d.install(w);
+    render.install(w);
 }
 
 fn spawn(w: *ecs.World, mesh: []const u8, libraries: []const []const u8, clip: []const u8) ecs.Entity {
@@ -84,7 +83,8 @@ test "r3d: a clip of a library file gives the palettes of the same clip in the m
     var env = Env.begin();
     defer env.end();
     for ([_][]const u8{ "Walk-loop", "Wave" }) |clip| {
-        var w = try newWorld();
+        var w: ecs.World = undefined;
+        try newWorld(&w);
         defer w.deinit();
         const shared = spawn(&w, "lib_mesh.glb", &lib, clip);
         const own = spawn(&w, "lib_inline.glb", &.{}, clip);
@@ -110,7 +110,8 @@ fn restPose(p: []const Rows) bool {
 test "r3d: a channel of a joint the skeleton lacks is dropped with one warning, the rest of the clip plays and the joint stays at rest" {
     var env = Env.begin();
     defer env.end();
-    var w = try newWorld();
+    var w: ecs.World = undefined;
+    try newWorld(&w);
     defer w.deinit();
     const prop = spawn(&w, "lib_mesh_b.glb", &.{"lib_clips_prop.glb"}, "Walk-loop");
     const plain = spawn(&w, "lib_mesh_b.glb", &lib, "Walk-loop");
@@ -146,7 +147,8 @@ test "r3d: a channel of a joint the skeleton lacks is dropped with one warning, 
 test "r3d: a library for another rig is refused, says why, and the model keeps its own clips" {
     var env = Env.begin();
     defer env.end();
-    var w = try newWorld();
+    var w: ecs.World = undefined;
+    try newWorld(&w);
     defer w.deinit();
     const other = spawn(&w, "lib_mesh.glb", &.{"lib_other_rig.glb"}, "Walk-loop");
     for (0..3) |_| w.update(dt);
@@ -165,7 +167,8 @@ test "r3d: a library for another rig is refused, says why, and the model keeps i
 test "r3d: two meshes with the same rig in different files share one baked clip" {
     var env = Env.begin();
     defer env.end();
-    var w = try newWorld();
+    var w: ecs.World = undefined;
+    try newWorld(&w);
     defer w.deinit();
     const a = spawn(&w, "lib_mesh.glb", &lib, "Walk-loop");
     const b = spawn(&w, "lib_mesh_b.glb", &lib, "Walk-loop");
@@ -193,7 +196,8 @@ test "r3d: two meshes with the same rig in different files share one baked clip"
 test "r3d: the model's own clips win a name, then the libraries in list order, and the first clash says so once" {
     var env = Env.begin();
     defer env.end();
-    var w = try newWorld();
+    var w: ecs.World = undefined;
+    try newWorld(&w);
     defer w.deinit();
     const own = spawn(&w, "lib_mesh.glb", &lib, "Sway");
     const again = spawn(&w, "lib_mesh.glb", &lib, "Sway");
@@ -219,7 +223,8 @@ test "r3d: the model's own clips win a name, then the libraries in list order, a
 test "r3d: a weights channel of a library clip moves the targets of a mesh that has the same ones, and is dropped for another" {
     var env = Env.begin();
     defer env.end();
-    var w = try newWorld();
+    var w: ecs.World = undefined;
+    try newWorld(&w);
     defer w.deinit();
     const own = spawn(&w, "morph_skinned.glb", &.{}, "Curl");
     const unnamed = spawn(&w, "lib_morph_mesh.glb", &.{"morph_skinned.glb"}, "Curl");
@@ -276,7 +281,8 @@ test "r3d: a library file that changes is baked again for the entities that play
     defer fileio.asset_io = saved;
     gfx.hot_reload = true;
 
-    var w = try newWorld();
+    var w: ecs.World = undefined;
+    try newWorld(&w);
     defer w.deinit();
     const e = spawn(&w, "mesh.glb", &.{"lib.glb"}, "Sway");
     const wide = spawn(&w, "lib_mesh_b.glb", &lib, "Sway");
@@ -317,7 +323,8 @@ test "r3d: an untouched library file is not read again, whatever the number of t
     defer fileio.asset_io = saved;
     gfx.hot_reload = true;
 
-    var w = try newWorld();
+    var w: ecs.World = undefined;
+    try newWorld(&w);
     defer w.deinit();
     const e = spawn(&w, "mesh.glb", &.{"lib.glb"}, "Sway");
     for (0..5) |_| w.update(dt);

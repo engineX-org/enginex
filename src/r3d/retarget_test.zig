@@ -55,13 +55,12 @@ const Env = struct {
     }
 };
 
-fn newWorld(workers: u32) !ecs.World {
-    var w = try ecs.World.init(std.testing.allocator, .{ .threads = workers });
-    tr.install3D(&w);
-    camera3d.install(&w);
-    render.install(&w);
-    ik.install(&w, L.mask(&.{.world}));
-    return w;
+fn newWorld(w: *ecs.World, workers: u32) !void {
+    w.* = try ecs.World.init(std.testing.allocator, .{ .threads = workers });
+    tr.install3D(w);
+    camera3d.install(w);
+    render.install(w);
+    ik.install(w, L.mask(&.{.world}));
 }
 
 fn spawn(w: *ecs.World, mesh: []const u8, libraries: []const []const u8, clip: []const u8, pos: Vec3) Entity {
@@ -325,7 +324,8 @@ test "retarget: a walk and clips with large arm motion play on the MakeHuman rig
     const b = try Rigged.load("human.glb");
     defer b.deinit();
     for ([_][]const u8{ "Walk_Loop", "Spell_Simple_Shoot", "Punch_Jab" }) |clip| {
-        var w = try newWorld(0);
+        var w: ecs.World = undefined;
+        try newWorld(&w, 0);
         defer w.deinit();
         defer anim_lod.deinit();
         const ea = spawn(&w, "character.glb", &ual, clip, .{});
@@ -353,7 +353,8 @@ test "retarget: the arms of the A-pose rig stay out of the body when the clip co
     const rest_a = @abs(a.pos(.hand_l).x - a.pos(.hips).x) / a.height();
     const rest_b = @abs(b.pos(.hand_l).x - b.pos(.hips).x) / b.height();
     try std.testing.expect(rest_a > 0.8 and rest_b < 0.7);
-    var w = try newWorld(0);
+    var w: ecs.World = undefined;
+    try newWorld(&w, 0);
     defer w.deinit();
     defer anim_lod.deinit();
     const ea = spawn(&w, "character.glb", &ual, "Walk_Loop", .{});
@@ -555,7 +556,8 @@ fn armRig(target: Entity) ik.IkRig {
 const Crowd = struct { pals: [4][]u8, shared: u32, hand: Vec3, attached: Vec3 };
 
 fn runCrowd(workers: u32, reach: ?Vec3) !Crowd {
-    var w = try newWorld(workers);
+    var w: ecs.World = undefined;
+    try newWorld(&w, workers);
     defer w.deinit();
     defer anim_lod.deinit();
     _ = w.spawn(.{ tr.Transform3D{ .pos = .{ .z = -0.5 } }, comps.Camera3D{ .fov_deg = 55, .far = 200 } });
@@ -633,7 +635,8 @@ test "retarget: the Inspector notes name the roles and the bone map entries that
     try Temp.put("human.bonemap", ".{}");
     fileio.setAssetRoot(Temp.dir);
     clip_library.deinit();
-    var w = try newWorld(0);
+    var w: ecs.World = undefined;
+    try newWorld(&w, 0);
     defer w.deinit();
     defer anim_lod.deinit();
     const e = spawn(&w, "human.glb", &ual, "Walk_Loop", .{});

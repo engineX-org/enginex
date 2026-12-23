@@ -58,15 +58,14 @@ fn walkSystem(w: *ecs.World) void {
     w.query(.{ *tr.Transform3D, *const Walker }).each(walkFn);
 }
 
-fn newWorld(workers: u32, physics: bool) !ecs.World {
-    var w = try ecs.World.init(std.testing.allocator, .{ .threads = workers });
-    if (physics) p3.install(&w, .{ .layers = L.Matrix.none() });
-    tr.install3D(&w);
-    camera3d.install(&w);
-    render.install(&w);
-    ik.install(&w, L.mask(&.{.world}));
+fn newWorld(w: *ecs.World, workers: u32, physics: bool) !void {
+    w.* = try ecs.World.init(std.testing.allocator, .{ .threads = workers });
+    if (physics) p3.install(w, .{ .layers = L.Matrix.none() });
+    tr.install3D(w);
+    camera3d.install(w);
+    render.install(w);
+    ik.install(w, L.mask(&.{.world}));
     w.addSystem(.update, walkSystem);
-    return w;
 }
 
 fn ground(w: *ecs.World, x: f32, y: f32, z: f32, hx: f32, hy: f32, hz: f32, rot: Quat) void {
@@ -155,7 +154,8 @@ fn armRig(target: Entity) ik.IkRig {
 test "ik: an arm reaches an entity that moves, an attachment on its hand follows the result, and the logic pose stays the clip's" {
     var env = Env.begin();
     defer env.end();
-    var w = try newWorld(0, false);
+    var w: ecs.World = undefined;
+    try newWorld(&w, 0, false);
     defer w.deinit();
     defer anim_lod.deinit();
     const probe = spawnChar(&w, .{ .x = 5 }, Quat.identity, "Idle_Loop", null);
@@ -186,7 +186,8 @@ test "ik: an arm reaches an entity that moves, an attachment on its hand follows
 test "ik: a target out of reach leaves the arm at full extension and the Inspector says what is wrong with a bad name" {
     var env = Env.begin();
     defer env.end();
-    var w = try newWorld(0, false);
+    var w: ecs.World = undefined;
+    try newWorld(&w, 0, false);
     defer w.deinit();
     defer anim_lod.deinit();
     const far = w.spawn(.{ tr.Transform3D{ .pos = .{ .x = 0.3, .y = 1.2, .z = 5 } }, tr.PrevTransform3D{} });
@@ -237,7 +238,8 @@ test "ik: weight 0 leaves the palette bit-equal to no IK, and ramping the weight
     for ([_]bool{ true, false }) |lod| {
         anim_lod.defaults = if (lod) .{} else anim_lod.off;
         defer anim_lod.defaults = .{};
-        var w = try newWorld(0, false);
+        var w: ecs.World = undefined;
+        try newWorld(&w, 0, false);
         defer w.deinit();
         defer anim_lod.deinit();
         const reach_probe = spawnChar(&w, .{ .x = 9 }, Quat.identity, "Walk_Loop", null);
@@ -289,7 +291,8 @@ test "ik: weight 0 leaves the palette bit-equal to no IK, and ramping the weight
 const Run = struct { hash: u64 = 0, worst_ik: f32 = 0, worst_plain: f32 = 0, hips_min: f32 = 0 };
 
 fn slopeRun(workers: u32, deg: f32, with_ik: bool) !Run {
-    var w = try newWorld(workers, true);
+    var w: ecs.World = undefined;
+    try newWorld(&w, workers, true);
     defer w.deinit();
     defer anim_lod.deinit();
     floor(&w);
@@ -335,7 +338,8 @@ test "ik: feet stay on a slope while the character walks up it, the same for 0 a
 test "ik: the hips drop by what the lower foot needs on a ledge and both feet stand on their own ground" {
     var env = Env.begin();
     defer env.end();
-    var w = try newWorld(0, true);
+    var w: ecs.World = undefined;
+    try newWorld(&w, 0, true);
     defer w.deinit();
     defer anim_lod.deinit();
     ground(&w, -3, -0.5, 0, 3, 0.5, 20, Quat.identity);
@@ -360,7 +364,8 @@ test "ik: the hips drop by what the lower foot needs on a ledge and both feet st
 test "ik: an entity with IK never shares a pose with one without, and two with the same plan do" {
     var env = Env.begin();
     defer env.end();
-    var w = try newWorld(0, false);
+    var w: ecs.World = undefined;
+    try newWorld(&w, 0, false);
     defer w.deinit();
     defer anim_lod.deinit();
     const probe = spawnChar(&w, .{ .x = 20 }, Quat.identity, "Idle_Loop", null);
@@ -381,7 +386,8 @@ test "ik: an entity with IK never shares a pose with one without, and two with t
 test "ik: a far entity skips IK at its low level of detail and shows the pose of one without" {
     var env = Env.begin();
     defer env.end();
-    var w = try newWorld(0, false);
+    var w: ecs.World = undefined;
+    try newWorld(&w, 0, false);
     defer w.deinit();
     defer anim_lod.deinit();
     _ = w.spawn(.{ tr.Transform3D{}, comps.Camera3D{ .fov_deg = 55, .far = 200 } });
@@ -402,7 +408,8 @@ test "ik: a far entity skips IK at its low level of detail and shows the pose of
 test "ik: an entity that was hidden gets its IK pose in the frame that draws it again" {
     var env = Env.begin();
     defer env.end();
-    var w = try newWorld(0, false);
+    var w: ecs.World = undefined;
+    try newWorld(&w, 0, false);
     defer w.deinit();
     defer anim_lod.deinit();
     const probe = spawnChar(&w, .{ .x = 20, .z = -4 }, Quat.identity, "Idle_Loop", null);
@@ -450,7 +457,8 @@ fn localTurn(w: *ecs.World, a: Entity, b: Entity, name: []const u8) f32 {
 test "ik: look-at and chain constraints on a character keep every joint inside its limits" {
     var env = Env.begin();
     defer env.end();
-    var w = try newWorld(0, false);
+    var w: ecs.World = undefined;
+    try newWorld(&w, 0, false);
     defer w.deinit();
     defer anim_lod.deinit();
     const gaze = w.spawn(.{ tr.Transform3D{ .pos = .{ .x = 1.5, .y = 1.7, .z = 2 } }, tr.PrevTransform3D{} });
@@ -481,7 +489,8 @@ test "ik: look-at and chain constraints on a character keep every joint inside i
 test "ik: probe gives a constraint's chain, target, pole and foot ray in world space and leaves the rig as it was" {
     var env = Env.begin();
     defer env.end();
-    var w = try newWorld(0, true);
+    var w: ecs.World = undefined;
+    try newWorld(&w, 0, true);
     defer w.deinit();
     defer anim_lod.deinit();
     floor(&w);

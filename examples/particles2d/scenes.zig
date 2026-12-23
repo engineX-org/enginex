@@ -380,7 +380,7 @@ fn spawnBench() void {
 }
 
 /// Records the frame.
-pub fn record(alpha: f32, eye: Vec2) void {
+pub fn record(eye: Vec2) void {
     gfx.setView(eye, 1);
     const w = gfx.layer("world");
     w.lit = current == .lit;
@@ -396,7 +396,6 @@ pub fn record(alpha: f32, eye: Vec2) void {
         w.rect(blend_rect, Color.rgb(0, 1, 0));
     }
     w.z = 0;
-    p2d.draw(&world, w, alpha);
     w.lit = false;
     if (current == .lit) {
         gfx.lights.append(alloc, .{

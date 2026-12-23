@@ -1,0 +1,51 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .components = .{
+                .CanvasModulate = .{ .color = "404040" },
+            },
+        },
+        .{
+            .id = 2,
+            .name = "lamp",
+            .components = .{
+                .Transform2D = .{ .pos = .{ -260, -60 } },
+                .PointLight2D = .{ .energy = 1.2, .range = 900, .height = 140 },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "hero",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 0, 40 }, .scale = .{ 3, 3 } },
+                .Skeleton2D = .{ .rig = "rig/hero.skel2d", .clips = "rig/hero.clips2d", .art = "art/hero.png", .normal_art = "art/hero_n.png" },
+                .AnimGraph = .{ .asset = "rig/hero.animgraph" },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "crate",
+            .components = .{
+                .Transform2D = .{ .pos = .{ -450, 250 }, .scale = .{ 2, 2 } },
+                .Sprite2D = .{ .texture = "art/plate.png", .modulate = "ff8040", .lit = false },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "sparks",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 450, 250 } },
+                .GpuParticles2D = .{
+                    .amount = 1,
+                    .lifetime = 600,
+                    .square = true,
+                    .size = .{ 80, 80 },
+                    .modulate = "30e060",
+                    .process = .{ .gravity = .{ 0, 0, 0 } },
+                },
+            },
+        },
+    },
+}

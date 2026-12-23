@@ -52,7 +52,7 @@ fn spawnActor(sim: *Sim, pos: Vec3, pin: bool) Actor {
 }
 
 fn frame(sim: *Sim, alpha: f32) void {
-    r3d.beginFrame(&sim.world, r3d.camera3d.current(&sim.world), alpha);
+    r3d.render.beginFrame(&sim.world, r3d.camera3d.current(&sim.world), alpha);
 }
 
 fn skinPoint(sim: *Sim, a: Actor, alpha: f32) Vec3 {

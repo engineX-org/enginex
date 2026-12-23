@@ -76,6 +76,7 @@ var mover_wall: ecs.Entity = undefined;
 
 pub fn init() !void {
     world = try ecs.World.init(e.fileio.alloc, .{ .threads = 0 });
+    l2d.install(&world);
     var diffuse: [tex_size * tex_size * 4]u8 = undefined;
     var normal: [tex_size * tex_size * 4]u8 = undefined;
     var sq: [tex_size * tex_size * 4]u8 = undefined;
@@ -182,7 +183,7 @@ fn rng(state: *u32) f32 {
 }
 
 /// Records the frame: floor, sprites and the lights and occluders of the scene.
-pub fn record(alpha: f32, frame: u32) void {
+pub fn record(frame: u32) void {
     gfx.setView(v2(0, 0), 1);
     const w = gfx.layer("world");
     const n = gfx.layer("normals");
@@ -204,11 +205,7 @@ pub fn record(alpha: f32, frame: u32) void {
         else => {},
     }
     w.lit = false;
-    if (current == .bench) {
-        recordBench(frame);
-    } else {
-        l2d.gather(&world, alpha);
-    }
+    if (current == .bench) recordBench(frame);
 }
 
 fn recordBench(frame: u32) void {

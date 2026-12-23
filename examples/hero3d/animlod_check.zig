@@ -248,7 +248,7 @@ fn popSeries(gpa: std.mem.Allocator, st: lodm.Settings, budget_crowd: u32) !Pop 
 }
 
 fn frameAndTick(sim: *Sim) void {
-    r3d.beginFrame(&sim.world, r3d.camera3d.current(&sim.world), 1);
+    r3d.render.beginFrame(&sim.world, r3d.camera3d.current(&sim.world), 1);
     sim.tick(dt);
 }
 
@@ -278,7 +278,7 @@ fn hiddenRun(gpa: std.mem.Allocator, features: bool, wall_at_start: bool) !struc
     out.occlusion_culled = r3d.render.stats.occlusion_culled;
     sim.world.get(tr.Transform3D, wall).?.pos = Vec3.v(wall_pos.x + 500, 0, wall_pos.z);
     sim.world.update(0);
-    r3d.beginFrame(&sim.world, r3d.camera3d.current(&sim.world), 1);
+    r3d.render.beginFrame(&sim.world, r3d.camera3d.current(&sim.world), 1);
     out.caught_up = lodm.stats.caught_up;
     const ps = palState(sim);
     out.palettes = ps.with_palette;
@@ -506,7 +506,7 @@ fn twoViews(gpa: std.mem.Allocator, f: *Failure) !void {
     var stale_ticks: u32 = 0;
     var caught: u32 = 0;
     for (0..30) |_| {
-        r3d.beginFrame(&sim.world, view, 1);
+        r3d.render.beginFrame(&sim.world, view, 1);
         r3d.render.prepareView(1, view2);
         caught += lodm.stats.caught_up;
         r3d.render.prepareView(0, null);
@@ -609,7 +609,7 @@ fn skinnedLod(gpa: std.mem.Allocator, f: *Failure) !void {
     for ([_]f32{ 3, 150 }, 0..) |d, k| {
         sim.world.get(tr.Transform3D, ent).?.pos = Vec3.v(view.pos.x + fwd.x * d, 0, view.pos.z + fwd.z * d);
         sim.tick(dt);
-        for (0..3) |_| r3d.beginFrame(&sim.world, view, 1);
+        for (0..3) |_| r3d.render.beginFrame(&sim.world, view, 1);
         tris[k] = r3d.render.stats.triangles;
     }
     std.debug.print("hero3d: animlod skinned lod: {d} levels, the hero's frame has {d} triangles at 3 m and {d} at 150 m\n", .{ md.lod_levels, tris[0], tris[1] });

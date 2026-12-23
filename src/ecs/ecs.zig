@@ -20,6 +20,8 @@ const world_mod = @import("world.zig");
 pub const World = world_mod.World;
 pub const WorldConfig = world_mod.Config;
 pub const defaultWorkers = world_mod.defaultWorkers;
+pub const RenderHook = world_mod.RenderHook;
+pub const runRenderHooks = world_mod.runRenderHooks;
 
 const query_mod = @import("query.zig");
 pub const Query = query_mod.Query;

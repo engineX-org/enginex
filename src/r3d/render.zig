@@ -316,8 +316,10 @@ var dropped_instances: bool = false;
 // ------------------------------------------------------------------------------ systems
 
 /// Registers the systems of the 3D renderer: asset resolution (`.pre_update`) and the animators
-/// (`.update`). Call after `transform.install3D`.
+/// (`.update`), and the render hook that builds the frame from the 3D camera's view (`camera3d.install`
+/// gives the world its camera; without one the frame is built from the origin). Call after `transform.install3D`.
 pub fn install(w: *ecs.World) void {
+    w.addRenderHook(frameHook);
     assets.pool = w.pool;
     w.addSystem(.pre_update, resolveSystem);
     attach.install(w);
@@ -908,8 +910,14 @@ var game_world: ?*ecs.World = null;
 var game_view: cam3d.View3D = .{};
 var game_alpha: f32 = 1;
 
-/// Builds everything the passes of this frame draw. Call once per frame from the render callback,
-/// after the camera brain has the view (`camera3d.viewForRender`).
+fn frameHook(w: *ecs.World, alpha: f32) void {
+    if (w.resource(cam3d.CameraBrain3D) == null) return beginFrame(w, .{}, alpha);
+    if (!cam3d.brain(w).valid) cam3d.snap(w);
+    beginFrame(w, cam3d.viewAt(w, alpha), alpha);
+}
+
+/// Builds everything the passes of this frame draw from `view`. The render hook of `install` does it once per
+/// frame; a check that builds a frame outside the app loop calls it itself.
 pub fn beginFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32) void {
     game_world = w;
     game_view = view;
@@ -3185,19 +3193,19 @@ test "r3d: sort keys group by material, skinning, asset, mesh and primitive" {
     try std.testing.expect(b < d);
 }
 
-fn testWorld() !ecs.World {
-    var w = try ecs.World.init(std.testing.allocator, .{ .threads = 2 });
-    tr.install3D(&w);
-    cam3d.install(&w);
-    install(&w);
-    return w;
+fn testWorld(w: *ecs.World) !void {
+    w.* = try ecs.World.init(std.testing.allocator, .{ .threads = 2 });
+    tr.install3D(w);
+    cam3d.install(w);
+    install(w);
 }
 
 test "r3d: extraction culls, sorts front to back and groups equal meshes into one instanced draw" {
     const was_headless = gfx.headless;
     gfx.headless = true;
     defer gfx.headless = was_headless;
-    var w = try testWorld();
+    var w: ecs.World = undefined;
+    try testWorld(&w);
     defer w.deinit();
     defer assets.unloadAll();
     // Camera at the origin looking down -z.
@@ -3246,7 +3254,8 @@ test "r3d: a draw distance leaves far meshes out and fades the ones in the margi
     const was_headless = gfx.headless;
     gfx.headless = true;
     defer gfx.headless = was_headless;
-    var w = try testWorld();
+    var w: ecs.World = undefined;
+    try testWorld(&w);
     defer w.deinit();
     defer assets.unloadAll();
     _ = w.spawn(.{ tr.Transform3D{}, comps.Camera3D{ .far = 200 } });
@@ -3296,7 +3305,8 @@ test "r3d: occlusion culling leaves out what a wall hides and nothing else, and 
     gfx.headless = true;
     defer gfx.headless = was_headless;
     defer settings.occlusion_culling = false;
-    var w = try testWorld();
+    var w: ecs.World = undefined;
+    try testWorld(&w);
     defer w.deinit();
     defer assets.unloadAll();
     _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(0, 2, 0) }, comps.Camera3D{ .far = 200 } });
@@ -3337,7 +3347,8 @@ test "r3d: a one-sided surface occludes from its front only" {
     defer gfx.headless = was_headless;
     defer settings.occlusion_culling = false;
     settings.occlusion_culling = true;
-    var w = try testWorld();
+    var w: ecs.World = undefined;
+    try testWorld(&w);
     defer w.deinit();
     defer assets.unloadAll();
     // Looking forward from below a ground at a cube above it: the ground is not drawn from there, so it hides nothing.
@@ -3357,7 +3368,8 @@ test "r3d: a one-sided ground hides a cube below it from above" {
     defer gfx.headless = was_headless;
     defer settings.occlusion_culling = false;
     settings.occlusion_culling = true;
-    var w = try testWorld();
+    var w: ecs.World = undefined;
+    try testWorld(&w);
     defer w.deinit();
     defer assets.unloadAll();
     _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(0, 3, 0), .rot = Quat.fromEuler(-0.3, 0, 0) }, comps.Camera3D{ .far = 200 } });
@@ -3402,7 +3414,8 @@ test "r3d: occlusion culling never leaves out a box that has a point in view, at
     gfx.setHeadlessSize(1600, 900);
     defer gfx.setHeadlessSize(1280, 720);
     settings.occlusion_culling = true;
-    var w = try testWorld();
+    var w: ecs.World = undefined;
+    try testWorld(&w);
     defer w.deinit();
     defer assets.unloadAll();
     const camera = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(0, 2.5, 16) }, comps.Camera3D{ .far = 200 } });
@@ -3486,7 +3499,8 @@ test "r3d: a margin without a fade keeps a mesh from flickering at its limit, an
     const was_headless = gfx.headless;
     gfx.headless = true;
     defer gfx.headless = was_headless;
-    var w = try testWorld();
+    var w: ecs.World = undefined;
+    try testWorld(&w);
     defer w.deinit();
     defer assets.unloadAll();
     _ = w.spawn(.{ tr.Transform3D{}, comps.Camera3D{ .far = 200 } });
@@ -3533,7 +3547,8 @@ test "r3d: a frame built before the first tick draws everything that exists, fro
     const was_headless = gfx.headless;
     gfx.headless = true;
     defer gfx.headless = was_headless;
-    var w = try testWorld();
+    var w: ecs.World = undefined;
+    try testWorld(&w);
     defer w.deinit();
     defer assets.unloadAll();
     const hero = w.spawn(.{tr.Transform3D{ .pos = Vec3.v(0, 0, -20) }});
@@ -3541,7 +3556,8 @@ test "r3d: a frame built before the first tick draws everything that exists, fro
     // Spawned after install and never ticked: no GlobalTransform3D, no model resolved yet.
     for (0..20) |i| _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(@as(f32, @floatFromInt(i)) - 10, 0, -20) }, MeshRenderer{ .mesh = "builtin:cube" } });
     // The render callback runs before any tick, as the first frames of a window do.
-    const view = cam3d.viewForRender(&w, 0.5);
+    cam3d.snap(&w);
+    const view = cam3d.viewAt(&w, 0.5);
     try std.testing.expect(view.pos.z > -20 and view.pos.z < -10);
     beginFrame(&w, view, 0.5);
     try std.testing.expectEqual(@as(u32, 20), stats.entities);
@@ -3552,7 +3568,8 @@ test "r3d: point shadows go to the nearest shadowed lights, at most the budget, 
     const was_headless = gfx.headless;
     gfx.headless = true;
     defer gfx.headless = was_headless;
-    var w = try testWorld();
+    var w: ecs.World = undefined;
+    try testWorld(&w);
     defer w.deinit();
     defer assets.unloadAll();
     _ = w.spawn(.{ tr.Transform3D{}, comps.Camera3D{ .far = 100 } });

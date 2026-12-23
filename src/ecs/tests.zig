@@ -718,3 +718,42 @@ test "ecs: a world takes the default worker count unless the game sets one" {
     defer fixed.deinit();
     try std.testing.expectEqual(@as(u32, 2), fixed.workerCount());
 }
+
+var hook_log: [8]u8 = undefined;
+var hook_n: usize = 0;
+var hook_alpha: f32 = -1;
+
+fn hookA(_: *World, alpha: f32) void {
+    hook_log[hook_n] = 'a';
+    hook_n += 1;
+    hook_alpha = alpha;
+}
+
+fn hookB(_: *World, _: f32) void {
+    hook_log[hook_n] = 'b';
+    hook_n += 1;
+}
+
+test "ecs: render hooks run once each, in registration order, with the alpha, and stop with their world" {
+    hook_n = 0;
+    var w = try newWorld(0);
+    w.addRenderHook(hookB);
+    w.addRenderHook(hookA);
+    w.addRenderHook(hookB);
+    ecs.runRenderHooks(0.25);
+    try std.testing.expectEqualStrings("ba", hook_log[0..hook_n]);
+    try std.testing.expectEqual(@as(f32, 0.25), hook_alpha);
+    w.deinit();
+    ecs.runRenderHooks(1);
+    try std.testing.expectEqual(@as(usize, 2), hook_n);
+}
+
+test "ecs: a world that has render hooks reports being moved" {
+    var w = try newWorld(0);
+    w.addRenderHook(hookB);
+    try w.checkRenderHooksAddress();
+    const copy = w;
+    try std.testing.expectError(error.WorldMoved, copy.checkRenderHooksAddress());
+    try w.checkRenderHooksAddress();
+    w.deinit();
+}

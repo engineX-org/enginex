@@ -19,10 +19,8 @@ const expectApprox = std.testing.expectApproxEqAbs;
 
 const dt: f32 = 1.0 / 60.0;
 
-fn newWorld() !World {
-    var w = try World.init(alloc, .{ .threads = 0 });
-    camera.install(&w, .{ .view_size = v2(1280, 720) });
-    return w;
+fn installCamera(w: *World) void {
+    camera.install(w, .{ .view_size = v2(1280, 720) });
 }
 
 fn tick(w: *World, n: usize) void {
@@ -42,7 +40,8 @@ fn posOf(w: *World, e: Entity) Vec2 {
 }
 
 test "ecs: camera follow with lerp damping matches the hand-written smoothing and converges" {
-    var w = try newWorld();
+    var w = try World.init(alloc, .{ .threads = 0 });
+    installCamera(&w);
     defer w.deinit();
     const t = target(&w, 100, 50);
     const cam = w.spawn(.{ Transform2D{}, camera.Camera2D{}, camera.Follow{ .target = t, .damping = .{ .lerp_per_second = 6 } } });
@@ -56,9 +55,11 @@ test "ecs: camera follow with lerp damping matches the hand-written smoothing an
 }
 
 test "ecs: camera exponential damping gives the same motion at any tick rate" {
-    var a = try newWorld();
+    var a = try World.init(alloc, .{ .threads = 0 });
+    installCamera(&a);
     defer a.deinit();
-    var b = try newWorld();
+    var b = try World.init(alloc, .{ .threads = 0 });
+    installCamera(&b);
     defer b.deinit();
     const ta = target(&a, 200, 0);
     const tb = target(&b, 200, 0);
@@ -71,7 +72,8 @@ test "ecs: camera exponential damping gives the same motion at any tick rate" {
 }
 
 test "ecs: camera follow offset is added to the target" {
-    var w = try newWorld();
+    var w = try World.init(alloc, .{ .threads = 0 });
+    installCamera(&w);
     defer w.deinit();
     const t = target(&w, 10, 20);
     const cam = w.spawn(.{ Transform2D{}, camera.Camera2D{}, camera.Follow{ .target = t, .offset = v2(5, -150), .damping = .none } });
@@ -81,7 +83,8 @@ test "ecs: camera follow offset is added to the target" {
 }
 
 test "ecs: camera look-ahead leads by the distance in the facing direction and holds when slow" {
-    var w = try newWorld();
+    var w = try World.init(alloc, .{ .threads = 0 });
+    installCamera(&w);
     defer w.deinit();
     const t = w.spawn(.{ Transform2D{}, Body2D{ .kind = .kinematic, .velocity = v2(120, 0) }, camera.Facing{ .dir = -1 } });
     const cam = w.spawn(.{ Transform2D{}, camera.Camera2D{}, camera.Follow{ .target = t, .damping = .none }, camera.LookAhead{ .distance = 90, .min_speed = 40, .rate = 2.5 } });
@@ -102,7 +105,8 @@ test "ecs: camera look-ahead leads by the distance in the facing direction and h
 }
 
 test "ecs: camera look-ahead estimates speed from movement when the target has no body" {
-    var w = try newWorld();
+    var w = try World.init(alloc, .{ .threads = 0 });
+    installCamera(&w);
     defer w.deinit();
     const t = target(&w, 0, 0);
     const cam = w.spawn(.{ Transform2D{}, camera.Camera2D{}, camera.Follow{ .target = t, .damping = .none }, camera.LookAhead{ .distance = 50, .min_speed = 40 } });
@@ -114,7 +118,8 @@ test "ecs: camera look-ahead estimates speed from movement when the target has n
 }
 
 test "ecs: camera dead zone holds the camera until the target leaves it" {
-    var w = try newWorld();
+    var w = try World.init(alloc, .{ .threads = 0 });
+    installCamera(&w);
     defer w.deinit();
     const t = target(&w, 0, 0);
     const cam = w.spawn(.{ Transform2D{}, camera.Camera2D{}, camera.Follow{ .target = t, .damping = .none }, camera.DeadZone{ .half_size = v2(50, 30) } });
@@ -138,7 +143,8 @@ const regions = [_]camera.Region{
 };
 
 test "ecs: camera confiner clamps inside a large region and centres in a small one" {
-    var w = try newWorld();
+    var w = try World.init(alloc, .{ .threads = 0 });
+    installCamera(&w);
     defer w.deinit();
     const t = target(&w, 100, 100);
     const cam = w.spawn(.{ Transform2D{}, camera.Camera2D{}, camera.Follow{ .target = t, .damping = .none }, camera.Confiner{ .regions = &regions } });
@@ -158,7 +164,8 @@ test "ecs: camera confiner clamps inside a large region and centres in a small o
 }
 
 test "ecs: camera confiner probe point can differ from the target" {
-    var w = try newWorld();
+    var w = try World.init(alloc, .{ .threads = 0 });
+    installCamera(&w);
     defer w.deinit();
     const t = target(&w, 100, 100);
     const feet = target(&w, 5100, 100); // inside the small region
@@ -169,7 +176,8 @@ test "ecs: camera confiner probe point can differ from the target" {
 
 test "ecs: camera region rule frees an axis and scales the offset (the shaft)" {
     const shaft = [_]camera.Region{.{ .rect = Rect.r(0, 0, 2000, 4000), .free_y = true, .offset_scale = v2(1, 0.5) }};
-    var w = try newWorld();
+    var w = try World.init(alloc, .{ .threads = 0 });
+    installCamera(&w);
     defer w.deinit();
     const t = target(&w, 100, 3000);
     const cam = w.spawn(.{ Transform2D{}, camera.Camera2D{}, camera.Follow{ .target = t, .offset = v2(0, -150), .damping = .none }, camera.Confiner{ .regions = &shaft } });
@@ -179,7 +187,8 @@ test "ecs: camera region rule frees an axis and scales the offset (the shaft)" {
 }
 
 test "ecs: camera world limits clamp after damping and centre when the world is smaller than the view" {
-    var w = try newWorld();
+    var w = try World.init(alloc, .{ .threads = 0 });
+    installCamera(&w);
     defer w.deinit();
     const t = target(&w, -1000, 5000);
     const cam = w.spawn(.{ Transform2D{}, camera.Camera2D{}, camera.Follow{ .target = t, .damping = .{ .lerp_per_second = 6 } }, camera.Confiner{ .limits = Rect.r(0, 0, 3000, 1000) } });
@@ -192,7 +201,8 @@ test "ecs: camera world limits clamp after damping and centre when the world is 
 }
 
 test "ecs: camera zoom shrinks the visible area the confiner works with" {
-    var w = try newWorld();
+    var w = try World.init(alloc, .{ .threads = 0 });
+    installCamera(&w);
     defer w.deinit();
     const t = target(&w, 0, 0);
     const cam = w.spawn(.{ Transform2D{}, camera.Camera2D{ .zoom = 2 }, camera.Follow{ .target = t, .damping = .none }, camera.Confiner{ .limits = Rect.r(0, 0, 3000, 2000) } });
@@ -201,9 +211,11 @@ test "ecs: camera zoom shrinks the visible area the confiner works with" {
 }
 
 test "ecs: camera shake is deterministic, follows the formula and decays to zero" {
-    var a = try newWorld();
+    var a = try World.init(alloc, .{ .threads = 0 });
+    installCamera(&a);
     defer a.deinit();
-    var b = try newWorld();
+    var b = try World.init(alloc, .{ .threads = 0 });
+    installCamera(&b);
     defer b.deinit();
     const ca = a.spawn(.{ Transform2D{}, camera.Camera2D{}, camera.Shake{} });
     const cb = b.spawn(.{ Transform2D{}, camera.Camera2D{}, camera.Shake{} });
@@ -233,7 +245,8 @@ test "ecs: camera shake is deterministic, follows the formula and decays to zero
 }
 
 test "ecs: camera trauma is clamped to 1 and the shake scale turns it off" {
-    var w = try newWorld();
+    var w = try World.init(alloc, .{ .threads = 0 });
+    installCamera(&w);
     defer w.deinit();
     const cam = w.spawn(.{ Transform2D{}, camera.Camera2D{}, camera.Shake{} });
     tick(&w, 1);
@@ -254,7 +267,8 @@ test "ecs: camera trauma is clamped to 1 and the shake scale turns it off" {
 }
 
 test "ecs: camera brain shows the highest priority camera with a cut" {
-    var w = try newWorld();
+    var w = try World.init(alloc, .{ .threads = 0 });
+    installCamera(&w);
     defer w.deinit();
     const low = w.spawn(.{ Transform2D{ .pos = v2(100, 100) }, camera.Camera2D{ .priority = 0 } });
     tick(&w, 2);
@@ -273,7 +287,8 @@ test "ecs: camera brain shows the highest priority camera with a cut" {
 }
 
 test "ecs: camera ties go to the camera enabled last, then to the lower entity" {
-    var w = try newWorld();
+    var w = try World.init(alloc, .{ .threads = 0 });
+    installCamera(&w);
     defer w.deinit();
     const a = w.spawn(.{ Transform2D{ .pos = v2(1, 0) }, camera.Camera2D{} });
     const b = w.spawn(.{ Transform2D{ .pos = v2(2, 0) }, camera.Camera2D{} });
@@ -289,7 +304,8 @@ test "ecs: camera ties go to the camera enabled last, then to the lower entity" 
 }
 
 test "ecs: camera eased blend passes through intermediate views and arrives exactly" {
-    var w = try newWorld();
+    var w = try World.init(alloc, .{ .threads = 0 });
+    installCamera(&w);
     defer w.deinit();
     _ = w.spawn(.{ Transform2D{ .pos = v2(0, 0) }, camera.Camera2D{ .priority = 0 } });
     tick(&w, 2);
@@ -318,7 +334,8 @@ test "ecs: camera eased blend passes through intermediate views and arrives exac
 
 test "ecs: camera path reaches its end at the duration and stops" {
     const route = [_]Vec2{ v2(0, 0), v2(300, 0), v2(300, 100) };
-    var w = try newWorld();
+    var w = try World.init(alloc, .{ .threads = 0 });
+    installCamera(&w);
     defer w.deinit();
     const cam = w.spawn(.{ Transform2D{}, camera.Camera2D{}, camera.Path{ .points = &route, .duration = 2.0 } });
     tick(&w, 60); // one second: half of the 400 px of path
@@ -335,7 +352,8 @@ test "ecs: camera path reaches its end at the duration and stops" {
 
 test "ecs: camera path loops and ping-pongs" {
     const route = [_]Vec2{ v2(0, 0), v2(100, 0) };
-    var w = try newWorld();
+    var w = try World.init(alloc, .{ .threads = 0 });
+    installCamera(&w);
     defer w.deinit();
     const lp = w.spawn(.{ Transform2D{}, camera.Camera2D{ .priority = 0 }, camera.Path{ .points = &route, .duration = 1.0, .mode = .loop } });
     const pp = w.spawn(.{ Transform2D{}, camera.Camera2D{ .priority = 1 }, camera.Path{ .points = &route, .duration = 1.0, .mode = .pingpong } });
@@ -350,7 +368,8 @@ test "ecs: camera path loops and ping-pongs" {
 
 test "ecs: camera path eases" {
     const route = [_]Vec2{ v2(0, 0), v2(100, 0) };
-    var w = try newWorld();
+    var w = try World.init(alloc, .{ .threads = 0 });
+    installCamera(&w);
     defer w.deinit();
     const cam = w.spawn(.{ Transform2D{}, camera.Camera2D{}, camera.Path{ .points = &route, .duration = 1.0, .ease = .in_quad } });
     tick(&w, 30);
@@ -358,7 +377,8 @@ test "ecs: camera path eases" {
 }
 
 test "ecs: camera game code can drive a camera by writing its transform" {
-    var w = try newWorld();
+    var w = try World.init(alloc, .{ .threads = 0 });
+    installCamera(&w);
     defer w.deinit();
     const cam = w.spawn(.{ Transform2D{}, camera.Camera2D{} });
     for (0..10) |i| {
@@ -369,7 +389,8 @@ test "ecs: camera game code can drive a camera by writing its transform" {
 }
 
 test "ecs: camera views interpolate between the previous and the current tick" {
-    var w = try newWorld();
+    var w = try World.init(alloc, .{ .threads = 0 });
+    installCamera(&w);
     defer w.deinit();
     const cam = w.spawn(.{ Transform2D{}, camera.Camera2D{} });
     tick(&w, 2);
@@ -386,7 +407,8 @@ test "ecs: camera views interpolate between the previous and the current tick" {
 }
 
 test "ecs: camera snap places cameras at once and cuts the view" {
-    var w = try newWorld();
+    var w = try World.init(alloc, .{ .threads = 0 });
+    installCamera(&w);
     defer w.deinit();
     const t = target(&w, 100, 100);
     const cam = w.spawn(.{ Transform2D{}, camera.Camera2D{}, camera.Follow{ .target = t, .offset = v2(0, -50), .damping = .{ .lerp_per_second = 6 } } });
@@ -402,7 +424,8 @@ test "ecs: camera snap places cameras at once and cuts the view" {
 }
 
 test "ecs: camera snapCamera leaves other cameras alone" {
-    var w = try newWorld();
+    var w = try World.init(alloc, .{ .threads = 0 });
+    installCamera(&w);
     defer w.deinit();
     const t = target(&w, 100, 100);
     const a = w.spawn(.{ Transform2D{}, camera.Camera2D{ .priority = 1 }, camera.Follow{ .target = t, .damping = .none } });
@@ -415,7 +438,8 @@ test "ecs: camera snapCamera leaves other cameras alone" {
 }
 
 test "ecs: camera outputs pick their own cameras" {
-    var w = try newWorld();
+    var w = try World.init(alloc, .{ .threads = 0 });
+    installCamera(&w);
     defer w.deinit();
     const brain = w.resource(camera.CameraBrain).?;
     const second = brain.addOutput(Rect.r(0.5, 0, 0.5, 1)).?;
@@ -428,7 +452,8 @@ test "ecs: camera outputs pick their own cameras" {
 }
 
 test "ecs: camera follow survives a destroyed target" {
-    var w = try newWorld();
+    var w = try World.init(alloc, .{ .threads = 0 });
+    installCamera(&w);
     defer w.deinit();
     const t = target(&w, 100, 0);
     const cam = w.spawn(.{ Transform2D{}, camera.Camera2D{}, camera.Follow{ .target = t, .damping = .none } });
@@ -444,7 +469,8 @@ test "ecs: camera confiner clamps the view by default and the target on request"
     // clamped, so the camera eases in from outside.
     const region = [_]camera.Region{.{ .rect = Rect.r(0, 0, 4000, 2000) }};
     inline for (.{ .view, .target }) |mode| {
-        var w = try newWorld();
+        var w = try World.init(alloc, .{ .threads = 0 });
+        installCamera(&w);
         defer w.deinit();
         const t = target(&w, 2000, 1000);
         const cam = w.spawn(.{

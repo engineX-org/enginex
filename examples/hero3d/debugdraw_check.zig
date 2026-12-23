@@ -49,7 +49,7 @@ pub const Check = struct {
     drawing: bool = false,
     failed: bool = false,
 
-    /// Call once per rendered frame after `r3d.beginFrame`. Returns the exit code when done.
+    /// Call once per rendered frame after the frame is built. Returns the exit code when done.
     pub fn step(self: *Check, sim: *game.Sim, frames: u32, tick_count: u32) ?u8 {
         if (!e.debug.compiled) {
             std.debug.print("hero3d: --debugdraw-check needs a build with -Ddebug-draw=true\n", .{});

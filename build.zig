@@ -177,6 +177,15 @@ pub fn build(b: *std.Build) !void {
         .optimize = .ReleaseSafe,
         .link_libc = true,
     }) });
+    const pixel_probe_mod = b.createModule(.{
+        .root_source_file = b.path("tools/pixel_probe.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseSafe,
+        .link_libc = true,
+    });
+    pixel_probe_mod.addIncludePath(b.path("third_party"));
+    pixel_probe_mod.addCSourceFile(.{ .file = b.path("third_party/third_party.c"), .flags = &.{ "-O2", "-fno-sanitize=undefined" } });
+    const pixel_probe = b.addExecutable(.{ .name = "pixel-probe", .root_module = pixel_probe_mod });
     const scan_cross = optimize != .debug and !(flags.editor orelse false);
 
     // Compile the whole engine, the games and the engine unit tests for other operating systems
@@ -844,6 +853,26 @@ pub fn build(b: *std.Build) !void {
 
     // Needs a window and a GPU, so it is not part of `test`: point light shadows darken the ground in
     // screenshots taken with them on and off.
+    const test_courier_render = b.step("test-courier-render", "Courier's per-tick state hashes with every frame drawn offscreen equal the headless ones (window and GPU)");
+    {
+        const headless = b.addRunArtifact(courier.exe);
+        headless.setCwd(b.path("."));
+        headless.addArgs(&.{ "--headless", "--autopilot=full", "--seed=1", "--tick-hash=zig-out/courier-hash-headless.txt" });
+        headless.has_side_effects = true;
+        headless.expectExitCode(0);
+        const drawn = b.addRunArtifact(courier.exe);
+        drawn.setCwd(b.path("."));
+        drawn.addArgs(&.{ "--autopilot=full", "--seed=1", "--lockstep", "--offscreen", "--tick-hash=zig-out/courier-hash-drawn.txt" });
+        drawn.has_side_effects = true;
+        drawn.expectExitCode(0);
+        drawn.step.dependOn(&headless.step);
+        const same = b.addSystemCommand(&.{ "cmp", "zig-out/courier-hash-headless.txt", "zig-out/courier-hash-drawn.txt" });
+        same.setCwd(b.path("."));
+        same.has_side_effects = true;
+        same.expectExitCode(0);
+        same.step.dependOn(&drawn.step);
+        test_courier_render.dependOn(&same.step);
+    }
     const test_hero3d_render = b.step("test-hero3d-render", "Rendered check of point light shadows (window and GPU)");
     {
         const r = b.addRunArtifact(hero3d.exe);
@@ -1481,6 +1510,19 @@ pub fn build(b: *std.Build) !void {
         runner_check.has_side_effects = true;
         runner_check.step.dependOn(last);
         last = &runner_check.step;
+        const shot = b.addSystemCommand(&.{ b.fmt("./zig-out/bin/{s}", .{name}), "--lockstep", "--offscreen", "--shots=shots", "--shot-frames=3", "--res=640x360", "--scale=1" });
+        shot.setCwd(dir);
+        shot.has_side_effects = true;
+        shot.expectExitCode(0);
+        shot.step.dependOn(last);
+        last = &shot.step;
+        const probe = b.addRunArtifact(pixel_probe);
+        probe.addArgs(&.{ dim, "shots/frame_00003.png" });
+        probe.setCwd(dir);
+        probe.has_side_effects = true;
+        probe.expectExitCode(0);
+        probe.step.dependOn(last);
+        last = &probe.step;
         const editor_check = b.addSystemCommand(&.{ b.fmt("./zig-out/bin/{s}", .{name}), "--editor" });
         editor_check.setCwd(dir);
         editor_check.setEnvironmentVariable("ENGINEX_EDITOR_CHECK", "1");
@@ -1593,6 +1635,15 @@ pub fn build(b: *std.Build) !void {
             r.expectExitCode(0);
             (if (pinned) test_hero3d_pinned else hero3d_hash).dependOn(&r.step);
         }
+        const drawn = b.addRunArtifact(hero3d.exe);
+        drawn.setCwd(b.path("."));
+        drawn.addArgs(&.{ "--autopilot", b.fmt("--seed={s}", .{pin.seed}), b.fmt("--ticks={s}", .{pin.ticks}), "--lockstep" });
+        if (opt_art) |dir| drawn.addArg(b.fmt("--assets={s}", .{dir}));
+        drawn.has_side_effects = true;
+        drawn.expectExitCode(0);
+        drawn.expectStdErrMatch(b.fmt("autopilot done ticks={s} ", .{pin.ticks}));
+        drawn.expectStdErrMatch(b.fmt("hash={s}", .{pin.hash}));
+        test_hero3d_render.dependOn(&drawn.step);
     }
     if (opt_offscreen) offscreenChecks(b);
 }

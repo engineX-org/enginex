@@ -1,0 +1,161 @@
+//! Checks that a screenshot of a generated game shows what its scene holds.
+//!
+//!   pixel-probe 2d <shot.png>    the lit crate of the 2D template: brown, bright against a black world, and
+//!                                lighter on the side that faces the lamp
+//!   pixel-probe 3d <shot.png>    the cube of the 3D template: a near white block above the lit floor and
+//!                                under a sky that is bluer than the floor
+//!   pixel-probe stats <shot.png> prints the measures and exits 0
+//!
+//! Exits 0 when the picture is right, 1 when not and 2 when the file cannot be read or the command line is wrong.
+const std = @import("std");
+
+extern "c" fn stbi_load(path: [*:0]const u8, x: *c_int, y: *c_int, comp: *c_int, want: c_int) ?[*]u8;
+extern "c" fn write(fd: c_int, buf: [*]const u8, n: usize) isize;
+
+fn say(comptime fmt: []const u8, args: anytype) void {
+    var buf: [1024]u8 = undefined;
+    const s = std.fmt.bufPrint(&buf, fmt, args) catch return;
+    _ = write(2, s.ptr, s.len);
+}
+
+const Image = struct {
+    w: usize,
+    h: usize,
+    px: []const u8,
+
+    fn at(im: Image, x: usize, y: usize) [3]u32 {
+        const i = (y * im.w + x) * 4;
+        return .{ im.px[i], im.px[i + 1], im.px[i + 2] };
+    }
+
+    fn luma(im: Image, x: usize, y: usize) u32 {
+        const p = im.at(x, y);
+        return (p[0] * 3 + p[1] * 6 + p[2]) / 10;
+    }
+};
+
+const Region = struct { x0: usize, y0: usize, x1: usize, y1: usize };
+
+fn region(im: Image, fx0: f32, fy0: f32, fx1: f32, fy1: f32) Region {
+    const w: f32 = @floatFromInt(im.w);
+    const h: f32 = @floatFromInt(im.h);
+    return .{ .x0 = @intFromFloat(fx0 * w), .y0 = @intFromFloat(fy0 * h), .x1 = @intFromFloat(fx1 * w), .y1 = @intFromFloat(fy1 * h) };
+}
+
+const Sum = struct { n: u64 = 0, r: u64 = 0, g: u64 = 0, b: u64 = 0, l: u64 = 0 };
+
+fn sum(im: Image, r: Region, comptime pred: fn (Image, usize, usize) bool) Sum {
+    var s: Sum = .{};
+    var y = r.y0;
+    while (y < r.y1) : (y += 1) {
+        var x = r.x0;
+        while (x < r.x1) : (x += 1) {
+            if (!pred(im, x, y)) continue;
+            const p = im.at(x, y);
+            s.n += 1;
+            s.r += p[0];
+            s.g += p[1];
+            s.b += p[2];
+            s.l += im.luma(x, y);
+        }
+    }
+    return s;
+}
+
+fn anything(_: Image, _: usize, _: usize) bool {
+    return true;
+}
+
+fn lit(im: Image, x: usize, y: usize) bool {
+    return im.luma(x, y) >= 40;
+}
+
+fn mean(total: u64, n: u64) f32 {
+    return if (n == 0) 0 else @as(f32, @floatFromInt(total)) / @as(f32, @floatFromInt(n));
+}
+
+var failed = false;
+
+fn expect(ok: bool, comptime what: []const u8, args: anytype) void {
+    say("pixel-probe: {s} " ++ what ++ "\n", .{if (ok) "ok  " else "FAIL"} ++ args);
+    if (!ok) failed = true;
+}
+
+fn check2d(im: Image, print_only: bool) void {
+    const world = region(im, 0, 0.2, 1, 1);
+    const bright = sum(im, world, lit);
+    const area: u64 = (world.x1 - world.x0) * (world.y1 - world.y0);
+    const crate_r = mean(bright.r, bright.n);
+    const crate_b = mean(bright.b, bright.n);
+    say("pixel-probe: crate {d} lit pixels of {d} (red {d:.0}, blue {d:.0})\n", .{ bright.n, area, crate_r, crate_b });
+    if (print_only) return;
+    expect(bright.n > area / 200 and bright.n < area / 6, "the crate shows: {d} lit pixels of {d}", .{ bright.n, area });
+    expect(crate_r > crate_b * 1.3, "the crate is brown: red {d:.0}, blue {d:.0}", .{ crate_r, crate_b });
+    var lo_x: usize = im.w;
+    var hi_x: usize = 0;
+    var y = world.y0;
+    while (y < world.y1) : (y += 1) {
+        var x: usize = 0;
+        while (x < im.w) : (x += 1) {
+            if (!lit(im, x, y)) continue;
+            lo_x = @min(lo_x, x);
+            hi_x = @max(hi_x, x);
+        }
+    }
+    if (hi_x <= lo_x) return expect(false, "no crate to measure", .{});
+    const mid = (lo_x + hi_x) / 2;
+    const left = sum(im, .{ .x0 = lo_x, .y0 = world.y0, .x1 = mid, .y1 = world.y1 }, lit);
+    const right = sum(im, .{ .x0 = mid, .y0 = world.y0, .x1 = hi_x + 1, .y1 = world.y1 }, lit);
+    const ll = mean(left.l, left.n);
+    const rl = mean(right.l, right.n);
+    expect(rl > ll + 2, "the side that faces the lamp is lighter: left {d:.1}, right {d:.1}", .{ ll, rl });
+}
+
+fn whiteish(im: Image, x: usize, y: usize) bool {
+    const p = im.at(x, y);
+    const hi = @max(p[0], @max(p[1], p[2]));
+    const lo = @min(p[0], @min(p[1], p[2]));
+    return lo >= 190 and hi - lo <= 40;
+}
+
+fn check3d(im: Image, print_only: bool) void {
+    const block = region(im, 0.46, 0.34, 0.54, 0.46);
+    const area: u64 = (block.x1 - block.x0) * (block.y1 - block.y0);
+    const white = sum(im, block, whiteish);
+    const sky = sum(im, region(im, 0, 0, 1, 0.1), anything);
+    const floor = sum(im, region(im, 0, 0.8, 1, 1), anything);
+    const sky_blue = mean(sky.b, sky.n) - mean(sky.r, sky.n);
+    const floor_blue = mean(floor.b, floor.n) - mean(floor.r, floor.n);
+    say("pixel-probe: cube {d} white pixels of {d}; sky blue minus red {d:.1}, floor {d:.1}\n", .{ white.n, area, sky_blue, floor_blue });
+    if (print_only) return;
+    expect(white.n * 100 >= area * 40, "the cube shows in the middle: {d} white pixels of {d}", .{ white.n, area });
+    expect(sky_blue > 8 and sky_blue > floor_blue + 10, "the sky is bluer than the floor: {d:.1} against {d:.1}", .{ sky_blue, floor_blue });
+}
+
+pub fn main(init: std.process.Init) u8 {
+    const args = init.minimal.args.toSlice(init.arena.allocator()) catch return 2;
+    if (args.len != 3) {
+        say("usage: pixel-probe 2d|3d|stats <shot.png>\n", .{});
+        return 2;
+    }
+    var w: c_int = 0;
+    var h: c_int = 0;
+    var comp: c_int = 0;
+    const px = stbi_load(args[2], &w, &h, &comp, 4) orelse {
+        say("pixel-probe: cannot read {s}\n", .{args[2]});
+        return 2;
+    };
+    const im: Image = .{ .w = @intCast(w), .h = @intCast(h), .px = px[0..@intCast(w * h * 4)] };
+    if (std.mem.eql(u8, args[1], "2d")) {
+        check2d(im, false);
+    } else if (std.mem.eql(u8, args[1], "3d")) {
+        check3d(im, false);
+    } else if (std.mem.eql(u8, args[1], "stats")) {
+        check2d(im, true);
+        check3d(im, true);
+    } else {
+        say("usage: pixel-probe 2d|3d|stats <shot.png>\n", .{});
+        return 2;
+    }
+    return if (failed) 1 else 0;
+}

@@ -20,8 +20,8 @@
 //!     const cine = world.spawn(.{ Transform2D{}, camera.Camera2D{ .priority = 10, .blend_in = camera.Blend.over(1) },
 //!                                 camera.Path{ .points = &route, .duration = 6, .ease = .smooth } });
 //!
-//!     // each frame, in the renderer:
-//!     const view = camera.viewForRender(&world, alpha); // also calls gfx.setView
+//!     // in the game's render callback, to read the view the engine gave `gfx` this frame:
+//!     const view = camera.viewFor(&world, 0, alpha);
 //!
 //! Behaviours (all optional, in the order the system applies them, see `systems.zig` for details):
 //! `Shake`, `Path`, `Follow`, `LookAhead`, `DeadZone`, `Confiner`. A camera without a behaviour
@@ -36,7 +36,7 @@
 //! `Camera2D.enabled` takes effect in the same tick.
 //!
 //! Interpolation. The brain keeps the final view of the previous and of this tick. Call
-//! `viewForRender(world, alpha)` with the app loop's render alpha; the centre and the zoom are
+//! `install` registers a render hook that gives `gfx` the views at the app loop's render alpha; the centre and the zoom are
 //! interpolated, the shake offset is the current tick's. A cut and `snap` do not interpolate.
 //!
 //! Tie-break between cameras of equal priority: the one enabled most recently wins (the tick the
@@ -75,18 +75,19 @@ pub const CameraBrain = brain.CameraBrain;
 const max_outputs = brain.max_outputs;
 
 pub const Config = struct {
-    /// Logical canvas size in pixels until `viewForRender` reads the real one.
+    /// Logical canvas size in pixels until the frame hook reads the real one.
     view_size: m.Vec2 = .{ .x = 1280, .y = 720 },
 };
 
-/// Creates the `CameraBrain` resource and registers the camera system in `.post_update`. Call it
-/// once, after `physics.install`.
+/// Creates the `CameraBrain` resource, registers the camera system in `.post_update` and a render
+/// hook that gives `gfx` the views of the frame. Call it once, after `physics.install`.
 pub fn install(w: *ecs.World, cfg: Config) void {
     if (w.resource(CameraBrain) != null) @panic("camera: install was called twice on one world");
     var b: CameraBrain = .{};
     b.outputs[0].view_size = cfg.view_size;
     w.insertResource(b);
     w.addSystem(.post_update, systems.update);
+    w.addRenderHook(frameHook);
 }
 
 /// Places every camera where its behaviours want it right now, without easing, and cuts all
@@ -144,11 +145,7 @@ pub fn viewFor(w: *ecs.World, output: u8, alpha: f32) View {
     return systems.brainOf(w).outputs[output].interpolated(alpha);
 }
 
-/// The renderer's call, once per frame: syncs the size of the views to the canvas (`gfx.view_w`,
-/// `gfx.view_h`, times the output's viewport), gives `gfx` the viewports and views of all outputs
-/// (the render graph runs once for each) and returns the view of output 0. Draw the background
-/// layer with `view.eye()` to keep parallax right.
-pub fn viewForRender(w: *ecs.World, alpha: f32) View {
+fn frameHook(w: *ecs.World, alpha: f32) void {
     const b = systems.brainOf(w);
     var vps: [max_outputs]m.Rect = undefined;
     const n = b.output_count;
@@ -161,7 +158,6 @@ pub fn viewForRender(w: *ecs.World, alpha: f32) View {
         const ov = o.interpolated(alpha);
         gfx.setOutputView(@intCast(i), .{ .center = ov.eye(), .zoom = ov.zoom, .layer_mask = ov.layer_mask });
     }
-    return b.outputs[0].interpolated(alpha);
 }
 
 test {

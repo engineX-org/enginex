@@ -10,7 +10,7 @@
 //!     pub fn init(g: *G, ctx: *Ctx[, flags: Flags]) !void  // `g` is undefined; the scene is loaded
 //!     pub fn sceneLoaded(g: *G, ctx: *Ctx) void            // after the first load and every editor reload
 //!     pub fn tick(g: *G, ctx: *Ctx, dt: f32) void          // fixed tick; the world updates after it
-//!     pub fn render(g: *G, ctx: *Ctx, alpha: f32) void     // after the engine drew the world
+//!     pub fn render(g: *G, ctx: *Ctx, alpha: f32) void     // after the render hooks of the world ran: HUD, overlays
 //!     pub fn deinit(g: *G) void
 //!     pub fn tool(ctx: *Ctx[, flags: Flags]) ?u8           // before any window; a code ends the run
 //!     pub fn configure(cfg: *app.Config[, flags: Flags]) void // last word on the app config
@@ -33,13 +33,9 @@ const gfx = @import("gfx.zig");
 const fileio = @import("fileio.zig");
 const ecs = @import("ecs/ecs.zig");
 const scene = @import("scene/scene.zig");
-const profile = @import("profile.zig");
 const profiler = @import("profiler.zig");
-const camera = @import("camera/camera.zig");
-const sprite2d = @import("sprite2d.zig");
 const editor = if (build_options.editor) @import("editor/editor.zig") else struct {};
 const runner_editor = if (build_options.editor) @import("runner_editor.zig") else struct {};
-const r3d = if (profile.has3d) @import("r3d/r3d.zig") else struct {};
 
 pub const Mode = enum { play, headless, offscreen, editor };
 
@@ -147,52 +143,9 @@ pub const Ctx = struct {
     }
 };
 
-/// What the runner calls once per rendered frame, in order, before the game's `render`, picked from the game's `components`.
-pub const RenderHook = *const fn (w: *ecs.World, alpha: f32) void;
-
-fn hookCamera2D(w: *ecs.World, alpha: f32) void {
-    _ = camera.viewForRender(w, alpha);
-}
-
-fn hookSprites(w: *ecs.World, alpha: f32) void {
-    sprite2d.draw(w, alpha);
-}
-
-fn hookR3d(w: *ecs.World, alpha: f32) void {
-    const view = r3d.camera3d.viewForRender(w, alpha);
-    r3d.beginFrame(w, view, alpha);
-}
-
 fn tryCall(f: anytype, args: anytype) !void {
     const result = @call(.auto, f, args);
     if (@typeInfo(@TypeOf(result)) == .error_union) try result;
-}
-
-fn hasComponent(comptime G: type, comptime T: type) bool {
-    if (!@hasDecl(G, "components")) return false;
-    inline for (G.components) |C| if (C == T) return true;
-    return false;
-}
-
-fn renderHooks(comptime G: type) []const RenderHook {
-    comptime {
-        var list: [3]RenderHook = undefined;
-        var n: usize = 0;
-        if (hasComponent(G, camera.Camera2D)) {
-            list[n] = hookCamera2D;
-            n += 1;
-        }
-        if (hasComponent(G, sprite2d.Sprite)) {
-            list[n] = hookSprites;
-            n += 1;
-        }
-        if (profile.has3d and hasComponent(G, r3d.Camera3D)) {
-            list[n] = hookR3d;
-            n += 1;
-        }
-        const out = list[0..n].*;
-        return &out;
-    }
 }
 
 fn dashed(comptime s: []const u8) *const [s.len:0]u8 {
@@ -319,7 +272,6 @@ fn Runner(comptime G: type) type {
         const R = @This();
         const Flags = GameFlags(G);
         const tier1 = true;
-        const hooks = renderHooks(G);
 
         gpa: std.mem.Allocator,
         opts: Options,
@@ -551,7 +503,6 @@ fn Runner(comptime G: type) type {
         fn appRender(p: *anyopaque, alpha: f32, _: f32) void {
             const r = cast(p);
             r.frames += 1;
-            if (r.hasScene()) inline for (hooks) |h| h(&r.world, alpha);
             if (@hasDecl(G, "render")) G.render(&r.game, &r.ctx, alpha);
             r.shots();
         }
