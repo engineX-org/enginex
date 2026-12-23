@@ -16,7 +16,7 @@
             .name = "hero",
             .prefab = "prefabs/hero.scene",
             .components = .{
-                .Transform3D = .{ .pos = .{ 3, 0, 3 }, .rot = .{ 0, 1, 0, 0 } },
+                .Transform3D = .{ .pos = .{ 3, 0, 3 }, .rot_deg = .{ 0, 180, 0 } },
             },
         },
         .{
@@ -25,7 +25,7 @@
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 3, 9 } },
                 .Camera3D = .{ .fov_deg = 55, .far = 160, .priority = 1 },
-                .ThirdPersonOrbit = .{ .target = 2, .pivot_offset = .{ 0, 0.7, 0 }, .pitch = 0.1, .distance = 9, .collision_radius = 0.2 },
+                .ThirdPersonOrbit = .{ .target = 2, .pivot_offset = .{ 0, 0.7, 0 }, .pitch_deg = 5.729578, .distance = 9, .collision_radius = 0.2 },
             },
         },
         .{

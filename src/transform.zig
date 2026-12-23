@@ -49,10 +49,15 @@ pub const max_depth = 32;
 /// The physics systems write it for dynamic and character bodies (which are roots), and read it for
 /// static bodies, so game code moves a kinematic body by writing `Body2D.velocity` and a teleport goes
 /// through `physics2d.teleport`.
+///
+/// Files write the angle in degrees as `rot_deg` and keep the number as written: `rot_deg` holds what the
+/// file said (450 stays 450) while it agrees with `rot`, and a save derives it from `rot` once code changed `rot`.
 pub const Transform2D = struct {
     pub const scene_dims = .@"2d";
+    pub const scene_runtime = .{"rot"};
     pos: Vec2 = .{},
     rot: f32 = 0,
+    rot_deg: f32 = 0,
     scale: Vec2 = .one,
 
     /// The world transform of a child with local transform `self` under `parent`.
@@ -330,10 +335,18 @@ pub const Mat4 = m3.Mat4;
 /// y up, -z forward, `rot` a unit quaternion. Composition has no shear: a child's
 /// world position is `parent.pos + parent.rot * (local.pos * parent.scale)`, its rotation
 /// `parent.rot * local.rot` and its scale `parent.scale * local.scale`.
+///
+/// Files write the rotation as `rot_deg = .{ pitch, yaw, roll }` in degrees, the angles of `Quat.fromEuler`: roll about
+/// +z, then pitch about +x (positive looks up), then yaw about +y (positive turns left, seen from above). `rot_deg`
+/// holds what the file said (270, -90 and 450 stay as written) while it agrees with `rot`; a save derives it from
+/// `rot` once code changed `rot`. At pitch 90 or -90 the derived yaw is 0 and the roll carries the turn.
 pub const Transform3D = struct {
     pub const scene_dims = .@"3d";
+    pub const scene_runtime = .{"rot"};
+    pub const scene_hints = .{ .rot_deg = .{ .step = 0.5 } };
     pos: Vec3 = .{},
     rot: Quat = .{},
+    rot_deg: Vec3 = .{},
     scale: Vec3 = .one,
 
     pub fn matrix(self: Transform3D) Mat4 {

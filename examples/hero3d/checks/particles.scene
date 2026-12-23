@@ -15,7 +15,7 @@
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 2, 10 } },
                 .Camera3D = .{ .fov_deg = 60, .far = 160, .priority = 1 },
-                .ThirdPersonOrbit = .{ .target = 9, .pivot_offset = .{ 0, 0, 0 }, .pitch = 0, .distance = 10, .collision_radius = 0.2 },
+                .ThirdPersonOrbit = .{ .target = 9, .pivot_offset = .{ 0, 0, 0 }, .distance = 10, .collision_radius = 0.2 },
             },
         },
         .{
@@ -65,7 +65,7 @@
                     .energy = 3,
                     .process = .{
                         .direction = .{ 0, 1, 0 },
-                        .spread = 0,
+                        .spread_deg = 0,
                         .initial_velocity_min = 6,
                         .initial_velocity_max = 6,
                     },
@@ -89,7 +89,7 @@
                     .seed = 5,
                     .process = .{
                         .direction = .{ 0, 1, 0 },
-                        .spread = 180,
+                        .spread_deg = 180,
                         .initial_velocity_min = 1,
                         .initial_velocity_max = 4,
                     },
@@ -114,7 +114,7 @@
                         .emission_shape = .box,
                         .emission_extents = .{ 0.9, 0, 0.3 },
                         .direction = .{ 0, -1, 0 },
-                        .spread = 0,
+                        .spread_deg = 0,
                         .collision_mode = .rigid,
                         .collision_bounce = 0,
                         .collision_friction = 1,
@@ -141,7 +141,7 @@
                         .emission_shape = .box,
                         .emission_extents = .{ 0.9, 0, 0.3 },
                         .direction = .{ 0, -1, 0 },
-                        .spread = 0,
+                        .spread_deg = 0,
                         .collision_mode = .hide_on_contact,
                         .collision_radius = 0.05,
                     },
@@ -171,7 +171,7 @@
                     .edge_softness = 0.7,
                     .process = .{
                         .direction = .{ 0, 1, 0 },
-                        .spread = 10,
+                        .spread_deg = 10,
                         .initial_velocity_min = 4,
                         .initial_velocity_max = 6,
                         .color_ramp = .{ .{ 1, 1, 1, 0 }, .{ 1, 1, 1, 1 }, .{ 1, 1, 1, 1 }, .{ 1, 1, 1, 0 } },
@@ -260,7 +260,7 @@
                     .energy = 3,
                     .process = .{
                         .direction = .{ 1, 0, 0 },
-                        .spread = 0,
+                        .spread_deg = 0,
                         .initial_velocity_min = 5,
                         .initial_velocity_max = 5,
                         .gravity = .{ 0, 0, 0 },

@@ -23,7 +23,7 @@
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 1.7, 6 } },
                 .Camera3D = .{ .fov_deg = 55, .far = 160, .priority = 1 },
-                .ThirdPersonOrbit = .{ .target = 9, .pivot_offset = .{ 0, 0, 0 }, .pitch = 0.1, .distance = 9, .collision_radius = 0.2 },
+                .ThirdPersonOrbit = .{ .target = 9, .pivot_offset = .{ 0, 0, 0 }, .pitch_deg = 5.729578, .distance = 9, .collision_radius = 0.2 },
             },
         },
         .{
@@ -69,7 +69,7 @@
             .id = 8,
             .name = "sun",
             .components = .{
-                .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot = .{ 0.9982, 0, 0, -0.0602 } },
+                .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot_deg = .{ -6.902, 180, -180 } },
                 .DirectionalLight3D = .{ .color = "ffffff", .intensity = 1, .shadow_distance = 60, .enabled = false },
             },
         },
@@ -85,7 +85,7 @@
             .id = 11,
             .name = "tall",
             .components = .{
-                .Transform3D = .{ .pos = .{ 0, -100, -3 }, .rot = .{ 0, 0, 0.1741, 0.9847 }, .scale = .{ 0.8, 4, 0.8 } },
+                .Transform3D = .{ .pos = .{ 0, -100, -3 }, .rot_deg = .{ 0, 0, 20.053 }, .scale = .{ 0.8, 4, 0.8 } },
                 .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/ssr_glow.material", .cast_shadows = false },
             },
         },

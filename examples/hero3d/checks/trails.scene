@@ -15,7 +15,7 @@
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 2, 10 } },
                 .Camera3D = .{ .fov_deg = 60, .far = 160, .priority = 1 },
-                .ThirdPersonOrbit = .{ .target = 9, .pivot_offset = .{ 0, 0, 0 }, .pitch = 0, .distance = 10, .collision_radius = 0.2 },
+                .ThirdPersonOrbit = .{ .target = 9, .pivot_offset = .{ 0, 0, 0 }, .distance = 10, .collision_radius = 0.2 },
             },
         },
         .{
@@ -188,7 +188,7 @@
                     },
                     .process = .{
                         .direction = .{ 0.7071, 0.7071, 0 },
-                        .spread = 0,
+                        .spread_deg = 0,
                         .initial_velocity_min = 6,
                         .initial_velocity_max = 6,
                     },
@@ -215,7 +215,7 @@
                     .trail_points = 12,
                     .trail = .{ .width = 0.08, .blend = .additive, .energy = 2 },
                     .process = .{
-                        .spread = 180,
+                        .spread_deg = 180,
                         .initial_velocity_min = 1.5,
                         .initial_velocity_max = 3.5,
                         .gravity = .{ 0, -2, 0 },

@@ -688,7 +688,7 @@ fn drawEmitter(e: *Emitter, view: View, fmt: sg.PixelFormat, samples: u8, depth_
         const c = pr.color_ramp[k].toLinear();
         vs.ramp[k] = .{ c.r, c.g, c.b, c.a };
     }
-    vs.spin = .{ rad(pr.angle_min), rad(pr.angle_max), rad(pr.angular_velocity_min), rad(pr.angular_velocity_max) };
+    vs.spin = .{ rad(pr.angle_min_deg), rad(pr.angle_max_deg), rad(pr.angular_velocity_min_deg), rad(pr.angular_velocity_max_deg) };
     const textured = p.texture.len > 0;
     vs.mode = .{ @floatFromInt(@backingInt(p.billboard)), p.stretch, @floatFromInt(@max(p.h_frames, 1)), @floatFromInt(@max(p.v_frames, 1)) };
     vs.anim = .{ p.anim_speed, p.anim_offset, p.energy, if (textured) 1 else 0 };

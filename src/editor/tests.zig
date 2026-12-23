@@ -42,9 +42,11 @@ const Lamp = struct {
     offset: Vec2 = .{},
     aim: m3.Vec3 = .{},
     turn: m3.Quat = .{},
+    turn_deg: m3.Vec3 = .{},
     runtime: f32 = 0,
 
     pub const scene_skip = .{"runtime"};
+    pub const scene_runtime = .{"turn"};
     pub const scene_hints = .{ .energy = .{ .min = 0, .max = 4, .step = 0.1 } };
 };
 
@@ -1489,7 +1491,7 @@ const nest_outer: [:0]const u8 =
     \\.{
     \\    .version = 1,
     \\    .entities = .{
-    \\        .{ .id = 1, .prefab = "prefabs/nest_wing.scene", .components = .{ .Transform2D = .{ .pos = .{ 100, 200 }, .rot = 1.5707964, .scale = .{ 2, 2 } } } },
+    \\        .{ .id = 1, .prefab = "prefabs/nest_wing.scene", .components = .{ .Transform2D = .{ .pos = .{ 100, 200 }, .rot_deg = 90, .scale = .{ 2, 2 } } } },
     \\        .{ .id = 2, .name = "other", .components = .{ .Transform2D = .{ .pos = .{ -50, -50 } } } },
     \\    },
     \\}

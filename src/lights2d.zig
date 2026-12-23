@@ -117,7 +117,7 @@ pub const DirectionalLight2D = struct {
         .intensity = .{ .min = 0, .max = 4, .step = 0.05 },
         .height = .{ .min = 0, .max = 500, .step = 1 },
         .max_distance = .{ .min = 16, .max = 20000, .step = 16 },
-        .size = .{ .min = 0, .max = 30, .step = 0.1 },
+        .size_deg = .{ .min = 0, .max = 30, .step = 0.1 },
         .shadow_filter_smooth = .{ .min = 0, .max = 64, .step = 0.5 },
         .light_mask = .{ .bits = light_bits },
         .shadow_mask = .{ .bits = shadow_bits },
@@ -132,8 +132,8 @@ pub const DirectionalLight2D = struct {
     shadow_color: Color = .black,
     shadow_filter: ShadowFilter = .pcf13,
     shadow_filter_smooth: f32 = 0,
-    /// Angular radius of the light in degrees; the penumbra is `tan(size) * (receiver - blocker)`.
-    size: f32 = 0,
+    /// Angular radius of the light in degrees; the penumbra is `tan(size_deg) * (receiver - blocker)`.
+    size_deg: f32 = 0,
     light_mask: u8 = 255,
     shadow_mask: u32 = 1,
 };
@@ -228,7 +228,7 @@ fn gather(w: *ecs.World, alpha: f32) void {
                     .kind = .directional,
                     .direction = v2(-@sin(g.rot), @cos(g.rot)),
                     .height = l.height,
-                    .size = l.size,
+                    .size = l.size_deg,
                     .filter = l.shadow_filter,
                     .smooth = l.shadow_filter_smooth,
                     .shadow_color = l.shadow_color,

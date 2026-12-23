@@ -34,8 +34,10 @@ pub const Body3D = struct {
     /// out: the physics layer writes the simulated velocity back every tick, and a value that game
     /// code changed since then is applied to the body.
     velocity: Vec3 = .{},
-    /// Radians per second around each world axis. Kinematic and dynamic bodies.
+    /// Radians per second around each world axis. Kinematic and dynamic bodies. Files hold
+    /// `angular_velocity_deg`, degrees per second.
     angular_velocity: Vec3 = .{},
+    angular_velocity_deg: Vec3 = .{},
     /// Dynamic bodies only. Characters and kinematic bodies are not affected by gravity.
     gravity_scale: f32 = 1,
     linear_damping: f32 = 0,
@@ -51,6 +53,7 @@ pub const Body3D = struct {
     rt: Runtime = .{},
 
     pub const scene_skip = .{ "rebuild", "rt" };
+    pub const scene_runtime = .{"angular_velocity"};
 
     pub const Runtime = struct {
         alive: bool = false,

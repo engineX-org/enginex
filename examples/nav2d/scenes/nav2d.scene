@@ -176,7 +176,7 @@
             .id = 20,
             .name = "obstacle 4",
             .components = .{
-                .Transform2D = .{ .pos = .{ 330, 90 }, .rot = 0.5 },
+                .Transform2D = .{ .pos = .{ 330, 90 }, .rot_deg = 28.64789 },
                 .Body2D = .{ .kind = .static },
                 .Collider2D = .{ .shape = .{ .box = .{ 20, 12 } }, .layer = .world },
             },
@@ -203,7 +203,7 @@
             .id = 23,
             .name = "obstacle 7",
             .components = .{
-                .Transform2D = .{ .pos = .{ 1000, 160 }, .rot = -0.4 },
+                .Transform2D = .{ .pos = .{ 1000, 160 }, .rot_deg = -22.918312 },
                 .Body2D = .{ .kind = .static },
                 .Collider2D = .{ .shape = .{ .box = .{ 30, 15 } }, .layer = .world },
             },
@@ -257,7 +257,7 @@
             .id = 29,
             .name = "obstacle 13",
             .components = .{
-                .Transform2D = .{ .pos = .{ 700, 350 }, .rot = 0.3 },
+                .Transform2D = .{ .pos = .{ 700, 350 }, .rot_deg = 17.188734 },
                 .Body2D = .{ .kind = .static },
                 .Collider2D = .{ .shape = .{ .box = .{ 18, 18 } }, .layer = .world },
             },
@@ -302,7 +302,7 @@
             .id = 34,
             .name = "obstacle 18",
             .components = .{
-                .Transform2D = .{ .pos = .{ 330, 600 }, .rot = 0.7 },
+                .Transform2D = .{ .pos = .{ 330, 600 }, .rot_deg = 40.107044 },
                 .Body2D = .{ .kind = .static },
                 .Collider2D = .{ .shape = .{ .box = .{ 40, 10 } }, .layer = .world },
             },
@@ -374,7 +374,7 @@
             .id = 42,
             .name = "obstacle 26",
             .components = .{
-                .Transform2D = .{ .pos = .{ 1100, 500 }, .rot = 0.8 },
+                .Transform2D = .{ .pos = .{ 1100, 500 }, .rot_deg = 45.836624 },
                 .Body2D = .{ .kind = .static },
                 .Collider2D = .{ .shape = .{ .box = .{ 35, 20 } }, .layer = .world },
             },
@@ -383,7 +383,7 @@
             .id = 43,
             .name = "obstacle 27",
             .components = .{
-                .Transform2D = .{ .pos = .{ 950, 650 }, .rot = 0.2 },
+                .Transform2D = .{ .pos = .{ 950, 650 }, .rot_deg = 11.459156 },
                 .Body2D = .{ .kind = .static },
                 .Collider2D = .{ .shape = .{ .box = .{ 25, 25 } }, .layer = .world },
             },

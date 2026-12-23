@@ -148,7 +148,7 @@ pub fn setup(s: Scene, opts: Opts) void {
         },
         .dir_small, .dir_big => {
             const size = if (s == .dir_small) dir_small_size else dir_big_size;
-            _ = spawnDirectional(0, .{ .intensity = dir_energy, .cast_shadows = true, .size = size });
+            _ = spawnDirectional(0, .{ .intensity = dir_energy, .cast_shadows = true, .size_deg = size });
             _ = spawnOccluder(.{}, &block_poly);
         },
         .normal => _ = spawnLight(normal_light, .{ .range = normal_range, .intensity = normal_energy, .height = normal_height }),

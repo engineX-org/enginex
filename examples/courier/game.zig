@@ -273,7 +273,7 @@ pub const Game = struct {
                     .emission_shape = .box,
                     .emission_extents = vec3(900, 520),
                     .direction = vec3(1, -0.3),
-                    .spread = 60,
+                    .spread_deg = 60,
                     .gravity = vec3(0, -4),
                     .initial_velocity_min = 4,
                     .initial_velocity_max = 16,
@@ -903,7 +903,7 @@ pub const Game = struct {
             .square = true,
             .z = 4,
             .process = .{
-                .spread = 180,
+                .spread_deg = 180,
                 .initial_velocity_min = 120,
                 .initial_velocity_max = 380,
                 .gravity = vec3(0, 300),
@@ -934,7 +934,7 @@ pub const Game = struct {
                 .process = .{
                     .emission_shape = .sphere,
                     .emission_extents = vec3(46, 0),
-                    .spread = 180,
+                    .spread_deg = 180,
                     .radial_accel_min = -400,
                     .radial_accel_max = -300,
                     .gravity = vec3(0, 0),
@@ -1056,11 +1056,11 @@ pub const Game = struct {
     }
 
     pub fn dust(g: *Game, at: Vec2, n: u32) void {
-        g.emit(.{ .one_shot = true, .amount = n, .lifetime = 0.45, .explosiveness = 1, .size = v2(1, 1), .square = true, .modulate = Color.rgba(0.75, 0.75, 0.78, 0.6), .process = .{ .direction = vec3(0, -1), .spread = 80, .initial_velocity_min = 40, .initial_velocity_max = 110, .gravity = vec3(0, 200), .scale_min = 3, .scale_max = 6 } }, at);
+        g.emit(.{ .one_shot = true, .amount = n, .lifetime = 0.45, .explosiveness = 1, .size = v2(1, 1), .square = true, .modulate = Color.rgba(0.75, 0.75, 0.78, 0.6), .process = .{ .direction = vec3(0, -1), .spread_deg = 80, .initial_velocity_min = 40, .initial_velocity_max = 110, .gravity = vec3(0, 200), .scale_min = 3, .scale_max = 6 } }, at);
     }
 
     pub fn sparks(g: *Game, at: Vec2, dir: f32) void {
-        g.emit(.{ .one_shot = true, .amount = 12, .lifetime = 0.3, .explosiveness = 1, .size = v2(1, 1), .square = true, .modulate = Color.rgb(1.0, 0.85, 0.6), .z = 4, .process = .{ .direction = vec3(dir, -0.3), .spread = 35, .initial_velocity_min = 220, .initial_velocity_max = 480, .gravity = vec3(0, 600), .scale_min = 2, .scale_max = 4 } }, at);
+        g.emit(.{ .one_shot = true, .amount = 12, .lifetime = 0.3, .explosiveness = 1, .size = v2(1, 1), .square = true, .modulate = Color.rgb(1.0, 0.85, 0.6), .z = 4, .process = .{ .direction = vec3(dir, -0.3), .spread_deg = 35, .initial_velocity_min = 220, .initial_velocity_max = 480, .gravity = vec3(0, 600), .scale_min = 2, .scale_max = 4 } }, at);
     }
 
     // ------------------------------------------------------------------ audio

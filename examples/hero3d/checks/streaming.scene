@@ -15,7 +15,7 @@
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 1.7, 6 } },
                 .Camera3D = .{ .fov_deg = 55, .far = 80, .priority = 1 },
-                .ThirdPersonOrbit = .{ .target = 9, .pivot_offset = .{ 0, 0, 0 }, .pitch = 0.08, .distance = 5, .damping = .none, .collision_radius = 0.2 },
+                .ThirdPersonOrbit = .{ .target = 9, .pivot_offset = .{ 0, 0, 0 }, .pitch_deg = 4.5837, .distance = 5, .damping = .none, .collision_radius = 0.2 },
             },
         },
         .{
@@ -38,7 +38,7 @@
             .id = 7,
             .name = "sun",
             .components = .{
-                .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot = .{ -0.3046, -0.38145, -0.13475, 0.8623 } },
+                .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot_deg = .{ -38.911, -47.725, 0 } },
                 .DirectionalLight3D = .{ .color = .{ 1, 0.93139815, 0.8316242 }, .intensity = 3.6, .shadow_distance = 45 },
             },
         },

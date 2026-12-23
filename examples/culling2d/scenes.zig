@@ -141,7 +141,7 @@ fn spawnParticles(s: Scene) void {
                     .size = v2(18, 18),
                     .edge_softness = 0.6,
                     .z = @intCast(i % 3),
-                    .process = .{ .spread = 180, .initial_velocity_min = 20, .initial_velocity_max = 60, .gravity = v3(0, 20), .color_ramp = .{ Color.rgba(1, 0.8, 0.3, 0.9), Color.rgba(1, 0.5, 0.2, 0.8), Color.rgba(0.8, 0.3, 0.6, 0.5), Color.rgba(0.4, 0.2, 0.8, 0) } },
+                    .process = .{ .spread_deg = 180, .initial_velocity_min = 20, .initial_velocity_max = 60, .gravity = v3(0, 20), .color_ramp = .{ Color.rgba(1, 0.8, 0.3, 0.9), Color.rgba(1, 0.5, 0.2, 0.8), Color.rgba(0.8, 0.3, 0.6, 0.5), Color.rgba(0.4, 0.2, 0.8, 0) } },
                 },
             });
             emitters.append(alloc, ent) catch @panic("oom");

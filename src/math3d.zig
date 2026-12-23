@@ -199,11 +199,12 @@ pub const Quat = extern struct {
         return @abs(a.x - s * b.x) <= eps and @abs(a.y - s * b.y) <= eps and @abs(a.z - s * b.z) <= eps and @abs(a.w - s * b.w) <= eps;
     }
 
-    /// Pitch (x), yaw (y) and roll (z) of `fromEuler`.
+    /// Pitch (x), yaw (y) and roll (z) of `fromEuler`, each in radians. Looking straight up or down
+    /// (pitch within a hair of 90 degrees) yaw is 0 and roll holds the whole turn.
     pub fn toEuler(q: Quat) Vec3 {
         const f = q.rotate(Vec3.forward);
-        const yaw = dmath.atan2(-f.x, -f.z);
-        const pitch = dmath.asin(std.math.clamp(f.y, -1, 1));
+        const yaw = if (@abs(f.x) + @abs(f.z) < 1e-5) 0 else dmath.atan2(-f.x, -f.z);
+        const pitch = dmath.atan2(f.y, @sqrt(f.x * f.x + f.z * f.z));
         const r = q.rotate(Vec3.right);
         const flat_right = Vec3.v(dmath.cos(yaw), 0, -dmath.sin(yaw));
         const up_ref = flat_right.cross(f);
@@ -558,4 +559,15 @@ test "math3d: euler round trip and look rotation" {
     try testing.expectApproxEqAbs(@as(f32, -0.8), e.y, 1e-4);
     const l = Quat.lookRotation(v3(1, 0, 0), Vec3.up);
     try testing.expect(l.rotate(Vec3.forward).approx(v3(1, 0, 0), 1e-5));
+}
+
+test "math3d: looking straight up or down reads as yaw 0 with the roll carrying the turn" {
+    const half_pi: f32 = std.math.pi / 2.0;
+    for ([_]f32{ half_pi, -half_pi }) |pitch| {
+        const q = Quat.fromEuler(pitch, 0.7, 0.2);
+        const e = q.toEuler();
+        try testing.expectEqual(@as(f32, 0), e.y);
+        try testing.expectApproxEqAbs(pitch, e.x, 1e-4);
+        try testing.expect(Quat.fromEuler(e.x, e.y, e.z).approx(q, 1e-4) or Quat.fromEuler(e.x, e.y, e.z).approx(.{ .x = -q.x, .y = -q.y, .z = -q.z, .w = -q.w }, 1e-4));
+    }
 }

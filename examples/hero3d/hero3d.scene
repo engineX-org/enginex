@@ -52,7 +52,7 @@
             .name = "hero",
             .prefab = "prefabs/hero.scene",
             .components = .{
-                .Transform3D = .{ .pos = .{ 0, 0, 3 }, .rot = .{ 0, 1, 0, 0 } },
+                .Transform3D = .{ .pos = .{ 0, 0, 3 }, .rot_deg = .{ 0, 180, 0 } },
             },
         },
         .{
@@ -60,7 +60,7 @@
             .name = "wolf",
             .prefab = "prefabs/wolf.scene",
             .components = .{
-                .Transform3D = .{ .pos = .{ -3.6, 0, -0.6 }, .rot = .{ 0, 0.38268, 0, 0.92388 } },
+                .Transform3D = .{ .pos = .{ -3.6, 0, -0.6 }, .rot_deg = .{ 0, 45, 0 } },
                 .Wolf = .{ .route = .{ .{ -3.6, 0, -0.6 }, .{ -7, 0, 3 }, .{ -2, 0, 8 } } },
             },
         },
@@ -69,7 +69,7 @@
             .name = "arch",
             .prefab = "prefabs/arch.scene",
             .components = .{
-                .Transform3D = .{ .pos = .{ 0, 0, -7 }, .rot = .{ 0, 0.70711, 0, 0.70711 } },
+                .Transform3D = .{ .pos = .{ 0, 0, -7 }, .rot_deg = .{ 0, 90, 0 } },
             },
         },
         .{
@@ -77,7 +77,7 @@
             .name = "shrine",
             .prefab = "prefabs/shrine.scene",
             .components = .{
-                .Transform3D = .{ .pos = .{ 3.4, 0, -0.8 }, .rot = .{ 0, -0.29552, 0, 0.95534 }, .scale = .{ 1.5, 1.5, 1.5 } },
+                .Transform3D = .{ .pos = .{ 3.4, 0, -0.8 }, .rot_deg = .{ 0, -34.377, 0 }, .scale = .{ 1.5, 1.5, 1.5 } },
             },
         },
         .{
@@ -85,7 +85,7 @@
             .name = "pillar a",
             .prefab = "prefabs/pillar.scene",
             .components = .{
-                .Transform3D = .{ .pos = .{ -6, 0, -4 }, .rot = .{ 0, 0.19867, 0, 0.98007 } },
+                .Transform3D = .{ .pos = .{ -6, 0, -4 }, .rot_deg = .{ 0, 22.918, 0 } },
             },
         },
         .{
@@ -93,7 +93,7 @@
             .name = "pillar b",
             .prefab = "prefabs/pillar.scene",
             .components = .{
-                .Transform3D = .{ .pos = .{ 6.5, 0, -5.5 }, .rot = .{ 0, 0.89121, 0, 0.4536 }, .scale = .{ 1.2, 1.2, 1.2 } },
+                .Transform3D = .{ .pos = .{ 6.5, 0, -5.5 }, .rot_deg = .{ 0, 126.05, 0 }, .scale = .{ 1.2, 1.2, 1.2 } },
             },
         },
         .{
@@ -101,7 +101,7 @@
             .name = "pillar c",
             .prefab = "prefabs/pillar.scene",
             .components = .{
-                .Transform3D = .{ .pos = .{ -8.5, 0, 3.5 }, .rot = .{ 0, 0.52269, 0, 0.85252 }, .scale = .{ 0.8, 0.8, 0.8 } },
+                .Transform3D = .{ .pos = .{ -8.5, 0, 3.5 }, .rot_deg = .{ 0, 63.026, 0 }, .scale = .{ 0.8, 0.8, 0.8 } },
             },
         },
         .{
@@ -109,7 +109,7 @@
             .name = "tree",
             .prefab = "prefabs/tree.scene",
             .components = .{
-                .Transform3D = .{ .pos = .{ 9, 0, 1.5 }, .rot = .{ 0, 0.3429, 0, 0.93937 }, .scale = .{ 1.2, 1.2, 1.2 } },
+                .Transform3D = .{ .pos = .{ 9, 0, 1.5 }, .rot_deg = .{ 0, 40.107, 0 }, .scale = .{ 1.2, 1.2, 1.2 } },
             },
         },
         .{
@@ -117,7 +117,7 @@
             .name = "dummy",
             .prefab = "prefabs/dummy.scene",
             .components = .{
-                .Transform3D = .{ .pos = .{ 2.2, 0, 5.4 }, .rot = .{ 0, 0.5155, 0, -0.85689 } },
+                .Transform3D = .{ .pos = .{ 2.2, 0, 5.4 }, .rot_deg = .{ 0, -62.062, 0 } },
             },
         },
         .{
@@ -125,7 +125,7 @@
             .name = "boulder 1",
             .prefab = "prefabs/boulder.scene",
             .components = .{
-                .Transform3D = .{ .pos = .{ -3, 0, 4.6 }, .rot = .{ 0, 0.14944, 0, 0.98877 } },
+                .Transform3D = .{ .pos = .{ -3, 0, 4.6 }, .rot_deg = .{ 0, 17.189, 0 } },
             },
         },
         .{
@@ -133,7 +133,7 @@
             .name = "boulder 2",
             .prefab = "prefabs/boulder.scene",
             .components = .{
-                .Transform3D = .{ .pos = .{ 4.8, 0, 3.6 }, .rot = .{ 0, 0.81342, 0, 0.58168 }, .scale = .{ 1.4, 1.4, 1.4 } },
+                .Transform3D = .{ .pos = .{ 4.8, 0, 3.6 }, .rot_deg = .{ 0, 108.863, 0 }, .scale = .{ 1.4, 1.4, 1.4 } },
             },
         },
         .{
@@ -141,7 +141,7 @@
             .name = "boulder 3",
             .prefab = "prefabs/boulder.scene",
             .components = .{
-                .Transform3D = .{ .pos = .{ -5.2, 0, -1.5 }, .rot = .{ 0, -0.89121, 0, 0.4536 }, .scale = .{ 0.8, 0.8, 0.8 } },
+                .Transform3D = .{ .pos = .{ -5.2, 0, -1.5 }, .rot_deg = .{ 0, -126.05, 0 }, .scale = .{ 0.8, 0.8, 0.8 } },
             },
         },
         .{
@@ -149,7 +149,7 @@
             .name = "boulder 4",
             .prefab = "prefabs/boulder.scene",
             .components = .{
-                .Transform3D = .{ .pos = .{ 7.8, 0, -2.2 }, .rot = .{ 0, 0.97572, 0, 0.21901 }, .scale = .{ 1.1, 1.1, 1.1 } },
+                .Transform3D = .{ .pos = .{ 7.8, 0, -2.2 }, .rot_deg = .{ 0, 154.698, 0 }, .scale = .{ 1.1, 1.1, 1.1 } },
             },
         },
         .{
@@ -157,7 +157,7 @@
             .name = "boulder 5",
             .prefab = "prefabs/boulder.scene",
             .components = .{
-                .Transform3D = .{ .pos = .{ -1.8, 0, -6 }, .rot = .{ 0, -0.81342, 0, 0.58168 }, .scale = .{ 1.3, 1.3, 1.3 } },
+                .Transform3D = .{ .pos = .{ -1.8, 0, -6 }, .rot_deg = .{ 0, -108.863, 0 }, .scale = .{ 1.3, 1.3, 1.3 } },
             },
         },
         .{
@@ -165,7 +165,7 @@
             .name = "crystal cluster 1",
             .prefab = "prefabs/crystal_cluster.scene",
             .components = .{
-                .Transform3D = .{ .pos = .{ 1.4, 0, 1 }, .rot = .{ 0, 0.2474, 0, 0.96891 }, .scale = .{ 1.1, 1.1, 1.1 } },
+                .Transform3D = .{ .pos = .{ 1.4, 0, 1 }, .rot_deg = .{ 0, 28.648, 0 }, .scale = .{ 1.1, 1.1, 1.1 } },
             },
         },
         .{
@@ -173,7 +173,7 @@
             .name = "crystal cluster 2",
             .prefab = "prefabs/crystal_cluster.scene",
             .components = .{
-                .Transform3D = .{ .pos = .{ -1.6, 0, -2.4 }, .rot = .{ 0, 0.75128, 0, 0.65998 }, .scale = .{ 0.9, 0.9, 0.9 } },
+                .Transform3D = .{ .pos = .{ -1.6, 0, -2.4 }, .rot_deg = .{ 0, 97.403, 0 }, .scale = .{ 0.9, 0.9, 0.9 } },
             },
         },
         .{
@@ -181,7 +181,7 @@
             .name = "ruin wall",
             .prefab = "prefabs/ruin_wall.scene",
             .components = .{
-                .Transform3D = .{ .pos = .{ 12, 0, -9 }, .rot = .{ 0, 0.2474, 0, 0.96891 } },
+                .Transform3D = .{ .pos = .{ 12, 0, -9 }, .rot_deg = .{ 0, 28.648, 0 } },
             },
         },
         .{
@@ -189,14 +189,14 @@
             .name = "ruin wall 2",
             .prefab = "prefabs/ruin_wall.scene",
             .components = .{
-                .Transform3D = .{ .pos = .{ -12, 0, -8 }, .rot = .{ 0, -0.19867, 0, 0.98007 } },
+                .Transform3D = .{ .pos = .{ -12, 0, -8 }, .rot_deg = .{ 0, -22.918, 0 } },
             },
         },
         .{
             .id = 24,
             .name = "sun",
             .components = .{
-                .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot = .{ -0.3046, -0.38145, -0.13475, 0.8623 } },
+                .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot_deg = .{ -38.911, -47.725, 0 } },
                 .DirectionalLight3D = .{ .color = .{ 1, 0.93139815, 0.8316242 }, .intensity = 3.6, .shadow_distance = 45 },
             },
         },
@@ -204,7 +204,7 @@
             .id = 25,
             .name = "shrine spot a",
             .components = .{
-                .Transform3D = .{ .pos = .{ 0, 1.33333, 0 }, .rot = .{ -0.00737, 0.9837, 0.17483, 0.04148 } },
+                .Transform3D = .{ .pos = .{ 0, 1.33333, 0 }, .rot_deg = .{ -20.156, 175.171, 0 } },
                 .SpotLight3D = .{ .color = .{ 1, 0.88640845, 0.7209683 }, .intensity = 60, .range = 16, .inner_deg = 18 },
                 .ChildOf = .{ .parent = 9 },
             },
@@ -213,7 +213,7 @@
             .id = 26,
             .name = "shrine spot b",
             .components = .{
-                .Transform3D = .{ .pos = .{ 0, 1.33333, 0 }, .rot = .{ -0.05539, 0.88458, 0.10885, 0.45011 } },
+                .Transform3D = .{ .pos = .{ 0, 1.33333, 0 }, .rot_deg = .{ -14.03, 126.062, 0 } },
                 .SpotLight3D = .{ .color = .{ 1, 0.88640845, 0.7209683 }, .intensity = 60, .range = 16, .inner_deg = 16, .outer_deg = 28 },
                 .ChildOf = .{ .parent = 9 },
             },
@@ -224,7 +224,7 @@
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 3, 9 } },
                 .Camera3D = .{ .fov_deg = 55, .far = 160, .priority = 1 },
-                .ThirdPersonOrbit = .{ .target = 6, .pivot_offset = .{ 0, 0.7, 0 }, .pitch = 0.32, .distance = 4.2, .collision_radius = 0.2 },
+                .ThirdPersonOrbit = .{ .target = 6, .pivot_offset = .{ 0, 0.7, 0 }, .pitch_deg = 18.3346, .distance = 4.2, .collision_radius = 0.2 },
             },
         },
         .{

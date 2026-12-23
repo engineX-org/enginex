@@ -311,6 +311,9 @@ fn drawComponent(ed: *Editor, sid: u32, e: Entity, entry: usize, en: *const scen
         return;
     }
     var ctx: Ctx = .{ .ed = ed, .sid = sid, .e = e, .entry = entry, .prefab = prefab_node and !added, .readonly = derived or !editable, .parent = &en.fields, .parent_bytes = live };
+    if (!ctx.readonly) {
+        if (en.toFile) |f| f(live);
+    }
     const before = doc.takeBefore(e, entry) catch return;
     defer doc.freeBytes(before);
 
@@ -327,6 +330,7 @@ fn drawComponent(ed: *Editor, sid: u32, e: Entity, entry: usize, en: *const scen
     navigation.inspectorControls(ed, entry);
 
     if (ctx.changed and doc.reloads == reloads) {
+        if (en.fromFile) |f| f(live);
         const active = c.igIsAnyItemActive();
         var lb: [64]u8 = undefined;
         doc.commit(sid, entry, before, active, ig.labelf(&lb, "Edit {s}", .{en.name})) catch |err| console.err("edit: {s}", .{@errorName(err)});
@@ -740,7 +744,9 @@ fn widget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
                 return ch;
             }
             const p: *f32 = @ptrCast(@alignCast(bytes.ptr));
-            return c.igDragFloatEx(lbl("##v"), p, hintSpeed(f), f.hint.min orelse 0, f.hint.max orelse 0, "%.3f", 0);
+            const ch = c.igDragFloatEx(lbl("##v"), p, hintSpeed(f), f.hint.min orelse 0, f.hint.max orelse 0, "%.3f", 0);
+            marks.mark("num:{s}", .{ctx.at()});
+            return ch;
         },
         .@"enum" => return enumWidget(f, bytes),
         .vec2 => {
@@ -749,7 +755,9 @@ fn widget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
         },
         .vec3 => {
             const p: *[3]f32 = @ptrCast(@alignCast(bytes.ptr));
-            return c.igDragFloat3Ex(lbl("##v"), p, hintSpeed(f), f.hint.min orelse 0, f.hint.max orelse 0, "%.2f", 0);
+            const ch = c.igDragFloat3Ex(lbl("##v"), p, hintSpeed(f), f.hint.min orelse 0, f.hint.max orelse 0, "%.2f", 0);
+            marks.mark("num:{s}", .{ctx.at()});
+            return ch;
         },
         .quat => return quatWidget(f, bytes),
         .color => {

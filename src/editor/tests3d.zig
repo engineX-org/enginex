@@ -79,7 +79,7 @@ const scene_text =
     \\            .Mesh3D = .{ .mesh = "builtin:cube" },
     \\        } },
     \\        .{ .id = 2, .name = "pivot", .components = .{
-    \\            .Transform3D = .{ .pos = .{ 6, 0, 2 }, .rot = .{ 0, 0.70710677, 0, 0.70710677 }, .scale = .{ 2, 2, 2 } },
+    \\            .Transform3D = .{ .pos = .{ 6, 0, 2 }, .rot_deg = .{ 0, 90, 0 }, .scale = .{ 2, 2, 2 } },
     \\        } },
     \\        .{ .id = 3, .name = "box b", .components = .{
     \\            .Transform3D = .{ .pos = .{ 0, 0, 0 } },
@@ -113,13 +113,13 @@ fn ctxScene(comptime at: []const u8, comptime rot: []const u8, comptime box: []c
     return ".{\n    .version = 1,\n    .entities = .{\n" ++
         "        .{ .id = 1, .name = \"floor\", .components = .{ .Transform3D = .{ .scale = .{ 20, 1, 20 } }, .Mesh3D = .{ .mesh = \"builtin:ground\" } } },\n" ++
         "        .{ .id = 2, .name = \"box\", .components = .{ .Transform3D = .{ .pos = " ++ box ++ " }, .Mesh3D = .{ .mesh = \"builtin:cube\" } } },\n" ++
-        "        .{ .id = 3, .name = \"sun\", .components = .{ .Transform3D = .{ .rot = .{ -0.3046, -0.38145, -0.13475, 0.8623 } }, .DirectionalLight3D = .{} } },\n" ++
-        "        .{ .id = 4, .name = \"inst\", .prefab = \"prefabs/cube.scene\", .components = .{ .Transform3D = .{ .pos = " ++ at ++ ", .rot = " ++ rot ++ " } } },\n" ++
+        "        .{ .id = 3, .name = \"sun\", .components = .{ .Transform3D = .{ .rot_deg = .{ -38.91, -47.73, 0 } }, .DirectionalLight3D = .{} } },\n" ++
+        "        .{ .id = 4, .name = \"inst\", .prefab = \"prefabs/cube.scene\", .components = .{ .Transform3D = .{ .pos = " ++ at ++ ", .rot_deg = " ++ rot ++ " } } },\n" ++
         "    },\n}\n";
 }
 
-const ctx_scene_a = ctxScene(".{ 6, 0, 2 }", ".{ 0, 0.70710677, 0, 0.70710677 }", ".{ 0, 0.5, 0 }");
-const ctx_scene_b = ctxScene(".{ -3, 1, 0 }", ".{ 0, 0, 0, 1 }", ".{ 1, 0.5, 1 }");
+const ctx_scene_a = ctxScene(".{ 6, 0, 2 }", ".{ 0, 90, 0 }", ".{ 0, 0.5, 0 }");
+const ctx_scene_b = ctxScene(".{ -3, 1, 0 }", ".{ 0, 0, 0 }", ".{ 1, 0.5, 1 }");
 
 const prefab_files = [_]scene.EmbeddedFile{
     .{ .path = "prefabs/cube.scene", .bytes =
@@ -663,6 +663,13 @@ test "editor: the gizmo rotates and scales, with snapping on Ctrl" {
     // Position and scale did not change.
     try expectVec(Vec3.v(0, 0, 0), h.local(a).pos, 1e-5);
     try expectVec(Vec3.one, h.local(a).scale, 1e-5);
+    const written = try h.ed.doc.getField(Vec3, a, "Transform3D", "rot_deg");
+    const back = m3.Quat.fromEuler(std.math.degreesToRadians(written.x), std.math.degreesToRadians(written.y), std.math.degreesToRadians(written.z));
+    try std.testing.expect(back.approx(rot, 1e-4) or back.approx(.{ .x = -rot.x, .y = -rot.y, .z = -rot.z, .w = -rot.w }, 1e-4));
+    const text = try h.ed.doc.sceneBytes();
+    defer alloc.free(text);
+    try std.testing.expect(std.mem.indexOf(u8, text, ".rot_deg = .{") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, ".rot = ") == null);
 }
 
 test "editor: a gizmo drag is refused while the game runs or the document is read only" {
@@ -1116,7 +1123,7 @@ const nest3_outer =
     \\.{
     \\    .version = 1,
     \\    .entities = .{
-    \\        .{ .id = 1, .prefab = "prefabs/nest3_wing.scene", .components = .{ .Transform3D = .{ .pos = .{ 10, 0, 0 }, .rot = .{ 0, 0.70710677, 0, 0.70710677 }, .scale = .{ 2, 2, 2 } } } },
+    \\        .{ .id = 1, .prefab = "prefabs/nest3_wing.scene", .components = .{ .Transform3D = .{ .pos = .{ 10, 0, 0 }, .rot_deg = .{ 0, 90, 0 }, .scale = .{ 2, 2, 2 } } } },
     \\        .{ .id = 2, .name = "other", .components = .{ .Transform3D = .{ .pos = .{ 0, 0, 5 } }, .Mesh3D = .{ .mesh = "builtin:cube" } } },
     \\    },
     \\}
@@ -1297,7 +1304,7 @@ const shrine_scene =
     \\            .Mesh3D = .{ .mesh = "builtin:ground" },
     \\        } },
     \\        .{ .id = 2, .name = "shrine", .prefab = "prefabs/shrine.scene", .components = .{
-    \\            .Transform3D = .{ .pos = .{ 3.4, 0, -0.8 }, .rot = .{ 0, -0.29552, 0, 0.95534 }, .scale = .{ 1.5, 1.5, 1.5 } },
+    \\            .Transform3D = .{ .pos = .{ 3.4, 0, -0.8 }, .rot_deg = .{ 0, -34.377, 0 }, .scale = .{ 1.5, 1.5, 1.5 } },
     \\        } },
     \\    },
     \\}
@@ -1311,7 +1318,7 @@ const rig_scene =
     \\    .version = 1,
     \\    .entities = .{
     \\        .{ .id = 2, .prefab = "prefabs/rig.scene", .components = .{
-    \\            .Transform3D = .{ .pos = .{ 2, 0, 1 }, .rot = .{ 0, 0.70710677, 0, 0.70710677 } },
+    \\            .Transform3D = .{ .pos = .{ 2, 0, 1 }, .rot_deg = .{ 0, 90, 0 } },
     \\        }, .children = .{
     \\            .{ .local = 2, .id = 3 },
     \\            .{ .local = 3, .id = 4 },
@@ -1379,7 +1386,7 @@ test "editor: + Entity in a prefab tab adds a node under the root, Save writes i
     try std.testing.expect(lamp != 0);
     try std.testing.expect(h.game.world.has(render3d_comps.PointLight3D, h.ed.doc.entity(lamp).?));
     try std.testing.expect(h.ed.doc.parentOf(h.ed.doc.entity(lamp).?).?.eql(h.ed.doc.entity(shrine).?));
-    const inst = tr.Transform3D{ .pos = Vec3.v(3.4, 0, -0.8), .rot = .{ .x = 0, .y = -0.29552, .z = 0, .w = 0.95534 }, .scale = Vec3.v(1.5, 1.5, 1.5) };
+    const inst = tr.Transform3D{ .pos = Vec3.v(3.4, 0, -0.8), .rot = m3.Quat.fromEuler(0, std.math.degreesToRadians(@as(f32, -34.377)), 0), .scale = Vec3.v(1.5, 1.5, 1.5) };
     try expectVec(inst.matrix().transformPoint(Vec3.v(0, 2, 0)), h.world(lamp).pos, 1e-3);
     // The instance itself keeps its own place.
     try expectVec(Vec3.v(3.4, 0, -0.8), h.local(shrine).pos, 1e-5);
@@ -1656,7 +1663,7 @@ test "editor: Revert to scene file on a 3D instance keeps its position, rotation
         \\    .version = 1,
         \\    .entities = .{
         \\        .{ .id = 1, .name = "shrine", .prefab = "prefabs/shrine.scene", .components = .{
-        \\            .Transform3D = .{ .pos = .{ 3.4, 0, -0.8 }, .rot = .{ 0, -0.29552, 0, 0.95534 }, .scale = .{ 1.5, 1.5, 1.5 } },
+        \\            .Transform3D = .{ .pos = .{ 3.4, 0, -0.8 }, .rot_deg = .{ 0, -34.377, 0 }, .scale = .{ 1.5, 1.5, 1.5 } },
         \\            .Mesh3D = .{ .mesh = "builtin:ground" },
         \\        } },
         \\    },
@@ -2329,7 +2336,7 @@ const ik_scene =
     \\    .version = 1,
     \\    .entities = .{
     \\        .{ .id = 1, .name = "hero", .components = .{
-    \\            .Transform3D = .{ .pos = .{ 2, 0.5, -1 }, .rot = .{ 0, 0.70710677, 0, 0.70710677 }, .scale = .{ 1.5, 1.5, 1.5 } },
+    \\            .Transform3D = .{ .pos = .{ 2, 0.5, -1 }, .rot_deg = .{ 0, 90, 0 }, .scale = .{ 1.5, 1.5, 1.5 } },
     \\            .Mesh3D = .{ .mesh = "character.glb" },
     \\            .Animator3D = .{ .clip = "Idle_Loop", .libraries = .{"character_clips.glb"} },
     \\            .IkRig = .{ .hips = "pelvis", .constraints = .{
@@ -2339,7 +2346,7 @@ const ik_scene =
     \\                .{ .kind = .two_bone, .root = "upperarm_r", .mid = "lowerarm_r", .tip = "hand_r", .target_pos = .{ 2.4, 1.9, -1.6 }, .use_pole = true, .pole = 2, .pole_pos = .{ 0, -0.6, 0.4 } },
     \\            } },
     \\        } },
-    \\        .{ .id = 2, .name = "gaze", .components = .{ .Transform3D = .{ .pos = .{ 4, 2.6, -1.5 }, .rot = .{ 0, 0, 0.38268343, 0.92387953 }, .scale = .{ 2, 2, 2 } } } },
+    \\        .{ .id = 2, .name = "gaze", .components = .{ .Transform3D = .{ .pos = .{ 4, 2.6, -1.5 }, .rot_deg = .{ 0, 0, 45 }, .scale = .{ 2, 2, 2 } } } },
     \\        .{ .id = 3, .name = "other", .components = .{ .Transform3D = .{ .pos = .{ -3, 0, 0 } }, .Mesh3D = .{ .mesh = "builtin:cube" } } },
     \\    },
     \\}
@@ -2535,4 +2542,37 @@ test "editor: the joints of an IkRig and of each constraint in its list are pick
     try std.testing.expectEqual(scene.AssetKind.other, source_hint.asset.?);
     var eb: [64]u8 = undefined;
     try std.testing.expectEqualStrings("not a .glb or .gltf file", inspector.extNote(source_hint, &eb));
+}
+
+test "editor: a rotation typed in the Inspector keeps its numbers, also at pitch 90, and a gizmo turn there reads as yaw 0 with the roll carrying it" {
+    var h = try Harness.init(scene_text);
+    defer h.deinit();
+    const a = h.sid("box a");
+    const rad = std.math.degreesToRadians;
+    try h.ed.doc.setField(a, "Transform3D", "rot_deg", Vec3.v(90, 30, 40));
+    try expectVec(Vec3.v(90, 30, 40), try h.ed.doc.getField(Vec3, a, "Transform3D", "rot_deg"), 0);
+    try std.testing.expect(h.local(a).rot.approx(m3.Quat.fromEuler(rad(@as(f32, 90)), rad(@as(f32, 30)), rad(@as(f32, 40))), 1e-6));
+    {
+        const text = try h.ed.doc.sceneBytes();
+        defer alloc.free(text);
+        try std.testing.expect(std.mem.indexOf(u8, text, ".rot_deg = .{ 90, 30, 40 }") != null);
+        try std.testing.expect(std.mem.indexOf(u8, text, ".rot = ") == null);
+    }
+
+    try h.ed.doc.setField(a, "Transform3D", "rot_deg", Vec3.v(450, -270, 720));
+    {
+        const text = try h.ed.doc.sceneBytes();
+        defer alloc.free(text);
+        try std.testing.expect(std.mem.indexOf(u8, text, ".rot_deg = .{ 450, -270, 720 }") != null);
+    }
+
+    var t = h.local(a);
+    t.rot = m3.Quat.fromEuler(rad(@as(f32, 90)), rad(@as(f32, 30)), 0);
+    try h.ed.doc.setTransform3D(a, t, false, "Rotate");
+    const shown = try h.ed.doc.getField(Vec3, a, "Transform3D", "rot_deg");
+    try expectVec(Vec3.v(90, 0, -30), shown, 0.01);
+    try std.testing.expect(m3.Quat.fromEuler(rad(shown.x), rad(shown.y), rad(shown.z)).approx(t.rot, 1e-4) or
+        m3.Quat.fromEuler(rad(shown.x), rad(shown.y), rad(shown.z)).approx(.{ .x = -t.rot.x, .y = -t.rot.y, .z = -t.rot.z, .w = -t.rot.w }, 1e-4));
+    try h.ed.doc.undo();
+    try expectVec(Vec3.v(450, -270, 720), try h.ed.doc.getField(Vec3, a, "Transform3D", "rot_deg"), 0);
 }

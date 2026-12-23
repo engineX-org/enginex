@@ -340,7 +340,7 @@ test "particles: a burst with gravity lands where the parabola says" {
     defer s.deinit(alloc);
     const pr: proc.Process = .{
         .direction = .{ .x = 0, .y = 1, .z = 0 },
-        .spread = 0,
+        .spread_deg = 0,
         .initial_velocity_min = 5,
         .initial_velocity_max = 5,
     };
@@ -366,7 +366,7 @@ test "particles: the same steps give the same bits" {
     defer s1.deinit(alloc);
     var s2 = try State.init(alloc, 500, 128);
     defer s2.deinit(alloc);
-    const pr: proc.Process = .{ .emission_shape = .sphere, .spread = 180, .initial_velocity_min = 1, .initial_velocity_max = 3, .turbulence_strength = 2 };
+    const pr: proc.Process = .{ .emission_shape = .sphere, .spread_deg = 180, .initial_velocity_min = 1, .initial_velocity_max = 3, .turbulence_strength = 2 };
     const cfg: proc.Config = .{ .amount = 500, .lifetime = 2, .width = 128, .seed = 7 };
     var t: f32 = 0;
     for (0..90) |_| {

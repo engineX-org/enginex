@@ -96,6 +96,7 @@ pub const removedOf = origin.removedOf;
 test {
     std.testing.refAllDecls(@This());
     _ = @import("tests.zig");
+    _ = @import("rotation_tests.zig");
     _ = @import("builtin.zig");
     _ = @import("builtin_tests.zig");
 }

@@ -9,10 +9,17 @@
 //! Skipped fields are never written or read and keep their default (or zero). Any other field of an
 //! unsupported type (a pointer, a function, ...) is a compile error that names the field.
 //!
+//! Angles in files are degrees. A struct keeps an angle the code uses in radians, or a `Quat`, in a field
+//! named in `scene_runtime`, and the file holds its twin `<name>_deg` (an `f32`, or a `Vec3` of pitch, yaw
+//! and roll for a `Quat` or a `Vec3`). Reading a file sets the runtime field from the twin; writing
+//! keeps the twin as authored while it still agrees with the runtime field, so 450 stays 450, and
+//! otherwise derives it from the runtime field.
+//!
 //! Optional declarations on a component:
 //!
 //!     pub const scene_name = "Enemy";                  // name in files (default: short type name)
 //!     pub const scene_skip = .{ "rt" };                // runtime-only fields
+//!     pub const scene_runtime = .{ "rot" };            // angles in radians or quaternions; the file holds `rot_deg`
 //!     pub const scene_derives = .{ Body2D, Collider }; // components built from this one at load
 //!     pub const scene_hints = .{                       // inspector hints per field
 //!         .patrol_range = .{ .min = 0, .max = 2000, .step = 8 },
@@ -53,6 +60,8 @@ pub const Hint = struct {
     when: ?When = null,
     /// The field is saved and loaded but not listed for editing: `.logic = .{ .hidden = true }`.
     hidden: bool = false,
+    /// The field is in `scene_runtime`: animations address it, files hold its `_deg` twin instead.
+    runtime: bool = false,
     /// A field whose values the editor can list: the inspector shows a searchable list of them and
     /// notes a value that is not in it. On an array or slice the hint is the elements'.
     pick: ?Pick = null,
@@ -321,11 +330,91 @@ pub fn kindOf(comptime T: type) Kind {
     };
 }
 
+/// True for a field the file does not hold: in `scene_skip`, or in `scene_runtime` (its twin is in the file).
 pub fn isSkipped(comptime T: type, comptime name: []const u8) bool {
+    return comptime isOmitted(T, name) or isRuntime(T, name);
+}
+
+/// True for a field in `scene_skip`: neither the file nor the inspector knows it.
+pub fn isOmitted(comptime T: type, comptime name: []const u8) bool {
     @setEvalBranchQuota(1_000_000);
     if (!@hasDecl(T, "scene_skip")) return false;
     inline for (T.scene_skip) |s| if (comptime std.mem.eql(u8, s, name)) return true;
     return false;
+}
+
+pub fn isRuntime(comptime T: type, comptime name: []const u8) bool {
+    @setEvalBranchQuota(1_000_000);
+    if (!@hasDecl(T, "scene_runtime")) return false;
+    inline for (T.scene_runtime) |s| if (comptime std.mem.eql(u8, s, name)) return true;
+    return false;
+}
+
+pub fn hasRuntime(comptime T: type) bool {
+    return comptime @typeInfo(T) == .@"struct" and @hasDecl(T, "scene_runtime") and T.scene_runtime.len > 0;
+}
+
+const angle_rounding: f32 = 10000;
+const angle_slack: f32 = 1e-5;
+
+fn degOf(r: f32) f32 {
+    return @round(std.math.radiansToDegrees(r) * angle_rounding) / angle_rounding;
+}
+
+fn eulerDeg(q: m3.Quat) m3.Vec3 {
+    const e = q.toEuler();
+    return .{ .x = degOf(e.x), .y = degOf(e.y), .z = degOf(e.z) };
+}
+
+fn eulerQuat(d: m3.Vec3) m3.Quat {
+    return m3.Quat.fromEuler(std.math.degreesToRadians(d.x), std.math.degreesToRadians(d.y), std.math.degreesToRadians(d.z));
+}
+
+fn quatNear(a: m3.Quat, b: m3.Quat) bool {
+    const same = @max(@max(@abs(a.x - b.x), @abs(a.y - b.y)), @max(@abs(a.z - b.z), @abs(a.w - b.w)));
+    const flipped = @max(@max(@abs(a.x + b.x), @abs(a.y + b.y)), @max(@abs(a.z + b.z), @abs(a.w + b.w)));
+    return @min(same, flipped) <= angle_slack;
+}
+
+/// Makes the `_deg` twin of every `scene_runtime` field of `v` agree with the runtime field: a twin that
+/// still describes it stays as it is, any other is derived from it (rounded to 1e-4 degrees).
+pub fn toFile(comptime T: type, v: *T) void {
+    inline for (T.scene_runtime) |name| {
+        const twin = name ++ "_deg";
+        const R = @TypeOf(@field(v.*, name));
+        const cur = &@field(v.*, name);
+        const deg = &@field(v.*, twin);
+        if (R == f32) {
+            const want = std.math.degreesToRadians(deg.*);
+            if (!(@abs(cur.* - want) <= angle_slack * @max(1, @abs(cur.*)))) deg.* = degOf(cur.*);
+        } else if (R == m3.Vec3) {
+            const want: m3.Vec3 = .{ .x = std.math.degreesToRadians(deg.x), .y = std.math.degreesToRadians(deg.y), .z = std.math.degreesToRadians(deg.z) };
+            const tol = angle_slack * @max(1, @max(@abs(cur.x), @max(@abs(cur.y), @abs(cur.z))));
+            if (!(@abs(cur.x - want.x) <= tol and @abs(cur.y - want.y) <= tol and @abs(cur.z - want.z) <= tol))
+                deg.* = .{ .x = degOf(cur.x), .y = degOf(cur.y), .z = degOf(cur.z) };
+        } else {
+            if (!quatNear(eulerQuat(deg.*), cur.*)) deg.* = eulerDeg(cur.*);
+        }
+    }
+}
+
+/// Sets every `scene_runtime` field of `v` from its `_deg` twin.
+pub fn fromFile(comptime T: type, v: *T) void {
+    inline for (T.scene_runtime) |name| {
+        const deg = @field(v.*, name ++ "_deg");
+        const R = @TypeOf(@field(v.*, name));
+        if (R == f32) {
+            @field(v.*, name) = std.math.degreesToRadians(deg);
+        } else if (R == m3.Vec3) {
+            @field(v.*, name) = .{ .x = std.math.degreesToRadians(deg.x), .y = std.math.degreesToRadians(deg.y), .z = std.math.degreesToRadians(deg.z) };
+        } else {
+            @field(v.*, name) = eulerQuat(deg);
+        }
+    }
+}
+
+fn variantName(comptime fname: []const u8, comptime ft: type) []const u8 {
+    return if (ft == m3.Quat) fname ++ "_deg" else fname;
 }
 
 fn hasDefault(comptime T: type, comptime i: usize) bool {
@@ -352,7 +441,27 @@ pub fn validate(comptime T: type, comptime path: []const u8) void {
                 if (s.is_tuple) @compileError("scene: " ++ path ++ " is a tuple type, which cannot be saved");
                 for (s.field_names, s.field_types, s.field_attrs) |name, ft, attrs| {
                     if (attrs.@"comptime" or isSkipped(T, name)) continue;
+                    if (ft == m3.Quat) @compileError("scene: " ++ path ++ "." ++ name ++ " is a Quat; files hold angles in degrees. List it in `scene_runtime` and add `" ++ name ++ "_deg: Vec3`");
                     validate(ft, path ++ "." ++ name);
+                }
+                if (@hasDecl(T, "scene_runtime")) {
+                    for (T.scene_runtime) |rn| {
+                        var found = false;
+                        for (s.field_names, s.field_types) |name, ft| {
+                            if (!std.mem.eql(u8, name, rn)) continue;
+                            found = true;
+                            if (ft != f32 and ft != m3.Vec3 and ft != m3.Quat) @compileError("scene: " ++ @typeName(T) ++ "." ++ rn ++ " is in `scene_runtime` and must be an f32, a Vec3 or a Quat");
+                            var twin = false;
+                            for (s.field_names, s.field_types) |tn, tt| {
+                                if (!std.mem.eql(u8, tn, rn ++ "_deg")) continue;
+                                twin = true;
+                                if (tt != (if (ft == f32) f32 else m3.Vec3)) @compileError("scene: " ++ @typeName(T) ++ "." ++ tn ++ " must be " ++ (if (ft == f32) "an f32" else "a Vec3") ++ " of degrees");
+                                if (isSkipped(T, tn)) @compileError("scene: " ++ @typeName(T) ++ "." ++ tn ++ " is the file's twin of " ++ rn ++ " and cannot be skipped");
+                            }
+                            if (!twin) @compileError("scene: " ++ @typeName(T) ++ "." ++ rn ++ " is in `scene_runtime` and needs a field `" ++ rn ++ "_deg` for the file");
+                        }
+                        if (!found) @compileError("scene: " ++ @typeName(T) ++ ".scene_runtime names a field that does not exist: " ++ rn);
+                    }
                 }
                 if (@hasDecl(T, "scene_skip")) {
                     for (T.scene_skip) |sk| {
@@ -486,13 +595,14 @@ pub fn readValue(comptime T: type, ctx: *ReadCtx, node: Zoir.Node.Index, out: *T
         },
         .quat => switch (node.get(ctx.doc.zoir)) {
             .array_literal => |r| {
-                if (r.len != 4) return ctx.failAt(node, "a Quat needs 4 numbers (x, y, z, w), found {d}", .{r.len});
-                out.x = try numberNode(ctx, f32, r.at(0));
-                out.y = try numberNode(ctx, f32, r.at(1));
-                out.z = try numberNode(ctx, f32, r.at(2));
-                out.w = try numberNode(ctx, f32, r.at(3));
+                if (r.len != 3) return ctx.failAt(node, "a rotation is 3 angles in degrees (pitch, yaw, roll), found {d} numbers", .{r.len});
+                out.* = eulerQuat(.{
+                    .x = try numberNode(ctx, f32, r.at(0)),
+                    .y = try numberNode(ctx, f32, r.at(1)),
+                    .z = try numberNode(ctx, f32, r.at(2)),
+                });
             },
-            else => try readStruct(T, ctx, node, out, fresh),
+            else => return ctx.failAt(node, "a rotation is .{{ pitch, yaw, roll }} in degrees", .{}),
         },
         .rect => switch (node.get(ctx.doc.zoir)) {
             .array_literal => |r| {
@@ -588,6 +698,9 @@ fn readStruct(comptime T: type, ctx: *ReadCtx, node: Zoir.Node.Index, out: *T, f
         else => return ctx.failAt(node, "expected .{{ ... }} with the fields of {s}", .{shortTypeName(T)}),
     };
     if (fresh) applyDefaults(T, out);
+    if (comptime hasRuntime(T)) {
+        if (!fresh) toFile(T, out);
+    }
     var seen: [info.field_names.len]bool = @splat(false);
     for (names, 0..) |nm, i| {
         const name = nm.get(ctx.doc.zoir);
@@ -602,7 +715,16 @@ fn readStruct(comptime T: type, ctx: *ReadCtx, node: Zoir.Node.Index, out: *T, f
                 }
             }
         }
-        if (!matched) return ctx.fail(ctx.doc.nameLoc(val), "unknown field .{s} of {s} (fields: " ++ fieldList(T) ++ ")", .{ name, shortTypeName(T) });
+        if (!matched) {
+            inline for (info.field_names) |fname| {
+                if (comptime std.mem.endsWith(u8, fname, "_deg") and !isSkipped(T, fname)) {
+                    if (std.mem.eql(u8, fname[0 .. fname.len - 4], name)) {
+                        return ctx.fail(ctx.doc.nameLoc(val), "unknown field .{s} of {s}: angles are written in degrees, as ." ++ fname ++ (if (@FieldType(T, fname) == m3.Vec3) " = .{{ pitch, yaw, roll }}" else " = <degrees>"), .{ name, shortTypeName(T) });
+                    }
+                }
+            }
+            return ctx.fail(ctx.doc.nameLoc(val), "unknown field .{s} of {s} (fields: " ++ fieldList(T) ++ ")", .{ name, shortTypeName(T) });
+        }
     }
     if (fresh) {
         inline for (info.field_names, info.field_types, info.field_attrs, 0..) |fname, ft, attrs, fi| {
@@ -611,6 +733,7 @@ fn readStruct(comptime T: type, ctx: *ReadCtx, node: Zoir.Node.Index, out: *T, f
             }
         }
     }
+    if (comptime hasRuntime(T)) fromFile(T, out);
 }
 
 fn readUnion(comptime T: type, ctx: *ReadCtx, node: Zoir.Node.Index, out: *T) ReadError!void {
@@ -619,7 +742,7 @@ fn readUnion(comptime T: type, ctx: *ReadCtx, node: Zoir.Node.Index, out: *T) Re
         .enum_literal => |s| {
             const name = s.get(ctx.doc.zoir);
             inline for (info.field_names, info.field_types) |fname, ft| {
-                if (std.mem.eql(u8, fname, name)) {
+                if (std.mem.eql(u8, comptime variantName(fname, ft), name)) {
                     if (ft != void) return ctx.failAt(node, ".{s} of {s} carries a value: write .{{ .{s} = ... }}", .{ name, shortTypeName(T), name });
                     out.* = @unionInit(T, fname, {});
                     return;
@@ -631,7 +754,7 @@ fn readUnion(comptime T: type, ctx: *ReadCtx, node: Zoir.Node.Index, out: *T) Re
             if (s.names.len != 1) return ctx.failAt(node, "a {s} value has exactly one variant", .{shortTypeName(T)});
             const name = s.names[0].get(ctx.doc.zoir);
             inline for (info.field_names, info.field_types) |fname, ft| {
-                if (std.mem.eql(u8, fname, name)) {
+                if (std.mem.eql(u8, comptime variantName(fname, ft), name)) {
                     out.* = @unionInit(T, fname, zeroed(ft));
                     try readValue(ft, ctx, s.vals.at(0), &@field(out.*, fname), true);
                     return;
@@ -654,7 +777,7 @@ fn enumList(comptime T: type) []const u8 {
 fn unionList(comptime T: type) []const u8 {
     comptime {
         var s: []const u8 = "";
-        for (@typeInfo(T).@"union".field_names, 0..) |n, i| s = s ++ (if (i > 0) ", " else "") ++ "." ++ n;
+        for (@typeInfo(T).@"union".field_names, @typeInfo(T).@"union".field_types, 0..) |n, ft, i| s = s ++ (if (i > 0) ", " else "") ++ "." ++ variantName(n, ft);
         return s;
     }
 }
@@ -688,6 +811,17 @@ fn shortName(comptime full: []const u8) []const u8 {
 
 /// Deep equality over the fields that are saved.
 pub fn eql(comptime T: type, a: *const T, b: *const T) bool {
+    if (comptime hasRuntime(T)) {
+        var x = a.*;
+        var y = b.*;
+        toFile(T, &x);
+        toFile(T, &y);
+        return eqlFields(T, &x, &y);
+    }
+    return eqlFields(T, a, b);
+}
+
+fn eqlFields(comptime T: type, a: *const T, b: *const T) bool {
     @setEvalBranchQuota(1_000_000);
     switch (comptime kindOf(T)) {
         .bool, .int, .@"enum" => return a.* == b.*,
@@ -740,6 +874,17 @@ pub fn eql(comptime T: type, a: *const T, b: *const T) bool {
 /// are compared whole, so a path that goes into one compares that whole value. Null for a name that
 /// is not a field.
 pub fn eqlPath(comptime T: type, a: *const T, b: *const T, path: []const u8) ?bool {
+    if (comptime hasRuntime(T)) {
+        var x = a.*;
+        var y = b.*;
+        toFile(T, &x);
+        toFile(T, &y);
+        return eqlPathFields(T, &x, &y, path);
+    }
+    return eqlPathFields(T, a, b, path);
+}
+
+fn eqlPathFields(comptime T: type, a: *const T, b: *const T, path: []const u8) ?bool {
     @setEvalBranchQuota(1_000_000);
     if (path.len == 0 or comptime kindOf(T) != .@"struct") return eql(T, a, b);
     const dot = std.mem.indexOfScalar(u8, path, '.') orelse path.len;
@@ -810,14 +955,13 @@ pub fn writeValue(comptime T: type, w: *Writer, names: EntityNames, v: *const T)
             try w.writeAll(" }");
         },
         .quat => {
+            const d = eulerDeg(v.*);
             try w.writeAll(".{ ");
-            try writeFloat(w, v.x);
+            try writeFloat(w, d.x);
             try w.writeAll(", ");
-            try writeFloat(w, v.y);
+            try writeFloat(w, d.y);
             try w.writeAll(", ");
-            try writeFloat(w, v.z);
-            try w.writeAll(", ");
-            try writeFloat(w, v.w);
+            try writeFloat(w, d.z);
             try w.writeAll(" }");
         },
         .rect => {
@@ -875,7 +1019,7 @@ pub fn writeValue(comptime T: type, w: *Writer, names: EntityNames, v: *const T)
                     if (ft == void) {
                         try w.print(".{f}", .{std.zig.fmtId(n)});
                     } else {
-                        try w.print(".{{ .{f} = ", .{std.zig.fmtId(n)});
+                        try w.print(".{{ .{f} = ", .{std.zig.fmtId(comptime variantName(n, ft))});
                         try writeValue(ft, w, names, &@field(v.*, n));
                         try w.writeAll(" }");
                     }
@@ -889,6 +1033,20 @@ pub fn writeValue(comptime T: type, w: *Writer, names: EntityNames, v: *const T)
 /// `base` every field is written. A field with no default is written unless `meaningful` says `base`
 /// is a complete value (a prefab's, or a default the parent field carries).
 pub fn writeStruct(comptime T: type, w: *Writer, names: EntityNames, v: *const T, base: ?*const T, meaningful: bool) WriteError!void {
+    if (comptime hasRuntime(T)) {
+        var x = v.*;
+        toFile(T, &x);
+        var y: T = undefined;
+        if (base) |b| {
+            y = b.*;
+            toFile(T, &y);
+        }
+        return writeFields(T, w, names, &x, if (base != null) &y else null, meaningful);
+    }
+    return writeFields(T, w, names, v, base, meaningful);
+}
+
+fn writeFields(comptime T: type, w: *Writer, names: EntityNames, v: *const T, base: ?*const T, meaningful: bool) WriteError!void {
     @setEvalBranchQuota(1_000_000);
     const info = @typeInfo(T).@"struct";
     try w.writeAll(".{");
@@ -1122,13 +1280,17 @@ pub fn describe(comptime T: type, comptime name: []const u8, comptime hint: Hint
                 const info = @typeInfo(T).@"struct";
                 var n_fields: usize = 0;
                 for (info.field_names, info.field_attrs) |n, attrs| {
-                    if (!attrs.@"comptime" and !isSkipped(T, n)) n_fields += 1;
+                    if (!attrs.@"comptime" and !isOmitted(T, n)) n_fields += 1;
                 }
                 var fs: [n_fields]Field = undefined;
                 var k: usize = 0;
                 for (info.field_names, info.field_types, info.field_attrs, 0..) |n, ft, attrs, i| {
-                    if (attrs.@"comptime" or isSkipped(T, n)) continue;
+                    if (attrs.@"comptime" or isOmitted(T, n)) continue;
                     var sub = describe(ft, n, hintOf(T, n));
+                    if (isRuntime(T, n)) {
+                        sub.hint.hidden = true;
+                        sub.hint.runtime = true;
+                    }
                     sub.offset = @offsetOf(T, n);
                     sub.required = !hasDefault(T, i);
                     fs[k] = sub;

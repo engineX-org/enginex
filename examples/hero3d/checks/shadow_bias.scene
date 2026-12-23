@@ -5,7 +5,7 @@
     .entities = .{
         .{ .id = 1, .name = "hero", .prefab = "prefabs/hero.scene", .components = .{ .Transform3D = .{ .pos = .{ 400, 0, 400 } } } },
         .{ .id = 2, .name = "orbit camera", .components = .{
-            .Transform3D = .{ .pos = .{ 0, 2.5, -0.7 }, .rot = .{ -0.707107, 0, 0, 0.707107 } },
+            .Transform3D = .{ .pos = .{ 0, 2.5, -0.7 }, .rot_deg = .{ -90, 0, 0 } },
             .Camera3D = .{ .fov_deg = 30, .far = 160, .priority = 1 },
         } },
         .{ .id = 9, .name = "first person camera", .components = .{
@@ -17,7 +17,7 @@
             .Mesh3D = .{ .mesh = "builtin:ground" },
         } },
         .{ .id = 4, .name = "sun", .components = .{
-            .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot = .{ -0.382683, 0, 0, 0.92388 } },
+            .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot_deg = .{ -45, 0, 0 } },
             .DirectionalLight3D = .{ .color = "ffffff", .intensity = 3, .shadow_distance = 60 },
         } },
         .{ .id = 5, .name = "sun cube", .components = .{
@@ -29,7 +29,7 @@
             .Mesh3D = .{ .mesh = "builtin:cube" },
         } },
         .{ .id = 6, .name = "spot", .components = .{
-            .Transform3D = .{ .pos = .{ 60, 10, 0 }, .rot = .{ -0.492423, 0, 0, 0.870356 } },
+            .Transform3D = .{ .pos = .{ 60, 10, 0 }, .rot_deg = .{ -59, 0, 0 } },
             .SpotLight3D = .{ .intensity = 400, .range = 40, .inner_deg = 20, .outer_deg = 32 },
         } },
         .{ .id = 7, .name = "spot cube", .components = .{
