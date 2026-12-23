@@ -191,7 +191,7 @@ third_party/    single-header C libraries
 The engine folders under `src/` are `ecs`, `anim`, `rendergraph`, `scene`, `editor`,
 `r3d`, `physics`, `physics3d`, `nav`, `nav2d`, `camera`, `det`, `profiler`, `platform`,
 `gamepad`, `material` and `shaders`. The files `app.zig`, `gfx.zig`, `text.zig`,
-`audio.zig`, `input.zig`, `fx.zig`, `fileio.zig` and `physics2d.zig` are the app
+`audio.zig`, `input.zig`, `fx.zig` and `fileio.zig` are the app
 loop and the 2D layer.
 
 ## Quick start
@@ -1321,7 +1321,7 @@ machine was busy, so read the figures to about 0.3 ms). A frame with one particl
 
 `src/physics/` puts Box2D bodies behind components. Courier's world runs
 on it (see `examples/courier/README.md`). Characters use the `Mover.slide` of
-`physics2d.zig`. Exported as `enginex.physics`.
+`physics/mover.zig`. Exported as `enginex.physics`.
 
 ```zig
 const Layer = enum { world, player, enemy, hazard, trigger };
