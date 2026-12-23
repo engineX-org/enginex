@@ -18,6 +18,25 @@
 //! Tweens are entities that carry a `Tween` component; a timeline plays from a `TimelinePlayer`
 //! component that names a `.timeline` file (`timeline.zig`).
 //!
+//! A value that is not a component field. Tweens reach a value by `Component.field`, so a game keeps
+//! the values it animates (a screen fade, a HUD alpha, a volume) as fields of a component of its own, on
+//! one named entity, and reads them from there:
+//!
+//!     try an.tween(&cmd, screen, "Fade.alpha", 1.0, 0.5, .{});
+//!     try an.tween(&cmd, any_entity, "#Screen.Fade.alpha", 1.0, 0.5, .{});    // by name, from any entity
+//!
+//! The tween is saved with the scene, cancels by field and cannot outlive its value.
+//!
+//! A delayed call runs a function or sends an event after a time, and can be cancelled:
+//!
+//!     const id = an.after(&cmd, 1.2, .{ .tag = @intFromEnum(Action.respawn) });
+//!     an.cancelCall(id);
+//!     // `.call_done` with the tag comes in `AnimEvents`; `.callback` also runs a function.
+//!
+//! Unscaled time. A tween or a delayed call made with `.unscaled = true` advances by `World.real_dt`, the
+//! tick's time before the game's time scale (`World.updateScaled`), so it keeps running through a hit-stop
+//! or a pause while everything else is slowed or stopped.
+//!
 //! Time. The step runs once per tick in `.update` and advances by the world's `dt`. A tween of
 //! `duration` seconds ends on the tick where the time it has seen reaches `duration` (to within a
 //! thousandth of a tick), so 0.5 s at 60 Hz ends on tick 30, and the field is then exactly `to`.
@@ -119,6 +138,8 @@ pub const Tween = struct {
     ease: Ease = .linear,
     /// A number of the game's, handed back in the events.
     tag: u32 = 0,
+    /// Advance by the unscaled time of the tick (`World.real_dt`), not the scaled `dt`.
+    unscaled: bool = false,
     /// The sequence or parallel group this belongs to (0 for none).
     group: u32 = 0,
     seq: u32 = 0,
@@ -184,6 +205,37 @@ fn listFieldPaths(req: *const scene.pick.Request, out: scene.ChoiceSink) scene.p
     }
     return .listed;
 }
+
+/// A function a delayed call runs when it fires, with the call's `tag`. It runs inside the anim step, so it
+/// changes the world through `Commands`.
+pub const Callback = struct {
+    f: *const fn (ctx: *anyopaque, tag: u32) void,
+    ctx: *anyopaque,
+};
+
+/// Waits `delay` seconds, then sends `call_done` with its `tag` and runs its `callback`, and ends. A delayed call
+/// is its own entity; `Anim.after` makes one. The callback is not saved: a call loaded from a scene sends the event only.
+pub const DelayedCall = struct {
+    pub const scene_name = "DelayedCall";
+    pub const scene_skip = .{"callback"};
+
+    delay: f32 = 0,
+    /// A number of the game's, handed back in the event and to the callback.
+    tag: u32 = 0,
+    /// Advance by the unscaled time of the tick (`World.real_dt`), not the scaled `dt`.
+    unscaled: bool = false,
+    /// What `Anim.cancelCall` takes. `Anim.after` sets it. A call from a scene without one gets the next free id, in the
+    /// order the calls were made, when the step first sees it; read it back from the component.
+    id: u32 = 0,
+    elapsed: f64 = 0,
+    callback: ?Callback = null,
+};
+
+pub const CallOpts = struct {
+    tag: u32 = 0,
+    unscaled: bool = false,
+    callback: ?Callback = null,
+};
 
 /// Plays a `.timeline` file on its entity (or on `target`).
 pub const TimelinePlayer = struct {
@@ -256,6 +308,9 @@ pub const EventKind = enum {
     tween_done,
     /// A tween ended early: another tween took its field, `Anim.cancel` stopped it, or its target is gone.
     tween_cancelled,
+    /// A delayed call reached its time. `tag` is its tag; `entity` is the call.
+    call_done,
+    call_cancelled,
     /// A tween of a loaded scene names a field that does not exist, or of the wrong kind.
     tween_failed,
     /// The last tween of a sequence or parallel group ended.
@@ -309,6 +364,9 @@ pub const Opts = struct {
     /// Seconds to wait before the tween starts.
     delay: f32 = 0,
     tag: u32 = 0,
+    /// Advance by the unscaled time of the tick (`World.real_dt`): the tween keeps running while the game's time scale
+    /// slows or stops everything else.
+    unscaled: bool = false,
 };
 
 /// Steps that run one after another (`Anim.sequence`) or all at once (`Anim.parallel`). The
@@ -338,6 +396,7 @@ pub const Group = struct {
 };
 
 const CancelRequest = struct { target: Entity, slot: ?Slot };
+const CallCancel = struct { id: u32, tries: u8 = 0 };
 
 pub const Anim = struct {
     world: *ecs.World,
@@ -358,6 +417,9 @@ pub const Anim = struct {
     bindings: std.AutoHashMapUnmanaged(Entity.Bits, []Entity) = .empty,
     interned: std.StringHashMapUnmanaged(void) = .empty,
     cancels: std.ArrayList(CancelRequest) = .empty,
+    call_cancels: std.ArrayList(CallCancel) = .empty,
+    call_items: std.ArrayList(CallItem) = .empty,
+    next_call: u32 = 1,
     items: std.ArrayList(Item) = .empty,
     players: std.ArrayList(PlayerItem) = .empty,
     next_seq: u32 = 1,
@@ -367,6 +429,7 @@ pub const Anim = struct {
 
     const Item = struct { e: Entity, t: *Tween, ended: bool = false, fresh: bool = false };
     const PlayerItem = struct { e: Entity, p: *TimelinePlayer };
+    const CallItem = struct { e: Entity, c: *DelayedCall, ended: bool = false };
 
     fn init(world: *ecs.World, reg: *const scene.Registry, source: scene.Source) Anim {
         return .{ .world = world, .reg = reg, .store = scene.Store(Timeline).init(gpa, source), .sheet_store = scene.Store(sprite_anim.SpriteSheet).init(gpa, source), .graph_store = scene.Store(graph.Graph).init(gpa, source), .arena = .init(gpa) };
@@ -390,6 +453,8 @@ pub const Anim = struct {
         an.bindings.deinit(gpa);
         an.interned.deinit(gpa);
         an.cancels.deinit(gpa);
+        an.call_cancels.deinit(gpa);
+        an.call_items.deinit(gpa);
         an.items.deinit(gpa);
         an.players.deinit(gpa);
     }
@@ -429,6 +494,7 @@ pub const Anim = struct {
             .delay = opts.delay,
             .ease = opts.ease,
             .tag = opts.tag,
+            .unscaled = opts.unscaled,
             .group = group,
             .seq = seq,
             .bound = .{ .ok = true, .slot = slot },
@@ -447,6 +513,21 @@ pub const Anim = struct {
     /// next sync point.
     pub fn tween(an: *Anim, cmd: *ecs.Commands, target: Entity, path: []const u8, to: anytype, seconds: f32, opts: Opts) Error!void {
         try an.spawnTween(cmd, target, path, Value.of(to), seconds, opts, 0);
+    }
+
+    /// Sends `call_done` with `opts.tag` after `seconds`, and runs `opts.callback` if there is one. The call
+    /// is spawned through `cmd`, so its time counts from the next sync point. The result is what `cancelCall` takes.
+    pub fn after(an: *Anim, cmd: *ecs.Commands, seconds: f32, opts: CallOpts) u32 {
+        const id = an.next_call;
+        an.next_call += 1;
+        cmd.spawn(.{DelayedCall{ .delay = seconds, .tag = opts.tag, .unscaled = opts.unscaled, .id = id, .callback = opts.callback }});
+        return id;
+    }
+
+    /// Stops the delayed call `id` (what `after` returned): it does not run, and ends with `call_cancelled` when the step
+    /// next runs. A call that has fired already is not affected.
+    pub fn cancelCall(an: *Anim, id: u32) void {
+        an.call_cancels.append(gpa, .{ .id = id }) catch @panic("oom");
     }
 
     /// Steps added to the result run one after another.
@@ -577,7 +658,7 @@ pub const Config = struct {
 };
 
 /// The components a scene file can hold; `scene.builtin_components` registers them for every game.
-pub const components = .{ Tween, TimelinePlayer, AnimGraph, SpriteAnimator };
+pub const components = .{ Tween, DelayedCall, TimelinePlayer, AnimGraph, SpriteAnimator };
 
 /// Adds the `Anim` and `AnimEvents` resources and the step system. Call once, before the first update.
 pub fn install(w: *ecs.World, cfg: Config) void {
@@ -595,7 +676,9 @@ fn step(w: *ecs.World) void {
     const events = w.resource(AnimEvents).?;
     events.list.clearRetainingCapacity();
     const dt: f64 = w.dt;
-    stepTweens(w, an, events, dt);
+    const real: f64 = w.real_dt;
+    stepTweens(w, an, events, dt, real);
+    stepCalls(w, an, events, dt, real);
     if (dt > 0) stepPlayers(w, an, events, dt);
     sprite_anim.stepAnimators(w, an, events, dt);
     graph.collectEvents(w, events, pushGraphEvent);
@@ -640,7 +723,11 @@ fn bindTween(an: *Anim, t: *Tween) bool {
     return true;
 }
 
-fn stepTweens(w: *ecs.World, an: *Anim, events: *AnimEvents, dt: f64) void {
+fn stepOf(unscaled: bool, dt: f64, real: f64) f64 {
+    return if (unscaled) real else dt;
+}
+
+fn stepTweens(w: *ecs.World, an: *Anim, events: *AnimEvents, dt: f64, real: f64) void {
     an.items.clearRetainingCapacity();
     var q = w.query(.{*Tween}).chunks();
     while (q.next()) |ch| {
@@ -669,18 +756,23 @@ fn stepTweens(w: *ecs.World, an: *Anim, events: *AnimEvents, dt: f64) void {
     }
     an.cancels.clearRetainingCapacity();
 
-    if (dt <= 0) return;
-    const eps = dt * 1e-3;
+    if (dt <= 0 and real <= 0) return;
 
     for (items) |*it| {
         if (it.ended or it.t.state != .running) continue;
-        it.t.elapsed += dt;
+        const step_dt = stepOf(it.t.unscaled, dt, real);
+        if (step_dt <= 0) continue;
+        const eps = step_dt * 1e-3;
+        it.t.elapsed += step_dt;
         if (finishing(it.t, eps)) apply(w, events, it, eps);
     }
     for (items) |*it| {
         if (it.ended or it.t.state != .waiting) continue;
         const t = it.t;
-        t.elapsed += dt;
+        const step_dt = stepOf(t.unscaled, dt, real);
+        if (step_dt <= 0) continue;
+        const eps = step_dt * 1e-3;
+        t.elapsed += step_dt;
         if (t.elapsed + eps < t.delay) continue;
         const bytes = w.componentBytes(t.target, t.bound.slot.comp) orelse {
             end(w, events, it, .tween_cancelled);
@@ -697,7 +789,9 @@ fn stepTweens(w: *ecs.World, an: *Anim, events: *AnimEvents, dt: f64) void {
     }
     for (items) |*it| {
         if (it.ended or it.fresh) continue;
-        if (it.t.state == .running) apply(w, events, it, eps);
+        const step_dt = stepOf(it.t.unscaled, dt, real);
+        if (step_dt <= 0) continue;
+        if (it.t.state == .running) apply(w, events, it, step_dt * 1e-3);
     }
 
     for (items, 0..) |*it, i| {
@@ -713,6 +807,66 @@ fn stepTweens(w: *ecs.World, an: *Anim, events: *AnimEvents, dt: f64) void {
             alive = true;
         };
         if (!alive) push(events, .{ .kind = .group_done, .entity = it.e, .target = it.t.target, .tag = it.t.tag, .group = g });
+    }
+}
+
+fn lessCall(_: void, a: Anim.CallItem, b: Anim.CallItem) bool {
+    if (a.c.id != b.c.id) return a.c.id < b.c.id;
+    return a.e.toBits() < b.e.toBits();
+}
+
+fn madeBefore(w: *ecs.World, a: Anim.CallItem, b: Anim.CallItem) bool {
+    return w.spawnOrder(a.e) < w.spawnOrder(b.e);
+}
+
+fn endCall(w: *ecs.World, events: *AnimEvents, it: *Anim.CallItem, kind: EventKind) void {
+    it.ended = true;
+    push(events, .{ .kind = kind, .entity = it.e, .target = Entity.null_entity, .tag = it.c.tag });
+    var cmd = w.commands();
+    cmd.destroy(it.e);
+}
+
+fn stepCalls(w: *ecs.World, an: *Anim, events: *AnimEvents, dt: f64, real: f64) void {
+    an.call_items.clearRetainingCapacity();
+    var q = w.query(.{*DelayedCall}).chunks();
+    while (q.next()) |ch| {
+        for (ch.entities(), ch.slice(DelayedCall)) |e, *c| {
+            an.call_items.append(gpa, .{ .e = e, .c = c }) catch @panic("oom");
+            if (c.id >= an.next_call) an.next_call = c.id + 1;
+        }
+    }
+    const items = an.call_items.items;
+    std.mem.sort(Anim.CallItem, items, w, madeBefore);
+    for (items) |*it| {
+        if (it.c.id != 0) continue;
+        it.c.id = an.next_call;
+        an.next_call += 1;
+    }
+    std.mem.sort(Anim.CallItem, items, {}, lessCall);
+
+    var kept: usize = 0;
+    for (an.call_cancels.items) |req| {
+        var found = false;
+        for (items) |*it| {
+            if (it.ended or it.c.id != req.id) continue;
+            endCall(w, events, it, .call_cancelled);
+            found = true;
+        }
+        if (!found and req.tries == 0) {
+            an.call_cancels.items[kept] = .{ .id = req.id, .tries = 1 };
+            kept += 1;
+        }
+    }
+    an.call_cancels.shrinkRetainingCapacity(kept);
+
+    for (items) |*it| {
+        if (it.ended) continue;
+        const step_dt = stepOf(it.c.unscaled, dt, real);
+        if (step_dt <= 0) continue;
+        it.c.elapsed += step_dt;
+        if (it.c.elapsed + step_dt * 1e-3 < it.c.delay) continue;
+        endCall(w, events, it, .call_done);
+        if (it.c.callback) |cb| cb.f(cb.ctx, it.c.tag);
     }
 }
 

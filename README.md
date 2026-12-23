@@ -987,7 +987,7 @@ The scene file then holds the sprite and the light:
 } },
 ```
 
-`sprite2d.components` is `Sprite` and `lights2d.components` is `PointLight2D`, `DirectionalLight2D`,
+`sprite2d.components` is `Sprite` and `Parallax`, and `lights2d.components` is `PointLight2D`, `DirectionalLight2D`,
 `LightOccluder2D` and `CanvasModulate`. The sprite is named `Sprite2D` in scene files, so a game that has its own `Sprite`
 component can register both. The render hook of `sprite2d.install` runs after the one of `lights2d.install`, which gathers the lights,
 occluders and canvas modulate, and records every `Sprite` into the canvas of its layer.
@@ -996,10 +996,10 @@ occluders and canvas modulate, and records every `Sprite` into the canvas of its
 |---|---|---|
 | `texture` | empty | Image path under the asset root. An empty path draws nothing. |
 | `region` | `.{ 0, 0, 0, 0 }` | Part of the texture in texels (x, y, w, h). No area is the whole texture. A sprite animator sets it per frame. |
-| `pivot` | `.{ 0.5, 0.5 }` | Fractions of the region that sit at the entity's position. |
+| `pivot` | `.{ 0, 0 }` | The texel of the region that sits at the entity's position, in texels from the centre of the region, y down: `.{ 0, h / 2 }` is the middle of the bottom edge of a region h texels high, `.{ -w / 2, -h / 2 }` the top left corner. It scales with the entity. |
 | `flip_x`, `flip_y` | false | Mirror the texels inside the sprite's rectangle. |
 | `modulate` | white | Tint. |
-| `z` | 0 | Draw order inside the layer, higher in front. |
+| `z` | 0 | Draw order inside the layer, higher in front. Sprites with the same `z` draw in the order of the scene: by scene id, then the entities without one in the order they were made. |
 | `layer` | `"world"` | The canvas layer that draws the sprite. |
 | `normal_layer` | `"normals"` | The layer that draws the normal map. |
 | `normal_texture` | empty | Normal map with the size of `texture`. It is read with the same region and flips as `texture`, with its x mirrored for `flip_x` and its y for `flip_y`. |
@@ -1011,6 +1011,16 @@ occluders and canvas modulate, and records every `Sprite` into the canvas of its
 At scale 1 a texel is one world unit. The entity's `Transform2D` scales and turns the sprite around
 its pivot, and a `PrevTransform2D` (derived) makes it move smoothly between ticks when the game saves
 it each tick (`transform.savePrev`).
+
+A `Parallax2D` on the entity makes the sprite scroll at a factor of the camera's motion: `factor` (default
+`.{ 0.5, 0.5 }`, per axis) and `origin` (the view centre at which the sprite sits where its transform puts it,
+default the world origin). The sprite is drawn at its position plus `(view - origin) * (1 - factor)`, so on the
+screen it moves by `factor` times what the view moves: 1 pins it to the world, 0 to the screen, and a value
+between makes a far layer. The transform of the entity is not changed. `repeat` (world units per axis, 0 for none)
+tiles the sprite with copies at multiples of the period, enough to cover the view at any camera position. The
+views are those the camera system gives `gfx` in its render hook, so install `camera` before `sprite2d`. On a
+layer with `per_output` in the graph every output draws the sprite from its own view (split screen); on any other
+layer it is drawn once, from output 0.
 
 A lit sprite goes through `lights2d.drawQuad` when the graph has a soft `lights` pass and a layer
 named by `normal_layer`: the colour goes into the lit world canvas and the normal map into the normals
@@ -1028,7 +1038,7 @@ dimmed) in place of the marker.
 
 `examples/sprite2d` is the check. `zig build test-sprite2d` (window and GPU) loads six scene files and
 measures the screenshots: every pixel of sprites of one sheet against the texel of their region, flipped
-or not, with a pivot at a corner and for the whole texture; the edge pixels of each texel; a smooth sprite
+or not, with a pivot at a corner, at a texel and for the whole texture; the edge pixels of each texel; a smooth sprite
 that shows no colour of the next region; the same sprites lit by a directional light through the sheet's
 normal map, against `albedo * (ambient + max(N.L, 0))` of the texel they came from; a dome under a
 point light that is brighter near the light than far from it, with and without its normal map; the draw
@@ -1438,8 +1448,8 @@ const view = camera.viewFor(&world, 0, alpha);     // in render: the view the ca
   offset is the current tick's.
 - `gfx.setView(center, zoom)` scales only the world canvas. The background,
   foreground and HUD
-  canvases are in screen space; the game does its own parallax from
-  `view.eye()`.
+  canvases are in screen space; a `Sprite2D` with `Parallax2D` scrolls in the world layer, and a game that
+  draws a screen-space canvas does its own parallax from `view.eye()`.
 - Split screen: `brain.addOutput(viewport)` adds an output, cameras pick one
   with `.output`,
   `camera.viewFor(world, output, alpha)` returns its view. `gfx` draws one world
@@ -1456,8 +1466,8 @@ const view = camera.viewFor(&world, 0, alpha);     // in render: the view the ca
 2D and in 3D: floats, ints, bools, `Vec2`, `Vec3`, `Quat` and `Color`. A tween is one field moving to a
 value. A timeline is a `.timeline` file with tracks of keys and event keys, played by a component.
 
-Install it once with the registry the game loads scenes with. `Tween`, `TimelinePlayer`, `AnimGraph` and
-`SpriteAnimator` are built-in components, so scenes can hold them in every game:
+Install it once with the registry the game loads scenes with. `Tween`, `DelayedCall`, `TimelinePlayer`,
+`AnimGraph` and `SpriteAnimator` are built-in components, so scenes can hold them in every game:
 
 ```zig
 enginex.anim.install(&world, .{ .registry = &reg, .source = source });
@@ -1507,6 +1517,41 @@ try seq.tween(door, "Transform3D.rot", turned, 0.25, .{ .ease = .smooth });
 `Ease` has `linear`, `smooth` and `smoother`, and `in_`, `out_` and `in_out_` forms of `quad`, `cubic`,
 `quart`, `quint`, `sine`, `expo`, `circ`, `back`, `elastic` and `bounce`. Every curve is 0 at 0 and 1 at 1.
 The camera blends and `fx.Tweens` use the same enum.
+
+**A value that is not a component field.** A tween reaches a value by `Component.field`, so a game keeps
+the values it animates (a screen fade, a HUD alpha, a music volume) as fields of a component of its own on
+one named entity. A pointer to a plain field would dangle when its owner moves, could not be saved with the
+scene, and could not be cancelled by field, so tweens have no pointer target.
+
+```zig
+const Fade = struct { alpha: f32 = 0 };                       // a game component, registered with the others
+// the scene has an entity named Screen with .Fade = .{}
+try an.tween(&cmd, any_entity, "#Screen.Fade.alpha", 1.0, 0.5, .{});
+const alpha = world.get(Fade, screen).?.alpha;               // read it where you draw
+```
+
+### Delayed calls
+
+`an.after(&cmd, seconds, .{ .tag = n })` waits, then sends a `call_done` event with the tag and, when
+`.callback` is set, runs it. The result is an id: `an.cancelCall(id)` stops the call before it fires (it ends
+with `call_cancelled`). A call loaded from a scene without an `id` gets the next free one, in the order the calls
+were made, when the step first sees it; read it from the `DelayedCall` component. A call is an entity with a `DelayedCall` component, spawned through `Commands`, so its
+time counts from the next sync point, and it fires once, on the tick its time ends, as a tween does. A callback
+is `.{ .f = fn (ctx: *anyopaque, tag: u32) void, .ctx = ptr }`; it runs inside the anim step, so it changes the
+world through `Commands`. The callback is not saved: a call loaded from a scene sends its event only.
+
+```zig
+const id = an.after(&cmd, 1.2, .{ .tag = @intFromEnum(Action.respawn) });
+an.cancelCall(id);
+```
+
+### Unscaled time
+
+A game that slows or stops time (a hit-stop, a pause) calls `world.updateScaled(scaled_dt, real_dt)`. The
+runner does this with `app.TICK * app.time_scale` and `app.TICK`; `world.update(dt)` passes `dt` twice. Systems
+read the second as `World.real_dt`. A tween or a delayed call made with `.unscaled = true` (`Opts.unscaled`,
+`CallOpts.unscaled`) advances by `real_dt` and keeps running under a time scale of 0, while the others wait.
+`unscaled` is saved with the tween or the call.
 
 ### Timelines
 
@@ -1614,7 +1659,7 @@ for (world.resource(enginex.anim.AnimEvents).?.all()) |ev| switch (ev.kind) {
 };
 ```
 
-The kinds are `tween_done`, `tween_cancelled`, `tween_failed`, `group_done`, `timeline_event`,
+The kinds are `tween_done`, `tween_cancelled`, `tween_failed`, `call_done`, `call_cancelled`, `group_done`, `timeline_event`,
 `timeline_done`, `timeline_failed`, `sprite_frame_event`, `sprite_clip_done` and `sprite_failed`. The step runs in `.update`, in the order of `install`, and rebuilds the
 list each tick. Systems registered after `install`, and everything in `.post_update` and `.render_extract`, see
 this tick's events. Earlier systems see the last tick's.

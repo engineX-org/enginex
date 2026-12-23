@@ -489,15 +489,15 @@ fn Runner(comptime G: type) type {
             };
         }
 
-        fn appTick(p: *anyopaque, dt: f32, _: f32) void {
+        fn appTick(p: *anyopaque, dt: f32, real_dt: f32) void {
             const r = cast(p);
-            r.step(dt);
+            r.step(dt, real_dt);
         }
 
-        fn step(r: *R, dt: f32) void {
+        fn step(r: *R, dt: f32, real_dt: f32) void {
             r.ticks += 1;
             if (@hasDecl(G, "tick")) G.tick(&r.game, &r.ctx, dt);
-            if (r.hasScene() and r.opts.world_update == .after_tick) r.world.update(dt);
+            if (r.hasScene() and r.opts.world_update == .after_tick) r.world.updateScaled(dt, real_dt);
             if (r.max_ticks) |n| if (r.ticks >= n) app.requestQuit(0);
         }
 
@@ -683,7 +683,7 @@ pub fn Harness(comptime G: type) type {
         }
 
         pub fn tick(h: *Self, n: u32) void {
-            for (0..n) |_| h.r.step(@floatCast(app.TICK));
+            for (0..n) |_| h.r.step(@floatCast(app.TICK), @floatCast(app.TICK));
         }
 
         pub fn saveScene(h: *Self, gpa: std.mem.Allocator) ![]u8 {

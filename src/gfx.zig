@@ -1479,6 +1479,18 @@ pub fn layerFor(name: []const u8, output: u8) *Canvas {
     };
 }
 
+/// The number of outputs the graph draws (1 before a graph is loaded).
+pub fn outputCount() u8 {
+    const h = &(host orelse return 1);
+    return h.plan.outputs;
+}
+
+pub fn layerIsPerOutput(name: []const u8) bool {
+    const h = &(host orelse return false);
+    const li = h.plan.layerIndex(name) orelse return false;
+    return h.plan.layers[li].per_output;
+}
+
 pub fn tryLayer(name: []const u8, output: u8) ?*Canvas {
     const h = &(host orelse return null);
     const li = h.plan.layerIndex(name) orelse return null;

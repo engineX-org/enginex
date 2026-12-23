@@ -59,6 +59,34 @@ new_tree manual-draw
 printf '    e.sprite2d.draw(w, alpha);\n' >>"$tree/examples/demo/main.zig"
 expect fail "an example that draws the sprites itself"
 
+new_tree plain-tween
+printf '    g.tweens.to(&g.fade, 1.0, 0.5, 0);\n' >>"$tree/examples/demo/main.zig"
+expect fail "an example that tweens a plain field"
+
+new_tree delayed-call
+printf '    g.tweens.call(1.0, cb);\n' >>"$tree/examples/demo/main.zig"
+expect fail "an example that makes a delayed call by hand"
+
+new_tree real-time
+printf 'fn tick(g: *Game, dt: f32, real_dt: f32) void {}\n' >>"$tree/examples/demo/main.zig"
+expect fail "an example that keeps its own unscaled clock"
+
+new_tree parallax
+printf 'const ParallaxLayer = struct { scroll: f32 };\n' >>"$tree/examples/demo/main.zig"
+expect fail "an example with its own parallax layer"
+
+new_tree parallax-component
+printf 'const layer = .{ .Parallax2D = .{} };\n' >>"$tree/examples/demo/main.zig"
+expect pass "an example that uses the Parallax2D component"
+
+new_tree pivot
+printf '    pivot_px: Vec2 = .{},\n' >>"$tree/examples/demo/main.zig"
+expect fail "an example with a pixel pivot of its own"
+
+new_tree scene-order
+printf '    var order: Ordered(Item) = .{};\n' >>"$tree/examples/demo/main.zig"
+expect fail "an example that orders draws by scene id itself"
+
 new_tree template-threads
 printf '    var world = try ecs.World.init(gpa, .{ .threads = 0 });\n' >>"$tree/tools/enginex/templates/2d/src/main.zig"
 expect fail "a template that sets .threads = 0"

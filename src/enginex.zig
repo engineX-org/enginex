@@ -58,6 +58,7 @@ test {
     _ = @import("anim/graph_tests.zig");
     _ = @import("anim/ik_tests.zig");
     _ = @import("skel2d_tests.zig");
+    _ = @import("sprite2d_tests.zig");
     _ = @import("platform/paths.zig");
     _ = @import("profile_tests.zig");
     if (build_options.editor) _ = @import("editor/editor.zig");
