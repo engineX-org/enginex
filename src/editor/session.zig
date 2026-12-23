@@ -140,6 +140,13 @@ pub const Session = struct {
         return .{ p.pos.x * k, p.pos.y * k, p.size.x * k, p.size.y * k };
     }
 
+    pub fn gameViewRect(s: Session) ?[4]f32 {
+        const p = s.ed.game;
+        if (!p.visible) return null;
+        const k = ig.dpi();
+        return .{ p.pos.x * k, p.pos.y * k, p.size.x * k, p.size.y * k };
+    }
+
     pub fn setCamera3(s: Session, cam: cam3.Cam) void {
         s.ed.cam3_move.finish(&s.ed.cam3);
         s.ed.cam3 = cam;

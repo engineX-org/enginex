@@ -22,14 +22,44 @@ pub fn drawMesh(w: *ecs.World, d: debug.Draw, style: debug.Style) u32 {
     return @intCast(loaded.tris.len);
 }
 
+/// The agent's fields name where it goes before the game ran: a `target_entity` that is alive, or a
+/// `target` other than the default. An agent the game aims at run time has neither.
+pub fn hasAuthoredTarget(w: *ecs.World, a: *const NavAgent2D) bool {
+    if (!a.target_entity.isNull() and w.isAlive(a.target_entity)) return true;
+    const none = (NavAgent2D{}).target;
+    return a.target.x != none.x or a.target.y != none.y;
+}
+
+/// The path a `NavAgent2D` on `e` would take now from where it stands to its target (the position of
+/// `target_entity` when that is alive, else `target`), without changing the agent. False when the
+/// entity has no agent or no `Transform2D`, the agent has no authored target (`hasAuthoredTarget`),
+/// or the world has no mesh.
+pub fn previewPath(w: *ecs.World, e: ecs.Entity, out: *mesh.Path) bool {
+    const a = w.get(NavAgent2D, e) orelse return false;
+    if (!hasAuthoredTarget(w, a)) return false;
+    const from = (w.get(tr.Transform2D, e) orelse return false).pos;
+    var to = a.target;
+    if (!a.target_entity.isNull() and w.isAlive(a.target_entity)) {
+        if (w.get(tr.Transform2D, a.target_entity)) |t| to = t.pos;
+    }
+    return world.findPath(w, from, to, out);
+}
+
 /// The path an agent follows now, from where it stands: a line, a mark on the next corner and a
-/// circle at the end. Returns the next corner, or null when the agent has no path.
-pub fn drawAgentPath(w: *ecs.World, d: debug.Draw, e: ecs.Entity) ?Vec2 {
+/// circle at the end. An agent with no path of its own shows `previewPath` when `preview` is set (for
+/// a world whose systems do not run, as in an editor). Returns the corner the mark is on, or null
+/// when nothing was drawn.
+pub fn drawAgentPath(w: *ecs.World, d: debug.Draw, e: ecs.Entity, preview: bool) ?Vec2 {
     const a = w.get(NavAgent2D, e) orelse return null;
     const here = (w.get(tr.Transform2D, e) orelse return null).pos;
-    if (!a.rt.has_path or a.rt.path.status == .none) return null;
-    const all = a.rt.path.slice();
-    const corners = all[@min(a.rt.corner, all.len)..];
+    var found: mesh.Path = .{};
+    var corners: []const Vec2 = &.{};
+    if (a.rt.has_path and a.rt.path.status != .none) {
+        const all = a.rt.path.slice();
+        corners = all[@min(a.rt.corner, all.len)..];
+    } else if (preview and previewPath(w, e, &found) and found.status != .none and found.len > 1) {
+        corners = found.slice()[1..];
+    }
     if (corners.len == 0) return null;
     var pts: [mesh.Path.max_corners + 1]Vec2 = undefined;
     pts[0] = here;
@@ -46,6 +76,6 @@ pub fn drawAll(w: *ecs.World) void {
     _ = drawMesh(w, d, .{ .color = mesh_color });
     var it = w.query(.{NavAgent2D}).chunks();
     while (it.next()) |ch| {
-        for (ch.entities()) |e| _ = drawAgentPath(w, d, e);
+        for (ch.entities()) |e| _ = drawAgentPath(w, d, e, false);
     }
 }

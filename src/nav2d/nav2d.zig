@@ -51,6 +51,16 @@ pub const setBlob = world.setBlob;
 pub const setMesh = world.setMesh;
 pub const load = world.load;
 pub const save = world.save;
+pub const setBaked = world.setBaked;
+pub const saveStamp = world.saveStamp;
+pub const readStamp = world.readStamp;
+pub const loadedStamp = world.loadedStamp;
+pub const stamp_ext = world.stamp_ext;
+pub const sourceHash = world.sourceHash;
+pub const levelHash = world.levelHash;
+pub const levelChanged = world.levelChanged;
+pub const sourceHashRuns = world.sourceHashRuns;
+pub const dataSets = world.dataSets;
 pub const ready = world.ready;
 pub const resolve = world.resolve;
 pub const loadedMesh = world.loadedMesh;
@@ -60,6 +70,7 @@ pub const nearestPoint = world.nearestPoint;
 pub const raycast = world.raycast;
 pub const drawMesh = draw.drawMesh;
 pub const drawAgentPath = draw.drawAgentPath;
+pub const previewPath = draw.previewPath;
 
 /// The components a scene file can hold; add them to the game's scene registry.
 pub const components = .{ NavMesh2D, NavAgent2D };

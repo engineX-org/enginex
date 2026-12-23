@@ -30,6 +30,7 @@ const sprite_anim = @import("../anim/sprite_anim.zig");
 const anim = @import("../anim/anim.zig");
 const profile = @import("../profile.zig");
 const nav = if (profile.has3d) @import("../nav/nav.zig") else struct {};
+const nav2d = @import("../nav2d/nav2d.zig");
 
 const Allocator = std.mem.Allocator;
 const Entity = ecs.Entity;
@@ -1215,6 +1216,13 @@ pub const Doc = struct {
                     d.data_buf[n] = s;
                     n += 1;
                 }
+            }
+        }
+        if (d.host.world(d.host.ctx).resource(nav2d.world.Nav) != null) {
+            for (nav2d.dataSets()) |s| {
+                if (n == d.data_buf.len) break;
+                d.data_buf[n] = s;
+                n += 1;
             }
         }
         return d.data_buf[0..n];

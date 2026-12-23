@@ -3,6 +3,8 @@ const ecs = @import("../ecs/ecs.zig");
 const prof = @import("../ecs/prof.zig");
 const fileio = @import("../fileio.zig");
 const m = @import("../math.zig");
+const navfile = @import("../navfile.zig");
+const scene = @import("../scene/scene.zig");
 const geometry = @import("geometry.zig");
 const mesh = @import("mesh.zig");
 
@@ -15,6 +17,8 @@ pub const Error = mesh.Error || error{
     /// `bakeLevel` or `rebake` on a world that `bakeFrom` was not called for.
     NoBakeSource,
 };
+
+pub const stamp_ext = navfile.stamp_ext;
 
 /// The navigation mesh of a level: how to bake it and where a baked file is. Put one on an entity of
 /// the scene; a scene has one, the first. The system makes the mesh when the first agent needs it:
@@ -34,6 +38,25 @@ pub const NavMesh2D = struct {
     /// Bake again when the static colliders change (only without a baked file).
     rebake: bool = true,
 
+    pub const scene_hints = .{
+        .asset = .{ .asset = .data, .ext = ".navmesh2d" },
+    };
+
+    pub fn sceneNotes(n: *const NavMesh2D, w: *ecs.World, e: ecs.Entity, out: *scene.Notes) void {
+        _ = e;
+        const state = w.resource(Nav) orelse return;
+        if (firstNavMesh(w) != @constCast(n)) return out.add(true, "not used: a scene has one navigation mesh, the first NavMesh2D", .{});
+        resolve(w);
+        const triangles = if (state.mesh) |*loaded| loaded.tris.len else 0;
+        if (n.asset.len == 0) {
+            if (state.mesh == null) return out.add(true, "no mesh: name a file in asset and bake, or call nav2d.bakeFrom", .{});
+            return out.add(true, "{d} triangles, baked from the colliders at run time", .{triangles});
+        }
+        if (!state.from_file) return out.add(false, "{s} is missing or does not load: bake it", .{n.asset});
+        out.add(true, "{d} triangles", .{triangles});
+        navfile.staleNote(out, "nav2d", n.asset, levelHash(w), state.stamp);
+    }
+
     pub fn bakeSettings(n: NavMesh2D) mesh.BakeSettings {
         return .{ .agent_radius = n.agent_radius, .arc_error = n.arc_error };
     }
@@ -50,6 +73,9 @@ pub const Nav = struct {
     from_file: bool = false,
     source: ?Source = null,
     baked_hash: ?u64 = null,
+    stamp: ?u64 = null,
+    level_hash: ?u64 = null,
+    hash_runs: u32 = 0,
     rebakes: u32 = 0,
     bytes: usize = 0,
     debug_draw: bool = false,
@@ -80,6 +106,8 @@ pub const Nav = struct {
         n.queries = qs;
         n.failed = false;
         n.bytes = n.mesh.?.bytes();
+        n.from_file = false;
+        n.stamp = null;
     }
 
     pub fn query(n: *Nav) ?*mesh.Query {
@@ -99,7 +127,6 @@ fn navOf(w: *ecs.World) *Nav {
 pub fn setBlob(w: *ecs.World, blob: []const u8) mesh.Error!void {
     const loaded = try mesh.Mesh.load(gpa, blob);
     try navOf(w).adopt(w, loaded);
-    navOf(w).from_file = false;
 }
 
 /// Uses `new`, which the world owns from now on.
@@ -110,14 +137,28 @@ pub fn setMesh(w: *ecs.World, new: mesh.Mesh) mesh.Error!void {
 pub fn load(w: *ecs.World, asset: []const u8) Error!void {
     const bytes = fileio.readAsset(asset) orelse return error.FileNotFound;
     defer fileio.alloc.free(bytes);
-    try setBlob(w, bytes);
-    navOf(w).from_file = true;
+    try setBaked(w, bytes, navfile.readStamp(asset));
+}
+
+/// Uses `blob` as a baked file whose stamp is `stamp`: the mesh is not baked again at run time.
+pub fn setBaked(w: *ecs.World, blob: []const u8, stamp: ?u64) mesh.Error!void {
+    try setBlob(w, blob);
+    const n = navOf(w);
+    n.from_file = true;
+    n.stamp = stamp;
+}
+
+pub fn loadedStamp(w: *ecs.World) ?u64 {
+    return navOf(w).stamp;
 }
 
 /// Writes `blob` (from `Mesh.save`) to `path`, a file path and not an asset name.
-pub fn save(path: [:0]const u8, blob: []const u8) Error!void {
-    fileio.makeParentDirs(path);
-    if (!fileio.writeFile(path, blob)) return error.WriteFailed;
+pub const save = navfile.save;
+pub const saveStamp = navfile.saveStamp;
+pub const readStamp = navfile.readStamp;
+
+pub fn dataSets() [1]scene.DataSet {
+    return .{navfile.dataSet("navmesh2d", ".navmesh2d")};
 }
 
 /// Lets the module read the static colliders of the world: `Layer` is the game's collider layer
@@ -161,6 +202,36 @@ pub fn bakeLevel(w: *ecs.World, alloc: std.mem.Allocator) Error!mesh.Mesh {
     return mesh.bake(alloc, obstacles.items, null, levelSettings(w), null);
 }
 
+/// `geometry.sourceHash` of the level and the settings `bakeLevel` would bake now. Null when
+/// `bakeFrom` was not called. Equal to the stamp of the loaded file while the file is up to date.
+/// It reads every static collider on each call: `levelHash` keeps the result.
+pub fn sourceHash(w: *ecs.World) ?u64 {
+    const n = navOf(w);
+    const src = n.source orelse return null;
+    var obstacles: std.ArrayList(geometry.Obstacle) = .empty;
+    defer obstacles.deinit(gpa);
+    src.collect(w, gpa, &obstacles) catch @panic("nav2d: out of memory");
+    n.hash_runs += 1;
+    const s = levelSettings(w);
+    return geometry.sourceHash(obstacles.items, s.agent_radius, s.arc_error);
+}
+
+/// `sourceHash`, computed on the first call and again only after `levelChanged`. The Inspector's
+/// stale note reads this one, so an editor calls `levelChanged` when an edit changed the world.
+pub fn levelHash(w: *ecs.World) ?u64 {
+    const n = navOf(w);
+    if (n.level_hash == null) n.level_hash = sourceHash(w);
+    return n.level_hash;
+}
+
+pub fn levelChanged(w: *ecs.World) void {
+    navOf(w).level_hash = null;
+}
+
+pub fn sourceHashRuns(w: *ecs.World) u32 {
+    return navOf(w).hash_runs;
+}
+
 fn bakeFromSource(w: *ecs.World, force: bool) Error!void {
     const n = navOf(w);
     const src = n.source orelse return error.NoBakeSource;
@@ -173,11 +244,11 @@ fn bakeFromSource(w: *ecs.World, force: bool) Error!void {
     n.baked_hash = h;
     const baked = try mesh.bake(gpa, obstacles.items, null, s, null);
     try n.adopt(w, baked);
-    n.from_file = false;
     n.rebakes += 1;
 }
 
-/// Bakes the level again now (after `bakeFrom`), even when no collider changed.
+/// Bakes the level again now (after `bakeFrom`), even when no collider changed. A world that used a
+/// baked file follows the colliders from then on.
 pub fn rebake(w: *ecs.World) Error!void {
     return bakeFromSource(w, true);
 }

@@ -655,4 +655,5 @@ test {
     if (profile.has3d) _ = @import("tests3d.zig");
     _ = @import("quality_tests.zig");
     _ = @import("anim_debug_tests.zig");
+    _ = @import("nav2d_tests.zig");
 }
