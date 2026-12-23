@@ -46,7 +46,7 @@ fn keyIndex(k: Key) ?usize {
     return @intCast(i);
 }
 
-/// false drops device events and gamepad polls (`app.Config.live_input`).
+/// false drops device events and gamepad polls, as a lockstep run does.
 pub var live = true;
 
 pub fn onEvent(ev: *const sapp.Event) void {

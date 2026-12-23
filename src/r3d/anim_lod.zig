@@ -29,7 +29,7 @@
 //! (the state hash does not see them), but the same inputs give the same palettes on one machine.
 //!
 //! Update rate, shared poses and skipped hidden entities are on by default and the budget is off (0); with every switch
-//! off (`off`) `render.animateSystem` takes its old path.
+//! off (`off`) `render.animateSystem` evaluates every animator in full.
 const std = @import("std");
 const ecs = @import("../ecs/ecs.zig");
 const tr = @import("../transform.zig");
@@ -89,7 +89,7 @@ pub const Settings = struct {
     }
 };
 
-/// Every switch off: `render.animateSystem` takes its old path.
+/// Every switch off: `render.animateSystem` evaluates every animator in full.
 pub const off: Settings = .{ .rate_lod = false, .share_poses = false, .skip_hidden = false, .budget = 0 };
 
 /// What a world gets as its `Settings` the first time `of` looks: set it before the world runs to start with the
@@ -850,7 +850,7 @@ pub fn live() bool {
 var dirty = false;
 
 /// Called by the renderer on a tick where `w` has every switch off but its animators still hold state: frees the
-/// pose cache rows of `w`'s animators and clears their state, so the tick takes the old path with nothing left over.
+/// pose cache rows of `w`'s animators and clears their state, so the tick evaluates in full with nothing left over.
 pub fn release(w: *ecs.World) void {
     dirty = false;
     w.query(.{*Animator}).each(releaseFn);

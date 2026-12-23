@@ -1,10 +1,7 @@
-//! Compile-time ECS configuration. Nothing else in the ECS may assume the entity width.
 const std = @import("std");
 const build_options = @import("build_options");
-const entity = @import("entity.zig");
 
-/// `-Dentity64=true` switches to 32-bit index + 32-bit generation in a u64.
-pub const Entity = entity.EntityType(build_options.entity64);
+pub const Entity = @import("entity.zig").Entity;
 
 /// Bytes per chunk. Large enough that one column of a chunk is a long sequential run: with 16 KiB
 /// chunks (about 7 KiB per column) iteration over 1M entities ran 2.7x slower than a plain array on a

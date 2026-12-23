@@ -82,8 +82,7 @@ test "det: golden tables, f64: bit identical and within 1 ulp" {
     try run("mod", f64, golden.mod64, 1, det.mod);
 }
 
-test "det: the public functions are the implementation unless built with -Ddet-math=false" {
-    if (!det.enabled) return error.SkipZigTest;
+test "det: the public functions are the implementation" {
     const xs = [_]f32{ 0.3, -2.5, 100.25, 1e-3, 7.7 };
     for (xs) |x| {
         try std.testing.expectEqual(I.sin32(x), det.sin(x));

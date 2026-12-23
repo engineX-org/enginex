@@ -1,5 +1,5 @@
 //! Tests of the 2D physics layer, through the public API only: components in, `world.update`, components
-//! and events out. Names start with "ecs:" so `zig build test` also runs them with the other entity width.
+//! and events out. Names start with "ecs:" so `zig build test-ecs` runs them too.
 const std = @import("std");
 const stm = @import("sokol").time;
 const ecs = @import("../ecs/ecs.zig");

@@ -235,7 +235,7 @@ pub const World = struct {
             return .{ .index = @intCast(idx), .generation = s.gen };
         }
         const idx = w.slots.items.len;
-        if (idx > Entity.max_index) @panic("ecs: entity limit reached (see -Dentity64)");
+        if (idx > Entity.max_index) @panic("ecs: entity limit reached");
         w.slots.append(w.alloc, .{ .arch = none_arch, .chunk = 0, .row = 0, .gen = 0 }) catch @panic("ecs: out of memory (entity table)");
         w.alive += 1;
         return .{ .index = @intCast(idx), .generation = 0 };

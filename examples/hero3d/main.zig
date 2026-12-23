@@ -247,7 +247,7 @@ var ssr_turn_checker: ?ssr_turn_check.Check = null;
 var ssil_checker: ?ssil_check.Check = null;
 var ssao_checker: ?ssao_check.Check = null;
 var sdfgi_checker: ?sdfgi_check.Check = null;
-/// `--streaming`: the road of props with asset streaming on (`--streaming-off`: every model loaded, as before).
+/// `--streaming`: the road of props with asset streaming on (`--streaming-off`: every model loaded).
 var streaming_demo = false;
 var streaming_checker: ?streaming_check.Check = null;
 var particles_checker: ?particles_check.Check = null;

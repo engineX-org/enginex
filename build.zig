@@ -268,17 +268,10 @@ pub fn build(b: *std.Build) !void {
     const unit = b.addTest(.{ .root_module = engine_mod });
     test_step.dependOn(&b.addRunArtifact(unit).step);
 
-    // The ECS tests also run with the other entity width, so both configurations stay green.
-    var other_opts = engine_opts;
-    other_opts.entity64 = !flags.entity64;
-    const other_width = game_build.addEngine(b, b, other_opts);
-    const unit_other = b.addTest(.{ .root_module = other_width, .filters = &.{"ecs:"} });
-    test_step.dependOn(&b.addRunArtifact(unit_other).step);
     const unit_smaa_scan = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("build_smaa_scan.zig"), .target = target, .optimize = optimize }) });
     test_step.dependOn(&b.addRunArtifact(unit_smaa_scan).step);
-    const test_ecs = b.step("test-ecs", "Only the ECS tests, with both entity widths");
+    const test_ecs = b.step("test-ecs", "Only the ECS tests");
     test_ecs.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"ecs:"} })).step);
-    test_ecs.dependOn(&b.addRunArtifact(unit_other).step);
 
     // The 2D profile leaves out the 3D renderer, 3D physics, Jolt and cgltf; its tests must pass without them.
     var two_d_opts = engine_opts;
@@ -1464,8 +1457,6 @@ pub fn build(b: *std.Build) !void {
     init_run.addPassthruArgs();
     b.step("init", "Write a new game: zig build init -- --2d <dir> | --3d <dir> [--engine-path <dir>] [--force]").dependOn(&init_run.step);
 
-    // Generates a 2D and a 3D game into .zig-cache/test-init, builds, tests and runs each of them for
-    // a few frames, from `zig build run` and from zig-out/bin. The games go with the cache.
     const test_init = b.step("test-init", "Generate a 2D and a 3D game, build, test, run them headless and check them in the editor (needs a window and a GPU)");
     var prev: ?*std.Build.Step = null;
     const InitCase = struct { dim: []const u8, name: []const u8, graph: []const u8 };
@@ -1485,6 +1476,13 @@ pub fn build(b: *std.Build) !void {
         gen.has_side_effects = true;
         if (prev) |p| gen.step.dependOn(p);
         var last: *std.Build.Step = &gen.step;
+        const budget = b.addSystemCommand(&.{"sh"});
+        budget.addFileArg(b.path("tools/template-budget-test.sh"));
+        budget.addArgs(&.{ "src/main.zig", "120" });
+        budget.setCwd(dir);
+        budget.has_side_effects = true;
+        budget.step.dependOn(last);
+        last = &budget.step;
         const cmds = [_][]const []const u8{
             &.{ b.graph.zig_exe, "build" },
             &.{ b.graph.zig_exe, "build", "test" },

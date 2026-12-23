@@ -7,10 +7,6 @@ const std = @import("std");
 pub const Options = struct {
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
-    /// Same inputs give the same results on every CPU and OS Jolt supports (no FMA, strict
-    /// floating point). Costs a little speed. Results on one machine and build are identical
-    /// either way.
-    cross_platform_determinism: bool = true,
     /// Jolt assertions; default on for Debug builds.
     asserts: ?bool = null,
 };
@@ -30,12 +26,11 @@ pub fn add(b: *std.Build, eb: *std.Build, o: Options) Built {
 
     var flags: std.ArrayList([]const u8) = .empty;
     flags.appendSlice(b.allocator, &.{ "-std=c++17", "-fno-exceptions", "-fno-rtti", "-fno-sanitize=undefined", "-fno-strict-aliasing" }) catch @panic("oom");
-    const det = o.cross_platform_determinism;
-    if (det) flags.append(b.allocator, "-ffp-contract=off") catch @panic("oom");
+    flags.append(b.allocator, "-ffp-contract=off") catch @panic("oom");
 
     mod.addCMacro("JPH_OBJECT_LAYER_BITS", "32");
     if (o.asserts orelse (o.optimize == .debug)) mod.addCMacro("JPH_ENABLE_ASSERTS", "");
-    if (det) mod.addCMacro("JPH_CROSS_PLATFORM_DETERMINISTIC", "");
+    mod.addCMacro("JPH_CROSS_PLATFORM_DETERMINISTIC", "");
 
     // The instruction set Jolt compiles for has to match what the compiler may emit, so its
     // JPH_USE_* switches follow the target's CPU features.
@@ -49,7 +44,6 @@ pub fn add(b: *std.Build, eb: *std.Build, o: Options) Built {
         if (cpu.has(.x86, x86.lzcnt)) mod.addCMacro("JPH_USE_LZCNT", "");
         if (cpu.has(.x86, x86.bmi)) mod.addCMacro("JPH_USE_TZCNT", "");
         if (cpu.has(.x86, x86.f16c)) mod.addCMacro("JPH_USE_F16C", "");
-        if (cpu.has(.x86, x86.fma) and !det) mod.addCMacro("JPH_USE_FMADD", "");
     }
 
     mod.addIncludePath(jolt.path("."));

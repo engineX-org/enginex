@@ -13,20 +13,15 @@
 //! asin, acos, atan2, exp, log: well below 1 ulp; pow: 0.54 ulp for f64, f32 is the f64 result rounded).
 //!
 //! The rule: simulation uses `enginex.math.det`; rendering may use the builtins, because it is faster
-//! and its last bit does not matter. Build with `-Ddet-math=false` to make these functions the builtins
-//! (for a game that never needs cross-machine determinism); the names stay the same.
+//! and its last bit does not matter.
 //!
 //!     const det = enginex.math.det;
 //!     const s = det.sin(angle);          // f32 in, f32 out; f64 works the same
 //!     const a = det.atan2(dir.x, dir.z);
 //!     const k = 1 - det.exp(-rate * dt);
 //!
-//! `det.impl` has the functions without the switch; the golden tests use it.
+//! `det.impl` has the functions by width; the golden tests use it.
 const std = @import("std");
-const build_options = @import("build_options");
-
-/// False when built with `-Ddet-math=false`: the functions below are then the builtins.
-pub const enabled: bool = build_options.det_math;
 
 pub const impl = struct {
     pub const trig = @import("det/trig.zig");
@@ -67,21 +62,18 @@ inline fn check(comptime T: type) void {
 pub inline fn sin(x: anytype) @TypeOf(x) {
     const T = @TypeOf(x);
     check(T);
-    if (!enabled) return @sin(x);
     return if (T == f32) impl.sin32(x) else impl.sin64(x);
 }
 
 pub inline fn cos(x: anytype) @TypeOf(x) {
     const T = @TypeOf(x);
     check(T);
-    if (!enabled) return @cos(x);
     return if (T == f32) impl.cos32(x) else impl.cos64(x);
 }
 
 pub inline fn tan(x: anytype) @TypeOf(x) {
     const T = @TypeOf(x);
     check(T);
-    if (!enabled) return @tan(x);
     return if (T == f32) impl.tan32(x) else impl.tan64(x);
 }
 
@@ -94,14 +86,12 @@ pub inline fn sincos(x: anytype) struct { sin: @TypeOf(x), cos: @TypeOf(x) } {
 pub inline fn atan2(y: anytype, x: @TypeOf(y)) @TypeOf(y) {
     const T = @TypeOf(y);
     check(T);
-    if (!enabled) return std.math.atan2(y, x);
     return if (T == f32) impl.atan2_32(y, x) else impl.atan2_64(y, x);
 }
 
 pub inline fn atan(x: anytype) @TypeOf(x) {
     const T = @TypeOf(x);
     check(T);
-    if (!enabled) return std.math.atan(x);
     return if (T == f32) impl.atan32(x) else impl.atan64(x);
 }
 
@@ -109,7 +99,6 @@ pub inline fn atan(x: anytype) @TypeOf(x) {
 pub inline fn asin(x: anytype) @TypeOf(x) {
     const T = @TypeOf(x);
     check(T);
-    if (!enabled) return std.math.asin(x);
     return if (T == f32) impl.asin32(x) else impl.asin64(x);
 }
 
@@ -117,14 +106,12 @@ pub inline fn asin(x: anytype) @TypeOf(x) {
 pub inline fn acos(x: anytype) @TypeOf(x) {
     const T = @TypeOf(x);
     check(T);
-    if (!enabled) return std.math.acos(x);
     return if (T == f32) impl.acos32(x) else impl.acos64(x);
 }
 
 pub inline fn exp(x: anytype) @TypeOf(x) {
     const T = @TypeOf(x);
     check(T);
-    if (!enabled) return @exp(x);
     return if (T == f32) impl.exp32(x) else impl.exp64(x);
 }
 
@@ -132,7 +119,6 @@ pub inline fn exp(x: anytype) @TypeOf(x) {
 pub inline fn log(x: anytype) @TypeOf(x) {
     const T = @TypeOf(x);
     check(T);
-    if (!enabled) return @log(x);
     return if (T == f32) impl.log32(x) else impl.log64(x);
 }
 
@@ -140,7 +126,6 @@ pub inline fn log(x: anytype) @TypeOf(x) {
 pub inline fn pow(x: anytype, y: @TypeOf(x)) @TypeOf(x) {
     const T = @TypeOf(x);
     check(T);
-    if (!enabled) return std.math.pow(T, x, y);
     return if (T == f32) impl.pow32(x, y) else impl.pow64(x, y);
 }
 
