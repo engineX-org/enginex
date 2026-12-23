@@ -103,8 +103,10 @@ fn wholeScale(a: gfx.Rgba) bool {
     return a.w % 1600 == 0 and a.h * 16 == a.w * 9;
 }
 
-/// `same_triangles`: both pictures draw the same triangles, so they must be equal at any size. Else
-/// they must be equal at a whole scale and within a step of 16 on 0.2 % of the pixels at another.
+// `same_triangles`: both pictures draw the same triangles, so they must be equal at any size. Else the UVs
+// differ in the last bits, and a sampler that rounds its weights, as RADV's does, turns a weight that is
+// a tie into a step of 1 on a pixel: at a whole scale at most 1 pixel in 100000 may be a step off, at
+// another scale a step of 16 on 0.2 % of the pixels.
 fn pair(r: *Report, first: Scene, second: Scene, bands: bool, same_triangles: bool) void {
     const a = gfx.readImageFile(scenePath(first)) orelse {
         r.is(@tagName(second), false, "cannot read {s} (a screenshot needs Metal, or a GL build)", .{scenePath(first)});
@@ -124,7 +126,7 @@ fn pair(r: *Report, first: Scene, second: Scene, bands: bool, same_triangles: bo
     };
     const pixels: u64 = @as(u64, a.w) * a.h;
     const strict = same_triangles or wholeScale(a);
-    const equal = if (strict) d.px == 0 else d.max <= 16 and d.px * 500 <= pixels;
+    const equal = if (same_triangles) d.px == 0 else if (strict) d.max <= 1 and d.px * 100_000 <= pixels else d.max <= 16 and d.px * 500 <= pixels;
     r.is(name, equal and d.ink * 20 > pixels, "{d} of {d} pixels differ (largest step {d}); {d:.1} % of the picture is not background", .{ d.px, pixels, d.max, @as(f64, @floatFromInt(d.ink)) * 100.0 / @as(f64, @floatFromInt(pixels)) });
     if (bands and d.px != 0) std.debug.print("mesh2d:      by scale 1, 2, 1.37: {d}, {d}, {d}\n", .{ d.band[0], d.band[1], d.band[2] });
 }

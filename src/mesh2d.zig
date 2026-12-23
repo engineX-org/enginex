@@ -240,6 +240,7 @@ pub fn trim(a: Allocator, rgba: []const u8, w: u32, h: u32, opt: TrimOptions) Tr
             const mark = idx.items.len;
             const base: u32 = @intCast(verts.items.len);
             if (pts.len >= 3 and !selfCrossing(pts) and try earClip(a, pts, &idx, base)) {
+                flipToDelaunay(pts, idx.items[mark..], base);
                 for (pts) |p| try verts.append(a, meshVertex(p.x - off, p.y - off, w, h));
                 break;
             }
@@ -663,6 +664,60 @@ fn earClip(a: Allocator, pts: []const Pt, out: *std.ArrayList(u32), base: u32) A
     const q = next[cur];
     if (orient(pts[p], pts[cur], pts[q]) != 0) try out.appendSlice(a, &.{ base + p, base + cur, base + q });
     return true;
+}
+
+// Ear clipping leaves long thin triangles, which some GPUs (RADV) interpolate a UV across with
+// a visible error; flipping to a constrained Delaunay triangulation keeps the same area.
+fn flipToDelaunay(pts: []const Pt, tris: []u32, base: u32) void {
+    const nt = tris.len / 3;
+    var budget: usize = 8 * nt * nt + 64;
+    var again = true;
+    while (again and budget > 0) {
+        again = false;
+        for (0..nt) |t| {
+            for (0..3) |k| {
+                const a = tris[t * 3 + k] - base;
+                const b = tris[t * 3 + (k + 1) % 3] - base;
+                const c = tris[t * 3 + (k + 2) % 3] - base;
+                const u = neighbour(tris, base, @intCast(t), b, a) orelse continue;
+                const d = tris[u.tri * 3 + (u.k + 2) % 3] - base;
+                const pa = pts[a];
+                const pb = pts[b];
+                const pc = pts[c];
+                const pd = pts[d];
+                const s: f64 = if (orient(pa, pb, pc) > 0) 1 else -1;
+                if (orient(pc, pa, pd) * s <= 0 or orient(pc, pd, pb) * s <= 0) continue;
+                if (inCircle(pa, pb, pc, pd) * s <= 1e-9) continue;
+                tris[t * 3 ..][0..3].* = .{ base + c, base + a, base + d };
+                tris[u.tri * 3 ..][0..3].* = .{ base + c, base + d, base + b };
+                budget -|= 1;
+                again = true;
+                break;
+            }
+        }
+    }
+}
+
+const Neighbour = struct { tri: usize, k: usize };
+
+fn neighbour(tris: []const u32, base: u32, skip: usize, from: u32, to: u32) ?Neighbour {
+    for (0..tris.len / 3) |t| {
+        if (t == skip) continue;
+        for (0..3) |k| {
+            if (tris[t * 3 + k] - base == from and tris[t * 3 + (k + 1) % 3] - base == to) return .{ .tri = t, .k = k };
+        }
+    }
+    return null;
+}
+
+fn inCircle(a: Pt, b: Pt, c: Pt, d: Pt) f64 {
+    const ax = a.x - d.x;
+    const ay = a.y - d.y;
+    const bx = b.x - d.x;
+    const by = b.y - d.y;
+    const cx = c.x - d.x;
+    const cy = c.y - d.y;
+    return (ax * ax + ay * ay) * (bx * cy - cx * by) - (bx * bx + by * by) * (ax * cy - cx * ay) + (cx * cx + cy * cy) * (ax * by - bx * ay);
 }
 
 // ------------------------------------------------------------------------------ measuring
