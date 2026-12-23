@@ -1,0 +1,69 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "hero",
+            .prefab = "prefabs/hero.scene",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 200, 0, 200 } },
+            },
+        },
+        .{
+            .id = 2,
+            .name = "orbit camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 4, 9 } },
+                .Camera3D = .{ .fov_deg = 55, .far = 160, .priority = 1 },
+                .ThirdPersonOrbit = .{ .target = 3, .pivot_offset = .{ 0, 0, 0 }, .pitch = 0.5, .distance = 10, .collision_radius = 0.2 },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "focus",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 0.7, 0 } },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "first person camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 1.6, 3 } },
+                .Camera3D = .{ .fov_deg = 55, .far = 160, .priority = 2, .enabled = false },
+                .FirstPerson = .{ .target = 3, .eye_offset = .{ 0, 2.7, 9 } },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "turn camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 1.5, 0 } },
+                .Camera3D = .{ .fov_deg = 55, .far = 160, .priority = 3 },
+            },
+        },
+        .{
+            .id = 6,
+            .name = "environment",
+            .components = .{
+                .Environment = .{ .zenith = "000000", .horizon = "000000", .ground = "000000", .sun_size_deg = 0, .ambient = .sky, .reflections = true, .ssr = true },
+            },
+        },
+        .{
+            .id = 7,
+            .name = "wall",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0.6, -0.5, -12 }, .scale = .{ 30, 4, 0.1 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/ssr_mirror.material", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 8,
+            .name = "box",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, -100, -12 }, .scale = .{ 0.4, 0.4, 0.4 } },
+                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/ssr_turn_box.material", .cast_shadows = false },
+            },
+        },
+    },
+}
