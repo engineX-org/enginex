@@ -2325,7 +2325,8 @@ the toolbar says `N instances, the first is shown`; there is no way yet to choos
 
 Only the Scene view shows it. The commands go into the world layer's canvas (`Options.world_layer`,
 default `"world"`) marked `gfx.Canvas.context`, behind the tab's own (`z_bias`), with their lights and
-shadow casters (`gfx.Light.context`, `gfx.occluders_context`); the Game view and every frame without an
+shadow casters (`gfx.Light.context`, `gfx.OccluderSegment.context`; a game that draws the context world
+adds them with `lights2d.gatherWorld(world, alpha, .{ .context = true, .shift = ..., .dim = ... })`); the Game view and every frame without an
 editor run the same canvas without them, so the Game view is pixel-identical with the switch on and off
 (the shots `editor_game_context_on.png` and `_off.png`, and a probe that compares the recorded commands).
 

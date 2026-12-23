@@ -146,27 +146,27 @@ fn rocks(q: ecs.Query(.{ *comps.Rock, *Transform2D }), gr: GameRes, cmd: *ecs.Co
     }
 }
 
-fn flicker(q: ecs.Query(.{ *comps.Light, comps.Flicker }), gr: GameRes) void {
+fn flicker(q: ecs.Query(.{ *e.lights2d.PointLight2D, comps.Flicker }), gr: GameRes) void {
     const g = gr.get().g;
     var it = q.chunks();
     while (it.next()) |ch| {
-        for (ch.slice(comps.Light), ch.slice(comps.Flicker)) |*l, f| {
-            l.energy = 0.8 + 0.12 * @sin(g.alarm_t * 7.0 + f.index * 1.7) + 0.06 * @sin(g.alarm_t * 17.0 + f.index);
+        for (ch.slice(e.lights2d.PointLight2D), ch.slice(comps.Flicker)) |*l, f| {
+            l.intensity = 0.8 + 0.12 * @sin(g.alarm_t * 7.0 + f.index * 1.7) + 0.06 * @sin(g.alarm_t * 17.0 + f.index);
         }
     }
 }
 
 /// A tween on a light's energy: starts from the value it has when the fade begins.
-fn lightFade(q: ecs.Query(.{ *comps.Light, *comps.LightFade }), cmd: *ecs.Commands) void {
+fn lightFade(q: ecs.Query(.{ *e.lights2d.PointLight2D, *comps.LightFade }), cmd: *ecs.Commands) void {
     const dt = q.world.dt;
     var it = q.chunks();
     while (it.next()) |ch| {
-        for (ch.entities(), ch.slice(comps.Light), ch.slice(comps.LightFade)) |le, *l, *f| {
+        for (ch.entities(), ch.slice(e.lights2d.PointLight2D), ch.slice(comps.LightFade)) |le, *l, *f| {
             if (dt <= 0) continue;
-            if (f.from == null) f.from = l.energy;
+            if (f.from == null) f.from = l.intensity;
             f.t += dt;
             const k = if (f.dur <= 0) 1.0 else m.clamp01(f.t / f.dur);
-            l.energy = m.lerp(f.from.?, f.to, k);
+            l.intensity = m.lerp(f.from.?, f.to, k);
             if (k >= 1.0) cmd.remove(le, comps.LightFade);
         }
     }

@@ -87,7 +87,7 @@ pub fn unload(g: *Game) void {
 }
 
 /// Terrain specs, in file order, and the entity each belongs to.
-fn finalize(g: *Game, res: *const scene.LoadResult) void {
+fn finalize(g: *Game, res: *scene.LoadResult) void {
     const w = &g.world;
     const f = &g.facts;
     var specs: std.ArrayList(@import("terrain.zig").Spec) = .empty;
@@ -111,6 +111,7 @@ fn finalize(g: *Game, res: *const scene.LoadResult) void {
             }
             if (w.get(comps.Breakable, ent)) |b| b.rect = r;
             if (w.has(comps.Bridge, ent)) f.bridge = r;
+            if (s.occluder) castShadow(res.allocator(), w, ent, r);
         }
         if (w.get(comps.Hazard, ent)) |h| {
             const r = level.rpx(h.tiles);
@@ -152,7 +153,7 @@ fn finalize(g: *Game, res: *const scene.LoadResult) void {
 /// (loaded as `res`), as the game builds its own: solids' and hazards' rectangles, sprites, enemies in
 /// their spawn pose, terrain shapes, backdrops, the hollow and the bridge's planks. What the game
 /// itself keeps (zones, spawn points, the hero) is not touched; the facts that drawing reads go to `f`.
-pub fn finalizeContext(g: *Game, w: *ecs.World, res: *const scene.LoadResult, f: *Facts) void {
+pub fn finalizeContext(g: *Game, w: *ecs.World, arena: std.mem.Allocator, res: *const scene.LoadResult, f: *Facts) void {
     var specs: std.ArrayList(@import("terrain.zig").Spec) = .empty;
     defer specs.deinit(alloc);
     var terrain_ents: std.ArrayList(ecs.Entity) = .empty;
@@ -167,6 +168,10 @@ pub fn finalizeContext(g: *Game, w: *ecs.World, res: *const scene.LoadResult, f:
             }
             if (w.get(comps.Breakable, ent)) |b| b.rect = r;
             if (w.has(comps.Bridge, ent)) f.bridge = r;
+            if (s.occluder) {
+                placeWorld(w, ent, r.center());
+                castShadow(arena, w, ent, r);
+            }
         }
         if (w.get(comps.Hazard, ent)) |h| h.rect = level.rpx(h.tiles);
         if (w.get(Enemy, ent)) |en| makeEnemy(g, w, ent, en, 0);
@@ -203,6 +208,12 @@ fn worldPos(w: *ecs.World, ent: ecs.Entity) Vec2 {
 
 /// Puts the entity at world position `at`: its local transform becomes whatever that is under its
 /// parent (the same numbers for a parent at the origin).
+fn castShadow(arena: std.mem.Allocator, w: *ecs.World, ent: ecs.Entity, r: Rect) void {
+    const h = r.size.scale(0.5).sub(v2(6, 6));
+    const poly = arena.dupe(Vec2, &.{ v2(-h.x, -h.y), v2(h.x, -h.y), v2(h.x, h.y), v2(-h.x, h.y) }) catch @panic("oom");
+    w.get(e.lights2d.LightOccluder2D, ent).?.polygon = poly;
+}
+
 fn placeWorld(w: *ecs.World, ent: ecs.Entity, at: Vec2) void {
     const t = w.get(Transform2D, ent).?;
     t.pos = at;

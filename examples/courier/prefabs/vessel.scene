@@ -17,7 +17,7 @@
             .components = .{
                 .Transform2D = .{ .pos = .{ 0, -54.1667 } },
                 .ChildOf = .{ .parent = 1 },
-                .Light = .{ .energy = 0.9, .size = 0.9 },
+                .PointLight2D = .{ .intensity = 0.9, .range = 115.2 },
             },
         },
     },

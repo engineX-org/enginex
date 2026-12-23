@@ -187,7 +187,7 @@
                     .local = 2,
                     .id = 22,
                     .components = .{
-                        .Light = .{ .energy = 1.1 },
+                        .PointLight2D = .{ .intensity = 1.1 },
                     },
                 },
             },

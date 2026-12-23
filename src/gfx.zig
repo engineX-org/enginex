@@ -1586,7 +1586,8 @@ pub const Light = struct {
     shadow_mask: u32 = 1,
 };
 /// One edge of an occluder polygon, for the soft lights.
-pub const OccluderSegment = struct { a: Vec2, b: Vec2, mask: u32 = 1 };
+/// `context`: a shadow caster of the editor's context preview, which only the Scene view's soft lights see.
+pub const OccluderSegment = struct { a: Vec2, b: Vec2, mask: u32 = 1, context: bool = false };
 /// Scene lights and shadow casters of this frame, drawn by every `lights` pass.
 pub var lights: std.ArrayList(Light) = .empty;
 pub var occluders: std.ArrayList(Rect) = .empty;

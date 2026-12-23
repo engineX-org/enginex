@@ -2,6 +2,7 @@
 //! scene into a world of its own and draws it behind the tab's, in the Scene view only; Courier says
 //! how its scene is built (`finalizeContext`: rectangles, terrain, enemies in their first frame) and
 //! draws that world with `render.zig`, the code the real world uses.
+const std = @import("std");
 const e = @import("enginex");
 const ecs = e.ecs;
 const scene_load = @import("scene_load.zig");
@@ -10,12 +11,12 @@ const Game = @import("game.zig").Game;
 const alloc = e.fileio.alloc;
 
 /// What drawing the context reads besides the scene's components.
-const State = struct { facts: scene_load.Facts = .{} };
+const State = struct { facts: scene_load.Facts = .{}, shapes: std.heap.ArenaAllocator };
 
 pub fn prepare(g: *Game, world: *ecs.World, loaded: *const e.scene.LoadResult) ?*anyopaque {
     const st = alloc.create(State) catch return null;
-    st.* = .{};
-    scene_load.finalizeContext(g, world, loaded, &st.facts);
+    st.* = .{ .shapes = .init(alloc) };
+    scene_load.finalizeContext(g, world, st.shapes.allocator(), loaded, &st.facts);
     return st;
 }
 
@@ -26,5 +27,7 @@ pub fn draw(g: *Game, state: ?*anyopaque, world: *ecs.World, cv: *e.gfx.Canvas, 
 
 pub fn free(g: *Game, state: ?*anyopaque) void {
     _ = g;
-    if (state) |p| alloc.destroy(@as(*State, @ptrCast(@alignCast(p))));
+    const st: *State = @ptrCast(@alignCast(state orelse return));
+    st.shapes.deinit();
+    alloc.destroy(st);
 }

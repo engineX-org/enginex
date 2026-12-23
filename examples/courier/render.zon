@@ -30,7 +30,7 @@
         .{ .name = "bg", .note = "Sky.", .kind = .{ .canvas = .{ .layer = "bg", .space = .screen, .targets = .{"scene"} } } },
         .{ .name = "plates", .note = "Background plates (Parallax2D sprites) and the fog bands between them, in world space.", .kind = .{ .canvas = .{ .layer = "plates", .targets = .{"scene"} } } },
         .{ .name = "world", .note = "The world draws colour and a lit mask in one pass (two targets).", .kind = .{ .canvas = .{ .layer = "world", .targets = .{ "albedo", "lit" } } } },
-        .{ .name = "lights", .kind = .{ .lights = .{ .target = "light" } } },
+        .{ .name = "lights", .kind = .{ .lights = .{ .target = "light", .soft = true, .lit = "lit" } } },
         .{ .name = "composite", .note = "albedo * (modulate + lit * lights). \"composite.modulate\" is the canvas tint.", .kind = .{ .fullscreen = .{ .effect = "composite", .inputs = .{ .{ .slot = "albedo_tex", .target = "albedo" }, .{ .slot = "lit_tex", .target = "lit" }, .{ .slot = "light_tex", .target = "light" } }, .target = "scene" } } },
         .{ .name = "fg", .kind = .{ .canvas = .{ .layer = "fg", .space = .screen, .targets = .{"scene"} } } },
         .{ .name = "post", .note = "The final look: tint, fringe, vignette, grain. Its parameters are in materials/post.material.", .kind = .{ .fullscreen = .{ .material = "materials/post.material", .inputs = .{.{ .slot = "screen", .target = "scene" }}, .target = "post" } } },

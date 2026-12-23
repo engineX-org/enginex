@@ -341,10 +341,6 @@ pub const Game = struct {
         });
     }
 
-    pub fn spawnLight(g: *Game, at: Vec2, color: Color, energy: f32, size: f32) ecs.Entity {
-        return g.spawn(.{ Transform2D{ .pos = at }, comps.Light{ .color = color, .energy = energy, .size = size } });
-    }
-
     /// The entity the scene called `name`, or null: a scene opened alone in the editor may lack the
     /// hero's lights and the camera rig.
     pub fn findOpt(g: *Game, name: []const u8) ?ecs.Entity {
@@ -764,7 +760,7 @@ pub const Game = struct {
         zw.end();
         g.handleAnimEvents();
         prof.counter("enemies", g.world.query(.{Enemy}).count());
-        prof.counter("lights", g.world.query(.{comps.Light}).count());
+        prof.counter("lights", g.world.query(.{e.lights2d.PointLight2D}).count());
         prof.counter("emitters", g.world.query(.{GpuParticles2D}).count());
     }
 
@@ -773,7 +769,7 @@ pub const Game = struct {
     fn updateWorldState(g: *Game) void {
         const cam = camera2d.current(&g.world).eye();
         g.mine_k = m.clamp01((cam.y - level.MINE_TOP_Y * T) / (4.0 * T) + 0.5);
-        if (!g.halo_e.isNull()) g.world.get(comps.Light, g.halo_e).?.energy = m.lerp(0.14, 0.42, g.mine_k);
+        if (!g.halo_e.isNull()) g.world.get(e.lights2d.PointLight2D, g.halo_e).?.intensity = m.lerp(0.14, 0.42, g.mine_k);
         g.updateAudio(g.mine_k);
     }
 
@@ -941,7 +937,7 @@ pub const Game = struct {
     // secrets
 
     pub fn healCharge(g: *Game, at_feet: Vec2, k: f32) void {
-        if (!g.heal_e.isNull()) g.world.get(comps.Light, g.heal_e).?.energy = k * 1.6;
+        if (!g.heal_e.isNull()) g.world.get(e.lights2d.PointLight2D, g.heal_e).?.intensity = k * 1.6;
         if (k > 0 and g.rng.randf() < 0.5) {
             g.emit(.{
                 .one_shot = true,
@@ -968,7 +964,7 @@ pub const Game = struct {
         g.sfx("heal", 0);
         g.shake(0.15);
         g.sparks(at_feet.add(v2(0, -40)), 0);
-        if (!g.heal_e.isNull()) g.world.get(comps.Light, g.heal_e).?.energy = 0;
+        if (!g.heal_e.isNull()) g.world.get(e.lights2d.PointLight2D, g.heal_e).?.intensity = 0;
     }
 
     fn hitBreakable(g: *Game, be: ecs.Entity, w: *comps.Breakable) void {
