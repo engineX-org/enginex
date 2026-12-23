@@ -25,6 +25,7 @@ const c = ig.c;
 const state = @import("state.zig");
 const doc_mod = @import("doc.zig");
 const console = @import("console.zig");
+const widgets = @import("widgets.zig");
 const anim_edit = @import("anim_edit.zig");
 const anim_validate = @import("anim_validate.zig");
 const anim_debug = @import("anim_debug.zig");
@@ -62,15 +63,7 @@ pub const Sel = union(enum) {
     mask: usize,
 };
 
-const Mark = struct { key: [40]u8 = undefined, len: u8 = 0, rect: [4]f32 = @splat(0) };
-
 const Override = struct { name: [48]u8 = undefined, len: u8 = 0, value: f32 = 0 };
-
-const Pending = struct {
-    id: c.ImGuiID = 0,
-    f: f32 = 0,
-    text: [160:0]u8 = @splat(0),
-};
 
 /// What the panel drew last, for a scripted session and the tests.
 pub const Shown = struct {
@@ -107,7 +100,7 @@ const Ui = struct {
     fit: bool = true,
     drag: ?struct { id: u32, d: [2]f32 } = null,
     sample_drag: ?struct { index: usize, at: [2]f32 } = null,
-    pend: Pending = .{},
+    w: widgets.State = .{},
     new_name: [160:0]u8 = @splat(0),
     load_failed: bool = false,
     save_asked: bool = false,
@@ -128,8 +121,6 @@ const Ui = struct {
     override_n: usize = 0,
     scratch: ?std.heap.ArenaAllocator = null,
 
-    marks: [512]Mark = undefined,
-    mark_n: usize = 0,
     shown: Shown = .{},
 };
 
@@ -168,8 +159,7 @@ pub fn openPath() []const u8 {
 
 /// Where the widget called `key` was drawn in the last frame: x, y, w, h in ImGui points.
 pub fn rect(key: []const u8) ?[4]f32 {
-    for (ui.marks[0..ui.mark_n]) |*mk| if (std.mem.eql(u8, mk.key[0..mk.len], key)) return mk.rect;
-    return null;
+    return ui.w.rect(key);
 }
 
 pub fn setPreviewParam(name: []const u8, value: f32) void {
@@ -218,105 +208,36 @@ fn act(r: anytype) void {
     }
 }
 
-fn itemRect() [4]f32 {
-    const lo = c.igGetItemRectMin();
-    const hi = c.igGetItemRectMax();
-    return .{ lo.x, lo.y, hi.x - lo.x, hi.y - lo.y };
-}
-
 fn markRect(r: [4]f32, comptime fmt: []const u8, args: anytype) void {
-    if (ui.mark_n == ui.marks.len) return;
-    const mk = &ui.marks[ui.mark_n];
-    const s = std.fmt.bufPrint(&mk.key, fmt, args) catch return;
-    mk.len = @intCast(s.len);
-    mk.rect = r;
-    ui.mark_n += 1;
+    ui.w.markRect(r, fmt, args);
 }
 
 fn mark(comptime fmt: []const u8, args: anytype) void {
-    markRect(itemRect(), fmt, args);
+    ui.w.mark(fmt, args);
 }
 
 fn button(comptime key: []const u8, label: [:0]const u8) bool {
-    const hit = c.igButton(label.ptr);
-    mark(key, .{});
-    return hit;
+    return ui.w.button(key, .{}, label);
 }
 
 fn smallButton(comptime key: []const u8, args: anytype, label: [:0]const u8) bool {
-    const hit = c.igSmallButton(label.ptr);
-    mark(key, args);
-    return hit;
+    return ui.w.smallButton(key, args, label);
 }
 
 fn floatField(comptime key: []const u8, args: anytype, label: [:0]const u8, current: f32, width: f32) ?f32 {
-    const id = c.igGetID(label.ptr);
-    var v = if (ui.pend.id == id) ui.pend.f else current;
-    c.igSetNextItemWidth(width);
-    _ = c.igInputFloatEx(label.ptr, &v, 0, 0, "%.3f", 0);
-    mark(key, args);
-    if (c.igIsItemActive()) {
-        ui.pend.id = id;
-        ui.pend.f = v;
-        return null;
-    }
-    if (ui.pend.id != id) return null;
-    const done = c.igIsItemDeactivatedAfterEdit();
-    ui.pend.id = 0;
-    if (done and v != current and !std.math.isNan(v)) return v;
-    return null;
+    return ui.w.floatField(key, args, label, current, width, "%.3f");
 }
 
 fn textField(comptime key: []const u8, args: anytype, label: [:0]const u8, current: []const u8, width: f32) ?[]const u8 {
-    const id = c.igGetID(label.ptr);
-    var buf: [160:0]u8 = @splat(0);
-    if (ui.pend.id == id) {
-        buf = ui.pend.text;
-    } else {
-        const n = @min(current.len, buf.len - 1);
-        @memcpy(buf[0..n], current[0..n]);
-    }
-    c.igSetNextItemWidth(width);
-    _ = c.igInputText(label.ptr, &buf, buf.len, c.ImGuiInputTextFlags_AutoSelectAll);
-    mark(key, args);
-    if (c.igIsItemActive()) {
-        ui.pend.id = id;
-        ui.pend.text = buf;
-        return null;
-    }
-    if (ui.pend.id != id) return null;
-    const done = c.igIsItemDeactivatedAfterEdit();
-    ui.pend.id = 0;
-    const typed = std.mem.sliceTo(&ui.pend.text, 0);
-    if (done and !std.mem.eql(u8, typed, current)) return typed;
-    return null;
+    return ui.w.textField(key, args, label, current, width);
 }
 
 fn combo(comptime key: []const u8, args: anytype, label: [:0]const u8, current: []const u8, options: []const []const u8, width: f32) ?usize {
-    var pb: [96]u8 = undefined;
-    var picked: ?usize = null;
-    c.igSetNextItemWidth(width);
-    const is_open = c.igBeginCombo(label.ptr, ig.labelf(&pb, "{s}", .{current}).ptr, 0);
-    mark(key, args);
-    if (is_open) {
-        for (options, 0..) |o, i| {
-            var ob: [96]u8 = undefined;
-            c.igPushIDInt(@intCast(i));
-            if (c.igSelectableEx(ig.labelf(&ob, "{s}", .{if (o.len == 0) "(none)" else o}).ptr, std.mem.eql(u8, o, current), 0, ig.v2(0, 0))) picked = i;
-            mark("opt:{s}", .{o});
-            c.igPopID();
-        }
-        c.igEndCombo();
-    }
-    return picked;
+    return ui.w.combo(key, args, label, current, options, width);
 }
 
 fn enumCombo(comptime key: []const u8, args: anytype, label: [:0]const u8, comptime E: type, current: E, width: f32) ?E {
-    const vals = comptime std.enums.values(E);
-    var names: [vals.len][]const u8 = undefined;
-    inline for (vals, 0..) |v, i| names[i] = @tagName(v);
-    const picked = combo(key, args, label, @tagName(current), &names, width) orelse return null;
-    return vals[picked];
+    return ui.w.enumCombo(key, args, label, E, current, width);
 }
 
 const Rig = struct {
@@ -515,7 +436,7 @@ pub fn body(doc: *Doc) void {
     if (ui.scratch == null) ui.scratch = .init(doc.gpa);
     _ = ui.scratch.?.reset(.retain_capacity);
     const scratch = ui.scratch.?.allocator();
-    ui.mark_n = 0;
+    ui.w.begin();
     const draws = ui.shown.draws +% 1;
     ui.shown = .{ .draws = draws };
 

@@ -31,6 +31,8 @@ var files = [_]scene.EmbeddedFile{
     .{ .path = "rig/plate.clips2d", .bytes = @embedFile("assets/rig/plate.clips2d") },
 };
 var source: scene.EmbeddedSource = .{ .files = &files };
+var disk: scene.DiskSource = .{ .root = "" };
+var disk_first: scene.LayeredSource = undefined;
 var reg_storage: scene.Registry = undefined;
 var reg_ready = false;
 
@@ -178,8 +180,6 @@ pub fn setup(s: Scene) void {
 
 pub const scene_path = "scenes/hero.scene";
 
-/// The world of the editor: the hero scene built from `bytes`. A scene the editor edited may lack the
-/// hero; the game then draws and ticks what is there.
 pub fn reload(bytes: [:0]const u8) void {
     teardown();
     which = .hero;
@@ -189,9 +189,12 @@ pub fn reload(bytes: [:0]const u8) void {
     const gpa = e.fileio.alloc;
     const l = gpa.create(Loaded) catch @panic("oom");
     l.world = ecs.World.init(gpa, .{ .threads = 0 }) catch @panic("oom");
+    disk = .{ .root = e.fileio.assetRoot() };
+    disk_first = .{ .first = disk.source(), .second = source.source() };
+    const edited = disk_first.source();
     l.prefabs = scene.Prefabs.init(gpa, reg(), source.source());
-    anim.install(&l.world, .{ .registry = reg(), .source = source.source() });
-    skel2d.install(&l.world, .{ .source = source.source() });
+    anim.install(&l.world, .{ .registry = reg(), .source = edited, .root = .assets });
+    skel2d.install(&l.world, .{ .source = edited, .root = .assets });
     var diag: scene.Diag = .{};
     l.result = scene.loadBytes(&l.world, &l.prefabs, scene_path, bytes, .{ .diag = &diag }) catch {
         std.debug.print("skel2d: {s}\n", .{diag.message()});

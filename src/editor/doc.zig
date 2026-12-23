@@ -199,6 +199,11 @@ pub const Doc = struct {
     graph_disk: scene.DiskSource = .{ .root = "" },
     graph_layers: scene.LayeredSource = undefined,
     graph_set: usize = 0,
+    rigs: scene.Store(skel2d.Rig),
+    rig_disk: scene.DiskSource = .{ .root = "" },
+    rig_layers: scene.LayeredSource = undefined,
+    /// The set of the `.skel2d` files, or null in a game without `skel2d`.
+    rig_set: ?usize = null,
 
     selected: ?u32 = null,
     mode: Mode = .edit,
@@ -235,6 +240,7 @@ pub const Doc = struct {
             .gpa = gpa,
             .pool = .init(gpa),
             .graphs = .init(gpa, scene.Source.none),
+            .rigs = .init(gpa, scene.Source.none),
             .host = host,
             .reg = host.scene(host.ctx).prefabs.reg,
             .opts = opts,
@@ -261,6 +267,7 @@ pub const Doc = struct {
         }
         d.tabs.deinit(d.gpa);
         d.graphs.deinit();
+        d.rigs.deinit();
         d.pool.deinit();
     }
 
@@ -1199,7 +1206,8 @@ pub const Doc = struct {
     // ------------------------------------------------------------------ data files (styles)
 
     /// The data files the game reads (`Host.data`), such as terrain styles, and those of the animation
-    /// and navigation modules and of skel2d when the game installed them. The slice is valid until the next call.
+    /// and navigation modules and of skel2d when the game installed them. Animation graphs and 2D rigs
+    /// are the editor's own copies (`graphs`, `rigs`). The slice is valid until the next call.
     pub fn dataSets(d: *Doc) []const scene.DataSet {
         var n: usize = 0;
         if (d.host.data) |f| {
@@ -1210,13 +1218,15 @@ pub const Doc = struct {
             }
         }
         const runtime = d.host.world(d.host.ctx).resource(anim.Anim);
-        d.graph_disk = .{ .root = d.opts.source_dir };
+        const graph_root: scene.data.Root = if (runtime) |an| an.root else .source;
+        d.graph_disk = .{ .root = if (graph_root == .assets) fileio.assetRoot() else d.opts.source_dir };
         d.graph_layers = .{ .first = d.graph_disk.source(), .second = if (runtime) |an| an.graph_store.source else scene.Source.none };
         d.graphs.source = d.graph_layers.source();
         if (n < d.data_buf.len) {
             d.data_buf[n] = d.graphs.dataSet("animgraph", ".animgraph");
             d.data_buf[n].edit = false;
             d.data_buf[n].textFn = graphText;
+            d.data_buf[n].root = graph_root;
             d.graph_set = n;
             n += 1;
         }
@@ -1244,9 +1254,22 @@ pub const Doc = struct {
                 n += 1;
             }
         }
+        d.rig_set = null;
         if (d.host.world(d.host.ctx).resource(skel2d.Assets)) |assets| {
+            d.rig_disk = .{ .root = if (assets.root == .assets) fileio.assetRoot() else d.opts.source_dir };
+            d.rig_layers = .{ .first = d.rig_disk.source(), .second = assets.rig_store.source };
+            d.rigs.source = d.rig_layers.source();
             for (assets.dataSets()) |s| {
                 if (n == d.data_buf.len) break;
+                if (std.mem.eql(u8, s.ext, ".skel2d")) {
+                    d.data_buf[n] = d.rigs.dataSet("skel2d", ".skel2d");
+                    d.data_buf[n].edit = false;
+                    d.data_buf[n].textFn = s.textFn;
+                    d.data_buf[n].root = s.root;
+                    d.rig_set = n;
+                    n += 1;
+                    continue;
+                }
                 d.data_buf[n] = s;
                 n += 1;
             }
@@ -1264,8 +1287,7 @@ pub const Doc = struct {
     /// asset folder): what the asset picker lists.
     pub fn listDataFiles(d: *Doc, out: *std.ArrayList([]u8)) void {
         for (d.dataSets()) |ds| {
-            const root = if (ds.root == .assets) fileio.assetRoot() else d.opts.source_dir;
-            fileio.listFiles(d.gpa, root, ds.ext, out) catch {};
+            fileio.listFiles(d.gpa, d.dataRoot(ds), ds.ext, out) catch {};
         }
     }
 
@@ -1384,7 +1406,12 @@ pub const Doc = struct {
         return false;
     }
 
-    /// Writes the canonical text of one data file to `<source_dir>/<path>`.
+    pub fn dataRoot(d: *const Doc, ds: scene.DataSet) []const u8 {
+        return if (ds.root == .assets) fileio.assetRoot() else d.opts.source_dir;
+    }
+
+    /// Writes the canonical text of one data file to `<root>/<path>`, where `root` is the folder of
+    /// its set (`dataRoot`), so the file is saved where the game reads it.
     pub fn saveData(d: *Doc, path: []const u8) Error!void {
         const set = d.dataSetFor(path) orelse return error.NoSuchData;
         _ = try d.dataBytes(set, path);
@@ -1392,7 +1419,7 @@ pub const Doc = struct {
         defer out.deinit();
         d.dataSets()[set].text(path, &out.writer) catch return error.SceneError;
         var buf: [1024]u8 = undefined;
-        const full = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ d.opts.source_dir, path }, 0) catch return error.SaveFailed;
+        const full = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ d.dataRoot(d.dataSets()[set]), path }, 0) catch return error.SaveFailed;
         fileio.makeParentDirs(full);
         if (!fileio.writeFile(full, out.written())) {
             console.err("cannot write {s}", .{full});
@@ -1400,7 +1427,7 @@ pub const Doc = struct {
         }
         d.dataSets()[set].setDirty(path, false);
         console.info("saved {s} ({d} bytes)", .{ full, out.written().len });
-        if (set == d.graph_set and d.mode == .edit) {
+        if ((set == d.graph_set or set == d.rig_set) and d.mode == .edit) {
             d.files_changed = true;
             try d.rebuild();
         }

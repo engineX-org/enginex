@@ -20,6 +20,8 @@ const m3 = @import("../math3d.zig");
 const transform = @import("../transform.zig");
 const view3d = @import("view3d.zig");
 const ik_overlay = @import("ik_overlay.zig");
+const skel2d_editor = @import("skel2d_editor.zig");
+const skel2d_edit = @import("skel2d_edit.zig");
 const ik = if (profile.has3d) @import("../r3d/ik.zig") else struct {};
 const r3d_anim = if (profile.has3d) @import("../r3d/anim.zig") else struct {};
 const r3d_graph = if (profile.has3d) @import("../r3d/anim_graph.zig") else struct {};
@@ -39,7 +41,7 @@ const marker_at = [2]f32{ 0.8, 0.7 };
 const marker_half: f32 = 4;
 const marker_tolerance: f32 = 1.5;
 
-const Phase = enum { ready, picture, emptied_edit, emptied_picture, saved, reloaded, graph_open, graph_idle, graph_still, graph_scrub, graph_reset, graph_swap, graph_bad, graph_back, graph_play, graph_pause, graph_stop, node_open, node_rest, node_jump, node_picture, node_live, ik_open, ik_off, ik_off_picture, ik_on, ik_on_picture };
+const Phase = enum { ready, picture, emptied_edit, emptied_picture, saved, reloaded, graph_open, graph_idle, graph_still, graph_scrub, graph_reset, graph_swap, graph_bad, graph_back, graph_play, graph_pause, graph_stop, node_open, node_rest, node_jump, node_picture, node_live, ik_open, ik_off, ik_off_picture, ik_on, ik_on_picture, skel_open, skel_off, skel_off_picture, skel_on, skel_on_picture };
 
 var phase: Phase = .ready;
 var frames: u32 = 0;
@@ -127,6 +129,11 @@ pub fn step(e: *Editor) void {
         .ik_off_picture => ikOffPicture(e),
         .ik_on => ikOn(e),
         .ik_on_picture => ikOnPicture(e),
+        .skel_open => skelOpen(e),
+        .skel_off => skelOff(e),
+        .skel_off_picture => skelOffPicture(e),
+        .skel_on => skelOn(e),
+        .skel_on_picture => skelOnPicture(e),
     }
 }
 
@@ -297,7 +304,7 @@ fn reloaded(e: *Editor) void {
 }
 
 fn finish() void {
-    std.debug.print("editor check: {s} ok: {d} entities, {d:.1} percent of the Scene view changes without them (want at least {d:.1}), edit saved and undone, loaded again{s}{s}{s}\n", .{ fileio.appName(), file_entities, changed_percent, min_changed_percent, if (graph_checked) ", animation graph panel driven in edit, Play, Pause and Stop" else "", if (node_checked) ", graph editor preview equal to the entity's graph at rest and in a transition, live in Play" else "", if (ik_checked) ", IK overlay drawn at its targets, pole and foot rays for the selected character only" else "" });
+    std.debug.print("editor check: {s} ok: {d} entities, {d:.1} percent of the Scene view changes without them (want at least {d:.1}), edit saved and undone, loaded again{s}{s}{s}{s}\n", .{ fileio.appName(), file_entities, changed_percent, min_changed_percent, if (graph_checked) ", animation graph panel driven in edit, Play, Pause and Stop" else "", if (node_checked) ", graph editor preview equal to the entity's graph at rest and in a transition, live in Play" else "", if (ik_checked) ", IK overlay drawn at its targets, pole and foot rays for the selected character only" else "", if (skel_checked) ", 2D rig opened to its own bytes, its bones and the selected bone's weight colours drawn for the selected entity only" else "" });
     app.requestQuit(0);
 }
 
@@ -725,7 +732,7 @@ fn afterGraph(e: *Editor) void {
         phase = .ik_open;
         return;
     }
-    finish();
+    afterIk(e);
 }
 
 fn ikOpen(e: *Editor) void {
@@ -829,5 +836,181 @@ fn ikOnPicture(e: *Editor) void {
     e.doc.list(&e.items) catch {};
     sameAsFile(e, "the scene after undoing the IkRig") orelse return;
     ik_checked = true;
+    afterIk(e);
+}
+
+const skel_off_png = shot_dir ++ "/skel2d_off.png";
+const skel_on_png = shot_dir ++ "/skel2d_on.png";
+const skel_settle_frames: u32 = 6;
+const skel_clear_points: f32 = 9;
+const skel_tolerance: i32 = 40;
+
+const SkelMark = struct { name: []const u8, color: m.Color, at: ig.ImVec2 = .{ .x = 0, .y = 0 } };
+
+var ssid: u32 = 0;
+var swait: u32 = 0;
+var skel_checked = false;
+var soff: ?gfx.Rgba = null;
+var smarks = [_]SkelMark{
+    .{ .name = "the middle of the selected bone", .color = skel2d_editor.col_selected },
+    .{ .name = "a vertex the selected bone moves alone", .color = skel2d_editor.col_weight_full },
+    .{ .name = "a vertex the selected bone does not move", .color = skel2d_editor.col_weight_none },
+};
+
+fn skelEntity(e: *Editor) ?u32 {
+    if (comptime !debug.compiled) return null;
+    if (e.is3d) return null;
+    const w = e.doc.world();
+    for (e.items.items) |it| if (w.get(skel2d.Skeleton2D, it.e)) |s| {
+        if (s.rig.len > 0) return it.sid;
+    };
+    return null;
+}
+
+fn afterIk(e: *Editor) void {
+    if (skelEntity(e)) |sid| {
+        ssid = sid;
+        phase = .skel_open;
+        return;
+    }
+    finish();
+}
+
+fn skelOpen(e: *Editor) void {
+    e.doc.select(null);
+    ig.c.igSetWindowFocusStr("Skeleton 2D");
+    swait = frames;
+    phase = .skel_off;
+}
+
+fn skelOff(e: *Editor) void {
+    if (frames < swait + skel_settle_frames) return;
+    if (!e.scene.visible) return fail("the Scene view is hidden", .{});
+    if (skel2d_editor.ui.shown.segments != 0) return fail("the skeleton overlay drew {d} segments with nothing selected", .{skel2d_editor.ui.shown.segments});
+    gfx.requestScreenshot(skel_off_png);
+    phase = .skel_off_picture;
+}
+
+fn skelOffPicture(e: *Editor) void {
+    if (gfx.screenshotPending()) return;
+    soff = gfx.readImageFile(skel_off_png) orelse return fail("the picture {s} was not written", .{skel_off_png});
+    e.doc.select(ssid);
+    swait = frames;
+    phase = .skel_on;
+}
+
+fn skelClear(e: *Editor, at: m.Vec2, bones: usize) f32 {
+    var clear = std.math.inf(f32);
+    for (0..bones) |i| {
+        const b = skel2d_editor.boneWorld(&e.doc, i) orelse continue;
+        clear = @min(clear, skel2d_edit.distToSegment(at, b[0], b[1]) - skel2d_editor.joint_points / e.cam.zoom);
+    }
+    return clear * e.cam.zoom;
+}
+
+fn skelInView(e: *Editor, at: ig.ImVec2) bool {
+    const sv = e.scene;
+    return at.x >= sv.pos.x + 8 and at.y >= sv.pos.y + 8 and at.x <= sv.pos.x + sv.size.x - 8 and at.y <= sv.pos.y + sv.size.y - 8;
+}
+
+fn skelOn(e: *Editor) void {
+    if (frames < swait + skel_settle_frames) return;
+    const d = &e.doc;
+    const ent = d.entity(ssid) orelse return fail("the entity with the skeleton is gone", .{});
+    const s = d.world().get(skel2d.Skeleton2D, ent) orelse return fail("the entity lost its Skeleton2D", .{});
+    if (!std.mem.eql(u8, skel2d_editor.openPath(), s.rig)) return fail("the Skeleton 2D panel shows '{s}', the selected entity's rig is '{s}'", .{ skel2d_editor.openPath(), s.rig });
+    const ed = skel2d_editor.Edit.open(d, s.rig) catch return fail("the rig {s} does not open in the editor", .{s.rig});
+    const rig = ed.value() catch return fail("the rig {s} has no value", .{s.rig});
+    if (skel2d_editor.ui.shown.bones != rig.bones.len or rig.bones.len == 0 or skel2d_editor.ui.shown.problem) return fail("the panel shows {d} bones of {d}, or a problem", .{ skel2d_editor.ui.shown.bones, rig.bones.len });
+
+    var pb: [1024]u8 = undefined;
+    const rig_set = d.dataSetFor(s.rig) orelse return fail("no data set owns {s}", .{s.rig});
+    const file = std.fmt.bufPrintSentinel(&pb, "{s}/{s}", .{ d.dataRoot(d.dataSets()[rig_set]), s.rig }, 0) catch return fail("the rig path is too long", .{});
+    const on_disk = fileio.readFile(file) orelse return fail("the rig is not at {s}: the editor would save it somewhere the game does not read", .{file});
+    defer fileio.alloc.free(on_disk);
+    const text = ed.text() catch return fail("the editor cannot write the rig", .{});
+    defer e.gpa.free(text);
+    if (!std.mem.eql(u8, text, on_disk)) return fail("the rig as the editor would save it differs from {s} ({d} bytes, want {d})", .{ file, text.len, on_disk.len });
+    if (ed.dirty()) return fail("the rig is marked unsaved though nothing was edited", .{});
+
+    if (skel2d_editor.ui.bone == null) {
+        var best: f32 = 0;
+        for (rig.bones, 0..) |b, i| if (b.tip.length() > best) {
+            best = b.tip.length();
+            skel2d_editor.ui.bone = i;
+        };
+        swait = frames;
+        return;
+    }
+    const bone = skel2d_editor.ui.bone.?;
+    const seg = skel2d_editor.boneWorld(d, bone) orelse return fail("the selected bone has no place in the world", .{});
+    smarks[0].at = e.scene.toScreen(e.cam, seg[0].lerp(seg[1], 0.6));
+    var found = [2]f32{ 0, 0 };
+    for (rig.parts, 0..) |part, pi| for (part.vertices, 0..) |v, vi| {
+        const w = skel2d_edit.Influences.of(v).weightOf(@intCast(bone));
+        const k: usize = if (w == 1) 0 else if (w == 0) 1 else continue;
+        const at = skel2d_editor.vertexWorld(d, pi, vi) orelse continue;
+        if (!skelInView(e, e.scene.toScreen(e.cam, at))) continue;
+        var clear = skelClear(e, at, rig.bones.len);
+        for (rig.parts, 0..) |other, oi| for (other.vertices, 0..) |ov, ovi| {
+            if (skel2d_edit.Influences.of(ov).weightOf(@intCast(bone)) == w) continue;
+            const o = skel2d_editor.vertexWorld(d, oi, ovi) orelse continue;
+            clear = @min(clear, o.dist(at) * e.cam.zoom);
+        };
+        if (clear > found[k]) {
+            found[k] = clear;
+            smarks[1 + k].at = e.scene.toScreen(e.cam, at);
+        }
+    };
+    for (found, smarks[1..]) |clear, mk| if (clear < skel_clear_points) return fail("no place for {s} is {d} points clear of the bones and of the other dots", .{ mk.name, skel_clear_points });
+    for (smarks) |mk| if (!skelInView(e, mk.at)) return fail("{s} is outside the Scene view", .{mk.name});
+    if (skel2d_editor.ui.shown.segments == 0) return fail("the skeleton overlay drew nothing for the selected entity", .{});
+    gfx.requestScreenshot(skel_on_png);
+    phase = .skel_on_picture;
+}
+
+fn skelPixels(img: gfx.Rgba, at: ig.ImVec2, color: m.Color) usize {
+    const k = ig.dpi();
+    const r: i64 = @intFromFloat(@ceil(skel2d_editor.dot_points * k));
+    const cx: i64 = @intFromFloat(at.x * k);
+    const cy: i64 = @intFromFloat(at.y * k);
+    const want = [3]i32{ @intFromFloat(color.r * 255), @intFromFloat(color.g * 255), @intFromFloat(color.b * 255) };
+    var n: usize = 0;
+    var y = cy - r;
+    while (y <= cy + r) : (y += 1) {
+        var x = cx - r;
+        while (x <= cx + r) : (x += 1) {
+            if (x < 0 or y < 0 or x >= img.w or y >= img.h) continue;
+            const i = (@as(usize, @intCast(y)) * img.w + @as(usize, @intCast(x))) * 4;
+            var near = true;
+            for (0..3) |ch| near = near and @abs(@as(i32, img.px[i + ch]) - want[ch]) <= skel_tolerance;
+            if (near) n += 1;
+        }
+    }
+    return n;
+}
+
+fn skelOnPicture(e: *Editor) void {
+    if (gfx.screenshotPending()) return;
+    const off = soff orelse return;
+    defer {
+        off.deinit();
+        soff = null;
+    }
+    const on = gfx.readImageFile(skel_on_png) orelse return fail("the picture {s} was not written", .{skel_on_png});
+    defer on.deinit();
+    const k = ig.dpi();
+    const dot: usize = @intFromFloat(skel2d_editor.dot_points * k * skel2d_editor.dot_points * k);
+    for (smarks, 0..) |mk, i| {
+        const with = skelPixels(on, mk.at, mk.color);
+        const without = skelPixels(off, mk.at, mk.color);
+        const min: usize = if (i == 0) ik_min_pixels else dot;
+        if (with < min) return fail("{d} pixels of the overlay's colour at {s} ({d:.0}, {d:.0}) with the entity selected, want at least {d}", .{ with, mk.name, mk.at.x, mk.at.y, min });
+        if (without != 0) return fail("{d} pixels of the overlay's colour at {s} with nothing selected, want none", .{ without, mk.name });
+    }
+    skel2d_editor.ui.bone = null;
+    if (e.doc.anyDataDirty()) return fail("a data file is marked unsaved after looking at the skeleton", .{});
+    sameAsFile(e, "the scene after the skeleton overlay") orelse return;
+    skel_checked = true;
     finish();
 }

@@ -1,0 +1,806 @@
+const std = @import("std");
+const ecs = @import("../ecs/ecs.zig");
+const scene = @import("../scene/scene.zig");
+const anim = @import("../anim/anim.zig");
+const skel2d = @import("../skel2d.zig");
+const transform = @import("../transform.zig");
+const fileio = @import("../fileio.zig");
+const profile = @import("../profile.zig");
+const debug = @import("../debug.zig");
+const m = @import("../math.zig");
+const ig = @import("ig.zig");
+const c = ig.c;
+const host_mod = @import("host.zig");
+const doc_mod = @import("doc.zig");
+const skel2d_edit = @import("skel2d_edit.zig");
+const skel2d_editor = @import("skel2d_editor.zig");
+
+const alloc = std.testing.allocator;
+const expect = std.testing.expect;
+const expectEqual = std.testing.expectEqual;
+const expectEqualStrings = std.testing.expectEqualStrings;
+const Doc = doc_mod.Doc;
+const Edit = skel2d_edit.Edit;
+const Influences = skel2d_edit.Influences;
+const Vec2 = m.Vec2;
+
+const test_dir = if (profile.has3d) ".zig-cache/skel2d_editor_test" else ".zig-cache/skel2d_editor_test_2d";
+const example_dir = "examples/skel2d/assets";
+const assets_dir = test_dir ++ "/assets";
+const dt: f32 = 1.0 / 60.0;
+
+var registry: scene.Registry = undefined;
+var registry_ready = false;
+
+fn reg() *const scene.Registry {
+    if (!registry_ready) {
+        registry = scene.Registry.init(.{transform.Transform2D} ++ skel2d.components ++ anim.components);
+        registry_ready = true;
+    }
+    return &registry;
+}
+
+const arm_clips =
+    \\.{
+    \\    .version = 1,
+    \\    .clips = .{
+    \\        .{ .name = "bend", .duration = 1, .tracks = .{
+    \\            .{ .bone = "lower", .rotate = .{ .{ .t = 0, .angle = 1.5707964 }, .{ .t = 1, .angle = 1.5707964 } } },
+    \\        } },
+    \\    },
+    \\}
+    \\
+;
+
+const arm_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "arm", .components = .{
+    \\            .Transform2D = .{},
+    \\            .Skeleton2D = .{ .rig = "r/built.skel2d", .clips = "r/arm.clips2d", .clip = "bend" },
+    \\        } },
+    \\        .{ .id = 2, .name = "other", .components = .{ .Transform2D = .{} } },
+    \\    },
+    \\}
+    \\
+;
+
+const strip_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "strip", .components = .{
+    \\            .Transform2D = .{ .pos = .{ 100, 50 }, .scale = .{ 2, 2 } },
+    \\            .Skeleton2D = .{ .rig = "r/strip.skel2d" },
+    \\        } },
+    \\        .{ .id = 2, .name = "other", .components = .{ .Transform2D = .{} } },
+    \\    },
+    \\}
+    \\
+;
+
+const hero_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 3, .name = "hero", .components = .{
+    \\            .Transform2D = .{},
+    \\            .Skeleton2D = .{ .rig = "rig/hero.skel2d", .clips = "rig/hero.clips2d" },
+    \\            .AnimGraph = .{ .asset = "rig/hero.animgraph" },
+    \\        } },
+    \\    },
+    \\}
+    \\
+;
+
+const Game = struct {
+    world: ecs.World,
+    prefabs: scene.Prefabs,
+    loaded: scene.LoadResult,
+    disk: scene.DiskSource,
+    root: scene.data.Root,
+
+    fn create(g: *Game, text: []const u8) !void {
+        g.world = try ecs.World.init(alloc, .{ .threads = 0 });
+        anim.install(&g.world, .{ .registry = reg(), .source = g.disk.source() });
+        skel2d.install(&g.world, .{ .source = g.disk.source(), .root = g.root });
+        const z = try scene.loader_dupeZ(alloc, text);
+        defer alloc.free(z);
+        g.loaded = try scene.loadBytes(&g.world, &g.prefabs, "scenes/t.scene", z, .{});
+    }
+
+    pub fn editorWorld(g: *Game) *ecs.World {
+        return &g.world;
+    }
+    pub fn editorScene(g: *Game) host_mod.SceneRefs {
+        return .{ .prefabs = &g.prefabs, .loaded = &g.loaded };
+    }
+    pub fn editorReload(g: *Game, bytes: []const u8) void {
+        g.loaded.deinit();
+        g.world.deinit();
+        g.create(bytes) catch @panic("the editor handed over a scene that does not load");
+    }
+};
+
+fn fullPath(buf: *[512]u8, path: []const u8) ![:0]const u8 {
+    return std.fmt.bufPrintSentinel(buf, "{s}/{s}", .{ test_dir, path }, 0);
+}
+
+fn wipe(path: []const u8) void {
+    var buf: [512]u8 = undefined;
+    const full = fullPath(&buf, path) catch return;
+    _ = std.c.unlink(full.ptr);
+}
+
+fn readDisk(path: []const u8) ![]u8 {
+    var buf: [512]u8 = undefined;
+    return fileio.readFile(try fullPath(&buf, path)) orelse error.TestUnexpectedResult;
+}
+
+fn writeDisk(path: []const u8, bytes: []const u8) !void {
+    var buf: [512]u8 = undefined;
+    const full = try fullPath(&buf, path);
+    fileio.makeParentDirs(full);
+    if (!fileio.writeFile(full, bytes)) return error.TestUnexpectedResult;
+}
+
+const Fx = struct {
+    game: *Game,
+    doc: Doc,
+    ctx: *c.ImGuiContext,
+
+    fn open(scene_text: []const u8, select: u32) !*Fx {
+        return openIn(scene_text, select, test_dir, .source);
+    }
+
+    fn openIn(scene_text: []const u8, select: u32, game_dir: []const u8, root: scene.data.Root) !*Fx {
+        const r = try alloc.create(Fx);
+        errdefer alloc.destroy(r);
+        r.game = try alloc.create(Game);
+        errdefer alloc.destroy(r.game);
+        r.game.disk = .{ .root = game_dir };
+        r.game.root = root;
+        r.game.prefabs = scene.Prefabs.init(alloc, reg(), r.game.disk.source());
+        try r.game.create(scene_text);
+        r.doc = Doc.init(alloc, host_mod.Host.from(Game, r.game), .{ .scene_path = "scenes/t.scene", .source_dir = test_dir });
+        ig.dpi_override = 1;
+        r.ctx = c.igCreateContext(null).?;
+        const io = ig.io();
+        io.*.IniFilename = null;
+        io.*.LogFilename = null;
+        io.*.DisplaySize = ig.v2(1500, 1000);
+        io.*.DeltaTime = 1.0 / 60.0;
+        io.*.BackendFlags |= c.ImGuiBackendFlags_RendererHasTextures;
+        io.*.ConfigMacOSXBehaviors = false;
+        skel2d_editor.reset();
+        r.doc.select(select);
+        for (0..3) |_| r.frame();
+        return r;
+    }
+
+    fn close(r: *Fx) void {
+        c.igDestroyContext(r.ctx);
+        ig.dpi_override = null;
+        r.doc.deinit();
+        r.game.loaded.deinit();
+        r.game.world.deinit();
+        r.game.prefabs.deinit();
+        alloc.destroy(r.game);
+        alloc.destroy(r);
+    }
+
+    fn frame(r: *Fx) void {
+        c.igNewFrame();
+        c.igSetNextWindowPos(ig.v2(0, 0), 0);
+        c.igSetNextWindowSize(ig.v2(1500, 1000), 0);
+        if (c.igBegin("Skeleton 2D", null, c.ImGuiWindowFlags_NoSavedSettings)) skel2d_editor.body(&r.doc);
+        c.igEnd();
+        c.igEndFrame();
+    }
+
+    fn settle(r: *Fx) void {
+        r.frame();
+        r.frame();
+    }
+
+    fn rectOf(key: []const u8) ![4]f32 {
+        return skel2d_editor.rect(key) orelse {
+            std.debug.print("the panel drew no widget called '{s}'\n", .{key});
+            return error.TestUnexpectedResult;
+        };
+    }
+
+    fn click(r: *Fx, key: []const u8) !void {
+        const q = try rectOf(key);
+        c.ImGuiIO_AddMousePosEvent(ig.io(), q[0] + @min(q[2] * 0.5, 12), q[1] + q[3] * 0.5);
+        r.settle();
+        c.ImGuiIO_AddMouseButtonEvent(ig.io(), 0, true);
+        r.settle();
+        c.ImGuiIO_AddMouseButtonEvent(ig.io(), 0, false);
+        r.settle();
+    }
+
+    fn press(r: *Fx, key: c.ImGuiKey) void {
+        c.ImGuiIO_AddKeyEvent(ig.io(), key, true);
+        r.settle();
+        c.ImGuiIO_AddKeyEvent(ig.io(), key, false);
+        r.settle();
+    }
+
+    fn typeIn(r: *Fx, key: []const u8, chars: [:0]const u8) !void {
+        try r.click(key);
+        c.ImGuiIO_AddKeyEvent(ig.io(), c.ImGuiMod_Ctrl, true);
+        r.press(c.ImGuiKey_A);
+        c.ImGuiIO_AddKeyEvent(ig.io(), c.ImGuiMod_Ctrl, false);
+        r.settle();
+        c.ImGuiIO_AddInputCharactersUTF8(ig.io(), chars.ptr);
+        r.settle();
+        r.press(c.ImGuiKey_Enter);
+    }
+
+    fn pick(r: *Fx, key: []const u8, option: []const u8) !void {
+        try r.click(key);
+        var buf: [96]u8 = undefined;
+        try r.click(try std.fmt.bufPrint(&buf, "opt:{s}", .{option}));
+    }
+
+    fn stroke(r: *Fx, from: Vec2, via: []const Vec2) !void {
+        try expect(skel2d_editor.mouseDown(&r.doc, from, 1, false));
+        for (via) |p| skel2d_editor.mouseDrag(&r.doc, p, 1);
+        skel2d_editor.mouseUp(&r.doc);
+        r.settle();
+    }
+
+    fn edit(r: *Fx) !Edit {
+        return Edit.open(&r.doc, skel2d_editor.openPath());
+    }
+
+    fn text(r: *Fx) ![]u8 {
+        return (try r.edit()).text();
+    }
+};
+
+fn canonical(path: []const u8, source: []const u8) ![]u8 {
+    var store = scene.Store(skel2d.Rig).init(alloc, scene.Source.none);
+    defer store.deinit();
+    const z = try scene.loader_dupeZ(alloc, source);
+    defer alloc.free(z);
+    var diag: scene.Diag = .{};
+    var rig: skel2d.Rig = undefined;
+    store.parseText(path, z, &rig, &diag) catch |err| {
+        std.debug.print("{s}\n", .{diag.message()});
+        return err;
+    };
+    var out: std.Io.Writer.Allocating = .init(alloc);
+    errdefer out.deinit();
+    try skel2d.writeRig(&out.writer, &rig);
+    return out.toOwnedSlice();
+}
+
+fn near(want: f32, got: f32) !void {
+    try std.testing.expectApproxEqAbs(want, got, 1e-4);
+}
+
+fn expectWeights(v: skel2d.SkinVertex, bones: []const u32, weights: []const f32) !void {
+    try std.testing.expectEqualSlices(u32, bones, v.bones);
+    try expectEqual(weights.len, v.weights.len);
+    for (weights, v.weights) |want, got| try near(want, got);
+}
+
+const built_path = "r/built.skel2d";
+
+test "skel2d editor: a two-bone rig built in the panel on a mesh from nothing saves, loads again and bends like the engine's arm" {
+    wipe(built_path);
+    try writeDisk("r/arm.clips2d", arm_clips);
+    const r = try Fx.open(arm_scene, 1);
+    defer r.close();
+    defer skel2d_editor.reset();
+
+    try r.click("create");
+    try expectEqualStrings(built_path, skel2d_editor.openPath());
+    try expectEqual(@as(usize, 1), skel2d_editor.ui.shown.bones);
+
+    try r.click("bone:0");
+    try r.typeIn("bone_name", "upper");
+    try r.typeIn("bone_tx", "10");
+    try r.click("add_bone");
+    try expectEqual(@as(?usize, 1), skel2d_editor.ui.bone);
+    try r.typeIn("bone_name", "lower");
+    try r.typeIn("bone_tx", "10");
+
+    try r.typeIn("part_name", "arm");
+    try r.typeIn("part_x", "5");
+    try r.typeIn("part_y", "0");
+    try r.typeIn("part_w", "10");
+    try r.typeIn("part_h", "4");
+    try r.typeIn("part_cols", "1");
+    try r.typeIn("part_rows", "1");
+    try r.click("add_part");
+    try expectEqual(@as(usize, 4), skel2d_editor.ui.shown.vertices);
+
+    const rig = try (try r.edit()).value();
+    try r.click("bind_part");
+    for (rig.parts[0].vertices) |v| try expectWeights(v, &.{1}, &.{1});
+    try r.click("auto_part");
+    const near_w: f32 = 41.0 / 57.0;
+    try expectWeights(rig.parts[0].vertices[0], &.{0}, &.{1});
+    try expectWeights(rig.parts[0].vertices[1], &.{1}, &.{1});
+    try expectWeights(rig.parts[0].vertices[2], &.{ 0, 1 }, &.{ near_w, 1 - near_w });
+    try expectWeights(rig.parts[0].vertices[3], &.{ 1, 0 }, &.{ near_w, 1 - near_w });
+
+    try r.click("tool:vertices");
+    try expect(skel2d_editor.mouseDown(&r.doc, .{ .x = 5, .y = 0.5 }, 1, false));
+    skel2d_editor.mouseUp(&r.doc);
+    r.settle();
+    try expectEqual(@as(usize, 1), skel2d_editor.pickedVertices().len);
+    try expectEqual(@as(u32, 0), skel2d_editor.pickedVertices()[0].vertex);
+    try r.pick("va:0", "lower");
+    try r.typeIn("vw:0:1", "0.5");
+    try expectWeights(rig.parts[0].vertices[0], &.{ 0, 1 }, &.{ 0.5, 0.5 });
+
+    try expect(!skel2d_editor.ui.shown.problem);
+    try expect((try r.edit()).dirty());
+    const reloads = r.doc.reloads;
+    try r.click("save");
+    try expect(!(try r.edit()).dirty());
+    try expect(r.doc.reloads != reloads);
+
+    const saved = try readDisk(built_path);
+    defer fileio.alloc.free(saved);
+    try expect(std.mem.indexOf(u8, saved, ".{ .name = \"upper\", .tip = .{ 10, 0 } },\n        .{ .name = \"lower\", .parent = \"upper\", .pos = .{ 10, 0 }, .tip = .{ 10, 0 } },") != null);
+    try expect(std.mem.indexOf(u8, saved, ".{ .pos = .{ 5, 0 }, .uv = .{ 0, 0 }, .bones = .{ 0, 1 }, .weights = .{ 0.5, 0.5 } },") != null);
+    const again = try canonical(built_path, saved);
+    defer alloc.free(again);
+    try expectEqualStrings(saved, again);
+
+    const w = r.doc.world();
+    const arm = r.doc.entity(1).?;
+    for (0..3) |_| w.update(dt);
+    var d = (try skel2d.deform(alloc, w, arm, 1)).?;
+    defer d.deinit(alloc);
+    try near(7.5, d.vertices[0].pos.x);
+    try near(-2.5, d.vertices[0].pos.y);
+    try near(10, d.vertices[1].pos.x);
+    try near(5, d.vertices[1].pos.y);
+    try near(near_w * 5 + (1 - near_w) * 6, d.vertices[2].pos.x);
+    try near(near_w * 4 + (1 - near_w) * -5, d.vertices[2].pos.y);
+    try near(near_w * 6 + (1 - near_w) * 15, d.vertices[3].pos.x);
+    try near(near_w * 5 + (1 - near_w) * 4, d.vertices[3].pos.y);
+
+    skel2d_editor.setPreview("bend", 0.5);
+    r.settle();
+    try expect(skel2d_editor.ui.shown.previewing);
+    try near(1, skel2d_editor.ui.shown.duration);
+    const lower = skel2d_editor.boneWorld(&r.doc, 1).?;
+    try near(10, lower[0].x);
+    try near(0, lower[0].y);
+    try near(10, lower[1].x);
+    try near(10, lower[1].y);
+    const moved = skel2d_editor.vertexWorld(&r.doc, 0, 1).?;
+    try near(10, moved.x);
+    try near(5, moved.y);
+    try expect(!skel2d_editor.wantsMouse(&r.doc));
+    wipe(built_path);
+}
+
+const strip_path = "r/strip.skel2d";
+
+const one_bone =
+    \\.{
+    \\    .version = 1,
+    \\    .bones = .{
+    \\        .{ .name = "root" },
+    \\    },
+    \\}
+    \\
+;
+
+fn makeStrip(r: *Fx) !Edit {
+    const e = try r.edit();
+    _ = try e.addBone("b", 0, .{ .x = 20, .y = 0 }, .{ .x = 20, .y = 0 });
+    _ = try e.addPart("strip", m.Rect.r(0, -2, 40, 4), 8, 1);
+    return e;
+}
+
+fn copyInfluences(rig: *const skel2d.Rig, out: *std.ArrayList(Influences)) !void {
+    out.clearRetainingCapacity();
+    for (rig.parts) |p| for (p.vertices) |v| try out.append(alloc, Influences.of(v));
+}
+
+test "skel2d editor: a brush stroke changes the weights inside the brush only, and leaves every vertex normalised" {
+    wipe(strip_path);
+    try writeDisk(strip_path, one_bone);
+    const r = try Fx.open(strip_scene, 1);
+    defer r.close();
+    defer skel2d_editor.reset();
+    const e = try makeStrip(r);
+    const rig = try e.value();
+    r.settle();
+
+    try r.click("tool:paint");
+    try r.click("bone:1");
+    try r.typeIn("brush_radius", "6");
+    try r.typeIn("brush_strength", "0.5");
+    try expect(skel2d_editor.wantsMouse(&r.doc));
+
+    var before: std.ArrayList(Influences) = .empty;
+    defer before.deinit(alloc);
+    var after: std.ArrayList(Influences) = .empty;
+    defer after.deinit(alloc);
+    try copyInfluences(rig, &before);
+    const text_before = try r.text();
+    defer alloc.free(text_before);
+    const undo_before = r.doc.undo_stack.items.len;
+
+    const dabs = [_]Vec2{ .{ .x = 20, .y = 0 }, .{ .x = 24, .y = 0 }, .{ .x = 28, .y = 0 } };
+    var world: [3]Vec2 = undefined;
+    for (dabs, &world) |p, *o| o.* = .{ .x = 100 + 2 * p.x, .y = 50 + 2 * p.y };
+    try r.stroke(world[0], world[1..]);
+    try expectEqual(undo_before + 1, r.doc.undo_stack.items.len);
+    try copyInfluences(rig, &after);
+
+    var changed: usize = 0;
+    for (rig.parts[0].vertices, before.items, after.items) |v, was, now| {
+        var reach = std.math.inf(f32);
+        for (dabs) |p| reach = @min(reach, v.pos.dist(p));
+        try near(1, now.sum());
+        try expectEqual(@as(f32, 1), was.weightOf(0));
+        if (reach >= 6) {
+            try expect(std.meta.eql(was, now));
+            continue;
+        }
+        if (reach < 3) {
+            try expect(now.weightOf(1) > 0.2);
+            changed += 1;
+        }
+        try near(1 - now.weightOf(1), now.weightOf(0));
+    }
+    try expect(changed >= 3);
+    const text_after = try r.text();
+    defer alloc.free(text_after);
+    try expect(!std.mem.eql(u8, text_before, text_after));
+
+    try r.doc.undo();
+    const undone = try r.text();
+    defer alloc.free(undone);
+    try expectEqualStrings(text_before, undone);
+    try r.doc.redo();
+    const redone = try r.text();
+    defer alloc.free(redone);
+    try expectEqualStrings(text_after, redone);
+
+    try r.pick("brush_mode", "subtract");
+    try r.stroke(world[0], &.{});
+    for (rig.parts[0].vertices, after.items) |v, was| {
+        const now = Influences.of(v);
+        try near(1, now.sum());
+        if (v.pos.dist(dabs[0]) >= 6) try expect(std.meta.eql(was, now)) else try expect(now.weightOf(1) <= was.weightOf(1));
+    }
+    try copyInfluences(rig, &after);
+
+    try r.pick("brush_mode", "smooth");
+    try r.stroke(world[2], &.{});
+    var smoothed = false;
+    for (rig.parts[0].vertices, after.items) |v, was| {
+        const now = Influences.of(v);
+        try near(1, now.sum());
+        if (v.pos.dist(dabs[2]) >= 6) try expect(std.meta.eql(was, now)) else if (!std.meta.eql(was, now)) {
+            smoothed = true;
+        }
+    }
+    try expect(smoothed);
+    wipe(strip_path);
+}
+
+test "skel2d editor: every kind of edit is one undo step, and undoes and redoes to the same file bytes" {
+    wipe(strip_path);
+    try writeDisk(strip_path, one_bone);
+    const r = try Fx.open(strip_scene, 1);
+    defer r.close();
+    defer skel2d_editor.reset();
+    const e = try r.edit();
+    const d = &r.doc;
+
+    var texts: std.ArrayList([]u8) = .empty;
+    defer {
+        for (texts.items) |t| alloc.free(t);
+        texts.deinit(alloc);
+    }
+    try texts.append(alloc, try r.text());
+    const base = d.undo_stack.items.len;
+    const Step = enum { add_bone, add_child, add_leaf, rename, set_bone, add_part, bind, auto, weight, parent, drag_joint, drag_tip, add_by_click, paint, delete_keep, delete_all, delete_part };
+    for (std.enums.values(Step)) |step| {
+        switch (step) {
+            .add_bone => try expectEqual(@as(usize, 1), try e.addBone("a", 0, .{ .x = 10, .y = 0 }, .{ .x = 10, .y = 0 })),
+            .add_child => try expectEqual(@as(usize, 2), try e.addBone("b", 1, .{ .x = 20, .y = 0 }, .{ .x = 10, .y = 0 })),
+            .add_leaf => try expectEqual(@as(usize, 3), try e.addBone("", null, .{ .x = 0, .y = 30 }, .{ .x = 0, .y = 5 })),
+            .rename => try e.renameBone(1, "mid"),
+            .set_bone => try e.setBone(3, .{ .pos = .{ .x = 4, .y = 30 }, .rot = 0.5, .scale = .{ .x = 2, .y = 1 }, .tip = .{ .x = 6, .y = 0 } }, false),
+            .add_part => try expectEqual(@as(usize, 0), try e.addPart("strip", m.Rect.r(0, -2, 40, 4), 8, 1)),
+            .bind => try e.bind(0, &.{ 0, 1, 9, 10 }, 1),
+            .auto => try e.autoWeight(0, null),
+            .weight => try e.setWeight(0, 4, 3, 0.3),
+            .parent => try expectEqual(@as(usize, 2), try e.setParent(1, 3)),
+            .drag_joint => {
+                skel2d_editor.setTool(d, .bones);
+                const joint = skel2d_editor.boneWorld(d, 1).?[0];
+                try r.stroke(joint, &.{ joint.add(.{ .x = 6, .y = 2 }), joint.add(.{ .x = 12, .y = 8 }) });
+            },
+            .drag_tip => {
+                const tip = skel2d_editor.boneWorld(d, 1).?[1];
+                try r.stroke(tip, &.{ tip.add(.{ .x = 3, .y = 9 }), tip.add(.{ .x = -4, .y = 20 }) });
+            },
+            .add_by_click => {
+                skel2d_editor.setTool(d, .add);
+                skel2d_editor.ui.bone = 0;
+                try r.stroke(.{ .x = 60, .y = 90 }, &.{.{ .x = 80, .y = 110 }});
+                try expectEqual(@as(?usize, 4), skel2d_editor.ui.bone);
+            },
+            .paint => {
+                skel2d_editor.setTool(d, .paint);
+                skel2d_editor.ui.bone = 0;
+                try r.stroke(.{ .x = 140, .y = 50 }, &.{ .{ .x = 150, .y = 50 }, .{ .x = 160, .y = 50 } });
+            },
+            .delete_keep => try e.deleteBone(1, .reparent),
+            .delete_all => try e.deleteBone(1, .delete),
+            .delete_part => try e.deletePart(0),
+        }
+        try d.closeEdit();
+        const now = try r.text();
+        errdefer alloc.free(now);
+        if (std.mem.eql(u8, now, texts.items[texts.items.len - 1])) {
+            std.debug.print("the edit '{s}' changed nothing\n", .{@tagName(step)});
+            return error.TestUnexpectedResult;
+        }
+        if (d.undo_stack.items.len != base + texts.items.len) {
+            std.debug.print("the edit '{s}' made {d} undo steps\n", .{ @tagName(step), d.undo_stack.items.len - (base + texts.items.len - 1) });
+            return error.TestUnexpectedResult;
+        }
+        const reread = try canonical(strip_path, now);
+        defer alloc.free(reread);
+        try expectEqualStrings(now, reread);
+        try texts.append(alloc, now);
+    }
+    const rig = try e.value();
+    try expectEqual(@as(usize, 2), rig.bones.len);
+    try expectEqual(@as(usize, 0), rig.parts.len);
+
+    var i = texts.items.len - 1;
+    while (i > 0) : (i -= 1) {
+        try d.undo();
+        const t = try r.text();
+        defer alloc.free(t);
+        try expectEqualStrings(texts.items[i - 1], t);
+    }
+    try expectEqual(base, d.undo_stack.items.len);
+    for (texts.items[1..]) |want| {
+        try d.redo();
+        const t = try r.text();
+        defer alloc.free(t);
+        try expectEqualStrings(want, t);
+    }
+    try expect((try r.edit()).dirty());
+    wipe(strip_path);
+}
+
+test "skel2d editor: a bone that changes its parent or goes keeps the mesh bound and the other bones where they were" {
+    wipe(strip_path);
+    try writeDisk(strip_path, one_bone);
+    const r = try Fx.open(strip_scene, 1);
+    defer r.close();
+    defer skel2d_editor.reset();
+    const e = try r.edit();
+    _ = try e.addBone("a", 0, .{ .x = 10, .y = 0 }, .{ .x = 10, .y = 0 });
+    _ = try e.addBone("b", 1, .{ .x = 20, .y = 5 }, .{ .x = 10, .y = 0 });
+    _ = try e.addBone("c", null, .{ .x = 30, .y = -5 }, .{ .x = 10, .y = 0 });
+    try e.setBone(3, .{ .pos = .{ .x = 30, .y = -5 }, .rot = 1, .tip = .{ .x = 0, .y = 10 } }, false);
+    _ = try e.addPart("strip", m.Rect.r(0, -2, 40, 4), 4, 1);
+    try e.autoWeight(0, null);
+    const rig = try e.value();
+
+    var buf: [skel2d.max_bones]skel2d.Affine = undefined;
+    const b_before = skel2d_edit.restWorlds(rig, &buf)[2];
+    try expectEqual(@as(usize, 2), try e.setParent(1, 3));
+    try expectEqualStrings("c", rig.bones[1].name);
+    try expectEqualStrings("a", rig.bones[2].name);
+    try expectEqualStrings("b", rig.bones[3].name);
+    try expectEqualStrings("c", rig.bones[2].parent);
+    const b_after = skel2d_edit.restWorlds(rig, &buf)[3];
+    inline for (.{ "a", "b", "c", "d", "tx", "ty" }) |f| try near(@field(b_before, f), @field(b_after, f));
+    for (rig.parts[0].vertices) |v| for (v.bones) |bone| try expect(bone < rig.bones.len);
+    try std.testing.expectError(error.NotAllowed, e.setParent(1, 3));
+
+    try e.deleteBone(2, .reparent);
+    try expectEqual(@as(usize, 3), rig.bones.len);
+    try expectEqualStrings("c", rig.bones[2].parent);
+    const b_kept = skel2d_edit.restWorlds(rig, &buf)[2];
+    inline for (.{ "a", "b", "c", "d", "tx", "ty" }) |f| try near(@field(b_before, f), @field(b_kept, f));
+    for (rig.parts[0].vertices) |v| {
+        try expect(v.bones.len > 0);
+        for (v.bones) |bone| try expect(bone < rig.bones.len);
+        try near(1, Influences.of(v).sum());
+    }
+
+    try e.deleteBone(1, .delete);
+    try expectEqual(@as(usize, 1), rig.bones.len);
+    for (rig.parts[0].vertices) |v| try expectWeights(v, &.{0}, &.{1});
+    try std.testing.expectError(error.NotAllowed, e.deleteBone(0, .reparent));
+
+    var diag: scene.Diag = .{};
+    var arena = std.heap.ArenaAllocator.init(alloc);
+    defer arena.deinit();
+    _ = try skel2d.compileRig(arena.allocator(), strip_path, rig, &diag);
+    wipe(strip_path);
+}
+
+fn copyExample(path: []const u8) ![]u8 {
+    var buf: [512]u8 = undefined;
+    const from = try std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ example_dir, path }, 0);
+    const bytes = fileio.readFile(from) orelse return error.TestUnexpectedResult;
+    errdefer fileio.alloc.free(bytes);
+    try writeDisk(path, bytes);
+    return bytes;
+}
+
+test "skel2d editor: the rigs of the example open in the panel and save to their own bytes" {
+    const hero = try copyExample("rig/hero.skel2d");
+    defer fileio.alloc.free(hero);
+    const clips = try copyExample("rig/hero.clips2d");
+    defer fileio.alloc.free(clips);
+    const plate = try copyExample("rig/plate.skel2d");
+    defer fileio.alloc.free(plate);
+    const hero_graph = try copyExample("rig/hero.animgraph");
+    defer fileio.alloc.free(hero_graph);
+
+    const r = try Fx.open(hero_scene, 3);
+    defer r.close();
+    defer skel2d_editor.reset();
+    try expectEqualStrings("rig/hero.skel2d", skel2d_editor.openPath());
+    try expectEqual(@as(usize, 11), skel2d_editor.ui.shown.bones);
+    try expectEqual(@as(usize, 93), skel2d_editor.ui.shown.vertices);
+    try expect(!skel2d_editor.ui.shown.problem);
+    try expect(skel2d_editor.rect("bone:10") != null);
+    try expect(skel2d_editor.rect("opt:walk") == null);
+    try r.click("clip");
+    try expect(skel2d_editor.rect("opt:walk") != null);
+    try r.click("opt:walk");
+    try expectEqualStrings("walk", skel2d_editor.previewClip());
+
+    const text = try r.text();
+    defer alloc.free(text);
+    try expectEqualStrings(hero, text);
+    try r.click("save");
+    const saved = try readDisk("rig/hero.skel2d");
+    defer fileio.alloc.free(saved);
+    try expectEqualStrings(hero, saved);
+    try expect(r.doc.undo_stack.items.len == 0);
+
+    const pe = try Edit.open(&r.doc, "rig/plate.skel2d");
+    const plate_text = try pe.text();
+    defer alloc.free(plate_text);
+    try expectEqualStrings(plate, plate_text);
+
+    try expectEqualStrings("", skel2d_editor.problems());
+    const e = try r.edit();
+    const arm = skel2d_edit.boneNamed(try e.value(), "arm_r_up").?;
+    try e.renameBone(arm, "arm_right");
+    r.settle();
+    try expect(skel2d_editor.ui.shown.problem);
+    try expect(std.mem.indexOf(u8, skel2d_editor.problems(), "rig/hero.animgraph: the mask 'right_arm' names the bone 'arm_r_up'") != null);
+    try expect(std.mem.indexOf(u8, skel2d_editor.problems(), "rig/hero.clips2d") != null);
+    try expect(std.mem.indexOf(u8, skel2d_editor.problems(), "names the bone 'arm_r_up', which the rig does not have") != null);
+    try expect(skel2d_editor.rect("clip") != null);
+    try r.doc.undo();
+    r.settle();
+    try expectEqualStrings("", skel2d_editor.problems());
+
+    wipe("rig/hero.skel2d");
+    wipe("rig/hero.clips2d");
+    wipe("rig/plate.skel2d");
+    wipe("rig/hero.animgraph");
+}
+
+const asset_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "strip", .components = .{
+    \\            .Transform2D = .{},
+    \\            .Skeleton2D = .{ .rig = "rig/kept.skel2d" },
+    \\        } },
+    \\    },
+    \\}
+    \\
+;
+
+test "skel2d editor: a rig of a game that keeps its rigs in the asset folder is saved where the game reads it" {
+    const path = "rig/kept.skel2d";
+    var ab: [512]u8 = undefined;
+    const in_assets = try std.fmt.bufPrintSentinel(&ab, "{s}/{s}", .{ assets_dir, path }, 0);
+    fileio.makeParentDirs(in_assets);
+    try expect(fileio.writeFile(in_assets, one_bone));
+    wipe(path);
+    var rb: [512]u8 = undefined;
+    const old_root = try std.fmt.bufPrint(&rb, "{s}", .{fileio.assetRoot()});
+    fileio.setAssetRoot(assets_dir);
+    defer fileio.setAssetRoot(old_root);
+
+    const r = try Fx.openIn(asset_scene, 1, assets_dir, .assets);
+    defer r.close();
+    defer skel2d_editor.reset();
+    try expectEqualStrings(path, skel2d_editor.openPath());
+    try expectEqual(@as(usize, 1), skel2d_editor.ui.shown.bones);
+    const e = try r.edit();
+    _ = try e.addBone("tail", 0, .{ .x = 8, .y = 0 }, .{ .x = 4, .y = 0 });
+    const want = try r.text();
+    defer alloc.free(want);
+    try r.click("save");
+
+    const read = r.game.disk.source().read(alloc, path) orelse return error.TestUnexpectedResult;
+    defer alloc.free(read);
+    try expectEqualStrings(want, read);
+    var sb: [512]u8 = undefined;
+    try expect(!fileio.exists(try fullPath(&sb, path)));
+    const loaded = try r.doc.world().resource(skel2d.Assets).?.load(path, "");
+    try expectEqual(@as(usize, 2), loaded.rig.names.len);
+    try expectEqualStrings("tail", loaded.rig.names[1]);
+    _ = std.c.unlink(in_assets.ptr);
+}
+
+fn countColor(lines: []const debug.Line, col: m.Color) usize {
+    const want = [4]u8{ @intFromFloat(@round(col.r * 255)), @intFromFloat(@round(col.g * 255)), @intFromFloat(@round(col.b * 255)), @intFromFloat(@round(col.a * 255)) };
+    var n: usize = 0;
+    for (lines) |l| {
+        if (std.mem.eql(u8, &l.color, &want)) n += 1;
+    }
+    return n;
+}
+
+test "skel2d editor: the Scene view shows the bones, the selected bone and its weights, for the selected entity only" {
+    if (comptime !debug.compiled) return error.SkipZigTest;
+    wipe(strip_path);
+    try writeDisk(strip_path, one_bone);
+    const r = try Fx.open(strip_scene, 1);
+    defer r.close();
+    defer skel2d_editor.reset();
+    const e = try makeStrip(r);
+    try e.bind(0, &.{ 8, 17 }, 1);
+    r.settle();
+    const w = r.doc.world();
+
+    debug.frameDone();
+    skel2d_editor.overlayFor(&r.doc, 1);
+    var f = debug.collect();
+    try expectEqual(@as(usize, 0), f.of(.d2, false).len);
+    var lines = f.of(.d2, true);
+    try expectEqual(skel2d_editor.ui.shown.segments, lines.len);
+    try expect(countColor(lines, skel2d_editor.col_bone) >= 2 * 12);
+    try expectEqual(@as(usize, 0), countColor(lines, skel2d_editor.col_selected));
+    try expectEqual(@as(usize, 18 * 5), countColor(lines, skel2d_editor.col_vertex));
+    try expectEqual(@as(usize, 0), countColor(lines, skel2d_editor.weightColor(1)));
+
+    try r.click("bone:1");
+    debug.frameDone();
+    skel2d_editor.overlayFor(&r.doc, 1);
+    f = debug.collect();
+    lines = f.of(.d2, true);
+    try expectEqual(@as(usize, 12 + 5), countColor(lines, skel2d_editor.col_selected));
+    try expectEqual(@as(usize, 2 * 5), countColor(lines, skel2d_editor.weightColor(1)));
+    try expectEqual(@as(usize, 16 * 5), countColor(lines, skel2d_editor.weightColor(0)));
+    var joint = false;
+    for (lines) |l| {
+        if (@abs(l.a[0] - 140) < 1e-3 and @abs(l.a[1] - 50) < 1e-3 and @abs(l.b[0] - 180) < 1e-3 and @abs(l.b[1] - 50) < 1e-3) joint = true;
+    }
+    try expect(joint);
+
+    r.doc.select(2);
+    r.settle();
+    debug.frameDone();
+    skel2d_editor.overlayFor(&r.doc, 1);
+    try expectEqual(@as(usize, 0), debug.collect().of(.d2, true).len);
+    try expectEqual(@as(usize, 0), skel2d_editor.ui.shown.segments);
+    debug.clear(w);
+    debug.frameDone();
+    wipe(strip_path);
+}

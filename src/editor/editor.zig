@@ -48,6 +48,7 @@ const check = @import("check.zig");
 const graph_panel = @import("graph_panel.zig");
 const anim_debug = @import("anim_debug.zig");
 const anim_editor = @import("anim_editor.zig");
+const skel2d_editor = @import("skel2d_editor.zig");
 const navigation = @import("navigation.zig");
 
 pub const Host = host.Host;
@@ -236,6 +237,7 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     graph_panel.draw(e);
     anim_debug.draw(e);
     anim_editor.draw(e);
+    skel2d_editor.draw(e);
     e.doc.previewAnimators(dt);
 }
 
@@ -662,4 +664,5 @@ test {
     _ = @import("anim_debug_tests.zig");
     _ = @import("nav2d_tests.zig");
     _ = @import("anim_editor_tests.zig");
+    _ = @import("skel2d_editor_tests.zig");
 }
