@@ -208,18 +208,16 @@ pub const LightFade = struct {
 pub const Spawned = struct { seq: u32 };
 /// Makes a particle emitter follow the screen centre (the drifting motes).
 pub const FollowCamera = struct {};
-/// A particle emitter (`fx.Emitter`), updated by the game's emitter system.
-pub const Emitter = struct {
-    em: e.fx.Emitter,
-
-    pub fn create(params: e.fx.ParticleParams, at: Vec2, seed: u64) Emitter {
-        return .{ .em = e.fx.Emitter.create(params, at, seed) };
-    }
-
-    /// Frees the particles; the ECS calls it when the entity goes.
-    pub fn deinit(self: *Emitter) void {
-        self.em.deinit();
-    }
+/// The values the game fades and tweens, as fields of one entity (`Game.fx_e`): the title card, the HUD, the
+/// screen fade, the end card, the veil over the hollow, the screen flash and the two music streams' volume.
+pub const ScreenFx = struct {
+    veil_a: f32 = 1,
+    area_a: f32 = 0,
+    hud_a: f32 = 0,
+    fade_a: f32 = 0,
+    end_a: f32 = 0,
+    flash_a: f32 = 0,
+    music_db: [2]f32 = .{ -80, -80 },
 };
 
 // ---------------------------------------------------------------------------- gameplay

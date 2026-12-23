@@ -105,7 +105,7 @@ pub const Autopilot = struct {
             return ap.fail(g, std.fmt.bufPrint(&fb, "stuck on step {s}", .{ap.stepName(&sb)}) catch "stuck");
         }
         clear(p);
-        if (g.deaths != ap.seen_deaths and !p.dead and g.fade_a < 0.05) {
+        if (g.deaths != ap.seen_deaths and !p.dead and g.screen().fade_a < 0.05) {
             // Respawned: resume from the last movement step.
             ap.seen_deaths = g.deaths;
             ap.logLine("respawn at x={d:.1}, rewinding from step {d}", .{ hr.pos().x / T, ap.i });

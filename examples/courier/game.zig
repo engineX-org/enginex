@@ -16,7 +16,8 @@ const e = @import("enginex");
 const m = e.math;
 const gfx = e.gfx;
 const audio = e.audio;
-const fx = e.fx;
+const anim = e.anim;
+const GpuParticles2D = e.particles2d.GpuParticles2D;
 const app = e.app;
 const ecs = e.ecs;
 const physics2d = e.physics2d;
@@ -106,7 +107,7 @@ pub const Game = struct {
     scene_loaded: ?scene.LoadResult = null,
     facts: scene_load.Facts = .{},
     fg: Foreground = .{},
-    tweens: fx.Tweens = .{},
+    fx_e: ecs.Entity = ecs.Entity.null_entity,
 
     current_cp: level.CheckpointId = .yard,
     flicker_n: u32 = 0,
@@ -132,7 +133,6 @@ pub const Game = struct {
     /// Seconds since the collapse, and the start delay of each rope end (left, right).
     rope_t: f32 = 0,
     rope_delay: [2]f32 = .{ 0, 0 },
-    veil_a: f32 = 1,
     rock_t: f32 = 0,
 
     // HUD state (drawn by ui.zig)
@@ -143,15 +143,10 @@ pub const Game = struct {
     toast_t: f32 = 0,
     area_title: []const u8 = "",
     area_sub: []const u8 = "",
-    area_a: f32 = 0,
-    hud_a: f32 = 0,
-    fade_a: f32 = 0,
     end_visible: bool = false,
-    end_a: f32 = 0,
     end_ready: bool = false,
     end_small: [160]u8 = undefined,
     end_small_len: usize = 0,
-    flashes: std.ArrayList(*f32) = .empty,
     dlg_queue: []const Line = &.{},
     dlg_i: usize = 0,
     dlg_done: Done = .none,
@@ -163,7 +158,6 @@ pub const Game = struct {
     // audio
     sounds: std.StringHashMapUnmanaged(std.ArrayList(*audio.Sound)) = .empty,
     sfx_cooldown: std.StringHashMapUnmanaged(f64) = .empty,
-    music_db: [2]f32 = .{ -80, -80 },
     music_cur: usize = 0,
     music_now: []const u8 = "",
     amb_db: [2]f32 = .{ -80, -80 },
@@ -263,24 +257,60 @@ pub const Game = struct {
         g.heal_e = g.findOpt("heal glow") orelse ecs.Entity.null_entity;
         const cam0 = g.findCameras();
 
+        g.fx_e = g.spawn(.{comps.ScreenFx{}});
         _ = g.spawn(.{
-            comps.Emitter.create(.{
+            Transform2D{ .pos = cam0 },
+            GpuParticles2D{
                 .amount = 70,
                 .lifetime = 9.0,
                 .preprocess = 9.0,
-                .shape = .{ .rect = v2(900, 520) },
-                .direction = v2(1, -0.3),
-                .spread = 60,
-                .gravity = v2(0, -4),
-                .vel_min = 4,
-                .vel_max = 16,
-                .scale_min = 1,
-                .scale_max = 3,
-                .color = Color.rgba(0.95, 0.92, 0.85, 0.35),
+                .seed = g.rng.randi(),
+                .size = v2(1, 1),
+                .square = true,
+                .modulate = Color.rgba(0.95, 0.92, 0.85, 0.35),
                 .z = 5,
-            }, cam0, g.rng.randi()),
+                .process = .{
+                    .emission_shape = .box,
+                    .emission_extents = vec3(900, 520),
+                    .direction = vec3(1, -0.3),
+                    .spread = 60,
+                    .gravity = vec3(0, -4),
+                    .initial_velocity_min = 4,
+                    .initial_velocity_max = 16,
+                    .scale_min = 1,
+                    .scale_max = 3,
+                },
+            },
             comps.FollowCamera{},
         });
+    }
+
+    pub fn vec3(x: f32, y: f32) e.math3d.Vec3 {
+        return .{ .x = x, .y = y, .z = 0 };
+    }
+
+    pub fn screen(g: *Game) *comps.ScreenFx {
+        return g.world.get(comps.ScreenFx, g.fx_e).?;
+    }
+
+    fn tween(g: *Game, path: []const u8, to: f32, seconds: f32, delay: f32) void {
+        var cmd = g.world.commands();
+        g.an().tween(&cmd, g.fx_e, path, to, seconds, .{ .delay = delay }) catch |err| std.debug.panic("courier: tween {s}: {s}", .{ path, @errorName(err) });
+    }
+
+    fn later(g: *Game, seconds: f32, a: Action, unscaled: bool) void {
+        var cmd = g.world.commands();
+        _ = g.an().after(&cmd, seconds, .{ .tag = @backingInt(a), .unscaled = unscaled });
+    }
+
+    fn an(g: *Game) *anim.Anim {
+        return g.world.resource(anim.Anim).?;
+    }
+
+    fn handleAnimEvents(g: *Game) void {
+        for (g.world.resource(anim.AnimEvents).?.all()) |ev| {
+            if (ev.kind == .call_done) g.onAction(@fromBackingInt(@intCast(ev.tag)));
+        }
     }
 
     pub fn spawnLight(g: *Game, at: Vec2, color: Color, energy: f32, size: f32) ecs.Entity {
@@ -422,21 +452,16 @@ pub const Game = struct {
     pub fn areaTitle(g: *Game, title: []const u8, sub: []const u8) void {
         g.area_title = title;
         g.area_sub = sub;
-        g.tweens.to(&g.area_a, 1.0, 1.0, 0);
-        g.tweens.to(&g.area_a, 0.0, 1.4, 3.4);
+        g.tween("ScreenFx.area_a", 1.0, 1.0, 0);
+        g.tween("ScreenFx.area_a", 0.0, 1.4, 3.4);
     }
 
     fn hudVisible(g: *Game, on: bool) void {
-        g.tweens.to(&g.hud_a, if (on) 1.0 else 0.0, if (on) 0.8 else 0.0, 0);
+        g.tween("ScreenFx.hud_a", if (on) 1.0 else 0.0, if (on) 0.8 else 0.0, 0);
     }
 
-    fn cb(g: *Game, a: Action) fx.Callback {
-        return .{ .f = onAction, .ctx = g, .arg = @backingInt(a) };
-    }
-
-    fn onAction(ctx: *anyopaque, arg: u32) void {
-        const g: *Game = @ptrCast(@alignCast(ctx));
-        switch (@as(Action, @fromBackingInt(@intCast(arg)))) {
+    fn onAction(g: *Game, action: Action) void {
+        switch (action) {
             .area_outpost => g.areaTitle("Veyra Outpost", "a mining colony of the Throne"),
             .mine_toast => g.toast("In the air, hold S and Strike to bounce off enemies and crystals.", 5.0),
             .collapse_bridge => g.collapseBridge(),
@@ -454,7 +479,7 @@ pub const Game = struct {
     pub fn showTitle(g: *Game) void {
         g.state = .title;
         g.musicPlay("title");
-        g.fade_a = 0;
+        g.screen().fade_a = 0;
         g.ui.menu.showTitle(g);
         g.hudVisible(false);
         g.freezeHero(true);
@@ -466,10 +491,10 @@ pub const Game = struct {
         g.snapCamera(-150);
         g.hudVisible(true);
         g.state = .play;
-        g.tweens.to(&g.fade_a, 0, 1.2, 0);
+        g.tween("ScreenFx.fade_a", 0, 1.2, 0);
         g.freezeHero(false);
         g.setObjective("Report to Prefect Vael.");
-        g.tweens.call(1.0, g.cb(.area_outpost));
+        g.later(1.0, .area_outpost, false);
         g.musicPlay("outpost");
     }
 
@@ -586,7 +611,7 @@ pub const Game = struct {
             f.mine = true;
             g.setObjective("Find the drill crew.");
             g.areaTitle("The Veyra Mine", "where the crystal is cut");
-            g.tweens.call(5.8, g.cb(.mine_toast));
+            g.later(5.8, .mine_toast, false);
         }
         if (!f.drill and g.zone(.drill_crew)) {
             f.drill = true;
@@ -639,7 +664,7 @@ pub const Game = struct {
         }
         g.setObjective("Escape. Swing over the pit, then climb the shaft.");
         g.areaTitle("Escape", "");
-        g.tweens.call(1.2, g.cb(.collapse_bridge));
+        g.later(1.2, .collapse_bridge, false);
     }
 
     fn finale(g: *Game) void {
@@ -652,14 +677,14 @@ pub const Game = struct {
         g.state = .end;
         g.hudVisible(false);
         g.freezeHero(true);
-        g.tweens.to(&g.fade_a, 0.85, 1.5, 0);
+        g.tween("ScreenFx.fade_a", 0.85, 1.5, 0);
         g.end_visible = true;
         const secs: i32 = @intFromFloat(g.play_time);
         const s = std.fmt.bufPrint(&g.end_small, "Courier Seven returns to the Empire ... as a rebel.\n\nTime  {d}:{d:0>2}     Falls  {d}", .{ @as(u32, @intCast(@divTrunc(secs, 60))), @as(u32, @intCast(@mod(secs, 60))), @as(u32, @intCast(g.deaths)) }) catch "";
         g.end_small_len = s.len;
-        g.end_a = 0;
-        g.tweens.to(&g.end_a, 1.0, 2.0, 0);
-        g.tweens.call(2.0, g.cb(.end_ready));
+        g.screen().end_a = 0;
+        g.tween("ScreenFx.end_a", 1.0, 2.0, 0);
+        g.later(2.0, .end_ready, false);
     }
 
     // ------------------------------------------------------------------ loop
@@ -672,15 +697,13 @@ pub const Game = struct {
     //(what the hero and
     /// the enemies do with the result of the move, scarf, planks, particles).
     //Tweens run last.
-    pub fn physicsTick(g: *Game, delta: f32, real_dt: f32) void {
+    pub fn physicsTick(g: *Game, delta: f32) void {
+        const tick: f32 = @floatCast(app.TICK);
         controls.map.update();
-        g.real_t += real_dt;
+        g.real_t += tick;
         if (g.reload_requested) return;
         g.ui.menu.tick(g);
-        if (g.paused) {
-            g.tweens.update(0, real_dt);
-            return;
-        }
+        if (g.paused) return;
         if (g.state == .play or g.state == .dialog) g.play_time += delta;
         g.alarm_t += delta;
         if (g.state == .dialog) {
@@ -718,24 +741,12 @@ pub const Game = struct {
         if (g.alarm and @mod(@as(i64, @intFromFloat(g.alarm_t * 10)), 37) == 0 and g.rng.randf() < 0.3) g.shake(0.15);
         g.spawnRocks(delta);
         const zw = prof.zone("game.world");
-        g.world.update(delta);
+        g.world.updateScaled(delta, tick);
         zw.end();
-
-        const zt = prof.zone("game.tweens");
-        g.tweens.update(delta, real_dt);
-        zt.end();
+        g.handleAnimEvents();
         prof.counter("enemies", g.world.query(.{Enemy}).count());
         prof.counter("lights", g.world.query(.{comps.Light}).count());
-        prof.counter("particles", g.liveParticles());
-    }
-
-    fn liveParticles(g: *Game) u32 {
-        var n: u32 = 0;
-        var it = g.world.query(.{comps.Emitter}).chunks();
-        while (it.next()) |ch| {
-            for (ch.slice(comps.Emitter)) |em| n += em.em.live;
-        }
-        return n;
+        prof.counter("emitters", g.world.query(.{GpuParticles2D}).count());
     }
 
     /// Per-tick parts of _update_parallax that affect gameplay state (lights,
@@ -819,9 +830,9 @@ pub const Game = struct {
     pub fn onPlayerDied(g: *Game) void {
         g.deaths += 1;
         g.sfx("death", 0);
-        g.tweens.to(&g.fade_a, 1.0, 0.5, 0.6);
-        g.tweens.call(1.1, g.cb(.respawn));
-        g.tweens.to(&g.fade_a, 0.0, 0.6, 1.1);
+        g.tween("ScreenFx.fade_a", 1.0, 0.5, 0.6);
+        g.later(1.1, .respawn, false);
+        g.tween("ScreenFx.fade_a", 0.0, 0.6, 1.1);
     }
 
     /// The hero's strike: enemies, the cracked wall and, pointing down, the
@@ -881,21 +892,27 @@ pub const Game = struct {
     pub fn onEnemyDown(g: *Game, en: *Enemy, at_feet: Vec2) void {
         g.shake(0.3);
         const at = at_feet.add(v2(0, -enemy_mod.data(en.kind).size.y * 0.5));
+        const hot = Color.rgba(1.0, 0.7, 0.35, 1.0);
+        const cold = Color.rgba(0.4, 0.4, 0.5, 0.0);
         g.emit(.{
             .one_shot = true,
             .amount = 26,
             .lifetime = 0.7,
             .explosiveness = 0.95,
-            .spread = 180,
-            .vel_min = 120,
-            .vel_max = 380,
-            .gravity = v2(0, 300),
-            .damping_min = 120,
-            .damping_max = 220,
-            .scale_min = 2,
-            .scale_max = 5,
-            .ramp = .{ .{ .at = 0, .c = Color.rgba(1.0, 0.7, 0.35, 1.0) }, .{ .at = 1, .c = Color.rgba(0.4, 0.4, 0.5, 0.0) }, .{ .at = 1, .c = Color.transparent } },
+            .size = v2(1, 1),
+            .square = true,
             .z = 4,
+            .process = .{
+                .spread = 180,
+                .initial_velocity_min = 120,
+                .initial_velocity_max = 380,
+                .gravity = vec3(0, 300),
+                .damping_min = 120,
+                .damping_max = 220,
+                .scale_min = 2,
+                .scale_max = 5,
+                .color_ramp = .{ hot, hot.lerp(cold, 1.0 / 3.0), hot.lerp(cold, 2.0 / 3.0), cold },
+            },
         }, at);
         if (g.heroOpt()) |hr| hr.h.gainEmber(g, 1.5);
         g.sfx("kill", -4.0);
@@ -911,13 +928,19 @@ pub const Game = struct {
                 .one_shot = true,
                 .amount = 3,
                 .lifetime = 0.35,
-                .shape = .{ .sphere = 46 },
-                .radial_min = -400,
-                .radial_max = -300,
-                .gravity = .{},
-                .scale_min = 2,
-                .scale_max = 3.5,
-                .color = Color.rgba(1.0, 0.65, 0.3, 0.9),
+                .size = v2(1, 1),
+                .square = true,
+                .modulate = Color.rgba(1.0, 0.65, 0.3, 0.9),
+                .process = .{
+                    .emission_shape = .sphere,
+                    .emission_extents = vec3(46, 0),
+                    .spread = 180,
+                    .radial_accel_min = -400,
+                    .radial_accel_max = -300,
+                    .gravity = vec3(0, 0),
+                    .scale_min = 2,
+                    .scale_max = 3.5,
+                },
             }, at_feet.add(v2(0, -40)));
         }
     }
@@ -942,7 +965,7 @@ pub const Game = struct {
             for (0..4) |_| g.dust(w.rect.pos.add(v2(g.rng.randf() *
                 w.rect.size.x, g.rng.randf() * w.rect.size.y)), 8);
             g.toast("A hidden hollow", 2.5);
-            g.tweens.to(&g.veil_a, 0, 0.8, 0);
+            g.tween("ScreenFx.veil_a", 0, 0.8, 0);
         }
     }
 
@@ -1016,26 +1039,28 @@ pub const Game = struct {
 
     pub fn hitstop(g: *Game, t: f32) void {
         app.time_scale = 0.05;
-        g.tweens.callReal(t, g.cb(.hitstop_end));
+        g.later(t, .hitstop_end, true);
     }
 
     pub fn flashScreen(g: *Game) void {
-        const a = alloc.create(f32) catch return;
-        a.* = 0.35;
-        g.flashes.append(alloc, a) catch return;
-        g.tweens.to(a, 0, 0.25, 0);
+        g.screen().flash_a = 0.35;
+        g.tween("ScreenFx.flash_a", 0, 0.25, 0);
     }
 
-    pub fn emit(g: *Game, params: fx.ParticleParams, at: Vec2) void {
-        g.spawnLater(.{comps.Emitter.create(params, at, g.rng.randi())});
+    /// Spawns a burst. The emitter takes its seed from the game's random stream and goes when its last particle is gone.
+    pub fn emit(g: *Game, p: GpuParticles2D, at: Vec2) void {
+        var b = p;
+        b.seed = g.rng.randi();
+        b.despawn_when_done = true;
+        g.spawnLater(.{ Transform2D{ .pos = at }, b });
     }
 
     pub fn dust(g: *Game, at: Vec2, n: u32) void {
-        g.emit(.{ .one_shot = true, .amount = n, .lifetime = 0.45, .explosiveness = 1, .direction = v2(0, -1), .spread = 80, .vel_min = 40, .vel_max = 110, .gravity = v2(0, 200), .scale_min = 3, .scale_max = 6, .color = Color.rgba(0.75, 0.75, 0.78, 0.6) }, at);
+        g.emit(.{ .one_shot = true, .amount = n, .lifetime = 0.45, .explosiveness = 1, .size = v2(1, 1), .square = true, .modulate = Color.rgba(0.75, 0.75, 0.78, 0.6), .process = .{ .direction = vec3(0, -1), .spread = 80, .initial_velocity_min = 40, .initial_velocity_max = 110, .gravity = vec3(0, 200), .scale_min = 3, .scale_max = 6 } }, at);
     }
 
     pub fn sparks(g: *Game, at: Vec2, dir: f32) void {
-        g.emit(.{ .one_shot = true, .amount = 12, .lifetime = 0.3, .explosiveness = 1, .direction = v2(dir, -0.3), .spread = 35, .vel_min = 220, .vel_max = 480, .gravity = v2(0, 600), .scale_min = 2, .scale_max = 4, .color = Color.rgb(1.0, 0.85, 0.6), .z = 4 }, at);
+        g.emit(.{ .one_shot = true, .amount = 12, .lifetime = 0.3, .explosiveness = 1, .size = v2(1, 1), .square = true, .modulate = Color.rgb(1.0, 0.85, 0.6), .z = 4, .process = .{ .direction = vec3(dir, -0.3), .spread = 35, .initial_velocity_min = 220, .initial_velocity_max = 480, .gravity = vec3(0, 600), .scale_min = 2, .scale_max = 4 } }, at);
     }
 
     // ------------------------------------------------------------------ audio
@@ -1092,17 +1117,16 @@ pub const Game = struct {
         const new = 1 - old;
         g.music_cur = new;
         audio.streamStart(new, st, .music);
-        g.music_db[new] = -40;
-        g.tweens.cancelTarget(&g.music_db[new]);
-        g.tweens.cancelTarget(&g.music_db[old]);
-        g.tweens.to(&g.music_db[new], 0, 2.5, 0);
-        g.tweens.to(&g.music_db[old], -80, 2.5, 0);
-        g.tweens.call(2.5, g.cb(if (old == 0) .music_stop_a else .music_stop_b));
+        g.screen().music_db[new] = -40;
+        const names = [2][]const u8{ "ScreenFx.music_db.0", "ScreenFx.music_db.1" };
+        g.tween(names[new], 0, 2.5, 0);
+        g.tween(names[old], -80, 2.5, 0);
+        g.later(2.5, if (old == 0) .music_stop_a else .music_stop_b, false);
     }
 
     fn updateAudio(g: *Game, mine_k: f32) void {
-        audio.streamSetDb(0, g.music_db[0]);
-        audio.streamSetDb(1, g.music_db[1]);
+        audio.streamSetDb(0, g.screen().music_db[0]);
+        audio.streamSetDb(1, g.screen().music_db[1]);
         if (g.state == .title) return;
         if (!g.amb_started) {
             g.amb_started = true;

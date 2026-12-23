@@ -32,7 +32,6 @@ pub const nav3d = if (profile.has3d) @import("nav3d/nav3d.zig") else @compileErr
 pub const nav2d = @import("nav2d/nav2d.zig");
 pub const physics2d = @import("physics2d/physics2d.zig");
 pub const steering = @import("steering/steering.zig");
-pub const fx = @import("fx.zig");
 pub const profiler = @import("profiler.zig");
 pub const ecs = @import("ecs/ecs.zig");
 pub const anim = @import("anim/anim.zig");
@@ -60,6 +59,7 @@ test {
     _ = @import("anim/ik_tests.zig");
     _ = @import("skel2d_tests.zig");
     _ = @import("sprite2d_tests.zig");
+    _ = @import("particles2d_tests.zig");
     _ = @import("platform/paths.zig");
     _ = @import("profile_tests.zig");
     if (build_options.editor) _ = @import("editor/editor.zig");

@@ -187,7 +187,6 @@ const App = struct {
 
     pub fn tick(a: *App, _: *e.app.Ctx, dt: f32) void {
         const c = &a.c;
-        const real_dt: f32 = @floatCast(e.app.TICK);
         const g = c.game;
         if (g.quit_requested) {
             e.app.requestQuit(0);
@@ -200,7 +199,7 @@ const App = struct {
             startDriver(c);
             return;
         }
-        g.physicsTick(dt, real_dt);
+        g.physicsTick(dt);
         switch (c.driver) {
             .none => {},
             .autopilot => |*ap| ap.tick(g, dt),

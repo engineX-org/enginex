@@ -12,6 +12,9 @@ const v2 = m.v2;
 const game_mod = @import("game.zig");
 const Game = game_mod.Game;
 const player_mod = @import("player.zig");
+const comps = @import("components.zig");
+const Transform2D = comps.Transform2D;
+const GpuParticles2D = e.particles2d.GpuParticles2D;
 const alloc = e.fileio.alloc;
 
 pub const Ui = struct {
@@ -21,7 +24,6 @@ pub const Ui = struct {
     menu: Menu,
 
     pub fn create(g: *Game) Ui {
-        _ = g;
         const cinzel = text.loadFont("fonts/Cinzel.ttf");
         const cormorant = text.loadFont("fonts/Cormorant.ttf");
         const italic = text.loadFont("fonts/Cormorant-Italic.ttf");
@@ -31,7 +33,7 @@ pub const Ui = struct {
             .font_title = .{ .font = cinzel, .embolden = 0.01, .spacing = 2 },
             .font_text = .{ .font = cormorant, .embolden = 0.02 },
             .font_italic = .{ .font = italic, .embolden = 0.0 },
-            .menu = Menu.create(),
+            .menu = Menu.create(g),
         };
     }
 
@@ -76,9 +78,9 @@ pub fn draw(g: *Game) void {
     const H = gfx.view_h;
 
     // HP: ember vessel that fills from the bottom, then the masks. A scene without a hero has no HUD.
-    if (g.hud_a > 0.001 and g.hasHero()) {
+    if (g.screen().hud_a > 0.001 and g.hasHero()) {
         const p = g.hero().h;
-        const a = g.hud_a;
+        const a = g.screen().hud_a;
         const o = v2(26, 18);
         const vsz = v2(78, 79);
         const vp = o.add(v2(0, 2));
@@ -119,8 +121,8 @@ pub fn draw(g: *Game) void {
         _ = text.drawLine(cv, st, r.pos.add(v2(14, 2)), g.toast_text, null);
     }
 
-    if (g.area_a > 0.001) {
-        const a = g.area_a;
+    if (g.screen().area_a > 0.001) {
+        const a = g.screen().area_a;
         const st_t = fadeStyle(u.style(54, Color.hex("efe3cb"), &u.font_title), a);
         const st_s = fadeStyle(u.style(24, Color.hex("b9b2a4"), &u.font_italic), a);
         const div_h = 420.0 * 40.0 / 348.0;
@@ -135,10 +137,10 @@ pub fn draw(g: *Game) void {
 
     if (g.currentLine()) |line| drawDialog(g, cv, line);
 
-    if (g.fade_a > 0.001) cv.rect(.{ .size = v2(W, H) }, Color.rgba(0.02, 0.02, 0.03, g.fade_a));
+    if (g.screen().fade_a > 0.001) cv.rect(.{ .size = v2(W, H) }, Color.rgba(0.02, 0.02, 0.03, g.screen().fade_a));
 
-    if (g.end_visible and g.end_a > 0.001) {
-        const a = g.end_a;
+    if (g.end_visible and g.screen().end_a > 0.001) {
+        const a = g.screen().end_a;
         var big = fadeStyle(u.style(120, Color.hex("f08c48"), &u.font_title), a);
         big.outline_size = 14;
         const small = fadeStyle(u.style(32, Color.hex("ddd5c4"), &u.font_italic), a);
@@ -156,9 +158,8 @@ pub fn draw(g: *Game) void {
 
     u.menu.draw(g, cv);
 
-    for (g.flashes.items) |fa| {
-        if (fa.* > 0.001) cv.rect(.{ .size = v2(W, H) }, Color.rgba(1, 1, 1, fa.*));
-    }
+    const flash = g.screen().flash_a;
+    if (flash > 0.001) cv.rect(.{ .size = v2(W, H) }, Color.rgba(1, 1, 1, flash));
 }
 
 fn drawDialog(g: *Game, cv: *gfx.Canvas, line: game_mod.Line) void {
@@ -212,27 +213,43 @@ pub const Menu = struct {
     box: Rect = .{},
     logo: bool = true,
     dim_a: f32 = 0,
-    embers: e.fx.Emitter,
+    embers: e.ecs.Entity = e.ecs.Entity.null_entity,
     settings: Settings = .{},
 
-    pub fn create() Menu {
-        var mn = Menu{ .embers = e.fx.Emitter.create(.{
-            .amount = 60,
-            .lifetime = 7.0,
-            .preprocess = 7.0,
-            .shape = .{ .rect = v2(700, 10) },
-            .direction = v2(0.15, -1),
-            .spread = 20,
-            .gravity = v2(6, -12),
-            .vel_min = 30,
-            .vel_max = 70,
-            .scale_min = 1.5,
-            .scale_max = 3.5,
-            .ramp = .{ .{ .at = 0, .c = Color.rgba(1.0, 0.6, 0.25, 0.0) }, .{ .at = 0.2, .c = Color.rgba(1.0, 0.65, 0.3, 0.9) }, .{ .at = 1, .c = Color.rgba(1.0, 0.5, 0.2, 0.0) } },
-            .ramp_n = 3,
-        }, v2(640, 760), 17) };
+    pub fn create(g: *Game) Menu {
+        var mn = Menu{};
+        const embers = Color.rgba(1.0, 0.6, 0.25, 0.0);
+        mn.embers = g.spawn(.{
+            Transform2D{ .pos = v2(640, 760) },
+            GpuParticles2D{
+                .amount = 60,
+                .lifetime = 7.0,
+                .preprocess = 7.0,
+                .seed = 17,
+                .size = v2(1, 1),
+                .square = true,
+                .visible = false,
+                .layer = "hud",
+                .process = .{
+                    .emission_shape = .box,
+                    .emission_extents = Game.vec3(700, 10),
+                    .direction = Game.vec3(0.15, -1),
+                    .spread = 20,
+                    .gravity = Game.vec3(6, -12),
+                    .initial_velocity_min = 30,
+                    .initial_velocity_max = 70,
+                    .scale_min = 1.5,
+                    .scale_max = 3.5,
+                    .color_ramp = .{ embers, Color.rgba(1.0, 0.65, 0.3, 0.75), Color.rgba(1.0, 0.6, 0.27, 0.4), Color.rgba(1.0, 0.5, 0.2, 0.0) },
+                },
+            },
+        });
         mn.loadSettings();
         return mn;
+    }
+
+    fn showEmbers(mn: *Menu, g: *Game, on: bool) void {
+        g.world.get(GpuParticles2D, mn.embers).?.visible = on;
     }
 
     fn place(mn: *Menu, r: Rect) void {
@@ -243,18 +260,17 @@ pub const Menu = struct {
         mn.mode = .title;
         mn.place(Rect.r(-260, 40, 520, 300));
         mn.logo = true;
-        mn.embers.emitting = true;
+        mn.showEmbers(g, true);
         mn.dim_a = 0.25;
         mn.build(&.{ .{ .name = "Begin", .id = .start }, .{ .name = "Options", .id = .options }, .{ .name = "Quit", .id = .quit } }, "");
-        _ = g;
     }
 
     fn showPause(mn: *Menu, g: *Game) void {
         mn.mode = .pause;
         mn.place(Rect.r(-260, -150, 520, 360));
-        g.area_a = 0;
+        g.screen().area_a = 0;
         mn.logo = false;
-        mn.embers.emitting = false;
+        mn.showEmbers(g, false);
         mn.dim_a = 0.6;
         g.paused = true;
         mn.build(&.{ .{ .name = "Resume", .id = .resume_ }, .{ .name = "Options", .id = .options }, .{ .name = "Return to title", .id = .to_title } }, "Paused");
@@ -270,6 +286,7 @@ pub const Menu = struct {
 
     pub fn hide(mn: *Menu, g: *Game) void {
         mn.mode = .hidden;
+        mn.showEmbers(g, false);
         g.paused = false;
     }
 
@@ -282,7 +299,6 @@ pub const Menu = struct {
 
     /// Menu input, run every tick even while the world is paused.
     pub fn tick(mn: *Menu, g: *Game) void {
-        mn.embers.update(1.0 / 60.0);
         if (mn.mode == .hidden) {
             if (controls.map.justPressed(.pause) and (g.state == .play or g.state == .dialog)) mn.showPause(g);
             return;
@@ -398,8 +414,9 @@ pub const Menu = struct {
         const u = &g.ui;
         const W = gfx.view_w;
         const H = gfx.view_h;
+        cv.z = -1;
         cv.rect(.{ .size = v2(W, H) }, Color.rgba(0.02, 0.02, 0.035, mn.dim_a));
-        mn.embers.draw(cv);
+        cv.z = 0;
         if (mn.mode == .title and mn.logo) {
             const k = 0.5 + 0.5 * @sin(g.real_t * 1000.0 / 900.0);
             var big = u.style(132, Color.hex("f28d4a"), &u.font_title);
