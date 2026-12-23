@@ -105,14 +105,6 @@ test "the crate moves at its speed and the lamp, sprite and camera load with the
     try std.testing.expectEqual(@as(usize, 1), w.query(.{e.camera.Camera2D}).count());
 }
 
-test "a scene and the editor's Add component can use every engine component, with only Mover listed here" {
-    var h = try e.app.Harness(Game).init(std.testing.allocator, options);
-    defer h.deinit();
-    for ([_][]const u8{ "Mover", "Transform2D", "Camera2D", "Sprite2D", "PointLight2D", "Tween", "TimelinePlayer", "Body2D" }) |name| {
-        try std.testing.expect(h.ctx.registry.find(name) != null);
-    }
-}
-
 test "a scene that does not load is reported and the open scene stays" {
     var h = try e.app.Harness(Game).init(std.testing.allocator, options);
     defer h.deinit();

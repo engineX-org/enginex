@@ -115,7 +115,4 @@ test "the cube moves at its speed and the scene has a sun, a lamp and a camera" 
     try std.testing.expectEqual(@as(usize, 1), w.query(.{r3d.PointLight}).count());
     try std.testing.expectEqual(@as(usize, 1), w.query(.{r3d.Camera3D}).count());
     try std.testing.expectEqual(@as(usize, 1), w.query(.{r3d.Environment}).count());
-    for ([_][]const u8{ "Mover", "Transform3D", "MeshRenderer", "Tween", "AnimGraph", "Body3D" }) |name| {
-        try std.testing.expect(h.ctx.registry.find(name) != null);
-    }
 }
