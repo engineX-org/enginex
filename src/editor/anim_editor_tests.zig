@@ -60,10 +60,11 @@ const Game = struct {
     loaded: scene.LoadResult,
     disk: scene.DiskSource,
     with_rig: bool,
+    root: scene.data.Root = .source,
 
     fn create(g: *Game, text: []const u8) !void {
         g.world = try ecs.World.init(alloc, .{ .threads = 0 });
-        anim.install(&g.world, .{ .registry = reg(), .source = g.disk.source() });
+        anim.install(&g.world, .{ .registry = reg(), .source = g.disk.source(), .root = g.root });
         if (g.with_rig) skel2d.install(&g.world, .{ .source = g.disk.source() });
         const z = try scene.loader_dupeZ(alloc, text);
         defer alloc.free(z);
@@ -108,14 +109,19 @@ const Rig = struct {
     ctx: *c.ImGuiContext,
 
     fn open(rig_root: ?[]const u8) !*Rig {
+        return openIn(rig_root orelse test_dir, rig_root != null, .source);
+    }
+
+    fn openIn(game_dir: []const u8, with_rig: bool, root: scene.data.Root) !*Rig {
         const r = try alloc.create(Rig);
         errdefer alloc.destroy(r);
         r.game = try alloc.create(Game);
         errdefer alloc.destroy(r.game);
-        r.game.disk = .{ .root = rig_root orelse test_dir };
-        r.game.with_rig = rig_root != null;
+        r.game.disk = .{ .root = game_dir };
+        r.game.with_rig = with_rig;
+        r.game.root = root;
         r.game.prefabs = scene.Prefabs.init(alloc, reg(), r.game.disk.source());
-        try r.game.create(if (rig_root != null) hero_scene else Doc.empty_scene);
+        try r.game.create(if (with_rig) hero_scene else Doc.empty_scene);
         r.doc = Doc.init(alloc, host_mod.Host.from(Game, r.game), .{ .scene_path = "scenes/t.scene", .source_dir = test_dir });
         ig.dpi_override = 1;
         r.ctx = c.igCreateContext(null).?;
@@ -880,6 +886,42 @@ test "editor: the graph editor edits and previews the graph of a 2D rig with the
     try expectEqualStrings(saved, again);
     try expect(!r.doc.isDataDirty(path));
     wipe(path);
+}
+
+test "editor: the graph editor saves a graph of a game that keeps its graphs in the asset folder where the game reads it" {
+    const path = "anim/kept.animgraph";
+    const assets_dir = test_dir ++ "/assets";
+    const in_assets = assets_dir ++ "/" ++ path;
+    fileio.makeParentDirs(in_assets);
+    const start = try canonical(built_by_hand);
+    defer alloc.free(start);
+    try expect(fileio.writeFile(in_assets, start));
+    wipe(path);
+    var rb: [512]u8 = undefined;
+    const old_root = try std.fmt.bufPrint(&rb, "{s}", .{fileio.assetRoot()});
+    fileio.setAssetRoot(assets_dir);
+    defer fileio.setAssetRoot(old_root);
+
+    const r = try Rig.openIn(assets_dir, false, .assets);
+    defer r.close();
+    anim_editor.open(path);
+    r.settle();
+    try expectEqualStrings(path, anim_editor.openPath());
+    try (try r.edit()).addParam("extra", .float);
+    r.settle();
+    const want = try r.text();
+    defer alloc.free(want);
+    try expect(!std.mem.eql(u8, start, want));
+    try r.click("save");
+    try expect(!(try r.edit()).dirty());
+
+    const read = r.game.disk.source().read(alloc, path) orelse return error.TestUnexpectedResult;
+    defer alloc.free(read);
+    try expectEqualStrings(want, read);
+    try std.testing.expectError(error.TestUnexpectedResult, readDisk(path));
+    const cg = try r.game.world.resource(anim.Anim).?.loadGraph(path);
+    try expect(cg.param("extra") != null);
+    _ = std.c.unlink(in_assets);
 }
 
 fn assetsExist(_: []const u8) bool {

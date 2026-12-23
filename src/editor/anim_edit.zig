@@ -106,12 +106,12 @@ pub fn markSubtree(g: *const Graph, id: u32, in: []bool) void {
     for (children(&g.nodes[i], &buf)) |ch| markSubtree(g, ch, in);
 }
 
-/// A new, empty graph file at `<source_dir>/<path>`: an output, its base layer and the layer's state
-/// machine, which has no state yet. Not an undo step. `error.NotAllowed` when the file exists.
+/// A new, empty graph file in the folder of the game's graphs (`Doc.dataRoot`). `error.NotAllowed` when it exists.
 pub fn create(doc: *Doc, path: []const u8) Error!void {
     if (!std.mem.endsWith(u8, path, ".animgraph") or std.mem.indexOf(u8, path, "..") != null or path.len < 11) return error.BadPath;
     var buf: [1024]u8 = undefined;
-    const full = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ doc.opts.source_dir, path }, 0) catch return error.BadPath;
+    const sets = doc.dataSets();
+    const full = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ doc.dataRoot(sets[doc.graph_set]), path }, 0) catch return error.BadPath;
     if (fileio.readFile(full)) |old| {
         fileio.alloc.free(old);
         return error.NotAllowed;

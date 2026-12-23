@@ -14,8 +14,8 @@ const arm_rig =
     \\    .version = 1,
     \\    .bones = .{
     \\        .{ .name = "root" },
-    \\        .{ .name = "upper", .parent = "root", .length = 10 },
-    \\        .{ .name = "lower", .parent = "upper", .pos = .{ 10, 0 }, .length = 10 },
+    \\        .{ .name = "upper", .parent = "root", .tip = .{ 10, 0 } },
+    \\        .{ .name = "lower", .parent = "upper", .pos = .{ 10, 0 }, .tip = .{ 10, 0 } },
     \\    },
     \\    .parts = .{
     \\        .{ .name = "arm", .indices = .{ 0, 1, 2, 2, 1, 3 }, .vertices = .{

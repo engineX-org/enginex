@@ -114,7 +114,7 @@ for name, parent, pos, length in bones:
     if pos != (0, 0):
         f += ', .pos = %s' % pair(*pos)
     if length:
-        f += ', .length = %s' % num(length)
+        f += ', .tip = %s' % pair(0, -length if name in ('spine', 'head') else length)
     lines.append(f + ' },')
 lines += ['    },', '    .parts = .{']
 for name, verts, idx in parts:
@@ -260,7 +260,9 @@ text(os.path.join(assets, 'rig/hero.animgraph'), '''.{
         .{ .name = "speed" },
         .{ .name = "wave" },
     },
-    .masks = .{.{ .name = "right_arm", .joints = .{"arm_r_up"} }},
+    .masks = .{
+        .{ .name = "right_arm", .joints = .{"arm_r_up"} },
+    },
     .nodes = .{
         .{ .id = 1, .pos = .{ 0, 0 }, .kind = .{ .clip = .{ .clip = "idle" } } },
         .{ .id = 2, .pos = .{ 0, 80 }, .kind = .{ .clip = .{ .clip = "walk" } } },
@@ -288,17 +290,20 @@ png(os.path.join(assets, 'art/plate_r.png'), P, P, [(enc(0.6), 128, enc(0.8), 25
 
 text(os.path.join(assets, 'rig/plate.skel2d'), '''.{
     .version = 1,
-    .bones = .{.{ .name = "plate", .length = 64 }},
-    .parts = .{.{
-        .name = "plate",
-        .indices = .{ 0, 1, 2, 1, 3, 2 },
-        .vertices = .{
-            .{ .pos = .{ -64, -64 }, .uv = .{ 0, 0 }, .bones = .{0}, .weights = .{1} },
-            .{ .pos = .{ 64, -64 }, .uv = .{ 1, 0 }, .bones = .{0}, .weights = .{1} },
-            .{ .pos = .{ -64, 64 }, .uv = .{ 0, 1 }, .bones = .{0}, .weights = .{1} },
-            .{ .pos = .{ 64, 64 }, .uv = .{ 1, 1 }, .bones = .{0}, .weights = .{1} },
+    .bones = .{
+        .{ .name = "plate", .tip = .{ 64, 0 } },
+    },
+    .parts = .{
+        .{ .name = "plate",
+            .indices = .{ 0, 1, 2, 1, 3, 2 },
+            .vertices = .{
+                .{ .pos = .{ -64, -64 }, .uv = .{ 0, 0 }, .bones = .{ 0 }, .weights = .{ 1 } },
+                .{ .pos = .{ 64, -64 }, .uv = .{ 1, 0 }, .bones = .{ 0 }, .weights = .{ 1 } },
+                .{ .pos = .{ -64, 64 }, .uv = .{ 0, 1 }, .bones = .{ 0 }, .weights = .{ 1 } },
+                .{ .pos = .{ 64, 64 }, .uv = .{ 1, 1 }, .bones = .{ 0 }, .weights = .{ 1 } },
+            },
         },
-    }},
+    },
 }
 ''')
 text(os.path.join(assets, 'rig/plate.clips2d'), '''.{

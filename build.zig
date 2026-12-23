@@ -307,6 +307,8 @@ pub fn build(b: *std.Build) !void {
     if (opt_editor) test_editor.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"editor:"} })).step);
     const test_anim_editor = b.step("test-anim-editor", "Only the animation graph editor tests (the panel driven through its widgets, no window)");
     if (opt_editor) test_anim_editor.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"editor: the graph editor"} })).step);
+    const test_skel2d_panel = b.step("test-skel2d-panel", "Only the Skeleton 2D panel tests (bones, binding and weights edited through the panel and the Scene view's tools, no window)");
+    if (opt_editor) test_skel2d_panel.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"skel2d editor:"} })).step);
     const test_scene = b.step("test-scene", "Only the scene tests (add -Doptimize=ReleaseFast for the load benchmark)");
     test_scene.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"scene:"} })).step);
     const test_gate = b.step("test-no-comments-gate", "Self-test of lint/scripts/no-comments-gate.sh (needs bash and git)");

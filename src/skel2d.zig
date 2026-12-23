@@ -24,7 +24,7 @@
 //!         .version = 1,
 //!         .bones = .{
 //!             .{ .name = "hip", .pos = .{ 0, 0 } },
-//!             .{ .name = "thigh", .parent = "hip", .pos = .{ 0, 4 }, .rot = 1.5708, .length = 30 },
+//!             .{ .name = "thigh", .parent = "hip", .pos = .{ 0, 4 }, .tip = .{ 0, 30 } },
 //!         },
 //!         .parts = .{
 //!             .{ .name = "leg", .indices = .{ 0, 1, 2 }, .vertices = .{
@@ -104,8 +104,9 @@ pub const Bone = struct {
     pos: Vec2 = .{},
     rot: f32 = 0,
     scale: Vec2 = .one,
-    /// For drawing the bone in an editor; skinning does not use it.
-    length: f32 = 0,
+    /// Where the bone ends, in its own space: the editor draws the bone from its joint to here and
+    /// weights vertices by their distance to that segment. Skinning does not use it.
+    tip: Vec2 = .{},
 };
 
 pub const SkinVertex = struct {
@@ -183,6 +184,19 @@ pub const Affine = struct {
         return std.math.atan2(t.b, t.a);
     }
 
+    pub fn make(pos: Vec2, rot: f32, scale: Vec2) Affine {
+        return affineOf(.{ .pos = pos, .rot = rot, .scale = scale });
+    }
+
+    pub fn mul(p: Affine, q: Affine) Affine {
+        return mulAffine(p, q);
+    }
+
+    /// Null when the map flattens the plane (a scale of 0).
+    pub fn inverse(t: Affine) ?Affine {
+        return invertAffine(t);
+    }
+
     fn fromRows(r: pose_mod.Rows) Affine {
         return .{ .a = r[0], .b = r[4], .c = r[1], .d = r[5], .tx = r[3], .ty = r[7] };
     }
@@ -202,7 +216,7 @@ pub const CompiledRig = struct {
     path: []const u8,
     skeleton: pose_mod.Skeleton,
     names: []const []const u8,
-    lengths: []const f32,
+    tips: []const Vec2,
     vertices: []const SkinnedVertex,
     /// All parts, with the indices of each moved to its vertices' place in `vertices`.
     indices: []const u32,
@@ -211,6 +225,25 @@ pub const CompiledRig = struct {
     pub fn boneIndex(r: *const CompiledRig, name: []const u8) ?usize {
         for (r.names, 0..) |n, i| if (std.mem.eql(u8, n, name)) return i;
         return null;
+    }
+
+    /// The transform of bone `i` at rest, in the entity's local space.
+    pub fn rest(r: *const CompiledRig, i: usize) Affine {
+        return restWorld(r, i);
+    }
+
+    /// The palette (one map per bone, rest to pose) at `seconds` of `clip`, or of the rest pose for
+    /// null. The time wraps at the clip's duration. `out` holds at least one map per bone.
+    pub fn paletteAt(r: *const CompiledRig, clip: ?*const CompiledClip, seconds: f32, out: []Affine) []const Affine {
+        const sk = &r.skeleton;
+        var arena: pose_mod.PoseArena = undefined;
+        arena.reset();
+        const pose = arena.pose(sk);
+        if (clip) |c| c.baked.sample(pose, @mod(seconds, c.duration));
+        var rows: [max_bones]pose_mod.Rows = undefined;
+        sk.palette(pose, rows[0..sk.joints]);
+        for (0..sk.joints) |i| out[i] = Affine.fromRows(rows[i]);
+        return out[0..sk.joints];
     }
 };
 
@@ -274,7 +307,7 @@ pub fn compileRig(arena: Allocator, path: []const u8, rig: *const Rig, diag: *sc
     if (n > max_bones) return fail(diag, path, error.InvalidRig, "the rig has {d} bones, at most {d}", .{ n, max_bones });
     const parent = try arena.alloc(i16, n);
     const names = try arena.alloc([]const u8, n);
-    const lengths = try arena.alloc(f32, n);
+    const tips = try arena.alloc(Vec2, n);
     const world = try arena.alloc(Affine, n);
     const inv_bind = try arena.alloc(pose_mod.Rows, n);
     const rest = try arena.alloc(kernel.Group, pose_mod.groupsFor(n));
@@ -301,7 +334,7 @@ pub fn compileRig(arena: Allocator, path: []const u8, rig: *const Rig, diag: *sc
             return fail(diag, path, error.InvalidRig, "bone '{s}' has a value that is not a number", .{b.name});
         }
         names[i] = try arena.dupe(u8, b.name);
-        lengths[i] = b.length;
+        tips[i] = b.tip;
         const local = affineOf(b);
         world[i] = if (parent[i] >= 0) mulAffine(world[@intCast(parent[i])], local) else local;
         const ib = invertAffine(world[i]) orelse return fail(diag, path, error.InvalidRig, "bone '{s}' has a scale of 0", .{b.name});
@@ -375,7 +408,7 @@ pub fn compileRig(arena: Allocator, path: []const u8, rig: *const Rig, diag: *sc
             .root_joint = 0,
         },
         .names = names,
-        .lengths = lengths,
+        .tips = tips,
         .vertices = verts,
         .indices = indices,
         .parts = parts,
@@ -454,6 +487,95 @@ fn interpOf(i: Interp) clip_mod.Interp {
     };
 }
 
+fn writeNum(w: *std.Io.Writer, v: f32) std.Io.Writer.Error!void {
+    if (std.math.isNan(v)) return w.writeAll("nan");
+    if (std.math.isInf(v)) return w.writeAll(if (v < 0) "-inf" else "inf");
+    if (v == 0 and std.math.signbit(v)) return w.writeAll("-0.0");
+    try w.print("{d}", .{v});
+}
+
+fn writePair(w: *std.Io.Writer, v: Vec2) std.Io.Writer.Error!void {
+    try w.writeAll(".{ ");
+    try writeNum(w, v.x);
+    try w.writeAll(", ");
+    try writeNum(w, v.y);
+    try w.writeAll(" }");
+}
+
+fn noEntity(_: *anyopaque, _: Entity) error{UnsavedReference}!?u32 {
+    return null;
+}
+
+/// Writes the text of a `.skel2d` file as the editor saves it: one bone and one vertex per line, a
+/// part's indices on one line, and no bone field that has its default value. A file in this form
+/// reads back to the same rig and writes to the same bytes.
+pub fn writeRig(w: *std.Io.Writer, rig: *const Rig) std.Io.Writer.Error!void {
+    try w.writeAll(".{\n    .version = 1,\n");
+    if (rig.bones.len == 0) try w.writeAll("    .bones = .{},\n") else {
+        try w.writeAll("    .bones = .{\n");
+        for (rig.bones) |b| {
+            try w.print("        .{{ .name = \"{f}\"", .{std.zig.fmtString(b.name)});
+            if (b.parent.len > 0) try w.print(", .parent = \"{f}\"", .{std.zig.fmtString(b.parent)});
+            if (b.pos.x != 0 or b.pos.y != 0) {
+                try w.writeAll(", .pos = ");
+                try writePair(w, b.pos);
+            }
+            if (b.rot != 0) {
+                try w.writeAll(", .rot = ");
+                try writeNum(w, b.rot);
+            }
+            if (b.scale.x != 1 or b.scale.y != 1) {
+                try w.writeAll(", .scale = ");
+                try writePair(w, b.scale);
+            }
+            if (b.tip.x != 0 or b.tip.y != 0) {
+                try w.writeAll(", .tip = ");
+                try writePair(w, b.tip);
+            }
+            try w.writeAll(" },\n");
+        }
+        try w.writeAll("    },\n");
+    }
+    if (rig.parts.len > 0) {
+        try w.writeAll("    .parts = .{\n");
+        for (rig.parts) |p| {
+            try w.print("        .{{ .name = \"{f}\",\n", .{std.zig.fmtString(p.name)});
+            try w.writeAll("            .indices = .{");
+            for (p.indices, 0..) |ix, i| try w.print("{s}{d}", .{ if (i == 0) " " else ", ", ix });
+            try w.writeAll(if (p.indices.len > 0) " },\n" else "},\n");
+            try w.writeAll("            .vertices = .{\n");
+            for (p.vertices) |v| {
+                try w.writeAll("                .{ .pos = ");
+                try writePair(w, v.pos);
+                try w.writeAll(", .uv = ");
+                try writePair(w, v.uv);
+                if (!std.meta.eql(v.color, Color.white)) {
+                    var dummy: u8 = 0;
+                    try w.writeAll(", .color = ");
+                    reflect.writeValue(Color, w, .{ .ctx = &dummy, .idOf = noEntity }, &v.color) catch return error.WriteFailed;
+                }
+                try w.writeAll(", .bones = .{");
+                for (v.bones, 0..) |b, i| try w.print("{s}{d}", .{ if (i == 0) " " else ", ", b });
+                try w.writeAll(if (v.bones.len > 0) " }, .weights = .{" else "}, .weights = .{");
+                for (v.weights, 0..) |x, i| {
+                    try w.writeAll(if (i == 0) " " else ", ");
+                    try writeNum(w, x);
+                }
+                try w.writeAll(if (v.weights.len > 0) " } },\n" else "} },\n");
+            }
+            try w.writeAll("            },\n        },\n");
+        }
+        try w.writeAll("    },\n");
+    }
+    try w.writeAll("}\n");
+}
+
+fn rigText(ctx: *anyopaque, path: []const u8, w: *std.Io.Writer) scene.data.Error!void {
+    const store: *scene.Store(Rig) = @ptrCast(@alignCast(ctx));
+    const r = store.find(path) orelse return error.FileNotFound;
+    writeRig(w, r) catch return error.WriteFailed;
+}
+
 pub const Assets = struct {
     rig_store: scene.Store(Rig),
     clip_store: scene.Store(ClipSet),
@@ -462,13 +584,14 @@ pub const Assets = struct {
     clip_sets: std.StringHashMapUnmanaged(*const CompiledClips) = .empty,
     loaded: std.ArrayList(*const Loaded) = .empty,
     bindings: std.ArrayList(BindEntry) = .empty,
+    root: scene.data.Root = .source,
     /// The message of the last error of `load`.
     diag: scene.Diag = .{},
 
     const BindEntry = struct { compiled: *const graph.Compiled, loaded: *const Loaded, binding: *graph.Binding };
 
-    fn init(source: scene.Source) Assets {
-        return .{ .rig_store = scene.Store(Rig).init(gpa, source), .clip_store = scene.Store(ClipSet).init(gpa, source), .arena = .init(gpa) };
+    fn init(cfg: Config) Assets {
+        return .{ .rig_store = scene.Store(Rig).init(gpa, cfg.source), .clip_store = scene.Store(ClipSet).init(gpa, cfg.source), .arena = .init(gpa), .root = cfg.root };
     }
 
     pub fn deinit(a: *Assets) void {
@@ -538,8 +661,11 @@ pub const Assets = struct {
     pub fn dataSets(a: *Assets) [2]scene.DataSet {
         var rigs = a.rig_store.dataSet("skel2d", ".skel2d");
         rigs.edit = false;
+        rigs.textFn = rigText;
+        rigs.root = a.root;
         var clips = a.clip_store.dataSet("clips2d", ".clips2d");
         clips.edit = false;
+        clips.root = a.root;
         return .{ rigs, clips };
     }
 };
@@ -547,6 +673,9 @@ pub const Assets = struct {
 pub const Config = struct {
     /// Where `.skel2d` and `.clips2d` files come from; the same source as `anim.install`.
     source: scene.Source = scene.Source.none,
+    /// Where the files of `source` are on disk, for the editor, which lists them there and saves a rig
+    /// there: below the game's source folder, or below the asset folder (`fileio.assetRoot`).
+    root: scene.data.Root = .source,
 };
 
 /// Adds the `Assets` resource and the step system. Call once, after `anim.install` and before the first
@@ -554,7 +683,7 @@ pub const Config = struct {
 pub fn install(w: *ecs.World, cfg: Config) void {
     if (w.resource(Assets) != null) @panic("skel2d: install was called twice on one world");
     if (w.resource(anim.Anim) == null) @panic("skel2d: call anim.install before skel2d.install");
-    w.insertResource(Assets.init(cfg.source));
+    w.insertResource(Assets.init(cfg));
     w.addSystemNamed(.update, "skel2d", stepSystem);
 }
 

@@ -22,6 +22,7 @@ const navigation = @import("navigation.zig");
 const joint_view = @import("joint_view.zig");
 const steering_overlay = @import("steering_overlay.zig");
 const ik_overlay = @import("ik_overlay.zig");
+const skel2d_editor = @import("skel2d_editor.zig");
 
 const Vec2 = m.Vec2;
 const Editor = state.Editor;
@@ -61,6 +62,7 @@ pub fn sceneView(ed: *Editor) void {
     joint_view.overlay(ed);
     steering_overlay.overlay(ed);
     ik_overlay.overlay(ed);
+    skel2d_editor.overlay(ed);
     if (profile.has3d and ed.is3d) return view3d.draw(ed, pos, avail);
     if (!ed.cam_placed) {
         ed.cam_placed = true;
@@ -122,7 +124,12 @@ pub fn sceneView(ed: *Editor) void {
 
     // ---- click selects (and cycles through what lies under the same spot), drag moves
     const dl = c.igGetWindowDrawList();
-    if (hovered and c.igIsMouseClicked(c.ImGuiMouseButton_Left) and !space) {
+    skel2d_editor.hover(if (hovered) world_mouse else null);
+    if (skel2d_editor.busy()) {
+        if (c.igIsMouseDown(c.ImGuiMouseButton_Left)) skel2d_editor.mouseDrag(&ed.doc, world_mouse, ed.cam.zoom) else skel2d_editor.mouseUp(&ed.doc);
+    } else if (hovered and c.igIsMouseClicked(c.ImGuiMouseButton_Left) and !space and skel2d_editor.mouseDown(&ed.doc, world_mouse, ed.cam.zoom, io.*.KeyShift)) {
+        ed.last_click = mp;
+    } else if (hovered and c.igIsMouseClicked(c.ImGuiMouseButton_Left) and !space) {
         const close = @abs(mp.x - ed.last_click.x) < 4 and @abs(mp.y - ed.last_click.y) < 4;
         ed.last_click = mp;
         if (hits.items.len == 0) {

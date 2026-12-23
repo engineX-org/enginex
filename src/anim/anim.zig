@@ -261,6 +261,7 @@ const CancelRequest = struct { target: Entity, slot: ?Slot };
 pub const Anim = struct {
     world: *ecs.World,
     reg: *const scene.Registry,
+    root: scene.data.Root = .source,
     store: scene.Store(Timeline),
     sheet_store: scene.Store(sprite_anim.SpriteSheet),
     graph_store: scene.Store(graph.Graph),
@@ -437,10 +438,13 @@ pub const Anim = struct {
     pub fn dataSets(an: *Anim) [3]scene.DataSet {
         var timelines = an.store.dataSet("timeline", ".timeline");
         timelines.edit = false;
+        timelines.root = an.root;
         var graphs = an.graph_store.dataSet("animgraph", ".animgraph");
         graphs.edit = false;
+        graphs.root = an.root;
         var sheets = an.sheet_store.dataSet("anim2d", ".anim2d");
         sheets.edit = false;
+        sheets.root = an.root;
         return .{ timelines, graphs, sheets };
     }
 
@@ -488,6 +492,10 @@ pub const Config = struct {
     /// The registry the game loads scenes with. It resolves every path and must outlive the world.
     registry: *const scene.Registry,
     source: scene.Source = scene.Source.none,
+    /// Where the files of `source` are on disk, for the editor, which lists them there and saves an
+    /// animation graph there: below the game's source folder, or below the asset folder
+    /// (`fileio.assetRoot`).
+    root: scene.data.Root = .source,
 };
 
 /// The component types to add to the game's registry so scenes can hold tweens and players.
@@ -500,6 +508,7 @@ pub const sprite_components = .{SpriteAnimator};
 pub fn install(w: *ecs.World, cfg: Config) void {
     if (w.resource(Anim) != null) @panic("anim: install was called twice on one world");
     w.insertResource(Anim.init(w, cfg.registry, cfg.source));
+    w.resource(Anim).?.root = cfg.root;
     w.insertResource(AnimEvents{});
     w.addSystemNamed(.update, "anim", step);
 }
