@@ -12,6 +12,9 @@ zig build test                         # the tests in src/main.zig
 zig build -Doptimize=ReleaseFast       # a shipping build, without the editor
 ```
 
+A first Debug build compiles the editor (Dear ImGui), about a third of a 2D first build.
+`zig build run -Deditor=false` skips it, and `--editor` then needs a build with the editor.
+
 Controls: {{keys}}
 
 ## Layout

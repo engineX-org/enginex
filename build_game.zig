@@ -26,11 +26,16 @@ pub const Profile = enum {
     }
 };
 
+pub const profile_missing =
+    "GameOptions.profile is required. Set one of:\n" ++
+    "  .profile = .@\"2d\"  the 2D canvas and Box2D; no 3D renderer, Jolt, Recast, meshoptimizer, cgltf or FSR2\n" ++
+    "  .profile = .@\"3d\"  everything, the 2D half included; builds Jolt, Recast, meshoptimizer, cgltf and FSR2";
+
 /// What the engine module is built with.
 pub const EngineOptions = struct {
     target: Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
-    profile: Profile = .@"3d",
+    profile: Profile,
     /// The folder with the game's runtime assets. The engine finds it from the executable
     /// (`fileio.useDefaultAssetRoot`).
     assets: ?Build.LazyPath = null,
@@ -55,7 +60,9 @@ pub const GameOptions = struct {
     root_source_file: Build.LazyPath,
     target: Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
-    profile: Profile = .@"3d",
+    /// Required: the build stops with a message that names the choices when it is null. `.@"2d"`
+    /// leaves out Jolt, Recast, meshoptimizer, cgltf and FSR2, which make a first build slow.
+    profile: ?Profile = null,
     /// The folder with the game's runtime assets. The build installs a copy next to the
     /// executable and tells the engine where the source folder is.
     assets: ?Build.LazyPath = null,
@@ -81,7 +88,7 @@ pub const GameOptions = struct {
         return .{
             .target = o.target,
             .optimize = o.optimize,
-            .profile = o.profile,
+            .profile = o.profile orelse std.process.fatal(profile_missing, .{}),
             .assets = o.assets,
             .project_dir = o.project_dir,
             .profiler = o.profiler,
@@ -135,7 +142,9 @@ pub const Game = struct {
 /// Called from a game's build.zig. `b` is the game's builder, `engine_build` the builder of the
 /// engine package (the build.zig of the engine passes its own; `enginex.addGame` looks it up).
 pub fn addGame(b: *Build, engine_build: *Build, o: GameOptions) Game {
-    const engine = addEngine(b, engine_build, o.engineOptions());
+    const eo = o.engineOptions();
+    if (engine_build != b) std.debug.print("enginex: {s} profile ({s})\n", .{ @tagName(eo.profile), if (eo.profile.has3d()) "3D renderer, Jolt, Recast, meshoptimizer, FSR2" else "no 3D code" });
+    const engine = addEngine(b, engine_build, eo);
     const mod = gameModule(b, engine, o);
     const exe = b.addExecutable(.{ .name = o.name, .root_module = mod });
 
@@ -194,6 +203,36 @@ fn gameModule(b: *Build, engine: *Build.Module, o: GameOptions) *Build.Module {
 pub fn addEngine(b: *Build, engine_build: *Build, o: EngineOptions) *Build.Module {
     const sh = readFlags(b);
     return createEngineModule(b, engine_build, sh, configure(b, sh, o));
+}
+
+const three_d_libs = [_][]const u8{ "jolt", "recast", "meshopt" };
+const three_d_imports = [_][]const u8{ "joltc", "cgltf", "nav_shim" };
+
+/// The 3D-only dependencies reachable from `mod`: static libraries `jolt`, `recast` and `meshopt`,
+/// imports `joltc`, `cgltf`, `nav_shim` and `shd_fsr2_*`. A 2D profile engine has none.
+pub fn threeDParts(b: *Build, mod: *Build.Module) []const []const u8 {
+    var found: std.ArrayList([]const u8) = .empty;
+    var seen: std.AutoHashMapUnmanaged(*Build.Module, void) = .empty;
+    collectThreeD(b.allocator, mod, &seen, &found);
+    return found.items;
+}
+
+fn collectThreeD(a: std.mem.Allocator, mod: *Build.Module, seen: *std.AutoHashMapUnmanaged(*Build.Module, void), found: *std.ArrayList([]const u8)) void {
+    if ((seen.getOrPut(a, mod) catch @panic("oom")).found_existing) return;
+    for (mod.import_table.keys(), mod.import_table.values()) |name, dep| {
+        const hit = std.mem.startsWith(u8, name, "shd_fsr2_") or for (three_d_imports) |n| {
+            if (std.mem.eql(u8, name, n)) break true;
+        } else false;
+        if (hit) found.append(a, name) catch @panic("oom");
+        collectThreeD(a, dep, seen, found);
+    }
+    for (mod.link_objects.items) |lo| switch (lo) {
+        .other_step => |c| {
+            for (three_d_libs) |n| if (std.mem.eql(u8, c.name, n)) found.append(a, c.name) catch @panic("oom");
+            collectThreeD(a, c.root_module, seen, found);
+        },
+        else => {},
+    };
 }
 
 const Backend = enum { default, vulkan };

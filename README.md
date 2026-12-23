@@ -48,6 +48,9 @@ zig build run -- --editor    # the scene editor (Debug builds)
 zig build test
 ```
 
+A first Debug build compiles the editor, Dear ImGui and its bindings, which is about a third of a 2D
+first build. `zig build run -Deditor=false` skips them. `--editor` needs a build with the editor.
+
 To work on a local copy of engineX instead, pass `--engine-path <dir>` to `init`. It writes a
 path dependency on that copy, and the `zig fetch` step is not needed.
 
@@ -63,7 +66,7 @@ pub fn build(b: *std.Build) void {
     const game = enginex.addGame(b, .{
         .name = "my_game",
         .root_source_file = b.path("src/main.zig"),
-        .profile = .@"2d",                 // .@"2d" or .@"3d"
+        .profile = .@"2d",                 // required: .@"2d" or .@"3d"
         .assets = b.path("assets"),
         .project_dir = b.path("src"),      // where the editor reads and writes scenes
         // .smaa = true,                   // force SMAA on or off; null (default) scans the graphs, see "SMAA"
@@ -103,12 +106,14 @@ then `PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR=<sysroot>/lib/pkgconfig:<sysroot>/share
 
 ### Profiles
 
-`.profile` is decided at build time.
+`.profile` is decided at build time. It has no default: a build without it stops and names both choices,
+and a game's build prints the profile it uses. `.@"3d"` fetches and compiles Jolt, Recast, meshoptimizer,
+cgltf and FSR2, which makes the first build slower; `.@"2d"` builds none of them.
 
 | Profile | What is built |
 |---|---|
 | `.@"2d"` | The 2D canvas, Box2D, the editor's 2D Scene view. No `render3d`, `physics3d`, `nav3d`, Jolt, Recast or glTF reader. |
-| `.@"3d"` | Everything, the 2D half included: a 3D world, a 3D world with a 2D HUD, or a mix. The default. |
+| `.@"3d"` | Everything, the 2D half included: a 3D world, a 3D world with a 2D HUD, or a mix. |
 
 A 2D project that names `enginex.render3d` or `enginex.physics3d` gets a compile error that says so. Its
 render graph loader refuses a `scene3d` pass and names the pass and the file. Components, pass kinds and
@@ -4722,7 +4727,8 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `check-cross` | Compile the engine and the examples for Windows and Linux. With `-Doptimize=ReleaseSafe` it also scans the outputs for paths of the build machine. |
 | `check-release-paths` | Build shipping games (Courier, hero3d, the 2D and 3D `enginex init` games, and Courier for Windows and Linux), scan them for `/Users/`, `/home/`, `/nix/store/`, `.zig-cache`, the home folder and the checkout path, and run Courier and the `init` games from a copy of their folder in another working directory. |
 | `check-cross-c` | Compile sokol's C sources for Linux. Needs a Linux sysroot. |
-| `test-2d` | The engine unit tests built with the 2D profile, without and with `.smaa = true`. |
+| `test-2d` | The engine unit tests built with the 2D profile, without and with `.smaa = true`. The build also fails when that engine, or Courier's, reaches Jolt, Recast, meshoptimizer, cgltf or an FSR2 shader. |
+| `test-profile-required` | Generate a 2D game, remove its `.profile` line and build it: the build must fail with the message that names `.@"2d"` and `.@"3d"`. Part of `test`. |
 | `test-smaa-detect` | Generate a 2D game, check its build leaves SMAA out and fetches no `smaa` package, add an smaa present pass to its graph, check the next build takes SMAA in. Needs the network. |
 | `test-init` | Generate a 2D and a 3D game with `enginex init`, build, test and run each headless, then open each in the editor with `ENGINEX_EDITOR_CHECK=1 ./zig-out/bin/<game> --editor`. The editor loads the game's scene, draws it in the Scene view (the view must change when every entity is deleted, then undone), saves an edit, undoes it and saves again, and loads the saved file again; the scene file ends byte-identical. Needs a window and a GPU. |
 | `init` | `zig build init -- --2d <dir>`: write a new game. |
