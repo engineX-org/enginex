@@ -7,8 +7,7 @@
 //! The first shot is the graph as it was loaded with the antialiasing set to none; the last is the graph
 //! after FSR2 and the render scale with the upscaler off. They must be the same pixels: off is the native
 //! resolution, and the passes that were added copy their input while they are off. The box around the
-//! hero is left out of that comparison: its idle animation runs with the ticks. Without compute shaders
-//! (OpenGL 4.1) FSR2 must be unavailable with its reason, and the check skips that shot.
+//! hero is left out of that comparison: its idle animation runs with the ticks.
 const std = @import("std");
 const e = @import("enginex");
 
@@ -30,7 +29,6 @@ fn path(s: Shot) [:0]const u8 {
 pub const Check = struct {
     t0: u32 = 0,
     failed: bool = false,
-    fsr2_reason: ?[]const u8 = null,
     fsr2_ran: bool = false,
 
     pub fn step(self: *Check, frames: u32, tick_count: u32) ?u8 {
@@ -90,7 +88,6 @@ pub const Check = struct {
     fn addAll(self: *Check) void {
         const features = [_]gfx.QualityFeature{ .smaa, .taa, .render_scale, .fsr2 };
         for (features) |f| gfx.addToGraph(f) catch |err| {
-            if (f == .fsr2 and !gfx.computeAvailable()) continue;
             self.fail("addToGraph({s}): {s}", .{ @tagName(f), @errorName(err) });
         };
     }
@@ -98,12 +95,9 @@ pub const Check = struct {
     fn setFsr2(self: *Check) void {
         const mode: gfx.Upscaler = .{ .fsr2 = .balanced };
         if (gfx.upscalerAvailability(mode)) |why| {
-            std.debug.print("hero3d: quality check: FSR2 is unavailable here: {s}\n", .{why});
-            if (gfx.computeAvailable()) self.fail("FSR2 is unavailable although the device has compute shaders: {s}", .{why});
-            self.fsr2_reason = why;
+            self.fail("FSR2 is unavailable: {s}", .{why});
             return;
         }
-        if (!gfx.computeAvailable()) self.fail("FSR2 is available without compute shaders", .{});
         self.setUp(mode);
         self.fsr2_ran = true;
     }

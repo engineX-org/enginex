@@ -715,29 +715,6 @@ test "rendergraph: a volumetric fog stage takes no colour, depth, material or co
     try expectRejected3d(".{ .name = \"sun\",", ".{ .name = \"fog\", .kind = .{ .scene3d = .{ .stage = .volumetric_fog, .reads = .{\"shadow\"} } } },\n        .{ .name = \"sun\",", "before any pass writes it");
 }
 
-test "rendergraph: a volumetric fog stage on a device without compute shaders warns and an off one does not" {
-    const text = try withVolfog(volfog_pass);
-    defer gpa.free(text);
-    var d: schema.Diag = .{};
-    var b = try build3dWith(text, &d, .{ .compute = false });
-    defer b.deinit();
-    try std.testing.expectEqual(@as(usize, 1), b.plan.warnings.len);
-    try std.testing.expect(std.mem.indexOf(u8, b.plan.warnings[0], "volumetric fog needs compute shaders") != null);
-    try std.testing.expect(std.mem.indexOf(u8, b.plan.warnings[0], "distance fog") != null);
-    const off = try std.mem.replaceOwned(u8, gpa, text, ".{ .name = \"fog\", .kind", ".{ .name = \"fog\", .enabled = false, .kind");
-    defer gpa.free(off);
-    const off0 = try gpa.dupeSentinel(u8, off, 0);
-    defer gpa.free(off0);
-    var d2: schema.Diag = .{};
-    var b2 = try build3dWith(off0, &d2, .{ .compute = false });
-    defer b2.deinit();
-    try std.testing.expectEqual(@as(usize, 0), b2.plan.warnings.len);
-    var d3: schema.Diag = .{};
-    var b3 = try build3dWith(text, &d3, .{ .compute = true });
-    defer b3.deinit();
-    try std.testing.expectEqual(@as(usize, 0), b3.plan.warnings.len);
-}
-
 const ssr_target = ".{ .name = \"hdr\", .format = .rgba16f, .samples = 4, .clear = .{ 0, 0, 0, 1 } },\n        .{ .name = \"hdr_ssr\", .format = .rgba16f },";
 const ssr_pass = ".{ .name = \"ssr\", .kind = .{ .scene3d = .{ .stage = .ssr, .color = \"hdr_ssr\", .reads = .{\"hdr\"} } } },\n        .{ .name = \"final\",";
 
@@ -1339,7 +1316,6 @@ test "rendergraph: an FSR2 pass upscales the scene into a storage image and asks
     try std.testing.expect(st.data.fullscreen.fsr2);
     try std.testing.expect(st.begin and st.end);
     try std.testing.expectEqual(@as(?u32, 2), b.plan.history_step);
-    try std.testing.expect(!b.plan.fsr2_fallback);
     const hdr = b.plan.steps[0].data.scene3d.color.?.slot;
     const up = st.data.fullscreen.target.slot;
     try std.testing.expectEqual([2]i32{ 500, 300 }, b.plan.slots[hdr].size.pixels(1000, 600));
@@ -1396,25 +1372,6 @@ test "rendergraph: an FSR2 pass needs float colour, a velocity stage, single-sam
     try expectRejectedFsr2(".render_scale = 0.5,", ".render_scale = 2,", "the scene (target 'hdr') is larger than the target 'hdr_up': FSR2 only upscales");
     // An effect that is not there.
     try expectRejectedFsr2(".effect = \"fsr2\"", ".effect = \"fsr3\"", "unknown effect 'fsr3'");
-}
-
-test "rendergraph: without compute shaders an FSR2 pass resamples, warns and asks for no jitter" {
-    var d: schema.Diag = .{};
-    var b = try build3dWith(graph_fsr2, &d, .{ .compute = false });
-    defer b.deinit();
-    try std.testing.expect(b.plan.fsr2_fallback);
-    try std.testing.expectEqual(@as(?u32, null), b.plan.history_step);
-    try std.testing.expectEqual(@as(usize, 1), b.plan.warnings.len);
-    try std.testing.expect(std.mem.indexOf(u8, b.plan.warnings[0], "FSR2 needs compute shaders") != null);
-    // The step is still there and writes its target.
-    try std.testing.expect(b.plan.steps[2].data.fullscreen.fsr2);
-    // A pass that is switched off has nothing to warn about.
-    const off = try withFsr2(".{ .name = \"fsr2\",", ".{ .name = \"fsr2\", .enabled = false,");
-    defer gpa.free(off);
-    var b2 = try build3dWith(off, &d, .{ .compute = false });
-    defer b2.deinit();
-    try std.testing.expect(!b2.plan.fsr2_fallback);
-    try std.testing.expectEqual(@as(usize, 0), b2.plan.warnings.len);
 }
 
 test "rendergraph: FSR2 with FXAA after it is allowed and warned about" {
@@ -1584,20 +1541,6 @@ test "rendergraph: a particles stage draws into the colour and depth of the mesh
 test "rendergraph: a particles stage takes no material and only a single-sample depth to read" {
     try expectRejected3d(".{ .name = \"final\",", ".{ .name = \"particles\", .kind = .{ .scene3d = .{ .stage = .particles, .color = \"hdr\", .depth = \"depth\", .material = \"mesh\" } } },\n        .{ .name = \"final\",", "draws with its own shader");
     try expectRejected3d(".{ .name = \"final\",", ".{ .name = \"particles\", .kind = .{ .scene3d = .{ .stage = .particles, .color = \"hdr\", .depth = \"depth\", .reads = .{\"hdr\"} } } },\n        .{ .name = \"final\",", "single-sample depth");
-}
-
-test "rendergraph: a particles stage on a device without compute shaders warns that the CPU simulates, and an off one does not" {
-    const text = try with3d(".{ .name = \"final\",", particles_pass);
-    defer gpa.free(text);
-    var d: schema.Diag = .{};
-    var b = try build3dWith(text, &d, .{ .compute = false });
-    defer b.deinit();
-    try std.testing.expectEqual(@as(usize, 1), b.plan.warnings.len);
-    try std.testing.expect(std.mem.indexOf(u8, b.plan.warnings[0], "simulated on the CPU") != null);
-    var d2: schema.Diag = .{};
-    var b2 = try build3dWith(text, &d2, .{ .compute = true });
-    defer b2.deinit();
-    try std.testing.expectEqual(@as(usize, 0), b2.plan.warnings.len);
 }
 
 const graph_2d_smaa =

@@ -201,12 +201,11 @@ pub fn addEngine(b: *Build, engine_build: *Build, o: EngineOptions) *Build.Modul
     return createEngineModule(b, engine_build, sh, configure(b, sh, o));
 }
 
-const Backend = enum { default, gl, vulkan };
+const Backend = enum { default, vulkan };
 
 /// The command line options, read once per builder: Zig refuses to declare an option twice.
 pub const Flags = struct {
     b: *Build,
-    gl: bool,
     vulkan: bool,
     jolt_determinism: bool,
     profiler: bool,
@@ -230,13 +229,12 @@ pub fn readFlags(b: *Build) *Flags {
         std.debug.assert(s.b == b);
         return s;
     }
-    const backend = b.option(Backend, "backend", "Graphics backend: default (Metal, D3D11, GL on Linux), gl, or vulkan (Linux, Windows)") orelse .default;
+    const backend = b.option(Backend, "backend", "Graphics backend: default (Metal, D3D11, OpenGL on Linux) or vulkan (Linux, Windows)") orelse .default;
     const chunk_kib = b.option(u32, "chunk-kib", "ECS chunk size in KiB, a power of two from 16 (default 256; smaller saves memory on platforms that commit whole allocations)") orelse 256;
     if (chunk_kib < 16 or !std.math.isPowerOfTwo(chunk_kib)) std.debug.panic("-Dchunk-kib must be a power of two >= 16, got {d}", .{chunk_kib});
     const s = b.allocator.create(Flags) catch @panic("oom");
     s.* = .{
         .b = b,
-        .gl = backend == .gl,
         .vulkan = backend == .vulkan,
         .jolt_determinism = b.option(bool, "jolt-determinism", "Build Jolt for cross-platform determinism: no FMA, strict floats (default true)") orelse true,
         .profiler = b.option(bool, "profiler", "Compile the profiler, F3 overlay and --bench (default true)") orelse true,
@@ -263,7 +261,6 @@ const Config = struct {
     target: Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
     profile: Profile,
-    gl: bool,
     vulkan: bool,
     link: bool,
     profiler: bool,
@@ -307,13 +304,12 @@ fn shippingTarget(b: *Build, t: Build.ResolvedTarget, optimize: std.builtin.Opti
 
 fn configure(b: *Build, sh: *Flags, o: EngineOptions) Config {
     if (sh.vulkan and o.target.result.os.tag == .macos)
-        std.process.fatal("the Vulkan backend is not available on macOS (Metal is the macOS backend; -Dbackend=gl is the opt-in alternative)", .{});
+        std.process.fatal("the Vulkan backend is not available on macOS (Metal is the macOS backend)", .{});
     const editor = o.editor orelse sh.editor orelse (o.optimize == .debug);
     return .{
         .target = shippingTarget(b, o.target, o.optimize, editor, o.shipping),
         .optimize = o.optimize,
         .profile = o.profile,
-        .gl = sh.gl and o.link,
         .vulkan = sh.vulkan,
         .link = o.link,
         .profiler = o.profiler orelse sh.profiler,
@@ -420,8 +416,7 @@ fn shaderOutput(eb: *Build, sh: *Flags, sokol_dep: *Build.Dependency, sh_def: Sh
     if (sh.shader_out.get(key)) |p| return p;
     const defines: ?[][]const u8 = if (sh_def.skin and skin_texture) eb.allocator.dupe([]const u8, &.{"SKIN_TEXTURE"}) catch @panic("oom") else null;
     const shdc_dep = shdcDependency(sh, sokol_dep);
-    // The 3D shaders target the desktop backends. The light binning compute shader needs GL 4.3
-    // (glsl430); on a GL context without compute the renderer bins on the CPU instead.
+    // The 3D shaders target the desktop backends. A compute shader needs GL 4.3 (glsl430).
     // Every shader also gets SPIR-V for the opt-in Vulkan backend.
     const slang: sokol.shdc.Slang = if (sh_def.compute)
         .{ .glsl430 = true, .metal_macos = true, .hlsl5 = true, .spirv_vk = true }
@@ -482,7 +477,6 @@ fn createEngineModule(b: *Build, eb: *Build, sh: *Flags, c: Config) *Build.Modul
     const dep_sokol = eb.dependency("sokol", .{
         .target = target,
         .optimize = optimize,
-        .gl = c.gl,
         .vulkan = c.vulkan,
         .dont_link_system_libs = !c.link,
         .with_sokol_imgui = c.editor,
@@ -499,8 +493,7 @@ fn createEngineModule(b: *Build, eb: *Build, sh: *Flags, c: Config) *Build.Modul
     const shdc_dep = shdcDependency(sh, dep_sokol);
 
     const options = b.addOptions();
-    options.addOption(bool, "gl", c.gl);
-    const skin_texture = c.gl or (tos == .linux and !c.vulkan);
+    const skin_texture = tos == .linux and !c.vulkan;
     options.addOption(bool, "skin_texture", skin_texture);
     options.addOption(bool, "vulkan", c.vulkan);
     options.addOption(bool, "vk_native", vk_native);
@@ -584,7 +577,6 @@ fn createEngineModule(b: *Build, eb: *Build, sh: *Flags, c: Config) *Build.Modul
         }
         mod.addCSourceFile(.{ .file = eb.path(eb.fmt("src/profiler/{s}", .{timer_file})), .flags = &.{} });
     }
-    if (c.gl and tos == .macos) mod.linkFramework("OpenGL", .{});
     return mod;
 }
 

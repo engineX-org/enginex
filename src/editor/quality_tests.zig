@@ -163,21 +163,6 @@ test "editor: the Quality section's upscaling list drives FSR2 and the render sc
     try std.testing.expect(q.upscaler(h) == .render_scale);
 }
 
-test "editor: without compute shaders the FSR2 option stays greyed and cannot be added" {
-    if (!profile.has3d) return error.SkipZigTest;
-    const had = rg.plan.has_compute;
-    defer rg.plan.has_compute = had;
-    rg.plan.has_compute = false;
-    const r = try Rig.open(hero3d_path, null);
-    defer r.close();
-    const ui = &graph_panel.ui;
-    try r.openList(1);
-    try std.testing.expect(!ui.q_option_on[1][3]);
-    try std.testing.expect(ui.q_add[1][3][2] == 0);
-    r.clickAt(ui.q_option[1][3], 0.95);
-    try std.testing.expectEqual(q.Upscaler.off, q.upscaler(&r.host));
-}
-
 test "editor: the Quality section's Volumetric fog checkbox is greyed until the stage is added, then switches it" {
     if (!profile.has3d) return error.SkipZigTest;
     const r = try Rig.open(hero3d_path, null);
@@ -197,20 +182,6 @@ test "editor: the Quality section's Volumetric fog checkbox is greyed until the 
     try std.testing.expect(q.volumetricFog(h));
     r.click(ui.q_volfog);
     try std.testing.expect(!q.volumetricFog(h));
-}
-
-test "editor: without compute shaders the Volumetric fog checkbox stays greyed and cannot be added" {
-    if (!profile.has3d) return error.SkipZigTest;
-    const had = rg.plan.has_compute;
-    defer rg.plan.has_compute = had;
-    rg.plan.has_compute = false;
-    const r = try Rig.open(hero3d_path, null);
-    defer r.close();
-    const ui = &graph_panel.ui;
-    try std.testing.expect(ui.q_volfog[2] > 0);
-    try std.testing.expect(ui.q_volfog_add[2] == 0);
-    r.click(ui.q_volfog);
-    try std.testing.expect(!q.volumetricFog(&r.host));
 }
 
 test "editor: the Quality section's Screen-space reflections checkbox is greyed until the stage is added, then switches it" {
@@ -353,20 +324,6 @@ test "editor: the Quality section's GPU particles checkbox is greyed until the s
     try std.testing.expect(q.particles(h));
     r.click(ui.q_particles);
     try std.testing.expect(!q.particles(h));
-}
-
-test "editor: without compute shaders the SDFGI checkbox stays greyed and cannot be added" {
-    if (!profile.has3d) return error.SkipZigTest;
-    const had = rg.plan.has_compute;
-    defer rg.plan.has_compute = had;
-    rg.plan.has_compute = false;
-    const r = try Rig.open(hero3d_path, null);
-    defer r.close();
-    const ui = &graph_panel.ui;
-    try std.testing.expect(ui.q_sdfgi[2] > 0);
-    try std.testing.expect(ui.q_sdfgi_add[2] == 0);
-    r.click(ui.q_sdfgi);
-    try std.testing.expect(!q.sdfgi(&r.host));
 }
 
 test "editor: a 2D game's Quality section adds SMAA and sets a preset; a build without SMAA shows the warning, and there are no 3D options" {

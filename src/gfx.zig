@@ -835,7 +835,7 @@ fn queryMaxSamples() u8 {
             break :blk n;
         },
         .GLCORE, .GLES3 => blk: {
-            if (comptime os == .windows or !gl_capture) break :blk 4;
+            if (comptime !gl_capture) break :blk 4;
             var v: c_int = 1;
             glGetIntegerv(0x8D57, &v); // GL_MAX_SAMPLES
             break :blk v;
@@ -898,8 +898,6 @@ var smaa_sets: [max_views][]SmaaSet = @splat(&.{});
 /// The image `drawEffectFullscreen` binds to the `owned` texture slot of the effect it draws.
 var owned_view: sg.View = .{};
 
-/// FSR2 can run: compute shaders and the storage images its passes bind.
-var fsr2_on = false;
 /// One upscaler per plan step and view.
 var fsr2_sets: [max_views][]fsr2.Context = @splat(&.{});
 /// What an FSR2 pass that cannot run draws: its `color` input, bilinear, at the size of the target.
@@ -1304,8 +1302,8 @@ pub fn setUpscalerSharpness(value: f32) bool {
 }
 
 /// Switches the `volumetric_fog` stage of the running graph. `error.Unavailable` (the reason in
-/// `volumetricFogAvailability`) when the graph lacks it or the device has no compute shaders; the
-/// scene's `Environment` still has to set `volumetric_fog`.
+/// `volumetricFogAvailability`) when the graph lacks it; the scene's `Environment` still has to set
+/// `volumetric_fog`.
 pub fn setVolumetricFog(on: bool) QualityError!void {
     const h = graphHost() orelse return error.NoGraph;
     return rg.quality.setVolumetricFog(h, on);
@@ -1324,8 +1322,7 @@ pub fn volumetricFogAvailability() ?[]const u8 {
 }
 
 /// Switches the `sdfgi` stage of the running graph. `error.Unavailable` (the reason in `sdfgiAvailability`)
-/// when the graph lacks it or the device has no compute shaders; the scene's `Environment` still has to set
-/// `sdfgi`.
+/// when the graph lacks it; the scene's `Environment` still has to set `sdfgi`.
 pub fn setSdfgi(on: bool) QualityError!void {
     const h = graphHost() orelse return error.NoGraph;
     return rg.quality.setSdfgi(h, on);
@@ -1344,7 +1341,7 @@ pub fn sdfgiAvailability() ?[]const u8 {
 }
 
 /// Switches the `particles` stage of the running graph. `error.Unavailable` (the reason in `particlesAvailability`)
-/// when the graph lacks it. Without compute shaders the particles are simulated on the CPU.
+/// when the graph lacks it.
 pub fn setParticles(on: bool) QualityError!void {
     const h = graphHost() orelse return error.NoGraph;
     return rg.quality.setParticles(h, on);
@@ -1457,11 +1454,6 @@ pub fn autoExposure() bool {
 pub fn autoExposureAvailability() ?[]const u8 {
     const h = graphHost() orelse return "no render graph is loaded";
     return rg.quality.exposureAvailability(h);
-}
-
-/// Whether the context has the compute shaders FSR2 needs.
-pub fn computeAvailable() bool {
-    return fsr2_on;
 }
 
 /// Adds the passes `feature` needs to the running graph (see `rendergraph/quality.zig`). Error.Refused
@@ -1800,7 +1792,7 @@ const offscreen_vk = struct {
 /// Direct3D 11 need a window for their context (or, for GL, an EGL setup this engine does not have).
 pub fn offscreenSupported() bool {
     const os = @import("builtin").os.tag;
-    return (os == .macos and !build_options.gl) or build_options.vk_native;
+    return os == .macos or build_options.vk_native;
 }
 
 /// Creates the device of an offscreen run for frames of `w` x `h` pixels. Call before `init`.
@@ -1867,9 +1859,10 @@ pub fn init(src: GraphSource) void {
     }
     origin_top_left = sg.queryFeatures().origin_top_left;
     max_samples = queryMaxSamples();
-    const compute_ok = sg.queryFeatures().compute and sg.queryLimits().max_storage_image_bindings_per_stage >= 4;
-    fsr2_on = profile.has3d and compute_ok;
-    pl.has_compute = compute_ok;
+    if (!sg.queryFeatures().compute or sg.queryLimits().max_storage_image_bindings_per_stage < 4) {
+        std.debug.print("gfx: this graphics device has no compute shaders with four storage images per stage, which the engine needs\n", .{});
+        std.process.exit(1);
+    }
     pl.max_samples = max_samples;
     if (!loadGraph(src)) std.process.exit(1);
     for (src.shader_dirs) |dir| hot.addDir(dir);
@@ -2039,7 +2032,7 @@ fn realizeSlots() void {
     const plan = &host.?.plan;
     for (plan.slots, slot_imgs) |s, *img| {
         const px = s.size.pixels(fb_w, fb_h);
-        img.storage = s.storage and fsr2_on;
+        img.storage = s.storage and profile.has3d;
         img.makeMs(px[0], px[1], sgFormat(s.format), effectiveSamples(s.samples, s.format));
     }
 }
@@ -2310,9 +2303,9 @@ fn writePng(path: []const u8, px: []u8, w: i32, h: i32, flip: bool) void {
     if (c.stbi_write_png(z.ptr, w, h, 4, px.ptr, w * 4) == 0) std.debug.print("gfx: cannot write {s}\n", .{path});
 }
 
-/// GL is the default backend on Linux and opt-in elsewhere (-Dbackend=gl); glReadPixels is only
-/// linked in those builds. A Vulkan build (-Dbackend=vulkan) links no GL.
-const gl_capture = build_options.gl or (@import("builtin").os.tag == .linux and !build_options.vulkan);
+// OpenGL is the default backend on Linux and exists nowhere else; glReadPixels is only linked in those
+// builds. A Vulkan build (-Dbackend=vulkan) links no GL.
+const gl_capture = @import("builtin").os.tag == .linux and !build_options.vulkan;
 
 extern "c" fn glReadPixels(x: c_int, y: c_int, w: c_int, h: c_int, format: c_uint, typ: c_uint, data: ?*anyopaque) void;
 
@@ -3006,8 +2999,6 @@ fn makeResamplePipe(fmt: sg.PixelFormat) sg.Pipeline {
     return sg.makePipeline(d);
 }
 
-/// An FSR2 pass that does not run its upscaler (switched off, or the context has no compute shaders):
-/// the `color` input drawn bilinearly over the target.
 fn runFsr2Resample(fs: pl.FullscreenStep, pipe: sg.Pipeline) void {
     if (comptime !profile.has3d) return;
     const tgt = &slot_imgs[fs.target.slot];
@@ -3059,7 +3050,7 @@ fn runFsr2(plan: *const pl.Plan, fs: pl.FullscreenStep, ctx: *fsr2.Context, pass
     }
     const display: [2]i32 = .{ tgt.w, tgt.h };
     const camera_ok = cam[1] > 0 and cam[2] > 0 and cam[3] > cam[2];
-    const can = on and !plan.fsr2_fallback and fsr2_on and camera_ok and render[0] > 0 and render[0] <= display[0] and render[1] <= display[1];
+    const can = on and camera_ok and render[0] > 0 and render[0] <= display[0] and render[1] <= display[1];
     if (!can) {
         runFsr2Resample(fs, fsr2_resample_pipe);
         return;
@@ -3106,7 +3097,6 @@ pub fn taaConfig() ?TaaConfig {
     const st = plan.steps[si];
     if (!h.parsed.graph.passes[st.pass].enabled) return null;
     if (st.data.fullscreen.fsr2) {
-        if (!fsr2_on) return null;
         var render: [2]i32 = .{ 1, 1 };
         for (st.data.fullscreen.inputs[0..st.data.fullscreen.n_inputs]) |inp| if (inp.view == 0) {
             render = plan.slots[inp.slot].size.pixels(fb_w, fb_h);

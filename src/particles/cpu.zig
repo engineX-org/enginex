@@ -1,5 +1,5 @@
-//! The particle simulation on the CPU: the fallback on a device without compute shaders, and the
-//! reference the GPU's result is checked against. It is `src/shaders/particles_sim.glsl` line by line,
+//! The particle simulation on the CPU: the reference the GPU's result is checked against (`replay` of the
+//! emitters). It is `src/shaders/particles_sim.glsl` line by line,
 //! on the same `StepParams`, so a change to one is a change to the other.
 const std = @import("std");
 const proc = @import("process.zig");

@@ -333,7 +333,6 @@ pub const Check = struct {
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         const k = frames - self.t0;
-        if (!self.ref and !gfx.computeAvailable()) return self.stepNoCompute(sim, k);
         if (self.ref) {
             switch (k) {
                 0 => {
@@ -649,47 +648,6 @@ pub const Check = struct {
             else => {},
         }
         return null;
-    }
-
-    /// The plan on a device without compute shaders: the stage is on in the graph and does nothing.
-    fn stepNoCompute(self: *Check, sim: *game.Sim, k: u32) ?u8 {
-        switch (k) {
-            0 => {
-                setView(sim, view_f);
-                setEnergy(sim, check_energy);
-                setNoSsao();
-                hideLamps(sim);
-                setSunIntensity(sim, check_sun);
-                setSdfgi(sim, true);
-            },
-            40 => self.shot(.a_on),
-            41 => setPass("sdfgi", false),
-            42 => setPass("sdfgi", true),
-            49 => self.shot(.stage_off),
-            57 => return self.evaluateNoCompute(),
-            else => {},
-        }
-        return null;
-    }
-
-    fn evaluateNoCompute(self: *Check) u8 {
-        const ref = gfx.readImageFile(path(.ref)) orelse return self.unreadable();
-        defer ref.deinit();
-        const first = gfx.readImageFile(path(.a_on)) orelse return self.unreadable();
-        defer first.deinit();
-        const again = gfx.readImageFile(path(.stage_off)) orelse return self.unreadable();
-        defer again.deinit();
-        const ref_late = gfx.readImageFile(path(.ref_late)) orelse return self.unreadable();
-        defer ref_late.deinit();
-        const why = gfx.sdfgiAvailability() orelse "";
-        std.debug.print("hero3d: sdfgi check: no compute shaders: the stage says \"{s}\"; the picture equals the graph without the stage: {}, {}\n", .{ why, std.mem.eql(u8, first.px, ref.px), std.mem.eql(u8, again.px, ref_late.px) });
-        if (std.mem.indexOf(u8, why, "compute shaders") == null) self.fail("the stage does not say it needs compute shaders", .{});
-        if (gfx.sdfgi() and std.mem.indexOf(u8, why, "compute shaders") == null) self.fail("SDFGI reports it is on without compute shaders", .{});
-        if (gfx.setSdfgi(true)) |_| self.fail("SDFGI can be switched on without compute shaders", .{}) else |_| {}
-        if (!std.mem.eql(u8, first.px, ref.px)) self.fail("the picture with the stage skipped differs from the graph without it ({d:.3} levels)", .{meanAbs(first, ref)});
-        if (!std.mem.eql(u8, again.px, ref_late.px)) self.fail("the picture differs from the graph without the stage after switching the stage ({d:.3} levels)", .{meanAbs(again, ref_late)});
-        if (!self.failed) std.debug.print("hero3d: sdfgi check ok (sky ambient light fallback)\n", .{});
-        return if (self.failed) 1 else 0;
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {

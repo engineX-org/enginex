@@ -124,7 +124,7 @@ pub const Stage3D = enum {
     /// grid of square tiles: the tile is the smaller of width / 6 and height / 4). A graph
     /// without this stage has no point light shadows.
     point_shadows,
-    /// Assigns the lights to the clusters of the view (compute shader, or on the CPU). Draws nothing.
+    /// Assigns the lights to the clusters of the view in a compute shader. Draws nothing.
     light_binning,
     /// Opaque meshes, lit, into `color` with `depth` tested.
     opaque_pass,
@@ -140,8 +140,7 @@ pub const Stage3D = enum {
     /// name but the shadow maps in `reads`, at most one of each: sun, spot and point) with the light the
     /// `Environment`'s fog and its `FogVolume`s scatter, lit by the sun, the clustered lights and the
     /// ambient light. The opaque, sky and transparent passes after it apply it instead of the distance
-    /// fog. Put it after `light_binning` and the shadow stages and before `opaque_pass`. Needs compute
-    /// shaders: without them the stage does nothing and the distance fog stays. A scene whose
+    /// fog. Put it after `light_binning` and the shadow stages and before `opaque_pass`. A scene whose
     /// `Environment` has `volumetric_fog` off renders as before.
     volumetric_fog,
     /// Screen space reflections of the `Environment` (`ssr`): draws the opaque meshes again into engine
@@ -169,15 +168,12 @@ pub const Stage3D = enum {
     /// each, lights the voxels with the sun and the lights and traces probes through the field. The opaque
     /// and transparent passes after it read the probes for their ambient diffuse light and part of their
     /// ambient reflections. The stage has no `color`, `depth`, `reads` or `material`; put it before
-    /// `opaque_pass`. Needs compute shaders and storage images: without them the stage is skipped with a
-    /// warning and the ambient light stays the sky's (and the `ssil` stage's, when there is one). A graph
-    /// without it, or with `Environment.sdfgi` off, renders as before.
+    /// `opaque_pass`. A graph without it, or with `Environment.sdfgi` off, renders without it.
     sdfgi,
     /// GPU particles (`GpuParticles3D`, see `r3d/particles.zig`): simulates every emitter in compute shaders and
     /// draws the particles as camera facing quads, alpha blended or added, into `color` against `depth`
     /// (neither is cleared by this stage unless it says so). Put it after `transparent_pass`, with the same
-    /// `color` and `depth`: it takes no `reads` and no `material`. Without compute shaders the simulation runs
-    /// on the CPU for at most 100000 particles per emitter, with a warning. A scene without emitters draws as
+    /// `color` and `depth`: it takes no `reads` and no `material`. A scene without emitters draws as
     /// the graph without the stage does.
     particles,
     /// Screen space motion of the opaque meshes (and of the sky, from the camera alone) into `color`,

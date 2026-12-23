@@ -6,9 +6,7 @@
 //! scale of 1, where it only antialiases) than the plain bilinear resample at 0.5 is, and its edges must
 //! have steeper steps. Ghosting: the mover rests, goes away and comes back; some frames later the pixels
 //! of the place it left show what a picture where it never went shows. Cut: the view jumps to the first
-//! person camera, and one frame later the picture has none of the old view in it. On a context without
-//! compute shaders the pass resamples and says so: the check then asks for the size, the warning and the
-//! resampled look.
+//! person camera, and one frame later the picture has none of the old view in it.
 const std = @import("std");
 const e = @import("enginex");
 const game = @import("game.zig");
@@ -128,8 +126,6 @@ pub const Check = struct {
             self.fail("the output is {d} x {d}, the window {d} x {d}", .{ ref.w, ref.h, win[0], win[1] });
             return 1;
         }
-        const h = gfx.graphHost() orelse return 1;
-        if (h.plan.fsr2_fallback) return self.evaluateFallback(ref, bil);
 
         // Sharpness, in the region of the block, against FSR2 at the window's own size.
         const roi = aa.Roi.of(ref);
@@ -166,22 +162,6 @@ pub const Check = struct {
         if (to_late > 0.1 * to_old) self.fail("{d:.2} levels from the settled new view against {d:.2} from the old one: the history of the old view was kept", .{ to_late, to_old });
 
         if (!self.failed) std.debug.print("hero3d: fsr2 check ok\n", .{});
-        return if (self.failed) 1 else 0;
-    }
-
-    /// A context without compute shaders: the pass resamples, which is what the shot with the pass off
-    /// shows too, and the plan says so.
-    fn evaluateFallback(self: *Check, ref: gfx.Rgba, bil: gfx.Rgba) u8 {
-        const h = gfx.graphHost() orelse return 1;
-        var warned = false;
-        for (h.plan.warnings) |w| {
-            if (std.mem.indexOf(u8, w, "FSR2 needs compute shaders") != null) warned = true;
-        }
-        const d = meanAbs(ref, bil);
-        std.debug.print("hero3d: fsr2 check: no compute shaders here, the pass resamples: {d:.2} levels from the plain resample\n", .{d});
-        if (!warned) self.fail("the plan has no warning about the missing compute shaders", .{});
-        if (d > 1.0) self.fail("without compute the pass should resample like the pass that is off, but differs by {d:.2} levels", .{d});
-        if (!self.failed) std.debug.print("hero3d: fsr2 check ok (fallback)\n", .{});
         return if (self.failed) 1 else 0;
     }
 

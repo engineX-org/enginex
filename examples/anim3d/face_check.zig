@@ -1,4 +1,4 @@
-//! Rendered check of the face targets of the human character: `--face-check [--face-mutation=ignore] [--morph=cpu|gpu]`, needs a window and a GPU.
+//! Rendered check of the face targets of the human character: `--face-check [--face-mutation=ignore]`, needs a window and a GPU.
 const std = @import("std");
 const e = @import("enginex");
 const game_mod = @import("game.zig");

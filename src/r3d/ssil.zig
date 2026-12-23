@@ -28,7 +28,6 @@
 //! pixel of the scene at full size (six `rgba16f` images of its size; the trace and blend images are a
 //! quarter of that at half size).
 //!
-//! Everything runs in fragment shaders, so OpenGL 4.1 has it too.
 const std = @import("std");
 const sokol = @import("sokol");
 const sg = sokol.gfx;

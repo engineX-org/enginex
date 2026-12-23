@@ -312,11 +312,10 @@ pub fn defaultView(slot: usize) sg.View {
 
 fn uploadModel(a: *Asset) LoadError!void {
     defaults();
-    const compute = sg.queryFeatures().compute;
     for (a.model.meshes, a.meshes) |mesh, *g| {
-        const blend_on_gpu = mesh.morph != null and compute;
-        g.vb = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .storage_buffer = blend_on_gpu }, .data = .{ .ptr = mesh.vertices.ptr, .size = mesh.vertices.len * @sizeOf(Vertex) } });
-        if (blend_on_gpu) {
+        const morphs = mesh.morph != null;
+        g.vb = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .storage_buffer = morphs }, .data = .{ .ptr = mesh.vertices.ptr, .size = mesh.vertices.len * @sizeOf(Vertex) } });
+        if (morphs) {
             const m = mesh.morph.?;
             const none = [_]model_mod.MorphEntry{.{ .dpos = .{ 0, 0, 0 }, .target = 0, .dnor = .{ 0, 0, 0 } }};
             const ents: []const model_mod.MorphEntry = if (m.entries.len > 0) m.entries else &none;

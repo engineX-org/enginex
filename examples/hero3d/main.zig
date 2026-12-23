@@ -11,7 +11,7 @@
 //!   zig build hero3d -- --distance-field=60 --draw-distance=80 --draw-fade=10 --shadow-distance=40   (a field of props to time it)
 //!   zig build hero3d -- --lod-check                     (window: a camera backing away from a prop crosses its levels of detail with no pop)
 //!   zig build hero3d -- --lod --distance-field=60 [--lod-bias=<f>] [--lod-threshold=<px>]   (levels on, the field of props; prints triangle counts)
-//!   zig build hero3d -- --morph-check [--morph=cpu|gpu]  (window: morph targets at weights 0, 0.5 and 1, weights animated by hand and by a clip)
+//!   zig build hero3d -- --morph-check                       (window: morph targets at weights 0, 0.5 and 1, weights animated by hand and by a clip)
 //!   zig build hero3d -- --skin256-check                 (window: a skin of 256 joints is drawn where its palette puts every ring)
 //!   zig build hero3d -- --influence8-check              (window: vertices weighted to 8 joints are drawn where all 8 weights put them)
 //!   zig build hero3d -- --occlusion-check               (window: a frame path with occlusion culling on equals the same path with it off)
@@ -40,7 +40,7 @@
 //! attack, mouse / right stick look, wheel zoom, F / Y first person, Tab mouse capture, G debug views,
 //! F3 profiler, Esc quit.
 //! Options: --view=orbit|fp --yaw=<rad> --pitch=<rad> --distance=<m> --hero-at=<x>,<z> --debug=<name>
-//! --cluster=cpu|gpu --no-shadows --no-vsync --unthrottled (macOS, with --no-vsync) --scene=<file> --graph=<file>
+//! --no-shadows --no-vsync --unthrottled (macOS, with --no-vsync) --scene=<file> --graph=<file>
 //! --report-startup --workers=<n> --msaa=1|2|4|8 (samples of the hdr and depth targets) --fxaa | --no-fxaa
 //! --taa (temporal antialiasing, no MSAA unless --msaa) --render-scale=<f> (0.25 to 4: below 1 renders smaller and scales
 //! up, above 1 supersamples) --debug=velocity, or --aa-graph for the graph alone: these load hero3d_aa.zon, which hero3d.zon does not have the passes for
@@ -88,7 +88,7 @@
 //! a benchmark): the stats of the streamer print every 120 frames
 //! --streaming-check, with --streaming-ref for its reference run (the rendered check of the asset streaming, window and GPU)
 //! --particles (GPU particles: embers and smoke at the shrine, and a spark fountain) with --particles-amount=<n> for the number of
-//! embers, --particles-cpu (simulate on the CPU), --particles-off (the stage in the graph, switched off) and --particles-no-stage
+//! embers, --particles-off (the stage in the graph, switched off) and --particles-no-stage
 //! (the same emitters with hero3d.zon, the baseline of a benchmark): loads hero3d_particles.zon
 //! --particles-check, with --particles-ref for its reference shot and --particles-repeat for the second run (the rendered check of the
 //! particles, window and GPU)
@@ -262,7 +262,6 @@ var trails_center = Vec3{};
 var particles_graph = false;
 var particles_demo = false;
 var opt_particles_amount: u32 = 2000;
-var opt_particles_cpu = false;
 var opt_particles_off = false;
 var shadow_checker: ?shadow_check.Check = null;
 var debugdraw_checker: ?debugdraw_check.Check = null;
@@ -422,7 +421,6 @@ fn renderGame(alpha: f32) void {
         prof.counter("r3d.shadow_triangles", s.shadow_triangles);
         prof.counter("r3d.occlusion_culled", s.occlusion_culled);
         prof.counter("r3d.occluder_triangles", s.occluder_triangles);
-        prof.counter("r3d.cluster_overflow", s.cluster_overflow);
     }
     if (!gfx.headless and font_ready) drawHud(gfx.layer("hud"));
     if (frames == 1) {
@@ -486,7 +484,7 @@ fn renderGame(alpha: f32) void {
             gfx.requestScreenshot(p);
             const st = r3d.render.stats;
             std.debug.print("hero3d: view ({d:.2}, {d:.2}, {d:.2}) hero ({d:.2}, {d:.2}, {d:.2})\n", .{ view.pos.x, view.pos.y, view.pos.z, sim.heroPos().x, sim.heroPos().y, sim.heroPos().z });
-            std.debug.print("hero3d: shot: {d} entities, {d} visible, {d} draws ({d} instances), {d} shadow draws, {d} lights ({d} point shadows, {d} faces), {s} binning, overflow {d}\n", .{ st.entities, st.visible, st.draws, st.instances, st.shadow_draws, st.lights, st.point_lights, st.point_faces, if (st.cluster_gpu) "gpu" else "cpu", st.cluster_overflow });
+            std.debug.print("hero3d: shot: {d} entities, {d} visible, {d} draws ({d} instances), {d} shadow draws, {d} lights ({d} point shadows, {d} faces)\n", .{ st.entities, st.visible, st.draws, st.instances, st.shadow_draws, st.lights, st.point_lights, st.point_faces });
         }
         if (shot_frame_at != 0 and frames == shot_frame_at + 8) e.app.requestQuit(0);
     }
@@ -1236,7 +1234,7 @@ fn wantSsr(f: Game.Flags) bool {
 }
 
 fn wantParticles(f: Game.Flags) bool {
-    return f.particles or f.particles_no_stage or f.particles_off or f.particles_cpu;
+    return f.particles or f.particles_no_stage or f.particles_off;
 }
 
 fn wantSdfgi(f: Game.Flags) bool {
@@ -1431,7 +1429,6 @@ const Game = struct {
         hero_at: ?[:0]const u8 = null,
         debug: ?[:0]const u8 = null,
         debug_draw: bool = false,
-        cluster: ?r3d.render.ClusterMode = null,
         no_shadows: bool = false,
         no_point_shadows: bool = false,
         no_ssao: bool = false,
@@ -1460,7 +1457,6 @@ const Game = struct {
         lod_bias: ?f32 = null,
         lod_threshold: ?f32 = null,
         lod_shadow_scale: ?f32 = null,
-        morph: ?r3d.render.BlendMode = null,
         occlusion_wall: u32 = 0,
         occlusion_culling: bool = false,
         occlusion_width: u32 = 0,
@@ -1518,7 +1514,6 @@ const Game = struct {
         sdfgi_debug: ?enum { gi, cascades } = null,
         particles: bool = false,
         particles_off: bool = false,
-        particles_cpu: bool = false,
         particles_no_stage: bool = false,
         particles_amount: u32 = 0,
         trails: bool = false,
@@ -1700,7 +1695,6 @@ const Game = struct {
             scene_override = influence8_check.scene_text;
             if (f.influence8_mutation) |mu| influence8_check.mutation = mu;
         }
-        if (f.morph) |mode| r3d.env.morph_mode = mode;
         if (f.morph_check) {
             needWindow(headless, "morph-check");
             morph_checker = .{};
@@ -1927,11 +1921,9 @@ const Game = struct {
             particles_checker = .{ .ref = f.particles_ref, .repeat = f.particles_repeat };
             scene_override = particles_check.scene_text;
         }
-        opt_particles_cpu = f.particles_cpu;
         opt_particles_off = f.particles_off;
         if (f.particles_amount > 0) opt_particles_amount = @intCast(f.particles_amount);
         particles_demo = wantParticles(f);
-        if (opt_particles_cpu) r3d.particles.force_cpu = true;
         if (f.trails_check or f.trails_ref or f.trails_repeat) {
             needWindow(headless, "trails-check");
             trails_checker = .{ .ref = f.trails_ref, .repeat = f.trails_repeat };
@@ -1984,7 +1976,6 @@ const Game = struct {
         }
         start_fp = f.view == .fp;
         if (f.debug) |d| r3d.env.debug = std.meta.stringToEnum(r3d.render.Debug, d) orelse .none;
-        if (f.cluster) |cm| r3d.env.cluster_mode = cm;
         if (f.no_shadows) r3d.env.shadows = false;
         if (f.no_point_shadows) r3d.env.point_shadows = false;
         if (f.texture_size != 0) r3d.assets.max_texture_size = f.texture_size;

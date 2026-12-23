@@ -144,8 +144,7 @@ pub const Environment = struct {
     fog_sky_affect: f32 = 1,
 
     /// Fog that lights scatter in, on a grid of cells along the view (see `volfog.zig`), in a graph
-    /// with a `volumetric_fog` stage. It replaces the distance fog above while it runs, which a
-    /// device without compute shaders never does. `fog_height` and `fog_height_falloff` shape its
+    /// with a `volumetric_fog` stage. It replaces the distance fog above while it runs. `fog_height` and `fog_height_falloff` shape its
     /// global density; `FogVolume` entities add local fog.
     volumetric_fog: bool = false,
     /// Per metre, at `fog_height`.
@@ -209,8 +208,7 @@ pub const Environment = struct {
 
     /// Signed distance field global illumination in a graph with an `sdfgi` stage (see `sdfgi.zig`):
     /// light bounces between the meshes whose `gi_mode` is `.static`, at any distance and off screen, and
-    /// replaces the ambient diffuse light and part of the ambient reflections. Needs compute shaders and
-    /// the `sky` stage.
+    /// replaces the ambient diffuse light and part of the ambient reflections. Needs the `sky` stage.
     sdfgi: bool = false,
     /// Nested grids around the camera, 1 to 8; each covers twice the extent of the one before.
     sdfgi_cascades: u32 = 4,

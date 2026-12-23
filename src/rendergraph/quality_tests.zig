@@ -257,23 +257,8 @@ test "rendergraph: quality: a mode the graph lacks is refused with a reason and 
     try std.testing.expectEqual(@as(?q.Feature, .render_scale), q.upscalerNeeds(h, .{ .render_scale = 0.5 }));
     try std.testing.expectEqual(@as(?q.Feature, null), q.antialiasingNeeds(h, .{ .msaa = 3 }));
 
-    // Without compute shaders FSR2 stays unavailable even with the pass in the graph, and cannot be added.
-    const had = plan_mod.has_compute;
-    defer plan_mod.has_compute = had;
-    plan_mod.has_compute = false;
-    try std.testing.expect(std.mem.indexOf(u8, q.upscalerAvailability(h, .{ .fsr2 = .balanced }).?, "needs compute shaders") != null);
-    try std.testing.expectEqual(@as(?q.Feature, null), q.upscalerNeeds(h, .{ .fsr2 = .balanced }));
-    try std.testing.expect(q.canAdd(h, .fsr2) != null);
-    try std.testing.expectError(error.Refused, q.addToGraph(h, .fsr2));
-    plan_mod.has_compute = true;
     try q.addToGraph(h, .fsr2);
-    plan_mod.has_compute = false;
-    try std.testing.expect(q.upscalerAvailability(h, .{ .fsr2 = .balanced }) != null);
-    try std.testing.expectError(error.Unavailable, q.setUpscaler(h, .{ .fsr2 = .balanced }));
-    // The other modes still work.
-    plan_mod.has_compute = true;
     try q.addToGraph(h, .taa);
-    plan_mod.has_compute = false;
     try q.setAntialiasing(h, .taa);
 
     // A sample count above what the device does.
@@ -481,34 +466,6 @@ test "rendergraph: quality: volumetric fog is added before the opaque pass, off,
     }
 }
 
-test "rendergraph: quality: volumetric fog needs compute shaders to be switched on or added, and warns when planned without them" {
-    if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
-    const had = plan_mod.has_compute;
-    defer plan_mod.has_compute = had;
-    const r = try Rig.open(hero3d_path);
-    defer r.close();
-    const h = r.h();
-    plan_mod.has_compute = false;
-    try std.testing.expect(std.mem.indexOf(u8, q.canAdd(h, .volumetric_fog).?, "needs compute shaders") != null);
-    try std.testing.expectError(error.Refused, q.addToGraph(h, .volumetric_fog));
-    plan_mod.has_compute = true;
-    try q.addToGraph(h, .volumetric_fog);
-    try q.setVolumetricFog(h, true);
-    plan_mod.has_compute = false;
-    try std.testing.expect(h.recompile(&.{}));
-    try std.testing.expect(std.mem.indexOf(u8, q.volumetricFogAvailability(h).?, "needs compute shaders") != null);
-    try std.testing.expectError(error.Unavailable, q.setVolumetricFog(h, true));
-    var warned = false;
-    for (h.plan.warnings) |w| if (std.mem.indexOf(u8, w, "volumetric fog needs compute shaders") != null) {
-        warned = true;
-    };
-    try std.testing.expect(warned);
-    // Off is always allowed, and an off stage warns of nothing.
-    try q.setVolumetricFog(h, false);
-    try expectNoWarnings(h);
-}
-
 /// The target a pass reads in the input slot `slot`.
 fn inputOf(h: *host_mod.Host, pass: []const u8, slot: []const u8) []const u8 {
     for (h.parsed.graph.passes[passIndex(h, pass)].kind.fullscreen.inputs) |inp| if (std.mem.eql(u8, inp.slot, slot)) return inp.target;
@@ -582,33 +539,6 @@ test "rendergraph: quality: particles are added after the transparent pass, off,
         try q.setParticles(h, false);
         try std.testing.expect(!q.particles(h));
     }
-}
-
-test "rendergraph: quality: SDFGI needs compute shaders to be switched on or added, and warns when planned without them" {
-    if (!profile.has3d) return error.SkipZigTest;
-    defer clearWritten();
-    const had = plan_mod.has_compute;
-    defer plan_mod.has_compute = had;
-    const r = try Rig.open(hero3d_path);
-    defer r.close();
-    const h = r.h();
-    plan_mod.has_compute = false;
-    try std.testing.expect(std.mem.indexOf(u8, q.canAdd(h, .sdfgi).?, "needs compute shaders") != null);
-    try std.testing.expectError(error.Refused, q.addToGraph(h, .sdfgi));
-    plan_mod.has_compute = true;
-    try q.addToGraph(h, .sdfgi);
-    try q.setSdfgi(h, true);
-    plan_mod.has_compute = false;
-    try std.testing.expect(h.recompile(&.{}));
-    try std.testing.expect(std.mem.indexOf(u8, q.sdfgiAvailability(h).?, "needs compute shaders") != null);
-    try std.testing.expectError(error.Unavailable, q.setSdfgi(h, true));
-    var warned = false;
-    for (h.plan.warnings) |w| if (std.mem.indexOf(u8, w, "SDFGI needs compute shaders") != null) {
-        warned = true;
-    };
-    try std.testing.expect(warned);
-    try q.setSdfgi(h, false);
-    try expectNoWarnings(h);
 }
 
 test "rendergraph: an sdfgi stage takes no targets and no material" {
@@ -791,7 +721,7 @@ test "rendergraph: quality: glow follows the render scale and an FSR2 output" {
         try expectNoWarnings(h);
         for (h.parsed.graph.targets) |t| if (std.mem.eql(u8, t.name, "hdr_glow")) try std.testing.expect(t.scaled);
     }
-    if (plan_mod.has_compute) {
+    {
         const r = try Rig.open(hero3d_path);
         defer r.close();
         const h = r.h();
@@ -909,7 +839,7 @@ test "rendergraph: quality: exposure follows the render scale and an FSR2 output
         try expectNoWarnings(h);
         for (h.parsed.graph.targets) |t| if (std.mem.eql(u8, t.name, "hdr_exposed")) try std.testing.expect(t.scaled);
     }
-    if (plan_mod.has_compute) {
+    {
         const r = try Rig.open(hero3d_path);
         defer r.close();
         const h = r.h();
@@ -1135,7 +1065,6 @@ test "rendergraph: quality: depth of field goes after the temporal pass and befo
     };
     for (orders) |order| {
         const temporal = if (std.mem.indexOfScalar(q.Feature, &order, .taa) != null) "taa" else "fsr2";
-        if (std.mem.eql(u8, temporal, "fsr2") and !plan_mod.has_compute) continue;
         const r = try Rig.open(hero3d_path);
         defer r.close();
         const h = r.h();
@@ -1168,7 +1097,6 @@ test "rendergraph: quality: depth of field, exposure and glow come in that order
         .{ .exposure, .glow, .dof }, .{ .glow, .dof, .exposure }, .{ .glow, .exposure, .dof },
     };
     for ([_]q.Feature{ .taa, .fsr2 }) |temporal_f| {
-        if (temporal_f == .fsr2 and !plan_mod.has_compute) continue;
         for (perms) |perm| for ([_]usize{ 0, 1, 2, 3 }) |at| {
             const r = try Rig.open(hero3d_path);
             defer r.close();
@@ -1228,7 +1156,7 @@ test "rendergraph: quality: depth of field follows the render scale and an FSR2 
         try expectNoWarnings(h);
         for (h.parsed.graph.targets) |t| if (std.mem.eql(u8, t.name, "hdr_dof")) try std.testing.expect(t.scaled);
     }
-    if (plan_mod.has_compute) {
+    {
         const r = try Rig.open(hero3d_path);
         defer r.close();
         const h = r.h();

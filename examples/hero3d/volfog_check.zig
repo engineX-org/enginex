@@ -16,9 +16,6 @@
 //!   next than without it.
 //! - Cuts: after a change of the fog, the next frame still shows most of the old fog (the history), unless
 //!   the camera cut or the game reset the history.
-//!
-//! Without compute shaders (OpenGL 4.1) the stage is skipped with a warning: the check then only asks that the
-//! stage cannot be switched on, that it says why, and that the picture stays the one of the distance fog.
 const std = @import("std");
 const e = @import("enginex");
 const game = @import("game.zig");
@@ -79,7 +76,6 @@ pub const Check = struct {
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         const k = frames - self.t0;
-        if (!self.ref and !gfx.computeAvailable()) return self.stepNoCompute(sim, k);
         if (self.ref) {
             switch (k) {
                 0 => setEnv(sim, false, true, thick),
@@ -162,38 +158,6 @@ pub const Check = struct {
         if (self.sun_rot == null) self.sun_rot = t.rot;
         const rot = self.sun_rot.?;
         t.rot = if (turned) m3.Quat.axisAngle(Vec3.up, noise_yaw).mul(rot) else rot;
-    }
-
-    /// The plan on a device without compute shaders: the stage is on in the graph and does nothing.
-    fn stepNoCompute(self: *Check, sim: *game.Sim, k: u32) ?u8 {
-        switch (k) {
-            0 => setEnv(sim, true, true, thick),
-            8 => gfx.requestScreenshot(stage_off_png),
-            9 => setPass("volumetric_fog", false),
-            10 => setPass("volumetric_fog", true),
-            18 => gfx.requestScreenshot(on_png),
-            26 => return self.evaluateNoCompute(),
-            else => {},
-        }
-        return null;
-    }
-
-    fn evaluateNoCompute(self: *Check) u8 {
-        const ref_env = gfx.readImageFile(ref_env_png) orelse return self.unreadable();
-        defer ref_env.deinit();
-        const first = gfx.readImageFile(stage_off_png) orelse return self.unreadable();
-        defer first.deinit();
-        const again = gfx.readImageFile(on_png) orelse return self.unreadable();
-        defer again.deinit();
-        const why = gfx.volumetricFogAvailability() orelse "";
-        std.debug.print("hero3d: volfog check: no compute shaders: the stage says \"{s}\"; the picture equals the graph without the stage: {}, {}\n", .{ why, std.mem.eql(u8, first.px, ref_env.px), std.mem.eql(u8, again.px, ref_env.px) });
-        if (std.mem.indexOf(u8, why, "compute shaders") == null) self.fail("the stage does not say it needs compute shaders", .{});
-        if (gfx.volumetricFog() and std.mem.indexOf(u8, why, "compute shaders") == null) self.fail("volumetric fog reports it is on without compute shaders", .{});
-        if (gfx.setVolumetricFog(true)) |_| self.fail("volumetric fog can be switched on without compute shaders", .{}) else |_| {}
-        if (!std.mem.eql(u8, first.px, ref_env.px)) self.fail("the picture with the stage skipped differs from the graph without it ({d:.3} levels)", .{meanAbs(first, ref_env)});
-        if (!std.mem.eql(u8, again.px, ref_env.px)) self.fail("the picture differs from the graph without the stage after switching the stage ({d:.3} levels)", .{meanAbs(again, ref_env)});
-        if (!self.failed) std.debug.print("hero3d: volfog check ok (distance fog fallback)\n", .{});
-        return if (self.failed) 1 else 0;
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {

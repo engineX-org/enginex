@@ -14,7 +14,7 @@
 //! The result is the stage's colour target, which the tonemap reads. Levels that have no weight are not
 //! computed, and a scene whose `Environment` has glow off (or that has no weight at all) is copied.
 //!
-//! Everything runs in fragment shaders, so OpenGL 4.1 has it too. Memory is 2 * 8 bytes per pixel at the
+//! Everything runs in fragment shaders. Memory is 2 * 8 bytes per pixel at the
 //! first level and a third of that for the rest, about 21 bytes per pixel of the image in total.
 const std = @import("std");
 const sokol = @import("sokol");
