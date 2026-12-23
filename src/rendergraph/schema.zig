@@ -216,8 +216,6 @@ pub const Scene3DPass = struct {
     reads: []const []const u8 = &.{},
     /// Material (`layout = .static_mesh`) for meshes without a material of their own.
     material: []const u8 = "",
-    /// Material (`layout = .skinned_mesh`) for skinned meshes without one.
-    skinned_material: []const u8 = "",
 };
 
 pub const Kind = union(enum) {

@@ -138,19 +138,17 @@ pub fn compileFile(gpa: std.mem.Allocator, backend: sg.Backend, glsl_path: []con
     reflect.parseWith(&refl, glsl_path, included, src, diag) catch return error.InvalidShader;
 
     const base = std.fs.path.stem(glsl_path);
-    const defines: []const u8 = if (build_options.skin_texture) " --defines=SKIN_TEXTURE" else "";
     var mb: [1100]u8 = undefined;
     fileio.makeParentDirs(std.fmt.bufPrint(&mb, "{s}/x", .{out_dir}) catch return error.OutOfMemory);
     var cb: [2048]u8 = undefined;
     const log_path = std.fmt.bufPrint(&cb, "{s}/{s}.log", .{ out_dir, base }) catch return error.OutOfMemory;
-    const cmd = try std.fmt.allocPrintSentinel(gpa, "{s}\"{s}\" -i \"{s}\" -o \"{s}/{s}\" -l {s} -f bare_yaml --errfmt=gcc --no-log-cmdline{s} > \"{s}\" 2>&1{s}", .{
+    const cmd = try std.fmt.allocPrintSentinel(gpa, "{s}\"{s}\" -i \"{s}\" -o \"{s}/{s}\" -l {s} -f bare_yaml --errfmt=gcc --no-log-cmdline > \"{s}\" 2>&1{s}", .{
         if (builtin.os.tag == .windows) "\"" else "",
         tool,
         glsl_path,
         out_dir,
         base,
         slang,
-        defines,
         log_path,
         if (builtin.os.tag == .windows) "\"" else "",
     }, 0);

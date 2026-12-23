@@ -9,6 +9,7 @@
 //!   zig build hero3d -- --run-frames=120                 (window, real time, with the loading frame: quits after 120 frames)
 //!   zig build hero3d -- --distance-check                (window: a fade over a draw distance and a shadow distance has no pop)
 //!   zig build hero3d -- --distance-field=60 --draw-distance=80 --draw-fade=10 --shadow-distance=40   (a field of props to time it)
+//!   zig build -Doptimize=ReleaseFast hero3d -- --skin-crowd=200 --distance=30 --bench=out.json --frames=300 --no-vsync   (200 animated characters with shadows, for the GPU time of skinning)
 //!   zig build hero3d -- --lod-check                     (window: a camera backing away from a prop crosses its levels of detail with no pop)
 //!   zig build hero3d -- --lod --distance-field=60 [--lod-bias=<f>] [--lod-threshold=<px>]   (levels on, the field of props; prints triangle counts)
 //!   zig build hero3d -- --morph-check                       (window: morph targets at weights 0, 0.5 and 1, weights animated by hand and by a clip)
@@ -138,6 +139,7 @@ const streaming_check = @import("streaming_check.zig");
 const shadow_check = @import("shadow_check.zig");
 const debugdraw_check = @import("debugdraw_check.zig");
 const distance_check = @import("distance_check.zig");
+const skin_bench = @import("skin_bench.zig");
 const lod_check = @import("lod_check.zig");
 const skin256_check = @import("skin256_check.zig");
 const influence8_check = @import("influence8_check.zig");
@@ -275,6 +277,7 @@ var lod_demo = false;
 /// `--distance-field=<n>`: a field of props with draw and shadow distances (see `distance_check.Field`).
 var distance_field: ?distance_check.Field = null;
 var occlusion_checker: ?occlusion_check.Check = null;
+var skin_crowd: u32 = 0;
 /// `--occlusion-wall=<n>`: a wall in front of an n x n field of props (see `occlusion_check.spawnWall`).
 var occlusion_wall: u32 = 0;
 var self_failed = false;
@@ -417,6 +420,9 @@ fn renderGame(alpha: f32) void {
         prof.counter("r3d.faded", s.faded);
         prof.counter("r3d.triangles", s.triangles);
         prof.counter("r3d.shadow_triangles", s.shadow_triangles);
+        prof.counter("r3d.skin_meshes", s.skin_meshes);
+        prof.counter("r3d.skin_vertices", s.skin_vertices);
+        prof.counter("r3d.skin_shared", s.skin_shared);
         prof.counter("r3d.occlusion_culled", s.occlusion_culled);
         prof.counter("r3d.occluder_triangles", s.occluder_triangles);
     }
@@ -646,6 +652,7 @@ fn applyEffectFlags() void {
     if (decals_demo and decal_checker == null) decalsDemo();
     if (sdfgi_demo and sdfgi_checker == null) sdfgiDemo();
     if (distance_field) |f| distance_check.spawnField(&sim.world, f);
+    if (skin_crowd > 0) skin_bench.spawnCrowd(&sim.world, skin_crowd);
     if (occlusion_wall > 0) occlusion_check.spawnWall(&sim.world, occlusion_wall);
     if (particles_graph and particles_checker == null and trails_checker == null) particlesAntialiasing();
     if (particles_demo and particles_checker == null) particlesDemo();
@@ -1446,6 +1453,7 @@ const Game = struct {
         no_smaa: bool = false,
 
         distance_field: u32 = 0,
+        skin_crowd: u32 = 0,
         draw_distance: ?f32 = null,
         draw_fade: ?f32 = null,
         shadow_distance: ?f32 = null,
@@ -1712,6 +1720,7 @@ const Game = struct {
             .fade = f.draw_fade orelse 0,
             .shadow = f.shadow_distance orelse 0,
         };
+        skin_crowd = f.skin_crowd;
         run_frames = @intCast(f.run_frames);
         if (f.aa_check) {
             needWindow(headless, "aa-check");

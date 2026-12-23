@@ -353,7 +353,7 @@ fn shdcSubPath(b: *Build) []const u8 {
     return b.fmt("bin/{s}/sokol-shdc{s}", .{ dir, if (h.os.tag == .windows) ".exe" else "" });
 }
 
-const Shader = struct { name: []const u8, three_d: bool = false, compute: bool = false, skin: bool = false, fog: bool = false };
+const Shader = struct { name: []const u8, three_d: bool = false, compute: bool = false, fog: bool = false };
 
 const shaders = [_]Shader{
     .{ .name = "sprite" },
@@ -366,14 +366,14 @@ const shaders = [_]Shader{
     .{ .name = "fxaa" },
     .{ .name = "debugview" },
     .{ .name = "debugline" },
-    .{ .name = "depth", .three_d = true, .skin = true },
-    .{ .name = "pbr", .three_d = true, .skin = true, .fog = true },
+    .{ .name = "depth", .three_d = true },
+    .{ .name = "pbr", .three_d = true, .fog = true },
     .{ .name = "tonemap", .three_d = true },
     .{ .name = "ssao", .three_d = true },
     .{ .name = "taa", .three_d = true },
     .{ .name = "resample", .three_d = true },
-    .{ .name = "velocity", .three_d = true, .skin = true },
-    .{ .name = "ssr", .three_d = true, .skin = true, .fog = true },
+    .{ .name = "velocity", .three_d = true },
+    .{ .name = "ssr", .three_d = true, .fog = true },
     .{ .name = "ssil", .three_d = true },
     .{ .name = "glow", .three_d = true },
     .{ .name = "dof", .three_d = true },
@@ -382,6 +382,7 @@ const shaders = [_]Shader{
     .{ .name = "envfilter", .three_d = true },
     .{ .name = "cluster", .three_d = true, .compute = true },
     .{ .name = "morph", .three_d = true, .compute = true },
+    .{ .name = "skin", .three_d = true, .compute = true },
     .{ .name = "volfog", .three_d = true, .compute = true },
     .{ .name = "sdfgi", .three_d = true, .compute = true },
     .{ .name = "particles", .three_d = true },
@@ -398,10 +399,9 @@ fn shdcDependency(sh: *Flags, sokol_dep: *Build.Dependency) *Build.Dependency {
     };
 }
 
-fn shaderOutput(eb: *Build, sh: *Flags, sokol_dep: *Build.Dependency, sh_def: Shader, skin_texture: bool) Build.LazyPath {
-    const key = if (sh_def.skin and skin_texture) eb.fmt("{s}:texture", .{sh_def.name}) else sh_def.name;
+fn shaderOutput(eb: *Build, sh: *Flags, sokol_dep: *Build.Dependency, sh_def: Shader) Build.LazyPath {
+    const key = sh_def.name;
     if (sh.shader_out.get(key)) |p| return p;
-    const defines: ?[][]const u8 = if (sh_def.skin and skin_texture) eb.allocator.dupe([]const u8, &.{"SKIN_TEXTURE"}) catch @panic("oom") else null;
     const shdc_dep = shdcDependency(sh, sokol_dep);
     // The 3D shaders target the desktop backends. A compute shader needs GL 4.3 (glsl430).
     // Every shader also gets SPIR-V for the opt-in Vulkan backend.
@@ -411,12 +411,8 @@ fn shaderOutput(eb: *Build, sh: *Flags, sokol_dep: *Build.Dependency, sh_def: Sh
         .{ .glsl410 = true, .metal_macos = true, .hlsl5 = true, .spirv_vk = true }
     else
         .{ .glsl410 = true, .glsl300es = true, .metal_macos = true, .hlsl5 = true, .wgsl = true, .spirv_vk = true };
-    var includes_buf: [2][]const u8 = undefined;
+    var includes_buf: [1][]const u8 = undefined;
     var n_includes: usize = 0;
-    if (sh_def.skin) {
-        includes_buf[n_includes] = "src/shaders/skin_palette.glsl";
-        n_includes += 1;
-    }
     if (sh_def.fog) {
         includes_buf[n_includes] = "src/shaders/fog_amount.glsl";
         n_includes += 1;
@@ -426,7 +422,6 @@ fn shaderOutput(eb: *Build, sh: *Flags, sokol_dep: *Build.Dependency, sh_def: Sh
         .input = eb.fmt("src/shaders/{s}.glsl", .{sh_def.name}),
         .output = eb.fmt("{s}.glsl.zig", .{sh_def.name}),
         .slang = slang,
-        .defines = defines,
         .reflection = true,
     }, includes) catch |err| std.debug.panic("sokol-shdc: {s}", .{@errorName(err)});
     sh.shader_out.put(eb.allocator, key, out) catch @panic("oom");
@@ -480,8 +475,6 @@ fn createEngineModule(b: *Build, eb: *Build, sh: *Flags, c: Config) *Build.Modul
     const shdc_dep = shdcDependency(sh, dep_sokol);
 
     const options = b.addOptions();
-    const skin_texture = tos == .linux and !c.vulkan;
-    options.addOption(bool, "skin_texture", skin_texture);
     options.addOption(bool, "vulkan", c.vulkan);
     options.addOption(bool, "vk_native", vk_native);
     options.addOption(bool, "profile", c.profiler);
@@ -524,7 +517,7 @@ fn createEngineModule(b: *Build, eb: *Build, sh: *Flags, c: Config) *Build.Modul
     for (shaders) |s| {
         if (s.three_d and !has3d) continue;
         const sm = b.createModule(.{
-            .root_source_file = shaderOutput(eb, sh, dep_sokol, s, skin_texture),
+            .root_source_file = shaderOutput(eb, sh, dep_sokol, s),
             .imports = &.{.{ .name = "sokol", .module = sokol_mod }},
         });
         mod.addImport(b.fmt("shd_{s}", .{s.name}), sm);

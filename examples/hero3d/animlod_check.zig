@@ -461,6 +461,8 @@ fn shareMore(gpa: std.mem.Allocator, f: *Failure) !void {
     var hashes: [2][90]u64 = undefined;
     var shared_after: u32 = 0;
     var shared_mid: u32 = 0;
+    var skin_shared: [2]u32 = .{ 0, 0 };
+    var skin_meshes: [2]u32 = .{ 0, 0 };
     for ([_]bool{ false, true }, 0..) |share, k| {
         lodm.defaults = only(.{ .share_poses = share });
         defer lodm.defaults = lodm.off;
@@ -484,9 +486,13 @@ fn shareMore(gpa: std.mem.Allocator, f: *Failure) !void {
             if (share and t == 20) shared_mid = lodm.stats.shared;
             if (share and t == 85) shared_after = lodm.stats.shared;
         }
+        r3d.render.beginFrame(&sim.world, view, 1);
+        skin_shared[k] = r3d.render.stats.skin_shared;
+        skin_meshes[k] = r3d.render.stats.skin_meshes;
     }
     failf(f, std.mem.eql(u64, &hashes[0], &hashes[1]), "shared plain animators in a crossfade differ from the unshared ones", .{});
     failf(f, shared_after >= 36, "{d} of 40 plain animators shared after the crossfade ended", .{shared_after});
+    for (skin_shared, skin_meshes, 0..) |sh, n, k| failf(f, n >= 1 and n <= 8 and sh >= 10 * n, "{d} skinned outputs shared and {d} made for a crowd of plain animators in one pose (poses shared by the animation level of detail: {})", .{ sh, n, k == 1 });
     failf(f, shared_mid >= 36, "{d} of 40 plain animators shared in the middle of a crossfade", .{shared_mid});
 }
 

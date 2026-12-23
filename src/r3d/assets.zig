@@ -83,6 +83,13 @@ pub const MeshGpu = struct {
     ib: sg.Buffer = .{},
     prims: []Prim = &.{},
     morph: ?MorphGpu = null,
+    skin: ?SkinGpu = null,
+};
+
+pub const SkinGpu = struct {
+    vb_view: sg.View,
+    inf_view: sg.View,
+    inf1_view: sg.View,
 };
 
 pub const MorphGpu = struct {
@@ -244,6 +251,11 @@ fn freeAsset(a: *Asset) void {
                 sg.destroyBuffer(mg.offsets);
                 sg.destroyBuffer(mg.entries);
             }
+            if (m.skin) |sk| {
+                sg.destroyView(sk.vb_view);
+                sg.destroyView(sk.inf_view);
+                if (sk.inf1_view.id != sk.inf_view.id) sg.destroyView(sk.inf1_view);
+            }
             if (m.vb.id != 0) sg.destroyBuffer(m.vb);
             if (m.skin_vb.id != 0) sg.destroyBuffer(m.skin_vb);
             if (m.skin_vb1.id != 0) sg.destroyBuffer(m.skin_vb1);
@@ -314,7 +326,7 @@ fn uploadModel(a: *Asset) LoadError!void {
     defaults();
     for (a.model.meshes, a.meshes) |mesh, *g| {
         const morphs = mesh.morph != null;
-        g.vb = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .storage_buffer = morphs }, .data = .{ .ptr = mesh.vertices.ptr, .size = mesh.vertices.len * @sizeOf(Vertex) } });
+        g.vb = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .storage_buffer = morphs or mesh.skinned() }, .data = .{ .ptr = mesh.vertices.ptr, .size = mesh.vertices.len * @sizeOf(Vertex) } });
         if (morphs) {
             const m = mesh.morph.?;
             const none = [_]model_mod.MorphEntry{.{ .dpos = .{ 0, 0, 0 }, .target = 0, .dnor = .{ 0, 0, 0 } }};
@@ -329,8 +341,16 @@ fn uploadModel(a: *Asset) LoadError!void {
                 .entries_view = sg.makeView(.{ .storage_buffer = .{ .buffer = ent } }),
             };
         }
-        if (mesh.skinned()) g.skin_vb = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true }, .data = .{ .ptr = mesh.skin_vertices.ptr, .size = mesh.skin_vertices.len * @sizeOf(SkinVertex) } });
-        if (mesh.influences() == 8) g.skin_vb1 = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true }, .data = .{ .ptr = mesh.skin_vertices1.ptr, .size = mesh.skin_vertices1.len * @sizeOf(SkinVertex) } });
+        if (mesh.skinned()) {
+            g.skin_vb = sg.makeBuffer(.{ .usage = .{ .storage_buffer = true }, .data = .{ .ptr = mesh.skin_vertices.ptr, .size = mesh.skin_vertices.len * @sizeOf(SkinVertex) } });
+            if (mesh.influences() == 8) g.skin_vb1 = sg.makeBuffer(.{ .usage = .{ .storage_buffer = true }, .data = .{ .ptr = mesh.skin_vertices1.ptr, .size = mesh.skin_vertices1.len * @sizeOf(SkinVertex) } });
+            const inf = sg.makeView(.{ .storage_buffer = .{ .buffer = g.skin_vb } });
+            g.skin = .{
+                .vb_view = sg.makeView(.{ .storage_buffer = .{ .buffer = g.vb } }),
+                .inf_view = inf,
+                .inf1_view = if (g.skin_vb1.id != 0) sg.makeView(.{ .storage_buffer = .{ .buffer = g.skin_vb1 } }) else inf,
+            };
+        }
         g.ib = sg.makeBuffer(.{ .usage = .{ .index_buffer = true }, .data = .{ .ptr = mesh.indices.ptr, .size = mesh.indices.len * 4 } });
     }
 }

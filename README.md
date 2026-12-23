@@ -500,7 +500,7 @@ and no history is kept.
    minus the position of the same surface point
    last frame, halved, from the unjittered matrices. It covers camera motion and
    each mesh's own motion, skinned
-   meshes included (the instance's last world matrix and last bone palette).
+   meshes included (the instance's last world matrix and the positions of the skin cache of the last frame).
    `PrevTransform3D` interpolates the pose
    that is drawn, and the velocity is between two drawn frames. The sky gets the
    motion of the camera turning.
@@ -2465,7 +2465,7 @@ props, 86 point and spot lights, a sun with cascaded shadows, spot shadows and p
   under the same brain with priorities and blends as 2D.
 - Temporal antialiasing, a render scale, FSR2 upscaling and SMAA (see "Antialiasing", "Render scale", "FSR2 upscaling" and "SMAA").
 - Render graph: a `scene3d` pass kind, a `depth` image format, `.static_mesh`
-  and `.skinned_mesh` material layouts and a `cull` field.
+  material layout and a `cull` field.
 
 - Vec3 and Quat are scene field kinds: files write `.pos = .{ x, y, z }` and `.rot = .{ x, y, z, w }` (the named
   form `.{ .x = 1 }` also loads, as for `Vec2`). The inspector edits a Vec3 with three drag fields and a Quat as
@@ -2567,26 +2567,31 @@ socket. Scalar and SIMD results agree within 1e-6 for poses and 1e-5 for palette
   joint and its parent joint is kept at rest). Channels that target a node that is not a joint are dropped.
 - A skin has at most 256 joints (a vertex names its joints with one byte) and a skinned file at most 1024 nodes; a
   model over either limit fails to load with an error that names the file. The palettes of a frame reach the GPU as
-  one list of 3x4 matrices, three vec4 to a joint, that the vertex shaders index. A draw sends two integers, where its
-  palette starts now and where it started a frame ago, and no matrices, so a skinned draw costs the same at 8 joints and
-  at 256. On Metal, Vulkan and D3D11 the list is a storage buffer. The vertex shaders of the OpenGL backend are GLSL 4.10,
-  which has no storage buffers, so it reads the same list from an RGBA32F texture, 1024 joints to a line and three texels to a joint,
-  with `texelFetch`: no backend is capped. sokol-shdc compiles one source for all backends, so the palette block
-  (`src/shaders/skin_palette.glsl`, which the four skinning shaders `@include`) is built with `SKIN_TEXTURE` for OpenGL
-  and without it for the others (`build_game.zig`, which also makes the block an input of the shdc runs, so editing it
-  rebuilds them). The editor's shader hot reload passes the same define. Matrices stay
+  one list of 3x4 matrices, three vec4 to a joint, in a storage buffer that the skin cache's compute shader indexes
+  (`src/shaders/skin.glsl`), so no backend is capped at a number of joints. Matrices stay
   3x4 float32, 48 bytes a joint. Half floats would halve that, and on hero and wolf they move a vertex by up to 0.5 mm,
   which the rendered goldens would see. `--skin256-check` (build step `test-hero3d-skin256`) draws a ribbon on a chain
   of 256 joints (`tools/make_chain.py` makes the model) and finds every ring where the palette puts it, then finds that a
   palette cut at 64 joints would put the rings of the joints above somewhere else.
+- The skin cache skins a mesh once a frame, not once in every pass. After the palettes are uploaded and the morph blend
+  has run, the compute shader `skin.glsl` writes every skinned mesh the frame draws into a per-view buffer: position,
+  normal and tangent in the mesh's space, 40 bytes a vertex. The texture coordinates stay in the mesh's own vertex buffer,
+  which the draws bind as a second stream. When the render graph has a `velocity` stage, a second buffer holds the position
+  of the vertex in the frame before, 12 bytes, from last frame's palette and morph blend; without that stage nothing is
+  allocated or written for it. The depth prepass, the shadow maps, the colour passes, the velocity pass and the SSR pass
+  draw skinned meshes from these buffers as plain vertex buffers, with the shaders of static meshes and the entity's matrix.
+  A skinned mesh draws with the `.static_mesh` layout, so a custom material has no skinned variant. A morphed and skinned mesh is blended first and skinned from the morph buffer. Entities with the same mesh and the
+  same palette, this frame and the frame before, share one skinned output. That covers poses the animation level of detail
+  shares and paused clones. The cache holds 40 bytes for each distinct skinned vertex a frame draws, in each view, and 52
+  with a velocity stage. Hero has 17,884 vertices, so 200 characters in 200 poses take 143 MB, or 186 MB with velocity.
+  `render.stats.skin_vertices` counts the vertices. There is no budget and no second path. One dispatch skins the draws of a
+  mesh, up to 128 poses. `--skin-crowd=<n>` of hero3d spawns n animated characters with shadows for `--bench`.
 - A vertex has up to 8 joint influences. The loader reads `JOINTS_0`/`WEIGHTS_0` and, when present, `JOINTS_1`/`WEIGHTS_1`,
   and rescales the weights of all of them to sum to 255. A file with more sets keeps the 8 largest weights of each vertex and
-  prints one message for the file. A mesh with 4 influences keeps its 8-byte vertex stream and its shaders. A mesh with 8
-  has a second 8-byte stream (`Mesh.skin_vertices1`), and the depth, shadow, colour, velocity and SSR passes draw it with
-  `*_skinned8` programs that blend 8 rows; the choice is per mesh, so a scene of hero and wolf pays nothing. Both layouts, a
-  second stream and one 16-byte stream, ran the same on a Mac (24 x 60000 vertices, 8 influences: 7.2 to 7.9 ms of GPU
-  time for the second stream and 7.3 to 8.1 ms for one stream, against 7.0 ms with 4 influences), and the second stream
-  leaves the 4-influence streams as they are. A custom material on a skinned mesh reads the first 4 influences.
+  prints one message for the file. A mesh with 4 influences keeps its 8-byte vertex stream. A mesh with 8
+  has a second 8-byte stream (`Mesh.skin_vertices1`), which the skin cache's compute shader blends too; the choice is per
+  mesh, so a scene of hero and wolf pays nothing. Every pass draws the cache's vertices, so a custom material on a
+  skinned mesh sees all 8 influences.
   `--influence8-check` (build step `test-hero3d-influence8`) draws a ribbon on 8 joints (`tools/make_influence8.py`) and
   finds every ring where the CPU palette with all 8 weights puts it; `--influence8-mutation=four` draws the first 4 and
   fails it.
