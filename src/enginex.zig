@@ -50,6 +50,7 @@ test {
         if (comptime profile.has3d or !needs3d) _ = &@field(@This(), decl);
     }
     _ = @import("loop.zig");
+    _ = @import("runner_tests.zig");
     _ = @import("det/tests.zig");
     _ = @import("det/statehash.zig");
     _ = @import("anim/tests.zig");

@@ -276,7 +276,6 @@ fn bench(count: u32, threads: ?u32, range: f32) !void {
 const Game = struct {
     pub const Flags = struct {
         count: u32 = 32,
-        workers: ?u32 = null,
         debug_draw: bool = false,
         shot: ?[:0]const u8 = null,
         shot_frame: u32 = 120,
@@ -287,9 +286,9 @@ const Game = struct {
         range: f32 = 100,
     };
 
-    pub fn tool(_: *e.app.Ctx, flags: Flags) ?u8 {
+    pub fn tool(ctx: *e.app.Ctx, flags: Flags) ?u8 {
         const n = flags.bench_agents orelse return null;
-        bench(n, flags.workers, flags.range) catch |err| {
+        bench(n, ctx.flags.workers, flags.range) catch |err| {
             std.debug.print("steering2d: bench failed: {s}\n", .{@errorName(err)});
             return 1;
         };
@@ -304,7 +303,7 @@ const Game = struct {
     pub fn init(_: *Game, ctx: *e.app.Ctx, flags: Flags) !void {
         checking = flags.check;
         per_group = std.math.clamp(flags.count, 4, 120) & ~@as(u32, 1);
-        threads_arg = flags.workers;
+        threads_arg = ctx.flags.workers;
         shot_path = flags.shot;
         shot_frame = flags.shot_frame;
         debug_arg = flags.debug_draw;

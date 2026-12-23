@@ -648,10 +648,11 @@ pub fn build(b: *std.Build) !void {
         .{ .door = "cycle", .state = "0xfffee207a15826a5" },
     };
     for (nav2d_runs) |run| {
-        for ([_][]const u8{ "--workers=0", "--workers=4" }) |workers| {
+        for ([_]u32{ 0, 4 }) |workers| {
             const r = b.addRunArtifact(nav2d_demo.exe);
             r.setCwd(b.path("."));
-            r.addArgs(&.{ "--headless", "--check", b.fmt("--door={s}", .{run.door}), workers, b.fmt("--expect-state={s}", .{run.state}) });
+            r.addArgs(&.{ "--headless", "--check", b.fmt("--door={s}", .{run.door}), b.fmt("--workers={d}", .{workers}), b.fmt("--expect-state={s}", .{run.state}) });
+            r.expectStdErrMatch(b.fmt("ecs: {d} worker threads (--workers)", .{workers}));
             r.expectExitCode(0);
             r.has_side_effects = true;
             if (nav2d_prev) |prev| r.step.dependOn(prev);

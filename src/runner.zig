@@ -7,7 +7,7 @@
 //!     pub const components = .{ Mover, Enemy };            // the game's own components; the engine's are
 //!                                                          // `scene.builtin_components`, listing one is a compile error
 //!     pub const Flags = struct { demo: bool = false };     // the game's own flags: `--demo`, `--shot-tick=3`
-//!     pub fn install(ctx: *Ctx) void                       // tier 1: world made, scene not loaded yet
+//!     pub fn install(ctx: *Ctx[, flags: Flags]) void       // tier 1: world made, scene not loaded yet
 //!     pub fn init(g: *G, ctx: *Ctx[, flags: Flags]) !void  // `g` is undefined; the scene is loaded
 //!     pub fn sceneLoaded(g: *G, ctx: *Ctx) void            // after the first load and every editor reload
 //!     pub fn tick(g: *G, ctx: *Ctx, dt: f32) void          // fixed tick; the world updates after it
@@ -50,6 +50,10 @@ pub const StdFlags = struct {
     /// Quit after this many ticks; with `--bench` the number of measured frames.
     frames: ?u32 = null,
     lockstep: bool = false,
+    /// Worker threads of the world: 0 runs everything on the calling thread. Absent: `Options.workers`.
+    /// A tier 1 game gets it in its world and prints `ecs: N worker threads (--workers)` at start; a tier 2
+    /// game reads it from `ctx.flags` when it makes its world.
+    workers: ?u32 = null,
     offscreen: bool = false,
     editor: bool = false,
     graph: ?[:0]const u8 = null,
@@ -100,7 +104,7 @@ pub const Options = struct {
     loading_frame: bool = false,
     width: i32 = 1600,
     height: i32 = 900,
-    /// Worker threads of the world. null: the engine default.
+    /// Worker threads of the world when `--workers` is absent. null: the engine default.
     workers: ?u32 = null,
     /// `.game`: the game's `tick` calls `world.update` itself.
     world_update: enum { after_tick, game } = .after_tick,
@@ -122,6 +126,13 @@ pub const Ctx = struct {
     lockstep: bool,
     flags: StdFlags,
     args: []const [:0]const u8,
+    reload_requested: bool = false,
+
+    /// Tier 1: after this tick the runner makes the world again and loads the scene again, as an editor
+    /// reload does. Entity handles do not survive; `sceneLoaded` runs after.
+    pub fn reloadScene(ctx: *Ctx) void {
+        ctx.reload_requested = true;
+    }
 
     pub fn quit(_: *Ctx, code: u8) void {
         app.requestQuit(code);
@@ -372,13 +383,13 @@ fn Runner(comptime G: type) type {
 
         fn buildScene(r: *R, text: ?[:0]const u8) !void {
             r.teardownScene();
-            r.world = try ecs.World.init(r.gpa, .{ .threads = r.opts.workers });
+            r.world = try ecs.World.init(r.gpa, .{ .threads = r.ctx.flags.workers orelse r.opts.workers });
             errdefer r.world.deinit();
             r.prefabs = scene.Prefabs.init(r.gpa, &r.registry, r.ctx.source);
             errdefer r.prefabs.deinit();
             r.diag.reset();
             audio.install(&r.world);
-            if (@hasDecl(G, "install")) tryCall(G.install, .{&r.ctx}) catch |err| {
+            if (@hasDecl(G, "install")) tryCall(G.install, if (@typeInfo(@TypeOf(G.install)).@"fn".param_types.len == 2) .{ &r.ctx, r.game_flags } else .{&r.ctx}) catch |err| {
                 r.diag.print("{s}: install failed: {s}", .{ r.opts.name, @errorName(err) });
                 return err;
             };
@@ -403,7 +414,10 @@ fn Runner(comptime G: type) type {
         }
 
         fn start(r: *R) !void {
-            if (r.hasScene()) r.buildScene(null) catch r.fail();
+            if (r.hasScene()) {
+                r.buildScene(null) catch r.fail();
+                if (r.ctx.flags.workers != null) std.debug.print("ecs: {d} worker threads (--workers)\n", .{r.world.workerCount()});
+            }
             if (@hasDecl(G, "init")) {
                 r.game = undefined;
                 if (@hasDecl(G, "Flags")) try G.init(&r.game, &r.ctx, r.game_flags) else try G.init(&r.game, &r.ctx);
@@ -509,6 +523,13 @@ fn Runner(comptime G: type) type {
             r.ticks += 1;
             if (@hasDecl(G, "tick")) G.tick(&r.game, &r.ctx, dt);
             if (r.hasScene() and r.opts.world_update == .after_tick) r.world.updateScaled(dt, real_dt);
+            if (r.ctx.reload_requested) {
+                r.ctx.reload_requested = false;
+                if (r.hasScene()) {
+                    r.buildScene(r.cur_text) catch r.fail();
+                    r.sceneLoaded();
+                }
+            }
             if (r.max_ticks) |n| if (r.ticks >= n) app.requestQuit(0);
         }
 

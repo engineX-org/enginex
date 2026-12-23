@@ -161,6 +161,20 @@ test "audio: a scene with AudioSource plays it, the game controls it, and removi
     try std.testing.expectEqual(@as(usize, 0), audio.activeVoices());
 }
 
+test "audio: ctx.reloadScene stops the voices of the old world and the new world plays its own" {
+    const s = Silent.begin();
+    defer s.end();
+    var h = try sceneGame();
+    defer h.deinit();
+    h.tick(1);
+    try std.testing.expectEqual(@as(usize, 2), audio.activeVoices());
+    h.ctx.reloadScene();
+    h.tick(1);
+    try std.testing.expectEqual(@as(usize, 0), audio.activeVoices());
+    h.tick(1);
+    try std.testing.expectEqual(@as(usize, 2), audio.activeVoices());
+}
+
 test "audio: AudioSource is saved with the scene and the voice state is not" {
     const s = Silent.begin();
     defer s.end();

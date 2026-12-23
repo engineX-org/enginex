@@ -35,10 +35,9 @@ const Look = level.Look;
 
 const DoorMode = enum { open, closed, cycle };
 
-var world: ecs.World = undefined;
+var world: *ecs.World = undefined;
 var cam: ecs.Entity = undefined;
 var map: e.input.ActionMap(Act) = .{};
-var loaded: level.Loaded = undefined;
 var scene_source: e.scene.Source = undefined;
 var in_editor = false;
 var level_w: f32 = 0;
@@ -48,9 +47,8 @@ var target_pos: Vec2 = .{};
 var editor_nav: editor_check.Check = .{};
 var door_entity: ?ecs.Entity = null;
 var door_mode: DoorMode = .open;
-var threads_arg: ?u32 = null;
+var close_door_on_load = false;
 var overlay = false;
-var debug_arg = false;
 var checking = false;
 var ticks: u32 = 0;
 var frames: u32 = 0;
@@ -62,24 +60,12 @@ var shot_path: ?[:0]const u8 = null;
 var shot_frame: u32 = 8;
 var expect_state: ?u64 = null;
 
-fn build(scene_text: ?[:0]const u8) !void {
-    const gpa = e.fileio.alloc;
-    world = try ecs.World.init(gpa, .{ .threads = threads_arg });
-    errdefer world.deinit();
-    physics2d.install(&world, .{ .layers = level.L.Matrix.none(), .gravity = Vec2{} });
-    camera2d.install(&world, .{});
-    cam = world.spawn(.{ Transform2D{}, camera2d.Camera2D{} });
-    nav2d.install(&world, .{ .debug_draw = debug_arg });
-    nav2d.bakeFrom(&world, level.Layer);
-    steering.install(&world, .{ .seed = 1 });
-    try loaded.init(&world, scene_source, scene_text);
-    errdefer loaded.deinit();
-
-    var bounds = try level.fromWorld(&world, gpa);
+fn levelReady() void {
+    var bounds = level.fromWorld(world, e.fileio.alloc) catch @panic("oom");
     level_w = bounds.width;
     level_h = bounds.height;
-    bounds.deinit(gpa);
-    radius = if (nav2d.firstNavMesh(&world)) |n| n.agent_radius else 0;
+    bounds.deinit(e.fileio.alloc);
+    radius = if (nav2d.firstNavMesh(world)) |n| n.agent_radius else 0;
     var it = world.query(.{ Transform2D, Look }).chunks();
     while (it.next()) |ch| {
         for (ch.slice(Transform2D), ch.slice(Look)) |t, l| {
@@ -91,35 +77,29 @@ fn build(scene_text: ?[:0]const u8) !void {
         for (ch.slice(NavAgent2D)) |*a| a.active = true;
     }
     door_entity = null;
-}
-
-fn teardown() void {
-    loaded.deinit();
-    world.deinit();
+    if (close_door_on_load and !in_editor) toggleDoor();
 }
 
 fn levelChanged() void {
-    nav2d.rebake(&world) catch |err| std.debug.print("nav2d: cannot bake the level again: {s}\n", .{@errorName(err)});
+    nav2d.rebake(world) catch |err| std.debug.print("nav2d: cannot bake the level again: {s}\n", .{@errorName(err)});
 }
 
-fn restart() void {
-    const closed = door_entity != null;
-    teardown();
-    build(null) catch @panic("nav2d: the scene does not load any more");
-    if (closed) toggleDoor();
+fn restart(ctx: *e.app.Ctx) void {
+    close_door_on_load = door_entity != null;
+    ctx.reloadScene();
 }
 
 fn toggleDoor() void {
     if (door_entity) |d| {
         world.destroy(d);
         door_entity = null;
-    } else door_entity = level.spawnObstacle(&world, level.door);
+    } else door_entity = level.spawnObstacle(world, level.door);
     levelChanged();
 }
 
 fn drawOverlay() void {
-    const d = e.debug.of(&world);
-    if (overlay) _ = nav2d.drawMesh(&world, d, .{ .color = m.Color.hex("2f6f9f") });
+    const d = e.debug.of(world);
+    if (overlay) _ = nav2d.drawMesh(world, d, .{ .color = m.Color.hex("2f6f9f") });
     var it = world.query(.{ Transform2D, NavAgent2D, Look }).chunks();
     var pts: [nav2d.Path.max_corners + 1]Vec2 = undefined;
     while (it.next()) |ch| {
@@ -141,7 +121,7 @@ fn drawOverlay() void {
 }
 
 fn obstaclesNow(out: *std.ArrayList(nav2d.Obstacle)) void {
-    nav2d.geometry.collectStatic(&world, level.Layer, e.fileio.alloc, out) catch @panic("oom");
+    nav2d.geometry.collectStatic(world, level.Layer, e.fileio.alloc, out) catch @panic("oom");
 }
 
 fn pathClearance(obstacles: []const nav2d.Obstacle, p: *const nav2d.Path) f32 {
@@ -159,11 +139,11 @@ fn pathClearance(obstacles: []const nav2d.Obstacle, p: *const nav2d.Path) f32 {
     return worst;
 }
 
-fn tickWorld(dt: f32) void {
+fn tickWorld(ctx: *e.app.Ctx, dt: f32) void {
     map.update();
     if (map.justPressed(.quit)) e.app.requestQuit(0);
     if (map.justPressed(.door)) toggleDoor();
-    if (map.justPressed(.restart) and !in_editor) restart();
+    if (map.justPressed(.restart) and !in_editor) restart(ctx);
     if (door_mode == .cycle and (ticks == 120 or ticks == 600)) toggleDoor();
     world.update(dt);
     ticks += 1;
@@ -207,7 +187,7 @@ fn finishCheck() void {
     const state = hash.final();
     const clear = min_clearance >= radius - 0.1;
     const ok = arrived == total and clear and (expect_state == null or expect_state.? == state);
-    std.debug.print("nav2d: door={s} ticks={d} arrived={d}/{d} path_clearance={d:.2} (radius {d:.0}) rebakes={d} state=0x{x:0>16} {s}\n", .{ @tagName(door_mode), ticks, arrived, total, min_clearance, radius, nav2d.rebakeCount(&world), state, if (ok) "ok" else "FAILED" });
+    std.debug.print("nav2d: door={s} ticks={d} arrived={d}/{d} path_clearance={d:.2} (radius {d:.0}) rebakes={d} state=0x{x:0>16} {s}\n", .{ @tagName(door_mode), ticks, arrived, total, min_clearance, radius, nav2d.rebakeCount(world), state, if (ok) "ok" else "FAILED" });
     e.app.requestQuit(if (ok) 0 else 1);
 }
 
@@ -248,7 +228,7 @@ fn renderWorld() void {
     if (c2.zoom != zoom) {
         c2.zoom = zoom;
         world.get(Transform2D, cam).?.pos = .{ .x = level_w * 0.5, .y = level_h * 0.5 };
-        camera2d.snap(&world);
+        camera2d.snap(world);
     }
 
     const cv = gfx.layer("world");
@@ -280,7 +260,6 @@ const Game = struct {
         debug_draw: bool = false,
         check: bool = false,
         door: DoorMode = .open,
-        workers: ?u32 = null,
         shot: ?[:0]const u8 = null,
         shot_frame: u32 = 8,
         expect_state: ?[:0]const u8 = null,
@@ -327,14 +306,30 @@ const Game = struct {
         cfg.lockstep = cfg.lockstep or flags.check;
     }
 
+    pub const components = level.scene_types;
+
+    pub fn install(ctx: *e.app.Ctx, flags: Flags) void {
+        const w = ctx.world;
+        physics2d.install(w, .{ .layers = level.L.Matrix.none(), .gravity = Vec2{} });
+        camera2d.install(w, .{});
+        cam = w.spawn(.{ Transform2D{}, camera2d.Camera2D{} });
+        nav2d.install(w, .{ .debug_draw = flags.debug_draw });
+        nav2d.bakeFrom(w, level.Layer);
+        steering.install(w, .{ .seed = 1 });
+    }
+
+    pub fn sceneLoaded(_: *Game, _: *e.app.Ctx) void {
+        levelReady();
+    }
+
     pub fn init(_: *Game, ctx: *e.app.Ctx, flags: Flags) !void {
+        world = ctx.world;
         scene_source = ctx.source;
         in_editor = ctx.mode == .editor;
         checking = flags.check;
         overlay = flags.overlay;
-        debug_arg = flags.debug_draw;
         door_mode = flags.door;
-        threads_arg = flags.workers;
+        close_door_on_load = flags.door == .closed;
         shot_path = flags.shot;
         shot_frame = flags.shot_frame;
         if (flags.expect_state) |v| {
@@ -343,19 +338,13 @@ const Game = struct {
                 std.process.exit(2);
             };
         }
-        try build(null);
-        if (door_mode == .closed and !in_editor) toggleDoor();
         map.bind(.door, &.{.{ .key = .O }});
         map.bind(.restart, &.{.{ .key = .R }});
         map.bind(.quit, &.{.{ .key = .ESCAPE }});
     }
 
-    pub fn deinit(_: *Game) void {
-        teardown();
-    }
-
-    pub fn tick(_: *Game, _: *e.app.Ctx, dt: f32) void {
-        tickWorld(dt);
+    pub fn tick(_: *Game, ctx: *e.app.Ctx, dt: f32) void {
+        tickWorld(ctx, dt);
     }
 
     pub fn render(_: *Game, _: *e.app.Ctx, _: f32) void {
@@ -363,27 +352,10 @@ const Game = struct {
     }
 
     pub fn configureEditor(_: *Game, o: *e.editor.Options, flags: Flags) void {
-        o.scene_path = level.scene_path;
-        o.grid = 20;
         if (!flags.editor_nav_check) return;
         if (flags.editor_nav_shots) |dir| editor_nav.dir = dir;
         editor_nav.source = &scene_source;
         o.script = editor_nav.hook();
-    }
-
-    pub fn editorWorld(_: *Game) *ecs.World {
-        return &world;
-    }
-
-    pub fn editorScene(_: *Game) e.editor.SceneRefs {
-        return .{ .prefabs = &loaded.prefabs, .loaded = &loaded.result };
-    }
-
-    pub fn editorReload(_: *Game, bytes: []const u8) void {
-        const copy = e.fileio.alloc.dupeSentinel(u8, bytes, 0) catch @panic("oom");
-        defer e.fileio.alloc.free(copy);
-        teardown();
-        build(copy) catch @panic("the editor handed over a scene that does not load");
     }
 };
 
@@ -423,10 +395,13 @@ fn bakedFile(source: e.scene.Source, write: bool) u8 {
 pub fn main(init: std.process.Init) void {
     e.app.runGame(Game, init, .{
         .name = "nav2d",
+        .scene = level.scene_path,
+        .world_update = .game,
         .graph = "nav2d.zon",
         .files = @import("game_files").files,
         .audio = false,
         .width = 1600,
         .height = 900,
+        .editor = .{ .new_entity_components = &.{"Transform2D"}, .grid = 20 },
     });
 }

@@ -1188,7 +1188,7 @@ world.update(dt);
   once. On a CPU with performance and efficiency cores that is the performance cores minus one
   (macOS `hw.perflevel0`, Linux `cpu_capacity`, Windows `EfficiencyClass`), because a parallel job
   waits for its slowest piece. Elsewhere it is the logical cpus minus one. A game sets `.threads`
-  to override it, and the examples take `--workers=N`.
+  to override it, and every game takes `--workers=N`.
 - Components are plain structs. Zero-sized structs are tags and take no storage.
 - Rows live in 16 KiB chunks with one column per component. Chunks are the unit
   of parallel work.
@@ -1791,8 +1791,8 @@ pub fn main(init: std.process.Init) !void {
 }
 ```
 
-Every callback is optional. `sceneLoaded(g, ctx)` runs after the first load and after each editor reload
-(entity handles do not survive a reload, so refresh them there). `ctx.mode` is `.play`, `.headless`,
+Every callback is optional, and `install` and `init` take the game's `Flags` as a last parameter. `sceneLoaded(g, ctx)` runs after the first load and after each editor reload
+(entity handles do not survive a reload, so refresh them there). `ctx.reloadScene()` makes the world and loads the scene again after the current tick, the same way, to restart a level. `ctx.mode` is `.play`, `.headless`,
 `.offscreen` or `.editor` (`--offscreen` on a backend that needs a window is `.play`); a game never sets `gfx.headless`. `ctx.world` keeps its address across reloads.
 A scene that does not load prints `file:line:column: error: ...` and exits 1; in the editor it goes to the
 console and the scene that was open comes back.
@@ -1808,6 +1808,8 @@ sets `assets = false`.
 Every game takes `--assets=<dir>`, `--headless`, `--frames=<n>`, `--lockstep`, `--offscreen`, `--editor`,
 `--graph=<file>`, `--shots=<dir>` with `--shot-frames=1,30`, `--res=WxH`, `--scale=<n>`, `--lowdpi`,
 `--bench=<out>` with `--warmup=<n>`, `--no-vsync`, `--unthrottled`, `--report-startup`,
+`--workers=<n>` (the world's worker threads, 0 for the calling thread only; `Options.workers` is the default; a
+tier 1 game prints `ecs: <n> worker threads (--workers)`, a tier 2 game reads `ctx.flags.workers` when it makes its world),
 `--scene-fmt=<file>`, `--graph-fmt=<file>`, `--graph-check=<file>` and `--help`. A flag it does not know
 exits 2 and lists the known ones. A game adds its own with `pub const Flags = struct { demo: bool = false,
 shot_tick: u32 = 200 };` (`--demo`, `--shot-tick=7`) and receives the struct in `init`.
