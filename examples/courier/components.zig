@@ -92,7 +92,7 @@ pub const Solid = struct {
     rect: Rect = .{},
 
     pub const scene_skip = .{"rect"};
-    pub const scene_derives = .{ Transform2D, Body2D, Collider };
+    pub const scene_derives = .{ Transform2D, Body2D, Collider, e.lights2d.LightOccluder2D };
     pub const scene_hints = .{ .tiles = .{ .step = 0.1 } };
 };
 /// Terrain art of a solid (see terrain.zig); built by `finalize`.
@@ -155,23 +155,9 @@ pub const Bob = struct {
         return -10.0 * (-(@cos(m.PI * k) - 1.0) * 0.5);
     }
 };
-/// A light (scene). A light hung under another entity follows it, interpolated like it.
-pub const Light = struct {
-    color: Color = .white,
-    energy: f32 = 1,
-    size: f32 = 1,
-    shadow: f32 = 0,
-
-    pub const scene_derives = .{PrevTransform2D};
-    pub const scene_hints = .{
-        .energy = .{ .min = 0, .max = 3, .step = 0.05 },
-        .size = .{ .min = 0.1, .max = 5, .step = 0.05 },
-        .shadow = .{ .min = 0, .max = 1, .step = 0.05 },
-    };
-};
-/// Flickering lamp: the energy is driven by the alarm clock; `index` offsets the phase (scene).
+/// Flickering lamp: the intensity is driven by the alarm clock; `index` offsets the phase (scene).
 pub const Flicker = struct { index: f32 = 0 };
-/// Linear fade of a light's energy (a tween on `energy`), used by the checkpoint lanterns.
+/// Linear fade of a light's intensity (a tween on `intensity`), used by the checkpoint lanterns.
 pub const LightFade = struct {
     to: f32,
     dur: f32,
@@ -260,26 +246,3 @@ pub const SpawnPoint = struct {
     kind: SpawnKind,
     range: f32 = 0,
 };
-
-/// The lights of the world as the renderer takes them, in the order of the engine's sprites. Appends to `out`.
-pub fn lightsInOrder(w: *ecs.World, alpha: f32, out: *std.ArrayList(gfx.Light)) void {
-    const Src = struct { t: GlobalTransform2D, prev: ?PrevTransform2D, l: Light };
-    const S = struct {
-        var buf: e.sprite2d.DrawList(Src) = .{};
-    };
-    S.buf.clear();
-    var it = w.query(.{ GlobalTransform2D, ?PrevTransform2D, Light, ?e.scene.SceneId }).chunks();
-    while (it.next()) |ch| {
-        const prevs = ch.slice(PrevTransform2D);
-        const sids = ch.slice(e.scene.SceneId);
-        for (ch.entities(), ch.slice(GlobalTransform2D), ch.slice(Light), 0..) |ent, lt, l, i| {
-            if (l.energy <= 0.001) continue;
-            S.buf.add(e.sprite2d.orderKey(w, ent, if (sids.len > 0) sids[i].id else null), .{ .t = lt, .prev = if (prevs.len > 0) prevs[i] else null, .l = l });
-        }
-    }
-    for (S.buf.sorted()) |it2| {
-        const s = it2.p;
-        const p = if (s.prev) |pv| GlobalTransform2D.interpolate(pv, s.t, alpha).pos else s.t.pos;
-        out.append(e.fileio.alloc, .{ .pos = p, .color = s.l.color, .intensity = s.l.energy, .radius = 128.0 * s.l.size, .shadow = s.l.shadow }) catch {};
-    }
-}

@@ -61,7 +61,7 @@ test "scene: Courier's chapter loads with the objects the old level tables had" 
     try std.testing.expectEqualStrings("styles/plank.style", w.get(comps.Terrain, plank).?.style);
     // The checkpoint finds its lantern light through the stored id.
     const cp = w.get(comps.Checkpoint, byName(&w, "yard lantern").?).?;
-    try std.testing.expect(w.has(comps.Light, cp.light));
+    try std.testing.expect(w.has(e.lights2d.PointLight2D, cp.light));
     try std.testing.expect(w.get(comps.ChildOf, cp.light).?.parent.eql(byName(&w, "yard lantern").?));
 }
 
@@ -144,18 +144,18 @@ fn orderWorld(shaken: bool, l: *?scene.LoadResult, prefabs: *scene.Prefabs) !ecs
     var w = try newWorld();
     errdefer w.deinit();
     if (shaken) {
-        _ = w.spawn(.{ comps.Transform2D{}, comps.GlobalTransform2D{}, comps.Light{ .energy = 0 }, Dummy{} });
+        _ = w.spawn(.{ comps.Transform2D{}, comps.GlobalTransform2D{}, e.lights2d.PointLight2D{ .intensity = 0 }, Dummy{} });
         _ = w.spawn(.{ comps.Transform2D{}, Dummy{} });
     }
     l.* = try scene.loadBytes(&w, prefabs, types.scene_path, text, .{});
     transform.settle2D(&w);
     for (1..4) |k| {
         const x: f32 = @floatFromInt(k * 100);
-        const ent = w.spawn(.{ comps.Transform2D{ .pos = .{ .x = x, .y = 5 } }, comps.GlobalTransform2D{ .pos = .{ .x = x, .y = 5 } }, comps.PrevTransform2D{}, comps.Light{ .energy = 1 } });
+        const ent = w.spawn(.{ comps.Transform2D{ .pos = .{ .x = x, .y = 5 } }, comps.GlobalTransform2D{ .pos = .{ .x = x, .y = 5 } }, comps.PrevTransform2D{}, e.lights2d.PointLight2D{ .intensity = 1 } });
         if (shaken and k == 2) w.add(ent, Dummy{});
     }
     if (shaken) {
-        inline for (.{ comps.Light, e.sprite2d.Sprite2D }) |T| {
+        inline for (.{ e.lights2d.PointLight2D, e.sprite2d.Sprite2D }) |T| {
             var n: usize = 0;
             var it = w.query(.{T}).chunks();
             var picked: [256]ecs.Entity = undefined;
@@ -169,71 +169,6 @@ fn orderWorld(shaken: bool, l: *?scene.LoadResult, prefabs: *scene.Prefabs) !ecs
         }
     }
     return w;
-}
-
-/// What the plain query order gives: the ids of the lights as a query visits them.
-fn plainLightIds(w: *ecs.World, out: []u32) usize {
-    var n: usize = 0;
-    var it = w.query(.{ comps.Light, e.scene.SceneId }).chunks();
-    while (it.next()) |ch| for (ch.slice(e.scene.SceneId)) |sid| {
-        if (n < out.len) {
-            out[n] = sid.id;
-            n += 1;
-        }
-    };
-    return n;
-}
-
-test "draw order: lights are emitted in scene-id order, then spawn order, whatever the archetypes" {
-    var prefabs = scene.Prefabs.init(alloc, types.registry(), types.source());
-    defer prefabs.deinit();
-    var la: ?scene.LoadResult = null;
-    var wa = try orderWorld(false, &la, &prefabs);
-    defer wa.deinit();
-    defer la.?.deinit();
-    var lb: ?scene.LoadResult = null;
-    var wb = try orderWorld(true, &lb, &prefabs);
-    defer wb.deinit();
-    defer lb.?.deinit();
-
-    // The test is only worth something when the archetype order differs: a query visits the lights of
-    // the two worlds in different orders.
-    var ia: [256]u32 = undefined;
-    var ib: [256]u32 = undefined;
-    const na = plainLightIds(&wa, &ia);
-    const nb = plainLightIds(&wb, &ib);
-    try std.testing.expectEqual(na, nb);
-    try std.testing.expect(!std.mem.eql(u32, ia[0..na], ib[0..nb]));
-
-    var out_a: std.ArrayList(e.gfx.Light) = .empty;
-    defer out_a.deinit(e.fileio.alloc);
-    var out_b: std.ArrayList(e.gfx.Light) = .empty;
-    defer out_b.deinit(e.fileio.alloc);
-    comps.lightsInOrder(&wa, 1.0, &out_a);
-    comps.lightsInOrder(&wb, 1.0, &out_b);
-    try std.testing.expect(out_a.items.len >= 5);
-    try std.testing.expectEqual(out_a.items.len, out_b.items.len);
-    for (out_a.items, out_b.items) |a, b| {
-        try std.testing.expectEqual(a.pos.x, b.pos.x);
-        try std.testing.expectEqual(a.pos.y, b.pos.y);
-        try std.testing.expectEqual(a.intensity, b.intensity);
-    }
-    // Runtime lights come after every light of the scene, in the order they were spawned.
-    const n = out_a.items.len;
-    try std.testing.expectEqual(@as(f32, 100), out_a.items[n - 3].pos.x);
-    try std.testing.expectEqual(@as(f32, 200), out_a.items[n - 2].pos.x);
-    try std.testing.expectEqual(@as(f32, 300), out_a.items[n - 1].pos.x);
-    // Scene lights follow the ids: the positions of the first ones match the file order.
-    var last_id: u32 = 0;
-    var it = wa.query(.{ comps.Light, e.scene.SceneId }).chunks();
-    var ids: std.ArrayList(u32) = .empty;
-    defer ids.deinit(alloc);
-    while (it.next()) |ch| for (ch.slice(e.scene.SceneId)) |sid| try ids.append(alloc, sid.id);
-    std.mem.sort(u32, ids.items, {}, std.sort.asc(u32));
-    for (ids.items) |id| {
-        try std.testing.expect(id > last_id);
-        last_id = id;
-    }
 }
 
 test "draw order: the sorted list of a draw loop does not depend on the archetypes" {
@@ -309,7 +244,7 @@ test "scene: the hero is a prefab with three child lights, and a teleport moves 
     try std.testing.expectEqual(physics2d.BodyKind.character, w.get(comps.Body2D, hero).?.kind);
     try std.testing.expectEqual(@as(f32, 192), w.get(comps.Transform2D, hero).?.pos.x);
     var lights: usize = 0;
-    var it = w.query(.{ comps.ChildOf, comps.Light }).chunks();
+    var it = w.query(.{ comps.ChildOf, e.lights2d.PointLight2D }).chunks();
     while (it.next()) |ch| for (ch.slice(comps.ChildOf)) |c| {
         if (c.parent.eql(hero)) lights += 1;
     };

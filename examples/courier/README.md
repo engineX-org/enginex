@@ -156,11 +156,11 @@ story record changes through `ecs.Commands`. While the game is paused (Esc) the 
 
 Draw order does not depend on the ECS. A query visits archetypes in the order they were made, which
 shifts when a component gets its id or an entity changes shape, and draws at equal z keep
-submission order. So every Courier draw loop whose result depends on order (lights, terrain shapes,
-hazards, planks, the cracked wall, rings, enemies, falling rocks, occluders) collects its items in an
+submission order. So every Courier draw loop whose result depends on order (terrain shapes,
+hazards, planks, the cracked wall, rings, enemies, falling rocks) collects its items in an
 `e.sprite2d.DrawList` under `e.sprite2d.orderKey`, the key the engine draws its own sprites by: the scene id
 (file order), then the order entities made during play were made in. Tests build the chapter twice with
-different archetypes and compare the emitted lights and the order of the sprites.
+different archetypes and compare the order of the sprites.
 
 
 ## Terrain styles

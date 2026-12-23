@@ -1,4 +1,4 @@
 .{ .version = 1, .components = .{
-    .Light = .{ .color = "ffb36b", .energy = 0.7, .size = 1.2 },
+    .PointLight2D = .{ .color = "ffb36b", .intensity = 0.7, .range = 153.6 },
     .Flicker = .{},
 } }

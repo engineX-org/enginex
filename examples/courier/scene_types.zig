@@ -18,7 +18,6 @@ pub const types = .{
     comps.Bridge,
     comps.Breakable,
     comps.Ring,
-    comps.Light,
     comps.Flicker,
     comps.Bob,
     comps.Checkpoint,

@@ -105,8 +105,8 @@ pub fn run(g: *Game) u8 {
     d.undo() catch {};
     d.undo() catch {};
     same(&d, file, "undo of delete, duplicate and instance restores the file");
-    d.addComponent(idOf(g, "hero"), "Light") catch check(false, "add component");
-    d.removeComponent(idOf(g, "hero"), "Light") catch check(false, "remove component");
+    d.addComponent(idOf(g, "hero"), "PointLight2D") catch check(false, "add component");
+    d.removeComponent(idOf(g, "hero"), "PointLight2D") catch check(false, "remove component");
     d.undo() catch {};
     d.undo() catch {};
     same(&d, file, "undo of component changes restores the file");
@@ -273,6 +273,8 @@ fn checkContext(g: *Game, d: *editor.Doc) void {
     check(render.context_drawn.sprites > 0, "the context draws props");
     check(render.context_drawn.enemies > 0, "the context draws enemies");
     check(render.context_drawn.lights > 0, "the context has lights");
-    check(e.gfx.occluders_context.items.len > 0, "the context has shadow casters");
+    var context_segments: usize = 0;
+    for (e.gfx.occluder_segments.items) |s| context_segments += @intFromBool(s.context);
+    check(context_segments > 0, "the context has shadow casters");
     d.switchTab(0) catch check(false, "back to the chapter");
 }

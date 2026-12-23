@@ -45,7 +45,6 @@ var ring_list: e.sprite2d.DrawList(Vec2) = .{};
 var bridge_ring_list: e.sprite2d.DrawList(Vec2) = .{};
 var enemy_list: e.sprite2d.DrawList(EnemyItem) = .{};
 var rock_list: e.sprite2d.DrawList(RockItem) = .{};
-var occluder_list: e.sprite2d.DrawList(Rect) = .{};
 
 fn keyOf(w: *ecs.World, ch: anytype, i: usize) u64 {
     const sids = ch.slice(SceneId);
@@ -302,25 +301,7 @@ fn drawWorld(g: *Game, w: *ecs.World, facts: *const scene_load.Facts, cv: *gfx.C
     }
     cv.z = 0;
 
-    // ---------------------------------------------------------------- lights
-    if (ctx.on) {
-        var found: std.ArrayList(gfx.Light) = .empty;
-        defer found.deinit(alloc);
-        comps.lightsInOrder(w, alpha, &found);
-        for (found.items) |l| gfx.lights.append(alloc, .{ .pos = l.pos.sub(ctx.shift), .color = l.color, .intensity = l.intensity * ctx.dim, .radius = l.radius, .shadow = l.shadow, .context = true }) catch {};
-    } else comps.lightsInOrder(w, alpha, &gfx.lights);
-    occluder_list.clear();
-    var oit = w.query(.{ comps.Solid, ?SceneId }).chunks();
-    while (oit.next()) |ch| {
-        for (ch.slice(comps.Solid), 0..) |sd, i| {
-            if (sd.occluder) occluder_list.add(keyOf(w, ch, i), sd.rect.grow(-6.0));
-        }
-    }
-    for (occluder_list.sorted()) |it| {
-        if (ctx.on) {
-            gfx.occluders_context.append(alloc, .{ .pos = it.p.pos.sub(ctx.shift), .size = it.p.size }) catch {};
-        } else gfx.occluders.append(alloc, it.p) catch {};
-    }
+    if (ctx.on) e.lights2d.gatherWorld(w, alpha, .{ .context = true, .shift = ctx.shift, .dim = ctx.dim });
     return ppos;
 }
 

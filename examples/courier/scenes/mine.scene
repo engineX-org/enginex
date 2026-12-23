@@ -587,7 +587,7 @@
             .components = .{
                 .Transform2D = .{ .pos = .{ 6432, 1488 } },
                 .ChildOf = .{ .parent = 4 },
-                .Light = .{ .energy = 0.75, .size = 1.5 },
+                .PointLight2D = .{ .intensity = 0.75, .range = 192 },
             },
         },
         .{
@@ -597,7 +597,7 @@
             .components = .{
                 .Transform2D = .{ .pos = .{ 6672, 1488 } },
                 .ChildOf = .{ .parent = 4 },
-                .Light = .{ .energy = 0.75, .size = 1.5 },
+                .PointLight2D = .{ .intensity = 0.75, .range = 192 },
             },
         },
         .{
@@ -607,7 +607,7 @@
             .components = .{
                 .Transform2D = .{ .pos = .{ 7008, 1488 } },
                 .ChildOf = .{ .parent = 4 },
-                .Light = .{ .energy = 0.75, .size = 1.5 },
+                .PointLight2D = .{ .intensity = 0.75, .range = 192 },
             },
         },
         .{
@@ -617,7 +617,7 @@
             .components = .{
                 .Transform2D = .{ .pos = .{ 7200, 1488 } },
                 .ChildOf = .{ .parent = 4 },
-                .Light = .{ .energy = 0.75, .size = 1.5 },
+                .PointLight2D = .{ .intensity = 0.75, .range = 192 },
             },
         },
         .{
