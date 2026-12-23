@@ -31,6 +31,7 @@ const anim = @import("../anim/anim.zig");
 const profile = @import("../profile.zig");
 const nav = if (profile.has3d) @import("../nav/nav.zig") else struct {};
 const nav2d = @import("../nav2d/nav2d.zig");
+const skel2d = @import("../skel2d.zig");
 
 const Allocator = std.mem.Allocator;
 const Entity = ecs.Entity;
@@ -1198,7 +1199,7 @@ pub const Doc = struct {
     // ------------------------------------------------------------------ data files (styles)
 
     /// The data files the game reads (`Host.data`), such as terrain styles, and those of the animation
-    /// and navigation modules when the game installed them. The slice is valid until the next call.
+    /// and navigation modules and of skel2d when the game installed them. The slice is valid until the next call.
     pub fn dataSets(d: *Doc) []const scene.DataSet {
         var n: usize = 0;
         if (d.host.data) |f| {
@@ -1238,6 +1239,13 @@ pub const Doc = struct {
         }
         if (d.host.world(d.host.ctx).resource(nav2d.world.Nav) != null) {
             for (nav2d.dataSets()) |s| {
+                if (n == d.data_buf.len) break;
+                d.data_buf[n] = s;
+                n += 1;
+            }
+        }
+        if (d.host.world(d.host.ctx).resource(skel2d.Assets)) |assets| {
+            for (assets.dataSets()) |s| {
                 if (n == d.data_buf.len) break;
                 d.data_buf[n] = s;
                 n += 1;
