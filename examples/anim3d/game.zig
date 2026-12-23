@@ -244,7 +244,7 @@ pub const Game = struct {
         map.bind(.quit, &.{.{ .key = .ESCAPE }});
     }
 
-    fn byName(w: *ecs.World, name: []const u8) ?ecs.Entity {
+    pub fn byName(w: *ecs.World, name: []const u8) ?ecs.Entity {
         var it = w.query(.{scene.Name}).chunks();
         while (it.next()) |ch| {
             for (ch.entities(), ch.slice(scene.Name)) |ent, n| if (std.mem.eql(u8, n.str, name)) return ent;

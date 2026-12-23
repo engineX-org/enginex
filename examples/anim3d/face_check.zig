@@ -1,4 +1,5 @@
-//! Rendered check of the face targets of the human character: `--face-check [--face-mutation=ignore]`, needs a window and a GPU.
+//! Rendered check of the face targets of the human character: `--face-check [--face-mutation=ignore|stray]`, needs a window and a GPU.
+//! The sun casts no shadows here: the check is about which pixels the morph changes, and a moved jaw would also change the shadow it throws on the neck and collar, far outside the vertices it moves. Shadows of morphed meshes are checked in test-hero3d-morph.
 const std = @import("std");
 const e = @import("enginex");
 const game_mod = @import("game.zig");
@@ -11,7 +12,7 @@ const Game = game_mod.Game;
 
 pub const shot_size = [2]i32{ 1920, 1080 };
 
-pub const Mutation = enum { none, ignore };
+pub const Mutation = enum { none, ignore, stray };
 pub var mutation: Mutation = .none;
 
 const Case = struct {
@@ -25,6 +26,7 @@ const cases = [_]Case{
     .{ .name = "mouth funnel", .targets = &.{"mouthFunnel"} },
 };
 const max_targets = 2;
+const stray_shift: f32 = 0.01;
 const first_case_at = 30;
 const case_len = 12;
 const diff_min: i32 = 24;
@@ -72,6 +74,7 @@ pub const Check = struct {
         if (active) |c| if (mutation != .ignore) {
             for (self.idx[c][0..cases[c].targets.len]) |i| mw.weights[i] = 1;
         };
+        g.world.get(e.transform.Transform3D, g.human).?.pos.x = if (mutation == .stray and active != null) stray_shift else 0;
         const end = first_case_at + cases.len * case_len;
         switch (k) {
             first_case_at - 6 => gfx.requestScreenshot(png_off),
@@ -90,6 +93,11 @@ pub const Check = struct {
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
         std.debug.print("anim3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
+    }
+
+    fn failSetup(self: *Check, msg: []const u8) bool {
+        self.fail("{s}", .{msg});
+        return false;
     }
 
     fn setup(self: *Check, g: *Game, mr: *const r3d.MeshRenderer) bool {
@@ -111,6 +119,8 @@ pub const Check = struct {
             self.box[c] = movedBox(md, self.idx[c][0..cs.targets.len]);
             std.debug.print("anim3d: face check: {s}: target {d}, moved box ({d:.3},{d:.3},{d:.3})-({d:.3},{d:.3},{d:.3})\n", .{ cs.name, self.idx[c][0], self.box[c][0].x, self.box[c][0].y, self.box[c][0].z, self.box[c][1].x, self.box[c][1].y, self.box[c][1].z });
         }
+        const sun = Game.byName(g.world, "sun") orelse return self.failSetup("the scene has no sun");
+        (g.world.get(r3d.DirectionalLight, sun) orelse return self.failSetup("the sun has no light")).cast_shadows = false;
         const xf = g.world.get(e.transform.Transform3D, g.human).?;
         xf.pos = .{};
         xf.rot = e.math3d.Quat.identity;

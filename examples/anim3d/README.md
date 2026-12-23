@@ -99,7 +99,7 @@ every posed vertex.
 `browInnerUp` and `mouthFunnel` at weight 1, and a second shot with all off. The
 two shots with everything off must be identical. Each shot with a target on must
 differ from the first in at least 40 pixels (at 1080 lines; fewer on a smaller picture) inside the screen box of the vertices
-that target moves, and in at most 16 pixels outside it (the shadow of the moved
+that target moves, and in at most 16 pixels outside it (the moved
 face on the collar). `--face-mutation=ignore` leaves the weights at 0 and must
 fail it.
 
