@@ -101,3 +101,19 @@ test "scene: a misspelled component lists the close names" {
     try std.testing.expect(std.mem.indexOf(u8, none, "unknown component .Nothing") != null);
     try std.testing.expect(std.mem.indexOf(u8, none, "did you mean") == null);
 }
+
+const app = @import("../app.zig");
+
+test "a game that lists only its own component gets every built-in from the runner" {
+    const Own = struct { v: f32 = 0 };
+    const Game = struct {
+        pub const components = .{Own};
+    };
+    var h = try app.Harness(Game).init(alloc, .{ .name = "builtin-test", .assets = false, .audio = false });
+    defer h.deinit();
+    const names = .{ "Transform2D", "Camera2D", "Sprite2D", "PointLight2D", "Tween", "TimelinePlayer", "Body2D" };
+    inline for (names) |name| try std.testing.expect(h.ctx.registry.find(name) != null);
+    if (profile.has3d) for ([_][]const u8{ "Transform3D", "MeshRenderer", "AnimGraph", "Body3D" }) |name| {
+        try std.testing.expect(h.ctx.registry.find(name) != null);
+    };
+}
