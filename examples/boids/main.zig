@@ -38,7 +38,6 @@ fn simOf() *Sim {
 const Game = struct {
     pub const Flags = struct {
         count: u32 = 10_000,
-        workers: ?u32 = null,
         grid: enum { serial, parallel } = .serial,
         seed: u32 = 1,
         shot: ?[:0]const u8 = null,
@@ -50,10 +49,10 @@ const Game = struct {
         cfg.max_ticks_per_frame = 2;
     }
 
-    pub fn init(_: *Game, _: *e.app.Ctx, flags: Flags) !void {
+    pub fn init(_: *Game, ctx: *e.app.Ctx, flags: Flags) !void {
         shot_path = flags.shot;
         shot_frame = flags.shot_frame;
-        world = try ecs.World.init(e.fileio.alloc, .{ .threads = flags.workers });
+        world = try ecs.World.init(e.fileio.alloc, .{ .threads = ctx.flags.workers });
         sim_mod.install(&world, .{
             .alloc = e.fileio.alloc,
             .target = std.math.clamp(flags.count, sim_mod.min_boids, sim_mod.max_boids),

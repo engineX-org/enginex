@@ -47,7 +47,7 @@ pub const mesh_asset = "nav2d.navmesh2d";
 
 pub const Look = struct { index: u8 = 0 };
 
-const scene_types = .{ Collider2D, Look };
+pub const scene_types = .{ Collider2D, Look };
 var registry: scene.Registry = undefined;
 var registry_ready = false;
 

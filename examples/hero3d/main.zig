@@ -1218,7 +1218,6 @@ const Game = struct {
         no_anim_skip_hidden: bool = false,
 
         scene: ?[:0]const u8 = null,
-        workers: ?u32 = null,
         spin: bool = false,
         walk: bool = false,
         shot: ?[:0]const u8 = null,
@@ -1783,8 +1782,8 @@ const Game = struct {
         }
 
         in_editor = ctx.mode == .editor;
-        sim_workers = f.workers;
-        sim = try game.Sim.create(e.fileio.alloc, .{ .workers = f.workers, .scene_text = scene_override, .editor = in_editor });
+        sim_workers = ctx.flags.workers;
+        sim = try game.Sim.create(e.fileio.alloc, .{ .workers = ctx.flags.workers, .scene_text = scene_override, .editor = in_editor });
         if (streaming_demo or streaming_checker != null) streaming_check.populate(sim);
         if (ap != null and show_trace) {
             trace_buf = std.Io.Writer.Allocating.init(e.fileio.alloc);
