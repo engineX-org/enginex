@@ -61,6 +61,7 @@ const Slot = struct {
     chunk: u32,
     row: u32,
     gen: Entity.Gen,
+    serial: u32 = 0,
 };
 const no_slot: u32 = std.math.maxInt(u32);
 
@@ -78,6 +79,7 @@ pub const World = struct {
     slots: std.ArrayList(Slot) = .empty,
     free_head: u32 = no_slot,
     alive: u32 = 0,
+    next_serial: u32 = 0,
 
     archetypes: std.ArrayList(*Archetype) = .empty,
     arch_map: std.HashMapUnmanaged(Mask, u32, cfg.MaskContext, 80) = .empty,
@@ -107,6 +109,9 @@ pub const World = struct {
 
     /// Delta time of the running (or last) phase, seconds.
     dt: f32 = 0,
+    /// The tick's time before the game's time scale, seconds: what `updateScaled` was given, or `dt` after `update`.
+    /// Systems that must keep running while the game is slowed or paused (hit-stop, a pause menu) read it.
+    real_dt: f32 = 0,
     sys_running: bool = false,
     iter_locks: std.atomic.Value(u32) = .init(0),
 
@@ -232,13 +237,23 @@ pub const World = struct {
             const s = &w.slots.items[idx];
             w.free_head = s.chunk;
             w.alive += 1;
+            s.serial = w.next_serial;
+            w.next_serial +%= 1;
             return .{ .index = @intCast(idx), .generation = s.gen };
         }
         const idx = w.slots.items.len;
         if (idx > Entity.max_index) @panic("ecs: entity limit reached");
-        w.slots.append(w.alloc, .{ .arch = none_arch, .chunk = 0, .row = 0, .gen = 0 }) catch @panic("ecs: out of memory (entity table)");
+        w.slots.append(w.alloc, .{ .arch = none_arch, .chunk = 0, .row = 0, .gen = 0, .serial = w.next_serial }) catch @panic("ecs: out of memory (entity table)");
+        w.next_serial +%= 1;
         w.alive += 1;
         return .{ .index = @intCast(idx), .generation = 0 };
+    }
+
+    /// The place of `e` in the order entities were made in: later entities have larger numbers, whatever slot a freed
+    /// entity left behind. It wraps after 2^32 entities. 0 for an entity that is not alive.
+    pub fn spawnOrder(w: *const World, e: Entity) u32 {
+        if (!w.isAlive(e)) return 0;
+        return w.slots.items[e.index].serial;
     }
 
     pub fn isAlive(w: *const World, e: Entity) bool {
@@ -649,7 +664,14 @@ pub const World = struct {
 
     /// Runs every phase in order, with a sync point after each.
     pub fn update(w: *World, dt: f32) void {
+        w.updateScaled(dt, dt);
+    }
+
+    /// Like `update` for a game that scales its time: `dt` is the scaled delta that moves the game, `real_dt` the
+    /// delta before the scale (`app.TICK` in the engine's loop), which is `World.real_dt` for the systems that read it.
+    pub fn updateScaled(w: *World, dt: f32, real_dt: f32) void {
         if (std.debug.runtime_safety) w.checkRenderHooksAddress() catch @panic("ecs: a world with render hooks was moved");
+        w.real_dt = real_dt;
         inline for (@typeInfo(Phase).@"enum".field_names) |name| w.runPhase(@field(Phase, name), dt);
     }
 };

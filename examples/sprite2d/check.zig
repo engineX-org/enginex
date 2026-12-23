@@ -3,7 +3,7 @@
 //! and the formulas of the lights. Colours are 0 to 255, a shot of a point is the mean of a 3 x 3 patch.
 //!
 //! - regions: every pixel of a sprite of the sheet is the texel of its region, flipped or not, with a
-//!   pivot at the middle and at a corner and for the whole texture; no pixel outside a sprite is drawn,
+//!   pivot at the middle, at a corner and at a texel, and for the whole texture; no pixel outside a sprite is drawn,
 //!   and the edge pixels of a texel (the outer ring of its 10 x 10 pixels) are the texel too. A smooth
 //!   (`linear`) sprite shows no colour of the neighbouring regions, which are far from its own.
 //! - regions_lit: the same sprites with the sheet's normal map under a directional light show
@@ -240,18 +240,18 @@ const Item = struct {
     rh: u32,
     flip_x: bool = false,
     flip_y: bool = false,
-    pivot: [2]f32 = .{ 0.5, 0.5 },
+    pivot: [2]f32 = .{ 0, 0 },
 
     fn source(it: Item, u: u32, v: u32) [2]u32 {
         return .{ it.rx + (if (it.flip_x) it.rw - 1 - u else u), it.ry + (if (it.flip_y) it.rh - 1 - v else v) };
     }
 
     fn left(it: Item, s: Shot) i32 {
-        return s.ix(it.x - it.pivot[0] * @as(f32, @floatFromInt(it.rw)) * it.k);
+        return s.ix(it.x - (@as(f32, @floatFromInt(it.rw)) / 2 + it.pivot[0]) * it.k);
     }
 
     fn top(it: Item, s: Shot) i32 {
-        return s.iy(it.y - it.pivot[1] * @as(f32, @floatFromInt(it.rh)) * it.k);
+        return s.iy(it.y - (@as(f32, @floatFromInt(it.rh)) / 2 + it.pivot[1]) * it.k);
     }
 
     fn cell(it: Item, s: Shot) i32 {
@@ -268,8 +268,9 @@ const unlit_items = [_]Item{
     .{ .name = "c flipped in x", .x = 200, .y = -100, .k = 8, .rx = 0, .ry = 4, .rw = 4, .rh = 4, .flip_x = true },
     .{ .name = "d flipped in y", .x = 300, .y = -100, .k = 8, .rx = 4, .ry = 4, .rw = 4, .rh = 4, .flip_y = true },
     .{ .name = "whole texture", .x = -200, .y = 60, .k = 4, .rx = 0, .ry = 0, .rw = 8, .rh = 8 },
-    .{ .name = "a with its pivot at the top left", .x = 100, .y = 44, .k = 8, .rx = 0, .ry = 0, .rw = 4, .rh = 4, .pivot = .{ 0, 0 } },
-    .{ .name = "a with its pivot at the bottom right", .x = 200, .y = 100, .k = 8, .rx = 0, .ry = 0, .rw = 4, .rh = 4, .pivot = .{ 1, 1 } },
+    .{ .name = "a with its pivot at the top left", .x = 100, .y = 44, .k = 8, .rx = 0, .ry = 0, .rw = 4, .rh = 4, .pivot = .{ -2, -2 } },
+    .{ .name = "a with its pivot at the bottom right", .x = 200, .y = 100, .k = 8, .rx = 0, .ry = 0, .rw = 4, .rh = 4, .pivot = .{ 2, 2 } },
+    .{ .name = "a with its pivot at the texel (1, 2)", .x = 300, .y = 100, .k = 8, .rx = 0, .ry = 0, .rw = 4, .rh = 4, .pivot = .{ 1, 2 } },
 };
 
 const smooth_a: Item = .{ .name = "a smooth", .x = -300, .y = 60, .k = 8, .rx = 0, .ry = 0, .rw = 4, .rh = 4 };

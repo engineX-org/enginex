@@ -14,9 +14,13 @@
 //!     .{ .Transform2D = .{ .pos = .{ 140, -90 } }, .PointLight2D = .{ .height = 80 } },
 //!
 //! The render hook records every `Sprite` into the canvas of its layer, ordered by `z`, after the lights,
-//! occluders and canvas modulate of the world are gathered (`lights2d.install`). A lit sprite goes through the
+//! occluders and canvas modulate of the world are gathered (`lights2d.install`). Sprites with the same `z` draw in
+//! the order of the scene: by scene id, then the entities without one in the order they were made. A lit sprite goes through the
 //! lights pass of a graph that has one with `soft = true` and a `normals` layer (`lights2d.drawQuad`),
 //! else it is a plain textured quad. A world without these components draws nothing.
+//!
+//! A `Parallax2D` on a sprite makes it scroll at a factor of the camera's motion. It reads the views that `gfx`
+//! holds, which the camera system sets in its render hook: install `camera` before this module.
 const std = @import("std");
 const m = @import("math.zig");
 const gfx = @import("gfx.zig");
@@ -24,6 +28,7 @@ const ecs = @import("ecs/ecs.zig");
 const transform = @import("transform.zig");
 const lights2d = @import("lights2d.zig");
 const reflect = @import("scene/reflect.zig");
+const scene_components = @import("scene/components.zig");
 
 const Vec2 = m.Vec2;
 const Color = m.Color;
@@ -48,13 +53,16 @@ pub const Sprite = struct {
         .layer = .{ .pick = .layer },
         .normal_layer = .{ .pick = .layer },
         .light_mask = .{ .bits = lights2d.light_bits },
+        .pivot = .{ .step = 1 },
     };
     /// Path of the image under the asset root. An empty path draws nothing.
     texture: []const u8 = "",
     /// The part of the texture to draw, in texels from its top left. A rect with no area is the whole texture.
     region: Rect = .{},
-    /// Fractions of the region: (0.5, 0.5) is its centre, (0.5, 1) the middle of its bottom edge.
-    pivot: Vec2 = .{ .x = 0.5, .y = 0.5 },
+    /// The point of the sprite that sits at the entity's position, in texels from the centre of the region, y down:
+    /// (0, 0) is the centre, (0, h / 2) the middle of the bottom edge of a region h texels high, (-w / 2, -h / 2)
+    /// the top left corner. A texel is one world unit at scale 1, so the pivot scales with the entity.
+    pivot: Vec2 = .{},
     /// Mirror the texels inside the region's rectangle.
     flip_x: bool = false,
     flip_y: bool = false,
@@ -74,12 +82,34 @@ pub const Sprite = struct {
     visible: bool = true,
 };
 
+/// Makes the `Sprite` on the same entity scroll at a factor of the camera's motion. The sprite is drawn
+/// where its transform puts it plus `(view - origin) * (1 - factor)`, so it sits at its own place when the
+/// view is at `origin`, and on the screen it moves by `factor` times what the view moves. A factor of 1
+/// pins the sprite to the world, 0 pins it to the screen, and a factor between them makes it a far layer.
+/// It moves the sprite it is on only; the entity's transform is not changed.
+///
+/// `repeat` tiles the sprite: a period above 0 on an axis draws copies at multiples of it, enough to cover the view
+/// at any camera position. On a layer with `per_output` in the graph, each output draws the sprite from its own view
+/// (split screen); on any other layer the sprite is drawn once, from output 0.
+pub const Parallax = struct {
+    pub const scene_dims = .@"2d";
+    pub const scene_name = "Parallax2D";
+    pub const scene_hints = .{
+        .factor = .{ .step = 0.01 },
+    };
+    factor: Vec2 = .{ .x = 0.5, .y = 0.5 },
+    origin: Vec2 = .{},
+    /// The distance in world units between copies on each axis; 0 draws one copy on that axis.
+    repeat: Vec2 = .{},
+};
+
 comptime {
     reflect.validate(Sprite, "Sprite");
+    reflect.validate(Parallax, "Parallax");
 }
 
 /// The components a scene file can hold; `scene.builtin_components` registers them for every game.
-pub const components = .{Sprite};
+pub const components = .{ Sprite, Parallax };
 
 pub fn quadOf(sp: Sprite, tex: *const gfx.Texture) lights2d.Quad {
     const whole = sp.region.size.x <= 0 or sp.region.size.y <= 0;
@@ -93,7 +123,7 @@ pub fn quadOf(sp: Sprite, tex: *const gfx.Texture) lights2d.Quad {
     if (sp.flip_x) std.mem.swap(f32, &a.x, &b.x);
     if (sp.flip_y) std.mem.swap(f32, &a.y, &b.y);
     return .{
-        .rect = .{ .pos = reg.size.mul(sp.pivot).scale(-1), .size = reg.size },
+        .rect = .{ .pos = reg.size.scale(0.5).add(sp.pivot).scale(-1), .size = reg.size },
         .uv0 = a,
         .uv1 = b,
         .tint = sp.modulate,
@@ -130,17 +160,72 @@ pub fn install(w: *ecs.World) void {
     w.addRenderHook(drawHook);
 }
 
+const Item = struct { key: u64, t: transform.Transform2D, sp: *const Sprite, plx: ?Parallax };
+var ordered: std.ArrayList(Item) = .empty;
+
+fn lessItem(_: void, a: Item, b: Item) bool {
+    return a.key < b.key;
+}
+
 fn drawHook(w: *ecs.World, alpha: f32) void {
     const G = transform.GlobalTransform2D;
     const P = transform.PrevTransform2D;
-    var it = w.query(.{ G, ?P, Sprite }).chunks();
+    ordered.clearRetainingCapacity();
+    var it = w.query(.{ G, ?P, Sprite, ?Parallax, ?scene_components.SceneId }).chunks();
     while (it.next()) |ch| {
         const prevs = ch.slice(P);
-        for (ch.slice(G), ch.slice(Sprite), 0..) |g, sp, i| {
+        const parallax = ch.slice(Parallax);
+        const ids = ch.slice(scene_components.SceneId);
+        for (ch.entities(), ch.slice(G), ch.slice(Sprite), 0..) |ent, g, *sp, i| {
             const t = if (prevs.len > 0) G.interpolate(prevs[i], g, alpha) else g.local();
-            const cv = gfx.layer(sp.layer);
-            const normals: ?*gfx.Canvas = if (sp.lit and lights2d.soft_used) gfx.tryLayer(sp.normal_layer, 0) else null;
-            drawIn(cv, normals, t, sp);
+            const key: u64 = if (ids.len > 0) ids[i].id else (@as(u64, 1) << 32) + w.spawnOrder(ent);
+            ordered.append(std.heap.c_allocator, .{ .key = key, .t = t, .sp = sp, .plx = if (parallax.len > 0) parallax[i] else null }) catch @panic("oom");
         }
     }
+    std.mem.sort(Item, ordered.items, {}, lessItem);
+    for (ordered.items) |item| {
+        if (item.plx) |px| {
+            drawParallax(item, px);
+            continue;
+        }
+        const sp = item.sp.*;
+        const normals: ?*gfx.Canvas = if (sp.lit and lights2d.soft_used) gfx.tryLayer(sp.normal_layer, 0) else null;
+        drawIn(gfx.layer(sp.layer), normals, item.t, sp);
+    }
+}
+
+fn drawParallax(item: Item, px: Parallax) void {
+    const sp = item.sp.*;
+    if (!sp.visible or sp.texture.len == 0) return;
+    const outputs: u8 = if (gfx.layerIsPerOutput(sp.layer)) gfx.outputCount() else 1;
+    const size = quadOf(sp, gfx.texture(sp.texture)).rect.size.mul(.{ .x = @abs(item.t.scale.x), .y = @abs(item.t.scale.y) });
+    const reach = size.scale(0.5).length();
+    for (0..outputs) |o| {
+        const out: u8 = @intCast(o);
+        const view = gfx.outputView(out);
+        const base = item.t.pos.add(view.center.sub(px.origin).mul(Vec2.one.sub(px.factor)));
+        const half = m.v2(gfx.view_w, gfx.view_h).scale(0.5 / @max(view.zoom, 1e-6));
+        const first_x, const count_x = tiles(base.x, view.center.x, px.repeat.x, half.x + reach);
+        const first_y, const count_y = tiles(base.y, view.center.y, px.repeat.y, half.y + reach);
+        const cv = gfx.layerFor(sp.layer, out);
+        const normals: ?*gfx.Canvas = if (sp.lit and lights2d.soft_used) gfx.tryLayer(sp.normal_layer, out) else null;
+        var ix: u32 = 0;
+        while (ix < count_x) : (ix += 1) {
+            var iy: u32 = 0;
+            while (iy < count_y) : (iy += 1) {
+                var t = item.t;
+                t.pos = m.v2(base.x + (first_x + @as(f32, @floatFromInt(ix))) * px.repeat.x, base.y + (first_y + @as(f32, @floatFromInt(iy))) * px.repeat.y);
+                drawIn(cv, normals, t, sp);
+            }
+        }
+    }
+}
+
+const max_tiles: f32 = 64;
+
+fn tiles(base: f32, centre: f32, period: f32, reach: f32) struct { f32, u32 } {
+    if (period <= 0) return .{ 0, 1 };
+    const nearest = -@round((base - centre) / period);
+    const n = @min(@ceil(reach / period), max_tiles);
+    return .{ nearest - n, @intFromFloat(2 * n + 1) };
 }
