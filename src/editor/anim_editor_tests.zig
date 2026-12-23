@@ -15,6 +15,7 @@ const doc_mod = @import("doc.zig");
 const anim_edit = @import("anim_edit.zig");
 const anim_validate = @import("anim_validate.zig");
 const anim_editor = @import("anim_editor.zig");
+const inspector = @import("inspector.zig");
 const anim_debug = @import("anim_debug.zig");
 
 const alloc = std.testing.allocator;
@@ -879,4 +880,34 @@ test "editor: the graph editor edits and previews the graph of a 2D rig with the
     try expectEqualStrings(saved, again);
     try expect(!r.doc.isDataDirty(path));
     wipe(path);
+}
+
+fn assetsExist(_: []const u8) bool {
+    return true;
+}
+
+test "editor: the Inspector knows the rig and clip files of a Skeleton2D and the picker lists them" {
+    const r = try Rig.open(skel2d_assets);
+    defer r.close();
+    r.doc.opts.source_dir = skel2d_assets;
+    const rig_ext: []const u8 = ".skel2d";
+    const clips_ext: []const u8 = ".clips2d";
+    try expectEqual(inspector.DataNote.ok, inspector.dataNote(&r.doc, rig_ext, "rig/hero.skel2d", assetsExist));
+    try expectEqual(inspector.DataNote.ok, inspector.dataNote(&r.doc, clips_ext, "rig/hero.clips2d", assetsExist));
+    try expectEqual(inspector.DataNote.wrong_ext, inspector.dataNote(&r.doc, rig_ext, "rig/hero.clips2d", assetsExist));
+    try expectEqual(inspector.DataNote.wrong_ext, inspector.dataNote(&r.doc, clips_ext, "rig/hero.png", assetsExist));
+
+    var listed: std.ArrayList([]u8) = .empty;
+    defer {
+        for (listed.items) |p| alloc.free(p);
+        listed.deinit(alloc);
+    }
+    r.doc.listDataFiles(&listed);
+    var rigs: usize = 0;
+    var clips: usize = 0;
+    for (listed.items) |p| {
+        if (std.mem.endsWith(u8, p, ".skel2d")) rigs += 1;
+        if (std.mem.endsWith(u8, p, ".clips2d")) clips += 1;
+    }
+    try expect(rigs > 0 and clips > 0);
 }

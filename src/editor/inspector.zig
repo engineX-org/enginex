@@ -17,6 +17,7 @@ const gfx = @import("../gfx.zig");
 const tabs = @import("tabs.zig");
 const panels = @import("panels.zig");
 const navigation = @import("navigation.zig");
+const Doc = @import("doc.zig").Doc;
 
 const Entity = ecs.Entity;
 const Field = scene.Field;
@@ -476,6 +477,18 @@ fn drawLeafRow(ctx: *Ctx, f: *const Field, bytes: []u8, label: [:0]const u8, ori
     }
 }
 
+/// What the Inspector says under a data file field.
+pub const DataNote = enum { ok, wrong_ext, missing, unowned };
+
+/// The note under a field that names a data file `current` with extension `ext`: `check` tells whether
+/// an asset file exists.
+pub fn dataNote(doc: *Doc, ext: ?[]const u8, current: []const u8, check: *const fn ([]const u8) bool) DataNote {
+    if (ext) |x| if (!std.mem.endsWith(u8, current, x)) return .wrong_ext;
+    const set = doc.dataSetFor(current) orelse return .unowned;
+    if (doc.dataSets()[set].root == .assets and !check(current)) return .missing;
+    return .ok;
+}
+
 /// What follows the text box of a string that names a file: a button for the picker, then for a
 /// texture its thumbnail, or a note when the file is missing. Returns true when the picker chose a file.
 fn assetControls(ctx: *Ctx, f: *const Field, bytes: []u8, kind: scene.AssetKind) bool {
@@ -505,13 +518,11 @@ fn assetControls(ctx: *Ctx, f: *const Field, bytes: []u8, kind: scene.AssetKind)
                 ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "missing", .{});
             } else thumbnail(current, 120, 56);
         },
-        .data => {
-            const wrong_ext = if (f.hint.ext) |x| !std.mem.endsWith(u8, current, x) else false;
-            if (wrong_ext) {
-                ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "not a {s} file", .{f.hint.ext.?});
-            } else if (ed.doc.dataSetFor(current)) |set| {
-                if (ed.doc.dataSets()[set].root == .assets and !check(current)) ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "missing", .{});
-            } else ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "not a file of this kind", .{});
+        .data => switch (dataNote(&ed.doc, f.hint.ext, current, check)) {
+            .ok => {},
+            .wrong_ext => ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "not a {s} file", .{f.hint.ext.?}),
+            .missing => ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "missing", .{}),
+            .unowned => ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "not a file of this kind", .{}),
         },
         else => {
             if (check(current)) ig.textColoredf(ig.v4(0.4, 0.85, 0.5, 1), "{s}", .{@tagName(kind)}) else ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "missing", .{});
