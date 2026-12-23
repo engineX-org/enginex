@@ -56,6 +56,7 @@ const ecs = @import("../ecs/ecs.zig");
 const reflect = @import("reflect.zig");
 const comps = @import("components.zig");
 const reg_mod = @import("registry.zig");
+const builtin = @import("builtin.zig");
 const parse = @import("parse.zig");
 const prefab = @import("prefab.zig");
 const src = @import("source.zig");
@@ -217,7 +218,7 @@ fn prepareNode(gpa: Allocator, reg: *const Registry, ctx: *reflect.ReadCtx, tn: 
         for (cs.names, 0..) |_, k| {
             const cname = cs.name(ctx, k);
             const idx = reg.find(cname) orelse
-                return ctx.fail(ctx.doc.nameLoc(cs.val(k)), "unknown component .{s}", .{cname});
+                return builtin.unknown(ctx, ctx.doc.nameLoc(cs.val(k)), reg, cname);
             if (removed.has(idx)) return ctx.fail(ctx.doc.nameLoc(cs.val(k)), "component {s} is both removed and given", .{cname});
             mask.unite(reg.masks[idx]);
             try wk.own.append(gpa, .{ .entry = idx, .node = cs.val(k) });

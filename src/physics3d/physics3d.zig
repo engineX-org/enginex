@@ -65,7 +65,7 @@ const tr = @import("../transform.zig");
 const camera3d = @import("../r3d/camera3d.zig");
 
 pub const pose = @import("pose.zig");
-pub const components = @import("components.zig");
+const comps = @import("components.zig");
 pub const events = @import("events.zig");
 pub const systems = @import("systems.zig");
 const world_mod = @import("world.zig");
@@ -77,15 +77,18 @@ pub const Transform3D = pose.Transform3D;
 pub const ChildOf = pose.ChildOf;
 pub const PrevTransform3D = pose.PrevTransform3D;
 pub const GlobalTransform3D = pose.GlobalTransform3D;
-pub const Body3D = components.Body3D;
-pub const BodyKind = components.BodyKind;
-pub const CharacterState3D = components.CharacterState3D;
-pub const GroundState = components.GroundState;
-pub const Collider3D = components.Collider3D;
-pub const Shape = components.Shape;
-pub const Capsule3 = components.Capsule3;
-pub const Cylinder3 = components.Cylinder3;
-pub const MeshId = components.MeshId;
+pub const Body3D = comps.Body3D;
+pub const BodyKind = comps.BodyKind;
+pub const CharacterState3D = comps.CharacterState3D;
+pub const GroundState = comps.GroundState;
+pub const Collider3D = comps.Collider3D;
+pub const Shape = comps.Shape;
+pub const Capsule3 = comps.Capsule3;
+pub const Cylinder3 = comps.Cylinder3;
+pub const MeshId = comps.MeshId;
+
+/// The components a scene file can hold; `Collider3D` is made by the game's `Layers`, so it is the game's.
+pub const components = .{ Body3D, CharacterState3D };
 
 pub const LayerMask = physics_layers.LayerMask;
 pub const max_layers = physics_layers.max_layers;
@@ -106,7 +109,7 @@ pub fn Layers(comptime E: type) type {
         pub const Matrix = L2.Matrix;
         pub const bit = L2.bit;
         pub const mask = L2.mask;
-        pub const Collider3D = components.Collider3D(E);
+        pub const Collider3D = comps.Collider3D(E);
     };
 }
 

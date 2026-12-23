@@ -9,7 +9,7 @@ pub fn run() u8 {
         std.debug.print("hero3d: editor ids: skipped (built without the editor)\n", .{});
         return 0;
     }
-    const reg = e.scene.Registry.init(game.scene_types);
+    const reg = e.scene.Registry.init(e.scene.gameComponents(game.scene_types));
     const r = e.editor.id_check.run(e.fileio.alloc, &reg) catch |err| {
         std.debug.print("hero3d: editor ids: {s}\n", .{@errorName(err)});
         return 1;

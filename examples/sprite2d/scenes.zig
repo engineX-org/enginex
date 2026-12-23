@@ -31,7 +31,7 @@ pub var which: Scene = .lit;
 
 fn reg() *const scene.Registry {
     if (!reg_ready) {
-        reg_storage = scene.Registry.init(.{e.transform.Transform2D} ++ e.sprite2d.components ++ e.anim.sprite_components);
+        reg_storage = scene.Registry.init(scene.builtin_components);
         reg_ready = true;
     }
     return &reg_storage;

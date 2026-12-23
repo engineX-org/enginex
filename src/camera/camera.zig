@@ -50,24 +50,27 @@ const m = @import("../math.zig");
 const ecs = @import("../ecs/ecs.zig");
 const gfx = @import("../gfx.zig");
 
-pub const components = @import("components.zig");
+const comps = @import("components.zig");
 pub const ease = @import("ease.zig");
 pub const brain = @import("brain.zig");
 const systems = @import("systems.zig");
 
 pub const Ease = ease.Ease;
-pub const Blend = components.Blend;
-pub const Camera2D = components.Camera2D;
-pub const Damping = components.Damping;
-pub const Follow = components.Follow;
-pub const LookAhead = components.LookAhead;
-pub const Facing = components.Facing;
-pub const DeadZone = components.DeadZone;
-pub const Region = components.Region;
-pub const Confiner = components.Confiner;
-pub const Shake = components.Shake;
-pub const Path = components.Path;
-pub const all_layers = components.all_layers;
+pub const Blend = comps.Blend;
+pub const Camera2D = comps.Camera2D;
+pub const Damping = comps.Damping;
+pub const Follow = comps.Follow;
+pub const LookAhead = comps.LookAhead;
+pub const Facing = comps.Facing;
+pub const DeadZone = comps.DeadZone;
+pub const Region = comps.Region;
+pub const Confiner = comps.Confiner;
+pub const Shake = comps.Shake;
+pub const Path = comps.Path;
+pub const all_layers = comps.all_layers;
+
+/// The components a scene file can hold; `scene.builtin_components` registers them for every game.
+pub const components = .{ Camera2D, Follow, LookAhead, DeadZone, Confiner, Shake, Path };
 
 pub const View = brain.View;
 pub const Output = brain.Output;

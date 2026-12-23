@@ -154,7 +154,7 @@ fn walkerSystem(w: *ecs.World) void {
     }
 }
 
-pub const scene_types = r3d.components.scene_components ++ anim.components ++ .{Walker};
+pub const scene_types = .{Walker};
 
 pub const options: e.app.Options = .{
     .name = "anim3d",

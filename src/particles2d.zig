@@ -424,6 +424,9 @@ pub fn restart(entity: ecs.Entity) void {
     }
 }
 
+/// The components a scene file can hold; `scene.builtin_components` registers them for every game.
+pub const components = .{GpuParticles2D};
+
 pub const Info = struct {
     /// The clock of the emitter in seconds, after the steps taken so far.
     time: f32,

@@ -970,13 +970,11 @@ How a pixel is lit: `colour * energy * falloff * facing * shadow`.
 ## 2D sprites
 
 `enginex.sprite2d` draws sprites and 2D lights from scene files, with no drawing code in the game.
-A game opts in twice: it registers the engine's components, and it calls `sprite2d.install` on its
+The components are built in: every game registers them. A game opts in by calling `sprite2d.install` on its
 world; the engine then draws the world every frame, before the game's render callback. A game that does
-neither is not affected.
+not is not affected.
 
 ```zig
-const types = .{ Transform2D, Camera2D, Mover } ++ e.sprite2d.components;   // Sprite2D and the four lights
-...
 camera.install(&world, .{});
 e.sprite2d.install(&world);   // the render hooks draw the world; the game's render callback keeps its HUD
 ```
@@ -994,8 +992,8 @@ The scene file then holds the sprite and the light:
 } },
 ```
 
-`sprite2d.components` is `Sprite`, `PointLight2D`, `DirectionalLight2D`, `LightOccluder2D` and
-`CanvasModulate`. The sprite is named `Sprite2D` in scene files, so a game that has its own `Sprite`
+`sprite2d.components` is `Sprite` and `lights2d.components` is `PointLight2D`, `DirectionalLight2D`,
+`LightOccluder2D` and `CanvasModulate`. The sprite is named `Sprite2D` in scene files, so a game that has its own `Sprite`
 component can register both. The render hook of `sprite2d.install` runs after the one of `lights2d.install`, which gathers the lights,
 occluders and canvas modulate, and records every `Sprite` into the canvas of its layer.
 
@@ -1084,13 +1082,13 @@ Fill bench: `zig build -Doptimize=ReleaseFast mesh2d -- --bench=out.json --mode=
 `enginex.skel2d` deforms 2D meshes with bones. A `Skeleton2D` component names a rig (`.skel2d`: bones and the
 parts of the mesh, up to 4 weighted bones per vertex) and clips (`.clips2d`: rotate, translate and scale keys per
 bone, by bone name). The clips are baked by the sampler of the 3D skeletons and played by it, or by the same
-animation graph (`AnimGraph` on the same entity, `anim.components` in the registry): states, blends, layers and
+animation graph (`AnimGraph` on the same entity): states, blends, layers and
 bone masks work as in 3D, and mask joints are bone names. A bone is data in the rig, not an entity: a character is
 one component, saves as one component, and steps in the same order for any number of workers. Read a bone with
 `boneLocal` to attach something to it.
 
 ```zig
-reg = scene.Registry.init(.{ Transform2D } ++ skel2d.components ++ anim.components);
+reg = scene.Registry.init(scene.builtin_components);
 anim.install(&world, .{ .registry = &reg, .source = source });
 skel2d.install(&world, .{ .source = source });
 // .Skeleton2D = .{ .rig = "rig/hero.skel2d", .clips = "rig/hero.clips2d", .art = "art/hero.png",
@@ -1463,11 +1461,10 @@ const view = camera.viewFor(&world, 0, alpha);     // in render: the view the ca
 2D and in 3D: floats, ints, bools, `Vec2`, `Vec3`, `Quat` and `Color`. A tween is one field moving to a
 value. A timeline is a `.timeline` file with tracks of keys and event keys, played by a component.
 
-Install it once with the registry the game loads scenes with, and list `anim.components` in that
-registry so scenes can hold tweens and players:
+Install it once with the registry the game loads scenes with. `Tween`, `TimelinePlayer`, `AnimGraph` and
+`SpriteAnimator` are built-in components, so scenes can hold them in every game:
 
 ```zig
-const scene_types = .{ Transform2D, Door, Light } ++ enginex.anim.components;
 enginex.anim.install(&world, .{ .registry = &reg, .source = source });
 ```
 
@@ -1647,12 +1644,7 @@ a game added while it ran. Paths in a loaded scene stay valid while its `LoadRes
 
 A `SpriteAnimator` plays named clips of a `.anim2d` sheet file on the `Sprite2D` of its entity. It sets the
 sprite's `region` and flips every tick, so the normal map, the lights and the flips of "2D sprites" work
-on every frame with no extra code. Register `anim.sprite_components` next to `sprite2d.components`
-and call `anim.install` once:
-
-```zig
-const types = .{ Transform2D } ++ e.sprite2d.components ++ e.anim.sprite_components;
-```
+on every frame with no extra code. Call `anim.install` once:
 
 ```zig
 // scene file
@@ -1718,7 +1710,7 @@ only way to run a game: the loop itself is not public, and `app.Config` is what 
 
 ```zig
 pub const Game = struct {
-    pub const components = .{ Transform2D, e.camera.Camera2D, Mover } ++ e.sprite2d.components;
+    pub const components = .{Mover};                           // the game's own; the engine's are built in
     pub fn install(ctx: *e.app.Ctx) void { ... }               // systems, before the scene loads
     pub fn init(g: *Game, ctx: *e.app.Ctx) !void { ... }       // `g` is undefined; the scene is loaded
     pub fn tick(g: *Game, ctx: *e.app.Ctx, dt: f32) void { ... } // the world updates after it
@@ -1754,10 +1746,13 @@ shot_tick: u32 = 200 };` (`--demo`, `--shot-tick=7`) and receives the struct in 
 `src/scene/` (exported as `enginex.scene`) loads and saves entities from `.scene` files (ZON text). A game
 registers its component types once; reflection over the types is generated at compile time, so the
 editor lists, inspects, edits and saves the game's own types
-without runtime plugins.
+without runtime plugins. `scene.builtin_components` holds the engine's: the `components` of every module
+(`transform`, `camera`, `physics`, `sprite2d`, `lights2d`, `anim`, `nav2d`, `steering` and the other 2D modules in a
+`.@"2d"` build, plus `r3d`, `physics3d` and `nav` in a `.@"3d"` build). `runGame` registers them for every game,
+so `Game.components` lists only the game's own; listing a built-in there is a compile error.
 
 ```zig
-const reg = scene.Registry.init(.{ Transform2D, Body2D, Collider, Enemy, Sprite }); // at startup
+const reg = scene.Registry.init(scene.gameComponents(.{ Collider, Enemy, Sprite })); // at startup
 var prefabs = scene.Prefabs.init(gpa, &reg, source);      // source: disk, embedded, or both
 var loaded = try scene.load(&world, &prefabs, "scenes/level.scene", .{ .diag = &diag });
 defer loaded.deinit();                                    // owns strings and slices; keep it as long as the entities
@@ -2809,8 +2804,7 @@ try anim.tween(&cmd, face, "MorphWeights.weights.2", 1.0, 0.3, .{});        // o
 
 An `AnimGraph` component runs an `.animgraph` file on a skinned model: parameters, hierarchical state machines, 1D
 and 2D blend spaces, layers with bone masks, additive layers, clip events and sync groups. The entity also has an
-`Animator` (empty, it holds the palette slot) and a `MeshRenderer`. List `anim.components` in the scene registry to
-save the component; a scene keeps its parameters and state and never the graph.
+`Animator` (empty, it holds the palette slot) and a `MeshRenderer`. `AnimGraph` is a built-in component; a scene keeps its parameters and state and never the graph.
 
 ```zig
 const c = try world.resource(anim.Anim).?.loadGraph("anim/hero.animgraph");

@@ -1,7 +1,7 @@
 //! The 2D sprite animator: a `SpriteAnimator` component plays named clips of a `.anim2d` sheet file on
 //! the `Sprite2D` next to it, by setting the sprite's `region` and flips every tick.
 //!
-//!     scene.Registry.init(.{ Transform2D } ++ sprite2d.components ++ anim.sprite_components)
+//!     scene.Registry.init(scene.builtin_components)
 //!     anim.install(&world, .{ .registry = &reg, .source = source });
 //!
 //!     .{ .Transform2D = .{},

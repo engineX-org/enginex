@@ -14,8 +14,8 @@
             .name = "crate",
             .components = .{
                 .Transform2D = .{ .pos = .{ -120, 40 }, .scale = .{ 3, 3 } },
-                .Mover = .{},
                 .Sprite2D = .{ .texture = "art/crate.png", .normal_texture = "art/crate_n.png" },
+                .Mover = .{},
             },
         },
         .{

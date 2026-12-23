@@ -1,7 +1,3 @@
-//! Components of the 3D renderer, and the list a game gives `scene.Registry.init` so 3D scenes are
-//! `.scene` files too:
-//!
-//!     const reg = scene.Registry.init(r3d.components.scene_components ++ .{ Hero, Crystal });
 const std = @import("std");
 const tr = @import("../transform.zig");
 const anim = @import("anim.zig");
@@ -112,7 +108,7 @@ pub const MeshRenderer = struct {
 };
 
 /// Every 3D component the engine registers for scene files, in the order they are written.
-pub const scene_components = .{
+pub const all = .{
     Transform3D,
     MeshRenderer,
     Animator,

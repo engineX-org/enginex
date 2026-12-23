@@ -163,6 +163,9 @@ pub const ChildOf = struct {
     };
 };
 
+/// The components a scene file can hold; `scene.builtin_components` registers them for every game.
+pub const components = .{ Transform2D, ChildOf };
+
 /// State of the propagation. A resource, inserted by `install`.
 pub const Stats = struct {
     /// Deepest chain found by the last depth pass.

@@ -56,13 +56,13 @@ var nav_reg_ready = false;
 fn registry() *const scene.Registry {
     if (nav_game) {
         if (!nav_reg_ready) {
-            nav_reg_storage = scene.Registry.init(r3d_comps.scene_components ++ .{ tr.ChildOf, Collider, p3.Body3D, r3d_collider.ModelCollider(Layer) } ++ nav.components);
+            nav_reg_storage = scene.Registry.init(scene.gameComponents(.{ Collider, r3d_collider.ModelCollider(Layer) }));
             nav_reg_ready = true;
         }
         return &nav_reg_storage;
     }
     if (!reg_ready) {
-        reg_storage = scene.Registry.init(r3d_comps.scene_components ++ .{ tr.ChildOf, Collider });
+        reg_storage = scene.Registry.init(scene.gameComponents(.{Collider}));
         reg_ready = true;
     }
     return &reg_storage;

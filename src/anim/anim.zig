@@ -16,8 +16,7 @@
 //!     for (world.resource(anim.AnimEvents).?.all()) |ev| switch (ev.kind) { ... };
 //!
 //! Tweens are entities that carry a `Tween` component; a timeline plays from a `TimelinePlayer`
-//! component that names a `.timeline` file (`timeline.zig`). Both are saved in scene files by listing
-//! `anim.components` in the registry.
+//! component that names a `.timeline` file (`timeline.zig`).
 //!
 //! Time. The step runs once per tick in `.update` and advances by the world's `dt`. A tween of
 //! `duration` seconds ends on the tick where the time it has seen reaches `duration` (to within a
@@ -25,11 +24,11 @@
 //! A tween or player added during tick N (or through `Commands` before the first update) runs from
 //! tick N + 1 on; one added before `update` runs on tick 1.
 //!
-//! An `AnimGraph` component runs an `.animgraph` file on a skinned model (`graph.zig`); list
-//! `anim.components` in the registry to save it in scenes. Its events join the others, after the sprite ones.
+//! An `AnimGraph` component runs an `.animgraph` file on a skinned model (`graph.zig`).
+//! Its events join the others, after the sprite ones.
 //!
-//! Sprite animators (`sprite_anim.zig`) play clips of a `.anim2d` file on a `Sprite2D`; list
-//! `anim.sprite_components` in the registry too. They step after tweens and timelines.
+//! Sprite animators (`sprite_anim.zig`) play clips of a `.anim2d` file on a `Sprite2D`.
+//! They step after tweens and timelines.
 //!
 //! Events are polled, like collision events: `AnimEvents` is rebuilt every tick when the step runs,
 //! so systems registered after `install`, and `.post_update` and later, see this tick's events and
@@ -498,11 +497,8 @@ pub const Config = struct {
     root: scene.data.Root = .source,
 };
 
-/// The component types to add to the game's registry so scenes can hold tweens and players.
-pub const components = .{ Tween, TimelinePlayer, AnimGraph };
-
-/// The component to add as well, next to `sprite2d.components`, so scenes can hold sprite animators.
-pub const sprite_components = .{SpriteAnimator};
+/// The components a scene file can hold; `scene.builtin_components` registers them for every game.
+pub const components = .{ Tween, TimelinePlayer, AnimGraph, SpriteAnimator };
 
 /// Adds the `Anim` and `AnimEvents` resources and the step system. Call once, before the first update.
 pub fn install(w: *ecs.World, cfg: Config) void {

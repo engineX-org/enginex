@@ -89,7 +89,7 @@ pub const Entry = struct {
     remove: *const fn (world: *ecs.World, e: ecs.Entity) void,
 };
 
-fn nameOf(comptime T: type) []const u8 {
+pub fn nameOf(comptime T: type) []const u8 {
     return if (@hasDecl(T, "scene_name")) T.scene_name else reflect.shortTypeName(T);
 }
 

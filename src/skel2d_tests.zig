@@ -136,7 +136,7 @@ var reg_ready = false;
 
 fn registry() *const scene.Registry {
     if (!reg_ready) {
-        reg_storage = scene.Registry.init(.{tr.Transform2D} ++ skel2d.components ++ anim.components);
+        reg_storage = scene.Registry.init(scene.builtin_components);
         reg_ready = true;
     }
     return &reg_storage;

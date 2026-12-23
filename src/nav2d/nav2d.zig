@@ -73,6 +73,7 @@ pub const drawAgentPath = draw.drawAgentPath;
 pub const previewPath = draw.previewPath;
 
 /// The components a scene file can hold; add them to the game's scene registry.
+/// The components a scene file can hold; `scene.builtin_components` registers them for every game.
 pub const components = .{ NavMesh2D, NavAgent2D };
 
 pub const Config = struct {
