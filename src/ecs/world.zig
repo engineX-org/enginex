@@ -27,6 +27,22 @@ pub const Phase = system.Phase;
 
 var default_logged: std.atomic.Value(bool) = .init(false);
 
+/// A function the engine runs on a world once per rendered frame, after the frame's tick work and before the
+/// game's own `render`. It records what the world shows; it must not change anything a tick reads.
+pub const RenderHook = *const fn (w: *World, alpha: f32) void;
+
+var render_worlds: std.ArrayList(*World) = .empty;
+
+/// Runs the render hooks of every world that has any: worlds in the order of their first hook, each
+/// world's hooks in registration order. `alpha` in [0,1] is how far the frame is between the last two ticks.
+/// The app loop calls this once per frame.
+pub fn runRenderHooks(alpha: f32) void {
+    for (render_worlds.items) |w| {
+        if (std.debug.runtime_safety) w.checkRenderHooksAddress() catch @panic("ecs: a world with render hooks was moved");
+        for (w.render_hooks.items) |h| h(w, alpha);
+    }
+}
+
 /// The worker count of a world with `Config.threads == null`: the performance cores - 1 on a CPU
 /// with performance and efficiency cores (the calling thread works too), else the logical cpus - 1.
 /// The first call prints the count and the reason.
@@ -82,6 +98,9 @@ pub const World = struct {
     schedules: [system.phase_count]system.Schedule = @splat(.{}),
     next_system_id: u32 = 1,
 
+    render_hooks: std.ArrayList(RenderHook) = .empty,
+    render_reg: ?*World = null,
+
     scripts: std.ArrayList(*script.Entry) = .empty,
     script_of: [cfg.max_components]u16 = @splat(none_col),
     destroy_mask: Mask = .{},
@@ -110,6 +129,10 @@ pub const World = struct {
     }
 
     pub fn deinit(w: *World) void {
+        if (w.render_reg) |at| {
+            if (std.mem.indexOfScalar(*World, render_worlds.items, at)) |i| _ = render_worlds.orderedRemove(i);
+        }
+        w.render_hooks.deinit(w.alloc);
         w.pool.destroy();
         for (w.archetypes.items) |a| {
             if (a.has_deinit) {
@@ -556,6 +579,25 @@ pub const World = struct {
         w.schedules[pi].dirty = true;
     }
 
+    /// `error.WorldMoved` when this world has render hooks and is not at the address it had when its first hook was
+    /// added: the engine would run the hooks on memory that is not the world. `addRenderHook`, `update` and
+    /// `runRenderHooks` assert it in Debug and ReleaseSafe builds.
+    pub fn checkRenderHooksAddress(w: *const World) error{WorldMoved}!void {
+        if (w.render_reg) |at| if (at != w) return error.WorldMoved;
+    }
+
+    /// Adds `f` to the functions the engine runs on this world once per rendered frame (see `RenderHook`),
+    /// after the ones added before it. Adding the same function again does nothing. The world must stay at
+    /// the address it has at its first hook until `deinit`. A module calls this from its `install`.
+    pub fn addRenderHook(w: *World, f: RenderHook) void {
+        w.checkRenderHooksAddress() catch @panic("ecs: a world with render hooks was moved");
+        for (w.render_hooks.items) |h| if (h == f) return;
+        w.render_hooks.append(w.alloc, f) catch @panic("ecs: out of memory (render hooks)");
+        if (w.render_reg != null) return;
+        render_worlds.append(std.heap.page_allocator, w) catch @panic("ecs: out of memory (render hooks)");
+        w.render_reg = w;
+    }
+
     /// Explicit script registration. Optional: a script type is also registered the first time an
     /// entity gets it. Registering in a fixed order fixes the order scripts run in.
     pub fn registerScript(w: *World, comptime T: type) void {
@@ -607,6 +649,7 @@ pub const World = struct {
 
     /// Runs every phase in order, with a sync point after each.
     pub fn update(w: *World, dt: f32) void {
+        if (std.debug.runtime_safety) w.checkRenderHooksAddress() catch @panic("ecs: a world with render hooks was moved");
         inline for (@typeInfo(Phase).@"enum".field_names) |name| w.runPhase(@field(Phase, name), dt);
     }
 };

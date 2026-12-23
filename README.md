@@ -317,7 +317,7 @@ a broken `render.zon`.
 ### Outputs
 
 The passes run once for each `CameraBrain` output, with that output's view and
-viewport. `camera.viewForRender` hands them to `gfx`. Targets are sized from the
+viewport. The camera's render hook hands them to `gfx`. Targets are sized from the
 output's pixels. A layer without `per_output` is recorded once and drawn by
 every output. `View.layer_mask` hides the canvas passes of layers whose bit is
 off. `zig build split-demo` opens a window with two outputs.
@@ -930,8 +930,8 @@ maps. Both are optional. `examples/lights2d` is a whole graph, and `zig build te
 (window and GPU) measures it.
 
 Components, each with `Transform2D` (and a `GlobalTransform2D`, which the transform systems add).
-`lights2d.gather(&world, alpha)` turns them into this frame's lights and occluders, and
-`sprite2d.draw` calls it (see "2D sprites"); a game that does not use ECS fills `gfx.lights`, `gfx.occluders` and `lights2d.addOccluder` itself.
+`lights2d.install(&world)` adds a render hook that turns them into this frame's lights and occluders, and
+`sprite2d.install` and `skel2d.install` call it (see "2D sprites"); a game that does not use ECS fills `gfx.lights`, `gfx.occluders` and `lights2d.addOccluder` itself.
 
 | Component | Fields (default) |
 |---|---|
@@ -970,16 +970,15 @@ How a pixel is lit: `colour * energy * falloff * facing * shadow`.
 ## 2D sprites
 
 `enginex.sprite2d` draws sprites and 2D lights from scene files, with no drawing code in the game.
-A game opts in twice: it registers the engine's components, and it calls `sprite2d.draw` once in its
-render callback. A game that does neither is not affected.
+A game opts in twice: it registers the engine's components, and it calls `sprite2d.install` on its
+world; the engine then draws the world every frame, before the game's render callback. A game that does
+neither is not affected.
 
 ```zig
 const types = .{ Transform2D, Camera2D, Mover } ++ e.sprite2d.components;   // Sprite2D and the four lights
 ...
-fn render(alpha: f32) void {
-    _ = camera.viewForRender(&world, alpha);
-    e.sprite2d.draw(&world, alpha);
-}
+camera.install(&world, .{});
+e.sprite2d.install(&world);   // the render hooks draw the world; the game's render callback keeps its HUD
 ```
 
 The scene file then holds the sprite and the light:
@@ -997,8 +996,8 @@ The scene file then holds the sprite and the light:
 
 `sprite2d.components` is `Sprite`, `PointLight2D`, `DirectionalLight2D`, `LightOccluder2D` and
 `CanvasModulate`. The sprite is named `Sprite2D` in scene files, so a game that has its own `Sprite`
-component can register both. `sprite2d.draw` first calls `lights2d.gather` for the lights, occluders and
-canvas modulate, then records every `Sprite` into the canvas of its layer.
+component can register both. The render hook of `sprite2d.install` runs after the one of `lights2d.install`, which gathers the lights,
+occluders and canvas modulate, and records every `Sprite` into the canvas of its layer.
 
 | Field | Default | Meaning |
 |---|---|---|
@@ -1097,7 +1096,7 @@ skel2d.install(&world, .{ .source = source });
 // .Skeleton2D = .{ .rig = "rig/hero.skel2d", .clips = "rig/hero.clips2d", .art = "art/hero.png",
 //                  .normal_art = "art/hero_n.png", .clip = "idle" }
 world.get(skel2d.Skeleton2D, hero).?.play("walk");    // without a graph
-skel2d.draw(&world, gfx.layer("world"), gfx.layer("normals"), alpha);
+// skel2d.install also registers the render hook that draws every Skeleton2D in the canvas of its `layer`
 ```
 
 Weights are normalised to sum to 1 when a rig loads; a vertex with no bone, a missing bone, a negative weight or a
@@ -1196,6 +1195,12 @@ world.update(dt);
 - Script components with `start`, `update` or `onDestroy` hooks run on the
   calling thread after
   the `.update` systems.
+- Render hooks draw a world. `world.addRenderHook(f)` adds `fn (w: *World, alpha: f32) void`, and the app loop
+  runs the hooks of every world once per rendered frame, after the ticks and the editor's frame and before
+  the game's `render`, in registration order, with the interpolation alpha. A module registers its hook in its
+  `install` (`camera`, `sprite2d`, `lights2d`, `skel2d`, `particles2d`, `r3d`), so a game that installs a module
+  needs no per-frame draw call and `render` keeps its HUD. A hook records what the world shows and writes
+  nothing a tick reads: a run with every frame drawn has the same hashes as a headless one.
 - `-Dentity64=true` widens entity handles from 20+12 bits (u32) to 32+32 bits
   (u64).
 - Zones `ecs.*` appear in profiler reports. Call `sokol.time.setup()` first when
@@ -1254,8 +1259,7 @@ motion. Cameras may be children too: a camera is steered in world space and keep
 profile build has no 3D code in it: `test-2d` and `check-noprofile` build it that way.
 
 ```zig
-particles2d.install(&world);                          // the `.update` tick, once
-particles2d.draw(&world, gfx.layer("world"), alpha);  // every frame, from the render callback
+particles2d.install(&world);   // the `.update` tick and the render hook that draws the emitters, once
 ```
 
 Register `particles2d.GpuParticles2D` in the scene registry for scene files and the inspector. The entity needs `Transform2D`.
@@ -1397,7 +1401,7 @@ const cam = world.spawn(.{
 });
 camera.addTrauma(&world, 0.4);                     // shakes the live camera
 camera.snap(&world);                               // after a teleport: place cameras, cut the view
-const view = camera.viewForRender(&world, alpha);  // per frame; calls gfx.setView(center, zoom)
+const view = camera.viewFor(&world, 0, alpha);     // in render: the view the camera's render hook gave gfx
 ```
 
 - Per tick, per camera, in this order: `Shake`, `Path`, `Follow` (target +
@@ -1434,8 +1438,8 @@ const view = camera.viewForRender(&world, alpha);  // per frame; calls gfx.setVi
   that runs before `world.update` can set `Follow.offset`, `Facing.dir` or
   `Camera2D.enabled` and is
   seen the same tick.
-- The brain keeps the previous and the current view; `viewForRender(world,
-  alpha)` interpolates the
+- The brain keeps the previous and the current view; `viewFor(world,
+  output, alpha)` interpolates the
   centre and zoom like `PrevTransform2D`, so the camera is smooth at any refresh
   rate. The shake
   offset is the current tick's.
@@ -2478,8 +2482,8 @@ props, 86 point and spot lights, a sun with cascaded shadows, spot shadows and p
 - Textures get a full mip chain at load (sampled trilinear, 8x anisotropy), images decode on the worker pool
   and a model's images upload together, so a launch shows a loading frame within ~100 ms and the first real
   frame within ~300 ms (ReleaseFast, M4). `--report-startup` prints where launch time goes.
-- A frame is built from what exists when it is drawn: `r3d.beginFrame` gives new entities their world
-  transform and loads their models, and `camera3d.viewForRender` places the cameras on the first call, so a
+- A frame is built from what exists when it is drawn: the 3D render hook of `r3d.install` gives new entities their world
+  transform and loads their models, and places the cameras on the first call, so a
   frame that comes before the first tick is complete.
 - `r3d.collider` makes physics shapes from models: `ModelCollider` (hull, mesh or box, in scene files) and
   `shapeFor`. A scene saves the built `Collider3D` with a mesh id that only its own world knows, so every world

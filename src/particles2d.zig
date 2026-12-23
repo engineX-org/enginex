@@ -1,10 +1,10 @@
 //! GPU particles in 2D: the `GpuParticles2D` component (an emitter with a process material, see
 //! `src/particles/process.zig`) and the canvas draw that simulates and draws them. Exported as `enginex.particles2d`.
 //!
-//! A game installs the tick once and draws the emitters of a world into a canvas once per frame:
+//! A game installs the module on its world; the `.update` system ticks the emitters and a render hook
+//! draws them into the canvas of each emitter's layer every frame:
 //!
-//!     particles2d.install(&world);                         // the `.update` system
-//!     particles2d.draw(&world, gfx.layer("world"), alpha); // from the render callback
+//!     particles2d.install(&world);
 //!
 //! and registers `particles2d.GpuParticles2D` in its scene registry so scenes and the editor's inspector have it.
 //!
@@ -21,7 +21,7 @@
 //! The draw is one instanced call per emitter, at the emitter's `z` in the canvas's draw order, textured quads (a sprite
 //! sheet plays over a life), alpha blended or added. Each emitter hands the canvas the rectangle its particles can reach
 //! (`bounds`); the canvas keeps the draw for the views that see it and leaves it out of the others, like a sprite. Particles are not lit unless the emitter says
-//! `lit` and the canvas is lit: then an alpha blended particle takes the diffuse light of the scene lights like a sprite
+//! `lit`: then an alpha blended particle takes the diffuse light of the scene lights like a sprite
 //! without a normal map. Additive particles are never lit.
 const std = @import("std");
 const sokol = @import("sokol");
@@ -112,7 +112,8 @@ pub const GpuParticles2D = struct {
     modulate: Color = .white,
     /// The draw order in the canvas, like a sprite's.
     z: i32 = 0,
-    /// Lights touch it while the canvas is lit (alpha blended particles only).
+    layer: []const u8 = "world",
+    /// Lights touch it (alpha blended particles only).
     lit: bool = false,
     /// Bits 0 to 7 that a light's `cull_mask` is tested against; 0 is every light.
     light_mask: u8 = 0,
@@ -144,9 +145,10 @@ comptime {
 /// Mixed into every emitter's seed. A game sets it from its own seed to make a run repeatable.
 pub var global_seed: u32 = 0;
 
-/// Emitters the last frame drew. The canvas leaves an emitter out of a view whose rectangle misses its bounds, so it
-/// does not count there (`gfx.cull_stats` counts the ones left out).
+/// Emitters the last frame drew, as read in the render callback or later. The canvas leaves an emitter out of a view
+/// whose rectangle misses its bounds, so it does not count there (`gfx.cull_stats` counts the ones left out).
 pub var drawn: u32 = 0;
+var drawing: u32 = 0;
 
 /// Steps a frame replays at most per emitter: a stall merges the older ones into one.
 const max_pending = 16;
@@ -410,9 +412,9 @@ pub fn system(w: *ecs.World) void {
     advance(w, w.dt);
 }
 
-/// Adds the tick of the emitters to `w`.
 pub fn install(w: *ecs.World) void {
     w.addSystem(.update, system);
+    w.addRenderHook(drawHook);
 }
 
 /// Starts the emitter of `entity` again: its particles go and the cycle begins.
@@ -567,13 +569,12 @@ fn lessKey(_: void, a: *Emitter, b: *Emitter) bool {
     return a.key < b.key;
 }
 
-/// Records the emitters of `w` in `cv`, each at its `z`. Call it once per frame from the render callback with the render
-/// alpha. A world whose ticks do not run (the editor outside play mode) shows its particles moving anyway, in real time.
-pub fn draw(w: *ecs.World, cv: *gfx.Canvas, alpha: f32) void {
+fn drawHook(w: *ecs.World, alpha: f32) void {
     if (frame_stamp != gfx.frame_count) {
         frame_stamp = gfx.frame_count;
         frame_alpha = std.math.clamp(alpha, 0, 1);
-        drawn = 0;
+        drawn = drawing;
+        drawing = 0;
         if (alpha >= 1 and ticks == ticks_at_frame) advance(w, std.math.clamp(gfx.frame_dt, 0, 0.1));
         ticks_at_frame = ticks;
     }
@@ -583,26 +584,25 @@ pub fn draw(w: *ecs.World, cv: *gfx.Canvas, alpha: f32) void {
         if (e.seen and e.comp.visible and e.have_xf) order.append(alloc, e) catch @panic("oom");
     }
     std.mem.sort(*Emitter, order.items, {}, lessKey);
-    const was_z = cv.z;
-    const was_mod = cv.modulate;
     for (order.items) |e| {
         const p = &e.comp;
+        const cv = gfx.layer(p.layer);
+        const was_z = cv.z;
         e.canvas_xf = cv.xf;
         e.modulate = cv.modulate.mul(p.modulate);
-        e.lit = if (cv.lit and p.lit and p.blend == .alpha) (if (p.light_mask == 0) 1 else 1 + @as(f32, @floatFromInt(p.light_mask))) else 0;
+        e.lit = if (p.lit and p.blend == .alpha) (if (p.light_mask == 0) 1 else 1 + @as(f32, @floatFromInt(p.light_mask))) else 0;
         cv.z = p.z;
         cv.custom(.{ .data = e.key, .bounds = boundsOf(e), .prepare = prepare, .draw = drawEmitter });
         const b = cv.customs.items[cv.customs.items.len - 1].bounds;
         e.canvas_bounds = b;
+        cv.z = was_z;
     }
-    cv.z = was_z;
-    cv.modulate = was_mod;
 }
 
 fn drawEmitter(key: u64, env: *const gfx.CustomEnv) void {
     const e = emitters.get(key) orelse return;
     const s = if (e.sim) |*sm| sm else return;
-    drawn += 1;
+    drawing += 1;
     const p = &e.comp;
     sg.applyPipeline(pipeline(.{ .target = env.target, .additive = p.blend == .additive }));
     var vs = std.mem.zeroes(shd.PqVs);

@@ -82,7 +82,7 @@ const Game = struct {
         }
     }
 
-    pub fn render(g: *Game, ctx: *e.app.Ctx, alpha: f32) void {
+    pub fn render(g: *Game, ctx: *e.app.Ctx, _: f32) void {
         defer frame += 1;
         if (g.flags.check) {
             if (check.drive(frame)) |code| {
@@ -90,14 +90,14 @@ const Game = struct {
                 return;
             }
             scenes.animate(check.seriesFrame(frame));
-            scenes.record(alpha, frame);
+            scenes.record(frame);
         } else if (g.bench) {
             if (frame == 0) scenes.setup(.bench, g.opts);
-            scenes.record(alpha, frame);
+            scenes.record(frame);
         } else {
             if (frame == 0) scenes.setup(g.flags.scene, g.opts);
             scenes.animate(frame);
-            scenes.record(alpha, frame);
+            scenes.record(frame);
             if (g.flags.shot) |p| {
                 if (frame == g.flags.shot_frame) gfx.requestScreenshot(p);
                 if (frame == g.flags.shot_frame + 6) ctx.quit(0);

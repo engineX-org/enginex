@@ -333,7 +333,6 @@ pub fn record(frame: u32) void {
     gfx.setOutputs(rects[0..n_out]);
     const w = gfx.layer("world");
     const n = gfx.layer("normals");
-    p2d.draw(&world, w, 1.0);
     // A translucent lit floor under everything: the lights show on it as pools and shadows.
     w.lit = true;
     w.z = -10;

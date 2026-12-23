@@ -3,7 +3,7 @@
 A 2D game with no drawing code that shows the built-in sprites and lights of
 `enginex.sprite2d`. Each
 scene is a scene file of `Sprite2D`, light and occluder entities, drawn by
-`sprite2d.draw`. It is also
+the engine. It is also
 their rendered check.
 
 ```sh

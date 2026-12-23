@@ -12,13 +12,15 @@ const builtin = @import("builtin");
 const startup = @import("startup.zig");
 const debug = @import("debug.zig");
 const app = @import("app.zig");
+const ecs = @import("ecs/ecs.zig");
 
 pub const Game = struct {
     ctx: *anyopaque,
     init: *const fn (ctx: *anyopaque) void,
     /// Fixed tick. `dt` is app.TICK * app.time_scale; `real_dt` is app.TICK.
     tick: *const fn (ctx: *anyopaque, dt: f32, real_dt: f32) void,
-    /// Record a frame; `alpha` in [0,1) interpolates between the last two ticks.
+    /// Record a frame; `alpha` in [0,1) interpolates between the last two ticks. The render hooks of the worlds
+    /// (`ecs.World.addRenderHook`) have run just before, with the same `alpha`, so the built-in components are drawn.
     render: *const fn (ctx: *anyopaque, alpha: f32, frame_dt: f32) void,
     shutdown: *const fn (ctx: *anyopaque) void,
 };
@@ -191,7 +193,9 @@ fn frameCb() callconv(.c) void {
     gfx.frame_dt = @floatCast(dt);
     gfx.beginFrame();
     if (editor_hooks) |h| h.frame(h.ctx, dt);
-    game.render(game.ctx, if (cfg.lockstep or !ticking) 1.0 else @floatCast(acc / app.TICK), @floatCast(dt));
+    const alpha: f32 = if (cfg.lockstep or !ticking) 1.0 else @floatCast(acc / app.TICK);
+    ecs.runRenderHooks(alpha);
+    game.render(game.ctx, alpha, @floatCast(dt));
     if (editor_hooks) |h| h.after_render(h.ctx);
     zr.end();
     const zs = prof.zone("render.submit");
@@ -299,6 +303,7 @@ pub fn run(g: Game, c: app.Config) u8 {
             zt.end();
             const zr = prof.zone("render.record");
             gfx.beginFrame();
+            ecs.runRenderHooks(0);
             game.render(game.ctx, 0, @floatCast(app.TICK));
             zr.end();
             app.frame_count += 1;

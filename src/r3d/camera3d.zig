@@ -12,8 +12,8 @@
 //!     });
 //!     // each tick, before world.update: feed the rig
 //!     world.get(camera3d.ThirdPersonOrbit, cam).?.look(camera3d.pollLook(dt));
-//!     // each frame, in the renderer:
-//!     const view = camera3d.viewForRender(&world, alpha);
+//!     // in the render callback, the view the engine drew this frame:
+//!     const view = camera3d.viewAt(&world, alpha);
 //!
 //! Cameras are roots: a rig writes the world transform into `Transform3D`.
 //!
@@ -349,11 +349,8 @@ pub fn current(w: *ecs.World) View3D {
     return brain(w).cur;
 }
 
-/// The renderer's call, once per frame: the live view `alpha` of the way through the tick. A frame that
-/// comes before the first tick snaps the cameras first.
-pub fn viewForRender(w: *ecs.World, alpha: f32) View3D {
-    // Before the first tick the brain has no view: place the cameras now instead of drawing from the origin.
-    if (!brain(w).valid) snap(w);
+/// The live view `alpha` of the way through the tick. The brain has no view before the first tick or `snap`.
+pub fn viewAt(w: *ecs.World, alpha: f32) View3D {
     return brain(w).interpolated(alpha);
 }
 

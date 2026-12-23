@@ -407,3 +407,42 @@ test "skel2d: a character has its first pose before its first tick, from a clip 
         try std.testing.expectApproxEqAbs(a.pos.y, b.pos.y, 0.05);
     }
 }
+
+const gfx = @import("gfx.zig");
+const lights2d = @import("lights2d.zig");
+const sprite2d = @import("sprite2d.zig");
+
+fn expectLightsBeforeDraws(w: *ecs.World) !void {
+    var lone = try ecs.World.init(alloc, .{ .threads = 0 });
+    defer lone.deinit();
+    lights2d.install(&lone);
+    try std.testing.expectEqual(@as(usize, 2), w.render_hooks.items.len);
+    try std.testing.expect(w.render_hooks.items[0] == lone.render_hooks.items[0]);
+    const pos = @import("math.zig").v2(10, 20);
+    _ = w.spawn(.{ tr.Transform2D{ .pos = pos }, tr.GlobalTransform2D{ .pos = pos }, lights2d.PointLight2D{} });
+    gfx.lights.clearRetainingCapacity();
+    ecs.runRenderHooks(1);
+    try std.testing.expectEqual(@as(usize, 1), gfx.lights.items.len);
+    gfx.lights.clearRetainingCapacity();
+}
+
+test "sprite2d: a world that installs only sprite2d gathers its 2D lights before its sprites draw" {
+    const was = gfx.headless;
+    gfx.headless = true;
+    defer gfx.headless = was;
+    var w = try ecs.World.init(alloc, .{ .threads = 0 });
+    defer w.deinit();
+    sprite2d.install(&w);
+    try expectLightsBeforeDraws(&w);
+}
+
+test "skel2d: a world that installs only skel2d gathers its 2D lights before its skeletons draw" {
+    const was = gfx.headless;
+    gfx.headless = true;
+    defer gfx.headless = was;
+    var w = try ecs.World.init(alloc, .{ .threads = 0 });
+    defer w.deinit();
+    anim.install(&w, .{ .registry = registry(), .source = embedded().source() });
+    skel2d.install(&w, .{ .source = embedded().source() });
+    try expectLightsBeforeDraws(&w);
+}

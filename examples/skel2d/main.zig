@@ -63,16 +63,15 @@ const Game = struct {
             scenes.setWave(if (map.pressed(.wave)) 1 else 0);
         }
         scenes.tick(dt);
+        if (g.flags.check) {
+            defer frame += 1;
+            if (check.drive(frame)) |code| ctx.quit(code);
+        }
     }
 
     pub fn render(g: *Game, ctx: *e.app.Ctx, alpha: f32) void {
-        defer frame += 1;
-        if (g.flags.check) {
-            if (check.drive(frame)) |code| {
-                ctx.quit(code);
-                return;
-            }
-        } else {
+        if (!g.flags.check) {
+            defer frame += 1;
             if (frame == 0 and !g.in_editor) scenes.setup(g.flags.scene);
             if (g.flags.shot) |p| {
                 if (frame == 60) gfx.requestScreenshot(p);

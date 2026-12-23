@@ -11,6 +11,8 @@
 //!   are drawn on the character and not on the background, along each edge.
 //! - series: idle, a walk that starts, walks, stops and settles: in each phase no 16 x 16 block of the picture
 //!   changes by more than the phase's limit from one frame to the next.
+//! - mixed: a scene file with a sprite, a particle emitter and the character, and no drawing code in this game:
+//!   all three are in the picture.
 const std = @import("std");
 const e = @import("enginex");
 const scenes = @import("scenes.zig");
@@ -40,7 +42,9 @@ const plates_at = hero_len;
 const still_at = plates_at + plate_order.len * plate_len;
 const seam_at = still_at + still_len;
 const series_at = seam_at + seam_len;
-const end_at = series_at + series_n + 4;
+const mixed_at = series_at + series_n + 4;
+const mixed_shot = 8;
+const end_at = mixed_at + mixed_shot + 4;
 
 var pending: ?usize = null;
 var snaps: [seam_n][4][3]Vec2 = undefined;
@@ -98,7 +102,7 @@ pub fn drive(frame: u32) ?u8 {
         }
         return null;
     }
-    if (frame < end_at) {
+    if (frame < mixed_at) {
         const f = frame - series_at;
         if (f == 0) scenes.setup(.hero);
         if (f == series_turn) scenes.setSpeed(1);
@@ -107,6 +111,12 @@ pub fn drive(frame: u32) ?u8 {
             var b: [96]u8 = undefined;
             gfx.requestScreenshot(pathOf(&b, "series", f));
         }
+        return null;
+    }
+    if (frame < end_at) {
+        const f = frame - mixed_at;
+        if (f == 0) scenes.setup(.mixed);
+        if (f == mixed_shot) gfx.requestScreenshot(dir ++ "skel2d_mixed.png");
         return null;
     }
     return evaluate();
@@ -204,6 +214,7 @@ fn evaluate() u8 {
     still(&r);
     seams(&r);
     series(&r);
+    mixed(&r);
     return if (r.failed) 1 else 0;
 }
 
@@ -317,4 +328,26 @@ fn series(r: *Report) void {
     for (phases, 0..) |ph, k| {
         r.is(ph.name, worst[k] <= ph.limit, "largest 16 x 16 block step {d:.3}, limit {d:.3}", .{ worst[k], ph.limit });
     }
+}
+
+fn mixed(r: *Report) void {
+    const sh = Shot.load(dir ++ "skel2d_mixed.png") orelse return r.is("mixed", false, "no shot", .{});
+    defer sh.deinit();
+    const crate = sh.at(v2(-450, 250));
+    r.is("mixed: the sprite is orange from its modulate", crate[0] > crate[1] * 1.5 and crate[1] > crate[2] * 1.3, "({d:.2}, {d:.2}, {d:.2})", .{ crate[0], crate[1], crate[2] });
+    const sparks = sh.at(v2(450, 250));
+    r.is("mixed: the emitter's particle is green from its modulate", sparks[1] > sparks[0] * 2 and sparks[1] > sparks[2] * 1.5, "({d:.2}, {d:.2}, {d:.2})", .{ sparks[0], sparks[1], sparks[2] });
+    const clear = sh.at(v2(-700, -400));
+    var ink: u32 = 0;
+    var total: u32 = 0;
+    var y: f32 = -100;
+    while (y <= 200) : (y += 4) {
+        var x: f32 = -100;
+        while (x <= 100) : (x += 4) {
+            const c = sh.pixel(v2(x, y));
+            total += 1;
+            if (@abs(c[0] - clear[0]) + @abs(c[1] - clear[1]) + @abs(c[2] - clear[2]) > 0.06) ink += 1;
+        }
+    }
+    r.is("mixed: the character stands where its entity is", ink * 100 >= total * 15, "{d} of {d} samples differ from the background", .{ ink, total });
 }

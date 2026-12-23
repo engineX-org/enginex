@@ -208,7 +208,7 @@ fn tickWorld(dt: f32) void {
     }
 }
 
-fn renderWorld(alpha: f32) void {
+fn renderWorld() void {
     frames += 1;
     const zoom = @min(gfx.view_w / arena_w, gfx.view_h / arena_h) * 0.95;
     const c2 = world.get(camera.Camera2D, cam).?;
@@ -217,7 +217,6 @@ fn renderWorld(alpha: f32) void {
         world.get(Transform2D, cam).?.pos = .{ .x = arena_w * 0.5, .y = arena_h * 0.5 };
         camera.snap(&world);
     }
-    _ = camera.viewForRender(&world, alpha);
 
     const cv = gfx.layer("world");
     cv.rect(m.Rect.r(0, 0, arena_w, arena_h), m.Color.hex("10172a"));
@@ -338,8 +337,8 @@ const Game = struct {
         tickWorld(dt);
     }
 
-    pub fn render(_: *Game, _: *e.app.Ctx, alpha: f32) void {
-        renderWorld(alpha);
+    pub fn render(_: *Game, _: *e.app.Ctx, _: f32) void {
+        renderWorld();
     }
 
     pub fn configureEditor(_: *Game, o: *e.editor.Options, flags: Flags) void {

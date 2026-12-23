@@ -13,7 +13,7 @@ const Rect = m.Rect;
 const Color = m.Color;
 const v2 = m.v2;
 
-pub const Scene = enum { hero, still, seam, plate_rest, plate_turned, plate_ref, plate_mirror };
+pub const Scene = enum { hero, still, seam, mixed, plate_rest, plate_turned, plate_ref, plate_mirror };
 
 pub const plate_light = v2(260, -40);
 pub const plate_height: f32 = 150;
@@ -38,7 +38,7 @@ var reg_ready = false;
 
 fn reg() *const scene.Registry {
     if (!reg_ready) {
-        reg_storage = scene.Registry.init(.{e.transform.Transform2D} ++ e.sprite2d.components ++ skel2d.components ++ anim.components);
+        reg_storage = scene.Registry.init(.{e.transform.Transform2D} ++ e.sprite2d.components ++ skel2d.components ++ anim.components ++ .{e.particles2d.GpuParticles2D});
         reg_ready = true;
     }
     return &reg_storage;
@@ -140,15 +140,20 @@ pub fn setup(s: Scene) void {
     speed = 0;
     wave = 0;
     switch (s) {
-        .hero, .still, .seam => {
+        .hero, .still, .seam, .mixed => {
             const gpa = e.fileio.alloc;
             const l = gpa.create(Loaded) catch @panic("oom");
             l.world = ecs.World.init(gpa, .{ .threads = 0 }) catch @panic("oom");
             l.prefabs = scene.Prefabs.init(gpa, reg(), source.source());
             anim.install(&l.world, .{ .registry = reg(), .source = source.source() });
             skel2d.install(&l.world, .{ .source = source.source() });
+            if (s == .mixed) {
+                e.sprite2d.install(&l.world);
+                e.particles2d.install(&l.world);
+            }
             var diag: scene.Diag = .{};
-            l.result = scene.loadBytes(&l.world, &l.prefabs, "hero.scene", @embedFile("scenes/hero.scene"), .{ .diag = &diag }) catch {
+            const text = if (s == .mixed) @embedFile("scenes/mixed.scene") else @embedFile("scenes/hero.scene");
+            l.result = scene.loadBytes(&l.world, &l.prefabs, "hero.scene", text, .{ .diag = &diag }) catch {
                 std.debug.print("skel2d: {s}\n", .{diag.message()});
                 @panic("skel2d: the scene does not load");
             };
@@ -267,16 +272,15 @@ fn recordSeams(alpha: f32) void {
 pub fn record(alpha: f32) void {
     gfx.setView(v2(0, 0), 1);
     const w = gfx.layer("world");
-    const n = gfx.layer("normals");
     w.lit = which != .seam;
     w.light_mask = 0;
+    w.z = -1000;
     switch (which) {
         .hero, .still => w.rect(Rect.r(-800, -450, 1600, 900), Color.rgb(0.5, 0.5, 0.5)),
         .seam => w.rect(Rect.r(-800, -450, 1600, 900), background),
         else => {},
     }
-    e.lights2d.gather(worldPtr(), alpha);
-    skel2d.draw(worldPtr(), w, n, alpha);
+    w.z = 0;
     recordSeams(alpha);
     w.lit = false;
 }

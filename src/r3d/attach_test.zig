@@ -54,13 +54,12 @@ fn walkSystem(w: *ecs.World) void {
     w.query(.{ *tr.Transform3D, *Walker }).each(walkFn);
 }
 
-fn newWorld(workers: u32) !ecs.World {
-    var w = try ecs.World.init(std.testing.allocator, .{ .threads = workers });
-    tr.install3D(&w);
-    camera3d.install(&w);
-    render.install(&w);
+fn newWorld(w: *ecs.World, workers: u32) !void {
+    w.* = try ecs.World.init(std.testing.allocator, .{ .threads = workers });
+    tr.install3D(w);
+    camera3d.install(w);
+    render.install(w);
     w.addSystem(.update, walkSystem);
-    return w;
 }
 
 const Rig = struct { target: ecs.Entity, sword: ecs.Entity };
@@ -102,7 +101,8 @@ fn runFollow(workers: u32, lod: anim_lod.Settings) !void {
     defer env.end();
     anim_lod.defaults = lod;
     defer anim_lod.defaults = .{};
-    var w = try newWorld(workers);
+    var w: ecs.World = undefined;
+    try newWorld(&w, workers);
     defer w.deinit();
     defer anim_lod.deinit();
     const r = spawnRig(&w, "Bone2", "Run-loop");
@@ -133,7 +133,8 @@ test "r3d: an attachment stays on its joint through a clip, with the level of de
 test "r3d: an unknown joint name leaves the entity at the target's origin and the Inspector says why; fixing the name re-resolves" {
     var env = Env.begin();
     defer env.end();
-    var w = try newWorld(0);
+    var w: ecs.World = undefined;
+    try newWorld(&w, 0);
     defer w.deinit();
     const r = spawnRig(&w, "Elbow", "Run-loop");
     for (0..5) |_| w.update(dt);
@@ -172,7 +173,8 @@ const Names = struct {
 test "r3d: a reloaded or swapped model re-resolves the joint, and the picker lists the target's joints" {
     var env = Env.begin();
     defer env.end();
-    var w = try newWorld(0);
+    var w: ecs.World = undefined;
+    try newWorld(&w, 0);
     defer w.deinit();
     const r = spawnRig(&w, "Bone2", "Run-loop");
     for (0..3) |_| w.update(dt);
@@ -200,7 +202,8 @@ test "r3d: a reloaded or swapped model re-resolves the joint, and the picker lis
 test "r3d: the children of an attached entity follow it through the hierarchy" {
     var env = Env.begin();
     defer env.end();
-    var w = try newWorld(0);
+    var w: ecs.World = undefined;
+    try newWorld(&w, 0);
     defer w.deinit();
     const r = spawnRig(&w, "Bone2", "Run-loop");
     const flame = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(0, 0.5, 0) }, tr.ChildOf{ .parent = r.sword }, tr.PrevTransform3D{} });
@@ -221,9 +224,11 @@ test "r3d: a frame places the attachment where the skin is at that alpha, and th
     defer env.end();
     anim_lod.defaults = anim_lod.off;
     defer anim_lod.defaults = .{};
-    var a = try newWorld(0);
+    var a: ecs.World = undefined;
+    try newWorld(&a, 0);
     defer a.deinit();
-    var b = try newWorld(0);
+    var b: ecs.World = undefined;
+    try newWorld(&b, 0);
     defer b.deinit();
     defer anim_lod.deinit();
     const ra = spawnRig(&a, "Bone2", "Run-loop");
@@ -273,7 +278,8 @@ const Counter = struct {
 test "r3d: a joint of a rig with 163 joints is listed and followed" {
     var env = Env.beginIn("examples/anim3d/assets");
     defer env.end();
-    var w = try newWorld(0);
+    var w: ecs.World = undefined;
+    try newWorld(&w, 0);
     defer w.deinit();
     const r = spawnModel(&w, "human.glb", "wrist.R", "Idle_Loop");
     var worst: f32 = 0;

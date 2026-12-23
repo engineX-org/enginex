@@ -75,20 +75,20 @@ const Game = struct {
         scenes.tick(dt);
     }
 
-    pub fn render(g: *Game, ctx: *e.app.Ctx, alpha: f32) void {
+    pub fn render(g: *Game, ctx: *e.app.Ctx, _: f32) void {
         defer frame += 1;
         if (g.flags.check) {
             if (check_state.drive(frame)) |code| {
                 ctx.quit(code);
                 return;
             }
-            scenes.record(alpha, check_state.eye);
+            scenes.record(check_state.eye);
         } else if (g.bench) {
             if (frame == 0) scenes.setup(.bench);
-            scenes.record(alpha, e.math.v2(0, 0));
+            scenes.record(e.math.v2(0, 0));
         } else {
             if (frame == 0) scenes.setup(g.flags.scene);
-            scenes.record(alpha, e.math.v2(0, 0));
+            scenes.record(e.math.v2(0, 0));
             if (g.flags.shot) |p| {
                 if (frame == g.flags.shot_frame) gfx.requestScreenshot(p);
                 if (frame == g.flags.shot_frame + 6) ctx.quit(0);

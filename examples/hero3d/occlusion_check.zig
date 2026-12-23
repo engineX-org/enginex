@@ -78,7 +78,7 @@ pub const Check = struct {
     counting: ?struct { run: usize, shot: usize } = null,
     samples: [runs.len][n_shots]Sample = @splat(@splat(.{})),
 
-    /// Call once per rendered frame after `r3d.beginFrame`. Returns the exit code when done.
+    /// Call once per rendered frame after the frame is built. Returns the exit code when done.
     pub fn step(self: *Check, sim: *game.Sim, frames: u32, tick_count: u32) ?u8 {
         if (tick_count < 30 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;

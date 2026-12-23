@@ -46,7 +46,6 @@ pub const DepthOfField = camera3d.DepthOfField;
 pub const ThirdPersonOrbit = camera3d.ThirdPersonOrbit;
 pub const FirstPerson = camera3d.FirstPerson;
 pub const install = render.install;
-pub const beginFrame = render.beginFrame;
 pub const settings = &render.settings;
 
 test {

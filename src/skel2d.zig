@@ -9,9 +9,8 @@
 //!        .Skeleton2D = .{ .rig = "rig/hero.skel2d", .clips = "rig/hero.clips2d", .art = "art/hero.png",
 //!                         .normal_art = "art/hero_n.png", .clip = "idle" } },
 //!
-//! and once a frame, with the other 2D draws:
-//!
-//!     skel2d.draw(&world, gfx.layer("world"), gfx.layer("normals"), alpha);
+//! `install` also registers the render hook that draws every skeleton each frame, in the canvas of its
+//! `layer` and, with a `normal_art`, its normals in the canvas of its `normal_layer`.
 //!
 //! Files. Three data files, read like the other data files (`scene.Store`, `.version = 1`). All angles
 //! are radians, all lengths pixels, y grows down, a positive angle turns x toward y.
@@ -80,6 +79,7 @@ const graph = @import("anim/graph.zig");
 const pose_mod = @import("anim/pose.zig");
 const clip_mod = @import("anim/clip.zig");
 const kernel = @import("anim/kernel.zig");
+const lights2d = @import("lights2d.zig");
 const reflect = @import("scene/reflect.zig");
 
 const gpa = std.heap.c_allocator;
@@ -678,13 +678,16 @@ pub const Config = struct {
     root: scene.data.Root = .source,
 };
 
-/// Adds the `Assets` resource and the step system. Call once, after `anim.install` and before the first
+/// Adds the `Assets` resource, the step system and the render hook that draws the skeletons (with the
+/// lights of the world, see `lights2d.install`). Call once, after `anim.install` and before the first
 /// update. Graph events of the tick are in `AnimEvents` after this system, as for 3D graphs.
 pub fn install(w: *ecs.World, cfg: Config) void {
     if (w.resource(Assets) != null) @panic("skel2d: install was called twice on one world");
     if (w.resource(anim.Anim) == null) @panic("skel2d: call anim.install before skel2d.install");
     w.insertResource(Assets.init(cfg));
     w.addSystemNamed(.update, "skel2d", stepSystem);
+    lights2d.install(w);
+    w.addRenderHook(drawHook);
 }
 
 fn pushGraphEvent(events: *anim.AnimEvents, ent: Entity, f: graph.Fired) void {
@@ -704,7 +707,7 @@ const Rt = struct {
 };
 
 /// A skinned mesh in a scene: the parts of a rig, animated by its clips or by the `AnimGraph` on the
-/// same entity, drawn by `skel2d.draw` with its `art`. Needs `Transform2D`; a `PrevTransform2D` next
+/// same entity, drawn with its `art`. Needs `Transform2D`; a `PrevTransform2D` next
 /// to it makes the entity move smoothly between ticks.
 pub const Skeleton2D = struct {
     pub const scene_name = "Skeleton2D";
@@ -754,6 +757,8 @@ pub const Skeleton2D = struct {
     normal_art: []const u8 = "",
     modulate: Color = .white,
     z: i32 = 0,
+    layer: []const u8 = "world",
+    normal_layer: []const u8 = "normals",
     wrap: gfx.Wrap = .clamp,
     visible: bool = true,
     lit: bool = true,
@@ -1019,9 +1024,7 @@ var skin_verts: std.ArrayList(Vertex) = .empty;
 var skin_turn: std.ArrayList([4]f32) = .empty;
 var skin_normals: std.ArrayList(gfx.NormalVertex) = .empty;
 
-/// Draws the `Skeleton2D` components of `w` into `cv`, at their z. With `normals`, the entities that
-/// have a `normal_art` also draw it there for the soft lights, turned with their bones.
-pub fn draw(w: *ecs.World, cv: *gfx.Canvas, normals: ?*gfx.Canvas, alpha: f32) void {
+fn drawHook(w: *ecs.World, alpha: f32) void {
     const G = transform.GlobalTransform2D;
     const P = transform.PrevTransform2D;
     const as = w.resource(Assets);
@@ -1040,7 +1043,7 @@ pub fn draw(w: *ecs.World, cv: *gfx.Canvas, normals: ?*gfx.Canvas, alpha: f32) v
             skin_verts.resize(gpa, nv) catch return;
             skin_turn.resize(gpa, nv) catch return;
             skin(l.rig, pal, skin_verts.items, skin_turn.items);
-            drawOne(cv, normals, s, l.rig, t);
+            drawOne(gfx.layer(s.layer), gfx.tryLayer(s.normal_layer, 0), s, l.rig, t);
         }
     }
 }
@@ -1056,7 +1059,7 @@ fn drawOne(cv: *gfx.Canvas, normals: ?*gfx.Canvas, s: *const Skeleton2D, r: *con
     cv.modulate = was_mod.mul(s.modulate);
     const tex: ?*const gfx.Texture = if (s.art.len > 0) gfx.texture(s.art) else null;
     const lit_normals = normals != null and s.normal_art.len > 0 and tex != null;
-    cv.lit = was_lit and (s.lit or lit_normals);
+    cv.lit = s.lit or lit_normals;
     cv.light_mask = s.light_mask;
     cv.mesh(tex, s.wrap, skin_verts.items, r.indices);
     if (lit_normals) drawNormals(cv, normals.?, s, r);

@@ -186,7 +186,7 @@ pub const Check = struct {
         gfx.requestScreenshot(path(s));
     }
 
-    /// Call once per rendered frame after `r3d.beginFrame`. Returns the exit code when done.
+    /// Call once per rendered frame after the frame is built. Returns the exit code when done.
     pub fn step(self: *Check, sim: *game.Sim, frames: u32, tick_count: u32) ?u8 {
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;

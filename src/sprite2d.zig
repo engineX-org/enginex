@@ -1,10 +1,11 @@
-//! The built-in 2D drawing: a `Sprite` component and the soft 2D lights, drawn from scene data with
-//! one call per frame. Exported as `enginex.sprite2d`.
+//! The built-in 2D drawing: a `Sprite` component and the soft 2D lights, drawn from scene data by the
+//! engine. Exported as `enginex.sprite2d`.
 //!
-//! A game opts in by registering the components, and draws the world once in its render callback:
+//! A game opts in by registering the components and installing the module on its world; the engine then
+//! draws the world every frame, before the game's render callback:
 //!
 //!     scene.Registry.init(.{ Transform2D, Camera2D } ++ e.sprite2d.components)
-//!     e.sprite2d.draw(&world, alpha);
+//!     e.sprite2d.install(&world);
 //!
 //! A scene file then holds the sprites and lights, with no game code:
 //!
@@ -12,8 +13,8 @@
 //!        .Sprite2D = .{ .texture = "art/crate.png", .normal_texture = "art/crate_n.png" } },
 //!     .{ .Transform2D = .{ .pos = .{ 140, -90 } }, .PointLight2D = .{ .height = 80 } },
 //!
-//! `draw` records every `Sprite` into the canvas of its layer, ordered by `z`, and gathers the lights,
-//! occluders and canvas modulate of the world (`lights2d.gather`). A lit sprite goes through the
+//! The render hook records every `Sprite` into the canvas of its layer, ordered by `z`, after the lights,
+//! occluders and canvas modulate of the world are gathered (`lights2d.install`). A lit sprite goes through the
 //! lights pass of a graph that has one with `soft = true` and a `normals` layer (`lights2d.drawQuad`),
 //! else it is a plain textured quad. A world without these components draws nothing.
 const std = @import("std");
@@ -124,10 +125,15 @@ pub fn drawIn(cv: *gfx.Canvas, normals: ?*gfx.Canvas, t: transform.Transform2D, 
     cv.lit = was[2];
 }
 
-/// Records the frame of the 2D world: its lights, occluders and canvas modulate, and every sprite in
-/// the canvas of its layer. Call it once per frame while recording, with the render alpha.
-pub fn draw(w: *ecs.World, alpha: f32) void {
-    lights2d.gather(w, alpha);
+/// Installs the lights of the world and registers the render hook that records every `Sprite` in the
+/// canvas of its layer. Call it once per world, after `transform.install`; the sprite animator
+/// (`anim.install`) steps before the hook reads `Sprite.region`.
+pub fn install(w: *ecs.World) void {
+    lights2d.install(w);
+    w.addRenderHook(drawHook);
+}
+
+fn drawHook(w: *ecs.World, alpha: f32) void {
     const G = transform.GlobalTransform2D;
     const P = transform.PrevTransform2D;
     var it = w.query(.{ G, ?P, Sprite }).chunks();
