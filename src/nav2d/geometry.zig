@@ -2,7 +2,7 @@
 const std = @import("std");
 const ecs = @import("../ecs/ecs.zig");
 const m = @import("../math.zig");
-const phys = @import("../physics/components.zig");
+const phys = @import("../physics2d/components.zig");
 
 const Vec2 = m.Vec2;
 pub const Shape = phys.Shape;

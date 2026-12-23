@@ -13,7 +13,7 @@ extern "c" fn ftell(f: *FILE) c_long;
 
 /// Global allocator. With `-Dprofile=true` it wraps the C allocator and counts calls and bytes
 /// (single-threaded counters, read per frame by the profiler); otherwise it is the C allocator.
-pub const alloc: std.mem.Allocator = if (build_options.profile) .{ .ptr = undefined, .vtable = &counting_vtable } else std.heap.c_allocator;
+pub const alloc: std.mem.Allocator = if (build_options.profiler) .{ .ptr = undefined, .vtable = &counting_vtable } else std.heap.c_allocator;
 
 pub const MemStats = struct { allocs: u64 = 0, frees: u64 = 0, bytes: u64 = 0, live: u64 = 0 };
 pub var mem_stats: MemStats = .{};

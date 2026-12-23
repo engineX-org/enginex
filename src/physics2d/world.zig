@@ -1,0 +1,264 @@
+//! `Physics2D`: the resource that owns the Box2D world, plus the queries on it.
+const std = @import("std");
+const b2 = @import("box2d");
+const m = @import("../math.zig");
+const jobs = @import("../ecs/jobs.zig");
+const cfg = @import("../ecs/config.zig");
+const layers = @import("layers.zig");
+const events = @import("events.zig");
+
+const Vec2 = m.Vec2;
+const Entity = cfg.Entity;
+const gpa = std.heap.c_allocator;
+
+/// Per Box2D shape, indexed by the shape's slot: which entity owns it and what it is. A flat array
+/// so that a query result or an event maps to an entity without hashing or touching Box2D.
+pub const ShapeInfo = struct {
+    entity: Entity = Entity.null_entity,
+    flags: u8 = 0,
+    /// One-way shapes: y of the top edge relative to the body origin (rotation is ignored).
+    top: f32 = 0,
+
+    pub const trigger: u8 = 1;
+    pub const one_way: u8 = 2;
+    /// The shape is on a dynamic body.
+    pub const dynamic: u8 = 4;
+    /// Slot in use.
+    pub const used: u8 = 128;
+};
+
+pub const Hit = struct {
+    entity: Entity,
+    point: Vec2,
+    normal: Vec2,
+    /// Fraction of `from -> to` where the ray hit.
+    fraction: f32,
+};
+
+pub const Config = struct {
+    gravity: Vec2,
+    units_per_meter: f32 = 48,
+    substeps: u32 = 4,
+    /// Box2D threads, the calling thread included, at most the ECS workers plus one. null: 8.
+    workers: ?u32 = null,
+    masks: [layers.max_layers]u64 = @splat(0),
+};
+
+/// Box2D runs its parallel work as tasks. Each one is a one-index job on the ECS worker pool.
+const TaskBox = struct {
+    task: *const fn (?*anyopaque) callconv(.c) void,
+    ctx: ?*anyopaque,
+};
+
+pub const TaskRing = struct {
+    pool: *jobs.Pool,
+    next: std.atomic.Value(u32) = .init(0),
+    boxes: [64]TaskBox = undefined,
+};
+
+fn runBox(ctx: *anyopaque, _: u32, _: u32) void {
+    const box: *TaskBox = @ptrCast(@alignCast(ctx));
+    box.task(box.ctx);
+}
+
+fn enqueueTask(task: ?*const fn (?*anyopaque) callconv(.c) void, ctx: ?*anyopaque, user: ?*anyopaque) callconv(.c) ?*anyopaque {
+    const ring: *TaskRing = @ptrCast(@alignCast(user.?));
+    const i = ring.next.fetchAdd(1, .monotonic) % ring.boxes.len;
+    const box = &ring.boxes[i];
+    box.* = .{ .task = task.?, .ctx = ctx };
+    if (ring.pool.spawn(box, runBox)) |t| {
+        // The task handle is the slot index plus one (Box2D reads null as "ran inline").
+        return @ptrFromInt(@as(usize, t.idx) + 1);
+    }
+    task.?(ctx);
+    return null;
+}
+
+fn finishTask(task: ?*anyopaque, user: ?*anyopaque) callconv(.c) void {
+    const ring: *TaskRing = @ptrCast(@alignCast(user.?));
+    ring.pool.join(.{ .idx = @intCast(@intFromPtr(task.?) - 1) });
+}
+
+/// Box2D keeps one worker busy per task during the solve, and the pool holds `max_tasks` open tasks
+/// (a step has two more besides the workers').
+const max_box2d_workers = jobs.Pool.max_tasks - 4;
+/// Threads used when `Config.workers` is null. Box2D scales little past a handful of cores, and
+/// every extra thread spins while the step runs.
+const default_box2d_workers = 8;
+
+pub const Physics2D = struct {
+    id: b2.b2WorldId,
+    units_per_meter: f32,
+    substeps: i32,
+    /// Collision mask of every layer, from the matrix. Box2D mask bits of a shape.
+    masks: [layers.max_layers]u64,
+    shapes: std.ArrayList(ShapeInfo) = .empty,
+    /// Number of one-way shapes alive; movers skip the one-way scan when it is 0.
+    one_way_count: u32 = 0,
+    ring: ?*TaskRing = null,
+    /// Events found by movers on worker threads, one list per thread.
+    thread_events: []std.ArrayList(events.Event) = &.{},
+    /// Box2D workers used by the step (1 = single threaded).
+    box2d_workers: u32 = 1,
+
+    pub fn create(pool: *jobs.Pool, c: Config) Physics2D {
+        // Process-wide in Box2D: every world in the process shares it.
+        b2.b2SetLengthUnitsPerMeter(c.units_per_meter);
+        var def = b2.b2DefaultWorldDef();
+        def.gravity = .{ .x = c.gravity.x, .y = c.gravity.y };
+        var ring: ?*TaskRing = null;
+        var workers: u32 = 1;
+        if (pool.n_workers > 0 and (c.workers orelse default_box2d_workers) > 1) {
+            workers = @max(1, @min(c.workers orelse default_box2d_workers, pool.n_workers + 1, max_box2d_workers));
+            const r = gpa.create(TaskRing) catch @panic("physics2d: out of memory");
+            r.* = .{ .pool = pool };
+            ring = r;
+            def.workerCount = @intCast(workers);
+            def.enqueueTask = @ptrCast(&enqueueTask);
+            def.finishTask = @ptrCast(&finishTask);
+            def.userTaskContext = r;
+        }
+        const lists = gpa.alloc(std.ArrayList(events.Event), pool.n_workers + 1) catch @panic("physics2d: out of memory");
+        for (lists) |*l| l.* = .empty;
+        return .{
+            .id = b2.b2CreateWorld(&def),
+            .units_per_meter = c.units_per_meter,
+            .substeps = @intCast(c.substeps),
+            .masks = c.masks,
+            .ring = ring,
+            .thread_events = lists,
+            .box2d_workers = workers,
+        };
+    }
+
+    /// Destroys the Box2D world. The ECS world calls it after it dropped every component, so the
+    /// bodies are already gone.
+    pub fn deinit(p: *Physics2D) void {
+        b2.b2DestroyWorld(p.id);
+        p.shapes.deinit(gpa);
+        for (p.thread_events) |*l| l.deinit(gpa);
+        gpa.free(p.thread_events);
+        if (p.ring) |r| gpa.destroy(r);
+        p.* = undefined;
+    }
+
+    // ------------------------------------------------------------------ bookkeeping
+
+    pub fn setShape(p: *Physics2D, id: b2.b2ShapeId, info: ShapeInfo) void {
+        const i: usize = @intCast(id.index1 - 1);
+        if (i >= p.shapes.items.len) {
+            const old = p.shapes.items.len;
+            p.shapes.resize(gpa, i + 1) catch @panic("physics2d: out of memory");
+            @memset(p.shapes.items[old..], .{});
+        }
+        var v = info;
+        v.flags |= ShapeInfo.used;
+        p.shapes.items[i] = v;
+        if (info.flags & ShapeInfo.one_way != 0) p.one_way_count += 1;
+    }
+
+    pub fn clearShape(p: *Physics2D, id: b2.b2ShapeId) void {
+        const i: usize = @intCast(id.index1 - 1);
+        if (i >= p.shapes.items.len) return;
+        if (p.shapes.items[i].flags & ShapeInfo.one_way != 0) p.one_way_count -= 1;
+        p.shapes.items[i] = .{};
+    }
+
+    pub inline fn shapeInfo(p: *const Physics2D, id: b2.b2ShapeId) ?*const ShapeInfo {
+        if (id.index1 <= 0) return null;
+        const i: usize = @intCast(id.index1 - 1);
+        if (i >= p.shapes.items.len) return null;
+        const info = &p.shapes.items[i];
+        return if (info.flags & ShapeInfo.used != 0) info else null;
+    }
+
+    /// The entity whose collider is `id`.
+    pub inline fn entityOf(p: *const Physics2D, id: b2.b2ShapeId) ?Entity {
+        const info = p.shapeInfo(id) orelse return null;
+        return info.entity;
+    }
+
+    // ------------------------------------------------------------------ info
+
+    /// Live Box2D bodies. Every entity with `Body2D` and `Collider2D` owns one.
+    pub fn bodyCount(p: *const Physics2D) usize {
+        return @intCast(b2.b2World_GetCounters(p.id).bodyCount);
+    }
+
+    pub fn shapeCount(p: *const Physics2D) usize {
+        return @intCast(b2.b2World_GetCounters(p.id).shapeCount);
+    }
+
+    /// Bodies Box2D is simulating right now (not asleep).
+    pub fn awakeBodyCount(p: *const Physics2D) usize {
+        return @intCast(b2.b2World_GetAwakeBodyCount(p.id));
+    }
+
+    pub fn setGravity(p: *Physics2D, g: Vec2) void {
+        b2.b2World_SetGravity(p.id, .{ .x = g.x, .y = g.y });
+    }
+
+    // ------------------------------------------------------------------ queries
+
+    pub fn queryFilter(mask: layers.LayerMask) b2.b2QueryFilter {
+        return .{
+            .categoryBits = if (mask.triggers) layers.Class.all else layers.Class.solid,
+            .maskBits = mask.bits,
+        };
+    }
+
+    /// The closest collider the segment `from -> to` crosses, among the layers in `mask`. A ray that
+    /// starts inside a collider ignores it.
+    pub fn raycast(p: *const Physics2D, from: Vec2, to: Vec2, mask: layers.LayerMask) ?Hit {
+        const d = to.sub(from);
+        const r = b2.b2World_CastRayClosest(p.id, .{ .x = from.x, .y = from.y }, .{ .x = d.x, .y = d.y }, queryFilter(mask));
+        if (!r.hit) return null;
+        const e = p.entityOf(r.shapeId) orelse return null;
+        return .{ .entity = e, .point = .{ .x = r.point.x, .y = r.point.y }, .normal = .{ .x = r.normal.x, .y = r.normal.y }, .fraction = r.fraction };
+    }
+
+    const OverlapCtx = struct {
+        p: *const Physics2D,
+        out: []Entity,
+        n: usize = 0,
+    };
+
+    fn overlapCb(shape: b2.b2ShapeId, ctx: ?*anyopaque) callconv(.c) bool {
+        const c: *OverlapCtx = @ptrCast(@alignCast(ctx.?));
+        const e = c.p.entityOf(shape) orelse return true;
+        if (c.n >= c.out.len) return false;
+        c.out[c.n] = e;
+        c.n += 1;
+        return true;
+    }
+
+    /// Fills `out` with the entities whose colliders overlap the axis-aligned box, in order of entity
+    /// bits, and returns how many. Stops when `out` is full.
+    pub fn overlapBox(p: *const Physics2D, center: Vec2, half: Vec2, mask: layers.LayerMask, out: []Entity) usize {
+        const pts = [4]b2.b2Vec2{
+            .{ .x = center.x - half.x, .y = center.y - half.y },
+            .{ .x = center.x + half.x, .y = center.y - half.y },
+            .{ .x = center.x + half.x, .y = center.y + half.y },
+            .{ .x = center.x - half.x, .y = center.y + half.y },
+        };
+        const proxy = b2.b2MakeProxy(&pts, 4, 0);
+        return p.overlapProxy(&proxy, mask, out);
+    }
+
+    pub fn overlapCircle(p: *const Physics2D, center: Vec2, radius: f32, mask: layers.LayerMask, out: []Entity) usize {
+        const pt = [1]b2.b2Vec2{.{ .x = center.x, .y = center.y }};
+        const proxy = b2.b2MakeProxy(&pt, 1, radius);
+        return p.overlapProxy(&proxy, mask, out);
+    }
+
+    fn overlapProxy(p: *const Physics2D, proxy: *const b2.b2ShapeProxy, mask: layers.LayerMask, out: []Entity) usize {
+        var ctx: OverlapCtx = .{ .p = p, .out = out };
+        _ = b2.b2World_OverlapShape(p.id, .{ .x = 0, .y = 0 }, proxy, queryFilter(mask), overlapCb, &ctx);
+        std.mem.sort(Entity, out[0..ctx.n], {}, entityLess);
+        return ctx.n;
+    }
+
+    fn entityLess(_: void, a: Entity, b: Entity) bool {
+        return a.toBits() < b.toBits();
+    }
+};

@@ -206,7 +206,7 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     // World transforms follow the edits (a parent was moved, a drag), so the views draw them right.
     if (e.doc.mode == .edit) {
         const w = e.doc.world();
-        transform.propagate(w);
+        transform.propagate2D(w);
         if (w.resource(transform.Installed3D) != null) {
             transform.ensureGlobals3D(w);
             transform.propagate3D(w);
@@ -494,7 +494,7 @@ fn toolbar(e: *Editor) void {
         if (navigation.present(e)) {
             c.igSameLine();
             _ = c.igCheckbox("Nav mesh", &e.show_nav);
-            if (c.igIsItemHovered(0)) c.igSetTooltip("The polygons of the navigation mesh, in the Scene view only. A selected NavAgent shows its path with or without it.");
+            if (c.igIsItemHovered(0)) c.igSetTooltip("The polygons of the navigation mesh, in the Scene view only. A selected NavAgent3D shows its path with or without it.");
         }
     }
     contextControls(e);

@@ -1,5 +1,5 @@
 //! Components of the 3D physics layer. Units are meters, kilograms and seconds, y is up, angles are
-//! radians. They mirror the 2D ones (`physics/components.zig`).
+//! radians. They mirror the 2D ones (`physics2d/components.zig`).
 const std = @import("std");
 const cfg = @import("../ecs/config.zig");
 const pose = @import("pose.zig");
@@ -135,13 +135,13 @@ pub const CharacterState3D = struct {
 /// Index of a mesh given to `Physics3D.addMesh`.
 pub const MeshId = u32;
 
-pub const Capsule3 = struct {
+pub const Capsule = struct {
     /// Half the length of the straight part, not counting the two caps.
     half_height: f32,
     radius: f32,
 };
 
-pub const Cylinder3 = struct {
+pub const Cylinder = struct {
     half_height: f32,
     radius: f32,
 };
@@ -153,8 +153,8 @@ pub const Shape = union(enum) {
     /// Half extents.
     box: Vec3,
     sphere: f32,
-    capsule: Capsule3,
-    cylinder: Cylinder3,
+    capsule: Capsule,
+    cylinder: Cylinder,
     convex_hull: MeshId,
     mesh: MeshId,
 };

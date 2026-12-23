@@ -28,7 +28,7 @@ const stm = @import("sokol").time;
 const clock = @import("clock.zig");
 const sdtx = @import("sokol").debugtext;
 
-pub const enabled = build_options.profile;
+pub const enabled = build_options.profiler;
 
 pub const max_zones = 256;
 pub const max_counters = 64;

@@ -1,4 +1,4 @@
-// Depth of field of a 3D scene (see `r3d/dof.zig`), in five programs. Written for this engine. The method is the
+// Depth of field of a 3D scene (see `render3d/dof.zig`), in five programs. Written for this engine. The method is the
 // usual one of a gather blur that carries its circle of confusion with the picture: the signed radius of the blur
 // of a pixel in pixels (positive behind the focus, negative in front of it) rides in the alpha channel, a sample
 // counts for a pixel only as far as the smaller of the two radii reaches (so a sharp pixel takes nothing from a

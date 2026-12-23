@@ -26,7 +26,7 @@ rules=(
     'scene-order|\bOrdered\(|\bkeyAt\(|Sprite2D with the same z draw in scene order'
     'threads-zero|\.threads = 0\b|leave the worker count to the engine'
     'getenv|std\.c\.getenv|\bgetenv\(|take a runner flag, not an environment variable'
-    'manual-draw|\b(sprite2d|particles2d|skel2d)\.draw\(|\br3d\.beginFrame\(|install the module: its render hook draws'
+    'manual-draw|\b(sprite2d|particles2d|skel2d)\.draw\(|\brender3d\.beginFrame\(|install the module: its render hook draws'
 )
 
 fail=0

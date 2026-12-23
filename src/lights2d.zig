@@ -74,17 +74,17 @@ pub const PointLight2D = struct {
     pub const scene_dims = .@"2d";
     pub const scene_derives = .{transform.PrevTransform2D};
     pub const scene_hints = .{
-        .energy = .{ .min = 0, .max = 4, .step = 0.05 },
+        .intensity = .{ .min = 0, .max = 4, .step = 0.05 },
         .range = .{ .min = 1, .max = 2000, .step = 4 },
         .height = .{ .min = 0, .max = 500, .step = 1 },
         .falloff = .{ .min = 0.1, .max = 8, .step = 0.05 },
         .size = .{ .min = 0, .max = 200, .step = 0.5 },
         .shadow_filter_smooth = .{ .min = 0, .max = 64, .step = 0.5 },
-        .cull_mask = .{ .bits = light_bits },
+        .light_mask = .{ .bits = light_bits },
         .shadow_mask = .{ .bits = shadow_bits },
     };
     color: Color = .white,
-    energy: f32 = 1,
+    intensity: f32 = 1,
     /// Distance in px where the light has faded out.
     range: f32 = 128,
     /// Height above the canvas in px. Only normal mapped sprites care: a light at height 0 lights a
@@ -95,7 +95,7 @@ pub const PointLight2D = struct {
     /// Moves the light from the entity.
     offset: Vec2 = .{},
     enabled: bool = true,
-    shadow_enabled: bool = false,
+    cast_shadows: bool = false,
     /// What the shadow multiplies the light by; its alpha is how dark the shadow is.
     shadow_color: Color = .black,
     shadow_filter: ShadowFilter = .pcf13,
@@ -103,9 +103,9 @@ pub const PointLight2D = struct {
     shadow_filter_smooth: f32 = 0,
     /// Radius of the light in px. 0 is a point: the shadow edge is as wide as the filter.
     size: f32 = 0,
-    /// Which bits (0 to 7) of a sprite's light mask the light touches (`Canvas.light_mask`).
-    cull_mask: u8 = 255,
-    /// Occluders whose `light_mask` shares a bit with this cast a shadow.
+    /// Which bits (0 to 7) of a sprite's light layers the light touches (`Canvas.light_layers`).
+    light_mask: u8 = 255,
+    /// Occluders whose `shadow_layers` shares a bit with this cast a shadow.
     shadow_mask: u32 = 1,
 };
 
@@ -114,27 +114,27 @@ pub const PointLight2D = struct {
 pub const DirectionalLight2D = struct {
     pub const scene_dims = .@"2d";
     pub const scene_hints = .{
-        .energy = .{ .min = 0, .max = 4, .step = 0.05 },
+        .intensity = .{ .min = 0, .max = 4, .step = 0.05 },
         .height = .{ .min = 0, .max = 500, .step = 1 },
         .max_distance = .{ .min = 16, .max = 20000, .step = 16 },
         .size = .{ .min = 0, .max = 30, .step = 0.1 },
         .shadow_filter_smooth = .{ .min = 0, .max = 64, .step = 0.5 },
-        .cull_mask = .{ .bits = light_bits },
+        .light_mask = .{ .bits = light_bits },
         .shadow_mask = .{ .bits = shadow_bits },
     };
     color: Color = .white,
-    energy: f32 = 1,
+    intensity: f32 = 1,
     height: f32 = 0,
     enabled: bool = true,
     /// How far from the view a blocker may be and still cast a shadow into it.
     max_distance: f32 = 2000,
-    shadow_enabled: bool = false,
+    cast_shadows: bool = false,
     shadow_color: Color = .black,
     shadow_filter: ShadowFilter = .pcf13,
     shadow_filter_smooth: f32 = 0,
     /// Angular radius of the light in degrees; the penumbra is `tan(size) * (receiver - blocker)`.
     size: f32 = 0,
-    cull_mask: u8 = 255,
+    light_mask: u8 = 255,
     shadow_mask: u32 = 1,
 };
 
@@ -145,9 +145,9 @@ pub const LightOccluder2D = struct {
     /// Joins the last point to the first. Off, the polygon is a polyline (a wall).
     closed: bool = true,
     /// Lights whose `shadow_mask` shares a bit with this are blocked.
-    light_mask: u32 = 1,
+    shadow_layers: u32 = 1,
 
-    pub const scene_hints = .{ .light_mask = .{ .bits = shadow_bits } };
+    pub const scene_hints = .{ .shadow_layers = .{ .bits = shadow_bits } };
 };
 
 /// Tints the whole canvas: what the lit world shows where no light reaches.
@@ -171,10 +171,10 @@ comptime {
 // ------------------------------------------------------------------------------ the frame's input
 
 /// Adds the polygon `points` as occluder segments of this frame. The points are copied.
-pub fn addOccluder(points: []const Vec2, closed: bool, light_mask: u32) void {
+pub fn addOccluder(points: []const Vec2, closed: bool, shadow_layers: u32) void {
     if (points.len < 2) return;
-    for (points[0 .. points.len - 1], points[1..]) |a, b| gfx.occluder_segments.append(alloc, .{ .a = a, .b = b, .mask = light_mask }) catch return;
-    if (closed and points.len > 2) gfx.occluder_segments.append(alloc, .{ .a = points[points.len - 1], .b = points[0], .mask = light_mask }) catch return;
+    for (points[0 .. points.len - 1], points[1..]) |a, b| gfx.occluder_segments.append(alloc, .{ .a = a, .b = b, .mask = shadow_layers }) catch return;
+    if (closed and points.len > 2) gfx.occluder_segments.append(alloc, .{ .a = points[points.len - 1], .b = points[0], .mask = shadow_layers }) catch return;
 }
 
 /// Registers the render hook that adds the lights and occluders of the world to the frame's `gfx.lights`
@@ -193,14 +193,14 @@ fn gather(w: *ecs.World, alpha: f32) void {
         while (it.next()) |ch| {
             const prevs = ch.slice(P);
             for (ch.slice(G), ch.slice(PointLight2D), 0..) |g, l, i| {
-                if (!l.enabled or l.energy <= 0.001) continue;
+                if (!l.enabled or l.intensity <= 0.001) continue;
                 const t = if (prevs.len > 0) G.interpolate(prevs[i], g, alpha) else g.local();
                 gfx.lights.append(alloc, .{
                     .pos = t.pos.add(l.offset),
                     .color = .{ .r = l.color.r, .g = l.color.g, .b = l.color.b, .a = 1 },
-                    .energy = l.energy,
+                    .intensity = l.intensity,
                     .radius = l.range,
-                    .shadow = if (l.shadow_enabled) l.shadow_color.a else 0,
+                    .shadow = if (l.cast_shadows) l.shadow_color.a else 0,
                     .kind = .point,
                     .height = l.height,
                     .falloff = l.falloff,
@@ -208,7 +208,7 @@ fn gather(w: *ecs.World, alpha: f32) void {
                     .filter = l.shadow_filter,
                     .smooth = l.shadow_filter_smooth,
                     .shadow_color = l.shadow_color,
-                    .cull_mask = l.cull_mask,
+                    .light_mask = l.light_mask,
                     .shadow_mask = l.shadow_mask,
                 }) catch {};
             }
@@ -218,13 +218,13 @@ fn gather(w: *ecs.World, alpha: f32) void {
         var it = w.query(.{ G, DirectionalLight2D }).chunks();
         while (it.next()) |ch| {
             for (ch.slice(G), ch.slice(DirectionalLight2D)) |g, l| {
-                if (!l.enabled or l.energy <= 0.001) continue;
+                if (!l.enabled or l.intensity <= 0.001) continue;
                 gfx.lights.append(alloc, .{
                     .pos = .{},
                     .color = .{ .r = l.color.r, .g = l.color.g, .b = l.color.b, .a = 1 },
-                    .energy = l.energy,
+                    .intensity = l.intensity,
                     .radius = l.max_distance,
-                    .shadow = if (l.shadow_enabled) l.shadow_color.a else 0,
+                    .shadow = if (l.cast_shadows) l.shadow_color.a else 0,
                     .kind = .directional,
                     .direction = v2(-@sin(g.rot), @cos(g.rot)),
                     .height = l.height,
@@ -232,7 +232,7 @@ fn gather(w: *ecs.World, alpha: f32) void {
                     .filter = l.shadow_filter,
                     .smooth = l.shadow_filter_smooth,
                     .shadow_color = l.shadow_color,
-                    .cull_mask = l.cull_mask,
+                    .light_mask = l.light_mask,
                     .shadow_mask = l.shadow_mask,
                 }) catch {};
             }
@@ -252,7 +252,7 @@ fn gather(w: *ecs.World, alpha: f32) void {
                     const q = p.mul(g.scale);
                     pts.append(alloc, v2(g.pos.x + q.x * cs - q.y * sn, g.pos.y + q.x * sn + q.y * cs)) catch break;
                 }
-                addOccluder(pts.items, o.closed, o.light_mask);
+                addOccluder(pts.items, o.closed, o.shadow_layers);
             }
         }
     }
@@ -276,9 +276,9 @@ pub const CanvasTexture = struct {
 
 /// Draws `tex` into `r` on `world` (the canvas of the lit world pass) and its normal map on `normals`
 /// (the canvas of the pass that draws the graph's `normal` target) with the same transform and z. The
-/// sprite is lit by the lights whose `cull_mask` shares a bit with `light_mask` (0 is every light).
-pub fn drawSprite(world: *gfx.Canvas, normals: *gfx.Canvas, tex: CanvasTexture, r: Rect, tint: Color, light_mask: u8) void {
-    drawQuad(world, normals, tex, .{ .rect = r, .tint = tint, .light_mask = light_mask });
+/// sprite is lit by the lights whose `light_mask` shares a bit with `light_layers` (0 is every light).
+pub fn drawSprite(world: *gfx.Canvas, normals: *gfx.Canvas, tex: CanvasTexture, r: Rect, tint: Color, light_layers: u8) void {
+    drawQuad(world, normals, tex, .{ .rect = r, .tint = tint, .light_layers = light_layers });
 }
 
 /// A textured rectangle for `drawQuad`. The UVs run over the corners: `uv0` is the top left of `rect`
@@ -291,7 +291,7 @@ pub const Quad = struct {
     uv0: Vec2 = .{},
     uv1: Vec2 = .{ .x = 1, .y = 1 },
     tint: Color = .white,
-    light_mask: u8 = 0,
+    light_layers: u8 = 0,
     wrap: gfx.Wrap = .clamp,
 };
 
@@ -300,12 +300,12 @@ pub const Quad = struct {
 /// bottom to top, so a mirrored sprite is lit from the right side. Without `normals`, the diffuse texture is still lit, as by a sprite without a normal map.
 pub fn drawQuad(world: *gfx.Canvas, normals: ?*gfx.Canvas, tex: CanvasTexture, q: Quad) void {
     const was_lit = world.lit;
-    const was_mask = world.light_mask;
+    const was_mask = world.light_layers;
     world.lit = true;
-    world.light_mask = q.light_mask;
+    world.light_layers = q.light_layers;
     quadOn(world, tex.diffuse, q, q.tint);
     world.lit = was_lit;
-    world.light_mask = was_mask;
+    world.light_layers = was_mask;
     if (tex.normal) |n| if (normals) |nc| {
         const was_xf = nc.xf;
         const was_z = nc.z;
@@ -331,14 +331,14 @@ var normal_scratch: std.ArrayList(gfx.MeshVertex) = .empty;
 /// `drawSprite` for a triangle mesh: `world` gets the mesh with `tex.diffuse`, `normals` the same
 /// triangles with `tex.normal` (plain white, vertex colours do not tint normals), both with the
 /// transform and z of `world`. The UVs address both textures.
-pub fn drawMesh(world: *gfx.Canvas, normals: *gfx.Canvas, tex: CanvasTexture, wrap: gfx.Wrap, verts: []const gfx.MeshVertex, indices: []const u32, light_mask: u8) void {
+pub fn drawMesh(world: *gfx.Canvas, normals: *gfx.Canvas, tex: CanvasTexture, wrap: gfx.Wrap, verts: []const gfx.MeshVertex, indices: []const u32, light_layers: u8) void {
     const was_lit = world.lit;
-    const was_mask = world.light_mask;
+    const was_mask = world.light_layers;
     world.lit = true;
-    world.light_mask = light_mask;
+    world.light_layers = light_layers;
     world.mesh(tex.diffuse, wrap, verts, indices);
     world.lit = was_lit;
-    world.light_mask = was_mask;
+    world.light_layers = was_mask;
     if (tex.normal) |n| {
         normal_scratch.clearRetainingCapacity();
         normal_scratch.appendSlice(alloc, verts) catch return;
@@ -639,7 +639,7 @@ pub fn run(a: Run) void {
             }
             const row: i32 = if (i < row_of.items.len) row_of.items[i] else -1;
             var f = std.mem.zeroes(shd.FsParams);
-            const e = l.energy;
+            const e = l.intensity;
             f.light = .{ l.pos.x, l.pos.y, l.radius, if (l.kind == .point) 0 else 1 };
             f.color = .{ l.color.r * e, l.color.g * e, l.color.b * e, l.height };
             f.shape = .{ l.falloff, l.size, l.smooth, switch (l.filter) {
@@ -652,7 +652,7 @@ pub fn run(a: Run) void {
             if (l.kind == .directional) f.light = .{ a.eye.x, a.eye.y, l.radius, 1 };
             f.dirx = .{ dir_to.x, dir_to.y, if (row >= 0 and l.kind == .directional) row_uniform[@as(usize, @intCast(row)) * 3 + 1][3] else 0, @floatFromInt(row) };
             const cols: f32 = if (row >= 0) row_uniform[@as(usize, @intCast(row)) * 3 + 2][0] else map_columns;
-            f.misc = .{ @floatFromInt(l.cull_mask), if (a.flipped) 1 else 0, cols, shadow_bias };
+            f.misc = .{ @floatFromInt(l.light_mask), if (a.flipped) 1 else 0, cols, shadow_bias };
             sg.applyUniforms(shd.UB_fs_params, sg.asRange(&f));
             var bind = sg.Bindings{};
             bind.vertex_buffers[0] = a.vbuf;
@@ -677,10 +677,10 @@ test "lights2d: gather turns components into lights, occluder edges and a canvas
     }
     const G = transform.GlobalTransform2D;
     const poly = [_]Vec2{ v2(0, 0), v2(10, 0), v2(10, 10) };
-    _ = w.spawn(.{ G{ .pos = v2(5, 6) }, PointLight2D{ .range = 90, .shadow_enabled = true, .size = 3 } });
+    _ = w.spawn(.{ G{ .pos = v2(5, 6) }, PointLight2D{ .range = 90, .cast_shadows = true, .size = 3 } });
     _ = w.spawn(.{ G{ .pos = v2(5, 6) }, PointLight2D{ .enabled = false } });
-    _ = w.spawn(.{ G{ .rot = std.math.pi / 2.0 }, DirectionalLight2D{ .energy = 0.5 } });
-    _ = w.spawn(.{ G{ .pos = v2(100, 0) }, LightOccluder2D{ .polygon = &poly, .light_mask = 4 } });
+    _ = w.spawn(.{ G{ .rot = std.math.pi / 2.0 }, DirectionalLight2D{ .intensity = 0.5 } });
+    _ = w.spawn(.{ G{ .pos = v2(100, 0) }, LightOccluder2D{ .polygon = &poly, .shadow_layers = 4 } });
     gather(&w, 1);
     try std.testing.expectEqual(@as(usize, 2), gfx.lights.items.len);
     var point: ?gfx.Light = null;

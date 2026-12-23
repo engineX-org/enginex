@@ -6,7 +6,7 @@
             .name = "wall",
             .components = .{
                 .Transform3D = .{ .pos = .{ -20, -5, -4 }, .scale = .{ 40, 30, 0.5 } },
-                .MeshRenderer = .{ .mesh = "builtin:cube" },
+                .Mesh3D = .{ .mesh = "builtin:cube" },
             },
         },
         .{
@@ -40,7 +40,7 @@
             .name = "sun",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot = .{ 0.9982, 0, 0, -0.0602 } },
-                .DirectionalLight = .{ .color = "ffffff", .intensity = 1, .shadow_distance = 60 },
+                .DirectionalLight3D = .{ .color = "ffffff", .intensity = 1, .shadow_distance = 60 },
             },
         },
         .{
@@ -76,7 +76,7 @@
             .name = "lamp",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 2, 0 } },
-                .PointLight = .{ .color = "ffffff", .intensity = 30, .range = 7, .enabled = false, .cast_shadows = false },
+                .PointLight3D = .{ .color = "ffffff", .intensity = 30, .range = 7, .enabled = false, .cast_shadows = false },
             },
         },
         .{

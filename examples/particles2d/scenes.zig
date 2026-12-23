@@ -384,7 +384,7 @@ pub fn record(eye: Vec2) void {
     gfx.setView(eye, 1);
     const w = gfx.layer("world");
     w.lit = current == .lit;
-    w.light_mask = 0;
+    w.light_layers = 0;
     w.z = -100;
     w.rect(Rect.r(eye.x - 1000, eye.y - 600, 2000, 1200), switch (current) {
         .blend => floor_color,
@@ -401,7 +401,7 @@ pub fn record(eye: Vec2) void {
         gfx.lights.append(alloc, .{
             .pos = lit_light,
             .color = .{ .r = 1, .g = 1, .b = 1, .a = 1 },
-            .energy = 1.2,
+            .intensity = 1.2,
             .radius = 700,
             .kind = .point,
             .height = 100,

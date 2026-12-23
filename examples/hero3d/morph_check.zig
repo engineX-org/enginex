@@ -5,10 +5,10 @@ const game = @import("game.zig");
 const taa_check = @import("taa_check.zig");
 
 const gfx = e.gfx;
-const r3d = e.r3d;
+const render3d = e.render3d;
 const Vec3 = e.math3d.Vec3;
 const Mat4 = e.math3d.Mat4;
-const Rows = r3d.anim.Rows;
+const Rows = render3d.anim.Rows;
 
 pub const scene_text: [:0]const u8 = @embedFile("checks/morph.scene");
 
@@ -75,7 +75,7 @@ const extras = [_]Extra{
 };
 const extra_len = 14;
 
-const LodEnt = struct { an: *r3d.Animator, mw: *r3d.MorphWeights, mr: *r3d.MeshRenderer };
+const LodEnt = struct { an: *render3d.Animator3D, mw: *render3d.MorphWeights, mr: *render3d.Mesh3D };
 const lod_scenarios = 4;
 const lod_ticks = 40;
 const lod_names = [lod_scenarios][]const u8{ "skinned clip far away (rate LOD)", "morph-only clip", "two entities sharing a pose", "hidden, then revealed" };
@@ -122,8 +122,8 @@ pub const Check = struct {
             };
         }
         placeCamera(sim);
-        r3d.render.morph_prev_enabled = mutation != .noprev;
-        r3d.render.morph_normals_enabled = mutation != .nonormals;
+        render3d.render.morph_prev_enabled = mutation != .noprev;
+        render3d.render.morph_normals_enabled = mutation != .nonormals;
         const k = frames - self.t0;
         switch (self.phase) {
             .bg => {
@@ -147,7 +147,7 @@ pub const Check = struct {
 
     fn lodEnts(sim: *game.Sim, which: usize) LodEnt {
         const ent = game.byName(&sim.world, ([_][]const u8{ "ribbon", "ribbon2", "cube" })[which]).?;
-        return .{ .an = sim.world.get(r3d.Animator, ent).?, .mw = sim.world.get(r3d.MorphWeights, ent).?, .mr = sim.world.get(r3d.MeshRenderer, ent).? };
+        return .{ .an = sim.world.get(render3d.Animator3D, ent).?, .mw = sim.world.get(render3d.MorphWeights, ent).?, .mr = sim.world.get(render3d.Mesh3D, ent).? };
     }
 
     fn stepLod(self: *Check, sim: *game.Sim) void {
@@ -158,7 +158,7 @@ pub const Check = struct {
         const k = self.lod_tick;
         if (s == 0 and k == 0 and self.lod_run == 0) std.debug.print("hero3d: morph check anim_lod: defaults, then off\n", .{});
         if (k == 0) {
-            r3d.anim_lod.of(&sim.world).* = if (self.lod_run == 0) .{} else r3d.anim_lod.off;
+            render3d.anim_lod.of(&sim.world).* = if (self.lod_run == 0) .{} else render3d.anim_lod.off;
             showOnly(sim, null);
             rib2.mr.visible = false;
             for ([_]LodEnt{ rib, rib2, cube }) |en| {
@@ -202,12 +202,12 @@ pub const Check = struct {
                 2 => {
                     @memcpy(rec[0..nt], &rib.mw.weights[0..nt].*);
                     @memcpy(rec[nt..], &rib2.mw.weights[0..nt].*);
-                    if (self.lod_run == 0 and k > 8) self.lod_shared += r3d.anim_lod.stats.shared;
+                    if (self.lod_run == 0 and k > 8) self.lod_shared += render3d.anim_lod.stats.shared;
                 },
                 else => {
                     @memcpy(rec[0..nt], &rib2.mw.weights[0..nt].*);
                     self.refError(3, rib2.an.cur.time, rib2.mw.weights[0..nt]);
-                    if (self.lod_run == 0 and k > 4 and k <= 24) self.lod_hidden += r3d.anim_lod.stats.hidden;
+                    if (self.lod_run == 0 and k > 4 and k <= 24) self.lod_hidden += render3d.anim_lod.stats.hidden;
                 },
             }
             if (s == 2 and k == 6) {
@@ -238,10 +238,10 @@ pub const Check = struct {
     }
 
     fn finishLod(self: *Check, sim: *game.Sim) void {
-        r3d.anim_lod.of(&sim.world).* = .{};
+        render3d.anim_lod.of(&sim.world).* = .{};
         showOnly(sim, null);
         moveEntity(sim, "ribbon", Vec3.v(0, 0, 0));
-        sim.world.get(r3d.MeshRenderer, game.byName(&sim.world, "ribbon2").?).?.visible = false;
+        sim.world.get(render3d.Mesh3D, game.byName(&sim.world, "ribbon2").?).?.visible = false;
         for (0..lod_scenarios) |s| {
             var differ: usize = 0;
             var spread: f32 = 0;
@@ -279,7 +279,7 @@ pub const Check = struct {
             moveEntity(sim, "grid", Vec3.v(c.dx, 0, 0));
             if (c.model != .grid_default) setWeights(sim, c.model, c.w);
             if (c.curl) {
-                sim.world.get(r3d.Animator, game.byName(&sim.world, "ribbon").?).?.playOnce("Curl", 0);
+                sim.world.get(render3d.Animator3D, game.byName(&sim.world, "ribbon").?).?.playOnce("Curl", 0);
                 self.phase = .curl_wait;
                 self.phase_step = 0;
                 return;
@@ -304,7 +304,7 @@ pub const Check = struct {
     }
 
     fn stepCurl(self: *Check, sim: *game.Sim) void {
-        const an = sim.world.get(r3d.Animator, game.byName(&sim.world, "ribbon").?).?;
+        const an = sim.world.get(render3d.Animator3D, game.byName(&sim.world, "ribbon").?).?;
         self.phase_step += 1;
         if (self.phase_step > 4 and an.finished()) {
             self.phase = .cases;
@@ -340,8 +340,8 @@ pub const Check = struct {
 
     fn stepClip(self: *Check, sim: *game.Sim) void {
         const ent = game.byName(&sim.world, "cube").?;
-        const an = sim.world.get(r3d.Animator, ent).?;
-        const mw = sim.world.get(r3d.MorphWeights, ent).?;
+        const an = sim.world.get(render3d.Animator3D, ent).?;
+        const mw = sim.world.get(render3d.MorphWeights, ent).?;
         const s = self.phase_step;
         if (s == 0) {
             showOnly(sim, .cube);
@@ -375,10 +375,10 @@ pub const Check = struct {
         if (model == .grid_default) w = ref.defaults;
         if (curled) {
             const ent = game.byName(&sim.world, "ribbon").?;
-            w[0] = sim.world.get(r3d.MorphWeights, ent).?.weights[0];
+            w[0] = sim.world.get(render3d.MorphWeights, ent).?.weights[0];
             self.ribbonPalette(sim);
         }
-        const vp = r3d.render.frame.vp;
+        const vp = render3d.render.frame.vp;
         self.vp = vp;
         s.* = .{ .w = w, .n = ref.pos.len };
         for (ref.pos, 0..) |base, i| {
@@ -389,7 +389,7 @@ pub const Check = struct {
             var right = [3]f32{ base[0] + delta[0], base[1] + delta[1], base[2] + delta[2] };
             var wrong = right;
             if (model == .ribbon) {
-                const rows: Rows = if (curled) self.pal[i / 2] else r3d.anim.identity_rows;
+                const rows: Rows = if (curled) self.pal[i / 2] else render3d.anim.identity_rows;
                 right = applyRows(rows, right);
                 const sk = applyRows(rows, base);
                 wrong = .{ sk[0] + delta[0], sk[1] + delta[1], sk[2] + delta[2] };
@@ -402,7 +402,7 @@ pub const Check = struct {
 
     fn stepExtra(self: *Check, sim: *game.Sim) void {
         if (self.extra == 0 and self.extra_step == 0) {
-            const an = sim.world.get(r3d.Animator, game.byName(&sim.world, "cube").?).?;
+            const an = sim.world.get(render3d.Animator3D, game.byName(&sim.world, "cube").?).?;
             an.cur = .{};
             an.prev = .{};
             an.fade_dur = 0;
@@ -414,7 +414,7 @@ pub const Check = struct {
             .pair => {
                 if (s == 0) {
                     showOnly(sim, null);
-                    for ([_][]const u8{ "grid", "grid2" }) |n| sim.world.get(r3d.MeshRenderer, game.byName(&sim.world, n).?).?.visible = true;
+                    for ([_][]const u8{ "grid", "grid2" }) |n| sim.world.get(render3d.Mesh3D, game.byName(&sim.world, n).?).?.visible = true;
                     moveEntity(sim, "grid", Vec3.v(-2.5, 0, 0));
                     moveEntity(sim, "grid2", Vec3.v(2.5, 0, 0));
                     setWeights(sim, .grid, x.w);
@@ -597,10 +597,10 @@ pub const Check = struct {
     }
 
     fn ribbonPalette(self: *Check, sim: *game.Sim) void {
-        const mr = sim.world.get(r3d.MeshRenderer, game.byName(&sim.world, "ribbon").?).?;
-        const md = &r3d.assets.get(mr.rt.asset).model;
+        const mr = sim.world.get(render3d.Mesh3D, game.byName(&sim.world, "ribbon").?).?;
+        const md = &render3d.assets.get(mr.rt.asset).model;
         const sk = &md.skeleton.?;
-        var arena: r3d.anim.skeleton_pose.PoseArena = undefined;
+        var arena: render3d.anim.skeleton_pose.PoseArena = undefined;
         arena.reset();
         const pose = arena.pose(sk);
         const ci = md.clipIndex("Curl").?;
@@ -614,7 +614,7 @@ pub const Check = struct {
             return 1;
         };
         defer bg.deinit();
-        std.debug.print("hero3d: morph check: {d} meshes and {d} vertices in the last frame with morph targets\n", .{ r3d.render.morph_last.meshes, r3d.render.morph_last.vertices });
+        std.debug.print("hero3d: morph check: {d} meshes and {d} vertices in the last frame with morph targets\n", .{ render3d.render.morph_last.meshes, render3d.render.morph_last.vertices });
 
         var boxes: [cases.len]Box = undefined;
         for (cases, 0..) |c, i| {
@@ -699,7 +699,7 @@ pub const Check = struct {
         }
         self.evaluateExtras(bg);
         std.debug.print("hero3d: morph check clip weights: {d:.6} at most from the file's keys, between {d:.3} and {d:.3}\n", .{ self.clip_err, self.clip_lo, self.clip_hi });
-        if (self.clip_err > 1e-4) self.fail("the weights the Animator wrote are {d:.6} from the file's keys", .{self.clip_err});
+        if (self.clip_err > 1e-4) self.fail("the weights the Animator3D wrote are {d:.6} from the file's keys", .{self.clip_err});
         if (self.clip_hi - self.clip_lo < 0.3) self.fail("the clip's weights hardly change ({d:.3} to {d:.3})", .{ self.clip_lo, self.clip_hi });
         if (!self.failed) std.debug.print("hero3d: morph check ok\n", .{});
         return if (self.failed) 1 else 0;
@@ -813,7 +813,7 @@ fn moveEntity(sim: *game.Sim, name: []const u8, pos: Vec3) void {
 
 fn setShadows(sim: *game.Sim, on: bool) void {
     const ent = game.byName(&sim.world, "sun") orelse return;
-    (sim.world.get(r3d.DirectionalLight, ent) orelse return).cast_shadows = on;
+    (sim.world.get(render3d.DirectionalLight3D, ent) orelse return).cast_shadows = on;
 }
 
 fn inside(img: gfx.Rgba, p: [2]i32, margin: i32) bool {
@@ -861,14 +861,14 @@ fn placeCamera(sim: *game.Sim) void {
 fn showOnly(sim: *game.Sim, which: ?Model) void {
     for (names, 0..) |n, i| {
         const ent = game.byName(&sim.world, n) orelse continue;
-        const mr = sim.world.get(r3d.MeshRenderer, ent) orelse continue;
+        const mr = sim.world.get(render3d.Mesh3D, ent) orelse continue;
         mr.visible = if (which) |m| @backingInt(m) == i else false;
     }
 }
 
 fn setWeights(sim: *game.Sim, model: Model, w: [nt]f32) void {
     const ent = game.byName(&sim.world, names[@backingInt(model)]) orelse return;
-    const mw = sim.world.get(r3d.MorphWeights, ent) orelse return;
+    const mw = sim.world.get(render3d.MorphWeights, ent) orelse return;
     const scale: f32 = switch (mutation) {
         .ignore => 0,
         .double => 2,

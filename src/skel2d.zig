@@ -722,7 +722,6 @@ const Rt = struct {
 /// same entity, drawn with its `art`. Needs `Transform2D`; a `PrevTransform2D` next
 /// to it makes the entity move smoothly between ticks.
 pub const Skeleton2D = struct {
-    pub const scene_name = "Skeleton2D";
     pub const scene_dims = .@"2d";
     pub const scene_skip = .{"rt"};
     pub const scene_hints = .{
@@ -733,7 +732,7 @@ pub const Skeleton2D = struct {
         .layer = .{ .pick = .layer },
         .normal_layer = .{ .pick = .layer },
         .clip = .{ .pick = .{ .clip = .{ .set = "skel2d", .from = .{ "rig", "clips" } } }, .reported = true },
-        .light_mask = .{ .bits = lights2d.light_bits },
+        .light_layers = .{ .bits = lights2d.light_bits },
     };
 
     pub fn sceneNotes(s: *const Skeleton2D, w: *ecs.World, e: Entity, out: *scene.Notes) void {
@@ -767,8 +766,8 @@ pub const Skeleton2D = struct {
     wrap: gfx.Wrap = .clamp,
     visible: bool = true,
     lit: bool = true,
-    /// Bits 0 to 7 that a light's `cull_mask` is tested against; 0 is every light.
-    light_mask: u8 = 0,
+    /// Bits 0 to 7 that a light's `light_mask` is tested against; 0 is every light.
+    light_layers: u8 = 0,
     /// The clip played when no `AnimGraph` is on the entity. Empty is the rest pose.
     clip: []const u8 = "",
     playing: bool = true,
@@ -1058,21 +1057,21 @@ fn drawOne(cv: *gfx.Canvas, normals: ?*gfx.Canvas, s: *const Skeleton2D, r: *con
     const was_z = cv.z;
     const was_mod = cv.modulate;
     const was_lit = cv.lit;
-    const was_mask = cv.light_mask;
+    const was_mask = cv.light_layers;
     cv.xf = was_xf.mul(gfx.Xform.make(t.pos, t.rot, t.scale));
     cv.z = s.z;
     cv.modulate = was_mod.mul(s.modulate);
     const tex: ?*const gfx.Texture = if (s.art.len > 0) gfx.texture(s.art) else null;
     const lit_normals = normals != null and s.normal_art.len > 0 and tex != null;
     cv.lit = s.lit or lit_normals;
-    cv.light_mask = s.light_mask;
+    cv.light_layers = s.light_layers;
     cv.mesh(tex, s.wrap, skin_verts.items, r.indices);
     if (lit_normals) drawNormals(cv, normals.?, s, r);
     cv.xf = was_xf;
     cv.z = was_z;
     cv.modulate = was_mod;
     cv.lit = was_lit;
-    cv.light_mask = was_mask;
+    cv.light_layers = was_mask;
 }
 
 fn drawNormals(world: *gfx.Canvas, nc: *gfx.Canvas, s: *const Skeleton2D, r: *const CompiledRig) void {

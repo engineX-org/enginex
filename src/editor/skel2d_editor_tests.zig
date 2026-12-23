@@ -105,7 +105,7 @@ const Game = struct {
         g.world = try ecs.World.init(alloc, .{ .threads = 0 });
         anim.install(&g.world, .{ .registry = reg(), .source = g.disk.source() });
         skel2d.install(&g.world, .{ .source = g.disk.source(), .root = g.root });
-        const z = try scene.loader_dupeZ(alloc, text);
+        const z = try scene.dupeZ(alloc, text);
         defer alloc.free(z);
         g.loaded = try scene.loadBytes(&g.world, &g.prefabs, "scenes/t.scene", z, .{});
     }
@@ -264,7 +264,7 @@ const Fx = struct {
 fn canonical(path: []const u8, source: []const u8) ![]u8 {
     var store = scene.Store(skel2d.Rig).init(alloc, scene.Source.none);
     defer store.deinit();
-    const z = try scene.loader_dupeZ(alloc, source);
+    const z = try scene.dupeZ(alloc, source);
     defer alloc.free(z);
     var diag: scene.Diag = .{};
     var rig: skel2d.Rig = undefined;

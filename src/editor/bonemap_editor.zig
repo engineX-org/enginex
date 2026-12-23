@@ -1,12 +1,12 @@
 //! The Bone Map panel: the humanoid roles of the selected entity's model, or of a clip library its
-//! `Animator` names, and the joint each role maps to.
+//! `Animator3D` names, and the joint each role maps to.
 //!
 //! Every change is one undo step of the document (`bonemap_edit`). Save writes the `.bonemap` beside the
 //! model in the form `humanoid.write` gives it, bakes the clips retargeted with it again and builds the
 //! edited scene again. A running game always runs the saved file, never unsaved edits.
 //!
 //! Preview. A clip of a library is retargeted to the model with the maps as edited and shown on the
-//! model at the time of the slider. Nothing an `Animator` plays is touched: the pose goes back when the
+//! model at the time of the slider. Nothing an `Animator3D` plays is touched: the pose goes back when the
 //! preview ends, the panel closes or another entity is selected.
 //!
 //! A scripted session or a test finds every widget by name: `rect("save")` is where it was drawn in
@@ -22,13 +22,13 @@ const transform = @import("../transform.zig");
 const hum = @import("../anim/humanoid.zig");
 const rt = @import("../anim/retarget.zig");
 const pose_mod = @import("../anim/pose.zig");
-const glue = @import("../r3d/retarget.zig");
-const clip_library = @import("../r3d/clip_library.zig");
-const r3d_anim = @import("../r3d/anim.zig");
-const r3d_comps = @import("../r3d/components.zig");
-const r3d_assets = @import("../r3d/assets.zig");
-const r3d_attach = @import("../r3d/attach.zig");
-const model_mod = @import("../r3d/model.zig");
+const glue = @import("../render3d/retarget.zig");
+const clip_library = @import("../render3d/clip_library.zig");
+const render3d_anim = @import("../render3d/anim.zig");
+const render3d_comps = @import("../render3d/components.zig");
+const render3d_assets = @import("../render3d/assets.zig");
+const render3d_attach = @import("../render3d/attach.zig");
+const model_mod = @import("../render3d/model.zig");
 const ig = @import("ig.zig");
 const c = ig.c;
 const state = @import("state.zig");
@@ -173,7 +173,7 @@ pub fn selectRole(role: ?Role) void {
     ui.scroll_joint = true;
 }
 
-/// Shows the map of the model (0) or of library `index - 1` of the entity's `Animator`.
+/// Shows the map of the model (0) or of library `index - 1` of the entity's `Animator3D`.
 pub fn setTarget(index: usize) void {
     ui.target = index;
 }
@@ -241,7 +241,7 @@ fn act(r: anytype) void {
 const Subject = struct {
     entity: ecs.Entity,
     md: *const Model,
-    animator: ?*r3d_anim.Animator,
+    animator: ?*render3d_anim.Animator3D,
     xf: transform.GlobalTransform3D,
     targets: [max_targets][]const u8 = undefined,
     target_n: usize = 0,
@@ -258,15 +258,15 @@ const Subject = struct {
 fn subject(doc: *Doc) ?Subject {
     const ent = doc.selectedEntity() orelse return null;
     const w = doc.world();
-    const mr = w.get(r3d_comps.MeshRenderer, ent) orelse return null;
-    if (mr.rt.asset == r3d_assets.invalid) return null;
-    const md = &r3d_assets.get(mr.rt.asset).model;
+    const mr = w.get(render3d_comps.Mesh3D, ent) orelse return null;
+    if (mr.rt.asset == render3d_assets.invalid) return null;
+    const md = &render3d_assets.get(mr.rt.asset).model;
     if (md.skeleton == null or md.skin == null) return null;
     var s: Subject = .{
         .entity = ent,
         .md = md,
-        .animator = w.get(r3d_anim.Animator, ent),
-        .xf = transform.computeWorld3(w, ent) orelse .{},
+        .animator = w.get(render3d_anim.Animator3D, ent),
+        .xf = transform.computeWorld3D(w, ent) orelse .{},
     };
     s.targets[0] = md.path;
     s.target_n = 1;
@@ -661,7 +661,7 @@ fn previewBar(doc: *Doc, sub: *const Subject) void {
         }
         if (sub.animator == null) {
             c.igSameLine();
-            ig.textColoredf(accent, "the entity needs an Animator to show the pose", .{});
+            ig.textColoredf(accent, "the entity needs an Animator3D to show the pose", .{});
         }
         posePreview(doc, sub, cl);
     } else {
@@ -708,8 +708,8 @@ fn preview(doc: *Doc, sub: *const Subject) ?*const clip_library.Preview {
 fn paletteOf(sub: *const Subject) ?[]Rows {
     const a = sub.animator orelse return null;
     const sk = &sub.md.skeleton.?;
-    if (r3d_anim.palettes.current(a) == null or a.pal_n != sk.joints) return null;
-    return r3d_anim.palettes.writable(a);
+    if (render3d_anim.palettes.current(a) == null or a.pal_n != sk.joints) return null;
+    return render3d_anim.palettes.writable(a);
 }
 
 fn posePreview(doc: *Doc, sub: *const Subject, clip: *const model_mod.Clip) void {
@@ -737,14 +737,14 @@ fn restorePose(doc: *Doc) void {
     if (b.reloads != doc.reloads) return;
     const w = doc.world();
     if (!w.isAlive(b.entity)) return;
-    const a = w.get(r3d_anim.Animator, b.entity) orelse return;
-    if (r3d_anim.palettes.current(a) == null or a.pal_n != b.rows.len) return;
-    @memcpy(r3d_anim.palettes.writable(a), b.rows);
+    const a = w.get(render3d_anim.Animator3D, b.entity) orelse return;
+    if (render3d_anim.palettes.current(a) == null or a.pal_n != b.rows.len) return;
+    @memcpy(render3d_anim.palettes.writable(a), b.rows);
 }
 
 fn jointModel(sub: *const Subject, v: *const View, j: usize) Vec3 {
     if (sub.onModel()) if (paletteOf(sub)) |pal| {
-        const row = pose_mod.mulRows(f32, pal[j], r3d_attach.invertRows(sub.md.skeleton.?.inverse_bind[j]));
+        const row = pose_mod.mulRows(f32, pal[j], render3d_attach.invertRows(sub.md.skeleton.?.inverse_bind[j]));
         return Vec3.v(row[3], row[7], row[11]);
     };
     const p = v.rig.restPosition(j);

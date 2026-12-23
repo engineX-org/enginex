@@ -60,7 +60,7 @@ pub const SaveError = loader.SaveError;
 pub const InstanceOptions = loader.InstanceOptions;
 pub const format_version = loader.format_version;
 
-pub const loader_dupeZ = loader.dupeZ;
+pub const dupeZ = loader.dupeZ;
 pub const prefab_save = @import("prefab_save.zig");
 pub const savePrefab = prefab_save.savePrefab;
 pub const saveTemplate = prefab_save.saveTemplate;

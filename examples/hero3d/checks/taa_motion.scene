@@ -6,7 +6,7 @@
             .name = "ground",
             .components = .{
                 .Transform3D = .{ .scale = .{ 24, 1, 24 } },
-                .MeshRenderer = .{ .mesh = "builtin:ground", .cast_shadows = false },
+                .Mesh3D = .{ .mesh = "builtin:ground", .cast_shadows = false },
                 .Body3D = .{ .kind = .static },
                 .Collider3D = .{ .shape = .{ .box = .{ 24, 0.5, 24 } }, .offset = .{ 0, -0.5, 0 }, .layer = .world },
             },
@@ -42,7 +42,7 @@
             .name = "leaf",
             .components = .{
                 .Transform3D = .{ .pos = .{ 3.5, 3.2, 0 }, .scale = .{ 1.6, 1.6, 1.6 } },
-                .MeshRenderer = .{ .mesh = "props/leaf.glb", .cast_shadows = false },
+                .Mesh3D = .{ .mesh = "props/leaf.glb", .cast_shadows = false },
             },
         },
         .{
@@ -50,8 +50,8 @@
             .name = "leaf skinned",
             .components = .{
                 .Transform3D = .{ .pos = .{ 7.5, 3.2, 0 } },
-                .MeshRenderer = .{ .mesh = "props/leaf_skinned.glb", .cast_shadows = false },
-                .Animator = .{ .clip = "Sway-loop" },
+                .Mesh3D = .{ .mesh = "props/leaf_skinned.glb", .cast_shadows = false },
+                .Animator3D = .{ .clip = "Sway-loop" },
             },
         },
         .{
@@ -59,7 +59,7 @@
             .name = "leaf blend",
             .components = .{
                 .Transform3D = .{ .pos = .{ -6.2, 1.0, 0 } },
-                .MeshRenderer = .{ .mesh = "props/leaf_blend.glb", .cast_shadows = false },
+                .Mesh3D = .{ .mesh = "props/leaf_blend.glb", .cast_shadows = false },
             },
         },
         .{
@@ -67,7 +67,7 @@
             .name = "sun",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot = .{ -0.3046, -0.38145, -0.13475, 0.8623 } },
-                .DirectionalLight = .{ .color = "ffffff", .intensity = 3.6, .shadow_distance = 45 },
+                .DirectionalLight3D = .{ .color = "ffffff", .intensity = 3.6, .shadow_distance = 45 },
             },
         },
     },

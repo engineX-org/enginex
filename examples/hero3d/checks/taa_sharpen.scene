@@ -6,7 +6,7 @@
             .name = "floor",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, -0.1, 0 }, .scale = .{ 60, 0.2, 60 } },
-                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/taa_sharpen_floor.material", .cast_shadows = false },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/taa_sharpen_floor.material", .cast_shadows = false },
             },
         },
         .{
@@ -40,7 +40,7 @@
             .name = "lamp",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 0.8, 0 }, .rot = .{ 0.1, 0.3, 0.05, 0.94 }, .scale = .{ 1.6, 1.6, 1.6 } },
-                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/taa_sharpen_lamp.material", .cast_shadows = false },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/taa_sharpen_lamp.material", .cast_shadows = false },
             },
         },
         .{

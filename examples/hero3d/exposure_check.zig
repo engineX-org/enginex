@@ -21,7 +21,7 @@ const e = @import("enginex");
 const game = @import("game.zig");
 
 const gfx = e.gfx;
-const r3d = e.r3d;
+const render3d = e.render3d;
 
 pub const scene_text: [:0]const u8 = @embedFile("checks/exposure.scene");
 
@@ -45,7 +45,7 @@ const hold_n = 150;
 const series_n = turn_n + hold_n;
 const still_n = 40;
 
-const Curve = struct { name: []const u8, index: f32, white: f32, which: r3d.environment.Tonemap };
+const Curve = struct { name: []const u8, index: f32, white: f32, which: render3d.environment.Tonemap };
 const curves = [_]Curve{
     .{ .name = "aces_fit", .index = 0, .white = 0, .which = .aces_fit },
     .{ .name = "linear", .index = 1, .white = 0, .which = .linear },
@@ -514,15 +514,15 @@ fn orderProblem() ?[]const u8 {
     return null;
 }
 
-fn setCamera(sim: *game.Sim, x: r3d.camera3d.Exposure) void {
+fn setCamera(sim: *game.Sim, x: e.camera3d.Exposure) void {
     const ent = game.byName(&sim.world, "orbit camera") orelse return;
-    if (sim.world.get(r3d.Camera3D, ent)) |cam| cam.exposure = x;
+    if (sim.world.get(e.camera3d.Camera3D, ent)) |cam| cam.exposure = x;
 }
 
 /// Turns the orbit camera to `deg` degrees from the dark wall toward the bright one.
 fn face(sim: *game.Sim, deg: f32) void {
     const ent = game.byName(&sim.world, "orbit camera") orelse return;
-    if (sim.world.get(r3d.ThirdPersonOrbit, ent)) |o| o.yaw = std.math.degreesToRadians(deg);
+    if (sim.world.get(e.camera3d.ThirdPersonOrbit, ent)) |o| o.yaw = std.math.degreesToRadians(deg);
 }
 
 fn setSsao(on: bool) void {
@@ -534,9 +534,9 @@ fn setParam(field: []const u8, v: f32) void {
     _ = e.rendergraph.host.setMaterialParam(h, "materials/tonemap.material", field, &.{v});
 }
 
-fn setCurve(sim: *game.Sim, which: r3d.environment.Tonemap, white: f32) void {
+fn setCurve(sim: *game.Sim, which: render3d.environment.Tonemap, white: f32) void {
     const ent = game.byName(&sim.world, "environment") orelse return;
-    if (sim.world.get(r3d.Environment, ent)) |env| {
+    if (sim.world.get(render3d.Environment, ent)) |env| {
         env.tonemap = which;
         env.tonemap_white = white;
     }

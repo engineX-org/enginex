@@ -21,7 +21,7 @@ const retarget_check = @import("retarget_check.zig");
 const gfx = e.gfx;
 const text = e.text;
 const m = e.math;
-const r3d = e.r3d;
+const render3d = e.render3d;
 const Game = game_mod.Game;
 
 const App = struct {
@@ -78,7 +78,7 @@ const App = struct {
     }
 
     pub fn deinit(_: *App) void {
-        r3d.render.shutdown();
+        render3d.render.shutdown();
     }
 
     pub fn configure(cfg: *e.app.Config, flags: Flags) void {

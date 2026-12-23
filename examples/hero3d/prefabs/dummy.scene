@@ -1,5 +1,5 @@
 .{ .version = 1, .components = .{
     .Transform3D = .{},
-    .MeshRenderer = .{ .mesh = "props/training_dummy.glb" },
+    .Mesh3D = .{ .mesh = "props/training_dummy.glb" },
     .ModelCollider = .{ .layer = .world },
 } }

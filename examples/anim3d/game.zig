@@ -7,13 +7,13 @@ const e = @import("enginex");
 
 const ecs = e.ecs;
 const m = e.math;
-const r3d = e.r3d;
+const render3d = e.render3d;
 const tr = e.transform;
 const anim = e.anim;
 const graph = anim.graph;
 const scene = e.scene;
 const input = e.input;
-const c3 = r3d.camera3d;
+const c3 = e.camera3d;
 const Vec3 = e.math3d.Vec3;
 const Quat = e.math3d.Quat;
 
@@ -189,7 +189,7 @@ pub const Game = struct {
         tr.install3D(w);
         c3.install(w);
         w.addSystem(.update, walkerSystem);
-        r3d.install(w);
+        render3d.install(w);
         anim.install(w, .{ .registry = ctx.registry, .source = ctx.source });
         w.insertResource(Controls{});
         const asset = try w.resource(anim.Anim).?.loadGraph(graph_path);
@@ -255,7 +255,7 @@ pub const Game = struct {
     pub fn setTalking(g: *Game, on: bool) void {
         g.talking = on;
         if (g.human.isNull()) return;
-        const an = g.world.get(r3d.Animator, g.human) orelse return;
+        const an = g.world.get(render3d.Animator3D, g.human) orelse return;
         an.playLoop(if (on) human_talk_clip else human_idle_clip, 0.3);
     }
 

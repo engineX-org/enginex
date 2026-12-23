@@ -136,29 +136,29 @@ pub fn setup(s: Scene, opts: Opts) void {
     current = s;
     setAmbient(ambient);
     switch (s) {
-        .falloff => _ = spawnLight(falloff_light, .{ .range = falloff_range, .energy = falloff_energy }),
+        .falloff => _ = spawnLight(falloff_light, .{ .range = falloff_range, .intensity = falloff_energy }),
         .shadow => {
-            _ = spawnLight(shadow_light, .{ .range = shadow_range, .shadow_enabled = true, .shadow_filter = .pcf13 });
+            _ = spawnLight(shadow_light, .{ .range = shadow_range, .cast_shadows = true, .shadow_filter = .pcf13 });
             _ = spawnOccluder(.{}, &wall_poly);
         },
         .soft_small, .soft_big => {
             const size = if (s == .soft_small) soft_small_size else soft_big_size;
-            _ = spawnLight(shadow_light, .{ .range = shadow_range, .shadow_enabled = true, .size = size });
+            _ = spawnLight(shadow_light, .{ .range = shadow_range, .cast_shadows = true, .size = size });
             _ = spawnOccluder(.{}, &wall_poly);
         },
         .dir_small, .dir_big => {
             const size = if (s == .dir_small) dir_small_size else dir_big_size;
-            _ = spawnDirectional(0, .{ .energy = dir_energy, .shadow_enabled = true, .size = size });
+            _ = spawnDirectional(0, .{ .intensity = dir_energy, .cast_shadows = true, .size = size });
             _ = spawnOccluder(.{}, &block_poly);
         },
-        .normal => _ = spawnLight(normal_light, .{ .range = normal_range, .energy = normal_energy, .height = normal_height }),
+        .normal => _ = spawnLight(normal_light, .{ .range = normal_range, .intensity = normal_energy, .height = normal_height }),
         .masks => {
-            _ = spawnLight(mask_light_a, .{ .color = Color.rgb(1, 0, 0), .range = mask_range, .cull_mask = 1 });
-            _ = spawnLight(mask_light_b, .{ .color = Color.rgb(0, 1, 0), .range = mask_range, .cull_mask = 2 });
+            _ = spawnLight(mask_light_a, .{ .color = Color.rgb(1, 0, 0), .range = mask_range, .light_mask = 1 });
+            _ = spawnLight(mask_light_b, .{ .color = Color.rgb(0, 1, 0), .range = mask_range, .light_mask = 2 });
         },
         .series => {
-            mover_light = spawnLight(.{ .x = -150, .y = -200 }, .{ .range = shadow_range, .shadow_enabled = true, .size = 10, .color = Color.rgb(1, 0.95, 0.8) });
-            _ = spawnLight(.{ .x = 260, .y = 120 }, .{ .range = 360, .shadow_enabled = true, .size = 6, .color = Color.rgb(0.4, 0.6, 1) });
+            mover_light = spawnLight(.{ .x = -150, .y = -200 }, .{ .range = shadow_range, .cast_shadows = true, .size = 10, .color = Color.rgb(1, 0.95, 0.8) });
+            _ = spawnLight(.{ .x = 260, .y = 120 }, .{ .range = 360, .cast_shadows = true, .size = 6, .color = Color.rgb(0.4, 0.6, 1) });
             mover_wall = spawnOccluder(.{ .x = -60, .y = -60 }, &wall_poly);
             _ = spawnOccluder(.{ .x = 160, .y = 40 }, &block_poly);
         },
@@ -188,7 +188,7 @@ pub fn record(frame: u32) void {
     const w = gfx.layer("world");
     const n = gfx.layer("normals");
     w.lit = true;
-    w.light_mask = 0;
+    w.light_layers = 0;
     w.rect(Rect.r(-700, -400, 1400, 800), Color.rgb(floor_gray, floor_gray, floor_gray));
     switch (current) {
         .normal => {
@@ -227,7 +227,7 @@ fn recordBench(frame: u32) void {
         gfx.lights.append(e.fileio.alloc, .{
             .pos = v2(x + 40 * @cos(t * 0.03 + ph), y + 40 * @sin(t * 0.03 + ph)),
             .color = .white,
-            .energy = 0.8,
+            .intensity = 0.8,
             .radius = 220,
             .shadow = 1,
             .size = 8,

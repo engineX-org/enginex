@@ -2,10 +2,10 @@
 //!
 //! Every game system takes `ResMut(GameRef)`, so the scheduler runs them one after another in
 //! registration order (a write to the same resource conflicts); the physics systems are exclusive
-//! and registered by `physics.install` first, so what is registered after it in `.post_update`
+//! and registered by `physics2d.install` first, so what is registered after it in `.post_update`
 //! runs after the bodies moved.
 //!
-//!   .pre_update    physics.savePrev           PrevTransform2D = where the entity was last tick
+//!   .pre_update    physics2d.savePrev           PrevTransform2D = where the entity was last tick
 //!   .update        checkpoints, hazards, pickups, rocks, flicker, lightFade   (world logic)
 //!                  heroPre, enemyThink        input and AI to velocity
 //!                  holdDead                   a dead hero is not moved
@@ -16,8 +16,8 @@ const std = @import("std");
 const e = @import("enginex");
 const m = e.math;
 const ecs = e.ecs;
-const physics = e.physics;
-const camera = e.camera;
+const physics2d = e.physics2d;
+const camera2d = e.camera2d;
 const Vec2 = m.Vec2;
 const v2 = m.v2;
 const level = @import("level.zig");
@@ -48,7 +48,7 @@ pub fn install(w: *ecs.World) void {
     w.addSystem(.post_update, planks);
     w.addSystem(.post_update, bob);
     // The camera runs after everything that moves its targets; what reads its view follows.
-    camera.install(w, .{});
+    camera2d.install(w, .{});
     w.addSystem(.post_update, followCamera);
     w.addSystem(.post_update, emitters);
 }
@@ -76,7 +76,7 @@ fn checkpoints(q: ecs.Query(.{ *comps.Checkpoint, comps.GlobalTransform2D }), gr
 
 /// Crystal spikes hurt and send the hero back to the last safe ground; so does falling out of the
 /// world.
-fn hazards(gr: GameRes, phys: ecs.Res(physics.Physics2D)) void {
+fn hazards(gr: GameRes, phys: ecs.Res(physics2d.Physics2D)) void {
     const g = gr.get().g;
     if (!g.in_play) return;
     const hr = g.heroOpt() orelse return;
@@ -194,7 +194,7 @@ fn bob(q: ecs.Query(.{*comps.Bob})) void {
 }
 
 /// The drifting motes cover whatever the camera looks at.
-fn followCamera(q: ecs.Query(.{ *comps.Emitter, comps.FollowCamera }), brain: ecs.Res(camera.CameraBrain)) void {
+fn followCamera(q: ecs.Query(.{ *comps.Emitter, comps.FollowCamera }), brain: ecs.Res(camera2d.CameraBrain2D)) void {
     const eye = brain.get().outputs[0].cur.eye();
     var it = q.chunks();
     while (it.next()) |ch| {

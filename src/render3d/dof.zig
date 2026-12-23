@@ -1,0 +1,310 @@
+//! Depth of field, the `dof` stage (`render.zig` calls `run` or `copy` for it, after the temporal pass or FSR2 and
+//! before the glow and the tonemap).
+//!
+//! The blur of a pixel comes from its distance to the camera (the stage reads a single-sample depth): beyond the
+//! far distance it grows, over the far transition, to the largest blur, in front of the near distance the same over
+//! the near transition (a negative transition asks for the physical blur of a lens, which has no end). The radius
+//! rides in the alpha channel of a copy of the picture while the samples are gathered: a sample counts for a pixel
+//! only as far as the smaller of the two radii reaches, so something sharp neither spreads over what is blurred
+//! behind it nor takes its colour in.
+//!
+//! The bokeh is a box (two passes, along x and then along y), a hexagon (a vertical pass, then two diagonal
+//! passes of which the smaller colour is kept) or a circle (a spiral of samples in one pass). The quality is the
+//! number of samples (6, 12, 12 and 24 along a line; the spacing of the spiral) and, for the two lowest and the
+//! circle, a blur at half the size of the picture, mixed with the sharp picture by the radius.
+//!
+//! It runs after the temporal pass and FSR2: the blur would not survive the history of either (the radius changes
+//! with the focus, and a blurred pixel that is reprojected is blurred again), the depth the radius comes from is
+//! the one of the render size and the colour the one of the window, and the sharpening of FSR2 would sharpen the
+//! bokeh. It runs before the glow, so that the bright points of the bokeh bloom.
+//!
+//! Everything runs in fragment shaders. Memory is 8 bytes per pixel for the picture with
+//! its radius, and for the box and the hexagon at full size another 8, otherwise 2 * 8 / 4 for the half size images.
+const std = @import("std");
+const sokol = @import("sokol");
+const sg = sokol.gfx;
+const gfx = @import("../gfx.zig");
+const cam3d = @import("../camera3d.zig");
+
+const shd = @import("shd_dof");
+
+/// Samples on each side of the centre, per quality, for the box and the hexagon.
+const line_steps = [4]f32{ 6, 12, 12, 24 };
+/// The spacing of the spiral of the circle, per quality (pixels of the picture).
+const circle_scale = [4]f32{ 8, 4, 1, 0.5 };
+/// The widest blur the physical radius is taken to, pixels.
+const physical_cap: f32 = 32;
+/// Colours the blur takes are compressed by their luma against this: a small, very bright pixel does not flicker as the
+/// samples step over it. 0 leaves them as they are.
+pub const luminance_cap: f32 = 0;
+
+const Img = struct {
+    img: sg.Image = .{},
+    att: sg.View = .{},
+    tex: sg.View = .{},
+    w: i32 = 0,
+    h: i32 = 0,
+
+    fn make(w: i32, h: i32) Img {
+        const img = sg.makeImage(.{ .usage = .{ .color_attachment = true }, .width = w, .height = h, .pixel_format = .RGBA16F });
+        return .{ .img = img, .att = sg.makeView(.{ .color_attachment = .{ .image = img } }), .tex = sg.makeView(.{ .texture = .{ .image = img } }), .w = w, .h = h };
+    }
+
+    fn destroy(i: *Img) void {
+        if (i.img.id == 0) return;
+        sg.destroyView(i.tex);
+        sg.destroyView(i.att);
+        sg.destroyImage(i.img);
+        i.* = .{};
+    }
+
+    /// Makes the image when it is not there at this size.
+    fn want(i: *Img, w: i32, h: i32) void {
+        if (i.img.id != 0 and i.w == w and i.h == h) return;
+        i.destroy();
+        i.* = make(w, h);
+    }
+};
+
+/// What a view keeps: the picture with its radius, and the images of the passes.
+const Set = struct {
+    base: Img = .{},
+    /// The full size image between the two passes of a box or hexagon blur at full size.
+    full: Img = .{},
+    half_a: Img = .{},
+    half_b: Img = .{},
+
+    fn destroy(s: *Set) void {
+        s.base.destroy();
+        s.full.destroy();
+        s.half_a.destroy();
+        s.half_b.destroy();
+    }
+};
+
+var sets: [gfx.max_views]Set = @splat(.{});
+var pipe_copy: sg.Pipeline = .{};
+var pipe_coc: sg.Pipeline = .{};
+var pipe_line: sg.Pipeline = .{};
+var pipe_circle: sg.Pipeline = .{};
+var pipe_out: sg.Pipeline = .{};
+var smp_linear: sg.Sampler = .{};
+var smp_fetch: sg.Sampler = .{};
+
+/// Makes the pipelines and the samplers; call when the graph is activated.
+pub fn prepare() void {
+    if (smp_linear.id == 0) {
+        smp_linear = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
+        smp_fetch = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .mipmap_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
+    }
+    if (pipe_copy.id != 0) return;
+    pipe_copy = fullscreen("dof_copy", shd.dofCopyShaderDesc);
+    pipe_coc = fullscreen("dof_coc", shd.dofCocShaderDesc);
+    pipe_line = fullscreen("dof_line", shd.dofLineShaderDesc);
+    pipe_circle = fullscreen("dof_circle", shd.dofCircleShaderDesc);
+    pipe_out = fullscreen("dof_out", shd.dofOutShaderDesc);
+}
+
+fn fullscreen(name: []const u8, comptime f: fn (sg.Backend) sg.ShaderDesc) sg.Pipeline {
+    var d: sg.PipelineDesc = .{ .shader = gfx.programShader(name, f), .color_count = 1 };
+    d.colors[0].pixel_format = .RGBA16F;
+    d.depth.pixel_format = .NONE;
+    return sg.makePipeline(d);
+}
+
+fn begin(att: sg.View, pipe: sg.Pipeline, bind: sg.Bindings, w: i32, h: i32) void {
+    var pa = sg.PassAction{};
+    pa.colors[0] = .{ .load_action = .DONTCARE };
+    var at = sg.Attachments{};
+    at.colors[0] = att;
+    sg.beginPass(.{ .action = pa, .attachments = at });
+    sg.applyViewport(0, 0, w, h, gfx.originTopLeft());
+    sg.applyPipeline(pipe);
+    sg.applyBindings(bind);
+    const v = shd.VsParams{ .flip = if (gfx.originTopLeft()) 0 else 1 };
+    sg.applyUniforms(shd.UB_vs_params, sg.asRange(&v));
+}
+
+/// The camera of a frame and its depth of field.
+pub const Params = struct {
+    dof: cam3d.Dof,
+    near: f32,
+    far: f32,
+    ortho: bool,
+};
+
+pub const Run = struct {
+    set: usize,
+    /// The HDR scene (a texture), the single-sample depth of the render size, and the attachment of the image the
+    /// stage writes.
+    scene: sg.View,
+    depth: sg.View,
+    out: sg.View,
+    w: i32,
+    h: i32,
+    depth_w: i32,
+    depth_h: i32,
+    p: Params,
+};
+
+/// Whether the settings ask for any blur.
+pub fn active(p: Params) bool {
+    return p.dof.active();
+}
+
+fn halfOf(n: i32) i32 {
+    return @max((n + 1) >> 1, 1);
+}
+
+fn sideUniform(s: cam3d.DofSide, far: bool) [4]f32 {
+    if (!s.on or s.size <= 0.001) return .{ 0, 0, 0, 0 };
+    const physical: f32 = if (s.transition < 0) 1 else 0;
+    if (far) return .{ s.distance, s.distance + @max(s.transition, 1e-3), s.size, physical };
+    return .{ s.distance, s.distance - @max(s.transition, 1e-3), s.size, physical };
+}
+
+/// The blur of the sides that are on, for the reach of the passes: the physical blur of every side that is on
+/// has no end, so it is cut at `physical_cap`.
+fn gatherSize(d: cam3d.Dof) f32 {
+    var size: f32 = 0;
+    var all_physical = true;
+    for ([_]cam3d.DofSide{ d.far, d.near }) |s| {
+        if (!s.on or s.size <= 0.001) continue;
+        size = @max(size, s.size);
+        if (s.transition >= 0) all_physical = false;
+    }
+    return if (all_physical) @min(size, physical_cap) else size;
+}
+
+fn dirOf(x: f32, y: f32) [2]f32 {
+    const l = @sqrt(x * x + y * y);
+    return .{ x / l, y / l };
+}
+
+/// One pass of the box or the hexagon from `src` into `dst`.
+fn linePass(src: sg.View, dst: Img, w: i32, h: i32, steps: f32, blur: f32, dirs: [4]f32, ratio: f32, last: bool, first: bool) void {
+    var bind = sg.Bindings{};
+    bind.views[shd.VIEW_ln_src] = src;
+    bind.samplers[shd.SMP_ln_smp] = smp_linear;
+    begin(dst.att, pipe_line, bind, w, h);
+    const lp = shd.DofLineParams{
+        .texel = .{ 1.0 / @as(f32, @floatFromInt(w)), 1.0 / @as(f32, @floatFromInt(h)), steps, blur },
+        .dir = dirs,
+        .mode = .{ ratio, if (last) 1 else 0, luminance_cap, if (first) 1 else 0 },
+    };
+    sg.applyUniforms(shd.UB_dof_line_params, sg.asRange(&lp));
+    sg.draw(0, 3, 1);
+    sg.endPass();
+}
+
+/// The picture with the radius of every pixel in alpha, then the blur, into `r.out`.
+pub fn run(r: Run) void {
+    const d = r.p.dof;
+    const s = &sets[r.set];
+    s.base.want(r.w, r.h);
+
+    var cp = std.mem.zeroes(shd.DofCocParams);
+    cp.cam = .{ r.p.near, r.p.far, if (r.p.ortho) 1 else 0, 0 };
+    cp.far_ = sideUniform(d.far, true);
+    cp.near_ = sideUniform(d.near, false);
+    cp.misc = .{ @floatFromInt(r.depth_w), @floatFromInt(r.depth_h), 0, 0 };
+    var bind = sg.Bindings{};
+    bind.views[shd.VIEW_co_scene] = r.scene;
+    bind.views[shd.VIEW_co_depth] = r.depth;
+    bind.samplers[shd.SMP_co_fetch] = smp_fetch;
+    begin(s.base.att, pipe_coc, bind, r.w, r.h);
+    sg.applyUniforms(shd.UB_dof_coc_params, sg.asRange(&cp));
+    sg.draw(0, 3, 1);
+    sg.endPass();
+
+    const q: usize = @backingInt(d.quality);
+    const blur = gatherSize(d);
+    const circle = d.shape == .circle;
+    const half = circle or d.quality == .very_low or d.quality == .low;
+    if (!half) {
+        s.full.want(r.w, r.h);
+        const steps = line_steps[q];
+        const dirs = if (d.shape == .box) [4]f32{ 1, 0, 0, 0 } else [4]f32{ 0, 1, 0, 0 };
+        linePass(s.base.tex, s.full, r.w, r.h, steps, blur, dirs, 1, false, true);
+        const dir2 = if (d.shape == .box) [4]f32{ 0, 1, 0, 0 } else blk: {
+            const a = dirOf(1, 0.577350269189626);
+            const b = dirOf(-1, 0.577350269189626);
+            break :blk [4]f32{ a[0], a[1], b[0], b[1] };
+        };
+        linePass(s.full.tex, .{ .att = r.out, .w = r.w, .h = r.h }, r.w, r.h, steps, blur, dir2, 1, true, false);
+        return;
+    }
+    const hw = halfOf(r.w);
+    const hh = halfOf(r.h);
+    s.half_a.want(hw, hh);
+    if (circle) {
+        var bc = sg.Bindings{};
+        bc.views[shd.VIEW_ci_src] = s.base.tex;
+        bc.samplers[shd.SMP_ci_smp] = smp_linear;
+        begin(s.half_a.att, pipe_circle, bc, hw, hh);
+        const cc = shd.DofCircleParams{
+            .texel = .{ 1.0 / @as(f32, @floatFromInt(hw)), 1.0 / @as(f32, @floatFromInt(hh)), blur, circle_scale[q] },
+            .mode = .{ 0, luminance_cap, 0, 0 },
+        };
+        sg.applyUniforms(shd.UB_dof_circle_params, sg.asRange(&cc));
+        sg.draw(0, 3, 1);
+        sg.endPass();
+        mixOut(r, s.base.tex, s.half_a.tex, hw, hh);
+        return;
+    }
+    s.half_b.want(hw, hh);
+    const steps = line_steps[q];
+    const dirs = if (d.shape == .box) [4]f32{ 1, 0, 0, 0 } else [4]f32{ 0, 1, 0, 0 };
+    linePass(s.base.tex, s.half_a, hw, hh, steps, blur * 0.5, dirs, 0.5, false, true);
+    const dir2 = if (d.shape == .box) [4]f32{ 0, 1, 0, 0 } else blk: {
+        const a = dirOf(1, 0.577350269189626);
+        const b = dirOf(-1, 0.577350269189626);
+        break :blk [4]f32{ a[0], a[1], b[0], b[1] };
+    };
+    linePass(s.half_a.tex, s.half_b, hw, hh, steps, blur * 0.5, dir2, 0.5, false, false);
+    mixOut(r, s.base.tex, s.half_b.tex, hw, hh);
+}
+
+/// The half size blur mixed with the sharp picture, into `r.out`.
+fn mixOut(r: Run, base: sg.View, bokeh: sg.View, hw: i32, hh: i32) void {
+    var bind = sg.Bindings{};
+    bind.views[shd.VIEW_ou_base] = base;
+    bind.views[shd.VIEW_ou_bokeh] = bokeh;
+    bind.samplers[shd.SMP_ou_fetch] = smp_fetch;
+    begin(r.out, pipe_out, bind, r.w, r.h);
+    const op = shd.DofOutParams{
+        .size = .{ @floatFromInt(r.w), @floatFromInt(r.h), @floatFromInt(hw), @floatFromInt(hh) },
+        .misc = .{ luminance_cap, 0, 0, 0 },
+    };
+    sg.applyUniforms(shd.UB_dof_out_params, sg.asRange(&op));
+    sg.draw(0, 3, 1);
+    sg.endPass();
+}
+
+/// The scene as it is: what the stage writes while it is off.
+pub fn copy(scene: sg.View, out: sg.View, w: i32, h: i32) void {
+    var bind = sg.Bindings{};
+    bind.views[shd.VIEW_cp_scene] = scene;
+    bind.samplers[shd.SMP_cp_fetch] = smp_fetch;
+    begin(out, pipe_copy, bind, w, h);
+    sg.draw(0, 3, 1);
+    sg.endPass();
+}
+
+pub fn invalidatePipelines() void {
+    for ([_]*sg.Pipeline{ &pipe_copy, &pipe_coc, &pipe_line, &pipe_circle, &pipe_out }) |p| {
+        if (p.id != 0) sg.destroyPipeline(p.*);
+        p.* = .{};
+    }
+}
+
+pub fn shutdown() void {
+    invalidatePipelines();
+    for (&sets) |*s| s.destroy();
+    if (smp_linear.id != 0) {
+        sg.destroySampler(smp_linear);
+        sg.destroySampler(smp_fetch);
+    }
+    smp_linear = .{};
+    smp_fetch = .{};
+}

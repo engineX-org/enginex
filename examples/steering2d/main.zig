@@ -16,9 +16,9 @@ const ecs = e.ecs;
 const gfx = e.gfx;
 const m = e.math;
 const steering = e.steering;
-const camera = e.camera;
+const camera2d = e.camera2d;
 const Vec2 = m.Vec2;
-const Transform2D = e.physics.Transform2D;
+const Transform2D = e.physics2d.Transform2D;
 
 const Act = enum { debug, restart, quit };
 
@@ -59,8 +59,8 @@ fn build(scene_bytes: ?[:0]const u8) !void {
     world = try ecs.World.init(e.fileio.alloc, .{ .threads = threads_arg });
     errdefer world.deinit();
     steering.install(&world, .{ .seed = 1, .debug_draw = debug_arg });
-    camera.install(&world, .{});
-    cam = world.spawn(.{ Transform2D{}, camera.Camera2D{} });
+    camera2d.install(&world, .{});
+    cam = world.spawn(.{ Transform2D{}, camera2d.Camera2D{} });
     from_scene = scene_bytes != null;
     if (scene_bytes) |bytes| {
         prefabs = scene.Prefabs.init(e.fileio.alloc, &registry, scene_source);
@@ -119,7 +119,7 @@ fn spawnAll() void {
         const x_right = arena_w - 60 - col * radius * 4.0;
         const to_right = steering.SteerGoal{ .kind = .arrive, .point = .{ .x = x_right, .y = y }, .slowing_radius = 60, .stopping_distance = 6 };
         const to_left = steering.SteerGoal{ .kind = .arrive, .point = .{ .x = x_left, .y = y + 3 }, .slowing_radius = 60, .stopping_distance = 6 };
-        const agent: steering.Agent = .{ .radius = radius, .max_speed = 110, .max_acceleration = 500, .time_horizon = 2, .max_neighbors = 16 };
+        const agent: steering.SteerAgent = .{ .radius = radius, .max_speed = 110, .max_acceleration = 500, .time_horizon = 2, .max_neighbors = 16 };
         _ = world.spawn(.{ Transform2D{ .pos = .{ .x = x_left, .y = y } }, agent, to_right, Look{ .group = 0 } });
         _ = world.spawn(.{ Transform2D{ .pos = .{ .x = x_right, .y = y + 3 } }, agent, to_left, Look{ .group = 1 } });
     }
@@ -129,21 +129,21 @@ fn spawnAll() void {
         const at = Vec2{ .x = arena_w * 0.5 + (f - 5) * 30, .y = 80 + @as(f32, @floatFromInt((w * 37) % 11)) * 50 };
         _ = world.spawn(.{
             Transform2D{ .pos = at },
-            steering.Agent{ .radius = radius * 0.8, .max_speed = 80, .priority = 0.5 },
+            steering.SteerAgent{ .radius = radius * 0.8, .max_speed = 80, .priority = 0.5 },
             steering.SteerGoal{ .kind = .wander, .wander_turn = 1.5 },
             Look{ .group = 2 },
         });
     }
     _ = world.spawn(.{
         Transform2D{ .pos = .{ .x = 30, .y = 30 } },
-        steering.Agent{ .radius = radius * 1.4, .max_speed = 130, .max_acceleration = 500, .priority = 4, .max_neighbors = 16 },
+        steering.SteerAgent{ .radius = radius * 1.4, .max_speed = 130, .max_acceleration = 500, .priority = 4, .max_neighbors = 16 },
         steering.SteerGoal{ .kind = .arrive, .point = .{ .x = arena_w - 30, .y = arena_h - 30 }, .slowing_radius = 60, .stopping_distance = 6 },
         Look{ .group = 3 },
     });
 }
 
 fn clearAll() void {
-    var it = world.query(.{steering.Agent}).chunks();
+    var it = world.query(.{steering.SteerAgent}).chunks();
     var doomed: std.ArrayList(ecs.Entity) = .empty;
     defer doomed.deinit(e.fileio.alloc);
     while (it.next()) |ch| doomed.appendSlice(e.fileio.alloc, ch.entities()) catch @panic("oom");
@@ -154,9 +154,9 @@ fn trackGaps() void {
     const Rec = struct { p: Vec2, r: f32 };
     var recs: [512]Rec = undefined;
     var n: usize = 0;
-    var it = world.query(.{ Transform2D, steering.Agent }).chunks();
+    var it = world.query(.{ Transform2D, steering.SteerAgent }).chunks();
     while (it.next()) |ch| {
-        for (ch.slice(Transform2D), ch.slice(steering.Agent)) |t, a| {
+        for (ch.slice(Transform2D), ch.slice(steering.SteerAgent)) |t, a| {
             if (n < recs.len) {
                 recs[n] = .{ .p = t.pos, .r = a.radius };
                 n += 1;
@@ -211,19 +211,19 @@ fn tickWorld(dt: f32) void {
 fn renderWorld() void {
     frames += 1;
     const zoom = @min(gfx.view_w / arena_w, gfx.view_h / arena_h) * 0.95;
-    const c2 = world.get(camera.Camera2D, cam).?;
+    const c2 = world.get(camera2d.Camera2D, cam).?;
     if (c2.zoom != zoom) {
         c2.zoom = zoom;
         world.get(Transform2D, cam).?.pos = .{ .x = arena_w * 0.5, .y = arena_h * 0.5 };
-        camera.snap(&world);
+        camera2d.snap(&world);
     }
 
     const cv = gfx.layer("world");
     cv.rect(m.Rect.r(0, 0, arena_w, arena_h), m.Color.hex("10172a"));
     cv.rectOutline(m.Rect.r(0, 0, arena_w, arena_h), m.Color.hex("2a3552"), 2.0 / zoom);
-    var it = world.query(.{ Transform2D, steering.Agent, Look }).chunks();
+    var it = world.query(.{ Transform2D, steering.SteerAgent, Look }).chunks();
     while (it.next()) |ch| {
-        for (ch.slice(Transform2D), ch.slice(steering.Agent), ch.slice(Look)) |t, a, l| {
+        for (ch.slice(Transform2D), ch.slice(steering.SteerAgent), ch.slice(Look)) |t, a, l| {
             cv.circle(t.pos, a.radius, group_colors[@min(l.group, 3)]);
             const dir = a.rt.out;
             const len = dir.length();
@@ -249,7 +249,7 @@ fn bench(count: u32, threads: ?u32, range: f32) !void {
         const y = @as(f32, @floatFromInt(i / side)) * spacing;
         _ = w.spawn(.{
             Transform2D{ .pos = .{ .x = x, .y = y } },
-            steering.Agent{ .radius = radius, .max_speed = 110, .max_acceleration = 500, .max_neighbors = 16, .neighbor_distance = range },
+            steering.SteerAgent{ .radius = radius, .max_speed = 110, .max_acceleration = 500, .max_neighbors = 16, .neighbor_distance = range },
             steering.SteerGoal{ .kind = .arrive, .point = .{ .x = extent - x, .y = extent - y } },
         });
     }

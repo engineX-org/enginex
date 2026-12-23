@@ -5,7 +5,7 @@ const m3 = @import("../math3d.zig");
 const profile = @import("../profile.zig");
 const tr = @import("../transform.zig");
 const debug = @import("../debug.zig");
-const phys2 = @import("../physics/components.zig");
+const phys2 = @import("../physics2d/components.zig");
 const grid_mod = @import("grid.zig");
 const orca = @import("orca.zig");
 const comps = @import("components.zig");
@@ -13,7 +13,7 @@ const NavAgent2D = @import("../nav2d/agent.zig").NavAgent2D;
 
 const Vec2 = m.Vec2;
 const Vec3 = m3.Vec3;
-const Agent = comps.Agent;
+const SteerAgent = comps.SteerAgent;
 const SteerGoal = comps.SteerGoal;
 const Body2D = phys2.Body2D;
 const Transform2D = tr.Transform2D;
@@ -23,7 +23,7 @@ const gpa = std.heap.c_allocator;
 const Body3D = if (profile.has3d) @import("../physics3d/physics3d.zig").Body3D else struct {
     velocity: Vec3 = .{},
 };
-const NavAgent = if (profile.has3d) @import("../nav/nav.zig").NavAgent else struct {
+const NavAgent3D = if (profile.has3d) @import("../nav3d/nav3d.zig").NavAgent3D else struct {
     active: bool = false,
     desired_velocity: Vec3 = .{},
 };
@@ -90,7 +90,7 @@ fn targetPoint(c: *const Prepare, g: *const SteerGoal) ?Vec2 {
     return g.point;
 }
 
-fn goalVelocity(c: *const Prepare, e: ecs.Entity, a: *const Agent, g: *SteerGoal, pos: Vec2) Vec2 {
+fn goalVelocity(c: *const Prepare, e: ecs.Entity, a: *const SteerAgent, g: *SteerGoal, pos: Vec2) Vec2 {
     switch (g.kind) {
         .idle => return .{},
         .wander => {
@@ -137,13 +137,13 @@ fn goalVelocity(c: *const Prepare, e: ecs.Entity, a: *const Agent, g: *SteerGoal
 fn prepareOne(
     c: *const Prepare,
     e: ecs.Entity,
-    a: *Agent,
+    a: *SteerAgent,
     goal: ?*SteerGoal,
     t2: ?*const Transform2D,
     t3: ?*const Transform3D,
     b2: ?*const Body2D,
     b3: ?*const Body3D,
-    nav: ?*const NavAgent,
+    nav: ?*const NavAgent3D,
     nav2: ?*const NavAgent2D,
 ) void {
     const r = &a.rt;
@@ -185,7 +185,7 @@ fn prepareOne(
 
 const Cand = struct { d2: f32, slot: u32, idx: u32 };
 
-fn shareOf(a: *const Agent, it: *const Item) f32 {
+fn shareOf(a: *const SteerAgent, it: *const Item) f32 {
     if ((it.mask & a.layers) == 0) return 1;
     const sum = a.priority + it.priority;
     return if (sum > 1e-6) it.priority / sum else 0.5;
@@ -213,7 +213,7 @@ const Solve = struct {
     dt: f32,
 };
 
-fn solveOne(c: *const Solve, a: *Agent) void {
+fn solveOne(c: *const Solve, a: *SteerAgent) void {
     const r = &a.rt;
     r.neighbors = 0;
     if (!r.active) return;
@@ -265,7 +265,7 @@ const Apply = struct { dt: f32 };
 
 fn applyOne(
     c: *const Apply,
-    a: *Agent,
+    a: *SteerAgent,
     t2: ?*Transform2D,
     t3: ?*Transform3D,
     b2: ?*Body2D,
@@ -296,9 +296,9 @@ fn buildGrid(w: *ecs.World, s: *Steering) void {
     var hi = [2]f32{ -std.math.inf(f32), -std.math.inf(f32) };
     var cell: f32 = 0;
     var n: u32 = 0;
-    var it = w.query(.{*const Agent}).chunks();
+    var it = w.query(.{*const SteerAgent}).chunks();
     while (it.next()) |ch| {
-        for (ch.slice(Agent)) |*a| {
+        for (ch.slice(SteerAgent)) |*a| {
             if (!a.rt.active) continue;
             lo[0] = @min(lo[0], a.rt.pos.x);
             lo[1] = @min(lo[1], a.rt.pos.y);
@@ -315,17 +315,17 @@ fn buildGrid(w: *ecs.World, s: *Steering) void {
     s.grid.configure(gpa, want, n) catch @panic("steering: out of memory");
     s.grid.fit(lo, hi, @max(cell, 1e-3));
     s.grid.begin();
-    var pass = w.query(.{*const Agent}).chunks();
+    var pass = w.query(.{*const SteerAgent}).chunks();
     while (pass.next()) |ch| {
-        for (ch.slice(Agent)) |*a| {
+        for (ch.slice(SteerAgent)) |*a| {
             if (a.rt.active) s.grid.count(.{ a.rt.pos.x, a.rt.pos.y });
         }
     }
     s.grid.finishCount();
     var slot: u32 = 0;
-    var place = w.query(.{*Agent}).chunks();
+    var place = w.query(.{*SteerAgent}).chunks();
     while (place.next()) |ch| {
-        for (ch.slice(Agent)) |*a| {
+        for (ch.slice(SteerAgent)) |*a| {
             if (!a.rt.active) continue;
             a.rt.slot = slot;
             slot += 1;
@@ -354,7 +354,7 @@ const lift: f32 = 0.05;
 
 /// Draws the radius, the neighbour range and the preferred and safe velocities of one agent. The
 /// arrows are the velocities in units per second, drawn as one second of travel.
-pub fn drawOne(d: debug.Draw, a: *const Agent, pos: Vec2, y: f32, is3d: bool, with_velocities: bool) void {
+pub fn drawOne(d: debug.Draw, a: *const SteerAgent, pos: Vec2, y: f32, is3d: bool, with_velocities: bool) void {
     const rs: debug.Style = .{ .color = radius_color, .depth_test = false };
     const gs: debug.Style = .{ .color = range_color, .depth_test = false };
     const ps: debug.Style = .{ .color = preferred_color, .depth_test = false };
@@ -378,19 +378,19 @@ pub fn drawOne(d: debug.Draw, a: *const Agent, pos: Vec2, y: f32, is3d: bool, wi
 }
 
 /// Draws one entity's agent the way `Steering.debug_draw` draws all of them. The editor calls it for
-/// the selected entity. Nothing is drawn for an entity without an `Agent` and a transform. The
+/// the selected entity. Nothing is drawn for an entity without an `SteerAgent` and a transform. The
 /// velocity arrows show once the system has run for the entity.
 pub fn drawAgent(w: *ecs.World, d: debug.Draw, e: ecs.Entity) void {
-    const a = w.get(Agent, e) orelse return;
+    const a = w.get(SteerAgent, e) orelse return;
     if (w.get(Transform2D, e)) |t| return drawOne(d, a, t.pos, 0, false, a.rt.active);
     if (w.get(Transform3D, e)) |t| drawOne(d, a, .{ .x = t.pos.x, .y = t.pos.z }, t.pos.y, true, a.rt.active);
 }
 
 fn drawAll(w: *ecs.World) void {
     const d = debug.of(w);
-    var it = w.query(.{*const Agent}).chunks();
+    var it = w.query(.{*const SteerAgent}).chunks();
     while (it.next()) |ch| {
-        for (ch.slice(Agent)) |*a| {
+        for (ch.slice(SteerAgent)) |*a| {
             if (a.rt.active) drawOne(d, a, a.rt.pos, a.rt.y, a.rt.is3d, true);
         }
     }
@@ -403,20 +403,20 @@ pub fn system(w: *ecs.World) void {
     s.tick +%= 1;
 
     const prep: Prepare = .{ .w = w, .seed = s.seed, .tick = s.tick, .dt = dt };
-    w.query(.{ *Agent, ?*SteerGoal, ?*const Transform2D, ?*const Transform3D, ?*const Body2D, ?*const Body3D, ?*const NavAgent, ?*const NavAgent2D }).parEachCtxMin(&prep, prepareOne, work_rows);
+    w.query(.{ *SteerAgent, ?*SteerGoal, ?*const Transform2D, ?*const Transform3D, ?*const Body2D, ?*const Body3D, ?*const NavAgent3D, ?*const NavAgent2D }).parEachCtxMin(&prep, prepareOne, work_rows);
 
     buildGrid(w, s);
 
     const solve: Solve = .{ .grid = &s.grid, .dt = dt };
-    w.query(.{*Agent}).parEachCtxMin(&solve, solveOne, work_rows);
+    w.query(.{*SteerAgent}).parEachCtxMin(&solve, solveOne, work_rows);
 
     const apply: Apply = .{ .dt = dt };
-    w.query(.{ *Agent, ?*Transform2D, ?*Transform3D, ?*Body2D, ?*Body3D }).parEachCtxMin(&apply, applyOne, work_rows);
+    w.query(.{ *SteerAgent, ?*Transform2D, ?*Transform3D, ?*Body2D, ?*Body3D }).parEachCtxMin(&apply, applyOne, work_rows);
 
     var total: u64 = 0;
-    var it = w.query(.{*const Agent}).chunks();
+    var it = w.query(.{*const SteerAgent}).chunks();
     while (it.next()) |ch| {
-        for (ch.slice(Agent)) |*a| total += a.rt.neighbors;
+        for (ch.slice(SteerAgent)) |*a| total += a.rt.neighbors;
     }
     s.neighbors = total;
     if (s.debug_draw) drawAll(w);

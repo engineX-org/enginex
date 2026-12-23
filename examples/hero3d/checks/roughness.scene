@@ -6,7 +6,7 @@
             .name = "floor",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 0, 0 } },
-                .MeshRenderer = .{ .mesh = "props/normal_floor.glb", .cast_shadows = false },
+                .Mesh3D = .{ .mesh = "props/normal_floor.glb", .cast_shadows = false },
             },
         },
         .{
@@ -40,7 +40,7 @@
             .name = "plate",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 0.02, 0 }, .scale = .{ 3, 0.04, 2.5 } },
-                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/roughness_plate.material", .cast_shadows = false },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/roughness_plate.material", .cast_shadows = false },
             },
         },
         .{
@@ -48,7 +48,7 @@
             .name = "sun",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot = .{ -0.9763, 0, 0, 0.2164 } },
-                .DirectionalLight = .{ .color = "ffffff", .intensity = 3, .shadow_distance = 60 },
+                .DirectionalLight3D = .{ .color = "ffffff", .intensity = 3, .shadow_distance = 60 },
             },
         },
         .{

@@ -477,7 +477,7 @@ fn createEngineModule(b: *Build, eb: *Build, sh: *Flags, c: Config) *Build.Modul
     const options = b.addOptions();
     options.addOption(bool, "vulkan", c.vulkan);
     options.addOption(bool, "vk_native", vk_native);
-    options.addOption(bool, "profile", c.profiler);
+    options.addOption(bool, "profiler", c.profiler);
     options.addOption(u32, "chunk_kib", sh.chunk_kib);
     options.addOption(bool, "editor", c.editor);
     options.addOption(bool, "debug_draw", c.debug_draw);
@@ -585,10 +585,10 @@ fn addNav(b: *Build, eb: *Build, mod: *Build.Module, c: Config) void {
     mod.linkLibrary(recast.lib);
     mod.link_libcpp = true;
     for (recast.include) |inc| mod.addIncludePath(inc);
-    mod.addCSourceFile(.{ .file = eb.path("src/nav/shim.cpp"), .flags = build_recast.compile_flags });
-    mod.addIncludePath(eb.path("src/nav"));
+    mod.addCSourceFile(.{ .file = eb.path("src/nav3d/shim.cpp"), .flags = build_recast.compile_flags });
+    mod.addIncludePath(eb.path("src/nav3d"));
     const shim_c = b.addTranslateC(.{
-        .root_source_file = eb.path("src/nav/shim.h"),
+        .root_source_file = eb.path("src/nav3d/shim.h"),
         .target = c.target,
         .optimize = c.optimize,
     });

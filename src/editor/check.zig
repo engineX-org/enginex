@@ -23,11 +23,11 @@ const ik_overlay = @import("ik_overlay.zig");
 const skel2d_editor = @import("skel2d_editor.zig");
 const skel2d_edit = @import("skel2d_edit.zig");
 const bonemap_editor = if (profile.has3d) @import("bonemap_editor.zig") else struct {};
-const r3d_retarget = if (profile.has3d) @import("../r3d/retarget.zig") else struct {};
-const ik = if (profile.has3d) @import("../r3d/ik.zig") else struct {};
-const r3d_anim = if (profile.has3d) @import("../r3d/anim.zig") else struct {};
-const r3d_graph = if (profile.has3d) @import("../r3d/anim_graph.zig") else struct {};
-const attach = if (profile.has3d) @import("../r3d/attach.zig") else struct {};
+const render3d_retarget = if (profile.has3d) @import("../render3d/retarget.zig") else struct {};
+const ik = if (profile.has3d) @import("../render3d/ik.zig") else struct {};
+const render3d_anim = if (profile.has3d) @import("../render3d/anim.zig") else struct {};
+const render3d_graph = if (profile.has3d) @import("../render3d/anim_graph.zig") else struct {};
+const attach = if (profile.has3d) @import("../render3d/attach.zig") else struct {};
 const sapp = @import("sokol").app;
 
 const Editor = state.Editor;
@@ -77,7 +77,7 @@ fn scenePath() [:0]const u8 {
 const Parsed = struct { entities: usize, has_name: bool };
 
 fn parse(e: *Editor, bytes: []const u8, sid: u32, name: []const u8) ?Parsed {
-    const z = scene.loader_dupeZ(e.gpa, bytes) catch return null;
+    const z = scene.dupeZ(e.gpa, bytes) catch return null;
     defer e.gpa.free(z);
     var w = ecs.World.init(e.gpa, .{ .threads = 0 }) catch return null;
     defer w.deinit();
@@ -573,7 +573,7 @@ fn nodeReference(e: *Editor, ticks: u32, param: ?[]const u8) ?NodeState {
         stepReference(&sim, cg, binding, ticks, param);
     } else {
         if (comptime !profile.has3d) return null;
-        const binding = switch (r3d_graph.lookupEntity(w, ent)) {
+        const binding = switch (render3d_graph.lookupEntity(w, ent)) {
             .binding => |b| b,
             else => return null,
         };
@@ -743,7 +743,7 @@ fn ikEntity(e: *Editor) ?u32 {
     if (comptime !profile.has3d or !debug.compiled) return null;
     const w = e.doc.world();
     next: for (e.items.items) |it| {
-        if (w.get(r3d_anim.Animator, it.e) == null or w.get(ik.IkRig, it.e) != null) continue;
+        if (w.get(render3d_anim.Animator3D, it.e) == null or w.get(ik.IkRig, it.e) != null) continue;
         const asset = scene3.modelOf(w, it.e) orelse continue;
         for (ik_joints) |name| if (ik.jointIndex(&asset.model, name) == null) continue :next;
         return it.sid;
@@ -802,7 +802,7 @@ fn ikOn(e: *Editor) void {
     if (frames < iwait + ik_settle_frames) return;
     const w = e.doc.world();
     const ent = e.doc.entity(isid) orelse return fail("the character is gone", .{});
-    const g = transform.computeWorld3(w, ent) orelse return fail("the character has no transform", .{});
+    const g = transform.computeWorld3D(w, ent) orelse return fail("the character has no transform", .{});
     const foot_l = attach.jointWorldLogic(w, ent, "foot_l") orelse return fail("the left foot has no pose", .{});
     const foot_r = attach.jointWorldLogic(w, ent, "foot_r") orelse return fail("the right foot has no pose", .{});
     const points = [imarks.len]m3.Vec3{
@@ -914,7 +914,7 @@ fn boneEntity(e: *Editor) ?u32 {
         const asset = scene3.modelOf(w, it.e) orelse continue;
         if (asset.model.skeleton == null) continue;
         var pb: [1024]u8 = undefined;
-        if (fileio.assetSize(r3d_retarget.pathOf(&pb, asset.model.path)) != null) return it.sid;
+        if (fileio.assetSize(render3d_retarget.pathOf(&pb, asset.model.path)) != null) return it.sid;
     }
     return null;
 }
@@ -932,7 +932,7 @@ fn boneOpen(e: *Editor) void {
     if (comptime !profile.has3d or !debug.compiled) return finish();
     const d = &e.doc;
     const ent = d.entity(bsid) orelse return fail("the character with the bone map is gone", .{});
-    const g = transform.computeWorld3(d.world(), ent) orelse return fail("the character has no transform", .{});
+    const g = transform.computeWorld3D(d.world(), ent) orelse return fail("the character has no transform", .{});
     d.select(null);
     e.cam3_move.cancel();
     e.cam3 = .{ .eye = g.pos.add(.{ .x = 0, .y = 1.0, .z = 3.4 }), .yaw = 0, .pitch = -0.04, .dist = 3.4 };
@@ -969,7 +969,7 @@ fn boneOn(e: *Editor) void {
     const ent = d.entity(bsid) orelse return fail("the character with the bone map is gone", .{});
     const asset = scene3.modelOf(d.world(), ent) orelse return fail("the character lost its model", .{});
     var pb: [1024]u8 = undefined;
-    const path = r3d_retarget.pathOf(&pb, asset.model.path);
+    const path = render3d_retarget.pathOf(&pb, asset.model.path);
     if (!std.mem.eql(u8, bonemap_editor.openPath(), path)) return fail("the Bone Map panel shows '{s}', the selected model's map is '{s}'", .{ bonemap_editor.openPath(), path });
     const ed = bonemap_editor.Edit.open(d, path) catch return fail("the bone map {s} does not open in the editor", .{path});
     const on_disk = fileio.readAsset(path) orelse return fail("the bone map {s} is not in the asset folder", .{path});

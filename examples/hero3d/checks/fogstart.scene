@@ -54,7 +54,7 @@
             .name = "wall",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, -5000, 0 }, .scale = .{ 400, 400, 0.04 } },
-                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/material_matte.material", .cast_shadows = false },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/material_matte.material", .cast_shadows = false },
             },
         },
     },

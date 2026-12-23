@@ -6,7 +6,7 @@
             .name = "ground",
             .components = .{
                 .Transform3D = .{ .scale = .{ 24, 1, 24 } },
-                .MeshRenderer = .{ .mesh = "builtin:ground", .cast_shadows = false },
+                .Mesh3D = .{ .mesh = "builtin:ground", .cast_shadows = false },
                 .Body3D = .{ .kind = .static },
                 .Collider3D = .{ .shape = .{ .box = .{ 24, 0.5, 24 } }, .offset = .{ 0, -0.5, 0 }, .layer = .world },
             },
@@ -197,7 +197,7 @@
             .name = "sun",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot = .{ -0.3046, -0.38145, -0.13475, 0.8623 } },
-                .DirectionalLight = .{ .color = .{ 1, 0.93139815, 0.8316242 }, .intensity = 3.6, .shadow_distance = 45 },
+                .DirectionalLight3D = .{ .color = .{ 1, 0.93139815, 0.8316242 }, .intensity = 3.6, .shadow_distance = 45 },
             },
         },
         .{
@@ -205,7 +205,7 @@
             .name = "shrine spot a",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 1.33333, 0 }, .rot = .{ -0.00737, 0.9837, 0.17483, 0.04148 } },
-                .SpotLight = .{ .color = .{ 1, 0.88640845, 0.7209683 }, .intensity = 60, .range = 16, .inner_deg = 18 },
+                .SpotLight3D = .{ .color = .{ 1, 0.88640845, 0.7209683 }, .intensity = 60, .range = 16, .inner_deg = 18 },
                 .ChildOf = .{ .parent = 9 },
             },
         },
@@ -214,7 +214,7 @@
             .name = "shrine spot b",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 1.33333, 0 }, .rot = .{ -0.05539, 0.88458, 0.10885, 0.45011 } },
-                .SpotLight = .{ .color = .{ 1, 0.88640845, 0.7209683 }, .intensity = 60, .range = 16, .inner_deg = 16, .outer_deg = 28 },
+                .SpotLight3D = .{ .color = .{ 1, 0.88640845, 0.7209683 }, .intensity = 60, .range = 16, .inner_deg = 16, .outer_deg = 28 },
                 .ChildOf = .{ .parent = 9 },
             },
         },
@@ -511,7 +511,7 @@
             .name = "arch lantern",
             .components = .{
                 .Transform3D = .{ .pos = .{ -0.8, 2.2, -9 } },
-                .PointLight = .{ .color = .{ 1, 0.8658766, 0.66518503 }, .intensity = 140, .range = 11 },
+                .PointLight3D = .{ .color = .{ 1, 0.8658766, 0.66518503 }, .intensity = 140, .range = 11 },
             },
         },
         .{
@@ -519,7 +519,7 @@
             .name = "shrine glow",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 2.1, 0 } },
-                .PointLight = .{ .color = .{ 1, 0.9199411, 0.8000556 }, .intensity = 110, .range = 9 },
+                .PointLight3D = .{ .color = .{ 1, 0.9199411, 0.8000556 }, .intensity = 110, .range = 9 },
                 .ChildOf = .{ .parent = 9 },
             },
         },
@@ -534,7 +534,7 @@
             .id = 62,
             .name = "navigation",
             .components = .{
-                .NavMesh = .{ .asset = "hero3d.navmesh", .agent_height = 1.2, .max_climb = 0.3, .cell_size = 0.15 },
+                .NavMesh3D = .{ .asset = "hero3d.navmesh", .agent_height = 1.2, .max_climb = 0.3, .cell_size = 0.15 },
             },
         },
     },

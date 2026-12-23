@@ -9,7 +9,7 @@ const e = @import("enginex");
 const game = @import("game.zig");
 
 const gfx = e.gfx;
-const r3d = e.r3d;
+const render3d = e.render3d;
 const m3 = e.math3d;
 const Vec3 = m3.Vec3;
 const Color = e.math.Color;
@@ -71,7 +71,7 @@ pub const Check = struct {
         const wt = sim.world.get(e.transform.Transform3D, wall).?;
         wt.pos = if (on_wall) Vec3.v(fwd.x * 100, fwd.y * 100, fwd.z * 100) else Vec3.v(0, -5000, 0);
         wt.rot = ct.rot;
-        const env = sim.world.get(r3d.Environment, game.byName(&sim.world, "environment") orelse return) orelse return;
+        const env = sim.world.get(render3d.Environment, game.byName(&sim.world, "environment") orelse return) orelse return;
         const fog_on = phase == 1 or phase == 3 or phase == 5 or phase == 7 or phase >= 8;
         env.fog = fog_on;
         env.fog_color = Color.black;

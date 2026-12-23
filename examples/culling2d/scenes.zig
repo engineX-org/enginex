@@ -263,7 +263,7 @@ fn lightsFor(v: View, seed: u32) void {
     // Two lights in the view.
     for (0..2) |_| {
         const p = v2(v.center.x + (rng(&st) * 2 - 1) * h.x * 0.7, v.center.y + (rng(&st) * 2 - 1) * h.y * 0.7);
-        gfx.lights.append(alloc, .{ .pos = p, .color = Color.rgb(1, 0.9, 0.7), .energy = 1.4, .radius = 380, .shadow = 1, .size = 6 }) catch {};
+        gfx.lights.append(alloc, .{ .pos = p, .color = Color.rgb(1, 0.9, 0.7), .intensity = 1.4, .radius = 380, .shadow = 1, .size = 6 }) catch {};
     }
     // Lights outside the view whose range reaches in, each with a wall between it and the view that
     // is outside as well: its shadow falls into the view.
@@ -279,7 +279,7 @@ fn lightsFor(v: View, seed: u32) void {
         };
         const edge = v2(v.center.x + out.x * h.x + (if (out.x == 0) along * h.x else 0), v.center.y + out.y * h.y + (if (out.y == 0) along * h.y else 0));
         const lp = edge.add(out.scale(away));
-        gfx.lights.append(alloc, .{ .pos = lp, .color = palette(k + 1), .energy = 1.6, .radius = 520, .shadow = 1, .size = 8 }) catch {};
+        gfx.lights.append(alloc, .{ .pos = lp, .color = palette(k + 1), .intensity = 1.6, .radius = 520, .shadow = 1, .size = 8 }) catch {};
         const wall_c = edge.add(out.scale(away * 0.5));
         const along_v = v2(-out.y, out.x);
         const a = wall_c.add(along_v.scale(70));
@@ -354,7 +354,7 @@ pub fn record(frame: u32) void {
         var st: u32 = 31;
         for (0..bench_lights) |_| {
             const p = v2((rng(&st) * 2 - 1) * field_half.x, (rng(&st) * 2 - 1) * field_half.y);
-            gfx.lights.append(alloc, .{ .pos = p, .color = Color.white, .energy = 0.8, .radius = 300, .shadow = 0 }) catch {};
+            gfx.lights.append(alloc, .{ .pos = p, .color = Color.white, .intensity = 0.8, .radius = 300, .shadow = 0 }) catch {};
         }
     } else {
         field(w, n, 1500, 2024);

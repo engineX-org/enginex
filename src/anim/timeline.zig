@@ -45,7 +45,7 @@ pub const EventKey = struct {
 ///                 .{ .t = 0, .value = .{ .vec3 = .{ 0, 0, 0 } } },
 ///                 .{ .t = 1, .value = .{ .vec3 = .{ 0, 2, 0 } }, .curve = .{ .ease = .out_quad } },
 ///             } },
-///             .{ .component = "PointLight", .field = "intensity", .path = "Door/Lamp", .keys = .{
+///             .{ .component = "PointLight3D", .field = "intensity", .path = "Door/Lamp", .keys = .{
 ///                 .{ .t = 0, .value = .{ .float = 0 } },
 ///                 .{ .t = 1, .value = .{ .float = 40 } },
 ///             } },

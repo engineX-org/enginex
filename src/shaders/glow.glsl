@@ -1,4 +1,4 @@
-// Glow (bloom) of a 3D scene (see `r3d/glow.zig`), in three programs. Written for this engine; the structure
+// Glow (bloom) of a 3D scene (see `render3d/glow.zig`), in three programs. Written for this engine; the structure
 // (a chain of levels, each half the size of the last and blurred with a 9 tap gaussian, the brightest pixels
 // compressed before the first blur so a small bright pixel does not flicker, a threshold after it, and the
 // levels added with weights) follows what an HDR glow of this kind is, and the 13 tap downsample is the

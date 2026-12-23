@@ -5,7 +5,7 @@ const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
 const state = @import("state.zig");
 
-const ik = if (profile.has3d) @import("../r3d/ik.zig") else struct {};
+const ik = if (profile.has3d) @import("../render3d/ik.zig") else struct {};
 
 const Vec3 = m3.Vec3;
 const Color = m.Color;

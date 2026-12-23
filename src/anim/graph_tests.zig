@@ -665,7 +665,7 @@ test "anim: graph the state hash is the same on every run and after a scene save
     defer out.deinit();
     var diag: scene.Diag = .{};
     try scene.save(&w, &prefabs, &out.writer, .{ .diag = &diag });
-    const saved = try scene.loader_dupeZ(testing.allocator, out.written());
+    const saved = try scene.dupeZ(testing.allocator, out.written());
     defer testing.allocator.free(saved);
 
     var w2 = try ecs.World.init(testing.allocator, .{ .threads = 0 });
@@ -723,7 +723,7 @@ test "anim: graph the file keeps ids, positions, comments and groups through a s
     var out1: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out1.deinit();
     try scene.Store(graph.Graph).writeText(&out1.writer, &g);
-    const second = try scene.loader_dupeZ(testing.allocator, out1.written());
+    const second = try scene.dupeZ(testing.allocator, out1.written());
     defer testing.allocator.free(second);
     var g2: graph.Graph = undefined;
     try store.parseText("b.animgraph", second, &g2, &diag);
@@ -749,7 +749,7 @@ test "anim: graph a graph that does not hold together is refused with a message"
     for (cases) |c| {
         const patched = try std.mem.replaceOwned(u8, testing.allocator, text, c.find, c.replace);
         defer testing.allocator.free(patched);
-        const z = try scene.loader_dupeZ(testing.allocator, patched);
+        const z = try scene.dupeZ(testing.allocator, patched);
         defer testing.allocator.free(z);
         var store = scene.Store(graph.Graph).init(testing.allocator, scene.Source.none);
         defer store.deinit();

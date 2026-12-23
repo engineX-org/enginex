@@ -5,10 +5,10 @@ const std = @import("std");
 const ecs = @import("../ecs/ecs.zig");
 const m3 = @import("../math3d.zig");
 const tr = @import("../transform.zig");
-const assets = @import("../r3d/assets.zig");
-const components = @import("../r3d/components.zig");
-const lights = @import("../r3d/lights.zig");
-const camera3d = @import("../r3d/camera3d.zig");
+const assets = @import("../render3d/assets.zig");
+const components = @import("../render3d/components.zig");
+const lights = @import("../render3d/lights.zig");
+const camera3d = @import("../camera3d.zig");
 const scene = @import("../scene/scene.zig");
 const fields = @import("fields.zig");
 const state = @import("state.zig");
@@ -43,25 +43,25 @@ pub fn is3d(ed: *Editor) bool {
 }
 
 pub fn worldMatrix(w: *ecs.World, e: Entity) ?Mat4 {
-    const g = tr.computeWorld3(w, e) orelse return null;
+    const g = tr.computeWorld3D(w, e) orelse return null;
     return g.matrix();
 }
 
 /// Where `e` sits in the world, from the local transforms up the chain.
 pub fn worldOf(w: *ecs.World, e: Entity) ?tr.GlobalTransform3D {
-    return tr.computeWorld3(w, e);
+    return tr.computeWorld3D(w, e);
 }
 
 /// The world transform of the parent of `e`, or the identity for a root.
 pub fn parentWorld(w: *ecs.World, e: Entity) tr.GlobalTransform3D {
     const c = w.get(tr.ChildOf, e) orelse return .{};
     if (c.parent.isNull() or !w.isAlive(c.parent)) return .{};
-    return tr.computeWorld3(w, c.parent) orelse .{};
+    return tr.computeWorld3D(w, c.parent) orelse .{};
 }
 
 /// The model of `e` as the renderer holds it, once it is loaded.
 pub fn modelOf(w: *ecs.World, e: Entity) ?*const assets.Asset {
-    const mr = w.get(components.MeshRenderer, e) orelse return null;
+    const mr = w.get(components.Mesh3D, e) orelse return null;
     if (mr.rt.asset == assets.invalid) return null;
     return assets.get(mr.rt.asset);
 }
@@ -70,7 +70,7 @@ pub fn modelOf(w: *ecs.World, e: Entity) ?*const assets.Asset {
 pub fn modelsPending(ed: *Editor) bool {
     const w = ed.doc.world();
     for (ed.items.items) |it| {
-        const mr = w.get(components.MeshRenderer, it.e) orelse continue;
+        const mr = w.get(components.Mesh3D, it.e) orelse continue;
         if (mr.mesh.len > 0 and !mr.rt.failed and mr.rt.asset == assets.invalid) return true;
     }
     return false;
@@ -89,9 +89,9 @@ pub fn boxOf(w: *ecs.World, e: Entity) ?Boxed {
 pub const Kind = enum { mesh, directional, point, spot, camera, collider, trigger, empty };
 
 pub fn lightKind(w: *ecs.World, e: Entity) ?Kind {
-    if (w.has(lights.DirectionalLight, e)) return .directional;
-    if (w.has(lights.PointLight, e)) return .point;
-    if (w.has(lights.SpotLight, e)) return .spot;
+    if (w.has(lights.DirectionalLight3D, e)) return .directional;
+    if (w.has(lights.PointLight3D, e)) return .point;
+    if (w.has(lights.SpotLight3D, e)) return .spot;
     return null;
 }
 
@@ -144,7 +144,7 @@ pub fn colliderOf(ed: *Editor, e: Entity) ?Collider {
     if (fields.locate(root, "offset")) |ol| offset = readVec3(bytes[ol.offset..][0..12]);
     var trigger = false;
     if (fields.locate(root, "is_trigger")) |tl| trigger = bytes[tl.offset] != 0;
-    const g = tr.computeWorld3(doc.world(), e) orelse return null;
+    const g = tr.computeWorld3D(doc.world(), e) orelse return null;
     return .{ .shape = shape, .pos = g.pos.add(g.rot.rotate(offset)), .rot = g.rot, .trigger = trigger };
 }
 

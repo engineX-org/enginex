@@ -54,7 +54,7 @@
             .name = "sun",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 8, 0 } },
-                .DirectionalLight = .{ .intensity = 3.1415927, .enabled = false, .cast_shadows = false },
+                .DirectionalLight3D = .{ .intensity = 3.1415927, .enabled = false, .cast_shadows = false },
             },
         },
         .{
@@ -62,7 +62,7 @@
             .name = "point",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 2, 0 } },
-                .PointLight = .{ .intensity = 10.0530965, .range = 100, .enabled = false, .cast_shadows = false },
+                .PointLight3D = .{ .intensity = 10.0530965, .range = 100, .enabled = false, .cast_shadows = false },
             },
         },
         .{
@@ -70,7 +70,7 @@
             .name = "spot",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 2, 0 }, .rot = .{ -0.70710678, 0, 0, 0.70710678 } },
-                .SpotLight = .{ .intensity = 10.0530965, .range = 100, .enabled = false, .cast_shadows = false },
+                .SpotLight3D = .{ .intensity = 10.0530965, .range = 100, .enabled = false, .cast_shadows = false },
             },
         },
         .{
@@ -78,7 +78,7 @@
             .name = "floor",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, -0.2, 0 }, .scale = .{ 60, 0.2, 60 } },
-                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/material_matte.material", .cast_shadows = false },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/material_matte.material", .cast_shadows = false },
             },
         },
         .{
@@ -86,7 +86,7 @@
             .name = "wall",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 0, -20 }, .scale = .{ 10, 4, 0.2 } },
-                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/material_matte.material", .cast_shadows = false },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/material_matte.material", .cast_shadows = false },
             },
         },
     },

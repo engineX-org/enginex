@@ -7,7 +7,7 @@ Universal Animation Library mannequin (CC0, see `assets/LICENSES.md`).
 
 Beside it stands a second character, a MakeHuman figure (CC0) with a rich rig:
 163 joints with fingers and a face, up to eight joint influences per vertex and
-52 ARKit face targets. Its `Animator` plays `Talk_Loop`, a talk clip that drives
+52 ARKit face targets. Its `Animator3D` plays `Talk_Loop`, a talk clip that drives
 the jaw bone and a dozen targets (jaw, mouth, brows, eyes) together, or
 `Idle_Loop` (breath, head turn, finger curls, blinks, a smile). The clips of the
 mannequin use another rig and cannot play on it.
@@ -43,8 +43,8 @@ graph reported.
 ## The editor
 
 `zig build anim3d -- --editor` opens `scenes/main.scene` in the scene editor:
-the ground, the sun, the environment, the character with its `MeshRenderer`,
-`Animator`, `AnimGraph` and `Walker`, and the camera that orbits it. Play runs
+the ground, the sun, the environment, the character with its `Mesh3D`,
+`Animator3D`, `AnimGraph` and `Walker`, and the camera that orbits it. Play runs
 the game inside the editor with live keyboard input, and Stop brings the scene
 back. The world is built from the scene (`Game.create` takes the scene text, so
 the editor can build it again after an edit); the controls, the camera follow
@@ -117,7 +117,7 @@ scene as the editor would save it.
 
 The character is two files: `assets/character.glb` is the mesh and the skeleton, with no clips, and
 `assets/character_clips.glb` is the library of its ten clips. The scene names the library in
-`Animator.libraries`, and the graph binds its clip nodes to the library by name (see "Clips from other
+`Animator3D.libraries`, and the graph binds its clip nodes to the library by name (see "Clips from other
 files" in the engine README). Another mesh with the same joint names could take the same file. The
 human is `assets/human.glb`, which `tools/make_human/` builds. The font is the one of hero3d, a copy in
 `assets/fonts`.

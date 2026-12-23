@@ -13,7 +13,7 @@
 //!   brighter near the light than far from it, and the normal map changes the shading.
 //! - order: where sprites overlap the highest `z` is in front, whatever the order of the file.
 //! - shadow: a floor is dark behind an occluder wall and lit beside it.
-//! - anim: sprites with a `SpriteAnimator` play a clip of 8 frames, 5 ticks each, and are shot in the middle of
+//! - anim: sprites with a `SpriteAnimator2D` play a clip of 8 frames, 5 ticks each, and are shot in the middle of
 //!   every frame. Each sprite has the region and flips of the frame it should show on that tick; a nearest sprite
 //!   shows the texel of the frame at every pixel, edges included, and flipped by a variant of the clip or by the
 //!   animator it shows the mirrored texels; a linear sprite takes no colour from the frames beside it on the

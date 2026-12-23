@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes the malformed models of the `gltf:` tests in src/r3d/model.zig, which the loader must refuse:
+"""Writes the malformed models of the `gltf:` tests in src/render3d/model.zig, which the loader must refuse:
   bad_joint_index.glb   a skinned ribbon on 2 joints in which one vertex is weighted to joint 5
   bad_sparse_index.glb  a mesh of 4 vertices whose morph target is a sparse accessor with an index of 9
   two_morph_meshes.glb  two meshes with 1 and with 2 morph targets, which one entity's weights cannot serve

@@ -9,8 +9,8 @@ const tr = @import("../transform.zig");
 
 const alloc = std.testing.allocator;
 const Entity = ecs.Entity;
-const Sprite = sprite2d.Sprite;
-const Animator = anim.SpriteAnimator;
+const Sprite2D = sprite2d.Sprite2D;
+const Animator3D = anim.SpriteAnimator2D;
 
 const dt: f32 = 1.0 / 60.0;
 
@@ -80,7 +80,7 @@ const hero_scene =
     \\        .{ .id = 1, .name = "hero", .components = .{
     \\            .Transform2D = .{},
     \\            .Sprite2D = .{ .texture = "hero.png" },
-    \\            .SpriteAnimator = .{ .sheet = "anim/hero.anim2d", .clip = "walk" },
+    \\            .SpriteAnimator2D = .{ .sheet = "anim/hero.anim2d", .clip = "walk" },
     \\        } },
     \\    },
     \\}
@@ -98,7 +98,7 @@ const Fx = struct {
         defer alloc.free(with);
         const text = try std.mem.replaceOwned(u8, alloc, hero_scene, ".clip = \"walk\"", with);
         defer alloc.free(text);
-        const z = try scene.loader_dupeZ(alloc, text);
+        const z = try scene.dupeZ(alloc, text);
         defer alloc.free(z);
         return create(z);
     }
@@ -129,12 +129,12 @@ const Fx = struct {
         return f.loaded.find(1).?;
     }
 
-    fn animator(f: *Fx) *Animator {
-        return f.world.get(Animator, f.hero()).?;
+    fn animator(f: *Fx) *Animator3D {
+        return f.world.get(Animator3D, f.hero()).?;
     }
 
-    fn sprite(f: *Fx) *Sprite {
-        return f.world.get(Sprite, f.hero()).?;
+    fn sprite(f: *Fx) *Sprite2D {
+        return f.world.get(Sprite2D, f.hero()).?;
     }
 
     fn events(f: *Fx) []const anim.Event {
@@ -156,7 +156,7 @@ const Fx = struct {
         try scene.save(&f.world, &f.prefabs, &out.writer, .{});
         const bytes = try out.toOwnedSlice();
         defer alloc.free(bytes);
-        return scene.loader_dupeZ(alloc, bytes);
+        return scene.dupeZ(alloc, bytes);
     }
 };
 
@@ -385,8 +385,8 @@ test "anim: a paused animator and a speed of 0 hold the frame, and speed 2 doubl
 
 fn worldHash(f: *Fx) u64 {
     var h: StateHash = .{};
-    var q = f.world.query(.{ Animator, Sprite }).chunks();
-    while (q.next()) |ch| for (ch.slice(Animator), ch.slice(Sprite)) |a, sp| {
+    var q = f.world.query(.{ Animator3D, Sprite2D }).chunks();
+    while (q.next()) |ch| for (ch.slice(Animator3D), ch.slice(Sprite2D)) |a, sp| {
         h.update(a.time);
         h.update(a.begun);
         h.update(a.playing);
@@ -419,7 +419,7 @@ test "anim: a saved scene keeps the animator's state and the run from it replays
     run(a, 7, &scratch);
     const mid = try a.saved();
     defer alloc.free(mid);
-    try std.testing.expect(std.mem.indexOf(u8, mid, "SpriteAnimator") != null);
+    try std.testing.expect(std.mem.indexOf(u8, mid, "SpriteAnimator2D") != null);
     try std.testing.expect(std.mem.indexOf(u8, mid, "anim/hero.anim2d") != null);
     try std.testing.expect(std.mem.indexOf(u8, mid, ".clip = \"hit\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, mid, ".time = ") != null);
@@ -486,7 +486,7 @@ test "anim: a sheet that does not fit says which clip and why, and an animator w
 test "anim: the inspector notes list the clips, mark the one playing and say what is missing" {
     const f = try Fx.createClip("hit");
     defer f.destroy();
-    const en = &registry().entries[registry().find("SpriteAnimator").?];
+    const en = &registry().entries[registry().find("SpriteAnimator2D").?];
     var notes: scene.Notes = .{};
     en.notes.?(&f.world, f.hero(), &notes);
     try std.testing.expectEqual(@as(usize, 7), notes.len);

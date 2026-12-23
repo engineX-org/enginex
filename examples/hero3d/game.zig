@@ -10,18 +10,18 @@ const e = @import("enginex");
 
 const ecs = e.ecs;
 const m = e.math;
-const r3d = e.r3d;
+const render3d = e.render3d;
 const tr = e.transform;
 const scene = e.scene;
 const p3 = e.physics3d;
-const c3 = r3d.camera3d;
+const c3 = e.camera3d;
 const Vec3 = e.math3d.Vec3;
 const Quat = e.math3d.Quat;
 
 pub const Layer = enum { world, player, enemy, pickup };
 pub const L = p3.Layers(Layer);
 pub const Collider = L.Collider3D;
-pub const ModelCollider = r3d.collider.ModelCollider(Layer);
+pub const ModelCollider = render3d.collider.ModelCollider(Layer);
 
 // ------------------------------------------------------------------------------ components
 
@@ -204,15 +204,15 @@ pub fn hurtHero(h: *Hero, from: Vec3, at: Vec3) void {
 fn heroSystem(w: *ecs.World) void {
     const dt = w.dt;
     const ctl = w.resource(Controls).?.*;
-    var it = w.query(.{ *Hero, *tr.Transform3D, *p3.Body3D, *p3.CharacterState3D, *r3d.Animator }).chunks();
+    var it = w.query(.{ *Hero, *tr.Transform3D, *p3.Body3D, *p3.CharacterState3D, *render3d.Animator3D }).chunks();
     while (it.next()) |ch| {
-        for (ch.entities(), ch.slice(Hero), ch.slice(tr.Transform3D), ch.slice(p3.Body3D), ch.slice(p3.CharacterState3D), ch.slice(r3d.Animator)) |ent, *h, *t, *b, *cs, *an| {
+        for (ch.entities(), ch.slice(Hero), ch.slice(tr.Transform3D), ch.slice(p3.Body3D), ch.slice(p3.CharacterState3D), ch.slice(render3d.Animator3D)) |ent, *h, *t, *b, *cs, *an| {
             stepHero(w, ent, h, t, b, cs, an, ctl, dt);
         }
     }
 }
 
-fn stepHero(w: *ecs.World, ent: ecs.Entity, h: *Hero, t: *tr.Transform3D, b: *p3.Body3D, cs: *p3.CharacterState3D, an: *r3d.Animator, ctl: Controls, dt: f32) void {
+fn stepHero(w: *ecs.World, ent: ecs.Entity, h: *Hero, t: *tr.Transform3D, b: *p3.Body3D, cs: *p3.CharacterState3D, an: *render3d.Animator3D, ctl: Controls, dt: f32) void {
     if (!h.spawned) {
         h.spawned = true;
         h.spawn = t.pos;
@@ -351,7 +351,7 @@ fn enterWolf(wf: *Wolf, st: WolfState) void {
     wf.dealt = false;
 }
 
-fn chaseDir(use_nav: bool, na: *const e.nav.NavAgent, straight: Vec3) Vec3 {
+fn chaseDir(use_nav: bool, na: *const e.nav3d.NavAgent3D, straight: Vec3) Vec3 {
     if (!use_nav) return straight;
     return switch (na.state) {
         .moving => flat(na.desired_velocity).normalized(),
@@ -368,10 +368,10 @@ fn wolfSystem(w: *ecs.World) void {
     // The hero's sword swing of this tick, in front of the hero.
     const swing = hh.hit_pending;
     const hfwd = forwardOf(hh.heading);
-    const use_nav = w.resource(Tuning).?.wolf_nav and e.nav.ready(w);
-    var it = w.query(.{ *Wolf, *tr.Transform3D, *p3.Body3D, *p3.CharacterState3D, *r3d.Animator, *r3d.MeshRenderer, *e.nav.NavAgent }).chunks();
+    const use_nav = w.resource(Tuning).?.wolf_nav and e.nav3d.ready(w);
+    var it = w.query(.{ *Wolf, *tr.Transform3D, *p3.Body3D, *p3.CharacterState3D, *render3d.Animator3D, *render3d.Mesh3D, *e.nav3d.NavAgent3D }).chunks();
     while (it.next()) |ch| {
-        for (ch.entities(), ch.slice(Wolf), ch.slice(tr.Transform3D), ch.slice(p3.Body3D), ch.slice(p3.CharacterState3D), ch.slice(r3d.Animator), ch.slice(r3d.MeshRenderer), ch.slice(e.nav.NavAgent)) |ent, *wf, *t, *b, *cs, *an, *mr, *na| {
+        for (ch.entities(), ch.slice(Wolf), ch.slice(tr.Transform3D), ch.slice(p3.Body3D), ch.slice(p3.CharacterState3D), ch.slice(render3d.Animator3D), ch.slice(render3d.Mesh3D), ch.slice(e.nav3d.NavAgent3D)) |ent, *wf, *t, *b, *cs, *an, *mr, *na| {
             if (!wf.homed) {
                 wf.homed = true;
                 wf.home = t.pos;
@@ -518,7 +518,7 @@ fn crystalSystem(w: *ecs.World) void {
         }
     }
     // Collect: a hero that entered a crystal's sensor (events of the last tick).
-    const evs = w.resource(p3.CollisionEvents3D) orelse return;
+    const evs = w.resource(p3.CollisionEvents) orelse return;
     var cmd = w.commands();
     for (evs.all()) |ev| {
         if (ev.kind != .trigger_enter) continue;
@@ -603,14 +603,14 @@ pub const Sim = struct {
         p3.install(w, .{ .layers = mx, .camera_layers = L.mask(&.{.world}), .workers = if (opt.workers) |n| n else null });
         c3.install(w);
         p3.installCameraCollision(w);
-        r3d.install(w);
-        r3d.collider.install(w, Layer);
+        render3d.install(w);
+        render3d.collider.install(w, Layer);
         e.anim.install(w, .{ .registry = sharedRegistry(), .source = s.anim_layered.source() });
         w.insertResource(Controls{});
         w.insertResource(Stats{});
         w.insertResource(Tuning{ .wolf_nav = opt.wolf_nav });
-        e.nav.install(w);
-        e.nav.bakeFrom(w, Layer);
+        e.nav3d.install(w);
+        e.nav3d.bakeFrom(w, Layer);
         w.addSystem(.update, heroSystem);
         w.addSystem(.update, wolfSystem);
         w.addSystem(.update, crystalSystem);
@@ -660,7 +660,7 @@ pub const Sim = struct {
 
     pub fn setFirstPerson(s: *Sim, on: bool) void {
         s.world.get(c3.Camera3D, s.fp_cam).?.enabled = on;
-        if (s.world.get(r3d.MeshRenderer, s.hero)) |mr| mr.visible = !on;
+        if (s.world.get(render3d.Mesh3D, s.hero)) |mr| mr.visible = !on;
     }
 
     pub fn firstPerson(s: *Sim) bool {
@@ -731,7 +731,7 @@ pub fn format(gpa: std.mem.Allocator, path: []const u8) !void {
     const zp = try std.fmt.bufPrintSentinel(&z_path_buf, "{s}", .{path}, 0);
     const text0 = e.fileio.readFile(zp) orelse return error.FileNotFound;
     defer e.fileio.alloc.free(text0);
-    const bytes = try scene.loader_dupeZ(gpa, text0);
+    const bytes = try scene.dupeZ(gpa, text0);
     defer gpa.free(bytes);
     const out = try canonical(gpa, rel, bytes);
     defer gpa.free(out);

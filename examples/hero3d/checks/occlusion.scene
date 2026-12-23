@@ -25,136 +25,136 @@
         } } },
         .{ .id = 8, .name = "sun", .components = .{
             .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot = .{ -0.86486, 0.36036, 0, 0.34951 } },
-            .DirectionalLight = .{ .color = "fff1dc", .intensity = 3, .shadow_distance = 120 },
+            .DirectionalLight3D = .{ .color = "fff1dc", .intensity = 3, .shadow_distance = 120 },
         } },
         .{ .id = 9, .name = "focus", .components = .{ .Transform3D = .{ .pos = .{ 0, 0.8, -4 } } } },
         .{ .id = 20, .name = "ground", .components = .{
             .Transform3D = .{ .scale = .{ 400, 1, 400 } },
-            .MeshRenderer = .{ .mesh = "builtin:ground", .cast_shadows = false },
+            .Mesh3D = .{ .mesh = "builtin:ground", .cast_shadows = false },
         } },
         .{ .id = 31, .name = "wall", .components = .{
             .Transform3D = .{ .pos = .{ 0, 0, 0 }, .scale = .{ 24, 8, 1.5 } },
-            .MeshRenderer = .{ .mesh = "builtin:cube" },
+            .Mesh3D = .{ .mesh = "builtin:cube" },
         } },
         .{ .id = 32, .name = "behind 0", .components = .{
             .Transform3D = .{ .pos = .{ -16, 0, -8 } },
-            .MeshRenderer = .{ .mesh = "props/boulder_moss.glb" },
+            .Mesh3D = .{ .mesh = "props/boulder_moss.glb" },
         } },
         .{ .id = 33, .name = "behind 1", .components = .{
             .Transform3D = .{ .pos = .{ -8, 0, -8 } },
-            .MeshRenderer = .{ .mesh = "props/pillar_broken.glb" },
+            .Mesh3D = .{ .mesh = "props/pillar_broken.glb" },
         } },
         .{ .id = 34, .name = "behind 2", .components = .{
             .Transform3D = .{ .pos = .{ 0, 0, -8 } },
-            .MeshRenderer = .{ .mesh = "props/crystal_cluster.glb" },
+            .Mesh3D = .{ .mesh = "props/crystal_cluster.glb" },
         } },
         .{ .id = 35, .name = "behind 3", .components = .{
             .Transform3D = .{ .pos = .{ 8, 0, -8 } },
-            .MeshRenderer = .{ .mesh = "props/root_tree.glb" },
+            .Mesh3D = .{ .mesh = "props/root_tree.glb" },
         } },
         .{ .id = 36, .name = "behind 4", .components = .{
             .Transform3D = .{ .pos = .{ 16, 0, -8 } },
-            .MeshRenderer = .{ .mesh = "props/arch.glb" },
+            .Mesh3D = .{ .mesh = "props/arch.glb" },
         } },
         .{ .id = 37, .name = "behind 5", .components = .{
             .Transform3D = .{ .pos = .{ -16, 0, -16 } },
-            .MeshRenderer = .{ .mesh = "props/lantern_shrine.glb" },
+            .Mesh3D = .{ .mesh = "props/lantern_shrine.glb" },
         } },
         .{ .id = 38, .name = "behind 6", .components = .{
             .Transform3D = .{ .pos = .{ -8, 0, -16 } },
-            .MeshRenderer = .{ .mesh = "props/boulder_moss.glb" },
+            .Mesh3D = .{ .mesh = "props/boulder_moss.glb" },
         } },
         .{ .id = 39, .name = "behind 7", .components = .{
             .Transform3D = .{ .pos = .{ 0, 0, -16 } },
-            .MeshRenderer = .{ .mesh = "props/pillar_broken.glb" },
+            .Mesh3D = .{ .mesh = "props/pillar_broken.glb" },
         } },
         .{ .id = 40, .name = "behind 8", .components = .{
             .Transform3D = .{ .pos = .{ 8, 0, -16 } },
-            .MeshRenderer = .{ .mesh = "props/crystal_cluster.glb" },
+            .Mesh3D = .{ .mesh = "props/crystal_cluster.glb" },
         } },
         .{ .id = 41, .name = "behind 9", .components = .{
             .Transform3D = .{ .pos = .{ 16, 0, -16 } },
-            .MeshRenderer = .{ .mesh = "props/root_tree.glb" },
+            .Mesh3D = .{ .mesh = "props/root_tree.glb" },
         } },
         .{ .id = 42, .name = "behind 10", .components = .{
             .Transform3D = .{ .pos = .{ -16, 0, -24 } },
-            .MeshRenderer = .{ .mesh = "props/arch.glb" },
+            .Mesh3D = .{ .mesh = "props/arch.glb" },
         } },
         .{ .id = 43, .name = "behind 11", .components = .{
             .Transform3D = .{ .pos = .{ -8, 0, -24 } },
-            .MeshRenderer = .{ .mesh = "props/lantern_shrine.glb" },
+            .Mesh3D = .{ .mesh = "props/lantern_shrine.glb" },
         } },
         .{ .id = 44, .name = "behind 12", .components = .{
             .Transform3D = .{ .pos = .{ 0, 0, -24 } },
-            .MeshRenderer = .{ .mesh = "props/boulder_moss.glb" },
+            .Mesh3D = .{ .mesh = "props/boulder_moss.glb" },
         } },
         .{ .id = 45, .name = "behind 13", .components = .{
             .Transform3D = .{ .pos = .{ 8, 0, -24 } },
-            .MeshRenderer = .{ .mesh = "props/pillar_broken.glb" },
+            .Mesh3D = .{ .mesh = "props/pillar_broken.glb" },
         } },
         .{ .id = 46, .name = "behind 14", .components = .{
             .Transform3D = .{ .pos = .{ 16, 0, -24 } },
-            .MeshRenderer = .{ .mesh = "props/crystal_cluster.glb" },
+            .Mesh3D = .{ .mesh = "props/crystal_cluster.glb" },
         } },
         .{ .id = 47, .name = "behind 15", .components = .{
             .Transform3D = .{ .pos = .{ -16, 0, -32 } },
-            .MeshRenderer = .{ .mesh = "props/root_tree.glb" },
+            .Mesh3D = .{ .mesh = "props/root_tree.glb" },
         } },
         .{ .id = 48, .name = "behind 16", .components = .{
             .Transform3D = .{ .pos = .{ -8, 0, -32 } },
-            .MeshRenderer = .{ .mesh = "props/arch.glb" },
+            .Mesh3D = .{ .mesh = "props/arch.glb" },
         } },
         .{ .id = 49, .name = "behind 17", .components = .{
             .Transform3D = .{ .pos = .{ 0, 0, -32 } },
-            .MeshRenderer = .{ .mesh = "props/lantern_shrine.glb" },
+            .Mesh3D = .{ .mesh = "props/lantern_shrine.glb" },
         } },
         .{ .id = 50, .name = "behind 18", .components = .{
             .Transform3D = .{ .pos = .{ 8, 0, -32 } },
-            .MeshRenderer = .{ .mesh = "props/boulder_moss.glb" },
+            .Mesh3D = .{ .mesh = "props/boulder_moss.glb" },
         } },
         .{ .id = 51, .name = "behind 19", .components = .{
             .Transform3D = .{ .pos = .{ 16, 0, -32 } },
-            .MeshRenderer = .{ .mesh = "props/pillar_broken.glb" },
+            .Mesh3D = .{ .mesh = "props/pillar_broken.glb" },
         } },
         .{ .id = 52, .name = "side 0", .components = .{
             .Transform3D = .{ .pos = .{ 25, 0, -14 }, .scale = .{ 1.5, 3.5, 1.5 } },
-            .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/ssil_glow.material" },
+            .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/ssil_glow.material" },
         } },
         .{ .id = 53, .name = "side 1", .components = .{
             .Transform3D = .{ .pos = .{ 27, 0, -14 }, .scale = .{ 1.5, 3.5, 1.5 } },
-            .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/ssil_glow.material" },
+            .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/ssil_glow.material" },
         } },
         .{ .id = 54, .name = "side 2", .components = .{
             .Transform3D = .{ .pos = .{ 29, 0, -14 }, .scale = .{ 1.5, 3.5, 1.5 } },
-            .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/ssil_glow.material" },
+            .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/ssil_glow.material" },
         } },
         .{ .id = 55, .name = "front 0", .components = .{
             .Transform3D = .{ .pos = .{ -24, 0, 30 } },
-            .MeshRenderer = .{ .mesh = "props/pillar_broken.glb" },
+            .Mesh3D = .{ .mesh = "props/pillar_broken.glb" },
         } },
         .{ .id = 56, .name = "front 1", .components = .{
             .Transform3D = .{ .pos = .{ -12, 0, 30 } },
-            .MeshRenderer = .{ .mesh = "props/crystal_cluster.glb" },
+            .Mesh3D = .{ .mesh = "props/crystal_cluster.glb" },
         } },
         .{ .id = 57, .name = "front 2", .components = .{
             .Transform3D = .{ .pos = .{ 0, 0, 30 } },
-            .MeshRenderer = .{ .mesh = "props/root_tree.glb" },
+            .Mesh3D = .{ .mesh = "props/root_tree.glb" },
         } },
         .{ .id = 58, .name = "front 3", .components = .{
             .Transform3D = .{ .pos = .{ 12, 0, 30 } },
-            .MeshRenderer = .{ .mesh = "props/arch.glb" },
+            .Mesh3D = .{ .mesh = "props/arch.glb" },
         } },
         .{ .id = 59, .name = "front 4", .components = .{
             .Transform3D = .{ .pos = .{ 24, 0, 30 } },
-            .MeshRenderer = .{ .mesh = "props/lantern_shrine.glb" },
+            .Mesh3D = .{ .mesh = "props/lantern_shrine.glb" },
         } },
         .{ .id = 60, .name = "mover", .components = .{
             .Transform3D = .{ .pos = .{ 0, 0, -3 }, .scale = .{ 1.5, 3, 1.5 } },
-            .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/ssil_glow.material" },
+            .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/ssil_glow.material" },
         } },
         .{ .id = 61, .name = "slider", .components = .{
             .Transform3D = .{ .pos = .{ 7, 0, 8 }, .scale = .{ 8, 5, 1 } },
-            .MeshRenderer = .{ .mesh = "builtin:cube" },
+            .Mesh3D = .{ .mesh = "builtin:cube" },
         } },
     },
 }

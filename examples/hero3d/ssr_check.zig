@@ -19,7 +19,7 @@ const e = @import("enginex");
 const game = @import("game.zig");
 
 const gfx = e.gfx;
-const r3d = e.r3d;
+const render3d = e.render3d;
 const tr = e.transform;
 const m3 = e.math3d;
 const Vec3 = m3.Vec3;
@@ -121,7 +121,7 @@ pub const Check = struct {
             0 => {
                 setAmbientOcclusion(false);
                 setSsr(sim, false);
-                self.vp = r3d.render.frame.vp_still;
+                self.vp = render3d.render.frame.vp_still;
                 const a = self.vp.transform4(cube_at);
                 const b = self.vp.transform4(cube_at.add(Vec3.v(1, 0, 0)));
                 self.edge_x = cube_at.x + (edge_ndc - a.x / a.w) / (b.x / b.w - a.x / a.w);
@@ -373,7 +373,7 @@ fn floorRoi(img: gfx.Rgba) Roi {
 
 fn setHalf(sim: *game.Sim, on: bool) void {
     const ent = game.byName(&sim.world, "environment") orelse return;
-    if (sim.world.get(r3d.Environment, ent)) |env| env.ssr_half_resolution = on;
+    if (sim.world.get(render3d.Environment, ent)) |env| env.ssr_half_resolution = on;
 }
 
 fn setSsr(sim: *game.Sim, on: bool) void {
@@ -384,7 +384,7 @@ fn setSsr(sim: *game.Sim, on: bool) void {
 /// A sky of one colour (given in linear light, stored as sRGB), or the scene's own.
 fn setSky(sim: *game.Sim, colour: ?[3]f32) void {
     const ent = game.byName(&sim.world, "environment") orelse return;
-    const env = sim.world.get(r3d.Environment, ent) orelse return;
+    const env = sim.world.get(render3d.Environment, ent) orelse return;
     if (colour) |c| {
         const col = e.math.Color.fromLinear(c[0], c[1], c[2]);
         env.zenith = col;

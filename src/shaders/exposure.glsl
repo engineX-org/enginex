@@ -1,4 +1,4 @@
-// Exposure and auto exposure of a 3D scene (see `r3d/exposure.zig`), in three programs. Written for this engine.
+// Exposure and auto exposure of a 3D scene (see `render3d/exposure.zig`), in three programs. Written for this engine.
 //
 // exp_reduce  One step of the brightness measure. The first step reads the HDR scene: every texel counts as its
 //             largest colour channel, and a block of 4 x 4 texels becomes one texel of the level (the mean and the

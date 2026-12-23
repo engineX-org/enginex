@@ -5,7 +5,7 @@ const e = @import("enginex");
 const game_mod = @import("game.zig");
 
 const gfx = e.gfx;
-const r3d = e.r3d;
+const render3d = e.render3d;
 const Vec3 = e.math3d.Vec3;
 const Mat4 = e.math3d.Mat4;
 const Game = game_mod.Game;
@@ -54,20 +54,20 @@ pub const Check = struct {
         if (self.t0 == 0) self.t0 = frames;
         const k = frames - self.t0;
         if (g.human.isNull()) return self.bail("the scene has no human");
-        const mr = g.world.get(r3d.MeshRenderer, g.human).?;
-        if (mr.rt.asset == r3d.assets.invalid) return if (k > 60) self.bail("the human model did not load") else null;
+        const mr = g.world.get(render3d.Mesh3D, g.human).?;
+        if (mr.rt.asset == render3d.assets.invalid) return if (k > 60) self.bail("the human model did not load") else null;
         if (!self.ready) {
             if (!self.setup(g, mr)) return 1;
             self.ready = true;
         }
-        const mw = g.world.get(r3d.MorphWeights, g.human).?;
+        const mw = g.world.get(render3d.MorphWeights, g.human).?;
         mw.weights = @splat(0);
         var active: ?usize = null;
         for (0..cases.len) |c| {
             const at = first_case_at + c * case_len;
             if (k >= at and k < at + case_len) active = c;
             if (k == at + case_len / 2) {
-                self.vp = r3d.render.frame.vp;
+                self.vp = render3d.render.frame.vp;
                 gfx.requestScreenshot(png_cases[c]);
             }
         }
@@ -100,8 +100,8 @@ pub const Check = struct {
         return false;
     }
 
-    fn setup(self: *Check, g: *Game, mr: *const r3d.MeshRenderer) bool {
-        const md = &r3d.assets.get(mr.rt.asset).model;
+    fn setup(self: *Check, g: *Game, mr: *const render3d.Mesh3D) bool {
+        const md = &render3d.assets.get(mr.rt.asset).model;
         const names = targetNames(mr.mesh) orelse {
             self.fail("cannot read the target names of the model", .{});
             return false;
@@ -120,12 +120,12 @@ pub const Check = struct {
             std.debug.print("anim3d: face check: {s}: target {d}, moved box ({d:.3},{d:.3},{d:.3})-({d:.3},{d:.3},{d:.3})\n", .{ cs.name, self.idx[c][0], self.box[c][0].x, self.box[c][0].y, self.box[c][0].z, self.box[c][1].x, self.box[c][1].y, self.box[c][1].z });
         }
         const sun = Game.byName(g.world, "sun") orelse return self.failSetup("the scene has no sun");
-        (g.world.get(r3d.DirectionalLight, sun) orelse return self.failSetup("the sun has no light")).cast_shadows = false;
+        (g.world.get(render3d.DirectionalLight3D, sun) orelse return self.failSetup("the sun has no light")).cast_shadows = false;
         const xf = g.world.get(e.transform.Transform3D, g.human).?;
         xf.pos = .{};
         xf.rot = e.math3d.Quat.identity;
         g.world.get(e.transform.Transform3D, g.hero).?.pos = .{ .x = -15 };
-        const an = g.world.get(r3d.Animator, g.human).?;
+        const an = g.world.get(render3d.Animator3D, g.human).?;
         an.playLoop(game_mod.human_idle_clip, 0);
         an.paused = true;
         g.talking = false;
@@ -219,7 +219,7 @@ fn projectBox(vp: Mat4, img: gfx.Rgba, box: [2]Vec3) Rect {
     return r;
 }
 
-fn movedBox(md: *const r3d.model.Model, targets: []const u32) [2]Vec3 {
+fn movedBox(md: *const render3d.model.Model, targets: []const u32) [2]Vec3 {
     var lo = Vec3.v(1e9, 1e9, 1e9);
     var hi = Vec3.v(-1e9, -1e9, -1e9);
     for (md.meshes) |mesh| {

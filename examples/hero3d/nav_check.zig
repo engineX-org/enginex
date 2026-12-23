@@ -2,7 +2,7 @@ const std = @import("std");
 const e = @import("enginex");
 const game = @import("game.zig");
 
-const nav = e.nav;
+const nav3d = e.nav3d;
 const tr = e.transform;
 const Vec3 = e.math3d.Vec3;
 const stm = e.sokol.time;
@@ -20,14 +20,14 @@ fn ms(from: u64) f64 {
     return stm.ms(stm.since(from));
 }
 
-fn bakeLevel(gpa: std.mem.Allocator, bake_ms: *f64, stamp: *u64) !nav.BakeResult {
+fn bakeLevel(gpa: std.mem.Allocator, bake_ms: *f64, stamp: *u64) !nav3d.BakeResult {
     const sim = try game.Sim.create(gpa, .{ .workers = 0, .wolf_nav = false });
     defer sim.destroy(gpa);
     sim.world.update(0);
-    stamp.* = nav.sourceHash(&sim.world).?;
+    stamp.* = nav3d.sourceHash(&sim.world).?;
     const t0 = stm.now();
     defer bake_ms.* = ms(t0);
-    return nav.bakeWorld(&sim.world, game.Layer, gpa, null);
+    return nav3d.bakeWorld(&sim.world, game.Layer, gpa, null);
 }
 
 pub fn bake(gpa: std.mem.Allocator, file: ?[]const u8) u8 {
@@ -41,12 +41,12 @@ pub fn bake(gpa: std.mem.Allocator, file: ?[]const u8) u8 {
     defer gpa.free(baked.blob);
     var buf: [512]u8 = undefined;
     const path = if (file) |f| std.fmt.bufPrintSentinel(&buf, "{s}", .{f}, 0) catch return 1 else e.fileio.assetPath(&buf, asset);
-    nav.save(path, baked.blob) catch |err| {
+    nav3d.save(path, baked.blob) catch |err| {
         std.debug.print("hero3d: cannot write {s}: {s}\n", .{ path, @errorName(err) });
         return 1;
     };
-    nav.saveStamp(path, stamp) catch |err| {
-        std.debug.print("hero3d: cannot write {s}{s}: {s}\n", .{ path, nav.stamp_ext, @errorName(err) });
+    nav3d.saveStamp(path, stamp) catch |err| {
+        std.debug.print("hero3d: cannot write {s}{s}: {s}\n", .{ path, nav3d.stamp_ext, @errorName(err) });
         return 1;
     };
     std.debug.print("hero3d: baked {d} polygons, {d} bytes in {d:.1} ms to {s}\n", .{ baked.polygons, baked.blob.len, took, path });
@@ -78,7 +78,7 @@ const room_scene: [:0]const u8 =
     \\            .Camera3D = .{ .fov_deg = 75, .far = 160, .priority = 2, .enabled = false },
     \\            .FirstPerson = .{ .target = 2, .eye_offset = .{ 0, 0.85, 0 } },
     \\        } },
-    \\        .{ .id = 11, .name = "navigation", .components = .{ .NavMesh = .{ .agent_height = 1.2, .max_climb = 0.3, .cell_size = 0.15 } } },
+    \\        .{ .id = 11, .name = "navigation", .components = .{ .NavMesh3D = .{ .agent_height = 1.2, .max_climb = 0.3, .cell_size = 0.15 } } },
     \\    },
     \\}
     \\
@@ -99,10 +99,10 @@ fn chase(gpa: std.mem.Allocator, workers: ?u32, wolf_nav: bool, ticks: u32) !Cha
     const sim = try game.Sim.create(gpa, .{ .workers = workers, .scene_text = room_scene, .wolf_nav = wolf_nav });
     defer sim.destroy(gpa);
     sim.world.update(0);
-    const baked = try nav.bakeWorld(&sim.world, game.Layer, gpa, null);
+    const baked = try nav3d.bakeWorld(&sim.world, game.Layer, gpa, null);
     defer gpa.free(baked.blob);
-    try nav.setBlob(&sim.world, baked.blob);
-    e.r3d.camera3d.snap(&sim.world);
+    try nav3d.setBlob(&sim.world, baked.blob);
+    e.camera3d.snap(&sim.world);
     const wolf = game.byName(&sim.world, "wolf").?;
     var out: Chase = .{ .reached = null, .closest = std.math.floatMax(f32), .wolf = .{}, .hero = .{} };
     for (0..ticks) |tick| {
@@ -138,7 +138,7 @@ pub fn run(gpa: std.mem.Allocator) u8 {
         failf(&ok, std.mem.eql(u8, committed, fresh.blob), "{s} is not what a fresh bake makes ({d} bytes against {d}); run `zig build hero3d-nav-bake`", .{ asset, committed.len, fresh.blob.len });
     } else failf(&ok, false, "{s} is missing; run `zig build hero3d-nav-bake`", .{asset});
     failf(&ok, fresh.polygons > 50, "the level has {d} polygons", .{fresh.polygons});
-    failf(&ok, nav.readStamp(asset) == stamp, "{s}{s} holds {?x}, the level's static colliders and bake settings give {x}; run `zig build hero3d-nav-bake`", .{ asset, nav.stamp_ext, nav.readStamp(asset), stamp });
+    failf(&ok, nav3d.readStamp(asset) == stamp, "{s}{s} holds {?x}, the level's static colliders and bake settings give {x}; run `zig build hero3d-nav-bake`", .{ asset, nav3d.stamp_ext, nav3d.readStamp(asset), stamp });
 
     {
         const sim = game.Sim.create(gpa, .{ .workers = 0 }) catch |err| {
@@ -148,14 +148,14 @@ pub fn run(gpa: std.mem.Allocator) u8 {
         defer sim.destroy(gpa);
         sim.world.update(0);
         sim.world.update(dt);
-        failf(&ok, nav.ready(&sim.world), "the scene's NavMesh did not load {s}", .{asset});
-        failf(&ok, nav.loadedStamp(&sim.world) == nav.sourceHash(&sim.world), "the loaded mesh counts as stale in a freshly loaded level", .{});
-        if (nav.ready(&sim.world)) {
+        failf(&ok, nav3d.ready(&sim.world), "the scene's NavMesh3D did not load {s}", .{asset});
+        failf(&ok, nav3d.loadedStamp(&sim.world) == nav3d.sourceHash(&sim.world), "the loaded mesh counts as stale in a freshly loaded level", .{});
+        if (nav3d.ready(&sim.world)) {
             const wolf = game.byName(&sim.world, "wolf").?;
             const route = sim.world.get(game.Wolf, wolf).?.route;
-            var path: nav.Path = .{};
+            var path: nav3d.Path = .{};
             for (route) |p| {
-                _ = nav.findPath(&sim.world, sim.heroPos(), p, &path);
+                _ = nav3d.findPath(&sim.world, sim.heroPos(), p, &path);
                 failf(&ok, path.status == .found, "no path from the hero's start to the wolf's route point ({d:.1}, {d:.1})", .{ p.x, p.z });
             }
             const t1 = stm.now();
@@ -163,7 +163,7 @@ pub fn run(gpa: std.mem.Allocator) u8 {
             const queries = 2000;
             for (0..queries) |i| {
                 const f: f32 = @floatFromInt(i % 40);
-                _ = nav.findPath(&sim.world, Vec3.v(-20 + f, 0, -18), Vec3.v(20 - f, 0, 18), &path);
+                _ = nav3d.findPath(&sim.world, Vec3.v(-20 + f, 0, -18), Vec3.v(20 - f, 0, 18), &path);
                 found += @intFromBool(path.status == .found);
             }
             std.debug.print("hero3d: {d} path queries across the level: {d:.1} us each, {d} found\n", .{ queries, ms(t1) * 1000 / queries, found });

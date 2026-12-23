@@ -201,7 +201,7 @@ fn subject(doc: *Doc) ?Subject {
     const w = doc.world();
     const s = w.get(skel2d.Skeleton2D, ent) orelse return null;
     if (s.rig.len == 0) return null;
-    const g = transform.computeWorld(w, ent) orelse transform.GlobalTransform2D{};
+    const g = transform.computeWorld2D(w, ent) orelse transform.GlobalTransform2D{};
     return .{ .entity = ent, .rig = s.rig, .clips = s.clips, .xf = Affine.make(g.pos, g.rot, g.scale) };
 }
 

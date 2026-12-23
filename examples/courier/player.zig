@@ -156,7 +156,7 @@ pub const Hero = struct {
     /// Body of the hero entity: a character capsule 70 tall and 30 wide, origin at the feet.
     pub const body = Body2D{ .kind = .character };
     pub const state = CharacterState2D{ .floor_snap = 10, .on_floor = true };
-    pub const shape = e.physics.Shape{ .capsule = .{ .a = v2(0, -55), .b = v2(0, -15), .radius = 15 } };
+    pub const shape = e.physics2d.Shape{ .capsule = .{ .a = v2(0, -55), .b = v2(0, -15), .radius = 15 } };
 
     pub fn create(at: Vec2) Hero {
         loadFrames();

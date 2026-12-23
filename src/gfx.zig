@@ -35,12 +35,12 @@ const debug_pass = @import("debug_pass.zig");
 const shd_debugview = @import("shd_debugview");
 const rg = @import("rendergraph/rendergraph.zig");
 const profile = @import("profile.zig");
-const r3d_render = if (profile.has3d) @import("r3d/render.zig") else @import("no3d.zig");
-const fsr2 = if (profile.has3d) @import("r3d/fsr2.zig") else @import("no3d.zig").fsr2;
+const render3d_render = if (profile.has3d) @import("render3d/render.zig") else @import("no3d.zig");
+const fsr2 = if (profile.has3d) @import("render3d/fsr2.zig") else @import("no3d.zig").fsr2;
 const shd_resample = if (profile.has3d) @import("shd_resample") else struct {};
 const shd_smaa = if (profile.has_smaa) @import("shd_smaa") else struct {};
 const smaa = if (profile.has_smaa) @import("smaa.zig") else @import("no3d.zig").smaa;
-pub const View3D = if (profile.has3d) @import("r3d/camera3d.zig").View3D else struct {};
+pub const View3D = if (profile.has3d) @import("camera3d.zig").View3D else struct {};
 const fxm = rg.effects;
 const pl = rg.plan;
 /// Shader hot reload exists only in editor builds; elsewhere these are empty.
@@ -259,9 +259,9 @@ pub const Canvas = struct {
     xf: Xform = .{},
     z: i32 = 0,
     lit: bool = false,
-    /// Which lights touch what is drawn while `lit` is set: bits 0 to 7 of `Light.cull_mask`. 0 is
+    /// Which lights touch what is drawn while `lit` is set: bits 0 to 7 of `Light.light_mask`. 0 is
     /// every light. Soft lights (`lights2d`) read it; the classic lights pass lights everything.
-    light_mask: u8 = 0,
+    light_layers: u8 = 0,
     blend: Blend = .alpha,
     seq: u32 = 0,
     /// Multiplied into every colour (for whole groups).
@@ -438,7 +438,7 @@ pub const Canvas = struct {
             .mode = mode,
             .edge = edge,
             .soft = soft,
-            .lit = if (cv.lit and cv.blend == .alpha) (if (cv.light_mask == 0) 1 else 1 + @as(f32, @floatFromInt(cv.light_mask))) else 0,
+            .lit = if (cv.lit and cv.blend == .alpha) (if (cv.light_layers == 0) 1 else 1 + @as(f32, @floatFromInt(cv.light_layers))) else 0,
         }) catch @panic("oom");
     }
 
@@ -923,17 +923,17 @@ fn sgFormat(f: rg.schema.Format) sg.PixelFormat {
 
 // ----------------------------------------------------------------------------- 3D renderer hooks
 
-/// For `r3d`: the colour or depth view the plan's image `slot` is drawn into this frame.
+/// For `render3d`: the colour or depth view the plan's image `slot` is drawn into this frame.
 pub fn slotAttachment(slot: u16) sg.View {
     return slot_imgs[slot].att;
 }
 
-/// For `r3d`: the image of `slot` as a texture.
+/// For `render3d`: the image of `slot` as a texture.
 pub fn slotTexture(slot: u16) sg.View {
     return slot_imgs[slot].tex;
 }
 
-/// For `r3d`: the resolve attachment of a multisampled colour image.
+/// For `render3d`: the resolve attachment of a multisampled colour image.
 pub fn slotResolve(slot: u16) sg.View {
     return slot_imgs[slot].res_att;
 }
@@ -1091,7 +1091,7 @@ fn staticShader(name: []const u8, comptime f: fn (sg.Backend) sg.ShaderDesc) sg.
 /// Destroys every pipeline and every shader the renderer made from a precompiled program, so the
 /// next `activate` builds them again (from the recompiled programs of `dyns`).
 fn invalidatePipelines() void {
-    r3d_render.invalidatePipelines();
+    render3d_render.invalidatePipelines();
     fsr2.invalidate();
     smaa.invalidate();
     lights2d.invalidate();
@@ -1553,7 +1553,7 @@ pub const ShadowFilter = enum { none, pcf5, pcf13 };
 pub const Light = struct {
     pos: Vec2,
     color: Color,
-    energy: f32,
+    intensity: f32,
     /// Where the light has faded out; the farthest a blocker casts a shadow for a directional light.
     radius: f32,
     /// Classic: how dark a rect occluder makes the light (0 = no shadows). Soft: the same, for the
@@ -1574,8 +1574,8 @@ pub const Light = struct {
     /// Penumbra px added to every shadow.
     smooth: f32 = 0,
     shadow_color: Color = .black,
-    /// Bits 0 to 7 of the light mask of a sprite (`Canvas.light_mask`) the light touches.
-    cull_mask: u8 = 255,
+    /// Bits 0 to 7 of the light layers of a sprite (`Canvas.light_layers`) the light touches.
+    light_mask: u8 = 255,
     /// Bits of `OccluderSegment.mask` that cast a shadow.
     shadow_mask: u32 = 1,
 };
@@ -1602,7 +1602,7 @@ pub const OutputView = struct {
     center: Vec2 = .{},
     zoom: f32 = 1,
     /// Bit `i` shows layer `i` of the graph.
-    layer_mask: u32 = 0xffff_ffff,
+    mask: u32 = 0xffff_ffff,
 };
 var out_views: [pl.max_outputs]OutputView = @splat(.{});
 
@@ -1865,7 +1865,7 @@ fn activate() void {
     const plan = &h.plan;
     for (plan.warnings) |wmsg| std.debug.print("gfx: warning: {s}\n", .{wmsg});
     rt_steps = alloc.alloc(RtStep, plan.steps.len) catch @panic("oom");
-    r3d_render.beginPrepare();
+    render3d_render.beginPrepare();
     lights2d.soft_used = false;
     for (plan.steps, rt_steps) |st, *rt| {
         rt.* = .{};
@@ -1884,7 +1884,7 @@ fn activate() void {
                     rt.n_fx += 1;
                 }
             },
-            .scene3d => |ss| r3d_render.prepareStep(plan, ss, h.parsed.graph.passes[st.pass].enabled),
+            .scene3d => |ss| render3d_render.prepareStep(plan, ss, h.parsed.graph.passes[st.pass].enabled),
             .lights => |ls| {
                 rt.pipe = pipeFor(.{ .kind = if (ls.soft) .light2d else .light, .dest = Dest.of(&.{dest(plan, ls.target)}) });
                 if (ls.soft) lights2d.soft_used = true;
@@ -1964,7 +1964,7 @@ pub const ViewRequest = struct {
     /// only: the screen-space layers (background, foreground, HUD) are laid out for the game's view.
     zoom_px: f32 = 0,
     center: Vec2 = .{},
-    /// The camera of a 3D scene (`r3d`): the view draws the 3D passes from here instead of from the
+    /// The camera of a 3D scene (`render3d`): the view draws the 3D passes from here instead of from the
     /// game's camera, whatever `zoom_px` says.
     view3d: ?View3D = null,
 };
@@ -2521,7 +2521,7 @@ fn computeGeo(plan: *const pl.Plan, dst: *[pl.max_outputs]OutGeo, r: Run) void {
                 v.center = l.center;
                 v.zoom = l.zoom;
             }
-            if (r.mask) |mk| v.layer_mask = mk;
+            if (r.mask) |mk| v.mask = mk;
         }
         const vw = r.view_w * vp.size.x;
         const vh = r.view_h * vp.size.y;
@@ -2538,7 +2538,7 @@ fn computeGeo(plan: *const pl.Plan, dst: *[pl.max_outputs]OutGeo, r: Run) void {
             .xf_world = .{ 2.0 * z / vw, -2.0 * z / vh, (-v.center.x * z + vw * 0.5) * 2.0 / vw - 1.0, 1.0 - (-v.center.y * z + vh * 0.5) * 2.0 / vh },
             .eye = v.center,
             .zoom = z,
-            .mask = v.layer_mask,
+            .mask = v.mask,
             .px = .{ x0, y0, w, h },
             .full = x0 == 0 and y0 == 0 and w == r.fb_w and h == r.fb_h,
         };
@@ -2647,11 +2647,11 @@ fn fillBlock(buf: *align(16) [256]u8, ed: *const EffectDesc, b: fxm.Block, shado
         .enabled => putFloats(out, fl.offset, &.{if (f.enabled) 1 else 0}),
         .history_valid => putFloats(out, fl.offset, &.{if (f.history_valid) 1 else 0}),
         .time => putFloats(out, fl.offset, &.{time}),
-        .debug => putFloats(out, fl.offset, &.{r3d_render.debugMode()}),
+        .debug => putFloats(out, fl.offset, &.{render3d_render.debugMode()}),
         .eye => putFloats(out, fl.offset, &.{ f.eye.x, f.eye.y }),
         .xform => putFloats(out, fl.offset, &f.xform),
-        .camera => putFloats(out, fl.offset, &r3d_render.cameraParams()),
-        .tonemap => putFloats(out, fl.offset, &r3d_render.tonemapParams()),
+        .camera => putFloats(out, fl.offset, &render3d_render.cameraParams()),
+        .tonemap => putFloats(out, fl.offset, &render3d_render.tonemapParams()),
         .draw => |d| if (f.draw) |dp| putFloats(out, fl.offset, dp[d .. d + fl.count]),
         .texel => |n| {
             const view = ed.textures[n].view;
@@ -2913,7 +2913,7 @@ fn runFsr2Resample(fs: pl.FullscreenStep, pipe: sg.Pipeline) void {
 /// pass is off, the context cannot run it or the camera is not a perspective one.
 fn runFsr2(plan: *const pl.Plan, fs: pl.FullscreenStep, ctx: *fsr2.Context, pass: *const pl.PassInfo, on: bool, reset: bool) void {
     if (comptime !profile.has3d) return;
-    const cam = r3d_render.cameraParams();
+    const cam = render3d_render.cameraParams();
     const tgt = &slot_imgs[fs.target.slot];
     var view_color: sg.View = .{};
     var view_vel: sg.View = .{};
@@ -2942,7 +2942,7 @@ fn runFsr2(plan: *const pl.Plan, fs: pl.FullscreenStep, ctx: *fsr2.Context, pass
     var nm: [128]u8 = undefined;
     const name = std.fmt.bufPrint(&nm, "{s}.sharpness", .{pass.name}) catch "";
     _ = plan.getUniform(registry.slice(), name, &sharp);
-    const jit = r3d_render.jitterNdc();
+    const jit = render3d_render.jitterNdc();
     const ys: f32 = if (origin_top_left) -1 else 1;
     ctx.dispatch(.{
         .color = view_color,
@@ -3021,7 +3021,7 @@ fn runLights(rt: *const RtStep, g: *const OutGeo, light_first: u32) void {
         const sy = l.pos.y - g.eye.y;
         if (@abs(sx) - l.radius > g.vw * 0.5 / z or @abs(sy) - l.radius > g.vh * 0.5 / z) continue;
         fsp.light = .{ l.pos.x, l.pos.y, l.radius, l.shadow };
-        fsp.color = .{ l.color.r * l.energy, l.color.g * l.energy, l.color.b * l.energy, 1 };
+        fsp.color = .{ l.color.r * l.intensity, l.color.g * l.intensity, l.color.b * l.intensity, 1 };
         sg.applyUniforms(shd_light.UB_fs_params, sg.asRange(&fsp));
         sg.draw(light_first + @as(u32, @intCast(i)) * 6, 6, 1);
     }
@@ -3117,7 +3117,7 @@ fn prepareDebug(r: Run, g: *const OutGeo, output: u8) void {
     if (output != 0 or debug_frame.of(.d3, debug_scene_view).len == 0) return;
     const depth = debug_frame.depth[@intFromBool(debug_scene_view)];
     const att: ?sg.View = if (depth) debug_pass.depthTarget(r.set, g.px[2], g.px[3]) else null;
-    const vp = r3d_render.debugView(att, g.px[2], g.px[3]) orelse return;
+    const vp = render3d_render.debugView(att, g.px[2], g.px[3]) orelse return;
     debug_vp = vp.m;
     if (depth) debug_depth = r.set;
 }
@@ -3359,7 +3359,7 @@ pub fn endFrame() void {
     const saved = .{ fb_w, fb_h, view_w, view_h };
     for (runs[0..n_runs], 0..) |r, ri| {
         // Only an editor's Scene view (set 1) shows the context preview.
-        const history_reset = r3d_render.takeHistoryReset(r.set);
+        const history_reset = render3d_render.takeHistoryReset(r.set);
         cur_ctx = ctx_frame and editor_mode and r.set == 1;
         batches_cur = if (cur_ctx) &batches_all else &batches;
         // The helpers below read the size of the image they draw into from these.
@@ -3373,7 +3373,7 @@ pub fn endFrame() void {
             const g0 = &geos[ri][0];
             lights2d.buildShadows(.{ .eye = g0.eye, .zoom = g0.zoom, .w = g0.vw, .h = g0.vh, .ctx = cur_ctx });
         }
-        if (editor_mode) r3d_render.prepareView(r.set, r.view3d) else if (ri == 0) r3d_render.uploadFrame();
+        if (editor_mode) render3d_render.prepareView(r.set, r.view3d) else if (ri == 0) render3d_render.uploadFrame();
         for (plan.steps, rt_steps, 0..) |*st, *rt, step_i| {
             if (editor_mode and st.output != 0) continue;
             const zone = prof.zoneNamed(st.zone);
@@ -3383,7 +3383,7 @@ pub fn endFrame() void {
                 .scene3d => |ss| {
                     // A stage that writes the picture the next pass reads copies it while it is off.
                     const on = graph_passes[st.pass].enabled;
-                    if (st.output == 0 and (on or ss.stage == .ssr or ss.stage == .glow or ss.stage == .dof or ss.stage == .exposure)) r3d_render.runStep(plan, ss, step_i, .{ .w = r.fb_w, .h = r.fb_h }, on);
+                    if (st.output == 0 and (on or ss.stage == .ssr or ss.stage == .glow or ss.stage == .dof or ss.stage == .exposure)) render3d_render.runStep(plan, ss, step_i, .{ .w = r.fb_w, .h = r.fb_h }, on);
                 },
                 .canvas => |cs| {
                     if (st.begin) beginOffscreen(cs.targets[0..cs.n_targets]);
@@ -3417,7 +3417,7 @@ pub fn endFrame() void {
                 .present => |ps| {
                     // The last frame's picture for the stages that read it: before the window's pass, which
                     // a screenshot reads back from the bound framebuffer on OpenGL.
-                    r3d_render.endView();
+                    render3d_render.endView();
                     if (comptime debug.compiled) if (debug_frame.lines.len > 0) prepareDebug(r, g, st.output);
                     runPresent(plan, ps, rt, g, &plan.passes[st.pass], shot, metal_shot, r, graph_passes[st.pass].enabled, &smaa_sets[r.set][step_i]);
                 },

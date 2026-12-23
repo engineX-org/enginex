@@ -59,7 +59,7 @@ if ((${#title} > max_title)); then
 fi
 title_re='^([a-z0-9][a-z0-9._-]*: )+[^ ]'
 if [[ ! $title =~ $title_re ]]; then
-    errors+=("The title must look like 'area: summary', for example 'r3d: occlusion: skip empty clusters'.")
+    errors+=("The title must look like 'area: summary', for example 'render3d: occlusion: skip empty clusters'.")
 else
     area=${title%%: *}
     areas=$(touched_areas)

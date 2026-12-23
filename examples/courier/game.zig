@@ -19,8 +19,8 @@ const audio = e.audio;
 const fx = e.fx;
 const app = e.app;
 const ecs = e.ecs;
-const physics = e.physics;
-const camera = e.camera;
+const physics2d = e.physics2d;
+const camera2d = e.camera2d;
 const controls = @import("controls.zig");
 const Vec2 = m.Vec2;
 const Rect = m.Rect;
@@ -195,7 +195,7 @@ pub const Game = struct {
         // Characters are moved by the physics layer in `.post_update`. Box2D
         // has a few dozen bodies
         // here, so it steps on the calling thread.
-        physics.install(&g.world, .{ .layers = comps.matrix(), .gravity = v2(0, 0), .workers = 1 });
+        physics2d.install(&g.world, .{ .layers = comps.matrix(), .gravity = v2(0, 0), .workers = 1 });
         g.world.insertResource(GameRef{ .g = g });
         systems.install(&g.world);
         g.ui = ui.Ui.create(g);
@@ -251,7 +251,7 @@ pub const Game = struct {
     /// Distance from `at` down to the first floor within 400 px (for contact
     //shadows).
     pub fn heightAbove(g: *Game, at: Vec2) ?f32 {
-        const p = g.world.resource(physics.Physics2D).?;
+        const p = g.world.resource(physics2d.Physics2D).?;
         const hit = p.raycast(at.add(v2(0, -4)), at.add(v2(0, 400)), comps.level_mask) orelse return null;
         return hit.point.y - at.y;
     }
@@ -394,8 +394,8 @@ pub const Game = struct {
     /// Moves the hero and the lights that follow it without sweeping or
     //interpolating.
     pub fn teleportHero(g: *Game, at: Vec2) void {
-        physics.teleport(&g.world, g.hero_e, at);
-        e.transform.settle(&g.world);
+        physics2d.teleport(&g.world, g.hero_e, at);
+        e.transform.settle2D(&g.world);
         g.hero().k.b.velocity = .{};
     }
 
@@ -462,7 +462,7 @@ pub const Game = struct {
 
     pub fn startGame(g: *Game) void {
         if (g.ui.menu.mode != .hidden) g.ui.menu.hide(g);
-        if (!g.cam_title.isNull()) g.world.get(camera.Camera2D, g.cam_title).?.enabled = false;
+        if (!g.cam_title.isNull()) g.world.get(camera2d.Camera2D, g.cam_title).?.enabled = false;
         g.snapCamera(-150);
         g.hudVisible(true);
         g.state = .play;
@@ -741,7 +741,7 @@ pub const Game = struct {
     /// Per-tick parts of _update_parallax that affect gameplay state (lights,
     //audio, post).
     fn updateWorldState(g: *Game) void {
-        const cam = camera.current(&g.world).eye();
+        const cam = camera2d.current(&g.world).eye();
         g.mine_k = m.clamp01((cam.y - level.MINE_TOP_Y * T) / (4.0 * T) + 0.5);
         if (!g.halo_e.isNull()) g.world.get(comps.Light, g.halo_e).?.energy = m.lerp(0.14, 0.42, g.mine_k);
         g.updateAudio(g.mine_k);
@@ -989,9 +989,9 @@ pub const Game = struct {
     /// the view cuts to it.
     fn snapCamera(g: *Game, look_up: f32) void {
         if (g.cam_main.isNull()) return;
-        const follow = g.world.get(camera.Follow, g.cam_main).?;
+        const follow = g.world.get(camera2d.CameraFollow2D, g.cam_main).?;
         follow.offset.y = look_up;
-        camera.snap(&g.world);
+        camera2d.snap(&g.world);
         follow.offset.y = LOOK_UP;
     }
 
@@ -1006,12 +1006,12 @@ pub const Game = struct {
         }
         if (!g.hasHero() or g.cam_main.isNull()) return;
         const p = g.hero();
-        w.get(camera.Facing, g.hero_e).?.dir = p.h.facing;
-        w.get(camera.Follow, g.cam_main).?.offset.y = if (p.vel().y > 600.0) LOOK_DOWN_WHEN_FALLING else LOOK_UP;
+        w.get(camera2d.Facing, g.hero_e).?.dir = p.h.facing;
+        w.get(camera2d.CameraFollow2D, g.cam_main).?.offset.y = if (p.vel().y > 600.0) LOOK_DOWN_WHEN_FALLING else LOOK_UP;
     }
 
     pub fn shake(g: *Game, amount: f32) void {
-        camera.addTrauma(&g.world, amount);
+        camera2d.addTrauma(&g.world, amount);
     }
 
     pub fn hitstop(g: *Game, t: f32) void {

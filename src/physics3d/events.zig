@@ -1,7 +1,7 @@
 //! Collision and trigger events of one tick. The event type is the one of the 2D layer, so scripts get
 //! the same hooks (`onCollisionEnter`, `onTriggerEnter`, ...) for 3D bodies.
 const std = @import("std");
-const events2d = @import("../physics/events.zig");
+const events2d = @import("../physics2d/events.zig");
 
 pub const Entity = events2d.Entity;
 pub const EventKind = events2d.EventKind;
@@ -22,14 +22,14 @@ pub const Event = events2d.Event;
 ///     a trigger event `a` is the trigger.
 /// Not produced: collisions between two kinematic or character bodies, between a static body and a
 /// kinematic one, and any event for a pair of which one entity was destroyed.
-pub const CollisionEvents3D = struct {
+pub const CollisionEvents = struct {
     list: std.ArrayList(Event) = .empty,
 
-    pub fn all(self: *const CollisionEvents3D) []const Event {
+    pub fn all(self: *const CollisionEvents) []const Event {
         return self.list.items;
     }
 
-    pub fn deinit(self: *CollisionEvents3D) void {
+    pub fn deinit(self: *CollisionEvents) void {
         self.list.deinit(std.heap.c_allocator);
     }
 };

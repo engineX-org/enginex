@@ -11,12 +11,12 @@ const state = @import("state.zig");
 const doc_mod = @import("doc.zig");
 const panels = @import("panels.zig");
 
-const nav = if (profile.has3d) @import("../nav/nav.zig") else struct {};
+const nav3d = if (profile.has3d) @import("../nav3d/nav3d.zig") else struct {};
 const nav2d = @import("../nav2d/nav2d.zig");
 const Editor = state.Editor;
 const Doc = doc_mod.Doc;
 
-const Error3 = if (profile.has3d) nav.Error else error{};
+const Error3 = if (profile.has3d) nav3d.Error else error{};
 
 pub const BakeError = doc_mod.Error || Error3 || nav2d.Error || error{
     NoNavigation,
@@ -48,15 +48,15 @@ pub const Report = struct {
 const Baked = struct { blob: []u8, polygons: u32 };
 
 const Three = struct {
-    const mod = nav;
-    const Mesh = nav.NavMesh;
-    const module = "nav";
-    const component = "NavMesh";
+    const mod = nav3d;
+    const Mesh = nav3d.NavMesh3D;
+    const module = "nav3d";
+    const component = "NavMesh3D";
     const unit = "polygons";
     const update_first = true;
 
     fn bakeLevel(w: *ecs.World, gpa: std.mem.Allocator) BakeError!Baked {
-        const r = try nav.bakeLevel(w, gpa);
+        const r = try nav3d.bakeLevel(w, gpa);
         return .{ .blob = r.blob, .polygons = r.polygons };
     }
 
@@ -92,8 +92,8 @@ const Kind = enum { d3, d2 };
 fn kindOf(w: *ecs.World) ?Kind {
     const has2 = w.resource(nav2d.world.Nav) != null;
     if (comptime profile.has3d) {
-        const only2 = has2 and nav.firstNavMesh(w) == null and nav2d.firstNavMesh(w) != null;
-        if (w.resource(nav.world.Nav) != null and !only2) return .d3;
+        const only2 = has2 and nav3d.firstNavMesh(w) == null and nav2d.firstNavMesh(w) != null;
+        if (w.resource(nav3d.world.Nav) != null and !only2) return .d3;
     }
     return if (has2) .d2 else null;
 }
@@ -200,7 +200,7 @@ fn Impl(comptime B: type) type {
 const Impl3 = Impl(Three);
 const Impl2 = Impl(Two);
 
-/// Bakes the edited scene's static colliders with the settings of its `NavMesh` or `NavMesh2D`, writes the file
+/// Bakes the edited scene's static colliders with the settings of its `NavMesh3D` or `NavMesh2D`, writes the file
 /// the component names into the asset folder with its stamp, and loads it into the edited world. The scene and
 /// the undo history do not change: the file is derived, and Undo does not take a bake back. Only in edit mode.
 pub fn bake(d: *Doc, opt: BakeOptions) BakeError!Report {
@@ -214,7 +214,7 @@ pub fn bake(d: *Doc, opt: BakeOptions) BakeError!Report {
 
 pub fn bakeAndReport(ed: *Editor, opt: BakeOptions) void {
     const kind = kindOf(ed.doc.world()) orelse {
-        console.err("bake navigation: the game does not use navigation (nav.install or nav2d.install)", .{});
+        console.err("bake navigation: the game does not use navigation (nav3d.install or nav2d.install)", .{});
         ed.setStatus("navigation bake failed", .{});
         return;
     };

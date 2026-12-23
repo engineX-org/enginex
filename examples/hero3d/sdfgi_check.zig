@@ -28,10 +28,10 @@ const e = @import("enginex");
 const game = @import("game.zig");
 
 const gfx = e.gfx;
-const r3d = e.r3d;
+const render3d = e.render3d;
 const tr = e.transform;
 const m3 = e.math3d;
-const c3 = r3d.camera3d;
+const c3 = e.camera3d;
 const Vec3 = m3.Vec3;
 
 pub const scene_text: [:0]const u8 = @embedFile("checks/sdfgi.scene");
@@ -324,7 +324,7 @@ pub const Check = struct {
     mover: ?e.ecs.Entity = null,
 
     fn shot(self: *Check, comptime s: Shot) void {
-        self.vps[@backingInt(s)] = r3d.render.frame.vp_still;
+        self.vps[@backingInt(s)] = render3d.render.frame.vp_still;
         gfx.requestScreenshot(path(s));
     }
 
@@ -411,7 +411,7 @@ pub const Check = struct {
             // A cyan lamp above the picture, and a floor that reflects roughly.
             T.d_set => {
                 setSun(sim, true);
-                if (envOf(sim)) |env| env.sdfgi_normal_bias = (r3d.Environment{}).sdfgi_normal_bias;
+                if (envOf(sim)) |env| env.sdfgi_normal_bias = (render3d.Environment{}).sdfgi_normal_bias;
                 setOcclusion(sim, true);
                 setView(sim, view_c);
             },
@@ -431,7 +431,7 @@ pub const Check = struct {
             T.scroll_first...T.scroll_last => {
                 const i = k - T.scroll_first;
                 place(sim, "focus", Vec3.v(scroll_x0 + scroll_dx * @as(f32, @floatFromInt(i)), 1.6, -5.4));
-                self.scroll_vps[i] = r3d.render.frame.vp_still;
+                self.scroll_vps[i] = render3d.render.frame.vp_still;
                 gfx.requestScreenshot(scrollPng(i));
             },
             // A crate as a dynamic mesh, as a static one, and moved.
@@ -468,7 +468,7 @@ pub const Check = struct {
             },
             T.g_settled => self.shot(.g_settled),
             T.g_reset => {
-                r3d.render.resetHistory();
+                render3d.render.resetHistory();
                 self.shot(.g_reset);
             },
             T.g_next => self.shot(.g_next),
@@ -477,7 +477,7 @@ pub const Check = struct {
             T.cut_reset => self.shot(.cut_reset),
             T.cut_settled => self.shot(.cut_settled),
             T.still_set => {
-                if (envOf(sim)) |env| env.sdfgi_warmup_sweeps = (r3d.Environment{}).sdfgi_warmup_sweeps;
+                if (envOf(sim)) |env| env.sdfgi_warmup_sweeps = (render3d.Environment{}).sdfgi_warmup_sweeps;
                 sim.setFirstPerson(false);
                 setFeedback(sim, 0.5);
                 setView(sim, view_f);
@@ -561,7 +561,7 @@ pub const Check = struct {
             T.warm_first...T.warm_last => {
                 const i = k - T.warm_first;
                 if (i == 0) setSdfgi(sim, true);
-                self.warm_vps[i] = r3d.render.frame.vp_still;
+                self.warm_vps[i] = render3d.render.frame.vp_still;
                 gfx.requestScreenshot(warmPng("warm", i));
             },
             T.warm_ref => self.shot(.warm_ref),
@@ -614,7 +614,7 @@ pub const Check = struct {
                 place(sim, "lamp", lamp_at);
                 self.mover = sim.world.spawn(.{
                     tr.Transform3D{ .pos = moverAt(mov_lead - 1) },
-                    r3d.PointLight{ .color = e.math.Color.rgba(1, 0.78, 0.45, 1), .intensity = mover_intensity, .range = 7, .cast_shadows = false },
+                    render3d.PointLight3D{ .color = e.math.Color.rgba(1, 0.78, 0.45, 1), .intensity = mover_intensity, .range = 7, .cast_shadows = false },
                 });
             },
             T.mov_set + 1...T.mov_last => {
@@ -1032,7 +1032,7 @@ pub const Check = struct {
             if (dj > max_ssil_change) self.fail("the ssil stage on top changes the picture by {d:.2} levels, wanted at most {d:.1}", .{ dj, max_ssil_change });
         }
 
-        std.debug.print("hero3d: sdfgi check: memory: SDFGI keeps {d:.1} MB of images\n", .{@as(f64, @floatFromInt(r3d.render.sdfgiMemoryBytes())) / 1.0e6});
+        std.debug.print("hero3d: sdfgi check: memory: SDFGI keeps {d:.1} MB of images\n", .{@as(f64, @floatFromInt(render3d.render.sdfgiMemoryBytes())) / 1.0e6});
         if (!self.failed) std.debug.print("hero3d: sdfgi check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
@@ -1119,9 +1119,9 @@ fn setView(sim: *game.Sim, v: View) void {
     sim.world.get(c3.Camera3D, sim.orbit_cam).?.fov_deg = v.fov;
 }
 
-fn envOf(sim: *game.Sim) ?*r3d.Environment {
+fn envOf(sim: *game.Sim) ?*render3d.Environment {
     const ent = game.byName(&sim.world, "environment") orelse return null;
-    return sim.world.get(r3d.Environment, ent);
+    return sim.world.get(render3d.Environment, ent);
 }
 
 fn setEnergy(sim: *game.Sim, k: f32) void {
@@ -1146,9 +1146,9 @@ fn setSsil(sim: *game.Sim, on: bool) void {
     if (gfx.stageEnabled(.ssil) != on) gfx.setStage(.ssil, on) catch {};
 }
 
-fn setGi(sim: *game.Sim, name: []const u8, mode: r3d.MeshRenderer.GiMode) void {
+fn setGi(sim: *game.Sim, name: []const u8, mode: render3d.Mesh3D.GiMode) void {
     const ent = game.byName(&sim.world, name) orelse return;
-    sim.world.get(r3d.MeshRenderer, ent).?.gi_mode = mode;
+    sim.world.get(render3d.Mesh3D, ent).?.gi_mode = mode;
 }
 
 /// Ambient occlusion of the screen darkens a pixel next to a dynamic mesh; the check looks at the light of SDFGI alone.
@@ -1163,12 +1163,12 @@ fn hideLamps(sim: *game.Sim) void {
 
 fn setSunIntensity(sim: *game.Sim, k: f32) void {
     const ent = game.byName(&sim.world, "sun") orelse return;
-    sim.world.get(r3d.DirectionalLight, ent).?.intensity = k;
+    sim.world.get(render3d.DirectionalLight3D, ent).?.intensity = k;
 }
 
 fn setSun(sim: *game.Sim, on: bool) void {
     const ent = game.byName(&sim.world, "sun") orelse return;
-    sim.world.get(r3d.DirectionalLight, ent).?.enabled = on;
+    sim.world.get(render3d.DirectionalLight3D, ent).?.enabled = on;
 }
 
 fn setPass(name: []const u8, on: bool) void {

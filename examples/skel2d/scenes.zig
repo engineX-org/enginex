@@ -175,7 +175,7 @@ pub fn setup(s: Scene) void {
         else => plateScene(s),
     }
     const w = worldPtr();
-    tr.settle(w);
+    tr.settle2D(w);
     const as = w.resource(skel2d.Assets).?;
     const sk = w.get(skel2d.Skeleton2D, hero).?;
     const l = as.load(sk.rig, sk.clips) catch @panic("skel2d: the rig does not load");
@@ -207,7 +207,7 @@ pub fn reload(bytes: [:0]const u8) void {
     };
     current = l;
     hero = l.result.find(3) orelse ecs.Entity.null_entity;
-    tr.settle(&l.world);
+    tr.settle2D(&l.world);
     seams_found = false;
     if (heroSkeleton()) |sk| {
         if (l.world.resource(skel2d.Assets).?.load(sk.rig, sk.clips)) |loaded| {
@@ -273,7 +273,7 @@ pub fn record(alpha: f32) void {
     gfx.setView(v2(0, 0), 1);
     const w = gfx.layer("world");
     w.lit = which != .seam;
-    w.light_mask = 0;
+    w.light_layers = 0;
     w.z = -1000;
     switch (which) {
         .hero, .still => w.rect(Rect.r(-800, -450, 1600, 900), Color.rgb(0.5, 0.5, 0.5)),

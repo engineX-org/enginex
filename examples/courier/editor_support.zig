@@ -84,7 +84,7 @@ pub fn shapes(g: *Game, ent: ecs.Entity, out: *editor.ShapeList) void {
 /// `shapes` for an entity of `w`, a world other than the game's (the context preview's).
 pub fn shapesIn(g: *Game, w: *ecs.World, ent: ecs.Entity, out: *editor.ShapeList) void {
     _ = g;
-    const at: Vec2 = if (e.transform.computeWorld(w, ent)) |t| t.pos else .{};
+    const at: Vec2 = if (e.transform.computeWorld2D(w, ent)) |t| t.pos else .{};
     var drawn = false;
     if (w.get(comps.Sprite, ent)) |sp| {
         if (sp.k > 0) {

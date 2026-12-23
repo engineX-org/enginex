@@ -107,10 +107,10 @@ then `PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR=<sysroot>/lib/pkgconfig:<sysroot>/share
 
 | Profile | What is built |
 |---|---|
-| `.@"2d"` | The 2D canvas, Box2D, the editor's 2D Scene view. No `r3d`, `physics3d`, `nav`, Jolt, Recast or glTF reader. |
+| `.@"2d"` | The 2D canvas, Box2D, the editor's 2D Scene view. No `render3d`, `physics3d`, `nav3d`, Jolt, Recast or glTF reader. |
 | `.@"3d"` | Everything, the 2D half included: a 3D world, a 3D world with a 2D HUD, or a mix. The default. |
 
-A 2D project that names `enginex.r3d` or `enginex.physics3d` gets a compile error that says so. Its
+A 2D project that names `enginex.render3d` or `enginex.physics3d` gets a compile error that says so. Its
 render graph loader refuses a `scene3d` pass and names the pass and the file. Components, pass kinds and
 material layouts carry a dims tag: a component sets `pub const scene_dims = .@"2d"` or `.@"3d"`, and one
 without a tag is offered in every profile. The editor's Add component list, Render Graph panel and toolbar follow the profile.
@@ -189,7 +189,7 @@ third_party/    single-header C libraries
 ```
 
 The engine folders under `src/` are `ecs`, `anim`, `rendergraph`, `scene`, `editor`,
-`r3d`, `physics`, `physics3d`, `nav`, `nav2d`, `camera`, `det`, `profiler`, `platform`,
+`render3d`, `physics2d`, `physics3d`, `nav3d`, `nav2d`, `camera2d`, `det`, `profiler`, `platform`,
 `gamepad`, `material` and `shaders`. The files `app.zig`, `gfx.zig`, `text.zig`,
 `audio.zig`, `input.zig`, `fx.zig` and `fileio.zig` are the app
 loop and the 2D layer.
@@ -258,7 +258,7 @@ composite, foreground, post, a four level glow chain, then the window and the HU
 
 | Field | Meaning |
 |---|---|
-| `layers` | Names the game draws into. List order gives the bit in `Camera2D.layer_mask`. `.per_output = true` gives each output its own canvas. |
+| `layers` | Names the game draws into. List order gives the bit in `Camera2D.mask`. `.per_output = true` gives each output its own canvas. |
 | `targets` | `format` (`rgba8`, `rgba16f`, `rgba32f`, `r8`, `rg8`, `r16f`, `rg16f`), `scale` of the output size (default 1.0) or fixed `size = .{ w, h }`, optional `clear`, `samples` (1, 2, 4 or 8, default 1: see "Antialiasing"), `scaled` (follows the graph's `render_scale`, see "Render scale"). The graph has `render_scale` (default 1). |
 | `canvas` pass | Draws a layer into 1 target, or 2 for the lit world (colour and lit mask). `space` is `.screen` or `.world` (the view of the output). |
 | `lights` pass | Draws `gfx.lights` and `gfx.occluders` additively into a target. `soft = true` draws soft lights instead (see "2D lights and soft shadows"). |
@@ -313,10 +313,10 @@ a broken `render.zon`.
 
 ### Outputs
 
-The passes run once for each `CameraBrain` output, with that output's view and
+The passes run once for each `CameraBrain2D` output, with that output's view and
 viewport. The camera's render hook hands them to `gfx`. Targets are sized from the
 output's pixels. A layer without `per_output` is recorded once and drawn by
-every output. `View.layer_mask` hides the canvas passes of layers whose bit is
+every output. `View2D.mask` hides the canvas passes of layers whose bit is
 off. `zig build split-demo` opens a window with two outputs.
 
 ### Backend
@@ -405,7 +405,7 @@ Load and reload: materials load with the graph, are watched like it, and the
 embedded copies (`Source.materials`) serve shipping builds. A material that does
 not check is rejected and the old one keeps running.
 
-A mesh takes its material from `MeshRenderer.material`, a `.material` of the `pbr` program. Its
+A mesh takes its material from `Mesh3D.material`, a `.material` of the `pbr` program. Its
 `base_color`, `metallic`, `roughness` and `normal_scale` multiply the factors of the mesh's own glTF
 material, and `emissive` is added to the file's; the file's textures stay. The engine's own meshes,
 `builtin:cube` and `builtin:ground`, have the neutral factors of glTF's defaults, so a material on one of them means exactly what it says: metallic 1 is metal,
@@ -586,7 +586,7 @@ the render scale or the target size
 changes, when the pass is switched on, when the camera brain cuts
 (`CameraBrain3D.cuts`), when the view moves more than
 5 m or turns more than about 50 degrees in one frame, and when the game calls
-`r3d.render.resetHistory()`. Lockstep
+`render3d.render.resetHistory()`. Lockstep
 runs draw the same pictures every time: the jitter is the rendered frame count
 modulo `phases`, and the history
 follows from the frames before it.
@@ -703,7 +703,7 @@ velocity stage like TAA, and a perspective camera.
   with a message naming the pass and the target.
 - The projection is jittered with FSR2's sequence (Halton 2, 3 in render pixels,
   `8 * ratio^2` phases). History starts again like TAA's: a new size, a camera
-  cut, `r3d.render.resetHistory()`. Exposure is FSR2's automatic one.
+  cut, `render3d.render.resetHistory()`. Exposure is FSR2's automatic one.
 - Switched off, or in the editor's Scene view, the pass copies `color` bilinearly
   to the size of the target. Not done: reactive and transparency masks (a
   transparent surface takes the motion of what is behind it), half precision,
@@ -717,7 +717,7 @@ The shaders are AMD's, from the `fsr2` package: a lazy dependency on the
 `talhaHavadar/FidelityFX-FSR2` fork (v2.2.1, MIT), fetched by 3D and `both`
 projects only. The fork adds sokol-shdc wrappers around AMD's headers and a
 package manifest; it changes AMD's files in two `#include` lines. The engine
-does not use the C++ runtime; `src/r3d/fsr2.zig` follows `ffx_fsr2.cpp`
+does not use the C++ runtime; `src/render3d/fsr2.zig` follows `ffx_fsr2.cpp`
 (resources, constants, dispatch sizes). The formats sokol can bind as storage
 images are fewer than FSR2 uses, so some images are `r32f` or `rgba16f` where the
 runtime has `r16f` or `rg8`, and the atomic counters are storage buffers.
@@ -804,7 +804,7 @@ with the limiter in it (`pbr_limiter`, from the same source), which the mesh pas
 with it off they use the program a build without the limiter has, so nothing changes. A shader of your own does
 not get it, and neither does the G-buffer that reflections read the roughness cutoff from.
 
-It is a setting of the renderer and not of a scene, so it is in `r3d.settings` (the same struct as
+It is a setting of the renderer and not of a scene, so it is in `render3d.settings` (the same struct as
 `volfog_grid`), not in the `Environment` component, and a scene without an `Environment` has it too:
 
 | Field | Default | Meaning |
@@ -814,7 +814,7 @@ It is a setting of the renderer and not of a scene, so it is in `r3d.settings` (
 | `roughness_limiter_limit` | `0.18` | 0 to 1. The most the squared roughness grows by (a roughness of 0.04 rises to 0.43 at most). |
 
 It is on by default. Switch it off at start up
-(`r3d.settings.roughness_limiter = false;`). It leaves a mirror-smooth flat surface alone, softens the
+(`render3d.settings.roughness_limiter = false;`). It leaves a mirror-smooth flat surface alone, softens the
 sparkle of a rippled shiny floor, and also makes a rippled surface glossier (the widened highlight covers
 more pixels), so a floor made for sparkle looks different with it on. hero3d turns it off with `--no-roughness-limiter`
 and tunes it with `--roughness-amount=<f>` and `--roughness-limit=<f>`.
@@ -930,21 +930,21 @@ Components, each with `Transform2D` (and a `GlobalTransform2D`, which the transf
 
 | Component | Fields (default) |
 |---|---|
-| `PointLight2D` | `color` (white), `energy` (1), `range` (128 px), `height` (0), `falloff` (1, linear), `offset`, `enabled`, `shadow_enabled` (false), `shadow_color` (black, alpha = darkness), `shadow_filter` (`.pcf13`; `.none`, `.pcf5`), `shadow_filter_smooth` (0 px), `size` (0 px), `cull_mask` (255), `shadow_mask` (1) |
-| `DirectionalLight2D` | `color`, `energy`, `height`, `enabled`, `max_distance` (2000 px), the shadow fields above, `size` (0, degrees), `cull_mask`, `shadow_mask`. The entity's rotation is the direction: 0 shines towards +y. |
-| `LightOccluder2D` | `polygon` (local points), `closed` (true), `light_mask` (1) |
+| `PointLight2D` | `color` (white), `intensity` (1), `range` (128 px), `height` (0), `falloff` (1, linear), `offset`, `enabled`, `cast_shadows` (false), `shadow_color` (black, alpha = darkness), `shadow_filter` (`.pcf13`; `.none`, `.pcf5`), `shadow_filter_smooth` (0 px), `size` (0 px), `light_mask` (255), `shadow_mask` (1) |
+| `DirectionalLight2D` | `color`, `intensity`, `height`, `enabled`, `max_distance` (2000 px), the shadow fields above, `size` (0, degrees), `light_mask`, `shadow_mask`. The entity's rotation is the direction: 0 shines towards +y. |
+| `LightOccluder2D` | `polygon` (local points), `closed` (true), `shadow_layers` (1) |
 | `CanvasModulate` | `color`, `pass` ("composite"): the ambient tint, written into `<pass>.modulate` |
 
-How a pixel is lit: `colour * energy * falloff * facing * shadow`.
+How a pixel is lit: `colour * intensity * falloff * facing * shadow`.
 
 - `facing` is 1 for a sprite without a normal map and `max(N.L, 0)` with one, with
   `L = normalize(to_light_xy, height)`. A normal map is red = +x, green = up the screen, blue =
   out of the screen. With `height` 0 a light gives a flat normal no light at all, so raise it.
-- Draw a sprite with `lights2d.drawSprite(world, normals, .{ .diffuse, .normal }, rect, tint, mask)`,
+- Draw a sprite with `lights2d.drawSprite(world, normals, .{ .diffuse, .normal }, rect, tint, light_layers)`,
   which draws the colour into the lit world canvas and the normal map into the normals canvas.
-  `mask` sets `Canvas.light_mask`: bits 0 to 7 that a light's `cull_mask` is tested against (0 is
+  `light_layers` sets `Canvas.light_layers`: bits 0 to 7 that a light's `light_mask` is tested against (0 is
   every light). Light masks are 8 bits wide because the lit target is an `rgba8` image.
-- An occluder blocks a light when `light_mask & shadow_mask != 0`. A shadow is the nearest
+- An occluder blocks a light when `shadow_layers & shadow_mask != 0`. A shadow is the nearest
   occluder edge along each ray, kept in a map per light: 2048 columns for a range of 512 px or
   more, 1024 from 192 px, else 512 (up to 32 shadow casting lights, 1024 edges within the range
   of each). A second image holds the smallest and largest depth of 1 to 32 columns from each
@@ -970,7 +970,7 @@ world; the engine then draws the world every frame, before the game's render cal
 not is not affected.
 
 ```zig
-camera.install(&world, .{});
+camera2d.install(&world, .{});
 e.sprite2d.install(&world);   // the render hooks draw the world; the game's render callback keeps its HUD
 ```
 
@@ -987,10 +987,10 @@ The scene file then holds the sprite and the light:
 } },
 ```
 
-`sprite2d.components` is `Sprite` and `Parallax`, and `lights2d.components` is `PointLight2D`, `DirectionalLight2D`,
-`LightOccluder2D` and `CanvasModulate`. The sprite is named `Sprite2D` in scene files, so a game that has its own `Sprite`
+`sprite2d.components` is `Sprite2D` and `Parallax2D`, and `lights2d.components` is `PointLight2D`, `DirectionalLight2D`,
+`LightOccluder2D` and `CanvasModulate`. A game that has its own `Sprite`
 component can register both. The render hook of `sprite2d.install` runs after the one of `lights2d.install`, which gathers the lights,
-occluders and canvas modulate, and records every `Sprite` into the canvas of its layer.
+occluders and canvas modulate, and records every `Sprite2D` into the canvas of its layer.
 
 | Field | Default | Meaning |
 |---|---|---|
@@ -1003,14 +1003,14 @@ occluders and canvas modulate, and records every `Sprite` into the canvas of its
 | `layer` | `"world"` | The canvas layer that draws the sprite. |
 | `normal_layer` | `"normals"` | The layer that draws the normal map. |
 | `normal_texture` | empty | Normal map with the size of `texture`. It is read with the same region and flips as `texture`, with its x mirrored for `flip_x` and its y for `flip_y`. |
-| `light_mask` | 0 | Bits 0 to 7 tested against a light's `cull_mask`. 0 is every light. |
+| `light_layers` | 0 | Bits 0 to 7 tested against a light's `light_mask`. 0 is every light. |
 | `lit` | true | Lights touch the sprite. Off, it shows its texture as it is. |
 | `filter` | `.nearest` | `.nearest` reads whole texels, so a region never shows its neighbours. `.linear` smooths a scaled sprite and keeps the region half a texel off its edge. |
 | `visible` | true | |
 
 At scale 1 a texel is one world unit. The entity's `Transform2D` scales and turns the sprite around
 its pivot, and a `PrevTransform2D` (derived) makes it move smoothly between ticks when the game saves
-it each tick (`transform.savePrev`).
+it each tick (`transform.savePrev2D`).
 
 A `Parallax2D` on the entity makes the sprite scroll at a factor of the camera's motion: `factor` (default
 `.{ 0.5, 0.5 }`, per axis) and `origin` (the view centre at which the sprite sits where its transform puts it,
@@ -1018,7 +1018,7 @@ default the world origin). The sprite is drawn at its position plus `(view - ori
 screen it moves by `factor` times what the view moves: 1 pins it to the world, 0 to the screen, and a value
 between makes a far layer. The transform of the entity is not changed. `repeat` (world units per axis, 0 for none)
 tiles the sprite with copies at multiples of the period, enough to cover the view at any camera position. The
-views are those the camera system gives `gfx` in its render hook, so install `camera` before `sprite2d`. On a
+views are those the camera system gives `gfx` in its render hook, so install `camera2d` before `sprite2d`. On a
 layer with `per_output` in the graph every output draws the sprite from its own view (split screen); on any other
 layer it is drawn once, from output 0.
 
@@ -1026,7 +1026,7 @@ A lit sprite goes through `lights2d.drawQuad` when the graph has a soft `lights`
 named by `normal_layer`: the colour goes into the lit world canvas and the normal map into the normals
 canvas with the same quad, region and flips. Without them the sprite is a plain textured quad, lit by
 the classic lights of the canvas when `lit` is set. `lights2d.drawQuad(world, normals, tex, .{ .rect, .uv0,
-.uv1, .tint, .light_mask, .wrap })` is `drawSprite` for a part of a texture. `gfx.Wrap.clamp_nearest`
+.uv1, .tint, .light_layers, .wrap })` is `drawSprite` for a part of a texture. `gfx.Wrap.clamp_nearest`
 clamps and reads the nearest texel.
 
 The graph needs a `normals` layer and pass, a `normal` target and a soft `lights` pass, as in "2D
@@ -1056,7 +1056,7 @@ sprite. `gfx.Canvas.mesh(tex, wrap, vertices, indices)` takes `gfx.MeshVertex` (
 wrap, blend and z. A mesh over the area of a quad, with the quad's UVs, draws the same bytes.
 
 `mesh2d.Mesh2D` is the scene component (`vertices`, `indices`, `art`, `normal_art`, `modulate`, `z`,
-`wrap`, `visible`, `lit`, `light_mask`). Add it to the scene registry and call
+`wrap`, `visible`, `lit`, `light_layers`). Add it to the scene registry and call
 `mesh2d.draw(&world, cv, normals, alpha)` once per canvas; `normals` is the normals canvas of
 the soft lights or null. `Mesh2D.bounds(global)` gives the world rectangle for the editor's
 outline and picking. `lights2d.drawMesh` is `drawSprite` for a mesh. `gfx.registerTexture(name, tex)` names a
@@ -1201,7 +1201,7 @@ world.update(dt);
 - Render hooks draw a world. `world.addRenderHook(f)` adds `fn (w: *World, alpha: f32) void`, and the app loop
   runs the hooks of every world once per rendered frame, after the ticks and the editor's frame and before
   the game's `render`, in registration order, with the interpolation alpha. A module registers its hook in its
-  `install` (`camera`, `sprite2d`, `lights2d`, `skel2d`, `particles2d`, `r3d`), so a game that installs a module
+  `install` (`camera2d`, `sprite2d`, `lights2d`, `skel2d`, `particles2d`, `render3d`), so a game that installs a module
   needs no per-frame draw call and `render` keeps its HUD. A hook records what the world shows and writes
   nothing a tick reads: a run with every frame drawn has the same hashes as a headless one.
 - An entity handle is 20 bits of index and 12 of generation in a u32, so a world holds
@@ -1216,21 +1216,21 @@ world.update(dt);
 - `Transform2D` is **local**: relative to the parent, or to the world when the entity has none.
 - `ChildOf{ .parent }` names the parent. The local numbers are the entity's own `Transform2D`. Scene files
   store local transforms.
-- `GlobalTransform2D` is the **world** transform, computed by `transform.propagate` and read by
+- `GlobalTransform2D` is the **world** transform, computed by `transform.propagate2D` and read by
   everything that cares where an entity is in the world: drawing, camera follow, picking, physics
-  bodies. The scene loader adds it next to `Transform2D`; `ensureGlobals` (a `.pre_update` system) adds it
-  to anything else. Read it with `transform.world(w, e)`, which falls back to the local transform for an
-  entity without one. `transform.computeWorld(w, e)` walks the local transforms and is right even
+  bodies. The scene loader adds it next to `Transform2D`; `ensureGlobals2D` (a `.pre_update` system) adds it
+  to anything else. Read it with `transform.world2D(w, e)`, which falls back to the local transform for an
+  entity without one. `transform.computeWorld2D(w, e)` walks the local transforms and is right even
   before a propagation (loaders and the editor use it).
 - `PrevTransform2D` is the world transform at the start of the tick, for render interpolation:
-  `GlobalTransform2D.interpolate(prev, global, alpha)`. After a teleport call `physics.teleport` (world
-  position) and, for an entity with children, `transform.settle(w)`.
-- `transform.setParent(w, e, parent, .world | .local)` reparents outside a system: `.world` keeps the
+  `GlobalTransform2D.interpolate(prev, global, alpha)`. After a teleport call `physics2d.teleport` (world
+  position) and, for an entity with children, `transform.settle2D(w)`.
+- `transform.setParent2D(w, e, parent, .world | .local)` reparents outside a system: `.world` keeps the
   entity where it is (the local transform is recomputed; this is the default), `.local` keeps the
   numbers so it moves with its new parent. A cycle is `error.Cycle`.
 - A destroyed parent destroys its children, and theirs, in the tick that finds it dead.
 
-`propagate` runs at the start of the tick (`.pre_update`, after `savePrev`), before the bodies are
+`propagate2D` runs at the start of the tick (`.pre_update`, after `savePrev2D`), before the bodies are
 synced and again after the step in `.post_update`, so cameras and drawing see where the bodies ended up.
 It is one exclusive system, with no allocation per tick:
 
@@ -1242,7 +1242,7 @@ It is one exclusive system, with no allocation per tick:
 
 A cycle, or a chain deeper than `transform.max_depth` (32), stays a root. Measured with `zig build
 -Doptimize=ReleaseFast ecs-bench` (Apple M-series, 100,002 entities in 4,762 trees of root, 4 children
-and 16 grandchildren, per call of `propagate`): no workers 0.81 ms steady (1.25 ms for the first pass,
+and 16 grandchildren, per call of `propagate2D`): no workers 0.81 ms steady (1.25 ms for the first pass,
 which works out the depths), 0.82 ms when every root moved; with workers 0.18 ms steady, 0.21 ms when
 every root moved.
 
@@ -1284,7 +1284,7 @@ tangential acceleration turns around the z axis, nothing moves in z, and there i
 | `align_to_velocity` | false | the quad's x axis follows the velocity (sparks, rain) |
 | `energy`, `modulate` | 1, white | multiply the colour; `energy` above 1 shows in glow |
 | `z` | 0 | place in the canvas's draw order, like a sprite |
-| `lit`, `light_mask` | false, 0 | see below |
+| `lit`, `light_layers` | false, 0 | see below |
 
 **Lights.** Particles are not lit by default. With `lit` set on the emitter and `lit` set on the canvas, an alpha blended
 particle takes the diffuse light of the soft lights like a sprite without a normal map (it writes the lit target of a graph
@@ -1322,17 +1322,17 @@ machine was busy, so read the figures to about 0.3 ms). A frame with one particl
 
 ## 2D physics on the ECS
 
-`src/physics/` puts Box2D bodies behind components. Courier's world runs
+`src/physics2d/` puts Box2D bodies behind components. Courier's world runs
 on it (see `examples/courier/README.md`). Characters use the `Mover.slide` of
-`physics/mover.zig`. Exported as `enginex.physics`.
+`physics2d/mover.zig`. Exported as `enginex.physics2d`.
 
 ```zig
 const Layer = enum { world, player, enemy, hazard, trigger };
-const L = physics.Layers(Layer);
+const L = physics2d.Layers(Layer);
 var m = L.Matrix.none();
 m.collide(.player, .world);
 m.collide(.player, .trigger);
-physics.install(&world, .{ .layers = m }); // also .gravity, .units_per_meter = 48, .substeps, .workers
+physics2d.install(&world, .{ .layers = m }); // also .gravity, .units_per_meter = 48, .substeps, .workers
 
 _ = world.spawn(.{ Transform2D{ .pos = .{ .x = 0, .y = 100 } }, Body2D{ .kind = .static },
     L.Collider2D{ .shape = .{ .box = .{ .x = 400, .y = 10 } }, .layer = .world } });
@@ -1381,42 +1381,42 @@ const hero = world.spawn(.{ Transform2D{}, PrevTransform2D{}, Body2D{ .kind = .c
 
 ## Cameras on the ECS
 
-`src/camera/` is a Cinemachine-style camera system, exported as
-`enginex.camera`. A virtual
+`src/camera2d/` is a Cinemachine-style camera system, exported as
+`enginex.camera2d`. A virtual
 camera is an entity with `Camera2D` and `Transform2D` (its centre) plus optional
 behaviours. The
-`CameraBrain` resource picks the enabled camera with the highest `priority`,
+`CameraBrain2D` resource picks the enabled camera with the highest `priority`,
 blends from the previous
 one, and hands the renderer the view. Follow targets, the confiner probe and the view centre are world
-positions (`transform.world`); a camera under a parent keeps its local `Transform2D` and is steered in
+positions (`transform.world2D`); a camera under a parent keeps its local `Transform2D` and is steered in
 world space. All of the camera components are registered for scene files, so a rig is data: see
 `examples/courier/scenes/stage.scene`.
 
 ```zig
-camera.install(&world, .{});                       // after physics.install
+camera2d.install(&world, .{});                       // after physics2d.install
 const cam = world.spawn(.{
     Transform2D{ .pos = start },
-    camera.Camera2D{ .blend_in = camera.Blend.over(0.8) },
-    camera.Follow{ .target = hero, .offset = .{ .y = -150 }, .damping = .{ .lerp_per_second = 6 } },
-    camera.LookAhead{ .distance = 90, .min_speed = 40, .rate = 2.5 },
-    camera.Confiner{ .regions = &regions, .limits = world_rect, .probe_offset = .{ .y = -20 } },
-    camera.Shake{},
+    camera2d.Camera2D{ .blend_in = camera2d.Blend.over(0.8) },
+    camera2d.CameraFollow2D{ .target = hero, .offset = .{ .y = -150 }, .damping = .{ .lerp_per_second = 6 } },
+    camera2d.CameraLookAhead2D{ .distance = 90, .min_speed = 40, .rate = 2.5 },
+    camera2d.CameraConfiner2D{ .regions = &regions, .limits = world_rect, .probe_offset = .{ .y = -20 } },
+    camera2d.CameraShake2D{},
 });
-camera.addTrauma(&world, 0.4);                     // shakes the live camera
-camera.snap(&world);                               // after a teleport: place cameras, cut the view
-const view = camera.viewFor(&world, 0, alpha);     // in render: the view the camera's render hook gave gfx
+camera2d.addTrauma(&world, 0.4);                     // shakes the live camera
+camera2d.snap(&world);                               // after a teleport: place cameras, cut the view
+const view = camera2d.viewFor(&world, 0, alpha);     // in render: the view the camera's render hook gave gfx
 ```
 
-- Per tick, per camera, in this order: `Shake`, `Path`, `Follow` (target +
-  offset), `LookAhead`,
-  `DeadZone`, damping, the `Confiner` regions, the `Confiner` limits.
-- `Confiner.clamp` picks when regions apply. `.view` (default, like Cinemachine)
+- Per tick, per camera, in this order: `CameraShake2D`, `CameraPath2D`, `CameraFollow2D` (target +
+  offset), `CameraLookAhead2D`,
+  `CameraDeadZone2D`, damping, the `CameraConfiner2D` regions, the `CameraConfiner2D` limits.
+- `CameraConfiner2D.clamp` picks when regions apply. `.view` (default, like Cinemachine)
   clamps the camera's
   position after damping, so the view never leaves a region. `.target` clamps
   the desired position
   before damping, so the camera eases toward the edge and can drift past it
   while catching up.
-  Courier uses `.target`. `Path` skips everything between itself and `Shake`. A
+  Courier uses `.target`. `CameraPath2D` skips everything between itself and `CameraShake2D`. A
   camera with no
   behaviour stays where its `Transform2D` is, so game code can pan it by writing
   the transform.
@@ -1427,18 +1427,18 @@ const view = camera.viewFor(&world, 0, alpha);     // in render: the view the ca
 - `Region` has `free_x`, `free_y` and `offset_scale`, for rules like "in the
   shaft the view is free
   vertically and looks half as far up".
-- `Shake` is deterministic: `offset = (sin(phase.x) * amplitude.x, cos(phase.y)
+- `CameraShake2D` is deterministic: `offset = (sin(phase.x) * amplitude.x, cos(phase.y)
   * amplitude.y) * trauma^2`.
-  `camera.setShakeScale(world, 0)` turns shake off.
+  `camera2d.setShakeScale(world, 0)` turns shake off.
 - Blends: `Blend.cut` or `Blend.over(seconds)` (an `Ease` curve is optional). A
   blend starts from the
   view shown at the switch. Equal priorities: the camera enabled last wins, then
   the lower entity index.
 - The camera system is one exclusive system in `.post_update`. Install it after
-  `physics.install` and
+  `physics2d.install` and
   after game systems that move camera targets; register systems that read the
   view after it. Game code
-  that runs before `world.update` can set `Follow.offset`, `Facing.dir` or
+  that runs before `world.update` can set `CameraFollow2D.offset`, `Facing.dir` or
   `Camera2D.enabled` and is
   seen the same tick.
 - The brain keeps the previous and the current view; `viewFor(world,
@@ -1452,10 +1452,10 @@ const view = camera.viewFor(&world, 0, alpha);     // in render: the view the ca
   draws a screen-space canvas does its own parallax from `view.eye()`.
 - Split screen: `brain.addOutput(viewport)` adds an output, cameras pick one
   with `.output`,
-  `camera.viewFor(world, output, alpha)` returns its view. `gfx` draws one world
+  `camera2d.viewFor(world, output, alpha)` returns its view. `gfx` draws one world
   view, so the game
   would render the world once per output.
-- 3D later: add `Camera3D` next to `Camera2D`; `View` gains an orientation and
+- 3D later: add `Camera3D` next to `Camera2D`; `View2D` gains an orientation and
   field of view, and
   priority, blends and the brain carry over.
 
@@ -1467,7 +1467,7 @@ const view = camera.viewFor(&world, 0, alpha);     // in render: the view the ca
 value. A timeline is a `.timeline` file with tracks of keys and event keys, played by a component.
 
 Install it once with the registry the game loads scenes with. `Tween`, `DelayedCall`, `TimelinePlayer`,
-`AnimGraph` and `SpriteAnimator` are built-in components, so scenes can hold them in every game:
+`AnimGraph` and `SpriteAnimator2D` are built-in components, so scenes can hold them in every game:
 
 ```zig
 enginex.anim.install(&world, .{ .registry = &reg, .source = source });
@@ -1482,7 +1482,7 @@ try an.tween(&cmd, door, "Transform3D.pos.y", 3.0, 0.5, .{ .ease = .out_quad });
 ```
 
 The path is `Component.field`, with the names scene files use. A vector, quaternion or colour field opens
-its channels (`Transform3D.pos.y`, `PointLight.color.a`). The value is the field's kind; an integer also
+its channels (`Transform3D.pos.y`, `PointLight3D.color.a`). The value is the field's kind; an integer also
 fills a float field. `ease` defaults to `.linear`, `delay` to 0, and `tag` is a number of yours that comes
 back in the events. A path that names nothing, or a value of the wrong kind, is an error when you call
 `tween`, with the reason in `an.message()`:
@@ -1573,7 +1573,7 @@ A `.timeline` file is a data file (see "Data files"), read through the same `Sou
             .{ .t = 0, .value = .{ .bool = false }, .curve = .step },
             .{ .t = 1, .value = .{ .bool = true } },
         } },
-        .{ .component = "PointLight", .field = "intensity", .path = "Hinge/Lamp", .keys = .{
+        .{ .component = "PointLight3D", .field = "intensity", .path = "Hinge/Lamp", .keys = .{
             .{ .t = 0, .value = .{ .float = 0 } },
             .{ .t = 1, .value = .{ .float = 40 }, .curve = .{ .ease = .out_quad } },
         } },
@@ -1596,7 +1596,7 @@ playback does not rebind. A name that matches several children takes the one wit
 after a save and load. A path that does not resolve stops the player with `timeline_failed`:
 
 ```text
-anim/door.timeline: track 2 (PointLight.intensity): no child 'Lamp' under 'Hinge'
+anim/door.timeline: track 2 (PointLight3D.intensity): no child 'Lamp' under 'Hinge'
 ```
 
 A path that starts with `#` names an entity anywhere in the player's own scope, and may go on down
@@ -1616,7 +1616,7 @@ anim/door.timeline: track 3 (Transform3D.rot): 'Camera' is called by 2 entities 
 
 In code, `an.find(scope_entity, "#Lamp")` returns the entity, or `error.NotFound` or `error.Ambiguous`
 with the message in `an.message()`; a path without `#` goes down from `scope_entity`. A tween path may
-start with an entity too: `an.tween(&cmd, some_entity, "#Lamp.PointLight.intensity", 40, 0.5, .{})`. With
+start with an entity too: `an.tween(&cmd, some_entity, "#Lamp.PointLight3D.intensity", 40, 0.5, .{})`. With
 `#`, the entity argument only picks the scope, and the tween animates the entity that is named. The entity
 part ends at the first `.`, so names in paths cannot contain one.
 
@@ -1675,14 +1675,14 @@ world and in a saved and reloaded one and compares `StateHash`es; `zig build tes
 tween and a light timeline on a hero3d world.
 
 The curve sampler (`anim.curve`: `segment`, `span`, `shape`, `lerp`, `hermite`, `bezier`) is for tweens and
-timelines. The skeletal sampler of `r3d` has its own (see "Skeletal animation" under the 3D renderer).
+timelines. The skeletal sampler of `render3d` has its own (see "Skeletal animation" under the 3D renderer).
 
 Tweens made in code have no scene id, so a scene saves the tweens that came from a file and not the ones
 a game added while it ran. Paths in a loaded scene stay valid while its `LoadResult` lives.
 
 ### Sprite animator
 
-A `SpriteAnimator` plays named clips of a `.anim2d` sheet file on the `Sprite2D` of its entity. It sets the
+A `SpriteAnimator2D` plays named clips of a `.anim2d` sheet file on the `Sprite2D` of its entity. It sets the
 sprite's `region` and flips every tick, so the normal map, the lights and the flips of "2D sprites" work
 on every frame with no extra code. Call `anim.install` once:
 
@@ -1691,7 +1691,7 @@ on every frame with no extra code. Call `anim.install` once:
 .{ .id = 2, .name = "hero", .components = .{
     .Transform2D = .{},
     .Sprite2D = .{ .texture = "art/hero.png", .normal_texture = "art/hero_n.png" },
-    .SpriteAnimator = .{ .sheet = "anim/hero.anim2d", .clip = "walk", .variant = "left" },
+    .SpriteAnimator2D = .{ .sheet = "anim/hero.anim2d", .clip = "walk", .variant = "left" },
 } },
 ```
 
@@ -1787,8 +1787,8 @@ shot_tick: u32 = 200 };` (`--demo`, `--shot-tick=7`) and receives the struct in 
 registers its component types once; reflection over the types is generated at compile time, so the
 editor lists, inspects, edits and saves the game's own types
 without runtime plugins. `scene.builtin_components` holds the engine's: the `components` of every module
-(`transform`, `camera`, `physics`, `sprite2d`, `lights2d`, `anim`, `nav2d`, `steering` and the other 2D modules in a
-`.@"2d"` build, plus `r3d`, `physics3d` and `nav` in a `.@"3d"` build). `runGame` registers them for every game,
+(`transform`, `camera2d`, `physics2d`, `sprite2d`, `lights2d`, `anim`, `nav2d`, `steering` and the other 2D modules in a
+`.@"2d"` build, plus `render3d`, `physics3d` and `nav3d` in a `.@"3d"` build). `runGame` registers them for every game,
 so `Game.components` lists only the game's own; listing a built-in there is a compile error.
 
 ```zig
@@ -2089,12 +2089,12 @@ pub const scene_hints = .{
     .output = .{ .pick = .output },                                       // an output of the camera brain
     .path = .{ .pick = .{ .field_path = .{ .target = "target", .value = "to" } } },
     .mesh = .{ .asset = .other, .ext = .{ ".glb", ".gltf" } },            // files with one of these endings
-    .light_mask = .{ .bits = "light2d" },                                 // a checkbox per bit
+    .light_layers = .{ .bits = "light2d" },                            // a checkbox per bit
 };
 ```
 
 The hint of a list field is the hint of its elements, and a struct inside a list keeps its own hints.
-A sibling name that is not a field is a compile error. The clip sets are `"model"` (an `Animator`),
+A sibling name that is not a field is a compile error. The clip sets are `"model"` (an `Animator3D`),
 `"skel2d"` and `"sheet"`.
 
 The module that owns the values lists them. It registers one function in its `install`, and the function
@@ -2121,17 +2121,17 @@ and the kind list of `to` offers only what the field takes. The lines under the 
 the path names, or why the tween will not run. A tween that fails at run time puts the same text in the
 `name` of its `tween_failed` event.
 
-A mask field with a `bits` hint is a list of checkboxes. The game names the bits of a group once, and
+A `layers` or `mask` field with a `bits` hint is a list of checkboxes. The game names the bits of a group once, and
 bits without a name show their number:
 
 ```zig
 scene.pick.nameBits(enginex.lights2d.light_bits, &.{ "world", "player", "ui" });
 ```
 
-The groups are `lights2d.light_bits` (a light's `cull_mask` and the `light_mask` of sprites, meshes,
-skeletons and emitters), `lights2d.shadow_bits` (a light's `shadow_mask` and an occluder's `light_mask`),
-`r3d.mesh_bits` (a mesh's `layers` and a decal's `cull_mask`) and `steering.agent_bits` (an
-agent's `layers` and `mask`). A `Camera2D.layer_mask` is named after the layers of the render graph.
+The groups are `lights2d.light_bits` (a light's `light_mask` and the `light_layers` of sprites, meshes,
+skeletons and emitters), `lights2d.shadow_bits` (a light's `shadow_mask` and an occluder's `shadow_layers`),
+`render3d.mesh_bits` (a mesh's `layers` and a decal's `mask`) and `steering.agent_bits` (an
+agent's `layers` and `mask`). A `Camera2D.mask` is named after the layers of the render graph.
 
 
 ## Editor
@@ -2176,16 +2176,16 @@ goes back.
 | Style | The style file chosen in the Assets panel: its fields, Save and Revert |
 | Console | The editor's messages, scene load warnings and errors, and sokol's log |
 | Profiler | `enginex.profiler` data: frame times, GPU time, the busiest zones |
-| Animation Graph | A debugger for the selected entity with an `AnimGraph`: the active state path, each machine's transition progress, layer and clip weights, the parameters (editable), and the last transitions with their ticks. While the game runs it reads and writes the live component; a game that sets a parameter every tick overwrites an edit on the next tick, and Pause keeps it. In edit mode it runs a preview copy of the saved state, tied to the loaded graph as Play would tie it, and a time slider (0 to 20 s, in engine ticks) replays the graph from it with the parameters set in the panel; each preview parameter has a Reset button and the scene is never changed or marked dirty. The entity needs a `MeshRenderer` with a skinned model and an `Animator`, as the game runs the graph only then; the panel says what is missing, and that a 2D build has no animation graphs. It does not draw a pose in the Scene view. Docked below the Inspector in the first-run layout; a window with no saved place in an existing `imgui.ini` opens in the Console's node; `editor/anim_debug.zig` |
+| Animation Graph | A debugger for the selected entity with an `AnimGraph`: the active state path, each machine's transition progress, layer and clip weights, the parameters (editable), and the last transitions with their ticks. While the game runs it reads and writes the live component; a game that sets a parameter every tick overwrites an edit on the next tick, and Pause keeps it. In edit mode it runs a preview copy of the saved state, tied to the loaded graph as Play would tie it, and a time slider (0 to 20 s, in engine ticks) replays the graph from it with the parameters set in the panel; each preview parameter has a Reset button and the scene is never changed or marked dirty. The entity needs a `Mesh3D` with a skinned model and an `Animator3D`, as the game runs the graph only then; the panel says what is missing, and that a 2D build has no animation graphs. It does not draw a pose in the Scene view. Docked below the Inspector in the first-run layout; a window with no saved place in an existing `imgui.ini` opens in the Console's node; `editor/anim_debug.zig` |
 | Animation Graph Editor | A node editor for `.animgraph` files. The canvas shows one state machine: states as boxes (drag to move, double click to open a nested machine), transitions as arrows, the any state in the corner; the buttons above it add a state, a transition from the selected state or from any state, set the entry state and delete. The left column has the parameters (name, kind, default, and a value that drives the preview or the running game), the layers and the bone masks. The right column has the settings of the selection: a state and what it plays (a clip with speed, loop, sync group and events; a 1D blend with its samples on a strip; a 2D blend with a point editor that shows the triangulation and the weights and takes drags of the samples and of the preview point; a machine), a transition (crossfade, exit time, priority, ease, conditions), a layer (weight, weight parameter, mask, additive) and a mask (joints ticked from the model's skeleton or the 2D rig's bones). Below the canvas a time slider replays the edited graph from the saved state of the entity that uses it, with the clip lengths of its model or rig, and the active state and transition light up with their weights; while the game plays the canvas shows the running graph. The problems of the file are listed and a click shows the node: what the game refuses to load, states no transition reaches, transitions to nodes that are not states, parameters that are not declared, conditions on a parameter of the wrong kind, nodes the output does not reach, and a state with more than 8 transitions out of it. Every change is one undo step; Save writes the file and builds the scene again so it runs the saved graph. A running game runs the saved file, never unsaved edits; `editor/anim_editor.zig`, `editor/anim_edit.zig`, `editor/anim_validate.zig` |
 | Skeleton 2D | The rig (`.skel2d`) of the selected entity with a `Skeleton2D`. The Bones column lists the bones as a tree and edits the picked one: name, parent, rest position, turn, scale and tip. Add bone puts a child at the tip of the picked bone. A bone is deleted with its children, or its children take its parent and stay where they are. The Mesh column lists the parts, adds a part as a grid of triangles over a rectangle, binds a part or the picked vertices to the picked bone, and weights them by their distance to the two nearest bones. The Weights column shows up to 4 bones for each picked vertex, with a number for each weight. The tools take the clicks of the Scene view: Move bones drags a joint or a tip, Add bone puts a joint at the click and drags its tip, Pick vertices picks the nearest vertex (Shift adds), Paint weights adds, subtracts or smooths the weight of the picked bone under a brush with a radius and a strength. A vertex an edit touches is written with weights that sum to 1. While the panel is open the Scene view draws the bones, the picked bone in yellow, the edges of the mesh and a dot on each vertex, coloured by the weight of the picked bone from blue (0) over green to red (1). The clip list below samples a clip of the entity's `.clips2d` file on the rig as edited, at the time of the slider or playing, and the overlay shows that pose. The tools work on the rest pose. Every change is one undo step. Save writes the file in the form `skel2d.writeRig` gives it and builds the scene again so it shows the saved rig. A running game runs the saved file, never unsaved edits. Clips and masks name bones, so a bone that is renamed or deleted while a clip uses it shows as a problem in the panel; `editor/skel2d_editor.zig`, `editor/skel2d_edit.zig` |
-| Bone Map | The `.bonemap` of the selected entity's model, or of a clip library its `Animator` names (the rig list picks which). The roles are listed by body part, each with its joint, and with the guess when the guess differs. A role that an issue names is red, and `*` marks a role retargeting needs. Pick a role, then click a joint in the joint list to give it to the role. The filter narrows the list by name. A joint plays one role, so the entry of another role that named it goes. Use guess gives the role the joint its name suggests, Clear leaves it without one, Use guess for all drops every entry, and keep translation adds the role to `keep_translation`. The bar has `guess`, `retarget` and `hips_scale`, and shows the naming scheme the guess found. The Issues list has what `humanoid.resolve` and `sideIssues` report (a joint the rig lacks, a repeated joint or role, a joint on the other side of the model, a joint outside its limb chain) and the required roles without a joint. A click on an issue picks its role. The Scene view marks the joint of the picked role in yellow, and with "mark every mapped joint" every mapped joint: left roles blue, right roles red, centre roles green. The map of a library draws the library's rest skeleton at the entity. The preview retargets one clip of a library to the model with the maps as edited and poses the model at the time of the slider or playing. The entity needs an `Animator` for that. The pose goes back when the preview ends. Every change is one undo step. Save writes the file beside the model in the form `humanoid.write` gives it, bakes the retargeted clips again and builds the scene again. A running game runs the saved file, never unsaved edits; `editor/bonemap_editor.zig`, `editor/bonemap_edit.zig`, `editor/bonemap_store.zig` |
+| Bone Map | The `.bonemap` of the selected entity's model, or of a clip library its `Animator3D` names (the rig list picks which). The roles are listed by body part, each with its joint, and with the guess when the guess differs. A role that an issue names is red, and `*` marks a role retargeting needs. Pick a role, then click a joint in the joint list to give it to the role. The filter narrows the list by name. A joint plays one role, so the entry of another role that named it goes. Use guess gives the role the joint its name suggests, Clear leaves it without one, Use guess for all drops every entry, and keep translation adds the role to `keep_translation`. The bar has `guess`, `retarget` and `hips_scale`, and shows the naming scheme the guess found. The Issues list has what `humanoid.resolve` and `sideIssues` report (a joint the rig lacks, a repeated joint or role, a joint on the other side of the model, a joint outside its limb chain) and the required roles without a joint. A click on an issue picks its role. The Scene view marks the joint of the picked role in yellow, and with "mark every mapped joint" every mapped joint: left roles blue, right roles red, centre roles green. The map of a library draws the library's rest skeleton at the entity. The preview retargets one clip of a library to the model with the maps as edited and poses the model at the time of the slider or playing. The entity needs an `Animator3D` for that. The pose goes back when the preview ends. Every change is one undo step. Save writes the file beside the model in the form `humanoid.write` gives it, bakes the retargeted clips again and builds the scene again. A running game runs the saved file, never unsaved edits; `editor/bonemap_editor.zig`, `editor/bonemap_edit.zig`, `editor/bonemap_store.zig` |
 | Render Graph | A Quality section (antialiasing and upscaling by name, see "Quality settings"), the passes in order with an on switch each (a disabled pass skips its drawing, its target is still cleared), the settings of the selected pass (the fields of its effect, or the parameters of its material with sliders and colour pickers, live), Save graph (`render.zon`) and Save material, and a Targets list with a samples selector (1x, 2x, 4x, 8x) for each target, and a target viewer: any render target as the frame left it, or `(output)`, the final image of the view, with channel select (RGB, R, G, B, A) and exposure in EV for float targets. The viewer draws even when no view panel is visible, so it follows every edit at once. The FXAA pass has a switch and sliders like any other pass. Shader hot reload messages go to the Console and a toast. A tab next to Profiler; `editor/graph_panel.zig` |
 
 ### The 3D Scene view
 
 A tab is 3D when its entities carry `Transform3D` and none carries `Transform2D`; an empty file follows
-`Options.new_entity_components`. The Scene view then draws the world through `r3d` from an editor camera
+`Options.new_entity_components`. The Scene view then draws the world through `render3d` from an editor camera
 into an image of the panel's size (`gfx.ViewRequest.view3d`; the editor builds the 3D frame once for each
 view, so the Game view keeps the game's camera and never shows an overlay). 2D tabs are unchanged.
 hero3d opens in it: `zig build hero3d -- --editor`.
@@ -2295,7 +2295,7 @@ editor run the same canvas without them, so the Game view is pixel-identical wit
 
 In a 3D tab the context is drawn by the renderer, with no game hooks. The context scene's models are
 placed so the file's root sits where the instance did (rotation and scale included), the instances of
-the file are left out, and `r3d.render.setContext` (`editor.context.attach3D`, once a frame) hands the
+the file are left out, and `render3d.render.setContext` (`editor.context.attach3D`, once a frame) hands the
 world to the renderer. Its models are drawn after the tab's own, in the Scene view's frame only
 (slot 1), with `render.context_dim` of colour and light taken out in the PBR shader (`sys_fs_draw.draw.y`;
 an effect with another shader draws them undimmed). Its lights and sun light the whole view and its models
@@ -2385,7 +2385,7 @@ in `Options.script`: `.{ .ctx = &state, .step = step }`. The editor calls
   its own jitter state, previous view matrices and history, so the Scene view's editor camera is jittered, reprojected
   and cut like the game's: the history starts again at a jump of the editor camera (more than 5 m or about 50
   degrees in a frame), when the view was not drawn the frame before (a hidden tab), and at
-  `r3d.render.resetHistory()`. A model's own motion comes from the poses the game view already recorded, so
+  `render3d.render.resetHistory()`. A model's own motion comes from the poses the game view already recorded, so
   moving a model in the Scene view is reprojected. The models of a tab's context are drawn still. FSR2 keeps
   no history in the Scene view and does not jitter it.
 - Rendering. `gfx.requestView` asks for a view; with an editor the graph runs
@@ -2479,7 +2479,7 @@ world. A game can also draw for the edited world, where no system runs:
 
 ```zig
 pub fn editorOverlay(g: *Game, world: *ecs.World) void {
-    nav.debugDraw(world); // any code that calls e.debug.of(world)
+    nav3d.debugDraw(world); // any code that calls e.debug.of(world)
 }
 ```
 
@@ -2522,12 +2522,12 @@ or Bluetooth. Another platform needs one C function, `gp_native_poll` in
 
 ## 3D
 
-`src/r3d/` adds a 3D renderer on the same ECS and render graph. The
+`src/render3d/` adds a 3D renderer on the same ECS and render graph. The
 `hero3d` example (`examples/hero3d/`) shows it: a skinned hero and wolf, PBR
 props, 86 point and spot lights, a sun with cascaded shadows, spot shadows and point shadows.
 
-- Components: `Transform3D` (same hierarchy rules as 2D, `setParent3`),
-  `MeshRenderer`, `Animator`, `MorphWeights`, `Light`, `Camera3D`, `Decal`, `FogVolume`.
+- Components: `Transform3D` (same hierarchy rules as 2D, `setParent3D`),
+  `Mesh3D`, `Animator3D`, `MorphWeights`, `Light`, `Camera3D`, `Decal`, `FogVolume`.
 - Models: glTF 2.0 and `.glb` through vendored cgltf. Meshes, skins, clips,
   metal-rough PBR with ORM packing and embedded or external textures.
   `builtin:ground` and `builtin:cube` need no file.
@@ -2546,19 +2546,19 @@ props, 86 point and spot lights, a sun with cascaded shadows, spot shadows and p
   The `point_shadows` stage of the render graph (a `depth` target, read by the lit passes) turns them on; a
   graph without it has none and the lights stay unshadowed. At most 4 lights per frame get faces: the
   lowest distance to the camera over range, ties by entity. A face with no casters, or that the view cannot
-  reach, is not drawn. `PointLight.depth_bias` is in metres along the face axis; the normal offset follows
-  the texel size at the fragment's distance. `--no-point-shadows` (`r3d.settings.point_shadows`) turns them off
-  to compare. Counters: `r3d.point_lights`, `r3d.point_faces`, `r3d.point_draws`. Not done: caching the
+  reach, is not drawn. `PointLight3D.depth_bias` is in metres along the face axis; the normal offset follows
+  the texel size at the fragment's distance. `--no-point-shadows` (`render3d.settings.point_shadows`) turns them off
+  to compare. Counters: `render3d.point_lights`, `render3d.point_faces`, `render3d.point_draws`. Not done: caching the
   faces of lights that do not move, soft edges beyond the 3 x 3 PCF.
-- Shadow bias is in metres for every light: `SpotLight.depth_bias` (0.02) along the axis of the cone and
-  `DirectionalLight.depth_bias` (0.02) along the light, in every cascade. A shadow starts that far from its caster
+- Shadow bias is in metres for every light: `SpotLight3D.depth_bias` (0.02) along the axis of the cone and
+  `DirectionalLight3D.depth_bias` (0.02) along the light, in every cascade. A shadow starts that far from its caster
   and no farther, at 2 m or 12 m from a spot light and in any cascade. The shader converts the length to depth for
-  each cascade and each distance. `DirectionalLight.normal_bias` (1.5) is in texels of the cascade, because the
+  each cascade and each distance. `DirectionalLight3D.normal_bias` (1.5) is in texels of the cascade, because the
   offset a flat surface needs follows the texel; a spot light's normal offset is 2 cm. A back face of a double-sided
   mesh is offset along the side the light reaches. The sun's cascades are fitted to the `sun_shadow` target the
   graph has: a cascade is a quarter of it. `--shadow-bias-check` (build step `test-hero3d-shadow-bias`) measures the
   gap at the foot of a cube, acne on a grazing floor and on the back of a double-sided quad, and the cascade fit.
-- Draw distance: a range of distances per `MeshRenderer`, with a dither fade, and a per-mesh shadow distance (see
+- Draw distance: a range of distances per `Mesh3D`, with a dither fade, and a per-mesh shadow distance (see
   "Draw distance").
 - Occlusion culling: meshes hidden behind large opaque meshes are not drawn (see "Occlusion culling").
 - Sky and image based lighting: an `Environment` component and a `sky` stage in the render graph (see
@@ -2580,10 +2580,10 @@ props, 86 point and spot lights, a sun with cascaded shadows, spot shadows and p
 - Textures get a full mip chain at load (sampled trilinear, 8x anisotropy), images decode on the worker pool
   and a model's images upload together, so a launch shows a loading frame within ~100 ms and the first real
   frame within ~300 ms (ReleaseFast, M4). `--report-startup` prints where launch time goes.
-- A frame is built from what exists when it is drawn: the 3D render hook of `r3d.install` gives new entities their world
+- A frame is built from what exists when it is drawn: the 3D render hook of `render3d.install` gives new entities their world
   transform and loads their models, and places the cameras on the first call, so a
   frame that comes before the first tick is complete.
-- `r3d.collider` makes physics shapes from models: `ModelCollider` (hull, mesh or box, in scene files) and
+- `render3d.collider` makes physics shapes from models: `ModelCollider` (hull, mesh or box, in scene files) and
   `shapeFor`. A scene saves the built `Collider3D` with a mesh id that only its own world knows, so every world
   that loads the scene builds the collider again.
 - GPU time: on macOS the sum of `GPUEndTime - GPUStartTime` of the command buffers sokol commits (a hook on the queue class, no sokol patch), so display waiting is not counted; `GL_TIME_ELAPSED` queries on Linux GL; timestamp queries on Linux Vulkan (`gpu_ms` in bench reports). Apple GPUs change their clock with load, so repeat runs and compare medians.
@@ -2597,11 +2597,11 @@ tab from the editor camera.
 
 ### Draw distance
 
-A `MeshRenderer` can be drawn only within a range of distances from the camera, and can stop casting shadows at a
+A `Mesh3D` can be drawn only within a range of distances from the camera, and can stop casting shadows at a
 distance. Without these fields set a mesh is drawn and casts shadows at every distance.
 
 ```zig
-.MeshRenderer = .{
+.Mesh3D = .{
     .mesh = "props/tree.glb",
     .visibility_range_end = 80,
     .visibility_range_end_margin = 10,
@@ -2639,7 +2639,7 @@ more draws. The depth prepass, the velocity pass, the reflection pass and the sh
 weight, so ambient occlusion, motion vectors and shadows agree with the picture.
 
 Counters: `Stats.range_culled` (meshes kept out by the range), `Stats.faded` (meshes in a fade) and
-`Stats.shadow_culled` (shadows dropped by the distance); the profiler has `r3d.range_culled` and `r3d.faded`.
+`Stats.shadow_culled` (shadows dropped by the distance); the profiler has `render3d.range_culled` and `render3d.faded`.
 `hero3d --distance-field=<n>` spawns an n x n field of props to measure it, with `--draw-distance=<m>`,
 `--draw-fade=<m>` and `--shadow-distance=<m>`. `--distance-check` (build step `test-hero3d-distance`) backs a
 camera away through a fade and compares every 16 x 16 block of a frame series with the mix of the picture with and
@@ -2647,7 +2647,7 @@ without the mesh.
 
 ### Skeletal animation
 
-`r3d.Animator` plays the clips of a skinned model (`play`, `playLoop`, `playOnce`, crossfades, root motion). The
+`render3d.Animator3D` plays the clips of a skinned model (`play`, `playLoop`, `playOnce`, crossfades, root motion). The
 sampler works on poses in structure-of-arrays form, four joints per group, and runs one fast path: the kernels
 use optimized float mode, so the compiler fuses multiply-adds where the CPU has them and may reorder sums, and the
 trigonometry is `std.math`. A pose, a palette, a root motion delta or a socket matrix is deterministic on one machine
@@ -2665,7 +2665,7 @@ socket. Scalar and SIMD results agree within 1e-6 for poses and 1e-5 for palette
 - `src/anim/pose.zig` has the pose type (`Pose`, `PoseArena` for scratch poses on the stack), `Pose.blend`,
   `Skeleton.palette` and `Skeleton.jointWorld` (a socket's model-space matrix, the same arithmetic as the palette).
   The animation graph, IK and motion matching are meant to read and write these poses.
-- `Animator` does not hold a palette. `r3d.anim.palettes` holds the palette of the frame being built and the
+- `Animator3D` does not hold a palette. `render3d.anim.palettes` holds the palette of the frame being built and the
   one the last drawn frame had, one buffer each, `joints * 48` bytes per entity. `palettes.current(animator)` is
   the palette of the last update and `palettes.previous(animator)` the one of the last drawn frame, which the
   velocity pass uses for temporal antialiasing however many ticks ran between two frames. Entities are laid out
@@ -2705,16 +2705,16 @@ socket. Scalar and SIMD results agree within 1e-6 for poses and 1e-5 for palette
 
 ### Clips from other files
 
-A character does not have to carry its clips. `Animator.libraries` lists `.glb` files whose clips play on the
+A character does not have to carry its clips. `Animator3D.libraries` lists `.glb` files whose clips play on the
 entity's model when it has the same skeleton, and the animation graph of the entity binds its clip nodes through the
-same list (`src/r3d/clip_library.zig`).
+same list (`src/render3d/clip_library.zig`).
 
 ```zig
-world.add(hero, r3d.Animator{ .libraries = &.{"anim/ual.glb"}, .clip = "Walk_Loop" });
-world.get(r3d.Animator, hero).?.play("Jump_Start", 0.1);
+world.add(hero, render3d.Animator3D{ .libraries = &.{"anim/ual.glb"}, .clip = "Walk_Loop" });
+world.get(render3d.Animator3D, hero).?.play("Jump_Start", 0.1);
 ```
 
-In a scene file: `.Animator = .{ .libraries = .{ "character_clips.glb" }, .clip = "Idle_Loop" }`.
+In a scene file: `.Animator3D = .{ .libraries = .{ "character_clips.glb" }, .clip = "Idle_Loop" }`.
 
 - A library is a glTF file with animations. Its channels bind to the skeleton of the model by the name of the node,
   so the order of the joints or of the nodes in either file does not matter, and a library may keep a mesh, a skin and
@@ -2751,10 +2751,10 @@ In a scene file: `.Animator = .{ .libraries = .{ "character_clips.glb" }, .clip 
 
 A clip made for one humanoid rig plays on another with different joint names, proportions and rest pose. The engine
 bakes the clip for the target skeleton once, when the library loads, so playback, animation level of detail, IK and
-joint attachments see an ordinary clip (`src/anim/humanoid.zig`, `src/anim/retarget.zig`, `src/r3d/retarget.zig`).
+joint attachments see an ordinary clip (`src/anim/humanoid.zig`, `src/anim/retarget.zig`, `src/render3d/retarget.zig`).
 
 ```zig
-world.add(human, r3d.Animator{ .libraries = &.{"character_clips.glb"}, .clip = "Walk_Loop" });
+world.add(human, render3d.Animator3D{ .libraries = &.{"character_clips.glb"}, .clip = "Walk_Loop" });
 ```
 
 No new field: a library whose joint names fit fewer than half of the joints it animates is retargeted, and the
@@ -2795,15 +2795,15 @@ before, and the message says which roles are missing.
   displacement from its rest position times the ratio of the hips heights above the feet, or `hips_scale`. Roles in
   `keep_translation` carry their local displacement the same way. Every other translation and every scale track is
   dropped.
-- Unmapped target joints keep their rest pose. Unmapped source joints are ignored. The Inspector of an `Animator` lists
+- Unmapped target joints keep their rest pose. Unmapped source joints are ignored. The Inspector of an `Animator3D` lists
   the library that was retargeted, the scheme of each rig, the roles one rig lacks, and each entry of a `.bonemap` that
   names no joint, names a joint twice, sits on the other side of the model, or breaks a limb chain.
 - The bake runs again when the library, the model or either `.bonemap` changes while `gfx.hot_reload` is on. A clip
   is baked once per library, skeleton and `.bonemap`, and shared by every entity of that skeleton.
-- An editor reads and writes the same data: `r3d.retarget.mappingOf(arena, model)` gives the joints, the map in
-  use, the guess and the issues, `humanoid.Role.all` lists the roles, and `r3d.retarget.save(path, file)` writes the file.
+- An editor reads and writes the same data: `render3d.retarget.mappingOf(arena, model)` gives the joints, the map in
+  use, the guess and the issues, `humanoid.Role.all` lists the roles, and `render3d.retarget.save(path, file)` writes the file.
   The Bone Map panel of the engine editor edits the file ([Editor](#editor)). Its preview uses
-  `r3d.clip_library.preview`, which retargets one clip with maps given as values and touches no clip a game plays.
+  `render3d.clip_library.preview`, which retargets one clip with maps given as values and touches no clip a game plays.
 - Retargeting at runtime is not done. A baked clip costs nothing per tick, shares poses between entities and works with
   every consumer of a clip. Runtime retargeting would add a per-entity pass for no case this engine has.
 - Limits. Both rigs must use +y up and +z forward. The rest alignment uses the direction between joints, so a rig whose
@@ -2814,16 +2814,16 @@ character (163 joints, A-pose, `human.bonemap` is its explicit map).
 
 ### Joint attachments
 
-`r3d.JointAttachment` makes an entity follow a joint of a skinned model: a sword in a hand, a hat on a head, a light on
+`render3d.JointAttachment` makes an entity follow a joint of a skinned model: a sword in a hand, a hat on a head, a light on
 a lantern.
 
 ```zig
-world.add(sword, r3d.JointAttachment{
-    .target = hero,                                   // the entity with the skinned MeshRenderer
+world.add(sword, render3d.JointAttachment{
+    .target = hero,                                   // the entity with the skinned Mesh3D
     .joint = "ArmRLo",                                // the joint's glTF node name
     .offset = .{ .pos = .{ .y = 0.3 } },              // placement relative to the joint
 });
-const hand = r3d.attach.jointWorldLogic(&world, hero, "ArmRLo");   // gameplay: where the logic puts the joint
+const hand = render3d.attach.jointWorldLogic(&world, hero, "ArmRLo");   // gameplay: where the logic puts the joint
 ```
 
 - The entity's world transform is the target's world transform, times the joint's matrix (position and rotation; the
@@ -2832,12 +2832,12 @@ const hand = r3d.attach.jointWorldLogic(&world, hero, "ArmRLo");   // gameplay: 
   collider under the sword moves with it.
 - The scene file saves the joint's name (`.JointAttachment = .{ .target = 1, .joint = "ArmRLo" }`), never an index.
   The joint is resolved when the target's model is loaded and again when the model, its file or the name changes. A name
-  the model lacks prints `r3d: JointAttachment: 'hero.glb' has no joint 'Elbow'` once, leaves the entity at the target's
+  the model lacks prints `render3d: JointAttachment: 'hero.glb' has no joint 'Elbow'` once, leaves the entity at the target's
   origin (with the offset) and shows in the Inspector under the component; nothing crashes.
 - It follows the pose the skin is drawn with: the palette of the frame, with IK applied. Rate LOD interpolation, a held pose under a
   budget, a shared pose and the catch-up of a mesh that was hidden are all in it, so the entity is never a frame
   behind the skin. A target that is skipped as hidden keeps its last joint and moves with its entity; a frame that shows
-  the target again evaluates its pose first, and the attachment is where the skin is in that frame. An `Animator` with
+  the target again evaluates its pose first, and the attachment is where the skin is in that frame. An `Animator3D` with
   `lod_pin` is never hidden or slowed.
 - Order. The tick's pose is written by `animateSystem` (`.update`). The attachment is placed after every
   `transform.propagate3D` (a hook at its end, so the physics pipeline's two propagations are covered), from the tick's
@@ -2845,12 +2845,12 @@ const hand = r3d.attach.jointWorldLogic(&world, hero, "ArmRLo");   // gameplay: 
   (`render.beginFrame`, and `render.prepareView` for an editor view) places it again before anything is extracted, from the
   target's world transform at the frame's `alpha` and the palette the draw uses, and sets `PrevTransform3D` to the same
   value so it is not interpolated a second time. The frame's values are taken back at the start of the next tick
-  (`.pre_update`), so a render never changes what the simulation reads. Register `r3d.install` after the systems that move
+  (`.pre_update`), so a render never changes what the simulation reads. Register `render3d.install` after the systems that move
   the target, as always.
 - The Inspector lists the target's joints in a searchable combo (a name that is not in the list can be typed too) and the
   Scene view draws the joint, its axes and a line to the entity while the attachment is selected.
-- Gameplay that needs a joint where the logic puts it (a hit box, a muzzle) reads `r3d.attach.jointWorldLogic(world, target,
-  name)`, or `r3d.anim.jointWorldLogic(animator, model, index)` / `r3d.anim_graph.jointWorldLogic(graph, model, index)` for
+- Gameplay that needs a joint where the logic puts it (a hit box, a muzzle) reads `render3d.attach.jointWorldLogic(world, target,
+  name)`, or `render3d.anim.jointWorldLogic(animator, model, index)` / `render3d.anim_graph.jointWorldLogic(graph, model, index)` for
   a model-space matrix. They evaluate the animator's or the graph's logic state, which `step` advances every tick, with no
   level of detail, budget, sharing or hiding in between, and read nothing a worker count can change, so 0 and N workers give
   the same bytes. Like every pose they are deterministic on one machine and one binary and are not bit-identical across
@@ -2869,8 +2869,8 @@ A glTF mesh with morph targets (blend shapes) draws with the weights of its enti
 file's default weights when the entity has none:
 
 ```zig
-world.add(face, r3d.MorphWeights{});                                       // every target off
-world.get(r3d.MorphWeights, face).?.weights[2] = 0.5;                       // target 2 half on
+world.add(face, render3d.MorphWeights{});                                       // every target off
+world.get(render3d.MorphWeights, face).?.weights[2] = 0.5;                       // target 2 half on
 try anim.tween(&cmd, face, "MorphWeights.weights.2", 1.0, 0.3, .{});        // or a tween or a timeline track
 ```
 
@@ -2891,13 +2891,13 @@ try anim.tween(&cmd, face, "MorphWeights.weights.2", 1.0, 0.3, .{});        // o
   its own motion in the velocity target like any other movement.
 - `MorphWeights.weights` holds 64 weights; a target after the 64th is blended at weight 0. The inspector shows the
   component and a tween or a `.timeline` track addresses an element as `MorphWeights.weights.3`.
-- The `weights` channel of a glTF clip (step, linear or cubic spline keys) plays through the `Animator`. The baked clip of
+- The `weights` channel of a glTF clip (step, linear or cubic spline keys) plays through the `Animator3D`. The baked clip of
   the animation runtime holds joint transforms in groups of four joints, which a list of weights does not fit, so a clip
-  keeps its weights keys as they are (`Clip.morph`) and `Animator` samples them. While such a clip plays it writes the
+  keeps its weights keys as they are (`Clip.morph`) and `Animator3D` samples them. While such a clip plays it writes the
   targets it animates and no others, so a tween or the game can drive the rest. Crossfading into it starts from what the
   weights were (or from the weights of the clip it fades from, when that one animates them), and a clip without a weights
   channel leaves the weights as they are. The animation graph evaluates poses only and does not drive weights. The
-  `Animator` of a model without joints runs only when the model has such a clip.
+  `Animator3D` of a model without joints runs only when the model has such a clip.
 - Not covered: a mesh with morph targets has no levels of detail and is never an occluder, and SDFGI bakes its shape at
   rest.
 - `--morph-check` (build step `test-hero3d-morph`) shows models with
@@ -2911,7 +2911,7 @@ try anim.tween(&cmd, face, "MorphWeights.weights.2", 1.0, 0.3, .{});        // o
 
 An `AnimGraph` component runs an `.animgraph` file on a skinned model: parameters, hierarchical state machines, 1D
 and 2D blend spaces, layers with bone masks, additive layers, clip events and sync groups. The entity also has an
-`Animator` (empty, it holds the palette slot) and a `MeshRenderer`. `AnimGraph` is a built-in component; a scene keeps its parameters and state and never the graph.
+`Animator3D` (empty, it holds the palette slot) and a `Mesh3D`. `AnimGraph` is a built-in component; a scene keeps its parameters and state and never the graph.
 
 ```zig
 const c = try world.resource(anim.Anim).?.loadGraph("anim/hero.animgraph");
@@ -2972,25 +2972,25 @@ that installs with `anim.install(&world, .{ .registry = &reg, .source = source, 
 
 A crowd costs the pose, not the logic. Every animated entity steps its logic every tick (clip times, graph
 parameters, state machines, events, root motion, the state hash of `AnimGraph`). Only the pose (sampling,
-blending, the palette) is cut, by four switches in the world's `r3d.anim_lod.Settings`. Update rate, shared poses and
-skipping hidden entities are on by default; the budget is off. With all four off (`r3d.anim_lod.off`) the animation
+blending, the palette) is cut, by four switches in the world's `render3d.anim_lod.Settings`. Update rate, shared poses and
+skipping hidden entities are on by default; the budget is off. With all four off (`render3d.anim_lod.off`) the animation
 system evaluates every animator in full every tick. The graph and autopilot hashes
 are the same either way, because the logic does not depend on the pose.
 
 ```zig
-r3d.anim_lod.of(&world).* = .{ .budget = 400 };       // the defaults and a cap of 400 evaluations a tick
-r3d.anim_lod.of(&world).* = r3d.anim_lod.off;         // full evaluation
-// r3d.anim_lod.defaults is what a world starts with, for a game that sets it before the world runs
-world.get(r3d.Animator, player).?.lod_pin = true;   // always full rate, never deferred or skipped
-world.get(r3d.Animator, boss).?.lod_bias = 2;        // keeps its full rate twice as long as the others
+render3d.anim_lod.of(&world).* = .{ .budget = 400 };       // the defaults and a cap of 400 evaluations a tick
+render3d.anim_lod.of(&world).* = render3d.anim_lod.off;         // full evaluation
+// render3d.anim_lod.defaults is what a world starts with, for a game that sets it before the world runs
+world.get(render3d.Animator3D, player).?.lod_pin = true;   // always full rate, never deferred or skipped
+world.get(render3d.Animator3D, boss).?.lod_bias = 2;        // keeps its full rate twice as long as the others
 ```
 
-| Setting (`r3d.anim_lod.of(&world)`) | Default | Meaning |
+| Setting (`render3d.anim_lod.of(&world)`) | Default | Meaning |
 | --- | --- | --- |
 | `rate_lod` | true | Evaluate small entities every 2nd, 4th or 8th tick. |
 | `half_below`, `quarter_below`, `eighth_below` | 0.30, 0.12, 0.05 | Size on the screen (share of the screen height) below which the rate is 2, 4, 8. |
 | `hysteresis` | 0.15 | A rate changes only once the size is this far past its threshold. |
-| `bias` | 1 | Multiplies every size; `Animator.lod_bias` multiplies one. |
+| `bias` | 1 | Multiplies every size; `Animator3D.lod_bias` multiplies one. |
 | `interpolate` | true | Between evaluations the palette moves on from the old pose to the new one; false holds the new pose. |
 | `base_rate` | 4 | From this rate on, a graph evaluation leaves out its layers and IK is skipped. |
 | `catch_up` | 3 | After a switch to a finer rate the shown pose closes its gap over at least gap / `catch_up` ticks. |
@@ -2999,8 +2999,8 @@ world.get(r3d.Animator, boss).?.lod_bias = 2;        // keeps its full rate twic
 | `share_poses` | true | Entities in the same state of the same model make one evaluation. |
 | `skip_hidden` | true | Entities that no draw list of the last frame held are not evaluated. |
 
-The settings are a resource of the world, so an editor's world and a game's can differ. `Animator.lod_bias` and
-`Animator.lod_pin` are saved with the scene and show in the Inspector with the rest of the `Animator`; an editor
+The settings are a resource of the world, so an editor's world and a game's can differ. `Animator3D.lod_bias` and
+`Animator3D.lod_pin` are saved with the scene and show in the Inspector with the rest of the `Animator3D`; an editor
 test pins that. Nothing else of the feature is saved. Turning every switch off at run time frees the pose cache,
 clears the state of the animators and evaluates in full from the next tick.
 The pose cache of an entity is freed when it despawns or changes model.
@@ -3020,7 +3020,7 @@ The pose cache of an entity is freed when it despawns or changes model.
   the rule. The decisions use the tick history, the entity index and the positions of the camera and the entity, never
   wall time, thread order or the worker count.
 - Shared poses. An evaluation is a function of the model, the detail and, for a graph, its parameters, machines and
-  clip phases (`graph.samePose`), or, for a plain `Animator`, its clips, their times, the crossfade and the root lock, and the steps of its `IkRig` when it has any (see Inverse kinematics).
+  clip phases (`graph.samePose`), or, for a plain `Animator3D`, its clips, their times, the crossfade and the root lock, and the steps of its `IkRig` when it has any (see Inverse kinematics).
   Entities whose values match bit for bit make one evaluation and the others copy its rows, so the palettes equal
   what each would have made. A 64 bit hash only picks the candidate; the match is decided on the full values, and an
   entity whose values differ from its candidate's makes its own evaluation. The first entity in query order is the
@@ -3041,30 +3041,30 @@ The pose cache of an entity is freed when it despawns or changes model.
   the padded bind box. `skip_hidden` is the only switch that needs it: the others never skip a draw. The
   check poses a graph with an additive layer, blends and a jump, and a crossfading animator, and holds every skinned
   vertex inside the box. A pose source can leave any box.
-- Levels of detail. A skinned model takes the generated mesh levels (`r3d.lod`) like a static one: a level is another
+- Levels of detail. A skinned model takes the generated mesh levels (`render3d.lod`) like a static one: a level is another
   range of the same index buffer, so the second vertex stream and the palette are the same for every level. The
   `MSFT_lod` nodes of a file are still read for static meshes only.
 
-`r3d.anim_lod.stats` has the counts of the last tick: `animated`, `evaluated`, `shared`, `deferred`, `forced`,
+`render3d.anim_lod.stats` has the counts of the last tick: `animated`, `evaluated`, `shared`, `deferred`, `forced`,
 `hidden`, `base_only` and `caught_up`. `hero3d` takes `--anim-lod-off` (every switch off), `--no-anim-rate`,
 `--no-anim-share`, `--no-anim-skip-hidden`, `--anim-lod-hold` and `--anim-budget=<n>`.
 
 ### Inverse kinematics and constraints
 
-An `r3d.IkRig` runs constraints on the pose of an `Animator` (with or without an
+An `render3d.IkRig` runs constraints on the pose of an `Animator3D` (with or without an
 `AnimGraph`) after the clip or the graph
 made it and before the bone palette is built. The skin, the motion vectors and
 every `JointAttachment` see the result.
 
 ```zig
-world.add(hero, r3d.IkRig{ .hips = "pelvis", .constraints = &.{
+world.add(hero, render3d.IkRig{ .hips = "pelvis", .constraints = &.{
     .{ .kind = .foot, .root = "thigh_l", .mid = "calf_l", .tip = "foot_l" },
     .{ .kind = .foot, .root = "thigh_r", .mid = "calf_r", .tip = "foot_r" },
     .{ .kind = .look_at, .joints = &.{ "spine_03", "neck_01", "Head" }, .target = camera, .max_angle_deg = 70, .smooth = 0.15 },
     .{ .kind = .two_bone, .root = "upperarm_r", .mid = "lowerarm_r", .tip = "hand_r", .target = rail, .target_pos = .{ .y = 0.1 }, .match_rotation = true },
 } });
-r3d.ik.install(&world, ground_mask);          // the physics layers the foot rays hit; all layers without the call
-world.get(r3d.IkRig, hero).?.weight = 0.5;    // the whole rig; each constraint has its own `weight` too
+render3d.ik.install(&world, ground_mask);          // the physics layers the foot rays hit; all layers without the call
+world.get(render3d.IkRig, hero).?.weight = 0.5;    // the whole rig; each constraint has its own `weight` too
 ```
 
 One component holds a list of constraints (at most 8 run) instead of one
@@ -3090,7 +3090,7 @@ scene reflection gives the Inspector its fields; the fields a kind does not use 
   the model loads and again when a name or the model
   changes. A name the model lacks, or joints that are not parent and child in
   order, show in the Inspector and disable that
-  constraint. The Inspector also says when the entity has no `Animator` or foot
+  constraint. The Inspector also says when the entity has no `Animator3D` or foot
   placement has no physics world.
 - Solvers (`src/anim/ik.zig`). Two-bone IK is closed form: the law of cosines
   for the mid joint and a shortest arc for each bone, so
@@ -3103,7 +3103,7 @@ scene reflection gives the Inspector its fields; the fields a kind does not use 
   without IK. In between, each joint rotation is a
   slerp from the animation's to the solved one, so ramping a weight moves joints
   smoothly.
-- Where it runs. `animateSystem` calls `r3d.ik.gather` first, in one serial pass
+- Where it runs. `animateSystem` calls `render3d.ik.gather` first, in one serial pass
   in query order: it resolves names, reads
   target entities, casts the foot rays, smooths and writes the plan
   (`IkRig.rt.plan`, steps in model space) of every rig. The
@@ -3127,7 +3127,7 @@ scene reflection gives the Inspector its fields; the fields a kind does not use 
   or graph without IK. It is what gameplay reads, the same
   for 0 and N workers and every level of detail, and IK depends on the physics
   world and the tick history. A game that needs the
-  displayed joint reads the palette (`r3d.anim.palettes.current`) or attaches an
+  displayed joint reads the palette (`render3d.anim.palettes.current`) or attaches an
   entity to it.
 - In the editor the Scene view draws the rig of the selected entity with
   debug lines, on top of the meshes. Each constraint gets its chain where the
@@ -3137,17 +3137,17 @@ scene reflection gives the Inspector its fields; the fields a kind does not use 
   ray hits a cross and an arrow along the normal. A constraint with weight 0 is
   drawn dim. In edit mode the targets are where they are now. While the game
   runs they are the smoothed ones the solver uses. A foot ray hits only in a
-  world with physics. `r3d.ik.probe(world, entity, index, smoothed)` returns
+  world with physics. `render3d.ik.probe(world, entity, index, smoothed)` returns
   the same points in world space and writes nothing. A build without the editor
   or without debug drawing draws none of it.
-- Not covered: IK on a model with no `Animator`, spring bones, retargeting, and
+- Not covered: IK on a model with no `Animator3D`, spring bones, retargeting, and
   a pole for `look_at`. Foot placement assumes the entity's
   origin is on the floor the animation was authored for, as a character
   controller has it, and has no foot lock: a planted foot
   follows the animation's own motion.
 - `zig build test-ik` runs the solver tests on a synthetic skeleton
   (`src/anim/ik_tests.zig`) and the tests of constraints on the
-  character of `examples/anim3d` with physics ground (`src/r3d/ik_test.zig`):
+  character of `examples/anim3d` with physics ground (`src/render3d/ik_test.zig`):
   reaching, full extension, the pole, joint limits, weights,
   ramps, a slope walked up by 0 and 4 workers, a ledge, shared poses, far
   entities and hidden ones.
@@ -3234,15 +3234,15 @@ crowd behind an occluding wall is not evaluated and shows the pose it would have
 
 A model can carry coarser versions of its meshes. The renderer draws the coarsest one whose error, projected on the
 screen, stays under a threshold, so a far prop costs a fraction of the triangles. Level of detail is off until
-`r3d.lod.settings.enabled` is set: with it off no level is made and every mesh draws level 0.
+`render3d.lod.settings.enabled` is set: with it off no level is made and every mesh draws level 0.
 Set it before the first model loads (a model that loaded without it keeps level 0
 only).
 
 ```zig
-r3d.lod.settings.enabled = true;     // before the models load
-r3d.lod.settings.threshold_px = 1;   // the default
+render3d.lod.settings.enabled = true;     // before the models load
+render3d.lod.settings.threshold_px = 1;   // the default
 // per object: 2 holds a mesh to half the error, 0.5 allows twice as much
-.MeshRenderer = .{ .mesh = "props/rock.glb", .lod_bias = 0.5 },
+.Mesh3D = .{ .mesh = "props/rock.glb", .lod_bias = 0.5 },
 ```
 
 Where the levels come from, in this order:
@@ -3262,7 +3262,7 @@ Each level has an error: the largest distance its surface strays from the full m
 projects it on the screen with the object's scale, its distance and the camera's field of view (or ortho size) and
 the framebuffer height. A level is used while the error is within `threshold_px` / (`bias` x `lod_bias`) pixels.
 
-| Setting (`r3d.lod.settings`) | Default | Meaning |
+| Setting (`render3d.lod.settings`) | Default | Meaning |
 | --- | --- | --- |
 | `enabled` | false | Make levels at import and pick them when drawing. |
 | `threshold_px` | 1 | Screen error a level may have, in pixels. |
@@ -3273,19 +3273,19 @@ the framebuffer height. A level is used while the error is within `threshold_px`
 | `ratio` | 0.5 | Import: the share of indices a level keeps of the one before. |
 | `max_error` | 0.05 | Import: error limit of a level, as a fraction of the primitive's size. |
 
-`MeshRenderer.lod_bias` (default 1) is the per-object multiplier. `Asset.finest_lod` (default 0) is a floor on
+`Mesh3D.lod_bias` (default 1) is the per-object multiplier. `Asset.finest_lod` (default 0) is a floor on
 the level of one model: a streamer that has loaded only the coarse data of a model raises it, and sets it back
 when the rest arrives.
 
 How a switch stays out of sight: the camera's level and the shadow's each carry hysteresis from frame to frame
-(`MeshRenderer.rt.lod`), so a camera resting at a threshold does not flip a mesh between two levels. The threshold
+(`Mesh3D.rt.lod`), so a camera resting at a threshold does not flip a mesh between two levels. The threshold
 sets how big a switch can be (a level's error is at most that many pixels). There is no crossfade between
 levels: a switch changes silhouette and shading by under a pixel at the default threshold, which the frame series
 below measures. The levels of one mesh draw as one batch per level; the depth prepass, the velocity pass and the
 shadow maps use the same level of an item as the colour pass, so they agree. SDFGI bakes level 0.
 
 Counters: `Stats.triangles` and `Stats.shadow_triangles` (submitted to the camera's and the shadow maps' lists, after
-level of detail); the profiler has `r3d.triangles` and `r3d.shadow_triangles` in hero3d.
+level of detail); the profiler has `render3d.triangles` and `render3d.shadow_triangles` in hero3d.
 `hero3d --lod` turns it on (`--lod-bias=<f>`, `--lod-threshold=<px>`, `--lod-shadow-scale=<f>`) and prints the
 counts; with `--distance-field=<n>` it runs on the field of props. `--lod-check` (build step `test-hero3d-lod`)
 backs a camera away from a prop through all its levels and compares every 16 x 16 block of a frame series with the
@@ -3298,10 +3298,10 @@ frames where a level changes, and a camera swaying over a threshold may change t
 A mesh that the meshes in front of it hide completely is left out of the draw lists. It is off by default.
 
 ```zig
-r3d.settings.occlusion_culling = true;
+render3d.settings.occlusion_culling = true;
 ```
 
-| Setting (`r3d.settings`) | Default | Meaning |
+| Setting (`render3d.settings`) | Default | Meaning |
 | --- | --- | --- |
 | `occlusion_culling` | `false` | Turns it on. |
 | `occlusion_width` | 256 | Texels across the depth buffer; the height follows the aspect. Fewer is faster and culls less. |
@@ -3338,8 +3338,8 @@ every prop); with `--no-shadows`, from 14.1 to 8.4 ms and the GPU from 14.4 to 5
 instanced draw already, so the draw calls fall by a handful while the instances fall from 1380 to 20.
 
 Counters: `Stats.occlusion_culled` (meshes it kept out of the view), `Stats.occluders` and
-`Stats.occluder_triangles`; the profiler has `r3d.occlusion` (the zone), `r3d.occlusion_culled` and
-`r3d.occluder_triangles`. `Stats.visible` and the draw counts are after it.
+`Stats.occluder_triangles`; the profiler has `render3d.occlusion` (the zone), `render3d.occlusion_culled` and
+`render3d.occluder_triangles`. `Stats.visible` and the draw counts are after it.
 
 `hero3d --occlusion-wall=<n> --occlusion-culling` puts a wall in front of an n x n field of props to time it, with
 `--occlusion-width=<texels>` and `--occlusion-triangles=<n>`. `--occlusion-check` (build step
@@ -3367,7 +3367,7 @@ written, and the inspector shows and saves what is stored.
   it uploads it, with `Color.toLinear()` (the sRGB transfer function on each channel, alpha unchanged;
   a channel above 1 follows the same curve). `Color.fromLinear(r, g, b)` goes the other way, for a colour
   whose linear value is known. The tonemap converts the lit image back to sRGB for the window.
-- What 3D converts: the `color` of `DirectionalLight`, `PointLight` and `SpotLight`; the `Environment`
+- What 3D converts: the `color` of `DirectionalLight3D`, `PointLight3D` and `SpotLight3D`; the `Environment`
   colours `zenith`, `horizon`, `ground`, `ambient_color`, `fog_color`, `volumetric_fog_albedo` and
   `volumetric_fog_emission`; and the `albedo` and `emission` of a `FogVolume`. Everything after the upload
   (the sky bake, the spherical harmonics, the fog, the clusters) is linear.
@@ -3401,7 +3401,7 @@ meshes get a fixed sky and ground ambient light.
 | `energy` | Multiplies the sky seen directly, its ambient light and its reflections |
 | `zenith`, `horizon`, `ground`, `curve` | Procedural sky: three sRGB colours (see "Colours") blended along `curve` |
 | `ground_follow_horizon`, `ground_horizon`, `ground_curve` | The ground half of the gradient: `ground_horizon` (sRGB) is the ground's colour at the horizon, used once `ground_follow_horizon` is off (it is on, so the ground meets the horizon in `horizon`); `ground_curve` shapes the ground like `curve` shapes the sky, 0 (the default) uses `curve` |
-| `sun_size_deg`, `sun_energy` | The sun's disc, placed and coloured by the scene's first `DirectionalLight`. Size 0 draws none. `sun_energy` (0.2) is the disc's mean radiance as a share of the light's colour times intensity; the disc is darker towards its limb (linear law, 0.6) and fades over the outer third of its radius. At the default exposure and tonemap the disc is a bright gradient, not a white block: a value near 10 puts all of it past the tonemap's shoulder |
+| `sun_size_deg`, `sun_energy` | The sun's disc, placed and coloured by the scene's first `DirectionalLight3D`. Size 0 draws none. `sun_energy` (0.2) is the disc's mean radiance as a share of the light's colour times intensity; the disc is darker towards its limb (linear law, 0.6) and fades over the outer third of its radius. At the default exposure and tonemap the disc is a bright gradient, not a white block: a value near 10 puts all of it past the tonemap's shoulder |
 | `panorama`, `rotation_deg` | An equirectangular `.hdr` (Radiance RGBE), `.png` or `.jpg` from the asset folder, turned about +Y |
 | `ambient` | `sky` (9 spherical harmonics coefficients of the sky), `color` (`ambient_color`) or `off`; `ambient_energy` scales it |
 | `reflections`, `reflection_energy` | Specular light from the prefiltered sky, with the split-sum BRDF table; the material's metallic, roughness and occlusion apply |
@@ -3577,12 +3577,12 @@ distance fog.
 | `volumetric_fog_temporal_reprojection` | on | Blends each frame's grid with the last one's at the same place in the world |
 | `volumetric_fog_temporal_amount` | 0.9 | The share of the history that stays, 0 to 0.99 |
 
-`DirectionalLight`, `PointLight` and `SpotLight` have `volumetric_fog_energy` (1): the share of their
+`DirectionalLight3D`, `PointLight3D` and `SpotLight3D` have `volumetric_fog_energy` (1): the share of their
 light the fog scatters, 0 leaves a light out of the fog. A `FogVolume` entity adds local fog: `shape`
 (`box` or `ellipsoid`), `size` in metres times the entity's scale, `density` (negative takes fog
 away), `albedo`, `emission` and `edge_fade` (the share of the half extent over which the density
 falls to zero). Up to 32 volumes per frame. The editor draws a volume as its box or ellipses.
-`r3d.settings.volfog_grid` is the grid, 160 x 90 x 64 cells by default (`--volfog-grid=WxHxD` in hero3d).
+`render3d.settings.volfog_grid` is the grid, 160 x 90 x 64 cells by default (`--volfog-grid=WxHxD` in hero3d).
 
 **How it works.** The grid is aligned to the camera frustum: x and y across the screen, z along the
 view depth. It is stored in `rgba16f` images as a 2D atlas, the depth slices side by side (8 x 8
@@ -3605,7 +3605,7 @@ passes run each frame, in the `volumetric_fog` stage:
 
 The volume is engine owned, so the stage names no targets, only the shadow maps it reads (`reads`,
 at most one of each kind). Put it after `light_binning` and the shadow stages and before
-`opaque_pass`. A camera cut, `r3d.render.resetHistory()` (the call the temporal antialiasing and
+`opaque_pass`. A camera cut, `render3d.render.resetHistory()` (the call the temporal antialiasing and
 FSR2 take too), a change of the grid and a frame without the stage drop the history. Each view
 (the editor draws two) has its own volumes. An orthographic camera has no volumetric fog.
 
@@ -3707,7 +3707,7 @@ the bisection make up for partly. Reflections of what is not on the screen are t
 pattern fixed per pixel, so a still camera gives the same picture every frame (the check measures a
 frame to frame change of 0 without TAA). With TAA or FSR2 in the graph the offset changes every frame and
 their history averages it; the stage goes in front of them, so they take the reflections as part of the
-scene, and they drop their history at a camera cut or `r3d.render.resetHistory()` as they always do. Rays
+scene, and they drop their history at a camera cut or `render3d.render.resetHistory()` as they always do. Rays
 use the jittered projection the scene was drawn with, and `render_scale` below 1 shrinks the stage's
 images with the scene's.
 
@@ -3798,7 +3798,7 @@ occlude the harmonics in place. So the stage reads the lit scene as it was at th
 it once per frame), moved to where each surface is now. Consequences: the light a pixel
 gets from a surface that moves lags by a frame (a moving surface gives none, as its depth does not match), light that
 the pixel receives is in the next frame's source and bounces again, and the first frame after a camera cut or
-`r3d.render.resetHistory()` has the occlusion but no bounce, and the next has about half of it. When the stage appears (it is
+`render3d.render.resetHistory()` has the occlusion but no bounce, and the next has about half of it. When the stage appears (it is
 switched on or added to the graph) the light fades in over 8 frames
 instead of popping in: the first frame shows nothing, then each frame shows an eighth more of the occlusion and the
 bounce (a cut or a resize does not fade: the stage was showing). The bounce does not grow without
@@ -4003,7 +4003,7 @@ the stage, and a camera whose exposure is the default (`multiplier` 1, `auto` of
 - The state moves in stops (the log of the brightness): a change of 16 x moves the exposure by the same number of stops in
   every frame instead of by most of it in the first, so there is no jump at the start of a fall in brightness. A frame
   step is `dt`, the time of the frame, so the pace is the same at any frame rate.
-- A camera cut, `r3d.render.resetHistory()`, a resize, a view that jumps more than 5 m or turns more than 0.9 radians in a
+- A camera cut, `render3d.render.resetHistory()`, a resize, a view that jumps more than 5 m or turns more than 0.9 radians in a
   frame, and the stage coming back after it was off take the target at once: they start settled, with no fade.
 - The stage reads the image after TAA or FSR2, which keep their history in the unexposed image: a change of exposure never
   invalidates it, and FSR2 sees the same image with auto exposure on as off. FSR2 keeps its own exposure for its upscale.
@@ -4044,7 +4044,7 @@ metalness, and emission. There is nothing to add to the render graph: the lit pa
 ```zig
 _ = world.spawn(.{
     Transform3D{ .pos = Vec3.v(2, 0.1, 1) },
-    r3d.Decal{ .size = Vec3.v(2.6, 1, 2.6), .texture_albedo = "decals/oil.png", .texture_normal = "decals/oil_n.png" },
+    render3d.Decal{ .size = Vec3.v(2.6, 1, 2.6), .texture_albedo = "decals/oil.png", .texture_normal = "decals/oil_n.png" },
 });
 ```
 
@@ -4066,7 +4066,7 @@ upper face down to the lower face.
 | `normal_fade` | 0 | 0 projects on every surface; towards 1 only on surfaces that face the box's +y. At 0.5 a wall at a right angle to it gets nothing |
 | `upper_fade`, `lower_fade` | 0.3, 0.3 | The exponent of the fade towards the upper and lower face: `(1 - |y|)^exponent` with y in -1..1 over the box. 0 is a hard edge |
 | `distance_fade`, `distance_fade_begin`, `distance_fade_length` | off, 40 m, 10 m | From `begin` metres between the camera and the decal's centre, the decal fades out over `length` metres. Past that it is not drawn at all |
-| `cull_mask` | all 20 bits | The decal marks a mesh when the two share a bit of this and the mesh's `MeshRenderer.layers` (1 by default) |
+| `mask` | all 20 bits | The decal marks a mesh when the two share a bit of this and the mesh's `Mesh3D.layers` (1 by default) |
 
 The decal is a component like `FogVolume`: the editor draws its box as an orange wire, with an arrow along the projection,
 and the Inspector edits its fields (the textures with the asset picker). `Decal` is 3D only and is not compiled into a 2D game.
@@ -4090,7 +4090,7 @@ and the Inspector edits its fields (the textures with the asset picker). `Decal`
 - Textures. Every texture of every enabled decal (in view or not, so that the camera turning never rebuilds anything) is a
   layer of one RGBA8 `texture2DArray` with a full mip chain, made when the set changes. An array and not an atlas: Metal, Vulkan,
   OpenGL and Direct3D 11 all have them, a layer wraps, mips and filters in hardware, and a low mip cannot bleed into the next
-  picture of an atlas. The cost is that all layers have one size, `r3d.decal.layer_size` (512 by default, `setLayerSize`):
+  picture of an atlas. The cost is that all layers have one size, `render3d.decal.layer_size` (512 by default, `setLayerSize`):
   a picture is scaled to it, so a small one is stored larger than it is. 256 layers at most. Albedo and emission are decoded
   from sRGB in the shader, filtered in sRGB space as the mips of the model textures are.
 - The light texture and the cluster lists share images so that the lit shader still has 16 texture and sampler pairs, the
@@ -4121,10 +4121,10 @@ Models load when the camera comes near and unload when it leaves, on a worker
   entity first shows up, as they always did.
 
 ```zig
-r3d.streaming.settings = .{ .enabled = true, .memory_budget_mb = 512, .load_radius = 150, .unload_radius = 200 };
+render3d.streaming.settings = .{ .enabled = true, .memory_budget_mb = 512, .load_radius = 150, .unload_radius = 200 };
 ```
 
-Set it before the first update. The streamed things are the `MeshRenderer`s
+Set it before the first update. The streamed things are the `Mesh3D`s
   whose `mesh` is a file (not `builtin:`). A model path is one unit: its
   distance is the distance from the camera to the nearest entity that uses it,
   less that entity's bounding radius. `streaming.setFocus(pos)` streams around
@@ -4166,7 +4166,7 @@ Set it before the first update. The streamed things are the `MeshRenderer`s
   (sokol images are immutable), changes no pixel. Textures never shrink while
   the model stays; the whole model is freed at once. A texture upgrade uploads
   one image at most per update, up to 22 MB for a 2048 x 2048 image.
-- Distance culling: a `MeshRenderer` with a `visibility_range_end` that is out of the picture (and, when it
+- Distance culling: a `Mesh3D` with a `visibility_range_end` that is out of the picture (and, when it
   casts shadows, past its `shadow_distance`) does not count as near, so its model loads only when the camera
   is within `load_radius - far` of the range, and frees when the camera goes away. Meshes with no range are
   always near. Begin ranges are not used.
@@ -4179,7 +4179,7 @@ Set it before the first update. The streamed things are the `MeshRenderer`s
 - `streaming.stats` has what is loaded, the bytes, the largest bytes ever held,
   loads, unloads, upgrades, loads that did not fit, the main thread time of the
   last and of the longest update, and the longest a worker spent on a model. The
-  profiler has the zone `r3d.streaming` and the counters `stream.resident_mb`
+  profiler has the zone `render3d.streaming` and the counters `stream.resident_mb`
   and `stream.in_flight`.
 - hero3d: `--streaming` walks a road of 10 stations of props, 900 m long, that
   holds 520 MB of models, with a budget of 200 MB (`--streaming-budget=<mb>`);
@@ -4215,13 +4215,13 @@ the 4 x 4 pattern is blurred away), so it does not show in the light.
 
 ```zig
 .Environment = .{ .sdfgi_cascades = 4, .sdfgi_min_cell_size = 0.2, .sdfgi_bounce_feedback = 1 },
-.MeshRenderer = .{ .mesh = "room.glb", .gi_mode = .static },
+.Mesh3D = .{ .mesh = "room.glb", .gi_mode = .static },
 ```
 
 `gfx.addToGraph(.sdfgi)` puts the stage in, off (see "Quality settings"); `gfx.setStage(.sdfgi, true)` or the SDFGI
 checkbox of the Render Graph panel switches it on.
 
-`MeshRenderer.gi_mode`:
+`Mesh3D.gi_mode`:
 
 | Mode | Meaning |
 |---|---|
@@ -4342,8 +4342,8 @@ that moves a grid costs up to 26 ms (voxels, distance field and the rounds that 
 Memory at 4 cascades, 96 x 72 x 96 cells: 6 RGBA16F volumes of 5.5 MB per cascade (albedo, normal, emission, distance
 field, direct light, light) = 33 MB a cascade, 133 MB in all, the two jump flooding images 11 MB, the probe image 47 MB
 (radiance and irradiance tiles and the visibility of the cells), and the history of the probes: 24 slots of 9 texels per
-probe, 21.2 MB, with the two copies of what the probes showed, 1.8 MB: 214 MB in all (`r3d.render.sdfgiMemoryBytes()`).
-`sdfgi_cascades` and the cell count (`cells` in `r3d/sdfgi.zig`) set it.
+probe, 21.2 MB, with the two copies of what the probes showed, 1.8 MB: 214 MB in all (`render3d.render.sdfgiMemoryBytes()`).
+`sdfgi_cascades` and the cell count (`cells` in `render3d/sdfgi.zig`) set it.
 
 A graph that does not add the stage pays nothing; the stage off in the graph, or `Environment.sdfgi` off, runs none of
 its passes.
@@ -4370,7 +4370,7 @@ stage, or a scene without emitters, draws no particles. A 2D project has neither
 **The simulation.** Particle `i` of an emitter is born `i / amount` of the way through every `lifetime` (squeezed by
 `explosiveness`) and dies after its own life. Everything it does at birth is a hash of the seed, its index and its cycle, so
 the same scene gives the same particles in every run. A tick of the game does not touch the device: it records the emitter's
-clock and place (`r3d.particles.advance`), and the next frame replays those steps in the compute shader, so a run depends on
+clock and place (`render3d.particles.advance`), and the next frame replays those steps in the compute shader, so a run depends on
 the ticks and not on the frame rate. A frame between two ticks draws the particles moved back along their velocity from the
 newest state. A particle born between two ticks starts where the emitter was at that moment, so a moving emitter leaves an
 even trail. The state is three RGBA32F images (position and age, velocity and cycle, life and three random numbers), 48 bytes
@@ -4382,14 +4382,14 @@ with a flat emission shape and draws the three textures itself.
 
 | Field | Default | |
 |---|---|---|
-| `emitting` | true | A change from false to true starts the emitter again (`r3d.particles.restart(entity)` too) |
+| `emitting` | true | A change from false to true starts the emitter again (`render3d.particles.restart(entity)` too) |
 | `amount`, `lifetime` | 8, 1 s | |
 | `one_shot` | off | One cycle, then nothing |
 | `preprocess` | 0 | Seconds simulated before the first frame, at 60 steps a second, up to 10 |
 | `speed_scale` | 1 | The emitter's clock, 0 pauses |
 | `explosiveness`, `randomness`, `lifetime_randomness` | 0 | 1 makes every birth at once; scatter of the birth times; shorter lives |
 | `local_coords` | off | The particles move with the emitter; colliders do not apply |
-| `seed` | 0 | Mixed with the entity's index and `r3d.particles.global_seed` |
+| `seed` | 0 | Mixed with the entity's index and `render3d.particles.global_seed` |
 | `visible` | true | False hides the particles; they go on being simulated |
 | `blend` | alpha | `additive` for fire and sparks |
 | `billboard` | camera | `y_axis`, or `stretched` along the velocity (`stretch` per m/s) |
@@ -4869,32 +4869,32 @@ it uses `enginex.math.det` (see "Deterministic math").
 
 ## Navigation
 
-`enginex.nav` gives 3D games paths over a baked navigation mesh. It is built on
+`enginex.nav3d` gives 3D games paths over a baked navigation mesh. It is built on
 Recast and Detour (zlib; recastnavigation commit 9f4ce64, pinned in `build.zig.zon`
 and built unmodified by `build_recast.zig`). 3D and `both` projects fetch and build
-it; a 2D project never does, and `enginex.nav` is a compile error there.
+it; a 2D project never does, and `enginex.nav3d` is a compile error there.
 
 What a game does:
 
-1. Put a `NavMesh` component on an entity of the scene. It holds the agent the mesh
+1. Put a `NavMesh3D` component on an entity of the scene. It holds the agent the mesh
    is made for (`agent_radius`, `agent_height`, `max_slope_deg`, `max_climb`,
    `cell_size`, `cell_height`) and `asset`, the name of the baked file in the asset
    folder. The editor's file picker lists the `.navmesh` files there.
 2. Bake the level once, offline: load the scene, run one `update` (so `ModelCollider`s
-   become colliders), call `nav.bakeWorld(&world, Layer, gpa, null)` and write the
-   result with `nav.save(path, result.blob)`. The bake reads every static `Body3D`
+   become colliders), call `nav3d.bakeWorld(&world, Layer, gpa, null)` and write the
+   result with `nav3d.save(path, result.blob)`. The bake reads every static `Body3D`
    with a `Collider3D` that is not a trigger: box, sphere, capsule, cylinder, convex
    hull and mesh, so model colliders count. A hull adds its model's triangles,
-   hollows included. To choose the shapes yourself, fill a `nav.Geometry`
-   (`addBox`, `addCapsule`, `addMesh` and so on) and call `nav.bake`. Commit the
+   hollows included. To choose the shapes yourself, fill a `nav3d.Geometry`
+   (`addBox`, `addCapsule`, `addMesh` and so on) and call `nav3d.bake`. Commit the
    file: it is what ships. hero3d bakes with `zig build hero3d-nav-bake`. A game
-   that calls `nav.bakeFrom(&world, Layer)` after `nav.install` can bake with
-   `nav.bakeLevel(&world, gpa)`, which needs no layer type, and can bake from the
+   that calls `nav3d.bakeFrom(&world, Layer)` after `nav3d.install` can bake with
+   `nav3d.bakeLevel(&world, gpa)`, which needs no layer type, and can bake from the
    editor (below).
-3. Call `nav.install(&world)` before the systems that read agents. The first agent
-   update loads the file the `NavMesh` component names (`nav.load` and `nav.setBlob`
+3. Call `nav3d.install(&world)` before the systems that read agents. The first agent
+   update loads the file the `NavMesh3D` component names (`nav3d.load` and `nav3d.setBlob`
    load one by hand).
-4. Give an entity a `NavAgent` (speed, stopping distance) and call
+4. Give an entity a `NavAgent3D` (speed, stopping distance) and call
    `agent.setTarget(point)` or `agent.setTargetEntity(entity)`. Every tick, in
    `.update`, the nav system finds a new path when there is none, when the target
    moved more than `repath_distance` from where the last path ends, and every
@@ -4904,10 +4904,10 @@ What a game does:
    it can reach to a target no path leads to). The game turns the velocity into
    `Body3D.velocity`, or hands it to steering. `agent.stop()` clears the target.
 
-Direct queries, safe from jobs of the world's pool: `nav.findPath(&world, from, to, &path)`
+Direct queries, safe from jobs of the world's pool: `nav3d.findPath(&world, from, to, &path)`
 gives the corners (pulled straight, at most 32) and a status of `found`, `partial`
 (the path ends at the reachable point nearest to `to`) or `none` (a point has no mesh
-within 1 m across and 2 m up). `nav.nearestPoint` and `nav.raycast` (a walk along the
+within 1 m across and 2 m up). `nav3d.nearestPoint` and `nav3d.raycast` (a walk along the
 mesh until it meets a wall or a drop) are the others. The paths of all agents are found
 in parallel on the world's workers, one Detour query object per thread, and each
 result depends only on its own inputs, so any worker count gives the same paths.
@@ -4919,11 +4919,11 @@ has a header with a size and a checksum, so a truncated or damaged file is
 
 ### Baking and looking at the mesh in the editor
 
-The editor needs one call from the game: `nav.bakeFrom(&world, Layer)` after
-`nav.install`. It tells the module which collider type a bake of that world reads,
+The editor needs one call from the game: `nav3d.bakeFrom(&world, Layer)` after
+`nav3d.install`. It tells the module which collider type a bake of that world reads,
 so the editor never names the game's layer enum.
 
-- Bake navigation is a button under the `NavMesh` component in the Inspector and
+- Bake navigation is a button under the `NavMesh3D` component in the Inspector and
   an item of the Edit menu. It runs one zero-length update of the edited world, so
   colliders the game derives from models exist. It then collects the static
   colliders, bakes them with the component's settings and writes the file `asset`
@@ -4936,34 +4936,34 @@ so the editor never names the game's layer enum.
   loaded mesh, and "stale" in red when the static colliders or the bake settings
   changed since the bake.
 - The Nav mesh checkbox of the toolbar, also in the View menu, draws the outline
-  of every polygon in the Scene view. Selecting an entity with a `NavAgent` draws
+  of every polygon in the Scene view. Selecting an entity with a `NavAgent3D` draws
   its path with the next corner marked. In edit mode that is the path from the
   entity to `target_entity`, or to `target` when the scene sets one. An agent the
   game aims at run time has neither: the view draws no path for it and the
-  Inspector says so under the `NavAgent`. While the game runs the view draws the
+  Inspector says so under the `NavAgent3D`. While the game runs the view draws the
   path the agent follows. Both are `enginex.debug` shapes of the
   Scene view, so the Game view never shows them and a build without debug drawing
   has no overlay.
 
-The stale check compares two numbers. `nav.sourceHash(&world)` is a hash of what a
+The stale check compares two numbers. `nav3d.sourceHash(&world)` is a hash of what a
 bake would read now: the place, turn and shape of each static collider and the
 bake settings. It does not depend on the order of the entities. A `ModelCollider`
 counts by its model name, mode, place and scale, so the number is the same before
 and after the collider system built it, and new content in a model file of the
 same name does not change it. The other number is the stamp, a one-line text file
-beside the mesh (`level.navmesh.stamp`) that `nav.saveStamp` writes with the hash
-at bake time. `nav.load` reads it. The stamp is a file of its own so that the
+beside the mesh (`level.navmesh.stamp`) that `nav3d.saveStamp` writes with the hash
+at bake time. `nav3d.load` reads it. The stamp is a file of its own so that the
 mesh stays the same bytes whoever baked it; commit both. A mesh without a stamp
 loads and works, and the Inspector says that it cannot tell whether it is stale.
 
-The Inspector's note reads `nav.levelHash(&world)`, which keeps the hash until
-`nav.levelChanged(&world)`. The editor calls that after an edit, an undo, a redo
+The Inspector's note reads `nav3d.levelHash(&world)`, which keeps the hash until
+`nav3d.levelChanged(&world)`. The editor calls that after an edit, an undo, a redo
 or a rebuild of the scene, so the level is hashed once per change and not once
 per frame. While the game runs the note keeps the hash of the level as Play
 started it.
 
-A game can draw the same shapes itself: `nav.drawMesh(&world, e.debug.of(&world), .{})`
-and `nav.drawAgentPath(&world, draw, entity, false)`. `nav.loadedMesh(&world)` gives
+A game can draw the same shapes itself: `nav3d.drawMesh(&world, e.debug.of(&world), .{})`
+and `nav3d.drawAgentPath(&world, draw, entity, false)`. `nav3d.loadedMesh(&world)` gives
 the mesh, and `mesh.polygon(i)` the corners of polygon `i` below
 `mesh.polygonCount()`, at most six, in order around it.
 
@@ -4983,7 +4983,7 @@ corners, so a very winding route is walked in pieces. The position of an agent i
 
 `enginex.nav2d` gives top down 2D games paths around the static colliders of a level.
 It has no C++ and no 3D import, so it works in every profile. It has the API of the
-3D `nav` module: a target in, a desired velocity out.
+3D `nav3d` module: a target in, a desired velocity out.
 
 ```zig
 const nav2d = e.nav2d;
@@ -4993,7 +4993,7 @@ _ = world.spawn(.{ nav2d.NavMesh2D{ .agent_radius = 9 } });
 
 var agent: nav2d.NavAgent2D = .{ .speed = 110, .stopping_distance = 12 };
 agent.setTargetEntity(hero);        // or agent.setTarget(.{ .x = 400, .y = 200 })
-_ = world.spawn(.{ Transform2D{ .pos = start }, agent, steering.Agent{ .radius = 9 } });
+_ = world.spawn(.{ Transform2D{ .pos = start }, agent, steering.SteerAgent{ .radius = 9 } });
 ```
 
 - The mesh is a polygon mesh. Every static, non trigger `Body2D` collider (box, circle,
@@ -5014,12 +5014,12 @@ _ = world.spawn(.{ Transform2D{ .pos = start }, agent, steering.Agent{ .radius =
   header with a size and a checksum, so a damaged file is `error.BadBlob` and not a crash.
   `nav2d.rebake(&world)` bakes again at once. On a world that uses a baked file it also
   ends the use of the file: from then on the mesh follows the colliders.
-- `NavAgent2D` has the fields and calls of `nav.NavAgent`, in pixels: `speed`,
+- `NavAgent2D` has the fields and calls of `nav3d.NavAgent3D`, in pixels: `speed`,
   `stopping_distance`, `corner_reach`, `repath_distance`, `repath_ticks`, `setTarget`,
   `setTargetEntity`, `stop` and `path`. The system runs in `.update`, finds paths in
   parallel with one query object per worker thread, and writes `desired_velocity`,
   `next_corner` and `state` (`idle`, `moving`, `arrived` or `blocked`). An agent with a
-  `steering.Agent` hands the velocity to avoidance by itself. Without one, copy
+  `steering.SteerAgent` hands the velocity to avoidance by itself. Without one, copy
   `desired_velocity` to `Body2D.velocity`. The position is the `Transform2D` of the entity,
   so give agents no parent.
 - Direct queries, safe from jobs of the world's pool: `nav2d.findPath(&world, from, to, &path)`
@@ -5089,19 +5089,19 @@ navigation.
 
 ```zig
 const steering = e.steering;
-nav.install(&world);                 // 3D only, before steering
+nav3d.install(&world);                 // 3D only, before steering
 steering.install(&world, .{ .seed = 1, .debug_draw = false });
 
 const hero = world.spawn(.{ Transform2D{ .pos = .{ .x = 0, .y = 0 } }, Body2D{ .kind = .kinematic },
-    steering.Agent{ .radius = 12, .max_speed = 90 },
+    steering.SteerAgent{ .radius = 12, .max_speed = 90 },
     steering.SteerGoal{ .kind = .arrive, .point = .{ .x = 400, .y = 200 }, .slowing_radius = 80, .stopping_distance = 6 } });
 ```
 
 Every tick, in `.update`, the system does four things for all agents:
 
 1. It takes the preferred velocity. The first match wins: the `desired_velocity`
-of an active `NavAgent` (3D) or `NavAgent2D`, a
-   `SteerGoal` that is not `.idle`, else `Agent.desired`, which game code may
+of an active `NavAgent3D` (3D) or `NavAgent2D`, a
+   `SteerGoal` that is not `.idle`, else `SteerAgent.desired`, which game code may
    set every tick. The result is
    limited to `max_speed`.
 2. It copies position, velocity, radius, priority and layers of every agent into
@@ -5130,7 +5130,7 @@ point is on the ground plane: x and y in 2D, x and z in 3D.
 
 ### Avoidance
 
-Agents are discs. 3D agents live on the ground plane (x and z); `Agent.height`
+Agents are discs. 3D agents live on the ground plane (x and z); `SteerAgent.height`
 stops agents on other floors from
 seeing each other. Avoidance is optimal reciprocal collision avoidance (RVO2):
 each neighbour gives one half
@@ -5154,7 +5154,7 @@ a random number.
 
 Agents avoid each other, not walls. Steering knows no level geometry. The velocity it
 writes can push an agent into a wall, for example when a crowd squeezes through a door. Keep
-agents off walls with navigation paths (a `NavAgent` path stays on the mesh, which is
+agents off walls with navigation paths (a `NavAgent3D` path stays on the mesh, which is
 baked away from walls by the agent radius) or with physics bodies and colliders (the body
 stops at the wall, and the agent then avoids the others from where it stands). An agent
 without a body is moved by the transform alone and nothing stops it at a wall.

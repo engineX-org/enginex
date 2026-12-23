@@ -39,7 +39,7 @@
             .name = "sun",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot = .{ -0.866025, 0, 0, 0.5 } },
-                .DirectionalLight = .{ .color = "ffffff", .intensity = 2, .shadow_distance = 45 },
+                .DirectionalLight3D = .{ .color = "ffffff", .intensity = 2, .shadow_distance = 45 },
             },
         },
         .{
@@ -54,7 +54,7 @@
             .name = "metal",
             .components = .{
                 .Transform3D = .{ .pos = .{ -5, 0, 0 }, .scale = .{ 1.4, 1.4, 1.4 } },
-                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/material_metal.material", .cast_shadows = false },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/material_metal.material", .cast_shadows = false },
             },
         },
         .{
@@ -62,7 +62,7 @@
             .name = "metal rough",
             .components = .{
                 .Transform3D = .{ .pos = .{ -3, 0, 0 }, .scale = .{ 1.4, 1.4, 1.4 } },
-                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/material_metal_rough.material", .cast_shadows = false },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/material_metal_rough.material", .cast_shadows = false },
             },
         },
         .{
@@ -70,7 +70,7 @@
             .name = "matte",
             .components = .{
                 .Transform3D = .{ .pos = .{ -1, 0, 0 }, .scale = .{ 1.4, 1.4, 1.4 } },
-                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/material_matte.material", .cast_shadows = false },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/material_matte.material", .cast_shadows = false },
             },
         },
         .{
@@ -78,7 +78,7 @@
             .name = "glow",
             .components = .{
                 .Transform3D = .{ .pos = .{ 1, 0, 0 }, .scale = .{ 1.4, 1.4, 1.4 } },
-                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/material_glow.material", .cast_shadows = false },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/material_glow.material", .cast_shadows = false },
             },
         },
         .{
@@ -86,7 +86,7 @@
             .name = "bare",
             .components = .{
                 .Transform3D = .{ .pos = .{ 3, 0, 0 }, .scale = .{ 1.4, 1.4, 1.4 } },
-                .MeshRenderer = .{ .mesh = "builtin:cube", .cast_shadows = false },
+                .Mesh3D = .{ .mesh = "builtin:cube", .cast_shadows = false },
             },
         },
         .{
@@ -94,7 +94,7 @@
             .name = "grey",
             .components = .{
                 .Transform3D = .{ .pos = .{ 5, 0, 0 }, .scale = .{ 1.4, 1.4, 1.4 } },
-                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/material_grey.material", .cast_shadows = false },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/material_grey.material", .cast_shadows = false },
             },
         },
     },

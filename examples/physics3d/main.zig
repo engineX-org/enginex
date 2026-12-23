@@ -250,7 +250,7 @@ fn runDemo(args: []const [:0]const u8) !void {
             if (stopped_since == null) stopped_since = i;
         } else stopped_since = null;
 
-        for (w.resource(p3.CollisionEvents3D).?.all()) |ev| {
+        for (w.resource(p3.CollisionEvents).?.all()) |ev| {
             say("t={d:0>5} {s} {s} {s}", .{ i, @tagName(ev.kind), s.name(ev.a), s.name(ev.b) });
         }
         if (i % every == 0) traceLine(&w, &s, i);

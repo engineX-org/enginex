@@ -14,31 +14,31 @@
         } },
         .{ .id = 3, .name = "floor", .components = .{
             .Transform3D = .{ .scale = .{ 100, 1, 100 } },
-            .MeshRenderer = .{ .mesh = "builtin:ground" },
+            .Mesh3D = .{ .mesh = "builtin:ground" },
         } },
         .{ .id = 4, .name = "sun", .components = .{
             .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot = .{ -0.382683, 0, 0, 0.92388 } },
-            .DirectionalLight = .{ .color = "ffffff", .intensity = 3, .shadow_distance = 60 },
+            .DirectionalLight3D = .{ .color = "ffffff", .intensity = 3, .shadow_distance = 60 },
         } },
         .{ .id = 5, .name = "sun cube", .components = .{
             .Transform3D = .{ .pos = .{ 0, 0, 0 }, .scale = .{ 0.5, 0.5, 0.5 } },
-            .MeshRenderer = .{ .mesh = "builtin:cube" },
+            .Mesh3D = .{ .mesh = "builtin:cube" },
         } },
         .{ .id = 10, .name = "sun slab", .components = .{
             .Transform3D = .{ .pos = .{ 3, 0, 0 }, .scale = .{ 0.5, 0.1, 0.5 } },
-            .MeshRenderer = .{ .mesh = "builtin:cube" },
+            .Mesh3D = .{ .mesh = "builtin:cube" },
         } },
         .{ .id = 6, .name = "spot", .components = .{
             .Transform3D = .{ .pos = .{ 60, 10, 0 }, .rot = .{ -0.492423, 0, 0, 0.870356 } },
-            .SpotLight = .{ .intensity = 400, .range = 40, .inner_deg = 20, .outer_deg = 32 },
+            .SpotLight3D = .{ .intensity = 400, .range = 40, .inner_deg = 20, .outer_deg = 32 },
         } },
         .{ .id = 7, .name = "spot cube", .components = .{
             .Transform3D = .{ .pos = .{ 60, 0, -6 }, .scale = .{ 0.3, 0.3, 0.3 } },
-            .MeshRenderer = .{ .mesh = "builtin:cube" },
+            .Mesh3D = .{ .mesh = "builtin:cube" },
         } },
         .{ .id = 8, .name = "double sided quad", .components = .{
             .Transform3D = .{ .pos = .{ -300, 5, 0 }, .scale = .{ 4, 1, 4 } },
-            .MeshRenderer = .{ .mesh = "checks/double_sided_quad.gltf" },
+            .Mesh3D = .{ .mesh = "checks/double_sided_quad.gltf" },
         } },
     },
 }

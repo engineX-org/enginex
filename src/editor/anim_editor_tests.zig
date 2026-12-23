@@ -66,7 +66,7 @@ const Game = struct {
         g.world = try ecs.World.init(alloc, .{ .threads = 0 });
         anim.install(&g.world, .{ .registry = reg(), .source = g.disk.source(), .root = g.root });
         if (g.with_rig) skel2d.install(&g.world, .{ .source = g.disk.source() });
-        const z = try scene.loader_dupeZ(alloc, text);
+        const z = try scene.dupeZ(alloc, text);
         defer alloc.free(z);
         g.loaded = try scene.loadBytes(&g.world, &g.prefabs, "scenes/t.scene", z, .{});
     }
@@ -477,7 +477,7 @@ fn stepCheck(d: *Doc, e: Edit, st: Step, texts: *std.ArrayList([]u8)) !void {
     var store = scene.Store(graph.Graph).init(alloc, scene.Source.none);
     defer store.deinit();
     var again: graph.Graph = undefined;
-    const z = try scene.loader_dupeZ(alloc, after);
+    const z = try scene.dupeZ(alloc, after);
     defer alloc.free(z);
     try store.parseText("again.animgraph", z, &again, &diag);
     var out: std.Io.Writer.Allocating = .init(alloc);
@@ -807,7 +807,7 @@ test "editor: the graph editor reports each kind of problem of a crafted graph, 
     for ([_][:0]const u8{ "examples/anim3d/anim/character.animgraph", "examples/anim3d/anim/idle_only.animgraph", "examples/hero3d/anim/hero.animgraph", "examples/skel2d/assets/rig/hero.animgraph" }) |file| {
         const bytes = fileio.readFile(file) orelse return error.TestUnexpectedResult;
         defer fileio.alloc.free(bytes);
-        const z = try scene.loader_dupeZ(alloc, bytes);
+        const z = try scene.dupeZ(alloc, bytes);
         defer alloc.free(z);
         var diag: scene.Diag = .{};
         var g: graph.Graph = undefined;
@@ -879,7 +879,7 @@ test "editor: the graph editor edits and previews the graph of a 2D rig with the
     const saved = try readDisk(path);
     defer fileio.alloc.free(saved);
     try expect(std.mem.indexOf(u8, saved, ".joints = .{ \"arm_r_up\", \"head\" }") != null);
-    const z = try scene.loader_dupeZ(alloc, saved);
+    const z = try scene.dupeZ(alloc, saved);
     defer alloc.free(z);
     const again = try canonical(z);
     defer alloc.free(again);

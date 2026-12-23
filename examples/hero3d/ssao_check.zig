@@ -17,8 +17,8 @@ const e = @import("enginex");
 const game = @import("game.zig");
 
 const gfx = e.gfx;
-const r3d = e.r3d;
-const c3 = r3d.camera3d;
+const render3d = e.render3d;
+const c3 = e.camera3d;
 const m3 = e.math3d;
 const Vec3 = m3.Vec3;
 
@@ -128,7 +128,7 @@ pub const Check = struct {
     vps: [n_shots]m3.Mat4 = @splat(m3.Mat4.identity),
 
     fn shot(self: *Check, comptime s: Shot) void {
-        self.vps[@backingInt(s)] = r3d.render.frame.vp_still;
+        self.vps[@backingInt(s)] = render3d.render.frame.vp_still;
         gfx.requestScreenshot(path(s));
     }
 
@@ -140,20 +140,20 @@ pub const Check = struct {
         switch (k) {
             0 => {
                 setPitch(sim, pitches[0]);
-                r3d.settings.debug = .ao;
+                render3d.settings.debug = .ao;
             },
             T.a_ao => self.shot(.a_ao),
-            T.a_on_set => r3d.settings.debug = .none,
+            T.a_on_set => render3d.settings.debug = .none,
             T.a_on => self.shot(.a_on),
             T.a_off_set => setPasses(false),
             T.a_off => self.shot(.a_off),
             T.b_set => {
                 setPasses(true);
                 setPitch(sim, pitches[1]);
-                r3d.settings.debug = .ao;
+                render3d.settings.debug = .ao;
             },
             T.b_ao => self.shot(.b_ao),
-            T.b_on_set => r3d.settings.debug = .none,
+            T.b_on_set => render3d.settings.debug = .none,
             T.b_on => self.shot(.b_on),
             T.b_off_set => setPasses(false),
             T.b_off => self.shot(.b_off),

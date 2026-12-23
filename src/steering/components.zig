@@ -12,9 +12,9 @@ pub const auto_range_radii: f32 = 12;
 /// are in the units of the transform (pixels in 2D, meters in 3D) and speeds in units per second.
 /// Give agents no parent: the position is the local `Transform2D` or `Transform3D`.
 ///
-/// Where the preferred velocity comes from, first match: the `NavAgent` (3D) or `NavAgent2D` of the
+/// Where the preferred velocity comes from, first match: the `NavAgent3D` (3D) or `NavAgent2D` of the
 /// entity while it is active, a `SteerGoal` that is not `.idle`, else `desired`.
-pub const Agent = struct {
+pub const SteerAgent = struct {
     radius: f32 = 0.5,
     max_speed: f32 = 3,
     /// Largest change of velocity per second. 0 means no limit.
@@ -37,7 +37,7 @@ pub const Agent = struct {
     max_neighbors: u8 = 10,
     /// 3D: agents whose y differs by more than this do not see each other (different floors).
     height: f32 = 2,
-    /// Preferred velocity on the ground plane while there is no `NavAgent` and no goal: x, y in 2D;
+    /// Preferred velocity on the ground plane while there is no `NavAgent3D` and no goal: x, y in 2D;
     /// x, z in 3D. A game that steers by itself sets this every tick.
     desired: Vec2 = .{},
 
@@ -76,7 +76,7 @@ pub const Agent = struct {
         neighbors: u8 = 0,
     };
 
-    pub fn range(a: *const Agent) f32 {
+    pub fn range(a: *const SteerAgent) f32 {
         if (a.neighbor_distance > 0) return a.neighbor_distance;
         return @min(2 * a.radius + 2 * a.max_speed * a.time_horizon, auto_range_radii * a.radius);
     }
@@ -94,7 +94,7 @@ pub const GoalKind = enum {
     wander,
 };
 
-/// What an `Agent` wants: go to, run from or wander. The target is `target` while that entity is
+/// What an `SteerAgent` wants: go to, run from or wander. The target is `target` while that entity is
 /// alive and has a transform, else `point`.
 pub const SteerGoal = struct {
     kind: GoalKind = .idle,

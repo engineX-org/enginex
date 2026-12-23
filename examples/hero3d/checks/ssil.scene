@@ -6,7 +6,7 @@
             .name = "floor",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, -0.2, 0 }, .scale = .{ 60, 0.2, 60 } },
-                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/ssil_white.material", .cast_shadows = false },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/ssil_white.material", .cast_shadows = false },
             },
         },
         .{
@@ -40,7 +40,7 @@
             .name = "wall red",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 0, -4.2 }, .scale = .{ 14, 3.2, 0.4 } },
-                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/ssil_red.material" },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/ssil_red.material" },
             },
         },
         .{
@@ -63,7 +63,7 @@
             .name = "sun",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot = .{ -0.3377, -0.3095, 0, 0.8889 } },
-                .DirectionalLight = .{ .color = "ffffff", .intensity = 3, .shadow_distance = 60 },
+                .DirectionalLight3D = .{ .color = "ffffff", .intensity = 3, .shadow_distance = 60 },
             },
         },
         .{
@@ -78,7 +78,7 @@
             .name = "wall lit",
             .components = .{
                 .Transform3D = .{ .pos = .{ 2.6, -100, -1 }, .scale = .{ 0.3, 3, 5 } },
-                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/ssil_white.material" },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/ssil_white.material" },
             },
         },
         .{
@@ -86,7 +86,7 @@
             .name = "wall dark",
             .components = .{
                 .Transform3D = .{ .pos = .{ -2.6, -100, -1 }, .scale = .{ 0.3, 3, 5 } },
-                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/ssil_white.material" },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/ssil_white.material" },
             },
         },
         .{
@@ -94,7 +94,7 @@
             .name = "pillar red",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, -100, -2.5 }, .scale = .{ 0.3, 2, 0.3 } },
-                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/ssil_glow.material" },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/ssil_glow.material" },
             },
         },
         .{
@@ -102,7 +102,7 @@
             .name = "metal",
             .components = .{
                 .Transform3D = .{ .pos = .{ 2.5, 0.02, -3.2 }, .scale = .{ 2, 0.04, 1.2 } },
-                .MeshRenderer = .{ .mesh = "props/mirror_cube.glb", .cast_shadows = false },
+                .Mesh3D = .{ .mesh = "props/mirror_cube.glb", .cast_shadows = false },
             },
         },
     },

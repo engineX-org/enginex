@@ -76,8 +76,8 @@ fn logTickHash(g: *Game) void {
     var bit = w.query(.{comps.Body2D}).chunks();
     while (bit.next()) |ch| for (ch.slice(comps.Body2D)) |b| bodies.update(b.velocity);
     var cam: StateHash = .{};
-    var cit = w.query(.{ e.camera.Camera2D, comps.Transform2D }).chunks();
-    while (cit.next()) |ch| for (ch.slice(e.camera.Camera2D), ch.slice(comps.Transform2D)) |c2, t| {
+    var cit = w.query(.{ e.camera2d.Camera2D, comps.Transform2D }).chunks();
+    while (cit.next()) |ch| for (ch.slice(e.camera2d.Camera2D), ch.slice(comps.Transform2D)) |c2, t| {
         cam.update(c2.enabled);
         cam.update(t);
     };

@@ -47,7 +47,7 @@ Each feature has one example that shows the current way to use it.
 | Feature                                                              | Reference example                     |
 | -------------------------------------------------------------------- | ------------------------------------- |
 | Game runner, flags, `game_files`, editor host                        | The 2D and 3D `enginex init` templates |
-| `Sprite2D`, `SpriteAnimator`                                         | sprite2d                              |
+| `Sprite2D`, `SpriteAnimator2D`                                         | sprite2d                              |
 | `Sprite2D` texel pivot, scene order of equal `z`                     | sprite2d                              |
 | `Parallax2D`, tweens, delayed calls, unscaled time                   | `src/anim/tests.zig`, `src/sprite2d_tests.zig` (courier after its port) |
 | 2D lights                                                            | lights2d                              |
@@ -79,8 +79,8 @@ area: subarea: summary
 ```
 
 - The area is a directory or file name, without its extension, on the path of
-  a file the pull request changes. For a change to `src/r3d/occlusion.zig`,
-  `occlusion`, `r3d` and `src` all work. Pick the most specific one that still
+  a file the pull request changes. For a change to `src/render3d/occlusion.zig`,
+  `occlusion`, `render3d` and `src` all work. Pick the most specific one that still
   names the whole change.
 - Three areas do not match a path. `ci` is for `.github/`, `nix` is for
   `flake.nix` and `flake.lock`, and `treewide` is for a change across more than
@@ -95,7 +95,7 @@ area: subarea: summary
 Examples:
 
 ```text
-r3d: add occlusion culling
+render3d: add occlusion culling
 particles2d: take part in canvas culling
 hero3d: trails: fail on shots of different sizes
 ```

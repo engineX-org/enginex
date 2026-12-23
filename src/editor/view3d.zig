@@ -7,10 +7,10 @@ const ecs = @import("../ecs/ecs.zig");
 const m3 = @import("../math3d.zig");
 const tr = @import("../transform.zig");
 const gfx = @import("../gfx.zig");
-const lights = @import("../r3d/lights.zig");
-const camera3d = @import("../r3d/camera3d.zig");
-const volfog = @import("../r3d/volfog.zig");
-const decal = @import("../r3d/decal.zig");
+const lights = @import("../render3d/lights.zig");
+const camera3d = @import("../camera3d.zig");
+const volfog = @import("../render3d/volfog.zig");
+const decal = @import("../render3d/decal.zig");
 const ig = @import("ig.zig");
 const c = ig.c;
 const state = @import("state.zig");
@@ -248,7 +248,7 @@ fn drawLight(pt: Painter, ed: *Editor, e: ecs.Entity, kind: scene3.Kind, g: tr.G
     const fwd = g.rot.rotate(Vec3.forward);
     switch (kind) {
         .directional => {
-            if (w.get(lights.DirectionalLight, e)) |l| col = lightColor(l.color);
+            if (w.get(lights.DirectionalLight3D, e)) |l| col = lightColor(l.color);
             const tip = g.pos.add(fwd.scale(3));
             pt.line(g.pos, tip, alpha(col, wire_a), 1.5);
             const side = g.rot.rotate(Vec3.right).scale(0.25);
@@ -257,13 +257,13 @@ fn drawLight(pt: Painter, ed: *Editor, e: ecs.Entity, kind: scene3.Kind, g: tr.G
             pt.line(tip, tip.add(back).sub(side), alpha(col, wire_a), 1.5);
         },
         .point => {
-            if (w.get(lights.PointLight, e)) |l| {
+            if (w.get(lights.PointLight3D, e)) |l| {
                 col = lightColor(l.color);
                 pt.sphere(g.pos, l.range, alpha(col, wire_a), 1);
             }
         },
         .spot => {
-            if (w.get(lights.SpotLight, e)) |l| {
+            if (w.get(lights.SpotLight3D, e)) |l| {
                 col = lightColor(l.color);
                 const up = g.rot.rotate(Vec3.up);
                 const right = g.rot.rotate(Vec3.right);

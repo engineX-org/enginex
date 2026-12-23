@@ -3,7 +3,7 @@ const e = @import("enginex");
 const game = @import("game.zig");
 
 const gfx = e.gfx;
-const r3d = e.r3d;
+const render3d = e.render3d;
 const m3 = e.math3d;
 
 pub const scene_text: [:0]const u8 = @embedFile("checks/sun.scene");
@@ -109,9 +109,9 @@ fn lookUp(sim: *game.Sim) void {
     const ent = game.byName(&sim.world, "sky camera") orelse return;
     const t = sim.world.get(e.transform.Transform3D, ent).?;
     t.rot = .{ .x = 0.70710678, .y = 0, .z = 0, .w = 0.70710678 };
-    sim.world.get(r3d.Camera3D, ent).?.fov_deg = zenith_fov_deg;
+    sim.world.get(e.camera3d.Camera3D, ent).?.fov_deg = zenith_fov_deg;
     const env_ent = game.byName(&sim.world, "environment") orelse return;
-    const env = sim.world.get(r3d.Environment, env_ent).?;
+    const env = sim.world.get(render3d.Environment, env_ent).?;
     env.sky = .panorama;
     env.panorama = "checks/meridians.png";
 }

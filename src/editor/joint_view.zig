@@ -3,7 +3,7 @@ const profile = @import("../profile.zig");
 const debug = @import("../debug.zig");
 const state = @import("state.zig");
 
-const attach = if (profile.has3d) @import("../r3d/attach.zig") else struct {};
+const attach = if (profile.has3d) @import("../render3d/attach.zig") else struct {};
 
 pub const axis_len: f32 = 0.12;
 pub const marker_radius: f32 = 0.04;

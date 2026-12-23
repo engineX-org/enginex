@@ -20,7 +20,7 @@ const game = @import("game.zig");
 const taa_check = @import("taa_check.zig");
 
 const gfx = e.gfx;
-const r3d = e.r3d;
+const render3d = e.render3d;
 const Vec3 = e.math3d.Vec3;
 
 pub const scene_text: [:0]const u8 = @embedFile("checks/distance.scene");
@@ -81,8 +81,8 @@ pub const Check = struct {
         if (self.t0 == 0) self.t0 = frames;
         const k = frames - self.t0;
         if (self.pending) |p| {
-            const st = r3d.render.stats;
-            self.samples[p.run][p.shot] = .{ .cam = r3d.render.frame.view.pos, .visible = st.visible, .range_culled = st.range_culled, .faded = st.faded, .shadow_culled = st.shadow_culled };
+            const st = render3d.render.stats;
+            self.samples[p.run][p.shot] = .{ .cam = render3d.render.frame.view.pos, .visible = st.visible, .range_culled = st.range_culled, .faded = st.faded, .shadow_culled = st.shadow_culled };
             self.pending = null;
         }
         if (k + 1 < total) {
@@ -271,8 +271,8 @@ fn placeCamera(sim: *game.Sim, z: f32) void {
 /// Sets the cube and the pillar for a run, and the temporal pass.
 fn configure(sim: *game.Sim, run: Run) void {
     taa_check.setPass("taa", run.taa);
-    const cube = sim.world.get(r3d.MeshRenderer, game.byName(&sim.world, "draw prop") orelse return) orelse return;
-    const pillar = sim.world.get(r3d.MeshRenderer, game.byName(&sim.world, "shadow prop") orelse return) orelse return;
+    const cube = sim.world.get(render3d.Mesh3D, game.byName(&sim.world, "draw prop") orelse return) orelse return;
+    const pillar = sim.world.get(render3d.Mesh3D, game.byName(&sim.world, "shadow prop") orelse return) orelse return;
     inline for (.{ cube, pillar }) |mr| {
         mr.visible = true;
         mr.visibility_range_begin = 0;
@@ -334,7 +334,7 @@ pub fn spawnField(world: *e.ecs.World, o: Field) void {
         if (@abs(x) < 8 and @abs(z) < 8) continue;
         _ = world.spawn(.{
             tr.Transform3D{ .pos = Vec3.v(x, 0, z), .rot = e.math3d.Quat.axisAngle(Vec3.up, yaw) },
-            r3d.MeshRenderer{
+            render3d.Mesh3D{
                 .mesh = field_meshes[pick],
                 .visibility_range_end = o.draw_end,
                 .visibility_range_end_margin = o.fade,
@@ -345,6 +345,6 @@ pub fn spawnField(world: *e.ecs.World, o: Field) void {
     };
     _ = world.spawn(.{
         tr.Transform3D{ .pos = Vec3.v(0, 7, 0), .rot = e.math3d.Quat.axisAngle(Vec3.right, -0.12) },
-        r3d.Camera3D{ .fov_deg = 60, .far = 200, .priority = 10 },
+        e.camera3d.Camera3D{ .fov_deg = 60, .far = 200, .priority = 10 },
     });
 }

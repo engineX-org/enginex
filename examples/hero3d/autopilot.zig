@@ -165,9 +165,9 @@ pub const Autopilot = struct {
         hh.update(wd.get(e.physics3d.CharacterState3D, sim.hero).?.*);
         var hw: StateHash = .{};
         var ha: StateHash = .{};
-        var wit = wd.query(.{ game.Wolf, tr.Transform3D, e.physics3d.Body3D, e.physics3d.CharacterState3D, e.r3d.Animator }).chunks();
+        var wit = wd.query(.{ game.Wolf, tr.Transform3D, e.physics3d.Body3D, e.physics3d.CharacterState3D, e.render3d.Animator3D }).chunks();
         while (wit.next()) |ch| {
-            for (ch.slice(game.Wolf), ch.slice(tr.Transform3D), ch.slice(e.physics3d.Body3D), ch.slice(e.physics3d.CharacterState3D), ch.slice(e.r3d.Animator)) |wf, wt, wb, wcs, wan| {
+            for (ch.slice(game.Wolf), ch.slice(tr.Transform3D), ch.slice(e.physics3d.Body3D), ch.slice(e.physics3d.CharacterState3D), ch.slice(e.render3d.Animator3D)) |wf, wt, wb, wcs, wan| {
                 hw.update(wf);
                 hw.update(wt);
                 hw.update(wb.velocity);
@@ -175,10 +175,10 @@ pub const Autopilot = struct {
                 hashAnimator(&ha, wan);
             }
         }
-        hashAnimator(&ha, wd.get(e.r3d.Animator, sim.hero).?.*);
+        hashAnimator(&ha, wd.get(e.render3d.Animator3D, sim.hero).?.*);
         var hcam: StateHash = .{};
         hcam.update(wd.get(tr.Transform3D, sim.orbit_cam).?.*);
-        hcam.update(wd.get(e.r3d.camera3d.ThirdPersonOrbit, sim.orbit_cam).?.*);
+        hcam.update(wd.get(e.camera3d.ThirdPersonOrbit, sim.orbit_cam).?.*);
         var hcr: StateHash = .{};
         var cit = wd.query(.{ game.Crystal, tr.Transform3D }).chunks();
         while (cit.next()) |ch| {
@@ -192,7 +192,7 @@ pub const Autopilot = struct {
         if (w_opt) |w| w.print("{d} {x:0>16} {x:0>16} {x:0>16} {x:0>16} {x:0>16} {x:0>16}\n", .{ ap.ticks, parts[0], parts[1], parts[2], parts[3], parts[4], parts[5] }) catch {};
     }
 
-    fn hashAnimator(h: *StateHash, an: e.r3d.Animator) void {
+    fn hashAnimator(h: *StateHash, an: e.render3d.Animator3D) void {
         h.update(an.speed);
         h.update(an.paused);
         h.update(an.root_motion);
@@ -232,7 +232,7 @@ pub fn run(gpa: std.mem.Allocator, seed: u64, ticks: u32, workers: ?u32, scene_t
     ap.tick_log = tick_log;
     ap.full_state = true;
     sim.world.update(0);
-    e.r3d.camera3d.snap(&sim.world);
+    e.camera3d.snap(&sim.world);
     for (0..ticks) |_| {
         ap.step(sim);
         sim.tick(1.0 / 60.0);

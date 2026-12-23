@@ -6,7 +6,7 @@
             .name = "ground",
             .components = .{
                 .Transform3D = .{ .scale = .{ 24, 1, 24 } },
-                .MeshRenderer = .{ .mesh = "builtin:ground", .cast_shadows = false },
+                .Mesh3D = .{ .mesh = "builtin:ground", .cast_shadows = false },
             },
         },
         .{
@@ -14,7 +14,7 @@
             .name = "sun",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot = .{ -0.3046, -0.38145, -0.13475, 0.8623 } },
-                .DirectionalLight = .{ .color = .{ 1, 0.93, 0.83 }, .intensity = 3.6, .shadow_distance = 30 },
+                .DirectionalLight3D = .{ .color = .{ 1, 0.93, 0.83 }, .intensity = 3.6, .shadow_distance = 30 },
             },
         },
         .{
@@ -29,8 +29,8 @@
             .name = "character",
             .components = .{
                 .Transform3D = .{},
-                .MeshRenderer = .{ .mesh = "character.glb" },
-                .Animator = .{ .libraries = .{ "character_clips.glb" } },
+                .Mesh3D = .{ .mesh = "character.glb" },
+                .Animator3D = .{ .libraries = .{ "character_clips.glb" } },
                 .AnimGraph = .{ .asset = "anim/character.animgraph" },
                 .Walker = .{},
             },
@@ -49,8 +49,8 @@
             .name = "human",
             .components = .{
                 .Transform3D = .{ .pos = .{ 1.3, 0, 0.3 }, .rot = .{ 0, -0.14943814, 0, 0.9887711 } },
-                .MeshRenderer = .{ .mesh = "human.glb" },
-                .Animator = .{ .clip = "Talk_Loop" },
+                .Mesh3D = .{ .mesh = "human.glb" },
+                .Animator3D = .{ .clip = "Talk_Loop" },
                 .MorphWeights = .{},
             },
         },

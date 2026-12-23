@@ -20,7 +20,7 @@
 //!         .state = .{ .hidden = true },                // saved, never listed by the editor
 //!         .joint = .{ .pick = .{ .joint = .{ .model_of = "target" } } }, // picked from a list (`Pick`)
 //!         .mesh = .{ .asset = .other, .ext = .{ ".glb", ".gltf" } },
-//!         .mask = .{ .bits = "light2d" },              // a checkbox per named bit (`pick.nameBits`)
+//!         .light_mask = .{ .bits = "light2d" },            // a checkbox per named bit (`pick.nameBits`)
 //!     };
 const std = @import("std");
 const m = @import("../math.zig");

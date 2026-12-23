@@ -1,4 +1,4 @@
-// Screen space reflections (see `r3d/ssr.zig`), in five programs.
+// Screen space reflections (see `render3d/ssr.zig`), in five programs.
 //
 // ssr_gbuf_*  The opaque meshes again, into two images: the world normal (octahedral) and roughness, and
 //             the weight of the environment's specular light in the pixel (what `pbr.glsl` multiplies the

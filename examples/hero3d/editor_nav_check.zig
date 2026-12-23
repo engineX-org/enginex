@@ -7,7 +7,7 @@
 const std = @import("std");
 const e = @import("enginex");
 
-const nav = e.nav;
+const nav3d = e.nav3d;
 const asset = "hero3d.navmesh";
 const navigation_id = 62;
 const wolf_id = 7;
@@ -46,7 +46,7 @@ fn step(ctx: ?*anyopaque, s: *e.editor.Session, frame: u32) void {
         60 => bake(self, s),
         70 => {
             s.select(navigation_id);
-            s.scrollInspectorTo("NavMesh");
+            s.scrollInspectorTo("NavMesh3D");
             s.setCamera3(.{ .eye = e.math3d.Vec3.v(0, 30, 26), .yaw = 0, .pitch = -0.86, .dist = 38 });
         },
         100 => self.shot(s, "editor_nav_mesh_off.png"),
@@ -57,14 +57,14 @@ fn step(ctx: ?*anyopaque, s: *e.editor.Session, frame: u32) void {
         },
         140 => {
             s.select(wolf_id);
-            s.scrollInspectorTo("NavAgent");
+            s.scrollInspectorTo("NavAgent3D");
             s.setCamera3(.{ .eye = e.math3d.Vec3.v(-1.5, 9, 7.5), .yaw = 0, .pitch = -0.9, .dist = 11 });
         },
         170 => self.shot(s, "editor_nav_no_target.png"),
         172 => {
             const w = s.doc().world();
             if (s.doc().entity(wolf_id)) |wolf| {
-                if (w.get(nav.NavAgent, wolf)) |agent| agent.target = e.math3d.Vec3.v(2.5, 0, -6);
+                if (w.get(nav3d.NavAgent3D, wolf)) |agent| agent.target = e.math3d.Vec3.v(2.5, 0, -6);
             }
         },
         200 => self.shot(s, "editor_nav_path_edit.png"),
@@ -88,7 +88,7 @@ const path_settle_frames = 15;
 fn followsPath(s: *e.editor.Session) bool {
     const w = s.doc().world();
     const wolf = s.doc().entity(wolf_id) orelse return false;
-    const agent = w.get(nav.NavAgent, wolf) orelse return false;
+    const agent = w.get(nav3d.NavAgent3D, wolf) orelse return false;
     return agent.path().len >= 2;
 }
 
@@ -114,10 +114,10 @@ fn bake(self: *Check, s: *e.editor.Session) void {
     const w = s.doc().world();
     const committed = e.fileio.readAsset(asset) orelse return self.fail("{s} is missing", .{asset});
     defer e.fileio.alloc.free(committed);
-    const stamp = nav.readStamp(asset);
+    const stamp = nav3d.readStamp(asset);
     const text_before = s.doc().sceneBytes() catch return self.fail("no scene text", .{});
     defer e.fileio.alloc.free(text_before);
-    if (nav.sourceHash(w) != stamp) self.fail("the editor's level hashes to {?x}, the committed stamp is {?x}", .{ nav.sourceHash(w), stamp });
+    if (nav3d.sourceHash(w) != stamp) self.fail("the editor's level hashes to {?x}, the committed stamp is {?x}", .{ nav3d.sourceHash(w), stamp });
 
     var db: [600]u8 = undefined;
     const out_dir = std.fmt.bufPrint(&db, "{s}/nav_bake", .{self.dir}) catch return;
@@ -129,15 +129,15 @@ fn bake(self: *Check, s: *e.editor.Session) void {
     defer e.fileio.alloc.free(written);
     if (!std.mem.eql(u8, committed, written)) self.fail("the editor baked {d} bytes that are not the committed {d} bytes of {s}", .{ written.len, committed.len, asset });
     var sb: [700]u8 = undefined;
-    const out_stamp = std.fmt.bufPrintSentinel(&sb, "{s}/{s}{s}", .{ out_dir, asset, nav.stamp_ext }, 0) catch return;
+    const out_stamp = std.fmt.bufPrintSentinel(&sb, "{s}/{s}{s}", .{ out_dir, asset, nav3d.stamp_ext }, 0) catch return;
     const stamp_text = e.fileio.readFile(out_stamp) orelse return self.fail("the bake left no {s}", .{out_stamp});
     defer e.fileio.alloc.free(stamp_text);
-    const committed_stamp = e.fileio.readAsset(asset ++ nav.stamp_ext) orelse return self.fail("{s}{s} is missing", .{ asset, nav.stamp_ext });
+    const committed_stamp = e.fileio.readAsset(asset ++ nav3d.stamp_ext) orelse return self.fail("{s}{s} is missing", .{ asset, nav3d.stamp_ext });
     defer e.fileio.alloc.free(committed_stamp);
     if (!std.mem.eql(u8, committed_stamp, stamp_text)) self.fail("the editor's stamp is not the committed one: {s}", .{stamp_text});
     const now = s.doc().world();
-    if (!nav.ready(now)) self.fail("no mesh is loaded after the bake", .{});
-    if (nav.loadedStamp(now) != nav.sourceHash(now)) self.fail("the mesh counts as stale right after the bake", .{});
+    if (!nav3d.ready(now)) self.fail("no mesh is loaded after the bake", .{});
+    if (nav3d.loadedStamp(now) != nav3d.sourceHash(now)) self.fail("the mesh counts as stale right after the bake", .{});
     const text_after = s.doc().sceneBytes() catch return self.fail("no scene text", .{});
     defer e.fileio.alloc.free(text_after);
     if (!std.mem.eql(u8, text_before, text_after)) self.fail("the bake changed the scene", .{});

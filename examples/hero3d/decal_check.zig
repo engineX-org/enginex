@@ -32,7 +32,7 @@ const e = @import("enginex");
 const game = @import("game.zig");
 
 const gfx = e.gfx;
-const r3d = e.r3d;
+const render3d = e.render3d;
 const m3 = e.math3d;
 const Vec3 = m3.Vec3;
 const Mat4 = m3.Mat4;
@@ -41,7 +41,7 @@ pub const scene_text: [:0]const u8 = @embedFile("checks/decal.scene");
 
 const dir = "zig-out/";
 
-const Decal = r3d.Decal;
+const Decal = render3d.Decal;
 
 /// Where the decals are on screen when the camera is at rest: the series looks at the blocks inside them.
 var region: [2]Quad = undefined;
@@ -60,7 +60,7 @@ fn decalOf(sim: *game.Sim, name: []const u8) *Decal {
 /// Puts the three meshes on `layers`. They stay one batch (and so one draw, in the order of distance) as long as they share
 /// them.
 fn setLayers(sim: *game.Sim, layers: u32) void {
-    inline for (.{ "floor", "wall", "fade wall" }) |n| sim.world.get(r3d.MeshRenderer, game.byName(&sim.world, n).?).?.layers = layers;
+    inline for (.{ "floor", "wall", "fade wall" }) |n| sim.world.get(render3d.Mesh3D, game.byName(&sim.world, n).?).?.layers = layers;
 }
 
 fn place(sim: *game.Sim, name: []const u8, p: Vec3) void {
@@ -77,7 +77,7 @@ fn base(sim: *game.Sim) void {
     }
     place(sim, "floor decal", Vec3.v(0, 0, 0));
     setLayers(sim, 1);
-    const fm = sim.world.get(r3d.MeshRenderer, game.byName(&sim.world, "floor").?).?;
+    const fm = sim.world.get(render3d.Mesh3D, game.byName(&sim.world, "floor").?).?;
     fm.visible = true;
     fm.visibility_range_end = 0;
     fm.visibility_range_end_margin = 0;
@@ -87,7 +87,7 @@ fn base(sim: *game.Sim) void {
 /// The floor fades out with the distance to the camera (11 m): its range ends at 12 m over 2 m, so about half of it is drawn,
 /// in a dither.
 fn fadeFloor(sim: *game.Sim) void {
-    const fm = sim.world.get(r3d.MeshRenderer, game.byName(&sim.world, "floor").?).?;
+    const fm = sim.world.get(render3d.Mesh3D, game.byName(&sim.world, "floor").?).?;
     fm.visibility_range_end = 12;
     fm.visibility_range_end_margin = 2;
     fm.visibility_range_fade_mode = .self;
@@ -105,7 +105,7 @@ fn sFadeDecal(sim: *game.Sim) void {
 
 fn sHidden(sim: *game.Sim) void {
     base(sim);
-    sim.world.get(r3d.MeshRenderer, game.byName(&sim.world, "floor").?).?.visible = false;
+    sim.world.get(render3d.Mesh3D, game.byName(&sim.world, "floor").?).?.visible = false;
 }
 
 fn sRef(sim: *game.Sim) void {
@@ -184,7 +184,7 @@ fn sEmission(sim: *game.Sim) void {
 
 fn sMaskOff(sim: *game.Sim) void {
     sFloor(sim);
-    decalOf(sim, "floor decal").cull_mask = 2;
+    decalOf(sim, "floor decal").mask = 2;
 }
 
 fn sMaskOn(sim: *game.Sim) void {
@@ -317,7 +317,7 @@ pub const Check = struct {
             sRef(sim);
         }
         if (k == t_shots - 1) {
-            self.vp = r3d.render.frame.vp_still;
+            self.vp = render3d.render.frame.vp_still;
             region = self.regions();
         }
         if (k >= t_shots and k < t_shots + gap * n_shots) {
@@ -520,7 +520,7 @@ fn grade() void {
 
 fn setYaw(sim: *game.Sim, yaw: f32) void {
     const ent = game.byName(&sim.world, "orbit camera") orelse return;
-    if (sim.world.get(r3d.ThirdPersonOrbit, ent)) |o| o.yaw = yaw;
+    if (sim.world.get(e.camera3d.ThirdPersonOrbit, ent)) |o| o.yaw = yaw;
 }
 
 /// The view-projection each shot of a swim series was taken with.
@@ -530,8 +530,8 @@ fn seriesFrame(sim: *game.Sim, s: usize, i: usize) void {
     if (i < series_n) setYaw(sim, orbit_step * @as(f32, @floatFromInt(i + 1)));
     if (i >= 2 and i - 2 < series_n) {
         gfx.requestScreenshot(seriesPng(s, i - 2));
-        if (s == swim_plain) swim_vp[0][i - 2] = r3d.render.frame.vp_still;
-        if (s == swim_taa) swim_vp[1][i - 2] = r3d.render.frame.vp_still;
+        if (s == swim_plain) swim_vp[0][i - 2] = render3d.render.frame.vp_still;
+        if (s == swim_taa) swim_vp[1][i - 2] = render3d.render.frame.vp_still;
     }
     if (i == series_len - 1) setYaw(sim, 0);
 }

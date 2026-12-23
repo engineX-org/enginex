@@ -25,7 +25,7 @@ pub const Space = enum {
 
 pub const Layer = struct {
     /// Games draw into it with `gfx.layer(name)`. Its position in the list is its bit in
-    /// `View.layer_mask`.
+    /// `View.mask`.
     name: []const u8,
     /// Each output has its own canvas for this layer (a background that follows each camera).
     /// Other layers are recorded once and drawn by every output.
@@ -112,7 +112,7 @@ pub const PresentPass = struct {
     layers: []const []const u8 = &.{},
 };
 
-/// What a `scene3d` pass does with the meshes of the frame (`r3d`).
+/// What a `scene3d` pass does with the meshes of the frame (`render3d`).
 pub const Stage3D = enum {
     /// Meshes into a `depth` target only.
     depth_prepass,
@@ -163,14 +163,14 @@ pub const Stage3D = enum {
     /// light and occlude the environment's ambient light with the openness. Off in the graph, the stage
     /// draws nothing and the opaque pass lights without it.
     ssil,
-    /// Signed distance field global illumination of the `Environment` (`sdfgi`, see `r3d/sdfgi.zig`): voxelises
+    /// Signed distance field global illumination of the `Environment` (`sdfgi`, see `render3d/sdfgi.zig`): voxelises
     /// the meshes whose `gi_mode` is `.static` into nested camera centred grids, builds a distance field of
     /// each, lights the voxels with the sun and the lights and traces probes through the field. The opaque
     /// and transparent passes after it read the probes for their ambient diffuse light and part of their
     /// ambient reflections. The stage has no `color`, `depth`, `reads` or `material`; put it before
     /// `opaque_pass`. Off in the graph, the meshes keep the sky's ambient light.
     sdfgi,
-    /// GPU particles (`GpuParticles3D`, see `r3d/particles.zig`): simulates every emitter in compute shaders and
+    /// GPU particles (`GpuParticles3D`, see `render3d/particles.zig`): simulates every emitter in compute shaders and
     /// draws the particles as camera facing quads, alpha blended or added, into `color` against `depth`
     /// (neither is cleared by this stage unless it says so). Put it after `transparent_pass`, with the same
     /// `color` and `depth`: it takes no `reads` and no `material`. A scene without emitters draws as
@@ -183,20 +183,20 @@ pub const Stage3D = enum {
     /// jitter. The `taa` material reads it. Without an enabled temporal pass the
     /// motion is zero, and the stage still fills its depth.
     velocity,
-    /// Glow (bloom) of the `Environment` (`glow`, see `r3d/glow.zig`): filters `reads[0]` (the HDR scene, after the
+    /// Glow (bloom) of the `Environment` (`glow`, see `render3d/glow.zig`): filters `reads[0]` (the HDR scene, after the
     /// temporal pass or FSR2 when the graph has one) down into up to 7 blurred levels, adds them with the
     /// Environment's weights and writes the result to `color`, a single-sample `rgba16f` target of the size of
     /// `reads[0]`, which the tonemap reads in place of it. The stage owns its images. Put it after the temporal pass
     /// and before the tonemap. Off in the graph, the pass copies `reads[0]`.
     glow,
-    /// Depth of field of the live camera (`Camera3D.dof`, see `r3d/dof.zig`): blurs `reads[0]` (the HDR scene, after the
+    /// Depth of field of the live camera (`Camera3D.dof`, see `render3d/dof.zig`): blurs `reads[0]` (the HDR scene, after the
     /// temporal pass or FSR2 when the graph has one) by the distance of each pixel, read from `reads[1]` (a
     /// single-sample depth target a `depth_prepass` wrote, which may have the size of the render rather than the one
     /// of the scene when FSR2 upscaled it), and writes the result to `color`, a single-sample `rgba16f` target of
     /// the size of `reads[0]`. The stage owns its images. Put it after the temporal pass and before the glow and
     /// the tonemap. Off in the graph, or a camera without depth of field, the pass copies `reads[0]`.
     dof,
-    /// Exposure of the camera and auto exposure (`Camera3D.exposure`, see `r3d/exposure.zig`): multiplies `reads[0]` (the
+    /// Exposure of the camera and auto exposure (`Camera3D.exposure`, see `render3d/exposure.zig`): multiplies `reads[0]` (the
     /// HDR scene, after the temporal pass or FSR2 when the graph has one) by the camera's exposure and, when the
     /// camera asks for it, by a factor that follows the brightness of the image over time, and writes the result to
     /// `color`, a single-sample `rgba16f` target of the size of `reads[0]`. Put it after the temporal pass and before

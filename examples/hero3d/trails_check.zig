@@ -28,12 +28,12 @@ const e = @import("enginex");
 const game = @import("game.zig");
 
 const gfx = e.gfx;
-const r3d = e.r3d;
+const render3d = e.render3d;
 const tr = e.transform;
 const m3 = e.math3d;
 const Vec3 = m3.Vec3;
-const particles = r3d.particles;
-const trail = r3d.trail;
+const particles = render3d.particles;
+const trail = render3d.trail;
 
 pub const scene_text: [:0]const u8 = @embedFile("checks/trails.scene");
 
@@ -204,7 +204,7 @@ pub const Check = struct {
                 if (self.pk <= 80) place(sim, "line", Vec3.v(line_from + line_speed * @as(f32, @floatFromInt(self.pk)), 1.5, 0));
                 if (self.pk == 70) {
                     self.line_head = line_from + line_speed * 69;
-                    self.line_vp = r3d.render.frame.vp_still;
+                    self.line_vp = render3d.render.frame.vp_still;
                     gfx.requestScreenshot(line_png);
                 }
                 if (self.pk == 76) {
@@ -217,7 +217,7 @@ pub const Check = struct {
                 place(sim, "taper", Vec3.v(line_from + line_speed * @as(f32, @floatFromInt(self.pk)), 0.5, 0));
                 if (self.pk == 100) {
                     self.taper_head = line_from + line_speed * 99;
-                    self.taper_vp = r3d.render.frame.vp_still;
+                    self.taper_vp = render3d.render.frame.vp_still;
                     gfx.requestScreenshot(taper_png);
                 }
                 if (self.pk == 106) {
@@ -230,7 +230,7 @@ pub const Check = struct {
                 if (self.pk <= 100) place(sim, "circle", circlePos(@floatFromInt(self.pk)));
                 if (self.pk == 60) {
                     self.circle_j = 59;
-                    self.circle_vp = r3d.render.frame.vp_still;
+                    self.circle_vp = render3d.render.frame.vp_still;
                     gfx.requestScreenshot(if (self.repeat) circle_repeat_png else circle_png);
                 }
                 if (self.pk == 66) {
@@ -250,7 +250,7 @@ pub const Check = struct {
                 }
                 if (self.pk <= swing_n + 1) place(sim, "swing", swingPos(@floatFromInt(self.pk)));
                 if (self.pk == swing_n + 1) {
-                    self.swing_vp = r3d.render.frame.vp_still;
+                    self.swing_vp = render3d.render.frame.vp_still;
                     if (trail.info(entity(sim, "swing").?)) |i| std.debug.print("hero3d: trails check: swing A: {d} samples, clock {d:.6}\n", .{ i.samples, i.time });
                     gfx.requestScreenshot(swing_a_png);
                 }
@@ -299,7 +299,7 @@ pub const Check = struct {
                     if (k == 29) emit(sim, "swing", true);
                     place(sim, "swing", Vec3.v(line_from + 0.08 * @as(f32, @floatFromInt(k)), 3, 0));
                     if (k == 40) {
-                        self.gap_vp = r3d.render.frame.vp_still;
+                        self.gap_vp = render3d.render.frame.vp_still;
                         self.gap_mid = line_from + 0.08 * 24.5;
                         gfx.requestScreenshot(gap_png);
                     }
@@ -314,12 +314,12 @@ pub const Check = struct {
                 const on = self.phase == .soft_on;
                 if (self.pk == 1) {
                     reset(sim, "soft");
-                    if (sim.world.get(r3d.Trail3D, entity(sim, "soft") orelse return null)) |t| t.look.softness = if (on) 3 else 0;
+                    if (sim.world.get(render3d.Trail3D, entity(sim, "soft") orelse return null)) |t| t.look.softness = if (on) 3 else 0;
                     emit(sim, "soft", true);
                 }
                 place(sim, "soft", Vec3.v(2.5 + 0.06 * @as(f32, @floatFromInt(self.pk)), 0.2, 0));
                 if (self.pk == 60) {
-                    self.soft_vp = r3d.render.frame.vp_still;
+                    self.soft_vp = render3d.render.frame.vp_still;
                     gfx.requestScreenshot(if (on) soft_on_png else soft_off_png);
                 }
                 if (self.pk == 66) {
@@ -337,7 +337,7 @@ pub const Check = struct {
                 if (info.steps == probe_steps and self.probe_n == 0) {
                     self.probe_n = info.steps;
                     self.probe_dt = info.time / @as(f32, @floatFromInt(info.steps));
-                    self.probe_vp = r3d.render.frame.vp_still;
+                    self.probe_vp = render3d.render.frame.vp_still;
                     gfx.requestScreenshot(probe_png);
                 }
                 if (self.probe_n != 0 and self.pk > 8 + probe_steps) {
@@ -430,7 +430,7 @@ pub const Check = struct {
                 _ = ent;
                 if (self.pk == 60 + 24 and self.ghost_n == 0) {
                     self.ghost_n = 1;
-                    self.ghost_vp = r3d.render.frame.vp_still;
+                    self.ghost_vp = render3d.render.frame.vp_still;
                     gfx.requestScreenshot(ghost_pngs[self.aa][0]);
                 }
                 if (self.pk == 60 + 34 and self.ghost_n == 1) {
@@ -768,7 +768,7 @@ pub const Check = struct {
             const img = gfx.readImageFile(probe_png) orelse return self.unreadable();
             defer img.deinit();
             const ent = entity(sim, "probe").?;
-            var p = sim.world.get(r3d.GpuParticles3D, ent).?.*;
+            var p = sim.world.get(render3d.GpuParticles3D, ent).?.*;
             p.emitting = true;
             const g = sim.world.get(tr.Transform3D, ent).?;
             const xf = particles.xfOf(m3.Mat4.compose(g.pos, g.rot, g.scale));
@@ -874,7 +874,7 @@ const Roi = struct { x0: usize, x1: usize, y0: usize, y1: usize };
 
 /// The width curve of the default look, at `u` of the length.
 fn widthAt(u: f32) f32 {
-    const c = e.r3d.trail.Look{};
+    const c = e.render3d.trail.Look{};
     const x = std.math.clamp(u, 0, 1) * 3;
     const k: usize = @min(@as(usize, @intFromFloat(x)), 2);
     const f = x - @as(f32, @floatFromInt(k));
@@ -939,7 +939,7 @@ fn entity(sim: *game.Sim, name: []const u8) ?e.ecs.Entity {
 /// Starts or stops the recording of a `Trail3D`.
 fn emit(sim: *game.Sim, name: []const u8, on: bool) void {
     const ent = entity(sim, name) orelse return;
-    if (sim.world.get(r3d.Trail3D, ent)) |t| t.emitting = on;
+    if (sim.world.get(render3d.Trail3D, ent)) |t| t.emitting = on;
 }
 
 /// Forgets what a trail recorded.
@@ -950,7 +950,7 @@ fn reset(sim: *game.Sim, name: []const u8) void {
 
 fn enableParticles(sim: *game.Sim, name: []const u8, on: bool) void {
     const ent = entity(sim, name) orelse return;
-    if (sim.world.get(r3d.GpuParticles3D, ent)) |p| {
+    if (sim.world.get(render3d.GpuParticles3D, ent)) |p| {
         p.emitting = on;
         p.visible = on;
     }
@@ -960,7 +960,7 @@ fn enableParticles(sim: *game.Sim, name: []const u8, on: bool) void {
 fn start(sim: *game.Sim, name: []const u8) void {
     const ent = entity(sim, name) orelse return;
     particles.restart(ent);
-    if (sim.world.get(r3d.GpuParticles3D, ent)) |p| {
+    if (sim.world.get(render3d.GpuParticles3D, ent)) |p| {
         p.emitting = true;
         p.visible = true;
     }

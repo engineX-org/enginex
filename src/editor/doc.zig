@@ -29,7 +29,7 @@ const transform = @import("../transform.zig");
 const sprite_anim = @import("../anim/sprite_anim.zig");
 const anim = @import("../anim/anim.zig");
 const profile = @import("../profile.zig");
-const nav = if (profile.has3d) @import("../nav/nav.zig") else struct {};
+const nav3d = if (profile.has3d) @import("../nav3d/nav3d.zig") else struct {};
 const nav2d = @import("../nav2d/nav2d.zig");
 const skel2d = @import("../skel2d.zig");
 const bonemap_store = if (profile.has3d) @import("bonemap_store.zig") else struct {
@@ -40,8 +40,8 @@ const bonemap_store = if (profile.has3d) @import("bonemap_store.zig") else struc
         pub fn deinit(_: *Store) void {}
     };
 };
-const r3d_comps = if (profile.has3d) @import("../r3d/components.zig") else struct {};
-const clip_library = if (profile.has3d) @import("../r3d/clip_library.zig") else struct {};
+const render3d_comps = if (profile.has3d) @import("../render3d/components.zig") else struct {};
+const clip_library = if (profile.has3d) @import("../render3d/clip_library.zig") else struct {};
 
 const Allocator = std.mem.Allocator;
 const Entity = ecs.Entity;
@@ -599,7 +599,7 @@ pub const Doc = struct {
         }.run);
     }
 
-    /// The checks `transform.setParent` and `setParent3` make, so a refusal costs no rebuild.
+    /// The checks `transform.setParent2D` and `setParent3D` make, so a refusal costs no rebuild.
     fn checkParentable(d: *Doc, e: Entity, par: ?Entity) Error!void {
         const w = d.world();
         const three = w.has(transform.Transform3D, e);
@@ -612,13 +612,13 @@ pub const Doc = struct {
         if (par) |p| if (transform.isDescendantOf(w, p, e)) return error.Cycle;
     }
 
-    /// `transform.setParent` or `setParent3`, whichever the entity's transform asks for.
+    /// `transform.setParent2D` or `setParent3D`, whichever the entity's transform asks for.
     fn setParentOf(d: *Doc, ent: Entity, par: ?Entity, keep: transform.Keep) Error!void {
         const w = d.world();
         const r = if (w.has(transform.Transform3D, ent))
-            transform.setParent3(w, ent, par, keep)
+            transform.setParent3D(w, ent, par, keep)
         else
-            transform.setParent(w, ent, par, keep);
+            transform.setParent2D(w, ent, par, keep);
         r catch |err| switch (err) {
             error.Cycle => return error.Cycle,
             error.Dead => return error.NoSuchEntity,
@@ -1258,8 +1258,8 @@ pub const Doc = struct {
             }
         }
         if (comptime profile.has3d) {
-            if (d.host.world(d.host.ctx).resource(nav.world.Nav) != null) {
-                for (nav.dataSets()) |s| {
+            if (d.host.world(d.host.ctx).resource(nav3d.world.Nav) != null) {
+                for (nav3d.dataSets()) |s| {
                     if (n == d.data_buf.len) break;
                     d.data_buf[n] = s;
                     n += 1;
@@ -1295,7 +1295,7 @@ pub const Doc = struct {
         }
         d.bonemap_set = null;
         if (comptime profile.has3d) {
-            if (d.reg.indexOf(r3d_comps.MeshRenderer) != null and n < d.data_buf.len) {
+            if (d.reg.indexOf(render3d_comps.Mesh3D) != null and n < d.data_buf.len) {
                 d.data_buf[n] = d.bonemaps.dataSet();
                 d.bonemap_set = n;
                 n += 1;
@@ -2192,7 +2192,7 @@ pub const Doc = struct {
     /// written; the game's own source may not be the folder it went to).
     fn overlay(d: *Doc, path: []const u8, bytes: []const u8) Error!void {
         const owned_path = try d.pool.allocator().dupe(u8, path);
-        const owned = try scene.loader_dupeZ(d.pool.allocator(), bytes);
+        const owned = try scene.dupeZ(d.pool.allocator(), bytes);
         var replaced = false;
         for (d.written.items) |*f| {
             if (std.mem.eql(u8, f.path, path)) {
@@ -2334,7 +2334,7 @@ pub const Doc = struct {
         // The file: the scene as text, loaded into a scratch world, cut down to the selection.
         const full = try d.sceneBytes();
         defer d.gpa.free(full);
-        const full_z = try scene.loader_dupeZ(d.gpa, full);
+        const full_z = try scene.dupeZ(d.gpa, full);
         defer d.gpa.free(full_z);
         var scratch = ecs.World.init(d.gpa, .{ .threads = 0 }) catch return error.SceneError;
         defer scratch.deinit();

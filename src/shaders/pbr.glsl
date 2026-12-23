@@ -269,7 +269,7 @@ vec3 sh_ambient(vec3 n) {
     return max(c, vec3(0.0));
 }
 
-// Position of a direction in the equirect sky images (see `r3d/environment.zig`).
+// Position of a direction in the equirect sky images (see `render3d/environment.zig`).
 vec2 sky_uv(vec3 d) {
     return vec2(atan(d.x, -d.z) / (2.0 * PI) + 0.5, acos(clamp(d.y, -1.0, 1.0)) / PI);
 }
@@ -308,7 +308,7 @@ vec4 vf_lookup(vec2 uv, float depth) {
     return vec4(v.rgb * f, mix(1.0, v.a, f));
 }
 
-// SDFGI (see r3d/sdfgi.zig and sdfgi.glsl): the light of the probe image. A probe has an octahedral radiance tile
+// SDFGI (see render3d/sdfgi.zig and sdfgi.glsl): the light of the probe image. A probe has an octahedral radiance tile
 // (the light seen along each direction, and the distance to what was seen in w) and an irradiance tile, in
 // the bands of one image. `gi_oct` is the position of a direction in the tile.
 vec2 gi_oct(vec3 d) {

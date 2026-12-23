@@ -4,7 +4,7 @@ const e = @import("enginex");
 const game = @import("game.zig");
 
 const gfx = e.gfx;
-const r3d = e.r3d;
+const render3d = e.render3d;
 const m = e.math;
 const Vec3 = e.math3d.Vec3;
 
@@ -126,7 +126,7 @@ pub const Check = struct {
 const Px = struct { x: i32, y: i32 };
 
 fn project(img: gfx.Rgba, p: Vec3) Px {
-    const clip = r3d.render.frame.vp.transform4(p);
+    const clip = render3d.render.frame.vp.transform4(p);
     return .{
         .x = @intFromFloat((clip.x / clip.w * 0.5 + 0.5) * @as(f32, @floatFromInt(img.w))),
         .y = @intFromFloat((1 - (clip.y / clip.w * 0.5 + 0.5)) * @as(f32, @floatFromInt(img.h))),

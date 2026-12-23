@@ -57,7 +57,7 @@ fn set(name: []const u8, value: anytype) void {
 }
 
 pub fn draw(g: *Game, alpha: f32) void {
-    const cam = e.camera.viewFor(&g.world, 0, alpha).eye();
+    const cam = e.camera2d.viewFor(&g.world, 0, alpha).eye();
     gfx.time = g.real_t;
     const vs = v2(gfx.view_w, gfx.view_h);
     const mine_k = m.clamp01((cam.y - level.MINE_TOP_Y * T) / (4.0 * T) + 0.5);
@@ -345,7 +345,7 @@ fn drawWorld(g: *Game, w: *ecs.World, facts: *const scene_load.Facts, cv: *gfx.C
         var found: std.ArrayList(gfx.Light) = .empty;
         defer found.deinit(alloc);
         order.lights(w, alpha, &found);
-        for (found.items) |l| gfx.lights.append(alloc, .{ .pos = l.pos.sub(ctx.shift), .color = l.color, .energy = l.energy * ctx.dim, .radius = l.radius, .shadow = l.shadow, .context = true }) catch {};
+        for (found.items) |l| gfx.lights.append(alloc, .{ .pos = l.pos.sub(ctx.shift), .color = l.color, .intensity = l.intensity * ctx.dim, .radius = l.radius, .shadow = l.shadow, .context = true }) catch {};
     } else order.lights(w, alpha, &gfx.lights);
     occluder_list.clear();
     var oit = w.query(.{ comps.Solid, ?SceneId, ?comps.Spawned }).chunks();
@@ -376,7 +376,7 @@ pub fn drawContext(g: *Game, world: *ecs.World, facts: *const scene_load.Facts, 
 
 /// How deep in the mine the view is (0 outpost, 1 mine), from the game's camera.
 fn mineK(g: *Game) f32 {
-    const cam = e.camera.current(&g.world).eye();
+    const cam = e.camera2d.current(&g.world).eye();
     return m.clamp01((cam.y - level.MINE_TOP_Y * T) / (4.0 * T) + 0.5);
 }
 

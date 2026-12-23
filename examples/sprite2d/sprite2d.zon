@@ -1,4 +1,4 @@
-// A lit 2D world, as the built-in Sprite and lights draw it. The world canvas draws colour and a light mask
+// A lit 2D world, as the built-in Sprite2D and lights draw it. The world canvas draws colour and a light mask
 // (two targets), the normals canvas the normal maps of the sprites, the lights pass every light with its
 // shadows, and the window shows albedo * (modulate + lit * lights). The modulate is the ambient light that
 // a `CanvasModulate` component sets.

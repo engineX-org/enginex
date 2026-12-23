@@ -1,7 +1,7 @@
 const std = @import("std");
 const m = @import("../math.zig");
 const ecs = @import("../ecs/ecs.zig");
-const phys = @import("../physics/components.zig");
+const phys = @import("../physics2d/components.zig");
 const scene = @import("../scene/scene.zig");
 const fileio = @import("../fileio.zig");
 const debug = @import("../debug.zig");
@@ -88,7 +88,7 @@ const Game = struct {
         g.world = try ecs.World.init(alloc, .{ .threads = 0 });
         nav2d.install(&g.world, .{});
         nav2d.bakeFrom(&g.world, Layer);
-        const z = try scene.loader_dupeZ(alloc, text);
+        const z = try scene.dupeZ(alloc, text);
         defer alloc.free(z);
         var diag: scene.Diag = .{};
         g.loaded = scene.loadBytes(&g.world, &g.prefabs, scene_path, z, .{ .diag = &diag }) catch |err| {
