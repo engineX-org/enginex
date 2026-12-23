@@ -9,6 +9,7 @@ const physics = @import("../physics/physics.zig");
 const scene = @import("../scene/scene.zig");
 const anim = @import("../anim/anim.zig");
 const fileio = @import("../fileio.zig");
+const profile = @import("../profile.zig");
 
 /// The test binaries of the 3D and the 2D profile run side by side, so each writes to its own folder.
 const test_dir = if (@import("../profile.zig").has3d) ".zig-cache/editor_test" else ".zig-cache/editor_test_2d";
@@ -92,8 +93,18 @@ var reg_ready = false;
 var plain_storage: scene.Registry = undefined;
 var plain_ready = false;
 var plain_game = false;
+var builtin_storage: scene.Registry = undefined;
+var builtin_ready = false;
+var builtin_game = false;
 
 fn registry() *const scene.Registry {
+    if (builtin_game) {
+        if (!builtin_ready) {
+            builtin_storage = scene.Registry.init(scene.gameComponents(.{Lamp}));
+            builtin_ready = true;
+        }
+        return &builtin_storage;
+    }
     if (plain_game) {
         if (!plain_ready) {
             plain_storage = scene.Registry.init(.{ Transform2D, Lamp });
@@ -1681,6 +1692,34 @@ test "editor: a game without ChildOf deletes the entity itself and undo brings i
     try f.expectText(plain_scene);
 }
 
+test "editor: Add component offers the built-ins of the profile to a game that lists only its own" {
+    plain_game = true;
+    builtin_game = true;
+    defer plain_game = false;
+    defer builtin_game = false;
+    var f = try Fixture.init();
+    defer f.deinit();
+    const e = f.doc.entity(1).?;
+    var offered: std.ArrayList([]const u8) = .empty;
+    defer offered.deinit(alloc);
+    for (f.doc.reg.entries, 0..) |en, i| {
+        if (f.doc.offersAdd(e, i)) try offered.append(alloc, en.name);
+    }
+    const has = struct {
+        fn name(list: []const []const u8, want: []const u8) bool {
+            for (list) |n| if (std.mem.eql(u8, n, want)) return true;
+            return false;
+        }
+    }.name;
+    for ([_][]const u8{ "Tween", "TimelinePlayer", "Sprite2D", "PointLight2D", "Camera2D", "Body2D", "Lamp" }) |want| {
+        try std.testing.expect(has(offered.items, want));
+    }
+    try std.testing.expectEqual(profile.has3d, has(offered.items, "MeshRenderer"));
+    try std.testing.expect(!has(offered.items, "Transform2D"));
+    try f.doc.addComponent(1, "Tween");
+    try std.testing.expect(f.game.world.has(anim.Tween, e));
+}
+
 const door_timeline: [:0]const u8 =
     \\.{ .version = 1, .tracks = .{
     \\    .{ .component = "Lamp", .field = "energy", .keys = .{ .{ .t = 0, .value = .{ .float = 0 } } } },
@@ -1702,7 +1741,7 @@ const cutscene_scene: [:0]const u8 =
 ;
 
 test "editor: the Inspector rows of a TimelinePlayer name the entity of each track, or what is not found" {
-    const reg = scene.Registry.init(.{ ChildOf, Lamp } ++ anim.components);
+    const reg = scene.Registry.init(scene.gameComponents(.{Lamp}));
     const files = [_]scene.EmbeddedFile{.{ .path = "anim/door.timeline", .bytes = door_timeline }};
     const source: scene.EmbeddedSource = .{ .files = &files };
     var world = try ecs.World.init(alloc, .{ .threads = 0 });
@@ -1750,7 +1789,7 @@ const names_scene: [:0]const u8 =
 ;
 
 test "editor: the Inspector rows of a TimelinePlayer show #Name tracks as found, missing and duplicate, live" {
-    const reg = scene.Registry.init(.{ ChildOf, Lamp } ++ anim.components);
+    const reg = scene.Registry.init(scene.gameComponents(.{Lamp}));
     const files = [_]scene.EmbeddedFile{.{ .path = "anim/names.timeline", .bytes = names_timeline }};
     const source: scene.EmbeddedSource = .{ .files = &files };
     var world = try ecs.World.init(alloc, .{ .threads = 0 });

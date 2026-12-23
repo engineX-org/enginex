@@ -131,6 +131,9 @@ pub fn draw(w: *ecs.World, cv: *gfx.Canvas, normals: ?*gfx.Canvas, alpha: f32) v
 // ------------------------------------------------------------------------------ meshes
 
 /// A mesh built by this module. Free it with `deinit` and the allocator that made it.
+/// The components a scene file can hold; `scene.builtin_components` registers them for every game.
+pub const components = .{Mesh2D};
+
 pub const Mesh = struct {
     vertices: []Vertex = &.{},
     indices: []u32 = &.{},

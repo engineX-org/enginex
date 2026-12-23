@@ -125,7 +125,7 @@ pub const Tuning = struct {
     wolf_nav: bool = true,
 };
 
-pub const scene_types = r3d.components.scene_components ++ .{ tr.ChildOf, p3.Body3D, p3.CharacterState3D, Collider, ModelCollider, Hero, Wolf, Crystal } ++ e.nav.components ++ e.anim.components;
+pub const scene_types = .{ Collider, ModelCollider, Hero, Wolf, Crystal };
 
 // ------------------------------------------------------------------------------ helpers
 
@@ -547,7 +547,7 @@ var shared_reg_ready = false;
 
 fn sharedRegistry() *scene.Registry {
     if (!shared_reg_ready) {
-        shared_reg = scene.Registry.init(scene_types);
+        shared_reg = scene.Registry.init(scene.gameComponents(scene_types));
         shared_reg_ready = true;
     }
     return &shared_reg;
@@ -698,7 +698,7 @@ pub fn moveFrom(yaw: f32, x: f32, fwd: f32) Vec3 {
 
 /// The canonical text of a scene or prefab file of this example: what the editor would save for it.
 pub fn canonical(gpa: std.mem.Allocator, rel: []const u8, bytes: [:0]const u8) ![]u8 {
-    var reg = scene.Registry.init(scene_types);
+    var reg = scene.Registry.init(scene.gameComponents(scene_types));
     var disk: scene.DiskSource = .{ .root = e.fileio.project_dir };
     var prefabs = scene.Prefabs.init(gpa, &reg, disk.source());
     defer prefabs.deinit();

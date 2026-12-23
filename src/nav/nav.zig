@@ -62,6 +62,7 @@ pub const nearestPoint = world.nearestPoint;
 pub const raycast = world.raycast;
 
 /// The components a scene file can hold; add them to the game's scene registry.
+/// The components a scene file can hold; `scene.builtin_components` registers them for every game.
 pub const components = .{ NavMesh, NavAgent };
 
 /// Adds the navigation resource and the agent system (`.update`). Call it before the systems that

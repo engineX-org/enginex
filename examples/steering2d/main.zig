@@ -32,7 +32,7 @@ const group_colors = [4]m.Color{ m.Color.hex("5aa9ff"), m.Color.hex("ffa24a"), m
 
 const scene = e.scene;
 const scene_path = "scenes/steering2d.scene";
-const scene_types = .{ Transform2D, Look } ++ steering.components;
+const scene_types = .{Look};
 
 var registry: scene.Registry = undefined;
 var prefabs: scene.Prefabs = undefined;
@@ -314,7 +314,7 @@ const Game = struct {
                 std.process.exit(2);
             };
         }
-        registry = scene.Registry.init(scene_types);
+        registry = scene.Registry.init(scene.gameComponents(scene_types));
         scene_source = ctx.source;
         if (ctx.mode == .editor) {
             const bytes = ctx.source.read(ctx.gpa, scene_path) orelse {

@@ -271,6 +271,9 @@ pub fn drawSprite(world: *gfx.Canvas, normals: *gfx.Canvas, tex: CanvasTexture, 
 
 /// A textured rectangle for `drawQuad`. The UVs run over the corners: `uv0` is the top left of `rect`
 /// and `uv1` the bottom right, so swapping the two mirrors the texels.
+/// The components a scene file can hold; `scene.builtin_components` registers them for every game.
+pub const components = .{ PointLight2D, DirectionalLight2D, LightOccluder2D, CanvasModulate };
+
 pub const Quad = struct {
     rect: Rect,
     uv0: Vec2 = .{},

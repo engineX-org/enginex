@@ -46,7 +46,7 @@ var registry_ready = false;
 
 fn reg() *const scene.Registry {
     if (!registry_ready) {
-        registry = scene.Registry.init(r3d_comps.scene_components ++ .{tr.ChildOf});
+        registry = scene.Registry.init(scene.builtin_components);
         registry_ready = true;
     }
     return &registry;

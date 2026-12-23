@@ -22,7 +22,7 @@ pub const Move = struct { x: f32 = 0, y: f32 = 0 };
 const Act = enum { left, right, up, down, quit };
 
 pub const Game = struct {
-    pub const components = .{ Transform2D, e.camera.Camera2D, Mover } ++ e.sprite2d.components;
+    pub const components = .{Mover};
 
     map: e.input.ActionMap(Act) = .{},
     font: ?text.FontVar = null,
@@ -103,6 +103,14 @@ test "the crate moves at its speed and the lamp, sprite and camera load with the
     try std.testing.expectEqual(@as(usize, 1), w.query(.{e.sprite2d.Sprite}).count());
     try std.testing.expectEqual(@as(usize, 1), w.query(.{e.lights2d.PointLight2D}).count());
     try std.testing.expectEqual(@as(usize, 1), w.query(.{e.camera.Camera2D}).count());
+}
+
+test "a scene and the editor's Add component can use every engine component, with only Mover listed here" {
+    var h = try e.app.Harness(Game).init(std.testing.allocator, options);
+    defer h.deinit();
+    for ([_][]const u8{ "Mover", "Transform2D", "Camera2D", "Sprite2D", "PointLight2D", "Tween", "TimelinePlayer", "Body2D" }) |name| {
+        try std.testing.expect(h.ctx.registry.find(name) != null);
+    }
 }
 
 test "a scene that does not load is reported and the open scene stays" {

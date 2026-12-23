@@ -284,11 +284,20 @@ pub fn build(b: *std.Build) !void {
     var two_d_opts = engine_opts;
     two_d_opts.profile = .@"2d";
     two_d_opts.smaa = false;
-    const unit_2d = b.addTest(.{ .root_module = game_build.addEngine(b, b, two_d_opts), .name = "enginex_test_2d" });
+    const engine_2d = game_build.addEngine(b, b, two_d_opts);
+    const unit_2d = b.addTest(.{ .root_module = engine_2d, .name = "enginex_test_2d" });
     const test_2d = b.step("test-2d", "The engine unit tests built with the 2D profile");
     const run_2d = b.addRunArtifact(unit_2d);
     test_2d.dependOn(&run_2d.step);
     test_step.dependOn(test_2d);
+    const builtin_twice = b.addObject(.{ .name = "builtin_twice", .root_module = b.createModule(.{
+        .root_source_file = b.path("tools/builtin_twice.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "enginex", .module = engine_2d }},
+    }) });
+    builtin_twice.expect_errors = .{ .contains = "scene: Transform2D is a built-in component that enginex registers for every game; remove it from the game's components" };
+    test_2d.dependOn(&builtin_twice.step);
     var two_d_smaa_opts = two_d_opts;
     two_d_smaa_opts.smaa = true;
     const unit_2d_smaa = b.addTest(.{ .root_module = game_build.addEngine(b, b, two_d_smaa_opts), .name = "enginex_test_2d_smaa" });

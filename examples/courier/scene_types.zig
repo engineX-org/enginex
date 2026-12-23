@@ -10,11 +10,7 @@ const scene = e.scene;
 const comps = @import("components.zig");
 const enemy = @import("enemy.zig");
 
-/// Registration order is the order components are written in.
 pub const types = .{
-    comps.Transform2D,
-    comps.ChildOf,
-    comps.Body2D,
     comps.Collider,
     comps.Solid,
     comps.Terrain,
@@ -37,12 +33,6 @@ pub const types = .{
     comps.Player,
     comps.ParallaxLayer,
     comps.FogLayer,
-    e.camera.Camera2D,
-    e.camera.Follow,
-    e.camera.LookAhead,
-    e.camera.DeadZone,
-    e.camera.Confiner,
-    e.camera.Shake,
 };
 
 var storage: scene.Registry = undefined;
@@ -51,7 +41,7 @@ var ready = false;
 /// The registry, built on first use (component ids are assigned at run time).
 pub fn registry() *const scene.Registry {
     if (!ready) {
-        storage = scene.Registry.init(types);
+        storage = scene.Registry.init(scene.gameComponents(types));
         ready = true;
     }
     return &storage;

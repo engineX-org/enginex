@@ -43,6 +43,7 @@ const std = @import("std");
 const ecs = @import("../ecs/ecs.zig");
 const reflect = @import("reflect.zig");
 const reg_mod = @import("registry.zig");
+const builtin = @import("builtin.zig");
 const parse = @import("parse.zig");
 const Source = @import("source.zig").Source;
 
@@ -389,7 +390,7 @@ pub fn readRemove(ctx: *reflect.ReadCtx, reg: *const Registry, node: Zoir.Node.I
             .string_literal => |n| return ctx.fail(ctx.doc.loc(item), ".remove names components as enum literals: write .{s} instead of \"{s}\"", .{ n, n }),
             else => return ctx.fail(ctx.doc.loc(item), "expected a component name like .Collider2D in .remove", .{}),
         };
-        const idx = reg.find(nm) orelse return ctx.fail(ctx.doc.loc(item), "unknown component .{s}", .{nm});
+        const idx = reg.find(nm) orelse return builtin.unknown(ctx, ctx.doc.loc(item), reg, nm);
         if (!has.hasEntry(idx)) {
             if (ctx.stale_ok) continue;
             return ctx.fail(ctx.doc.loc(item), "cannot remove {s}: {s} does not have it", .{ nm, where });
@@ -688,7 +689,7 @@ const Builder = struct {
         for (cs.names, 0..) |_, k| {
             const cname = cs.name(ctx, k);
             const idx = reg.find(cname) orelse
-                return ctx.fail(ctx.doc.nameLoc(cs.val(k)), "unknown component .{s}", .{cname});
+                return builtin.unknown(ctx, ctx.doc.nameLoc(cs.val(k)), reg, cname);
             if (removed.has(idx)) return ctx.fail(ctx.doc.nameLoc(cs.val(k)), "component {s} is both removed and given", .{cname});
             const e = &reg.entries[idx];
             const existing = n.find(idx);

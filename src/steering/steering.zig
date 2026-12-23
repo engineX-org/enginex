@@ -20,18 +20,18 @@ const debug = @import("../debug.zig");
 pub const grid = @import("grid.zig");
 pub const orca = @import("orca.zig");
 pub const system_impl = @import("system.zig");
-pub const components_impl = @import("components.zig");
+const comps = @import("components.zig");
 
 pub const Grid = grid.Grid;
-pub const Agent = components_impl.Agent;
-pub const SteerGoal = components_impl.SteerGoal;
-pub const GoalKind = components_impl.GoalKind;
+pub const Agent = comps.Agent;
+pub const SteerGoal = comps.SteerGoal;
+pub const GoalKind = comps.GoalKind;
 pub const Steering = system_impl.Steering;
 pub const system = system_impl.system;
 pub const drawAgent = system_impl.drawAgent;
 pub const noise = system_impl.noise;
 
-/// The components a scene file can hold; add them to the game's scene registry.
+/// The components a scene file can hold; `scene.builtin_components` registers them for every game.
 pub const components = .{ Agent, SteerGoal };
 
 pub const Config = struct {

@@ -4,7 +4,8 @@
 //!
 //! The game type `G` is any struct. Everything below is optional unless said:
 //!
-//!     pub const components = .{ ... };                     // component types a scene file can name (tier 1)
+//!     pub const components = .{ Mover, Enemy };            // the game's own components; the engine's are
+//!                                                          // `scene.builtin_components`, listing one is a compile error
 //!     pub const Flags = struct { demo: bool = false };     // the game's own flags: `--demo`, `--shot-tick=3`
 //!     pub fn install(ctx: *Ctx) void                       // tier 1: world made, scene not loaded yet
 //!     pub fn init(g: *G, ctx: *Ctx[, flags: Flags]) !void  // `g` is undefined; the scene is loaded
@@ -308,7 +309,7 @@ fn Runner(comptime G: type) type {
                 .game_flags = game_flags,
                 .game = undefined,
                 .world = undefined,
-                .registry = if (@hasDecl(G, "components")) scene.Registry.init(G.components) else undefined,
+                .registry = scene.Registry.init(scene.gameComponents(if (@hasDecl(G, "components")) G.components else .{})),
                 .prefabs = undefined,
                 .disk = .{ .root = fileio.project_dir },
                 .embedded = .{ .files = opts.files },

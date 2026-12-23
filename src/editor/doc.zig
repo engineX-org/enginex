@@ -340,6 +340,10 @@ pub const Doc = struct {
         return d.redo_stack.items[d.redo_stack.items.len - 1].label;
     }
 
+    pub fn offersAdd(d: *const Doc, e: Entity, entry: usize) bool {
+        return !d.world().hasId(e, d.reg.ids[entry]) and !d.isDerived(e, entry) and profile.visible(d.reg.entries[entry].dims);
+    }
+
     /// True while the entity's component `entry` comes from another component's `scene_derives`:
     /// the game fills it in, the file does not hold it.
     pub fn isDerived(d: *const Doc, e: Entity, entry: usize) bool {

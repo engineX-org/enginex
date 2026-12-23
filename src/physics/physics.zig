@@ -41,23 +41,26 @@ const std = @import("std");
 const m = @import("../math.zig");
 const ecs = @import("../ecs/ecs.zig");
 
-pub const components = @import("components.zig");
+const comps = @import("components.zig");
 pub const layers = @import("layers.zig");
 pub const events = @import("events.zig");
 pub const transform = @import("../transform.zig");
 pub const systems = @import("systems.zig");
 const world_mod = @import("world.zig");
 
-pub const Transform2D = components.Transform2D;
-pub const PrevTransform2D = components.PrevTransform2D;
-pub const GlobalTransform2D = components.GlobalTransform2D;
-pub const ChildOf = components.ChildOf;
-pub const Body2D = components.Body2D;
-pub const BodyKind = components.BodyKind;
-pub const CharacterState2D = components.CharacterState2D;
-pub const Collider2D = components.Collider2D;
-pub const Shape = components.Shape;
-pub const Capsule = components.Capsule;
+pub const Transform2D = comps.Transform2D;
+pub const PrevTransform2D = comps.PrevTransform2D;
+pub const GlobalTransform2D = comps.GlobalTransform2D;
+pub const ChildOf = comps.ChildOf;
+pub const Body2D = comps.Body2D;
+pub const BodyKind = comps.BodyKind;
+pub const CharacterState2D = comps.CharacterState2D;
+pub const Collider2D = comps.Collider2D;
+pub const Shape = comps.Shape;
+pub const Capsule = comps.Capsule;
+
+/// The components a scene file can hold; `Collider2D` is made by the game's `Layers`, so it is the game's.
+pub const components = .{ Body2D, CharacterState2D };
 
 pub const Layers = layers.Layers;
 pub const LayerMask = layers.LayerMask;

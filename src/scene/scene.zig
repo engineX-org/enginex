@@ -3,7 +3,7 @@
 //! `prefab.zig` for prefab trees, variants and removal, `origin.zig` for where an entity's values come
 //! from, and `reflect.zig` for what a component field may be.
 //!
-//!     const reg = scene.Registry.init(.{ Transform2D, Enemy, Sprite });
+//!     const reg = scene.Registry.init(scene.gameComponents(.{ Enemy, Mover }));
 //!     var prefabs = scene.Prefabs.init(gpa, &reg, source);
 //!     var loaded = try scene.load(&world, &prefabs, "scenes/level.scene", .{ .diag = &diag });
 //!     try scene.save(&world, &prefabs, &writer, .{});
@@ -20,6 +20,9 @@ pub const Note = @import("registry.zig").Note;
 pub const Notes = @import("registry.zig").Notes;
 pub const ChoiceSink = @import("registry.zig").ChoiceSink;
 pub const components = @import("components.zig");
+const builtin = @import("builtin.zig");
+pub const builtin_components = builtin.builtin_components;
+pub const gameComponents = builtin.gameComponents;
 pub const SceneId = components.SceneId;
 pub const Name = components.Name;
 pub const PrefabLink = components.PrefabLink;
@@ -90,4 +93,6 @@ pub const removedOf = origin.removedOf;
 test {
     std.testing.refAllDecls(@This());
     _ = @import("tests.zig");
+    _ = @import("builtin.zig");
+    _ = @import("builtin_tests.zig");
 }

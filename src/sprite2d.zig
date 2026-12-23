@@ -76,13 +76,8 @@ comptime {
     reflect.validate(Sprite, "Sprite");
 }
 
-pub const components = .{
-    Sprite,
-    lights2d.PointLight2D,
-    lights2d.DirectionalLight2D,
-    lights2d.LightOccluder2D,
-    lights2d.CanvasModulate,
-};
+/// The components a scene file can hold; `scene.builtin_components` registers them for every game.
+pub const components = .{Sprite};
 
 pub fn quadOf(sp: Sprite, tex: *const gfx.Texture) lights2d.Quad {
     const whole = sp.region.size.x <= 0 or sp.region.size.y <= 0;

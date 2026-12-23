@@ -95,6 +95,7 @@ pub const max_vertices = 1 << 16;
 
 pub const Vertex = gfx.MeshVertex;
 
+/// The components a scene file can hold; `scene.builtin_components` registers them for every game.
 pub const components = .{Skeleton2D};
 
 pub const Bone = struct {

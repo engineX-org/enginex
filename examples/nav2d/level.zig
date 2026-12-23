@@ -47,7 +47,7 @@ pub const mesh_asset = "nav2d.navmesh2d";
 
 pub const Look = struct { index: u8 = 0 };
 
-const scene_types = .{ Transform2D, Body2D, Collider2D, Look } ++ nav2d.components ++ e.steering.components;
+const scene_types = .{ Collider2D, Look };
 var registry: scene.Registry = undefined;
 var registry_ready = false;
 
@@ -57,7 +57,7 @@ pub const Loaded = struct {
 
     pub fn init(l: *Loaded, w: *ecs.World, source: scene.Source, text: ?[:0]const u8) !void {
         if (!registry_ready) {
-            registry = scene.Registry.init(scene_types);
+            registry = scene.Registry.init(scene.gameComponents(scene_types));
             registry_ready = true;
         }
         l.prefabs = scene.Prefabs.init(e.fileio.alloc, &registry, source);
