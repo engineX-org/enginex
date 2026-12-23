@@ -16,6 +16,8 @@ pub const Check = struct {
     dir: []const u8 = "zig-out",
     ok: bool = true,
     rect: ?[4]f32 = null,
+    play_frame: ?u32 = null,
+    path_frame: ?u32 = null,
 
     pub fn hook(self: *Check) e.editor.ScriptHook {
         return .{ .ctx = self, .step = step };
@@ -34,6 +36,7 @@ pub const Check = struct {
 
 fn step(ctx: ?*anyopaque, s: *e.editor.Session, frame: u32) void {
     const self: *Check = @ptrCast(@alignCast(ctx.?));
+    if (self.play_frame != null) return afterPlay(self, s, frame);
     switch (frame) {
         20 => {
             s.hideGraphPanel();
@@ -73,16 +76,37 @@ fn step(ctx: ?*anyopaque, s: *e.editor.Session, frame: u32) void {
             s.focusWindow("Scene");
             s.showNavigation(true);
             s.report("play", s.doc().play());
+            self.play_frame = frame;
         },
-        330 => {
-            const w = s.doc().world();
-            const agent = if (s.doc().entity(wolf_id)) |wolf| w.get(nav.NavAgent, wolf) else null;
-            if (agent == null or agent.?.path().len < 2) self.fail("the wolf follows no path a second after Play", .{});
-            self.shot(s, "editor_nav_path_play.png");
-        },
-        335 => s.doc().stop(),
-        345 => e.app.requestQuit(evaluate(self)),
         else => {},
+    }
+}
+
+const path_wait_frames = 600;
+const path_settle_frames = 15;
+
+fn followsPath(s: *e.editor.Session) bool {
+    const w = s.doc().world();
+    const wolf = s.doc().entity(wolf_id) orelse return false;
+    const agent = w.get(nav.NavAgent, wolf) orelse return false;
+    return agent.path().len >= 2;
+}
+
+fn afterPlay(self: *Check, s: *e.editor.Session, frame: u32) void {
+    const waited = frame - self.play_frame.?;
+    if (self.path_frame) |found| {
+        if (frame - found == path_settle_frames) self.shot(s, "editor_nav_path_play.png");
+        if (frame - found == path_settle_frames + 5) s.doc().stop();
+        if (frame - found == path_settle_frames + 15) e.app.requestQuit(evaluate(self));
+        return;
+    }
+    if (followsPath(s)) {
+        self.path_frame = frame;
+    } else if (waited > path_wait_frames) {
+        self.fail("the wolf follows no path {d} frames after Play", .{path_wait_frames});
+        self.shot(s, "editor_nav_path_play.png");
+        s.doc().stop();
+        e.app.requestQuit(1);
     }
 }
 

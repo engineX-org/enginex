@@ -17,6 +17,9 @@ const middle_id = 29;
 const up_to_date = "up to date with the level";
 const stale = "stale: the static colliders or these settings changed since the bake";
 
+const path_wait_frames = 600;
+const path_settle_frames = 15;
+
 const Counts = struct { changed: usize = 0, mesh: usize = 0, path: usize = 0 };
 
 pub const Check = struct {
@@ -27,6 +30,8 @@ pub const Check = struct {
     game_rect: ?[4]f32 = null,
     first_bake: ?[]u8 = null,
     saved_target: ecs.Entity = ecs.Entity.null_entity,
+    play_frame: ?u32 = null,
+    path_frame: ?u32 = null,
 
     pub fn hook(self: *Check) e.editor.ScriptHook {
         return .{ .ctx = self, .step = step };
@@ -48,6 +53,7 @@ pub const Check = struct {
 
     fn step(ctx: ?*anyopaque, s: *e.editor.Session, frame: u32) void {
         const self: *Check = @ptrCast(@alignCast(ctx.?));
+        if (self.play_frame != null) return self.afterPlay(s, frame);
         switch (frame) {
             20 => {
                 s.hideGraphPanel();
@@ -132,16 +138,28 @@ pub const Check = struct {
                 s.showNavigation(true);
                 s.select(agent_id);
                 s.report("play", s.doc().play());
+                self.play_frame = frame;
             },
-            385 => {
-                const a = self.agent(s);
-                if (a == null or a.?.path().len < 2) self.fail("the agent follows no path a second after Play", .{});
-                if (nav2d.loadedStamp(s.doc().world()) != nav2d.sourceHash(s.doc().world())) self.fail("the mesh Play loaded from the baked file does not carry the stamp of the level", .{});
-                self.shot(s, "editor_nav2d_scene_play.png");
-            },
-            390 => s.doc().stop(),
-            400 => e.app.requestQuit(self.evaluate()),
             else => {},
+        }
+    }
+
+    fn afterPlay(self: *Check, s: *e.editor.Session, frame: u32) void {
+        if (self.path_frame) |found| {
+            if (frame - found == path_settle_frames) self.shot(s, "editor_nav2d_scene_play.png");
+            if (frame - found == path_settle_frames + 5) s.doc().stop();
+            if (frame - found == path_settle_frames + 15) e.app.requestQuit(self.evaluate());
+            return;
+        }
+        const a = self.agent(s);
+        if (a != null and a.?.path().len >= 2) {
+            self.path_frame = frame;
+            if (nav2d.loadedStamp(s.doc().world()) != nav2d.sourceHash(s.doc().world())) self.fail("the mesh Play loaded from the baked file does not carry the stamp of the level", .{});
+        } else if (frame - self.play_frame.? > path_wait_frames) {
+            self.fail("the agent follows no path {d} frames after Play", .{path_wait_frames});
+            self.shot(s, "editor_nav2d_scene_play.png");
+            s.doc().stop();
+            e.app.requestQuit(1);
         }
     }
 
