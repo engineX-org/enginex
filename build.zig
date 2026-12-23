@@ -843,6 +843,26 @@ pub fn build(b: *std.Build) !void {
         test_hero3d_shadow.dependOn(&r.step);
     }
 
+    const test_hero3d_shadow_bias = b.step("test-hero3d-shadow-bias", "Rendered check of shadow bias in metres (offscreen by default)");
+    {
+        const runs = [_][]const []const u8{
+            &.{ "--shadow-bias-check", "--lockstep" },
+            &.{ "--shadow-bias-check", "--lockstep", "--graph=examples/hero3d/hero3d_shadow_small.zon", "--sun-atlas=2048" },
+        };
+        var prev: ?*std.Build.Step = null;
+        for (runs) |args| {
+            const r = b.addRunArtifact(hero3d.exe);
+            r.setCwd(b.path("."));
+            r.addArgs(args);
+            if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
+            r.has_side_effects = true;
+            r.expectExitCode(0);
+            if (prev) |p| r.step.dependOn(p);
+            prev = &r.step;
+            test_hero3d_shadow_bias.dependOn(&r.step);
+        }
+    }
+
     // Needs a window and a GPU, so it is not part of `test`: a camera path past a wall, with cuts and a fast turn, shot with
     // occlusion culling off and on; every frame with it on equals the frame with it off.
     const test_hero3d_occlusion = b.step("test-hero3d-occlusion", "Rendered check of occlusion culling (window and GPU)");

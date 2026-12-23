@@ -317,6 +317,7 @@ const max_point_faces = lights_mod.max_point_shadows * shadow.faces_per_light;
 var point_lists: [max_point_faces]DrawList = @splat(.{});
 /// Side of a tile of the point shadow target; set when the graph is activated.
 var point_tile: u32 = 512;
+var sun_tile: u32 = 2048;
 var inst_rows: std.ArrayList([12]f32) = .empty;
 /// Last frame's rows of the instances of the camera's opaque list (temporal antialiasing), in the
 /// order of `inst_rows` for that list, and the pool the items point into while the frame is built.
@@ -917,7 +918,7 @@ fn fitCascades(sun: *Sun, l: comps.DirectionalLight, view: cam3d.View3D) void {
     const cam = shadow.CameraFrustum{ .world = view.worldMatrix(), .half_x = half_y * frame.aspect, .half_y = half_y, .ortho = view.ortho };
     const travel = sun.to_sun.neg();
     for (0..sun.cascades) |i| {
-        const c = shadow.fitCascade(cam, splits[i], splits[i + 1], travel, 2048, 80);
+        const c = shadow.fitCascade(cam, splits[i], splits[i + 1], travel, @floatFromInt(sun_tile), 80);
         sun.vp[i] = c.view_proj;
         sun.far[i] = splits[i + 1];
         sun.texel[i] = c.texel;
@@ -2051,6 +2052,7 @@ var depth_pass_samples: u8 = 1;
 
 pub fn beginPrepare() void {
     sun_slot = null;
+    sun_tile = 2048;
     spot_slot = null;
     point_slot = null;
     sky_stage = false;
@@ -2071,6 +2073,9 @@ pub fn prepareStep(plan: *const pl.Plan, ss: pl.Scene3DStep, idx: usize) void {
     switch (ss.stage) {
         .sun_shadow => {
             sun_slot = ss.depth.?.slot;
+            const fb = gfx.fbSize();
+            const size = plan.slots[sun_slot.?].size.pixels(fb[0], fb[1]);
+            sun_tile = @max(1, @as(u32, @intCast(size[0])) / 2);
             _ = pipeFor(.{ .kind = .depth, .skinned = false, .cull = .none, .shadow = true });
             _ = pipeFor(.{ .kind = .depth, .skinned = false, .cull = .none, .shadow = true, .fade = true });
             _ = pipeFor(.{ .kind = .depth, .skinned = true, .cull = .none, .shadow = true });

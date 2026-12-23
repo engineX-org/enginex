@@ -116,10 +116,10 @@ layout(binding=2) uniform sys_fs_frame {
     mat4 cascade_vp[4];
     vec4 cascade_far;      // view depth at which each cascade ends
     vec4 cascade_texel;    // world size of one texel of each cascade
-    vec4 sun_params;       // depth bias, normal offset in texels, atlas size in texels, debug mode
+    vec4 sun_params;       // depth bias in metres along the light, normal offset in texels, atlas size in texels, debug mode
     mat4 spot_vp[4];
     vec4 spot_params;      // atlas size in texels
-    vec4 spot_bias;        // depth bias of each spot shadow slot
+    vec4 spot_bias;        // depth bias in metres along the axis of each spot shadow slot
     vec4 point_params;     // tile size, atlas width, atlas height, tan of the half angle of a tile (0 tile: no map)
     vec4 env_mode;         // ambient (0 the two colours above, 1 sky, 2 flat colour, 3 none), reflection scale (0 off), top mip of the reflection map, 0
     vec4 env_color;        // flat ambient radiance
@@ -243,14 +243,21 @@ float sun_shadow(vec3 wpos, vec3 n, float ndl, float view_depth, out int cascade
     vec3 p = wpos + n * (texel * sun_params.y * (1.0 - ndl));
     vec4 clip = cascade_vp[cascade] * vec4(p, 1.0);
     vec3 ndc = clip.xyz / clip.w;
-    return shadow_pcf(sys_sun_shadow, cascade, to_shadow_uv(ndc), ndc.z - sun_params.x, sun_params.z);
+    mat4 vp = cascade_vp[cascade];
+    float ndc_per_metre = length(vec3(vp[0][2], vp[1][2], vp[2][2]));
+    return shadow_pcf(sys_sun_shadow, cascade, to_shadow_uv(ndc), ndc.z - sun_params.x * ndc_per_metre, sun_params.z);
 }
 
 float spot_shadow(int slot, vec3 wpos, vec3 n, float ndl) {
-    vec4 clip = spot_vp[slot] * vec4(wpos + n * (0.02 * (1.0 - ndl)), 1.0);
+    mat4 vp = spot_vp[slot];
+    vec3 p = wpos + n * (0.02 * (1.0 - ndl));
+    vec4 clip = vp * vec4(p, 1.0);
     vec3 ndc = clip.xyz / clip.w;
     if (clip.w <= 0.0 || abs(ndc.x) > 1.0 || abs(ndc.y) > 1.0) return 1.0;
-    return shadow_pcf(sys_spot_shadow, slot, to_shadow_uv(ndc), ndc.z - pick(spot_bias, slot), spot_params.x);
+    vec3 axis = vec3(vp[0][3], vp[1][3], vp[2][3]);
+    vec4 nearer = vp * vec4(p - axis * pick(spot_bias, slot), 1.0);
+    float ref = nearer.w > 1e-4 ? nearer.z / nearer.w : 0.0;
+    return shadow_pcf(sys_spot_shadow, slot, to_shadow_uv(ndc), ref, spot_params.x);
 }
 
 // The six faces of a point light's shadow map, as `shadow.point_faces` has them: a 90 degree
@@ -597,6 +604,7 @@ void main() {
     nt.xy *= normal_scale;
     N = normalize(mat3(T, B, N) * nt);
     if (!gl_FrontFacing) N = -N;
+    vec3 n_shadow = gl_FrontFacing ? normalize(v_nor) : -normalize(v_nor);
     // Cluster of this fragment.
     float view_depth = -dot(view_z, vec4(v_pos, 1.0));
     vec2 ndc = vec2(gl_FragCoord.x * viewport.z * 2.0 - 1.0, gl_FragCoord.y * viewport.w * 2.0 - 1.0);
@@ -679,7 +687,7 @@ void main() {
     if (sun_dir.w > 0.5) {
         vec3 L = sun_dir.xyz;
         float ndl = clamp(dot(N, L), 0.0, 1.0);
-        float sh = ndl > 0.0 ? sun_shadow(v_pos, normalize(v_nor), ndl, view_depth, cascade) : 1.0;
+        float sh = ndl > 0.0 ? sun_shadow(v_pos, n_shadow, ndl, view_depth, cascade) : 1.0;
         sun_sh = sh;
         color += brdf(N, V, L, albedo, metal, rough, f0, nv) * sun_color.rgb * sh;
     }
@@ -708,11 +716,11 @@ void main() {
             if (spot <= 0.0) continue;
             radiance *= spot;
             int slot = int(t3.y + 0.5);
-            if (t3.y > -0.5 && slot < 4) radiance *= spot_shadow(slot, v_pos, normalize(v_nor), clamp(ndl, 0.0, 1.0));
+            if (t3.y > -0.5 && slot < 4) radiance *= spot_shadow(slot, v_pos, n_shadow, clamp(ndl, 0.0, 1.0));
         } else {
             vec4 t3 = fetch_light(li, 3);
             int slot = int(t3.y + 0.5);
-            if (t3.y > -0.5 && slot < 4) radiance *= point_shadow(slot, t0, t3.z, v_pos, normalize(v_nor), clamp(ndl, 0.0, 1.0));
+            if (t3.y > -0.5 && slot < 4) radiance *= point_shadow(slot, t0, t3.z, v_pos, n_shadow, clamp(ndl, 0.0, 1.0));
         }
         color += brdf(N, V, L, albedo, metal, rough, f0, nv) * radiance;
     }
