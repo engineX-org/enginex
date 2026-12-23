@@ -2,7 +2,7 @@
 //!
 //!   zig build nav2d -- [--overlay] [--debug-draw] [--shot=/abs/file.png] [--shot-frame=8]
 //!   zig build nav2d -- --headless --check [--workers=N] [--door=open|closed|cycle]   (cycle: open, closes at tick 120, opens at tick 600) [--expect-state=0x..]   (exits 1 on a failure)
-//!   zig build -Doptimize=ReleaseFast nav2d -- --bench      (bake, queries, memory, path length on two maps)
+//!   zig build -Doptimize=ReleaseFast nav2d -- --bench      (bake, queries, memory, path length on two maps; a tool, it writes no profiler report)
 //!   zig build nav2d -- --fuzz=N [--fuzz-seed=S]            (random layouts through the bake)
 //!
 //! Keys: O closes or opens the door (the mesh is baked again), R restarts, Esc quits.
@@ -110,14 +110,6 @@ fn clearAgents() void {
     for (doomed.items) |d| world.destroy(d);
 }
 
-fn init(_: *anyopaque) void {
-    map.bind(.door, &.{.{ .key = .O }});
-    map.bind(.restart, &.{.{ .key = .R }});
-    map.bind(.quit, &.{.{ .key = .ESCAPE }});
-}
-
-fn shutdown(_: *anyopaque) void {}
-
 fn drawOverlay() void {
     const d = e.debug.of(&world);
     if (overlay) _ = nav2d.drawMesh(&world, d, .{ .color = m.Color.hex("2f6f9f") });
@@ -160,7 +152,7 @@ fn pathClearance(obstacles: []const nav2d.Obstacle, p: *const nav2d.Path) f32 {
     return worst;
 }
 
-fn tick(_: *anyopaque, dt: f32, _: f32) void {
+fn tickWorld(dt: f32) void {
     map.update();
     if (map.justPressed(.quit)) e.app.requestQuit(0);
     if (map.justPressed(.door)) toggleDoor();
@@ -245,7 +237,7 @@ fn outline(o: *const level.Obstacle, buf: []Vec2) []Vec2 {
     }
 }
 
-fn render(_: *anyopaque, alpha: f32, _: f32) void {
+fn renderWorld(alpha: f32) void {
     frames += 1;
     const zoom = @min(gfx.view_w / lvl.width, gfx.view_h / lvl.height) * 0.97;
     const c2 = world.get(camera.Camera2D, cam).?;
@@ -279,64 +271,92 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
     }
 }
 
-fn argValue(args: []const [:0]const u8, name: []const u8) ?[:0]const u8 {
-    for (args[1..]) |a| {
-        if (a.len > name.len + 3 and std.mem.startsWith(u8, a, "--") and std.mem.startsWith(u8, a[2..], name) and a[2 + name.len] == '=') return a[3 + name.len ..];
-    }
-    return null;
-}
-
-fn hasFlag(args: []const [:0]const u8, name: []const u8) bool {
-    for (args[1..]) |a| if (a.len == name.len + 2 and std.mem.startsWith(u8, a, "--") and std.mem.eql(u8, a[2..], name)) return true;
-    return false;
-}
-
-pub fn main(init_: std.process.Init) !void {
-    const args = try init_.minimal.args.toSlice(init_.arena.allocator());
-    if (argValue(args, "fuzz")) |n| {
-        const first: u64 = if (argValue(args, "fuzz-seed")) |v| (std.fmt.parseInt(u64, v, 10) catch 1) else 1;
-        const rep = nav2d.fuzz.run(e.fileio.alloc, first, std.fmt.parseInt(u32, n, 10) catch 1000);
-        if (rep.failure) |f| {
-            nav2d.fuzz.describe(e.fileio.alloc, rep.failed_seed.?);
-            std.debug.print("nav2d fuzz: seed {d} failed with {s}\n", .{ rep.failed_seed.?, @errorName(f) });
-        }
-        std.debug.print("nav2d fuzz: {d} cases, {d} triangles, {d} crossings, {d} points, {d} paths ({d} not compared: the reference squeezes through a closed passage), worst length ratio {d:.4} (seed {d}, from ({d:.3}, {d:.3}) to ({d:.3}, {d:.3})): {s}\n", .{ rep.cases, rep.triangles, rep.splits, rep.points, rep.paths, rep.squeezes, rep.max_ratio, rep.max_seed, rep.max_pair[0].x, rep.max_pair[0].y, rep.max_pair[1].x, rep.max_pair[1].y, if (rep.failure == null) "ok" else "FAILED" });
-        std.process.exit(if (rep.failure == null) 0 else 1);
-    }
-    if (argValue(args, "fuzz-explain")) |v| {
-        var it = std.mem.splitScalar(u8, v, ',');
-        var vals: [5]f32 = undefined;
-        for (&vals) |*x| x.* = std.fmt.parseFloat(f32, it.next() orelse "0") catch 0;
-        nav2d.fuzz.describe(e.fileio.alloc, @intFromFloat(vals[0]));
-        try nav2d.fuzz.explain(e.fileio.alloc, @intFromFloat(vals[0]), .{ .x = vals[1], .y = vals[2] }, .{ .x = vals[3], .y = vals[4] });
-        std.process.exit(0);
-    }
-    if (hasFlag(args, "bench")) return bench.run(e.fileio.alloc);
-    const headless = hasFlag(args, "headless");
-    checking = hasFlag(args, "check");
-    overlay = hasFlag(args, "overlay");
-    debug_arg = hasFlag(args, "debug-draw");
-    if (argValue(args, "door")) |v| door_mode = std.meta.stringToEnum(DoorMode, v) orelse .open;
-    threads_arg = if (argValue(args, "workers")) |w| (std.fmt.parseInt(u32, w, 10) catch null) else null;
-    shot_path = argValue(args, "shot");
-    if (argValue(args, "shot-frame")) |v| shot_frame = std.fmt.parseInt(u32, v, 10) catch shot_frame;
-    if (argValue(args, "expect-state")) |v| expect_state = std.fmt.parseInt(u64, std.mem.trimStart(u8, v, "0x"), 16) catch null;
-    try build();
-    defer teardown();
-
-    var dummy: u8 = 0;
-    const app_game: e.app.Game = .{ .ctx = &dummy, .init = init, .tick = tick, .render = render, .shutdown = shutdown };
-    const config: e.app.Config = .{
-        .title = "Navigation in 2D",
-        .app_name = "Nav2D",
-        .audio = false,
-        .headless = headless,
-        .lockstep = hasFlag(args, "lockstep") or checking,
-        .render_graph = .{
-            .name = "nav2d.zon",
-            .embedded = @embedFile("nav2d.zon"),
-            .path = e.fileio.projectFile("/nav2d.zon"),
-        },
+const Game = struct {
+    pub const Flags = struct {
+        overlay: bool = false,
+        debug_draw: bool = false,
+        check: bool = false,
+        door: DoorMode = .open,
+        workers: ?u32 = null,
+        shot: ?[:0]const u8 = null,
+        shot_frame: u32 = 8,
+        expect_state: ?[:0]const u8 = null,
+        fuzz: ?u32 = null,
+        fuzz_seed: u64 = 1,
+        fuzz_explain: ?[:0]const u8 = null,
     };
-    std.process.exit(e.app.run(app_game, config));
+
+    pub fn tool(ctx: *e.app.Ctx, flags: Flags) ?u8 {
+        if (flags.fuzz) |n| {
+            const rep = nav2d.fuzz.run(e.fileio.alloc, flags.fuzz_seed, n);
+            if (rep.failure) |f| {
+                nav2d.fuzz.describe(e.fileio.alloc, rep.failed_seed.?);
+                std.debug.print("nav2d fuzz: seed {d} failed with {s}\n", .{ rep.failed_seed.?, @errorName(f) });
+            }
+            std.debug.print("nav2d fuzz: {d} cases, {d} triangles, {d} crossings, {d} points, {d} paths ({d} not compared: the reference squeezes through a closed passage), worst length ratio {d:.4} (seed {d}, from ({d:.3}, {d:.3}) to ({d:.3}, {d:.3})): {s}\n", .{ rep.cases, rep.triangles, rep.splits, rep.points, rep.paths, rep.squeezes, rep.max_ratio, rep.max_seed, rep.max_pair[0].x, rep.max_pair[0].y, rep.max_pair[1].x, rep.max_pair[1].y, if (rep.failure == null) "ok" else "FAILED" });
+            return if (rep.failure == null) 0 else 1;
+        }
+        if (flags.fuzz_explain) |v| {
+            var it = std.mem.splitScalar(u8, v, ',');
+            var vals: [5]f32 = undefined;
+            for (&vals) |*x| x.* = std.fmt.parseFloat(f32, it.next() orelse "0") catch 0;
+            nav2d.fuzz.describe(e.fileio.alloc, @intFromFloat(vals[0]));
+            nav2d.fuzz.explain(e.fileio.alloc, @intFromFloat(vals[0]), .{ .x = vals[1], .y = vals[2] }, .{ .x = vals[3], .y = vals[4] }) catch return 1;
+            return 0;
+        }
+        if (ctx.flags.bench != null) {
+            bench.run(e.fileio.alloc) catch return 1;
+            return 0;
+        }
+        return null;
+    }
+
+    pub fn configure(cfg: *e.app.Config, flags: Flags) void {
+        cfg.title = "Navigation in 2D";
+        cfg.lockstep = cfg.lockstep or flags.check;
+    }
+
+    pub fn init(_: *Game, _: *e.app.Ctx, flags: Flags) !void {
+        checking = flags.check;
+        overlay = flags.overlay;
+        debug_arg = flags.debug_draw;
+        door_mode = flags.door;
+        threads_arg = flags.workers;
+        shot_path = flags.shot;
+        shot_frame = flags.shot_frame;
+        if (flags.expect_state) |v| {
+            expect_state = std.fmt.parseInt(u64, std.mem.trimStart(u8, v, "0x"), 16) catch {
+                std.debug.print("nav2d: --expect-state needs a hex number\n", .{});
+                std.process.exit(2);
+            };
+        }
+        try build();
+        map.bind(.door, &.{.{ .key = .O }});
+        map.bind(.restart, &.{.{ .key = .R }});
+        map.bind(.quit, &.{.{ .key = .ESCAPE }});
+    }
+
+    pub fn deinit(_: *Game) void {
+        teardown();
+    }
+
+    pub fn tick(_: *Game, _: *e.app.Ctx, dt: f32) void {
+        tickWorld(dt);
+    }
+
+    pub fn render(_: *Game, _: *e.app.Ctx, alpha: f32) void {
+        renderWorld(alpha);
+    }
+};
+
+pub fn main(init: std.process.Init) void {
+    e.app.runGame(Game, init, .{
+        .name = "nav2d",
+        .graph = "nav2d.zon",
+        .files = @import("game_files").files,
+        .assets = false,
+        .audio = false,
+        .width = 1600,
+        .height = 900,
+    });
 }

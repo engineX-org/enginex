@@ -154,34 +154,27 @@ fn walkerSystem(w: *ecs.World) void {
     }
 }
 
-const anim_files = [_]scene.EmbeddedFile{
-    .{ .path = graph_path, .bytes = @embedFile("anim/character.animgraph") },
-    .{ .path = "anim/idle_only.animgraph", .bytes = @embedFile("anim/idle_only.animgraph") },
-};
-const anim_embedded: scene.EmbeddedSource = .{ .files = &anim_files };
-
 pub const scene_types = r3d.components.scene_components ++ anim.components ++ .{Walker};
 
-var registry: scene.Registry = undefined;
-var registry_ready = false;
-
-fn sharedRegistry() *scene.Registry {
-    if (!registry_ready) {
-        registry = scene.Registry.init(scene_types);
-        registry_ready = true;
-    }
-    return &registry;
-}
+pub const options: e.app.Options = .{
+    .name = "anim3d",
+    .scene = scene_name,
+    .graph = "anim3d.zon",
+    .files = @import("game_files").files,
+    .audio = false,
+    .width = 1280,
+    .height = 720,
+    .high_dpi = false,
+    .world_update = .game,
+    .editor = .{ .new_entity_components = &.{"Transform3D"}, .grid = 1 },
+};
 
 pub const Game = struct {
-    gpa: std.mem.Allocator,
-    world: ecs.World,
-    prefabs: scene.Prefabs,
-    disk: scene.DiskSource,
-    layered: scene.LayeredSource,
-    loaded: scene.LoadResult,
-    hero: ecs.Entity,
-    cam: ecs.Entity,
+    pub const components = scene_types;
+
+    world: *ecs.World = undefined,
+    hero: ecs.Entity = ecs.Entity.null_entity,
+    cam: ecs.Entity = ecs.Entity.null_entity,
     human: ecs.Entity = ecs.Entity.null_entity,
     talking: bool = true,
     map: input.ActionMap(Act) = .{},
@@ -191,52 +184,35 @@ pub const Game = struct {
     gestures: u32 = 0,
     mouse_locked: bool = false,
 
-    /// Heap allocated: the world points into itself. The world is `scene_text`, or the embedded scene.
-    /// A scene the editor edited may lack the character or the camera: `playable` says so.
-    pub fn create(gpa: std.mem.Allocator, workers: ?u32, scene_text: ?[:0]const u8) !*Game {
-        const g = try gpa.create(Game);
-        errdefer gpa.destroy(g);
-        g.gpa = gpa;
-        g.world = try ecs.World.init(gpa, .{ .threads = workers });
-        errdefer g.world.deinit();
-        g.disk = .{ .root = e.fileio.project_dir };
-        g.layered = .{ .first = g.disk.source(), .second = anim_embedded.source() };
-        g.map = .{};
+    pub fn install(ctx: *e.app.Ctx) !void {
+        const w = ctx.world;
+        tr.install3D(w);
+        c3.install(w);
+        w.addSystem(.update, walkerSystem);
+        r3d.install(w);
+        anim.install(w, .{ .registry = ctx.registry, .source = ctx.source });
+        w.insertResource(Controls{});
+        const asset = try w.resource(anim.Anim).?.loadGraph(graph_path);
+        w.insertResource(Handles{ .speed = asset.param("speed").?, .jump = asset.param("jump").?, .upper = asset.param("upper").?, .grounded = asset.param("grounded").? });
+    }
+
+    pub fn init(g: *Game, ctx: *e.app.Ctx) !void {
+        g.* = .{ .world = ctx.world };
+        g.bindInput();
+    }
+
+    pub fn sceneLoaded(g: *Game, ctx: *e.app.Ctx) void {
+        const w = ctx.world;
+        g.world = w;
+        g.hero = byName(w, "character") orelse ecs.Entity.null_entity;
+        g.cam = byName(w, "camera") orelse ecs.Entity.null_entity;
+        g.human = byName(w, "human") orelse ecs.Entity.null_entity;
+        g.talking = true;
         g.ctl = .{};
         g.device = .none;
         g.stick = .{};
         g.gestures = 0;
         g.mouse_locked = false;
-        g.prefabs = scene.Prefabs.init(gpa, sharedRegistry(), g.layered.source());
-        errdefer g.prefabs.deinit();
-        const w = &g.world;
-        tr.install3D(w);
-        c3.install(w);
-        w.addSystem(.update, walkerSystem);
-        r3d.install(w);
-        anim.install(w, .{ .registry = sharedRegistry(), .source = g.layered.source() });
-        w.insertResource(Controls{});
-        const asset = try w.resource(anim.Anim).?.loadGraph(graph_path);
-        w.insertResource(Handles{ .speed = asset.param("speed").?, .jump = asset.param("jump").?, .upper = asset.param("upper").?, .grounded = asset.param("grounded").? });
-
-        var diag: scene.Diag = .{};
-        g.loaded = scene.loadBytes(w, &g.prefabs, scene_name, scene_text orelse embedded_scene, .{ .diag = &diag }) catch |err| {
-            std.debug.print("anim3d: cannot load the scene:\n{s}\n", .{diag.message()});
-            return err;
-        };
-        g.hero = byName(w, "character") orelse ecs.Entity.null_entity;
-        g.cam = byName(w, "camera") orelse ecs.Entity.null_entity;
-        g.human = byName(w, "human") orelse ecs.Entity.null_entity;
-        g.talking = true;
-        g.bindInput();
-        return g;
-    }
-
-    pub fn destroy(g: *Game) void {
-        g.loaded.deinit();
-        g.prefabs.deinit();
-        g.world.deinit();
-        g.gpa.destroy(g);
     }
 
     /// The scene has the character and the camera, so the game can run.
@@ -338,7 +314,7 @@ pub const Game = struct {
     }
 
     /// One tick. `scripted` replaces what the controls ask for (a demo or a test).
-    pub fn tick(g: *Game, dt: f32, scripted: ?Controls) void {
+    pub fn step(g: *Game, dt: f32, scripted: ?Controls) void {
         g.readControls(dt);
         if (scripted) |ctl| {
             g.ctl = ctl;
@@ -369,28 +345,3 @@ pub const clip_jump_start = 6;
 pub const clip_jump_air = 8;
 pub const clip_jump_land = 10;
 pub const clip_gesture = 14;
-
-/// The text the editor saves for `bytes`, a scene of this example: it saves the world of the game, with
-/// the animation graph loaded.
-pub fn canonical(gpa: std.mem.Allocator, bytes: [:0]const u8) ![]u8 {
-    const g = try Game.create(gpa, 0, bytes);
-    defer g.destroy();
-    var diag: scene.Diag = .{};
-    var out: std.Io.Writer.Allocating = .init(gpa);
-    errdefer out.deinit();
-    try scene.save(&g.world, &g.prefabs, &out.writer, .{ .diag = &diag });
-    return out.toOwnedSlice();
-}
-
-/// `--scene-fmt=<file>`: rewrites a scene of this example in canonical form.
-pub fn format(gpa: std.mem.Allocator, path: []const u8) !void {
-    var z_path_buf: [512]u8 = undefined;
-    const zp = try std.fmt.bufPrintSentinel(&z_path_buf, "{s}", .{path}, 0);
-    const text0 = e.fileio.readFile(zp) orelse return error.FileNotFound;
-    defer e.fileio.alloc.free(text0);
-    const bytes = try scene.loader_dupeZ(gpa, text0);
-    defer gpa.free(bytes);
-    const out = try canonical(gpa, bytes);
-    defer gpa.free(out);
-    if (!e.fileio.writeFile(zp, out)) return error.WriteFailed;
-}

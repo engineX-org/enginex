@@ -36,11 +36,11 @@ const scene_types = .{ Transform2D, Look } ++ steering.components;
 
 var registry: scene.Registry = undefined;
 var prefabs: scene.Prefabs = undefined;
-var disk: scene.DiskSource = undefined;
 var loaded: scene.LoadResult = undefined;
 var from_scene = false;
 var threads_arg: ?u32 = null;
 var debug_arg = false;
+var scene_source: e.scene.Source = undefined;
 
 var world: ecs.World = undefined;
 var cam: ecs.Entity = undefined;
@@ -63,8 +63,7 @@ fn build(scene_bytes: ?[:0]const u8) !void {
     cam = world.spawn(.{ Transform2D{}, camera.Camera2D{} });
     from_scene = scene_bytes != null;
     if (scene_bytes) |bytes| {
-        disk = .{ .root = e.fileio.project_dir };
-        prefabs = scene.Prefabs.init(e.fileio.alloc, &registry, disk.source());
+        prefabs = scene.Prefabs.init(e.fileio.alloc, &registry, scene_source);
         errdefer prefabs.deinit();
         var diag: scene.Diag = .{};
         loaded = scene.loadBytes(&world, &prefabs, scene_path, bytes, .{ .diag = &diag }) catch |err| {
@@ -81,23 +80,6 @@ fn teardown() void {
     }
     world.deinit();
 }
-
-const EditorHost = struct {
-    pub fn editorWorld(_: *EditorHost) *ecs.World {
-        return &world;
-    }
-
-    pub fn editorScene(_: *EditorHost) e.editor.SceneRefs {
-        return .{ .prefabs = &prefabs, .loaded = &loaded };
-    }
-
-    pub fn editorReload(_: *EditorHost, bytes: []const u8) void {
-        const copy = e.fileio.alloc.dupeSentinel(u8, bytes, 0) catch @panic("oom");
-        defer e.fileio.alloc.free(copy);
-        teardown();
-        build(copy) catch @panic("the editor handed over a scene that does not load");
-    }
-};
 
 const EditorScript = struct {
     dir: []const u8 = "",
@@ -168,14 +150,6 @@ fn clearAll() void {
     for (doomed.items) |d| world.destroy(d);
 }
 
-fn init(_: *anyopaque) void {
-    map.bind(.debug, &.{.{ .key = .D }});
-    map.bind(.restart, &.{.{ .key = .R }});
-    map.bind(.quit, &.{.{ .key = .ESCAPE }});
-}
-
-fn shutdown(_: *anyopaque) void {}
-
 fn trackGaps() void {
     const Rec = struct { p: Vec2, r: f32 };
     var recs: [512]Rec = undefined;
@@ -215,7 +189,7 @@ fn finishCheck() void {
     e.app.requestQuit(if (ok) 0 else 1);
 }
 
-fn tick(_: *anyopaque, dt: f32, _: f32) void {
+fn tickWorld(dt: f32) void {
     map.update();
     if (map.justPressed(.quit)) e.app.requestQuit(0);
     if (map.justPressed(.debug)) {
@@ -234,7 +208,7 @@ fn tick(_: *anyopaque, dt: f32, _: f32) void {
     }
 }
 
-fn render(_: *anyopaque, alpha: f32, _: f32) void {
+fn renderWorld(alpha: f32) void {
     frames += 1;
     const zoom = @min(gfx.view_w / arena_w, gfx.view_h / arena_h) * 0.95;
     const c2 = world.get(camera.Camera2D, cam).?;
@@ -261,18 +235,6 @@ fn render(_: *anyopaque, alpha: f32, _: f32) void {
         if (frames == shot_frame) gfx.requestScreenshot(p);
         if (frames == shot_frame + 8) e.app.requestQuit(0);
     }
-}
-
-fn argValue(args: []const [:0]const u8, name: []const u8) ?[:0]const u8 {
-    for (args[1..]) |a| {
-        if (a.len > name.len + 3 and std.mem.startsWith(u8, a, "--") and std.mem.startsWith(u8, a[2..], name) and a[2 + name.len] == '=') return a[3 + name.len ..];
-    }
-    return null;
-}
-
-fn hasFlag(args: []const [:0]const u8, name: []const u8) bool {
-    for (args[1..]) |a| if (a.len == name.len + 2 and std.mem.startsWith(u8, a, "--") and std.mem.eql(u8, a[2..], name)) return true;
-    return false;
 }
 
 fn bench(count: u32, threads: ?u32, range: f32) !void {
@@ -312,59 +274,107 @@ fn bench(count: u32, threads: ?u32, range: f32) !void {
     });
 }
 
-pub fn main(init_: std.process.Init) !void {
-    const args = try init_.minimal.args.toSlice(init_.arena.allocator());
-    if (argValue(args, "bench-agents")) |n| {
-        const threads: ?u32 = if (argValue(args, "workers")) |w| (std.fmt.parseInt(u32, w, 10) catch null) else null;
-        const range: f32 = if (argValue(args, "range")) |r| (std.fmt.parseFloat(f32, r) catch 100) else 100;
-        return bench(std.fmt.parseInt(u32, n, 10) catch 1000, threads, range);
-    }
-    const headless = hasFlag(args, "headless");
-    checking = hasFlag(args, "check");
-    if (argValue(args, "count")) |c| per_group = std.math.clamp(std.fmt.parseInt(u32, c, 10) catch 32, 4, 120);
-    per_group &= ~@as(u32, 1);
-    const threads: ?u32 = if (argValue(args, "workers")) |w| (std.fmt.parseInt(u32, w, 10) catch null) else null;
-    shot_path = argValue(args, "shot");
-    if (argValue(args, "shot-frame")) |v| shot_frame = std.fmt.parseInt(u32, v, 10) catch shot_frame;
-    if (argValue(args, "expect-state")) |v| expect_state = std.fmt.parseInt(u64, std.mem.trimStart(u8, v, "0x"), 16) catch null;
-
-    threads_arg = threads;
-    debug_arg = hasFlag(args, "debug-draw");
-    const in_editor = hasFlag(args, "editor");
-    registry = scene.Registry.init(scene_types);
-    try build(if (in_editor) @as(?[:0]const u8, @embedFile("scenes/steering2d.scene")) else null);
-    defer teardown();
-
-    var dummy: u8 = 0;
-    const app_game: e.app.Game = .{ .ctx = &dummy, .init = init, .tick = tick, .render = render, .shutdown = shutdown };
-    const config: e.app.Config = .{
-        .title = "Steering in 2D",
-        .app_name = "Steering2D",
-        .audio = false,
-        .headless = headless,
-        .lockstep = hasFlag(args, "lockstep") or checking,
-        .render_graph = .{
-            .name = "steering2d.zon",
-            .embedded = @embedFile("steering2d.zon"),
-            .path = if (argValue(args, "graph")) |g| g else e.fileio.projectFile("/steering2d.zon"),
-        },
+const Game = struct {
+    pub const Flags = struct {
+        count: u32 = 32,
+        workers: ?u32 = null,
+        debug_draw: bool = false,
+        shot: ?[:0]const u8 = null,
+        shot_frame: u32 = 120,
+        check: bool = false,
+        expect_state: ?[:0]const u8 = null,
+        editor_shots: ?[:0]const u8 = null,
+        bench_agents: ?u32 = null,
+        range: f32 = 100,
     };
-    if (comptime e.build_options.editor) {
-        if (in_editor) {
-            var host: EditorHost = .{};
-            if (argValue(args, "editor-shots")) |dir| editor_script = .{ .dir = dir };
-            std.process.exit(e.editor.run(app_game, config, .{
-                .host = e.editor.Host.from(EditorHost, &host),
-                .scene_path = scene_path,
-                .source_dir = e.fileio.project_dir,
-                .grid = 20,
-                .asset_exists = e.fileio.assetExists,
-                .script = if (editor_script.dir.len > 0) editor_script.hook() else null,
-            }));
-        }
-    } else if (in_editor) {
-        std.debug.print("steering2d: this build has no editor (build with -Deditor=true)\n", .{});
-        std.process.exit(2);
+
+    pub fn tool(_: *e.app.Ctx, flags: Flags) ?u8 {
+        const n = flags.bench_agents orelse return null;
+        bench(n, flags.workers, flags.range) catch |err| {
+            std.debug.print("steering2d: bench failed: {s}\n", .{@errorName(err)});
+            return 1;
+        };
+        return 0;
     }
-    std.process.exit(e.app.run(app_game, config));
+
+    pub fn configure(cfg: *e.app.Config, flags: Flags) void {
+        cfg.title = "Steering in 2D";
+        cfg.lockstep = cfg.lockstep or flags.check;
+    }
+
+    pub fn init(_: *Game, ctx: *e.app.Ctx, flags: Flags) !void {
+        checking = flags.check;
+        per_group = std.math.clamp(flags.count, 4, 120) & ~@as(u32, 1);
+        threads_arg = flags.workers;
+        shot_path = flags.shot;
+        shot_frame = flags.shot_frame;
+        debug_arg = flags.debug_draw;
+        if (flags.expect_state) |v| {
+            expect_state = std.fmt.parseInt(u64, std.mem.trimStart(u8, v, "0x"), 16) catch {
+                std.debug.print("steering2d: --expect-state needs a hex number\n", .{});
+                std.process.exit(2);
+            };
+        }
+        registry = scene.Registry.init(scene_types);
+        scene_source = ctx.source;
+        if (ctx.mode == .editor) {
+            const bytes = ctx.source.read(ctx.gpa, scene_path) orelse {
+                std.debug.print("steering2d: cannot read {s}\n", .{scene_path});
+                std.process.exit(1);
+            };
+            defer ctx.gpa.free(bytes);
+            try build(bytes);
+        } else try build(null);
+        map.bind(.debug, &.{.{ .key = .D }});
+        map.bind(.restart, &.{.{ .key = .R }});
+        map.bind(.quit, &.{.{ .key = .ESCAPE }});
+    }
+
+    pub fn deinit(_: *Game) void {
+        teardown();
+    }
+
+    pub fn tick(_: *Game, _: *e.app.Ctx, dt: f32) void {
+        tickWorld(dt);
+    }
+
+    pub fn render(_: *Game, _: *e.app.Ctx, alpha: f32) void {
+        renderWorld(alpha);
+    }
+
+    pub fn configureEditor(_: *Game, o: *e.editor.Options, flags: Flags) void {
+        o.scene_path = scene_path;
+        o.grid = 20;
+        if (flags.editor_shots) |dir| {
+            editor_script = .{ .dir = dir };
+            o.script = editor_script.hook();
+        }
+    }
+
+    pub fn editorWorld(_: *Game) *ecs.World {
+        return &world;
+    }
+
+    pub fn editorScene(_: *Game) e.editor.SceneRefs {
+        return .{ .prefabs = &prefabs, .loaded = &loaded };
+    }
+
+    pub fn editorReload(_: *Game, bytes: []const u8) void {
+        const copy = e.fileio.alloc.dupeSentinel(u8, bytes, 0) catch @panic("oom");
+        defer e.fileio.alloc.free(copy);
+        teardown();
+        build(copy) catch @panic("the editor handed over a scene that does not load");
+    }
+};
+
+pub fn main(init: std.process.Init) void {
+    e.app.runGame(Game, init, .{
+        .name = "steering2d",
+        .graph = "steering2d.zon",
+        .files = @import("game_files").files,
+        .assets = false,
+        .audio = false,
+        .width = 1600,
+        .height = 900,
+    });
 }

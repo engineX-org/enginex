@@ -1,0 +1,22 @@
+const editor = @import("editor.zig");
+
+pub const host = editor.host;
+pub const doc = editor.doc;
+pub const fields = editor.fields;
+pub const console = editor.console;
+pub const id_check = editor.id_check;
+pub const context = editor.context;
+pub const gizmo = editor.gizmo;
+pub const cam3 = editor.cam3;
+pub const Host = editor.Host;
+pub const SceneRefs = editor.SceneRefs;
+pub const Rebuild = editor.Rebuild;
+pub const ContextRequest = editor.ContextRequest;
+pub const DrawStyle = editor.DrawStyle;
+pub const Shape = editor.Shape;
+pub const ShapeKind = editor.ShapeKind;
+pub const ShapeList = editor.ShapeList;
+pub const Doc = editor.Doc;
+pub const Session = editor.Session;
+pub const ScriptHook = editor.ScriptHook;
+pub const Options = editor.Options;

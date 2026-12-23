@@ -121,8 +121,8 @@ default is both. The editor's Add component list, Render Graph panel and toolbar
 1. In the game folder, run `zig fetch --save git+https://github.com/engineX-org/enginex`, or add a
    `.path` dependency named `enginex` to `build.zig.zon`.
 2. Call `enginex.addGame` in `build.zig`, as above.
-3. In `main.zig`, `const e = @import("enginex");` and start the app with `e.app.run`. The generated
-   game in `enginex init` is the shortest working example.
+3. In `main.zig`, `const e = @import("enginex");` and start the game with `e.app.runGame` (see "The game
+   runner"). The generated game in `enginex init` is the shortest working example.
 
 The editor needs a few methods on the game type. See "Editor".
 
@@ -336,7 +336,7 @@ when the graph is loaded. Each pass has a profiler zone `gfx.<pass name>`.
 1. Write `src/shaders/mine.glsl` with `@vs`, `@fs` and `@program`, and add
    `game.addShader(.{ .name = "mine", .source = "src/shaders/mine.glsl" })` to
    `build.zig`.
-2. Register it before `app.run`, with the names and slots from the generated
+2. Register it before `app.runGame`, with the names and slots from the generated
    module:
 
 ```zig
@@ -1701,6 +1701,45 @@ const types = .{ Transform2D } ++ e.sprite2d.components ++ e.anim.sprite_compone
   `>`, or the reason the sheet or the clip is wrong. In edit mode the Scene and Game views play the
   animators on a copy of their state, and the scene, its undo history and the saved file never hold a
   preview frame. A `once` clip starts again when it ends. The game view runs the real animators while Play is on.
+
+## The game runner
+
+`e.app.runGame(Game, init, options)` runs a game: it parses the flags, finds the assets, makes the world,
+the scene registry and the scene sources, loads the scene, hosts the editor and runs the app loop. It is the
+only way to run a game: the loop itself is not public, and `app.Config` is what `configure` edits.
+
+```zig
+pub const Game = struct {
+    pub const components = .{ Transform2D, e.camera.Camera2D, Mover } ++ e.sprite2d.components;
+    pub fn install(ctx: *e.app.Ctx) void { ... }               // systems, before the scene loads
+    pub fn init(g: *Game, ctx: *e.app.Ctx) !void { ... }       // `g` is undefined; the scene is loaded
+    pub fn tick(g: *Game, ctx: *e.app.Ctx, dt: f32) void { ... } // the world updates after it
+    pub fn render(g: *Game, ctx: *e.app.Ctx, alpha: f32) void { ... }
+};
+
+pub fn main(init: std.process.Init) !void {
+    e.app.runGame(Game, init, .{ .name = "mygame", .scene = "scenes/main.scene", .graph = "mygame.zon", .files = @import("game_files").files });
+}
+```
+
+Every callback is optional. `sceneLoaded(g, ctx)` runs after the first load and after each editor reload
+(entity handles do not survive a reload, so refresh them there). `ctx.mode` is `.play`, `.headless`,
+`.offscreen` or `.editor`; a game never sets `gfx.headless`. `ctx.world` keeps its address across reloads.
+A scene that does not load prints `file:line:column: error: ...` and exits 1; in the editor it goes to the
+console and the scene that was open comes back.
+
+`addGame` compiles every `.scene`, `.material`, `.zon` and `.animgraph` file under `project_dir` into the
+module `game_files`, so a new material ships with no `@embedFile` line.
+A game that owns its world sets `scene = null` and keeps its own loading. A game with no assets folder
+sets `assets = false`.
+
+Every game takes `--assets=<dir>`, `--headless`, `--frames=<n>`, `--lockstep`, `--offscreen`, `--editor`,
+`--graph=<file>`, `--shots=<dir>` with `--shot-frames=1,30`, `--res=WxH`, `--scale=<n>`, `--lowdpi`,
+`--bench=<out>` with `--warmup=<n>`, `--no-vsync`, `--unthrottled`, `--report-startup`,
+`--scene-fmt=<file>`, `--graph-fmt=<file>`, `--graph-check=<file>` and `--help`. A flag it does not know
+exits 2 and lists the known ones. A game adds its own with `pub const Flags = struct { demo: bool = false,
+shot_tick: u32 = 200 };` (`--demo`, `--shot-tick=7`) and receives the struct in `init`.
+`e.app.Harness(Game).init(gpa, options)` runs the same world and callbacks headless for a test.
 
 ## Scenes
 

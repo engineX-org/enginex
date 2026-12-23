@@ -337,6 +337,13 @@ pub fn build(b: *std.Build) !void {
         test_step.dependOn(&r.step);
     }
 
+    const flag_check = b.addRunArtifact(exe);
+    flag_check.setCwd(b.path("."));
+    flag_check.addArgs(&.{ "--headless", "--no-such-flag" });
+    flag_check.expectExitCode(2);
+    flag_check.expectStdErrMatch("unknown flag --no-such-flag");
+    test_step.dependOn(&flag_check.step);
+
     // The render graph file is in canonical form: a Save of the render graph panel reads back to the same bytes.
     const graph_check = b.addRunArtifact(exe);
     graph_check.setCwd(b.path("."));
@@ -747,6 +754,11 @@ pub fn build(b: *std.Build) !void {
     const test_anim3d = b.step("test-anim3d", "Headless check of anim3d: scripted keyboard and gamepad input, graph states and blend weights (no window or GPU)");
     test_anim3d.dependOn(anim3d.test_step);
     test_step.dependOn(anim3d.test_step);
+    const anim3d_flags = b.addRunArtifact(anim3d.exe);
+    anim3d_flags.setCwd(b.path("."));
+    anim3d_flags.addArgs(&.{ "--headless", "--demo", "--frames=30" });
+    anim3d_flags.expectExitCode(0);
+    test_anim3d.dependOn(&anim3d_flags.step);
     const test_anim3d_editor = b.step("test-anim3d-editor", "Open anim3d in the editor: the scene loads, the Scene view draws the character and the IK overlay of the selection, a save round-trips (needs a window and a GPU)");
     if (opt_editor) {
         const r = b.addRunArtifact(anim3d.exe);
@@ -783,6 +795,17 @@ pub fn build(b: *std.Build) !void {
         r.expectExitCode(0);
         test_anim3d_retarget.dependOn(&r.step);
     }
+
+    const test_flags = b.step("test-flags", "Every example rejects an unknown flag with exit code 2");
+    for ([_]*std.Build.Step.Compile{ split_demo.exe, lights2d.exe, mesh2d.exe, sprite2d.exe, culling2d.exe, particles2d.exe, boids.exe, steer_demo.exe, nav2d_demo.exe, skel2d.exe, hero3d.exe, anim3d.exe }) |example_exe| {
+        const r = b.addRunArtifact(example_exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--headless", "--no-such-flag" });
+        r.expectExitCode(2);
+        r.expectStdErrMatch("unknown flag --no-such-flag");
+        test_flags.dependOn(&r.step);
+    }
+    test_step.dependOn(test_flags);
 
     // Needs a window and a GPU, so it is not part of `test`: point light shadows darken the ground in
     // screenshots taken with them on and off.
@@ -1408,6 +1431,13 @@ pub fn build(b: *std.Build) !void {
         file_check.has_side_effects = true;
         file_check.step.dependOn(last);
         last = &file_check.step;
+        const runner_check = b.addSystemCommand(&.{"sh"});
+        runner_check.addFileArg(b.path("tools/runner-test.sh"));
+        runner_check.addArg(b.fmt("./zig-out/bin/{s}", .{name}));
+        runner_check.setCwd(dir);
+        runner_check.has_side_effects = true;
+        runner_check.step.dependOn(last);
+        last = &runner_check.step;
         const editor_check = b.addSystemCommand(&.{ b.fmt("./zig-out/bin/{s}", .{name}), "--editor" });
         editor_check.setCwd(dir);
         editor_check.setEnvironmentVariable("ENGINEX_EDITOR_CHECK", "1");

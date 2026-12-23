@@ -39,8 +39,6 @@ const Ctx = struct {
     proto: Driver = .none,
 };
 
-var ctx: Ctx = undefined;
-
 /// `--tick-hash=<file>`: one line per tick with a hash per subsystem (`tick hero world bodies camera rng`
 /// and the sum), to find the first tick and subsystem at which two machines differ.
 var tick_hash_path: ?[:0]const u8 = null;
@@ -122,218 +120,133 @@ fn applyPassOff() void {
     }
 }
 
-fn init(p: *anyopaque) void {
-    const c: *Ctx = @ptrCast(@alignCast(p));
-    applyPassOff();
-    c.game.create();
-    startDriver(c);
-}
+const App = struct {
+    pub const Flags = struct {
+        autopilot: ?[:0]const u8 = null,
+        sloppy: bool = false,
+        log: ?[:0]const u8 = null,
+        editor_probe: bool = false,
+        probe: ?[:0]const u8 = null,
+        seed: ?u64 = null,
+        pass_off: ?[:0]const u8 = null,
+        no_cull: bool = false,
+        tick_hash: ?[:0]const u8 = null,
+        editor_shots: ?[:0]const u8 = null,
+        editor_select: ?u32 = null,
+        editor_floor: u32 = 1,
+        editor_prefab: [:0]const u8 = "prefabs/lantern.scene",
+        editor_capsule: u32 = 5,
+        editor_subscene: [:0]const u8 = "scenes/mine.scene",
+        editor_subfocus: u32 = 0,
+    };
 
-fn tick(p: *anyopaque, dt: f32, real_dt: f32) void {
-    const c: *Ctx = @ptrCast(@alignCast(p));
-    const g = c.game;
-    if (g.quit_requested) {
-        e.app.requestQuit(0);
-        return;
+    game: Game,
+    c: Ctx,
+
+    pub fn tool(ctx: *e.app.Ctx, _: Flags) ?u8 {
+        const path = ctx.flags.scene_fmt orelse return null;
+        scene_load.format(path) catch |err| {
+            std.debug.print("courier: cannot format {s}: {s}\n", .{ path, @errorName(err) });
+            return 1;
+        };
+        return 0;
     }
-    if (g.reload_requested) {
-        // get_tree().reload_current_scene(): rebuild everything, settings survive on disk.
-        g.destroy();
-        e.app.time_scale = 1.0;
-        g.create();
-        startDriver(c);
-        return;
+
+    pub fn configure(cfg: *e.app.Config, _: Flags) void {
+        cfg.title = "Courier \u{2014} Chapter I: The Seal of Veyra";
     }
-    g.physicsTick(dt, real_dt);
-    switch (c.driver) {
-        .none => {},
-        .autopilot => |*a| a.tick(g, dt),
-        .mech => |*m| m.tick(g),
-        .jump => |*j| j.tick(g),
-        .editor_probe => {},
+
+    pub fn init(a: *App, ctx: *e.app.Ctx, flags: Flags) !void {
+        a.c = .{ .game = &a.game };
+        pass_off = flags.pass_off;
+        if (flags.no_cull) gfx.culling = false;
+        if (flags.seed) |sd| @import("game.zig").seed_override = sd;
+        if (flags.tick_hash) |path| {
+            tick_hash_path = path;
+            tick_hash_out = std.Io.Writer.Allocating.init(e.fileio.alloc);
+        }
+        if (flags.autopilot != null) {
+            a.c.proto = .{ .autopilot = .{ .opts = .{
+                .sloppy = flags.sloppy,
+                .shots_dir = ctx.flags.shots,
+                .log_path = flags.log,
+            } } };
+            ap_mod.shots_dir = ctx.flags.shots;
+        }
+        if (flags.editor_probe) a.c.proto = .editor_probe;
+        if (flags.probe) |pr| {
+            if (std.mem.eql(u8, pr, "mech_probe")) a.c.proto = .{ .mech = .{} } else if (std.mem.eql(u8, pr, "jump_probe")) a.c.proto = .{ .jump = .{} } else {
+                std.debug.print("courier: unknown probe {s}\n", .{pr});
+                std.process.exit(2);
+            }
+        }
+        applyPassOff();
+        a.game.create();
+        startDriver(&a.c);
     }
-    if (tick_hash_path != null) logTickHash(g);
-}
 
-fn render(p: *anyopaque, alpha: f32, _: f32) void {
-    const c: *Ctx = @ptrCast(@alignCast(p));
-    if (gfx.headless) return;
-    c.game.render(alpha);
-}
-
-fn shutdown(_: *anyopaque) void {
-    if (tick_hash_path) |path| {
-        if (!e.fileio.writeFile(path, tick_hash_out.written())) std.debug.print("courier: cannot write {s}\n", .{path});
+    pub fn tick(a: *App, _: *e.app.Ctx, dt: f32) void {
+        const c = &a.c;
+        const real_dt: f32 = @floatCast(e.app.TICK);
+        const g = c.game;
+        if (g.quit_requested) {
+            e.app.requestQuit(0);
+            return;
+        }
+        if (g.reload_requested) {
+            g.destroy();
+            e.app.time_scale = 1.0;
+            g.create();
+            startDriver(c);
+            return;
+        }
+        g.physicsTick(dt, real_dt);
+        switch (c.driver) {
+            .none => {},
+            .autopilot => |*ap| ap.tick(g, dt),
+            .mech => |*mp| mp.tick(g),
+            .jump => |*j| j.tick(g),
+            .editor_probe => {},
+        }
+        if (tick_hash_path != null) logTickHash(g);
     }
-}
 
-// --------------------------------------------------------------------------- main
+    pub fn render(a: *App, ctx: *e.app.Ctx, alpha: f32) void {
+        if (ctx.mode == .headless) return;
+        a.game.render(alpha);
+    }
 
-fn argValue(args: []const [:0]const u8, name: []const u8) ?[:0]const u8 {
-    for (args) |a| {
-        if (std.mem.startsWith(u8, a, "--") and std.mem.startsWith(u8, a[2..], name) and a.len > name.len + 2 and a[name.len + 2] == '=') {
-            return a[name.len + 3 ..];
+    pub fn deinit(_: *App) void {
+        if (tick_hash_path) |path| {
+            if (!e.fileio.writeFile(path, tick_hash_out.written())) std.debug.print("courier: cannot write {s}\n", .{path});
         }
     }
-    return null;
-}
 
-fn hasFlag(args: []const [:0]const u8, name: []const u8) bool {
-    for (args) |a| {
-        if (std.mem.startsWith(u8, a, "--") and std.mem.eql(u8, a[2..], name)) return true;
+    pub fn configureEditor(a: *App, o: *e.editor.Options, flags: Flags) void {
+        o.host = e.editor.Host.from(Game, &a.game);
+        o.scene_path = @import("scene_types.zig").scene_path;
+        o.grid = level.T;
+        if (flags.editor_shots) |dir| {
+            editor_script = .{
+                .dir = dir,
+                .select = flags.editor_select,
+                .floor = flags.editor_floor,
+                .prefab = flags.editor_prefab,
+                .capsule = flags.editor_capsule,
+                .sub_scene = flags.editor_subscene,
+                .sub_focus = flags.editor_subfocus,
+            };
+            o.script = editor_script.hook();
+        }
     }
-    return argValue(args, name) != null;
-}
-
-fn intArg(args: []const [:0]const u8, name: []const u8, default: u32) u32 {
-    const v = argValue(args, name) orelse return default;
-    return std.fmt.parseInt(u32, v, 10) catch {
-        std.debug.print("courier: --{s} needs a number\n", .{name});
-        std.process.exit(2);
-    };
-}
-
-/// The art, audio and fonts are in `assets/` next to this file; the build says where. `--assets=<dir>` overrides.
-fn findAssets(args: []const [:0]const u8) void {
-    if (argValue(args, "assets")) |a| return e.fileio.setAssetRoot(a);
-    if (e.fileio.useDefaultAssetRoot()) return;
-    std.debug.print("courier: cannot find the assets (pass --assets=<dir>)\n", .{});
-    std.process.exit(2);
-}
+};
 
 var editor_script: @import("editor_script.zig").Script = undefined;
 
-pub fn main(init_: std.process.Init) !void {
-    const args = try init_.minimal.args.toSlice(init_.arena.allocator());
-    // `--scene-fmt=<file>` rewrites a scene file in canonical form and exits.
-    if (argValue(args, "scene-fmt")) |path| {
-        scene_load.format(path) catch |err| {
-            std.debug.print("courier: cannot format {s}: {s}\n", .{ path, @errorName(err) });
-            std.process.exit(1);
-        };
-        std.process.exit(0);
-    }
-    // `--graph-fmt=<file>` rewrites a render graph in canonical form; `--graph-check=<file>` exits 1
-    // when the file is not canonical (a saved graph reads back to the same bytes).
-    for ([_][]const u8{ "graph-fmt", "graph-check" }) |flag| {
-        if (argValue(args, flag)) |path| {
-            const check = std.mem.eql(u8, flag, "graph-check");
-            const code = e.rendergraph.host.formatFile(path, check);
-            std.process.exit(code);
-        }
-    }
-    findAssets(args);
-    pass_off = argValue(args, "pass-off");
-    if (hasFlag(args, "no-cull")) gfx.culling = false;
-    const headless = hasFlag(args, "headless");
-    if (argValue(args, "seed")) |sd| @import("game.zig").seed_override = std.fmt.parseInt(u64, sd, 10) catch null;
-    var game: Game = undefined;
-    ctx = .{ .game = &game };
-    if (argValue(args, "tick-hash")) |path| {
-        tick_hash_path = path;
-        tick_hash_out = std.Io.Writer.Allocating.init(e.fileio.alloc);
-    }
-    if (hasFlag(args, "autopilot")) {
-        ctx.proto = .{ .autopilot = .{ .opts = .{
-            .sloppy = hasFlag(args, "sloppy"),
-            .shots_dir = argValue(args, "shots"),
-            .log_path = argValue(args, "log"),
-        } } };
-        ap_mod.shots_dir = argValue(args, "shots");
-        if (ap_mod.shots_dir) |d| {
-            var buf: [512]u8 = undefined;
-            e.fileio.makeDir(std.fmt.bufPrintSentinel(&buf, "{s}", .{d}, 0) catch "");
-        }
-    }
-    if (hasFlag(args, "editor-probe")) ctx.proto = .editor_probe;
-    if (argValue(args, "probe")) |pr| {
-        if (std.mem.eql(u8, pr, "mech_probe")) ctx.proto = .{ .mech = .{} } else if (std.mem.eql(u8, pr, "jump_probe")) ctx.proto = .{ .jump = .{} } else {
-            std.debug.print("courier: unknown probe {s}\n", .{pr});
-            std.process.exit(2);
-        }
-    }
-    var bench: ?e.app.Bench = null;
-    if (argValue(args, "bench")) |out_path| {
-        if (!e.profiler.enabled) {
-            std.debug.print("courier: --bench needs the profiler (build without -Dprofile=false)\n", .{});
-            std.process.exit(2);
-        }
-        bench = .{
-            .frames = intArg(args, "frames", 600),
-            .warmup = intArg(args, "warmup", 60),
-            .out_path = out_path,
-        };
-    }
-    // --res=WxH asks for a window of exactly that many pixels (no high-DPI scaling), for benchmarks.
-    var res_w: i32 = 1600;
-    var res_h: i32 = 900;
-    var res_given = false;
-    if (argValue(args, "res")) |r| {
-        var it = std.mem.splitScalar(u8, r, 'x');
-        res_w = std.fmt.parseInt(i32, it.next() orelse "", 10) catch 0;
-        res_h = std.fmt.parseInt(i32, it.next() orelse "", 10) catch 0;
-        if (res_w <= 0 or res_h <= 0) {
-            std.debug.print("courier: --res needs WxH, such as --res=1600x900\n", .{});
-            std.process.exit(2);
-        }
-        res_given = true;
-    }
-    // Lockstep screenshots are res x scale pixels (default 1600x900 at 2: 3200x1800) on any display.
-    const lockstep = hasFlag(args, "lockstep");
-    const shot_scale: i32 = if (hasFlag(args, "lowdpi")) 1 else @intCast(intArg(args, "scale", 2));
-    const shot_size: ?[2]i32 = if (lockstep and argValue(args, "shots") != null and !headless)
-        .{ res_w * shot_scale, res_h * shot_scale }
-    else
-        null;
-    const app_game: e.app.Game = .{ .ctx = &ctx, .init = init, .tick = tick, .render = render, .shutdown = shutdown };
-    const app_config: e.app.Config = .{
-        .title = "Courier — Chapter I: The Seal of Veyra",
-        .app_name = "CourierZig",
-        .headless = headless,
-        .offscreen = hasFlag(args, "offscreen"),
-        .audio = !headless,
-        .bench = bench,
-        .lockstep = lockstep,
-        .shot_size = shot_size,
-        .width = res_w,
-        .height = res_h,
-        .high_dpi = !res_given and !hasFlag(args, "lowdpi"),
-        .vsync = !hasFlag(args, "no-vsync"),
-        .unthrottled = hasFlag(args, "unthrottled"),
-        .report_startup = hasFlag(args, "report-startup"),
-        .render_graph = .{
-            .name = "render.zon",
-            .embedded = @embedFile("render.zon"),
-            .materials = &.{.{ .name = "materials/post.material", .text = @embedFile("materials/post.material") }},
-            .path = argValue(args, "graph") orelse e.fileio.projectFile("/render.zon"),
-        },
-    };
-    // `--editor` opens the scene editor around the game (Debug builds, or -Deditor=true).
-    if (comptime e.build_options.editor) {
-        if (hasFlag(args, "editor")) {
-            std.process.exit(e.editor.run(app_game, app_config, .{
-                .host = e.editor.Host.from(Game, &game),
-                .scene_path = @import("scene_types.zig").scene_path,
-                .source_dir = e.fileio.project_dir,
-                .grid = level.T,
-                .asset_exists = e.fileio.assetExists,
-                .script = if (argValue(args, "editor-shots")) |dir| blk: {
-                    editor_script = .{
-                        .dir = dir,
-                        .select = if (argValue(args, "editor-select")) |s| std.fmt.parseInt(u32, s, 10) catch null else null,
-                        .floor = if (argValue(args, "editor-floor")) |s| std.fmt.parseInt(u32, s, 10) catch 1 else 1,
-                        .prefab = argValue(args, "editor-prefab") orelse "prefabs/lantern.scene",
-                        .capsule = if (argValue(args, "editor-capsule")) |s| std.fmt.parseInt(u32, s, 10) catch 5 else 5,
-                        .sub_scene = argValue(args, "editor-subscene") orelse "scenes/mine.scene",
-                        .sub_focus = if (argValue(args, "editor-subfocus")) |s| std.fmt.parseInt(u32, s, 10) catch 0 else 0,
-                    };
-                    break :blk editor_script.hook();
-                } else null,
-            }));
-        }
-    } else if (hasFlag(args, "editor")) {
-        std.debug.print("courier: this build has no editor (build with -Deditor=true)\n", .{});
-        std.process.exit(2);
-    }
-    std.process.exit(e.app.run(app_game, app_config));
+pub fn main(init: std.process.Init) !void {
+    e.app.runGame(App, init, .{
+        .name = "CourierZig",
+        .graph = "render.zon",
+        .files = @import("game_files").files,
+    });
 }

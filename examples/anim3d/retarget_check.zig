@@ -88,7 +88,7 @@ pub const Check = struct {
     }
 
     fn setup(self: *Check, g: *Game) bool {
-        const w = &g.world;
+        const w = g.world;
         g.world.get(e.transform.Transform3D, g.hero).?.pos = .{ .x = -2 * far_x };
         g.talking = false;
         const xf = w.get(e.transform.Transform3D, g.human).?;
@@ -116,7 +116,7 @@ pub const Check = struct {
     }
 
     fn place(self: *Check, g: *Game) void {
-        const w = &g.world;
+        const w = g.world;
         w.get(e.transform.Transform3D, self.a).?.pos = .{ .x = x_a };
         w.get(e.transform.Transform3D, g.human).?.pos = .{ .x = x_b };
         const an_a = w.get(r3d.Animator, self.a).?;
