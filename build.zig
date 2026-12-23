@@ -278,6 +278,16 @@ pub fn build(b: *std.Build) !void {
     two_d_opts.profile = .@"2d";
     two_d_opts.smaa = false;
     const engine_2d = game_build.addEngine(b, b, two_d_opts);
+    const with_3d = game_build.threeDParts(b, engine_mod);
+    for ([_][]const u8{ "jolt", "recast", "meshopt", "joltc", "cgltf", "nav_shim", "shd_fsr2_accumulate" }) |want| {
+        for (with_3d) |have| {
+            if (std.mem.eql(u8, have, want)) break;
+        } else std.process.fatal("the 3D engine shows no {s}: threeDParts no longer sees the 3D parts", .{want});
+    }
+    for ([_]*std.Build.Module{ engine_2d, courier.engine }) |m| {
+        const left = game_build.threeDParts(b, m);
+        if (left.len != 0) std.process.fatal("a 2D profile engine has 3D parts: {s}", .{left[0]});
+    }
     const unit_2d = b.addTest(.{ .root_module = engine_2d, .name = "enginex_test_2d" });
     const test_2d = b.step("test-2d", "The engine unit tests built with the 2D profile");
     const run_2d = b.addRunArtifact(unit_2d);
@@ -1465,6 +1475,21 @@ pub fn build(b: *std.Build) !void {
     init_run.addArg("init");
     init_run.addPassthruArgs();
     b.step("init", "Write a new game: zig build init -- --2d <dir> | --3d <dir> [--engine-path <dir>] [--force]").dependOn(&init_run.step);
+
+    const profile_dir = std.Build.LazyPath.cache_root.path(b, "test-init/profile_required");
+    const profile_gen = b.addRunArtifact(cli);
+    profile_gen.addArgs(&.{ "init", "--2d", "--force", "--engine-path" });
+    profile_gen.addDirectoryArg(b.path("."));
+    profile_gen.addDirectoryArg(profile_dir);
+    profile_gen.has_side_effects = true;
+    const profile_required = b.addSystemCommand(&.{"sh"});
+    profile_required.addFileArg(b.path("tools/profile-required-test.sh"));
+    profile_required.addArg(b.graph.zig_exe);
+    profile_required.addDirectoryArg(profile_dir);
+    profile_required.has_side_effects = true;
+    profile_required.step.dependOn(&profile_gen.step);
+    b.step("test-profile-required", "A game with no .profile stops with a message that names the choices").dependOn(&profile_required.step);
+    test_step.dependOn(&profile_required.step);
 
     const test_init = b.step("test-init", "Generate a 2D and a 3D game, build, test, run them headless and check them in the editor (needs a window and a GPU)");
     var prev: ?*std.Build.Step = null;
