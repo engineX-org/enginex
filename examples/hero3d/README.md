@@ -76,12 +76,11 @@ zig build -Doptimize=ReleaseFast hero3d -- --bench=out.json --frames=600
 | `--scene=<file>`, `--graph=<file>` | Another scene or render graph file. |
 | `--workers=<n>` | ECS worker count. |
 | `--autopilot --seed=N [--ticks=N]` | A deterministic route that prints a trace. |
-| `--autopilot-check` | Runs the route twice and with every worker count, and checks the traces agree. Takes `--tick-hash=<file>`, `--expect-hash=0x..` and `--expect-state=0x..`. |
-| `--selftest`, `--scene-check`, `--editor-ids` | The checks run by `test-hero3d`. |
+| `--tick-hash=<file>` | With `--autopilot`: writes a line of subsystem hashes per tick, to compare two machines. |
 | `--anim-check` | Headless check of tweens and timelines: a door tween ends on tick 30, a timeline on the door drives a lamp hanging from it through the path `Lamp` (peak on tick 60, end on tick 120) and slides the door, and 0 and all workers give the same numbers. The entities exist only in the check. `zig build test-hero3d-anim` runs it. |
 | `--animgraph-check` | Headless check of the animation graph on the hero's model (`anim/hero.animgraph`: idle, walk and run as a blend space on speed, a jump state on a trigger with an exit time, an upper-body layer with a joint mask). A test entity named `graph hero` is driven by a script: weights and states on given ticks, the trigger consumed once, the jump's return on its exit-time tick, the `swing` event once per pass, only the masked joints moved by the layer, and the same state hashes with 0 and all workers and after a scene save and reload at tick 225. The hero itself stays on `Animator3D`, so the gameplay hashes do not change. `zig build test-hero3d-animgraph` runs it. |
 | `--animlod-check`, `--animlod-bench=<n>` | Headless check of the animation level of detail on a crowd of the hero (see the README's Animation level of detail). `zig build test-hero3d-animlod` runs it. The bench prints the animation time of a tick for `n` characters with each switch, for 0, 1, 2, 4, 8 and all workers (`--animlod-only=<name>` and `--animlod-workers=<n or all>` pick one). The switches are on in the game; `--anim-lod-off` turns them all off, `--no-anim-rate`, `--no-anim-share` and `--no-anim-skip-hidden` one each, and `--anim-lod-hold` and `--anim-budget=<n>` change how it runs. |
-| `--nav-check` | Headless check of navigation (`zig build test-hero3d-nav`): the committed `assets/hero3d.navmesh` is what a fresh bake of the level makes, every route point of the wolf has a path from the hero's start, 2000 crossings of the level find a path (the time per query is printed), and a wolf following its path reaches a hero shut in a room by a wall where a straight chase stays outside, with the same ending for 0, 4 and all workers. |
+| `test.zig` | The navigation test of `zig build test-hero3d`: the committed `assets/hero3d.navmesh` is what a fresh bake of the level makes, every route point of the wolf has a path from the hero's start, 2000 crossings of the level find a path (the time per query is printed), and a wolf following its path reaches a hero shut in a room by a wall where a straight chase stays outside, with the same ending for 0, 4 and all workers. |
 | `--editor --editor-nav-check` | Editor check of navigation (`zig build test-hero3d-editor-nav`, window and GPU): Bake navigation in the editor, sent to `zig-out/nav_bake`, writes the bytes of `assets/hero3d.navmesh` and of its stamp and leaves the mesh up to date, the Scene view draws the mesh and the selected wolf's path in edit mode once the wolf has a target and while the game runs, and the Game view draws neither. The check writes no file that git tracks. `--editor-nav-shots=<dir>` keeps the pictures and the baked files there. |
 | `--nav-bake[=<file>]` | Bakes the level to `assets/hero3d.navmesh` (or to `file`) and writes its stamp beside it. `zig build hero3d-nav-bake` runs it; run it again whenever the level's static geometry or the `NavMesh3D` settings in `hero3d.scene` change. |
 | `--point-shadow-check` | Window check that point light shadows darken the ground. |
@@ -113,8 +112,8 @@ zig build -Doptimize=ReleaseFast hero3d -- --bench=out.json --frames=600
 ## Tests
 
 ```sh
-zig build test-hero3d          # self check, scene check, editor ids, autopilot determinism
-zig build test-hero3d-golden   # autopilot hashes against the values pinned in build.zig
+zig build test-hero3d          # scene check, editor ids, navigation, self check, autopilot determinism
+zig build test-hero3d-golden   # autopilot hashes against the values in pins.zig
 zig build hero3d-hash          # print the hashes, to compare machines
 zig build test-hero3d-render   # window and GPU: point light shadows in screenshots
 zig build test-hero3d-shadow   # window and GPU: sun and spot light shadows in screenshots

@@ -26,7 +26,6 @@ pub const Autopilot = struct {
     /// One line per tick with a hash per subsystem (`--tick-hash=<file>`), to find the first tick and
     /// subsystem at which two machines differ: `tick ctl hero wolf cam anim crystals`.
     tick_log: ?*std.Io.Writer = null,
-    /// Also hash every subsystem each tick into `state_hash` (`--autopilot-check` does).
     full_state: bool = false,
     state_hash: StateHash = .{},
 

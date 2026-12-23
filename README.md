@@ -2455,7 +2455,7 @@ in `Options.script`: `.{ .ctx = &state, .step = step }`. The editor calls
   `tabs.applyRequests` runs it at the start of the next frame, next to the tab bar's own requests.
 - Inspector widgets. Every widget has an ID of its own (a struct, union payload, array element or
   optional payload pushes one); `editor.id_check.run(gpa, &registry)` draws every component headless
-  and counts duplicates. Courier's tests, `hero3d --editor-ids` and the editor tests call it.
+  and counts duplicates. Courier's tests, `zig build test-hero3d` and the editor tests call it.
 - Optionals, unions and sparse enums are edited through accessors the registry generates in `Field` (`opt`, `un`, `values`), not by layout.
 - Limits: slices cannot be resized, a node of a
   prefab tree cannot be
@@ -4630,7 +4630,7 @@ laptop, f32: `sin` 2.2 (builtin 2.2), `cos` 2.4 (2.4), `tan` 2.0 (2.4), `exp` 1.
 line per tick and diff two files:
 
 ```sh
-zig build hero3d -- --headless --autopilot-check --seed=1 --ticks=1500 --tick-hash=mac.txt
+zig build hero3d -- --headless --autopilot --seed=1 --ticks=1500 --tick-hash=mac.txt
 zig build courier -- --headless --autopilot=full --seed=1 --tick-hash=mac.txt
 # run the same on the other machine into linux.txt, then
 diff mac.txt linux.txt | head -1       # the first line is the first differing tick
@@ -4639,11 +4639,9 @@ diff mac.txt linux.txt | head -1       # the first line is the first differing t
 hero3d writes `tick controls hero wolf camera animation crystals`. Courier writes `tick hero world bodies camera rng`.
 Compare the columns of the first differing line to see which subsystem went first, then print its fields at that tick.
 
-`hero3d --autopilot-check` prints `hash=` (hero and wolf positions) and `state=` (every subsystem on every tick). It
-checks that two runs and every worker count agree. `--expect-hash=0x..` and `--expect-state=0x..` fail the run when
-this machine gives other values. For the assets in `examples/hero3d/assets`, seed 1, 1500 ticks, the values are
-`hash=0x6b55618dbef1825c state=0x3040bf9e75abf61c`. For seed 7 they are `hash=0x8b36d04b361fef18
-state=0x04baf698e0015825`. The animation column of the state hash covers the playback state of each animator and
+`examples/hero3d/golden_test.zig` prints `hash=` (hero and wolf positions) and `state=` (every subsystem on every tick). It
+checks that two runs and every worker count agree, and that this machine gives the values in `examples/hero3d/pins.zig`
+for the assets in `examples/hero3d/assets`. The animation column of the state hash covers the playback state of each animator and
 leaves out its palette and root delta. `zig build hero3d-hash` prints both lines. Run it on each machine and compare.
 `zig build test-hero3d-golden` checks the pinned values. Debug and ReleaseFast builds give the same values.
 
@@ -4728,7 +4726,6 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-retarget` | The retargeting tests: the name guess for each rig and for Mixamo, Rigify, MakeHuman and Unreal names, bone map files, end effectors of a walk and arm clips between the two example rigs, arms out of the body, a round trip, hips scaling, a swapped map, level of detail with IK and attachments for 0 and 4 workers, and the Inspector notes with a hot reload. |
 | `test-anim3d-retarget` | Rendered check of a walk retargeted from the UE character to the MakeHuman character, side by side: end effectors in pixels, coverage and silhouettes against a shot of the empty ground (`--retarget-mutation=own` must fail it). Runs offscreen. |
 | `test-hero3d-editor-nav` | Navigation in hero3d's editor (window and GPU): Bake navigation, sent to a folder under `zig-out`, writes the bytes of the committed `hero3d.navmesh` and of its stamp and leaves the mesh up to date, the Scene view draws the mesh and the wolf's path, and the Game view draws neither. |
-| `test-hero3d-nav` | Navigation on hero3d: the committed `hero3d.navmesh` equals a fresh bake of the level, the wolf reaches a hero shut in a room by following its path (a straight chase stays outside), and the same ending with 0, 4 and all workers. |
 | `test-hero3d-golden` | hero3d autopilot hashes against pinned values. |
 | `test-hero3d-render` | Point light shadows in screenshots. Needs a window and a GPU. |
 | `test-hero3d-debugdraw` | Debug drawing in screenshots: a line in front of a wall shows, a depth tested box behind the wall does not, the same box with the depth test off does, a 2D circle is where the 2D view puts it, and with `debug.enabled` false the picture is the one without shapes, byte for byte. Needs a window and a GPU. |
@@ -5026,7 +5023,7 @@ corners, so a very winding route is walked in pieces. The position of an agent i
 `Transform3D` (a character's feet), so give agents no parent.
 
     zig build test-nav
-    zig build test-hero3d-nav
+    zig build test-hero3d
     zig build test-hero3d-editor-nav
     zig build hero3d-nav-bake
 

@@ -2,6 +2,7 @@
 //! with that same helper and holds the engine's own test, check and benchmark steps.
 const std = @import("std");
 const game_build = @import("build_game.zig");
+const hero3d_pins = @import("examples/hero3d/pins.zig");
 
 pub const Profile = game_build.Profile;
 pub const GameOptions = game_build.GameOptions;
@@ -751,23 +752,18 @@ pub fn build(b: *std.Build) !void {
     // Headless self check: the scene, the animation and the frame extraction, through the example.
     // The assets are examples/hero3d/assets; -Dart points the checks at another folder.
     const opt_art = b.option([]const u8, "art", "Asset folder for the hero3d steps (default examples/hero3d/assets)");
-    const test_hero3d = b.step("test-hero3d", "Self check, scene check and autopilot determinism of the 3D example");
-    for ([_][]const []const u8{
-        &.{ "--headless", "--selftest" },
-        &.{"--scene-check"},
-        &.{"--editor-ids"},
-        &.{ "--headless", "--autopilot-check", "--seed=1", "--ticks=1500" },
-        &.{ "--headless", "--autopilot-check", "--seed=7", "--ticks=900" },
-    }) |args| {
-        const r = b.addRunArtifact(hero3d.exe);
-        r.setCwd(b.path("."));
-        r.addArgs(args);
-        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
-        r.has_side_effects = true;
-        r.expectExitCode(0);
-        test_step.dependOn(&r.step);
-        test_hero3d.dependOn(&r.step);
-    }
+    const test_hero3d = b.step("test-hero3d", "Scene, editor ids, navigation, selftest and autopilot determinism of the 3D example");
+    const hero3d_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("examples/hero3d/test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "enginex", .module = hero3d.engine }},
+    }) });
+    const hero3d_tests_run = b.addRunArtifact(hero3d_tests);
+    hero3d_tests_run.setCwd(b.path("."));
+    test_step.dependOn(&hero3d_tests_run.step);
+    test_hero3d.dependOn(&hero3d_tests_run.step);
 
     const test_hero3d_anim = b.step("test-hero3d-anim", "Headless check of tweens and timelines on a hero3d world");
     {
@@ -821,18 +817,6 @@ pub fn build(b: *std.Build) !void {
         test_hero3d_attach.dependOn(&r.step);
     }
 
-    const test_hero3d_nav = b.step("test-hero3d-nav", "Headless check of navigation on hero3d: the committed mesh is a fresh bake, the wolf reaches the hero around walls");
-    {
-        const r = b.addRunArtifact(hero3d.exe);
-        r.setCwd(b.path("."));
-        r.addArgs(&.{ "--headless", "--nav-check" });
-        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
-        r.has_side_effects = true;
-        r.expectExitCode(0);
-        test_step.dependOn(&r.step);
-        test_hero3d.dependOn(&r.step);
-        test_hero3d_nav.dependOn(&r.step);
-    }
     // Needs a window and a GPU.
     const test_hero3d_editor_nav = b.step("test-hero3d-editor-nav", "Editor check of navigation on hero3d: bake, overlay, agent path (window and GPU)");
     if (opt_editor) {
@@ -1694,39 +1678,34 @@ pub fn build(b: *std.Build) !void {
     b.step("det-bench", "ns per call of enginex.math.det against the builtins (-Doptimize=ReleaseFast)").dependOn(&b.addRunArtifact(det_bench).step);
 
     // Cross-machine determinism: the same hashes on every machine and build mode. `hero3d-hash` prints
-    // them (run it on each machine and compare); `test-hero3d-golden` fails when they differ from the
-    // values pinned here, which are for the assets in examples/hero3d/assets.
     const hero3d_hash = b.step("hero3d-hash", "Print the hero3d autopilot hash and state hash (seeds 1 and 7) to compare machines");
-    const test_hero3d_pinned = b.step("test-hero3d-golden", "hero3d autopilot hashes against the values pinned in build.zig (examples/hero3d/assets)");
-    for ([_]struct { seed: []const u8, ticks: []const u8, hash: []const u8, state: []const u8 }{
-        .{ .seed = "1", .ticks = "1500", .hash = "0x232e59c3bbb0c215", .state = "0x7d37b504f9f5cc10" },
-        .{ .seed = "7", .ticks = "1500", .hash = "0x1c5b69452a0ad331", .state = "0xc583b1ed3e297450" },
-    }) |pin| {
-        for ([_]struct { pinned: bool, extra: []const []const u8 }{
-            .{ .pinned = false, .extra = &.{} },
-            .{ .pinned = true, .extra = &.{"--anim-lod-off"} },
-            .{ .pinned = true, .extra = &.{} },
-            .{ .pinned = true, .extra = &.{"--anim-budget=2"} },
-        }) |mode| {
-            const pinned = mode.pinned;
-            const r = b.addRunArtifact(hero3d.exe);
-            r.setCwd(b.path("."));
-            r.addArgs(&.{ "--headless", "--autopilot-check", b.fmt("--seed={s}", .{pin.seed}), b.fmt("--ticks={s}", .{pin.ticks}) });
-            r.addArgs(mode.extra);
-            if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
-            if (pinned) r.addArgs(&.{ b.fmt("--expect-hash={s}", .{pin.hash}), b.fmt("--expect-state={s}", .{pin.state}) });
-            r.has_side_effects = true;
-            r.expectExitCode(0);
-            (if (pinned) test_hero3d_pinned else hero3d_hash).dependOn(&r.step);
-        }
+    const test_hero3d_pinned = b.step("test-hero3d-golden", "hero3d autopilot hashes against the values pinned in examples/hero3d/pins.zig (examples/hero3d/assets)");
+    const hero3d_golden = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("examples/hero3d/golden_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "enginex", .module = hero3d.engine }},
+    }) });
+    const golden_run = b.addRunArtifact(hero3d_golden);
+    golden_run.setCwd(b.path("."));
+    test_hero3d_pinned.dependOn(&golden_run.step);
+    const hash_run = b.addRunArtifact(hero3d_golden);
+    hash_run.setCwd(b.path("."));
+    hash_run.setEnvironmentVariable("HERO3D_HASH", "1");
+    hash_run.has_side_effects = true;
+    hero3d_hash.dependOn(&hash_run.step);
+    for (hero3d_pins.all) |pin| {
+        const hash = b.fmt("0x{x:0>16}", .{pin.hash});
+        const ticks = b.fmt("{d}", .{pin.ticks});
         const drawn = b.addRunArtifact(hero3d.exe);
         drawn.setCwd(b.path("."));
-        drawn.addArgs(&.{ "--autopilot", b.fmt("--seed={s}", .{pin.seed}), b.fmt("--ticks={s}", .{pin.ticks}), "--lockstep" });
+        drawn.addArgs(&.{ "--autopilot", b.fmt("--seed={d}", .{pin.seed}), b.fmt("--ticks={s}", .{ticks}), "--lockstep" });
         if (opt_art) |dir| drawn.addArg(b.fmt("--assets={s}", .{dir}));
         drawn.has_side_effects = true;
         drawn.expectExitCode(0);
-        drawn.expectStdErrMatch(b.fmt("autopilot done ticks={s} ", .{pin.ticks}));
-        drawn.expectStdErrMatch(b.fmt("hash={s}", .{pin.hash}));
+        drawn.expectStdErrMatch(b.fmt("autopilot done ticks={s} ", .{ticks}));
+        drawn.expectStdErrMatch(b.fmt("hash={s}", .{hash}));
         test_hero3d_render.dependOn(&drawn.step);
     }
     if (opt_offscreen) offscreenChecks(b);

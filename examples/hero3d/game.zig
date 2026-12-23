@@ -738,8 +738,6 @@ pub fn format(gpa: std.mem.Allocator, path: []const u8) !void {
     if (!e.fileio.writeFile(zp, out)) return error.WriteFailed;
 }
 
-/// `--scene-check`: the scene and every prefab are in canonical form (saving them gives the same bytes),
-/// so the editor opens them and a Save changes nothing. Returns the number of files that differ.
 pub fn check(gpa: std.mem.Allocator) u32 {
     var bad: u32 = 0;
     {
