@@ -8,7 +8,7 @@ const e = @import("enginex");
 const game = @import("game.zig");
 
 const gfx = e.gfx;
-const r3d = e.r3d;
+const render3d = e.render3d;
 const Vec3 = e.math3d.Vec3;
 
 pub const scene_text: [:0]const u8 = @embedFile("checks/shadow.scene");
@@ -65,7 +65,7 @@ pub const Check = struct {
             imgs[have] = gfx.readImageFile(name) orelse return self.unreadable();
             have += 1;
         }
-        const vp = r3d.render.frame.vp;
+        const vp = render3d.render.frame.vp;
         for (spots) |s| {
             const on = imgs[shotIndex(s.light, true)];
             const off = imgs[shotIndex(s.light, false)];
@@ -98,8 +98,8 @@ pub const Check = struct {
 fn setLights(sim: *game.Sim, light: Light, shadows: bool) void {
     const sun = game.byName(&sim.world, "sun") orelse return;
     const spot = game.byName(&sim.world, "spot") orelse return;
-    const sun_light = sim.world.get(r3d.DirectionalLight, sun).?;
-    const spot_light = sim.world.get(r3d.SpotLight, spot).?;
+    const sun_light = sim.world.get(render3d.DirectionalLight3D, sun).?;
+    const spot_light = sim.world.get(render3d.SpotLight3D, spot).?;
     sun_light.enabled = light == .sun;
     sun_light.cast_shadows = shadows;
     spot_light.enabled = light == .spot;

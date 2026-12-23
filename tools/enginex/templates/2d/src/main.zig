@@ -28,9 +28,9 @@ pub const Game = struct {
     font: ?text.FontVar = null,
 
     pub fn install(ctx: *e.app.Ctx) void {
-        e.transform.install(ctx.world);
-        ctx.world.addSystem(.pre_update, e.transform.savePrev);
-        e.camera.install(ctx.world, .{});
+        e.transform.install2D(ctx.world);
+        ctx.world.addSystem(.pre_update, e.transform.savePrev2D);
+        e.camera2d.install(ctx.world, .{});
         e.sprite2d.install(ctx.world);
     }
 
@@ -48,8 +48,8 @@ pub const Game = struct {
     }
 
     pub fn sceneLoaded(_: *Game, ctx: *e.app.Ctx) void {
-        e.transform.settle(ctx.world);
-        e.camera.snap(ctx.world);
+        e.transform.settle2D(ctx.world);
+        e.camera2d.snap(ctx.world);
     }
 
     pub fn tick(g: *Game, ctx: *e.app.Ctx, dt: f32) void {
@@ -100,14 +100,14 @@ test "the crate moves at its speed and the lamp, sprite and camera load with the
     const moved = ch.slice(Transform2D)[0].pos.sub(start);
     try std.testing.expectApproxEqAbs(ch.slice(Mover)[0].speed, moved.x, 1);
     try std.testing.expectEqual(@as(f32, 0), moved.y);
-    try std.testing.expectEqual(@as(usize, 1), w.query(.{e.sprite2d.Sprite}).count());
+    try std.testing.expectEqual(@as(usize, 1), w.query(.{e.sprite2d.Sprite2D}).count());
     try std.testing.expectEqual(@as(usize, 1), w.query(.{e.lights2d.PointLight2D}).count());
-    try std.testing.expectEqual(@as(usize, 1), w.query(.{e.camera.Camera2D}).count());
+    try std.testing.expectEqual(@as(usize, 1), w.query(.{e.camera2d.Camera2D}).count());
 }
 
 test "a scene that does not load is reported and the open scene stays" {
     var h = try e.app.Harness(Game).init(std.testing.allocator, options);
     defer h.deinit();
     h.reload("not a scene");
-    try std.testing.expectEqual(@as(usize, 1), h.ctx.world.query(.{e.sprite2d.Sprite}).count());
+    try std.testing.expectEqual(@as(usize, 1), h.ctx.world.query(.{e.sprite2d.Sprite2D}).count());
 }

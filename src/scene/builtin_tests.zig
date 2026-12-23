@@ -52,7 +52,7 @@ test "scene: a scene with one of every built-in component loads with only the bu
     try text.writer.writeAll(".{ .version = 1, .entities = .{\n");
     for (reg.entries, 0..) |en, i| try text.writer.print("    .{{ .id = {d}, .components = .{{ .{s} = .{{}} }} }},\n", .{ i + 1, en.name });
     try text.writer.writeAll("} }\n");
-    const z = try scene.loader_dupeZ(alloc, text.written());
+    const z = try scene.dupeZ(alloc, text.written());
     defer alloc.free(z);
 
     var w = try ecs.World.init(alloc, .{ .threads = 0 });
@@ -71,19 +71,19 @@ test "scene: a scene with one of every built-in component loads with only the bu
 
 test "scene: the built-ins of a 2D build are the 2D modules and a 3D build adds the 3D ones" {
     const reg = builtinRegistry();
-    for ([_][]const u8{ "Transform2D", "Sprite2D", "PointLight2D", "Tween", "AnimGraph", "Camera2D", "Body2D", "NavAgent2D", "Agent" }) |name| {
+    for ([_][]const u8{ "Transform2D", "Sprite2D", "PointLight2D", "Tween", "AnimGraph", "Camera2D", "Body2D", "NavAgent2D", "SteerAgent" }) |name| {
         try std.testing.expect(reg.find(name) != null);
     }
-    for ([_][]const u8{ "Transform3D", "MeshRenderer", "Body3D", "NavAgent" }) |name| {
+    for ([_][]const u8{ "Transform3D", "Mesh3D", "Body3D", "NavAgent3D" }) |name| {
         try std.testing.expectEqual(profile.has3d, reg.find(name) != null);
     }
 }
 
 test "scene: a 3D component in a 2D build says which profile the game builds" {
     if (profile.has3d) return error.SkipZigTest;
-    const msg = try loadMessage(builtinRegistry(), "MeshRenderer");
+    const msg = try loadMessage(builtinRegistry(), "Mesh3D");
     defer alloc.free(msg);
-    try std.testing.expect(std.mem.indexOf(u8, msg, ".MeshRenderer is a 3D component (enginex.r3d.components); this game builds the 2D profile") != null);
+    try std.testing.expect(std.mem.indexOf(u8, msg, ".Mesh3D is a 3D component (enginex.render3d.components); this game builds the 2D profile") != null);
 }
 
 test "scene: a built-in the registry does not list names its module" {
@@ -113,7 +113,7 @@ test "a game that lists only its own component gets every built-in from the runn
     defer h.deinit();
     const names = .{ "Transform2D", "Camera2D", "Sprite2D", "PointLight2D", "Tween", "TimelinePlayer", "Body2D" };
     inline for (names) |name| try std.testing.expect(h.ctx.registry.find(name) != null);
-    if (profile.has3d) for ([_][]const u8{ "Transform3D", "MeshRenderer", "AnimGraph", "Body3D" }) |name| {
+    if (profile.has3d) for ([_][]const u8{ "Transform3D", "Mesh3D", "AnimGraph", "Body3D" }) |name| {
         try std.testing.expect(h.ctx.registry.find(name) != null);
     };
 }

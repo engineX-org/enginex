@@ -316,7 +316,7 @@ pub fn record(alpha: f32) void {
         else => false,
     };
     w.lit = lit;
-    w.light_mask = 0;
+    w.light_layers = 0;
     w.rect(Rect.r(-820, -470, 1640, 940), Color.rgb(0.42, 0.45, 0.5));
     if (current == .real_quad or current == .real_trim) {
         var cells: [8]Cell = undefined;
@@ -333,7 +333,7 @@ pub fn record(alpha: f32) void {
         gfx.lights.append(alloc, .{
             .pos = light_pos,
             .color = .{ .r = 1, .g = 0.95, .b = 0.85, .a = 1 },
-            .energy = 1.3,
+            .intensity = 1.3,
             .radius = 1100,
             .kind = .point,
             .height = 120,

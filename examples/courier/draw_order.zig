@@ -77,6 +77,6 @@ pub fn lights(w: *ecs.World, alpha: f32, out: *std.ArrayList(gfx.Light)) void {
     for (S.buf.sorted()) |it2| {
         const s = it2.p;
         const p = if (s.prev) |pv| comps.GlobalTransform2D.interpolate(pv, s.t, alpha).pos else s.t.pos;
-        out.append(alloc, .{ .pos = p, .color = s.l.color, .energy = s.l.energy, .radius = 128.0 * s.l.size, .shadow = s.l.shadow }) catch {};
+        out.append(alloc, .{ .pos = p, .color = s.l.color, .intensity = s.l.energy, .radius = 128.0 * s.l.size, .shadow = s.l.shadow }) catch {};
     }
 }

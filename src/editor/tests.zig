@@ -5,7 +5,7 @@ const stm = @import("sokol").time;
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
 const ecs = @import("../ecs/ecs.zig");
-const physics = @import("../physics/physics.zig");
+const physics2d = @import("../physics2d/physics2d.zig");
 const scene = @import("../scene/scene.zig");
 const anim = @import("../anim/anim.zig");
 const fileio = @import("../fileio.zig");
@@ -29,8 +29,8 @@ const Doc = doc_mod.Doc;
 
 // ---------------------------------------------------------------------------- a small game
 
-const Transform2D = physics.Transform2D;
-const ChildOf = physics.ChildOf;
+const Transform2D = physics2d.Transform2D;
+const ChildOf = physics2d.ChildOf;
 const LampMode = enum { soft, hard, flicker };
 
 const Lamp = struct {
@@ -113,7 +113,7 @@ fn registry() *const scene.Registry {
         return &plain_storage;
     }
     if (!reg_ready) {
-        reg_storage = scene.Registry.init(.{ Transform2D, ChildOf, Lamp, Wall, Switch, Gizmo, sprite2d.Sprite, anim.SpriteAnimator, anim.TimelinePlayer });
+        reg_storage = scene.Registry.init(.{ Transform2D, ChildOf, Lamp, Wall, Switch, Gizmo, sprite2d.Sprite2D, anim.SpriteAnimator2D, anim.TimelinePlayer });
         reg_ready = true;
     }
     return &reg_storage;
@@ -301,7 +301,7 @@ const Game = struct {
     fn create(g: *Game, text: []const u8) !void {
         g.world = try ecs.World.init(alloc, .{ .threads = 0 });
         anim.install(&g.world, .{ .registry = registry(), .source = g.source });
-        const z = try scene.loader_dupeZ(alloc, text);
+        const z = try scene.dupeZ(alloc, text);
         defer alloc.free(z);
         var diag: scene.Diag = .{};
         g.loaded = scene.loadBytes(&g.world, &g.prefabs, "scenes/t.scene", z, .{ .diag = &diag }) catch |err| {
@@ -1102,7 +1102,7 @@ test "editor: a hidden field is not listed in the Inspector and still round-trip
 const transform = @import("../transform.zig");
 
 fn worldPosOf(f: *Fixture, sid: u32) Vec2 {
-    return transform.computeWorld(&f.game.world, f.doc.entity(sid).?).?.pos;
+    return transform.computeWorld2D(&f.game.world, f.doc.entity(sid).?).?.pos;
 }
 
 test "editor: reparenting keeps the world position, or the local one, and one undo undoes it" {
@@ -1140,7 +1140,7 @@ test "editor: moving a parent moves its children in the world" {
     var f = try Fixture.init();
     defer f.deinit();
     try f.doc.setPos(2, .{ .x = 200, .y = 80 }, false);
-    transform.propagate(f.doc.world());
+    transform.propagate2D(f.doc.world());
     // The child is at (1, 1) under the lamp.
     const g = f.game.world.get(transform.GlobalTransform2D, f.doc.entity(5).?).?;
     try std.testing.expectEqual(@as(f32, 201), g.pos.x);
@@ -1197,7 +1197,7 @@ test "editor: saving a selection as a scene replaces it with an instance, and un
         if (pc.root.eql(lamp)) nodes += 1;
     };
     try std.testing.expectEqual(@as(usize, 1), nodes);
-    transform.propagate(f.doc.world());
+    transform.propagate2D(f.doc.world());
     // The file: the lamp first, at the origin, and its child.
     const file = fileio.readFile(test_dir ++ "/prefabs/lamp_set.scene") orelse return error.TestUnexpectedResult;
     defer fileio.alloc.free(file);
@@ -1395,10 +1395,10 @@ test "editor: a sub-scene's tab shows its parent scene as a context the editor b
 test "editor: a Sprite2D has its fields in the inspector and the context preview draws its region of the texture" {
     var f = try Fixture.init();
     defer f.deinit();
-    const entry = f.doc.reg.indexOf(sprite2d.Sprite).?;
+    const entry = f.doc.reg.indexOf(sprite2d.Sprite2D).?;
     const flds = &f.doc.reg.entries[entry].fields;
     try std.testing.expectEqualStrings("Sprite2D", f.doc.reg.entries[entry].name);
-    for ([_][]const u8{ "texture", "region", "pivot", "flip_x", "flip_y", "modulate", "z", "layer", "normal_texture", "light_mask", "lit", "filter" }) |name| {
+    for ([_][]const u8{ "texture", "region", "pivot", "flip_x", "flip_y", "modulate", "z", "layer", "normal_texture", "light_layers", "lit", "filter" }) |name| {
         try std.testing.expect(fields.locate(flds, name) != null);
     }
     try std.testing.expectEqual(@as(?scene.AssetKind, .texture), fields.locate(flds, "texture").?.field.hint.asset);
@@ -1714,7 +1714,7 @@ test "editor: Add component offers the built-ins of the profile to a game that l
     for ([_][]const u8{ "Tween", "TimelinePlayer", "Sprite2D", "PointLight2D", "Camera2D", "Body2D", "Lamp" }) |want| {
         try std.testing.expect(has(offered.items, want));
     }
-    try std.testing.expectEqual(profile.has3d, has(offered.items, "MeshRenderer"));
+    try std.testing.expectEqual(profile.has3d, has(offered.items, "Mesh3D"));
     try std.testing.expect(!has(offered.items, "Transform2D"));
     try f.doc.addComponent(1, "Tween");
     try std.testing.expect(f.game.world.has(anim.Tween, e));
@@ -1823,16 +1823,16 @@ test "editor: a timeline and a sprite sheet kept in the source folder are accept
     defer f.deinit();
     try f.doc.addComponent(4, "Lamp");
     try f.doc.addComponent(4, "Sprite2D");
-    try f.doc.addComponent(4, "SpriteAnimator");
+    try f.doc.addComponent(4, "SpriteAnimator2D");
     try f.doc.addComponent(4, "TimelinePlayer");
-    try f.doc.setField(4, "SpriteAnimator", "sheet", "anim/walk.anim2d");
+    try f.doc.setField(4, "SpriteAnimator2D", "sheet", "anim/walk.anim2d");
     try f.doc.setField(4, "TimelinePlayer", "asset", "anim/pulse.timeline");
 
     const reg = registry();
     const e = f.doc.entity(4).?;
     const cases = [_]struct { comp: []const u8, field: []const u8, path: []const u8 }{
         .{ .comp = "TimelinePlayer", .field = "asset", .path = "anim/pulse.timeline" },
-        .{ .comp = "SpriteAnimator", .field = "sheet", .path = "anim/walk.anim2d" },
+        .{ .comp = "SpriteAnimator2D", .field = "sheet", .path = "anim/walk.anim2d" },
     };
     var listed: std.ArrayList([]u8) = .empty;
     defer {
@@ -1866,9 +1866,9 @@ test "editor: the Scene view plays a sprite animator without changing the scene 
     var f = try Fixture.init();
     defer f.deinit();
     try f.doc.addComponent(4, "Sprite2D");
-    try f.doc.addComponent(4, "SpriteAnimator");
-    try f.doc.setField(4, "SpriteAnimator", "sheet", "anim/walk.anim2d");
-    try f.doc.setField(4, "SpriteAnimator", "clip", "walk");
+    try f.doc.addComponent(4, "SpriteAnimator2D");
+    try f.doc.setField(4, "SpriteAnimator2D", "sheet", "anim/walk.anim2d");
+    try f.doc.setField(4, "SpriteAnimator2D", "clip", "walk");
     try f.doc.save();
     const saved = try readDisk("scenes/t.scene");
     defer fileio.alloc.free(saved);
@@ -1880,13 +1880,13 @@ test "editor: the Scene view plays a sprite animator without changing the scene 
     var seen: [4]bool = @splat(false);
     for (0..40) |_| {
         f.doc.previewAnimators(1.0 / 60.0);
-        const x = w.get(sprite2d.Sprite, e).?.region.pos.x;
+        const x = w.get(sprite2d.Sprite2D, e).?.region.pos.x;
         seen[@intFromFloat(x / 16)] = true;
         f.doc.previewAnimatorsEnd();
-        try std.testing.expectEqual(@as(f32, 0), w.get(sprite2d.Sprite, e).?.region.size.x);
+        try std.testing.expectEqual(@as(f32, 0), w.get(sprite2d.Sprite2D, e).?.region.size.x);
     }
     for (seen) |s| try std.testing.expect(s);
-    try std.testing.expectEqual(@as(f64, 0), w.get(anim.SpriteAnimator, e).?.time);
+    try std.testing.expectEqual(@as(f64, 0), w.get(anim.SpriteAnimator2D, e).?.time);
     try f.expectText(before);
     try f.doc.save();
     const after = try readDisk("scenes/t.scene");
@@ -1895,5 +1895,5 @@ test "editor: the Scene view plays a sprite animator without changing the scene 
 
     try f.doc.play();
     f.doc.previewAnimators(1.0);
-    try std.testing.expectEqual(@as(f32, 0), f.doc.world().get(sprite2d.Sprite, f.doc.entity(4).?).?.region.size.x);
+    try std.testing.expectEqual(@as(f32, 0), f.doc.world().get(sprite2d.Sprite2D, f.doc.entity(4).?).?.region.size.x);
 }

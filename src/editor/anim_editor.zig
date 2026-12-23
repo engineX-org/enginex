@@ -30,10 +30,10 @@ const anim_edit = @import("anim_edit.zig");
 const anim_validate = @import("anim_validate.zig");
 const anim_debug = @import("anim_debug.zig");
 
-const r3d_graph = if (profile.has3d) @import("../r3d/anim_graph.zig") else struct {};
-const r3d_anim = if (profile.has3d) @import("../r3d/anim.zig") else struct {};
-const r3d_assets = if (profile.has3d) @import("../r3d/assets.zig") else struct {};
-const r3d_comps = if (profile.has3d) @import("../r3d/components.zig") else struct {};
+const render3d_graph = if (profile.has3d) @import("../render3d/anim_graph.zig") else struct {};
+const render3d_anim = if (profile.has3d) @import("../render3d/anim.zig") else struct {};
+const render3d_assets = if (profile.has3d) @import("../render3d/assets.zig") else struct {};
+const render3d_comps = if (profile.has3d) @import("../render3d/components.zig") else struct {};
 
 const Allocator = std.mem.Allocator;
 const Doc = doc_mod.Doc;
@@ -274,11 +274,11 @@ fn rigOf(doc: *Doc, ent: ecs.Entity, a: Allocator) Rig {
         return rig;
     }
     if (comptime profile.has3d) {
-        const mr = w.get(r3d_comps.MeshRenderer, ent) orelse return .{};
-        if (doc.mode == .edit) _ = r3d_graph.lookupEntity(w, ent);
-        if (mr.rt.asset == r3d_assets.invalid) return .{};
-        const md = &r3d_assets.get(mr.rt.asset).model;
-        const clips = if (w.get(r3d_anim.Animator, ent)) |an| r3d_anim.clipsOf(an, md) else md.clips;
+        const mr = w.get(render3d_comps.Mesh3D, ent) orelse return .{};
+        if (doc.mode == .edit) _ = render3d_graph.lookupEntity(w, ent);
+        if (mr.rt.asset == render3d_assets.invalid) return .{};
+        const md = &render3d_assets.get(mr.rt.asset).model;
+        const clips = if (w.get(render3d_anim.Animator3D, ent)) |an| render3d_anim.clipsOf(an, md) else md.clips;
         var rig: Rig = .{ .from = md.path, .key = @intFromPtr(clips.ptr) +% clips.len };
         const out = a.alloc(graph.ClipDuration, clips.len) catch return rig;
         for (clips, out) |cl, *o| o.* = .{ .name = cl.name, .duration = cl.duration };

@@ -14,7 +14,7 @@ const aa = @import("aa_check.zig");
 const taa = @import("taa_check.zig");
 
 const gfx = e.gfx;
-const r3d = e.r3d;
+const render3d = e.render3d;
 const Vec3 = e.math3d.Vec3;
 
 const ref_png = "zig-out/fsr2_ref.png";
@@ -45,7 +45,7 @@ pub const Check = struct {
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) {
             self.t0 = frames;
-            self.vp0 = r3d.render.frame.vp_still;
+            self.vp0 = render3d.render.frame.vp_still;
         }
         const k = frames - self.t0;
         // The plan of the check, in frames: scale 0.5 with FSR2, bilinear, native, scale 0.5 again, the mover

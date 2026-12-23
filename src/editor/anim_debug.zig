@@ -246,17 +246,17 @@ pub fn clearPreviewParams() void {
     preview.clearParams();
 }
 
-const r3d_graph = if (profile.has3d) @import("../r3d/anim_graph.zig") else struct {};
-const Lookup = if (profile.has3d) r3d_graph.Lookup else enum { unavailable };
+const render3d_graph = if (profile.has3d) @import("../render3d/anim_graph.zig") else struct {};
+const Lookup = if (profile.has3d) render3d_graph.Lookup else enum { unavailable };
 
 fn lookupOf(ed: *Editor, e: Entity) Lookup {
     if (comptime !profile.has3d) return .unavailable;
-    return r3d_graph.lookupEntity(ed.doc.world(), e);
+    return render3d_graph.lookupEntity(ed.doc.world(), e);
 }
 
 fn loadError(asset: []const u8) ?[]const u8 {
     if (comptime !profile.has3d) return null;
-    return r3d_graph.loadErrorOf(asset);
+    return render3d_graph.loadErrorOf(asset);
 }
 
 var problem_buf: [400]u8 = undefined;
@@ -273,9 +273,9 @@ fn setProblem(comptime fmt: []const u8, args: anytype) void {
 
 fn missingPart(w: *ecs.World, e: Entity) ?[]const u8 {
     if (comptime !profile.has3d) return "Animation graphs need a 3D build of the engine";
-    const comps = @import("../r3d/components.zig");
-    if (w.get(comps.MeshRenderer, e) == null) return "The entity has no MeshRenderer: the graph needs a skinned model";
-    if (w.get(comps.Animator, e) == null) return "The entity has no Animator: the game does not run its graph";
+    const comps = @import("../render3d/components.zig");
+    if (w.get(comps.Mesh3D, e) == null) return "The entity has no Mesh3D: the graph needs a skinned model";
+    if (w.get(comps.Animator3D, e) == null) return "The entity has no Animator3D: the game does not run its graph";
     return null;
 }
 
@@ -285,8 +285,8 @@ fn problemText(l: Lookup) []const u8 {
         .binding => "",
         .no_anim => "The scene has no animation system",
         .no_graph => "The selected entity has no AnimGraph",
-        .no_mesh_renderer => "The entity has no MeshRenderer: the graph needs a skinned model",
-        .no_animator => "The entity has no Animator: the game does not run its graph",
+        .no_mesh_renderer => "The entity has no Mesh3D: the graph needs a skinned model",
+        .no_animator => "The entity has no Animator3D: the game does not run its graph",
         .model_not_ready => "The model is not loaded (yet)",
         .load_failed => "The graph or its model did not load",
         .not_skinned => "The model has no skeleton and skin to run the graph on",

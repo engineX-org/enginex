@@ -4,12 +4,12 @@ const m = @import("../math.zig");
 const det = @import("../det.zig");
 const profile = @import("../profile.zig");
 const tr = @import("../transform.zig");
-const phys = @import("../physics/components.zig");
+const phys = @import("../physics2d/components.zig");
 const steering = @import("steering.zig");
 const debug = @import("../debug.zig");
 
 const Vec2 = m.Vec2;
-const Agent = steering.Agent;
+const SteerAgent = steering.SteerAgent;
 const SteerGoal = steering.SteerGoal;
 const Transform2D = tr.Transform2D;
 const alloc = std.testing.allocator;
@@ -28,7 +28,7 @@ fn newWorld(workers: u32) !ecs.World {
     return w;
 }
 
-fn spawn2d(w: *ecs.World, pos: Vec2, goal: ?Vec2, agent: Agent) ecs.Entity {
+fn spawn2d(w: *ecs.World, pos: Vec2, goal: ?Vec2, agent: SteerAgent) ecs.Entity {
     const e = w.spawn(.{ Transform2D{ .pos = pos }, agent });
     if (goal) |g| w.add(e, SteerGoal{ .kind = .arrive, .point = g, .slowing_radius = 3, .stopping_distance = 0.3 });
     return e;
@@ -41,14 +41,14 @@ fn run2d(w: *ecs.World, ents: []const ecs.Entity, ticks: u32) Report {
         w.update(dt);
         for (ents, 0..) |a, i| {
             const pa = w.get(Transform2D, a).?.pos;
-            const aa = w.get(Agent, a).?;
+            const aa = w.get(SteerAgent, a).?;
             h.update(pa);
             h.update(aa.rt.out);
             h.update(aa.rt.safe);
             if (aa.rt.out.length() > 0.05) rep.last_moving = @intCast(tick);
             for (ents[i + 1 ..]) |b| {
                 const pb = w.get(Transform2D, b).?.pos;
-                const gap = pa.dist(pb) - aa.radius - w.get(Agent, b).?.radius;
+                const gap = pa.dist(pb) - aa.radius - w.get(SteerAgent, b).?.radius;
                 rep.min_gap = @min(rep.min_gap, gap);
             }
         }
@@ -141,7 +141,7 @@ test "steering: arrive stops inside the stopping distance and does not oscillate
     try std.testing.expect(inside_since != null);
     try std.testing.expectEqual(@as(u32, 0), reversals);
     try std.testing.expect(w.get(SteerGoal, e).?.arrived());
-    try std.testing.expectEqual(@as(f32, 0), w.get(Agent, e).?.rt.out.length());
+    try std.testing.expectEqual(@as(f32, 0), w.get(SteerAgent, e).?.rt.out.length());
 }
 
 test "steering: arrive leaves again when the target moves away, and a seek overshoots where arrive does not" {
@@ -295,7 +295,7 @@ test "steering: wander is the same on every run and worker count and keeps movin
 test "steering: with a body the safe velocity goes to the body and the transform is left to physics" {
     var w = try newWorld(0);
     defer w.deinit();
-    const e = w.spawn(.{ Transform2D{}, phys.Body2D{ .kind = .kinematic }, Agent{}, SteerGoal{ .kind = .seek, .point = .{ .x = 100, .y = 0 } } });
+    const e = w.spawn(.{ Transform2D{}, phys.Body2D{ .kind = .kinematic }, SteerAgent{}, SteerGoal{ .kind = .seek, .point = .{ .x = 100, .y = 0 } } });
     for (0..10) |_| w.update(dt);
     try std.testing.expect(w.get(phys.Body2D, e).?.velocity.x > 1);
     try std.testing.expectEqual(@as(f32, 0), w.get(Transform2D, e).?.pos.x);
@@ -306,7 +306,7 @@ test "steering: the desired velocity of an agent without a goal is followed, lim
     defer w.deinit();
     const e = spawn2d(&w, .{}, null, .{ .max_speed = 2, .max_acceleration = 0, .desired = .{ .x = 50, .y = 0 } });
     w.update(dt);
-    try std.testing.expectApproxEqAbs(@as(f32, 2), w.get(Agent, e).?.rt.out.x, 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f32, 2), w.get(SteerAgent, e).?.rt.out.x, 1e-4);
 }
 
 test "steering: a wide world of 300 agents keeps its grid capacity from tick to tick" {
@@ -329,7 +329,7 @@ test {
     if (comptime profile.has3d) _ = @import("tests3d.zig");
 }
 
-fn dense(workers: u32, per_group: u32, spacing: f32, extra: Agent) !Report {
+fn dense(workers: u32, per_group: u32, spacing: f32, extra: SteerAgent) !Report {
     var w = try newWorld(workers);
     defer w.deinit();
     var ents: [128]ecs.Entity = undefined;
@@ -367,9 +367,9 @@ fn crowd(workers: u32) !u64 {
     }
     var h: det.StateHash = .{};
     for (0..120) |_| w.update(dt);
-    var it = w.query(.{ Transform2D, Agent }).chunks();
+    var it = w.query(.{ Transform2D, SteerAgent }).chunks();
     while (it.next()) |ch| {
-        for (ch.slice(Transform2D), ch.slice(Agent)) |t, a| {
+        for (ch.slice(Transform2D), ch.slice(SteerAgent)) |t, a| {
             h.update(t.pos);
             h.update(a.rt.out);
         }

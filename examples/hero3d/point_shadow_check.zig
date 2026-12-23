@@ -7,7 +7,7 @@ const e = @import("enginex");
 const game = @import("game.zig");
 
 const gfx = e.gfx;
-const r3d = e.r3d;
+const render3d = e.render3d;
 const Vec3 = e.math3d.Vec3;
 
 pub const scene_text: [:0]const u8 = @embedFile("checks/point_shadow.scene");
@@ -36,12 +36,12 @@ pub const Check = struct {
         switch (frames - self.t0) {
             0 => setShadows(sim, true),
             3 => {
-                self.on_lights = r3d.render.stats.point_lights;
+                self.on_lights = render3d.render.stats.point_lights;
                 gfx.requestScreenshot(on_png);
             },
             12 => setShadows(sim, false),
             15 => {
-                self.off_lights = r3d.render.stats.point_lights;
+                self.off_lights = render3d.render.stats.point_lights;
                 gfx.requestScreenshot(off_png);
             },
             24 => return self.evaluate(),
@@ -63,7 +63,7 @@ pub const Check = struct {
         const off = gfx.readImageFile(off_png) orelse return self.unreadable();
         defer off.deinit();
         if (on.w != off.w or on.h != off.h) self.fail("the two shots differ in size", .{});
-        const vp = r3d.render.frame.vp;
+        const vp = render3d.render.frame.vp;
         for (spots) |s| {
             const clip = vp.transform4(s.at);
             const px: i32 = @intFromFloat((clip.x / clip.w * 0.5 + 0.5) * @as(f32, @floatFromInt(on.w)));
@@ -89,7 +89,7 @@ pub const Check = struct {
 fn setShadows(sim: *game.Sim, on: bool) void {
     for ([_][]const u8{ "light above", "light beside" }) |name| {
         const ent = game.byName(&sim.world, name) orelse continue;
-        sim.world.get(r3d.PointLight, ent).?.cast_shadows = on;
+        sim.world.get(render3d.PointLight3D, ent).?.cast_shadows = on;
     }
 }
 

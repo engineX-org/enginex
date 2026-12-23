@@ -757,7 +757,7 @@ test "anim: a timeline with every track kind replays byte for byte, also from a 
     try std.testing.expectEqual(worldHash(a), worldHash(a2));
     try std.testing.expectEqual(eh_a.final(), eh_a2.final());
 
-    const start_z = try scene.loader_dupeZ(alloc, start_text);
+    const start_z = try scene.dupeZ(alloc, start_text);
     defer alloc.free(start_z);
     var eh_b: StateHash = .{};
     var b = try Fx.create(start_z);
@@ -775,7 +775,7 @@ test "anim: a timeline with every track kind replays byte for byte, also from a 
     defer alloc.free(mid_text);
     run(c1, 80, &eh_tail_a);
 
-    const mid_z = try scene.loader_dupeZ(alloc, mid_text);
+    const mid_z = try scene.dupeZ(alloc, mid_text);
     defer alloc.free(mid_z);
     var c2 = try Fx.create(mid_z);
     defer c2.destroy();
@@ -844,7 +844,7 @@ test "anim: tweens and players in a scene round trip, with their state, and keep
     run(whole, 10, &scratch);
     const mid = try whole.saved();
     defer alloc.free(mid);
-    const mid_z = try scene.loader_dupeZ(alloc, mid);
+    const mid_z = try scene.dupeZ(alloc, mid);
     defer alloc.free(mid_z);
     try std.testing.expect(std.mem.indexOf(u8, mid, ".state = .running") != null);
     try std.testing.expect(std.mem.indexOf(u8, mid, ".elapsed") != null);
@@ -946,7 +946,7 @@ test "anim: paths are names, so a scene with other ids and a saved and reloaded 
     run(b, 25, &eh);
     const mid = try a.saved();
     defer alloc.free(mid);
-    const mid_z = try scene.loader_dupeZ(alloc, mid);
+    const mid_z = try scene.dupeZ(alloc, mid);
     defer alloc.free(mid_z);
     var c = try Fx.createPadded(mid_z, 3);
     defer c.destroy();
@@ -1078,7 +1078,7 @@ test "anim: a scene with prefab instances saved and reloaded binds the same, and
     run(a, 30, &eh);
     const mid = try a.saved();
     defer alloc.free(mid);
-    const mid_z = try scene.loader_dupeZ(alloc, mid);
+    const mid_z = try scene.dupeZ(alloc, mid);
     defer alloc.free(mid_z);
     var b = try Fx.createPadded(mid_z, 5);
     defer b.destroy();

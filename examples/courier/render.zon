@@ -2,7 +2,7 @@
     .note =
         \\Courier's frame, as a render graph. Format: src/rendergraph/schema.zig.
         \\Layers are what the game draws into by name (gfx.layer). Their order gives the bit in
-        \\Camera2D.layer_mask. A uniform is set as "<pass name>.<field>", for example "post.danger".
+        \\Camera2D.mask. A uniform is set as "<pass name>.<field>", for example "post.danger".
     ,
     .layers = .{
         .{ .name = "bg" },

@@ -1,11 +1,11 @@
 //! Steering and local avoidance for agents in 2D and 3D: `enginex.steering`.
 //!
-//!     steering.install(&world, .{});          // after nav.install
-//!     const e = world.spawn(.{ Transform2D{ ... }, Body2D{ .kind = .kinematic }, steering.Agent{ .radius = 12, .max_speed = 90 } });
+//!     steering.install(&world, .{});          // after nav3d.install
+//!     const e = world.spawn(.{ Transform2D{ ... }, Body2D{ .kind = .kinematic }, steering.SteerAgent{ .radius = 12, .max_speed = 90 } });
 //!     world.add(e, steering.SteerGoal{ .kind = .arrive, .point = .{ .x = 400, .y = 200 } });
 //!
-//! Every tick, in `.update`, each `Agent` gets a preferred velocity (the `NavAgent` path, a
-//! `SteerGoal`, or `Agent.desired`). Agents then avoid each other with optimal reciprocal collision
+//! Every tick, in `.update`, each `SteerAgent` gets a preferred velocity (the `NavAgent3D` path, a
+//! `SteerGoal`, or `SteerAgent.desired`). Agents then avoid each other with optimal reciprocal collision
 //! avoidance: circles on the ground plane, a time horizon and a limit on the neighbours, solved per
 //! agent from a snapshot of all agents made at the start of the tick. The safe velocity goes to
 //! `Body2D.velocity` or `Body3D.velocity` (x and z only) when the entity has a body, else the
@@ -23,7 +23,7 @@ pub const system_impl = @import("system.zig");
 const comps = @import("components.zig");
 
 pub const Grid = grid.Grid;
-pub const Agent = comps.Agent;
+pub const SteerAgent = comps.SteerAgent;
 pub const SteerGoal = comps.SteerGoal;
 pub const GoalKind = comps.GoalKind;
 pub const Steering = system_impl.Steering;
@@ -32,7 +32,7 @@ pub const drawAgent = system_impl.drawAgent;
 pub const noise = system_impl.noise;
 
 /// The components a scene file can hold; `scene.builtin_components` registers them for every game.
-pub const components = .{ Agent, SteerGoal };
+pub const components = .{ SteerAgent, SteerGoal };
 pub const agent_bits = comps.agent_bits;
 
 pub const Config = struct {
@@ -41,7 +41,7 @@ pub const Config = struct {
 };
 
 /// Adds the steering resource and the system (`.update`). Systems that write the same data run in
-/// the order they were added: add this after `nav.install`, so agents read this tick's path.
+/// the order they were added: add this after `nav3d.install`, so agents read this tick's path.
 pub fn install(w: *ecs.World, cfg: Config) void {
     if (w.resource(Steering) == null) w.insertResource(Steering{ .seed = cfg.seed, .debug_draw = cfg.debug_draw });
     debug.install(w);

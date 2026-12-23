@@ -54,7 +54,7 @@
             .name = "wall",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0.6, -0.5, -12 }, .scale = .{ 30, 4, 0.1 } },
-                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/ssr_mirror.material", .cast_shadows = false },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/ssr_mirror.material", .cast_shadows = false },
             },
         },
         .{
@@ -62,7 +62,7 @@
             .name = "box",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, -100, -12 }, .scale = .{ 0.4, 0.4, 0.4 } },
-                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/ssr_turn_box.material", .cast_shadows = false },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/ssr_turn_box.material", .cast_shadows = false },
             },
         },
     },

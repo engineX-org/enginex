@@ -51,7 +51,7 @@ pub fn setup(s: Scene) void {
         std.debug.print("sprite2d: {s}\n", .{diag.message()});
         @panic("sprite2d: a scene does not load");
     };
-    e.transform.settle(&l.world);
+    e.transform.settle2D(&l.world);
     current = l;
     which = s;
 }
@@ -73,10 +73,10 @@ pub fn tick(dt: f32) void {
     if (current) |l| l.world.update(dt);
 }
 
-pub fn spriteOf(id: u32) ?e.sprite2d.Sprite {
+pub fn spriteOf(id: u32) ?e.sprite2d.Sprite2D {
     const l = current orelse return null;
     const en = l.result.find(id) orelse return null;
-    const sp = l.world.get(e.sprite2d.Sprite, en) orelse return null;
+    const sp = l.world.get(e.sprite2d.Sprite2D, en) orelse return null;
     return sp.*;
 }
 

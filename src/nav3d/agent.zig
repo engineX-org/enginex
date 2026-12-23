@@ -1,0 +1,197 @@
+const std = @import("std");
+const ecs = @import("../ecs/ecs.zig");
+const tr = @import("../transform.zig");
+const m3 = @import("../math3d.zig");
+const mesh = @import("mesh.zig");
+const world = @import("world.zig");
+const scene = @import("../scene/scene.zig");
+const draw = @import("draw.zig");
+
+const Vec3 = m3.Vec3;
+const gpa = std.heap.c_allocator;
+
+pub const AgentState = enum {
+    idle,
+    moving,
+    arrived,
+    /// The target cannot be reached: the agent went to the nearest point it can, or there is no mesh
+    /// or no polygon near the agent or the target.
+    blocked,
+};
+
+/// Moves along a path found on the world's navigation mesh. Set a target with `setTarget` or
+/// `setTargetEntity`; read `desired_velocity` and `next_corner` after the nav system ran in `.update`.
+/// The position is the `Transform3D` of the entity, which for a character is its feet.
+pub const NavAgent3D = struct {
+    pub const scene_dims = .@"3d";
+    /// Meters per second along the path.
+    speed: f32 = 3.5,
+    stopping_distance: f32 = 0.5,
+    corner_reach: f32 = 0.2,
+    repath_distance: f32 = 0.5,
+    repath_ticks: u32 = 30,
+
+    /// The agent goes to `target`, or to the position of `target_entity` when that is alive.
+    target: Vec3 = .{},
+    target_entity: ecs.Entity = ecs.Entity.null_entity,
+    active: bool = false,
+
+    desired_velocity: Vec3 = .{},
+    next_corner: Vec3 = .{},
+    state: AgentState = .idle,
+
+    rt: Runtime = .{},
+
+    pub const scene_skip = .{ "active", "desired_velocity", "next_corner", "state", "rt" };
+    pub const scene_hints = .{ .target_entity = .{ .pick = .{ .entity_with = .{ .component = tr.Transform3D } } } };
+
+    pub fn sceneNotes(a: *const NavAgent3D, w: *ecs.World, e: ecs.Entity, out: *scene.Notes) void {
+        _ = e;
+        if (a.active or draw.hasAuthoredTarget(w, a)) return;
+        out.add(true, "no target set, so no path preview", .{});
+    }
+
+    pub const Runtime = struct {
+        path: mesh.Path = .{},
+        has_path: bool = false,
+        corner: u32 = 0,
+        path_target: Vec3 = .{},
+        ticks_since_path: u32 = 0,
+    };
+
+    pub fn setTarget(a: *NavAgent3D, p: Vec3) void {
+        a.target = p;
+        a.target_entity = ecs.Entity.null_entity;
+        a.active = true;
+    }
+
+    pub fn setTargetEntity(a: *NavAgent3D, e: ecs.Entity) void {
+        a.target_entity = e;
+        a.active = true;
+    }
+
+    pub fn stop(a: *NavAgent3D) void {
+        a.active = false;
+        a.rt.has_path = false;
+        a.state = .idle;
+        a.desired_velocity = .{};
+    }
+
+    /// The path the agent follows now, start first; empty without one.
+    pub fn path(a: *const NavAgent3D) []const Vec3 {
+        return if (a.rt.has_path) a.rt.path.slice() else &.{};
+    }
+};
+
+fn horizontal(a: Vec3, b: Vec3) f32 {
+    const dx = a.x - b.x;
+    const dz = a.z - b.z;
+    return @sqrt(dx * dx + dz * dz);
+}
+
+const Request = struct {
+    agent: *NavAgent3D,
+    start: Vec3,
+};
+
+const Scratch = struct {
+    requests: std.ArrayList(Request) = .empty,
+
+    pub fn deinit(s: *Scratch) void {
+        s.requests.deinit(gpa);
+    }
+};
+
+const Job = struct {
+    w: *ecs.World,
+    requests: []Request,
+
+    fn run(ctx: *anyopaque, index: u32, thread: u32) void {
+        _ = thread;
+        const job: *Job = @ptrCast(@alignCast(ctx));
+        const r = job.requests[index];
+        _ = world.findPath(job.w, r.start, r.agent.rt.path_target, &r.agent.rt.path);
+    }
+};
+
+/// The system `install` registers in `.update`.
+pub fn system(w: *ecs.World) void {
+    world.resolve(w);
+    if (!world.ready(w)) {
+        var it = w.query(.{*NavAgent3D}).chunks();
+        while (it.next()) |ch| {
+            for (ch.slice(NavAgent3D)) |*a| {
+                a.desired_velocity = .{};
+                a.state = if (a.active) .blocked else .idle;
+            }
+        }
+        return;
+    }
+    if (w.resource(Scratch) == null) w.insertResource(Scratch{});
+    const sc = w.resource(Scratch).?;
+    sc.requests.clearRetainingCapacity();
+
+    var it = w.query(.{ *NavAgent3D, tr.Transform3D }).chunks();
+    while (it.next()) |ch| {
+        for (ch.slice(NavAgent3D), ch.slice(tr.Transform3D)) |*a, t| {
+            if (!a.active) {
+                a.desired_velocity = .{};
+                a.state = .idle;
+                a.rt.has_path = false;
+                continue;
+            }
+            if (!a.target_entity.isNull()) {
+                if (w.get(tr.Transform3D, a.target_entity)) |tt| a.target = tt.pos;
+            }
+            a.rt.ticks_since_path +|= 1;
+            const stale = !a.rt.has_path or a.rt.ticks_since_path >= a.repath_ticks or
+                a.target.sub(a.rt.path_target).lengthSq() > a.repath_distance * a.repath_distance;
+            if (!stale) continue;
+            a.rt.path_target = a.target;
+            a.rt.ticks_since_path = 0;
+            a.rt.has_path = true;
+            a.rt.corner = 1;
+            sc.requests.append(gpa, .{ .agent = a, .start = t.pos }) catch @panic("nav3d: out of memory");
+        }
+    }
+
+    var job: Job = .{ .w = w, .requests = sc.requests.items };
+    w.pool.run(@intCast(sc.requests.items.len), &job, Job.run);
+
+    var fit = w.query(.{ *NavAgent3D, tr.Transform3D }).chunks();
+    while (fit.next()) |ch| {
+        for (ch.slice(NavAgent3D), ch.slice(tr.Transform3D)) |*a, t| {
+            if (a.active) follow(a, t.pos);
+        }
+    }
+}
+
+fn follow(a: *NavAgent3D, pos: Vec3) void {
+    const p = &a.rt.path;
+    a.desired_velocity = .{};
+    if (p.status == .none or p.len == 0) {
+        a.state = .blocked;
+        a.next_corner = pos;
+        return;
+    }
+    const last = p.len - 1;
+    if (a.rt.corner > last) a.rt.corner = last;
+    while (a.rt.corner < last and horizontal(pos, p.corners[a.rt.corner]) < a.corner_reach) a.rt.corner += 1;
+    const goal = p.corners[last];
+    a.next_corner = p.corners[a.rt.corner];
+
+    const at_end = a.rt.corner == last and horizontal(pos, goal) <= a.corner_reach;
+    if (p.status == .found and (horizontal(pos, a.target) <= @max(a.stopping_distance, a.corner_reach) or at_end)) {
+        a.state = .arrived;
+        return;
+    }
+    if (p.status == .partial and at_end) {
+        a.state = .blocked;
+        return;
+    }
+    const dx = a.next_corner.x - pos.x;
+    const dz = a.next_corner.z - pos.z;
+    const len = @sqrt(dx * dx + dz * dz);
+    a.state = .moving;
+    if (len > 1e-6) a.desired_velocity = .{ .x = dx / len * a.speed, .z = dz / len * a.speed };
+}

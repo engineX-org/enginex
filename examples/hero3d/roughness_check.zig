@@ -18,7 +18,7 @@ const e = @import("enginex");
 const game = @import("game.zig");
 
 const gfx = e.gfx;
-const r3d = e.r3d;
+const render3d = e.render3d;
 const tr = e.transform;
 const m3 = e.math3d;
 const Vec3 = m3.Vec3;
@@ -103,7 +103,7 @@ pub const Check = struct {
     }
 
     fn series(self: *Check, sim: *game.Sim, s: Series, i: u32) void {
-        if (s == .off and i == 0) self.vp = r3d.render.frame.vp_still;
+        if (s == .off and i == 0) self.vp = render3d.render.frame.vp_still;
         place(sim, step_x * @as(f32, @floatFromInt(i)));
         gfx.requestScreenshot(seriesPng(s, i));
     }
@@ -270,11 +270,11 @@ fn blockStep(a: gfx.Rgba, b: gfx.Rgba, r: Roi) f32 {
     return worst;
 }
 
-const default_amount = (r3d.render.Settings{}).roughness_limiter_amount;
+const default_amount = (render3d.render.Settings{}).roughness_limiter_amount;
 
 fn setLimiter(on: bool, amount: f32) void {
-    r3d.settings.roughness_limiter = on;
-    r3d.settings.roughness_limiter_amount = amount;
+    render3d.settings.roughness_limiter = on;
+    render3d.settings.roughness_limiter_amount = amount;
 }
 
 /// The camera follows the focus entity: `dx` is how far the focus is from where the series start.

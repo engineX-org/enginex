@@ -6,7 +6,7 @@
             .name = "ground",
             .components = .{
                 .Transform3D = .{ .scale = .{ 24, 1, 24 } },
-                .MeshRenderer = .{ .mesh = "builtin:ground", .cast_shadows = false },
+                .Mesh3D = .{ .mesh = "builtin:ground", .cast_shadows = false },
                 .Body3D = .{ .kind = .static },
                 .Collider3D = .{ .shape = .{ .box = .{ 24, 0.5, 24 } }, .offset = .{ 0, -0.5, 0 }, .layer = .world },
             },
@@ -42,7 +42,7 @@
             .name = "sun plank",
             .components = .{
                 .Transform3D = .{ .pos = .{ 3, 2, 0 }, .scale = .{ 1.2, 0.3, 1.2 } },
-                .MeshRenderer = .{ .mesh = "builtin:cube" },
+                .Mesh3D = .{ .mesh = "builtin:cube" },
             },
         },
         .{
@@ -50,7 +50,7 @@
             .name = "sun",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot = .{ -0.5, 0, 0, 0.866025 } },
-                .DirectionalLight = .{ .color = "ffffff", .intensity = 3, .shadow_distance = 45 },
+                .DirectionalLight3D = .{ .color = "ffffff", .intensity = 3, .shadow_distance = 45 },
             },
         },
         .{
@@ -58,7 +58,7 @@
             .name = "spot plank",
             .components = .{
                 .Transform3D = .{ .pos = .{ -3, 1, 0 }, .scale = .{ 1.2, 0.2, 1.2 } },
-                .MeshRenderer = .{ .mesh = "builtin:cube" },
+                .Mesh3D = .{ .mesh = "builtin:cube" },
             },
         },
         .{
@@ -66,7 +66,7 @@
             .name = "spot",
             .components = .{
                 .Transform3D = .{ .pos = .{ -3, 6, 0 }, .rot = .{ -0.707107, 0, 0, 0.707107 } },
-                .SpotLight = .{ .intensity = 120, .range = 12, .inner_deg = 30, .outer_deg = 40 },
+                .SpotLight3D = .{ .intensity = 120, .range = 12, .inner_deg = 30, .outer_deg = 40 },
             },
         },
     },

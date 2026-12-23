@@ -6,7 +6,7 @@
             .name = "ground",
             .components = .{
                 .Transform3D = .{ .scale = .{ 24, 1, 24 } },
-                .MeshRenderer = .{ .mesh = "builtin:ground", .cast_shadows = false },
+                .Mesh3D = .{ .mesh = "builtin:ground", .cast_shadows = false },
                 .Body3D = .{ .kind = .static },
                 .Collider3D = .{ .shape = .{ .box = .{ 24, 0.5, 24 } }, .offset = .{ 0, -0.5, 0 }, .layer = .world },
             },
@@ -42,7 +42,7 @@
             .name = "plank",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 2, 0 }, .scale = .{ 1.6, 0.3, 1.6 } },
-                .MeshRenderer = .{ .mesh = "builtin:cube" },
+                .Mesh3D = .{ .mesh = "builtin:cube" },
             },
         },
         .{
@@ -50,7 +50,7 @@
             .name = "light above",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 4.5, 0 } },
-                .PointLight = .{ .intensity = 150, .range = 5.5 },
+                .PointLight3D = .{ .intensity = 150, .range = 5.5 },
             },
         },
         .{
@@ -58,7 +58,7 @@
             .name = "pillar",
             .components = .{
                 .Transform3D = .{ .pos = .{ 5, 0, -3.5 }, .scale = .{ 0.6, 3, 0.6 } },
-                .MeshRenderer = .{ .mesh = "builtin:cube" },
+                .Mesh3D = .{ .mesh = "builtin:cube" },
             },
         },
         .{
@@ -66,7 +66,7 @@
             .name = "light beside",
             .components = .{
                 .Transform3D = .{ .pos = .{ 5, 1.5, -4.5 } },
-                .PointLight = .{ .intensity = 80, .range = 4 },
+                .PointLight3D = .{ .intensity = 80, .range = 4 },
             },
         },
     },

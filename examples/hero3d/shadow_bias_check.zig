@@ -6,7 +6,7 @@ const e = @import("enginex");
 const game = @import("game.zig");
 
 const gfx = e.gfx;
-const r3d = e.r3d;
+const render3d = e.render3d;
 const tr = e.transform;
 const m3 = e.math3d;
 const Vec3 = m3.Vec3;
@@ -85,7 +85,7 @@ pub const Check = struct {
     failed: bool = false,
     sun_atlas: u32 = 4096,
     vps: [phases.len]m3.Mat4 = @splat(m3.Mat4.identity),
-    sun: ?r3d.render.Sun = null,
+    sun: ?render3d.render.Sun = null,
 
     pub fn step(self: *Check, sim: *game.Sim, frames: u32, tick_count: u32) ?u8 {
         if (tick_count < 40 or frames < 4) return null;
@@ -96,8 +96,8 @@ pub const Check = struct {
         switch (f % phase_frames) {
             0 => apply(sim, phases[i]),
             shot_frame => {
-                self.vps[i] = r3d.render.frame.vp;
-                if (i == 2) self.sun = r3d.render.frame.sun;
+                self.vps[i] = render3d.render.frame.vp;
+                if (i == 2) self.sun = render3d.render.frame.sun;
                 gfx.requestScreenshot(png_names[i]);
             },
             else => {},
@@ -204,11 +204,11 @@ fn apply(sim: *game.Sim, p: Phase) void {
     const sun = game.byName(&sim.world, "sun") orelse return;
     const spot = game.byName(&sim.world, "spot") orelse return;
     const cam = game.byName(&sim.world, "orbit camera") orelse return;
-    const sun_light = sim.world.get(r3d.DirectionalLight, sun).?;
-    const spot_light = sim.world.get(r3d.SpotLight, spot).?;
+    const sun_light = sim.world.get(render3d.DirectionalLight3D, sun).?;
+    const spot_light = sim.world.get(render3d.SpotLight3D, spot).?;
     sun_light.enabled = p.light == .sun;
     sun_light.cast_shadows = p.shadows;
-    sun_light.depth_bias = p.sun_bias orelse (r3d.DirectionalLight{}).depth_bias;
+    sun_light.depth_bias = p.sun_bias orelse (render3d.DirectionalLight3D{}).depth_bias;
     spot_light.enabled = p.light == .spot;
     spot_light.cast_shadows = p.shadows;
     sim.world.get(tr.Transform3D, sun).?.rot = p.sun_rot;

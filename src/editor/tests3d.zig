@@ -12,10 +12,10 @@ const tr = @import("../transform.zig");
 const gfx = @import("../gfx.zig");
 const debug = @import("../debug.zig");
 const p3 = @import("../physics3d/physics3d.zig");
-const r3d_comps = @import("../r3d/components.zig");
-const r3d_render = @import("../r3d/render.zig");
-const r3d_assets = @import("../r3d/assets.zig");
-const r3d_attach = @import("../r3d/attach.zig");
+const render3d_comps = @import("../render3d/components.zig");
+const render3d_render = @import("../render3d/render.zig");
+const render3d_assets = @import("../render3d/assets.zig");
+const render3d_attach = @import("../render3d/attach.zig");
 const host_mod = @import("host.zig");
 const fields_mod = @import("fields.zig");
 const doc_mod = @import("doc.zig");
@@ -35,8 +35,8 @@ const inspector = @import("inspector.zig");
 const navigation = @import("navigation.zig");
 const ik_overlay = @import("ik_overlay.zig");
 const steering = @import("../steering/steering.zig");
-const nav = @import("../nav/nav.zig");
-const r3d_collider = @import("../r3d/collider.zig");
+const nav3d = @import("../nav3d/nav3d.zig");
+const render3d_collider = @import("../render3d/collider.zig");
 
 const alloc = std.testing.allocator;
 const Vec3 = m3.Vec3;
@@ -56,7 +56,7 @@ var nav_reg_ready = false;
 fn registry() *const scene.Registry {
     if (nav_game) {
         if (!nav_reg_ready) {
-            nav_reg_storage = scene.Registry.init(scene.gameComponents(.{ Collider, r3d_collider.ModelCollider(Layer) }));
+            nav_reg_storage = scene.Registry.init(scene.gameComponents(.{ Collider, render3d_collider.ModelCollider(Layer) }));
             nav_reg_ready = true;
         }
         return &nav_reg_storage;
@@ -76,7 +76,7 @@ const scene_text =
     \\    .entities = .{
     \\        .{ .id = 1, .name = "box a", .components = .{
     \\            .Transform3D = .{ .pos = .{ 0, 0, 0 } },
-    \\            .MeshRenderer = .{ .mesh = "builtin:cube" },
+    \\            .Mesh3D = .{ .mesh = "builtin:cube" },
     \\        } },
     \\        .{ .id = 2, .name = "pivot", .components = .{
     \\            .Transform3D = .{ .pos = .{ 6, 0, 2 }, .rot = .{ 0, 0.70710677, 0, 0.70710677 }, .scale = .{ 2, 2, 2 } },
@@ -84,11 +84,11 @@ const scene_text =
     \\        .{ .id = 3, .name = "box b", .components = .{
     \\            .Transform3D = .{ .pos = .{ 0, 0, 0 } },
     \\            .ChildOf = .{ .parent = 2 },
-    \\            .MeshRenderer = .{ .mesh = "builtin:cube" },
+    \\            .Mesh3D = .{ .mesh = "builtin:cube" },
     \\        } },
     \\        .{ .id = 4, .name = "lamp", .components = .{
     \\            .Transform3D = .{ .pos = .{ -5, 3, 0 } },
-    \\            .PointLight = .{ .range = 5 },
+    \\            .PointLight3D = .{ .range = 5 },
     \\        } },
     \\        .{ .id = 5, .name = "zone", .components = .{
     \\            .Transform3D = .{ .pos = .{ -5, 1, -4 } },
@@ -96,11 +96,11 @@ const scene_text =
     \\        } },
     \\        .{ .id = 6, .name = "box c", .components = .{
     \\            .Transform3D = .{ .pos = .{ 0, 0, -0.4 } },
-    \\            .MeshRenderer = .{ .mesh = "builtin:cube" },
+    \\            .Mesh3D = .{ .mesh = "builtin:cube" },
     \\        } },
     \\        .{ .id = 7, .name = "ground", .components = .{
     \\            .Transform3D = .{ .scale = .{ 20, 1, 20 } },
-    \\            .MeshRenderer = .{ .mesh = "builtin:ground" },
+    \\            .Mesh3D = .{ .mesh = "builtin:ground" },
     \\        } },
     \\    },
     \\}
@@ -111,9 +111,9 @@ const scene_text =
 /// sun around it.
 fn ctxScene(comptime at: []const u8, comptime rot: []const u8, comptime box: []const u8) [:0]const u8 {
     return ".{\n    .version = 1,\n    .entities = .{\n" ++
-        "        .{ .id = 1, .name = \"floor\", .components = .{ .Transform3D = .{ .scale = .{ 20, 1, 20 } }, .MeshRenderer = .{ .mesh = \"builtin:ground\" } } },\n" ++
-        "        .{ .id = 2, .name = \"box\", .components = .{ .Transform3D = .{ .pos = " ++ box ++ " }, .MeshRenderer = .{ .mesh = \"builtin:cube\" } } },\n" ++
-        "        .{ .id = 3, .name = \"sun\", .components = .{ .Transform3D = .{ .rot = .{ -0.3046, -0.38145, -0.13475, 0.8623 } }, .DirectionalLight = .{} } },\n" ++
+        "        .{ .id = 1, .name = \"floor\", .components = .{ .Transform3D = .{ .scale = .{ 20, 1, 20 } }, .Mesh3D = .{ .mesh = \"builtin:ground\" } } },\n" ++
+        "        .{ .id = 2, .name = \"box\", .components = .{ .Transform3D = .{ .pos = " ++ box ++ " }, .Mesh3D = .{ .mesh = \"builtin:cube\" } } },\n" ++
+        "        .{ .id = 3, .name = \"sun\", .components = .{ .Transform3D = .{ .rot = .{ -0.3046, -0.38145, -0.13475, 0.8623 } }, .DirectionalLight3D = .{} } },\n" ++
         "        .{ .id = 4, .name = \"inst\", .prefab = \"prefabs/cube.scene\", .components = .{ .Transform3D = .{ .pos = " ++ at ++ ", .rot = " ++ rot ++ " } } },\n" ++
         "    },\n}\n";
 }
@@ -125,7 +125,7 @@ const prefab_files = [_]scene.EmbeddedFile{
     .{ .path = "prefabs/cube.scene", .bytes =
     \\.{ .version = 1, .components = .{
     \\    .Transform3D = .{},
-    \\    .MeshRenderer = .{ .mesh = "builtin:cube" },
+    \\    .Mesh3D = .{ .mesh = "builtin:cube" },
     \\} }
     },
     .{ .path = "scenes/t3.scene", .bytes = ctx_scene_a },
@@ -133,13 +133,13 @@ const prefab_files = [_]scene.EmbeddedFile{
     .{ .path = "prefabs/lamp.scene", .bytes =
     \\.{ .version = 1, .components = .{
     \\    .Transform3D = .{},
-    \\    .PointLight = .{ .range = 5 },
+    \\    .PointLight3D = .{ .range = 5 },
     \\} }
     },
     .{ .path = "prefabs/shrine.scene", .bytes =
     \\.{ .version = 1, .components = .{
     \\    .Transform3D = .{},
-    \\    .MeshRenderer = .{ .mesh = "builtin:cube" },
+    \\    .Mesh3D = .{ .mesh = "builtin:cube" },
     \\} }
     },
     .{ .path = "prefabs/holder.scene", .bytes =
@@ -167,17 +167,17 @@ const prefab_files = [_]scene.EmbeddedFile{
     \\        .{ .local = 2, .name = "arm", .components = .{
     \\            .Transform3D = .{ .pos = .{ 1, 0, 0 } },
     \\            .ChildOf = .{ .parent = 1 },
-    \\            .MeshRenderer = .{ .mesh = "builtin:cube" },
+    \\            .Mesh3D = .{ .mesh = "builtin:cube" },
     \\        } },
     \\        .{ .local = 3, .name = "hand", .components = .{
     \\            .Transform3D = .{ .pos = .{ 0, 1, 0 } },
     \\            .ChildOf = .{ .parent = 2 },
-    \\            .PointLight = .{ .range = 5 },
+    \\            .PointLight3D = .{ .range = 5 },
     \\        } },
     \\        .{ .local = 4, .name = "lamp", .components = .{
     \\            .Transform3D = .{ .pos = .{ 0, 0, 2 } },
     \\            .ChildOf = .{ .parent = 1 },
-    \\            .PointLight = .{ .range = 7 },
+    \\            .PointLight3D = .{ .range = 7 },
     \\        } },
     \\    },
     \\}
@@ -206,13 +206,13 @@ const Game3 = struct {
         w.* = try ecs.World.init(alloc, .{ .threads = 0 });
         g.world = w;
         tr.install3D(g.world);
-        r3d_render.install(g.world);
+        render3d_render.install(g.world);
         if (nav_game) {
-            r3d_collider.install(g.world, Layer);
-            nav.install(g.world);
-            nav.bakeFrom(g.world, Layer);
+            render3d_collider.install(g.world, Layer);
+            nav3d.install(g.world);
+            nav3d.bakeFrom(g.world, Layer);
         }
-        const z = try scene.loader_dupeZ(alloc, text);
+        const z = try scene.dupeZ(alloc, text);
         defer alloc.free(z);
         var diag: scene.Diag = .{};
         g.loaded = scene.loadBytes(g.world, &g.prefabs, "scenes/t3.scene", z, .{ .diag = &diag }) catch |err| {
@@ -328,7 +328,7 @@ const Harness = struct {
         h.game.prefabs.deinit();
         alloc.destroy(h.game);
         alloc.destroy(h.ed);
-        r3d_assets.unloadAll();
+        render3d_assets.unloadAll();
         ig.dpi_override = null;
         gfx.headless = h.was_headless;
         alloc.destroy(h);
@@ -383,7 +383,7 @@ const Harness = struct {
     }
 
     fn world(h: *Harness, sid_: u32) tr.GlobalTransform3D {
-        return tr.computeWorld3(h.game.world, h.ed.doc.entity(sid_).?).?;
+        return tr.computeWorld3D(h.game.world, h.ed.doc.entity(sid_).?).?;
     }
 
     // ---- input: events are queued, then a frame or two runs them
@@ -908,7 +908,7 @@ test "editor: a 2D scene keeps the 2D Scene view" {
     stub.prefabs = scene.Prefabs.init(alloc, &reg2, stub.source.source());
     defer stub.prefabs.deinit();
     const text = ".{ .version = 1, .entities = .{ .{ .id = 1, .components = .{ .Transform2D = .{ .pos = .{ 5, 5 } } } } } }\n";
-    const z = try scene.loader_dupeZ(alloc, text);
+    const z = try scene.dupeZ(alloc, text);
     defer alloc.free(z);
     stub.loaded = try scene.loadBytes(&stub.world, &stub.prefabs, "scenes/t2.scene", z, .{});
     defer stub.loaded.deinit();
@@ -925,11 +925,11 @@ const inst_scene =
     \\    .version = 1,
     \\    .entities = .{
     \\        .{ .id = 1, .prefab = "prefabs/lamp.scene" },
-    \\        .{ .id = 2, .name = "a", .components = .{ .Transform3D = .{}, .MeshRenderer = .{ .mesh = "builtin:cube" } } },
-    \\        .{ .id = 3, .name = "b", .components = .{ .Transform3D = .{}, .MeshRenderer = .{ .mesh = "builtin:cube" } } },
-    \\        .{ .id = 4, .name = "c", .components = .{ .Transform3D = .{}, .MeshRenderer = .{ .mesh = "builtin:cube" } } },
-    \\        .{ .id = 5, .name = "d", .components = .{ .Transform3D = .{}, .MeshRenderer = .{ .mesh = "builtin:cube" } } },
-    \\        .{ .id = 6, .name = "e", .components = .{ .Transform3D = .{}, .MeshRenderer = .{ .mesh = "builtin:cube" } } },
+    \\        .{ .id = 2, .name = "a", .components = .{ .Transform3D = .{}, .Mesh3D = .{ .mesh = "builtin:cube" } } },
+    \\        .{ .id = 3, .name = "b", .components = .{ .Transform3D = .{}, .Mesh3D = .{ .mesh = "builtin:cube" } } },
+    \\        .{ .id = 4, .name = "c", .components = .{ .Transform3D = .{}, .Mesh3D = .{ .mesh = "builtin:cube" } } },
+    \\        .{ .id = 5, .name = "d", .components = .{ .Transform3D = .{}, .Mesh3D = .{ .mesh = "builtin:cube" } } },
+    \\        .{ .id = 6, .name = "e", .components = .{ .Transform3D = .{}, .Mesh3D = .{ .mesh = "builtin:cube" } } },
     \\    },
     \\}
     \\
@@ -971,11 +971,11 @@ test "editor: Open scene in a row menu opens the tab after the tree is drawn, wi
 
 /// Builds the frames the Game view (slot 0) and the Scene view (slot 1) would draw, as `gfx` does.
 fn buildViews(h: *Harness) struct { game_camera: usize, game_context: usize, scene_camera: usize, scene_context: usize } {
-    r3d_render.beginFrame(h.game.world, .{}, 1);
-    r3d_render.prepareView(0, null);
-    const g = .{ r3d_render.cameraDraws(), r3d_render.contextDraws() };
-    r3d_render.prepareView(1, h.ed.cam3.view3d());
-    return .{ .game_camera = g[0], .game_context = g[1], .scene_camera = r3d_render.cameraDraws(), .scene_context = r3d_render.contextDraws() };
+    render3d_render.beginFrame(h.game.world, .{}, 1);
+    render3d_render.prepareView(0, null);
+    const g = .{ render3d_render.cameraDraws(), render3d_render.contextDraws() };
+    render3d_render.prepareView(1, h.ed.cam3.view3d());
+    return .{ .game_camera = g[0], .game_context = g[1], .scene_camera = render3d_render.cameraDraws(), .scene_context = render3d_render.contextDraws() };
 }
 
 fn writeDisk(path: []const u8, bytes: []const u8) !void {
@@ -1082,7 +1082,7 @@ test "editor: a click on the context selects nothing, and the chooser switches t
 const nest3_leaf =
     \\.{ .version = 1, .components = .{
     \\    .Transform3D = .{ .pos = .{ 1, 0, 0 } },
-    \\    .MeshRenderer = .{ .mesh = "builtin:cube" },
+    \\    .Mesh3D = .{ .mesh = "builtin:cube" },
     \\} }
 ;
 
@@ -1105,7 +1105,7 @@ const nest3_wing =
     \\    .entities = .{
     \\        .{ .local = 1, .name = "wing", .components = .{ .Transform3D = .{} } },
     \\        .{ .local = 2, .prefab = "prefabs/nest3_mid.scene", .components = .{ .Transform3D = .{ .pos = .{ 3, 0, 0 } }, .ChildOf = .{ .parent = 1 } } },
-    \\        .{ .local = 3, .name = "box", .components = .{ .Transform3D = .{ .pos = .{ 0, 1, 0 } }, .ChildOf = .{ .parent = 1 }, .MeshRenderer = .{ .mesh = "builtin:cube" } } },
+    \\        .{ .local = 3, .name = "box", .components = .{ .Transform3D = .{ .pos = .{ 0, 1, 0 } }, .ChildOf = .{ .parent = 1 }, .Mesh3D = .{ .mesh = "builtin:cube" } } },
     \\    },
     \\}
     \\
@@ -1117,7 +1117,7 @@ const nest3_outer =
     \\    .version = 1,
     \\    .entities = .{
     \\        .{ .id = 1, .prefab = "prefabs/nest3_wing.scene", .components = .{ .Transform3D = .{ .pos = .{ 10, 0, 0 }, .rot = .{ 0, 0.70710677, 0, 0.70710677 }, .scale = .{ 2, 2, 2 } } } },
-    \\        .{ .id = 2, .name = "other", .components = .{ .Transform3D = .{ .pos = .{ 0, 0, 5 } }, .MeshRenderer = .{ .mesh = "builtin:cube" } } },
+    \\        .{ .id = 2, .name = "other", .components = .{ .Transform3D = .{ .pos = .{ 0, 0, 5 } }, .Mesh3D = .{ .mesh = "builtin:cube" } } },
     \\    },
     \\}
     \\
@@ -1188,7 +1188,7 @@ test "editor: a 3D file used through other files shows the scene that holds it, 
     // Both leaves are gone and the rest is there: the pillar "box" and "other" keep their meshes, the
     // wing and its mid have none.
     var meshes: usize = 0;
-    var mq = cx.world.query(.{r3d_comps.MeshRenderer}).chunks();
+    var mq = cx.world.query(.{render3d_comps.Mesh3D}).chunks();
     while (mq.next()) |ch| meshes += ch.entities().len;
     try std.testing.expectEqual(@as(usize, 2), meshes);
 
@@ -1225,7 +1225,7 @@ test "editor: adding a component in the Inspector survives the game building a n
     h.ed.doc.selected = pivot;
     h.settle();
     const light = for (h.ed.doc.reg.entries, 0..) |en, i| {
-        if (std.mem.eql(u8, en.name, "PointLight")) break i;
+        if (std.mem.eql(u8, en.name, "PointLight3D")) break i;
     } else return error.NoPointLight;
     try std.testing.expect(inspector.ui.add_button.x > 0);
     h.click(inspector.ui.add_button);
@@ -1233,7 +1233,7 @@ test "editor: adding a component in the Inspector survives the game building a n
     const before = h.game.world;
     h.click(inspector.ui.add_option[light]);
     try std.testing.expect(h.game.world != before);
-    try std.testing.expect(h.game.world.has(r3d_comps.PointLight, h.ed.doc.entity(pivot).?));
+    try std.testing.expect(h.game.world.has(render3d_comps.PointLight3D, h.ed.doc.entity(pivot).?));
 }
 
 // ---------------------------------------------------------------------------- issue 069: prefab tabs, 3D reparent
@@ -1294,7 +1294,7 @@ const shrine_scene =
     \\    .entities = .{
     \\        .{ .id = 1, .name = "floor", .components = .{
     \\            .Transform3D = .{ .scale = .{ 20, 1, 20 } },
-    \\            .MeshRenderer = .{ .mesh = "builtin:ground" },
+    \\            .Mesh3D = .{ .mesh = "builtin:ground" },
     \\        } },
     \\        .{ .id = 2, .name = "shrine", .prefab = "prefabs/shrine.scene", .components = .{
     \\            .Transform3D = .{ .pos = .{ 3.4, 0, -0.8 }, .rot = .{ 0, -0.29552, 0, 0.95534 }, .scale = .{ 1.5, 1.5, 1.5 } },
@@ -1315,7 +1315,7 @@ const rig_scene =
     \\        }, .children = .{
     \\            .{ .local = 2, .id = 3 },
     \\            .{ .local = 3, .id = 4 },
-    \\            .{ .local = 4, .id = 5, .components = .{ .PointLight = .{ .range = 9 } } },
+    \\            .{ .local = 4, .id = 5, .components = .{ .PointLight3D = .{ .range = 9 } } },
     \\        } },
     \\        .{ .id = 6, .name = "a", .components = .{ .Transform3D = .{ .pos = .{ 5, 0, 0 } } } },
     \\        .{ .id = 7, .name = "b", .components = .{ .Transform3D = .{ .pos = .{ 0, 0, 4 } } } },
@@ -1339,18 +1339,18 @@ test "editor: + Entity in a prefab tab adds a node under the root, Save writes i
     try std.testing.expect(h.ed.doc.isPrefabTab());
     try std.testing.expectEqual(@as(usize, 1), h.ed.items.items.len);
 
-    // + Entity, then a PointLight from the Inspector's list, as the user did.
+    // + Entity, then a PointLight3D from the Inspector's list, as the user did.
     try expectPoint(panels.ui.add_entity);
     h.click(panels.ui.add_entity);
     try std.testing.expectEqual(@as(usize, 2), h.ed.items.items.len);
     const light = h.ed.doc.selected.?;
     try std.testing.expect(h.ed.doc.parentOf(h.ed.doc.entity(light).?).?.eql(h.ed.doc.entity(doc_mod.prefab_root_id).?));
     h.settle();
-    const point_light = try registryIndex(h, "PointLight");
+    const point_light = try registryIndex(h, "PointLight3D");
     h.click(inspector.ui.add_button);
     try expectPoint(inspector.ui.add_option[point_light]);
     h.click(inspector.ui.add_option[point_light]);
-    try std.testing.expect(h.game.world.has(r3d_comps.PointLight, h.ed.doc.entity(light).?));
+    try std.testing.expect(h.game.world.has(render3d_comps.PointLight3D, h.ed.doc.entity(light).?));
     try h.ed.doc.rename(light, "ankara light");
     try h.ed.doc.setTransform3D(light, .{ .pos = Vec3.v(0, 2, 0) }, false, "Move");
     try std.testing.expect(h.ed.doc.dirty);
@@ -1360,10 +1360,10 @@ test "editor: + Entity in a prefab tab adds a node under the root, Save writes i
     defer fileio.alloc.free(file);
     try expectHas(file, ".entities");
     try expectHas(file, ".local = 1");
-    try expectHas(file, ".MeshRenderer = .{ .mesh = \"builtin:cube\" }");
+    try expectHas(file, ".Mesh3D = .{ .mesh = \"builtin:cube\" }");
     try expectHas(file, ".local = 2");
     try expectHas(file, ".name = \"ankara light\"");
-    try expectHas(file, ".PointLight");
+    try expectHas(file, ".PointLight3D");
     try expectHas(file, ".ChildOf = .{ .parent = 1 }");
     try expectHas(file, ".pos = .{ 0, 2, 0 }");
     // The tab reads the file again: the node is part of the instance now, and nothing is left to save.
@@ -1377,7 +1377,7 @@ test "editor: + Entity in a prefab tab adds a node under the root, Save writes i
     const shrine = h.sid("shrine");
     const lamp = h.sid("ankara light");
     try std.testing.expect(lamp != 0);
-    try std.testing.expect(h.game.world.has(r3d_comps.PointLight, h.ed.doc.entity(lamp).?));
+    try std.testing.expect(h.game.world.has(render3d_comps.PointLight3D, h.ed.doc.entity(lamp).?));
     try std.testing.expect(h.ed.doc.parentOf(h.ed.doc.entity(lamp).?).?.eql(h.ed.doc.entity(shrine).?));
     const inst = tr.Transform3D{ .pos = Vec3.v(3.4, 0, -0.8), .rot = .{ .x = 0, .y = -0.29552, .z = 0, .w = 0.95534 }, .scale = Vec3.v(1.5, 1.5, 1.5) };
     try expectVec(inst.matrix().transformPoint(Vec3.v(0, 2, 0)), h.world(lamp).pos, 1e-3);
@@ -1392,7 +1392,7 @@ test "editor: a prefab tab deletes and reparents nodes; a scene's override on an
     h.hierarchy = true;
     h.settle();
     // The scene's override of the lamp.
-    try std.testing.expectEqual(@as(f32, 9), try h.ed.doc.getField(f32, h.sid("lamp"), "PointLight", "range"));
+    try std.testing.expectEqual(@as(f32, 9), try h.ed.doc.getField(f32, h.sid("lamp"), "PointLight3D", "range"));
     tabs.request(h.ed, "prefabs/rig.scene");
     h.settle();
     try std.testing.expect(h.ed.doc.isPrefabTab());
@@ -1431,7 +1431,7 @@ test "editor: a prefab tab deletes and reparents nodes; a scene's override on an
     h.settle();
     try std.testing.expectEqual(@as(u32, 0), h.sid("hand"));
     const lamp = h.sid("lamp");
-    try std.testing.expectEqual(@as(f32, 9), try h.ed.doc.getField(f32, lamp, "PointLight", "range"));
+    try std.testing.expectEqual(@as(f32, 9), try h.ed.doc.getField(f32, lamp, "PointLight3D", "range"));
     try std.testing.expect(h.ed.doc.parentOf(h.ed.doc.entity(lamp).?).?.eql(h.ed.doc.entity(h.sid("arm")).?));
     // The instance keeps its own place; the lamp sits where its new parent and its local say.
     const inst = tr.Transform3D{ .pos = Vec3.v(2, 0, 1), .rot = .{ .x = 0, .y = 0.70710677, .z = 0, .w = 0.70710677 } };
@@ -1470,7 +1470,7 @@ test "editor: a node added to a prefab does not take the place of one that is go
     try std.testing.expect(h.sid("empty") != 0);
     try std.testing.expectEqual(@as(u32, 0), h.sid("lamp"));
     var lamps: usize = 0;
-    var q = h.game.world.query(.{r3d_comps.PointLight}).chunks();
+    var q = h.game.world.query(.{render3d_comps.PointLight3D}).chunks();
     while (q.next()) |ch| lamps += ch.entities().len;
     // The hand's light and the nested lamp instance's.
     try std.testing.expectEqual(@as(usize, 2), lamps);
@@ -1657,7 +1657,7 @@ test "editor: Revert to scene file on a 3D instance keeps its position, rotation
         \\    .entities = .{
         \\        .{ .id = 1, .name = "shrine", .prefab = "prefabs/shrine.scene", .components = .{
         \\            .Transform3D = .{ .pos = .{ 3.4, 0, -0.8 }, .rot = .{ 0, -0.29552, 0, 0.95534 }, .scale = .{ 1.5, 1.5, 1.5 } },
-        \\            .MeshRenderer = .{ .mesh = "builtin:ground" },
+        \\            .Mesh3D = .{ .mesh = "builtin:ground" },
         \\        } },
         \\    },
         \\}
@@ -1668,11 +1668,11 @@ test "editor: Revert to scene file on a 3D instance keeps its position, rotation
     h.inspector = true;
     h.ed.doc.select(1);
     h.settle();
-    try std.testing.expectEqualStrings("builtin:ground", try h.ed.doc.getString(1, "MeshRenderer", "mesh"));
+    try std.testing.expectEqualStrings("builtin:ground", try h.ed.doc.getString(1, "Mesh3D", "mesh"));
     try expectPoint(inspector.ui.revert_button);
     h.click(inspector.ui.revert_button);
     // The file's mesh is back; the place is the scene's.
-    try std.testing.expectEqualStrings("builtin:cube", try h.ed.doc.getString(1, "MeshRenderer", "mesh"));
+    try std.testing.expectEqualStrings("builtin:cube", try h.ed.doc.getString(1, "Mesh3D", "mesh"));
     const t = h.local(1);
     try expectVec(Vec3.v(3.4, 0, -0.8), t.pos, 1e-5);
     try expectNear(-0.29552, t.rot.y, 1e-5);
@@ -1682,7 +1682,7 @@ test "editor: Revert to scene file on a 3D instance keeps its position, rotation
     defer alloc.free(after);
     try expectHas(after, ".scale = .{ 1.5, 1.5, 1.5 }");
     try h.ed.doc.undo();
-    try std.testing.expectEqualStrings("builtin:ground", try h.ed.doc.getString(1, "MeshRenderer", "mesh"));
+    try std.testing.expectEqualStrings("builtin:ground", try h.ed.doc.getString(1, "Mesh3D", "mesh"));
 }
 
 test "editor: saving a 3D selection as a scene keeps the instance's place and starts the file at the origin" {
@@ -1741,7 +1741,7 @@ test "editor: a local id of a deleted node is never given to a new node, so a sc
     try expectWarning(h, "has no child 4 any more");
     const fresh = h.sid("fresh");
     try std.testing.expect(fresh != 0);
-    try std.testing.expect(!h.game.world.has(r3d_comps.PointLight, h.ed.doc.entity(fresh).?));
+    try std.testing.expect(!h.game.world.has(render3d_comps.PointLight3D, h.ed.doc.entity(fresh).?));
 }
 
 test "editor: a scene entity under a prefab node that the prefab deleted loads, under the instance root, with a warning" {
@@ -1838,10 +1838,10 @@ test "editor: one undo after a prefab tab's save undoes the edit before it, and 
     try std.testing.expect(h.sid("lamp") != 0);
 }
 
-test "editor: the Inspector lists the animation level of detail fields of an Animator and not its state" {
-    const reg = scene.Registry.init(.{r3d_comps.Animator});
-    const fd = reg.entries[reg.find("Animator").?].fields;
-    var a: r3d_comps.Animator = .{};
+test "editor: the Inspector lists the animation level of detail fields of an Animator3D and not its state" {
+    const reg = scene.Registry.init(.{render3d_comps.Animator3D});
+    const fd = reg.entries[reg.find("Animator3D").?].fields;
+    var a: render3d_comps.Animator3D = .{};
     var seen_bias = false;
     var seen_pin = false;
     for (fd.fields) |*x| {
@@ -1859,11 +1859,11 @@ const nav_scene =
     \\    .entities = .{
     \\        .{ .id = 1, .name = "floor", .components = .{ .Transform3D = .{ .pos = .{ 0, -0.5, 0 } }, .Body3D = .{ .kind = .static }, .Collider3D = .{ .shape = .{ .box = .{ 10, 0.5, 10 } }, .layer = .world } } },
     \\        .{ .id = 2, .name = "wall", .components = .{ .Transform3D = .{ .pos = .{ 0, 1, 0 } }, .Body3D = .{ .kind = .static }, .Collider3D = .{ .shape = .{ .box = .{ 0.3, 1, 4 } }, .layer = .world } } },
-    \\        .{ .id = 3, .name = "crate", .components = .{ .Transform3D = .{ .pos = .{ 5, 1, 6 }, .scale = .{ 2, 2, 2 } }, .MeshRenderer = .{ .mesh = "builtin:cube" }, .ModelCollider = .{ .mode = .box, .layer = .world } } },
-    \\        .{ .id = 4, .name = "walker", .components = .{ .Transform3D = .{ .pos = .{ -6, 0, 0 } }, .NavAgent = .{ .target = .{ 6, 0, 0 } } } },
-    \\        .{ .id = 5, .name = "lamp", .components = .{ .Transform3D = .{ .pos = .{ -5, 3, 0 } }, .PointLight = .{ .range = 5 } } },
-    \\        .{ .id = 6, .name = "navigation", .components = .{ .NavMesh = .{ .asset = "level.navmesh" } } },
-    \\        .{ .id = 7, .name = "idler", .components = .{ .Transform3D = .{ .pos = .{ -6, 0, 3 } }, .NavAgent = .{} } },
+    \\        .{ .id = 3, .name = "crate", .components = .{ .Transform3D = .{ .pos = .{ 5, 1, 6 }, .scale = .{ 2, 2, 2 } }, .Mesh3D = .{ .mesh = "builtin:cube" }, .ModelCollider = .{ .mode = .box, .layer = .world } } },
+    \\        .{ .id = 4, .name = "walker", .components = .{ .Transform3D = .{ .pos = .{ -6, 0, 0 } }, .NavAgent3D = .{ .target = .{ 6, 0, 0 } } } },
+    \\        .{ .id = 5, .name = "lamp", .components = .{ .Transform3D = .{ .pos = .{ -5, 3, 0 } }, .PointLight3D = .{ .range = 5 } } },
+    \\        .{ .id = 6, .name = "navigation", .components = .{ .NavMesh3D = .{ .asset = "level.navmesh" } } },
+    \\        .{ .id = 7, .name = "idler", .components = .{ .Transform3D = .{ .pos = .{ -6, 0, 3 } }, .NavAgent3D = .{} } },
     \\    },
     \\}
     \\
@@ -1872,7 +1872,7 @@ const nav_scene =
 const nav_assets = ".zig-cache/editor_test3d_nav";
 
 fn navNotes(h: *Harness, buf: []u8, bad: *usize) []const u8 {
-    return notesOf(h, nav.NavMesh, 6, buf, bad);
+    return notesOf(h, nav3d.NavMesh3D, 6, buf, bad);
 }
 
 fn notesOf(h: *Harness, comptime T: type, sid: u32, buf: []u8, bad: *usize) []const u8 {
@@ -1919,7 +1919,7 @@ test "editor: Bake navigation writes the mesh a fresh bake of the scene makes an
     var bad: usize = 0;
     try expectHas(navNotes(h, &nb, &bad), "missing or does not load");
     try std.testing.expectEqual(@as(usize, 1), bad);
-    try std.testing.expect(!nav.ready(doc.world()));
+    try std.testing.expect(!nav3d.ready(doc.world()));
     try std.testing.expectEqual([2]usize{ 0, 0 }, navFrame(h));
 
     const text_before = try doc.sceneBytes();
@@ -1938,17 +1938,17 @@ test "editor: Bake navigation writes the mesh a fresh bake of the scene makes an
         fresh.prefabs.deinit();
     }
     fresh.world.update(0);
-    const want = try nav.bakeWorld(fresh.world, Layer, alloc, null);
+    const want = try nav3d.bakeWorld(fresh.world, Layer, alloc, null);
     defer alloc.free(want.blob);
     const written = fileio.readFile(file).?;
     defer fileio.alloc.free(written);
     try std.testing.expectEqualSlices(u8, want.blob, written);
     try std.testing.expectEqual(want.polygons, report.polygons);
     try std.testing.expectEqual(want.blob.len, report.bytes);
-    try std.testing.expectEqual(nav.sourceHash(fresh.world), nav.readStamp("level.navmesh"));
-    try std.testing.expectEqual(nav.sourceHash(fresh.world).?, report.stamp);
+    try std.testing.expectEqual(nav3d.sourceHash(fresh.world), nav3d.readStamp("level.navmesh"));
+    try std.testing.expectEqual(nav3d.sourceHash(fresh.world).?, report.stamp);
 
-    const mesh = nav.loadedMesh(doc.world()).?;
+    const mesh = nav3d.loadedMesh(doc.world()).?;
     try std.testing.expectEqual(want.polygons, mesh.polygonCount());
     var lb: [64]u8 = undefined;
     const notes = navNotes(h, &nb, &bad);
@@ -1963,8 +1963,8 @@ test "editor: Bake navigation writes the mesh a fresh bake of the scene makes an
     try std.testing.expectEqual([2]usize{ edges, 0 }, navFrame(h));
 
     doc.select(4);
-    var path: nav.Path = .{};
-    try std.testing.expect(nav.previewPath(doc.world(), doc.entity(4).?, &path));
+    var path: nav3d.Path = .{};
+    try std.testing.expect(nav3d.previewPath(doc.world(), doc.entity(4).?, &path));
     try std.testing.expect(path.len >= 3 and @abs(path.corners[1].z) > 4);
     try std.testing.expectEqual([2]usize{ edges + path.len - 1 + 3 + 32, 0 }, navFrame(h));
     h.ed.show_nav = false;
@@ -1972,14 +1972,14 @@ test "editor: Bake navigation writes the mesh a fresh bake of the scene makes an
     debug.frameDone();
     h.frame();
     const first = debug.collect().of(.d3, true)[0];
-    try expectVec(Vec3.v(-6, nav.draw.lift * 2, 0), Vec3.v(first.a[0], first.a[1], first.a[2]), 1e-5);
+    try expectVec(Vec3.v(-6, nav3d.draw.lift * 2, 0), Vec3.v(first.a[0], first.a[1], first.a[2]), 1e-5);
     try std.testing.expectEqual(@as(u8, 1), first.scene_only);
     doc.select(5);
     try std.testing.expectEqual([2]usize{ 0, 0 }, navFrame(h));
     doc.select(7);
     try std.testing.expectEqual([2]usize{ 0, 0 }, navFrame(h));
-    try expectHas(notesOf(h, nav.NavAgent, 7, &nb, &bad), "no target set, so no path preview");
-    try std.testing.expectEqualStrings("", notesOf(h, nav.NavAgent, 4, &nb, &bad));
+    try expectHas(notesOf(h, nav3d.NavAgent3D, 7, &nb, &bad), "no target set, so no path preview");
+    try std.testing.expectEqualStrings("", notesOf(h, nav3d.NavAgent3D, 4, &nb, &bad));
 
     var t = h.local(5);
     t.pos = Vec3.v(3, 3, 3);
@@ -2008,23 +2008,23 @@ test "editor: Bake navigation writes the mesh a fresh bake of the scene makes an
     try doc.play();
     try std.testing.expectError(error.NotInEditMode, navigation.bake(doc, .{}));
     const walker = doc.entity(4).?;
-    doc.world().get(nav.NavAgent, walker).?.setTarget(Vec3.v(6, 0, 0));
+    doc.world().get(nav3d.NavAgent3D, walker).?.setTarget(Vec3.v(6, 0, 0));
     doc.world().update(1.0 / 60.0);
-    const agent = doc.world().get(nav.NavAgent, walker).?;
+    const agent = doc.world().get(nav3d.NavAgent3D, walker).?;
     try std.testing.expect(agent.path().len >= 3);
     doc.select(4);
     try std.testing.expectEqual([2]usize{ agent.path().len - 1 + 3 + 32, 0 }, navFrame(h));
     doc.stop();
 }
 
-test "editor: a bake says why it cannot run: no NavMesh, no file name, a game that never named its layers" {
+test "editor: a bake says why it cannot run: no NavMesh3D, no file name, a game that never named its layers" {
     nav_game = true;
     defer nav_game = false;
     var h = try Harness.init(scene_text);
     defer h.deinit();
     try std.testing.expectError(error.NoNavMesh, navigation.bake(&h.ed.doc, .{}));
     const sid = try h.ed.doc.createEntity("navigation");
-    try h.ed.doc.addComponent(sid, "NavMesh");
+    try h.ed.doc.addComponent(sid, "NavMesh3D");
     try std.testing.expectError(error.NoAsset, navigation.bake(&h.ed.doc, .{}));
     navigation.bakeAndReport(h.ed, .{});
     try expectHas(console_mod.at(console_mod.len() - 1).slice(), "names no file");
@@ -2052,7 +2052,7 @@ test "editor: a .navmesh is a known file kind in the asset folder, listed for th
     var found = false;
     for (listed.items) |p| found = found or std.mem.eql(u8, p, "sub/cave.navmesh");
     try std.testing.expect(found);
-    const entry = h.ed.doc.reg.indexOf(nav.NavMesh).?;
+    const entry = h.ed.doc.reg.indexOf(nav3d.NavMesh3D).?;
     const field = fields_mod.locate(&h.ed.doc.reg.entries[entry].fields, "asset").?;
     try std.testing.expectEqual(scene.AssetKind.data, field.field.hint.asset.?);
     try std.testing.expectEqualStrings(".navmesh", field.field.hint.exts[0]);
@@ -2076,21 +2076,21 @@ test "editor: the stale note hashes the level once per change of the scene, not 
     var nb: [1024]u8 = undefined;
     var bad: usize = 0;
     try expectHas(navNotes(h, &nb, &bad), "up to date");
-    const runs = nav.sourceHashRuns(doc.world());
+    const runs = nav3d.sourceHashRuns(doc.world());
     try std.testing.expect(runs >= 1);
     for (0..30) |_| h.frame();
-    try std.testing.expectEqual(runs, nav.sourceHashRuns(doc.world()));
+    try std.testing.expectEqual(runs, nav3d.sourceHashRuns(doc.world()));
 
     var t = h.local(2);
     t.pos = Vec3.v(0, 1, 1.5);
     try doc.setTransform3D(2, t, false, "move");
     for (0..30) |_| h.frame();
-    try std.testing.expectEqual(runs + 1, nav.sourceHashRuns(doc.world()));
+    try std.testing.expectEqual(runs + 1, nav3d.sourceHashRuns(doc.world()));
     try expectHas(navNotes(h, &nb, &bad), "stale");
     try doc.undo();
     doc.select(6);
     for (0..30) |_| h.frame();
-    try std.testing.expectEqual(runs + 2, nav.sourceHashRuns(doc.world()));
+    try std.testing.expectEqual(runs + 2, nav3d.sourceHashRuns(doc.world()));
     try expectHas(navNotes(h, &nb, &bad), "up to date");
 
     try doc.play();
@@ -2098,7 +2098,7 @@ test "editor: the stale note hashes the level once per change of the scene, not 
         doc.world().update(1.0 / 60.0);
         h.frame();
     }
-    try std.testing.expectEqual(@as(u32, 1), nav.sourceHashRuns(doc.world()));
+    try std.testing.expectEqual(@as(u32, 1), nav3d.sourceHashRuns(doc.world()));
     doc.stop();
 }
 
@@ -2106,7 +2106,7 @@ const attach_scene =
     \\.{
     \\    .version = 1,
     \\    .entities = .{
-    \\        .{ .id = 1, .name = "rig", .components = .{ .Transform3D = .{ .pos = .{ 1, 0, -2 } }, .MeshRenderer = .{ .mesh = "rig.glb" }, .Animator = .{} } },
+    \\        .{ .id = 1, .name = "rig", .components = .{ .Transform3D = .{ .pos = .{ 1, 0, -2 } }, .Mesh3D = .{ .mesh = "rig.glb" }, .Animator3D = .{} } },
     \\        .{ .id = 2, .name = "sword", .components = .{ .Transform3D = .{}, .JointAttachment = .{ .target = 1, .joint = "Bone1", .offset = .{ .pos = .{ 0, 0.1, 0 } } } } },
     \\        .{ .id = 3, .name = "typo", .components = .{ .Transform3D = .{}, .JointAttachment = .{ .target = 1, .joint = "Elbow" } } },
     \\    },
@@ -2165,11 +2165,11 @@ test "editor: pick a joint of the target's model, save and reload: the scene kee
     var bad: usize = 0;
     doc.select(2);
     for (0..3) |_| h.frame();
-    try expectHas(notesOf(h, r3d_comps.JointAttachment, 2, &nb, &bad), "follows joint 1 of rig.glb");
+    try expectHas(notesOf(h, render3d_comps.JointAttachment, 2, &nb, &bad), "follows joint 1 of rig.glb");
     try std.testing.expectEqual(@as(usize, 0), bad);
     const drawn = sceneLines(h);
     try std.testing.expect(drawn.len > 4);
-    const jw = r3d_attach.jointWorld(w, doc.entity(2).?).?;
+    const jw = render3d_attach.jointWorld(w, doc.entity(2).?).?;
     var at_joint: usize = 0;
     for (drawn) |ln| {
         try std.testing.expectEqual(@as(u8, 1), ln.scene_only);
@@ -2179,8 +2179,8 @@ test "editor: pick a joint of the target's model, save and reload: the scene kee
 
     try doc.setField(2, "JointAttachment", "joint", @as([]const u8, "Bone2"));
     for (0..3) |_| h.frame();
-    try expectHas(notesOf(h, r3d_comps.JointAttachment, 2, &nb, &bad), "follows joint 2 of rig.glb");
-    const moved = r3d_attach.jointWorld(w, doc.entity(2).?).?;
+    try expectHas(notesOf(h, render3d_comps.JointAttachment, 2, &nb, &bad), "follows joint 2 of rig.glb");
+    const moved = render3d_attach.jointWorld(w, doc.entity(2).?).?;
     try std.testing.expect(moved.pos.sub(jw.pos).length() > 1e-3);
 
     try doc.save();
@@ -2194,11 +2194,11 @@ test "editor: pick a joint of the target's model, save and reload: the scene kee
     try std.testing.expectEqualStrings("Bone2", try again.ed.doc.getString(2, "JointAttachment", "joint"));
     again.ed.doc.select(2);
     for (0..3) |_| again.frame();
-    try expectHas(notesOf(again, r3d_comps.JointAttachment, 2, &nb, &bad), "follows joint 2 of rig.glb");
+    try expectHas(notesOf(again, render3d_comps.JointAttachment, 2, &nb, &bad), "follows joint 2 of rig.glb");
 
     doc.select(3);
     for (0..3) |_| h.frame();
-    const note = notesOf(h, r3d_comps.JointAttachment, 3, &nb, &bad);
+    const note = notesOf(h, render3d_comps.JointAttachment, 3, &nb, &bad);
     try expectHas(note, "rig.glb has no joint 'Elbow'");
     try std.testing.expectEqual(@as(usize, 1), bad);
     try std.testing.expectEqual(@as(usize, 0), sceneLines(h).len);
@@ -2210,7 +2210,7 @@ test "editor: the selected entity's steering agent shows its radius, range and b
     defer h.deinit();
     const w = h.ed.doc.world();
     const e = h.ed.doc.entity(h.sid("box a")).?;
-    w.add(e, steering.Agent{ .radius = 0.5, .rt = .{ .active = true, .preferred = .{ .x = 2, .y = 0 }, .out = .{ .x = 1, .y = 1 } } });
+    w.add(e, steering.SteerAgent{ .radius = 0.5, .rt = .{ .active = true, .preferred = .{ .x = 2, .y = 0 }, .out = .{ .x = 1, .y = 1 } } });
     const circle = 32;
     const arrow = 5;
 
@@ -2251,8 +2251,8 @@ const library_scene =
     \\.{
     \\    .version = 1,
     \\    .entities = .{
-    \\        .{ .id = 1, .name = "walker", .components = .{ .Transform3D = .{}, .MeshRenderer = .{ .mesh = "lib_mesh.glb" }, .Animator = .{ .libraries = .{ "lib_clips.glb" }, .clip = "Walk-loop" } } },
-    \\        .{ .id = 2, .name = "plain", .components = .{ .Transform3D = .{}, .MeshRenderer = .{ .mesh = "lib_mesh.glb" }, .Animator = .{} } },
+    \\        .{ .id = 1, .name = "walker", .components = .{ .Transform3D = .{}, .Mesh3D = .{ .mesh = "lib_mesh.glb" }, .Animator3D = .{ .libraries = .{ "lib_clips.glb" }, .clip = "Walk-loop" } } },
+    \\        .{ .id = 2, .name = "plain", .components = .{ .Transform3D = .{}, .Mesh3D = .{ .mesh = "lib_mesh.glb" }, .Animator3D = .{} } },
     \\    },
     \\}
     \\
@@ -2292,16 +2292,16 @@ test "editor: the Inspector lists the clips an entity can play with its librarie
     const w = doc.world();
     h.ed.doc.select(1);
     for (0..3) |_| h.frame();
-    const entry = doc.reg.indexOf(r3d_comps.Animator).?;
+    const entry = doc.reg.indexOf(render3d_comps.Animator3D).?;
     const en = &doc.reg.entries[entry];
 
     var with_lib: ClipNames = .{};
-    const lib_req = scene.pick.requestFor(doc.reg, w, doc.entity(1).?, "Animator", "clip").?;
+    const lib_req = scene.pick.requestFor(doc.reg, w, doc.entity(1).?, "Animator3D", "clip").?;
     _ = scene.pick.choices(&lib_req, .{ .ctx = &with_lib, .add = ClipNames.add });
     try std.testing.expectEqual(@as(usize, 3), with_lib.n);
     try std.testing.expect(with_lib.has("Sway") and with_lib.has("Walk-loop") and with_lib.has("Wave"));
     var plain: ClipNames = .{};
-    const plain_req = scene.pick.requestFor(doc.reg, w, doc.entity(2).?, "Animator", "clip").?;
+    const plain_req = scene.pick.requestFor(doc.reg, w, doc.entity(2).?, "Animator3D", "clip").?;
     _ = scene.pick.choices(&plain_req, .{ .ctx = &plain, .add = ClipNames.add });
     try std.testing.expectEqual(@as(usize, 1), plain.n);
     try std.testing.expect(plain.has("Sway"));
@@ -2319,7 +2319,7 @@ test "editor: the Inspector lists the clips an entity can play with its librarie
     again.ed.doc.select(1);
     for (0..3) |_| again.frame();
     var reloaded: ClipNames = .{};
-    const again_req = scene.pick.requestFor(again.ed.doc.reg, again.ed.doc.world(), again.ed.doc.entity(1).?, "Animator", "clip").?;
+    const again_req = scene.pick.requestFor(again.ed.doc.reg, again.ed.doc.world(), again.ed.doc.entity(1).?, "Animator3D", "clip").?;
     _ = scene.pick.choices(&again_req, .{ .ctx = &reloaded, .add = ClipNames.add });
     try std.testing.expectEqual(@as(usize, 3), reloaded.n);
 }
@@ -2330,8 +2330,8 @@ const ik_scene =
     \\    .entities = .{
     \\        .{ .id = 1, .name = "hero", .components = .{
     \\            .Transform3D = .{ .pos = .{ 2, 0.5, -1 }, .rot = .{ 0, 0.70710677, 0, 0.70710677 }, .scale = .{ 1.5, 1.5, 1.5 } },
-    \\            .MeshRenderer = .{ .mesh = "character.glb" },
-    \\            .Animator = .{ .clip = "Idle_Loop", .libraries = .{"character_clips.glb"} },
+    \\            .Mesh3D = .{ .mesh = "character.glb" },
+    \\            .Animator3D = .{ .clip = "Idle_Loop", .libraries = .{"character_clips.glb"} },
     \\            .IkRig = .{ .hips = "pelvis", .constraints = .{
     \\                .{ .kind = .foot, .root = "thigh_l", .mid = "calf_l", .tip = "foot_l" },
     \\                .{ .kind = .foot, .weight = 0, .root = "thigh_r", .mid = "calf_r", .tip = "foot_r" },
@@ -2340,7 +2340,7 @@ const ik_scene =
     \\            } },
     \\        } },
     \\        .{ .id = 2, .name = "gaze", .components = .{ .Transform3D = .{ .pos = .{ 4, 2.6, -1.5 }, .rot = .{ 0, 0, 0.38268343, 0.92387953 }, .scale = .{ 2, 2, 2 } } } },
-    \\        .{ .id = 3, .name = "other", .components = .{ .Transform3D = .{ .pos = .{ -3, 0, 0 } }, .MeshRenderer = .{ .mesh = "builtin:cube" } } },
+    \\        .{ .id = 3, .name = "other", .components = .{ .Transform3D = .{ .pos = .{ -3, 0, 0 } }, .Mesh3D = .{ .mesh = "builtin:cube" } } },
     \\    },
     \\}
     \\
@@ -2393,7 +2393,7 @@ test "editor: the selected entity's IkRig shows each target, pole, chain, the lo
         try std.testing.expectEqual(@as(u8, 0), ln.depth);
     }
 
-    const gaze = tr.computeWorld3(w, doc.entity(2).?).?;
+    const gaze = tr.computeWorld3D(w, doc.entity(2).?).?;
     const target = (tr.Transform3D{ .pos = Vec3.v(0.5, 0.2, 0) }).under(gaze).pos;
     try std.testing.expect(target.sub(Vec3.v(4, 2.6, -1.5)).length() > 0.5);
     try std.testing.expectEqual(@as(usize, 3), crossedAt(drawn, target, lineColor(ik_overlay.col_target, 1)));
@@ -2401,8 +2401,8 @@ test "editor: the selected entity's IkRig shows each target, pole, chain, the lo
     const pole = (tr.Transform3D{ .pos = Vec3.v(0, -0.6, 0.4) }).under(gaze).pos;
     try std.testing.expectEqual(@as(usize, 3), crossedAt(drawn, pole, lineColor(ik_overlay.col_pole, 1)));
 
-    const foot_l = r3d_attach.jointWorldLogic(w, hero, "foot_l").?.pos;
-    const foot_r = r3d_attach.jointWorldLogic(w, hero, "foot_r").?.pos;
+    const foot_l = render3d_attach.jointWorldLogic(w, hero, "foot_l").?.pos;
+    const foot_r = render3d_attach.jointWorldLogic(w, hero, "foot_r").?.pos;
     try std.testing.expect(foot_l.sub(Vec3.v(2, 0.5, -1)).length() < 1.0);
     const ray = startsAt(drawn, foot_l.add(Vec3.v(0, 0.4, 0)), lineColor(ik_overlay.col_ray, 1)) orelse return error.TestExpectedEqual;
     try std.testing.expect(ends(ray)[1].approx(foot_l.sub(Vec3.v(0, 0.8, 0)), 1e-3));
@@ -2411,7 +2411,7 @@ test "editor: the selected entity's IkRig shows each target, pole, chain, the lo
     try std.testing.expect(startsAt(drawn, foot_r.add(Vec3.v(0, 0.4, 0)), lineColor(ik_overlay.col_ray, 1)) == null);
     try std.testing.expectEqual(@as(usize, 3), crossedAt(drawn, foot_r, lineColor(ik_overlay.col_chain, ik_overlay.weight0_tint)));
 
-    const head = r3d_attach.jointWorldLogic(w, hero, "Head").?;
+    const head = render3d_attach.jointWorldLogic(w, hero, "Head").?;
     const aim = head.rot.rotate(.{ .z = 1 });
     var cone_lines: usize = 0;
     var sides: usize = 0;
@@ -2466,7 +2466,7 @@ test "editor: the joints of an IkRig and of each constraint in its list are pick
     const doc = &h.ed.doc;
     const w = doc.world();
     const hero = doc.entity(1).?;
-    const md = &r3d_assets.get(w.get(r3d_comps.MeshRenderer, hero).?.rt.asset).model;
+    const md = &render3d_assets.get(w.get(render3d_comps.Mesh3D, hero).?.rt.asset).model;
     const joints = md.skin.?.joints;
 
     const hips = scene.pick.requestFor(doc.reg, w, hero, "IkRig", "hips").?;
@@ -2475,7 +2475,7 @@ test "editor: the joints of an IkRig and of each constraint in its list are pick
     try std.testing.expectEqual(joints.len, counter.n);
     for (joints) |nd| try std.testing.expectEqual(@as(?bool, true), scene.pick.accepts(&hips, md.nodes[nd].name));
     try std.testing.expectEqual(@as(?bool, false), scene.pick.accepts(&hips, "tail"));
-    try std.testing.expect(r3d_attach.jointIndex(md, "tail") == null);
+    try std.testing.expect(render3d_attach.jointIndex(md, "tail") == null);
 
     doc.select(1);
     h.settle();
@@ -2491,21 +2491,21 @@ test "editor: the joints of an IkRig and of each constraint in its list are pick
     try std.testing.expect(inspector.marks.rect("opt:calf_l") != null and inspector.marks.rect("opt:calf_r") != null);
     try std.testing.expect(inspector.marks.rect("opt:thigh_l") == null);
     h.click(try markCentre(h, "opt:calf_r"));
-    const rig = doc.world().get(r3d_comps.IkRig, doc.entity(1).?).?;
+    const rig = doc.world().get(render3d_comps.IkRig, doc.entity(1).?).?;
     try std.testing.expectEqualStrings("calf_r", rig.constraints[0].root);
     try std.testing.expectEqualStrings("calf_l", rig.constraints[0].mid);
     try doc.undo();
-    try std.testing.expectEqualStrings("thigh_l", doc.world().get(r3d_comps.IkRig, doc.entity(1).?).?.constraints[0].root);
+    try std.testing.expectEqualStrings("thigh_l", doc.world().get(render3d_comps.IkRig, doc.entity(1).?).?.constraints[0].root);
 
     const world_now = doc.world();
     const hero_now = doc.entity(1).?;
-    const clip = scene.pick.requestFor(doc.reg, world_now, hero_now, "Animator", "clip").?;
+    const clip = scene.pick.requestFor(doc.reg, world_now, hero_now, "Animator3D", "clip").?;
     try std.testing.expectEqual(@as(?bool, true), scene.pick.accepts(&clip, "Idle_Loop"));
     try std.testing.expectEqual(@as(?bool, false), scene.pick.accepts(&clip, "Moonwalk"));
-    try doc.setField(1, "Animator", "clip", @as([]const u8, "Moonwalk"));
+    try doc.setField(1, "Animator3D", "clip", @as([]const u8, "Moonwalk"));
     h.settle();
     {
-        const entry = doc.reg.indexOf(r3d_comps.Animator).?;
+        const entry = doc.reg.indexOf(render3d_comps.Animator3D).?;
         const e = doc.entity(1).?;
         var notes: scene.Notes = .{};
         fields_mod.pickNotes(doc.reg, doc.world(), e, &doc.reg.entries[entry], doc.world().componentBytes(e, doc.reg.ids[entry]).?, &notes);
@@ -2513,24 +2513,24 @@ test "editor: the joints of an IkRig and of each constraint in its list are pick
         try std.testing.expectEqualStrings("clip: no clip 'Moonwalk'", notes.all()[0].message());
     }
 
-    const parent = scene.pick.requestFor(doc.reg, doc.world(), doc.entity(1).?, "MeshRenderer", "visibility_parent").?;
+    const parent = scene.pick.requestFor(doc.reg, doc.world(), doc.entity(1).?, "Mesh3D", "visibility_parent").?;
     try std.testing.expect(scene.pick.entityAccepted(&parent, doc.entity(3).?));
     try std.testing.expect(!scene.pick.entityAccepted(&parent, doc.entity(2).?));
-    try doc.setField(1, "MeshRenderer", "visibility_parent", doc.entity(2).?);
+    try doc.setField(1, "Mesh3D", "visibility_parent", doc.entity(2).?);
     {
-        const entry = doc.reg.indexOf(r3d_comps.MeshRenderer).?;
+        const entry = doc.reg.indexOf(render3d_comps.Mesh3D).?;
         const e = doc.entity(1).?;
         var notes: scene.Notes = .{};
         fields_mod.pickNotes(doc.reg, doc.world(), e, &doc.reg.entries[entry], doc.world().componentBytes(e, doc.reg.ids[entry]).?, &notes);
-        try std.testing.expectEqualStrings("visibility_parent: gaze has no MeshRenderer", notes.all()[0].message());
+        try std.testing.expectEqualStrings("visibility_parent: gaze has no Mesh3D", notes.all()[0].message());
     }
 
-    const mesh_fields = &doc.reg.entries[doc.reg.indexOf(r3d_comps.MeshRenderer).?].fields;
+    const mesh_fields = &doc.reg.entries[doc.reg.indexOf(render3d_comps.Mesh3D).?].fields;
     const mesh_hint = &fields_mod.locate(mesh_fields, "mesh").?.field.hint;
     try std.testing.expect(mesh_hint.extFits("a.glb") and mesh_hint.extFits("a.gltf") and !mesh_hint.extFits("a.png"));
     try std.testing.expectEqualStrings(".material", fields_mod.locate(mesh_fields, "material").?.field.hint.exts[0]);
-    try std.testing.expectEqualStrings(r3d_comps.mesh_bits, fields_mod.locate(mesh_fields, "layers").?.field.hint.bits.?);
-    const collider_reg = scene.Registry.init(.{r3d_collider.ModelCollider(Layer)});
+    try std.testing.expectEqualStrings(render3d_comps.mesh_bits, fields_mod.locate(mesh_fields, "layers").?.field.hint.bits.?);
+    const collider_reg = scene.Registry.init(.{render3d_collider.ModelCollider(Layer)});
     const source_hint = &fields_mod.locate(&collider_reg.entries[0].fields, "source").?.field.hint;
     try std.testing.expectEqual(scene.AssetKind.other, source_hint.asset.?);
     var eb: [64]u8 = undefined;

@@ -153,10 +153,10 @@ const editor_nav_check = @import("editor_nav_check.zig");
 var editor_nav: editor_nav_check.Check = .{};
 const prof = e.profiler;
 const m = e.math;
-const r3d = e.r3d;
+const render3d = e.render3d;
 const tr = e.transform;
 const text = e.text;
-const c3 = r3d.camera3d;
+const c3 = e.camera3d;
 const Vec3 = e.math3d.Vec3;
 const Quat = e.math3d.Quat;
 
@@ -285,7 +285,7 @@ var scene_override: ?[:0]const u8 = null;
 var start_fp = false;
 var opt_ticks: u32 = 0;
 var show_trace = false;
-var first_frame_stats: ?r3d.render.Stats = null;
+var first_frame_stats: ?render3d.render.Stats = null;
 
 fn fail(comptime fmt: []const u8, args: anytype) void {
     std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
@@ -314,7 +314,7 @@ fn setMouse(on: bool) void {
 }
 
 fn shutdownGame() void {
-    r3d.render.shutdown();
+    render3d.render.shutdown();
 }
 
 /// The controls of this tick from the keyboard, the mouse and the pads.
@@ -356,8 +356,8 @@ fn tickGame(dt: f32) void {
     if (map.justPressed(.cam)) sim.setFirstPerson(!sim.firstPerson());
     if (map.justPressed(.mouse) and !gfx.headless) setMouse(!mouse_captured);
     if (map.justPressed(.debug)) {
-        const n = @typeInfo(r3d.render.Debug).@"enum".field_names.len;
-        r3d.settings.debug = @fromBackingInt(@intCast((@backingInt(r3d.settings.debug) + 1) % n));
+        const n = @typeInfo(render3d.render.Debug).@"enum".field_names.len;
+        render3d.settings.debug = @fromBackingInt(@intCast((@backingInt(render3d.settings.debug) + 1) % n));
     }
     if (ap) |*a| {
         a.step(sim);
@@ -405,26 +405,26 @@ fn renderGame(alpha: f32) void {
     frames += 1;
     const view = c3.viewAt(&sim.world, alpha);
     if (opt_debug_draw and !in_editor) debugShapes(&sim.world);
-    if (frames == 1) first_frame_stats = r3d.render.stats;
+    if (frames == 1) first_frame_stats = render3d.render.stats;
     if (prof.enabled) {
-        const s = r3d.render.stats;
-        prof.counter("r3d.draws", s.draws);
-        prof.counter("r3d.instances", s.instances);
-        prof.counter("r3d.visible", s.visible);
-        prof.counter("r3d.lights", s.lights);
-        prof.counter("r3d.shadow_draws", s.shadow_draws);
-        prof.counter("r3d.point_lights", s.point_lights);
-        prof.counter("r3d.point_faces", s.point_faces);
-        prof.counter("r3d.point_draws", s.point_draws);
-        prof.counter("r3d.range_culled", s.range_culled);
-        prof.counter("r3d.faded", s.faded);
-        prof.counter("r3d.triangles", s.triangles);
-        prof.counter("r3d.shadow_triangles", s.shadow_triangles);
-        prof.counter("r3d.skin_meshes", s.skin_meshes);
-        prof.counter("r3d.skin_vertices", s.skin_vertices);
-        prof.counter("r3d.skin_shared", s.skin_shared);
-        prof.counter("r3d.occlusion_culled", s.occlusion_culled);
-        prof.counter("r3d.occluder_triangles", s.occluder_triangles);
+        const s = render3d.render.stats;
+        prof.counter("render3d.draws", s.draws);
+        prof.counter("render3d.instances", s.instances);
+        prof.counter("render3d.visible", s.visible);
+        prof.counter("render3d.lights", s.lights);
+        prof.counter("render3d.shadow_draws", s.shadow_draws);
+        prof.counter("render3d.point_lights", s.point_lights);
+        prof.counter("render3d.point_faces", s.point_faces);
+        prof.counter("render3d.point_draws", s.point_draws);
+        prof.counter("render3d.range_culled", s.range_culled);
+        prof.counter("render3d.faded", s.faded);
+        prof.counter("render3d.triangles", s.triangles);
+        prof.counter("render3d.shadow_triangles", s.shadow_triangles);
+        prof.counter("render3d.skin_meshes", s.skin_meshes);
+        prof.counter("render3d.skin_vertices", s.skin_vertices);
+        prof.counter("render3d.skin_shared", s.skin_shared);
+        prof.counter("render3d.occlusion_culled", s.occlusion_culled);
+        prof.counter("render3d.occluder_triangles", s.occluder_triangles);
     }
     if (!gfx.headless and font_ready) drawHud(gfx.layer("hud"));
     if (frames == 1) {
@@ -464,7 +464,7 @@ fn renderGame(alpha: f32) void {
     if (sdfgi_checker) |*sc| if (sc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (streaming_checker) |*sc| if (sc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (streaming_demo and streaming_checker == null and frames % 120 == 0) {
-        const st = r3d.streaming.stats;
+        const st = render3d.streaming.stats;
         std.debug.print("hero3d: streaming: {d} models loaded ({d:.1} MB), {d} in flight, {d} loads, {d} unloads, {d} texture upgrades, main thread {d:.2} ms (longest {d:.2})\n", .{ st.loaded, @as(f64, @floatFromInt(st.resident_bytes)) / 1048576.0, st.in_flight, st.loads, st.unloads, st.upgrades, st.update_ms, st.update_ms_max });
     }
     if (particles_checker) |*pc| if (pc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
@@ -477,7 +477,7 @@ fn renderGame(alpha: f32) void {
     if (influence8_checker) |*ic| if (ic.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (morph_checker) |*mc| if (mc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (lod_demo and lod_checker == null and frames % 120 == 0) {
-        const st = r3d.render.stats;
+        const st = render3d.render.stats;
         std.debug.print("hero3d: lod: {d} triangles in the camera lists, {d} in the shadow lists, {d} draws\n", .{ st.triangles, st.shadow_triangles, st.draws });
     }
     if (occlusion_checker) |*oc| if (oc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
@@ -486,7 +486,7 @@ fn renderGame(alpha: f32) void {
         if (shot_frame_at == 0 and tick_count >= shot_tick and frames > 2) {
             shot_frame_at = frames;
             gfx.requestScreenshot(p);
-            const st = r3d.render.stats;
+            const st = render3d.render.stats;
             std.debug.print("hero3d: view ({d:.2}, {d:.2}, {d:.2}) hero ({d:.2}, {d:.2}, {d:.2})\n", .{ view.pos.x, view.pos.y, view.pos.z, sim.heroPos().x, sim.heroPos().y, sim.heroPos().z });
             std.debug.print("hero3d: shot: {d} entities, {d} visible, {d} draws ({d} instances), {d} shadow draws, {d} lights ({d} point shadows, {d} faces)\n", .{ st.entities, st.visible, st.draws, st.instances, st.shadow_draws, st.lights, st.point_lights, st.point_faces });
         }
@@ -601,10 +601,10 @@ var opt_exposure_multiplier: ?f32 = null;
 var opt_exposure_speed: ?f32 = null;
 var opt_exposure_scale: ?f32 = null;
 /// `--tonemap=<curve>` and `--tonemap-white=<f>`: the curve and the white point of the scene's Environment.
-var opt_tonemap: ?r3d.environment.Tonemap = null;
+var opt_tonemap: ?render3d.environment.Tonemap = null;
 var opt_tonemap_white: ?f32 = null;
 var opt_glow_off = false;
-var opt_glow_blend: ?r3d.environment.GlowBlend = null;
+var opt_glow_blend: ?render3d.environment.GlowBlend = null;
 var opt_glow_intensity: ?f32 = null;
 var opt_glow_levels: ?u32 = null;
 /// `--dof`: hero3d_dof.zon, and the live cameras ask for depth of field.
@@ -618,8 +618,8 @@ var opt_decals_hero = false;
 var dof_demo = false;
 var opt_dof_off = false;
 var opt_dof_near = false;
-var opt_dof_shape: ?r3d.camera3d.BokehShape = null;
-var opt_dof_quality: ?r3d.camera3d.BokehQuality = null;
+var opt_dof_shape: ?e.camera3d.BokehShape = null;
+var opt_dof_quality: ?e.camera3d.BokehQuality = null;
 var opt_dof_amount: ?f32 = null;
 /// `--sdfgi`: hero3d_sdfgi.zon and the room of `checks/sdfgi.scene`, whose Environment asks for SDFGI.
 var sdfgi_graph = false;
@@ -636,7 +636,7 @@ var opt_sdfgi_teleport = false;
 var sdfgi_light: ?e.ecs.Entity = null;
 var opt_sdfgi_warmup: ?u32 = null;
 var opt_sdfgi_normal_bias: ?f32 = null;
-var opt_sdfgi_debug: ?r3d.render.Debug = null;
+var opt_sdfgi_debug: ?render3d.render.Debug = null;
 
 fn applyEffectFlags() void {
     if (opt_no_ssao) if (gfx.graphHost()) |h| for (h.parsed.graph.passes, 0..) |p, i| {
@@ -663,7 +663,7 @@ fn applyEffectFlags() void {
     if (opt_ssil_off) gfx.setStage(.ssil, false) catch {};
     if (opt_sdfgi_off) gfx.setStage(.sdfgi, false) catch {};
     if (opt_no_fog) if (game.byName(&sim.world, "environment")) |ent| {
-        if (sim.world.get(r3d.Environment, ent)) |env| env.fog = false;
+        if (sim.world.get(render3d.Environment, ent)) |env| env.fog = false;
     };
 }
 
@@ -672,7 +672,7 @@ fn applyEffectFlags() void {
 /// The scene file stays as it is.
 fn volumetricDemo() void {
     if (game.byName(&sim.world, "environment")) |ent| {
-        if (sim.world.get(r3d.Environment, ent)) |env| {
+        if (sim.world.get(render3d.Environment, ent)) |env| {
             env.volumetric_fog_density = opt_volfog_density orelse 0.03;
             env.volumetric_fog_anisotropy = 0.8;
             env.volumetric_fog_ambient_inject = 0;
@@ -687,16 +687,16 @@ fn volumetricDemo() void {
         if (sim.world.get(tr.Transform3D, ent)) |t| t.rot = Quat.axisAngle(Vec3.up, 0.18).mul(Quat.axisAngle(Vec3.right, std.math.degreesToRadians(205)));
     }
     for ([_][]const u8{ "shrine glow", "arch lantern" }) |name| if (game.byName(&sim.world, name)) |ent| {
-        if (sim.world.get(r3d.PointLight, ent)) |l| l.volumetric_fog_energy = 0.3;
+        if (sim.world.get(render3d.PointLight3D, ent)) |l| l.volumetric_fog_energy = 0.3;
     };
     for ([_][]const u8{ "shrine spot a", "shrine spot b" }) |name| if (game.byName(&sim.world, name)) |ent| {
-        if (sim.world.get(r3d.SpotLight, ent)) |l| l.volumetric_fog_energy = 0.3;
+        if (sim.world.get(render3d.SpotLight3D, ent)) |l| l.volumetric_fog_energy = 0.3;
     };
     const shrine = game.byName(&sim.world, "shrine") orelse return;
-    const at = (tr.world3(&sim.world, shrine) orelse return).pos;
+    const at = (tr.world3D(&sim.world, shrine) orelse return).pos;
     _ = sim.world.spawn(.{
         tr.Transform3D{ .pos = at.add(Vec3.v(0, 1.6, 0)) },
-        r3d.FogVolume{ .shape = .ellipsoid, .size = Vec3.v(5, 3.5, 5), .density = 0.12, .albedo = m.Color.fromLinear(1, 0.8, 0.55), .edge_fade = 0.7 },
+        render3d.FogVolume{ .shape = .ellipsoid, .size = Vec3.v(5, 3.5, 5), .density = 0.12, .albedo = m.Color.fromLinear(1, 0.8, 0.55), .edge_fade = 0.7 },
     });
 }
 
@@ -704,18 +704,18 @@ fn volumetricDemo() void {
 /// the hero show in them, sharp in the first and blurred in the second. The scene file stays as it is.
 fn ssrDemo() void {
     if (game.byName(&sim.world, "environment")) |ent| {
-        if (sim.world.get(r3d.Environment, ent)) |env| {
+        if (sim.world.get(render3d.Environment, ent)) |env| {
             env.ssr_half_resolution = opt_ssr_half;
             if (opt_ssr_steps) |n| env.ssr_max_steps = n;
         }
     }
     _ = sim.world.spawn(.{
         tr.Transform3D{ .pos = Vec3.v(-3.3, 0.015, -4.4), .scale = Vec3.v(6.5, 0.03, 7.6) },
-        r3d.MeshRenderer{ .mesh = "builtin:cube", .material = "materials/pool.material", .cast_shadows = false },
+        render3d.Mesh3D{ .mesh = "builtin:cube", .material = "materials/pool.material", .cast_shadows = false },
     });
     _ = sim.world.spawn(.{
         tr.Transform3D{ .pos = Vec3.v(3.3, 0.015, -4.4), .scale = Vec3.v(6.5, 0.03, 7.6) },
-        r3d.MeshRenderer{ .mesh = "builtin:cube", .material = "materials/pool_satin.material", .cast_shadows = false },
+        render3d.Mesh3D{ .mesh = "builtin:cube", .material = "materials/pool_satin.material", .cast_shadows = false },
     });
 }
 
@@ -724,7 +724,7 @@ fn ssrDemo() void {
 fn dofDemo() void {
     for ([_][]const u8{ "orbit camera", "first person camera" }) |name| {
         const ent = game.byName(&sim.world, name) orelse continue;
-        const cam = sim.world.get(r3d.Camera3D, ent) orelse continue;
+        const cam = sim.world.get(e.camera3d.Camera3D, ent) orelse continue;
         if (opt_dof_off) continue;
         cam.dof = .{
             .far = true,
@@ -742,7 +742,7 @@ fn dofDemo() void {
 
 fn tonemapOptions() void {
     if (game.byName(&sim.world, "environment")) |ent| {
-        if (sim.world.get(r3d.Environment, ent)) |env| {
+        if (sim.world.get(render3d.Environment, ent)) |env| {
             if (opt_tonemap) |c| env.tonemap = c;
             if (opt_tonemap_white) |w| env.tonemap_white = w;
         }
@@ -753,7 +753,7 @@ fn tonemapOptions() void {
 fn exposureDemo() void {
     for ([_][]const u8{ "orbit camera", "first person camera" }) |name| {
         const ent = game.byName(&sim.world, name) orelse continue;
-        const cam = sim.world.get(r3d.Camera3D, ent) orelse continue;
+        const cam = sim.world.get(e.camera3d.Camera3D, ent) orelse continue;
         cam.exposure.auto = !opt_exposure_off;
         if (opt_exposure_multiplier) |k| cam.exposure.multiplier = k;
         if (opt_exposure_speed) |k| cam.exposure.speed = k;
@@ -765,7 +765,7 @@ fn exposureDemo() void {
 /// ring on the right, and a decal on the arch's wall. `--decals-n=<n>` adds `n` small decals on a grid over the ground in
 /// view (for benchmarks), each with its own turn.
 fn decalsDemo() void {
-    const D = r3d.Decal;
+    const D = render3d.Decal;
     const rot = struct {
         fn yaw(a: f32) Quat {
             return Quat.axisAngle(Vec3.up, a);
@@ -799,7 +799,7 @@ fn decalsDemo() void {
 
 fn glowDemo() void {
     if (game.byName(&sim.world, "environment")) |ent| {
-        if (sim.world.get(r3d.Environment, ent)) |env| {
+        if (sim.world.get(render3d.Environment, ent)) |env| {
             if (opt_glow_blend) |b| env.glow_blend_mode = b;
             if (opt_glow_intensity) |k| env.glow_intensity = k;
             if (opt_glow_levels) |n| {
@@ -813,7 +813,7 @@ fn glowDemo() void {
         }
     }
     if (game.byName(&sim.world, "sun")) |ent| {
-        if (sim.world.get(r3d.DirectionalLight, ent)) |l| l.intensity = 1.2;
+        if (sim.world.get(render3d.DirectionalLight3D, ent)) |l| l.intensity = 1.2;
     }
     // A few small lamps in front of the arch.
     const lamps = [_]struct { pos: Vec3, size: f32, cool: bool }{
@@ -825,7 +825,7 @@ fn glowDemo() void {
     };
     for (lamps) |l| _ = sim.world.spawn(.{
         tr.Transform3D{ .pos = l.pos, .scale = Vec3.v(l.size, l.size, l.size) },
-        r3d.MeshRenderer{ .mesh = "builtin:cube", .material = if (l.cool) "materials/glow_lamp_cool.material" else "materials/glow_lamp_warm.material", .cast_shadows = false },
+        render3d.Mesh3D{ .mesh = "builtin:cube", .material = if (l.cool) "materials/glow_lamp_cool.material" else "materials/glow_lamp_warm.material", .cast_shadows = false },
     });
 }
 
@@ -833,7 +833,7 @@ fn glowDemo() void {
 /// shade, so the floor and the shaded wall take the red light the wall bounces. The scene file stays as it is.
 fn ssilDemo() void {
     if (game.byName(&sim.world, "environment")) |ent| {
-        if (sim.world.get(r3d.Environment, ent)) |env| {
+        if (sim.world.get(render3d.Environment, ent)) |env| {
             env.ssil_half_resolution = opt_ssil_half;
             if (opt_ssil_radius) |r| env.ssil_radius = r;
             if (opt_ssil_intensity) |k| env.ssil_intensity = k;
@@ -842,15 +842,15 @@ fn ssilDemo() void {
     const white = "materials/ssil_white.material";
     _ = sim.world.spawn(.{
         tr.Transform3D{ .pos = Vec3.v(-2.5, 0, -5.6), .scale = Vec3.v(7, 3, 0.3) },
-        r3d.MeshRenderer{ .mesh = "builtin:cube", .material = "materials/ssil_red.material" },
+        render3d.Mesh3D{ .mesh = "builtin:cube", .material = "materials/ssil_red.material" },
     });
     _ = sim.world.spawn(.{
         tr.Transform3D{ .pos = Vec3.v(-5.85, 0, -3.4), .scale = Vec3.v(0.3, 3, 4.6) },
-        r3d.MeshRenderer{ .mesh = "builtin:cube", .material = white },
+        render3d.Mesh3D{ .mesh = "builtin:cube", .material = white },
     });
     _ = sim.world.spawn(.{
         tr.Transform3D{ .pos = Vec3.v(-2.5, 0, -3.3), .scale = Vec3.v(7, 0.03, 4.4) },
-        r3d.MeshRenderer{ .mesh = "builtin:cube", .material = white, .cast_shadows = false },
+        render3d.Mesh3D{ .mesh = "builtin:cube", .material = white, .cast_shadows = false },
     });
 }
 
@@ -859,16 +859,16 @@ fn ssilDemo() void {
 /// `--trails-no-stage` runs the same on hero3d.zon.
 fn trailsDemo() void {
     if (game.byName(&sim.world, "environment")) |ent| {
-        if (sim.world.get(r3d.Environment, ent)) |env| {
+        if (sim.world.get(render3d.Environment, ent)) |env| {
             env.energy = 0.12;
             env.ambient_energy = 0.8;
         }
     }
     if (game.byName(&sim.world, "sun")) |ent| {
-        if (sim.world.get(r3d.DirectionalLight, ent)) |l| l.intensity *= 0.12;
+        if (sim.world.get(render3d.DirectionalLight3D, ent)) |l| l.intensity *= 0.12;
     }
     const shrine = game.byName(&sim.world, "shrine") orelse return;
-    trails_center = (tr.world3(&sim.world, shrine) orelse return).pos.add(Vec3.v(0, 1.4, 0));
+    trails_center = (tr.world3D(&sim.world, shrine) orelse return).pos.add(Vec3.v(0, 1.4, 0));
     const gold = [4]m.Color{
         m.Color.fromLinear(1.0, 0.85, 0.4).withAlpha(1),
         m.Color.fromLinear(1.0, 0.55, 0.12).withAlpha(0.8),
@@ -883,15 +883,15 @@ fn trailsDemo() void {
     };
     trails_orbs[0] = sim.world.spawn(.{
         tr.Transform3D{ .pos = trails_center },
-        r3d.Trail3D{ .lifetime = 1.6, .look = .{ .width = 0.22, .color_ramp = cyan, .blend = .additive, .energy = 5 } },
+        render3d.Trail3D{ .lifetime = 1.6, .look = .{ .width = 0.22, .color_ramp = cyan, .blend = .additive, .energy = 5 } },
     });
     trails_orbs[1] = sim.world.spawn(.{
         tr.Transform3D{ .pos = trails_center },
-        r3d.Trail3D{ .lifetime = 0.35, .look = .{ .width = 0.5, .width_curve = .{ 0.4, 1, 0.8, 0 }, .color_ramp = gold, .blend = .additive, .energy = 6 } },
+        render3d.Trail3D{ .lifetime = 0.35, .look = .{ .width = 0.5, .width_curve = .{ 0.4, 1, 0.8, 0 }, .color_ramp = gold, .blend = .additive, .energy = 6 } },
     });
     _ = sim.world.spawn(.{
         tr.Transform3D{ .pos = trails_center.add(Vec3.v(0, 0.2, 0)) },
-        r3d.GpuParticles3D{
+        render3d.GpuParticles3D{
             .amount = opt_trails_amount,
             .lifetime = 2.2,
             .lifetime_randomness = 0.3,
@@ -943,16 +943,16 @@ fn particlesAntialiasing() void {
 fn particlesDemo() void {
     // Dusk: embers and sparks are added light, which a bright day washes out.
     if (game.byName(&sim.world, "environment")) |ent| {
-        if (sim.world.get(r3d.Environment, ent)) |env| {
+        if (sim.world.get(render3d.Environment, ent)) |env| {
             env.energy = 0.12;
             env.ambient_energy = 0.8;
         }
     }
     if (game.byName(&sim.world, "sun")) |ent| {
-        if (sim.world.get(r3d.DirectionalLight, ent)) |l| l.intensity *= 0.12;
+        if (sim.world.get(render3d.DirectionalLight3D, ent)) |l| l.intensity *= 0.12;
     }
     const shrine = game.byName(&sim.world, "shrine") orelse return;
-    const at = (tr.world3(&sim.world, shrine) orelse return).pos;
+    const at = (tr.world3D(&sim.world, shrine) orelse return).pos;
     const ember_ramp = [4]m.Color{
         m.Color.fromLinear(0.6, 0.15, 0.02).withAlpha(0),
         m.Color.fromLinear(1.0, 0.45, 0.08).withAlpha(0.9),
@@ -961,7 +961,7 @@ fn particlesDemo() void {
     };
     _ = sim.world.spawn(.{
         tr.Transform3D{ .pos = at.add(Vec3.v(0, 1.4, 0)) },
-        r3d.GpuParticles3D{
+        render3d.GpuParticles3D{
             .amount = opt_particles_amount,
             .lifetime = 5,
             .lifetime_randomness = 0.4,
@@ -996,7 +996,7 @@ fn particlesDemo() void {
     };
     _ = sim.world.spawn(.{
         tr.Transform3D{ .pos = at.add(Vec3.v(0.2, 1.7, 0)) },
-        r3d.GpuParticles3D{
+        render3d.GpuParticles3D{
             .amount = 36,
             .lifetime = 11,
             .lifetime_randomness = 0.3,
@@ -1035,7 +1035,7 @@ fn particlesDemo() void {
     };
     _ = sim.world.spawn(.{
         tr.Transform3D{ .pos = Vec3.v(-2.2, 0.1, -4.2) },
-        r3d.GpuParticles3D{
+        render3d.GpuParticles3D{
             .amount = 300,
             .lifetime = 1.6,
             .blend = .additive,
@@ -1056,14 +1056,14 @@ fn particlesDemo() void {
     });
     _ = sim.world.spawn(.{
         tr.Transform3D{},
-        r3d.ParticleCollider{ .shape = .plane },
+        render3d.ParticleCollider{ .shape = .plane },
     });
 }
 
 /// `--sdfgi`: the scene's Environment is as the room file has it, with the command line's changes.
 fn sdfgiDemo() void {
     if (game.byName(&sim.world, "environment")) |ent| {
-        if (sim.world.get(r3d.Environment, ent)) |env| {
+        if (sim.world.get(render3d.Environment, ent)) |env| {
             if (opt_sdfgi_cascades) |n| env.sdfgi_cascades = n;
             if (opt_sdfgi_bounce) |b| env.sdfgi_bounce_feedback = b;
             if (opt_sdfgi_rays) |n| env.sdfgi_probe_ray_count = n;
@@ -1071,10 +1071,10 @@ fn sdfgiDemo() void {
             if (opt_sdfgi_normal_bias) |b| env.sdfgi_normal_bias = b;
         }
     }
-    if (opt_sdfgi_debug) |d| r3d.settings.debug = d;
+    if (opt_sdfgi_debug) |d| render3d.settings.debug = d;
     if (opt_sdfgi_moving_light) sdfgi_light = sim.world.spawn(.{
         tr.Transform3D{ .pos = Vec3.v(3, 1.2, -3) },
-        r3d.PointLight{ .intensity = 40, .range = 6, .cast_shadows = false },
+        render3d.PointLight3D{ .intensity = 40, .range = 6, .cast_shadows = false },
     });
 }
 
@@ -1101,15 +1101,15 @@ fn aaSetter(msaa: u8, fxaa: bool) void {
 
 /// Headless checks of the whole path: scene, colliders, animation, extraction, the first frame. Exits non-zero on a failure.
 fn selfCheck() void {
-    const hero_anim = sim.world.get(r3d.Animator, sim.hero).?;
-    const mr = sim.world.get(r3d.MeshRenderer, sim.hero).?;
+    const hero_anim = sim.world.get(render3d.Animator3D, sim.hero).?;
+    const mr = sim.world.get(render3d.Mesh3D, sim.hero).?;
     if (tick_count == 90) {
-        if (mr.rt.asset == r3d.assets.invalid) fail("the hero's model was not loaded", .{});
-        const a = r3d.assets.get(mr.rt.asset);
+        if (mr.rt.asset == render3d.assets.invalid) fail("the hero's model was not loaded", .{});
+        const a = render3d.assets.get(mr.rt.asset);
         if (a.model.meshes.len != 3 or a.model.skin == null or a.model.skin.?.joints.len != 45) fail("hero.glb is not what the art folder promises", .{});
         if (!std.mem.eql(u8, hero_anim.currentName(&a.model), "Idle-loop")) fail("the hero is not idling: '{s}'", .{hero_anim.currentName(&a.model)});
-        const hero_rows = r3d.anim.palettes.current(hero_anim);
-        const palette_moved = hero_rows != null and !std.mem.eql(u8, std.mem.asBytes(&hero_rows.?[3]), std.mem.asBytes(&r3d.anim.identity_rows));
+        const hero_rows = render3d.anim.palettes.current(hero_anim);
+        const palette_moved = hero_rows != null and !std.mem.eql(u8, std.mem.asBytes(&hero_rows.?[3]), std.mem.asBytes(&render3d.anim.identity_rows));
         if (!palette_moved) fail("the hero's pose never left the bind pose", .{});
         // The hero stands on the ground it was given, and props have bodies.
         if (!sim.world.get(e.physics3d.CharacterState3D, sim.hero).?.on_floor) fail("the hero is not on the floor", .{});
@@ -1121,21 +1121,21 @@ fn selfCheck() void {
         sim.controls().move = Vec3.v(0, 0, -1);
     }
     if (tick_count == 120) {
-        const a = r3d.assets.get(mr.rt.asset);
+        const a = render3d.assets.get(mr.rt.asset);
         if (!std.mem.eql(u8, hero_anim.currentName(&a.model), "Run-loop")) fail("running did not switch the clip: '{s}'", .{hero_anim.currentName(&a.model)});
         const view = c3.current(&sim.world);
-        r3d.render.beginFrame(&sim.world, view, 1);
-        const s = r3d.render.stats;
+        render3d.render.beginFrame(&sim.world, view, 1);
+        const s = render3d.render.stats;
         if (s.visible < 10) fail("only {d} entities visible", .{s.visible});
         if (s.lights < 15) fail("only {d} lights in view", .{s.lights});
         var shadowed_points: u32 = 0;
-        var pit = sim.world.query(.{r3d.PointLight}).chunks();
-        while (pit.next()) |ch| for (ch.slice(r3d.PointLight)) |pl| {
+        var pit = sim.world.query(.{render3d.PointLight3D}).chunks();
+        while (pit.next()) |ch| for (ch.slice(render3d.PointLight3D)) |pl| {
             if (pl.cast_shadows) shadowed_points += 1;
         };
         if (shadowed_points < 1) fail("no point light casts shadows", .{});
-        if (r3d.render.frame.n_point_shadows > r3d.lights.max_point_shadows) fail("{d} point shadow slots", .{r3d.render.frame.n_point_shadows});
-        const sun = r3d.render.frame.sun orelse return fail("no sun", .{});
+        if (render3d.render.frame.n_point_shadows > render3d.lights.max_point_shadows) fail("{d} point shadow slots", .{render3d.render.frame.n_point_shadows});
+        const sun = render3d.render.frame.sun orelse return fail("no sun", .{});
         if (sun.cascades != 4) fail("the sun has {d} cascades", .{sun.cascades});
         // The first frame, built before any tick (`first_frame_stats`), drew the same entities as a frame
         // in steady state: everything the scene holds, with the camera where the rig puts it.
@@ -1156,7 +1156,7 @@ fn selfCheck() void {
 /// The wolf and the props are what the art folder promises: counts, clips, three embedded textures and a normal map.
 fn checkArt() void {
     const gpa = e.fileio.alloc;
-    const Model = r3d.model.Model;
+    const Model = render3d.model.Model;
     var wolf = Model.load(gpa, "wolf.glb") catch return fail("wolf.glb does not load", .{});
     defer wolf.deinit();
     if (wolf.meshes.len != 1 or wolf.skin == null or wolf.skin.?.joints.len != 36 or wolf.images.len != 3) fail("wolf.glb is not what the art folder promises", .{});
@@ -1169,7 +1169,7 @@ fn checkArt() void {
         var md = Model.load(gpa, name) catch return fail("{s} does not load", .{name});
         defer md.deinit();
         const mt = md.materials[md.meshes[0].primitives[0].material];
-        const none = r3d.model.none;
+        const none = render3d.model.none;
         if (md.images.len != 3 or mt.base_color_image == none or mt.orm_image == none or mt.normal_image == none) fail("{s} lacks its three textures", .{name});
         if (md.bounds.isEmpty()) fail("{s} has no bounds", .{name});
     }
@@ -1183,7 +1183,7 @@ fn checkSaveReload() void {
     defer out.deinit();
     var diag: e.scene.Diag = .{};
     e.scene.save(&sim.world, &sim.prefabs, &out.writer, .{ .diag = &diag }) catch |err| return fail("the world does not save: {s}", .{@errorName(err)});
-    const saved = e.scene.loader_dupeZ(alloc, out.written()) catch return fail("out of memory", .{});
+    const saved = e.scene.dupeZ(alloc, out.written()) catch return fail("out of memory", .{});
     defer alloc.free(saved);
     const again = game.Sim.create(alloc, .{ .workers = sim_workers, .scene_text = saved }) catch |err| return fail("the saved scene does not load: {s}", .{@errorName(err)});
     defer again.destroy(alloc);
@@ -1207,7 +1207,7 @@ fn checkHerolessTab() void {
     if (sim.playable()) return fail("a tab without the hero is playable", .{});
     for (0..3) |_| renderGame(1);
     drawHud(undefined);
-    if (r3d.render.stats.entities == 0) fail("the hero-less tab drew nothing", .{});
+    if (render3d.render.stats.entities == 0) fail("the hero-less tab drew nothing", .{});
 }
 
 fn needWindow(headless: bool, name: []const u8) void {
@@ -1314,9 +1314,9 @@ fn useAssets(ctx: *e.app.Ctx) void {
 
 fn applyAnimLod(f: Game.Flags) void {
     if (f.anim_lod_off) {
-        r3d.anim_lod.defaults = r3d.anim_lod.off;
+        render3d.anim_lod.defaults = render3d.anim_lod.off;
     } else {
-        r3d.anim_lod.defaults = .{
+        render3d.anim_lod.defaults = .{
             .rate_lod = !f.no_anim_rate,
             .interpolate = !f.anim_lod_hold,
             .budget = f.anim_budget,
@@ -1472,15 +1472,15 @@ const Game = struct {
         glow: bool = false,
         glow_off: bool = false,
         glow_no_stage: bool = false,
-        glow_blend: ?r3d.environment.GlowBlend = null,
+        glow_blend: ?render3d.environment.GlowBlend = null,
         glow_intensity: ?f32 = null,
         glow_levels: u32 = 0,
         dof: bool = false,
         dof_off: bool = false,
         dof_no_stage: bool = false,
         dof_near: bool = false,
-        dof_shape: ?r3d.camera3d.BokehShape = null,
-        dof_quality: ?r3d.camera3d.BokehQuality = null,
+        dof_shape: ?e.camera3d.BokehShape = null,
+        dof_quality: ?e.camera3d.BokehQuality = null,
         dof_amount: ?f32 = null,
         exposure: bool = false,
         exposure_off: bool = false,
@@ -1488,7 +1488,7 @@ const Game = struct {
         exposure_multiplier: ?f32 = null,
         exposure_speed: ?f32 = null,
         exposure_scale: ?f32 = null,
-        tonemap: ?r3d.environment.Tonemap = null,
+        tonemap: ?render3d.environment.Tonemap = null,
         tonemap_white: ?f32 = null,
         volumetric: bool = false,
         no_volfog_temporal: bool = false,
@@ -1675,12 +1675,12 @@ const Game = struct {
             scene_override = distance_check.scene_text;
         }
         if (f.lod or f.lod_check) {
-            r3d.lod.settings.enabled = true;
+            render3d.lod.settings.enabled = true;
             lod_demo = true;
         }
-        if (f.lod_bias) |v| r3d.lod.settings.bias = v;
-        if (f.lod_threshold) |v| r3d.lod.settings.threshold_px = v;
-        if (f.lod_shadow_scale) |v| r3d.lod.settings.shadow_scale = v;
+        if (f.lod_bias) |v| render3d.lod.settings.bias = v;
+        if (f.lod_threshold) |v| render3d.lod.settings.threshold_px = v;
+        if (f.lod_shadow_scale) |v| render3d.lod.settings.shadow_scale = v;
         if (f.lod_check) {
             needWindow(headless, "lod-check");
             lod_checker = .{};
@@ -1711,9 +1711,9 @@ const Game = struct {
             scene_override = occlusion_check.scene_text;
         }
         occlusion_wall = @intCast(f.occlusion_wall);
-        if (f.occlusion_culling) r3d.settings.occlusion_culling = true;
-        if (f.occlusion_width > 0) r3d.settings.occlusion_width = @intCast(f.occlusion_width);
-        if (f.occlusion_triangles > 0) r3d.settings.occlusion_triangles = @intCast(f.occlusion_triangles);
+        if (f.occlusion_culling) render3d.settings.occlusion_culling = true;
+        if (f.occlusion_width > 0) render3d.settings.occlusion_width = @intCast(f.occlusion_width);
+        if (f.occlusion_triangles > 0) render3d.settings.occlusion_triangles = @intCast(f.occlusion_triangles);
         if (f.distance_field > 0) distance_field = .{
             .n = @intCast(f.distance_field),
             .draw_end = f.draw_distance orelse 0,
@@ -1732,9 +1732,9 @@ const Game = struct {
             env_checker = .{};
             scene_override = env_check.scene_text;
         }
-        if (f.no_roughness_limiter) r3d.settings.roughness_limiter = false;
-        if (f.roughness_amount) |a| r3d.settings.roughness_limiter_amount = a;
-        if (f.roughness_limit) |l| r3d.settings.roughness_limiter_limit = l;
+        if (f.no_roughness_limiter) render3d.settings.roughness_limiter = false;
+        if (f.roughness_amount) |a| render3d.settings.roughness_limiter_amount = a;
+        if (f.roughness_limit) |l| render3d.settings.roughness_limiter_limit = l;
         if (f.roughness_check) {
             needWindow(headless, "roughness-check");
             roughness_checker = .{};
@@ -1834,8 +1834,8 @@ const Game = struct {
         opt_volfog_density = f.volfog_density;
         if (f.volfog_grid) |g| {
             var it = std.mem.splitScalar(u8, g, 'x');
-            const d = r3d.settings.volfog_grid;
-            r3d.settings.volfog_grid = .{
+            const d = render3d.settings.volfog_grid;
+            render3d.settings.volfog_grid = .{
                 .w = std.fmt.parseInt(u32, it.next() orelse "", 10) catch d.w,
                 .h = std.fmt.parseInt(u32, it.next() orelse "", 10) catch d.h,
                 .d = std.fmt.parseInt(u32, it.next() orelse "", 10) catch d.d,
@@ -1971,7 +1971,7 @@ const Game = struct {
         if (streaming_demo or streaming_checker != null) {
             scene_override = streaming_check.scene_text;
             const ref = streaming_checker != null and streaming_checker.?.ref;
-            if (!ref and !streaming_off) r3d.streaming.settings = streaming_check.settings(opt_streaming_budget orelse streaming_check.default_budget_mb);
+            if (!ref and !streaming_off) render3d.streaming.settings = streaming_check.settings(opt_streaming_budget orelse streaming_check.default_budget_mb);
         }
         if (f.scene) |p| {
             if (e.fileio.readFile(p)) |bytes| {
@@ -1980,10 +1980,10 @@ const Game = struct {
             } else std.debug.print("hero3d: cannot read {s}, using the built-in scene\n", .{p});
         }
         start_fp = f.view == .fp;
-        if (f.debug) |d| r3d.settings.debug = std.meta.stringToEnum(r3d.render.Debug, d) orelse .none;
-        if (f.no_shadows) r3d.settings.shadows = false;
-        if (f.no_point_shadows) r3d.settings.point_shadows = false;
-        if (f.texture_size != 0) r3d.assets.max_texture_size = f.texture_size;
+        if (f.debug) |d| render3d.settings.debug = std.meta.stringToEnum(render3d.render.Debug, d) orelse .none;
+        if (f.no_shadows) render3d.settings.shadows = false;
+        if (f.no_point_shadows) render3d.settings.point_shadows = false;
+        if (f.texture_size != 0) render3d.assets.max_texture_size = f.texture_size;
         if (f.autopilot) {
             ap = autopilot.Autopilot.init(f.seed);
             opt_ticks = f.ticks orelse 0;

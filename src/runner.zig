@@ -410,7 +410,7 @@ fn Runner(comptime G: type) type {
         }
 
         pub fn reload(r: *R, bytes: []const u8) void {
-            const copy = scene.loader_dupeZ(r.gpa, bytes) catch @panic("oom");
+            const copy = scene.dupeZ(r.gpa, bytes) catch @panic("oom");
             r.buildScene(copy) catch {
                 r.gpa.free(copy);
                 r.ctx.report("{s}", .{r.diag.message()});
@@ -440,14 +440,14 @@ fn Runner(comptime G: type) type {
                 return 2;
             }
             gfx.headless = true;
-            const zpath = scene.loader_dupeZ(r.gpa, path) catch return 1;
+            const zpath = scene.dupeZ(r.gpa, path) catch return 1;
             defer r.gpa.free(zpath);
             const raw = fileio.readFile(zpath) orelse {
                 std.debug.print("{s}: cannot read {s}\n", .{ who, path });
                 return 1;
             };
             defer fileio.alloc.free(raw);
-            const bytes = scene.loader_dupeZ(r.gpa, raw) catch return 1;
+            const bytes = scene.dupeZ(r.gpa, raw) catch return 1;
             defer r.gpa.free(bytes);
             const prefab = scene.fileKind(r.gpa, bytes) == .prefab;
             r.buildScene(if (prefab) null else bytes) catch |err| {

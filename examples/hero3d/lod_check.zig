@@ -20,8 +20,8 @@ const game = @import("game.zig");
 const taa_check = @import("taa_check.zig");
 
 const gfx = e.gfx;
-const r3d = e.r3d;
-const lod = r3d.lod;
+const render3d = e.render3d;
+const lod = render3d.lod;
 const Vec3 = e.math3d.Vec3;
 
 pub const scene_text: [:0]const u8 = @embedFile("checks/lod.scene");
@@ -98,10 +98,10 @@ pub const Check = struct {
         }
         const k = frames - self.t0;
         if (self.pending) |p| {
-            const st = r3d.render.stats;
+            const st = render3d.render.stats;
             const mr = prop(sim);
             self.samples[p.run][p.shot] = .{
-                .cam = r3d.render.frame.view.pos,
+                .cam = render3d.render.frame.view.pos,
                 .level = if (mr) |m| m.rt.lod else 0,
                 .shadow_level = if (mr) |m| m.rt.shadow_lod else 0,
                 .triangles = st.triangles,
@@ -155,8 +155,8 @@ pub const Check = struct {
         mr.visible = run.kind != .hidden;
         mr.rt.lod = lod.unknown;
         mr.rt.shadow_lod = lod.unknown;
-        prop_errors = r3d.assets.get(mr.rt.asset).model.lod_error;
-        r3d.assets.get(mr.rt.asset).finest_lod = if (run.kind == .hook) 0xfe else 0;
+        prop_errors = render3d.assets.get(mr.rt.asset).model.lod_error;
+        render3d.assets.get(mr.rt.asset).finest_lod = if (run.kind == .hook) 0xfe else 0;
         if (run.kind == .wobble) {
             // The first place the on run left level 0.
             for (self.samples[on_off]) |s| if (s.level > 0 and s.level != lod.unknown) {
@@ -306,9 +306,9 @@ pub const Check = struct {
     }
 };
 
-fn prop(sim: *game.Sim) ?*r3d.MeshRenderer {
+fn prop(sim: *game.Sim) ?*render3d.Mesh3D {
     const ent = game.byName(&sim.world, "lod prop") orelse return null;
-    return sim.world.get(r3d.MeshRenderer, ent);
+    return sim.world.get(render3d.Mesh3D, ent);
 }
 
 fn shotName(buf: *[64]u8, run: usize, shot: usize) [:0]const u8 {

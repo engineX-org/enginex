@@ -55,7 +55,7 @@ pub const Mesh2D = struct {
     pub const scene_hints = .{
         .art = .{ .asset = .texture },
         .normal_art = .{ .asset = .texture },
-        .light_mask = .{ .bits = lights2d.light_bits },
+        .light_layers = .{ .bits = lights2d.light_bits },
     };
     vertices: []const Vertex = &.{},
     /// Three indices into `vertices` per triangle.
@@ -69,8 +69,8 @@ pub const Mesh2D = struct {
     visible: bool = true,
     /// Lights touch it while the canvas is lit. Off, it is drawn flat in a lit canvas.
     lit: bool = true,
-    /// Bits 0 to 7 that a light's `cull_mask` is tested against; 0 is every light.
-    light_mask: u8 = 0,
+    /// Bits 0 to 7 that a light's `light_mask` is tested against; 0 is every light.
+    light_layers: u8 = 0,
 
     /// The world rectangle around the mesh for an entity at `g`, for the editor's outline and picking.
     pub fn bounds(self: Mesh2D, g: transform.GlobalTransform2D) Rect {
@@ -107,23 +107,23 @@ pub fn draw(w: *ecs.World, cv: *gfx.Canvas, normals: ?*gfx.Canvas, alpha: f32) v
             const was_z = cv.z;
             const was_mod = cv.modulate;
             const was_lit = cv.lit;
-            const was_mask = cv.light_mask;
+            const was_mask = cv.light_layers;
             cv.xf = was_xf.mul(gfx.Xform.make(t.pos, t.rot, t.scale));
             cv.z = mesh.z;
             cv.modulate = was_mod.mul(mesh.modulate);
             const tex: ?*const gfx.Texture = if (mesh.art.len > 0) gfx.texture(mesh.art) else null;
             if (normals != null and mesh.normal_art.len > 0 and tex != null) {
-                lights2d.drawMesh(cv, normals.?, .{ .diffuse = tex.?, .normal = gfx.texture(mesh.normal_art) }, mesh.wrap, mesh.vertices, mesh.indices, mesh.light_mask);
+                lights2d.drawMesh(cv, normals.?, .{ .diffuse = tex.?, .normal = gfx.texture(mesh.normal_art) }, mesh.wrap, mesh.vertices, mesh.indices, mesh.light_layers);
             } else {
                 cv.lit = was_lit and mesh.lit;
-                cv.light_mask = mesh.light_mask;
+                cv.light_layers = mesh.light_layers;
                 cv.mesh(tex, mesh.wrap, mesh.vertices, mesh.indices);
             }
             cv.xf = was_xf;
             cv.z = was_z;
             cv.modulate = was_mod;
             cv.lit = was_lit;
-            cv.light_mask = was_mask;
+            cv.light_layers = was_mask;
         }
     }
 }

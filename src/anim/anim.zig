@@ -87,7 +87,7 @@ pub const Track = timeline.Track;
 pub const Key = timeline.Key;
 pub const EventKey = timeline.EventKey;
 pub const Compiled = timeline.Compiled;
-pub const SpriteAnimator = sprite_anim.SpriteAnimator;
+pub const SpriteAnimator2D = sprite_anim.SpriteAnimator2D;
 pub const AnimGraph = graph.AnimGraph;
 pub const SpriteSheet = sprite_anim.SpriteSheet;
 
@@ -476,7 +476,7 @@ pub const Anim = struct {
         var fpath = path;
         if (path.len > 0 and path[0] == '#') {
             const dot = std.mem.indexOfScalar(u8, path, '.') orelse {
-                an.diag.print("anim: '{s}' needs a field after the entity, like #Lamp.PointLight.intensity", .{path});
+                an.diag.print("anim: '{s}' needs a field after the entity, like #Lamp.PointLight3D.intensity", .{path});
                 return error.UnknownField;
             };
             target_e = try an.find(target, path[0..dot]);
@@ -658,7 +658,7 @@ pub const Config = struct {
 };
 
 /// The components a scene file can hold; `scene.builtin_components` registers them for every game.
-pub const components = .{ Tween, DelayedCall, TimelinePlayer, AnimGraph, SpriteAnimator };
+pub const components = .{ Tween, DelayedCall, TimelinePlayer, AnimGraph, SpriteAnimator2D };
 
 /// Adds the `Anim` and `AnimEvents` resources and the step system. Call once, before the first update.
 pub fn install(w: *ecs.World, cfg: Config) void {

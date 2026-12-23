@@ -6,8 +6,8 @@
 //!     world.get(AnimGraph, hero).?.setFloat(speed, 3.2); // every tick, no strings
 //!     world.get(AnimGraph, hero).?.trigger(c.param("jump").?);
 //!
-//! The graph runs in the animation system of `r3d` on an entity that has an `AnimGraph`, an `Animator`
-//! (it holds the palette slot, and is otherwise unused) and a `MeshRenderer` with a skinned model.
+//! The graph runs in the animation system of `render3d` on an entity that has an `AnimGraph`, an `Animator3D`
+//! (it holds the palette slot, and is otherwise unused) and a `Mesh3D` with a skinned model.
 //!
 //! File format. A ZON data file read like a `.timeline` (`scene.Store(Graph)`). The editor saves it
 //! with `graph_text.write`, one node per line; the graphs under `examples/` are in that layout.

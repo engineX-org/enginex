@@ -1,5 +1,5 @@
 //! 3D physics on the ECS: Jolt bodies driven by components, collision layers, collision and trigger
-//! events, queries, and a character controller. It mirrors the 2D layer (`physics/physics.zig`) so
+//! events, queries, and a character controller. It mirrors the 2D layer (`physics2d/physics2d.zig`) so
 //! games feel the same on both.
 //!
 //!     const Layer = enum { world, player, crate, trigger };
@@ -62,14 +62,14 @@
 const std = @import("std");
 const ecs = @import("../ecs/ecs.zig");
 const tr = @import("../transform.zig");
-const camera3d = @import("../r3d/camera3d.zig");
+const camera3d = @import("../camera3d.zig");
 
 pub const pose = @import("pose.zig");
 const comps = @import("components.zig");
 pub const events = @import("events.zig");
 pub const systems = @import("systems.zig");
 const world_mod = @import("world.zig");
-const physics_layers = @import("../physics/layers.zig");
+const physics_layers = @import("../physics2d/layers.zig");
 
 pub const Vec3 = pose.Vec3;
 pub const Quat = pose.Quat;
@@ -83,8 +83,8 @@ pub const CharacterState3D = comps.CharacterState3D;
 pub const GroundState = comps.GroundState;
 pub const Collider3D = comps.Collider3D;
 pub const Shape = comps.Shape;
-pub const Capsule3 = comps.Capsule3;
-pub const Cylinder3 = comps.Cylinder3;
+pub const Capsule = comps.Capsule;
+pub const Cylinder = comps.Cylinder;
 pub const MeshId = comps.MeshId;
 
 /// The components a scene file can hold; `Collider3D` is made by the game's `Layers`, so it is the game's.
@@ -96,7 +96,7 @@ pub const max_layers = physics_layers.max_layers;
 pub const Physics3D = world_mod.Physics3D;
 pub const Hit = world_mod.Hit;
 pub const QueryOptions = world_mod.QueryOptions;
-pub const CollisionEvents3D = events.CollisionEvents3D;
+pub const CollisionEvents = events.CollisionEvents;
 pub const Event = events.Event;
 pub const EventKind = events.EventKind;
 
@@ -139,20 +139,20 @@ pub fn install(w: *ecs.World, cfg: anytype) void {
     if (@hasField(Cfg, "camera_layers")) pc.camera_mask = cfg.camera_layers;
     w.insertResource(Physics3D.placeholder());
     w.resource(Physics3D).?.init(w.pool, pc);
-    w.insertResource(CollisionEvents3D{});
+    w.insertResource(CollisionEvents{});
 
     const P = systems.Pipeline(Layer);
     tr.install3D(w);
     // The world transforms are brought up to date before the bodies read them, and again after the
     // step, so what draws and what follows (children, cameras) sees where the bodies ended up.
-    w.addSystem(.post_update, tr.propagate3DSystem);
+    w.addSystem(.post_update, tr.propagateSystem3D);
     w.addSystem(.post_update, P.syncBodies);
     w.addSystem(.post_update, systems.moveCharacters);
     w.addSystem(.post_update, systems.driveKinematics);
     w.addSystem(.post_update, systems.stepWorld);
     w.addSystem(.post_update, systems.writeBack);
     w.addSystem(.post_update, systems.collectEvents);
-    w.addSystem(.post_update, tr.propagate3DSystem);
+    w.addSystem(.post_update, tr.propagateSystem3D);
 }
 
 fn cameraCast(ctx: ?*anyopaque, from: Vec3, to: Vec3, radius: f32) ?f32 {

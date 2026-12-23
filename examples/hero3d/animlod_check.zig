@@ -6,13 +6,13 @@ const ecs = e.ecs;
 const anim = e.anim;
 const graph = anim.graph;
 const tr = e.transform;
-const r3d = e.r3d;
-const lodm = r3d.anim_lod;
+const render3d = e.render3d;
+const lodm = render3d.anim_lod;
 const Vec3 = e.math3d.Vec3;
 const Aabb = e.math3d.Aabb;
 const Quat = e.math3d.Quat;
 const StateHash = e.math.det.StateHash;
-const Rows = r3d.anim.Rows;
+const Rows = render3d.anim.Rows;
 
 const dt: f32 = 1.0 / 60.0;
 const asset = "anim/hero.animgraph";
@@ -53,7 +53,7 @@ fn spawnCrowd(sim: *Sim, l: Layout) !void {
     const c = try sim.world.resource(anim.Anim).?.loadGraph(asset);
     const speed = c.param("speed").?;
     const upper = c.param("upper").?;
-    const view = r3d.camera3d.current(&sim.world);
+    const view = e.camera3d.current(&sim.world);
     const fwd = view.rot.rotate(Vec3.forward);
     const right = view.rot.rotate(Vec3.right);
     for (0..l.n) |i| {
@@ -66,8 +66,8 @@ fn spawnCrowd(sim: *Sim, l: Layout) !void {
         const ent = sim.world.spawn(.{
             Crowd{ .idx = @intCast(i) },
             tr.Transform3D{ .pos = p },
-            r3d.MeshRenderer{ .mesh = "hero.glb", .cast_shadows = l.shadows },
-            r3d.Animator{},
+            render3d.Mesh3D{ .mesh = "hero.glb", .cast_shadows = l.shadows },
+            render3d.Animator3D{},
             graph.AnimGraph{ .asset = asset },
         });
         sim.world.get(graph.AnimGraph, ent).?.setFloat(speed, l.speeds[i % l.speeds.len]);
@@ -96,12 +96,12 @@ const Trace = struct {
 fn snapshot(gpa: std.mem.Allocator, sim: *Sim, t: *Trace) !void {
     var ph = std.hash.Wyhash.init(0);
     var lh: StateHash = .{};
-    var q = sim.world.query(.{ Crowd, r3d.Animator, graph.AnimGraph }).chunks();
+    var q = sim.world.query(.{ Crowd, render3d.Animator3D, graph.AnimGraph }).chunks();
     var rates: [4]u32 = .{ 0, 0, 0, 0 };
     var with_palette: u32 = 0;
     while (q.next()) |ch| {
-        for (ch.slice(r3d.Animator), ch.slice(graph.AnimGraph)) |*a, *g| {
-            if (r3d.anim.palettes.current(a)) |rows| {
+        for (ch.slice(render3d.Animator3D), ch.slice(graph.AnimGraph)) |*a, *g| {
+            if (render3d.anim.palettes.current(a)) |rows| {
                 ph.update(std.mem.sliceAsBytes(rows));
                 with_palette += 1;
             }
@@ -151,20 +151,20 @@ fn same(a: []const u64, b: []const u64) bool {
 }
 
 const Pop = struct {
-    last: [r3d.anim.max_joints][3]f32 = undefined,
+    last: [render3d.anim.max_joints][3]f32 = undefined,
     have: bool = false,
     worst: f32 = 0,
     steps: [pop_ticks + 2]f32 = @splat(0),
     n: usize = 0,
-    rest: [r3d.anim.max_joints][3]f32 = undefined,
+    rest: [render3d.anim.max_joints][3]f32 = undefined,
     nj: usize = 0,
 
     fn init(sim: *Sim, ent: ecs.Entity) Pop {
         var p: Pop = .{};
-        const mr = sim.world.get(r3d.MeshRenderer, ent).?;
-        const md = &r3d.assets.get(mr.rt.asset).model;
+        const mr = sim.world.get(render3d.Mesh3D, ent).?;
+        const md = &render3d.assets.get(mr.rt.asset).model;
         const sk = &md.skeleton.?;
-        var arena: r3d.anim.skeleton_pose.PoseArena = undefined;
+        var arena: render3d.anim.skeleton_pose.PoseArena = undefined;
         arena.reset();
         const rest = arena.pose(sk);
         p.nj = sk.joints;
@@ -176,9 +176,9 @@ const Pop = struct {
     }
 
     fn push(p: *Pop, sim: *Sim, ent: ecs.Entity) void {
-        const a = sim.world.get(r3d.Animator, ent).?;
-        const rows = r3d.anim.palettes.current(a) orelse return;
-        var now: [r3d.anim.max_joints][3]f32 = undefined;
+        const a = sim.world.get(render3d.Animator3D, ent).?;
+        const rows = render3d.anim.palettes.current(a) orelse return;
+        var now: [render3d.anim.max_joints][3]f32 = undefined;
         for (0..p.nj) |j| {
             const m = rows[j];
             const r = p.rest[j];
@@ -221,13 +221,13 @@ fn popSeries(gpa: std.mem.Allocator, st: lodm.Settings, budget_crowd: u32) !Pop 
     sim.tick(dt);
     const c = try sim.world.resource(anim.Anim).?.loadGraph(asset);
     const speed = c.param("speed").?;
-    const view = r3d.camera3d.current(&sim.world);
+    const view = e.camera3d.current(&sim.world);
     const fwd = view.rot.rotate(Vec3.forward);
     const ent = sim.world.spawn(.{
         Crowd{},
         tr.Transform3D{ .pos = view.pos.add(fwd.scale(4)) },
-        r3d.MeshRenderer{ .mesh = "hero.glb", .cast_shadows = false },
-        r3d.Animator{},
+        render3d.Mesh3D{ .mesh = "hero.glb", .cast_shadows = false },
+        render3d.Animator3D{},
         graph.AnimGraph{ .asset = asset },
     });
     if (budget_crowd > 0) try spawnCrowd(sim, .{ .n = budget_crowd, .near = 5, .far = 20 });
@@ -248,7 +248,7 @@ fn popSeries(gpa: std.mem.Allocator, st: lodm.Settings, budget_crowd: u32) !Pop 
 }
 
 fn frameAndTick(sim: *Sim) void {
-    r3d.render.beginFrame(&sim.world, r3d.camera3d.current(&sim.world), 1);
+    render3d.render.beginFrame(&sim.world, e.camera3d.current(&sim.world), 1);
     sim.tick(dt);
 }
 
@@ -257,28 +257,28 @@ const Hidden = struct { palettes: u32 = 0, evaluated_hidden_run: u32 = 0, hidden
 fn hiddenRun(gpa: std.mem.Allocator, features: bool, wall_at_start: bool) !struct { h: Hidden, pal: u64 } {
     lodm.defaults = if (features) only(.{ .skip_hidden = true }) else lodm.off;
     defer lodm.defaults = lodm.off;
-    r3d.settings.occlusion_culling = true;
-    defer r3d.settings.occlusion_culling = false;
+    render3d.settings.occlusion_culling = true;
+    defer render3d.settings.occlusion_culling = false;
     const sim = try newSim(gpa, 0);
     defer sim.destroy(gpa);
     sim.tick(dt);
     sim.tick(dt);
-    const view = r3d.camera3d.current(&sim.world);
+    const view = e.camera3d.current(&sim.world);
     const fwd = view.rot.rotate(Vec3.forward);
     const wall_pos = view.pos.add(fwd.scale(8));
     const wall = sim.world.spawn(.{
         tr.Transform3D{ .pos = if (wall_at_start) Vec3.v(wall_pos.x, 0, wall_pos.z) else Vec3.v(wall_pos.x + 500, 0, wall_pos.z), .scale = Vec3.v(60, 40, 1), .rot = view.rot },
-        r3d.MeshRenderer{ .mesh = "builtin:cube", .cast_shadows = false },
+        render3d.Mesh3D{ .mesh = "builtin:cube", .cast_shadows = false },
     });
     try spawnCrowd(sim, .{ .n = 30, .near = 20, .far = 26, .speeds = &.{ 1.6, 3.2 } });
     var out: Hidden = .{};
     for (0..40) |_| frameAndTick(sim);
     out.hidden = lodm.stats.hidden;
     out.evaluated_hidden_run = lodm.stats.evaluated;
-    out.occlusion_culled = r3d.render.stats.occlusion_culled;
+    out.occlusion_culled = render3d.render.stats.occlusion_culled;
     sim.world.get(tr.Transform3D, wall).?.pos = Vec3.v(wall_pos.x + 500, 0, wall_pos.z);
     sim.world.update(0);
-    r3d.render.beginFrame(&sim.world, r3d.camera3d.current(&sim.world), 1);
+    render3d.render.beginFrame(&sim.world, e.camera3d.current(&sim.world), 1);
     out.caught_up = lodm.stats.caught_up;
     const ps = palState(sim);
     out.palettes = ps.with_palette;
@@ -290,9 +290,9 @@ const PalState = struct { hash: u64, with_palette: u32 };
 fn palState(sim: *Sim) PalState {
     var ph = std.hash.Wyhash.init(0);
     var n: u32 = 0;
-    var q = sim.world.query(.{ Crowd, r3d.Animator }).chunks();
-    while (q.next()) |ch| for (ch.slice(r3d.Animator)) |*a| {
-        const rows = r3d.anim.palettes.current(a) orelse continue;
+    var q = sim.world.query(.{ Crowd, render3d.Animator3D }).chunks();
+    while (q.next()) |ch| for (ch.slice(render3d.Animator3D)) |*a| {
+        const rows = render3d.anim.palettes.current(a) orelse continue;
         ph.update(std.mem.sliceAsBytes(rows));
         n += 1;
     };
@@ -339,9 +339,9 @@ fn toggleOff(gpa: std.mem.Allocator, f: *Failure) !void {
             if (palState(sim).hash == r) equal += 1;
         }
         var left: u32 = 0;
-        var q = sim.world.query(.{r3d.Animator}).chunks();
-        while (q.next()) |ch| for (ch.slice(r3d.Animator)) |*a| {
-            if (a.lod.slot != r3d.anim.FramePalettes.none or a.lod.has) left += 1;
+        var q = sim.world.query(.{render3d.Animator3D}).chunks();
+        while (q.next()) |ch| for (ch.slice(render3d.Animator3D)) |*a| {
+            if (a.lod.slot != render3d.anim.FramePalettes.none or a.lod.has) left += 1;
         };
         failf(f, equal == ref.len, "{s} switched off at run time: {d} of {d} palettes equal the run that never had it", .{ name, equal, ref.len });
         failf(f, lodm.cacheRows() == 0 and left == 0 and !lodm.live(), "{s} switched off: {d} cache rows ({d} before) and {d} animators with state are left", .{ name, lodm.cacheRows(), rows_on, left });
@@ -391,7 +391,7 @@ fn churn(gpa: std.mem.Allocator, st: lodm.Settings, rows_base: *usize, rows_afte
     rows_base.* = lodm.cacheRows();
     try spawnCrowd(sim, .{ .n = 50, .near = 3, .far = 12 });
     var ents = try crowdEntities(gpa, sim);
-    for (ents.items) |en| sim.world.get(r3d.Animator, en).?.lod_pin = true;
+    for (ents.items) |en| sim.world.get(render3d.Animator3D, en).?.lod_pin = true;
     for (0..swap_ticks) |_| sim.tick(dt);
     rows_during.* = lodm.cacheRows();
     for (ents.items) |en| sim.world.destroy(en);
@@ -401,15 +401,15 @@ fn churn(gpa: std.mem.Allocator, st: lodm.Settings, rows_base: *usize, rows_afte
     try spawnCrowd(sim, .{ .n = 50, .near = 3, .far = 12 });
     ents = try crowdEntities(gpa, sim);
     defer ents.deinit(gpa);
-    for (ents.items) |en| sim.world.get(r3d.Animator, en).?.lod_pin = true;
+    for (ents.items) |en| sim.world.get(render3d.Animator3D, en).?.lod_pin = true;
     for (0..swap_ticks) |_| sim.tick(dt);
-    const view = r3d.camera3d.current(&sim.world);
+    const view = e.camera3d.current(&sim.world);
     const fwd = view.rot.rotate(Vec3.forward);
-    const plain = sim.world.spawn(.{ Crowd{}, tr.Transform3D{ .pos = Vec3.v(view.pos.x + fwd.x * 4, 0, view.pos.z + fwd.z * 4) }, r3d.MeshRenderer{ .mesh = "hero.glb", .cast_shadows = false }, r3d.Animator{ .lod_pin = true } });
+    const plain = sim.world.spawn(.{ Crowd{}, tr.Transform3D{ .pos = Vec3.v(view.pos.x + fwd.x * 4, 0, view.pos.z + fwd.z * 4) }, render3d.Mesh3D{ .mesh = "hero.glb", .cast_shadows = false }, render3d.Animator3D{ .lod_pin = true } });
     for (0..8) |_| sim.tick(dt);
-    const mr = sim.world.get(r3d.MeshRenderer, plain).?;
+    const mr = sim.world.get(render3d.Mesh3D, plain).?;
     mr.mesh = "wolf.glb";
-    mr.rt.asset = r3d.assets.invalid;
+    mr.rt.asset = render3d.assets.invalid;
     for (0..8) |_| sim.tick(dt);
     const first = ents.items[0];
     sim.world.get(graph.AnimGraph, first).?.asset = "";
@@ -440,12 +440,12 @@ fn shadowOnly(gpa: std.mem.Allocator, f: *Failure) !void {
         defer sim.destroy(gpa);
         sim.tick(dt);
         sim.tick(dt);
-        const view = r3d.camera3d.current(&sim.world);
+        const view = e.camera3d.current(&sim.world);
         const fwd = view.rot.rotate(Vec3.forward);
         _ = try sim.world.resource(anim.Anim).?.loadGraph(asset);
-        const ent = sim.world.spawn(.{ Crowd{}, tr.Transform3D{ .pos = Vec3.v(view.pos.x - fwd.x * 3, 0, view.pos.z - fwd.z * 3) }, r3d.MeshRenderer{ .mesh = "hero.glb", .cast_shadows = cast }, r3d.Animator{}, graph.AnimGraph{ .asset = asset } });
+        const ent = sim.world.spawn(.{ Crowd{}, tr.Transform3D{ .pos = Vec3.v(view.pos.x - fwd.x * 3, 0, view.pos.z - fwd.z * 3) }, render3d.Mesh3D{ .mesh = "hero.glb", .cast_shadows = cast }, render3d.Animator3D{}, graph.AnimGraph{ .asset = asset } });
         for (0..12) |_| frameAndTick(sim);
-        stale[k] = sim.world.get(r3d.Animator, ent).?.lod.stale;
+        stale[k] = sim.world.get(render3d.Animator3D, ent).?.lod.stale;
     }
     failf(f, stale[0] and !stale[1], "an entity behind the camera: skipped {any} without a shadow (wanted true), {any} with one (wanted false)", .{ stale[0], stale[1] });
 }
@@ -470,25 +470,25 @@ fn shareMore(gpa: std.mem.Allocator, f: *Failure) !void {
         defer sim.destroy(gpa);
         sim.tick(dt);
         sim.tick(dt);
-        const view = r3d.camera3d.current(&sim.world);
+        const view = e.camera3d.current(&sim.world);
         const fwd = view.rot.rotate(Vec3.forward);
         for (0..40) |i| {
             const p = view.pos.add(fwd.scale(5 + @as(f32, @floatFromInt(i % 8))));
-            _ = sim.world.spawn(.{ Crowd{}, tr.Transform3D{ .pos = Vec3.v(p.x, 0, p.z) }, r3d.MeshRenderer{ .mesh = "hero.glb", .cast_shadows = false }, r3d.Animator{ .clip = "Idle-loop" } });
+            _ = sim.world.spawn(.{ Crowd{}, tr.Transform3D{ .pos = Vec3.v(p.x, 0, p.z) }, render3d.Mesh3D{ .mesh = "hero.glb", .cast_shadows = false }, render3d.Animator3D{ .clip = "Idle-loop" } });
         }
         for (0..90) |t| {
             if (t == 10) {
-                var q = sim.world.query(.{ Crowd, *r3d.Animator }).chunks();
-                while (q.next()) |ch| for (ch.slice(r3d.Animator)) |*a| a.play("Run-loop", 1.0);
+                var q = sim.world.query(.{ Crowd, *render3d.Animator3D }).chunks();
+                while (q.next()) |ch| for (ch.slice(render3d.Animator3D)) |*a| a.play("Run-loop", 1.0);
             }
             sim.tick(dt);
             hashes[k][t] = palState(sim).hash;
             if (share and t == 20) shared_mid = lodm.stats.shared;
             if (share and t == 85) shared_after = lodm.stats.shared;
         }
-        r3d.render.beginFrame(&sim.world, view, 1);
-        skin_shared[k] = r3d.render.stats.skin_shared;
-        skin_meshes[k] = r3d.render.stats.skin_meshes;
+        render3d.render.beginFrame(&sim.world, view, 1);
+        skin_shared[k] = render3d.render.stats.skin_shared;
+        skin_meshes[k] = render3d.render.stats.skin_meshes;
     }
     failf(f, std.mem.eql(u64, &hashes[0], &hashes[1]), "shared plain animators in a crossfade differ from the unshared ones", .{});
     failf(f, shared_after >= 36, "{d} of 40 plain animators shared after the crossfade ended", .{shared_after});
@@ -503,22 +503,22 @@ fn twoViews(gpa: std.mem.Allocator, f: *Failure) !void {
     defer sim.destroy(gpa);
     sim.tick(dt);
     sim.tick(dt);
-    const view = r3d.camera3d.current(&sim.world);
+    const view = e.camera3d.current(&sim.world);
     const fwd = view.rot.rotate(Vec3.forward);
     var view2 = view;
     view2.rot = Quat.axisAngle(Vec3.up, std.math.pi).mul(view.rot);
     _ = try sim.world.resource(anim.Anim).?.loadGraph(asset);
-    const ent = sim.world.spawn(.{ Crowd{}, tr.Transform3D{ .pos = Vec3.v(view.pos.x - fwd.x * 6, 0, view.pos.z - fwd.z * 6) }, r3d.MeshRenderer{ .mesh = "hero.glb", .cast_shadows = false }, r3d.Animator{}, graph.AnimGraph{ .asset = asset } });
+    const ent = sim.world.spawn(.{ Crowd{}, tr.Transform3D{ .pos = Vec3.v(view.pos.x - fwd.x * 6, 0, view.pos.z - fwd.z * 6) }, render3d.Mesh3D{ .mesh = "hero.glb", .cast_shadows = false }, render3d.Animator3D{}, graph.AnimGraph{ .asset = asset } });
     var stale_ticks: u32 = 0;
     var caught: u32 = 0;
     for (0..30) |_| {
-        r3d.render.beginFrame(&sim.world, view, 1);
-        r3d.render.prepareView(1, view2);
+        render3d.render.beginFrame(&sim.world, view, 1);
+        render3d.render.prepareView(1, view2);
         caught += lodm.stats.caught_up;
-        r3d.render.prepareView(0, null);
+        render3d.render.prepareView(0, null);
         caught += lodm.stats.caught_up;
         sim.tick(dt);
-        if (sim.world.get(r3d.Animator, ent).?.lod.stale) stale_ticks += 1;
+        if (sim.world.get(render3d.Animator3D, ent).?.lod.stale) stale_ticks += 1;
     }
     failf(f, stale_ticks <= 1 and caught <= 1, "the entity that only the second view sees was skipped on {d} ticks and caught up {d} times in 30 frames; wanted at most 1 and 1", .{ stale_ticks, caught });
 }
@@ -532,11 +532,11 @@ fn boundsCheck(gpa: std.mem.Allocator, f: *Failure) !void {
     const speed = c.param("speed").?;
     const jump = c.param("jump").?;
     const upper = c.param("upper").?;
-    const ent = sim.world.spawn(.{ Crowd{}, tr.Transform3D{ .pos = Vec3.v(0, 0, 30) }, r3d.MeshRenderer{ .mesh = "hero.glb" }, r3d.Animator{}, graph.AnimGraph{ .asset = asset } });
-    const plain = sim.world.spawn(.{ Crowd{}, tr.Transform3D{ .pos = Vec3.v(3, 0, 30) }, r3d.MeshRenderer{ .mesh = "hero.glb" }, r3d.Animator{ .clip = "Idle-loop" } });
+    const ent = sim.world.spawn(.{ Crowd{}, tr.Transform3D{ .pos = Vec3.v(0, 0, 30) }, render3d.Mesh3D{ .mesh = "hero.glb" }, render3d.Animator3D{}, graph.AnimGraph{ .asset = asset } });
+    const plain = sim.world.spawn(.{ Crowd{}, tr.Transform3D{ .pos = Vec3.v(3, 0, 30) }, render3d.Mesh3D{ .mesh = "hero.glb" }, render3d.Animator3D{ .clip = "Idle-loop" } });
     sim.tick(dt);
-    const md = &r3d.assets.get(sim.world.get(r3d.MeshRenderer, ent).?.rt.asset).model;
-    const ab = r3d.anim_lod.animBox(md);
+    const md = &render3d.assets.get(sim.world.get(render3d.Mesh3D, ent).?.rt.asset).model;
+    const ab = render3d.anim_lod.animBox(md);
     const pad = md.bounds.extents().scale(0.3);
     const box = Aabb{ .min = md.bounds.min.sub(pad).min(ab.min), .max = md.bounds.max.add(pad).max(ab.max) };
     var worst_out: f32 = 0;
@@ -548,10 +548,10 @@ fn boundsCheck(gpa: std.mem.Allocator, f: *Failure) !void {
         g.setFloat(speed, sp);
         g.setFloat(upper, if (i % 160 > 60) 1 else 0.5);
         if (i % 130 == 100) g.trigger(jump);
-        if (i % 90 == 0) sim.world.get(r3d.Animator, plain).?.play(if ((i / 90) % 2 == 0) "Run-loop" else "Idle-loop", 0.4);
+        if (i % 90 == 0) sim.world.get(render3d.Animator3D, plain).?.play(if ((i / 90) % 2 == 0) "Run-loop" else "Idle-loop", 0.4);
         sim.tick(dt);
         for ([_]ecs.Entity{ ent, plain }) |en| {
-            const rows = r3d.anim.palettes.current(sim.world.get(r3d.Animator, en).?) orelse continue;
+            const rows = render3d.anim.palettes.current(sim.world.get(render3d.Animator3D, en).?) orelse continue;
             for (md.meshes) |*mesh| {
                 if (!mesh.skinned()) continue;
                 var v: usize = 0;
@@ -599,24 +599,24 @@ fn skinnedLod(gpa: std.mem.Allocator, f: *Failure) !void {
     defer sim.destroy(gpa);
     sim.tick(dt);
     sim.tick(dt);
-    const view = r3d.camera3d.current(&sim.world);
+    const view = e.camera3d.current(&sim.world);
     const fwd = view.rot.rotate(Vec3.forward);
     const ent = sim.world.spawn(.{
         Crowd{},
         tr.Transform3D{ .pos = view.pos.add(fwd.scale(3)) },
-        r3d.MeshRenderer{ .mesh = "hero.glb", .cast_shadows = false },
-        r3d.Animator{ .clip = "Idle-loop" },
+        render3d.Mesh3D{ .mesh = "hero.glb", .cast_shadows = false },
+        render3d.Animator3D{ .clip = "Idle-loop" },
     });
     sim.tick(dt);
-    const mr = sim.world.get(r3d.MeshRenderer, ent).?;
-    const md = &r3d.assets.get(mr.rt.asset).model;
+    const mr = sim.world.get(render3d.Mesh3D, ent).?;
+    const md = &render3d.assets.get(mr.rt.asset).model;
     failf(f, md.skin != null and md.lod_levels > 1, "the skinned hero has {d} levels of detail", .{md.lod_levels});
     var tris: [2]u64 = undefined;
     for ([_]f32{ 3, 150 }, 0..) |d, k| {
         sim.world.get(tr.Transform3D, ent).?.pos = Vec3.v(view.pos.x + fwd.x * d, 0, view.pos.z + fwd.z * d);
         sim.tick(dt);
-        for (0..3) |_| r3d.render.beginFrame(&sim.world, view, 1);
-        tris[k] = r3d.render.stats.triangles;
+        for (0..3) |_| render3d.render.beginFrame(&sim.world, view, 1);
+        tris[k] = render3d.render.stats.triangles;
     }
     std.debug.print("hero3d: animlod skinned lod: {d} levels, the hero's frame has {d} triangles at 3 m and {d} at 150 m\n", .{ md.lod_levels, tris[0], tris[1] });
     failf(f, tris[1] < tris[0], "the skinned hero draws {d} triangles at 150 m and {d} at 3 m", .{ tris[1], tris[0] });
@@ -626,8 +626,8 @@ fn runInner(gpa: std.mem.Allocator) !u8 {
     lodm.defaults = lodm.off;
     defer lodm.defaults = .{};
     var f: Failure = .{};
-    r3d.lod.settings.enabled = true;
-    defer r3d.lod.settings.enabled = false;
+    render3d.lod.settings.enabled = true;
+    defer render3d.lod.settings.enabled = false;
     try skinnedLod(gpa, &f);
     const n_crowd = 240;
     const lay: Layout = .{ .n = n_crowd };

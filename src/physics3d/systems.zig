@@ -124,7 +124,7 @@ pub fn Pipeline(comptime Layer: type) type {
                         b.rebuild = false;
                     }
                     if (b.rt.alive or b.rt.failed) continue;
-                    const at: Transform3D = if (w.has(tr.ChildOf, e)) (tr.computeWorld3(w, e) orelse Global.of(t)).local() else if (gs.len > 0) gs[i].local() else t;
+                    const at: Transform3D = if (w.has(tr.ChildOf, e)) (tr.computeWorld3D(w, e) orelse Global.of(t)).local() else if (gs.len > 0) gs[i].local() else t;
                     if (b.kind == .dynamic or b.kind == .character) {
                         if (pose.hasSimulatedAncestor(w, Body3D, e)) detach.append(gpa, e) catch @panic("physics3d: out of memory");
                     }
@@ -133,7 +133,7 @@ pub fn Pipeline(comptime Layer: type) type {
             }
             for (detach.items) |e| {
                 std.log.warn("physics3d: a {s} body cannot sit under another simulated body; entity {d} is now a root at its world transform", .{ @tagName(w.get(Body3D, e).?.kind), e.index });
-                if (tr.computeWorld3(w, e)) |g| w.get(Transform3D, e).?.* = g.local();
+                if (tr.computeWorld3D(w, e)) |g| w.get(Transform3D, e).?.* = g.local();
                 w.get(tr.ChildOf, e).?.parent = Entity.null_entity;
                 var cmd = w.commands();
                 cmd.remove(e, tr.ChildOf);
@@ -390,7 +390,7 @@ pub fn driveKinematics(w: *ecs.World) void {
             if (b.angular_velocity.x != 0 or b.angular_velocity.y != 0 or b.angular_velocity.z != 0) t.rot = integrate(t.rot, b.angular_velocity, dt);
             var wt = t.*;
             const parented = if (w.get(tr.ChildOf, e)) |co| !co.parent.isNull() else false;
-            if (parented) wt = (tr.computeWorld3(w, e) orelse Global.of(t.*)).local();
+            if (parented) wt = (tr.computeWorld3D(w, e) orelse Global.of(t.*)).local();
             const moved = movedFrom(wt, rt, parented);
             if (moved or rt.moving) {
                 var pos = v3(wt.pos);
@@ -490,7 +490,7 @@ pub fn collectEvents(w: *ecs.World) void {
     const z = prof.zone("physics3d.events");
     defer z.end();
     const p = resourceOf(w);
-    const out = w.resource(events.CollisionEvents3D) orelse @panic("physics3d: CollisionEvents3D is not installed");
+    const out = w.resource(events.CollisionEvents) orelse @panic("physics3d: CollisionEvents is not installed");
     const list = &out.list;
     list.clearRetainingCapacity();
 

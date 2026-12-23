@@ -1,5 +1,5 @@
 .{ .version = 1, .components = .{
     .Transform3D = .{ .scale = .{ 7, 2.4, 0.6 } },
-    .MeshRenderer = .{ .mesh = "builtin:cube" },
+    .Mesh3D = .{ .mesh = "builtin:cube" },
     .ModelCollider = .{ .mode = .box, .layer = .world },
 } }

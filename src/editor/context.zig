@@ -14,12 +14,12 @@
 //!     editorContextFree(g, state)
 //!
 //! Without `editorContextDraw` the editor draws what it can know about any game: for each entity with a
-//! `GlobalTransform2D`, the `sprite2d.Sprite` it has, and the outlines `editorShapesIn(g, world, e, out)`
+//! `GlobalTransform2D`, the `sprite2d.Sprite2D` it has, and the outlines `editorShapesIn(g, world, e, out)`
 //! gives, else a marker.
 //!
 //! A 3D context (its entities carry `Transform3D`) needs no hooks: the world is placed so the edited
 //! file sits where the instance did (`Placement`), and `attach3D` hands it to the 3D renderer
-//! (`r3d.render.setContext`), which draws its models dimmed and lets its lights light the view.
+//! (`render3d.render.setContext`), which draws its models dimmed and lets its lights light the view.
 const std = @import("std");
 const ecs = @import("../ecs/ecs.zig");
 const scene = @import("../scene/scene.zig");
@@ -27,7 +27,7 @@ const transform = @import("../transform.zig");
 const gfx = @import("../gfx.zig");
 const sprite2d = @import("../sprite2d.zig");
 const m = @import("../math.zig");
-const r3d_render = @import("../r3d/render.zig");
+const render3d_render = @import("../render3d/render.zig");
 const host_mod = @import("host.zig");
 
 /// What `Doc` builds a context from. `bytes` is only valid during the call.
@@ -80,7 +80,7 @@ pub const Context = struct {
         const refs = host.scene(host.ctx);
         c.prefabs = scene.Prefabs.init(gpa, refs.prefabs.reg, refs.prefabs.source);
         errdefer c.prefabs.deinit();
-        const z = try scene.loader_dupeZ(gpa, req.bytes);
+        const z = try scene.dupeZ(gpa, req.bytes);
         defer gpa.free(z);
         var diag: scene.Diag = .{};
         c.loaded = scene.loadBytes(&c.world, &c.prefabs, req.path, z, .{ .diag = &diag }) catch |err| {
@@ -95,7 +95,7 @@ pub const Context = struct {
         c.instances = place.count;
         c.is3d = place3(&c.world, place.in3);
         c.state = if (host.context_prepare) |f| f(host.ctx, &c.world, &c.loaded) else null;
-        transform.settle(&c.world);
+        transform.settle2D(&c.world);
         return c;
     }
 
@@ -135,7 +135,7 @@ pub const Context = struct {
 /// Hands the 3D context of the open tab to the renderer for the frame, or takes the last one away.
 /// Call it once a frame, with the document's context or null.
 pub fn attach3D(cx: ?*Context) void {
-    r3d_render.setContext(if (cx) |c| (if (c.is3d) &c.world else null) else null);
+    render3d_render.setContext(if (cx) |c| (if (c.is3d) &c.world else null) else null);
 }
 
 const ink = m.Color.rgba(0.85, 0.87, 0.95, 1);
@@ -148,7 +148,7 @@ fn drawFallback(c: *Context, host: host_mod.Host, cv: *gfx.Canvas) void {
         for (ch.entities(), ch.slice(transform.GlobalTransform2D)) |e, t| {
             var list: host_mod.ShapeList = .{};
             if (host.shapes_in) |f| f(host.ctx, &c.world, e, &list);
-            if (c.world.get(sprite2d.Sprite, e)) |sp| {
+            if (c.world.get(sprite2d.Sprite2D, e)) |sp| {
                 var plain = sp.*;
                 plain.lit = false;
                 sprite2d.drawIn(cv, null, t.local(), plain);
@@ -317,7 +317,7 @@ fn place3Of(world: *ecs.World, prefabs: *scene.Prefabs, root: ecs.Entity, file_r
     const reg = prefabs.reg;
     const entry = reg.indexOf(transform.Transform3D) orelse return null;
     if (reg.entries[entry].size != @sizeOf(transform.Transform3D)) return null;
-    const inst = transform.computeWorld3(world, root) orelse return null;
+    const inst = transform.computeWorld3D(world, root) orelse return null;
     var file: transform.Transform3D = .{};
     if (file_root.find(entry)) |bytes| {
         if (bytes.len < @sizeOf(transform.Transform3D)) return null;
@@ -351,7 +351,7 @@ fn place2Of(world: *ecs.World, prefabs: *scene.Prefabs, root: ecs.Entity, file_r
     const file_bytes = file_root.find(entry) orelse return .{};
     var file: transform.Transform2D = undefined;
     @memcpy(std.mem.asBytes(&file), file_bytes[0..@sizeOf(transform.Transform2D)]);
-    const at = transform.computeWorld(world, root) orelse return .{};
+    const at = transform.computeWorld2D(world, root) orelse return .{};
     const ident: transform.GlobalTransform2D = .{};
     const into = ident.relativeTo(at).under(transform.GlobalTransform2D.of(file));
     return .{ .offset = at.pos.sub(file.pos), .map = into };

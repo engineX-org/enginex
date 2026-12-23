@@ -152,7 +152,7 @@ fn sceneText(clip: []const u8, graph: []const u8, count: u32) ![:0]u8 {
         try out.writer.writeAll(" } },\n");
     }
     try out.writer.writeAll("} }\n");
-    return scene.loader_dupeZ(alloc, out.written());
+    return scene.dupeZ(alloc, out.written());
 }
 
 const Fx = struct {
@@ -312,7 +312,7 @@ test "skel2d: a saved scene resumes the animation bit for bit" {
     var out: std.Io.Writer.Allocating = .init(alloc);
     defer out.deinit();
     try scene.save(&f.world, &f.prefabs, &out.writer, .{});
-    const text = try scene.loader_dupeZ(alloc, out.written());
+    const text = try scene.dupeZ(alloc, out.written());
     defer alloc.free(text);
     try std.testing.expect(std.mem.indexOf(u8, text, ".Skeleton2D") != null);
 

@@ -5,12 +5,12 @@ const ecs = e.ecs;
 const scene = e.scene;
 const m = e.math;
 const Vec2 = m.Vec2;
-const Transform2D = e.physics.Transform2D;
-const Body2D = e.physics.Body2D;
-const Shape = e.physics.Shape;
+const Transform2D = e.physics2d.Transform2D;
+const Body2D = e.physics2d.Body2D;
+const Shape = e.physics2d.Shape;
 
 pub const Layer = enum { world };
-pub const L = e.physics.Layers(Layer);
+pub const L = e.physics2d.Layers(Layer);
 pub const Collider2D = L.Collider2D;
 
 const nav2d = e.nav2d;

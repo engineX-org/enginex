@@ -1,0 +1,145 @@
+//! Colliders from models. A prop's physics shape is its own geometry: `ModelCollider` names how
+//! (convex hull, triangle mesh or bounding box) and the system made by `install` loads the model, bakes
+//! the entity's scale into a physics mesh (`physics3d.addMesh`) and gives the entity a static `Body3D` and
+//! a `Collider3D`. Scene files carry the small `ModelCollider`, not a mesh id (ids exist only at run time).
+//!
+//!     const MC = render3d.collider.ModelCollider(Layer);       // register it in the scene registry
+//!     render3d.collider.install(&world, Layer);                // after physics3d.install
+//!     // a prop: Transform3D, Mesh3D{ .mesh = "props/boulder.glb" }, MC{ .mode = .hull, .layer = .world }
+//!
+//! `shapeFor` is the same thing as a function, for code that spawns bodies itself.
+const std = @import("std");
+const ecs = @import("../ecs/ecs.zig");
+const m3 = @import("../math3d.zig");
+const tr = @import("../transform.zig");
+const p3 = @import("../physics3d/physics3d.zig");
+const assets = @import("assets.zig");
+const comps = @import("components.zig");
+const model_mod = @import("model.zig");
+
+const Vec3 = m3.Vec3;
+const alloc = std.heap.c_allocator;
+
+pub const Mode = enum {
+    /// The convex hull of all vertices: cheap, fills hollows. Boulders, pillars, crates.
+    hull,
+    /// The triangles themselves, for static bodies: arches, trees with roots, anything you walk through.
+    mesh,
+    /// The axis-aligned box of the model (in the model's own axes).
+    box,
+};
+
+/// Asks for a collider made from a model. The entity needs `Transform3D`; the model is `source`, or the
+/// entity's `Mesh3D` when `source` is empty. The entity's scale is baked in.
+pub fn ModelCollider(comptime Layer: type) type {
+    return struct {
+        pub const scene_name = "ModelCollider";
+        pub const scene_hints = .{ .source = .{ .asset = .other, .ext = .{ ".glb", ".gltf" } } };
+        source: []const u8 = "",
+        mode: Mode = .hull,
+        layer: Layer,
+        is_trigger: bool = false,
+        friction: f32 = 0.6,
+    };
+}
+
+const Built = struct { done: bool = true };
+
+const Key = struct { source: []const u8, mode: Mode, sx: i32, sy: i32, sz: i32 };
+
+/// Meshes made so far, so ten boulders of one size share one physics mesh.
+pub const Cache = struct {
+    keys: std.ArrayList(Key) = .empty,
+    ids: std.ArrayList(p3.MeshId) = .empty,
+
+    pub fn deinit(c: *Cache) void {
+        for (c.keys.items) |k| alloc.free(k.source);
+        c.keys.deinit(alloc);
+        c.ids.deinit(alloc);
+    }
+};
+
+fn q(v: f32) i32 {
+    return @intFromFloat(@round(v * 1000));
+}
+
+/// The collider shape and offset for `source` at `scale`. Registers a physics mesh the first time.
+/// Null when the model cannot be loaded.
+pub fn shapeFor(w: *ecs.World, source: []const u8, mode: Mode, scale: Vec3) ?struct { shape: p3.Shape, offset: Vec3 } {
+    const h = assets.load(source) catch return null;
+    const md = &assets.get(h).model;
+    if (mode == .box) {
+        const b = md.bounds;
+        const c = b.center().mul(scale);
+        const e = b.extents().mul(scale);
+        return .{ .shape = .{ .box = .{ .x = @abs(e.x), .y = @abs(e.y), .z = @abs(e.z) } }, .offset = c };
+    }
+    if (w.resource(Cache) == null) w.insertResource(Cache{});
+    const cache = w.resource(Cache).?;
+    const key: Key = .{ .source = source, .mode = mode, .sx = q(scale.x), .sy = q(scale.y), .sz = q(scale.z) };
+    for (cache.keys.items, cache.ids.items) |k, id| {
+        if (k.mode == key.mode and k.sx == key.sx and k.sy == key.sy and k.sz == key.sz and std.mem.eql(u8, k.source, source))
+            return .{ .shape = if (mode == .hull) .{ .convex_hull = id } else .{ .mesh = id }, .offset = .{} };
+    }
+    var verts: std.ArrayList(Vec3) = .empty;
+    defer verts.deinit(alloc);
+    var idx: std.ArrayList(u32) = .empty;
+    defer idx.deinit(alloc);
+    for (md.instances) |inst| {
+        const mesh = md.meshes[inst.mesh];
+        const base: u32 = @intCast(verts.items.len);
+        for (mesh.vertices) |v| {
+            const p = inst.offset.transformPoint(Vec3.v(v.pos[0], v.pos[1], v.pos[2]));
+            verts.append(alloc, p.mul(scale)) catch return null;
+        }
+        // A negative scale flips the winding.
+        const neg: u32 = @as(u32, @intFromBool(scale.x < 0)) + @intFromBool(scale.y < 0) + @intFromBool(scale.z < 0);
+        const flip = neg % 2 == 1;
+        var i: usize = 0;
+        while (i + 2 < mesh.indices.len) : (i += 3) {
+            const a = base + mesh.indices[i];
+            const b = base + mesh.indices[i + 1];
+            const c = base + mesh.indices[i + 2];
+            idx.appendSlice(alloc, if (flip) &.{ a, c, b } else &.{ a, b, c }) catch return null;
+        }
+    }
+    const id = p3.addMesh(w, verts.items, idx.items);
+    cache.keys.append(alloc, .{ .source = alloc.dupe(u8, source) catch return null, .mode = mode, .sx = key.sx, .sy = key.sy, .sz = key.sz }) catch return null;
+    cache.ids.append(alloc, id) catch return null;
+    return .{ .shape = if (mode == .hull) .{ .convex_hull = id } else .{ .mesh = id }, .offset = .{} };
+}
+
+/// Registers the system that turns `ModelCollider(Layer)` into a static body and collider, in
+/// `.pre_update` (the physics step in `.post_update` then sees them). Install it after `render3d.install`.
+pub fn install(w: *ecs.World, comptime Layer: type) void {
+    const MC = ModelCollider(Layer);
+    const Collider = p3.Layers(Layer).Collider3D;
+    const S = struct {
+        fn resolve(world: *ecs.World) void {
+            var todo: std.ArrayList(ecs.Entity) = .empty;
+            defer todo.deinit(alloc);
+            var it = world.query(.{ MC, ecs.Without(Built) }).chunks();
+            while (it.next()) |ch| {
+                for (ch.entities()) |e| todo.append(alloc, e) catch return;
+            }
+            var cmd = world.commands();
+            for (todo.items) |e| {
+                const mc = world.get(MC, e).?.*;
+                const src = if (mc.source.len > 0) mc.source else if (world.get(comps.Mesh3D, e)) |mr| mr.mesh else "";
+                if (src.len == 0) continue;
+                // The global of a freshly loaded entity is still the default: use the local chain.
+                const scale = (tr.computeWorld3D(world, e) orelse continue).scale;
+                const made = shapeFor(world, src, mc.mode, scale) orelse {
+                    std.debug.print("render3d: no collider for '{s}'\n", .{src});
+                    cmd.remove(e, MC);
+                    continue;
+                };
+                const col: Collider = .{ .shape = made.shape, .offset = made.offset, .layer = mc.layer, .is_trigger = mc.is_trigger, .friction = mc.friction };
+                if (world.get(Collider, e)) |old| old.* = col else cmd.add(e, col);
+                cmd.add(e, Built{});
+                if (!world.has(p3.Body3D, e)) cmd.add(e, p3.Body3D{ .kind = .static });
+            }
+        }
+    };
+    w.addSystem(.pre_update, S.resolve);
+}

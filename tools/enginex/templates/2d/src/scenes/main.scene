@@ -23,7 +23,7 @@
             .name = "lamp",
             .components = .{
                 .Transform2D = .{ .pos = .{ 140, -90 } },
-                .PointLight2D = .{ .color = "ffe3b0", .energy = 1.8, .range = 640, .height = 110 },
+                .PointLight2D = .{ .color = "ffe3b0", .intensity = 1.8, .range = 640, .height = 110 },
             },
         },
     },

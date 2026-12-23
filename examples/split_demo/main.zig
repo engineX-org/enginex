@@ -43,7 +43,7 @@ fn draw(shot_path: ?[:0]const u8, ctx: *e.app.Ctx) void {
     const t: f32 = @floatFromInt(tick_n);
     // The left camera drifts over the grid, the right one sits further out and zoomed in.
     gfx.setOutputView(0, .{ .center = v2(200 + 120 * @sin(t * 0.02), 150), .zoom = 1 });
-    gfx.setOutputView(1, .{ .center = v2(600, 200), .zoom = 2, .layer_mask = 0b1011 });
+    gfx.setOutputView(1, .{ .center = v2(600, 200), .zoom = 2, .mask = 0b1011 });
     for (0..2) |o| {
         const out: u8 = @intCast(o);
         const lw = gfx.view_w * 0.5;

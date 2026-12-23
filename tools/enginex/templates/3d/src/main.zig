@@ -8,7 +8,7 @@ const e = @import("enginex");
 
 const m = e.math;
 const text = e.text;
-const r3d = e.r3d;
+const render3d = e.render3d;
 const Transform3D = e.transform.Transform3D;
 
 /// Components named in `components` can be written in scene files and edited.
@@ -31,8 +31,8 @@ pub const Game = struct {
 
     pub fn install(ctx: *e.app.Ctx) void {
         e.transform.install3D(ctx.world);
-        r3d.camera3d.install(ctx.world);
-        r3d.install(ctx.world);
+        e.camera3d.install(ctx.world);
+        render3d.install(ctx.world);
     }
 
     pub fn init(g: *Game, _: *e.app.Ctx) !void {
@@ -45,13 +45,13 @@ pub const Game = struct {
     }
 
     pub fn deinit(_: *Game) void {
-        r3d.render.shutdown();
+        render3d.render.shutdown();
     }
 
     pub fn sceneLoaded(_: *Game, ctx: *e.app.Ctx) void {
         if (ctx.mode != .headless) return;
         ctx.world.update(0);
-        r3d.camera3d.snap(ctx.world);
+        e.camera3d.snap(ctx.world);
     }
 
     pub fn tick(g: *Game, ctx: *e.app.Ctx, dt: f32) void {
@@ -111,8 +111,8 @@ test "the cube moves at its speed and the scene has a sun, a lamp and a camera" 
     const moved = ch.slice(Transform3D)[0].pos;
     try std.testing.expectApproxEqAbs(ch.slice(Mover)[0].speed, moved.x - start.x, 0.05);
     try std.testing.expectEqual(start.z, moved.z);
-    try std.testing.expectEqual(@as(usize, 1), w.query(.{r3d.DirectionalLight}).count());
-    try std.testing.expectEqual(@as(usize, 1), w.query(.{r3d.PointLight}).count());
-    try std.testing.expectEqual(@as(usize, 1), w.query(.{r3d.Camera3D}).count());
-    try std.testing.expectEqual(@as(usize, 1), w.query(.{r3d.Environment}).count());
+    try std.testing.expectEqual(@as(usize, 1), w.query(.{render3d.DirectionalLight3D}).count());
+    try std.testing.expectEqual(@as(usize, 1), w.query(.{render3d.PointLight3D}).count());
+    try std.testing.expectEqual(@as(usize, 1), w.query(.{e.camera3d.Camera3D}).count());
+    try std.testing.expectEqual(@as(usize, 1), w.query(.{render3d.Environment}).count());
 }

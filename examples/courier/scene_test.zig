@@ -10,7 +10,7 @@ const Enemy = @import("enemy.zig").Enemy;
 
 const alloc = std.testing.allocator;
 const text = @embedFile("scenes/chapter1.scene");
-const physics = e.physics;
+const physics2d = e.physics2d;
 const transform = e.transform;
 
 /// The entity the scene called `name` (the first one, in load order).
@@ -53,7 +53,7 @@ test "scene: Courier's chapter loads with the objects the old level tables had" 
     try std.testing.expectEqual(@as(usize, 10), count(&w, Enemy));
     try std.testing.expectEqual(@as(usize, 4), count(&w, comps.Npc));
     try std.testing.expectEqual(@as(usize, 8), count(&w, comps.Zone));
-    try std.testing.expectEqual(@as(usize, 3), w.get(e.camera.Confiner, byName(&w, "main camera").?).?.regions.len);
+    try std.testing.expectEqual(@as(usize, 3), w.get(e.camera2d.CameraConfiner2D, byName(&w, "main camera").?).?.regions.len);
     try std.testing.expectEqual(@as(usize, 5), count(&w, comps.SpawnPoint));
     // A solid starts from its prefab: the style and one-way flag come from the prefab file.
     const plank = byName(&w, "scaffold plank").?;
@@ -78,7 +78,7 @@ test "scene: Courier's chapter saves back to the same bytes" {
     try std.testing.expectEqualStrings(text, out.written());
 
     // And the saved text loads into a world that saves the same bytes again.
-    const again_text = try scene.loader_dupeZ(alloc, out.written());
+    const again_text = try scene.dupeZ(alloc, out.written());
     defer alloc.free(again_text);
     var w2 = try newWorld();
     defer w2.deinit();
@@ -149,7 +149,7 @@ fn orderWorld(shaken: bool, l: *?scene.LoadResult, prefabs: *scene.Prefabs) !ecs
         _ = w.spawn(.{ comps.Transform2D{}, Dummy{} });
     }
     l.* = try scene.loadBytes(&w, prefabs, types.scene_path, text, .{});
-    transform.settle(&w);
+    transform.settle2D(&w);
     for (1..4) |k| {
         const x: f32 = @floatFromInt(k * 100);
         const ent = w.spawn(.{ comps.Transform2D{ .pos = .{ .x = x, .y = 5 } }, comps.GlobalTransform2D{ .pos = .{ .x = x, .y = 5 } }, comps.PrevTransform2D{}, comps.Light{ .energy = 1 }, comps.Spawned{ .seq = @intCast(k) } });
@@ -217,7 +217,7 @@ test "draw order: lights are emitted in scene-id order, then spawn order, whatev
     for (out_a.items, out_b.items) |a, b| {
         try std.testing.expectEqual(a.pos.x, b.pos.x);
         try std.testing.expectEqual(a.pos.y, b.pos.y);
-        try std.testing.expectEqual(a.energy, b.energy);
+        try std.testing.expectEqual(a.intensity, b.intensity);
     }
     // Runtime lights come after every light of the scene, in the order they were spawned.
     const n = out_a.items.len;
@@ -299,7 +299,7 @@ test "scene: every style file of the game reads and saves back to the same bytes
 test "scene: the hero is a prefab with three child lights, and a teleport moves them all" {
     var w = try newWorld();
     defer w.deinit();
-    transform.install(&w);
+    transform.install2D(&w);
     var prefabs = scene.Prefabs.init(alloc, types.registry(), types.source());
     defer prefabs.deinit();
     var l = try scene.loadBytes(&w, &prefabs, types.scene_path, text, .{});
@@ -308,7 +308,7 @@ test "scene: the hero is a prefab with three child lights, and a teleport moves 
     const hero = byName(&w, "hero").?;
     try std.testing.expect(w.has(comps.Player, hero));
     try std.testing.expect(w.has(comps.Body2D, hero));
-    try std.testing.expectEqual(physics.BodyKind.character, w.get(comps.Body2D, hero).?.kind);
+    try std.testing.expectEqual(physics2d.BodyKind.character, w.get(comps.Body2D, hero).?.kind);
     try std.testing.expectEqual(@as(f32, 192), w.get(comps.Transform2D, hero).?.pos.x);
     var lights: usize = 0;
     var it = w.query(.{ comps.ChildOf, comps.Light }).chunks();
@@ -317,15 +317,15 @@ test "scene: the hero is a prefab with three child lights, and a teleport moves 
     };
     try std.testing.expectEqual(@as(usize, 3), lights);
     // The camera follows the hero by entity reference.
-    try std.testing.expect(w.get(e.camera.Follow, byName(&w, "main camera").?).?.target.eql(hero));
+    try std.testing.expect(w.get(e.camera2d.CameraFollow2D, byName(&w, "main camera").?).?.target.eql(hero));
 
     const halo = byName(&w, "halo").?;
     w.update(1.0 / 60.0);
     try std.testing.expectEqual(@as(f32, 192), w.get(comps.GlobalTransform2D, halo).?.pos.x);
     try std.testing.expectEqual(@as(f32, 480 - 44), w.get(comps.GlobalTransform2D, halo).?.pos.y);
     // Respawn: the same entity moves, its lights come with it and are not interpolated across the gap.
-    physics.teleport(&w, hero, e.math.v2(3000, 900));
-    transform.settle(&w);
+    physics2d.teleport(&w, hero, e.math.v2(3000, 900));
+    transform.settle2D(&w);
     try std.testing.expect(w.isAlive(hero) and w.isAlive(halo));
     try std.testing.expectEqual(@as(f32, 3000), w.get(comps.GlobalTransform2D, halo).?.pos.x);
     try std.testing.expectEqual(@as(f32, 900 - 44), w.get(comps.GlobalTransform2D, halo).?.pos.y);
@@ -347,7 +347,7 @@ test "scene: the background plates and fog bands are entities of backdrop.scene"
     try std.testing.expectEqual(@as(f32, 0.12), far.scroll.x);
     try std.testing.expectEqualStrings("art/bg/mine_far.png", far.art);
     // The baseline of a plate is the entity's world position.
-    try std.testing.expectEqual(@as(f32, 1632), transform.computeWorld(&w, byName(&w, "mine far").?).?.pos.y);
+    try std.testing.expectEqual(@as(f32, 1632), transform.computeWorld2D(&w, byName(&w, "mine far").?).?.pos.y);
 }
 
 test "scene: the inspector shows only the style fields that belong to the style's kind" {

@@ -25,7 +25,7 @@ const e = @import("enginex");
 const game = @import("game.zig");
 
 const gfx = e.gfx;
-const r3d = e.r3d;
+const render3d = e.render3d;
 const tr = e.transform;
 const m3 = e.math3d;
 const Vec3 = m3.Vec3;
@@ -182,7 +182,7 @@ pub const Check = struct {
     can_taa: bool = true,
 
     fn shot(self: *Check, comptime s: Shot) void {
-        self.vps[@backingInt(s)] = r3d.render.frame.vp_still;
+        self.vps[@backingInt(s)] = render3d.render.frame.vp_still;
         gfx.requestScreenshot(path(s));
     }
 
@@ -213,7 +213,7 @@ pub const Check = struct {
             T.fade_env => setSsil(sim, true),
             T.fade_stage_off => setPass("ssil", false),
             T.fade_stage => setPass("ssil", true),
-            T.fade_reset => r3d.render.resetHistory(),
+            T.fade_reset => render3d.render.resetHistory(),
             T.fade_ref => self.shot(.fade_ref),
             T.fade_half => setHalf(sim, true),
             T.fade_half_end => setHalf(sim, false),
@@ -270,7 +270,7 @@ pub const Check = struct {
             },
             T.h_settled => self.shot(.h_settled),
             T.h_settled + 1 => {
-                r3d.render.resetHistory();
+                render3d.render.resetHistory();
                 self.shot(.h_reset);
             },
             T.h_next + 1 => self.shot(.h_next),
@@ -556,7 +556,7 @@ const min_bleed: f32 = 8;
 /// The most a still picture may change from one frame to the next, in levels, without TAA.
 const max_still: f32 = 0.05;
 
-const ssil_fade_frames = r3d.render.ssil_fade_frames;
+const ssil_fade_frames = render3d.render.ssil_fade_frames;
 
 /// What one fade series measured, per frame: the bounce near the wall, the distance to the settled picture and to the
 /// picture without the light, and the largest 16 x 16 block change since the frame before.
@@ -624,12 +624,12 @@ fn floorRoi(img: gfx.Rgba) Roi {
 
 fn setHalf(sim: *game.Sim, on: bool) void {
     const ent = game.byName(&sim.world, "environment") orelse return;
-    if (sim.world.get(r3d.Environment, ent)) |env| env.ssil_half_resolution = on;
+    if (sim.world.get(render3d.Environment, ent)) |env| env.ssil_half_resolution = on;
 }
 
 fn setRadius(sim: *game.Sim, metres: f32) void {
     const ent = game.byName(&sim.world, "environment") orelse return;
-    if (sim.world.get(r3d.Environment, ent)) |env| env.ssil_radius = metres;
+    if (sim.world.get(render3d.Environment, ent)) |env| env.ssil_radius = metres;
 }
 
 fn setSsil(sim: *game.Sim, on: bool) void {
@@ -640,7 +640,7 @@ fn setSsil(sim: *game.Sim, on: bool) void {
 /// A sky of one colour (given in linear light, stored as sRGB), or the scene's own.
 fn setSky(sim: *game.Sim, colour: ?[3]f32) void {
     const ent = game.byName(&sim.world, "environment") orelse return;
-    const env = sim.world.get(r3d.Environment, ent) orelse return;
+    const env = sim.world.get(render3d.Environment, ent) orelse return;
     if (colour) |c| {
         const col = e.math.Color.fromLinear(c[0], c[1], c[2]);
         env.zenith = col;

@@ -1,5 +1,5 @@
 .{ .version = 1, .components = .{
     .Transform3D = .{},
-    .MeshRenderer = .{ .mesh = "props/boulder_moss.glb" },
+    .Mesh3D = .{ .mesh = "props/boulder_moss.glb" },
     .ModelCollider = .{ .layer = .world },
 } }

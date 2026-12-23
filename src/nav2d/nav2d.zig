@@ -7,7 +7,7 @@
 //!
 //!     var agent: nav2d.NavAgent2D = .{};
 //!     agent.setTargetEntity(hero);
-//!     _ = world.spawn(.{ Transform2D{}, agent, steering.Agent{ .radius = 9 } });
+//!     _ = world.spawn(.{ Transform2D{}, agent, steering.SteerAgent{ .radius = 9 } });
 //!     // after `world.update`, `agent.desired_velocity` is what steering (or `Body2D.velocity`) uses
 //!
 //! The mesh is a polygon mesh: every static `Body2D` collider (box, circle, capsule) is grown by the

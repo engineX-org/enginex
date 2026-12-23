@@ -122,7 +122,7 @@ pub const FullscreenStep = struct {
 
 pub const none_effect: u16 = 0xffff;
 
-/// A pass of the 3D renderer (`r3d`). The meshes, lights and views of the frame come from there.
+/// A pass of the 3D renderer (`render3d`). The meshes, lights and views of the frame come from there.
 pub const Scene3DStep = struct {
     stage: schema.Stage3D,
     color: ?AttachUse = null,
@@ -359,7 +359,7 @@ pub fn compile(
 
     // Layers, targets, pass names.
     if (graph.layers.len > max_layers) {
-        diag.print("{s}: layers: {d} layers, at most {d} (one bit each in View.layer_mask)\n", .{ file, graph.layers.len, max_layers });
+        diag.print("{s}: layers: {d} layers, at most {d} (one bit each in View.mask)\n", .{ file, graph.layers.len, max_layers });
         ok = false;
     }
     for (graph.layers, 0..) |l, i| {

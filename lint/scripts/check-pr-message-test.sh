@@ -44,27 +44,27 @@ expect() {
     fi
 }
 
-occ=src/r3d/occlusion.zig
+occ=src/render3d/occlusion.zig
 
 new_repo engine "$occ"
-expect pass "directory area with subarea" "r3d: occlusion: skip empty clusters"
+expect pass "directory area with subarea" "render3d: occlusion: skip empty clusters"
 expect pass "file stem as area" "occlusion: skip empty clusters"
 expect pass "top-level directory as area" "src: skip empty clusters"
 expect fail "area the PR does not touch" "ecs: skip empty clusters"
 expect fail "treewide with one top-level directory" "treewide: skip empty clusters"
 expect fail "no area" "skip empty clusters"
 expect fail "uppercase area" "R3d: skip empty clusters"
-expect fail "trailing period" "r3d: skip empty clusters."
-expect fail "title over 64 characters" "r3d: $(printf 'x%.0s' {1..60})"
-expect fail "missing Why" "r3d: skip" "${body/\#\# Why/## Reason}"
-expect fail "empty Docs" "r3d: skip" $'## Why\n\nx\n\n## Docs\n\n## Verification\n\ny\n'
-expect fail "missing Verification" "r3d: skip" $'## Why\n\nx\n\n## Docs\n\ny\n'
-expect pass "CRLF line endings" "r3d: skip" "${body//$'\n'/$'\r\n'}"
-expect fail "HTML comment left in" "r3d: skip" "$body"$'\n<!-- fill me -->\n'
-expect pass "Fixes and Closes trailers" "r3d: skip" "$body"$'\nFixes: 1234567890ab ("r3d: add occlusion culling")\nCloses: #12\n'
-expect fail "Fixes with a short sha" "r3d: skip" "$body"$'\nFixes: 12345\n'
-expect fail "Closes without an issue number" "r3d: skip" "$body"$'\nCloses: the bug\n'
-expect fail "AI co-author" "r3d: skip" "$body"$'\nCo-authored-by: Claude <noreply@anthropic.com>\n'
+expect fail "trailing period" "render3d: skip empty clusters."
+expect fail "title over 64 characters" "render3d: $(printf 'x%.0s' {1..60})"
+expect fail "missing Why" "render3d: skip" "${body/\#\# Why/## Reason}"
+expect fail "empty Docs" "render3d: skip" $'## Why\n\nx\n\n## Docs\n\n## Verification\n\ny\n'
+expect fail "missing Verification" "render3d: skip" $'## Why\n\nx\n\n## Docs\n\ny\n'
+expect pass "CRLF line endings" "render3d: skip" "${body//$'\n'/$'\r\n'}"
+expect fail "HTML comment left in" "render3d: skip" "$body"$'\n<!-- fill me -->\n'
+expect pass "Fixes and Closes trailers" "render3d: skip" "$body"$'\nFixes: 1234567890ab ("render3d: add occlusion culling")\nCloses: #12\n'
+expect fail "Fixes with a short sha" "render3d: skip" "$body"$'\nFixes: 12345\n'
+expect fail "Closes without an issue number" "render3d: skip" "$body"$'\nCloses: the bug\n'
+expect fail "AI co-author" "render3d: skip" "$body"$'\nCo-authored-by: Claude <noreply@anthropic.com>\n'
 
 new_repo aliases .github/workflows/ci.yml flake.lock .claude/settings.json build.zig.zon
 expect pass "ci matches .github/" "ci: cache zig"

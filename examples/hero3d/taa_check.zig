@@ -14,7 +14,7 @@ const game = @import("game.zig");
 const aa = @import("aa_check.zig");
 
 const gfx = e.gfx;
-const r3d = e.r3d;
+const render3d = e.render3d;
 const tr = e.transform;
 const m3 = e.math3d;
 const Vec3 = m3.Vec3;
@@ -51,7 +51,7 @@ pub const Check = struct {
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) {
             self.t0 = frames;
-            self.vp0 = r3d.render.frame.vp_still;
+            self.vp0 = render3d.render.frame.vp_still;
         }
         const k = frames - self.t0;
         if (k >= walk_at + 8 and k <= walk_at + 8 + walk) place(sim, rest.lerp(away, @as(f32, @floatFromInt(k - walk_at - 8)) / walk));
@@ -111,7 +111,7 @@ pub const Check = struct {
             }
         }
 
-        const vp = r3d.render.frame.vp_still;
+        const vp = render3d.render.frame.vp_still;
         if (!vp.approx(self.vp0, 1e-4)) {
             self.fail("the camera moved during the check", .{});
             return 1;

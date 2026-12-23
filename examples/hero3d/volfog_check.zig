@@ -21,7 +21,7 @@ const e = @import("enginex");
 const game = @import("game.zig");
 
 const gfx = e.gfx;
-const r3d = e.r3d;
+const render3d = e.render3d;
 const tr = e.transform;
 const m3 = e.math3d;
 const Vec3 = m3.Vec3;
@@ -152,7 +152,7 @@ pub const Check = struct {
                 setEnv(sim, true, false, thick);
             },
             t_hist + 200 => setEnv(sim, true, false, thin),
-            t_hist + 201 => r3d.render.resetHistory(),
+            t_hist + 201 => render3d.render.resetHistory(),
             t_hist + 202 => gfx.requestScreenshot(reset_png),
             t_hist + 210 => return self.evaluate(),
             else => {},
@@ -227,7 +227,7 @@ pub const Check = struct {
         if (l_free < 0.7 * r_free or l_free > 1.3 * r_free) self.fail("without the wall the two sides differ: {d:.1} and {d:.1}", .{ l_free, r_free });
 
         // A lamp in a fog volume.
-        const lamp_at = pixelOf(r3d.render.frame.vp_still, Vec3.v(0, 2, 0), on);
+        const lamp_at = pixelOf(render3d.render.frame.vp_still, Vec3.v(0, 2, 0), on);
         const near_lamp = luma(lamp_on, lamp_at);
         const dark_lamp = luma(lamp_off, lamp_at);
         std.debug.print("hero3d: volfog check: lamp in a fog volume: air around the lamp {d:.1} with it, {d:.1} without\n", .{ near_lamp, dark_lamp });
@@ -297,9 +297,9 @@ pub const Check = struct {
 
 const Roi = struct { x0: usize, x1: usize, y0: usize, y1: usize };
 
-fn envOf(sim: *game.Sim) ?*r3d.Environment {
+fn envOf(sim: *game.Sim) ?*render3d.Environment {
     const ent = game.byName(&sim.world, "environment") orelse return null;
-    return sim.world.get(r3d.Environment, ent);
+    return sim.world.get(render3d.Environment, ent);
 }
 
 /// `volumetric` and `analytic` switch the two kinds of fog, `density` is the volumetric one's.
@@ -331,13 +331,13 @@ fn place(sim: *game.Sim, name: []const u8, at: Vec3) void {
 
 fn enable(sim: *game.Sim, name: []const u8, on: bool) void {
     const ent = game.byName(&sim.world, name) orelse return;
-    if (sim.world.get(r3d.PointLight, ent)) |l| l.enabled = on;
-    if (sim.world.get(r3d.FogVolume, ent)) |v| v.enabled = on;
+    if (sim.world.get(render3d.PointLight3D, ent)) |l| l.enabled = on;
+    if (sim.world.get(render3d.FogVolume, ent)) |v| v.enabled = on;
 }
 
 fn sun(sim: *game.Sim, on: bool) void {
     const ent = game.byName(&sim.world, "sun") orelse return;
-    sim.world.get(r3d.DirectionalLight, ent).?.enabled = on;
+    sim.world.get(render3d.DirectionalLight3D, ent).?.enabled = on;
 }
 
 fn pixelOf(vp: m3.Mat4, at: Vec3, img: gfx.Rgba) [2]i32 {

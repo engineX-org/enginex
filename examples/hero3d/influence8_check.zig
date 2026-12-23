@@ -5,10 +5,10 @@ const game = @import("game.zig");
 const taa_check = @import("taa_check.zig");
 
 const gfx = e.gfx;
-const r3d = e.r3d;
+const render3d = e.render3d;
 const Vec3 = e.math3d.Vec3;
 const Mat4 = e.math3d.Mat4;
-const Rows = r3d.anim.Rows;
+const Rows = render3d.anim.Rows;
 
 pub const scene_text: [:0]const u8 = @embedFile("checks/influence8.scene");
 
@@ -52,12 +52,12 @@ pub const Check = struct {
         if (self.t0 == 0) self.t0 = frames;
         const k = frames - self.t0;
         const first = game.byName(&sim.world, names[0]) orelse return self.bail("the scene has no ribbon1");
-        const mr0 = sim.world.get(r3d.MeshRenderer, first).?;
-        if (mr0.rt.asset == r3d.assets.invalid) return if (k > 30) self.bail("the ribbon model did not load") else null;
+        const mr0 = sim.world.get(render3d.Mesh3D, first).?;
+        if (mr0.rt.asset == render3d.assets.invalid) return if (k > 30) self.bail("the ribbon model did not load") else null;
         placeCamera(sim);
         if (k == 0) {
             if (!self.setup(mr0)) return 1;
-            if (mutation == .four) r3d.render.skin_influence_cap = 4;
+            if (mutation == .four) render3d.render.skin_influence_cap = 4;
             taa_check.setPass("taa", false);
             taa_check.setPass("velocity_view", false);
             showRibbons(sim, false);
@@ -66,7 +66,7 @@ pub const Check = struct {
             4 => gfx.requestScreenshot(png.bg),
             8 => showRibbons(sim, true),
             12 => {
-                self.vp = r3d.render.frame.vp;
+                self.vp = render3d.render.frame.vp;
                 gfx.requestScreenshot(png.rest);
             },
             16 => for (names) |n| animOf(sim, n).playOnce("Spread", 0),
@@ -88,7 +88,7 @@ pub const Check = struct {
         const d = k - self.done_at;
         switch (d) {
             4 => {
-                self.vp = r3d.render.frame.vp;
+                self.vp = render3d.render.frame.vp;
                 self.palettes(sim, &self.pal, null);
                 gfx.requestScreenshot(png.spread);
             },
@@ -109,7 +109,7 @@ pub const Check = struct {
             else => {},
         }
         if (d == 48) {
-            self.vp = r3d.render.frame.vp;
+            self.vp = render3d.render.frame.vp;
             self.palettes(sim, &self.pal_move, &self.pal_prev);
             gfx.requestScreenshot(png.vel_move);
         }
@@ -131,8 +131,8 @@ pub const Check = struct {
         self.failed = true;
     }
 
-    fn setup(self: *Check, mr: *const r3d.MeshRenderer) bool {
-        const md = &r3d.assets.get(mr.rt.asset).model;
+    fn setup(self: *Check, mr: *const render3d.Mesh3D) bool {
+        const md = &render3d.assets.get(mr.rt.asset).model;
         const sk = if (md.skeleton) |*s| s else {
             self.fail("the model has no skeleton", .{});
             return false;
@@ -151,7 +151,7 @@ pub const Check = struct {
             return false;
         }
         self.rings = mesh.vertices.len / 2;
-        var arena: r3d.anim.skeleton_pose.PoseArena = undefined;
+        var arena: render3d.anim.skeleton_pose.PoseArena = undefined;
         arena.reset();
         sk.palette(arena.pose(sk), &self.rest_pal);
         return true;
@@ -159,13 +159,13 @@ pub const Check = struct {
 
     fn palettes(self: *Check, sim: *game.Sim, now: *[n_ent][joints]Rows, before: ?*[n_ent][joints]Rows) void {
         _ = self;
-        const mr = sim.world.get(r3d.MeshRenderer, game.byName(&sim.world, names[0]).?).?;
-        const md = &r3d.assets.get(mr.rt.asset).model;
+        const mr = sim.world.get(render3d.Mesh3D, game.byName(&sim.world, names[0]).?).?;
+        const md = &render3d.assets.get(mr.rt.asset).model;
         const sk = &md.skeleton.?;
         const clip = &md.clips[md.clipIndex("Spread").?];
         for (names, 0..) |n, i| {
             const an = animOf(sim, n);
-            var arena: r3d.anim.skeleton_pose.PoseArena = undefined;
+            var arena: render3d.anim.skeleton_pose.PoseArena = undefined;
             arena.reset();
             const pose = arena.pose(sk);
             clip.baked.sample(pose, if (an.finished()) clip.duration else an.cur.time);
@@ -181,11 +181,11 @@ pub const Check = struct {
 
     const Use = enum { all8, first4 };
 
-    fn vertex(mesh: *const r3d.model.Mesh, pal: *const [joints]Rows, v: usize, use: Use, x_off: f32) Vec3 {
+    fn vertex(mesh: *const render3d.model.Mesh, pal: *const [joints]Rows, v: usize, use: Use, x_off: f32) Vec3 {
         const p = mesh.vertices[v].pos;
         var acc = Vec3.zero;
         var sum: f32 = 0;
-        const sets = [2][]const r3d.model.SkinVertex{ mesh.skin_vertices, mesh.skin_vertices1 };
+        const sets = [2][]const render3d.model.SkinVertex{ mesh.skin_vertices, mesh.skin_vertices1 };
         for (sets, 0..) |set, si| {
             if (use == .first4 and si == 1) break;
             for (set[v].joints, set[v].weights) |j, wt| {
@@ -203,14 +203,14 @@ pub const Check = struct {
         return Vec3.v(acc.x / sum + x_off, acc.y / sum, acc.z / sum);
     }
 
-    fn ringCentre(self: *const Check, mesh: *const r3d.model.Mesh, pal: *const [joints]Rows, ring: usize, use: Use, i: usize) Vec3 {
+    fn ringCentre(self: *const Check, mesh: *const render3d.model.Mesh, pal: *const [joints]Rows, ring: usize, use: Use, i: usize) Vec3 {
         _ = self;
         const a = vertex(mesh, pal, 2 * ring, use, xs[i]);
         const b = vertex(mesh, pal, 2 * ring + 1, use, xs[i]);
         return a.add(b).scale(0.5);
     }
 
-    fn place(self: *const Check, mesh: *const r3d.model.Mesh, pal: *const [joints]Rows, i: usize, use: Use, img: gfx.Rgba, out: []Px) void {
+    fn place(self: *const Check, mesh: *const render3d.model.Mesh, pal: *const [joints]Rows, i: usize, use: Use, img: gfx.Rgba, out: []Px) void {
         for (0..self.rings) |r| out[r] = project(self.vp, img, self.ringCentre(mesh, pal, r, use, i));
     }
 
@@ -235,8 +235,8 @@ pub const Check = struct {
             return 1;
         };
         const bg = imgs[0];
-        const mr = sim.world.get(r3d.MeshRenderer, game.byName(&sim.world, names[0]).?).?;
-        const mesh = &r3d.assets.get(mr.rt.asset).model.meshes[0];
+        const mr = sim.world.get(render3d.Mesh3D, game.byName(&sim.world, names[0]).?).?;
+        const mesh = &render3d.assets.get(mr.rt.asset).model.meshes[0];
         var px8: [n_ent][max_rings]Px = undefined;
         var px4: [n_ent][max_rings]Px = undefined;
         var rest_px: [max_rings]Px = undefined;
@@ -347,16 +347,16 @@ pub const Check = struct {
 
 const max_rings = 64;
 
-fn animOf(sim: *game.Sim, name: []const u8) *r3d.Animator {
-    return sim.world.get(r3d.Animator, game.byName(&sim.world, name).?).?;
+fn animOf(sim: *game.Sim, name: []const u8) *render3d.Animator3D {
+    return sim.world.get(render3d.Animator3D, game.byName(&sim.world, name).?).?;
 }
 
 fn showRibbons(sim: *game.Sim, on: bool) void {
-    for (names) |n| sim.world.get(r3d.MeshRenderer, game.byName(&sim.world, n).?).?.visible = on;
+    for (names) |n| sim.world.get(render3d.Mesh3D, game.byName(&sim.world, n).?).?.visible = on;
 }
 
 fn setShadows(sim: *game.Sim, on: bool) void {
-    for (names) |n| sim.world.get(r3d.MeshRenderer, game.byName(&sim.world, n).?).?.cast_shadows = on;
+    for (names) |n| sim.world.get(render3d.Mesh3D, game.byName(&sim.world, n).?).?.cast_shadows = on;
 }
 
 fn placeCamera(sim: *game.Sim) void {

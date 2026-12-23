@@ -1,5 +1,5 @@
 .{ .version = 1, .components = .{
     .Transform3D = .{},
-    .MeshRenderer = .{ .mesh = "props/lantern_shrine.glb" },
+    .Mesh3D = .{ .mesh = "props/lantern_shrine.glb" },
     .ModelCollider = .{ .layer = .world },
 } }

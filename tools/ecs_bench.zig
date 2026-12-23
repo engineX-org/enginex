@@ -22,17 +22,17 @@ const Rotor = struct {
     }
 };
 
-const physics = e.physics;
+const physics2d = e.physics2d;
 const transform = e.transform;
 
 /// 100k entities in trees of three levels (1 root, 4 children, 16 grandchildren): the cost of
-/// `transform.propagate` for the first pass (depths are worked out), a steady tick, and a tick where
+/// `transform.propagate2D` for the first pass (depths are worked out), a steady tick, and a tick where
 /// every root moved. Printed in ms, and written to the report as zones.
 fn benchTransforms(alloc: std.mem.Allocator, comptime name: []const u8, threads: ?u32) !void {
     var world = try ecs.World.init(alloc, .{ .threads = threads });
     defer world.deinit();
     const w = &world;
-    transform.install(w);
+    transform.install2D(w);
     const T = transform.Transform2D;
     const trees = 4762;
     var roots: [trees]ecs.Entity = undefined;
@@ -49,18 +49,18 @@ fn benchTransforms(alloc: std.mem.Allocator, comptime name: []const u8, threads:
             }
         }
     }
-    transform.ensureGlobals(w);
+    transform.ensureGlobals2D(w);
     w.sync();
     const n = w.entityCount();
     const t0 = nowMs();
-    transform.propagate(w);
+    transform.propagate2D(w);
     const first = nowMs() - t0;
-    for (0..5) |_| transform.propagate(w);
+    for (0..5) |_| transform.propagate2D(w);
     const reps = 100;
     prof.frameBegin();
     const z = prof.zone(name);
     const t1 = nowMs();
-    for (0..reps) |_| transform.propagate(w);
+    for (0..reps) |_| transform.propagate2D(w);
     const steady = (nowMs() - t1) / reps;
     z.end();
     prof.frameEnd();
@@ -68,7 +68,7 @@ fn benchTransforms(alloc: std.mem.Allocator, comptime name: []const u8, threads:
     for (0..reps) |k| {
         const kf: f32 = @floatFromInt(k);
         for (roots) |r| w.get(T, r).?.pos.y = kf;
-        transform.propagate(w);
+        transform.propagate2D(w);
     }
     const moving = (nowMs() - t2) / reps;
     const gtop = w.get(transform.GlobalTransform2D, roots[trees - 1]).?;
@@ -171,7 +171,7 @@ fn warm(n: usize, comptime body: anytype, args: anytype) void {
 // ---------------------------------------------------------------------------------- physics
 
 const BenchLayer = enum { world, body };
-const BL = physics.Layers(BenchLayer);
+const BL = physics2d.Layers(BenchLayer);
 const BenchCollider = BL.Collider2D;
 const Walker = struct { dir: f32 };
 
@@ -182,7 +182,7 @@ fn benchMatrix() BL.Matrix {
 }
 
 /// Game-side logic of the character scenario: gravity, walking, turning at walls.
-fn walk(b: *physics.Body2D, cs: physics.CharacterState2D, wk: *Walker) void {
+fn walk(b: *physics2d.Body2D, cs: physics2d.CharacterState2D, wk: *Walker) void {
     if (cs.on_wall) wk.dir = -wk.dir;
     b.velocity.x = wk.dir * 90;
     b.velocity.y += 900 * dt;
@@ -200,23 +200,23 @@ fn benchPile(alloc: std.mem.Allocator, comptime name: []const u8, threads: ?u32)
     var world = try ecs.World.init(alloc, .{ .threads = threads });
     defer world.deinit();
     const w = &world;
-    physics.install(w, .{ .layers = benchMatrix() });
+    physics2d.install(w, .{ .layers = benchMatrix() });
     const cols = 100;
     const rows = 100;
     const pitch = 13.0;
-    _ = w.spawn(.{ physics.Transform2D{ .pos = .{ .x = 650, .y = 1700 } }, physics.Body2D{ .kind = .static }, BenchCollider{ .shape = .{ .box = .{ .x = 700, .y = 10 } }, .layer = .world } });
-    _ = w.spawn(.{ physics.Transform2D{ .pos = .{ .x = -10, .y = 900 } }, physics.Body2D{ .kind = .static }, BenchCollider{ .shape = .{ .box = .{ .x = 10, .y = 900 } }, .layer = .world } });
-    _ = w.spawn(.{ physics.Transform2D{ .pos = .{ .x = 1320, .y = 900 } }, physics.Body2D{ .kind = .static }, BenchCollider{ .shape = .{ .box = .{ .x = 10, .y = 900 } }, .layer = .world } });
+    _ = w.spawn(.{ physics2d.Transform2D{ .pos = .{ .x = 650, .y = 1700 } }, physics2d.Body2D{ .kind = .static }, BenchCollider{ .shape = .{ .box = .{ .x = 700, .y = 10 } }, .layer = .world } });
+    _ = w.spawn(.{ physics2d.Transform2D{ .pos = .{ .x = -10, .y = 900 } }, physics2d.Body2D{ .kind = .static }, BenchCollider{ .shape = .{ .box = .{ .x = 10, .y = 900 } }, .layer = .world } });
+    _ = w.spawn(.{ physics2d.Transform2D{ .pos = .{ .x = 1320, .y = 900 } }, physics2d.Body2D{ .kind = .static }, BenchCollider{ .shape = .{ .box = .{ .x = 10, .y = 900 } }, .layer = .world } });
     for (0..rows) |r| {
         for (0..cols) |c| {
             _ = w.spawn(.{
-                physics.Transform2D{ .pos = .{ .x = 6 + @as(f32, @floatFromInt(c)) * pitch + @as(f32, @floatFromInt((r * 7) % 5)), .y = 1550 - @as(f32, @floatFromInt(r)) * pitch } },
-                physics.Body2D{ .kind = .dynamic, .can_sleep = false },
+                physics2d.Transform2D{ .pos = .{ .x = 6 + @as(f32, @floatFromInt(c)) * pitch + @as(f32, @floatFromInt((r * 7) % 5)), .y = 1550 - @as(f32, @floatFromInt(r)) * pitch } },
+                physics2d.Body2D{ .kind = .dynamic, .can_sleep = false },
                 BenchCollider{ .shape = .{ .box = .{ .x = 5, .y = 5 } }, .layer = .body },
             });
         }
     }
-    const p = w.resource(physics.Physics2D).?;
+    const p = w.resource(physics2d.Physics2D).?;
     // Let the boxes fall and pile up. Bodies never sleep here, so the last ticks measure a settled
     // pile that is still fully simulated, the worst case.
     for (0..30) |_| w.update(dt);
@@ -231,24 +231,24 @@ fn benchCharacters(alloc: std.mem.Allocator, comptime name: []const u8, threads:
     var world = try ecs.World.init(alloc, .{ .threads = threads });
     defer world.deinit();
     const w = &world;
-    physics.install(w, .{ .layers = benchMatrix() });
+    physics2d.install(w, .{ .layers = benchMatrix() });
     w.addSystem(.update, struct {
-        fn run(q: ecs.Query(.{ *physics.Body2D, physics.CharacterState2D, *Walker })) void {
+        fn run(q: ecs.Query(.{ *physics2d.Body2D, physics2d.CharacterState2D, *Walker })) void {
             q.each(walk);
         }
     }.run);
     const width = 2000.0;
-    _ = w.spawn(.{ physics.Transform2D{ .pos = .{ .x = width / 2, .y = 110 } }, physics.Body2D{ .kind = .static }, BenchCollider{ .shape = .{ .box = .{ .x = width / 2 + 20, .y = 10 } }, .layer = .world } });
-    _ = w.spawn(.{ physics.Transform2D{ .pos = .{ .x = -10, .y = 0 } }, physics.Body2D{ .kind = .static }, BenchCollider{ .shape = .{ .box = .{ .x = 10, .y = 200 } }, .layer = .world } });
-    _ = w.spawn(.{ physics.Transform2D{ .pos = .{ .x = width + 10, .y = 0 } }, physics.Body2D{ .kind = .static }, BenchCollider{ .shape = .{ .box = .{ .x = 10, .y = 200 } }, .layer = .world } });
+    _ = w.spawn(.{ physics2d.Transform2D{ .pos = .{ .x = width / 2, .y = 110 } }, physics2d.Body2D{ .kind = .static }, BenchCollider{ .shape = .{ .box = .{ .x = width / 2 + 20, .y = 10 } }, .layer = .world } });
+    _ = w.spawn(.{ physics2d.Transform2D{ .pos = .{ .x = -10, .y = 0 } }, physics2d.Body2D{ .kind = .static }, BenchCollider{ .shape = .{ .box = .{ .x = 10, .y = 200 } }, .layer = .world } });
+    _ = w.spawn(.{ physics2d.Transform2D{ .pos = .{ .x = width + 10, .y = 0 } }, physics2d.Body2D{ .kind = .static }, BenchCollider{ .shape = .{ .box = .{ .x = 10, .y = 200 } }, .layer = .world } });
     for (0..20) |i| {
-        _ = w.spawn(.{ physics.Transform2D{ .pos = .{ .x = 50 + @as(f32, @floatFromInt(i)) * 95, .y = 90 } }, physics.Body2D{ .kind = .static }, BenchCollider{ .shape = .{ .box = .{ .x = 6, .y = 12 } }, .layer = .world } });
+        _ = w.spawn(.{ physics2d.Transform2D{ .pos = .{ .x = 50 + @as(f32, @floatFromInt(i)) * 95, .y = 90 } }, physics2d.Body2D{ .kind = .static }, BenchCollider{ .shape = .{ .box = .{ .x = 6, .y = 12 } }, .layer = .world } });
     }
     for (0..1000) |i| {
         _ = w.spawn(.{
-            physics.Transform2D{ .pos = .{ .x = 10 + @as(f32, @floatFromInt(i)) * 1.99, .y = 60 } },
-            physics.Body2D{ .kind = .character },
-            physics.CharacterState2D{},
+            physics2d.Transform2D{ .pos = .{ .x = 10 + @as(f32, @floatFromInt(i)) * 1.99, .y = 60 } },
+            physics2d.Body2D{ .kind = .character },
+            physics2d.CharacterState2D{},
             BenchCollider{ .shape = .{ .capsule = .{ .a = .{ .y = -8 }, .b = .{ .y = 8 }, .radius = 6 } }, .offset = .{ .y = -14 }, .layer = .body },
             Walker{ .dir = if (i % 2 == 0) 1 else -1 },
         });
@@ -259,10 +259,10 @@ fn benchCharacters(alloc: std.mem.Allocator, comptime name: []const u8, threads:
     for (0..measured) |_| frame(name, tickWorld, .{w});
     const avg = (nowMs() - t0) / measured;
     var floor_n: usize = 0;
-    var cq = w.query(.{physics.CharacterState2D});
+    var cq = w.query(.{physics2d.CharacterState2D});
     var it = cq.chunks();
     while (it.next()) |ch| {
-        for (ch.slice(physics.CharacterState2D)) |cs| floor_n += @intFromBool(cs.on_floor);
+        for (ch.slice(physics2d.CharacterState2D)) |cs| floor_n += @intFromBool(cs.on_floor);
     }
     if (floor_n < 900) {
         std.debug.print("ecs-bench: character check failed ({d} of 1000 on the floor)\n", .{floor_n});

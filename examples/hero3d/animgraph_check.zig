@@ -6,7 +6,7 @@ const ecs = e.ecs;
 const anim = e.anim;
 const graph = anim.graph;
 const tr = e.transform;
-const r3d = e.r3d;
+const render3d = e.render3d;
 const scene = e.scene;
 const p3 = e.physics3d;
 const Vec3 = e.math3d.Vec3;
@@ -17,7 +17,7 @@ const total_ticks = 450;
 const entity_name = "graph hero";
 const asset = "anim/hero.animgraph";
 
-const Rows = r3d.anim.Rows;
+const Rows = render3d.anim.Rows;
 
 const Script = struct {
     speed_at: [5]struct { tick: u32, value: f32 } = .{
@@ -48,7 +48,7 @@ const Run = struct {
     hashes: [total_ticks]u64 = undefined,
     swings: [8]u32 = undefined,
     swing_n: usize = 0,
-    palette: [r3d.anim.max_joints]Rows = undefined,
+    palette: [render3d.anim.max_joints]Rows = undefined,
     palette_n: usize = 0,
     path_at_jump: [3][16]u8 = undefined,
 
@@ -93,8 +93,8 @@ const Run = struct {
     }
 
     fn capture(r: *Run) void {
-        const a = r.sim.world.get(r3d.Animator, r.ent).?;
-        const rows = r3d.anim.palettes.current(a) orelse return;
+        const a = r.sim.world.get(render3d.Animator3D, r.ent).?;
+        const rows = render3d.anim.palettes.current(a) orelse return;
         r.palette_n = rows.len;
         @memcpy(r.palette[0..rows.len], rows);
     }
@@ -115,8 +115,8 @@ fn spawnHero(sim: *game.Sim) ecs.Entity {
         scene.SceneId{ .id = 9001 },
         scene.Name{ .str = entity_name },
         tr.Transform3D{ .pos = Vec3.v(0, 0, 30) },
-        r3d.MeshRenderer{ .mesh = "hero.glb" },
-        r3d.Animator{},
+        render3d.Mesh3D{ .mesh = "hero.glb" },
+        render3d.Animator3D{},
         graph.AnimGraph{ .asset = asset },
     });
 }
@@ -124,7 +124,7 @@ fn spawnHero(sim: *game.Sim) ecs.Entity {
 fn start(gpa: std.mem.Allocator, workers: ?u32, text: ?[:0]const u8, use_upper: bool) !*Run {
     const sim = try game.Sim.create(gpa, .{ .workers = workers, .scene_text = text });
     errdefer sim.destroy(gpa);
-    r3d.anim_lod.of(&sim.world).* = r3d.anim_lod.off;
+    render3d.anim_lod.of(&sim.world).* = render3d.anim_lod.off;
     const r = try gpa.create(Run);
     r.* = .{ .sim = sim, .ent = if (text == null) spawnHero(sim) else game.byName(&sim.world, entity_name) orelse return error.NoHero, .h = undefined, .use_upper = use_upper };
     const c = try sim.world.resource(anim.Anim).?.loadGraph(asset);
@@ -141,7 +141,7 @@ fn near(a: f32, b: f32) bool {
     return @abs(a - b) <= 1e-4;
 }
 
-fn jointIndex(md: *const r3d.model.Model, name: []const u8) ?usize {
+fn jointIndex(md: *const render3d.model.Model, name: []const u8) ?usize {
     const skin = md.skin orelse return null;
     for (skin.joints, 0..) |nd, j| if (std.mem.eql(u8, md.nodes[nd].name, name)) return j;
     return null;
@@ -179,7 +179,7 @@ fn runInner(gpa: std.mem.Allocator) !u8 {
     var jump_dur: f32 = 0;
     var attack_dur: f32 = 0;
     {
-        const mr = a.sim.world.get(r3d.MeshRenderer, a.ent).?;
+        const mr = a.sim.world.get(render3d.Mesh3D, a.ent).?;
         _ = mr;
     }
     var upper_weights: [2]f32 = .{ 0, 0 };
@@ -189,8 +189,8 @@ fn runInner(gpa: std.mem.Allocator) !u8 {
         const n = a.tick;
         const g = a.graphOf();
         if (n == 2) {
-            const mr = a.sim.world.get(r3d.MeshRenderer, a.ent).?;
-            const md = &r3d.assets.get(mr.rt.asset).model;
+            const mr = a.sim.world.get(render3d.Mesh3D, a.ent).?;
+            const md = &render3d.assets.get(mr.rt.asset).model;
             jump_dur = md.clips[md.clipIndex("Jump").?].duration;
             attack_dur = md.clips[md.clipIndex("Attack1").?].duration;
         }
@@ -256,8 +256,8 @@ fn runInner(gpa: std.mem.Allocator) !u8 {
     for (0..280) |_| b.step(script);
     b.capture();
     {
-        const mr = a.sim.world.get(r3d.MeshRenderer, a.ent).?;
-        const md = &r3d.assets.get(mr.rt.asset).model;
+        const mr = a.sim.world.get(render3d.Mesh3D, a.ent).?;
+        const md = &render3d.assets.get(mr.rt.asset).model;
         var masked_same: u32 = 0;
         for ([_][]const u8{ "Hips", "LegLUp", "LegRLo", "Root" }) |nm| {
             const j = jointIndex(md, nm) orelse return error.NoJoint;
@@ -289,7 +289,7 @@ fn runInner(gpa: std.mem.Allocator) !u8 {
     defer out.deinit();
     var diag: scene.Diag = .{};
     try scene.save(&first.sim.world, &first.sim.prefabs, &out.writer, .{ .diag = &diag });
-    const saved = try scene.loader_dupeZ(gpa, out.written());
+    const saved = try scene.dupeZ(gpa, out.written());
     defer gpa.free(saved);
     var resumed = try start(gpa, 0, saved, true);
     defer finish(gpa, resumed);

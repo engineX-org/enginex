@@ -25,7 +25,7 @@ const game = @import("game.zig");
 const taa = @import("taa_check.zig");
 
 const gfx = e.gfx;
-const r3d = e.r3d;
+const render3d = e.render3d;
 const tr = e.transform;
 const m3 = e.math3d;
 const Vec3 = m3.Vec3;
@@ -105,7 +105,7 @@ pub const Check = struct {
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) {
             self.t0 = frames + 1;
-            self.vp0 = r3d.render.frame.vp_still;
+            self.vp0 = render3d.render.frame.vp_still;
             return null;
         }
         const k = frames - self.t0;
@@ -175,17 +175,17 @@ pub const Check = struct {
         const ent = switch (kind) {
             .skinned => sim.world.spawn(.{
                 tr.Transform3D{ .pos = at },
-                r3d.MeshRenderer{ .mesh = "hero.glb", .cast_shadows = false },
-                r3d.Animator{ .clip = "Idle-loop" },
+                render3d.Mesh3D{ .mesh = "hero.glb", .cast_shadows = false },
+                render3d.Animator3D{ .clip = "Idle-loop" },
             }),
             .leaf => sim.world.spawn(.{
                 tr.Transform3D{ .pos = at },
-                r3d.MeshRenderer{ .mesh = "props/leaf_skinned.glb", .cast_shadows = false },
-                r3d.Animator{ .clip = "Sway-loop" },
+                render3d.Mesh3D{ .mesh = "props/leaf_skinned.glb", .cast_shadows = false },
+                render3d.Animator3D{ .clip = "Sway-loop" },
             }),
             .cube => sim.world.spawn(.{
                 tr.Transform3D{ .pos = at, .scale = Vec3.v(1.4, 1.4, 1.4) },
-                r3d.MeshRenderer{ .mesh = "builtin:cube", .cast_shadows = false },
+                render3d.Mesh3D{ .mesh = "builtin:cube", .cast_shadows = false },
             }),
         };
         if (had and ent.index != old_index) self.index_ok = false;
@@ -199,13 +199,13 @@ pub const Check = struct {
     }
 
     fn evaluate(self: *Check) u8 {
-        if (!r3d.render.frame.vp_still.approx(self.vp0, 1e-4)) {
+        if (!render3d.render.frame.vp_still.approx(self.vp0, 1e-4)) {
             self.fail("the camera moved during the check", .{});
             return 1;
         }
         const ref = gfx.readImageFile(ref_png) orelse return self.unreadable();
         defer ref.deinit();
-        const vp = r3d.render.frame.vp_still;
+        const vp = render3d.render.frame.vp_still;
 
         const a = taa.pixelOf(vp, start.add(Vec3.v(-1.8, 1.8, 0)), ref);
         const b = taa.pixelOf(vp, home.add(Vec3.v(1.8, -1.8, 0)), ref);
@@ -383,7 +383,7 @@ fn swayTicks(sim: *game.Sim, k: u32, dt: f32) void {
     const one = k + 3 >= sway_k1 and k <= sway_k1 + 1;
     if (!one and !two) return;
     const ent = game.byName(&sim.world, "leaf skinned") orelse return;
-    const an = sim.world.get(r3d.Animator, ent) orelse return;
+    const an = sim.world.get(render3d.Animator3D, ent) orelse return;
     const n: f32 = if (two) 2 else 1;
     const ks: f32 = @floatFromInt(if (two) sway_k2 else sway_k1);
     const after = sway_time + (@as(f32, @floatFromInt(k)) - ks) * n * dt;

@@ -69,7 +69,7 @@ pub fn run(gpa: Allocator, reg: *const scene.Registry) !Report {
     defer stub.world.deinit();
     stub.prefabs = scene.Prefabs.init(gpa, reg, stub.source.source());
     defer stub.prefabs.deinit();
-    const empty = try scene.loader_dupeZ(gpa, doc_mod.Doc.empty_scene);
+    const empty = try scene.dupeZ(gpa, doc_mod.Doc.empty_scene);
     defer gpa.free(empty);
     stub.loaded = try scene.loadBytes(&stub.world, &stub.prefabs, "scenes/probe.scene", empty, .{});
     defer stub.loaded.deinit();

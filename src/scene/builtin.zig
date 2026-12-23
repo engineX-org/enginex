@@ -10,8 +10,8 @@ const reflect = @import("reflect.zig");
 const registry = @import("registry.zig");
 
 const transform = @import("../transform.zig");
-const camera = @import("../camera/camera.zig");
-const physics = @import("../physics/physics.zig");
+const camera2d = @import("../camera2d/camera2d.zig");
+const physics2d = @import("../physics2d/physics2d.zig");
 const sprite2d = @import("../sprite2d.zig");
 const lights2d = @import("../lights2d.zig");
 const mesh2d = @import("../mesh2d.zig");
@@ -20,23 +20,24 @@ const skel2d = @import("../skel2d.zig");
 const anim = @import("../anim/anim.zig");
 const nav2d = @import("../nav2d/nav2d.zig");
 const steering = @import("../steering/steering.zig");
-const r3d = if (profile.has3d) @import("../r3d/r3d.zig") else struct {};
+const render3d = if (profile.has3d) @import("../render3d/render3d.zig") else struct {};
 const physics3d = if (profile.has3d) @import("../physics3d/physics3d.zig") else struct {};
-const nav = if (profile.has3d) @import("../nav/nav.zig") else struct {};
+const nav3d = if (profile.has3d) @import("../nav3d/nav3d.zig") else struct {};
 
 /// The built-in components of this build, in the order scene files write them: the 3D ones first.
 pub const builtin_components = if (profile.has3d) three_d ++ shared else shared;
 
-const shared = transform.components ++ camera.components ++ physics.components ++ sprite2d.components ++
+const shared = transform.components ++ camera2d.components ++ physics2d.components ++ sprite2d.components ++
     lights2d.components ++ mesh2d.components ++ particles2d.components ++ skel2d.components ++
     anim.components ++ nav2d.components ++ steering.components;
 
-const three_d = if (profile.has3d) r3d.components ++ physics3d.components ++ nav.components else .{};
+const three_d = if (profile.has3d) render3d.components ++ physics3d.components ++ nav3d.components else .{};
 
 const Group = struct { module: []const u8, names: []const []const u8 };
 
 fn namesOf(comptime types: anytype) []const []const u8 {
     comptime {
+        @setEvalBranchQuota(10_000);
         var out: [types.len][]const u8 = undefined;
         for (types, 0..) |T, i| out[i] = registry.nameOf(T);
         const fin = out;
@@ -46,8 +47,8 @@ fn namesOf(comptime types: anytype) []const []const u8 {
 
 const shared_groups = [_]Group{
     .{ .module = "transform", .names = namesOf(transform.components) },
-    .{ .module = "camera", .names = namesOf(camera.components) },
-    .{ .module = "physics", .names = namesOf(physics.components) },
+    .{ .module = "camera2d", .names = namesOf(camera2d.components) },
+    .{ .module = "physics2d", .names = namesOf(physics2d.components) },
     .{ .module = "sprite2d", .names = namesOf(sprite2d.components) },
     .{ .module = "lights2d", .names = namesOf(lights2d.components) },
     .{ .module = "mesh2d", .names = namesOf(mesh2d.components) },
@@ -59,14 +60,14 @@ const shared_groups = [_]Group{
 };
 
 const three_d_groups = [_]Group{
-    .{ .module = "r3d", .names = &.{
-        "Transform3D", "MeshRenderer",     "Animator",       "MorphWeights",     "JointAttachment",
-        "IkRig",       "DirectionalLight", "PointLight",     "SpotLight",        "Environment",
-        "FogVolume",   "Decal",            "GpuParticles3D", "ParticleCollider", "Trail3D",
-        "Camera3D",    "ThirdPersonOrbit", "FirstPerson",
+    .{ .module = "render3d", .names = &.{
+        "Transform3D", "Mesh3D",             "Animator3D",     "MorphWeights",     "JointAttachment",
+        "IkRig",       "DirectionalLight3D", "PointLight3D",   "SpotLight3D",      "Environment",
+        "FogVolume",   "Decal",              "GpuParticles3D", "ParticleCollider", "Trail3D",
+        "Camera3D",    "ThirdPersonOrbit",   "FirstPerson",
     } },
     .{ .module = "physics3d", .names = &.{ "Body3D", "CharacterState3D" } },
-    .{ .module = "nav", .names = &.{ "NavMesh", "NavAgent" } },
+    .{ .module = "nav3d", .names = &.{ "NavMesh3D", "NavAgent3D" } },
 };
 
 /// The built-ins and the game's own components, for `scene.Registry.init`. A built-in in `own` is a compile error.

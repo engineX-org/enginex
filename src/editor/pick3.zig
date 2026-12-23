@@ -2,7 +2,7 @@
 //! model. Everything returns the distance along the ray, or null for a miss. No ImGui.
 const std = @import("std");
 const m3 = @import("../math3d.zig");
-const assets = @import("../r3d/assets.zig");
+const assets = @import("../render3d/assets.zig");
 
 const Vec3 = m3.Vec3;
 const Mat4 = m3.Mat4;

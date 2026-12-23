@@ -698,7 +698,7 @@ test "physics3d: cameraProbe stops a camera in front of a wall" {
 // ---------------------------------------------------------------------------------- hierarchy
 
 const tr = @import("../transform.zig");
-const camera3d = @import("../r3d/camera3d.zig");
+const camera3d = @import("../camera3d.zig");
 
 fn global(w: *World, e: Entity) tr.GlobalTransform3D {
     return w.get(tr.GlobalTransform3D, e).?.*;
@@ -918,7 +918,7 @@ test "physics3d: bodies, colliders and character settings load from scene files 
     defer w2.deinit();
     var p2 = scene.Prefabs.init(alloc, registry(), scene.Source.none);
     defer p2.deinit();
-    const savedz = try scene.loader_dupeZ(alloc, saved);
+    const savedz = try scene.dupeZ(alloc, saved);
     defer alloc.free(savedz);
     var l2 = try scene.loadBytes(&w2, &p2, "p3b.zon", savedz, .{});
     defer l2.deinit();

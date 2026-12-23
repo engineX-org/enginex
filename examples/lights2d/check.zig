@@ -3,7 +3,7 @@
 //! lights give. The floor is gray 0.5 with an ambient light of 0.2, so a pixel shows
 //! `gray * (0.2 + sum of lights)`, in 1/255 steps.
 //!
-//! - falloff: the pixel at a distance d of a point light shows `gray * (0.2 + (1 - d / range) * energy)`.
+//! - falloff: the pixel at a distance d of a point light shows `gray * (0.2 + (1 - d / range) * intensity)`.
 //! - shadow: behind a wall the pixel shows the ambient light only, and the edge of a hard shadow is
 //!   sharp (3 px or less from lit to dark).
 //! - soft shadows: along a line behind the wall the shadow goes from lit to dark over a width that is
@@ -11,7 +11,7 @@
 //!   whose widths differ by the ratio of the sizes.
 //! - directional: the same for the angular size of a directional light, `1.6 * tan(size) * distance`.
 //! - normal map: a dome lit from the right is brighter on its right half, by `max(N.L, 0)`.
-//! - light masks: a sprite with mask 1 is lit by the light with cull mask 1 only, one with mask 2 by the other,
+//! - light masks: a sprite with light layers 1 is lit by the light with light mask 1 only, one with light layers 2 by the other,
 //!   a sprite with mask 0 by both.
 //! - series: with a light and an occluder moving, no 16 x 16 block of the picture changes by more than a
 //!   bound from one frame to the next.

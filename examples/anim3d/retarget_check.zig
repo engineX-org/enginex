@@ -9,7 +9,7 @@ const e = @import("enginex");
 const game_mod = @import("game.zig");
 
 const gfx = e.gfx;
-const r3d = e.r3d;
+const render3d = e.render3d;
 const Vec3 = e.math3d.Vec3;
 const Mat4 = e.math3d.Mat4;
 const Role = e.anim.humanoid.Role;
@@ -62,9 +62,9 @@ pub const Check = struct {
             if (!self.setup(g)) return 1;
             self.ready = true;
         }
-        const mr_a = g.world.get(r3d.MeshRenderer, self.a).?;
-        const mr_b = g.world.get(r3d.MeshRenderer, g.human).?;
-        if (mr_a.rt.asset == r3d.assets.invalid or mr_b.rt.asset == r3d.assets.invalid) return if (k > 90) self.bail("a model did not load") else null;
+        const mr_a = g.world.get(render3d.Mesh3D, self.a).?;
+        const mr_b = g.world.get(render3d.Mesh3D, g.human).?;
+        if (mr_a.rt.asset == render3d.assets.invalid or mr_b.rt.asset == render3d.assets.invalid) return if (k > 90) self.bail("a model did not load") else null;
         if (k == bg_at) gfx.requestScreenshot(png_bg);
         if (k == place_at) self.place(g);
         for (phases, 0..) |p, i| {
@@ -94,16 +94,16 @@ pub const Check = struct {
         const xf = w.get(e.transform.Transform3D, g.human).?;
         xf.pos = .{ .x = far_x };
         xf.rot = e.math3d.Quat.identity;
-        const an = w.get(r3d.Animator, g.human).?;
+        const an = w.get(render3d.Animator3D, g.human).?;
         if (mutation == .none) an.libraries = &library;
         an.playLoop(if (mutation == .none) clip else game_mod.human_idle_clip, 0);
         self.a = w.spawn(.{
             e.transform.Transform3D{ .pos = .{ .x = -far_x } },
             e.transform.PrevTransform3D{},
-            r3d.MeshRenderer{ .mesh = "character.glb", .cast_shadows = false },
-            r3d.Animator{ .clip = clip, .libraries = &library },
+            render3d.Mesh3D{ .mesh = "character.glb", .cast_shadows = false },
+            render3d.Animator3D{ .clip = clip, .libraries = &library },
         });
-        w.get(r3d.MeshRenderer, g.human).?.cast_shadows = false;
+        w.get(render3d.Mesh3D, g.human).?.cast_shadows = false;
         const pivot = w.spawn(.{ e.transform.Transform3D{}, e.transform.PrevTransform3D{} });
         const orbit = g.orbit();
         orbit.target = pivot;
@@ -119,27 +119,27 @@ pub const Check = struct {
         const w = g.world;
         w.get(e.transform.Transform3D, self.a).?.pos = .{ .x = x_a };
         w.get(e.transform.Transform3D, g.human).?.pos = .{ .x = x_b };
-        const an_a = w.get(r3d.Animator, self.a).?;
+        const an_a = w.get(render3d.Animator3D, self.a).?;
         an_a.playLoop(clip, 0);
-        const an_b = w.get(r3d.Animator, g.human).?;
+        const an_b = w.get(render3d.Animator3D, g.human).?;
         an_b.playLoop(if (mutation == .none) clip else game_mod.human_idle_clip, 0);
     }
 
     fn jointsOf(self: *Check, g: *Game, which: usize, ent: e.ecs.Entity, out: *[effectors.len + 1]Vec3) void {
-        const mr = g.world.get(r3d.MeshRenderer, ent).?;
-        const md = &r3d.assets.get(mr.rt.asset).model;
-        const an = g.world.get(r3d.Animator, ent).?;
-        const rows = r3d.anim.palettes.current(an) orelse return;
+        const mr = g.world.get(render3d.Mesh3D, ent).?;
+        const md = &render3d.assets.get(mr.rt.asset).model;
+        const an = g.world.get(render3d.Animator3D, ent).?;
+        const rows = render3d.anim.palettes.current(an) orelse return;
         const xf = g.world.get(e.transform.Transform3D, ent).?;
         for (self.joints[which], 0..) |j, k| {
-            const bind = r3d.attach.invertRows(md.skeleton.?.inverse_bind[j]);
+            const bind = render3d.attach.invertRows(md.skeleton.?.inverse_bind[j]);
             const m = mul(rows[j], bind);
             out[k] = xf.pos.add(Vec3.v(m[3], m[7], m[11]));
         }
     }
 
     fn sample(self: *Check, g: *Game) Sample {
-        var s: Sample = .{ .vp = r3d.render.frame.vp, .px = undefined };
+        var s: Sample = .{ .vp = render3d.render.frame.vp, .px = undefined };
         if (!self.mapped) self.mapJoints(g);
         var world: [2][effectors.len + 1]Vec3 = undefined;
         self.jointsOf(g, 0, self.a, &world[0]);
@@ -155,11 +155,11 @@ pub const Check = struct {
         self.mapped = true;
         const ents = [2]e.ecs.Entity{ self.a, g.human };
         for (ents, 0..) |ent, r| {
-            const mr = g.world.get(r3d.MeshRenderer, ent).?;
-            const md = &r3d.assets.get(mr.rt.asset).model;
+            const mr = g.world.get(render3d.Mesh3D, ent).?;
+            const md = &render3d.assets.get(mr.rt.asset).model;
             var arena = std.heap.ArenaAllocator.init(e.fileio.alloc);
             defer arena.deinit();
-            const view = r3d.retarget.mappingOf(arena.allocator(), md) orelse return;
+            const view = render3d.retarget.mappingOf(arena.allocator(), md) orelse return;
             for (effectors, 0..) |role, k| self.joints[r][k] = view.current.map.joint(role) orelse 0;
             self.joints[r][effectors.len] = view.current.map.joint(.hips) orelse 0;
         }

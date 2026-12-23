@@ -20,9 +20,9 @@ pub const AgentState = enum {
 };
 
 /// Moves along a path found on the world's 2D navigation mesh; the same fields and calls as
-/// `nav.NavAgent`, in pixels. Set a target with `setTarget` or `setTargetEntity`; read
+/// `nav3d.NavAgent3D`, in pixels. Set a target with `setTarget` or `setTargetEntity`; read
 /// `desired_velocity` and `next_corner` after the nav system ran in `.update`. The position is the
-/// `Transform2D` of the entity (no parent). An agent that also has `steering.Agent` hands its
+/// `Transform2D` of the entity (no parent). An agent that also has `steering.SteerAgent` hands its
 /// `desired_velocity` to avoidance; without one, set `Body2D.velocity` from it.
 pub const NavAgent2D = struct {
     pub const scene_dims = .@"2d";

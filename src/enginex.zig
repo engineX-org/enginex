@@ -28,17 +28,18 @@ pub const audio = @import("audio.zig");
 pub const input = @import("input.zig");
 pub const gamepad = @import("gamepad.zig");
 pub const physics3d = if (profile.has3d) @import("physics3d/physics3d.zig") else @compileError("enginex.physics3d needs `.profile = .@\"3d\"` in build.zig");
-pub const nav = if (profile.has3d) @import("nav/nav.zig") else @compileError("enginex.nav needs `.profile = .@\"3d\"` in build.zig");
+pub const nav3d = if (profile.has3d) @import("nav3d/nav3d.zig") else @compileError("enginex.nav3d needs `.profile = .@\"3d\"` in build.zig");
 pub const nav2d = @import("nav2d/nav2d.zig");
-pub const physics = @import("physics/physics.zig");
+pub const physics2d = @import("physics2d/physics2d.zig");
 pub const steering = @import("steering/steering.zig");
 pub const fx = @import("fx.zig");
 pub const profiler = @import("profiler.zig");
 pub const ecs = @import("ecs/ecs.zig");
 pub const anim = @import("anim/anim.zig");
 pub const transform = @import("transform.zig");
-pub const r3d = if (profile.has3d) @import("r3d/r3d.zig") else @compileError("enginex.r3d needs `.profile = .@\"3d\"` in build.zig");
-pub const camera = @import("camera/camera.zig");
+pub const render3d = if (profile.has3d) @import("render3d/render3d.zig") else @compileError("enginex.render3d needs `.profile = .@\"3d\"` in build.zig");
+pub const camera2d = @import("camera2d/camera2d.zig");
+pub const camera3d = if (profile.has3d) @import("camera3d.zig") else @compileError("enginex.camera3d needs `.profile = .@\"3d\"` in build.zig");
 pub const scene = @import("scene/scene.zig");
 pub const app = @import("app.zig");
 /// The scene editor, built with `-Deditor` (default for Debug builds). `struct {}` without it.
@@ -46,7 +47,7 @@ pub const editor = if (build_options.editor) @import("editor/api.zig") else stru
 
 test {
     inline for (comptime std.meta.declarations(@This())) |decl| {
-        const needs3d = comptime std.mem.eql(u8, decl, "physics3d") or std.mem.eql(u8, decl, "r3d") or std.mem.eql(u8, decl, "nav");
+        const needs3d = comptime std.mem.eql(u8, decl, "physics3d") or std.mem.eql(u8, decl, "render3d") or std.mem.eql(u8, decl, "nav3d") or std.mem.eql(u8, decl, "camera3d");
         if (comptime profile.has3d or !needs3d) _ = &@field(@This(), decl);
     }
     _ = @import("loop.zig");

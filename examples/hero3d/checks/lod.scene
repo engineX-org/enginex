@@ -23,16 +23,16 @@
         } } },
         .{ .id = 8, .name = "sun", .components = .{
             .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot = .{ -0.86486, 0.36036, 0, 0.34951 } },
-            .DirectionalLight = .{ .color = "fff1dc", .intensity = 3, .shadow_distance = 90 },
+            .DirectionalLight3D = .{ .color = "fff1dc", .intensity = 3, .shadow_distance = 90 },
         } },
         .{ .id = 9, .name = "focus", .components = .{ .Transform3D = .{ .pos = .{ 0, 0.8, -4 } } } },
         .{ .id = 20, .name = "ground", .components = .{
             .Transform3D = .{ .scale = .{ 400, 1, 400 } },
-            .MeshRenderer = .{ .mesh = "builtin:ground", .cast_shadows = false },
+            .Mesh3D = .{ .mesh = "builtin:ground", .cast_shadows = false },
         } },
         .{ .id = 21, .name = "lod prop", .components = .{
             .Transform3D = .{ .pos = .{ 0, 0, 0 } },
-            .MeshRenderer = .{ .mesh = "props/pillar_broken.glb" },
+            .Mesh3D = .{ .mesh = "props/pillar_broken.glb" },
         } },
     },
 }

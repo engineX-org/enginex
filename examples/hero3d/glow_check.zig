@@ -23,7 +23,7 @@ const e = @import("enginex");
 const game = @import("game.zig");
 
 const gfx = e.gfx;
-const r3d = e.r3d;
+const render3d = e.render3d;
 const tr = e.transform;
 const m3 = e.math3d;
 const Vec3 = m3.Vec3;
@@ -95,7 +95,7 @@ pub const Check = struct {
         switch (k) {
             0 => {
                 setSsao(false);
-                self.vp = r3d.render.frame.vp_still;
+                self.vp = render3d.render.frame.vp_still;
                 setParam("materials/tonemap.material", "exposure", exposure);
                 setParam("materials/tonemap.material", "saturation", 1);
                 setParam("materials/tonemap.material", "vignette", 0);
@@ -409,9 +409,9 @@ fn orderProblem() ?[]const u8 {
     return null;
 }
 
-fn setGlow(sim: *game.Sim, on: bool, mode: r3d.environment.GlowBlend) void {
+fn setGlow(sim: *game.Sim, on: bool, mode: render3d.environment.GlowBlend) void {
     const ent = game.byName(&sim.world, "environment") orelse return;
-    if (sim.world.get(r3d.Environment, ent)) |env| env.glow_blend_mode = mode;
+    if (sim.world.get(render3d.Environment, ent)) |env| env.glow_blend_mode = mode;
     if (gfx.stageEnabled(.glow) != on) gfx.setStage(.glow, on) catch {};
 }
 

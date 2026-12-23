@@ -25,7 +25,7 @@ const e = @import("enginex");
 const game = @import("game.zig");
 
 const gfx = e.gfx;
-const r3d = e.r3d;
+const render3d = e.render3d;
 const m3 = e.math3d;
 const Vec3 = m3.Vec3;
 const Color = e.math.Color;
@@ -80,7 +80,7 @@ pub const Check = struct {
         switch (frames - self.t0) {
             0 => {
                 setSky(sim, sky_a);
-                self.vp_floor = r3d.render.frame.vp;
+                self.vp_floor = render3d.render.frame.vp;
             },
             10 => gfx.requestScreenshot(path(.sky_a)),
             12 => setSky(sim, sky_b),
@@ -107,7 +107,7 @@ pub const Check = struct {
             70 => gfx.requestScreenshot(path(.grad_floor)),
             72 => setWallCamera(sim),
             132 => {
-                self.vp_wall = r3d.render.frame.vp;
+                self.vp_wall = render3d.render.frame.vp;
                 gfx.requestScreenshot(path(.grad_wall));
             },
             146 => return self.evaluate(),
@@ -164,7 +164,7 @@ pub const Check = struct {
 
 fn setSky(sim: *game.Sim, col: Color) void {
     const ent = game.byName(&sim.world, "environment") orelse return;
-    const env = sim.world.get(r3d.Environment, ent) orelse return;
+    const env = sim.world.get(render3d.Environment, ent) orelse return;
     env.zenith = col;
     env.horizon = col;
     env.ground = col;
@@ -174,18 +174,18 @@ fn setSky(sim: *game.Sim, col: Color) void {
 /// makes N.L on the floor `sun_n_l`.
 fn light(sim: *game.Sim, name: []const u8, on: bool) void {
     const ent = game.byName(&sim.world, name) orelse return;
-    if (sim.world.get(r3d.DirectionalLight, ent)) |l| {
+    if (sim.world.get(render3d.DirectionalLight3D, ent)) |l| {
         l.enabled = on;
         l.color = light_colour;
         const t = sim.world.get(e.transform.Transform3D, ent).?;
         const shine = Vec3.v(@sqrt(1 - sun_n_l * sun_n_l), -sun_n_l, 0);
         t.rot = m3.Quat.lookRotation(shine, Vec3.up);
     }
-    if (sim.world.get(r3d.PointLight, ent)) |l| {
+    if (sim.world.get(render3d.PointLight3D, ent)) |l| {
         l.enabled = on;
         l.color = light_colour;
     }
-    if (sim.world.get(r3d.SpotLight, ent)) |l| {
+    if (sim.world.get(render3d.SpotLight3D, ent)) |l| {
         l.enabled = on;
         l.color = light_colour;
     }
@@ -193,7 +193,7 @@ fn light(sim: *game.Sim, name: []const u8, on: bool) void {
 
 fn setGradient(sim: *game.Sim) void {
     const ent = game.byName(&sim.world, "environment") orelse return;
-    const env = sim.world.get(r3d.Environment, ent) orelse return;
+    const env = sim.world.get(render3d.Environment, ent) orelse return;
     env.zenith = grad_zenith;
     env.horizon = grad_horizon;
     env.ground = grad_ground;

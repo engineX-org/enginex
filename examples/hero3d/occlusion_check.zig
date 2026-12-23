@@ -17,7 +17,7 @@ const e = @import("enginex");
 const game = @import("game.zig");
 
 const gfx = e.gfx;
-const r3d = e.r3d;
+const render3d = e.render3d;
 const Vec3 = e.math3d.Vec3;
 const Quat = e.math3d.Quat;
 
@@ -84,13 +84,13 @@ pub const Check = struct {
         if (self.t0 == 0) self.t0 = frames;
         const k = frames - self.t0;
         if (self.counting) |p| {
-            self.samples[p.run][p.shot].draws = r3d.render.last_stats.draws;
-            self.samples[p.run][p.shot].instances = r3d.render.last_stats.instances;
+            self.samples[p.run][p.shot].draws = render3d.render.last_stats.draws;
+            self.samples[p.run][p.shot].instances = render3d.render.last_stats.instances;
             self.counting = null;
         }
         if (self.pending) |p| {
             self.counting = .{ .run = p.run, .shot = p.shot };
-            const st = r3d.render.stats;
+            const st = render3d.render.stats;
             self.samples[p.run][p.shot] = .{ .visible = st.visible, .culled = st.occlusion_culled, .occluders = st.occluders, .tris = st.occluder_triangles };
             self.pending = null;
         }
@@ -98,7 +98,7 @@ pub const Check = struct {
             const next = k + 1;
             const run = next / per_run;
             const j = next % per_run;
-            if (j == 0) r3d.settings.occlusion_culling = runs[run] == .on;
+            if (j == 0) render3d.settings.occlusion_culling = runs[run] == .on;
             const shot: usize = if (j < settle) 0 else j - settle;
             place(sim, poseAt(shot));
             if (j >= settle) {
@@ -117,7 +117,7 @@ pub const Check = struct {
     }
 
     fn evaluate(self: *Check) u8 {
-        r3d.settings.occlusion_culling = false;
+        render3d.settings.occlusion_culling = false;
         const alloc = e.fileio.alloc;
         var lum: [runs.len][n_shots][]f32 = undefined;
         var have: usize = 0;
@@ -268,16 +268,16 @@ pub fn spawnWall(world: *e.ecs.World, n: u32) void {
         const z = -10 - @as(f32, @floatFromInt(iz)) * spacing;
         _ = world.spawn(.{
             tr.Transform3D{ .pos = Vec3.v(x, 0, z), .rot = Quat.axisAngle(Vec3.up, yaw) },
-            r3d.MeshRenderer{ .mesh = meshes[pick] },
+            render3d.Mesh3D{ .mesh = meshes[pick] },
         });
     };
     const width = @as(f32, @floatFromInt(n)) * spacing * 0.8;
     _ = world.spawn(.{
         tr.Transform3D{ .pos = Vec3.v(0, 0, -2), .scale = Vec3.v(width, 16, 2) },
-        r3d.MeshRenderer{ .mesh = "builtin:cube" },
+        render3d.Mesh3D{ .mesh = "builtin:cube" },
     });
     _ = world.spawn(.{
         tr.Transform3D{ .pos = Vec3.v(0, 2.5, 12), .rot = Quat.fromEuler(-0.05, 0, 0) },
-        r3d.Camera3D{ .fov_deg = 60, .far = 400, .priority = 10 },
+        e.camera3d.Camera3D{ .fov_deg = 60, .far = 400, .priority = 10 },
     });
 }

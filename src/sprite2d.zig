@@ -1,4 +1,4 @@
-//! The built-in 2D drawing: a `Sprite` component and the soft 2D lights, drawn from scene data by the
+//! The built-in 2D drawing: a `Sprite2D` component and the soft 2D lights, drawn from scene data by the
 //! engine. Exported as `enginex.sprite2d`.
 //!
 //! A game opts in by registering the components and installing the module on its world; the engine then
@@ -13,14 +13,14 @@
 //!        .Sprite2D = .{ .texture = "art/crate.png", .normal_texture = "art/crate_n.png" } },
 //!     .{ .Transform2D = .{ .pos = .{ 140, -90 } }, .PointLight2D = .{ .height = 80 } },
 //!
-//! The render hook records every `Sprite` into the canvas of its layer, ordered by `z`, after the lights,
+//! The render hook records every `Sprite2D` into the canvas of its layer, ordered by `z`, after the lights,
 //! occluders and canvas modulate of the world are gathered (`lights2d.install`). Sprites with the same `z` draw in
 //! the order of the scene: by scene id, then the entities without one in the order they were made. A lit sprite goes through the
 //! lights pass of a graph that has one with `soft = true` and a `normals` layer (`lights2d.drawQuad`),
 //! else it is a plain textured quad. A world without these components draws nothing.
 //!
 //! A `Parallax2D` on a sprite makes it scroll at a factor of the camera's motion. It reads the views that `gfx`
-//! holds, which the camera system sets in its render hook: install `camera` before this module.
+//! holds, which the camera system sets in its render hook: install `camera2d` before this module.
 const std = @import("std");
 const m = @import("math.zig");
 const gfx = @import("gfx.zig");
@@ -43,16 +43,15 @@ pub const Filter = enum { nearest, linear };
 /// `PrevTransform2D` next to it (derived) makes it move smoothly between ticks. The sprite is
 /// `region` texels wide and high at scale 1, one world unit per texel, and `pivot` is the point of it
 /// that sits at the entity's position.
-pub const Sprite = struct {
+pub const Sprite2D = struct {
     pub const scene_dims = .@"2d";
-    pub const scene_name = "Sprite2D";
     pub const scene_derives = .{transform.PrevTransform2D};
     pub const scene_hints = .{
         .texture = .{ .asset = .texture },
         .normal_texture = .{ .asset = .texture },
         .layer = .{ .pick = .layer },
         .normal_layer = .{ .pick = .layer },
-        .light_mask = .{ .bits = lights2d.light_bits },
+        .light_layers = .{ .bits = lights2d.light_bits },
         .pivot = .{ .step = 1 },
     };
     /// Path of the image under the asset root. An empty path draws nothing.
@@ -74,15 +73,15 @@ pub const Sprite = struct {
     normal_layer: []const u8 = "normals",
     /// A normal map the size of `texture`, read with the same region and flips. Empty is a flat sprite.
     normal_texture: []const u8 = "",
-    /// Lights whose `cull_mask` shares a bit with this touch the sprite; 0 is every light.
-    light_mask: u8 = 0,
+    /// Lights whose `light_mask` shares a bit with this touch the sprite; 0 is every light.
+    light_layers: u8 = 0,
     /// Lights touch the sprite. Off, it is drawn as its texture shows.
     lit: bool = true,
     filter: Filter = .nearest,
     visible: bool = true,
 };
 
-/// Makes the `Sprite` on the same entity scroll at a factor of the camera's motion. The sprite is drawn
+/// Makes the `Sprite2D` on the same entity scroll at a factor of the camera's motion. The sprite is drawn
 /// where its transform puts it plus `(view - origin) * (1 - factor)`, so it sits at its own place when the
 /// view is at `origin`, and on the screen it moves by `factor` times what the view moves. A factor of 1
 /// pins the sprite to the world, 0 pins it to the screen, and a factor between them makes it a far layer.
@@ -91,9 +90,8 @@ pub const Sprite = struct {
 /// `repeat` tiles the sprite: a period above 0 on an axis draws copies at multiples of it, enough to cover the view
 /// at any camera position. On a layer with `per_output` in the graph, each output draws the sprite from its own view
 /// (split screen); on any other layer the sprite is drawn once, from output 0.
-pub const Parallax = struct {
+pub const Parallax2D = struct {
     pub const scene_dims = .@"2d";
-    pub const scene_name = "Parallax2D";
     pub const scene_hints = .{
         .factor = .{ .step = 0.01 },
     };
@@ -104,14 +102,14 @@ pub const Parallax = struct {
 };
 
 comptime {
-    reflect.validate(Sprite, "Sprite");
-    reflect.validate(Parallax, "Parallax");
+    reflect.validate(Sprite2D, "Sprite2D");
+    reflect.validate(Parallax2D, "Parallax2D");
 }
 
 /// The components a scene file can hold; `scene.builtin_components` registers them for every game.
-pub const components = .{ Sprite, Parallax };
+pub const components = .{ Sprite2D, Parallax2D };
 
-pub fn quadOf(sp: Sprite, tex: *const gfx.Texture) lights2d.Quad {
+pub fn quadOf(sp: Sprite2D, tex: *const gfx.Texture) lights2d.Quad {
     const whole = sp.region.size.x <= 0 or sp.region.size.y <= 0;
     const reg: Rect = if (whole) .{ .size = tex.size() } else sp.region;
     var a = v2(reg.pos.x / tex.w, reg.pos.y / tex.h);
@@ -127,13 +125,13 @@ pub fn quadOf(sp: Sprite, tex: *const gfx.Texture) lights2d.Quad {
         .uv0 = a,
         .uv1 = b,
         .tint = sp.modulate,
-        .light_mask = sp.light_mask,
+        .light_layers = sp.light_layers,
         .wrap = if (sp.filter == .nearest) .clamp_nearest else .clamp,
     };
 }
 
 /// Records one sprite at `t` into `cv`. `normals` is the canvas that draws the normal map of a lit sprite.
-pub fn drawIn(cv: *gfx.Canvas, normals: ?*gfx.Canvas, t: transform.Transform2D, sp: Sprite) void {
+pub fn drawIn(cv: *gfx.Canvas, normals: ?*gfx.Canvas, t: transform.Transform2D, sp: Sprite2D) void {
     if (!sp.visible or sp.texture.len == 0) return;
     const tex = gfx.texture(sp.texture);
     const q = quadOf(sp, tex);
@@ -152,15 +150,15 @@ pub fn drawIn(cv: *gfx.Canvas, normals: ?*gfx.Canvas, t: transform.Transform2D, 
     cv.lit = was[2];
 }
 
-/// Installs the lights of the world and registers the render hook that records every `Sprite` in the
-/// canvas of its layer. Call it once per world, after `transform.install`; the sprite animator
-/// (`anim.install`) steps before the hook reads `Sprite.region`.
+/// Installs the lights of the world and registers the render hook that records every `Sprite2D` in the
+/// canvas of its layer. Call it once per world, after `transform.install2D`; the sprite animator
+/// (`anim.install`) steps before the hook reads `Sprite2D.region`.
 pub fn install(w: *ecs.World) void {
     lights2d.install(w);
     w.addRenderHook(drawHook);
 }
 
-const Item = struct { key: u64, t: transform.Transform2D, sp: *const Sprite, plx: ?Parallax };
+const Item = struct { key: u64, t: transform.Transform2D, sp: *const Sprite2D, plx: ?Parallax2D };
 var ordered: std.ArrayList(Item) = .empty;
 
 fn lessItem(_: void, a: Item, b: Item) bool {
@@ -171,12 +169,12 @@ fn drawHook(w: *ecs.World, alpha: f32) void {
     const G = transform.GlobalTransform2D;
     const P = transform.PrevTransform2D;
     ordered.clearRetainingCapacity();
-    var it = w.query(.{ G, ?P, Sprite, ?Parallax, ?scene_components.SceneId }).chunks();
+    var it = w.query(.{ G, ?P, Sprite2D, ?Parallax2D, ?scene_components.SceneId }).chunks();
     while (it.next()) |ch| {
         const prevs = ch.slice(P);
-        const parallax = ch.slice(Parallax);
+        const parallax = ch.slice(Parallax2D);
         const ids = ch.slice(scene_components.SceneId);
-        for (ch.entities(), ch.slice(G), ch.slice(Sprite), 0..) |ent, g, *sp, i| {
+        for (ch.entities(), ch.slice(G), ch.slice(Sprite2D), 0..) |ent, g, *sp, i| {
             const t = if (prevs.len > 0) G.interpolate(prevs[i], g, alpha) else g.local();
             const key: u64 = if (ids.len > 0) ids[i].id else (@as(u64, 1) << 32) + w.spawnOrder(ent);
             ordered.append(std.heap.c_allocator, .{ .key = key, .t = t, .sp = sp, .plx = if (parallax.len > 0) parallax[i] else null }) catch @panic("oom");
@@ -194,7 +192,7 @@ fn drawHook(w: *ecs.World, alpha: f32) void {
     }
 }
 
-fn drawParallax(item: Item, px: Parallax) void {
+fn drawParallax(item: Item, px: Parallax2D) void {
     const sp = item.sp.*;
     if (!sp.visible or sp.texture.len == 0) return;
     const outputs: u8 = if (gfx.layerIsPerOutput(sp.layer)) gfx.outputCount() else 1;

@@ -58,7 +58,7 @@ var override: ?[:0]u8 = null;
 
 /// Makes `load` read `bytes` instead of `scenes/chapter1.scene`, until the process ends. The editor sets it.
 pub fn setOverride(bytes: []const u8) void {
-    const copy = scene.loader_dupeZ(alloc, bytes) catch @panic("oom");
+    const copy = scene.dupeZ(alloc, bytes) catch @panic("oom");
     if (override) |old| alloc.free(old);
     override = copy;
 }
@@ -199,7 +199,7 @@ pub fn finalizeContext(w: *ecs.World, res: *const scene.LoadResult, f: *Facts) v
 /// The world position of an entity from the local transforms up its chain (the globals are not
 /// computed until the first tick).
 fn worldPos(w: *ecs.World, ent: ecs.Entity) Vec2 {
-    return (e.transform.computeWorld(w, ent) orelse return .{}).pos;
+    return (e.transform.computeWorld2D(w, ent) orelse return .{}).pos;
 }
 
 /// Puts the entity at world position `at`: its local transform becomes whatever that is under its
@@ -208,7 +208,7 @@ fn placeWorld(w: *ecs.World, ent: ecs.Entity, at: Vec2) void {
     const t = w.get(Transform2D, ent).?;
     t.pos = at;
     const co = w.get(comps.ChildOf, ent) orelse return;
-    const pw = e.transform.computeWorld(w, co.parent) orelse return;
+    const pw = e.transform.computeWorld2D(w, co.parent) orelse return;
     t.pos = e.transform.GlobalTransform2D.of(.{ .pos = at, .rot = t.rot, .scale = t.scale }).relativeTo(pw).pos;
 }
 
@@ -303,7 +303,7 @@ pub fn format(path: []const u8) !void {
     if (std.mem.endsWith(u8, path, ".style")) return formatStyle(path, rel);
     const text0 = e.fileio.readFile(try std.fmt.allocPrintSentinel(alloc, "{s}", .{path}, 0)) orelse return error.FileNotFound;
     defer alloc.free(text0);
-    const bytes0 = try scene.loader_dupeZ(alloc, text0);
+    const bytes0 = try scene.dupeZ(alloc, text0);
     defer alloc.free(bytes0);
     if (scene.fileKind(alloc, bytes0) == .prefab) return formatPrefab(path, rel);
     var world = try ecs.World.init(alloc, .{ .threads = 0 });
@@ -312,7 +312,7 @@ pub fn format(path: []const u8) !void {
     var prefabs = scene.Prefabs.init(alloc, types.registry(), disk.source());
     defer prefabs.deinit();
     const text = e.fileio.readFile(try std.fmt.allocPrintSentinel(alloc, "{s}", .{path}, 0)) orelse return error.FileNotFound;
-    const bytes = try scene.loader_dupeZ(alloc, text);
+    const bytes = try scene.dupeZ(alloc, text);
     var diag: scene.Diag = .{};
     var loaded = scene.loadBytes(&world, &prefabs, path, bytes, .{ .diag = &diag }) catch |err| {
         std.debug.print("{s}\n", .{diag.message()});

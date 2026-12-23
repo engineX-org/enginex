@@ -1,4 +1,4 @@
-// Signed distance field global illumination (see `r3d/sdfgi.zig`), in compute programs.
+// Signed distance field global illumination (see `render3d/sdfgi.zig`), in compute programs.
 //
 // Every volume is a 2D image: a cascade's cells are stored as `dims.z` slices of `dims.x` x `dims.y`
 // texels side by side, `atlas.x` across, and the cascades are stacked, `atlas.z` rows each. sokol's

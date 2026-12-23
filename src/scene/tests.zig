@@ -5,7 +5,7 @@ const stm = @import("sokol").time;
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
 const ecs = @import("../ecs/ecs.zig");
-const physics = @import("../physics/physics.zig");
+const physics2d = @import("../physics2d/physics2d.zig");
 const scene = @import("scene.zig");
 
 const alloc = std.testing.allocator;
@@ -61,7 +61,7 @@ const Car = struct {
 const Wheel = struct { turns: f32 = 1 };
 const Axle = struct { len: f32 };
 
-const Collider = physics.Layers(enum { world, hero }).Collider2D;
+const Collider = physics2d.Layers(enum { world, hero }).Collider2D;
 
 var reg_storage: scene.Registry = undefined;
 var reg_ready = false;
@@ -69,7 +69,7 @@ var reg_ready = false;
 /// Registry ids are assigned at run time, so the registry is built once, on first use.
 fn registry() *const scene.Registry {
     if (!reg_ready) {
-        reg_storage = scene.Registry.init(.{ physics.Transform2D, physics.ChildOf, physics.Body2D, Collider, Kitchen, Needs, Tag, Car });
+        reg_storage = scene.Registry.init(.{ physics2d.Transform2D, physics2d.ChildOf, physics2d.Body2D, Collider, Kitchen, Needs, Tag, Car });
         reg_ready = true;
     }
     return &reg_storage;
@@ -145,7 +145,7 @@ test "scene: every field kind round trips and the saved text is canonical" {
     const k = w.get(Kitchen, a).?;
     try std.testing.expect(k.flag and k.count == 200 and k.big == -9000000000 and k.mode == .alert);
     try std.testing.expectEqual(@as(f32, 0.25), k.ratio);
-    try std.testing.expectEqual(@as(f32, 480.5), w.get(physics.Transform2D, a).?.pos.y);
+    try std.testing.expectEqual(@as(f32, 480.5), w.get(physics2d.Transform2D, a).?.pos.y);
     try std.testing.expectEqual(@as(f32, 1.5), k.maybe.?);
     try std.testing.expectEqual(@as(i32, -4), k.inner.x);
     try std.testing.expectEqual(@as(f32, 2), k.inner.y); // not in the file: keeps its default
@@ -214,7 +214,7 @@ test "scene: load, save, load gives the same world" {
     defer w2.deinit();
     var p2 = scene.Prefabs.init(alloc, registry(), scene.Source.none);
     defer p2.deinit();
-    const s1z = try scene.loader_dupeZ(alloc, s1);
+    const s1z = try scene.dupeZ(alloc, s1);
     defer alloc.free(s1z);
     var l2 = try scene.loadBytes(&w2, &p2, "b.zon", s1z, .{});
     defer l2.deinit();
@@ -329,7 +329,7 @@ test "scene: references work across entities and ChildOf builds a hierarchy" {
     defer l.deinit();
     const child = l.find(10).?;
     const parent = l.find(11).?;
-    try std.testing.expect(w.get(physics.ChildOf, child).?.parent.eql(parent));
+    try std.testing.expect(w.get(physics2d.ChildOf, child).?.parent.eql(parent));
     const saved = try saveToString(&w, &prefabs);
     defer alloc.free(saved);
     try std.testing.expect(std.mem.indexOf(u8, saved, ".Transform2D = .{ .pos = .{ 6, -52 } }") != null);
@@ -408,8 +408,8 @@ test "scene: prefab values are the baseline and only overrides are saved" {
     try std.testing.expectEqualStrings("rock", w.get(Kitchen, one).?.label);
     try std.testing.expectEqual(@as(u8, 42), w.get(Kitchen, two).?.count); // prefab value survives the override
     try std.testing.expectEqualStrings("moved", w.get(Kitchen, two).?.label);
-    try std.testing.expectEqual(@as(f32, 2), w.get(physics.Transform2D, two).?.scale.x);
-    try std.testing.expectEqual(@as(f32, 5), w.get(physics.Transform2D, two).?.pos.x);
+    try std.testing.expectEqual(@as(f32, 2), w.get(physics2d.Transform2D, two).?.scale.x);
+    try std.testing.expectEqual(@as(f32, 5), w.get(physics2d.Transform2D, two).?.pos.x);
     try std.testing.expectEqualStrings("prefabs/rock.scene", w.get(scene.PrefabLink, two).?.path);
     // Instances share one parsed copy of the prefab.
     try std.testing.expectEqual(@as(u32, 1), prefabs.map.count());
@@ -599,12 +599,12 @@ test "scene: a prefab tree spawns its root and children with the hierarchy" {
     const root = l.find(5).?;
     const left = l.find(6).?;
     const right = l.find(7).?;
-    try std.testing.expectEqual(@as(f32, 100), w.get(physics.Transform2D, root).?.pos.x);
+    try std.testing.expectEqual(@as(f32, 100), w.get(physics2d.Transform2D, root).?.pos.x);
     try std.testing.expectEqual(@as(u8, 10), w.get(Kitchen, root).?.count);
     try std.testing.expectEqual(@as(u8, 20), w.get(Kitchen, left).?.count);
-    try std.testing.expect(w.get(physics.ChildOf, left).?.parent.eql(root));
-    try std.testing.expect(w.get(physics.ChildOf, right).?.parent.eql(root));
-    try std.testing.expectEqual(@as(f32, -5), w.get(physics.Transform2D, left).?.pos.x);
+    try std.testing.expect(w.get(physics2d.ChildOf, left).?.parent.eql(root));
+    try std.testing.expect(w.get(physics2d.ChildOf, right).?.parent.eql(root));
+    try std.testing.expectEqual(@as(f32, -5), w.get(physics2d.Transform2D, left).?.pos.x);
     try std.testing.expect(w.get(Kitchen, left).?.target.eql(root)); // an entity field naming a local id
     try std.testing.expect(w.has(Tag, left) and w.has(Wheel, right)); // components and what they derive
     try std.testing.expectEqualStrings("left", w.get(scene.Name, left).?.str);
@@ -645,7 +645,7 @@ fn expectRoundTrip(source: scene.Source, text: []const u8) !void {
     defer w.deinit();
     var prefabs = scene.Prefabs.init(alloc, registry(), source);
     defer prefabs.deinit();
-    const z = try scene.loader_dupeZ(alloc, text);
+    const z = try scene.dupeZ(alloc, text);
     defer alloc.free(z);
     var l = try loadOk(&w, &prefabs, z);
     defer l.deinit();
@@ -676,7 +676,7 @@ test "scene: a variant chain applies base first and the last layer wins" {
     try std.testing.expectEqual(@as(f32, 0.9), k.ratio); // the scene over base
     try std.testing.expect(w.has(Tag, e)); // from base
     try std.testing.expectEqual(@as(u32, 8), w.get(Needs, e).?.id); // added by top
-    try std.testing.expectEqual(@as(f32, 2), w.get(physics.Transform2D, e).?.scale.x);
+    try std.testing.expectEqual(@as(f32, 2), w.get(physics2d.Transform2D, e).?.scale.x);
     // The scene saves only what the whole chain does not already say.
     const saved = try saveToString(&w, &prefabs);
     defer alloc.free(saved);
@@ -862,7 +862,7 @@ test "scene: a scene overrides, removes and adds components of children by local
     try std.testing.expectEqualStrings("red bulb", w.get(scene.Name, bulb).?.str);
     try std.testing.expect(w.has(Tag, shade) and w.has(Needs, shade)); // added
     try std.testing.expectEqual(@as(u8, 3), w.get(Kitchen, shade).?.count);
-    try std.testing.expect(w.get(physics.ChildOf, shade).?.parent.eql(root));
+    try std.testing.expect(w.get(physics2d.ChildOf, shade).?.parent.eql(root));
     try std.testing.expectEqualStrings("shade", w.get(scene.Name, shade).?.str);
     const saved = try saveToString(&w, &prefabs);
     defer alloc.free(saved);
@@ -1030,11 +1030,11 @@ test "scene: a variant of a tree overrides its nodes and a nested prefab is reac
     const bulb = l.find(3).?;
     const shade = l.find(4).?;
     try std.testing.expectEqual(@as(u8, 50), w.get(Kitchen, lamp).?.count);
-    try std.testing.expectEqual(@as(f32, 10), w.get(physics.Transform2D, lamp).?.pos.x);
-    try std.testing.expect(w.get(physics.ChildOf, lamp).?.parent.eql(l.find(1).?));
+    try std.testing.expectEqual(@as(f32, 10), w.get(physics2d.Transform2D, lamp).?.pos.x);
+    try std.testing.expect(w.get(physics2d.ChildOf, lamp).?.parent.eql(l.find(1).?));
     try std.testing.expectEqual(@as(u8, 51), w.get(Kitchen, bulb).?.count);
     try std.testing.expect(!w.has(Tag, bulb));
-    try std.testing.expect(w.get(physics.ChildOf, bulb).?.parent.eql(lamp)); // a node of the nested prefab points at the nested root
+    try std.testing.expect(w.get(physics2d.ChildOf, bulb).?.parent.eql(lamp)); // a node of the nested prefab points at the nested root
     try std.testing.expectEqualStrings("scene", w.get(Kitchen, shade).?.label); // scene over street2 ("deep") over lamp
     const saved = try saveToString(&w, &prefabs);
     defer alloc.free(saved);
@@ -1086,7 +1086,7 @@ test "scene: save writes the differences from the whole chain, also for children
     const kitchen = registry().find("Kitchen").?;
     // Reparenting a child is an override of ChildOf.parent; the prefab's own parent link is not.
     const other = w.spawn(.{ scene.SceneId{ .id = 50 }, Tag{} });
-    w.get(physics.ChildOf, shade).?.parent = other;
+    w.get(physics2d.ChildOf, shade).?.parent = other;
     w.get(Kitchen, bulb).?.count = 9;
     w.get(scene.Name, bulb).?.* = .{ .str = "renamed" };
     registry().entries[registry().find("Tag").?].remove(&w, bulb);
@@ -1189,7 +1189,7 @@ test "scene: origin metadata tells inherited, overridden, added and removed" {
     const gone = try scene.removedOf(&w, &prefabs, e);
     try std.testing.expect(gone.has(tag) and !gone.has(kitchen));
     // Changing a field at run time shows up at once.
-    w.get(physics.Transform2D, e).?.scale = .{ .x = 3, .y = 2 };
+    w.get(physics2d.Transform2D, e).?.scale = .{ .x = 3, .y = 2 };
     o = try scene.originOf(&w, &prefabs, e, xform, "scale");
     try std.testing.expectEqual(scene.OriginKind.overridden, o.kind);
     o = try scene.originOf(&w, &prefabs, e, xform, "pos");
@@ -1237,7 +1237,7 @@ test "scene: loading 10000 entities, with the time printed" {
         try text.writer.print("    .{{ .id = {d}, .prefab = \"prefabs/p.scene\", .components = .{{ .Transform2D = .{{ .pos = .{{ {d}, {d}.5 }} }}, .Kitchen = .{{ .count = {d}, .label = \"e{d}\", .target = {d} }} }} }},\n", .{ i, i, i % 100, i % 200, i, if (i > 1) i - 1 else 1 });
     }
     try text.writer.writeAll("} }\n");
-    const bytes = try scene.loader_dupeZ(alloc, text.written());
+    const bytes = try scene.dupeZ(alloc, text.written());
     defer alloc.free(bytes);
 
     const files = embedded(&.{.{ .path = "prefabs/p.scene", .bytes = ".{ .version = 1, .components = .{ .Kitchen = .{ .words = .{ \"x\" } }, .Car = .{} } }" }});
@@ -1290,7 +1290,7 @@ test "scene: loading 2000 instances of a five-entity prefab tree with a two-leve
         try text.writer.print("    .{{ .id = {d}, .prefab = \"prefabs/lamp_top.scene\", .components = .{{ .Transform2D = .{{ .pos = .{{ {d}, 7 }} }} }}, .children = .{{ .{{ .local = 2, .id = {d} }}, .{{ .local = 3, .id = {d} }}, .{{ .local = 4, .id = {d} }}, .{{ .local = 5, .id = {d}, .components = .{{ .Kitchen = .{{ .count = 9 }} }} }} }} }},\n", .{ id, k, id + 1, id + 2, id + 3, id + 4 });
     }
     try text.writer.writeAll("} }\n");
-    const bytes = try scene.loader_dupeZ(alloc, text.written());
+    const bytes = try scene.dupeZ(alloc, text.written());
     defer alloc.free(bytes);
 
     var w = try newWorld();
@@ -1365,7 +1365,7 @@ test "scene: a scene instance deletes children of its prefab with their descenda
     try std.testing.expectEqualStrings("lamp", names[1]);
     try std.testing.expectEqualStrings("shade", names[2]);
     // The lamp's reference to its parent still works; the arm's reference to the lamp is gone with the arm.
-    try std.testing.expect(w.get(physics.ChildOf, l.entities[1]).?.parent.eql(l.entities[0]));
+    try std.testing.expect(w.get(physics2d.ChildOf, l.entities[1]).?.parent.eql(l.entities[0]));
 
     const saved = try saveToString(&w, &prefabs);
     defer alloc.free(saved);
@@ -1419,7 +1419,7 @@ test "scene: destroying a prefab child in the world saves as removed_children" {
     , saved);
     try expectRoundTrip(files.source(), saved);
     // Loading it again does not bring the bulb back.
-    const z = try scene.loader_dupeZ(alloc, saved);
+    const z = try scene.dupeZ(alloc, saved);
     defer alloc.free(z);
     var w2 = try newWorld();
     defer w2.deinit();
@@ -1641,7 +1641,7 @@ test "scene: applyToPrefab folds what an instance changed into its prefab file" 
     , out.written());
 
     // The file is the new variant: reloading the scene gives the instance's values from the prefab alone.
-    file_list[1].bytes = try scene.loader_dupeZ(alloc, out.written());
+    file_list[1].bytes = try scene.dupeZ(alloc, out.written());
     defer alloc.free(file_list[1].bytes);
     var diag2: scene.Diag = .{};
     try scene.reload(&w, &prefabs, &l, "s.zon", .{ .diag = &diag2 });
@@ -1669,7 +1669,7 @@ test "scene: applyToPrefab on a tree prefab writes local ids for references and 
     const bulb = l.find(2).?;
     const shade = l.find(3).?;
     w.get(Kitchen, bulb).?.target = shade; // an entity field that names another node
-    w.get(physics.Transform2D, shade).?.pos = .{ .x = 4, .y = 5 };
+    w.get(physics2d.Transform2D, shade).?.pos = .{ .x = 4, .y = 5 };
     var out: std.Io.Writer.Allocating = .init(alloc);
     defer out.deinit();
     try scene.applyToPrefab(&w, &prefabs, l.find(1).?, &out.writer, .{});
@@ -1704,7 +1704,7 @@ test "scene: reload keeps the edits of the entities and picks up a changed prefa
     // The prefab changes: the shade's name.
     const changed = try std.mem.replaceOwned(u8, alloc, lamp_canonical, "\"shade\"", "\"hood\"");
     defer alloc.free(changed);
-    const changed_z = try scene.loader_dupeZ(alloc, changed);
+    const changed_z = try scene.dupeZ(alloc, changed);
     defer alloc.free(changed_z);
     file_list[0].bytes = changed_z;
     try scene.reload(&w, &prefabs, &l, "s.zon", .{});
@@ -1835,7 +1835,7 @@ var live_text: [:0]const u8 = "";
 
 fn liveRead(_: ?*const anyopaque, gpa: std.mem.Allocator, path: []const u8) ?[:0]u8 {
     if (!std.mem.eql(u8, path, "prefabs/live.scene")) return null;
-    return scene.loader_dupeZ(gpa, live_text) catch null;
+    return scene.dupeZ(gpa, live_text) catch null;
 }
 
 test "scene: applyToPrefab refuses a prefab file that changed on disk after it was read" {

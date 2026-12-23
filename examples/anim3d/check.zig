@@ -188,8 +188,8 @@ test "anim3d: scripted keyboard and gamepad input gives the states and blend wei
     defer b.deinit(testing.allocator);
     try once(null, &b);
     try testing.expectEqualSlices(u64, a.items, b.items);
-    e.r3d.anim_lod.defaults = .{ .rate_lod = true, .budget = 1, .share_poses = true, .skip_hidden = true };
-    defer e.r3d.anim_lod.defaults = .{};
+    e.render3d.anim_lod.defaults = .{ .rate_lod = true, .budget = 1, .share_poses = true, .skip_hidden = true };
+    defer e.render3d.anim_lod.defaults = .{};
     for ([_]?u32{ 0, null }) |workers| {
         var c: std.ArrayList(u64) = .empty;
         defer c.deinit(testing.allocator);
@@ -216,10 +216,10 @@ test "anim3d: the character has no clips of its own, plays the ten of its librar
     defer h.deinit();
     const g = h.game;
     run(g, 5);
-    const mr = g.world.get(e.r3d.MeshRenderer, g.hero).?;
-    const md = &e.r3d.assets.get(mr.rt.asset).model;
+    const mr = g.world.get(e.render3d.Mesh3D, g.hero).?;
+    const md = &e.render3d.assets.get(mr.rt.asset).model;
     try testing.expectEqual(@as(usize, 0), md.clips.len);
-    const set = e.r3d.anim.setOf(g.world.get(e.r3d.Animator, g.hero).?, md).?;
+    const set = e.render3d.anim.setOf(g.world.get(e.render3d.Animator3D, g.hero).?, md).?;
     try testing.expectEqual(@as(usize, 10), set.clips.len);
     try testing.expectEqualStrings("character_clips.glb", set.origin[set.indexOf("Idle_Loop").?]);
     const binding = g.animGraph().rt.binding.?;
@@ -235,9 +235,9 @@ test "anim3d: the human character has 163 joints, 8 influences and 52 face targe
     const g = h.game;
     run(g, 5);
     try testing.expect(!g.human.isNull());
-    const mr = g.world.get(e.r3d.MeshRenderer, g.human).?;
-    try testing.expect(mr.rt.asset != e.r3d.assets.invalid);
-    const md = &e.r3d.assets.get(mr.rt.asset).model;
+    const mr = g.world.get(e.render3d.Mesh3D, g.human).?;
+    try testing.expect(mr.rt.asset != e.render3d.assets.invalid);
+    const md = &e.render3d.assets.get(mr.rt.asset).model;
 
     const joints = 163;
     const targets = 52;
@@ -253,33 +253,33 @@ test "anim3d: the human character has 163 joints, 8 influences and 52 face targe
             try testing.expectEqual(@as(u32, targets), mo.targets);
         } else bare += 1;
         if (mesh.influences() == 8) eight += 1;
-        for ([_][]const e.r3d.model.SkinVertex{ mesh.skin_vertices, mesh.skin_vertices1 }) |set| {
+        for ([_][]const e.render3d.model.SkinVertex{ mesh.skin_vertices, mesh.skin_vertices1 }) |set| {
             for (set) |s| for (s.joints) |j| try testing.expect(j < joints);
         }
     }
     try testing.expect(morphed >= 4);
     try testing.expect(bare >= 1);
     try testing.expect(eight >= 1);
-    const g_weights = g.world.get(e.r3d.MorphWeights, g.human).?;
+    const g_weights = g.world.get(e.render3d.MorphWeights, g.human).?;
     for (g_weights.weights) |w| try testing.expect(std.math.isFinite(w));
 
-    var pal: [joints]e.r3d.anim.Rows = undefined;
+    var pal: [joints]e.render3d.anim.Rows = undefined;
     for ([_][]const u8{ game_mod.human_idle_clip, game_mod.human_talk_clip }) |name| {
         const ci = md.clipIndex(name) orelse return error.TestUnexpectedResult;
         const clip = &md.clips[ci];
         try testing.expect(clip.morph != null);
         try testing.expectEqual(@as(u32, targets), clip.morph.?.targets);
-        var a: e.r3d.Animator = .{ .clip = name };
+        var a: e.render3d.Animator3D = .{ .clip = name };
         var t: f32 = 0;
         while (t <= clip.duration + 0.1) : (t += 0.1) {
-            e.r3d.anim.step(&a, md, if (t == 0) 0.001 else 0.1, null);
-            e.r3d.anim.evaluate(&a, md, &pal);
+            e.render3d.anim.step(&a, md, if (t == 0) 0.001 else 0.1, null);
+            e.render3d.anim.evaluate(&a, md, &pal);
             for (pal) |rows| for (rows) |x| try testing.expect(std.math.isFinite(x));
             for (md.meshes) |mesh| {
                 if (!mesh.skinned()) continue;
                 for (mesh.vertices, mesh.skin_vertices, 0..) |v, s0, i| {
                     var p = Vec3{};
-                    const sets = [2]e.r3d.model.SkinVertex{ s0, if (mesh.skin_vertices1.len != 0) mesh.skin_vertices1[i] else .{ .joints = @splat(0), .weights = @splat(0) } };
+                    const sets = [2]e.render3d.model.SkinVertex{ s0, if (mesh.skin_vertices1.len != 0) mesh.skin_vertices1[i] else .{ .joints = @splat(0), .weights = @splat(0) } };
                     for (sets) |s| for (s.joints, s.weights) |j, wt| {
                         const w = @as(f32, @floatFromInt(wt)) / 255.0;
                         const r = pal[j];
@@ -298,13 +298,13 @@ test "anim3d: the human character has 163 joints, 8 influences and 52 face targe
     }
 
     run(g, 60);
-    try testing.expectEqualStrings(game_mod.human_talk_clip, g.world.get(e.r3d.Animator, g.human).?.currentName(md));
+    try testing.expectEqualStrings(game_mod.human_talk_clip, g.world.get(e.render3d.Animator3D, g.human).?.currentName(md));
     var moved = false;
-    for (g.world.get(e.r3d.MorphWeights, g.human).?.weights[0..targets]) |w| moved = moved or w > 0.05;
+    for (g.world.get(e.render3d.MorphWeights, g.human).?.weights[0..targets]) |w| moved = moved or w > 0.05;
     try testing.expect(moved);
     key(.T, true);
     run(g, 1);
     key(.T, false);
     run(g, 30);
-    try testing.expectEqualStrings(game_mod.human_idle_clip, g.world.get(e.r3d.Animator, g.human).?.currentName(md));
+    try testing.expectEqualStrings(game_mod.human_idle_clip, g.world.get(e.render3d.Animator3D, g.human).?.currentName(md));
 }

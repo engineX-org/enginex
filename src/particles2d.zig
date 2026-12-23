@@ -116,12 +116,12 @@ pub const GpuParticles2D = struct {
     layer: []const u8 = "world",
     /// Lights touch it (alpha blended particles only).
     lit: bool = false,
-    /// Bits 0 to 7 that a light's `cull_mask` is tested against; 0 is every light.
-    light_mask: u8 = 0,
+    /// Bits 0 to 7 that a light's `light_mask` is tested against; 0 is every light.
+    light_layers: u8 = 0,
 
     pub const scene_hints = .{
         .layer = .{ .pick = .layer },
-        .light_mask = .{ .bits = lights2d.light_bits },
+        .light_layers = .{ .bits = lights2d.light_bits },
         .amount = .{ .min = 1, .max = 4194304, .step = 1 },
         .lifetime = .{ .min = 0.01, .max = 600, .step = 0.05 },
         .preprocess = .{ .min = 0, .max = 10, .step = 0.1 },
@@ -596,7 +596,7 @@ fn drawHook(w: *ecs.World, alpha: f32) void {
         const was_z = cv.z;
         e.canvas_xf = cv.xf;
         e.modulate = cv.modulate.mul(p.modulate);
-        e.lit = if (p.lit and p.blend == .alpha) (if (p.light_mask == 0) 1 else 1 + @as(f32, @floatFromInt(p.light_mask))) else 0;
+        e.lit = if (p.lit and p.blend == .alpha) (if (p.light_layers == 0) 1 else 1 + @as(f32, @floatFromInt(p.light_layers))) else 0;
         cv.z = p.z;
         cv.custom(.{ .data = e.key, .bounds = boundsOf(e), .prepare = prepare, .draw = drawEmitter });
         const b = cv.customs.items[cv.customs.items.len - 1].bounds;

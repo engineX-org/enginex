@@ -32,7 +32,7 @@
             .name = "dark wall",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, -6, -8 }, .scale = .{ 40, 14, 0.2 } },
-                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/exposure_dark.material", .cast_shadows = false },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/exposure_dark.material", .cast_shadows = false },
             },
         },
         .{
@@ -54,7 +54,7 @@
             .name = "bright wall",
             .components = .{
                 .Transform3D = .{ .pos = .{ -8, -6, 0 }, .scale = .{ 0.2, 14, 40 } },
-                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/exposure_bright.material", .cast_shadows = false },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/exposure_bright.material", .cast_shadows = false },
             },
         },
         .{

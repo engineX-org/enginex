@@ -32,7 +32,7 @@
             .name = "dot",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 0.8, 0 }, .scale = .{ 0.05, 0.05, 0.05 } },
-                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/glow_e20.material", .cast_shadows = false },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/glow_e20.material", .cast_shadows = false },
             },
         },
         .{
@@ -40,7 +40,7 @@
             .name = "firefly",
             .components = .{
                 .Transform3D = .{ .pos = .{ -1.5, 0.8, 0 }, .scale = .{ 0.017, 0.017, 0.017 } },
-                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/glow_e300.material", .cast_shadows = false },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/glow_e300.material", .cast_shadows = false },
             },
         },
         .{
@@ -62,7 +62,7 @@
             .name = "over",
             .components = .{
                 .Transform3D = .{ .pos = .{ 3, 0.8, 0 }, .scale = .{ 1.2, 1.2, 0.05 } },
-                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/glow_e4.material", .cast_shadows = false },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/glow_e4.material", .cast_shadows = false },
             },
         },
         .{
@@ -70,7 +70,7 @@
             .name = "under",
             .components = .{
                 .Transform3D = .{ .pos = .{ -3, 0.8, 0 }, .scale = .{ 1.2, 1.2, 0.05 } },
-                .MeshRenderer = .{ .mesh = "builtin:cube", .material = "materials/glow_e098.material", .cast_shadows = false },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/glow_e098.material", .cast_shadows = false },
             },
         },
         .{

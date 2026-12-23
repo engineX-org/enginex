@@ -4,9 +4,9 @@ const game = @import("game.zig");
 
 const ecs = e.ecs;
 const tr = e.transform;
-const r3d = e.r3d;
-const lodm = r3d.anim_lod;
-const attach = r3d.attach;
+const render3d = e.render3d;
+const lodm = render3d.anim_lod;
+const attach = render3d.attach;
 const Vec3 = e.math3d.Vec3;
 const Quat = e.math3d.Quat;
 const Sim = game.Sim;
@@ -34,14 +34,14 @@ fn spawnActor(sim: *Sim, pos: Vec3, pin: bool) Actor {
     const body = sim.world.spawn(.{
         tr.Transform3D{ .pos = pos },
         tr.PrevTransform3D{},
-        r3d.MeshRenderer{ .mesh = "hero.glb", .cast_shadows = false },
-        r3d.Animator{ .clip = "Run-loop", .lod_pin = pin },
+        render3d.Mesh3D{ .mesh = "hero.glb", .cast_shadows = false },
+        render3d.Animator3D{ .clip = "Run-loop", .lod_pin = pin },
         Walker{},
     });
     const prop = sim.world.spawn(.{
         tr.Transform3D{},
         tr.PrevTransform3D{},
-        r3d.JointAttachment{ .target = body, .joint = joint_name },
+        render3d.JointAttachment{ .target = body, .joint = joint_name },
     });
     const child = sim.world.spawn(.{
         tr.Transform3D{ .pos = Vec3.v(0, 0.4, 0) },
@@ -52,20 +52,20 @@ fn spawnActor(sim: *Sim, pos: Vec3, pin: bool) Actor {
 }
 
 fn frame(sim: *Sim, alpha: f32) void {
-    r3d.render.beginFrame(&sim.world, r3d.camera3d.current(&sim.world), alpha);
+    render3d.render.beginFrame(&sim.world, e.camera3d.current(&sim.world), alpha);
 }
 
 fn skinPoint(sim: *Sim, a: Actor, alpha: f32) Vec3 {
     const w = &sim.world;
-    const md = &r3d.assets.get(w.get(r3d.MeshRenderer, a.body).?.rt.asset).model;
+    const md = &render3d.assets.get(w.get(render3d.Mesh3D, a.body).?.rt.asset).model;
     const sk = &md.skeleton.?;
     const j = attach.jointIndex(md, joint_name).?;
-    var arena: r3d.anim.skeleton_pose.PoseArena = undefined;
+    var arena: render3d.anim.skeleton_pose.PoseArena = undefined;
     arena.reset();
     const rest = sk.jointWorld(arena.pose(sk), j);
     const rp = Vec3.v(rest[3], rest[7], rest[11]);
-    const an = w.get(r3d.Animator, a.body).?;
-    const m = if (r3d.anim.palettes.current(an)) |rows| rows[j] else r3d.anim.identity_rows;
+    const an = w.get(render3d.Animator3D, a.body).?;
+    const m = if (render3d.anim.palettes.current(an)) |rows| rows[j] else render3d.anim.identity_rows;
     const skinned = Vec3.v(
         m[0] * rp.x + m[1] * rp.y + m[2] * rp.z + m[3],
         m[4] * rp.x + m[5] * rp.y + m[6] * rp.z + m[7],
@@ -117,7 +117,7 @@ fn runScenario(gpa: std.mem.Allocator, workers: ?u32, settings: lodm.Settings, d
     sim.world.addSystem(.update, walkSystem);
     sim.tick(dt);
     sim.tick(dt);
-    const view = r3d.camera3d.current(&sim.world);
+    const view = e.camera3d.current(&sim.world);
     const fwd = view.rot.rotate(Vec3.forward);
     var pos = view.pos.add(fwd.scale(dist));
     pos.y = 0;
@@ -130,7 +130,7 @@ fn runScenario(gpa: std.mem.Allocator, workers: ?u32, settings: lodm.Settings, d
         const alpha: f32 = if (i % 2 == 0) 1.0 else 0.5;
         frame(sim, alpha);
         if (i < 4) continue;
-        const an = sim.world.get(r3d.Animator, a.body).?;
+        const an = sim.world.get(render3d.Animator3D, a.body).?;
         if (an.lod.stale) {
             res.stale_frames += 1;
             continue;
@@ -165,7 +165,7 @@ fn hiddenScenario(gpa: std.mem.Allocator, f: *Failure) !Run {
     defer lodm.deinit();
     sim.tick(dt);
     sim.tick(dt);
-    const view = r3d.camera3d.current(&sim.world);
+    const view = e.camera3d.current(&sim.world);
     const fwd = view.rot.rotate(Vec3.forward);
     var front = view.pos.add(fwd.scale(5));
     front.y = 0;
@@ -177,15 +177,15 @@ fn hiddenScenario(gpa: std.mem.Allocator, f: *Failure) !Run {
         sim.tick(dt);
         frame(sim, 1);
     }
-    f.expect(!sim.world.get(r3d.Animator, a.body).?.lod.stale, "the actor in view is skipped as hidden", .{});
+    f.expect(!sim.world.get(render3d.Animator3D, a.body).?.lod.stale, "the actor in view is skipped as hidden", .{});
     sim.world.get(tr.Transform3D, a.body).?.pos = behind;
     var kept: ?Vec3 = null;
     for (0..60) |_| {
         sim.tick(dt);
         frame(sim, 1);
     }
-    const an = sim.world.get(r3d.Animator, a.body).?;
-    f.expect(an.lod.stale and r3d.anim.palettes.current(an) == null, "the actor behind the camera is not skipped as hidden", .{});
+    const an = sim.world.get(render3d.Animator3D, a.body).?;
+    f.expect(an.lod.stale and render3d.anim.palettes.current(an) == null, "the actor behind the camera is not skipped as hidden", .{});
     const body_pos = sim.world.get(tr.GlobalTransform3D, a.body).?.pos;
     kept = propPos(sim, a).sub(body_pos);
     for (0..30) |_| {
@@ -202,7 +202,7 @@ fn hiddenScenario(gpa: std.mem.Allocator, f: *Failure) !Run {
     sim.world.get(tr.Transform3D, a.body).?.pos = back;
     sim.tick(dt);
     frame(sim, 1);
-    f.expect(!sim.world.get(r3d.Animator, a.body).?.lod.stale, "the actor back in view still has no pose", .{});
+    f.expect(!sim.world.get(render3d.Animator3D, a.body).?.lod.stale, "the actor back in view still has no pose", .{});
     res.worst_snap = propPos(sim, a).sub(skinPoint(sim, a, 1)).length();
     f.expect(res.worst_snap < 1e-3, "the frame that shows the target again has the attachment {d:.6} m from the skin", .{res.worst_snap});
     for (0..20) |_| {
@@ -221,12 +221,12 @@ fn unknownJoint(gpa: std.mem.Allocator, f: *Failure) !void {
     sim.tick(dt);
     const pos = Vec3.v(3, 0, 3);
     const a = spawnActor(sim, pos, false);
-    sim.world.get(r3d.JointAttachment, a.prop).?.joint = "Elbow";
+    sim.world.get(render3d.JointAttachment, a.prop).?.joint = "Elbow";
     for (0..5) |_| {
         sim.tick(dt);
         frame(sim, 1);
     }
-    const att = sim.world.get(r3d.JointAttachment, a.prop).?;
+    const att = sim.world.get(render3d.JointAttachment, a.prop).?;
     f.expect(att.rt.state == .unknown_joint, "an unknown joint gave state {s}", .{@tagName(att.rt.state)});
     f.expect(propPos(sim, a).sub(sim.world.get(tr.GlobalTransform3D, a.body).?.pos).length() < 1e-5, "an unknown joint left the entity away from the target's origin", .{});
 }

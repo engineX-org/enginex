@@ -23,13 +23,13 @@ const e = @import("enginex");
 const game = @import("game.zig");
 
 const gfx = e.gfx;
-const r3d = e.r3d;
+const render3d = e.render3d;
 const tr = e.transform;
 const m3 = e.math3d;
 const stm = e.sokol.time;
 const Vec3 = m3.Vec3;
 const Quat = m3.Quat;
-const streaming = r3d.streaming;
+const streaming = render3d.streaming;
 
 pub const scene_text: [:0]const u8 = @embedFile("checks/streaming.scene");
 
@@ -58,7 +58,7 @@ const models = [_][]const u8{
 const load_radius_m: f32 = 130;
 
 /// The streaming settings of the demo and the check.
-pub fn settings(budget_mb: f32) r3d.streaming.Settings {
+pub fn settings(budget_mb: f32) render3d.streaming.Settings {
     return .{ .enabled = true, .memory_budget_mb = budget_mb, .load_radius = load_radius_m, .unload_radius = 170, .max_jobs = 2 };
 }
 
@@ -74,7 +74,7 @@ pub fn populate(sim: *game.Sim) void {
     var radius: [models.len]f32 = undefined;
     for (models, 0..) |path, i| {
         radius[i] = 4;
-        if (r3d.model.Model.load(e.fileio.alloc, path)) |md| {
+        if (render3d.model.Model.load(e.fileio.alloc, path)) |md| {
             var m = md;
             radius[i] = m.bounds.extents().length();
             m.deinit();
@@ -86,7 +86,7 @@ pub fn populate(sim: *game.Sim) void {
     while (gz > -length) : (gz -= 80) {
         _ = sim.world.spawn(.{
             tr.Transform3D{ .pos = Vec3.v(0, 0, gz), .scale = Vec3.v(40, 1, 40) },
-            r3d.MeshRenderer{ .mesh = "builtin:ground", .cast_shadows = false },
+            render3d.Mesh3D{ .mesh = "builtin:ground", .cast_shadows = false },
         });
     }
     var rng = std.Random.DefaultPrng.init(7);
@@ -103,7 +103,7 @@ pub fn populate(sim: *game.Sim) void {
             const pos = Vec3.v(x, 0, z);
             const ent = sim.world.spawn(.{
                 tr.Transform3D{ .pos = pos, .rot = Quat.axisAngle(Vec3.up, rnd.float(f32) * 6.2831853), .scale = Vec3.v(scale, scale, scale) },
-                r3d.MeshRenderer{ .mesh = models[kind] },
+                render3d.Mesh3D{ .mesh = models[kind] },
             });
             props[n_props] = .{ .ent = ent, .path = models[kind], .pos = pos.add(Vec3.v(0, radius[kind] * scale * 0.5, 0)), .radius = radius[kind] * scale };
             n_props += 1;
@@ -332,10 +332,10 @@ pub const Check = struct {
         self.stream_ms_max = streaming.stats.update_cpu_ms_max;
         self.stream_wall_max = streaming.stats.update_ms_max;
         self.peak_resident = streaming.stats.peak_bytes;
-        const cam = e.r3d.camera3d.current(&sim.world).pos;
+        const cam = e.camera3d.current(&sim.world).pos;
         for (props[0..n_props]) |*p| {
-            const mr = sim.world.get(r3d.MeshRenderer, p.ent) orelse continue;
-            const there = mr.rt.asset != r3d.assets.invalid;
+            const mr = sim.world.get(render3d.Mesh3D, p.ent) orelse continue;
+            const there = mr.rt.asset != render3d.assets.invalid;
             const surf = p.pos.sub(cam).length() - p.radius;
             if (surf <= far and !there) self.late += 1;
             if (self.frame_n == 1) {
@@ -359,7 +359,7 @@ pub const Check = struct {
     fn writeRef(self: *Check) void {
         var total: usize = 0;
         for (models) |path| {
-            if (r3d.assets.find(path)) |h| total += r3d.assets.get(h).bytes;
+            if (render3d.assets.find(path)) |h| total += render3d.assets.get(h).bytes;
         }
         var buf: [256]u8 = undefined;
         const txt = std.fmt.bufPrintSentinel(&buf, "world_bytes={d}\nframe_max={d:.3}\nframe_p99={d:.3}\n", .{ total, self.frame_max, self.p99() }, 0) catch return;
@@ -517,7 +517,7 @@ fn setFocus(sim: *game.Sim, z: f32, y: f32) void {
 }
 
 fn setYaw(sim: *game.Sim, yaw: f32) void {
-    sim.world.get(e.r3d.camera3d.ThirdPersonOrbit, sim.orbit_cam).?.yaw = yaw;
+    sim.world.get(e.camera3d.ThirdPersonOrbit, sim.orbit_cam).?.yaw = yaw;
 }
 
 // ------------------------------------------------------------------------------ pictures

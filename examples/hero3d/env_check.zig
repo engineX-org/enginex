@@ -11,7 +11,7 @@ const e = @import("enginex");
 const game = @import("game.zig");
 
 const gfx = e.gfx;
-const r3d = e.r3d;
+const render3d = e.render3d;
 const m3 = e.math3d;
 const Vec3 = m3.Vec3;
 
@@ -57,7 +57,7 @@ pub const Check = struct {
             self.fail("the two shots differ in size", .{});
             return 1;
         }
-        const vp = r3d.render.frame.vp;
+        const vp = render3d.render.frame.vp;
         const up_at = pixelOf(vp, Vec3.v(1.6, 1.3, 2), on);
         const down_at = pixelOf(vp, Vec3.v(4.4, 1.3, 2), on);
         // The floor in front of the hero, and the top row of the picture.
@@ -102,14 +102,14 @@ pub const Check = struct {
 fn aim(sim: *game.Sim, name: []const u8, dir: Vec3) void {
     const ent = game.byName(&sim.world, name) orelse return;
     const t = sim.world.get(e.transform.Transform3D, ent).?;
-    const to_eye = r3d.render.frame.view.pos.sub(t.pos).normalized();
+    const to_eye = render3d.render.frame.view.pos.sub(t.pos).normalized();
     const normal = to_eye.add(dir).normalized();
     t.rot = m3.Quat.lookRotation(normal.neg(), Vec3.up);
 }
 
 fn setEnabled(sim: *game.Sim, on: bool) void {
     const ent = game.byName(&sim.world, "environment") orelse return;
-    sim.world.get(r3d.Environment, ent).?.enabled = on;
+    sim.world.get(render3d.Environment, ent).?.enabled = on;
 }
 
 fn pixelOf(vp: m3.Mat4, at: Vec3, img: gfx.Rgba) [2]i32 {

@@ -16,7 +16,7 @@ const ecs = e.ecs;
 const gfx = e.gfx;
 const prof = e.profiler;
 const text = e.text;
-const camera = e.camera;
+const camera2d = e.camera2d;
 const m = e.math;
 const stm = e.sokol.time;
 const Sim = sim_mod.Sim;
@@ -61,8 +61,8 @@ const Game = struct {
             .rng = m.Rng.init(flags.seed),
             .seed = flags.seed,
         });
-        camera.install(&world, .{});
-        cam = world.spawn(.{ e.physics.Transform2D{}, camera.Camera2D{} });
+        camera2d.install(&world, .{});
+        cam = world.spawn(.{ e.physics2d.Transform2D{}, camera2d.Camera2D{} });
         map.bind(.more, &.{ .{ .key = .UP }, .{ .key = .EQUAL }, .{ .key = .KP_ADD }, .{ .button = .dpad_up } });
         map.bind(.fewer, &.{ .{ .key = .DOWN }, .{ .key = .MINUS }, .{ .key = .KP_SUBTRACT }, .{ .button = .dpad_down } });
         map.bind(.pause, &.{ .{ .key = .SPACE }, .{ .button = .a } });
@@ -146,11 +146,11 @@ fn draw(ctx: *e.app.Ctx, alpha: f32) void {
 
     // The camera is fixed: it shows the whole world, re-fitted when the world or the window changes.
     const zoom = @min(gfx.view_w / s.w, gfx.view_h / s.h) * 0.96;
-    const c2 = world.get(camera.Camera2D, cam).?;
+    const c2 = world.get(camera2d.Camera2D, cam).?;
     if (c2.zoom != zoom or s.world_changed) {
         c2.zoom = zoom;
-        world.get(e.physics.Transform2D, cam).?.pos = m.v2(s.w * 0.5, s.h * 0.5);
-        camera.snap(&world);
+        world.get(e.physics2d.Transform2D, cam).?.pos = m.v2(s.w * 0.5, s.h * 0.5);
+        camera2d.snap(&world);
         s.world_changed = false;
     }
 

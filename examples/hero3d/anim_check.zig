@@ -5,7 +5,7 @@ const game = @import("game.zig");
 const ecs = e.ecs;
 const anim = e.anim;
 const tr = e.transform;
-const r3d = e.r3d;
+const render3d = e.render3d;
 const Vec3 = e.math3d.Vec3;
 
 const dt: f32 = 1.0 / 60.0;
@@ -39,7 +39,7 @@ fn once(gpa: std.mem.Allocator, workers: ?u32) !Result {
         e.scene.Name{ .str = "Lamp" },
         tr.ChildOf{ .parent = door },
         tr.Transform3D{ .pos = Vec3.v(0, 3, 0) },
-        r3d.PointLight{ .intensity = 0 },
+        render3d.PointLight3D{ .intensity = 0 },
     });
     const an = w.resource(anim.Anim).?;
     var cmd = w.commands();
@@ -61,11 +61,11 @@ fn once(gpa: std.mem.Allocator, workers: ?u32) !Result {
             .timeline_done => r.finished = tick,
             else => return error.UnexpectedEvent,
         };
-        const light = w.get(r3d.PointLight, lamp).?;
+        const light = w.get(render3d.PointLight3D, lamp).?;
         if (tick == 30) r.light_at_30 = bits(light.intensity);
         if (tick == 60) r.light_at_60 = bits(light.intensity);
     }
-    const light = w.get(r3d.PointLight, lamp).?;
+    const light = w.get(render3d.PointLight3D, lamp).?;
     r.light_end = bits(light.intensity);
     r.door_x_end = bits(w.get(tr.Transform3D, door).?.pos.x);
     r.color_end = .{ bits(light.color.r), bits(light.color.g), bits(light.color.b), bits(light.color.a) };

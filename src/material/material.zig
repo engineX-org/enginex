@@ -45,7 +45,7 @@ const profile = @import("../profile.zig");
 pub const Diag = schema.Diag;
 
 /// The vertex layout a material draws with. `static_mesh` is the layout of the 3D renderer: the vertex
-/// stream is `r3d.model.Vertex` (pos, normal, tangent, uv0) and the per-instance matrix rows. A skinned mesh
+/// stream is `render3d.model.Vertex` (pos, normal, tangent, uv0) and the per-instance matrix rows. A skinned mesh
 /// draws with it too: the skin cache holds its skinned vertices.
 pub const Layout = enum {
     fullscreen,

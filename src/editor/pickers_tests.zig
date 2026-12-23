@@ -8,7 +8,7 @@ const value = @import("../anim/value.zig");
 const transform = @import("../transform.zig");
 const sprite2d = @import("../sprite2d.zig");
 const lights2d = @import("../lights2d.zig");
-const camera = @import("../camera/camera.zig");
+const camera2d = @import("../camera2d/camera2d.zig");
 const gfx = @import("../gfx.zig");
 const profile = @import("../profile.zig");
 const ig = @import("ig.zig");
@@ -44,7 +44,7 @@ var reg_ready = false;
 
 fn registry() *const scene.Registry {
     if (!reg_ready) {
-        reg_storage = scene.Registry.init(.{ Transform2D, Lamp, camera.Camera2D, camera.Follow } ++ sprite2d.components ++ lights2d.components ++ anim.components);
+        reg_storage = scene.Registry.init(.{ Transform2D, Lamp, camera2d.Camera2D, camera2d.CameraFollow2D } ++ sprite2d.components ++ lights2d.components ++ anim.components);
         reg_ready = true;
     }
     return &reg_storage;
@@ -72,9 +72,9 @@ const scene_text =
     \\        .{ .id = 5, .name = "hero", .components = .{
     \\            .Transform2D = .{},
     \\            .Sprite2D = .{},
-    \\            .SpriteAnimator = .{ .sheet = "anim/hero.anim2d", .clip = "walk" },
+    \\            .SpriteAnimator2D = .{ .sheet = "anim/hero.anim2d", .clip = "walk" },
     \\        } },
-    \\        .{ .id = 6, .name = "cam", .components = .{ .Camera2D = .{}, .Follow = .{ .target = 1 } } },
+    \\        .{ .id = 6, .name = "cam", .components = .{ .Camera2D = .{}, .CameraFollow2D = .{ .target = 1 } } },
     \\        .{ .id = 7, .name = "dusk", .components = .{ .CanvasModulate = .{} } },
     \\    },
     \\}
@@ -90,8 +90,8 @@ const Game = struct {
         g.world = try ecs.World.init(alloc, .{ .threads = 0 });
         anim.install(&g.world, .{ .registry = registry(), .source = source.source() });
         sprite2d.install(&g.world);
-        camera.install(&g.world, .{});
-        const z = try scene.loader_dupeZ(alloc, text);
+        camera2d.install(&g.world, .{});
+        const z = try scene.dupeZ(alloc, text);
         defer alloc.free(z);
         var diag: scene.Diag = .{};
         g.loaded = scene.loadBytes(&g.world, &g.prefabs, "scenes/t.scene", z, .{ .diag = &diag }) catch |err| {
@@ -493,13 +493,13 @@ test "editor: the path list of a Tween is what its target can run: every listed 
     try expectEqual(@as(?bool, null), scene.pick.accepts(&r.request(3, "Tween", "to"), "float"));
 }
 
-test "editor: the clips and variants of a SpriteAnimator are the sheet's, and a variant the sheet lacks is noted" {
+test "editor: the clips and variants of a SpriteAnimator2D are the sheet's, and a variant the sheet lacks is noted" {
     const r = try Rig.open();
     defer r.close();
     const doc = &r.ed.doc;
     const sheet = try r.world().resource(anim.Anim).?.loadSheet("anim/hero.anim2d");
 
-    const clip_req = r.request(5, "SpriteAnimator", "clip");
+    const clip_req = r.request(5, "SpriteAnimator2D", "clip");
     var clips = try Names.of(&clip_req);
     defer clips.deinit();
     try expectEqual(sheet.clips.len, clips.list.items.len);
@@ -507,7 +507,7 @@ test "editor: the clips and variants of a SpriteAnimator are the sheet's, and a 
     try expectEqual(@as(?bool, false), scene.pick.accepts(&clip_req, "run"));
     try expect(sprite_anim.resolve(sheet, "run", "") == null);
 
-    const variant_req = r.request(5, "SpriteAnimator", "variant");
+    const variant_req = r.request(5, "SpriteAnimator2D", "variant");
     var variants = try Names.of(&variant_req);
     defer variants.deinit();
     try expectEqual(@as(usize, 1), variants.list.items.len);
@@ -517,26 +517,26 @@ test "editor: the clips and variants of a SpriteAnimator are the sheet's, and a 
     try expectEqualStrings("walk", sprite_anim.resolve(sheet, "walk", "up").?.name);
 
     r.select(5);
-    try r.click("pick:SpriteAnimator.variant");
+    try r.click("pick:SpriteAnimator2D.variant");
     try expect(Rig.has("opt:left") and !Rig.has("opt:walk"));
     try r.click("opt:left");
-    try expectEqualStrings("left", try doc.getString(5, "SpriteAnimator", "variant"));
+    try expectEqualStrings("left", try doc.getString(5, "SpriteAnimator2D", "variant"));
     {
-        const n = r.notes(5, "SpriteAnimator");
+        const n = r.notes(5, "SpriteAnimator2D");
         try expectEqual(@as(usize, 0), problems(&n));
     }
-    try doc.setField(5, "SpriteAnimator", "variant", "up");
+    try doc.setField(5, "SpriteAnimator2D", "variant", "up");
     {
-        const n = r.notes(5, "SpriteAnimator");
+        const n = r.notes(5, "SpriteAnimator2D");
         try expect(problem(&n, "variant: the clip has no variant 'up', so it plays without one"));
     }
-    try doc.setField(5, "SpriteAnimator", "clip", "run");
+    try doc.setField(5, "SpriteAnimator2D", "clip", "run");
     {
-        const n = r.notes(5, "SpriteAnimator");
+        const n = r.notes(5, "SpriteAnimator2D");
         try expect(problem(&n, "no clip 'run' in this sheet"));
     }
-    try doc.setField(5, "SpriteAnimator", "sheet", "anim/hero.timeline");
-    const sheet_field = fields.locate(&doc.reg.entries[doc.reg.find("SpriteAnimator").?].fields, "sheet").?.field;
+    try doc.setField(5, "SpriteAnimator2D", "sheet", "anim/hero.timeline");
+    const sheet_field = fields.locate(&doc.reg.entries[doc.reg.find("SpriteAnimator2D").?].fields, "sheet").?.field;
     try expect(!sheet_field.hint.extFits("anim/hero.timeline") and sheet_field.hint.extFits("anim/hero.anim2d"));
     var eb: [64]u8 = undefined;
     try expectEqualStrings("not a .anim2d file", inspector.extNote(&sheet_field.hint, &eb));
@@ -546,11 +546,11 @@ fn extsOf(reg: *const scene.Registry, comp: []const u8, field: []const u8) []con
     return fields.locate(&reg.entries[reg.find(comp).?].fields, field).?.field.hint.exts;
 }
 
-test "editor: the files of a TimelinePlayer, an AnimGraph and a SpriteAnimator are picked by their extension" {
+test "editor: the files of a TimelinePlayer, an AnimGraph and a SpriteAnimator2D are picked by their extension" {
     const reg = registry();
     try expectEqualStrings(".timeline", extsOf(reg, "TimelinePlayer", "asset")[0]);
     try expectEqualStrings(".animgraph", extsOf(reg, "AnimGraph", "asset")[0]);
-    try expectEqualStrings(".anim2d", extsOf(reg, "SpriteAnimator", "sheet")[0]);
+    try expectEqualStrings(".anim2d", extsOf(reg, "SpriteAnimator2D", "sheet")[0]);
     const two: scene.Hint = .{ .exts = &.{ ".glb", ".gltf" } };
     try expect(two.extFits("a/b.gltf") and two.extFits("b.glb") and !two.extFits("b.glb.png"));
     var eb: [64]u8 = undefined;
@@ -590,7 +590,7 @@ test "editor: the layers and the composite pass of a 2D component are the render
     try r.click("pick:Sprite2D.layer");
     try expect(Rig.has("opt:world") and Rig.has("opt:normals") and Rig.has("opt:hud"));
     try r.click("opt:hud");
-    try expectEqualStrings("hud", r.world().get(sprite2d.Sprite, r.entity(5)).?.layer);
+    try expectEqualStrings("hud", r.world().get(sprite2d.Sprite2D, r.entity(5)).?.layer);
     try doc.setField(5, "Sprite2D", "layer", "wrld");
     try doc.setField(5, "Sprite2D", "normal_layer", "bumps");
     {
@@ -621,24 +621,24 @@ test "editor: the layers and the composite pass of a 2D component are the render
     try expectEqual(plan.layers.len, bits.list.items.len);
     for (bits.list.items, 0..) |name, i| try expectEqual(@as(?u8, @intCast(i)), plan.layerIndex(name));
     r.select(6);
-    try r.click("bits:Camera2D.layer_mask");
+    try r.click("bits:Camera2D.mask");
     try r.click("bits-none");
     try r.click("bit:2");
-    const cam = r.world().get(camera.Camera2D, r.entity(6)).?;
-    try expectEqual(@as(u32, 1) << @intCast(plan.layerIndex("hud").?), cam.layer_mask);
+    const cam = r.world().get(camera2d.Camera2D, r.entity(6)).?;
+    try expectEqual(@as(u32, 1) << @intCast(plan.layerIndex("hud").?), cam.mask);
     try r.click("bit:0");
-    try expectEqual(@as(u32, 0b101), cam.layer_mask);
+    try expectEqual(@as(u32, 0b101), cam.mask);
     var sb: [96]u8 = undefined;
     const names = [_][]const u8{ bits.list.items[0], bits.list.items[1], bits.list.items[2] };
-    try expectEqualStrings("world, hud", inspector.bitsSummary(&names, 32, cam.layer_mask, &sb));
+    try expectEqualStrings("world, hud", inspector.bitsSummary(&names, 32, cam.mask, &sb));
     r.press(c.ImGuiKey_Escape);
 }
 
-test "editor: a camera's output is one of the brain's, and its Follow target an entity with a Transform2D" {
+test "editor: a camera's output is one of the brain's, and its CameraFollow2D target an entity with a Transform2D" {
     const r = try Rig.open();
     defer r.close();
     const doc = &r.ed.doc;
-    const brain = r.world().resource(camera.CameraBrain).?;
+    const brain = r.world().resource(camera2d.CameraBrain2D).?;
     _ = brain.addOutput(m.Rect.r(0.5, 0, 0.5, 1)).?;
 
     const req = r.request(6, "Camera2D", "output");
@@ -653,27 +653,27 @@ test "editor: a camera's output is one of the brain's, and its Follow target an 
     try r.click("pick:Camera2D.output");
     try expect(Rig.has("opt:0") and Rig.has("opt:1") and !Rig.has("opt:2"));
     try r.click("opt:1");
-    try expectEqual(@as(u8, 1), r.world().get(camera.Camera2D, r.entity(6)).?.output);
+    try expectEqual(@as(u8, 1), r.world().get(camera2d.Camera2D, r.entity(6)).?.output);
     try doc.setField(6, "Camera2D", "output", @as(u8, 3));
     {
         const n = r.notes(6, "Camera2D");
         try expect(problem(&n, "output: the camera brain has no output 3"));
     }
 
-    const follow = r.request(6, "Follow", "target");
+    const follow = r.request(6, "CameraFollow2D", "target");
     for (r.ed.items.items) |it| try expectEqual(r.world().has(Transform2D, it.e), scene.pick.entityAccepted(&follow, it.e));
-    try r.click("entity:Follow.target");
+    try r.click("entity:CameraFollow2D.target");
     try expect(Rig.has("opt:hub  #1") and Rig.has("opt:lamp  #2") and Rig.has("opt:hero  #5"));
     try expect(!Rig.has("opt:bare  #4") and !Rig.has("opt:cam  #6") and !Rig.has("opt:dusk  #7"));
     try r.click("opt:lamp  #2");
-    try expect(r.world().get(camera.Follow, r.entity(6)).?.target.eql(r.entity(2)));
+    try expect(r.world().get(camera2d.CameraFollow2D, r.entity(6)).?.target.eql(r.entity(2)));
     {
-        const n = r.notes(6, "Follow");
+        const n = r.notes(6, "CameraFollow2D");
         try expectEqual(@as(usize, 0), problems(&n));
     }
-    try doc.setField(6, "Follow", "target", r.entity(7));
+    try doc.setField(6, "CameraFollow2D", "target", r.entity(7));
     {
-        const n = r.notes(6, "Follow");
+        const n = r.notes(6, "CameraFollow2D");
         try expect(problem(&n, "target: dusk has no Transform2D"));
     }
 }
@@ -684,7 +684,7 @@ test "editor: a light mask is a checkbox per bit, with the names the game gave t
     const r = try Rig.open();
     defer r.close();
     r.select(5);
-    try r.click("bits:Sprite2D.light_mask");
+    try r.click("bits:Sprite2D.light_layers");
     for (0..8) |bit| {
         var kb: [16]u8 = undefined;
         try expect(Rig.has(try std.fmt.bufPrint(&kb, "bit:{d}", .{bit})));
@@ -693,18 +693,18 @@ test "editor: a light mask is a checkbox per bit, with the names the game gave t
     try r.click("bit:1");
     try r.click("bit:2");
     try r.click("bit:3");
-    const sprite = r.world().get(sprite2d.Sprite, r.entity(5)).?;
-    try expectEqual(@as(u8, 0b1110), sprite.light_mask);
+    const sprite = r.world().get(sprite2d.Sprite2D, r.entity(5)).?;
+    try expectEqual(@as(u8, 0b1110), sprite.light_layers);
     var sb: [96]u8 = undefined;
-    try expectEqualStrings("player, bit 2, ui", inspector.bitsSummary(&.{ "world", "player", "", "ui" }, 8, sprite.light_mask, &sb));
+    try expectEqualStrings("player, bit 2, ui", inspector.bitsSummary(&.{ "world", "player", "", "ui" }, 8, sprite.light_layers, &sb));
     try r.click("bits-all");
-    try expectEqual(@as(u8, 255), sprite.light_mask);
+    try expectEqual(@as(u8, 255), sprite.light_layers);
     try expectEqualStrings("all", inspector.bitsSummary(&.{}, 8, 255, &sb));
     try expectEqualStrings("none", inspector.bitsSummary(&.{}, 8, 0, &sb));
     r.press(c.ImGuiKey_Escape);
 
-    const light_field = fields.locate(&registry().entries[registry().find("PointLight2D").?].fields, "cull_mask").?.field;
+    const light_field = fields.locate(&registry().entries[registry().find("PointLight2D").?].fields, "light_mask").?.field;
     try expectEqualStrings(lights2d.light_bits, light_field.hint.bits.?);
-    const shadow_field = fields.locate(&registry().entries[registry().find("LightOccluder2D").?].fields, "light_mask").?.field;
+    const shadow_field = fields.locate(&registry().entries[registry().find("LightOccluder2D").?].fields, "shadow_layers").?.field;
     try expectEqualStrings(lights2d.shadow_bits, shadow_field.hint.bits.?);
 }

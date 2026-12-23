@@ -33,13 +33,13 @@ pub const Pose = struct {
 /// entity that has no global yet); null when it has no transform.
 pub fn world(w: *ecs.World, e: ecs.Entity) ?GlobalTransform3D {
     if (w.get(GlobalTransform3D, e)) |g| return g.*;
-    return tr.computeWorld3(w, e);
+    return tr.computeWorld3D(w, e);
 }
 
 /// The world pose of a body entity from its local chain: right after a game write to `Transform3D`
 /// (before the next propagation) this is the value that counts.
 pub fn read(w: *ecs.World, e: ecs.Entity) ?Pose {
-    const g = tr.computeWorld3(w, e) orelse return null;
+    const g = tr.computeWorld3D(w, e) orelse return null;
     return .{ .pos = g.pos, .rot = g.rot };
 }
 
@@ -66,13 +66,13 @@ pub fn write(w: *ecs.World, e: ecs.Entity, p: Pose) void {
             t.rot = p.rot;
         }
     } else if (w.has(ChildOf, e)) {
-        var g = tr.computeWorld3(w, e) orelse return;
+        var g = tr.computeWorld3D(w, e) orelse return;
         g.pos = p.pos;
         g.rot = p.rot;
         if (w.get(ChildOf, e).?.parent.isNull()) {
             t.pos = p.pos;
             t.rot = p.rot;
-        } else if (tr.computeWorld3(w, w.get(ChildOf, e).?.parent)) |pg| {
+        } else if (tr.computeWorld3D(w, w.get(ChildOf, e).?.parent)) |pg| {
             const loc = g.relativeTo(pg);
             t.pos = loc.pos;
             t.rot = loc.rot;

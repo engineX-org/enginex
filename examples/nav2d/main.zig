@@ -19,11 +19,11 @@ const ecs = e.ecs;
 const gfx = e.gfx;
 const m = e.math;
 const steering = e.steering;
-const camera = e.camera;
-const physics = e.physics;
+const camera2d = e.camera2d;
+const physics2d = e.physics2d;
 const nav2d = e.nav2d;
 const Vec2 = m.Vec2;
-const Transform2D = physics.Transform2D;
+const Transform2D = physics2d.Transform2D;
 const NavAgent2D = nav2d.NavAgent2D;
 
 const Act = enum { door, restart, quit };
@@ -66,9 +66,9 @@ fn build(scene_text: ?[:0]const u8) !void {
     const gpa = e.fileio.alloc;
     world = try ecs.World.init(gpa, .{ .threads = threads_arg });
     errdefer world.deinit();
-    physics.install(&world, .{ .layers = level.L.Matrix.none(), .gravity = Vec2{} });
-    camera.install(&world, .{});
-    cam = world.spawn(.{ Transform2D{}, camera.Camera2D{} });
+    physics2d.install(&world, .{ .layers = level.L.Matrix.none(), .gravity = Vec2{} });
+    camera2d.install(&world, .{});
+    cam = world.spawn(.{ Transform2D{}, camera2d.Camera2D{} });
     nav2d.install(&world, .{ .debug_draw = debug_arg });
     nav2d.bakeFrom(&world, level.Layer);
     steering.install(&world, .{ .seed = 1 });
@@ -192,9 +192,9 @@ fn tickWorld(dt: f32) void {
 fn finishCheck() void {
     var arrived: u32 = 0;
     var total: u32 = 0;
-    var it = world.query(.{ Transform2D, NavAgent2D, steering.Agent }).chunks();
+    var it = world.query(.{ Transform2D, NavAgent2D, steering.SteerAgent }).chunks();
     while (it.next()) |ch| {
-        for (ch.slice(Transform2D), ch.slice(NavAgent2D), ch.slice(steering.Agent)) |t, a, s| {
+        for (ch.slice(Transform2D), ch.slice(NavAgent2D), ch.slice(steering.SteerAgent)) |t, a, s| {
             total += 1;
             if (a.state == .arrived and t.pos.dist(target_pos) < 60) {
                 arrived += 1;
@@ -244,17 +244,17 @@ fn outline(o: *const level.Obstacle, buf: []Vec2) []Vec2 {
 fn renderWorld() void {
     frames += 1;
     const zoom = @min(gfx.view_w / level_w, gfx.view_h / level_h) * 0.97;
-    const c2 = world.get(camera.Camera2D, cam).?;
+    const c2 = world.get(camera2d.Camera2D, cam).?;
     if (c2.zoom != zoom) {
         c2.zoom = zoom;
         world.get(Transform2D, cam).?.pos = .{ .x = level_w * 0.5, .y = level_h * 0.5 };
-        camera.snap(&world);
+        camera2d.snap(&world);
     }
 
     const cv = gfx.layer("world");
     cv.rect(m.Rect.r(0, 0, level_w, level_h), m.Color.hex("10172a"));
     var buf: [64]Vec2 = undefined;
-    var oit = world.query(.{ Transform2D, physics.Body2D, level.Collider2D }).chunks();
+    var oit = world.query(.{ Transform2D, physics2d.Body2D, level.Collider2D }).chunks();
     while (oit.next()) |ch| {
         for (ch.slice(Transform2D), ch.slice(level.Collider2D)) |t, c| {
             const o = level.Obstacle.init(t.pos, t.rot, c.shape);
@@ -262,9 +262,9 @@ fn renderWorld() void {
         }
     }
     cv.circle(target_pos, 6, m.Color.hex("ffffff"));
-    var it = world.query(.{ Transform2D, steering.Agent, Look }).chunks();
+    var it = world.query(.{ Transform2D, steering.SteerAgent, Look }).chunks();
     while (it.next()) |ch| {
-        for (ch.slice(Transform2D), ch.slice(steering.Agent), ch.slice(Look)) |t, a, l| {
+        for (ch.slice(Transform2D), ch.slice(steering.SteerAgent), ch.slice(Look)) |t, a, l| {
             cv.circle(t.pos, a.radius, agent_colors[l.index % agent_colors.len]);
         }
     }

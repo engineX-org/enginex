@@ -9,7 +9,7 @@ const e = @import("enginex");
 const game = @import("game.zig");
 
 const gfx = e.gfx;
-const r3d = e.r3d;
+const render3d = e.render3d;
 const m3 = e.math3d;
 const Vec3 = m3.Vec3;
 
@@ -62,7 +62,7 @@ pub const Check = struct {
             self.fail("the shots differ in size", .{});
             return 1;
         }
-        const vp = r3d.render.frame.vp;
+        const vp = render3d.render.frame.vp;
         // Floor with nothing near it; the foot of the wall is sampled below.
         const open_at = pixelOf(vp, Vec3.v(1.5, 0, 9.5), base);
         const near_at = pixelOf(vp, Vec3.v(4.5, 0.6, 9.2), base);
@@ -104,7 +104,7 @@ fn setAo(on: bool) void {
 
 fn setFog(sim: *game.Sim, on: bool) void {
     const ent = game.byName(&sim.world, "environment") orelse return;
-    sim.world.get(r3d.Environment, ent).?.fog = on;
+    sim.world.get(render3d.Environment, ent).?.fog = on;
 }
 
 fn pixelOf(vp: m3.Mat4, at: Vec3, img: gfx.Rgba) [2]i32 {

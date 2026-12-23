@@ -23,11 +23,11 @@ const e = @import("enginex");
 const game = @import("game.zig");
 
 const gfx = e.gfx;
-const r3d = e.r3d;
+const render3d = e.render3d;
 const tr = e.transform;
 const m3 = e.math3d;
 const Vec3 = m3.Vec3;
-const particles = r3d.particles;
+const particles = render3d.particles;
 
 pub const scene_text: [:0]const u8 = @embedFile("checks/particles.scene");
 
@@ -171,7 +171,7 @@ pub const Check = struct {
                 if (info.steps == probe_steps and self.probe_n == 0) {
                     self.probe_n = info.steps;
                     self.probe_dt = info.time / @as(f32, @floatFromInt(info.steps));
-                    self.probe_vp = r3d.render.frame.vp_still;
+                    self.probe_vp = render3d.render.frame.vp_still;
                     gfx.requestScreenshot(probe_png);
                 }
                 if (self.probe_n != 0 and self.pk > 8 + probe_steps) {
@@ -185,7 +185,7 @@ pub const Check = struct {
                 const info = particles.info(entity(sim, "cloud") orelse return null) orelse return null;
                 if (info.steps == cloud_steps and self.cloud_n == 0) {
                     self.cloud_n = info.steps;
-                    self.cloud_vp = r3d.render.frame.vp_still;
+                    self.cloud_vp = render3d.render.frame.vp_still;
                     gfx.requestScreenshot(if (self.repeat) cloud_repeat_png else cloud_gpu_png);
                 }
                 if (self.cloud_n != 0 and self.pk > 10 + cloud_steps) {
@@ -211,7 +211,7 @@ pub const Check = struct {
                 const info = particles.info(entity(sim, "dropper") orelse return null) orelse return null;
                 if (info.steps == floor_steps and self.floor_n == 0) {
                     self.floor_n = info.steps;
-                    self.floor_vp = r3d.render.frame.vp_still;
+                    self.floor_vp = render3d.render.frame.vp_still;
                     gfx.requestScreenshot(floor_on_png);
                 }
                 if (self.floor_n != 0 and self.pk > 10 + floor_steps) {
@@ -228,7 +228,7 @@ pub const Check = struct {
             .local_a => {
                 const info = particles.info(entity(sim, "world dot") orelse return null) orelse return null;
                 if (info.steps >= 10) {
-                    self.local_vp = r3d.render.frame.vp_still;
+                    self.local_vp = render3d.render.frame.vp_still;
                     gfx.requestScreenshot(local_a_png);
                     self.go(.local_b);
                 }
@@ -249,11 +249,11 @@ pub const Check = struct {
                 const info = particles.info(entity(sim, "soft") orelse return null) orelse return null;
                 if (info.steps == 5 and self.soft_n == 0) {
                     self.soft_n = info.steps;
-                    self.soft_vp = r3d.render.frame.vp_still;
+                    self.soft_vp = render3d.render.frame.vp_still;
                     gfx.requestScreenshot(soft_on_png);
                 }
                 if (self.soft_n != 0 and self.pk > 20) {
-                    const p = sim.world.get(r3d.GpuParticles3D, entity(sim, "soft").?).?;
+                    const p = sim.world.get(render3d.GpuParticles3D, entity(sim, "soft").?).?;
                     p.softness = 0;
                     start(sim, "soft");
                     self.soft_n = 0;
@@ -352,7 +352,7 @@ pub const Check = struct {
                 const info = particles.info(ent) orelse return null;
                 if (info.steps == ghost_a_steps and self.ghost_n == 0) {
                     self.ghost_n = 1;
-                    self.ghost_vp = r3d.render.frame.vp_still;
+                    self.ghost_vp = render3d.render.frame.vp_still;
                     gfx.requestScreenshot(ghost_pngs[self.aa][0]);
                 }
                 if (info.steps == ghost_b_steps and self.ghost_n == 1) {
@@ -531,7 +531,7 @@ pub const Check = struct {
         // The burst against the CPU reference.
         {
             const ent = entity(sim, "cloud").?;
-            var p = sim.world.get(r3d.GpuParticles3D, ent).?.*;
+            var p = sim.world.get(render3d.GpuParticles3D, ent).?.*;
             p.emitting = true;
             const g = sim.world.get(tr.Transform3D, ent).?;
             const xf = particles.xfOf(m3.Mat4.compose(g.pos, g.rot, g.scale));
@@ -751,20 +751,20 @@ fn entity(sim: *game.Sim, name: []const u8) ?e.ecs.Entity {
 
 fn enable(sim: *game.Sim, name: []const u8, on: bool) void {
     const ent = entity(sim, name) orelse return;
-    if (sim.world.get(r3d.GpuParticles3D, ent)) |p| p.emitting = on;
-    if (sim.world.get(r3d.ParticleCollider, ent)) |c| c.enabled = on;
+    if (sim.world.get(render3d.GpuParticles3D, ent)) |p| p.emitting = on;
+    if (sim.world.get(render3d.ParticleCollider, ent)) |c| c.enabled = on;
 }
 
 fn hide(sim: *game.Sim, name: []const u8, on: bool) void {
     const ent = entity(sim, name) orelse return;
-    if (sim.world.get(r3d.GpuParticles3D, ent)) |p| p.visible = !on;
+    if (sim.world.get(render3d.GpuParticles3D, ent)) |p| p.visible = !on;
 }
 
 /// Starts the emitter from nothing, visible.
 fn start(sim: *game.Sim, name: []const u8) void {
     const ent = entity(sim, name) orelse return;
     particles.restart(ent);
-    if (sim.world.get(r3d.GpuParticles3D, ent)) |p| {
+    if (sim.world.get(render3d.GpuParticles3D, ent)) |p| {
         p.emitting = true;
         p.visible = true;
     }

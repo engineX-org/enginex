@@ -131,7 +131,7 @@ pub const Enemy = struct {
     }
 
     /// The capsule collider of a kind, origin at the feet: a tall capsule, or a wide one for the mite.
-    pub fn shape(k: Kind) e.physics.Shape {
+    pub fn shape(k: Kind) e.physics2d.Shape {
         const d = data(k);
         if (d.size.x > d.size.y) {
             const r = d.size.y * 0.5;

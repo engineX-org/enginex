@@ -2,7 +2,7 @@ const std = @import("std");
 const ecs = @import("ecs/ecs.zig");
 const scene = @import("scene/scene.zig");
 const tr = @import("transform.zig");
-const camera = @import("camera/camera.zig");
+const camera2d = @import("camera2d/camera2d.zig");
 const gfx = @import("gfx.zig");
 const m = @import("math.zig");
 const sprite2d = @import("sprite2d.zig");
@@ -38,9 +38,9 @@ const Fx = struct {
         errdefer f.world.deinit();
         f.prefabs = scene.Prefabs.init(alloc, registry(), scene.Source.none);
         errdefer f.prefabs.deinit();
-        tr.install(&f.world);
-        f.world.addSystem(.pre_update, tr.savePrev);
-        camera.install(&f.world, .{});
+        tr.install2D(&f.world);
+        f.world.addSystem(.pre_update, tr.savePrev2D);
+        camera2d.install(&f.world, .{});
         sprite2d.install(&f.world);
         var diag: scene.Diag = .{};
         f.loaded = scene.loadBytes(&f.world, &f.prefabs, "s.scene", text, .{ .diag = &diag }) catch |e| {
@@ -61,7 +61,7 @@ const Fx = struct {
     fn moveCamera(f: *Fx, to: Vec2) void {
         f.world.get(tr.Transform2D, f.loaded.find(1).?).?.pos = to;
         f.world.update(dt);
-        camera.snap(&f.world);
+        camera2d.snap(&f.world);
     }
 
     fn draw(f: *Fx) []const gfx.Vertex {
@@ -178,7 +178,7 @@ const camera_only =
 
 fn spawnSprite(f: *Fx, x: f32) ecs.Entity {
     const pos = m.v2(x, 0);
-    return f.world.spawn(.{ tr.Transform2D{ .pos = pos }, tr.GlobalTransform2D{ .pos = pos }, sprite2d.Sprite{ .texture = "a.png", .region = .{ .size = m.v2(4, 4) }, .lit = false } });
+    return f.world.spawn(.{ tr.Transform2D{ .pos = pos }, tr.GlobalTransform2D{ .pos = pos }, sprite2d.Sprite2D{ .texture = "a.png", .region = .{ .size = m.v2(4, 4) }, .lit = false } });
 }
 
 test "sprite2d: sprites made at run time with the same z draw in the order they were made, also after a slot is reused" {
@@ -258,9 +258,9 @@ test "sprite2d: two outputs each show a parallax layer at the offset of their ow
     defer gfx.deinitHeadless();
     var f = try Fx.create(split_scene);
     defer f.destroy();
-    _ = f.world.resource(camera.CameraBrain).?.addOutput(m.Rect.r(0.5, 0, 0.5, 1)).?;
+    _ = f.world.resource(camera2d.CameraBrain2D).?.addOutput(m.Rect.r(0.5, 0, 0.5, 1)).?;
     f.world.update(dt);
-    camera.snap(&f.world);
+    camera2d.snap(&f.world);
     f.world.update(dt);
     gfx.layerFor("world", 0).reset();
     gfx.layerFor("world", 1).reset();

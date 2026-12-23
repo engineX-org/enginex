@@ -1,4 +1,4 @@
-//! The 2D sprite animator: a `SpriteAnimator` component plays named clips of a `.anim2d` sheet file on
+//! The 2D sprite animator: a `SpriteAnimator2D` component plays named clips of a `.anim2d` sheet file on
 //! the `Sprite2D` next to it, by setting the sprite's `region` and flips every tick.
 //!
 //!     scene.Registry.init(scene.builtin_components)
@@ -6,7 +6,7 @@
 //!
 //!     .{ .Transform2D = .{},
 //!        .Sprite2D = .{ .texture = "art/hero.png", .normal_texture = "art/hero_n.png" },
-//!        .SpriteAnimator = .{ .sheet = "anim/hero.anim2d", .clip = "walk", .variant = "left" } },
+//!        .SpriteAnimator2D = .{ .sheet = "anim/hero.anim2d", .clip = "walk", .variant = "left" } },
 //!
 //! The sheet file is read like a data file (`scene.Store`):
 //!
@@ -58,7 +58,7 @@ const Allocator = std.mem.Allocator;
 const Entity = ecs.Entity;
 const Vec2 = m.Vec2;
 const Rect = m.Rect;
-const Sprite = sprite2d.Sprite;
+const Sprite2D = sprite2d.Sprite2D;
 
 pub const Mode = enum { loop, once, ping_pong };
 
@@ -196,8 +196,7 @@ pub fn compile(arena: Allocator, path: []const u8, sh: *const SpriteSheet, diag:
     return c;
 }
 
-pub const SpriteAnimator = struct {
-    pub const scene_name = "SpriteAnimator";
+pub const SpriteAnimator2D = struct {
     pub const scene_skip = .{"bound"};
     pub const scene_hints = .{
         .sheet = .{ .asset = .data, .ext = ".anim2d" },
@@ -205,8 +204,8 @@ pub const SpriteAnimator = struct {
         .variant = .{ .pick = .{ .clip = .{ .set = "sheet", .from = .{"sheet"}, .variant_of = "clip" } } },
     };
 
-    pub fn sceneNotes(a: *const SpriteAnimator, w: *ecs.World, e: Entity, out: *scene.Notes) void {
-        if (!w.has(Sprite, e)) out.add(false, "needs a Sprite2D on the same entity", .{});
+    pub fn sceneNotes(a: *const SpriteAnimator2D, w: *ecs.World, e: Entity, out: *scene.Notes) void {
+        if (!w.has(Sprite2D, e)) out.add(false, "needs a Sprite2D on the same entity", .{});
         const an = w.resource(anim.Anim) orelse return;
         if (a.sheet.len == 0) return;
         const c = an.loadSheet(a.sheet) catch {
@@ -241,13 +240,13 @@ pub const SpriteAnimator = struct {
 
     /// Plays `name` from its start. Nothing changes when it is the clip that is playing. The string must
     /// outlive the component (a literal, or one from a scene).
-    pub fn play(a: *SpriteAnimator, name: []const u8) void {
+    pub fn play(a: *SpriteAnimator2D, name: []const u8) void {
         if (a.playing and std.mem.eql(u8, a.clip, name)) return;
         a.clip = name;
         a.restart();
     }
 
-    pub fn restart(a: *SpriteAnimator) void {
+    pub fn restart(a: *SpriteAnimator2D) void {
         a.time = 0;
         a.begun = false;
         a.playing = true;
@@ -336,7 +335,7 @@ fn fireStep(cl: *const CompiledClip, step: u64, sink: anytype) void {
     }
 }
 
-fn advance(a: *SpriteAnimator, cl: *const CompiledClip, dt: f64, sink: anytype) void {
+fn advance(a: *SpriteAnimator2D, cl: *const CompiledClip, dt: f64, sink: anytype) void {
     if (!a.playing) return;
     const speed: f64 = @max(a.speed, 0);
     if (speed == 0) return;
@@ -361,7 +360,7 @@ fn advance(a: *SpriteAnimator, cl: *const CompiledClip, dt: f64, sink: anytype) 
     }
 }
 
-fn show(a: *const SpriteAnimator, cl: *const CompiledClip, sp: *Sprite) void {
+fn show(a: *const SpriteAnimator2D, cl: *const CompiledClip, sp: *Sprite2D) void {
     const fps: f64 = cl.fps;
     const pos = positionOf(cl, stepOf(a.time, fps));
     sp.region = cl.regions[pos];
@@ -369,9 +368,9 @@ fn show(a: *const SpriteAnimator, cl: *const CompiledClip, sp: *Sprite) void {
     sp.flip_y = a.flip_y != cl.flip_y;
 }
 
-pub const Item = struct { e: Entity, a: *SpriteAnimator, sp: *Sprite };
+pub const Item = struct { e: Entity, a: *SpriteAnimator2D, sp: *Sprite2D };
 
-fn bind(an: *anim.Anim, events: ?*anim.AnimEvents, e: Entity, a: *SpriteAnimator) ?*const Compiled {
+fn bind(an: *anim.Anim, events: ?*anim.AnimEvents, e: Entity, a: *SpriteAnimator2D) ?*const Compiled {
     if (a.sheet.len == 0) return null;
     if (a.bound != 0) {
         const c = an.sheets.items[a.bound - 1];
@@ -391,9 +390,9 @@ fn bind(an: *anim.Anim, events: ?*anim.AnimEvents, e: Entity, a: *SpriteAnimator
 
 pub fn stepAnimators(w: *ecs.World, an: *anim.Anim, events: *anim.AnimEvents, dt: f64) void {
     an.sprite_items.clearRetainingCapacity();
-    var q = w.query(.{ *SpriteAnimator, *Sprite }).chunks();
+    var q = w.query(.{ *SpriteAnimator2D, *Sprite2D }).chunks();
     while (q.next()) |ch| {
-        for (ch.entities(), ch.slice(SpriteAnimator), ch.slice(Sprite)) |e, *a, *sp| {
+        for (ch.entities(), ch.slice(SpriteAnimator2D), ch.slice(Sprite2D)) |e, *a, *sp| {
             an.sprite_items.append(gpa, .{ .e = e, .a = a, .sp = sp }) catch @panic("oom");
         }
     }
@@ -415,7 +414,7 @@ const tick_seconds: f64 = 1.0 / 60.0;
 
 pub const Preview = struct {
     const Saved = struct { e: Entity, region: Rect, flip_x: bool, flip_y: bool };
-    const Sim = struct { e: Entity, src: SpriteAnimator, state: SpriteAnimator };
+    const Sim = struct { e: Entity, src: SpriteAnimator2D, state: SpriteAnimator2D };
 
     saved: std.ArrayList(Saved) = .empty,
     sims: std.ArrayList(Sim) = .empty,
@@ -427,7 +426,7 @@ pub const Preview = struct {
     }
 };
 
-fn sameAnimator(a: *const SpriteAnimator, b: *const SpriteAnimator) bool {
+fn sameAnimator(a: *const SpriteAnimator2D, b: *const SpriteAnimator2D) bool {
     return std.mem.eql(u8, a.sheet, b.sheet) and std.mem.eql(u8, a.clip, b.clip) and std.mem.eql(u8, a.variant, b.variant) and
         a.playing == b.playing and a.speed == b.speed and a.flip_x == b.flip_x and a.flip_y == b.flip_y and a.time == b.time and a.begun == b.begun;
 }
@@ -450,16 +449,16 @@ pub fn previewBegin(w: *ecs.World, seconds: f64) void {
 
     var keep: usize = 0;
     for (p.sims.items) |s| {
-        if (w.isAlive(s.e) and w.has(SpriteAnimator, s.e)) {
+        if (w.isAlive(s.e) and w.has(SpriteAnimator2D, s.e)) {
             p.sims.items[keep] = s;
             keep += 1;
         }
     }
     p.sims.shrinkRetainingCapacity(keep);
 
-    var q = w.query(.{ *SpriteAnimator, *Sprite }).chunks();
+    var q = w.query(.{ *SpriteAnimator2D, *Sprite2D }).chunks();
     while (q.next()) |ch| {
-        for (ch.entities(), ch.slice(SpriteAnimator), ch.slice(Sprite)) |e, *a, *sp| {
+        for (ch.entities(), ch.slice(SpriteAnimator2D), ch.slice(Sprite2D)) |e, *a, *sp| {
             const c = bind(an, null, e, a) orelse continue;
             var sim: *Preview.Sim = undefined;
             var found = false;
@@ -495,7 +494,7 @@ pub fn previewEnd(w: *ecs.World) void {
     const p = w.resource(Preview) orelse return;
     for (p.saved.items) |s| {
         if (!w.isAlive(s.e)) continue;
-        const sp = w.get(Sprite, s.e) orelse continue;
+        const sp = w.get(Sprite2D, s.e) orelse continue;
         sp.region = s.region;
         sp.flip_x = s.flip_x;
         sp.flip_y = s.flip_y;

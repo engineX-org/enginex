@@ -7,7 +7,7 @@ Clips not listed are dropped, together with the accessors and buffer data only t
 joints (the engine takes 256). With --max-joints, while the skin has more joints than N its last joint is dropped
 if no vertex is weighted to it, along with the channels that animate it. With --mesh-only the file keeps no clips
 (a model that takes its clips from a library). With --clips-only it keeps no meshes, materials or images: a clip
-library for the model of the same skeleton (see `src/r3d/clip_library.zig`). Python standard library only.
+library for the model of the same skeleton (see `src/render3d/clip_library.zig`). Python standard library only.
 """
 import argparse
 import json

@@ -13,7 +13,7 @@ const e = @import("enginex");
 const m = e.math;
 const gfx = e.gfx;
 const ecs = e.ecs;
-const physics = e.physics;
+const physics2d = e.physics2d;
 const Vec2 = m.Vec2;
 const Rect = m.Rect;
 const Color = m.Color;
@@ -22,19 +22,19 @@ const scene = e.scene;
 const player_mod = @import("player.zig");
 const Scarf = @import("scarf.zig").Scarf;
 
-pub const Transform2D = physics.Transform2D;
-pub const PrevTransform2D = physics.PrevTransform2D;
-pub const GlobalTransform2D = physics.GlobalTransform2D;
-pub const ChildOf = physics.ChildOf;
-pub const Body2D = physics.Body2D;
-pub const CharacterState2D = physics.CharacterState2D;
+pub const Transform2D = physics2d.Transform2D;
+pub const PrevTransform2D = physics2d.PrevTransform2D;
+pub const GlobalTransform2D = physics2d.GlobalTransform2D;
+pub const ChildOf = physics2d.ChildOf;
+pub const Body2D = physics2d.Body2D;
+pub const CharacterState2D = physics2d.CharacterState2D;
 
 // ---------------------------------------------------------------------------- layers
 
 /// The hero and the enemies collide with the level (`world` and `one_way`), never with each other.
 /// `hazard` colliders are triggers.
 pub const Layer = enum { world, one_way, player, enemy, hazard };
-pub const L = physics.Layers(Layer);
+pub const L = physics2d.Layers(Layer);
 pub const Collider = L.Collider2D;
 
 pub fn matrix() L.Matrix {
@@ -256,7 +256,7 @@ pub const Zone = struct {
 /// transform next to it, and `finalize` fills them in. The body and the collider are ordinary
 /// components in `prefabs/hero.scene`, and the three lights are its child entities.
 pub const Player = struct {
-    pub const scene_derives = .{ player_mod.Hero, Scarf, e.camera.Facing, PrevTransform2D, CharacterState2D };
+    pub const scene_derives = .{ player_mod.Hero, Scarf, e.camera2d.Facing, PrevTransform2D, CharacterState2D };
 };
 /// Which half of the level a background layer belongs to: it fades in with the camera's depth.
 pub const Realm = enum { always, outpost, mine };

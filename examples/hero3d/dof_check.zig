@@ -27,7 +27,7 @@ const e = @import("enginex");
 const game = @import("game.zig");
 
 const gfx = e.gfx;
-const r3d = e.r3d;
+const render3d = e.render3d;
 const tr = e.transform;
 const m3 = e.math3d;
 const Vec3 = m3.Vec3;
@@ -37,7 +37,7 @@ pub const scene_text: [:0]const u8 = @embedFile("checks/dof.scene");
 const dir = "zig-out/";
 const ref_png = dir ++ "dof_ref.png";
 
-const Dof = r3d.DepthOfField;
+const Dof = e.camera3d.DepthOfField;
 
 /// The default settings with both sides on: far from 10 m over 5, near from 2 m over 1, amount 0.1, hexagon, quality low.
 const defaults: Dof = .{ .far = true, .near = true };
@@ -49,7 +49,7 @@ const Shot = struct {
     stage: bool = true,
 };
 
-fn withQ(q: r3d.camera3d.BokehQuality, shape: r3d.camera3d.BokehShape) Dof {
+fn withQ(q: e.camera3d.BokehQuality, shape: e.camera3d.BokehShape) Dof {
     var d = defaults;
     d.quality = q;
     d.shape = shape;
@@ -431,12 +431,12 @@ fn setParam(material: []const u8, field: []const u8, v: f32) void {
 
 fn setDof(sim: *game.Sim, d: ?Dof) void {
     const ent = game.byName(&sim.world, "orbit camera") orelse return;
-    if (sim.world.get(r3d.Camera3D, ent)) |cam| cam.dof = d orelse .{};
+    if (sim.world.get(e.camera3d.Camera3D, ent)) |cam| cam.dof = d orelse .{};
 }
 
 fn setFar(sim: *game.Sim, far: f32) void {
     const ent = game.byName(&sim.world, "orbit camera") orelse return;
-    if (sim.world.get(r3d.Camera3D, ent)) |cam| cam.dof.far_distance = far;
+    if (sim.world.get(e.camera3d.Camera3D, ent)) |cam| cam.dof.far_distance = far;
 }
 
 fn place(sim: *game.Sim, name: []const u8, p: Vec3) void {

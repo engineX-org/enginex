@@ -3,7 +3,7 @@
 //! scene. Nothing here knows ImGui, so the editor tests drive it.
 const std = @import("std");
 const m3 = @import("../math3d.zig");
-const cam3d = @import("../r3d/camera3d.zig");
+const cam3d = @import("../camera3d.zig");
 
 const Vec3 = m3.Vec3;
 const Quat = m3.Quat;

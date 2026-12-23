@@ -35,7 +35,7 @@ own Blender settings are not read or changed.
   jaw, blinks, a smile) and `Talk_Loop` (sixteen syllables on the jaw bone and
   the `jawOpen`, `mouthFunnel`, `mouthPucker`, `mouthSmile*`, `mouthClose`,
   `mouthPress*`, `brow*`, `eyeWide*`, `eyeBlink*` and `cheekSquint*` targets).
-  Clip names end in `Loop`, which makes the `Animator` loop them.
+  Clip names end in `Loop`, which makes the `Animator3D` loop them.
 
 `count_glb.py` prints the size, joints, targets per mesh, triangles, clips and
 how

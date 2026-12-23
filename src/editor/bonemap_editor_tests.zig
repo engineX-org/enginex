@@ -9,13 +9,13 @@ const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
 const hum = @import("../anim/humanoid.zig");
 const pose_mod = @import("../anim/pose.zig");
-const r3d_comps = @import("../r3d/components.zig");
-const r3d_render = @import("../r3d/render.zig");
-const r3d_assets = @import("../r3d/assets.zig");
-const r3d_anim = @import("../r3d/anim.zig");
-const r3d_attach = @import("../r3d/attach.zig");
-const clip_library = @import("../r3d/clip_library.zig");
-const model_mod = @import("../r3d/model.zig");
+const render3d_comps = @import("../render3d/components.zig");
+const render3d_render = @import("../render3d/render.zig");
+const render3d_assets = @import("../render3d/assets.zig");
+const render3d_anim = @import("../render3d/anim.zig");
+const render3d_attach = @import("../render3d/attach.zig");
+const clip_library = @import("../render3d/clip_library.zig");
+const model_mod = @import("../render3d/model.zig");
 const ig = @import("ig.zig");
 const c = ig.c;
 const host_mod = @import("host.zig");
@@ -58,10 +58,10 @@ const human_scene =
     \\    .entities = .{
     \\        .{ .id = 1, .name = "human", .components = .{
     \\            .Transform3D = .{ .pos = .{ 1, 0.5, -2 }, .rot = .{ 0, 0.70710677, 0, 0.70710677 }, .scale = .{ 1.5, 1.5, 1.5 } },
-    \\            .MeshRenderer = .{ .mesh = "human.glb" },
-    \\            .Animator = .{ .clip = "Walk_Loop", .libraries = .{"character_clips.glb"} },
+    \\            .Mesh3D = .{ .mesh = "human.glb" },
+    \\            .Animator3D = .{ .clip = "Walk_Loop", .libraries = .{"character_clips.glb"} },
     \\        } },
-    \\        .{ .id = 2, .name = "other", .components = .{ .Transform3D = .{}, .MeshRenderer = .{ .mesh = "builtin:cube" } } },
+    \\        .{ .id = 2, .name = "other", .components = .{ .Transform3D = .{}, .Mesh3D = .{ .mesh = "builtin:cube" } } },
     \\    },
     \\}
     \\
@@ -79,8 +79,8 @@ const Game = struct {
         w.* = try ecs.World.init(alloc, .{ .threads = 0 });
         g.world = w;
         tr.install3D(w);
-        r3d_render.install(w);
-        const z = try scene.loader_dupeZ(alloc, text);
+        render3d_render.install(w);
+        const z = try scene.dupeZ(alloc, text);
         defer alloc.free(z);
         g.loaded = try scene.loadBytes(w, &g.prefabs, "scenes/t.scene", z, .{});
         w.update(0);
@@ -171,7 +171,7 @@ const Fx = struct {
         @memcpy(r.root[0..old.len], old);
         r.root_len = old.len;
         fileio.setAssetRoot(assets_dir);
-        r3d_assets.unloadAll();
+        render3d_assets.unloadAll();
         r.game = try alloc.create(Game);
         errdefer alloc.destroy(r.game);
         r.game.disk = .{ .root = test_dir };
@@ -201,7 +201,7 @@ const Fx = struct {
         r.game.destroy();
         r.game.prefabs.deinit();
         alloc.destroy(r.game);
-        r3d_assets.unloadAll();
+        render3d_assets.unloadAll();
         fileio.setAssetRoot(r.root[0..r.root_len]);
         gfx.headless = r.was_headless;
         alloc.destroy(r);
@@ -287,25 +287,25 @@ const Fx = struct {
         return r.doc.entity(1).?;
     }
 
-    fn animator(r: *Fx) *r3d_anim.Animator {
-        return r.doc.world().get(r3d_anim.Animator, r.human()).?;
+    fn animator(r: *Fx) *render3d_anim.Animator3D {
+        return r.doc.world().get(render3d_anim.Animator3D, r.human()).?;
     }
 
     fn model(r: *Fx) *const model_mod.Model {
-        return &r3d_assets.get(r.doc.world().get(r3d_comps.MeshRenderer, r.human()).?.rt.asset).model;
+        return &render3d_assets.get(r.doc.world().get(render3d_comps.Mesh3D, r.human()).?.rt.asset).model;
     }
 
     fn clip(r: *Fx, name: []const u8) !*const model_mod.Clip {
-        for (r3d_anim.clipsOf(r.animator(), r.model())) |*cl| if (std.mem.eql(u8, cl.name, name)) return cl;
+        for (render3d_anim.clipsOf(r.animator(), r.model())) |*cl| if (std.mem.eql(u8, cl.name, name)) return cl;
         return error.TestUnexpectedResult;
     }
 
     fn jointNamed(r: *Fx, name: []const u8) usize {
-        return r3d_attach.jointIndex(r.model(), name).?;
+        return render3d_attach.jointIndex(r.model(), name).?;
     }
 
     fn palette(r: *Fx) []const Rows {
-        return r3d_anim.palettes.current(r.animator()).?;
+        return render3d_anim.palettes.current(r.animator()).?;
     }
 
     fn tick(r: *Fx, n: usize) void {
@@ -341,7 +341,7 @@ fn turned(cl: *const model_mod.Clip, md: *const model_mod.Model, j: usize, t: f3
 }
 
 fn worldRows(r: *Fx, j: usize) Rows {
-    return r3d_anim.jointWorldLogic(r.animator(), r.model(), j).?;
+    return render3d_anim.jointWorldLogic(r.animator(), r.model(), j).?;
 }
 
 fn rowsDiffer(a: Rows, b: Rows) f32 {
@@ -536,7 +536,7 @@ test "bonemap editor: every kind of edit is one undo step and undoes and redoes 
     try expectEqualStrings(texts.items[n - 1], disk);
     var arena = std.heap.ArenaAllocator.init(alloc);
     defer arena.deinit();
-    const z = try scene.loader_dupeZ(arena.allocator(), disk);
+    const z = try scene.dupeZ(arena.allocator(), disk);
     var diag: [200]u8 = undefined;
     var dn: usize = 0;
     const file = try hum.parse(arena.allocator(), map_path, z, &diag, &dn);
@@ -629,7 +629,7 @@ test "bonemap editor: the Scene view marks the picked role's joint where the mod
 
     try r.role(.hand_l);
     const w = r.doc.world();
-    const wrist = r3d_attach.jointWorldLogic(w, r.human(), "wrist.L").?.pos;
+    const wrist = render3d_attach.jointWorldLogic(w, r.human(), "wrist.L").?.pos;
     try expect(wrist.sub(Vec3.v(1, 0.5, -2)).length() > 0.5);
     try expect(bonemap_editor.jointWorld(&r.doc, .hand_l).?.approx(wrist, 1e-3));
     const picked = r.overlayLines();
@@ -649,9 +649,9 @@ test "bonemap editor: the Scene view marks the picked role's joint where the mod
     try expectEqual(@as(usize, 3 * 23), colored(all, lineColor(bonemap_editor.col_left)));
     try expectEqual(@as(usize, 3 * 24), colored(all, lineColor(bonemap_editor.col_right)));
     try expectEqual(@as(usize, 3 * 7), colored(all, lineColor(bonemap_editor.col_centre)));
-    const other = r3d_attach.jointWorldLogic(w, r.human(), "wrist.R").?.pos;
+    const other = render3d_attach.jointWorldLogic(w, r.human(), "wrist.R").?.pos;
     try expectEqual(@as(usize, 3), crossesAt(all, other, lineColor(bonemap_editor.col_right)));
-    const head = r3d_attach.jointWorldLogic(w, r.human(), "head").?.pos;
+    const head = render3d_attach.jointWorldLogic(w, r.human(), "head").?.pos;
     try expectEqual(@as(usize, 3), crossesAt(all, head, lineColor(bonemap_editor.col_centre)));
 
     try r.click("clear");

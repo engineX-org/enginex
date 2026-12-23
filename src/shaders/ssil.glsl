@@ -1,4 +1,4 @@
-// Screen space indirect lighting (see `r3d/ssil.zig`), in five programs. Everything is a fragment shader.
+// Screen space indirect lighting (see `render3d/ssil.zig`), in five programs. Everything is a fragment shader.
 //
 // ssil_geo       The view space normal (octahedral), the view distance and the depth slope of each pixel,
 //                from the single-sample depth image, at the size of the scene.

@@ -108,11 +108,11 @@ depends on the game). The game does not build entities, it finds them by compone
 - The hero is `prefabs/hero.scene`: a `character` body, a collider, the `Player` marker (the loader adds
   the hero's state, scarf and facing next to it, `finalize` fills them in) and three child lights
   (`eye glint`, `halo`, `heal glow`). The animated body is drawn by the `Hero` component, so the prefab
-  has no `Sprite`. A respawn moves the entity (`physics.teleport` and `transform.settle`); nothing is
+  has no `Sprite`. A respawn moves the entity (`physics2d.teleport` and `transform.settle2D`); nothing is
   made again.
-- The camera rig is entities: `Camera2D`, `Follow` (the target is an entity reference to the hero),
-  `LookAhead`, `Confiner` with its `regions` and `limits` as data in pixels (they replace the old
-  `CameraRegion` entities, whose order mattered) and `Shake`. `Game` looks the cameras up by name.
+- The camera rig is entities: `Camera2D`, `CameraFollow2D` (the target is an entity reference to the hero),
+  `CameraLookAhead2D`, `CameraConfiner2D` with its `regions` and `limits` as data in pixels (they replace the old
+  `CameraRegion` entities, whose order mattered) and `CameraShake2D`. `Game` looks the cameras up by name.
   Entity references cannot cross scene files, so the rig lives in `stage.scene` with the hero.
 - A scene that has no hero or camera rig (an editor tab on `outpost.scene`, a prefab tab) is left as it
   is: the hero's systems, the HUD and the camera work are skipped, and a test loads each sub-scene alone.
@@ -134,13 +134,13 @@ then `world.update`:
 
 | Phase | Systems |
 |---|---|
-| `.pre_update` | `transform.ensureGlobals`, `transform.savePrev` (`PrevTransform2D`, for render interpolation), `transform.propagate` |
+| `.pre_update` | `transform.ensureGlobals2D`, `transform.savePrev2D` (`PrevTransform2D`, for render interpolation), `transform.propagate2D` |
 | `.update` | checkpoints, hazards, pickups, rocks, flicker, light fades, `heroPre`, `enemyThink`, `holdDead` |
-| `.post_update` | `transform.propagate`, the physics systems (and `propagate` again), then `heroPost`, `scarfStep`, `enemyPost`, planks, relic bob, the camera system, camera-following motes, emitters |
+| `.post_update` | `transform.propagate2D`, the physics systems (and `propagate2D` again), then `heroPost`, `scarfStep`, `enemyPost`, planks, relic bob, the camera system, camera-following motes, emitters |
 
 Game systems all take `ResMut(GameRef)`, so they run one after another in
 registration order. The
-physics systems are exclusive and registered first by `physics.install`, so a
+physics systems are exclusive and registered first by `physics2d.install`, so a
 system registered
 after it in `.post_update` sees the moved bodies. The hero and the enemies set
 `Body2D.velocity`

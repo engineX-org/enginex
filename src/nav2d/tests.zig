@@ -1,7 +1,7 @@
 const std = @import("std");
 const ecs = @import("../ecs/ecs.zig");
 const m = @import("../math.zig");
-const phys = @import("../physics/components.zig");
+const phys = @import("../physics2d/components.zig");
 const steering = @import("../steering/steering.zig");
 const nav2d = @import("nav2d.zig");
 
@@ -217,7 +217,7 @@ test "nav2d: steering takes the desired velocity of the agent and every agent re
         na.setTarget(.{ .x = 350, .y = 150 });
         e.* = w.spawn(.{
             Transform2D{ .pos = .{ .x = 40, .y = 50 + @as(f32, @floatFromInt(i)) * 40 } },
-            steering.Agent{ .radius = radius, .max_speed = 100, .max_acceleration = 600 },
+            steering.SteerAgent{ .radius = radius, .max_speed = 100, .max_acceleration = 600 },
             na,
         });
     }
