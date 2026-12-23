@@ -41,6 +41,20 @@ pub const Value = union(enum) {
         };
     }
 
+    /// The value of kind `k` a field starts from when nothing says otherwise: zeros, the identity
+    /// rotation, opaque white.
+    pub fn zero(k: Kind) Value {
+        return switch (k) {
+            .float => .{ .float = 0 },
+            .int => .{ .int = 0 },
+            .bool => .{ .bool = false },
+            .vec2 => .{ .vec2 = .{} },
+            .vec3 => .{ .vec3 = .{} },
+            .quat => .{ .quat = .{ .x = 0, .y = 0, .z = 0, .w = 1 } },
+            .color => .{ .color = .white },
+        };
+    }
+
     /// The value of this kind that fills a field of kind `k`, or null when it cannot.
     pub fn coerce(v: Value, k: Kind) ?Value {
         if (v.kind() == k) return v;
@@ -136,17 +150,18 @@ fn writeInt(s: Slot, p: []u8, x: i64) void {
 
 pub const ResolveError = error{ UnknownComponent, UnknownField, NotAnimatable };
 
-fn swizzle(kind: scene.Kind, name: []const u8) ?u32 {
-    if (name.len != 1) return null;
-    const letters: []const u8 = switch (kind) {
+fn channels(kind: scene.Kind) []const u8 {
+    return switch (kind) {
         .vec2 => "xy",
         .vec3 => "xyz",
         .quat => "xyzw",
         .color => "rgba",
-        else => return null,
+        else => "",
     };
-    const at = std.mem.indexOfScalar(u8, letters, name[0]) orelse return null;
-    return @intCast(at * 4);
+}
+
+fn channelSlot(comp: u16, offset: usize, index: usize) Slot {
+    return .{ .comp = comp, .offset = @intCast(offset + index * 4), .kind = .float, .size = 4 };
 }
 
 fn slotOf(f: *const scene.Field, comp: u16, offset: usize) ?Slot {
@@ -190,12 +205,10 @@ pub fn resolve(reg: *const scene.Registry, path: []const u8, diag: *scene.Diag) 
     }
     if (std.mem.lastIndexOfScalar(u8, fpath, '.')) |d| {
         if (scene.locate(&entry.fields, fpath[0..d])) |loc| {
-            if (swizzle(loc.field.kind, fpath[d + 1 ..])) |off| {
-                return .{ .comp = comp, .offset = @intCast(loc.offset + off), .kind = .float, .size = 4 };
-            }
+            const last = fpath[d + 1 ..];
+            if (last.len == 1) if (std.mem.indexOfScalar(u8, channels(loc.field.kind), last[0])) |at| return channelSlot(comp, loc.offset, at);
             if (loc.field.kind == .array) if (loc.field.elem) |el| {
-                const idx = std.fmt.parseInt(u32, fpath[d + 1 ..], 10) catch null;
-                if (idx) |i| if (i < loc.field.len) if (slotOf(el, comp, loc.offset + @as(usize, i) * el.size)) |sl| return sl;
+                if (elementIndex(last)) |i| if (i < loc.field.len) if (slotOf(el, comp, loc.offset + @as(usize, i) * el.size)) |sl| return sl;
             };
         }
     }
@@ -214,4 +227,48 @@ pub fn resolve(reg: *const scene.Registry, path: []const u8, diag: *scene.Diag) 
     }
     diag.print("anim: '{s}': {s} has no field '{s}' (fields: {s})", .{ path, cname, fpath, names[0..n] });
     return error.UnknownField;
+}
+
+fn elementIndex(text: []const u8) ?u32 {
+    if (text.len == 0 or (text.len > 1 and text[0] == '0')) return null;
+    for (text) |ch| if (!std.ascii.isDigit(ch)) return null;
+    return std.fmt.parseInt(u32, text, 10) catch null;
+}
+
+pub const FieldSink = struct {
+    ctx: *anyopaque,
+    /// `path` is valid during the call.
+    add: *const fn (ctx: *anyopaque, path: []const u8, slot: Slot) void,
+};
+
+/// Every path `resolve` accepts for component `entry` of `reg`, with the slot it gives, in the
+/// order of the fields: each animatable field, then its channels (`.x`, `.r`) or its elements (`.0`),
+/// through nested structs. A path that is not listed is one `resolve` refuses.
+pub fn animatableFields(reg: *const scene.Registry, entry: usize, out: FieldSink) void {
+    const en = &reg.entries[entry];
+    var buf: [256]u8 = undefined;
+    if (en.name.len + 1 > buf.len) return;
+    @memcpy(buf[0..en.name.len], en.name);
+    listFields(&en.fields, en.componentId(), 0, &buf, en.name.len, out);
+}
+
+fn listFields(parent: *const scene.Field, comp: u16, base: usize, buf: *[256]u8, len: usize, out: FieldSink) void {
+    for (parent.fields) |*f| {
+        const path = std.fmt.bufPrint(buf[len..], ".{s}", .{f.name}) catch continue;
+        const n = len + path.len;
+        const offset = base + f.offset;
+        if (slotOf(f, comp, offset)) |sl| out.add(out.ctx, buf[0..n], sl);
+        for (channels(f.kind), 0..) |letter, i| {
+            const tail = std.fmt.bufPrint(buf[n..], ".{c}", .{letter}) catch continue;
+            out.add(out.ctx, buf[0 .. n + tail.len], channelSlot(comp, offset, i));
+        }
+        if (f.kind == .array) if (f.elem) |el| {
+            for (0..f.len) |i| {
+                const sl = slotOf(el, comp, offset + i * el.size) orelse break;
+                const tail = std.fmt.bufPrint(buf[n..], ".{d}", .{i}) catch continue;
+                out.add(out.ctx, buf[0 .. n + tail.len], sl);
+            }
+        };
+        if (f.kind == .@"struct") listFields(f, comp, offset, buf, n, out);
+    }
 }

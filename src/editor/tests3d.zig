@@ -2055,7 +2055,7 @@ test "editor: a .navmesh is a known file kind in the asset folder, listed for th
     const entry = h.ed.doc.reg.indexOf(nav.NavMesh).?;
     const field = fields_mod.locate(&h.ed.doc.reg.entries[entry].fields, "asset").?;
     try std.testing.expectEqual(scene.AssetKind.data, field.field.hint.asset.?);
-    try std.testing.expectEqualStrings(".navmesh", field.field.hint.ext.?);
+    try std.testing.expectEqualStrings(".navmesh", field.field.hint.exts[0]);
 }
 
 test "editor: the stale note hashes the level once per change of the scene, not once per frame, and once for a whole Play" {
@@ -2126,7 +2126,8 @@ const Listed = struct {
     lens: [4]u8 = undefined,
     n: usize = 0,
 
-    fn add(ctx: *anyopaque, name: []const u8) void {
+    fn add(ctx: *anyopaque, choice: scene.Choice) void {
+        const name = choice.name;
         const s: *Listed = @ptrCast(@alignCast(ctx));
         if (s.n < 4) {
             @memcpy(s.names[s.n][0..name.len], name);
@@ -2151,14 +2152,14 @@ test "editor: pick a joint of the target's model, save and reload: the scene kee
     h.inspector = true;
     const doc = &h.ed.doc;
     const w = doc.world();
-    const entry = doc.reg.indexOf(r3d_comps.JointAttachment).?;
-    const en = &doc.reg.entries[entry];
-
     var listed: Listed = .{};
-    en.choices.?(w, doc.entity(2).?, "joint", .{ .ctx = &listed, .add = Listed.add });
+    const joint_req = scene.pick.requestFor(doc.reg, w, doc.entity(2).?, "JointAttachment", "joint").?;
+    try std.testing.expectEqual(scene.pick.Answer.listed, scene.pick.choices(&joint_req, .{ .ctx = &listed, .add = Listed.add }));
     try std.testing.expectEqual(@as(usize, 3), listed.n);
     try std.testing.expectEqualStrings("Bone0", listed.at(0));
     try std.testing.expectEqualStrings("Bone2", listed.at(2));
+    for (0..listed.n) |i| try std.testing.expectEqual(@as(?bool, true), scene.pick.accepts(&joint_req, listed.at(i)));
+    try std.testing.expectEqual(@as(?bool, false), scene.pick.accepts(&joint_req, "Elbow"));
 
     var nb: [1024]u8 = undefined;
     var bad: usize = 0;
@@ -2262,7 +2263,8 @@ const ClipNames = struct {
     lens: [8]u8 = undefined,
     n: usize = 0,
 
-    fn add(ctx: *anyopaque, name: []const u8) void {
+    fn add(ctx: *anyopaque, choice: scene.Choice) void {
+        const name = choice.name;
         const s: *ClipNames = @ptrCast(@alignCast(ctx));
         if (s.n < 8) {
             @memcpy(s.all[s.n][0..name.len], name);
@@ -2294,17 +2296,19 @@ test "editor: the Inspector lists the clips an entity can play with its librarie
     const en = &doc.reg.entries[entry];
 
     var with_lib: ClipNames = .{};
-    en.choices.?(w, doc.entity(1).?, "clip", .{ .ctx = &with_lib, .add = ClipNames.add });
+    const lib_req = scene.pick.requestFor(doc.reg, w, doc.entity(1).?, "Animator", "clip").?;
+    _ = scene.pick.choices(&lib_req, .{ .ctx = &with_lib, .add = ClipNames.add });
     try std.testing.expectEqual(@as(usize, 3), with_lib.n);
     try std.testing.expect(with_lib.has("Sway") and with_lib.has("Walk-loop") and with_lib.has("Wave"));
     var plain: ClipNames = .{};
-    en.choices.?(w, doc.entity(2).?, "clip", .{ .ctx = &plain, .add = ClipNames.add });
+    const plain_req = scene.pick.requestFor(doc.reg, w, doc.entity(2).?, "Animator", "clip").?;
+    _ = scene.pick.choices(&plain_req, .{ .ctx = &plain, .add = ClipNames.add });
     try std.testing.expectEqual(@as(usize, 1), plain.n);
     try std.testing.expect(plain.has("Sway"));
 
     const field = fields_mod.locate(&en.fields, "libraries").?;
     try std.testing.expectEqual(scene.AssetKind.other, field.field.hint.asset.?);
-    try std.testing.expectEqualStrings(".glb", field.field.hint.ext.?);
+    try std.testing.expectEqualStrings(".glb", field.field.hint.exts[0]);
 
     try doc.save();
     const file = try readDisk("scenes/t3.scene");
@@ -2315,8 +2319,8 @@ test "editor: the Inspector lists the clips an entity can play with its librarie
     again.ed.doc.select(1);
     for (0..3) |_| again.frame();
     var reloaded: ClipNames = .{};
-    const en2 = &again.ed.doc.reg.entries[again.ed.doc.reg.indexOf(r3d_comps.Animator).?];
-    en2.choices.?(again.ed.doc.world(), again.ed.doc.entity(1).?, "clip", .{ .ctx = &reloaded, .add = ClipNames.add });
+    const again_req = scene.pick.requestFor(again.ed.doc.reg, again.ed.doc.world(), again.ed.doc.entity(1).?, "Animator", "clip").?;
+    _ = scene.pick.choices(&again_req, .{ .ctx = &reloaded, .add = ClipNames.add });
     try std.testing.expectEqual(@as(usize, 3), reloaded.n);
 }
 
@@ -2433,4 +2437,102 @@ test "editor: the selected entity's IkRig shows each target, pole, chain, the lo
     doc.select(null);
     for (0..3) |_| h.frame();
     try std.testing.expectEqual(@as(usize, 0), sceneLines(h).len);
+}
+
+fn markCentre(h: *Harness, key: []const u8) !ImVec2 {
+    h.frame();
+    const q = inspector.marks.rect(key) orelse {
+        std.debug.print("the Inspector drew no widget called '{s}'\n", .{key});
+        return error.TestUnexpectedResult;
+    };
+    return .{ .x = q[0] + @min(q[2] * 0.5, 12), .y = q[1] + q[3] * 0.5 };
+}
+
+fn scrollInspectorTo(h: *Harness, comp: [:0]const u8) void {
+    @memcpy(h.ed.inspector_scroll_to[0..comp.len], comp);
+    h.ed.inspector_scroll_to[comp.len] = 0;
+    h.settle();
+}
+
+test "editor: the joints of an IkRig and of each constraint in its list are picked from the model's joints, a clip the model lacks is noted, and model files are picked by extension" {
+    if (!debug.compiled) return error.SkipZigTest;
+    var rb: [512]u8 = undefined;
+    const old_root = try std.fmt.bufPrint(&rb, "{s}", .{fileio.assetRoot()});
+    fileio.setAssetRoot("examples/anim3d/assets");
+    defer fileio.setAssetRoot(old_root);
+    var h = try Harness.init(ik_scene);
+    defer h.deinit();
+    h.inspector = true;
+    const doc = &h.ed.doc;
+    const w = doc.world();
+    const hero = doc.entity(1).?;
+    const md = &r3d_assets.get(w.get(r3d_comps.MeshRenderer, hero).?.rt.asset).model;
+    const joints = md.skin.?.joints;
+
+    const hips = scene.pick.requestFor(doc.reg, w, hero, "IkRig", "hips").?;
+    var counter: Listed = .{};
+    try std.testing.expectEqual(scene.pick.Answer.listed, scene.pick.choices(&hips, .{ .ctx = &counter, .add = Listed.add }));
+    try std.testing.expectEqual(joints.len, counter.n);
+    for (joints) |nd| try std.testing.expectEqual(@as(?bool, true), scene.pick.accepts(&hips, md.nodes[nd].name));
+    try std.testing.expectEqual(@as(?bool, false), scene.pick.accepts(&hips, "tail"));
+    try std.testing.expect(r3d_attach.jointIndex(md, "tail") == null);
+
+    doc.select(1);
+    h.settle();
+    scrollInspectorTo(h, "IkRig");
+    h.click(try markCentre(h, "list:IkRig.constraints"));
+    try std.testing.expect(inspector.marks.rect("pick:IkRig.constraints[0].root") != null);
+    try std.testing.expect(inspector.marks.rect("pick:IkRig.constraints[2].joints[1]") != null);
+    try std.testing.expect(inspector.marks.rect("entity:IkRig.constraints[2].target") != null);
+    try std.testing.expect(inspector.marks.rect("pick:IkRig.constraints[2].root") == null);
+    h.click(try markCentre(h, "pick:IkRig.constraints[0].root"));
+    c.ImGuiIO_AddInputCharactersUTF8(ig.io(), "calf_");
+    h.settle();
+    try std.testing.expect(inspector.marks.rect("opt:calf_l") != null and inspector.marks.rect("opt:calf_r") != null);
+    try std.testing.expect(inspector.marks.rect("opt:thigh_l") == null);
+    h.click(try markCentre(h, "opt:calf_r"));
+    const rig = doc.world().get(r3d_comps.IkRig, doc.entity(1).?).?;
+    try std.testing.expectEqualStrings("calf_r", rig.constraints[0].root);
+    try std.testing.expectEqualStrings("calf_l", rig.constraints[0].mid);
+    try doc.undo();
+    try std.testing.expectEqualStrings("thigh_l", doc.world().get(r3d_comps.IkRig, doc.entity(1).?).?.constraints[0].root);
+
+    const world_now = doc.world();
+    const hero_now = doc.entity(1).?;
+    const clip = scene.pick.requestFor(doc.reg, world_now, hero_now, "Animator", "clip").?;
+    try std.testing.expectEqual(@as(?bool, true), scene.pick.accepts(&clip, "Idle_Loop"));
+    try std.testing.expectEqual(@as(?bool, false), scene.pick.accepts(&clip, "Moonwalk"));
+    try doc.setField(1, "Animator", "clip", @as([]const u8, "Moonwalk"));
+    h.settle();
+    {
+        const entry = doc.reg.indexOf(r3d_comps.Animator).?;
+        const e = doc.entity(1).?;
+        var notes: scene.Notes = .{};
+        fields_mod.pickNotes(doc.reg, doc.world(), e, &doc.reg.entries[entry], doc.world().componentBytes(e, doc.reg.ids[entry]).?, &notes);
+        try std.testing.expectEqual(@as(usize, 1), notes.len);
+        try std.testing.expectEqualStrings("clip: no clip 'Moonwalk'", notes.all()[0].message());
+    }
+
+    const parent = scene.pick.requestFor(doc.reg, doc.world(), doc.entity(1).?, "MeshRenderer", "visibility_parent").?;
+    try std.testing.expect(scene.pick.entityAccepted(&parent, doc.entity(3).?));
+    try std.testing.expect(!scene.pick.entityAccepted(&parent, doc.entity(2).?));
+    try doc.setField(1, "MeshRenderer", "visibility_parent", doc.entity(2).?);
+    {
+        const entry = doc.reg.indexOf(r3d_comps.MeshRenderer).?;
+        const e = doc.entity(1).?;
+        var notes: scene.Notes = .{};
+        fields_mod.pickNotes(doc.reg, doc.world(), e, &doc.reg.entries[entry], doc.world().componentBytes(e, doc.reg.ids[entry]).?, &notes);
+        try std.testing.expectEqualStrings("visibility_parent: gaze has no MeshRenderer", notes.all()[0].message());
+    }
+
+    const mesh_fields = &doc.reg.entries[doc.reg.indexOf(r3d_comps.MeshRenderer).?].fields;
+    const mesh_hint = &fields_mod.locate(mesh_fields, "mesh").?.field.hint;
+    try std.testing.expect(mesh_hint.extFits("a.glb") and mesh_hint.extFits("a.gltf") and !mesh_hint.extFits("a.png"));
+    try std.testing.expectEqualStrings(".material", fields_mod.locate(mesh_fields, "material").?.field.hint.exts[0]);
+    try std.testing.expectEqualStrings(r3d_comps.mesh_bits, fields_mod.locate(mesh_fields, "layers").?.field.hint.bits.?);
+    const collider_reg = scene.Registry.init(.{r3d_collider.ModelCollider(Layer)});
+    const source_hint = &fields_mod.locate(&collider_reg.entries[0].fields, "source").?.field.hint;
+    try std.testing.expectEqual(scene.AssetKind.other, source_hint.asset.?);
+    var eb: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("not a .glb or .gltf file", inspector.extNote(source_hint, &eb));
 }

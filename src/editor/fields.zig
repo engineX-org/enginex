@@ -49,6 +49,109 @@ pub fn shown(parent: *const Field, parent_bytes: []const u8, f: *const Field) bo
     return true;
 }
 
+pub fn pickRequest(reg: *const scene.Registry, w: *ecs.World, e: Entity, p: scene.Pick, f: *const Field, parent: *const Field, parent_bytes: []const u8) scene.pick.Request {
+    return .{ .world = w, .reg = reg, .entity = e, .pick = p, .field = f, .parent = parent, .bytes = parent_bytes };
+}
+
+const NoteWalk = struct {
+    reg: *const scene.Registry,
+    w: *ecs.World,
+    e: Entity,
+    out: *scene.Notes,
+    path: [160]u8 = undefined,
+    len: usize = 0,
+
+    fn push(s: *NoteWalk, comptime fmt: []const u8, args: anytype) usize {
+        const old = s.len;
+        const t = std.fmt.bufPrint(s.path[s.len..], fmt, args) catch return old;
+        s.len += t.len;
+        return old;
+    }
+
+    fn where(s: *const NoteWalk) []const u8 {
+        return s.path[0..s.len];
+    }
+
+    fn walkField(s: *NoteWalk, parent: *const Field, parent_bytes: []u8, f: *const Field, bytes: []u8) void {
+        switch (f.kind) {
+            .@"struct" => for (f.fields) |*sf| {
+                if (!shown(f, bytes, sf)) continue;
+                const old = s.push("{s}{s}", .{ if (s.len > 0) "." else "", sf.name });
+                defer s.len = old;
+                s.walkField(f, bytes, sf, bytes[sf.offset..][0..sf.size]);
+            },
+            .array, .slice => {
+                const el = f.elem.?;
+                const n: usize = if (f.kind == .array) f.len else sliceOf(bytes).len;
+                if (n == 0) return;
+                const base: []u8 = if (f.kind == .array) bytes else sliceOf(bytes).ptr[0 .. n * el.size];
+                var item = el.*;
+                item.hint = f.hint;
+                for (0..n) |i| {
+                    const old = s.push("[{d}]", .{i});
+                    defer s.len = old;
+                    s.walkField(parent, parent_bytes, &item, base[i * el.size ..][0..el.size]);
+                }
+            },
+            .optional => if (optionalPresent(f, bytes)) {
+                var item = f.elem.?.*;
+                item.hint = f.hint;
+                s.walkField(parent, parent_bytes, &item, optionalPayload(f, bytes));
+            },
+            .@"union" => {
+                const i = unionIndex(f, bytes);
+                if (f.hint.pick) |p| if (!f.hint.reported) s.check(parent, parent_bytes, f, p, f.names[i]);
+                s.walkField(parent, parent_bytes, &f.fields[i], unionPayload(f, bytes));
+            },
+            .string => if (f.hint.pick) |p| {
+                if (!f.hint.reported) s.check(parent, parent_bytes, f, p, scene.pick.stringOf(bytes));
+            },
+            .int => if (f.hint.pick) |p| {
+                var nb: [24]u8 = undefined;
+                if (!f.hint.reported) s.check(parent, parent_bytes, f, p, std.fmt.bufPrint(&nb, "{d}", .{readInt(f, bytes)}) catch return);
+            },
+            .entity => if (f.hint.pick) |p| {
+                if (p != .entity_with or f.hint.reported) return;
+                const ent = std.mem.bytesToValue(Entity, bytes[0..@sizeOf(Entity)]);
+                if (ent.isNull()) return;
+                const req = pickRequest(s.reg, s.w, s.e, p, f, parent, parent_bytes);
+                if (!s.w.isAlive(ent)) return s.out.add(false, "{s}: the entity is gone", .{s.where()});
+                if (scene.pick.entityAccepted(&req, ent)) return;
+                var lb: [24]u8 = undefined;
+                const name: []const u8 = if (s.w.get(scene.Name, ent)) |n| n.str else std.fmt.bufPrint(&lb, "entity {d}", .{ent.toBits()}) catch "the entity";
+                if (scene.pick.entityComponent(&req)) |ci| {
+                    s.out.add(false, "{s}: {s} has no {s}", .{ s.where(), name, s.reg.entries[ci].name });
+                } else s.out.add(false, "{s}: {s} has no component", .{ s.where(), name });
+            },
+            else => {},
+        }
+    }
+
+    fn check(s: *NoteWalk, parent: *const Field, parent_bytes: []u8, f: *const Field, p: scene.Pick, value: []const u8) void {
+        if (value.len == 0 or p == .entity_with) return;
+        const req = pickRequest(s.reg, s.w, s.e, p, f, parent, parent_bytes);
+        if (scene.pick.accepts(&req, value) orelse true) return;
+        const at = s.where();
+        switch (p) {
+            .field_path => if (f.kind == .@"union") s.out.add(false, "{s}: the field takes no {s}", .{ at, value }) else s.out.add(false, "{s}: '{s}' is not a field that can be animated", .{ at, value }),
+            .joint => s.out.add(false, "{s}: the model has no joint '{s}'", .{ at, value }),
+            .clip => |c| if (c.variant_of.len > 0) s.out.add(false, "{s}: the clip has no variant '{s}', so it plays without one", .{ at, value }) else s.out.add(false, "{s}: no clip '{s}'", .{ at, value }),
+            .layer => s.out.add(false, "{s}: the render graph has no layer '{s}'", .{ at, value }),
+            .render_pass => |r| if (r.effect.len > 0) s.out.add(false, "{s}: the render graph has no '{s}' pass called '{s}'", .{ at, r.effect, value }) else s.out.add(false, "{s}: the render graph has no pass '{s}'", .{ at, value }),
+            .output => s.out.add(false, "{s}: the camera brain has no output {s}", .{ at, value }),
+            .entity_with => {},
+        }
+    }
+};
+
+/// Adds a line for every field of component `en` of `e` whose value is not in the list its `pick`
+/// hint gives (a layer the render graph lacks, an entity without the component). Fields with the
+/// `reported` hint, empty values and lists that are not known now add none. `bytes` is the component.
+pub fn pickNotes(reg: *const scene.Registry, w: *ecs.World, e: Entity, en: *const scene.Entry, bytes: []u8, out: *scene.Notes) void {
+    var s: NoteWalk = .{ .reg = reg, .w = w, .e = e, .out = out };
+    s.walkField(&en.fields, bytes, &en.fields, bytes);
+}
+
 fn readUsize(bytes: []const u8) usize {
     return std.mem.readInt(usize, bytes[0..@sizeOf(usize)], .little);
 }

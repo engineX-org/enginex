@@ -108,14 +108,14 @@ pub const Constraint = struct {
 
     pub const scene_hints = .{
         .weight = .{ .min = 0, .max = 1, .step = 0.05 },
-        .root = .{ .when = .{ .kind = .{ .two_bone, .foot } } },
-        .mid = .{ .when = .{ .kind = .{ .two_bone, .foot } } },
-        .tip = .{ .when = .{ .kind = .{ .two_bone, .foot, .twist } } },
-        .joints = .{ .when = .{ .kind = .{ .look_at, .chain, .twist } } },
-        .target = .{ .when = .{ .kind = .{ .two_bone, .look_at, .chain } } },
+        .root = .{ .pick = .{ .joint = .{} }, .reported = true, .when = .{ .kind = .{ .two_bone, .foot } } },
+        .mid = .{ .pick = .{ .joint = .{} }, .reported = true, .when = .{ .kind = .{ .two_bone, .foot } } },
+        .tip = .{ .pick = .{ .joint = .{} }, .reported = true, .when = .{ .kind = .{ .two_bone, .foot, .twist } } },
+        .joints = .{ .pick = .{ .joint = .{} }, .reported = true, .when = .{ .kind = .{ .look_at, .chain, .twist } } },
+        .target = .{ .pick = .{ .entity_with = .{ .component = tr.Transform3D } }, .when = .{ .kind = .{ .two_bone, .look_at, .chain } } },
         .target_pos = .{ .when = .{ .kind = .{ .two_bone, .look_at, .chain } } },
         .use_pole = .{ .when = .{ .kind = .{ .two_bone, .chain } } },
-        .pole = .{ .when = .{ .kind = .{ .two_bone, .chain } } },
+        .pole = .{ .pick = .{ .entity_with = .{ .component = tr.Transform3D } }, .when = .{ .kind = .{ .two_bone, .chain } } },
         .pole_pos = .{ .when = .{ .kind = .{ .two_bone, .chain } } },
         .match_rotation = .{ .when = .{ .kind = .{ .two_bone, .chain } } },
         .smooth = .{ .min = 0, .max = 2, .step = 0.01, .when = .{ .kind = .{ .two_bone, .look_at, .chain } } },
@@ -134,7 +134,7 @@ pub const Constraint = struct {
 pub const IkRig = struct {
     pub const scene_dims = .@"3d";
     pub const scene_skip = .{"rt"};
-    pub const scene_hints = .{ .weight = .{ .min = 0, .max = 1, .step = 0.05 }, .hips = .{ .choices = true } };
+    pub const scene_hints = .{ .weight = .{ .min = 0, .max = 1, .step = 0.05 }, .hips = .{ .pick = .{ .joint = .{} }, .reported = true } };
 
     weight: f32 = 1,
     /// The joint that drops so the feet reach the ground (`foot` constraints).
@@ -190,16 +190,6 @@ pub const IkRig = struct {
         if (needs_hips) {
             if (w.resource(p3.Physics3D) == null) out.add(false, "foot placement needs physics3d.install: without it no ray hits", .{});
         }
-    }
-
-    pub fn sceneChoices(r: *const IkRig, w: *ecs.World, e: Entity, field: []const u8, out: scene.ChoiceSink) void {
-        _ = r;
-        if (!std.mem.eql(u8, field, "hips")) return;
-        const mr = w.get(MeshRenderer, e) orelse return;
-        if (mr.rt.asset == assets.invalid) return;
-        const md = &assets.get(mr.rt.asset).model;
-        const skin = md.skin orelse return;
-        for (skin.joints) |nd| out.add(out.ctx, md.nodes[nd].name);
     }
 };
 

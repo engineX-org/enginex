@@ -46,6 +46,7 @@
 //! brain's `View` would gain an orientation and field of view, and `Blend`, priority and the tie-break
 //! carry over unchanged.
 const std = @import("std");
+const scene = @import("../scene/scene.zig");
 const m = @import("../math.zig");
 const ecs = @import("../ecs/ecs.zig");
 const gfx = @import("../gfx.zig");
@@ -82,6 +83,15 @@ pub const Config = struct {
     view_size: m.Vec2 = .{ .x = 1280, .y = 720 },
 };
 
+fn listOutputs(req: *const scene.pick.Request, out: scene.ChoiceSink) scene.pick.Answer {
+    const b = req.world.resource(CameraBrain) orelse return .unknown;
+    for (0..b.output_count) |i| {
+        var buf: [8]u8 = undefined;
+        out.put(.{ .name = std.fmt.bufPrint(&buf, "{d}", .{i}) catch continue, .detail = if (i == 0) "main view" else "" });
+    }
+    return .listed;
+}
+
 /// Creates the `CameraBrain` resource, registers the camera system in `.post_update` and a render
 /// hook that gives `gfx` the views of the frame. Call it once, after `physics.install`.
 pub fn install(w: *ecs.World, cfg: Config) void {
@@ -89,6 +99,8 @@ pub fn install(w: *ecs.World, cfg: Config) void {
     var b: CameraBrain = .{};
     b.outputs[0].view_size = cfg.view_size;
     w.insertResource(b);
+    @import("../render_picks.zig").register();
+    scene.pick.register(.output, "", listOutputs);
     w.addSystem(.post_update, systems.update);
     w.addRenderHook(frameHook);
 }

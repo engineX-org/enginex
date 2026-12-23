@@ -915,7 +915,7 @@ const Runtime = struct {
 pub const AnimGraph = struct {
     pub const scene_name = "AnimGraph";
     pub const scene_skip = .{ "view", "rt" };
-    pub const scene_hints = .{ .asset = .{ .asset = .data }, .logic = .{ .hidden = true }, .sig = .{ .hidden = true } };
+    pub const scene_hints = .{ .asset = .{ .asset = .data, .ext = ".animgraph" }, .logic = .{ .hidden = true }, .sig = .{ .hidden = true } };
 
     /// Path of the `.animgraph` file, as the `source` of `anim.install` finds it.
     asset: []const u8 = "",

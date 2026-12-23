@@ -928,16 +928,45 @@ fn assetsExist(_: []const u8) bool {
     return true;
 }
 
+const ClipList = struct {
+    n: usize = 0,
+    missing: usize = 0,
+    set: *const skel2d.CompiledClips,
+
+    fn add(ctx: *anyopaque, choice: scene.Choice) void {
+        const s: *ClipList = @ptrCast(@alignCast(ctx));
+        s.n += 1;
+        if (s.set.find(choice.name) == null) s.missing += 1;
+    }
+};
+
+test "editor: the clips a Skeleton2D picks from are the clips of its clip file" {
+    const r = try Rig.open(skel2d_assets);
+    defer r.close();
+    const w = r.doc.world();
+    const e = r.doc.entity(3).?;
+    const loaded = try w.resource(skel2d.Assets).?.load("rig/hero.skel2d", "rig/hero.clips2d");
+    const set = loaded.clips.?;
+    const req = scene.pick.requestFor(r.doc.reg, w, e, "Skeleton2D", "clip").?;
+    var list: ClipList = .{ .set = set };
+    try expectEqual(scene.pick.Answer.listed, scene.pick.choices(&req, .{ .ctx = &list, .add = ClipList.add }));
+    try expectEqual(set.clips.len, list.n);
+    try expectEqual(@as(usize, 0), list.missing);
+    try expect(list.n > 0);
+    try expectEqual(@as(?bool, false), scene.pick.accepts(&req, "moonwalk"));
+    try expect(set.find("moonwalk") == null);
+}
+
 test "editor: the Inspector knows the rig and clip files of a Skeleton2D and the picker lists them" {
     const r = try Rig.open(skel2d_assets);
     defer r.close();
     r.doc.opts.source_dir = skel2d_assets;
-    const rig_ext: []const u8 = ".skel2d";
-    const clips_ext: []const u8 = ".clips2d";
-    try expectEqual(inspector.DataNote.ok, inspector.dataNote(&r.doc, rig_ext, "rig/hero.skel2d", assetsExist));
-    try expectEqual(inspector.DataNote.ok, inspector.dataNote(&r.doc, clips_ext, "rig/hero.clips2d", assetsExist));
-    try expectEqual(inspector.DataNote.wrong_ext, inspector.dataNote(&r.doc, rig_ext, "rig/hero.clips2d", assetsExist));
-    try expectEqual(inspector.DataNote.wrong_ext, inspector.dataNote(&r.doc, clips_ext, "rig/hero.png", assetsExist));
+    const rig_ext: scene.Hint = .{ .exts = &.{".skel2d"} };
+    const clips_ext: scene.Hint = .{ .exts = &.{".clips2d"} };
+    try expectEqual(inspector.DataNote.ok, inspector.dataNote(&r.doc, &rig_ext, "rig/hero.skel2d", assetsExist));
+    try expectEqual(inspector.DataNote.ok, inspector.dataNote(&r.doc, &clips_ext, "rig/hero.clips2d", assetsExist));
+    try expectEqual(inspector.DataNote.wrong_ext, inspector.dataNote(&r.doc, &rig_ext, "rig/hero.clips2d", assetsExist));
+    try expectEqual(inspector.DataNote.wrong_ext, inspector.dataNote(&r.doc, &clips_ext, "rig/hero.png", assetsExist));
 
     var listed: std.ArrayList([]u8) = .empty;
     defer {

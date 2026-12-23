@@ -7,6 +7,7 @@ const StateHash = @import("../det/statehash.zig").StateHash;
 const anim = @import("anim.zig");
 const tr = @import("../transform.zig");
 const curve = @import("curve.zig");
+const value = @import("value.zig");
 
 const alloc = std.testing.allocator;
 const Entity = ecs.Entity;
@@ -1152,4 +1153,111 @@ test "anim: Anim.find and tween paths with #Name take the scope from the entity 
     try std.testing.expectEqual(@as(u8, 7), f.rig(f.entity(1)).small);
     try std.testing.expectEqual(@as(i32, 4), f.rig(kid(f, lamp_b, "Bulb")).n);
     try std.testing.expectEqual(@as(usize, 2), countOf(f.events(), .tween_done));
+}
+
+const Limb = struct { at: Vec2 = .{}, bend: f32 = 0, tips: [2]Vec3 = @splat(.{}), name: []const u8 = "" };
+const Mode = enum { a, b };
+const Odd = struct {
+    wide: f64 = 0,
+    big: i64 = 0,
+    tiny: i8 = 0,
+    on: bool = false,
+    mode: Mode = .a,
+    area: m.Rect = .{},
+    who: Entity = Entity.null_entity,
+    maybe: ?f32 = null,
+    names: []const []const u8 = &.{},
+    pts: [3]Vec2 = @splat(.{}),
+    tags: [2]Mode = @splat(.a),
+    limb: Limb = .{},
+    limbs: [2]Limb = @splat(.{}),
+    val: anim.Value = .{ .float = 0 },
+    x: f32 = 0,
+};
+
+const Listed = struct {
+    paths: std.ArrayList([]u8) = .empty,
+    slots: std.ArrayList(anim.Slot) = .empty,
+
+    fn add(ctx: *anyopaque, path: []const u8, slot: anim.Slot) void {
+        const l: *Listed = @ptrCast(@alignCast(ctx));
+        l.paths.append(alloc, alloc.dupe(u8, path) catch @panic("oom")) catch @panic("oom");
+        l.slots.append(alloc, slot) catch @panic("oom");
+    }
+
+    fn find(l: *const Listed, path: []const u8) ?anim.Slot {
+        for (l.paths.items, l.slots.items) |p, s| if (std.mem.eql(u8, p, path)) return s;
+        return null;
+    }
+
+    fn deinit(l: *Listed) void {
+        for (l.paths.items) |p| alloc.free(p);
+        l.paths.deinit(alloc);
+        l.slots.deinit(alloc);
+    }
+};
+
+const path_tails = [_][]const u8{ "", ".x", ".y", ".z", ".w", ".r", ".g", ".b", ".a", ".0", ".1", ".2", ".3", ".4", ".00", ".01", ".+1", ".1_0", ".pos", ".size", ".xy", ".0.x", ".x.x", ".at", ".float", "." };
+
+fn expectSameAnswer(reg: *const scene.Registry, listed: *const Listed, path: []const u8, seen: *Listed) !void {
+    var diag: scene.Diag = .{};
+    const want = listed.find(path);
+    if (value.resolve(reg, path, &diag)) |slot| {
+        const w = want orelse {
+            std.debug.print("resolve takes '{s}', which the list lacks\n", .{path});
+            return error.TestUnexpectedResult;
+        };
+        try std.testing.expectEqual(w, slot);
+        if (seen.find(path) == null) Listed.add(seen, path, slot);
+    } else |_| {
+        if (want != null) {
+            std.debug.print("the list has '{s}', which resolve refuses: {s}\n", .{ path, diag.message() });
+            return error.TestUnexpectedResult;
+        }
+    }
+}
+
+fn tryPaths(reg: *const scene.Registry, listed: *const Listed, f: *const scene.Field, prefix: []const u8, seen: *Listed) !void {
+    for (f.fields) |*sf| {
+        var buf: [300]u8 = undefined;
+        const base = try std.fmt.bufPrint(&buf, "{s}.{s}", .{ prefix, sf.name });
+        for (path_tails) |tail| {
+            var pb: [320]u8 = undefined;
+            try expectSameAnswer(reg, listed, try std.fmt.bufPrint(&pb, "{s}{s}", .{ base, tail }), seen);
+        }
+        for (0..sf.len + 2) |i| {
+            var pb: [320]u8 = undefined;
+            try expectSameAnswer(reg, listed, try std.fmt.bufPrint(&pb, "{s}.{d}", .{ base, i }), seen);
+        }
+        try tryPaths(reg, listed, sf, base, seen);
+        if (sf.elem) |el| try tryPaths(reg, listed, el, base, seen);
+    }
+}
+
+test "anim: the paths animatableFields lists are the paths resolve accepts, with the same slots (table test: every field shape times every way to end a path)" {
+    const reg = scene.Registry.init(.{ Rig, Odd, tr.Transform2D, tr.ChildOf } ++ anim.components);
+    var total: usize = 0;
+    for (reg.entries, 0..) |*en, i| {
+        var listed: Listed = .{};
+        defer listed.deinit();
+        value.animatableFields(&reg, i, .{ .ctx = &listed, .add = Listed.add });
+        for (listed.paths.items, listed.slots.items, 0..) |p, s, k| {
+            var diag: scene.Diag = .{};
+            try std.testing.expectEqual(s, try value.resolve(&reg, p, &diag));
+            for (listed.paths.items[0..k]) |earlier| try std.testing.expect(!std.mem.eql(u8, earlier, p));
+        }
+        var seen: Listed = .{};
+        defer seen.deinit();
+        try tryPaths(&reg, &listed, &en.fields, en.name, &seen);
+        try expectSameAnswer(&reg, &listed, en.name, &seen);
+        try std.testing.expectEqual(listed.paths.items.len, seen.paths.items.len);
+        total += seen.paths.items.len;
+    }
+    var odd: Listed = .{};
+    defer odd.deinit();
+    value.animatableFields(&reg, reg.find("Odd").?, .{ .ctx = &odd, .add = Listed.add });
+    for ([_][]const u8{ "Odd.wide", "Odd.big", "Odd.tiny", "Odd.on", "Odd.pts.2", "Odd.limb.at", "Odd.limb.at.y", "Odd.limb.bend", "Odd.limb.tips.1", "Odd.x" }) |p| try std.testing.expect(odd.find(p) != null);
+    for ([_][]const u8{ "Odd.mode", "Odd.area", "Odd.area.pos", "Odd.who", "Odd.maybe", "Odd.names", "Odd.pts", "Odd.pts.3", "Odd.pts.0.x", "Odd.tags.0", "Odd.limb", "Odd.limb.name", "Odd.limbs.0", "Odd.limbs.0.bend", "Odd.val", "Odd.val.float" }) |p| try std.testing.expect(odd.find(p) == null);
+    try std.testing.expectEqual(anim.Value.Kind.float, odd.find("Odd.limb.at.y").?.kind);
+    try std.testing.expect(total > 60);
 }

@@ -1782,7 +1782,7 @@ try scene.save(&world, &prefabs, &writer, .{});           // entities that carry
   (x, y, w, h), arrays, slices, optionals, strings (arena), structs, tagged unions, `Entity` (stored
   as the scene id, resolved after load; a dangling id is an error with file:line:col).
 - On a component type: `scene_name`, `scene_skip = .{ "rt" }` for runtime fields, `scene_hints`
-  (min, max, step, asset kind, `when`) for the inspector, `scene_derives = .{ A, B }` for components the
+  (min, max, step, asset kind and `ext`, `when`, `pick`, `bits`) for the inspector, `scene_derives = .{ A, B }` for components the
   loader adds next to it and does not save (the game fills them in after load). A field of any other
   type is a compile error that names it. `Entry.fields` is the inspector description.
 - Hierarchy is the `ChildOf` component (`enginex.transform`); its `parent` is an entity reference and the
@@ -2025,6 +2025,68 @@ pub const scene_hints = .{
 
 A field with no `when`, or whose sibling is not an enum or bool, is always shown. Hidden fields keep their
 values and stay in the file; only the panel changes (`editor.fields.shown`).
+
+### Fields picked from a list
+
+A field whose values the editor can list gets a `pick` hint. The Inspector then shows a list with a
+filter instead of a text box. It still takes a typed value, and it adds a red line under the component
+when the value is not in the list. Each kind names the sibling fields it reads:
+
+```zig
+pub const scene_hints = .{
+    .layer = .{ .pick = .layer },                                         // a layer of the render graph
+    .pass = .{ .pick = .{ .render_pass = .{ .effect = "composite" } } },  // a pass that runs the effect
+    .joint = .{ .pick = .{ .joint = .{ .model_of = "target" } } },        // a joint of the target's model
+    .hips = .{ .pick = .{ .joint = .{} } },                               // a joint of the entity's own model
+    .clip = .{ .pick = .{ .clip = .{ .set = "sheet", .from = .{"sheet"} } } },
+    .variant = .{ .pick = .{ .clip = .{ .set = "sheet", .from = .{"sheet"}, .variant_of = "clip" } } },
+    .target = .{ .pick = .{ .entity_with = .{ .component = Transform2D } } },
+    .output = .{ .pick = .output },                                       // an output of the camera brain
+    .path = .{ .pick = .{ .field_path = .{ .target = "target", .value = "to" } } },
+    .mesh = .{ .asset = .other, .ext = .{ ".glb", ".gltf" } },            // files with one of these endings
+    .light_mask = .{ .bits = "light2d" },                                 // a checkbox per bit
+};
+```
+
+The hint of a list field is the hint of its elements, and a struct inside a list keeps its own hints.
+A sibling name that is not a field is a compile error. The clip sets are `"model"` (an `Animator`),
+`"skel2d"` and `"sheet"`.
+
+The module that owns the values lists them. It registers one function in its `install`, and the function
+gets the struct that holds the field and its bytes:
+
+```zig
+scene.pick.register(.clip, "sheet", listSheetClips);
+
+fn listSheetClips(req: *const scene.pick.Request, out: scene.ChoiceSink) scene.pick.Answer {
+    const sheet = loadSheet(req.text(req.pick.clip.from[0])) orelse return .unknown;
+    for (sheet.clips) |cl| out.name(cl.name);
+    return .listed;
+}
+```
+
+`.listed` means the list is every value the runtime takes now. `.unknown` means the source is not there
+(no model loaded, no render graph), and then the Inspector judges no value. A choice can carry a dimmed
+detail, a group heading and a sibling value that is written in the same undo step (`scene.Choice`).
+
+A `Tween` uses all of this. `target` lists the entities that have a component, or the component `path`
+names. `path` lists the animatable fields of the target's components with their kinds, the fields that
+`an.tween` accepts. Picking a path sets `to` to the field's current value, so `to` has the field's kind,
+and the kind list of `to` offers only what the field takes. The lines under the component say which field
+the path names, or why the tween will not run. A tween that fails at run time puts the same text in the
+`name` of its `tween_failed` event.
+
+A mask field with a `bits` hint is a list of checkboxes. The game names the bits of a group once, and
+bits without a name show their number:
+
+```zig
+scene.pick.nameBits(enginex.lights2d.light_bits, &.{ "world", "player", "ui" });
+```
+
+The groups are `lights2d.light_bits` (a light's `cull_mask` and the `light_mask` of sprites, meshes,
+skeletons and emitters), `lights2d.shadow_bits` (a light's `shadow_mask` and an occluder's `light_mask`),
+`r3d.mesh_bits` (a mesh's `layers` and a decal's `cull_mask`) and `steering.agent_bits` (an
+agent's `layers` and `mask`). A `Camera2D.layer_mask` is named after the layers of the render graph.
 
 
 ## Editor

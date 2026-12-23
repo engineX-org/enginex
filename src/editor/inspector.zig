@@ -15,6 +15,7 @@ const console = @import("console.zig");
 const gfx = @import("../gfx.zig");
 const tabs = @import("tabs.zig");
 const panels = @import("panels.zig");
+const widgets = @import("widgets.zig");
 const navigation = @import("navigation.zig");
 const Doc = @import("doc.zig").Doc;
 
@@ -37,6 +38,13 @@ pub var ui: struct {
     revert_button: c.ImVec2 = .{ .x = 0, .y = 0 },
     add_option: [128]c.ImVec2 = @splat(.{ .x = 0, .y = 0 }),
 } = .{};
+
+/// Where the last frame drew the pickers, for tests that click them: `pick:<Component>.<field>` is
+/// the list of a field with the `pick` hint (`[i]` for an element), `entity:` and `variant:` the
+/// lists of an entity and a union field, `bits:` the one of a bit set, `list:` the row that opens an
+/// array or slice; while a list is open,
+/// `opt:<name>` is each choice, `bit:<n>` each checkbox and `filter` the text box.
+pub var marks: widgets.State = .{};
 
 fn centreOf() c.ImVec2 {
     const lo = c.igGetItemRectMin();
@@ -103,6 +111,25 @@ const Ctx = struct {
     path: [160]u8 = undefined,
     path_len: usize = 0,
     rows: u32 = 0,
+    parent: *const Field,
+    parent_bytes: []u8,
+    where: [200]u8 = undefined,
+    where_len: usize = 0,
+
+    fn pushWhere(ctx: *Ctx, comptime fmt: []const u8, args: anytype) usize {
+        const old = ctx.where_len;
+        const t = std.fmt.bufPrint(ctx.where[ctx.where_len..], fmt, args) catch return old;
+        ctx.where_len += t.len;
+        return old;
+    }
+
+    fn at(ctx: *const Ctx) []const u8 {
+        return ctx.where[0..ctx.where_len];
+    }
+
+    fn request(ctx: *const Ctx, f: *const Field, p: scene.Pick) scene.pick.Request {
+        return fields.pickRequest(ctx.ed.doc.reg, ctx.ed.doc.world(), ctx.e, p, f, ctx.parent, ctx.parent_bytes);
+    }
 };
 
 pub fn draw(ed: *Editor) void {
@@ -124,6 +151,7 @@ pub fn draw(ed: *Editor) void {
     const editable = doc.editable();
     const reloads = doc.reloads;
     ui = .{};
+    marks.begin();
 
     // ---- header: name, id, prefab
     var name_buf: [128:0]u8 = @splat(0);
@@ -282,7 +310,7 @@ fn drawComponent(ed: *Editor, sid: u32, e: Entity, entry: usize, en: *const scen
         ig.textColoredf(dim, "(no fields)", .{});
         return;
     }
-    var ctx: Ctx = .{ .ed = ed, .sid = sid, .e = e, .entry = entry, .prefab = prefab_node and !added, .readonly = derived or !editable };
+    var ctx: Ctx = .{ .ed = ed, .sid = sid, .e = e, .entry = entry, .prefab = prefab_node and !added, .readonly = derived or !editable, .parent = &en.fields, .parent_bytes = live };
     const before = doc.takeBefore(e, entry) catch return;
     defer doc.freeBytes(before);
 
@@ -292,6 +320,7 @@ fn drawComponent(ed: *Editor, sid: u32, e: Entity, entry: usize, en: *const scen
     var notes: scene.Notes = .{};
     navigation.sync(ed);
     fields.notesOf(en, w, e, &notes);
+    fields.pickNotes(doc.reg, w, e, en, live, &notes);
     for (notes.all()) |*row| {
         ig.textColoredf(if (row.ok) dim else ig.v4(1, 0.3, 0.3, 1), "{s}", .{row.message()});
     }
@@ -315,6 +344,8 @@ fn drawFieldTable(ctx: *Ctx, en: *const scene.Entry, live: []u8) void {
     for (en.fields.fields) |*f| {
         if (!fields.shown(&en.fields, live, f)) continue;
         ctx.path_len = 0;
+        ctx.where_len = 0;
+        _ = ctx.pushWhere("{s}", .{en.name});
         drawField(ctx, f, live[f.offset..][0..f.size], true);
         // `live` is in the world a revert just freed.
         if (ctx.ed.doc.reloads != reloads) break;
@@ -326,7 +357,8 @@ fn drawFieldTable(ctx: *Ctx, en: *const scene.Entry, live: []u8) void {
 /// component, edited in place), for tests: no entity, no prefab.
 pub fn drawEntryFields(ed: *Editor, entry: usize, bytes: []u8) void {
     const en = &ed.doc.reg.entries[entry];
-    var ctx: Ctx = .{ .ed = ed, .sid = 0, .e = Entity.null_entity, .entry = entry, .prefab = false, .readonly = false };
+    var ctx: Ctx = .{ .ed = ed, .sid = 0, .e = Entity.null_entity, .entry = entry, .prefab = false, .readonly = false, .parent = &en.fields, .parent_bytes = bytes };
+    marks.begin();
     c.igPushIDInt(@intCast(entry));
     drawFieldTable(&ctx, en, bytes);
     c.igPopID();
@@ -372,6 +404,8 @@ fn drawField(ctx: *Ctx, f: *const Field, bytes: []u8, top: bool) void {
     _ = top;
     const old_len = pushPath(ctx, f.name);
     defer ctx.path_len = old_len;
+    const old_where = ctx.pushWhere(".{s}", .{f.name});
+    defer ctx.where_len = old_where;
     if (id_probe) |p| p.path = ctx.path[0..ctx.path_len];
     c.igPushIDInt(@intCast(f.offset));
     c.igPushID(f.name.ptr);
@@ -394,9 +428,13 @@ fn drawField(ctx: *Ctx, f: *const Field, bytes: []u8, top: bool) void {
             const open = c.igTreeNodeEx(lbl(label), c.ImGuiTreeNodeFlags_DefaultOpen | c.ImGuiTreeNodeFlags_SpanFullWidth);
             if (overridden) c.igPopStyleColor();
             if (open) {
+                const outer = .{ ctx.parent, ctx.parent_bytes };
+                ctx.parent = f;
+                ctx.parent_bytes = bytes;
                 for (f.fields) |*sf| {
                     if (fields.shown(f, bytes, sf)) drawField(ctx, sf, bytes[sf.offset..][0..sf.size], false);
                 }
+                ctx.parent, ctx.parent_bytes = outer;
                 c.igTreePop();
             }
             return;
@@ -406,20 +444,30 @@ fn drawField(ctx: *Ctx, f: *const Field, bytes: []u8, top: bool) void {
             var hb: [128]u8 = undefined;
             if (overridden) c.igPushStyleColorImVec4(c.ImGuiCol_Text, accent);
             const open = c.igTreeNodeEx(ig.labelf(&hb, "{s}  [{d}]###arr", .{ f.name, n }).ptr, c.ImGuiTreeNodeFlags_SpanFullWidth);
+            marks.mark("list:{s}", .{ctx.at()});
             if (overridden) c.igPopStyleColor();
             if (open) {
                 const e = f.elem.?;
-                const base: []u8 = if (f.kind == .array) bytes else blk: {
-                    const sl = fields.sliceOf(bytes);
-                    break :blk sl.ptr[0 .. sl.len * e.size];
-                };
+                var work: SliceEdit = .begin(ctx, f, bytes);
+                const outer_changed = ctx.changed;
+                ctx.changed = false;
+                defer {
+                    work.end(ctx, bytes, ctx.changed);
+                    ctx.changed = ctx.changed or outer_changed;
+                }
+                const base = work.base;
                 const shown = @min(n, 64);
                 for (0..shown) |i| {
                     var eb: [24]u8 = undefined;
-                    const el = Field{ .name = ig.labelf(&eb, "[{d}]", .{i}), .kind = e.kind, .type_name = e.type_name, .offset = 0, .size = e.size, .hint = f.hint, .names = e.names, .fields = e.fields, .elem = e.elem, .len = e.len, .bits = e.bits, .signed = e.signed };
+                    var el = e.*;
+                    el.name = ig.labelf(&eb, "[{d}]", .{i});
+                    el.offset = 0;
+                    el.hint = f.hint;
+                    const el_where = ctx.pushWhere("[{d}]", .{i});
                     c.igPushIDInt(@intCast(i));
                     drawElem(ctx, &el, base[i * e.size ..][0..e.size], overridden);
                     c.igPopID();
+                    ctx.where_len = el_where;
                 }
                 if (n > shown) ig.textColoredf(dim, "... {d} more", .{n - shown});
                 c.igTreePop();
@@ -479,10 +527,8 @@ fn drawLeafRow(ctx: *Ctx, f: *const Field, bytes: []u8, label: [:0]const u8, ori
 /// What the Inspector says under a data file field.
 pub const DataNote = enum { ok, wrong_ext, missing, unowned };
 
-/// The note under a field that names a data file `current` with extension `ext`: `check` tells whether
-/// an asset file exists.
-pub fn dataNote(doc: *Doc, ext: ?[]const u8, current: []const u8, check: *const fn ([]const u8) bool) DataNote {
-    if (ext) |x| if (!std.mem.endsWith(u8, current, x)) return .wrong_ext;
+pub fn dataNote(doc: *Doc, hint: *const scene.Hint, current: []const u8, check: *const fn ([]const u8) bool) DataNote {
+    if (!hint.extFits(current)) return .wrong_ext;
     const set = doc.dataSetFor(current) orelse return .unowned;
     if (doc.dataSets()[set].root == .assets and !check(current)) return .missing;
     return .ok;
@@ -499,7 +545,7 @@ fn assetControls(ctx: *Ctx, f: *const Field, bytes: []u8, kind: scene.AssetKind)
     const sl = fields.sliceOf(bytes);
     const current: []const u8 = sl.ptr[0..sl.len];
     if (c.igBeginPopup("pick_asset", 0)) {
-        if (pickAsset(ed, kind, f.hint.ext, current)) |chosen| {
+        if (pickAsset(ed, kind, &f.hint, current)) |chosen| {
             const dup = ed.doc.pool.allocator().dupe(u8, chosen) catch null;
             if (dup) |d| {
                 fields.setSlice(bytes, d.ptr, d.len);
@@ -517,17 +563,35 @@ fn assetControls(ctx: *Ctx, f: *const Field, bytes: []u8, kind: scene.AssetKind)
                 ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "missing", .{});
             } else thumbnail(current, 120, 56);
         },
-        .data => switch (dataNote(&ed.doc, f.hint.ext, current, check)) {
+        .data => switch (dataNote(&ed.doc, &f.hint, current, check)) {
             .ok => {},
-            .wrong_ext => ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "not a {s} file", .{f.hint.ext.?}),
+            .wrong_ext => wrongExt(&f.hint),
             .missing => ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "missing", .{}),
             .unowned => ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "not a file of this kind", .{}),
         },
         else => {
-            if (check(current)) ig.textColoredf(ig.v4(0.4, 0.85, 0.5, 1), "{s}", .{@tagName(kind)}) else ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "missing", .{});
+            if (!f.hint.extFits(current)) {
+                wrongExt(&f.hint);
+            } else if (check(current)) ig.textColoredf(ig.v4(0.4, 0.85, 0.5, 1), "{s}", .{@tagName(kind)}) else ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "missing", .{});
         },
     }
     return changed;
+}
+
+pub fn extNote(hint: *const scene.Hint, buf: []u8) []const u8 {
+    var w: std.Io.Writer = .fixed(buf);
+    w.writeAll("not a ") catch {};
+    for (hint.exts, 0..) |x, i| {
+        if (i > 0) w.writeAll(if (i + 1 == hint.exts.len) " or " else ", ") catch {};
+        w.writeAll(x) catch {};
+    }
+    w.writeAll(" file") catch {};
+    return w.buffered();
+}
+
+fn wrongExt(hint: *const scene.Hint) void {
+    var buf: [96]u8 = undefined;
+    ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "{s}", .{extNote(hint, &buf)});
 }
 
 /// A picture of a texture in a box of at most `max_w` x `max_h` points; the full size on hover.
@@ -550,7 +614,7 @@ fn thumbnail(path: []const u8, max_w: f32, max_h: f32) void {
 }
 
 /// The picker popup: the files of `kind`, filtered by folder and text. Returns the chosen path.
-fn pickAsset(ed: *Editor, kind: scene.AssetKind, ext: ?[]const u8, current: []const u8) ?[]const u8 {
+fn pickAsset(ed: *Editor, kind: scene.AssetKind, hint: *const scene.Hint, current: []const u8) ?[]const u8 {
     var chosen: ?[]const u8 = null;
     const list: []const []u8 = switch (kind) {
         .texture => blk: {
@@ -594,7 +658,7 @@ fn pickAsset(ed: *Editor, kind: scene.AssetKind, ext: ?[]const u8, current: []co
     if (c.igBeginChild("##picker_list", ig.v2(380, 260), 0, 0)) {
         var shown: usize = 0;
         for (list) |p| {
-            if (ext) |x| if (!std.mem.endsWith(u8, p, x)) continue;
+            if (!hint.extFits(p)) continue;
             if (want_folder.len > 0 and !std.mem.startsWith(u8, p, want_folder)) continue;
             if (filter.len > 0 and ig.indexOfIgnoreCase(p, filter) == null) continue;
             shown += 1;
@@ -644,12 +708,14 @@ pub fn drawStyleRows(ed: *Editor, set: usize, path: []const u8, readonly: bool) 
         ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "cannot read {s}", .{path});
         return;
     };
-    var sctx: Ctx = .{ .ed = ed, .sid = 0, .e = Entity.null_entity, .entry = 0, .prefab = false, .readonly = readonly };
+    var sctx: Ctx = .{ .ed = ed, .sid = 0, .e = Entity.null_entity, .entry = 0, .prefab = false, .readonly = readonly, .parent = &doc.dataSets()[set].fields, .parent_bytes = live };
     const before = doc.takeDataBefore(set, path) catch return;
     defer doc.freeBytes(before);
     for (doc.dataSets()[set].fields.fields) |*f| {
         if (!fields.shown(&doc.dataSets()[set].fields, live, f)) continue;
         sctx.path_len = 0;
+        sctx.where_len = 0;
+        _ = sctx.pushWhere("{s}", .{path});
         drawField(&sctx, f, live[f.offset..][0..f.size], true);
     }
     if (sctx.changed) {
@@ -665,7 +731,7 @@ fn defaultAssetExists(path: []const u8) bool {
 fn widget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
     switch (f.kind) {
         .bool => return c.igCheckbox(lbl("##v"), @ptrCast(bytes.ptr)),
-        .int => return intWidget(f, bytes),
+        .int => return if (f.hint.bits) |group| bitsWidget(ctx, f, bytes, group) else if (f.hint.pick) |p| pickWidget(ctx, f, bytes, p) else intWidget(f, bytes),
         .float => {
             if (f.size == 8) {
                 var v: f64 = fields.readFloat(f, bytes);
@@ -705,8 +771,12 @@ fn widget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
         .@"struct" => {
             // One widget per field, each with its own ID and its name in front of it.
             var changed = false;
+            const outer = .{ ctx.parent, ctx.parent_bytes };
+            ctx.parent = f;
+            ctx.parent_bytes = bytes;
             for (f.fields) |*sf| {
                 if (!fields.shown(f, bytes, sf)) continue;
+                const sub_where = ctx.pushWhere(".{s}", .{sf.name});
                 c.igPushIDInt(@intCast(sf.offset));
                 c.igPushID(sf.name.ptr);
                 ig.textColoredf(dim, "{s}", .{sf.name});
@@ -715,15 +785,61 @@ fn widget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
                 if (widget(ctx, sf, bytes[sf.offset..][0..sf.size])) changed = true;
                 c.igPopID();
                 c.igPopID();
+                ctx.where_len = sub_where;
             }
+            ctx.parent, ctx.parent_bytes = outer;
             return changed;
         },
         .array, .slice => {
-            ig.textColoredf(dim, "{s}", .{f.type_name});
-            return false;
+            const el = f.elem.?;
+            const n: usize = if (f.kind == .array) f.len else fields.sliceOf(bytes).len;
+            if (n == 0 or n > 16 or el.kind != .string) {
+                ig.textColoredf(dim, "{s}", .{f.type_name});
+                return false;
+            }
+            var work: SliceEdit = .begin(ctx, f, bytes);
+            const base = work.base;
+            var item = el.*;
+            item.hint = f.hint;
+            var changed = false;
+            for (0..n) |i| {
+                const el_where = ctx.pushWhere("[{d}]", .{i});
+                c.igPushIDInt(@intCast(i));
+                c.igSetNextItemWidth(-std.math.floatMin(f32));
+                if (widget(ctx, &item, base[i * el.size ..][0..el.size])) changed = true;
+                c.igPopID();
+                ctx.where_len = el_where;
+            }
+            work.end(ctx, bytes, changed);
+            return changed;
         },
     }
 }
+
+const SliceEdit = struct {
+    base: []u8,
+    scratch: ?[]align(16) u8 = null,
+    n: usize = 0,
+
+    fn begin(ctx: *Ctx, f: *const Field, bytes: []u8) SliceEdit {
+        if (f.kind == .array) return .{ .base = bytes };
+        const sl = fields.sliceOf(bytes);
+        if (sl.len == 0) return .{ .base = bytes[0..0] };
+        const live = sl.ptr[0 .. sl.len * f.elem.?.size];
+        const copy = ctx.ed.gpa.alignedAlloc(u8, .@"16", live.len) catch return .{ .base = live };
+        @memcpy(copy, live);
+        return .{ .base = copy, .scratch = copy, .n = sl.len };
+    }
+
+    fn end(w: *SliceEdit, ctx: *Ctx, bytes: []u8, changed: bool) void {
+        const copy = w.scratch orelse return;
+        defer ctx.ed.gpa.free(copy);
+        if (!changed) return;
+        const kept = ctx.ed.doc.pool.allocator().alignedAlloc(u8, .@"16", copy.len) catch return;
+        @memcpy(kept, copy);
+        fields.setSlice(bytes, kept.ptr, w.n);
+    }
+};
 
 /// A quaternion edited as pitch, yaw and roll in degrees (x, y, z of `Quat.fromEuler`). The stored value
 /// stays a quaternion and is only rewritten when a field changes.
@@ -777,65 +893,226 @@ fn enumWidget(f: *const Field, bytes: []u8) bool {
     return changed;
 }
 
-const Pick = struct {
+const PickList = struct {
     filter: []const u8,
     current: []const u8,
-    chosen: [128]u8 = undefined,
+    chosen: [160]u8 = undefined,
     chosen_len: usize = 0,
     picked: bool = false,
     shown: usize = 0,
     exact: bool = false,
     n: usize = 0,
+    group: [64]u8 = undefined,
+    group_len: usize = 0,
+    set_field: []const u8 = "",
+    set_bytes: [64]u8 = undefined,
+    set_len: usize = 0,
 
-    fn visit(ctx: *anyopaque, name: []const u8) void {
-        const p: *Pick = @ptrCast(@alignCast(ctx));
+    fn add(ctx: *anyopaque, choice: scene.Choice) void {
+        const p: *PickList = @ptrCast(@alignCast(ctx));
+        const name = choice.name;
         p.n += 1;
         if (std.mem.eql(u8, name, p.filter)) p.exact = true;
         if (p.filter.len > 0 and ig.indexOfIgnoreCase(name, p.filter) == null) return;
         p.shown += 1;
         if (p.shown > 400) return;
-        var sb: [160]u8 = undefined;
+        if (choice.group.len > 0 and !std.mem.eql(u8, choice.group, p.group[0..p.group_len])) {
+            p.group_len = @min(choice.group.len, p.group.len);
+            @memcpy(p.group[0..p.group_len], choice.group[0..p.group_len]);
+            var gb: [80]u8 = undefined;
+            c.igSeparatorText(ig.labelf(&gb, "{s}", .{choice.group}).ptr);
+        }
+        var sb: [200]u8 = undefined;
         c.igPushIDInt(@intCast(p.n));
         defer c.igPopID();
-        if (c.igSelectableEx(ig.labelf(&sb, "{s}", .{name}).ptr, std.mem.eql(u8, name, p.current), 0, ig.v2(0, 0))) {
-            const k = @min(name.len, p.chosen.len);
-            @memcpy(p.chosen[0..k], name[0..k]);
-            p.chosen_len = k;
-            p.picked = true;
+        const hit = c.igSelectableEx(ig.labelf(&sb, "{s}", .{name}).ptr, std.mem.eql(u8, name, p.current), 0, ig.v2(0, 0));
+        marks.mark("opt:{s}", .{name});
+        if (choice.detail.len > 0) {
+            c.igSameLine();
+            ig.textColoredf(dim, "{s}", .{choice.detail});
         }
+        if (!hit) return;
+        const k = @min(name.len, p.chosen.len);
+        @memcpy(p.chosen[0..k], name[0..k]);
+        p.chosen_len = k;
+        p.picked = true;
+        p.set_len = 0;
+        if (choice.set) |set| if (set.bytes.len <= p.set_bytes.len) {
+            p.set_field = set.field;
+            p.set_len = set.bytes.len;
+            @memcpy(p.set_bytes[0..set.bytes.len], set.bytes);
+        };
     }
 };
 
-fn choiceWidget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
-    const ed = ctx.ed;
-    const en = &ed.doc.reg.entries[ctx.entry];
-    const sl = fields.sliceOf(bytes);
-    const current = sl.ptr[0..sl.len];
-    var pb: [160]u8 = undefined;
-    const preview = ig.labelf(&pb, "{s}", .{if (current.len == 0) "(none)" else current});
-    if (!c.igBeginCombo(lbl("##v"), preview.ptr, 0)) return false;
-    defer c.igEndCombo();
+fn filterBox(ed: *Editor) void {
+    if (c.igIsWindowAppearing()) {
+        ed.entity_filter[0] = 0;
+        c.igSetKeyboardFocusHere();
+    }
     c.igSetNextItemWidth(-std.math.floatMin(f32));
     _ = c.igInputTextWithHint("##filter", "filter", &ed.entity_filter, ed.entity_filter.len, 0);
-    var p: Pick = .{ .filter = std.mem.sliceTo(&ed.entity_filter, 0), .current = current };
-    if (en.choices) |list| if (!ctx.e.isNull()) list(ed.doc.world(), ctx.e, f.name, .{ .ctx = &p, .add = Pick.visit });
-    if (p.filter.len > 0 and !p.exact) {
+    marks.mark("filter", .{});
+}
+
+fn pickWidget(ctx: *Ctx, f: *const Field, bytes: []u8, pick: scene.Pick) bool {
+    const ed = ctx.ed;
+    var nb: [24]u8 = undefined;
+    const current: []const u8 = if (f.kind == .int) std.fmt.bufPrint(&nb, "{d}", .{fields.readInt(f, bytes)}) catch "" else blk: {
+        const sl = fields.sliceOf(bytes);
+        break :blk sl.ptr[0..sl.len];
+    };
+    var pb: [160]u8 = undefined;
+    const preview = ig.labelf(&pb, "{s}", .{if (current.len == 0) "(none)" else current});
+    const open = c.igBeginCombo(lbl("##v"), preview.ptr, 0);
+    marks.mark("pick:{s}", .{ctx.at()});
+    if (!open) return false;
+    defer c.igEndCombo();
+    filterBox(ed);
+    var p: PickList = .{ .filter = std.mem.sliceTo(&ed.entity_filter, 0), .current = current };
+    if (!ctx.e.isNull()) {
+        const req = ctx.request(f, pick);
+        _ = scene.pick.choices(&req, .{ .ctx = &p, .add = PickList.add });
+    }
+    const typed_fits = f.kind != .int or if (std.fmt.parseInt(i64, p.filter, 10)) |_| true else |_| false;
+    if (p.filter.len > 0 and !p.exact and typed_fits) {
         var ub: [160]u8 = undefined;
         if (c.igSelectableEx(ig.labelf(&ub, "Use '{s}'", .{p.filter}).ptr, false, 0, ig.v2(0, 0))) {
             const k = @min(p.filter.len, p.chosen.len);
             @memcpy(p.chosen[0..k], p.filter[0..k]);
             p.chosen_len = k;
             p.picked = true;
+            p.set_len = 0;
         }
     }
     if (!p.picked) return false;
-    const dup = ed.doc.pool.allocator().dupe(u8, p.chosen[0..p.chosen_len]) catch return false;
-    fields.setSlice(bytes, dup.ptr, dup.len);
+    const chosen = p.chosen[0..p.chosen_len];
+    if (f.kind == .int) {
+        fields.writeInt(f, bytes, std.fmt.parseInt(i64, chosen, 10) catch return false);
+    } else {
+        const dup = ed.doc.pool.allocator().dupe(u8, chosen) catch return false;
+        fields.setSlice(bytes, dup.ptr, dup.len);
+    }
+    if (p.set_len > 0 and ctx.parent.kind == .@"struct") {
+        for (ctx.parent.fields) |*sib| {
+            if (!std.mem.eql(u8, sib.name, p.set_field) or sib.size != p.set_len) continue;
+            @memcpy(ctx.parent_bytes[sib.offset..][0..sib.size], p.set_bytes[0..p.set_len]);
+        }
+    }
     return true;
 }
 
+const NameSet = struct {
+    names: [24][48]u8 = undefined,
+    lens: [24]usize = @splat(0),
+    n: usize = 0,
+
+    fn add(ctx: *anyopaque, choice: scene.Choice) void {
+        const s: *NameSet = @ptrCast(@alignCast(ctx));
+        if (s.n == s.names.len) return;
+        const k = @min(choice.name.len, s.names[s.n].len);
+        @memcpy(s.names[s.n][0..k], choice.name[0..k]);
+        s.lens[s.n] = k;
+        s.n += 1;
+    }
+
+    fn at(s: *const NameSet, i: usize) []const u8 {
+        return s.names[i][0..s.lens[i]];
+    }
+
+    fn has(s: *const NameSet, name: []const u8) bool {
+        for (0..s.n) |i| if (std.mem.eql(u8, s.at(i), name)) return true;
+        return false;
+    }
+};
+
+const BitNames = struct {
+    names: [64][40]u8 = undefined,
+    lens: [64]usize = @splat(0),
+    n: usize = 0,
+
+    fn add(ctx: *anyopaque, choice: scene.Choice) void {
+        const s: *BitNames = @ptrCast(@alignCast(ctx));
+        if (s.n == s.names.len) return;
+        const k = @min(choice.name.len, s.names[s.n].len);
+        @memcpy(s.names[s.n][0..k], choice.name[0..k]);
+        s.lens[s.n] = k;
+        s.n += 1;
+    }
+
+    fn label(s: *const BitNames, bit: usize, buf: []u8) []const u8 {
+        if (bit < s.n and s.lens[bit] > 0) return s.names[bit][0..s.lens[bit]];
+        return std.fmt.bufPrint(buf, "bit {d}", .{bit}) catch "";
+    }
+};
+
+/// What the closed list of a bit set says: "none", "all", or the names of the bits that are set.
+pub fn bitsSummary(names: []const []const u8, width: u16, mask: u64, buf: []u8) []const u8 {
+    const all: u64 = if (width >= 64) ~@as(u64, 0) else (@as(u64, 1) << @intCast(width)) - 1;
+    if (mask & all == 0) return "none";
+    if (mask & all == all) return "all";
+    var w: std.Io.Writer = .fixed(buf);
+    var first = true;
+    for (0..width) |bit| {
+        if (mask >> @intCast(bit) & 1 == 0) continue;
+        if (!first) w.writeAll(", ") catch break;
+        first = false;
+        if (bit < names.len and names[bit].len > 0) w.writeAll(names[bit]) catch break else w.print("bit {d}", .{bit}) catch break;
+    }
+    return w.buffered();
+}
+
+fn bitsWidget(ctx: *Ctx, f: *const Field, bytes: []u8, group: []const u8) bool {
+    var bn: BitNames = .{};
+    _ = scene.pick.bitNames(ctx.ed.doc.world(), group, .{ .ctx = &bn, .add = BitNames.add });
+    var slices: [64][]const u8 = undefined;
+    for (0..bn.n) |i| slices[i] = bn.names[i][0..bn.lens[i]];
+    const width: u16 = @min(f.bits, 64);
+    const all: u64 = if (width >= 64) ~@as(u64, 0) else (@as(u64, 1) << @intCast(width)) - 1;
+    var mask: u64 = @as(u64, @bitCast(fields.readInt(f, bytes))) & all;
+    var pb: [200]u8 = undefined;
+    var sb: [160]u8 = undefined;
+    const open = c.igBeginCombo(lbl("##v"), ig.labelf(&pb, "{s}", .{bitsSummary(slices[0..bn.n], width, mask, &sb)}).ptr, c.ImGuiComboFlags_HeightLargest);
+    marks.mark("bits:{s}", .{ctx.at()});
+    if (!open) return false;
+    defer c.igEndCombo();
+    var changed = false;
+    if (c.igSmallButton("All")) {
+        mask = all;
+        changed = true;
+    }
+    marks.mark("bits-all", .{});
+    c.igSameLine();
+    if (c.igSmallButton("None")) {
+        mask = 0;
+        changed = true;
+    }
+    marks.mark("bits-none", .{});
+    const rows = (@as(usize, width) + 1) / 2;
+    if (c.igBeginTable("bits", 2, c.ImGuiTableFlags_NoSavedSettings | c.ImGuiTableFlags_SizingFixedFit)) {
+        for (0..rows) |row| {
+            c.igTableNextRow();
+            for ([_]usize{ row, row + rows }, 0..) |bit, col| {
+                if (bit >= width) continue;
+                _ = c.igTableSetColumnIndex(@intCast(col));
+                var on = mask >> @intCast(bit) & 1 == 1;
+                var nbuf: [16]u8 = undefined;
+                var lb: [64]u8 = undefined;
+                if (c.igCheckbox(ig.labelf(&lb, "{s}##{d}", .{ bn.label(bit, &nbuf), bit }).ptr, &on)) {
+                    mask = if (on) mask | @as(u64, 1) << @intCast(bit) else mask & ~(@as(u64, 1) << @intCast(bit));
+                    changed = true;
+                }
+                marks.mark("bit:{d}", .{bit});
+            }
+        }
+        c.igEndTable();
+    }
+    if (changed) fields.writeInt(f, bytes, @bitCast(mask));
+    return changed;
+}
+
 fn stringWidget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
-    if (f.hint.choices) return choiceWidget(ctx, f, bytes);
+    if (f.hint.pick) |p| return pickWidget(ctx, f, bytes, p);
     var buf: [256:0]u8 = @splat(0);
     const sl = fields.sliceOf(bytes);
     const n = @min(sl.len, buf.len - 1);
@@ -854,14 +1131,23 @@ fn unionWidget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
     const idx = fields.unionIndex(f, bytes);
     var pb: [64]u8 = undefined;
     var changed = false;
-    if (c.igBeginCombo(lbl("##variant"), ig.labelf(&pb, "{s}", .{f.names[idx]}).ptr, 0)) {
+    const open = c.igBeginCombo(lbl("##variant"), ig.labelf(&pb, "{s}", .{f.names[idx]}).ptr, 0);
+    marks.mark("variant:{s}", .{ctx.at()});
+    if (open) {
+        var allowed: NameSet = .{};
+        var filtered = false;
+        if (f.hint.pick) |p| if (!ctx.e.isNull()) {
+            const req = ctx.request(f, p);
+            filtered = scene.pick.choices(&req, .{ .ctx = &allowed, .add = NameSet.add }) == .listed;
+        };
         for (f.names, 0..) |n, i| {
+            if (filtered and i != idx and !allowed.has(n)) continue;
             var nb: [64]u8 = undefined;
-            if (c.igSelectableEx(ig.labelf(&nb, "{s}", .{n}).ptr, i == idx, 0, ig.v2(0, 0))) {
-                if (i != idx) {
-                    fields.setUnionIndex(f, bytes, i);
-                    changed = true;
-                }
+            const hit = c.igSelectableEx(ig.labelf(&nb, "{s}", .{n}).ptr, i == idx, 0, ig.v2(0, 0));
+            marks.mark("opt:{s}", .{n});
+            if (hit and i != idx) {
+                fields.setUnionIndex(f, bytes, i);
+                changed = true;
             }
         }
         c.igEndCombo();
@@ -888,14 +1174,15 @@ fn optionalWidget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
         c.igSameLine();
         c.igSetNextItemWidth(-std.math.floatMin(f32));
         c.igPushID("payload");
-        if (widget(ctx, f.elem.?, fields.optionalPayload(f, bytes))) changed = true;
+        var item = f.elem.?.*;
+        item.hint = f.hint;
+        if (widget(ctx, &item, fields.optionalPayload(f, bytes))) changed = true;
         c.igPopID();
     }
     return changed;
 }
 
 fn entityWidget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
-    _ = f;
     const ed = ctx.ed;
     const doc = &ed.doc;
     const ent: *Entity = @ptrCast(@alignCast(bytes.ptr));
@@ -905,16 +1192,19 @@ fn entityWidget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
         break :blk ig.labelf(&pb, "{s}", .{doc.labelOf(&lb, ent.*)});
     };
     var changed = false;
-    if (c.igBeginCombo(lbl("##v"), preview.ptr, 0)) {
-        c.igSetNextItemWidth(-std.math.floatMin(f32));
-        _ = c.igInputTextWithHint("##filter", "filter", &ed.entity_filter, ed.entity_filter.len, 0);
+    const open = c.igBeginCombo(lbl("##v"), preview.ptr, 0);
+    marks.mark("entity:{s}", .{ctx.at()});
+    if (open) {
+        filterBox(ed);
         if (c.igSelectableEx("None", ent.isNull(), 0, ig.v2(0, 0))) {
             ent.* = Entity.null_entity;
             changed = true;
         }
+        const with: ?scene.pick.Request = if (f.hint.pick) |p| (if (p == .entity_with) ctx.request(f, p) else null) else null;
         const filter = std.mem.sliceTo(&ed.entity_filter, 0);
         var shown: usize = 0;
         for (ed.items.items) |it| {
+            if (with) |*req| if (!ent.eql(it.e) and !scene.pick.entityAccepted(req, it.e)) continue;
             var lb: [96]u8 = undefined;
             const text = doc.labelOf(&lb, it.e);
             if (filter.len > 0 and ig.indexOfIgnoreCase(text, filter) == null) continue;
@@ -922,7 +1212,9 @@ fn entityWidget(ctx: *Ctx, f: *const Field, bytes: []u8) bool {
             if (shown > 300) break;
             var sb: [128]u8 = undefined;
             c.igPushIDInt(@intCast(it.sid));
-            if (c.igSelectableEx(ig.labelf(&sb, "{s}", .{text}).ptr, ent.eql(it.e), 0, ig.v2(0, 0))) {
+            const hit = c.igSelectableEx(ig.labelf(&sb, "{s}", .{text}).ptr, ent.eql(it.e), 0, ig.v2(0, 0));
+            marks.mark("opt:{s}", .{text});
+            if (hit) {
                 ent.* = it.e;
                 changed = true;
             }

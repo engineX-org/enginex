@@ -45,7 +45,9 @@ pub const Sprite = struct {
     pub const scene_hints = .{
         .texture = .{ .asset = .texture },
         .normal_texture = .{ .asset = .texture },
-        .light_mask = .{ .min = 0, .max = 255, .step = 1 },
+        .layer = .{ .pick = .layer },
+        .normal_layer = .{ .pick = .layer },
+        .light_mask = .{ .bits = lights2d.light_bits },
     };
     /// Path of the image under the asset root. An empty path draws nothing.
     texture: []const u8 = "",

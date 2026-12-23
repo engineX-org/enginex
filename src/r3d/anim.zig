@@ -306,7 +306,7 @@ pub const Animator = struct {
     };
 
     pub const scene_hints = .{
-        .clip = .{ .choices = true },
+        .clip = .{ .pick = .{ .clip = .{ .set = "model", .from = .{"libraries"} } } },
         .libraries = .{ .asset = .other, .ext = ".glb" },
     };
 
@@ -368,18 +368,23 @@ pub const Animator = struct {
             };
         }
     }
-
-    pub fn sceneChoices(a: *const Animator, w: *ecs.World, e: ecs.Entity, field: []const u8, out: scene.ChoiceSink) void {
-        if (!std.mem.eql(u8, field, "clip")) return;
-        const mr = w.get(@import("components.zig").MeshRenderer, e) orelse return;
-        const assets = @import("assets.zig");
-        if (mr.rt.asset == assets.invalid) return;
-        const md = &assets.get(mr.rt.asset).model;
-        const set = if (a.libraries.len > 0) clip_library.resolve(md, a.libraries) else null;
-        const clips = if (set) |s| s.clips else md.clips;
-        for (clips) |cl| out.add(out.ctx, cl.name);
-    }
 };
+
+fn listModelClips(req: *const scene.pick.Request, out: scene.ChoiceSink) scene.pick.Answer {
+    const a = req.parentAs(Animator) orelse return .unknown;
+    const mr = req.world.get(@import("components.zig").MeshRenderer, req.entity) orelse return .unknown;
+    const assets = @import("assets.zig");
+    if (mr.rt.asset == assets.invalid) return .unknown;
+    const md = &assets.get(mr.rt.asset).model;
+    const set = if (a.libraries.len > 0) clip_library.resolve(md, a.libraries) else null;
+    const clips = if (set) |s| s.clips else md.clips;
+    for (clips) |cl| out.name(cl.name);
+    return .listed;
+}
+
+pub fn registerPicks() void {
+    scene.pick.register(.clip, "model", listModelClips);
+}
 
 fn advance(t: *Track, clips: []const Clip, dt: f32) void {
     if (t.clip < 0 or t.finished) return;

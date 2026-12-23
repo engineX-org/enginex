@@ -64,7 +64,10 @@ pub const JointAttachment = struct {
     rt: Rt = .{},
 
     pub const scene_skip = .{"rt"};
-    pub const scene_hints = .{ .joint = .{ .choices = true } };
+    pub const scene_hints = .{
+        .target = .{ .pick = .{ .entity_with = .{ .component = MeshRenderer } }, .reported = true },
+        .joint = .{ .pick = .{ .joint = .{ .model_of = "target" } }, .reported = true },
+    };
 
     pub const Rt = struct {
         key: u64 = 0,
@@ -89,15 +92,14 @@ pub const JointAttachment = struct {
             .unknown_joint => out.add(false, "{s} has no joint '{s}': the entity stays at the origin of the target", .{ mesh, a.joint }),
         }
     }
-
-    pub fn sceneChoices(a: *const JointAttachment, w: *ecs.World, e: Entity, field: []const u8, out: scene.ChoiceSink) void {
-        _ = e;
-        if (!std.mem.eql(u8, field, "joint")) return;
-        const md = modelOf(w, a.target) orelse return;
-        const skin = md.skin orelse return;
-        for (skin.joints) |nd| out.add(out.ctx, md.nodes[nd].name);
-    }
 };
+
+fn listJoints(req: *const scene.pick.Request, out: scene.ChoiceSink) scene.pick.Answer {
+    const md = modelOf(req.world, req.entityOf(req.pick.joint.model_of)) orelse return .unknown;
+    const skin = md.skin orelse return .listed;
+    for (skin.joints) |nd| out.name(md.nodes[nd].name);
+    return .listed;
+}
 
 fn modelOf(w: *ecs.World, target: Entity) ?*const Model {
     if (target.isNull() or !w.isAlive(target)) return null;
@@ -331,8 +333,10 @@ fn preUpdate(w: *ecs.World) void {
 }
 
 /// Hooks the placement into the tick: after every `propagate3D`, and at the start of a tick (`.pre_update`), which
-/// takes back what a frame wrote. `render.install` calls it.
+/// takes back what a frame wrote.
 pub fn install(w: *ecs.World) void {
+    scene.pick.register(.joint, "", listJoints);
+    anim.registerPicks();
     tr.after_propagate3D = afterPropagate;
     w.addSystem(.pre_update, preUpdate);
 }

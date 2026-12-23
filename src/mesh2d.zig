@@ -55,7 +55,7 @@ pub const Mesh2D = struct {
     pub const scene_hints = .{
         .art = .{ .asset = .texture },
         .normal_art = .{ .asset = .texture },
-        .light_mask = .{ .min = 0, .max = 255, .step = 1 },
+        .light_mask = .{ .bits = lights2d.light_bits },
     };
     vertices: []const Vertex = &.{},
     /// Three indices into `vertices` per triangle.

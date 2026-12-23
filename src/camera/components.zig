@@ -50,6 +50,10 @@ pub const Camera2D = struct {
     rt: Runtime = .{},
 
     pub const scene_skip = .{"rt"};
+    pub const scene_hints = .{
+        .output = .{ .pick = .output },
+        .layer_mask = .{ .bits = "render_layers" },
+    };
 
     pub const Runtime = struct {
         was_enabled: bool = false,
@@ -79,6 +83,7 @@ pub const Damping = union(enum) {
 /// The camera moves toward `target`'s `Transform2D.pos + offset`.
 pub const Follow = struct {
     pub const scene_dims = .@"2d";
+    pub const scene_hints = .{ .target = .{ .pick = .{ .entity_with = .{ .component = "Transform2D" } } } };
     target: Entity = Entity.null_entity,
     offset: Vec2 = .{},
     damping: Damping = .{ .exp_per_second = 6 },
@@ -158,6 +163,8 @@ pub const Confiner = struct {
     limits: ?Rect = null,
     probe: Entity = Entity.null_entity,
     probe_offset: Vec2 = .{},
+
+    pub const scene_hints = .{ .probe = .{ .pick = .{ .entity_with = .{ .component = "Transform2D" } } } };
 
     /// Clamps a view centre so a view of half size `half` stays inside `r`; centres it on an axis
     /// where `r` is smaller than the view.

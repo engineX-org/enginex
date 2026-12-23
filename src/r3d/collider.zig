@@ -34,6 +34,7 @@ pub const Mode = enum {
 pub fn ModelCollider(comptime Layer: type) type {
     return struct {
         pub const scene_name = "ModelCollider";
+        pub const scene_hints = .{ .source = .{ .asset = .other, .ext = .{ ".glb", ".gltf" } } };
         source: []const u8 = "",
         mode: Mode = .hull,
         layer: Layer,
