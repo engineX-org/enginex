@@ -173,9 +173,57 @@ pub fn setup(s: Scene) void {
     const sk = w.get(skel2d.Skeleton2D, hero).?;
     const l = as.load(sk.rig, sk.clips) catch @panic("skel2d: the rig does not load");
     if (s == .hero or s == .still or s == .seam) findSeams(l);
+    seams_found = true;
+}
+
+pub const scene_path = "scenes/hero.scene";
+
+/// The world of the editor: the hero scene built from `bytes`. A scene the editor edited may lack the
+/// hero; the game then draws and ticks what is there.
+pub fn reload(bytes: [:0]const u8) void {
+    teardown();
+    which = .hero;
+    ticks = 0;
+    speed = 0;
+    wave = 0;
+    const gpa = e.fileio.alloc;
+    const l = gpa.create(Loaded) catch @panic("oom");
+    l.world = ecs.World.init(gpa, .{ .threads = 0 }) catch @panic("oom");
+    l.prefabs = scene.Prefabs.init(gpa, reg(), source.source());
+    anim.install(&l.world, .{ .registry = reg(), .source = source.source() });
+    skel2d.install(&l.world, .{ .source = source.source() });
+    var diag: scene.Diag = .{};
+    l.result = scene.loadBytes(&l.world, &l.prefabs, scene_path, bytes, .{ .diag = &diag }) catch {
+        std.debug.print("skel2d: {s}\n", .{diag.message()});
+        @panic("skel2d: the scene does not load");
+    };
+    current = l;
+    hero = l.result.find(3) orelse ecs.Entity.null_entity;
+    tr.settle(&l.world);
+    seams_found = false;
+    if (heroSkeleton()) |sk| {
+        if (l.world.resource(skel2d.Assets).?.load(sk.rig, sk.clips)) |loaded| {
+            if (std.mem.eql(u8, sk.rig, "rig/hero.skel2d")) {
+                findSeams(loaded);
+                seams_found = true;
+            }
+        } else |_| {}
+    }
+}
+
+pub fn refs() e.editor.SceneRefs {
+    return .{ .prefabs = &current.?.prefabs, .loaded = &current.?.result };
+}
+
+var seams_found = true;
+
+fn heroSkeleton() ?*skel2d.Skeleton2D {
+    if (hero.isNull() or !worldPtr().isAlive(hero)) return null;
+    return worldPtr().get(skel2d.Skeleton2D, hero);
 }
 
 fn applyParams() void {
+    if (heroSkeleton() == null) return;
     const g = worldPtr().get(anim.AnimGraph, hero) orelse return;
     const c = g.rt.compiled orelse return;
     if (c.param("speed")) |h| g.setFloat(h, speed);
@@ -204,6 +252,7 @@ fn heroTransform() gfx.Xform {
 
 fn recordSeams(alpha: f32) void {
     if (which != .hero and which != .still and which != .seam) return;
+    if (!seams_found or heroSkeleton() == null) return;
     var d = (skel2d.deform(e.fileio.alloc, worldPtr(), hero, alpha) catch return) orelse return;
     defer d.deinit(e.fileio.alloc);
     const xf = heroTransform();

@@ -305,6 +305,8 @@ pub fn build(b: *std.Build) !void {
     test_det.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"det:"} })).step);
     const test_editor = b.step("test-editor", "Only the editor tests (the document and its commands, no window)");
     if (opt_editor) test_editor.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"editor:"} })).step);
+    const test_anim_editor = b.step("test-anim-editor", "Only the animation graph editor tests (the panel driven through its widgets, no window)");
+    if (opt_editor) test_anim_editor.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"editor: the graph editor"} })).step);
     const test_scene = b.step("test-scene", "Only the scene tests (add -Doptimize=ReleaseFast for the load benchmark)");
     test_scene.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"scene:"} })).step);
     const test_gate = b.step("test-no-comments-gate", "Self-test of lint/scripts/no-comments-gate.sh (needs bash and git)");
@@ -434,6 +436,16 @@ pub fn build(b: *std.Build) !void {
     b.step("skel2d", "Run the 2D skeletal animation example (window)").dependOn(skel2d.run_step);
     const test_skel2d = b.step("test-skel2d", "Only the 2D skeletal animation tests (skinning, weights, normals, graph, replay)");
     test_skel2d.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"skel2d:"} })).step);
+    const test_skel2d_editor = b.step("test-skel2d-editor", "Open skel2d in the editor: the scene loads and saves, and the animation graph editor previews the hero's graph like the entity's own graph (needs a window and a GPU)");
+    if (opt_editor) {
+        const r = b.addRunArtifact(skel2d.exe);
+        r.setCwd(b.path("."));
+        r.addArg("--editor");
+        r.setEnvironmentVariable("ENGINEX_EDITOR_CHECK", "1");
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_skel2d_editor.dependOn(&r.step);
+    }
     const test_skel2d_render = b.step("test-skel2d-render", "Rendered check of 2D skeletal animation: golden frame, seams, flicker, normals under bones (offscreen)");
     {
         const r = b.addRunArtifact(skel2d.exe);

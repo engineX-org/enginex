@@ -47,6 +47,7 @@ const tabs = @import("tabs.zig");
 const check = @import("check.zig");
 const graph_panel = @import("graph_panel.zig");
 const anim_debug = @import("anim_debug.zig");
+const anim_editor = @import("anim_editor.zig");
 const navigation = @import("navigation.zig");
 
 pub const Host = host.Host;
@@ -112,7 +113,10 @@ fn hookInit(ctx: *anyopaque) void {
     const n = @min(path.len, e.ini_path.len - 1);
     @memcpy(e.ini_path[0..n], path[0..n]);
     e.ini_path[n] = 0;
-    io.*.IniFilename = &e.ini_path;
+    if (check.enabled()) {
+        io.*.IniFilename = null;
+        c.igLoadIniSettingsFromDisk(&e.ini_path);
+    } else io.*.IniFilename = &e.ini_path;
     styleUp();
 
     e.doc = doc.Doc.init(e.gpa, e.opts.host, .{
@@ -231,6 +235,7 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     panels.profilerPanel(e);
     graph_panel.draw(e);
     anim_debug.draw(e);
+    anim_editor.draw(e);
     e.doc.previewAnimators(dt);
 }
 
@@ -656,4 +661,5 @@ test {
     _ = @import("quality_tests.zig");
     _ = @import("anim_debug_tests.zig");
     _ = @import("nav2d_tests.zig");
+    _ = @import("anim_editor_tests.zig");
 }

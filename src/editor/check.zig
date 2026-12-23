@@ -10,7 +10,10 @@ const state = @import("state.zig");
 const scene3 = @import("scene3.zig");
 const ig = @import("ig.zig");
 const anim_debug = @import("anim_debug.zig");
+const anim_editor = @import("anim_editor.zig");
 const graph = @import("../anim/graph.zig");
+const anim = @import("../anim/anim.zig");
+const skel2d = @import("../skel2d.zig");
 const debug = @import("../debug.zig");
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
@@ -19,6 +22,7 @@ const view3d = @import("view3d.zig");
 const ik_overlay = @import("ik_overlay.zig");
 const ik = if (profile.has3d) @import("../r3d/ik.zig") else struct {};
 const r3d_anim = if (profile.has3d) @import("../r3d/anim.zig") else struct {};
+const r3d_graph = if (profile.has3d) @import("../r3d/anim_graph.zig") else struct {};
 const attach = if (profile.has3d) @import("../r3d/attach.zig") else struct {};
 const sapp = @import("sokol").app;
 
@@ -35,7 +39,7 @@ const marker_at = [2]f32{ 0.8, 0.7 };
 const marker_half: f32 = 4;
 const marker_tolerance: f32 = 1.5;
 
-const Phase = enum { ready, picture, emptied_edit, emptied_picture, saved, reloaded, graph_open, graph_idle, graph_still, graph_scrub, graph_reset, graph_swap, graph_bad, graph_back, graph_play, graph_pause, graph_stop, ik_open, ik_off, ik_off_picture, ik_on, ik_on_picture };
+const Phase = enum { ready, picture, emptied_edit, emptied_picture, saved, reloaded, graph_open, graph_idle, graph_still, graph_scrub, graph_reset, graph_swap, graph_bad, graph_back, graph_play, graph_pause, graph_stop, node_open, node_rest, node_jump, node_picture, node_live, ik_open, ik_off, ik_off_picture, ik_on, ik_on_picture };
 
 var phase: Phase = .ready;
 var frames: u32 = 0;
@@ -113,6 +117,11 @@ pub fn step(e: *Editor) void {
         .graph_play => graphPlay(e),
         .graph_pause => graphPause(e),
         .graph_stop => graphStop(e),
+        .node_open => nodeOpen(e),
+        .node_rest => nodeRest(e),
+        .node_jump => nodeJump(e),
+        .node_picture => nodePicture(e),
+        .node_live => nodeLive(e),
         .ik_open => ikOpen(e),
         .ik_off => ikOff(e),
         .ik_off_picture => ikOffPicture(e),
@@ -279,11 +288,16 @@ fn reloaded(e: *Editor) void {
         phase = .graph_open;
         return;
     }
+    for (e.items.items) |it| if (e.doc.world().get(graph.AnimGraph, it.e) != null) {
+        gsid = it.sid;
+        phase = .node_open;
+        return;
+    };
     afterGraph(e);
 }
 
 fn finish() void {
-    std.debug.print("editor check: {s} ok: {d} entities, {d:.1} percent of the Scene view changes without them (want at least {d:.1}), edit saved and undone, loaded again{s}{s}\n", .{ fileio.appName(), file_entities, changed_percent, min_changed_percent, if (graph_checked) ", animation graph panel driven in edit, Play, Pause and Stop" else "", if (ik_checked) ", IK overlay drawn at its targets, pole and foot rays for the selected character only" else "" });
+    std.debug.print("editor check: {s} ok: {d} entities, {d:.1} percent of the Scene view changes without them (want at least {d:.1}), edit saved and undone, loaded again{s}{s}{s}\n", .{ fileio.appName(), file_entities, changed_percent, min_changed_percent, if (graph_checked) ", animation graph panel driven in edit, Play, Pause and Stop" else "", if (node_checked) ", graph editor preview equal to the entity's graph at rest and in a transition, live in Play" else "", if (ik_checked) ", IK overlay drawn at its targets, pole and foot rays for the selected character only" else "" });
     app.requestQuit(0);
 }
 
@@ -496,6 +510,172 @@ fn graphStop(e: *Editor) void {
     if (sh.snap.ticks > 1) return fail("the preview shows tick {d} after Stop, want the saved state", .{sh.snap.ticks});
     sameAsFile(e, "the scene after Play and Stop") orelse return;
     graph_checked = true;
+    phase = .node_open;
+}
+
+const node_png = shot_dir ++ "/animgraph.png";
+const node_rest_seconds: f32 = 0.5;
+const node_jump_ticks: u32 = 3;
+
+var nmark: u32 = 0;
+var node_checked = false;
+
+const NodeState = struct { active: u32, next: u32, transition: ?usize, ticks: u32 };
+
+const NodeCase = struct { rest: []const u8, param: []const u8, next: []const u8 };
+const node_case_3d: NodeCase = .{ .rest = "ground", .param = "jump", .next = "jump_start" };
+const node_case_2d: NodeCase = .{ .rest = "idle", .param = "speed", .next = "walk" };
+
+fn nodeCase(e: *Editor) NodeCase {
+    const ent = e.doc.entity(gsid) orelse return node_case_3d;
+    return if (e.doc.world().get(skel2d.Skeleton2D, ent) != null) node_case_2d else node_case_3d;
+}
+
+fn stepReference(sim: *graph.AnimGraph, cg: *const graph.Compiled, binding: *const graph.Binding, ticks: u32, param: ?[]const u8) void {
+    sim.rt = .{};
+    sim.view = .{};
+    graph.bindTo(sim, cg);
+    if (param) |name| for (cg.params, 0..) |p, i| if (std.mem.eql(u8, p.name, name)) anim_debug.setParam(sim, cg, i, 1);
+    for (0..ticks) |_| graph.step(sim, cg, binding, anim_debug.tick_seconds);
+}
+
+fn nodeReference(e: *Editor, ticks: u32, param: ?[]const u8) ?NodeState {
+    const w = e.doc.world();
+    const ent = e.doc.entity(gsid) orelse return null;
+    const g = w.get(graph.AnimGraph, ent) orelse return null;
+    var sim = g.*;
+    var cg: *const graph.Compiled = undefined;
+    if (w.get(skel2d.Skeleton2D, ent)) |sk| {
+        const an = w.resource(anim.Anim) orelse return null;
+        cg = an.loadGraph(g.asset) catch return null;
+        const loaded = w.resource(skel2d.Assets).?.load(sk.rig, sk.clips) catch return null;
+        const set = loaded.clips orelse return null;
+        var durs: [graph.max_leaves]graph.ClipDuration = undefined;
+        const n = @min(set.clips.len, durs.len);
+        for (set.clips[0..n], durs[0..n]) |cl, *o| o.* = .{ .name = cl.name, .duration = cl.duration };
+        const binding = graph.Binding.fromDurations(e.gpa, cg, durs[0..n]) catch return null;
+        defer binding.deinit(e.gpa);
+        stepReference(&sim, cg, binding, ticks, param);
+    } else {
+        if (comptime !profile.has3d) return null;
+        const binding = switch (r3d_graph.lookupEntity(w, ent)) {
+            .binding => |b| b,
+            else => return null,
+        };
+        cg = g.rt.compiled orelse return null;
+        stepReference(&sim, cg, binding, ticks, param);
+    }
+    const mi = cg.machineOfNode(anim_editor.ui.shown.machine) orelse return null;
+    const ms = sim.logic.machines[mi];
+    return .{
+        .active = cg.nodeOfState(cg.machineState(mi, ms.cur).index),
+        .next = if (ms.next == graph.none) 0 else cg.nodeOfState(cg.machineState(mi, ms.next).index),
+        .transition = if (ms.next == graph.none) null else cg.machines[mi].trans[ms.trans].src,
+        .ticks = sim.logic.ticks,
+    };
+}
+
+fn nodeStateNamed(e: *Editor, name: []const u8) u32 {
+    const ed = anim_editor.Edit.open(&e.doc, anim_editor.openPath()) catch return 0;
+    const g = ed.value() catch return 0;
+    for (g.nodes) |n| switch (n.kind) {
+        .state => |s| if (std.mem.eql(u8, s.name, name)) return n.id,
+        else => {},
+    };
+    return 0;
+}
+
+fn nodeOpen(e: *Editor) void {
+    const ent = e.doc.entity(gsid) orelse return fail("the entity with the graph is gone", .{});
+    const g = e.doc.world().get(graph.AnimGraph, ent) orelse return fail("the entity has no graph", .{});
+    e.doc.select(gsid);
+    anim_editor.open(g.asset);
+    anim_editor.setPreviewTime(node_rest_seconds);
+    ig.c.igSetWindowFocusStr("Animation Graph Editor");
+    nmark = anim_editor.ui.shown.draws;
+    phase = .node_rest;
+}
+
+fn nodeMatches(e: *Editor, ticks: u32, param: ?[]const u8) bool {
+    const sh = anim_editor.ui.shown;
+    if (sh.live or !sh.running) {
+        fail("the graph editor shows no preview in edit mode", .{});
+        return false;
+    }
+    if (sh.errors != 0 or sh.problems != 0) {
+        fail("the graph editor reports {d} problems for the example graph", .{sh.problems});
+        return false;
+    }
+    const want = nodeReference(e, ticks, param) orelse {
+        fail("the entity's own graph cannot be stepped for the comparison", .{});
+        return false;
+    };
+    if (sh.ticks != want.ticks or sh.active != want.active or sh.next != want.next or !std.meta.eql(sh.transition, want.transition)) {
+        fail("at tick {d} the graph editor shows state {d} going to {d}, the entity's graph is in state {d} going to {d}", .{ sh.ticks, sh.active, sh.next, want.active, want.next });
+        return false;
+    }
+    return true;
+}
+
+fn nodeRest(e: *Editor) void {
+    if (anim_editor.ui.shown.draws < nmark + 3) return;
+    const ticks: u32 = @intFromFloat(node_rest_seconds / anim_debug.tick_seconds + 0.5);
+    if (!nodeMatches(e, ticks, null)) return;
+    const case = nodeCase(e);
+    const ground = nodeStateNamed(e, case.rest);
+    if (ground == 0 or anim_editor.ui.shown.active != ground or anim_editor.ui.shown.next != 0) return fail("at rest the graph editor shows state {d}, want '{s}' ({d})", .{ anim_editor.ui.shown.active, case.rest, ground });
+    if (anim_editor.rect("canvas") == null or anim_editor.rect("add_state") == null) return fail("the graph editor drew no canvas", .{});
+    var key: [24]u8 = undefined;
+    if (anim_editor.rect(std.fmt.bufPrint(&key, "node:{d}", .{ground}) catch "") == null) return fail("the graph editor drew no box for the state '{s}'", .{case.rest});
+    sameAsFile(e, "the scene after the graph editor opened") orelse return;
+    anim_editor.setPreviewParam(case.param, 1);
+    anim_editor.setPreviewTime(@as(f32, @floatFromInt(node_jump_ticks)) * anim_debug.tick_seconds);
+    nmark = anim_editor.ui.shown.draws;
+    phase = .node_jump;
+}
+
+fn nodeJump(e: *Editor) void {
+    if (anim_editor.ui.shown.draws < nmark + 3) return;
+    const case = nodeCase(e);
+    if (!nodeMatches(e, node_jump_ticks, case.param)) return;
+    const sh = anim_editor.ui.shown;
+    if (sh.active != nodeStateNamed(e, case.rest) or sh.next != nodeStateNamed(e, case.next) or sh.transition == null) return fail("{d} ticks after '{s}' is set the graph editor shows state {d} going to {d}, want '{s}' going to '{s}'", .{ node_jump_ticks, case.param, sh.active, sh.next, case.rest, case.next });
+    if (!(sh.progress > 0 and sh.progress < 1)) return fail("the transition shows as {d:.2} done, want a part of it", .{sh.progress});
+    if (!anim_editor.ui.float) {
+        anim_editor.ui.float = true;
+        anim_editor.ui.sel = .{ .node = sh.active };
+        anim_editor.ui.fit = true;
+        nmark = anim_editor.ui.shown.draws;
+        return;
+    }
+    gfx.requestScreenshot(node_png);
+    phase = .node_picture;
+}
+
+fn nodePicture(e: *Editor) void {
+    if (gfx.screenshotPending()) return;
+    const img = gfx.readImageFile(node_png) orelse return fail("the picture {s} was not written", .{node_png});
+    defer img.deinit();
+    anim_editor.clearPreviewParams();
+    anim_editor.setPreviewTime(0);
+    anim_editor.ui.float = false;
+    if (anim_editor.Edit.open(&e.doc, anim_editor.openPath())) |ed| {
+        if (ed.dirty()) return fail("the graph file is marked unsaved though nothing was edited", .{});
+    } else |_| return fail("the graph file is not open", .{});
+    e.doc.play() catch |err| return fail("cannot play: {s}", .{@errorName(err)});
+    nmark = anim_editor.ui.shown.draws;
+    phase = .node_live;
+}
+
+fn nodeLive(e: *Editor) void {
+    if (anim_editor.ui.shown.draws < nmark + 3) return;
+    const sh = anim_editor.ui.shown;
+    if (!sh.running or sh.ticks < 5) return;
+    if (!sh.live) return fail("the graph editor is not live while the game plays", .{});
+    if (sh.active != nodeStateNamed(e, nodeCase(e).rest)) return fail("the running game shows state {d} in the graph editor, want '{s}'", .{ sh.active, nodeCase(e).rest });
+    e.doc.stop();
+    sameAsFile(e, "the scene after the graph editor's Play and Stop") orelse return;
+    node_checked = true;
     afterGraph(e);
 }
 

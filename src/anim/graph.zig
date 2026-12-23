@@ -9,8 +9,8 @@
 //! The graph runs in the animation system of `r3d` on an entity that has an `AnimGraph`, an `Animator`
 //! (it holds the palette slot, and is otherwise unused) and a `MeshRenderer` with a skinned model.
 //!
-//! File format. A ZON data file read like a `.timeline` (`scene.Store(Graph)`), saved back canonically
-//! by `Store.writeText`:
+//! File format. A ZON data file read like a `.timeline` (`scene.Store(Graph)`). The editor saves it
+//! with `graph_text.write`, one node per line; the graphs under `examples/` are in that layout.
 //!
 //!     .{
 //!         .version = 1,
@@ -34,6 +34,8 @@
 //! Every node has a stable `id` (unique, never reused by an editor), a `pos` on the canvas, an optional
 //! `comment` and `group`. Nodes refer to each other by id; the graph the runtime sees is the tree below
 //! `output`, and a node may have one parent only. Nodes that `output` does not reach are ignored.
+//! `next_id` is the lowest id an editor gives a new node, so the id of a deleted node is not used again;
+//! a file written by hand leaves it out and the editor starts above the highest id in the file.
 //!
 //! Node kinds. `clip` plays a clip of the model by name, with `events` at normalised times and an
 //! optional `sync` group. `blend1d` and `blend2d` mix their entries by parameters. `state` names a
@@ -219,6 +221,7 @@ pub const Graph = struct {
     masks: []const Mask = &.{},
     nodes: []const Node = &.{},
     output: u32 = 0,
+    next_id: u32 = 0,
 };
 
 /// The interface a node of kind `pose_source` calls: write the local pose of the skeleton into `out`
@@ -260,7 +263,16 @@ const CBlend = struct { px: u8, py: u8, first: u16, n: u16, tri0: u16, tri1: u16
 const CState = struct { node: u16, motion: u16, machine: u8, ordinal: u8, index: u8, name: []const u8 };
 const CMachine = struct { node: u16, entry: u8, states: []const u16, trans: []const CTrans };
 pub const CCond = struct { param: u8, op: CondOp, value: f32 };
-pub const CTrans = struct { from: u8, to: u8, duration: f32, exit_time: f32, ease: Ease, conds: []const CCond };
+pub const CTrans = struct {
+    from: u8,
+    to: u8,
+    duration: f32,
+    exit_time: f32,
+    ease: Ease,
+    conds: []const CCond,
+    /// Index of the transition in the machine node of the file.
+    src: u16,
+};
 const CLayer = struct { node: u16, input: u16, weight: f32, weight_param: u8, mask: u8, additive: bool };
 const CSource = struct { node: u16, name: []const u8, arg: f32 };
 
@@ -296,6 +308,16 @@ pub const Compiled = struct {
     pub fn stateOfNode(c: *const Compiled, node_id: u32) ?u8 {
         for (c.states) |s| if (c.nodes[s.node].id == node_id) return s.index;
         return null;
+    }
+
+    pub fn machineOfNode(c: *const Compiled, node_id: u32) ?u8 {
+        for (c.machines, 0..) |mc, i| if (c.nodes[mc.node].id == node_id) return @intCast(i);
+        return null;
+    }
+
+    /// The id in the file of state `index`.
+    pub fn nodeOfState(c: *const Compiled, index: usize) u32 {
+        return c.nodes[c.states[index].node].id;
     }
 
     pub fn leafCount(c: *const Compiled) usize {
@@ -531,7 +553,7 @@ const Builder = struct {
                 if (cd.op == .fired and b.g.params[pi].kind != .trigger) return fail(b.diag, b.path, "node {d}: 'fired' needs a trigger, '{s}' is not one", .{ id, cd.param });
                 co.* = .{ .param = pi, .op = cd.op, .value = cd.value };
             }
-            o.* = .{ .from = if (t.any) none else from, .to = to, .duration = t.duration, .exit_time = t.exit_time, .ease = t.ease, .conds = conds };
+            o.* = .{ .from = if (t.any) none else from, .to = to, .duration = t.duration, .exit_time = t.exit_time, .ease = t.ease, .conds = conds, .src = @intCast(oi) };
         }
         _ = sts;
         return out;
@@ -655,7 +677,8 @@ fn separated(t1: [3][2]f64, t2: [3][2]f64) bool {
     return false;
 }
 
-fn triangulate(a: Allocator, pts: []const [2]f32, out: *std.ArrayList([3]u8)) Allocator.Error!void {
+/// Appends the triangles a `blend2d` makes of `pts` (at most 64) to `out`, as indices into `pts`.
+pub fn triangulate(a: Allocator, pts: []const [2]f32, out: *std.ArrayList([3]u8)) Allocator.Error!void {
     const n = pts.len;
     const start = out.items.len;
     var p: [64][2]f64 = undefined;
@@ -744,6 +767,8 @@ pub const Rig = struct {
     joint_names: []const []const u8,
 };
 
+pub const ClipDuration = struct { name: []const u8, duration: f32 };
+
 pub const RigClip = struct { name: []const u8, duration: f32, baked: *const clip_mod.Clip };
 
 pub const JointMask = pose_mod.JointMask;
@@ -801,7 +826,7 @@ pub const Binding = struct {
     }
 
     /// A binding with clip durations only, for stepping the logic of a graph without a model.
-    pub fn fromDurations(gpa: Allocator, c: *const Compiled, durations: []const struct { name: []const u8, duration: f32 }) Allocator.Error!*Binding {
+    pub fn fromDurations(gpa: Allocator, c: *const Compiled, durations: []const ClipDuration) Allocator.Error!*Binding {
         const b = try gpa.create(Binding);
         b.* = .{ .clips = try gpa.alloc(ClipBind, c.clips.len), .masks = try gpa.alloc(JointMask, c.masks.len), .sources = try gpa.alloc(?PoseSource, c.sources.len) };
         for (c.clips, b.clips) |cl, *o| {
@@ -1028,8 +1053,10 @@ fn blendWeights(c: *const Compiled, bl: CBlend, params: []const f32, out: *[64]f
         }
         return;
     }
-    const p = [2]f32{ params[bl.px], params[bl.py] };
-    const tris = c.tris[bl.tri0..bl.tri1];
+    weights2d(CEntry, es, c.tris[bl.tri0..bl.tri1], .{ params[bl.px], params[bl.py] }, out[0..bl.n]);
+}
+
+fn weights2d(comptime E: type, es: []const E, tris: []const [3]u8, p: [2]f32, out: []f32) void {
     if (tris.len == 0) {
         var best: usize = 0;
         var bd: f32 = std.math.inf(f32);
@@ -1056,6 +1083,16 @@ fn blendWeights(c: *const Compiled, bl: CBlend, params: []const f32, out: *[64]f
     }
     const t = tris[best_t];
     for (0..3) |k| out[t[k]] = best_w[k];
+}
+
+pub const Point = struct { x: f32, y: f32 };
+
+/// The weight a `blend2d` with the entries at `pts` and the triangles `tris` (`triangulate`) gives each
+/// entry at `p`.
+pub fn blend2dWeights(pts: []const Point, tris: []const [3]u8, p: [2]f32, out: []f32) void {
+    @memset(out[0..pts.len], 0);
+    if (pts.len == 0) return;
+    weights2d(Point, pts, tris, p, out[0..pts.len]);
 }
 
 fn computeWeights(c: *const Compiled, l: *const Logic, wt: *Weights) void {

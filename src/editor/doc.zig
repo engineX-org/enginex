@@ -87,7 +87,7 @@ pub const Options = struct {
     new_entity_components: []const []const u8 = &.{"Transform2D"},
 };
 
-const Bytes = []align(16) u8;
+pub const Bytes = []align(16) u8;
 
 const FieldCmd = struct { sid: u32, entry: u16, old: Bytes, new: Bytes };
 const NameCmd = struct { sid: u32, old: ?[]const u8, new: ?[]const u8 };
@@ -194,6 +194,10 @@ pub const Doc = struct {
     open: ?Command = null,
     rebuild_pending: bool = false,
     data_buf: [16]scene.DataSet = undefined,
+    graphs: scene.Store(anim.graph.Graph),
+    graph_disk: scene.DiskSource = .{ .root = "" },
+    graph_layers: scene.LayeredSource = undefined,
+    graph_set: usize = 0,
 
     selected: ?u32 = null,
     mode: Mode = .edit,
@@ -229,6 +233,7 @@ pub const Doc = struct {
         return .{
             .gpa = gpa,
             .pool = .init(gpa),
+            .graphs = .init(gpa, scene.Source.none),
             .host = host,
             .reg = host.scene(host.ctx).prefabs.reg,
             .opts = opts,
@@ -254,6 +259,7 @@ pub const Doc = struct {
             t.redo.deinit(d.gpa);
         }
         d.tabs.deinit(d.gpa);
+        d.graphs.deinit();
         d.pool.deinit();
     }
 
@@ -1202,8 +1208,20 @@ pub const Doc = struct {
                 n += 1;
             }
         }
-        if (d.host.world(d.host.ctx).resource(anim.Anim)) |an| {
+        const runtime = d.host.world(d.host.ctx).resource(anim.Anim);
+        d.graph_disk = .{ .root = d.opts.source_dir };
+        d.graph_layers = .{ .first = d.graph_disk.source(), .second = if (runtime) |an| an.graph_store.source else scene.Source.none };
+        d.graphs.source = d.graph_layers.source();
+        if (n < d.data_buf.len) {
+            d.data_buf[n] = d.graphs.dataSet("animgraph", ".animgraph");
+            d.data_buf[n].edit = false;
+            d.data_buf[n].textFn = graphText;
+            d.graph_set = n;
+            n += 1;
+        }
+        if (runtime) |an| {
             for (an.dataSets()) |s| {
+                if (std.mem.eql(u8, s.ext, ".animgraph")) continue;
                 if (n == d.data_buf.len) break;
                 d.data_buf[n] = s;
                 n += 1;
@@ -1226,6 +1244,12 @@ pub const Doc = struct {
             }
         }
         return d.data_buf[0..n];
+    }
+
+    fn graphText(ctx: *anyopaque, path: []const u8, w: *std.Io.Writer) scene.data.Error!void {
+        const store: *scene.Store(anim.graph.Graph) = @ptrCast(@alignCast(ctx));
+        const g = store.find(path) orelse return error.FileNotFound;
+        anim.graph_text.write(w, g) catch return error.WriteFailed;
     }
 
     /// Appends the paths of every file a data set owns, relative to the set's root (`source_dir` or the
@@ -1378,6 +1402,10 @@ pub const Doc = struct {
         }
         d.dataSets()[set].setDirty(path, false);
         console.info("saved {s} ({d} bytes)", .{ full, out.written().len });
+        if (set == d.graph_set and d.mode == .edit) {
+            d.files_changed = true;
+            try d.rebuild();
+        }
     }
 
     /// Writes every data file with unsaved edits.
