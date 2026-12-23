@@ -223,11 +223,6 @@ pub const ThirdPersonOrbit = struct {
         o.distance = std.math.clamp(o.distance + delta, o.min_distance, o.max_distance);
     }
 
-    /// The camera's yaw as a rotation about +y: the frame the player's movement follows.
-    pub fn yawRotation(o: *const ThirdPersonOrbit) Quat {
-        return Quat.axisAngle(Vec3.up, o.yaw);
-    }
-
     pub fn rotation(o: *const ThirdPersonOrbit) Quat {
         return Quat.fromEuler(-o.pitch, o.yaw, 0);
     }
@@ -253,10 +248,6 @@ pub const FirstPerson = struct {
 
     pub fn rotation(f: *const FirstPerson) Quat {
         return Quat.fromEuler(f.pitch, f.yaw, 0);
-    }
-
-    pub fn yawRotation(f: *const FirstPerson) Quat {
-        return Quat.axisAngle(Vec3.up, f.yaw);
     }
 };
 

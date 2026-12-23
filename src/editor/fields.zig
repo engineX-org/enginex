@@ -174,19 +174,6 @@ pub fn mapEntities(f: *const Field, bytes: []u8, ctx: anytype, comptime map: fn 
     walk(f, bytes, V{ .c = ctx });
 }
 
-/// Calls `cb(ctx, entity)` for every entity reference.
-pub fn eachEntity(f: *const Field, bytes: []u8, ctx: anytype, comptime cb: fn (@TypeOf(ctx), Entity) void) void {
-    const V = struct {
-        c: @TypeOf(ctx),
-        fn visit(s: @This(), ff: *const Field, b: []u8) void {
-            if (ff.kind != .entity) return;
-            const e: *Entity = @ptrCast(@alignCast(b.ptr));
-            cb(s.c, e.*);
-        }
-    };
-    walk(f, bytes, V{ .c = ctx });
-}
-
 /// Integer value of an int or enum field.
 pub fn readInt(f: *const Field, bytes: []const u8) i64 {
     const signed = f.kind == .int and f.signed;
@@ -213,14 +200,4 @@ pub fn writeFloat(f: *const Field, bytes: []u8, value: f64) void {
     } else {
         std.mem.writeInt(u32, bytes[0..4], @bitCast(@as(f32, @floatCast(value))), .little);
     }
-}
-
-/// Range of an int field of `bits` and sign, as floats for a drag widget.
-pub fn intRange(f: *const Field) struct { min: f64, max: f64 } {
-    const bits: u32 = @min(f.bits, 62);
-    if (f.signed) {
-        const half: f64 = @floatFromInt(@as(i64, 1) << @intCast(bits - 1));
-        return .{ .min = -half, .max = half - 1 };
-    }
-    return .{ .min = 0, .max = @floatFromInt((@as(i64, 1) << @intCast(bits)) - 1) };
 }

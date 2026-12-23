@@ -68,21 +68,6 @@ pub fn setAssetRoot(path: []const u8) void {
     root_len = path.len;
 }
 
-/// Sets the asset root to the first of `candidates` (paths relative to the working directory) that
-/// holds the file `marker`. False, with the root unchanged, when none does. An example lists the
-/// folders its assets are in when it runs from the repository root, from its own folder and from
-/// `zig-out/bin`.
-pub fn findAssetRoot(candidates: []const []const u8, marker: []const u8) bool {
-    for (candidates) |dir| {
-        var buf: [1024]u8 = undefined;
-        const probe = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ dir, marker }, 0) catch continue;
-        if (!exists(probe)) continue;
-        setAssetRoot(dir);
-        return true;
-    }
-    return false;
-}
-
 /// The folder of the game's source files (scenes, render graph, styles), as the build saw it. Debug
 /// and editor builds read and write files there. A shipping build (an optimized build without the
 /// editor) leaves it empty so that no path of the build machine ends up in the binary.

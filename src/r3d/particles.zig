@@ -441,11 +441,6 @@ pub fn replay(a: std.mem.Allocator, p: GpuParticles3D, entity_index: u32, xf: pr
     return st;
 }
 
-/// The colliders of the last tick, for `replay`.
-pub fn currentColliders() []const process.Collider {
-    return colliders[0..n_colliders];
-}
-
 // ------------------------------------------------------------------------------ the device side
 
 fn flush() void {
@@ -769,10 +764,4 @@ fn drawTrails(e: *Emitter, view: View, fmt: sg.PixelFormat, samples: u8, depth_v
         .scale_curve = pr.scale_curve,
         .ramp = pr.color_ramp,
     }, view, fmt, samples, depth_view, depth_ratio, velocity);
-}
-
-/// Points per particle of the trails of `entity` (0 without trails), for checks.
-pub fn trailPoints(entity: ecs.Entity) u32 {
-    const e = emitters.get(entity.toBits()) orelse return 0;
-    return if (e.hist) |h| h.points else 0;
 }

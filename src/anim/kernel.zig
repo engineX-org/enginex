@@ -30,14 +30,6 @@ pub const Group = struct {
         inline for (0..3) |k| out[28 + k * 4 ..][0..4].* = g.s[k];
         return out;
     }
-
-    pub fn fromFloats(f: *const [floats]f32) Group {
-        var g: Group = undefined;
-        inline for (0..4) |k| g.r[k] = f[k * 4 ..][0..4].*;
-        inline for (0..3) |k| g.t[k] = f[16 + k * 4 ..][0..4].*;
-        inline for (0..3) |k| g.s[k] = f[28 + k * 4 ..][0..4].*;
-        return g;
-    }
 };
 
 pub inline fn laneGet(v: Vec4, l: usize) f32 {

@@ -102,7 +102,7 @@ two shots with everything off must be identical. Each shot with a target on must
 differ from the first in at least 40 pixels (at 1080 lines; fewer on a smaller picture) inside the screen box of the vertices
 that target moves, and in at most 16 pixels outside it (the shadow of the moved
 face on the collar). `--face-mutation=ignore` leaves the weights at 0 and must
-fail it. Build with `-Dgl=true` to run it on OpenGL, where the targets blend on
+fail it. Build with `-Dbackend=gl` to run it on OpenGL, where the targets blend on
 the CPU.
 
 `zig build test-anim3d-editor` opens the editor on the scene with

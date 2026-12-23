@@ -24,12 +24,6 @@ pub const View = struct {
         return v.center.add(v.shake);
     }
 
-    /// The world rectangle on screen for a screen of `view_size` logical pixels.
-    pub fn worldRect(v: View, view_size: Vec2) Rect {
-        const size = view_size.scale(1.0 / v.zoom);
-        return .{ .pos = v.eye().sub(size.scale(0.5)), .size = size };
-    }
-
     /// Blend from `a` to `b`. Zoom blends geometrically, so a zoom from 1 to 2 passes 1.41 at the
     /// half. `k == 1` gives `b` exactly.
     pub fn mix(a: View, b: View, k: f32) View {

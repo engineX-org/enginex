@@ -326,8 +326,3 @@ pub fn occluded(vp: Mat4, b: Aabb) bool {
     }
     return true;
 }
-
-/// Level 0, for a test that wants to look at it: `width * height` depths, `inf` where nothing covers.
-pub fn depthLevel(level: u32) struct { w: u32, h: u32, depth: []const f32 } {
-    return .{ .w = level_w[level], .h = level_h[level], .depth = levels[level] };
-}

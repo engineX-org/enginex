@@ -231,18 +231,13 @@ pub fn readFlags(b: *Build) *Flags {
         return s;
     }
     const backend = b.option(Backend, "backend", "Graphics backend: default (Metal, D3D11, GL on Linux), gl, or vulkan (Linux, Windows)") orelse .default;
-    const gl_flag = b.option(bool, "gl", "Same as -Dbackend=gl") orelse false;
-    const vk_flag = b.option(bool, "vulkan", "Same as -Dbackend=vulkan") orelse false;
-    if (gl_flag and vk_flag) std.process.fatal("-Dgl=true and -Dvulkan=true select different backends; pick one (or use -Dbackend=gl|vulkan)", .{});
-    if ((gl_flag and backend == .vulkan) or (vk_flag and backend == .gl))
-        std.process.fatal("-Dbackend={s} conflicts with -D{s}=true", .{ @tagName(backend), if (gl_flag) "gl" else "vulkan" });
     const chunk_kib = b.option(u32, "chunk-kib", "ECS chunk size in KiB, a power of two from 16 (default 256; smaller saves memory on platforms that commit whole allocations)") orelse 256;
     if (chunk_kib < 16 or !std.math.isPowerOfTwo(chunk_kib)) std.debug.panic("-Dchunk-kib must be a power of two >= 16, got {d}", .{chunk_kib});
     const s = b.allocator.create(Flags) catch @panic("oom");
     s.* = .{
         .b = b,
-        .gl = gl_flag or backend == .gl,
-        .vulkan = vk_flag or backend == .vulkan,
+        .gl = backend == .gl,
+        .vulkan = backend == .vulkan,
         .jolt_determinism = b.option(bool, "jolt-determinism", "Build Jolt for cross-platform determinism: no FMA, strict floats (default true)") orelse true,
         .profiler = b.option(bool, "profiler", "Compile the profiler, F3 overlay and --bench (default true)") orelse true,
         .editor = b.option(bool, "editor", "Compile the scene editor and Dear ImGui (default: true for Debug builds)"),

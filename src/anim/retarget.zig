@@ -530,10 +530,3 @@ pub fn plan(a: std.mem.Allocator, src: *const Rig, src_map: BoneMap, tgt: *const
     }
     return .{ .src = src, .tgt = tgt, .src_of = src_of, .absolute = absolute, .keep = keep, .swing_q = swing_q, .ratio = ratio, .shared = shared };
 }
-
-/// Where `joint` of `rig` is in model space when the joints of `local` are posed, as three floats.
-pub fn jointPosition(rig: *const Rig, local: []const Trs, joint: usize) [3]f32 {
-    var rows: [pose_mod.max_joints]Rows = undefined;
-    rig.world(local, rows[0..rig.joints()]);
-    return .{ rows[joint][3], rows[joint][7], rows[joint][11] };
-}

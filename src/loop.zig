@@ -11,7 +11,6 @@ const prof = @import("profiler.zig");
 const builtin = @import("builtin");
 const startup = @import("startup.zig");
 const debug = @import("debug.zig");
-const paths = @import("platform/paths.zig");
 const app = @import("app.zig");
 
 pub const Game = struct {
@@ -240,18 +239,15 @@ fn cleanupCb() callconv(.c) void {
 extern fn objc_autoreleasePoolPush() ?*anyopaque;
 extern fn objc_autoreleasePoolPop(pool: ?*anyopaque) void;
 
+pub fn offscreenBlocker(backend_can: bool, in_editor: bool) ?[]const u8 {
+    if (!backend_can) return "this build's graphics backend needs a window (offscreen runs support Metal and Vulkan)";
+    if (in_editor) return "the editor draws into a window";
+    return null;
+}
+
 fn offscreenWanted(c: app.Config) bool {
-    const penv: paths.ProcessEnv = .{};
-    const env = penv.get("ENGINEX_OFFSCREEN");
-    if (!c.offscreen and !(env != null and std.mem.eql(u8, env.?, "1"))) return false;
-    if (c.headless) return false;
-    const why: ?[]const u8 = if (!gfx.offscreenSupported())
-        "this build's graphics backend needs a window (offscreen runs support Metal and Vulkan)"
-    else if (editor_hooks != null)
-        "the editor draws into a window"
-    else
-        null;
-    if (why) |w| {
+    if (!c.offscreen or c.headless) return false;
+    if (offscreenBlocker(gfx.offscreenSupported(), editor_hooks != null)) |w| {
         std.debug.print("app: not rendering offscreen, {s}; opening a window\n", .{w});
         return false;
     }

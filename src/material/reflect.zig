@@ -160,10 +160,6 @@ pub const Program = struct {
         return p.images[0..p.n_images];
     }
 
-    pub fn samplerList(p: *const Program) []const Sampler {
-        return p.samplers[0..p.n_samplers];
-    }
-
     pub fn attrList(p: *const Program) []const Attr {
         return p.attrs[0..p.n_attrs];
     }

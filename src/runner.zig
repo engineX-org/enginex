@@ -68,6 +68,15 @@ pub const StdFlags = struct {
     scene_fmt: ?[:0]const u8 = null,
     graph_fmt: ?[:0]const u8 = null,
     graph_check: ?[:0]const u8 = null,
+
+    /// The mode a run with these flags has. `backend_can_offscreen` is `gfx.offscreenSupported()`:
+    /// `--offscreen` on a backend that needs a window opens one, and the mode is `.play`.
+    pub fn mode(f: StdFlags, backend_can_offscreen: bool) Mode {
+        if (f.editor) return .editor;
+        if (f.headless) return .headless;
+        if (f.offscreen and loop.offscreenBlocker(backend_can_offscreen, false) == null) return .offscreen;
+        return .play;
+    }
 };
 
 pub const EditorTweaks = struct {
@@ -645,7 +654,7 @@ pub fn runGame(comptime G: type, init: std.process.Init, opts: Options) noreturn
         std.debug.print("\n", .{});
         std.process.exit(0);
     }
-    const mode: Mode = if (flags.editor) .editor else if (flags.headless) .headless else if (flags.offscreen) .offscreen else .play;
+    const mode = flags.mode(gfx.offscreenSupported());
     const r = gpa.create(R) catch @panic("oom");
     r.setup(gpa, opts, mode, flags, game_flags, args);
 

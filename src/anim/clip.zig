@@ -13,10 +13,6 @@
 //! keys and every step key is on a sample, and reports what it kept in `Clip.report`. The clip holds one
 //! sample more than its times need, a copy of the last, so that the end of the clip starts an interval
 //! and a step channel shows its last key at `duration`.
-//!
-//! Format. `encode` and `decode` write the clip as a versioned byte string: magic, `version`, `codec`,
-//! then the payload of that codec. `Codec.raw` is the uniform samples above. A decoder refuses a version
-//! or codec it does not know, so another codec (a compressed one) can replace the payload later.
 const std = @import("std");
 const det = @import("../det.zig");
 const kernel = @import("kernel.zig");
@@ -29,14 +25,7 @@ pub const Pose = pose_mod.Pose;
 pub const lanes = kernel.lanes;
 pub const max_groups = pose_mod.max_groups;
 
-pub const version: u16 = 1;
-pub const magic: u32 = 0x4e415845;
-
-pub const Codec = enum(u8) { raw = 0 };
-
 pub const Header = struct {
-    version: u16 = version,
-    codec: Codec = .raw,
     joints: u16,
     groups: u16,
     samples: u32,
@@ -549,102 +538,4 @@ fn clone(alloc: std.mem.Allocator, c: Clip) std.mem.Allocator.Error!Clip {
     out.tangents = if (c.tangents.len > 0) try alloc.dupe(Group, c.tangents) else &.{};
     out.slerp = if (c.slerp.len > 0) try alloc.dupe(u8, c.slerp) else &.{};
     return out;
-}
-
-pub const DecodeError = error{ BadMagic, UnsupportedVersion, UnsupportedCodec, Truncated, OutOfMemory };
-
-fn putBytes(list: *std.ArrayList(u8), alloc: std.mem.Allocator, v: anytype) !void {
-    try list.appendSlice(alloc, std.mem.sliceAsBytes(v));
-}
-
-/// The clip as bytes (little-endian, the byte order of every target the engine supports).
-pub fn encode(alloc: std.mem.Allocator, c: *const Clip) std.mem.Allocator.Error![]u8 {
-    var out: std.ArrayList(u8) = .empty;
-    const h = c.header;
-    const fixed = [_]u32{ magic, @as(u32, h.version) | (@as(u32, @backingInt(h.codec)) << 16), @as(u32, h.joints) | (@as(u32, h.groups) << 16), h.samples, @bitCast(h.rate), @bitCast(h.duration), @intFromBool(c.tangents.len > 0), @intFromBool(c.slerp.len > 0) };
-    try putBytes(&out, alloc, &fixed);
-    for (c.meta) |m| {
-        const mh = [_]u32{ m.pose_group, @backingInt(m.mode[0]) | (@as(u32, @backingInt(m.mode[1])) << 8) | (@as(u32, @backingInt(m.mode[2])) << 16) };
-        try putBytes(&out, alloc, &mh);
-        for (m.live) |v| {
-            const a: [4]f32 = v;
-            try putBytes(&out, alloc, &a);
-        }
-    }
-    for (c.samples) |*g| try putBytes(&out, alloc, &g.toFloats());
-    for (c.tangents) |*g| try putBytes(&out, alloc, &g.toFloats());
-    try putBytes(&out, alloc, c.slerp);
-    return out.items;
-}
-
-fn readGroup(bytes: []const u8, p: *usize) DecodeError!Group {
-    const n = Group.floats * 4;
-    if (p.* + n > bytes.len) return error.Truncated;
-    var f: [Group.floats]f32 = undefined;
-    @memcpy(std.mem.sliceAsBytes(&f), bytes[p.*..][0..n]);
-    p.* += n;
-    return Group.fromFloats(&f);
-}
-
-pub fn decode(alloc: std.mem.Allocator, bytes: []const u8) DecodeError!Clip {
-    var p: usize = 0;
-    const Rd = struct {
-        fn take(b: []const u8, pos: *usize, n: usize) DecodeError![]const u8 {
-            if (pos.* + n > b.len) return error.Truncated;
-            defer pos.* += n;
-            return b[pos.*..][0..n];
-        }
-        fn u32_(b: []const u8, pos: *usize) DecodeError!u32 {
-            return std.mem.readInt(u32, (try take(b, pos, 4))[0..4], .little);
-        }
-    };
-    if (try Rd.u32_(bytes, &p) != magic) return error.BadMagic;
-    const vc = try Rd.u32_(bytes, &p);
-    if (vc & 0xffff != version) return error.UnsupportedVersion;
-    if (vc >> 16 != @backingInt(Codec.raw)) return error.UnsupportedCodec;
-    const jg = try Rd.u32_(bytes, &p);
-    const ns = try Rd.u32_(bytes, &p);
-    const rate: f32 = @bitCast(try Rd.u32_(bytes, &p));
-    const duration: f32 = @bitCast(try Rd.u32_(bytes, &p));
-    const has_tan = try Rd.u32_(bytes, &p) != 0;
-    const has_slerp = try Rd.u32_(bytes, &p) != 0;
-    const ng: usize = jg >> 16;
-    if (ns < 2 or ng > max_groups) return error.Truncated;
-    const meta = try alloc.alloc(GroupMeta, ng);
-    var lookup: [max_groups]u8 = @splat(255);
-    for (meta, 0..) |*m, k| {
-        const pg = try Rd.u32_(bytes, &p);
-        const modes = try Rd.u32_(bytes, &p);
-        if (pg >= max_groups) return error.Truncated;
-        m.pose_group = @intCast(pg);
-        lookup[pg] = @intCast(k);
-        for (0..3) |a| m.mode[a] = if ((modes >> @intCast(8 * a)) & 0xff == 0) .linear else .cubic;
-        for (0..3) |a| {
-            const raw = try Rd.take(bytes, &p, 16);
-            var v: [4]f32 = undefined;
-            @memcpy(std.mem.asBytes(&v), raw);
-            m.live[a] = v;
-        }
-    }
-    const n = @as(usize, ns) * ng;
-    const samples = try alloc.alloc(Group, n);
-    for (samples) |*g| g.* = try readGroup(bytes, &p);
-    var tangents: []Group = &.{};
-    if (has_tan) {
-        tangents = try alloc.alloc(Group, n);
-        for (tangents) |*g| g.* = try readGroup(bytes, &p);
-    }
-    var slerp: []u8 = &.{};
-    if (has_slerp) {
-        slerp = try alloc.alloc(u8, (ns - 1) * ng);
-        @memcpy(slerp, try Rd.take(bytes, &p, slerp.len));
-    }
-    return .{
-        .header = .{ .joints = @intCast(jg & 0xffff), .groups = @intCast(ng), .samples = ns, .rate = rate, .duration = duration },
-        .meta = meta,
-        .samples = samples,
-        .tangents = tangents,
-        .slerp = slerp,
-        .lookup = lookup,
-    };
 }
