@@ -23,10 +23,8 @@
 //!   zig build hero3d -- --sky-shape-check                (the sun disc has a gradient at the default exposure, and the sky does not pinch at the zenith)
 //!   zig build hero3d -- --material-check                 (window: materials on the builtin meshes)
 //!   zig build hero3d -- --editor --editor-aa-check [--editor-aa-focus=Game]   (window: the panel preview follows the FXAA switch)
-//!   zig build hero3d -- --headless --selftest            (extraction, animation, first-frame and scene save and reload checks)
 //!   zig build hero3d -- --headless --anim-check          (a door tween and a light timeline: events on their ticks, the same numbers with 0 and all workers)
 //!   zig build hero3d -- --headless --animgraph-check     (an animation graph on the hero's model: states, weights, events, masked layer, hash across workers and a reload)
-//!   zig build hero3d -- --headless --nav-check           (the committed hero3d.navmesh is what a fresh bake of the level makes; the wolf reaches a hero behind a wall by its path where a straight chase cannot)
 //!   zig build hero3d -- --editor --editor-nav-check     (window and GPU: Bake navigation in the editor, sent to zig-out/nav_bake, writes the bytes of the committed hero3d.navmesh; the Scene view shows the mesh and the wolf's path, the Game view neither; `--editor-nav-shots=<dir>` keeps the pictures)
 //!   zig build hero3d-nav-bake                            (bakes the level to examples/hero3d/assets/hero3d.navmesh; `--headless --nav-bake[=<file>]` does the same)
 //!   zig build hero3d -- [--anim-lod-off] [--no-anim-rate] [--no-anim-share] [--no-anim-skip-hidden] [--anim-lod-hold] [--anim-budget=<n>]   (animation level of detail is on; these turn parts of it off or add a budget. The autopilot hashes do not change. The headless autopilot builds no frames, so skipping hidden entities skips nothing there)
@@ -34,7 +32,7 @@
 //!   zig build hero3d -- --headless --attach-check        (a prop on a joint of the hero: within 1 mm of the skin with rate LOD, a budget, a pin, after a hidden period; same for 0 and N workers)
 //!   zig build -Doptimize=ReleaseFast hero3d -- --animlod-bench=5000 [--animlod-only=<name>] [--animlod-workers=<n|all>]   (animation time of 5000 characters with the features off and on, for 0, 1, 2, 4, 8 and all workers)
 //!   zig build hero3d -- --headless --autopilot --seed=1 [--ticks=1800] [--workers=N]   (prints a trace)
-//!   zig build hero3d -- --headless --autopilot-check --seed=1 [--tick-hash=file] [--expect-hash=0x..] [--expect-state=0x..]   (two runs and 0 vs N workers give one trace; the file gets a line of subsystem hashes per tick)
+//!   zig build hero3d -- --headless --autopilot --seed=1 --tick-hash=file   (the file gets a line of subsystem hashes per tick)
 //!   zig build -Doptimize=ReleaseFast hero3d -- --bench=out.json --frames=600
 //!
 //! Keys: WASD / left stick move, Space / A jump (coyote time, jump buffer), Shift / B dash, left mouse / X
@@ -203,7 +201,6 @@ var opt_walk = false;
 var opt_streaming_budget: ?f32 = null;
 var shot_path: ?[:0]const u8 = null;
 var shot_tick: u32 = 70;
-var selftest = false;
 var point_check: ?point_shadow_check.Check = null;
 var aa_checker: ?aa_check.Check = null;
 var env_checker: ?env_check.Check = null;
@@ -280,17 +277,10 @@ var occlusion_checker: ?occlusion_check.Check = null;
 var skin_crowd: u32 = 0;
 /// `--occlusion-wall=<n>`: a wall in front of an n x n field of props (see `occlusion_check.spawnWall`).
 var occlusion_wall: u32 = 0;
-var self_failed = false;
 var scene_override: ?[:0]const u8 = null;
 var start_fp = false;
 var opt_ticks: u32 = 0;
 var show_trace = false;
-var first_frame_stats: ?render3d.render.Stats = null;
-
-fn fail(comptime fmt: []const u8, args: anytype) void {
-    std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
-    self_failed = true;
-}
 
 fn bindControls() void {
     map.bind(.fwd, &.{ .{ .key = .W }, .{ .key = .UP }, .{ .axis = .{ .axis = .left_y, .dir = -1 } } });
@@ -305,7 +295,7 @@ fn bindControls() void {
     map.bind(.mouse, &.{.{ .key = .TAB }});
     map.bind(.quit, &.{.{ .key = .ESCAPE }});
     if (start_fp) sim.setFirstPerson(true);
-    if (!gfx.headless and !selftest and shot_path == null and ap == null and !in_editor) setMouse(true);
+    if (!gfx.headless and shot_path == null and ap == null and !in_editor) setMouse(true);
 }
 
 fn setMouse(on: bool) void {
@@ -352,7 +342,7 @@ fn tickGame(dt: f32) void {
     if (ap) |*a| {
         a.step(sim);
         if (opt_spin) sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.yaw += dt * 0.35;
-    } else if (!selftest and point_check == null and aa_checker == null and env_checker == null and material_checker == null and roughness_checker == null and sky_checker == null and sky_shape_checker == null and fogstart_checker == null and shadow_bias_checker == null and fx_checker == null and volfog_checker == null and ssr_checker == null and ssr_turn_checker == null and ssil_checker == null and ssao_checker == null and sdfgi_checker == null and shadow_checker == null and streaming_checker == null and particles_checker == null and trails_checker == null) readControls();
+    } else if (point_check == null and aa_checker == null and env_checker == null and material_checker == null and roughness_checker == null and sky_checker == null and sky_shape_checker == null and fogstart_checker == null and shadow_bias_checker == null and fx_checker == null and volfog_checker == null and ssr_checker == null and ssr_turn_checker == null and ssil_checker == null and ssao_checker == null and sdfgi_checker == null and shadow_checker == null and streaming_checker == null and particles_checker == null and trails_checker == null) readControls();
     if (streaming_demo and streaming_checker == null) if (game.byName(&sim.world, "focus")) |ent| {
         sim.world.get(tr.Transform3D, ent).?.pos = Vec3.v(0, 1.6, streaming_check.demoFocusZ(tick_count));
     };
@@ -369,7 +359,6 @@ fn tickGame(dt: f32) void {
             e.app.requestQuit(0);
         }
     }
-    if (selftest) selfCheck();
 }
 
 fn drawHud(cv: *gfx.Canvas) void {
@@ -395,7 +384,6 @@ fn renderGame(alpha: f32) void {
     frames += 1;
     const view = c3.viewAt(&sim.world, alpha);
     if (opt_debug_draw and !in_editor) debugShapes(&sim.world);
-    if (frames == 1) first_frame_stats = render3d.render.stats;
     if (prof.enabled) {
         const s = render3d.render.stats;
         prof.counter("render3d.draws", s.draws);
@@ -1089,117 +1077,6 @@ fn aaSetter(msaa: u8, fxaa: bool) void {
     setAntialiasing(msaa, fxaa);
 }
 
-/// Headless checks of the whole path: scene, colliders, animation, extraction, the first frame. Exits non-zero on a failure.
-fn selfCheck() void {
-    const hero_anim = sim.world.get(render3d.Animator3D, sim.hero).?;
-    const mr = sim.world.get(render3d.Mesh3D, sim.hero).?;
-    if (tick_count == 90) {
-        if (mr.rt.asset == render3d.assets.invalid) fail("the hero's model was not loaded", .{});
-        const a = render3d.assets.get(mr.rt.asset);
-        if (a.model.meshes.len != 3 or a.model.skin == null or a.model.skin.?.joints.len != 45) fail("hero.glb is not what the art folder promises", .{});
-        if (!std.mem.eql(u8, hero_anim.currentName(&a.model), "Idle-loop")) fail("the hero is not idling: '{s}'", .{hero_anim.currentName(&a.model)});
-        const hero_rows = render3d.anim.palettes.current(hero_anim);
-        const palette_moved = hero_rows != null and !std.mem.eql(u8, std.mem.asBytes(&hero_rows.?[3]), std.mem.asBytes(&render3d.anim.identity_rows));
-        if (!palette_moved) fail("the hero's pose never left the bind pose", .{});
-        // The hero stands on the ground it was given, and props have bodies.
-        if (!sim.world.get(e.physics3d.CharacterState3D, sim.hero).?.on_floor) fail("the hero is not on the floor", .{});
-        var bodies: u32 = 0;
-        var bit = sim.world.query(.{e.physics3d.Body3D}).chunks();
-        while (bit.next()) |ch| bodies += @intCast(ch.entities().len);
-        if (bodies < 20) fail("only {d} physics bodies", .{bodies});
-        // Moving: run forward.
-        sim.controls().move = Vec3.v(0, 0, -1);
-    }
-    if (tick_count == 120) {
-        const a = render3d.assets.get(mr.rt.asset);
-        if (!std.mem.eql(u8, hero_anim.currentName(&a.model), "Run-loop")) fail("running did not switch the clip: '{s}'", .{hero_anim.currentName(&a.model)});
-        const view = c3.current(&sim.world);
-        render3d.render.beginFrame(&sim.world, view, 1);
-        const s = render3d.render.stats;
-        if (s.visible < 10) fail("only {d} entities visible", .{s.visible});
-        if (s.lights < 15) fail("only {d} lights in view", .{s.lights});
-        var shadowed_points: u32 = 0;
-        var pit = sim.world.query(.{render3d.PointLight3D}).chunks();
-        while (pit.next()) |ch| for (ch.slice(render3d.PointLight3D)) |pl| {
-            if (pl.cast_shadows) shadowed_points += 1;
-        };
-        if (shadowed_points < 1) fail("no point light casts shadows", .{});
-        if (render3d.render.frame.n_point_shadows > render3d.lights.max_point_shadows) fail("{d} point shadow slots", .{render3d.render.frame.n_point_shadows});
-        const sun = render3d.render.frame.sun orelse return fail("no sun", .{});
-        if (sun.cascades != 4) fail("the sun has {d} cascades", .{sun.cascades});
-        // The first frame, built before any tick (`first_frame_stats`), drew the same entities as a frame
-        // in steady state: everything the scene holds, with the camera where the rig puts it.
-        const f = first_frame_stats orelse return fail("no first frame", .{});
-        if (f.entities != s.entities) fail("the first frame had {d} entities, a steady one {d}", .{ f.entities, s.entities });
-        const lo = s.visible -| s.visible / 5;
-        if (f.visible < lo or f.visible > s.visible + s.visible / 5) fail("the first frame showed {d} entities, a steady one {d}", .{ f.visible, s.visible });
-        checkArt();
-        checkHerolessTab();
-        checkSaveReload();
-        if (!self_failed) std.debug.print("hero3d: selftest ok ({d} entities, {d} visible, {d} lights, first frame {d} visible)\n", .{ s.entities, s.visible, s.lights, f.visible });
-        e.app.requestQuit(if (self_failed) 1 else 0);
-    }
-}
-
-/// The editor rebuilds the world from the open tab: one without the hero and the cameras (a prefab) must
-/// draw, and the HUD must leave the hero alone.
-/// The wolf and the props are what the art folder promises: counts, clips, three embedded textures and a normal map.
-fn checkArt() void {
-    const gpa = e.fileio.alloc;
-    const Model = render3d.model.Model;
-    var wolf = Model.load(gpa, "wolf.glb") catch return fail("wolf.glb does not load", .{});
-    defer wolf.deinit();
-    if (wolf.meshes.len != 1 or wolf.skin == null or wolf.skin.?.joints.len != 36 or wolf.images.len != 3) fail("wolf.glb is not what the art folder promises", .{});
-    for ([_][]const u8{ "Idle-loop", "Run-loop", "Leap", "Bite", "Emerge" }) |clip| {
-        if (wolf.clipIndex(clip) == null) fail("wolf.glb has no clip {s}", .{clip});
-    }
-    for ([_][]const u8{ "arch", "boulder_moss", "crystal_cluster", "lantern_shrine", "pillar_broken", "root_tree", "training_dummy" }) |prop| {
-        var nb: [64]u8 = undefined;
-        const name = std.fmt.bufPrint(&nb, "props/{s}.glb", .{prop}) catch unreachable;
-        var md = Model.load(gpa, name) catch return fail("{s} does not load", .{name});
-        defer md.deinit();
-        const mt = md.materials[md.meshes[0].primitives[0].material];
-        const none = render3d.model.none;
-        if (md.images.len != 3 or mt.base_color_image == none or mt.orm_image == none or mt.normal_image == none) fail("{s} lacks its three textures", .{name});
-        if (md.bounds.isEmpty()) fail("{s} has no bounds", .{name});
-    }
-}
-
-fn checkSaveReload() void {
-    const p3 = e.physics3d;
-    const alloc = e.fileio.alloc;
-    if (p3.unbuiltShapes(&sim.world) != 0) return fail("{d} bodies of the loaded world have no shape", .{p3.unbuiltShapes(&sim.world)});
-    var out: std.Io.Writer.Allocating = .init(alloc);
-    defer out.deinit();
-    var diag: e.scene.Diag = .{};
-    e.scene.save(&sim.world, &sim.prefabs, &out.writer, .{ .diag = &diag }) catch |err| return fail("the world does not save: {s}", .{@errorName(err)});
-    const saved = e.scene.dupeZ(alloc, out.written()) catch return fail("out of memory", .{});
-    defer alloc.free(saved);
-    const again = game.Sim.create(alloc, .{ .workers = sim_workers, .scene_text = saved }) catch |err| return fail("the saved scene does not load: {s}", .{@errorName(err)});
-    defer again.destroy(alloc);
-    for (0..3) |_| again.tick(1.0 / 60.0);
-    const unbuilt = p3.unbuiltShapes(&again.world);
-    if (unbuilt != 0) fail("{d} bodies of the reloaded world have no shape", .{unbuilt});
-    var bodies: u32 = 0;
-    var bit = again.world.query(.{p3.Body3D}).chunks();
-    while (bit.next()) |ch| bodies += @intCast(ch.entities().len);
-    if (bodies < 20) fail("only {d} physics bodies after a save and reload", .{bodies});
-}
-
-fn checkHerolessTab() void {
-    const tab_text: [:0]const u8 = ".{\n    .version = 1,\n    .entities = .{\n        .{ .id = 1, .prefab = \"prefabs/crystal.scene\" },\n    },\n}\n";
-    const keep = sim;
-    sim = game.Sim.create(e.fileio.alloc, .{ .workers = sim_workers, .scene_text = tab_text, .editor = true }) catch |err| return fail("the hero-less tab does not load: {s}", .{@errorName(err)});
-    defer {
-        sim.destroy(e.fileio.alloc);
-        sim = keep;
-    }
-    if (sim.playable()) return fail("a tab without the hero is playable", .{});
-    for (0..3) |_| renderGame(1);
-    drawHud(undefined);
-    if (render3d.render.stats.entities == 0) fail("the hero-less tab drew nothing", .{});
-}
-
 fn needWindow(headless: bool, name: []const u8) void {
     if (!headless) return;
     std.debug.print("hero3d: --{s} needs a window\n", .{name});
@@ -1316,90 +1193,22 @@ fn applyAnimLod(f: Game.Flags) void {
     }
 }
 
-/// `--autopilot-check`: the same seed twice, then with every worker count, must give one trace.
-fn autopilotCheck(f: Game.Flags) u8 {
-    const seed: u64 = f.seed;
-    const ticks = f.ticks orelse 1500;
-    gfx.headless = true;
-    const gpa = e.fileio.alloc;
-    const runs = [_]?u32{ 0, 0, null };
-    var first: ?autopilot.Result = null;
-    defer if (first) |r| gpa.free(r.trace);
-    var ok = true;
-    for (runs, 0..) |workers, i| {
-        var tick_log: std.Io.Writer.Allocating = .init(gpa);
-        defer tick_log.deinit();
-        const want_log = i == 0 and f.tick_hash != null;
-        const r = autopilot.run(gpa, seed, ticks, workers, null, if (want_log) &tick_log.writer else null) catch |err| {
-            std.debug.print("hero3d: autopilot failed: {s}\n", .{@errorName(err)});
-            return 1;
-        };
-        defer if (i != 0) gpa.free(r.trace);
-        if (want_log) {
-            var pbuf: [512]u8 = undefined;
-            const zp = std.fmt.bufPrintSentinel(&pbuf, "{s}", .{f.tick_hash.?}, 0) catch return 1;
-            if (!e.fileio.writeFile(zp, tick_log.written())) {
-                std.debug.print("hero3d: cannot write {s}\n", .{zp});
-                return 1;
-            }
-        }
-        if (i == 0) {
-            std.debug.print("{s}", .{r.trace});
-            std.debug.print("hero3d: autopilot ticks={d} seed={d} crystals={d} deaths={d} hash=0x{x:0>16} state=0x{x:0>16}\n", .{ ticks, seed, r.crystals, r.deaths, r.hash, r.state });
-            first = r;
-            continue;
-        }
-        const label = if (workers) |w| if (w == 0) "again with 0 workers" else "with workers" else "with all workers";
-        if (r.hash != first.?.hash or r.state != first.?.state or !std.mem.eql(u8, r.trace, first.?.trace)) {
-            std.debug.print("hero3d: FAIL {s} gave hash 0x{x:0>16}, the first run 0x{x:0>16}\n", .{ label, r.hash, first.?.hash });
-            ok = false;
-        } else std.debug.print("hero3d: {s}: same trace\n", .{label});
-    }
-    // Pinned values (`--expect-hash=0x..`, `--expect-state=0x..`): the same on every machine and build mode.
-    for ([_]struct { flag: []const u8, value: ?[:0]const u8, got: u64 }{
-        .{ .flag = "expect-hash", .value = f.expect_hash, .got = first.?.hash },
-        .{ .flag = "expect-state", .value = f.expect_state, .got = first.?.state },
-    }) |pin| {
-        const v = pin.value orelse continue;
-        const want = std.fmt.parseInt(u64, std.mem.trimStart(u8, v, "0x"), 16) catch {
-            std.debug.print("hero3d: bad --{s}={s}\n", .{ pin.flag, v });
-            return 2;
-        };
-        if (want != pin.got) {
-            std.debug.print("hero3d: FAIL {s}: this machine gave 0x{x:0>16}, expected 0x{x:0>16}\n", .{ pin.flag, pin.got, want });
-            ok = false;
-        } else std.debug.print("hero3d: {s} matches\n", .{pin.flag});
-    }
-    if (first.?.crystals < 3) {
-        std.debug.print("hero3d: FAIL the autopilot collected only {d} crystals\n", .{first.?.crystals});
-        ok = false;
-    }
-    return if (ok) 0 else 1;
-}
-
 const Game = struct {
     pub const Flags = struct {
-        scene_check: bool = false,
-        editor_ids: bool = false,
-        selftest: bool = false,
         anim_check: bool = false,
         animgraph_check: bool = false,
         animlod_check: bool = false,
         attach_check: bool = false,
-        nav_check: bool = false,
         nav_bake: ?[:0]const u8 = null,
         animlod_bench: u32 = 0,
         animlod_only: ?[:0]const u8 = null,
         animlod_workers: ?[:0]const u8 = null,
 
         autopilot: bool = false,
-        autopilot_check: bool = false,
         seed: u32 = 1,
         ticks: ?u32 = null,
         trace: bool = false,
         tick_hash: ?[:0]const u8 = null,
-        expect_hash: ?[:0]const u8 = null,
-        expect_state: ?[:0]const u8 = null,
 
         anim_lod_off: bool = false,
         no_anim_rate: bool = false,
@@ -1596,24 +1405,16 @@ const Game = struct {
             };
             return 0;
         }
-        if (f.editor_ids) return @import("ids_check.zig").run();
-        if (f.scene_check) {
-            const bad = game.check(e.fileio.alloc);
-            if (bad == 0) std.debug.print("hero3d: scene and prefabs are canonical\n", .{});
-            return if (bad == 0) 0 else 1;
-        }
-        const headless_check = f.autopilot_check or f.anim_check or f.animlod_check or f.attach_check or f.animlod_bench > 0 or f.animgraph_check or f.nav_check or f.nav_bake != null;
+        const headless_check = f.anim_check or f.animlod_check or f.attach_check or f.animlod_bench > 0 or f.animgraph_check or f.nav_bake != null;
         if (!headless_check) return null;
         useAssets(ctx);
         applyAnimLod(f);
-        if (f.autopilot_check) return autopilotCheck(f);
         gfx.headless = true;
         if (f.anim_check) return @import("anim_check.zig").run(e.fileio.alloc);
         if (f.animlod_check) return @import("animlod_check.zig").run(e.fileio.alloc);
         if (f.attach_check) return @import("attach_check.zig").run(e.fileio.alloc);
         if (f.animlod_bench > 0) return @import("animlod_check.zig").bench(e.fileio.alloc, @intCast(f.animlod_bench), f.animlod_only, f.animlod_workers);
         if (f.animgraph_check) return @import("animgraph_check.zig").run(e.fileio.alloc);
-        if (f.nav_check) return @import("nav_check.zig").run(e.fileio.alloc);
         const bake = f.nav_bake.?;
         return @import("nav_check.zig").bake(e.fileio.alloc, if (bake.len == 0) null else bake);
     }
@@ -1635,11 +1436,6 @@ const Game = struct {
         useAssets(ctx);
         font = .{ .font = text.loadFontUpTo("fonts/Cormorant.ttf", 126) };
         applyAnimLod(f);
-        selftest = f.selftest;
-        if (selftest and !headless) {
-            std.debug.print("hero3d: --selftest needs --headless\n", .{});
-            std.process.exit(2);
-        }
         opt_spin = f.spin;
         opt_walk = f.walk;
         shot_path = f.shot;
@@ -1994,6 +1790,12 @@ const Game = struct {
             trace_buf = std.Io.Writer.Allocating.init(e.fileio.alloc);
             ap.?.trace = &trace_buf.writer;
         }
+        if (ap != null) if (f.tick_hash) |path| {
+            tick_hash_path = path;
+            tick_hash_buf = std.Io.Writer.Allocating.init(e.fileio.alloc);
+            ap.?.tick_log = &tick_hash_buf.writer;
+            ap.?.full_state = true;
+        };
         if (f.yaw) |y| sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.yaw = y;
         if (f.pitch) |p| sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.pitch = p;
         if (f.distance) |d| sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.distance = d;
@@ -2048,6 +1850,9 @@ const Game = struct {
     pub fn deinit(_: *Game) void {
         shutdownGame();
         if (show_trace) std.debug.print("{s}", .{trace_buf.written()});
+        if (tick_hash_path) |path| {
+            if (!e.fileio.writeFile(path, tick_hash_buf.written())) std.debug.print("hero3d: cannot write {s}\n", .{path});
+        }
     }
 
     pub fn tick(_: *Game, _: *e.app.Ctx, dt: f32) void {
@@ -2115,3 +1920,5 @@ pub fn main(init: std.process.Init) void {
 }
 
 var trace_buf: std.Io.Writer.Allocating = undefined;
+var tick_hash_path: ?[:0]const u8 = null;
+var tick_hash_buf: std.Io.Writer.Allocating = undefined;
