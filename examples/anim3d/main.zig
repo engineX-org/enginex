@@ -53,7 +53,6 @@ const App = struct {
 
     pub fn init(a: *App, ctx: *e.app.Ctx, flags: Flags) !void {
         a.* = .{ .game = undefined, .flags = flags, .font = .{ .font = text.loadFontUpTo("fonts/Cormorant.ttf", 126) }, .face_checker = null, .retarget_checker = null, .shot_frame_at = 0, .ticks = 0, .frames = 0 };
-        text.finish();
         try Game.init(&a.game, ctx);
         if (flags.face_check) {
             if (ctx.mode == .headless) {

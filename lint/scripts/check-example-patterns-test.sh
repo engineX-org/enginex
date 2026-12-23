@@ -55,6 +55,18 @@ new_tree fx
 printf 'const tweens: e.fx.Tweens = .{};\n' >>"$tree/examples/demo/main.zig"
 expect fail "an example that uses e.fx"
 
+new_tree font-flag
+printf 'var font_ready = false;\n' >>"$tree/examples/demo/main.zig"
+expect fail "an example that guards its text with a font_ready flag"
+
+new_tree font-finish
+printf '    text.finish();\n' >>"$tree/tools/enginex/templates/2d/src/main.zig"
+expect fail "a template that calls text.finish()"
+
+new_tree font-init
+printf '    g.font = .{ .font = text.loadFont("fonts/Cinzel.ttf") };\n' >>"$tree/tools/enginex/templates/2d/src/main.zig"
+expect pass "a template that loads its font"
+
 new_tree manual-draw
 printf '    e.sprite2d.draw(w, alpha);\n' >>"$tree/examples/demo/main.zig"
 expect fail "an example that draws the sprites itself"

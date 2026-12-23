@@ -27,7 +27,6 @@ pub const Ui = struct {
         const cinzel = text.loadFont("fonts/Cinzel.ttf");
         const cormorant = text.loadFont("fonts/Cormorant.ttf");
         const italic = text.loadFont("fonts/Cormorant-Italic.ttf");
-        text.finish();
         return .{
             // SDF emboldening gives the title and text weights.
             .font_title = .{ .font = cinzel, .embolden = 0.01, .spacing = 2 },

@@ -683,6 +683,12 @@ pub fn textureFromPixels(w: i32, h: i32, pixels: []const u8, fmt: sg.PixelFormat
     return .{ .img = img, .view = sg.makeView(.{ .texture = .{ .image = img } }), .w = @floatFromInt(w), .h = @floatFromInt(h) };
 }
 
+pub fn destroyTexture(t: *Texture) void {
+    sg.destroyView(t.view);
+    sg.destroyImage(t.img);
+    t.* = .{};
+}
+
 /// Loads a PNG relative to the asset root, cached by path. Missing files return a 1x1 magenta.
 pub fn texture(rel: []const u8) *Texture {
     if (tex_cache.get(rel)) |t| return t;
