@@ -28,7 +28,7 @@
 //!     .{ .version = 1, .image = ".enginex/hero.png", .pivot = .{ 0, 40 }, .frames = .{ .{ .name = "idle_0", .rect = .{ 0, 0, 64, 96 } } } }
 //!
 //! and a clip lists `.names = .{ "idle_0", "idle_1" }`. The animator then sets the sprite's `texture` to the atlas's
-//! `image` too. `sheetpack` (`GameOptions.sheets` in `build_game.zig`) makes such an atlas from a folder of frames.
+//! `image` too. `sheetpack` (`GameOptions.sheets` in `enginex-build/game.zig`) makes such an atlas from a folder of frames.
 //! A clip's `.pivot` (texels from the centre of the frame, like `Sprite2D.pivot`) is set on the sprite with the frame,
 //! else the atlas's `pivot`, else the sprite keeps its own. A clip lists its frames (`.frames`, indices into that table) or takes a row of
 //! the grid (`.row`, with `.count` frames, default all columns). `fps` of a clip defaults to the sheet's.

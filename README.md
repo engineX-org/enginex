@@ -176,26 +176,26 @@ Dependencies are in `build.zig.zon` and are fetched by `zig build`.
 ## Layout
 
 ```
-build.zig       the build helper `addGame` and the steps of this repository
-build_game.zig  the implementation of the helper
-src/            the engine, root file src/enginex.zig
-examples/       example games, each with its own assets/ folder (hero3d's is assets/3d)
-assets/3d/      the art of hero3d, checks3d and the engine's 3D tests: models, props, decals, the font, the navmesh
-checks/3d/      checks3d: the rendered 3D checks and benches, one program (`zig build checks3d -- --check=<name>`)
-  courier/      a 2D metroidvania
-  hero3d/       a 3D action game
-  anim3d/       a rigged character walking, running and jumping through an animation graph, and a second one with 163 joints and 52 face targets
-  boids/        a flocking simulation on the ECS
-  lights2d/     soft 2D lights, shadows, normal maps and masks, with their rendered check
-  mesh2d/       2D meshes and the sprite trim, with their rendered check and fill bench
-  nav2d/        2D navigation on a top down map with a door, its headless check, editor check, bench and fuzz
-  particles2d/  2D GPU particles with their rendered check and fill bench
-  physics3d/    a headless trace of Jolt bodies and characters
-  skel2d/       a jointed 2D character played by an animation graph under a normal mapped light, with its rendered check
-  split_demo/   one world drawn through two render graph outputs
-tools/          the `enginex` command line with its templates, the ECS benchmark and
-                the benchmark report comparer
-third_party/    single-header C libraries
+build.zig           the build helper `addGame`, the examples, the tools and the benchmarks of this repository
+enginex-build/      the build code: game.zig is the helper, test.zig adds every `test-*` and `check-*` step, examples.zig lists the examples, and the tools only the build runs
+src/                the engine, root file src/enginex.zig
+examples/           example games, each with its own assets/ folder (hero3d's is assets/3d)
+assets/3d/          the art of hero3d, checks3d and the engine's 3D tests: models, props, decals, the font, the navmesh
+checks/3d/          checks3d: the rendered 3D checks and benches, one program (`zig build checks3d -- --check=<name>`)
+  courier/          a 2D metroidvania
+  hero3d/           a 3D action game
+  anim3d/           a rigged character walking, running and jumping through an animation graph, and a second one with 163 joints and 52 face targets
+  boids/            a flocking simulation on the ECS
+  lights2d/         soft 2D lights, shadows, normal maps and masks, with their rendered check
+  mesh2d/           2D meshes and the sprite trim, with their rendered check and fill bench
+  nav2d/            2D navigation on a top down map with a door, its headless check, editor check, bench and fuzz
+  particles2d/      2D GPU particles with their rendered check and fill bench
+  physics3d/        a headless trace of Jolt bodies and characters
+  skel2d/           a jointed 2D character played by an animation graph under a normal mapped light, with its rendered check
+  split_demo/       one world drawn through two render graph outputs
+tools/              the `enginex` command line with its templates, the ECS benchmark and
+                    the benchmark report comparer
+third_party/        single-header C libraries
 ```
 
 The engine folders under `src/` are `ecs`, `anim`, `rendergraph`, `scene`, `editor`,
@@ -1737,7 +1737,7 @@ on every frame with no extra code. Call `anim.install` once:
   for a world that is only drawn and for a game that picks the time itself (`speed = 0`).
 - **Packing frames.** A folder of trimmed frame images becomes an atlas at build time: list it in
   `GameOptions.sheets` (`.{ .name = "hero", .frames = "assets/art/hero", .anchors = "assets/art/hero/anchors.json" }`)
-  and the build runs `sheetpack` (`tools/sheetpack.zig`), which puts every frame in a cell of one size with its anchor
+  and the build runs `sheetpack` (`enginex-build/sheetpack.zig`), which puts every frame in a cell of one size with its anchor
   (`anchors.json` maps a frame name to `[x, y]` pixels from its top left; the middle of the bottom edge when missing)
   on the same point, and writes `.enginex/hero.png` and `.enginex/hero.atlas` in the project folder. The atlas's `pivot`
   is that point, so one pivot lines up every frame. The files are generated: a project lists `.enginex/` in its
@@ -4692,6 +4692,8 @@ width, the scene tests of Courier, the headless autopilot, mechanics and jump
 probes of Courier, the hero3d self checks and autopilot determinism, the
 physics3d trace, the render graph file check and the benchmark report check.
 
+Every `test-*` step and every `check-*` step is added in `enginex-build/test.zig`; add a new test step there.
+
 | Step | What it runs |
 |---|---|
 | `test` | Everything above. |
@@ -4752,6 +4754,7 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-2d` | The engine unit tests built with the 2D profile, without and with `.smaa = true`. The build also fails when that engine, or Courier's, reaches Jolt, Recast, meshoptimizer, cgltf or an FSR2 shader. |
 | `test-profile-required` | Generate a 2D game, remove its `.profile` line and build it: the build must fail with the message that names `.@"2d"` and `.@"3d"`. Part of `test`. |
 | `test-smaa-detect` | Generate a 2D game, check its build leaves SMAA out and fetches no `smaa` package, add an smaa present pass to its graph, check the next build takes SMAA in. Needs the network. |
+| `test-package` | A game generated by `init` builds and runs against only the files that `.paths` in `build.zig.zon` lists, as a consumer of the package gets them. Needs the network. |
 | `test-init` | Generate a 2D and a 3D game with `enginex init`, build, test and run each headless, then open each in the editor with `ENGINEX_EDITOR_CHECK=1 ./<game> --editor` run in `zig-out/bin`, which must hold the same files afterwards. The editor lists the project's scene files, reads the render graph from the project and an asset from the asset folder, loads the game's scene, draws it in the Scene view (the view must change when every entity is deleted, then undone), saves an edit, undoes it and saves again, and loads the saved file again; the scene file ends byte-identical. Needs a window and a GPU. |
 | `init` | `zig build init -- --2d <dir>`: write a new game. |
 | `check-noprofile` | Compile Courier with `-Dprofiler=false`. |
@@ -4882,7 +4885,7 @@ variants and stops at objects on Windows too; `check-cross-c -Dbackend=vulkan` c
 
 `enginex.physics3d` runs Jolt Physics v5.7.0 (jrouwe/JoltPhysics, commit
 cf16769) through the joltc C API (amerkoleci/joltc, commit add2fad). Both are
-MIT, pinned in `build.zig.zon` and built unmodified by `build_jolt.zig` with
+MIT, pinned in `build.zig.zon` and built unmodified by `enginex-build/jolt.zig` with
 Zig's libc++.
 
 The API mirrors 2D physics: `Body3D` (static, kinematic, dynamic,
@@ -4914,7 +4917,7 @@ it uses `enginex.math.det` (see "Deterministic math").
 
 `enginex.nav3d` gives 3D games paths over a baked navigation mesh. It is built on
 Recast and Detour (zlib; recastnavigation commit 9f4ce64, pinned in `build.zig.zon`
-and built unmodified by `build_recast.zig`). 3D and `both` projects fetch and build
+and built unmodified by `enginex-build/recast.zig`). 3D and `both` projects fetch and build
 it; a 2D project never does, and `enginex.nav3d` is a compile error there.
 
 What a game does:

@@ -164,7 +164,7 @@ person who runs it, and that person answers for the change.
 | Engine and headless game tests pass                               | `just test` in CI                                                    |
 | Code compiles for Windows and Linux                               | `zig build check-cross` in CI                                        |
 | A comment says only what code cannot                              | `/no-comments` review, required on `git commit` in Claude Code       |
-| Changes come with tests                                           | Review                                                               |
+| Changes come with tests                                           | Review; test steps go in `enginex-build/test.zig`                            |
 | Rendered checks pass                                              | Review: they need a window and a GPU, so CI does not run them        |
 | Docs updated with the change                                      | Review                                                               |
 | Examples and templates use the engine's current way               | `check-example-patterns` hook in `just lint`                         |

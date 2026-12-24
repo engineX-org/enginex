@@ -7,11 +7,11 @@
 //! the engine as modules; nothing is written into a source folder.
 const std = @import("std");
 const sokol = @import("sokol");
-const build_jolt = @import("build_jolt.zig");
-const build_meshopt = @import("build_meshopt.zig");
-const build_recast = @import("build_recast.zig");
-const smaa_scan = @import("build_smaa_scan.zig");
-const game_files = @import("build_files.zig");
+const build_jolt = @import("jolt.zig");
+const build_meshopt = @import("meshopt.zig");
+const build_recast = @import("recast.zig");
+const smaa_scan = @import("smaa_scan.zig");
+const game_files = @import("files.zig");
 
 const Build = std.Build;
 
@@ -55,7 +55,7 @@ pub const EngineOptions = struct {
     shipping: ?bool = null,
 };
 
-/// A folder of frame images that the build packs into one atlas: `sheetpack` (`tools/sheetpack.zig`) writes
+/// A folder of frame images that the build packs into one atlas: `sheetpack` (`enginex-build/sheetpack.zig`) writes
 /// `.enginex/<name>.png` and `.enginex/<name>.atlas` in the project folder, which a `.anim2d` sheet names as its
 /// `.atlas` (`sprite_anim.zig`). The files are generated, so a project lists `.enginex/` in its `.gitignore`.
 /// The build installs them with the assets for runs from `zig-out`.
@@ -195,7 +195,7 @@ fn addSheets(b: *Build, engine_build: *Build, o: GameOptions) ?Sheets {
     const root = absolute(b, b.path("."));
     const rel = if (std.mem.startsWith(u8, project, root) and project.len > root.len) project[root.len + 1 ..] else "";
     const tool_mod = engine_build.createModule(.{
-        .root_source_file = engine_build.path("tools/sheetpack.zig"),
+        .root_source_file = engine_build.path("enginex-build/sheetpack.zig"),
         .target = b.graph.host,
         .optimize = .ReleaseSafe,
         .link_libc = true,

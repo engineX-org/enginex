@@ -192,7 +192,7 @@ pub fn assetRoot() []const u8 {
     return root_buf[0..root_len];
 }
 
-/// The folder of the project that the build writes generated files in (`build_game.SheetSource`). An asset below it
+/// The folder of the project that the build writes generated files in (`SheetSource` in `enginex-build/game.zig`). An asset below it
 /// that is not in the asset root is read from the project folder, so a run from the source tree finds it; the
 /// installed assets hold a copy.
 pub const generated_dir = ".enginex";

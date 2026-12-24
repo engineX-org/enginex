@@ -3,7 +3,8 @@ paths:
   - "src/**"
   - "examples/**"
   - "tools/**"
-  - "build*.zig"
+  - "build.zig"
+  - "enginex-build/**"
 ---
 
 # Testing
@@ -15,7 +16,7 @@ assert on what a player or a game author would see.
 ## Public interfaces
 
 - The engine API that a game imports as `enginex`, and the build helper in
-  `build_game.zig`.
+  `enginex-build/game.zig`.
 - The file formats: scenes, prefabs, the render graph `.zon`, materials and
   styles.
 - The command line of each example (`--headless`, `--autopilot`, `--probe`,
@@ -27,7 +28,7 @@ assert on what a player or a game author would see.
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------- | -------------- | -------------------------------------- |
 | Headless game | Courier built and run with `--headless`: the autopilot plays Chapter I, mechanics probes, the editor probe, graph check, bench report | CPU            | `zig build test`                       |
 | API           | `test` blocks that use a subsystem only through its public API, in `src/*/tests.zig` and `examples/courier/scene_test.zig`            | CPU            | `zig build test`                       |
-| Rendered      | `zig build test-<example>` and `test-checks3d-<name>` render scenes in a window and compares the pixels with a reference                                        | Window and GPU | By hand, when a change reaches the GPU |
+| Rendered      | `zig build test-<example>` and `test-checks3d-<name>` render scenes in a window and compare the pixels with a reference                                         | Window and GPU | By hand, when a change reaches the GPU |
 | Determinism   | `zig build test-det` checks `enginex.math.det` against golden tables                                                                  | Each machine   | When `src/det/` changes                |
 | Cross-compile | `zig build check-cross`, and `nix run .#check-linux` for the Linux link                                                               | Zig, Nix       | When platform or build code changes    |
 
