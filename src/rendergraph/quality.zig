@@ -548,9 +548,6 @@ fn apply(h: *Host, w: Want) Error!void {
             h.applySamples(s.color, w.samples);
             changed = true;
         }
-        if (s.vel) |v| if (!velocityShared(h, s, v)) {
-            changed = setOn(h, v, w.taa or w.fsr2) or changed;
-        };
     }
     if (findFxaa(h)) |i| changed = setOn(h, i, w.fxaa) or changed;
     if (findSmaa(h)) |i| changed = setOn(h, i, w.smaa) or changed;
@@ -574,24 +571,6 @@ fn setOn(h: *Host, i: usize, on: bool) bool {
     if (p.enabled == on) return false;
     p.enabled = on;
     return true;
-}
-
-/// Another pass reads the depth of the velocity stage (ambient occlusion): the stage then stays on.
-fn velocityShared(h: *const Host, s: Scene, vel: usize) bool {
-    const g = &h.parsed.graph;
-    const depth = g.passes[vel].kind.scene3d.depth;
-    for (g.passes, 0..) |p, i| {
-        if (i == vel or i == s.taa or i == s.fsr2) continue;
-        switch (p.kind) {
-            .fullscreen => |fp| for (fp.inputs) |inp| if (std.mem.eql(u8, inp.target, depth)) return true,
-            .scene3d => |sp| {
-                if (std.mem.eql(u8, sp.depth, depth)) return true;
-                for (sp.reads) |r| if (std.mem.eql(u8, r, depth)) return true;
-            },
-            else => {},
-        }
-    }
-    return false;
 }
 
 fn currentWant(h: *const Host) Want {
@@ -705,48 +684,15 @@ pub fn stageEnabled(h: *const Host, s: Stage) bool {
     return passOn(h, findStage(h, s));
 }
 
-/// The depth prepass `addToGraph` put in for the stage, if the stage has one of its own: it runs only while
-/// the stage does.
-fn ssilOwnDepth(h: *const Host, stage: usize) ?usize {
-    const reads = h.parsed.graph.passes[stage].kind.scene3d.reads;
-    if (reads.len == 0) return null;
-    for (h.parsed.graph.passes, 0..) |p, i| {
-        if (p.kind != .scene3d or p.kind.scene3d.stage != .depth_prepass) continue;
-        if (std.mem.eql(u8, p.name, own_depth_name) and std.mem.eql(u8, p.kind.scene3d.depth, reads[0])) return i;
-    }
-    return null;
-}
-
-/// The depth prepass that writes the depth the stage reads: the one `addToGraph` put in for the stage (`own`, it runs
-/// only while the stage does) or one the graph had.
-fn dofDepthPass(h: *const Host, stage: usize) ?struct { i: usize, own: bool } {
-    const reads = h.parsed.graph.passes[stage].kind.scene3d.reads;
-    if (reads.len < 2) return null;
-    for (h.parsed.graph.passes, 0..) |p, i| {
-        if (p.kind != .scene3d or p.kind.scene3d.stage != .depth_prepass) continue;
-        if (std.mem.eql(u8, p.kind.scene3d.depth, reads[1])) return .{ .i = i, .own = std.mem.eql(u8, p.name, dof_depth_name) };
-    }
-    return null;
-}
-
-/// Switches the stage of `s`, with the depth prepass `addToGraph` made for an `ssil` or `dof` stage. Turning it
-/// on is refused (`error.Unavailable`, the reason in `h.diag`) when the graph has no such stage; turning it off
-/// never is.
+/// Switches the stage of `s`. A depth prepass the stage reads (the one `addToGraph` made for it or one the
+/// graph had) runs while the stage is on, whatever its own switch says. Turning it on is refused
+/// (`error.Unavailable`, the reason in `h.diag`) when the graph has no such stage; turning it off never is.
 pub fn setStage(h: *Host, s: Stage, on: bool) Error!void {
     const i = findStage(h, s) orelse {
         if (!on) return;
         return fail(h, stageAvailability(h, s).?);
     };
     if (on) if (stageAvailability(h, s)) |why| return fail(h, why);
-    switch (s) {
-        .ssil => if (ssilOwnDepth(h, i)) |d| {
-            _ = h.setEnabled(d, on);
-        },
-        .dof => if (dofDepthPass(h, i)) |d| if (on or d.own) {
-            _ = h.setEnabled(d.i, on);
-        },
-        else => {},
-    }
     _ = h.setEnabled(i, on);
 }
 
@@ -871,7 +817,7 @@ const Builder = struct {
         try b.insertPass(at, .{
             .name = "velocity",
             .enabled = false,
-            .note = "Motion vectors for TAA and FSR2. Switched on with them.",
+            .note = "Motion vectors for TAA and FSR2. Runs while one of them is on.",
             .kind = .{ .scene3d = .{ .stage = .velocity, .color = vel, .depth = depth } },
         });
         return 1;
@@ -1269,7 +1215,7 @@ fn buildSsil(b: *Builder) AddError!void {
         try b.insertPass(at, .{
             .name = own_depth_name,
             .enabled = false,
-            .note = "Depth again into the single-sample target for the ssil stage. Switched on with it.",
+            .note = "Depth again into the single-sample target for the ssil stage. Runs while the stage is on.",
             .kind = .{ .scene3d = .{ .stage = .depth_prepass, .depth = depth_name.? } },
         });
         at += 1;
@@ -1353,7 +1299,7 @@ fn buildDof(b: *Builder) AddError!void {
         try b.insertPass(at, .{
             .name = dof_depth_name,
             .enabled = false,
-            .note = "Depth again into the single-sample target for the dof stage. Switched on with it.",
+            .note = "Depth again into the single-sample target for the dof stage. Runs while the stage is on.",
             .kind = .{ .scene3d = .{ .stage = .depth_prepass, .depth = depth_name.? } },
         });
     }

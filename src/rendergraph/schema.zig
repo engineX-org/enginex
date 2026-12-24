@@ -247,6 +247,48 @@ pub const Pass = struct {
     kind: Kind,
 };
 
+fn silentWhenOff(p: Pass) bool {
+    return p.kind == .scene3d and (p.kind.scene3d.stage == .depth_prepass or p.kind.scene3d.stage == .velocity);
+}
+
+fn readsTarget(p: Pass, target: []const u8) bool {
+    switch (p.kind) {
+        .fullscreen => |fp| for (fp.inputs) |inp| if (std.mem.eql(u8, inp.target, target)) return true,
+        .present => |pp| for (pp.inputs) |inp| if (std.mem.eql(u8, inp.target, target)) return true,
+        .scene3d => |sp| for (sp.reads, 0..) |r, k| {
+            if (sp.stage == .ssil and k == 1) continue;
+            if (std.mem.eql(u8, r, target)) return true;
+        },
+        else => {},
+    }
+    return false;
+}
+
+/// The enabled passes that read what the pass `i` writes, when `i` draws nothing while it is off: they need it
+/// running. Names go to `out`; the count is returned (all of them, however small `out` is).
+pub fn readersOf(g: *const Graph, i: usize, out: [][]const u8) usize {
+    const w = g.passes[i];
+    if (!silentWhenOff(w)) return 0;
+    var n: usize = 0;
+    for (g.passes, 0..) |r, ri| {
+        if (ri == i or !r.enabled) continue;
+        const sp = w.kind.scene3d;
+        const hit = (sp.depth.len > 0 and readsTarget(r, sp.depth)) or (sp.stage == .velocity and sp.color.len > 0 and readsTarget(r, sp.color));
+        if (!hit) continue;
+        if (n < out.len) out[n] = r.name;
+        n += 1;
+    }
+    return n;
+}
+
+/// Whether the pass runs: it is switched on, or an enabled pass reads what it writes and it would write
+/// nothing while off (`readersOf`). This is the state the plan draws with.
+pub fn running(g: *const Graph, i: usize) bool {
+    if (g.passes[i].enabled) return true;
+    var none: [0][]const u8 = .{};
+    return readersOf(g, i, &none) > 0;
+}
+
 /// The effect or material a fullscreen or present pass draws with: the name in the registry.
 pub fn effectRef(effect: []const u8, material: []const u8) []const u8 {
     return if (material.len > 0) material else effect;

@@ -357,8 +357,10 @@ pub const Host = struct {
     }
 
     /// Turns the drawing of a pass on or off. A present pass stays on unless its effect can be
-    /// bypassed (FXAA). Returns false when refused. A graph with multisampled targets is planned
-    /// again, because the pass that resolves a target is the last one that still draws.
+    /// bypassed (FXAA). A depth prepass or the velocity stage that an enabled pass reads keeps running
+    /// while it is switched off (`isEnabled` says whether it runs, `readers` by whom). Returns false when
+    /// refused. A graph with multisampled targets is planned again, because the pass that resolves a target
+    /// is the last one that still draws.
     pub fn setEnabled(h: *Host, pass: usize, on: bool) bool {
         if (pass >= h.parsed.graph.passes.len) return false;
         const p = h.passMut(pass);
@@ -366,7 +368,9 @@ pub const Host = struct {
         if (p.enabled == on) return true;
         p.enabled = on;
         h.dirty = true;
-        if (h.hasMultisampled() or h.plan.history_step != null or h.isFsr2(p.*) or h.hasSmaa() or isVolfog(p.*) or isSdfgi(p.*) or isParticles(p.*) or isSsr(p.*)) _ = h.recompile(&.{});
+        if (h.hasMultisampled() or h.plan.history_step != null or h.isFsr2(p.*) or h.hasSmaa() or isVolfog(p.*) or isSdfgi(p.*) or isParticles(p.*) or isSsr(p.*)) {
+            _ = h.recompile(&.{});
+        } else h.plan.refreshRunning(&h.parsed.graph);
         return true;
     }
 
@@ -503,8 +507,15 @@ pub const Host = struct {
         return null;
     }
 
+    /// Whether the pass runs: it is switched on, or an enabled pass reads what it writes (`readers`).
     pub fn isEnabled(h: *const Host, pass: usize) bool {
-        return h.parsed.graph.passes[pass].enabled;
+        return h.plan.passes[pass].on;
+    }
+
+    /// The names of the enabled passes that keep `pass` running while it is switched off: those that read what
+    /// it writes. Returns how many there are; `out` takes the first ones.
+    pub fn readers(h: *const Host, pass: usize, out: [][]const u8) usize {
+        return schema.readersOf(&h.parsed.graph, pass, out);
     }
 
     /// Sets a field of a pass the way the graph's `set` does: the running plan and the graph in

@@ -175,6 +175,9 @@ pub const BlockValues = struct {
 
 pub const PassInfo = struct {
     name: []const u8,
+    /// Whether the pass runs: switched on, or needed by an enabled pass that reads what it writes
+    /// (`schema.running`).
+    on: bool,
     effect: ?u16,
     blocks: []BlockValues,
 };
@@ -222,6 +225,11 @@ pub const Plan = struct {
 
     pub fn deinit(p: *Plan) void {
         p.arena.deinit();
+    }
+
+    /// Sets `PassInfo.on` of every pass again from the graph's switches, after one changed.
+    pub fn refreshRunning(p: *Plan, graph: *const schema.Graph) void {
+        for (p.passes, 0..) |*pi, i| pi.on = schema.running(graph, i);
     }
 
     pub fn layerIndex(p: *const Plan, name: []const u8) ?u8 {
@@ -936,7 +944,7 @@ pub fn compile(
                         const t = find(schema.Target, graph.targets, sp.color).?;
                         ss.color = .{ .slot = @intCast(o * nt + t) };
                         touch(use, o * nt + t, idx, true);
-                        if (p.enabled) res_step[o * nt + t] = idx;
+                        if (schema.running(graph, pi)) res_step[o * nt + t] = idx;
                     }
                     if (sp.depth.len > 0) {
                         const t = find(schema.Target, graph.targets, sp.depth).?;
@@ -1129,7 +1137,7 @@ pub fn compile(
             },
             else => {},
         }
-        passes[pi] = .{ .name = try a.dupe(u8, p.name), .effect = eff, .blocks = &.{} };
+        passes[pi] = .{ .name = try a.dupe(u8, p.name), .on = schema.running(graph, pi), .effect = eff, .blocks = &.{} };
         const e = eff orelse continue;
         const ed = reg[e];
         const blocks = try a.alloc(BlockValues, ed.blocks.len);

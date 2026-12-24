@@ -538,6 +538,7 @@ pub const Check = struct {
             T.l_ref => self.shot(.l_ref),
             // A static mesh that moves every frame far from the camera keeps the light of the room still.
             T.far_set => {
+                setSsil(world, false);
                 setSun(world, true);
                 setFeedback(world, 0.5);
                 setView(world, view_f);
