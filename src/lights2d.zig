@@ -413,9 +413,10 @@ pub var soft_used = false;
 const Seg = gfx.OccluderSegment;
 
 var all_segs: std.ArrayList(Seg) = .empty;
-/// The shadow map row of each light of `gfx.lights` for each output, or -1.
-var row_of: [max_outputs]std.ArrayList(i8) = @splat(.empty);
-const max_outputs = @import("rendergraph/plan.zig").max_outputs;
+/// The most views one frame builds shadows for: the outputs of a game, or the views of an editor.
+pub const max_views = @max(@import("rendergraph/plan.zig").max_outputs, gfx.max_views);
+/// The shadow map row of each light of `gfx.lights` for each view, or -1.
+var row_of: [max_views]std.ArrayList(i8) = @splat(.empty);
 var rows_used: u32 = 0;
 var row_uniform: [max_shadow_lights * 3][4]f32 = undefined;
 
@@ -514,12 +515,14 @@ fn segDistance(p: Vec2, s: Seg) f32 {
     return @sqrt((p.x - q.x) * (p.x - q.x) + (p.y - q.y) * (p.y - q.y));
 }
 
-/// Builds the shadow maps of the lights each of the views shows (one view per output). Call it outside a
-/// pass, once per run of the plan, before the steps. A point light's map does not depend on the view, so
-/// outputs that show it share its row; a directional light has a row for each output. Does nothing when no
-/// light casts a shadow.
+/// Builds the shadow maps of the lights each of the views shows: every output of the game, or every view
+/// of an editor. Call it outside a pass, once per frame, before the steps of any view; `Run.view` is the
+/// index in `views`. The map is uploaded once per frame, so at most `max_views` views share its
+/// `max_shadow_lights` rows. A point light's map depends on the view only through the context preview, so
+/// views that see the same occluders share its row; a directional light has a row for each view. Does
+/// nothing when no light casts a shadow.
 pub fn buildShadows(views: []const View) void {
-    for (views, 0..) |_, o| row_of[o].clearRetainingCapacity();
+    for (&row_of) |*list| list.clearRetainingCapacity();
     rows_used = 0;
     stats = .{};
     ensureGpu();
@@ -527,13 +530,16 @@ pub fn buildShadows(views: []const View) void {
     var row_light: [max_shadow_lights]u32 = undefined;
     var row_view: [max_shadow_lights]u8 = undefined;
     var want: u32 = 0;
+    var context_segments = false;
+    for (gfx.occluder_segments.items) |s| context_segments = context_segments or s.context;
     for (lights, 0..) |l, i| {
-        var shared: i8 = -1;
+        var shared_rows = [2]i8{ -1, -1 };
         for (views, 0..) |vw, o| {
             const casts = l.shadow > 0 and (!l.context or vw.ctx) and (l.kind == .directional or pointVisible(l, vw));
+            const shared = &shared_rows[@intFromBool(context_segments and vw.ctx)];
             var row: i8 = -1;
-            if (casts and l.kind == .point and shared >= 0) {
-                row = shared;
+            if (casts and l.kind == .point and shared.* >= 0) {
+                row = shared.*;
             } else if (casts) {
                 if (want < max_shadow_lights) {
                     row = @intCast(want);
@@ -541,12 +547,11 @@ pub fn buildShadows(views: []const View) void {
                     row_view[want] = @intCast(o);
                 }
                 want += 1;
-                if (l.kind == .point) shared = row;
+                if (l.kind == .point) shared.* = row;
             }
             row_of[o].append(alloc, row) catch return;
         }
     }
-    const v = views[0];
     if (want == 0) return;
     if (!gpu.supported) {
         if (!gpu.warned) std.debug.print("gfx: warning: soft shadows need a 32 bit float render target, the lights draw without shadows\n", .{});
@@ -562,9 +567,7 @@ pub fn buildShadows(views: []const View) void {
         const c = [4]Vec2{ o.pos, v2(e.x, o.pos.y), e, v2(o.pos.x, e.y) };
         for (0..4) |k| all_segs.append(alloc, .{ .a = c[k], .b = c[(k + 1) % 4], .mask = 1 }) catch return;
     }
-    for (gfx.occluder_segments.items) |s| {
-        if (segmentCounts(s, v.ctx)) all_segs.append(alloc, s) catch return;
-    }
+    all_segs.appendSlice(alloc, gfx.occluder_segments.items) catch return;
 
     for (0..rows_used) |r| {
         const l = lights[row_light[r]];
@@ -576,7 +579,7 @@ pub fn buildShadows(views: []const View) void {
         const dir_to = if (l.kind == .directional) l.direction.scale(-1).normalized() else Vec2{};
         const perp = v2(-dir_to.y, dir_to.x);
         for (all_segs.items) |s| {
-            if (s.mask & l.shadow_mask == 0) continue;
+            if (s.mask & l.shadow_mask == 0 or !segmentCounts(s, rv.ctx)) continue;
             if (l.kind == .point) {
                 if (segDistance(l.pos, s) > l.radius) continue;
             } else {
@@ -667,7 +670,8 @@ pub const Run = struct {
     /// The pass target is stored bottom up (OpenGL).
     flipped: bool,
     ctx: bool,
-    output: u8 = 0,
+    /// The index of this view in the `views` of the frame's `buildShadows`.
+    view: u8 = 0,
 };
 
 /// Draws the lights of the frame additively into the pass that is open.
@@ -684,7 +688,7 @@ pub fn run(a: Run) void {
                 const sy = l.pos.y - a.eye.y;
                 if (@abs(sx) - l.radius > a.w * 0.5 / a.zoom or @abs(sy) - l.radius > a.h * 0.5 / a.zoom) continue;
             }
-            const row: i32 = if (i < row_of[a.output].items.len) row_of[a.output].items[i] else -1;
+            const row: i32 = if (i < row_of[a.view].items.len) row_of[a.view].items[i] else -1;
             var f = std.mem.zeroes(shd.FsParams);
             const e = l.intensity;
             f.light = .{ l.pos.x, l.pos.y, l.radius, if (l.kind == .point) 0 else 1 };
