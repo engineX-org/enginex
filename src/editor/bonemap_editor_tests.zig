@@ -14,6 +14,7 @@ const render3d_render = @import("../render3d/render.zig");
 const render3d_assets = @import("../render3d/assets.zig");
 const render3d_anim = @import("../render3d/anim.zig");
 const render3d_attach = @import("../render3d/attach.zig");
+const render3d_ik = @import("../render3d/ik.zig");
 const clip_library = @import("../render3d/clip_library.zig");
 const model_mod = @import("../render3d/model.zig");
 const ig = @import("ig.zig");
@@ -66,6 +67,8 @@ const human_scene =
     \\}
     \\
 ;
+
+var fixture_scene: []const u8 = human_scene;
 
 const Game = struct {
     world: *ecs.World,
@@ -176,7 +179,7 @@ const Fx = struct {
         errdefer alloc.destroy(r.game);
         r.game.disk = .{ .root = test_dir };
         r.game.prefabs = scene.Prefabs.init(alloc, reg(), r.game.disk.source());
-        try r.game.create(human_scene);
+        try r.game.create(fixture_scene);
         r.doc = Doc.init(alloc, host_mod.Host.from(Game, r.game), .{ .scene_path = "scenes/t.scene", .source_dir = test_dir });
         ig.dpi_override = 1;
         r.ctx = c.igCreateContext(null).?;
@@ -776,4 +779,285 @@ test "bonemap editor: the map of a clip library is edited the same way, makes it
     const again = try Fx.reopen(1);
     defer again.close();
     try expect(turned(try again.clip(walk), again.model(), again.jointNamed("head"), walk_time) < 1e-6);
+}
+
+const face_graph_path = "graphs/face.animgraph";
+const squid_graph_path = "graphs/squid.animgraph";
+const rider_path = "prefabs/rider.scene";
+const level_path = "scenes/level.scene";
+const open_path = "scenes/t.scene";
+const broken_path = "scenes/broken.scene";
+const broken_scene = ".{ .version = 1, .entities = .{ .{ .id = 1, .components = .{ .Nope = .{ .joint = \"chin\" } } } } }\n";
+const broken_note = "skipped scenes/broken.scene (1:63: error: unknown component .Nope";
+
+const face_graph =
+    \\.{
+    \\    .version = 1,
+    \\    .masks = .{
+    \\        .{ .name = "face", .joints = .{ "chin", "head" } },
+    \\    },
+    \\    .output = 0,
+    \\}
+    \\
+;
+
+const squid_graph =
+    \\.{
+    \\    .version = 1,
+    \\    .masks = .{
+    \\        .{ .name = "arms", .joints = .{ "chin", "tentacle" } },
+    \\    },
+    \\}
+    \\
+;
+
+const chin_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "human", .components = .{
+    \\            .Transform3D = .{ .pos = .{ 1, 0.5, -2 } },
+    \\            .Mesh3D = .{ .mesh = "human.glb" },
+    \\            .Animator3D = .{ .clip = "Walk_Loop", .libraries = .{"character_clips.glb"} },
+    \\            .IkRig = .{ .constraints = .{ .{ .kind = .look_at, .joints = .{ "head", "chin" }, .target_pos = .{ 0, 1, 5 } } } },
+    \\        } },
+    \\        .{ .id = 2, .name = "other", .components = .{ .Transform3D = .{}, .Mesh3D = .{ .mesh = "builtin:cube" }, .IkRig = .{ .hips = "chin" } } },
+    \\        .{ .id = 3, .name = "hat", .components = .{ .Transform3D = .{}, .JointAttachment = .{ .target = 1, .joint = "chin" } } },
+    \\        .{ .id = 4, .name = "sticker", .components = .{ .Transform3D = .{}, .JointAttachment = .{ .target = 2, .joint = "chin" } } },
+    \\    },
+    \\}
+    \\
+;
+
+const rider_prefab =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .local = 1, .components = .{ .Transform3D = .{}, .Mesh3D = .{ .mesh = "human.glb" }, .IkRig = .{ .hips = "chin" } } },
+    \\        .{ .local = 2, .components = .{ .Transform3D = .{}, .JointAttachment = .{ .target = 1, .joint = "chin" } } },
+    \\    },
+    \\}
+    \\
+;
+
+const level_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        // a line the editor would not write
+    \\        .{ .id = 10, .prefab = "prefabs/rider.scene", .children = .{
+    \\            .{ .local = 2,   .id = 11, .components = .{ .JointAttachment = .{ .joint = "chin" } } },
+    \\        } },
+    \\        .{ .id = 20, .components = .{ .Transform3D = .{}, .Mesh3D = .{ .mesh = "builtin:cube" }, .IkRig = .{ .hips = "chin" } } },
+    \\    },
+    \\}
+    \\
+;
+
+fn writeSource(path: []const u8, bytes: []const u8) !void {
+    var buf: [512]u8 = undefined;
+    const full = try fullPath(&buf, test_dir, path);
+    fileio.makeParentDirs(full);
+    if (!fileio.writeFile(full, bytes)) return error.TestUnexpectedResult;
+}
+
+fn wipeSource(path: []const u8) void {
+    var buf: [512]u8 = undefined;
+    const full = fullPath(&buf, test_dir, path) catch return;
+    _ = std.c.unlink(full.ptr);
+}
+
+fn expectFile(dir: []const u8, path: []const u8, want: []const u8) !void {
+    const got = try readFrom(dir, path);
+    defer fileio.alloc.free(got);
+    try expectEqualStrings(want, got);
+}
+
+fn expectReplaced(path: []const u8, original: []const u8, old: []const u8, new: []const u8, times: usize) !void {
+    try expectEqual(times, std.mem.count(u8, original, old));
+    const want = try std.mem.replaceOwned(u8, alloc, original, old, new);
+    defer alloc.free(want);
+    try expectFile(test_dir, path, want);
+}
+
+fn clickIssue(r: *Fx, kind: bonemap_editor.ProblemKind, which: Role) !void {
+    const at = problem(kind, which) orelse return error.TestUnexpectedResult;
+    var buf: [32]u8 = undefined;
+    try r.click(try std.fmt.bufPrint(&buf, "issue:{d}", .{at}));
+}
+
+const Resolved = struct { hat: render3d_attach.State, sticker: render3d_attach.State, look: bool };
+
+fn resolved(r: *Fx) Resolved {
+    const w = r.doc.world();
+    w.update(dt);
+    w.update(dt);
+    return .{
+        .hat = w.get(render3d_attach.JointAttachment, r.doc.entity(3).?).?.rt.state,
+        .sticker = w.get(render3d_attach.JointAttachment, r.doc.entity(4).?).?.rt.state,
+        .look = w.get(render3d_ik.IkRig, r.doc.entity(1).?).?.rt.slots[0].ok,
+    };
+}
+
+test "bonemap editor: a joint the rig no longer has is renamed or dropped in the map, the masks, the attachments and the IK that name it, and undo puts every file back" {
+    const good = try readFrom(example_dir, map_path);
+    defer fileio.alloc.free(good);
+    const stale = try std.mem.replaceOwned(u8, alloc, good, "\"jaw\"", "\"chin\"");
+    defer alloc.free(stale);
+    try expect(!std.mem.eql(u8, stale, good));
+    try writeSource(face_graph_path, face_graph);
+    try writeSource(squid_graph_path, squid_graph);
+    try writeSource(rider_path, rider_prefab);
+    try writeSource(level_path, level_scene);
+    try writeSource(broken_path, broken_scene);
+    defer for ([_][]const u8{ face_graph_path, squid_graph_path, rider_path, level_path, open_path, broken_path }) |p| wipeSource(p);
+
+    fixture_scene = chin_scene;
+    defer fixture_scene = human_scene;
+    const r = try Fx.open(null);
+    defer r.close();
+    try writeDisk(map_path, stale);
+    const open_text = try r.doc.sceneBytes();
+    defer alloc.free(open_text);
+    try expectEqual(@as(usize, 4), std.mem.count(u8, open_text, "\"chin\""));
+    try writeSource(open_path, open_text);
+    r.doc.select(1);
+    r.settle();
+    var now = resolved(r);
+    try expectEqual(render3d_attach.State.unknown_joint, now.hat);
+    try expect(!now.look);
+
+    try clickIssue(r, .unknown_joint, .jaw);
+    const steps = r.doc.undo_stack.items.len;
+    try r.typeIn("filter", "jaw");
+    try r.pick("fix_rename", "jaw");
+    try expectEqual(steps + 1, r.doc.undo_stack.items.len);
+    try expect(std.mem.startsWith(u8, r.doc.fileReport(), "Rename joint: wrote human.bonemap, graphs/face.animgraph, prefabs/rider.scene, scenes/level.scene, scenes/t.scene, " ++ broken_note));
+    try expectFile(test_dir, broken_path, broken_scene);
+    try expectFile(assets_dir, map_path, good);
+    try expectReplaced(face_graph_path, face_graph, "\"chin\"", "\"jaw\"", 1);
+    try expectFile(test_dir, squid_graph_path, squid_graph);
+    try expectReplaced(rider_path, rider_prefab, "\"chin\"", "\"jaw\"", 2);
+    try expectReplaced(level_path, level_scene, ".JointAttachment = .{ .joint = \"chin\" }", ".JointAttachment = .{ .joint = \"jaw\" }", 1);
+    {
+        const on_disk = try readFrom(test_dir, open_path);
+        defer fileio.alloc.free(on_disk);
+        try expectEqual(@as(usize, 2), std.mem.count(u8, on_disk, "\"chin\""));
+        try expectEqual(@as(usize, 2), std.mem.count(u8, on_disk, "\"jaw\""));
+        try expect(std.mem.indexOf(u8, on_disk, ".IkRig = .{ .hips = \"chin\" }") != null);
+        try expect(std.mem.indexOf(u8, on_disk, ".target = 2, .joint = \"chin\"") != null);
+        const in_tab = try r.doc.sceneBytes();
+        defer alloc.free(in_tab);
+        try expectEqualStrings(on_disk, in_tab);
+    }
+    try expect(!r.doc.dirty);
+
+    try r.doc.reloadFiles();
+    r.settle();
+    try expect(problem(.unknown_joint, .jaw) == null);
+    try expectEqualStrings("jaw", bonemap_editor.jointOf(.jaw).?);
+    try expect(!(try r.edit()).dirty());
+    now = resolved(r);
+    try expectEqual(render3d_attach.State.ok, now.hat);
+    try expect(now.sticker != .ok);
+    try expect(now.look);
+
+    try r.doc.undo();
+    r.settle();
+    try expectEqualStrings("Undo Rename joint: restored human.bonemap, graphs/face.animgraph, prefabs/rider.scene, scenes/level.scene, scenes/t.scene", r.doc.fileReport());
+    try expectFile(assets_dir, map_path, stale);
+    try expectFile(test_dir, face_graph_path, face_graph);
+    try expectFile(test_dir, rider_path, rider_prefab);
+    try expectFile(test_dir, level_path, level_scene);
+    try expectFile(test_dir, open_path, open_text);
+    try expect(!r.doc.dirty);
+    try expect(problem(.unknown_joint, .jaw) != null);
+    now = resolved(r);
+    try expectEqual(render3d_attach.State.unknown_joint, now.hat);
+
+    try clickIssue(r, .unknown_joint, .jaw);
+    try r.click("fix_drop");
+    try expect(bonemap_editor.rect("fix_drop_yes") != null);
+    {
+        const asked = bonemap_editor.ui.drop_asked.?;
+        try expect(std.mem.startsWith(u8, asked.skipped[0..asked.skipped_len], broken_note[8..]));
+    }
+    try r.click("fix_drop_no");
+    try expect(bonemap_editor.rect("fix_drop_yes") == null);
+    try expectFile(assets_dir, map_path, stale);
+    try expectFile(test_dir, open_path, open_text);
+    try r.click("fix_drop");
+    try r.click("fix_drop_yes");
+    try expect(std.mem.startsWith(u8, r.doc.fileReport(), "Drop joint: wrote human.bonemap, graphs/face.animgraph, prefabs/rider.scene, scenes/level.scene, scenes/t.scene, " ++ broken_note));
+    try expectFile(test_dir, broken_path, broken_scene);
+    {
+        const map_now = try readDisk(map_path);
+        defer fileio.alloc.free(map_now);
+        try expect(std.mem.indexOf(u8, map_now, "chin") == null);
+        const graph_now = try readFrom(test_dir, face_graph_path);
+        defer fileio.alloc.free(graph_now);
+        try expect(std.mem.indexOf(u8, graph_now, "chin") == null);
+        try expect(std.mem.indexOf(u8, graph_now, "\"head\"") != null);
+        const on_disk = try readFrom(test_dir, open_path);
+        defer fileio.alloc.free(on_disk);
+        try expectEqual(@as(usize, 2), std.mem.count(u8, on_disk, "\"chin\""));
+        try expect(std.mem.indexOf(u8, on_disk, ".joints = .{ \"head\" }") != null);
+        try expect(std.mem.indexOf(u8, on_disk, ".target = 1, .joint = \"\"") != null or std.mem.indexOf(u8, on_disk, ".JointAttachment = .{ .target = 1 }") != null);
+    }
+    try expectReplaced(rider_path, rider_prefab, "\"chin\"", "\"\"", 2);
+    try expectReplaced(level_path, level_scene, ".JointAttachment = .{ .joint = \"chin\" }", ".JointAttachment = .{ .joint = \"\" }", 1);
+    try expectFile(test_dir, squid_graph_path, squid_graph);
+    try expect(problem(.unknown_joint, .jaw) == null);
+    try r.doc.reloadFiles();
+    r.settle();
+
+    try r.doc.undo();
+    r.settle();
+    try expectFile(assets_dir, map_path, stale);
+    try expectFile(test_dir, face_graph_path, face_graph);
+    try expectFile(test_dir, rider_path, rider_prefab);
+    try expectFile(test_dir, level_path, level_scene);
+    try expectFile(test_dir, open_path, open_text);
+    try expectFile(test_dir, broken_path, broken_scene);
+    try expect(problem(.unknown_joint, .jaw) != null);
+}
+
+test "bonemap editor: a map file a rename made is gone after undo and the map shows as not on disk, and redo makes it again" {
+    try writeSource(face_graph_path, face_graph);
+    defer wipeSource(face_graph_path);
+    const r = try Fx.open(1);
+    defer r.close();
+    wipe(map_path);
+    defer copyExample(map_path, true) catch {};
+    try r.doc.revertData(map_path);
+    r.settle();
+    const e = try r.edit();
+    try expect(!r.doc.bonemaps.onDisk(map_path));
+    try e.setJoint(.jaw, "chin");
+    r.settle();
+    try expect(e.dirty());
+
+    try clickIssue(r, .unknown_joint, .jaw);
+    try r.typeIn("filter", "jaw");
+    try r.pick("fix_rename", "jaw");
+    try expectEqualStrings("Rename joint: wrote human.bonemap, graphs/face.animgraph", r.doc.fileReport());
+    try expect(r.doc.bonemaps.onDisk(map_path));
+    try expect(!e.dirty());
+    const made = try readDisk(map_path);
+    defer fileio.alloc.free(made);
+    try expect(std.mem.indexOf(u8, made, ".{ .role = .jaw, .joint = \"jaw\" }") != null);
+
+    try r.doc.undo();
+    r.settle();
+    var buf: [512]u8 = undefined;
+    try expect(fileio.readFile(try fullPath(&buf, assets_dir, map_path)) == null);
+    try expect(!r.doc.bonemaps.onDisk(map_path));
+    try expect(e.dirty());
+    try expectFile(test_dir, face_graph_path, face_graph);
+
+    try r.doc.redo();
+    r.settle();
+    try expectFile(assets_dir, map_path, made);
+    try expect(r.doc.bonemaps.onDisk(map_path));
+    try expect(!e.dirty());
 }

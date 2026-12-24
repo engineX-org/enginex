@@ -5,6 +5,12 @@
 //! model in the form `humanoid.write` gives it, bakes the clips retargeted with it again and builds the
 //! edited scene again. A running game always runs the saved file, never unsaved edits.
 //!
+//! A joint the rig no longer has. When an entry names a joint that is gone, as after a model came back
+//! with the joint renamed, the Issues column offers to rename it to a joint of the rig or to drop it.
+//! Both also change the masks of the graph files and the scene and prefab files (`JointAttachment`,
+//! `IkRig`) that name it, write the map and those files at once, and are one undo step. A drop asks
+//! first when such a file names the joint. The line beside Save names the files written.
+//!
 //! Preview. A clip of a library is retargeted to the model with the maps as edited and shown on the
 //! model at the time of the slider. Nothing an `Animator3D` plays is touched: the pose goes back when the
 //! preview ends, the panel closes or another entity is selected.
@@ -20,6 +26,7 @@ const fileio = @import("../fileio.zig");
 const scene = @import("../scene/scene.zig");
 const transform = @import("../transform.zig");
 const hum = @import("../anim/humanoid.zig");
+const graph = @import("../anim/graph.zig");
 const rt = @import("../anim/retarget.zig");
 const pose_mod = @import("../anim/pose.zig");
 const glue = @import("../render3d/retarget.zig");
@@ -109,6 +116,15 @@ const Cache = struct {
     preview: ?clip_library.Preview = null,
 };
 
+const DropAsked = struct {
+    joint: [48]u8 = undefined,
+    joint_len: usize = 0,
+    files: [400]u8 = undefined,
+    files_len: usize = 0,
+    skipped: [400]u8 = undefined,
+    skipped_len: usize = 0,
+};
+
 const Backup = struct { entity: ecs.Entity, reloads: u32, rows: []Rows };
 
 const Ui = struct {
@@ -132,6 +148,7 @@ const Ui = struct {
     load_failed: bool = false,
     save_asked: bool = false,
     revert_asked: bool = false,
+    drop_asked: ?DropAsked = null,
     status: [200]u8 = undefined,
     status_len: usize = 0,
     problems: [hum.max_issues + Role.count]Problem = undefined,
@@ -230,7 +247,7 @@ fn act(r: anytype) void {
         const why: []const u8 = if (std.mem.eql(u8, name, "NotInEditMode"))
             "stop the game first"
         else if (std.mem.eql(u8, name, "NotAllowed"))
-            "not possible here (a hips scale must be above 0)"
+            "not possible here (a hips scale must be above 0, and a rename goes from a joint the rig lacks to one it has)"
         else
             name;
         setStatus("{s}", .{why});
@@ -290,6 +307,7 @@ fn follow(sub: *const Subject) void {
     ui.scroll_joint = true;
     ui.filter = @splat(0);
     ui.load_failed = false;
+    ui.drop_asked = null;
     ui.status_len = 0;
     ui.time = 0;
     ui.playing = false;
@@ -442,8 +460,10 @@ pub fn body(doc: *Doc) void {
     if (c.igBeginChild("##joints", ig.v2(@max((avail.x - 16) * 0.3, 200), top), c.ImGuiChildFlags_Borders, 0)) joints(e, file, v);
     c.igEndChild();
     c.igSameLine();
-    if (c.igBeginChild("##issues", ig.v2(0, top), c.ImGuiChildFlags_Borders, 0)) issues();
+    const reloads = doc.reloads;
+    if (c.igBeginChild("##issues", ig.v2(0, top), c.ImGuiChildFlags_Borders, 0)) issues(doc, e, v, &sub);
     c.igEndChild();
+    if (doc.reloads != reloads) return;
     previewBar(doc, &sub);
 }
 
@@ -468,6 +488,10 @@ fn fileBar(doc: *Doc, sub: *const Subject) void {
     if (ui.status_len > 0) {
         c.igSameLine();
         ig.textColoredf(red, "{s}", .{ui.status[0..ui.status_len]});
+    }
+    if (doc.fileReport().len > 0) {
+        c.igSameLine();
+        ig.textColoredf(dim, "{s}", .{doc.fileReport()});
     }
 }
 
@@ -557,9 +581,10 @@ fn joints(e: Edit, file: *const hum.File, v: *const View) void {
     c.igEndChild();
 }
 
-fn issues() void {
+fn issues(doc: *Doc, e: Edit, v: *const View, sub: *const Subject) void {
     c.igSeparatorText("Issues");
     if (ui.problem_n == 0) return ig.textColoredf(dim, "None.", .{});
+    defer fixGone(doc, e, v, sub);
     for (problems(), 0..) |p, i| {
         var lb: [200]u8 = undefined;
         const name = p.joint[0..p.len];
@@ -574,6 +599,59 @@ fn issues() void {
         if (c.igSelectableEx(label.ptr, ui.role == p.role, 0, ig.v2(0, 0))) selectRole(p.role);
         c.igPopStyleColor();
         ui.w.mark("issue:{d}", .{i});
+    }
+}
+
+fn fixGone(doc: *Doc, e: Edit, v: *const View, sub: *const Subject) void {
+    const role = ui.role orelse return;
+    var old_buf: [48]u8 = undefined;
+    var old: []const u8 = "";
+    for (problems()) |p| if (p.kind == .unknown_joint and p.role == role) {
+        old = old_buf[0..p.len];
+        @memcpy(old_buf[0..p.len], p.joint[0..p.len]);
+    };
+    if (old.len == 0) return;
+    const graphs: ?bonemap_edit.Users = if (!sub.onModel()) null else .{ .model = sub.md.path, .graph = if (doc.world().get(graph.AnimGraph, sub.entity)) |g| g.asset else "" };
+    if (ui.drop_asked) |asked| {
+        if (!std.mem.eql(u8, asked.joint[0..asked.joint_len], old)) ui.drop_asked = null;
+    }
+    c.igSeparatorText("A joint the rig no longer has");
+    ig.textf("'{s}'", .{old});
+    if (ui.drop_asked) |asked| {
+        if (asked.files_len > 0) ig.textColoredf(accent, "Masks, attachments or IK name it too, in:", .{});
+        if (asked.files_len > 0) ig.textColoredf(accent, "{s}", .{asked.files[0..asked.files_len]});
+        if (asked.skipped_len > 0) ig.textColoredf(red, "Not read, left as they are: {s}", .{asked.skipped[0..asked.skipped_len]});
+        if (ui.w.button("fix_drop_yes", .{}, "Drop it from the map and those files")) {
+            act(e.dropJoint(old, v.names, graphs));
+            ui.drop_asked = null;
+            return;
+        }
+        c.igSameLine();
+        if (ui.w.button("fix_drop_no", .{}, "Cancel")) ui.drop_asked = null;
+        return;
+    }
+    var options: [pose_mod.max_joints][]const u8 = undefined;
+    var option_n: usize = 0;
+    const needle = std.mem.sliceTo(&ui.filter, 0);
+    for (v.names) |name| {
+        if (option_n == options.len or ig.indexOfIgnoreCase(name, needle) == null) continue;
+        options[option_n] = name;
+        option_n += 1;
+    }
+    if (ui.w.combo("fix_rename", .{}, "rename it to", "", options[0..option_n], 180)) |picked| {
+        act(e.renameJoint(old, options[picked], v.names, graphs));
+        return;
+    }
+    if (needle.len > 0) ig.textColoredf(dim, "the list shows the joints the filter finds", .{});
+    if (ui.w.button("fix_drop", .{}, "Drop it")) {
+        var asked: DropAsked = .{ .joint_len = old.len };
+        @memcpy(asked.joint[0..old.len], old);
+        var skipped: []u8 = &asked.skipped;
+        asked.files_len = if (e.jointUsers(old, v.names, graphs, &asked.files, &skipped)) |files| files.len else |_| 0;
+        asked.skipped_len = skipped.len;
+        if (asked.files_len > 0 or asked.skipped_len > 0) {
+            ui.drop_asked = asked;
+        } else act(e.dropJoint(old, v.names, graphs));
     }
 }
 

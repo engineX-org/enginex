@@ -12,6 +12,8 @@
 const std = @import("std");
 const hum = @import("../anim/humanoid.zig");
 const doc_mod = @import("doc.zig");
+const joint_refs = @import("joint_refs.zig");
+const joint_scenes = @import("joint_scenes.zig");
 
 const Allocator = std.mem.Allocator;
 const Doc = doc_mod.Doc;
@@ -23,6 +25,16 @@ pub const Error = doc_mod.Error || error{
     NoBoneMaps,
     /// A joint name is empty, or a number is not one a hips scale can be.
     NotAllowed,
+};
+
+/// What else names the joints of a model, for `Edit.renameJoint` and `Edit.dropJoint`.
+pub const Users = struct {
+    /// The model, as a `Mesh3D.mesh` names it. Scene and prefab files name its joints in the fields
+    /// `joint_scenes` lists (`JointAttachment`, `IkRig`).
+    model: []const u8,
+    /// The graph of the entity, which names the model's joints in its masks, or "". Every graph of
+    /// the folder whose masks name no other joint the rig lacks counts too.
+    graph: []const u8 = "",
 };
 
 fn entryOf(map: []const Entry, role: Role) ?usize {
@@ -138,6 +150,72 @@ pub const Edit = struct {
         }
         tx.file.map = try put(tx.a, map.items, role, joint);
         try tx.commit("Map bone");
+    }
+
+    fn commitWith(tx: *Tx, label: []const u8, names: []const []const u8, users: ?Users, change: joint_refs.Change) Error!void {
+        var batch = joint_refs.Batch.init(tx.doc, false);
+        defer batch.deinit();
+        try batch.add(.{ .set = tx.set, .path = tx.path, .before = tx.before });
+        if (users) |u| {
+            try batch.masks(names, &.{u.graph}, change);
+            try joint_scenes.scenes(&batch, u.model, change);
+        }
+        if (batch.edits.items.len == 1 and batch.tabs.items.len == 0) {
+            try tx.commit(label);
+            return tx.doc.reportSkipped(label, batch.skipped.items);
+        }
+        try batch.commit(label);
+        tx.doc.freeBytes(tx.before);
+    }
+
+    /// Repairs a name the rig no longer has, after a model came back with a joint renamed: every
+    /// entry that names `old` names `new`, and an entry of another role that names `new` goes.
+    /// `names` are the joints of the rig; `old` must not be one of them and `new` must be.
+    ///
+    /// `users` also renames the joint in the masks of the graph files and in the scene and prefab
+    /// files that name it for the model, open tabs included. Null leaves them alone, as for the map of
+    /// a clip library. When one of them changes, it and the map are written at once as one undo step
+    /// (`Doc.commitFiles`).
+    pub fn renameJoint(e: Edit, old: []const u8, new: []const u8, names: []const []const u8, users: ?Users) Error!void {
+        if (old.len == 0 or joint_refs.has(names, old) or !joint_refs.has(names, new)) return error.NotAllowed;
+        var tx = try e.begin();
+        errdefer tx.abort();
+        var map: std.ArrayList(Entry) = .empty;
+        for (tx.file.map) |en| {
+            if (std.mem.eql(u8, en.joint, new)) continue;
+            var out = en;
+            if (std.mem.eql(u8, en.joint, old)) out.joint = try tx.a.dupe(u8, new);
+            try map.append(tx.a, out);
+        }
+        tx.file.map = map.items;
+        try commitWith(&tx, "Rename joint", names, users, .{ .rename = .{ .old = old, .new = new } });
+    }
+
+    /// Takes a name the rig no longer has out of the map and, with `users` as for `renameJoint`,
+    /// out of the masks and the scene and prefab files that name it. A field that holds one joint is
+    /// left empty.
+    pub fn dropJoint(e: Edit, old: []const u8, names: []const []const u8, users: ?Users) Error!void {
+        if (old.len == 0 or joint_refs.has(names, old)) return error.NotAllowed;
+        var tx = try e.begin();
+        errdefer tx.abort();
+        tx.file.map = try without(tx.a, tx.file.map, null, old);
+        try commitWith(&tx, "Drop joint", names, users, .{ .drop = &.{old} });
+    }
+
+    /// The graph, scene and prefab files `dropJoint` would change beside the map: their paths
+    /// separated by ", ". `skipped` gets the files that do not load, each with its reason: a drop
+    /// leaves them as they are.
+    pub fn jointUsers(e: Edit, old: []const u8, names: []const []const u8, users: ?Users, buf: []u8, skipped: *[]u8) Error![]const u8 {
+        const u = users orelse {
+            skipped.* = skipped.*[0..0];
+            return "";
+        };
+        var batch = joint_refs.Batch.init(e.doc, true);
+        defer batch.deinit();
+        try batch.masks(names, &.{u.graph}, .{ .drop = &.{old} });
+        try joint_scenes.scenes(&batch, u.model, .{ .drop = &.{old} });
+        skipped.* = skipped.*[0..batch.listSkipped(skipped.*).len];
+        return batch.list(buf);
     }
 
     /// Leaves `role` without a joint. `names` are the joints of the rig: when the guess would fill

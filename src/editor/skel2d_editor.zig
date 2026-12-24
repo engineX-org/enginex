@@ -4,6 +4,11 @@
 //! `skel2d.writeRig` gives it, and the edited scene is built again so it shows the saved rig. A running
 //! game always runs the saved file, never unsaved edits.
 //!
+//! Clips and masks. Renaming a bone renames it in the clip and graph files of the rig, and writes the
+//! rig and those files at once. Deleting a bone that such a file names asks first: drop its tracks and
+//! mask entries from the files, or leave the files, which then show as problems. The line beside Save
+//! names the files written, and the files an undo put back.
+//!
 //! Preview. A clip of the entity's `.clips2d` file is sampled on the edited rig at the time of the
 //! slider, and the overlay shows the bones and the mesh in that pose. The tools work on the rest pose,
 //! so they wait while a clip is shown.
@@ -78,6 +83,15 @@ const NewPart = struct {
     rows: i32 = 2,
 };
 
+const DeleteAsked = struct {
+    bone: usize,
+    children: skel2d_edit.Children,
+    files: [400]u8 = undefined,
+    files_len: usize = 0,
+    skipped: [400]u8 = undefined,
+    skipped_len: usize = 0,
+};
+
 const Cache = struct {
     arena: ?std.heap.ArenaAllocator = null,
     key: u64 = 0,
@@ -109,6 +123,7 @@ const Ui = struct {
     load_failed: bool = false,
     save_asked: bool = false,
     revert_asked: bool = false,
+    delete_asked: ?DeleteAsked = null,
     status: [200]u8 = undefined,
     status_len: usize = 0,
     cache: Cache = .{},
@@ -219,6 +234,7 @@ fn follow(sub: Subject) void {
     ui.drag = null;
     ui.stroke = null;
     ui.load_failed = false;
+    ui.delete_asked = null;
     ui.status_len = 0;
 }
 
@@ -406,6 +422,23 @@ fn fileBar(doc: *Doc) void {
         c.igSameLine();
         ig.textColoredf(red, "{s}", .{ui.status[0..ui.status_len]});
     }
+    if (doc.fileReport().len > 0) {
+        c.igSameLine();
+        ig.textColoredf(dim, "{s}", .{doc.fileReport()});
+    }
+}
+
+fn askDelete(e: Edit, bone: usize, children: skel2d_edit.Children) void {
+    var asked: DeleteAsked = .{ .bone = bone, .children = children };
+    var skipped: []u8 = &asked.skipped;
+    asked.files_len = if (e.boneUsers(bone, children, &asked.files, &skipped)) |files| files.len else |_| 0;
+    asked.skipped_len = if (asked.files_len > 0) skipped.len else 0;
+    if (asked.files_len > 0) {
+        ui.delete_asked = asked;
+        return;
+    }
+    act(e.deleteBone(bone, children, .keep));
+    ui.bone = null;
 }
 
 fn bones(e: Edit, rig: *const Rig) void {
@@ -422,18 +455,28 @@ fn bones(e: Edit, rig: *const Rig) void {
         } else |err| act(@as(skel2d_edit.Error!void, err));
         return;
     }
-    if (ui.bone) |b| {
+    if (ui.delete_asked) |asked| {
+        if (ui.bone != asked.bone or asked.bone >= rig.bones.len) ui.delete_asked = null;
+    }
+    if (ui.delete_asked) |asked| {
+        ig.textColoredf(accent, "Clip tracks or masks name what goes with '{s}', in:", .{rig.bones[asked.bone].name});
+        ig.textColoredf(accent, "{s}", .{asked.files[0..asked.files_len]});
+        if (asked.skipped_len > 0) ig.textColoredf(red, "Not read, left as they are: {s}", .{asked.skipped[0..asked.skipped_len]});
+        var done: ?skel2d_edit.Users = null;
+        if (button("delete_drop", .{}, "Delete, and drop them from those files")) done = .drop;
+        if (button("delete_stale", .{}, "Delete, leave the files")) done = .keep;
         c.igSameLine();
-        if (button("delete_keep", .{}, "Delete, keep children")) {
-            act(e.deleteBone(b, .reparent));
+        if (button("delete_cancel", .{}, "Cancel")) ui.delete_asked = null;
+        if (done) |named| {
+            act(e.deleteBone(asked.bone, asked.children, named));
+            ui.delete_asked = null;
             ui.bone = null;
             return;
         }
-        if (button("delete_all", .{}, "Delete with children")) {
-            act(e.deleteBone(b, .delete));
-            ui.bone = null;
-            return;
-        }
+    } else if (ui.bone) |b| {
+        c.igSameLine();
+        if (button("delete_keep", .{}, "Delete, keep children")) return askDelete(e, b, .reparent);
+        if (button("delete_all", .{}, "Delete with children")) return askDelete(e, b, .delete);
     }
     const list_h = @max(c.igGetContentRegionAvail().y - 190, 60);
     if (c.igBeginChild("##bone_list", ig.v2(0, list_h), 0, 0)) {

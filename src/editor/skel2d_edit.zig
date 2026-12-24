@@ -10,11 +10,21 @@
 //!
 //! Bones, parts and vertices are named by their index in the file. Points are in the local space of
 //! the entity, in the rest pose. The weights of a vertex an edit touches are written normalised.
+//!
+//! Clip tracks and graph masks name bones. `renameBone` renames the bone in the `.clips2d` and
+//! `.animgraph` files of the rig too, and `deleteBone` with `.drop` takes its tracks and mask entries
+//! out. When such a file changes, the rig and those files are written at once as one undo step
+//! (`Doc.commitFiles`), so the files on disk never disagree; `Doc.fileReport` names them. The files of
+//! a rig are the clips and the graph of each entity of the edited scene that uses it, and the files
+//! of the folder that name no bone the rig lacks.
 const std = @import("std");
 const m = @import("../math.zig");
+const scene = @import("../scene/scene.zig");
 const skel2d = @import("../skel2d.zig");
+const graph = @import("../anim/graph.zig");
 const fileio = @import("../fileio.zig");
 const doc_mod = @import("doc.zig");
+const joint_refs = @import("joint_refs.zig");
 
 const Allocator = std.mem.Allocator;
 const Doc = doc_mod.Doc;
@@ -52,6 +62,10 @@ pub const Brush = struct {
 };
 
 pub const Children = enum { reparent, delete };
+
+/// What a delete does with the clip tracks and mask entries that name a deleted bone. With `.keep`
+/// they stay and show as problems of the rig.
+pub const Users = enum { keep, drop };
 
 pub const Pose = struct {
     pos: Vec2 = .{},
@@ -290,6 +304,19 @@ const Tx = struct {
         tx.doc.freeBytes(tx.before);
     }
 
+    fn commitWith(tx: *Tx, label: []const u8, change: joint_refs.Change) Error!void {
+        var batch = joint_refs.Batch.init(tx.doc, false);
+        defer batch.deinit();
+        try batch.add(.{ .set = tx.set, .path = tx.path, .before = tx.before });
+        try users(&batch, tx.path, &tx.saved, change);
+        if (batch.edits.items.len == 1) {
+            try tx.commit(label);
+            return tx.doc.reportSkipped(label, batch.skipped.items);
+        }
+        try batch.commit(label);
+        tx.doc.freeBytes(tx.before);
+    }
+
     fn bones(tx: *Tx) Error![]Bone {
         if (!tx.own_bones) {
             tx.rig.bones = tx.a.dupe(Bone, tx.rig.bones) catch return error.OutOfMemory;
@@ -387,6 +414,81 @@ const Tx = struct {
     }
 };
 
+fn lastKey(tracks: []const skel2d.Track) f32 {
+    var last: f32 = 0;
+    for (tracks) |tr| {
+        if (tr.rotate.len > 0) last = @max(last, tr.rotate[tr.rotate.len - 1].t);
+        if (tr.translate.len > 0) last = @max(last, tr.translate[tr.translate.len - 1].t);
+        if (tr.scale.len > 0) last = @max(last, tr.scale[tr.scale.len - 1].t);
+    }
+    return last;
+}
+
+fn users(batch: *joint_refs.Batch, rig_path: []const u8, rig: *const Rig, change: joint_refs.Change) Error!void {
+    const doc = batch.doc;
+    const a = batch.scratch();
+    const known = try a.alloc([]const u8, rig.bones.len);
+    for (rig.bones, known) |b, *k| k.* = b.name;
+
+    var clip_files: std.ArrayList([]const u8) = .empty;
+    var graph_files: std.ArrayList([]const u8) = .empty;
+    const w = doc.world();
+    var it = w.query(.{ *skel2d.Skeleton2D, ?*graph.AnimGraph }).chunks();
+    while (it.next()) |ch| {
+        const graphs = ch.slice(graph.AnimGraph);
+        for (ch.slice(skel2d.Skeleton2D), 0..) |s, i| {
+            if (!std.mem.eql(u8, s.rig, rig_path)) continue;
+            try clip_files.append(a, try a.dupe(u8, s.clips));
+            if (i < graphs.len) try graph_files.append(a, try a.dupe(u8, graphs[i].asset));
+        }
+    }
+
+    if (w.resource(skel2d.Assets)) |assets| if (doc.dataSetFor(".clips2d")) |set| {
+        const root = doc.dataRoot(doc.dataSets()[set]);
+        const disk: scene.DiskSource = .{ .root = root };
+        const layers: scene.LayeredSource = .{ .first = disk.source(), .second = assets.clip_store.source };
+        var store = scene.Store(skel2d.ClipSet).init(doc.gpa, layers.source());
+        defer store.deinit();
+        for (try batch.candidates(root, ".clips2d", clip_files.items)) |path| {
+            var diag: scene.Diag = .{};
+            const cs = store.get(path, &diag) catch {
+                try batch.skip(path, diag.message());
+                continue;
+            };
+            var hit = false;
+            var fits = true;
+            for (cs.clips) |cl| for (cl.tracks) |tr| {
+                if (change.hits(tr.bone)) hit = true else if (!joint_refs.has(known, tr.bone)) fits = false;
+            };
+            if (!hit or !(fits or joint_refs.has(clip_files.items, path))) continue;
+            if (batch.dry) {
+                try batch.add(.{ .set = set, .path = path });
+                continue;
+            }
+            const clips = try a.dupe(skel2d.ClipDef, cs.clips);
+            for (clips) |*cl| {
+                var tracks: std.ArrayList(skel2d.Track) = .empty;
+                for (cl.tracks) |tr| {
+                    var t = tr;
+                    switch (change) {
+                        .rename => |r| if (std.mem.eql(u8, tr.bone, r.old)) {
+                            t.bone = r.new;
+                        },
+                        .drop => if (change.hits(tr.bone)) continue,
+                    }
+                    try tracks.append(a, t);
+                }
+                if (cl.duration == 0 and lastKey(tracks.items) != lastKey(cl.tracks)) cl.duration = lastKey(cl.tracks);
+                cl.tracks = tracks.items;
+            }
+            var out: std.Io.Writer.Allocating = .init(a);
+            skel2d.writeClips(&out.writer, &.{ .clips = clips }) catch return error.OutOfMemory;
+            try batch.add(.{ .set = set, .path = path, .text = out.written() });
+        }
+    };
+    try batch.masks(known, graph_files.items, change);
+}
+
 pub const Edit = struct {
     doc: *Doc,
     path: []const u8,
@@ -475,8 +577,8 @@ pub const Edit = struct {
         return n;
     }
 
-    /// Renames a bone, in the bones below it too. Clips and masks name bones: what still uses the
-    /// old name shows as a problem.
+    /// Renames a bone, in the bones below it and in the clip tracks and graph masks of the rig's
+    /// files too. When a clip or graph file changes, it and the rig are written now.
     pub fn renameBone(e: Edit, bone: usize, name: []const u8) Error!void {
         var tx = try e.begin(false);
         errdefer tx.abort();
@@ -490,8 +592,28 @@ pub const Edit = struct {
         for (bs[bone + 1 ..], bone + 1..) |*b, i| {
             if (parentOf(tx.rig, i) == bone) b.parent = new;
         }
+        const old = bs[bone].name;
         bs[bone].name = new;
-        try tx.commit("Rename bone");
+        if (std.mem.eql(u8, old, new)) return tx.commit("Rename bone");
+        try tx.commitWith("Rename bone", .{ .rename = .{ .old = old, .new = new } });
+    }
+
+    /// The files whose clip tracks or masks name `bone` or, with `.delete`, a bone below it: their
+    /// paths separated by ", ", empty when no file does. These are what `deleteBone` with `.drop`
+    /// changes. `skipped` gets the clip and graph files that do not load, each with its reason: a
+    /// delete leaves them as they are.
+    pub fn boneUsers(e: Edit, bone: usize, children: Children, buf: []u8, skipped: *[]u8) Error![]const u8 {
+        const rig = try e.value();
+        if (bone >= rig.bones.len) return error.NoSuchBone;
+        var batch = joint_refs.Batch.init(e.doc, true);
+        defer batch.deinit();
+        var gone: std.ArrayList([]const u8) = .empty;
+        for (rig.bones, 0..) |b, i| {
+            if (i == bone or (children == .delete and isBelow(rig, i, bone))) try gone.append(batch.scratch(), b.name);
+        }
+        try users(&batch, e.path, rig, .{ .drop = gone.items });
+        skipped.* = skipped.*[0..batch.listSkipped(skipped.*).len];
+        return batch.list(buf);
     }
 
     /// Makes `parent` the parent of `bone`, or makes it a root. The bone stays where it is. A parent
@@ -545,8 +667,10 @@ pub const Edit = struct {
 
     /// Deletes a bone. Its children go with it, or take its parent and stay where they are. A vertex
     /// keeps the weights of its other bones; a vertex that had no other bone follows the nearest bone
-    /// above the deleted one, or the first bone. The rig keeps at least one bone.
-    pub fn deleteBone(e: Edit, bone: usize, children: Children) Error!void {
+    /// above the deleted one, or the first bone. The rig keeps at least one bone. With `.drop` the
+    /// clip tracks and mask entries that name a deleted bone go too, and the rig and those files are
+    /// written now. A clip that took its length from a dropped track keeps that length.
+    pub fn deleteBone(e: Edit, bone: usize, children: Children, named: Users) Error!void {
         var tx = try e.begin(false);
         errdefer tx.abort();
         const n = tx.rig.bones.len;
@@ -583,7 +707,14 @@ pub const Edit = struct {
         tx.rig.bones = out;
         tx.own_bones = true;
         try tx.remap(map[0..n], if (up) |p| map[p].? else 0);
-        try tx.commit("Delete bone");
+        if (named == .keep) return tx.commit("Delete bone");
+        var names: [skel2d.max_bones][]const u8 = undefined;
+        var names_n: usize = 0;
+        for (tx.saved.bones[0..n], gone[0..n]) |b, g| if (g) {
+            names[names_n] = b.name;
+            names_n += 1;
+        };
+        try tx.commitWith("Delete bone", .{ .drop = names[0..names_n] });
     }
 
     /// Sets a bone's rest pose and tip. `merge` joins the edits of one drag into one undo step
