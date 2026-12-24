@@ -187,7 +187,25 @@ const door_prefab =
     \\
 ;
 
+fn gateTimeline(comptime to: []const u8) [:0]const u8 {
+    const t = ".{ .version = 1, .tracks = .{ .{ .component = \"Rig\", .field = \"f\", .path = \"#Gate\", .keys = .{ .{ .t = 0, .value = .{ .float = 0 } }, .{ .t = 1, .value = .{ .float = " ++ to ++ " } } } } } }" ++ "\x00";
+    return t[0 .. t.len - 1 :0];
+}
+
+fn gateScene(comptime timeline: []const u8, comptime gates: u32) [:0]const u8 {
+    comptime var text: []const u8 = ".{ .version = 1, .entities = .{\n";
+    inline for (0..gates) |i| text = text ++ std.fmt.comptimePrint("    .{{ .id = {d}, .name = \"Gate\", .components = .{{ .Rig = .{{}} }} }},\n", .{i + 1});
+    text = text ++ std.fmt.comptimePrint("    .{{ .id = {d}, .name = \"director\", .components = .{{ .Rig = .{{}}, .TimelinePlayer = .{{ .asset = \"{s}\" }} }} }},\n}} }}\n", .{ gates + 1, timeline });
+    const t = text ++ "\x00";
+    return t[0 .. t.len - 1 :0];
+}
+
 const files = [_]scene.EmbeddedFile{
+    .{ .path = "anim/gate_a.timeline", .bytes = gateTimeline("4") },
+    .{ .path = "anim/gate_b.timeline", .bytes = gateTimeline("8") },
+    .{ .path = "scenes/a.scene", .bytes = gateScene("anim/gate_a.timeline", 1) },
+    .{ .path = "scenes/b.scene", .bytes = gateScene("anim/gate_b.timeline", 1) },
+    .{ .path = "scenes/twice.scene", .bytes = gateScene("anim/gate_a.timeline", 2) },
     .{ .path = "anim/all.timeline", .bytes = all_timeline },
     .{ .path = "anim/bad_kind.timeline", .bytes = bad_kind_timeline },
     .{ .path = "anim/bad_field.timeline", .bytes = bad_field_timeline },
@@ -1559,4 +1577,91 @@ test "anim: a call and a tween made by a system before the step in the same phas
         };
     }
     try std.testing.expectEqual(@as(u32, 30), done);
+}
+
+fn occurrences(text: []const u8, needle: []const u8) usize {
+    return std.mem.count(u8, text, needle);
+}
+
+test "anim: two scenes loaded into one world each reach their own #Gate, through a save and reload, and a clash inside one scene still fails" {
+    var f = try Fx.create(null);
+    defer f.destroy();
+    var scenes = scene.Scenes.init(alloc, &f.world, &f.prefabs);
+    defer scenes.deinit();
+    const a = try scenes.load("scenes/a.scene", .{});
+    const b = try scenes.load("scenes/b.scene", .{});
+    try std.testing.expect(a.scope != b.scope);
+    const an = f.an();
+
+    const dir_a = a.find(2).?;
+    const dir_b = b.find(2).?;
+    var cmd = f.world.commands();
+    try an.tween(&cmd, dir_a, "#Gate.Rig.n", 7, 0.25, .{});
+    try an.tween(&cmd, dir_b, "#Gate.Rig.n", 9, 0.25, .{});
+
+    var notes: scene.Notes = .{};
+    anim.TimelinePlayer.sceneNotes(f.world.get(anim.TimelinePlayer, dir_a).?, &f.world, dir_a, &notes);
+    anim.TimelinePlayer.sceneNotes(f.world.get(anim.TimelinePlayer, dir_b).?, &f.world, dir_b, &notes);
+    try std.testing.expectEqual(@as(usize, 2), notes.len);
+    try std.testing.expect(notes.all()[0].ok and notes.all()[1].ok);
+    try std.testing.expectEqualStrings("track 0 Rig.f: Gate", notes.all()[0].message());
+
+    for (0..30) |_| f.step();
+    var gate_a = a.find(1).?;
+    var gate_b = b.find(1).?;
+    try std.testing.expectEqual(@as(i32, 7), f.rig(gate_a).n);
+    try std.testing.expectEqual(@as(i32, 9), f.rig(gate_b).n);
+    try std.testing.expect(f.rig(gate_a).f > 1);
+    try std.testing.expectApproxEqRel(f.rig(gate_a).f * 2, f.rig(gate_b).f, 0.01);
+    try std.testing.expectEqual(@as(f32, 0), f.rig(dir_a).f);
+    for (f.events()) |ev| try std.testing.expect(ev.kind != .timeline_failed);
+
+    var text: std.Io.Writer.Allocating = .init(alloc);
+    defer text.deinit();
+    try scene.save(&f.world, &f.prefabs, &text.writer, .{ .scope = a.scope });
+    try std.testing.expectEqual(@as(usize, 1), occurrences(text.written(), ".name = \"Gate\""));
+    try std.testing.expectEqual(@as(usize, 1), occurrences(text.written(), "anim/gate_a.timeline"));
+
+    const before_a = f.rig(gate_a).f;
+    const before_b = f.rig(gate_b).f;
+    try scene.reload(&f.world, &f.prefabs, a, "scenes/a.scene", .{});
+    try std.testing.expect(!f.world.isAlive(gate_a));
+    try std.testing.expect(f.world.isAlive(gate_b));
+    gate_a = a.find(1).?;
+    gate_b = b.find(1).?;
+    try std.testing.expectEqual(@as(u32, a.scope), f.world.get(scene.SceneId, gate_a).?.scope);
+    for (0..10) |_| f.step();
+    try std.testing.expect(f.rig(gate_a).f > before_a);
+    try std.testing.expect(f.rig(gate_b).f > before_b);
+    try std.testing.expectApproxEqRel(f.rig(gate_a).f * 2, f.rig(gate_b).f, 0.01);
+    for (f.events()) |ev| try std.testing.expect(ev.kind != .timeline_failed);
+
+    const twice = try scenes.load("scenes/twice.scene", .{});
+    f.step();
+    var failed: ?[]const u8 = null;
+    for (f.events()) |ev| if (ev.kind == .timeline_failed) {
+        failed = ev.name;
+    };
+    try std.testing.expectEqualStrings("anim/gate_a.timeline: track 0 (Rig.f): 'Gate' is called by 2 entities in this scene: scene id 1 (no parent) and scene id 2 (no parent)", failed.?);
+    _ = twice;
+}
+
+test "anim: two Scenes on one world get distinct scopes, so each scene's #Gate binds to its own" {
+    var f = try Fx.create(null);
+    defer f.destroy();
+    var first = scene.Scenes.init(alloc, &f.world, &f.prefabs);
+    defer first.deinit();
+    var second = scene.Scenes.init(alloc, &f.world, &f.prefabs);
+    defer second.deinit();
+    const a = try first.load("scenes/a.scene", .{});
+    const b = try second.load("scenes/b.scene", .{});
+    try std.testing.expect(a.scope != b.scope);
+    try std.testing.expect(a.scope != 0 and b.scope != 0);
+    for (0..30) |_| f.step();
+    for (f.events()) |ev| try std.testing.expect(ev.kind != .timeline_failed);
+    const fa = f.rig(a.find(1).?).f;
+    try std.testing.expect(fa > 1);
+    try std.testing.expectApproxEqRel(fa * 2, f.rig(b.find(1).?).f, 0.01);
+    try std.testing.expectEqual(@as(f32, 0), f.rig(a.find(2).?).f);
+    try std.testing.expectEqual(@as(f32, 0), f.rig(b.find(2).?).f);
 }

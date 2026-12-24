@@ -562,8 +562,8 @@ pub const Anim = struct {
     /// The entity `path` names. `#Name` is the entity called `Name` in the scope of `scope_entity`, and
     /// `#Name/child/grandchild` goes down through `ChildOf` from it; any other path goes down from
     /// `scope_entity` itself. The scope is the prefab instance `scope_entity` belongs to, or, when it is
-    /// in none, the scene: every entity that is not inside a prefab instance. A name that nothing or two
-    /// entities have is `error.NotFound` or `error.Ambiguous`, with the message in `an.message()`.
+    /// in none, the scene load it came from: every entity of that `scene.Scenes.load` that is not inside a
+    /// prefab instance. A name that nothing or two entities have is `error.NotFound` or `error.Ambiguous`, with the message in `an.message()`.
     pub fn find(an: *Anim, scope_entity: Entity, path: []const u8) Error!Entity {
         an.diag.reset();
         const r = walk(an.world, scope_entity, scope_entity, path);
@@ -1035,7 +1035,11 @@ fn firstBy(id_a: u32, bits_a: Entity.Bits, id_b: u32, bits_b: Entity.Bits) bool 
     return id_a < id_b or (id_a == id_b and bits_a < bits_b);
 }
 
-fn entityNamed(w: *ecs.World, scope: ?Entity, name: []const u8) Walk {
+fn scopeNumber(w: *ecs.World, e: Entity) u32 {
+    return if (w.get(scene.SceneId, e)) |s| s.scope else 0;
+}
+
+fn entityNamed(w: *ecs.World, scope: ?Entity, owner: u32, name: []const u8) Walk {
     var count: usize = 0;
     var best: [2]Entity = .{ Entity.null_entity, Entity.null_entity };
     var best_id: [2]u32 = .{ std.math.maxInt(u32), std.math.maxInt(u32) };
@@ -1045,7 +1049,7 @@ fn entityNamed(w: *ecs.World, scope: ?Entity, name: []const u8) Walk {
         const kids = ch.slice(scene.PrefabChild);
         for (ch.entities(), ch.slice(scene.Name), 0..) |ent, nm, i| {
             if (!std.mem.eql(u8, nm.str, name)) continue;
-            const inside = if (scope) |sc| ent.toBits() == sc.toBits() or (kids.len != 0 and kids[i].root.toBits() == sc.toBits()) else kids.len == 0;
+            const inside = if (scope) |sc| ent.toBits() == sc.toBits() or (kids.len != 0 and kids[i].root.toBits() == sc.toBits()) else kids.len == 0 and (if (ids.len != 0) ids[i].scope else 0) == owner;
             if (!inside) continue;
             count += 1;
             const id: u32 = if (ids.len != 0) ids[i].id else std.math.maxInt(u32);
@@ -1070,7 +1074,7 @@ fn walk(w: *ecs.World, scope_entity: Entity, root: Entity, path: []const u8) Wal
     var rest = path;
     if (path.len > 0 and path[0] == '#') {
         const slash = std.mem.indexOfScalar(u8, path, '/') orelse path.len;
-        const r = entityNamed(w, scopeOf(w, scope_entity), path[1..slash]);
+        const r = entityNamed(w, scopeOf(w, scope_entity), scopeNumber(w, scope_entity), path[1..slash]);
         if (r != .found) return r;
         cur = r.found;
         rest = if (slash < path.len) path[slash + 1 ..] else "";

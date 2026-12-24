@@ -1615,10 +1615,10 @@ anim/door.timeline: track 2 (PointLight3D.intensity): no child 'Lamp' under 'Hin
 A path that starts with `#` names an entity anywhere in the player's own scope, and may go on down
 through children: `"#Camera"`, `"#Lamp/Bulb"`. The scope is the prefab instance the player's entity
 belongs to (every entity the instance made, its root included), so a door prefab instanced twice finds
-its own `Lamp` in each. A player that is in no prefab instance has the scene as its scope: every
-entity that is not inside a prefab instance (the root of an instance is in the scene, its inner entities are
-not). Scenes loaded side by side with `scene.Scenes.load` share one scope, because entities do not
-record which load made them. Any name works, with no marker on the entity, but the name has to be
+its own `Lamp` in each. A player that is in no prefab instance has its scene as its scope: every
+entity of the same `scene.Scenes.load` that is not inside a prefab instance (the root of an instance is in the scene, its inner entities are
+not). Scenes loaded side by side with `scene.Scenes.load` each have their own scope, so two of them can
+both hold an entity called `Gate`. Any name works, with no marker on the entity, but the name has to be
 unique in the scope: no entity with that name, or two, stops the player with `timeline_failed`, and for
 two the message gives both:
 
