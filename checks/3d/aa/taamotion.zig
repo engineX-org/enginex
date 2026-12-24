@@ -1,5 +1,5 @@
-//! Rendered check of the motion that temporal antialiasing reprojects with (`--taa-motion-check`, needs a window
-//! and a GPU), on the graph of `hero3d_aa.zon`. `checks/taa_motion.scene` is the TAA check's sky with a masked
+//! Rendered check of the motion that temporal antialiasing reprojects with (`checks3d --check=taamotion`, needs a window
+//! and a GPU), on the graph of `aa.zon`. `scenes/taamotion.scene` is the TAA check's sky with a masked
 //! leaf (`props/leaf.glb`, an alpha cut-out) and a masked skinned leaf instead of the blocks.
 //!
 //! - Masked surfaces: the leaf rests, settles and is photographed (the reference). Then it starts at the left,
@@ -21,16 +21,15 @@
 //!   within `still_bound_screen_widths`, in fractions of the screen).
 const std = @import("std");
 const e = @import("enginex");
-const game = @import("game.zig");
-const taa = @import("taa_check.zig");
+const common = @import("../common.zig");
+const taa = @import("taa.zig");
 
+const ecs = e.ecs;
 const gfx = e.gfx;
 const render3d = e.render3d;
 const tr = e.transform;
 const m3 = e.math3d;
 const Vec3 = m3.Vec3;
-
-pub const scene_text: [:0]const u8 = @embedFile("checks/taa_motion.scene");
 
 const ref_png = "zig-out/taa_motion_ref.png";
 const vel_sk_png = "zig-out/taa_motion_vel_skinned.png";
@@ -81,27 +80,27 @@ pub const Check = struct {
 
     /// Call once per tick, before the game's own: the world the next frame draws. Edits made after the frame is
     /// built (in `step`) would show one frame late, and a destroyed model would still be in that frame's draw list.
-    pub fn tick(self: *Check, sim: *game.Sim, frames: u32, dt: f32) void {
+    pub fn tick(self: *Check, world: *ecs.World, frames: u32, dt: f32) void {
         if (self.t0 == 0) return;
         const k = frames + 1 - self.t0;
         if (k >= walk_at and k < walk_at + frames_total) {
             const j = k - walk_at;
-            place(sim, if (j <= walk) start.lerp(home, @as(f32, @floatFromInt(j)) / walk) else home);
+            place(world, if (j <= walk) start.lerp(home, @as(f32, @floatFromInt(j)) / walk) else home);
         }
-        if (game.byName(&sim.world, "leaf blend")) |ent| {
-            sim.world.get(tr.Transform3D, ent).?.pos = blend_home.add(Vec3.v(0, 0.2 * @as(f32, @floatFromInt(std.math.clamp(@as(i32, @intCast(k)) - 12, 0, 10))), 0));
+        if (common.byName(world, "leaf blend")) |ent| {
+            world.get(tr.Transform3D, ent).?.pos = blend_home.add(Vec3.v(0, 0.2 * @as(f32, @floatFromInt(std.math.clamp(@as(i32, @intCast(k)) - 12, 0, 10))), 0));
         }
         switch (k) {
-            0 => place(sim, home),
-            walk_at - 4 => place(sim, start),
+            0 => place(world, home),
+            walk_at - 4 => place(world, start),
             else => {},
         }
-        if (k >= pose_at) self.poseWorld(sim, k - pose_at);
-        swayTicks(sim, k, dt);
+        if (k >= pose_at) self.poseWorld(world, k - pose_at);
+        swayTicks(world, k, dt);
     }
 
     /// Call once per rendered frame. Returns the exit code when done.
-    pub fn step(self: *Check, frames: u32, tick_count: u32) ?u8 {
+    pub fn step(self: *Check, _: *ecs.World, frames: u32, tick_count: u32) ?u8 {
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) {
             self.t0 = frames + 1;
@@ -115,19 +114,19 @@ pub const Check = struct {
         }
         switch (k) {
             0 => {
-                taa.setPass("taa", true);
-                taa.setPass("velocity_view", false);
+                common.setPass("taa", true);
+                common.setPass("velocity_view", false);
                 setParam("materials/velocity_view.material", "scale", velocity_scale);
             },
-            20 => taa.setPass("velocity_view", true),
+            20 => common.setPass("velocity_view", true),
             21 => gfx.requestScreenshot(vel_leaf_png),
-            22 => taa.setPass("velocity_view", false),
+            22 => common.setPass("velocity_view", false),
             sway_k1 - 2 => setParam("materials/velocity_view.material", "scale", sway_velocity_scale),
-            sway_k1 - 1, sway_k2 - 1 => taa.setPass("velocity_view", true),
+            sway_k1 - 1, sway_k2 - 1 => common.setPass("velocity_view", true),
             sway_k2 + 2 => setParam("materials/velocity_view.material", "scale", velocity_scale),
             sway_k1 => gfx.requestScreenshot(sway1_png),
             sway_k2 => gfx.requestScreenshot(sway2_png),
-            sway_k1 + 1, sway_k2 + 1 => taa.setPass("velocity_view", false),
+            sway_k1 + 1, sway_k2 + 1 => common.setPass("velocity_view", false),
             40 => gfx.requestScreenshot(ref_png),
             else => {},
         }
@@ -136,31 +135,31 @@ pub const Check = struct {
         return null;
     }
 
-    fn poseWorld(self: *Check, sim: *game.Sim, p: u32) void {
+    fn poseWorld(self: *Check, world: *ecs.World, p: u32) void {
         switch (p) {
-            0 => self.swap(sim, .skinned, spot_a),
-            15 => self.swap(sim, .skinned, spot_b),
-            26 => self.swap(sim, .cube, cube_a),
-            41 => self.swap(sim, .cube, cube_b),
-            52 => self.swap(sim, .leaf, leaf_spot),
-            67 => self.swap(sim, .leaf, leaf_spot),
+            0 => self.swap(world, .skinned, spot_a),
+            15 => self.swap(world, .skinned, spot_b),
+            26 => self.swap(world, .cube, cube_a),
+            41 => self.swap(world, .cube, cube_b),
+            52 => self.swap(world, .leaf, leaf_spot),
+            67 => self.swap(world, .leaf, leaf_spot),
             else => {},
         }
     }
 
     fn poseShots(_: *Check, p: u32) void {
         switch (p) {
-            14 => taa.setPass("velocity_view", true),
+            14 => common.setPass("velocity_view", true),
             15 => gfx.requestScreenshot(vel_sk_png),
-            16 => taa.setPass("velocity_view", false),
+            16 => common.setPass("velocity_view", false),
             24 => gfx.requestScreenshot(col_sk_png),
-            40 => taa.setPass("velocity_view", true),
+            40 => common.setPass("velocity_view", true),
             41 => gfx.requestScreenshot(vel_st_png),
-            42 => taa.setPass("velocity_view", false),
+            42 => common.setPass("velocity_view", false),
             50 => gfx.requestScreenshot(col_st_png),
-            66 => taa.setPass("velocity_view", true),
+            66 => common.setPass("velocity_view", true),
             67 => gfx.requestScreenshot(vel_lf_png),
-            68 => taa.setPass("velocity_view", false),
+            68 => common.setPass("velocity_view", false),
             76 => gfx.requestScreenshot(col_lf_png),
             else => {},
         }
@@ -168,22 +167,22 @@ pub const Check = struct {
 
     const Kind = enum { skinned, cube, leaf };
 
-    fn swap(self: *Check, sim: *game.Sim, kind: Kind, at: Vec3) void {
+    fn swap(self: *Check, world: *ecs.World, kind: Kind, at: Vec3) void {
         const old_index = self.model_index;
         const had = self.model != null;
-        if (self.model) |old| sim.world.destroy(old);
+        if (self.model) |old| world.destroy(old);
         const ent = switch (kind) {
-            .skinned => sim.world.spawn(.{
+            .skinned => world.spawn(.{
                 tr.Transform3D{ .pos = at },
                 render3d.Mesh3D{ .mesh = "hero.glb", .cast_shadows = false },
                 render3d.Animator3D{ .clip = "Idle-loop" },
             }),
-            .leaf => sim.world.spawn(.{
+            .leaf => world.spawn(.{
                 tr.Transform3D{ .pos = at },
                 render3d.Mesh3D{ .mesh = "props/leaf_skinned.glb", .cast_shadows = false },
                 render3d.Animator3D{ .clip = "Sway-loop" },
             }),
-            .cube => sim.world.spawn(.{
+            .cube => world.spawn(.{
                 tr.Transform3D{ .pos = at, .scale = Vec3.v(1.4, 1.4, 1.4) },
                 render3d.Mesh3D{ .mesh = "builtin:cube", .cast_shadows = false },
             }),
@@ -194,7 +193,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
+        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -255,8 +254,8 @@ pub const Check = struct {
                 }
             }
         }
-        std.debug.print("hero3d: taa motion check: masked leaf walking at 18 px a frame, arrived: {d} pixels differ from the settled picture by more than {d} levels (the leaf covers {d})\n", .{ smear, smear_channel_levels, leaf_px });
-        std.debug.print("hero3d: taa motion check: largest 16 x 16 block step between frames: {d:.2} levels during the walk, {d:.2} at rest (more than 8 frames after it stopped)\n", .{ walk_step, rest_step });
+        std.debug.print("checks3d: taa motion check: masked leaf walking at 18 px a frame, arrived: {d} pixels differ from the settled picture by more than {d} levels (the leaf covers {d})\n", .{ smear, smear_channel_levels, leaf_px });
+        std.debug.print("checks3d: taa motion check: largest 16 x 16 block step between frames: {d:.2} levels during the walk, {d:.2} at rest (more than 8 frames after it stopped)\n", .{ walk_step, rest_step });
         if (leaf_px < 8000) self.fail("only {d} pixels of the leaf in the reference, is it in view?", .{leaf_px});
         if (smear > smear_bound) self.fail("{d} pixels of the walking leaf are off by more than {d} levels, wanted at most {d}", .{ smear, smear_channel_levels, smear_bound });
         if (rest_step > rest_step_bound_levels) self.fail("a 16 x 16 block of the resting leaf's picture flickers by {d:.2} levels, wanted at most {d:.1}", .{ rest_step, rest_step_bound_levels });
@@ -268,7 +267,7 @@ pub const Check = struct {
         self.pose(ref, vp, vel_st_png, col_st_png, cube_b, "cube");
         self.pose(ref, vp, vel_lf_png, col_lf_png, leaf_spot, "masked skinned leaf");
         if (!self.index_ok) self.fail("the world did not give the new model the index of the one it destroyed: the check proves nothing", .{});
-        if (!self.failed) std.debug.print("hero3d: taa motion check ok\n", .{});
+        if (!self.failed) std.debug.print("checks3d: taa motion check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 
@@ -289,7 +288,7 @@ pub const Check = struct {
                 if (d >= 4) moving += 1;
             }
         }
-        std.debug.print("hero3d: taa motion check: the masked skinned leaf swaying: {d} pixels of its region move in the velocity view (at least {d} wanted)\n", .{ moving, sway_pixels });
+        std.debug.print("checks3d: taa motion check: the masked skinned leaf swaying: {d} pixels of its region move in the velocity view (at least {d} wanted)\n", .{ moving, sway_pixels });
         if (moving < sway_pixels) self.fail("only {d} pixels of the swaying masked skinned leaf show motion in the velocity view, wanted at least {d}", .{ moving, sway_pixels });
     }
 
@@ -297,7 +296,7 @@ pub const Check = struct {
         const one = self.swayMotion(ref, vp, sway1_png) orelse return;
         const two = self.swayMotion(ref, vp, sway2_png) orelse return;
         const ratio = if (one > 0) two / one else 0;
-        std.debug.print("hero3d: taa motion check: the swaying skinned leaf, summed motion in the velocity view: {d:.0} with one tick per frame, {d:.0} with two, ratio {d:.2} (wanted {d:.1} to {d:.1})\n", .{ one, two, ratio, ticks_ratio_bounds[0], ticks_ratio_bounds[1] });
+        std.debug.print("checks3d: taa motion check: the swaying skinned leaf, summed motion in the velocity view: {d:.0} with one tick per frame, {d:.0} with two, ratio {d:.2} (wanted {d:.1} to {d:.1})\n", .{ one, two, ratio, ticks_ratio_bounds[0], ticks_ratio_bounds[1] });
         if (one < 1) return self.fail("the swaying skinned leaf shows no motion with one tick per frame", .{});
         if (ratio < ticks_ratio_bounds[0] or ratio > ticks_ratio_bounds[1]) self.fail("with two ticks per frame the motion of the swaying skinned leaf is {d:.2} times the motion with one, wanted {d:.1} to {d:.1}", .{ ratio, ticks_ratio_bounds[0], ticks_ratio_bounds[1] });
     }
@@ -342,7 +341,7 @@ pub const Check = struct {
                 if (vel.px[(uy * vel.w + ux) * 4 + 1] >= 150) up += 1;
             }
         }
-        std.debug.print("hero3d: taa motion check: the blended leaf rising: {d} pixels of its region move up in the velocity view (at least {d} wanted)\n", .{ up, rise_pixels });
+        std.debug.print("checks3d: taa motion check: the blended leaf rising: {d} pixels of its region move up in the velocity view (at least {d} wanted)\n", .{ up, rise_pixels });
         if (up < rise_pixels) self.fail("only {d} pixels of the rising blended leaf show motion in the velocity view, wanted at least {d}", .{ up, rise_pixels });
     }
 
@@ -367,7 +366,7 @@ pub const Check = struct {
                 if (differs(col, ref, ux, uy, 40)) seen += 1;
             }
         }
-        std.debug.print("hero3d: taa motion check: the {s} that took the index of a destroyed one: largest motion of its pixels in its first frame {d:.4} of the screen (bound {d:.4}); {d} pixels of it in the picture\n", .{ what, worst, still_bound_screen_widths, seen });
+        std.debug.print("checks3d: taa motion check: the {s} that took the index of a destroyed one: largest motion of its pixels in its first frame {d:.4} of the screen (bound {d:.4}); {d} pixels of it in the picture\n", .{ what, worst, still_bound_screen_widths, seen });
         if (seen < 1500) self.fail("the {s} shows on only {d} pixels, is it in view?", .{ what, seen });
         if (worst > still_bound_screen_widths) self.fail("the {s} moves by {d:.4} of the screen in its first frame, wanted at most {d:.4}: it took the pose of the one that had its index", .{ what, worst, still_bound_screen_widths });
     }
@@ -378,22 +377,22 @@ pub const Check = struct {
     }
 };
 
-fn swayTicks(sim: *game.Sim, k: u32, dt: f32) void {
+fn swayTicks(world: *ecs.World, k: u32, dt: f32) void {
     const two = k + 3 >= sway_k2 and k <= sway_k2 + 1;
     const one = k + 3 >= sway_k1 and k <= sway_k1 + 1;
     if (!one and !two) return;
-    const ent = game.byName(&sim.world, "leaf skinned") orelse return;
-    const an = sim.world.get(render3d.Animator3D, ent) orelse return;
+    const ent = common.byName(world, "leaf skinned") orelse return;
+    const an = world.get(render3d.Animator3D, ent) orelse return;
     const n: f32 = if (two) 2 else 1;
     const ks: f32 = @floatFromInt(if (two) sway_k2 else sway_k1);
     const after = sway_time + (@as(f32, @floatFromInt(k)) - ks) * n * dt;
     an.cur.time = after - n * dt;
-    if (two) sim.world.update(dt);
+    if (two) world.update(dt);
 }
 
-fn place(sim: *game.Sim, at: Vec3) void {
-    const ent = game.byName(&sim.world, "leaf") orelse return;
-    sim.world.get(tr.Transform3D, ent).?.pos = at;
+fn place(world: *ecs.World, at: Vec3) void {
+    const ent = common.byName(world, "leaf") orelse return;
+    world.get(tr.Transform3D, ent).?.pos = at;
 }
 
 fn framePath(buf: []u8, j: u32) []const u8 {

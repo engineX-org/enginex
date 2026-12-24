@@ -17,7 +17,7 @@
 const std = @import("std");
 const e = @import("enginex");
 const game = @import("game.zig");
-const taa_check = @import("taa_check.zig");
+const passes = @import("passes.zig");
 
 const gfx = e.gfx;
 const render3d = e.render3d;
@@ -270,7 +270,7 @@ fn placeCamera(sim: *game.Sim, z: f32) void {
 
 /// Sets the cube and the pillar for a run, and the temporal pass.
 fn configure(sim: *game.Sim, run: Run) void {
-    taa_check.setPass("taa", run.taa);
+    passes.setPass("taa", run.taa);
     const cube = sim.world.get(render3d.Mesh3D, game.byName(&sim.world, "draw prop") orelse return) orelse return;
     const pillar = sim.world.get(render3d.Mesh3D, game.byName(&sim.world, "shadow prop") orelse return) orelse return;
     inline for (.{ cube, pillar }) |mr| {

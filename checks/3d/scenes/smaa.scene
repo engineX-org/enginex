@@ -7,16 +7,15 @@
             .components = .{
                 .Transform3D = .{ .scale = .{ 24, 1, 24 } },
                 .Mesh3D = .{ .mesh = "builtin:ground", .cast_shadows = false },
-                .Body3D = .{ .kind = .static },
-                .Collider3D = .{ .shape = .{ .box = .{ 24, 0.5, 24 } }, .offset = .{ 0, -0.5, 0 }, .layer = .world },
             },
         },
         .{
             .id = 2,
             .name = "hero",
-            .prefab = "prefabs/hero.scene",
             .components = .{
                 .Transform3D = .{ .pos = .{ 3, 0, 3 }, .rot_deg = .{ 0, 180, 0 } },
+                .Mesh3D = .{ .mesh = "hero.glb" },
+                .Animator3D = .{ .clip = "Idle-loop" },
             },
         },
         .{
@@ -26,15 +25,6 @@
                 .Transform3D = .{ .pos = .{ 0, 3, 9 } },
                 .Camera3D = .{ .fov_deg = 55, .far = 160, .priority = 1 },
                 .ThirdPersonOrbit = .{ .target = 2, .pivot_offset = .{ 0, 0.7, 0 }, .pitch_deg = 11.459156, .distance = 9, .collision_radius = 0.2 },
-            },
-        },
-        .{
-            .id = 4,
-            .name = "first person camera",
-            .components = .{
-                .Transform3D = .{ .pos = .{ 0, 1.6, 3 } },
-                .Camera3D = .{ .fov_deg = 75, .far = 160, .priority = 2, .enabled = false },
-                .FirstPerson = .{ .target = 2, .eye_offset = .{ 0, 0.85, 0 } },
             },
         },
         .{
@@ -50,14 +40,14 @@
             .name = "sun",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot_deg = .{ -38.911, -47.725, 0 } },
-                .DirectionalLight3D = .{ .color = "ffffff", .intensity = 3.6, .shadow_distance = 45 },
+                .DirectionalLight3D = .{ .intensity = 3.6, .shadow_distance = 45 },
             },
         },
         .{
             .id = 8,
             .name = "rod 0",
             .components = .{
-                .Transform3D = .{ .pos = .{ -4.600, 3.2, 0 }, .scale = .{ 0.016, 2.4, 0.016 } },
+                .Transform3D = .{ .pos = .{ -4.6, 3.2, 0 }, .scale = .{ 0.016, 2.4, 0.016 } },
                 .Mesh3D = .{ .mesh = "builtin:cube", .cast_shadows = false },
             },
         },
@@ -73,7 +63,7 @@
             .id = 10,
             .name = "rod 2",
             .components = .{
-                .Transform3D = .{ .pos = .{ -4.510, 3.2, 0 }, .scale = .{ 0.016, 2.4, 0.016 } },
+                .Transform3D = .{ .pos = .{ -4.51, 3.2, 0 }, .scale = .{ 0.016, 2.4, 0.016 } },
                 .Mesh3D = .{ .mesh = "builtin:cube", .cast_shadows = false },
             },
         },
@@ -89,7 +79,7 @@
             .id = 12,
             .name = "rod 4",
             .components = .{
-                .Transform3D = .{ .pos = .{ -4.420, 3.2, 0 }, .scale = .{ 0.016, 2.4, 0.016 } },
+                .Transform3D = .{ .pos = .{ -4.42, 3.2, 0 }, .scale = .{ 0.016, 2.4, 0.016 } },
                 .Mesh3D = .{ .mesh = "builtin:cube", .cast_shadows = false },
             },
         },
@@ -105,7 +95,7 @@
             .id = 14,
             .name = "rod 6",
             .components = .{
-                .Transform3D = .{ .pos = .{ -4.330, 3.2, 0 }, .scale = .{ 0.016, 2.4, 0.016 } },
+                .Transform3D = .{ .pos = .{ -4.33, 3.2, 0 }, .scale = .{ 0.016, 2.4, 0.016 } },
                 .Mesh3D = .{ .mesh = "builtin:cube", .cast_shadows = false },
             },
         },
@@ -121,7 +111,7 @@
             .id = 16,
             .name = "rod 8",
             .components = .{
-                .Transform3D = .{ .pos = .{ -4.240, 3.2, 0 }, .scale = .{ 0.016, 2.4, 0.016 } },
+                .Transform3D = .{ .pos = .{ -4.24, 3.2, 0 }, .scale = .{ 0.016, 2.4, 0.016 } },
                 .Mesh3D = .{ .mesh = "builtin:cube", .cast_shadows = false },
             },
         },

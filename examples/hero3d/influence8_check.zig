@@ -2,7 +2,7 @@
 const std = @import("std");
 const e = @import("enginex");
 const game = @import("game.zig");
-const taa_check = @import("taa_check.zig");
+const passes = @import("passes.zig");
 
 const gfx = e.gfx;
 const render3d = e.render3d;
@@ -58,8 +58,8 @@ pub const Check = struct {
         if (k == 0) {
             if (!self.setup(mr0)) return 1;
             if (mutation == .four) render3d.render.skin_influence_cap = 4;
-            taa_check.setPass("taa", false);
-            taa_check.setPass("velocity_view", false);
+            passes.setPass("taa", false);
+            passes.setPass("velocity_view", false);
             showRibbons(sim, false);
         }
         switch (k) {
@@ -96,8 +96,8 @@ pub const Check = struct {
             20 => gfx.requestScreenshot(png.shadow),
             22 => {
                 setShadows(sim, false);
-                taa_check.setPass("taa", true);
-                taa_check.setPass("velocity_view", true);
+                passes.setPass("taa", true);
+                passes.setPass("velocity_view", true);
             },
             38 => gfx.requestScreenshot(png.vel_still),
             40 => {
@@ -114,8 +114,8 @@ pub const Check = struct {
             gfx.requestScreenshot(png.vel_move);
         }
         if (d == 50) {
-            taa_check.setPass("taa", false);
-            taa_check.setPass("velocity_view", false);
+            passes.setPass("taa", false);
+            passes.setPass("velocity_view", false);
         }
         if (d == 62) return self.evaluate(sim);
         return null;

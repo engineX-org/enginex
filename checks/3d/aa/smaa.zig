@@ -1,6 +1,6 @@
-//! Rendered check of SMAA (`--smaa-check`, needs a window and a GPU), on the graph of `hero3d_smaa.zon`.
-//! `checks/smaa.scene` is the antialiasing check's block with a grille of thin rods next to it, on a
-//! flagstone ground. The reference shots (no antialiasing, FXAA) come from a run of `--smaa-ref` on
+//! Rendered check of SMAA (`checks3d --check=smaa`, needs a window and a GPU), on the graph of `smaa.zon`.
+//! `scenes/smaa.scene` is the antialiasing check's block with a grille of thin rods next to it, on a
+//! flagstone ground. The reference shots (no antialiasing, FXAA) come from a run of `checks3d --check=smaa --run=ref` on
 //! the default graph, which has the FXAA pass; this run takes the shots of SMAA.
 //!
 //! Edges: with SMAA off the silhouette of the block steps from sky to block in one pixel, with SMAA on
@@ -9,11 +9,11 @@
 //! more of their contrast. Off: the pass copies its input, so the shot equals the one without any pass.
 const std = @import("std");
 const e = @import("enginex");
-const aa = @import("aa_check.zig");
+const common = @import("../common.zig");
+const aa = @import("aa.zig");
 
+const ecs = e.ecs;
 const gfx = e.gfx;
-
-pub const scene_text: [:0]const u8 = @embedFile("checks/smaa.scene");
 
 const none_png = "zig-out/smaa_none.png";
 const fxaa_png = "zig-out/smaa_fxaa.png";
@@ -23,22 +23,18 @@ const high_png = "zig-out/smaa_high.png";
 const ultra_png = "zig-out/smaa_ultra.png";
 const thr_png = "zig-out/smaa_threshold.png";
 
-/// How the check changes the SMAA pass: the calls the Render Graph panel makes.
-pub const Setter = *const fn (on: bool, preset: f32, threshold: f32) void;
-
 /// The run on the default graph that takes the reference shots.
 pub const Reference = struct {
     t0: u32 = 0,
-    set: aa.Setter,
 
-    pub fn step(self: *Reference, frames: u32, tick_count: u32) ?u8 {
+    pub fn step(self: *Reference, _: *ecs.World, frames: u32, tick_count: u32) ?u8 {
         // The orbit camera eases towards its place for a few seconds; the runs must see the same view.
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         switch (frames - self.t0) {
-            0 => self.set(1, false),
+            0 => common.setAntialiasing(1, false),
             4 => gfx.requestScreenshot(none_png),
-            10 => self.set(1, true),
+            10 => common.setAntialiasing(1, true),
             14 => gfx.requestScreenshot(fxaa_png),
             20 => return 0,
             else => {},
@@ -47,24 +43,23 @@ pub const Reference = struct {
     }
 };
 
-pub const Check = struct {
+pub const Measure = struct {
     t0: u32 = 0,
     failed: bool = false,
-    set: Setter,
 
-    pub fn step(self: *Check, frames: u32, tick_count: u32) ?u8 {
+    pub fn step(self: *Measure, _: *ecs.World, frames: u32, tick_count: u32) ?u8 {
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         switch (frames - self.t0) {
-            0 => self.set(false, 2, 0),
+            0 => common.setSmaa(false, 2, 0),
             4 => gfx.requestScreenshot(off_png),
-            10 => self.set(true, 0, 0),
+            10 => common.setSmaa(true, 0, 0),
             14 => gfx.requestScreenshot(low_png),
-            20 => self.set(true, 2, 0),
+            20 => common.setSmaa(true, 2, 0),
             24 => gfx.requestScreenshot(high_png),
-            30 => self.set(true, 3, 0),
+            30 => common.setSmaa(true, 3, 0),
             34 => gfx.requestScreenshot(ultra_png),
-            40 => self.set(true, 2, 0.5),
+            40 => common.setSmaa(true, 2, 0.5),
             44 => gfx.requestScreenshot(thr_png),
             50 => return self.evaluate(),
             else => {},
@@ -72,12 +67,12 @@ pub const Check = struct {
         return null;
     }
 
-    fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
+    fn fail(self: *Measure, comptime fmt: []const u8, args: anytype) void {
+        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
-    fn evaluate(self: *Check) u8 {
+    fn evaluate(self: *Measure) u8 {
         const none = gfx.readImageFile(none_png) orelse return self.unreadable(none_png);
         defer none.deinit();
         const fxaa = gfx.readImageFile(fxaa_png) orelse return self.unreadable(fxaa_png);
@@ -100,7 +95,7 @@ pub const Check = struct {
 
         const roi = aa.Roi.of(none);
         const base = aa.Edges.find(none, roi);
-        std.debug.print("hero3d: smaa check: {d} hard edge pixels around the block\n", .{base.n});
+        std.debug.print("checks3d: smaa check: {d} hard edge pixels around the block\n", .{base.n});
         if (base.n < 150) {
             self.fail("only {d} hard edge pixels in the block's region, is the block in view?", .{base.n});
             return 1;
@@ -111,7 +106,7 @@ pub const Check = struct {
         const s_high = base.soften(high, roi);
         const s_ultra = base.soften(ultra, roi);
         const s_thr = base.soften(thr, roi);
-        std.debug.print("hero3d: smaa check: edge pixels with a value in between: off {d:.2}, fxaa {d:.2}, low {d:.2}, high {d:.2}, ultra {d:.2}, high at threshold 0.5 {d:.2}\n", .{ s_off, s_fxaa, s_low, s_high, s_ultra, s_thr });
+        std.debug.print("checks3d: smaa check: edge pixels with a value in between: off {d:.2}, fxaa {d:.2}, low {d:.2}, high {d:.2}, ultra {d:.2}, high at threshold 0.5 {d:.2}\n", .{ s_off, s_fxaa, s_low, s_high, s_ultra, s_thr });
 
         // The grille below the HUD text (its place is fixed in pixels from the middle, the window's width
         // varies), and the flagstones away from the hero.
@@ -119,9 +114,9 @@ pub const Check = struct {
         const ground = Region.fractions(none, 0.1, 0.6, 0.9, 0.95);
         const d_grille = [_]f32{ grille.detail(none), grille.detail(fxaa), grille.detail(high) };
         const d_ground = [_]f32{ ground.detail(none), ground.detail(fxaa), ground.detail(high) };
-        std.debug.print("hero3d: smaa check: mean step between neighbours in the grille (none, fxaa, smaa high): {d:.2}, {d:.2}, {d:.2}; on the flagstones: {d:.2}, {d:.2}, {d:.2}\n", .{ d_grille[0], d_grille[1], d_grille[2], d_ground[0], d_ground[1], d_ground[2] });
+        std.debug.print("checks3d: smaa check: mean step between neighbours in the grille (none, fxaa, smaa high): {d:.2}, {d:.2}, {d:.2}; on the flagstones: {d:.2}, {d:.2}, {d:.2}\n", .{ d_grille[0], d_grille[1], d_grille[2], d_ground[0], d_ground[1], d_ground[2] });
         const wrong = differing(none, off);
-        std.debug.print("hero3d: smaa check: with the pass off {d} pixels differ from the image without it\n", .{wrong});
+        std.debug.print("checks3d: smaa check: with the pass off {d} pixels differ from the image without it\n", .{wrong});
 
         if (wrong != 0) self.fail("with SMAA off {d} pixels differ from the image of the graph without the pass, wanted none: the pass must copy its input", .{wrong});
         if (s_off > 0.02) self.fail("with SMAA off {d:.2} of the edge pixels have in-between values, wanted about none", .{s_off});
@@ -136,11 +131,11 @@ pub const Check = struct {
             if (d[2] < 0.8 * d[0]) self.fail("SMAA keeps {d:.2} of the {s} contrast of the image without antialiasing, wanted at least 0.8", .{ d[2] / d[0], name });
             if (d[2] < 1.04 * d[1]) self.fail("SMAA keeps {d:.2} against FXAA's {d:.2} of the {s} detail, wanted at least 4% more", .{ d[2], d[1], name });
         }
-        if (!self.failed) std.debug.print("hero3d: smaa check ok\n", .{});
+        if (!self.failed) std.debug.print("checks3d: smaa check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 
-    fn unreadable(self: *Check, path: []const u8) u8 {
+    fn unreadable(self: *Measure, path: []const u8) u8 {
         self.fail("cannot read {s} (a screenshot needs Metal, or a GL build; run --smaa-ref first)", .{path});
         return 1;
     }
@@ -191,3 +186,17 @@ fn differing(a: gfx.Rgba, b: gfx.Rgba) usize {
     }
     return n;
 }
+
+pub const Check = struct {
+    ref: bool = false,
+    measure: Measure = .{},
+    reference: Reference = .{},
+
+    pub fn start(self: *Check, run: []const u8, _: ?[]const u8) void {
+        self.ref = std.mem.eql(u8, run, "ref");
+    }
+
+    pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+        return if (self.ref) self.reference.step(world, frames, tick_count) else self.measure.step(world, frames, tick_count);
+    }
+};

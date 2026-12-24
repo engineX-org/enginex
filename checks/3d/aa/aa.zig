@@ -1,37 +1,33 @@
-//! Rendered check of antialiasing (`--aa-check`, needs a window and a GPU).
-//! `checks/aa.scene` hangs a lit block, turned so its edges are slanted, in front of the sky. The
+//! Rendered check of antialiasing (`checks3d --check=aa`, needs a window and a GPU).
+//! `scenes/aa.scene` hangs a lit block, turned so its edges are slanted, in front of the sky. The
 //! check takes a screenshot with MSAA and FXAA off, one with 4x MSAA and one with FXAA only, then
 //! looks at the pixels around the block's silhouette: without antialiasing the step from sky to
 //! block happens in one pixel, with it some pixels along the edge take values in between.
 const std = @import("std");
 const e = @import("enginex");
+const common = @import("../common.zig");
 
+const ecs = e.ecs;
 const gfx = e.gfx;
-
-pub const scene_text: [:0]const u8 = @embedFile("checks/aa.scene");
 
 const off_png = "zig-out/aa_off.png";
 const msaa_png = "zig-out/aa_msaa.png";
 const fxaa_png = "zig-out/aa_fxaa.png";
 
-/// How the check switches antialiasing: the same calls the Render Graph panel makes.
-pub const Setter = *const fn (msaa: u8, fxaa: bool) void;
-
 pub const Check = struct {
     t0: u32 = 0,
     failed: bool = false,
-    set: Setter,
 
     /// Call once per rendered frame. Returns the exit code when done.
-    pub fn step(self: *Check, frames: u32, tick_count: u32) ?u8 {
+    pub fn step(self: *Check, _: *ecs.World, frames: u32, tick_count: u32) ?u8 {
         if (tick_count < 40 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         switch (frames - self.t0) {
-            0 => self.set(1, false),
+            0 => common.setAntialiasing(1, false),
             4 => gfx.requestScreenshot(off_png),
-            10 => self.set(4, false),
+            10 => common.setAntialiasing(4, false),
             14 => gfx.requestScreenshot(msaa_png),
-            20 => self.set(1, true),
+            20 => common.setAntialiasing(1, true),
             24 => gfx.requestScreenshot(fxaa_png),
             30 => return self.evaluate(),
             else => {},
@@ -40,7 +36,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
+        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -57,7 +53,7 @@ pub const Check = struct {
         }
         const roi = Roi.of(off);
         const base = Edges.find(off, roi);
-        std.debug.print("hero3d: aa check: {d} hard edge pixels around the block\n", .{base.n});
+        std.debug.print("checks3d: aa check: {d} hard edge pixels around the block\n", .{base.n});
         if (base.n < 150) {
             self.fail("only {d} hard edge pixels in the block's region, is the block in view?", .{base.n});
             return 1;
@@ -65,11 +61,11 @@ pub const Check = struct {
         const reference = base.soften(off, roi);
         const m = base.soften(msaa, roi);
         const f = base.soften(fxaa, roi);
-        std.debug.print("hero3d: aa check: edge pixels with a value in between: off {d:.2}, msaa {d:.2}, fxaa {d:.2}\n", .{ reference, m, f });
+        std.debug.print("checks3d: aa check: edge pixels with a value in between: off {d:.2}, msaa {d:.2}, fxaa {d:.2}\n", .{ reference, m, f });
         if (reference > 0.02) self.fail("without antialiasing {d:.2} of the edge pixels have in-between values, wanted about none", .{reference});
         if (m < 0.35) self.fail("with 4x MSAA only {d:.2} of the edge pixels have in-between values, wanted at least 0.35", .{m});
         if (f < 0.35) self.fail("with FXAA only {d:.2} of the edge pixels have in-between values, wanted at least 0.35", .{f});
-        if (!self.failed) std.debug.print("hero3d: aa check ok\n", .{});
+        if (!self.failed) std.debug.print("checks3d: aa check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 

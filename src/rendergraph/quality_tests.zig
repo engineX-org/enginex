@@ -914,7 +914,7 @@ test "rendergraph: quality: the depth prepass added for the indirect light runs 
     }
     // A graph with only the scene's depth gets a prepass of its own, off until the stage is, and MSAA does not break it.
     {
-        const r = try Rig.open("examples/hero3d/hero3d_aa.zon");
+        const r = try Rig.open("checks/3d/aa.zon");
         defer r.close();
         const h = r.h();
         try q.addToGraph(h, .ssil);
@@ -988,7 +988,7 @@ test "rendergraph: quality: a 2D graph refuses volumetric fog" {
 test "rendergraph: quality: the graphs that already have some of the passes take the rest and every mode" {
     if (!profile.has3d) return error.SkipZigTest;
     defer clearWritten();
-    const paths = [_][:0]const u8{ "examples/hero3d/hero3d_aa.zon", "examples/hero3d/hero3d_fsr2.zon", "examples/hero3d/hero3d_smaa.zon" };
+    const paths = [_][:0]const u8{ "checks/3d/aa.zon", "checks/3d/fsr2.zon", "checks/3d/smaa.zon" };
     for (paths) |path| {
         const r = try Rig.open(path);
         defer r.close();

@@ -1,7 +1,7 @@
-//! Rendered check of the antialiasing and upscaling settings (`--quality-check`, needs a window and a GPU), on
+//! Rendered check of the antialiasing and upscaling settings (`checks3d --check=quality`, needs a window and a GPU), on
 //! the default graph of `hero3d.zon`. One process switches through none, FXAA, SMAA, MSAA 4x, TAA, FSR2
 //! Balanced, a render scale of 0.6 and back to off with `gfx.setAntialiasing` and `gfx.setUpscaler`, after
-//! `gfx.addToGraph` put in what the graph lacked, and takes a shot of each. `checks/taa.scene` is the scene.
+//! `gfx.addToGraph` put in what the graph lacked, and takes a shot of each. `scenes/taa.scene` is the scene.
 //!
 //! Each shot has the window's size and is not black. Each mode but none draws something other than none.
 //! The first shot is the graph as it was loaded with the antialiasing set to none; the last is the graph
@@ -11,9 +11,8 @@
 const std = @import("std");
 const e = @import("enginex");
 
+const ecs = e.ecs;
 const gfx = e.gfx;
-
-pub const scene_text: [:0]const u8 = @embedFile("checks/taa.scene");
 
 const Shot = enum { native0, none, fxaa, smaa, msaa, taa, fsr2, scale, off };
 const shot_names = [_][:0]const u8{
@@ -31,7 +30,7 @@ pub const Check = struct {
     failed: bool = false,
     fsr2_ran: bool = false,
 
-    pub fn step(self: *Check, frames: u32, tick_count: u32) ?u8 {
+    pub fn step(self: *Check, _: *ecs.World, frames: u32, tick_count: u32) ?u8 {
         // The orbit camera eases towards its place for a few seconds.
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
@@ -65,7 +64,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
+        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -117,22 +116,22 @@ pub const Check = struct {
             const img = maybe orelse continue;
             if (img.w != native0.w or img.h != native0.h) self.fail("shot {s} is {d}x{d}, the window is {d}x{d}", .{ @tagName(@as(Shot, @fromBackingInt(@intCast(i)))), img.w, img.h, native0.w, native0.h });
             const mean = meanLuma(img);
-            std.debug.print("hero3d: quality check: {s}: {d}x{d}, mean luma {d:.1}\n", .{ @tagName(@as(Shot, @fromBackingInt(@intCast(i)))), img.w, img.h, mean });
+            std.debug.print("checks3d: quality check: {s}: {d}x{d}, mean luma {d:.1}\n", .{ @tagName(@as(Shot, @fromBackingInt(@intCast(i)))), img.w, img.h, mean });
             if (mean < 4) self.fail("shot {s} is black (mean luma {d:.1})", .{ @tagName(@as(Shot, @fromBackingInt(@intCast(i)))), mean });
         }
         for ([_]Shot{ .fxaa, .smaa, .msaa, .taa, .fsr2, .scale }) |s| {
             const img = shots[@backingInt(s)] orelse continue;
             const n = differing(none, img);
-            std.debug.print("hero3d: quality check: {s} differs from none in {d} pixels\n", .{ @tagName(s), n });
+            std.debug.print("checks3d: quality check: {s} differs from none in {d} pixels\n", .{ @tagName(s), n });
             if (n == 0) self.fail("{s} draws the same image as none", .{@tagName(s)});
         }
         // Adding passes to the graph changes nothing while they are off, and off is native.
         const added = differingOutsideHero(native0, none);
         const off = differingOutsideHero(native0, shots[@backingInt(Shot.off)].?);
-        std.debug.print("hero3d: quality check: against the graph as loaded: after add to graph {d} pixels differ, after fsr2, render scale and off {d}\n", .{ added, off });
+        std.debug.print("checks3d: quality check: against the graph as loaded: after add to graph {d} pixels differ, after fsr2, render scale and off {d}\n", .{ added, off });
         if (added != 0) self.fail("after Add to graph with everything off {d} pixels differ from the graph as loaded", .{added});
         if (off != 0) self.fail("after FSR2 and the render scale with the upscaler off {d} pixels differ from the native shot", .{off});
-        if (!self.failed) std.debug.print("hero3d: quality check ok\n", .{});
+        if (!self.failed) std.debug.print("checks3d: quality check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 

@@ -1,5 +1,5 @@
-//! Rendered check of FSR2 (`--fsr2-check`, needs a window and a GPU), on the graph of `hero3d_fsr2.zon`
-//! at a render scale of 0.5, in the scene of the temporal check (`checks/taa.scene`: a block and a mover).
+//! Rendered check of FSR2 (`checks3d --check=fsr2`, needs a window and a GPU), on the graph of `fsr2.zon`
+//! at a render scale of 0.5, in the scene of the temporal check (`scenes/taa.scene`: a block and a mover).
 //!
 //! Size: every shot has the window's size, whatever the scene is rendered at. Sharpness: in the region
 //! of the block, FSR2 at 0.5 must be closer to the picture it is meant to reproduce (FSR2 at a render
@@ -9,10 +9,11 @@
 //! person camera, and one frame later the picture has none of the old view in it.
 const std = @import("std");
 const e = @import("enginex");
-const game = @import("game.zig");
-const aa = @import("aa_check.zig");
-const taa = @import("taa_check.zig");
+const common = @import("../common.zig");
+const aa = @import("aa.zig");
+const taa = @import("taa.zig");
 
+const ecs = e.ecs;
 const gfx = e.gfx;
 const render3d = e.render3d;
 const Vec3 = e.math3d.Vec3;
@@ -41,7 +42,7 @@ pub const Check = struct {
     vp0: e.math3d.Mat4 = e.math3d.Mat4.identity,
 
     /// Call once per rendered frame. Returns the exit code when done.
-    pub fn step(self: *Check, sim: *game.Sim, frames: u32, tick_count: u32) ?u8 {
+    pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) {
             self.t0 = frames;
@@ -59,29 +60,29 @@ pub const Check = struct {
         const h = g + 4 + gone;
         switch (k) {
             0 => {
-                taa.setPass("fsr2", true);
-                taa.place(sim, rest);
+                common.setPass("fsr2", true);
+                taa.place(world, rest);
             },
-            a + 1 => taa.setPass("fsr2", false),
+            a + 1 => common.setPass("fsr2", false),
             a + 5 => gfx.requestScreenshot(bilinear_png),
             b => {
                 setScale(1);
-                taa.setPass("fsr2", true);
+                common.setPass("fsr2", true);
             },
             c => gfx.requestScreenshot(native_png),
-            c + 2 => taa.setPass("fsr2", false),
+            c + 2 => common.setPass("fsr2", false),
             c + 6 => gfx.requestScreenshot(still_png),
             d => {
                 setScale(0.5);
-                taa.setPass("fsr2", true);
+                common.setPass("fsr2", true);
             },
             f => gfx.requestScreenshot(ref_png),
-            f + 4 => taa.place(sim, away),
+            f + 4 => taa.place(world, away),
             f + 4 + settle => gfx.requestScreenshot(away_png),
-            g => taa.place(sim, rest),
+            g => taa.place(world, rest),
             g + gone => gfx.requestScreenshot(back_png),
             h => gfx.requestScreenshot(old_png),
-            h + 4 => sim.setFirstPerson(true),
+            h + 4 => common.setFirstPerson(world, true),
             h + 4 + 1 => gfx.requestScreenshot(cut_png),
             h + 4 + 1 + settle => gfx.requestScreenshot(late_png),
             h + 4 + 1 + settle + 6 => return self.evaluate(),
@@ -91,7 +92,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
+        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -135,7 +136,7 @@ pub const Check = struct {
         const peak_bil = peakStep(bil, roi);
         const peak_native = peakStep(native, roi);
         const hard = aa.Edges.find(still, roi);
-        std.debug.print("hero3d: fsr2 check: error against FSR2 at scale 1: {d:.2} levels with FSR2 at 0.5, {d:.2} with a bilinear resample; steepest edge step: {d:.1} against {d:.1} (scale 1: {d:.1}); {d} hard edge pixels in the block's region\n", .{ err_fsr2, err_bil, peak_fsr2, peak_bil, peak_native, hard.n });
+        std.debug.print("checks3d: fsr2 check: error against FSR2 at scale 1: {d:.2} levels with FSR2 at 0.5, {d:.2} with a bilinear resample; steepest edge step: {d:.1} against {d:.1} (scale 1: {d:.1}); {d} hard edge pixels in the block's region\n", .{ err_fsr2, err_bil, peak_fsr2, peak_bil, peak_native, hard.n });
         if (hard.n < 150) self.fail("only {d} hard edge pixels in the block's region, is the block in view?", .{hard.n});
         if (err_fsr2 > 0.85 * err_bil) self.fail("FSR2 at 0.5 is {d:.2} levels off the picture at scale 1, the bilinear resample {d:.2}: it should be clearly closer", .{ err_fsr2, err_bil });
         if (peak_fsr2 < 1.1 * peak_bil) self.fail("the steepest edge step of FSR2 at 0.5 is {d:.1}, of the bilinear resample {d:.1}: FSR2 should be sharper", .{ peak_fsr2, peak_bil });
@@ -148,7 +149,7 @@ pub const Check = struct {
         const present = taa.diff(taa.mean(far, left), taa.mean(ref, left));
         const trail = taa.diff(taa.mean(back, left), taa.mean(ref, left));
         const returned = taa.diff(taa.mean(back, home), taa.mean(ref, home));
-        std.debug.print("hero3d: fsr2 check: mover away shows {d:.1} levels of it at its place, {d:.1} after it left {d} frames ago; back home {d:.1} off\n", .{ present, trail, gone, returned });
+        std.debug.print("checks3d: fsr2 check: mover away shows {d:.1} levels of it at its place, {d:.1} after it left {d} frames ago; back home {d:.1} off\n", .{ present, trail, gone, returned });
         if (present < 25) self.fail("the mover is not at its far place in the shot (only {d:.1} levels of difference)", .{present});
         if (trail > 3) self.fail("{d:.1} levels of the mover are left {d} frames after it moved: a ghost", .{ trail, gone });
         if (returned > 6) self.fail("the mover is {d:.1} levels off at its own place {d} frames after it came back", .{ returned, gone });
@@ -157,11 +158,11 @@ pub const Check = struct {
         const to_late = meanAbs(cut, late);
         const to_old = meanAbs(cut, old);
         const views = meanAbs(old, late);
-        std.debug.print("hero3d: fsr2 check: after the cut the picture is {d:.2} levels from the settled new view and {d:.2} from the old one (the two views differ by {d:.2})\n", .{ to_late, to_old, views });
+        std.debug.print("checks3d: fsr2 check: after the cut the picture is {d:.2} levels from the settled new view and {d:.2} from the old one (the two views differ by {d:.2})\n", .{ to_late, to_old, views });
         if (views < 8) self.fail("the first person view does not differ from the orbit view ({d:.2} levels): nothing was cut", .{views});
         if (to_late > 0.1 * to_old) self.fail("{d:.2} levels from the settled new view against {d:.2} from the old one: the history of the old view was kept", .{ to_late, to_old });
 
-        if (!self.failed) std.debug.print("hero3d: fsr2 check ok\n", .{});
+        if (!self.failed) std.debug.print("checks3d: fsr2 check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 

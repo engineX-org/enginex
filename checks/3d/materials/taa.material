@@ -1,0 +1,11 @@
+.{
+    .shader = "taa",
+    .sampler = .{ .filter = .nearest },
+    .note = "Temporal antialiasing: reprojects last frame's result with the velocity, clips it to the colours around the pixel and blends. blend is the share of the new frame, variance_clip the width of the clip box in standard deviations, sharpen undoes some of the softness, phases the length of the jitter sequence (1 turns the jitter off).",
+    .params = .{
+        .{ .name = "blend", .value = .{0.1} },
+        .{ .name = "variance_clip", .value = .{1.0} },
+        .{ .name = "sharpen", .value = .{0.25} },
+        .{ .name = "phases", .value = .{8} },
+    },
+}

@@ -1,9 +1,17 @@
 pub const Kind = enum { check, editor };
 
+pub const default_run = "check";
+
+pub const Run = struct {
+    name: []const u8,
+    graph: ?[]const u8 = null,
+};
+
 pub const Check = struct {
     name: []const u8,
     scene: []const u8,
     graph: []const u8 = "checks3d.zon",
+    runs: []const Run = &.{.{ .name = default_run }},
     kind: Kind = .check,
     bench: bool = false,
     about: []const u8,
@@ -61,5 +69,60 @@ pub const checks = [_]Check{
         .name = "roughness",
         .scene = "scenes/roughness.scene",
         .about = "Rendered check of the roughness limiter (window and GPU)",
+    },
+    .{
+        .name = "aa",
+        .scene = "scenes/aa.scene",
+        .about = "Rendered check of MSAA and FXAA (window and GPU)",
+    },
+    .{
+        .name = "taa",
+        .scene = "scenes/taa.scene",
+        .graph = "aa.zon",
+        .about = "Rendered check of temporal antialiasing and the render scale (window and GPU)",
+    },
+    .{
+        .name = "taasharpen",
+        .scene = "scenes/taasharpen.scene",
+        .graph = "aa.zon",
+        .about = "Rendered check that the sharpening of the temporal pass cannot push a bright rim past its bound (window and GPU)",
+    },
+    .{
+        .name = "taamotion",
+        .scene = "scenes/taamotion.scene",
+        .graph = "aa.zon",
+        .about = "Rendered check of the velocity of moving, skinned and blended meshes under temporal antialiasing (window and GPU)",
+    },
+    .{
+        .name = "fsr2",
+        .scene = "scenes/taa.scene",
+        .graph = "fsr2.zon",
+        .about = "Rendered check of FSR2 upscaling (window and GPU)",
+    },
+    .{
+        .name = "smaa",
+        .scene = "scenes/smaa.scene",
+        .graph = "smaa.zon",
+        .runs = &.{ .{ .name = "ref", .graph = "checks3d.zon" }, .{ .name = "check" } },
+        .about = "Rendered check of SMAA (window and GPU)",
+    },
+    .{
+        .name = "quality",
+        .scene = "scenes/taa.scene",
+        .about = "Rendered check of the antialiasing and upscaling settings (window and GPU)",
+    },
+    .{
+        .name = "editoraa",
+        .scene = "scenes/taa.scene",
+        .runs = &.{ .{ .name = "scene" }, .{ .name = "game" } },
+        .kind = .editor,
+        .about = "Editor check that the Render Graph panel preview follows the FXAA switch (window and GPU)",
+    },
+    .{
+        .name = "editortaa",
+        .scene = "scenes/taa.scene",
+        .graph = "aa.zon",
+        .kind = .editor,
+        .about = "Editor check of temporal antialiasing in the Scene view (window and GPU)",
     },
 };
