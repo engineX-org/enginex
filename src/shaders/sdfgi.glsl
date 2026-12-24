@@ -32,13 +32,41 @@ layout(binding=0) uniform gi_params {
     vec4 amb_sky;
     vec4 amb_gnd;
     vec4 cfg;              // bounce feedback, slabs of cells of a cascade in a pass over the cells, share of the new light a probe shows, 1 to read the sky
-    vec4 step_a;           // distance in cells of the jump of a flood step, 0, 0, 1 to test probes against surfaces
+    vec4 step_a;           // distance in cells of the jump of a flood step, 1 in the second voxel dispatch, 0, 1 to test probes against surfaces
     vec4 ring;             // rays traced per probe in this dispatch, 1 in the rounds of a warm-up, the slot to write, history slots
 };
 @end
 
 @block util
 const float PI = 3.14159265;
+
+// What the triangles leave in a cell: what the emissive ones cover of each of its faces (+x, -x, +y, ...), seen along the
+// face's axis (the sum over the triangles of their area in the cell times the cosine to the axis, over the area of the
+// face, in 1024ths, two faces to a word), the largest emission (shared exponent, 9 bits a colour), and the triangle whose
+// albedo and normal the cell takes: the one with the largest area in the cell (12 bits) and of those the last (20 bits).
+struct Acc {
+    uint f01;
+    uint f23;
+    uint f45;
+    uint e;
+    uint owner;
+};
+
+uint pack_e(vec3 c) {
+    c = clamp(c, vec3(0.0), vec3(65408.0));
+    float mx = max(c.r, max(c.g, c.b));
+    if (mx < 1e-6) return 0u;
+    int ex = clamp(int(floor(log2(mx))) + 1, -15, 16);
+    float sc = exp2(float(9 - ex));
+    uvec3 q = uvec3(min(c * sc + 0.5, vec3(511.0)));
+    return q.r | (q.g << 9u) | (q.b << 18u) | (uint(ex + 15) << 27u);
+}
+
+vec3 unpack_e(uint v) {
+    if (v == 0u) return vec3(0.0);
+    float sc = exp2(float(int(v >> 27u) - 15 - 9));
+    return vec3(float(v & 511u), float((v >> 9u) & 511u), float((v >> 18u) & 511u)) * sc;
+}
 
 int pmod(int a, int n) {
     return ((a % n) + n) % n;
@@ -54,6 +82,12 @@ ivec2 vox_px(int c, ivec3 a) {
     int dx = int(dims.x + 0.5);
     int dy = int(dims.y + 0.5);
     return ivec2(a.x + (a.z % cols) * dx, a.y + (a.z / cols) * dy + c * int(atlas.z + 0.5));
+}
+
+// Index of the cell at `a` of cascade `c` in a buffer with an entry per texel of the volumes.
+int vox_idx(int c, ivec3 a) {
+    ivec2 px = vox_px(c, a);
+    return px.y * (int(atlas.x + 0.5) * int(dims.x + 0.5)) + px.x;
 }
 
 // Direction of the octahedral map at `o` in 0..1; a point just outside the square continues across the
@@ -117,7 +151,9 @@ vec4 sdf_fetch(int c, ivec3 l) {
     return texelFetch(sampler2D(sdf_tex, gi_fetch), vox_px(c, pmod3(l, d)), 0);
 }
 
-float sdf_dist(int c, vec3 p) {
+// The field at `p`, filtered as a trilinear fetch would. With `surf` a solid cell counts as 0 and a free one as one more
+// than its distance, so that less one the value is about the distance to the surface of the voxels.
+float sdf_lerp(int c, vec3 p, bool surf) {
     float cs = cas[c].w;
     vec3 q = p / cs - 0.5;
     vec3 fl = floor(q);
@@ -125,6 +161,7 @@ float sdf_dist(int c, vec3 p) {
     ivec3 i0 = ivec3(fl);
     ivec3 dd = ivec3(dims.xyz + 0.5);
     ivec3 m0 = pmod3(i0, dd);
+    vec4 w = vec4((1.0 - f.x) * f.y, f.x * f.y, f.x * (1.0 - f.y), (1.0 - f.x) * (1.0 - f.y));
     if (m0.x + 1 < dd.x && m0.y + 1 < dd.y) {
         // The 2 x 2 cells of a slice are neighbours in the image: one gather gives them. A cell at the far edge of the grid
         // has its neighbour at the other end, which the gather would not find.
@@ -132,17 +169,26 @@ float sdf_dist(int c, vec3 p) {
         vec2 inv = 1.0 / vec2(textureSize(sampler2D(sdf_tex, gi_fetch), 0));
         vec4 a = textureGather(sampler2D(sdf_tex, gi_fetch), (vec2(vox_px(c, m0)) + 1.0) * inv, 0);
         vec4 b = textureGather(sampler2D(sdf_tex, gi_fetch), (vec2(vox_px(c, m1)) + 1.0) * inv, 0);
+        if (surf) {
+            a = mix(vec4(0.0), a + 1.0, greaterThan(a, vec4(0.5)));
+            b = mix(vec4(0.0), b + 1.0, greaterThan(b, vec4(0.5)));
+        }
         // The order of a gather: (x, y + 1), (x + 1, y + 1), (x + 1, y), (x, y).
-        vec4 w = vec4((1.0 - f.x) * f.y, f.x * f.y, f.x * (1.0 - f.y), (1.0 - f.x) * (1.0 - f.y));
         return dot(a, w) * (1.0 - f.z) + dot(b, w) * f.z;
     }
     float d = 0.0;
     for (int i = 0; i < 8; i++) {
         ivec3 o = ivec3(i & 1, (i >> 1) & 1, i >> 2);
         vec3 w3 = mix(vec3(1.0) - f, f, vec3(o));
-        d += w3.x * w3.y * w3.z * sdf_fetch(c, i0 + o).r;
+        float v = sdf_fetch(c, i0 + o).r;
+        if (surf) v = v > 0.5 ? v + 1.0 : 0.0;
+        d += w3.x * w3.y * w3.z * v;
     }
     return d;
+}
+
+float sdf_dist(int c, vec3 p) {
+    return sdf_lerp(c, p, false);
 }
 
 // The finest cascade from `first` that has the point with a margin for the filter, or -1.
@@ -162,17 +208,20 @@ struct Hit {
     float t;
     int c;
     ivec3 cell;
+    vec3 n;
     float vis;
 };
 
 // Marches from `ro` along `rd` for at most `tmax` metres, starting in cascade `first` and moving to coarser
-// ones. Returns true at a solid cell (its lattice cell in `h.cell`); `h.vis` is how open the ray was,
-// 1 when nothing came close (for soft shadows with the factor `k`). Returns false with `h.c` -1 where the ray left the
-// cascades, and -2 where it used up its `steps` close to a surface.
+// ones. Returns true at the surface of the voxels, with the solid cell nearest the point in `h.cell` and the surface's
+// normal in `h.n`; `h.vis` is how open
+// the ray was, 1 when nothing came close (for soft shadows with the factor `k`). Returns false with `h.c` -1 where the ray
+// left the cascades, and -2 where it used up its `steps` close to a surface.
 bool sdf_march(vec3 ro, vec3 rd, float tmax, int first, float k, int steps, out Hit h) {
     h.t = tmax;
     h.c = -1;
     h.cell = ivec3(0);
+    h.n = vec3(0.0);
     h.vis = 1.0;
     float t = 0.0;
     float vis = 1.0;
@@ -182,27 +231,50 @@ bool sdf_march(vec3 ro, vec3 rd, float tmax, int first, float k, int steps, out 
         int c = pick_cascade(p, first);
         if (c < 0) break;
         float cs = cas[c].w;
-        // Far from every surface the distance at the cell is enough: the point is within 0.87 cells of its centre,
-        // and a hit needs a solid cell centre within 0.55 cells, so a step of d0 - 0.87 - 0.85 cells skips nothing.
+        // Far from every surface the distance at the cell is enough: the point is within 0.87 cells of its centre, and a hit
+        // needs a solid cell among the 8 around the point, within 1.74 cells, so a step of d0 - 0.87 - 1.74 skips nothing.
         float d0 = sdf_fetch(c, ivec3(floor(p / cs))).r;
         if (d0 > 4.0) {
             if (t > 0.0 && k > 0.0) vis = min(vis, k * (d0 - 0.87) * cs / t);
-            t += (d0 - 1.75) * cs;
+            t += (d0 - 2.61) * cs;
             if (t >= tmax) break;
             continue;
         }
-        float d = sdf_dist(c, p);
-        if (d < 0.55) {
-            ivec3 cell = ivec3(floor(p / cs));
-            vec4 s = sdf_fetch(c, cell);
+        // Sphere tracing on the distance to the surface of the voxels, which reaches 0 about half a cell from a solid cell's
+        // centre, where its face is.
+        float s = sdf_lerp(c, p, true) - 1.0;
+        if (s < 0.05) {
+            // The solid cell nearest the point among the 8 around it, and the surface's normal: the gradient of the field.
+            vec3 q = p / cs - 0.5;
+            vec3 fl = floor(q);
+            vec3 f = q - fl;
+            ivec3 i0 = ivec3(fl);
+            float best = 1e9;
+            vec3 g = vec3(0.0);
+            for (int j = 0; j < 8; j++) {
+                ivec3 o = ivec3(j & 1, (j >> 1) & 1, j >> 2);
+                ivec3 cj = i0 + o;
+                float v = sdf_fetch(c, cj).r;
+                vec3 w3 = mix(vec3(1.0) - f, f, vec3(o));
+                vec3 sg = mix(vec3(-1.0), vec3(1.0), vec3(o));
+                v = v > 0.5 ? v + 1.0 : 0.0;
+                g += sg * vec3(w3.y * w3.z, w3.x * w3.z, w3.x * w3.y) * v;
+                if (v > 0.5) continue;
+                vec3 dj = f - vec3(o);
+                float dd = dot(dj, dj);
+                if (dd < best) {
+                    best = dd;
+                    h.cell = cj;
+                }
+            }
+            h.n = length(g) > 1e-4 ? normalize(g) : -rd;
             h.t = t;
             h.c = c;
-            h.cell = cell + ivec3(floor(s.yzw + 0.5));
             h.vis = 0.0;
             return true;
         }
-        if (t > 0.0) vis = min(vis, k * d * cs / t);
-        t += max((d - 0.85) * cs, 0.35 * cs);
+        if (t > 0.0 && k > 0.0) vis = min(vis, k * sdf_dist(c, p) * cs / t);
+        t += s * cs;
         if (t >= tmax) break;
     }
     // A ray that creeps along a surface until its steps run out has not left: `h.c` says so (-2).
@@ -234,6 +306,7 @@ layout(binding=0, rgba16f) uniform writeonly image2D vc_albedo;
 layout(binding=1, rgba16f) uniform writeonly image2D vc_normal;
 layout(binding=2, rgba16f) uniform writeonly image2D vc_emit;
 @include_block util
+layout(std430, binding=3) buffer vc_acc_t { Acc vc_acc[]; };
 
 void main() {
     ivec3 id = ivec3(gl_GlobalInvocationID);
@@ -247,12 +320,16 @@ void main() {
     imageStore(vc_albedo, px, vec4(0.0));
     imageStore(vc_normal, px, vec4(0.0));
     imageStore(vc_emit, px, vec4(0.0));
+    vc_acc[vox_idx(0, id)] = Acc(0u, 0u, 0u, 0u, 0u);
 }
 @end
 
-// One thread per triangle: writes albedo, normal and emission into every cell of the boxes that the
-// triangle touches. The triangles are 4 texels each: three corners with one channel of the albedo in w,
-// and the emission.
+// One thread per triangle, in two dispatches. The first (`step_a.y` 0) adds to every cell of the boxes that the triangle
+// touches what it covers of each of the cell's faces and its emission (see `Acc`), and claims the cell; the second writes
+// the albedo and normal of the triangle that claimed it, so that a cell that several triangles touch looks the same in
+// every run. A cell gives off its emission over the covered share of a face, so that a surface gives off the same light
+// whatever its size and place against the cells. The triangles are 4 texels each: three corners with one channel of the
+// albedo in w, and the emission.
 @cs cs_voxel
 layout(local_size_x=64, local_size_y=1, local_size_z=1) in;
 @include_block params
@@ -260,10 +337,39 @@ layout(binding=0) uniform texture2D tri_tex;
 layout(binding=0) uniform sampler vx_fetch;
 layout(binding=1, rgba16f) uniform writeonly image2D vx_albedo;
 layout(binding=2, rgba16f) uniform writeonly image2D vx_normal;
-layout(binding=3, rgba16f) uniform writeonly image2D vx_emit;
 @image_sample_type tri_tex unfilterable_float
 @sampler_type vx_fetch nonfiltering
 @include_block util
+layout(std430, binding=3) buffer vx_acc_t { Acc vx_acc[]; };
+
+// Area of the part of the triangle inside the box with centre `c` and half sizes `h`.
+float clip_area(vec3 c, vec3 h, vec3 a, vec3 b, vec3 d) {
+    vec3 poly[12];
+    vec3 tmp[12];
+    poly[0] = a - c;
+    poly[1] = b - c;
+    poly[2] = d - c;
+    int n = 3;
+    for (int k = 0; k < 6; k++) {
+        int ax = k >> 1;
+        float sg = (k & 1) == 0 ? 1.0 : -1.0;
+        int m = 0;
+        for (int i = 0; i < n; i++) {
+            vec3 p = poly[i];
+            vec3 q = poly[i + 1 < n ? i + 1 : 0];
+            float dp = h[ax] - sg * p[ax];
+            float dq = h[ax] - sg * q[ax];
+            if (dp >= 0.0) tmp[m++] = p;
+            if ((dp >= 0.0) != (dq >= 0.0)) tmp[m++] = mix(p, q, dp / (dp - dq));
+        }
+        n = m;
+        if (n < 3) return 0.0;
+        for (int i = 0; i < n; i++) poly[i] = tmp[i];
+    }
+    vec3 sum = vec3(0.0);
+    for (int i = 1; i + 1 < n; i++) sum += cross(poly[i] - poly[0], poly[i + 1] - poly[0]);
+    return 0.5 * length(sum);
+}
 
 bool axis_test(vec3 axis, vec3 v0, vec3 v1, vec3 v2, float h) {
     float p0 = dot(v0, axis);
@@ -315,6 +421,11 @@ void main() {
     float nl = length(nrm);
     if (nl < 1e-12) return;
     nrm /= nl;
+    // A surface that lies on the border of two cells is in the one behind it: the triangle moves a millimetre into its mesh,
+    // and a cell it only touches does not count.
+    v0 -= nrm * 1e-3;
+    v1 -= nrm * 1e-3;
+    v2 -= nrm * 1e-3;
     int c = int(job.x + 0.5);
     float cs = cas[c].w;
     ivec3 d = ivec3(dims.xyz + 0.5);
@@ -324,6 +435,9 @@ void main() {
     ivec3 cmin = max(ivec3(floor(lo)), o);
     ivec3 cmax = min(ivec3(floor(hi)), o + d - 1);
     if (any(greaterThan(cmin, cmax))) return;
+    bool emits = any(greaterThan(t3.rgb, vec3(0.0)));
+    bool claim = step_a.y < 0.5;
+    uint e = pack_e(t3.rgb);
     int budget = 262144;
     for (int z = cmin.z; z <= cmax.z; z++) {
         for (int y = cmin.y; y <= cmax.y; y++) {
@@ -332,14 +446,56 @@ void main() {
                 ivec3 l = ivec3(x, y, z);
                 if (!in_boxes(l)) continue;
                 vec3 centre = (vec3(l) + 0.5) * cs;
-                if (!tri_box(centre, 0.5 * cs + 1e-3, v0, v1, v2)) continue;
-                ivec2 px = vox_px(c, pmod3(l, d));
-                imageStore(vx_albedo, px, vec4(albedo, 1.0));
-                imageStore(vx_normal, px, vec4(nrm, 1.0));
-                imageStore(vx_emit, px, vec4(t3.rgb, 0.0));
+                if (!tri_box(centre, 0.5 * cs - 1e-4, v0, v1, v2)) continue;
+                int k = vox_idx(0, pmod3(l, d));
+                if (!claim) {
+                    if ((vx_acc[k].owner & 1048575u) != tri) continue;
+                    ivec2 px = vox_px(c, pmod3(l, d));
+                    imageStore(vx_albedo, px, vec4(albedo, 1.0));
+                    imageStore(vx_normal, px, vec4(nrm, 1.0));
+                    continue;
+                }
+                float cover = min(clip_area(centre, vec3(0.5 * cs), v0, v1, v2) / (cs * cs), 1.0);
+                atomicMax(vx_acc[k].owner, (uint(cover * 4095.0 + 0.5) << 20u) | tri);
+                if (!emits) continue;
+                atomicMax(vx_acc[k].e, e);
+                vec3 proj = abs(nrm) * (cover * 1024.0);
+                atomicAdd(vx_acc[k].f01, uint(proj.x + 0.5) << (nrm.x < 0.0 ? 16u : 0u));
+                atomicAdd(vx_acc[k].f23, uint(proj.y + 0.5) << (nrm.y < 0.0 ? 16u : 0u));
+                atomicAdd(vx_acc[k].f45, uint(proj.z + 0.5) << (nrm.z < 0.0 ? 16u : 0u));
             }
         }
     }
+}
+@end
+
+// Turns what the emissive triangles left in the cells of the boxes of cascade `job.x` into images: the emission, and the
+// covered shares of the faces, 5 bits a face in 31sts, face f at bit 5 f.
+@cs cs_voxel_emit
+layout(local_size_x=8, local_size_y=8, local_size_z=1) in;
+@include_block params
+layout(binding=0, r32ui) uniform writeonly uimage2D ve_faces;
+layout(binding=2, rgba16f) uniform writeonly image2D ve_emit;
+@include_block util
+layout(std430, binding=1) readonly buffer ve_acc_t { Acc ve_acc[]; };
+
+void main() {
+    ivec3 id = ivec3(gl_GlobalInvocationID);
+    ivec3 d = ivec3(dims.xyz + 0.5);
+    if (id.x >= d.x || id.y >= d.y || id.z >= d.z) return;
+    int c = int(job.x + 0.5);
+    ivec3 o = ivec3(cas[c].xyz);
+    ivec3 l = o + pmod3(id - o, d);
+    if (!in_boxes(l)) return;
+    Acc a = ve_acc[vox_idx(0, id)];
+    uint q = 0u;
+    for (int f = 0; f < 6; f++) {
+        uint word = f < 2 ? a.f01 : (f < 4 ? a.f23 : a.f45);
+        float share = min(float((word >> uint(16 * (f & 1))) & 65535u) / 1024.0, 1.0);
+        q |= uint(share * 31.0 + 0.5) << uint(5 * f);
+    }
+    imageStore(ve_faces, vox_px(c, id), uvec4(q, 0u, 0u, 0u));
+    imageStore(ve_emit, vox_px(c, id), vec4(unpack_e(a.e), 0.0));
 }
 @end
 
@@ -442,14 +598,12 @@ layout(local_size_x=8, local_size_y=8, local_size_z=1) in;
 @include_block params
 layout(binding=0) uniform texture2D d_albedo;
 layout(binding=1) uniform texture2D d_normal;
-layout(binding=2) uniform texture2D d_emit;
-layout(binding=3) uniform texture2D d_sdf;
-layout(binding=4) uniform texture2D d_lights;
+layout(binding=2) uniform texture2D d_sdf;
+layout(binding=3) uniform texture2D d_lights;
 layout(binding=0) uniform sampler d_fetch;
-layout(binding=5, rgba16f) uniform writeonly image2D d_out;
+layout(binding=4, rgba16f) uniform writeonly image2D d_out;
 @image_sample_type d_albedo unfilterable_float
 @image_sample_type d_normal unfilterable_float
-@image_sample_type d_emit unfilterable_float
 @image_sample_type d_sdf unfilterable_float
 @image_sample_type d_lights unfilterable_float
 @sampler_type d_fetch nonfiltering
@@ -478,7 +632,6 @@ void main() {
     }
     vec3 n = texelFetch(sampler2D(d_normal, d_fetch), px, 0).xyz;
     n = length(n) > 0.1 ? normalize(n) : vec3(0.0, 1.0, 0.0);
-    vec3 emi = texelFetch(sampler2D(d_emit, d_fetch), px, 0).rgb;
     ivec3 o = ivec3(cas[c].xyz);
     ivec3 l = o + pmod3(a - o, d);
     float cs = cas[c].w;
@@ -519,7 +672,7 @@ void main() {
         sdf_march(start, L, max(dist - 0.5 * cs, 0.0), c, 8.0, 112, h);
         e += radiance * (ndl * h.vis);
     }
-    imageStore(d_out, px, vec4(alb.rgb * e / PI + emi, 1.0));
+    imageStore(d_out, px, vec4(alb.rgb * e / PI, 1.0));
 }
 @end
 
@@ -747,10 +900,12 @@ layout(local_size_x=8, local_size_y=8, local_size_z=1) in;
 @include_block params
 layout(binding=0) uniform texture2D o_sdf;
 layout(binding=1) uniform texture2D o_place;
+layout(binding=2) uniform texture2D o_emit;
 layout(binding=0) uniform sampler o_fetch;
-layout(binding=2, rgba16f) uniform writeonly image2D o_out;
+layout(binding=3, rgba16f) uniform writeonly image2D o_out;
 @image_sample_type o_sdf unfilterable_float
 @image_sample_type o_place unfilterable_float
+@image_sample_type o_emit unfilterable_float
 @sampler_type o_fetch nonfiltering
 #define sdf_tex o_sdf
 #define gi_fetch o_fetch
@@ -771,7 +926,19 @@ float probe_view(int c, vec3 from, vec3 to, ivec3 o, ivec3 d) {
     for (int i = 0; i < 48; i++) {
         ivec3 cell = ivec3(floor(from + dir * t));
         if (any(lessThan(cell, o)) || any(greaterThanEqual(cell, o + d))) break;
-        float dd = sdf_fetch(c, cell).r;
+        vec4 sd = sdf_fetch(c, cell);
+        float dd = sd.r;
+        // A cell that gives off light does not hide a probe: a lamp lights what is around it. Whether a solid cell is the
+        // nearest to a point beside a lamp that stands on a floor can go either way, so the cells beside the point count too.
+        if (dd < 1.5) {
+            bool lamp = false;
+            for (int n = 0; n < 7 && !lamp; n++) {
+                ivec3 nc = cell;
+                if (n > 0) nc[(n - 1) >> 1] += ((n - 1) & 1) == 0 ? 1 : -1;
+                lamp = any(greaterThan(texelFetch(sampler2D(o_emit, o_fetch), vox_px(c, pmod3(nc, d)), 0).rgb, vec3(0.0)));
+            }
+            if (lamp) dd = max(dd, 1.0);
+        }
         dmin = min(dmin, dd);
         if (dd < 0.5 || t >= len) break;
         t = min(t + max(dd - 0.87, 0.5), len);
@@ -867,6 +1034,8 @@ layout(binding=2) uniform texture2D t_ctl;
 layout(binding=3) uniform texture2D t_env;
 layout(binding=4) uniform texture2D t_normal;
 layout(binding=5) uniform texture2D t_place;
+layout(binding=7) uniform texture2D t_emit;
+layout(binding=8) uniform utexture2D t_faces;
 layout(binding=0) uniform sampler t_fetch;
 layout(binding=1) uniform sampler t_env_smp;
 layout(binding=6, rgba16f) uniform writeonly image2D t_out;
@@ -875,6 +1044,8 @@ layout(binding=6, rgba16f) uniform writeonly image2D t_out;
 @image_sample_type t_ctl unfilterable_float
 @image_sample_type t_normal unfilterable_float
 @image_sample_type t_place unfilterable_float
+@image_sample_type t_emit unfilterable_float
+@image_sample_type t_faces uint
 @sampler_type t_fetch nonfiltering
 #define sdf_tex t_sdf
 #define gi_fetch t_fetch
@@ -924,8 +1095,17 @@ void main() {
                 ivec3 dd = ivec3(dims.xyz + 0.5);
                 ivec2 vp = vox_px(h.c, pmod3(h.cell, dd));
                 vec3 nn = texelFetch(sampler2D(t_normal, t_fetch), vp, 0).xyz;
-                // The back of a surface gives no light.
-                rad = dot(nn, rd) > 0.1 ? vec3(0.0) : texelFetch(sampler2D(t_light, t_fetch), vp, 0).rgb;
+                // The back of a surface gives no light. A cell gives off its emission over the share of its faces that its
+                // emitters cover, for the faces that the surface where the ray ends faces.
+                vec3 lit = dot(nn, rd) > 0.1 ? vec3(0.0) : texelFetch(sampler2D(t_light, t_fetch), vp, 0).rgb;
+                uint q = texelFetch(usampler2D(t_faces, t_fetch), vp, 0).r;
+                float num = 0.0;
+                for (int f = 0; f < 6; f++) {
+                    float share = float((q >> uint(5 * f)) & 31u) / 31.0;
+                    num += share * max(0.0, (f & 1) == 0 ? h.n[f >> 1] : -h.n[f >> 1]);
+                }
+                float den = abs(h.n.x) + abs(h.n.y) + abs(h.n.z);
+                rad = lit + texelFetch(sampler2D(t_emit, t_fetch), vp, 0).rgb * (den > 1e-3 ? num / den : 0.0);
             } else if (h.c == -2) {
                 // Grazing a surface for good: not the sky.
                 rad = vec3(0.0);
@@ -1083,6 +1263,7 @@ void main() {
 
 @program sdfgi_voxel_clear cs_voxel_clear
 @program sdfgi_voxel cs_voxel
+@program sdfgi_voxel_emit cs_voxel_emit
 @program sdfgi_jfa_init cs_jfa_init
 @program sdfgi_jfa_step cs_jfa_step
 @program sdfgi_jfa_final cs_jfa_final

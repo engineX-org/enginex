@@ -178,6 +178,38 @@
             },
         },
         .{
+            .id = 73,
+            .name = "lamp 1m",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 1.4, -100, -5.5 } },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/sdfgi_glow.material", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 74,
+            .name = "lamp 0.4",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 1.4, -100, -5.5 }, .scale = .{ 0.4, 0.4, 0.4 } },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/sdfgi_glow.material", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 75,
+            .name = "lamp 0.2",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 1.4, -100, -5.5 }, .scale = .{ 0.2, 0.2, 0.2 } },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/sdfgi_glow.material", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 76,
+            .name = "lamp panel",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 1.4, -100, -5.5 }, .scale = .{ 1, 0.05, 1 } },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/sdfgi_glow.material", .cast_shadows = false },
+            },
+        },
+        .{
             .id = 80,
             .name = "box floor",
             .components = .{
