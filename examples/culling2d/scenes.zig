@@ -18,7 +18,9 @@ const p2d = e.particles2d;
 const ecs = e.ecs;
 const tr = e.transform;
 
-pub const Scene = enum { single, zoom, split, bench };
+/// `left` and `right` draw one output of `split`, with the camera and the items of that half, as the only
+/// output of the window part where `split` shows it.
+pub const Scene = enum { single, zoom, split, left, right, bench };
 
 pub var current: Scene = .single;
 /// Sprites of the bench scene.
@@ -105,7 +107,8 @@ const shot_frame: u32 = 8;
 
 /// Particle emitters around the edge of every view at the frame of the shot: some straddle it, some lie wholly
 /// outside, with bounds that reach in or do not. A wrong bound or a wrong cull changes the picture.
-fn spawnParticles(s: Scene) void {
+fn spawnParticles(scene: Scene) void {
+    const s = family(scene);
     // The same scene again (the other variant of a check) starts the same emitters over: the seed of an emitter
     // includes the index of its entity, so new entities would be other particles.
     if (s == emitters_for and emitters.items.len > 0) {
@@ -171,12 +174,24 @@ pub fn outputs(s: Scene) usize {
     return if (s == .split) 2 else 1;
 }
 
+fn family(s: Scene) Scene {
+    return if (s == .left or s == .right) .split else s;
+}
+
+fn sourceOutput(s: Scene, o: usize) usize {
+    return switch (s) {
+        .left => 0,
+        .right => 1,
+        else => o,
+    };
+}
+
 pub fn viewOf(s: Scene, o: usize, frame: u32) View {
     const t: f32 = @floatFromInt(frame);
     switch (s) {
         .single, .bench => return .{ .center = v2(150 + 7 * t, 60 + 3 * t), .zoom = 1, .w = gfx.view_w, .h = gfx.view_h },
         .zoom => return .{ .center = v2(-300 + 5 * t, 200 - 2 * t), .zoom = 1.7, .w = gfx.view_w, .h = gfx.view_h },
-        .split => return if (o == 0)
+        .left, .right, .split => return if (sourceOutput(s, o) == 0)
             .{ .center = v2(-200 + 6 * t, 80), .zoom = 1, .w = gfx.view_w * 0.5, .h = gfx.view_h }
         else
             .{ .center = v2(1300 - 4 * t, 700 + 2 * t), .zoom = 0.75, .w = gfx.view_w * 0.5, .h = gfx.view_h },
@@ -325,7 +340,11 @@ fn hud(h: *gfx.Canvas, v: View) void {
 pub fn record(frame: u32) void {
     const n_out = outputs(current);
     var rects: [2]Rect = undefined;
-    if (n_out == 1) {
+    if (current == .left) {
+        rects[0] = Rect.r(0, 0, 0.5, 1);
+    } else if (current == .right) {
+        rects[0] = Rect.r(0.5, 0, 0.5, 1);
+    } else if (n_out == 1) {
         rects[0] = Rect.r(0, 0, 1, 1);
     } else {
         rects = .{ Rect.r(0, 0, 0.5, 1), Rect.r(0.5, 0, 0.5, 1) };
@@ -338,14 +357,17 @@ pub fn record(frame: u32) void {
     w.z = -10;
     w.rect(Rect.r(-5000, -3000, 10000, 6000), Color.rgba(0.55, 0.55, 0.55, 0.6));
     w.lit = false;
+    if (current != .bench) {
+        for (0..outputs(family(current))) |so| lightsFor(viewOf(.split, so, frame), 99 + @as(u32, @intCast(so)) * 13);
+    }
     for (0..n_out) |o| {
         const v = viewOf(current, o, frame);
         gfx.setOutputView(@intCast(o), .{ .center = v.center, .zoom = v.zoom });
+        const so: u32 = @intCast(sourceOutput(current, o));
         background(gfx.layerFor("bg", @intCast(o)), v);
         hud(gfx.layerFor("hud", @intCast(o)), v);
         if (current != .bench) {
-            edgeItems(w, n, v, 4242 + @as(u32, @intCast(o)) * 77);
-            lightsFor(v, 99 + @as(u32, @intCast(o)) * 13);
+            edgeItems(w, n, v, 4242 + so * 77);
         }
     }
     if (current == .bench) {

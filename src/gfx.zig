@@ -2212,19 +2212,26 @@ fn captureGlSized(path: []const u8, w: i32, h: i32) void {
     writePng(path, px, w, h, true);
 }
 
-/// The swapchain of the frame being drawn. sokol_app acquires the next image on the first
-/// `sglue.swapchain()` call after a present, so asking again after the commit would take a second one.
+/// The swapchain of the frame being drawn. sokol_app acquires the next image on every `sglue.swapchain()`
+/// call and asserts when the previous one was not presented, so a frame asks once and every pass on the
+/// window (one per output, the editor, the overlays) takes the same image.
 var vk_swapchain: sg.Swapchain = .{};
+var vk_swapchain_taken = false;
 
 /// The swapchain of the window for `sg.beginPass`. Every pass on the window takes it from here.
 pub fn frameSwapchain() sg.Swapchain {
+    if (is_vk and vk_swapchain_taken) return vk_swapchain;
     if (offscreen) {
         offscreen_vk.acquire();
         vk_swapchain = offscreen_vk.swapchain(fixed_size.?[0], fixed_size.?[1]);
+        vk_swapchain_taken = true;
         return vk_swapchain;
     }
     const sc = sglue.swapchain();
-    if (is_vk) vk_swapchain = sc;
+    if (is_vk) {
+        vk_swapchain = sc;
+        vk_swapchain_taken = true;
+    }
     return sc;
 }
 
@@ -3034,7 +3041,7 @@ fn runLights(rt: *const RtStep, g: *const OutGeo, light_first: u32) void {
     }
 }
 
-fn runSoftLights(ls: pl.LightsStep, rt: *const RtStep, g: *const OutGeo, light_first: u32) void {
+fn runSoftLights(ls: pl.LightsStep, rt: *const RtStep, g: *const OutGeo, light_first: u32, out: u8) void {
     lights2d.run(.{
         .pipe = rt.pipe,
         .vbuf = vbuf,
@@ -3049,6 +3056,7 @@ fn runSoftLights(ls: pl.LightsStep, rt: *const RtStep, g: *const OutGeo, light_f
         .normal = if (ls.normal) |s| slot_imgs[s].tex else null,
         .flipped = !origin_top_left,
         .ctx = cur_ctx,
+        .output = out,
     });
 }
 
@@ -3377,8 +3385,10 @@ pub fn endFrame() void {
         slot_imgs = slot_sets[r.set];
         realizeSlots();
         if (lights2d.soft_used) {
-            const g0 = &geos[ri][0];
-            lights2d.buildShadows(.{ .eye = g0.eye, .zoom = g0.zoom, .w = g0.vw, .h = g0.vh, .ctx = cur_ctx });
+            var views: [pl.max_outputs]lights2d.View = undefined;
+            const n_views: usize = if (editor_mode) 1 else plan.outputs;
+            for (views[0..n_views], geos[ri][0..n_views]) |*sv, *gv| sv.* = .{ .eye = gv.eye, .zoom = gv.zoom, .w = gv.vw, .h = gv.vh, .ctx = cur_ctx };
+            lights2d.buildShadows(views[0..n_views]);
         }
         if (editor_mode) render3d_render.prepareView(r.set, r.view3d) else if (ri == 0) render3d_render.uploadFrame();
         for (plan.steps, rt_steps, 0..) |*st, *rt, step_i| {
@@ -3403,7 +3413,7 @@ pub fn endFrame() void {
                 .lights => |ls| {
                     if (st.begin) beginOffscreen(&.{ls.target});
                     if (graph_passes[st.pass].enabled) {
-                        if (ls.soft) runSoftLights(ls, rt, g, light_first) else runLights(rt, g, light_first);
+                        if (ls.soft) runSoftLights(ls, rt, g, light_first, st.output) else runLights(rt, g, light_first);
                     }
                     if (st.end) sg.endPass();
                 },
@@ -3487,6 +3497,7 @@ pub fn endFrame() void {
         }
     }
     zfinal.end();
+    vk_swapchain_taken = false;
     if (shot) |path| {
         // Its own zone: the blocking readback and PNG encode would otherwise skew gfx.commit.
         const zshot = prof.zone("gfx.screenshot");
