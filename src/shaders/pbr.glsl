@@ -6,6 +6,7 @@
 // textures (base_tex is sRGB, the others are linear: normal_tex in OpenGL convention, orm_tex has
 // occlusion in R, roughness in G, metalness in B).
 @include fog_amount.glsl
+@include shadow_filter.glsl
 
 @vs vs_static
 @glsl_options fixup_clipspace
@@ -74,6 +75,8 @@ layout(binding=2) uniform sys_fs_frame {
     vec4 gi_cas[8];        // per cascade: lattice of its first probe, metres per cell
     vec4 rough_limit;      // roughness limiter: 1 when on, amount, limit, 0
     vec4 decal_a;          // decals: number in the light texture (0: none), texels per decal, decals per texture row, 0
+    vec4 shadow_a;         // x: 0 while no temporal pass runs, else 1 to 16, moving the noise of the shadow filter every frame; y: tan of the sun's angular size (0: shadows that do not soften with distance)
+    vec4 spot_nf[4];       // per spot shadow slot: near, far, radius of the source in metres, tan of half the field of view
 };
 layout(binding=3) uniform fs_material {
     vec4 base_color;       // @color
@@ -137,23 +140,7 @@ float shadow_tap(texture2D tex, vec2 uv, float ref) {
     return texture(sampler2DShadow(tex, sys_shadow_smp), vec3(uv, ref));
 }
 
-// Percentage-closer filter over 3 x 3 hardware-filtered taps inside one tile of a 2 x 2 atlas.
-float shadow_pcf(texture2D tex, int tile, vec2 uv, float ref, float atlas) {
-    float texel = 2.0 / atlas;
-    uv = clamp(uv, vec2(2.0 * texel), vec2(1.0 - 2.0 * texel));
-    vec2 base = (vec2(float(tile & 1), float(tile >> 1)) + uv) * 0.5;
-    float s = 0.0;
-    for (int y = -1; y <= 1; y++) {
-        for (int x = -1; x <= 1; x++) {
-            s += shadow_tap(tex, base + vec2(float(x), float(y)) / atlas, ref);
-        }
-    }
-    return s / 9.0;
-}
-
-float pick(vec4 v, int i) {
-    return i == 0 ? v.x : (i == 1 ? v.y : (i == 2 ? v.z : v.w));
-}
+@include_block shadow_filter
 
 vec2 to_shadow_uv(vec3 ndc) {
     vec2 uv = ndc.xy * 0.5 + 0.5;
@@ -176,7 +163,7 @@ float sun_shadow(vec3 wpos, vec3 n, float ndl, float view_depth, out int cascade
     vec3 ndc = clip.xyz / clip.w;
     mat4 vp = cascade_vp[cascade];
     float ndc_per_metre = length(vec3(vp[0][2], vp[1][2], vp[2][2]));
-    return shadow_pcf(sys_sun_shadow, cascade, to_shadow_uv(ndc), ndc.z - sun_params.x * ndc_per_metre, sun_params.z);
+    return sun_pcf(sys_sun_shadow, cascade, count, view_depth, to_shadow_uv(ndc), ndc.z - sun_params.x * ndc_per_metre, sun_params.z, ndc_per_metre, shadow_a.y, pcf_turn(gl_FragCoord.xy, shadow_a.x));
 }
 
 float spot_shadow(int slot, vec3 wpos, vec3 n, float ndl) {
@@ -188,7 +175,7 @@ float spot_shadow(int slot, vec3 wpos, vec3 n, float ndl) {
     vec3 axis = vec3(vp[0][3], vp[1][3], vp[2][3]);
     vec4 nearer = vp * vec4(p - axis * pick(spot_bias, slot), 1.0);
     float ref = nearer.w > 1e-4 ? nearer.z / nearer.w : 0.0;
-    return shadow_pcf(sys_spot_shadow, slot, to_shadow_uv(ndc), ref, spot_params.x);
+    return spot_pcf(sys_spot_shadow, slot, to_shadow_uv(ndc), ref, spot_params.x, spot_nf[slot], pcf_turn(gl_FragCoord.xy, shadow_a.x));
 }
 
 // The six faces of a point light's shadow map, as `shadow.point_faces` has them: a 90 degree
@@ -785,9 +772,9 @@ void main() {
         vec4 clip = cascade_vp[c] * vec4(v_pos, 1.0);
         vec3 n3 = clip.xyz / clip.w;
         vec2 uv = to_shadow_uv(n3);
-        float a = shadow_pcf(sys_sun_shadow, c, uv, n3.z - 0.2, sun_params.z);
-        float b = shadow_pcf(sys_sun_shadow, c, uv, n3.z, sun_params.z);
-        float d = shadow_pcf(sys_sun_shadow, c, uv, n3.z + 0.2, sun_params.z);
+        float a = shadow_pcf(sys_sun_shadow, c, uv, n3.z - 0.2, sun_params.z, 1.0, 0.0);
+        float b = shadow_pcf(sys_sun_shadow, c, uv, n3.z, sun_params.z, 1.0, 0.0);
+        float d = shadow_pcf(sys_sun_shadow, c, uv, n3.z + 0.2, sun_params.z, 1.0, 0.0);
         color = vec3(a, b, d);
         if (n3.z > 1.0 || n3.z < 0.0) color = vec3(1.0, 0.0, 1.0);
     }

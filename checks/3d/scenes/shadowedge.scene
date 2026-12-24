@@ -1,0 +1,117 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "sun wall",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, -1, -8.2 }, .scale = .{ 30, 8, 0.4 } },
+                .Mesh3D = .{ .mesh = "builtin:cube" },
+            },
+        },
+        .{
+            .id = 2,
+            .name = "sun screen near",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 7.4, -4 }, .scale = .{ 20, 0.2, 6 } },
+                .Mesh3D = .{ .mesh = "builtin:cube" },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "sun screen far",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 7.4, -7.7 }, .scale = .{ 20, 0.2, 0.6 } },
+                .Mesh3D = .{ .mesh = "builtin:cube" },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "spot wall",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 60, -1, -8.2 }, .scale = .{ 30, 8, 0.4 } },
+                .Mesh3D = .{ .mesh = "builtin:cube" },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "spot screen near",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 60, 7.4, -4 }, .scale = .{ 20, 0.2, 6 } },
+                .Mesh3D = .{ .mesh = "builtin:cube" },
+            },
+        },
+        .{
+            .id = 6,
+            .name = "spot screen far",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 60, 7.4, -7.7 }, .scale = .{ 20, 0.2, 0.6 } },
+                .Mesh3D = .{ .mesh = "builtin:cube" },
+            },
+        },
+        .{
+            .id = 7,
+            .name = "seam ground",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 120, -0.2, -20 }, .scale = .{ 40, 0.2, 100 } },
+                .Mesh3D = .{ .mesh = "builtin:cube" },
+            },
+        },
+        .{
+            .id = 8,
+            .name = "seam plank",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 118, 1.5, -20 }, .scale = .{ 2, 0.1, 100 } },
+                .Mesh3D = .{ .mesh = "builtin:cube" },
+            },
+        },
+        .{
+            .id = 9,
+            .name = "contact ground",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 180, -0.2, -20 }, .scale = .{ 40, 0.2, 100 } },
+                .Mesh3D = .{ .mesh = "builtin:cube" },
+            },
+        },
+        .{
+            .id = 10,
+            .name = "contact ramp",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 182, 0, 0 }, .rot_deg = .{ 11.3099, 0, 0 }, .scale = .{ 2, 0.1, 20 } },
+                .Mesh3D = .{ .mesh = "builtin:cube" },
+            },
+        },
+        .{
+            .id = 11,
+            .name = "camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0.2, 3.9, -1.5 } },
+                .Camera3D = .{ .fov_deg = 30, .far = 160, .priority = 1 },
+            },
+        },
+        .{
+            .id = 12,
+            .name = "sun",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot_deg = .{ -77.963, -4.1248, 0 } },
+                .DirectionalLight3D = .{ .intensity = 12, .cascades = 1, .shadow_distance = 40 },
+            },
+        },
+        .{
+            .id = 13,
+            .name = "sun seam",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot_deg = .{ -53.1301, -90, 0 } },
+                .DirectionalLight3D = .{ .enabled = false, .shadow_distance = 45 },
+            },
+        },
+        .{
+            .id = 14,
+            .name = "spot",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 59.72, 35.196, -1.294 }, .rot_deg = .{ -77.963, -4.1248, 0 } },
+                .SpotLight3D = .{ .intensity = 3300, .range = 60, .inner_deg = 10, .outer_deg = 40, .enabled = false },
+            },
+        },
+    },
+}

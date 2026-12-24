@@ -2652,7 +2652,14 @@ props, 86 point and spot lights, a sun with cascaded shadows, spot shadows and p
   reach, is not drawn. `PointLight3D.depth_bias` is in metres along the face axis; the normal offset follows
   the texel size at the fragment's distance. `render3d.settings.point_shadows = false` turns them off
   to compare. Counters: `render3d.point_lights`, `render3d.point_faces`, `render3d.point_draws`. Not done: caching the
-  faces of lights that do not move, soft edges beyond the 3 x 3 PCF.
+  faces of lights that do not move, soft edges beyond the 3 x 3 PCF (the sun and spot lights have the rotated disk above).
+- Sun and spot shadows are filtered with 8 hardware-compared taps on a Vogel disk, rotated per pixel by interleaved gradient
+  noise. The radius is 2 texels of the cascade, and it follows the view depth between the cascades, so an edge keeps its
+  width in metres across a seam. The rotation changes every frame only while a temporal pass (TAA or FSR2) runs and
+  averages it; with none, a still camera shows the same dither in every frame. `DirectionalLight3D.angular_size_deg`
+  (0; the real sun is about 0.5) and `SpotLight3D.radius` (0 m) soften the edge with the distance from the caster to the
+  lit surface, found by a search for blockers and then a wider disk (at most 10 texels); a contact stays sharp. 0 keeps the
+  plain 2 texel filter. Volumetric fog takes the same filter.
 - Shadow bias is in metres for every light: `SpotLight3D.depth_bias` (0.02) along the axis of the cone and
   `DirectionalLight3D.depth_bias` (0.02) along the light, in every cascade. A shadow starts that far from its caster
   and no farther, at 2 m or 12 m from a spot light and in any cascade. The shader converts the length to depth for
