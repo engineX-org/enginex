@@ -1,14 +1,13 @@
-//! Rendered check of debug drawing (`--debugdraw-check`, needs a window and a GPU).
+//! Rendered check of debug drawing (`checks3d --check=debugdraw`, needs a window and a GPU).
 const std = @import("std");
 const e = @import("enginex");
-const game = @import("game.zig");
+const common = @import("../common.zig");
 
+const ecs = e.ecs;
 const gfx = e.gfx;
 const render3d = e.render3d;
 const m = e.math;
 const Vec3 = e.math3d.Vec3;
-
-pub const scene_text: [:0]const u8 = @embedFile("checks/debugdraw.scene");
 
 const png_ref: [:0]const u8 = "zig-out/debugdraw_ref.png";
 const png_on: [:0]const u8 = "zig-out/debugdraw_on.png";
@@ -36,8 +35,8 @@ fn boxOf(center: Vec3) e.math3d.Aabb {
     return .{ .min = center.sub(h), .max = center.add(h) };
 }
 
-fn drawShapes(sim: *game.Sim) void {
-    const d = e.debug.of(&sim.world);
+fn drawShapes(world: *ecs.World) void {
+    const d = e.debug.of(world);
     d.line(line_a, line_b, .{ .color = color(red) });
     d.box(boxOf(hidden_box), .{ .color = color(cyan) });
     d.box(boxOf(shown_box), .{ .color = color(yellow), .depth_test = false });
@@ -50,9 +49,9 @@ pub const Check = struct {
     failed: bool = false,
 
     /// Call once per rendered frame after the frame is built. Returns the exit code when done.
-    pub fn step(self: *Check, sim: *game.Sim, frames: u32, tick_count: u32) ?u8 {
+    pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
         if (!e.debug.compiled) {
-            std.debug.print("hero3d: --debugdraw-check needs a build with -Ddebug-draw=true\n", .{});
+            std.debug.print("checks3d: debugdraw needs a build with -Ddebug-draw=true\n", .{});
             return 2;
         }
         if (tick_count < 40 or frames < 4) return null;
@@ -70,12 +69,12 @@ pub const Check = struct {
             30 => return self.evaluate(),
             else => {},
         }
-        if (self.drawing) drawShapes(sim);
+        if (self.drawing) drawShapes(world);
         return null;
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
+        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -107,13 +106,13 @@ pub const Check = struct {
             if (near(on, project2d(on, circle_at.add(m.v2(@cos(a) * circle_r, @sin(a) * circle_r))), magenta)) circle_hits += 1;
         }
         const middle = near(on, project2d(on, circle_at), magenta);
-        std.debug.print("hero3d: debugdraw: line in front of the wall {d}/5, depth tested box behind the wall {d}/12 edges, the same box on top {d}/12 edges, 2D circle {d}/8 and its middle {s}\n", .{ line_hits, hidden, shown, circle_hits, if (middle) "drawn" else "empty" });
+        std.debug.print("checks3d: debugdraw: line in front of the wall {d}/5, depth tested box behind the wall {d}/12 edges, the same box on top {d}/12 edges, 2D circle {d}/8 and its middle {s}\n", .{ line_hits, hidden, shown, circle_hits, if (middle) "drawn" else "empty" });
         if (line_hits != 5) self.fail("the line in front of the wall shows at {d} of 5 points", .{line_hits});
         if (hidden != 0) self.fail("the depth tested box behind the wall shows at {d} of 12 edges", .{hidden});
         if (shown != 12) self.fail("the box with the depth test off shows at {d} of 12 edges", .{shown});
         if (circle_hits != 8) self.fail("the 2D circle shows at {d} of 8 points", .{circle_hits});
         if (middle) self.fail("the 2D circle is filled", .{});
-        if (!self.failed) std.debug.print("hero3d: debugdraw check ok\n", .{});
+        if (!self.failed) std.debug.print("checks3d: debugdraw check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 

@@ -1,16 +1,14 @@
-//! Rendered check of skins with more than 64 joints: `--skin256-check [--skin256-mutation=clamp]`, needs a window and a GPU.
+//! Rendered check of skins with more than 64 joints: `checks3d --check=skin256 [--run=clamp]`, needs a window and a GPU.
 const std = @import("std");
 const e = @import("enginex");
-const game = @import("game.zig");
-const passes = @import("passes.zig");
+const common = @import("../common.zig");
 
+const ecs = e.ecs;
 const gfx = e.gfx;
 const render3d = e.render3d;
 const Vec3 = e.math3d.Vec3;
 const Mat4 = e.math3d.Mat4;
 const Rows = render3d.anim.Rows;
-
-pub const scene_text: [:0]const u8 = @embedFile("checks/skin256.scene");
 
 pub const Mutation = enum { none, clamp };
 pub var mutation: Mutation = .none;
@@ -53,36 +51,41 @@ pub const Check = struct {
     move_at: u32 = 0,
     reloaded: bool = false,
 
-    pub fn step(self: *Check, sim: *game.Sim, frames: u32, tick_count: u32) ?u8 {
+    pub fn start(self: *Check, run: []const u8, _: ?[]const u8) void {
+        _ = self;
+        mutation = std.meta.stringToEnum(Mutation, run) orelse .none;
+    }
+
+    pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
         if (tick_count < 10 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         const k = frames - self.t0;
-        const first = game.byName(&sim.world, names[0]) orelse return self.bail("the scene has no chain1");
-        const mr0 = sim.world.get(render3d.Mesh3D, first).?;
+        const first = common.byName(world, names[0]) orelse return self.bail("the scene has no chain1");
+        const mr0 = world.get(render3d.Mesh3D, first).?;
         if (mr0.rt.asset == render3d.assets.invalid) return if (k > 30) self.bail("the chain model did not load") else null;
-        placeCamera(sim);
+        placeCamera(world);
         if (k == 0) {
             if (!self.setup(mr0)) return 1;
             self.can_reload = @import("builtin").mode == .debug;
-            passes.setPass("taa", false);
-            passes.setPass("velocity_view", false);
-            showChains(sim, false);
+            common.setPass("taa", false);
+            common.setPass("velocity_view", false);
+            showChains(world, false);
         }
-        if (mutation == .clamp and self.done_at != 0) for (names) |n| clampPalette(animOf(sim, n));
+        if (mutation == .clamp and self.done_at != 0) for (names) |n| clampPalette(animOf(world, n));
         switch (k) {
             4 => gfx.requestScreenshot(png.bg),
-            8 => showChains(sim, true),
+            8 => showChains(world, true),
             12 => {
                 self.vp = render3d.render.frame.vp;
                 gfx.requestScreenshot(png.rest);
             },
-            16 => for (names) |n| animOf(sim, n).playOnce("Curl", 0),
+            16 => for (names) |n| animOf(world, n).playOnce("Curl", 0),
             else => {},
         }
         if (k > 16 and self.done_at == 0) {
             var all = true;
             for (names, 0..) |n, i| {
-                const an = animOf(sim, n);
+                const an = animOf(world, n);
                 if (i % 2 == 1) {
                     if (an.cur.time >= 0.5) an.paused = true;
                     all = all and an.paused;
@@ -96,23 +99,23 @@ pub const Check = struct {
         switch (d) {
             4 => {
                 self.vp = render3d.render.frame.vp;
-                self.palettes(sim, &self.pal, null);
+                self.palettes(world, &self.pal, null);
                 gfx.requestScreenshot(png.curl);
             },
             10 => if (self.can_reload) {
                 self.reloaded = gfx.reloadEngineShader("pbr.glsl");
             },
             18 => gfx.requestScreenshot(png.reload),
-            20 => setShadows(sim, true),
+            20 => setShadows(world, true),
             28 => gfx.requestScreenshot(png.shadow),
             30 => {
-                setShadows(sim, false);
-                passes.setPass("taa", true);
-                passes.setPass("velocity_view", true);
+                setShadows(world, false);
+                common.setPass("taa", true);
+                common.setPass("velocity_view", true);
             },
             46 => gfx.requestScreenshot(png.vel_still),
             48 => {
-                for ([_]usize{ 0, 2 }) |i| animOf(sim, names[i]).playOnce("Curl", 0);
+                for ([_]usize{ 0, 2 }) |i| animOf(world, names[i]).playOnce("Curl", 0);
                 self.move_at = k;
             },
             else => {},
@@ -125,12 +128,12 @@ pub const Check = struct {
         }
         if (d == 62) {
             self.vp = render3d.render.frame.vp;
-            self.palettes(sim, &self.pal_move, &self.pal_prev);
+            self.palettes(world, &self.pal_move, &self.pal_prev);
             gfx.requestScreenshot(png.vel_move);
         }
         if (d == 64) {
-            passes.setPass("taa", false);
-            passes.setPass("velocity_view", false);
+            common.setPass("taa", false);
+            common.setPass("velocity_view", false);
         }
         if (d == 76) return self.evaluate();
         return null;
@@ -142,7 +145,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
+        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -172,14 +175,14 @@ pub const Check = struct {
         return true;
     }
 
-    fn palettes(self: *Check, sim: *game.Sim, now: *[n_ent][joints]Rows, before: ?*[n_ent][joints]Rows) void {
+    fn palettes(self: *Check, world: *ecs.World, now: *[n_ent][joints]Rows, before: ?*[n_ent][joints]Rows) void {
         _ = self;
-        const mr = sim.world.get(render3d.Mesh3D, game.byName(&sim.world, names[0]).?).?;
+        const mr = world.get(render3d.Mesh3D, common.byName(world, names[0]).?).?;
         const md = &render3d.assets.get(mr.rt.asset).model;
         const sk = &md.skeleton.?;
         const clip = &md.clips[md.clipIndex("Curl").?];
         for (names, 0..) |n, i| {
-            const an = animOf(sim, n);
+            const an = animOf(world, n);
             var arena: render3d.anim.skeleton_pose.PoseArena = undefined;
             arena.reset();
             const pose = arena.pose(sk);
@@ -196,11 +199,11 @@ pub const Check = struct {
 
     fn place(self: *const Check, pal: *const [joints]Rows, i: usize, img: gfx.Rgba) [joints]Px {
         var out: [joints]Px = undefined;
-        for (0..joints) |j| out[j] = project(self.vp, img, self.world(pal, i, j));
+        for (0..joints) |j| out[j] = project(self.vp, img, self.ringWorld(pal, i, j));
         return out;
     }
 
-    fn world(self: *const Check, pal: *const [joints]Rows, i: usize, j: usize) Vec3 {
+    fn ringWorld(self: *const Check, pal: *const [joints]Rows, i: usize, j: usize) Vec3 {
         const p = self.rest_pts[j];
         const r = pal[j];
         return Vec3.v(
@@ -235,7 +238,7 @@ pub const Check = struct {
         for (0..n_ent) |i| {
             const px = self.place(&self.rest_pal, i, bg);
             const hit = hits(imgs[1], bg, &px, 0, joints);
-            std.debug.print("hero3d: skin256 check rest: chain {d}: {d} of {d} ring centres are on the ribbon\n", .{ i + 1, hit, joints });
+            std.debug.print("checks3d: skin256 check rest: chain {d}: {d} of {d} ring centres are on the ribbon\n", .{ i + 1, hit, joints });
             if (hit < joints * 98 / 100) self.fail("rest: chain {d}: only {d} of {d} ring centres are on the ribbon", .{ i + 1, hit, joints });
         }
 
@@ -245,7 +248,7 @@ pub const Check = struct {
             const hit_low = hits(imgs[2], bg, &px, 0, old_limit);
             const hit_high = hits(imgs[2], bg, &px, old_limit, joints);
             const rest_px = self.place(&self.rest_pal, i, bg);
-            std.debug.print("hero3d: skin256 check curl: chain {d}: {d} of {d} ring centres of joints 0 to 63 and {d} of {d} of joints 64 to 255 are on the ribbon\n", .{ i + 1, hit_low, old_limit, hit_high, joints - old_limit });
+            std.debug.print("checks3d: skin256 check curl: chain {d}: {d} of {d} ring centres of joints 0 to 63 and {d} of {d} of joints 64 to 255 are on the ribbon\n", .{ i + 1, hit_low, old_limit, hit_high, joints - old_limit });
             if (hit_low < old_limit * 98 / 100) self.fail("curl: chain {d}: only {d} of {d} ring centres of joints 0 to 63 are on the ribbon", .{ i + 1, hit_low, old_limit });
             if (hit_high < (joints - old_limit) * 98 / 100) self.fail("curl: chain {d}: only {d} of {d} ring centres of joints 64 to 255 are on the ribbon", .{ i + 1, hit_high, joints - old_limit });
             for (probes) |j| {
@@ -268,7 +271,7 @@ pub const Check = struct {
                 apart += @intFromBool(@abs(cpx[j][0] - px[j][0]) + @abs(cpx[j][1] - px[j][1]) > 20);
                 empty += @intFromBool(!covered(imgs[2], bg, cpx[j][0], cpx[j][1]));
             }
-            if (i == 0) std.debug.print("hero3d: skin256 check curl: if the palette stopped at joint 63, {d} of {d} rings from joint 100 would be 20 pixels or more from where they are, and {d} of them would land on bare background\n", .{ apart, tested, empty });
+            if (i == 0) std.debug.print("checks3d: skin256 check curl: if the palette stopped at joint 63, {d} of {d} rings from joint 100 would be 20 pixels or more from where they are, and {d} of them would land on bare background\n", .{ apart, tested, empty });
             if (apart < tested * 9 / 10 and i % 2 == 0) self.fail("chain {d}: the check cannot tell a palette of 64 joints: only {d} of {d} rings would move", .{ i + 1, apart, tested });
             if (i % 2 == 0 and empty < tested * 8 / 10) self.fail("chain {d}: the shot has the ribbon where a palette of 64 joints would put the rings of joints 100 and up ({d} of {d} places are bare)", .{ i + 1, empty, tested });
         }
@@ -284,9 +287,9 @@ pub const Check = struct {
                 low_hits += hits(imgs[3], bg, &px, 0, old_limit);
                 high_hits += hits(imgs[3], bg, &px, old_limit, joints);
             }
-            std.debug.print("hero3d: skin256 check reload: after reloading pbr.glsl the ribbons cover {d} pixels (before {d}), {d} of {d} ring centres of joints 0 to 63 and {d} of {d} of joints 64 to 255 are on them\n", .{ mask, curl_mask, low_hits, n_ent * old_limit, high_hits, n_ent * (joints - old_limit) });
+            std.debug.print("checks3d: skin256 check reload: after reloading pbr.glsl the ribbons cover {d} pixels (before {d}), {d} of {d} ring centres of joints 0 to 63 and {d} of {d} of joints 64 to 255 are on them\n", .{ mask, curl_mask, low_hits, n_ent * old_limit, high_hits, n_ent * (joints - old_limit) });
             const changed = changedPixels(imgs[2], imgs[3]);
-            std.debug.print("hero3d: skin256 check reload: {d} pixels differ from the shot before the reload\n", .{changed});
+            std.debug.print("checks3d: skin256 check reload: {d} pixels differ from the shot before the reload\n", .{changed});
             if (changed * 500 > curl_mask) self.fail("after the hot reload of pbr.glsl {d} pixels differ from the shot before it ({d} are the ribbons')", .{ changed, curl_mask });
             if (low_hits < n_ent * old_limit * 98 / 100 or high_hits < n_ent * (joints - old_limit) * 98 / 100) self.fail("after the hot reload of pbr.glsl the rings are not where the palette puts them", .{});
         }
@@ -297,7 +300,7 @@ pub const Check = struct {
             for (0..n_ent) |i| {
                 var j: usize = old_limit;
                 while (j < joints) : (j += 3) {
-                    const w = self.world(&self.pal[i], i, j);
+                    const w = self.ringWorld(&self.pal[i], i, j);
                     const t = (w.y - ground_y) / -self.light.y;
                     const g = Vec3.v(w.x + self.light.x * t, ground_y, w.z + self.light.z * t);
                     const p = project(self.vp, bg, g);
@@ -307,7 +310,7 @@ pub const Check = struct {
                     if (luma(imgs[4], p[0], p[1]) < 0.85 * luma(imgs[2], p[0], p[1])) dark += 1;
                 }
             }
-            std.debug.print("hero3d: skin256 check shadow: the ground is darker with the sun's shadows on at {d} of {d} places where a ring above joint 63 shades it\n", .{ dark, tested });
+            std.debug.print("checks3d: skin256 check shadow: the ground is darker with the sun's shadows on at {d} of {d} places where a ring above joint 63 shades it\n", .{ dark, tested });
             if (tested < 60) self.fail("shadow: only {d} places to test", .{tested});
             if (dark * 10 < tested * 8) self.fail("shadow: only {d} of {d} places under a ring above joint 63 are darker with shadows on", .{ dark, tested });
         }
@@ -324,7 +327,7 @@ pub const Check = struct {
                     if (@abs(@as(i32, imgs[5].px[o]) - 128) > 10 or @abs(@as(i32, imgs[5].px[o + 1]) - 128) > 10) still_bad += 1;
                 }
             }
-            std.debug.print("hero3d: skin256 check velocity: {d} of {d} ring centres of joints 64 to 255 of still chains show motion\n", .{ still_bad, still_n });
+            std.debug.print("checks3d: skin256 check velocity: {d} of {d} ring centres of joints 64 to 255 of still chains show motion\n", .{ still_bad, still_n });
             if (still_bad * 50 > still_n) self.fail("velocity: {d} of {d} ring centres of still chains show motion", .{ still_bad, still_n });
 
             var moving: u32 = 0;
@@ -353,32 +356,32 @@ pub const Check = struct {
                     if (ok_x and ok_y) agree += 1;
                 }
             }
-            std.debug.print("hero3d: skin256 check velocity: {d} ring centres of the playing chains move 1 pixel or more in a frame, the velocity view has their direction at {d} of them; {d} of {d} ring centres of the paused chains show motion\n", .{ moving, agree, other_bad, other_n });
+            std.debug.print("checks3d: skin256 check velocity: {d} ring centres of the playing chains move 1 pixel or more in a frame, the velocity view has their direction at {d} of them; {d} of {d} ring centres of the paused chains show motion\n", .{ moving, agree, other_bad, other_n });
             if (moving < 100) self.fail("velocity: only {d} ring centres move in the frame", .{moving});
             if (agree * 10 < moving * 9) self.fail("velocity: the view has the direction of the motion at only {d} of {d} ring centres", .{ agree, moving });
             if (other_bad * 50 > other_n) self.fail("velocity: {d} of {d} ring centres of the paused chains show motion", .{ other_bad, other_n });
         }
 
-        if (!self.failed) std.debug.print("hero3d: skin256 check ok\n", .{});
+        if (!self.failed) std.debug.print("checks3d: skin256 check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 };
 
-fn animOf(sim: *game.Sim, name: []const u8) *render3d.Animator3D {
-    return sim.world.get(render3d.Animator3D, game.byName(&sim.world, name).?).?;
+fn animOf(world: *ecs.World, name: []const u8) *render3d.Animator3D {
+    return world.get(render3d.Animator3D, common.byName(world, name).?).?;
 }
 
-fn showChains(sim: *game.Sim, on: bool) void {
-    for (names) |n| sim.world.get(render3d.Mesh3D, game.byName(&sim.world, n).?).?.visible = on;
+fn showChains(world: *ecs.World, on: bool) void {
+    for (names) |n| world.get(render3d.Mesh3D, common.byName(world, n).?).?.visible = on;
 }
 
-fn setShadows(sim: *game.Sim, on: bool) void {
-    for (names) |n| sim.world.get(render3d.Mesh3D, game.byName(&sim.world, n).?).?.cast_shadows = on;
+fn setShadows(world: *ecs.World, on: bool) void {
+    for (names) |n| world.get(render3d.Mesh3D, common.byName(world, n).?).?.cast_shadows = on;
 }
 
-fn placeCamera(sim: *game.Sim) void {
-    const ent = game.byName(&sim.world, "check camera") orelse return;
-    const t = sim.world.get(e.transform.Transform3D, ent) orelse return;
+fn placeCamera(world: *ecs.World) void {
+    const ent = common.byName(world, "check camera") orelse return;
+    const t = world.get(e.transform.Transform3D, ent) orelse return;
     t.pos = Vec3.v(-1.2, 2.2, 10.5);
 }
 

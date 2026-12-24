@@ -1,16 +1,14 @@
-//! Rendered check of vertices with 8 joint influences: `--influence8-check [--influence8-mutation=four]`, needs a window and a GPU.
+//! Rendered check of vertices with 8 joint influences: `checks3d --check=influence8 [--run=four]`, needs a window and a GPU.
 const std = @import("std");
 const e = @import("enginex");
-const game = @import("game.zig");
-const passes = @import("passes.zig");
+const common = @import("../common.zig");
 
+const ecs = e.ecs;
 const gfx = e.gfx;
 const render3d = e.render3d;
 const Vec3 = e.math3d.Vec3;
 const Mat4 = e.math3d.Mat4;
 const Rows = render3d.anim.Rows;
-
-pub const scene_text: [:0]const u8 = @embedFile("checks/influence8.scene");
 
 pub const Mutation = enum { none, four };
 pub var mutation: Mutation = .none;
@@ -47,35 +45,40 @@ pub const Check = struct {
     light: Vec3 = Vec3.v(0, -0.866, -0.5),
     move_at: u32 = 0,
 
-    pub fn step(self: *Check, sim: *game.Sim, frames: u32, tick_count: u32) ?u8 {
+    pub fn start(self: *Check, run: []const u8, _: ?[]const u8) void {
+        _ = self;
+        mutation = std.meta.stringToEnum(Mutation, run) orelse .none;
+    }
+
+    pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
         if (tick_count < 10 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         const k = frames - self.t0;
-        const first = game.byName(&sim.world, names[0]) orelse return self.bail("the scene has no ribbon1");
-        const mr0 = sim.world.get(render3d.Mesh3D, first).?;
+        const first = common.byName(world, names[0]) orelse return self.bail("the scene has no ribbon1");
+        const mr0 = world.get(render3d.Mesh3D, first).?;
         if (mr0.rt.asset == render3d.assets.invalid) return if (k > 30) self.bail("the ribbon model did not load") else null;
-        placeCamera(sim);
+        placeCamera(world);
         if (k == 0) {
             if (!self.setup(mr0)) return 1;
             if (mutation == .four) render3d.render.skin_influence_cap = 4;
-            passes.setPass("taa", false);
-            passes.setPass("velocity_view", false);
-            showRibbons(sim, false);
+            common.setPass("taa", false);
+            common.setPass("velocity_view", false);
+            showRibbons(world, false);
         }
         switch (k) {
             4 => gfx.requestScreenshot(png.bg),
-            8 => showRibbons(sim, true),
+            8 => showRibbons(world, true),
             12 => {
                 self.vp = render3d.render.frame.vp;
                 gfx.requestScreenshot(png.rest);
             },
-            16 => for (names) |n| animOf(sim, n).playOnce("Spread", 0),
+            16 => for (names) |n| animOf(world, n).playOnce("Spread", 0),
             else => {},
         }
         if (k > 16 and self.done_at == 0) {
             var all = true;
             for (names, 0..) |n, i| {
-                const an = animOf(sim, n);
+                const an = animOf(world, n);
                 if (i % 2 == 1) {
                     if (an.cur.time >= 0.5) an.paused = true;
                     all = all and an.paused;
@@ -89,19 +92,19 @@ pub const Check = struct {
         switch (d) {
             4 => {
                 self.vp = render3d.render.frame.vp;
-                self.palettes(sim, &self.pal, null);
+                self.palettes(world, &self.pal, null);
                 gfx.requestScreenshot(png.spread);
             },
-            12 => setShadows(sim, true),
+            12 => setShadows(world, true),
             20 => gfx.requestScreenshot(png.shadow),
             22 => {
-                setShadows(sim, false);
-                passes.setPass("taa", true);
-                passes.setPass("velocity_view", true);
+                setShadows(world, false);
+                common.setPass("taa", true);
+                common.setPass("velocity_view", true);
             },
             38 => gfx.requestScreenshot(png.vel_still),
             40 => {
-                const an = animOf(sim, names[0]);
+                const an = animOf(world, names[0]);
                 an.playOnce("Spread", 0);
                 an.speed = 3;
                 self.move_at = k;
@@ -110,14 +113,14 @@ pub const Check = struct {
         }
         if (d == 48) {
             self.vp = render3d.render.frame.vp;
-            self.palettes(sim, &self.pal_move, &self.pal_prev);
+            self.palettes(world, &self.pal_move, &self.pal_prev);
             gfx.requestScreenshot(png.vel_move);
         }
         if (d == 50) {
-            passes.setPass("taa", false);
-            passes.setPass("velocity_view", false);
+            common.setPass("taa", false);
+            common.setPass("velocity_view", false);
         }
-        if (d == 62) return self.evaluate(sim);
+        if (d == 62) return self.evaluate(world);
         return null;
     }
 
@@ -127,7 +130,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
+        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -157,14 +160,14 @@ pub const Check = struct {
         return true;
     }
 
-    fn palettes(self: *Check, sim: *game.Sim, now: *[n_ent][joints]Rows, before: ?*[n_ent][joints]Rows) void {
+    fn palettes(self: *Check, world: *ecs.World, now: *[n_ent][joints]Rows, before: ?*[n_ent][joints]Rows) void {
         _ = self;
-        const mr = sim.world.get(render3d.Mesh3D, game.byName(&sim.world, names[0]).?).?;
+        const mr = world.get(render3d.Mesh3D, common.byName(world, names[0]).?).?;
         const md = &render3d.assets.get(mr.rt.asset).model;
         const sk = &md.skeleton.?;
         const clip = &md.clips[md.clipIndex("Spread").?];
         for (names, 0..) |n, i| {
-            const an = animOf(sim, n);
+            const an = animOf(world, n);
             var arena: render3d.anim.skeleton_pose.PoseArena = undefined;
             arena.reset();
             const pose = arena.pose(sk);
@@ -225,7 +228,7 @@ pub const Check = struct {
         return true;
     }
 
-    fn evaluate(self: *Check, sim: *game.Sim) u8 {
+    fn evaluate(self: *Check, world: *ecs.World) u8 {
         const paths = [_][:0]const u8{ png.bg, png.rest, png.spread, png.shadow, png.vel_still, png.vel_move };
         var imgs: [paths.len]gfx.Rgba = undefined;
         if (!self.readAll(&paths, &imgs)) return 1;
@@ -235,7 +238,7 @@ pub const Check = struct {
             return 1;
         };
         const bg = imgs[0];
-        const mr = sim.world.get(render3d.Mesh3D, game.byName(&sim.world, names[0]).?).?;
+        const mr = world.get(render3d.Mesh3D, common.byName(world, names[0]).?).?;
         const mesh = &render3d.assets.get(mr.rt.asset).model.meshes[0];
         var px8: [n_ent][max_rings]Px = undefined;
         var px4: [n_ent][max_rings]Px = undefined;
@@ -249,7 +252,7 @@ pub const Check = struct {
         for (0..n_ent) |i| {
             self.place(mesh, &self.rest_pal, i, .all8, bg, &rest_px);
             const hit = hits(imgs[1], bg, rest_px[0..n]);
-            std.debug.print("hero3d: influence8 check rest: ribbon {d}: {d} of {d} ring centres are on the ribbon\n", .{ i + 1, hit, n });
+            std.debug.print("checks3d: influence8 check rest: ribbon {d}: {d} of {d} ring centres are on the ribbon\n", .{ i + 1, hit, n });
             if (hit < n * 98 / 100) self.fail("rest: ribbon {d}: only {d} of {d} ring centres are on the ribbon", .{ i + 1, hit, n });
         }
 
@@ -257,7 +260,7 @@ pub const Check = struct {
             self.place(mesh, &self.pal[i], i, .all8, bg, &px8[i]);
             self.place(mesh, &self.pal[i], i, .first4, bg, &px4[i]);
             const hit = hits(imgs[2], bg, px8[i][0..n]);
-            std.debug.print("hero3d: influence8 check spread: ribbon {d}: {d} of {d} ring centres are where the 8 weights put them\n", .{ i + 1, hit, n });
+            std.debug.print("checks3d: influence8 check spread: ribbon {d}: {d} of {d} ring centres are where the 8 weights put them\n", .{ i + 1, hit, n });
             if (hit < n * 98 / 100) self.fail("spread: ribbon {d}: only {d} of {d} ring centres are where the 8 weights put them", .{ i + 1, hit, n });
             var apart: u32 = 0;
             var empty: u32 = 0;
@@ -265,7 +268,7 @@ pub const Check = struct {
                 apart += @intFromBool(@abs(px4[i][r][0] - px8[i][r][0]) + @abs(px4[i][r][1] - px8[i][r][1]) > 20);
                 empty += @intFromBool(!covered(imgs[2], bg, px4[i][r][0], px4[i][r][1]));
             }
-            std.debug.print("hero3d: influence8 check spread: ribbon {d}: with the first 4 weights {d} of {d} rings would be 20 pixels or more away, {d} of them on bare background\n", .{ i + 1, apart, n, empty });
+            std.debug.print("checks3d: influence8 check spread: ribbon {d}: with the first 4 weights {d} of {d} rings would be 20 pixels or more away, {d} of them on bare background\n", .{ i + 1, apart, n, empty });
             if (apart < n * 7 / 10) self.fail("ribbon {d}: the check cannot tell 4 influences from 8: only {d} of {d} rings would move", .{ i + 1, apart, n });
             if (empty < n * 6 / 10) self.fail("ribbon {d}: the shot has the ribbon where 4 influences would put the rings ({d} of {d} places are bare)", .{ i + 1, empty, n });
         }
@@ -286,7 +289,7 @@ pub const Check = struct {
                     if (luma(imgs[3], p[0], p[1]) < 0.85 * luma(imgs[2], p[0], p[1])) dark += 1;
                 }
             }
-            std.debug.print("hero3d: influence8 check shadow: the ground is darker with the sun's shadows on at {d} of {d} places where a ring shades it\n", .{ dark, tested });
+            std.debug.print("checks3d: influence8 check shadow: the ground is darker with the sun's shadows on at {d} of {d} places where a ring shades it\n", .{ dark, tested });
             if (tested < 20) self.fail("shadow: only {d} places to test", .{tested});
             if (dark * 10 < tested * 8) self.fail("shadow: only {d} of {d} places under a ring are darker with shadows on", .{ dark, tested });
         }
@@ -302,7 +305,7 @@ pub const Check = struct {
                     if (@abs(@as(i32, imgs[4].px[o]) - 128) > 10 or @abs(@as(i32, imgs[4].px[o + 1]) - 128) > 10) still_bad += 1;
                 }
             }
-            std.debug.print("hero3d: influence8 check velocity: {d} of {d} ring centres of still ribbons show motion\n", .{ still_bad, still_n });
+            std.debug.print("checks3d: influence8 check velocity: {d} of {d} ring centres of still ribbons show motion\n", .{ still_bad, still_n });
             if (still_n < 40) self.fail("velocity: only {d} ring centres to test", .{still_n});
             if (still_bad * 50 > still_n) self.fail("velocity: {d} of {d} ring centres of still ribbons show motion", .{ still_bad, still_n });
 
@@ -334,34 +337,34 @@ pub const Check = struct {
                     if (ok_x and ok_y) agree += 1;
                 }
             }
-            std.debug.print("hero3d: influence8 check velocity: {d} ring centres of the playing ribbon move 3 pixels or more in a frame, the velocity view has their direction at {d} of them; {d} of {d} ring centres of the paused ribbon show motion\n", .{ moving, agree, other_bad, other_n });
+            std.debug.print("checks3d: influence8 check velocity: {d} ring centres of the playing ribbon move 3 pixels or more in a frame, the velocity view has their direction at {d} of them; {d} of {d} ring centres of the paused ribbon show motion\n", .{ moving, agree, other_bad, other_n });
             if (moving < 20) self.fail("velocity: only {d} ring centres move in the frame", .{moving});
             if (agree * 10 < moving * 9) self.fail("velocity: the view has the direction of the motion at only {d} of {d} ring centres", .{ agree, moving });
             if (other_bad * 50 > other_n) self.fail("velocity: {d} of {d} ring centres of the paused ribbon show motion", .{ other_bad, other_n });
         }
 
-        if (!self.failed) std.debug.print("hero3d: influence8 check ok\n", .{});
+        if (!self.failed) std.debug.print("checks3d: influence8 check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 };
 
 const max_rings = 64;
 
-fn animOf(sim: *game.Sim, name: []const u8) *render3d.Animator3D {
-    return sim.world.get(render3d.Animator3D, game.byName(&sim.world, name).?).?;
+fn animOf(world: *ecs.World, name: []const u8) *render3d.Animator3D {
+    return world.get(render3d.Animator3D, common.byName(world, name).?).?;
 }
 
-fn showRibbons(sim: *game.Sim, on: bool) void {
-    for (names) |n| sim.world.get(render3d.Mesh3D, game.byName(&sim.world, n).?).?.visible = on;
+fn showRibbons(world: *ecs.World, on: bool) void {
+    for (names) |n| world.get(render3d.Mesh3D, common.byName(world, n).?).?.visible = on;
 }
 
-fn setShadows(sim: *game.Sim, on: bool) void {
-    for (names) |n| sim.world.get(render3d.Mesh3D, game.byName(&sim.world, n).?).?.cast_shadows = on;
+fn setShadows(world: *ecs.World, on: bool) void {
+    for (names) |n| world.get(render3d.Mesh3D, common.byName(world, n).?).?.cast_shadows = on;
 }
 
-fn placeCamera(sim: *game.Sim) void {
-    const ent = game.byName(&sim.world, "check camera") orelse return;
-    const t = sim.world.get(e.transform.Transform3D, ent) orelse return;
+fn placeCamera(world: *ecs.World) void {
+    const ent = common.byName(world, "check camera") orelse return;
+    const t = world.get(e.transform.Transform3D, ent) orelse return;
     t.pos = Vec3.v(0.0, 1.6, 12.0);
 }
 

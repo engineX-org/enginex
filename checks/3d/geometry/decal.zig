@@ -1,4 +1,4 @@
-//! Rendered check of decals (`--decal-check`, needs a window and a GPU). `checks/decal.scene` is a floor and two walls
+//! Rendered check of decals (`checks3d --check=decal`, needs a window and a GPU). `scenes/decal.scene` is a floor and two walls
 //! under a sun, seen from 11 m at 29 degrees, with three decals: one on the floor (3 x 2 x 3 m), one on the back wall (a
 //! quarter turn about x, so it projects along +z) and one beside a short wall that faces away from it. Every decal's
 //! picture is `decals/target.png`, two rings of red and white spokes.
@@ -29,15 +29,14 @@
 //!   small bound, with the decals on or off.
 const std = @import("std");
 const e = @import("enginex");
-const game = @import("game.zig");
+const common = @import("../common.zig");
 
+const ecs = e.ecs;
 const gfx = e.gfx;
 const render3d = e.render3d;
 const m3 = e.math3d;
 const Vec3 = m3.Vec3;
 const Mat4 = m3.Mat4;
-
-pub const scene_text: [:0]const u8 = @embedFile("checks/decal.scene");
 
 const dir = "zig-out/";
 
@@ -46,38 +45,38 @@ const Decal = render3d.Decal;
 /// Where the decals are on screen when the camera is at rest: the series looks at the blocks inside them.
 var region: [2]Quad = undefined;
 
-const Setup = *const fn (*game.Sim) void;
+const Setup = *const fn (*ecs.World) void;
 
 const Shot = struct { name: []const u8, setup: Setup };
 
 // ------------------------------------------------------------------------------ states
 
-fn decalOf(sim: *game.Sim, name: []const u8) *Decal {
-    const ent = game.byName(&sim.world, name).?;
-    return sim.world.get(Decal, ent).?;
+fn decalOf(world: *ecs.World, name: []const u8) *Decal {
+    const ent = common.byName(world, name).?;
+    return world.get(Decal, ent).?;
 }
 
 /// Puts the three meshes on `layers`. They stay one batch (and so one draw, in the order of distance) as long as they share
 /// them.
-fn setLayers(sim: *game.Sim, layers: u32) void {
-    inline for (.{ "floor", "wall", "fade wall" }) |n| sim.world.get(render3d.Mesh3D, game.byName(&sim.world, n).?).?.layers = layers;
+fn setLayers(world: *ecs.World, layers: u32) void {
+    inline for (.{ "floor", "wall", "fade wall" }) |n| world.get(render3d.Mesh3D, common.byName(world, n).?).?.layers = layers;
 }
 
-fn place(sim: *game.Sim, name: []const u8, p: Vec3) void {
-    const ent = game.byName(&sim.world, name).?;
-    sim.world.get(e.transform.Transform3D, ent).?.pos = p;
+fn place(world: *ecs.World, name: []const u8, p: Vec3) void {
+    const ent = common.byName(world, name).?;
+    world.get(e.transform.Transform3D, ent).?.pos = p;
 }
 
 /// Everything the scene file says, with every decal off.
-fn base(sim: *game.Sim) void {
+fn base(world: *ecs.World) void {
     inline for (.{ "floor decal", "wall decal", "fade decal" }) |n| {
-        const d = decalOf(sim, n);
+        const d = decalOf(world, n);
         const keep = d.*;
         d.* = .{ .enabled = false, .size = keep.size, .texture_albedo = "decals/target.png" };
     }
-    place(sim, "floor decal", Vec3.v(0, 0, 0));
-    setLayers(sim, 1);
-    const fm = sim.world.get(render3d.Mesh3D, game.byName(&sim.world, "floor").?).?;
+    place(world, "floor decal", Vec3.v(0, 0, 0));
+    setLayers(world, 1);
+    const fm = world.get(render3d.Mesh3D, common.byName(world, "floor").?).?;
     fm.visible = true;
     fm.visibility_range_end = 0;
     fm.visibility_range_end_margin = 0;
@@ -86,115 +85,115 @@ fn base(sim: *game.Sim) void {
 
 /// The floor fades out with the distance to the camera (11 m): its range ends at 12 m over 2 m, so about half of it is drawn,
 /// in a dither.
-fn fadeFloor(sim: *game.Sim) void {
-    const fm = sim.world.get(render3d.Mesh3D, game.byName(&sim.world, "floor").?).?;
+fn fadeFloor(world: *ecs.World) void {
+    const fm = world.get(render3d.Mesh3D, common.byName(world, "floor").?).?;
     fm.visibility_range_end = 12;
     fm.visibility_range_end_margin = 2;
     fm.visibility_range_fade_mode = .self;
 }
 
-fn sFadeRef(sim: *game.Sim) void {
-    base(sim);
-    fadeFloor(sim);
+fn sFadeRef(world: *ecs.World) void {
+    base(world);
+    fadeFloor(world);
 }
 
-fn sFadeDecal(sim: *game.Sim) void {
-    sFloor(sim);
-    fadeFloor(sim);
+fn sFadeDecal(world: *ecs.World) void {
+    sFloor(world);
+    fadeFloor(world);
 }
 
-fn sHidden(sim: *game.Sim) void {
-    base(sim);
-    sim.world.get(render3d.Mesh3D, game.byName(&sim.world, "floor").?).?.visible = false;
+fn sHidden(world: *ecs.World) void {
+    base(world);
+    world.get(render3d.Mesh3D, common.byName(world, "floor").?).?.visible = false;
 }
 
-fn sRef(sim: *game.Sim) void {
-    base(sim);
+fn sRef(world: *ecs.World) void {
+    base(world);
 }
 
-fn sInert(sim: *game.Sim) void {
-    base(sim);
-    const d = decalOf(sim, "floor decal");
+fn sInert(world: *ecs.World) void {
+    base(world);
+    const d = decalOf(world, "floor decal");
     d.enabled = true;
     d.albedo_mix = 0;
     d.modulate = .{ .r = 1, .g = 1, .b = 1, .a = 0 };
 }
 
-fn sAll(sim: *game.Sim) void {
-    base(sim);
-    inline for (.{ "floor decal", "wall decal", "fade decal" }) |n| decalOf(sim, n).enabled = true;
+fn sAll(world: *ecs.World) void {
+    base(world);
+    inline for (.{ "floor decal", "wall decal", "fade decal" }) |n| decalOf(world, n).enabled = true;
 }
 
-fn sNormalFade(sim: *game.Sim) void {
-    sAll(sim);
-    decalOf(sim, "fade decal").normal_fade = 0.5;
+fn sNormalFade(world: *ecs.World) void {
+    sAll(world);
+    decalOf(world, "fade decal").normal_fade = 0.5;
 }
 
-fn sFloor(sim: *game.Sim) void {
-    base(sim);
-    decalOf(sim, "floor decal").enabled = true;
+fn sFloor(world: *ecs.World) void {
+    base(world);
+    decalOf(world, "floor decal").enabled = true;
 }
 
-fn sMix(sim: *game.Sim) void {
-    sFloor(sim);
-    decalOf(sim, "floor decal").albedo_mix = 0.5;
+fn sMix(world: *ecs.World) void {
+    sFloor(world);
+    decalOf(world, "floor decal").albedo_mix = 0.5;
 }
 
-fn sAt(sim: *game.Sim, y: f32, upper: f32, lower: f32) void {
-    sFloor(sim);
-    place(sim, "floor decal", Vec3.v(0, y, 0));
-    const d = decalOf(sim, "floor decal");
+fn sAt(world: *ecs.World, y: f32, upper: f32, lower: f32) void {
+    sFloor(world);
+    place(world, "floor decal", Vec3.v(0, y, 0));
+    const d = decalOf(world, "floor decal");
     d.upper_fade = upper;
     d.lower_fade = lower;
 }
 
-fn sBelow(sim: *game.Sim) void {
-    sAt(sim, 0.5, 3, 0.3);
+fn sBelow(world: *ecs.World) void {
+    sAt(world, 0.5, 3, 0.3);
 }
 
-fn sAbove(sim: *game.Sim) void {
-    sAt(sim, -0.5, 3, 0.3);
+fn sAbove(world: *ecs.World) void {
+    sAt(world, -0.5, 3, 0.3);
 }
 
-fn sBelowFar(sim: *game.Sim) void {
-    sAt(sim, 0.9, 3, 0.3);
+fn sBelowFar(world: *ecs.World) void {
+    sAt(world, 0.9, 3, 0.3);
 }
 
-fn sOutside(sim: *game.Sim) void {
-    sAt(sim, 1.2, 0.3, 0.3);
+fn sOutside(world: *ecs.World) void {
+    sAt(world, 1.2, 0.3, 0.3);
 }
 
-fn sNormal(sim: *game.Sim) void {
-    sFloor(sim);
-    decalOf(sim, "floor decal").texture_normal = "decals/tilt_n.png";
+fn sNormal(world: *ecs.World) void {
+    sFloor(world);
+    decalOf(world, "floor decal").texture_normal = "decals/tilt_n.png";
 }
 
-fn sMetal(sim: *game.Sim) void {
-    sFloor(sim);
-    decalOf(sim, "floor decal").texture_orm = "decals/metal_orm.png";
+fn sMetal(world: *ecs.World) void {
+    sFloor(world);
+    decalOf(world, "floor decal").texture_orm = "decals/metal_orm.png";
 }
 
-fn sEmission(sim: *game.Sim) void {
-    base(sim);
-    const d = decalOf(sim, "floor decal");
+fn sEmission(world: *ecs.World) void {
+    base(world);
+    const d = decalOf(world, "floor decal");
     d.enabled = true;
     d.texture_albedo = "";
     d.texture_emission = "decals/target_glow.png";
 }
 
-fn sMaskOff(sim: *game.Sim) void {
-    sFloor(sim);
-    decalOf(sim, "floor decal").mask = 2;
+fn sMaskOff(world: *ecs.World) void {
+    sFloor(world);
+    decalOf(world, "floor decal").mask = 2;
 }
 
-fn sMaskOn(sim: *game.Sim) void {
-    sMaskOff(sim);
-    setLayers(sim, 3);
+fn sMaskOn(world: *ecs.World) void {
+    sMaskOff(world);
+    setLayers(world, 3);
 }
 
-fn sDistance(sim: *game.Sim) void {
-    sFloor(sim);
-    const d = decalOf(sim, "floor decal");
+fn sDistance(world: *ecs.World) void {
+    sFloor(world);
+    const d = decalOf(world, "floor decal");
     d.distance_fade = true;
     d.distance_fade_begin = 2;
     d.distance_fade_length = 1;
@@ -204,10 +203,10 @@ fn sDistance(sim: *game.Sim) void {
 /// 512 texel checker has at least 2.5 texels to a pixel at the near edge: from there on the mip chain is flat grey, and any
 /// shimmer comes from how the decal is sampled. (A checker of one texel at between 1 and 2 texels to a pixel shows moire
 /// with any trilinear filter: that is the texture, not the decal.)
-fn sFine(sim: *game.Sim) void {
-    base(sim);
+fn sFine(world: *ecs.World) void {
+    base(world);
     inline for (.{ "floor decal", "wall decal" }) |n| {
-        const d = decalOf(sim, n);
+        const d = decalOf(world, n);
         d.enabled = true;
         d.texture_albedo = "decals/fine.png";
         d.size.x = 2.2;
@@ -215,15 +214,15 @@ fn sFine(sim: *game.Sim) void {
     }
 }
 
-fn sFull(sim: *game.Sim) void {
-    sFloor(sim);
-    const d = decalOf(sim, "floor decal");
+fn sFull(world: *ecs.World) void {
+    sFloor(world);
+    const d = decalOf(world, "floor decal");
     d.texture_normal = "decals/target_n.png";
     d.texture_orm = "decals/target_orm.png";
     d.texture_emission = "decals/target_glow.png";
     d.emission_energy = 1.5;
-    decalOf(sim, "wall decal").enabled = true;
-    decalOf(sim, "wall decal").texture_normal = "decals/target_n.png";
+    decalOf(world, "wall decal").enabled = true;
+    decalOf(world, "wall decal").texture_normal = "decals/target_n.png";
 }
 
 const shots = [_]Shot{
@@ -307,14 +306,14 @@ pub const Check = struct {
     failed: bool = false,
     vp: Mat4 = Mat4.identity,
 
-    pub fn step(self: *Check, sim: *game.Sim, frames: u32, tick_count: u32) ?u8 {
+    pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         const k = frames - self.t0;
         if (k == 0) {
             grade();
-            setYaw(sim, 0);
-            sRef(sim);
+            setYaw(world, 0);
+            sRef(world);
         }
         if (k == t_shots - 1) {
             self.vp = render3d.render.frame.vp_still;
@@ -323,30 +322,30 @@ pub const Check = struct {
         if (k >= t_shots and k < t_shots + gap * n_shots) {
             const i = (k - t_shots) / gap;
             const ph = (k - t_shots) % gap;
-            if (ph == 0) shots[i].setup(sim);
+            if (ph == 0) shots[i].setup(world);
             if (ph == 5) gfx.requestScreenshot(shotPng(i));
         }
         inline for (0..n_series) |s| {
-            if (k >= t_ser[s] and k < t_ser[s] + series_len) seriesFrame(sim, s, k - t_ser[s]);
+            if (k >= t_ser[s] and k < t_ser[s] + series_len) seriesFrame(world, s, k - t_ser[s]);
         }
         inline for (0..n_series) |s| {
             if (k == t_ser[s] - 2) {
-                series_setup[s](sim);
-                setYaw(sim, 0);
+                series_setup[s](world);
+                setYaw(world, 0);
             }
         }
         if (k == t_taa) {
             gfx.addToGraph(.taa) catch |err| self.fail("addToGraph(.taa): {s}", .{@errorName(err)});
             gfx.setAntialiasing(.taa) catch |err| self.fail("setAntialiasing(.taa): {s}", .{@errorName(err)});
-            sFine(sim);
-            setYaw(sim, 0);
+            sFine(world);
+            setYaw(world, 0);
         }
         if (k == t_end) return self.evaluate();
         return null;
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
+        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -367,7 +366,7 @@ pub const Check = struct {
         const d_mask = differing(ref, imgs[i_mask_off]);
         const d_dist = differing(ref, imgs[i_distance]);
         const d_back = differing(imgs[i_floor], imgs[i_mask_on]);
-        std.debug.print("hero3d: decal check: off: {d} bytes differ from the scene without decals with an inert decal, {d} with a cull mask the floor does not share, {d} past the distance fade; {d} between the decal and the one a shared layer brings back\n", .{ d_inert, d_mask, d_dist, d_back });
+        std.debug.print("checks3d: decal check: off: {d} bytes differ from the scene without decals with an inert decal, {d} with a cull mask the floor does not share, {d} past the distance fade; {d} between the decal and the one a shared layer brings back\n", .{ d_inert, d_mask, d_dist, d_back });
         if (d_inert != 0) self.fail("an inert decal changes the picture ({d} bytes)", .{d_inert});
         if (d_mask != 0) self.fail("a decal whose cull mask the floor does not share changes the picture ({d} bytes)", .{d_mask});
         if (d_dist != 0) self.fail("a decal past its distance fade changes the picture ({d} bytes)", .{d_dist});
@@ -376,7 +375,7 @@ pub const Check = struct {
         // Footprint.
         const floor_quad = self.quad(w, h, Vec3.v(-1.5, 0, -1.5), Vec3.v(3, 0, 0), Vec3.v(0, 0, 3));
         const fp = footprint(ref, imgs[i_floor], floor_quad, 3);
-        std.debug.print("hero3d: decal check: footprint: {d} pixels changed inside the floor decal's box, {d} outside it (3 px margin), mean change {d:.2} levels over the box\n", .{ fp.inside, fp.outside, fp.mean });
+        std.debug.print("checks3d: decal check: footprint: {d} pixels changed inside the floor decal's box, {d} outside it (3 px margin), mean change {d:.2} levels over the box\n", .{ fp.inside, fp.outside, fp.mean });
         if (fp.outside != 0) self.fail("the decal changed {d} pixels outside its box", .{fp.outside});
         if (fp.inside < 8000) self.fail("the decal changed only {d} pixels inside its box, wanted at least 8000", .{fp.inside});
         if (fp.mean < 4 or fp.mean > 60) self.fail("the mean change inside the box is {d:.2} levels, wanted 4 to 60", .{fp.mean});
@@ -384,7 +383,7 @@ pub const Check = struct {
         // Albedo mix.
         const mx = footprint(ref, imgs[i_mix], floor_quad, 3);
         const ratio = mx.mean / @max(fp.mean, 1e-6);
-        std.debug.print("hero3d: decal check: albedo mix 0.5: mean change {d:.2} against {d:.2} at 1 (x{d:.3})\n", .{ mx.mean, fp.mean, ratio });
+        std.debug.print("checks3d: decal check: albedo mix 0.5: mean change {d:.2} against {d:.2} at 1 (x{d:.3})\n", .{ mx.mean, fp.mean, ratio });
         if (ratio < 0.4 or ratio > 0.6) self.fail("an albedo mix of 0.5 changes the floor by x{d:.3} of what a mix of 1 does, wanted 0.4 to 0.6", .{ratio});
 
         // Fades.
@@ -392,7 +391,7 @@ pub const Check = struct {
         const f_above = footprint(ref, imgs[i_above], floor_quad, 3).mean;
         const f_far = footprint(ref, imgs[i_below_far], floor_quad, 3).mean;
         const f_out = footprint(ref, imgs[i_outside], floor_quad, 3);
-        std.debug.print("hero3d: decal check: fades: floor 0.5 m below the centre (lower fade 0.3) {d:.2}, 0.5 m above (upper fade 3) {d:.2}, 0.9 m below {d:.2}, outside the box {d} pixels changed (mean change at the centre {d:.2})\n", .{ f_below, f_above, f_far, f_out.inside + f_out.outside, fp.mean });
+        std.debug.print("checks3d: decal check: fades: floor 0.5 m below the centre (lower fade 0.3) {d:.2}, 0.5 m above (upper fade 3) {d:.2}, 0.9 m below {d:.2}, outside the box {d} pixels changed (mean change at the centre {d:.2})\n", .{ f_below, f_above, f_far, f_out.inside + f_out.outside, fp.mean });
         if (f_above > 0.4 * f_below) self.fail("the upper fade of 3 gives {d:.2} against {d:.2} for the lower fade of 0.3 at the same distance, wanted under x0.4", .{ f_above, f_below });
         if (f_below > 0.95 * fp.mean or f_below < 0.5 * fp.mean) self.fail("the floor 0.5 m below the centre gets {d:.2} against {d:.2} at the centre, wanted x0.5 to x0.95", .{ f_below, fp.mean });
         if (f_far > 0.7 * f_below) self.fail("the floor 0.9 m below the centre gets {d:.2}, wanted under x0.7 of the {d:.2} at 0.5 m", .{ f_far, f_below });
@@ -402,16 +401,16 @@ pub const Check = struct {
         const wall = self.quad(w, h, Vec3.v(6.5, 0.05, -1.4), Vec3.v(0, 1.4, 0), Vec3.v(0, 0, 2.8));
         const wall_on = inside(ref, imgs[i_all], wall, -3);
         const wall_off = inside(ref, imgs[i_nfade], wall, -3);
-        std.debug.print("hero3d: decal check: normal fade: {d} pixels of the short wall's face changed without a normal fade, {d} with 0.5\n", .{ wall_on, wall_off });
+        std.debug.print("checks3d: decal check: normal fade: {d} pixels of the short wall's face changed without a normal fade, {d} with 0.5\n", .{ wall_on, wall_off });
         if (wall_on < 400) self.fail("the decal without a normal fade changed only {d} pixels of the wall at a right angle to it, wanted at least 400", .{wall_on});
         if (wall_off != 0) self.fail("a normal fade of 0.5 still paints the wall at a right angle to the decal ({d} pixels)", .{wall_off});
         const floor_nf = footprint(imgs[i_ref], imgs[i_nfade], self.quad(w, h, Vec3.v(3.2, 0, -2), Vec3.v(3.2, 0, 0), Vec3.v(0, 0, 4)), 3);
-        std.debug.print("hero3d: decal check: normal fade 0.5 keeps the paint on the floor of the same decal: {d} pixels\n", .{floor_nf.inside});
+        std.debug.print("checks3d: decal check: normal fade 0.5 keeps the paint on the floor of the same decal: {d} pixels\n", .{floor_nf.inside});
         if (floor_nf.inside < 3000) self.fail("a normal fade of 0.5 took the paint off the floor too ({d} pixels left)", .{floor_nf.inside});
         // The wall decal paints the back wall.
         const back = self.quad(w, h, Vec3.v(-1.5, 0.05, -3.9), Vec3.v(3, 0, 0), Vec3.v(0, 2.9, 0));
         const back_n = inside(ref, imgs[i_all], back, -3);
-        std.debug.print("hero3d: decal check: the wall decal changed {d} pixels of the back wall\n", .{back_n});
+        std.debug.print("checks3d: decal check: the wall decal changed {d} pixels of the back wall\n", .{back_n});
         if (back_n < 3000) self.fail("the decal on the wall changed only {d} pixels of it, wanted at least 3000", .{back_n});
 
         // Normal, ORM, emission: against the flat decal, on the pixels the paint covers.
@@ -420,17 +419,17 @@ pub const Check = struct {
         const l_flat = meanLuma(imgs[i_floor], painted);
         const l_tilt = meanLuma(imgs[i_normal], painted);
         const l_metal = meanLuma(imgs[i_metal], painted);
-        std.debug.print("hero3d: decal check: painted pixels: mean luma {d:.2} flat, {d:.2} with a normal map tilted 30 degrees towards the sun (x{d:.3}), {d:.2} with a metal ORM texture (x{d:.3})\n", .{ l_flat, l_tilt, l_tilt / l_flat, l_metal, l_metal / l_flat });
+        std.debug.print("checks3d: decal check: painted pixels: mean luma {d:.2} flat, {d:.2} with a normal map tilted 30 degrees towards the sun (x{d:.3}), {d:.2} with a metal ORM texture (x{d:.3})\n", .{ l_flat, l_tilt, l_tilt / l_flat, l_metal, l_metal / l_flat });
         if (l_tilt < 1.015 * l_flat) self.fail("a normal map that tilts the paint towards the sun lights it x{d:.3}, wanted at least x1.015", .{l_tilt / l_flat});
         if (l_metal > 0.8 * l_flat) self.fail("a metal ORM texture leaves x{d:.3} of the paint's light, wanted under x0.8", .{l_metal / l_flat});
         const em = emissionStats(ref, imgs[i_emission], floor_quad);
-        std.debug.print("hero3d: decal check: emission texture alone: {d} pixels of the floor got a blue-green glow, {d} others changed\n", .{ em.glow, em.other });
+        std.debug.print("checks3d: decal check: emission texture alone: {d} pixels of the floor got a blue-green glow, {d} others changed\n", .{ em.glow, em.other });
         if (em.glow < 800) self.fail("the emission texture lit only {d} pixels, wanted at least 800", .{em.glow});
         if (em.other != 0) self.fail("the emission texture changed {d} pixels outside the decal's box", .{em.other});
 
         // A fading floor under a decal: the decal fades with it.
         const fd = fadeHoles(imgs[i_ref], imgs[i_floor], imgs[i_fade_ref], imgs[i_fade_decal], imgs[i_hidden], floor_quad);
-        std.debug.print("hero3d: decal check: a floor fading out over a decal: {d} pixels of its box are drawn and {d} dithered away, the decal paints {d} of the drawn; {d} drawn pixels that the decal should paint are left bare, {d} dithered away ones got paint\n", .{ fd.kept, fd.dropped, fd.painted, fd.holes, fd.leaks });
+        std.debug.print("checks3d: decal check: a floor fading out over a decal: {d} pixels of its box are drawn and {d} dithered away, the decal paints {d} of the drawn; {d} drawn pixels that the decal should paint are left bare, {d} dithered away ones got paint\n", .{ fd.kept, fd.dropped, fd.painted, fd.holes, fd.leaks });
         if (fd.kept < 3000 or fd.dropped < 2000) self.fail("the fading floor has {d} pixels drawn and {d} dropped in the decal's box, wanted a partial fade (at least 3000 and 2000)", .{ fd.kept, fd.dropped });
         if (fd.painted < 2000) self.fail("the decal paints only {d} pixels of the fading floor", .{fd.painted});
         if (fd.holes != 0) self.fail("{d} drawn pixels of the fading floor are left without the decal's paint", .{fd.holes});
@@ -440,7 +439,7 @@ pub const Check = struct {
         const labels = [_][]const u8{ "no TAA, decals on", "no TAA, decals off", "no TAA, target", "TAA, decals on", "TAA, decals off", "TAA, target" };
         var st: [n_series]SeriesStats = undefined;
         for ([_]usize{ fine_on, fine_off, fine_on_taa, fine_off_taa }) |s| st[s] = seriesStats(s) orelse return self.unreadable();
-        for ([_]usize{ fine_on, fine_off, fine_on_taa, fine_off_taa }) |s| std.debug.print("hero3d: decal check: series, {s}: {d} blocks of 16 x 16 and {d} of 4 x 4 inside the decals; largest step of a block {d:.3} and {d:.3}, largest change of that step {d:.3} and {d:.3} (levels)\n", .{ labels[s], st[s].n16, st[s].n4, st[s].step16, st[s].step4, st[s].second16, st[s].second4 });
+        for ([_]usize{ fine_on, fine_off, fine_on_taa, fine_off_taa }) |s| std.debug.print("checks3d: decal check: series, {s}: {d} blocks of 16 x 16 and {d} of 4 x 4 inside the decals; largest step of a block {d:.3} and {d:.3}, largest change of that step {d:.3} and {d:.3} (levels)\n", .{ labels[s], st[s].n16, st[s].n4, st[s].step16, st[s].step4, st[s].second16, st[s].second4 });
         if (st[fine_on].n16 < 20 or st[fine_on].n4 < 400) self.fail("only {d} blocks of 16 x 16 and {d} of 4 x 4 lie inside the decals, wanted at least 20 and 400", .{ st[fine_on].n16, st[fine_on].n4 });
         for ([_]usize{ fine_on, fine_on_taa }) |s| {
             if (st[s].second16 > max_second16) self.fail("{s}: a 16 x 16 block inside the decals changes its step by {d:.3} levels from one frame to the next, wanted at most {d:.2}", .{ labels[s], st[s].second16, max_second16 });
@@ -451,13 +450,13 @@ pub const Check = struct {
         inline for (.{ swim_plain, swim_taa }, 0..) |s, vi| {
             const floor_sw = swimOf(s, vi, self.regionsSwim(0), Vec3.v(0, 0, 0)) orelse return self.unreadable();
             const wall_sw = swimOf(s, vi, self.regionsSwim(1), Vec3.v(0, 1.5, -3.9)) orelse return self.unreadable();
-            std.debug.print("hero3d: decal check: swim, {s}: the target's red moves against the floor by at most {d:.3} px, against the wall by {d:.3} px ({d:.0} px of motion)\n", .{ labels[s], floor_sw.dev, wall_sw.dev, wall_sw.travel });
+            std.debug.print("checks3d: decal check: swim, {s}: the target's red moves against the floor by at most {d:.3} px, against the wall by {d:.3} px ({d:.0} px of motion)\n", .{ labels[s], floor_sw.dev, wall_sw.dev, wall_sw.travel });
             const bound: f32 = if (s == swim_taa) max_swim_taa else max_swim;
             if (floor_sw.dev > bound or wall_sw.dev > bound) self.fail("{s}: the decal swims against its surface by {d:.3} px on the floor and {d:.3} px on the wall, wanted at most {d:.2}", .{ labels[s], floor_sw.dev, wall_sw.dev, bound });
             if (wall_sw.travel < 8) self.fail("{s}: the camera moved the wall decal only {d:.1} px, the series does not move", .{ labels[s], wall_sw.travel });
         }
 
-        if (!self.failed) std.debug.print("hero3d: decal check ok\n", .{});
+        if (!self.failed) std.debug.print("checks3d: decal check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 
@@ -518,22 +517,22 @@ fn grade() void {
     _ = e.rendergraph.host.setMaterialParam(h, "materials/tonemap.material", "vignette", &.{0});
 }
 
-fn setYaw(sim: *game.Sim, yaw: f32) void {
-    const ent = game.byName(&sim.world, "orbit camera") orelse return;
-    if (sim.world.get(e.camera3d.ThirdPersonOrbit, ent)) |o| o.yaw = yaw;
+fn setYaw(world: *ecs.World, yaw: f32) void {
+    const ent = common.byName(world, "orbit camera") orelse return;
+    if (world.get(e.camera3d.ThirdPersonOrbit, ent)) |o| o.yaw = yaw;
 }
 
 /// The view-projection each shot of a swim series was taken with.
 var swim_vp: [2][series_n]Mat4 = undefined;
 
-fn seriesFrame(sim: *game.Sim, s: usize, i: usize) void {
-    if (i < series_n) setYaw(sim, orbit_step * @as(f32, @floatFromInt(i + 1)));
+fn seriesFrame(world: *ecs.World, s: usize, i: usize) void {
+    if (i < series_n) setYaw(world, orbit_step * @as(f32, @floatFromInt(i + 1)));
     if (i >= 2 and i - 2 < series_n) {
         gfx.requestScreenshot(seriesPng(s, i - 2));
         if (s == swim_plain) swim_vp[0][i - 2] = render3d.render.frame.vp_still;
         if (s == swim_taa) swim_vp[1][i - 2] = render3d.render.frame.vp_still;
     }
-    if (i == series_len - 1) setYaw(sim, 0);
+    if (i == series_len - 1) setYaw(world, 0);
 }
 
 fn shotPng(i: usize) [:0]const u8 {

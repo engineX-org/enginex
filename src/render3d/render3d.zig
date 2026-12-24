@@ -52,6 +52,7 @@ test {
     _ = @import("../particles/process.zig");
     _ = @import("../particles/cpu.zig");
     _ = @import("scene_test.zig");
+    _ = @import("particles_seed_test.zig");
     _ = @import("attach_test.zig");
     _ = @import("ik_test.zig");
     _ = @import("clip_library_test.zig");

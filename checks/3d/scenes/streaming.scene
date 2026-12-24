@@ -1,0 +1,36 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 3,
+            .name = "orbit camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 1.7, 6 } },
+                .Camera3D = .{ .fov_deg = 55, .far = 80, .priority = 1 },
+                .ThirdPersonOrbit = .{ .target = 9, .pivot_offset = .{ 0, 0, 0 }, .pitch_deg = 4.5837, .distance = 5, .damping = .none, .collision_radius = 0.2 },
+            },
+        },
+        .{
+            .id = 6,
+            .name = "environment",
+            .components = .{
+                .Environment = .{ .fog = true, .fog_follow_sky = true, .fog_density = 0.006, .fog_start = 20, .fog_height_falloff = 0.08, .fog_sun_scatter = 0.5, .fog_sky_affect = 0.7 },
+            },
+        },
+        .{
+            .id = 7,
+            .name = "sun",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot_deg = .{ -38.911, -47.725, 0 } },
+                .DirectionalLight3D = .{ .color = .{ 1, 0.93139815, 0.8316242 }, .intensity = 3.6, .shadow_distance = 45 },
+            },
+        },
+        .{
+            .id = 9,
+            .name = "focus",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 0.8, 0 } },
+            },
+        },
+    },
+}

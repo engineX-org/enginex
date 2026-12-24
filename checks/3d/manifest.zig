@@ -5,6 +5,8 @@ pub const default_run = "check";
 pub const Run = struct {
     name: []const u8,
     graph: ?[]const u8 = null,
+    /// A run that breaks the feature on purpose: the check must fail it.
+    fails: bool = false,
 };
 
 pub const Check = struct {
@@ -13,6 +15,8 @@ pub const Check = struct {
     graph: []const u8 = "checks3d.zon",
     runs: []const Run = &.{.{ .name = default_run }},
     kind: Kind = .check,
+    /// Extra command line arguments of every run.
+    args: []const []const u8 = &.{},
     bench: bool = false,
     about: []const u8,
 };
@@ -179,5 +183,75 @@ pub const checks = [_]Check{
         .graph = "sdfgi.zon",
         .runs = &.{ .{ .name = "ref", .graph = "checks3d.zon" }, .{ .name = "check" } },
         .about = "Rendered check of SDFGI (window and GPU)",
+    },
+    .{
+        .name = "distance",
+        .scene = "scenes/distance.scene",
+        .graph = "aa.zon",
+        .about = "Rendered check of draw and shadow distances (window and GPU)",
+    },
+    .{
+        .name = "lod",
+        .scene = "scenes/lod.scene",
+        .graph = "aa.zon",
+        .runs = &.{ .{ .name = "check" }, .{ .name = "coarse", .fails = true }, .{ .name = "hysteresis", .fails = true } },
+        .about = "Rendered check of mesh levels of detail (window and GPU)",
+    },
+    .{
+        .name = "occlusion",
+        .scene = "scenes/occlusion.scene",
+        .about = "Rendered check of occlusion culling (window and GPU)",
+    },
+    .{
+        .name = "streaming",
+        .scene = "scenes/streaming.scene",
+        .runs = &.{ .{ .name = "ref" }, .{ .name = "check" } },
+        .args = &.{ "--no-vsync", "--res=800x450" },
+        .about = "Rendered check of asset streaming (window and GPU)",
+    },
+    .{
+        .name = "decal",
+        .scene = "scenes/decal.scene",
+        .about = "Rendered check of decals (window and GPU)",
+    },
+    .{
+        .name = "debugdraw",
+        .scene = "scenes/debugdraw.scene",
+        .about = "Rendered check of debug drawing (window and GPU)",
+    },
+    .{
+        .name = "skin256",
+        .scene = "scenes/skin256.scene",
+        .graph = "aa.zon",
+        .runs = &.{ .{ .name = "check" }, .{ .name = "clamp", .fails = true } },
+        .about = "Rendered check of a skin with 256 joints (window and GPU)",
+    },
+    .{
+        .name = "influence8",
+        .scene = "scenes/influence8.scene",
+        .graph = "aa.zon",
+        .runs = &.{ .{ .name = "check" }, .{ .name = "four", .fails = true } },
+        .about = "Rendered check of vertices weighted to 8 joints (window and GPU)",
+    },
+    .{
+        .name = "morph",
+        .scene = "scenes/morph.scene",
+        .graph = "aa.zon",
+        .runs = &.{ .{ .name = "check" }, .{ .name = "ignore", .fails = true }, .{ .name = "double", .fails = true }, .{ .name = "order", .fails = true }, .{ .name = "noprev", .fails = true }, .{ .name = "nonormals", .fails = true } },
+        .about = "Rendered check of morph targets (window and GPU)",
+    },
+    .{
+        .name = "particles",
+        .scene = "scenes/particles.scene",
+        .graph = "particles.zon",
+        .runs = &.{ .{ .name = "ref", .graph = "checks3d.zon" }, .{ .name = "check" }, .{ .name = "repeat" }, .{ .name = "pop", .fails = true }, .{ .name = "ghost", .fails = true } },
+        .about = "Rendered check of GPU particles (window and GPU)",
+    },
+    .{
+        .name = "trails",
+        .scene = "scenes/trails.scene",
+        .graph = "particles.zon",
+        .runs = &.{ .{ .name = "ref", .graph = "checks3d.zon" }, .{ .name = "check" }, .{ .name = "repeat" } },
+        .about = "Rendered check of trails (window and GPU)",
     },
 };

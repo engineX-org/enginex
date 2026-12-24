@@ -6,15 +6,9 @@
 //!   zig build hero3d -- [--assets=<folder>] [--res=1600x900] [--scale=1] [--no-ssao] [--no-fog] [--shot=/abs/file.png] [--lockstep]
 //!   add --offscreen to any lockstep check or shot: no window, no display (Metal, Vulkan on Linux)
 //!   zig build hero3d -- --run-frames=120                 (window, real time, with the loading frame: quits after 120 frames)
-//!   zig build hero3d -- --distance-check                (window: a fade over a draw distance and a shadow distance has no pop)
 //!   zig build hero3d -- --distance-field=60 --draw-distance=80 --draw-fade=10 --shadow-distance=40   (a field of props to time it)
 //!   zig build -Doptimize=ReleaseFast hero3d -- --skin-crowd=200 --distance=30 --bench=out.json --frames=300 --no-vsync   (200 animated characters with shadows, for the GPU time of skinning)
-//!   zig build hero3d -- --lod-check                     (window: a camera backing away from a prop crosses its levels of detail with no pop)
 //!   zig build hero3d -- --lod --distance-field=60 [--lod-bias=<f>] [--lod-threshold=<px>]   (levels on, the field of props; prints triangle counts)
-//!   zig build hero3d -- --morph-check                       (window: morph targets at weights 0, 0.5 and 1, weights animated by hand and by a clip)
-//!   zig build hero3d -- --skin256-check                 (window: a skin of 256 joints is drawn where its palette puts every ring)
-//!   zig build hero3d -- --influence8-check              (window: vertices weighted to 8 joints are drawn where all 8 weights put them)
-//!   zig build hero3d -- --occlusion-check               (window: a frame path with occlusion culling on equals the same path with it off)
 //!   zig build hero3d -- --occlusion-wall=40 --occlusion-culling   (a wall in front of a field of props to time it)
 //!   zig build hero3d -- --headless --anim-check          (a door tween and a light timeline: events on their ticks, the same numbers with 0 and all workers)
 //!   zig build hero3d -- --headless --animgraph-check     (an animation graph on the hero's model: states, weights, events, masked layer, hash across workers and a reload)
@@ -43,9 +37,8 @@
 //! --exposure-off (the stage in the graph, the cameras without exposure) --exposure-no-stage (the default graph, the baseline of a benchmark)
 //! --tonemap=aces_fit|linear|reinhard|filmic|aces|agx --tonemap-white=<f> (the curve and the white point of the tonemap material)
 //! --decals (paint on the ground: a target with a normal map and a glossy ORM texture, a glowing ring) --decals-n=<n> (n small decals on a grid over the
-//! ground in view, for benchmarks) --decal-check (the rendered check of decals: footprint, fades, normal fade, cull mask, orbiting without flicker, window and GPU)
+//! ground in view, for benchmarks)
 //! --debug-draw (debug shapes: the wolf's route and its sight and lose ranges, a sphere on every crystal; in the game and, with --editor, in the Scene view)
-//! --debugdraw-check (the rendered check of debug drawing: a line in front of a wall, a depth tested box behind it, the same box on top, a 2D circle, window and GPU)
 //! --volumetric (volumetric fog in the scene's Environment, with --volfog-grid=<w>x<h>x<d> for the grid and
 //! --no-volfog-temporal for no history, --volfog-density=<f>): loads hero3d_volumetric.zon, which hero3d.zon does not have the stage for
 //! --ssr (screen space reflections: a polished and a satin pool in front of the arch, and the scene's Environment asks for them)
@@ -61,17 +54,12 @@
 //! --streaming (asset streaming over a road of 10 stations of props, 900 m long, that holds more than the memory budget; the camera
 //! walks it) with --streaming-budget=<mb> and --streaming-off (the same world with every model loaded at the start, the baseline of
 //! a benchmark): the stats of the streamer print every 120 frames
-//! --streaming-check, with --streaming-ref for its reference run (the rendered check of the asset streaming, window and GPU)
 //! --particles (GPU particles: embers and smoke at the shrine, and a spark fountain) with --particles-amount=<n> for the number of
 //! embers, --particles-off (the stage in the graph, switched off) and --particles-no-stage
 //! (the same emitters with hero3d.zon, the baseline of a benchmark): loads hero3d_particles.zon
-//! --particles-check, with --particles-ref for its reference shot and --particles-repeat for the second run (the rendered check of the
-//! particles, window and GPU)
 //! --trails (trails: an orb that wanders around the shrine, a swinging blade and a burst of sparks that all leave ribbons) with
 //! --trails-amount=<n> for the number of sparks, --trails-off (the stage in the graph, switched off) and --trails-no-stage (the same
 //! entities with hero3d.zon, the baseline of a benchmark): loads hero3d_particles.zon
-//! --trails-check, with --trails-ref for its reference shot and --trails-repeat for the second run (the rendered check of the
-//! trails, window and GPU)
 //! The assets are in `assets/` next to this file. `--assets=<folder>` points at another folder.
 const std = @import("std");
 const e = @import("enginex");
@@ -81,22 +69,13 @@ const autopilot = @import("autopilot.zig");
 const ecs = e.ecs;
 const gfx = e.gfx;
 const shadow_bias_check = @import("shadow_bias_check.zig");
-const decal_check = @import("decal_check.zig");
-const particles_check = @import("particles_check.zig");
-const trails_check = @import("trails_check.zig");
-const streaming_check = @import("streaming_check.zig");
 fn projectScene(path: []const u8) ?[:0]const u8 {
     for (@import("game_files").files) |f| if (std.mem.eql(u8, f.path, path)) return f.bytes;
     return null;
 }
-const debugdraw_check = @import("debugdraw_check.zig");
-const distance_check = @import("distance_check.zig");
 const skin_bench = @import("skin_bench.zig");
-const lod_check = @import("lod_check.zig");
-const skin256_check = @import("skin256_check.zig");
-const influence8_check = @import("influence8_check.zig");
-const morph_check = @import("morph_check.zig");
-const occlusion_check = @import("occlusion_check.zig");
+const scale_demo = @import("scale_demo.zig");
+const streaming_world = @import("streaming_world.zig");
 const editor_nav_check = @import("editor_nav_check.zig");
 var editor_nav: editor_nav_check.Check = .{};
 const prof = e.profiler;
@@ -161,9 +140,6 @@ var opt_fsr2 = false;
 var opt_fsr2_quality: ?f32 = null;
 /// `--streaming`: the road of props with asset streaming on (`--streaming-off`: every model loaded).
 var streaming_demo = false;
-var streaming_checker: ?streaming_check.Check = null;
-var particles_checker: ?particles_check.Check = null;
-var trails_checker: ?trails_check.Check = null;
 /// `--trails`: the trails demo, on the particles graph.
 var trails_demo = false;
 var opt_trails_off = false;
@@ -175,19 +151,10 @@ var particles_graph = false;
 var particles_demo = false;
 var opt_particles_amount: u32 = 2000;
 var opt_particles_off = false;
-var debugdraw_checker: ?debugdraw_check.Check = null;
-var distance_checker: ?distance_check.Check = null;
-var lod_checker: ?lod_check.Check = null;
-var skin256_checker: ?skin256_check.Check = null;
-var influence8_checker: ?influence8_check.Check = null;
-var morph_checker: ?morph_check.Check = null;
 /// `--lod`: levels of detail are made and used; every 120 frames the triangle counts print.
 var lod_demo = false;
-/// `--distance-field=<n>`: a field of props with draw and shadow distances (see `distance_check.Field`).
-var distance_field: ?distance_check.Field = null;
-var occlusion_checker: ?occlusion_check.Check = null;
+var distance_field: ?scale_demo.Field = null;
 var skin_crowd: u32 = 0;
-/// `--occlusion-wall=<n>`: a wall in front of an n x n field of props (see `occlusion_check.spawnWall`).
 var occlusion_wall: u32 = 0;
 var scene_override: ?[:0]const u8 = null;
 var start_fp = false;
@@ -254,14 +221,14 @@ fn tickGame(dt: f32) void {
     if (ap) |*a| {
         a.step(sim);
         if (opt_spin) sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.yaw += dt * 0.35;
-    } else if (shadow_bias_checker == null and streaming_checker == null and particles_checker == null and trails_checker == null) readControls();
-    if (streaming_demo and streaming_checker == null) if (game.byName(&sim.world, "focus")) |ent| {
-        sim.world.get(tr.Transform3D, ent).?.pos = Vec3.v(0, 1.6, streaming_check.demoFocusZ(tick_count));
+    } else if (shadow_bias_checker == null) readControls();
+    if (streaming_demo) if (game.byName(&sim.world, "focus")) |ent| {
+        sim.world.get(tr.Transform3D, ent).?.pos = Vec3.v(0, 1.6, streaming_world.demoFocusZ(tick_count));
     };
     if (opt_walk) if (game.byName(&sim.world, "focus")) |ent| {
         sim.world.get(tr.Transform3D, ent).?.pos.x += 5.0 * dt;
     };
-    if (trails_demo and trails_checker == null) trailsDemoStep();
+    if (trails_demo) trailsDemoStep();
     sim.tick(dt);
     if (ap) |*a| {
         a.after(sim);
@@ -322,25 +289,14 @@ fn renderGame(alpha: f32) void {
     }
     if (run_frames != 0 and frames >= run_frames) e.app.requestQuit(0);
     if (shadow_bias_checker) |*hc| if (hc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
-    if (decal_checker) |*dc| if (dc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
-    if (streaming_checker) |*sc| if (sc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
-    if (streaming_demo and streaming_checker == null and frames % 120 == 0) {
+    if (streaming_demo and frames % 120 == 0) {
         const st = render3d.streaming.stats;
         std.debug.print("hero3d: streaming: {d} models loaded ({d:.1} MB), {d} in flight, {d} loads, {d} unloads, {d} texture upgrades, main thread {d:.2} ms (longest {d:.2})\n", .{ st.loaded, @as(f64, @floatFromInt(st.resident_bytes)) / 1048576.0, st.in_flight, st.loads, st.unloads, st.upgrades, st.update_ms, st.update_ms_max });
     }
-    if (particles_checker) |*pc| if (pc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
-    if (trails_checker) |*tc| if (tc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
-    if (debugdraw_checker) |*dc| if (dc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
-    if (distance_checker) |*dc| if (dc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
-    if (lod_checker) |*lc| if (lc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
-    if (skin256_checker) |*sc| if (sc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
-    if (influence8_checker) |*ic| if (ic.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
-    if (morph_checker) |*mc| if (mc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
-    if (lod_demo and lod_checker == null and frames % 120 == 0) {
+    if (lod_demo and frames % 120 == 0) {
         const st = render3d.render.stats;
         std.debug.print("hero3d: lod: {d} triangles in the camera lists, {d} in the shadow lists, {d} draws\n", .{ st.triangles, st.shadow_triangles, st.draws });
     }
-    if (occlusion_checker) |*oc| if (oc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (shot_path) |p| {
         // A shot waits for the simulation, not for a frame count: frames can outrun ticks at launch.
         if (shot_frame_at == 0 and tick_count >= shot_tick and frames > 2) {
@@ -411,7 +367,6 @@ var opt_glow_intensity: ?f32 = null;
 var opt_glow_levels: ?u32 = null;
 /// `--dof`: hero3d_dof.zon, and the live cameras ask for depth of field.
 var dof_graph = false;
-var decal_checker: ?decal_check.Check = null;
 /// `--decals` (and `--decals-n=<n>`): decals on the ground in front of the camera, from the default textures.
 var decals_demo = false;
 var opt_decals_n: u32 = 0;
@@ -450,14 +405,14 @@ fn applyEffectFlags() void {
     if (dof_demo) dofDemo();
     if (exposure_demo) exposureDemo();
     if (opt_tonemap != null or opt_tonemap_white != null) tonemapOptions();
-    if (decals_demo and decal_checker == null) decalsDemo();
+    if (decals_demo) decalsDemo();
     if (sdfgi_demo) sdfgiDemo();
-    if (distance_field) |f| distance_check.spawnField(&sim.world, f);
+    if (distance_field) |f| scale_demo.spawnField(&sim.world, f);
     if (skin_crowd > 0) skin_bench.spawnCrowd(&sim.world, skin_crowd);
-    if (occlusion_wall > 0) occlusion_check.spawnWall(&sim.world, occlusion_wall);
-    if (particles_graph and particles_checker == null and trails_checker == null) particlesAntialiasing();
-    if (particles_demo and particles_checker == null) particlesDemo();
-    if (trails_demo and trails_checker == null) trailsDemo();
+    if (occlusion_wall > 0) scale_demo.spawnWall(&sim.world, occlusion_wall);
+    if (particles_graph) particlesAntialiasing();
+    if (particles_demo) particlesDemo();
+    if (trails_demo) trailsDemo();
     if (opt_particles_off or opt_trails_off) _ = gfx.setStage(.particles, false) catch {};
     if (opt_ssr_off) gfx.setStage(.ssr, false) catch {};
     if (opt_glow_off) gfx.setStage(.glow, false) catch {};
@@ -939,16 +894,12 @@ const Graphs = struct {
     ssil: bool = false,
     ssr: bool = false,
     volumetric: bool = false,
-    aa: bool = false,
 };
 
 fn graphsOf(f: Game.Flags) Graphs {
     var g: Graphs = .{};
-    const trails_on = f.trails_check or f.trails_ref or f.trails_repeat;
-    const particles_on = f.particles_check or f.particles_ref or f.particles_repeat;
     const trails_wanted = f.trails or f.trails_no_stage or f.trails_off;
-    g.particles = (wantParticles(f) and !f.particles_no_stage) or (particles_on and !f.particles_ref);
-    if (trails_on) g.particles = !f.trails_ref;
+    g.particles = wantParticles(f) and !f.particles_no_stage;
     if (trails_wanted and !f.trails_no_stage) g.particles = true;
     g.exposure = (wantExposure(f) and !f.exposure_no_stage);
     g.dof = (wantDof(f) and !f.dof_no_stage);
@@ -957,7 +908,6 @@ fn graphsOf(f: Game.Flags) Graphs {
     g.ssil = (wantSsil(f) and !f.ssil_no_stage);
     g.ssr = (wantSsr(f) and !f.ssr_no_stage);
     g.volumetric = f.volumetric;
-    g.aa = f.distance_check or f.lod_check or f.skin256_check or f.influence8_check or f.morph_check;
     return g;
 }
 
@@ -971,7 +921,6 @@ fn graphFile(f: Game.Flags) []const u8 {
     if (g.ssil) return "hero3d_ssil.zon";
     if (g.ssr) return "hero3d_ssr.zon";
     if (g.volumetric) return "hero3d_volumetric.zon";
-    if (g.aa) return "hero3d_aa.zon";
     return "hero3d.zon";
 }
 
@@ -1130,28 +1079,8 @@ const Game = struct {
         streaming_off: bool = false,
         streaming_budget: ?f32 = null,
 
-        debugdraw_check: bool = false,
-        distance_check: bool = false,
-        lod_check: bool = false,
-        lod_mutation: ?lod_check.Mutation = null,
-        skin256_check: bool = false,
-        skin256_mutation: ?skin256_check.Mutation = null,
-        influence8_check: bool = false,
-        influence8_mutation: ?influence8_check.Mutation = null,
-        morph_check: bool = false,
-        morph_mutation: ?morph_check.Mutation = null,
-        occlusion_check: bool = false,
         shadow_bias_check: bool = false,
         sun_atlas: u32 = 4096,
-        decal_check: bool = false,
-        particles_check: bool = false,
-        particles_ref: bool = false,
-        particles_repeat: bool = false,
-        trails_check: bool = false,
-        trails_ref: bool = false,
-        trails_repeat: bool = false,
-        streaming_check: bool = false,
-        streaming_ref: bool = false,
 
         editor_nav_check: bool = false,
         editor_nav_shots: ?[:0]const u8 = null,
@@ -1184,7 +1113,7 @@ const Game = struct {
     }
 
     pub fn wantsShots(f: Flags) bool {
-        return f.shot != null or f.occlusion_check or f.lod_check or f.debugdraw_check or f.skin256_check or f.influence8_check or f.morph_check or f.distance_check or f.particles_check or f.particles_ref or f.particles_repeat or f.trails_check or f.trails_ref or f.trails_repeat or f.streaming_check or f.streaming_ref or f.shadow_bias_check or f.decal_check;
+        return f.shot != null or f.shadow_bias_check;
     }
 
     pub fn graphName(_: *e.app.Ctx, f: Flags) []const u8 {
@@ -1205,52 +1134,13 @@ const Game = struct {
         shot_path = f.shot;
         shot_tick = f.shot_tick;
         opt_debug_draw = f.debug_draw;
-        if (f.debugdraw_check) {
-            needWindow(headless, "debugdraw-check");
-            debugdraw_checker = .{};
-            scene_override = debugdraw_check.scene_text;
-        }
-        if (f.distance_check) {
-            needWindow(headless, "distance-check");
-            distance_checker = .{};
-            scene_override = distance_check.scene_text;
-        }
-        if (f.lod or f.lod_check) {
+        if (f.lod) {
             render3d.lod.settings.enabled = true;
             lod_demo = true;
         }
         if (f.lod_bias) |v| render3d.lod.settings.bias = v;
         if (f.lod_threshold) |v| render3d.lod.settings.threshold_px = v;
         if (f.lod_shadow_scale) |v| render3d.lod.settings.shadow_scale = v;
-        if (f.lod_check) {
-            needWindow(headless, "lod-check");
-            lod_checker = .{};
-            scene_override = lod_check.scene_text;
-            if (f.lod_mutation) |mu| lod_check.mutation = mu;
-        }
-        if (f.skin256_check) {
-            needWindow(headless, "skin256-check");
-            skin256_checker = .{};
-            scene_override = skin256_check.scene_text;
-            if (f.skin256_mutation) |mu| skin256_check.mutation = mu;
-        }
-        if (f.influence8_check) {
-            needWindow(headless, "influence8-check");
-            influence8_checker = .{};
-            scene_override = influence8_check.scene_text;
-            if (f.influence8_mutation) |mu| influence8_check.mutation = mu;
-        }
-        if (f.morph_check) {
-            needWindow(headless, "morph-check");
-            morph_checker = .{};
-            scene_override = morph_check.scene_text;
-            if (f.morph_mutation) |mu| morph_check.mutation = mu;
-        }
-        if (f.occlusion_check) {
-            needWindow(headless, "occlusion-check");
-            occlusion_checker = .{};
-            scene_override = occlusion_check.scene_text;
-        }
         occlusion_wall = @intCast(f.occlusion_wall);
         if (f.occlusion_culling) render3d.settings.occlusion_culling = true;
         if (f.occlusion_width > 0) render3d.settings.occlusion_width = @intCast(f.occlusion_width);
@@ -1303,11 +1193,6 @@ const Game = struct {
         opt_decals_hero = f.decals;
         opt_decals_n = f.decals_n;
         decals_demo = opt_decals_hero or opt_decals_n > 0;
-        if (f.decal_check) {
-            needWindow(headless, "decal-check");
-            decal_checker = .{};
-            scene_override = decal_check.scene_text;
-        }
         dof_demo = wantDof(f);
         opt_glow_off = f.glow_off;
         opt_glow_blend = f.glow_blend;
@@ -1325,19 +1210,9 @@ const Game = struct {
         opt_ssr_half = f.ssr_half;
         if (f.ssr_steps > 0) opt_ssr_steps = @intCast(f.ssr_steps);
         ssr_demo = wantSsr(f);
-        if (f.particles_check or f.particles_ref or f.particles_repeat) {
-            needWindow(headless, "particles-check");
-            particles_checker = .{ .ref = f.particles_ref, .repeat = f.particles_repeat };
-            scene_override = particles_check.scene_text;
-        }
         opt_particles_off = f.particles_off;
         if (f.particles_amount > 0) opt_particles_amount = @intCast(f.particles_amount);
         particles_demo = wantParticles(f);
-        if (f.trails_check or f.trails_ref or f.trails_repeat) {
-            needWindow(headless, "trails-check");
-            trails_checker = .{ .ref = f.trails_ref, .repeat = f.trails_repeat };
-            scene_override = trails_check.scene_text;
-        }
         opt_trails_off = f.trails_off;
         if (f.trails_amount > 0) opt_trails_amount = @intCast(f.trails_amount);
         trails_demo = f.trails or f.trails_no_stage or opt_trails_off;
@@ -1358,14 +1233,9 @@ const Game = struct {
         opt_streaming_budget = f.streaming_budget;
         const streaming_off = f.streaming_off;
         streaming_demo = f.streaming or streaming_off or opt_streaming_budget != null;
-        if (f.streaming_check or f.streaming_ref) {
-            needWindow(headless, if (f.streaming_ref) "streaming-ref" else "streaming-check");
-            streaming_checker = .{ .ref = f.streaming_ref };
-        }
-        if (streaming_demo or streaming_checker != null) {
-            scene_override = streaming_check.scene_text;
-            const ref = streaming_checker != null and streaming_checker.?.ref;
-            if (!ref and !streaming_off) render3d.streaming.settings = streaming_check.settings(opt_streaming_budget orelse streaming_check.default_budget_mb);
+        if (streaming_demo) {
+            scene_override = projectScene("checks/streaming.scene");
+            if (!streaming_off) render3d.streaming.settings = streaming_world.settings(opt_streaming_budget orelse streaming_world.default_budget_mb);
         }
         if (f.scene) |p| {
             if (e.fileio.readFile(p)) |bytes| {
@@ -1392,7 +1262,7 @@ const Game = struct {
         in_editor = ctx.mode == .editor;
         sim_workers = ctx.flags.workers;
         sim = try game.Sim.create(e.fileio.alloc, .{ .workers = ctx.flags.workers, .scene_text = scene_override, .editor = in_editor });
-        if (streaming_demo or streaming_checker != null) streaming_check.populate(sim);
+        if (streaming_demo) streaming_world.populate(&sim.world);
         if (ap != null and show_trace) {
             trace_buf = std.Io.Writer.Allocating.init(e.fileio.alloc);
             ap.?.trace = &trace_buf.writer;

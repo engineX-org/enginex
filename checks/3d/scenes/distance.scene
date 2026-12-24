@@ -1,0 +1,68 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 3,
+            .name = "orbit camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 2, 5 } },
+                .Camera3D = .{ .fov_deg = 55, .far = 160, .priority = 1 },
+                .ThirdPersonOrbit = .{ .target = 9, .pivot_offset = .{ 0, 0, 0 }, .pitch_deg = 17.188734, .distance = 8, .collision_radius = 0.05 },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "check camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 4, 26 }, .rot_deg = .{ -6.875, 0, 0 } },
+                .Camera3D = .{ .fov_deg = 55, .priority = 10 },
+            },
+        },
+        .{
+            .id = 6,
+            .name = "environment",
+            .components = .{
+                .Environment = .{ .zenith = "6e8bb3", .horizon = "8ea3bd", .ground = "3a3d44", .sun_size_deg = 0 },
+            },
+        },
+        .{
+            .id = 8,
+            .name = "sun",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot_deg = .{ -37.197, 161.565, -128.509 } },
+                .DirectionalLight3D = .{ .color = "fff1dc", .shadow_distance = 90 },
+            },
+        },
+        .{
+            .id = 9,
+            .name = "focus",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 0.8, -4 } },
+            },
+        },
+        .{
+            .id = 20,
+            .name = "ground",
+            .components = .{
+                .Transform3D = .{ .scale = .{ 400, 1, 400 } },
+                .Mesh3D = .{ .mesh = "builtin:ground", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 21,
+            .name = "draw prop",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -6, 2.5, 0 }, .scale = .{ 5, 5, 5 } },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/ssil_glow.material", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 22,
+            .name = "shadow prop",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 7, 3.5, 0 }, .scale = .{ 3, 7, 3 } },
+                .Mesh3D = .{ .mesh = "builtin:cube" },
+            },
+        },
+    },
+}

@@ -49,6 +49,15 @@ const examples = struct {
     const skel2d: Example = .{ .name = "skel2d", .dir = "skel2d", .profile = .@"2d" };
 };
 
+fn addSharedDemo(b: *std.Build, game: *std.Build.Module, engine: *std.Build.Module, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
+    game.addImport("streaming_world", b.createModule(.{
+        .root_source_file = b.path("examples/hero3d/streaming_world.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "enginex", .module = engine }},
+    }));
+}
+
 fn addGeneratedCheck(b: *std.Build, compile: *std.Build.Step.Compile, runs: []const *std.Build.Step) *std.Build.Step {
     const check = &b.addWriteFiles().step;
     const files = &b.addWriteFiles().step;
@@ -254,12 +263,14 @@ pub fn build(b: *std.Build) !void {
             if (linux) {
                 const made = game_build.addGameObject(b, b, opts);
                 const obj = made.obj;
+                if (ex.root != null) addSharedDemo(b, made.module, made.engine, t, optimize);
                 check_cross.dependOn(&obj.step);
                 check_cross.dependOn(addGeneratedCheck(b, obj, made.sheet_runs));
                 if (scan_cross) check_cross.dependOn(addPathScan(b, path_scan, obj));
             } else {
                 const made = game_build.addGame(b, b, opts);
                 const win = made.exe;
+                if (ex.root != null) addSharedDemo(b, made.module, made.engine, t, optimize);
                 check_cross.dependOn(&win.step);
                 check_cross.dependOn(addGeneratedCheck(b, win, made.sheet_runs));
                 if (scan_cross) check_cross.dependOn(addPathScan(b, path_scan, win));
@@ -846,6 +857,8 @@ pub fn build(b: *std.Build) !void {
 
     const checks3d = addExample(b, examples.checks3d, target, optimize, .{});
     b.installArtifact(checks3d.exe);
+    addSharedDemo(b, checks3d.module, checks3d.engine, target, optimize);
+    const streaming_world = checks3d.module.import_table.get("streaming_world").?;
     b.step("checks3d", "Run one rendered 3D check: zig build checks3d -- --check=<name> (window and GPU)").dependOn(checks3d.run_step);
     const test_checks3d = b.step("test-checks3d", "Every rendered check of checks/3d (window and GPU)");
     const test_checks3d_editor = b.step("test-checks3d-editor", "The editor checks of checks/3d (window and GPU)");
@@ -858,8 +871,9 @@ pub fn build(b: *std.Build) !void {
             r.setCwd(b.path("."));
             r.addArgs(&.{ b.fmt("--check={s}", .{c.name}), b.fmt("--run={s}", .{run.name}) });
             r.addArg(if (c.kind == .editor) "--editor" else "--lockstep");
+            r.addArgs(c.args);
             r.has_side_effects = true;
-            r.expectExitCode(0);
+            r.expectExitCode(if (run.fails) 1 else 0);
             if (prev) |p| r.step.dependOn(p);
             prev = &r.step;
             step.dependOn(&r.step);
@@ -885,7 +899,7 @@ pub fn build(b: *std.Build) !void {
         .target = target,
         .optimize = optimize,
         .link_libc = true,
-        .imports = &.{.{ .name = "enginex", .module = checks3d.engine }},
+        .imports = &.{ .{ .name = "enginex", .module = checks3d.engine }, .{ .name = "streaming_world", .module = streaming_world } },
     }) });
     const checks3d_tests_run = b.addRunArtifact(checks3d_tests);
     checks3d_tests_run.setCwd(b.path("."));
@@ -999,166 +1013,6 @@ pub fn build(b: *std.Build) !void {
             if (prev) |p| r.step.dependOn(p);
             prev = &r.step;
             test_hero3d_shadow_bias.dependOn(&r.step);
-        }
-    }
-
-    // Needs a window and a GPU, so it is not part of `test`: a camera path past a wall, with cuts and a fast turn, shot with
-    // occlusion culling off and on; every frame with it on equals the frame with it off.
-    const test_hero3d_occlusion = b.step("test-hero3d-occlusion", "Rendered check of occlusion culling (window and GPU)");
-    {
-        const r = b.addRunArtifact(hero3d.exe);
-        r.setCwd(b.path("."));
-        r.addArgs(&.{ "--occlusion-check", "--lockstep" });
-        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
-        r.has_side_effects = true;
-        r.expectExitCode(0);
-        test_hero3d_occlusion.dependOn(&r.step);
-    }
-
-    // Needs a window and a GPU, so it is not part of `test`: a cube and a pillar's shadow fade out over a draw distance and a shadow
-    // distance as the camera backs away, with no pop in a frame series, with and without temporal antialiasing.
-    const test_hero3d_distance = b.step("test-hero3d-distance", "Rendered check of draw and shadow distances (window and GPU)");
-    {
-        const r = b.addRunArtifact(hero3d.exe);
-        r.setCwd(b.path("."));
-        r.addArgs(&.{ "--distance-check", "--lockstep" });
-        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
-        r.has_side_effects = true;
-        r.expectExitCode(0);
-        test_hero3d_distance.dependOn(&r.step);
-    }
-
-    // Needs a window and a GPU, so it is not part of `test`: a prop far from the camera has fewer triangles, and a camera backing
-    // away through the thresholds between its levels sees no pop in a frame series, with and without temporal antialiasing.
-    const test_hero3d_lod = b.step("test-hero3d-lod", "Rendered check of mesh levels of detail (window and GPU)");
-    {
-        const r = b.addRunArtifact(hero3d.exe);
-        r.setCwd(b.path("."));
-        r.addArgs(&.{ "--lod-check", "--lockstep" });
-        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
-        r.has_side_effects = true;
-        r.expectExitCode(0);
-        test_hero3d_lod.dependOn(&r.step);
-    }
-
-    const test_hero3d_skin256 = b.step("test-hero3d-skin256", "Rendered check of a skin with 256 joints (window and GPU)");
-    {
-        const r = b.addRunArtifact(hero3d.exe);
-        r.setCwd(b.path("."));
-        r.addArgs(&.{ "--skin256-check", "--lockstep" });
-        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
-        r.has_side_effects = true;
-        r.expectExitCode(0);
-        test_hero3d_skin256.dependOn(&r.step);
-    }
-
-    const test_hero3d_influence8 = b.step("test-hero3d-influence8", "Rendered check of vertices weighted to 8 joints (window and GPU)");
-    {
-        const r = b.addRunArtifact(hero3d.exe);
-        r.setCwd(b.path("."));
-        r.addArgs(&.{ "--influence8-check", "--lockstep" });
-        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
-        r.has_side_effects = true;
-        r.expectExitCode(0);
-        test_hero3d_influence8.dependOn(&r.step);
-    }
-
-    // Needs a window and a GPU.
-    const test_hero3d_morph = b.step("test-hero3d-morph", "Rendered check of morph targets (window and GPU)");
-    {
-        const r = b.addRunArtifact(hero3d.exe);
-        r.setCwd(b.path("."));
-        r.addArgs(&.{ "--morph-check", "--lockstep" });
-        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
-        r.has_side_effects = true;
-        r.expectExitCode(0);
-        test_hero3d_morph.dependOn(&r.step);
-    }
-
-    // Needs a window and a GPU: with no decal, an inert one, one whose cull mask the floor does not share and one past its
-    // distance fade the picture equals the scene without decals to the byte; a decal changes its box and nothing outside
-    // it; the albedo mix and the upper and lower fades give what they should; a normal fade keeps a wall at a right angle
-    // free of paint; the normal, ORM and emission textures change what they should; a checker of one texel on a floor and a
-    // wall does not flicker as the camera orbits them, and a target does not swim on its surface, without and with TAA.
-    const test_hero3d_decal = b.step("test-hero3d-decal", "Rendered check of decals (window and GPU)");
-    {
-        const r = b.addRunArtifact(hero3d.exe);
-        r.setCwd(b.path("."));
-        r.addArgs(&.{ "--decal-check", "--lockstep" });
-        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
-        r.has_side_effects = true;
-        r.expectExitCode(0);
-        test_hero3d_decal.dependOn(&r.step);
-    }
-
-    // Needs a window and a GPU: a road of props that holds more than the memory budget; the camera walks it with asset streaming
-    // on. The streamed models stay under the budget, every prop within the far plane has its model, no frame is long, everything
-    // is freed far from the road, and a walk back, looking the other way, shows no block that differs from the run with everything
-    // loaded. The first run is that reference run (streaming off), the second is the check.
-    const test_hero3d_streaming = b.step("test-hero3d-streaming", "Rendered check of asset streaming (window and GPU)");
-    {
-        var prev_streaming: ?*std.Build.Step = null;
-        for ([_][]const u8{ "--streaming-ref", "--streaming-check" }) |flag| {
-            const r = b.addRunArtifact(hero3d.exe);
-            r.setCwd(b.path("."));
-            r.addArgs(&.{ flag, "--lockstep", "--no-vsync", "--res=800x450" });
-            if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
-            r.has_side_effects = true;
-            r.expectExitCode(0);
-            if (prev_streaming) |p| r.step.dependOn(p);
-            prev_streaming = &r.step;
-            test_hero3d_streaming.dependOn(&r.step);
-        }
-    }
-
-    // graph, the second runs the checks and the third takes the burst again and compares it with the second's, byte for byte.
-    const test_hero3d_particles = b.step("test-hero3d-particles", "Rendered check of GPU particles (window and GPU)");
-    {
-        var prev_particles: ?*std.Build.Step = null;
-        for ([_][]const u8{ "--particles-ref", "--particles-check", "--particles-repeat" }) |flag| {
-            const r = b.addRunArtifact(hero3d.exe);
-            r.setCwd(b.path("."));
-            r.addArgs(&.{ flag, "--lockstep" });
-            if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
-            r.has_side_effects = true;
-            r.expectExitCode(0);
-            if (prev_particles) |p| r.step.dependOn(p);
-            prev_particles = &r.step;
-            test_hero3d_particles.dependOn(&r.step);
-        }
-    }
-
-    // Needs a window and a GPU: with no trail recording, or the stage off, the picture is the one of the graph without the stage
-    // to the byte; a ribbon runs from the entity back along its recorded path, as wide and as faded as its curves say, and
-    // joins no path across a pause; a fast swing is one picture at a frame every tick and every fourth tick; the ribbon of a
-    // particle follows the reference's path for its lifetime; a ribbon fades out towards the ground; trails that start, move
-    // and stop never change a 16 x 16 block more than their steady motion does, and leave no ghost under TAA. The first run
-    // takes the reference shot with the default graph, the second runs the checks and the third takes the circle and the
-    // burst again and compares them with the second's, byte for byte.
-    const test_hero3d_debugdraw = b.step("test-hero3d-debugdraw", "Rendered check of debug drawing (window and GPU)");
-    {
-        const r = b.addRunArtifact(hero3d.exe);
-        r.setCwd(b.path("."));
-        r.addArgs(&.{ "--debugdraw-check", "--lockstep" });
-        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
-        r.has_side_effects = true;
-        r.expectExitCode(0);
-        test_hero3d_debugdraw.dependOn(&r.step);
-    }
-
-    const test_hero3d_trails = b.step("test-hero3d-trails", "Rendered check of trails (window and GPU)");
-    {
-        var prev_trails: ?*std.Build.Step = null;
-        for ([_][]const u8{ "--trails-ref", "--trails-check", "--trails-repeat" }) |flag| {
-            const r = b.addRunArtifact(hero3d.exe);
-            r.setCwd(b.path("."));
-            r.addArgs(&.{ flag, "--lockstep" });
-            if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
-            r.has_side_effects = true;
-            r.expectExitCode(0);
-            if (prev_trails) |p| r.step.dependOn(p);
-            prev_trails = &r.step;
-            test_hero3d_trails.dependOn(&r.step);
         }
     }
 

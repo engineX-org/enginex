@@ -1,10 +1,10 @@
-//! Rendered check of trails (`--trails-check`, with `--trails-ref` for its reference shot and `--trails-repeat` for the
-//! second run; all need a window and a GPU). `checks/trails.scene` is a black room with a still camera and a set of
+//! Rendered check of trails (`checks3d --check=trails`, with `--run=ref` for its reference shot and `--run=repeat` for the
+//! second run; all need a window and a GPU). `scenes/trails.scene` is a black room with a still camera and a set of
 //! trails that start switched off: the ribbons are the only thing that lights a pixel, so the picture is a direct
 //! measure of where they are.
 //!
 //! - No trail: with nothing recording, or the stage switched off with a trail recording, the shot equals the one the
-//!   default graph (no stage) takes in the `--trails-ref` run, to the byte; and again once a trail has run out.
+//!   default graph (no stage) takes in the `--run=ref` run, to the byte; and again once a trail has run out.
 //! - The path: an entity that moves in a line leaves a ribbon from where it is to where it was `lifetime` seconds ago,
 //!   as wide as asked; on a circle every place it recorded in the last `lifetime` is lit, and a place just outside the
 //!   ribbon, or one it left earlier, is dark.
@@ -21,12 +21,13 @@
 //!   steady motion does from one frame to the next, without and with TAA.
 //! - Temporal antialiasing and FSR2: the energy that a moving ribbon leaves where it was ten frames later (a ghost) is a
 //!   small share of its own, under TAA, as without it, and the ribbons are drawn into the velocity target.
-//! - Repeatable: `--trails-repeat` takes the circle and the burst again in a second process and they are the same files,
+//! - Repeatable: `--run=repeat` takes the circle and the burst again in a second process and they are the same files,
 //!   byte for byte.
 const std = @import("std");
 const e = @import("enginex");
-const game = @import("game.zig");
+const common = @import("../common.zig");
 
+const ecs = e.ecs;
 const gfx = e.gfx;
 const render3d = e.render3d;
 const tr = e.transform;
@@ -34,8 +35,6 @@ const m3 = e.math3d;
 const Vec3 = m3.Vec3;
 const particles = render3d.particles;
 const trail = render3d.trail;
-
-pub const scene_text: [:0]const u8 = @embedFile("checks/trails.scene");
 
 const dir = "zig-out/";
 const ref_png = dir ++ "trails_ref.png";
@@ -167,7 +166,12 @@ pub const Check = struct {
     vel_ribbons: [3]u32 = @splat(0),
 
     /// Call once per rendered frame after the frame is built. Returns the exit code when done.
-    pub fn step(self: *Check, sim: *game.Sim, frames: u32, tick_count: u32) ?u8 {
+    pub fn start(self: *Check, run: []const u8, _: ?[]const u8) void {
+        self.ref = std.mem.eql(u8, run, "ref");
+        self.repeat = std.mem.eql(u8, run, "repeat");
+    }
+
+    pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) {
             self.t0 = frames;
@@ -178,7 +182,7 @@ pub const Check = struct {
             self.fail("the check did not finish: stuck in phase {s}", .{@tagName(self.phase)});
             return 1;
         }
-        if (self.ref) return self.stepRef(sim);
+        if (self.ref) return self.stepRef(world);
         self.pk += 1;
         switch (self.phase) {
             .empty => {
@@ -186,57 +190,57 @@ pub const Check = struct {
                 if (self.pk >= 8 and self.pk < 36) {
                     if (self.pk == 8) {
                         setStage(false);
-                        emit(sim, "line", true);
+                        emit(world, "line", true);
                     }
-                    place(sim, "line", Vec3.v(line_from + line_speed * @as(f32, @floatFromInt(self.pk)), 1.5, 0));
+                    place(world, "line", Vec3.v(line_from + line_speed * @as(f32, @floatFromInt(self.pk)), 1.5, 0));
                 }
                 if (self.pk == 40) gfx.requestScreenshot(stage_off_png);
                 if (self.pk == 44) {
                     setStage(true);
-                    emit(sim, "line", false);
-                    reset(sim, "line");
-                    place(sim, "line", Vec3.v(line_from, 1.5, 0));
+                    emit(world, "line", false);
+                    reset(world, "line");
+                    place(world, "line", Vec3.v(line_from, 1.5, 0));
                     self.go(.line);
                 }
             },
             .line => {
-                if (self.pk == 1) emit(sim, "line", true);
-                if (self.pk <= 80) place(sim, "line", Vec3.v(line_from + line_speed * @as(f32, @floatFromInt(self.pk)), 1.5, 0));
+                if (self.pk == 1) emit(world, "line", true);
+                if (self.pk <= 80) place(world, "line", Vec3.v(line_from + line_speed * @as(f32, @floatFromInt(self.pk)), 1.5, 0));
                 if (self.pk == 70) {
                     self.line_head = line_from + line_speed * 69;
                     self.line_vp = render3d.render.frame.vp_still;
                     gfx.requestScreenshot(line_png);
                 }
                 if (self.pk == 76) {
-                    emit(sim, "line", false);
+                    emit(world, "line", false);
                     self.go(.taper);
                 }
             },
             .taper => {
-                if (self.pk == 1) emit(sim, "taper", true);
-                place(sim, "taper", Vec3.v(line_from + line_speed * @as(f32, @floatFromInt(self.pk)), 0.5, 0));
+                if (self.pk == 1) emit(world, "taper", true);
+                place(world, "taper", Vec3.v(line_from + line_speed * @as(f32, @floatFromInt(self.pk)), 0.5, 0));
                 if (self.pk == 100) {
                     self.taper_head = line_from + line_speed * 99;
                     self.taper_vp = render3d.render.frame.vp_still;
                     gfx.requestScreenshot(taper_png);
                 }
                 if (self.pk == 106) {
-                    emit(sim, "taper", false);
+                    emit(world, "taper", false);
                     self.go(.circle);
                 }
             },
             .circle => {
-                if (self.pk == 1) emit(sim, "circle", true);
-                if (self.pk <= 100) place(sim, "circle", circlePos(@floatFromInt(self.pk)));
+                if (self.pk == 1) emit(world, "circle", true);
+                if (self.pk <= 100) place(world, "circle", circlePos(@floatFromInt(self.pk)));
                 if (self.pk == 60) {
                     self.circle_j = 59;
                     self.circle_vp = render3d.render.frame.vp_still;
                     gfx.requestScreenshot(if (self.repeat) circle_repeat_png else circle_png);
                 }
                 if (self.pk == 66) {
-                    emit(sim, "circle", false);
+                    emit(world, "circle", false);
                     if (self.repeat) {
-                        start(sim, "cloud");
+                        startEmitter(world, "cloud");
                         self.go(.cloud_gpu);
                     } else self.go(.swing_pre);
                 }
@@ -245,17 +249,17 @@ pub const Check = struct {
             .swing_a => {
                 // One tick a frame: the sample made by the next tick is number `pk`.
                 if (self.pk == 1) {
-                    reset(sim, "swing");
-                    emit(sim, "swing", true);
+                    reset(world, "swing");
+                    emit(world, "swing", true);
                 }
-                if (self.pk <= swing_n + 1) place(sim, "swing", swingPos(@floatFromInt(self.pk)));
+                if (self.pk <= swing_n + 1) place(world, "swing", swingPos(@floatFromInt(self.pk)));
                 if (self.pk == swing_n + 1) {
                     self.swing_vp = render3d.render.frame.vp_still;
-                    if (trail.info(entity(sim, "swing").?)) |i| std.debug.print("hero3d: trails check: swing A: {d} samples, clock {d:.6}\n", .{ i.samples, i.time });
+                    if (trail.info(entity(world, "swing").?)) |i| std.debug.print("checks3d: trails check: swing A: {d} samples, clock {d:.6}\n", .{ i.samples, i.time });
                     gfx.requestScreenshot(swing_a_png);
                 }
                 if (self.pk == swing_n + 8) {
-                    emit(sim, "swing", false);
+                    emit(world, "swing", false);
                     self.go(.swing_wait);
                 }
             },
@@ -265,46 +269,46 @@ pub const Check = struct {
                 // samples as frame 12 of the run above.
                 if (self.pk <= 3) {
                     if (self.pk == 1) {
-                        reset(sim, "swing");
-                        emit(sim, "swing", true);
+                        reset(world, "swing");
+                        emit(world, "swing", true);
                     }
                     const base: f32 = @floatFromInt(4 * (self.pk - 1));
                     for (1..4) |s| {
                         const at = swingPos(base + @as(f32, @floatFromInt(s)));
-                        place(sim, "swing", at);
-                        setGlobal(sim, "swing", at);
-                        trail.advance(&sim.world, sim.world.dt);
+                        place(world, "swing", at);
+                        setGlobal(world, "swing", at);
+                        trail.advance(world, world.dt);
                     }
-                    place(sim, "swing", swingPos(base + 4));
+                    place(world, "swing", swingPos(base + 4));
                 }
                 if (self.pk == 3) {
-                    if (trail.info(entity(sim, "swing").?)) |i| std.debug.print("hero3d: trails check: swing B: {d} samples, clock {d:.6}\n", .{ i.samples, i.time });
+                    if (trail.info(entity(world, "swing").?)) |i| std.debug.print("checks3d: trails check: swing B: {d} samples, clock {d:.6}\n", .{ i.samples, i.time });
                     gfx.requestScreenshot(swing_b_png);
                 }
                 if (self.pk == 12) {
-                    emit(sim, "swing", false);
+                    emit(world, "swing", false);
                     self.go(.gap);
                 }
             },
             .gap => {
                 // Records for 20 ticks, stops for 8 while it goes on moving, records again.
                 if (self.pk == 40) {
-                    reset(sim, "swing");
-                    emit(sim, "swing", false);
+                    reset(world, "swing");
+                    emit(world, "swing", false);
                 }
                 const k: u32 = if (self.pk >= 40) self.pk - 40 else 0;
                 if (self.pk >= 40) {
-                    if (k == 1) emit(sim, "swing", true);
-                    if (k == 21) emit(sim, "swing", false);
-                    if (k == 29) emit(sim, "swing", true);
-                    place(sim, "swing", Vec3.v(line_from + 0.08 * @as(f32, @floatFromInt(k)), 3, 0));
+                    if (k == 1) emit(world, "swing", true);
+                    if (k == 21) emit(world, "swing", false);
+                    if (k == 29) emit(world, "swing", true);
+                    place(world, "swing", Vec3.v(line_from + 0.08 * @as(f32, @floatFromInt(k)), 3, 0));
                     if (k == 40) {
                         self.gap_vp = render3d.render.frame.vp_still;
                         self.gap_mid = line_from + 0.08 * 24.5;
                         gfx.requestScreenshot(gap_png);
                     }
                     if (k == 46) {
-                        emit(sim, "swing", false);
+                        emit(world, "swing", false);
                         self.soft_n = 0;
                         self.go(.soft_on);
                     }
@@ -313,27 +317,27 @@ pub const Check = struct {
             .soft_on, .soft_off => {
                 const on = self.phase == .soft_on;
                 if (self.pk == 1) {
-                    reset(sim, "soft");
-                    if (sim.world.get(render3d.Trail3D, entity(sim, "soft") orelse return null)) |t| t.look.softness = if (on) 3 else 0;
-                    emit(sim, "soft", true);
+                    reset(world, "soft");
+                    if (world.get(render3d.Trail3D, entity(world, "soft") orelse return null)) |t| t.look.softness = if (on) 3 else 0;
+                    emit(world, "soft", true);
                 }
-                place(sim, "soft", Vec3.v(2.5 + 0.06 * @as(f32, @floatFromInt(self.pk)), 0.2, 0));
+                place(world, "soft", Vec3.v(2.5 + 0.06 * @as(f32, @floatFromInt(self.pk)), 0.2, 0));
                 if (self.pk == 60) {
                     self.soft_vp = render3d.render.frame.vp_still;
                     gfx.requestScreenshot(if (on) soft_on_png else soft_off_png);
                 }
                 if (self.pk == 66) {
-                    emit(sim, "soft", false);
+                    emit(world, "soft", false);
                     if (on) {
                         self.go(.soft_off);
                     } else {
-                        start(sim, "probe");
+                        startEmitter(world, "probe");
                         self.go(.probe);
                     }
                 }
             },
             .probe => {
-                const info = particles.info(entity(sim, "probe") orelse return null) orelse return null;
+                const info = particles.info(entity(world, "probe") orelse return null) orelse return null;
                 if (info.steps == probe_steps and self.probe_n == 0) {
                     self.probe_n = info.steps;
                     self.probe_dt = info.time / @as(f32, @floatFromInt(info.steps));
@@ -341,43 +345,43 @@ pub const Check = struct {
                     gfx.requestScreenshot(probe_png);
                 }
                 if (self.probe_n != 0 and self.pk > 8 + probe_steps) {
-                    enableParticles(sim, "probe", false);
-                    start(sim, "cloud");
+                    enableParticles(world, "probe", false);
+                    startEmitter(world, "cloud");
                     self.go(.cloud_gpu);
                 }
             },
             .cloud_gpu => {
-                const info = particles.info(entity(sim, "cloud") orelse return null) orelse return null;
+                const info = particles.info(entity(world, "cloud") orelse return null) orelse return null;
                 if (info.steps == cloud_steps and self.cloud_n == 0) {
                     self.cloud_n = info.steps;
                     gfx.requestScreenshot(if (self.repeat) cloud_repeat_png else cloud_gpu_png);
                 }
                 if (self.cloud_n != 0 and self.pk > 10 + cloud_steps) {
                     if (self.repeat) return self.evaluateRepeat();
-                    self.afterCloud(sim);
+                    self.afterCloud(world);
                 }
             },
             .series_start => {
                 const s = self.sr(0);
                 if (self.pk == 1) {
-                    reset(sim, "flick");
+                    reset(world, "flick");
                     self.fx = -5;
-                    emit(sim, "flick", true);
+                    emit(world, "flick", true);
                 }
-                self.moveFlick(sim);
+                self.moveFlick(world);
                 self.sample(s);
                 if (done(s)) self.go(.series_steady);
             },
             .series_steady => {
                 const s = self.sr(1);
-                self.moveFlick(sim);
+                self.moveFlick(world);
                 self.sample(s);
                 if (done(s)) self.go(.series_stop);
             },
             .series_stop => {
                 const s = self.sr(2);
-                if (self.pk == 1) emit(sim, "flick", false);
-                self.moveFlick(sim);
+                if (self.pk == 1) emit(world, "flick", false);
+                self.moveFlick(world);
                 self.sample(s);
                 if (done(s)) self.go(.drain);
             },
@@ -405,18 +409,18 @@ pub const Check = struct {
                 }
             },
             .ghost => {
-                const ent = entity(sim, "ghost") orelse return null;
+                const ent = entity(world, "ghost") orelse return null;
                 if (self.pk == 1) {
                     // The ribbon moves in front of a field of fine static dots: a neighbourhood with light in it, in which the
                     // temporal pass cannot tell an old image of the ribbon from the field.
-                    start(sim, "noise");
+                    startEmitter(world, "noise");
                     self.ghost_n = 0;
                     return null;
                 }
                 if (self.pk < 60) return null;
                 if (self.pk == 60) {
-                    reset(sim, "ghost");
-                    emit(sim, "ghost", true);
+                    reset(world, "ghost");
+                    emit(world, "ghost", true);
                     self.ghost_x = -3;
                 }
                 if (self.pk > 66) {
@@ -425,7 +429,7 @@ pub const Check = struct {
                 }
                 if (self.ghost_n < 3) {
                     self.ghost_x += ghost_speed;
-                    place(sim, "ghost", Vec3.v(self.ghost_x, 1.5, 0));
+                    place(world, "ghost", Vec3.v(self.ghost_x, 1.5, 0));
                 }
                 _ = ent;
                 if (self.pk == 60 + 24 and self.ghost_n == 0) {
@@ -438,7 +442,7 @@ pub const Check = struct {
                     gfx.requestScreenshot(ghost_pngs[self.aa][1]);
                 }
                 if (self.pk == 60 + 40 and self.ghost_n == 2) {
-                    emit(sim, "ghost", false);
+                    emit(world, "ghost", false);
                     self.ghost_n = 3;
                     self.ghost_pk = self.pk;
                 }
@@ -447,7 +451,7 @@ pub const Check = struct {
                     gfx.requestScreenshot(ghost_pngs[self.aa][2]);
                 }
                 if (self.ghost_n == 4 and self.pk == self.ghost_pk + 48) {
-                    enableParticles(sim, "noise", false);
+                    enableParticles(world, "noise", false);
                     if (self.aa == 2) {
                         self.go(.evaluate);
                     } else {
@@ -456,20 +460,20 @@ pub const Check = struct {
                     }
                 }
             },
-            .evaluate => return self.evaluate(sim),
+            .evaluate => return self.evaluate(world),
         }
         return null;
     }
 
-    fn afterCloud(self: *Check, sim: *game.Sim) void {
-        enableParticles(sim, "cloud", false);
+    fn afterCloud(self: *Check, world: *ecs.World) void {
+        enableParticles(world, "cloud", false);
         self.fx = -5;
         self.go(.series_start);
     }
 
-    fn moveFlick(self: *Check, sim: *game.Sim) void {
+    fn moveFlick(self: *Check, world: *ecs.World) void {
         self.fx += 0.04;
-        place(sim, "flick", Vec3.v(self.fx, 1.5, 0));
+        place(world, "flick", Vec3.v(self.fx, 1.5, 0));
     }
 
     /// Series `i` of the run under the current antialiasing.
@@ -483,15 +487,15 @@ pub const Check = struct {
     }
 
     /// The reference run: the default graph has no stage, so trails that record draw nothing.
-    fn stepRef(self: *Check, sim: *game.Sim) ?u8 {
+    fn stepRef(self: *Check, world: *ecs.World) ?u8 {
         self.pk += 1;
         switch (self.pk) {
             1 => {
-                emit(sim, "line", true);
-                start(sim, "probe");
-                start(sim, "cloud");
+                emit(world, "line", true);
+                startEmitter(world, "probe");
+                startEmitter(world, "cloud");
             },
-            2...39 => place(sim, "line", Vec3.v(line_from + line_speed * @as(f32, @floatFromInt(self.pk)), 1.5, 0)),
+            2...39 => place(world, "line", Vec3.v(line_from + line_speed * @as(f32, @floatFromInt(self.pk)), 1.5, 0)),
             40 => gfx.requestScreenshot(ref_png),
             48 => return 0,
             else => {},
@@ -538,12 +542,12 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
+        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
     fn unreadable(self: *Check) u8 {
-        self.fail("cannot read the shots in zig-out (a screenshot needs Metal, or a GL build, and --trails-ref has to run first)", .{});
+        self.fail("cannot read the shots in zig-out (a screenshot needs Metal, or a GL build, and --run=ref has to run first)", .{});
         return 1;
     }
 
@@ -554,16 +558,16 @@ pub const Check = struct {
             const b = gfx.readImageFile(pair[1]) orelse return self.unreadable();
             defer b.deinit();
             const same = a.w == b.w and a.h == b.h and std.mem.eql(u8, a.px, b.px);
-            std.debug.print("hero3d: trails check: repeat: {s} of a second run equals the first run's to the byte: {}\n", .{ name, same });
+            std.debug.print("checks3d: trails check: repeat: {s} of a second run equals the first run's to the byte: {}\n", .{ name, same });
             if (!same and (a.w != b.w or a.h != b.h)) {
                 self.fail("{s} of the second run is {d} x {d}, the first run's {d} x {d}", .{ name, b.w, b.h, a.w, a.h });
             } else if (!same) self.fail("{s} of the second run differs from the first run's ({d:.4} levels)", .{ name, meanAbs(a, b) });
         }
-        if (!self.failed) std.debug.print("hero3d: trails repeat ok\n", .{});
+        if (!self.failed) std.debug.print("checks3d: trails repeat ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 
-    fn evaluate(self: *Check, sim: *game.Sim) u8 {
+    fn evaluate(self: *Check, world: *ecs.World) u8 {
         const ref = gfx.readImageFile(ref_png) orelse return self.unreadable();
         defer ref.deinit();
         const empty = gfx.readImageFile(empty_png) orelse return self.unreadable();
@@ -582,7 +586,7 @@ pub const Check = struct {
             const same_empty = std.mem.eql(u8, empty.px, ref.px);
             const same_off = std.mem.eql(u8, stage_off.px, ref.px);
             const same_end = std.mem.eql(u8, end.px, empty.px);
-            std.debug.print("hero3d: trails check: no trail: equals the graph without the stage: nothing recording {}, stage off with a trail recording {}, after every trail ran out {}\n", .{ same_empty, same_off, same_end });
+            std.debug.print("checks3d: trails check: no trail: equals the graph without the stage: nothing recording {}, stage off with a trail recording {}, after every trail ran out {}\n", .{ same_empty, same_off, same_end });
             if (!same_empty) self.fail("with no trail recording the picture differs from the graph without the stage ({d:.4} levels)", .{meanAbs(empty, ref)});
             if (!same_off) self.fail("with the stage off the picture differs from the graph without the stage ({d:.4} levels)", .{meanAbs(stage_off, ref)});
             if (!same_end) self.fail("after the last trail ran out the picture differs from the empty one ({d:.4} levels)", .{meanAbs(end, empty)});
@@ -612,7 +616,7 @@ pub const Check = struct {
                 if (lumaDelta(img, empty, mid, y) > lit_thresh) rows += 1;
             }
             const want_w = 2 * @abs(half[1] - head[1]);
-            std.debug.print("hero3d: trails check: line: ribbon from x {d} to {d} (wanted {d:.1} to {d:.1}), {d} rows thick (wanted {d:.1})\n", .{ x0, x1, tail[0], head[0], rows, want_w });
+            std.debug.print("checks3d: trails check: line: ribbon from x {d} to {d} (wanted {d:.1} to {d:.1}), {d} rows thick (wanted {d:.1})\n", .{ x0, x1, tail[0], head[0], rows, want_w });
             if (x1 < 0) {
                 self.fail("the line is not in the picture", .{});
             } else {
@@ -647,7 +651,7 @@ pub const Check = struct {
             }
             const one = pixelOf(self.taper_vp, Vec3.v(0, 0.5 + 0.5, 0), img)[1] - pixelOf(self.taper_vp, Vec3.v(0, 0.5, 0), img)[1];
             const want = [2]f32{ @abs(one) * w_head, @abs(one) * w_tail };
-            std.debug.print("hero3d: trails check: taper: thickness {d:.1} px at 0.2 of the length, {d:.1} px at 0.8 (wanted {d:.1} and {d:.1}); brightness {d:.0} and {d:.0}\n", .{ th[0], th[1], want[0], want[1], lum[0], lum[1] });
+            std.debug.print("checks3d: trails check: taper: thickness {d:.1} px at 0.2 of the length, {d:.1} px at 0.8 (wanted {d:.1} and {d:.1}); brightness {d:.0} and {d:.0}\n", .{ th[0], th[1], want[0], want[1], lum[0], lum[1] });
             if (@abs(th[0] - want[0]) > 0.25 * want[0] + 3) self.fail("the ribbon is {d:.1} px thick at 0.2 of its length, wanted {d:.1}", .{ th[0], want[0] });
             if (@abs(th[1] - want[1]) > 0.25 * want[1] + 3) self.fail("the ribbon is {d:.1} px thick at 0.8 of its length, wanted {d:.1}", .{ th[1], want[1] });
             if (!(lum[0] > 1.3 * lum[1]) or lum[1] <= 0) self.fail("the ribbon does not fade towards its tail: brightness {d:.0} at 0.2 and {d:.0} at 0.8", .{ lum[0], lum[1] });
@@ -678,7 +682,7 @@ pub const Check = struct {
                 old_total += 1;
                 if (litAt(img, empty, pixelOf(self.circle_vp, circlePos(k), img))) old_lit += 1;
             }
-            std.debug.print("hero3d: trails check: circle: {d} of {d} recorded places lit, {d} of {d} places beside the ribbon dark, {d} of {d} places from before its lifetime lit\n", .{ lit, total, beside, total, old_lit, old_total });
+            std.debug.print("checks3d: trails check: circle: {d} of {d} recorded places lit, {d} of {d} places beside the ribbon dark, {d} of {d} places from before its lifetime lit\n", .{ lit, total, beside, total, old_lit, old_total });
             if (lit != total) self.fail("{d} of {d} places the entity recorded in the last 0.6 s are not lit", .{ total - lit, total });
             if (beside != total) self.fail("{d} of {d} places beside the ribbon are lit", .{ total - beside, total });
             if (old_lit != 0) self.fail("{d} places the entity left more than 0.6 s before are lit", .{old_lit});
@@ -700,7 +704,7 @@ pub const Check = struct {
                 if (litAt(a, empty, pixelOf(self.swing_vp, swingPos(k), a))) lit_a += 1;
                 if (litAt(b, empty, pixelOf(self.swing_vp, swingPos(k), b))) lit_b += 1;
             }
-            std.debug.print("hero3d: trails check: swing of {d:.0} degrees a tick: every frame and every fourth frame draw the same picture: {}; the swept arc is lit at {d} of {d} places, {d} of {d} with a frame every fourth tick\n", .{ swing_w * 180 / std.math.pi, same, lit_a, total, lit_b, total });
+            std.debug.print("checks3d: trails check: swing of {d:.0} degrees a tick: every frame and every fourth frame draw the same picture: {}; the swept arc is lit at {d} of {d} places, {d} of {d} with a frame every fourth tick\n", .{ swing_w * 180 / std.math.pi, same, lit_a, total, lit_b, total });
             if (!same) {
                 var n: u32 = 0;
                 var mx: u32 = 0;
@@ -721,7 +725,7 @@ pub const Check = struct {
                         by1 = @max(by1, yy);
                     }
                 };
-                std.debug.print("hero3d: trails check: swing: {d} pixels differ by up to {d} levels in x {d}..{d} y {d}..{d}\n", .{ n, mx, bx0, bx1, by0, by1 });
+                std.debug.print("checks3d: trails check: swing: {d} pixels differ by up to {d} levels in x {d}..{d} y {d}..{d}\n", .{ n, mx, bx0, bx1, by0, by1 });
             }
             if (!same) self.fail("the swing drawn with a frame every fourth tick differs from the one with a frame every tick ({d:.4} levels)", .{meanAbs(a, b)});
             if (lit_a != total or lit_b != total) self.fail("a gap in the swing: {d} of {d} places of its arc are lit ({d} with a frame every fourth tick)", .{ lit_a, total, lit_b });
@@ -738,7 +742,7 @@ pub const Check = struct {
             const old_lit = litAt(img, empty, old_end);
             const new_lit = litAt(img, empty, new_start);
             const mid_lit = litAt(img, empty, mid);
-            std.debug.print("hero3d: trails check: restart: the old path is lit {}, the new one {}, the place it jumped over {}\n", .{ old_lit, new_lit, mid_lit });
+            std.debug.print("checks3d: trails check: restart: the old path is lit {}, the new one {}, the place it jumped over {}\n", .{ old_lit, new_lit, mid_lit });
             if (!old_lit or !new_lit) self.fail("the paths before and after a pause are not both in the picture", .{});
             if (mid_lit) self.fail("a ribbon joins the path before a pause to the one after it", .{});
         }
@@ -758,7 +762,7 @@ pub const Check = struct {
             };
             const s_on = maxStepAlong(on, empty, roi);
             const s_off = maxStepAlong(off, empty, roi);
-            std.debug.print("hero3d: trails check: soft edges: the largest step between neighbouring rows along the line where the ribbon cuts the ground is {d:.1} levels with the fade, {d:.1} without it\n", .{ s_on, s_off });
+            std.debug.print("checks3d: trails check: soft edges: the largest step between neighbouring rows along the line where the ribbon cuts the ground is {d:.1} levels with the fade, {d:.1} without it\n", .{ s_on, s_off });
             if (s_off < 100) self.fail("without the fade the ribbon's edge steps by only {d:.1} levels: nothing to compare with", .{s_off});
             if (s_on > 0.5 * s_off) self.fail("with the fade the ribbon still steps by {d:.1} levels where it meets the ground ({d:.1} without)", .{ s_on, s_off });
         }
@@ -767,10 +771,10 @@ pub const Check = struct {
         {
             const img = gfx.readImageFile(probe_png) orelse return self.unreadable();
             defer img.deinit();
-            const ent = entity(sim, "probe").?;
-            var p = sim.world.get(render3d.GpuParticles3D, ent).?.*;
+            const ent = entity(world, "probe").?;
+            var p = world.get(render3d.GpuParticles3D, ent).?.*;
             p.emitting = true;
-            const g = sim.world.get(tr.Transform3D, ent).?;
+            const g = world.get(tr.Transform3D, ent).?;
             const xf = particles.xfOf(m3.Mat4.compose(g.pos, g.rot, g.scale));
             const n: u32 = self.probe_n;
             const dt = self.probe_dt;
@@ -781,7 +785,7 @@ pub const Check = struct {
             const life_steps: u32 = @intFromFloat(0.4 / dt);
             var k: u32 = 1;
             while (k <= n) : (k += 1) {
-                var st = particles.replay(std.heap.page_allocator, p, ent.index, xf, k, dt, &.{}) catch {
+                var st = particles.replay(std.heap.page_allocator, p, particles.saltOf(world, ent), xf, k, dt, &.{}) catch {
                     self.fail("cannot run the CPU reference", .{});
                     return 1;
                 };
@@ -796,7 +800,7 @@ pub const Check = struct {
                     if (litAt(img, empty, px)) old_lit += 1;
                 }
             }
-            std.debug.print("hero3d: trails check: particle trail after {d} steps: {d} of {d} reference positions of the last 0.4 s lit, {d} of {d} older ones lit\n", .{ n, lit, total, old_lit, old_total });
+            std.debug.print("checks3d: trails check: particle trail after {d} steps: {d} of {d} reference positions of the last 0.4 s lit, {d} of {d} older ones lit\n", .{ n, lit, total, old_lit, old_total });
             if (total < 10) self.fail("the reference path has only {d} places in the trail's lifetime", .{total});
             if (lit != total) self.fail("{d} of {d} places the particle was at in the last 0.4 s are not lit", .{ total - lit, total });
             if (old_lit != 0) self.fail("{d} places the particle was at more than 0.4 s before are lit", .{old_lit});
@@ -806,14 +810,14 @@ pub const Check = struct {
             const gpu = gfx.readImageFile(cloud_gpu_png) orelse return self.unreadable();
             defer gpu.deinit();
             const energy = energyIn(gpu, empty, whole(gpu));
-            std.debug.print("hero3d: trails check: burst with trails: {d:.0} of energy\n", .{energy});
+            std.debug.print("checks3d: trails check: burst with trails: {d:.0} of energy\n", .{energy});
             if (energy < 20000) self.fail("the burst's trails are barely in the picture ({d:.0})", .{energy});
         }
 
         // Smoothness.
         for ([_]usize{ 0, 4 }) |base| {
             const steady = self.serie[base + 1];
-            std.debug.print("hero3d: trails check: block step (16 x 16 mean, levels) between frames{s}: steady {d:.2} (mean {d:.2}), start {d:.2} (frame {d}), stop {d:.2} (frame {d})\n", .{
+            std.debug.print("checks3d: trails check: block step (16 x 16 mean, levels) between frames{s}: steady {d:.2} (mean {d:.2}), start {d:.2} (frame {d}), stop {d:.2} (frame {d})\n", .{
                 if (base == 4) " under TAA" else "",
                 steady.max_step,
                 steady.sum_step / @as(f64, @floatFromInt(@max(steady.frames, 1))),
@@ -825,7 +829,7 @@ pub const Check = struct {
             if (steady.max_step < 0.5) self.fail("the steady trail changes no block by more than {d:.2} levels: nothing to compare with", .{steady.max_step});
             const bound = steady.max_step * 1.1 + 1.0;
             const tv_bound = steady.peak_tv * 1.4 + 0.05;
-            std.debug.print("hero3d: trails check: peak mean step over all blocks{s}: steady {d:.3}, start {d:.3}, stop {d:.3}\n", .{ if (base == 4) " under TAA" else "", steady.peak_tv, self.serie[base].peak_tv, self.serie[base + 2].peak_tv });
+            std.debug.print("checks3d: trails check: peak mean step over all blocks{s}: steady {d:.3}, start {d:.3}, stop {d:.3}\n", .{ if (base == 4) " under TAA" else "", steady.peak_tv, self.serie[base].peak_tv, self.serie[base + 2].peak_tv });
             for ([_]usize{ 0, 2 }) |i| {
                 const s = self.serie[base + i];
                 if (s.frames < series_frames - 4) self.fail("the {s} series has only {d} frames", .{ s.name, s.frames });
@@ -856,16 +860,16 @@ pub const Check = struct {
                 const e_b = energyIn(b, empty, roi) - e_c;
                 const now = blob(b, cc, whole(b), 40);
                 const ratio = e_b / e_a;
-                std.debug.print("hero3d: trails check: ghost ({s}): the ribbon around ({d:.0}, {d:.0}) holds {d:.0} of energy; ten frames later, with the ribbon at ({d:.0}, {d:.0}), {d:.0} is left there ({d:.3})\n", .{ ghost_names[k], at.cx, at.cy, e_a, if (now) |nw| nw.cx else 0, if (now) |nw| nw.cy else 0, e_b, ratio });
+                std.debug.print("checks3d: trails check: ghost ({s}): the ribbon around ({d:.0}, {d:.0}) holds {d:.0} of energy; ten frames later, with the ribbon at ({d:.0}, {d:.0}), {d:.0} is left there ({d:.3})\n", .{ ghost_names[k], at.cx, at.cy, e_a, if (now) |nw| nw.cx else 0, if (now) |nw| nw.cy else 0, e_b, ratio });
                 if (k != 2 and (now == null or @abs(now.?.cx - at.cx) < 40)) self.fail("the moving ribbon did not move ({s})", .{ghost_names[k]});
                 if (k != 2 and ratio > 0.3) self.fail("a ghost of {d:.3} of the ribbon's energy is left where it was ten frames before ({s}), more than 0.3", .{ ratio, ghost_names[k] });
                 if (k != 0 and self.vel_ribbons[k] == 0) self.fail("under {s} the ribbons were not drawn into the velocity target", .{ghost_names[k]});
                 if (k == 0 and self.vel_ribbons[k] != 0) self.fail("without temporal antialiasing the ribbons are drawn into the velocity target", .{});
-                if (k != 0) std.debug.print("hero3d: trails check: velocity target: {d} ribbons drawn under {s}\n", .{ self.vel_ribbons[k], ghost_names[k] });
+                if (k != 0) std.debug.print("checks3d: trails check: velocity target: {d} ribbons drawn under {s}\n", .{ self.vel_ribbons[k], ghost_names[k] });
             }
         }
 
-        if (!self.failed) std.debug.print("hero3d: trails check ok\n", .{});
+        if (!self.failed) std.debug.print("checks3d: trails check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 };
@@ -932,35 +936,35 @@ fn whole(img: gfx.Rgba) Roi {
     return .{ .x0 = 0, .x1 = img.w, .y0 = 0, .y1 = img.h };
 }
 
-fn entity(sim: *game.Sim, name: []const u8) ?e.ecs.Entity {
-    return game.byName(&sim.world, name);
+fn entity(world: *ecs.World, name: []const u8) ?e.ecs.Entity {
+    return common.byName(world, name);
 }
 
 /// Starts or stops the recording of a `Trail3D`.
-fn emit(sim: *game.Sim, name: []const u8, on: bool) void {
-    const ent = entity(sim, name) orelse return;
-    if (sim.world.get(render3d.Trail3D, ent)) |t| t.emitting = on;
+fn emit(world: *ecs.World, name: []const u8, on: bool) void {
+    const ent = entity(world, name) orelse return;
+    if (world.get(render3d.Trail3D, ent)) |t| t.emitting = on;
 }
 
 /// Forgets what a trail recorded.
-fn reset(sim: *game.Sim, name: []const u8) void {
-    const ent = entity(sim, name) orelse return;
+fn reset(world: *ecs.World, name: []const u8) void {
+    const ent = entity(world, name) orelse return;
     trail.reset(ent);
 }
 
-fn enableParticles(sim: *game.Sim, name: []const u8, on: bool) void {
-    const ent = entity(sim, name) orelse return;
-    if (sim.world.get(render3d.GpuParticles3D, ent)) |p| {
+fn enableParticles(world: *ecs.World, name: []const u8, on: bool) void {
+    const ent = entity(world, name) orelse return;
+    if (world.get(render3d.GpuParticles3D, ent)) |p| {
         p.emitting = on;
         p.visible = on;
     }
 }
 
 /// Starts the emitter from nothing, visible.
-fn start(sim: *game.Sim, name: []const u8) void {
-    const ent = entity(sim, name) orelse return;
+fn startEmitter(world: *ecs.World, name: []const u8) void {
+    const ent = entity(world, name) orelse return;
     particles.restart(ent);
-    if (sim.world.get(render3d.GpuParticles3D, ent)) |p| {
+    if (world.get(render3d.GpuParticles3D, ent)) |p| {
         p.emitting = true;
         p.visible = true;
     }
@@ -970,14 +974,14 @@ fn setStage(on: bool) void {
     _ = gfx.setStage(.particles, on) catch {};
 }
 
-fn place(sim: *game.Sim, name: []const u8, at: Vec3) void {
-    const ent = entity(sim, name) orelse return;
-    sim.world.get(tr.Transform3D, ent).?.pos = at;
+fn place(world: *ecs.World, name: []const u8, at: Vec3) void {
+    const ent = entity(world, name) orelse return;
+    world.get(tr.Transform3D, ent).?.pos = at;
 }
 
-fn setGlobal(sim: *game.Sim, name: []const u8, at: Vec3) void {
-    const ent = entity(sim, name) orelse return;
-    sim.world.get(tr.GlobalTransform3D, ent).?.pos = at;
+fn setGlobal(world: *ecs.World, name: []const u8, at: Vec3) void {
+    const ent = entity(world, name) orelse return;
+    world.get(tr.GlobalTransform3D, ent).?.pos = at;
 }
 
 fn pixelOf(vp: m3.Mat4, at: Vec3, img: gfx.Rgba) [2]f32 {

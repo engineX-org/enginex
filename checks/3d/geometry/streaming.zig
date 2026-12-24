@@ -1,12 +1,12 @@
-//! Asset streaming: the demo world and the rendered check (`--streaming`, `--streaming-check` and `--streaming-ref`;
+//! Asset streaming: the rendered check (`checks3d --check=streaming`, and `--run=ref` for its reference run;
 //! the checks need a window and a GPU).
 //!
 //! The world is a road 900 m long with a station of props every 90 m, from the models of `assets/props`, seen
 //! by a camera with a far plane of 80 m. All the models of the world together hold more than the memory budget of
 //! the streaming settings, the camera walks the road at 30 m/s and the streamer holds what is near.
 //!
-//! `--streaming-ref` runs the same walk with streaming off (every model loaded at the start) and writes what it
-//! saw. `--streaming-check` walks with streaming on:
+//! `--run=ref` runs the same walk with streaming off (every model loaded at the start) and writes what it
+//! saw. `checks3d --check=streaming` walks with streaming on:
 //!
 //! - Budget: what the streamed models hold never goes over the budget, and the world they come from is bigger.
 //! - Present: every prop whose bounds are within the far plane of the camera has its model at that moment (so it
@@ -20,8 +20,9 @@
 //!   block steps from one frame to the next by more than the reference steps plus a bound.
 const std = @import("std");
 const e = @import("enginex");
-const game = @import("game.zig");
+const common = @import("../common.zig");
 
+const ecs = e.ecs;
 const gfx = e.gfx;
 const render3d = e.render3d;
 const tr = e.transform;
@@ -31,91 +32,19 @@ const Vec3 = m3.Vec3;
 const Quat = m3.Quat;
 const streaming = render3d.streaming;
 
-pub const scene_text: [:0]const u8 = @embedFile("checks/streaming.scene");
-
 const dir = "zig-out/";
 const ref_txt = dir ++ "streaming_ref.txt";
 
-pub const stations = 10;
-pub const spacing: f32 = 90;
-/// Metres the camera moves in a frame: 30 m/s.
-pub const step_m: f32 = 0.5;
-/// The far plane of the camera of the scene.
-const far: f32 = 80;
-const props_per_station = 5;
+const sw = @import("streaming_world");
 
-const models = [_][]const u8{
-    "props/arch.glb",
-    "props/boulder_moss.glb",
-    "props/crystal_cluster.glb",
-    "props/lantern_shrine.glb",
-    "props/mirror_cube.glb",
-    "props/pillar_broken.glb",
-    "props/root_tree.glb",
-    "props/training_dummy.glb",
-};
-
-const load_radius_m: f32 = 130;
-
-/// The streaming settings of the demo and the check.
-pub fn settings(budget_mb: f32) render3d.streaming.Settings {
-    return .{ .enabled = true, .memory_budget_mb = budget_mb, .load_radius = load_radius_m, .unload_radius = 170, .max_jobs = 2 };
-}
-
-pub const default_budget_mb: f32 = 200;
-
-const Prop = struct { ent: e.ecs.Entity, path: []const u8, pos: Vec3, radius: f32, was_there: bool = false, was_wanted: bool = false };
-var props: [stations * props_per_station]Prop = undefined;
-var n_props: usize = 0;
-
-/// Spawns the stations. A prop is a model in a spot; the same model stands in several stations, so the world has
-/// 50 props of 8 models.
-pub fn populate(sim: *game.Sim) void {
-    var radius: [models.len]f32 = undefined;
-    for (models, 0..) |path, i| {
-        radius[i] = 4;
-        if (render3d.model.Model.load(e.fileio.alloc, path)) |md| {
-            var m = md;
-            radius[i] = m.bounds.extents().length();
-            m.deinit();
-        } else |_| {}
-    }
-    // The ground in tiles of 80 m, so its texture keeps its proportions.
-    const length = spacing * @as(f32, @floatFromInt(stations)) + 160;
-    var gz: f32 = 40;
-    while (gz > -length) : (gz -= 80) {
-        _ = sim.world.spawn(.{
-            tr.Transform3D{ .pos = Vec3.v(0, 0, gz), .scale = Vec3.v(40, 1, 40) },
-            render3d.Mesh3D{ .mesh = "builtin:ground", .cast_shadows = false },
-        });
-    }
-    var rng = std.Random.DefaultPrng.init(7);
-    const rnd = rng.random();
-    n_props = 0;
-    for (0..stations) |s| {
-        const kind = s % models.len;
-        const z0 = -60 - spacing * @as(f32, @floatFromInt(s));
-        for (0..props_per_station) |k| {
-            const side: f32 = if (k % 2 == 0) -1 else 1;
-            const x = side * (5 + rnd.float(f32) * 11);
-            const z = z0 + (rnd.float(f32) - 0.5) * 30;
-            const scale = 0.9 + rnd.float(f32) * 0.5;
-            const pos = Vec3.v(x, 0, z);
-            const ent = sim.world.spawn(.{
-                tr.Transform3D{ .pos = pos, .rot = Quat.axisAngle(Vec3.up, rnd.float(f32) * 6.2831853), .scale = Vec3.v(scale, scale, scale) },
-                render3d.Mesh3D{ .mesh = models[kind] },
-            });
-            props[n_props] = .{ .ent = ent, .path = models[kind], .pos = pos.add(Vec3.v(0, radius[kind] * scale * 0.5, 0)), .radius = radius[kind] * scale };
-            n_props += 1;
-        }
-    }
-}
-
-/// The demo walks the focus down the road, looping at its end.
-pub fn demoFocusZ(tick: u32) f32 {
-    const len = spacing * @as(f32, @floatFromInt(stations));
-    return -@mod(@as(f32, @floatFromInt(tick)) * step_m, len);
-}
+const stations = sw.stations;
+const spacing = sw.spacing;
+const step_m = sw.step_m;
+const far = sw.far;
+const props_per_station = sw.props_per_station;
+const models = sw.models;
+const load_radius_m = sw.load_radius_m;
+const Prop = sw.Prop;
 
 extern "c" fn usleep(us: c_uint) c_int;
 
@@ -206,7 +135,16 @@ pub const Check = struct {
     freed_after: u32 = 0,
     preroll_frames: u32 = 0,
 
-    pub fn step(self: *Check, sim: *game.Sim, frames: u32, tick_count: u32) ?u8 {
+    pub fn start(self: *Check, run: []const u8, _: ?[]const u8) void {
+        self.ref = std.mem.eql(u8, run, "ref");
+    }
+
+    pub fn ready(self: *Check, world: *ecs.World) void {
+        if (!self.ref) render3d.streaming.settings = sw.settings(sw.default_budget_mb);
+        sw.populate(world);
+    }
+
+    pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
         if (tick_count < 300 or frames < 4) return null;
         const now = nowNs();
         defer self.last_ns = now;
@@ -224,13 +162,13 @@ pub const Check = struct {
                 } else if (st.in_flight == 0 and st.loaded >= 1) self.quiet += 1 else self.quiet = 0;
                 if (self.quiet >= 40) self.begin(.forward, frames);
                 self.expire(now, "the models near the start");
-                setFocus(sim, 0, 1.6);
-                setYaw(sim, 0);
+                setFocus(world, 0, 1.6);
+                setYaw(world, 0);
             },
             .forward => {
-                if (k > 5) self.measure(sim, dt_ms);
+                if (k > 5) self.measure(world, dt_ms);
                 if (self.mayAdvance(now)) {
-                    setFocus(sim, -step_m * @as(f32, @floatFromInt(self.pos)), 1.6);
+                    setFocus(world, -step_m * @as(f32, @floatFromInt(self.pos)), 1.6);
                     self.pos += 1;
                 }
                 if (self.pos >= walk_frames) self.begin(.free, frames);
@@ -251,8 +189,8 @@ pub const Check = struct {
                     streaming.setFocus(null);
                     if (self.ref) self.writeRef();
                     self.begin(.preroll, frames);
-                    setFocus(sim, -step_m * @as(f32, @floatFromInt(walk_frames)), 1.6);
-                    setYaw(sim, std.math.pi);
+                    setFocus(world, -step_m * @as(f32, @floatFromInt(walk_frames)), 1.6);
+                    setYaw(world, std.math.pi);
                 }
             },
             .preroll => {
@@ -265,10 +203,10 @@ pub const Check = struct {
             .back => {
                 const i: i32 = @intCast(self.pos);
                 if (self.mayAdvance(now)) {
-                    setFocus(sim, -step_m * @as(f32, @floatFromInt(walk_frames)) + step_m * @as(f32, @floatFromInt(i)), 1.6);
+                    setFocus(world, -step_m * @as(f32, @floatFromInt(walk_frames)) + step_m * @as(f32, @floatFromInt(i)), 1.6);
                     for (windows, 0..) |wd, wi| {
-                        const start = windowStart(wd.station, wd.ahead);
-                        const j: i32 = i - start;
+                        const first = windowStart(wd.station, wd.ahead);
+                        const j: i32 = i - first;
                         if (j >= 0 and j < shots_per_window) gfx.requestScreenshot(shotPath(self.ref, wi * shots_per_window + @as(usize, @intCast(j))));
                     }
                     self.pos += 1;
@@ -323,7 +261,7 @@ pub const Check = struct {
     }
 
     /// One frame of the walk: how long it took, what is missing, how far ahead what is there arrived.
-    fn measure(self: *Check, sim: *game.Sim, dt_ms: f32) void {
+    fn measure(self: *Check, world: *ecs.World, dt_ms: f32) void {
         self.frame_max = @max(self.frame_max, dt_ms);
         self.frame_sum += dt_ms;
         self.frame_n += 1;
@@ -332,9 +270,9 @@ pub const Check = struct {
         self.stream_ms_max = streaming.stats.update_cpu_ms_max;
         self.stream_wall_max = streaming.stats.update_ms_max;
         self.peak_resident = streaming.stats.peak_bytes;
-        const cam = e.camera3d.current(&sim.world).pos;
-        for (props[0..n_props]) |*p| {
-            const mr = sim.world.get(render3d.Mesh3D, p.ent) orelse continue;
+        const cam = e.camera3d.current(world).pos;
+        for (sw.props[0..sw.n_props]) |*p| {
+            const mr = world.get(render3d.Mesh3D, p.ent) orelse continue;
             const there = mr.rt.asset != render3d.assets.invalid;
             const surf = p.pos.sub(cam).length() - p.radius;
             if (surf <= far and !there) self.late += 1;
@@ -352,7 +290,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
+        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -365,7 +303,7 @@ pub const Check = struct {
         const txt = std.fmt.bufPrintSentinel(&buf, "world_bytes={d}\nframe_max={d:.3}\nframe_p99={d:.3}\n", .{ total, self.frame_max, self.p99() }, 0) catch return;
         e.fileio.makeParentDirs(ref_txt);
         _ = e.fileio.writeFile(ref_txt, txt);
-        std.debug.print("hero3d: streaming ref: the world holds {d:.1} MB, frames of the walk: mean {d:.2} ms, longest {d:.2} ms ({d} frames)\n", .{ @as(f64, @floatFromInt(total)) / 1048576.0, self.frame_sum / @as(f64, @floatFromInt(@max(self.frame_n, 1))), self.frame_max, self.frame_n });
+        std.debug.print("checks3d: streaming ref: the world holds {d:.1} MB, frames of the walk: mean {d:.2} ms, longest {d:.2} ms ({d} frames)\n", .{ @as(f64, @floatFromInt(total)) / 1048576.0, self.frame_sum / @as(f64, @floatFromInt(@max(self.frame_n, 1))), self.frame_max, self.frame_n });
     }
 
     /// The 99th percentile of the frames of the walk, in milliseconds.
@@ -388,37 +326,37 @@ pub const Check = struct {
             world_bytes = keyValue(txt, "world_bytes");
             ref_max = @floatCast(keyValue(txt, "frame_max"));
             ref_p99 = @floatCast(keyValue(txt, "frame_p99"));
-        } else self.fail("cannot read {s}: run --streaming-ref first", .{ref_txt});
+        } else self.fail("cannot read {s}: run --run=ref first", .{ref_txt});
 
         // Budget.
-        std.debug.print("hero3d: streaming check: budget: the world holds {d:.1} MB, the budget is {d:.1} MB, the streamed models held at most {d:.1} MB (peak with what waited for its upload), {d} loads, {d} unloads, {d} texture upgrades, {d} times a load did not fit\n", .{ world_bytes * mb, budget * mb, @as(f64, @floatFromInt(self.peak_resident)) * mb, st.loads, st.unloads, st.upgrades, st.starved });
+        std.debug.print("checks3d: streaming check: budget: the world holds {d:.1} MB, the budget is {d:.1} MB, the streamed models held at most {d:.1} MB (peak with what waited for its upload), {d} loads, {d} unloads, {d} texture upgrades, {d} times a load did not fit\n", .{ world_bytes * mb, budget * mb, @as(f64, @floatFromInt(self.peak_resident)) * mb, st.loads, st.unloads, st.upgrades, st.starved });
         if (world_bytes < budget * 1.2) self.fail("the world ({d:.1} MB) is not bigger than the budget ({d:.1} MB): nothing is tested", .{ world_bytes * mb, budget * mb });
         if (@as(f64, @floatFromInt(self.peak_resident)) > budget) self.fail("the streamed models held {d:.1} MB, over the budget of {d:.1} MB", .{ @as(f64, @floatFromInt(self.peak_resident)) * mb, budget * mb });
         if (st.starved != 0) self.fail("{d} loads did not fit in the budget", .{st.starved});
         if (st.upgrades == 0) self.fail("no texture grew while the camera walked up to the props", .{});
 
         // Present.
-        std.debug.print("hero3d: streaming check: present: {d} prop-frames within the far plane ({d:.0} m) had no model; the camera held still for {d} frames (the longest wait {d:.0} ms) for what was within {d:.0} m; the first time a model was there it was {d:.1} m ahead of the far plane (printed, not asserted)\n", .{ self.late, far, self.held, self.hold_max_ms, far + hold_margin_m, self.min_lead });
+        std.debug.print("checks3d: streaming check: present: {d} prop-frames within the far plane ({d:.0} m) had no model; the camera held still for {d} frames (the longest wait {d:.0} ms) for what was within {d:.0} m; the first time a model was there it was {d:.1} m ahead of the far plane (printed, not asserted)\n", .{ self.late, far, self.held, self.hold_max_ms, far + hold_margin_m, self.min_lead });
         if (self.late != 0) self.fail("{d} prop-frames were within the far plane and their model was not loaded", .{self.late});
-        std.debug.print("hero3d: streaming check: wanted: every model was wanted when its prop was at least {d:.1} m (surface plus radius) ahead of the far plane; the settings want it {d:.0} m ahead\n", .{ self.min_wanted, wanted_lead_m });
+        std.debug.print("checks3d: streaming check: wanted: every model was wanted when its prop was at least {d:.1} m (surface plus radius) ahead of the far plane; the settings want it {d:.0} m ahead\n", .{ self.min_wanted, wanted_lead_m });
         if (self.min_wanted + wanted_slack_m < wanted_lead_m) self.fail("a model was wanted only {d:.1} m ahead of the far plane (surface plus radius), wanted at least {d:.0} m: it is asked for too late", .{ self.min_wanted, wanted_lead_m });
 
         // Frames.
         const mean: f64 = self.frame_sum / @as(f64, @floatFromInt(@max(self.frame_n, 1)));
         const p99_ms = self.p99();
-        std.debug.print("hero3d: streaming check: frames: {d} frames of the walk, mean {d:.2} ms, 99th percentile {d:.2} ms (reference run {d:.2}), longest {d:.2} ms (reference run {d:.2}); streaming took at most {d:.2} ms of CPU time of the main thread in a frame ({d:.2} ms of wall time), a model took at most {d:.2} ms to upload, the workers at most {d:.1} ms to read and decode one\n", .{ self.frame_n, mean, p99_ms, ref_p99, self.frame_max, ref_max, self.stream_ms_max, self.stream_wall_max, st.finish_ms_max, st.job_ms_max });
+        std.debug.print("checks3d: streaming check: frames: {d} frames of the walk, mean {d:.2} ms, 99th percentile {d:.2} ms (reference run {d:.2}), longest {d:.2} ms (reference run {d:.2}); streaming took at most {d:.2} ms of CPU time of the main thread in a frame ({d:.2} ms of wall time), a model took at most {d:.2} ms to upload, the workers at most {d:.1} ms to read and decode one\n", .{ self.frame_n, mean, p99_ms, ref_p99, self.frame_max, ref_max, self.stream_ms_max, self.stream_wall_max, st.finish_ms_max, st.job_ms_max });
         if (self.stream_ms_max > max_stream_ms) self.fail("streaming took {d:.2} ms of CPU time of the main thread in one frame, wanted at most {d:.0} ms", .{ self.stream_ms_max, max_stream_ms });
 
         // Free.
-        std.debug.print("hero3d: streaming check: free: {d} frames after the camera left the road {d} models and {d} bytes were left\n", .{ self.freed_after, self.freed_loaded, self.freed_bytes });
+        std.debug.print("checks3d: streaming check: free: {d} frames after the camera left the road {d} models and {d} bytes were left\n", .{ self.freed_after, self.freed_loaded, self.freed_bytes });
         if (self.freed_loaded != 0 or self.freed_bytes != 0) self.fail("{d} models ({d} bytes) were still loaded with the camera far from every prop", .{ self.freed_loaded, self.freed_bytes });
         if (st.unloads < stations / 2) self.fail("only {d} unloads in a walk past {d} stations", .{ st.unloads, stations });
-        std.debug.print("hero3d: streaming check: the camera waited {d} frames for the models at the end of the road\n", .{self.preroll_frames});
+        std.debug.print("checks3d: streaming check: the camera waited {d} frames for the models at the end of the road\n", .{self.preroll_frames});
 
         // Pop.
         self.comparePop();
         if (self.failed) return 1;
-        std.debug.print("hero3d: streaming check: ok\n", .{});
+        std.debug.print("checks3d: streaming check: ok\n", .{});
         return 0;
     }
 
@@ -462,12 +400,12 @@ pub const Check = struct {
                 prev_s = s;
                 prev_r = r;
             }
-            std.debug.print("hero3d: streaming check: pop: window {d} (station {d}, {d:.0} m ahead): the largest block differs {d:.2} levels from the reference, {d:.2} levels pixel by pixel, the largest extra step between two frames is {d:.2} levels\n", .{ wi, windows[wi].station, windows[wi].ahead, win_diff, win_px, win_pop });
+            std.debug.print("checks3d: streaming check: pop: window {d} (station {d}, {d:.0} m ahead): the largest block differs {d:.2} levels from the reference, {d:.2} levels pixel by pixel, the largest extra step between two frames is {d:.2} levels\n", .{ wi, windows[wi].station, windows[wi].ahead, win_diff, win_px, win_pop });
             worst_diff = @max(worst_diff, win_diff);
             worst_px = @max(worst_px, win_px);
             worst_pop = @max(worst_pop, win_pop);
         }
-        std.debug.print("hero3d: streaming check: pop: {d} shots; the picture differs {d:.3} levels on average, the largest block {d:.2} (bound {d:.0}), pixel by pixel {d:.2} (bound {d:.0}), the largest extra step {d:.2} (bound {d:.0})\n", .{ n_cmp, mean_diff / @as(f64, @floatFromInt(@max(n_cmp, 1))), worst_diff, diff_tol, worst_px, px_tol, worst_pop, pop_tol });
+        std.debug.print("checks3d: streaming check: pop: {d} shots; the picture differs {d:.3} levels on average, the largest block {d:.2} (bound {d:.0}), pixel by pixel {d:.2} (bound {d:.0}), the largest extra step {d:.2} (bound {d:.0})\n", .{ n_cmp, mean_diff / @as(f64, @floatFromInt(@max(n_cmp, 1))), worst_diff, diff_tol, worst_px, px_tol, worst_pop, pop_tol });
         if (worst_px > px_tol) self.fail("a 16 x 16 block differs {d:.2} levels pixel by pixel from the reference run, wanted at most {d:.0}: a texture is blurry", .{ worst_px, px_tol });
         if (worst_diff > diff_tol) self.fail("a 16 x 16 block differs {d:.2} levels from the reference run, wanted at most {d:.0}: something is missing or blurry", .{ worst_diff, diff_tol });
         if (worst_pop > pop_tol) self.fail("a 16 x 16 block steps {d:.2} levels more than in the reference run, wanted at most {d:.0}: something pops", .{ worst_pop, pop_tol });
@@ -511,13 +449,13 @@ fn keyValue(txt: []const u8, key: []const u8) f64 {
     return 0;
 }
 
-fn setFocus(sim: *game.Sim, z: f32, y: f32) void {
-    const ent = game.byName(&sim.world, "focus") orelse return;
-    sim.world.get(tr.Transform3D, ent).?.pos = Vec3.v(0, y, z);
+fn setFocus(world: *ecs.World, z: f32, y: f32) void {
+    const ent = common.byName(world, "focus") orelse return;
+    world.get(tr.Transform3D, ent).?.pos = Vec3.v(0, y, z);
 }
 
-fn setYaw(sim: *game.Sim, yaw: f32) void {
-    sim.world.get(e.camera3d.ThirdPersonOrbit, sim.orbit_cam).?.yaw = yaw;
+fn setYaw(world: *ecs.World, yaw: f32) void {
+    world.get(e.camera3d.ThirdPersonOrbit, common.byName(world, "orbit camera").?).?.yaw = yaw;
 }
 
 // ------------------------------------------------------------------------------ pictures
