@@ -577,6 +577,64 @@ fn rigText(ctx: *anyopaque, path: []const u8, w: *std.Io.Writer) scene.data.Erro
     writeRig(w, r) catch return error.WriteFailed;
 }
 
+fn writeKeys(w: *std.Io.Writer, comptime field: []const u8, keys: anytype, interp: Interp) std.Io.Writer.Error!void {
+    if (keys.len > 0) {
+        try w.writeAll(", ." ++ field ++ " = .{");
+        for (keys, 0..) |k, i| {
+            try w.writeAll(if (i == 0) " .{ .t = " else ", .{ .t = ");
+            try writeNum(w, k.t);
+            if (@TypeOf(k) == RotKey) {
+                try w.writeAll(", .angle = ");
+                try writeNum(w, k.angle);
+            } else {
+                try w.writeAll(", .v = ");
+                try writePair(w, k.v);
+            }
+            try w.writeAll(" }");
+        }
+        try w.writeAll(" }");
+    }
+    if (interp != .linear) try w.print(", ." ++ field ++ "_interp = .{s}", .{@tagName(interp)});
+}
+
+/// Writes the text of a `.clips2d` file as the editor saves it: one track per line, and no field
+/// that has its default value. A file in this form reads back to the same clips and writes to the
+/// same bytes.
+pub fn writeClips(w: *std.Io.Writer, set: *const ClipSet) std.Io.Writer.Error!void {
+    try w.writeAll(".{\n    .version = 1,\n");
+    if (set.clips.len > 0) {
+        try w.writeAll("    .clips = .{\n");
+        for (set.clips) |cl| {
+            try w.print("        .{{ .name = \"{f}\"", .{std.zig.fmtString(cl.name)});
+            if (cl.duration != 0) {
+                try w.writeAll(", .duration = ");
+                try writeNum(w, cl.duration);
+            }
+            if (cl.tracks.len == 0) {
+                try w.writeAll(" },\n");
+                continue;
+            }
+            try w.writeAll(", .tracks = .{\n");
+            for (cl.tracks) |tr| {
+                try w.print("            .{{ .bone = \"{f}\"", .{std.zig.fmtString(tr.bone)});
+                try writeKeys(w, "rotate", tr.rotate, tr.rotate_interp);
+                try writeKeys(w, "translate", tr.translate, tr.translate_interp);
+                try writeKeys(w, "scale", tr.scale, tr.scale_interp);
+                try w.writeAll(" },\n");
+            }
+            try w.writeAll("        } },\n");
+        }
+        try w.writeAll("    },\n");
+    }
+    try w.writeAll("}\n");
+}
+
+fn clipsText(ctx: *anyopaque, path: []const u8, w: *std.Io.Writer) scene.data.Error!void {
+    const store: *scene.Store(ClipSet) = @ptrCast(@alignCast(ctx));
+    const set = store.find(path) orelse return error.FileNotFound;
+    writeClips(w, set) catch return error.WriteFailed;
+}
+
 pub const Assets = struct {
     rig_store: scene.Store(Rig),
     clip_store: scene.Store(ClipSet),
@@ -666,6 +724,7 @@ pub const Assets = struct {
         rigs.root = a.root;
         var clips = a.clip_store.dataSet("clips2d", ".clips2d");
         clips.edit = false;
+        clips.textFn = clipsText;
         clips.root = a.root;
         return .{ rigs, clips };
     }

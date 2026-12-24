@@ -85,6 +85,11 @@ pub const Store = struct {
         return if (s.items.get(path)) |it| it.on_disk else false;
     }
 
+    /// Says whether the file of a map that was read is there, after something else wrote or removed it.
+    pub fn setOnDisk(s: *Store, path: []const u8, on: bool) void {
+        if (s.items.get(path)) |it| it.on_disk = on;
+    }
+
     pub fn dataSet(s: *Store) scene.DataSet {
         const Thunks = struct {
             fn cast(ctx: *anyopaque) *Store {

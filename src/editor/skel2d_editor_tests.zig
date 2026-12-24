@@ -542,8 +542,8 @@ test "skel2d editor: every kind of edit is one undo step, and undoes and redoes 
                 skel2d_editor.ui.bone = 0;
                 try r.stroke(.{ .x = 140, .y = 50 }, &.{ .{ .x = 150, .y = 50 }, .{ .x = 160, .y = 50 } });
             },
-            .delete_keep => try e.deleteBone(1, .reparent),
-            .delete_all => try e.deleteBone(1, .delete),
+            .delete_keep => try e.deleteBone(1, .reparent, .keep),
+            .delete_all => try e.deleteBone(1, .delete, .keep),
             .delete_part => try e.deletePart(0),
         }
         try d.closeEdit();
@@ -611,7 +611,7 @@ test "skel2d editor: a bone that changes its parent or goes keeps the mesh bound
     for (rig.parts[0].vertices) |v| for (v.bones) |bone| try expect(bone < rig.bones.len);
     try std.testing.expectError(error.NotAllowed, e.setParent(1, 3));
 
-    try e.deleteBone(2, .reparent);
+    try e.deleteBone(2, .reparent, .keep);
     try expectEqual(@as(usize, 3), rig.bones.len);
     try expectEqualStrings("c", rig.bones[2].parent);
     const b_kept = skel2d_edit.restWorlds(rig, &buf)[2];
@@ -622,10 +622,10 @@ test "skel2d editor: a bone that changes its parent or goes keeps the mesh bound
         try near(1, Influences.of(v).sum());
     }
 
-    try e.deleteBone(1, .delete);
+    try e.deleteBone(1, .delete, .keep);
     try expectEqual(@as(usize, 1), rig.bones.len);
     for (rig.parts[0].vertices) |v| try expectWeights(v, &.{0}, &.{1});
-    try std.testing.expectError(error.NotAllowed, e.deleteBone(0, .reparent));
+    try std.testing.expectError(error.NotAllowed, e.deleteBone(0, .reparent, .keep));
 
     var diag: scene.Diag = .{};
     var arena = std.heap.ArenaAllocator.init(alloc);
@@ -684,7 +684,7 @@ test "skel2d editor: the rigs of the example open in the panel and save to their
     try expectEqualStrings("", skel2d_editor.problems());
     const e = try r.edit();
     const arm = skel2d_edit.boneNamed(try e.value(), "arm_r_up").?;
-    try e.renameBone(arm, "arm_right");
+    try e.deleteBone(arm, .reparent, .keep);
     r.settle();
     try expect(skel2d_editor.ui.shown.problem);
     try expect(std.mem.indexOf(u8, skel2d_editor.problems(), "rig/hero.animgraph: the mask 'right_arm' names the bone 'arm_r_up'") != null);
@@ -803,4 +803,247 @@ test "skel2d editor: the Scene view shows the bones, the selected bone and its w
     debug.clear(w);
     debug.frameDone();
     wipe(strip_path);
+}
+
+fn expectDisk(path: []const u8, want: []const u8) !void {
+    const got = try readDisk(path);
+    defer fileio.alloc.free(got);
+    try expectEqualStrings(want, got);
+}
+
+fn expectRenamed(path: []const u8, original: []const u8, old: []const u8, new: []const u8) !void {
+    const want = try std.mem.replaceOwned(u8, alloc, original, old, new);
+    defer alloc.free(want);
+    try expect(!std.mem.eql(u8, want, original));
+    try expectDisk(path, want);
+}
+
+fn clickBone(r: *Fx, name: []const u8) !void {
+    const bone = skel2d_edit.boneNamed(try (try r.edit()).value(), name).?;
+    var key: [24]u8 = undefined;
+    try r.click(try std.fmt.bufPrint(&key, "bone:{d}", .{bone}));
+}
+
+const WavedArms = struct { right: f32, left: f32 };
+
+fn waveArms(r: *Fx, right_arm: []const u8) !WavedArms {
+    const w = &r.game.world;
+    const ent = r.doc.selectedEntity().?;
+    w.update(dt);
+    const g = w.get(anim.AnimGraph, ent).?;
+    const compiled = g.rt.compiled orelse return error.TestUnexpectedResult;
+    if (g.rt.binding == null) return error.TestUnexpectedResult;
+    g.setFloat(compiled.param("wave").?, 1);
+    for (0..10) |_| w.update(dt);
+    const s = w.get(skel2d.Skeleton2D, ent).?;
+    return .{ .right = (s.boneLocal(right_arm) orelse return error.TestUnexpectedResult).angle(), .left = s.boneLocal("arm_l_up").?.angle() };
+}
+
+const other_rig_clips =
+    \\.{
+    \\    .version = 1,
+    \\    .clips = .{
+    \\        .{ .name = "turn", .duration = 1, .tracks = .{
+    \\            .{ .bone = "arm_r_up", .rotate = .{ .{ .t = 0, .angle = 0 }, .{ .t = 1, .angle = 1 } } },
+    \\            .{ .bone = "plate", .rotate = .{ .{ .t = 0, .angle = 0 }, .{ .t = 1, .angle = 1 } } },
+    \\        } },
+    \\    },
+    \\}
+    \\
+;
+
+test "skel2d editor: renaming a bone renames it in the clips and the mask of the rig, and undo puts the three files back" {
+    const hero = try copyExample("rig/hero.skel2d");
+    defer fileio.alloc.free(hero);
+    const clips = try copyExample("rig/hero.clips2d");
+    defer fileio.alloc.free(clips);
+    const hero_graph = try copyExample("rig/hero.animgraph");
+    defer fileio.alloc.free(hero_graph);
+    try writeDisk("rig/other.clips2d", other_rig_clips);
+    defer for ([_][]const u8{ "rig/hero.skel2d", "rig/hero.clips2d", "rig/hero.animgraph", "rig/other.clips2d" }) |p| wipe(p);
+
+    const r = try Fx.open(hero_scene, 3);
+    defer r.close();
+    defer skel2d_editor.reset();
+    try clickBone(r, "arm_r_up");
+    const steps = r.doc.undo_stack.items.len;
+    try r.typeIn("bone_name", "arm_right");
+    try expectEqual(steps + 1, r.doc.undo_stack.items.len);
+    try expectEqualStrings("Rename bone: wrote rig/hero.skel2d, rig/hero.clips2d, rig/hero.animgraph", r.doc.fileReport());
+    const bone_renamed = try std.mem.replaceOwned(u8, alloc, hero, ".{ .name = \"arm_r_up\", .parent", ".{ .name = \"arm_right\", .parent");
+    defer alloc.free(bone_renamed);
+    try expectRenamed("rig/hero.skel2d", bone_renamed, ".parent = \"arm_r_up\"", ".parent = \"arm_right\"");
+    try expectRenamed("rig/hero.clips2d", clips, "arm_r_up", "arm_right");
+    try expectRenamed("rig/hero.animgraph", hero_graph, "arm_r_up", "arm_right");
+    try expectDisk("rig/other.clips2d", other_rig_clips);
+    try expect(!(try r.edit()).dirty());
+
+    try r.click("save");
+    try r.doc.reloadFiles();
+    r.settle();
+    try expectEqualStrings("", skel2d_editor.problems());
+    skel2d_editor.setPreview("wave", 0.5);
+    r.settle();
+    try expect(skel2d_editor.ui.shown.previewing);
+    skel2d_editor.setPreview("", 0);
+    var arms = try waveArms(r, "arm_right");
+    try std.testing.expectApproxEqAbs(@as(f32, 2.6), arms.right, 0.01);
+    try expect(@abs(arms.left) < 0.1);
+
+    try r.doc.undo();
+    r.settle();
+    try expectEqualStrings("Undo Rename bone: restored rig/hero.skel2d, rig/hero.clips2d, rig/hero.animgraph", r.doc.fileReport());
+    try expectDisk("rig/hero.skel2d", hero);
+    try expectDisk("rig/hero.clips2d", clips);
+    try expectDisk("rig/hero.animgraph", hero_graph);
+    try expectEqualStrings("", skel2d_editor.problems());
+    try expect(!(try r.edit()).dirty());
+    arms = try waveArms(r, "arm_r_up");
+    try std.testing.expectApproxEqAbs(@as(f32, 2.6), arms.right, 0.01);
+
+    try r.doc.redo();
+    r.settle();
+    try expectRenamed("rig/hero.clips2d", clips, "arm_r_up", "arm_right");
+    try expectRenamed("rig/hero.animgraph", hero_graph, "arm_r_up", "arm_right");
+    try expectEqualStrings("", skel2d_editor.problems());
+    try expectDisk("rig/other.clips2d", other_rig_clips);
+}
+
+test "skel2d editor: deleting a bone asks before it drops the bone's tracks and mask entries, and undo puts them back" {
+    const hero = try copyExample("rig/hero.skel2d");
+    defer fileio.alloc.free(hero);
+    const clips = try copyExample("rig/hero.clips2d");
+    defer fileio.alloc.free(clips);
+    const hero_graph = try copyExample("rig/hero.animgraph");
+    defer fileio.alloc.free(hero_graph);
+    defer for ([_][]const u8{ "rig/hero.skel2d", "rig/hero.clips2d", "rig/hero.animgraph" }) |p| wipe(p);
+
+    const r = try Fx.open(hero_scene, 3);
+    defer r.close();
+    defer skel2d_editor.reset();
+    try clickBone(r, "arm_r_up");
+    try r.click("delete_all");
+    try expect(skel2d_editor.rect("delete_drop") != null);
+    try expectEqual(@as(usize, 11), skel2d_editor.ui.shown.bones);
+    try r.click("delete_cancel");
+    try expect(skel2d_editor.rect("delete_drop") == null);
+    try expectEqual(@as(usize, 11), skel2d_editor.ui.shown.bones);
+
+    try r.click("delete_all");
+    try r.click("delete_stale");
+    try expectEqual(@as(usize, 9), skel2d_editor.ui.shown.bones);
+    try expect(std.mem.indexOf(u8, skel2d_editor.problems(), "the mask 'right_arm' names the bone 'arm_r_up'") != null);
+    try expect(std.mem.indexOf(u8, skel2d_editor.problems(), "rig/hero.clips2d") != null);
+    try expectDisk("rig/hero.skel2d", hero);
+    try expectDisk("rig/hero.clips2d", clips);
+    try expectDisk("rig/hero.animgraph", hero_graph);
+    try r.doc.undo();
+    r.settle();
+    try expectEqual(@as(usize, 11), skel2d_editor.ui.shown.bones);
+    try expectEqualStrings("", skel2d_editor.problems());
+
+    try clickBone(r, "arm_r_up");
+    try r.click("delete_all");
+    const steps = r.doc.undo_stack.items.len;
+    try r.click("delete_drop");
+    try expectEqual(steps + 1, r.doc.undo_stack.items.len);
+    try expectEqual(@as(usize, 9), skel2d_editor.ui.shown.bones);
+    try expectEqualStrings("Delete bone: wrote rig/hero.skel2d, rig/hero.clips2d, rig/hero.animgraph", r.doc.fileReport());
+    try expectEqualStrings("", skel2d_editor.problems());
+    const clips_now = try readDisk("rig/hero.clips2d");
+    defer fileio.alloc.free(clips_now);
+    try expect(std.mem.indexOf(u8, clips_now, "arm_r_") == null);
+    try expect(std.mem.indexOf(u8, clips_now, "        .{ .name = \"wave\", .duration = 1 },\n") != null);
+    try expect(std.mem.indexOf(u8, clips_now, ".{ .bone = \"arm_l_up\", .rotate = .{ .{ .t = 0, .angle = 0.06 }") != null);
+    const graph_now = try readDisk("rig/hero.animgraph");
+    defer fileio.alloc.free(graph_now);
+    try expect(std.mem.indexOf(u8, graph_now, "arm_r_up") == null);
+    try expect(std.mem.indexOf(u8, graph_now, ".{ .name = \"right_arm\", .joints = .{} }") != null);
+
+    try r.doc.reloadFiles();
+    r.settle();
+    try expectEqualStrings("", skel2d_editor.problems());
+    const w = &r.game.world;
+    w.update(dt);
+    try expect(w.get(skel2d.Skeleton2D, r.doc.selectedEntity().?).?.boneLocal("spine") != null);
+    try expect(w.get(anim.AnimGraph, r.doc.selectedEntity().?).?.rt.binding != null);
+
+    try r.doc.undo();
+    r.settle();
+    try expectDisk("rig/hero.skel2d", hero);
+    try expectDisk("rig/hero.clips2d", clips);
+    try expectDisk("rig/hero.animgraph", hero_graph);
+    try expectEqual(@as(usize, 11), skel2d_editor.ui.shown.bones);
+    try expectEqualStrings("", skel2d_editor.problems());
+    const arms = try waveArms(r, "arm_r_up");
+    try std.testing.expectApproxEqAbs(@as(f32, 2.6), arms.right, 0.01);
+}
+
+const len_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "len", .components = .{
+    \\            .Transform2D = .{},
+    \\            .Skeleton2D = .{ .rig = "r/len.skel2d", .clips = "r/len.clips2d" },
+    \\        } },
+    \\    },
+    \\}
+    \\
+;
+
+const len_rig =
+    \\.{
+    \\    .version = 1,
+    \\    .bones = .{
+    \\        .{ .name = "root" },
+    \\        .{ .name = "long", .parent = "root" },
+    \\        .{ .name = "short", .parent = "root" },
+    \\    },
+    \\}
+    \\
+;
+
+const len_clips =
+    \\.{
+    \\    .version = 1,
+    \\    .clips = .{
+    \\        .{ .name = "c", .tracks = .{
+    \\            .{ .bone = "long", .rotate = .{ .{ .t = 0, .angle = 0 }, .{ .t = 2, .angle = 1 } } },
+    \\            .{ .bone = "short", .rotate = .{ .{ .t = 0, .angle = 0 }, .{ .t = 1, .angle = 1 } }, .rotate_interp = .step },
+    \\        } },
+    \\    },
+    \\}
+    \\
+;
+
+const len_clips_after =
+    \\.{
+    \\    .version = 1,
+    \\    .clips = .{
+    \\        .{ .name = "c", .duration = 2, .tracks = .{
+    \\            .{ .bone = "short", .rotate = .{ .{ .t = 0, .angle = 0 }, .{ .t = 1, .angle = 1 } }, .rotate_interp = .step },
+    \\        } },
+    \\    },
+    \\}
+    \\
+;
+
+test "skel2d editor: a clip that took its length from a dropped track keeps that length" {
+    try writeDisk("r/len.skel2d", len_rig);
+    try writeDisk("r/len.clips2d", len_clips);
+    defer for ([_][]const u8{ "r/len.skel2d", "r/len.clips2d" }) |p| wipe(p);
+    const r = try Fx.open(len_scene, 1);
+    defer r.close();
+    defer skel2d_editor.reset();
+    const e = try r.edit();
+    try e.deleteBone(1, .reparent, .drop);
+    r.settle();
+    try expectDisk("r/len.clips2d", len_clips_after);
+    try expectEqualStrings("", skel2d_editor.problems());
+    skel2d_editor.setPreview("c", 0);
+    r.settle();
+    try std.testing.expectApproxEqAbs(@as(f32, 2), skel2d_editor.ui.shown.duration, 1e-6);
+    try r.doc.undo();
+    try expectDisk("r/len.clips2d", len_clips);
 }

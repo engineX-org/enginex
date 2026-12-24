@@ -106,6 +106,38 @@ const NameCmd = struct { sid: u32, old: ?[]const u8, new: ?[]const u8 };
 const SnapCmd = struct { before: []u8, after: []u8, sel_before: ?u32, sel_after: ?u32 };
 /// An edit of a data file (a style): the file's path, and its value before and after.
 const DataCmd = struct { set: u16, path: []const u8, old: Bytes, new: Bytes };
+const FileChange = struct {
+    set: ?u16 = null,
+    path: []const u8 = "",
+    old_value: ?Bytes = null,
+    new_value: ?Bytes = null,
+    old_text: ?[]u8 = null,
+    new_text: ?[]u8 = null,
+    was_dirty: bool = false,
+};
+const TabChange = struct { path: []const u8 = "", old: []u8 = &.{}, new: []u8 = &.{} };
+const FilesCmd = struct { files: []FileChange, tabs: []TabChange };
+
+/// One file of `Doc.commitFiles`.
+pub const FileEdit = struct {
+    /// The data set of the file, or null for a file of the source folder (a scene, a prefab).
+    set: ?usize,
+    path: []const u8,
+    /// For a file the editor keeps its own value of (a rig, a graph, a bone map): the value
+    /// `takeDataBefore` gave before the caller changed it. The file is written from the value as it
+    /// is now.
+    before: ?[]const u8 = null,
+    /// For any other file: its new text.
+    text: ?[]const u8 = null,
+};
+
+/// A file a step over several files could not read, and why. The step leaves it as it is.
+pub const Skipped = struct { path: []const u8, why: []const u8 };
+
+/// The new scene text of an open tab, for `Doc.commitFiles`: what the tab holds in memory, which a
+/// tab with unsaved edits does not share with its file.
+pub const TabEdit = struct { tab: usize, text: []const u8 };
+
 /// What a save of a prefab tab left on the undo step just before it, when the save changed the file's
 /// nodes: the file's text and the tab's own text (one instance and what was added to it) before and
 /// after. Undoing that step serves the old file from memory and builds the tab as it was at the save;
@@ -120,7 +152,7 @@ const SaveCross = struct {
 
 pub const Command = struct {
     label: []const u8,
-    data: union(enum) { field: FieldCmd, name: NameCmd, snap: SnapCmd, data: DataCmd },
+    data: union(enum) { field: FieldCmd, name: NameCmd, snap: SnapCmd, data: DataCmd, files: FilesCmd },
     /// Set when a save of a prefab tab came right after this step.
     cross: ?SaveCross = null,
 };
@@ -217,6 +249,8 @@ pub const Doc = struct {
     rig_set: ?usize = null,
     bonemaps: bonemap_store.Store,
     bonemap_set: ?usize = null,
+    file_report: [480]u8 = undefined,
+    file_report_len: usize = 0,
 
     selected: ?u32 = null,
     mode: Mode = .edit,
@@ -1109,8 +1143,24 @@ pub const Doc = struct {
                 d.gpa.free(x.old);
                 d.gpa.free(x.new);
             },
+            .files => |x| d.freeFiles(x),
         }
         if (c.cross) |x| d.freeCross(x);
+    }
+
+    fn freeFiles(d: *Doc, x: FilesCmd) void {
+        for (x.files) |f| {
+            if (f.old_value) |b| d.gpa.free(b);
+            if (f.new_value) |b| d.gpa.free(b);
+            if (f.old_text) |t| d.gpa.free(t);
+            if (f.new_text) |t| d.gpa.free(t);
+        }
+        for (x.tabs) |t| {
+            d.gpa.free(t.old);
+            d.gpa.free(t.new);
+        }
+        d.gpa.free(x.files);
+        d.gpa.free(x.tabs);
     }
 
     fn freeCross(d: *Doc, x: SaveCross) void {
@@ -1126,6 +1176,7 @@ pub const Doc = struct {
     }
 
     fn pushUndo(d: *Doc, c: Command) Error!void {
+        d.file_report_len = 0;
         d.clearStack(&d.redo_stack);
         if (d.undo_stack.items.len >= max_history) {
             d.freeCommand(&d.undo_stack.items[0]);
@@ -1138,6 +1189,7 @@ pub const Doc = struct {
         if (d.mode != .edit) return error.NotInEditMode;
         try d.closeEdit();
         const c = d.undo_stack.pop() orelse return;
+        d.file_report_len = 0;
         if (c.cross) |x| {
             // The edit came before a save: the file as it was is served from memory and the tab is
             // built as it was at the save, then the edit is undone on that.
@@ -1147,13 +1199,14 @@ pub const Doc = struct {
         try d.apply(c, true);
         if (c.cross != null) d.applyContext();
         d.redo_stack.append(d.gpa, c) catch return error.OutOfMemory;
-        d.dirty = true;
+        if (c.data != .files) d.dirty = true;
     }
 
     pub fn redo(d: *Doc) Error!void {
         if (d.mode != .edit) return error.NotInEditMode;
         try d.closeEdit();
         const c = d.redo_stack.pop() orelse return;
+        d.file_report_len = 0;
         try d.apply(c, false);
         if (c.cross) |x| {
             // Back to the saved file; when that is what the disk has, the tab is clean again.
@@ -1163,7 +1216,7 @@ pub const Doc = struct {
             d.applyContext();
         }
         d.undo_stack.append(d.gpa, c) catch return error.OutOfMemory;
-        d.dirty = c.cross == null or d.mem_file;
+        if (c.data != .files) d.dirty = c.cross == null or d.mem_file;
     }
 
     fn apply(d: *Doc, c: Command, backwards: bool) Error!void {
@@ -1192,7 +1245,159 @@ pub const Doc = struct {
                 @memcpy(live, if (backwards) x.old else x.new);
                 d.touchData(x.set, x.path);
             },
+            .files => |x| {
+                for (x.files) |f| {
+                    const value = (if (backwards) f.old_value else f.new_value) orelse continue;
+                    @memcpy(try d.dataBytes(f.set.?, f.path), value);
+                }
+                try d.writeFiles(x.files, backwards);
+                d.reportFiles(if (backwards) "Undo " else "Redo ", c.label, if (backwards) "restored" else "wrote", x.files, &.{});
+                try d.filesWritten(x, backwards);
+            },
         }
+    }
+
+    fn filePath(d: *Doc, buf: []u8, set: ?u16, path: []const u8) Error![:0]const u8 {
+        return if (set) |s| d.dataPath(buf, s, path) else d.sourcePath(buf, path);
+    }
+
+    fn writeFiles(d: *Doc, files: []const FileChange, backwards: bool) Error!void {
+        for (files) |f| {
+            var buf: [1024]u8 = undefined;
+            const full = try d.filePath(&buf, f.set, f.path);
+            if (if (backwards) f.old_text else f.new_text) |text| {
+                fileio.makeParentDirs(full);
+                if (!fileio.writeFile(full, text)) {
+                    console.err("cannot write {s}", .{full});
+                    return error.SaveFailed;
+                }
+            } else _ = std.c.unlink(full.ptr);
+        }
+    }
+
+    fn reportFiles(d: *Doc, prefix: []const u8, label: []const u8, verb: []const u8, files: []const FileChange, skipped: []const Skipped) void {
+        var w = std.Io.Writer.fixed(&d.file_report);
+        w.print("{s}{s}:", .{ prefix, label }) catch {};
+        if (files.len > 0) w.print(" {s}", .{verb}) catch {};
+        for (files, 0..) |f, i| w.print("{s} {s}", .{ if (i == 0) "" else ",", f.path }) catch break;
+        for (skipped, 0..) |s, i| w.print("{s} skipped {s} ({s})", .{ if (i == 0 and files.len == 0) "" else ",", s.path, s.why }) catch break;
+        d.file_report_len = w.buffered().len;
+        console.info("{s}", .{d.fileReport()});
+        for (skipped) |s| console.warn("{s}: left {s} as it is: {s}", .{ label, s.path, s.why });
+    }
+
+    /// Puts files a step could not read into `fileReport` and the Console, for a step that wrote no
+    /// file: "Rename joint: skipped scenes/a.scene (3:5: error: ...)". Call it after the step.
+    pub fn reportSkipped(d: *Doc, label: []const u8, skipped: []const Skipped) void {
+        if (skipped.len > 0) d.reportFiles("", label, "", &.{}, skipped);
+    }
+
+    fn filesWritten(d: *Doc, x: FilesCmd, backwards: bool) Error!void {
+        var maps_changed = false;
+        for (x.files) |f| {
+            const set = f.set orelse continue;
+            if (f.old_value != null) d.dataSets()[set].setDirty(f.path, backwards and f.was_dirty);
+            if (comptime profile.has3d) {
+                const maps = d.bonemap_set orelse continue;
+                if (maps != set) continue;
+                d.bonemaps.setOnDisk(f.path, (if (backwards) f.old_text else f.new_text) != null);
+                maps_changed = true;
+            }
+        }
+        if (comptime profile.has3d) {
+            if (maps_changed) _ = clip_library.reloadChanged();
+        }
+        var active: ?[]const u8 = null;
+        for (x.tabs) |t| {
+            const want = if (backwards) t.old else t.new;
+            const have = if (backwards) t.new else t.old;
+            if (std.mem.eql(u8, t.path, d.activePath())) {
+                active = want;
+                continue;
+            }
+            for (d.tabs.items) |*tab| {
+                const text = tab.text orelse continue;
+                if (!std.mem.eql(u8, tab.path, t.path)) continue;
+                if (!std.mem.eql(u8, text, have)) {
+                    console.warn("{s} changed in its tab since: the tab keeps its text", .{t.path});
+                    continue;
+                }
+                tab.text = try d.gpa.dupe(u8, want);
+                d.gpa.free(text);
+            }
+        }
+        d.files_changed = true;
+        if (active) |text| d.reloadTimed(text) else try d.rebuild();
+    }
+
+    /// The scene text tab `i` holds in memory. The caller frees it with the document's allocator.
+    pub fn tabText(d: *Doc, i: usize) Error![]u8 {
+        if (i >= d.tabCount()) return error.NoSuchTab;
+        if (i == d.active_tab or d.tabs.items.len == 0) return d.sceneBytes();
+        return d.gpa.dupe(u8, d.tabs.items[i].text orelse return error.NoSuchTab);
+    }
+
+    /// What the last step that wrote several files did, such as "Rename bone: wrote rig/a.skel2d,
+    /// rig/a.clips2d", or "Undo Rename bone: restored ..." after its undo. Empty once another step
+    /// is undone or redone.
+    pub fn fileReport(d: *const Doc) []const u8 {
+        return d.file_report[0..d.file_report_len];
+    }
+
+    /// Writes several files as one undo step. The caller has changed the editor's value of each
+    /// file that has a `before`. Every file is written now, so the files on disk agree with each
+    /// other, and each data file among them is saved from then on. `tabs` gives open tabs their new
+    /// scene text in memory; whether a tab has unsaved edits stays as it was. Undo puts back the
+    /// values, the bytes each file had on disk and the text of the tabs, and removes a file that was
+    /// not there; redo writes them again. The scene is built again after each. `fileReport` names the
+    /// files, and after them the `skipped` ones, each with its reason.
+    pub fn commitFiles(d: *Doc, edits: []const FileEdit, tabs: []const TabEdit, skipped: []const Skipped, label: []const u8) Error!void {
+        if (d.mode != .edit) return error.NotInEditMode;
+        try d.closeEdit();
+        var cmd: FilesCmd = .{ .files = &.{}, .tabs = &.{} };
+        var pushed = false;
+        errdefer if (!pushed) d.freeFiles(cmd);
+        cmd.files = d.gpa.alloc(FileChange, edits.len) catch return error.OutOfMemory;
+        @memset(cmd.files, .{});
+        cmd.tabs = d.gpa.alloc(TabChange, tabs.len) catch return error.OutOfMemory;
+        @memset(cmd.tabs, .{});
+        const pool = d.pool.allocator();
+        for (tabs, cmd.tabs) |e, *t| {
+            if (e.tab >= d.tabCount()) return error.NoSuchTab;
+            t.path = try pool.dupe(u8, d.tabPath(e.tab));
+            t.old = try d.tabText(e.tab);
+            t.new = try d.gpa.dupe(u8, e.text);
+        }
+        for (edits, cmd.files) |e, *f| {
+            f.set = if (e.set) |set| @intCast(set) else null;
+            f.path = try pool.dupe(u8, e.path);
+            var buf: [1024]u8 = undefined;
+            if (fileio.readFile(try d.filePath(&buf, f.set, e.path))) |on_disk| {
+                defer fileio.alloc.free(on_disk);
+                f.old_text = try d.gpa.dupe(u8, on_disk);
+            }
+            if (e.before) |before| {
+                const set = e.set orelse return error.NoSuchData;
+                const ds = d.dataSets()[set];
+                const live = try d.dataBytes(set, e.path);
+                f.was_dirty = ds.isDirty(e.path);
+                f.old_value = try d.dupeData(set, before);
+                f.new_value = try d.dupeData(set, live);
+                var out: std.Io.Writer.Allocating = .init(d.gpa);
+                defer out.deinit();
+                ds.text(e.path, &out.writer) catch return error.SceneError;
+                f.new_text = try d.gpa.dupe(u8, out.written());
+            } else f.new_text = try d.gpa.dupe(u8, e.text orelse return error.NoSuchData);
+        }
+        d.writeFiles(cmd.files, false) catch |err| {
+            d.writeFiles(cmd.files, true) catch {};
+            return err;
+        };
+        try d.pushUndo(.{ .label = try pool.dupe(u8, label), .data = .{ .files = cmd } });
+        pushed = true;
+        d.revision +%= 1;
+        d.reportFiles("", label, "wrote", cmd.files, skipped);
+        try d.filesWritten(cmd, false);
     }
 
     /// Makes the prefab file `path` read as `bytes` from now on without writing it: from memory when
