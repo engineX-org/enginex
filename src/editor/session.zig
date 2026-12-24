@@ -36,6 +36,8 @@ pub const Hook = struct {
 pub const Session = struct {
     ed: *state.Editor,
 
+    pub const View = enum(u1) { game = 0, scene = 1 };
+
     pub fn doc(s: Session) *doc_mod.Doc {
         return &s.ed.doc;
     }
@@ -160,7 +162,26 @@ pub const Session = struct {
 
     /// The Scene and Game views stop asking for a picture, as if they were tabs behind another panel.
     pub fn hideViews(_: Session, hidden: bool) void {
-        gfx.views_hidden = hidden;
+        gfx.view_hidden = @splat(hidden);
+    }
+
+    /// One view stops asking for a picture while its panel stays where it is: the other view is then
+    /// the only one the frame draws.
+    pub fn hideView(_: Session, view: View, hidden: bool) void {
+        gfx.view_hidden[@backingInt(view)] = hidden;
+    }
+
+    /// Stops the clock of what moves while the scene is edited (particles, sprite animators), so two
+    /// frames show the same picture.
+    pub fn freezePreview(s: Session, frozen: bool) void {
+        s.ed.freeze_preview = frozen;
+    }
+
+    /// Lays the panels out as on a first run, with the Game view beside the Scene view instead of in a
+    /// tab behind it, so every frame draws both.
+    pub fn splitViews(s: Session) void {
+        s.ed.split_views = true;
+        s.ed.reset_layout = true;
     }
 
     pub fn selectGraphTarget(_: Session, name: []const u8) void {

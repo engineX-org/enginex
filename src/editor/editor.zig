@@ -115,7 +115,7 @@ fn hookInit(ctx: *anyopaque) void {
     const n = @min(path.len, e.ini_path.len - 1);
     @memcpy(e.ini_path[0..n], path[0..n]);
     e.ini_path[n] = 0;
-    if (check.enabled()) {
+    if (check.enabled() or e.opts.script != null or e.opts.script3 != null) {
         io.*.IniFilename = null;
         c.igLoadIniSettingsFromDisk(&e.ini_path);
     } else io.*.IniFilename = &e.ini_path;
@@ -208,6 +208,7 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     // World transforms follow the edits (a parent was moved, a drag), so the views draw them right.
     if (e.doc.mode == .edit) {
         const w = e.doc.world();
+        transform.ensureGlobals2D(w);
         transform.propagate2D(w);
         if (w.resource(transform.Installed3D) != null) {
             transform.ensureGlobals3D(w);
@@ -219,6 +220,7 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     if (check.enabled()) check.step(e);
     runScript(e);
     runScript3(e);
+    if (e.freeze_preview) gfx.frame_dt = 0;
     // An edit ends when no widget holds it any more.
     if (!c.igIsAnyItemActive() and e.drag == null and !e.gz.active) e.report("edit", e.doc.closeEdit());
     e.doc.list(&e.items) catch {};
@@ -242,7 +244,7 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     anim_editor.draw(e);
     skel2d_editor.draw(e);
     if (comptime profile.has3d) bonemap_editor.draw(e);
-    e.doc.previewAnimators(dt);
+    e.doc.previewAnimators(if (e.freeze_preview) 0 else dt);
 }
 
 const script_start: u32 = 130;
@@ -599,14 +601,14 @@ fn dockHost(e: *Editor) void {
         ig.igDockBuilderRemoveNode(id);
         e.reset_layout = false;
     }
-    if (ig.igDockBuilderGetNode(id) == null) buildLayout(id, avail);
+    if (ig.igDockBuilderGetNode(id) == null) buildLayout(id, avail, e.split_views);
     _ = c.igDockSpaceEx(id, ig.v2(0, 0), 0, null);
     c.igEnd();
 }
 
 /// The first-run layout: Hierarchy left, Scene and Game in the middle, Inspector right, Assets,
 /// Console and Profiler below. Docked state the user changes is saved in imgui.ini and wins after.
-fn buildLayout(id: c.ImGuiID, size: ig.ImVec2) void {
+fn buildLayout(id: c.ImGuiID, size: ig.ImVec2, split_views: bool) void {
     _ = ig.igDockBuilderAddNodeEx(id, ig.dock_node_flag_dockspace);
     ig.igDockBuilderSetNodeSize(id, size);
     var left: c.ImGuiID = 0;
@@ -622,8 +624,10 @@ fn buildLayout(id: c.ImGuiID, size: ig.ImVec2) void {
     var center: c.ImGuiID = 0;
     _ = ig.igDockBuilderSplitNode(mid, c.ImGuiDir_Down, 0.27, &bottom, &center);
     ig.igDockBuilderDockWindow("Hierarchy", left);
+    var game = center;
+    if (split_views) _ = ig.igDockBuilderSplitNode(center, c.ImGuiDir_Right, 0.5, &game, &center);
     ig.igDockBuilderDockWindow("Scene", center);
-    ig.igDockBuilderDockWindow("Game", center);
+    ig.igDockBuilderDockWindow("Game", game);
     ig.igDockBuilderDockWindow("Inspector", right_top);
     ig.igDockBuilderDockWindow("Assets", bottom);
     ig.igDockBuilderDockWindow("Console", bottom);

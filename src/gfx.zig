@@ -2039,15 +2039,15 @@ pub fn viewScale(w: i32, h: i32) f32 {
 /// not visible simply does not ask, and the view is not drawn. Slot 0 is the game view: the game
 /// records its screen-space layers for this size.
 pub fn requestView(slot: u1, r: ViewRequest) void {
-    if (views_hidden) return;
+    if (view_hidden[slot]) return;
     const vs = &view_slots[slot];
     vs.req = r;
     vs.want = true;
 }
 
-/// A test hook: behave as if no view panel were visible, as when the Render Graph panel is the tab
-/// in front of the Scene and Game views.
-pub var views_hidden = false;
+/// A test hook: behave as if the panel of a view were not visible, as when another tab is in front of
+/// it. The panel keeps the picture of the last frame that drew the view.
+pub var view_hidden: [max_views]bool = @splat(false);
 
 /// What view `slot` asked for last (the editor tests compare the Game view's requests).
 pub fn viewRequest(slot: u1) ViewRequest {
@@ -2507,6 +2507,7 @@ const OutGeo = struct {
     quad_world: u32 = 0,
     /// `run * max_outputs + output`: the index of this view in `batches`.
     slot: u8 = 0,
+    shadow_view: u8 = 0,
 };
 var geos: [max_views][pl.max_outputs]OutGeo = undefined;
 
@@ -2527,6 +2528,11 @@ const Run = struct {
     target: ?*Target = null,
     set: usize = 0,
 };
+
+/// Only an editor's Scene view (set 1) shows the context preview.
+fn showsContext(r: Run) bool {
+    return ctx_frame and editor_mode and r.set == 1;
+}
 
 fn computeGeo(plan: *const pl.Plan, dst: *[pl.max_outputs]OutGeo, r: Run) void {
     for (0..plan.outputs) |o| {
@@ -3043,7 +3049,7 @@ fn runLights(rt: *const RtStep, g: *const OutGeo, light_first: u32) void {
     }
 }
 
-fn runSoftLights(ls: pl.LightsStep, rt: *const RtStep, g: *const OutGeo, light_first: u32, out: u8) void {
+fn runSoftLights(ls: pl.LightsStep, rt: *const RtStep, g: *const OutGeo, light_first: u32) void {
     lights2d.run(.{
         .pipe = rt.pipe,
         .vbuf = vbuf,
@@ -3058,7 +3064,7 @@ fn runSoftLights(ls: pl.LightsStep, rt: *const RtStep, g: *const OutGeo, light_f
         .normal = if (ls.normal) |s| slot_imgs[s].tex else null,
         .flipped = !origin_top_left,
         .ctx = cur_ctx,
-        .output = out,
+        .view = g.shadow_view,
     });
 }
 
@@ -3372,11 +3378,24 @@ pub fn endFrame() void {
         peek_run = ri;
     };
 
+    if (lights2d.soft_used and n_runs > 0) {
+        var views: [lights2d.max_views]lights2d.View = undefined;
+        var n_views: u8 = 0;
+        const per_run: usize = if (editor_mode) 1 else plan.outputs;
+        for (runs[0..n_runs], 0..) |r, ri| {
+            for (geos[ri][0..per_run]) |*gv| {
+                views[n_views] = .{ .eye = gv.eye, .zoom = gv.zoom, .w = gv.vw, .h = gv.vh, .ctx = showsContext(r) };
+                gv.shadow_view = n_views;
+                n_views += 1;
+            }
+        }
+        lights2d.buildShadows(views[0..n_views]);
+    }
+
     const saved = .{ fb_w, fb_h, view_w, view_h };
     for (runs[0..n_runs], 0..) |r, ri| {
-        // Only an editor's Scene view (set 1) shows the context preview.
         const history_reset = render3d_render.takeHistoryReset(r.set);
-        cur_ctx = ctx_frame and editor_mode and r.set == 1;
+        cur_ctx = showsContext(r);
         batches_cur = if (cur_ctx) &batches_all else &batches;
         // The helpers below read the size of the image they draw into from these.
         fb_w = r.fb_w;
@@ -3385,12 +3404,6 @@ pub fn endFrame() void {
         view_h = r.view_h;
         slot_imgs = slot_sets[r.set];
         realizeSlots();
-        if (lights2d.soft_used) {
-            var views: [pl.max_outputs]lights2d.View = undefined;
-            const n_views: usize = if (editor_mode) 1 else plan.outputs;
-            for (views[0..n_views], geos[ri][0..n_views]) |*sv, *gv| sv.* = .{ .eye = gv.eye, .zoom = gv.zoom, .w = gv.vw, .h = gv.vh, .ctx = cur_ctx };
-            lights2d.buildShadows(views[0..n_views]);
-        }
         if (editor_mode) render3d_render.prepareView(r.set, r.view3d) else if (ri == 0) render3d_render.uploadFrame();
         for (plan.steps, rt_steps, 0..) |*st, *rt, step_i| {
             if (editor_mode and st.output != 0) continue;
@@ -3414,7 +3427,7 @@ pub fn endFrame() void {
                 .lights => |ls| {
                     if (st.begin) beginOffscreen(&.{ls.target});
                     if (plan.passes[st.pass].on) {
-                        if (ls.soft) runSoftLights(ls, rt, g, light_first, st.output) else runLights(rt, g, light_first);
+                        if (ls.soft) runSoftLights(ls, rt, g, light_first) else runLights(rt, g, light_first);
                     }
                     if (st.end) sg.endPass();
                 },

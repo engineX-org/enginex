@@ -424,6 +424,16 @@ pub fn add(b: *std.Build, o: Options) void {
         test_sprite2d.dependOn(&r.step);
     }
 
+    const test_courier_editor = b.step("test-courier-editor", "Open Courier in the editor: the Scene and Game views drawn in one frame show the soft 2D shadows each shows alone (needs a window and a GPU)");
+    if (opt_editor) {
+        const r = b.addRunArtifact(courier.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--editor", "--editor-shadow-check" });
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_courier_editor.dependOn(&r.step);
+    }
+
     const test_skel2d = b.step("test-skel2d", "Only the 2D skeletal animation tests (skinning, weights, normals, graph, replay)");
     test_skel2d.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"skel2d:"} })).step);
     const test_skel2d_editor = b.step("test-skel2d-editor", "Open skel2d in the editor: the scene loads and saves, and the animation graph editor previews the hero's graph like the entity's own graph (needs a window and a GPU)");

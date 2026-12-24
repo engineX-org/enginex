@@ -8,6 +8,7 @@
 //!   add --offscreen to draw with no window and no display (Metal, Vulkan on Linux)
 //!   --res=WxH --scale=N  size of lockstep shots in points and pixels per point (default 1600x900, 2)
 //!   zig build courier -- --editor                        the scene editor (Debug builds or -Deditor=true)
+//!   zig build courier -- --editor --editor-shadow-check  the Scene and Game views with soft shadows (see editor_shadow_check.zig)
 //!   zig build courier -- --scene-fmt=examples/courier/scenes/chapter1.scene   rewrite a scene, prefab or style file in canonical form
 //!   zig build courier -- --graph-fmt=examples/courier/render.zon   rewrite the render graph in canonical form
 //!   zig build courier -- --headless --autopilot=full --bench=out.json [--frames=600] [--warmup=60]
@@ -138,6 +139,7 @@ const App = struct {
         editor_capsule: u32 = 5,
         editor_subscene: [:0]const u8 = "scenes/mine.scene",
         editor_subfocus: u32 = 0,
+        editor_shadow_check: bool = false,
     };
 
     game: Game,
@@ -237,10 +239,12 @@ const App = struct {
             };
             o.script = editor_script.hook();
         }
+        if (flags.editor_shadow_check) o.script = editor_shadow_check.hook();
     }
 };
 
 var editor_script: @import("editor_script.zig").Script = undefined;
+var editor_shadow_check: @import("editor_shadow_check.zig").Check = .{};
 
 pub fn main(init: std.process.Init) !void {
     e.app.runGame(App, init, .{
