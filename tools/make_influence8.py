@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes the models of the eight-influence checks (CC0):
 
-  examples/hero3d/assets/checks/influence8.glb  for `--influence8-check`: a ribbon on 8 joints, every vertex weighted to
+  assets/3d/checks/influence8.glb  for `--influence8-check`: a ribbon on 8 joints, every vertex weighted to
       all 8 with distinct weights. The window of high weights slides from joint 0 at the bottom ring to joint 7 at the top
       one, and the weights of a vertex are sorted, so JOINTS_0 holds its 4 largest and JOINTS_1 its 4 smallest. The clip
       Spread moves joints 1 to 7 apart in the plane of the ribbon; a ribbon skinned with the 4 largest weights ends up

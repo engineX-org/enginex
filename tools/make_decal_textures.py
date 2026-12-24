@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes examples/hero3d/assets/decals/: a target (rings and 24 fine spokes) as the four textures of a decal, for the
+"""Writes assets/3d/decals/: a target (rings and 24 fine spokes) as the four textures of a decal, for the
 --decal-check and the --decals demo. 256 x 256, CC0 1.0.
 
     target.png       albedo, sRGB, red and white spokes in two rings, transparent outside the outer ring and in the gaps
@@ -17,7 +17,7 @@ import math, os, struct, zlib
 
 SIZE = 256
 FINE = 512
-OUT = "examples/hero3d/assets/decals"
+OUT = "assets/3d/decals"
 
 
 def chunk(tag, data):

@@ -179,7 +179,9 @@ Dependencies are in `build.zig.zon` and are fetched by `zig build`.
 build.zig       the build helper `addGame` and the steps of this repository
 build_game.zig  the implementation of the helper
 src/            the engine, root file src/enginex.zig
-examples/       example games, each with its own assets/ folder
+examples/       example games, each with its own assets/ folder (hero3d's is assets/3d)
+assets/3d/      the art of hero3d, checks3d and the engine's 3D tests: models, props, decals, the font, the navmesh
+checks/3d/      checks3d: the rendered 3D checks and benches, one program (`zig build checks3d -- --check=<name>`)
   courier/      a 2D metroidvania
   hero3d/       a 3D action game
   anim3d/       a rigged character walking, running and jumping through an animation graph, and a second one with 163 joints and 52 face targets
@@ -238,7 +240,6 @@ can edit them and restart. Release builds use copies embedded in the binary.
 | `-Ddebug-draw=<bool>` | Compile `enginex.debug` drawing. Default: true for Debug builds. |
 | `-Dchunk-kib=<n>` | ECS chunk size in KiB, a power of two from 16. Default 256. |
 | `-Dlinux-sysroot=<dir>` | Prefix with the Linux libraries, for cross-linking. |
-| `-Dart=<dir>` | Asset folder for the hero3d test steps. Default `examples/hero3d/assets`. |
 | `-Doffscreen=<bool>` | Run the lockstep rendered checks with no window (see "Offscreen rendering"). Default: true with Metal and Vulkan, false with OpenGL and Direct3D 11. |
 
 ## Render graph
@@ -663,7 +664,9 @@ HDR ones. Shadow maps and light clusters
 keep their sizes. The 3D init template has no render scale and no TAA, and keeps
 4x MSAA with FXAA off.
 
-`checks/3d/aa.zon` has both (`test-checks3d-taa`).
+`checks/3d/aa.zon` has both (`test-checks3d-taa`). The other graphs of the checks are `checks/3d/checks3d.zon` plus
+`gfx.addToGraph`; `aa.zon` stays because its velocity pass also draws the depth the ambient occlusion reads (no second prepass)
+and it has the `velocity_view` pass, which `addToGraph` does not build.
 
 ### FSR2 upscaling
 
@@ -729,7 +732,8 @@ does not use the C++ runtime; `src/render3d/fsr2.zig` follows `ffx_fsr2.cpp`
 images are fewer than FSR2 uses, so some images are `r32f` or `rgba16f` where the
 runtime has `r16f` or `rg8`, and the atomic counters are storage buffers.
 
-`checks/3d/fsr2.zon` has it (`test-checks3d-fsr2`).
+`checks/3d/fsr2.zon` has it (`test-checks3d-fsr2`). It stays a file because the check needs a render scale of exactly 0.5
+(the quality modes of `setUpscaler` are 1.5x to 3x) and, like `aa.zon`, the velocity pass shared with the occlusion and `velocity_view`.
 
 ### SMAA
 
@@ -793,7 +797,9 @@ as an `rg8` 160 x 560 and an `r8` 64 x 16 image. The wrapper compiles the three
 programs for Metal, OpenGL, Vulkan and Direct3D 11; the last is checked to
 compile only (`check-cross`).
 
-`checks/3d/smaa.zon` has it (`test-checks3d-smaa`). mesh2d is a 2D game whose
+`checks/3d/smaa.zon` has it (`test-checks3d-smaa`); it stays a file because `addToGraph(.smaa)` keeps an FXAA copy pass before
+SMAA, and `smaa.zon` has SMAA as the only antialiasing pass. `checks/3d/radiance.zon` (no tonemap, no occlusion, one sample, so that a shot
+holds the radiance the shaders wrote) is a graph with fewer passes, which `addToGraph` cannot make. mesh2d is a 2D game whose
 `smaa.zon` makes its build take SMAA in: `zig build mesh2d -- --smaa` draws turned rectangles through it.
 
 ### Roughness limiter
@@ -4630,7 +4636,7 @@ Compare the columns of the first differing line to see which subsystem went firs
 
 `examples/hero3d/golden_test.zig` prints `hash=` (hero and wolf positions) and `state=` (every subsystem on every tick). It
 checks that two runs and every worker count agree, and that this machine gives the values in `examples/hero3d/pins.zig`
-for the assets in `examples/hero3d/assets`. The animation column of the state hash covers the playback state of each animator and
+for the assets in `assets/3d`. The animation column of the state hash covers the playback state of each animator and
 leaves out its palette and root delta. `zig build hero3d-hash` prints both lines. Run it on each machine and compare.
 `zig build test-hero3d-golden` checks the pinned values. Debug and ReleaseFast builds give the same values.
 

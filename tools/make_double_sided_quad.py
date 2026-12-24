@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes examples/hero3d/assets/checks/double_sided_quad.gltf: a 1 x 1 m quad facing +y whose material is double sided.
+"""Writes assets/3d/checks/double_sided_quad.gltf: a 1 x 1 m quad facing +y whose material is double sided.
 
 Its back face is the one `--shadow-bias-check` lights from below. Python standard library only; the file is the same
 on every run.

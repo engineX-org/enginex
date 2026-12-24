@@ -53,9 +53,9 @@ zig build -Doptimize=ReleaseFast hero3d -- --bench=out.json --frames=600
 | `--workers=<n>` | ECS worker count. |
 | `--autopilot --seed=N [--ticks=N]` | A deterministic route that prints a trace. |
 | `--tick-hash=<file>` | With `--autopilot`: writes a line of subsystem hashes per tick, to compare two machines. |
-| `test.zig` | The navigation test of `zig build test-hero3d`: the committed `assets/hero3d.navmesh` is what a fresh bake of the level makes, every route point of the wolf has a path from the hero's start, 2000 crossings of the level find a path (the time per query is printed), and a wolf following its path reaches a hero shut in a room by a wall where a straight chase stays outside, with the same ending for 0, 4 and all workers. |
-| `--editor --editor-nav-check` | Editor check of navigation (`zig build test-hero3d-editor-nav`, window and GPU): Bake navigation in the editor, sent to `zig-out/nav_bake`, writes the bytes of `assets/hero3d.navmesh` and of its stamp and leaves the mesh up to date, the Scene view draws the mesh and the selected wolf's path in edit mode once the wolf has a target and while the game runs, and the Game view draws neither. The check writes no file that git tracks. `--editor-nav-shots=<dir>` keeps the pictures and the baked files there. |
-| `--nav-bake[=<file>]` | Bakes the level to `assets/hero3d.navmesh` (or to `file`) and writes its stamp beside it. `zig build hero3d-nav-bake` runs it; run it again whenever the level's static geometry or the `NavMesh3D` settings in `hero3d.scene` change. |
+| `test.zig` | The navigation test of `zig build test-hero3d`: the committed `assets/3d/hero3d.navmesh` is what a fresh bake of the level makes, every route point of the wolf has a path from the hero's start, 2000 crossings of the level find a path (the time per query is printed), and a wolf following its path reaches a hero shut in a room by a wall where a straight chase stays outside, with the same ending for 0, 4 and all workers. |
+| `--editor --editor-nav-check` | Editor check of navigation (`zig build test-hero3d-editor-nav`, window and GPU): Bake navigation in the editor, sent to `zig-out/nav_bake`, writes the bytes of `assets/3d/hero3d.navmesh` and of its stamp and leaves the mesh up to date, the Scene view draws the mesh and the selected wolf's path in edit mode once the wolf has a target and while the game runs, and the Game view draws neither. The check writes no file that git tracks. `--editor-nav-shots=<dir>` keeps the pictures and the baked files there. |
+| `--nav-bake[=<file>]` | Bakes the level to `assets/3d/hero3d.navmesh` (or to `file`) and writes its stamp beside it. `zig build hero3d-nav-bake` runs it; run it again whenever the level's static geometry or the `NavMesh3D` settings in `hero3d.scene` change. |
 | `--shadow-bias-check`, `--sun-atlas=<texels>` | Check of shadow bias in metres on `checks/shadow_bias.scene` (`zig build test-hero3d-shadow-bias`, offscreen by default): the lit gap at the foot of a 0.3 m cube 10 m below a spot light and of a 0.5 m cube under the sun at 45 degrees is under 3 cm, a grazing floor and the back of a double-sided quad have no acne, and each cascade's texel is its box over a tile of the atlas the graph has (`--sun-atlas` is that atlas, 2048 with `--graph=examples/hero3d/hero3d_shadow_small.zon`). |
 | `--bench=<out.json>` | Writes a profiler report. Takes `--frames=N` and `--warmup=N`. |
 | `--report-startup` | Prints where launch time goes. |
@@ -73,12 +73,9 @@ zig build test-hero3d-render   # window and GPU: the drawn run gives the pinned 
 zig build test-hero3d-shadow-bias # offscreen by default: shadow bias in metres, contact gaps, acne and the cascade fit in screenshots
 ```
 
-`-Dart=<dir>` points these steps at another asset folder.
-
 ## Assets
 
-`assets/` holds the two skinned models (`hero.glb`, `wolf.glb`), seven props in
-`props/` and the font in `fonts/`. Textures are embedded in the models. The
-folder is about 32 MB. Licenses are in `assets/LICENSES.md`.
-
-The engine's glTF tests read the same models.
+The art is in `assets/3d/` at the repository root, the one asset folder of hero3d, of `checks3d` and of the engine's 3D tests: the two
+skinned models (`hero.glb`, `wolf.glb`), the props in `props/`, the decals, the models of the checks, the font in `fonts/` and the
+baked `hero3d.navmesh`. Textures are embedded in the models. The folder is about 32 MB. Licenses are in `assets/3d/LICENSES.md`.
+The scene, prefabs, graph, materials and animation files of the game are in `examples/hero3d/`.

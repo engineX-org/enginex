@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes examples/hero3d/assets/props/leaf.glb, leaf_skinned.glb and leaf_blend.glb: a 2 x 2 m cut-out
+"""Writes assets/3d/props/leaf.glb, leaf_skinned.glb and leaf_blend.glb: a 2 x 2 m cut-out
 leaf (a glTF material in alpha mode MASK, cutoff 0.5, double sided) with big notches and holes, as a plain
 mesh, as a mesh on two joints whose clip `Sway-loop` bends the top sideways, and as a plain mesh in alpha
 mode BLEND. Made for the temporal antialiasing check of masked and blended surfaces. CC0 1.0.
@@ -12,7 +12,7 @@ import struct
 import zlib
 
 SIZE = 256
-OUT = "examples/hero3d/assets/props/"
+OUT = "assets/3d/props/"
 
 
 def texture():
