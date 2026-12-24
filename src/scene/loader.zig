@@ -103,12 +103,28 @@ pub const LoadOptions = struct {
     stale_ok: bool = false,
     /// With no `diag`, a failed load prints its diagnostic (file, line and column) to stderr. true keeps it quiet.
     quiet: bool = false,
+    /// The `SceneId.scope` of every entity of the load. `Scenes.load` sets it, one number per call.
+    scope: u32 = 0,
 };
+
+const ScopeCounter = struct { next: u32 = 1 };
+
+/// A `SceneId.scope` that no load into `world` has used: 1, 2, ... (0 is for entities no load made).
+/// `Scenes.load` takes one per call; a direct `load` that should have its own scope passes one in
+/// `LoadOptions.scope`.
+pub fn newScope(world: *ecs.World) u32 {
+    if (world.resource(ScopeCounter) == null) world.insertResource(ScopeCounter{});
+    const c = world.resource(ScopeCounter).?;
+    const n = c.next;
+    c.next += 1;
+    return n;
+}
 
 /// The result of `load`. Owns the strings and slices of the loaded components, so keep it for as long
 /// as the entities live; `deinit` frees them.
 pub const LoadResult = struct {
     arena: std.heap.ArenaAllocator,
+    scope: u32 = 0,
     /// The loaded entities, in file order. The nodes of a prefab tree follow their root.
     entities: []const Entity,
     /// The scene id of each entity in `entities`.
@@ -251,7 +267,7 @@ fn loadBytesWith(world: *ecs.World, prefabs: *Prefabs, name: []const u8, bytes: 
     var parsed = try parse.parse(gpa, name, bytes, diag);
     defer parsed.deinit(gpa);
 
-    var result: LoadResult = .{ .arena = .init(gpa), .entities = &.{}, .ids = &.{}, .by_id = .empty, .next_id = 1 };
+    var result: LoadResult = .{ .arena = .init(gpa), .scope = opts.scope, .entities = &.{}, .ids = &.{}, .by_id = .empty, .next_id = 1 };
     errdefer result.deinit();
     const arena = result.arena.allocator();
 
@@ -383,7 +399,7 @@ fn loadBytesWith(world: *ecs.World, prefabs: *Prefabs, name: []const u8, bytes: 
             const e = wk.ents.items[j];
             try fillOwn(world, reg, &ctx, e, tn, wk.own.items[r[0]..r[1]]);
             const ov = wk.ov.items[j];
-            if (j == 0) world.get(SceneId, e).?.* = .{ .id = eid } else if (ov.id) |cid| world.get(SceneId, e).?.* = .{ .id = cid };
+            if (j == 0) world.get(SceneId, e).?.* = .{ .id = eid, .scope = opts.scope } else if (ov.id) |cid| world.get(SceneId, e).?.* = .{ .id = cid, .scope = opts.scope };
             if (ov.name orelse (if (tn) |t| t.name else null)) |s| world.get(Name, e).?.* = .{ .str = s };
             if (j == 0) {
                 if (tmpl) |t| world.get(PrefabLink, e).?.* = .{ .path = try arena.dupe(u8, t.path) };
@@ -398,7 +414,7 @@ fn loadBytesWith(world: *ecs.World, prefabs: *Prefabs, name: []const u8, bytes: 
     for (pending.items) |pd| {
         const id = result.next_id;
         result.next_id += 1;
-        world.get(SceneId, pd.e).?.* = .{ .id = id };
+        world.get(SceneId, pd.e).?.* = .{ .id = id, .scope = opts.scope };
         ids.items[pd.idx] = id;
         try result.by_id.put(gpa, id, pd.e);
     }
@@ -595,6 +611,9 @@ pub fn instantiate(world: *ecs.World, prefabs: *Prefabs, path: []const u8, opts:
 
 pub const SaveOptions = struct {
     diag: ?*Diag = null,
+    /// Writes only the entities of this `SceneId.scope` (`LoadResult.scope`): one scene of several
+    /// loaded into the world. null writes every entity that has a scene id.
+    scope: ?u32 = null,
 };
 
 const NameCtx = struct {
@@ -700,13 +719,19 @@ pub fn save(world: *ecs.World, prefabs: *Prefabs, w: *Writer, opts: SaveOptions)
     defer list.deinit(gpa);
     var it = world.query(.{ SceneId, ecs.Without(PrefabChild) }).chunks();
     while (it.next()) |ch| {
-        for (ch.entities(), ch.slice(SceneId)) |e, sid| try list.append(gpa, .{ .id = sid.id, .e = e });
+        for (ch.entities(), ch.slice(SceneId)) |e, sid| {
+            if (opts.scope) |sc| if (sid.scope != sc) continue;
+            try list.append(gpa, .{ .id = sid.id, .e = e });
+        }
     }
     var kids: std.ArrayList(Kid) = .empty;
     defer kids.deinit(gpa);
     var kit = world.query(.{ SceneId, PrefabChild }).chunks();
     while (kit.next()) |ch| {
-        for (ch.entities(), ch.slice(SceneId), ch.slice(PrefabChild)) |e, sid, pc| try kids.append(gpa, .{ .root = pc.root.toBits(), .node = pc.node, .id = sid.id, .e = e });
+        for (ch.entities(), ch.slice(SceneId), ch.slice(PrefabChild)) |e, sid, pc| {
+            if (opts.scope) |sc| if (sid.scope != sc) continue;
+            try kids.append(gpa, .{ .root = pc.root.toBits(), .node = pc.node, .id = sid.id, .e = e });
+        }
     }
     std.mem.sort(Saved, list.items, {}, struct {
         fn lt(_: void, a: Saved, b: Saved) bool {
@@ -916,11 +941,12 @@ fn keyListText(key: []const u32, buf: []u8) []const u8 {
 
 pub const ReloadError = LoadError || SaveError;
 
-/// Loads the scene again after prefab files changed, keeping what the scene's entities hold now.
+/// Loads the scene again after prefab files changed, keeping what the scene's entities hold now. Only
+/// the entities of `loaded.scope` are saved and replaced, and the new ones get the same scope.
 /// The entities are saved to memory (against the prefab values `prefabs` has cached, the old ones, so
 /// only what differs from them is kept and a prefab's change reaches every field nobody edited), the
 /// cache is refreshed so the files are read again, the text is loaded with `stale_ok` (overrides of
-/// things the new prefab lacks are dropped), and the old entities (every entity with a `SceneId`) are
+/// things the new prefab lacks are dropped), and the old entities (every entity of the scope with a `SceneId`) are
 /// destroyed. `loaded` then describes the new entities: handles from before are dead, find them again
 /// with `loaded.find(id)`. When the load fails the old entities are untouched and the error is in
 /// `opts.diag`. Nodes are matched by their index in the prefab, so a prefab that gained or lost
@@ -933,17 +959,20 @@ pub fn reload(world: *ecs.World, prefabs: *Prefabs, loaded: *LoadResult, name: [
     const gpa = prefabs.gpa;
     var text: Writer.Allocating = .init(gpa);
     defer text.deinit();
-    try save(world, prefabs, &text.writer, .{ .diag = opts.diag });
+    try save(world, prefabs, &text.writer, .{ .diag = opts.diag, .scope = loaded.scope });
     const bytes = try dupeZ(gpa, text.written());
     defer gpa.free(bytes);
     var old: std.ArrayList(Entity) = .empty;
     defer old.deinit(gpa);
     var it = world.query(.{SceneId}).chunks();
-    while (it.next()) |ch| try old.appendSlice(gpa, ch.entities());
+    while (it.next()) |ch| {
+        for (ch.entities(), ch.slice(SceneId)) |e, sid| if (sid.scope == loaded.scope) try old.append(gpa, e);
+    }
     try prefabs.refresh();
     // The strings of the old prefabs are freed once the old entities are gone.
     var o = opts;
     o.stale_ok = true;
+    o.scope = loaded.scope;
     const fresh = loadBytes(world, prefabs, name, bytes, o) catch |err| {
         prefabs.rollback();
         return err;

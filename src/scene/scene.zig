@@ -80,6 +80,7 @@ pub const Scenes = @import("scenes.zig").Scenes;
 pub const ScenesError = @import("scenes.zig").Error;
 pub const loadBytes = loader.loadBytes;
 pub const save = loader.save;
+pub const newScope = loader.newScope;
 pub const instantiate = loader.instantiate;
 pub const reload = loader.reload;
 pub const ReloadError = loader.ReloadError;

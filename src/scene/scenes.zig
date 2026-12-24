@@ -12,6 +12,11 @@
 //! the new scene first and unloads every other one only when it loaded, so a file that does not parse
 //! leaves the running scenes alone. Each loaded scene is kept under its path, once.
 //!
+//! Every load has its own `SceneId.scope` (`result.scope`), so two scenes can hold entities of the same
+//! name and id: `#Name` in a timeline or tween finds the entity of its own load. `scene.save` and
+//! `scene.reload` take one scene at a time through that scope. The numbers come from the world, so
+//! any number of `Scenes` can load into one world.
+//!
 //! Call these between ticks, not from a system: they spawn and destroy entities directly. Entity
 //! handles from an unloaded scene are dead; find entities again in the `LoadResult` the call returns
 //! (`result.find(id)`), which stays valid until the scene is unloaded.
@@ -51,7 +56,9 @@ pub const Scenes = struct {
         errdefer s.gpa.destroy(slot);
         slot.path = try s.gpa.dupe(u8, path);
         errdefer s.gpa.free(slot.path);
-        slot.result = try loader.load(s.world, s.prefabs, path, opts);
+        var o = opts;
+        o.scope = loader.newScope(s.world);
+        slot.result = try loader.load(s.world, s.prefabs, path, o);
         errdefer slot.result.deinit();
         try s.slots.append(s.gpa, slot);
         return &slot.result;

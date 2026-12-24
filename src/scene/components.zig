@@ -5,6 +5,10 @@ const reflect = @import("reflect.zig");
 /// diff shows only what a person changed. `save` writes the entities that carry one.
 pub const SceneId = struct {
     id: u32,
+    /// Which load made the entity. `Scenes.load` gives each file its own number, so entities of two
+    /// files loaded into one world can share names and ids; 0 is every entity no `Scenes.load` made.
+    /// The loader sets it. It is not written to the file: a reload keeps the number of the scene it reloads.
+    scope: u32 = 0,
 };
 
 /// The entity's name in the file. The string belongs to the scene's arena.
