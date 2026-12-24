@@ -4,7 +4,8 @@
 //! scaled sprites, meshes, additive halos and soft lights with shadows, with items on both sides of
 //! the edge of every view and lights and shadow casters outside the view that reach into it. It also
 //! asserts that culling left draws out (in every view of the split scene), and that it left none out
-//! when it is off.
+//! when it is off. Two more scenes draw each camera of the split scene alone in its half of the window,
+//! and each half of the split picture must equal that picture: two outputs in one frame draw what one does.
 const std = @import("std");
 const e = @import("enginex");
 const scenes = @import("scenes.zig");
@@ -16,13 +17,7 @@ const dir = "zig-out/";
 const per_variant = 14;
 const shot_at = 8;
 
-const order = [_]Scene{ .single, .zoom, .split };
-
-/// Two outputs of a window need two swapchain passes in a frame, which the Vulkan backend of sokol does not
-/// allow (it asserts), with or without culling. The split scene is left out there.
-fn skipped(s: Scene) bool {
-    return s == .split and std.ascii.eqlIgnoreCase(gfx.backendName(), "vulkan");
-}
+const order = [_]Scene{ .single, .zoom, .split, .left, .right };
 
 fn variantPath(s: Scene, cull: bool) [:0]const u8 {
     return switch (s) {
@@ -48,7 +43,6 @@ pub fn drive(frame: u32) Step {
     const f = frame % per_variant;
     const s = order[k / 2];
     const cull = k % 2 == 1;
-    if (skipped(s)) return .{ .frame = f };
     if (f == 0) {
         scenes.setup(s);
         gfx.culling = cull;
@@ -96,21 +90,46 @@ fn comparePair(r: *Report, s: Scene) void {
     r.is(name, differ == 0 and ink * 5 > total, "{d} of {d} pixels differ (largest step {d}); {d:.1} % of the picture is not background", .{ differ, total, max, @as(f64, @floatFromInt(ink)) * 100.0 / @as(f64, @floatFromInt(total)) });
 }
 
+fn compareHalf(r: *Report, half: Scene) void {
+    var name_buf: [64]u8 = undefined;
+    const name = std.fmt.bufPrint(&name_buf, "split output {d} == {s} alone", .{ @intFromBool(half == .right), @tagName(half) }) catch "half";
+    const a = gfx.readImageFile(variantPath(.split, true)) orelse return r.is(name, false, "cannot read {s}", .{variantPath(.split, true)});
+    defer a.deinit();
+    const b = gfx.readImageFile(variantPath(half, true)) orelse return r.is(name, false, "cannot read {s}", .{variantPath(half, true)});
+    defer b.deinit();
+    if (a.w != b.w or a.h != b.h) return r.is(name, false, "the pictures differ in size", .{});
+    const x0 = if (half == .right) a.w / 2 else 0;
+    const x1 = if (half == .right) a.w else a.w / 2;
+    var differ: u64 = 0;
+    var max: u8 = 0;
+    for (0..a.h) |y| for (x0..x1) |x| {
+        const o = (y * a.w + x) * 4;
+        var d = false;
+        for (0..4) |c| {
+            if (a.px[o + c] != b.px[o + c]) {
+                d = true;
+                const df = if (a.px[o + c] > b.px[o + c]) a.px[o + c] - b.px[o + c] else b.px[o + c] - a.px[o + c];
+                max = @max(max, df);
+            }
+        }
+        if (d) differ += 1;
+    };
+    const total: u64 = @as(u64, x1 - x0) * a.h;
+    r.is(name, differ == 0, "{d} of {d} pixels differ (largest step {d})", .{ differ, total, max });
+}
+
 fn evaluate() u8 {
     var r = Report{};
     for (order, 0..) |s, i| {
-        if (skipped(s)) {
-            std.debug.print("culling2d: skip {s}: two outputs need two swapchain passes, which Vulkan does not support\n", .{@tagName(s)});
-            continue;
-        }
         comparePair(&r, s);
         const on = stats_on[i];
         const off = stats_off[i];
         const share = if (on.items > 0) @as(f64, @floatFromInt(on.culled)) * 100.0 / @as(f64, @floatFromInt(on.items)) else 0;
         r.is(@tagName(s), on.culled > 0 and share >= 30, "culling on left out {d} of {d} draws ({d:.1} %, {d} vertices)", .{ on.culled, on.items, share, on.culled_vertices });
         r.is(@tagName(s), off.culled == 0 and off.items > 0, "culling off left out {d} of {d} draws", .{ off.culled, off.items });
+        if (s == .left or s == .right) compareHalf(&r, s);
         if (s == .split) {
-            r.is("split", on.culled_by_output[0] > 0 and on.culled_by_output[1] > 0, "view 0 left out {d} draws, view 1 left out {d}", .{ on.culled_by_output[0], on.culled_by_output[1] });
+            r.is(@tagName(s), on.culled_by_output[0] > 0 and on.culled_by_output[1] > 0, "view 0 left out {d} draws, view 1 left out {d}", .{ on.culled_by_output[0], on.culled_by_output[1] });
         }
     }
     std.debug.print("culling2d: {s}\n", .{if (r.failed) "FAILED" else "all ok"});

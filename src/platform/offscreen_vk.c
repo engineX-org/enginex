@@ -9,6 +9,7 @@
 // for it) and the frame signals render_finished, which `release` waits for. The readback in
 // gpu_timer_vk.c waits on render_finished and signals it again, so it sits between the two.
 #include "offscreen_vk.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <vulkan/vulkan.h>
@@ -177,7 +178,10 @@ int offscreen_vk_create(int w, int h, offscreen_vk_t* out) {
 }
 
 void offscreen_vk_acquire(void) {
-    if (g_acquired) return;
+    if (g_acquired) {
+        fprintf(stderr, "Assertion !_sapp.vk.swapchain_acquired: a second swapchain acquire in one frame\n");
+        abort();
+    }
     VkSubmitInfo si = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .signalSemaphoreCount = 1, .pSignalSemaphores = &g_present_complete };
     vkQueueSubmit(g_queue, 1, &si, VK_NULL_HANDLE);
     g_acquired = 1;
