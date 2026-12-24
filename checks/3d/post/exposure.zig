@@ -1,10 +1,10 @@
-//! Rendered check of exposure, auto exposure and the tonemap curves (`--exposure-check`, and `--exposure-ref` for its
-//! reference shot; both need a window and a GPU). `checks/exposure.scene` is a black world with two big emissive walls: a
+//! Rendered check of exposure, auto exposure and the tonemap curves (`checks3d --check=exposure`, and `--run=ref` for its
+//! reference shot; both need a window and a GPU). `scenes/exposure.scene` is a black world with two big emissive walls: a
 //! dark one (0.05) in front of the camera and a bright one (0.8) at its left. The orbit camera turns on the spot, so a
 //! turn of 90 degrees takes the view from one wall to the other.
 //!
 //! - Off: with the stage in the graph and a camera that has the default exposure, or with the stage off and a camera that
-//!   asks for auto exposure, the shot equals the one of the default graph (no stage) in the `--exposure-ref` run, to the byte.
+//!   asks for auto exposure, the shot equals the one of the default graph (no stage) in the `--run=ref` run, to the byte.
 //! - Multiplier: a camera multiplier of 2 and of 0.5 scale the wall's value by 2 and by 0.5.
 //! - Curves: each tonemap curve (and white point) shows the value a reference implementation of the curve gives for a grey
 //!   of 0.05 to 4, within 2 levels of the shot.
@@ -18,12 +18,11 @@
 //! `zig-out/exposure_curve.csv`, for comparing with another renderer's adaptation.
 const std = @import("std");
 const e = @import("enginex");
-const game = @import("game.zig");
+const common = @import("../common.zig");
 
+const ecs = e.ecs;
 const gfx = e.gfx;
 const render3d = e.render3d;
-
-pub const scene_text: [:0]const u8 = @embedFile("checks/exposure.scene");
 
 const dir = "zig-out/";
 const ref_png = dir ++ "exposure_ref.png";
@@ -93,7 +92,11 @@ pub const Check = struct {
     failed: bool = false,
     ref: bool = false,
 
-    pub fn step(self: *Check, sim: *game.Sim, frames: u32, tick_count: u32) ?u8 {
+    pub fn start(self: *Check, run: []const u8, _: ?[]const u8) void {
+        self.ref = std.mem.eql(u8, run, "ref");
+    }
+
+    pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         const k = frames - self.t0;
@@ -102,7 +105,7 @@ pub const Check = struct {
                 0 => {
                     setSsao(false);
                     setTonemap(1, 1, 0);
-                    face(sim, 0);
+                    face(world, 0);
                 },
                 8 => gfx.requestScreenshot(ref_png),
                 16 => return 0,
@@ -114,39 +117,39 @@ pub const Check = struct {
             0 => {
                 setSsao(false);
                 setTonemap(1, 1, 0);
-                setCurve(sim, .aces_fit, 0);
-                face(sim, 0);
-                setCamera(sim, .{});
+                setCurve(world, .aces_fit, 0);
+                face(world, 0);
+                setCamera(world, .{});
             },
             t_off => gfx.requestScreenshot(env_off_png),
             t_off + 1 => {
-                setCamera(sim, .{ .auto = true });
+                setCamera(world, .{ .auto = true });
                 _ = gfx.setPassEnabled("exposure", false);
             },
             t_off + 9 => gfx.requestScreenshot(stage_off_png),
             t_off + 10 => {
                 _ = gfx.setPassEnabled("exposure", true);
-                setCamera(sim, .{ .multiplier = 2 });
+                setCamera(world, .{ .multiplier = 2 });
             },
             t_off + 18 => gfx.requestScreenshot(m2_png),
-            t_off + 19 => setCamera(sim, .{ .multiplier = 0.5 }),
+            t_off + 19 => setCamera(world, .{ .multiplier = 0.5 }),
             t_off + 27 => gfx.requestScreenshot(m05_png),
             t_mult => {
-                setCamera(sim, .{});
-                face(sim, 90);
+                setCamera(world, .{});
+                face(world, 90);
             },
             t_auto => {
                 setTonemap(texp, 1, 0);
-                setCurve(sim, .linear, 0);
-                face(sim, 0);
-                setCamera(sim, .{ .auto = true, .speed = speed, .scale = scale });
+                setCurve(world, .linear, 0);
+                face(world, 0);
+                setCamera(world, .{ .auto = true, .speed = speed, .scale = scale });
             },
             t_taa => {
                 gfx.addToGraph(.taa) catch |err| self.fail("addToGraph(.taa) on a graph with the exposure stage: {s}", .{@errorName(err)});
                 gfx.setAntialiasing(.taa) catch |err| self.fail("setAntialiasing(.taa): {s}", .{@errorName(err)});
-                face(sim, 0);
+                face(world, 0);
             },
-            t_taa + 2 => if (orderProblem()) |why| self.fail("{s}", .{why}) else std.debug.print("hero3d: exposure check: order: after addToGraph(.taa) the temporal pass comes before the exposure stage, which reads what it wrote\n", .{}),
+            t_taa + 2 => if (orderProblem()) |why| self.fail("{s}", .{why}) else std.debug.print("checks3d: exposure check: order: after addToGraph(.taa) the temporal pass comes before the exposure stage, which reads what it wrote\n", .{}),
             else => {},
         }
         if (k >= t_curves and k < t_curves + curves.len * inputs.len * 3) {
@@ -156,8 +159,8 @@ pub const Check = struct {
             const j = i % inputs.len;
             if (phase == 0) {
                 setTonemap(inputs[j] / bright_e, 1, 0);
-                setCurve(sim, curves[c].which, curves[c].white);
-                face(sim, 90);
+                setCurve(world, curves[c].which, curves[c].white);
+                face(world, 90);
             }
             if (phase == 2) gfx.requestScreenshot(curveName(c, j));
         }
@@ -165,12 +168,12 @@ pub const Check = struct {
         if (k >= t_still and k < t_still + still_n) gfx.requestScreenshot(seriesName(0, k - t_still));
         if (k >= t_up and k < t_up + series_n) {
             const i = k - t_up;
-            if (i <= turn_n) face(sim, 90 * @as(f32, @floatFromInt(i)) / turn_n);
+            if (i <= turn_n) face(world, 90 * @as(f32, @floatFromInt(i)) / turn_n);
             gfx.requestScreenshot(seriesName(1, i));
         }
         if (k >= t_down and k < t_down + series_n) {
             const i = k - t_down;
-            if (i <= turn_n) face(sim, 90 - 90 * @as(f32, @floatFromInt(i)) / turn_n);
+            if (i <= turn_n) face(world, 90 - 90 * @as(f32, @floatFromInt(i)) / turn_n);
             gfx.requestScreenshot(seriesName(2, i));
         }
         if (k >= t_taa_still and k < t_taa_still + still_n) gfx.requestScreenshot(seriesName(3, k - t_taa_still));
@@ -179,7 +182,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
+        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -203,7 +206,7 @@ pub const Check = struct {
         // Off.
         const d_def = differing(ref, def);
         const d_off = differing(ref, soff);
-        std.debug.print("hero3d: exposure check: off: {d} bytes differ from the default graph with the default camera exposure, {d} with the stage off\n", .{ d_def, d_off });
+        std.debug.print("checks3d: exposure check: off: {d} bytes differ from the default graph with the default camera exposure, {d} with the stage off\n", .{ d_def, d_off });
         if (d_def != 0) self.fail("with the default camera exposure the picture differs from the graph without the stage ({d} bytes)", .{d_def});
         if (d_off != 0) self.fail("with the stage off the picture differs from the graph without the stage ({d} bytes)", .{d_off});
 
@@ -211,7 +214,7 @@ pub const Check = struct {
         const base = centre(ref);
         const v2 = centre(m2);
         const v05 = centre(m05);
-        std.debug.print("hero3d: exposure check: multiplier: the wall reads {d:.4} at 1 (wanted {d:.4}), {d:.4} at 2 (x{d:.3}), {d:.4} at 0.5 (x{d:.3})\n", .{ base, dark_e, v2, v2 / base, v05, v05 / base });
+        std.debug.print("checks3d: exposure check: multiplier: the wall reads {d:.4} at 1 (wanted {d:.4}), {d:.4} at 2 (x{d:.3}), {d:.4} at 0.5 (x{d:.3})\n", .{ base, dark_e, v2, v2 / base, v05, v05 / base });
         if (@abs(base - dark_e) > 0.06 * dark_e) self.fail("the wall of {d} reads {d:.4} with no exposure", .{ dark_e, base });
         if (@abs(v2 / base - 2) > 0.1) self.fail("a camera multiplier of 2 scales the wall by x{d:.3}", .{v2 / base});
         if (@abs(v05 / base - 0.5) > 0.05) self.fail("a camera multiplier of 0.5 scales the wall by x{d:.3}", .{v05 / base});
@@ -230,7 +233,7 @@ pub const Check = struct {
                 const t = std.fmt.bufPrint(line[n..], "{d} ", .{got}) catch break;
                 n += t.len;
             }
-            std.debug.print("hero3d: exposure check: curve {s} (white {d}): levels at 0.05 0.18 0.5 1 4: {s}(worst {d} off the reference)\n", .{ cv.name, cv.white, line[0..n], worst });
+            std.debug.print("checks3d: exposure check: curve {s} (white {d}): levels at 0.05 0.18 0.5 1 4: {s}(worst {d} off the reference)\n", .{ cv.name, cv.white, line[0..n], worst });
             if (worst > 2) self.fail("the {s} curve is {d} levels off its reference", .{ cv.name, worst });
         }
 
@@ -244,24 +247,24 @@ pub const Check = struct {
 
         const want = scale;
         const first = linOf(still[0].mean);
-        std.debug.print("hero3d: exposure check: start: the first frame of the dark wall reads {d:.4} (settled {d:.4}, wanted {d:.4}: a start is already settled)\n", .{ first, linOf(still[still_n - 1].mean), want });
+        std.debug.print("checks3d: exposure check: start: the first frame of the dark wall reads {d:.4} (settled {d:.4}, wanted {d:.4}: a start is already settled)\n", .{ first, linOf(still[still_n - 1].mean), want });
         if (@abs(first - want) > 0.08 * want) self.fail("the dark wall reads {d:.4} in the first frame of auto exposure, wanted {d:.4}", .{ first, want });
 
         var still_change: f32 = 0;
         for (1..still_n) |i| still_change = @max(still_change, @abs(still[i].mean - still[i - 1].mean));
         var block_change: f32 = 0;
         for (1..still_n) |i| block_change = @max(block_change, still[i].block_prev);
-        std.debug.print("hero3d: exposure check: still camera: the mean level changes by at most {d:.3} and a 16 x 16 block by at most {d:.3} levels between {d} frames\n", .{ still_change, block_change, still_n });
+        std.debug.print("checks3d: exposure check: still camera: the mean level changes by at most {d:.3} and a 16 x 16 block by at most {d:.3} levels between {d} frames\n", .{ still_change, block_change, still_n });
         if (still_change > 0.05 or block_change > 0.5) self.fail("a still camera's auto exposure changes the picture ({d:.3} levels mean, {d:.3} block)", .{ still_change, block_change });
         var taa_change: f32 = 0;
         for (1..still_n) |i| taa_change = @max(taa_change, taa[i].block_prev);
-        std.debug.print("hero3d: exposure check: still camera with TAA: a 16 x 16 block changes by at most {d:.3} levels\n", .{taa_change});
+        std.debug.print("checks3d: exposure check: still camera with TAA: a 16 x 16 block changes by at most {d:.3} levels\n", .{taa_change});
         if (taa_change > 0.5) self.fail("with TAA and a still camera auto exposure changes the picture by {d:.3} levels", .{taa_change});
 
         self.series("to the bright wall", &up, true, want);
         self.series("back to the dark wall", &down, false, want);
 
-        if (!self.failed) std.debug.print("hero3d: exposure check ok\n", .{});
+        if (!self.failed) std.debug.print("checks3d: exposure check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 
@@ -296,7 +299,7 @@ pub const Check = struct {
             lo = @min(lo, fr.mean);
             hi = @max(hi, fr.mean);
         }
-        std.debug.print("hero3d: exposure check: {s}: the turn ends reading {d:.4}, falls (or rises) halfway in {d} frames and within 10 % of {d:.4} in {d} frames; mean step at most {d:.2} levels, second difference {d:.2}, 16 x 16 block step {d:.2}, largest reversal {d:.2}, last 30 frames within {d:.2} levels\n", .{ name, linOf(f[a].mean), t_half, final, t90, mstep, second, block, reversal, hi - lo });
+        std.debug.print("checks3d: exposure check: {s}: the turn ends reading {d:.4}, falls (or rises) halfway in {d} frames and within 10 % of {d:.4} in {d} frames; mean step at most {d:.2} levels, second difference {d:.2}, 16 x 16 block step {d:.2}, largest reversal {d:.2}, last 30 frames within {d:.2} levels\n", .{ name, linOf(f[a].mean), t_half, final, t90, mstep, second, block, reversal, hi - lo });
         if (@abs(final - want) > 0.06 * want) self.fail("{s}: settles at {d:.4}, wanted {d:.4}", .{ name, final, want });
         if (falling and linOf(f[a].mean) < 1.5 * want) self.fail("{s}: the frame after the turn reads {d:.4}, wanted at least {d:.4} (the exposure adapts, it does not jump)", .{ name, linOf(f[a].mean), 1.5 * want });
         if (t90 < 25 or t90 > 140) self.fail("{s}: settles within 10 % in {d} frames, wanted 25 to 140", .{ name, t90 });
@@ -315,7 +318,7 @@ pub const Check = struct {
         for (sets) |s| for (s.f, 0..) |fr, i| {
             n += (std.fmt.bufPrint(buf[n..], "{s},{d},{d:.3},{d:.3}\n", .{ s.name, i, fr.mean, fr.block_prev }) catch break).len;
         };
-        if (!e.fileio.writeFile(csv_path, buf[0..n])) std.debug.print("hero3d: cannot write {s}\n", .{csv_path});
+        if (!e.fileio.writeFile(csv_path, buf[0..n])) std.debug.print("checks3d: cannot write {s}\n", .{csv_path});
     }
 };
 
@@ -514,15 +517,15 @@ fn orderProblem() ?[]const u8 {
     return null;
 }
 
-fn setCamera(sim: *game.Sim, x: e.camera3d.Exposure) void {
-    const ent = game.byName(&sim.world, "orbit camera") orelse return;
-    if (sim.world.get(e.camera3d.Camera3D, ent)) |cam| cam.exposure = x;
+fn setCamera(world: *ecs.World, x: e.camera3d.Exposure) void {
+    const ent = common.byName(world, "orbit camera") orelse return;
+    if (world.get(e.camera3d.Camera3D, ent)) |cam| cam.exposure = x;
 }
 
 /// Turns the orbit camera to `deg` degrees from the dark wall toward the bright one.
-fn face(sim: *game.Sim, deg: f32) void {
-    const ent = game.byName(&sim.world, "orbit camera") orelse return;
-    if (sim.world.get(e.camera3d.ThirdPersonOrbit, ent)) |o| o.yaw = std.math.degreesToRadians(deg);
+fn face(world: *ecs.World, deg: f32) void {
+    const ent = common.byName(world, "orbit camera") orelse return;
+    if (world.get(e.camera3d.ThirdPersonOrbit, ent)) |o| o.yaw = std.math.degreesToRadians(deg);
 }
 
 fn setSsao(on: bool) void {
@@ -534,9 +537,9 @@ fn setParam(field: []const u8, v: f32) void {
     _ = e.rendergraph.host.setMaterialParam(h, "materials/tonemap.material", field, &.{v});
 }
 
-fn setCurve(sim: *game.Sim, which: render3d.environment.Tonemap, white: f32) void {
-    const ent = game.byName(&sim.world, "environment") orelse return;
-    if (sim.world.get(render3d.Environment, ent)) |env| {
+fn setCurve(world: *ecs.World, which: render3d.environment.Tonemap, white: f32) void {
+    const ent = common.byName(world, "environment") orelse return;
+    if (world.get(render3d.Environment, ent)) |env| {
         env.tonemap = which;
         env.tonemap_white = white;
     }

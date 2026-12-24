@@ -10,14 +10,6 @@
             },
         },
         .{
-            .id = 2,
-            .name = "hero",
-            .prefab = "prefabs/hero.scene",
-            .components = .{
-                .Transform3D = .{ .pos = .{ 200, 0, 200 } },
-            },
-        },
-        .{
             .id = 3,
             .name = "orbit camera",
             .components = .{
@@ -47,15 +39,7 @@
             .id = 6,
             .name = "environment",
             .components = .{
-                .Environment = .{
-                    .zenith = .{ 0.68820333, 0.76431364, 0.8553662 },
-                    .horizon = .{ 0.7716357, 0.8205323, 0.8762218 },
-                    .ground = .{ 0.5142316, 0.5263194, 0.5532369 },
-                    .sun_size_deg = 0,
-                    .ambient = .sky,
-                    .reflections = true,
-                    .ssil_radius = 2.5,
-                },
+                .Environment = .{ .zenith = .{ 0.68820333, 0.76431364, 0.8553662 }, .horizon = .{ 0.7716357, 0.8205323, 0.8762218 }, .ground = .{ 0.5142316, 0.5263194, 0.5532369 }, .sun_size_deg = 0, .ssil_radius = 2.5 },
             },
         },
         .{
@@ -63,7 +47,7 @@
             .name = "sun",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot_deg = .{ -36.897, -43.476, 15.153 } },
-                .DirectionalLight3D = .{ .color = "ffffff", .intensity = 3, .shadow_distance = 60 },
+                .DirectionalLight3D = .{},
             },
         },
         .{

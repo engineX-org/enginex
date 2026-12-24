@@ -1,11 +1,11 @@
-//! Rendered check of glow (`--glow-check`, and `--glow-ref` for its reference shot; both need a window and a GPU).
-//! `checks/glow.scene` is a black world with three emitters: a small cube that emits 20.0 (the dot), a slab that emits
+//! Rendered check of glow (`checks3d --check=glow`, and `--run=ref` for its reference shot; both need a window and a GPU).
+//! `scenes/glow.scene` is a black world with three emitters: a small cube that emits 20.0 (the dot), a slab that emits
 //! 4.0 (over the threshold) and one that emits 0.98 (under it). The glow is read in the `replace` blend mode, where
 //! the picture is the glow alone, through a tonemap with an exposure of 1 and no vignette, so that a shot level maps
 //! back to a linear value.
 //!
 //! - Off: with the stage off in the graph, the shot equals the one the default graph (no stage)
-//!   takes in the `--glow-ref` run, to the byte.
+//!   takes in the `--run=ref` run, to the byte.
 //! - Threshold: the slab under the threshold adds nothing around it or to itself in the default (screen) blend, the one
 //!   over it glows.
 //! - Dot: the glow of the 20.0 dot, 7 pixels wide, has a peak and a radius within a band around the ones measured
@@ -20,15 +20,14 @@
 //!   a steady step).
 const std = @import("std");
 const e = @import("enginex");
-const game = @import("game.zig");
+const common = @import("../common.zig");
 
+const ecs = e.ecs;
 const gfx = e.gfx;
 const render3d = e.render3d;
 const tr = e.transform;
 const m3 = e.math3d;
 const Vec3 = m3.Vec3;
-
-pub const scene_text: [:0]const u8 = @embedFile("checks/glow.scene");
 
 const dir = "zig-out/";
 const ref_png = dir ++ "glow_ref.png";
@@ -74,7 +73,11 @@ pub const Check = struct {
     ref: bool = false,
     vp: m3.Mat4 = m3.Mat4.identity,
 
-    pub fn step(self: *Check, sim: *game.Sim, frames: u32, tick_count: u32) ?u8 {
+    pub fn start(self: *Check, run: []const u8, _: ?[]const u8) void {
+        self.ref = std.mem.eql(u8, run, "ref");
+    }
+
+    pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         const k = frames - self.t0;
@@ -99,41 +102,41 @@ pub const Check = struct {
                 setParam("materials/tonemap.material", "exposure", exposure);
                 setParam("materials/tonemap.material", "saturation", 1);
                 setParam("materials/tonemap.material", "vignette", 0);
-                setGlow(sim, false, .screen);
+                setGlow(world, false, .screen);
             },
             t_off => gfx.requestScreenshot(env_off_png),
             t_off + 1 => {
-                setGlow(sim, true, .screen);
+                setGlow(world, true, .screen);
                 _ = gfx.setPassEnabled("glow", false);
             },
             t_off + 9 => gfx.requestScreenshot(stage_off_png),
             t_off + 10 => _ = gfx.setPassEnabled("glow", true),
             t_off + 18 => gfx.requestScreenshot(on_png),
-            t_off + 19 => setGlow(sim, true, .replace),
+            t_off + 19 => setGlow(world, true, .replace),
             t_off + 27 => gfx.requestScreenshot(rep_png),
-            t_taa + 2 => if (orderProblem()) |why| self.fail("{s}", .{why}) else std.debug.print("hero3d: glow check: order: after addToGraph(.taa) the temporal pass comes before the glow stage, which reads what it wrote\n", .{}),
+            t_taa + 2 => if (orderProblem()) |why| self.fail("{s}", .{why}) else std.debug.print("checks3d: glow check: order: after addToGraph(.taa) the temporal pass comes before the glow stage, which reads what it wrote\n", .{}),
             t_taa => {
                 gfx.addToGraph(.taa) catch |err| self.fail("addToGraph(.taa) on a graph with the glow stage: {s}", .{@errorName(err)});
                 gfx.setAntialiasing(.taa) catch |err| self.fail("setAntialiasing(.taa): {s}", .{@errorName(err)});
-                place(sim, "dot", dot_at);
+                place(world, "dot", dot_at);
             },
             else => {},
         }
         if (k >= t_move and k < t_move + move_n + 2) {
             const i = k - t_move;
-            if (i < move_n) place(sim, "dot", dot_at.add(Vec3.v(px_world * @as(f32, @floatFromInt(i)), 0, 0)));
+            if (i < move_n) place(world, "dot", dot_at.add(Vec3.v(px_world * @as(f32, @floatFromInt(i)), 0, 0)));
             if (i >= 2) gfx.requestScreenshot(seriesPng("move", i - 2));
         }
         if (k >= t_cam0 and k < t_cam0 + cam_n + 2) {
             const i = k - t_cam0;
-            if (i < cam_n) slide(sim, cam_dx * @as(f32, @floatFromInt(i + 1)));
+            if (i < cam_n) slide(world, cam_dx * @as(f32, @floatFromInt(i + 1)));
             if (i >= 2) gfx.requestScreenshot(seriesPng("cam0", i - 2));
         }
-        if (k == t_cam0 + cam_n + 6) slide(sim, 0);
+        if (k == t_cam0 + cam_n + 6) slide(world, 0);
         if (k >= t_still and k < t_still + still_n) gfx.requestScreenshot(seriesPng("still", k - t_still));
         if (k >= t_cam and k < t_cam + cam_n + 2) {
             const i = k - t_cam;
-            if (i < cam_n) slide(sim, cam_dx * @as(f32, @floatFromInt(i + 1)));
+            if (i < cam_n) slide(world, cam_dx * @as(f32, @floatFromInt(i + 1)));
             if (i >= 2) gfx.requestScreenshot(seriesPng("cam", i - 2));
         }
         if (k == t_end) return self.evaluate();
@@ -141,7 +144,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
+        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -160,7 +163,7 @@ pub const Check = struct {
         // Off.
         const d_env = differing(ref, env_off);
         const d_stage = differing(ref, stage_off);
-        std.debug.print("hero3d: glow check: off: {d} bytes differ from the default graph with the Environment off, {d} with the stage off\n", .{ d_env, d_stage });
+        std.debug.print("checks3d: glow check: off: {d} bytes differ from the default graph with the Environment off, {d} with the stage off\n", .{ d_env, d_stage });
         if (d_env != 0) self.fail("with the stage switched off the picture differs from the graph without the stage ({d} bytes)", .{d_env});
         if (d_stage != 0) self.fail("with the stage off the picture differs from the graph without the stage ({d} bytes)", .{d_stage});
 
@@ -172,19 +175,19 @@ pub const Check = struct {
         const g_under_in = regionMax(rep, under, 40);
         const g_under_near = regionMax(rep, under, 120);
         const lit_under = regionMax(on, under, 30);
-        std.debug.print("hero3d: glow check: threshold: glow of the slab at 4.0: {d:.3} on it and around it; at 0.98: {d:.4} on it, {d:.4} within 120 px of it; the slab itself (blend screen) reads {d:.2}\n", .{ g_over.inside, g_under_in.inside, g_under_near.inside, lit_under.inside });
+        std.debug.print("checks3d: glow check: threshold: glow of the slab at 4.0: {d:.3} on it and around it; at 0.98: {d:.4} on it, {d:.4} within 120 px of it; the slab itself (blend screen) reads {d:.2}\n", .{ g_over.inside, g_under_in.inside, g_under_near.inside, lit_under.inside });
         if (g_over.inside < 0.2) self.fail("the slab at 4.0 has a glow of {d:.3}, wanted at least 0.2", .{g_over.inside});
         if (g_under_near.inside > 0.004) self.fail("the slab at 0.98, under the threshold of 1, has a glow of {d:.4} around it, wanted none", .{g_under_near.inside});
         if (lit_under.inside < 0.85 * 0.98 or lit_under.inside > 1.02 * 0.98) self.fail("the slab at 0.98 reads {d:.2} with the glow on, wanted 0.98: the blend changed it", .{lit_under.inside});
 
         // Dot: peak, radius, energy.
         const s = dotStats(rep, dot);
-        std.debug.print("hero3d: glow check: dot at 20.0 (7 pixels wide): peak glow {d:.4}, falls to a tenth at {d} px and to a hundredth at {d} px, energy {d:.1} (value times pixels)\n", .{ s.peak, s.r10, s.r100, s.energy });
+        std.debug.print("checks3d: glow check: dot at 20.0 (7 pixels wide): peak glow {d:.4}, falls to a tenth at {d} px and to a hundredth at {d} px, energy {d:.1} (value times pixels)\n", .{ s.peak, s.r10, s.r100, s.energy });
 
         // Karis: a glint of 300.0 on two pixels splashes nothing.
         const fly = pixelOf(self.vp, firefly_at, rep);
         const glint = dotStats(rep, fly);
-        std.debug.print("hero3d: glow check: glint at 300.0 on 2 pixels: peak glow {d:.4}\n", .{glint.peak});
+        std.debug.print("checks3d: glow check: glint at 300.0 on 2 pixels: peak glow {d:.4}\n", .{glint.peak});
         if (glint.peak > 0.05) self.fail("a glint of 300.0 on two pixels has a glow of {d:.4}, wanted under 0.05: the first downsample is not weighted against fireflies", .{glint.peak});
         // The dot moves a pixel a frame.
         var peaks: [move_n]f32 = undefined;
@@ -200,7 +203,7 @@ pub const Check = struct {
         }
         const peak_ratio = ratio(&peaks);
         const energy_ratio = ratio(&energies);
-        std.debug.print("hero3d: glow check: moving dot (1 px a frame, {d} frames): peak glow {d:.4} to {d:.4} (x{d:.3}), energy {d:.2} to {d:.2} (x{d:.3}), centre moved {d:.2} px in {d} frames\n", .{ move_n, min(&peaks), max(&peaks), peak_ratio, min(&energies), max(&energies), energy_ratio, xs[move_n - 1] - xs[0], move_n - 1 });
+        std.debug.print("checks3d: glow check: moving dot (1 px a frame, {d} frames): peak glow {d:.4} to {d:.4} (x{d:.3}), energy {d:.2} to {d:.2} (x{d:.3}), centre moved {d:.2} px in {d} frames\n", .{ move_n, min(&peaks), max(&peaks), peak_ratio, min(&energies), max(&energies), energy_ratio, xs[move_n - 1] - xs[0], move_n - 1 });
         if (peak_ratio > 1.2) self.fail("the peak of the moving dot's glow varies by x{d:.3} between frames, wanted at most x1.2", .{peak_ratio});
         if (energy_ratio > 1.2) self.fail("the energy of the moving dot's glow varies by x{d:.3} between frames, wanted at most x1.2", .{energy_ratio});
         if (s.peak < 0.10 or s.peak > 0.22) self.fail("the dot at 20.0 has a glow of {d:.4} at its peak, wanted 0.10 to 0.22", .{s.peak});
@@ -216,7 +219,7 @@ pub const Check = struct {
             defer b.deinit();
             still_change = @max(still_change, meanAbs(a, b));
         }
-        std.debug.print("hero3d: glow check: still camera with TAA: the glow changes by at most {d:.4} levels (mean over the picture) between frames\n", .{still_change});
+        std.debug.print("checks3d: glow check: still camera with TAA: the glow changes by at most {d:.4} levels (mean over the picture) between frames\n", .{still_change});
         if (still_change > 0.05) self.fail("with TAA and a still camera the glow changes by {d:.4} levels between frames, wanted at most 0.05", .{still_change});
 
         // Moving: second difference of the mean of every 16 x 16 block, without and with TAA.
@@ -224,9 +227,9 @@ pub const Check = struct {
         const m1 = self.camSeries("cam") orelse return self.unreadable();
         if (m0.step > 14 or m0.second > 12.5) self.fail("moving objects (without TAA): a 16 x 16 block of the glow steps {d:.2} levels and its step changes by {d:.2} (wanted at most 14 and 12.5)", .{ m0.step, m0.second });
         if (m1.step > 14 or m1.second > 12.5) self.fail("moving objects (with TAA): a 16 x 16 block of the glow steps {d:.2} levels and its step changes by {d:.2} (wanted at most 14 and 12.5)", .{ m1.step, m1.second });
-        std.debug.print("hero3d: glow check: objects moving {d:.1} px a frame: largest 16 x 16 block step {d:.2} levels and second difference {d:.2} without TAA; {d:.2} and {d:.2} with TAA\n", .{ cam_dx / px_world, m0.step, m0.second, m1.step, m1.second });
+        std.debug.print("checks3d: glow check: objects moving {d:.1} px a frame: largest 16 x 16 block step {d:.2} levels and second difference {d:.2} without TAA; {d:.2} and {d:.2} with TAA\n", .{ cam_dx / px_world, m0.step, m0.second, m1.step, m1.second });
 
-        if (!self.failed) std.debug.print("hero3d: glow check ok\n", .{});
+        if (!self.failed) std.debug.print("checks3d: glow check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 
@@ -409,9 +412,9 @@ fn orderProblem() ?[]const u8 {
     return null;
 }
 
-fn setGlow(sim: *game.Sim, on: bool, mode: render3d.environment.GlowBlend) void {
-    const ent = game.byName(&sim.world, "environment") orelse return;
-    if (sim.world.get(render3d.Environment, ent)) |env| env.glow_blend_mode = mode;
+fn setGlow(world: *ecs.World, on: bool, mode: render3d.environment.GlowBlend) void {
+    const ent = common.byName(world, "environment") orelse return;
+    if (world.get(render3d.Environment, ent)) |env| env.glow_blend_mode = mode;
     if (gfx.stageEnabled(.glow) != on) gfx.setStage(.glow, on) catch {};
 }
 
@@ -425,12 +428,12 @@ fn setParam(material: []const u8, field: []const u8, v: f32) void {
 }
 
 /// The dot and the slab that emits 4.0, `dx` metres to the right of where they start: a constant speed on the screen.
-fn slide(sim: *game.Sim, dx: f32) void {
-    place(sim, "dot", dot_at.add(Vec3.v(dx, 0, 0)));
-    place(sim, "over", Vec3.v(3 + dx, 0.8, 0));
+fn slide(world: *ecs.World, dx: f32) void {
+    place(world, "dot", dot_at.add(Vec3.v(dx, 0, 0)));
+    place(world, "over", Vec3.v(3 + dx, 0.8, 0));
 }
 
-fn place(sim: *game.Sim, name: []const u8, p: Vec3) void {
-    const ent = game.byName(&sim.world, name) orelse return;
-    sim.world.get(tr.Transform3D, ent).?.pos = p;
+fn place(world: *ecs.World, name: []const u8, p: Vec3) void {
+    const ent = common.byName(world, name) orelse return;
+    world.get(tr.Transform3D, ent).?.pos = p;
 }

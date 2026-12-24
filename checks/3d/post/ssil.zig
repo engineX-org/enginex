@@ -1,10 +1,10 @@
-//! Rendered check of screen space indirect lighting (`--ssil-check`, and `--ssil-ref` for its reference shot; both
-//! need a window and a GPU). `checks/ssil.scene` is a white floor under a sun, a red wall at the back, a metal slab
+//! Rendered check of screen space indirect lighting (`checks3d --check=ssil`, and `--run=ref` for its reference shot; both
+//! need a window and a GPU). `scenes/ssil.scene` is a white floor under a sun, a red wall at the back, a metal slab
 //! on the floor, and parts that are moved in and out of the picture: two white walls facing each other (the sun
 //! lights one and not the other) and a narrow red pillar.
 //!
 //! - Off: with the stage off in the graph, the shot equals the one the default graph (no
-//!   stage) takes in the `--ssil-ref` run, to the byte.
+//!   stage) takes in the `--run=ref` run, to the byte.
 //! - Bleed: the floor near the red wall is redder with the light on, the floor beyond the radius is not, and in
 //!   between it falls off.
 //! - Panel: a white wall in the sun brightens the white wall that faces it in the shade.
@@ -22,15 +22,14 @@
 //!   fresh the same way.
 const std = @import("std");
 const e = @import("enginex");
-const game = @import("game.zig");
+const common = @import("../common.zig");
 
+const ecs = e.ecs;
 const gfx = e.gfx;
 const render3d = e.render3d;
 const tr = e.transform;
 const m3 = e.math3d;
 const Vec3 = m3.Vec3;
-
-pub const scene_text: [:0]const u8 = @embedFile("checks/ssil.scene");
 
 const dir = "zig-out/";
 
@@ -187,13 +186,17 @@ pub const Check = struct {
     }
 
     /// Call once per rendered frame after the frame is built. Returns the exit code when done.
-    pub fn step(self: *Check, sim: *game.Sim, frames: u32, tick_count: u32) ?u8 {
+    pub fn start(self: *Check, run: []const u8, _: ?[]const u8) void {
+        self.ref = std.mem.eql(u8, run, "ref");
+    }
+
+    pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         const k = frames - self.t0;
         if (self.ref) {
             switch (k) {
-                0 => setSsil(sim, false),
+                0 => setSsil(world, false),
                 8 => self.shot(.ref),
                 16 => return 0,
                 else => {},
@@ -201,72 +204,72 @@ pub const Check = struct {
             return null;
         }
         switch (k) {
-            0 => setSsil(sim, false),
+            0 => setSsil(world, false),
             T.a_off => self.shot(.a_off),
-            T.on => setSsil(sim, true),
+            T.on => setSsil(world, true),
             T.d10 => self.shot(.a_d10),
             T.d60 => self.shot(.a_d60),
             T.d120 => self.shot(.a_d120),
             T.still_on...T.still_on + frames_n - 1 => gfx.requestScreenshot(stillPng(true, k - T.still_on)),
-            T.off2 => setSsil(sim, false),
+            T.off2 => setSsil(world, false),
             T.still_off...T.still_off + frames_n - 1 => gfx.requestScreenshot(stillPng(false, k - T.still_off)),
-            T.fade_env => setSsil(sim, true),
+            T.fade_env => setSsil(world, true),
             T.fade_stage_off => setPass("ssil", false),
             T.fade_stage => setPass("ssil", true),
             T.fade_reset => render3d.render.resetHistory(),
             T.fade_ref => self.shot(.fade_ref),
-            T.fade_half => setHalf(sim, true),
-            T.fade_half_end => setHalf(sim, false),
+            T.fade_half => setHalf(world, true),
+            T.fade_half_end => setHalf(world, false),
             T.stage_off => {
-                setSsil(sim, true);
+                setSsil(world, true);
                 setPass("ssil", false);
             },
             T.stage_off_shot => self.shot(.stage_off),
             // Nothing but the floor, under the sky.
             T.e_set => {
                 setPass("ssil", true);
-                setSky(sim, .{ 0.3, 2.5, 2.5 });
-                place(sim, "wall red", Vec3.v(0, hidden_y, -4.2));
-                place(sim, "metal", Vec3.v(2.5, hidden_y, -3.2));
+                setSky(world, .{ 0.3, 2.5, 2.5 });
+                place(world, "wall red", Vec3.v(0, hidden_y, -4.2));
+                place(world, "metal", Vec3.v(2.5, hidden_y, -3.2));
             },
             T.e_on => self.shot(.e_on),
-            T.e_off_set => setSsil(sim, false),
+            T.e_off_set => setSsil(world, false),
             T.e_off => self.shot(.e_off),
             // Two white walls, one in the sun and one in the shade.
             T.c_set => {
-                setSky(sim, null);
-                setSsil(sim, true);
-                setRadius(sim, 6);
-                place(sim, "wall lit", Vec3.v(2.6, 0, -1));
-                place(sim, "wall dark", Vec3.v(-2.6, 0, -1));
+                setSky(world, null);
+                setSsil(world, true);
+                setRadius(world, 6);
+                place(world, "wall lit", Vec3.v(2.6, 0, -1));
+                place(world, "wall dark", Vec3.v(-2.6, 0, -1));
             },
             T.c_on => self.shot(.c_on),
-            T.c_off_set => setSsil(sim, false),
+            T.c_off_set => setSsil(world, false),
             T.c_off => self.shot(.c_off),
             // A narrow red pillar, and a camera that starts to the left of it.
             T.j_set => {
-                setSsil(sim, true);
-                setRadius(sim, 2.5);
-                place(sim, "wall lit", Vec3.v(2.6, hidden_y, -1));
-                place(sim, "wall dark", Vec3.v(-2.6, hidden_y, -1));
-                place(sim, "pillar red", Vec3.v(0, 0, -2.5));
-                place(sim, "focus", Vec3.v(j_x0, 0.8, -3));
+                setSsil(world, true);
+                setRadius(world, 2.5);
+                place(world, "wall lit", Vec3.v(2.6, hidden_y, -1));
+                place(world, "wall dark", Vec3.v(-2.6, hidden_y, -1));
+                place(world, "pillar red", Vec3.v(0, 0, -2.5));
+                place(world, "focus", Vec3.v(j_x0, 0.8, -3));
             },
-            T.j_start...T.j_move - 1 => place(sim, "focus", Vec3.v(j_x0 + j_dx * @as(f32, @floatFromInt(k - T.j_start + 1)), 0.8, -3)),
+            T.j_start...T.j_move - 1 => place(world, "focus", Vec3.v(j_x0 + j_dx * @as(f32, @floatFromInt(k - T.j_start + 1)), 0.8, -3)),
             T.j_move => {
-                place(sim, "focus", Vec3.v(j_x0 + j_dx * @as(f32, @floatFromInt(T.j_steps)), 0.8, -3));
+                place(world, "focus", Vec3.v(j_x0 + j_dx * @as(f32, @floatFromInt(T.j_steps)), 0.8, -3));
                 self.shot(.j_move);
             },
             T.j_static => self.shot(.j_static),
-            T.j_off_set => setSsil(sim, false),
+            T.j_off_set => setSsil(world, false),
             T.j_off => self.shot(.j_off),
             // The red wall again, with the camera where it was: a reset of the history, then a camera cut.
             T.h_set => {
-                setSsil(sim, true);
-                place(sim, "pillar red", Vec3.v(0, hidden_y, -2.5));
-                place(sim, "wall red", Vec3.v(0, 0, -4.2));
-                place(sim, "metal", Vec3.v(2.5, 0.02, -3.2));
-                place(sim, "focus", Vec3.v(0, 0.8, -3));
+                setSsil(world, true);
+                place(world, "pillar red", Vec3.v(0, hidden_y, -2.5));
+                place(world, "wall red", Vec3.v(0, 0, -4.2));
+                place(world, "metal", Vec3.v(2.5, 0.02, -3.2));
+                place(world, "focus", Vec3.v(0, 0.8, -3));
             },
             T.h_settled => self.shot(.h_settled),
             T.h_settled + 1 => {
@@ -275,12 +278,12 @@ pub const Check = struct {
             },
             T.h_next + 1 => self.shot(.h_next),
             T.h_recovered => self.shot(.h_recovered),
-            T.cut_set => sim.setFirstPerson(true),
+            T.cut_set => common.setFirstPerson(world, true),
             T.cut_reset => self.shot(.cut_reset),
             T.cut_settled => self.shot(.cut_settled),
             T.half_set => {
-                sim.setFirstPerson(false);
-                setHalf(sim, true);
+                common.setFirstPerson(world, false);
+                setHalf(world, true);
             },
             else => {},
         }
@@ -288,15 +291,15 @@ pub const Check = struct {
         if (k + 1 >= T.fade_stage and k + 1 < T.fade_stage + fade_n) gfx.requestScreenshot(fadePng(.pass_switched_on, k + 1 - T.fade_stage));
         if (k + 1 >= T.fade_reset and k + 1 < T.fade_reset + fade_n) gfx.requestScreenshot(fadePng(.history_reset, k + 1 - T.fade_reset));
         if (k + 1 >= T.fade_half and k + 1 < T.fade_half + fade_n) gfx.requestScreenshot(fadePng(.half_size, k + 1 - T.fade_half));
-        return self.stepModes(sim, k);
+        return self.stepModes(world, k);
     }
 
     /// Half size, then TAA, a render scale and FSR2 on the same view. Each is measured with the light on and off.
-    fn stepModes(self: *Check, sim: *game.Sim, k: u32) ?u8 {
+    fn stepModes(self: *Check, world: *ecs.World, k: u32) ?u8 {
         switch (k) {
             T.half_on => {
                 self.shot(.half_on);
-                setHalf(sim, false);
+                setHalf(world, false);
             },
             T.taa_set => {
                 gfx.addToGraph(.taa) catch |err| self.fail("addToGraph(.taa): {s}", .{@errorName(err)});
@@ -306,23 +309,23 @@ pub const Check = struct {
                 };
             },
             T.taa_on => self.shot(.taa_on),
-            T.taa_off_set => setSsil(sim, false),
+            T.taa_off_set => setSsil(world, false),
             T.taa_off => self.shot(.taa_off),
             T.rs_set => {
-                setSsil(sim, true);
+                setSsil(world, true);
                 gfx.addToGraph(.render_scale) catch |err| self.fail("addToGraph(.render_scale): {s}", .{@errorName(err)});
                 gfx.setUpscaler(.{ .render_scale = 0.6 }) catch |err| self.fail("setUpscaler(0.6): {s}", .{@errorName(err)});
             },
             T.rs_on => self.shot(.rs_on),
-            T.rs_off_set => setSsil(sim, false),
+            T.rs_off_set => setSsil(world, false),
             T.rs_off => self.shot(.rs_off),
             T.fsr_set => {
-                setSsil(sim, true);
+                setSsil(world, true);
                 gfx.addToGraph(.fsr2) catch |err| self.fail("addToGraph(.fsr2): {s}", .{@errorName(err)});
                 gfx.setUpscaler(.{ .fsr2 = .balanced }) catch |err| self.fail("setUpscaler(fsr2): {s}", .{@errorName(err)});
             },
             T.fsr_on => self.shot(.fsr_on),
-            T.fsr_off_set => setSsil(sim, false),
+            T.fsr_off_set => setSsil(world, false),
             T.fsr_off => self.shot(.fsr_off),
             T.end => return self.evaluate(),
             else => {},
@@ -331,7 +334,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
+        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -359,7 +362,7 @@ pub const Check = struct {
         const stage_off = imgs[@backingInt(Shot.stage_off)].?;
         const same_env = std.mem.eql(u8, a_off.px, ref.px);
         const same_stage = std.mem.eql(u8, stage_off.px, ref.px);
-        std.debug.print("hero3d: ssil check: off equals the graph without the stage: environment off {}, stage off {}\n", .{ same_env, same_stage });
+        std.debug.print("checks3d: ssil check: off equals the graph without the stage: environment off {}, stage off {}\n", .{ same_env, same_stage });
         if (!same_env) self.fail("with the stage switched off the picture differs from the graph without the stage ({d:.3} levels)", .{meanAbs(a_off, ref)});
         if (!same_stage) self.fail("with the stage off the picture differs from the graph without the stage ({d:.3} levels)", .{meanAbs(stage_off, ref)});
 
@@ -370,7 +373,7 @@ pub const Check = struct {
         const gain_near = tint(rgbAround(a_on, near, 4)) - tint(rgbAround(a_off, near, 4));
         const gain_mid = tint(rgbAround(a_on, mid, 4)) - tint(rgbAround(a_off, mid, 4));
         const gain_far = tint(rgbAround(a_on, far, 4)) - tint(rgbAround(a_off, far, 4));
-        std.debug.print("hero3d: ssil check: bleed: the floor is redder (red minus blue) by {d:.1} levels 0.65 m from the red wall, {d:.1} at 1.8 m and {d:.1} at 5.2 m (radius 2.5 m)\n", .{ gain_near, gain_mid, gain_far });
+        std.debug.print("checks3d: ssil check: bleed: the floor is redder (red minus blue) by {d:.1} levels 0.65 m from the red wall, {d:.1} at 1.8 m and {d:.1} at 5.2 m (radius 2.5 m)\n", .{ gain_near, gain_mid, gain_far });
         if (gain_near < min_bleed) self.fail("the floor 0.65 m from the red wall is only {d:.1} levels redder, wanted {d:.0}", .{ gain_near, min_bleed });
         if (gain_mid > 0.6 * gain_near) self.fail("the bleed does not fall off: {d:.1} levels at 1.8 m against {d:.1} at 0.65 m", .{ gain_mid, gain_near });
         if (@abs(gain_far) > 3) self.fail("the floor beyond the radius changed by {d:.1} levels of red", .{gain_far});
@@ -378,7 +381,7 @@ pub const Check = struct {
         // Metal takes no bounce: the slab is where the floor is redder, and unchanged.
         const metal = pixelOf(vp_a, metal_at, w, h);
         const metal_diff = maxAbsAround(a_on, a_off, metal, 5);
-        std.debug.print("hero3d: ssil check: metal: the slab differs by at most {d} levels with the light on and off\n", .{metal_diff});
+        std.debug.print("checks3d: ssil check: metal: the slab differs by at most {d} levels with the light on and off\n", .{metal_diff});
         if (metal_diff > 2) self.fail("a metal slab changed by {d} levels with the indirect light on", .{metal_diff});
 
         // Steady: the picture does not keep growing.
@@ -388,7 +391,7 @@ pub const Check = struct {
         const lum60 = lumaAround(d60, near, 12);
         const lum120 = lumaAround(a_on, near, 12);
         const lum_off = lumaAround(a_off, near, 12);
-        std.debug.print("hero3d: ssil check: steady: brightness near the wall {d:.2} at frame 10, {d:.2} at 60, {d:.2} at 120; {d:.2} with the light off\n", .{ lum10, lum60, lum120, lum_off });
+        std.debug.print("checks3d: ssil check: steady: brightness near the wall {d:.2} at frame 10, {d:.2} at 60, {d:.2} at 120; {d:.2} with the light off\n", .{ lum10, lum60, lum120, lum_off });
         if (lum120 > 1.05 * lum10) self.fail("the picture near the wall grew from {d:.2} at frame 10 to {d:.2} at frame 120", .{ lum10, lum120 });
         if (lum120 > 1.03 * lum60) self.fail("the picture near the wall was still growing: {d:.2} at frame 60 and {d:.2} at frame 120", .{ lum60, lum120 });
         if (lum120 > 1.25 * lum_off) self.fail("the picture near the wall is {d:.2} with the light and {d:.2} without: the bounce is out of proportion", .{ lum120, lum_off });
@@ -398,7 +401,7 @@ pub const Check = struct {
         const e_off = imgs[@backingInt(Shot.e_off)].?;
         const sky_mean = meanAbsIn(e_on, e_off, floor);
         const sky_max = maxAbsIn(e_on, e_off, floor);
-        std.debug.print("hero3d: ssil check: sky: an open floor differs by {d:.4} levels on average and {d} at most with the light on and off\n", .{ sky_mean, sky_max });
+        std.debug.print("checks3d: ssil check: sky: an open floor differs by {d:.4} levels on average and {d} at most with the light on and off\n", .{ sky_mean, sky_max });
         if (sky_mean > 0.05 or sky_max > 2) self.fail("a floor under only the sky changed by {d:.4} levels on average and {d} at most", .{ sky_mean, sky_max });
 
         // Panel: the white wall in the shade is brighter with the sun's wall opposite.
@@ -408,13 +411,13 @@ pub const Check = struct {
         const dark = pixelOf(vp_c, dark_at, w, h);
         const dark_on = lumaAround(c_on, dark, 6);
         const dark_off = lumaAround(c_off, dark, 6);
-        std.debug.print("hero3d: ssil check: panel: the wall in the shade is {d:.1} bright with the light on and {d:.1} with it off ({d:.2}x)\n", .{ dark_on, dark_off, dark_on / @max(dark_off, 1e-3) });
+        std.debug.print("checks3d: ssil check: panel: the wall in the shade is {d:.1} bright with the light on and {d:.1} with it off ({d:.2}x)\n", .{ dark_on, dark_off, dark_on / @max(dark_off, 1e-3) });
         if (dark_on < dark_off * 1.05 or dark_on < dark_off + 3) self.fail("the wall in the shade is {d:.1} bright with the light on and {d:.1} off, wanted 5% more", .{ dark_on, dark_off });
 
         // Stable: a still camera.
         const still_on = still(true) orelse return self.unreadable();
         const still_off = still(false) orelse return self.unreadable();
-        std.debug.print("hero3d: ssil check: still camera: change from frame to frame {d:.4} levels with the light on, {d:.4} off\n", .{ still_on, still_off });
+        std.debug.print("checks3d: ssil check: still camera: change from frame to frame {d:.4} levels with the light on, {d:.4} off\n", .{ still_on, still_off });
         if (still_on > max_still) self.fail("a still picture changes by {d:.4} levels from one frame to the next with the light on, wanted at most {d:.2}", .{ still_on, max_still });
 
         // Moving: a camera on the move keeps the bounce.
@@ -426,7 +429,7 @@ pub const Check = struct {
         const base_j = tint(rgbAround(j_off, pj, 3));
         const gain_static = tint(rgbAround(j_static, pj, 3)) - base_j;
         const gain_move = tint(rgbAround(j_move, pj_move, 3)) - base_j;
-        std.debug.print("hero3d: ssil check: moving camera: the floor in front of the red pillar is redder by {d:.1} levels while the camera moves {d:.1} m a frame and {d:.1} when it stands still\n", .{ gain_move, j_dx, gain_static });
+        std.debug.print("checks3d: ssil check: moving camera: the floor in front of the red pillar is redder by {d:.1} levels while the camera moves {d:.1} m a frame and {d:.1} when it stands still\n", .{ gain_move, j_dx, gain_static });
         if (gain_static < min_bleed * 0.5) self.fail("the floor in front of the red pillar is only {d:.1} levels redder with the camera still", .{gain_static});
         if (gain_move < 0.6 * gain_static) self.fail("with the camera moving the bounce is {d:.1} levels of red against {d:.1} still: the picture of the last frame is not moved to where it is now", .{ gain_move, gain_static });
 
@@ -442,7 +445,7 @@ pub const Check = struct {
         const g_reset = tint(rgbAround(h_reset, hn, 4)) - base_h;
         const g_next = tint(rgbAround(h_next, hn, 4)) - base_h;
         const g_recovered = tint(rgbAround(h_recovered, hn, 4)) - base_h;
-        std.debug.print("hero3d: ssil check: resetHistory: the bounce is {d:.1} levels settled, {d:.1} in the frame of the reset, {d:.1} in the next and {d:.1} 40 frames on\n", .{ g_settled, g_reset, g_next, g_recovered });
+        std.debug.print("checks3d: ssil check: resetHistory: the bounce is {d:.1} levels settled, {d:.1} in the frame of the reset, {d:.1} in the next and {d:.1} 40 frames on\n", .{ g_settled, g_reset, g_next, g_recovered });
         if (g_settled < min_bleed) self.fail("the bounce near the wall is only {d:.1} levels before the reset", .{g_settled});
         if (g_reset > 0.35 * g_settled) self.fail("the frame of resetHistory still has {d:.1} of the {d:.1} levels of bounce: the history was not dropped", .{ g_reset, g_settled });
         if (g_recovered < 0.8 * g_settled) self.fail("40 frames after the reset the bounce is {d:.1} levels, wanted {d:.1}", .{ g_recovered, 0.8 * g_settled });
@@ -452,14 +455,14 @@ pub const Check = struct {
         const cn2 = pixelOf(self.vps[@backingInt(Shot.cut_settled)], near_at, w, h);
         const g_cut = tint(rgbAround(cut_reset, cn, 4)) - base_h;
         const g_cut_settled = tint(rgbAround(cut_settled, cn2, 4)) - base_h;
-        std.debug.print("hero3d: ssil check: camera cut: the bounce is {d:.1} levels in the first frame of the new view and {d:.1} when settled\n", .{ g_cut, g_cut_settled });
+        std.debug.print("checks3d: ssil check: camera cut: the bounce is {d:.1} levels in the first frame of the new view and {d:.1} when settled\n", .{ g_cut, g_cut_settled });
         if (g_cut_settled < 0.5 * g_settled) self.fail("after the cut the bounce settles at {d:.1} levels, wanted {d:.1}", .{ g_cut_settled, 0.5 * g_settled });
         if (g_cut > 0.35 * g_cut_settled) self.fail("the first frame after a camera cut has {d:.1} of the {d:.1} levels of bounce: the history was not dropped", .{ g_cut, g_cut_settled });
 
         // Modes.
         const half_on = imgs[@backingInt(Shot.half_on)].?;
         const g_half = tint(rgbAround(half_on, pixelOf(self.vps[@backingInt(Shot.half_on)], near_at, w, h), 4)) - base_h;
-        std.debug.print("hero3d: ssil check: half size: the bounce is {d:.1} levels, {d:.1} at full size\n", .{ g_half, g_settled });
+        std.debug.print("checks3d: ssil check: half size: the bounce is {d:.1} levels, {d:.1} at full size\n", .{ g_half, g_settled });
         if (g_half < 0.6 * g_settled) self.fail("at half size the bounce is {d:.1} levels, wanted at least {d:.1}", .{ g_half, 0.6 * g_settled });
         self.mode("TAA", self.can_taa, imgs[@backingInt(Shot.taa_on)], imgs[@backingInt(Shot.taa_off)], .taa_on, .taa_off, g_settled);
         self.mode("a render scale of 0.6", true, imgs[@backingInt(Shot.rs_on)], imgs[@backingInt(Shot.rs_off)], .rs_on, .rs_off, g_settled);
@@ -467,7 +470,7 @@ pub const Check = struct {
 
         self.evalFade(imgs[@backingInt(Shot.fade_ref)].?, a_on, a_off, near, g_settled) orelse return self.unreadable();
 
-        if (!self.failed) std.debug.print("hero3d: ssil check ok\n", .{});
+        if (!self.failed) std.debug.print("checks3d: ssil check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 
@@ -480,7 +483,7 @@ pub const Check = struct {
         const floor = meanAbs(a_on, settled);
         const effect = meanAbs(settled, off);
         const bound = 3 * floor;
-        std.debug.print("hero3d: ssil check: fade in: the light changes the picture by {d:.3} levels; two settled pictures differ by {d:.4}, the bound is {d:.4}\n", .{ effect, floor, bound });
+        std.debug.print("checks3d: ssil check: fade in: the light changes the picture by {d:.3} levels; two settled pictures differ by {d:.4}, the bound is {d:.4}\n", .{ effect, floor, bound });
         var st: [4]FadeStats = undefined;
         inline for (.{ FadeStart.stage_switched_on, FadeStart.pass_switched_on, FadeStart.history_reset, FadeStart.half_size }, 0..) |kind, n| {
             st[n] = self.fadeSeries(kind, settled, off, near, base) orelse return null;
@@ -489,13 +492,13 @@ pub const Check = struct {
         // The frames the history of a fresh start needs to come within the bound, and stay there.
         const n_hist = reset.converged(1, bound);
         const cut_step = reset.max_step;
-        std.debug.print("hero3d: ssil check: fade in: a history that starts fresh (a reset) is within the bound {d} frames after it starts; its largest 16 x 16 block step between frames is {d:.2} levels\n", .{ n_hist, cut_step });
+        std.debug.print("checks3d: ssil check: fade in: a history that starts fresh (a reset) is within the bound {d} frames after it starts; its largest 16 x 16 block step between frames is {d:.2} levels\n", .{ n_hist, cut_step });
         if (n_hist > 24) self.fail("a fresh history needs {d} frames to come within {d:.4} of the settled picture", .{ n_hist, bound });
         for ([_]FadeStart{ .stage_switched_on, .pass_switched_on }) |kind| {
             const f = st[@backingInt(kind)];
             const n_fade = f.converged(f.first_on, bound);
             const limit = n_hist + ssil_fade_frames + 2;
-            std.debug.print("hero3d: ssil check: fade in ({s}): the picture first differs from the one without light at frame {d}; the bounce is {d:.1} levels 2 frames on ({d:.1} settled), within the bound after {d} frames (limit {d}); largest block step {d:.2} levels (a cut: {d:.2})\n", .{ @tagName(kind), f.first_on, f.gain[f.first_on + 2], g_settled, n_fade, limit, f.max_step, cut_step });
+            std.debug.print("checks3d: ssil check: fade in ({s}): the picture first differs from the one without light at frame {d}; the bounce is {d:.1} levels 2 frames on ({d:.1} settled), within the bound after {d} frames (limit {d}); largest block step {d:.2} levels (a cut: {d:.2})\n", .{ @tagName(kind), f.first_on, f.gain[f.first_on + 2], g_settled, n_fade, limit, f.max_step, cut_step });
             if (f.first_on + 2 >= fade_n or f.gain[f.first_on + 2] < 0.15 * g_settled) self.fail("switching the light on ({s}) adds only {d:.1} of the {d:.1} levels of bounce 2 frames after it shows", .{ @tagName(kind), f.gain[@min(f.first_on + 2, fade_n - 1)], g_settled });
             var i = f.first_on;
             while (i + 1 < fade_n and i < f.first_on + ssil_fade_frames) : (i += 1) {
@@ -505,7 +508,7 @@ pub const Check = struct {
             if (f.max_step > cut_step) self.fail("switching the light on ({s}) changes a 16 x 16 block by {d:.2} levels between two frames, a camera cut by {d:.2}", .{ @tagName(kind), f.max_step, cut_step });
         }
         const half = st[@backingInt(FadeStart.half_size)];
-        std.debug.print("hero3d: ssil check: fade in (half size switched on in a settled view): largest block step {d:.2} levels (a cut: {d:.2}), bounce {d:.1} levels 12 frames on\n", .{ half.max_step, cut_step, half.gain[14] });
+        std.debug.print("checks3d: ssil check: fade in (half size switched on in a settled view): largest block step {d:.2} levels (a cut: {d:.2}), bounce {d:.1} levels 12 frames on\n", .{ half.max_step, cut_step, half.gain[14] });
         if (half.max_step > 1.25 * cut_step) self.fail("a resize changes a 16 x 16 block by {d:.2} levels between two frames, a camera cut by {d:.2}", .{ half.max_step, cut_step });
         if (half.gain[14] < 0.6 * g_settled) self.fail("12 frames after a resize the bounce is {d:.1} levels, wanted {d:.1}", .{ half.gain[14], 0.6 * g_settled });
     }
@@ -534,19 +537,19 @@ pub const Check = struct {
     fn mode(self: *Check, name: []const u8, available: bool, on: ?gfx.Rgba, off: ?gfx.Rgba, comptime s_on: Shot, comptime s_off: Shot, settled: f32) void {
         _ = s_off;
         if (!available) {
-            std.debug.print("hero3d: ssil check: {s}: not available on this device, skipped\n", .{name});
+            std.debug.print("checks3d: ssil check: {s}: not available on this device, skipped\n", .{name});
             return;
         }
         const a = on orelse return;
         const b = off orelse return;
         const px = pixelOf(self.vps[@backingInt(s_on)], near_at, a.w, a.h);
         const g = tint(rgbAround(a, px, 6)) - tint(rgbAround(b, px, 6));
-        std.debug.print("hero3d: ssil check: {s}: the floor near the wall is {d:.1} levels redder with the light on ({d:.1} in the plain picture)\n", .{ name, g, settled });
+        std.debug.print("checks3d: ssil check: {s}: the floor near the wall is {d:.1} levels redder with the light on ({d:.1} in the plain picture)\n", .{ name, g, settled });
         if (g < 0.5 * settled) self.fail("with {s} the bounce is {d:.1} levels, wanted at least {d:.1}", .{ name, g, 0.5 * settled });
     }
 
     fn unreadable(self: *Check) u8 {
-        self.fail("cannot read the shots in zig-out (a screenshot needs Metal, or a GL build, and --ssil-ref has to run first)", .{});
+        self.fail("cannot read the shots in zig-out (a screenshot needs Metal, or a GL build, and --run=ref has to run first)", .{});
         return 1;
     }
 };
@@ -622,25 +625,25 @@ fn floorRoi(img: gfx.Rgba) Roi {
     return .{ .x0 = img.w / 8, .x1 = img.w * 7 / 8, .y0 = img.h * 6 / 10, .y1 = img.h - 40 };
 }
 
-fn setHalf(sim: *game.Sim, on: bool) void {
-    const ent = game.byName(&sim.world, "environment") orelse return;
-    if (sim.world.get(render3d.Environment, ent)) |env| env.ssil_half_resolution = on;
+fn setHalf(world: *ecs.World, on: bool) void {
+    const ent = common.byName(world, "environment") orelse return;
+    if (world.get(render3d.Environment, ent)) |env| env.ssil_half_resolution = on;
 }
 
-fn setRadius(sim: *game.Sim, metres: f32) void {
-    const ent = game.byName(&sim.world, "environment") orelse return;
-    if (sim.world.get(render3d.Environment, ent)) |env| env.ssil_radius = metres;
+fn setRadius(world: *ecs.World, metres: f32) void {
+    const ent = common.byName(world, "environment") orelse return;
+    if (world.get(render3d.Environment, ent)) |env| env.ssil_radius = metres;
 }
 
-fn setSsil(sim: *game.Sim, on: bool) void {
-    _ = sim;
+fn setSsil(world: *ecs.World, on: bool) void {
+    _ = world;
     if (gfx.stageEnabled(.ssil) != on) gfx.setStage(.ssil, on) catch {};
 }
 
 /// A sky of one colour (given in linear light, stored as sRGB), or the scene's own.
-fn setSky(sim: *game.Sim, colour: ?[3]f32) void {
-    const ent = game.byName(&sim.world, "environment") orelse return;
-    const env = sim.world.get(render3d.Environment, ent) orelse return;
+fn setSky(world: *ecs.World, colour: ?[3]f32) void {
+    const ent = common.byName(world, "environment") orelse return;
+    const env = world.get(render3d.Environment, ent) orelse return;
     if (colour) |c| {
         const col = e.math.Color.fromLinear(c[0], c[1], c[2]);
         env.zenith = col;
@@ -657,9 +660,9 @@ fn setPass(name: []const u8, on: bool) void {
     _ = gfx.setPassEnabled(name, on);
 }
 
-fn place(sim: *game.Sim, name: []const u8, at: Vec3) void {
-    const ent = game.byName(&sim.world, name) orelse return;
-    sim.world.get(tr.Transform3D, ent).?.pos = at;
+fn place(world: *ecs.World, name: []const u8, at: Vec3) void {
+    const ent = common.byName(world, name) orelse return;
+    world.get(tr.Transform3D, ent).?.pos = at;
 }
 
 fn pixelOf(vp: m3.Mat4, at: Vec3, w: usize, h: usize) [2]i32 {

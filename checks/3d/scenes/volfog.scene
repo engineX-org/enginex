@@ -10,20 +10,12 @@
             },
         },
         .{
-            .id = 2,
-            .name = "hero",
-            .prefab = "prefabs/hero.scene",
-            .components = .{
-                .Transform3D = .{ .pos = .{ 200, 0, 200 } },
-            },
-        },
-        .{
             .id = 3,
             .name = "orbit camera",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 2, 10 } },
-                .Camera3D = .{ .fov_deg = 60, .far = 160, .priority = 1 },
-                .ThirdPersonOrbit = .{ .target = 9, .pivot_offset = .{ 0, 0, 0 }, .distance = 10, .collision_radius = 0.2 },
+                .Camera3D = .{ .far = 160, .priority = 1 },
+                .ThirdPersonOrbit = .{ .target = 9, .pivot_offset = .{ 0, 0, 0 }, .pitch_deg = 0, .distance = 10, .collision_radius = 0.2 },
             },
         },
         .{
@@ -31,7 +23,7 @@
             .name = "first person camera",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 2, 10 } },
-                .Camera3D = .{ .fov_deg = 60, .far = 160, .priority = 2, .enabled = false },
+                .Camera3D = .{ .far = 160, .priority = 2, .enabled = false },
                 .FirstPerson = .{ .target = 9, .eye_offset = .{ 0, 0, 10 } },
             },
         },
@@ -40,27 +32,14 @@
             .name = "sun",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot_deg = .{ -6.902, 180, -180 } },
-                .DirectionalLight3D = .{ .color = "ffffff", .intensity = 1, .shadow_distance = 60 },
+                .DirectionalLight3D = .{ .intensity = 1 },
             },
         },
         .{
             .id = 6,
             .name = "environment",
             .components = .{
-                .Environment = .{
-                    .zenith = "000000",
-                    .horizon = "000000",
-                    .ground = "000000",
-                    .sun_size_deg = 0,
-                    .ambient = .off,
-                    .reflections = false,
-                    .fog = false,
-                    .fog_color = .{ 0.7977377, 0.83600694, 0.9063317 },
-                    .fog_density = 0.03,
-                    .volumetric_fog_density = 0.03,
-                    .volumetric_fog_anisotropy = 0.5,
-                    .volumetric_fog_length = 40,
-                },
+                .Environment = .{ .zenith = "000000", .horizon = "000000", .ground = "000000", .sun_size_deg = 0, .ambient = .off, .reflections = false, .fog_color = .{ 0.7977377, 0.83600694, 0.9063317 }, .fog_density = 0.03, .volumetric_fog_density = 0.03, .volumetric_fog_anisotropy = 0.5, .volumetric_fog_length = 40 },
             },
         },
         .{
@@ -76,7 +55,7 @@
             .name = "lamp",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 2, 0 } },
-                .PointLight3D = .{ .color = "ffffff", .intensity = 30, .range = 7, .enabled = false, .cast_shadows = false },
+                .PointLight3D = .{ .intensity = 30, .range = 7, .enabled = false, .cast_shadows = false },
             },
         },
         .{

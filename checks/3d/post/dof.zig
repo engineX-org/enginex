@@ -1,5 +1,5 @@
-//! Rendered check of depth of field (`--dof-check`, and `--dof-ref` for its reference shot; both need a window and a GPU).
-//! `checks/dof.scene` is a black world seen from 7 m with emissive slabs at known distances, each as many pixels wide as a
+//! Rendered check of depth of field (`checks3d --check=dof`, and `--run=ref` for its reference shot; both need a window and a GPU).
+//! `scenes/dof.scene` is a black world seen from 7 m with emissive slabs at known distances, each as many pixels wide as a
 //! number below says (a 1600 x 900 shot, 55 degrees): a slab of 1.0 at 20 m, at 6 m and at 12.5 m (beyond, inside and
 //! half way through the far transition of 10 m + 5 m); a slab of 1.0 at 1 m over one of 0.1 at 6 m (the near blur, 2 m
 //! - 1 m); a dark slab (0.1) at 6 m in front of a bright wall (1.0) at 25 m and a bright one in front of a dark wall
@@ -7,7 +7,7 @@
 //! with an exposure of 1 and no vignette, so that a level maps back to a linear value.
 //!
 //! - Off: with the camera's blur off, or the stage off in the graph, the shot equals the one the default graph (no stage)
-//!   takes in the `--dof-ref` run, to the byte.
+//!   takes in the `--run=ref` run, to the byte.
 //! - Far: the slab beyond the far distance is blurred (its edge spreads over many pixels), the one inside the focus range is
 //!   as sharp as without the stage, the one in the transition is in between.
 //! - Near: the near slab is blurred and its silhouette is smooth, with no ring and no hard step where it meets the sharp wall.
@@ -24,15 +24,14 @@
 //!   bound of each other.
 const std = @import("std");
 const e = @import("enginex");
-const game = @import("game.zig");
+const common = @import("../common.zig");
 
+const ecs = e.ecs;
 const gfx = e.gfx;
 const render3d = e.render3d;
 const tr = e.transform;
 const m3 = e.math3d;
 const Vec3 = m3.Vec3;
-
-pub const scene_text: [:0]const u8 = @embedFile("checks/dof.scene");
 
 const dir = "zig-out/";
 const ref_png = dir ++ "dof_ref.png";
@@ -185,7 +184,11 @@ pub const Check = struct {
     /// The extra shots after the series: TAA with the stage, a render scale, FSR2.
     extra: [4]bool = @splat(false),
 
-    pub fn step(self: *Check, sim: *game.Sim, frames: u32, tick_count: u32) ?u8 {
+    pub fn start(self: *Check, run: []const u8, _: ?[]const u8) void {
+        self.ref = std.mem.eql(u8, run, "ref");
+    }
+
+    pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         const k = frames - self.t0;
@@ -200,43 +203,43 @@ pub const Check = struct {
         }
         if (k == 0) {
             grade();
-            setDof(sim, null);
+            setDof(world, null);
         }
         // The static states.
         if (k >= t_shots and k < t_shots + gap * n_shots) {
             const i = (k - t_shots) / gap;
             const ph = (k - t_shots) % gap;
             if (ph == 0) {
-                setDof(sim, shots[i].dof);
+                setDof(world, shots[i].dof);
                 _ = gfx.setPassEnabled("dof", shots[i].stage);
             }
             if (ph == 6) gfx.requestScreenshot(shotPng(i));
         }
         // The series.
         inline for (0..n_series) |s| {
-            if (k >= t_ser[s] and k < t_ser[s] + series_len) self.seriesFrame(sim, s, k - t_ser[s]);
+            if (k >= t_ser[s] and k < t_ser[s] + series_len) self.seriesFrame(world, s, k - t_ser[s]);
         }
         if (k == t_ser[0] - 2) {
-            setDof(sim, defaults);
+            setDof(world, defaults);
             _ = gfx.setPassEnabled("dof", true);
         }
-        if (k == t_ser[1] - 2) setDof(sim, null);
-        if (k == t_ser[2] - 2) setDof(sim, defaults);
+        if (k == t_ser[1] - 2) setDof(world, null);
+        if (k == t_ser[2] - 2) setDof(world, defaults);
         if (k == t_taa_order - 2) {
             gfx.addToGraph(.taa) catch |err| self.fail("addToGraph(.taa) on a graph with the dof stage: {s}", .{@errorName(err)});
             gfx.setAntialiasing(.taa) catch |err| self.fail("setAntialiasing(.taa): {s}", .{@errorName(err)});
-            setDof(sim, defaults);
-            place(sim, "focus", Vec3.v(0, 0.8, 0));
+            setDof(world, defaults);
+            place(world, "focus", Vec3.v(0, 0.8, 0));
         }
         if (k == t_taa_order) {
-            if (orderProblem("taa")) |why| self.fail("{s}", .{why}) else std.debug.print("hero3d: dof check: order: after addToGraph(.taa) the temporal pass comes before the dof stage, which reads what it wrote\n", .{});
+            if (orderProblem("taa")) |why| self.fail("{s}", .{why}) else std.debug.print("checks3d: dof check: order: after addToGraph(.taa) the temporal pass comes before the dof stage, which reads what it wrote\n", .{});
         }
-        if (k == t_ser[3] - 2) setDof(sim, defaults);
-        if (k == t_ser[4] - 2) setDof(sim, null);
+        if (k == t_ser[3] - 2) setDof(world, defaults);
+        if (k == t_ser[4] - 2) setDof(world, null);
         // TAA, then a render scale, then FSR2: the blur holds.
         if (k == t_scale) {
-            setDof(sim, defaults);
-            place(sim, "focus", Vec3.v(0, 0.8, 0));
+            setDof(world, defaults);
+            place(world, "focus", Vec3.v(0, 0.8, 0));
             gfx.addToGraph(.render_scale) catch |err| self.fail("addToGraph(.render_scale): {s}", .{@errorName(err)});
             gfx.setUpscaler(.{ .render_scale = 0.5 }) catch |err| self.fail("setUpscaler(render_scale 0.5): {s}", .{@errorName(err)});
         }
@@ -246,7 +249,7 @@ pub const Check = struct {
             gfx.setUpscaler(.{ .fsr2 = .balanced }) catch |err| self.fail("setUpscaler(fsr2): {s}", .{@errorName(err)});
         }
         if (k == t_fsr2 + 40) {
-            if (orderProblem("fsr2")) |why| self.fail("{s}", .{why}) else std.debug.print("hero3d: dof check: order: after addToGraph(.fsr2) FSR2 comes before the dof stage, which reads what it wrote\n", .{});
+            if (orderProblem("fsr2")) |why| self.fail("{s}", .{why}) else std.debug.print("checks3d: dof check: order: after addToGraph(.fsr2) FSR2 comes before the dof stage, which reads what it wrote\n", .{});
         }
         if (k == t_fsr2 + 42) gfx.requestScreenshot(shotPng(n_shots + 1));
         if (k == t_end) return self.evaluate();
@@ -254,27 +257,27 @@ pub const Check = struct {
     }
 
     /// One frame of a series: set the state of frame `i`, ask for the shot of the state two frames ago.
-    fn seriesFrame(self: *Check, sim: *game.Sim, s: usize, i: usize) void {
+    fn seriesFrame(self: *Check, world: *ecs.World, s: usize, i: usize) void {
         _ = self;
         if (i < series_n) {
             const f: f32 = @floatFromInt(i + 1);
             if (s == @backingInt(Series.firefly)) {
-                place(sim, "firefly", fire_at.add(Vec3.v(px_world20 * fire_px * @as(f32, @floatFromInt(i)), 0, 0)));
+                place(world, "firefly", fire_at.add(Vec3.v(px_world20 * fire_px * @as(f32, @floatFromInt(i)), 0, 0)));
             } else {
-                place(sim, "focus", Vec3.v(cam_dx * f, 0.8, 0));
-                if (s != @backingInt(Series.plain_off) and s != @backingInt(Series.taa_off)) setFar(sim, far_start - far_step * f);
+                place(world, "focus", Vec3.v(cam_dx * f, 0.8, 0));
+                if (s != @backingInt(Series.plain_off) and s != @backingInt(Series.taa_off)) setFar(world, far_start - far_step * f);
             }
         }
         if (i >= 2 and i - 2 < series_n) gfx.requestScreenshot(seriesPng(s, i - 2));
         if (i == series_len - 1) {
-            place(sim, "focus", Vec3.v(0, 0.8, 0));
-            place(sim, "firefly", fire_at);
-            setFar(sim, 10);
+            place(world, "focus", Vec3.v(0, 0.8, 0));
+            place(world, "firefly", fire_at);
+            setFar(world, 10);
         }
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
+        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -292,13 +295,13 @@ pub const Check = struct {
         // Off.
         const d_cam = differing(ref, imgs[i_cam_off]);
         const d_stage = differing(ref, imgs[i_stage_off]);
-        std.debug.print("hero3d: dof check: off: {d} bytes differ from the default graph with the camera's blur off, {d} with the stage off\n", .{ d_cam, d_stage });
+        std.debug.print("checks3d: dof check: off: {d} bytes differ from the default graph with the camera's blur off, {d} with the stage off\n", .{ d_cam, d_stage });
         if (d_cam != 0) self.fail("with the camera's blur off the picture differs from the graph without the stage ({d} bytes)", .{d_cam});
         if (d_stage != 0) self.fail("with the stage off the picture differs from the graph without the stage ({d} bytes)", .{d_stage});
 
         // The reference picture has the sharp edges of every slab.
         const sharp = measure(ref);
-        std.debug.print("hero3d: dof check: without blur: edge widths (10 to 90 percent, px): far {d:.2}, focus {d:.2}, mid {d:.2}, near {d:.2}\n", .{ sharp.far.w, sharp.focus.w, sharp.mid.w, sharp.near.w });
+        std.debug.print("checks3d: dof check: without blur: edge widths (10 to 90 percent, px): far {d:.2}, focus {d:.2}, mid {d:.2}, near {d:.2}\n", .{ sharp.far.w, sharp.focus.w, sharp.mid.w, sharp.near.w });
 
         // The four qualities, hexagon, and the other shapes.
         const names = [_][]const u8{ "low", "very low", "medium", "high", "box", "circle", "box medium", "circle high" };
@@ -307,7 +310,7 @@ pub const Check = struct {
         for (idx, 0..) |si, j| {
             res[j] = measure(imgs[si]);
             const r = res[j];
-            std.debug.print("hero3d: dof check: {s}: far {d:.2} focus {d:.2} mid {d:.2} near {d:.2} (px, 10 to 90 percent); near profile {d:.3} to {d:.3}, largest step {d:.3}; sharp slab over a blurred wall: edge {d:.2}, wall {d:.3} to {d:.3} (1.0), slab {d:.3} to {d:.3} (0.1); blurred wall of 0.1: edge {d:.2}, wall {d:.4} to {d:.4} (0.1), slab {d:.3} to {d:.3} (1.0)\n", .{ names[j], r.far.w, r.focus.w, r.mid.w, r.near.w, r.near.lo, r.near.hi, r.near.step, r.a.edge.w, r.a.wall_lo, r.a.wall_hi, r.a.slab_lo, r.a.slab_hi, r.b.edge.w, r.b.wall_lo, r.b.wall_hi, r.b.slab_lo, r.b.slab_hi });
+            std.debug.print("checks3d: dof check: {s}: far {d:.2} focus {d:.2} mid {d:.2} near {d:.2} (px, 10 to 90 percent); near profile {d:.3} to {d:.3}, largest step {d:.3}; sharp slab over a blurred wall: edge {d:.2}, wall {d:.3} to {d:.3} (1.0), slab {d:.3} to {d:.3} (0.1); blurred wall of 0.1: edge {d:.2}, wall {d:.4} to {d:.4} (0.1), slab {d:.3} to {d:.3} (1.0)\n", .{ names[j], r.far.w, r.focus.w, r.mid.w, r.near.w, r.near.lo, r.near.hi, r.near.step, r.a.edge.w, r.a.wall_lo, r.a.wall_hi, r.a.slab_lo, r.a.slab_hi, r.b.edge.w, r.b.wall_lo, r.b.wall_hi, r.b.slab_lo, r.b.slab_hi });
         }
         for (idx, 0..) |_, j| {
             const r = res[j];
@@ -336,16 +339,16 @@ pub const Check = struct {
             wmin = @min(wmin, r.far.w);
             wmax = @max(wmax, r.far.w);
         }
-        std.debug.print("hero3d: dof check: far slab edge over every shape and quality: {d:.2} to {d:.2} px\n", .{ wmin, wmax });
+        std.debug.print("checks3d: dof check: far slab edge over every shape and quality: {d:.2} to {d:.2} px\n", .{ wmin, wmax });
         if (wmax > 1.35 * wmin) self.fail("the far slab's edge is {d:.2} to {d:.2} px wide over the shapes and qualities, wanted within x1.35", .{ wmin, wmax });
 
         // TAA, render scale, FSR2: the blur holds.
         const sc = measure(imgs[n_shots]);
-        std.debug.print("hero3d: dof check: render scale 0.5 (with TAA): far {d:.2} focus {d:.2} px\n", .{ sc.far.w, sc.focus.w });
+        std.debug.print("checks3d: dof check: render scale 0.5 (with TAA): far {d:.2} focus {d:.2} px\n", .{ sc.far.w, sc.focus.w });
         if (sc.far.w < 6) self.fail("with a render scale of 0.5 the slab at 20 m has an edge {d:.2} px wide, wanted at least 6", .{sc.far.w});
         {
             const fs = measure(imgs[n_shots + 1]);
-            std.debug.print("hero3d: dof check: FSR2 (balanced): far {d:.2} focus {d:.2} px\n", .{ fs.far.w, fs.focus.w });
+            std.debug.print("checks3d: dof check: FSR2 (balanced): far {d:.2} focus {d:.2} px\n", .{ fs.far.w, fs.focus.w });
             if (fs.far.w < 6) self.fail("with FSR2 the slab at 20 m has an edge {d:.2} px wide, wanted at least 6", .{fs.far.w});
         }
 
@@ -353,7 +356,7 @@ pub const Check = struct {
         var st: [n_series]SeriesStats = undefined;
         for (0..n_series) |s| st[s] = self.seriesStats(s) orelse return self.unreadable();
         const labels = [_][]const u8{ "no TAA, blur on", "no TAA, blur off", "firefly", "TAA, blur on", "TAA, blur off" };
-        for ([_]usize{ 0, 1, 3, 4 }) |s| std.debug.print("hero3d: dof check: series, {s}: largest 16 x 16 block step {d:.4}, second difference {d:.4} (linear)\n", .{ labels[s], st[s].step, st[s].second });
+        for ([_]usize{ 0, 1, 3, 4 }) |s| std.debug.print("checks3d: dof check: series, {s}: largest 16 x 16 block step {d:.4}, second difference {d:.4} (linear)\n", .{ labels[s], st[s].step, st[s].second });
         for ([_][2]usize{ .{ 0, 1 }, .{ 3, 4 } }) |p| {
             // The blur may add to what the motion does by itself, but not by much.
             if (st[p[0]].step > 1.25 * st[p[1]].step + 0.01) self.fail("{s}: a 16 x 16 block steps by {d:.4}, against {d:.4} without the blur (wanted at most x1.25 + 0.01)", .{ labels[p[0]], st[p[0]].step, st[p[1]].step });
@@ -362,15 +365,15 @@ pub const Check = struct {
         // What the blur adds to the same motion: the second difference of the difference of the two series.
         for ([_][2]usize{ .{ 0, 1 }, .{ 3, 4 } }) |p| {
             const added = diffSecond(p[0], p[1]) orelse return self.unreadable();
-            std.debug.print("hero3d: dof check: series, {s}: second difference of what the blur adds to the motion {d:.4}\n", .{ labels[p[0]], added });
+            std.debug.print("checks3d: dof check: series, {s}: second difference of what the blur adds to the motion {d:.4}\n", .{ labels[p[0]], added });
             if (added > max_added) self.fail("{s}: what the blur adds to the motion changes by {d:.4} between frames in a 16 x 16 block, wanted at most {d:.2}", .{ labels[p[0]], added, max_added });
         }
         const fire = st[@backingInt(Series.firefly)];
-        std.debug.print("hero3d: dof check: firefly (3 px, 20.0, 20 m, 0.37 px a frame): blurred peak {d:.4} to {d:.4} (x{d:.3}), energy {d:.3} to {d:.3} (x{d:.3})\n", .{ fire.peak_min, fire.peak_max, fire.peak_max / @max(fire.peak_min, 1e-9), fire.energy_min, fire.energy_max, fire.energy_max / @max(fire.energy_min, 1e-9) });
+        std.debug.print("checks3d: dof check: firefly (3 px, 20.0, 20 m, 0.37 px a frame): blurred peak {d:.4} to {d:.4} (x{d:.3}), energy {d:.3} to {d:.3} (x{d:.3})\n", .{ fire.peak_min, fire.peak_max, fire.peak_max / @max(fire.peak_min, 1e-9), fire.energy_min, fire.energy_max, fire.energy_max / @max(fire.energy_min, 1e-9) });
         if (fire.peak_max / @max(fire.peak_min, 1e-9) > 1.25) self.fail("the blurred peak of the firefly varies by x{d:.2} between frames, wanted at most x1.25", .{fire.peak_max / @max(fire.peak_min, 1e-9)});
         if (fire.energy_max / @max(fire.energy_min, 1e-9) > 1.25) self.fail("the blurred energy of the firefly varies by x{d:.2} between frames, wanted at most x1.25", .{fire.energy_max / @max(fire.energy_min, 1e-9)});
 
-        if (!self.failed) std.debug.print("hero3d: dof check ok\n", .{});
+        if (!self.failed) std.debug.print("checks3d: dof check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 
@@ -429,19 +432,19 @@ fn setParam(material: []const u8, field: []const u8, v: f32) void {
     _ = e.rendergraph.host.setMaterialParam(h, material, field, &.{v});
 }
 
-fn setDof(sim: *game.Sim, d: ?Dof) void {
-    const ent = game.byName(&sim.world, "orbit camera") orelse return;
-    if (sim.world.get(e.camera3d.Camera3D, ent)) |cam| cam.dof = d orelse .{};
+fn setDof(world: *ecs.World, d: ?Dof) void {
+    const ent = common.byName(world, "orbit camera") orelse return;
+    if (world.get(e.camera3d.Camera3D, ent)) |cam| cam.dof = d orelse .{};
 }
 
-fn setFar(sim: *game.Sim, far: f32) void {
-    const ent = game.byName(&sim.world, "orbit camera") orelse return;
-    if (sim.world.get(e.camera3d.Camera3D, ent)) |cam| cam.dof.far_distance = far;
+fn setFar(world: *ecs.World, far: f32) void {
+    const ent = common.byName(world, "orbit camera") orelse return;
+    if (world.get(e.camera3d.Camera3D, ent)) |cam| cam.dof.far_distance = far;
 }
 
-fn place(sim: *game.Sim, name: []const u8, p: Vec3) void {
-    const ent = game.byName(&sim.world, name) orelse return;
-    const t = sim.world.get(tr.Transform3D, ent).?;
+fn place(world: *ecs.World, name: []const u8, p: Vec3) void {
+    const ent = common.byName(world, name) orelse return;
+    const t = world.get(tr.Transform3D, ent).?;
     if (std.mem.eql(u8, name, "focus")) {
         t.pos = p;
     } else if (std.mem.eql(u8, name, "firefly")) {

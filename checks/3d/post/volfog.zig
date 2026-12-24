@@ -1,11 +1,11 @@
-//! Rendered check of volumetric fog (`--volfog-check`, and `--volfog-ref` for its reference shots; both
-//! need a window and a GPU). `checks/volfog.scene` is a black room: a wall that covers the left half of the
+//! Rendered check of volumetric fog (`checks3d --check=volfog`, and `--run=ref` for its reference shots; both
+//! need a window and a GPU). `scenes/volfog.scene` is a black room: a wall that covers the left half of the
 //! view, a sun behind it shining at the camera, a sky of pure black, a fog volume and a lamp that start
 //! switched off, and an `Environment` with volumetric fog. The fog is the only thing that makes light in
 //! the picture, so a pixel is a measure of the fog along its ray.
 //!
 //! - Off: with the stage off, the shot equals the one the default graph (no stage)
-//!   takes in the `--volfog-ref` run, to the byte.
+//!   takes in the `--run=ref` run, to the byte.
 //! - Light shafts: the sun is behind the wall. The air in front of the wall is in its shadow and the air
 //!   beside it is lit, so the left of the picture is much darker than the right; with the wall taken away
 //!   the two halves match.
@@ -18,15 +18,14 @@
 //!   the camera cut or the game reset the history.
 const std = @import("std");
 const e = @import("enginex");
-const game = @import("game.zig");
+const common = @import("../common.zig");
 
+const ecs = e.ecs;
 const gfx = e.gfx;
 const render3d = e.render3d;
 const tr = e.transform;
 const m3 = e.math3d;
 const Vec3 = m3.Vec3;
-
-pub const scene_text: [:0]const u8 = @embedFile("checks/volfog.scene");
 
 const dir = "zig-out/";
 const ref_png = dir ++ "volfog_ref.png";
@@ -75,15 +74,19 @@ pub const Check = struct {
     sun_rot: ?m3.Quat = null,
 
     /// Call once per rendered frame after the frame is built. Returns the exit code when done.
-    pub fn step(self: *Check, sim: *game.Sim, frames: u32, tick_count: u32) ?u8 {
+    pub fn start(self: *Check, run: []const u8, _: ?[]const u8) void {
+        self.ref = std.mem.eql(u8, run, "ref");
+    }
+
+    pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         const k = frames - self.t0;
         if (self.ref) {
             switch (k) {
-                0 => setEnv(sim, false, true, thick),
+                0 => setEnv(world, false, true, thick),
                 8 => gfx.requestScreenshot(ref_png),
-                9 => setEnv(sim, true, true, thick),
+                9 => setEnv(world, true, true, thick),
                 17 => gfx.requestScreenshot(ref_env_png),
                 24 => return 0,
                 else => {},
@@ -93,65 +96,65 @@ pub const Check = struct {
         // The plan of the check, in frames. A change made in a frame shows from the next. A frame of the
         // history stays 0.9 of the way into the next, so a change needs about 100 frames to be gone.
         switch (k) {
-            0 => setEnv(sim, false, true, thick),
+            0 => setEnv(world, false, true, thick),
             8 => gfx.requestScreenshot(off_png),
             9 => {
-                setEnv(sim, true, true, thick);
+                setEnv(world, true, true, thick);
                 setPass("volumetric_fog", false);
             },
             17 => gfx.requestScreenshot(stage_off_png),
             18 => {
                 setPass("volumetric_fog", true);
-                setEnv(sim, true, false, thick);
+                setEnv(world, true, false, thick);
             },
             t_shafts => gfx.requestScreenshot(on_png),
-            t_shafts + 1 => place(sim, "wall", Vec3.v(-20, -200, -4)),
+            t_shafts + 1 => place(world, "wall", Vec3.v(-20, -200, -4)),
             t_shafts + 100 => gfx.requestScreenshot(nowall_png),
-            t_shafts + 101 => place(sim, "wall", Vec3.v(-20, -5, -4)),
-            t_shafts + 110 => self.turnSun(sim, true),
+            t_shafts + 101 => place(world, "wall", Vec3.v(-20, -5, -4)),
+            t_shafts + 110 => self.turnSun(world, true),
             // Noise of a still camera, with the history and without it.
             t_noise...t_noise + frames_n - 1 => gfx.requestScreenshot(framePng(.on, k - t_noise)),
-            t_noise + frames_n => setTemporal(sim, false),
+            t_noise + frames_n => setTemporal(world, false),
             t_noise + 40...t_noise + 40 + frames_n - 1 => gfx.requestScreenshot(framePng(.off, k - t_noise - 40)),
-            t_noise + 40 + frames_n => setTemporal(sim, true),
+            t_noise + 40 + frames_n => setTemporal(world, true),
             t_pan...t_pan + frames_n - 1 => {
                 gfx.requestScreenshot(framePng(.pan, k - t_pan));
-                moveFocus(sim, pan_step * @as(f32, @floatFromInt(k - t_pan + 1)));
+                moveFocus(world, pan_step * @as(f32, @floatFromInt(k - t_pan + 1)));
             },
             t_pan + frames_n => {
-                moveFocus(sim, 0);
-                self.turnSun(sim, false);
+                moveFocus(world, 0);
+                self.turnSun(world, false);
             },
             // A lamp in a fog volume, with nothing else in the air.
             t_lamp => {
-                setEnv(sim, true, false, thin);
-                sun(sim, false);
-                enable(sim, "fog volume", true);
-                enable(sim, "lamp", true);
+                setEnv(world, true, false, thin);
+                sun(world, false);
+                enable(world, "fog volume", true);
+                enable(world, "lamp", true);
             },
             t_lamp + 60 => gfx.requestScreenshot(lamp_on_png),
-            t_lamp + 61 => enable(sim, "lamp", false),
+            t_lamp + 61 => enable(world, "lamp", false),
             t_lamp + 160 => gfx.requestScreenshot(lamp_off_png),
             // The history: the fog is thick, then thin; the next frame still shows it unless cut.
             t_lamp + 161 => {
-                enable(sim, "fog volume", false);
-                sun(sim, true);
-                setEnv(sim, true, false, thick);
+                enable(world, "fog volume", false);
+                sun(world, true);
+                setEnv(world, true, false, thick);
             },
             t_hist => gfx.requestScreenshot(before_png),
-            t_hist + 1 => setEnv(sim, true, false, thin),
+            t_hist + 1 => setEnv(world, true, false, thin),
             t_hist + 2 => gfx.requestScreenshot(nocut_png),
-            t_hist + 3 => setEnv(sim, true, false, thick),
+            t_hist + 3 => setEnv(world, true, false, thick),
             t_hist + 100 => {
-                setEnv(sim, true, false, thin);
-                sim.setFirstPerson(true);
+                setEnv(world, true, false, thin);
+                common.setFirstPerson(world, true);
             },
             t_hist + 101 => gfx.requestScreenshot(cut_png),
             t_hist + 102 => {
-                sim.setFirstPerson(false);
-                setEnv(sim, true, false, thick);
+                common.setFirstPerson(world, false);
+                setEnv(world, true, false, thick);
             },
-            t_hist + 200 => setEnv(sim, true, false, thin),
+            t_hist + 200 => setEnv(world, true, false, thin),
             t_hist + 201 => render3d.render.resetHistory(),
             t_hist + 202 => gfx.requestScreenshot(reset_png),
             t_hist + 210 => return self.evaluate(),
@@ -160,16 +163,16 @@ pub const Check = struct {
         return null;
     }
 
-    fn turnSun(self: *Check, sim: *game.Sim, turned: bool) void {
-        const ent = game.byName(&sim.world, "sun") orelse return;
-        const t = sim.world.get(tr.Transform3D, ent) orelse return;
+    fn turnSun(self: *Check, world: *ecs.World, turned: bool) void {
+        const ent = common.byName(world, "sun") orelse return;
+        const t = world.get(tr.Transform3D, ent) orelse return;
         if (self.sun_rot == null) self.sun_rot = t.rot;
         const rot = self.sun_rot.?;
         t.rot = if (turned) m3.Quat.axisAngle(Vec3.up, noise_yaw).mul(rot) else rot;
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
+        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -209,7 +212,7 @@ pub const Check = struct {
         const same_off = std.mem.eql(u8, off.px, ref.px);
         const same_stage = std.mem.eql(u8, stage_off.px, ref.px);
         const same_env = std.mem.eql(u8, ref_env.px, ref.px);
-        std.debug.print("hero3d: volfog check: off equals the graph without the stage: environment off {}, stage off {}, graph without the stage ignores the environment {}\n", .{ same_off, same_stage, same_env });
+        std.debug.print("checks3d: volfog check: off equals the graph without the stage: environment off {}, stage off {}, graph without the stage ignores the environment {}\n", .{ same_off, same_stage, same_env });
         if (!same_off) self.fail("with volumetric_fog off the picture differs from the graph without the stage ({d} levels)", .{meanAbs(off, ref)});
         if (!same_stage) self.fail("with the stage off the picture differs from the graph without the stage ({d} levels)", .{meanAbs(stage_off, ref)});
         if (!same_env) self.fail("the graph without the stage draws differently when the environment asks for volumetric fog", .{});
@@ -221,7 +224,7 @@ pub const Check = struct {
         const r_on = luma(on, right);
         const l_free = luma(nowall, left);
         const r_free = luma(nowall, right);
-        std.debug.print("hero3d: volfog check: shafts: with the wall the shadowed air is {d:.1} and the lit air {d:.1} (ratio {d:.3}); without it {d:.1} and {d:.1} (ratio {d:.3})\n", .{ l_on, r_on, l_on / @max(r_on, 1e-3), l_free, r_free, l_free / @max(r_free, 1e-3) });
+        std.debug.print("checks3d: volfog check: shafts: with the wall the shadowed air is {d:.1} and the lit air {d:.1} (ratio {d:.3}); without it {d:.1} and {d:.1} (ratio {d:.3})\n", .{ l_on, r_on, l_on / @max(r_on, 1e-3), l_free, r_free, l_free / @max(r_free, 1e-3) });
         if (r_on < 40) self.fail("the lit air shows only {d:.1} levels of fog, wanted at least 40", .{r_on});
         if (l_on > 0.3 * r_on) self.fail("the air in the wall's shadow is {d:.1} levels, more than 0.3 of the lit air's {d:.1}", .{ l_on, r_on });
         if (l_free < 0.7 * r_free or l_free > 1.3 * r_free) self.fail("without the wall the two sides differ: {d:.1} and {d:.1}", .{ l_free, r_free });
@@ -230,7 +233,7 @@ pub const Check = struct {
         const lamp_at = pixelOf(render3d.render.frame.vp_still, Vec3.v(0, 2, 0), on);
         const near_lamp = luma(lamp_on, lamp_at);
         const dark_lamp = luma(lamp_off, lamp_at);
-        std.debug.print("hero3d: volfog check: lamp in a fog volume: air around the lamp {d:.1} with it, {d:.1} without\n", .{ near_lamp, dark_lamp });
+        std.debug.print("checks3d: volfog check: lamp in a fog volume: air around the lamp {d:.1} with it, {d:.1} without\n", .{ near_lamp, dark_lamp });
         if (near_lamp < 40) self.fail("the air around the lamp shows only {d:.1} levels", .{near_lamp});
         if (dark_lamp > 0.25 * near_lamp) self.fail("the fog volume is {d:.1} levels without the lamp, wanted less than 0.25 of {d:.1}", .{ dark_lamp, near_lamp });
 
@@ -238,9 +241,9 @@ pub const Check = struct {
         const still_on = self.seriesStats(.on, roi) orelse return self.unreadable();
         const still_off = self.seriesStats(.off, roi) orelse return self.unreadable();
         const panning = self.seriesStats(.pan, roi) orelse return self.unreadable();
-        std.debug.print("hero3d: volfog check: temporal: still camera, frame to frame change in the fog: {d:.3} levels with reprojection, {d:.3} without; largest 16 x 16 block step {d:.3} with, {d:.3} without; panning with reprojection: change {d:.3}, block step {d:.3}\n", .{ still_on.change, still_off.change, still_on.block, still_off.block, panning.change, panning.block });
-        std.debug.print("hero3d: volfog check: shadowed air: level {d:.4} with reprojection, {d:.4} without; frame to frame change {d:.4} with, {d:.4} without\n", .{ still_on.shade_level, still_off.shade_level, still_on.shade_change, still_off.shade_change });
-        std.debug.print("hero3d: volfog check: temporal: noise of a frame (its distance from its 3 x 3 mean) {d:.3} levels with reprojection, {d:.3} without\n", .{ still_on.noise, still_off.noise });
+        std.debug.print("checks3d: volfog check: temporal: still camera, frame to frame change in the fog: {d:.3} levels with reprojection, {d:.3} without; largest 16 x 16 block step {d:.3} with, {d:.3} without; panning with reprojection: change {d:.3}, block step {d:.3}\n", .{ still_on.change, still_off.change, still_on.block, still_off.block, panning.change, panning.block });
+        std.debug.print("checks3d: volfog check: shadowed air: level {d:.4} with reprojection, {d:.4} without; frame to frame change {d:.4} with, {d:.4} without\n", .{ still_on.shade_level, still_off.shade_level, still_on.shade_change, still_off.shade_change });
+        std.debug.print("checks3d: volfog check: temporal: noise of a frame (its distance from its 3 x 3 mean) {d:.3} levels with reprojection, {d:.3} without\n", .{ still_on.noise, still_off.noise });
         if (still_off.change != 0 or still_off.block != 0) self.fail("without reprojection a still camera's fog changes from frame to frame ({d:.3} levels, block step {d:.3}): the samples move", .{ still_off.change, still_off.block });
         if (still_on.noise > 0.8 * still_off.noise) self.fail("reprojection leaves {d:.3} levels of noise in a frame against {d:.3} without it, wanted under 0.8", .{ still_on.noise, still_off.noise });
         if (still_on.block > 0.5) self.fail("with reprojection a 16 x 16 block of a still camera steps by {d:.3} levels between frames, wanted under 0.5", .{still_on.block});
@@ -253,13 +256,13 @@ pub const Check = struct {
         const kept = luma(nocut, right);
         const after_cut = luma(cut, right);
         const after_reset = luma(reset, right);
-        std.debug.print("hero3d: volfog check: cuts: fog {d:.1}; a frame after it thinned out {d:.1} (kept), after a camera cut {d:.1}, after a reset {d:.1}\n", .{ full, kept, after_cut, after_reset });
+        std.debug.print("checks3d: volfog check: cuts: fog {d:.1}; a frame after it thinned out {d:.1} (kept), after a camera cut {d:.1}, after a reset {d:.1}\n", .{ full, kept, after_cut, after_reset });
         if (full < 40) self.fail("the fog before the change shows only {d:.1} levels", .{full});
         if (kept < 0.8 * full) self.fail("one frame after the fog thinned out only {d:.1} of {d:.1} levels are left: no history", .{ kept, full });
         if (after_cut > 0.25 * full) self.fail("after a camera cut the picture still shows {d:.1} of the old {d:.1} levels: the history was not dropped", .{ after_cut, full });
         if (after_reset > 0.25 * full) self.fail("after a reset the picture still shows {d:.1} of the old {d:.1} levels: the history was not dropped", .{ after_reset, full });
 
-        if (!self.failed) std.debug.print("hero3d: volfog check ok\n", .{});
+        if (!self.failed) std.debug.print("checks3d: volfog check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 
@@ -290,33 +293,33 @@ pub const Check = struct {
     }
 
     fn unreadable(self: *Check) u8 {
-        self.fail("cannot read the shots in zig-out (a screenshot needs Metal, or a GL build, and --volfog-ref has to run first)", .{});
+        self.fail("cannot read the shots in zig-out (a screenshot needs Metal, or a GL build, and --run=ref has to run first)", .{});
         return 1;
     }
 };
 
 const Roi = struct { x0: usize, x1: usize, y0: usize, y1: usize };
 
-fn envOf(sim: *game.Sim) ?*render3d.Environment {
-    const ent = game.byName(&sim.world, "environment") orelse return null;
-    return sim.world.get(render3d.Environment, ent);
+fn envOf(world: *ecs.World) ?*render3d.Environment {
+    const ent = common.byName(world, "environment") orelse return null;
+    return world.get(render3d.Environment, ent);
 }
 
 /// `volumetric` and `analytic` switch the two kinds of fog, `density` is the volumetric one's.
-fn setEnv(sim: *game.Sim, volumetric: bool, analytic: bool, density: f32) void {
-    const env = envOf(sim) orelse return;
+fn setEnv(world: *ecs.World, volumetric: bool, analytic: bool, density: f32) void {
+    const env = envOf(world) orelse return;
     if (gfx.stageEnabled(.volumetric_fog) != volumetric) gfx.setStage(.volumetric_fog, volumetric) catch {};
     env.fog = analytic;
     env.volumetric_fog_density = density;
 }
 
-fn moveFocus(sim: *game.Sim, x: f32) void {
-    const ent = game.byName(&sim.world, "focus") orelse return;
-    sim.world.get(tr.Transform3D, ent).?.pos = Vec3.v(x, 2, 0);
+fn moveFocus(world: *ecs.World, x: f32) void {
+    const ent = common.byName(world, "focus") orelse return;
+    world.get(tr.Transform3D, ent).?.pos = Vec3.v(x, 2, 0);
 }
 
-fn setTemporal(sim: *game.Sim, on: bool) void {
-    const env = envOf(sim) orelse return;
+fn setTemporal(world: *ecs.World, on: bool) void {
+    const env = envOf(world) orelse return;
     env.volumetric_fog_temporal_reprojection = on;
 }
 
@@ -324,20 +327,20 @@ fn setPass(name: []const u8, on: bool) void {
     _ = gfx.setPassEnabled(name, on);
 }
 
-fn place(sim: *game.Sim, name: []const u8, at: Vec3) void {
-    const ent = game.byName(&sim.world, name) orelse return;
-    sim.world.get(tr.Transform3D, ent).?.pos = at;
+fn place(world: *ecs.World, name: []const u8, at: Vec3) void {
+    const ent = common.byName(world, name) orelse return;
+    world.get(tr.Transform3D, ent).?.pos = at;
 }
 
-fn enable(sim: *game.Sim, name: []const u8, on: bool) void {
-    const ent = game.byName(&sim.world, name) orelse return;
-    if (sim.world.get(render3d.PointLight3D, ent)) |l| l.enabled = on;
-    if (sim.world.get(render3d.FogVolume, ent)) |v| v.enabled = on;
+fn enable(world: *ecs.World, name: []const u8, on: bool) void {
+    const ent = common.byName(world, name) orelse return;
+    if (world.get(render3d.PointLight3D, ent)) |l| l.enabled = on;
+    if (world.get(render3d.FogVolume, ent)) |v| v.enabled = on;
 }
 
-fn sun(sim: *game.Sim, on: bool) void {
-    const ent = game.byName(&sim.world, "sun") orelse return;
-    sim.world.get(render3d.DirectionalLight3D, ent).?.enabled = on;
+fn sun(world: *ecs.World, on: bool) void {
+    const ent = common.byName(world, "sun") orelse return;
+    world.get(render3d.DirectionalLight3D, ent).?.enabled = on;
 }
 
 fn pixelOf(vp: m3.Mat4, at: Vec3, img: gfx.Rgba) [2]i32 {
