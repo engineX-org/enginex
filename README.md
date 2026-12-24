@@ -4294,7 +4294,7 @@ A skinned mesh and a blended primitive are never in the field.
 | `sdfgi_energy` | 1 | Scales the light the probes give |
 | `sdfgi_normal_bias` | 2.5 | Cells a lit point moves along its normal before the probes are read. Voxels are up to a cell thicker than the mesh, so less than 2 lets light in from behind a wall |
 | `sdfgi_probe_ray_count` | 16 | Rays per probe and frame of the finest cascade, 1 to 64 (rounded down to a power of two); the next cascade has a quarter as many and the others 4, so 28 rays per probe position at the default. Every probe of every cascade is traced in every frame, so this is the cost, whatever changes. A probe shows the average of its last 24 frames of rays (384 at 16): fewer rays are noisier, they do not make the light follow a change more slowly |
-| `sdfgi_warmup_sweeps` | 48 | Rounds of bounce, trace and integration that a cascade starting from nothing runs in its first frame; each puts a frame of rays into one of the 24 history slots, so under 24 leaves slots equal. 0 spreads the work over later frames, and the light climbs and flickers while it does |
+| `sdfgi_warmup_sweeps` | 48 | Rounds of bounce, trace and integration that a cascade starting from nothing runs in its first frame, after 16 rounds that settle the bounce; each puts a frame of rays into one of the 24 history slots, so under 24 leaves slots equal. 0 runs no rounds and spreads the work over later frames, and the light climbs and flickers while it does |
 
 **How it works.** All of it is compute shaders; every volume is a 2D image of its slices side by side, because
 sokol's Vulkan backend rejects 3D storage image views.
@@ -4307,7 +4307,8 @@ sokol's Vulkan backend rejects 3D storage image views.
    one probe spacing and are addressed modulo their size, so a move writes only the slab it uncovers.
 2. Jump flooding turns the cells into a distance field (the distance in cells and the offset to the nearest solid cell).
 3. Every solid cell gets the light it gives off: albedo / pi times the sun and the point and spot lights that reach it
-   (shadowed by marching the distance fields, so they work beyond the shadow maps), and
+   (shadowed by marching the distance fields, so they work beyond the shadow maps; the sun's shadow is hard, the
+   lights' shadows are soft), and
    `sdfgi_bounce_feedback` times the probes' irradiance times the albedo.
 4. Probes sit 6 cells apart, 1.2 m at the finest cascade, half a spacing off the world's axes so that a floor or a
    wall at a round number does not run through a row of them. A probe at or inside a surface is pushed out of it along
@@ -4319,7 +4320,10 @@ sokol's Vulkan backend rejects 3D storage image views.
    adds what they found, as spherical harmonics of order 2 (9 texels), to a ring of 24 slots; the rays of slot s are
    the directions s, s + 24, s + 48 ... of a spiral over the sphere that starts at an angle of its own for each probe,
    so that the 24 slots together cover it evenly. The probe shows the average of its slots: an irradiance map from the
-   harmonics and a radiance map for rough reflections. Because the rays of a slot are always the same, a light that
+   harmonics and a radiance map for rough reflections. The irradiance map holds the cosine-weighted sum of the radiance
+   divided by 4, not by pi: 4 / pi (1.27) times the physical value. This matches a common convention for probe
+   irradiance on purpose, and it is not fitted to a scene. Because every bounce goes through the probes, a room's light
+   grows by about 2x, not 1.27x. Because the rays of a slot are always the same, a light that
    does not change gives the same slots in every frame and the picture does not move at all (0.0000 levels measured),
    and one that does change moves the average one slot a frame, in steps of the same size, whatever lights, meshes
    or camera do. A blend of 0.2 of the average into what the probe showed in the last frame (a second copy of the nine
@@ -4334,10 +4338,11 @@ sokol's Vulkan backend rejects 3D storage image views.
    maps.
 
 **Warm-up.** A cascade that starts from nothing (the first frame with SDFGI on, `resetHistory`, a camera cut, a jump of
-the camera farther than the grid is wide) runs `sdfgi_warmup_sweeps` rounds in its first frame, each putting one frame
-of rays into a slot, and shows the result at once: no climb from black and no flicker. A slab of new cells that a
+the camera farther than the grid is wide) first runs 16 rounds that write every slot with the newest bounce, so the
+bounce settles whatever the walls reflect, then `sdfgi_warmup_sweeps` rounds that each put one frame of rays into a
+slot, and shows the result at once: no climb from black and no flicker. A slab of new cells that a
 moving camera uncovers does the same for its new probes (12 rounds at most), and a cascade whose voxels changed (a static
-mesh that moved or was switched on, a lamp) puts 24 rounds of rays into its slots in the frame, after 8 rounds that let the
+mesh that moved or was switched on, a lamp) puts 24 rounds of rays into its slots in the frame, after 16 rounds that let the
 bounce of the new light settle, so that its slots hold the new light together, and the picture fades to it from the old. The first frame costs more (see below); a game can
 switch SDFGI on behind a loading screen. With 0 the cascades converge over the following frames.
 
@@ -4361,15 +4366,19 @@ they touch.
 - A light that changes reaches the picture over the 24 frames of the history, and the direct light of the voxels
   4 frames later (a point light that moves is followed with a lag of about half a second). A mesh that goes out is
   different: it changes the voxels, the slots are filled at once and the light fades in about 20 frames.
-- Between two frames no 16 x 16 pixel block of the picture changes by more than a quarter of the change a lamp makes (29
-  levels in the first frame of a lamp switching on, 12 switching off), and the changes only shrink. A point light that
-  moves in every frame gives at most 4 levels, under a bound of 13.6. A lamp here
+- Between two frames no 16 x 16 pixel block of the picture changes by more than a quarter of the change a lamp makes (23
+  levels in the first frame of a lamp switching on, 11 switching off), and the changes only shrink. A point light that
+  moves in every frame gives at most 3 levels, under a bound of 13.6. A lamp here
   is a mesh, so all of its light fades in, its direct light too.
 - A lamp lights the room in proportion to its area, within the noise of the probe rays: in the room of the SDFGI
-  check, with the lamp at the back wall and the sky's light alone, cubes of 0.5, 0.4 and 0.2 m give 0.20, 0.11 and
+  check, with the lamp at the back wall and the sky's light alone, cubes of 0.5, 0.4 and 0.2 m give 0.20, 0.12 and
   0.04 of the 1 m cube's light on the green wall, and a 1 x 0.05 x 1 m panel 0.38. A lamp of one or two cells is seen
   by few of a probe's rays, so where it stands against the probes moves its light: the 0.4 m cube moved by a quarter
-  or half a cell lights the room up to 1.4x more at one place than at another.
+  or half a cell lights the room up to 1.3x more at one place than at another.
+- The probes' irradiance is 4 / pi times the physical value at every bounce, so colour builds up where a saturated
+  wall and a pale one face each other in a corner. In the room of the SDFGI check, with the sky's light alone, the
+  partition beside the sunlit red wall is 0.54 red. A path tracer that scales each bounce the same way gives 0.50 there,
+  and 0.32 with the physical value.
 - The finest cascade reaches 9.6 m from the camera, and its probes cover 8 m of it; what is farther is lit by the next
   cascade, with cells twice the size.
 - Moving a static mesh each frame bakes its cells and resets its cascades each frame; make it `.dynamic`.

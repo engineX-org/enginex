@@ -25,7 +25,7 @@ layout(binding=0) uniform gi_params {
     vec4 box_hi[8];        // (exclusive)
     vec4 job;              // x: cascade, y: triangles, z: first triangle, w: boxes
     vec4 sun_dir;          // unit vector toward the sun, w = 1 when there is one
-    vec4 sun_col;          // radiance of the sun, w: softness of shadows
+    vec4 sun_col;          // radiance of the sun
     vec4 lights_n;         // lights in the texture, 0, longest shadow ray in metres, normal offset in cells
     vec4 env_a;            // sky: 0 two colours, 1 image, 2 flat colour, 3 none; scale; top mip; mip read
     vec4 env_col;          // flat colour
@@ -642,7 +642,7 @@ void main() {
     if (sun_dir.w > 0.5) {
         float ndl = dot(n, sun_dir.xyz);
         if (ndl > 0.0) {
-            sdf_march(start, sun_dir.xyz, lights_n.z, c, sun_col.w, 112, h);
+            sdf_march(start, sun_dir.xyz, lights_n.z, c, 0.0, 112, h);
             e += sun_col.rgb * (ndl * h.vis);
         }
     }
@@ -999,6 +999,10 @@ void main() {
 // over the rays, the irradiance (divided by pi) in the direction `n` is `sum l_k c_k Y_k(n)` with `l` = 1, 2/3 and 1/4
 // for the bands 0, 1 and 2, and the radiance in the direction `d` is `sum c_k Y_k(d)`.
 @block sh
+// The irradiance maps hold `PROBE_IRRADIANCE_SCALE` times that irradiance: the cosine-weighted integral of the radiance
+// divided by 4 instead of by pi. The scale reaches the surfaces the probes light and every bounce, so a room's light
+// grows by more than 4 / pi. It matches a common convention for probe irradiance on purpose and is not fitted to a scene.
+const float PROBE_IRRADIANCE_SCALE = 1.2732395;
 float sh_y(int k, vec3 d) {
     if (k == 0) return 0.282095;
     if (k == 1) return 0.488603 * d.y;
@@ -1239,6 +1243,7 @@ void main() {
     vec3 n = oct_decode((vec2(float(tx), float(ty)) - 0.5) / float(ti - 2), w);
     vec3 irr = vec3(0.0);
     for (int k = 0; k < 9; k++) irr += s_sh[k] * (sh_y(k, n) * (k == 0 ? 1.0 : (k < 4 ? 0.6666667 : 0.25)));
+    irr *= PROBE_IRRADIANCE_SCALE;
     int first_irr = int(pdim.z + 0.5);
     ivec2 at = ivec2((pid % per_row) * ti + tx, first_irr + (c * rows_c + y0) * ti + ty);
     imageStore(r_out, at, vec4(placed > 0.5 ? max(irr, vec3(0.0)) : vec3(0.0), placed));

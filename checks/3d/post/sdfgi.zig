@@ -355,11 +355,19 @@ pub const Check = struct {
     scroll_vps: [scroll_n]m3.Mat4 = @splat(m3.Mat4.identity),
     warm_vps: [warm_n]m3.Mat4 = @splat(m3.Mat4.identity),
     can_ssil: bool = true,
+    /// Where the camera was when a shot was asked.
+    cams: [n_shots]Vec3 = @splat(Vec3.v(0, 0, 0)),
+    /// The static boxes of the room, the partition and the wall beside it, as they stood for the vault lamp's shot.
+    boxes: [max_boxes]Box = undefined,
+    n_boxes: usize = 0,
+    partition: Box = .{ .lo = Vec3.v(0, 0, 0), .hi = Vec3.v(0, 0, 0) },
+    partition_side: Box = .{ .lo = Vec3.v(0, 0, 0), .hi = Vec3.v(0, 0, 0) },
     /// The point light of the moving light phase.
     mover: ?e.ecs.Entity = null,
 
     fn shot(self: *Check, comptime s: Shot) void {
         self.vps[@backingInt(s)] = render3d.render.frame.vp_still;
+        self.cams[@backingInt(s)] = render3d.render.frame.view.pos;
         gfx.requestScreenshot(path(s));
     }
 
@@ -582,6 +590,7 @@ pub const Check = struct {
                     place(world, size_cases[i].lamp, size_cases[i].at);
                 } else if (r == settle) {
                     inline for (size_cases, 0..) |sc, ci| if (ci == i) self.shot(sc.shot);
+                    if (size_cases[i].shot == .s_vault) self.takeBoxes(world);
                 }
                 if (k == T.size_last) for (size_lamps) |name| place(world, name, Vec3.v(lamp_at.x, hidden_y, lamp_at.z));
             },
@@ -994,6 +1003,27 @@ pub const Check = struct {
             if (worst_step > max_warm_step) self.fail("{s}: the picture changes by {d:.2} levels from one frame to the next while the light settles, wanted at most {d:.2}", .{ tag, worst_step, max_warm_step });
         }
 
+        // Room: the settled room with the sun, with the lamp and without it (the sky's light alone), keeps its brightness
+        // and its colour. The reference's matched room is printed beside it (the tool's view, linear): its share of
+        // light from outdoors that leaks into a closed room, and ours over the reference without that leak.
+        for (room_cases) |rc| {
+            const img = imgs[@backingInt(rc.shot)].?;
+            const vp = self.vps[@backingInt(rc.shot)];
+            for (room_parts, 0..) |part, pi| {
+                const c = pointsColor(img, vp, part.pts, w, h);
+                const v = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+                const sat = (@max(c[0], @max(c[1], c[2])) - @min(c[0], @min(c[1], c[2]))) / @max(@max(c[0], @max(c[1], c[2])), 1e-6);
+                if (pi < rc.light.len) {
+                    const rl = rc.light[pi];
+                    std.debug.print("checks3d: sdfgi check: {s}: the {s} is {d:.4} bright (recorded {d:.4}); in the matched room the reference's is {d:.3}, {d:.0}% of it light from outdoors that leaks through a closed room, and ours is {d:.2} of the reference without it\n", .{ rc.name, part.name, v, rl.recorded, rl.reference, 100 * rl.leak, rl.vs });
+                    if (@abs(v / rl.recorded - 1) > room_tol) self.fail("{s}: the {s} is {d:.4} bright, wanted {d:.4} within {d:.0}%", .{ rc.name, part.name, v, rl.recorded, 100 * room_tol });
+                }
+                const rs = rc.sat[pi];
+                std.debug.print("checks3d: sdfgi check: {s}: the {s} has saturation {d:.3} (recorded {d:.3}); the reference's is {d:.2}, {d:.2} without its leak\n", .{ rc.name, part.name, sat, rs.recorded, rs.reference, rs.no_leak });
+                if (@abs(sat / rs.recorded - 1) > room_tol) self.fail("{s}: the {s} has saturation {d:.3}, wanted {d:.3} within {d:.0}%", .{ rc.name, part.name, sat, rs.recorded, 100 * room_tol });
+            }
+        }
+
         // Blocks: the largest change of the mean of a 16 x 16 block from one frame to the next, over all blocks, in each
         // situation. A group of probes that updates on its own while the rest of the room holds still shows here.
         inline for (.{ .{ "warm", warm_n, 2, max_block_start }, .{ "tele", warm_n, 2, max_block_start }, .{ "lon", warm_n, 1, max_block_lamp }, .{ "loff", warm_n, 1, max_block_lamp }, .{ "walk", walk_n, 0, max_block_walk }, .{ "mov", mov_n, 0, max_block_move } }) |sit| {
@@ -1117,9 +1147,56 @@ pub const Check = struct {
         std.debug.print("checks3d: sdfgi check: cross: the back wall above the 1 m cube gets {d:.4} above its middle and {d:.4} above its edges, off the axis through it ({d:.2})\n", .{ axis, diag, axis / diag });
         if (axis < min_cross * diag) self.fail("the back wall around the lamp is {d:.2} as bright along the axes through it as along the diagonals, wanted at least {d:.2}: a dark cross", .{ axis / diag, min_cross });
 
-        const slit = regionLight(imgs[@backingInt(Shot.s_vault)].?, none, slit_box, w, h);
-        std.debug.print("checks3d: sdfgi check: slit: the end of the partition gets {d:.4} from the lamp shut in behind it\n", .{slit});
-        if (slit > max_slit) self.fail("the lamp behind the partition lights its end by {d:.4} through the slit, wanted at most {d:.4}", .{ slit, max_slit });
+        // Slit: a gap of 10 cm between the partition and the wall beside it opens on the vault lamp. Through it the camera
+        // sees the lit inside of the vault, which is not a leak; the ends of the partition and of the wall beside it, on
+        // the room's side, get only what leaks. Their light counts as a share of the light the camera sees inside.
+        const vault = imgs[@backingInt(Shot.s_vault)].?;
+        const ends = [_]FaceLight{ self.faceLight(vault, none, partitionEnd), self.faceLight(vault, none, sideEnd) };
+        const inside = self.faceLight(vault, none, vaultWall);
+        const end_n = ends[0].n + ends[1].n;
+        const end_light = (ends[0].light * @as(f32, @floatFromInt(ends[0].n)) + ends[1].light * @as(f32, @floatFromInt(ends[1].n))) / @as(f32, @floatFromInt(@max(end_n, 1)));
+        const share = end_light / @max(inside.light, 1e-6);
+        std.debug.print("checks3d: sdfgi check: slit: the ends beside the gap get {d:.4} ({d} points), the vault wall seen through it {d:.4} ({d} points): a share of {d:.4} (the reference {d:.4})\n", .{ end_light, end_n, inside.light, inside.n, share, ref_slit_share });
+        if (end_n == 0 or inside.n == 0) self.fail("the camera sees no point of the ends beside the slit or of the vault through it", .{});
+        if (share > ref_slit_share + slit_margin) self.fail("the ends beside the slit get {d:.4} of the light seen inside the vault, wanted at most {d:.4} (the reference's {d:.4} and {d:.4})", .{ share, ref_slit_share + slit_margin, ref_slit_share, slit_margin });
+    }
+
+    fn takeBoxes(self: *Check, world: *ecs.World) void {
+        self.n_boxes = 0;
+        var it = world.query(.{ tr.Transform3D, render3d.Mesh3D }).chunks();
+        while (it.next()) |ch| {
+            for (ch.slice(tr.Transform3D), ch.slice(render3d.Mesh3D)) |t, m| {
+                if (!std.mem.eql(u8, m.mesh, "builtin:cube") or m.gi_mode != .static or !m.visible) continue;
+                if (self.n_boxes == max_boxes) break;
+                self.boxes[self.n_boxes] = cubeBox(t);
+                self.n_boxes += 1;
+            }
+        }
+        if (common.byName(world, "partition")) |ent| self.partition = cubeBox(world.get(tr.Transform3D, ent).?.*);
+        if (common.byName(world, "partition side")) |ent| self.partition_side = cubeBox(world.get(tr.Transform3D, ent).?.*);
+    }
+
+    /// The vault lamp's light on what the camera sees of a face: the mean over points of the face (`at` maps a pair in
+    /// 0..1 to a point) that no box hides from the camera.
+    fn faceLight(self: *const Check, with: gfx.Rgba, without: gfx.Rgba, comptime at: fn (*const Check, f32, f32) Vec3) FaceLight {
+        const vp = self.vps[@backingInt(Shot.s_vault)];
+        const cam = self.cams[@backingInt(Shot.s_vault)];
+        const iw: i32 = @intCast(with.w);
+        const ih: i32 = @intCast(with.h);
+        var sum: f32 = 0;
+        var n: u32 = 0;
+        for (0..face_steps) |iu| {
+            for (0..face_steps) |iv| {
+                const p = at(self, (@as(f32, @floatFromInt(iu)) + 0.5) / face_steps, (@as(f32, @floatFromInt(iv)) + 0.5) / face_steps);
+                if (segmentHits(self.boxes[0..self.n_boxes], cam, p)) continue;
+                const px = pixelOf(vp, p, with.w, with.h);
+                if (px[0] < 0 or px[1] < 0 or px[0] >= iw or px[1] >= ih) continue;
+                const b = [2]i32{ px[0] + 1, px[1] + 1 };
+                sum += linearIn(with, px, b) - linearIn(without, px, b);
+                n += 1;
+            }
+        }
+        return .{ .light = if (n > 0) sum / @as(f32, @floatFromInt(n)) else 0, .n = n };
     }
 
     fn unreadable(self: *Check) u8 {
@@ -1173,6 +1250,36 @@ const max_step_growth: f32 = 1.25;
 /// Measured: the first frame 3.5 (room) and 1.5 (teleport) levels from the settled one, the largest step 0.1; the code
 /// without the warm-up gives 44 and 29, and 15 and 14.
 const max_first_gap: f32 = 8;
+/// The settled room with the sun and the lamp (the warm-up's last shot): points on the far wall and on the floor, their
+/// linear brightness as recorded, and the matched room of the reference (the tool's view): its far wall and floor, the
+/// share of that light that comes from outdoors through a closed room, and ours over the reference without that share.
+const RoomPart = struct { name: []const u8, pts: []const Vec3 };
+const room_parts = [_]RoomPart{
+    .{ .name = "far wall", .pts = &.{ Vec3.v(-0.6, 1.0, -6.0), Vec3.v(0.6, 1.4, -6.0), Vec3.v(1.8, 2.0, -6.0), Vec3.v(0.0, 2.4, -6.0) } },
+    .{ .name = "floor", .pts = &.{ Vec3.v(-1.0, 0.0, -4.6), Vec3.v(0.0, 0.0, -4.4), Vec3.v(0.6, 0.0, -5.0), Vec3.v(2.4, 0.0, -4.6) } },
+    .{ .name = "ceiling", .pts = &.{ Vec3.v(-2.0, 3.0, -5.0), Vec3.v(2.0, 3.0, -5.0), Vec3.v(0.0, 3.0, -5.5), Vec3.v(2.5, 3.0, -3.0) } },
+};
+/// Brightness as recorded, and the reference's matched room: its brightness, the share of it that comes from outdoors
+/// through a closed room, and ours over the reference without that share.
+const RoomLight = struct { recorded: f32, reference: f32, leak: f32, vs: f32 };
+/// Saturation ((max - min) / max of the linear colour) as recorded, and the reference's, with and without its leak.
+const RoomSat = struct { recorded: f32, reference: f32, no_leak: f32 };
+const RoomCase = struct { name: []const u8, shot: Shot, light: []const RoomLight, sat: [room_parts.len]RoomSat };
+const room_cases = [_]RoomCase{
+    .{
+        .name = "room",
+        .shot = .warm_ref,
+        .light = &.{ .{ .recorded = 0.229, .reference = 0.205, .leak = 0.24, .vs = 1.25 }, .{ .recorded = 0.195, .reference = 0.233, .leak = 0.16, .vs = 0.86 } },
+        .sat = .{ .{ .recorded = 0.686, .reference = 0.66, .no_leak = 0.68 }, .{ .recorded = 0.593, .reference = 0.67, .no_leak = 0.68 }, .{ .recorded = 0.681, .reference = 0.56, .no_leak = 0.57 } },
+    },
+    .{
+        .name = "sky only",
+        .shot = .w_nolamp,
+        .light = &.{ .{ .recorded = 0.120, .reference = 0.098, .leak = 0.49, .vs = 1.64 }, .{ .recorded = 0.110, .reference = 0.143, .leak = 0.27, .vs = 0.93 } },
+        .sat = .{ .{ .recorded = 0.679, .reference = 0.68, .no_leak = 0.75 }, .{ .recorded = 0.534, .reference = 0.64, .no_leak = 0.65 }, .{ .recorded = 0.715, .reference = 0.50, .no_leak = 0.51 } },
+    },
+};
+const room_tol: f32 = 0.10;
 const max_warm_step: f32 = 2;
 const min_lamp_wall: f32 = 0.02;
 const max_decay: f32 = 0.1;
@@ -1183,19 +1290,81 @@ const regions = [_]Region{
     .{ .name = "green wall", .box = .{ 1260.0 / 1600.0, 200.0 / 900.0, 1500.0 / 1600.0, 600.0 / 900.0 } },
     .{ .name = "floor", .box = .{ 100.0 / 1600.0, 720.0 / 900.0, 1400.0 / 1600.0, 880.0 / 900.0 } },
 };
-const slit_box = [4]f32{ 203.0 / 1600.0, 215.0 / 900.0, 224.0 / 1600.0, 825.0 / 900.0 };
 const SizeRatio = struct { shot: Shot, label: []const u8, ours: [regions.len]f32, reference: [regions.len]f32 };
 const size_ratios = [_]SizeRatio{
-    .{ .shot = .s_050, .label = "0.5 m cube", .ours = .{ 0.196, 0.296 }, .reference = .{ 0.248, 0.245 } },
-    .{ .shot = .s_040, .label = "0.4 m cube", .ours = .{ 0.113, 0.218 }, .reference = .{ 0.161, 0.118 } },
-    .{ .shot = .s_020, .label = "0.2 m cube", .ours = .{ 0.036, 0.080 }, .reference = .{ 0.041, 0.022 } },
-    .{ .shot = .s_panel, .label = "1 x 0.05 x 1 m panel", .ours = .{ 0.381, 0.559 }, .reference = .{ 0.266, 0.245 } },
+    .{ .shot = .s_050, .label = "0.5 m cube", .ours = .{ 0.198, 0.274 }, .reference = .{ 0.248, 0.245 } },
+    .{ .shot = .s_040, .label = "0.4 m cube", .ours = .{ 0.116, 0.196 }, .reference = .{ 0.161, 0.118 } },
+    .{ .shot = .s_020, .label = "0.2 m cube", .ours = .{ 0.037, 0.071 }, .reference = .{ 0.041, 0.022 } },
+    .{ .shot = .s_panel, .label = "1 x 0.05 x 1 m panel", .ours = .{ 0.376, 0.507 }, .reference = .{ 0.266, 0.245 } },
 };
 const size_tol: f32 = 0.10;
 const max_align: f32 = 1.45;
 const cross_heights = [_]f32{ 0.7, 0.9 };
 const min_cross: f32 = 0.9;
-const max_slit: f32 = 0.84;
+/// The light the ends beside the slit get as a share of the light the camera sees on the vault's wall through it, in
+/// the reference (the tool's room, the same lamp), and the margin over it.
+const ref_slit_share: f32 = 0.0013;
+const slit_margin: f32 = 0.002;
+const face_steps = 48;
+const max_boxes = 64;
+
+const Box = struct { lo: Vec3, hi: Vec3 };
+const FaceLight = struct { light: f32, n: u32 };
+
+/// The box of a builtin cube: centred in x and z, standing on its position, not turned.
+fn cubeBox(t: tr.Transform3D) Box {
+    return .{
+        .lo = Vec3.v(t.pos.x - 0.5 * t.scale.x, t.pos.y, t.pos.z - 0.5 * t.scale.z),
+        .hi = Vec3.v(t.pos.x + 0.5 * t.scale.x, t.pos.y + t.scale.y, t.pos.z + 0.5 * t.scale.z),
+    };
+}
+
+/// Whether the segment from `a` to `b` passes through a box (its ends excluded).
+fn segmentHits(boxes: []const Box, a: Vec3, b: Vec3) bool {
+    const o = [3]f32{ a.x, a.y, a.z };
+    const d = [3]f32{ b.x - a.x, b.y - a.y, b.z - a.z };
+    for (boxes) |bx| {
+        const lo = [3]f32{ bx.lo.x, bx.lo.y, bx.lo.z };
+        const hi = [3]f32{ bx.hi.x, bx.hi.y, bx.hi.z };
+        if (o[0] >= lo[0] and o[0] <= hi[0] and o[1] >= lo[1] and o[1] <= hi[1] and o[2] >= lo[2] and o[2] <= hi[2]) continue;
+        var t0: f32 = 1e-4;
+        var t1: f32 = 1 - 1e-4;
+        var miss = false;
+        for (0..3) |i| {
+            if (@abs(d[i]) < 1e-9) {
+                if (o[i] <= lo[i] or o[i] >= hi[i]) miss = true;
+                continue;
+            }
+            var ta = (lo[i] - o[i]) / d[i];
+            var tb = (hi[i] - o[i]) / d[i];
+            if (ta > tb) std.mem.swap(f32, &ta, &tb);
+            t0 = @max(t0, ta);
+            t1 = @min(t1, tb);
+        }
+        if (!miss and t0 < t1) return true;
+    }
+    return false;
+}
+
+const face_inset: f32 = 0.02;
+const face_lift: f32 = 0.002;
+
+fn partitionEnd(c: *const Check, u: f32, v: f32) Vec3 {
+    const b = c.partition;
+    return Vec3.v(b.hi.x + face_lift, std.math.lerp(b.lo.y + face_inset, b.hi.y - face_inset, v), std.math.lerp(b.lo.z + face_inset, b.hi.z - face_inset, u));
+}
+
+fn sideEnd(c: *const Check, u: f32, v: f32) Vec3 {
+    const b = c.partition_side;
+    return Vec3.v(std.math.lerp(b.lo.x + face_inset, b.hi.x - face_inset, u), std.math.lerp(b.lo.y + face_inset, b.hi.y - face_inset, v), b.hi.z + face_lift);
+}
+
+/// The far wall inside the vault, between the red wall and the wall beside the partition.
+fn vaultWall(c: *const Check, u: f32, v: f32) Vec3 {
+    const b = c.partition_side;
+    const p = c.partition;
+    return Vec3.v(std.math.lerp(p.lo.x + face_inset, b.lo.x - face_inset, u), std.math.lerp(b.lo.y + face_inset, b.hi.y - face_inset, v), b.lo.z + face_lift);
+}
 
 fn regionLight(with: gfx.Rgba, without: gfx.Rgba, box: [4]f32, w: usize, h: usize) f32 {
     const fw: f32 = @floatFromInt(w);
@@ -1203,6 +1372,25 @@ fn regionLight(with: gfx.Rgba, without: gfx.Rgba, box: [4]f32, w: usize, h: usiz
     const a = [2]i32{ @intFromFloat(box[0] * fw), @intFromFloat(box[1] * fh) };
     const b = [2]i32{ @intFromFloat(box[2] * fw), @intFromFloat(box[3] * fh) };
     return linearIn(with, a, b) - linearIn(without, a, b);
+}
+
+/// The mean linear colour of 13 x 13 pixels around each point.
+fn pointsColor(img: gfx.Rgba, vp: m3.Mat4, pts: []const Vec3, w: usize, h: usize) [3]f32 {
+    var sum = [3]f32{ 0, 0, 0 };
+    var n: f32 = 0;
+    for (pts) |pt| {
+        const p = pixelOf(vp, pt, w, h);
+        var y = @max(p[1] - 6, 0);
+        while (y < @min(p[1] + 7, @as(i32, @intCast(h)))) : (y += 1) {
+            var x = @max(p[0] - 6, 0);
+            while (x < @min(p[0] + 7, @as(i32, @intCast(w)))) : (x += 1) {
+                const o = (@as(usize, @intCast(y)) * img.w + @as(usize, @intCast(x))) * 4;
+                for (0..3) |ch| sum[ch] += linearOfLevel(@floatFromInt(img.px[o + ch]));
+                n += 1;
+            }
+        }
+    }
+    return .{ sum[0] / @max(n, 1), sum[1] / @max(n, 1), sum[2] / @max(n, 1) };
 }
 
 fn wallLight(with: gfx.Rgba, without: gfx.Rgba, vp: m3.Mat4, o: [2]f32, w: usize, h: usize) f32 {

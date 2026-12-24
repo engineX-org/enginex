@@ -93,8 +93,9 @@ const max_rays: u32 = 64;
 const cell_slices: u32 = 4;
 /// A light that changes within this many frames of a warm-up warms up again.
 const warm_grace: u32 = 6;
-/// Rounds that write the first slot again and again before the slots are filled, for a cascade whose voxels changed.
-const bounce_rounds: u32 = 8;
+/// Rounds that write the first slot again and again before the slots are filled, for a cascade whose voxels changed or
+/// that starts from nothing.
+const bounce_rounds: u32 = 16;
 /// Rounds that fill the history of the new probes of a moved grid; the frames after refresh the other slots.
 const scroll_rounds: u32 = 12;
 /// Grids whose middle is no farther than this many cells from the camera stay put.
@@ -1032,7 +1033,7 @@ pub fn run(r: Run) bool {
 
     const extent0 = cellSize(cell0, ncas - 1) * @as(f32, @floatFromInt(d.x));
     p.sun_dir = .{ sd.x, sd.y, sd.z, if (sun_on) 1 else 0 };
-    p.sun_col = .{ r.sun_color[0], r.sun_color[1], r.sun_color[2], 12 };
+    p.sun_col = .{ r.sun_color[0], r.sun_color[1], r.sun_color[2], 0 };
     p.lights_n = .{ @floatFromInt(n_lights), 0, extent0, 1.25 };
     p.env_a = .{ @floatFromInt(r.sky.mode), r.sky.scale, r.sky.top_mip, r.sky.top_mip * 0.6 };
     p.env_col = .{ r.sky.color[0], r.sky.color[1], r.sky.color[2], 0 };
@@ -1117,7 +1118,9 @@ pub fn run(r: Run) bool {
     var bounce = false;
     for (0..ncas) |ci| {
         const c = &s.casc[ci];
-        if (c.changed and !c.warm and !c.scrolled) lead = bounce_rounds;
+        if (c.warm) {
+            if (wanted > 0) lead = bounce_rounds;
+        } else if (c.changed and !c.scrolled) lead = bounce_rounds;
         if (c.warm or c.changed) bounce = true;
     }
     for (0..ncas) |ci| {
@@ -1141,7 +1144,8 @@ pub fn run(r: Run) bool {
             const c = &s.casc[ci];
             // A cascade that only moved has new probes to fill, and the others are as they were.
             const only_new: f32 = if (c.scrolled and !c.warm and !c.changed) 1 else 0;
-            p.casq[ci] = .{ if (it < need[ci]) 1 else 0, 1, if (it == 0 and (c.warm or c.scrolled)) 1 else 0, only_new };
+            const fill = (it == 0 and (c.warm or c.scrolled)) or (it < lead and c.warm);
+            p.casq[ci] = .{ if (it < need[ci]) 1 else 0, 1, if (fill) 1 else 0, only_new };
         }
         p.ring = .{ @floatFromInt(rays), 1, @floatFromInt(@max(it, lead) - lead), history_slots };
         p.cfg[1] = @floatFromInt(d.z);
