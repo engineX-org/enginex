@@ -1,0 +1,36 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 3,
+            .name = "bench camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 3.5, 11 }, .rot_deg = .{ -10, 0, 0 } },
+                .Camera3D = .{ .priority = 1 },
+            },
+        },
+        .{
+            .id = 6,
+            .name = "environment",
+            .components = .{
+                .Environment = .{ .zenith = "6e8bb3", .horizon = "8ea3bd", .ground = "3a3d44", .sun_size_deg = 0 },
+            },
+        },
+        .{
+            .id = 8,
+            .name = "sun",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot_deg = .{ -37.197, 161.565, -128.509 } },
+                .DirectionalLight3D = .{ .color = "fff1dc", .shadow_distance = 90 },
+            },
+        },
+        .{
+            .id = 20,
+            .name = "ground",
+            .components = .{
+                .Transform3D = .{ .scale = .{ 400, 1, 400 } },
+                .Mesh3D = .{ .mesh = "builtin:ground", .cast_shadows = false },
+            },
+        },
+    },
+}

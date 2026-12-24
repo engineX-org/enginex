@@ -35,7 +35,7 @@ const streaming = render3d.streaming;
 const dir = "zig-out/";
 const ref_txt = dir ++ "streaming_ref.txt";
 
-const sw = @import("streaming_world");
+const sw = @import("streaming_world.zig");
 
 const stations = sw.stations;
 const spacing = sw.spacing;

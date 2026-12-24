@@ -90,7 +90,7 @@ fn prepare(name: []const u8, run: []const u8) void {
     }
 }
 
-/// A bench entry is a CPU program: its module has `bench(ctx, crowd, only)` and no scene is loaded.
+/// A CPU bench entry is a program: its module has `bench(ctx, crowd, only)` and no scene is loaded.
 fn runBench(name: []const u8, ctx: *e.app.Ctx, f: Game.Flags) ?u8 {
     inline for (0..checks.len) |i| {
         if (std.mem.eql(u8, checks[i].name, name) and @hasDecl(Module(i), "bench")) return Module(i).bench(ctx, f.crowd, f.only);
@@ -137,6 +137,7 @@ pub const Game = struct {
         e.transform.install3D(w);
         e.camera3d.install(w);
         render3d.install(w);
+        e.anim.install(w, .{ .registry = ctx.registry, .source = ctx.source });
     }
 
     pub fn init(g: *Game, ctx: *e.app.Ctx, f: Flags) !void {
@@ -162,7 +163,7 @@ pub const Game = struct {
             std.debug.print("checks3d: {s} has no run named {s}\n", .{ name, runOf(f) });
             return 2;
         }
-        if (c.bench) return runBench(name, ctx, f);
+        if (c.bench == .cpu) return runBench(name, ctx, f);
         if (ctx.mode == .headless) {
             std.debug.print("checks3d: --check={s} needs a window or an offscreen target\n", .{name});
             return 2;

@@ -49,15 +49,6 @@ const examples = struct {
     const skel2d: Example = .{ .name = "skel2d", .dir = "skel2d", .profile = .@"2d" };
 };
 
-fn addSharedDemo(b: *std.Build, game: *std.Build.Module, engine: *std.Build.Module, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
-    game.addImport("streaming_world", b.createModule(.{
-        .root_source_file = b.path("examples/hero3d/streaming_world.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{.{ .name = "enginex", .module = engine }},
-    }));
-}
-
 fn addGeneratedCheck(b: *std.Build, compile: *std.Build.Step.Compile, runs: []const *std.Build.Step) *std.Build.Step {
     const check = &b.addWriteFiles().step;
     const files = &b.addWriteFiles().step;
@@ -263,14 +254,12 @@ pub fn build(b: *std.Build) !void {
             if (linux) {
                 const made = game_build.addGameObject(b, b, opts);
                 const obj = made.obj;
-                if (ex.root != null) addSharedDemo(b, made.module, made.engine, t, optimize);
                 check_cross.dependOn(&obj.step);
                 check_cross.dependOn(addGeneratedCheck(b, obj, made.sheet_runs));
                 if (scan_cross) check_cross.dependOn(addPathScan(b, path_scan, obj));
             } else {
                 const made = game_build.addGame(b, b, opts);
                 const win = made.exe;
-                if (ex.root != null) addSharedDemo(b, made.module, made.engine, t, optimize);
                 check_cross.dependOn(&win.step);
                 check_cross.dependOn(addGeneratedCheck(b, win, made.sheet_runs));
                 if (scan_cross) check_cross.dependOn(addPathScan(b, path_scan, win));
@@ -805,13 +794,11 @@ pub fn build(b: *std.Build) !void {
 
     const checks3d = addExample(b, examples.checks3d, target, optimize, .{});
     b.installArtifact(checks3d.exe);
-    addSharedDemo(b, checks3d.module, checks3d.engine, target, optimize);
-    const streaming_world = checks3d.module.import_table.get("streaming_world").?;
     b.step("checks3d", "Run one rendered 3D check: zig build checks3d -- --check=<name> (window and GPU)").dependOn(checks3d.run_step);
     const test_checks3d = b.step("test-checks3d", "Every rendered check of checks/3d (window and GPU)");
     const test_checks3d_editor = b.step("test-checks3d-editor", "The editor checks of checks/3d (window and GPU)");
     for (checks3d_manifest.checks) |c| {
-        if (c.bench) continue;
+        if (c.bench != .none) continue;
         const step = b.step(b.fmt("test-checks3d-{s}", .{c.name}), c.about);
         if (c.kind == .editor and !opt_editor) continue;
         var prev: ?*std.Build.Step = null;
@@ -830,17 +817,23 @@ pub fn build(b: *std.Build) !void {
         }
     }
     const opt_check = b.option([]const u8, "check", "The checks3d entry that bench-checks3d runs");
-    const bench_checks3d = b.step("bench-checks3d", "Benchmark one checks3d entry: -Dcheck=<name>, an entry of checks/3d/manifest.zig with .bench = true");
+    const bench_checks3d = b.step("bench-checks3d", "Benchmark one checks3d entry: -Dcheck=<name>, an entry of checks/3d/manifest.zig with a .bench kind");
     var bench_found = false;
     for (checks3d_manifest.checks) |c| {
-        if (!c.bench or opt_check == null or !std.mem.eql(u8, c.name, opt_check.?)) continue;
-        const r = b.addRunArtifact(checks3d.exe);
-        r.setCwd(b.path("."));
-        r.addArg(b.fmt("--check={s}", .{c.name}));
-        r.addArgs(c.args);
-        r.has_side_effects = true;
-        r.expectExitCode(0);
-        bench_checks3d.dependOn(&r.step);
+        if (c.bench == .none or opt_check == null or !std.mem.eql(u8, c.name, opt_check.?)) continue;
+        var prev: ?*std.Build.Step = null;
+        for (c.runs) |run| {
+            const r = b.addRunArtifact(checks3d.exe);
+            r.setCwd(b.path("."));
+            r.addArgs(&.{ b.fmt("--check={s}", .{c.name}), b.fmt("--run={s}", .{run.name}) });
+            if (c.bench == .rendered) r.addArgs(&.{ b.fmt("--bench=zig-out/bench/{s}-{s}.json", .{ c.name, run.name }), "--no-vsync", "--unthrottled" });
+            r.addArgs(c.args);
+            r.has_side_effects = true;
+            r.expectExitCode(0);
+            if (prev) |p| r.step.dependOn(p);
+            prev = &r.step;
+            bench_checks3d.dependOn(&r.step);
+        }
         bench_found = true;
     }
     if (!bench_found) bench_checks3d.dependOn(&b.addFail(if (opt_check) |name| b.fmt("checks/3d/manifest.zig has no bench entry named {s}", .{name}) else "pass -Dcheck=<name>").step);
@@ -849,7 +842,7 @@ pub fn build(b: *std.Build) !void {
         .target = target,
         .optimize = optimize,
         .link_libc = true,
-        .imports = &.{ .{ .name = "enginex", .module = checks3d.engine }, .{ .name = "streaming_world", .module = streaming_world } },
+        .imports = &.{.{ .name = "enginex", .module = checks3d.engine }},
     }) });
     const checks3d_tests_run = b.addRunArtifact(checks3d_tests);
     checks3d_tests_run.setCwd(b.path("."));
@@ -949,7 +942,7 @@ pub fn build(b: *std.Build) !void {
     {
         const live = b.addRunArtifact(hero3d.exe);
         live.setCwd(b.path("."));
-        live.addArgs(&.{ "--run-frames=120", "--no-vsync" });
+        live.addArgs(&.{ "--frames=120", "--no-vsync" });
         if (opt_art) |dir| live.addArg(b.fmt("--assets={s}", .{dir}));
         live.has_side_effects = true;
         live.expectExitCode(0);
