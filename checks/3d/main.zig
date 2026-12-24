@@ -90,6 +90,14 @@ fn prepare(name: []const u8, run: []const u8) void {
     }
 }
 
+/// A bench entry is a CPU program: its module has `bench(ctx, crowd, only)` and no scene is loaded.
+fn runBench(name: []const u8, ctx: *e.app.Ctx, f: Game.Flags) ?u8 {
+    inline for (0..checks.len) |i| {
+        if (std.mem.eql(u8, checks[i].name, name) and @hasDecl(Module(i), "bench")) return Module(i).bench(ctx, f.crowd, f.only);
+    }
+    return 2;
+}
+
 fn editorScript(name: []const u8, run: []const u8, shots: ?[]const u8) ?e.editor.ScriptHook {
     inline for (0..checks.len) |i| {
         if (std.mem.eql(u8, checks[i].name, name)) {
@@ -113,6 +121,10 @@ pub const Game = struct {
     pub const Flags = struct {
         check: ?[:0]const u8 = null,
         run: ?[:0]const u8 = null,
+        /// The size of the crowd of a bench entry.
+        crowd: u32 = 5000,
+        /// The one configuration of a bench entry to run.
+        only: ?[:0]const u8 = null,
     };
 
     stepper: ?Stepper,
@@ -150,6 +162,7 @@ pub const Game = struct {
             std.debug.print("checks3d: {s} has no run named {s}\n", .{ name, runOf(f) });
             return 2;
         }
+        if (c.bench) return runBench(name, ctx, f);
         if (ctx.mode == .headless) {
             std.debug.print("checks3d: --check={s} needs a window or an offscreen target\n", .{name});
             return 2;

@@ -1,6 +1,7 @@
 const std = @import("std");
 const e = @import("enginex");
-const game = @import("game.zig");
+const world_mod = @import("world.zig");
+const common = @import("../common.zig");
 
 const ecs = e.ecs;
 const anim = e.anim;
@@ -28,7 +29,7 @@ const Layout = struct {
     upper: bool = false,
 };
 
-const Sim = game.Sim;
+const Sim = world_mod.Sim;
 
 fn only(over: anytype) lodm.Settings {
     var st = lodm.off;
@@ -38,7 +39,7 @@ fn only(over: anytype) lodm.Settings {
 
 fn failf(f: *Failure, cond: bool, comptime fmt: []const u8, args: anytype) void {
     if (cond) return;
-    std.debug.print("hero3d: animlod check FAIL: " ++ fmt ++ "\n", args);
+    std.debug.print("checks3d: animlod check FAIL: " ++ fmt ++ "\n", args);
     f.ok = false;
 }
 
@@ -53,7 +54,7 @@ fn spawnCrowd(sim: *Sim, l: Layout) !void {
     const c = try sim.world.resource(anim.Anim).?.loadGraph(asset);
     const speed = c.param("speed").?;
     const upper = c.param("upper").?;
-    const view = e.camera3d.current(&sim.world);
+    const view = e.camera3d.current(sim.world);
     const fwd = view.rot.rotate(Vec3.forward);
     const right = view.rot.rotate(Vec3.right);
     for (0..l.n) |i| {
@@ -221,7 +222,7 @@ fn popSeries(gpa: std.mem.Allocator, st: lodm.Settings, budget_crowd: u32) !Pop 
     sim.tick(dt);
     const c = try sim.world.resource(anim.Anim).?.loadGraph(asset);
     const speed = c.param("speed").?;
-    const view = e.camera3d.current(&sim.world);
+    const view = e.camera3d.current(sim.world);
     const fwd = view.rot.rotate(Vec3.forward);
     const ent = sim.world.spawn(.{
         Crowd{},
@@ -248,7 +249,7 @@ fn popSeries(gpa: std.mem.Allocator, st: lodm.Settings, budget_crowd: u32) !Pop 
 }
 
 fn frameAndTick(sim: *Sim) void {
-    render3d.render.beginFrame(&sim.world, e.camera3d.current(&sim.world), 1);
+    render3d.render.beginFrame(sim.world, e.camera3d.current(sim.world), 1);
     sim.tick(dt);
 }
 
@@ -263,7 +264,7 @@ fn hiddenRun(gpa: std.mem.Allocator, features: bool, wall_at_start: bool) !struc
     defer sim.destroy(gpa);
     sim.tick(dt);
     sim.tick(dt);
-    const view = e.camera3d.current(&sim.world);
+    const view = e.camera3d.current(sim.world);
     const fwd = view.rot.rotate(Vec3.forward);
     const wall_pos = view.pos.add(fwd.scale(8));
     const wall = sim.world.spawn(.{
@@ -278,7 +279,7 @@ fn hiddenRun(gpa: std.mem.Allocator, features: bool, wall_at_start: bool) !struc
     out.occlusion_culled = render3d.render.stats.occlusion_culled;
     sim.world.get(tr.Transform3D, wall).?.pos = Vec3.v(wall_pos.x + 500, 0, wall_pos.z);
     sim.world.update(0);
-    render3d.render.beginFrame(&sim.world, e.camera3d.current(&sim.world), 1);
+    render3d.render.beginFrame(sim.world, e.camera3d.current(sim.world), 1);
     out.caught_up = lodm.stats.caught_up;
     const ps = palState(sim);
     out.palettes = ps.with_palette;
@@ -332,7 +333,7 @@ fn toggleOff(gpa: std.mem.Allocator, f: *Failure) !void {
         try spawnCrowd(sim, .{ .n = 60 });
         for (0..40) |_| sim.tick(dt);
         const rows_on = lodm.cacheRows();
-        lodm.of(&sim.world).* = lodm.off;
+        lodm.of(sim.world).* = lodm.off;
         var equal: u32 = 0;
         for (ref) |r| {
             sim.tick(dt);
@@ -403,7 +404,7 @@ fn churn(gpa: std.mem.Allocator, st: lodm.Settings, rows_base: *usize, rows_afte
     defer ents.deinit(gpa);
     for (ents.items) |en| sim.world.get(render3d.Animator3D, en).?.lod_pin = true;
     for (0..swap_ticks) |_| sim.tick(dt);
-    const view = e.camera3d.current(&sim.world);
+    const view = e.camera3d.current(sim.world);
     const fwd = view.rot.rotate(Vec3.forward);
     const plain = sim.world.spawn(.{ Crowd{}, tr.Transform3D{ .pos = Vec3.v(view.pos.x + fwd.x * 4, 0, view.pos.z + fwd.z * 4) }, render3d.Mesh3D{ .mesh = "hero.glb", .cast_shadows = false }, render3d.Animator3D{ .lod_pin = true } });
     for (0..8) |_| sim.tick(dt);
@@ -426,7 +427,7 @@ fn churnCheck(gpa: std.mem.Allocator, f: *Failure) !void {
     var d1: usize = 0;
     const off = try churn(gpa, lodm.off, &b0, &a0, &d0);
     const on = try churn(gpa, only(.{ .rate_lod = true, .budget = 30 }), &b1, &a1, &d1);
-    std.debug.print("hero3d: animlod churn: pose cache {d} rows before the crowd, {d} with it, {d} after it despawned\n", .{ b1, d1, a1 });
+    std.debug.print("checks3d: animlod churn: pose cache {d} rows before the crowd, {d} with it, {d} after it despawned\n", .{ b1, d1, a1 });
     failf(f, off.hash == on.hash and off.with_palette == on.with_palette, "after a despawn, a respawn, a model swap and a graph swap the pinned entities show a different pose than the old path ({d} and {d} palettes)", .{ on.with_palette, off.with_palette });
     failf(f, d1 > b1 and a1 == b1, "the pose cache holds {d} rows after the crowd despawned, {d} before it and {d} with it", .{ a1, b1, d1 });
 }
@@ -440,7 +441,7 @@ fn shadowOnly(gpa: std.mem.Allocator, f: *Failure) !void {
         defer sim.destroy(gpa);
         sim.tick(dt);
         sim.tick(dt);
-        const view = e.camera3d.current(&sim.world);
+        const view = e.camera3d.current(sim.world);
         const fwd = view.rot.rotate(Vec3.forward);
         _ = try sim.world.resource(anim.Anim).?.loadGraph(asset);
         const ent = sim.world.spawn(.{ Crowd{}, tr.Transform3D{ .pos = Vec3.v(view.pos.x - fwd.x * 3, 0, view.pos.z - fwd.z * 3) }, render3d.Mesh3D{ .mesh = "hero.glb", .cast_shadows = cast }, render3d.Animator3D{}, graph.AnimGraph{ .asset = asset } });
@@ -470,7 +471,7 @@ fn shareMore(gpa: std.mem.Allocator, f: *Failure) !void {
         defer sim.destroy(gpa);
         sim.tick(dt);
         sim.tick(dt);
-        const view = e.camera3d.current(&sim.world);
+        const view = e.camera3d.current(sim.world);
         const fwd = view.rot.rotate(Vec3.forward);
         for (0..40) |i| {
             const p = view.pos.add(fwd.scale(5 + @as(f32, @floatFromInt(i % 8))));
@@ -486,7 +487,7 @@ fn shareMore(gpa: std.mem.Allocator, f: *Failure) !void {
             if (share and t == 20) shared_mid = lodm.stats.shared;
             if (share and t == 85) shared_after = lodm.stats.shared;
         }
-        render3d.render.beginFrame(&sim.world, view, 1);
+        render3d.render.beginFrame(sim.world, view, 1);
         skin_shared[k] = render3d.render.stats.skin_shared;
         skin_meshes[k] = render3d.render.stats.skin_meshes;
     }
@@ -503,7 +504,7 @@ fn twoViews(gpa: std.mem.Allocator, f: *Failure) !void {
     defer sim.destroy(gpa);
     sim.tick(dt);
     sim.tick(dt);
-    const view = e.camera3d.current(&sim.world);
+    const view = e.camera3d.current(sim.world);
     const fwd = view.rot.rotate(Vec3.forward);
     var view2 = view;
     view2.rot = Quat.axisAngle(Vec3.up, std.math.pi).mul(view.rot);
@@ -512,7 +513,7 @@ fn twoViews(gpa: std.mem.Allocator, f: *Failure) !void {
     var stale_ticks: u32 = 0;
     var caught: u32 = 0;
     for (0..30) |_| {
-        render3d.render.beginFrame(&sim.world, view, 1);
+        render3d.render.beginFrame(sim.world, view, 1);
         render3d.render.prepareView(1, view2);
         caught += lodm.stats.caught_up;
         render3d.render.prepareView(0, null);
@@ -580,14 +581,14 @@ fn boundsCheck(gpa: std.mem.Allocator, f: *Failure) !void {
             }
         }
     }
-    std.debug.print("hero3d: animlod bounds: {d} posed vertices of a graph with layers, blends and a jump and of a crossfading animator; the farthest outside the culling box {d:.4} m, outside the clips' box alone {d:.4} m\n", .{ checked, worst_out, worst_clip_box });
+    std.debug.print("checks3d: animlod bounds: {d} posed vertices of a graph with layers, blends and a jump and of a crossfading animator; the farthest outside the culling box {d:.4} m, outside the clips' box alone {d:.4} m\n", .{ checked, worst_out, worst_clip_box });
     failf(f, worst_out <= 1e-4, "a posed vertex lies {d:.4} m outside the box that culls the mesh", .{worst_out});
     failf(f, worst_clip_box <= 1e-4, "a posed vertex lies {d:.4} m outside the box the clips make", .{worst_clip_box});
 }
 
 pub fn run(gpa: std.mem.Allocator) u8 {
     return runInner(gpa) catch |err| {
-        std.debug.print("hero3d: animlod check FAIL: {s}\n", .{@errorName(err)});
+        std.debug.print("checks3d: animlod check FAIL: {s}\n", .{@errorName(err)});
         return 1;
     };
 }
@@ -599,7 +600,7 @@ fn skinnedLod(gpa: std.mem.Allocator, f: *Failure) !void {
     defer sim.destroy(gpa);
     sim.tick(dt);
     sim.tick(dt);
-    const view = e.camera3d.current(&sim.world);
+    const view = e.camera3d.current(sim.world);
     const fwd = view.rot.rotate(Vec3.forward);
     const ent = sim.world.spawn(.{
         Crowd{},
@@ -608,6 +609,7 @@ fn skinnedLod(gpa: std.mem.Allocator, f: *Failure) !void {
         render3d.Animator3D{ .clip = "Idle-loop" },
     });
     sim.tick(dt);
+    render3d.render.beginFrame(sim.world, e.camera3d.current(sim.world), 1);
     const mr = sim.world.get(render3d.Mesh3D, ent).?;
     const md = &render3d.assets.get(mr.rt.asset).model;
     failf(f, md.skin != null and md.lod_levels > 1, "the skinned hero has {d} levels of detail", .{md.lod_levels});
@@ -615,10 +617,10 @@ fn skinnedLod(gpa: std.mem.Allocator, f: *Failure) !void {
     for ([_]f32{ 3, 150 }, 0..) |d, k| {
         sim.world.get(tr.Transform3D, ent).?.pos = Vec3.v(view.pos.x + fwd.x * d, 0, view.pos.z + fwd.z * d);
         sim.tick(dt);
-        for (0..3) |_| render3d.render.beginFrame(&sim.world, view, 1);
+        for (0..3) |_| render3d.render.beginFrame(sim.world, view, 1);
         tris[k] = render3d.render.stats.triangles;
     }
-    std.debug.print("hero3d: animlod skinned lod: {d} levels, the hero's frame has {d} triangles at 3 m and {d} at 150 m\n", .{ md.lod_levels, tris[0], tris[1] });
+    std.debug.print("checks3d: animlod skinned lod: {d} levels, the hero's frame has {d} triangles at 3 m and {d} at 150 m\n", .{ md.lod_levels, tris[0], tris[1] });
     failf(f, tris[1] < tris[0], "the skinned hero draws {d} triangles at 150 m and {d} at 3 m", .{ tris[1], tris[0] });
 }
 
@@ -710,7 +712,7 @@ fn runInner(gpa: std.mem.Allocator) !u8 {
     const lod_ratio = windowRatio(&alone, &lod_pop);
     const hold_ratio = windowRatio(&alone, &hold_pop);
     const budget_ratio = windowRatio(&alone, &budget_pop);
-    std.debug.print("hero3d: animlod pop: largest joint step in a tick as a multiple of the full-rate series' largest step in the 8 ticks before: {d:.2} with rate LOD, {d:.2} under a budget, {d:.2} holding the pose (bound {d:.1}); worst steps {d:.4} m full rate, {d:.4} rate LOD, {d:.4} budget, {d:.4} held; the graph tests' bound is {d:.4} m\n", .{ lod_ratio, budget_ratio, hold_ratio, pop_factor, alone.worst, lod_pop.worst, budget_pop.worst, hold_pop.worst, alone.worst + 0.5 * (dt / 0.125) });
+    std.debug.print("checks3d: animlod pop: largest joint step in a tick as a multiple of the full-rate series' largest step in the 8 ticks before: {d:.2} with rate LOD, {d:.2} under a budget, {d:.2} holding the pose (bound {d:.1}); worst steps {d:.4} m full rate, {d:.4} rate LOD, {d:.4} budget, {d:.4} held; the graph tests' bound is {d:.4} m\n", .{ lod_ratio, budget_ratio, hold_ratio, pop_factor, alone.worst, lod_pop.worst, budget_pop.worst, hold_pop.worst, alone.worst + 0.5 * (dt / 0.125) });
     failf(&f, lod_ratio <= pop_factor, "a joint moved {d:.2} times the normal step in a tick with rate LOD, the bound is {d:.1}", .{ lod_ratio, pop_factor });
     failf(&f, budget_ratio <= pop_factor, "a joint moved {d:.2} times the normal step in a tick under a budget, the bound is {d:.1}", .{ budget_ratio, pop_factor });
     failf(&f, hold_ratio > pop_factor, "holding the pose stays within the bound ({d:.2}), so the bound proves nothing", .{hold_ratio});
@@ -724,7 +726,7 @@ fn runInner(gpa: std.mem.Allocator) !u8 {
 
     const with_wall = try hiddenRun(gpa, true, true);
     const reference = try hiddenRun(gpa, false, true);
-    std.debug.print("hero3d: animlod hidden: {d} entities of the crowd not evaluated behind a wall that culled {d} meshes, {d} evaluated after it moved, {d} caught up\n", .{ with_wall.h.hidden, with_wall.h.occlusion_culled, with_wall.h.evaluated_hidden_run, with_wall.h.caught_up });
+    std.debug.print("checks3d: animlod hidden: {d} entities of the crowd not evaluated behind a wall that culled {d} meshes, {d} evaluated after it moved, {d} caught up\n", .{ with_wall.h.hidden, with_wall.h.occlusion_culled, with_wall.h.evaluated_hidden_run, with_wall.h.caught_up });
     failf(&f, with_wall.h.hidden >= 30, "{d} of 30 entities behind the wall were left out of the tick", .{with_wall.h.hidden});
     failf(&f, reference.h.hidden == 0, "with the feature off {d} entities were hidden", .{reference.h.hidden});
     failf(&f, with_wall.h.caught_up >= 30, "{d} of 30 entities got a pose when they came into view", .{with_wall.h.caught_up});
@@ -741,7 +743,7 @@ fn runInner(gpa: std.mem.Allocator) !u8 {
     try boundsCheck(gpa, &f);
     failf(&f, off.min_palettes == n_crowd and ident.min_palettes == n_crowd and rate.min_palettes == n_crowd and b0.min_palettes == n_crowd and all0.min_palettes == n_crowd, "a tick left an entity of the crowd without a palette", .{});
 
-    if (f.ok) std.debug.print("hero3d: animlod check passed: palettes identical with the features idle, rate {d:.1} of {d} evaluations a tick, budget {d} with a longest wait of {d} ticks, shared poses equal, pop {d:.3}x, hashes equal across features and workers, hidden entities skipped and caught up\n", .{ mean_eval, n_crowd, budget, b0.max_wait, lod_ratio });
+    if (f.ok) std.debug.print("checks3d: animlod check passed: palettes identical with the features idle, rate {d:.1} of {d} evaluations a tick, budget {d} with a longest wait of {d} ticks, shared poses equal, pop {d:.3}x, hashes equal across features and workers, hidden entities skipped and caught up\n", .{ mean_eval, n_crowd, budget, b0.max_wait, lod_ratio });
     return if (f.ok) 0 else 1;
 }
 
@@ -752,15 +754,15 @@ fn workerLabel(workers: ?u32, buf: []u8) []const u8 {
 
 const Config = struct { name: []const u8, st: lodm.Settings };
 
-pub fn bench(gpa: std.mem.Allocator, n: u32, only_config: ?[]const u8, only_workers: ?[]const u8) u8 {
+pub fn bench(gpa: std.mem.Allocator, n: u32, only_config: ?[]const u8, only_workers: ?u32) u8 {
     benchInner(gpa, n, only_config, only_workers) catch |err| {
-        std.debug.print("hero3d: animlod bench FAIL: {s}\n", .{@errorName(err)});
+        std.debug.print("checks3d: animlod bench FAIL: {s}\n", .{@errorName(err)});
         return 1;
     };
     return 0;
 }
 
-fn benchInner(gpa: std.mem.Allocator, n: u32, only_config: ?[]const u8, only_workers: ?[]const u8) !void {
+fn benchInner(gpa: std.mem.Allocator, n: u32, only_config: ?[]const u8, only_workers: ?u32) !void {
     const configs = [_]Config{
         .{ .name = "off", .st = lodm.off },
         .{ .name = "defaults", .st = .{} },
@@ -771,7 +773,7 @@ fn benchInner(gpa: std.mem.Allocator, n: u32, only_config: ?[]const u8, only_wor
         .{ .name = "all", .st = only(.{ .rate_lod = true, .share_poses = true, .budget = 1000, .skip_hidden = true }) },
     };
     var wbuf: [8]u8 = undefined;
-    const picked: [1]?u32 = .{if (only_workers) |ow| (std.fmt.parseInt(u32, ow, 10) catch null) else null};
+    const picked: [1]?u32 = .{only_workers};
     const worker_list: []const ?u32 = if (only_workers != null) &picked else &.{ 0, 1, 2, 4, 8, null };
     for (worker_list) |workers| {
         for (configs) |c| {

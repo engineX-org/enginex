@@ -254,4 +254,10 @@ pub const checks = [_]Check{
         .runs = &.{ .{ .name = "ref", .graph = "checks3d.zon" }, .{ .name = "check" }, .{ .name = "repeat" } },
         .about = "Rendered check of trails (window and GPU)",
     },
+    .{
+        .name = "animlodbench",
+        .scene = "scenes/animtest.scene",
+        .bench = true,
+        .about = "Animation time of a crowd with each animation level of detail switch, for 0, 1, 2, 4, 8 and all workers (CPU only)",
+    },
 };

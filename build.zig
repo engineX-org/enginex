@@ -780,58 +780,6 @@ pub fn build(b: *std.Build) !void {
     test_step.dependOn(&hero3d_tests_run.step);
     test_hero3d.dependOn(&hero3d_tests_run.step);
 
-    const test_hero3d_anim = b.step("test-hero3d-anim", "Headless check of tweens and timelines on a hero3d world");
-    {
-        const r = b.addRunArtifact(hero3d.exe);
-        r.setCwd(b.path("."));
-        r.addArgs(&.{ "--headless", "--anim-check" });
-        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
-        r.has_side_effects = true;
-        r.expectExitCode(0);
-        test_step.dependOn(&r.step);
-        test_hero3d.dependOn(&r.step);
-        test_hero3d_anim.dependOn(&r.step);
-    }
-
-    const test_hero3d_animgraph = b.step("test-hero3d-animgraph", "Headless check of an animation graph on a hero3d world");
-    {
-        const r = b.addRunArtifact(hero3d.exe);
-        r.setCwd(b.path("."));
-        r.addArgs(&.{ "--headless", "--animgraph-check" });
-        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
-        r.has_side_effects = true;
-        r.expectExitCode(0);
-        test_step.dependOn(&r.step);
-        test_hero3d.dependOn(&r.step);
-        test_hero3d_animgraph.dependOn(&r.step);
-    }
-
-    const test_hero3d_animlod = b.step("test-hero3d-animlod", "Headless check of the animation level of detail on a crowd of the hero");
-    {
-        const r = b.addRunArtifact(hero3d.exe);
-        r.setCwd(b.path("."));
-        r.addArgs(&.{ "--headless", "--animlod-check" });
-        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
-        r.has_side_effects = true;
-        r.expectExitCode(0);
-        test_step.dependOn(&r.step);
-        test_hero3d.dependOn(&r.step);
-        test_hero3d_animlod.dependOn(&r.step);
-    }
-
-    const test_hero3d_attach = b.step("test-hero3d-attach", "Headless check of entities attached to joints on a hero3d world");
-    {
-        const r = b.addRunArtifact(hero3d.exe);
-        r.setCwd(b.path("."));
-        r.addArgs(&.{ "--headless", "--attach-check" });
-        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
-        r.has_side_effects = true;
-        r.expectExitCode(0);
-        test_step.dependOn(&r.step);
-        test_hero3d.dependOn(&r.step);
-        test_hero3d_attach.dependOn(&r.step);
-    }
-
     // Needs a window and a GPU.
     const test_hero3d_editor_nav = b.step("test-hero3d-editor-nav", "Editor check of navigation on hero3d: bake, overlay, agent path (window and GPU)");
     if (opt_editor) {
@@ -863,6 +811,7 @@ pub fn build(b: *std.Build) !void {
     const test_checks3d = b.step("test-checks3d", "Every rendered check of checks/3d (window and GPU)");
     const test_checks3d_editor = b.step("test-checks3d-editor", "The editor checks of checks/3d (window and GPU)");
     for (checks3d_manifest.checks) |c| {
+        if (c.bench) continue;
         const step = b.step(b.fmt("test-checks3d-{s}", .{c.name}), c.about);
         if (c.kind == .editor and !opt_editor) continue;
         var prev: ?*std.Build.Step = null;
@@ -887,7 +836,8 @@ pub fn build(b: *std.Build) !void {
         if (!c.bench or opt_check == null or !std.mem.eql(u8, c.name, opt_check.?)) continue;
         const r = b.addRunArtifact(checks3d.exe);
         r.setCwd(b.path("."));
-        r.addArgs(&.{ b.fmt("--check={s}", .{c.name}), b.fmt("--bench=zig-out/bench/{s}.json", .{c.name}) });
+        r.addArg(b.fmt("--check={s}", .{c.name}));
+        r.addArgs(c.args);
         r.has_side_effects = true;
         r.expectExitCode(0);
         bench_checks3d.dependOn(&r.step);
@@ -905,6 +855,17 @@ pub fn build(b: *std.Build) !void {
     checks3d_tests_run.setCwd(b.path("."));
     test_step.dependOn(&checks3d_tests_run.step);
     b.step("test-checks3d-scenes", "Every checks3d scene loads and is in canonical form").dependOn(&checks3d_tests_run.step);
+    const checks3d_anim_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("checks/3d/anim_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "enginex", .module = checks3d.engine }},
+    }) });
+    const checks3d_anim_run = b.addRunArtifact(checks3d_anim_tests);
+    checks3d_anim_run.setCwd(b.path("."));
+    test_step.dependOn(&checks3d_anim_run.step);
+    b.step("test-checks3d-anim", "Headless checks of tweens, timelines, animation graphs, animation level of detail and joint attachments on a plain world").dependOn(&checks3d_anim_run.step);
 
     // anim3d (examples/anim3d): a rigged character driven by an animation graph.
     //   zig build anim3d -- [--shot=/abs/file.png] [--shot-tick=<n>] [--demo] [--editor]

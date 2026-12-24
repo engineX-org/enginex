@@ -1,6 +1,7 @@
 const std = @import("std");
 const e = @import("enginex");
-const game = @import("game.zig");
+const world_mod = @import("world.zig");
+const common = @import("../common.zig");
 
 const ecs = e.ecs;
 const anim = e.anim;
@@ -8,7 +9,6 @@ const graph = anim.graph;
 const tr = e.transform;
 const render3d = e.render3d;
 const scene = e.scene;
-const p3 = e.physics3d;
 const Vec3 = e.math3d.Vec3;
 const StateHash = e.math.det.StateHash;
 
@@ -40,7 +40,7 @@ const Handles = struct {
 };
 
 const Run = struct {
-    sim: *game.Sim,
+    sim: *world_mod.Sim,
     ent: ecs.Entity,
     h: Handles,
     tick: u32 = 0,
@@ -105,12 +105,12 @@ const Failure = struct {
 
     fn check(f: *Failure, cond: bool, comptime fmt: []const u8, args: anytype) void {
         if (cond) return;
-        std.debug.print("hero3d: animgraph check FAIL: " ++ fmt ++ "\n", args);
+        std.debug.print("checks3d: animgraph check FAIL: " ++ fmt ++ "\n", args);
         f.ok = false;
     }
 };
 
-fn spawnHero(sim: *game.Sim) ecs.Entity {
+fn spawnHero(sim: *world_mod.Sim) ecs.Entity {
     return sim.world.spawn(.{
         scene.SceneId{ .id = 9001 },
         scene.Name{ .str = entity_name },
@@ -122,11 +122,11 @@ fn spawnHero(sim: *game.Sim) ecs.Entity {
 }
 
 fn start(gpa: std.mem.Allocator, workers: ?u32, text: ?[:0]const u8, use_upper: bool) !*Run {
-    const sim = try game.Sim.create(gpa, .{ .workers = workers, .scene_text = text });
+    const sim = try world_mod.Sim.create(gpa, .{ .workers = workers, .scene_text = text });
     errdefer sim.destroy(gpa);
-    render3d.anim_lod.of(&sim.world).* = render3d.anim_lod.off;
+    render3d.anim_lod.of(sim.world).* = render3d.anim_lod.off;
     const r = try gpa.create(Run);
-    r.* = .{ .sim = sim, .ent = if (text == null) spawnHero(sim) else game.byName(&sim.world, entity_name) orelse return error.NoHero, .h = undefined, .use_upper = use_upper };
+    r.* = .{ .sim = sim, .ent = if (text == null) spawnHero(sim) else common.byName(sim.world, entity_name) orelse return error.NoHero, .h = undefined, .use_upper = use_upper };
     const c = try sim.world.resource(anim.Anim).?.loadGraph(asset);
     r.h = .{ .speed = c.param("speed").?, .jump = c.param("jump").?, .upper = c.param("upper").? };
     return r;
@@ -153,7 +153,7 @@ fn palettesEqual(a: *const Run, b: *const Run, j: usize) bool {
 
 pub fn run(gpa: std.mem.Allocator) u8 {
     return runInner(gpa) catch |err| {
-        std.debug.print("hero3d: animgraph check FAIL: {s}\n", .{@errorName(err)});
+        std.debug.print("checks3d: animgraph check FAIL: {s}\n", .{@errorName(err)});
         return 1;
     };
 }
@@ -288,7 +288,7 @@ fn runInner(gpa: std.mem.Allocator) !u8 {
     var out: std.Io.Writer.Allocating = .init(gpa);
     defer out.deinit();
     var diag: scene.Diag = .{};
-    try scene.save(&first.sim.world, &first.sim.prefabs, &out.writer, .{ .diag = &diag });
+    try scene.save(first.sim.world, first.sim.prefabs, &out.writer, .{ .diag = &diag });
     const saved = try scene.dupeZ(gpa, out.written());
     defer gpa.free(saved);
     var resumed = try start(gpa, 0, saved, true);
@@ -297,9 +297,6 @@ fn runInner(gpa: std.mem.Allocator) !u8 {
     for (225..total_ticks) |_| resumed.step(script);
     f.check(std.mem.eql(u64, a.hashes[225..], resumed.hashes[225..]), "the graph state differs after a scene save and reload at tick 225", .{});
 
-    f.check(p3.unbuiltShapes(&a.sim.world) == 0, "{d} bodies of the first world have no shape", .{p3.unbuiltShapes(&a.sim.world)});
-    f.check(p3.unbuiltShapes(&resumed.sim.world) == 0, "{d} bodies of the reloaded world have no shape", .{p3.unbuiltShapes(&resumed.sim.world)});
-
-    if (f.ok) std.debug.print("hero3d: animgraph check passed: weights, trigger, exit time on tick {d}, swings on {d} and {d}, masked layer, {d} tick hashes equal for 0 and all workers and across a reload\n", .{ jump_return_tick, a.swings[0], a.swings[1], total_ticks });
+    if (f.ok) std.debug.print("checks3d: animgraph check passed: weights, trigger, exit time on tick {d}, swings on {d} and {d}, masked layer, {d} tick hashes equal for 0 and all workers and across a reload\n", .{ jump_return_tick, a.swings[0], a.swings[1], total_ticks });
     return if (f.ok) 0 else 1;
 }

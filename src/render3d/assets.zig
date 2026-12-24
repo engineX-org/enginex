@@ -16,6 +16,7 @@ const model_mod = @import("model.zig");
 const clip_library = @import("clip_library.zig");
 const startup = @import("../startup.zig");
 const jobs = @import("../ecs/jobs.zig");
+const lod = @import("lod.zig");
 
 pub const Model = model_mod.Model;
 pub const Vertex = model_mod.Vertex;
@@ -81,6 +82,7 @@ pub const MeshGpu = struct {
     skin_vb: sg.Buffer = .{},
     skin_vb1: sg.Buffer = .{},
     ib: sg.Buffer = .{},
+    ib_bytes: usize = 0,
     prims: []Prim = &.{},
     morph: ?MorphGpu = null,
     skin: ?SkinGpu = null,
@@ -153,7 +155,11 @@ pub fn find(path: []const u8) ?Handle {
     return null;
 }
 
+var lod_applied: ?lod.Build = null;
+var lod_dirty = false;
+
 fn insert(a: *Asset) Handle {
+    if (!lod.sameBuild(a.model.lod_built, lod_applied)) lod_dirty = true;
     for (assets.items, 0..) |slot, i| if (slot == null) {
         assets.items[i] = a;
         return @intCast(i);
@@ -274,6 +280,33 @@ fn freeAsset(a: *Asset) void {
     alloc.destroy(a);
 }
 
+/// Makes the generated levels of detail of every loaded model match `lod.settings` (see `lod.zig`). The
+/// renderer calls it at the start of each frame; it costs one comparison of the settings while none that
+/// shape the levels has changed and no model has loaded with other ones.
+pub fn syncLod() void {
+    const want = lod.wanted();
+    if (!lod_dirty and lod.sameBuild(lod_applied, want)) return;
+    lod_applied = want;
+    lod_dirty = false;
+    for (assets.items) |slot| if (slot) |a| {
+        const changed = a.model.syncLods() catch |e| {
+            std.debug.print("lod: {s}: {s}\n", .{ a.path, @errorName(e) });
+            a.model.lod_built = lod.wanted();
+            continue;
+        };
+        if (!changed) continue;
+        for (a.model.meshes, a.meshes) |mesh, *g| {
+            for (mesh.primitives, g.prims) |p, *out| out.lods = p.lods;
+            if (!a.has_gpu) continue;
+            a.bytes -= g.ib_bytes;
+            sg.destroyBuffer(g.ib);
+            g.ib = sg.makeBuffer(.{ .usage = .{ .index_buffer = true }, .data = .{ .ptr = mesh.indices.ptr, .size = mesh.indices.len * 4 } });
+            g.ib_bytes = mesh.indices.len * 4;
+            a.bytes += g.ib_bytes;
+        }
+    };
+}
+
 /// Frees every model and texture (shutdown, tests).
 pub fn unloadAll() void {
     defer clip_library.deinit();
@@ -352,6 +385,7 @@ fn uploadModel(a: *Asset) LoadError!void {
             };
         }
         g.ib = sg.makeBuffer(.{ .usage = .{ .index_buffer = true }, .data = .{ .ptr = mesh.indices.ptr, .size = mesh.indices.len * 4 } });
+        g.ib_bytes = mesh.indices.len * 4;
     }
 }
 
