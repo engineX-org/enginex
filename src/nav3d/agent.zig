@@ -21,7 +21,9 @@ pub const AgentState = enum {
 
 /// Moves along a path found on the world's navigation mesh. Set a target with `setTarget` or
 /// `setTargetEntity`; read `desired_velocity` and `next_corner` after the nav system ran in `.update`.
-/// The position is the `Transform3D` of the entity, which for a character is its feet.
+/// The position is the `Transform3D` of the entity, which for a character is its feet. With a
+/// `steering.SteerAgent`, `state` is `.arrived` also while avoidance holds the agent in a queue at a
+/// target that is full.
 pub const NavAgent3D = struct {
     pub const scene_dims = .@"3d";
     /// Meters per second along the path.

@@ -398,3 +398,69 @@ test "steering: with the game flag every agent draws its radius, range and both 
     const per_agent = 2 * 32 + 2 * 3;
     try std.testing.expectEqual(@as(usize, 2 * per_agent), debug.lines(&w, .d2).len);
 }
+
+fn converge(workers: u32, starts: []const Vec2, target: Vec2, stop: f32, queue_after: f32) !Report {
+    var w = try newWorld(workers);
+    defer w.deinit();
+    var ents: [32]ecs.Entity = undefined;
+    for (starts, 0..) |pos, i| {
+        ents[i] = w.spawn(.{
+            Transform2D{ .pos = pos },
+            SteerAgent{ .radius = 9, .max_speed = 110, .max_acceleration = 600, .time_horizon = 1.5, .max_neighbors = 8, .queue_after = queue_after },
+            SteerGoal{ .kind = .arrive, .point = target, .slowing_radius = stop + 1, .stopping_distance = stop },
+        });
+    }
+    return run2d(&w, ents[0..starts.len], 1500);
+}
+
+const corner_target = Vec2{ .x = 1180, .y = 590 };
+const corner_starts = [_]Vec2{
+    .{ .x = 60, .y = 60 },
+    .{ .x = 60, .y = 360 },
+    .{ .x = 1200, .y = 60 },
+    .{ .x = 60, .y = 660 },
+    .{ .x = 700, .y = 60 },
+    .{ .x = 300, .y = 360 },
+};
+
+test "steering: six agents that arrive late at a target held by the others settle too" {
+    const r = try converge(0, &corner_starts, corner_target, 28, 4);
+    std.debug.print("steering: six on one target min_gap={d:.3} arrived={d}/6 last_moving={d}\n", .{ r.min_gap, r.arrived, r.last_moving });
+    try std.testing.expectEqual(@as(u32, 6), r.arrived);
+    try std.testing.expect(r.last_moving < 1200);
+    try std.testing.expect(r.min_gap >= -0.2);
+}
+
+fn ring(comptime n: usize) [n]Vec2 {
+    var out: [n]Vec2 = undefined;
+    for (0..n) |i| {
+        const a = m.TAU * @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(n));
+        out[i] = corner_target.add(.{ .x = 320 * @cos(a), .y = 320 * @sin(a) });
+    }
+    return out;
+}
+
+test "steering: a crowd of 20 on one target that holds fewer settles, and 0 and 4 workers agree" {
+    const starts = ring(20);
+    const a = try converge(0, &starts, corner_target, 28, 4);
+    const b = try converge(4, &starts, corner_target, 28, 4);
+    std.debug.print("steering: crowd of 20 on one target min_gap={d:.3} arrived={d}/20 last_moving={d} hash 0x{x:0>16}\n", .{ a.min_gap, a.arrived, a.last_moving, a.hash });
+    try std.testing.expectEqual(@as(u32, 20), a.arrived);
+    try std.testing.expect(a.last_moving < 1200);
+    try std.testing.expect(a.min_gap >= -0.2);
+    try std.testing.expectEqual(a.hash, b.hash);
+    const six0 = try converge(0, &corner_starts, corner_target, 28, 4);
+    const six4 = try converge(4, &corner_starts, corner_target, 28, 4);
+    try std.testing.expectEqual(six0.hash, six4.hash);
+}
+
+test "steering: a shorter queue_after settles the six agents sooner and a longer one later" {
+    const quick = try converge(0, &corner_starts, corner_target, 28, 1);
+    const normal = try converge(0, &corner_starts, corner_target, 28, 4);
+    const slow = try converge(0, &corner_starts, corner_target, 28, 8);
+    std.debug.print("steering: settled at tick quick={d} normal={d} slow={d} arrived {d} {d} {d}\n", .{ quick.last_moving, normal.last_moving, slow.last_moving, quick.arrived, normal.arrived, slow.arrived });
+    try std.testing.expectEqual(@as(u32, 6), quick.arrived);
+    try std.testing.expectEqual(@as(u32, 6), slow.arrived);
+    try std.testing.expect(quick.last_moving < normal.last_moving);
+    try std.testing.expect(normal.last_moving < slow.last_moving);
+}
