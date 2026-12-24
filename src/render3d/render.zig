@@ -270,6 +270,7 @@ pub const Sun = struct {
     normal_bias: f32,
     /// The light's `volumetric_fog_energy`.
     fog_energy: f32 = 1,
+    size: f32 = 0,
     vp: [max_cascades]Mat4,
     far: [4]f32,
     texel: [4]f32,
@@ -302,6 +303,7 @@ pub const Frame = struct {
     n_spot_shadows: u32 = 0,
     spot_vp: [lights_mod.max_spot_shadows]Mat4 = @splat(Mat4.identity),
     spot_bias: [4]f32 = @splat(0),
+    spot_nf: [4][4]f32 = @splat(.{ 0, 0, 0, 0 }),
     n_point_shadows: u32 = 0,
     point_pos: [lights_mod.max_point_shadows]Vec3 = @splat(Vec3.v(0, 0, 0)),
     point_range: [lights_mod.max_point_shadows]f32 = @splat(0),
@@ -890,7 +892,7 @@ fn pointShadowsWanted() bool {
     return settings.shadows and settings.point_shadows and (point_slot != null or gfx.headless);
 }
 
-const SpotPick = struct { idx: u32, d2: f32, bias: f32, outer: f32, range: f32 };
+const SpotPick = struct { idx: u32, d2: f32, bias: f32, outer: f32, range: f32, radius: f32 };
 
 fn gatherFrom(w: *ecs.World, view: cam3d.View3D, count: *u32, spot_ent: *[lights_mod.max_spot_shadows]SpotPick, n_spot_p: *usize, point_pick: *shadow.PointPicker) void {
     var n = count.*;
@@ -912,6 +914,7 @@ fn gatherFrom(w: *ecs.World, view: cam3d.View3D, count: *u32, spot_ent: *[lights
                 .depth_bias = l.depth_bias,
                 .normal_bias = l.normal_bias,
                 .fog_energy = l.volumetric_fog_energy,
+                .size = @tan(std.math.degreesToRadians(@max(l.angular_size_deg, 0))),
                 .vp = @splat(Mat4.identity),
                 .far = @splat(0),
                 .texel = @splat(0),
@@ -947,14 +950,14 @@ fn gatherFrom(w: *ecs.World, view: cam3d.View3D, count: *u32, spot_ent: *[lights
                 const d2 = g.pos.sub(view.pos).lengthSq();
                 // The nearest shadowing spots get the maps.
                 if (n_spot < lights_mod.max_spot_shadows) {
-                    spot_ent[n_spot] = .{ .idx = n, .d2 = d2, .bias = l.depth_bias, .outer = l.outer_deg, .range = l.range };
+                    spot_ent[n_spot] = .{ .idx = n, .d2 = d2, .bias = l.depth_bias, .outer = l.outer_deg, .range = l.range, .radius = l.radius };
                     n_spot += 1;
                 } else {
                     var worst: usize = 0;
                     for (spot_ent[0..n_spot], 0..) |s, k| if (s.d2 > spot_ent[worst].d2) {
                         worst = k;
                     };
-                    if (d2 < spot_ent[worst].d2) spot_ent[worst] = .{ .idx = n, .d2 = d2, .bias = l.depth_bias, .outer = l.outer_deg, .range = l.range };
+                    if (d2 < spot_ent[worst].d2) spot_ent[worst] = .{ .idx = n, .d2 = d2, .bias = l.depth_bias, .outer = l.outer_deg, .range = l.range, .radius = l.radius };
                 }
             }
             n += 1;
@@ -984,6 +987,8 @@ fn finishLights(spot_ent: *const [lights_mod.max_spot_shadows]SpotPick, n_spot: 
         const dir = Vec3.v(pk.dir_cos_outer[0], pk.dir_cos_outer[1], pk.dir_cos_outer[2]);
         frame.spot_vp[slot] = shadow.spotMatrix(pos, dir, s.outer, s.range);
         frame.spot_bias[slot] = s.bias;
+        const fov = std.math.degreesToRadians(@min(2 * s.outer + 4, 170));
+        frame.spot_nf[slot] = .{ @max(0.05, s.range * 0.01), s.range, @max(s.radius, 0), @tan(fov * 0.5) };
     }
     frame.n_spot_shadows = @intCast(n_spot);
 }
@@ -2393,6 +2398,7 @@ fn frameBlock(plan: *const pl.Plan, ss: pl.Scene3DStep, color_size: [2]i32) shd_
     f.view_z = .{ vm[2], vm[6], vm[10], vm[14] };
     f.cluster = .{ v.near, v.far, @log(v.far / v.near), @floatFromInt(frame.n_lights) };
     f.decal_a = .{ @floatFromInt(frame.n_decals), decal.texels_per_decal, decal.decals_per_row, 0 };
+    f.shadow_a = .{ if (frame.taa_on) @floatFromInt(taa.frame_no % 16 + 1) else 0, if (frame.sun) |s| s.size else 0, 0, 0 };
     const amb_sky = ambient_sky.toLinear();
     const amb_ground = ambient_ground.toLinear();
     f.ambient_sky = .{ amb_sky.r, amb_sky.g, amb_sky.b, 1 };
@@ -2459,6 +2465,7 @@ fn frameBlock(plan: *const pl.Plan, ss: pl.Scene3DStep, color_size: [2]i32) shd_
     }
     for (0..lights_mod.max_spot_shadows) |i| f.spot_vp[i] = frame.spot_vp[i].m;
     f.spot_bias = frame.spot_bias;
+    for (0..lights_mod.max_spot_shadows) |i| f.spot_nf[i] = frame.spot_nf[i];
     f.spot_params = .{ 2048, 0, 0, 0 };
     if (spot_slot) |sl| f.spot_params[0] = @floatFromInt(gfx.slotSize(sl)[0]);
     if (point_slot) |sl| {
@@ -2641,10 +2648,11 @@ fn runVolfog(plan: *const pl.Plan, ss: pl.Scene3DStep) void {
         for (0..max_cascades) |i| p.cascade_vp[i] = s.vp[i].m;
         p.cascade_far = s.far;
         p.cascade_texel = s.texel;
-        p.sun_params = .{ s.depth_bias, 0, if (sun_slot) |sl| @floatFromInt(gfx.slotSize(sl)[0]) else 4096, 0 };
+        p.sun_params = .{ s.depth_bias, s.size, if (sun_slot) |sl| @floatFromInt(gfx.slotSize(sl)[0]) else 4096, 0 };
     }
     for (0..lights_mod.max_spot_shadows) |i| p.spot_vp[i] = frame.spot_vp[i].m;
     p.spot_bias = frame.spot_bias;
+    for (0..lights_mod.max_spot_shadows) |i| p.spot_nf[i] = frame.spot_nf[i];
     p.spot_params = .{ if (spot_slot) |sl| @floatFromInt(gfx.slotSize(sl)[0]) else 2048, 0, 0, 0 };
     if (e.volumetric_fog_ambient_inject > 0) {
         const k = e.volumetric_fog_ambient_inject;

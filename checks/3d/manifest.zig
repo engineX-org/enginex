@@ -56,6 +56,12 @@ pub const checks = [_]Check{
         .about = "Rendered check of sun and spot light shadows (window and GPU)",
     },
     .{
+        .name = "shadowedge",
+        .scene = "scenes/shadowedge.scene",
+        .graph = "aa.zon",
+        .about = "Rendered check of the edges of sun and spot shadows: no texel steps, no flicker, one width across a cascade seam (window and GPU)",
+    },
+    .{
         .name = "env",
         .scene = "scenes/env.scene",
         .about = "Rendered check of the sky, ambient light and reflections (window and GPU)",

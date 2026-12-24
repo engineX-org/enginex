@@ -456,7 +456,7 @@ fn shdcSubPath(b: *Build) []const u8 {
     return b.fmt("bin/{s}/sokol-shdc{s}", .{ dir, if (h.os.tag == .windows) ".exe" else "" });
 }
 
-const Shader = struct { name: []const u8, three_d: bool = false, compute: bool = false, fog: bool = false };
+const Shader = struct { name: []const u8, three_d: bool = false, compute: bool = false, fog: bool = false, shadow: bool = false };
 
 const shaders = [_]Shader{
     .{ .name = "sprite" },
@@ -470,7 +470,7 @@ const shaders = [_]Shader{
     .{ .name = "debugview" },
     .{ .name = "debugline" },
     .{ .name = "depth", .three_d = true },
-    .{ .name = "pbr", .three_d = true, .fog = true },
+    .{ .name = "pbr", .three_d = true, .fog = true, .shadow = true },
     .{ .name = "tonemap", .three_d = true },
     .{ .name = "ssao", .three_d = true },
     .{ .name = "taa", .three_d = true },
@@ -486,7 +486,7 @@ const shaders = [_]Shader{
     .{ .name = "cluster", .three_d = true, .compute = true },
     .{ .name = "morph", .three_d = true, .compute = true },
     .{ .name = "skin", .three_d = true, .compute = true },
-    .{ .name = "volfog", .three_d = true, .compute = true },
+    .{ .name = "volfog", .three_d = true, .compute = true, .shadow = true },
     .{ .name = "sdfgi", .three_d = true, .compute = true },
     .{ .name = "particles", .three_d = true },
     .{ .name = "particles_sim", .compute = true },
@@ -514,10 +514,14 @@ fn shaderOutput(eb: *Build, sh: *Flags, sokol_dep: *Build.Dependency, sh_def: Sh
         .{ .glsl410 = true, .metal_macos = true, .hlsl5 = true, .spirv_vk = true }
     else
         .{ .glsl410 = true, .glsl300es = true, .metal_macos = true, .hlsl5 = true, .wgsl = true, .spirv_vk = true };
-    var includes_buf: [1][]const u8 = undefined;
+    var includes_buf: [2][]const u8 = undefined;
     var n_includes: usize = 0;
     if (sh_def.fog) {
         includes_buf[n_includes] = "src/shaders/fog_amount.glsl";
+        n_includes += 1;
+    }
+    if (sh_def.shadow) {
+        includes_buf[n_includes] = "src/shaders/shadow_filter.glsl";
         n_includes += 1;
     }
     const includes = includes_buf[0..n_includes];

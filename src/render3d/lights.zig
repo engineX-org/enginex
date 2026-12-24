@@ -34,6 +34,9 @@ pub const DirectionalLight3D = struct {
     normal_bias: f32 = 1.5,
     /// Scales the light the volumetric fog scatters from this light; 0 leaves it out.
     volumetric_fog_energy: f32 = 1,
+    /// Angular size of the sun in degrees (the real one is about 0.5). Its shadows soften with the distance from the
+    /// caster to the lit surface; 0 keeps the width of their edge the same.
+    angular_size_deg: f32 = 0,
 };
 
 pub const PointLight3D = struct {
@@ -67,6 +70,9 @@ pub const SpotLight3D = struct {
     depth_bias: f32 = 0.02,
     /// Scales the light the volumetric fog scatters from this light; 0 leaves it out.
     volumetric_fog_energy: f32 = 1,
+    /// Radius of the light's source in metres. Its shadows soften with the distance from the caster to the lit
+    /// surface; 0 keeps the width of their edge the same.
+    radius: f32 = 0,
 };
 
 /// Lights per frame the renderer handles (point and spot together).

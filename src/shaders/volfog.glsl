@@ -14,6 +14,8 @@
 // Light: a light of colour c (the same units as the lit passes: a white surface facing it has
 // radiance c / pi) scatters `sigma_s * phase * c` per metre towards the camera, with the Henyey
 // Greenstein phase function normalised over the sphere.
+@include shadow_filter.glsl
+
 @cs cs_inject
 layout(local_size_x=8, local_size_y=8, local_size_z=1) in;
 layout(binding=0) uniform vf_params {
@@ -34,9 +36,10 @@ layout(binding=0) uniform vf_params {
     vec4 sun_color;        // linear colour times the light's fog energy, w = number of cascades (0: no shadow map)
     vec4 cascade_far;
     vec4 cascade_texel;
-    vec4 sun_params;       // depth bias in metres along the light, 0, atlas size in texels, 0
+    vec4 sun_params;       // depth bias in metres along the light, tan of the sun's angular size (0: shadows that do not soften with distance), atlas size in texels, 0
     vec4 spot_params;      // atlas size in texels
     vec4 spot_bias;
+    vec4 spot_nf[4];       // per spot shadow slot: near, far, radius of the source in metres, tan of half the field of view
     vec4 point_params;     // tile size, atlas width, atlas height, tan of the half angle of a tile (0 tile: no map)
     vec4 cluster;          // near, far, ln(far / near), lights in the texture
     vec4 counts;           // fog volumes, 0, 0, 0
@@ -75,22 +78,7 @@ float shadow_tap(texture2D tex, vec2 uv, float ref) {
     return texture(sampler2DShadow(tex, shadow_smp), vec3(uv, ref));
 }
 
-float shadow_pcf(texture2D tex, int tile, vec2 uv, float ref, float atlas) {
-    float texel = 2.0 / atlas;
-    uv = clamp(uv, vec2(2.0 * texel), vec2(1.0 - 2.0 * texel));
-    vec2 base = (vec2(float(tile & 1), float(tile >> 1)) + uv) * 0.5;
-    float s = 0.0;
-    for (int y = -1; y <= 1; y++) {
-        for (int x = -1; x <= 1; x++) {
-            s += shadow_tap(tex, base + vec2(float(x), float(y)) / atlas, ref);
-        }
-    }
-    return s / 9.0;
-}
-
-float pick(vec4 v, int i) {
-    return i == 0 ? v.x : (i == 1 ? v.y : (i == 2 ? v.z : v.w));
-}
+@include_block shadow_filter
 
 vec2 to_shadow_uv(vec3 ndc) {
     vec2 uv = ndc.xy * 0.5 + 0.5;
@@ -98,7 +86,7 @@ vec2 to_shadow_uv(vec3 ndc) {
     return uv;
 }
 
-float sun_shadow(vec3 wpos, float view_depth) {
+float sun_shadow(vec3 wpos, float view_depth, float turn) {
     int count = int(sun_color.w + 0.5);
     if (count == 0) return 1.0;
     int cascade = count;
@@ -110,10 +98,10 @@ float sun_shadow(vec3 wpos, float view_depth) {
     vec4 clip = vp * vec4(wpos, 1.0);
     vec3 ndc = clip.xyz / clip.w;
     float ndc_per_metre = length(vec3(vp[0][2], vp[1][2], vp[2][2]));
-    return shadow_pcf(sun_shadow_tex, cascade, to_shadow_uv(ndc), ndc.z - sun_params.x * ndc_per_metre, sun_params.z);
+    return sun_pcf(sun_shadow_tex, cascade, count, view_depth, to_shadow_uv(ndc), ndc.z - sun_params.x * ndc_per_metre, sun_params.z, ndc_per_metre, sun_params.y, turn);
 }
 
-float spot_shadow(int slot, vec3 wpos) {
+float spot_shadow(int slot, vec3 wpos, float turn) {
     mat4 vp = spot_vp[slot];
     vec4 clip = vp * vec4(wpos, 1.0);
     vec3 ndc = clip.xyz / clip.w;
@@ -121,7 +109,7 @@ float spot_shadow(int slot, vec3 wpos) {
     vec3 axis = vec3(vp[0][3], vp[1][3], vp[2][3]);
     vec4 nearer = vp * vec4(wpos - axis * pick(spot_bias, slot), 1.0);
     float ref = nearer.w > 1e-4 ? nearer.z / nearer.w : 0.0;
-    return shadow_pcf(spot_shadow_tex, slot, to_shadow_uv(ndc), ref, spot_params.x);
+    return spot_pcf(spot_shadow_tex, slot, to_shadow_uv(ndc), ref, spot_params.x, spot_nf[slot], turn);
 }
 
 // As `point_shadow` of pbr.glsl, without the normal offset.
@@ -192,6 +180,7 @@ void main() {
     // A spatial pattern for the offset along z, shifted every frame.
     float ign = fract(52.9829189 * fract(dot(vec2(id.xy), vec2(0.06711056, 0.00583715))));
     float jz = fract(ign + grid.w) - 0.5;
+    float turn = 6.2831853 * fract(ign * 7.13 + grid.w * 3.0);
     float nx = (float(id.x) + 0.5) / float(W) * 2.0 - 1.0;
     float ny = (float(id.y) + 0.5) / float(H) * 2.0 - 1.0;
     float t = (float(id.z) + 0.5 + jz) / float(D);
@@ -231,7 +220,7 @@ void main() {
         vec3 view_dir = to_cam / max(length(to_cam), 1e-3);
         vec3 lum = ambient.rgb;
         if (sun_dir.w > 0.5) {
-            float vis = sun_shadow(wpos, dist);
+            float vis = sun_shadow(wpos, dist, turn);
             lum += sun_color.rgb * (phase(-dot(sun_dir.xyz, view_dir)) * vis);
         }
         vec2 ndc = vec2(nx, ny);
@@ -261,7 +250,7 @@ void main() {
                 if (spot <= 0.0) continue;
                 radiance *= spot;
                 int slot = int(t3.y + 0.5);
-                if (t3.y > -0.5 && slot < 4) radiance *= spot_shadow(slot, wpos);
+                if (t3.y > -0.5 && slot < 4) radiance *= spot_shadow(slot, wpos, turn);
             } else {
                 int slot = int(t3.y + 0.5);
                 if (t3.y > -0.5 && slot < 4) radiance *= point_shadow(slot, t0, t3.z, wpos);
