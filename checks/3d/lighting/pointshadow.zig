@@ -1,16 +1,15 @@
-//! Rendered check of point light shadows (`--point-shadow-check`, needs a window and a GPU).
-//! `checks/point_shadow.scene` has two shadowed point lights, each with a caster between it and a
+//! Rendered check of point light shadows (`checks3d --check=pointshadow`, needs a window and a GPU).
+//! `scenes/pointshadow.scene` has two shadowed point lights, each with a caster between it and a
 //! patch of ground. The check takes a screenshot with the shadows on and one with them off, and
 //! compares the brightness of the shadowed patches and of lit patches next to them.
 const std = @import("std");
 const e = @import("enginex");
-const game = @import("game.zig");
+const common = @import("../common.zig");
 
+const ecs = e.ecs;
 const gfx = e.gfx;
 const render3d = e.render3d;
 const Vec3 = e.math3d.Vec3;
-
-pub const scene_text: [:0]const u8 = @embedFile("checks/point_shadow.scene");
 
 const on_png = "zig-out/point_shadow_on.png";
 const off_png = "zig-out/point_shadow_off.png";
@@ -30,16 +29,16 @@ pub const Check = struct {
     failed: bool = false,
 
     /// Call once per rendered frame after the frame is built. Returns the exit code when done.
-    pub fn step(self: *Check, sim: *game.Sim, frames: u32, tick_count: u32) ?u8 {
+    pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
         if (tick_count < 40 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         switch (frames - self.t0) {
-            0 => setShadows(sim, true),
+            0 => setShadows(world, true),
             3 => {
                 self.on_lights = render3d.render.stats.point_lights;
                 gfx.requestScreenshot(on_png);
             },
-            12 => setShadows(sim, false),
+            12 => setShadows(world, false),
             15 => {
                 self.off_lights = render3d.render.stats.point_lights;
                 gfx.requestScreenshot(off_png);
@@ -51,7 +50,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
+        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -71,12 +70,12 @@ pub const Check = struct {
             const a = luma(on, px, py);
             const b = luma(off, px, py);
             const ratio = a / @max(b, 1e-3);
-            std.debug.print("hero3d: point shadow {s}: pixel ({d}, {d}) on {d:.1} off {d:.1} ratio {d:.2}\n", .{ s.name, px, py, a, b, ratio });
+            std.debug.print("checks3d: point shadow {s}: pixel ({d}, {d}) on {d:.1} off {d:.1} ratio {d:.2}\n", .{ s.name, px, py, a, b, ratio });
             if (b < 20) self.fail("{s} is nearly black without shadows ({d:.1})", .{ s.name, b });
             if (s.shadowed and ratio > 0.7) self.fail("{s} is not darker with shadows on (ratio {d:.2})", .{ s.name, ratio });
             if (!s.shadowed and ratio < 0.95) self.fail("{s} lost light with shadows on (ratio {d:.2})", .{ s.name, ratio });
         }
-        if (!self.failed) std.debug.print("hero3d: point shadow check ok\n", .{});
+        if (!self.failed) std.debug.print("checks3d: point shadow check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 
@@ -86,10 +85,10 @@ pub const Check = struct {
     }
 };
 
-fn setShadows(sim: *game.Sim, on: bool) void {
+fn setShadows(world: *ecs.World, on: bool) void {
     for ([_][]const u8{ "light above", "light beside" }) |name| {
-        const ent = game.byName(&sim.world, name) orelse continue;
-        sim.world.get(render3d.PointLight3D, ent).?.cast_shadows = on;
+        const ent = common.byName(world, name) orelse continue;
+        world.get(render3d.PointLight3D, ent).?.cast_shadows = on;
     }
 }
 

@@ -1,5 +1,5 @@
-//! Rendered check of materials on the engine's own meshes (`--material-check`, needs a window and a GPU).
-//! `checks/material.scene` is a row of `builtin:cube`s under a sun that lights their tops and not their
+//! Rendered check of materials on the engine's own meshes (`checks3d --check=material`, needs a window and a GPU).
+//! `scenes/material.scene` is a row of `builtin:cube`s under a sun that lights their tops and not their
 //! fronts, in a sky of one colour above and blue below. Every cube has a material, except the bare one.
 //!
 //! - Metal: a metallic 1, roughness 0.1 cube shows the colour of the sky on its top and has no diffuse
@@ -13,14 +13,13 @@
 //! The thresholds are about colour shares and ratios, so they hold across the tonemap and the backends.
 const std = @import("std");
 const e = @import("enginex");
-const game = @import("game.zig");
+const common = @import("../common.zig");
 
+const ecs = e.ecs;
 const gfx = e.gfx;
 const render3d = e.render3d;
 const m3 = e.math3d;
 const Vec3 = m3.Vec3;
-
-pub const scene_text: [:0]const u8 = @embedFile("checks/material.scene");
 
 const red_png = "zig-out/material_red.png";
 const green_png = "zig-out/material_green.png";
@@ -51,13 +50,13 @@ pub const Check = struct {
     failed: bool = false,
 
     /// Call once per rendered frame after the frame is built. Returns the exit code when done.
-    pub fn step(self: *Check, sim: *game.Sim, frames: u32, tick_count: u32) ?u8 {
+    pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
         if (tick_count < 40 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         switch (frames - self.t0) {
-            0 => setSky(sim, .{ 1, 0, 0 }),
+            0 => setSky(world, .{ 1, 0, 0 }),
             8 => gfx.requestScreenshot(red_png),
-            12 => setSky(sim, .{ 0, 1, 0 }),
+            12 => setSky(world, .{ 0, 1, 0 }),
             20 => gfx.requestScreenshot(green_png),
             30 => return self.evaluate(),
             else => {},
@@ -66,7 +65,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
+        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -86,7 +85,7 @@ pub const Check = struct {
                 const at = pixelOf(vp, facePoint(c, f), red);
                 px[@backingInt(c)][@backingInt(f)] = .{ rgb(red, at), rgb(green, at) };
                 const v = px[@backingInt(c)][@backingInt(f)];
-                std.debug.print("hero3d: material check: {s} {s}: red sky {d:.0},{d:.0},{d:.0} green sky {d:.0},{d:.0},{d:.0}\n", .{ @tagName(c), @tagName(f), v[0][0], v[0][1], v[0][2], v[1][0], v[1][1], v[1][2] });
+                std.debug.print("checks3d: material check: {s} {s}: red sky {d:.0},{d:.0},{d:.0} green sky {d:.0},{d:.0},{d:.0}\n", .{ @tagName(c), @tagName(f), v[0][0], v[0][1], v[0][2], v[1][0], v[1][1], v[1][2] });
             }
         }
         const metal = px[@backingInt(Cube.metal)][@backingInt(Face.top)];
@@ -118,7 +117,7 @@ pub const Check = struct {
                 if (@abs(v[c] - with_material[c]) > 3) self.fail("the bare cube's {s} is {d:.0},{d:.0},{d:.0} under sky {d}, with its factors as a material {d:.0},{d:.0},{d:.0}", .{ @tagName(f), v[0], v[1], v[2], sky, with_material[0], with_material[1], with_material[2] });
             }
         };
-        if (!self.failed) std.debug.print("hero3d: material check ok\n", .{});
+        if (!self.failed) std.debug.print("checks3d: material check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 
@@ -129,9 +128,9 @@ pub const Check = struct {
 };
 
 /// A sky of one colour (given in linear light, stored as sRGB) above the horizon, the ground below it as the scene has it.
-fn setSky(sim: *game.Sim, colour: [3]f32) void {
-    const ent = game.byName(&sim.world, "environment") orelse return;
-    const env = sim.world.get(render3d.Environment, ent) orelse return;
+fn setSky(world: *ecs.World, colour: [3]f32) void {
+    const ent = common.byName(world, "environment") orelse return;
+    const env = world.get(render3d.Environment, ent) orelse return;
     const col = e.math.Color.fromLinear(colour[0], colour[1], colour[2]);
     env.zenith = col;
     env.horizon = col;
