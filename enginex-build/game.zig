@@ -647,7 +647,7 @@ fn createEngineModule(b: *Build, eb: *Build, sh: *Flags, c: Config) *Build.Modul
         mod.linkFramework("Foundation", .{});
         mod.linkFramework("Metal", .{});
     } else {
-        const gamepad_file = if (tos == .windows) "gamepad_windows.c" else "gamepad_none.c";
+        const gamepad_file = if (tos == .windows) "gamepad_windows.c" else if (tos == .linux) "gamepad_linux.c" else "gamepad_none.c";
         mod.addCSourceFile(.{ .file = eb.path(eb.fmt("src/gamepad/{s}", .{gamepad_file})), .flags = &.{} });
         // OpenGL on Linux has GL_TIME_ELAPSED queries; Direct3D 11 has none yet. Vulkan on Linux
         // has timestamp queries and a swapchain readback (gpu_timer_vk.c), which need the Vulkan
