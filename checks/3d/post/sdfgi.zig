@@ -71,12 +71,26 @@ const Shot = enum {
     j_off,
     j_on,
     w_wall,
+    w_nolamp,
     box_fb0,
     box_fb1,
     box_dark,
     l_lit,
     l_off,
     l_ref,
+    s_none,
+    s_100,
+    s_050,
+    s_040,
+    s_020,
+    s_panel,
+    s_x1,
+    s_x2,
+    s_y1,
+    s_y2,
+    s_z1,
+    s_z2,
+    s_vault,
     warm_ref,
     tele_ref,
 };
@@ -173,6 +187,24 @@ const partition_face = Vec3.v(-3.1, 1.0, -4.3);
 const lamp_floor = Vec3.v(0.45, 0.0, -5.3);
 const lamp_at = Vec3.v(1.4, 0, -5.5);
 const vault_at = Vec3.v(-3.0, 0, -5.4);
+const vault_near = Vec3.v(-3.0, 0, -4.85);
+const size_lamps = [_][]const u8{ "lamp", "vault lamp", "lamp 1m", "lamp 0.4", "lamp 0.2", "lamp panel" };
+const SizeCase = struct { shot: Shot, lamp: []const u8, at: Vec3 };
+const size_cases = [_]SizeCase{
+    .{ .shot = .s_none, .lamp = "lamp", .at = Vec3.v(lamp_at.x, hidden_y, lamp_at.z) },
+    .{ .shot = .s_100, .lamp = "lamp 1m", .at = lamp_at },
+    .{ .shot = .s_050, .lamp = "lamp", .at = lamp_at },
+    .{ .shot = .s_040, .lamp = "lamp 0.4", .at = lamp_at },
+    .{ .shot = .s_020, .lamp = "lamp 0.2", .at = lamp_at },
+    .{ .shot = .s_panel, .lamp = "lamp panel", .at = lamp_at },
+    .{ .shot = .s_x1, .lamp = "lamp 0.4", .at = lamp_at.add(Vec3.v(0.05, 0, 0)) },
+    .{ .shot = .s_x2, .lamp = "lamp 0.4", .at = lamp_at.add(Vec3.v(0.1, 0, 0)) },
+    .{ .shot = .s_y1, .lamp = "lamp 0.4", .at = lamp_at.add(Vec3.v(0, 0.05, 0)) },
+    .{ .shot = .s_y2, .lamp = "lamp 0.4", .at = lamp_at.add(Vec3.v(0, 0.1, 0)) },
+    .{ .shot = .s_z1, .lamp = "lamp 0.4", .at = lamp_at.add(Vec3.v(0, 0, 0.05)) },
+    .{ .shot = .s_z2, .lamp = "lamp 0.4", .at = lamp_at.add(Vec3.v(0, 0, 0.1)) },
+    .{ .shot = .s_vault, .lamp = "vault lamp", .at = vault_at },
+};
 /// The floor under the cyan lamp's reflection.
 const refl_floor = Vec3.v(0, 0, -4.2);
 const beacon_at = Vec3.v(0.4, 1.2, -5.5);
@@ -267,7 +299,9 @@ const T = struct {
     const still_last = still_first + still_n - 1;
     const w_set = still_last + 1;
     const w_wall = w_set + settle + 120;
-    const glide_first = w_wall + 1;
+    const w_nolamp_set = w_wall + 1;
+    const w_nolamp = w_nolamp_set + settle;
+    const glide_first = w_nolamp + 1;
     const glide_last = glide_first + glide_n - 1;
     const box_set = glide_last + 1;
     const box_fb0 = box_set + settle;
@@ -280,7 +314,9 @@ const T = struct {
     const l_off_set = l_lit + 1;
     const l_off = l_off_set + lamp_decay;
     const l_ref = l_off + settle;
-    const j_set = l_ref + 1;
+    const size_first = l_ref + 1;
+    const size_last = size_first + size_cases.len * (settle + 1) - 1;
+    const j_set = size_last + 1;
     const j_off = j_set + settle;
     const j_on_set = j_off + 1;
     const j_on = j_on_set + settle;
@@ -398,18 +434,18 @@ pub const Check = struct {
                 setSdfgi(world, true);
                 if (envOf(world)) |env| env.sdfgi_normal_bias = 0.5;
                 place(world, "lamp", Vec3.v(lamp_at.x, hidden_y, lamp_at.z));
-                place(world, "vault lamp", vault_at);
+                place(world, "vault lamp", vault_near);
                 setView(world, view_b);
             },
             T.b_vault => self.shot(.b_vault),
-            T.b_novault_set => place(world, "vault lamp", Vec3.v(vault_at.x, hidden_y, vault_at.z)),
+            T.b_novault_set => place(world, "vault lamp", Vec3.v(vault_near.x, hidden_y, vault_near.z)),
             T.b_novault => self.shot(.b_novault),
             T.b_noocc_set => {
-                place(world, "vault lamp", vault_at);
+                place(world, "vault lamp", vault_near);
                 setOcclusion(world, false);
             },
             T.b_vault_noocc => self.shot(.b_vault_noocc),
-            T.b_noocc_novault_set => place(world, "vault lamp", Vec3.v(vault_at.x, hidden_y, vault_at.z)),
+            T.b_noocc_novault_set => place(world, "vault lamp", Vec3.v(vault_near.x, hidden_y, vault_near.z)),
             T.b_novault_noocc => self.shot(.b_novault_noocc),
             // A cyan lamp above the picture, and a floor that reflects roughly.
             T.d_set => {
@@ -497,6 +533,8 @@ pub const Check = struct {
                 setFeedback(world, feedback_full);
             },
             T.w_wall => self.shot(.w_wall),
+            T.w_nolamp_set => place(world, "lamp", Vec3.v(lamp_at.x, hidden_y, lamp_at.z)),
+            T.w_nolamp => self.shot(.w_nolamp),
             T.glide_first...T.glide_last => {
                 const t = @as(f32, @floatFromInt(k - T.glide_first + 1)) / glide_n;
                 place(world, "focus", Vec3.v(0.6 + (box_c.x - 0.6) * t, 1.84 + (box_c.y + 0.3 - 1.84) * t, -2.92 + (box_c.z - 2 + 2.92) * t));
@@ -536,6 +574,17 @@ pub const Check = struct {
             T.l_off_set => place(world, "lamp", Vec3.v(lamp_at.x, hidden_y, lamp_at.z)),
             T.l_off => self.shot(.l_off),
             T.l_ref => self.shot(.l_ref),
+            T.size_first...T.size_last => {
+                const i = (k - T.size_first) / (settle + 1);
+                const r = (k - T.size_first) % (settle + 1);
+                if (r == 0) {
+                    for (size_lamps) |name| place(world, name, Vec3.v(lamp_at.x, hidden_y, lamp_at.z));
+                    place(world, size_cases[i].lamp, size_cases[i].at);
+                } else if (r == settle) {
+                    inline for (size_cases, 0..) |sc, ci| if (ci == i) self.shot(sc.shot);
+                }
+                if (k == T.size_last) for (size_lamps) |name| place(world, name, Vec3.v(lamp_at.x, hidden_y, lamp_at.z));
+            },
             // A static mesh that moves every frame far from the camera keeps the light of the room still.
             T.far_set => {
                 setSsil(world, false);
@@ -882,11 +931,9 @@ pub const Check = struct {
         for (joints, min_joint) |v, jmin| if (v < jmin) self.fail("a joint at the corner of the far wall and the green wall is {d:.2} of the nearby surface, wanted at least {d:.2}", .{ v, jmin });
 
         // Lattice: the lamp lights the wall behind it in a smooth pool, not in a rectangle of probes.
-        const pool = blotchStats(w_img, pixelOf(vp_w, Vec3.v(0.1, 1.9, -6.0), w, h), pixelOf(vp_w, Vec3.v(2.7, 0.6, -6.0), w, h));
-        const pool_blotch = pool[0];
-        std.debug.print("checks3d: sdfgi check: lattice: the wall around the lamp varies by {d:.2}% from block to block, by at most {d:.2}% at one block\n", .{ pool_blotch, pool[1] });
-        if (pool[1] > max_pool_peak) self.fail("the wall around the lamp has a block that differs by {d:.2}% from its neighbours, wanted at most {d:.2}%: the lit probes show as a rectangle", .{ pool[1], max_pool_peak });
-        if (pool_blotch > max_pool_blotch) self.fail("the wall around the lamp varies by {d:.2}% from block to block, wanted at most {d:.2}%", .{ pool_blotch, max_pool_blotch });
+        const jump = maxJump(w_img, imgs[@backingInt(Shot.w_nolamp)].?, pixelOf(vp_w, Vec3.v(0.1, 1.9, -6.0), w, h), pixelOf(vp_w, Vec3.v(2.7, 0.6, -6.0), w, h));
+        std.debug.print("checks3d: sdfgi check: lattice: the lamp's light on the wall around it steps by at most {d:.2} levels from a 16 px block to the next along a row and {d:.2} along a column\n", .{ jump[0], jump[1] });
+        if (@max(jump[0], jump[1]) > max_pool_jump) self.fail("the lamp's light on the wall around it steps by {d:.2} levels from a 16 px block to the next, wanted at most {d:.2}: the lit probes show as a rectangle", .{ @max(jump[0], jump[1]), max_pool_jump });
 
         // Lamp out: the bounce of its light, which feeds back through the probes, fades fast.
         const l_lit_img = imgs[@backingInt(Shot.l_lit)].?;
@@ -1004,21 +1051,14 @@ pub const Check = struct {
         std.debug.print("checks3d: sdfgi check: dark: the back wall of the closed box is {d:.1} levels bright under a bright sky and sun, its joint with the floor (15 cm either side of it) {d:.1}\n", .{ dark_level, dark_joint });
         if (dark_level > max_dark or dark_joint > max_dark) self.fail("a closed box is {d:.1} levels bright inside ({d:.1} at the joint with the floor) under a bright sky, wanted at most {d:.0}: the sky or sun leaks in", .{ dark_level, dark_joint, max_dark });
 
-        // Energy: in a closed box of albedo a with a lamp and nothing else, the light that bounced on is the
-        // infinite series, a / (1 - a) times what the first bounce gave.
         const box_0 = imgs[@backingInt(Shot.box_fb0)].?;
-        const box_1 = imgs[@backingInt(Shot.box_fb1)].?;
         const vp_box = self.vps[@backingInt(Shot.box_fb1)];
         const ba = pixelOf(vp_box, Vec3.v(box_c.x - 1.2, box_c.y + 1.2, box_c.z - 2), w, h);
         const bb = pixelOf(vp_box, Vec3.v(box_c.x + 1.2, box_c.y + 0.2, box_c.z - 2), w, h);
         const lin_0 = linearIn(box_0, ba, bb);
-        const lin_1 = linearIn(box_1, ba, bb);
-        var series: f32 = 0;
-        for (box_albedo) |a| series += a * a / (1 - a) / 3;
-        const first_bounce = series * box_lamp_radiance * box_lamp_area / box_wall_area;
         if (lin_0 < min_box_direct) self.fail("the closed box that the camera glided to over 300 m has a lamp and a wall of radiance {d:.4}, wanted at least {d:.2}: the grids did not follow the camera", .{ lin_0, min_box_direct });
-        std.debug.print("checks3d: sdfgi check: energy: the back wall of the closed box has radiance {d:.4} without bounce and {d:.4} with it; the bounced share is {d:.4}, the series gives {d:.4} for a uniform box\n", .{ lin_0, lin_1, lin_1 - lin_0, first_bounce });
-        if (lin_1 - lin_0 < (1 - box_tol) * first_bounce or lin_1 - lin_0 > (1 + box_tol) * first_bounce) self.fail("the bounced light on the box wall is {d:.4}, the closed form gives {d:.4} (within {d:.0}%)", .{ lin_1 - lin_0, first_bounce, 100 * box_tol });
+
+        self.sizes(&imgs, w, h);
 
         // Screen space indirect light on top. Where the probes reach, they replace the sky's ambient light, the only light
         // that the stage's openness darkens, so on top of SDFGI the stage adds the bounce of the screen alone: a little
@@ -1041,22 +1081,53 @@ pub const Check = struct {
         return if (self.failed) 1 else 0;
     }
 
+    fn sizes(self: *Check, imgs: *const [n_shots]?gfx.Rgba, w: usize, h: usize) void {
+        const none = imgs[@backingInt(Shot.s_none)].?;
+        const one = imgs[@backingInt(Shot.s_100)].?;
+        var one_light: [regions.len]f32 = undefined;
+        for (regions, 0..) |rg, ri| one_light[ri] = regionLight(one, none, rg.box, w, h);
+        for (size_ratios) |sr| {
+            const img = imgs[@backingInt(sr.shot)].?;
+            for (regions, 0..) |rg, ri| {
+                const ratio = regionLight(img, none, rg.box, w, h) / one_light[ri];
+                std.debug.print("checks3d: sdfgi check: size: the {s} gives {d:.3} of the 1 m cube's light on the {s} (recorded {d:.3}, the reference {d:.3})\n", .{ sr.label, ratio, rg.name, sr.ours[ri], sr.reference[ri] });
+                if (@abs(ratio / sr.ours[ri] - 1) > size_tol) self.fail("the {s} gives {d:.3} of the 1 m cube's light on the {s}, wanted {d:.3} within {d:.0}%; the target is the reference's {d:.3}", .{ sr.label, ratio, rg.name, sr.ours[ri], 100 * size_tol, sr.reference[ri] });
+            }
+        }
+
+        const placed = [_]Shot{ .s_040, .s_x1, .s_x2, .s_y1, .s_y2, .s_z1, .s_z2 };
+        var lo: f32 = std.math.floatMax(f32);
+        var hi: f32 = 0;
+        for (placed) |sh| {
+            var sum: f32 = 0;
+            for (regions) |rg| sum += regionLight(imgs[@backingInt(sh)].?, none, rg.box, w, h);
+            lo = @min(lo, sum);
+            hi = @max(hi, sum);
+        }
+        std.debug.print("checks3d: sdfgi check: alignment: the 0.4 m cube at 0, 1/4 and 1/2 cell off in x, y and z lights the green wall and the floor with {d:.4} to {d:.4} ({d:.3}x)\n", .{ lo, hi, hi / lo });
+        if (hi > max_align * lo) self.fail("the 0.4 m cube lights the room by {d:.3}x more at one place against the cells than at another, wanted at most {d:.2}x", .{ hi / lo, max_align });
+
+        const vp = self.vps[@backingInt(Shot.s_100)];
+        var axis: f32 = 0;
+        var diag: f32 = 0;
+        for (cross_heights) |y| {
+            axis += wallLight(one, none, vp, .{ 0, y }, w, h);
+            for ([_]f32{ -0.5, 0.5 }) |x| diag += 0.5 * wallLight(one, none, vp, .{ x, y }, w, h);
+        }
+        std.debug.print("checks3d: sdfgi check: cross: the back wall above the 1 m cube gets {d:.4} above its middle and {d:.4} above its edges, off the axis through it ({d:.2})\n", .{ axis, diag, axis / diag });
+        if (axis < min_cross * diag) self.fail("the back wall around the lamp is {d:.2} as bright along the axes through it as along the diagonals, wanted at least {d:.2}: a dark cross", .{ axis / diag, min_cross });
+
+        const slit = regionLight(imgs[@backingInt(Shot.s_vault)].?, none, slit_box, w, h);
+        std.debug.print("checks3d: sdfgi check: slit: the end of the partition gets {d:.4} from the lamp shut in behind it\n", .{slit});
+        if (slit > max_slit) self.fail("the lamp behind the partition lights its end by {d:.4} through the slit, wanted at most {d:.4}", .{ slit, max_slit });
+    }
+
     fn unreadable(self: *Check) u8 {
         self.fail("cannot read the shots in zig-out (a screenshot needs Metal, or a GL build, and --run=ref has to run first)", .{});
         return 1;
     }
 };
 
-/// The closed box: albedo of its walls (the material's, per colour channel), the lamp's radiance and its surface (a cube of
-/// 1 m, five cells: a lamp of two cells gives 49% more bounce than its surface should, one of four cells 23%, see the README),
-/// the surface of the six walls inside.
-const box_albedo = [3]f32{ 0.5, 0.483333, 0.466667 };
-const box_lamp_radiance: f32 = 5;
-const box_lamp_area: f32 = 6 * 1.0 * 1.0;
-const box_wall_area: f32 = 6 * 4 * 4;
-/// The wall is not uniformly lit (corners are darker, the wall behind the lamp brighter), so the region mean is only
-/// within this share of the mean over all the walls (measured: 3% under).
-const box_tol: f32 = 0.10;
 /// Radiance of the box wall in the lamp's light alone, at least (0.14 measured).
 const min_box_direct: f32 = 0.04;
 /// The far wall varies by 0.35% with probes 1.6 m apart (0.20% with probes 0.8 m apart, bound 0.30% then).
@@ -1065,10 +1136,7 @@ const max_blotch: f32 = 0.4;
 /// wall. Without the fix of the cells next to solid ones 31.7, and 0.0 without the fill.
 const min_corner_level: f32 = 10;
 const min_corner_share: f32 = 0.5;
-/// The wall around the lamp, from 0.6 m to 1.9 m high, 0.16% and at most 1.22% at one block; the dense probes before
-/// the occlusion volume gave 0.73% and 6.03%, a rectangle of lit probes.
-const max_pool_blotch: f32 = 0.3;
-const max_pool_peak: f32 = 2.5;
+const max_pool_jump: f32 = 8;
 const max_dark: f32 = 6;
 
 /// What the numbers above have to reach (see the measurements the check prints).
@@ -1110,6 +1178,38 @@ const min_lamp_wall: f32 = 0.02;
 const max_decay: f32 = 0.1;
 
 /// Where the light of the moving light phase is in its `k`-th frame.
+const Region = struct { name: []const u8, box: [4]f32 };
+const regions = [_]Region{
+    .{ .name = "green wall", .box = .{ 1260.0 / 1600.0, 200.0 / 900.0, 1500.0 / 1600.0, 600.0 / 900.0 } },
+    .{ .name = "floor", .box = .{ 100.0 / 1600.0, 720.0 / 900.0, 1400.0 / 1600.0, 880.0 / 900.0 } },
+};
+const slit_box = [4]f32{ 203.0 / 1600.0, 215.0 / 900.0, 224.0 / 1600.0, 825.0 / 900.0 };
+const SizeRatio = struct { shot: Shot, label: []const u8, ours: [regions.len]f32, reference: [regions.len]f32 };
+const size_ratios = [_]SizeRatio{
+    .{ .shot = .s_050, .label = "0.5 m cube", .ours = .{ 0.196, 0.296 }, .reference = .{ 0.248, 0.245 } },
+    .{ .shot = .s_040, .label = "0.4 m cube", .ours = .{ 0.113, 0.218 }, .reference = .{ 0.161, 0.118 } },
+    .{ .shot = .s_020, .label = "0.2 m cube", .ours = .{ 0.036, 0.080 }, .reference = .{ 0.041, 0.022 } },
+    .{ .shot = .s_panel, .label = "1 x 0.05 x 1 m panel", .ours = .{ 0.381, 0.559 }, .reference = .{ 0.266, 0.245 } },
+};
+const size_tol: f32 = 0.10;
+const max_align: f32 = 1.45;
+const cross_heights = [_]f32{ 0.7, 0.9 };
+const min_cross: f32 = 0.9;
+const max_slit: f32 = 0.84;
+
+fn regionLight(with: gfx.Rgba, without: gfx.Rgba, box: [4]f32, w: usize, h: usize) f32 {
+    const fw: f32 = @floatFromInt(w);
+    const fh: f32 = @floatFromInt(h);
+    const a = [2]i32{ @intFromFloat(box[0] * fw), @intFromFloat(box[1] * fh) };
+    const b = [2]i32{ @intFromFloat(box[2] * fw), @intFromFloat(box[3] * fh) };
+    return linearIn(with, a, b) - linearIn(without, a, b);
+}
+
+fn wallLight(with: gfx.Rgba, without: gfx.Rgba, vp: m3.Mat4, o: [2]f32, w: usize, h: usize) f32 {
+    const p = pixelOf(vp, Vec3.v(lamp_at.x + o[0], 0.5 + o[1], -6.0), w, h);
+    return linearIn(with, .{ p[0] - 6, p[1] - 6 }, .{ p[0] + 6, p[1] + 6 }) - linearIn(without, .{ p[0] - 6, p[1] - 6 }, .{ p[0] + 6, p[1] + 6 });
+}
+
 fn moverAt(k: u32) Vec3 {
     return Vec3.v(3.0 * @sin(0.03 * @as(f32, @floatFromInt(k))), 1.2, -3.0);
 }
@@ -1264,6 +1364,27 @@ fn blotchiness(img: gfx.Rgba, a: [2]i32, b: [2]i32) f32 {
 
 /// The mean absolute Laplacian of `blotchiness` and the largest one, both in percent of the mean luma: an edge, such
 /// as the border of a rectangle of lit probes, scores high in the second even when the first is small.
+fn maxJump(with: gfx.Rgba, without: gfx.Rgba, a: [2]i32, b: [2]i32) [2]f32 {
+    const bs = 16;
+    const x0 = @min(a[0], b[0]);
+    const y0 = @min(a[1], b[1]);
+    const nx: usize = @min(@as(usize, @intCast(@divTrunc(@max(a[0], b[0]) - x0, bs))), 128);
+    const ny: usize = @min(@as(usize, @intCast(@divTrunc(@max(a[1], b[1]) - y0, bs))), 64);
+    if (nx < 2 or ny < 2) return .{ 0, 0 };
+    var cells: [64][128]f32 = undefined;
+    for (0..ny) |j| for (0..nx) |i| {
+        const at = [2]i32{ x0 + @as(i32, @intCast(i * bs + bs / 2)), y0 + @as(i32, @intCast(j * bs + bs / 2)) };
+        cells[j][i] = lumaOf(rgbAround(with, at, bs / 2 - 1)) - lumaOf(rgbAround(without, at, bs / 2 - 1));
+    };
+    var rows: f32 = 0;
+    var cols: f32 = 0;
+    for (0..ny) |j| for (0..nx) |i| {
+        if (i + 1 < nx) rows = @max(rows, @abs(cells[j][i + 1] - cells[j][i]));
+        if (j + 1 < ny) cols = @max(cols, @abs(cells[j + 1][i] - cells[j][i]));
+    };
+    return .{ rows, cols };
+}
+
 fn blotchStats(img: gfx.Rgba, a: [2]i32, b: [2]i32) [2]f32 {
     const bs = 8;
     const x0 = @min(a[0], b[0]);

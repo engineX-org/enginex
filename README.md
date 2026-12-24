@@ -4294,16 +4294,22 @@ A skinned mesh and a blended primitive are never in the field.
 sokol's Vulkan backend rejects 3D storage image views.
 
 1. The meshes with `gi_mode == .static` are voxelised on the GPU into each cascade (albedo, normal, emission), only
-   in the cells a moved grid or a changed mesh uncovers. The grids follow the camera in steps of one probe spacing
-   and are addressed modulo their size, so a move writes only the slab it uncovers.
+   in the cells a moved grid or a changed mesh uncovers. A cell is solid when a triangle overlaps it; a surface that
+   lies on the border of two cells is in the cell behind it, and a cell that several triangles touch takes the albedo and
+   normal of the one with the largest area in it, so that the voxels are the same in every run. An emissive cell also keeps, for each of its six faces, the
+   share of the face that its emissive triangles cover seen along that axis. The grids follow the camera in steps of
+   one probe spacing and are addressed modulo their size, so a move writes only the slab it uncovers.
 2. Jump flooding turns the cells into a distance field (the distance in cells and the offset to the nearest solid cell).
 3. Every solid cell gets the light it gives off: albedo / pi times the sun and the point and spot lights that reach it
-   (shadowed by marching the distance fields, so they work beyond the shadow maps), its emission, and
+   (shadowed by marching the distance fields, so they work beyond the shadow maps), and
    `sdfgi_bounce_feedback` times the probes' irradiance times the albedo.
 4. Probes sit 6 cells apart, 1.2 m at the finest cascade, half a spacing off the world's axes so that a floor or a
    wall at a round number does not run through a row of them. A probe at or inside a surface is pushed out of it along
    the gradient of the field, or along the nearest axis when it is inside a solid (by at most half a spacing), and left
-   out when that does not work. Every probe of every cascade traces `sdfgi_probe_ray_count` rays in every frame and
+   out when that does not work. Every probe of every cascade traces `sdfgi_probe_ray_count` rays in every frame. A ray
+   ends at the surface of the voxels, about half a cell from a solid cell's centre, and sees the light of the nearest
+   solid cell there plus its emission times the covered share of the faces that the surface faces (from the gradient
+   of the field), so a lamp gives off light over its own area, whatever its size and place against the cells. It
    adds what they found, as spherical harmonics of order 2 (9 texels), to a ring of 24 slots; the rays of slot s are
    the directions s, s + 24, s + 48 ... of a spiral over the sphere that starts at an angle of its own for each probe,
    so that the 24 slots together cover it evenly. The probe shows the average of its slots: an irradiance map from the
@@ -4353,10 +4359,11 @@ they touch.
   levels in the first frame of a lamp switching on, 12 switching off), and the changes only shrink. A point light that
   moves in every frame gives at most 4 levels, under a bound of 13.6. A lamp here
   is a mesh, so all of its light fades in, its direct light too.
-- A mesh that gives off light is a few cells of voxels, and a few cells of it are bigger than the mesh: a 0.4 m lamp
-  at 0.2 m cells (two cells) gives about 49% more bounce than its surface should, the same lamp at 0.1 m cells (four
-  cells) 23%; a lamp of 1 m at 0.2 m cells (five cells) is within 2%. A lamp that has to be exact is a real light, or has cells under it of at
-  most a fifth of its size.
+- A lamp lights the room in proportion to its area, within the noise of the probe rays: in the room of the SDFGI
+  check, with the lamp at the back wall and the sky's light alone, cubes of 0.5, 0.4 and 0.2 m give 0.20, 0.11 and
+  0.04 of the 1 m cube's light on the green wall, and a 1 x 0.05 x 1 m panel 0.38. A lamp of one or two cells is seen
+  by few of a probe's rays, so where it stands against the probes moves its light: the 0.4 m cube moved by a quarter
+  or half a cell lights the room up to 1.4x more at one place than at another.
 - The finest cascade reaches 9.6 m from the camera, and its probes cover 8 m of it; what is farther is lit by the next
   cascade, with cells twice the size.
 - Moving a static mesh each frame bakes its cells and resets its cascades each frame; make it `.dynamic`.
@@ -4372,7 +4379,9 @@ with other work the GPU time of every line grows, because the timer then also co
 Memory at 4 cascades, 96 x 72 x 96 cells: 6 RGBA16F volumes of 5.5 MB per cascade (albedo, normal, emission, distance
 field, direct light, light) = 33 MB a cascade, 133 MB in all, the two jump flooding images 11 MB, the probe image 47 MB
 (radiance and irradiance tiles and the visibility of the cells), and the history of the probes: 24 slots of 9 texels per
-probe, 21.2 MB, with the two copies of what the probes showed, 1.8 MB: 214 MB in all (`render3d.render.sdfgiMemoryBytes()`).
+probe, 21.2 MB, with the two copies of what the probes showed, 1.8 MB, the covered shares of the faces of the emissive
+cells (an R32UI volume, 2.7 MB per cascade, 10.6 MB) and the 20 bytes a cell of one cascade that the voxeliser sums them
+in, with the triangle that a cell takes its look from, 13 MB: 238 MB in all (`render3d.render.sdfgiMemoryBytes()`).
 `sdfgi_cascades` and the cell count (`cells` in `render3d/sdfgi.zig`) set it.
 
 A graph that does not add the stage pays nothing; the stage off in the graph, or `Environment.sdfgi` off, runs none of

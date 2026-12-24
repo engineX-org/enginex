@@ -213,7 +213,7 @@ const Img = struct {
     }
 
     fn bytes(i: Img) usize {
-        return @as(usize, @intCast(i.w)) * @as(usize, @intCast(i.h)) * (if (i.fmt == .RGBA8) @as(usize, 4) else 8);
+        return @as(usize, @intCast(i.w)) * @as(usize, @intCast(i.h)) * (if (i.fmt == .RGBA8 or i.fmt == .R32UI) @as(usize, 4) else 8);
     }
 };
 
@@ -252,6 +252,10 @@ const Set = struct {
     vox_albedo: Img = .{},
     vox_normal: Img = .{},
     vox_emit: Img = .{},
+    vox_faces: Img = .{},
+    vox_acc: sg.Buffer = .{},
+    vox_acc_view: sg.View = .{},
+    vox_acc_bytes: usize = 0,
     sdf: Img = .{},
     place: Img = .{},
     direct: Img = .{},
@@ -289,14 +293,15 @@ const Set = struct {
 
     fn bytes(s: *const Set) usize {
         var n: usize = 0;
-        for ([_]Img{ s.vox_albedo, s.vox_normal, s.vox_emit, s.sdf, s.place, s.direct, s.light, s.jfa[0], s.jfa[1], s.ring, s.shown[0], s.shown[1], s.probe }) |i| n += i.bytes();
-        return n;
+        for ([_]Img{ s.vox_albedo, s.vox_normal, s.vox_emit, s.vox_faces, s.sdf, s.place, s.direct, s.light, s.jfa[0], s.jfa[1], s.ring, s.shown[0], s.shown[1], s.probe }) |i| n += i.bytes();
+        return n + s.vox_acc_bytes;
     }
 };
 
 var sets: [gfx.max_views]Set = @splat(.{});
 var pipe_voxel_clear: sg.Pipeline = .{};
 var pipe_voxel: sg.Pipeline = .{};
+var pipe_voxel_emit: sg.Pipeline = .{};
 var pipe_jfa_init: sg.Pipeline = .{};
 var pipe_jfa_step: sg.Pipeline = .{};
 var pipe_jfa_final: sg.Pipeline = .{};
@@ -319,6 +324,7 @@ pub fn prepare() void {
     if (pipe_voxel.id == 0) {
         pipe_voxel_clear = makePipe("sdfgi_voxel_clear", shd.sdfgiVoxelClearShaderDesc);
         pipe_voxel = makePipe("sdfgi_voxel", shd.sdfgiVoxelShaderDesc);
+        pipe_voxel_emit = makePipe("sdfgi_voxel_emit", shd.sdfgiVoxelEmitShaderDesc);
         pipe_jfa_init = makePipe("sdfgi_jfa_init", shd.sdfgiJfaInitShaderDesc);
         pipe_jfa_step = makePipe("sdfgi_jfa_step", shd.sdfgiJfaStepShaderDesc);
         pipe_jfa_final = makePipe("sdfgi_jfa_final", shd.sdfgiJfaFinalShaderDesc);
@@ -422,7 +428,14 @@ fn makeCleared(w: i32, h: i32) Img {
 }
 
 fn destroyAll(s: *Set) void {
-    for ([_]*Img{ &s.vox_albedo, &s.vox_normal, &s.vox_emit, &s.sdf, &s.place, &s.direct, &s.light, &s.jfa[0], &s.jfa[1], &s.ring, &s.shown[0], &s.shown[1], &s.probe }) |i| i.destroy();
+    for ([_]*Img{ &s.vox_albedo, &s.vox_normal, &s.vox_emit, &s.vox_faces, &s.sdf, &s.place, &s.direct, &s.light, &s.jfa[0], &s.jfa[1], &s.ring, &s.shown[0], &s.shown[1], &s.probe }) |i| i.destroy();
+    if (s.vox_acc.id != 0) {
+        sg.destroyView(s.vox_acc_view);
+        sg.destroyBuffer(s.vox_acc);
+        s.vox_acc = .{};
+        s.vox_acc_view = .{};
+        s.vox_acc_bytes = 0;
+    }
     if (s.ctl_img.id != 0) {
         sg.destroyView(s.ctl_view);
         sg.destroyImage(s.ctl_img);
@@ -469,6 +482,10 @@ fn allocate(s: *Set, key: Key) void {
     s.vox_albedo = makeCleared(w, h * nc);
     s.vox_normal = makeCleared(w, h * nc);
     s.vox_emit = makeCleared(w, h * nc);
+    s.vox_faces = Img.make(w, h * nc, .R32UI);
+    s.vox_acc_bytes = @as(usize, @intCast(w)) * @as(usize, @intCast(h)) * 20;
+    s.vox_acc = sg.makeBuffer(.{ .usage = .{ .storage_buffer = true }, .size = s.vox_acc_bytes });
+    s.vox_acc_view = sg.makeView(.{ .storage_buffer = .{ .buffer = s.vox_acc } });
     s.sdf = makeCleared(w, h * nc);
     s.direct = makeCleared(w, h * nc);
     s.light = makeCleared(w, h * nc);
@@ -762,6 +779,8 @@ fn passTrace(s: *Set, p: *GiParams, pg: ProbeGeo, sky: Sky, ncas: u32, count: u3
     bind.views[shd.VIEW_t_env] = if (sky.view.id != 0) sky.view else dummy_view;
     bind.views[shd.VIEW_t_normal] = s.vox_normal.tex;
     bind.views[shd.VIEW_t_place] = s.place.tex;
+    bind.views[shd.VIEW_t_emit] = s.vox_emit.tex;
+    bind.views[shd.VIEW_t_faces] = s.vox_faces.tex;
     bind.views[shd.VIEW_t_out] = s.ring.store;
     bind.samplers[shd.SMP_t_fetch] = smp_fetch;
     bind.samplers[shd.SMP_t_env_smp] = if (sky.sampler.id != 0) sky.sampler else smp_linear;
@@ -902,6 +921,7 @@ pub fn run(r: Run) bool {
             bind.views[shd.VIEW_vc_albedo] = s.vox_albedo.store;
             bind.views[shd.VIEW_vc_normal] = s.vox_normal.store;
             bind.views[shd.VIEW_vc_emit] = s.vox_emit.store;
+            bind.views[shd.VIEW_vc_acc_t] = s.vox_acc_view;
             passFor(pipe_voxel_clear, bind, &p, groups(d.x), groups(d.y), d.z);
         }
         if (c.tri_count > 0) {
@@ -912,9 +932,19 @@ pub fn run(r: Run) bool {
             bind.views[shd.VIEW_tri_tex] = s.tri_view;
             bind.views[shd.VIEW_vx_albedo] = s.vox_albedo.store;
             bind.views[shd.VIEW_vx_normal] = s.vox_normal.store;
-            bind.views[shd.VIEW_vx_emit] = s.vox_emit.store;
+            bind.views[shd.VIEW_vx_acc_t] = s.vox_acc_view;
             bind.samplers[shd.SMP_vx_fetch] = smp_fetch;
             passFor(pipe_voxel, bind, &p, @intCast(@min(g, 4096)), @intCast((g + 4095) / 4096), 1);
+            p.step_a[1] = 1;
+            passFor(pipe_voxel, bind, &p, @intCast(@min(g, 4096)), @intCast((g + 4095) / 4096), 1);
+            p.step_a[1] = 0;
+        }
+        {
+            var bind = sg.Bindings{};
+            bind.views[shd.VIEW_ve_faces] = s.vox_faces.store;
+            bind.views[shd.VIEW_ve_emit] = s.vox_emit.store;
+            bind.views[shd.VIEW_ve_acc_t] = s.vox_acc_view;
+            passFor(pipe_voxel_emit, bind, &p, groups(d.x), groups(d.y), d.z);
         }
         {
             var bind = sg.Bindings{};
@@ -959,6 +989,7 @@ pub fn run(r: Run) bool {
             var bind = sg.Bindings{};
             bind.views[shd.VIEW_o_sdf] = s.sdf.tex;
             bind.views[shd.VIEW_o_place] = s.place.tex;
+            bind.views[shd.VIEW_o_emit] = s.vox_emit.tex;
             bind.views[shd.VIEW_o_out] = s.probe.store;
             bind.samplers[shd.SMP_o_fetch] = smp_fetch;
             passFor(pipe_occlusion, bind, &p, groups(d.x), groups(d.y), d.z);
@@ -1032,7 +1063,6 @@ pub fn run(r: Run) bool {
         var bind = sg.Bindings{};
         bind.views[shd.VIEW_d_albedo] = s.vox_albedo.tex;
         bind.views[shd.VIEW_d_normal] = s.vox_normal.tex;
-        bind.views[shd.VIEW_d_emit] = s.vox_emit.tex;
         bind.views[shd.VIEW_d_sdf] = s.sdf.tex;
         bind.views[shd.VIEW_d_lights] = s.lights_view;
         bind.views[shd.VIEW_d_out] = s.direct.store;
