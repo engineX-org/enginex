@@ -1,5 +1,5 @@
-//! Rendered check of the environment (`--env-check`, needs a window and a GPU).
-//! `checks/env.scene` has a sky of pure colours (red zenith, black horizon, blue ground), two thin
+//! Rendered check of the environment (`checks3d --check=env`, needs a window and a GPU).
+//! `scenes/env.scene` has a sky of pure colours (red zenith, black horizon, blue ground), two thin
 //! mirror plates and no lights. The check turns each plate so that it reflects straight up or
 //! straight down, takes a screenshot with the `Environment` on and one with it off, and compares
 //! pixels: a plate that reflects the zenith is red with the environment and not without, one that
@@ -8,14 +8,13 @@
 //! (which channel dominates), so they hold across the tonemap and the backends.
 const std = @import("std");
 const e = @import("enginex");
-const game = @import("game.zig");
+const common = @import("../common.zig");
 
+const ecs = e.ecs;
 const gfx = e.gfx;
 const render3d = e.render3d;
 const m3 = e.math3d;
 const Vec3 = m3.Vec3;
-
-pub const scene_text: [:0]const u8 = @embedFile("checks/env.scene");
 
 const on_png = "zig-out/env_on.png";
 const off_png = "zig-out/env_off.png";
@@ -25,17 +24,17 @@ pub const Check = struct {
     failed: bool = false,
 
     /// Call once per rendered frame after the frame is built. Returns the exit code when done.
-    pub fn step(self: *Check, sim: *game.Sim, frames: u32, tick_count: u32) ?u8 {
+    pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
         if (tick_count < 40 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         switch (frames - self.t0) {
             0 => {
-                aim(sim, "mirror up", Vec3.up);
-                aim(sim, "mirror down", Vec3.up.neg());
-                setEnabled(sim, true);
+                aim(world, "mirror up", Vec3.up);
+                aim(world, "mirror down", Vec3.up.neg());
+                setEnabled(world, true);
             },
             8 => gfx.requestScreenshot(on_png),
-            12 => setEnabled(sim, false),
+            12 => setEnabled(world, false),
             20 => gfx.requestScreenshot(off_png),
             30 => return self.evaluate(),
             else => {},
@@ -44,7 +43,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
+        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -72,10 +71,10 @@ pub const Check = struct {
         const floor_off = rgb(off, floor_at);
         const sky_on = rgb(on, sky_at);
         const sky_off = rgb(off, sky_at);
-        std.debug.print("hero3d: env check: plate facing the zenith on {d:.0},{d:.0},{d:.0} off {d:.0},{d:.0},{d:.0}\n", .{ up_on[0], up_on[1], up_on[2], up_off[0], up_off[1], up_off[2] });
-        std.debug.print("hero3d: env check: plate facing the ground on {d:.0},{d:.0},{d:.0} off {d:.0},{d:.0},{d:.0}\n", .{ down_on[0], down_on[1], down_on[2], down_off[0], down_off[1], down_off[2] });
-        std.debug.print("hero3d: env check: floor on {d:.0},{d:.0},{d:.0} off {d:.0},{d:.0},{d:.0}\n", .{ floor_on[0], floor_on[1], floor_on[2], floor_off[0], floor_off[1], floor_off[2] });
-        std.debug.print("hero3d: env check: sky on {d:.0},{d:.0},{d:.0} off {d:.0},{d:.0},{d:.0}\n", .{ sky_on[0], sky_on[1], sky_on[2], sky_off[0], sky_off[1], sky_off[2] });
+        std.debug.print("checks3d: env check: plate facing the zenith on {d:.0},{d:.0},{d:.0} off {d:.0},{d:.0},{d:.0}\n", .{ up_on[0], up_on[1], up_on[2], up_off[0], up_off[1], up_off[2] });
+        std.debug.print("checks3d: env check: plate facing the ground on {d:.0},{d:.0},{d:.0} off {d:.0},{d:.0},{d:.0}\n", .{ down_on[0], down_on[1], down_on[2], down_off[0], down_off[1], down_off[2] });
+        std.debug.print("checks3d: env check: floor on {d:.0},{d:.0},{d:.0} off {d:.0},{d:.0},{d:.0}\n", .{ floor_on[0], floor_on[1], floor_on[2], floor_off[0], floor_off[1], floor_off[2] });
+        std.debug.print("checks3d: env check: sky on {d:.0},{d:.0},{d:.0} off {d:.0},{d:.0},{d:.0}\n", .{ sky_on[0], sky_on[1], sky_on[2], sky_off[0], sky_off[1], sky_off[2] });
 
         // A smooth metal plate shows the sky colour it faces, and not without the environment.
         if (!(up_on[0] > 80 and up_on[0] > 2 * (up_on[1] + up_on[2]))) self.fail("the plate that faces the zenith is not red with the environment on", .{});
@@ -88,7 +87,7 @@ pub const Check = struct {
         // The sky replaces the clear colour.
         if (!(sky_on[0] > 100 and sky_on[0] > 2 * (sky_on[1] + sky_on[2]))) self.fail("the top of the picture does not show the red sky", .{});
         if (sky_off[0] > 2 * (sky_off[1] + sky_off[2])) self.fail("the top of the picture is red with the environment off", .{});
-        if (!self.failed) std.debug.print("hero3d: env check ok\n", .{});
+        if (!self.failed) std.debug.print("checks3d: env check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 
@@ -99,17 +98,17 @@ pub const Check = struct {
 };
 
 /// Turns the plate `name` so that a camera at the view position sees `dir` in it.
-fn aim(sim: *game.Sim, name: []const u8, dir: Vec3) void {
-    const ent = game.byName(&sim.world, name) orelse return;
-    const t = sim.world.get(e.transform.Transform3D, ent).?;
+fn aim(world: *ecs.World, name: []const u8, dir: Vec3) void {
+    const ent = common.byName(world, name) orelse return;
+    const t = world.get(e.transform.Transform3D, ent).?;
     const to_eye = render3d.render.frame.view.pos.sub(t.pos).normalized();
     const normal = to_eye.add(dir).normalized();
     t.rot = m3.Quat.lookRotation(normal.neg(), Vec3.up);
 }
 
-fn setEnabled(sim: *game.Sim, on: bool) void {
-    const ent = game.byName(&sim.world, "environment") orelse return;
-    sim.world.get(render3d.Environment, ent).?.enabled = on;
+fn setEnabled(world: *ecs.World, on: bool) void {
+    const ent = common.byName(world, "environment") orelse return;
+    world.get(render3d.Environment, ent).?.enabled = on;
 }
 
 fn pixelOf(vp: m3.Mat4, at: Vec3, img: gfx.Rgba) [2]i32 {

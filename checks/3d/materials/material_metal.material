@@ -1,0 +1,14 @@
+.{
+    .shader = "pbr",
+    .note = "Smooth white metal for --material-check: it shows the sky and takes no diffuse light.",
+    .layout = .static_mesh,
+    .params = .{
+        .{ .name = "base_color", .value = .{ 1, 1, 1, 1 } },
+        .{ .name = "emissive", .value = .{ 0, 0, 0 } },
+        .{ .name = "emissive_strength", .value = .{1} },
+        .{ .name = "metallic", .value = .{1} },
+        .{ .name = "roughness", .value = .{0.1} },
+        .{ .name = "normal_scale", .value = .{1} },
+        .{ .name = "occlusion", .value = .{1} },
+    },
+}

@@ -1,3 +1,10 @@
 pub const sky = @import("lighting/sky.zig");
 pub const skyshape = @import("lighting/skyshape.zig");
 pub const fogstart = @import("lighting/fogstart.zig");
+pub const pointshadow = @import("lighting/pointshadow.zig");
+pub const shadow = @import("lighting/shadow.zig");
+pub const env = @import("lighting/env.zig");
+pub const fx = @import("lighting/fx.zig");
+pub const ssao = @import("lighting/ssao.zig");
+pub const material = @import("lighting/material.zig");
+pub const roughness = @import("lighting/roughness.zig");

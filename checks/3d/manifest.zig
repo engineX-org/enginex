@@ -27,4 +27,39 @@ pub const checks = [_]Check{
         .graph = "radiance.zon",
         .about = "Rendered check of the height of the fog density (window and GPU)",
     },
+    .{
+        .name = "pointshadow",
+        .scene = "scenes/pointshadow.scene",
+        .about = "Rendered check of point light shadows (window and GPU)",
+    },
+    .{
+        .name = "shadow",
+        .scene = "scenes/shadow.scene",
+        .about = "Rendered check of sun and spot light shadows (window and GPU)",
+    },
+    .{
+        .name = "env",
+        .scene = "scenes/env.scene",
+        .about = "Rendered check of the sky, ambient light and reflections (window and GPU)",
+    },
+    .{
+        .name = "fx",
+        .scene = "scenes/fx.scene",
+        .about = "Rendered check of ambient occlusion and fog (window and GPU)",
+    },
+    .{
+        .name = "ssao",
+        .scene = "scenes/ssao.scene",
+        .about = "Rendered check of ambient occlusion (window and GPU)",
+    },
+    .{
+        .name = "material",
+        .scene = "scenes/material.scene",
+        .about = "Rendered check of materials on the builtin meshes (window and GPU)",
+    },
+    .{
+        .name = "roughness",
+        .scene = "scenes/roughness.scene",
+        .about = "Rendered check of the roughness limiter (window and GPU)",
+    },
 };

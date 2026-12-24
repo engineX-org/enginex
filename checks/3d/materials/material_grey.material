@@ -1,0 +1,14 @@
+.{
+    .shader = "pbr",
+    .note = "The look of a builtin cube without a material, as a material, for --material-check.",
+    .layout = .static_mesh,
+    .params = .{
+        .{ .name = "base_color", .value = .{ 0.3, 0.29, 0.28, 1 } },
+        .{ .name = "emissive", .value = .{ 0, 0, 0 } },
+        .{ .name = "emissive_strength", .value = .{1} },
+        .{ .name = "metallic", .value = .{0} },
+        .{ .name = "roughness", .value = .{0.8} },
+        .{ .name = "normal_scale", .value = .{1} },
+        .{ .name = "occlusion", .value = .{1} },
+    },
+}

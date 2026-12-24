@@ -1,4 +1,4 @@
-//! Rendered check of ambient occlusion (`--ssao-check`, needs a window and a GPU). `checks/ssao.scene` is a white
+//! Rendered check of ambient occlusion (`checks3d --check=ssao`, needs a window and a GPU). `scenes/ssao.scene` is a white
 //! room corner with a 1 m box and a 0.5 m box on it, steps, a slab floating above the floor, an 8 cm pole 11 cm from the
 //! wall and a pillar well in front of the wall, under a sky and a sun. Every number below is read from the occlusion
 //! view (`Debug.ao`), which shows the map as it is, from two camera pitches.
@@ -14,15 +14,14 @@
 //!   with the occlusion on and off, and what the occlusion adds to it.
 const std = @import("std");
 const e = @import("enginex");
-const game = @import("game.zig");
+const common = @import("../common.zig");
 
+const ecs = e.ecs;
 const gfx = e.gfx;
 const render3d = e.render3d;
 const c3 = e.camera3d;
 const m3 = e.math3d;
 const Vec3 = m3.Vec3;
-
-pub const scene_text: [:0]const u8 = @embedFile("checks/ssao.scene");
 
 const dir = "zig-out/";
 
@@ -133,13 +132,13 @@ pub const Check = struct {
     }
 
     /// Call once per rendered frame after the frame is built. Returns the exit code when done.
-    pub fn step(self: *Check, sim: *game.Sim, frames: u32, tick_count: u32) ?u8 {
+    pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
         if (tick_count < 60 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         const k = frames - self.t0;
         switch (k) {
             0 => {
-                setPitch(sim, pitches[0]);
+                setPitch(world, pitches[0]);
                 render3d.settings.debug = .ao;
             },
             T.a_ao => self.shot(.a_ao),
@@ -149,7 +148,7 @@ pub const Check = struct {
             T.a_off => self.shot(.a_off),
             T.b_set => {
                 setPasses(true);
-                setPitch(sim, pitches[1]);
+                setPitch(world, pitches[1]);
                 render3d.settings.debug = .ao;
             },
             T.b_ao => self.shot(.b_ao),
@@ -159,11 +158,11 @@ pub const Check = struct {
             T.b_off => self.shot(.b_off),
             T.m_set => {
                 setPasses(true);
-                setPitch(sim, pitches[0]);
+                setPitch(world, pitches[0]);
             },
             T.m_off_set => {
                 setPasses(false);
-                setPitch(sim, pitches[0]);
+                setPitch(world, pitches[0]);
             },
             T.end => return self.evaluate(),
             else => {},
@@ -172,19 +171,19 @@ pub const Check = struct {
         if (k >= T.m_on and k < T.m_on + series_n) {
             const i = k - T.m_on;
             gfx.requestScreenshot(seriesPng(true, i));
-            setYaw(sim, dyaw * @as(f32, @floatFromInt(i + 1)));
+            setYaw(world, dyaw * @as(f32, @floatFromInt(i + 1)));
         }
-        if (k >= T.m_off_set and k < T.m_off) setYaw(sim, 0);
+        if (k >= T.m_off_set and k < T.m_off) setYaw(world, 0);
         if (k >= T.m_off and k < T.m_off + series_n) {
             const i = k - T.m_off;
             gfx.requestScreenshot(seriesPng(false, i));
-            setYaw(sim, dyaw * @as(f32, @floatFromInt(i + 1)));
+            setYaw(world, dyaw * @as(f32, @floatFromInt(i + 1)));
         }
         return null;
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
+        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -210,7 +209,7 @@ pub const Check = struct {
         for ([_][2]usize{ .{ 3, h - 3 }, .{ w - 3, h - 3 }, .{ w / 2, h - 3 }, .{ 1, h * 3 / 4 }, .{ w - 2, h * 3 / 4 } }) |p| {
             floor_min = @min(floor_min, a_ao.px[(p[1] * w + p[0]) * 4]);
         }
-        std.debug.print("hero3d: ssao check: debug view: the sky reads {d} and the open floor at the border of the picture {d} (255 is occlusion 1)\n", .{ sky_min, floor_min });
+        std.debug.print("checks3d: ssao check: debug view: the sky reads {d} and the open floor at the border of the picture {d} (255 is occlusion 1)\n", .{ sky_min, floor_min });
         if (sky_min != 255) self.fail("the occlusion view shows {d} in the sky, wanted 255: something is still applied to it (tonemap, vignette, sky)", .{sky_min});
         if (floor_min < 253) self.fail("the occlusion view shows {d} on the open floor at the border of the picture, wanted 253 or more", .{floor_min});
 
@@ -225,7 +224,7 @@ pub const Check = struct {
                 ratio[pi] = (1 - mean[pi]) / @max(1 - r.ref[pi], 1e-3);
             }
             const open = r.hi == 0;
-            std.debug.print("hero3d: ssao check: {s}: occlusion {d:.3} (reference {d:.3}) at pitch {d:.2}, {d:.3} ({d:.3}) at pitch {d:.2}", .{ r.name, mean[0], r.ref[0], pitches[0], mean[1], r.ref[1], pitches[1] });
+            std.debug.print("checks3d: ssao check: {s}: occlusion {d:.3} (reference {d:.3}) at pitch {d:.2}, {d:.3} ({d:.3}) at pitch {d:.2}", .{ r.name, mean[0], r.ref[0], pitches[0], mean[1], r.ref[1], pitches[1] });
             if (open) {
                 std.debug.print("\n", .{});
                 for (mean, 0..) |mv, pi| if (mv < open_min) self.fail("{s} is {d:.3} bright in the occlusion view at pitch {d:.2}, wanted at least {d:.3}: a flat surface occludes itself", .{ r.name, mv, pitches[pi], open_min });
@@ -241,21 +240,21 @@ pub const Check = struct {
         const off_a = lumaMean(imgs[@backingInt(Shot.a_off)].?, self.vps[@backingInt(Shot.a_off)], open_floor);
         const on_b = lumaMean(imgs[@backingInt(Shot.b_on)].?, self.vps[@backingInt(Shot.b_on)], open_floor);
         const off_b = lumaMean(imgs[@backingInt(Shot.b_off)].?, self.vps[@backingInt(Shot.b_off)], open_floor);
-        std.debug.print("hero3d: ssao check: an open floor is {d:.2} levels bright with the occlusion on and {d:.2} off at pitch {d:.2}, {d:.2} and {d:.2} at pitch {d:.2}\n", .{ on_a, off_a, pitches[0], on_b, off_b, pitches[1] });
+        std.debug.print("checks3d: ssao check: an open floor is {d:.2} levels bright with the occlusion on and {d:.2} off at pitch {d:.2}, {d:.2} and {d:.2} at pitch {d:.2}\n", .{ on_a, off_a, pitches[0], on_b, off_b, pitches[1] });
         if (@abs(on_a - off_a) > open_levels or @abs(on_b - off_b) > open_levels) self.fail("the occlusion changes the open floor by {d:.2} and {d:.2} levels, wanted at most {d:.2}", .{ @abs(on_a - off_a), @abs(on_b - off_b), open_levels });
         const dark_a = lumaMean(imgs[@backingInt(Shot.a_on)].?, self.vps[@backingInt(Shot.a_on)], regions[4].patches);
         const dark_off = lumaMean(imgs[@backingInt(Shot.a_off)].?, self.vps[@backingInt(Shot.a_off)], regions[4].patches);
-        std.debug.print("hero3d: ssao check: the floor beside the 1 m box is {d:.1} levels bright with the occlusion on, {d:.1} off\n", .{ dark_a, dark_off });
+        std.debug.print("checks3d: ssao check: the floor beside the 1 m box is {d:.1} levels bright with the occlusion on, {d:.1} off\n", .{ dark_a, dark_off });
         if (dark_a > dark_off - 3) self.fail("the occlusion does not darken the floor at the foot of the box: {d:.1} on, {d:.1} off", .{ dark_a, dark_off });
 
         // Moving: the largest change of a block between two frames.
         const steps = blockSteps(true) orelse return self.unreadable();
         const steps_off = blockSteps(false) orelse return self.unreadable();
         const diff = blockStepsDiff() orelse return self.unreadable();
-        std.debug.print("hero3d: ssao check: moving camera ({d:.3} rad a frame): the largest change of a 16 x 16 block between two frames is {d:.2} levels with the occlusion on, {d:.2} off, and {d:.2} for what it adds\n", .{ dyaw, steps, steps_off, diff });
+        std.debug.print("checks3d: ssao check: moving camera ({d:.3} rad a frame): the largest change of a 16 x 16 block between two frames is {d:.2} levels with the occlusion on, {d:.2} off, and {d:.2} for what it adds\n", .{ dyaw, steps, steps_off, diff });
         if (diff > max_block_step) self.fail("the occlusion adds a change of {d:.2} levels to a 16 x 16 block between two frames of a slow camera move, wanted at most {d:.2}", .{ diff, max_block_step });
 
-        if (!self.failed) std.debug.print("hero3d: ssao check ok\n", .{});
+        if (!self.failed) std.debug.print("checks3d: ssao check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 
@@ -273,12 +272,12 @@ const open_levels: f32 = 1.0;
 /// renderer, with the same camera move on this scene, gives 2.28.
 const max_block_step: f32 = 2.3;
 
-fn setPitch(sim: *game.Sim, pitch: f32) void {
-    sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.pitch = pitch;
+fn setPitch(world: *ecs.World, pitch: f32) void {
+    world.get(c3.ThirdPersonOrbit, common.byName(world, "orbit camera").?).?.pitch = pitch;
 }
 
-fn setYaw(sim: *game.Sim, yaw: f32) void {
-    sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.yaw = yaw;
+fn setYaw(world: *ecs.World, yaw: f32) void {
+    world.get(c3.ThirdPersonOrbit, common.byName(world, "orbit camera").?).?.yaw = yaw;
 }
 
 fn setPasses(on: bool) void {

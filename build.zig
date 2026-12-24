@@ -964,38 +964,16 @@ pub fn build(b: *std.Build) !void {
         same.step.dependOn(&drawn.step);
         test_courier_render.dependOn(&same.step);
     }
-    const test_hero3d_render = b.step("test-hero3d-render", "Rendered check of point light shadows (window and GPU)");
+    const test_hero3d_render = b.step("test-hero3d-render", "Rendered check of hero3d: the drawn run gives the pinned hashes, and a real-time run loads (window and GPU)");
     {
-        const r = b.addRunArtifact(hero3d.exe);
-        r.setCwd(b.path("."));
-        r.addArgs(&.{ "--point-shadow-check", "--lockstep" });
-        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
-        r.has_side_effects = true;
-        r.expectExitCode(0);
-        test_hero3d_render.dependOn(&r.step);
-
         const live = b.addRunArtifact(hero3d.exe);
         live.setCwd(b.path("."));
         live.addArgs(&.{ "--run-frames=120", "--no-vsync" });
         if (opt_art) |dir| live.addArg(b.fmt("--assets={s}", .{dir}));
         live.has_side_effects = true;
         live.expectExitCode(0);
-        live.step.dependOn(&r.step);
         if (!opt_offscreen) test_hero3d_render.dependOn(&live.step);
         b.step("test-hero3d-live", "Check of the loading frame and a real-time run of hero3d (window and GPU)").dependOn(&live.step);
-    }
-
-    // Needs a window and a GPU, so it is not part of `test`: the sun's cascaded shadows and a spot light's shadow
-    // darken the ground in screenshots taken with them on and off.
-    const test_hero3d_shadow = b.step("test-hero3d-shadow", "Rendered check of sun and spot light shadows (window and GPU)");
-    {
-        const r = b.addRunArtifact(hero3d.exe);
-        r.setCwd(b.path("."));
-        r.addArgs(&.{ "--shadow-check", "--lockstep" });
-        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
-        r.has_side_effects = true;
-        r.expectExitCode(0);
-        test_hero3d_shadow.dependOn(&r.step);
     }
 
     const test_hero3d_shadow_bias = b.step("test-hero3d-shadow-bias", "Rendered check of shadow bias in metres (offscreen by default)");
@@ -1089,59 +1067,6 @@ pub fn build(b: *std.Build) !void {
         r.has_side_effects = true;
         r.expectExitCode(0);
         test_hero3d_morph.dependOn(&r.step);
-    }
-
-    // Needs a window and a GPU: the sky, the ambient light from it and the reflections of it show in
-    // screenshots taken with the environment on and off.
-    const test_hero3d_env = b.step("test-hero3d-env", "Rendered check of the sky, ambient light and reflections (window and GPU)");
-    {
-        const r = b.addRunArtifact(hero3d.exe);
-        r.setCwd(b.path("."));
-        r.addArgs(&.{ "--env-check", "--lockstep" });
-        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
-        r.has_side_effects = true;
-        r.expectExitCode(0);
-        test_hero3d_env.dependOn(&r.step);
-    }
-
-    // Needs a window and a GPU: a material on a builtin cube means what its parameters say (metal shows the
-    // sky, matte the sun, an emissive colour glows) and a cube without a material looks as it always did.
-    const test_hero3d_material = b.step("test-hero3d-material", "Rendered check of materials on the builtin meshes (window and GPU)");
-    {
-        const r = b.addRunArtifact(hero3d.exe);
-        r.setCwd(b.path("."));
-        r.addArgs(&.{ "--material-check", "--lockstep" });
-        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
-        r.has_side_effects = true;
-        r.expectExitCode(0);
-        test_hero3d_material.dependOn(&r.step);
-    }
-
-    // Needs a window and a GPU: on a shiny floor with a fine normal map and a camera that moves a few millimetres a
-    // frame, the roughness limiter cuts the frame to frame shimmer, leaves a flat plate as it was, and at amount 0
-    // changes nothing.
-    const test_hero3d_roughness = b.step("test-hero3d-roughness", "Rendered check of the roughness limiter (window and GPU)");
-    {
-        const r = b.addRunArtifact(hero3d.exe);
-        r.setCwd(b.path("."));
-        r.addArgs(&.{ "--roughness-check", "--lockstep" });
-        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
-        r.has_side_effects = true;
-        r.expectExitCode(0);
-        test_hero3d_roughness.dependOn(&r.step);
-    }
-
-    // Needs a window and a GPU: ambient occlusion darkens the foot of a wall and not open floor, and
-    // fog moves a far block towards its colour and leaves a near one.
-    const test_hero3d_fx = b.step("test-hero3d-fx", "Rendered check of ambient occlusion and fog (window and GPU)");
-    {
-        const r = b.addRunArtifact(hero3d.exe);
-        r.setCwd(b.path("."));
-        r.addArgs(&.{ "--fx-check", "--lockstep" });
-        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
-        r.has_side_effects = true;
-        r.expectExitCode(0);
-        test_hero3d_fx.dependOn(&r.step);
     }
 
     // Needs a window and a GPU too: MSAA and FXAA soften the silhouette of a block, and the editor's
@@ -1418,21 +1343,6 @@ pub fn build(b: *std.Build) !void {
             prev_streaming = &r.step;
             test_hero3d_streaming.dependOn(&r.step);
         }
-    }
-
-    // Needs a window and a GPU: the occlusion view shows the map as it is (white 255 where nothing occludes); an
-    // open floor and wall stay at 1; a thin pole by a wall, a small box on a big one, the joint of a wall and a floor,
-    // a room corner and the foot of a box darken as much as the reference renderer darkens them, from two camera
-    // pitches; a slow camera move adds no flicker to a 16 x 16 block.
-    const test_hero3d_ssao = b.step("test-hero3d-ssao", "Rendered check of ambient occlusion (window and GPU)");
-    {
-        const r = b.addRunArtifact(hero3d.exe);
-        r.setCwd(b.path("."));
-        r.addArgs(&.{ "--ssao-check", "--lockstep" });
-        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
-        r.has_side_effects = true;
-        r.expectExitCode(0);
-        test_hero3d_ssao.dependOn(&r.step);
     }
 
     // Needs a window and a GPU: with SDFGI off, or the stage off, the picture is the one of the graph without the

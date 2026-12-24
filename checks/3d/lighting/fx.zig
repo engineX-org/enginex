@@ -1,19 +1,18 @@
-//! Rendered check of ambient occlusion and fog (`--fx-check`, needs a window and a GPU).
-//! `checks/fx.scene` has a floor lit by the sky's ambient light alone, a wall standing on it, a block
+//! Rendered check of ambient occlusion and fog (`checks3d --check=fx`, needs a window and a GPU).
+//! `scenes/fx.scene` has a floor lit by the sky's ambient light alone, a wall standing on it, a block
 //! near the camera and a block far away. The check takes three screenshots: both effects off, ambient
 //! occlusion on, fog on. The floor at the foot of the wall must darken with occlusion while an open
 //! patch of floor does not, and the far block must shift towards the fog's orange while the near
 //! block, inside the fog's start distance, does not.
 const std = @import("std");
 const e = @import("enginex");
-const game = @import("game.zig");
+const common = @import("../common.zig");
 
+const ecs = e.ecs;
 const gfx = e.gfx;
 const render3d = e.render3d;
 const m3 = e.math3d;
 const Vec3 = m3.Vec3;
-
-pub const scene_text: [:0]const u8 = @embedFile("checks/fx.scene");
 
 const base_png = "zig-out/fx_base.png";
 const ao_png = "zig-out/fx_ao.png";
@@ -24,20 +23,20 @@ pub const Check = struct {
     failed: bool = false,
 
     /// Call once per rendered frame after the frame is built. Returns the exit code when done.
-    pub fn step(self: *Check, sim: *game.Sim, frames: u32, tick_count: u32) ?u8 {
+    pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
         if (tick_count < 40 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         switch (frames - self.t0) {
             0 => {
                 setAo(false);
-                setFog(sim, false);
+                setFog(world, false);
             },
             8 => gfx.requestScreenshot(base_png),
             12 => setAo(true),
             20 => gfx.requestScreenshot(ao_png),
             24 => {
                 setAo(false);
-                setFog(sim, true);
+                setFog(world, true);
             },
             32 => gfx.requestScreenshot(fog_png),
             40 => return self.evaluate(),
@@ -47,7 +46,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
+        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -75,16 +74,16 @@ pub const Check = struct {
             crease_ratio = @min(crease_ratio, luma(mean(ao, at)) / luma(mean(base, at)));
         }
         const open_ratio = luma(mean(ao, open_at)) / luma(mean(base, open_at));
-        std.debug.print("hero3d: fx check: occlusion keeps {d:.2} of the light at the foot of the wall and {d:.2} on open floor\n", .{ crease_ratio, open_ratio });
+        std.debug.print("checks3d: fx check: occlusion keeps {d:.2} of the light at the foot of the wall and {d:.2} on open floor\n", .{ crease_ratio, open_ratio });
         if (!(crease_ratio < 0.8)) self.fail("the foot of the wall is not darker with occlusion on (ratio {d:.2})", .{crease_ratio});
         if (!(open_ratio > 0.97)) self.fail("open floor changed with occlusion on (ratio {d:.2})", .{open_ratio});
 
         const far_shift = chroma(mean(fog, far_at)) - chroma(mean(base, far_at));
         const near_shift = chroma(mean(fog, near_at)) - chroma(mean(base, near_at));
-        std.debug.print("hero3d: fx check: fog moves the far block {d:.2} towards orange and the near block {d:.2}\n", .{ far_shift, near_shift });
+        std.debug.print("checks3d: fx check: fog moves the far block {d:.2} towards orange and the near block {d:.2}\n", .{ far_shift, near_shift });
         if (!(far_shift > 0.1)) self.fail("the far block did not take the fog colour (shift {d:.2})", .{far_shift});
         if (!(@abs(near_shift) < 0.02)) self.fail("the near block changed with fog on (shift {d:.2})", .{near_shift});
-        if (!self.failed) std.debug.print("hero3d: fx check ok\n", .{});
+        if (!self.failed) std.debug.print("checks3d: fx check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 
@@ -102,9 +101,9 @@ fn setAo(on: bool) void {
     }
 }
 
-fn setFog(sim: *game.Sim, on: bool) void {
-    const ent = game.byName(&sim.world, "environment") orelse return;
-    sim.world.get(render3d.Environment, ent).?.fog = on;
+fn setFog(world: *ecs.World, on: bool) void {
+    const ent = common.byName(world, "environment") orelse return;
+    world.get(render3d.Environment, ent).?.fog = on;
 }
 
 fn pixelOf(vp: m3.Mat4, at: Vec3, img: gfx.Rgba) [2]i32 {

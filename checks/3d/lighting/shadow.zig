@@ -1,17 +1,16 @@
-//! Rendered check of the sun's cascaded shadows and of spot light shadows (`--shadow-check`, needs a
-//! window and a GPU). `checks/shadow.scene` has a plank above the ground under the sun and another
+//! Rendered check of the sun's cascaded shadows and of spot light shadows (`checks3d --check=shadow`, needs a
+//! window and a GPU). `scenes/shadow.scene` has a plank above the ground under the sun and another
 //! under a spot light. The check takes a shot with the shadows on and one with them off for each
 //! light, with the other light disabled, and compares the brightness of a patch of ground in the
 //! shadow of a plank and of a lit patch beside it.
 const std = @import("std");
 const e = @import("enginex");
-const game = @import("game.zig");
+const common = @import("../common.zig");
 
+const ecs = e.ecs;
 const gfx = e.gfx;
 const render3d = e.render3d;
 const Vec3 = e.math3d.Vec3;
-
-pub const scene_text: [:0]const u8 = @embedFile("checks/shadow.scene");
 
 const Light = enum { sun, spot };
 const Spot = struct { name: []const u8, light: Light, at: Vec3, shadowed: bool };
@@ -34,17 +33,17 @@ pub const Check = struct {
     failed: bool = false,
 
     /// Call once per rendered frame after the frame is built. Returns the exit code when done.
-    pub fn step(self: *Check, sim: *game.Sim, frames: u32, tick_count: u32) ?u8 {
+    pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
         if (tick_count < 40 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         switch (frames - self.t0) {
-            0 => setLights(sim, .sun, true),
+            0 => setLights(world, .sun, true),
             3 => gfx.requestScreenshot(png_names[shotIndex(.sun, true)]),
-            8 => setLights(sim, .sun, false),
+            8 => setLights(world, .sun, false),
             11 => gfx.requestScreenshot(png_names[shotIndex(.sun, false)]),
-            16 => setLights(sim, .spot, true),
+            16 => setLights(world, .spot, true),
             19 => gfx.requestScreenshot(png_names[shotIndex(.spot, true)]),
-            24 => setLights(sim, .spot, false),
+            24 => setLights(world, .spot, false),
             27 => gfx.requestScreenshot(png_names[shotIndex(.spot, false)]),
             36 => return self.evaluate(),
             else => {},
@@ -53,7 +52,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
+        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -79,12 +78,12 @@ pub const Check = struct {
             const a = luma(on, px, py);
             const b = luma(off, px, py);
             const ratio = a / @max(b, 1e-3);
-            std.debug.print("hero3d: shadow {s}: pixel ({d}, {d}) on {d:.1} off {d:.1} ratio {d:.2}\n", .{ s.name, px, py, a, b, ratio });
+            std.debug.print("checks3d: shadow {s}: pixel ({d}, {d}) on {d:.1} off {d:.1} ratio {d:.2}\n", .{ s.name, px, py, a, b, ratio });
             if (b < 20) self.fail("{s} is nearly black without shadows ({d:.1})", .{ s.name, b });
             if (s.shadowed and ratio > 0.7) self.fail("{s} is not darker with shadows on (ratio {d:.2})", .{ s.name, ratio });
             if (!s.shadowed and ratio < 0.95) self.fail("{s} lost light with shadows on (ratio {d:.2})", .{ s.name, ratio });
         }
-        if (!self.failed) std.debug.print("hero3d: shadow check ok\n", .{});
+        if (!self.failed) std.debug.print("checks3d: shadow check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 
@@ -95,11 +94,11 @@ pub const Check = struct {
 };
 
 /// Lights `light` alone, with its shadows on or off.
-fn setLights(sim: *game.Sim, light: Light, shadows: bool) void {
-    const sun = game.byName(&sim.world, "sun") orelse return;
-    const spot = game.byName(&sim.world, "spot") orelse return;
-    const sun_light = sim.world.get(render3d.DirectionalLight3D, sun).?;
-    const spot_light = sim.world.get(render3d.SpotLight3D, spot).?;
+fn setLights(world: *ecs.World, light: Light, shadows: bool) void {
+    const sun = common.byName(world, "sun") orelse return;
+    const spot = common.byName(world, "spot") orelse return;
+    const sun_light = world.get(render3d.DirectionalLight3D, sun).?;
+    const spot_light = world.get(render3d.SpotLight3D, spot).?;
     sun_light.enabled = light == .sun;
     sun_light.cast_shadows = shadows;
     spot_light.enabled = light == .spot;
