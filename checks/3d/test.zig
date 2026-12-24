@@ -23,3 +23,38 @@ test "scene: every checks3d scene loads and saving it gives the same bytes" {
         };
     }
 }
+
+const rg = e.rendergraph;
+const q = rg.quality;
+
+const one_output = [_]e.math.Rect{e.math.Rect.r(0, 0, 1, 1)};
+
+test "graph: the features of every entry and run go into the graph of their check, on, with no warning" {
+    const gpa = std.testing.allocator;
+    inline for (manifest.checks) |c| {
+        inline for (c.runs) |r| {
+            if (c.bench == .cpu) continue;
+            const path = "checks/3d/" ++ (r.graph orelse c.graph);
+            var reg = rg.effects.Registry.withBuiltins();
+            var d: rg.schema.Diag = .{};
+            var h = rg.host.Host.init(gpa, &reg, .{ .name = path, .path = path }, &one_output, &d) catch |err| {
+                std.debug.print("{s}: {s}\n", .{ path, d.message() });
+                return err;
+            };
+            defer h.deinit();
+            for (r.features orelse c.features) |name| {
+                const feature = std.meta.stringToEnum(q.Feature, name) orelse return error.UnknownFeature;
+                q.addToGraph(&h, feature) catch |err| {
+                    std.debug.print("{s} {s}: add {s}: {s}\n", .{ c.name, r.name, name, h.diag.message() });
+                    return err;
+                };
+                if (std.meta.stringToEnum(q.Stage, name)) |stage| {
+                    try q.setStage(&h, stage, true);
+                    try std.testing.expect(q.stageEnabled(&h, stage));
+                }
+            }
+            for (h.plan.warnings) |w| std.debug.print("{s} {s}: warning: {s}\n", .{ c.name, r.name, w });
+            try std.testing.expectEqual(@as(usize, 0), h.plan.warnings.len);
+        }
+    }
+}
