@@ -2,14 +2,6 @@
     .version = 1,
     .entities = .{
         .{
-            .id = 1,
-            .name = "hero",
-            .prefab = "prefabs/hero.scene",
-            .components = .{
-                .Transform3D = .{ .pos = .{ 200, 0, 200 } },
-            },
-        },
-        .{
             .id = 2,
             .name = "orbit camera",
             .components = .{
@@ -26,15 +18,6 @@
             },
         },
         .{
-            .id = 4,
-            .name = "first person camera",
-            .components = .{
-                .Transform3D = .{ .pos = .{ 0, 1.6, 3 } },
-                .Camera3D = .{ .fov_deg = 55, .far = 160, .priority = 2, .enabled = false },
-                .FirstPerson = .{ .target = 3, .eye_offset = .{ 0, 2.7, 9 } },
-            },
-        },
-        .{
             .id = 5,
             .name = "turn camera",
             .components = .{
@@ -46,7 +29,7 @@
             .id = 6,
             .name = "environment",
             .components = .{
-                .Environment = .{ .zenith = "000000", .horizon = "000000", .ground = "000000", .sun_size_deg = 0, .ambient = .sky, .reflections = true },
+                .Environment = .{ .zenith = "000000", .horizon = "000000", .ground = "000000", .sun_size_deg = 0 },
             },
         },
         .{

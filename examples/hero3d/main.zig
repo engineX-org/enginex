@@ -37,33 +37,26 @@
 //! --taa and --fsr2 [--fsr2-quality=quality|balanced|performance|ultra] with --particles: the particles graph gets that mode
 //! --glow (glow of the scene's Environment, in hero3d_glow.zon) --glow-off (the stage in the graph, switched off) --glow-no-stage
 //! (the default graph, the baseline of a benchmark) --glow-blend=additive|screen|softlight|replace|mix --glow-intensity=<f> --glow-levels=<n> (levels 1 to n at weight 0.5)
-//! --glow-check, with --glow-ref for its reference shot (the rendered check of the glow, window and GPU)
 //! --dof (depth of field of the live camera, in hero3d_dof.zon) --dof-off (the stage in the graph, the camera off) --dof-no-stage (the default graph,
 //! the baseline of a benchmark) --dof-shape=box|hexagon|circle --dof-quality=very_low|low|medium|high --dof-amount=<f> --dof-near (blur what is near too)
-//! --dof-check, with --dof-ref for its reference shot (the rendered check of the depth of field, window and GPU)
 //! --exposure (auto exposure on the cameras, in hero3d_exposure.zon) --exposure-multiplier=<f> --exposure-speed=<f> --exposure-scale=<f>
 //! --exposure-off (the stage in the graph, the cameras without exposure) --exposure-no-stage (the default graph, the baseline of a benchmark)
 //! --tonemap=aces_fit|linear|reinhard|filmic|aces|agx --tonemap-white=<f> (the curve and the white point of the tonemap material)
-//! --exposure-check, with --exposure-ref for its reference shot (the rendered check of exposure, auto exposure and the curves, window and GPU)
 //! --decals (paint on the ground: a target with a normal map and a glossy ORM texture, a glowing ring) --decals-n=<n> (n small decals on a grid over the
 //! ground in view, for benchmarks) --decal-check (the rendered check of decals: footprint, fades, normal fade, cull mask, orbiting without flicker, window and GPU)
 //! --debug-draw (debug shapes: the wolf's route and its sight and lose ranges, a sphere on every crystal; in the game and, with --editor, in the Scene view)
 //! --debugdraw-check (the rendered check of debug drawing: a line in front of a wall, a depth tested box behind it, the same box on top, a 2D circle, window and GPU)
 //! --volumetric (volumetric fog in the scene's Environment, with --volfog-grid=<w>x<h>x<d> for the grid and
 //! --no-volfog-temporal for no history, --volfog-density=<f>): loads hero3d_volumetric.zon, which hero3d.zon does not have the stage for
-//! --volfog-check (the rendered check of the volumetric fog, window and GPU)
 //! --ssr (screen space reflections: a polished and a satin pool in front of the arch, and the scene's Environment asks for them)
 //! with --ssr-steps=<n>, --ssr-half (half resolution) and --ssr-off (the stage in the graph, switched off): loads hero3d_ssr.zon;
 //! --ssr-no-stage has the same pools and view with hero3d.zon (the baseline of a benchmark)
-//! --ssr-check, with --ssr-ref for its reference shot (the rendered check of the reflections, window and GPU)
 //! --ssil (screen space indirect lighting: a red wall and a shaded return wall beside the arch)
 //! with --ssil-radius=<m>, --ssil-intensity=<f>, --ssil-half (half resolution) and --ssil-off (the stage in the graph, switched off):
 //! loads hero3d_ssil.zon; --ssil-no-stage has the same walls and view with hero3d.zon (the baseline of a benchmark)
-//! --ssil-check, with --ssil-ref for its reference shot (the rendered check of the indirect light, window and GPU)
 //! --sdfgi (a closed room lit through a window, with SDFGI on) with --sdfgi-off (the stage in the graph, switched off),
 //! --sdfgi-no-stage (the same room with hero3d.zon, the baseline of a benchmark), --sdfgi-cascades=<n>, --sdfgi-bounce=<f>, --sdfgi-rays=<n>, --sdfgi-moving-light, --sdfgi-teleport, --sdfgi-warmup=<n>, --sdfgi-normal-bias=<f>
 //! and --sdfgi-debug=<gi|cascades>: loads hero3d_sdfgi.zon
-//! --sdfgi-check, with --sdfgi-ref for its reference shot (the rendered check of SDFGI, window and GPU)
 //! --no-roughness-limiter (the screen space roughness limiter off; it is on by default), --roughness-amount=<f> and --roughness-limit=<f>
 //! --streaming (asset streaming over a road of 10 stations of props, 900 m long, that holds more than the memory budget; the camera
 //! walks it) with --streaming-budget=<mb> and --streaming-off (the same world with every model loaded at the start, the baseline of
@@ -88,18 +81,14 @@ const autopilot = @import("autopilot.zig");
 const ecs = e.ecs;
 const gfx = e.gfx;
 const shadow_bias_check = @import("shadow_bias_check.zig");
-const glow_check = @import("glow_check.zig");
-const dof_check = @import("dof_check.zig");
-const exposure_check = @import("exposure_check.zig");
 const decal_check = @import("decal_check.zig");
-const volfog_check = @import("volfog_check.zig");
-const ssr_check = @import("ssr_check.zig");
-const ssr_turn_check = @import("ssr_turn_check.zig");
-const ssil_check = @import("ssil_check.zig");
 const particles_check = @import("particles_check.zig");
 const trails_check = @import("trails_check.zig");
-const sdfgi_check = @import("sdfgi_check.zig");
 const streaming_check = @import("streaming_check.zig");
+fn projectScene(path: []const u8) ?[:0]const u8 {
+    for (@import("game_files").files) |f| if (std.mem.eql(u8, f.path, path)) return f.bytes;
+    return null;
+}
 const debugdraw_check = @import("debugdraw_check.zig");
 const distance_check = @import("distance_check.zig");
 const skin_bench = @import("skin_bench.zig");
@@ -170,11 +159,6 @@ var opt_fxaa: ?bool = null;
 var opt_taa = false;
 var opt_fsr2 = false;
 var opt_fsr2_quality: ?f32 = null;
-var volfog_checker: ?volfog_check.Check = null;
-var ssr_checker: ?ssr_check.Check = null;
-var ssr_turn_checker: ?ssr_turn_check.Check = null;
-var ssil_checker: ?ssil_check.Check = null;
-var sdfgi_checker: ?sdfgi_check.Check = null;
 /// `--streaming`: the road of props with asset streaming on (`--streaming-off`: every model loaded).
 var streaming_demo = false;
 var streaming_checker: ?streaming_check.Check = null;
@@ -270,7 +254,7 @@ fn tickGame(dt: f32) void {
     if (ap) |*a| {
         a.step(sim);
         if (opt_spin) sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.yaw += dt * 0.35;
-    } else if (shadow_bias_checker == null and volfog_checker == null and ssr_checker == null and ssr_turn_checker == null and ssil_checker == null and sdfgi_checker == null and streaming_checker == null and particles_checker == null and trails_checker == null) readControls();
+    } else if (shadow_bias_checker == null and streaming_checker == null and particles_checker == null and trails_checker == null) readControls();
     if (streaming_demo and streaming_checker == null) if (game.byName(&sim.world, "focus")) |ent| {
         sim.world.get(tr.Transform3D, ent).?.pos = Vec3.v(0, 1.6, streaming_check.demoFocusZ(tick_count));
     };
@@ -338,15 +322,7 @@ fn renderGame(alpha: f32) void {
     }
     if (run_frames != 0 and frames >= run_frames) e.app.requestQuit(0);
     if (shadow_bias_checker) |*hc| if (hc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
-    if (glow_checker) |*gc| if (gc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
-    if (dof_checker) |*dc| if (dc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
-    if (exposure_checker) |*xc| if (xc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (decal_checker) |*dc| if (dc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
-    if (volfog_checker) |*vc| if (vc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
-    if (ssr_checker) |*sc| if (sc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
-    if (ssr_turn_checker) |*sc| if (sc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
-    if (ssil_checker) |*sc| if (sc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
-    if (sdfgi_checker) |*sc| if (sc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (streaming_checker) |*sc| if (sc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (streaming_demo and streaming_checker == null and frames % 120 == 0) {
         const st = render3d.streaming.stats;
@@ -418,11 +394,9 @@ var opt_ssil_radius: ?f32 = null;
 var opt_ssil_intensity: ?f32 = null;
 /// `--glow`: hero3d_glow.zon, and the scene's Environment asks for glow.
 var glow_graph = false;
-var glow_checker: ?glow_check.Check = null;
 var glow_demo = false;
 /// `--exposure`: hero3d_exposure.zon, and the cameras ask for auto exposure.
 var exposure_graph = false;
-var exposure_checker: ?exposure_check.Check = null;
 var exposure_demo = false;
 var opt_exposure_off = false;
 var opt_exposure_multiplier: ?f32 = null;
@@ -437,7 +411,6 @@ var opt_glow_intensity: ?f32 = null;
 var opt_glow_levels: ?u32 = null;
 /// `--dof`: hero3d_dof.zon, and the live cameras ask for depth of field.
 var dof_graph = false;
-var dof_checker: ?dof_check.Check = null;
 var decal_checker: ?decal_check.Check = null;
 /// `--decals` (and `--decals-n=<n>`): decals on the ground in front of the camera, from the default textures.
 var decals_demo = false;
@@ -470,15 +443,15 @@ fn applyEffectFlags() void {
     if (opt_no_ssao) if (gfx.graphHost()) |h| for (h.parsed.graph.passes, 0..) |p, i| {
         if (std.mem.eql(u8, p.name, "ssao_depth") or std.mem.eql(u8, p.name, "ssao") or std.mem.eql(u8, p.name, "ssao_blur")) _ = h.setEnabled(i, false);
     };
-    if (volumetric_graph and volfog_checker == null) volumetricDemo();
-    if (ssr_demo and ssr_checker == null) ssrDemo();
-    if (ssil_demo and ssil_checker == null) ssilDemo();
+    if (volumetric_graph) volumetricDemo();
+    if (ssr_demo) ssrDemo();
+    if (ssil_demo) ssilDemo();
     if (glow_demo) glowDemo();
     if (dof_demo) dofDemo();
     if (exposure_demo) exposureDemo();
     if (opt_tonemap != null or opt_tonemap_white != null) tonemapOptions();
     if (decals_demo and decal_checker == null) decalsDemo();
-    if (sdfgi_demo and sdfgi_checker == null) sdfgiDemo();
+    if (sdfgi_demo) sdfgiDemo();
     if (distance_field) |f| distance_check.spawnField(&sim.world, f);
     if (skin_crowd > 0) skin_bench.spawnCrowd(&sim.world, skin_crowd);
     if (occlusion_wall > 0) occlusion_check.spawnWall(&sim.world, occlusion_wall);
@@ -977,13 +950,13 @@ fn graphsOf(f: Game.Flags) Graphs {
     g.particles = (wantParticles(f) and !f.particles_no_stage) or (particles_on and !f.particles_ref);
     if (trails_on) g.particles = !f.trails_ref;
     if (trails_wanted and !f.trails_no_stage) g.particles = true;
-    g.exposure = (wantExposure(f) and !f.exposure_no_stage) or (f.exposure_check and !f.exposure_ref);
-    g.dof = (wantDof(f) and !f.dof_no_stage) or (f.dof_check and !f.dof_ref);
-    g.glow = (wantGlow(f) and !f.glow_no_stage) or (f.glow_check and !f.glow_ref);
-    g.sdfgi = (wantSdfgi(f) and !f.sdfgi_no_stage) or (f.sdfgi_check and !f.sdfgi_ref);
-    g.ssil = (wantSsil(f) and !f.ssil_no_stage) or (f.ssil_check and !f.ssil_ref);
-    g.ssr = (wantSsr(f) and !f.ssr_no_stage) or (f.ssr_check and !f.ssr_ref) or f.ssr_turn_check;
-    g.volumetric = f.volumetric or (f.volfog_check and !f.volfog_ref);
+    g.exposure = (wantExposure(f) and !f.exposure_no_stage);
+    g.dof = (wantDof(f) and !f.dof_no_stage);
+    g.glow = (wantGlow(f) and !f.glow_no_stage);
+    g.sdfgi = (wantSdfgi(f) and !f.sdfgi_no_stage);
+    g.ssil = (wantSsil(f) and !f.ssil_no_stage);
+    g.ssr = (wantSsr(f) and !f.ssr_no_stage);
+    g.volumetric = f.volumetric;
     g.aa = f.distance_check or f.lod_check or f.skin256_check or f.influence8_check or f.morph_check;
     return g;
 }
@@ -1170,28 +1143,13 @@ const Game = struct {
         occlusion_check: bool = false,
         shadow_bias_check: bool = false,
         sun_atlas: u32 = 4096,
-        volfog_check: bool = false,
-        volfog_ref: bool = false,
-        ssr_check: bool = false,
-        ssr_ref: bool = false,
-        ssr_turn_check: bool = false,
-        ssil_check: bool = false,
-        ssil_ref: bool = false,
         decal_check: bool = false,
-        dof_check: bool = false,
-        dof_ref: bool = false,
-        glow_check: bool = false,
-        glow_ref: bool = false,
-        exposure_check: bool = false,
-        exposure_ref: bool = false,
         particles_check: bool = false,
         particles_ref: bool = false,
         particles_repeat: bool = false,
         trails_check: bool = false,
         trails_ref: bool = false,
         trails_repeat: bool = false,
-        sdfgi_check: bool = false,
-        sdfgi_ref: bool = false,
         streaming_check: bool = false,
         streaming_ref: bool = false,
 
@@ -1226,7 +1184,7 @@ const Game = struct {
     }
 
     pub fn wantsShots(f: Flags) bool {
-        return f.shot != null or f.occlusion_check or f.lod_check or f.debugdraw_check or f.skin256_check or f.influence8_check or f.morph_check or f.distance_check or f.particles_check or f.particles_ref or f.particles_repeat or f.trails_check or f.trails_ref or f.trails_repeat or f.streaming_check or f.streaming_ref or f.shadow_bias_check or f.glow_check or f.glow_ref or f.dof_check or f.dof_ref or f.decal_check or f.exposure_check or f.exposure_ref or f.volfog_check or f.volfog_ref or f.ssr_check or f.ssr_turn_check or f.ssr_ref or f.ssil_check or f.ssil_ref or f.sdfgi_check or f.sdfgi_ref;
+        return f.shot != null or f.occlusion_check or f.lod_check or f.debugdraw_check or f.skin256_check or f.influence8_check or f.morph_check or f.distance_check or f.particles_check or f.particles_ref or f.particles_repeat or f.trails_check or f.trails_ref or f.trails_repeat or f.streaming_check or f.streaming_ref or f.shadow_bias_check or f.decal_check;
     }
 
     pub fn graphName(_: *e.app.Ctx, f: Flags) []const u8 {
@@ -1321,16 +1279,6 @@ const Game = struct {
         opt_taa = f.taa;
         opt_fsr2 = f.fsr2;
         if (f.fsr2_quality) |q| opt_fsr2_quality = @as(f32, @floatFromInt(@backingInt(q) + 1));
-        if (f.volfog_check) {
-            needWindow(headless, "volfog-check");
-            volfog_checker = .{};
-            scene_override = volfog_check.scene_text;
-        }
-        if (f.volfog_ref) {
-            needWindow(headless, "volfog-ref");
-            volfog_checker = .{ .ref = true };
-            scene_override = volfog_check.scene_text;
-        }
         opt_no_volfog_temporal = f.no_volfog_temporal;
         opt_volfog_density = f.volfog_density;
         if (f.volfog_grid) |g| {
@@ -1342,36 +1290,11 @@ const Game = struct {
                 .d = std.fmt.parseInt(u32, it.next() orelse "", 10) catch d.d,
             };
         }
-        if (f.ssr_check) {
-            needWindow(headless, "ssr-check");
-            ssr_checker = .{};
-            scene_override = ssr_check.scene_text;
-        }
-        if (f.ssr_turn_check) {
-            needWindow(headless, "ssr-turn-check");
-            ssr_turn_checker = .{};
-            scene_override = ssr_turn_check.scene_text;
-        }
-        if (f.ssil_check) {
-            needWindow(headless, "ssil-check");
-            ssil_checker = .{};
-            scene_override = ssil_check.scene_text;
-        }
-        if (f.ssil_ref) {
-            needWindow(headless, "ssil-ref");
-            ssil_checker = .{ .ref = true };
-            scene_override = ssil_check.scene_text;
-        }
         opt_ssil_off = f.ssil_off;
         opt_ssil_half = f.ssil_half;
         opt_ssil_radius = f.ssil_radius;
         opt_ssil_intensity = f.ssil_intensity;
         ssil_demo = wantSsil(f);
-        if (f.ssr_ref) {
-            needWindow(headless, "ssr-ref");
-            ssr_checker = .{ .ref = true };
-            scene_override = ssr_check.scene_text;
-        }
         opt_dof_off = f.dof_off;
         opt_dof_near = f.dof_near;
         opt_dof_amount = f.dof_amount;
@@ -1386,21 +1309,11 @@ const Game = struct {
             scene_override = decal_check.scene_text;
         }
         dof_demo = wantDof(f);
-        if (f.dof_check or f.dof_ref) {
-            needWindow(headless, if (f.dof_ref) "dof-ref" else "dof-check");
-            dof_checker = .{ .ref = f.dof_ref };
-            scene_override = dof_check.scene_text;
-        }
         opt_glow_off = f.glow_off;
         opt_glow_blend = f.glow_blend;
         opt_glow_intensity = f.glow_intensity;
         if (f.glow_levels > 0) opt_glow_levels = @intCast(f.glow_levels);
         glow_demo = wantGlow(f);
-        if (f.glow_check or f.glow_ref) {
-            needWindow(headless, if (f.glow_ref) "glow-ref" else "glow-check");
-            glow_checker = .{ .ref = f.glow_ref };
-            scene_override = glow_check.scene_text;
-        }
         opt_exposure_off = f.exposure_off;
         opt_exposure_multiplier = f.exposure_multiplier;
         opt_exposure_speed = f.exposure_speed;
@@ -1408,11 +1321,6 @@ const Game = struct {
         opt_tonemap_white = f.tonemap_white;
         opt_tonemap = f.tonemap;
         exposure_demo = wantExposure(f);
-        if (f.exposure_check or f.exposure_ref) {
-            needWindow(headless, if (f.exposure_ref) "exposure-ref" else "exposure-check");
-            exposure_checker = .{ .ref = f.exposure_ref };
-            scene_override = exposure_check.scene_text;
-        }
         opt_ssr_off = f.ssr_off;
         opt_ssr_half = f.ssr_half;
         if (f.ssr_steps > 0) opt_ssr_steps = @intCast(f.ssr_steps);
@@ -1433,16 +1341,6 @@ const Game = struct {
         opt_trails_off = f.trails_off;
         if (f.trails_amount > 0) opt_trails_amount = @intCast(f.trails_amount);
         trails_demo = f.trails or f.trails_no_stage or opt_trails_off;
-        if (f.sdfgi_check) {
-            needWindow(headless, "sdfgi-check");
-            sdfgi_checker = .{};
-            scene_override = sdfgi_check.scene_text;
-        }
-        if (f.sdfgi_ref) {
-            needWindow(headless, "sdfgi-ref");
-            sdfgi_checker = .{ .ref = true };
-            scene_override = sdfgi_check.scene_text;
-        }
         opt_sdfgi_off = f.sdfgi_off;
         if (f.sdfgi_cascades > 0) opt_sdfgi_cascades = @intCast(f.sdfgi_cascades);
         opt_sdfgi_bounce = f.sdfgi_bounce;
@@ -1456,7 +1354,7 @@ const Game = struct {
             .cascades => .sdfgi_cascades,
         };
         sdfgi_demo = wantSdfgi(f);
-        if (sdfgi_demo and sdfgi_checker == null) scene_override = sdfgi_check.scene_text;
+        if (sdfgi_demo) scene_override = projectScene("checks/sdfgi.scene");
         opt_streaming_budget = f.streaming_budget;
         const streaming_off = f.streaming_off;
         streaming_demo = f.streaming or streaming_off or opt_streaming_budget != null;
@@ -1515,13 +1413,13 @@ const Game = struct {
             const t = sim.world.get(tr.Transform3D, sim.hero).?;
             t.pos = Vec3.v(x, 0, z);
         }
-        if (ssr_demo and ssr_checker == null) {
+        if (ssr_demo) {
             const orbit = sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?;
             if (f.pitch == null) orbit.pitch = 0.16;
             if (f.distance == null) orbit.distance = 5.2;
             if (f.hero_at == null) sim.world.get(tr.Transform3D, sim.hero).?.pos = Vec3.v(-1.2, 0, -1.8);
         }
-        if (sdfgi_demo and sdfgi_checker == null) {
+        if (sdfgi_demo) {
             const orbit = sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?;
             orbit.yaw = f.yaw orelse 0;
             orbit.pitch = f.pitch orelse 0.1;
@@ -1529,7 +1427,7 @@ const Game = struct {
             sim.world.get(c3.Camera3D, sim.orbit_cam).?.fov_deg = 62;
             if (game.byName(&sim.world, "focus")) |ent| sim.world.get(tr.Transform3D, ent).?.pos = Vec3.v(0.6, 1.5, -3.3);
         }
-        if (ssil_demo and ssil_checker == null) {
+        if (ssil_demo) {
             const orbit = sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?;
             if (f.pitch == null) orbit.pitch = 0.26;
             if (f.distance == null) orbit.distance = 6.5;

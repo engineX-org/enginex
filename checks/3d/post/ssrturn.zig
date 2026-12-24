@@ -1,18 +1,17 @@
-//! Rendered check of reflections that travel across the screen (`--ssr-turn-check`). A mirror wall under a black sky
+//! Rendered check of reflections that travel across the screen (checks3d --check=ssrturn). A mirror wall under a black sky
 //! turns from yaw 0 (its plane holds the view direction) to 90 (it faces the camera) while a glowing box stands where
 //! its reflection shows at the wall's middle. At 45 the reflected ray leaves sideways. The energy there must be close to
 //! the value at 0 and fall away smoothly to nothing at 90. `max_block_step` is what `tools/godot-ssr` measures in Godot.
 const std = @import("std");
 const e = @import("enginex");
-const game = @import("game.zig");
+const common = @import("../common.zig");
 
+const ecs = e.ecs;
 const gfx = e.gfx;
 const tr = e.transform;
 const m3 = e.math3d;
 const Vec3 = m3.Vec3;
 const Quat = m3.Quat;
-
-pub const scene_text: [:0]const u8 = @embedFile("checks/ssr_turn.scene");
 
 const dir = "zig-out/";
 
@@ -70,7 +69,7 @@ pub const Check = struct {
     t0: u32 = 0,
     failed: bool = false,
 
-    pub fn step(self: *Check, sim: *game.Sim, frames: u32, tick_count: u32) ?u8 {
+    pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         const n = frames - self.t0;
@@ -80,11 +79,11 @@ pub const Check = struct {
             const i = n / frames_per_angle;
             switch (n % frames_per_angle) {
                 0 => {
-                    setSsr(sim, true);
-                    place(sim, angles[i]);
+                    setSsr(world, true);
+                    place(world, angles[i]);
                 },
                 6 => gfx.requestScreenshot(pngPath(&buf, "on", i)),
-                7 => setSsr(sim, false),
+                7 => setSsr(world, false),
                 13 => gfx.requestScreenshot(pngPath(&buf, "off", i)),
                 else => {},
             }
@@ -92,14 +91,14 @@ pub const Check = struct {
         }
         const j = n - sweep_end;
         if (j < series_settle) {
-            setSsr(sim, true);
-            placeWall(sim, series_from);
-            moveBox(sim, boxFor(series_box_yaw));
+            setSsr(world, true);
+            placeWall(world, series_from);
+            moveBox(world, boxFor(series_box_yaw));
             return null;
         }
         const f = j - series_settle;
         if (f < series_frames) {
-            placeWall(sim, series_from + series_step * @as(f32, @floatFromInt(f)));
+            placeWall(world, series_from + series_step * @as(f32, @floatFromInt(f)));
             gfx.requestScreenshot(pngPath(&buf, "s", f));
             return null;
         }
@@ -108,7 +107,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
+        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -122,11 +121,11 @@ pub const Check = struct {
             const off = gfx.readImageFile(pngPath(&b2, "off", i)) orelse return self.unreadable();
             defer off.deinit();
             energy[i] = shownLight(on, off);
-            std.debug.print("hero3d: ssr turn check: yaw {d:>2.0}: the wall shows {d:.3}\n", .{ a, energy[i] });
+            std.debug.print("checks3d: ssr turn check: yaw {d:>2.0}: the wall shows {d:.3}\n", .{ a, energy[i] });
         }
         const e0 = energy[0];
         const e45 = energy[indexOf(45)];
-        std.debug.print("hero3d: ssr turn check: at 45 degrees the wall shows {d:.3} of what it shows at 0 ({d:.3})\n", .{ e45 / @max(e0, 1e-9), e0 });
+        std.debug.print("checks3d: ssr turn check: at 45 degrees the wall shows {d:.3} of what it shows at 0 ({d:.3})\n", .{ e45 / @max(e0, 1e-9), e0 });
         if (e0 <= 0) self.fail("the wall shows nothing at yaw 0", .{});
         if (e45 < min_ratio_45 * e0 or e45 > max_ratio_45 * e0) self.fail("at yaw 45 the wall shows {d:.3} of what it shows at yaw 0, wanted {d:.2} to {d:.2}", .{ e45 / @max(e0, 1e-9), min_ratio_45, max_ratio_45 });
         var peak: f64 = 0;
@@ -141,7 +140,7 @@ pub const Check = struct {
             if (drop > max_drop) self.fail("the energy falls by {d:.3} of the largest from yaw {d:.0} to {d:.0}, wanted at most {d:.2}", .{ drop, angles[i - 1], a, max_drop });
         }
         const e90 = energy[angles.len - 1];
-        std.debug.print("hero3d: ssr turn check: largest fall in one step {d:.3} of the largest energy, at yaw 90 {d:.3} of the value at 0\n", .{ worst_drop, e90 / @max(e0, 1e-9) });
+        std.debug.print("checks3d: ssr turn check: largest fall in one step {d:.3} of the largest energy, at yaw 90 {d:.3} of the value at 0\n", .{ worst_drop, e90 / @max(e0, 1e-9) });
         if (e90 > nothing_left * e0) self.fail("at yaw 90 the wall still shows {d:.3} of the value at 0, wanted under {d:.2}", .{ e90 / @max(e0, 1e-9), nothing_left });
 
         var worst_step: f32 = 0;
@@ -161,10 +160,10 @@ pub const Check = struct {
             prev = cur;
         }
         if (prev) |p| p.deinit();
-        std.debug.print("hero3d: ssr turn check: turning at {d} degrees a frame, the largest 16 x 16 block step is {d:.4} (frame {d}, yaw {d:.1}), wanted at most {d:.4}\n", .{ series_step, worst_step, worst_at, series_from + series_step * @as(f32, @floatFromInt(worst_at)), max_block_step });
+        std.debug.print("checks3d: ssr turn check: turning at {d} degrees a frame, the largest 16 x 16 block step is {d:.4} (frame {d}, yaw {d:.1}), wanted at most {d:.4}\n", .{ series_step, worst_step, worst_at, series_from + series_step * @as(f32, @floatFromInt(worst_at)), max_block_step });
         if (worst_step > max_block_step) self.fail("the largest 16 x 16 block step between frames is {d:.4}, wanted at most {d:.4}", .{ worst_step, max_block_step });
 
-        if (!self.failed) std.debug.print("hero3d: ssr turn check ok\n", .{});
+        if (!self.failed) std.debug.print("checks3d: ssr turn check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 
@@ -179,23 +178,23 @@ fn indexOf(deg: f32) usize {
     unreachable;
 }
 
-fn place(sim: *game.Sim, yaw_deg: f32) void {
-    placeWall(sim, yaw_deg);
-    moveBox(sim, boxFor(yaw_deg));
+fn place(world: *ecs.World, yaw_deg: f32) void {
+    placeWall(world, yaw_deg);
+    moveBox(world, boxFor(yaw_deg));
 }
 
-fn placeWall(sim: *game.Sim, yaw_deg: f32) void {
-    const ent = game.byName(&sim.world, "wall") orelse return;
-    sim.world.get(tr.Transform3D, ent).?.rot = wallRot(yaw_deg);
+fn placeWall(world: *ecs.World, yaw_deg: f32) void {
+    const ent = common.byName(world, "wall") orelse return;
+    world.get(tr.Transform3D, ent).?.rot = wallRot(yaw_deg);
 }
 
-fn moveBox(sim: *game.Sim, at: Vec3) void {
-    const ent = game.byName(&sim.world, "box") orelse return;
-    sim.world.get(tr.Transform3D, ent).?.pos = Vec3.v(at.x, at.y - 0.2, at.z);
+fn moveBox(world: *ecs.World, at: Vec3) void {
+    const ent = common.byName(world, "box") orelse return;
+    world.get(tr.Transform3D, ent).?.pos = Vec3.v(at.x, at.y - 0.2, at.z);
 }
 
-fn setSsr(sim: *game.Sim, on: bool) void {
-    _ = sim;
+fn setSsr(world: *ecs.World, on: bool) void {
+    _ = world;
     if (gfx.stageEnabled(.ssr) != on) gfx.setStage(.ssr, on) catch {};
 }
 

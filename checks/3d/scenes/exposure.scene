@@ -2,29 +2,12 @@
     .version = 1,
     .entities = .{
         .{
-            .id = 2,
-            .name = "hero",
-            .prefab = "prefabs/hero.scene",
-            .components = .{
-                .Transform3D = .{ .pos = .{ 200, 0, 200 } },
-            },
-        },
-        .{
             .id = 3,
             .name = "orbit camera",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 1.7, 6 } },
                 .Camera3D = .{ .fov_deg = 55, .far = 160, .priority = 1 },
-                .ThirdPersonOrbit = .{ .target = 9, .pivot_offset = .{ 0, 0, 0 }, .distance = 0.05, .min_distance = 0.01, .collision_radius = 0.2 },
-            },
-        },
-        .{
-            .id = 4,
-            .name = "first person camera",
-            .components = .{
-                .Transform3D = .{ .pos = .{ 0, 1.6, 3 } },
-                .Camera3D = .{ .fov_deg = 55, .far = 160, .priority = 2, .enabled = false },
-                .FirstPerson = .{ .target = 9, .eye_offset = .{ 0, 2.7, 9 } },
+                .ThirdPersonOrbit = .{ .target = 9, .pivot_offset = .{ 0, 0, 0 }, .pitch_deg = 0, .distance = 0.05, .min_distance = 0.01, .collision_radius = 0.2 },
             },
         },
         .{
@@ -39,14 +22,7 @@
             .id = 6,
             .name = "environment",
             .components = .{
-                .Environment = .{
-                    .zenith = .{ 0, 0, 0 },
-                    .horizon = .{ 0, 0, 0 },
-                    .ground = .{ 0, 0, 0 },
-                    .sun_size_deg = 0,
-                    .ambient = .off,
-                    .reflections = false,
-                },
+                .Environment = .{ .zenith = "000000", .horizon = "000000", .ground = "000000", .sun_size_deg = 0, .ambient = .off, .reflections = false },
             },
         },
         .{

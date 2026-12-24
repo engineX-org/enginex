@@ -2,43 +2,19 @@
     .version = 1,
     .entities = .{
         .{
-            .id = 2,
-            .name = "hero",
-            .prefab = "prefabs/hero.scene",
-            .components = .{
-                .Transform3D = .{ .pos = .{ 200, 0, 200 } },
-            },
-        },
-        .{
             .id = 3,
             .name = "orbit camera",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 1.7, 6 } },
                 .Camera3D = .{ .fov_deg = 55, .far = 160, .priority = 1 },
-                .ThirdPersonOrbit = .{ .target = 9, .pivot_offset = .{ 0, 0, 0 }, .distance = 7, .collision_radius = 0.2, .damping = .none },
-            },
-        },
-        .{
-            .id = 4,
-            .name = "first person camera",
-            .components = .{
-                .Transform3D = .{ .pos = .{ 0, 1.6, 3 } },
-                .Camera3D = .{ .fov_deg = 55, .far = 160, .priority = 2, .enabled = false },
-                .FirstPerson = .{ .target = 9, .eye_offset = .{ 0, 2.7, 9 } },
+                .ThirdPersonOrbit = .{ .target = 9, .pivot_offset = .{ 0, 0, 0 }, .pitch_deg = 0, .distance = 7, .damping = .none, .collision_radius = 0.2 },
             },
         },
         .{
             .id = 6,
             .name = "environment",
             .components = .{
-                .Environment = .{
-                    .zenith = .{ 0, 0, 0 },
-                    .horizon = .{ 0, 0, 0 },
-                    .ground = .{ 0, 0, 0 },
-                    .sun_size_deg = 0,
-                    .ambient = .off,
-                    .reflections = false,
-                },
+                .Environment = .{ .zenith = "000000", .horizon = "000000", .ground = "000000", .sun_size_deg = 0, .ambient = .off, .reflections = false },
             },
         },
         .{
@@ -52,7 +28,7 @@
             .id = 20,
             .name = "far",
             .components = .{
-                .Transform3D = .{ .pos = .{ -11.56816, 0.80000, -13.02500 }, .scale = .{ 4.62726, 6.94089, 0.05 } },
+                .Transform3D = .{ .pos = .{ -11.56816, 0.8, -13.025 }, .scale = .{ 4.62726, 6.94089, 0.05 } },
                 .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/dof_e100.material", .cast_shadows = false },
             },
         },
@@ -60,7 +36,7 @@
             .id = 21,
             .name = "focus",
             .components = .{
-                .Transform3D = .{ .pos = .{ 0.00000, 0.80000, 0.97500 }, .scale = .{ 1.38818, 2.08227, 0.05 } },
+                .Transform3D = .{ .pos = .{ 0, 0.8, 0.975 }, .scale = .{ 1.38818, 2.08227, 0.05 } },
                 .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/dof_e100.material", .cast_shadows = false },
             },
         },
@@ -68,7 +44,7 @@
             .id = 22,
             .name = "mid",
             .components = .{
-                .Transform3D = .{ .pos = .{ 7.23010, 0.80000, -5.52500 }, .scale = .{ 2.89204, 4.33806, 0.05 } },
+                .Transform3D = .{ .pos = .{ 7.2301, 0.8, -5.525 }, .scale = .{ 2.89204, 4.33806, 0.05 } },
                 .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/dof_e100.material", .cast_shadows = false },
             },
         },
@@ -76,7 +52,7 @@
             .id = 23,
             .name = "nbg",
             .components = .{
-                .Transform3D = .{ .pos = .{ -3.47045, -1.97636, 0.97500 }, .scale = .{ 2.91518, 2.08227, 0.05 } },
+                .Transform3D = .{ .pos = .{ -3.47045, -1.97636, 0.975 }, .scale = .{ 2.91518, 2.08227, 0.05 } },
                 .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/dof_e010.material", .cast_shadows = false },
             },
         },
@@ -84,7 +60,7 @@
             .id = 24,
             .name = "near",
             .components = .{
-                .Transform3D = .{ .pos = .{ -0.57841, 0.39511, 5.97500 }, .scale = .{ 0.23136, 0.23136, 0.05 } },
+                .Transform3D = .{ .pos = .{ -0.57841, 0.39511, 5.975 }, .scale = .{ 0.23136, 0.23136, 0.05 } },
                 .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/dof_e100.material", .cast_shadows = false },
             },
         },
@@ -92,7 +68,7 @@
             .id = 25,
             .name = "a_bg",
             .components = .{
-                .Transform3D = .{ .pos = .{ 0.00000, -10.76816, -18.02500 }, .scale = .{ 12.14656, 8.67612, 0.05 } },
+                .Transform3D = .{ .pos = .{ 0, -10.76816, -18.025 }, .scale = .{ 12.14656, 8.67612, 0.05 } },
                 .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/dof_e100.material", .cast_shadows = false },
             },
         },
@@ -100,7 +76,7 @@
             .id = 26,
             .name = "a_fg",
             .components = .{
-                .Transform3D = .{ .pos = .{ 0.00000, -1.62931, 0.97500 }, .scale = .{ 0.83291, 1.38818, 0.05 } },
+                .Transform3D = .{ .pos = .{ 0, -1.62931, 0.975 }, .scale = .{ 0.83291, 1.38818, 0.05 } },
                 .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/dof_e010.material", .cast_shadows = false },
             },
         },
@@ -108,7 +84,7 @@
             .id = 27,
             .name = "b_bg",
             .components = .{
-                .Transform3D = .{ .pos = .{ 14.46020, -10.76816, -18.02500 }, .scale = .{ 12.14656, 8.67612, 0.05 } },
+                .Transform3D = .{ .pos = .{ 14.4602, -10.76816, -18.025 }, .scale = .{ 12.14656, 8.67612, 0.05 } },
                 .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/dof_e010.material", .cast_shadows = false },
             },
         },
@@ -116,7 +92,7 @@
             .id = 28,
             .name = "b_fg",
             .components = .{
-                .Transform3D = .{ .pos = .{ 3.47045, -1.62931, 0.97500 }, .scale = .{ 0.83291, 1.38818, 0.05 } },
+                .Transform3D = .{ .pos = .{ 3.47045, -1.62931, 0.975 }, .scale = .{ 0.83291, 1.38818, 0.05 } },
                 .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/dof_e100.material", .cast_shadows = false },
             },
         },
@@ -124,7 +100,7 @@
             .id = 29,
             .name = "firefly",
             .components = .{
-                .Transform3D = .{ .pos = .{ 16.19542, 0.76530, -13.02500 }, .scale = .{ 0.06941, 0.06941, 0.05 } },
+                .Transform3D = .{ .pos = .{ 16.19542, 0.7653, -13.025 }, .scale = .{ 0.06941, 0.06941, 0.05 } },
                 .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/glow_e20.material", .cast_shadows = false },
             },
         },
