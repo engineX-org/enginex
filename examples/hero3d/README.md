@@ -17,7 +17,7 @@ From the repository root:
 zig build hero3d                                    # play
 zig build hero3d -- --editor                        # the scene editor on hero3d.scene
 zig build hero3d -- --headless --autopilot --seed=1 # trace of a scripted run
-zig build hero3d -- --view=fp --shot=/abs/f.png --lockstep
+zig build hero3d -- --view=fp --lockstep --shots=shots --shot-frames=60
 zig build -Doptimize=ReleaseFast hero3d -- --bench=out.json --frames=600
 ```
 
@@ -45,23 +45,11 @@ zig build -Doptimize=ReleaseFast hero3d -- --bench=out.json --frames=600
 | `--res=WxH`, `--no-vsync`, `--lockstep` | Window size, pacing and frame-exact runs. |
 | `--scale=N` | With `--lockstep` and a shot or a rendered check: pixels per point of the offscreen image (default 1). |
 | `--unthrottled` | With `--no-vsync` on macOS: render as fast as the GPU allows (for GPU timing). |
-| `--msaa=1\|2\|4\|8`, `--fxaa`, `--no-fxaa` | Samples of the `hdr` and `depth` targets and the `fxaa` pass, over what `hero3d.zon` says (it has 4x MSAA, FXAA off). |
-| `--taa`, `--fsr2`, `--fsr2-quality=quality\|balanced\|performance\|ultra` | With `--particles`: the particles graph gets temporal antialiasing or FSR2. |
-| `--exposure`, `--exposure-multiplier=<f>`, `--exposure-speed=<f>`, `--exposure-scale=<f>`, `--exposure-off`, `--exposure-no-stage` | Load `hero3d_exposure.zon` (hero3d.zon plus the `exposure` stage) and give both cameras auto exposure (`Camera3D.exposure`); `--exposure-off` leaves the cameras as they are, `--exposure-no-stage` has the default graph (the baseline of a benchmark). |
-| `--tonemap=aces_fit\|linear\|reinhard\|filmic\|aces\|agx`, `--tonemap-white=<f>` | The scene's Environment picks the tonemap curve and the white point. |
-| `--volumetric`, `--volfog-grid=<w>x<h>x<d>`, `--no-volfog-temporal`, `--volfog-density=<f>` | Load `hero3d_volumetric.zon` (hero3d.zon plus the `volumetric_fog` stage) and set the fog of the scene's Environment: the sun's shafts through the arch and a fog volume lit by the shrine's lights. |
-| `--ssr`, `--ssr-steps=<n>`, `--ssr-half`, `--ssr-off`, `--ssr-no-stage` | Load `hero3d_ssr.zon` (hero3d.zon plus the `ssr` stage) and show screen-space reflections: a polished and a satin pool in front of the arch, with the hero standing in the first. `--ssr-half` traces at half size, `--ssr-off` keeps the stage in the graph, switched off, `--ssr-no-stage` has the same pools and view with the default graph (the baseline for timing). |
-| `--ssil`, `--ssil-radius=<m>`, `--ssil-intensity=<f>`, `--ssil-half`, `--ssil-off`, `--ssil-no-stage` | Load `hero3d_ssil.zon` (hero3d.zon plus the `ssil` stage) and show screen-space indirect lighting: a red wall in the sun behind the hero, a pale floor in front of it and a pale wall in the shade at its left end, which take the red light the wall bounces. `--ssil-half` computes it at half size, `--ssil-off` keeps the stage in the graph, switched off, `--ssil-no-stage` has the same walls and view with the default graph (the baseline for timing). |
-| `--dof`, `--dof-shape=box\|hexagon\|circle`, `--dof-quality=very_low\|low\|medium\|high`, `--dof-amount=<f>`, `--dof-near`, `--dof-off`, `--dof-no-stage` | Load `hero3d_dof.zon` (hero3d.zon plus the `dof` stage) and give the live cameras depth of field: sharp up to 8 m, blurred beyond it, fully from 20 m. `--dof-near` blurs what is within 1.2 m of the camera too, `--dof-off` keeps the stage with the cameras' blur off, `--dof-no-stage` has the same cameras with the default graph (the baseline for timing). |
-| `--decals` | A target of paint on the ground left of the hero (albedo, normal and glossy ORM texture) and a glowing ring on the right. |
-| `--decals-n=<n>` | `n` small decals on a grid over the ground in view, each with its own turn (for benchmarks). |
+| `--view=orbit\|fp` | Start in the orbit camera or in first person. |
+| `--graph=<file>` | Another render graph file: the way to change the effects, antialiasing and shadows of the game. `--editor` has the Render Graph panel. |
+| `--shots=<dir>`, `--shot-frames=1,30` | Screenshots of render frames, with `--lockstep`. |
+| `--frames=<n>` | Quit after n ticks (n measured frames with `--bench`). |
 | `--debug-draw` | Debug shapes: the wolf's route, its sight and lose ranges, a sphere on every crystal. With `--editor` they show in the Scene view only. |
-| `--sdfgi`, `--sdfgi-off`, `--sdfgi-no-stage`, `--sdfgi-cascades=<n>`, `--sdfgi-bounce=<f>`, `--sdfgi-debug=gi\|cascades` | Load `hero3d_sdfgi.zon` (hero3d.zon plus the `sdfgi` stage) and the room of `checks/sdfgi.scene`: a closed room with a red wall, a green wall, a skylight the sun shines through onto the red wall and the floor, a lamp on the floor and a partition that shuts a second lamp in a corner. The Environment asks for SDFGI. `--sdfgi-off` keeps the stage in the graph, switched off, `--sdfgi-no-stage` has the same room with the default graph (the baseline for timing), `--sdfgi-debug=gi` shows the light of the probes alone and `cascades` tints each pixel by the cascade that lights it. |
-| `--no-ssao`, `--no-fog` | Switch the ambient occlusion passes off in the graph, and fog off in the scene, to compare or time them. |
-| `--shot=/abs/file.png` | Saves a screenshot. |
-| `--view=orbit\|fp`, `--yaw`, `--pitch`, `--distance`, `--hero-at=x,z` | The starting view. |
-| `--debug=<name>`, `--cluster=cpu\|gpu`, `--no-shadows`, `--no-point-shadows` | Rendering switches. |
-| `--scene=<file>`, `--graph=<file>` | Another scene or render graph file. |
 | `--workers=<n>` | ECS worker count. |
 | `--autopilot --seed=N [--ticks=N]` | A deterministic route that prints a trace. |
 | `--tick-hash=<file>` | With `--autopilot`: writes a line of subsystem hashes per tick, to compare two machines. |
@@ -69,12 +57,11 @@ zig build -Doptimize=ReleaseFast hero3d -- --bench=out.json --frames=600
 | `--editor --editor-nav-check` | Editor check of navigation (`zig build test-hero3d-editor-nav`, window and GPU): Bake navigation in the editor, sent to `zig-out/nav_bake`, writes the bytes of `assets/hero3d.navmesh` and of its stamp and leaves the mesh up to date, the Scene view draws the mesh and the selected wolf's path in edit mode once the wolf has a target and while the game runs, and the Game view draws neither. The check writes no file that git tracks. `--editor-nav-shots=<dir>` keeps the pictures and the baked files there. |
 | `--nav-bake[=<file>]` | Bakes the level to `assets/hero3d.navmesh` (or to `file`) and writes its stamp beside it. `zig build hero3d-nav-bake` runs it; run it again whenever the level's static geometry or the `NavMesh3D` settings in `hero3d.scene` change. |
 | `--shadow-bias-check`, `--sun-atlas=<texels>` | Check of shadow bias in metres on `checks/shadow_bias.scene` (`zig build test-hero3d-shadow-bias`, offscreen by default): the lit gap at the foot of a 0.3 m cube 10 m below a spot light and of a 0.5 m cube under the sun at 45 degrees is under 3 cm, a grazing floor and the back of a double-sided quad have no acne, and each cascade's texel is its box over a tile of the atlas the graph has (`--sun-atlas` is that atlas, 2048 with `--graph=examples/hero3d/hero3d_shadow_small.zon`). |
-| `--distance-field=<n>`, `--draw-distance=<m>`, `--draw-fade=<m>`, `--shadow-distance=<m>` | An n x n field of props with a draw distance, a fade and a shadow distance, for benchmarks. |
-| `--occlusion-culling`, `--occlusion-width=<texels>`, `--occlusion-triangles=<n>` | Turn on occlusion culling and set its depth buffer width and triangle budget. |
-| `--occlusion-wall=<n>` | A wall in front of an n x n field of props, for timing occlusion culling. |
-| `--no-roughness-limiter` | The roughness limiter off (it is on by default). `--roughness-amount=<f>` (0.25) and `--roughness-limit=<f>` (0.18) tune it. |
 | `--bench=<out.json>` | Writes a profiler report. Takes `--frames=N` and `--warmup=N`. |
 | `--report-startup` | Prints where launch time goes. |
+
+The effect and scale benchmarks (glow, depth of field, reflections, SDFGI, particles, a field of props, a crowd, streaming) are
+entries of `checks/3d/manifest.zig`: `zig build bench-checks3d -Dcheck=<name>`.
 
 ## Tests
 

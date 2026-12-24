@@ -821,8 +821,8 @@ It is a setting of the renderer and not of a scene, so it is in `render3d.settin
 It is on by default. Switch it off at start up
 (`render3d.settings.roughness_limiter = false;`). It leaves a mirror-smooth flat surface alone, softens the
 sparkle of a rippled shiny floor, and also makes a rippled surface glossier (the widened highlight covers
-more pixels), so a floor made for sparkle looks different with it on. hero3d turns it off with `--no-roughness-limiter`
-and tunes it with `--roughness-amount=<f>` and `--roughness-limit=<f>`.
+more pixels), so a floor made for sparkle looks different with it on. `render3d.settings.roughness_limiter_amount` (0.25)
+and `roughness_limiter_limit` (0.18) tune it.
 
 ### Quality settings
 
@@ -2644,7 +2644,7 @@ props, 86 point and spot lights, a sun with cascaded shadows, spot shadows and p
   graph without it has none and the lights stay unshadowed. At most 4 lights per frame get faces: the
   lowest distance to the camera over range, ties by entity. A face with no casters, or that the view cannot
   reach, is not drawn. `PointLight3D.depth_bias` is in metres along the face axis; the normal offset follows
-  the texel size at the fragment's distance. `--no-point-shadows` (`render3d.settings.point_shadows`) turns them off
+  the texel size at the fragment's distance. `render3d.settings.point_shadows = false` turns them off
   to compare. Counters: `render3d.point_lights`, `render3d.point_faces`, `render3d.point_draws`. Not done: caching the
   faces of lights that do not move, soft edges beyond the 3 x 3 PCF.
 - Shadow bias is in metres for every light: `SpotLight3D.depth_bias` (0.02) along the axis of the cone and
@@ -2737,8 +2737,8 @@ weight, so ambient occlusion, motion vectors and shadows agree with the picture.
 
 Counters: `Stats.range_culled` (meshes kept out by the range), `Stats.faded` (meshes in a fade) and
 `Stats.shadow_culled` (shadows dropped by the distance); the profiler has `render3d.range_culled` and `render3d.faded`.
-`hero3d --distance-field=<n>` spawns an n x n field of props to measure it, with `--draw-distance=<m>`,
-`--draw-fade=<m>` and `--shadow-distance=<m>`. `test-checks3d-distance` backs a
+`zig build bench-checks3d -Dcheck=distancebench` times a 60 x 60 field of props drawn to any distance (`all`) and
+with a draw distance of 80 m, a fade of 10 m and a shadow distance of 40 m (`limited`). `test-checks3d-distance` backs a
 camera away through a fade and compares every 16 x 16 block of a frame series with the mix of the picture with and
 without the mesh.
 
@@ -2789,7 +2789,7 @@ socket. Scalar and SIMD results agree within 1e-6 for poses and 1e-5 for palette
   shares and paused clones. The cache holds 40 bytes for each distinct skinned vertex a frame draws, in each view, and 52
   with a velocity stage. Hero has 17,884 vertices, so 200 characters in 200 poses take 143 MB, or 186 MB with velocity.
   `render.stats.skin_vertices` counts the vertices. There is no budget and no second path. One dispatch skins the draws of a
-  mesh, up to 128 poses. `--skin-crowd=<n>` of hero3d spawns n animated characters with shadows for `--bench`.
+  mesh, up to 128 poses. `zig build bench-checks3d -Dcheck=skinbench` times 200 animated characters with shadows.
 - A vertex has up to 8 joint influences. The loader reads `JOINTS_0`/`WEIGHTS_0` and, when present, `JOINTS_1`/`WEIGHTS_1`,
   and rescales the weights of all of them to sum to 255. A file with more sets keeps the 8 largest weights of each vertex and
   prints one message for the file. A mesh with 4 influences keeps its 8-byte vertex stream. A mesh with 8
@@ -3383,9 +3383,8 @@ below measures. The levels of one mesh draw as one batch per level; the depth pr
 shadow maps use the same level of an item as the colour pass, so they agree. SDFGI bakes level 0.
 
 Counters: `Stats.triangles` and `Stats.shadow_triangles` (submitted to the camera's and the shadow maps' lists, after
-level of detail); the profiler has `render3d.triangles` and `render3d.shadow_triangles` in hero3d.
-`hero3d --lod` turns it on (`--lod-bias=<f>`, `--lod-threshold=<px>`, `--lod-shadow-scale=<f>`) and prints the
-counts; with `--distance-field=<n>` it runs on the field of props. `test-checks3d-lod`
+level of detail); the profiler has `render3d.triangles` and `render3d.shadow_triangles`.
+`zig build bench-checks3d -Dcheck=lodbench` times a 60 x 60 field of props with levels of detail off (`off`) and on (`on`). `test-checks3d-lod`
 backs a camera away from a prop through all its levels and compares every 16 x 16 block of a frame series with the
 same series at level 0: no block may depart from level 0's own change by more than a bound in a frame, in the
 frames where a level changes, and a camera swaying over a threshold may change the level at most twice.
@@ -3428,19 +3427,14 @@ as far away as it gets in the texel); a mesh must be 0.5 % of its distance and 5
 bounds reach the near plane counts as in view. The cost is that a mesh peeking out by less than a texel
 (about 0.4 % of the screen width) is drawn though it is hidden.
 
-Cost and gain, `hero3d --occlusion-wall=40` (1600 props, 1380 of them in the frustum, all behind one wall; ReleaseFast,
-600 frames, mean of three runs, M4, a busy machine): the view draws 1380 meshes without it and 20 with it. With
-shadows on the frame goes from 22.1 to 15.0 ms and the GPU from 24.8 to 12.1 ms (the shadow maps still draw
-every prop); with `--no-shadows`, from 14.1 to 8.4 ms and the GPU from 14.4 to 5.5 ms. The rasteriser and the tests cost
-1.0 to 1.5 ms at 256 texels across and 0.9 to 1.0 ms at 128. Identical props are one
-instanced draw already, so the draw calls fall by a handful while the instances fall from 1380 to 20.
+Cost and gain, `zig build bench-checks3d -Dcheck=occlusionbench` times 1600 props behind one wall with culling off (`plain`) and on (`culled`), and with `render3d.settings.shadows = false` (`plain_noshadows`, `culled_noshadows`). The shadow maps still draw every prop.
 
 Counters: `Stats.occlusion_culled` (meshes it kept out of the view), `Stats.occluders` and
 `Stats.occluder_triangles`; the profiler has `render3d.occlusion` (the zone), `render3d.occlusion_culled` and
 `render3d.occluder_triangles`. `Stats.visible` and the draw counts are after it.
 
-`hero3d --occlusion-wall=<n> --occlusion-culling` puts a wall in front of an n x n field of props to time it, with
-`--occlusion-width=<texels>` and `--occlusion-triangles=<n>`. `test-checks3d-occlusion` shoots a camera path past a wall (a walk along it, a fast turn, cuts to places behind the wall,
+`zig build bench-checks3d -Dcheck=occlusionbench` puts a wall in front of a 40 x 40 field of props and times it with culling off and on, with
+shadows and without (`render3d.settings.occlusion_width` and `occlusion_triangles` set the depth buffer). `test-checks3d-occlusion` shoots a camera path past a wall (a walk along it, a fast turn, cuts to places behind the wall,
 under the ground, against it and inside it, a prop that walks out from behind it and a wall that slides away) with
 culling off, off again and on, and compares every 16 x 16 block of every frame of the on run with the off run.
 
@@ -3608,9 +3602,7 @@ openness (the stage's own occlusion).
 
 With MSAA the depth cannot be read, so the passes read their own single-sample `depth_ao`, written
 by a second `depth_prepass` (`ssao_depth`). That is the cost: the scene's vertices are drawn once
-more, without pixel work, plus a half size `ssao` and `ssao_blur`. On an M4 hero3d (ReleaseFast,
-1280 x 900, 4x MSAA) the passes cost about 0.3 ms of the 7.5 ms frame, the same as the 16-point volume test
-they replaced (a busy machine: the runs vary by 0.3 ms). Without MSAA, or in a game that has a single-sample depth
+more, without pixel work, plus a half size `ssao` and `ssao_blur`. Without MSAA, or in a game that has a single-sample depth
 already, the prepass can be left out and `ssao` can read the scene's.
 
 **Fog.** Fields of the `Environment` component (`fog` and the `fog_*` fields), shown in the Inspector
@@ -3633,7 +3625,7 @@ when `fog` is on:
 A surface's colour is mixed towards the fog colour by `1 - exp(-density * length)`, where the length is
 that of the ray from the camera through the fog (after `fog_start`). It is applied at the end of the
 pbr shader, in the opaque and the blended pass, so it needs no depth read and works with MSAA at no
-extra pass; the cost is a few instructions per pixel (not measurable on hero3d). It is not
+extra pass; the cost is a few instructions per pixel . It is not
 volumetric: nothing scatters the light of lamps. Fog does not need the `sky` stage. The sky is fogged
 as if it lay at the far plane, so with a height falloff the horizon takes the fog colour and the
 zenith stays clear, and the fog meets the sky without a seam; `fog_sky_affect = 0` leaves the sky out.
@@ -3679,7 +3671,7 @@ light the fog scatters, 0 leaves a light out of the fog. A `FogVolume` entity ad
 (`box` or `ellipsoid`), `size` in metres times the entity's scale, `density` (negative takes fog
 away), `albedo`, `emission` and `edge_fade` (the share of the half extent over which the density
 falls to zero). Up to 32 volumes per frame. The editor draws a volume as its box or ellipses.
-`render3d.settings.volfog_grid` is the grid, 160 x 90 x 64 cells by default (`--volfog-grid=WxHxD` in hero3d).
+`render3d.settings.volfog_grid` is the grid, 160 x 90 x 64 cells by default (`volfogbench` runs three grids).
 
 **How it works.** The grid is aligned to the camera frustum: x and y across the screen, z along the
 view depth. It is stored in `rgba16f` images as a 2D atlas, the depth slices side by side (8 x 8
@@ -3710,15 +3702,7 @@ FSR2 take too), a change of the grid and a frame without the stage drop the hist
 `gfx.stageAvailability(.volumetric_fog)` says why the stage cannot be switched on, and the panel's checkbox
 is greyed with that reason.
 
-**Cost.** hero3d on an M4 (ReleaseFast, 1512 x 900, 4x MSAA, the sun with spot and point shadows,
-21 lights in view; `--unthrottled --no-vsync`, 600 frames, mean of 3 runs after 2 warm-ups), GPU time per frame:
-
-| Fog | GPU ms | Over analytic |
-|---|---|---|
-| analytic distance fog (`hero3d.zon`) | 4.66 | 0 |
-| volumetric, 96 x 54 x 48 | 5.05 | +0.39 |
-| volumetric, 160 x 90 x 64 (default) | 5.66 | +1.00 |
-| volumetric, 240 x 135 x 96 | 7.81 | +3.15 |
+**Cost.** `zig build bench-checks3d -Dcheck=volfogbench` times the scene of `test-checks3d-volfog` with the analytic distance fog (run `analytic`) and with a grid of 96 x 54 x 48 (`grid96`), 160 x 90 x 64 (the default, `grid160`) and 240 x 135 x 96 cells (`grid240`).
 
 The cost is the cells: it goes with width times height times depth, and the lookups in the lit
 passes are a few instructions per pixel.
@@ -3815,24 +3799,10 @@ surface in front of a glossy one gets its reflection added to the whole pixel. T
 surfaces gets none. An orthographic camera and a graph without the `sky` stage get none. There are no
 backend limits: the only warning is the one for a missing `sky` stage.
 
-**Cost.** hero3d on an M4 (ReleaseFast, 1512 x 900, 4x MSAA; `--unthrottled --no-vsync`, 600 frames, mean
-of 3 runs after 2 warm-ups), GPU time per frame, with `--ssr` (two pools in view) and the default graph for
-the baseline (`--ssr-no-stage`):
+**Cost.** `zig build bench-checks3d -Dcheck=ssrbench` times the scene of `test-checks3d-ssr` (a mirror floor and a cube) with the graph without the stage (`nostage`), with the stage in the graph switched off (`off`), and with it on at full size and 64 steps (`on`), at half size (`half`) and at 16, 128 and 256 steps (`steps16`, `steps128`, `steps256`).
 
-| Graph | GPU ms | Over the graph without the stage |
-|---|---|---|
-| no `ssr` stage (`--ssr-no-stage`) | 4.39 | 0 |
-| stage in the graph, `Environment.ssr` off (`--ssr-off`) | 4.39 | 0 |
-| `ssr` on, full size (`--ssr`) | 6.13 | +1.74 |
-| `ssr` on, half size trace (`--ssr --ssr-half`) | 5.68 | +1.29 |
-| `ssr` on, 16 steps (`--ssr-steps=16`) | 5.73 | +1.33 |
-| `ssr` on, 128 steps (`--ssr-steps=128`) | 6.67 | +2.28 |
-| `ssr` on, 256 steps (`--ssr-steps=256`) | 7.89 | +3.50 |
-
-The stage off costs a copy of the scene, which is below what the timer resolves. Switched on, it costs a
-fixed part (the second mesh pass, the blurred copies, the filter and the composite, about 1.2 ms here; the
-filter is about 0.35 ms of it) and the trace, which grows by about 0.009 ms per step for the pools in view. A scene with more glossy surface in view costs
-more, and a graph that does not add the stage pays nothing.
+The stage off costs a copy of the scene. Switched on, it costs a
+fixed part (the second mesh pass, the blurred copies, the filter and the composite) and the trace, which grows with the number of steps and with the glossy surface in view. A graph that does not add the stage pays nothing.
 
 ### Screen-space indirect lighting
 
@@ -3914,20 +3884,9 @@ A thin wall can leak: a point behind a surface the camera sees counts as lit by 
 whatever stands between (the depth shows only the front). A silhouette against a far background can halo
 a little where the filter upsamples. Blended surfaces are not a source of light nor a receiver.
 
-**Cost.** hero3d on an M4 (ReleaseFast, 1512 x 900, 4x MSAA; `--unthrottled --no-vsync`, 600 frames, mean of 3 runs after
-2 warm-ups), GPU time per frame, with `--ssil` (the walls in view) and the default graph for the baseline (`--ssil-no-stage`):
+**Cost.** `zig build bench-checks3d -Dcheck=ssilbench` times the scene of `test-checks3d-ssil` (the walls in view) with the graph without the stage (`nostage`), with the stage switched off (`off`), and with it on at full size (`on`) and at half size (`half`).
 
-| Graph | GPU ms | Over the graph without the stage |
-|---|---|---|
-| no `ssil` stage (`--ssil-no-stage`) | 3.94 | 0 |
-| stage in the graph, `Environment.ssil` off (`--ssil-off`) | 3.97 | +0.03 |
-| `ssil` on, full size (`--ssil`) | 6.74 | +2.80 |
-| `ssil` on, half size (`--ssil --ssil-half`) | 5.49 | +1.55 |
-
-Switching the passes off one by one at full size showed the trace as the largest
-part and the two filter passes as about
-1.2 ms (measured before the trace skipped the geometry fetch of points that are
-in front of the depth). Half size runs the
+Half size runs the
 trace and the filter on a quarter of the pixels; the rest is the normals, the
 upsample and the copy of the scene, which
 stay at full size. The cost does not depend on what is in view.
@@ -3994,10 +3953,7 @@ are not computed. The glow sits after TAA or FSR2, so it does not flicker with t
   Large surfaces glow the same either way.
 - Memory is two `rgba16f` images per level (the level and the blur's other axis): about 21 bytes per pixel of the image.
 
-Cost:
-
-Not yet measured on a quiet machine: two bench runs on a Mac that other builds were using gave GPU times of the same graph that
-differ by more than the stage costs (the stage in the graph with glow off read +1.0 ms in one run and +7.1 ms in the other).
+Cost: `zig build bench-checks3d -Dcheck=glowbench` times the scene of `test-checks3d-glow` with the graph without the stage (`nostage`), with the stage in the graph and glow off (`off`), and with glow on (`on`).
 The cost is the passes: with the default weights (levels 2 to 4) the stage draws 4 downsamples, 8 blurs and the blend, the
 level 1 pass at half the size of the image and each next at a quarter of the one before; with glow off it draws one
 full size copy.
@@ -4054,11 +4010,8 @@ cameras moves the distances, transitions and amount between theirs, and a side t
   more at full size for the box and the hexagon at medium and high, and 2 * 8 / 4 for the half size images.
 - The box and the hexagon at the two lowest qualities blur the transition zone as wide as at the two highest.
 
-Cost, GPU time of hero3d at the window's size, ReleaseFast, mean of three runs of 600 frames on a Mac that other builds
-were using (load average 20, so the numbers have a spread of about 1 ms): the default graph 8.4 ms, the stage in the graph with
-the camera's blur off 8.6 ms (one full size copy), very low 8.6 ms, low 8.6 ms, medium 10.4 ms, high 15.3 ms, circle at medium
-8.2 ms (it works at half size). The box and the hexagon at full size cost two passes of 6 or 12 taps each side, at half size
-a quarter of that. Not yet measured on a quiet machine.
+Cost, `zig build bench-checks3d -Dcheck=dofbench` times the scene of `test-checks3d-dof` with the graph without the stage (`nostage`), with the stage switched off (`off`), with the camera's blur off (`cameraoff`), at very low, low (`on`), medium and high quality (`very_low`, `on`, `medium`, `high`) and with the circle at medium (`circle`, which works at half size). The box and the hexagon at full size cost two passes of 6 or 12 taps each side, at half size
+a quarter of that.
 
 A graph that does not add the stage pays nothing; the stage off in the graph, or a camera without blur, only copies the image.
 
@@ -4130,8 +4083,7 @@ engine field `sys_tonemap` (a `vec4`: curve number, white point).
 
 `tonemap_white` 0 takes the default of the curve: 1, and 16.29 for AgX. A grey card of 0.18 reads 118 levels with `.linear`
 and `.agx`, 141 with `.aces_fit`, 109 with `.reinhard` at a white of 4, 150 with `.filmic` and 149 with `.aces`; the rendered check compares every curve at greys of 0.05, 0.18, 0.5, 1 and 4 with a
-reference implementation and with an independent renderer's levels (see `test-checks3d-exposure`). hero3d has
-`--tonemap=aces_fit|linear|reinhard|filmic|aces|agx` and `--tonemap-white=<f>`.
+reference implementation and with an independent renderer's levels (see `test-checks3d-exposure`).
 
 ### Decals
 
@@ -4201,14 +4153,10 @@ material (a reflected decal does show, from the picture it reflects). Without an
 normal and ORM textures, by the opacity of `modulate`. A decal is applied to blended (transparent) meshes too. Decals that
 overlap are applied in the order of the entities, the last on top.
 
-Cost, GPU time of hero3d at 1600 x 900, ReleaseFast, Metal, `--unthrottled
---no-vsync`, mean of the last three of five runs of
-600 frames on a Mac that other builds were using (load average 12 to 27, so the
-runs vary by about 1 ms): before decals existed
-6.10 ms, no decal 5.98 ms, 10 decals in view 6.27 ms, 100 overlapping decals in
-view (each 1.6 m wide, with an albedo, a normal
-and an ORM texture) 8.60 ms. A scene without decals runs one extra uniform test
-per fragment. Not yet measured on a quiet machine.
+Cost, `zig build bench-checks3d -Dcheck=decalbench` times a ground, a sun and a camera with no decal (`none`), 10 decals in
+view (`ten`) and 100 overlapping decals in view (`hundred`; each 1.6 m wide, with an albedo, a normal
+and an ORM texture). A scene without decals runs one extra uniform test
+per fragment.
 
 ### Asset streaming
 
@@ -4278,9 +4226,9 @@ Set it before the first update. The streamed things are the `Mesh3D`s
   last and of the longest update, and the longest a worker spent on a model. The
   profiler has the zone `render3d.streaming` and the counters `stream.resident_mb`
   and `stream.in_flight`.
-- hero3d: `--streaming` walks a road of 10 stations of props, 900 m long, that
-  holds 520 MB of models, with a budget of 200 MB (`--streaming-budget=<mb>`);
-  `--streaming-off` has the same world loaded at the start. The rendered check
+- `zig build bench-checks3d -Dcheck=streamingbench` walks a road of 10 stations of props, 900 m long, that
+  holds 520 MB of models, with a budget of 200 MB (`streaming`) and with the same world loaded at the start
+  (`loaded`). The rendered check
   `zig build test-checks3d-streaming` runs `--run=ref` (streaming off) and
   `--run=check`: the streamed models stay under the budget, every prop
   within the far plane has its model (the camera holds still until every model
@@ -4413,28 +4361,13 @@ they touch.
   cascade, with cells twice the size.
 - Moving a static mesh each frame bakes its cells and resets its cascades each frame; make it `.dynamic`.
 
-**Cost and memory.** hero3d on the Mac (an M4 Pro, ReleaseFast, 1280 x 900, 4x MSAA; `--unthrottled --no-vsync`, 600
-frames after 120, 5 runs of each line taken in turn, the first 2 dropped, mean of the other 3), GPU time per frame in
-the room of `--sdfgi`, on a quiet machine. The timer counts in steps of 0.26 ms, so a median is one of those, and the
-mean tells more:
+**Cost and memory.** `zig build bench-checks3d -Dcheck=sdfgibench` times the room of `test-checks3d-sdfgi` with the graph without the stage (`nostage`), with the stage switched off (`off`), on with the lights still (`on`), on with a point light that moves in every frame (`moving`), and on after the camera jumped 300 m into the closed box (`teleport`; `off_teleport` is the same view with the stage off).
 
-| Graph | Median ms | Mean ms | Over the same view with the stage off (median / mean) |
-|---|---|---|---|
-| stage in the graph, switched off (`--sdfgi-off`) | 1.77 | 1.96 | 0 |
-| on, lights still (`--sdfgi`) | 6.03 | 5.88 | +4.3 / +3.9 |
-| on, a point light moving in every frame (`--sdfgi-moving-light`) | 6.55 | 6.01 | +4.8 / +4.1 (+0.5 / +0.1 over still) |
-| on, the camera jumped 300 m into the closed box (`--sdfgi-teleport`; off in the same view: 1.64 / 1.93) | 5.51 | 5.31 | +3.9 / +3.4 |
-
-The cost does not depend on the light. About 2.1 ms of the +3.9 are the lookups that every lit pixel makes in the probes
-(8 probes with the visibility of the cells around the point, in 1 or 2 cascades). The rest, about
-1.9 ms, is 28 rays for each probe position (16, 4, 4 and 4 for the four cascades) with their
-history, the integration of the 12 288 probes, and the direct light and the bounce of a quarter of the voxels (a few
-tenths of a millisecond for the last two). On a machine that is busy with other work the GPU time of the lines without SDFGI grows (3.6 to 3.9 ms measured
-while other builds ran) and the difference shrinks to about +2.0 ms, because the timer then also counts waiting.
-
-The first frame with SDFGI on voxelises and builds everything and runs the warm-up, 113 ms of GPU time here. A camera
-that walks at 5 m/s (`--walk`, one grid step every 0.24 s) has a median of 5.0 ms against 1.8 with SDFGI off; the frame
-that moves a grid costs up to 26 ms (voxels, distance field and the rounds that fill the history of its new probes).
+The cost does not depend on the light. It is the lookups that every lit pixel makes in the probes
+(8 probes with the visibility of the cells around the point, in 1 or 2 cascades), and 28 rays for each probe position
+(16, 4, 4 and 4 for the four cascades) with their
+history, the integration of the 12 288 probes, and the direct light and the bounce of a quarter of the voxels. On a machine that is busy
+with other work the GPU time of every line grows, because the timer then also counts waiting.
 
 Memory at 4 cascades, 96 x 72 x 96 cells: 6 RGBA16F volumes of 5.5 MB per cascade (albedo, normal, emission, distance
 field, direct light, light) = 33 MB a cascade, 133 MB in all, the two jump flooding images 11 MB, the probe image 47 MB
@@ -4462,7 +4395,7 @@ stage, or a scene without emitters, draws no particles. A 2D project has neither
 ```
 
 `gfx.addToGraph(.particles)` puts the stage in, off (see "Quality settings"); `gfx.setStage(.particles, true)` switches it on and
-`gfx.stageAvailability(.particles)` says why not. `zig build hero3d -- --particles` shows embers, smoke and a spark fountain.
+`gfx.stageAvailability(.particles)` says why not. `zig build bench-checks3d -Dcheck=particlesbench` times the stage in the graph, off and on.
 
 **The simulation.** Particle `i` of an emitter is born `i / amount` of the way through every `lifetime` (squeezed by
 `explosiveness`) and dies after its own life. Everything it does at birth is a hash of the seed, its index and its cycle, so
@@ -4506,7 +4439,7 @@ sub-emitters, particles drawn as meshes, emission from the points of a mesh, att
 and take no fog.
 
 **Soft edges** read a single-sample depth that the stage lists in `reads` (`addToGraph(.particles)` picks the depth of the occlusion
-prepass; `hero3d_particles.zon` reads `depth_ao`). A graph whose only depth is the multisampled scene depth has none, and the
+prepass; `checks/3d/particles.zon` reads `depth_ao`). A graph whose only depth is the multisampled scene depth has none, and the
 particles then end in a hard line where they cut a surface.
 
 **Temporal antialiasing and FSR2.** The particles are drawn into the velocity target too, inside the velocity pass and tested against
@@ -4514,7 +4447,7 @@ its depth, with the motion each one made since the last frame (its velocity time
 the jitter) and its alpha as the weight, so the temporal pass reprojects a moving particle along its own motion and not along that
 of what lies behind. The motion of an emitter with `local_coords` is not in it. Engines that have a reactive mask for transparents
 use that instead; this renderer has none yet (issue 021), and a mask would make a moving particle show with no history at all.
-`--particles --taa` and `--particles --fsr2` run the demo that way. The temporal pass clamps its history to the colours around the
+`test-checks3d-particles` runs the fountain that way. The temporal pass clamps its history to the colours around the
 pixel, which keeps a particle on a dark background from leaving a trail whatever its velocity; over a busy background the same
 behaviour as for any moving object stays (10% of a particle's energy ten frames after, in the check).
 
@@ -4533,8 +4466,7 @@ particle. Both are drawn by the `particles` stage, after the particles and
 against the same depth, so a graph without that
 stage draws no trails (`gfx: warning:` once, when a `Trail3D` exists and the
 stage is missing or off). Nothing changes in a
-scene without trails. `zig build hero3d -- --trails` shows an orb, a swinging
-blade and a spark burst with trails.
+scene without trails. `zig build bench-checks3d -Dcheck=trailsbench` times the stage in the graph, off and on.
 
 The history is made of ticks. A `Trail3D` records the world place of its entity
 (plus `offset`, in the entity's space) in
@@ -4719,8 +4651,7 @@ zig-out/bin/bench-compare a.json b.json                 # compare two reports, e
 Courier takes the timing options `--lowdpi` (one pixel per point), `--res=WxH`
 (a window of exactly that many pixels), `--pass-off=a,b` (switch render graph
 passes off), `--no-vsync` and, on macOS, `--unthrottled` (render as fast as the
-GPU allows). hero3d takes `--res`, `--no-vsync`, `--unthrottled`, `--msaa=1|2|4|8` and `--fxaa` /
-`--no-fxaa`, boids takes `--no-vsync`.
+GPU allows). hero3d takes `--res`, `--no-vsync` and `--unthrottled`, boids takes `--no-vsync`.
 
 `--lockstep` runs exactly one tick per rendered frame and ignores the wall
 clock, so screenshot runs repeat byte for byte. `--seed=N` fixes the random
@@ -4728,8 +4659,8 @@ seed. Courier, hero3d and boids take both. A lockstep run ignores the keyboard,
 mouse and gamepads, so touching them does not change the frames.
 
 Screenshots of a lockstep run do not depend on the display. With `--lockstep`
-and `--shots=<dir>` (Courier) or `--shot=<file>` and the rendered checks
-(hero3d), the engine draws every frame into an offscreen image of a fixed size
+and `--shots=<dir>` (Courier, hero3d) or the rendered checks
+(`checks3d`), the engine draws every frame into an offscreen image of a fixed size
 (`app.Config.shot_size`, `gfx.setFixedSize`) and saves that image, whatever
 the window or the monitor. The window shows that image scaled to fit. The size is
 `--res` in points times `--scale` in pixels per point: Courier defaults to
@@ -4765,6 +4696,7 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-bonemap-editor` | The Bone Map panel, drawn without a window and driven through its widgets, on the MakeHuman character of anim3d with the UE clip library: a role given another joint in the joint list saves, the walk is baked again and turns that joint and no longer the old one, also after a fresh load; the example's map opens and saves to its own bytes; every kind of edit is one undo step and undoes and redoes to the same file bytes; a crafted map shows each kind of issue, a click on an issue picks its role and the guess clears it; the overlay marks the picked role's joint where the model has it and every mapped joint by side, for the selected entity only; the preview poses the model with the map as edited before a save, changes no baked clip and gives the pose back; the map of a library is made by the first save and the clips are baked with it. |
 | `test-boids` | The boids grid. |
 | `test-hero3d` | hero3d self check, scene check, editor ids, the tween and timeline check and autopilot determinism. |
+| `bench-checks3d` | `zig build -Doptimize=ReleaseFast bench-checks3d -Dcheck=<name>` times one bench entry of `checks/3d/manifest.zig` and writes `zig-out/bench/<name>-<run>.json` for each of its runs (window and GPU). The effect benches (`ssrbench`, `ssilbench`, `glowbench`, `dofbench`, `exposurebench`, `volfogbench`, `sdfgibench`, `particlesbench`, `trailsbench`) run the graph without the stage, the stage off and on; the scale benches are `distancebench`, `lodbench`, `occlusionbench`, `skinbench`, `streamingbench` and `decalbench`; `animlodbench` is CPU only. |
 | `test-checks3d-anim` | Tweens and timelines, an animation graph, the animation level of detail and joint attachments on a plain world, headless: events on their ticks, states and blend weights, the same hashes with 0 and all workers and across a scene reload, palettes unchanged while nothing throttles, and a prop on a joint within 1e-4 m of the skin. |
 | `test-anim3d` | The anim3d example headless: scripted keyboard and gamepad input, then the states and blend weights of its graph on given ticks; the human character has 163 joints, 8 influences and 52 face targets, finite palettes and bounds that hold its posed vertices. No window or GPU. |
 | `test-anim3d-face` | Rendered check of anim3d's human character: a shot with a face target on differs from the shot with it off around the vertices the target moves and nowhere else (`--face-mutation=ignore` must fail it). Needs a window and a GPU. |

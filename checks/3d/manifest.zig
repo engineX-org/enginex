@@ -1,5 +1,9 @@
 pub const Kind = enum { check, editor };
 
+/// A bench entry is timed, not judged. `cpu` runs a program with no window; `rendered` runs the scene in a window
+/// for a number of frames and writes the profiler's JSON, one file per run.
+pub const Bench = enum { none, cpu, rendered };
+
 pub const default_run = "check";
 
 pub const Run = struct {
@@ -17,7 +21,7 @@ pub const Check = struct {
     kind: Kind = .check,
     /// Extra command line arguments of every run.
     args: []const []const u8 = &.{},
-    bench: bool = false,
+    bench: Bench = .none,
     about: []const u8,
 };
 
@@ -255,9 +259,123 @@ pub const checks = [_]Check{
         .about = "Rendered check of trails (window and GPU)",
     },
     .{
+        .name = "ssrbench",
+        .scene = "scenes/ssr.scene",
+        .graph = "ssr.zon",
+        .runs = &.{ .{ .name = "nostage", .graph = "checks3d.zon" }, .{ .name = "off" }, .{ .name = "on" }, .{ .name = "half" }, .{ .name = "steps16" }, .{ .name = "steps128" }, .{ .name = "steps256" } },
+        .bench = .rendered,
+        .about = "Time of screen space reflections: the graph without the stage, the stage off, on, at half size and at 16, 128 and 256 steps (window and GPU)",
+    },
+    .{
+        .name = "ssilbench",
+        .scene = "scenes/ssil.scene",
+        .graph = "ssil.zon",
+        .runs = &.{ .{ .name = "nostage", .graph = "checks3d.zon" }, .{ .name = "off" }, .{ .name = "on" }, .{ .name = "half" } },
+        .bench = .rendered,
+        .about = "Time of screen space indirect lighting: the graph without the stage, the stage off, on and at half size (window and GPU)",
+    },
+    .{
+        .name = "glowbench",
+        .scene = "scenes/glow.scene",
+        .graph = "glow.zon",
+        .runs = &.{ .{ .name = "nostage", .graph = "checks3d.zon" }, .{ .name = "off" }, .{ .name = "on" } },
+        .bench = .rendered,
+        .about = "Time of glow: the graph without the stage, the stage off and on (window and GPU)",
+    },
+    .{
+        .name = "dofbench",
+        .scene = "scenes/dof.scene",
+        .graph = "dof.zon",
+        .runs = &.{ .{ .name = "nostage", .graph = "checks3d.zon" }, .{ .name = "off" }, .{ .name = "on" }, .{ .name = "cameraoff" }, .{ .name = "very_low" }, .{ .name = "medium" }, .{ .name = "high" }, .{ .name = "circle" } },
+        .bench = .rendered,
+        .about = "Time of depth of field: the graph without the stage, the stage off, the camera without blur, and each quality and shape (window and GPU)",
+    },
+    .{
+        .name = "exposurebench",
+        .scene = "scenes/exposure.scene",
+        .graph = "exposure.zon",
+        .runs = &.{ .{ .name = "nostage", .graph = "checks3d.zon" }, .{ .name = "off" }, .{ .name = "on" }, .{ .name = "cameraoff" } },
+        .bench = .rendered,
+        .about = "Time of auto exposure: the graph without the stage, the stage off, the camera without exposure and on (window and GPU)",
+    },
+    .{
+        .name = "sdfgibench",
+        .scene = "scenes/sdfgi.scene",
+        .graph = "sdfgi.zon",
+        .runs = &.{ .{ .name = "nostage", .graph = "checks3d.zon" }, .{ .name = "off" }, .{ .name = "on" }, .{ .name = "moving" }, .{ .name = "teleport" }, .{ .name = "off_teleport" } },
+        .bench = .rendered,
+        .about = "Time of SDFGI: the graph without the stage, the stage off, on, with a light that moves every frame and after the camera jumps into a closed box, with the stage on and off (window and GPU)",
+    },
+    .{
+        .name = "particlesbench",
+        .scene = "scenes/particles.scene",
+        .graph = "particles.zon",
+        .runs = &.{ .{ .name = "nostage", .graph = "checks3d.zon" }, .{ .name = "off" }, .{ .name = "on" } },
+        .bench = .rendered,
+        .about = "Time of GPU particles: the graph without the stage, the stage off and on (window and GPU)",
+    },
+    .{
+        .name = "trailsbench",
+        .scene = "scenes/trails.scene",
+        .graph = "particles.zon",
+        .runs = &.{ .{ .name = "nostage", .graph = "checks3d.zon" }, .{ .name = "off" }, .{ .name = "on" } },
+        .bench = .rendered,
+        .about = "Time of trails: the graph without the stage, the stage off and on (window and GPU)",
+    },
+    .{
+        .name = "volfogbench",
+        .scene = "scenes/volfog.scene",
+        .graph = "volumetric.zon",
+        .runs = &.{ .{ .name = "analytic", .graph = "checks3d.zon" }, .{ .name = "grid96" }, .{ .name = "grid160" }, .{ .name = "grid240" } },
+        .bench = .rendered,
+        .about = "Time of volumetric fog with the analytic fog, and with a grid of 96 x 54 x 48, 160 x 90 x 64 and 240 x 135 x 96 cells (window and GPU)",
+    },
+    .{
+        .name = "decalbench",
+        .scene = "scenes/bench.scene",
+        .runs = &.{ .{ .name = "none" }, .{ .name = "ten" }, .{ .name = "hundred" } },
+        .bench = .rendered,
+        .about = "Time of decals on the ground in view: none, 10 and 100 overlapping (window and GPU)",
+    },
+    .{
+        .name = "distancebench",
+        .scene = "scenes/bench.scene",
+        .runs = &.{ .{ .name = "all" }, .{ .name = "limited" } },
+        .bench = .rendered,
+        .about = "Time of a 60 x 60 field of props, drawn to any distance and with a draw distance of 80 m, a fade of 10 m and a shadow distance of 40 m (window and GPU)",
+    },
+    .{
+        .name = "lodbench",
+        .scene = "scenes/bench.scene",
+        .runs = &.{ .{ .name = "off" }, .{ .name = "on" } },
+        .bench = .rendered,
+        .about = "Time of a 60 x 60 field of props with mesh levels of detail off and on (window and GPU)",
+    },
+    .{
+        .name = "occlusionbench",
+        .scene = "scenes/bench.scene",
+        .runs = &.{ .{ .name = "plain" }, .{ .name = "culled" }, .{ .name = "plain_noshadows" }, .{ .name = "culled_noshadows" } },
+        .bench = .rendered,
+        .about = "Time of 1600 props behind one wall with occlusion culling off and on, with shadows and without (window and GPU)",
+    },
+    .{
+        .name = "skinbench",
+        .scene = "scenes/bench.scene",
+        .runs = &.{.{ .name = "crowd" }},
+        .bench = .rendered,
+        .about = "Time of 200 animated characters with shadows (window and GPU)",
+    },
+    .{
+        .name = "streamingbench",
+        .scene = "scenes/streaming.scene",
+        .runs = &.{ .{ .name = "streaming" }, .{ .name = "loaded" } },
+        .bench = .rendered,
+        .about = "Time of a walk along a road of 50 props, 900 m long, with asset streaming on and with every model loaded at the start (window and GPU)",
+    },
+    .{
         .name = "animlodbench",
         .scene = "scenes/animtest.scene",
-        .bench = true,
+        .bench = .cpu,
         .about = "Animation time of a crowd with each animation level of detail switch, for 0, 1, 2, 4, 8 and all workers (CPU only)",
     },
 };

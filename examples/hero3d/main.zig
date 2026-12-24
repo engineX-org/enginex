@@ -3,13 +3,8 @@
 //! props have colliders made from their models; the orbit camera keeps out of walls. The level is
 //! `hero3d.scene` with prefabs in `prefabs/`, so it is data.
 //!
-//!   zig build hero3d -- [--assets=<folder>] [--res=1600x900] [--scale=1] [--no-ssao] [--no-fog] [--shot=/abs/file.png] [--lockstep]
-//!   add --offscreen to any lockstep check or shot: no window, no display (Metal, Vulkan on Linux)
-//!   zig build hero3d -- --run-frames=120                 (window, real time, with the loading frame: quits after 120 frames)
-//!   zig build hero3d -- --distance-field=60 --draw-distance=80 --draw-fade=10 --shadow-distance=40   (a field of props to time it)
-//!   zig build -Doptimize=ReleaseFast hero3d -- --skin-crowd=200 --distance=30 --bench=out.json --frames=300 --no-vsync   (200 animated characters with shadows, for the GPU time of skinning)
-//!   zig build hero3d -- --lod --distance-field=60 [--lod-bias=<f>] [--lod-threshold=<px>]   (levels on, the field of props; prints triangle counts)
-//!   zig build hero3d -- --occlusion-wall=40 --occlusion-culling   (a wall in front of a field of props to time it)
+//!   zig build hero3d -- [--assets=<folder>] [--res=1600x900] [--scale=1] [--view=orbit|fp] [--graph=<file>]
+//!   zig build hero3d -- --editor [--debug-draw]          (the scene editor on hero3d.scene; --debug-draw shows the wolf's route and ranges in the Scene view)
 //!   zig build hero3d -- --editor --editor-nav-check     (window and GPU: Bake navigation in the editor, sent to zig-out/nav_bake, writes the bytes of the committed hero3d.navmesh; the Scene view shows the mesh and the wolf's path, the Game view neither; `--editor-nav-shots=<dir>` keeps the pictures)
 //!   zig build hero3d-nav-bake                            (bakes the level to examples/hero3d/assets/hero3d.navmesh; `--headless --nav-bake[=<file>]` does the same)
 //!   zig build hero3d -- --headless --autopilot --seed=1 [--ticks=1800] [--workers=N]   (prints a trace)
@@ -19,41 +14,7 @@
 //! Keys: WASD / left stick move, Space / A jump (coyote time, jump buffer), Shift / B dash, left mouse / X
 //! attack, mouse / right stick look, wheel zoom, F / Y first person, Tab mouse capture, G debug views,
 //! F3 profiler, Esc quit.
-//! Options: --view=orbit|fp --yaw=<rad> --pitch=<rad> --distance=<m> --hero-at=<x>,<z> --debug=<name>
-//! --no-shadows --no-vsync --unthrottled (macOS, with --no-vsync) --scene=<file> --graph=<file>
-//! --report-startup --workers=<n> --msaa=1|2|4|8 (samples of the hdr and depth targets) --fxaa | --no-fxaa
-//! --taa and --fsr2 [--fsr2-quality=quality|balanced|performance|ultra] with --particles: the particles graph gets that mode
-//! --glow (glow of the scene's Environment, in hero3d_glow.zon) --glow-off (the stage in the graph, switched off) --glow-no-stage
-//! (the default graph, the baseline of a benchmark) --glow-blend=additive|screen|softlight|replace|mix --glow-intensity=<f> --glow-levels=<n> (levels 1 to n at weight 0.5)
-//! --dof (depth of field of the live camera, in hero3d_dof.zon) --dof-off (the stage in the graph, the camera off) --dof-no-stage (the default graph,
-//! the baseline of a benchmark) --dof-shape=box|hexagon|circle --dof-quality=very_low|low|medium|high --dof-amount=<f> --dof-near (blur what is near too)
-//! --exposure (auto exposure on the cameras, in hero3d_exposure.zon) --exposure-multiplier=<f> --exposure-speed=<f> --exposure-scale=<f>
-//! --exposure-off (the stage in the graph, the cameras without exposure) --exposure-no-stage (the default graph, the baseline of a benchmark)
-//! --tonemap=aces_fit|linear|reinhard|filmic|aces|agx --tonemap-white=<f> (the curve and the white point of the tonemap material)
-//! --decals (paint on the ground: a target with a normal map and a glossy ORM texture, a glowing ring) --decals-n=<n> (n small decals on a grid over the
-//! ground in view, for benchmarks)
-//! --debug-draw (debug shapes: the wolf's route and its sight and lose ranges, a sphere on every crystal; in the game and, with --editor, in the Scene view)
-//! --volumetric (volumetric fog in the scene's Environment, with --volfog-grid=<w>x<h>x<d> for the grid and
-//! --no-volfog-temporal for no history, --volfog-density=<f>): loads hero3d_volumetric.zon, which hero3d.zon does not have the stage for
-//! --ssr (screen space reflections: a polished and a satin pool in front of the arch, and the scene's Environment asks for them)
-//! with --ssr-steps=<n>, --ssr-half (half resolution) and --ssr-off (the stage in the graph, switched off): loads hero3d_ssr.zon;
-//! --ssr-no-stage has the same pools and view with hero3d.zon (the baseline of a benchmark)
-//! --ssil (screen space indirect lighting: a red wall and a shaded return wall beside the arch)
-//! with --ssil-radius=<m>, --ssil-intensity=<f>, --ssil-half (half resolution) and --ssil-off (the stage in the graph, switched off):
-//! loads hero3d_ssil.zon; --ssil-no-stage has the same walls and view with hero3d.zon (the baseline of a benchmark)
-//! --sdfgi (a closed room lit through a window, with SDFGI on) with --sdfgi-off (the stage in the graph, switched off),
-//! --sdfgi-no-stage (the same room with hero3d.zon, the baseline of a benchmark), --sdfgi-cascades=<n>, --sdfgi-bounce=<f>, --sdfgi-rays=<n>, --sdfgi-moving-light, --sdfgi-teleport, --sdfgi-warmup=<n>, --sdfgi-normal-bias=<f>
-//! and --sdfgi-debug=<gi|cascades>: loads hero3d_sdfgi.zon
-//! --no-roughness-limiter (the screen space roughness limiter off; it is on by default), --roughness-amount=<f> and --roughness-limit=<f>
-//! --streaming (asset streaming over a road of 10 stations of props, 900 m long, that holds more than the memory budget; the camera
-//! walks it) with --streaming-budget=<mb> and --streaming-off (the same world with every model loaded at the start, the baseline of
-//! a benchmark): the stats of the streamer print every 120 frames
-//! --particles (GPU particles: embers and smoke at the shrine, and a spark fountain) with --particles-amount=<n> for the number of
-//! embers, --particles-off (the stage in the graph, switched off) and --particles-no-stage
-//! (the same emitters with hero3d.zon, the baseline of a benchmark): loads hero3d_particles.zon
-//! --trails (trails: an orb that wanders around the shrine, a swinging blade and a burst of sparks that all leave ribbons) with
-//! --trails-amount=<n> for the number of sparks, --trails-off (the stage in the graph, switched off) and --trails-no-stage (the same
-//! entities with hero3d.zon, the baseline of a benchmark): loads hero3d_particles.zon
+//! The effect and scale benchmarks are in `checks/3d` (`zig build bench-checks3d -Dcheck=<name>`).
 //! The assets are in `assets/` next to this file. `--assets=<folder>` points at another folder.
 const std = @import("std");
 const e = @import("enginex");
@@ -63,13 +24,6 @@ const autopilot = @import("autopilot.zig");
 const ecs = e.ecs;
 const gfx = e.gfx;
 const shadow_bias_check = @import("shadow_bias_check.zig");
-fn projectScene(path: []const u8) ?[:0]const u8 {
-    for (@import("game_files").files) |f| if (std.mem.eql(u8, f.path, path)) return f.bytes;
-    return null;
-}
-const skin_bench = @import("skin_bench.zig");
-const scale_demo = @import("scale_demo.zig");
-const streaming_world = @import("streaming_world.zig");
 const editor_nav_check = @import("editor_nav_check.zig");
 var editor_nav: editor_nav_check.Check = .{};
 const prof = e.profiler;
@@ -79,7 +33,6 @@ const tr = e.transform;
 const text = e.text;
 const c3 = e.camera3d;
 const Vec3 = e.math3d.Vec3;
-const Quat = e.math3d.Quat;
 
 var opt_debug_draw = false;
 
@@ -118,38 +71,7 @@ var prev_mouse_attack = false;
 var tick_count: u32 = 0;
 var frames: u32 = 0;
 
-var opt_spin = false;
-/// `--walk`: the camera's focus moves along x at 5 m/s.
-var opt_walk = false;
-var opt_streaming_budget: ?f32 = null;
-var shot_path: ?[:0]const u8 = null;
-var shot_tick: u32 = 70;
 var shadow_bias_checker: ?shadow_bias_check.Check = null;
-var run_frames: u32 = 0;
-/// `--msaa` and `--fxaa` / `--no-fxaa`, applied to the render graph once it is running.
-var opt_msaa: ?u8 = null;
-var opt_fxaa: ?bool = null;
-var opt_taa = false;
-var opt_fsr2 = false;
-var opt_fsr2_quality: ?f32 = null;
-/// `--streaming`: the road of props with asset streaming on (`--streaming-off`: every model loaded).
-var streaming_demo = false;
-/// `--trails`: the trails demo, on the particles graph.
-var trails_demo = false;
-var opt_trails_off = false;
-var opt_trails_amount: u32 = 400;
-var trails_orbs: [3]ecs.Entity = @splat(ecs.Entity.null_entity);
-var trails_center = Vec3{};
-/// `--particles`: hero3d_particles.zon, and emitters at the shrine.
-var particles_graph = false;
-var particles_demo = false;
-var opt_particles_amount: u32 = 2000;
-var opt_particles_off = false;
-/// `--lod`: levels of detail are made and used; every 120 frames the triangle counts print.
-var lod_demo = false;
-var distance_field: ?scale_demo.Field = null;
-var skin_crowd: u32 = 0;
-var occlusion_wall: u32 = 0;
 var scene_override: ?[:0]const u8 = null;
 var start_fp = false;
 var opt_ticks: u32 = 0;
@@ -168,7 +90,7 @@ fn bindControls() void {
     map.bind(.mouse, &.{.{ .key = .TAB }});
     map.bind(.quit, &.{.{ .key = .ESCAPE }});
     if (start_fp) sim.setFirstPerson(true);
-    if (!gfx.headless and shot_path == null and ap == null and !in_editor) setMouse(true);
+    if (!gfx.headless and ap == null and !in_editor) setMouse(true);
 }
 
 fn setMouse(on: bool) void {
@@ -214,15 +136,7 @@ fn tickGame(dt: f32) void {
     }
     if (ap) |*a| {
         a.step(sim);
-        if (opt_spin) sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.yaw += dt * 0.35;
     } else if (shadow_bias_checker == null) readControls();
-    if (streaming_demo) if (game.byName(&sim.world, "focus")) |ent| {
-        sim.world.get(tr.Transform3D, ent).?.pos = Vec3.v(0, 1.6, streaming_world.demoFocusZ(tick_count));
-    };
-    if (opt_walk) if (game.byName(&sim.world, "focus")) |ent| {
-        sim.world.get(tr.Transform3D, ent).?.pos.x += 5.0 * dt;
-    };
-    if (trails_demo) trailsDemoStep();
     sim.tick(dt);
     if (ap) |*a| {
         a.after(sim);
@@ -252,9 +166,8 @@ fn drawHud(cv: *gfx.Canvas) void {
     _ = text.drawLine(cv, small, m.v2(24, gfx.view_h - 34), "WASD move  Space jump  Shift dash  click attack  F first person", null);
 }
 
-fn renderGame(alpha: f32) void {
+fn renderGame() void {
     frames += 1;
-    const view = c3.viewAt(&sim.world, alpha);
     if (opt_debug_draw and !in_editor) debugShapes(&sim.world);
     if (prof.enabled) {
         const s = render3d.render.stats;
@@ -277,645 +190,13 @@ fn renderGame(alpha: f32) void {
         prof.counter("render3d.occluder_triangles", s.occluder_triangles);
     }
     if (!gfx.headless) drawHud(gfx.layer("hud"));
-    if (frames == 1) {
-        setAntialiasing(opt_msaa, opt_fxaa);
-        applyEffectFlags();
-    }
-    if (run_frames != 0 and frames >= run_frames) e.app.requestQuit(0);
     if (shadow_bias_checker) |*hc| if (hc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
-    if (streaming_demo and frames % 120 == 0) {
-        const st = render3d.streaming.stats;
-        std.debug.print("hero3d: streaming: {d} models loaded ({d:.1} MB), {d} in flight, {d} loads, {d} unloads, {d} texture upgrades, main thread {d:.2} ms (longest {d:.2})\n", .{ st.loaded, @as(f64, @floatFromInt(st.resident_bytes)) / 1048576.0, st.in_flight, st.loads, st.unloads, st.upgrades, st.update_ms, st.update_ms_max });
-    }
-    if (lod_demo and frames % 120 == 0) {
-        const st = render3d.render.stats;
-        std.debug.print("hero3d: lod: {d} triangles in the camera lists, {d} in the shadow lists, {d} draws\n", .{ st.triangles, st.shadow_triangles, st.draws });
-    }
-    if (shot_path) |p| {
-        // A shot waits for the simulation, not for a frame count: frames can outrun ticks at launch.
-        if (shot_frame_at == 0 and tick_count >= shot_tick and frames > 2) {
-            shot_frame_at = frames;
-            gfx.requestScreenshot(p);
-            const st = render3d.render.stats;
-            std.debug.print("hero3d: view ({d:.2}, {d:.2}, {d:.2}) hero ({d:.2}, {d:.2}, {d:.2})\n", .{ view.pos.x, view.pos.y, view.pos.z, sim.heroPos().x, sim.heroPos().y, sim.heroPos().z });
-            std.debug.print("hero3d: shot: {d} entities, {d} visible, {d} draws ({d} instances), {d} shadow draws, {d} lights ({d} point shadows, {d} faces)\n", .{ st.entities, st.visible, st.draws, st.instances, st.shadow_draws, st.lights, st.point_lights, st.point_faces });
-        }
-        if (shot_frame_at != 0 and frames == shot_frame_at + 8) e.app.requestQuit(0);
-    }
-    if (opt_sdfgi_moving_light or opt_sdfgi_teleport) sdfgiBenchStep();
-}
-
-var shot_frame_at: u32 = 0;
-
-/// Sets the samples of the `hdr` and `depth` targets and switches the `fxaa` pass, as the Render
-/// Graph panel would. A null leaves that setting as the graph file has it.
-fn setAntialiasing(samples: ?u8, fxaa: ?bool) void {
-    const h = gfx.graphHost() orelse return;
-    if (samples) |n| for (h.parsed.graph.targets, 0..) |t, i| {
-        if (std.mem.eql(u8, t.name, "hdr") or std.mem.eql(u8, t.name, "depth")) {
-            if (!h.setSamples(i, n)) std.debug.print("hero3d: --msaa={d}: {s}", .{ n, h.diag.message() });
-        }
-    };
-    if (fxaa) |on| for (h.parsed.graph.passes, 0..) |p, i| {
-        if (std.mem.eql(u8, p.name, "fxaa")) _ = h.setEnabled(i, on);
-    };
-}
-
-/// `--no-ssao` and `--no-fog`: the passes of ambient occlusion off in the graph, fog off in the scene.
-var opt_no_ssao = false;
-var opt_no_fog = false;
-var volumetric_graph = false;
-var opt_no_volfog_temporal = false;
-var opt_volfog_density: ?f32 = null;
-/// `--ssr`: hero3d_ssr.zon, a pool, and the scene's Environment asks for screen space reflections.
-var ssr_graph = false;
-/// The pools and the view of `--ssr`, whether or not the graph has the stage.
-var ssr_demo = false;
-var opt_ssr_off = false;
-var opt_ssr_half = false;
-var opt_ssr_steps: ?u32 = null;
-/// `--ssil`: hero3d_ssil.zon, two walls, and the scene's Environment asks for screen space indirect lighting.
-var ssil_graph = false;
-/// The walls and the view of `--ssil`, whether or not the graph has the stage.
-var ssil_demo = false;
-var opt_ssil_off = false;
-var opt_ssil_half = false;
-var opt_ssil_radius: ?f32 = null;
-var opt_ssil_intensity: ?f32 = null;
-/// `--glow`: hero3d_glow.zon, and the scene's Environment asks for glow.
-var glow_graph = false;
-var glow_demo = false;
-/// `--exposure`: hero3d_exposure.zon, and the cameras ask for auto exposure.
-var exposure_graph = false;
-var exposure_demo = false;
-var opt_exposure_off = false;
-var opt_exposure_multiplier: ?f32 = null;
-var opt_exposure_speed: ?f32 = null;
-var opt_exposure_scale: ?f32 = null;
-/// `--tonemap=<curve>` and `--tonemap-white=<f>`: the curve and the white point of the scene's Environment.
-var opt_tonemap: ?render3d.environment.Tonemap = null;
-var opt_tonemap_white: ?f32 = null;
-var opt_glow_off = false;
-var opt_glow_blend: ?render3d.environment.GlowBlend = null;
-var opt_glow_intensity: ?f32 = null;
-var opt_glow_levels: ?u32 = null;
-/// `--dof`: hero3d_dof.zon, and the live cameras ask for depth of field.
-var dof_graph = false;
-/// `--decals` (and `--decals-n=<n>`): decals on the ground in front of the camera, from the default textures.
-var decals_demo = false;
-var opt_decals_n: u32 = 0;
-var opt_decals_hero = false;
-var dof_demo = false;
-var opt_dof_off = false;
-var opt_dof_near = false;
-var opt_dof_shape: ?e.camera3d.BokehShape = null;
-var opt_dof_quality: ?e.camera3d.BokehQuality = null;
-var opt_dof_amount: ?f32 = null;
-/// `--sdfgi`: hero3d_sdfgi.zon and the room of `checks/sdfgi.scene`, whose Environment asks for SDFGI.
-var sdfgi_graph = false;
-/// The room and the view of `--sdfgi`, whether or not the graph has the stage.
-var sdfgi_demo = false;
-var opt_sdfgi_off = false;
-var opt_sdfgi_cascades: ?u32 = null;
-var opt_sdfgi_bounce: ?f32 = null;
-var opt_sdfgi_rays: ?u32 = null;
-/// `--sdfgi-moving-light`: a point light that moves every frame. `--sdfgi-teleport`: the camera jumps 300 m into the closed box
-/// of the check in frame 40, before a benchmark starts counting.
-var opt_sdfgi_moving_light = false;
-var opt_sdfgi_teleport = false;
-var sdfgi_light: ?e.ecs.Entity = null;
-var opt_sdfgi_warmup: ?u32 = null;
-var opt_sdfgi_normal_bias: ?f32 = null;
-var opt_sdfgi_debug: ?render3d.render.Debug = null;
-
-fn applyEffectFlags() void {
-    if (opt_no_ssao) if (gfx.graphHost()) |h| for (h.parsed.graph.passes, 0..) |p, i| {
-        if (std.mem.eql(u8, p.name, "ssao_depth") or std.mem.eql(u8, p.name, "ssao") or std.mem.eql(u8, p.name, "ssao_blur")) _ = h.setEnabled(i, false);
-    };
-    if (volumetric_graph) volumetricDemo();
-    if (ssr_demo) ssrDemo();
-    if (ssil_demo) ssilDemo();
-    if (glow_demo) glowDemo();
-    if (dof_demo) dofDemo();
-    if (exposure_demo) exposureDemo();
-    if (opt_tonemap != null or opt_tonemap_white != null) tonemapOptions();
-    if (decals_demo) decalsDemo();
-    if (sdfgi_demo) sdfgiDemo();
-    if (distance_field) |f| scale_demo.spawnField(&sim.world, f);
-    if (skin_crowd > 0) skin_bench.spawnCrowd(&sim.world, skin_crowd);
-    if (occlusion_wall > 0) scale_demo.spawnWall(&sim.world, occlusion_wall);
-    if (particles_graph) particlesAntialiasing();
-    if (particles_demo) particlesDemo();
-    if (trails_demo) trailsDemo();
-    if (opt_particles_off or opt_trails_off) _ = gfx.setStage(.particles, false) catch {};
-    if (opt_ssr_off) gfx.setStage(.ssr, false) catch {};
-    if (opt_glow_off) gfx.setStage(.glow, false) catch {};
-    if (opt_ssil_off) gfx.setStage(.ssil, false) catch {};
-    if (opt_sdfgi_off) gfx.setStage(.sdfgi, false) catch {};
-    if (opt_no_fog) if (game.byName(&sim.world, "environment")) |ent| {
-        if (sim.world.get(render3d.Environment, ent)) |env| env.fog = false;
-    };
-}
-
-/// `--volumetric`: thin fog that hangs low, a low sun behind the arch facing the camera so beams show through
-/// the arch and between the pillars, darker ambient light, and a fog volume around the shrine lit by its lights.
-/// The scene file stays as it is.
-fn volumetricDemo() void {
-    if (game.byName(&sim.world, "environment")) |ent| {
-        if (sim.world.get(render3d.Environment, ent)) |env| {
-            env.volumetric_fog_density = opt_volfog_density orelse 0.03;
-            env.volumetric_fog_anisotropy = 0.8;
-            env.volumetric_fog_ambient_inject = 0;
-            env.volumetric_fog_length = 40;
-            env.fog_height_falloff = 0.1;
-            env.ambient_energy = 0.2;
-            env.volumetric_fog_sky_affect = 0.25;
-            if (opt_no_volfog_temporal) env.volumetric_fog_temporal_reprojection = false;
-        }
-    }
-    if (game.byName(&sim.world, "sun")) |ent| {
-        if (sim.world.get(tr.Transform3D, ent)) |t| t.rot = Quat.axisAngle(Vec3.up, 0.18).mul(Quat.axisAngle(Vec3.right, std.math.degreesToRadians(205)));
-    }
-    for ([_][]const u8{ "shrine glow", "arch lantern" }) |name| if (game.byName(&sim.world, name)) |ent| {
-        if (sim.world.get(render3d.PointLight3D, ent)) |l| l.volumetric_fog_energy = 0.3;
-    };
-    for ([_][]const u8{ "shrine spot a", "shrine spot b" }) |name| if (game.byName(&sim.world, name)) |ent| {
-        if (sim.world.get(render3d.SpotLight3D, ent)) |l| l.volumetric_fog_energy = 0.3;
-    };
-    const shrine = game.byName(&sim.world, "shrine") orelse return;
-    const at = (tr.world3D(&sim.world, shrine) orelse return).pos;
-    _ = sim.world.spawn(.{
-        tr.Transform3D{ .pos = at.add(Vec3.v(0, 1.6, 0)) },
-        render3d.FogVolume{ .shape = .ellipsoid, .size = Vec3.v(5, 3.5, 5), .density = 0.12, .albedo = m.Color.fromLinear(1, 0.8, 0.55), .edge_fade = 0.7 },
-    });
-}
-
-/// `--ssr`: two pools between the camera and the arch, one polished and one satin, so the arch, the pillars and
-/// the hero show in them, sharp in the first and blurred in the second. The scene file stays as it is.
-fn ssrDemo() void {
-    if (game.byName(&sim.world, "environment")) |ent| {
-        if (sim.world.get(render3d.Environment, ent)) |env| {
-            env.ssr_half_resolution = opt_ssr_half;
-            if (opt_ssr_steps) |n| env.ssr_max_steps = n;
-        }
-    }
-    _ = sim.world.spawn(.{
-        tr.Transform3D{ .pos = Vec3.v(-3.3, 0.015, -4.4), .scale = Vec3.v(6.5, 0.03, 7.6) },
-        render3d.Mesh3D{ .mesh = "builtin:cube", .material = "materials/pool.material", .cast_shadows = false },
-    });
-    _ = sim.world.spawn(.{
-        tr.Transform3D{ .pos = Vec3.v(3.3, 0.015, -4.4), .scale = Vec3.v(6.5, 0.03, 7.6) },
-        render3d.Mesh3D{ .mesh = "builtin:cube", .material = "materials/pool_satin.material", .cast_shadows = false },
-    });
-}
-
-/// `--dof`: the cameras blur what is more than 8 m away, from 8 to 20 m, a little more than the default amount (`--dof-off`
-/// leaves the blur off, `--dof-near` blurs what is within 1.2 m of the camera too).
-fn dofDemo() void {
-    for ([_][]const u8{ "orbit camera", "first person camera" }) |name| {
-        const ent = game.byName(&sim.world, name) orelse continue;
-        const cam = sim.world.get(e.camera3d.Camera3D, ent) orelse continue;
-        if (opt_dof_off) continue;
-        cam.dof = .{
-            .far = true,
-            .far_distance = 8,
-            .far_transition = 12,
-            .near = opt_dof_near,
-            .near_distance = 1.2,
-            .near_transition = 1,
-            .amount = opt_dof_amount orelse 0.12,
-        };
-        if (opt_dof_shape) |s| cam.dof.shape = s;
-        if (opt_dof_quality) |q| cam.dof.quality = q;
-    }
-}
-
-fn tonemapOptions() void {
-    if (game.byName(&sim.world, "environment")) |ent| {
-        if (sim.world.get(render3d.Environment, ent)) |env| {
-            if (opt_tonemap) |c| env.tonemap = c;
-            if (opt_tonemap_white) |w| env.tonemap_white = w;
-        }
-    }
-}
-
-/// `--exposure`: both cameras follow the brightness of the image (`--exposure-off` leaves them as they are).
-fn exposureDemo() void {
-    for ([_][]const u8{ "orbit camera", "first person camera" }) |name| {
-        const ent = game.byName(&sim.world, name) orelse continue;
-        const cam = sim.world.get(e.camera3d.Camera3D, ent) orelse continue;
-        cam.exposure.auto = !opt_exposure_off;
-        if (opt_exposure_multiplier) |k| cam.exposure.multiplier = k;
-        if (opt_exposure_speed) |k| cam.exposure.speed = k;
-        if (opt_exposure_scale) |k| cam.exposure.scale = k;
-    }
-}
-
-/// `--decals`: a target of paint on the ground left of the hero with a normal map and a glossy ORM texture, a glowing
-/// ring on the right, and a decal on the arch's wall. `--decals-n=<n>` adds `n` small decals on a grid over the ground in
-/// view (for benchmarks), each with its own turn.
-fn decalsDemo() void {
-    const D = render3d.Decal;
-    const rot = struct {
-        fn yaw(a: f32) Quat {
-            return Quat.axisAngle(Vec3.up, a);
-        }
-    }.yaw;
-    if (opt_decals_hero) {
-        _ = sim.world.spawn(.{
-            tr.Transform3D{ .pos = Vec3.v(-2.2, 0.1, 1.2), .rot = rot(0.4) },
-            D{ .size = Vec3.v(2.6, 1, 2.6), .texture_albedo = "decals/target.png", .texture_normal = "decals/target_n.png", .texture_orm = "decals/target_orm.png" },
-        });
-        _ = sim.world.spawn(.{
-            tr.Transform3D{ .pos = Vec3.v(2.4, 0.1, 0.4), .rot = rot(-0.3) },
-            D{ .size = Vec3.v(2.2, 1, 2.2), .texture_emission = "decals/target_glow.png", .texture_albedo = "decals/target.png", .albedo_mix = 0.25, .emission_energy = 2.5 },
-        });
-    }
-    var i: u32 = 0;
-    const n = opt_decals_n;
-    const cols: u32 = @max(1, @as(u32, @intFromFloat(@ceil(@sqrt(@as(f32, @floatFromInt(@max(n, 1))) * 1.6)))));
-    while (i < n) : (i += 1) {
-        const r: u32 = i / cols;
-        const c: u32 = i % cols;
-        const rows: u32 = (n + cols - 1) / cols;
-        const fx = (@as(f32, @floatFromInt(c)) + 0.5) / @as(f32, @floatFromInt(cols)) - 0.5;
-        const fz = (@as(f32, @floatFromInt(r)) + 0.5) / @as(f32, @floatFromInt(rows)) - 0.5;
-        _ = sim.world.spawn(.{
-            tr.Transform3D{ .pos = Vec3.v(fx * 16, 0.05, 1.5 + fz * 8), .rot = rot(@as(f32, @floatFromInt(i)) * 0.7) },
-            D{ .size = Vec3.v(1.6, 1, 1.6), .texture_albedo = "decals/target.png", .texture_normal = "decals/target_n.png", .texture_orm = "decals/target_orm.png" },
-        });
-    }
-}
-
-fn glowDemo() void {
-    if (game.byName(&sim.world, "environment")) |ent| {
-        if (sim.world.get(render3d.Environment, ent)) |env| {
-            if (opt_glow_blend) |b| env.glow_blend_mode = b;
-            if (opt_glow_intensity) |k| env.glow_intensity = k;
-            if (opt_glow_levels) |n| {
-                const w = [_]*f32{ &env.glow_level_1, &env.glow_level_2, &env.glow_level_3, &env.glow_level_4, &env.glow_level_5, &env.glow_level_6, &env.glow_level_7 };
-                for (w, 0..) |p, i| p.* = if (i < n) 0.5 else 0;
-            }
-            // Dusk: the lamps, the crystals and the sun's reflections are what is above the threshold.
-            env.energy = 0.3;
-            env.ambient_energy = 0.3;
-            env.reflection_energy = 0.5;
-        }
-    }
-    if (game.byName(&sim.world, "sun")) |ent| {
-        if (sim.world.get(render3d.DirectionalLight3D, ent)) |l| l.intensity = 1.2;
-    }
-    // A few small lamps in front of the arch.
-    const lamps = [_]struct { pos: Vec3, size: f32, cool: bool }{
-        .{ .pos = Vec3.v(-2.6, 1.3, -3.2), .size = 0.22, .cool = false },
-        .{ .pos = Vec3.v(2.4, 2.2, -4.0), .size = 0.3, .cool = true },
-        .{ .pos = Vec3.v(0.6, 0.9, -1.0), .size = 0.12, .cool = false },
-        .{ .pos = Vec3.v(-0.9, 2.6, -5.5), .size = 0.4, .cool = true },
-        .{ .pos = Vec3.v(4.6, 0.6, -0.5), .size = 0.1, .cool = false },
-    };
-    for (lamps) |l| _ = sim.world.spawn(.{
-        tr.Transform3D{ .pos = l.pos, .scale = Vec3.v(l.size, l.size, l.size) },
-        render3d.Mesh3D{ .mesh = "builtin:cube", .material = if (l.cool) "materials/glow_lamp_cool.material" else "materials/glow_lamp_warm.material", .cast_shadows = false },
-    });
-}
-
-/// `--ssil`: a red wall behind the hero in full sun, a pale floor in front of it and a pale wall at its left end in the
-/// shade, so the floor and the shaded wall take the red light the wall bounces. The scene file stays as it is.
-fn ssilDemo() void {
-    if (game.byName(&sim.world, "environment")) |ent| {
-        if (sim.world.get(render3d.Environment, ent)) |env| {
-            env.ssil_half_resolution = opt_ssil_half;
-            if (opt_ssil_radius) |r| env.ssil_radius = r;
-            if (opt_ssil_intensity) |k| env.ssil_intensity = k;
-        }
-    }
-    const white = "materials/ssil_white.material";
-    _ = sim.world.spawn(.{
-        tr.Transform3D{ .pos = Vec3.v(-2.5, 0, -5.6), .scale = Vec3.v(7, 3, 0.3) },
-        render3d.Mesh3D{ .mesh = "builtin:cube", .material = "materials/ssil_red.material" },
-    });
-    _ = sim.world.spawn(.{
-        tr.Transform3D{ .pos = Vec3.v(-5.85, 0, -3.4), .scale = Vec3.v(0.3, 3, 4.6) },
-        render3d.Mesh3D{ .mesh = "builtin:cube", .material = white },
-    });
-    _ = sim.world.spawn(.{
-        tr.Transform3D{ .pos = Vec3.v(-2.5, 0, -3.3), .scale = Vec3.v(7, 0.03, 4.4) },
-        render3d.Mesh3D{ .mesh = "builtin:cube", .material = white, .cast_shadows = false },
-    });
-}
-
-/// `--trails`: a glowing orb that wanders around the shrine, a blade that swings through the air at the speed of a sword, a
-/// burst of sparks with trails, all at dusk so the added light shows. `--trails-off` switches the stage off and
-/// `--trails-no-stage` runs the same on hero3d.zon.
-fn trailsDemo() void {
-    if (game.byName(&sim.world, "environment")) |ent| {
-        if (sim.world.get(render3d.Environment, ent)) |env| {
-            env.energy = 0.12;
-            env.ambient_energy = 0.8;
-        }
-    }
-    if (game.byName(&sim.world, "sun")) |ent| {
-        if (sim.world.get(render3d.DirectionalLight3D, ent)) |l| l.intensity *= 0.12;
-    }
-    const shrine = game.byName(&sim.world, "shrine") orelse return;
-    trails_center = (tr.world3D(&sim.world, shrine) orelse return).pos.add(Vec3.v(0, 1.4, 0));
-    const gold = [4]m.Color{
-        m.Color.fromLinear(1.0, 0.85, 0.4).withAlpha(1),
-        m.Color.fromLinear(1.0, 0.55, 0.12).withAlpha(0.8),
-        m.Color.fromLinear(0.9, 0.25, 0.05).withAlpha(0.4),
-        m.Color.fromLinear(0.5, 0.08, 0.02).withAlpha(0),
-    };
-    const cyan = [4]m.Color{
-        m.Color.fromLinear(0.6, 1.0, 1.0).withAlpha(1),
-        m.Color.fromLinear(0.2, 0.7, 1.0).withAlpha(0.7),
-        m.Color.fromLinear(0.05, 0.3, 1.0).withAlpha(0.35),
-        m.Color.fromLinear(0.02, 0.1, 0.6).withAlpha(0),
-    };
-    trails_orbs[0] = sim.world.spawn(.{
-        tr.Transform3D{ .pos = trails_center },
-        render3d.Trail3D{ .lifetime = 1.6, .look = .{ .width = 0.22, .color_ramp = cyan, .blend = .additive, .energy = 5 } },
-    });
-    trails_orbs[1] = sim.world.spawn(.{
-        tr.Transform3D{ .pos = trails_center },
-        render3d.Trail3D{ .lifetime = 0.35, .look = .{ .width = 0.5, .width_curve = .{ 0.4, 1, 0.8, 0 }, .color_ramp = gold, .blend = .additive, .energy = 6 } },
-    });
-    _ = sim.world.spawn(.{
-        tr.Transform3D{ .pos = trails_center.add(Vec3.v(0, 0.2, 0)) },
-        render3d.GpuParticles3D{
-            .amount = opt_trails_amount,
-            .lifetime = 2.2,
-            .lifetime_randomness = 0.3,
-            .blend = .additive,
-            .size = .{ .x = 0.04, .y = 0.04 },
-            .energy = 6,
-            .trail_enabled = true,
-            .trail_lifetime = 0.45,
-            .trail_points = 16,
-            .trail = .{ .width = 0.05, .color_ramp = gold, .blend = .additive, .energy = 3 },
-            .process = .{
-                .direction = Vec3.v(0, 1, 0),
-                .spread_deg = 60,
-                .initial_velocity_min = 1.2,
-                .initial_velocity_max = 3.2,
-                .gravity = Vec3.v(0, -2.5, 0),
-                .color_ramp = gold,
-            },
-        },
-    });
-}
-
-/// Moves the orb (a slow figure of eight around the shrine) and the blade (a pendulum through a half circle).
-fn trailsDemoStep() void {
-    const t = @as(f32, @floatFromInt(tick_count)) / 60.0;
-    if (trails_orbs[0].isNull()) return;
-    if (sim.world.get(tr.Transform3D, trails_orbs[0])) |x| {
-        x.pos = trails_center.add(Vec3.v(2.6 * @sin(t * 0.9), 0.4 * @sin(t * 1.7), 1.8 * @sin(t * 1.8)));
-    }
-    if (sim.world.get(tr.Transform3D, trails_orbs[1])) |x| {
-        const a = 1.25 * @sin(t * 3.4);
-        x.pos = trails_center.add(Vec3.v(2.2 * @sin(a), 2.2 * (1 - @cos(a)) - 1.0, 0.8));
-    }
-}
-
-/// `--particles --taa` and `--particles --fsr2`: the particles graph gets the passes of the mode with `addToGraph`, then the setting.
-fn particlesAntialiasing() void {
-    if (opt_fsr2) {
-        gfx.addToGraph(.fsr2) catch |err| return std.debug.print("hero3d: --fsr2 with particles: {s}\n", .{@errorName(err)});
-        gfx.setUpscaler(.{ .fsr2 = if (opt_fsr2_quality) |q| (if (q <= 1) .quality else if (q <= 2) .balanced else if (q <= 3) .performance else .ultra_performance) else .quality }) catch {};
-    } else if (opt_taa) {
-        gfx.addToGraph(.taa) catch |err| return std.debug.print("hero3d: --taa with particles: {s}\n", .{@errorName(err)});
-        gfx.setAntialiasing(.taa) catch {};
-    }
-}
-
-/// `--particles`: a bed of embers that rise from the shrine with the wind in them, a column of smoke above it, and a
-/// fountain of sparks near the arch. The scene file stays as it is.
-fn particlesDemo() void {
-    // Dusk: embers and sparks are added light, which a bright day washes out.
-    if (game.byName(&sim.world, "environment")) |ent| {
-        if (sim.world.get(render3d.Environment, ent)) |env| {
-            env.energy = 0.12;
-            env.ambient_energy = 0.8;
-        }
-    }
-    if (game.byName(&sim.world, "sun")) |ent| {
-        if (sim.world.get(render3d.DirectionalLight3D, ent)) |l| l.intensity *= 0.12;
-    }
-    const shrine = game.byName(&sim.world, "shrine") orelse return;
-    const at = (tr.world3D(&sim.world, shrine) orelse return).pos;
-    const ember_ramp = [4]m.Color{
-        m.Color.fromLinear(0.6, 0.15, 0.02).withAlpha(0),
-        m.Color.fromLinear(1.0, 0.45, 0.08).withAlpha(0.9),
-        m.Color.fromLinear(0.9, 0.18, 0.03).withAlpha(0.6),
-        m.Color.fromLinear(0.3, 0.04, 0.01).withAlpha(0),
-    };
-    _ = sim.world.spawn(.{
-        tr.Transform3D{ .pos = at.add(Vec3.v(0, 1.4, 0)) },
-        render3d.GpuParticles3D{
-            .amount = opt_particles_amount,
-            .lifetime = 5,
-            .lifetime_randomness = 0.4,
-            .blend = .additive,
-            .size = .{ .x = 0.05, .y = 0.05 },
-            .energy = 4,
-            .edge_softness = 0.9,
-            .process = .{
-                .emission_shape = .sphere,
-                .emission_extents = Vec3.v(0.5, 0.5, 0.5),
-                .direction = Vec3.v(0, 1, 0),
-                .spread_deg = 40,
-                .initial_velocity_min = 0.3,
-                .initial_velocity_max = 1.2,
-                .gravity = Vec3.v(0, 0.35, 0),
-                .damping_min = 0.1,
-                .damping_max = 0.3,
-                .turbulence_strength = 1.6,
-                .turbulence_scale = 0.8,
-                .scale_min = 0.4,
-                .scale_max = 1.6,
-                .color_ramp = ember_ramp,
-            },
-        },
-    });
-    // Smoke: dark and dull, alpha blended, big and slow, thin at both ends of its life, growing as it rises.
-    const smoke_ramp = [4]m.Color{
-        m.Color.fromLinear(0.07, 0.07, 0.075).withAlpha(0),
-        m.Color.fromLinear(0.06, 0.06, 0.065).withAlpha(0.55),
-        m.Color.fromLinear(0.05, 0.05, 0.055).withAlpha(0.4),
-        m.Color.fromLinear(0.04, 0.04, 0.045).withAlpha(0),
-    };
-    _ = sim.world.spawn(.{
-        tr.Transform3D{ .pos = at.add(Vec3.v(0.2, 1.7, 0)) },
-        render3d.GpuParticles3D{
-            .amount = 36,
-            .lifetime = 11,
-            .lifetime_randomness = 0.3,
-            .size = .{ .x = 2.6, .y = 2.6 },
-            .edge_softness = 1,
-            .softness = 0.6,
-            .process = .{
-                .emission_shape = .sphere,
-                .emission_extents = Vec3.v(0.35, 0.2, 0.35),
-                .direction = Vec3.v(0, 1, 0),
-                .spread_deg = 18,
-                .initial_velocity_min = 0.15,
-                .initial_velocity_max = 0.35,
-                .gravity = Vec3.v(0.04, 0.02, 0),
-                .damping_min = 0.02,
-                .damping_max = 0.05,
-                .turbulence_strength = 0.25,
-                .turbulence_scale = 0.25,
-                .turbulence_speed = 0.08,
-                .angle_min_deg = 0,
-                .angle_max_deg = 360,
-                .angular_velocity_min_deg = -5,
-                .angular_velocity_max_deg = 5,
-                .scale_min = 0.7,
-                .scale_max = 1.2,
-                .scale_curve = .{ 0.5, 1.0, 1.6, 2.3 },
-                .color_ramp = smoke_ramp,
-            },
-        },
-    });
-    const spark_ramp = [4]m.Color{
-        m.Color.fromLinear(1, 0.8, 0.4).withAlpha(0),
-        m.Color.fromLinear(1, 0.7, 0.25).withAlpha(1),
-        m.Color.fromLinear(1, 0.5, 0.1).withAlpha(0.8),
-        m.Color.fromLinear(0.8, 0.2, 0.05).withAlpha(0),
-    };
-    _ = sim.world.spawn(.{
-        tr.Transform3D{ .pos = Vec3.v(-2.2, 0.1, -4.2) },
-        render3d.GpuParticles3D{
-            .amount = 300,
-            .lifetime = 1.6,
-            .blend = .additive,
-            .billboard = .stretched,
-            .size = .{ .x = 0.02, .y = 0.025 },
-            .stretch = 0.06,
-            .energy = 6,
-            .process = .{
-                .direction = Vec3.v(0, 1, 0),
-                .spread_deg = 18,
-                .initial_velocity_min = 3,
-                .initial_velocity_max = 5.5,
-                .collision_mode = .rigid,
-                .collision_bounce = 0.4,
-                .color_ramp = spark_ramp,
-            },
-        },
-    });
-    _ = sim.world.spawn(.{
-        tr.Transform3D{},
-        render3d.ParticleCollider{ .shape = .plane },
-    });
-}
-
-/// `--sdfgi`: the scene's Environment is as the room file has it, with the command line's changes.
-fn sdfgiDemo() void {
-    if (game.byName(&sim.world, "environment")) |ent| {
-        if (sim.world.get(render3d.Environment, ent)) |env| {
-            if (opt_sdfgi_cascades) |n| env.sdfgi_cascades = n;
-            if (opt_sdfgi_bounce) |b| env.sdfgi_bounce_feedback = b;
-            if (opt_sdfgi_rays) |n| env.sdfgi_probe_ray_count = n;
-            if (opt_sdfgi_warmup) |n| env.sdfgi_warmup_sweeps = n;
-            if (opt_sdfgi_normal_bias) |b| env.sdfgi_normal_bias = b;
-        }
-    }
-    if (opt_sdfgi_debug) |d| render3d.settings.debug = d;
-    if (opt_sdfgi_moving_light) sdfgi_light = sim.world.spawn(.{
-        tr.Transform3D{ .pos = Vec3.v(3, 1.2, -3) },
-        render3d.PointLight3D{ .intensity = 40, .range = 6, .cast_shadows = false },
-    });
-}
-
-/// The per-frame motion of `--sdfgi-moving-light` and `--sdfgi-teleport`.
-fn sdfgiBenchStep() void {
-    if (sdfgi_light) |ent| {
-        const t = @as(f32, @floatFromInt(frames)) * 0.05;
-        sim.world.get(tr.Transform3D, ent).?.pos = Vec3.v(3.0 * @cos(t), 1.2, -3.0 + 2.0 * @sin(t));
-    }
-    if (opt_sdfgi_teleport and frames == 40) {
-        const orbit = sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?;
-        orbit.damping = .{ .exp_per_second = 1.0e6 };
-        orbit.yaw = 0;
-        orbit.pitch = 0;
-        orbit.distance = 3.6;
-        sim.world.get(c3.Camera3D, sim.orbit_cam).?.fov_deg = 50;
-        if (game.byName(&sim.world, "focus")) |ent| sim.world.get(tr.Transform3D, ent).?.pos = Vec3.v(300.07, 0.43, 298.11);
-    }
 }
 
 fn needWindow(headless: bool, name: []const u8) void {
     if (!headless) return;
     std.debug.print("hero3d: --{s} needs a window\n", .{name});
     std.process.exit(2);
-}
-
-fn wantSsil(f: Game.Flags) bool {
-    return f.ssil or f.ssil_no_stage or f.ssil_off or f.ssil_half or f.ssil_radius != null or f.ssil_intensity != null;
-}
-
-fn wantDof(f: Game.Flags) bool {
-    return f.dof or f.dof_no_stage or f.dof_off or f.dof_near or f.dof_amount != null or f.dof_shape != null or f.dof_quality != null;
-}
-
-fn wantGlow(f: Game.Flags) bool {
-    return f.glow or f.glow_no_stage or f.glow_off or f.glow_blend != null or f.glow_intensity != null or f.glow_levels > 0;
-}
-
-fn wantExposure(f: Game.Flags) bool {
-    return f.exposure or f.exposure_no_stage or f.exposure_off or f.exposure_multiplier != null or f.exposure_speed != null or f.exposure_scale != null;
-}
-
-fn wantSsr(f: Game.Flags) bool {
-    return f.ssr or f.ssr_no_stage or f.ssr_off or f.ssr_half or f.ssr_steps > 0;
-}
-
-fn wantParticles(f: Game.Flags) bool {
-    return f.particles or f.particles_no_stage or f.particles_off;
-}
-
-fn wantSdfgi(f: Game.Flags) bool {
-    return f.sdfgi or f.sdfgi_no_stage or f.sdfgi_off or f.sdfgi_cascades > 0 or f.sdfgi_bounce != null or f.sdfgi_rays != null or f.sdfgi_moving_light or f.sdfgi_teleport or f.sdfgi_warmup != null or f.sdfgi_normal_bias != null or f.sdfgi_debug != null;
-}
-
-const Graphs = struct {
-    particles: bool = false,
-    exposure: bool = false,
-    dof: bool = false,
-    glow: bool = false,
-    sdfgi: bool = false,
-    ssil: bool = false,
-    ssr: bool = false,
-    volumetric: bool = false,
-};
-
-fn graphsOf(f: Game.Flags) Graphs {
-    var g: Graphs = .{};
-    const trails_wanted = f.trails or f.trails_no_stage or f.trails_off;
-    g.particles = wantParticles(f) and !f.particles_no_stage;
-    if (trails_wanted and !f.trails_no_stage) g.particles = true;
-    g.exposure = (wantExposure(f) and !f.exposure_no_stage);
-    g.dof = (wantDof(f) and !f.dof_no_stage);
-    g.glow = (wantGlow(f) and !f.glow_no_stage);
-    g.sdfgi = (wantSdfgi(f) and !f.sdfgi_no_stage);
-    g.ssil = (wantSsil(f) and !f.ssil_no_stage);
-    g.ssr = (wantSsr(f) and !f.ssr_no_stage);
-    g.volumetric = f.volumetric;
-    return g;
-}
-
-fn graphFile(f: Game.Flags) []const u8 {
-    const g = graphsOf(f);
-    if (g.particles) return "hero3d_particles.zon";
-    if (g.exposure) return "hero3d_exposure.zon";
-    if (g.dof) return "hero3d_dof.zon";
-    if (g.glow) return "hero3d_glow.zon";
-    if (g.sdfgi) return "hero3d_sdfgi.zon";
-    if (g.ssil) return "hero3d_ssil.zon";
-    if (g.ssr) return "hero3d_ssr.zon";
-    if (g.volumetric) return "hero3d_volumetric.zon";
-    return "hero3d.zon";
 }
 
 fn useAssets(ctx: *e.app.Ctx) void {
@@ -941,109 +222,8 @@ const Game = struct {
         trace: bool = false,
         tick_hash: ?[:0]const u8 = null,
 
-        scene: ?[:0]const u8 = null,
-        spin: bool = false,
-        walk: bool = false,
-        shot: ?[:0]const u8 = null,
-        shot_tick: u32 = 70,
-        run_frames: u32 = 0,
         view: enum { orbit, fp } = .orbit,
-        yaw: ?f32 = null,
-        pitch: ?f32 = null,
-        distance: ?f32 = null,
-        hero_at: ?[:0]const u8 = null,
-        debug: ?[:0]const u8 = null,
         debug_draw: bool = false,
-        no_shadows: bool = false,
-        no_point_shadows: bool = false,
-        no_ssao: bool = false,
-        no_fog: bool = false,
-        texture_size: u32 = 0,
-
-        msaa: u8 = 0,
-        fxaa: bool = false,
-        no_fxaa: bool = false,
-        taa: bool = false,
-        fsr2: bool = false,
-        fsr2_quality: ?enum { quality, balanced, performance, ultra } = null,
-
-        distance_field: u32 = 0,
-        skin_crowd: u32 = 0,
-        draw_distance: ?f32 = null,
-        draw_fade: ?f32 = null,
-        shadow_distance: ?f32 = null,
-        lod: bool = false,
-        lod_bias: ?f32 = null,
-        lod_threshold: ?f32 = null,
-        lod_shadow_scale: ?f32 = null,
-        occlusion_wall: u32 = 0,
-        occlusion_culling: bool = false,
-        occlusion_width: u32 = 0,
-        occlusion_triangles: u32 = 0,
-        no_roughness_limiter: bool = false,
-        roughness_amount: ?f32 = null,
-        roughness_limit: ?f32 = null,
-
-        glow: bool = false,
-        glow_off: bool = false,
-        glow_no_stage: bool = false,
-        glow_blend: ?render3d.environment.GlowBlend = null,
-        glow_intensity: ?f32 = null,
-        glow_levels: u32 = 0,
-        dof: bool = false,
-        dof_off: bool = false,
-        dof_no_stage: bool = false,
-        dof_near: bool = false,
-        dof_shape: ?e.camera3d.BokehShape = null,
-        dof_quality: ?e.camera3d.BokehQuality = null,
-        dof_amount: ?f32 = null,
-        exposure: bool = false,
-        exposure_off: bool = false,
-        exposure_no_stage: bool = false,
-        exposure_multiplier: ?f32 = null,
-        exposure_speed: ?f32 = null,
-        exposure_scale: ?f32 = null,
-        tonemap: ?render3d.environment.Tonemap = null,
-        tonemap_white: ?f32 = null,
-        volumetric: bool = false,
-        no_volfog_temporal: bool = false,
-        volfog_density: ?f32 = null,
-        volfog_grid: ?[:0]const u8 = null,
-        ssr: bool = false,
-        ssr_off: bool = false,
-        ssr_half: bool = false,
-        ssr_no_stage: bool = false,
-        ssr_steps: u32 = 0,
-        ssil: bool = false,
-        ssil_off: bool = false,
-        ssil_half: bool = false,
-        ssil_no_stage: bool = false,
-        ssil_radius: ?f32 = null,
-        ssil_intensity: ?f32 = null,
-        sdfgi: bool = false,
-        sdfgi_off: bool = false,
-        sdfgi_no_stage: bool = false,
-        sdfgi_cascades: u32 = 0,
-        sdfgi_bounce: ?f32 = null,
-        sdfgi_rays: ?u32 = null,
-        sdfgi_moving_light: bool = false,
-        sdfgi_teleport: bool = false,
-        sdfgi_warmup: ?u32 = null,
-        sdfgi_normal_bias: ?f32 = null,
-        sdfgi_debug: ?enum { gi, cascades } = null,
-        particles: bool = false,
-        particles_off: bool = false,
-        particles_no_stage: bool = false,
-        particles_amount: u32 = 0,
-        trails: bool = false,
-        trails_off: bool = false,
-        trails_no_stage: bool = false,
-        trails_amount: u32 = 0,
-        decals: bool = false,
-        decals_n: u32 = 0,
-        streaming: bool = false,
-        streaming_off: bool = false,
-        streaming_budget: ?f32 = null,
 
         shadow_bias_check: bool = false,
         sun_atlas: u32 = 4096,
@@ -1071,11 +251,7 @@ const Game = struct {
     }
 
     pub fn wantsShots(f: Flags) bool {
-        return f.shot != null or f.shadow_bias_check;
-    }
-
-    pub fn graphName(_: *e.app.Ctx, f: Flags) []const u8 {
-        return graphFile(f);
+        return f.shadow_bias_check;
     }
 
     pub fn configure(cfg: *e.app.Config, _: Flags) void {
@@ -1086,125 +262,13 @@ const Game = struct {
         const headless = ctx.flags.headless;
         useAssets(ctx);
         font = .{ .font = text.loadFontUpTo("fonts/Cormorant.ttf", 126) };
-        opt_spin = f.spin;
-        opt_walk = f.walk;
-        shot_path = f.shot;
-        shot_tick = f.shot_tick;
         opt_debug_draw = f.debug_draw;
-        if (f.lod) {
-            render3d.lod.settings.enabled = true;
-            lod_demo = true;
-        }
-        if (f.lod_bias) |v| render3d.lod.settings.bias = v;
-        if (f.lod_threshold) |v| render3d.lod.settings.threshold_px = v;
-        if (f.lod_shadow_scale) |v| render3d.lod.settings.shadow_scale = v;
-        occlusion_wall = @intCast(f.occlusion_wall);
-        if (f.occlusion_culling) render3d.settings.occlusion_culling = true;
-        if (f.occlusion_width > 0) render3d.settings.occlusion_width = @intCast(f.occlusion_width);
-        if (f.occlusion_triangles > 0) render3d.settings.occlusion_triangles = @intCast(f.occlusion_triangles);
-        if (f.distance_field > 0) distance_field = .{
-            .n = @intCast(f.distance_field),
-            .draw_end = f.draw_distance orelse 0,
-            .fade = f.draw_fade orelse 0,
-            .shadow = f.shadow_distance orelse 0,
-        };
-        skin_crowd = f.skin_crowd;
-        run_frames = @intCast(f.run_frames);
-        if (f.no_roughness_limiter) render3d.settings.roughness_limiter = false;
-        if (f.roughness_amount) |a| render3d.settings.roughness_limiter_amount = a;
-        if (f.roughness_limit) |l| render3d.settings.roughness_limiter_limit = l;
         if (f.shadow_bias_check) {
             needWindow(headless, "shadow-bias-check");
             shadow_bias_checker = .{ .sun_atlas = f.sun_atlas };
             scene_override = shadow_bias_check.scene_text;
         }
-        if (f.msaa != 0) opt_msaa = @intCast(f.msaa);
-        opt_no_ssao = f.no_ssao;
-        opt_no_fog = f.no_fog;
-        if (f.fxaa) opt_fxaa = true;
-        if (f.no_fxaa) opt_fxaa = false;
-        opt_taa = f.taa;
-        opt_fsr2 = f.fsr2;
-        if (f.fsr2_quality) |q| opt_fsr2_quality = @as(f32, @floatFromInt(@backingInt(q) + 1));
-        opt_no_volfog_temporal = f.no_volfog_temporal;
-        opt_volfog_density = f.volfog_density;
-        if (f.volfog_grid) |g| {
-            var it = std.mem.splitScalar(u8, g, 'x');
-            const d = render3d.settings.volfog_grid;
-            render3d.settings.volfog_grid = .{
-                .w = std.fmt.parseInt(u32, it.next() orelse "", 10) catch d.w,
-                .h = std.fmt.parseInt(u32, it.next() orelse "", 10) catch d.h,
-                .d = std.fmt.parseInt(u32, it.next() orelse "", 10) catch d.d,
-            };
-        }
-        opt_ssil_off = f.ssil_off;
-        opt_ssil_half = f.ssil_half;
-        opt_ssil_radius = f.ssil_radius;
-        opt_ssil_intensity = f.ssil_intensity;
-        ssil_demo = wantSsil(f);
-        opt_dof_off = f.dof_off;
-        opt_dof_near = f.dof_near;
-        opt_dof_amount = f.dof_amount;
-        opt_dof_shape = f.dof_shape;
-        opt_dof_quality = f.dof_quality;
-        opt_decals_hero = f.decals;
-        opt_decals_n = f.decals_n;
-        decals_demo = opt_decals_hero or opt_decals_n > 0;
-        dof_demo = wantDof(f);
-        opt_glow_off = f.glow_off;
-        opt_glow_blend = f.glow_blend;
-        opt_glow_intensity = f.glow_intensity;
-        if (f.glow_levels > 0) opt_glow_levels = @intCast(f.glow_levels);
-        glow_demo = wantGlow(f);
-        opt_exposure_off = f.exposure_off;
-        opt_exposure_multiplier = f.exposure_multiplier;
-        opt_exposure_speed = f.exposure_speed;
-        opt_exposure_scale = f.exposure_scale;
-        opt_tonemap_white = f.tonemap_white;
-        opt_tonemap = f.tonemap;
-        exposure_demo = wantExposure(f);
-        opt_ssr_off = f.ssr_off;
-        opt_ssr_half = f.ssr_half;
-        if (f.ssr_steps > 0) opt_ssr_steps = @intCast(f.ssr_steps);
-        ssr_demo = wantSsr(f);
-        opt_particles_off = f.particles_off;
-        if (f.particles_amount > 0) opt_particles_amount = @intCast(f.particles_amount);
-        particles_demo = wantParticles(f);
-        opt_trails_off = f.trails_off;
-        if (f.trails_amount > 0) opt_trails_amount = @intCast(f.trails_amount);
-        trails_demo = f.trails or f.trails_no_stage or opt_trails_off;
-        opt_sdfgi_off = f.sdfgi_off;
-        if (f.sdfgi_cascades > 0) opt_sdfgi_cascades = @intCast(f.sdfgi_cascades);
-        opt_sdfgi_bounce = f.sdfgi_bounce;
-        opt_sdfgi_rays = f.sdfgi_rays;
-        opt_sdfgi_moving_light = f.sdfgi_moving_light;
-        opt_sdfgi_teleport = f.sdfgi_teleport;
-        opt_sdfgi_warmup = f.sdfgi_warmup;
-        opt_sdfgi_normal_bias = f.sdfgi_normal_bias;
-        if (f.sdfgi_debug) |d| opt_sdfgi_debug = switch (d) {
-            .gi => .sdfgi,
-            .cascades => .sdfgi_cascades,
-        };
-        sdfgi_demo = wantSdfgi(f);
-        if (sdfgi_demo) scene_override = projectScene("checks/sdfgi.scene");
-        opt_streaming_budget = f.streaming_budget;
-        const streaming_off = f.streaming_off;
-        streaming_demo = f.streaming or streaming_off or opt_streaming_budget != null;
-        if (streaming_demo) {
-            scene_override = projectScene("checks/streaming.scene");
-            if (!streaming_off) render3d.streaming.settings = streaming_world.settings(opt_streaming_budget orelse streaming_world.default_budget_mb);
-        }
-        if (f.scene) |p| {
-            if (e.fileio.readFile(p)) |bytes| {
-                defer e.fileio.alloc.free(bytes);
-                scene_override = e.fileio.alloc.dupeSentinel(u8, bytes, 0) catch @panic("oom");
-            } else std.debug.print("hero3d: cannot read {s}, using the built-in scene\n", .{p});
-        }
         start_fp = f.view == .fp;
-        if (f.debug) |d| render3d.settings.debug = std.meta.stringToEnum(render3d.render.Debug, d) orelse .none;
-        if (f.no_shadows) render3d.settings.shadows = false;
-        if (f.no_point_shadows) render3d.settings.point_shadows = false;
-        if (f.texture_size != 0) render3d.assets.max_texture_size = f.texture_size;
         if (f.autopilot) {
             ap = autopilot.Autopilot.init(f.seed);
             opt_ticks = f.ticks orelse 0;
@@ -1219,7 +283,6 @@ const Game = struct {
         in_editor = ctx.mode == .editor;
         sim_workers = ctx.flags.workers;
         sim = try game.Sim.create(e.fileio.alloc, .{ .workers = ctx.flags.workers, .scene_text = scene_override, .editor = in_editor });
-        if (streaming_demo) streaming_world.populate(&sim.world);
         if (ap != null and show_trace) {
             trace_buf = std.Io.Writer.Allocating.init(e.fileio.alloc);
             ap.?.trace = &trace_buf.writer;
@@ -1230,50 +293,10 @@ const Game = struct {
             ap.?.tick_log = &tick_hash_buf.writer;
             ap.?.full_state = true;
         };
-        if (f.yaw) |y| sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.yaw = y;
-        if (f.pitch) |p| sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.pitch = p;
-        if (f.distance) |d| sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.distance = d;
-        if (f.hero_at) |at| {
-            var it = std.mem.splitScalar(u8, at, ',');
-            const x = std.fmt.parseFloat(f32, it.next() orelse "0") catch 0;
-            const z = std.fmt.parseFloat(f32, it.next() orelse "0") catch 0;
-            const t = sim.world.get(tr.Transform3D, sim.hero).?;
-            t.pos = Vec3.v(x, 0, z);
-        }
-        if (ssr_demo) {
-            const orbit = sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?;
-            if (f.pitch == null) orbit.pitch = 0.16;
-            if (f.distance == null) orbit.distance = 5.2;
-            if (f.hero_at == null) sim.world.get(tr.Transform3D, sim.hero).?.pos = Vec3.v(-1.2, 0, -1.8);
-        }
-        if (sdfgi_demo) {
-            const orbit = sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?;
-            orbit.yaw = f.yaw orelse 0;
-            orbit.pitch = f.pitch orelse 0.1;
-            orbit.distance = f.distance orelse 3.4;
-            sim.world.get(c3.Camera3D, sim.orbit_cam).?.fov_deg = 62;
-            if (game.byName(&sim.world, "focus")) |ent| sim.world.get(tr.Transform3D, ent).?.pos = Vec3.v(0.6, 1.5, -3.3);
-        }
-        if (ssil_demo) {
-            const orbit = sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?;
-            if (f.pitch == null) orbit.pitch = 0.26;
-            if (f.distance == null) orbit.distance = 6.5;
-            if (f.hero_at == null) sim.world.get(tr.Transform3D, sim.hero).?.pos = Vec3.v(-2.8, 0, -2.2);
-        }
         if (headless) {
             sim.world.update(0);
             c3.snap(&sim.world);
         }
-
-        const gr = graphsOf(f);
-        particles_graph = gr.particles;
-        exposure_graph = gr.exposure;
-        dof_graph = gr.dof;
-        glow_graph = gr.glow;
-        sdfgi_graph = gr.sdfgi;
-        ssil_graph = gr.ssil;
-        ssr_graph = gr.ssr;
-        volumetric_graph = gr.volumetric;
         bindControls();
     }
 
@@ -1289,8 +312,8 @@ const Game = struct {
         tickGame(dt);
     }
 
-    pub fn render(_: *Game, _: *e.app.Ctx, alpha: f32) void {
-        renderGame(alpha);
+    pub fn render(_: *Game, _: *e.app.Ctx, _: f32) void {
+        renderGame();
     }
 
     pub fn configureEditor(_: *Game, o: *e.editor.Options, f: Flags) void {

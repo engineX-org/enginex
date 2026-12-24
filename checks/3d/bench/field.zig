@@ -4,9 +4,6 @@ const render3d = e.render3d;
 const Vec3 = e.math3d.Vec3;
 const Quat = e.math3d.Quat;
 
-/// `--distance-field=<n>`: an n x n field of the heavy props of the example, 6 m apart, with a camera in the
-/// middle looking along the rows. The limits come from `--draw-distance`, `--draw-fade` and
-/// `--shadow-distance` (0 is none), so a benchmark can run the same field with and without them.
 pub const Field = struct {
     n: u32,
     draw_end: f32 = 0,
@@ -46,8 +43,6 @@ pub fn spawnField(world: *e.ecs.World, o: Field) void {
     });
 }
 
-/// `--occlusion-wall=<n>`: a wall in front of an n x n field of the heavy props of the example, for timing. The camera is in
-/// front of the wall; with `--occlusion-culling` the field is not drawn.
 pub fn spawnWall(world: *e.ecs.World, n: u32) void {
     const tr = e.transform;
     const spacing: f32 = 6;
