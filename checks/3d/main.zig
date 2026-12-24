@@ -3,6 +3,7 @@
 //!
 //!   zig build checks3d -- --check=<name> [--run=<name>] [--lockstep] [--offscreen]
 //!
+//! A manifest entry names the features `gfx.addToGraph` puts into `checks3d.zon` before the check starts; a run can name its own.
 //! A check module has a `Check` struct. Optional on it: `start(self, run, shots)` after it is zeroed,
 //! `ready(self, world)` once the scene is loaded, a module-level `prepare(run)` before it loads, `tick(self, world, frames, dt)` before the world updates, `step(self, world, frames, ticks) ?u8` after each
 //! rendered frame (an exit code ends the run), and `hook(self)` for the editor script of an editor entry.
@@ -52,6 +53,29 @@ fn runOf(f: Game.Flags) []const u8 {
 fn hasRun(c: manifest.Check, run: []const u8) bool {
     for (c.runs) |r| if (std.mem.eql(u8, r.name, run)) return true;
     return false;
+}
+
+fn featuresOf(f: Game.Flags) []const []const u8 {
+    const c = entry(f.check orelse return &.{}) orelse return &.{};
+    for (c.runs) |r| if (std.mem.eql(u8, r.name, runOf(f))) return r.features orelse c.features;
+    return c.features;
+}
+
+fn addFeatures(f: Game.Flags) !void {
+    for (featuresOf(f)) |name| {
+        const feature = std.meta.stringToEnum(e.gfx.QualityFeature, name) orelse {
+            std.debug.print("checks3d: the manifest names a feature {s} that addToGraph does not know\n", .{name});
+            return error.UnknownFeature;
+        };
+        e.gfx.addToGraph(feature) catch |err| {
+            std.debug.print("checks3d: addToGraph({s}): {s}\n", .{ name, @errorName(err) });
+            return err;
+        };
+        if (std.meta.stringToEnum(e.gfx.Stage, name)) |stage| e.gfx.setStage(stage, true) catch |err| {
+            std.debug.print("checks3d: setStage({s}): {s}\n", .{ name, @errorName(err) });
+            return err;
+        };
+    }
 }
 
 fn begin(name: []const u8, run: []const u8, shots: ?[]const u8, loaded: ?*ecs.World) ?Stepper {
@@ -141,6 +165,7 @@ pub const Game = struct {
     }
 
     pub fn init(g: *Game, ctx: *e.app.Ctx, f: Flags) !void {
+        try addFeatures(f);
         g.* = .{ .stepper = if (f.check) |name| begin(name, runOf(f), ctx.flags.shots, ctx.world) else null, .ticks = 0, .frames = 0 };
     }
 

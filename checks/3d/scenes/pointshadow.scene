@@ -11,11 +11,9 @@
         },
         .{
             .id = 2,
-            .name = "hero",
+            .name = "focus",
             .components = .{
                 .Transform3D = .{ .pos = .{ 3, 0, 3 }, .rot_deg = .{ 0, 180, 0 } },
-                .Mesh3D = .{ .mesh = "hero.glb" },
-                .Animator3D = .{ .clip = "Idle-loop" },
             },
         },
         .{

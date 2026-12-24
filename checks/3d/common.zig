@@ -41,7 +41,4 @@ pub fn setSmaa(on: bool, preset: f32, threshold: f32) void {
 
 pub fn setFirstPerson(world: *ecs.World, on: bool) void {
     if (byName(world, "first person camera")) |ent| world.get(e.camera3d.Camera3D, ent).?.enabled = on;
-    if (byName(world, "hero")) |ent| if (world.get(e.render3d.Mesh3D, ent)) |mesh| {
-        mesh.visible = !on;
-    };
 }

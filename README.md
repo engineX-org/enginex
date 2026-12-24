@@ -4439,7 +4439,7 @@ sub-emitters, particles drawn as meshes, emission from the points of a mesh, att
 and take no fog.
 
 **Soft edges** read a single-sample depth that the stage lists in `reads` (`addToGraph(.particles)` picks the depth of the occlusion
-prepass; `checks/3d/particles.zon` reads `depth_ao`). A graph whose only depth is the multisampled scene depth has none, and the
+prepass; the particles check's graph reads `depth_ao`). A graph whose only depth is the multisampled scene depth has none, and the
 particles then end in a hard line where they cut a surface.
 
 **Temporal antialiasing and FSR2.** The particles are drawn into the velocity target too, inside the velocity pass and tested against
