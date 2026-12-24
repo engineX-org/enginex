@@ -82,7 +82,7 @@ fn addAll(h: *host_mod.Host) !void {
 }
 
 fn passOn(h: *host_mod.Host, name: []const u8) bool {
-    for (h.parsed.graph.passes) |p| if (std.mem.eql(u8, p.name, name)) return p.enabled;
+    for (h.plan.passes, 0..) |p, i| if (std.mem.eql(u8, p.name, name)) return h.isEnabled(i);
     return false;
 }
 
@@ -1048,7 +1048,7 @@ test "rendergraph: quality: depth of field is added before the tonemap, off, and
         try q.setStage(h, .dof, true);
         try std.testing.expect(q.stageEnabled(h, .dof));
         // The pass that draws the depth runs with the stage.
-        for (h.parsed.graph.passes) |p| if (p.kind == .scene3d and p.kind.scene3d.stage == .depth_prepass and std.mem.eql(u8, p.kind.scene3d.depth, sp.reads[1])) try std.testing.expect(p.enabled);
+        for (h.parsed.graph.passes, 0..) |p, i| if (p.kind == .scene3d and p.kind.scene3d.stage == .depth_prepass and std.mem.eql(u8, p.kind.scene3d.depth, sp.reads[1])) try std.testing.expect(h.isEnabled(i));
         try expectNoWarnings(h);
         try q.setStage(h, .dof, false);
         try std.testing.expect(!q.stageEnabled(h, .dof));
@@ -1270,4 +1270,111 @@ test "rendergraph: quality: FXAA and SMAA go into Courier's graph, whose last pa
 fn targetIndex(h: *const host_mod.Host, name: []const u8) ?usize {
     for (h.parsed.graph.targets, 0..) |t, i| if (std.mem.eql(u8, t.name, name)) return i;
     return null;
+}
+
+fn running(h: *host_mod.Host, name: []const u8) bool {
+    return h.isEnabled(passIndex(h, name));
+}
+
+fn setSwitch(h: *host_mod.Host, name: []const u8, on: bool) !void {
+    try std.testing.expect(h.setEnabled(passIndex(h, name), on));
+}
+
+fn switchedOn(h: *host_mod.Host, name: []const u8) bool {
+    return h.parsed.graph.passes[passIndex(h, name)].enabled;
+}
+
+fn readerCount(h: *host_mod.Host, name: []const u8) usize {
+    var names: [8][]const u8 = undefined;
+    return h.readers(passIndex(h, name), &names);
+}
+
+test "rendergraph: a depth prepass that an enabled pass reads keeps running when it is switched off, and stops with its last reader" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    {
+        const r = try Rig.open(hero3d_path);
+        defer r.close();
+        const h = r.h();
+        try setSwitch(h, "ssao_depth", false);
+        try std.testing.expect(!switchedOn(h, "ssao_depth") and running(h, "ssao_depth"));
+        try std.testing.expectEqual(@as(usize, 2), readerCount(h, "ssao_depth"));
+        try setSwitch(h, "ssao", false);
+        try std.testing.expect(running(h, "ssao_depth"));
+        try setSwitch(h, "ssao_blur", false);
+        try std.testing.expect(!running(h, "ssao_depth"));
+        try setSwitch(h, "ssao", true);
+        try std.testing.expect(running(h, "ssao_depth"));
+        try std.testing.expectEqual(@as(usize, 1), readerCount(h, "ssao_depth"));
+    }
+    for ([_][]const u8{ "dof", "ssil", "both" }) |which| {
+        const r = try Rig.open(hero3d_path);
+        defer r.close();
+        const h = r.h();
+        try q.addToGraph(h, .dof);
+        try q.addToGraph(h, .ssil);
+        for ([_][]const u8{ "ssao", "ssao_blur", "ssao_depth" }) |n| try setSwitch(h, n, false);
+        try std.testing.expect(!running(h, "ssao_depth"));
+        const dof_on = !std.mem.eql(u8, which, "ssil");
+        const ssil_on = !std.mem.eql(u8, which, "dof");
+        if (dof_on) try q.setStage(h, .dof, true);
+        if (ssil_on) try q.setStage(h, .ssil, true);
+        try std.testing.expect(running(h, "ssao_depth"));
+        try std.testing.expectEqual(@as(usize, @intFromBool(dof_on)) + @intFromBool(ssil_on), readerCount(h, "ssao_depth"));
+        try setSwitch(h, "ssao_depth", false);
+        try std.testing.expect(running(h, "ssao_depth"));
+        if (dof_on) {
+            try q.setStage(h, .dof, false);
+            try std.testing.expectEqual(ssil_on, running(h, "ssao_depth"));
+        }
+        if (ssil_on) try q.setStage(h, .ssil, false);
+        try std.testing.expect(!running(h, "ssao_depth"));
+    }
+}
+
+test "rendergraph: the velocity stage runs while the temporal pass reads it, whatever its own switch says" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    const r = try Rig.open(hero3d_path);
+    defer r.close();
+    const h = r.h();
+    try q.addToGraph(h, .taa);
+    try std.testing.expect(!running(h, "velocity"));
+    try q.setAntialiasing(h, .taa);
+    try std.testing.expect(running(h, "velocity"));
+    try setSwitch(h, "velocity", false);
+    try std.testing.expect(running(h, "velocity"));
+    try q.setAntialiasing(h, .none);
+    try std.testing.expect(!running(h, "velocity"));
+}
+
+var edits: []const [2][]const u8 = &.{};
+
+fn readEdited(path: [:0]const u8, alloc: std.mem.Allocator) ?[]u8 {
+    const fileio = @import("../fileio.zig");
+    const data = fileio.readFile(path) orelse return null;
+    defer fileio.alloc.free(data);
+    var text: []u8 = alloc.dupe(u8, data) catch return null;
+    if (!std.mem.endsWith(u8, path, ".zon")) return text;
+    for (edits) |e| {
+        const next = std.mem.replaceOwned(u8, alloc, text, e[0], e[1]) catch return null;
+        alloc.free(text);
+        text = next;
+    }
+    return text;
+}
+
+test "rendergraph: a graph file that lists the prepass off but has a reader on runs the prepass" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer clearWritten();
+    edits = &.{.{ ".{ .name = \"ssao_depth\", ", ".{ .name = \"ssao_depth\", .enabled = false, " }};
+    defer edits = &.{};
+    const r = try Rig.openSource(.{ .name = "render.zon", .path = hero3d_path, .read = readEdited, .write = captureWrite });
+    defer r.close();
+    const h = r.h();
+    try std.testing.expect(!switchedOn(h, "ssao_depth"));
+    try std.testing.expect(running(h, "ssao_depth"));
+    try setSwitch(h, "ssao", false);
+    try setSwitch(h, "ssao_blur", false);
+    try std.testing.expect(!running(h, "ssao_depth"));
 }

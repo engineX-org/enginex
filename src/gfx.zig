@@ -1246,17 +1246,19 @@ pub const Stage = rg.quality.Stage;
 pub const QualityError = rg.quality.Error || error{NoGraph};
 
 /// Turns the pass called `name` of the running graph on or off, as the Render Graph panel's switch does.
-/// False when there is no such pass or it cannot be switched off (a present pass without a bypass).
+/// False when there is no such pass or it cannot be switched off (a present pass without a bypass). A depth
+/// prepass or the velocity stage that an enabled pass reads keeps running while it is switched off.
 pub fn setPassEnabled(name: []const u8, on: bool) bool {
     const h = graphHost() orelse return false;
     for (h.parsed.graph.passes, 0..) |p, i| if (std.mem.eql(u8, p.name, name)) return h.setEnabled(i, on);
     return false;
 }
 
-/// Whether the pass called `name` is on. Null when there is no such pass.
+/// Whether the pass called `name` runs: it is switched on, or an enabled pass reads what it writes. Null when
+/// there is no such pass.
 pub fn passEnabled(name: []const u8) ?bool {
     const h = graphHost() orelse return null;
-    for (h.parsed.graph.passes) |p| if (std.mem.eql(u8, p.name, name)) return p.enabled;
+    for (h.plan.passes) |p| if (std.mem.eql(u8, p.name, name)) return p.on;
     return null;
 }
 
@@ -1891,7 +1893,7 @@ fn activate() void {
                     rt.n_fx += 1;
                 }
             },
-            .scene3d => |ss| render3d_render.prepareStep(plan, ss, h.parsed.graph.passes[st.pass].enabled),
+            .scene3d => |ss| render3d_render.prepareStep(plan, ss, plan.passes[st.pass].on),
             .lights => |ls| {
                 rt.pipe = pipeFor(.{ .kind = if (ls.soft) .light2d else .light, .dest = Dest.of(&.{dest(plan, ls.target)}) });
                 if (ls.soft) lights2d.soft_used = true;
@@ -2584,7 +2586,7 @@ fn needView(cid: u16, g: *const OutGeo, world: bool) void {
 /// Packs every canvas that a pass draws into the frame's vertex stream and builds its batches for
 /// each view that draws it, leaving out the draws that view does not see. The conditions are the
 /// ones the passes draw under in `endFrame`.
-fn packCanvases(plan: *const pl.Plan, runs: []const Run, graph_passes: anytype) void {
+fn packCanvases(plan: *const pl.Plan, runs: []const Run) void {
     cull_stats = .{};
     for (&canvas_views) |*row| row.* = @splat(null);
     for (runs, 0..) |r, ri| {
@@ -2592,7 +2594,7 @@ fn packCanvases(plan: *const pl.Plan, runs: []const Run, graph_passes: anytype) 
             if (editor_mode and st.output != 0) continue;
             const g = &geos[ri][st.output];
             switch (st.data) {
-                .canvas => |cs| if (graph_passes[st.pass].enabled and pl.visible(cs, g.mask)) needView(cs.canvas, g, cs.space == .world),
+                .canvas => |cs| if (plan.passes[st.pass].on and pl.visible(cs, g.mask)) needView(cs.canvas, g, cs.space == .world),
                 .present => |ps| if (r.overlays) for (ps.overlay[0..ps.n_overlay]) |cid| needView(cid, g, false),
                 else => {},
             }
@@ -2991,7 +2993,7 @@ pub fn taaConfig() ?TaaConfig {
     const plan = &h.plan;
     const si = plan.history_step orelse return null;
     const st = plan.steps[si];
-    if (!h.parsed.graph.passes[st.pass].enabled) return null;
+    if (!plan.passes[st.pass].on) return null;
     if (st.data.fullscreen.fsr2) {
         var render: [2]i32 = .{ 1, 1 };
         for (st.data.fullscreen.inputs[0..st.data.fullscreen.n_inputs]) |inp| if (inp.view == 0) {
@@ -3236,7 +3238,6 @@ pub fn endFrame() void {
     const h = &(host orelse return);
     if (h.generation != active_gen) activate();
     const plan = &h.plan;
-    const graph_passes = h.parsed.graph.passes;
 
     // What to run: the window, or in the editor each visible view panel.
     var runs: [max_views]Run = undefined;
@@ -3302,7 +3303,7 @@ pub fn endFrame() void {
         computeGeo(plan, &geos[ri], r);
         for (0..plan.outputs) |o| geos[ri][o].slot = @intCast(ri * pl.max_outputs + o);
     }
-    packCanvases(plan, runs[0..n_runs], graph_passes);
+    packCanvases(plan, runs[0..n_runs]);
     const light_first: u32 = @intCast(frame_verts.items.len);
     for (lights.items) |l| {
         const r = l.radius;
@@ -3399,12 +3400,12 @@ pub fn endFrame() void {
             switch (st.data) {
                 .scene3d => |ss| {
                     // A stage that writes the picture the next pass reads copies it while it is off.
-                    const on = graph_passes[st.pass].enabled;
+                    const on = plan.passes[st.pass].on;
                     if (st.output == 0 and (on or ss.stage == .ssr or ss.stage == .glow or ss.stage == .dof or ss.stage == .exposure)) render3d_render.runStep(plan, ss, step_i, .{ .w = r.fb_w, .h = r.fb_h }, on);
                 },
                 .canvas => |cs| {
                     if (st.begin) beginOffscreen(cs.targets[0..cs.n_targets]);
-                    if (graph_passes[st.pass].enabled and pl.visible(cs, g.mask)) {
+                    if (plan.passes[st.pass].on and pl.visible(cs, g.mask)) {
                         const world = cs.space == .world;
                         drawBatches(batches_cur[cs.canvas][g.slot].items, rt.sprite, if (world) g.xf_world else g.xf_screen, rt, g, &canvases[cs.canvas], world);
                     }
@@ -3412,13 +3413,13 @@ pub fn endFrame() void {
                 },
                 .lights => |ls| {
                     if (st.begin) beginOffscreen(&.{ls.target});
-                    if (graph_passes[st.pass].enabled) {
+                    if (plan.passes[st.pass].on) {
                         if (ls.soft) runSoftLights(ls, rt, g, light_first, st.output) else runLights(rt, g, light_first);
                     }
                     if (st.end) sg.endPass();
                 },
                 .fullscreen => |fs| {
-                    const on = graph_passes[st.pass].enabled;
+                    const on = plan.passes[st.pass].on;
                     if (fs.fsr2) {
                         // The editor's scene view has no temporal state: it shows the input.
                         const live = on and !(editor_mode and r.set != 0);
@@ -3436,7 +3437,7 @@ pub fn endFrame() void {
                     // a screenshot reads back from the bound framebuffer on OpenGL.
                     render3d_render.endView();
                     if (comptime debug.compiled) if (debug_frame.lines.len > 0) prepareDebug(r, g, st.output);
-                    runPresent(plan, ps, rt, g, &plan.passes[st.pass], shot, metal_shot, r, graph_passes[st.pass].enabled, &smaa_sets[r.set][step_i]);
+                    runPresent(plan, ps, rt, g, &plan.passes[st.pass], shot, metal_shot, r, plan.passes[st.pass].on, &smaa_sets[r.set][step_i]);
                 },
             }
             if (peek_step) |ps| if (ps == step_i and ri == peek_run and st.end) {

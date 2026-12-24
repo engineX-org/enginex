@@ -49,9 +49,17 @@ const Rig = struct {
         c.igNewFrame();
         c.igSetNextWindowPos(ig.v2(0, 0), 0);
         c.igSetNextWindowSize(ig.v2(600, 500), 0);
-        if (c.igBegin("Render Graph", null, c.ImGuiWindowFlags_NoSavedSettings)) graph_panel.quality(&r.host);
+        if (c.igBegin("Render Graph", null, c.ImGuiWindowFlags_NoSavedSettings)) {
+            graph_panel.quality(&r.host);
+            graph_panel.passList(&r.host);
+        }
         c.igEnd();
         c.igEndFrame();
+    }
+
+    fn showPass(r: *Rig, name: []const u8) void {
+        graph_panel.selectPass(&r.host, name);
+        r.settle();
     }
 
     fn settle(r: *Rig) void {
@@ -375,4 +383,54 @@ test "editor: the Quality section adds FXAA and SMAA to Courier's graph, which e
     r.click(ui.q_option[0][4]);
     try std.testing.expectEqual(q.Antialiasing{ .smaa = .high }, q.antialiasing(&r.host));
     try std.testing.expectEqual(@as(usize, if (profile.has_smaa) 0 else 1), r.host.plan.warnings.len);
+}
+
+test "editor: the pass list's checkbox cannot stop the depth prepass while a pass reads it, and says which" {
+    if (!profile.has3d) return error.SkipZigTest;
+    const r = try Rig.open(hero3d_path, null);
+    defer r.close();
+    const h = &r.host;
+    const ui = &graph_panel.ui;
+    const prepass = passIndex(h, "ssao_depth");
+    const ao = passIndex(h, "ssao");
+    const blur = passIndex(h, "ssao_blur");
+
+    r.showPass("ssao_depth");
+    try std.testing.expect(ui.pass_box[prepass][2] > 0);
+    try std.testing.expectEqualStrings("", noteOf(prepass));
+    r.click(ui.pass_box[prepass]);
+    try std.testing.expect(!h.parsed.graph.passes[prepass].enabled);
+    try std.testing.expect(h.isEnabled(prepass));
+    try std.testing.expectEqualStrings("used by: ssao, ssao_blur", noteOf(prepass));
+
+    r.showPass("ssao");
+    r.click(ui.pass_box[ao]);
+    try std.testing.expectEqualStrings("used by: ssao_blur", noteOf(prepass));
+    try std.testing.expect(h.isEnabled(prepass));
+
+    r.showPass("ssao_blur");
+    r.click(ui.pass_box[blur]);
+    r.showPass("ssao_depth");
+    try std.testing.expect(!h.isEnabled(prepass));
+    try std.testing.expectEqualStrings("", noteOf(prepass));
+
+    try q.addToGraph(h, .dof);
+    try q.setStage(h, .dof, true);
+    r.showPass("ssao_depth");
+    try std.testing.expect(h.isEnabled(prepass));
+    try std.testing.expectEqualStrings("used by: dof", noteOf(prepass));
+    r.click(ui.pass_box[prepass]);
+    try std.testing.expect(h.isEnabled(prepass));
+    try q.setStage(h, .dof, false);
+    r.showPass("ssao_depth");
+    try std.testing.expect(!h.isEnabled(prepass));
+}
+
+fn passIndex(h: *rg.host.Host, name: []const u8) usize {
+    for (h.parsed.graph.passes, 0..) |p, i| if (std.mem.eql(u8, p.name, name)) return i;
+    unreachable;
+}
+
+fn noteOf(pass: usize) []const u8 {
+    return std.mem.sliceTo(&graph_panel.ui.pass_note[pass], 0);
 }

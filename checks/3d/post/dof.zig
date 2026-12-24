@@ -14,6 +14,9 @@
 //! - Bleed: a sharp slab does not spread over the blurred wall behind it, and the blurred wall does not seep into the
 //!   slab (both ways, at 2 to 12 pixels from the edge).
 //! - Shape and quality: box, hexagon and circle, and the four qualities, blur the far slab alike (within a bound).
+//! - Prepass: with the ambient occlusion passes off, the stage is the only reader of the depth prepass. Switching the prepass
+//!   off, then moving the camera, leaves it running (the editor's box would show it on) and the picture equals the one with
+//!   the prepass on, to the byte; a prepass that stopped would leave the stage the depth of the camera's old place.
 //! - Order: adding TAA to a graph that has the stage puts the temporal pass before it; the blur holds with TAA, with a
 //!   render scale below 1 and with FSR2.
 //! - Series: the camera slides 1.2 px a frame at the focus while the far distance falls 0.3 m a frame, without and
@@ -37,6 +40,9 @@ const dir = "zig-out/";
 const ref_png = dir ++ "dof_ref.png";
 
 const Dof = e.camera3d.DepthOfField;
+
+const occlusion = [_][]const u8{ "ssao", "ssao_blur" };
+const prepass_dx: f32 = 0.6;
 
 /// The default settings with both sides on: far from 10 m over 5, near from 2 m over 1, amount 0.1, hexagon, quality low.
 const defaults: Dof = .{ .far = true, .near = true };
@@ -81,7 +87,8 @@ const i_circle_high = 9;
 
 const gap = 8;
 const t_shots = 8;
-const t_series = t_shots + gap * n_shots + 4;
+const t_prepass = t_shots + gap * n_shots + 2;
+const t_series = t_prepass + 2 * gap + 12;
 
 const series_n = 14;
 const series_len = series_n + 4;
@@ -215,6 +222,20 @@ pub const Check = struct {
             }
             if (ph == 6) gfx.requestScreenshot(shotPng(i));
         }
+        if (k == t_prepass) {
+            for (occlusion) |n| common.setPass(n, false);
+            setDof(world, defaults);
+            place(world, "focus", Vec3.v(prepass_dx, 0.8, 0));
+        }
+        if (k == t_prepass + 4) {
+            _ = gfx.setPassEnabled("ssao_depth", false);
+            place(world, "focus", Vec3.v(0, 0.8, 0));
+            if (gfx.passEnabled("ssao_depth") != true) self.fail("the depth prepass stopped while the dof stage reads it", .{});
+        }
+        if (k == t_prepass + 4 + 6) gfx.requestScreenshot(shotPng(n_shots + 2));
+        if (k == t_prepass + 4 + gap) _ = gfx.setPassEnabled("ssao_depth", true);
+        if (k == t_prepass + 4 + gap + 6) gfx.requestScreenshot(shotPng(n_shots + 3));
+        if (k == t_prepass + 4 + gap + 8) for (occlusion) |n| common.setPass(n, true);
         // The series.
         inline for (0..n_series) |s| {
             if (k >= t_ser[s] and k < t_ser[s] + series_len) self.seriesFrame(world, s, k - t_ser[s]);
@@ -284,10 +305,10 @@ pub const Check = struct {
     fn evaluate(self: *Check) u8 {
         const ref = gfx.readImageFile(ref_png) orelse return self.unreadable();
         defer ref.deinit();
-        var imgs: [n_shots + 2]gfx.Rgba = undefined;
+        var imgs: [n_shots + 4]gfx.Rgba = undefined;
         var got: usize = 0;
         defer for (imgs[0..got]) |im| im.deinit();
-        for (0..n_shots + 2) |i| {
+        for (0..n_shots + 4) |i| {
             imgs[i] = gfx.readImageFile(shotPng(i)) orelse return self.unreadable();
             got += 1;
         }
@@ -298,6 +319,10 @@ pub const Check = struct {
         std.debug.print("checks3d: dof check: off: {d} bytes differ from the default graph with the camera's blur off, {d} with the stage off\n", .{ d_cam, d_stage });
         if (d_cam != 0) self.fail("with the camera's blur off the picture differs from the graph without the stage ({d} bytes)", .{d_cam});
         if (d_stage != 0) self.fail("with the stage off the picture differs from the graph without the stage ({d} bytes)", .{d_stage});
+
+        const d_prepass = differing(imgs[n_shots + 2], imgs[n_shots + 3]);
+        std.debug.print("checks3d: dof check: prepass: {d} bytes differ between the prepass switched off while the stage reads it and on\n", .{d_prepass});
+        if (d_prepass != 0) self.fail("with the depth prepass switched off while the dof stage is on the picture differs from the one with it on ({d} bytes): the stage read a stale depth", .{d_prepass});
 
         // The reference picture has the sharp edges of every slab.
         const sharp = measure(ref);

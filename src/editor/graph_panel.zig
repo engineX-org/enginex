@@ -70,7 +70,13 @@ const Ui = struct {
     /// The GPU particles checkbox and its Add to graph button, zero w when not drawn.
     q_particles: [4]f32 = @splat(0),
     q_particles_add: [4]f32 = @splat(0),
+    /// Where the pass list drew the switch of each pass last frame (x, y, w, h in ImGui points, zero w when
+    /// not drawn), and the note it showed next to the name: "used by: ..." while enabled passes need it.
+    pass_box: [max_pass_rows][4]f32 = @splat(@splat(0)),
+    pass_note: [max_pass_rows][note_len]u8 = @splat(@splat(0)),
 };
+const max_pass_rows = 64;
+const note_len = 160;
 const max_options = 16;
 pub var ui: Ui = .{};
 /// A scripted session has ended the floating panel (`Session.hideGraphPanel`).
@@ -628,7 +634,7 @@ fn kindName(p: rg.schema.Pass) []const u8 {
     };
 }
 
-fn passList(h: *rg.host.Host) void {
+pub fn passList(h: *rg.host.Host) void {
     const flags = c.ImGuiTableFlags_RowBg | c.ImGuiTableFlags_SizingStretchProp | c.ImGuiTableFlags_ScrollY | c.ImGuiTableFlags_BordersInnerV;
     const rows: f32 = @floatFromInt(@min(h.parsed.graph.passes.len, 9) + 1);
     if (!c.igBeginTableEx("passes", 4, flags, ig.v2(0, rows * c.igGetTextLineHeightWithSpacing() + 6), 0)) return;
@@ -649,6 +655,7 @@ fn passList(h: *rg.host.Host) void {
         const locked = p.kind == .present and !h.canBypass(p);
         if (locked) c.igBeginDisabled(true);
         if (c.igCheckbox("##on", &on)) _ = setPassEnabled(h, i, on);
+        if (i < max_pass_rows) ui.pass_box[i] = rectOf();
         if (locked) c.igEndDisabled();
         _ = c.igTableSetColumnIndex(1);
         var lb: [96]u8 = undefined;
@@ -656,6 +663,11 @@ fn passList(h: *rg.host.Host) void {
         if (ui.scroll_to_selected and ui.selected == i) {
             c.igSetScrollHereY(0.5);
             ui.scroll_to_selected = false;
+        }
+        const note = usedBy(h, i, if (i < max_pass_rows) &ui.pass_note[i] else null);
+        if (note.len > 0) {
+            c.igSameLine();
+            ig.textColoredf(dim, "{s}", .{note});
         }
         if (c.igIsItemHovered(0) and p.note.len > 0) {
             var nb: [320]u8 = undefined;
@@ -902,6 +914,25 @@ fn lastWriter(h: *rg.host.Host, t: rg.plan.TargetInfo) []const u8 {
 }
 
 // ---------------------------------------------------------------------------- scripted session
+
+/// "used by: a, b" when the pass is switched off but runs because enabled passes read what it writes; else empty.
+/// The text is written to `store` when there is one, and also returned from it.
+pub fn usedBy(h: *const rg.host.Host, pass: usize, store: ?*[note_len]u8) []const u8 {
+    var local: [note_len]u8 = undefined;
+    const buf = store orelse &local;
+    @memset(buf, 0);
+    if (h.parsed.graph.passes[pass].enabled) return "";
+    var names: [8][]const u8 = undefined;
+    const n = h.readers(pass, &names);
+    if (n == 0) return "";
+    var w = std.Io.Writer.fixed(buf[0 .. note_len - 1]);
+    w.writeAll("used by: ") catch {};
+    for (names[0..@min(n, names.len)], 0..) |nm, k| {
+        if (k > 0) w.writeAll(", ") catch {};
+        w.writeAll(nm) catch {};
+    }
+    return buf[0..w.end];
+}
 
 /// What the pass checkbox does. A pass with multisampled targets in the graph replans the frame.
 pub fn setPassEnabled(h: *rg.host.Host, pass: usize, on: bool) bool {
