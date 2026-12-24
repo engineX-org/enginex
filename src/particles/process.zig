@@ -255,8 +255,17 @@ pub fn pack(proc: *const Process, cfg: Config, step: Step, colliders: []const Co
     return p;
 }
 
-/// Mixes the seed of an emitter with something that tells emitters apart (an entity's index), so two
-/// emitters with the same seed do not make the same particles.
+/// What tells emitters apart, so two emitters with the same seed do not make the same particles. An entity a
+/// scene file made has the id it has in that file (and the number of the load, since two files can share ids):
+/// the other entities of the world do not change it, so an emitter makes the same particles when an unrelated
+/// entity is added to the scene or removed from it. An entity made at run time has its index, which differs
+/// from the one of every other living entity. The top bit tells the two apart.
+pub fn emitterSalt(scene_id: ?[2]u32, index: u32) u32 {
+    const sid = scene_id orelse return index & 0x7fff_ffff;
+    return 0x8000_0000 | ((sid[0] *% 0x9e3779b1 +% sid[1] *% 0x85ebca6b) >> 1);
+}
+
+/// Mixes the seed of an emitter with the salt of `emitterSalt`.
 pub fn mixSeed(seed: u32, salt: u32) u32 {
     var h = seed ^ (salt *% 0x9e3779b9);
     h ^= h >> 16;

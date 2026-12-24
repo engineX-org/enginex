@@ -1,5 +1,5 @@
-//! Rendered check of the draw distance and the shadow distance (`--distance-check`, needs a window and a GPU), on the
-//! graph of `hero3d_aa.zon`. `checks/distance.scene` has a lit cube (the draw distance) and a pillar (the shadow
+//! Rendered check of the draw distance and the shadow distance (`checks3d --check=distance`, needs a window and a GPU), on the
+//! graph of `aa.zon`. `scenes/distance.scene` has a lit cube (the draw distance) and a pillar (the shadow
 //! distance) on a wide ground. The camera backs away from both through the fade band, one frame at a time, and every
 //! frame is saved.
 //!
@@ -16,14 +16,12 @@
 //! shows the pop a fade is there to avoid.
 const std = @import("std");
 const e = @import("enginex");
-const game = @import("game.zig");
-const passes = @import("passes.zig");
+const common = @import("../common.zig");
 
+const ecs = e.ecs;
 const gfx = e.gfx;
 const render3d = e.render3d;
 const Vec3 = e.math3d.Vec3;
-
-pub const scene_text: [:0]const u8 = @embedFile("checks/distance.scene");
 
 /// Where the cube and the pillar are (their bounds' centres), and the limits the fade and cut runs give them.
 const cube_at = Vec3.v(-6, 2.5, 0);
@@ -76,7 +74,7 @@ pub const Check = struct {
     samples: [runs.len][shots]Sample = @splat(@splat(.{})),
 
     /// Call once per rendered frame after the frame is built. Returns the exit code when done.
-    pub fn step(self: *Check, sim: *game.Sim, frames: u32, tick_count: u32) ?u8 {
+    pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
         if (tick_count < 30 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         const k = frames - self.t0;
@@ -89,9 +87,9 @@ pub const Check = struct {
             const next = k + 1;
             const run = next / per_run;
             const j = next % per_run;
-            if (j == 0) configure(sim, runs[run]);
+            if (j == 0) configure(world, runs[run]);
             const z = if (j < settle) start_z else start_z + @as(f32, @floatFromInt(j - settle)) * step_z;
-            placeCamera(sim, z);
+            placeCamera(world, z);
             if (j >= settle) {
                 var buf: [64]u8 = undefined;
                 const name = shotName(&buf, run, j - settle);
@@ -104,7 +102,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
+        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -156,7 +154,7 @@ pub const Check = struct {
         };
         const wmin = std.mem.min(f32, &wd);
         const smin = std.mem.min(f32, &ws);
-        std.debug.print("hero3d: distance check: {d} shots a run, the camera from z {d:.1} to {d:.1}, cube weight {d:.2} to {d:.2}, pillar shadow weight {d:.2} to {d:.2}\n", .{ shots, start_z, start_z + step_z * (shots - 1), wd[0], wd[shots - 1], ws[0], ws[shots - 1] });
+        std.debug.print("checks3d: distance check: {d} shots a run, the camera from z {d:.1} to {d:.1}, cube weight {d:.2} to {d:.2}, pillar shadow weight {d:.2} to {d:.2}\n", .{ shots, start_z, start_z + step_z * (shots - 1), wd[0], wd[shots - 1], ws[0], ws[shots - 1] });
         if (wd[0] < 0.99 or wmin > 0.01 or ws[0] < 0.99 or smin > 0.01) self.fail("the camera path does not cross both fades", .{});
 
         // What the engine says it drew.
@@ -185,7 +183,7 @@ pub const Check = struct {
             contrast[s * nb + b] = c;
             if (b % grid[0] < grid[0] / 2) cube_contrast = @max(cube_contrast, c) else shadow_contrast = @max(shadow_contrast, c);
         };
-        std.debug.print("hero3d: distance check: largest change of a block by the cube {d:.1} levels, by the shadow {d:.1}\n", .{ cube_contrast, shadow_contrast });
+        std.debug.print("checks3d: distance check: largest change of a block by the cube {d:.1} levels, by the shadow {d:.1}\n", .{ cube_contrast, shadow_contrast });
         if (cube_contrast < 40) self.fail("the cube changes no block by 40 levels ({d:.1}): the check would see nothing", .{cube_contrast});
         if (shadow_contrast < 30) self.fail("the shadow changes no block by 30 levels ({d:.1}): the check would see nothing", .{shadow_contrast});
 
@@ -199,7 +197,7 @@ pub const Check = struct {
             worst_blend = @max(worst_blend, err);
             worst_blend_rel = @max(worst_blend_rel, err / @max(contrast[s * nb + b], 24));
         };
-        std.debug.print("hero3d: distance check: fade against the mix of ref and hidden: worst block off by {d:.1} levels ({d:.2} of its contrast)\n", .{ worst_blend, worst_blend_rel });
+        std.debug.print("checks3d: distance check: fade against the mix of ref and hidden: worst block off by {d:.1} levels ({d:.2} of its contrast)\n", .{ worst_blend, worst_blend_rel });
         if (worst_blend_rel > 0.3) self.fail("the fade is not the mix of the two at the weight: a block is off by {d:.2} of its contrast", .{worst_blend_rel});
 
         // Pops. A block's change from one frame to the next, beyond the change the mix of ref and hidden has (the camera's motion
@@ -224,7 +222,7 @@ pub const Check = struct {
                 const df = lum[set[0]][s][b] - lum[set[0]][s - 1][b];
                 worst = @max(worst, @abs(df - (mix1 - mix0)) / c);
             };
-            std.debug.print("hero3d: distance check: {s}: a block departs from its mix by at most {d:.3} of its contrast in one frame (limit {d:.2}); the weight's step is {d:.3}; {d} block steps of the cube and {d} of the shadow counted\n", .{ name, worst, bound, max_w_step, counted[1], counted[0] });
+            std.debug.print("checks3d: distance check: {s}: a block departs from its mix by at most {d:.3} of its contrast in one frame (limit {d:.2}); the weight's step is {d:.3}; {d} block steps of the cube and {d} of the shadow counted\n", .{ name, worst, bound, max_w_step, counted[1], counted[0] });
             if (counted[0] < 100) self.fail("{s}: only {d} block steps of the shadow have a contrast to measure against", .{ name, counted[0] });
             if (worst > bound) self.fail("{s} pops: a block departs from its mix by {d:.3} of its contrast in one frame, limit {d:.2}", .{ name, worst, bound });
         }
@@ -237,10 +235,10 @@ pub const Check = struct {
             const dr = lum[ref_off][s][b] - lum[ref_off][s - 1][b];
             cut_pop = @max(cut_pop, @abs(dc - dr) / c);
         };
-        std.debug.print("hero3d: distance check: cut: a block jumps by {d:.3} of its contrast in one frame\n", .{cut_pop});
+        std.debug.print("checks3d: distance check: cut: a block jumps by {d:.3} of its contrast in one frame\n", .{cut_pop});
         if (cut_pop < 0.5) self.fail("the cut run shows no pop ({d:.3} of the contrast): the check cannot see one", .{cut_pop});
 
-        if (!self.failed) std.debug.print("hero3d: distance check ok\n", .{});
+        if (!self.failed) std.debug.print("checks3d: distance check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 };
@@ -262,17 +260,17 @@ fn blockLuma(alloc: std.mem.Allocator, img: gfx.Rgba, grid: [2]usize) []f32 {
     return out;
 }
 
-fn placeCamera(sim: *game.Sim, z: f32) void {
-    const ent = game.byName(&sim.world, "check camera") orelse return;
-    const t = sim.world.get(e.transform.Transform3D, ent) orelse return;
+fn placeCamera(world: *ecs.World, z: f32) void {
+    const ent = common.byName(world, "check camera") orelse return;
+    const t = world.get(e.transform.Transform3D, ent) orelse return;
     t.pos = Vec3.v(0, 4, z);
 }
 
 /// Sets the cube and the pillar for a run, and the temporal pass.
-fn configure(sim: *game.Sim, run: Run) void {
-    passes.setPass("taa", run.taa);
-    const cube = sim.world.get(render3d.Mesh3D, game.byName(&sim.world, "draw prop") orelse return) orelse return;
-    const pillar = sim.world.get(render3d.Mesh3D, game.byName(&sim.world, "shadow prop") orelse return) orelse return;
+fn configure(world: *ecs.World, run: Run) void {
+    common.setPass("taa", run.taa);
+    const cube = world.get(render3d.Mesh3D, common.byName(world, "draw prop") orelse return) orelse return;
+    const pillar = world.get(render3d.Mesh3D, common.byName(world, "shadow prop") orelse return) orelse return;
     inline for (.{ cube, pillar }) |mr| {
         mr.visible = true;
         mr.visibility_range_begin = 0;
@@ -303,48 +301,4 @@ fn configure(sim: *game.Sim, run: Run) void {
             pillar.shadow_distance_margin = 0;
         },
     }
-}
-
-/// `--distance-field=<n>`: an n x n field of the heavy props of the example, 6
-//m apart, with a camera in the middle looking along
-/// the rows. The limits come from `--draw-distance`, `--draw-fade` and
-//`--shadow-distance` (0 is none), so a benchmark can run
-/// the same field with and without them.
-pub const Field = struct {
-    n: u32,
-    draw_end: f32 = 0,
-    fade: f32 = 0,
-    shadow: f32 = 0,
-};
-
-const field_meshes = [_][]const u8{ "props/boulder_moss.glb", "props/pillar_broken.glb", "props/crystal_cluster.glb", "props/root_tree.glb" };
-
-pub fn spawnField(world: *e.ecs.World, o: Field) void {
-    const tr = e.transform;
-    const spacing: f32 = 6;
-    const half = @as(f32, @floatFromInt(o.n)) * 0.5;
-    var seed: u32 = 12345;
-    for (0..o.n) |iz| for (0..o.n) |ix| {
-        seed = seed *% 1664525 +% 1013904223;
-        const pick = (seed >> 16) % field_meshes.len;
-        const yaw = @as(f32, @floatFromInt((seed >> 8) & 255)) / 255.0 *
-            6.2831853;
-        const x = (@as(f32, @floatFromInt(ix)) - half) * spacing;
-        const z = (@as(f32, @floatFromInt(iz)) - half) * spacing;
-        if (@abs(x) < 8 and @abs(z) < 8) continue;
-        _ = world.spawn(.{
-            tr.Transform3D{ .pos = Vec3.v(x, 0, z), .rot = e.math3d.Quat.axisAngle(Vec3.up, yaw) },
-            render3d.Mesh3D{
-                .mesh = field_meshes[pick],
-                .visibility_range_end = o.draw_end,
-                .visibility_range_end_margin = o.fade,
-                .visibility_range_fade_mode = if (o.fade > 0) .self else .disabled,
-                .shadow_distance = o.shadow,
-            },
-        });
-    };
-    _ = world.spawn(.{
-        tr.Transform3D{ .pos = Vec3.v(0, 7, 0), .rot = e.math3d.Quat.axisAngle(Vec3.right, -0.12) },
-        e.camera3d.Camera3D{ .fov_deg = 60, .far = 200, .priority = 10 },
-    });
 }

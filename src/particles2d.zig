@@ -34,6 +34,7 @@ const gfx = @import("gfx.zig");
 const transform = @import("transform.zig");
 const reflect = @import("scene/reflect.zig");
 const process = @import("particles/process.zig");
+const scene_components = @import("scene/components.zig");
 const cpu = @import("particles/cpu.zig");
 const simm = @import("particles/sim.zig");
 
@@ -225,12 +226,19 @@ fn destroyEmitter(e: *Emitter) void {
     alloc.destroy(e);
 }
 
-fn effectiveSeed(comp_seed: u32, entity_index: u32) u32 {
-    return process.mixSeed(comp_seed ^ global_seed, entity_index);
+fn effectiveSeed(comp_seed: u32, salt: u32) u32 {
+    return process.mixSeed(comp_seed ^ global_seed, salt);
+}
+
+/// The salt of an emitter's random stream (see `process.emitterSalt`): the id the entity has in its scene
+/// file, or its index when it has none.
+pub fn saltOf(w: *ecs.World, ent: ecs.Entity) u32 {
+    const sid = w.get(scene_components.SceneId, ent);
+    return process.emitterSalt(if (sid) |s| .{ s.id, s.scope } else null, ent.index);
 }
 
 /// The configuration the simulation takes from a component.
-pub fn configOf(p: GpuParticles2D, entity_index: u32, amount: u32) process.Config {
+pub fn configOf(p: GpuParticles2D, salt: u32, amount: u32) process.Config {
     return .{
         .amount = amount,
         .lifetime = p.lifetime,
@@ -240,7 +248,7 @@ pub fn configOf(p: GpuParticles2D, entity_index: u32, amount: u32) process.Confi
         .one_shot = p.one_shot,
         .local_coords = p.local_coords,
         .emitting = p.emitting,
-        .seed = effectiveSeed(p.seed, entity_index),
+        .seed = effectiveSeed(p.seed, salt),
         .planar = true,
         .width = simm.state_width,
     };
@@ -383,7 +391,7 @@ pub fn advance(w: *ecs.World, dt: f32) void {
             }
             const amount = std.math.clamp(p.amount, 1, cap);
             e.comp = p.*;
-            e.cfg = configOf(p.*, ent.index, amount);
+            e.cfg = configOf(p.*, saltOf(w, ent), amount);
             if (!e.created or e.amount != amount or e.local != p.local_coords or (p.emitting and !e.was_emitting)) {
                 if (e.amount != amount) e.n_pending = 0;
                 e.amount = amount;
@@ -458,9 +466,9 @@ pub fn info(entity: ecs.Entity) ?Info {
 /// The state the CPU reference makes of `p` after the preprocess steps and `steps` steps of `dt` with the emitter
 /// standing at `xf` all the time, as the render would after that many ticks of an emitter that does not move.
 /// The caller frees it.
-pub fn replay(a: std.mem.Allocator, p: GpuParticles2D, entity_index: u32, xf: process.Xf, steps: u32, dt: f32) !cpu.State {
+pub fn replay(a: std.mem.Allocator, p: GpuParticles2D, salt: u32, xf: process.Xf, steps: u32, dt: f32) !cpu.State {
     const amount = std.math.clamp(p.amount, 1, simm.max_amount);
-    const cfg = configOf(p, entity_index, amount);
+    const cfg = configOf(p, salt, amount);
     const pr = processOf(p);
     var st = try cpu.State.init(a, amount, simm.state_width);
     errdefer st.deinit(a);

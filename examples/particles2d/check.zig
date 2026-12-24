@@ -117,7 +117,7 @@ pub const Check = struct {
         s.index = ent.index;
         s.pos = pos;
         s.bounds = info.bounds;
-        s.state = p2d.replay(alloc, s.comp, ent.index, p2d.xfOf(.{ .pos = pos }), steps, scenes.tick_dt) catch null;
+        s.state = p2d.replay(alloc, s.comp, p2d.saltOf(&scenes.world, ent), p2d.xfOf(.{ .pos = pos }), steps, scenes.tick_dt) catch null;
     }
 
     fn scenesEye() Vec2 {

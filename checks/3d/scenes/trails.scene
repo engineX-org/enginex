@@ -1,0 +1,116 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 3,
+            .name = "orbit camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 2, 10 } },
+                .Camera3D = .{ .far = 160, .priority = 1 },
+                .ThirdPersonOrbit = .{ .target = 9, .pivot_offset = .{ 0, 0, 0 }, .pitch_deg = 0, .distance = 10, .collision_radius = 0.2 },
+            },
+        },
+        .{
+            .id = 6,
+            .name = "environment",
+            .components = .{
+                .Environment = .{ .zenith = "000000", .horizon = "000000", .ground = "000000", .sun_size_deg = 0, .ambient = .off, .reflections = false },
+            },
+        },
+        .{
+            .id = 9,
+            .name = "focus",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 2, 0 } },
+            },
+        },
+        .{
+            .id = 10,
+            .name = "line",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -6, 1.5, 0 } },
+                .Trail3D = .{ .emitting = false, .look = .{ .width = 0.3, .width_curve = .{ 1, 1, 1, 1 }, .color_ramp = .{ "ffffff", "ffffff", "ffffff", "ffffff" }, .energy = 1.5, .blend = .additive, .edge_softness = 0, .softness = 0 } },
+            },
+        },
+        .{
+            .id = 11,
+            .name = "taper",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -6, 0.5, 0 } },
+                .Trail3D = .{ .emitting = false, .lifetime = 1, .look = .{ .width = 0.5, .energy = 0.8, .blend = .additive, .edge_softness = 0, .softness = 0 } },
+            },
+        },
+        .{
+            .id = 12,
+            .name = "circle",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 1.2, 1.5, 0 } },
+                .Trail3D = .{ .emitting = false, .lifetime = 0.6, .look = .{ .width_curve = .{ 1, 1, 1, 1 }, .color_ramp = .{ "ffffff", "ffffff", "ffffff", "ffffff" }, .energy = 1.5, .blend = .additive, .edge_softness = 0, .softness = 0 } },
+            },
+        },
+        .{
+            .id = 13,
+            .name = "swing",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 1.5, 0 } },
+                .Trail3D = .{ .emitting = false, .lifetime = 0.4, .look = .{ .width = 0.3, .width_curve = .{ 1, 1, 1, 1 }, .color_ramp = .{ "ffffff", "ffffff", "ffffff", "ffffff" }, .energy = 1.5, .blend = .additive, .edge_softness = 0, .softness = 0 } },
+            },
+        },
+        .{
+            .id = 14,
+            .name = "flick",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -6, 1.5, 0 } },
+                .Trail3D = .{ .emitting = false, .look = .{ .width = 0.4, .energy = 2, .blend = .additive } },
+            },
+        },
+        .{
+            .id = 15,
+            .name = "ground",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 5.5, -0.5, 0 }, .scale = .{ 5, 1, 5 } },
+                .Mesh3D = .{ .mesh = "builtin:cube", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 16,
+            .name = "soft",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 3, 0.2, 0 } },
+                .Trail3D = .{ .emitting = false, .look = .{ .width = 1.6, .width_curve = .{ 1, 1, 1, 1 }, .color_ramp = .{ "ffffff", "ffffff", "ffffff", "ffffff" }, .energy = 1.5, .blend = .additive, .edge_softness = 0, .softness = 1 } },
+            },
+        },
+        .{
+            .id = 17,
+            .name = "probe",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -3, 0, 0 } },
+                .GpuParticles3D = .{ .emitting = false, .amount = 1, .lifetime = 20, .one_shot = true, .explosiveness = 1, .process = .{ .direction = .{ 0.7071, 0.7071, 0 }, .spread_deg = 0, .initial_velocity_min = 6, .initial_velocity_max = 6 }, .blend = .additive, .size = .{ 0.01, 0.01 }, .trail_enabled = true, .trail_lifetime = 0.4, .trail_points = 24, .trail = .{ .width_curve = .{ 1, 1, 1, 1 }, .color_ramp = .{ "ffffff", "ffffff", "ffffff", "ffffff" }, .energy = 1.5, .blend = .additive, .edge_softness = 0, .softness = 0 } },
+            },
+        },
+        .{
+            .id = 18,
+            .name = "cloud",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 1.5, 0 } },
+                .GpuParticles3D = .{ .emitting = false, .amount = 120, .lifetime = 1.4, .one_shot = true, .explosiveness = 1, .seed = 4, .process = .{ .spread_deg = 180, .initial_velocity_min = 1.5, .initial_velocity_max = 3.5, .gravity = .{ 0, -2, 0 }, .color_ramp = .{ "ffcc66", "ff9933", .{ 1, 0.4, 0.1, 0.8 }, .{ 1, 0.2, 0.05, 0 } } }, .blend = .additive, .size = .{ 0.06, 0.06 }, .energy = 2, .trail_enabled = true, .trail_lifetime = 0.35, .trail_points = 12, .trail = .{ .width = 0.08, .energy = 2, .blend = .additive } },
+            },
+        },
+        .{
+            .id = 19,
+            .name = "ghost",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -3, 1.5, 0 } },
+                .Trail3D = .{ .emitting = false, .lifetime = 0.1, .look = .{ .width = 0.3, .width_curve = .{ 1, 1, 1, 1 }, .color_ramp = .{ "ffffff", "ffffff", "ffffff", "ffffff" }, .energy = 2, .blend = .additive, .softness = 0 } },
+            },
+        },
+        .{
+            .id = 20,
+            .name = "noise",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 1.5, -0.3 } },
+                .GpuParticles3D = .{ .emitting = false, .amount = 3000, .lifetime = 1000, .one_shot = true, .explosiveness = 1, .seed = 9, .process = .{ .emission_shape = .box, .emission_extents = .{ 3.5, 0.7, 0 }, .gravity = .{ 0, 0, 0 } }, .blend = .additive, .size = .{ 0.05, 0.05 }, .energy = 1.5 },
+            },
+        },
+    },
+}

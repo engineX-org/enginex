@@ -1,5 +1,5 @@
-//! Rendered check of mesh levels of detail (`--lod-check`, needs a window and a GPU), on the graph of `hero3d_aa.zon`.
-//! `checks/lod.scene` has one detailed prop on a wide ground. The camera backs away from it along a fixed path, one
+//! Rendered check of mesh levels of detail (`checks3d --check=lod`, needs a window and a GPU), on the graph of `aa.zon`.
+//! `scenes/lod.scene` has one detailed prop on a wide ground. The camera backs away from it along a fixed path, one
 //! frame at a time, so the prop crosses the thresholds between its levels, and every frame is saved.
 //!
 //! Each run is a series of frames along the same path:
@@ -13,18 +13,16 @@
 //! Frames are compared in blocks of 16 x 16 pixels. Against ref, a block of the on run may differ a little (the
 //! levels' error is a pixel at most), and from one frame to the next it may change no more than ref does by the
 //! camera's motion, within a bound: a level switch is not a visible pop. The same check with a far too coarse level, or
-//! without hysteresis (`--lod-mutation=coarse|hysteresis`), must fail.
+//! without hysteresis (`--run=coarse|hysteresis`), must fail.
 const std = @import("std");
 const e = @import("enginex");
-const game = @import("game.zig");
-const passes = @import("passes.zig");
+const common = @import("../common.zig");
 
+const ecs = e.ecs;
 const gfx = e.gfx;
 const render3d = e.render3d;
 const lod = render3d.lod;
 const Vec3 = e.math3d.Vec3;
-
-pub const scene_text: [:0]const u8 = @embedFile("checks/lod.scene");
 
 const Kind = enum { ref, hidden, on, wobble, hook };
 const Run = struct { kind: Kind, taa: bool };
@@ -80,6 +78,10 @@ const Sample = struct {
     shadow_triangles: u64 = 0,
 };
 
+pub fn prepare(_: []const u8) void {
+    lod.settings.enabled = true;
+}
+
 pub const Check = struct {
     t0: u32 = 0,
     failed: bool = false,
@@ -89,17 +91,22 @@ pub const Check = struct {
     /// The camera's z where the on run first left level 0, for the wobble run.
     cross_z: f32 = 30,
 
-    pub fn step(self: *Check, sim: *game.Sim, frames: u32, tick_count: u32) ?u8 {
+    pub fn start(self: *Check, run: []const u8, _: ?[]const u8) void {
+        _ = self;
+        mutation = std.meta.stringToEnum(Mutation, run) orelse .none;
+    }
+
+    pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
         if (tick_count < 30 or frames < 4) return null;
         if (self.t0 == 0) {
             self.t0 = frames;
             self.base = lod.settings;
-            self.configure(sim, runs[0]);
+            self.configure(world, runs[0]);
         }
         const k = frames - self.t0;
         if (self.pending) |p| {
             const st = render3d.render.stats;
-            const mr = prop(sim);
+            const mr = prop(world);
             self.samples[p.run][p.shot] = .{
                 .cam = render3d.render.frame.view.pos,
                 .level = if (mr) |m| m.rt.lod else 0,
@@ -113,8 +120,8 @@ pub const Check = struct {
             const next = k + 1;
             const run = next / per_run;
             const j = next % per_run;
-            if (j == 0) self.configure(sim, runs[run]);
-            placeCamera(sim, self.cameraZ(runs[run], if (j < settle) 0 else j - settle));
+            if (j == 0) self.configure(world, runs[run]);
+            placeCamera(world, self.cameraZ(runs[run], if (j < settle) 0 else j - settle));
             if (j >= settle) {
                 if (runs[run].kind == .ref or runs[run].kind == .hidden or runs[run].kind == .on) {
                     var buf: [64]u8 = undefined;
@@ -137,13 +144,13 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
+        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
-    fn configure(self: *Check, sim: *game.Sim, run: Run) void {
-        passes.setPass("taa", run.taa);
-        const mr = prop(sim) orelse return;
+    fn configure(self: *Check, world: *ecs.World, run: Run) void {
+        common.setPass("taa", run.taa);
+        const mr = prop(world) orelse return;
         lod.settings = self.base;
         lod.settings.enabled = run.kind == .on or run.kind == .wobble or run.kind == .hook;
         lod.settings.threshold_px = check_threshold_px;
@@ -203,7 +210,7 @@ pub const Check = struct {
             }
         };
 
-        if (prop_errors) |er| std.debug.print("hero3d: lod check: the prop's levels have errors {any} m and the draw ranges follow from them\n", .{er});
+        if (prop_errors) |er| std.debug.print("checks3d: lod check: the prop's levels have errors {any} m and the draw ranges follow from them\n", .{er});
         // The levels the engine chose along the path.
         for ([_]usize{ on_off, on_on }) |r| {
             const smp = &self.samples[r];
@@ -221,7 +228,7 @@ pub const Check = struct {
                 _ = s;
             }
             const rf = if (r == on_off) &self.samples[ref_off] else &self.samples[ref_on];
-            std.debug.print("hero3d: lod check run {d}: {d} levels used, level {d} to {d}, triangles {d} to {d} (ref {d}), shadow triangles {d} to {d} (ref {d})\n", .{ r, distinct, smp[0].level, smp[shots - 1].level, smp[0].triangles, smp[shots - 1].triangles, rf[shots - 1].triangles, smp[0].shadow_triangles, smp[shots - 1].shadow_triangles, rf[shots - 1].shadow_triangles });
+            std.debug.print("checks3d: lod check run {d}: {d} levels used, level {d} to {d}, triangles {d} to {d} (ref {d}), shadow triangles {d} to {d} (ref {d})\n", .{ r, distinct, smp[0].level, smp[shots - 1].level, smp[0].triangles, smp[shots - 1].triangles, rf[shots - 1].triangles, smp[0].shadow_triangles, smp[shots - 1].shadow_triangles, rf[shots - 1].shadow_triangles });
             if (smp[0].level != 0 or smp[0].triangles != rf[0].triangles) self.fail("run {d}: the prop is not at level 0 up close ({d} triangles, ref {d})", .{ r, smp[0].triangles, rf[0].triangles });
             if (distinct < 3) self.fail("run {d}: only {d} levels are used along the path", .{ r, distinct });
             if (!monotone) self.fail("run {d}: the level goes back to a finer one as the camera backs away", .{r});
@@ -277,9 +284,9 @@ pub const Check = struct {
                 }
                 counted += 1;
             };
-            std.debug.print("hero3d: lod check {s}: a block differs from ref by at most {d:.3} of its contrast (limit {d:.2}), and departs from ref's own change by at most {d:.3} in one frame (limit {d:.2}); {d} block steps counted\n", .{ if (g == 0) "without temporal antialiasing" else "with temporal antialiasing", worst_static, static_bound, worst_step, step_bound[g], counted });
-            std.debug.print("hero3d: lod check: the largest step is at shot {d}, block {d},{d}: level {d} to {d}\n", .{ at[0], at[1] % grid[0], at[1] / grid[0], self.samples[ons[g]][at[0] -| 1].level, self.samples[ons[g]][at[0]].level });
-            std.debug.print("hero3d: lod check: across the {d} block steps where the camera or shadow level changes, a block departs by at most {d:.3} (limit {d:.2})\n", .{ switch_steps, worst_switch, switch_bound[g] });
+            std.debug.print("checks3d: lod check {s}: a block differs from ref by at most {d:.3} of its contrast (limit {d:.2}), and departs from ref's own change by at most {d:.3} in one frame (limit {d:.2}); {d} block steps counted\n", .{ if (g == 0) "without temporal antialiasing" else "with temporal antialiasing", worst_static, static_bound, worst_step, step_bound[g], counted });
+            std.debug.print("checks3d: lod check: the largest step is at shot {d}, block {d},{d}: level {d} to {d}\n", .{ at[0], at[1] % grid[0], at[1] / grid[0], self.samples[ons[g]][at[0] -| 1].level, self.samples[ons[g]][at[0]].level });
+            std.debug.print("checks3d: lod check: across the {d} block steps where the camera or shadow level changes, a block departs by at most {d:.3} (limit {d:.2})\n", .{ switch_steps, worst_switch, switch_bound[g] });
             if (switch_steps < 20) self.fail("only {d} block steps cross a level change", .{switch_steps});
             if (worst_switch > switch_bound[g]) self.fail("a level change pops: a block departs by {d:.3} of its contrast in the frame it happens (limit {d:.2})", .{ worst_switch, switch_bound[g] });
             if (counted < 200) self.fail("only {d} block steps have a contrast to measure against", .{counted});
@@ -292,23 +299,23 @@ pub const Check = struct {
         for (1..shots) |s| {
             if (self.samples[wobble_run][s].level != self.samples[wobble_run][s - 1].level) switches += 1;
         }
-        std.debug.print("hero3d: lod check wobble: the level changes {d} times while the camera sways over a threshold (limit {d})\n", .{ switches, max_wobble_switches });
+        std.debug.print("checks3d: lod check wobble: the level changes {d} times while the camera sways over a threshold (limit {d})\n", .{ switches, max_wobble_switches });
         if (switches > max_wobble_switches) self.fail("the level flips {d} times while the camera sways over a threshold", .{switches});
 
         // The hook: no level finer than `finest_lod`.
         const hk = self.samples[hook_run][shots - 1];
         const rf0 = self.samples[ref_off][0];
-        std.debug.print("hero3d: lod check hook: with finest_lod raised the prop up close draws level {d}, {d} triangles (ref {d})\n", .{ hk.level, hk.triangles, rf0.triangles });
+        std.debug.print("checks3d: lod check hook: with finest_lod raised the prop up close draws level {d}, {d} triangles (ref {d})\n", .{ hk.level, hk.triangles, rf0.triangles });
         if (hk.level == 0 or hk.triangles >= rf0.triangles) self.fail("finest_lod does not hold the prop to a coarser level up close", .{});
 
-        if (!self.failed) std.debug.print("hero3d: lod check ok\n", .{});
+        if (!self.failed) std.debug.print("checks3d: lod check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 };
 
-fn prop(sim: *game.Sim) ?*render3d.Mesh3D {
-    const ent = game.byName(&sim.world, "lod prop") orelse return null;
-    return sim.world.get(render3d.Mesh3D, ent);
+fn prop(world: *ecs.World) ?*render3d.Mesh3D {
+    const ent = common.byName(world, "lod prop") orelse return null;
+    return world.get(render3d.Mesh3D, ent);
 }
 
 fn shotName(buf: *[64]u8, run: usize, shot: usize) [:0]const u8 {
@@ -328,8 +335,8 @@ fn blockLuma(alloc: std.mem.Allocator, img: gfx.Rgba, grid: [2]usize) []f32 {
     return out;
 }
 
-fn placeCamera(sim: *game.Sim, z: f32) void {
-    const ent = game.byName(&sim.world, "check camera") orelse return;
-    const t = sim.world.get(e.transform.Transform3D, ent) orelse return;
+fn placeCamera(world: *ecs.World, z: f32) void {
+    const ent = common.byName(world, "check camera") orelse return;
+    const t = world.get(e.transform.Transform3D, ent) orelse return;
     t.pos = Vec3.v(0, 1.8, z);
 }

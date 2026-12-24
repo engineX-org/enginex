@@ -4,7 +4,7 @@
 //!   zig build checks3d -- --check=<name> [--run=<name>] [--lockstep] [--offscreen]
 //!
 //! A check module has a `Check` struct. Optional on it: `start(self, run, shots)` after it is zeroed,
-//! `tick(self, world, frames, dt)` before the world updates, `step(self, world, frames, ticks) ?u8` after each
+//! `ready(self, world)` once the scene is loaded, a module-level `prepare(run)` before it loads, `tick(self, world, frames, dt)` before the world updates, `step(self, world, frames, ticks) ?u8` after each
 //! rendered frame (an exit code ends the run), and `hook(self)` for the editor script of an editor entry.
 const std = @import("std");
 const e = @import("enginex");
@@ -54,13 +54,14 @@ fn hasRun(c: manifest.Check, run: []const u8) bool {
     return false;
 }
 
-fn begin(name: []const u8, run: []const u8, shots: ?[]const u8) ?Stepper {
+fn begin(name: []const u8, run: []const u8, shots: ?[]const u8, loaded: ?*ecs.World) ?Stepper {
     inline for (0..checks.len) |i| {
         if (std.mem.eql(u8, checks[i].name, name)) {
             const M = Module(i);
             const c: *M.Check = @ptrCast(@alignCast(&storage));
             c.* = .{};
             if (@hasDecl(M.Check, "start")) c.start(run, shots);
+            if (@hasDecl(M.Check, "ready")) if (loaded) |w| c.ready(w);
             const wrap = struct {
                 fn step(p: *anyopaque, world: *ecs.World, frames: u32, ticks: u32) ?u8 {
                     const self: *M.Check = @ptrCast(@alignCast(p));
@@ -81,12 +82,20 @@ fn begin(name: []const u8, run: []const u8, shots: ?[]const u8) ?Stepper {
     return null;
 }
 
+fn prepare(name: []const u8, run: []const u8) void {
+    inline for (0..checks.len) |i| {
+        if (std.mem.eql(u8, checks[i].name, name)) {
+            if (@hasDecl(Module(i), "prepare")) Module(i).prepare(run);
+        }
+    }
+}
+
 fn editorScript(name: []const u8, run: []const u8, shots: ?[]const u8) ?e.editor.ScriptHook {
     inline for (0..checks.len) |i| {
         if (std.mem.eql(u8, checks[i].name, name)) {
             const M = Module(i);
             if (!@hasDecl(M.Check, "hook")) return null;
-            _ = begin(name, run, shots);
+            _ = begin(name, run, shots, null);
             const c: *M.Check = @ptrCast(@alignCast(&storage));
             return c.hook();
         }
@@ -110,7 +119,8 @@ pub const Game = struct {
     ticks: u32,
     frames: u32,
 
-    pub fn install(ctx: *e.app.Ctx) !void {
+    pub fn install(ctx: *e.app.Ctx, f: Flags) !void {
+        if (f.check) |name| prepare(name, runOf(f));
         const w = ctx.world;
         e.transform.install3D(w);
         e.camera3d.install(w);
@@ -118,7 +128,7 @@ pub const Game = struct {
     }
 
     pub fn init(g: *Game, ctx: *e.app.Ctx, f: Flags) !void {
-        g.* = .{ .stepper = if (f.check) |name| begin(name, runOf(f), ctx.flags.shots) else null, .ticks = 0, .frames = 0 };
+        g.* = .{ .stepper = if (f.check) |name| begin(name, runOf(f), ctx.flags.shots, ctx.world) else null, .ticks = 0, .frames = 0 };
     }
 
     pub fn deinit(g: *Game) void {

@@ -1,0 +1,124 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 3,
+            .name = "orbit camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 2, 10 } },
+                .Camera3D = .{ .far = 160, .priority = 1 },
+                .ThirdPersonOrbit = .{ .target = 9, .pivot_offset = .{ 0, 0, 0 }, .pitch_deg = 0, .distance = 10, .collision_radius = 0.2 },
+            },
+        },
+        .{
+            .id = 6,
+            .name = "environment",
+            .components = .{
+                .Environment = .{ .zenith = "000000", .horizon = "000000", .ground = "000000", .sun_size_deg = 0, .ambient = .off, .reflections = false },
+            },
+        },
+        .{
+            .id = 9,
+            .name = "focus",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 2, 0 } },
+            },
+        },
+        .{
+            .id = 10,
+            .name = "probe",
+            .components = .{
+                .Transform3D = .{},
+                .GpuParticles3D = .{ .emitting = false, .amount = 1, .lifetime = 20, .one_shot = true, .explosiveness = 1, .process = .{ .direction = .{ 0, 1, 0 }, .spread_deg = 0, .initial_velocity_min = 6, .initial_velocity_max = 6 }, .blend = .additive, .size = .{ 0.3, 0.3 }, .energy = 3 },
+            },
+        },
+        .{
+            .id = 11,
+            .name = "cloud",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 1, 0 } },
+                .GpuParticles3D = .{ .emitting = false, .amount = 400, .lifetime = 3, .one_shot = true, .explosiveness = 1, .seed = 5, .process = .{ .direction = .{ 0, 1, 0 }, .spread_deg = 180, .initial_velocity_min = 1, .initial_velocity_max = 4 }, .blend = .additive, .size = .{ 0.12, 0.12 }, .energy = 2 },
+            },
+        },
+        .{
+            .id = 12,
+            .name = "dropper",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -1.6, 3, 0 } },
+                .GpuParticles3D = .{ .emitting = false, .amount = 40, .lifetime = 5, .one_shot = true, .explosiveness = 1, .process = .{ .emission_shape = .box, .emission_extents = .{ 0.9, 0, 0.3 }, .direction = .{ 0, -1, 0 }, .spread_deg = 0, .collision_mode = .rigid, .collision_friction = 1, .collision_radius = 0.05 }, .blend = .additive, .size = .{ 0.12, 0.12 }, .energy = 2 },
+            },
+        },
+        .{
+            .id = 13,
+            .name = "hider",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 1.6, 3, 0 } },
+                .GpuParticles3D = .{ .emitting = false, .amount = 40, .lifetime = 5, .one_shot = true, .explosiveness = 1, .process = .{ .emission_shape = .box, .emission_extents = .{ 0.9, 0, 0.3 }, .direction = .{ 0, -1, 0 }, .spread_deg = 0, .collision_mode = .hide_on_contact, .collision_radius = 0.05 }, .blend = .additive, .size = .{ 0.12, 0.12 }, .energy = 2 },
+            },
+        },
+        .{
+            .id = 14,
+            .name = "floor",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 0.5, 0 } },
+                .ParticleCollider = .{ .enabled = false },
+            },
+        },
+        .{
+            .id = 15,
+            .name = "fountain",
+            .components = .{
+                .Transform3D = .{},
+                .GpuParticles3D = .{ .emitting = false, .amount = 700, .lifetime = 2, .process = .{ .direction = .{ 0, 1, 0 }, .spread_deg = 10, .initial_velocity_min = 4, .initial_velocity_max = 6, .color_ramp = .{ "ffffff00", "ffffff", "ffffff", "ffffff00" } }, .blend = .additive, .size = .{ 0.1, 0.1 }, .edge_softness = 0.7, .energy = 0.4 },
+            },
+        },
+        .{
+            .id = 16,
+            .name = "world dot",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -2, 1.5, 0 } },
+                .GpuParticles3D = .{ .emitting = false, .amount = 1, .lifetime = 100, .one_shot = true, .explosiveness = 1, .process = .{ .gravity = .{ 0, 0, 0 } }, .blend = .additive, .size = .{ 0.3, 0.3 }, .energy = 3 },
+            },
+        },
+        .{
+            .id = 17,
+            .name = "local dot",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 2, 1.5, 0 } },
+                .GpuParticles3D = .{ .emitting = false, .amount = 1, .lifetime = 100, .one_shot = true, .explosiveness = 1, .local_coords = true, .process = .{ .gravity = .{ 0, 0, 0 } }, .blend = .additive, .size = .{ 0.3, 0.3 }, .energy = 3 },
+            },
+        },
+        .{
+            .id = 18,
+            .name = "ground",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 5.5, -0.5, 0 }, .scale = .{ 5, 1, 5 } },
+                .Mesh3D = .{ .mesh = "builtin:cube", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 19,
+            .name = "soft",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 5.5, 0, 0 } },
+                .GpuParticles3D = .{ .emitting = false, .amount = 1, .lifetime = 100, .one_shot = true, .explosiveness = 1, .process = .{ .gravity = .{ 0, 0, 0 } }, .blend = .additive, .size = .{ 3, 3 }, .edge_softness = 0.3, .softness = 2, .energy = 1.5 },
+            },
+        },
+        .{
+            .id = 20,
+            .name = "mover",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -3, 1.5, 0 } },
+                .GpuParticles3D = .{ .emitting = false, .amount = 1, .lifetime = 100, .one_shot = true, .explosiveness = 1, .process = .{ .spread_deg = 0, .initial_velocity_min = 5, .initial_velocity_max = 5, .gravity = .{ 0, 0, 0 } }, .blend = .additive, .size = .{ 0.4, 0.4 }, .energy = 3 },
+            },
+        },
+        .{
+            .id = 21,
+            .name = "noise",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 1.5, -0.3 } },
+                .GpuParticles3D = .{ .emitting = false, .amount = 3000, .lifetime = 1000, .one_shot = true, .explosiveness = 1, .seed = 9, .process = .{ .emission_shape = .box, .emission_extents = .{ 3.5, 0.7, 0 }, .gravity = .{ 0, 0, 0 } }, .blend = .additive, .size = .{ 0.05, 0.05 }, .energy = 1.5 },
+            },
+        },
+    },
+}

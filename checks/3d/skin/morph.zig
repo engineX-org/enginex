@@ -1,16 +1,14 @@
-//! Rendered check of morph targets (`--morph-check`, needs a window and a GPU). `--morph-mutation=ignore|double|order|noprev|nonormals` each must make it fail.
+//! Rendered check of morph targets (`checks3d --check=morph`, needs a window and a GPU). `--run=ignore|double|order|noprev|nonormals` each must make it fail.
 const std = @import("std");
 const e = @import("enginex");
-const game = @import("game.zig");
-const passes = @import("passes.zig");
+const common = @import("../common.zig");
 
+const ecs = e.ecs;
 const gfx = e.gfx;
 const render3d = e.render3d;
 const Vec3 = e.math3d.Vec3;
 const Mat4 = e.math3d.Mat4;
 const Rows = render3d.anim.Rows;
-
-pub const scene_text: [:0]const u8 = @embedFile("checks/morph.scene");
 
 pub const Mutation = enum { none, ignore, double, order, noprev, nonormals };
 pub var mutation: Mutation = .none;
@@ -112,31 +110,36 @@ pub const Check = struct {
     clip_hi: f32 = 0,
     vp: Mat4 = Mat4.identity,
 
-    pub fn step(self: *Check, sim: *game.Sim, frames: u32, tick_count: u32) ?u8 {
+    pub fn start(self: *Check, run: []const u8, _: ?[]const u8) void {
+        _ = self;
+        mutation = std.meta.stringToEnum(Mutation, run) orelse .none;
+    }
+
+    pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
         if (tick_count < 10 or frames < 4) return null;
         if (self.t0 == 0) {
             self.t0 = frames;
             for (model_files, 0..) |f, i| self.refs[i] = RefGlb.read(e.fileio.alloc, f) catch |err| {
-                std.debug.print("hero3d: FAIL cannot read {s} again for the reference: {s}\n", .{ f, @errorName(err) });
+                std.debug.print("checks3d: FAIL cannot read {s} again for the reference: {s}\n", .{ f, @errorName(err) });
                 return 1;
             };
         }
-        placeCamera(sim);
+        placeCamera(world);
         render3d.render.morph_prev_enabled = mutation != .noprev;
         render3d.render.morph_normals_enabled = mutation != .nonormals;
         const k = frames - self.t0;
         switch (self.phase) {
             .bg => {
-                if (k == 0) showOnly(sim, null);
+                if (k == 0) showOnly(world, null);
                 if (k == 3) gfx.requestScreenshot(path_bg);
                 if (k == 6) self.phase = .cases;
             },
-            .cases => self.stepCases(sim),
-            .curl_wait => self.stepCurl(sim),
-            .hand => self.stepHand(sim),
-            .clip => self.stepClip(sim),
-            .extra => self.stepExtra(sim),
-            .lod => self.stepLod(sim),
+            .cases => self.stepCases(world),
+            .curl_wait => self.stepCurl(world),
+            .hand => self.stepHand(world),
+            .clip => self.stepClip(world),
+            .extra => self.stepExtra(world),
+            .lod => self.stepLod(world),
             .done => {
                 self.phase_step += 1;
                 if (self.phase_step == 5) return self.evaluate();
@@ -145,30 +148,30 @@ pub const Check = struct {
         return null;
     }
 
-    fn lodEnts(sim: *game.Sim, which: usize) LodEnt {
-        const ent = game.byName(&sim.world, ([_][]const u8{ "ribbon", "ribbon2", "cube" })[which]).?;
-        return .{ .an = sim.world.get(render3d.Animator3D, ent).?, .mw = sim.world.get(render3d.MorphWeights, ent).?, .mr = sim.world.get(render3d.Mesh3D, ent).? };
+    fn lodEnts(world: *ecs.World, which: usize) LodEnt {
+        const ent = common.byName(world, ([_][]const u8{ "ribbon", "ribbon2", "cube" })[which]).?;
+        return .{ .an = world.get(render3d.Animator3D, ent).?, .mw = world.get(render3d.MorphWeights, ent).?, .mr = world.get(render3d.Mesh3D, ent).? };
     }
 
-    fn stepLod(self: *Check, sim: *game.Sim) void {
-        const rib = lodEnts(sim, 0);
-        const rib2 = lodEnts(sim, 1);
-        const cube = lodEnts(sim, 2);
+    fn stepLod(self: *Check, world: *ecs.World) void {
+        const rib = lodEnts(world, 0);
+        const rib2 = lodEnts(world, 1);
+        const cube = lodEnts(world, 2);
         const s = self.lod_scn;
         const k = self.lod_tick;
-        if (s == 0 and k == 0 and self.lod_run == 0) std.debug.print("hero3d: morph check anim_lod: defaults, then off\n", .{});
+        if (s == 0 and k == 0 and self.lod_run == 0) std.debug.print("checks3d: morph check anim_lod: defaults, then off\n", .{});
         if (k == 0) {
-            render3d.anim_lod.of(&sim.world).* = if (self.lod_run == 0) .{} else render3d.anim_lod.off;
-            showOnly(sim, null);
+            render3d.anim_lod.of(world).* = if (self.lod_run == 0) .{} else render3d.anim_lod.off;
+            showOnly(world, null);
             rib2.mr.visible = false;
             for ([_]LodEnt{ rib, rib2, cube }) |en| {
                 en.an.* = .{};
                 en.mw.* = .{};
             }
-            moveEntity(sim, "ribbon", Vec3.v(0, 0, 0));
+            moveEntity(world, "ribbon", Vec3.v(0, 0, 0));
             switch (s) {
                 0 => {
-                    moveEntity(sim, "ribbon", Vec3.v(0, 0, -40));
+                    moveEntity(world, "ribbon", Vec3.v(0, 0, -40));
                     rib.mr.visible = true;
                     rib.an.playLoop("Curl", 0);
                 },
@@ -226,7 +229,7 @@ pub const Check = struct {
         self.lod_scn = 0;
         self.lod_run += 1;
         if (self.lod_run < 2) return;
-        self.finishLod(sim);
+        self.finishLod(world);
     }
 
     fn refError(self: *Check, model: usize, time: f32, got: []const f32) void {
@@ -237,11 +240,11 @@ pub const Check = struct {
         };
     }
 
-    fn finishLod(self: *Check, sim: *game.Sim) void {
-        render3d.anim_lod.of(&sim.world).* = .{};
-        showOnly(sim, null);
-        moveEntity(sim, "ribbon", Vec3.v(0, 0, 0));
-        sim.world.get(render3d.Mesh3D, game.byName(&sim.world, "ribbon2").?).?.visible = false;
+    fn finishLod(self: *Check, world: *ecs.World) void {
+        render3d.anim_lod.of(world).* = .{};
+        showOnly(world, null);
+        moveEntity(world, "ribbon", Vec3.v(0, 0, 0));
+        world.get(render3d.Mesh3D, common.byName(world, "ribbon2").?).?.visible = false;
         for (0..lod_scenarios) |s| {
             var differ: usize = 0;
             var spread: f32 = 0;
@@ -251,13 +254,13 @@ pub const Check = struct {
                 if (!std.mem.eql(u8, std.mem.sliceAsBytes(a), std.mem.sliceAsBytes(b))) differ += 1;
                 spread = @max(spread, @abs(a[0] - a[nt]));
             }
-            std.debug.print("hero3d: morph check anim_lod {s}: {d} of {d} ticks differ between the defaults and off\n", .{ lod_names[s], differ, lod_ticks });
+            std.debug.print("checks3d: morph check anim_lod {s}: {d} of {d} ticks differ between the defaults and off\n", .{ lod_names[s], differ, lod_ticks });
             if (differ > 0) self.fail("anim_lod {s}: the weights of {d} ticks differ between the defaults and anim_lod.off", .{ lod_names[s], differ });
             if (s == 2 and spread < 0.05) self.fail("anim_lod {s}: the two entities end up with the same weights (spread {d:.3})", .{ lod_names[s], spread });
         }
         var moved: f32 = 0;
         for (0..lod_ticks) |k| moved = @max(moved, @abs(self.lod_rec[0][0][k][0] - self.lod_rec[0][0][0][0]));
-        std.debug.print("hero3d: morph check anim_lod: weights at most {d:.6} from the file's keys, the far ribbon ran at rate {d}, {d} shared poses, {d} hidden entity-ticks, the far ribbon's weight moved by {d:.2}\n", .{ self.lod_abs_err, self.lod_min_rate, self.lod_shared, self.lod_hidden, moved });
+        std.debug.print("checks3d: morph check anim_lod: weights at most {d:.6} from the file's keys, the far ribbon ran at rate {d}, {d} shared poses, {d} hidden entity-ticks, the far ribbon's weight moved by {d:.2}\n", .{ self.lod_abs_err, self.lod_min_rate, self.lod_shared, self.lod_hidden, moved });
         if (self.lod_abs_err > 1e-4) self.fail("anim_lod: the weights are {d:.6} from the file's keys", .{self.lod_abs_err});
         if (self.lod_min_rate < 2) self.fail("anim_lod: the far ribbon never ran at a lower rate, the scenario does not exercise rate LOD", .{});
         if (self.lod_shared == 0) self.fail("anim_lod: the two ribbons never shared a pose", .{});
@@ -268,25 +271,25 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
+        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
-    fn stepCases(self: *Check, sim: *game.Sim) void {
+    fn stepCases(self: *Check, world: *ecs.World) void {
         const c = cases[self.case];
         if (self.case_step == 0) {
-            showOnly(sim, c.model);
-            moveEntity(sim, "grid", Vec3.v(c.dx, 0, 0));
-            if (c.model != .grid_default) setWeights(sim, c.model, c.w);
+            showOnly(world, c.model);
+            moveEntity(world, "grid", Vec3.v(c.dx, 0, 0));
+            if (c.model != .grid_default) setWeights(world, c.model, c.w);
             if (c.curl) {
-                sim.world.get(render3d.Animator3D, game.byName(&sim.world, "ribbon").?).?.playOnce("Curl", 0);
+                world.get(render3d.Animator3D, common.byName(world, "ribbon").?).?.playOnce("Curl", 0);
                 self.phase = .curl_wait;
                 self.phase_step = 0;
                 return;
             }
         }
         if (self.case_step == per_case - 2) {
-            self.record(sim, self.case, c.model, c.w, c.curl, Vec3.v(c.dx, 0, 0));
+            self.record(world, self.case, c.model, c.w, c.curl, Vec3.v(c.dx, 0, 0));
             gfx.requestScreenshot(casePath(self.case));
         }
         self.advanceCase();
@@ -303,8 +306,8 @@ pub const Check = struct {
         }
     }
 
-    fn stepCurl(self: *Check, sim: *game.Sim) void {
-        const an = sim.world.get(render3d.Animator3D, game.byName(&sim.world, "ribbon").?).?;
+    fn stepCurl(self: *Check, world: *ecs.World) void {
+        const an = world.get(render3d.Animator3D, common.byName(world, "ribbon").?).?;
         self.phase_step += 1;
         if (self.phase_step > 4 and an.finished()) {
             self.phase = .cases;
@@ -323,14 +326,14 @@ pub const Check = struct {
         return .{ 0.5 + 0.5 * @sin(t * 3 * std.math.pi), 0.5 + 0.5 * @sin(t * 3 * std.math.pi + 2.1), 0 };
     }
 
-    fn stepHand(self: *Check, sim: *game.Sim) void {
+    fn stepHand(self: *Check, world: *ecs.World) void {
         const s = self.phase_step;
         if (s >= 1) {
-            self.record(sim, cases.len + s - 1, .cube, handWeights(s - 1), false, Vec3.v(0, 0, 0));
+            self.record(world, cases.len + s - 1, .cube, handWeights(s - 1), false, Vec3.v(0, 0, 0));
             gfx.requestScreenshot(seriesPath("hand", s - 1));
         }
-        if (s == 0) showOnly(sim, .cube);
-        if (s < series_len) setWeights(sim, .cube, handWeights(s));
+        if (s == 0) showOnly(world, .cube);
+        if (s < series_len) setWeights(world, .cube, handWeights(s));
         self.phase_step += 1;
         if (self.phase_step == series_len + 1) {
             self.phase = .clip;
@@ -338,13 +341,13 @@ pub const Check = struct {
         }
     }
 
-    fn stepClip(self: *Check, sim: *game.Sim) void {
-        const ent = game.byName(&sim.world, "cube").?;
-        const an = sim.world.get(render3d.Animator3D, ent).?;
-        const mw = sim.world.get(render3d.MorphWeights, ent).?;
+    fn stepClip(self: *Check, world: *ecs.World) void {
+        const ent = common.byName(world, "cube").?;
+        const an = world.get(render3d.Animator3D, ent).?;
+        const mw = world.get(render3d.MorphWeights, ent).?;
         const s = self.phase_step;
         if (s == 0) {
-            showOnly(sim, .cube);
+            showOnly(world, .cube);
             an.speed = 4;
             an.playLoop("Square", 0);
         } else {
@@ -355,7 +358,7 @@ pub const Check = struct {
                 self.clip_lo = @min(self.clip_lo, mw.weights[i]);
                 self.clip_hi = @max(self.clip_hi, mw.weights[i]);
             }
-            self.record(sim, cases.len + series_len + s - 1, .cube, .{ mw.weights[0], mw.weights[1], 0 }, false, Vec3.v(0, 0, 0));
+            self.record(world, cases.len + series_len + s - 1, .cube, .{ mw.weights[0], mw.weights[1], 0 }, false, Vec3.v(0, 0, 0));
             gfx.requestScreenshot(seriesPath("clip", s - 1));
         }
         self.phase_step += 1;
@@ -365,18 +368,18 @@ pub const Check = struct {
         }
     }
 
-    fn record(self: *Check, sim: *game.Sim, slot: usize, model: Model, w_in: [nt]f32, curled: bool, off: Vec3) void {
-        self.recordInto(sim, &self.shots[slot], model, w_in, curled, off);
+    fn record(self: *Check, world: *ecs.World, slot: usize, model: Model, w_in: [nt]f32, curled: bool, off: Vec3) void {
+        self.recordInto(world, &self.shots[slot], model, w_in, curled, off);
     }
 
-    fn recordInto(self: *Check, sim: *game.Sim, s: *Shot, model: Model, w_in: [nt]f32, curled: bool, off: Vec3) void {
+    fn recordInto(self: *Check, world: *ecs.World, s: *Shot, model: Model, w_in: [nt]f32, curled: bool, off: Vec3) void {
         const ref = &self.refs[@backingInt(model)];
         var w = w_in;
         if (model == .grid_default) w = ref.defaults;
         if (curled) {
-            const ent = game.byName(&sim.world, "ribbon").?;
-            w[0] = sim.world.get(render3d.MorphWeights, ent).?.weights[0];
-            self.ribbonPalette(sim);
+            const ent = common.byName(world, "ribbon").?;
+            w[0] = world.get(render3d.MorphWeights, ent).?.weights[0];
+            self.ribbonPalette(world);
         }
         const vp = render3d.render.frame.vp;
         self.vp = vp;
@@ -400,9 +403,9 @@ pub const Check = struct {
         }
     }
 
-    fn stepExtra(self: *Check, sim: *game.Sim) void {
+    fn stepExtra(self: *Check, world: *ecs.World) void {
         if (self.extra == 0 and self.extra_step == 0) {
-            const an = sim.world.get(render3d.Animator3D, game.byName(&sim.world, "cube").?).?;
+            const an = world.get(render3d.Animator3D, common.byName(world, "cube").?).?;
             an.cur = .{};
             an.prev = .{};
             an.fade_dur = 0;
@@ -413,44 +416,44 @@ pub const Check = struct {
         switch (x.kind) {
             .pair => {
                 if (s == 0) {
-                    showOnly(sim, null);
-                    for ([_][]const u8{ "grid", "grid2" }) |n| sim.world.get(render3d.Mesh3D, game.byName(&sim.world, n).?).?.visible = true;
-                    moveEntity(sim, "grid", Vec3.v(-2.5, 0, 0));
-                    moveEntity(sim, "grid2", Vec3.v(2.5, 0, 0));
-                    setWeights(sim, .grid, x.w);
-                    setWeights(sim, .grid2, x.w2);
+                    showOnly(world, null);
+                    for ([_][]const u8{ "grid", "grid2" }) |n| world.get(render3d.Mesh3D, common.byName(world, n).?).?.visible = true;
+                    moveEntity(world, "grid", Vec3.v(-2.5, 0, 0));
+                    moveEntity(world, "grid2", Vec3.v(2.5, 0, 0));
+                    setWeights(world, .grid, x.w);
+                    setWeights(world, .grid2, x.w2);
                 }
                 if (s == extra_len - 2) {
-                    self.recordInto(sim, &self.shots[base], .grid, x.w, false, Vec3.v(-2.5, 0, 0));
-                    self.recordInto(sim, &self.shots[base + 1], .grid2, x.w2, false, Vec3.v(2.5, 0, 0));
+                    self.recordInto(world, &self.shots[base], .grid, x.w, false, Vec3.v(-2.5, 0, 0));
+                    self.recordInto(world, &self.shots[base + 1], .grid2, x.w2, false, Vec3.v(2.5, 0, 0));
                     gfx.requestScreenshot(extraPath(self.extra));
                 }
             },
             .normals, .shadow => {
                 if (s == 0) {
-                    showOnly(sim, .grid);
-                    moveEntity(sim, "grid", Vec3.v(0, 0, 0));
-                    moveEntity(sim, "grid2", Vec3.v(0, 0, 0));
-                    setWeights(sim, .grid, x.w);
-                    setWeights(sim, .grid2, .{ 0, 0, 0 });
-                    setShadows(sim, x.kind == .shadow and x.shadows);
+                    showOnly(world, .grid);
+                    moveEntity(world, "grid", Vec3.v(0, 0, 0));
+                    moveEntity(world, "grid2", Vec3.v(0, 0, 0));
+                    setWeights(world, .grid, x.w);
+                    setWeights(world, .grid2, .{ 0, 0, 0 });
+                    setShadows(world, x.kind == .shadow and x.shadows);
                 }
                 if (s == extra_len - 2) {
-                    self.recordInto(sim, &self.shots[base], .grid, x.w, false, Vec3.v(0, 0, 0));
+                    self.recordInto(world, &self.shots[base], .grid, x.w, false, Vec3.v(0, 0, 0));
                     gfx.requestScreenshot(extraPath(self.extra));
                 }
             },
             .vel_still, .vel_move => {
                 if (s == 0) {
-                    showOnly(sim, .cube);
-                    setShadows(sim, false);
-                    passes.setPass("taa", true);
-                    passes.setPass("velocity_view", true);
-                    setWeights(sim, .cube, if (x.kind == .vel_still) .{ 0.6, 0, 0 } else .{ 0, 0, 0 });
+                    showOnly(world, .cube);
+                    setShadows(world, false);
+                    common.setPass("taa", true);
+                    common.setPass("velocity_view", true);
+                    setWeights(world, .cube, if (x.kind == .vel_still) .{ 0.6, 0, 0 } else .{ 0, 0, 0 });
                 }
-                if (x.kind == .vel_move and s >= 1 and s < 24) setWeights(sim, .cube, .{ 0.03 * @as(f32, @floatFromInt(s)), 0, 0 });
+                if (x.kind == .vel_move and s >= 1 and s < 24) setWeights(world, .cube, .{ 0.03 * @as(f32, @floatFromInt(s)), 0, 0 });
                 if (s == extra_len + 6) {
-                    self.recordInto(sim, &self.shots[base], .cube, .{ 0.03 * @as(f32, @floatFromInt(s - 1)), 0, 0 }, false, Vec3.v(0, 0, 0));
+                    self.recordInto(world, &self.shots[base], .cube, .{ 0.03 * @as(f32, @floatFromInt(s - 1)), 0, 0 }, false, Vec3.v(0, 0, 0));
                     gfx.requestScreenshot(extraPath(self.extra));
                 }
             },
@@ -464,11 +467,11 @@ pub const Check = struct {
             self.extra_step = 0;
             self.extra += 1;
             if (self.extra == extras.len) {
-                passes.setPass("taa", false);
-                passes.setPass("velocity_view", false);
-                setShadows(sim, false);
-                moveEntity(sim, "grid", Vec3.v(0, 0, 0));
-                moveEntity(sim, "grid2", Vec3.v(0, 0, 0));
+                common.setPass("taa", false);
+                common.setPass("velocity_view", false);
+                setShadows(world, false);
+                moveEntity(world, "grid", Vec3.v(0, 0, 0));
+                moveEntity(world, "grid2", Vec3.v(0, 0, 0));
                 self.phase = .lod;
                 self.phase_step = 0;
             }
@@ -495,7 +498,7 @@ pub const Check = struct {
             const got_b = maskBoxIn(img, bg, half, @intCast(bg.w));
             const err_a = boxError(got_a, ptsBox(a.pts[0..a.n]));
             const err_b = boxError(got_b, ptsBox(b.pts[0..b.n]));
-            std.debug.print("hero3d: morph check {s}: lift 1 and grow 1 in one frame, the boxes are {d} and {d} px from the expected ones, {d} and {d} pixels\n", .{ extras[0].name, err_a, err_b, got_a.count, got_b.count });
+            std.debug.print("checks3d: morph check {s}: lift 1 and grow 1 in one frame, the boxes are {d} and {d} px from the expected ones, {d} and {d} pixels\n", .{ extras[0].name, err_a, err_b, got_a.count, got_b.count });
             if (got_a.count == 0 or got_b.count == 0) self.fail("two entities: a box is empty", .{});
             if (err_a > box_tol or err_b > box_tol) self.fail("two entities with one model: the boxes are {d} and {d} px from the expected ones", .{ err_a, err_b });
             if (@abs(@as(i64, got_a.count) - @as(i64, got_b.count)) * 10 < got_a.count) self.fail("two entities with one model: the weights make no difference between them", .{});
@@ -508,7 +511,7 @@ pub const Check = struct {
             const centre = luma(img, project(vp, Vec3.v(0, 0, 0)));
             const strip = luma(img, project(vp, Vec3.v(1.31, 0.2, 0)));
             const left = luma(img, project(vp, Vec3.v(-0.75, 0.2, 0)));
-            std.debug.print("hero3d: morph check {s}: the strip by the moved column is {d:.2} times as bright as the face, the left of the face {d:.2} times\n", .{ extras[1].name, strip / centre, left / centre });
+            std.debug.print("checks3d: morph check {s}: the strip by the moved column is {d:.2} times as bright as the face, the left of the face {d:.2} times\n", .{ extras[1].name, strip / centre, left / centre });
             if (strip / centre < 1.06) self.fail("the normal deltas do not light the strip by the moved column ({d:.2} times the face, wanted 1.06 or more)", .{strip / centre});
             if (@abs(left / centre - 1) > 0.05) self.fail("the unmoved side of the face is {d:.2} times as bright as its middle", .{left / centre});
         }
@@ -542,13 +545,13 @@ pub const Check = struct {
             }
             const cp = project(vp, c);
             const centre_dark = luma(on_img, cp) < 0.85 * luma(off_img, cp);
-            std.debug.print("hero3d: morph check shadow, weights {d:.0} {d:.0} {d:.0}: the ground is darker with shadows on at {d} of {d} points inside the shadow of the shape and {s} at its middle\n", .{ sh.w[0], sh.w[1], sh.w[2], inside_dark, inside_n, if (centre_dark) "darker" else "not darker" });
+            std.debug.print("checks3d: morph check shadow, weights {d:.0} {d:.0} {d:.0}: the ground is darker with shadows on at {d} of {d} points inside the shadow of the shape and {s} at its middle\n", .{ sh.w[0], sh.w[1], sh.w[2], inside_dark, inside_n, if (centre_dark) "darker" else "not darker" });
             if (inside_n < 3 or inside_dark < inside_n or !centre_dark) self.fail("the shadow of the morphed shape is not where its vertices put it (weights {d:.0} {d:.0} {d:.0})", .{ sh.w[0], sh.w[1], sh.w[2] });
         }
         {
             const dark_rest = darkCount(imgs[3], imgs[2]);
             const dark_grown = darkCount(imgs[5], imgs[4]);
-            std.debug.print("hero3d: morph check shadow: {d} pixels of the ground are in the shadow at weights 0 and {d} at grow 1\n", .{ dark_rest, dark_grown });
+            std.debug.print("checks3d: morph check shadow: {d} pixels of the ground are in the shadow at weights 0 and {d} at grow 1\n", .{ dark_rest, dark_grown });
             if (dark_rest < 3000) self.fail("the shadow of the grid covers only {d} pixels", .{dark_rest});
             if (dark_grown * 10 < dark_rest * 13 or dark_grown * 10 > dark_rest * 19) self.fail("the shadow does not follow the weights: {d} pixels at weights 0 and {d} at grow 1 (wanted 1.3 to 1.9 times)", .{ dark_rest, dark_grown });
         }
@@ -585,7 +588,7 @@ pub const Check = struct {
             }
             const left_mean = if (left_n > 0) @as(f32, @floatFromInt(left_sum)) / @as(f32, @floatFromInt(left_n)) else 0;
             const right_mean = if (right_n > 0) @as(f32, @floatFromInt(right_sum)) / @as(f32, @floatFromInt(right_n)) else 0;
-            std.debug.print("hero3d: morph check velocity: the cube as its thin target rises shows motion on {d} pixels (a still morph: {d}), the mean horizontal velocity is {d:.1} on its left half and {d:.1} on its right half (it narrows)\n", .{ n_move, n_still, left_mean, right_mean });
+            std.debug.print("checks3d: morph check velocity: the cube as its thin target rises shows motion on {d} pixels (a still morph: {d}), the mean horizontal velocity is {d:.1} on its left half and {d:.1} on its right half (it narrows)\n", .{ n_move, n_still, left_mean, right_mean });
             if (n_move < 5000) self.fail("velocity: only {d} pixels of the velocity view show the morph in motion", .{n_move});
             if (n_still * 20 > n_move) self.fail("velocity: {d} pixels show motion of a still morph, {d} of the moving one", .{ n_still, n_move });
             if (!(left_mean > 0.5 and right_mean < -0.5)) self.fail("velocity: a narrowing cube must move its left side right and its right side left ({d:.1}, {d:.1})", .{ left_mean, right_mean });
@@ -596,8 +599,8 @@ pub const Check = struct {
         return self.vp;
     }
 
-    fn ribbonPalette(self: *Check, sim: *game.Sim) void {
-        const mr = sim.world.get(render3d.Mesh3D, game.byName(&sim.world, "ribbon").?).?;
+    fn ribbonPalette(self: *Check, world: *ecs.World) void {
+        const mr = world.get(render3d.Mesh3D, common.byName(world, "ribbon").?).?;
         const md = &render3d.assets.get(mr.rt.asset).model;
         const sk = &md.skeleton.?;
         var arena: render3d.anim.skeleton_pose.PoseArena = undefined;
@@ -614,7 +617,7 @@ pub const Check = struct {
             return 1;
         };
         defer bg.deinit();
-        std.debug.print("hero3d: morph check: {d} meshes and {d} vertices in the last frame with morph targets\n", .{ render3d.render.morph_last.meshes, render3d.render.morph_last.vertices });
+        std.debug.print("checks3d: morph check: {d} meshes and {d} vertices in the last frame with morph targets\n", .{ render3d.render.morph_last.meshes, render3d.render.morph_last.vertices });
 
         var boxes: [cases.len]Box = undefined;
         for (cases, 0..) |c, i| {
@@ -638,7 +641,7 @@ pub const Check = struct {
             const err = if (c.edge) @as(i32, @intCast(@max(@abs(got.x1 - want.x1), @max(@abs(got.y0 - want.y0), @abs(got.y1 - want.y1))))) else boxError(got, want);
             var far: u32 = 0;
             for (s.pts[0..s.n]) |p| far += @intFromBool(inside(bg, p, 0) and !near(img, bg, p[0], p[1], near_tol));
-            std.debug.print("hero3d: morph check {s}: weights {d:.2} {d:.2} {d:.2}, pixels {d}, box x {d} to {d} y {d} to {d}, expected x {d} to {d} y {d} to {d}, off by {d} px, {d} of {d} vertices off the model\n", .{ c.name, s.w[0], s.w[1], s.w[2], got.count, got.x0, got.x1, got.y0, got.y1, want.x0, want.x1, want.y0, want.y1, err, far, s.n });
+            std.debug.print("checks3d: morph check {s}: weights {d:.2} {d:.2} {d:.2}, pixels {d}, box x {d} to {d} y {d} to {d}, expected x {d} to {d} y {d} to {d}, off by {d} px, {d} of {d} vertices off the model\n", .{ c.name, s.w[0], s.w[1], s.w[2], got.count, got.x0, got.x1, got.y0, got.y1, want.x0, want.x1, want.y0, want.y1, err, far, s.n });
             if (got.count < (if (c.edge) @as(u32, 100) else 500)) self.fail("{s}: only {d} pixels differ from the background", .{ c.name, got.count });
             if (err > box_tol) self.fail("{s}: the box of the model is {d} px from the expected box", .{ c.name, err });
             if (far > 0) self.fail("{s}: {d} expected vertices have no model pixel within {d} px", .{ c.name, far, near_tol });
@@ -647,7 +650,7 @@ pub const Check = struct {
                 @memcpy(wrong[0..s.n], s.wrong[0..s.n]);
                 const wbox = ptsBox(wrong[0..s.n]);
                 const d = boxError(got, wbox);
-                std.debug.print("hero3d: morph check {s}: with the skin before the blend the box would be x {d} to {d} y {d} to {d}, {d} px from the shot's\n", .{ c.name, wbox.x0, wbox.x1, wbox.y0, wbox.y1, d });
+                std.debug.print("checks3d: morph check {s}: with the skin before the blend the box would be x {d} to {d} y {d} to {d}, {d} px from the shot's\n", .{ c.name, wbox.x0, wbox.x1, wbox.y0, wbox.y1, d });
                 if (d < 8) self.fail("the ribbon cannot tell the order of blend and skin: the boxes differ by {d} px", .{d});
             }
         }
@@ -694,14 +697,14 @@ pub const Check = struct {
                 prev_got = got;
                 prev_want = want;
             }
-            std.debug.print("hero3d: morph check {s} series: {d} frames, the box is at most {d} px from the expected one and moves at most {d} px more than it, widths from {d} to {d} px\n", .{ kind, series_len, worst_err, worst_extra, lo, hi });
+            std.debug.print("checks3d: morph check {s} series: {d} frames, the box is at most {d} px from the expected one and moves at most {d} px more than it, widths from {d} to {d} px\n", .{ kind, series_len, worst_err, worst_extra, lo, hi });
             if (hi - lo < 20) self.fail("{s} series: the shape hardly moves (widths {d} to {d} px)", .{ kind, lo, hi });
         }
         self.evaluateExtras(bg);
-        std.debug.print("hero3d: morph check clip weights: {d:.6} at most from the file's keys, between {d:.3} and {d:.3}\n", .{ self.clip_err, self.clip_lo, self.clip_hi });
+        std.debug.print("checks3d: morph check clip weights: {d:.6} at most from the file's keys, between {d:.3} and {d:.3}\n", .{ self.clip_err, self.clip_lo, self.clip_hi });
         if (self.clip_err > 1e-4) self.fail("the weights the Animator3D wrote are {d:.6} from the file's keys", .{self.clip_err});
         if (self.clip_hi - self.clip_lo < 0.3) self.fail("the clip's weights hardly change ({d:.3} to {d:.3})", .{ self.clip_lo, self.clip_hi });
-        if (!self.failed) std.debug.print("hero3d: morph check ok\n", .{});
+        if (!self.failed) std.debug.print("checks3d: morph check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 };
@@ -806,14 +809,14 @@ fn extraPath(i: usize) [:0]const u8 {
     return std.fmt.bufPrintSentinel(&S.bufs[i], "zig-out/morph_extra_{d:0>2}.png", .{i}, 0) catch unreachable;
 }
 
-fn moveEntity(sim: *game.Sim, name: []const u8, pos: Vec3) void {
-    const ent = game.byName(&sim.world, name) orelse return;
-    (sim.world.get(e.transform.Transform3D, ent) orelse return).pos = pos;
+fn moveEntity(world: *ecs.World, name: []const u8, pos: Vec3) void {
+    const ent = common.byName(world, name) orelse return;
+    (world.get(e.transform.Transform3D, ent) orelse return).pos = pos;
 }
 
-fn setShadows(sim: *game.Sim, on: bool) void {
-    const ent = game.byName(&sim.world, "sun") orelse return;
-    (sim.world.get(render3d.DirectionalLight3D, ent) orelse return).cast_shadows = on;
+fn setShadows(world: *ecs.World, on: bool) void {
+    const ent = common.byName(world, "sun") orelse return;
+    (world.get(render3d.DirectionalLight3D, ent) orelse return).cast_shadows = on;
 }
 
 fn inside(img: gfx.Rgba, p: [2]i32, margin: i32) bool {
@@ -852,23 +855,23 @@ fn maskBoxIn(img: gfx.Rgba, bg: gfx.Rgba, x0: i32, x1: i32) Box {
     return b;
 }
 
-fn placeCamera(sim: *game.Sim) void {
-    const ent = game.byName(&sim.world, "check camera") orelse return;
-    const t = sim.world.get(e.transform.Transform3D, ent) orelse return;
+fn placeCamera(world: *ecs.World) void {
+    const ent = common.byName(world, "check camera") orelse return;
+    const t = world.get(e.transform.Transform3D, ent) orelse return;
     t.pos = Vec3.v(0, 1.0, 9);
 }
 
-fn showOnly(sim: *game.Sim, which: ?Model) void {
+fn showOnly(world: *ecs.World, which: ?Model) void {
     for (names, 0..) |n, i| {
-        const ent = game.byName(&sim.world, n) orelse continue;
-        const mr = sim.world.get(render3d.Mesh3D, ent) orelse continue;
+        const ent = common.byName(world, n) orelse continue;
+        const mr = world.get(render3d.Mesh3D, ent) orelse continue;
         mr.visible = if (which) |m| @backingInt(m) == i else false;
     }
 }
 
-fn setWeights(sim: *game.Sim, model: Model, w: [nt]f32) void {
-    const ent = game.byName(&sim.world, names[@backingInt(model)]) orelse return;
-    const mw = sim.world.get(render3d.MorphWeights, ent) orelse return;
+fn setWeights(world: *ecs.World, model: Model, w: [nt]f32) void {
+    const ent = common.byName(world, names[@backingInt(model)]) orelse return;
+    const mw = world.get(render3d.MorphWeights, ent) orelse return;
     const scale: f32 = switch (mutation) {
         .ignore => 0,
         .double => 2,

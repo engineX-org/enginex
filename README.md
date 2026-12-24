@@ -2538,7 +2538,7 @@ The editor calls it once per frame while the Scene view is visible. Its shapes
 show in the Scene view only, 2D or 3D, depth tested against the scene.
 `zig build hero3d -- --editor --debug-draw` shows the wolf's route and ranges.
 
-`zig build test-hero3d-debugdraw` checks a line in front of a wall, a depth
+`zig build test-checks3d-debugdraw` checks a line in front of a wall, a depth
 tested box behind it, the same box with the depth test off and a 2D circle in
 screenshots.
 
@@ -2738,7 +2738,7 @@ weight, so ambient occlusion, motion vectors and shadows agree with the picture.
 Counters: `Stats.range_culled` (meshes kept out by the range), `Stats.faded` (meshes in a fade) and
 `Stats.shadow_culled` (shadows dropped by the distance); the profiler has `render3d.range_culled` and `render3d.faded`.
 `hero3d --distance-field=<n>` spawns an n x n field of props to measure it, with `--draw-distance=<m>`,
-`--draw-fade=<m>` and `--shadow-distance=<m>`. `--distance-check` (build step `test-hero3d-distance`) backs a
+`--draw-fade=<m>` and `--shadow-distance=<m>`. `test-checks3d-distance` backs a
 camera away through a fade and compares every 16 x 16 block of a frame series with the mix of the picture with and
 without the mesh.
 
@@ -2774,7 +2774,7 @@ socket. Scalar and SIMD results agree within 1e-6 for poses and 1e-5 for palette
   one list of 3x4 matrices, three vec4 to a joint, in a storage buffer that the skin cache's compute shader indexes
   (`src/shaders/skin.glsl`), so no backend is capped at a number of joints. Matrices stay
   3x4 float32, 48 bytes a joint. Half floats would halve that, and on hero and wolf they move a vertex by up to 0.5 mm,
-  which the rendered goldens would see. `--skin256-check` (build step `test-hero3d-skin256`) draws a ribbon on a chain
+  which the rendered goldens would see. `test-checks3d-skin256` draws a ribbon on a chain
   of 256 joints (`tools/make_chain.py` makes the model) and finds every ring where the palette puts it, then finds that a
   palette cut at 64 joints would put the rings of the joints above somewhere else.
 - The skin cache skins a mesh once a frame, not once in every pass. After the palettes are uploaded and the morph blend
@@ -2796,8 +2796,8 @@ socket. Scalar and SIMD results agree within 1e-6 for poses and 1e-5 for palette
   has a second 8-byte stream (`Mesh.skin_vertices1`), which the skin cache's compute shader blends too; the choice is per
   mesh, so a scene of hero and wolf pays nothing. Every pass draws the cache's vertices, so a custom material on a
   skinned mesh sees all 8 influences.
-  `--influence8-check` (build step `test-hero3d-influence8`) draws a ribbon on 8 joints (`tools/make_influence8.py`) and
-  finds every ring where the CPU palette with all 8 weights puts it; `--influence8-mutation=four` draws the first 4 and
+  `test-checks3d-influence8` draws a ribbon on 8 joints (`tools/make_influence8.py`) and
+  finds every ring where the CPU palette with all 8 weights puts it; `--run=four` of `test-checks3d-influence8` draws the first 4 and
   fails it.
 
 ### Clips from other files
@@ -2997,7 +2997,7 @@ try anim.tween(&cmd, face, "MorphWeights.weights.2", 1.0, 0.3, .{});        // o
   `Animator3D` of a model without joints runs only when the model has such a clip.
 - Not covered: a mesh with morph targets has no levels of detail and is never an occluder, and SDFGI bakes its shape at
   rest.
-- `--morph-check` (build step `test-hero3d-morph`) shows models with
+- `test-checks3d-morph` shows models with
   targets in a window. The expected vertices come from reading the glTF file again, not from the loader: the shot's
   box and every vertex must be where the weights put them, at weights 0, 0.5 and 1, in series of frames with weights moved
   by hand and by a clip, for a skinned ribbon where blend before skin puts them, for two entities that share a model, for a
@@ -3384,11 +3384,11 @@ shadow maps use the same level of an item as the colour pass, so they agree. SDF
 Counters: `Stats.triangles` and `Stats.shadow_triangles` (submitted to the camera's and the shadow maps' lists, after
 level of detail); the profiler has `render3d.triangles` and `render3d.shadow_triangles` in hero3d.
 `hero3d --lod` turns it on (`--lod-bias=<f>`, `--lod-threshold=<px>`, `--lod-shadow-scale=<f>`) and prints the
-counts; with `--distance-field=<n>` it runs on the field of props. `--lod-check` (build step `test-hero3d-lod`)
+counts; with `--distance-field=<n>` it runs on the field of props. `test-checks3d-lod`
 backs a camera away from a prop through all its levels and compares every 16 x 16 block of a frame series with the
 same series at level 0: no block may depart from level 0's own change by more than a bound in a frame, in the
 frames where a level changes, and a camera swaying over a threshold may change the level at most twice.
-`--lod-mutation=coarse|hysteresis` runs the check with a far too coarse threshold, or no hysteresis; both must fail.
+The runs `coarse` and `hysteresis` of `test-checks3d-lod` use a far too coarse threshold, or no hysteresis; both must fail.
 
 ### Occlusion culling
 
@@ -3439,8 +3439,7 @@ Counters: `Stats.occlusion_culled` (meshes it kept out of the view), `Stats.occl
 `render3d.occluder_triangles`. `Stats.visible` and the draw counts are after it.
 
 `hero3d --occlusion-wall=<n> --occlusion-culling` puts a wall in front of an n x n field of props to time it, with
-`--occlusion-width=<texels>` and `--occlusion-triangles=<n>`. `--occlusion-check` (build step
-`test-hero3d-occlusion`) shoots a camera path past a wall (a walk along it, a fast turn, cuts to places behind the wall,
+`--occlusion-width=<texels>` and `--occlusion-triangles=<n>`. `test-checks3d-occlusion` shoots a camera path past a wall (a walk along it, a fast turn, cuts to places behind the wall,
 under the ground, against it and inside it, a prop that walks out from behind it and a wall that slides away) with
 culling off, off again and on, and compares every 16 x 16 block of every frame of the on run with the off run.
 
@@ -4281,8 +4280,8 @@ Set it before the first update. The streamed things are the `Mesh3D`s
 - hero3d: `--streaming` walks a road of 10 stations of props, 900 m long, that
   holds 520 MB of models, with a budget of 200 MB (`--streaming-budget=<mb>`);
   `--streaming-off` has the same world loaded at the start. The rendered check
-  `zig build test-hero3d-streaming` runs `--streaming-ref` (streaming off) and
-  `--streaming-check`: the streamed models stay under the budget, every prop
+  `zig build test-checks3d-streaming` runs `--run=ref` (streaming off) and
+  `--run=check`: the streamed models stay under the budget, every prop
   within the far plane has its model (the camera holds still until every model
   within the far plane plus 25 m is there, so a slow worker cannot show a
   pop), every model is wanted 50 m ahead of the far plane, no update takes more than 20 ms of CPU time of the main thread (frame
@@ -4518,7 +4517,7 @@ use that instead; this renderer has none yet (issue 021), and a mask would make 
 pixel, which keeps a particle on a dark background from leaving a trail whatever its velocity; over a busy background the same
 behaviour as for any moving object stays (10% of a particle's energy ten frames after, in the check).
 
-`zig build test-hero3d-particles` checks the picture of a black room: no emitters and the stage off draw the graph without the
+`zig build test-checks3d-particles` checks the picture of a black room: no emitters and the stage off draw the graph without the
 stage to the byte; one particle is where its fall puts it, within a pixel; a burst is where the CPU reference puts it; particles rest on a plane, hide on contact or fall out of the picture
 without it; local coordinates follow the emitter; a fountain that starts, moves and stops changes no 16 x 16 block more than
 its steady motion does; and a second process draws the same burst byte for byte.
@@ -4601,7 +4600,7 @@ world, so only the head carries a motion vector: the entity's step for a
 `Trail3D`, the particle's velocity for a particle
 trail.
 
-`zig build test-hero3d-trails` checks the picture of a black room. No trail
+`zig build test-checks3d-trails` checks the picture of a black room. No trail
 recording, or the stage off, draws the graph
 without the stage to the byte. A ribbon starts and ends where the entity and its
 path `lifetime` seconds ago are, and is as
@@ -4777,7 +4776,7 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-hero3d-golden` | hero3d autopilot hashes against pinned values. |
 | `test-checks3d-pointshadow` | Point light shadows in screenshots. Needs a window and a GPU. |
 | `test-hero3d-render` | hero3d drawn offscreen gives the autopilot hashes of `test-hero3d-golden`, and a real-time run loads. Needs a window and a GPU. |
-| `test-hero3d-debugdraw` | Debug drawing in screenshots: a line in front of a wall shows, a depth tested box behind the wall does not, the same box with the depth test off does, a 2D circle is where the 2D view puts it, and with `debug.enabled` false the picture is the one without shapes, byte for byte. Needs a window and a GPU. |
+| `test-checks3d-debugdraw` | Debug drawing in screenshots: a line in front of a wall shows, a depth tested box behind the wall does not, the same box with the depth test off does, a 2D circle is where the 2D view puts it, and with `debug.enabled` false the picture is the one without shapes, byte for byte. Needs a window and a GPU. |
 | `test-checks3d-shadow` | The sun's cascaded shadows and a spot light's shadow in screenshots: the ground in a plank's shadow is darker with shadows on than off, a patch beside it is not. Needs a window and a GPU. |
 | `test-hero3d-shadow-bias` | Shadow bias in metres in screenshots, offscreen by default: the lit gap at the foot of a 0.3 m cube 10 m below a spot light, of a 0.5 m cube and of a 0.1 m slab under the sun at 45 degrees is under 3 cm, a grazing floor and the back of a double-sided quad have no acne, and the cascades match the sun atlas of two graphs (4096 and 2048 texels). |
 | `test-checks3d-sky` | Colours are sRGB as written: a white floor under a uniform sky, a sun, a point light and a spot light has the radiance of the colour converted to linear, read from the HDR target (the graph copies it to the window with no tonemap). Needs a window and a GPU. |
@@ -4794,10 +4793,10 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-checks3d-ssrturn` | A mirror wall under a black sky turns from 0 (its plane holds the view direction) to 90 degrees (it faces the camera) with a glowing box at the place its reflection shows at the wall's middle: the light the reflections add at 45 degrees, where the ray leaves sideways across the picture, is 0.5 to 2 times the value at 0, past 45 it only falls, by at most 0.35 of its largest value per degree, and at 90 nothing is left; while the wall turns half a degree a frame the largest 16 x 16 block step between frames stays at or below the 0.3008 that Godot gives for the same motion. Offscreen with `-Doffscreen` (the default on Metal and Vulkan), or in a window. |
 | `test-checks3d-ssil` | Screen-space indirect lighting off (the stage) draws what the graph without the stage draws, byte for byte; a white floor beside a lit red wall is redder near it, less farther and not beyond the radius; a white wall in the shade is brighter with a lit one opposite; the picture does not grow over 120 still frames; an open floor under a bright coloured sky and a metal slab do not change; a still camera gives a still picture; a camera on the move keeps the bounce; `resetHistory` and a camera cut drop the history and it comes back; half size, TAA, a render scale and FSR2 show the bounce; switching the light on in a settled still view adds light from the first frames, comes within a measured bound of the settled picture and changes no 16 x 16 block between two frames by more than a camera cut does. Needs a window and a GPU. |
 | `test-checks3d-dof` | Depth of field off (the camera's, or the stage) draws what the graph without the stage draws, byte for byte; a slab beyond the far distance has a blurred edge, one in focus is as sharp as without the stage, one in the transition is in between; a slab at 1 m has a smooth edge with no ring over a sharp wall; a sharp slab and a blurred wall do not bleed over each other either way; the shapes and qualities blur alike; the blur holds with TAA, with a render scale of 0.5 and with FSR2; a camera that slides while the focus distance falls, without and with TAA, and a point that moves a pixel a frame, do not flicker. Needs a window and a GPU. |
-| `test-hero3d-decal` | No decal in view, an inert decal, a cull mask that shares no layer and a decal past its distance fade all draw the scene without decals, byte for byte, and giving the meshes the layer brings the decal back to the byte; a decal changes its box and not one pixel outside it; the albedo mix, the upper and lower fades give their numbers; a normal fade of 0.5 keeps a wall at a right angle free of paint while the floor keeps it; a normal map tilted towards the sun, a metal ORM texture and an emission texture change what they should; a one texel checker on a floor and a wall does not flicker in any 16 x 16 or 4 x 4 block as the camera orbits, and a target does not swim on its surface, without and with TAA. Needs a window and a GPU. |
+| `test-checks3d-decal` | No decal in view, an inert decal, a cull mask that shares no layer and a decal past its distance fade all draw the scene without decals, byte for byte, and giving the meshes the layer brings the decal back to the byte; a decal changes its box and not one pixel outside it; the albedo mix, the upper and lower fades give their numbers; a normal fade of 0.5 keeps a wall at a right angle free of paint while the floor keeps it; a normal map tilted towards the sun, a metal ORM texture and an emission texture change what they should; a one texel checker on a floor and a wall does not flicker in any 16 x 16 or 4 x 4 block as the camera orbits, and a target does not swim on its surface, without and with TAA. Needs a window and a GPU. |
 | `test-checks3d-glow` | Glow off (the stage) draws what the graph without the stage draws, byte for byte; a surface under the threshold adds no glow and is not changed by the blend, one over it glows; a 7 pixel dot at 20.0 has a glow within a band of the measured one (peak 0.10 to 0.22, a tenth at 12 to 35 px); a 2 pixel glint at 300.0 splashes under 0.05; a dot that moves a pixel a frame keeps its glow's peak and energy within x1.2; the dot and a slab sliding 1.5 pixels a frame, without and with TAA, change no 16 x 16 block by more than a bound and keep its step steady; a still camera with TAA gives a still glow; `addToGraph(.taa)` on a graph with the stage puts the temporal pass in front of it. Needs a window and a GPU. |
 | `test-checks3d-exposure` | A camera with the default exposure, and the stage off, draw what the graph without the stage draws, byte for byte; a camera multiplier of 2 and 0.5 scales a wall by 2 and 0.5; each tonemap curve (and white point) reads within 2 levels of a reference at greys of 0.05 to 4; auto exposure starts settled, settles a 0.05 wall and a 0.8 wall to the same display value, falls back smoothly in about 90 frames after a turn from the dark wall to the bright one and rises smoothly on the way back (no reversal, no step beyond a bound, no 16 x 16 block that steps more than 14 levels), and a still camera, without and with TAA, changes no block; `addToGraph(.taa)` on a graph with the stage puts the temporal pass in front of it. Writes `zig-out/exposure_curve.csv`, the mean level and the largest block step of every frame. Needs a window and a GPU. |
-| `test-hero3d-streaming` | Asset streaming over a road of props that holds 2.6 times the memory budget: the streamed models stay under the budget, every prop within the far plane has its model, no update takes more than 20 ms of CPU time of the main thread (wall times are printed, not asserted), everything is freed with the camera far from the road, and a walk back shows no 16 x 16 block that differs from the run with everything loaded (the first run is that reference). Needs a window and a GPU. |
+| `test-checks3d-streaming` | Asset streaming over a road of props that holds 2.6 times the memory budget: the streamed models stay under the budget, every prop within the far plane has its model, no update takes more than 20 ms of CPU time of the main thread (wall times are printed, not asserted), everything is freed with the camera far from the road, and a walk back shows no 16 x 16 block that differs from the run with everything loaded (the first run is that reference). Needs a window and a GPU. |
 | `test-checks3d-smaa` | SMAA softens the edges of a block, keeps more of a grille of thin rods and of a texture than FXAA, a higher edge threshold finds fewer edges, and with the pass off the image equals the one without it. Needs a window and a GPU. |
 | `test-mesh2d-aa-add` | Add to graph for FXAA and SMAA on a graph that ends in a present pass with three inputs (mesh2d's lit graph, with turned rectangles that have hard edges): adding both leaves the picture the same bytes, FXAA on and SMAA on each change at least half of the hard-edge pixels, and both off give the first bytes again. Needs a window and a GPU. |
 | `test-mesh2d-smaa` | SMAA in a 2D game (mesh2d, whose `smaa.zon` puts SMAA in its build): turned rectangles drawn with hard edges, with SMAA off and at each preset. At least 0.35 of the edge pixels take a value in between, flat areas stay within 1 level, and an edge threshold of 0.4 leaves a weak edge alone. Needs a window and a GPU. |
