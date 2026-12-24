@@ -26,6 +26,7 @@ const Body3D = if (profile.has3d) @import("../physics3d/physics3d.zig").Body3D e
 const NavAgent3D = if (profile.has3d) @import("../nav3d/nav3d.zig").NavAgent3D else struct {
     active: bool = false,
     desired_velocity: Vec3 = .{},
+    state: enum { arrived } = .arrived,
 };
 
 pub const Item = extern struct {
@@ -143,8 +144,8 @@ fn prepareOne(
     t3: ?*const Transform3D,
     b2: ?*const Body2D,
     b3: ?*const Body3D,
-    nav: ?*const NavAgent3D,
-    nav2: ?*const NavAgent2D,
+    nav: ?*NavAgent3D,
+    nav2: ?*NavAgent2D,
 ) void {
     const r = &a.rt;
     r.active = false;
@@ -163,25 +164,45 @@ fn prepareOne(
 
     var pref: Vec2 = a.desired;
     var navigated = false;
+    r.arriving = true;
     if (nav) |n| {
         if (n.active) {
             pref = .{ .x = n.desired_velocity.x, .y = n.desired_velocity.z };
             navigated = true;
+            if (r.queued) n.state = .arrived;
         }
     }
     if (nav2) |n| {
         if (n.active) {
             pref = n.desired_velocity;
             navigated = true;
+            if (r.queued) n.state = .arrived;
         }
     }
     if (!navigated) {
         if (goal) |g| {
-            if (g.kind != .idle) pref = goalVelocity(c, e, a, g, r.pos);
+            if (g.kind != .idle) {
+                const arrive = g.kind == .arrive;
+                r.arriving = arrive;
+                if (arrive and g.rt.queued) {
+                    g.rt.queued = false;
+                    g.rt.arrived = false;
+                }
+                pref = goalVelocity(c, e, a, g, r.pos);
+                if (arrive and r.queued) {
+                    g.rt.queued = true;
+                    g.rt.arrived = true;
+                }
+            }
         }
     }
-    r.preferred = pref.limitLength(a.max_speed);
+    r.wanted = pref.limitLength(a.max_speed);
+    r.preferred = if (r.queued) .{} else r.wanted;
 }
+
+const rest_speed: f32 = 1e-3;
+const queue_contact: f32 = 1;
+const queue_speed: f32 = 0.25;
 
 const Cand = struct { d2: f32, slot: u32, idx: u32 };
 
@@ -219,6 +240,8 @@ fn solveOne(c: *const Solve, a: *SteerAgent) void {
     if (!r.active) return;
     if (!a.avoid) {
         r.safe = r.preferred;
+        r.queued = false;
+        r.pressed = 0;
         return;
     }
     const k: usize = std.math.clamp(@as(usize, a.max_neighbors), 1, orca.max_neighbors);
@@ -259,6 +282,38 @@ fn solveOne(c: *const Solve, a: *SteerAgent) void {
     r.neighbors = @intCast(n);
     const pref = breakSymmetry(r.preferred, r.vel, nbs[0..n], a.radius);
     r.safe = orca.solve(r.vel, a.radius, pref, a.max_speed, nbs[0..n], a.time_horizon, c.dt);
+    updateQueue(a, g, best[0..n], c.dt);
+}
+
+fn updateQueue(a: *SteerAgent, g: *const AgentGrid, near: []const Cand, dt: f32) void {
+    const r = &a.rt;
+    const want = r.wanted.length();
+    var blocked = false;
+    if (r.arriving and want > rest_speed * a.max_speed) {
+        for (near) |cand| {
+            const it = &g.items[cand.idx];
+            if (@sqrt(cand.d2) - a.radius - it.radius > queue_contact * a.radius) continue;
+            const ahead = (it.px - r.pos.x) * r.wanted.x + (it.py - r.pos.y) * r.wanted.y;
+            if (ahead > 0) {
+                blocked = true;
+                break;
+            }
+        }
+    }
+    if (r.queued) {
+        if (blocked) {
+            r.pressed = a.release_after;
+        } else {
+            r.pressed -= dt;
+            if (r.pressed <= 0) {
+                r.queued = false;
+                r.pressed = 0;
+            }
+        }
+    } else if (blocked and r.safe.length() < queue_speed * want) {
+        r.pressed += dt;
+        if (r.pressed >= a.queue_after) r.queued = true;
+    } else r.pressed = 0;
 }
 
 const Apply = struct { dt: f32 };
@@ -403,7 +458,7 @@ pub fn system(w: *ecs.World) void {
     s.tick +%= 1;
 
     const prep: Prepare = .{ .w = w, .seed = s.seed, .tick = s.tick, .dt = dt };
-    w.query(.{ *SteerAgent, ?*SteerGoal, ?*const Transform2D, ?*const Transform3D, ?*const Body2D, ?*const Body3D, ?*const NavAgent3D, ?*const NavAgent2D }).parEachCtxMin(&prep, prepareOne, work_rows);
+    w.query(.{ *SteerAgent, ?*SteerGoal, ?*const Transform2D, ?*const Transform3D, ?*const Body2D, ?*const Body3D, ?*NavAgent3D, ?*NavAgent2D }).parEachCtxMin(&prep, prepareOne, work_rows);
 
     buildGrid(w, s);
 

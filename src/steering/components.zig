@@ -38,6 +38,12 @@ pub const SteerAgent = struct {
     max_neighbors: u8 = 10,
     /// 3D: agents whose y differs by more than this do not see each other (different floors).
     height: f32 = 2,
+    /// Seconds the agent must stand still against neighbours in its way before it queues: it counts as
+    /// arrived at a target that is full. Fixed seconds, not scaled by speed, so a game picks the wait it
+    /// can bear.
+    queue_after: f32 = 4,
+    /// Seconds the way must stay free before a queued agent moves on again.
+    release_after: f32 = 1,
     /// Preferred velocity on the ground plane while there is no `NavAgent3D` and no goal: x, y in 2D;
     /// x, z in 3D. A game that steers by itself sets this every tick.
     desired: Vec2 = .{},
@@ -53,6 +59,8 @@ pub const SteerAgent = struct {
         .max_acceleration = .{ .min = 0, .max = 100000, .step = 0.5 },
         .priority = .{ .min = 0, .max = 100, .step = 0.1 },
         .time_horizon = .{ .min = 0.1, .max = 20, .step = 0.1 },
+        .queue_after = .{ .min = 0, .max = 600, .step = 0.5 },
+        .release_after = .{ .min = 0, .max = 600, .step = 0.5 },
         .neighbor_distance = .{ .min = 0, .max = 100000, .step = 0.5 },
         .max_neighbors = .{ .min = 1, .max = 32, .step = 1 },
         .height = .{ .min = 0, .max = 1000, .step = 0.1 },
@@ -69,6 +77,18 @@ pub const SteerAgent = struct {
         /// The velocity the tick started with: the body's, else what the system wrote last.
         vel: Vec2 = .{},
         preferred: Vec2 = .{},
+        /// The agent goes somewhere to stop: a nav agent, an `arrive` goal, or `desired`. `seek`, `flee`
+        /// and `wander` never queue.
+        arriving: bool = true,
+        /// The velocity the agent wants before queueing. `preferred` is zero while it queues.
+        wanted: Vec2 = .{},
+        /// The agent wants to move but stood still for `queue_after` seconds against neighbours in its way, the way a
+        /// crowd does at a target that is full. It waits, wanting no velocity, until the way is free for a
+        /// `release_after` seconds. A game that sets `desired` itself reads this to count the agent as arrived.
+        queued: bool = false,
+        /// Seconds the agent has stood pressed against its neighbours; while queued, what is left of
+        /// `release_after`.
+        pressed: f32 = 0,
         /// What avoidance allowed, before the acceleration limit.
         safe: Vec2 = .{},
         out: Vec2 = .{},
@@ -129,8 +149,10 @@ pub const SteerGoal = struct {
     };
 
     pub const Runtime = struct {
-        /// `arrive`: inside the stopping distance. Leaves again when the target moves away.
+        /// `arrive`: inside the stopping distance, or waiting in a queue at a target that is full (see
+        /// `SteerAgent.Runtime.queued`). Leaves again when the target moves away or the way is free.
         arrived: bool = false,
+        queued: bool = false,
         /// `wander`: the direction, radians. Valid once `heading_set`.
         heading: f32 = 0,
         heading_set: bool = false,

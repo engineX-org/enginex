@@ -644,8 +644,8 @@ pub fn build(b: *std.Build) !void {
     var nav2d_prev: ?*std.Build.Step = null;
     const nav2d_runs = [_]struct { door: []const u8, state: []const u8 }{
         .{ .door = "open", .state = "0x6a77ad0cb9371940" },
-        .{ .door = "closed", .state = "0xb8ae378280c20fa5" },
-        .{ .door = "cycle", .state = "0xfffee207a15826a5" },
+        .{ .door = "closed", .state = "0xa36b726401d3e026" },
+        .{ .door = "cycle", .state = "0xf3cf3f66385c12b7" },
     };
     for (nav2d_runs) |run| {
         for ([_]u32{ 0, 4 }) |workers| {
@@ -704,7 +704,7 @@ pub fn build(b: *std.Build) !void {
     for ([_][]const u8{ "--workers=0", "--workers=4" }) |workers| {
         const r = b.addRunArtifact(steer_demo.exe);
         r.setCwd(b.path("."));
-        r.addArgs(&.{ "--headless", "--check", workers, "--expect-state=0x23d9d93cae7f4cce" });
+        r.addArgs(&.{ "--headless", "--check", workers, "--expect-state=0x75d4c8c77bc7a0a2" });
         r.expectExitCode(0);
         r.has_side_effects = true;
         if (steer_prev) |prev| r.step.dependOn(prev);

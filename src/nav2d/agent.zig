@@ -23,7 +23,8 @@ pub const AgentState = enum {
 /// `nav3d.NavAgent3D`, in pixels. Set a target with `setTarget` or `setTargetEntity`; read
 /// `desired_velocity` and `next_corner` after the nav system ran in `.update`. The position is the
 /// `Transform2D` of the entity (no parent). An agent that also has `steering.SteerAgent` hands its
-/// `desired_velocity` to avoidance; without one, set `Body2D.velocity` from it.
+/// `desired_velocity` to avoidance, which sets `state` to `.arrived` while the agent waits in a queue at a
+/// target that is full; without one, set `Body2D.velocity` from it.
 pub const NavAgent2D = struct {
     pub const scene_dims = .@"2d";
     /// Pixels per second along the path.
