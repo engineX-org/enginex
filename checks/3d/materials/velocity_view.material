@@ -1,0 +1,8 @@
+.{
+    .shader = "velocity_view",
+    .sampler = .{ .filter = .nearest },
+    .note = "The velocity target as colour: grey is still, red right, green up. scale is how many times a screen height per frame a full colour is.",
+    .params = .{
+        .{ .name = "scale", .value = .{40} },
+    },
+}

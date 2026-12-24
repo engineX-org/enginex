@@ -1,5 +1,5 @@
-//! Editor check of temporal antialiasing in the Scene view (`--editor --editor-taa-check`, needs a window and a
-//! GPU), on the graph of `hero3d_aa.zon` and the scene `checks/taa.scene`. The Scene view has its own camera,
+//! Editor check of temporal antialiasing in the Scene view (`checks3d --check=editortaa --editor`, needs a window and a
+//! GPU), on the graph of `aa.zon` and the scene `scenes/taa.scene`. The Scene view has its own camera,
 //! jitter and history, so the check photographs the view's own rectangle of the window:
 //!
 //! - Softening: the editor camera looks at the block and stays there. With the temporal pass off the edges of
@@ -10,7 +10,7 @@
 //!   because the temporal pass's clipping removes a ghost even where the Scene view's velocity is wrong.
 const std = @import("std");
 const e = @import("enginex");
-const aa = @import("aa_check.zig");
+const aa = @import("aa.zig");
 
 const gfx = e.gfx;
 const tr = e.transform;
@@ -73,7 +73,7 @@ fn step(ctx: ?*anyopaque, s: *e.editor.Session, frame: u32) void {
 }
 
 fn fail(comptime fmt: []const u8, args: anytype) u8 {
-    std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
+    std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
     return 1;
 }
 
@@ -102,17 +102,17 @@ fn evaluate(self: *Check) u8 {
     const base = silhouette(aa.Edges.find(off, roi), off, off_away);
     const soft_off = base.soften(off, roi);
     const soft_on = base.soften(on, roi);
-    std.debug.print("hero3d: editor taa check: Scene view {d} x {d} px, {d} hard edge pixels; with in-between values: temporal pass off {d:.2}, on {d:.2}\n", .{ x1 - x0, y1 - y0, base.n, soft_off, soft_on });
+    std.debug.print("checks3d: editor taa check: Scene view {d} x {d} px, {d} hard edge pixels; with in-between values: temporal pass off {d:.2}, on {d:.2}\n", .{ x1 - x0, y1 - y0, base.n, soft_off, soft_on });
     if (base.n < 150) return fail("only {d} hard edge pixels in the Scene view, is the block in view?", .{base.n});
     if (soft_off > 0.02) return fail("with the pass off {d:.2} of the edge pixels have in-between values, wanted about none", .{soft_off});
     if (soft_on < soften_bound) return fail("with the pass on only {d:.2} of the edge pixels have in-between values, wanted at least {d:.2}", .{ soft_on, soften_bound });
 
     const moved = blockStep(away, on, roi);
     const ghost = blockStep(back, on, roi);
-    std.debug.print("hero3d: editor taa check: largest 16 x 16 block difference from the settled picture: {d:.1} levels with the block away, {d:.2} after it came back and settled (at most {d:.1} wanted)\n", .{ moved, ghost, ghost_block_levels });
+    std.debug.print("checks3d: editor taa check: largest 16 x 16 block difference from the settled picture: {d:.1} levels with the block away, {d:.2} after it came back and settled (at most {d:.1} wanted)\n", .{ moved, ghost, ghost_block_levels });
     if (moved < away_levels_min) return fail("the block moving away changed no 16 x 16 block by more than {d:.1} levels, did it move?", .{away_levels_min});
     if (ghost > ghost_block_levels) return fail("a 16 x 16 block is still {d:.2} levels off after the block came back: a ghost", .{ghost});
-    std.debug.print("hero3d: editor taa check ok\n", .{});
+    std.debug.print("checks3d: editor taa check ok\n", .{});
     return 0;
 }
 

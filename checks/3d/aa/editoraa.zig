@@ -1,7 +1,7 @@
-//! Editor check of the Render Graph panel (`--editor --editor-aa-check`, needs a window and a GPU).
+//! Editor check of the Render Graph panel (`checks3d --check=editoraa --editor`, needs a window and a GPU).
 //! The panel's preview shows what the view draws; switching the FXAA pass on must change that
 //! picture within a few frames, without the script leaving the panel for the Scene view.
-//! `--editor-aa-focus=Game` runs the same steps with the Game view in front instead of the Scene view.
+//! `--run=game` runs the same steps with the Game view in front instead of the Scene view.
 const std = @import("std");
 const e = @import("enginex");
 
@@ -14,8 +14,13 @@ pub const Check = struct {
     /// The views are hidden for the second half, as when the panel's tab is in front of them.
     hide: bool = true,
     rect: ?[4]f32 = null,
-    /// `--editor-aa-shot=<dir>`: also photograph the panel, FXAA selected, into this folder.
+    /// `--shots=<dir>`: also photograph the panel, FXAA selected, into this folder.
     shot_dir: ?[]const u8 = null,
+
+    pub fn start(self: *Check, run: []const u8, shots: ?[]const u8) void {
+        self.focus = if (std.mem.eql(u8, run, "game")) "Game" else "Scene";
+        self.shot_dir = shots;
+    }
 
     pub fn hook(self: *Check) e.editor.ScriptHook {
         return .{ .ctx = self, .step = step };
@@ -58,7 +63,7 @@ fn step(ctx: ?*anyopaque, s: *e.editor.Session, frame: u32) void {
 
 fn evaluate(self: *Check) u8 {
     const rect = self.rect orelse {
-        std.debug.print("hero3d: FAIL the panel drew no target preview\n", .{});
+        std.debug.print("checks3d: FAIL the panel drew no target preview\n", .{});
         return 1;
     };
     const before = e.gfx.readImageFile(before_png) orelse return unreadable();
@@ -66,7 +71,7 @@ fn evaluate(self: *Check) u8 {
     const after = e.gfx.readImageFile(after_png) orelse return unreadable();
     defer after.deinit();
     if (before.w != after.w or before.h != after.h) {
-        std.debug.print("hero3d: FAIL the two shots differ in size\n", .{});
+        std.debug.print("checks3d: FAIL the two shots differ in size\n", .{});
         return 1;
     }
     const x0: usize = @intFromFloat(@max(rect[0], 0));
@@ -74,7 +79,7 @@ fn evaluate(self: *Check) u8 {
     const x1: usize = @min(@as(usize, @intFromFloat(rect[0] + rect[2])), before.w);
     const y1: usize = @min(@as(usize, @intFromFloat(rect[1] + rect[3])), before.h);
     if (x1 <= x0 or y1 <= y0) {
-        std.debug.print("hero3d: FAIL the preview at {d},{d} {d}x{d} lies outside the {d} x {d} screenshot\n", .{ rect[0], rect[1], rect[2], rect[3], before.w, before.h });
+        std.debug.print("checks3d: FAIL the preview at {d},{d} {d}x{d} lies outside the {d} x {d} screenshot\n", .{ rect[0], rect[1], rect[2], rect[3], before.w, before.h });
         return 1;
     }
     var changed: usize = 0;
@@ -90,20 +95,20 @@ fn evaluate(self: *Check) u8 {
             total += 1;
         }
     }
-    std.debug.print("hero3d: editor aa check: preview {d} x {d} px, {d} pixels changed after FXAA was switched on\n", .{ x1 - x0, y1 - y0, changed });
+    std.debug.print("checks3d: editor aa check: preview {d} x {d} px, {d} pixels changed after FXAA was switched on\n", .{ x1 - x0, y1 - y0, changed });
     if (total < 1000) {
-        std.debug.print("hero3d: FAIL the preview is only {d} pixels\n", .{total});
+        std.debug.print("checks3d: FAIL the preview is only {d} pixels\n", .{total});
         return 1;
     }
     if (changed < 50) {
-        std.debug.print("hero3d: FAIL the preview did not change after the FXAA pass was switched on\n", .{});
+        std.debug.print("checks3d: FAIL the preview did not change after the FXAA pass was switched on\n", .{});
         return 1;
     }
-    std.debug.print("hero3d: editor aa check ok\n", .{});
+    std.debug.print("checks3d: editor aa check ok\n", .{});
     return 0;
 }
 
 fn unreadable() u8 {
-    std.debug.print("hero3d: FAIL cannot read {s} and {s} (a screenshot needs Metal, or a GL build)\n", .{ before_png, after_png });
+    std.debug.print("checks3d: FAIL cannot read {s} and {s} (a screenshot needs Metal, or a GL build)\n", .{ before_png, after_png });
     return 1;
 }

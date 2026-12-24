@@ -1,5 +1,5 @@
-//! Rendered check of temporal antialiasing and of the render scale (`--taa-check`, needs a window and a
-//! GPU), on the graph of `hero3d_aa.zon`. `checks/taa.scene` is the antialiasing check's block in front
+//! Rendered check of temporal antialiasing and of the render scale (`checks3d --check=taa`, needs a window and a
+//! GPU), on the graph of `aa.zon`. `scenes/taa.scene` is the antialiasing check's block in front
 //! of the sky colour, with a second block, the mover.
 //!
 //! Temporal antialiasing: with the pass on and the scene still, the edges of the first block must have
@@ -10,16 +10,15 @@
 //! red-shifted against the grey of the still background.
 const std = @import("std");
 const e = @import("enginex");
-const game = @import("game.zig");
-const aa = @import("aa_check.zig");
+const common = @import("../common.zig");
+const aa = @import("aa.zig");
 
+const ecs = e.ecs;
 const gfx = e.gfx;
 const render3d = e.render3d;
 const tr = e.transform;
 const m3 = e.math3d;
 const Vec3 = m3.Vec3;
-
-pub const scene_text: [:0]const u8 = @embedFile("checks/taa.scene");
 
 const ref_png = "zig-out/taa_ref.png";
 const away_png = "zig-out/taa_away.png";
@@ -46,7 +45,7 @@ pub const Check = struct {
     vp0: m3.Mat4 = m3.Mat4.identity,
 
     /// Call once per rendered frame. Returns the exit code when done.
-    pub fn step(self: *Check, sim: *game.Sim, frames: u32, tick_count: u32) ?u8 {
+    pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
         // The orbit camera eases towards its place for a few seconds.
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) {
@@ -54,17 +53,17 @@ pub const Check = struct {
             self.vp0 = render3d.render.frame.vp_still;
         }
         const k = frames - self.t0;
-        if (k >= walk_at + 8 and k <= walk_at + 8 + walk) place(sim, rest.lerp(away, @as(f32, @floatFromInt(k - walk_at - 8)) / walk));
+        if (k >= walk_at + 8 and k <= walk_at + 8 + walk) place(world, rest.lerp(away, @as(f32, @floatFromInt(k - walk_at - 8)) / walk));
         switch (k) {
             0 => {
                 setPass("taa", true);
                 setScale(1, false);
-                place(sim, rest);
+                place(world, rest);
             },
             40 => gfx.requestScreenshot(ref_png),
-            44 => place(sim, away),
+            44 => place(world, away),
             84 => gfx.requestScreenshot(away_png),
-            88 => place(sim, rest),
+            88 => place(world, rest),
             88 + settle => gfx.requestScreenshot(back_png),
             88 + settle + 6 => setPass("taa", false),
             88 + settle + 12 => gfx.requestScreenshot(off_png),
@@ -85,7 +84,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
+        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -120,7 +119,7 @@ pub const Check = struct {
         // Edges: the block in the region of the antialiasing check, still, with the temporal pass on.
         const roi = aa.Roi.of(off);
         const base = aa.Edges.find(off, roi);
-        std.debug.print("hero3d: taa check: {d} hard edge pixels around the block\n", .{base.n});
+        std.debug.print("checks3d: taa check: {d} hard edge pixels around the block\n", .{base.n});
         if (base.n < 150) {
             self.fail("only {d} hard edge pixels in the block's region, is the block in view?", .{base.n});
             return 1;
@@ -129,7 +128,7 @@ pub const Check = struct {
         const s_taa = base.soften(ref, roi);
         const s_ss = base.soften(ss, roi);
         const s_up = base.soften(up, roi);
-        std.debug.print("hero3d: taa check: edge pixels with a value in between: off {d:.2}, taa {d:.2}, render scale 1.5 {d:.2}, 0.75 {d:.2}\n", .{ s_off, s_taa, s_ss, s_up });
+        std.debug.print("checks3d: taa check: edge pixels with a value in between: off {d:.2}, taa {d:.2}, render scale 1.5 {d:.2}, 0.75 {d:.2}\n", .{ s_off, s_taa, s_ss, s_up });
         if (s_off > 0.02) self.fail("without antialiasing {d:.2} of the edge pixels have in-between values, wanted about none", .{s_off});
         if (s_taa < 0.35) self.fail("with temporal antialiasing only {d:.2} of the edge pixels have in-between values, wanted at least 0.35", .{s_taa});
         if (s_ss < 0.35 or s_ss <= s_off + 0.2) self.fail("at render scale 1.5 only {d:.2} of the edge pixels have in-between values (1: {d:.2})", .{ s_ss, s_off });
@@ -141,7 +140,7 @@ pub const Check = struct {
         const present = diff(mean(gone, left), mean(ref, left));
         const trail = diff(mean(back, left), mean(ref, left));
         const returned = diff(mean(back, home), mean(ref, home));
-        std.debug.print("hero3d: taa check: mover away shows {d:.1} levels of it at its place (it was not there at rest), {d:.1} after it left {d} frames ago; back home {d:.1} off\n", .{ present, trail, settle, returned });
+        std.debug.print("checks3d: taa check: mover away shows {d:.1} levels of it at its place (it was not there at rest), {d:.1} after it left {d} frames ago; back home {d:.1} off\n", .{ present, trail, settle, returned });
         if (present < 25) self.fail("the mover is not at its far place in the shot (only {d:.1} levels of difference)", .{present});
         if (trail > 1.5) self.fail("{d:.1} levels of the mover are left {d} frames after it moved: a ghost", .{ trail, settle });
         if (returned > 3) self.fail("the mover is {d:.1} levels off at its own place {d} frames after it came back", .{ returned, settle });
@@ -160,11 +159,11 @@ pub const Check = struct {
             if (r < 70 and g > 100) left_n += 1;
             if (r > 190 and @abs(g - 128) > 60) vertical += 1;
         }
-        std.debug.print("hero3d: taa check: velocity view: {d} pixels move right, {d} left, {d} of the right ones also up or down\n", .{ right, left_n, vertical });
+        std.debug.print("checks3d: taa check: velocity view: {d} pixels move right, {d} left, {d} of the right ones also up or down\n", .{ right, left_n, vertical });
         if (right < 3000) self.fail("the mover going right shows on only {d} pixels of the velocity view", .{right});
         if (left_n * 4 > right) self.fail("{d} pixels of the velocity view move left while the mover goes right ({d} pixels)", .{ left_n, right });
         if (vertical * 4 > right) self.fail("the mover going right also moves up or down in the velocity view ({d} of {d} pixels)", .{ vertical, right });
-        if (!self.failed) std.debug.print("hero3d: taa check ok\n", .{});
+        if (!self.failed) std.debug.print("checks3d: taa check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 
@@ -188,9 +187,9 @@ fn setScale(scale: f32, resample: bool) void {
     setPass("resample", resample);
 }
 
-pub fn place(sim: *game.Sim, at: Vec3) void {
-    const ent = game.byName(&sim.world, "mover") orelse return;
-    sim.world.get(tr.Transform3D, ent).?.pos = at;
+pub fn place(world: *ecs.World, at: Vec3) void {
+    const ent = common.byName(world, "mover") orelse return;
+    world.get(tr.Transform3D, ent).?.pos = at;
 }
 
 pub fn pixelOf(vp: m3.Mat4, at: Vec3, img: gfx.Rgba) [2]i32 {

@@ -2,7 +2,7 @@
 const std = @import("std");
 const e = @import("enginex");
 const game = @import("game.zig");
-const taa_check = @import("taa_check.zig");
+const passes = @import("passes.zig");
 
 const gfx = e.gfx;
 const render3d = e.render3d;
@@ -444,8 +444,8 @@ pub const Check = struct {
                 if (s == 0) {
                     showOnly(sim, .cube);
                     setShadows(sim, false);
-                    taa_check.setPass("taa", true);
-                    taa_check.setPass("velocity_view", true);
+                    passes.setPass("taa", true);
+                    passes.setPass("velocity_view", true);
                     setWeights(sim, .cube, if (x.kind == .vel_still) .{ 0.6, 0, 0 } else .{ 0, 0, 0 });
                 }
                 if (x.kind == .vel_move and s >= 1 and s < 24) setWeights(sim, .cube, .{ 0.03 * @as(f32, @floatFromInt(s)), 0, 0 });
@@ -464,8 +464,8 @@ pub const Check = struct {
             self.extra_step = 0;
             self.extra += 1;
             if (self.extra == extras.len) {
-                taa_check.setPass("taa", false);
-                taa_check.setPass("velocity_view", false);
+                passes.setPass("taa", false);
+                passes.setPass("velocity_view", false);
                 setShadows(sim, false);
                 moveEntity(sim, "grid", Vec3.v(0, 0, 0));
                 moveEntity(sim, "grid2", Vec3.v(0, 0, 0));

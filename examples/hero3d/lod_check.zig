@@ -17,7 +17,7 @@
 const std = @import("std");
 const e = @import("enginex");
 const game = @import("game.zig");
-const taa_check = @import("taa_check.zig");
+const passes = @import("passes.zig");
 
 const gfx = e.gfx;
 const render3d = e.render3d;
@@ -142,7 +142,7 @@ pub const Check = struct {
     }
 
     fn configure(self: *Check, sim: *game.Sim, run: Run) void {
-        taa_check.setPass("taa", run.taa);
+        passes.setPass("taa", run.taa);
         const mr = prop(sim) orelse return;
         lod.settings = self.base;
         lod.settings.enabled = run.kind == .on or run.kind == .wobble or run.kind == .hook;

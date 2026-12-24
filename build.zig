@@ -851,14 +851,20 @@ pub fn build(b: *std.Build) !void {
     const test_checks3d_editor = b.step("test-checks3d-editor", "The editor checks of checks/3d (window and GPU)");
     for (checks3d_manifest.checks) |c| {
         const step = b.step(b.fmt("test-checks3d-{s}", .{c.name}), c.about);
-        const r = b.addRunArtifact(checks3d.exe);
-        r.setCwd(b.path("."));
-        r.addArg(b.fmt("--check={s}", .{c.name}));
-        r.addArg(if (c.kind == .editor) "--editor" else "--lockstep");
-        r.has_side_effects = true;
-        r.expectExitCode(0);
-        step.dependOn(&r.step);
-        (if (c.kind == .editor) test_checks3d_editor else test_checks3d).dependOn(&r.step);
+        if (c.kind == .editor and !opt_editor) continue;
+        var prev: ?*std.Build.Step = null;
+        for (c.runs) |run| {
+            const r = b.addRunArtifact(checks3d.exe);
+            r.setCwd(b.path("."));
+            r.addArgs(&.{ b.fmt("--check={s}", .{c.name}), b.fmt("--run={s}", .{run.name}) });
+            r.addArg(if (c.kind == .editor) "--editor" else "--lockstep");
+            r.has_side_effects = true;
+            r.expectExitCode(0);
+            if (prev) |p| r.step.dependOn(p);
+            prev = &r.step;
+            step.dependOn(&r.step);
+            (if (c.kind == .editor) test_checks3d_editor else test_checks3d).dependOn(&r.step);
+        }
     }
     const opt_check = b.option([]const u8, "check", "The checks3d entry that bench-checks3d runs");
     const bench_checks3d = b.step("bench-checks3d", "Benchmark one checks3d entry: -Dcheck=<name>, an entry of checks/3d/manifest.zig with .bench = true");
@@ -1067,113 +1073,6 @@ pub fn build(b: *std.Build) !void {
         r.has_side_effects = true;
         r.expectExitCode(0);
         test_hero3d_morph.dependOn(&r.step);
-    }
-
-    // Needs a window and a GPU too: MSAA and FXAA soften the silhouette of a block, and the editor's
-    // target preview follows the FXAA switch even when no view panel is visible.
-    const test_hero3d_aa = b.step("test-hero3d-aa", "Rendered checks of MSAA and FXAA and of the editor preview (window and GPU)");
-    {
-        var prev_aa: ?*std.Build.Step = null;
-        const cases = [_][]const []const u8{
-            &.{ "--aa-check", "--lockstep" },
-            &.{ "--editor", "--editor-aa-check" },
-            &.{ "--editor", "--editor-aa-check", "--editor-aa-focus=Game" },
-        };
-        for (cases) |args| {
-            if (std.mem.eql(u8, args[0], "--editor") and !opt_editor) continue;
-            const r = b.addRunArtifact(hero3d.exe);
-            r.setCwd(b.path("."));
-            r.addArgs(args);
-            if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
-            r.has_side_effects = true;
-            r.expectExitCode(0);
-            if (prev_aa) |p| r.step.dependOn(p);
-            prev_aa = &r.step;
-            test_hero3d_aa.dependOn(&r.step);
-        }
-    }
-
-    // Needs a window and a GPU: temporal antialiasing softens a silhouette and leaves no ghost of a
-    // block that moved, and the render scale keeps the window's size and softens at 1.5.
-    const test_hero3d_taa = b.step("test-hero3d-taa", "Rendered check of temporal antialiasing and the render scale (window and GPU)");
-    {
-        const r = b.addRunArtifact(hero3d.exe);
-        r.setCwd(b.path("."));
-        r.addArgs(&.{ "--taa-check", "--lockstep" });
-        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
-        r.has_side_effects = true;
-        r.expectExitCode(0);
-        test_hero3d_taa.dependOn(&r.step);
-        // The sharpening of the temporal pass cannot push a bright rim past its bound.
-        const sharpen = b.addRunArtifact(hero3d.exe);
-        sharpen.setCwd(b.path("."));
-        sharpen.addArgs(&.{ "--taa-sharpen-check", "--lockstep" });
-        if (opt_art) |dir| sharpen.addArg(b.fmt("--assets={s}", .{dir}));
-        sharpen.has_side_effects = true;
-        sharpen.expectExitCode(0);
-        sharpen.step.dependOn(&r.step);
-        test_hero3d_taa.dependOn(&sharpen.step);
-        const motion = b.addRunArtifact(hero3d.exe);
-        motion.setCwd(b.path("."));
-        motion.addArgs(&.{ "--taa-motion-check", "--lockstep" });
-        if (opt_art) |dir| motion.addArg(b.fmt("--assets={s}", .{dir}));
-        motion.has_side_effects = true;
-        motion.expectExitCode(0);
-        motion.step.dependOn(&sharpen.step);
-        test_hero3d_taa.dependOn(&motion.step);
-        if (opt_editor) {
-            const scene_view = b.addRunArtifact(hero3d.exe);
-            scene_view.setCwd(b.path("."));
-            scene_view.addArgs(&.{ "--editor", "--editor-taa-check" });
-            if (opt_art) |dir| scene_view.addArg(b.fmt("--assets={s}", .{dir}));
-            scene_view.has_side_effects = true;
-            scene_view.expectExitCode(0);
-            scene_view.step.dependOn(&motion.step);
-            test_hero3d_taa.dependOn(&scene_view.step);
-        }
-    }
-
-    const test_hero3d_fsr2 = b.step("test-hero3d-fsr2", "Rendered check of FSR2 upscaling (window and GPU)");
-    {
-        const r = b.addRunArtifact(hero3d.exe);
-        r.setCwd(b.path("."));
-        r.addArgs(&.{ "--fsr2-check", "--lockstep" });
-        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
-        r.has_side_effects = true;
-        r.expectExitCode(0);
-        test_hero3d_fsr2.dependOn(&r.step);
-    }
-
-    // Needs a window and a GPU: SMAA smooths a silhouette, keeps more of a grille and of a texture than
-    // FXAA does, and with the pass off copies its input. The first run takes the shots without SMAA and
-    // with FXAA on the default graph, the second takes SMAA's and compares.
-    const test_hero3d_smaa = b.step("test-hero3d-smaa", "Rendered check of SMAA (window and GPU)");
-    {
-        var prev_smaa: ?*std.Build.Step = null;
-        for ([_][]const u8{ "--smaa-ref", "--smaa-check" }) |flag| {
-            const r = b.addRunArtifact(hero3d.exe);
-            r.setCwd(b.path("."));
-            r.addArgs(&.{ flag, "--lockstep" });
-            if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
-            r.has_side_effects = true;
-            r.expectExitCode(0);
-            if (prev_smaa) |p| r.step.dependOn(p);
-            prev_smaa = &r.step;
-            test_hero3d_smaa.dependOn(&r.step);
-        }
-    }
-
-    // Needs a window and a GPU: one process switches the default graph through every antialiasing and
-    // upscaling mode with the runtime settings, and the shots after "off" equal the native shot.
-    const test_hero3d_quality = b.step("test-hero3d-quality", "Rendered check of the antialiasing and upscaling settings (window and GPU)");
-    {
-        const r = b.addRunArtifact(hero3d.exe);
-        r.setCwd(b.path("."));
-        r.addArgs(&.{ "--quality-check", "--lockstep" });
-        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
-        r.has_side_effects = true;
-        r.expectExitCode(0);
-        test_hero3d_quality.dependOn(&r.step);
     }
 
     const test_hero3d_volfog = b.step("test-hero3d-volfog", "Rendered check of volumetric fog (window and GPU)");

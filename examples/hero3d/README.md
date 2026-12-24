@@ -46,8 +46,7 @@ zig build -Doptimize=ReleaseFast hero3d -- --bench=out.json --frames=600
 | `--scale=N` | With `--lockstep` and a shot or a rendered check: pixels per point of the offscreen image (default 1). |
 | `--unthrottled` | With `--no-vsync` on macOS: render as fast as the GPU allows (for GPU timing). |
 | `--msaa=1\|2\|4\|8`, `--fxaa`, `--no-fxaa` | Samples of the `hdr` and `depth` targets and the `fxaa` pass, over what `hero3d.zon` says (it has 4x MSAA, FXAA off). |
-| `--taa`, `--render-scale=<f>`, `--debug=velocity`, `--aa-graph` | Load `hero3d_aa.zon`: temporal antialiasing (no MSAA unless `--msaa`), the scene at `f` times the window size with a resample pass (Lanczos down, sharpened bilinear up), the velocity target as colour. |
-| `--smaa`, `--smaa-preset=low\|medium\|high\|ultra`, `--smaa-threshold=<f>`, `--no-smaa` | Load `hero3d_smaa.zon`: SMAA 1x on the tonemapped image, without MSAA unless `--msaa` is given; `--no-smaa` is the same graph with the pass off. |
+| `--taa`, `--fsr2`, `--fsr2-quality=quality\|balanced\|performance\|ultra` | With `--particles`: the particles graph gets temporal antialiasing or FSR2. |
 | `--exposure`, `--exposure-multiplier=<f>`, `--exposure-speed=<f>`, `--exposure-scale=<f>`, `--exposure-off`, `--exposure-no-stage` | Load `hero3d_exposure.zon` (hero3d.zon plus the `exposure` stage) and give both cameras auto exposure (`Camera3D.exposure`); `--exposure-off` leaves the cameras as they are, `--exposure-no-stage` has the default graph (the baseline of a benchmark). |
 | `--tonemap=aces_fit\|linear\|reinhard\|filmic\|aces\|agx`, `--tonemap-white=<f>` | The scene's Environment picks the tonemap curve and the white point. |
 | `--exposure-check` | Window check of exposure, auto exposure and the curves; run `--exposure-ref` first for its reference shot (`zig build test-hero3d-exposure` does both). |
@@ -67,8 +66,6 @@ zig build -Doptimize=ReleaseFast hero3d -- --bench=out.json --frames=600
 | `--debugdraw-check` | Window check of debug drawing (`zig build test-hero3d-debugdraw`). |
 | `--sdfgi`, `--sdfgi-off`, `--sdfgi-no-stage`, `--sdfgi-cascades=<n>`, `--sdfgi-bounce=<f>`, `--sdfgi-debug=gi\|cascades` | Load `hero3d_sdfgi.zon` (hero3d.zon plus the `sdfgi` stage) and the room of `checks/sdfgi.scene`: a closed room with a red wall, a green wall, a skylight the sun shines through onto the red wall and the floor, a lamp on the floor and a partition that shuts a second lamp in a corner. The Environment asks for SDFGI. `--sdfgi-off` keeps the stage in the graph, switched off, `--sdfgi-no-stage` has the same room with the default graph (the baseline for timing), `--sdfgi-debug=gi` shows the light of the probes alone and `cascades` tints each pixel by the cascade that lights it. |
 | `--sdfgi-check` | Window check of SDFGI; run `--sdfgi-ref` first for its reference shot (`zig build test-hero3d-sdfgi` does both). |
-| `--quality-check` | Default graph: adds what it lacks, switches through none, FXAA, SMAA, MSAA, TAA, FSR2, a render scale and off with `gfx.setAntialiasing` and `gfx.setUpscaler`, and checks the shots. |
-| `--fsr2`, `--fsr2-quality=quality\|balanced\|performance\|ultra`, `--no-fsr2`, `--render-scale=<f>` | Load `hero3d_fsr2.zon`: FSR2 upscaling of the scene rendered at `f` (0.5 by default) or at the size the quality mode asks for; `--no-fsr2` is the same graph with a plain bilinear copy. |
 | `--no-ssao`, `--no-fog` | Switch the ambient occlusion passes off in the graph, and fog off in the scene, to compare or time them. |
 | `--shot=/abs/file.png` | Saves a screenshot. |
 | `--view=orbit\|fp`, `--yaw`, `--pitch`, `--distance`, `--hero-at=x,z` | The starting view. |
@@ -93,12 +90,6 @@ zig build -Doptimize=ReleaseFast hero3d -- --bench=out.json --frames=600
 | `--occlusion-wall=<n>` | A wall in front of an n x n field of props, for timing occlusion culling. |
 | `--occlusion-check` | Window check of occlusion culling on `checks/occlusion.scene`: a camera path past a wall with a fast turn and cuts, shot with culling off, off again and on; every 16 x 16 block of every frame with culling on must match the run with it off, and the draw counts must drop behind the wall. Build step `test-hero3d-occlusion`. |
 | `--no-roughness-limiter` | The roughness limiter off (it is on by default). `--roughness-amount=<f>` (0.25) and `--roughness-limit=<f>` (0.18) tune it. |
-| `--aa-check` | Window check that MSAA and FXAA soften the edges of a block. |
-| `--taa-check` | Window check of temporal antialiasing, ghosting, the velocity view and the render scale. |
-| `--taa-motion-check` | Window check of the motion TAA reprojects with: a walking masked leaf (smear, block flicker), a swaying masked skinned leaf, a rising blended leaf, and the first frame of a model that took the index of a destroyed one. |
-| `--fsr2-check` | Window check of FSR2: sharper than a bilinear resample at the same render scale, no ghost, a camera cut starts again. |
-| `--editor --editor-taa-check` | Editor check that the Scene view softens an edge with the temporal pass on, and no ghost of a block that left and came back stays visible (not a test of the velocity). |
-| `--editor --editor-aa-check` | Editor check that the Render Graph panel's preview follows the FXAA switch. Takes `--editor-aa-focus=Game` and `--editor-aa-shot=<dir>`. |
 | `--bench=<out.json>` | Writes a profiler report. Takes `--frames=N` and `--warmup=N`. |
 | `--report-startup` | Prints where launch time goes. |
 
@@ -110,11 +101,6 @@ zig build test-hero3d-golden   # autopilot hashes against the values in pins.zig
 zig build hero3d-hash          # print the hashes, to compare machines
 zig build test-hero3d-render   # window and GPU: the drawn run gives the pinned hashes, and a real-time run loads
 zig build test-hero3d-shadow-bias # offscreen by default: shadow bias in metres, contact gaps, acne and the cascade fit in screenshots
-zig build test-hero3d-aa       # window and GPU: MSAA and FXAA in screenshots, and the editor preview
-zig build test-hero3d-taa      # window and GPU: temporal antialiasing, velocity and render scale in screenshots
-zig build test-hero3d-fsr2     # window and GPU: FSR2 against a bilinear resample, ghosting and a camera cut in screenshots
-zig build test-hero3d-smaa     # window and GPU: SMAA against FXAA on edges, thin rods and a texture in screenshots
-zig build test-hero3d-quality  # window and GPU: gfx.setAntialiasing and gfx.setUpscaler through every mode, off equals native
 ```
 
 `-Dart=<dir>` points these steps at another asset folder.

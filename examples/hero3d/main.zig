@@ -16,8 +16,6 @@
 //!   zig build hero3d -- --influence8-check              (window: vertices weighted to 8 joints are drawn where all 8 weights put them)
 //!   zig build hero3d -- --occlusion-check               (window: a frame path with occlusion culling on equals the same path with it off)
 //!   zig build hero3d -- --occlusion-wall=40 --occlusion-culling   (a wall in front of a field of props to time it)
-//!   zig build hero3d -- --aa-check                       (window: MSAA and FXAA soften the edges of a block)
-//!   zig build hero3d -- --editor --editor-aa-check [--editor-aa-focus=Game]   (window: the panel preview follows the FXAA switch)
 //!   zig build hero3d -- --headless --anim-check          (a door tween and a light timeline: events on their ticks, the same numbers with 0 and all workers)
 //!   zig build hero3d -- --headless --animgraph-check     (an animation graph on the hero's model: states, weights, events, masked layer, hash across workers and a reload)
 //!   zig build hero3d -- --editor --editor-nav-check     (window and GPU: Bake navigation in the editor, sent to zig-out/nav_bake, writes the bytes of the committed hero3d.navmesh; the Scene view shows the mesh and the wolf's path, the Game view neither; `--editor-nav-shots=<dir>` keeps the pictures)
@@ -36,8 +34,7 @@
 //! Options: --view=orbit|fp --yaw=<rad> --pitch=<rad> --distance=<m> --hero-at=<x>,<z> --debug=<name>
 //! --no-shadows --no-vsync --unthrottled (macOS, with --no-vsync) --scene=<file> --graph=<file>
 //! --report-startup --workers=<n> --msaa=1|2|4|8 (samples of the hdr and depth targets) --fxaa | --no-fxaa
-//! --taa (temporal antialiasing, no MSAA unless --msaa) --render-scale=<f> (0.25 to 4: below 1 renders smaller and scales
-//! up, above 1 supersamples) --debug=velocity, or --aa-graph for the graph alone: these load hero3d_aa.zon, which hero3d.zon does not have the passes for
+//! --taa and --fsr2 [--fsr2-quality=quality|balanced|performance|ultra] with --particles: the particles graph gets that mode
 //! --glow (glow of the scene's Environment, in hero3d_glow.zon) --glow-off (the stage in the graph, switched off) --glow-no-stage
 //! (the default graph, the baseline of a benchmark) --glow-blend=additive|screen|softlight|replace|mix --glow-intensity=<f> --glow-levels=<n> (levels 1 to n at weight 0.5)
 //! --glow-check, with --glow-ref for its reference shot (the rendered check of the glow, window and GPU)
@@ -52,13 +49,6 @@
 //! ground in view, for benchmarks) --decal-check (the rendered check of decals: footprint, fades, normal fade, cull mask, orbiting without flicker, window and GPU)
 //! --debug-draw (debug shapes: the wolf's route and its sight and lose ranges, a sphere on every crystal; in the game and, with --editor, in the Scene view)
 //! --debugdraw-check (the rendered check of debug drawing: a line in front of a wall, a depth tested box behind it, the same box on top, a 2D circle, window and GPU)
-//! --taa-motion-check (masked leaves under temporal antialiasing: smear and flicker of a walking cut-out, and the first frame of a model that took the index of a destroyed one)
-//! --editor --editor-taa-check (the editor's Scene view softens an edge with the temporal pass on, and no ghost of a block that left and came back stays visible)
-//! --taa-sharpen-check (a cube that emits 5.0 on a floor that emits 0.1: the sharpening of the temporal pass stays within its bound)
-//! --fsr2 (FSR2 upscaling at --render-scale=<f>, 0.5 by default) --fsr2-quality=quality|balanced|performance|ultra (the scale of that mode)
-//! --no-fsr2 (the same graph with a plain bilinear resample): these load hero3d_fsr2.zon
-//! --smaa (SMAA 1x on the tonemapped image, no MSAA unless --msaa) --smaa-preset=low|medium|high|ultra --smaa-threshold=<f>
-//! --no-smaa (the same graph with the pass off): these load hero3d_smaa.zon
 //! --volumetric (volumetric fog in the scene's Environment, with --volfog-grid=<w>x<h>x<d> for the grid and
 //! --no-volfog-temporal for no history, --volfog-density=<f>): loads hero3d_volumetric.zon, which hero3d.zon does not have the stage for
 //! --volfog-check (the rendered check of the volumetric fog, window and GPU)
@@ -89,7 +79,6 @@
 //! entities with hero3d.zon, the baseline of a benchmark): loads hero3d_particles.zon
 //! --trails-check, with --trails-ref for its reference shot and --trails-repeat for the second run (the rendered check of the
 //! trails, window and GPU)
-//! --quality-check (gfx.setAntialiasing and gfx.setUpscaler through every mode on the default graph, window and GPU)
 //! The assets are in `assets/` next to this file. `--assets=<folder>` points at another folder.
 const std = @import("std");
 const e = @import("enginex");
@@ -98,18 +87,11 @@ const autopilot = @import("autopilot.zig");
 
 const ecs = e.ecs;
 const gfx = e.gfx;
-const aa_check = @import("aa_check.zig");
 const shadow_bias_check = @import("shadow_bias_check.zig");
-const taa_check = @import("taa_check.zig");
-const taa_sharpen_check = @import("taa_sharpen_check.zig");
-const taa_motion_check = @import("taa_motion_check.zig");
 const glow_check = @import("glow_check.zig");
 const dof_check = @import("dof_check.zig");
 const exposure_check = @import("exposure_check.zig");
 const decal_check = @import("decal_check.zig");
-const fsr2_check = @import("fsr2_check.zig");
-const smaa_check = @import("smaa_check.zig");
-const quality_check = @import("quality_check.zig");
 const volfog_check = @import("volfog_check.zig");
 const ssr_check = @import("ssr_check.zig");
 const ssr_turn_check = @import("ssr_turn_check.zig");
@@ -126,10 +108,6 @@ const skin256_check = @import("skin256_check.zig");
 const influence8_check = @import("influence8_check.zig");
 const morph_check = @import("morph_check.zig");
 const occlusion_check = @import("occlusion_check.zig");
-const editor_aa_check = @import("editor_aa_check.zig");
-var editor_aa: editor_aa_check.Check = .{};
-const editor_taa_check = @import("editor_taa_check.zig");
-var editor_taa: editor_taa_check.Check = .{};
 const editor_nav_check = @import("editor_nav_check.zig");
 var editor_nav: editor_nav_check.Check = .{};
 const prof = e.profiler;
@@ -184,35 +162,14 @@ var opt_walk = false;
 var opt_streaming_budget: ?f32 = null;
 var shot_path: ?[:0]const u8 = null;
 var shot_tick: u32 = 70;
-var aa_checker: ?aa_check.Check = null;
 var shadow_bias_checker: ?shadow_bias_check.Check = null;
 var run_frames: u32 = 0;
 /// `--msaa` and `--fxaa` / `--no-fxaa`, applied to the render graph once it is running.
 var opt_msaa: ?u8 = null;
 var opt_fxaa: ?bool = null;
-/// `--taa`, `--render-scale=<f>` and `--debug=velocity` need the passes of hero3d_aa.zon.
 var opt_taa = false;
 var opt_fsr2 = false;
-var opt_render_scale: ?f32 = null;
-var opt_velocity_view = false;
-var aa_graph = false;
-var taa_checker: ?taa_check.Check = null;
-var taa_sharpen_checker: ?taa_sharpen_check.Check = null;
-var taa_motion_checker: ?taa_motion_check.Check = null;
-/// `--fsr2`, `--fsr2-quality=<mode>`, `--no-fsr2` and `--fsr2-check` need the passes of hero3d_fsr2.zon.
-var fsr2_graph = false;
 var opt_fsr2_quality: ?f32 = null;
-var opt_no_fsr2 = false;
-var fsr2_checker: ?fsr2_check.Check = null;
-/// `--smaa`, `--smaa-preset=<name>`, `--smaa-threshold=<f>`, `--no-smaa` and `--smaa-check` need the passes of hero3d_smaa.zon.
-var smaa_graph = false;
-var opt_smaa_preset: ?f32 = null;
-var opt_smaa_threshold: ?f32 = null;
-var opt_no_smaa = false;
-var smaa_checker: ?smaa_check.Check = null;
-var smaa_ref_checker: ?smaa_check.Reference = null;
-/// `--quality-check` switches the settings of the default graph through every mode at run time.
-var quality_checker: ?quality_check.Check = null;
 var volfog_checker: ?volfog_check.Check = null;
 var ssr_checker: ?ssr_check.Check = null;
 var ssr_turn_checker: ?ssr_turn_check.Check = null;
@@ -313,7 +270,7 @@ fn tickGame(dt: f32) void {
     if (ap) |*a| {
         a.step(sim);
         if (opt_spin) sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?.yaw += dt * 0.35;
-    } else if (aa_checker == null and shadow_bias_checker == null and volfog_checker == null and ssr_checker == null and ssr_turn_checker == null and ssil_checker == null and sdfgi_checker == null and streaming_checker == null and particles_checker == null and trails_checker == null) readControls();
+    } else if (shadow_bias_checker == null and volfog_checker == null and ssr_checker == null and ssr_turn_checker == null and ssil_checker == null and sdfgi_checker == null and streaming_checker == null and particles_checker == null and trails_checker == null) readControls();
     if (streaming_demo and streaming_checker == null) if (game.byName(&sim.world, "focus")) |ent| {
         sim.world.get(tr.Transform3D, ent).?.pos = Vec3.v(0, 1.6, streaming_check.demoFocusZ(tick_count));
     };
@@ -321,7 +278,6 @@ fn tickGame(dt: f32) void {
         sim.world.get(tr.Transform3D, ent).?.pos.x += 5.0 * dt;
     };
     if (trails_demo and trails_checker == null) trailsDemoStep();
-    if (taa_motion_checker) |*tc| tc.tick(sim, frames, dt);
     sim.tick(dt);
     if (ap) |*a| {
         a.after(sim);
@@ -379,24 +335,13 @@ fn renderGame(alpha: f32) void {
     if (frames == 1) {
         setAntialiasing(opt_msaa, opt_fxaa);
         applyEffectFlags();
-        applyAaOptions();
-        applyFsr2Options();
-        applySmaaOptions();
     }
     if (run_frames != 0 and frames >= run_frames) e.app.requestQuit(0);
-    if (aa_checker) |*ac| if (ac.step(frames, tick_count)) |code| e.app.requestQuit(code);
     if (shadow_bias_checker) |*hc| if (hc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
-    if (taa_checker) |*tc| if (tc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
-    if (taa_sharpen_checker) |*tc| if (tc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
-    if (taa_motion_checker) |*tc| if (tc.step(frames, tick_count)) |code| e.app.requestQuit(code);
     if (glow_checker) |*gc| if (gc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (dof_checker) |*dc| if (dc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (exposure_checker) |*xc| if (xc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (decal_checker) |*dc| if (dc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
-    if (fsr2_checker) |*fc| if (fc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
-    if (smaa_checker) |*sc| if (sc.step(frames, tick_count)) |code| e.app.requestQuit(code);
-    if (smaa_ref_checker) |*sc| if (sc.step(frames, tick_count)) |code| e.app.requestQuit(code);
-    if (quality_checker) |*qc| if (qc.step(frames, tick_count)) |code| e.app.requestQuit(code);
     if (volfog_checker) |*vc| if (vc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (ssr_checker) |*sc| if (sc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
     if (ssr_turn_checker) |*sc| if (sc.step(sim, frames, tick_count)) |code| e.app.requestQuit(code);
@@ -448,62 +393,6 @@ fn setAntialiasing(samples: ?u8, fxaa: ?bool) void {
     if (fxaa) |on| for (h.parsed.graph.passes, 0..) |p, i| {
         if (std.mem.eql(u8, p.name, "fxaa")) _ = h.setEnabled(i, on);
     };
-}
-
-fn setPass(h: anytype, name: []const u8, on: bool) void {
-    for (h.parsed.graph.passes, 0..) |p, i| {
-        if (std.mem.eql(u8, p.name, name)) _ = h.setEnabled(i, on);
-    }
-}
-
-/// `--taa`, `--render-scale` and `--debug=velocity` on hero3d_aa.zon, as the Render Graph panel would set them.
-fn applyAaOptions() void {
-    if (!aa_graph) return;
-    const h = gfx.graphHost() orelse return;
-    setPass(h, "taa", opt_taa);
-    if (opt_render_scale) |s| {
-        if (!h.setRenderScale(s)) std.debug.print("hero3d: --render-scale={d}: out of range\n", .{s});
-        setPass(h, "resample", true);
-    }
-    if (opt_velocity_view) setPass(h, "velocity_view", true);
-}
-
-/// `--fsr2-quality`, `--render-scale` and `--no-fsr2` on hero3d_fsr2.zon, as the Render Graph panel would set them.
-fn applyFsr2Options() void {
-    if (!fsr2_graph) return;
-    const h = gfx.graphHost() orelse return;
-    if (opt_render_scale) |s| {
-        if (!h.setRenderScale(s)) std.debug.print("hero3d: --render-scale={d}: out of range\n", .{s});
-    }
-    if (opt_velocity_view) setPass(h, "velocity_view", true);
-    for (h.parsed.graph.passes, 0..) |p, i| {
-        if (!std.mem.eql(u8, p.name, "fsr2")) continue;
-        if (opt_fsr2_quality) |q| _ = h.setConstant(i, "quality", &.{q});
-        if (opt_no_fsr2) _ = h.setEnabled(i, false);
-    }
-}
-
-/// `--smaa-preset`, `--smaa-threshold` and `--no-smaa` on hero3d_smaa.zon: the pass is on unless told otherwise.
-fn applySmaaOptions() void {
-    if (!smaa_graph) return;
-    const h = gfx.graphHost() orelse return;
-    for (h.parsed.graph.passes, 0..) |p, i| {
-        if (!std.mem.eql(u8, p.name, "smaa")) continue;
-        if (opt_smaa_preset) |v| _ = h.setConstant(i, "preset", &.{v});
-        if (opt_smaa_threshold) |v| _ = h.setConstant(i, "edge_threshold", &.{v});
-        _ = h.setEnabled(i, !opt_no_smaa);
-    }
-}
-
-/// How the SMAA check changes the pass: the calls the Render Graph panel makes.
-fn smaaSetter(on: bool, preset: f32, threshold: f32) void {
-    const h = gfx.graphHost() orelse return;
-    for (h.parsed.graph.passes, 0..) |p, i| {
-        if (!std.mem.eql(u8, p.name, "smaa")) continue;
-        _ = h.setConstant(i, "preset", &.{preset});
-        _ = h.setConstant(i, "edge_threshold", &.{threshold});
-        _ = h.setEnabled(i, on);
-    }
 }
 
 /// `--no-ssao` and `--no-fog`: the passes of ambient occlusion off in the graph, fog off in the scene.
@@ -1034,10 +923,6 @@ fn sdfgiBenchStep() void {
     }
 }
 
-fn aaSetter(msaa: u8, fxaa: bool) void {
-    setAntialiasing(msaa, fxaa);
-}
-
 fn needWindow(headless: bool, name: []const u8) void {
     if (!headless) return;
     std.debug.print("hero3d: --{s} needs a window\n", .{name});
@@ -1081,8 +966,6 @@ const Graphs = struct {
     ssil: bool = false,
     ssr: bool = false,
     volumetric: bool = false,
-    smaa: bool = false,
-    fsr2: bool = false,
     aa: bool = false,
 };
 
@@ -1101,10 +984,7 @@ fn graphsOf(f: Game.Flags) Graphs {
     g.ssil = (wantSsil(f) and !f.ssil_no_stage) or (f.ssil_check and !f.ssil_ref);
     g.ssr = (wantSsr(f) and !f.ssr_no_stage) or (f.ssr_check and !f.ssr_ref) or f.ssr_turn_check;
     g.volumetric = f.volumetric or (f.volfog_check and !f.volfog_ref);
-    g.smaa = f.smaa or f.smaa_preset != null or f.smaa_threshold != null or f.no_smaa or f.smaa_check;
-    g.fsr2 = !g.smaa and (f.fsr2 or f.fsr2_quality != null or f.no_fsr2 or f.fsr2_check);
-    const velocity = if (f.debug) |d| std.mem.eql(u8, d, "velocity") else false;
-    g.aa = !g.smaa and !g.fsr2 and (f.taa or f.editor_taa_check or f.render_scale != null or velocity or f.taa_check or f.taa_sharpen_check or f.taa_motion_check or f.distance_check or f.lod_check or f.skin256_check or f.influence8_check or f.morph_check or f.aa_graph);
+    g.aa = f.distance_check or f.lod_check or f.skin256_check or f.influence8_check or f.morph_check;
     return g;
 }
 
@@ -1118,8 +998,6 @@ fn graphFile(f: Game.Flags) []const u8 {
     if (g.ssil) return "hero3d_ssil.zon";
     if (g.ssr) return "hero3d_ssr.zon";
     if (g.volumetric) return "hero3d_volumetric.zon";
-    if (g.smaa) return "hero3d_smaa.zon";
-    if (g.fsr2) return "hero3d_fsr2.zon";
     if (g.aa) return "hero3d_aa.zon";
     return "hero3d.zon";
 }
@@ -1198,15 +1076,8 @@ const Game = struct {
         fxaa: bool = false,
         no_fxaa: bool = false,
         taa: bool = false,
-        aa_graph: bool = false,
-        render_scale: ?f32 = null,
         fsr2: bool = false,
         fsr2_quality: ?enum { quality, balanced, performance, ultra } = null,
-        no_fsr2: bool = false,
-        smaa: bool = false,
-        smaa_preset: ?enum { low, medium, high, ultra } = null,
-        smaa_threshold: ?f32 = null,
-        no_smaa: bool = false,
 
         distance_field: u32 = 0,
         skin_crowd: u32 = 0,
@@ -1297,16 +1168,8 @@ const Game = struct {
         morph_check: bool = false,
         morph_mutation: ?morph_check.Mutation = null,
         occlusion_check: bool = false,
-        aa_check: bool = false,
         shadow_bias_check: bool = false,
         sun_atlas: u32 = 4096,
-        taa_check: bool = false,
-        taa_sharpen_check: bool = false,
-        taa_motion_check: bool = false,
-        fsr2_check: bool = false,
-        smaa_check: bool = false,
-        smaa_ref: bool = false,
-        quality_check: bool = false,
         volfog_check: bool = false,
         volfog_ref: bool = false,
         ssr_check: bool = false,
@@ -1332,10 +1195,6 @@ const Game = struct {
         streaming_check: bool = false,
         streaming_ref: bool = false,
 
-        editor_taa_check: bool = false,
-        editor_aa_check: bool = false,
-        editor_aa_focus: ?[:0]const u8 = null,
-        editor_aa_shot: ?[:0]const u8 = null,
         editor_nav_check: bool = false,
         editor_nav_shots: ?[:0]const u8 = null,
         editor_shots: ?[:0]const u8 = null,
@@ -1367,7 +1226,7 @@ const Game = struct {
     }
 
     pub fn wantsShots(f: Flags) bool {
-        return f.shot != null or f.occlusion_check or f.lod_check or f.debugdraw_check or f.skin256_check or f.influence8_check or f.morph_check or f.distance_check or f.particles_check or f.particles_ref or f.particles_repeat or f.trails_check or f.trails_ref or f.trails_repeat or f.streaming_check or f.streaming_ref or f.aa_check or f.shadow_bias_check or f.taa_check or f.taa_sharpen_check or f.taa_motion_check or f.glow_check or f.glow_ref or f.dof_check or f.dof_ref or f.decal_check or f.exposure_check or f.exposure_ref or f.fsr2_check or f.smaa_check or f.smaa_ref or f.quality_check or f.volfog_check or f.volfog_ref or f.ssr_check or f.ssr_turn_check or f.ssr_ref or f.ssil_check or f.ssil_ref or f.sdfgi_check or f.sdfgi_ref;
+        return f.shot != null or f.occlusion_check or f.lod_check or f.debugdraw_check or f.skin256_check or f.influence8_check or f.morph_check or f.distance_check or f.particles_check or f.particles_ref or f.particles_repeat or f.trails_check or f.trails_ref or f.trails_repeat or f.streaming_check or f.streaming_ref or f.shadow_bias_check or f.glow_check or f.glow_ref or f.dof_check or f.dof_ref or f.decal_check or f.exposure_check or f.exposure_ref or f.volfog_check or f.volfog_ref or f.ssr_check or f.ssr_turn_check or f.ssr_ref or f.ssil_check or f.ssil_ref or f.sdfgi_check or f.sdfgi_ref;
     }
 
     pub fn graphName(_: *e.app.Ctx, f: Flags) []const u8 {
@@ -1446,11 +1305,6 @@ const Game = struct {
         };
         skin_crowd = f.skin_crowd;
         run_frames = @intCast(f.run_frames);
-        if (f.aa_check) {
-            needWindow(headless, "aa-check");
-            aa_checker = .{ .set = aaSetter };
-            scene_override = aa_check.scene_text;
-        }
         if (f.no_roughness_limiter) render3d.settings.roughness_limiter = false;
         if (f.roughness_amount) |a| render3d.settings.roughness_limiter_amount = a;
         if (f.roughness_limit) |l| render3d.settings.roughness_limiter_limit = l;
@@ -1464,46 +1318,9 @@ const Game = struct {
         opt_no_fog = f.no_fog;
         if (f.fxaa) opt_fxaa = true;
         if (f.no_fxaa) opt_fxaa = false;
-        opt_taa = f.taa or f.editor_taa_check;
+        opt_taa = f.taa;
         opt_fsr2 = f.fsr2;
-        opt_render_scale = f.render_scale;
-        opt_velocity_view = if (f.debug) |d| std.mem.eql(u8, d, "velocity") else false;
-        if (f.taa_check) {
-            needWindow(headless, "taa-check");
-            taa_checker = .{};
-            scene_override = taa_check.scene_text;
-        }
-        if (f.editor_taa_check) scene_override = taa_check.scene_text;
-        if (f.taa_sharpen_check) {
-            needWindow(headless, "taa-sharpen-check");
-            taa_sharpen_checker = .{};
-            scene_override = taa_sharpen_check.scene_text;
-        }
-        if (f.taa_motion_check) {
-            needWindow(headless, "taa-motion-check");
-            taa_motion_checker = .{};
-            scene_override = taa_motion_check.scene_text;
-        }
         if (f.fsr2_quality) |q| opt_fsr2_quality = @as(f32, @floatFromInt(@backingInt(q) + 1));
-        opt_no_fsr2 = f.no_fsr2;
-        if (f.fsr2_check) {
-            needWindow(headless, "fsr2-check");
-            fsr2_checker = .{};
-            scene_override = taa_check.scene_text;
-        }
-        if (f.smaa_preset) |p| opt_smaa_preset = @as(f32, @floatFromInt(@backingInt(p)));
-        opt_smaa_threshold = f.smaa_threshold;
-        opt_no_smaa = f.no_smaa;
-        if (f.smaa_check) {
-            needWindow(headless, "smaa-check");
-            smaa_checker = .{ .set = smaaSetter };
-            scene_override = smaa_check.scene_text;
-        }
-        if (f.smaa_ref) {
-            needWindow(headless, "smaa-ref");
-            smaa_ref_checker = .{ .set = aaSetter };
-            scene_override = smaa_check.scene_text;
-        }
         if (f.volfog_check) {
             needWindow(headless, "volfog-check");
             volfog_checker = .{};
@@ -1513,11 +1330,6 @@ const Game = struct {
             needWindow(headless, "volfog-ref");
             volfog_checker = .{ .ref = true };
             scene_override = volfog_check.scene_text;
-        }
-        if (f.quality_check) {
-            needWindow(headless, "quality-check");
-            quality_checker = .{};
-            scene_override = quality_check.scene_text;
         }
         opt_no_volfog_temporal = f.no_volfog_temporal;
         opt_volfog_density = f.volfog_density;
@@ -1737,9 +1549,6 @@ const Game = struct {
         ssil_graph = gr.ssil;
         ssr_graph = gr.ssr;
         volumetric_graph = gr.volumetric;
-        smaa_graph = gr.smaa;
-        fsr2_graph = gr.fsr2;
-        aa_graph = gr.aa;
         bindControls();
     }
 
@@ -1760,16 +1569,12 @@ const Game = struct {
     }
 
     pub fn configureEditor(_: *Game, o: *e.editor.Options, f: Flags) void {
-        o.scene_path = if (f.editor_taa_check) "checks/taa.scene" else "hero3d.scene";
+        o.scene_path = "hero3d.scene";
         o.new_entity_components = &.{"Transform3D"};
         o.grid = 1;
         o.script = if (f.editor_nav_check) blk: {
             if (f.editor_nav_shots) |dir| editor_nav.dir = dir;
             break :blk editor_nav.hook();
-        } else if (f.editor_taa_check) editor_taa.hook() else if (f.editor_aa_check) blk: {
-            if (f.editor_aa_focus) |w| editor_aa.focus = if (std.mem.eql(u8, w, "Game")) "Game" else "Scene";
-            editor_aa.shot_dir = f.editor_aa_shot;
-            break :blk editor_aa.hook();
         } else null;
         o.script3 = if (f.editor_shots) |dir| .{
             .dir = dir,

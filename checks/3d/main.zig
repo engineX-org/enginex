@@ -1,7 +1,11 @@
 //! checks3d: the engine's rendered 3D checks, one program. `zig build test-checks3d-<name>` runs one check;
 //! the list is `manifest.zig`.
 //!
-//!   zig build checks3d -- --check=<name> [--lockstep] [--offscreen]
+//!   zig build checks3d -- --check=<name> [--run=<name>] [--lockstep] [--offscreen]
+//!
+//! A check module has a `Check` struct. Optional on it: `start(self, run, shots)` after it is zeroed,
+//! `tick(self, world, frames, dt)` before the world updates, `step(self, world, frames, ticks) ?u8` after each
+//! rendered frame (an exit code ends the run), and `hook(self)` for the editor script of an editor entry.
 const std = @import("std");
 const e = @import("enginex");
 const manifest = @import("manifest.zig");
@@ -32,7 +36,8 @@ var storage: [storage_size]u8 align(storage_align) = undefined;
 
 const Stepper = struct {
     ptr: *anyopaque,
-    stepFn: *const fn (*anyopaque, *ecs.World, u32, u32) ?u8,
+    stepFn: ?*const fn (*anyopaque, *ecs.World, u32, u32) ?u8,
+    tickFn: ?*const fn (*anyopaque, *ecs.World, u32, f32) void,
 };
 
 fn entry(name: []const u8) ?manifest.Check {
@@ -40,19 +45,50 @@ fn entry(name: []const u8) ?manifest.Check {
     return null;
 }
 
-fn begin(name: []const u8) ?Stepper {
+fn runOf(f: Game.Flags) []const u8 {
+    return f.run orelse manifest.default_run;
+}
+
+fn hasRun(c: manifest.Check, run: []const u8) bool {
+    for (c.runs) |r| if (std.mem.eql(u8, r.name, run)) return true;
+    return false;
+}
+
+fn begin(name: []const u8, run: []const u8, shots: ?[]const u8) ?Stepper {
     inline for (0..checks.len) |i| {
         if (std.mem.eql(u8, checks[i].name, name)) {
             const M = Module(i);
             const c: *M.Check = @ptrCast(@alignCast(&storage));
             c.* = .{};
-            const run = struct {
+            if (@hasDecl(M.Check, "start")) c.start(run, shots);
+            const wrap = struct {
                 fn step(p: *anyopaque, world: *ecs.World, frames: u32, ticks: u32) ?u8 {
                     const self: *M.Check = @ptrCast(@alignCast(p));
                     return self.step(world, frames, ticks);
                 }
+                fn tick(p: *anyopaque, world: *ecs.World, frames: u32, dt: f32) void {
+                    const self: *M.Check = @ptrCast(@alignCast(p));
+                    self.tick(world, frames, dt);
+                }
             };
-            return .{ .ptr = c, .stepFn = run.step };
+            return .{
+                .ptr = c,
+                .stepFn = if (@hasDecl(M.Check, "step")) wrap.step else null,
+                .tickFn = if (@hasDecl(M.Check, "tick")) wrap.tick else null,
+            };
+        }
+    }
+    return null;
+}
+
+fn editorScript(name: []const u8, run: []const u8, shots: ?[]const u8) ?e.editor.ScriptHook {
+    inline for (0..checks.len) |i| {
+        if (std.mem.eql(u8, checks[i].name, name)) {
+            const M = Module(i);
+            if (!@hasDecl(M.Check, "hook")) return null;
+            _ = begin(name, run, shots);
+            const c: *M.Check = @ptrCast(@alignCast(&storage));
+            return c.hook();
         }
     }
     return null;
@@ -67,6 +103,7 @@ fn listChecks() void {
 pub const Game = struct {
     pub const Flags = struct {
         check: ?[:0]const u8 = null,
+        run: ?[:0]const u8 = null,
     };
 
     stepper: ?Stepper,
@@ -80,8 +117,8 @@ pub const Game = struct {
         render3d.install(w);
     }
 
-    pub fn init(g: *Game, _: *e.app.Ctx, f: Flags) !void {
-        g.* = .{ .stepper = if (f.check) |name| begin(name) else null, .ticks = 0, .frames = 0 };
+    pub fn init(g: *Game, ctx: *e.app.Ctx, f: Flags) !void {
+        g.* = .{ .stepper = if (f.check) |name| begin(name, runOf(f), ctx.flags.shots) else null, .ticks = 0, .frames = 0 };
     }
 
     pub fn deinit(g: *Game) void {
@@ -94,9 +131,13 @@ pub const Game = struct {
             listChecks();
             return 2;
         };
-        if (entry(name) == null) {
+        const c = entry(name) orelse {
             std.debug.print("checks3d: no check named {s}\n", .{name});
             listChecks();
+            return 2;
+        };
+        if (!hasRun(c, runOf(f))) {
+            std.debug.print("checks3d: {s} has no run named {s}\n", .{ name, runOf(f) });
             return 2;
         }
         if (ctx.mode == .headless) {
@@ -117,16 +158,24 @@ pub const Game = struct {
 
     pub fn graphName(_: *e.app.Ctx, f: Flags) []const u8 {
         const c = entry(f.check orelse return options.graph) orelse return options.graph;
+        for (c.runs) |r| if (std.mem.eql(u8, r.name, runOf(f))) return r.graph orelse c.graph;
         return c.graph;
     }
 
-    pub fn tick(g: *Game, _: *e.app.Ctx, _: f32) void {
+    pub fn configureEditor(_: *Game, o: *e.editor.Options, f: Flags) void {
+        o.new_entity_components = &.{"Transform3D"};
+        o.grid = 1;
+        if (f.check) |name| o.script = editorScript(name, runOf(f), null);
+    }
+
+    pub fn tick(g: *Game, ctx: *e.app.Ctx, dt: f32) void {
         g.ticks += 1;
+        if (g.stepper) |s| if (s.tickFn) |f| f(s.ptr, ctx.world, g.frames, dt);
     }
 
     pub fn render(g: *Game, ctx: *e.app.Ctx, _: f32) void {
         g.frames += 1;
-        if (g.stepper) |s| if (s.stepFn(s.ptr, ctx.world, g.frames, g.ticks)) |code| ctx.quit(code);
+        if (g.stepper) |s| if (s.stepFn) |f| if (f(s.ptr, ctx.world, g.frames, g.ticks)) |code| ctx.quit(code);
     }
 };
 

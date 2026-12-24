@@ -663,8 +663,7 @@ HDR ones. Shadow maps and light clusters
 keep their sizes. The 3D init template has no render scale and no TAA, and keeps
 4x MSAA with FXAA off.
 
-hero3d shows both in `hero3d_aa.zon` (`--taa`, `--render-scale=<f>`, see its
-README).
+`checks/3d/aa.zon` has both (`test-checks3d-taa`).
 
 ### FSR2 upscaling
 
@@ -730,8 +729,7 @@ does not use the C++ runtime; `src/render3d/fsr2.zig` follows `ffx_fsr2.cpp`
 images are fewer than FSR2 uses, so some images are `r32f` or `rgba16f` where the
 runtime has `r16f` or `rg8`, and the atomic counters are storage buffers.
 
-hero3d shows it in `hero3d_fsr2.zon` (`--fsr2`, `--fsr2-quality=<mode>`,
-`--no-fsr2`, see its README).
+`checks/3d/fsr2.zon` has it (`test-checks3d-fsr2`).
 
 ### SMAA
 
@@ -795,8 +793,7 @@ as an `rg8` 160 x 560 and an `r8` 64 x 16 image. The wrapper compiles the three
 programs for Metal, OpenGL, Vulkan and Direct3D 11; the last is checked to
 compile only (`check-cross`).
 
-hero3d shows it in `hero3d_smaa.zon` (`--smaa`, `--smaa-preset=<name>`,
-`--smaa-threshold=<f>`, `--no-smaa`, see its README). mesh2d is a 2D game whose
+`checks/3d/smaa.zon` has it (`test-checks3d-smaa`). mesh2d is a 2D game whose
 `smaa.zon` makes its build take SMAA in: `zig build mesh2d -- --smaa` draws turned rectangles through it.
 
 ### Roughness limiter
@@ -902,7 +899,7 @@ a mode that only needs passes has an Add to graph button. The render scale slide
 scale upscaler, sharpness for FSR2 or the resample pass, and the notes of the plan under them. The
 Volumetric fog, Screen-space reflections, Screen-space indirect lighting, SDFGI, Depth of field and Glow checkboxes switch those stages, greyed with the reason when the
 graph lacks the stage (with an Add to graph button) or the device cannot run it. A 2D
-game's list has None and FXAA, and the four SMAA presets, with an Add to graph button when the graph has no such pass. hero3d checks all of it at run time with `--quality-check`.
+game's list has None and FXAA, and the four SMAA presets, with an Add to graph button when the graph has no such pass. checks3d checks all of it at run time with `test-checks3d-quality`.
 
 ### Render graph file
 
@@ -4788,11 +4785,11 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-checks3d-material` | Materials on `builtin:cube` mean what they say: a smooth metal cube takes the colour of the sky and none of the sun, a matte cube shows the sun, a rough metal cube is blurred, an emissive colour glows, and a cube without a material looks as it always did. Needs a window and a GPU. |
 | `test-checks3d-roughness` | The roughness limiter, on a rippled shiny metal floor seen from above with a camera that moves a millimetre a frame and no TAA: with it on, the share of floor pixels that jump 24 levels between two frames (sparkles) falls at least 10 times and the largest change of a 16 x 16 block between two frames at least 1.3 times; a flat plate of the same metal is not changed by it while the floor is; amount 0 draws what it draws off. Needs a window and a GPU. |
 | `test-checks3d-fx` | Ambient occlusion darkens the foot of a wall and not open floor, and fog moves a far block to its colour and leaves a near one, in screenshots. Needs a window and a GPU. |
-| `test-hero3d-aa` | MSAA and FXAA soften the edges of a block in screenshots, and the editor's target preview follows the FXAA switch. Needs a window and a GPU. |
-| `test-hero3d-taa` | Temporal antialiasing softens the edges of a block and leaves no ghost of a block that moved, the velocity view shows its motion, and the render scale keeps the window size and softens at 1.5. Needs a window and a GPU. |
-| `test-hero3d-fsr2` | FSR2 at half the render scale is closer to the full resolution picture than a bilinear resample, leaves no ghost of a block that moved, and starts again at a camera cut. Needs a window and a GPU. |
+| `test-checks3d-aa` | MSAA and FXAA soften the edges of a block in screenshots, and the editor's target preview follows the FXAA switch. Needs a window and a GPU. |
+| `test-checks3d-taa` | Temporal antialiasing softens the edges of a block and leaves no ghost of a block that moved, the velocity view shows its motion, and the render scale keeps the window size and softens at 1.5. Needs a window and a GPU. |
+| `test-checks3d-fsr2` | FSR2 at half the render scale is closer to the full resolution picture than a bilinear resample, leaves no ghost of a block that moved, and starts again at a camera cut. Needs a window and a GPU. |
 | `test-hero3d-volfog` | Volumetric fog off draws what the graph without the stage draws, byte for byte; a wall's shadow darkens the air; a lamp lights a fog volume; reprojection calms a still picture; a camera cut or a reset drops the history. Needs a window and a GPU. |
-| `test-hero3d-quality` | The antialiasing and upscaling settings: `gfx.setAntialiasing` and `gfx.setUpscaler` through every mode on the default graph, after Add to graph. Needs a window and a GPU. |
+| `test-checks3d-quality` | The antialiasing and upscaling settings: `gfx.setAntialiasing` and `gfx.setUpscaler` through every mode on the default graph, after Add to graph. Needs a window and a GPU. |
 | `test-hero3d-ssr` | Screen-space reflections off (the stage) draw what the graph without the stage draws, byte for byte; a smooth floor shows the colour of a cube where the cube's image lies and not beside it; a rough floor, a cube out of view and a sky of the cube's colour leave the floor as the environment alone draws it, with no dark pixels at the edge of the picture; a still camera gives a still picture, with and without TAA, and the first frame after a camera cut equals the settled one; the silhouette of the reflection of a leaning pillar stays within 0.5 pixels RMS of a straight line (0.6 at half size). Needs a window and a GPU. |
 | `test-hero3d-ssr-turn` | A mirror wall under a black sky turns from 0 (its plane holds the view direction) to 90 degrees (it faces the camera) with a glowing box at the place its reflection shows at the wall's middle: the light the reflections add at 45 degrees, where the ray leaves sideways across the picture, is 0.5 to 2 times the value at 0, past 45 it only falls, by at most 0.35 of its largest value per degree, and at 90 nothing is left; while the wall turns half a degree a frame the largest 16 x 16 block step between frames stays at or below the 0.3008 that Godot gives for the same motion. Offscreen with `-Doffscreen` (the default on Metal and Vulkan), or in a window. |
 | `test-hero3d-ssil` | Screen-space indirect lighting off (the stage) draws what the graph without the stage draws, byte for byte; a white floor beside a lit red wall is redder near it, less farther and not beyond the radius; a white wall in the shade is brighter with a lit one opposite; the picture does not grow over 120 still frames; an open floor under a bright coloured sky and a metal slab do not change; a still camera gives a still picture; a camera on the move keeps the bounce; `resetHistory` and a camera cut drop the history and it comes back; half size, TAA, a render scale and FSR2 show the bounce; switching the light on in a settled still view adds light from the first frames, comes within a measured bound of the settled picture and changes no 16 x 16 block between two frames by more than a camera cut does. Needs a window and a GPU. |
@@ -4801,7 +4798,7 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-hero3d-glow` | Glow off (the stage) draws what the graph without the stage draws, byte for byte; a surface under the threshold adds no glow and is not changed by the blend, one over it glows; a 7 pixel dot at 20.0 has a glow within a band of the measured one (peak 0.10 to 0.22, a tenth at 12 to 35 px); a 2 pixel glint at 300.0 splashes under 0.05; a dot that moves a pixel a frame keeps its glow's peak and energy within x1.2; the dot and a slab sliding 1.5 pixels a frame, without and with TAA, change no 16 x 16 block by more than a bound and keep its step steady; a still camera with TAA gives a still glow; `addToGraph(.taa)` on a graph with the stage puts the temporal pass in front of it. Needs a window and a GPU. |
 | `test-hero3d-exposure` | A camera with the default exposure, and the stage off, draw what the graph without the stage draws, byte for byte; a camera multiplier of 2 and 0.5 scales a wall by 2 and 0.5; each tonemap curve (and white point) reads within 2 levels of a reference at greys of 0.05 to 4; auto exposure starts settled, settles a 0.05 wall and a 0.8 wall to the same display value, falls back smoothly in about 90 frames after a turn from the dark wall to the bright one and rises smoothly on the way back (no reversal, no step beyond a bound, no 16 x 16 block that steps more than 14 levels), and a still camera, without and with TAA, changes no block; `addToGraph(.taa)` on a graph with the stage puts the temporal pass in front of it. Writes `zig-out/exposure_curve.csv`, the mean level and the largest block step of every frame. Needs a window and a GPU. |
 | `test-hero3d-streaming` | Asset streaming over a road of props that holds 2.6 times the memory budget: the streamed models stay under the budget, every prop within the far plane has its model, no update takes more than 20 ms of CPU time of the main thread (wall times are printed, not asserted), everything is freed with the camera far from the road, and a walk back shows no 16 x 16 block that differs from the run with everything loaded (the first run is that reference). Needs a window and a GPU. |
-| `test-hero3d-smaa` | SMAA softens the edges of a block, keeps more of a grille of thin rods and of a texture than FXAA, a higher edge threshold finds fewer edges, and with the pass off the image equals the one without it. Needs a window and a GPU. |
+| `test-checks3d-smaa` | SMAA softens the edges of a block, keeps more of a grille of thin rods and of a texture than FXAA, a higher edge threshold finds fewer edges, and with the pass off the image equals the one without it. Needs a window and a GPU. |
 | `test-mesh2d-aa-add` | Add to graph for FXAA and SMAA on a graph that ends in a present pass with three inputs (mesh2d's lit graph, with turned rectangles that have hard edges): adding both leaves the picture the same bytes, FXAA on and SMAA on each change at least half of the hard-edge pixels, and both off give the first bytes again. Needs a window and a GPU. |
 | `test-mesh2d-smaa` | SMAA in a 2D game (mesh2d, whose `smaa.zon` puts SMAA in its build): turned rectangles drawn with hard edges, with SMAA off and at each preset. At least 0.35 of the edge pixels take a value in between, flat areas stay within 1 level, and an edge threshold of 0.4 leaves a weak edge alone. Needs a window and a GPU. |
 | `check-cross` | Compile the engine and the examples for Windows and Linux. With `-Doptimize=ReleaseSafe` it also scans the outputs for paths of the build machine. |
@@ -4927,7 +4924,7 @@ step that runs lockstep (`test-sprite2d`, `test-lights2d`, `test-mesh2d*`,
 steps) runs offscreen by default on Metal and Vulkan, and `-Doffscreen=false`
 runs them in a window. They run on a locked screen and over ssh with `DISPLAY`
 unset. The editor runs (`test-hero3d-editor-nav`, `test-anim3d-editor`,
-`test-init`, the editor cases of `test-hero3d-aa`) and the real-time run of
+`test-init`, the editor cases of `test-checks3d-editor`) and the real-time run of
 `test-hero3d-live` keep their window. CI does not run them: the macOS
 runner is a virtual machine, GitHub documents no GPU for it, and users report
 that it has no Metal device.

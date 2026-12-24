@@ -1,5 +1,5 @@
-//! Rendered check that the sharpening of the temporal pass cannot overflow the HDR colour (`--taa-sharpen-check`,
-//! needs a window and a GPU), on the graph of `hero3d_aa.zon`. `checks/taa_sharpen.scene` is a cube that emits 5.0
+//! Rendered check that the sharpening of the temporal pass cannot overflow the HDR colour (`checks3d --check=taasharpen`,
+//! needs a window and a GPU), on the graph of `aa.zon`. `scenes/taasharpen.scene` is a cube that emits 5.0
 //! on a floor that emits 0.1, with no other light, so the HDR image holds exactly those two values and the rim of
 //! the cube between them.
 //!
@@ -13,11 +13,10 @@
 //! - Sharpen: the bound is not met by turning the sharpening off. Some rim pixel is above the unsharpened maximum.
 const std = @import("std");
 const e = @import("enginex");
-const game = @import("game.zig");
+const common = @import("../common.zig");
 
+const ecs = e.ecs;
 const gfx = e.gfx;
-
-pub const scene_text: [:0]const u8 = @embedFile("checks/taa_sharpen.scene");
 
 const flat_png = "zig-out/taa_sharpen_0.png";
 const sharp_png = "zig-out/taa_sharpen_25.png";
@@ -32,8 +31,8 @@ pub const Check = struct {
     t0: u32 = 0,
     failed: bool = false,
 
-    pub fn step(self: *Check, sim: *game.Sim, frames: u32, tick_count: u32) ?u8 {
-        _ = sim;
+    pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
+        _ = world;
         // The orbit camera eases towards its place for a few seconds.
         if (tick_count < 300 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
@@ -56,7 +55,7 @@ pub const Check = struct {
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
-        std.debug.print("hero3d: FAIL " ++ fmt ++ "\n", args);
+        std.debug.print("checks3d: FAIL " ++ fmt ++ "\n", args);
         self.failed = true;
     }
 
@@ -71,7 +70,7 @@ pub const Check = struct {
         }
         const a = measure(flat);
         const b = measure(sharp);
-        std.debug.print("hero3d: taa sharpen check: sharpen 0: max {d:.2}, floor {d:.3}, {d} pixels above 1.15 times the cube; sharpen {d:.2}: max {d:.2}, {d} pixels above 1.15 times the cube, {d} at the top of the range\n", .{ a.max, a.floor, a.above, sharpen, b.max, b.above, b.clipped });
+        std.debug.print("checks3d: taa sharpen check: sharpen 0: max {d:.2}, floor {d:.3}, {d} pixels above 1.15 times the cube; sharpen {d:.2}: max {d:.2}, {d} pixels above 1.15 times the cube, {d} at the top of the range\n", .{ a.max, a.floor, a.above, sharpen, b.max, b.above, b.clipped });
         if (a.above > 0 or a.clipped > 0) self.fail("the picture without sharpening has values above the cube ({d} pixels, max {d:.2})", .{ a.above, a.max });
         if (@abs(a.max - cube_value) > 0.15 * cube_value) self.fail("the cube reads {d:.2} in the HDR target, wanted about {d:.1}: the shot or the tonemap setup is off", .{ a.max, cube_value });
         if (@abs(a.floor - floor_value) > 0.05) self.fail("the floor reads {d:.3}, wanted about {d:.1}", .{ a.floor, floor_value });
@@ -79,7 +78,7 @@ pub const Check = struct {
         if (b.max > bound) self.fail("sharpening put a pixel at {d:.2}, above the bound {d:.2} (the unsharpened maximum {d:.2} times {d:.2})", .{ b.max, bound, a.max, 1 + sharpen });
         if (b.clipped > 0) self.fail("{d} pixels are at the top of the range with sharpening: an overflow", .{b.clipped});
         if (b.max < a.max * 1.02) self.fail("sharpening changed nothing at the rim (max {d:.2} against {d:.2}): is the pass on?", .{ b.max, a.max });
-        if (!self.failed) std.debug.print("hero3d: taa sharpen check ok\n", .{});
+        if (!self.failed) std.debug.print("checks3d: taa sharpen check ok\n", .{});
         return if (self.failed) 1 else 0;
     }
 

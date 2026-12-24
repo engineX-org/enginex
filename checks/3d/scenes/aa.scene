@@ -7,16 +7,15 @@
             .components = .{
                 .Transform3D = .{ .scale = .{ 24, 1, 24 } },
                 .Mesh3D = .{ .mesh = "builtin:ground", .cast_shadows = false },
-                .Body3D = .{ .kind = .static },
-                .Collider3D = .{ .shape = .{ .box = .{ 24, 0.5, 24 } }, .offset = .{ 0, -0.5, 0 }, .layer = .world },
             },
         },
         .{
             .id = 2,
             .name = "hero",
-            .prefab = "prefabs/hero.scene",
             .components = .{
                 .Transform3D = .{ .pos = .{ 3, 0, 3 }, .rot_deg = .{ 0, 180, 0 } },
+                .Mesh3D = .{ .mesh = "hero.glb" },
+                .Animator3D = .{ .clip = "Idle-loop" },
             },
         },
         .{
@@ -26,15 +25,6 @@
                 .Transform3D = .{ .pos = .{ 0, 3, 9 } },
                 .Camera3D = .{ .fov_deg = 55, .far = 160, .priority = 1 },
                 .ThirdPersonOrbit = .{ .target = 2, .pivot_offset = .{ 0, 0.7, 0 }, .pitch_deg = 11.459156, .distance = 9, .collision_radius = 0.2 },
-            },
-        },
-        .{
-            .id = 4,
-            .name = "first person camera",
-            .components = .{
-                .Transform3D = .{ .pos = .{ 0, 1.6, 3 } },
-                .Camera3D = .{ .fov_deg = 75, .far = 160, .priority = 2, .enabled = false },
-                .FirstPerson = .{ .target = 2, .eye_offset = .{ 0, 0.85, 0 } },
             },
         },
         .{
@@ -50,15 +40,7 @@
             .name = "sun",
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot_deg = .{ -38.911, -47.725, 0 } },
-                .DirectionalLight3D = .{ .color = "ffffff", .intensity = 3.6, .shadow_distance = 45 },
-            },
-        },
-        .{
-            .id = 7,
-            .name = "mover",
-            .components = .{
-                .Transform3D = .{ .pos = .{ -2.5, 3.2, 0 }, .rot_deg = .{ 18.195, 39.179, 18.93 }, .scale = .{ 1.6, 1.6, 1.6 } },
-                .Mesh3D = .{ .mesh = "builtin:cube", .cast_shadows = false },
+                .DirectionalLight3D = .{ .intensity = 3.6, .shadow_distance = 45 },
             },
         },
     },
