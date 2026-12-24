@@ -497,13 +497,45 @@ test "rendergraph: a missing or wrong material is refused with its file and line
     try std.testing.expect(std.mem.indexOf(u8, d.message(), "m.material:1:") != null);
 }
 
+const Poison = struct {
+    child: std.mem.Allocator,
+
+    fn allocator(p: *Poison) std.mem.Allocator {
+        return .{ .ptr = p, .vtable = &.{ .alloc = alloc, .resize = resize, .remap = remap, .free = free } };
+    }
+
+    fn alloc(ctx: *anyopaque, len: usize, al: std.mem.Alignment, ra: usize) ?[*]u8 {
+        const p: *Poison = @ptrCast(@alignCast(ctx));
+        return p.child.rawAlloc(len, al, ra);
+    }
+
+    fn resize(ctx: *anyopaque, buf: []u8, al: std.mem.Alignment, new_len: usize, ra: usize) bool {
+        const p: *Poison = @ptrCast(@alignCast(ctx));
+        if (new_len < buf.len) @memset(buf[new_len..], 0xAA);
+        return p.child.rawResize(buf, al, new_len, ra);
+    }
+
+    fn remap(ctx: *anyopaque, buf: []u8, al: std.mem.Alignment, new_len: usize, ra: usize) ?[*]u8 {
+        const p: *Poison = @ptrCast(@alignCast(ctx));
+        if (new_len < buf.len) @memset(buf[new_len..], 0xAA);
+        return p.child.rawRemap(buf, al, new_len, ra);
+    }
+
+    fn free(ctx: *anyopaque, buf: []u8, al: std.mem.Alignment, ra: usize) void {
+        const p: *Poison = @ptrCast(@alignCast(ctx));
+        @memset(buf, 0xAA);
+        p.child.rawFree(buf, al, ra);
+    }
+};
+
 test "rendergraph: a recompiled shader replaces the program; a shader that does not fit changes nothing" {
     const reflect = @import("../material/reflect.zig");
     const text = try materialGraph();
     defer gpa.free(text);
     var reg = fx.Registry.withBuiltins();
     var d = schema.Diag{};
-    var h = try host_mod.Host.init(gpa, &reg, .{ .name = "render.zon", .embedded = text, .materials = &.{.{ .name = "m.material", .text = post_mat_text }} }, &one_output, &d);
+    var poison: Poison = .{ .child = gpa };
+    var h = try host_mod.Host.init(poison.allocator(), &reg, .{ .name = "render.zon", .embedded = text, .materials = &.{.{ .name = "m.material", .text = post_mat_text }} }, &one_output, &d);
     defer h.deinit();
     const src = @embedFile("../shaders/post.glsl");
 
@@ -528,6 +560,7 @@ test "rendergraph: a recompiled shader replaces the program; a shader that does 
     try std.testing.expect(std.mem.indexOf(u8, h.diag.message(), "needs a rebuild") != null);
 
     // A change that keeps the interface (a new slider range) goes through; the material follows.
+    const len_before = h.reg.len;
     const ok = try std.mem.replaceOwned(u8, gpa, src, "@range 0 0.2", "@range 0 0.5");
     defer gpa.free(ok);
     var f_ok: reflect.File = undefined;
@@ -535,6 +568,11 @@ test "rendergraph: a recompiled shader replaces the program; a shader that does 
     try reload.updatePrograms(&h, &.{.{ .name = "post", .info = f_ok.find("post").?, .shader = null, .file = "post.glsl" }});
     try std.testing.expect(h.generation > gen);
     try std.testing.expectEqual(@as(f32, 0.5), h.findMaterial("m.material").?.params[1].hint.max);
+    try std.testing.expectEqual(len_before, h.reg.len);
+    const mat = h.findMaterial("m.material").?;
+    const ei = h.reg.find("m.material").?;
+    try std.testing.expectEqualStrings("m.material", h.reg.items[ei].name);
+    try std.testing.expectEqual(mat.name.ptr, h.reg.items[ei].name.ptr);
 }
 
 // ---- antialiasing: multisampled targets and FXAA

@@ -97,9 +97,9 @@ pub fn updatePrograms(h: *Host, entries: []const fx.ProgramEntry) Error!void {
     var n_fresh: usize = 0;
     for (fresh_mats.items, which.items) |nm, i| {
         const slot = &h.mats.items[i];
+        h.reg.put(nm.desc) catch unreachable;
         slot.mat.deinit();
         slot.mat.* = nm;
-        h.reg.put(nm.desc) catch return error.OutOfMemory;
         if (h.reg.find(nm.name)) |ei| {
             fresh[n_fresh] = ei;
             n_fresh += 1;
