@@ -1419,7 +1419,7 @@ test "gltf: a vertex weighted to a joint that only JOINTS_1 names is refused whe
 
 fn loadCheckModel(name: []const u8) !Model {
     var buf: [512]u8 = undefined;
-    const p = std.fmt.bufPrintSentinel(&buf, "examples/hero3d/assets/checks/{s}", .{name}, 0) catch unreachable;
+    const p = std.fmt.bufPrintSentinel(&buf, "assets/3d/checks/{s}", .{name}, 0) catch unreachable;
     const data = fileio.readFile(p) orelse return error.SkipZigTest;
     return Model.loadBytes(testing.allocator, name, data);
 }

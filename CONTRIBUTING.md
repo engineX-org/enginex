@@ -58,7 +58,8 @@ Each feature has one example that shows the current way to use it.
 | Box2D physics, the character mover, scene changes                    | courier                               |
 | Steering and the neighbour grid                                      | steering2d, boids                     |
 | 2D navigation                                                        | nav2d                                 |
-| 3D render stages, quality settings, 3D navigation, debug draw, particles, trails | hero3d                    |
+| 3D render stages, quality settings, debug draw, particles, trails    | checks3d                              |
+| 3D navigation, a Jolt character, a game made of scenes and prefabs   | hero3d                                |
 | Skeletal animation, animation graph, IK, retargeting, clip libraries, morph targets | anim3d                 |
 | Jolt                                                                 | physics3d                             |
 | Several outputs                                                      | split_demo                            |

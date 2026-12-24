@@ -556,7 +556,7 @@ const testing = std.testing;
 
 fn loadAsset(name: []const u8, keep_raw: bool) ?Model {
     var buf: [256]u8 = undefined;
-    const p = std.fmt.bufPrintSentinel(&buf, "examples/hero3d/assets/{s}", .{name}, 0) catch return null;
+    const p = std.fmt.bufPrintSentinel(&buf, "assets/3d/{s}", .{name}, 0) catch return null;
     const data = fileio.readFile(p) orelse return null;
     return Model.loadBytesOpts(testing.allocator, name, data, .{ .keep_raw = keep_raw }) catch null;
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes examples/hero3d/assets/props/normal_floor.glb: a flat 80 x 80 m floor of shiny metal with a
+"""Writes assets/3d/props/normal_floor.glb: a flat 80 x 80 m floor of shiny metal with a
 fine, hammered normal map that tiles every metre. Made for the --roughness-check. CC0 1.0.
 
     python3 tools/make_normal_floor.py
@@ -7,7 +7,7 @@ fine, hammered normal map that tiles every metre. Made for the --roughness-check
 import json, math, random, struct, sys, zlib
 
 SIZE = 256
-OUT = "examples/hero3d/assets/props/normal_floor.glb"
+OUT = "assets/3d/props/normal_floor.glb"
 EXTENT = 40.0
 SLOPE = float(sys.argv[1]) if len(sys.argv) > 1 else 0.4
 ROUGH = float(sys.argv[2]) if len(sys.argv) > 2 else 0.05

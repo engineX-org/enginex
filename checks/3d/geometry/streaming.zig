@@ -1,7 +1,7 @@
 //! Asset streaming: the rendered check (`checks3d --check=streaming`, and `--run=ref` for its reference run;
 //! the checks need a window and a GPU).
 //!
-//! The world is a road 900 m long with a station of props every 90 m, from the models of `assets/props`, seen
+//! The world is a road 900 m long with a station of props every 90 m, from the models of `assets/3d/props`, seen
 //! by a camera with a far plane of 80 m. All the models of the world together hold more than the memory budget of
 //! the streaming settings, the camera walks the road at 30 m/s and the streamer holds what is near.
 //!

@@ -6,7 +6,7 @@
 //!   zig build hero3d -- [--assets=<folder>] [--res=1600x900] [--scale=1] [--view=orbit|fp] [--graph=<file>]
 //!   zig build hero3d -- --editor [--debug-draw]          (the scene editor on hero3d.scene; --debug-draw shows the wolf's route and ranges in the Scene view)
 //!   zig build hero3d -- --editor --editor-nav-check     (window and GPU: Bake navigation in the editor, sent to zig-out/nav_bake, writes the bytes of the committed hero3d.navmesh; the Scene view shows the mesh and the wolf's path, the Game view neither; `--editor-nav-shots=<dir>` keeps the pictures)
-//!   zig build hero3d-nav-bake                            (bakes the level to examples/hero3d/assets/hero3d.navmesh; `--headless --nav-bake[=<file>]` does the same)
+//!   zig build hero3d-nav-bake                            (bakes the level to assets/3d/hero3d.navmesh; `--headless --nav-bake[=<file>]` does the same)
 //!   zig build hero3d -- --headless --autopilot --seed=1 [--ticks=1800] [--workers=N]   (prints a trace)
 //!   zig build hero3d -- --headless --autopilot --seed=1 --tick-hash=file   (the file gets a line of subsystem hashes per tick)
 //!   zig build -Doptimize=ReleaseFast hero3d -- --bench=out.json --frames=600

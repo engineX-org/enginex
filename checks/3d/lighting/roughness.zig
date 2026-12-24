@@ -1,6 +1,6 @@
 //! Rendered check of the roughness limiter (`checks3d --check=roughness`, needs a window and a GPU), on the default graph
 //! (4x MSAA, no TAA) and the limiter's defaults. `scenes/roughness.scene` is a floor of shiny metal rippled by a
-//! normal map (`assets/props/normal_floor.glb`, made by `tools/make_normal_floor.py`) under a low sun in front of
+//! normal map (`assets/3d/props/normal_floor.glb`, made by `tools/make_normal_floor.py`) under a low sun in front of
 //! the camera, seen from above at an angle, with a flat plate of the same metal on it.
 //!
 //! - Shimmer: the camera moves a millimetre a frame; the floor's picture is taken every frame with the limiter off

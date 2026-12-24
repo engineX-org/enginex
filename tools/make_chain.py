@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes examples/hero3d/assets/checks/chain256.glb: a ribbon on a chain of 256 joints, for `--skin256-check`.
+"""Writes assets/3d/checks/chain256.glb: a ribbon on a chain of 256 joints, for `--skin256-check`.
 
 Joint i is a child of joint i - 1, 0.02 m above it, and the vertices of ring i (two, 0.2 m apart) are weighted to
 joint i alone, so a vertex of a joint above 63 moves only if the palette has that joint. The clip Curl turns every

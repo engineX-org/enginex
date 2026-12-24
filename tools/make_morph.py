@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes the two morph target models of `--morph-check` (examples/hero3d/assets/checks):
+"""Writes the two morph target models of `--morph-check` (assets/3d/checks):
 
   morph_sparse.glb   a 5 x 5 grid of vertices, 2 m across, with three targets and the default weights 0, 0, 0.5:
                        lift   sparse: the top row of vertices moves up 0.5 m

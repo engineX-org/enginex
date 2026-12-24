@@ -36,8 +36,8 @@ const examples = struct {
     const boids: Example = .{ .name = "boids", .dir = "boids", .profile = .@"2d" };
     const steering2d: Example = .{ .name = "steering2d", .dir = "steering2d", .profile = .@"2d", .assets = false };
     const nav2d: Example = .{ .name = "nav2d", .dir = "nav2d", .profile = .@"2d" };
-    const hero3d: Example = .{ .name = "hero3d", .dir = "hero3d", .profile = .@"3d" };
-    const checks3d: Example = .{ .name = "checks3d", .dir = "checks3d", .root = "checks/3d", .assets_dir = "examples/hero3d/assets", .profile = .@"3d" };
+    const hero3d: Example = .{ .name = "hero3d", .dir = "hero3d", .assets_dir = "assets/3d", .profile = .@"3d" };
+    const checks3d: Example = .{ .name = "checks3d", .dir = "checks3d", .root = "checks/3d", .assets_dir = "assets/3d", .profile = .@"3d" };
     const anim3d: Example = .{ .name = "anim3d", .dir = "anim3d", .profile = .@"3d" };
     const physics3d: Example = .{ .name = "physics3d", .dir = "physics3d", .profile = .@"3d", .assets = false };
     const split_demo: Example = .{ .name = "split-demo", .dir = "split_demo", .profile = .@"2d", .assets = false };
@@ -754,8 +754,6 @@ pub fn build(b: *std.Build) !void {
     b.installArtifact(hero3d.exe);
     b.step("hero3d", "Run the 3D example (window)").dependOn(hero3d.run_step);
     // Headless self check: the scene, the animation and the frame extraction, through the example.
-    // The assets are examples/hero3d/assets; -Dart points the checks at another folder.
-    const opt_art = b.option([]const u8, "art", "Asset folder for the hero3d steps (default examples/hero3d/assets)");
     const test_hero3d = b.step("test-hero3d", "Scene, editor ids, navigation, selftest and autopilot determinism of the 3D example");
     const hero3d_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("examples/hero3d/test.zig"),
@@ -775,18 +773,16 @@ pub fn build(b: *std.Build) !void {
         const r = b.addRunArtifact(hero3d.exe);
         r.setCwd(b.path("."));
         r.addArgs(&.{ "--editor", "--editor-nav-check" });
-        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
         r.has_side_effects = true;
         r.expectExitCode(0);
         test_hero3d_editor_nav.dependOn(&r.step);
     }
 
-    const hero3d_nav_bake = b.step("hero3d-nav-bake", "Bake hero3d's level to examples/hero3d/assets/hero3d.navmesh");
+    const hero3d_nav_bake = b.step("hero3d-nav-bake", "Bake hero3d's level to assets/3d/hero3d.navmesh");
     {
         const r = b.addRunArtifact(hero3d.exe);
         r.setCwd(b.path("."));
         r.addArgs(&.{ "--headless", "--nav-bake" });
-        if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
         r.has_side_effects = true;
         r.expectExitCode(0);
         hero3d_nav_bake.dependOn(&r.step);
@@ -943,7 +939,6 @@ pub fn build(b: *std.Build) !void {
         const live = b.addRunArtifact(hero3d.exe);
         live.setCwd(b.path("."));
         live.addArgs(&.{ "--frames=120", "--no-vsync" });
-        if (opt_art) |dir| live.addArg(b.fmt("--assets={s}", .{dir}));
         live.has_side_effects = true;
         live.expectExitCode(0);
         if (!opt_offscreen) test_hero3d_render.dependOn(&live.step);
@@ -961,7 +956,6 @@ pub fn build(b: *std.Build) !void {
             const r = b.addRunArtifact(hero3d.exe);
             r.setCwd(b.path("."));
             r.addArgs(args);
-            if (opt_art) |dir| r.addArg(b.fmt("--assets={s}", .{dir}));
             r.has_side_effects = true;
             r.expectExitCode(0);
             if (prev) |p| r.step.dependOn(p);
@@ -1155,7 +1149,7 @@ pub fn build(b: *std.Build) !void {
 
     // Cross-machine determinism: the same hashes on every machine and build mode. `hero3d-hash` prints
     const hero3d_hash = b.step("hero3d-hash", "Print the hero3d autopilot hash and state hash (seeds 1 and 7) to compare machines");
-    const test_hero3d_pinned = b.step("test-hero3d-golden", "hero3d autopilot hashes against the values pinned in examples/hero3d/pins.zig (examples/hero3d/assets)");
+    const test_hero3d_pinned = b.step("test-hero3d-golden", "hero3d autopilot hashes against the values pinned in examples/hero3d/pins.zig (assets/3d)");
     const hero3d_golden = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("examples/hero3d/golden_test.zig"),
         .target = target,
@@ -1177,7 +1171,6 @@ pub fn build(b: *std.Build) !void {
         const drawn = b.addRunArtifact(hero3d.exe);
         drawn.setCwd(b.path("."));
         drawn.addArgs(&.{ "--autopilot", b.fmt("--seed={d}", .{pin.seed}), b.fmt("--ticks={s}", .{ticks}), "--lockstep" });
-        if (opt_art) |dir| drawn.addArg(b.fmt("--assets={s}", .{dir}));
         drawn.has_side_effects = true;
         drawn.expectExitCode(0);
         drawn.expectStdErrMatch(b.fmt("autopilot done ticks={s} ", .{ticks}));
