@@ -7,7 +7,8 @@
 //! while that error, projected on the screen, stays under `Settings.threshold_px` pixels.
 //!
 //! LOD is off until `settings.enabled` is set; with it off no level is generated and every mesh draws
-//! level 0.
+//! level 0. Changing `enabled`, `levels`, `ratio` or `max_error` takes effect on the next frame: models
+//! that are already loaded get their generated levels made, dropped or remade.
 const std = @import("std");
 const model = @import("model.zig");
 
@@ -15,8 +16,8 @@ const model = @import("model.zig");
 pub const max_levels = 6;
 
 pub const Settings = struct {
-    /// Generate levels when a model loads, and pick them when drawing. Set it before the first model loads;
-    /// a model that loaded without it keeps level 0 only.
+    /// Generate levels for every model, loaded or not yet, and pick them when drawing. Turning it off drops
+    /// the generated levels (a file's own stay).
     enabled: bool = false,
     /// A level is used while its error stays under `threshold_px` / (`bias` x the object's `lod_bias`)
     /// pixels. Raise the bias for finer levels, lower it for coarser ones.
@@ -35,6 +36,19 @@ pub const Settings = struct {
 };
 
 pub var settings: Settings = .{};
+
+pub const Build = struct { levels: u8, ratio: f32, max_error: f32 };
+
+pub fn wanted() ?Build {
+    if (!settings.enabled) return null;
+    return .{ .levels = settings.levels, .ratio = settings.ratio, .max_error = settings.max_error };
+}
+
+pub fn sameBuild(a: ?Build, b: ?Build) bool {
+    const x = a orelse return b == null;
+    const y = b orelse return false;
+    return x.levels == y.levels and x.ratio == y.ratio and x.max_error == y.max_error;
+}
 
 /// The level number `Asset.finest_lod` and the `unknown` state of a hysteresis use.
 pub const unknown: u8 = 0xff;
@@ -66,8 +80,8 @@ const attr_count = 9;
 const attr_weights = [attr_count]f32{ 0.5, 0.5, 0.5, 0.3, 0.3, 0.1, 0.1, 0.1, 0.1 };
 
 /// Makes the coarser levels of every primitive of `mesh`, appending their indices to `mesh.indices`, and
-/// sets `mesh.lod_error`. `a` owns the results (the model's arena); `gpa` is for scratch memory.
-pub fn generate(a: std.mem.Allocator, gpa: std.mem.Allocator, mesh: *model.Mesh) !void {
+/// sets `mesh.lod_error`. `gpa` owns the results until `drop` gives them back.
+pub fn generate(gpa: std.mem.Allocator, mesh: *model.Mesh) !void {
     const want = @min(settings.levels, max_levels - 1);
     if (!settings.enabled or want == 0 or mesh.primitives.len == 0) return;
     const nv = mesh.vertices.len;
@@ -84,7 +98,9 @@ pub fn generate(a: std.mem.Allocator, gpa: std.mem.Allocator, mesh: *model.Mesh)
     defer extra.deinit(gpa);
     const scratch = try gpa.alloc(u32, mesh.indices.len);
     defer gpa.free(scratch);
-    const lods = try a.alloc(model.LodRange, mesh.primitives.len * want);
+    const lods = try gpa.alloc(model.LodRange, mesh.primitives.len * want);
+    var lods_kept = false;
+    defer if (!lods_kept) gpa.free(lods);
     const base: u32 = @intCast(mesh.indices.len);
     var levels_made: usize = 0;
     for (mesh.primitives, 0..) |*p, pi| {
@@ -132,19 +148,36 @@ pub fn generate(a: std.mem.Allocator, gpa: std.mem.Allocator, mesh: *model.Mesh)
         }
     }
     if (levels_made == 0) {
-        a.free(lods);
         mesh.lod_error = @splat(0);
         return;
     }
+    const merged = try gpa.alloc(u32, mesh.indices.len + extra.items.len);
+    lods_kept = true;
     // Primitives share one level count; a primitive that stopped early repeats its last range.
     const keep = levels_made;
     for (mesh.primitives, 0..) |*p, pi| p.lods = lods[pi * want ..][0..keep];
     for (keep + 1..max_levels) |l| mesh.lod_error[l] = 0;
     mesh.lod_levels = @intCast(keep + 1);
-    const merged = try a.alloc(u32, mesh.indices.len + extra.items.len);
     @memcpy(merged[0..mesh.indices.len], mesh.indices);
     @memcpy(merged[mesh.indices.len..], extra.items);
+    mesh.lod_base = mesh.indices;
+    mesh.lod_heap_indices = merged;
+    mesh.lod_heap_ranges = lods;
     mesh.indices = merged;
+}
+
+/// Gives back what `generate` made on `mesh` and restores its full-detail index list.
+pub fn drop(gpa: std.mem.Allocator, mesh: *model.Mesh) void {
+    if (mesh.lod_heap_indices.len == 0) return;
+    for (mesh.primitives) |*p| p.lods = &.{};
+    mesh.indices = mesh.lod_base;
+    gpa.free(mesh.lod_heap_indices);
+    gpa.free(mesh.lod_heap_ranges);
+    mesh.lod_heap_indices = &.{};
+    mesh.lod_heap_ranges = &.{};
+    mesh.lod_base = &.{};
+    mesh.lod_levels = 1;
+    mesh.lod_error = @splat(0);
 }
 
 /// The longest side of the box around the vertices `idx` uses: the unit simplifier errors are relative to

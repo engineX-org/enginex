@@ -36,3 +36,4 @@ pub const influence8 = @import("skin/influence8.zig");
 pub const morph = @import("skin/morph.zig");
 pub const particles = @import("particles/particles.zig");
 pub const trails = @import("particles/trails.zig");
+pub const animlodbench = @import("animation/animlodbench.zig");

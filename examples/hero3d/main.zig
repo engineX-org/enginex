@@ -10,14 +10,8 @@
 //!   zig build -Doptimize=ReleaseFast hero3d -- --skin-crowd=200 --distance=30 --bench=out.json --frames=300 --no-vsync   (200 animated characters with shadows, for the GPU time of skinning)
 //!   zig build hero3d -- --lod --distance-field=60 [--lod-bias=<f>] [--lod-threshold=<px>]   (levels on, the field of props; prints triangle counts)
 //!   zig build hero3d -- --occlusion-wall=40 --occlusion-culling   (a wall in front of a field of props to time it)
-//!   zig build hero3d -- --headless --anim-check          (a door tween and a light timeline: events on their ticks, the same numbers with 0 and all workers)
-//!   zig build hero3d -- --headless --animgraph-check     (an animation graph on the hero's model: states, weights, events, masked layer, hash across workers and a reload)
 //!   zig build hero3d -- --editor --editor-nav-check     (window and GPU: Bake navigation in the editor, sent to zig-out/nav_bake, writes the bytes of the committed hero3d.navmesh; the Scene view shows the mesh and the wolf's path, the Game view neither; `--editor-nav-shots=<dir>` keeps the pictures)
 //!   zig build hero3d-nav-bake                            (bakes the level to examples/hero3d/assets/hero3d.navmesh; `--headless --nav-bake[=<file>]` does the same)
-//!   zig build hero3d -- [--anim-lod-off] [--no-anim-rate] [--no-anim-share] [--no-anim-skip-hidden] [--anim-lod-hold] [--anim-budget=<n>]   (animation level of detail is on; these turn parts of it off or add a budget. The autopilot hashes do not change. The headless autopilot builds no frames, so skipping hidden entities skips nothing there)
-//!   zig build hero3d -- --headless --animlod-check        (a crowd of the hero: update rate LOD, budget, shared poses, hidden entities; no pop, same hashes with the features on)
-//!   zig build hero3d -- --headless --attach-check        (a prop on a joint of the hero: within 1 mm of the skin with rate LOD, a budget, a pin, after a hidden period; same for 0 and N workers)
-//!   zig build -Doptimize=ReleaseFast hero3d -- --animlod-bench=5000 [--animlod-only=<name>] [--animlod-workers=<n|all>]   (animation time of 5000 characters with the features off and on, for 0, 1, 2, 4, 8 and all workers)
 //!   zig build hero3d -- --headless --autopilot --seed=1 [--ticks=1800] [--workers=N]   (prints a trace)
 //!   zig build hero3d -- --headless --autopilot --seed=1 --tick-hash=file   (the file gets a line of subsystem hashes per tick)
 //!   zig build -Doptimize=ReleaseFast hero3d -- --bench=out.json --frames=600
@@ -937,43 +931,15 @@ fn useAssets(ctx: *e.app.Ctx) void {
     }
 }
 
-fn applyAnimLod(f: Game.Flags) void {
-    if (f.anim_lod_off) {
-        render3d.anim_lod.defaults = render3d.anim_lod.off;
-    } else {
-        render3d.anim_lod.defaults = .{
-            .rate_lod = !f.no_anim_rate,
-            .interpolate = !f.anim_lod_hold,
-            .budget = f.anim_budget,
-            .share_poses = !f.no_anim_share,
-            .skip_hidden = !f.no_anim_skip_hidden,
-        };
-    }
-}
-
 const Game = struct {
     pub const Flags = struct {
-        anim_check: bool = false,
-        animgraph_check: bool = false,
-        animlod_check: bool = false,
-        attach_check: bool = false,
         nav_bake: ?[:0]const u8 = null,
-        animlod_bench: u32 = 0,
-        animlod_only: ?[:0]const u8 = null,
-        animlod_workers: ?[:0]const u8 = null,
 
         autopilot: bool = false,
         seed: u32 = 1,
         ticks: ?u32 = null,
         trace: bool = false,
         tick_hash: ?[:0]const u8 = null,
-
-        anim_lod_off: bool = false,
-        no_anim_rate: bool = false,
-        anim_lod_hold: bool = false,
-        anim_budget: u32 = 0,
-        no_anim_share: bool = false,
-        no_anim_skip_hidden: bool = false,
 
         scene: ?[:0]const u8 = null,
         spin: bool = false,
@@ -1098,17 +1064,9 @@ const Game = struct {
             };
             return 0;
         }
-        const headless_check = f.anim_check or f.animlod_check or f.attach_check or f.animlod_bench > 0 or f.animgraph_check or f.nav_bake != null;
-        if (!headless_check) return null;
+        const bake = f.nav_bake orelse return null;
         useAssets(ctx);
-        applyAnimLod(f);
         gfx.headless = true;
-        if (f.anim_check) return @import("anim_check.zig").run(e.fileio.alloc);
-        if (f.animlod_check) return @import("animlod_check.zig").run(e.fileio.alloc);
-        if (f.attach_check) return @import("attach_check.zig").run(e.fileio.alloc);
-        if (f.animlod_bench > 0) return @import("animlod_check.zig").bench(e.fileio.alloc, @intCast(f.animlod_bench), f.animlod_only, f.animlod_workers);
-        if (f.animgraph_check) return @import("animgraph_check.zig").run(e.fileio.alloc);
-        const bake = f.nav_bake.?;
         return @import("nav_check.zig").bake(e.fileio.alloc, if (bake.len == 0) null else bake);
     }
 
@@ -1128,7 +1086,6 @@ const Game = struct {
         const headless = ctx.flags.headless;
         useAssets(ctx);
         font = .{ .font = text.loadFontUpTo("fonts/Cormorant.ttf", 126) };
-        applyAnimLod(f);
         opt_spin = f.spin;
         opt_walk = f.walk;
         shot_path = f.shot;

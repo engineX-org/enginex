@@ -107,6 +107,9 @@ pub const Mesh = struct {
     /// the level's surface strays from level 0. `lod.zig` makes them.
     lod_levels: u8 = 1,
     lod_error: [lod.max_levels]f32 = @splat(0),
+    lod_base: []u32 = &.{},
+    lod_heap_indices: []u32 = &.{},
+    lod_heap_ranges: []LodRange = &.{},
     morph: ?Morph = null,
 
     pub fn skinned(mesh: *const Mesh) bool {
@@ -256,6 +259,7 @@ pub const Model = struct {
     /// of them, in model units.
     lod_levels: u8 = 1,
     lod_error: [lod.max_levels]f32 = @splat(0),
+    lod_built: ?lod.Build = null,
     /// For each morph target, the longest delta of it over the model's meshes (the weights are one set for the entity).
     morph_reach: []const f32 = &.{},
     morph_clips: bool = false,
@@ -264,8 +268,33 @@ pub const Model = struct {
 
     pub fn deinit(md: *Model) void {
         const gpa = fileio.alloc;
+        for (md.meshes) |*mesh| lod.drop(md.arena.child_allocator, mesh);
         md.arena.deinit();
         gpa.free(md.file);
+    }
+
+    fn sumLods(md: *Model) void {
+        md.lod_levels = 1;
+        md.lod_error = @splat(0);
+        for (md.meshes) |mesh| md.lod_levels = @max(md.lod_levels, mesh.lod_levels);
+        for (1..md.lod_levels) |l| {
+            for (md.meshes) |mesh| md.lod_error[l] = @max(md.lod_error[l], mesh.lod_error[@min(l, mesh.lod_levels - 1)]);
+            md.lod_error[l] = @max(md.lod_error[l], md.lod_error[l - 1]);
+        }
+    }
+
+    pub fn syncLods(md: *Model) !bool {
+        const want = lod.wanted();
+        if (lod.sameBuild(md.lod_built, want)) return false;
+        const gpa = md.arena.child_allocator;
+        for (md.meshes) |*mesh| lod.drop(gpa, mesh);
+        md.lod_built = null;
+        for (md.meshes) |*mesh| {
+            if (mesh.lod_levels == 1 and mesh.morph == null) try lod.generate(gpa, mesh);
+        }
+        md.lod_built = want;
+        md.sumLods();
+        return true;
     }
 
     pub fn clipIndex(md: *const Model, name: []const u8) ?u32 {
@@ -324,12 +353,12 @@ pub const Model = struct {
             .clips = &.{},
             .bounds = .{},
         };
-        try md.build(a, g, rel_path, opts_in);
+        try md.build(a, gpa, g, rel_path, opts_in);
         md.arena = arena;
         return md;
     }
 
-    fn build(md: *Model, a: std.mem.Allocator, g: *c.cgltf_data, rel: []const u8, load_opts: LoadOptions) LoadError!void {
+    fn build(md: *Model, a: std.mem.Allocator, gpa: std.mem.Allocator, g: *c.cgltf_data, rel: []const u8, load_opts: LoadOptions) LoadError!void {
         // Images.
         md.images = try a.alloc(Image, g.images_count);
         for (md.images, 0..) |*im, i| {
@@ -494,15 +523,12 @@ pub const Model = struct {
         }
         md.instances = insts.items;
 
-        // Levels of detail: the file's own, else made here (when `lod.settings.enabled`).
+        errdefer for (md.meshes) |*mesh| lod.drop(gpa, mesh);
         for (md.meshes) |*mesh| {
-            if (mesh.lod_levels == 1 and mesh.morph == null) try lod.generate(a, fileio.alloc, mesh);
-            md.lod_levels = @max(md.lod_levels, mesh.lod_levels);
+            if (mesh.lod_levels == 1 and mesh.morph == null) try lod.generate(gpa, mesh);
         }
-        for (1..md.lod_levels) |l| {
-            for (md.meshes) |mesh| md.lod_error[l] = @max(md.lod_error[l], mesh.lod_error[@min(l, mesh.lod_levels - 1)]);
-            md.lod_error[l] = @max(md.lod_error[l], md.lod_error[l - 1]);
-        }
+        md.lod_built = lod.wanted();
+        md.sumLods();
 
         for (md.meshes) |mesh| if (mesh.morph) |m| {
             if (md.morph_reach.len != 0 and md.morph_reach.len != m.targets) {
@@ -1630,4 +1656,28 @@ test "lod: a file without levels is generated at import when asked, and left alo
         prev = r.index_count;
     }
     try testing.expect(md.lod_error[md.lod_levels - 1] <= 1e-3);
+}
+
+test "lod: turning levels on and off ten times on a loaded model leaves no memory behind (the allocator cannot be reached from the public API)" {
+    const was = lod.settings;
+    defer lod.settings = was;
+    lod.settings.enabled = false;
+    const data = try gridGltf(fileio.alloc, &.{24}, false);
+    var md = try Model.loadBytes(testing.allocator, "grid.gltf", data);
+    defer md.deinit();
+    for (0..10) |_| {
+        lod.settings.enabled = true;
+        try testing.expect(try md.syncLods());
+        try testing.expect(md.lod_levels > 1);
+        try testing.expect(!try md.syncLods());
+        lod.settings.enabled = false;
+        try testing.expect(try md.syncLods());
+        try testing.expectEqual(@as(u8, 1), md.lod_levels);
+        try testing.expectEqual(@as(usize, 24 * 24 * 6), md.meshes[0].indices.len);
+    }
+    lod.settings.enabled = true;
+    lod.settings.levels = 2;
+    try testing.expect(try md.syncLods());
+    lod.settings.levels = 3;
+    try testing.expect(try md.syncLods());
 }

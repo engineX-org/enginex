@@ -1022,6 +1022,7 @@ pub fn beginFrame(w: *ecs.World, view: cam3d.View3D, alpha: f32) void {
     game_world = w;
     game_view = view;
     game_alpha = alpha;
+    assets.syncLod();
     placeAttachments(w, view, alpha);
     particles.beginFrame(w, alpha);
     taa.frame_no +%= 1;

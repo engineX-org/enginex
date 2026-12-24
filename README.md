@@ -1681,8 +1681,8 @@ duration and the tick length, never on a clock. Easing and curves use `enginex.m
 the order they were made and players in entity order, whatever the worker count. The state of tweens and
 players is saved in scenes (a tween's target by scene id), so a scene saved in the middle of a run and loaded
 again goes on with the same bits. `zig build test` replays a timeline with every track kind in a built
-world and in a saved and reloaded one and compares `StateHash`es; `zig build test-hero3d-anim` runs a door
-tween and a light timeline on a hero3d world.
+world and in a saved and reloaded one and compares `StateHash`es; `zig build test-checks3d-anim` runs a door
+tween and a light timeline on a plain world.
 
 The curve sampler (`anim.curve`: `segment`, `span`, `shape`, `lerp`, `hermite`, `bezier`) is for tweens and
 timelines. The skeletal sampler of `render3d` has its own (see "Skeletal animation" under the 3D renderer).
@@ -2955,7 +2955,7 @@ const hand = render3d.attach.jointWorldLogic(&world, hero, "ArmRLo");   // gamep
   one clip, `Clip.sampleJoint(joint, time)` gives its local transform.
 - Cost: with no `JointAttachment` in the world a tick and a frame pay one component count. With attachments each pass walks
   the entities with `ChildOf` once per level of children that follows an attached entity.
-- `zig build test-hero3d-attach` (`hero3d --headless --attach-check`) puts a prop on the hero's forearm and compares it with
+- `zig build test-checks3d-anim` puts a prop on the hero's forearm and compares it with
   the vertex the skin puts at the joint: 1e-4 m with every switch of `anim_lod` off and against `jointWorldLogic`, 1 mm with
   rate 2 to 8 interpolation, a budget, a pinned animator, an alpha of 0.5, and after a hidden period, for 0, 2 and all
   workers with equal hashes. The editor test pins the Inspector list, the saved name and the Scene view's joint.
@@ -3052,7 +3052,7 @@ state, transition and elapsed time, every clip's phase, which clips were active,
 layers were on and the tick count. The weights, the transition history, the poses and the palettes are derived or
 presentation and are not hashed. A scene saved mid-run and loaded again continues with the same hash.
 
-`zig build test-hero3d-animgraph` runs the graph on hero3d's hero model headless (states, weights, a trigger, the
+`zig build test-checks3d-anim` runs the graph on the hero's model headless (states, weights, a trigger, the
 exit time, events, a masked layer, the same hashes with 0 and all workers and across a scene reload). The graph's
 own tests are `zig build test-3d` (`src/anim/graph_tests.zig`).
 
@@ -3143,8 +3143,7 @@ The pose cache of an entity is freed when it despawns or changes model.
   `MSFT_lod` nodes of a file are still read for static meshes only.
 
 `render3d.anim_lod.stats` has the counts of the last tick: `animated`, `evaluated`, `shared`, `deferred`, `forced`,
-`hidden`, `base_only` and `caught_up`. `hero3d` takes `--anim-lod-off` (every switch off), `--no-anim-rate`,
-`--no-anim-share`, `--no-anim-skip-hidden`, `--anim-lod-hold` and `--anim-budget=<n>`.
+`hidden`, `base_only` and `caught_up`.
 
 ### Inverse kinematics and constraints
 
@@ -3259,8 +3258,8 @@ budget, the sort of the due entities; both read what the ranges left in the
 order of the rows, so the result does not
 depend on the worker count or on which thread ran a range. The renderer calls
 `catchUp` only when the last tick
-skipped an entity. `zig build -Doptimize=ReleaseFast hero3d --
---animlod-bench=5000` prints, for 0, 1, 2, 4, 8 and all
+skipped an entity. `zig build -Doptimize=ReleaseFast bench-checks3d
+-Dcheck=animlodbench` prints, for 0, 1, 2, 4, 8 and all
 workers, the animation time of a tick with each switch and, in a build with the
 profiler, the time of each pass
 (`anim_lod.plan`, `anim_lod.select`, `anim_lod.evaluate`, `anim_lod.members`).
@@ -3278,7 +3277,7 @@ With 500 characters the defaults take 0.11 ms with no workers and 0.03 ms with
 8, against 0.26 and 0.04 with every
 switch off. With 50 they take 0.014 and 0.012 against 0.027 and 0.020.
 
-`zig build test-hero3d-animlod` runs a crowd of the hero with its graph
+`zig build test-checks3d-anim` runs a crowd of the hero with its graph
 headless. It asserts that every palette equals
 the full evaluation's when the entities are too big to throttle or share, the
 evaluations of a tick against the rates the
@@ -3303,7 +3302,7 @@ slot of the pose cache), the evaluations and the display of the palettes each ru
 rows, and a range writes only its own rows. The serial steps in between are the choice of the leaders and, with a
 budget, the sort of the due entities; both read what the ranges left in the order of the rows, so the result does not
 depend on the worker count or on which thread ran a range. The renderer calls `catchUp` only when the last tick
-skipped an entity. `zig build -Doptimize=ReleaseFast hero3d -- --animlod-bench=5000` prints, for 0, 1, 2, 4, 8 and all
+skipped an entity. `zig build -Doptimize=ReleaseFast bench-checks3d -Dcheck=animlodbench` prints, for 0, 1, 2, 4, 8 and all
 workers, the animation time of a tick with each switch and, in a build with the profiler, the time of each pass
 (`anim_lod.plan`, `anim_lod.select`, `anim_lod.evaluate`, `anim_lod.members`). The median time of a tick for 5000
 heroes on an Apple M4 Pro (10 performance and 4 efficiency cores), in milliseconds:
@@ -3317,7 +3316,7 @@ heroes on an Apple M4 Pro (10 performance and 4 efficiency cores), in millisecon
 With 500 characters the defaults take 0.11 ms with no workers and 0.03 ms with 8, against 0.26 and 0.04 with every
 switch off. With 50 they take 0.014 and 0.012 against 0.027 and 0.020.
 
-`zig build test-hero3d-animlod` runs a crowd of the hero with its graph headless. It asserts that every palette equals
+`zig build test-checks3d-anim` runs a crowd of the hero with its graph headless. It asserts that every palette equals
 the full evaluation's when the entities are too big to throttle or share, the evaluations of a tick against the rates the
 distances give, the budget and the longest wait, that shared palettes are the unshared ones and that two groups at
 different phases do not merge, the largest joint step in a tick across rate changes and under a budget (at most 3.2
@@ -3332,11 +3331,13 @@ crowd behind an occluding wall is not evaluated and shows the pose it would have
 A model can carry coarser versions of its meshes. The renderer draws the coarsest one whose error, projected on the
 screen, stays under a threshold, so a far prop costs a fraction of the triangles. Level of detail is off until
 `render3d.lod.settings.enabled` is set: with it off no level is made and every mesh draws level 0.
-Set it before the first model loads (a model that loaded without it keeps level 0
-only).
+Turning it on or off while models are loaded works: at the start of the next frame the loaded models get their
+generated levels made, or dropped (a file's own levels stay). `levels`, `ratio` and `max_error` work the same way:
+a change remakes the generated levels. All of it happens in one frame: about 45 ms for the hero and 100 ms for
+hero3d's whole level (ReleaseFast), so change these settings at a load screen, not in the middle of play.
 
 ```zig
-render3d.lod.settings.enabled = true;     // before the models load
+render3d.lod.settings.enabled = true;
 render3d.lod.settings.threshold_px = 1;   // the default
 // per object: 2 holds a mesh to half the error, 0.5 allows twice as much
 .Mesh3D = .{ .mesh = "props/rock.glb", .lod_bias = 0.5 },
@@ -3361,14 +3362,14 @@ the framebuffer height. A level is used while the error is within `threshold_px`
 
 | Setting (`render3d.lod.settings`) | Default | Meaning |
 | --- | --- | --- |
-| `enabled` | false | Make levels at import and pick them when drawing. |
+| `enabled` | false | Make levels for every model and pick them when drawing. |
 | `threshold_px` | 1 | Screen error a level may have, in pixels. |
 | `bias` | 1 | Global multiplier on quality: above 1 keeps finer levels, below 1 takes coarser ones. |
 | `hysteresis` | 0.15 | A level changes only once the error is this fraction past the threshold. |
 | `shadow_scale` | 2 | Shadow maps allow this many times the error, so they use coarser levels. |
-| `levels` | 3 | Import: coarser levels to make (at most 5). |
-| `ratio` | 0.5 | Import: the share of indices a level keeps of the one before. |
-| `max_error` | 0.05 | Import: error limit of a level, as a fraction of the primitive's size. |
+| `levels` | 3 | Coarser levels to make (at most 5). |
+| `ratio` | 0.5 | The share of indices a level keeps of the one before. |
+| `max_error` | 0.05 | Error limit of a level, as a fraction of the primitive's size. |
 
 `Mesh3D.lod_bias` (default 1) is the per-object multiplier. `Asset.finest_lod` (default 0) is a floor on
 the level of one model: a streamer that has loaded only the coarse data of a model raises it, and sets it back
@@ -4764,9 +4765,7 @@ physics3d trace, the render graph file check and the benchmark report check.
 | `test-bonemap-editor` | The Bone Map panel, drawn without a window and driven through its widgets, on the MakeHuman character of anim3d with the UE clip library: a role given another joint in the joint list saves, the walk is baked again and turns that joint and no longer the old one, also after a fresh load; the example's map opens and saves to its own bytes; every kind of edit is one undo step and undoes and redoes to the same file bytes; a crafted map shows each kind of issue, a click on an issue picks its role and the guess clears it; the overlay marks the picked role's joint where the model has it and every mapped joint by side, for the selected entity only; the preview poses the model with the map as edited before a save, changes no baked clip and gives the pose back; the map of a library is made by the first save and the clips are baked with it. |
 | `test-boids` | The boids grid. |
 | `test-hero3d` | hero3d self check, scene check, editor ids, the tween and timeline check and autopilot determinism. |
-| `test-hero3d-anim` | A door tween and a light timeline on a hero3d world: events on their ticks, the same numbers with 0 and all workers. |
-| `test-hero3d-animgraph` | An animation graph on hero3d's hero model: states and blend weights on given ticks, a trigger, an exit time, events, a masked layer, and the same state hashes with 0 and all workers and across a scene reload. |
-| `test-hero3d-animlod` | The animation level of detail on a crowd of the hero, headless: palettes unchanged while nothing throttles, rate, budget and longest wait, shared poses, the joint step across rate changes, graph hashes with the features off and on and with 0 and all workers, a skinned mesh's levels, a crowd behind a wall not evaluated and right when it shows. |
+| `test-checks3d-anim` | Tweens and timelines, an animation graph, the animation level of detail and joint attachments on a plain world, headless: events on their ticks, states and blend weights, the same hashes with 0 and all workers and across a scene reload, palettes unchanged while nothing throttles, and a prop on a joint within 1e-4 m of the skin. |
 | `test-anim3d` | The anim3d example headless: scripted keyboard and gamepad input, then the states and blend weights of its graph on given ticks; the human character has 163 joints, 8 influences and 52 face targets, finite palettes and bounds that hold its posed vertices. No window or GPU. |
 | `test-anim3d-face` | Rendered check of anim3d's human character: a shot with a face target on differs from the shot with it off around the vertices the target moves and nowhere else (`--face-mutation=ignore` must fail it). Needs a window and a GPU. |
 | `test-anim3d-editor` | Opens anim3d in the editor with `ENGINEX_EDITOR_CHECK=1`: the scene loads with the character and its `AnimGraph`, a screenshot has the size of the window and shows a marker where the editor drew it, the Scene view draws the character (the view must change when every entity is deleted, then undone), a save round-trips and the scene file ends byte-identical. It then gives the character an `IkRig` and finds the overlay's colours in a screenshot at the projected targets, the pole and the start of each foot ray, and none of them with nothing selected. It then selects the human character: the Bone Map panel opens `human.bonemap` to the bytes of its file, and a screenshot shows the marker of the picked role's joint and the markers of a left, a right and a centre role where the overlay draws them, and none of them with nothing selected. Needs a window and a GPU. The Animation Graph Editor then previews the character's graph: its active state and transition equal the entity's own graph stepped the same ticks, at rest and three ticks after a jump, and the canvas is live in Play. |
