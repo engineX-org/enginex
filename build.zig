@@ -77,6 +77,23 @@ pub fn build(b: *std.Build) !void {
     ecs_bench_run.expectExitCode(0);
     b.step("ecs-bench", "ECS benchmark report in zig-out/bench/ecs.json").dependOn(&ecs_bench_run.step);
 
+    // Gamepad probe (tools/gamepad_probe.zig): the action map's view of every connected pad, no window.
+    //   zig build gamepad-probe
+    const gp_probe = game_build.addGame(b, b, .{
+        .name = "gamepad-probe",
+        .root_source_file = b.path("tools/gamepad_probe.zig"),
+        .target = target,
+        .optimize = optimize,
+        .profile = .@"2d",
+        .smaa = false,
+        .standard_steps = false,
+    });
+    const gp_probe_run = b.addRunArtifact(gp_probe.exe);
+    gp_probe_run.setCwd(b.path("."));
+    gp_probe_run.addPassthruArgs();
+    gp_probe_run.has_side_effects = true;
+    b.step("gamepad-probe", "Print every gamepad button, stick and trigger change as the action map sees it (no window; Ctrl-C stops)").dependOn(&gp_probe_run.step);
+
     // Manual check of two render graph outputs (examples/split_demo, a window with a split view).
     const split_demo = addExample(b, examples.split_demo, target, optimize, .{});
     b.installArtifact(split_demo.exe);
