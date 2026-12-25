@@ -205,7 +205,7 @@ pub fn resolveClips(w: *ecs.World, a: *Animator3D, md: *const Model) void {
     const old = rt.set;
     const old_clips: ?[]const Clip = if (old) |o| (if (!o.freed and o.serial == rt.set_serial and o.model == md) o.clips else null) else null;
     const fresh = clip_library.resolve(md, a.libraries);
-    if (fresh == null) report.add(w, "render3d: no clip library fits {s}: {s}", .{ md.path, clip_library.lastMessage() });
+    if (fresh == null) report.add(w, "render3d: no clip library fits {s}: {s}", .{ md.path, clip_library.Library.lastMessage(a.libraries) });
     rt.tried_model = md;
     rt.tried_key = key;
     rt.tried_epoch = clip_library.epoch;
@@ -357,7 +357,7 @@ pub const Animator3D = struct {
         const md = &assets.get(mr.rt.asset).model;
         if (md.skeleton == null) return;
         const set = clip_library.resolve(md, a.libraries) orelse {
-            out.add(false, "no library fits {s}: {s}", .{ mr.mesh, clip_library.lastMessage() });
+            out.add(false, "no library fits {s}: {s}", .{ mr.mesh, clip_library.Library.lastMessage(a.libraries) });
             return;
         };
         var infos: [8]*const clip_library.Retargeted = undefined;

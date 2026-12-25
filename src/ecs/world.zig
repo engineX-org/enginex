@@ -55,7 +55,8 @@ pub fn runRenderHooks(alpha: f32) void {
 /// with performance and efficiency cores (the calling thread works too), else the logical cpus - 1.
 /// The first call prints the count and the reason.
 pub fn defaultWorkers() u32 {
-    const d = cpu.defaultWorkers();
+    var reason: [64]u8 = undefined;
+    const d = cpu.defaultWorkers(&reason);
     if (!default_logged.swap(true, .monotonic)) log.info("ecs: {d} worker threads ({s})\n", .{ d.workers, d.reason });
     return d.workers;
 }

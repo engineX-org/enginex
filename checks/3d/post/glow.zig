@@ -57,16 +57,7 @@ const t_still = t_taa + 40;
 const t_cam = t_still + still_n + 6;
 const t_end = t_cam + cam_n + 6;
 
-fn seriesPng(name: []const u8, i: usize) [:0]const u8 {
-    const S = struct {
-        var bufs: [4][40][96:0]u8 = undefined;
-    };
-    const which: usize = if (std.mem.eql(u8, name, "move")) 0 else if (std.mem.eql(u8, name, "still")) 1 else if (std.mem.eql(u8, name, "cam")) 2 else 3;
-    const buf = &S.bufs[which][i];
-    const text = std.fmt.bufPrint(buf, dir ++ "glow_{s}_{d}.png", .{ name, i }) catch unreachable;
-    buf[text.len] = 0;
-    return buf[0..text.len :0];
-}
+const Series = enum { move, still, cam0, cam };
 
 pub const Check = struct {
     t0: u32 = 0,
@@ -126,19 +117,19 @@ pub const Check = struct {
         if (k >= t_move and k < t_move + move_n + 2) {
             const i = k - t_move;
             if (i < move_n) place(world, "dot", dot_at.add(Vec3.v(px_world * @as(f32, @floatFromInt(i)), 0, 0)));
-            if (i >= 2) gfx.requestScreenshot(seriesPng("move", i - 2));
+            if (i >= 2) gfx.requestScreenshot(Check.seriesPng(.move, i - 2));
         }
         if (k >= t_cam0 and k < t_cam0 + cam_n + 2) {
             const i = k - t_cam0;
             if (i < cam_n) slide(world, cam_dx * @as(f32, @floatFromInt(i + 1)));
-            if (i >= 2) gfx.requestScreenshot(seriesPng("cam0", i - 2));
+            if (i >= 2) gfx.requestScreenshot(Check.seriesPng(.cam0, i - 2));
         }
         if (k == t_cam0 + cam_n + 6) slide(world, 0);
-        if (k >= t_still and k < t_still + still_n) gfx.requestScreenshot(seriesPng("still", k - t_still));
+        if (k >= t_still and k < t_still + still_n) gfx.requestScreenshot(Check.seriesPng(.still, k - t_still));
         if (k >= t_cam and k < t_cam + cam_n + 2) {
             const i = k - t_cam;
             if (i < cam_n) slide(world, cam_dx * @as(f32, @floatFromInt(i + 1)));
-            if (i >= 2) gfx.requestScreenshot(seriesPng("cam", i - 2));
+            if (i >= 2) gfx.requestScreenshot(Check.seriesPng(.cam, i - 2));
         }
         if (k == t_end) return self.evaluate();
         return null;
@@ -195,7 +186,7 @@ pub const Check = struct {
         var energies: [move_n]f32 = undefined;
         var xs: [move_n]f32 = undefined;
         for (0..move_n) |i| {
-            const img = gfx.readImageFile(seriesPng("move", i)) orelse return self.unreadable();
+            const img = gfx.readImageFile(Check.seriesPng(.move, i)) orelse return self.unreadable();
             defer img.deinit();
             const st = dotStats(img, dot);
             peaks[i] = st.peak;
@@ -214,9 +205,9 @@ pub const Check = struct {
         // Still with TAA.
         var still_change: f32 = 0;
         for (0..still_n - 1) |i| {
-            const a = gfx.readImageFile(seriesPng("still", i)) orelse return self.unreadable();
+            const a = gfx.readImageFile(Check.seriesPng(.still, i)) orelse return self.unreadable();
             defer a.deinit();
-            const b = gfx.readImageFile(seriesPng("still", i + 1)) orelse return self.unreadable();
+            const b = gfx.readImageFile(Check.seriesPng(.still, i + 1)) orelse return self.unreadable();
             defer b.deinit();
             still_change = @max(still_change, meanAbs(a, b));
         }
@@ -224,8 +215,8 @@ pub const Check = struct {
         if (still_change > 0.05) self.fail("with TAA and a still camera the glow changes by {d:.4} levels between frames, wanted at most 0.05", .{still_change});
 
         // Moving: second difference of the mean of every 16 x 16 block, without and with TAA.
-        const m0 = self.camSeries("cam0") orelse return self.unreadable();
-        const m1 = self.camSeries("cam") orelse return self.unreadable();
+        const m0 = self.camSeries(.cam0) orelse return self.unreadable();
+        const m1 = self.camSeries(.cam) orelse return self.unreadable();
         if (m0.step > 14 or m0.second > 12.5) self.fail("moving objects (without TAA): a 16 x 16 block of the glow steps {d:.2} levels and its step changes by {d:.2} (wanted at most 14 and 12.5)", .{ m0.step, m0.second });
         if (m1.step > 14 or m1.second > 12.5) self.fail("moving objects (with TAA): a 16 x 16 block of the glow steps {d:.2} levels and its step changes by {d:.2} (wanted at most 14 and 12.5)", .{ m1.step, m1.second });
         log.debug("checks3d: glow check: objects moving {d:.1} px a frame: largest 16 x 16 block step {d:.2} levels and second difference {d:.2} without TAA; {d:.2} and {d:.2} with TAA\n", .{ cam_dx / px_world, m0.step, m0.second, m1.step, m1.second });
@@ -237,13 +228,13 @@ pub const Check = struct {
     const Steps = struct { step: f32, second: f32 };
 
     /// The largest block step and block second difference over a series of shots.
-    fn camSeries(self: *Check, name: []const u8) ?Steps {
+    fn camSeries(self: *Check, series: Series) ?Steps {
         _ = self;
         var imgs: [cam_n]gfx.Rgba = undefined;
         var got: usize = 0;
         defer for (imgs[0..got]) |im| im.deinit();
         for (0..cam_n) |i| {
-            imgs[i] = gfx.readImageFile(seriesPng(name, i)) orelse return null;
+            imgs[i] = gfx.readImageFile(Check.seriesPng(series, i)) orelse return null;
             got += 1;
         }
         var r = Steps{ .step = 0, .second = 0 };
@@ -258,6 +249,11 @@ pub const Check = struct {
     fn unreadable(self: *Check) u8 {
         self.fail("cannot read the shots in zig-out (a screenshot needs Metal, or a GL build)", .{});
         return 1;
+    }
+
+    fn seriesPng(series: Series, i: usize) [:0]const u8 {
+        const names = comptime common.shotTags(Series, 40, dir ++ "glow_{s}_{d}.png");
+        return names[@backingInt(series)][i];
     }
 };
 

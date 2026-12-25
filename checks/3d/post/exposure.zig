@@ -67,27 +67,6 @@ const t_taa = t_down + series_n + 10;
 const t_taa_still = t_taa + 40;
 const t_end = t_taa_still + still_n + 6;
 
-/// The name of shot `i` of a series, the same every time it is asked for.
-fn seriesName(kind: u8, i: usize) [:0]const u8 {
-    const S = struct {
-        var bufs: [4][series_n + 2 * still_n][64:0]u8 = undefined;
-    };
-    const buf = &S.bufs[kind][i];
-    const text = std.fmt.bufPrint(buf, dir ++ "exposure_s{d}_{d}.png", .{ kind, i }) catch unreachable;
-    buf[text.len] = 0;
-    return buf[0..text.len :0];
-}
-
-fn curveName(c: usize, i: usize) [:0]const u8 {
-    const S = struct {
-        var bufs: [curves.len * inputs.len][64:0]u8 = undefined;
-    };
-    const buf = &S.bufs[c * inputs.len + i];
-    const text = std.fmt.bufPrint(buf, dir ++ "exposure_c{d}_{d}.png", .{ c, i }) catch unreachable;
-    buf[text.len] = 0;
-    return buf[0..text.len :0];
-}
-
 pub const Check = struct {
     t0: u32 = 0,
     failed: bool = false,
@@ -163,21 +142,21 @@ pub const Check = struct {
                 setCurve(world, curves[c].which, curves[c].white);
                 face(world, 90);
             }
-            if (phase == 2) gfx.requestScreenshot(curveName(c, j));
+            if (phase == 2) gfx.requestScreenshot(Check.curveName(c, j));
         }
         // The auto exposure series: the turn to the bright wall (kind 1), and back (kind 2).
-        if (k >= t_still and k < t_still + still_n) gfx.requestScreenshot(seriesName(0, k - t_still));
+        if (k >= t_still and k < t_still + still_n) gfx.requestScreenshot(Check.seriesName(0, k - t_still));
         if (k >= t_up and k < t_up + series_n) {
             const i = k - t_up;
             if (i <= turn_n) face(world, 90 * @as(f32, @floatFromInt(i)) / turn_n);
-            gfx.requestScreenshot(seriesName(1, i));
+            gfx.requestScreenshot(Check.seriesName(1, i));
         }
         if (k >= t_down and k < t_down + series_n) {
             const i = k - t_down;
             if (i <= turn_n) face(world, 90 - 90 * @as(f32, @floatFromInt(i)) / turn_n);
-            gfx.requestScreenshot(seriesName(2, i));
+            gfx.requestScreenshot(Check.seriesName(2, i));
         }
-        if (k >= t_taa_still and k < t_taa_still + still_n) gfx.requestScreenshot(seriesName(3, k - t_taa_still));
+        if (k >= t_taa_still and k < t_taa_still + still_n) gfx.requestScreenshot(Check.seriesName(3, k - t_taa_still));
         if (k == t_end) return self.evaluate();
         return null;
     }
@@ -226,7 +205,7 @@ pub const Check = struct {
             var line: [160]u8 = undefined;
             var n: usize = 0;
             for (inputs, 0..) |x, j| {
-                const img = gfx.readImageFile(curveName(c, j)) orelse return self.unreadable();
+                const img = gfx.readImageFile(Check.curveName(c, j)) orelse return self.unreadable();
                 defer img.deinit();
                 const got = centreLevel(img);
                 const want = referenceLevel(cv, x);
@@ -321,6 +300,16 @@ pub const Check = struct {
         };
         if (!e.fileio.writeFile(csv_path, buf[0..n])) log.debug("checks3d: cannot write {s}\n", .{csv_path});
     }
+
+    fn seriesName(kind: u8, i: usize) [:0]const u8 {
+        const names = comptime common.shotRows(4, series_n + 2 * still_n, dir ++ "exposure_s{d}_{d}.png");
+        return names[kind][i];
+    }
+
+    fn curveName(c: usize, i: usize) [:0]const u8 {
+        const names = comptime common.shotRows(curves.len, inputs.len, dir ++ "exposure_c{d}_{d}.png");
+        return names[c][i];
+    }
 };
 
 /// What a frame of a series reads: the mean of the green level over the picture, and the largest change of the mean of
@@ -331,7 +320,7 @@ fn loadSeries(kind: u8, out: []Frame) bool {
     var prev: ?gfx.Rgba = null;
     defer if (prev) |p| p.deinit();
     for (out, 0..) |*fr, i| {
-        const img = gfx.readImageFile(seriesName(kind, i)) orelse return false;
+        const img = gfx.readImageFile(Check.seriesName(kind, i)) orelse return false;
         fr.mean = meanLevel(img);
         fr.block_prev = if (prev) |p| blockStep(p, img) else 0;
         if (prev) |p| p.deinit();

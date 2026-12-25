@@ -118,7 +118,8 @@ pub const streaming = struct {
 
         pub fn ready(self: *Check, world: *ecs.World) void {
             if (bench.is(self.base.run, "streaming")) render3d.streaming.settings = sw.settings(sw.default_budget_mb);
-            sw.populate(world);
+            var props: sw.Props = .{};
+            sw.populate(world, &props);
         }
 
         pub fn tick(self: *Check, world: *ecs.World, _: u32, _: f32) void {

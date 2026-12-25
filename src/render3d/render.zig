@@ -294,6 +294,7 @@ pub const Frame = struct {
     jitter: [2]f32 = .{ 0, 0 },
     frustum: Frustum = undefined,
     n_lights: u32 = 0,
+    light_data: [lights_mod.max_lights]lights_mod.Packed = undefined,
     sun: ?Sun = null,
     /// The scene's `Environment` (the first enabled one), when it has one, with its colours converted
     /// to linear light.
@@ -314,8 +315,6 @@ pub const Frame = struct {
     point_face_on: [lights_mod.max_point_shadows][shadow.faces_per_light]bool = @splat(@splat(false)),
 };
 pub var frame: Frame = .{};
-
-var light_data: [lights_mod.max_lights]lights_mod.Packed = undefined;
 
 var ents: []EntityDraw = &.{};
 var ent_count = std.atomic.Value(u32).init(0);
@@ -934,7 +933,7 @@ fn gatherFrom(w: *ecs.World, view: cam3d.View3D, count: *u32, spot_ent: *[lights
         for (ch.slice(comps.PointLight3D), ch.slice(tr.GlobalTransform3D), ch.entities()) |l, g, ent| {
             if (!l.enabled or n >= lights_mod.max_lights) continue;
             if (!frame.frustum.intersectsSphere(g.pos, l.range)) continue;
-            light_data[n] = lights_mod.packPoint(g.pos, l, -1);
+            frame.light_data[n] = lights_mod.packPoint(g.pos, l, -1);
             if (l.cast_shadows and want_point and l.range > 0) {
                 const dist = g.pos.sub(view.pos).length();
                 point_pick.offer(.{ .score = dist / l.range, .id = ent.index, .order = n, .light = n });
@@ -950,7 +949,7 @@ fn gatherFrom(w: *ecs.World, view: cam3d.View3D, count: *u32, spot_ent: *[lights
             const packed_l = lights_mod.packSpot(g.pos, dir, l, -1);
             const bs = lights_mod.boundingSphere(packed_l);
             if (!frame.frustum.intersectsSphere(bs.center, bs.radius)) continue;
-            light_data[n] = packed_l;
+            frame.light_data[n] = packed_l;
             if (l.cast_shadows and settings.shadows) {
                 const d2 = g.pos.sub(view.pos).lengthSq();
                 // The nearest shadowing spots get the maps.
@@ -973,7 +972,7 @@ fn gatherFrom(w: *ecs.World, view: cam3d.View3D, count: *u32, spot_ent: *[lights
 fn finishLights(spot_ent: *const [lights_mod.max_spot_shadows]SpotPick, n_spot: usize, point_pick: *const shadow.PointPicker, n: u32) void {
     frame.n_lights = n;
     for (point_pick.picked(), 0..) |c, slot| {
-        const pk = &light_data[c.light];
+        const pk = &frame.light_data[c.light];
         pk.cos_inner_shadow[1] = @floatFromInt(slot);
         const pos = Vec3.v(pk.pos_range[0], pk.pos_range[1], pk.pos_range[2]);
         const range = pk.pos_range[3];
@@ -986,7 +985,7 @@ fn finishLights(spot_ent: *const [lights_mod.max_spot_shadows]SpotPick, n_spot: 
     }
     frame.n_point_shadows = @intCast(point_pick.picked().len);
     for (spot_ent[0..n_spot], 0..) |s, slot| {
-        const pk = &light_data[s.idx];
+        const pk = &frame.light_data[s.idx];
         pk.cos_inner_shadow[1] = @floatFromInt(slot);
         const pos = Vec3.v(pk.pos_range[0], pk.pos_range[1], pk.pos_range[2]);
         const dir = Vec3.v(pk.dir_cos_outer[0], pk.dir_cos_outer[1], pk.dir_cos_outer[2]);
@@ -1849,6 +1848,7 @@ const Gpu = struct {
     /// Last frame's instance rows of the camera's opaque list; made when temporal antialiasing first needs them.
     prev_buf: [view_sets]sg.Buffer = @splat(.{}),
     light_img: [view_sets]sg.Image = @splat(.{}),
+    light_texels: [light_tex_w * (1 + decal.max_rows)][4]f32 = undefined,
     light_view: [view_sets]sg.View = @splat(.{}),
     // Light and decal lists (`cluster.list_width` by twice the clusters) as written by the CPU...
     // ...and as written by the compute shader.
@@ -2219,10 +2219,6 @@ pub fn prepareStep(plan: *const pl.Plan, ss: pl.Scene3DStep, on: bool) void {
 
 // ------------------------------------------------------------------------------ per frame upload
 
-fn spotLightData(i: u32) *const lights_mod.Packed {
-    return &light_data[i];
-}
-
 /// Called by `gfx.endFrame` before the passes run.
 pub fn uploadFrame() void {
     if (!frame.ready or gfx.headless) return;
@@ -2246,25 +2242,23 @@ pub fn uploadFrame() void {
         sg.writeBufferTransient(.{ .src = .{ .data = .{ .ptr = prev_inst_rows.items.ptr, .size = bytes } }, .dst = .{ .buffer = gpu.prev_buf[view_set] }, .size = bytes });
     }
     // Lights: always the whole first row, so stale lights never show; the decals' rows follow when there are decals.
-    const S = struct {
-        var texels: [light_tex_w * (1 + decal.max_rows)][4]f32 = undefined;
-    };
+    const texels = &gpu.light_texels;
     const decal_rows: usize = if (frame.n_decals == 0) 0 else (frame.n_decals + decal.decals_per_row - 1) / decal.decals_per_row;
     const rows = 1 + decal_rows;
-    @memset(std.mem.sliceAsBytes(S.texels[0 .. rows * light_tex_w]), 0);
-    for (light_data[0..frame.n_lights], 0..) |l, i| {
-        S.texels[i * 4] = l.pos_range;
-        S.texels[i * 4 + 1] = l.color_kind;
-        S.texels[i * 4 + 2] = l.dir_cos_outer;
-        S.texels[i * 4 + 3] = l.cos_inner_shadow;
+    @memset(std.mem.sliceAsBytes(texels[0 .. rows * light_tex_w]), 0);
+    for (frame.light_data[0..frame.n_lights], 0..) |l, i| {
+        texels[i * 4] = l.pos_range;
+        texels[i * 4 + 1] = l.color_kind;
+        texels[i * 4 + 2] = l.dir_cos_outer;
+        texels[i * 4 + 3] = l.cos_inner_shadow;
     }
     for (frame.decals[0..frame.n_decals], 0..) |d, i| {
         const at = (1 + i / decal.decals_per_row) * light_tex_w + (i % decal.decals_per_row) * decal.texels_per_decal;
-        @memcpy(std.mem.sliceAsBytes(S.texels[at..][0..decal.texels_per_decal]), std.mem.asBytes(&d));
+        @memcpy(std.mem.sliceAsBytes(texels[at..][0..decal.texels_per_decal]), std.mem.asBytes(&d));
     }
     decal.sync();
     sg.writeImageTransient(.{
-        .src = .{ .data = .{ .ptr = &S.texels, .size = rows * light_tex_w * 16 }, .bytes_per_row = light_tex_w * 16 },
+        .src = .{ .data = .{ .ptr = texels, .size = rows * light_tex_w * 16 }, .bytes_per_row = light_tex_w * 16 },
         .dst = .{ .image = gpu.light_img[view_set] },
         .size = .{ .width = light_tex_w, .height = @intCast(rows), .num_slices = 1 },
     });
@@ -3703,7 +3697,7 @@ test "render3d: point shadows go to the nearest shadowed lights, at most the bud
         try std.testing.expectEqual(@as(u32, lights_mod.max_point_shadows), stats.point_lights);
         // Slot k holds the (k+1)-th nearest shadowed light.
         var seen: u32 = 0;
-        for (light_data[0..frame.n_lights]) |l| {
+        for (frame.light_data[0..frame.n_lights]) |l| {
             const slot = l.cos_inner_shadow[1];
             if (slot < 0) continue;
             seen += 1;
@@ -3720,7 +3714,7 @@ test "render3d: point shadows go to the nearest shadowed lights, at most the bud
     defer settings.point_shadows = true;
     beginFrame(&w, cam3d.current(&w), 1);
     try std.testing.expectEqual(@as(u32, 0), frame.n_point_shadows);
-    for (light_data[0..frame.n_lights]) |l| try std.testing.expect(l.cos_inner_shadow[1] < 0);
+    for (frame.light_data[0..frame.n_lights]) |l| try std.testing.expect(l.cos_inner_shadow[1] < 0);
 }
 
 test "render3d: the jitter walks Halton 2, 3 inside one pixel, repeats every phase count, and is off for one phase" {

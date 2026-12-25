@@ -200,9 +200,16 @@ const Job = struct {
 var entries: std.ArrayList(*Entry) = .empty;
 var by_path: std.StringHashMapUnmanaged(u32) = .empty;
 var running: std.ArrayList(*Job) = .empty;
-var cands: std.ArrayList(Cand) = .empty;
 
 const Cand = struct { e: *Entry, dist: f32 };
+
+const Scratch = struct {
+    cands: std.ArrayList(Cand) = .empty,
+
+    pub fn deinit(s: *Scratch) void {
+        s.cands.deinit(alloc);
+    }
+};
 
 const Scan = struct { focus: Vec3, view_scale: f32, lead: f32 };
 
@@ -372,7 +379,7 @@ fn jobFn(ctx: *anyopaque, _: u32, _: u32) void {
     j.done.store(1, .release);
 }
 
-fn startJob(pool: ?*jobs.Pool, kind: Kind, e: *Entry, cap: u32, reserved: usize) void {
+fn startJob(pool: ?*jobs.Pool, inline_ran: *bool, kind: Kind, e: *Entry, cap: u32, reserved: usize) void {
     const j = alloc.create(Job) catch @panic("oom");
     j.* = .{ .kind = kind, .entry = e, .cap = cap, .reserved = reserved };
     if (kind == .upgrade) {
@@ -391,18 +398,16 @@ fn startJob(pool: ?*jobs.Pool, kind: Kind, e: *Entry, cap: u32, reserved: usize)
         running.append(alloc, j) catch @panic("oom");
     } else {
         // No worker threads: do it here, one job per update.
-        if (inline_ran) {
+        if (inline_ran.*) {
             cancelJob(j);
             return;
         }
-        inline_ran = true;
+        inline_ran.* = true;
         running.append(alloc, j) catch @panic("oom");
         jobFn(j, 0, 0);
         stats.inline_jobs += 1;
     }
 }
-
-var inline_ran = false;
 
 /// A job that did not start: back to what the entry was.
 fn cancelJob(j: *Job) void {
@@ -528,7 +533,11 @@ fn byDist(_: void, a: Cand, b: Cand) bool {
 }
 
 /// Starts what the camera needs: nearest first, as many as `max_jobs` and the budget allow.
-fn startJobs(pool: ?*jobs.Pool) void {
+fn startJobs(w: *ecs.World) void {
+    const pool = w.pool;
+    var inline_ran = false;
+    if (w.resource(Scratch) == null) w.insertResource(Scratch{});
+    const cands = &w.resource(Scratch).?.cands;
     cands.clearRetainingCapacity();
     for (entries.items) |e| {
         if (e.cooldown > 0) e.cooldown -= 1;
@@ -570,7 +579,7 @@ fn startJobs(pool: ?*jobs.Pool) void {
             stats.starved += 1;
             continue;
         }
-        startJob(pool, if (e.phase == .absent) .load else .upgrade, e, cap, need);
+        startJob(pool, &inline_ran, if (e.phase == .absent) .load else .upgrade, e, cap, need);
     }
 }
 
@@ -605,7 +614,6 @@ pub fn update(w: *ecs.World) void {
             e.evict = false;
         }
     }
-    inline_ran = false;
     pump();
     const view = cam3d.current(w);
     const half_tan = @tan(@max(view.fov, 0.01) * 0.5);
@@ -616,7 +624,7 @@ pub fn update(w: *ecs.World) void {
         e.users = 0;
     }
     w.query(.{ *Mesh3D, tr.GlobalTransform3D }).eachCtx(&sc, scanOne);
-    startJobs(w.pool);
+    startJobs(w);
     sumUp();
     const ms: f32 = @floatCast(stm.ms(stm.since(t0)));
     stats.update_ms = ms;
@@ -649,8 +657,6 @@ pub fn shutdown() void {
     entries = .empty;
     by_path.deinit(alloc);
     by_path = .empty;
-    cands.deinit(alloc);
-    cands = .empty;
     stats = .{};
     focus_override = null;
 }

@@ -12,7 +12,6 @@ const Mat4 = e.math3d.Mat4;
 const Rows = render3d.anim.Rows;
 
 pub const Mutation = enum { none, ignore, double, order, noprev, nonormals };
-pub var mutation: Mutation = .none;
 
 const Model = enum { cube, grid, grid_default, ribbon, grid2 };
 const model_files = [_][]const u8{ "checks/AnimatedMorphCube.glb", "checks/morph_sparse.glb", "checks/morph_sparse.glb", "checks/morph_skinned.glb", "checks/morph_sparse.glb" };
@@ -102,6 +101,7 @@ pub const Check = struct {
     lod_min_rate: u8 = 1,
     extra: usize = 0,
     extra_step: u32 = 0,
+    mutation: Mutation = .none,
     case: usize = 0,
     case_step: u32 = 0,
     phase_step: u32 = 0,
@@ -112,8 +112,19 @@ pub const Check = struct {
     vp: Mat4 = Mat4.identity,
 
     pub fn start(self: *Check, run: []const u8, _: ?[]const u8) void {
-        _ = self;
-        mutation = std.meta.stringToEnum(Mutation, run) orelse .none;
+        self.mutation = std.meta.stringToEnum(Mutation, run) orelse .none;
+    }
+
+    fn setWeights(self: *const Check, world: *ecs.World, model: Model, w: [nt]f32) void {
+        const ent = common.byName(world, names[@backingInt(model)]) orelse return;
+        const mw = world.get(render3d.MorphWeights, ent) orelse return;
+        const scale: f32 = switch (self.mutation) {
+            .ignore => 0,
+            .double => 2,
+            else => 1,
+        };
+        mw.weights = @splat(0);
+        for (w, 0..) |x, i| mw.weights[i] = x * scale;
     }
 
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
@@ -126,8 +137,8 @@ pub const Check = struct {
             };
         }
         placeCamera(world);
-        render3d.render.morph_prev_enabled = mutation != .noprev;
-        render3d.render.morph_normals_enabled = mutation != .nonormals;
+        render3d.render.morph_prev_enabled = self.mutation != .noprev;
+        render3d.render.morph_normals_enabled = self.mutation != .nonormals;
         const k = frames - self.t0;
         switch (self.phase) {
             .bg => {
@@ -281,7 +292,7 @@ pub const Check = struct {
         if (self.case_step == 0) {
             showOnly(world, c.model);
             moveEntity(world, "grid", Vec3.v(c.dx, 0, 0));
-            if (c.model != .grid_default) setWeights(world, c.model, c.w);
+            if (c.model != .grid_default) self.setWeights(world, c.model, c.w);
             if (c.curl) {
                 world.get(render3d.Animator3D, common.byName(world, "ribbon").?).?.playOnce("Curl", 0);
                 self.phase = .curl_wait;
@@ -291,7 +302,7 @@ pub const Check = struct {
         }
         if (self.case_step == per_case - 2) {
             self.record(world, self.case, c.model, c.w, c.curl, Vec3.v(c.dx, 0, 0));
-            gfx.requestScreenshot(casePath(self.case));
+            gfx.requestScreenshot(Check.casePath(self.case));
         }
         self.advanceCase();
     }
@@ -331,10 +342,10 @@ pub const Check = struct {
         const s = self.phase_step;
         if (s >= 1) {
             self.record(world, cases.len + s - 1, .cube, handWeights(s - 1), false, Vec3.v(0, 0, 0));
-            gfx.requestScreenshot(seriesPath("hand", s - 1));
+            gfx.requestScreenshot(Check.seriesPath("hand", s - 1));
         }
         if (s == 0) showOnly(world, .cube);
-        if (s < series_len) setWeights(world, .cube, handWeights(s));
+        if (s < series_len) self.setWeights(world, .cube, handWeights(s));
         self.phase_step += 1;
         if (self.phase_step == series_len + 1) {
             self.phase = .clip;
@@ -360,7 +371,7 @@ pub const Check = struct {
                 self.clip_hi = @max(self.clip_hi, mw.weights[i]);
             }
             self.record(world, cases.len + series_len + s - 1, .cube, .{ mw.weights[0], mw.weights[1], 0 }, false, Vec3.v(0, 0, 0));
-            gfx.requestScreenshot(seriesPath("clip", s - 1));
+            gfx.requestScreenshot(Check.seriesPath("clip", s - 1));
         }
         self.phase_step += 1;
         if (self.phase_step == series_len + 1) {
@@ -394,11 +405,11 @@ pub const Check = struct {
             var wrong = right;
             if (model == .ribbon) {
                 const rows: Rows = if (curled) self.pal[i / 2] else render3d.anim.identity_rows;
-                right = applyRows(rows, right);
-                const sk = applyRows(rows, base);
+                right = Check.applyRows(rows, right);
+                const sk = Check.applyRows(rows, base);
                 wrong = .{ sk[0] + delta[0], sk[1] + delta[1], sk[2] + delta[2] };
             }
-            if (model == .ribbon and mutation == .order) std.mem.swap([3]f32, &right, &wrong);
+            if (model == .ribbon and self.mutation == .order) std.mem.swap([3]f32, &right, &wrong);
             s.pts[i] = project(vp, ref.world(right).add(off));
             s.wrong[i] = project(vp, ref.world(wrong).add(off));
         }
@@ -421,13 +432,13 @@ pub const Check = struct {
                     for ([_][]const u8{ "grid", "grid2" }) |n| world.get(render3d.Mesh3D, common.byName(world, n).?).?.visible = true;
                     moveEntity(world, "grid", Vec3.v(-2.5, 0, 0));
                     moveEntity(world, "grid2", Vec3.v(2.5, 0, 0));
-                    setWeights(world, .grid, x.w);
-                    setWeights(world, .grid2, x.w2);
+                    self.setWeights(world, .grid, x.w);
+                    self.setWeights(world, .grid2, x.w2);
                 }
                 if (s == extra_len - 2) {
                     self.recordInto(world, &self.shots[base], .grid, x.w, false, Vec3.v(-2.5, 0, 0));
                     self.recordInto(world, &self.shots[base + 1], .grid2, x.w2, false, Vec3.v(2.5, 0, 0));
-                    gfx.requestScreenshot(extraPath(self.extra));
+                    gfx.requestScreenshot(Check.extraPath(self.extra));
                 }
             },
             .normals, .shadow => {
@@ -435,13 +446,13 @@ pub const Check = struct {
                     showOnly(world, .grid);
                     moveEntity(world, "grid", Vec3.v(0, 0, 0));
                     moveEntity(world, "grid2", Vec3.v(0, 0, 0));
-                    setWeights(world, .grid, x.w);
-                    setWeights(world, .grid2, .{ 0, 0, 0 });
+                    self.setWeights(world, .grid, x.w);
+                    self.setWeights(world, .grid2, .{ 0, 0, 0 });
                     setShadows(world, x.kind == .shadow and x.shadows);
                 }
                 if (s == extra_len - 2) {
                     self.recordInto(world, &self.shots[base], .grid, x.w, false, Vec3.v(0, 0, 0));
-                    gfx.requestScreenshot(extraPath(self.extra));
+                    gfx.requestScreenshot(Check.extraPath(self.extra));
                 }
             },
             .vel_still, .vel_move => {
@@ -450,12 +461,12 @@ pub const Check = struct {
                     setShadows(world, false);
                     common.setPass("taa", true);
                     common.setPass("velocity_view", true);
-                    setWeights(world, .cube, if (x.kind == .vel_still) .{ 0.6, 0, 0 } else .{ 0, 0, 0 });
+                    self.setWeights(world, .cube, if (x.kind == .vel_still) .{ 0.6, 0, 0 } else .{ 0, 0, 0 });
                 }
-                if (x.kind == .vel_move and s >= 1 and s < 24) setWeights(world, .cube, .{ 0.03 * @as(f32, @floatFromInt(s)), 0, 0 });
+                if (x.kind == .vel_move and s >= 1 and s < 24) self.setWeights(world, .cube, .{ 0.03 * @as(f32, @floatFromInt(s)), 0, 0 });
                 if (s == extra_len + 6) {
                     self.recordInto(world, &self.shots[base], .cube, .{ 0.03 * @as(f32, @floatFromInt(s - 1)), 0, 0 }, false, Vec3.v(0, 0, 0));
-                    gfx.requestScreenshot(extraPath(self.extra));
+                    gfx.requestScreenshot(Check.extraPath(self.extra));
                 }
             },
         }
@@ -484,8 +495,8 @@ pub const Check = struct {
         var have: usize = 0;
         defer for (imgs[0..have]) |im| im.deinit();
         for (0..extras.len) |i| {
-            imgs[i] = gfx.readImageFile(extraPath(i)) orelse {
-                self.fail("cannot read {s}", .{extraPath(i)});
+            imgs[i] = gfx.readImageFile(Check.extraPath(i)) orelse {
+                self.fail("cannot read {s}", .{Check.extraPath(i)});
                 return;
             };
             have += 1;
@@ -622,8 +633,8 @@ pub const Check = struct {
 
         var boxes: [cases.len]Box = undefined;
         for (cases, 0..) |c, i| {
-            const img = gfx.readImageFile(casePath(i)) orelse {
-                self.fail("cannot read {s}", .{casePath(i)});
+            const img = gfx.readImageFile(Check.casePath(i)) orelse {
+                self.fail("cannot read {s}", .{Check.casePath(i)});
                 return 1;
             };
             defer img.deinit();
@@ -672,7 +683,7 @@ pub const Check = struct {
             var lo: i32 = std.math.maxInt(i32);
             var hi: i32 = std.math.minInt(i32);
             for (0..series_len) |j| {
-                const path = if (ki == 0) seriesPath("hand", j) else seriesPath("clip", j);
+                const path = if (ki == 0) Check.seriesPath("hand", j) else Check.seriesPath("clip", j);
                 const img = gfx.readImageFile(path) orelse {
                     self.fail("cannot read {s}", .{path});
                     return 1;
@@ -707,6 +718,29 @@ pub const Check = struct {
         if (self.clip_hi - self.clip_lo < 0.3) self.fail("the clip's weights hardly change ({d:.3} to {d:.3})", .{ self.clip_lo, self.clip_hi });
         if (!self.failed) log.debug("checks3d: morph check ok\n", .{});
         return if (self.failed) 1 else 0;
+    }
+
+    fn casePath(i: usize) [:0]const u8 {
+        const paths = comptime common.shotNames(cases.len, "zig-out/morph_case_{d:0>2}.png", .{});
+        return paths[i];
+    }
+
+    fn seriesPath(comptime kind: []const u8, i: usize) [:0]const u8 {
+        const paths = comptime common.shotNames(series_len, "zig-out/morph_" ++ kind ++ "_{d:0>2}.png", .{});
+        return paths[i];
+    }
+
+    fn extraPath(i: usize) [:0]const u8 {
+        const paths = comptime common.shotNames(extras.len, "zig-out/morph_extra_{d:0>2}.png", .{});
+        return paths[i];
+    }
+
+    fn applyRows(r: Rows, p: [3]f32) [3]f32 {
+        return .{
+            r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3],
+            r[4] * p[0] + r[5] * p[1] + r[6] * p[2] + r[7],
+            r[8] * p[0] + r[9] * p[1] + r[10] * p[2] + r[11],
+        };
     }
 };
 
@@ -778,20 +812,6 @@ fn project(vp: Mat4, p: Vec3) [2]i32 {
 
 const path_bg = "zig-out/morph_bg.png";
 
-fn casePath(i: usize) [:0]const u8 {
-    const S = struct {
-        var bufs: [cases.len][48]u8 = undefined;
-    };
-    return std.fmt.bufPrintSentinel(&S.bufs[i], "zig-out/morph_case_{d:0>2}.png", .{i}, 0) catch unreachable;
-}
-
-fn seriesPath(comptime kind: []const u8, i: usize) [:0]const u8 {
-    const S = struct {
-        var bufs: [series_len][48]u8 = undefined;
-    };
-    return std.fmt.bufPrintSentinel(&S.bufs[i], "zig-out/morph_" ++ kind ++ "_{d:0>2}.png", .{i}, 0) catch unreachable;
-}
-
 fn darkCount(on: gfx.Rgba, off: gfx.Rgba) u32 {
     var n: u32 = 0;
     var o: usize = 0;
@@ -801,13 +821,6 @@ fn darkCount(on: gfx.Rgba, off: gfx.Rgba) u32 {
         if (b > 60 and a * 100 < b * 80) n += 1;
     }
     return n;
-}
-
-fn extraPath(i: usize) [:0]const u8 {
-    const S = struct {
-        var bufs: [extras.len][48]u8 = undefined;
-    };
-    return std.fmt.bufPrintSentinel(&S.bufs[i], "zig-out/morph_extra_{d:0>2}.png", .{i}, 0) catch unreachable;
 }
 
 fn moveEntity(world: *ecs.World, name: []const u8, pos: Vec3) void {
@@ -868,26 +881,6 @@ fn showOnly(world: *ecs.World, which: ?Model) void {
         const mr = world.get(render3d.Mesh3D, ent) orelse continue;
         mr.visible = if (which) |m| @backingInt(m) == i else false;
     }
-}
-
-fn setWeights(world: *ecs.World, model: Model, w: [nt]f32) void {
-    const ent = common.byName(world, names[@backingInt(model)]) orelse return;
-    const mw = world.get(render3d.MorphWeights, ent) orelse return;
-    const scale: f32 = switch (mutation) {
-        .ignore => 0,
-        .double => 2,
-        else => 1,
-    };
-    mw.weights = @splat(0);
-    for (w, 0..) |x, i| mw.weights[i] = x * scale;
-}
-
-fn applyRows(r: Rows, p: [3]f32) [3]f32 {
-    return .{
-        r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3],
-        r[4] * p[0] + r[5] * p[1] + r[6] * p[2] + r[7],
-        r[8] * p[0] + r[9] * p[1] + r[10] * p[2] + r[11],
-    };
 }
 
 const RefGlb = struct {

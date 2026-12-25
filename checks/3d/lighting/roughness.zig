@@ -46,16 +46,6 @@ const max_zero_diff: f32 = 0.01;
 
 const Series = enum { off, on, zero };
 
-fn seriesPng(s: Series, i: usize) [:0]const u8 {
-    const S = struct {
-        var bufs: [3][n_frames][64:0]u8 = undefined;
-    };
-    const buf = &S.bufs[@backingInt(s)][i];
-    const text = std.fmt.bufPrint(buf, dir ++ "roughness_{s}_{d}.png", .{ @tagName(s), i }) catch unreachable;
-    buf[text.len] = 0;
-    return buf[0..text.len :0];
-}
-
 const T = struct {
     const off0 = settle;
     const on_set = off0 + n_frames;
@@ -105,7 +95,7 @@ pub const Check = struct {
     fn series(self: *Check, world: *ecs.World, s: Series, i: u32) void {
         if (s == .off and i == 0) self.vp = render3d.render.frame.vp_still;
         place(world, step_x * @as(f32, @floatFromInt(i)));
-        gfx.requestScreenshot(seriesPng(s, i));
+        gfx.requestScreenshot(Check.seriesPng(s, i));
     }
 
     fn fail(self: *Check, comptime fmt: []const u8, args: anytype) void {
@@ -118,7 +108,7 @@ pub const Check = struct {
         var loaded: usize = 0;
         defer for (0..loaded) |j| shots[j / n_frames][j % n_frames].deinit();
         for (0..3) |s| for (0..n_frames) |i| {
-            shots[s][i] = gfx.readImageFile(seriesPng(@fromBackingInt(@intCast(s)), i)) orelse return self.unreadable();
+            shots[s][i] = gfx.readImageFile(Check.seriesPng(@fromBackingInt(@intCast(s)), i)) orelse return self.unreadable();
             loaded += 1;
         };
         const w = shots[0][0].w;
@@ -188,6 +178,11 @@ pub const Check = struct {
     fn unreadable(self: *Check) u8 {
         self.fail("cannot read the shots in zig-out (a screenshot needs Metal, or a GL build)", .{});
         return 1;
+    }
+
+    fn seriesPng(s: Series, i: usize) [:0]const u8 {
+        const names = comptime common.shotTags(Series, n_frames, dir ++ "roughness_{s}_{d}.png");
+        return names[@backingInt(s)][i];
     }
 };
 

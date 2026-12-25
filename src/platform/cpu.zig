@@ -7,15 +7,12 @@ pub const Default = struct {
     reason: []const u8,
 };
 
-var reason_buf: [64]u8 = undefined;
-
-/// The default worker count and the reason for it. Not thread safe: call it from the thread that
-/// creates the world.
-pub fn defaultWorkers() Default {
+/// `reason` points into `buf` or at static text, so it is valid only while `buf` is.
+pub fn defaultWorkers(buf: []u8) Default {
     const logical: u32 = @intCast(@max(1, std.Thread.getCpuCount() catch 1));
     if (performanceCores()) |p| {
         if (p >= 1 and p < logical) {
-            const text = std.fmt.bufPrint(&reason_buf, "{d} performance cores, {d} logical cpus", .{ p, logical }) catch "performance cores";
+            const text = std.fmt.bufPrint(buf, "{d} performance cores, {d} logical cpus", .{ p, logical }) catch "performance cores";
             return .{ .workers = p - 1, .reason = text };
         }
     }

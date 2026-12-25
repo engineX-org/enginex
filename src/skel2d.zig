@@ -572,8 +572,8 @@ pub fn writeRig(w: *std.Io.Writer, rig: *const Rig) std.Io.Writer.Error!void {
     try w.writeAll("}\n");
 }
 
-fn rigText(ctx: *anyopaque, path: []const u8, w: *std.Io.Writer) scene.data.Error!void {
-    const store: *scene.Store(Rig) = @ptrCast(@alignCast(ctx));
+fn rigText(ctx: ?*anyopaque, path: []const u8, w: *std.Io.Writer) scene.data.Error!void {
+    const store: *scene.Store(Rig) = @ptrCast(@alignCast(ctx.?));
     const r = store.find(path) orelse return error.FileNotFound;
     writeRig(w, r) catch return error.WriteFailed;
 }
@@ -630,8 +630,8 @@ pub fn writeClips(w: *std.Io.Writer, set: *const ClipSet) std.Io.Writer.Error!vo
     try w.writeAll("}\n");
 }
 
-fn clipsText(ctx: *anyopaque, path: []const u8, w: *std.Io.Writer) scene.data.Error!void {
-    const store: *scene.Store(ClipSet) = @ptrCast(@alignCast(ctx));
+fn clipsText(ctx: ?*anyopaque, path: []const u8, w: *std.Io.Writer) scene.data.Error!void {
+    const store: *scene.Store(ClipSet) = @ptrCast(@alignCast(ctx.?));
     const set = store.find(path) orelse return error.FileNotFound;
     writeClips(w, set) catch return error.WriteFailed;
 }

@@ -57,16 +57,6 @@ const thick = 0.03;
 
 const Series = enum { off, on, pan };
 
-fn framePng(series: Series, i: usize) [:0]const u8 {
-    const S = struct {
-        var bufs: [3][frames_n][64:0]u8 = undefined;
-    };
-    const buf = &S.bufs[@backingInt(series)][i];
-    const text = std.fmt.bufPrint(buf, dir ++ "volfog_t_{s}_{d}.png", .{ @tagName(series), i }) catch unreachable;
-    buf[text.len] = 0;
-    return buf[0..text.len :0];
-}
-
 pub const Check = struct {
     t0: u32 = 0,
     failed: bool = false,
@@ -114,12 +104,12 @@ pub const Check = struct {
             t_shafts + 101 => place(world, "wall", Vec3.v(-20, -5, -4)),
             t_shafts + 110 => self.turnSun(world, true),
             // Noise of a still camera, with the history and without it.
-            t_noise...t_noise + frames_n - 1 => gfx.requestScreenshot(framePng(.on, k - t_noise)),
+            t_noise...t_noise + frames_n - 1 => gfx.requestScreenshot(Check.framePng(.on, k - t_noise)),
             t_noise + frames_n => setTemporal(world, false),
-            t_noise + 40...t_noise + 40 + frames_n - 1 => gfx.requestScreenshot(framePng(.off, k - t_noise - 40)),
+            t_noise + 40...t_noise + 40 + frames_n - 1 => gfx.requestScreenshot(Check.framePng(.off, k - t_noise - 40)),
             t_noise + 40 + frames_n => setTemporal(world, true),
             t_pan...t_pan + frames_n - 1 => {
-                gfx.requestScreenshot(framePng(.pan, k - t_pan));
+                gfx.requestScreenshot(Check.framePng(.pan, k - t_pan));
                 moveFocus(world, pan_step * @as(f32, @floatFromInt(k - t_pan + 1)));
             },
             t_pan + frames_n => {
@@ -275,12 +265,12 @@ pub const Check = struct {
         const shade = Roi{ .x0 = 100, .x1 = 700, .y0 = 150, .y1 = 800 };
         var i: usize = 0;
         while (i < frames_n) : (i += 1) {
-            const a = gfx.readImageFile(framePng(series, i)) orelse return null;
+            const a = gfx.readImageFile(Check.framePng(series, i)) orelse return null;
             defer a.deinit();
             st.noise += noiseIn(a, roi);
             st.shade_level += meanLevelIn(a, shade);
             if (i + 1 == frames_n) break;
-            const b = gfx.readImageFile(framePng(series, i + 1)) orelse return null;
+            const b = gfx.readImageFile(Check.framePng(series, i + 1)) orelse return null;
             defer b.deinit();
             st.change += meanAbsIn(a, b, roi);
             st.shade_change += meanAbsIn(a, b, shade);
@@ -296,6 +286,11 @@ pub const Check = struct {
     fn unreadable(self: *Check) u8 {
         self.fail("cannot read the shots in zig-out (a screenshot needs Metal, or a GL build, and --run=ref has to run first)", .{});
         return 1;
+    }
+
+    fn framePng(series: Series, i: usize) [:0]const u8 {
+        const names = comptime common.shotTags(Series, frames_n, dir ++ "volfog_t_{s}_{d}.png");
+        return names[@backingInt(series)][i];
     }
 };
 

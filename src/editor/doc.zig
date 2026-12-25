@@ -1516,8 +1516,8 @@ pub const Doc = struct {
         return d.data_buf[0..n];
     }
 
-    fn graphText(ctx: *anyopaque, path: []const u8, w: *std.Io.Writer) scene.data.Error!void {
-        const store: *scene.Store(anim.graph.Graph) = @ptrCast(@alignCast(ctx));
+    fn graphText(ctx: ?*anyopaque, path: []const u8, w: *std.Io.Writer) scene.data.Error!void {
+        const store: *scene.Store(anim.graph.Graph) = @ptrCast(@alignCast(ctx.?));
         const g = store.find(path) orelse return error.FileNotFound;
         anim.graph_text.write(w, g) catch return error.WriteFailed;
     }

@@ -115,43 +115,6 @@ const walk_n = 120;
 const mov_n = 60;
 const mov_lead = 150;
 
-fn stillPng(i: usize) [:0]const u8 {
-    const S = struct {
-        var bufs: [still_n][64:0]u8 = undefined;
-    };
-    const text = std.fmt.bufPrint(&S.bufs[i], dir ++ "sdfgi_still_{d}.png", .{i}) catch unreachable;
-    S.bufs[i][text.len] = 0;
-    return S.bufs[i][0..text.len :0];
-}
-
-fn warmPng(comptime tag: []const u8, i: usize) [:0]const u8 {
-    std.debug.assert(i < walk_n);
-    const S = struct {
-        var bufs: [walk_n][64:0]u8 = undefined;
-    };
-    const text = std.fmt.bufPrint(&S.bufs[i], dir ++ "sdfgi_" ++ tag ++ "_{d:0>2}.png", .{i}) catch unreachable;
-    S.bufs[i][text.len] = 0;
-    return S.bufs[i][0..text.len :0];
-}
-
-fn farPng(i: usize) [:0]const u8 {
-    const S = struct {
-        var bufs: [far_n][64:0]u8 = undefined;
-    };
-    const text = std.fmt.bufPrint(&S.bufs[i], dir ++ "sdfgi_far_{d}.png", .{i}) catch unreachable;
-    S.bufs[i][text.len] = 0;
-    return S.bufs[i][0..text.len :0];
-}
-
-fn scrollPng(i: usize) [:0]const u8 {
-    const S = struct {
-        var bufs: [scroll_n][64:0]u8 = undefined;
-    };
-    const text = std.fmt.bufPrint(&S.bufs[i], dir ++ "sdfgi_scroll_{d:0>2}.png", .{i}) catch unreachable;
-    S.bufs[i][text.len] = 0;
-    return S.bufs[i][0..text.len :0];
-}
-
 /// A view: where the orbit camera looks from, as the focus entity, the angles and distance of the rig, and the field of
 /// view.
 const View = struct { focus: Vec3, yaw: f32 = 0, pitch: f32 = 0.04, distance: f32 = 3, fov: f32 = 30 };
@@ -480,7 +443,7 @@ pub const Check = struct {
                 const i = k - T.scroll_first;
                 place(world, "focus", Vec3.v(scroll_x0 + scroll_dx * @as(f32, @floatFromInt(i)), 1.6, -5.4));
                 self.scroll_vps[i] = render3d.render.frame.vp_still;
-                gfx.requestScreenshot(scrollPng(i));
+                gfx.requestScreenshot(Check.scrollPng(i));
             },
             // A crate as a dynamic mesh, as a static one, and moved.
             T.f_set => {
@@ -530,7 +493,7 @@ pub const Check = struct {
                 setFeedback(world, 0.5);
                 setView(world, view_f);
             },
-            T.still_first...T.still_last => gfx.requestScreenshot(stillPng(k - T.still_first)),
+            T.still_first...T.still_last => gfx.requestScreenshot(Check.stillPng(k - T.still_first)),
             // The far wall and its joint with the floor, lit by the probes alone.
             T.w_set => {
                 common.setFirstPerson(world, false);
@@ -607,7 +570,7 @@ pub const Check = struct {
             T.far_first...T.far_last => {
                 const i = k - T.far_first;
                 place(world, "crate", Vec3.v(far_at.x + 0.05 * @as(f32, @floatFromInt(i)), 0, far_at.z));
-                gfx.requestScreenshot(farPng(i));
+                gfx.requestScreenshot(Check.farPng(i));
             },
             // The first frames with SDFGI on, at the default settings, and the first frames after a camera teleport.
             T.warm_set => {
@@ -625,7 +588,7 @@ pub const Check = struct {
                 const i = k - T.warm_first;
                 if (i == 0) setSdfgi(world, true);
                 self.warm_vps[i] = render3d.render.frame.vp_still;
-                gfx.requestScreenshot(warmPng("warm", i));
+                gfx.requestScreenshot(Check.warmPng("warm", i));
             },
             T.warm_ref => self.shot(.warm_ref),
             T.tele_set => {
@@ -637,7 +600,7 @@ pub const Check = struct {
             T.tele_first...T.tele_last => {
                 const i = k - T.tele_first;
                 if (i == 0) setView(world, view_tele);
-                gfx.requestScreenshot(warmPng("tele", i));
+                gfx.requestScreenshot(Check.warmPng("tele", i));
             },
             T.tele_ref => self.shot(.tele_ref),
             // The lamp of the room switched on and off, and a camera that walks.
@@ -653,18 +616,18 @@ pub const Check = struct {
             T.lon_first...T.lon_last => {
                 const i = k - T.lon_first;
                 if (i == 0) place(world, "lamp", lamp_at);
-                gfx.requestScreenshot(warmPng("lon", i));
+                gfx.requestScreenshot(Check.warmPng("lon", i));
             },
             T.loff_first...T.loff_last => {
                 const i = k - T.loff_first;
                 if (i == 0) place(world, "lamp", Vec3.v(lamp_at.x, hidden_y, lamp_at.z));
-                gfx.requestScreenshot(warmPng("loff", i));
+                gfx.requestScreenshot(Check.warmPng("loff", i));
             },
             T.walk_first...T.walk_last => {
                 const i = k - T.walk_first;
                 const t: f32 = @floatFromInt(if (i < walk_n / 2) i else walk_n - i);
                 place(world, "focus", Vec3.v(view_room.focus.x + 5.0 / 60.0 * t, view_room.focus.y, view_room.focus.z));
-                gfx.requestScreenshot(warmPng("walk", i));
+                gfx.requestScreenshot(Check.warmPng("walk", i));
             },
             // A point light that moves in every frame, in the room: the only light that changes.
             T.mov_set => {
@@ -683,7 +646,7 @@ pub const Check = struct {
             T.mov_set + 1...T.mov_last => {
                 const i = k - T.mov_set;
                 if (self.mover) |ent| world.get(tr.Transform3D, ent).?.pos = moverAt(@as(u32, @intCast(i)) + mov_lead - 1);
-                if (k >= T.mov_first) gfx.requestScreenshot(warmPng("mov", k - T.mov_first));
+                if (k >= T.mov_first) gfx.requestScreenshot(Check.warmPng("mov", k - T.mov_first));
             },
             T.j_set => {
                 setSun(world, true);
@@ -818,7 +781,7 @@ pub const Check = struct {
         // Scroll: a static point of the far wall while the camera moves 3 m across the room.
         var scroll_lum: [scroll_n]f32 = undefined;
         for (0..scroll_n) |i| {
-            const img = gfx.readImageFile(scrollPng(i)) orelse return self.unreadable();
+            const img = gfx.readImageFile(Check.scrollPng(i)) orelse return self.unreadable();
             defer img.deinit();
             const px = pixelOf(self.scroll_vps[i], scroll_wall, w, h);
             scroll_lum[i] = lumaAround(img, px, 5);
@@ -891,9 +854,9 @@ pub const Check = struct {
         // Still: a camera that does not move sees a picture that does not flicker, with the probes at their default rate.
         var still_sum: f32 = 0;
         for (0..still_n - 1) |i| {
-            const a = gfx.readImageFile(stillPng(i)) orelse return self.unreadable();
+            const a = gfx.readImageFile(Check.stillPng(i)) orelse return self.unreadable();
             defer a.deinit();
-            const b = gfx.readImageFile(stillPng(i + 1)) orelse return self.unreadable();
+            const b = gfx.readImageFile(Check.stillPng(i + 1)) orelse return self.unreadable();
             defer b.deinit();
             still_sum += meanAbs(a, b);
         }
@@ -965,9 +928,9 @@ pub const Check = struct {
         // light of the room.
         var far_sum: f32 = 0;
         for (0..far_n - 1) |i| {
-            const a = gfx.readImageFile(farPng(i)) orelse return self.unreadable();
+            const a = gfx.readImageFile(Check.farPng(i)) orelse return self.unreadable();
             defer a.deinit();
-            const b = gfx.readImageFile(farPng(i + 1)) orelse return self.unreadable();
+            const b = gfx.readImageFile(Check.farPng(i + 1)) orelse return self.unreadable();
             defer b.deinit();
             far_sum += meanAbs(a, b);
         }
@@ -981,12 +944,12 @@ pub const Check = struct {
             const ref_img = imgs[@backingInt(if (comptime std.mem.eql(u8, tag, "warm")) Shot.warm_ref else Shot.tele_ref)].?;
             // Frame 0 is the one in which SDFGI is switched on or the camera jumps: the picture of the frame is drawn before
             // the switch, so the first one with the new state is frame 1.
-            var prev = gfx.readImageFile(warmPng(tag, 1)) orelse return self.unreadable();
+            var prev = gfx.readImageFile(Check.warmPng(tag, 1)) orelse return self.unreadable();
             const first_gap = meanAbs(prev, ref_img);
             var worst_step: f32 = 0;
             var worst_at: usize = 0;
             for (2..warm_n) |i| {
-                const cur = gfx.readImageFile(warmPng(tag, i)) orelse {
+                const cur = gfx.readImageFile(Check.warmPng(tag, i)) orelse {
                     prev.deinit();
                     return self.unreadable();
                 };
@@ -1031,14 +994,14 @@ pub const Check = struct {
             const tag = sit[0];
             const n: usize = sit[1];
             const from: usize = sit[2];
-            var prev = gfx.readImageFile(warmPng(tag, from)) orelse return self.unreadable();
+            var prev = gfx.readImageFile(Check.warmPng(tag, from)) orelse return self.unreadable();
             var blk_worst: f32 = 0;
             var blk_at: usize = 0;
             log.debug("checks3d: sdfgi check: blocks {s}:", .{tag});
             var last_step: f32 = std.math.inf(f32);
             var grew = false;
             for (from + 1..n) |i| {
-                const cur = gfx.readImageFile(warmPng(tag, i)) orelse {
+                const cur = gfx.readImageFile(Check.warmPng(tag, i)) orelse {
                     prev.deinit();
                     return self.unreadable();
                 };
@@ -1061,9 +1024,9 @@ pub const Check = struct {
 
         // A light that moves in every frame moves the picture (its own light on the surfaces, and the bounce that follows it).
         {
-            const m0 = gfx.readImageFile(warmPng("mov", 0)) orelse return self.unreadable();
+            const m0 = gfx.readImageFile(Check.warmPng("mov", 0)) orelse return self.unreadable();
             defer m0.deinit();
-            const m1 = gfx.readImageFile(warmPng("mov", mov_n - 1)) orelse return self.unreadable();
+            const m1 = gfx.readImageFile(Check.warmPng("mov", mov_n - 1)) orelse return self.unreadable();
             defer m1.deinit();
             const moved = meanAbs(m0, m1);
             log.debug("checks3d: sdfgi check: moving light: the picture differs by {d:.2} levels on average between the first and the last of {d} frames\n", .{ moved, mov_n });
@@ -1203,6 +1166,27 @@ pub const Check = struct {
     fn unreadable(self: *Check) u8 {
         self.fail("cannot read the shots in zig-out (a screenshot needs Metal, or a GL build, and --run=ref has to run first)", .{});
         return 1;
+    }
+
+    fn stillPng(i: usize) [:0]const u8 {
+        const names = comptime common.shotNames(still_n, dir ++ "sdfgi_still_{d}.png", .{});
+        return names[i];
+    }
+
+    fn warmPng(comptime tag: []const u8, i: usize) [:0]const u8 {
+        std.debug.assert(i < walk_n);
+        const names = comptime common.shotNames(walk_n, dir ++ "sdfgi_" ++ tag ++ "_{d:0>2}.png", .{});
+        return names[i];
+    }
+
+    fn farPng(i: usize) [:0]const u8 {
+        const names = comptime common.shotNames(far_n, dir ++ "sdfgi_far_{d}.png", .{});
+        return names[i];
+    }
+
+    fn scrollPng(i: usize) [:0]const u8 {
+        const names = comptime common.shotNames(scroll_n, dir ++ "sdfgi_scroll_{d:0>2}.png", .{});
+        return names[i];
     }
 };
 

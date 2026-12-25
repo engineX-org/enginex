@@ -125,9 +125,9 @@ test "render3d: a channel of a joint the skeleton lacks is dropped with one warn
     }
     try std.testing.expect(moved);
     try std.testing.expectEqual(@as(u32, 1), clip_library.stats.notes);
-    try std.testing.expect(contains(clip_library.lastMessage(), "'Prop'"));
-    try std.testing.expect(contains(clip_library.lastMessage(), "lib_clips_prop.glb"));
-    try std.testing.expect(contains(clip_library.lastMessage(), "lib_mesh_b.glb"));
+    try std.testing.expect(contains(clip_library.Library.lastMessage(&.{"lib_clips_prop.glb"}), "'Prop'"));
+    try std.testing.expect(contains(clip_library.Library.lastMessage(&.{"lib_clips_prop.glb"}), "lib_clips_prop.glb"));
+    try std.testing.expect(contains(clip_library.Library.lastMessage(&.{"lib_clips_prop.glb"}), "lib_mesh_b.glb"));
     try std.testing.expectEqualStrings("Hold", animator(&w, hold).currentName(modelOf(&w, hold)));
     try std.testing.expect(restPose(palette(&w, hold)));
     for (0..60) |_| w.update(dt);
@@ -141,7 +141,7 @@ test "render3d: a channel of a joint the skeleton lacks is dropped with one warn
         try std.testing.expect(restPose(palette(&w, renamed)));
     }
     try std.testing.expect(!restPose(palette(&w, walker)));
-    try std.testing.expect(contains(clip_library.lastMessage(), "'Spine.001'"));
+    try std.testing.expect(contains(clip_library.Library.lastMessage(&.{"lib_clips_renamed.glb"}), "'Spine.001'"));
     try std.testing.expectEqual(@as(u32, 2), clip_library.stats.notes);
 }
 
@@ -153,9 +153,9 @@ test "render3d: a library for another rig is refused, says why, and the model ke
     defer w.deinit();
     const other = spawn(&w, "lib_mesh.glb", &.{"lib_other_rig.glb"}, "Walk-loop");
     for (0..3) |_| w.update(dt);
-    try std.testing.expect(contains(clip_library.lastMessage(), "lib_other_rig.glb does not fit lib_mesh.glb"));
-    try std.testing.expect(contains(clip_library.lastMessage(), "root joint 'Hip'"));
-    try std.testing.expect(contains(clip_library.lastMessage(), "0 of the 3"));
+    try std.testing.expect(contains(clip_library.Library.lastMessage(&.{"lib_other_rig.glb"}), "lib_other_rig.glb does not fit lib_mesh.glb"));
+    try std.testing.expect(contains(clip_library.Library.lastMessage(&.{"lib_other_rig.glb"}), "root joint 'Hip'"));
+    try std.testing.expect(contains(clip_library.Library.lastMessage(&.{"lib_other_rig.glb"}), "0 of the 3"));
     try std.testing.expectEqualStrings("", animator(&w, other).currentName(modelOf(&w, other)));
     animator(&w, other).play("Sway", 0);
     for (0..3) |_| w.update(dt);
@@ -239,7 +239,7 @@ test "render3d: a weights channel of a library clip moves the targets of a mesh 
     try std.testing.expectEqual(want, w.get(morph.MorphWeights, named).?.weights[0]);
     try std.testing.expectEqual(@as(f32, 0), w.get(morph.MorphWeights, mismatch).?.weights[0]);
     try std.testing.expectEqual(before + 1, clip_library.stats.notes);
-    try std.testing.expect(contains(clip_library.lastMessage(), "weights"));
+    try std.testing.expect(contains(clip_library.Library.lastMessage(&.{"lib_morph_clips_named.glb"}), "weights"));
     try std.testing.expect(same(palette(&w, own), palette(&w, mismatch)));
 }
 

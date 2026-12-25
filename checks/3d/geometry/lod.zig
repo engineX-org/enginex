@@ -66,10 +66,7 @@ const static_bound: f32 = 0.50;
 /// Level changes a camera swaying over a threshold may cause.
 const max_wobble_switches = 2;
 
-var prop_errors: ?[lod.max_levels]f32 = null;
-
 pub const Mutation = enum { none, coarse, hysteresis };
-pub var mutation: Mutation = .none;
 
 const Sample = struct {
     cam: Vec3 = Vec3.v(0, 0, 0),
@@ -91,10 +88,11 @@ pub const Check = struct {
     base: lod.Settings = .{},
     /// The camera's z where the on run first left level 0, for the wobble run.
     cross_z: f32 = 30,
+    mutation: Mutation = .none,
+    prop_errors: ?[lod.max_levels]f32 = null,
 
     pub fn start(self: *Check, run: []const u8, _: ?[]const u8) void {
-        _ = self;
-        mutation = std.meta.stringToEnum(Mutation, run) orelse .none;
+        self.mutation = std.meta.stringToEnum(Mutation, run) orelse .none;
     }
 
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
@@ -155,7 +153,7 @@ pub const Check = struct {
         lod.settings = self.base;
         lod.settings.enabled = run.kind == .on or run.kind == .wobble or run.kind == .hook;
         lod.settings.threshold_px = check_threshold_px;
-        if (lod.settings.enabled) switch (mutation) {
+        if (lod.settings.enabled) switch (self.mutation) {
             .none => {},
             .coarse => lod.settings.threshold_px = 30,
             .hysteresis => lod.settings.hysteresis = 0,
@@ -163,7 +161,7 @@ pub const Check = struct {
         mr.visible = run.kind != .hidden;
         mr.rt.lod = lod.unknown;
         mr.rt.shadow_lod = lod.unknown;
-        prop_errors = render3d.assets.get(mr.rt.asset).model.lod_error;
+        self.prop_errors = render3d.assets.get(mr.rt.asset).model.lod_error;
         render3d.assets.get(mr.rt.asset).finest_lod = if (run.kind == .hook) 0xfe else 0;
         if (run.kind == .wobble) {
             // The first place the on run left level 0.
@@ -211,7 +209,7 @@ pub const Check = struct {
             }
         };
 
-        if (prop_errors) |er| log.debug("checks3d: lod check: the prop's levels have errors {any} m and the draw ranges follow from them\n", .{er});
+        if (self.prop_errors) |er| log.debug("checks3d: lod check: the prop's levels have errors {any} m and the draw ranges follow from them\n", .{er});
         // The levels the engine chose along the path.
         for ([_]usize{ on_off, on_on }) |r| {
             const smp = &self.samples[r];

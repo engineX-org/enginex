@@ -35,12 +35,14 @@ pub fn settings(budget_mb: f32) render3d.streaming.Settings {
 pub const default_budget_mb: f32 = 200;
 
 pub const Prop = struct { ent: e.ecs.Entity, path: []const u8, pos: Vec3, radius: f32, was_there: bool = false, was_wanted: bool = false };
-pub var props: [stations * props_per_station]Prop = undefined;
-pub var n_props: usize = 0;
+pub const Props = struct {
+    items: [stations * props_per_station]Prop = undefined,
+    n: usize = 0,
+};
 
 /// Spawns the stations. A prop is a model in a spot; the same model stands in several stations, so the world has
 /// 50 props of 8 models.
-pub fn populate(world: *e.ecs.World) void {
+pub fn populate(world: *e.ecs.World, props: *Props) void {
     var radius: [models.len]f32 = undefined;
     for (models, 0..) |path, i| {
         radius[i] = 4;
@@ -60,7 +62,7 @@ pub fn populate(world: *e.ecs.World) void {
     }
     var rng = std.Random.DefaultPrng.init(7);
     const rnd = rng.random();
-    n_props = 0;
+    props.n = 0;
     for (0..stations) |s| {
         const kind = s % models.len;
         const z0 = -60 - spacing * @as(f32, @floatFromInt(s));
@@ -74,8 +76,8 @@ pub fn populate(world: *e.ecs.World) void {
                 tr.Transform3D{ .pos = pos, .rot = Quat.axisAngle(Vec3.up, rnd.float(f32) * 6.2831853), .scale = Vec3.v(scale, scale, scale) },
                 render3d.Mesh3D{ .mesh = models[kind] },
             });
-            props[n_props] = .{ .ent = ent, .path = models[kind], .pos = pos.add(Vec3.v(0, radius[kind] * scale * 0.5, 0)), .radius = radius[kind] * scale };
-            n_props += 1;
+            props.items[props.n] = .{ .ent = ent, .path = models[kind], .pos = pos.add(Vec3.v(0, radius[kind] * scale * 0.5, 0)), .radius = radius[kind] * scale };
+            props.n += 1;
         }
     }
 }
