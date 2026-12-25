@@ -1,29 +1,51 @@
-// A dome sprite and a mesh of the same quad, with the same normal and specular maps, upright and turned by 90 degrees, under a
-// directional light: the mesh is lit as the sprite is.
 .{
     .version = 1,
     .entities = .{
-        .{ .id = 1, .components = .{ .CanvasModulate = .{ .color = "333333" } } },
-        .{ .id = 2, .name = "sun", .components = .{ .Transform2D = .{ .rot_deg = 126.87004 }, .DirectionalLight2D = .{ .height = 1, .intensity = 0.6 } } },
-        .{ .id = 3, .name = "sprite", .components = .{ .Transform2D = .{ .pos = .{ -250, -200 }, .scale = .{ 3, 3 } }, .Sprite2D = .{ .texture = "art/dome.png", .normal_texture = "art/dome_n.png", .specular_texture = "art/dome_s.png", .specular_color = "ff8040", .specular_shininess = 8, .filter = .linear } } },
-        .{ .id = 4, .name = "sprite_turned", .components = .{ .Transform2D = .{ .pos = .{ -250, 200 }, .rot_deg = 90, .scale = .{ 3, 3 } }, .Sprite2D = .{ .texture = "art/dome.png", .normal_texture = "art/dome_n.png", .specular_texture = "art/dome_s.png", .specular_color = "ff8040", .specular_shininess = 8, .filter = .linear } } },
-        .{ .id = 5, .name = "mesh", .components = .{ .Transform2D = .{ .pos = .{ 250, -200 }, .scale = .{ 3, 3 } }, .Mesh2D = .{
-            .vertices = .{ .{ .pos = .{ -32, -32 }, .uv = .{ 0, 0 } }, .{ .pos = .{ 32, -32 }, .uv = .{ 1, 0 } }, .{ .pos = .{ 32, 32 }, .uv = .{ 1, 1 } }, .{ .pos = .{ -32, 32 }, .uv = .{ 0, 1 } } },
-            .indices = .{ 0, 1, 2, 0, 2, 3 },
-            .art = "art/dome.png",
-            .normal_art = "art/dome_n.png",
-            .specular_art = "art/dome_s.png",
-            .specular_color = "ff8040",
-            .specular_shininess = 8,
-        } } },
-        .{ .id = 6, .name = "mesh_turned", .components = .{ .Transform2D = .{ .pos = .{ 250, 200 }, .rot_deg = 90, .scale = .{ 3, 3 } }, .Mesh2D = .{
-            .vertices = .{ .{ .pos = .{ -32, -32 }, .uv = .{ 0, 0 } }, .{ .pos = .{ 32, -32 }, .uv = .{ 1, 0 } }, .{ .pos = .{ 32, 32 }, .uv = .{ 1, 1 } }, .{ .pos = .{ -32, 32 }, .uv = .{ 0, 1 } } },
-            .indices = .{ 0, 1, 2, 0, 2, 3 },
-            .art = "art/dome.png",
-            .normal_art = "art/dome_n.png",
-            .specular_art = "art/dome_s.png",
-            .specular_color = "ff8040",
-            .specular_shininess = 8,
-        } } },
+        .{
+            .id = 1,
+            .components = .{
+                .CanvasModulate = .{ .color = "333333" },
+            },
+        },
+        .{
+            .id = 2,
+            .name = "sun",
+            .components = .{
+                .Transform2D = .{ .rot_deg = 126.87004 },
+                .DirectionalLight2D = .{ .intensity = 0.6, .height = 1 },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "sprite",
+            .components = .{
+                .Transform2D = .{ .pos = .{ -250, -200 }, .scale = .{ 3, 3 } },
+                .Sprite2D = .{ .texture = "art/dome.png", .normal_texture = "art/dome_n.png", .specular_texture = "art/dome_s.png", .specular_color = "ff8040", .specular_shininess = 8, .filter = .linear },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "sprite_turned",
+            .components = .{
+                .Transform2D = .{ .pos = .{ -250, 200 }, .rot_deg = 90, .scale = .{ 3, 3 } },
+                .Sprite2D = .{ .texture = "art/dome.png", .normal_texture = "art/dome_n.png", .specular_texture = "art/dome_s.png", .specular_color = "ff8040", .specular_shininess = 8, .filter = .linear },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "mesh",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 250, -200 }, .scale = .{ 3, 3 } },
+                .Mesh2D = .{ .vertices = .{ .{ .pos = .{ -32, -32 }, .uv = .{ 0, 0 }, .color = "ffffff" }, .{ .pos = .{ 32, -32 }, .uv = .{ 1, 0 }, .color = "ffffff" }, .{ .pos = .{ 32, 32 }, .uv = .{ 1, 1 }, .color = "ffffff" }, .{ .pos = .{ -32, 32 }, .uv = .{ 0, 1 }, .color = "ffffff" } }, .indices = .{ 0, 1, 2, 0, 2, 3 }, .art = "art/dome.png", .normal_art = "art/dome_n.png", .specular_art = "art/dome_s.png", .specular_color = "ff8040", .specular_shininess = 8 },
+            },
+        },
+        .{
+            .id = 6,
+            .name = "mesh_turned",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 250, 200 }, .rot_deg = 90, .scale = .{ 3, 3 } },
+                .Mesh2D = .{ .vertices = .{ .{ .pos = .{ -32, -32 }, .uv = .{ 0, 0 }, .color = "ffffff" }, .{ .pos = .{ 32, -32 }, .uv = .{ 1, 0 }, .color = "ffffff" }, .{ .pos = .{ 32, 32 }, .uv = .{ 1, 1 }, .color = "ffffff" }, .{ .pos = .{ -32, 32 }, .uv = .{ 0, 1 }, .color = "ffffff" } }, .indices = .{ 0, 1, 2, 0, 2, 3 }, .art = "art/dome.png", .normal_art = "art/dome_n.png", .specular_art = "art/dome_s.png", .specular_color = "ff8040", .specular_shininess = 8 },
+            },
+        },
     },
 }

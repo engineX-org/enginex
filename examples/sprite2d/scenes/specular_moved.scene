@@ -1,11 +1,43 @@
-// The same domes with the point light moved to the lower right: the highlights move with it.
 .{
     .version = 1,
     .entities = .{
-        .{ .id = 1, .components = .{ .CanvasModulate = .{ .color = "333333" } } },
-        .{ .id = 2, .name = "lamp", .components = .{ .Transform2D = .{ .pos = .{ 220, 220 } }, .PointLight2D = .{ .range = 900, .height = 120, .intensity = 0.8 } } },
-        .{ .id = 3, .name = "tinted", .components = .{ .Transform2D = .{ .pos = .{ -300, 0 }, .scale = .{ 3, 3 } }, .Sprite2D = .{ .texture = "art/dome.png", .normal_texture = "art/dome_n.png", .specular_texture = "art/dome_s.png", .specular_color = "ff8040", .specular_shininess = 32 } } },
-        .{ .id = 4, .name = "plain", .components = .{ .Transform2D = .{ .pos = .{ 0, 0 }, .scale = .{ 3, 3 } }, .Sprite2D = .{ .texture = "art/dome.png", .normal_texture = "art/dome_n.png" } } },
-        .{ .id = 5, .name = "tight", .components = .{ .Transform2D = .{ .pos = .{ 300, 0 }, .scale = .{ 3, 3 } }, .Sprite2D = .{ .texture = "art/dome.png", .normal_texture = "art/dome_n.png", .specular_texture = "art/dome_s.png", .specular_shininess = 128 } } },
+        .{
+            .id = 1,
+            .components = .{
+                .CanvasModulate = .{ .color = "333333" },
+            },
+        },
+        .{
+            .id = 2,
+            .name = "lamp",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 220, 220 } },
+                .PointLight2D = .{ .intensity = 0.8, .range = 900, .height = 120 },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "tinted",
+            .components = .{
+                .Transform2D = .{ .pos = .{ -300, 0 }, .scale = .{ 3, 3 } },
+                .Sprite2D = .{ .texture = "art/dome.png", .normal_texture = "art/dome_n.png", .specular_texture = "art/dome_s.png", .specular_color = "ff8040" },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "plain",
+            .components = .{
+                .Transform2D = .{ .scale = .{ 3, 3 } },
+                .Sprite2D = .{ .texture = "art/dome.png", .normal_texture = "art/dome_n.png" },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "tight",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 300, 0 }, .scale = .{ 3, 3 } },
+                .Sprite2D = .{ .texture = "art/dome.png", .normal_texture = "art/dome_n.png", .specular_texture = "art/dome_s.png", .specular_shininess = 128 },
+            },
+        },
     },
 }

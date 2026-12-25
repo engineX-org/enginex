@@ -724,8 +724,9 @@ pub fn canonical(gpa: std.mem.Allocator, rel: []const u8, bytes: [:0]const u8) !
 }
 
 /// `--scene-fmt=<file>`: rewrites a scene or prefab of this example (paths under `examples/hero3d/`) in
-/// canonical form.
-pub fn format(gpa: std.mem.Allocator, path: []const u8) !void {
+/// canonical form. With `check_only` (`--scene-check=<file>`) it writes nothing and fails with `error.NotCanonical`
+/// when it would.
+pub fn format(gpa: std.mem.Allocator, path: []const u8, check_only: bool) !void {
     const rel = if (std.mem.indexOf(u8, path, "examples/hero3d/")) |at| path[at + "examples/hero3d/".len ..] else path;
     var z_path_buf: [512]u8 = undefined;
     const zp = try std.fmt.bufPrintSentinel(&z_path_buf, "{s}", .{path}, 0);
@@ -735,6 +736,7 @@ pub fn format(gpa: std.mem.Allocator, path: []const u8) !void {
     defer gpa.free(bytes);
     const out = try canonical(gpa, rel, bytes);
     defer gpa.free(out);
+    if (check_only) return if (std.mem.eql(u8, out, text0)) {} else error.NotCanonical;
     if (!e.fileio.writeFile(zp, out)) return error.WriteFailed;
 }
 

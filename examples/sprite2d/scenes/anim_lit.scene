@@ -1,13 +1,55 @@
-// Animated sprites of the sheet with its normal map, lit by a directional light that shines from the lower right: each frame
-// shows albedo * (ambient + max(N.L, 0)) with the normals of its own texels, mirrored where the clip or the animator flips.
 .{
     .version = 1,
     .entities = .{
-        .{ .id = 1, .components = .{ .CanvasModulate = .{ .color = "4c4c4c" } } },
-        .{ .id = 2, .name = "sun", .components = .{ .Transform2D = .{ .rot_deg = 126.87004 }, .DirectionalLight2D = .{ .height = 1 } } },
-        .{ .id = 3, .name = "plain", .components = .{ .Transform2D = .{ .pos = .{ -360, 0 }, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/walk.png", .normal_texture = "art/walk_n.png" }, .SpriteAnimator2D = .{ .sheet = "anim/walk.anim2d", .clip = "cycle" } } },
-        .{ .id = 4, .name = "variant_left", .components = .{ .Transform2D = .{ .pos = .{ -120, 0 }, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/walk.png", .normal_texture = "art/walk_n.png" }, .SpriteAnimator2D = .{ .sheet = "anim/walk.anim2d", .clip = "cycle", .variant = "left" } } },
-        .{ .id = 5, .name = "flip_y", .components = .{ .Transform2D = .{ .pos = .{ 120, 0 }, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/walk.png", .normal_texture = "art/walk_n.png" }, .SpriteAnimator2D = .{ .sheet = "anim/walk.anim2d", .clip = "cycle", .flip_y = true } } },
-        .{ .id = 6, .name = "left_and_flip_y", .components = .{ .Transform2D = .{ .pos = .{ 360, 0 }, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/walk.png", .normal_texture = "art/walk_n.png" }, .SpriteAnimator2D = .{ .sheet = "anim/walk.anim2d", .clip = "cycle", .variant = "left", .flip_y = true } } },
+        .{
+            .id = 1,
+            .components = .{
+                .CanvasModulate = .{ .color = "4c4c4c" },
+            },
+        },
+        .{
+            .id = 2,
+            .name = "sun",
+            .components = .{
+                .Transform2D = .{ .rot_deg = 126.87004 },
+                .DirectionalLight2D = .{ .height = 1 },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "plain",
+            .components = .{
+                .Transform2D = .{ .pos = .{ -360, 0 }, .scale = .{ 8, 8 } },
+                .Sprite2D = .{ .texture = "art/walk.png", .normal_texture = "art/walk_n.png" },
+                .SpriteAnimator2D = .{ .sheet = "anim/walk.anim2d", .clip = "cycle" },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "variant_left",
+            .components = .{
+                .Transform2D = .{ .pos = .{ -120, 0 }, .scale = .{ 8, 8 } },
+                .Sprite2D = .{ .texture = "art/walk.png", .normal_texture = "art/walk_n.png" },
+                .SpriteAnimator2D = .{ .sheet = "anim/walk.anim2d", .clip = "cycle", .variant = "left" },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "flip_y",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 120, 0 }, .scale = .{ 8, 8 } },
+                .Sprite2D = .{ .texture = "art/walk.png", .normal_texture = "art/walk_n.png" },
+                .SpriteAnimator2D = .{ .sheet = "anim/walk.anim2d", .clip = "cycle", .flip_y = true },
+            },
+        },
+        .{
+            .id = 6,
+            .name = "left_and_flip_y",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 360, 0 }, .scale = .{ 8, 8 } },
+                .Sprite2D = .{ .texture = "art/walk.png", .normal_texture = "art/walk_n.png" },
+                .SpriteAnimator2D = .{ .sheet = "anim/walk.anim2d", .clip = "cycle", .variant = "left", .flip_y = true },
+            },
+        },
     },
 }

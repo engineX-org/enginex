@@ -1841,7 +1841,9 @@ Every game takes `--assets=<dir>`, `--headless`, `--frames=<n>`, `--lockstep`, `
 `--bench=<out>` with `--warmup=<n>`, `--no-vsync`, `--unthrottled`, `--report-startup`,
 `--workers=<n>` (the world's worker threads, 0 for the calling thread only; `Options.workers` is the default; a
 tier 1 game prints `ecs: <n> worker threads (--workers)`, a tier 2 game reads `ctx.flags.workers` when it makes its world),
-`--scene-fmt=<file>`, `--graph-fmt=<file>`, `--graph-check=<file>` and `--help`. A flag it does not know
+`--scene-fmt=<file>`, `--scene-check=<file>`, `--graph-fmt=<file>`, `--graph-check=<file>` and `--help`.
+`--scene-check` writes nothing and exits 1 with the file's name when `--scene-fmt` would change the file;
+`zig build check-scenes` runs it on every scene under `examples/` and `checks/`. A flag it does not know
 exits 2 and lists the known ones. A game adds its own with `pub const Flags = struct { demo: bool = false,
 shot_tick: u32 = 200 };` (`--demo`, `--shot-tick=7`) and receives the struct in `init`.
 `e.app.Harness(Game).init(gpa, options)` runs the same world and callbacks headless for a test.

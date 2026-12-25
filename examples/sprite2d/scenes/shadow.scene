@@ -1,10 +1,35 @@
-// A floor lit by a point light that a wall shades.
 .{
     .version = 1,
     .entities = .{
-        .{ .id = 1, .components = .{ .CanvasModulate = .{ .color = "333333" } } },
-        .{ .id = 2, .name = "lamp", .components = .{ .Transform2D = .{ .pos = .{ 0, -200 } }, .PointLight2D = .{ .range = 1000, .cast_shadows = true } } },
-        .{ .id = 3, .name = "wall", .components = .{ .Transform2D = .{}, .LightOccluder2D = .{ .polygon = .{ .{ 0, -100 }, .{ 300, -100 }, .{ 300, -90 }, .{ 0, -90 } } } } },
-        .{ .id = 4, .name = "floor", .components = .{ .Transform2D = .{ .scale = .{ 320, 180 } }, .Sprite2D = .{ .texture = "art/floor.png", .z = -10 } } },
+        .{
+            .id = 1,
+            .components = .{
+                .CanvasModulate = .{ .color = "333333" },
+            },
+        },
+        .{
+            .id = 2,
+            .name = "lamp",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 0, -200 } },
+                .PointLight2D = .{ .range = 1000, .cast_shadows = true },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "wall",
+            .components = .{
+                .Transform2D = .{},
+                .LightOccluder2D = .{ .polygon = .{ .{ 0, -100 }, .{ 300, -100 }, .{ 300, -90 }, .{ 0, -90 } } },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "floor",
+            .components = .{
+                .Transform2D = .{ .scale = .{ 320, 180 } },
+                .Sprite2D = .{ .texture = "art/floor.png", .z = -10 },
+            },
+        },
     },
 }

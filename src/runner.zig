@@ -69,6 +69,8 @@ pub const StdFlags = struct {
     unthrottled: bool = false,
     report_startup: bool = false,
     scene_fmt: ?[:0]const u8 = null,
+    /// Fails, naming the file, when `--scene-fmt` would change it. Writes nothing.
+    scene_check: ?[:0]const u8 = null,
     graph_fmt: ?[:0]const u8 = null,
     graph_check: ?[:0]const u8 = null,
 
@@ -404,6 +406,17 @@ fn Runner(comptime G: type) type {
             r.built = true;
         }
 
+        fn buildBare(r: *R, file: ?struct { []const u8, [:0]const u8 }) !void {
+            r.teardownScene();
+            r.world = try ecs.World.init(r.gpa, .{ .threads = 0 });
+            errdefer r.world.deinit();
+            r.prefabs = scene.Prefabs.init(r.gpa, &r.registry, r.ctx.source);
+            errdefer r.prefabs.deinit();
+            r.diag.reset();
+            r.loaded = if (file) |f| try scene.loadBytes(&r.world, &r.prefabs, f[0], f[1], .{ .diag = &r.diag }) else .{ .arena = .init(r.gpa), .entities = &.{}, .ids = &.{}, .by_id = .empty, .next_id = 1 };
+            r.built = true;
+        }
+
         fn sceneLoaded(r: *R) void {
             if (@hasDecl(G, "sceneLoaded")) G.sceneLoaded(&r.game, &r.ctx);
         }
@@ -458,12 +471,8 @@ fn Runner(comptime G: type) type {
             return out.toOwnedSlice();
         }
 
-        fn formatFile(r: *R, path: []const u8) u8 {
+        fn formatFile(r: *R, path: []const u8, check: bool) u8 {
             const who = r.opts.name;
-            if (!r.hasScene()) {
-                std.debug.print("{s}: --scene-fmt needs a game that owns its scene\n", .{who});
-                return 2;
-            }
             gfx.headless = true;
             const zpath = scene.dupeZ(r.gpa, path) catch return 1;
             defer r.gpa.free(zpath);
@@ -475,10 +484,17 @@ fn Runner(comptime G: type) type {
             const bytes = scene.dupeZ(r.gpa, raw) catch return 1;
             defer r.gpa.free(bytes);
             const prefab = scene.fileKind(r.gpa, bytes) == .prefab;
-            r.buildScene(if (prefab) null else bytes) catch |err| {
-                std.debug.print("{s}\n", .{if (r.diag.len > 0) r.diag.message() else @errorName(err)});
-                return 1;
-            };
+            if (r.hasScene()) {
+                r.buildScene(if (prefab) null else bytes) catch |err| {
+                    std.debug.print("{s}\n", .{if (r.diag.len > 0) r.diag.message() else @errorName(err)});
+                    return 1;
+                };
+            } else {
+                r.buildBare(if (prefab) null else .{ path, bytes }) catch |err| {
+                    std.debug.print("{s}\n", .{if (r.diag.len > 0) r.diag.message() else @errorName(err)});
+                    return 1;
+                };
+            }
             defer r.teardownScene();
             var out: std.Io.Writer.Allocating = .init(r.gpa);
             defer out.deinit();
@@ -494,6 +510,11 @@ fn Runner(comptime G: type) type {
                     std.debug.print("{s}\n", .{if (r.diag.len > 0) r.diag.message() else @errorName(err)});
                     return 1;
                 };
+            }
+            if (check) {
+                if (std.mem.eql(u8, out.written(), raw)) return 0;
+                std.debug.print("{s}: not in canonical form (run --scene-fmt={s})\n", .{ path, path });
+                return 1;
             }
             if (!fileio.writeFile(zpath, out.written())) {
                 std.debug.print("{s}: cannot write {s}\n", .{ who, path });
@@ -647,10 +668,9 @@ pub fn runGame(comptime G: type, init: std.process.Init, opts: Options) noreturn
         const code = if (@hasDecl(G, "Flags")) G.tool(&r.ctx, game_flags) else G.tool(&r.ctx);
         if (code) |c| std.process.exit(c);
     }
-    if (flags.scene_fmt != null and flags.assets == null) _ = fileio.useDefaultAssetRoot();
-    if (flags.scene_fmt) |path| {
-        if (flags.assets) |a| fileio.setAssetRoot(a);
-        std.process.exit(r.formatFile(path));
+    if (flags.scene_fmt orelse flags.scene_check) |path| {
+        if (flags.assets) |a| fileio.setAssetRoot(a) else _ = fileio.useDefaultAssetRoot();
+        std.process.exit(r.formatFile(path, flags.scene_check != null));
     }
     for ([_]struct { ?[:0]const u8, bool }{ .{ flags.graph_fmt, false }, .{ flags.graph_check, true } }) |c| {
         if (c[0]) |path| std.process.exit(@import("rendergraph/host.zig").formatFile(path, c[1]));

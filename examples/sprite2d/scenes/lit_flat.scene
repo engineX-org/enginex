@@ -1,9 +1,27 @@
-// The same dome and light without the normal map.
 .{
     .version = 1,
     .entities = .{
-        .{ .id = 1, .components = .{ .CanvasModulate = .{ .color = "333333" } } },
-        .{ .id = 2, .name = "lamp", .components = .{ .Transform2D = .{ .pos = .{ 300, -60 } }, .PointLight2D = .{ .range = 800, .height = 150 } } },
-        .{ .id = 3, .name = "dome", .components = .{ .Transform2D = .{ .pos = .{ 0, 0 }, .scale = .{ 4, 4 } }, .Sprite2D = .{ .texture = "art/dome.png", .filter = .linear } } },
+        .{
+            .id = 1,
+            .components = .{
+                .CanvasModulate = .{ .color = "333333" },
+            },
+        },
+        .{
+            .id = 2,
+            .name = "lamp",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 300, -60 } },
+                .PointLight2D = .{ .range = 800, .height = 150 },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "dome",
+            .components = .{
+                .Transform2D = .{ .scale = .{ 4, 4 } },
+                .Sprite2D = .{ .texture = "art/dome.png", .filter = .linear },
+            },
+        },
     },
 }

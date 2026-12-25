@@ -1,83 +1,135 @@
 .{
     .version = 1,
     .entities = .{
-        .{ .id = 1, .name = "left 1", .components = .{
-            .Transform2D = .{ .pos = .{ 60, 278 } },
-            .SteerAgent = .{ .radius = 9, .max_speed = 110, .max_acceleration = 500, .max_neighbors = 16 },
-            .SteerGoal = .{ .kind = .arrive, .point = .{ 1140, 278 }, .slowing_radius = 60, .stopping_distance = 6 },
-            .Look = .{ .group = 0 },
-        } },
-        .{ .id = 2, .name = "right 1", .components = .{
-            .Transform2D = .{ .pos = .{ 1140, 281 } },
-            .SteerAgent = .{ .radius = 9, .max_speed = 110, .max_acceleration = 500, .max_neighbors = 16 },
-            .SteerGoal = .{ .kind = .arrive, .point = .{ 60, 281 }, .slowing_radius = 60, .stopping_distance = 6 },
-            .Look = .{ .group = 1 },
-        } },
-        .{ .id = 3, .name = "left 2", .components = .{
-            .Transform2D = .{ .pos = .{ 60, 314 } },
-            .SteerAgent = .{ .radius = 9, .max_speed = 110, .max_acceleration = 500, .max_neighbors = 16 },
-            .SteerGoal = .{ .kind = .arrive, .point = .{ 1140, 314 }, .slowing_radius = 60, .stopping_distance = 6 },
-            .Look = .{ .group = 0 },
-        } },
-        .{ .id = 4, .name = "right 2", .components = .{
-            .Transform2D = .{ .pos = .{ 1140, 317 } },
-            .SteerAgent = .{ .radius = 9, .max_speed = 110, .max_acceleration = 500, .max_neighbors = 16 },
-            .SteerGoal = .{ .kind = .arrive, .point = .{ 60, 317 }, .slowing_radius = 60, .stopping_distance = 6 },
-            .Look = .{ .group = 1 },
-        } },
-        .{ .id = 5, .name = "left 3", .components = .{
-            .Transform2D = .{ .pos = .{ 60, 350 } },
-            .SteerAgent = .{ .radius = 9, .max_speed = 110, .max_acceleration = 500, .max_neighbors = 16 },
-            .SteerGoal = .{ .kind = .arrive, .point = .{ 1140, 350 }, .slowing_radius = 60, .stopping_distance = 6 },
-            .Look = .{ .group = 0 },
-        } },
-        .{ .id = 6, .name = "right 3", .components = .{
-            .Transform2D = .{ .pos = .{ 1140, 353 } },
-            .SteerAgent = .{ .radius = 9, .max_speed = 110, .max_acceleration = 500, .max_neighbors = 16 },
-            .SteerGoal = .{ .kind = .arrive, .point = .{ 60, 353 }, .slowing_radius = 60, .stopping_distance = 6 },
-            .Look = .{ .group = 1 },
-        } },
-        .{ .id = 7, .name = "left 4", .components = .{
-            .Transform2D = .{ .pos = .{ 60, 386 } },
-            .SteerAgent = .{ .radius = 9, .max_speed = 110, .max_acceleration = 500, .max_neighbors = 16 },
-            .SteerGoal = .{ .kind = .arrive, .point = .{ 1140, 386 }, .slowing_radius = 60, .stopping_distance = 6 },
-            .Look = .{ .group = 0 },
-        } },
-        .{ .id = 8, .name = "right 4", .components = .{
-            .Transform2D = .{ .pos = .{ 1140, 389 } },
-            .SteerAgent = .{ .radius = 9, .max_speed = 110, .max_acceleration = 500, .max_neighbors = 16 },
-            .SteerGoal = .{ .kind = .arrive, .point = .{ 60, 389 }, .slowing_radius = 60, .stopping_distance = 6 },
-            .Look = .{ .group = 1 },
-        } },
-        .{ .id = 9, .name = "left 5", .components = .{
-            .Transform2D = .{ .pos = .{ 60, 422 } },
-            .SteerAgent = .{ .radius = 9, .max_speed = 110, .max_acceleration = 500, .max_neighbors = 16 },
-            .SteerGoal = .{ .kind = .arrive, .point = .{ 1140, 422 }, .slowing_radius = 60, .stopping_distance = 6 },
-            .Look = .{ .group = 0 },
-        } },
-        .{ .id = 10, .name = "right 5", .components = .{
-            .Transform2D = .{ .pos = .{ 1140, 425 } },
-            .SteerAgent = .{ .radius = 9, .max_speed = 110, .max_acceleration = 500, .max_neighbors = 16 },
-            .SteerGoal = .{ .kind = .arrive, .point = .{ 60, 425 }, .slowing_radius = 60, .stopping_distance = 6 },
-            .Look = .{ .group = 1 },
-        } },
-        .{ .id = 11, .name = "wanderer 1", .components = .{
-            .Transform2D = .{ .pos = .{ 560, 120 } },
-            .SteerAgent = .{ .radius = 9, .max_speed = 110, .max_acceleration = 500, .max_neighbors = 16, .priority = 0.5 },
-            .SteerGoal = .{ .kind = .wander, .point = .{ 0, 0 }, .slowing_radius = 60, .stopping_distance = 6 },
-            .Look = .{ .group = 2 },
-        } },
-        .{ .id = 12, .name = "wanderer 2", .components = .{
-            .Transform2D = .{ .pos = .{ 640, 580 } },
-            .SteerAgent = .{ .radius = 9, .max_speed = 110, .max_acceleration = 500, .max_neighbors = 16, .priority = 0.5 },
-            .SteerGoal = .{ .kind = .wander, .point = .{ 0, 0 }, .slowing_radius = 60, .stopping_distance = 6 },
-            .Look = .{ .group = 2 },
-        } },
-        .{ .id = 13, .name = "priority", .components = .{
-            .Transform2D = .{ .pos = .{ 30, 30 } },
-            .SteerAgent = .{ .radius = 12.6, .max_speed = 110, .max_acceleration = 500, .max_neighbors = 16, .priority = 4 },
-            .SteerGoal = .{ .kind = .arrive, .point = .{ 1170, 670 }, .slowing_radius = 60, .stopping_distance = 6 },
-            .Look = .{ .group = 3 },
-        } },
+        .{
+            .id = 1,
+            .name = "left 1",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 60, 278 } },
+                .SteerAgent = .{ .radius = 9, .max_speed = 110, .max_acceleration = 500, .max_neighbors = 16 },
+                .SteerGoal = .{ .kind = .arrive, .point = .{ 1140, 278 }, .slowing_radius = 60, .stopping_distance = 6 },
+                .Look = .{},
+            },
+        },
+        .{
+            .id = 2,
+            .name = "right 1",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 1140, 281 } },
+                .SteerAgent = .{ .radius = 9, .max_speed = 110, .max_acceleration = 500, .max_neighbors = 16 },
+                .SteerGoal = .{ .kind = .arrive, .point = .{ 60, 281 }, .slowing_radius = 60, .stopping_distance = 6 },
+                .Look = .{ .group = 1 },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "left 2",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 60, 314 } },
+                .SteerAgent = .{ .radius = 9, .max_speed = 110, .max_acceleration = 500, .max_neighbors = 16 },
+                .SteerGoal = .{ .kind = .arrive, .point = .{ 1140, 314 }, .slowing_radius = 60, .stopping_distance = 6 },
+                .Look = .{},
+            },
+        },
+        .{
+            .id = 4,
+            .name = "right 2",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 1140, 317 } },
+                .SteerAgent = .{ .radius = 9, .max_speed = 110, .max_acceleration = 500, .max_neighbors = 16 },
+                .SteerGoal = .{ .kind = .arrive, .point = .{ 60, 317 }, .slowing_radius = 60, .stopping_distance = 6 },
+                .Look = .{ .group = 1 },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "left 3",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 60, 350 } },
+                .SteerAgent = .{ .radius = 9, .max_speed = 110, .max_acceleration = 500, .max_neighbors = 16 },
+                .SteerGoal = .{ .kind = .arrive, .point = .{ 1140, 350 }, .slowing_radius = 60, .stopping_distance = 6 },
+                .Look = .{},
+            },
+        },
+        .{
+            .id = 6,
+            .name = "right 3",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 1140, 353 } },
+                .SteerAgent = .{ .radius = 9, .max_speed = 110, .max_acceleration = 500, .max_neighbors = 16 },
+                .SteerGoal = .{ .kind = .arrive, .point = .{ 60, 353 }, .slowing_radius = 60, .stopping_distance = 6 },
+                .Look = .{ .group = 1 },
+            },
+        },
+        .{
+            .id = 7,
+            .name = "left 4",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 60, 386 } },
+                .SteerAgent = .{ .radius = 9, .max_speed = 110, .max_acceleration = 500, .max_neighbors = 16 },
+                .SteerGoal = .{ .kind = .arrive, .point = .{ 1140, 386 }, .slowing_radius = 60, .stopping_distance = 6 },
+                .Look = .{},
+            },
+        },
+        .{
+            .id = 8,
+            .name = "right 4",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 1140, 389 } },
+                .SteerAgent = .{ .radius = 9, .max_speed = 110, .max_acceleration = 500, .max_neighbors = 16 },
+                .SteerGoal = .{ .kind = .arrive, .point = .{ 60, 389 }, .slowing_radius = 60, .stopping_distance = 6 },
+                .Look = .{ .group = 1 },
+            },
+        },
+        .{
+            .id = 9,
+            .name = "left 5",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 60, 422 } },
+                .SteerAgent = .{ .radius = 9, .max_speed = 110, .max_acceleration = 500, .max_neighbors = 16 },
+                .SteerGoal = .{ .kind = .arrive, .point = .{ 1140, 422 }, .slowing_radius = 60, .stopping_distance = 6 },
+                .Look = .{},
+            },
+        },
+        .{
+            .id = 10,
+            .name = "right 5",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 1140, 425 } },
+                .SteerAgent = .{ .radius = 9, .max_speed = 110, .max_acceleration = 500, .max_neighbors = 16 },
+                .SteerGoal = .{ .kind = .arrive, .point = .{ 60, 425 }, .slowing_radius = 60, .stopping_distance = 6 },
+                .Look = .{ .group = 1 },
+            },
+        },
+        .{
+            .id = 11,
+            .name = "wanderer 1",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 560, 120 } },
+                .SteerAgent = .{ .radius = 9, .max_speed = 110, .max_acceleration = 500, .priority = 0.5, .max_neighbors = 16 },
+                .SteerGoal = .{ .kind = .wander, .slowing_radius = 60, .stopping_distance = 6 },
+                .Look = .{ .group = 2 },
+            },
+        },
+        .{
+            .id = 12,
+            .name = "wanderer 2",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 640, 580 } },
+                .SteerAgent = .{ .radius = 9, .max_speed = 110, .max_acceleration = 500, .priority = 0.5, .max_neighbors = 16 },
+                .SteerGoal = .{ .kind = .wander, .slowing_radius = 60, .stopping_distance = 6 },
+                .Look = .{ .group = 2 },
+            },
+        },
+        .{
+            .id = 13,
+            .name = "priority",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 30, 30 } },
+                .SteerAgent = .{ .radius = 12.6, .max_speed = 110, .max_acceleration = 500, .priority = 4, .max_neighbors = 16 },
+                .SteerGoal = .{ .kind = .arrive, .point = .{ 1170, 670 }, .slowing_radius = 60, .stopping_distance = 6 },
+                .Look = .{ .group = 3 },
+            },
+        },
     },
 }

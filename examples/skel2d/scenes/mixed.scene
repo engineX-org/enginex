@@ -37,14 +37,7 @@
             .name = "sparks",
             .components = .{
                 .Transform2D = .{ .pos = .{ 450, 250 } },
-                .GpuParticles2D = .{
-                    .amount = 1,
-                    .lifetime = 600,
-                    .square = true,
-                    .size = .{ 80, 80 },
-                    .modulate = "30e060",
-                    .process = .{ .gravity = .{ 0, 0, 0 } },
-                },
+                .GpuParticles2D = .{ .amount = 1, .lifetime = 600, .process = .{ .gravity = .{ 0, 0, 0 } }, .size = .{ 80, 80 }, .square = true, .modulate = "30e060" },
             },
         },
     },

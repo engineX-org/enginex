@@ -1,16 +1,75 @@
-// The sheet and its normal map, lit by a directional light that shines from the lower right: every texel shows
-// albedo * (ambient + max(N.L, 0)) with the normal of the same texel, mirrored where the sprite is flipped.
 .{
     .version = 1,
     .entities = .{
-        .{ .id = 1, .components = .{ .CanvasModulate = .{ .color = "4c4c4c" } } },
-        .{ .id = 2, .name = "sun", .components = .{ .Transform2D = .{ .rot_deg = 126.87004 }, .DirectionalLight2D = .{ .height = 1 } } },
-        .{ .id = 3, .name = "a", .components = .{ .Transform2D = .{ .pos = .{ -300, 0 }, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/sheet.png", .normal_texture = "art/sheet_n.png", .region = .{ 0, 0, 4, 4 } } } },
-        .{ .id = 4, .name = "a_flip_x", .components = .{ .Transform2D = .{ .pos = .{ -200, 0 }, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/sheet.png", .normal_texture = "art/sheet_n.png", .region = .{ 0, 0, 4, 4 }, .flip_x = true } } },
-        .{ .id = 5, .name = "a_flip_y", .components = .{ .Transform2D = .{ .pos = .{ -100, 0 }, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/sheet.png", .normal_texture = "art/sheet_n.png", .region = .{ 0, 0, 4, 4 }, .flip_y = true } } },
-        .{ .id = 6, .name = "a_flip_both", .components = .{ .Transform2D = .{ .pos = .{ 0, 0 }, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/sheet.png", .normal_texture = "art/sheet_n.png", .region = .{ 0, 0, 4, 4 }, .flip_x = true, .flip_y = true } } },
-        .{ .id = 7, .name = "d_flip_y", .components = .{ .Transform2D = .{ .pos = .{ 100, 0 }, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/sheet.png", .normal_texture = "art/sheet_n.png", .region = .{ 4, 4, 4, 4 }, .flip_y = true } } },
-        .{ .id = 8, .name = "b", .components = .{ .Transform2D = .{ .pos = .{ 200, 0 }, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/sheet.png", .normal_texture = "art/sheet_n.png", .region = .{ 4, 0, 4, 4 } } } },
-        .{ .id = 9, .name = "c_flip_x", .components = .{ .Transform2D = .{ .pos = .{ 300, 0 }, .scale = .{ 8, 8 } }, .Sprite2D = .{ .texture = "art/sheet.png", .normal_texture = "art/sheet_n.png", .region = .{ 0, 4, 4, 4 }, .flip_x = true } } },
+        .{
+            .id = 1,
+            .components = .{
+                .CanvasModulate = .{ .color = "4c4c4c" },
+            },
+        },
+        .{
+            .id = 2,
+            .name = "sun",
+            .components = .{
+                .Transform2D = .{ .rot_deg = 126.87004 },
+                .DirectionalLight2D = .{ .height = 1 },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "a",
+            .components = .{
+                .Transform2D = .{ .pos = .{ -300, 0 }, .scale = .{ 8, 8 } },
+                .Sprite2D = .{ .texture = "art/sheet.png", .region = .{ 0, 0, 4, 4 }, .normal_texture = "art/sheet_n.png" },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "a_flip_x",
+            .components = .{
+                .Transform2D = .{ .pos = .{ -200, 0 }, .scale = .{ 8, 8 } },
+                .Sprite2D = .{ .texture = "art/sheet.png", .region = .{ 0, 0, 4, 4 }, .flip_x = true, .normal_texture = "art/sheet_n.png" },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "a_flip_y",
+            .components = .{
+                .Transform2D = .{ .pos = .{ -100, 0 }, .scale = .{ 8, 8 } },
+                .Sprite2D = .{ .texture = "art/sheet.png", .region = .{ 0, 0, 4, 4 }, .flip_y = true, .normal_texture = "art/sheet_n.png" },
+            },
+        },
+        .{
+            .id = 6,
+            .name = "a_flip_both",
+            .components = .{
+                .Transform2D = .{ .scale = .{ 8, 8 } },
+                .Sprite2D = .{ .texture = "art/sheet.png", .region = .{ 0, 0, 4, 4 }, .flip_x = true, .flip_y = true, .normal_texture = "art/sheet_n.png" },
+            },
+        },
+        .{
+            .id = 7,
+            .name = "d_flip_y",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 100, 0 }, .scale = .{ 8, 8 } },
+                .Sprite2D = .{ .texture = "art/sheet.png", .region = .{ 4, 4, 4, 4 }, .flip_y = true, .normal_texture = "art/sheet_n.png" },
+            },
+        },
+        .{
+            .id = 8,
+            .name = "b",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 200, 0 }, .scale = .{ 8, 8 } },
+                .Sprite2D = .{ .texture = "art/sheet.png", .region = .{ 4, 0, 4, 4 }, .normal_texture = "art/sheet_n.png" },
+            },
+        },
+        .{
+            .id = 9,
+            .name = "c_flip_x",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 300, 0 }, .scale = .{ 8, 8 } },
+                .Sprite2D = .{ .texture = "art/sheet.png", .region = .{ 0, 4, 4, 4 }, .flip_x = true, .normal_texture = "art/sheet_n.png" },
+            },
+        },
     },
 }
