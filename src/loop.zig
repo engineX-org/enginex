@@ -41,6 +41,8 @@ pub const EditorHooks = struct {
     /// Once per frame after the game recorded its frame and before it is drawn: the editor adds what only
     /// its views show (the context preview).
     after_render: *const fn (ctx: *anyopaque) void,
+    /// A script or a check drives the session and ends it, so it can run with no window (`app.Config.offscreen`).
+    scripted: bool = false,
     logger: sokol.app.Logger = .{},
 };
 pub var editor_hooks: ?EditorHooks = null;
@@ -244,15 +246,22 @@ fn cleanupCb() callconv(.c) void {
 extern fn objc_autoreleasePoolPush() ?*anyopaque;
 extern fn objc_autoreleasePoolPop(pool: ?*anyopaque) void;
 
-pub fn offscreenBlocker(backend_can: bool, in_editor: bool) ?[]const u8 {
+pub fn offscreenBlocker(backend_can: bool, editor_without_script: bool) ?[]const u8 {
     if (!backend_can) return "this build's graphics backend needs a window (offscreen runs support Metal and Vulkan)";
-    if (in_editor) return "the editor draws into a window";
+    if (editor_without_script) return "no script drives this editor session, so nothing would end it";
     return null;
+}
+
+test "an editor session runs offscreen only when a script drives it" {
+    try std.testing.expect(offscreenBlocker(true, false) == null);
+    try std.testing.expect(offscreenBlocker(true, true) != null);
+    try std.testing.expect(offscreenBlocker(false, false) != null);
 }
 
 fn offscreenWanted(c: app.Config) bool {
     if (!c.offscreen or c.headless) return false;
-    if (offscreenBlocker(gfx.offscreenSupported(), editor_hooks != null)) |w| {
+    const editor_without_script = if (editor_hooks) |h| !h.scripted else false;
+    if (offscreenBlocker(gfx.offscreenSupported(), editor_without_script)) |w| {
         std.debug.print("app: not rendering offscreen, {s}; opening a window\n", .{w});
         return false;
     }
@@ -266,6 +275,7 @@ fn runOffscreen() u8 {
     const size = cfg.shot_size orelse .{ cfg.width, cfg.height };
     cfg.shot_size = size;
     gfx.offscreen = true;
+    gfx.offscreen_scale = @as(f32, @floatFromInt(size[0])) / @as(f32, @floatFromInt(cfg.width));
     const pool = if (builtin.os.tag == .macos) objc_autoreleasePoolPush() else null;
     if (!gfx.createOffscreenDevice(size[0], size[1])) return 1;
     initCb();
@@ -319,6 +329,7 @@ pub fn run(g: Game, c: app.Config) u8 {
         return app.exit_code;
     }
     if (offscreenWanted(c)) return runOffscreen();
+    cfg.offscreen = false;
     // sokol_app cannot ask GLX for swap interval 0; Mesa honours this variable when the context is made.
     if (builtin.os.tag == .linux and !c.vsync) _ = setenv("vblank_mode", "0", 1);
     sapp.run(.{

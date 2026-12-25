@@ -15,7 +15,6 @@ const std = @import("std");
 const sokol = @import("sokol");
 const sg = sokol.gfx;
 const sapp = sokol.app;
-const sglue = sokol.glue;
 const app = @import("../app.zig");
 const loop = @import("../loop.zig");
 const gfx = @import("../gfx.zig");
@@ -71,6 +70,11 @@ var ed: Editor = undefined;
 var ed_ready = false;
 
 /// Runs the game inside the editor window. Returns the exit code like `app.runGame`.
+///
+/// With `config.offscreen`, a session that a script or the editor check drives runs with no window, on
+/// Metal and Vulkan: an image stands in for a window of `width` x `height` points, and screenshots
+/// read it. It has two pixels per point with `config.high_dpi` and one without, whatever the display.
+/// A session with no script says so and opens a window.
 pub fn run(g: loop.Game, config: app.Config, opts: Options) u8 {
     ed = .{ .gpa = fileio.alloc, .doc = undefined, .opts = opts, .grid = opts.grid };
     ed_ready = true;
@@ -82,14 +86,23 @@ pub fn run(g: loop.Game, config: app.Config, opts: Options) u8 {
         .ticking = hookTicking,
         .frame = hookFrame,
         .after_render = hookAfterRender,
+        .scripted = scripted(opts),
         .logger = .{ .func = console.sokolLog },
     };
+    gfx.editor_mode = true;
     var cfg = config;
     cfg.headless = false;
     cfg.lockstep = false;
-    cfg.shot_size = null;
+    const k: i32 = if (cfg.high_dpi) offscreen_pixels_per_point else 1;
+    cfg.shot_size = if (cfg.offscreen) .{ cfg.width * k, cfg.height * k } else null;
     cfg.loading_frame = false;
     return loop.run(g, cfg);
+}
+
+const offscreen_pixels_per_point = 2;
+
+fn scripted(opts: Options) bool {
+    return check.enabled() or opts.script != null or opts.script3 != null;
 }
 
 fn self(ctx: *anyopaque) *Editor {
@@ -100,9 +113,8 @@ fn self(ctx: *anyopaque) *Editor {
 
 fn hookInit(ctx: *anyopaque) void {
     const e = self(ctx);
-    gfx.editor_mode = true;
     gfx.post_frame = postFrame;
-    gfx.shot_format = sglue.environment().defaults.color_format;
+    gfx.shot_format = gfx.windowFormat();
     sokol.imgui.setup(.{ .logger = .{ .func = sokol.log.func } });
 
     const io = ig.io();
@@ -115,7 +127,7 @@ fn hookInit(ctx: *anyopaque) void {
     const n = @min(path.len, e.ini_path.len - 1);
     @memcpy(e.ini_path[0..n], path[0..n]);
     e.ini_path[n] = 0;
-    if (check.enabled() or e.opts.script != null or e.opts.script3 != null) {
+    if (scripted(e.opts)) {
         io.*.IniFilename = null;
         c.igLoadIniSettingsFromDisk(&e.ini_path);
     } else io.*.IniFilename = &e.ini_path;
@@ -195,11 +207,12 @@ fn hookAfterRender(ctx: *anyopaque) void {
 
 fn hookFrame(ctx: *anyopaque, dt: f64) void {
     const e = self(ctx);
+    const window = gfx.windowSize();
     sokol.imgui.newFrame(.{
-        .width = sapp.width(),
-        .height = sapp.height(),
+        .width = window[0],
+        .height = window[1],
         .delta_time = dt,
-        .dpi_scale = sapp.dpiScale(),
+        .dpi_scale = gfx.windowScale(),
     });
     if (comptime profile.has3d) view3d.beginFrame();
     e.frame_no += 1;
@@ -654,6 +667,7 @@ fn postFrame(_: ?*anyopaque, shot: gfx.ShotTarget) void {
         sg.beginPass(.{ .action = pa, .attachments = at });
         sokol.imgui.draw();
         sg.endPass();
+        if (!shot.window) return;
         sg.beginPass(.{ .action = pa, .swapchain = gfx.frameSwapchain() });
         sg.endPass();
         return;
