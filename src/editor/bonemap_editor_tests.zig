@@ -69,7 +69,7 @@ const Game = struct {
     loaded: scene.LoadResult,
     disk: scene.DiskSource = .{ .root = test_dir },
 
-    fn create(g: *Game, text: []const u8) !void {
+    fn load(g: *Game, text: []const u8) !void {
         const w = try alloc.create(ecs.World);
         errdefer alloc.destroy(w);
         w.* = try ecs.World.init(alloc, .{ .threads = 0 });
@@ -97,7 +97,7 @@ const Game = struct {
     pub fn editorReload(g: *Game, bytes: []const u8) void {
         const old_world = g.world;
         var old_loaded = g.loaded;
-        g.create(bytes) catch @panic("the editor handed over a scene that does not load");
+        g.load(bytes) catch @panic("the editor handed over a scene that does not load");
         old_loaded.deinit();
         old_world.deinit();
         alloc.destroy(old_world);
@@ -181,7 +181,7 @@ const Fx = struct {
         r.game.disk = .{ .root = test_dir };
         r.game.reg = registry();
         r.game.prefabs = scene.Prefabs.init(alloc, &r.game.reg, r.game.disk.source());
-        try r.game.create(scene_text);
+        try r.game.load(scene_text);
         r.doc = Doc.init(alloc, host_mod.Host.from(Game, r.game), .{ .scene_path = "scenes/t.scene", .source_dir = test_dir });
         ig.dpi_override = 1;
         r.ctx = c.igCreateContext(null).?;

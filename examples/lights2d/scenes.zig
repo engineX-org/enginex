@@ -65,6 +65,7 @@ pub const tex_size = 64;
 
 const Scenes = @This();
 
+gpa: std.mem.Allocator,
 world: ecs.World,
 ents: [64]ecs.Entity,
 n_ents: usize,
@@ -77,7 +78,10 @@ mover_light: ecs.Entity,
 mover_wall: ecs.Entity,
 bench: Opts,
 
-pub fn init(sc: *Scenes) !void {
+pub fn create(o: struct { gpa: std.mem.Allocator }) !*Scenes {
+    const sc = try o.gpa.create(Scenes);
+    errdefer o.gpa.destroy(sc);
+    sc.gpa = o.gpa;
     sc.world = try ecs.World.init(e.fileio.alloc, .{ .threads = 0 });
     sc.n_ents = 0;
     sc.current = .falloff;
@@ -87,22 +91,23 @@ pub fn init(sc: *Scenes) !void {
     var normal: [tex_size * tex_size * 4]u8 = undefined;
     var sq: [tex_size * tex_size * 4]u8 = undefined;
     for (0..tex_size) |y| for (0..tex_size) |x| {
-        const o = (y * tex_size + x) * 4;
+        const at = (y * tex_size + x) * 4;
         const dx = (@as(f32, @floatFromInt(x)) + 0.5) / tex_size * 2 - 1;
         const dy = (@as(f32, @floatFromInt(y)) + 0.5) / tex_size * 2 - 1;
         const r2 = dx * dx + dy * dy;
         const inside = r2 < 1;
         const g: u8 = @intFromFloat(sprite_gray * 255);
-        diffuse[o..][0..4].* = .{ g, g, g, if (inside) 255 else 0 };
-        sq[o..][0..4].* = .{ g, g, g, 255 };
+        diffuse[at..][0..4].* = .{ g, g, g, if (inside) 255 else 0 };
+        sq[at..][0..4].* = .{ g, g, g, 255 };
         if (inside) {
             const nz = @sqrt(1 - r2);
-            normal[o..][0..4].* = .{ enc(dx), enc(-dy), enc(nz), 255 };
-        } else normal[o..][0..4].* = .{ 128, 128, 255, 0 };
+            normal[at..][0..4].* = .{ enc(dx), enc(-dy), enc(nz), 255 };
+        } else normal[at..][0..4].* = .{ 128, 128, 255, 0 };
     };
     sc.dome_diffuse = gfx.textureFromPixels(tex_size, tex_size, &diffuse, .RGBA8);
     sc.dome_normal = gfx.textureFromPixels(tex_size, tex_size, &normal, .RGBA8);
     sc.square = gfx.textureFromPixels(tex_size, tex_size, &sq, .RGBA8);
+    return sc;
 }
 
 fn enc(v: f32) u8 {
@@ -242,4 +247,5 @@ fn recordBench(sc: *const Scenes, frame: u32) void {
 
 pub fn deinit(sc: *Scenes) void {
     sc.world.deinit();
+    sc.gpa.destroy(sc);
 }

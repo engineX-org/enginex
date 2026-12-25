@@ -24,6 +24,7 @@ pub const Scene = enum { single, zoom, split, left, right, bench };
 
 const Scenes = @This();
 
+gpa: std.mem.Allocator,
 current: Scene,
 /// Sprites of the bench scene.
 bench_sprites: u32,
@@ -50,7 +51,10 @@ fn enc(v: f32) u8 {
     return @intFromFloat(std.math.clamp(v * 0.5 + 0.5, 0, 1) * 255);
 }
 
-pub fn init(sc: *Scenes, o: struct { bench_sprites: u32 = 20000, bench_lights: u32 = 8 }) !void {
+pub fn create(o: struct { gpa: std.mem.Allocator, bench_sprites: u32 = 20000, bench_lights: u32 = 8 }) !*Scenes {
+    const sc = try o.gpa.create(Scenes);
+    errdefer o.gpa.destroy(sc);
+    sc.gpa = o.gpa;
     sc.current = .single;
     sc.bench_sprites = o.bench_sprites;
     sc.bench_lights = o.bench_lights;
@@ -98,6 +102,12 @@ pub fn init(sc: *Scenes, o: struct { bench_sprites: u32 = 20000, bench_lights: u
         const b1: u32 = @intCast(n * 2 + 1);
         sc.ring_idx[k..][0..6].* = .{ a0, a1, b0, a1, b1, b0 };
     }
+    return sc;
+}
+
+pub fn deinit(sc: *Scenes) void {
+    sc.world.deinit();
+    sc.gpa.destroy(sc);
 }
 
 fn v3(x: f32, y: f32) e.math3d.Vec3 {

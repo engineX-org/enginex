@@ -252,13 +252,13 @@ pub const Physics3D = struct {
     body_filters: []*jc.JPH_BodyFilter,
     qctx: []QueryCtx,
 
-    /// A value to give `World.insertResource`; `init` brings it to life where it ended up, because the
-    /// Jolt callbacks keep its address.
-    pub fn placeholder() Physics3D {
-        return undefined;
-    }
+    pub const CreateArgs = struct { pool: *jobs.Pool, config: Config };
 
-    pub fn init(p: *Physics3D, pool: *jobs.Pool, c: Config) void {
+    /// Built by `World.insertCreate` in the slot the world keeps, because the Jolt callbacks hold its address.
+    pub fn create(o: struct { slot: *Physics3D, args: CreateArgs }) void {
+        const p = o.slot;
+        const pool = o.args.pool;
+        const c = o.args.config;
         acquireJolt();
         const nthreads: usize = pool.n_workers + 1;
 

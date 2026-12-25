@@ -57,7 +57,7 @@ const Game = struct {
     with_rig: bool,
     root: scene.data.Root = .source,
 
-    fn create(g: *Game, text: []const u8) !void {
+    fn load(g: *Game, text: []const u8) !void {
         g.world = try ecs.World.init(alloc, .{ .threads = 0 });
         anim.install(&g.world, .{ .registry = &g.reg, .source = g.disk.source(), .root = g.root });
         if (g.with_rig) skel2d.install(&g.world, .{ .source = g.disk.source() });
@@ -75,7 +75,7 @@ const Game = struct {
     pub fn editorReload(g: *Game, bytes: []const u8) void {
         g.loaded.deinit();
         g.world.deinit();
-        g.create(bytes) catch @panic("the editor handed over a scene that does not load");
+        g.load(bytes) catch @panic("the editor handed over a scene that does not load");
     }
 };
 
@@ -117,7 +117,7 @@ const Rig = struct {
         r.game.root = root;
         r.game.reg = registry();
         r.game.prefabs = scene.Prefabs.init(alloc, &r.game.reg, r.game.disk.source());
-        try r.game.create(if (with_rig) hero_scene else Doc.empty_scene);
+        try r.game.load(if (with_rig) hero_scene else Doc.empty_scene);
         r.doc = Doc.init(alloc, host_mod.Host.from(Game, r.game), .{ .scene_path = "scenes/t.scene", .source_dir = test_dir });
         ig.dpi_override = 1;
         r.ctx = c.igCreateContext(null).?;

@@ -79,7 +79,7 @@ const Game = struct {
     prefabs: scene.Prefabs,
     loaded: scene.LoadResult,
 
-    fn create(g: *Game, text: []const u8) !void {
+    fn load(g: *Game, text: []const u8) !void {
         g.world = try ecs.World.init(alloc, .{ .threads = 0 });
         nav2d.install(&g.world, .{});
         nav2d.bakeFrom(&g.world, Layer);
@@ -105,7 +105,7 @@ const Game = struct {
     }
     pub fn editorReload(g: *Game, bytes: []const u8) void {
         g.destroy();
-        g.create(bytes) catch @panic("the editor handed over a scene that does not load");
+        g.load(bytes) catch @panic("the editor handed over a scene that does not load");
     }
 };
 
@@ -117,7 +117,7 @@ const Harness = struct {
     old_root_buf: [512]u8 = undefined,
     old_root_len: usize = 0,
 
-    fn init(text: []const u8) !*Harness {
+    fn create(text: []const u8) !*Harness {
         const h = try alloc.create(Harness);
         errdefer alloc.destroy(h);
         const old_root = fileio.assetRoot();
@@ -131,7 +131,7 @@ const Harness = struct {
         h.game.source = .{ .files = &.{} };
         h.game.reg = registry();
         h.game.prefabs = scene.Prefabs.init(alloc, &h.game.reg, h.game.source.source());
-        try h.game.create(text);
+        try h.game.load(text);
         h.ed = try alloc.create(state.Editor);
         h.ed.* = .{
             .gpa = alloc,
@@ -219,7 +219,7 @@ test "editor: Bake navigation writes the 2D mesh a fresh bake of the scene makes
     try std.testing.expect(fileio.writeFile(file, "not a mesh"));
     try std.testing.expect(fileio.writeFile(nav_assets ++ "/" ++ asset ++ ".stamp", "old"));
 
-    var h = try Harness.init(nav_scene);
+    var h = try Harness.create(nav_scene);
     defer h.deinit();
     const doc = &h.ed.doc;
     var nb: [1024]u8 = undefined;
@@ -239,7 +239,7 @@ test "editor: Bake navigation writes the 2D mesh a fresh bake of the scene makes
 
     var fresh: Game = .{ .world = undefined, .reg = reg, .prefabs = undefined, .loaded = undefined };
     fresh.prefabs = scene.Prefabs.init(alloc, &fresh.reg, h.game.source.source());
-    try fresh.create(nav_scene);
+    try fresh.load(nav_scene);
     defer {
         fresh.destroy();
         fresh.prefabs.deinit();
@@ -330,7 +330,7 @@ test "editor: Bake navigation writes the 2D mesh a fresh bake of the scene makes
 }
 
 test "editor: a 2D bake says why it cannot run, and a .navmesh2d is a file kind of the asset folder" {
-    var h = try Harness.init(bare_scene);
+    var h = try Harness.create(bare_scene);
     defer h.deinit();
     const doc = &h.ed.doc;
     try std.testing.expectError(error.NoNavMesh, navigation.bake(doc, .{}));

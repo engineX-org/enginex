@@ -276,6 +276,7 @@ const scene_text =
 
 /// A game in miniature: a world, a scene and the methods the editor's host needs.
 const Game = struct {
+    gpa: std.mem.Allocator,
     world: ecs.World,
     reg: scene.Registry,
     kind: Kind = .full,
@@ -289,7 +290,7 @@ const Game = struct {
     played: u32 = 0,
     source: scene.Source = scene.Source.none,
 
-    fn create(g: *Game, text: []const u8) !void {
+    fn load(g: *Game, text: []const u8) !void {
         g.world = try ecs.World.init(alloc, .{ .threads = 0 });
         anim.install(&g.world, .{ .registry = &g.reg, .source = g.source });
         const z = try scene.dupeZ(alloc, text);
@@ -302,17 +303,22 @@ const Game = struct {
         g.derive();
     }
 
-    fn init(g: *Game, kind: Kind, source: scene.Source) !void {
-        g.kind = kind;
-        g.source = source;
-        g.looks = scene.Store(Look).init(alloc, source);
+    fn create(o: struct { gpa: std.mem.Allocator, kind: Kind = .full, disk: ?[]const u8 = null }) !*Game {
+        const g = try o.gpa.create(Game);
+        errdefer o.gpa.destroy(g);
+        g.gpa = o.gpa;
+        g.disk = .{ .root = o.disk orelse "" };
+        g.kind = o.kind;
+        g.source = if (o.disk != null) g.disk.source() else prefab_source.source();
+        g.looks = scene.Store(Look).init(alloc, g.source);
         g.data_sets = .{g.looks.dataSet("look", ".style")};
-        g.reg = kind.registry();
-        g.prefabs = scene.Prefabs.init(alloc, &g.reg, source);
+        g.reg = o.kind.registry();
+        g.prefabs = scene.Prefabs.init(alloc, &g.reg, g.source);
         g.finalized = 0;
         g.reloads = 0;
         g.played = 0;
-        try g.create(if (kind != .full) plain_scene else scene_text);
+        try g.load(if (o.kind != .full) plain_scene else scene_text);
+        return g;
     }
 
     fn deinit(g: *Game) void {
@@ -320,6 +326,7 @@ const Game = struct {
         g.world.deinit();
         g.prefabs.deinit();
         g.looks.deinit();
+        g.gpa.destroy(g);
     }
 
     /// What the game derives from `Wall.tiles`: the transform and the pixel rectangle.
@@ -342,7 +349,7 @@ const Game = struct {
     pub fn editorReload(g: *Game, bytes: []const u8) void {
         g.loaded.deinit();
         g.world.deinit();
-        g.create(bytes) catch @panic("the editor handed over a scene that does not load");
+        g.load(bytes) catch @panic("the editor handed over a scene that does not load");
         g.reloads += 1;
     }
     pub fn editorFinalize(g: *Game, e: Entity) host_mod.Rebuild {
@@ -399,10 +406,7 @@ const Fixture = struct {
     }
 
     fn initWith(o: struct { kind: Kind = .full, disk: ?[]const u8 = null }) !Fixture {
-        const game = try alloc.create(Game);
-        errdefer alloc.destroy(game);
-        game.disk = .{ .root = o.disk orelse "" };
-        try game.init(o.kind, if (o.disk != null) game.disk.source() else prefab_source.source());
+        const game = try Game.create(.{ .gpa = alloc, .kind = o.kind, .disk = o.disk });
         return .{
             .game = game,
             .doc = Doc.init(alloc, host_mod.Host.from(Game, game), .{ .scene_path = "scenes/t.scene", .source_dir = test_dir }),
@@ -413,7 +417,6 @@ const Fixture = struct {
     fn deinit(f: *Fixture) void {
         f.doc.deinit();
         f.game.deinit();
-        alloc.destroy(f.game);
     }
 
     fn text(f: *Fixture) ![]u8 {

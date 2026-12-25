@@ -17,7 +17,7 @@ const Game = struct {
     flags: Flags,
     opts: Scenes.Opts,
     frame: u32,
-    scenes: Scenes,
+    scenes: *Scenes,
     check: check.Check,
 
     pub fn configure(cfg: *e.app.Config, flags: Flags) void {
@@ -33,9 +33,9 @@ const Game = struct {
             log.err("lights2d-check: needs --check or --bench=<file>\n", .{});
             std.process.exit(2);
         }
-        g.* = .{ .flags = flags, .opts = .{ .lights = flags.lights, .occluders = flags.occluders }, .frame = 0, .scenes = undefined, .check = .{ .scenes = &g.scenes } };
+        const scenes = try Scenes.create(.{ .gpa = e.fileio.alloc });
+        g.* = .{ .flags = flags, .opts = .{ .lights = flags.lights, .occluders = flags.occluders }, .frame = 0, .scenes = scenes, .check = .{ .scenes = scenes } };
         e.lights2d.bench_repeat = flags.repeat;
-        try g.scenes.init();
     }
 
     pub fn deinit(g: *Game) void {

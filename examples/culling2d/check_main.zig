@@ -18,7 +18,7 @@ const Game = struct {
 
     check: bool,
     frame: u32,
-    scenes: Scenes,
+    scenes: *Scenes,
     state: check.Check,
 
     pub fn configure(cfg: *e.app.Config, flags: Flags) void {
@@ -34,9 +34,12 @@ const Game = struct {
             log.err("culling2d-check: needs --check or --bench=<file>\n", .{});
             std.process.exit(2);
         }
-        g.* = .{ .check = flags.check, .frame = 0, .scenes = undefined, .state = .{} };
+        g.* = .{ .check = flags.check, .frame = 0, .scenes = try Scenes.create(.{ .gpa = e.fileio.alloc, .bench_sprites = flags.sprites, .bench_lights = flags.lights }), .state = .{} };
         if (flags.no_cull) gfx.culling = false;
-        try g.scenes.init(.{ .bench_sprites = flags.sprites, .bench_lights = flags.lights });
+    }
+
+    pub fn deinit(g: *Game) void {
+        g.scenes.deinit();
     }
 
     pub fn tick(g: *Game, _: *e.app.Ctx, dt: f32) void {
@@ -46,7 +49,7 @@ const Game = struct {
     pub fn render(g: *Game, ctx: *e.app.Ctx, _: f32) void {
         defer g.frame += 1;
         if (g.check) {
-            const r = g.state.drive(&g.scenes, g.frame);
+            const r = g.state.drive(g.scenes, g.frame);
             if (r.done) |code| {
                 ctx.quit(code);
                 return;

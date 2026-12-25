@@ -17,7 +17,7 @@ const Game = struct {
 
     check: bool,
     frame: u32,
-    scenes: Scenes,
+    scenes: *Scenes,
     check_state: check.Check,
 
     pub fn graphName(ctx: *e.app.Ctx, flags: Flags) []const u8 {
@@ -37,8 +37,8 @@ const Game = struct {
             log.err("particles2d-check: needs --check or --bench=<file>\n", .{});
             std.process.exit(2);
         }
-        g.* = .{ .check = flags.check, .frame = 0, .scenes = undefined, .check_state = .{ .scenes = &g.scenes, .repeat = flags.repeat } };
-        try g.scenes.init(.{ .bench_amount = flags.amount, .bench_additive = flags.additive });
+        const scenes = try Scenes.create(.{ .gpa = e.fileio.alloc, .bench_amount = flags.amount, .bench_additive = flags.additive });
+        g.* = .{ .check = flags.check, .frame = 0, .scenes = scenes, .check_state = .{ .scenes = scenes, .repeat = flags.repeat } };
     }
 
     pub fn deinit(g: *Game) void {

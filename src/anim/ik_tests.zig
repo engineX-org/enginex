@@ -56,6 +56,7 @@ const offsets = [J.count]Vec3{
 };
 
 pub const Fixture = struct {
+    gpa: std.mem.Allocator,
     parent: [J.count]i16 = parents,
     order: [J.count]u16 = undefined,
     base: [J.count]Rows = @splat(pose_mod.identity_rows),
@@ -64,9 +65,11 @@ pub const Fixture = struct {
     rest: [pose_mod.groupsFor(J.count)]pose_mod.Group = undefined,
     sk: Skeleton = undefined,
 
-    pub fn init(f: *Fixture) void {
+    pub fn create(o: struct { gpa: std.mem.Allocator }) !*Fixture {
+        const f = try o.gpa.create(Fixture);
+        f.* = .{ .gpa = o.gpa };
         f.parent = parents;
-        for (&f.order, 0..) |*o, i| o.* = @intCast(i);
+        for (&f.order, 0..) |*slot, i| slot.* = @intCast(i);
         var world: [J.count]Vec3 = undefined;
         for (0..J.count) |i| world[i] = if (parents[i] >= 0) world[@intCast(parents[i])].add(offsets[i]) else offsets[i];
         for (0..J.count) |i| {
@@ -97,6 +100,11 @@ pub const Fixture = struct {
             .rest = &f.rest,
             .root_joint = 0,
         };
+        return f;
+    }
+
+    pub fn destroy(f: *Fixture) void {
+        f.gpa.destroy(f);
     }
 
     pub fn pose(f: *Fixture, arena: *pose_mod.PoseArena) Pose {
@@ -141,8 +149,8 @@ fn bitsEqual(a: Pose, b: Pose) bool {
 }
 
 test "ik: a two-bone limb reaches every reachable target, keeps its foot's world rotation and bends the way it did" {
-    var fx: Fixture = .{};
-    fx.init();
+    const fx = try Fixture.create(.{ .gpa = std.testing.allocator });
+    defer fx.destroy();
     const sk = &fx.sk;
     var arena: pose_mod.PoseArena = undefined;
     arena.reset();
@@ -170,8 +178,8 @@ test "ik: a two-bone limb reaches every reachable target, keeps its foot's world
 }
 
 test "ik: an unreachable target leaves the limb at full extension, pointing at it" {
-    var fx: Fixture = .{};
-    fx.init();
+    const fx = try Fixture.create(.{ .gpa = std.testing.allocator });
+    defer fx.destroy();
     const sk = &fx.sk;
     var arena: pose_mod.PoseArena = undefined;
     arena.reset();
@@ -195,8 +203,8 @@ test "ik: an unreachable target leaves the limb at full extension, pointing at i
 }
 
 test "ik: the pole picks the side the knee bends to, and the soft limit keeps the knee from locking straight" {
-    var fx: Fixture = .{};
-    fx.init();
+    const fx = try Fixture.create(.{ .gpa = std.testing.allocator });
+    defer fx.destroy();
     const sk = &fx.sk;
     var arena: pose_mod.PoseArena = undefined;
     arena.reset();
@@ -238,8 +246,8 @@ test "ik: the pole picks the side the knee bends to, and the soft limit keeps th
 }
 
 test "ik: weight 0 leaves the pose bit-equal, weight 1 reaches, and a ramp moves the foot without a jump" {
-    var fx: Fixture = .{};
-    fx.init();
+    const fx = try Fixture.create(.{ .gpa = std.testing.allocator });
+    defer fx.destroy();
     const sk = &fx.sk;
     var arena: pose_mod.PoseArena = undefined;
     arena.reset();
@@ -270,8 +278,8 @@ test "ik: weight 0 leaves the pose bit-equal, weight 1 reaches, and a ramp moves
 }
 
 test "ik: the chain solver holds every joint limit over random targets and reaches the ones it can" {
-    var fx: Fixture = .{};
-    fx.init();
+    const fx = try Fixture.create(.{ .gpa = std.testing.allocator });
+    defer fx.destroy();
     const sk = &fx.sk;
     var arena: pose_mod.PoseArena = undefined;
     arena.reset();
@@ -314,8 +322,8 @@ fn p_conj(a: [4]f32, b: [4]f32) Quat {
 }
 
 test "ik: look-at turns the aim to the target inside its limits and never past them" {
-    var fx: Fixture = .{};
-    fx.init();
+    const fx = try Fixture.create(.{ .gpa = std.testing.allocator });
+    defer fx.destroy();
     const sk = &fx.sk;
     var arena: pose_mod.PoseArena = undefined;
     arena.reset();
@@ -352,8 +360,8 @@ test "ik: look-at turns the aim to the target inside its limits and never past t
 }
 
 test "ik: twist hands the twist of a joint to the twist joints in shares, and weight 0 changes nothing" {
-    var fx: Fixture = .{};
-    fx.init();
+    const fx = try Fixture.create(.{ .gpa = std.testing.allocator });
+    defer fx.destroy();
     const sk = &fx.sk;
     var arena: pose_mod.PoseArena = undefined;
     arena.reset();
@@ -386,8 +394,8 @@ test "ik: plans compare and hash by their steps, and an offset moves a joint by 
     try testing.expect(a.same(&b) and a.hash() == b.hash());
     b.steps[0].target[1] = -0.2;
     try testing.expect(!a.same(&b) and a.hash() != b.hash());
-    var fx: Fixture = .{};
-    fx.init();
+    const fx = try Fixture.create(.{ .gpa = std.testing.allocator });
+    defer fx.destroy();
     var arena: pose_mod.PoseArena = undefined;
     arena.reset();
     const p = fx.pose(&arena);

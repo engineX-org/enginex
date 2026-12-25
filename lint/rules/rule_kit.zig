@@ -23,6 +23,7 @@ pub const Spec = struct {
     id: []const u8,
     message: []const u8,
     node: ?*const fn (tree: Ast, node: Ast.Node.Index) ?Span = null,
+    nodes: ?*const fn (arena: std.mem.Allocator, tree: Ast, node: Ast.Node.Index, out: *std.ArrayList(Span)) std.mem.Allocator.Error!void = null,
     token: ?*const fn (tree: Ast, token: Ast.TokenIndex) ?Span = null,
 };
 
@@ -54,6 +55,14 @@ pub fn Rule(comptime spec: Spec) type {
                     const span = match(tree, node) orelse continue;
                     try problems.append(arena, try problem(arena, rule, config, tree, span));
                 }
+            }
+            if (spec.nodes) |collect| {
+                var spans: std.ArrayList(Span) = .empty;
+                for (0..tree.nodes.len) |i| {
+                    const node: Ast.Node.Index = @fromBackingInt(@intCast(i));
+                    try collect(arena, tree, node, &spans);
+                }
+                for (spans.items) |span| try problems.append(arena, try problem(arena, rule, config, tree, span));
             }
             if (spec.token) |match| {
                 for (0..tree.tokens.len) |i| {
@@ -190,4 +199,84 @@ pub fn expectCases(comptime R: type, cases: []const Case) !void {
             return err;
         };
     }
+}
+
+const max_names = 9;
+
+pub const Container = struct {
+    members: []const Ast.Node.Index,
+    names: [max_names]?[]const u8 = @splat(null),
+};
+
+pub fn containerOf(tree: Ast, node: Ast.Node.Index, buffer: *[2]Ast.Node.Index) ?Container {
+    var out: Container = .{ .members = &.{} };
+    var declared: ?[]const u8 = null;
+    if (tree.nodeTag(node) == .root) {
+        out.members = tree.rootDecls();
+    } else {
+        const decl = tree.fullVarDecl(node) orelse return null;
+        const value = decl.ast.init_node.unwrap() orelse return null;
+        const full = tree.fullContainerDecl(buffer, value) orelse return null;
+        out.members = full.ast.members;
+        declared = tree.tokenSlice(decl.ast.mut_token + 1);
+    }
+    var n: usize = 0;
+    if (declared) |name| {
+        out.names[n] = name;
+        n += 1;
+    }
+    for (out.members) |member| {
+        const decl = tree.fullVarDecl(member) orelse continue;
+        const value = decl.ast.init_node.unwrap() orelse continue;
+        if (!isThis(tree, value) or n == out.names.len) continue;
+        out.names[n] = tree.tokenSlice(decl.ast.mut_token + 1);
+        n += 1;
+    }
+    return out;
+}
+
+fn isThis(tree: Ast, node: Ast.Node.Index) bool {
+    var buffer: [2]Ast.Node.Index = undefined;
+    if (tree.builtinCallParams(&buffer, node) == null) return false;
+    return std.mem.eql(u8, tree.tokenSlice(tree.nodeMainToken(node)), "@This");
+}
+
+fn namesContainer(tree: Ast, node: Ast.Node.Index, container: Container) bool {
+    if (isThis(tree, node)) return true;
+    if (tree.nodeTag(node) != .identifier) return false;
+    const name = tree.tokenSlice(tree.nodeMainToken(node));
+    for (container.names) |candidate| {
+        if (candidate) |c| if (std.mem.eql(u8, c, name)) return true;
+    }
+    return false;
+}
+
+pub fn pointsToContainer(tree: Ast, type_node: Ast.Node.Index, container: Container) bool {
+    const ptr = tree.fullPtrType(type_node) orelse return false;
+    return ptr.size == .one and namesContainer(tree, ptr.ast.child_type, container);
+}
+
+pub fn returnsOwnPointer(tree: Ast, return_type: Ast.Node.Index, container: Container) bool {
+    var node = return_type;
+    if (tree.nodeTag(node) == .error_union) node = tree.nodeData(node).node_and_node[1];
+    return pointsToContainer(tree, node, container);
+}
+
+fn isAllocator(tree: Ast, node: Ast.Node.Index) bool {
+    const last = lastName(tree, node) orelse return false;
+    return std.mem.eql(u8, last, "Allocator");
+}
+
+pub fn takesAllocator(tree: Ast, params: []const Ast.Node.Index) bool {
+    for (params) |type_node| {
+        if (isAllocator(tree, type_node)) return true;
+        var buffer: [2]Ast.Node.Index = undefined;
+        const full = tree.fullContainerDecl(&buffer, type_node) orelse continue;
+        for (full.ast.members) |member| {
+            const field = tree.fullContainerField(member) orelse continue;
+            const field_type = field.ast.type_expr.unwrap() orelse continue;
+            if (isAllocator(tree, field_type)) return true;
+        }
+    }
+    return false;
 }

@@ -784,7 +784,7 @@ pub const Binding = struct {
     /// The first clip or joint name that the model does not have, empty when all resolved.
     missing: []const u8 = "",
 
-    pub fn init(gpa: Allocator, c: *const Compiled, rig: Rig, sources: []const NamedSource) Allocator.Error!*Binding {
+    pub fn create(gpa: Allocator, c: *const Compiled, rig: Rig, sources: []const NamedSource) Allocator.Error!*Binding {
         const b = try gpa.create(Binding);
         b.* = .{ .clips = try gpa.alloc(ClipBind, c.clips.len), .masks = try gpa.alloc(JointMask, c.masks.len), .sources = try gpa.alloc(?PoseSource, c.sources.len) };
         for (c.clips, b.clips) |cl, *o| {

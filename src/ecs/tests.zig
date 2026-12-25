@@ -824,3 +824,28 @@ test "ecs: render hooks run by stage, and in the order they were added within a 
     try std.testing.expectEqualStrings("ab", hooks.text[0..hooks.n]);
     w.deinit();
 }
+
+const Placed = struct {
+    pub const CreateArgs = struct { value: u32 };
+
+    self_addr: usize,
+    value: u32,
+
+    pub fn create(o: struct { slot: *Placed, args: CreateArgs }) void {
+        o.slot.* = .{ .self_addr = @intFromPtr(o.slot), .value = o.args.value };
+    }
+};
+
+test "ecs: insertCreate builds a resource where the world keeps it" {
+    var w = try newWorld(1);
+    defer w.deinit();
+    w.insertCreate(Placed, .{ .value = 7 });
+    const first = w.resource(Placed).?;
+    try std.testing.expectEqual(@intFromPtr(first), first.self_addr);
+    try std.testing.expectEqual(@as(u32, 7), first.value);
+    w.insertCreate(Placed, .{ .value = 9 });
+    const again = w.resource(Placed).?;
+    try std.testing.expectEqual(first, again);
+    try std.testing.expectEqual(@intFromPtr(again), again.self_addr);
+    try std.testing.expectEqual(@as(u32, 9), again.value);
+}

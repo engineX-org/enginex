@@ -182,7 +182,7 @@ pub const Game = struct {
     pub const editorContextDraw = editor_context.draw;
     pub const editorContextFree = editor_context.free;
 
-    pub fn create(g: *Game) void {
+    pub fn load(g: *Game) void {
         controls.setup();
         g.* = .{ .rng = m.Rng.init(seed_override orelse e.fileio.timeSeed()), .world = ecs.World.init(alloc, .{ .threads = 0 }) catch @panic("ecs: cannot start the world") };
         // Characters are moved by the physics layer in `.post_update`. Box2D

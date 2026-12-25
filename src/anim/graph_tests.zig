@@ -141,7 +141,7 @@ const Fixture = struct {
             log.err("{s}\n", .{diag.message()});
             return error.BadGraph;
         };
-        f.binding = try graph.Binding.init(testing.allocator, f.compiled, .{ .skeleton = &f.sk, .clips = &f.rig_clips, .joint_names = &names }, &.{});
+        f.binding = try graph.Binding.create(testing.allocator, f.compiled, .{ .skeleton = &f.sk, .clips = &f.rig_clips, .joint_names = &names }, &.{});
     }
 
     fn deinit(f: *Fixture) void {
@@ -789,7 +789,7 @@ test "anim: graph a pose source node takes its pose from registered code" {
         }
     };
     f.binding.deinit(testing.allocator);
-    f.binding = try graph.Binding.init(testing.allocator, f.compiled, .{ .skeleton = &f.sk, .clips = &f.rig_clips, .joint_names = &names }, &.{.{ .name = "database", .source = .{ .evalFn = Src.eval } }});
+    f.binding = try graph.Binding.create(testing.allocator, f.compiled, .{ .skeleton = &f.sk, .clips = &f.rig_clips, .joint_names = &names }, &.{.{ .name = "database", .source = .{ .evalFn = Src.eval } }});
     var r: Run = .{ .f = &f };
     r.tick();
     var ar: pose_mod.PoseArena = undefined;

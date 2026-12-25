@@ -1,5 +1,7 @@
 test {
     _ = @import("no_debug_print.zig");
+    _ = @import("init_returns_value.zig");
+    _ = @import("create_returns_pointer.zig");
     _ = @import("example_app_run.zig");
     _ = @import("example_flag_parser.zig");
     _ = @import("example_embed_file.zig");

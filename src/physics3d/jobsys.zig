@@ -30,14 +30,20 @@ const Queue = struct {
         f: JobFn = undefined,
         arg: ?*anyopaque = null,
     };
+    gpa: std.mem.Allocator,
     cells: [queue_size]Cell,
     head: Atomic(usize) align(64) = .init(0),
     tail: Atomic(usize) align(64) = .init(0),
 
-    fn init(q: *Queue) void {
-        q.head = .init(0);
-        q.tail = .init(0);
+    fn create(o: struct { gpa: std.mem.Allocator }) !*Queue {
+        const q = try o.gpa.create(Queue);
+        q.* = .{ .gpa = o.gpa, .cells = undefined };
         for (&q.cells, 0..) |*c, i| c.* = .{ .seq = .init(i) };
+        return q;
+    }
+
+    fn destroy(q: *Queue) void {
+        q.gpa.destroy(q);
     }
 
     fn push(q: *Queue, f: JobFn, arg: ?*anyopaque) bool {
@@ -89,7 +95,7 @@ const Queue = struct {
 pub const Jobs = struct {
     pool: *jobs.Pool,
     jolt: *jc.JPH_JobSystem,
-    queue: Queue,
+    queue: *Queue,
     stop: Atomic(bool) = .init(true),
     /// Helper threads wanted per step.
     helpers: u32,
@@ -99,8 +105,7 @@ pub const Jobs = struct {
     pub fn create(pool: *jobs.Pool, helpers: u32) *Jobs {
         const gpa = std.heap.c_allocator;
         const self = gpa.create(Jobs) catch @panic("physics3d: out of memory");
-        self.* = .{ .pool = pool, .jolt = undefined, .queue = undefined, .helpers = @min(helpers, max_workers) };
-        self.queue.init();
+        self.* = .{ .pool = pool, .jolt = undefined, .queue = Queue.create(.{ .gpa = gpa }) catch @panic("physics3d: out of memory"), .helpers = @min(helpers, max_workers) };
         const config: jc.JPH_JobSystemConfig = .{
             .context = self,
             .queueJob = @ptrCast(&queueJob),
@@ -114,6 +119,7 @@ pub const Jobs = struct {
 
     pub fn destroy(self: *Jobs) void {
         jc.JPH_JobSystem_Destroy(self.jolt);
+        self.queue.destroy();
         std.heap.c_allocator.destroy(self);
     }
 
