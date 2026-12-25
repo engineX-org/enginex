@@ -1,6 +1,7 @@
 //! The `enginex` command line: `enginex init --2d my_game` writes a new game folder that builds with
 //! `enginex.addGame`. The templates are in `templates/` and are embedded in the executable.
 const std = @import("std");
+const cli_options = @import("cli_options");
 
 const Dim = enum { @"2d", @"3d" };
 
@@ -41,20 +42,24 @@ const files_3d = [_]File{
 
 const usage =
     \\Usage:
-    \\  enginex init (--2d | --3d) [--engine-path <dir>] [--force] <dir>
+    \\  enginex init (--2d | --3d) [--engine-path <dir> | --release-base <url-or-dir>] [--force] <dir>
     \\
     \\Writes a new game that builds against engineX into <dir>:
     \\  --2d            a lit, normal mapped crate you move, under a lamp
     \\  --3d            a cube on a ground under a sun and a lamp, with shadows
-    \\  --engine-path   depend on a local copy of engineX (a path dependency); the default is
-    \\                  git+https://github.com/engineX-org/enginex, added with `zig fetch --save`
+    \\  --engine-path   depend on a local copy of engineX (a path dependency)
+    \\  --release-base  where the release archives are: a URL or a folder holding v<version>.tar.gz.
+    \\                  The default is the GitHub tags of engineX. `init` runs `zig fetch --save=enginex`
+    \\                  on the archive of this tool's own version, so the game pins that release.
+    \\                  The zig to run is the one in the ENGINEX_ZIG variable, else `zig` from the PATH.
     \\  The render graph is written to src/<name>.zon, <name> being the folder name in lowercase
     \\  letters, digits and underscores (at most 32; `g_` first if it starts with a digit).
     \\  --force         write into a folder that is not empty (files of the same name are replaced)
     \\
 ;
 
-const git_url = "git+https://github.com/engineX-org/enginex";
+const default_release_base = "https://github.com/engineX-org/enginex/archive/refs/tags";
+const version = cli_options.version;
 
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
@@ -63,6 +68,7 @@ pub fn main(init: std.process.Init) !void {
 
     var dim: ?Dim = null;
     var engine_path: ?[]const u8 = null;
+    var release_base: ?[]const u8 = null;
     var force = false;
     var target: ?[]const u8 = null;
     var i: usize = 1;
@@ -82,12 +88,19 @@ pub fn main(init: std.process.Init) !void {
             engine_path = args[i];
         } else if (std.mem.startsWith(u8, a, "--engine-path=")) {
             engine_path = a["--engine-path=".len..];
+        } else if (std.mem.eql(u8, a, "--release-base")) {
+            i += 1;
+            if (i >= args.len) return fail("--release-base needs a URL or a folder\n", .{});
+            release_base = args[i];
+        } else if (std.mem.startsWith(u8, a, "--release-base=")) {
+            release_base = a["--release-base=".len..];
         } else if (std.mem.startsWith(u8, a, "--")) {
             return fail("unknown option {s}\n\n" ++ usage, .{a});
         } else if (target == null) {
             target = a;
         } else return fail("only one folder, got {s} and {s}\n", .{ target.?, a });
     }
+    if (engine_path != null and release_base != null) return fail("--engine-path and --release-base exclude each other\n", .{});
     const d = dim orelse return fail("say --2d or --3d\n\n" ++ usage, .{});
     const dir_arg = target orelse return fail("say the folder to write into\n\n" ++ usage, .{});
 
@@ -108,14 +121,15 @@ pub fn main(init: std.process.Init) !void {
     const base = std.fs.path.basename(abs_dir);
     const ident = try identOf(arena, base);
 
-    var engine_dep: []const u8 = "        // Run `zig fetch --save " ++ git_url ++ "` here to add engineX.";
-    var engine_note: []const u8 = "The engine is not in `build.zig.zon` yet. Run this once in this folder:\n\n```sh\nzig fetch --save " ++ git_url ++ "\n```\n\nTo work on a local copy of engineX instead, generate the game with\n`enginex init --engine-path <dir>`, which writes a path dependency on it.";
+    const archive = try archiveOf(arena, io, release_base orelse default_release_base);
+    var engine_dep: []const u8 = "        // `enginex init` adds engineX here with `zig fetch --save=enginex`.";
+    var engine_note: []const u8 = try std.fmt.allocPrint(arena, "`build.zig.zon` pins engineX {s}: its release archive and the hash of that archive.\nTo upgrade, read `CHANGELOG.md` of engineX for the versions in between, then run this in the folder of the game:\n\n```sh\nzig fetch --save=enginex <archive of the new version>\n```\n\nTo work on a local copy of engineX instead, generate the game with\n`enginex init --engine-path <dir>`, which writes a path dependency on it.", .{version});
     if (engine_path) |p| {
         const abs_engine = cwd.realPathFileAlloc(io, p, arena) catch return fail("cannot find the engineX folder {s}\n", .{p});
         // A path dependency is relative to the folder of the game.
         const rel_engine = try std.fs.path.relativeAlloc(arena, "/", null, abs_dir, abs_engine);
         engine_dep = try std.fmt.allocPrint(arena, "        .enginex = .{{ .path = \"{s}\" }},", .{rel_engine});
-        engine_note = try std.fmt.allocPrint(arena, "`build.zig.zon` depends on the local copy of engineX at `{s}`.\nTo use the published package instead, replace that entry by running\n`zig fetch --save " ++ git_url ++ "`.", .{rel_engine});
+        engine_note = try std.fmt.allocPrint(arena, "`build.zig.zon` depends on the local copy of engineX at `{s}`.\nTo use the published package instead, replace that entry by running\nthe release archive: `zig fetch --save=enginex <archive>`.", .{rel_engine});
     }
 
     var id_bytes: [4]u8 = undefined;
@@ -154,22 +168,52 @@ pub fn main(init: std.process.Init) !void {
         }
     }
 
+    if (engine_path == null) {
+        const zig = init.environ_map.get("ENGINEX_ZIG") orelse "zig";
+        const fetched = std.process.run(arena, io, .{
+            .argv = &.{ zig, "fetch", "--save=enginex", archive },
+            .cwd = .{ .path = dir_arg },
+        }) catch |err| return fetchFailed(dir_arg, archive, @errorName(err));
+        if (!(fetched.term == .exited and fetched.term.exited == 0)) return fetchFailed(dir_arg, archive, std.mem.trim(u8, fetched.stderr, " \n"));
+    }
+
     const out = try std.fmt.allocPrint(arena,
         \\Wrote a {s} game to {s}.
         \\{s}
         \\Next:
         \\  cd {s}
-        \\{s}  zig build run
+        \\  zig build run
         \\  zig build run -- --editor
         \\
     , .{
         @tagName(d),
         dir_arg,
-        if (engine_path == null) "engineX is not a dependency yet; the first step adds it.\n" else "",
+        if (engine_path == null) "build.zig.zon pins engineX " ++ version ++ ".\n" else "",
         dir_arg,
-        if (engine_path == null) "  zig fetch --save " ++ git_url ++ "\n" else "",
     });
     try std.Io.File.stdout().writeStreamingAll(io, out);
+}
+
+fn fetchFailed(dir: []const u8, archive: []const u8, why: []const u8) error{Usage} {
+    std.debug.print(
+        \\The game is in {s}, but engineX {s} could not be fetched from
+        \\  {s}
+        \\{s}
+        \\No release of this version may exist yet. Once it does, run in {s}:
+        \\  zig fetch --save=enginex {s}
+        \\or write the game again with `--engine-path <checkout of engineX>`.
+        \\
+    , .{ dir, version, archive, why, dir, archive });
+    std.process.exit(1);
+}
+
+fn archiveOf(arena: std.mem.Allocator, io: std.Io, base: []const u8) ![]const u8 {
+    const file = try std.fmt.allocPrint(arena, "v{s}.tar.gz", .{version});
+    if (std.mem.startsWith(u8, base, "http://") or std.mem.startsWith(u8, base, "https://")) {
+        return std.fmt.allocPrint(arena, "{s}/{s}", .{ std.mem.trimEnd(u8, base, "/"), file });
+    }
+    const abs = std.Io.Dir.cwd().realPathFileAlloc(io, base, arena) catch return fail("cannot find the release folder {s}\n", .{base});
+    return std.fs.path.join(arena, &.{ abs, file });
 }
 
 fn fail(comptime fmt: []const u8, args: anytype) error{Usage} {

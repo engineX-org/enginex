@@ -1,0 +1,42 @@
+name: Release
+on:
+  push:
+    tags:
+      - "v*"
+permissions:
+  contents: write
+env:
+  ZIG_GLOBAL_CACHE_DIR: /tmp/zig-global
+jobs:
+  cli:
+    name: Build the enginex CLI and attach it to the release
+    runs-on: ubuntu-26.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v31
+      - name: The tag names the version in build.zig.zon
+        run: |
+          version=$(sed -n 's/^    \.version = "\(.*\)",$/\1/p' build.zig.zon)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "tag $GITHUB_REF_NAME does not match build.zig.zon version $version" >&2
+            exit 1
+          fi
+      - name: Build for macOS, Linux and Windows
+        run: |
+          mkdir -p dist
+          for target in aarch64-macos x86_64-macos aarch64-linux x86_64-linux x86_64-windows aarch64-windows; do
+            nix develop -c zig build install -Doptimize=ReleaseSafe -Dtarget=$target --prefix "out/$target"
+            case $target in
+              *windows) cp "out/$target/bin/enginex.exe" "dist/enginex-$target.exe" ;;
+              *) cp "out/$target/bin/enginex" "dist/enginex-$target" ;;
+            esac
+          done
+          ls -l dist
+      - name: Attach the binaries to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
+          fi
+          gh release upload "$GITHUB_REF_NAME" dist/* --clobber

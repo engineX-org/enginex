@@ -2,6 +2,7 @@
 //! with that same helper, the tools and the benchmarks. The test and check steps are in enginex-build/test.zig.
 const std = @import("std");
 const game_build = @import("enginex-build/game.zig");
+const build_zon = @import("build.zig.zon");
 
 pub const Profile = game_build.Profile;
 pub const GameOptions = game_build.GameOptions;
@@ -46,8 +47,8 @@ pub fn build(b: *std.Build) !void {
 
     const courier = addExample(b, examples.courier, target, optimize, .{});
     const courier_check = addChecks(b, examples.courier, target, optimize);
-    const exe = courier.exe;
-    b.installArtifact(exe);
+    const install_examples = b.step("install-examples", "Build and install every example and tool into zig-out/bin (slow: Jolt, Recast, FSR2)");
+    install_examples.dependOn(&b.addInstallArtifact(courier.exe, .{}).step);
 
     const compare_mod = b.createModule(.{
         .root_source_file = b.path("tools/bench_compare.zig"),
@@ -56,7 +57,7 @@ pub fn build(b: *std.Build) !void {
         .link_libc = true,
     });
     const compare = b.addExecutable(.{ .name = "bench-compare", .root_module = compare_mod });
-    b.installArtifact(compare);
+    install_examples.dependOn(&b.addInstallArtifact(compare, .{}).step);
 
     b.step("courier", "Run the Courier example").dependOn(courier.run_step);
     b.step("run", "Same as `courier`").dependOn(courier.run_step);
@@ -80,7 +81,7 @@ pub fn build(b: *std.Build) !void {
         .smaa = false,
         .standard_steps = false,
     });
-    b.installArtifact(ecs_bench.exe);
+    install_examples.dependOn(&b.addInstallArtifact(ecs_bench.exe, .{}).step);
     const ecs_bench_run = b.addRunArtifact(ecs_bench.exe);
     ecs_bench_run.setCwd(b.path("."));
     ecs_bench_run.addArgs(&.{"zig-out/bench/ecs.json"});
@@ -107,44 +108,45 @@ pub fn build(b: *std.Build) !void {
 
     // Manual check of two render graph outputs (examples/split_demo, a window with a split view).
     const split_demo = addExample(b, examples.split_demo, target, optimize, .{});
-    b.installArtifact(split_demo.exe);
+    install_examples.dependOn(&b.addInstallArtifact(split_demo.exe, .{}).step);
     b.step("split-demo", "Open a window with two render graph outputs").dependOn(split_demo.run_step);
 
     // Linking for Linux: courier, ecs-bench and the engine unit tests as ELF files. Needs
     // -Dtarget=<arch>-linux-gnu and -Dlinux-sysroot; `nix run .#check-linux` does both.
     const linux_link = b.step("linux-link", "Link courier, ecs-bench and the unit tests (use with -Dtarget=*-linux-gnu and -Dlinux-sysroot)");
     linux_link.dependOn(b.getInstallStep());
+    linux_link.dependOn(install_examples);
     const unit_install = b.addInstallArtifact(b.addTest(.{ .root_module = engine_mod, .name = "enginex-test" }), .{});
     linux_link.dependOn(&unit_install.step);
 
     const lights2d = addExample(b, examples.lights2d, target, optimize, .{});
     const lights2d_check = addChecks(b, examples.lights2d, target, optimize);
-    b.installArtifact(lights2d.exe);
+    install_examples.dependOn(&b.addInstallArtifact(lights2d.exe, .{}).step);
     b.step("lights2d", "Run the soft 2D lights example (window)").dependOn(lights2d.run_step);
 
     const mesh2d = addExample(b, examples.mesh2d, target, optimize, .{});
     const mesh2d_check = addChecks(b, examples.mesh2d, target, optimize);
-    b.installArtifact(mesh2d.exe);
+    install_examples.dependOn(&b.addInstallArtifact(mesh2d.exe, .{}).step);
     b.step("mesh2d", "Run the 2D mesh example (window)").dependOn(mesh2d.run_step);
 
     const sprite2d = addExample(b, examples.sprite2d, target, optimize, .{});
     const sprite2d_check = addChecks(b, examples.sprite2d, target, optimize);
-    b.installArtifact(sprite2d.exe);
+    install_examples.dependOn(&b.addInstallArtifact(sprite2d.exe, .{}).step);
     b.step("sprite2d", "Run the built-in sprite and light example (window)").dependOn(sprite2d.run_step);
 
     const skel2d = addExample(b, examples.skel2d, target, optimize, .{});
     const skel2d_check = addChecks(b, examples.skel2d, target, optimize);
-    b.installArtifact(skel2d.exe);
+    install_examples.dependOn(&b.addInstallArtifact(skel2d.exe, .{}).step);
     b.step("skel2d", "Run the 2D skeletal animation example (window)").dependOn(skel2d.run_step);
 
     const culling2d = addExample(b, examples.culling2d, target, optimize, .{});
     const culling2d_check = addChecks(b, examples.culling2d, target, optimize);
-    b.installArtifact(culling2d.exe);
+    install_examples.dependOn(&b.addInstallArtifact(culling2d.exe, .{}).step);
     b.step("culling2d", "Run the canvas culling example (window)").dependOn(culling2d.run_step);
 
     const particles2d = addExample(b, examples.particles2d, target, optimize, .{});
     const particles2d_check = addChecks(b, examples.particles2d, target, optimize);
-    b.installArtifact(particles2d.exe);
+    install_examples.dependOn(&b.addInstallArtifact(particles2d.exe, .{}).step);
     b.step("particles2d", "Run the 2D particles example (window)").dependOn(particles2d.run_step);
 
     // Boids example (examples/boids): a large flocking sim on the ECS.
@@ -152,7 +154,7 @@ pub fn build(b: *std.Build) !void {
     //   zig build -Doptimize=ReleaseFast boids-bench     headless table, reports in zig-out/bench/boids_*.json
     const boids = addExample(b, examples.boids, target, optimize, .{});
     const boids_check = addChecks(b, examples.boids, target, optimize);
-    b.installArtifact(boids.exe);
+    install_examples.dependOn(&b.addInstallArtifact(boids.exe, .{}).step);
     b.step("boids", "Run the boids example (window)").dependOn(boids.run_step);
     const boids_bench = b.step("boids-bench", "Headless boids benchmark: 10k to 200k boids, 0 workers and all workers");
     var boids_files: std.ArrayList([]const u8) = .empty;
@@ -185,7 +187,7 @@ pub fn build(b: *std.Build) !void {
 
     const nav2d_demo = addExample(b, examples.nav2d, target, optimize, .{});
     const nav2d_check = addChecks(b, examples.nav2d, target, optimize);
-    b.installArtifact(nav2d_demo.exe);
+    install_examples.dependOn(&b.addInstallArtifact(nav2d_demo.exe, .{}).step);
     b.step("nav2d", "Run the 2D navigation example (window)").dependOn(nav2d_demo.run_step);
     const nav2d_nav_bake = b.step("nav2d-nav-bake", "Bake nav2d's scene to examples/nav2d/assets/nav2d.navmesh2d");
     {
@@ -206,7 +208,7 @@ pub fn build(b: *std.Build) !void {
     //   zig build steering2d -- [--count=N] [--workers=N] [--debug-draw] [--shot=/abs/file.png]
     const steer_demo = addExample(b, examples.steering2d, target, optimize, .{});
     const steer_check = addChecks(b, examples.steering2d, target, optimize);
-    b.installArtifact(steer_demo.exe);
+    install_examples.dependOn(&b.addInstallArtifact(steer_demo.exe, .{}).step);
     b.step("steering2d", "Run the steering example (window)").dependOn(steer_demo.run_step);
     const steer_bench = b.step("steering-bench", "Steering benchmark: agents per millisecond at 1000 and 10000 agents, 0 workers and all workers");
     var steer_bench_prev: ?*std.Build.Step = null;
@@ -228,7 +230,7 @@ pub fn build(b: *std.Build) !void {
     //   zig build physics3d -- [--ticks=1500] [--every=60] [--workers=N]
     //   zig build -Doptimize=ReleaseFast physics3d-bench -- [--boxes=10000] [--characters=100] [--workers-list=0,3]
     const p3_demo = addExample(b, examples.physics3d, target, optimize, .{});
-    b.installArtifact(p3_demo.exe);
+    install_examples.dependOn(&b.addInstallArtifact(p3_demo.exe, .{}).step);
     b.step("physics3d", "Run the 3D physics example (headless trace)").dependOn(p3_demo.run_step);
     const p3_bench = b.addRunArtifact(p3_demo.exe);
     p3_bench.setCwd(b.path("."));
@@ -241,7 +243,7 @@ pub fn build(b: *std.Build) !void {
     //   zig build hero3d -- [--shot=/abs/file.png] [--lockstep] [--bench=out.json]
     //   zig build -Doptimize=ReleaseFast hero3d -- --bench=zig-out/bench/hero3d.json
     const hero3d = addExample(b, examples.hero3d, target, optimize, .{});
-    b.installArtifact(hero3d.exe);
+    install_examples.dependOn(&b.addInstallArtifact(hero3d.exe, .{}).step);
     b.step("hero3d", "Run the 3D example (window)").dependOn(hero3d.run_step);
     const hero3d_nav_bake = b.step("hero3d-nav-bake", "Bake hero3d's level to assets/3d/hero3d.navmesh");
     {
@@ -254,20 +256,23 @@ pub fn build(b: *std.Build) !void {
     }
 
     const checks3d = addExample(b, examples.checks3d, target, optimize, .{});
-    b.installArtifact(checks3d.exe);
+    install_examples.dependOn(&b.addInstallArtifact(checks3d.exe, .{}).step);
     b.step("checks3d", "Run one rendered 3D check: zig build checks3d -- --check=<name> (window and GPU)").dependOn(checks3d.run_step);
 
     const anim3d = addExample(b, examples.anim3d, target, optimize, .{});
-    b.installArtifact(anim3d.exe);
+    install_examples.dependOn(&b.addInstallArtifact(anim3d.exe, .{}).step);
     b.step("anim3d", "Run the animation graph example (window)").dependOn(anim3d.run_step);
 
     // The `enginex` command line: `zig build init -- --2d my_game`, or `zig build install` and put
     // zig-out/bin on the PATH for `enginex init --2d my_game`.
+    const cli_options = b.addOptions();
+    cli_options.addOption([]const u8, "version", build_zon.version);
     const cli = b.addExecutable(.{ .name = "enginex", .root_module = b.createModule(.{
         .root_source_file = b.path("tools/enginex/main.zig"),
         .target = target,
         .optimize = optimize,
     }) });
+    cli.root_module.addOptions("cli_options", cli_options);
     b.installArtifact(cli);
     const init_run = b.addRunArtifact(cli);
     init_run.addArg("init");
