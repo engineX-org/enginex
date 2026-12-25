@@ -3,3 +3,8 @@ self-hosted-runner:
   labels:
     - ubuntu-26.04
     - ubuntu-26.04-arm
+# `concurrency.queue` (GitHub, 2026-05) is newer than actionlint 1.7.12; rhysd/actionlint#654.
+paths:
+  .github/workflows/rendered.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'
