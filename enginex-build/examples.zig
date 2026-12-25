@@ -12,6 +12,7 @@ pub const Example = struct {
     assets_dir: ?[]const u8 = null,
     root: ?[]const u8 = null,
     sheets: []const game_build.SheetSource = &.{},
+    smaa: ?bool = null,
 };
 
 pub const examples = struct {
@@ -25,7 +26,7 @@ pub const examples = struct {
     pub const steering2d: Example = .{ .name = "steering2d", .dir = "steering2d", .profile = .@"2d", .assets = false };
     pub const nav2d: Example = .{ .name = "nav2d", .dir = "nav2d", .profile = .@"2d" };
     pub const hero3d: Example = .{ .name = "hero3d", .dir = "hero3d", .assets_dir = "assets/3d", .profile = .@"3d" };
-    pub const checks3d: Example = .{ .name = "checks3d", .dir = "checks3d", .root = "checks/3d", .assets_dir = "assets/3d", .profile = .@"3d" };
+    pub const checks3d: Example = .{ .name = "checks3d", .dir = "checks3d", .root = "checks/3d", .assets_dir = "assets/3d", .profile = .@"3d", .smaa = true };
     pub const anim3d: Example = .{ .name = "anim3d", .dir = "anim3d", .profile = .@"3d" };
     pub const physics3d: Example = .{ .name = "physics3d", .dir = "physics3d", .profile = .@"3d", .assets = false };
     pub const split_demo: Example = .{ .name = "split-demo", .dir = "split_demo", .profile = .@"2d", .assets = false };
@@ -56,5 +57,6 @@ pub fn addExample(b: *std.Build, ex: Example, target: std.Build.ResolvedTarget, 
         .profiler = over.profiler,
         .shipping = over.shipping,
         .sheets = ex.sheets,
+        .smaa = ex.smaa,
     });
 }

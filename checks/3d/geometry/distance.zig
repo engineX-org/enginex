@@ -1,5 +1,5 @@
 //! Rendered check of the draw distance and the shadow distance (`checks3d --check=distance`, needs a window and a GPU), on the
-//! graph of `aa.zon`. `scenes/distance.scene` has a lit cube (the draw distance) and a pillar (the shadow
+//! default graph with TAA added. `scenes/distance.scene` has a lit cube (the draw distance) and a pillar (the shadow
 //! distance) on a wide ground. The camera backs away from both through the fade band, one frame at a time, and every
 //! frame is saved.
 //!

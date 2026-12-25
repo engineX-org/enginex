@@ -1,4 +1,4 @@
-//! Rendered check of FSR2 (`checks3d --check=fsr2`, needs a window and a GPU), on the graph of `fsr2.zon`
+//! Rendered check of FSR2 (`checks3d --check=fsr2`, needs a window and a GPU), on the default graph with FSR2 added,
 //! at a render scale of 0.5, in the scene of the temporal check (`scenes/taa.scene`: a block and a mover).
 //!
 //! Size: every shot has the window's size, whatever the scene is rendered at. Sharpness: in the region
@@ -40,6 +40,11 @@ pub const Check = struct {
     failed: bool = false,
     /// The view when the check started: the camera has to stay there, or the shots do not compare.
     vp0: e.math3d.Mat4 = e.math3d.Mat4.identity,
+
+    pub fn start(_: *Check, _: []const u8, _: ?[]const u8) void {
+        setScale(0.5);
+        common.setPass("fsr2", true);
+    }
 
     /// Call once per rendered frame. Returns the exit code when done.
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {

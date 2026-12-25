@@ -9,6 +9,7 @@ pub const plan = @import("plan.zig");
 pub const host = @import("host.zig");
 pub const reload = @import("reload.zig");
 pub const quality = @import("quality.zig");
+pub const settings = @import("settings.zig");
 pub const writer = @import("writer.zig");
 pub const reflect = @import("../material/reflect.zig");
 pub const material = @import("../material/material.zig");

@@ -1,5 +1,5 @@
 //! Rendered check of temporal antialiasing and of the render scale (`checks3d --check=taa`, needs a window and a
-//! GPU), on the graph of `aa.zon`. `scenes/taa.scene` is the antialiasing check's block in front
+//! GPU), on the default graph with TAA added. `scenes/taa.scene` is the antialiasing check's block in front
 //! of the sky colour, with a second block, the mover.
 //!
 //! Temporal antialiasing: with the pass on and the scene still, the edges of the first block must have

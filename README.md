@@ -664,9 +664,10 @@ HDR ones. Shadow maps and light clusters
 keep their sizes. The 3D init template has no render scale and no TAA, and keeps
 4x MSAA with FXAA off.
 
-`checks/3d/aa.zon` has both (`test-checks3d-taa`). The other graphs of the checks are `checks/3d/checks3d.zon` plus
-`gfx.addToGraph`; `aa.zon` stays because its velocity pass also draws the depth the ambient occlusion reads (no second prepass)
-and it has the `velocity_view` pass, which `addToGraph` does not build.
+`test-checks3d-taa` has both: its graph is `checks/3d/checks3d.zon` plus `gfx.addToGraph(.taa)`, `.render_scale` and
+`.velocity_view`. The velocity pass of `addToGraph(.taa)` takes the place of the graph's single-sample depth prepass (the
+one of the ambient occlusion) and draws that depth, so the scene is not drawn a second time for it. `addToGraph(.velocity_view)`
+adds a debug pass after the last image that shows the velocity target instead of the picture.
 
 ### FSR2 upscaling
 
@@ -732,8 +733,9 @@ does not use the C++ runtime; `src/render3d/fsr2.zig` follows `ffx_fsr2.cpp`
 images are fewer than FSR2 uses, so some images are `r32f` or `rgba16f` where the
 runtime has `r16f` or `rg8`, and the atomic counters are storage buffers.
 
-`checks/3d/fsr2.zon` has it (`test-checks3d-fsr2`). It stays a file because the check needs a render scale of exactly 0.5
-(the quality modes of `setUpscaler` are 1.5x to 3x) and, like `aa.zon`, the velocity pass shared with the occlusion and `velocity_view`.
+`test-checks3d-fsr2` has it: `checks/3d/checks3d.zon` plus `gfx.addToGraph(.fsr2)`, at a render scale of exactly 0.5 (the
+check sets it with the graph host; the quality modes of `setUpscaler` are 1.5x to 3x). Like TAA, FSR2 shares the
+velocity pass's depth with the ambient occlusion.
 
 ### SMAA
 
@@ -797,8 +799,8 @@ as an `rg8` 160 x 560 and an `r8` 64 x 16 image. The wrapper compiles the three
 programs for Metal, OpenGL, Vulkan and Direct3D 11; the last is checked to
 compile only (`check-cross`).
 
-`checks/3d/smaa.zon` has it (`test-checks3d-smaa`); it stays a file because `addToGraph(.smaa)` keeps an FXAA copy pass before
-SMAA, and `smaa.zon` has SMAA as the only antialiasing pass. `checks/3d/radiance.zon` (no tonemap, no occlusion, one sample, so that a shot
+`test-checks3d-smaa` has it: `checks/3d/checks3d.zon` plus `gfx.addToGraph(.smaa)` (no graph file of checks3d names SMAA, so its build sets `.smaa = true`). When the graph's FXAA present pass is off,
+SMAA takes its place: no copy pass and no `ldr_fxaa` target stay. A graph that wants both calls `addToGraph(.fxaa)` and `addToGraph(.smaa)` in either order: FXAA, on, goes in front of SMAA. `checks/3d/radiance.zon` (no tonemap, no occlusion, one sample, so that a shot
 holds the radiance the shaders wrote) is a graph with fewer passes, which `addToGraph` cannot make. mesh2d is a 2D game whose
 `smaa.zon` makes its build take SMAA in: `zig build mesh2d -- --smaa` draws turned rectangles through it.
 
@@ -875,29 +877,40 @@ SMAA, FXAA, MSAA that is on; FSR2 shows in `gfx.upscaler()`. `.render_scale` at 
 
 **Add to graph.** `gfx.addToGraph(feature)` (`rendergraph.quality.addToGraph` on a host) puts into a
 graph what a mode needs, plans it and marks the graph unsaved. The new passes are off, so the picture
-does not change until a mode is set. Passes that need a material the project does not have (`taa`,
+does not change until a mode is set (`.fxaa` is the exception: it switches FXAA on). Passes that need a material the project does not have (`taa`,
 `resample`) get the engine's default material, which Save writes next to the graph.
 
 | Feature | What it adds |
 |---|---|
-| `.taa` | The `velocity` stage with its depth and `rg16f` targets, a `taa` pass and its `hdr_taa` target before the tonemap (before FSR2 when the graph has it), `scaled` on every scene target written before the tonemap |
+| `.taa` | The `velocity` stage with an `rg16f` target, a `taa` pass and its `hdr_taa` target before the tonemap (before FSR2 when the graph has it), `scaled` on every scene target written before the tonemap. The velocity stage takes the place of the graph's single-sample depth prepass (the ambient occlusion's) and draws that depth, so the scene is drawn once for both; a graph without one gets a `depth_vel` target |
+| `.velocity_view` | The same velocity stage, and a `velocity_view` pass after the last image the final present pass reads, off: it draws the velocity target over that image while it is on (see `checks/3d/materials/velocity_view.material`) |
 | `.fsr2` | The same velocity stage and scaling, an `fsr2` pass and a window sized `hdr_up` before the tonemap. The tonemap then writes a window sized target |
 | `.render_scale` | `scaled` on the scene targets, a `resample` pass after the tonemap, and the tonemap writes a scaled `ldr_scene` (window sized when the graph has FSR2) |
 | `.volumetric_fog` | The `volumetric_fog` stage, off, before the opaque pass, reading the shadow maps the graph has (see "Volumetric fog") |
 | `.ssr` | The `ssr` stage, off, in front of the first pass that reads the scene colour after the meshes (the temporal pass, or the tonemap), and an `hdr_ssr` target that pass reads in place of the scene. It follows the render scale (see "Screen-space reflections") |
-| `.ssil` | The `ssil` stage, off, in front of the opaque pass, a new `ssil` target that the opaque pass reads, and a single-sample depth for the stage: the graph's own depth prepass of the ambient occlusion when it has one at the size of the scene, else a `depth_ssil` target with its own prepass (switched with the stage). It follows the render scale (see "Screen-space indirect lighting") |
+| `.ssil` | The `ssil` stage, off, in front of the opaque pass, a new `ssil` target that the opaque pass reads, and a single-sample depth for the stage: the graph's own, from a depth prepass or the velocity stage at the size of the scene, else a `depth_ssil` target with its own prepass (switched with the stage). It follows the render scale (see "Screen-space indirect lighting") |
 | `.sdfgi` | The `sdfgi` stage, off, in front of the opaque pass (see "SDFGI") |
 | `.glow` | The `glow` stage, off, in front of the tonemap and after the temporal pass or FSR2 and the reflections (the temporal pass goes in front of it whichever was added first), and an `hdr_glow` target the tonemap reads in place of the scene. It follows the size of what it reads and needs no compute shaders (see "Glow") |
-| `.dof` | The `dof` stage, off, after the temporal pass or FSR2 and in front of the exposure stage, the glow stage or the tonemap, an `hdr_dof` target that pass reads in place of the scene, and a single-sample depth for the stage: the graph's own depth prepass of the ambient occlusion when it has one at the size of the scene, else a `depth_dof` target with its own prepass (switched with the stage). It follows the size of what it reads (see "Depth of field") |
+| `.dof` | The `dof` stage, off, after the temporal pass or FSR2 and in front of the exposure stage, the glow stage or the tonemap, an `hdr_dof` target that pass reads in place of the scene, and a single-sample depth for the stage: the graph's own, from a depth prepass or the velocity stage at the size of the scene, else a `depth_dof` target with its own prepass (switched with the stage). It follows the size of what it reads (see "Depth of field") |
 | `.exposure` | The `exposure` stage, off, in front of the glow stage (or the tonemap) and after the temporal pass or FSR2, the reflections and the depth of field (the temporal pass goes in front of it whichever was added first), and an `hdr_exposed` target that pass reads in place of the scene. It follows the size of what it reads and needs no compute shaders (see "Exposure and auto exposure") |
 | `.particles` | The `particles` stage, off, after the last mesh pass that draws into the scene colour (see "GPU particles") |
-| `.smaa`, `.fxaa` | The last pass, a present pass, becomes a fullscreen pass (same effect, inputs, settings and blend) into a new `rgba8` target of the output's size, and the new effect is the present pass reading it as `src`, with the old pass's layers (the HUD). The target starts black when the old pass blends. The other antialiasing effect's present pass is swapped the same way. The picture is the same bytes until a mode is set |
+| `.smaa`, `.fxaa` | `.fxaa` switches FXAA on and leaves the other modes alone (`setAntialiasing` switches it off again). The last pass, a present pass, becomes a fullscreen pass (same effect, inputs, settings and blend) into a new `rgba8` target of the output's size, and the new effect is the present pass reading it as `src`, with the old pass's layers (the HUD). The target starts black when the old pass blends. Adding FXAA to a graph that has SMAA puts FXAA in front of it the same way. Adding SMAA to a graph whose FXAA present pass is off replaces that pass: no copy pass and no extra target stay; an FXAA pass that is on stays as the copy in front of SMAA. FXAA and SMAA added in either order give the same graph: FXAA on in front of SMAA. The picture is the same bytes until a mode is set |
 
 A graph is refused, with the reason in `host.diag` and the graph unchanged, when it lacks the shape the
 patch needs: a `scene3d` pass with stage `opaque_pass` into a colour and a depth target followed by a
 fullscreen pass (the tonemap) that reads that colour and writes an `rgba8` target for `.taa`, `.fsr2`
 and `.render_scale`, or a last pass that is a present pass of an effect that can also run as a fullscreen pass
 (not SMAA, FSR2 or a temporal pass) for `.fxaa` and `.smaa`. A 2D project refuses everything but FXAA and SMAA.
+
+**Saving.** Everything the calls above change at run time (the sample count of the targets, the render scale, whether a pass is on, the
+constants set on a pass) is one value, `rendergraph.settings.Settings`: `host.captureSettings(arena)` reads it, `host.applySettings(s)`
+puts it over the running graph by target and pass name (a name the graph lacks is skipped), and `s.text(gpa)` and
+`Settings.parse(gpa, arena, source)` turn it into `.zon` and back, for example `.{ .render_scale = 0.75, .targets = .{ .{ .name = "hdr", .samples = 2 } },
+.passes = .{ .{ .name = "ssao", .enabled = false } } }`. The editor's Save graph writes these values into the graph file and changes nothing else in it.
+Passes that game code puts in with `gfx.addToGraph` are not edits of the file. The first time game code adds something, the host keeps a
+second copy of the graph, the file's (`host.file_graph`); Add to graph in the panel goes into both copies, game code's only into the running one.
+Save writes the file's copy with the current settings on top: no pass, target or material that game code added, and every edit of the panel,
+made before or after.
 
 The Render Graph panel starts with a Quality section that calls the same functions. Its Antialiasing
 and Upscaling lists grey out what the graph or the device cannot do, with the reason as a tooltip, and
@@ -3617,6 +3630,8 @@ With MSAA the depth cannot be read, so the passes read their own single-sample `
 by a second `depth_prepass` (`ssao_depth`). That is the cost: the scene's vertices are drawn once
 more, without pixel work, plus a half size `ssao` and `ssao_blur`. Without MSAA, or in a game that has a single-sample depth
 already, the prepass can be left out and `ssao` can read the scene's.
+`gfx.addToGraph(.taa)` and `.fsr2` need a velocity stage with a single-sample depth, and make `ssao_depth` that stage (the
+`velocity` pass draws `depth_ao` too), so TAA or FSR2 with the occlusion draw the scene's vertices once for both.
 
 **Fog.** Fields of the `Environment` component (`fog` and the `fog_*` fields), shown in the Inspector
 when `fog` is on:

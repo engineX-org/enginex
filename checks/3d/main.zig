@@ -55,6 +55,11 @@ fn hasRun(c: manifest.Check, run: []const u8) bool {
     return false;
 }
 
+fn msaaOf(f: Game.Flags) bool {
+    const c = entry(f.check orelse return true) orelse return true;
+    return c.msaa;
+}
+
 fn featuresOf(f: Game.Flags) []const []const u8 {
     const c = entry(f.check orelse return &.{}) orelse return &.{};
     for (c.runs) |r| if (std.mem.eql(u8, r.name, runOf(f))) return r.features orelse c.features;
@@ -76,6 +81,10 @@ fn addFeatures(f: Game.Flags) !void {
             return err;
         };
     }
+    if (!msaaOf(f)) e.gfx.setAntialiasing(.none) catch |err| {
+        std.debug.print("checks3d: setAntialiasing(.none): {s}\n", .{@errorName(err)});
+        return err;
+    };
 }
 
 fn begin(name: []const u8, run: []const u8, shots: ?[]const u8, loaded: ?*ecs.World) ?Stepper {

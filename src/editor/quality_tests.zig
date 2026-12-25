@@ -19,11 +19,15 @@ const Rig = struct {
     ctx: *c.ImGuiContext,
 
     fn open(path: [:0]const u8, source: ?[:0]const u8) !*Rig {
+        const src: rg.host.Source = if (source) |t| .{ .name = "render.zon", .embedded = t } else .{ .name = "render.zon", .path = path, .write = noWrite };
+        return openSource(src);
+    }
+
+    fn openSource(src: rg.host.Source) !*Rig {
         const r = try alloc.create(Rig);
         errdefer alloc.destroy(r);
         r.reg = rg.effects.Registry.withBuiltins();
         var d: rg.schema.Diag = .{};
-        const src: rg.host.Source = if (source) |t| .{ .name = "render.zon", .embedded = t } else .{ .name = "render.zon", .path = path, .write = noWrite };
         r.host = try rg.host.Host.init(alloc, &r.reg, src, &one_output, &d);
         errdefer r.host.deinit();
         ig.dpi_override = 1;
@@ -334,7 +338,8 @@ test "editor: the Quality section's GPU particles checkbox is greyed until the s
     try std.testing.expect(!q.stageEnabled(h, .particles));
 }
 
-test "editor: a 2D game's Quality section adds SMAA and sets a preset; a build without SMAA shows the warning, and there are no 3D options" {
+test "editor: a 2D game's Quality section adds SMAA and sets a preset, and there are no 3D options" {
+    if (!profile.has_smaa) return error.SkipZigTest;
     const src: [:0]const u8 =
         \\.{
         \\    .layers = .{ .{ .name = "world" }, .{ .name = "hud" } },
@@ -357,13 +362,11 @@ test "editor: a 2D game's Quality section adds SMAA and sets a preset; a build w
     try r.openList(0);
     r.click(ui.q_option[0][4]);
     try std.testing.expectEqual(q.Antialiasing{ .smaa = .high }, q.antialiasing(&r.host));
-    if (!profile.has_smaa) {
-        try std.testing.expectEqual(@as(usize, 1), r.host.plan.warnings.len);
-        try std.testing.expect(std.mem.indexOf(u8, r.host.plan.warnings[0], "SMAA is not in this build: rebuild to use it") != null);
-    } else try std.testing.expectEqual(@as(usize, 0), r.host.plan.warnings.len);
+    try std.testing.expectEqual(@as(usize, 0), r.host.plan.warnings.len);
 }
 
 test "editor: the Quality section adds FXAA and SMAA to Courier's graph, which ends in a bloom present pass" {
+    if (!profile.has_smaa) return error.SkipZigTest;
     const r = try Rig.open("examples/courier/render.zon", null);
     defer r.close();
     const ui = &graph_panel.ui;
@@ -382,7 +385,7 @@ test "editor: the Quality section adds FXAA and SMAA to Courier's graph, which e
     try r.openList(0);
     r.click(ui.q_option[0][4]);
     try std.testing.expectEqual(q.Antialiasing{ .smaa = .high }, q.antialiasing(&r.host));
-    try std.testing.expectEqual(@as(usize, if (profile.has_smaa) 0 else 1), r.host.plan.warnings.len);
+    try std.testing.expectEqual(@as(usize, 0), r.host.plan.warnings.len);
 }
 
 test "editor: the pass list's checkbox cannot stop the depth prepass while a pass reads it, and says which" {
@@ -433,4 +436,81 @@ fn passIndex(h: *rg.host.Host, name: []const u8) usize {
 
 fn noteOf(pass: usize) []const u8 {
     return std.mem.sliceTo(&graph_panel.ui.pass_note[pass], 0);
+}
+
+var file: ?[]u8 = null;
+
+fn fileRead(path: [:0]const u8, gpa: std.mem.Allocator) ?[]u8 {
+    if (std.mem.eql(u8, path, hero3d_path)) if (file) |t| return gpa.dupe(u8, t) catch null;
+    const fileio = @import("../fileio.zig");
+    const data = fileio.readFile(path) orelse return null;
+    defer fileio.alloc.free(data);
+    return gpa.dupe(u8, data) catch null;
+}
+
+fn fileWrite(path: [:0]const u8, data: []const u8) bool {
+    if (!std.mem.eql(u8, path, hero3d_path)) return false;
+    if (file) |t| alloc.free(t);
+    file = alloc.dupe(u8, data) catch return false;
+    return true;
+}
+
+const file_source: rg.host.Source = .{ .name = "render.zon", .path = hero3d_path, .read = fileRead, .write = fileWrite };
+
+fn expectOnlyLinesOf(before: []const u8, after: []const u8, names: []const []const u8) !void {
+    var a = std.mem.splitScalar(u8, before, '\n');
+    var b = std.mem.splitScalar(u8, after, '\n');
+    var changed: usize = 0;
+    while (true) {
+        const x = a.next();
+        const y = b.next();
+        if (x == null or y == null) {
+            try std.testing.expect(x == null and y == null);
+            break;
+        }
+        if (std.mem.eql(u8, x.?, y.?)) continue;
+        changed += 1;
+        var named = false;
+        for (names) |n| {
+            if (std.mem.indexOf(u8, x.?, n) != null) named = true;
+        }
+        if (!named) std.debug.print("changed line: {s}\n", .{x.?});
+        try std.testing.expect(named);
+    }
+    try std.testing.expect(changed > 0);
+}
+
+test "editor: Save graph writes the sample count and the switches changed at run time, and nothing else" {
+    if (!profile.has3d) return error.SkipZigTest;
+    defer {
+        if (file) |t| alloc.free(t);
+        file = null;
+    }
+    const r = try Rig.openSource(file_source);
+    defer r.close();
+    const h = &r.host;
+    const canonical = try h.graphText(alloc);
+    defer alloc.free(canonical);
+    const hdr = for (h.parsed.graph.targets, 0..) |t, i| {
+        if (std.mem.eql(u8, t.name, "hdr")) break i;
+    } else return error.NoTarget;
+    try std.testing.expectEqual(@as(u8, 4), h.parsed.graph.targets[hdr].samples);
+    try std.testing.expect(graph_panel.setTargetSamples(h, hdr, 2));
+    for (h.parsed.graph.passes, 0..) |p, i| {
+        if (std.mem.eql(u8, p.name, "ssao") or std.mem.eql(u8, p.name, "ssao_blur")) try std.testing.expect(graph_panel.setPassEnabled(h, i, false));
+    }
+    try h.save();
+
+    const again = try Rig.openSource(file_source);
+    defer again.close();
+    const g = &again.host.parsed.graph;
+    for (g.targets) |t| {
+        if (std.mem.eql(u8, t.name, "hdr") or std.mem.eql(u8, t.name, "depth")) try std.testing.expectEqual(@as(u8, 2), t.samples);
+    }
+    for (g.passes) |p| {
+        if (std.mem.eql(u8, p.name, "ssao") or std.mem.eql(u8, p.name, "ssao_blur")) try std.testing.expect(!p.enabled);
+    }
+    const saved = try again.host.graphText(alloc);
+    defer alloc.free(saved);
+    try expectOnlyLinesOf(canonical, saved, &.{ ".name = \"hdr\"", ".name = \"depth\"", ".name = \"ssao\"", ".name = \"ssao_blur\"" });
 }

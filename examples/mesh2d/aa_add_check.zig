@@ -3,8 +3,8 @@
 //! The graph is `mesh2d.zon`: its `final` pass is the composite of albedo, lit and light images with
 //! the HUD layer, like the last pass of Courier's graph.
 //!
-//! - Adding both effects with `gfx.addToGraph` leaves the antialiasing at none and the picture the
-//!   same bytes: the old present pass now draws into an `rgba8` target and the off passes copy it.
+//! - Adding both effects with `gfx.addToGraph` switches FXAA on; with the antialiasing set to none the
+//!   picture is the same bytes: the old present pass now draws into an `rgba8` target and the off passes copy it.
 //! - The scene is three turned rectangles with hard edges, drawn into the world layer so the
 //!   composite carries them to the antialiasing pass. With FXAA on and with SMAA on, at least 0.5 of
 //!   the pixels of those edges change, and turning them off brings back the first bytes.
@@ -52,7 +52,8 @@ fn add() void {
         const why = if (gfx.graphHost()) |h| h.diag.message() else "";
         return fail("addToGraph(.{s}): {s}: {s}", .{ @tagName(f), @errorName(err), why });
     };
-    if (gfx.antialiasing() != .none) fail("the added passes are on", .{});
+    if (gfx.antialiasing() != .fxaa) fail("addToGraph(.fxaa) did not switch FXAA on", .{});
+    set(.none);
 }
 
 fn set(mode: gfx.Antialiasing) void {

@@ -85,7 +85,7 @@ pub const Check = struct {
     }
 
     fn addAll(self: *Check) void {
-        const features = [_]gfx.QualityFeature{ .smaa, .taa, .render_scale, .fsr2 };
+        const features = [_]gfx.QualityFeature{ .fxaa, .smaa, .taa, .render_scale, .fsr2 };
         for (features) |f| gfx.addToGraph(f) catch |err| {
             self.fail("addToGraph({s}): {s}", .{ @tagName(f), @errorName(err) });
         };

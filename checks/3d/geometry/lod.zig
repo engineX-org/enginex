@@ -1,4 +1,4 @@
-//! Rendered check of mesh levels of detail (`checks3d --check=lod`, needs a window and a GPU), on the graph of `aa.zon`.
+//! Rendered check of mesh levels of detail (`checks3d --check=lod`, needs a window and a GPU), on the default graph with TAA added.
 //! `scenes/lod.scene` has one detailed prop on a wide ground. The camera backs away from it along a fixed path, one
 //! frame at a time, so the prop crosses the thresholds between its levels, and every frame is saved.
 //!

@@ -70,6 +70,9 @@ pub const Feature = enum {
     taa,
     /// The velocity stage and the `fsr2` pass.
     fsr2,
+    /// A debug pass after the tonemap that shows the velocity target in place of the picture. It adds the velocity stage when
+    /// the graph has none. Off, the picture is as before.
+    velocity_view,
     /// Scaled scene targets and the `resample` pass after the tonemap.
     render_scale,
     /// The `volumetric_fog` stage before the opaque pass.
@@ -142,6 +145,12 @@ fn isResample(h: *const Host, p: schema.Pass) bool {
     if (p.kind != .fullscreen) return false;
     const mat = h.findMaterial(p.kind.fullscreen.material) orelse return false;
     return std.mem.eql(u8, mat.file.shader, "resample");
+}
+
+fn isVelocityView(h: *const Host, p: schema.Pass) bool {
+    if (p.kind != .fullscreen) return false;
+    const mat = h.findMaterial(p.kind.fullscreen.material) orelse return false;
+    return std.mem.eql(u8, mat.file.shader, "velocity_view");
 }
 
 fn targetIdx(g: *const schema.Graph, name: []const u8) ?usize {
@@ -281,6 +290,23 @@ fn findResample(h: *const Host) ?usize {
     return null;
 }
 
+fn findVelocityView(h: *const Host) ?usize {
+    for (h.parsed.graph.passes, 0..) |p, i| if (isVelocityView(h, p)) return i;
+    return null;
+}
+
+fn finalImage(passes: []const schema.Pass) ?struct { writer: usize, target: []const u8 } {
+    if (passes.len == 0 or passes[passes.len - 1].kind != .present) return null;
+    const inputs = passes[passes.len - 1].kind.present.inputs;
+    if (inputs.len == 0) return null;
+    const target = inputs[0].target;
+    var writer: ?usize = null;
+    for (passes, 0..) |p, i| if (p.kind == .fullscreen and std.mem.eql(u8, p.kind.fullscreen.target, target)) {
+        writer = i;
+    };
+    return .{ .writer = writer orelse return null, .target = target };
+}
+
 pub const Stage = enum { volumetric_fog, sdfgi, particles, ssr, ssil, glow, dof, exposure };
 
 fn findStage(h: *const Host, s: Stage) ?usize {
@@ -316,6 +342,7 @@ pub fn has(h: *const Host, f: Feature) bool {
             .no => false,
         },
         .render_scale => findResample(h) != null and anyScaled(h),
+        .velocity_view => findVelocityView(h) != null,
         .volumetric_fog => findStage(h, .volumetric_fog) != null,
         .ssr => findStage(h, .ssr) != null,
         .ssil => findStage(h, .ssil) != null,
@@ -380,7 +407,7 @@ pub fn upscalerAvailability(h: *const Host, mode: Upscaler) ?[]const u8 {
             if (scene(h) == .no) return no_graph_scene;
             return if (has(h, .render_scale)) null else "this graph's scene does not follow the render scale: add it to the graph first";
         },
-        .fsr2 => {
+        .fsr2 => |m| {
             if (!profile.has3d) return only_3d;
             const s = switch (scene(h)) {
                 .ok => |s| s,
@@ -388,6 +415,7 @@ pub fn upscalerAvailability(h: *const Host, mode: Upscaler) ?[]const u8 {
             };
             if (s.vel == null) return needs_velocity;
             if (s.fsr2 == null) return "this graph has no FSR2 pass: add it to the graph first";
+            if (m == .custom and h.parsed.graph.render_scale > 1) return "FSR2 only upscales: set the render scale to 1 or less before FSR2 at the graph's render scale";
             return null;
         },
     }
@@ -618,7 +646,9 @@ pub fn setAntialiasing(h: *Host, mode: Antialiasing) Error!void {
 }
 
 /// Sets the resolution the scene is drawn at. `.off` is the native resolution: render scale 1 and FSR2 off.
-/// FSR2 switches off the antialiasing modes. Errors as `setAntialiasing`.
+/// FSR2 switches off the antialiasing modes. FSR2's quality modes set the size of the scene themselves, so the
+/// render scale goes back to 1 first; `.custom` draws the scene at the render scale and is refused above 1.
+/// Errors as `setAntialiasing`.
 pub fn setUpscaler(h: *Host, mode: Upscaler) Error!void {
     if (upscalerAvailability(h, mode)) |why| return fail(h, why);
     var w = currentWant(h);
@@ -635,6 +665,7 @@ pub fn setUpscaler(h: *Host, mode: Upscaler) Error!void {
         },
         .fsr2 => {
             w.fsr2 = true;
+            if (w.render_scale > 1) w.render_scale = 1;
             w.taa = false;
             w.fxaa = false;
             w.smaa = false;
@@ -707,6 +738,19 @@ const taa_material =
     \\        .{ .name = "variance_clip", .value = .{1.0} },
     \\        .{ .name = "sharpen", .value = .{0.25} },
     \\        .{ .name = "phases", .value = .{8} },
+    \\    },
+    \\}
+    \\
+;
+
+const velocity_view_material_name = "materials/velocity_view.material";
+const velocity_view_material =
+    \\.{
+    \\    .shader = "velocity_view",
+    \\    .sampler = .{ .filter = .nearest },
+    \\    .note = "The velocity target as colour: grey is still, red right, green up. scale is how many times a screen height per frame a full colour is.",
+    \\    .params = .{
+    \\        .{ .name = "scale", .value = .{40} },
     \\    },
     \\}
     \\
@@ -808,19 +852,29 @@ const Builder = struct {
         }
     }
 
-    /// The velocity stage and its targets, made when the graph has none. Inserted at `at`; returns the
-    /// number of passes inserted (0 or 1).
-    fn ensureVelocity(b: *Builder, at: usize) !usize {
-        for (b.passes.items) |p| if (p.kind == .scene3d and p.kind.scene3d.stage == .velocity) return 0;
+    fn ensureVelocity(b: *Builder, at: usize) !void {
+        for (b.passes.items) |p| if (p.kind == .scene3d and p.kind.scene3d.stage == .velocity) return;
+        const shared = sharedPrepass(b.passes.items, b.targets.items);
+        const scaled = if (shared) |pi| b.targets.items[b.tIdx(b.passes.items[pi].kind.scene3d.depth).?].scaled else true;
+        const vel = try b.addTarget(.{ .name = "velocity", .format = .rg16f, .scaled = scaled, .clear = .{ 0, 0, 0, 0 }, .note = "Motion of each pixel since the last frame, in half clip space units." });
+        const note = "Motion vectors for TAA and FSR2, and the single-sample depth the stages that read it need. Runs while one of them is on.";
+        if (shared) |pi| {
+            const depth = b.passes.items[pi].kind.scene3d.depth;
+            b.passes.items[pi] = .{
+                .name = try b.unique("velocity", false),
+                .enabled = false,
+                .note = note,
+                .kind = .{ .scene3d = .{ .stage = .velocity, .color = vel, .depth = depth } },
+            };
+            return;
+        }
         const depth = try b.addTarget(.{ .name = "depth_vel", .format = .depth, .scaled = true, .clear = .{ 1, 0, 0, 0 }, .note = "Single-sample depth of the velocity stage: what the temporal passes read." });
-        const vel = try b.addTarget(.{ .name = "velocity", .format = .rg16f, .scaled = true, .clear = .{ 0, 0, 0, 0 }, .note = "Motion of each pixel since the last frame, in half clip space units." });
         try b.insertPass(at, .{
             .name = "velocity",
             .enabled = false,
-            .note = "Motion vectors for TAA and FSR2. Runs while one of them is on.",
+            .note = note,
             .kind = .{ .scene3d = .{ .stage = .velocity, .color = vel, .depth = depth } },
         });
-        return 1;
     }
 
     fn velocityTargets(b: *const Builder) struct { color: []const u8, depth: []const u8 } {
@@ -867,6 +921,7 @@ pub fn canAdd(h: *Host, f: Feature) ?[]const u8 {
     if (has(h, f)) return null;
     switch (f) {
         .fxaa, .smaa => {
+            if (f == .smaa and !profile.has_smaa) return no_smaa_build;
             return aaPresent(h, f).no;
         },
         else => {
@@ -924,12 +979,15 @@ pub fn canAdd(h: *Host, f: Feature) ?[]const u8 {
                 .no => |why| return why,
             };
             if (f == .render_scale and h.parsed.graph.targets[s.tone_out].scaled) return "expected the tonemap to write a window sized target";
+            if (f == .velocity_view and finalImage(h.parsed.graph.passes) == null) return "expected the last pass to be a present pass that reads an image a fullscreen pass wrote";
             return null;
         },
     }
 }
 
 const AaPresent = struct { no: ?[]const u8 = null, present: usize = 0, src: usize = 0, replaces_other_aa: bool = false };
+
+const no_smaa_build = "SMAA is not in this build: set GameOptions.smaa = true in the game's build.zig (a graph file with an smaa present pass turns it on by itself)";
 
 const no_aa_present = "expected the last pass to be a present pass of an effect that can also run as a fullscreen pass (not SMAA, FSR2 or a temporal pass)";
 
@@ -969,31 +1027,61 @@ fn swapShape(h: *const Host, f: Feature, g: *const schema.Graph, p: schema.Pass)
 ///   and a fullscreen pass after it (the tonemap) that reads the colour and writes an rgba8 target. TAA
 ///   and FSR2 add the velocity stage with its targets, and a pass before the tonemap (TAA first, then
 ///   FSR2); render scale adds `resample` after the tonemap. Every target the scene writes before the
-///   tonemap follows the render scale. FSR2 makes the tonemap write a window sized target.
+///   tonemap follows the render scale. FSR2 makes the tonemap write a window sized target. The velocity
+///   stage takes the place of the graph's single-sample depth prepass and draws its depth, so nothing is
+///   drawn twice; a graph without one gets a `depth_vel` target.
+/// - `.velocity_view` needs the same scene and a last present pass that reads an image a fullscreen pass wrote.
+///   It adds the velocity stage when the graph has none, and a pass after the writer of that image that draws
+///   the velocity target over it while it is on.
 /// - `.fxaa` and `.smaa` need the last pass to be a present pass: the one of the other antialiasing effect
 ///   (the graph cannot have both as its last pass), or of any effect that can also run as a fullscreen
 ///   pass. It becomes a fullscreen pass into a new rgba8 target of the output's size, which starts
 ///   black when the pass blends, and the new effect is the present pass, with the old pass's layers
-///   (the HUD).
+///   (the HUD). `.smaa` on a graph whose FXAA present pass is off takes that pass's place instead: no copy
+///   pass and no extra target stay, and `.fxaa` after it puts FXAA back in front of SMAA.
 pub fn addToGraph(h: *Host, f: Feature) AddError!void {
+    if (f == .fxaa) if (findFxaa(h)) |i| {
+        if (!h.parsed.graph.passes[i].enabled) _ = h.setEnabled(i, true);
+        return;
+    };
     if (has(h, f)) return;
     if (canAdd(h, f)) |why| return refuse(h, "{s}", .{why});
     if (h.parsed.graph.passes.len > max_passes) return refuse(h, "the graph has too many passes", .{});
+    if (h.adding_for_game) try h.keepFileGraph();
     var b = try Builder.init(h);
-    switch (f) {
-        .fxaa, .smaa => try buildAa(&b, f),
-        .taa, .fsr2 => try buildTemporal(&b, f),
-        .render_scale => try buildRenderScale(&b),
-        .volumetric_fog => try buildVolfog(&b),
-        .ssr => try buildSsr(&b),
-        .ssil => try buildSsil(&b),
-        .sdfgi => try buildSdfgi(&b),
-        .glow => try buildGlow(&b),
-        .dof => try buildDof(&b),
-        .exposure => try buildExposure(&b),
-        .particles => try buildParticles(&b),
-    }
+    try build(&b, f);
     try b.commit();
+    if (!h.adding_for_game and h.file_graph != null) try addToFileGraph(h, f);
+}
+
+fn build(b: *Builder, f: Feature) AddError!void {
+    switch (f) {
+        .fxaa, .smaa => try buildAa(b, f),
+        .taa, .fsr2 => try buildTemporal(b, f),
+        .velocity_view => try buildVelocityView(b),
+        .render_scale => try buildRenderScale(b),
+        .volumetric_fog => try buildVolfog(b),
+        .ssr => try buildSsr(b),
+        .ssil => try buildSsil(b),
+        .sdfgi => try buildSdfgi(b),
+        .glow => try buildGlow(b),
+        .dof => try buildDof(b),
+        .exposure => try buildExposure(b),
+        .particles => try buildParticles(b),
+    }
+}
+
+fn addToFileGraph(h: *Host, f: Feature) AddError!void {
+    const live = h.parsed.graph;
+    h.parsed.graph = h.file_graph.?;
+    defer h.parsed.graph = live;
+    if (has(h, f) or canAdd(h, f) != null) return;
+    var b = try Builder.init(h);
+    try build(&b, f);
+    var g = h.parsed.graph;
+    g.targets = b.targets.items;
+    g.passes = b.passes.items;
+    h.file_graph = g;
 }
 
 fn needsBlackClear(h: *const Host, pres: schema.PresentPass) bool {
@@ -1006,7 +1094,14 @@ fn buildAa(b: *Builder, f: Feature) AddError!void {
     const ap = aaPresent(h, f);
     const i = ap.present;
     const pres = b.passes.items[i].kind.present;
-    if (!ap.replaces_other_aa or f == .smaa) {
+    if (f == .smaa and ap.replaces_other_aa and !b.passes.items[i].enabled) {
+        b.passes.items[i] = .{
+            .name = try b.unique("smaa", false),
+            .enabled = false,
+            .note = "Off: the pass copies its input to the window. SMAA works on the final image and draws the HUD layers on top.",
+            .kind = .{ .present = .{ .effect = "smaa", .inputs = pres.inputs, .layers = pres.layers } },
+        };
+    } else if (!ap.replaces_other_aa or f == .smaa) {
         const mid = if (ap.replaces_other_aa)
             try b.addTarget(.{ .name = "ldr_fxaa", .note = "The image between FXAA and SMAA." })
         else
@@ -1024,7 +1119,7 @@ fn buildAa(b: *Builder, f: Feature) AddError!void {
         const name: []const u8 = if (f == .smaa) "smaa" else "fxaa";
         try b.passes.append(b.a, .{
             .name = try b.unique(name, false),
-            .enabled = false,
+            .enabled = f == .fxaa,
             .note = if (f == .smaa)
                 "Off: the pass copies its input to the window. SMAA works on the final image and draws the HUD layers on top."
             else
@@ -1038,7 +1133,6 @@ fn buildAa(b: *Builder, f: Feature) AddError!void {
         try b.rewire(i, ap.src, mid);
         try b.insertPass(i, .{
             .name = "fxaa",
-            .enabled = false,
             .note = "Off: the pass copies its input. FXAA works on the tonemapped image.",
             .kind = .{ .fullscreen = .{ .effect = "fxaa", .inputs = inputs, .target = mid } },
         });
@@ -1048,14 +1142,14 @@ fn buildAa(b: *Builder, f: Feature) AddError!void {
 fn buildTemporal(b: *Builder, f: Feature) AddError!void {
     const h = b.h;
     const s = scene(h).ok;
-    b.scaleSceneTargets(s.tone);
+    b.scaleSceneTargets(s.fsr2 orelse s.tone);
     // The pass goes before FSR2 (TAA) or the tonemap, the velocity stage right before it.
     const glow_color: ?[]const u8 = if (s.glow) |gi| b.passes.items[gi].kind.scene3d.color else null;
     const dof_color: ?[]const u8 = if (s.dof) |di| b.passes.items[di].kind.scene3d.color else null;
     const exposure_color: ?[]const u8 = if (s.exposure) |gi| b.passes.items[gi].kind.scene3d.color else null;
     const after_fsr2 = firstPost(s);
     const consumer_name = b.passes.items[if (f == .taa) (s.fsr2 orelse after_fsr2) else after_fsr2].name;
-    _ = try b.ensureVelocity(b.pIdx(consumer_name).?);
+    try b.ensureVelocity(b.pIdx(consumer_name).?);
     const vel = b.velocityTargets();
     const consumer = b.pIdx(consumer_name).?;
     const slot: usize = if (f == .taa and s.fsr2 != null) colorSlot(b.passes.items[consumer]) else if (after_fsr2 != s.tone) 0 else s.tone_slot;
@@ -1092,6 +1186,25 @@ fn buildTemporal(b: *Builder, f: Feature) AddError!void {
             b.targets.items[ti].scaled = false;
         };
     }
+}
+
+fn buildVelocityView(b: *Builder) AddError!void {
+    const h = b.h;
+    const s = scene(h).ok;
+    try material(h, velocity_view_material_name, velocity_view_material);
+    var first = firstPost(s);
+    if (s.taa) |t| first = @min(first, t);
+    if (s.fsr2) |f| first = @min(first, f);
+    try b.ensureVelocity(first);
+    const vel = b.velocityTargets();
+    const fin = finalImage(b.passes.items).?;
+    const inputs = try b.a.dupe(schema.TextureInput, &.{.{ .slot = "velocity", .target = vel.color }});
+    try b.insertPass(fin.writer + 1, .{
+        .name = "velocity_view",
+        .enabled = false,
+        .note = "Shows the velocity target instead of the picture. Off: the picture.",
+        .kind = .{ .fullscreen = .{ .material = velocity_view_material_name, .inputs = inputs, .target = fin.target } },
+    });
 }
 
 fn buildVolfog(b: *Builder) AddError!void {
@@ -1196,19 +1309,7 @@ fn buildSsil(b: *Builder) AddError!void {
     const oi = findOpaque(h).?;
     const op = g.passes[oi].kind.scene3d;
     const scene_t = g.targets[targetIdx(g, op.color).?];
-    var depth_name: ?[]const u8 = null;
-    for (g.passes[0..oi]) |p| {
-        if (p.kind != .scene3d or p.kind.scene3d.stage != .depth_prepass) continue;
-        const ti = targetIdx(g, p.kind.scene3d.depth) orelse continue;
-        const t = g.targets[ti];
-        // The scene's own depth goes multisampled with MSAA: the stage's depth stays single-sample.
-        if (std.mem.eql(u8, t.name, op.depth)) continue;
-        if (t.samples != 1 or t.format != .depth or t.scaled != scene_t.scaled or t.scale != scene_t.scale) continue;
-        if ((t.size == null) != (scene_t.size == null)) continue;
-        if (t.size) |sz| if (scene_t.size.?[0] != sz[0] or scene_t.size.?[1] != sz[1]) continue;
-        depth_name = t.name;
-        break;
-    }
+    var depth_name = sharedDepth(g);
     var at = oi;
     if (depth_name == null) {
         depth_name = try b.addTarget(.{ .name = "depth_ssil", .format = .depth, .scale = scene_t.scale, .size = scene_t.size, .scaled = scene_t.scaled, .clear = .{ 1, 0, 0, 0 }, .note = "A single-sample depth for the indirect light: the multisampled one cannot be read." });
@@ -1264,22 +1365,31 @@ fn firstPost(s: Scene) usize {
     return first;
 }
 
-/// The single-sample depth a stage after the scene reads, if the graph has a depth prepass that wrote one at the size
-/// of the scene colour: never the scene's own depth, which MSAA makes multisampled.
-fn sharedDepth(g: *const schema.Graph, oi: usize) ?[]const u8 {
-    const op = g.passes[oi].kind.scene3d;
-    const scene_t = g.targets[targetIdx(g, op.color).?];
-    for (g.passes[0..oi]) |p| {
-        if (p.kind != .scene3d or p.kind.scene3d.stage != .depth_prepass) continue;
-        const ti = targetIdx(g, p.kind.scene3d.depth) orelse continue;
-        const t = g.targets[ti];
+fn sharedPrepass(passes: []const schema.Pass, targets: []const schema.Target) ?usize {
+    const oi = for (passes, 0..) |p, i| {
+        if (p.kind == .scene3d and p.kind.scene3d.stage == .opaque_pass) break i;
+    } else return null;
+    const op = passes[oi].kind.scene3d;
+    const scene_t = for (targets) |t| {
+        if (std.mem.eql(u8, t.name, op.color)) break t;
+    } else return null;
+    for (passes[0..oi], 0..) |p, i| {
+        if (p.kind != .scene3d or (p.kind.scene3d.stage != .depth_prepass and p.kind.scene3d.stage != .velocity)) continue;
+        const t = for (targets) |t| {
+            if (std.mem.eql(u8, t.name, p.kind.scene3d.depth)) break t;
+        } else continue;
         if (std.mem.eql(u8, t.name, op.depth)) continue;
         if (t.samples != 1 or t.format != .depth or t.scaled != scene_t.scaled or t.scale != scene_t.scale) continue;
         if ((t.size == null) != (scene_t.size == null)) continue;
         if (t.size) |sz| if (scene_t.size.?[0] != sz[0] or scene_t.size.?[1] != sz[1]) continue;
-        return t.name;
+        return i;
     }
     return null;
+}
+
+fn sharedDepth(g: *const schema.Graph) ?[]const u8 {
+    const pi = sharedPrepass(g.passes, g.targets) orelse return null;
+    return g.passes[pi].kind.scene3d.depth;
 }
 
 fn buildDof(b: *Builder) AddError!void {
@@ -1288,7 +1398,7 @@ fn buildDof(b: *Builder) AddError!void {
     const g = &h.parsed.graph;
     const oi = findOpaque(h).?;
     const scene_t = g.targets[s.color];
-    var depth_name = sharedDepth(g, oi);
+    var depth_name = sharedDepth(g);
     const consumer = s.exposure orelse s.glow orelse s.tone;
     const feed = inputAt(g.passes[consumer], if (consumer == s.tone) s.tone_slot else 0);
     const src = g.targets[targetIdx(g, feed).?];
@@ -1349,7 +1459,7 @@ fn inputAt(p: schema.Pass, slot: usize) []const u8 {
 fn buildRenderScale(b: *Builder) AddError!void {
     const h = b.h;
     const s = scene(h).ok;
-    b.scaleSceneTargets(s.tone);
+    b.scaleSceneTargets(s.fsr2 orelse s.tone);
     try material(h, resample_material_name, resample_material);
     const old_out = b.passes.items[s.tone].kind.fullscreen.target;
     const mid = try b.addTarget(.{ .name = "ldr_scene", .scaled = s.fsr2 == null, .note = "The tonemapped scene at the render scale." });

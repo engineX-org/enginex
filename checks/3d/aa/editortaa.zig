@@ -1,5 +1,5 @@
 //! Editor check of temporal antialiasing in the Scene view (`checks3d --check=editortaa --editor`, needs a window and a
-//! GPU), on the graph of `aa.zon` and the scene `scenes/taa.scene`. The Scene view has its own camera,
+//! GPU), on the default graph with TAA added and the scene `scenes/taa.scene`. The Scene view has its own camera,
 //! jitter and history, so the check photographs the view's own rectangle of the window:
 //!
 //! - Softening: the editor camera looks at the block and stays there. With the temporal pass off the edges of
