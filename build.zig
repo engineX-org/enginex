@@ -1,5 +1,3 @@
-//! engineX. A game's build.zig calls `enginex.init` and its `addGame`; the rest of this file builds the examples
-//! with that same helper, the tools and the benchmarks. The test and check steps are in enginex-build/test.zig.
 const std = @import("std");
 const game_build = @import("enginex-build/game.zig");
 const build_zon = @import("build.zig.zon");
@@ -11,9 +9,9 @@ pub const Backend = game_build.Backend;
 pub const Game = game_build.Game;
 pub const Enginex = game_build.Enginex;
 
-pub fn init(b: *std.Build) *Enginex {
+pub fn create(b: *std.Build) *Enginex {
     const engine = b.dependencyFromBuildZig(@This(), .{});
-    return game_build.Enginex.init(b, engine.builder);
+    return game_build.Enginex.create(.{ .b = b, .engine_build = engine.builder });
 }
 
 const build_examples = @import("enginex-build/examples.zig");
@@ -46,7 +44,7 @@ pub fn build(b: *std.Build) !void {
 
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
-    const eng = game_build.Enginex.init(b, b);
+    const eng = game_build.Enginex.create(.{ .b = b, .engine_build = b });
     const opt_editor = eng.editor orelse (optimize == .debug);
     const host_backend = eng.backend orelse game_build.Backend.platformDefault(target.result.os.tag);
     const offscreen_backend = host_backend == .metal or (host_backend == .vulkan and target.result.os.tag == .linux);

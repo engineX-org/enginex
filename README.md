@@ -42,7 +42,7 @@ The folder it writes:
 
 ```
 my_game/
-  build.zig            calls enginex.init and addGame
+  build.zig            calls enginex.create and addGame
   build.zig.zon        depends on engineX
   src/main.zig         components, the world, input, the frame, one test
   src/scenes/main.scene
@@ -79,7 +79,7 @@ const std = @import("std");
 const enginex = @import("enginex");
 
 pub fn build(b: *std.Build) void {
-    const eng = enginex.init(b);
+    const eng = enginex.create(b);
     const game = eng.addGame(.{
         .name = "my_game",
         .root_source_file = b.path("src/main.zig"),
@@ -94,7 +94,7 @@ pub fn build(b: *std.Build) void {
 }
 ```
 
-`enginex.init(b)` reads the command line options once and returns the handle; call it once per `build.zig`. A
+`enginex.create(b)` reads the command line options once and returns the handle; call it once per `build.zig`. A
 `build.zig` with several games calls `eng.addGame` for each. `addGame` adds the executable, installs it with a copy of the assets in `zig-out/bin/assets`, and adds the
 steps `run` and `test`. It returns `exe`, `module`, `engine` (the engine module built for this game),
 `run`, `run_step`, `test_step` and `sheet_runs`. The command line options are the ones in "Build options".
@@ -149,7 +149,7 @@ without a tag is offered in every profile. The editor's Add component list, Rend
 
 1. In the game folder, run `zig fetch --save=enginex <release archive>` (the URL form is under "Start a
    new game"), or add a `.path` dependency named `enginex` to `build.zig.zon`.
-2. Call `enginex.init(b)` and its `addGame` in `build.zig`, as above.
+2. Call `enginex.create(b)` and its `addGame` in `build.zig`, as above.
 3. In `main.zig`, `const e = @import("enginex");` and start the game with `e.app.runGame` (see "The game
    runner"). The generated game in `enginex init` is the shortest working example.
 

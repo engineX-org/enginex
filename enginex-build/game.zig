@@ -1,6 +1,3 @@
-//! The build helper a game's build.zig calls (`enginex.init` and its `addGame`), and the one build.zig of this
-//! repository uses for its own examples.
-//!
 //! Everything the engine module needs comes in through `build_options`: the project profile, the
 //! graphics backend, the editor, the profiler, the ECS widths, the shader compiler and the folders
 //! of the game. The engine's shaders are compiled with sokol-shdc into the build cache and reach
@@ -266,7 +263,7 @@ pub const Enginex = struct {
     pub fn addGame(eng: *Enginex, o: GameOptions) Game {
         const b = eng.b;
         const eo = o.engineOptions();
-        // zlinter-disable-next-line no_debug_print - a build script cannot import the engine's log module
+        // zlinter-disable-next-line no_debug_print
         if (eng.engine_build != b) std.debug.print("enginex: {s} profile ({s})\n", .{ @tagName(eo.profile), if (eo.profile.has3d()) "3D renderer, Jolt, Recast, meshoptimizer, FSR2" else "no 3D code" });
         const engine = eng.addEngine(eo);
         const mod = eng.gameModule(engine, o);
@@ -365,14 +362,15 @@ pub const Enginex = struct {
         return createEngineModule(eng.b, eng.engine_build, eng, configure(eng.b, eng, o));
     }
 
-    pub fn init(b: *Build, engine_build: *Build) *Enginex {
+    pub fn create(o: struct { b: *Build, engine_build: *Build }) *Enginex {
+        const b = o.b;
         const backend = b.option(Backend, "backend", "Graphics backend: metal (macOS), d3d11 (Windows), vulkan or gl (Linux). Default: Metal on macOS, D3D11 on Windows, Vulkan on Linux");
         const chunk_kib = b.option(u32, "chunk-kib", "ECS chunk size in KiB, a power of two from 16 (default 256; smaller saves memory on platforms that commit whole allocations)") orelse 256;
         if (chunk_kib < 16 or !std.math.isPowerOfTwo(chunk_kib)) std.debug.panic("-Dchunk-kib must be a power of two >= 16, got {d}", .{chunk_kib});
         const s = b.allocator.create(Enginex) catch @panic("oom");
         s.* = .{
             .b = b,
-            .engine_build = engine_build,
+            .engine_build = o.engine_build,
             .backend = backend,
             .profiler = b.option(bool, "profiler", "Compile the profiler, F3 overlay and --bench (default true)") orelse true,
             .editor = b.option(bool, "editor", "Compile the scene editor and Dear ImGui (default: true for Debug builds)"),
